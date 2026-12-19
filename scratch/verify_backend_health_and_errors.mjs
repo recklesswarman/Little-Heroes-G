@@ -12,6 +12,7 @@ import {
   createErrorMiddleware,
   registerProcessHandlers
 } from '../server/serverHealth.js';
+import { writeLog, requestContext } from '../server/logger.js';
 import { createVoiceStatusHandler } from '../server/voiceLabService.js';
 import worker from '../cloudflare-worker/worker.js';
 
@@ -68,10 +69,13 @@ await test('/readyz returns 200 when GEMINI_API_KEY is set and relays are off', 
   assert.equal(res.body.checks.gemini.ok, true);
   assert.equal(res.body.checks.rexRelay.skipped, true);
   assert.equal(res.body.checks.piRelay.skipped, true);
+  assert.equal(res.body.checks.firestore.skipped, true);
+  assert.equal(res.body.checks.imageWorker.skipped, true);
+  assert.equal(res.body.checks.netGuard.skipped, true);
   assert.equal(res.headers['cache-control'], 'no-store');
 });
 
-await test('/readyz returns 200 when configured Rex and Pi relays respond OK', async () => {
+await test('/readyz returns 200 when configured Rex (/api/rex/ready) and Pi relays respond OK', async () => {
   const seen = [];
   const res = await checkServerReadiness({
     env: {
@@ -87,8 +91,92 @@ await test('/readyz returns 200 when configured Rex and Pi relays respond OK', a
   });
   assert.equal(res.ok, true);
   assert.equal(res.status, 'ok');
-  assert.ok(seen.some((s) => s.url === 'https://rex.example.run.app/api/rex/health'));
+  assert.ok(seen.some((s) => s.url === 'https://rex.example.run.app/api/rex/ready'));
   assert.ok(seen.some((s) => s.url === 'https://pi.example.ts.net/pi-voice/status' && s.auth === `Bearer ${'a'.repeat(32)}`));
+});
+
+await test('/readyz checks Firestore Admin (_health/ping) critically when adminReaderEnabled or netGuardAdminEnabled', async () => {
+  let pingCount = 0;
+  const okDb = {
+    collection(name) {
+      assert.equal(name, '_health');
+      return {
+        doc(id) {
+          assert.equal(id, 'ping');
+          return {
+            async get() {
+              pingCount++;
+              return { exists: false };
+            }
+          };
+        }
+      };
+    }
+  };
+
+  const okRes = await checkServerReadiness({
+    env: { GEMINI_API_KEY: 'test-key', AGY_REX_SERVICE_URL: 'off', NETGUARD_ADMIN_AUTH: '1' },
+    getNetGuardAdminDbImpl: async () => okDb
+  });
+  assert.equal(okRes.ok, true);
+  assert.equal(okRes.status, 'ok');
+  assert.equal(okRes.checks.firestore.ok, true);
+  assert.equal(pingCount, 1);
+
+  const failHandler = createReadinessHandler({
+    env: { GEMINI_API_KEY: 'test-key', AGY_REX_SERVICE_URL: 'off', HOUSEHOLD_READER: 'admin' },
+    getAdminDbImpl: async () => ({
+      collection: () => ({ doc: () => ({ get: async () => { throw new Error('secret-sa-key-leak'); } }) })
+    })
+  });
+  const res503 = mockRes();
+  await failHandler({}, res503);
+  assert.equal(res503.statusCode, 503);
+  assert.equal(res503.body.status, 'degraded');
+  assert.equal(res503.body.checks.firestore.ok, false);
+  assert.equal(res503.body.checks.firestore.error, 'unavailable');
+  assert.ok(!JSON.stringify(res503.body).includes('secret-sa-key-leak'));
+
+  const timeoutRes = await checkServerReadiness({
+    env: { GEMINI_API_KEY: 'test-key', AGY_REX_SERVICE_URL: 'off', NETGUARD_ADMIN_AUTH: '1' },
+    timeoutMs: 30,
+    getNetGuardAdminDbImpl: async () => ({
+      collection: () => ({ doc: () => ({ get: () => new Promise(() => {}) }) })
+    })
+  });
+  assert.equal(timeoutRes.ok, false);
+  assert.equal(timeoutRes.checks.firestore.ok, false);
+  assert.equal(timeoutRes.checks.firestore.error, 'timeout');
+});
+
+await test('/readyz returns HTTP 200 status degraded when only non-critical imageWorker or netGuard fails', async () => {
+  const probed = [];
+  const handler = createReadinessHandler({
+    env: {
+      GEMINI_API_KEY: 'test-key',
+      AGY_REX_SERVICE_URL: 'off',
+      CLOUDFLARE_IMAGE_API_URL: 'https://img.example.workers.dev/'
+    },
+    fetchImpl: async (url) => {
+      probed.push(url);
+      return { ok: false, status: 503 };
+    },
+    netGuardService: {
+      config: { local: true },
+      async status({ includeDevices } = {}) {
+        assert.equal(includeDevices, false, 'readiness must not trigger Pi-hole device network fetch');
+        return { piholeOk: false, error: 'Pi-hole connection refused' };
+      }
+    }
+  });
+  const res = mockRes();
+  await handler({}, res);
+  assert.equal(res.statusCode, 200);
+  assert.equal(res.body.status, 'degraded');
+  assert.deepEqual(probed, ['https://img.example.workers.dev/health']);
+  assert.equal(res.body.checks.imageWorker.ok, false);
+  assert.equal(res.body.checks.netGuard.ok, false);
+  assert.equal(res.body.checks.gemini.ok, true);
 });
 
 await test('/readyz shares one upstream check across rapid requests (no fan-out on floods)', async () => {
@@ -153,13 +241,25 @@ await test('/readyz returns 503 when Rex relay fails or Pi relay times out', asy
   assert.equal(res.checks.piRelay.error, 'timeout');
 });
 
-await test('Express 4-arg error middleware returns 400 on malformed JSON and 500 on unhandled error', async () => {
-  const logs = [];
+await test('Express 4-arg error middleware returns 400/500 and emits Cloud Logging severity with no level key', async () => {
+  const captured = [];
+  const captureStreams = {
+    stdout: { write: (line) => captured.push(JSON.parse(line)) },
+    stderr: { write: (line) => captured.push(JSON.parse(line)) }
+  };
+  const cloudLogger = {
+    info: (m, f) => writeLog('INFO', m, f, captureStreams),
+    warn: (m, f) => writeLog('WARNING', m, f, captureStreams),
+    error: (m, f) => writeLog('ERROR', m, f, captureStreams)
+  };
   const app = express();
+  app.use((req, res, next) => {
+    requestContext.run({ requestId: 'req-err-1', trace: 'projects/test/traces/abc123' }, () => next());
+  });
   app.use(express.json());
   app.post('/echo', (req, res) => res.json(req.body));
   app.get('/boom', () => { throw new Error('secret database password'); });
-  app.use(createErrorMiddleware({ logger: { error: (m) => logs.push(m) } }));
+  app.use(createErrorMiddleware({ logger: cloudLogger }));
 
   const srv = await listenApp(app);
   try {
@@ -172,13 +272,19 @@ await test('Express 4-arg error middleware returns 400 on malformed JSON and 500
     const badBody = await badJson.json();
     assert.equal(badBody.error, 'Invalid request payload');
 
-    const boom = await fetch(`${srv.baseUrl}/boom`);
+    const boom = await fetch(`${srv.baseUrl}/boom?token=topsecret`);
     assert.equal(boom.status, 500);
     const boomBody = await boom.json();
     assert.equal(boomBody.error, 'Internal server error');
     assert.ok(!JSON.stringify(boomBody).includes('secret database password'));
-    assert.equal(logs.length, 2);
-    assert.equal(JSON.parse(logs[1]).event, 'express_error');
+    assert.equal(captured.length, 2);
+    assert.equal(captured[1].severity, 'ERROR');
+    assert.equal(captured[1].event, 'express_error');
+    assert.equal(captured[1].path, '/boom');
+    assert.equal(captured[1].requestId, 'req-err-1');
+    assert.equal(captured[1]['logging.googleapis.com/trace'], 'projects/test/traces/abc123');
+    assert.equal('level' in captured[1], false, 'Cloud Logging entries must not contain a level key');
+    assert.equal('stack' in captured[1], false, 'unredacted stack trace must not be logged');
   } finally {
     await srv.close();
   }
@@ -194,7 +300,18 @@ await test('Express error middleware delegates to next(err) when res.headersSent
   assert.equal(forwarded, err);
 });
 
-await test('process handlers deduplicate SIGTERM, call onShutdown, and enforce drain timeout', async () => {
+await test('process handlers deduplicate SIGTERM, call onShutdown, enforce drain timeout, and emit Cloud Logging severity', async () => {
+  const captured = [];
+  const captureStreams = {
+    stdout: { write: (line) => captured.push(JSON.parse(line)) },
+    stderr: { write: (line) => captured.push(JSON.parse(line)) }
+  };
+  const cloudLogger = {
+    info: (m, f) => writeLog('INFO', m, f, captureStreams),
+    warn: (m, f) => writeLog('WARNING', m, f, captureStreams),
+    error: (m, f) => writeLog('ERROR', m, f, captureStreams)
+  };
+
   const fakeProc = new EventEmitter();
   const exits = [];
   fakeProc.exit = (code) => exits.push(code);
@@ -212,7 +329,7 @@ await test('process handlers deduplicate SIGTERM, call onShutdown, and enforce d
     onShutdown: () => { stopCalls++; },
     processRef: fakeProc,
     drainTimeoutMs: 50,
-    logger: { error: () => {}, warn: () => {} }
+    logger: cloudLogger
   });
   fakeProc.emit('SIGTERM');
   fakeProc.emit('SIGTERM');
@@ -220,6 +337,13 @@ await test('process handlers deduplicate SIGTERM, call onShutdown, and enforce d
   assert.equal(closeCalls, 1);
   assert.deepEqual(exits, [0]);
   h1.dispose();
+
+  assert.equal(captured[0].severity, 'INFO');
+  assert.equal(captured[0].event, 'process_shutdown');
+  assert.equal('level' in captured[0], false);
+  assert.equal(captured[1].severity, 'WARNING');
+  assert.equal(captured[1].event, 'shutdown_duplicate_ignored');
+  assert.equal('level' in captured[1], false);
 
   // Drain timeout forces exit when server.close never completes (e.g. open WebSockets)
   const fakeProc2 = new EventEmitter();
@@ -231,20 +355,27 @@ await test('process handlers deduplicate SIGTERM, call onShutdown, and enforce d
     onShutdown: () => {},
     processRef: fakeProc2,
     drainTimeoutMs: 30,
-    logger: { error: () => {}, warn: () => {} }
+    logger: cloudLogger
   });
   fakeProc2.emit('uncaughtException', new Error('fatal'));
   await new Promise((r) => setTimeout(r, 70));
   assert.deepEqual(exits2, [1]);
   h2.dispose();
+
+  const crashEntry = captured.find((e) => e.event === 'process_shutdown' && e.signal === 'uncaughtException');
+  const timeoutEntry = captured.find((e) => e.event === 'shutdown_drain_timeout');
+  assert.equal(crashEntry?.severity, 'ERROR');
+  assert.equal('level' in crashEntry, false);
+  assert.equal(timeoutEntry?.severity, 'ERROR');
+  assert.equal('level' in timeoutEntry, false);
 });
 
-await test('server.js wires /readyz, redirect exemption, error middleware, and netGuardService.stop()', () => {
+await test('server.js wires /readyz with netGuardService, redirect exemption, error middleware with logger, and netGuardService.stop()', () => {
   const src = readFileSync(path.resolve('server.js'), 'utf8');
-  assert.ok(src.includes("app.get('/readyz'"), 'server.js must mount GET /readyz');
+  assert.ok(src.includes("app.get('/readyz', createReadinessHandler({ netGuardService }))"), 'server.js must pass netGuardService to createReadinessHandler');
   assert.ok(src.includes("p === '/healthz' || p === '/readyz'"), 'redirect middleware must exempt /readyz');
-  assert.ok(src.includes('createErrorMiddleware'), 'server.js must mount 4-arg error middleware');
-  assert.ok(src.includes('registerProcessHandlers') && src.includes('netGuardService.stop()'), 'server.js must register process handlers calling netGuardService.stop()');
+  assert.ok(src.includes('createErrorMiddleware({ logger })'), 'server.js must pass logger to createErrorMiddleware');
+  assert.ok(src.includes('registerProcessHandlers') && src.includes('netGuardService.stop()') && src.includes('logger'), 'server.js must pass logger to registerProcessHandlers');
 });
 
 // ── 2. server/voiceLabService.js ─────────────────────────────────────────────
@@ -287,19 +418,34 @@ await test('handleVoiceStatusRequest returns 200 when both whisper & piper are r
 
 const ALLOWED_ORIGIN = 'https://little-heroes-quest-8842.web.app';
 
-await test('worker.js GET /health and GET / return 200 when env.AI.run exists and 503 degraded when missing', async () => {
-  const goodEnv = { AI: { run: async () => new Uint8Array(0) } };
+await test('worker.js GET /health and GET / verify AI, RATE_LIMITER, and DAILY_IMAGE_COUNTER bindings without DO writes', async () => {
+  let doWrites = 0;
+  const goodEnv = {
+    AI: { run: async () => new Uint8Array(0) },
+    RATE_LIMITER: { limit: async () => ({ success: true }) },
+    DAILY_IMAGE_COUNTER: {
+      idFromName: () => 'id',
+      get: () => ({ fetch: async () => { doWrites++; return new Response('{}'); } })
+    }
+  };
   for (const p of ['/health', '/']) {
     const rOk = await worker.fetch(new Request(`https://w.test${p}`, { headers: { Origin: ALLOWED_ORIGIN } }), goodEnv);
     assert.equal(rOk.status, 200);
     const bOk = await rOk.json();
     assert.equal(bOk.status, 'ok');
+    assert.deepEqual(bOk.checks, { AI: true, RATE_LIMITER: true, DAILY_IMAGE_COUNTER: true });
+    assert.equal(doWrites, 0, 'GET /health must never write to DAILY_IMAGE_COUNTER');
 
-    const rBad = await worker.fetch(new Request(`https://w.test${p}`, { headers: { Origin: ALLOWED_ORIGIN } }), {});
-    assert.equal(rBad.status, 503);
-    const bBad = await rBad.json();
-    assert.equal(bBad.status, 'degraded');
-    assert.ok(Array.isArray(bBad.features));
+    for (const missingKey of ['AI', 'RATE_LIMITER', 'DAILY_IMAGE_COUNTER']) {
+      const partialEnv = { ...goodEnv };
+      delete partialEnv[missingKey];
+      const rBad = await worker.fetch(new Request(`https://w.test${p}`, { headers: { Origin: ALLOWED_ORIGIN } }), partialEnv);
+      assert.equal(rBad.status, 503, `${p} must return 503 when ${missingKey} is missing`);
+      const bBad = await rBad.json();
+      assert.equal(bBad.status, 'degraded');
+      assert.equal(bBad.checks[missingKey], false);
+      assert.ok(Array.isArray(bBad.features));
+    }
   }
 });
 
@@ -356,11 +502,16 @@ await test('functions/src/voiceApi.ts exposes /health, /api/gemini/health, and 4
   }
 
   const req = createRequire(import.meta.url);
-  const { voiceApiApp } = req(compiledPath);
+  const {
+    voiceApiApp,
+    setVoiceHealthFetchForTests,
+    resetVoiceHealthCacheForTests
+  } = req(compiledPath);
   const srv = await listenApp(voiceApiApp);
   const prevKey = process.env.GEMINI_API_KEY;
   try {
     delete process.env.GEMINI_API_KEY;
+    resetVoiceHealthCacheForTests();
     for (const p of ['/health', '/api/gemini/health']) {
       const r503 = await fetch(`${srv.baseUrl}${p}`);
       assert.equal(r503.status, 503);
@@ -369,6 +520,16 @@ await test('functions/src/voiceApi.ts exposes /health, /api/gemini/health, and 4
       assert.equal(b503.checks.gemini, false);
     }
 
+    let geminiProbes = 0;
+    setVoiceHealthFetchForTests(async (url, init) => {
+      geminiProbes++;
+      const parsedUrl = new URL(String(url));
+      assert.equal(parsedUrl.protocol, 'https:');
+      assert.equal(parsedUrl.hostname, 'generativelanguage.googleapis.com');
+      assert.equal(parsedUrl.pathname, '/v1beta/models');
+      assert.equal(init?.headers?.['x-goog-api-key'], 'test-gemini-key');
+      return { ok: true, status: 200 };
+    });
     process.env.GEMINI_API_KEY = 'test-gemini-key';
     for (const p of ['/health', '/api/gemini/health']) {
       const r200 = await fetch(`${srv.baseUrl}${p}`);
@@ -377,6 +538,32 @@ await test('functions/src/voiceApi.ts exposes /health, /api/gemini/health, and 4
       assert.equal(b200.status, 'ok');
       assert.equal(b200.checks.gemini, true);
     }
+    assert.equal(geminiProbes, 1, 'voiceApi /health must cache Gemini reachability for 10 seconds');
+
+    // Failing Gemini upstream -> 503
+    setVoiceHealthFetchForTests(async () => ({ ok: false, status: 503 }));
+    const rFail = await fetch(`${srv.baseUrl}/health`);
+    assert.equal(rFail.status, 503);
+    const bFail = await rFail.json();
+    assert.equal(bFail.status, 'degraded');
+    assert.equal(bFail.checks.gemini, false);
+
+    // Timed out Gemini upstream -> 503
+    setVoiceHealthFetchForTests(
+      (_url, init) => new Promise((_, reject) => {
+        init.signal.addEventListener('abort', () => {
+          const e = new Error('Aborted');
+          e.name = 'AbortError';
+          reject(e);
+        });
+      }),
+      { timeoutMs: 30 }
+    );
+    const rTimeout = await fetch(`${srv.baseUrl}/health`);
+    assert.equal(rTimeout.status, 503);
+    const bTimeout = await rTimeout.json();
+    assert.equal(bTimeout.status, 'degraded');
+    assert.equal(bTimeout.checks.gemini, false);
 
     const rBad = await fetch(`${srv.baseUrl}/api/gemini/bedtime-story`, {
       method: 'POST',
@@ -387,6 +574,7 @@ await test('functions/src/voiceApi.ts exposes /health, /api/gemini/health, and 4
     const bBad = await rBad.json();
     assert.equal(bBad.error, 'Invalid request payload');
   } finally {
+    setVoiceHealthFetchForTests(null);
     if (prevKey === undefined) delete process.env.GEMINI_API_KEY;
     else process.env.GEMINI_API_KEY = prevKey;
     await srv.close();

@@ -1,5 +1,12 @@
 import { getRexRelayConfig } from './rexAgyRelay.js';
 import { getPiRelayConfig } from './piRelayService.js';
+import {
+  adminReaderEnabled,
+  netGuardAdminEnabled,
+  getAdminDb,
+  getNetGuardAdminDb
+} from './adminFirestore.js';
+import { logger as defaultLogger } from './logger.js';
 
 export const DEFAULT_READINESS_TIMEOUT_MS = 2500;
 export const DEFAULT_DRAIN_TIMEOUT_MS = 5000;
@@ -15,21 +22,110 @@ async function probeUrl(url, { headers = {}, timeoutMs = DEFAULT_READINESS_TIMEO
     return { ok: false, status: res.status, error: `HTTP ${res.status}` };
   } catch (err) {
     const timedOut = err?.name === 'AbortError';
-    return { ok: false, error: timedOut ? 'timeout' : String(err?.message || err) };
+    return { ok: false, error: timedOut ? 'timeout' : 'unreachable' };
   } finally {
     clearTimeout(timer);
   }
 }
 
+async function runWithTimeout(promise, timeoutMs) {
+  let timer = null;
+  const timeoutPromise = new Promise((_, reject) => {
+    timer = setTimeout(() => {
+      const err = new Error('timeout');
+      err.name = 'AbortError';
+      reject(err);
+    }, timeoutMs);
+  });
+  // Prevent late rejections after timeout from becoming unhandled rejections.
+  promise.catch(() => {});
+  try {
+    return await Promise.race([promise, timeoutPromise]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function probeFirestore({
+  env,
+  timeoutMs,
+  getAdminDbImpl,
+  getNetGuardAdminDbImpl
+}) {
+  const useAdminReader = adminReaderEnabled(env);
+  const useNetGuardAdmin = netGuardAdminEnabled(env);
+  if (!useAdminReader && !useNetGuardAdmin) {
+    return { ok: true, skipped: true };
+  }
+
+  try {
+    const db = await runWithTimeout(
+      Promise.resolve().then(() => (useAdminReader ? getAdminDbImpl(env) : getNetGuardAdminDbImpl(env))),
+      timeoutMs
+    );
+    if (!db || typeof db.collection !== 'function') {
+      return { ok: false, error: 'unavailable' };
+    }
+    await runWithTimeout(
+      Promise.resolve().then(() => db.collection('_health').doc('ping').get()),
+      timeoutMs
+    );
+    return { ok: true };
+  } catch (err) {
+    const timedOut = err?.name === 'AbortError';
+    return { ok: false, error: timedOut ? 'timeout' : 'unavailable' };
+  }
+}
+
+function resolveImageWorkerUrl(env = process.env) {
+  const raw = String(
+    env.CLOUDFLARE_IMAGE_API_URL ||
+    env.CLOUDFLARE_WORKER_URL ||
+    env.FREE_IMAGE_API_URL ||
+    ''
+  ).trim();
+  if (!raw) return '';
+  return raw.replace(/\/+$/, '');
+}
+
+async function inspectNetGuard(netGuardService, timeoutMs) {
+  if (!netGuardService || !netGuardService.config?.local) {
+    return { ok: true, skipped: true };
+  }
+  try {
+    if (typeof netGuardService.status === 'function') {
+      const st = await runWithTimeout(
+        Promise.resolve().then(() => netGuardService.status({ includeDevices: false })),
+        timeoutMs
+      );
+      const healthy = st?.piholeOk !== false && !st?.error;
+      return healthy ? { ok: true } : { ok: false, error: 'pihole_unavailable' };
+    }
+    const healthy = netGuardService.piholeOk !== false && !netGuardService.lastError;
+    return healthy ? { ok: true } : { ok: false, error: 'pihole_unavailable' };
+  } catch {
+    return { ok: false, error: 'pihole_unavailable' };
+  }
+}
+
 /**
- * Evaluates readiness of core dependencies for GET /readyz:
- *  - GEMINI_API_KEY must be configured
- *  - Configured relays (Rex AGY relay and/or Pi voice relay) must respond OK within timeoutMs
+ * Evaluates tiered readiness of dependencies for GET /readyz:
+ *  - Critical (failure -> HTTP 503):
+ *      - GEMINI_API_KEY configured
+ *      - Configured Rex AGY relay (/api/rex/ready)
+ *      - Configured Pi voice relay (/status)
+ *      - Firestore Admin (_health/ping) when adminReaderEnabled or netGuardAdminEnabled
+ *  - Non-critical (failure -> HTTP 200 with status: "degraded"):
+ *      - Configured Cloudflare Image Worker (/health)
+ *      - Local NetGuard Pi-hole in-memory health state (no extra Pi-hole network call)
  */
 export async function checkServerReadiness({
   env = process.env,
   fetchImpl = globalThis.fetch,
-  timeoutMs = DEFAULT_READINESS_TIMEOUT_MS
+  timeoutMs = DEFAULT_READINESS_TIMEOUT_MS,
+  netGuardService = null,
+  getAdminDbImpl = getAdminDb,
+  getNetGuardAdminDbImpl = getNetGuardAdminDb
 } = {}) {
   const geminiConfigured = Boolean(String(env.GEMINI_API_KEY || '').trim());
   const checks = {
@@ -40,7 +136,7 @@ export async function checkServerReadiness({
   const rexCfg = getRexRelayConfig(env);
   if (rexCfg) {
     probes.push(
-      probeUrl(`${rexCfg.url}/api/rex/health`, { timeoutMs, fetchImpl }).then((result) => {
+      probeUrl(`${rexCfg.url}/api/rex/ready`, { timeoutMs, fetchImpl }).then((result) => {
         checks.rexRelay = result;
       })
     );
@@ -63,10 +159,35 @@ export async function checkServerReadiness({
     checks.piRelay = { ok: true, skipped: true };
   }
 
+  probes.push(
+    probeFirestore({ env, timeoutMs, getAdminDbImpl, getNetGuardAdminDbImpl }).then((result) => {
+      checks.firestore = result;
+    })
+  );
+
+  const workerUrl = resolveImageWorkerUrl(env);
+  if (workerUrl) {
+    probes.push(
+      probeUrl(`${workerUrl}/health`, { timeoutMs, fetchImpl }).then((result) => {
+        checks.imageWorker = result;
+      })
+    );
+  } else {
+    checks.imageWorker = { ok: true, skipped: true };
+  }
+
+  probes.push(
+    inspectNetGuard(netGuardService, timeoutMs).then((result) => {
+      checks.netGuard = result;
+    })
+  );
+
   await Promise.all(probes);
 
-  const ok = Object.values(checks).every((c) => c.ok === true);
-  return { ok, status: ok ? 'ok' : 'degraded', checks };
+  const criticalChecks = [checks.gemini, checks.rexRelay, checks.piRelay, checks.firestore];
+  const criticalOk = criticalChecks.every((c) => c?.ok === true);
+  const allOk = Object.values(checks).every((c) => c?.ok === true);
+  return { ok: criticalOk, status: allOk ? 'ok' : 'degraded', checks };
 }
 
 export function createReadinessHandler(options = {}) {
@@ -98,9 +219,9 @@ export function createReadinessHandler(options = {}) {
 
 /**
  * 4-argument Express global error boundary.
- * Logs structured JSON errors and returns JSON HTTP 400 or 500 without leaking stack traces.
+ * Logs structured Cloud Logging JSON errors and returns JSON HTTP 400 or 500 without leaking stack traces.
  */
-export function createErrorMiddleware({ logger = console } = {}) {
+export function createErrorMiddleware({ logger = defaultLogger } = {}) {
   return function expressErrorHandler(err, req, res, next) {
     if (res.headersSent) {
       return next(err);
@@ -115,15 +236,15 @@ export function createErrorMiddleware({ logger = console } = {}) {
       ? 400
       : (Number.isInteger(explicitStatus) && explicitStatus >= 400 && explicitStatus < 600 ? explicitStatus : 500);
 
-    logger.error(JSON.stringify({
-      level: 'error',
+    const rawUrl = String(req?.originalUrl || req?.path || '/');
+    const pathOnly = rawUrl.split('?')[0] || '/';
+    logger.error(String(err?.message || err).slice(0, 300) || 'Express request error', {
       event: 'express_error',
       method: req?.method,
-      path: req?.originalUrl || req?.path,
+      path: pathOnly,
       status,
-      message: String(err?.message || err),
-      ...(status >= 500 && err?.stack ? { stack: err.stack } : {})
-    }));
+      errorName: err?.name || 'Error'
+    });
 
     return res.status(status).json({
       error: status === 400 ? 'Invalid request payload' : 'Internal server error'
@@ -140,42 +261,50 @@ export function registerProcessHandlers({
   onShutdown = () => {},
   processRef = process,
   drainTimeoutMs = DEFAULT_DRAIN_TIMEOUT_MS,
-  logger = console
+  logger = defaultLogger
 } = {}) {
   let shuttingDown = false;
+  const logInfo = typeof logger.info === 'function' ? logger.info.bind(logger) : logger.error.bind(logger);
+  const logWarn = typeof logger.warn === 'function' ? logger.warn.bind(logger) : logger.error.bind(logger);
+  const logError = logger.error.bind(logger);
 
   function shutdown(signal, exitCode, detail) {
     if (shuttingDown) {
-      logger.warn(JSON.stringify({ level: 'warn', event: 'shutdown_duplicate_ignored', signal }));
+      logWarn(`Duplicate shutdown signal ignored: ${signal}`, {
+        event: 'shutdown_duplicate_ignored',
+        signal
+      });
       return;
     }
     shuttingDown = true;
 
-    logger.error(JSON.stringify({
-      level: exitCode === 0 ? 'info' : 'error',
+    const shutdownFields = {
       event: 'process_shutdown',
       signal,
       exitCode,
       ...(detail ? { detail } : {})
-    }));
+    };
+    if (exitCode === 0) {
+      logInfo(`Process shutting down (${signal})`, shutdownFields);
+    } else {
+      logError(`Process shutting down due to ${signal}`, shutdownFields);
+    }
 
     try {
       onShutdown();
     } catch (err) {
-      logger.error(JSON.stringify({
-        level: 'error',
+      logError(`Shutdown hook failed: ${String(err?.message || err).slice(0, 300)}`, {
         event: 'shutdown_hook_failed',
-        message: String(err?.message || err)
-      }));
+        errorName: err?.name || 'Error'
+      });
     }
 
     const forceTimer = setTimeout(() => {
-      logger.error(JSON.stringify({
-        level: 'error',
+      logError(`Shutdown drain timeout exceeded (${drainTimeoutMs}ms)`, {
         event: 'shutdown_drain_timeout',
         signal,
         drainTimeoutMs
-      }));
+      });
       processRef.exit(exitCode);
     }, drainTimeoutMs);
     forceTimer.unref?.();
@@ -188,11 +317,10 @@ export function registerProcessHandlers({
         });
       } catch (err) {
         clearTimeout(forceTimer);
-        logger.error(JSON.stringify({
-          level: 'error',
+        logError(`Server close failed: ${String(err?.message || err).slice(0, 300)}`, {
           event: 'server_close_failed',
-          message: String(err?.message || err)
-        }));
+          errorName: err?.name || 'Error'
+        });
         processRef.exit(exitCode);
       }
     } else {
@@ -204,14 +332,14 @@ export function registerProcessHandlers({
   const onSigterm = () => shutdown('SIGTERM', 0);
   const onUncaughtException = (err) => {
     shutdown('uncaughtException', 1, {
-      message: String(err?.message || err),
-      stack: err?.stack
+      name: err?.name || 'Error',
+      message: String(err?.message || err).slice(0, 300)
     });
   };
   const onUnhandledRejection = (reason) => {
     shutdown('unhandledRejection', 1, {
-      message: String(reason?.message || reason),
-      stack: reason?.stack
+      name: reason?.name || 'Error',
+      message: String(reason?.message || reason).slice(0, 300)
     });
   };
 
