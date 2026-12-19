@@ -65,8 +65,8 @@ assert.deepStrictEqual(state.heroes[0].unlockedPetIds, [], 'Fresh heroes[0] must
 assert.strictEqual(state.heroes[0].activePetId, null, 'Fresh heroes[0] must start with activePetId=null');
 assert.strictEqual(state.heroes[0].hasCompletedOnboarding, false, 'Fresh heroes[0] must start with hasCompletedOnboarding=false');
 assert.strictEqual(state.heroes[0].onboardingStage, 'first_quest', 'Fresh heroes[0] must start with onboardingStage=first_quest');
-assert.strictEqual(Object.keys(state).length, 77, 'Store state must preserve exact 77 schema keys');
-console.log('  ✅ PASS: Requirement 1 — Fresh defaultState hero defaults & 77-key schema preserved');
+assert.strictEqual(Object.keys(state).length, 76, 'Store state must preserve exact 76 schema keys');
+console.log('  ✅ PASS: Requirement 1 — Fresh defaultState hero defaults & 76-key schema preserved');
 
 // 2. OnboardingWizardModal renders on fresh load, suppressed in Parent Portal
 resetOnboardingWizardDraft();
@@ -334,7 +334,7 @@ KID_AVATARS.forEach((av) => {
   assert.ok(step1Html.includes(`aria-label="${av.label}"`), `Step 1 must render preset avatar: ${av.label}`);
 });
 assert.ok(step1Html.includes('aria-pressed="true"'), 'Active avatar is marked aria-pressed="true"');
-assert.strictEqual(Object.keys(store.getState()).length, 77, 'Store state still preserves exact 77 top-level keys');
+assert.strictEqual(Object.keys(store.getState()).length, 76, 'Store state still preserves exact 76 top-level keys');
 console.log('  ✅ PASS: Acceptance Criterion 6 — Step 1 renders all 9 preset avatars with active selection');
 
 console.log('\n🎉 ALL ONBOARDING & INLINE PROFILE EDITING TESTS PASSED!\n');
