@@ -500,6 +500,15 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
         ({ mainContent, attachViewListeners } = lazyView('parent_portal', 'renderParentPortalView', 'attachParentPortalListeners'));
       }
       break;
+    case 'parent_studio':
+      if (!store.isParentUnlocked()) {
+        store.state.activeView = 'dashboard';
+        mainContent = renderDashboardView();
+        attachViewListeners = attachDashboardListeners;
+      } else {
+        ({ mainContent, attachViewListeners } = lazyView('parent_studio', 'renderParentStudioView', 'attachParentStudioListeners'));
+      }
+      break;
     case 'bedtime_sanctuary':
     case 'bedtime-sanctuary':
     case 'bedtime_story':

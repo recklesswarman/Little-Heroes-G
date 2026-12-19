@@ -179,14 +179,19 @@ await test('src/components/HouseholdLinkModal.js reports clipboard failure and d
   }
 });
 
-await test('src/views/ParentPortalView.js instruments checkStoryLooks, previewRexPersona, and getImageFeatures with reportError', () => {
-  const src = fs.readFileSync(path.resolve('src/views/ParentPortalView.js'), 'utf8');
-  for (const op of ['checkStoryLooks', 'previewRexPersona', 'getImageFeatures']) {
+await test('src/views/ParentPortalView.js and ParentStudioView.js instrument checkStoryLooks, previewRexPersona, and getImageFeatures with reportError', () => {
+  const portalSrc = fs.readFileSync(path.resolve('src/views/ParentPortalView.js'), 'utf8');
+  for (const op of ['checkStoryLooks', 'previewRexPersona']) {
     assert.ok(
-      src.includes(`service: 'ParentPortalView', op: '${op}'`),
+      portalSrc.includes(`service: 'ParentPortalView', op: '${op}'`),
       `ParentPortalView.js must report ${op} via reportError`
     );
   }
+  const studioSrc = fs.readFileSync(path.resolve('src/views/ParentStudioView.js'), 'utf8');
+  assert.ok(
+    studioSrc.includes(`service: 'ParentStudioView', op: 'getImageFeatures'`),
+    `ParentStudioView.js must report getImageFeatures via reportError`
+  );
 });
 
 // ---------------------------------------------------------------------------
