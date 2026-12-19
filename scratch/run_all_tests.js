@@ -19,6 +19,7 @@ const DIST_SERIAL_GROUP = [
   'scratch/verify_bundle_budget.mjs',
   'scratch/verify_pwa_shell_precache.mjs',
   'scratch/verify_perf_revalidation_and_hydration.mjs',
+  'scratch/verify_page_weight.mjs',
   'scratch/verify_touch_targets.mjs',
 ];
 
