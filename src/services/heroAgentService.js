@@ -11,6 +11,7 @@ registerCatalog("dynamicWaypoints", dynamicWaypointsMod);
 import { askRexAgent, applyRexActions } from './rexAgentClient.js';
 import { rexUrl } from "./serverApi.js";
 import { guardOutgoingMessage, guardRexData, guardReplyText, guardTextField, householdAvoidTopics, logServerSafetyEvents, admitCompanionTurn } from './companionSafety.js';
+import { buildHeroContextPayload } from '../../shared/heroPersonalization.js';
 import { ignoreExpectedError } from './telemetryService.js';
 
 // ── AGY Rex microservice URL ──────────────────────────────────────────────────
@@ -110,18 +111,36 @@ export function buildAppState(heroId) {
     lastMouthwashDate: (store.getHygieneReminderDate ? store.getHygieneReminderDate(effectiveHeroId, 'mouthwash') : state.hygieneReminders?.[effectiveHeroId]?.mouthwashDate) || null,
   };
 
+  const heroContext = buildHeroContextPayload({
+    hero: { ...hero, name: heroName },
+    parentSettings: state.parentSettings,
+    companionRules: store.getCompanionRules?.(effectiveHeroId),
+    avoidTopics: householdAvoidTopics(),
+  });
+
   return {
     hero: {
       id: effectiveHeroId,
-      name: heroName,
+      name: heroContext.childName,
       level: hero.level || 1,
       xp: hero.xp || 0,
       xpNext: hero.xpNext || 100,
       points: hero.points || 0,
       coins: hero.coins || 0,
       streak: hero.streak || 0,
-      gameDifficulty: hero.gameDifficulty || 'medium',
+      gameDifficulty: heroContext.gameDifficulty,
+      readingLevel: heroContext.readingLevel,
+      interests: heroContext.interests,
+      focusHabits: heroContext.focusHabits,
     },
+    heroContext,
+    parentRules: {
+      tone: heroContext.tone,
+      focusHabits: heroContext.focusHabits,
+      avoidTopics: heroContext.avoidTopics,
+    },
+    localDate: heroContext.localDate,
+    timezoneOffsetMinutes: heroContext.timezoneOffsetMinutes,
     activePet: {
       id: activePet.id || petId || 'rex',
       name: activePet.name || 'Rex',
@@ -297,6 +316,10 @@ export async function sendRexAudioAGY(audioBlob, heroId = null, petId = null) {
   const appState = buildAppState(effectiveHeroId);
   const heroName = appState.hero.name || "Little Hero";
   const safetyCtx = { petName: activePet?.shortName || activePet?.name || 'Rex', childName: heroName, heroId: effectiveHeroId };
+
+  // Enforce the same parent companion rules (Rex on/off, bedtime, daily turn cap) as talkToRexAGY.
+  const gate = admitCompanionTurn({ heroId: effectiveHeroId, petName: safetyCtx.petName, childName: heroName });
+  if (!gate.ok) return { reply: gate.reply, emotion: 'calm', voiceTone: 'gentle', blockedByRule: gate.reason };
 
   const agyAudioEndpoint = rexUrl('/api/rex/audio');
 

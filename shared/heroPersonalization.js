@@ -10,6 +10,11 @@ export const MAX_HERO_INTERESTS = 8;
 export const MAX_HERO_INTEREST_LENGTH = 24;
 export const MAX_HERO_FOCUS_HABITS = 6;
 export const FOCUS_HABIT_SLUG_RE = /^[a-z_]{2,32}$/;
+export const MAX_CHILD_NAME_LENGTH = 30;
+export const MAX_AVOID_TOPICS = 20;
+export const MAX_AVOID_TOPIC_LENGTH = 40;
+export const COMPANION_TONES = ['energetic', 'gentle', 'focused'];
+const LOCAL_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 export const READING_LEVELS = ['pre_reader', 'early', 'independent'];
 
@@ -262,3 +267,141 @@ export function formatInterestEncouragement(hero, context = 'workout', parentSet
   }
   return `Powered by ${top} adventure energy — stomp strong, ${heroName}!`;
 }
+
+export function sanitizeChildName(raw, fallback = 'Little Hero') {
+  if (typeof raw !== 'string') return fallback;
+  const clean = raw
+    .replace(/[\u0000-\u001f\u007f]/g, ' ')
+    .replace(/[^A-Za-z0-9 '\-.]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, MAX_CHILD_NAME_LENGTH)
+    .trim();
+  return clean || fallback;
+}
+
+export function sanitizeCompanionTone(value) {
+  const norm = typeof value === 'string' ? value.trim().toLowerCase() : '';
+  return COMPANION_TONES.includes(norm) ? norm : '';
+}
+
+export function sanitizeAvoidTopics(list) {
+  if (!Array.isArray(list)) return [];
+  const seen = new Set();
+  const out = [];
+  for (const item of list) {
+    if (typeof item !== 'string') continue;
+    const clean = item
+      .replace(/[\u0000-\u001f\u007f]/g, ' ')
+      .replace(/[^A-Za-z0-9 &'\-]/g, '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, MAX_AVOID_TOPIC_LENGTH)
+      .trim();
+    if (!clean) continue;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(clean);
+    if (out.length >= MAX_AVOID_TOPICS) break;
+  }
+  return out;
+}
+
+export function formatLocalDate(now = new Date()) {
+  const d = now instanceof Date && !Number.isNaN(now.getTime()) ? now : new Date();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+export function sanitizeLocalDate(value) {
+  if (typeof value !== 'string') return '';
+  const trimmed = value.trim();
+  if (!LOCAL_DATE_RE.test(trimmed)) return '';
+  const [y, m, d] = trimmed.split('-').map(Number);
+  const check = new Date(Date.UTC(y, m - 1, d));
+  if (
+    check.getUTCFullYear() !== y ||
+    check.getUTCMonth() !== m - 1 ||
+    check.getUTCDate() !== d
+  ) {
+    return '';
+  }
+  return trimmed;
+}
+
+export function sanitizeTimezoneOffsetMinutes(value) {
+  if (value === null || value === undefined || value === '') return null;
+  const num = Number(value);
+  if (!Number.isFinite(num)) return null;
+  return Math.max(-840, Math.min(840, Math.trunc(num)));
+}
+
+/**
+ * Builds the canonical sanitized hero personalization and parent-rules context
+ * payload shared across buildAppState (AGY / Rex Agent) and Gemini Live init.
+ */
+export function buildHeroContextPayload({
+  hero = null,
+  parentSettings = null,
+  companionRules = null,
+  avoidTopics = null,
+  now = new Date()
+} = {}) {
+  const safeHero = hero && typeof hero === 'object' ? hero : {};
+  const safeSettings = parentSettings && typeof parentSettings === 'object' ? parentSettings : {};
+  const safeRules = companionRules && typeof companionRules === 'object' ? companionRules : {};
+  const resolved = resolveHeroPersonalization(safeHero, safeSettings);
+  const focusHabits = resolveEffectiveFocusHabits(safeHero, safeSettings.focusAreas ? safeSettings : safeRules);
+  const rawAvoid = Array.isArray(avoidTopics)
+    ? avoidTopics
+    : [
+        ...(Array.isArray(safeSettings.storyAvoidTopics) ? safeSettings.storyAvoidTopics : []),
+        ...(Array.isArray(safeSettings.restrictedTopics) ? safeSettings.restrictedTopics : []),
+        ...(Array.isArray(safeRules.restrictedTopics) ? safeRules.restrictedTopics : [])
+      ];
+  const d = now instanceof Date && !Number.isNaN(now.getTime()) ? now : new Date();
+
+  return {
+    childName: sanitizeChildName(safeHero.name, 'Little Hero'),
+    gameDifficulty: resolved.gameDifficulty,
+    readingLevel: resolved.readingLevel,
+    interests: resolved.interests,
+    focusHabits,
+    tone: sanitizeCompanionTone(safeRules.tone || safeSettings.companionTone || safeSettings.tone),
+    avoidTopics: sanitizeAvoidTopics(rawAvoid),
+    localDate: formatLocalDate(d),
+    timezoneOffsetMinutes: sanitizeTimezoneOffsetMinutes(d.getTimezoneOffset())
+  };
+}
+
+/**
+ * Sanitizes an untrusted hero context payload received over HTTP or WebSocket
+ * before any field enters a model prompt.
+ */
+export function sanitizeHeroContextPayload(raw = null) {
+  if (!raw || typeof raw !== 'object') return null;
+  const rawDifficulty = typeof raw.gameDifficulty === 'string' ? raw.gameDifficulty.trim().toLowerCase() : '';
+  const hasReading = typeof raw.readingLevel === 'string' && READING_LEVELS.includes(raw.readingLevel.trim().toLowerCase());
+  const readingLevel = hasReading
+    ? sanitizeReadingLevel(raw.readingLevel)
+    : (VALID_DIFFICULTIES.includes(rawDifficulty) ? difficultyToReadingLevel(rawDifficulty) : 'early');
+  const gameDifficulty = VALID_DIFFICULTIES.includes(rawDifficulty)
+    ? rawDifficulty
+    : readingLevelToDifficulty(readingLevel);
+
+  return {
+    childName: sanitizeChildName(raw.childName ?? raw.heroName ?? raw.name, 'Little Hero'),
+    gameDifficulty,
+    readingLevel,
+    interests: sanitizeInterests(raw.interests),
+    focusHabits: sanitizeFocusHabits(Array.isArray(raw.focusHabits) ? raw.focusHabits : raw.focusAreas),
+    tone: sanitizeCompanionTone(raw.tone),
+    avoidTopics: sanitizeAvoidTopics(raw.avoidTopics ?? raw.restrictedTopics),
+    localDate: sanitizeLocalDate(raw.localDate),
+    timezoneOffsetMinutes: sanitizeTimezoneOffsetMinutes(raw.timezoneOffsetMinutes)
+  };
+}
+

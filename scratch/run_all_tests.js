@@ -341,6 +341,8 @@ const testFiles = [
   'scratch/verify_shell_a11y_and_docked_companion.mjs',
   // In-app Calm Motion / reduced-motion toggle, CSS rules, and shared utility:
   'scratch/verify_reduced_motion.mjs',
+  // Canonical 24-pet registry, WS init handshake, hero context payload & audio safety gate:
+  'scratch/verify_canonical_pet_and_hero_context.mjs',
 ];
 
 const TIMEOUT_MS = 180000;

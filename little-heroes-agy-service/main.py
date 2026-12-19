@@ -57,6 +57,7 @@ from agents import (
     generate_developmental_report,
     DevelopmentalReportResponse,
 )
+from agents.pet_catalog import resolve_pet_companion
 from auth import authorize_household_access, require_authenticated_uid
 from persistence import validate_hero_id
 from persistence.firestore_store import _ensure_firebase
@@ -437,6 +438,8 @@ async def rex_chat(
             app_state["hero"] = {}
         app_state["hero"]["name"] = "Little Hero"
 
+    effective_pet_id = req.petId or (app_state.get("activePet") or {}).get("id") or "rex"
+
     try:
         result = await chat_with_rex(
             message=req.message,
@@ -444,6 +447,7 @@ async def rex_chat(
             household_id=household_id,
             app_state=app_state,
             uid=uid,
+            pet_id=effective_pet_id,
         )
         if result.parent_note and ("error" in result.parent_note.lower() or "402" in result.parent_note):
             raise HTTPException(
@@ -519,6 +523,7 @@ async def rex_audio(
             parsed_app_state["hero"] = {}
         parsed_app_state["hero"]["name"] = "Little Hero"
 
+    effective_pet_id = petId or (parsed_app_state.get("activePet") or {}).get("id") or "rex"
     audio_bytes = await _read_bounded_upload(audio, MAX_AUDIO_UPLOAD_BYTES)
     mime_type = audio.content_type or "audio/webm"
 
@@ -530,6 +535,7 @@ async def rex_audio(
             household_id=household_id,
             app_state=parsed_app_state,
             uid=uid,
+            pet_id=effective_pet_id,
         )
         return RexChatResponse(
             reply=result.reply,
@@ -555,8 +561,9 @@ async def rex_audio(
         )
         # Keep main's friendly fallback: a brief model outage must not show the child an error.
         effective_name = kid_name or "Little Hero"
+        pet = resolve_pet_companion(effective_pet_id)
         return RexChatResponse(
-            reply=f"Rawr! Rex heard your super voice, {effective_name}! Let's have fun adventures together! 🦖✨",
+            reply=f"{pet['shortName']} heard your super voice, {effective_name}! Let's have fun adventures together! {pet.get('emoji', '🦖')}✨",
             emotion="excited",
             voiceTone="energetic",
             userTranscript="[Spoken voice]",
