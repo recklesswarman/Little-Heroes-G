@@ -434,9 +434,8 @@ const defaultState = {
   householdSetupStep: 'auth', // 'auth' | 'choice' | 'create' | 'join' | 'handoff' | 'ready'
   isDeviceRevoked: false,
   revokedDeviceIds: [],
-  activeView: 'dashboard', // dashboard, quest_map, pet_pen, pet_roster, pet_detail, pet_bath, shop, ar_battle, evolution, dance_party, profile, parent_portal, adventures_map, adventure_game
+  activeView: 'dashboard', // dashboard, quest_map, pet_pen, pet_roster, pet_bath, shop, ar_battle, evolution, dance_party, profile, parent_portal, adventures_map, adventure_game
   previousView: 'dashboard',
-  selectedPetDetailId: 1,
   selectedAdventureGameId: null,
   parentCustomWeapons: [],
   parentCustomGear: [],
@@ -2632,7 +2631,6 @@ class Store {
     try {
       localStorage.setItem(VIEW_STATE_STORAGE_KEY, JSON.stringify({
         activeView: this.state?.activeView || 'dashboard',
-        selectedPetDetailId: this.state?.selectedPetDetailId ?? null,
         selectedAdventureGameId: this.state?.selectedAdventureGameId ?? null
       }));
     } catch (e) {}
@@ -2647,9 +2645,6 @@ class Store {
       if (!viewState || typeof viewState !== 'object') return;
       if (typeof viewState.activeView === 'string' && viewState.activeView) {
         targetState.activeView = viewState.activeView;
-      }
-      if ('selectedPetDetailId' in viewState) {
-        targetState.selectedPetDetailId = viewState.selectedPetDetailId;
       }
       if ('selectedAdventureGameId' in viewState) {
         targetState.selectedAdventureGameId = viewState.selectedAdventureGameId;
@@ -2884,6 +2879,7 @@ class Store {
     const legacySanctuaryDrawers = {
       pet_bath: 'bath',
       pet_roster: 'roster',
+      pet_detail: 'roster',
       pet_locker: 'wardrobe'
     };
 
@@ -2997,7 +2993,6 @@ class Store {
       }
       this.state.previousView = this.state.activeView;
       this.state.activeView = targetView;
-      if (params.petId) this.state.selectedPetDetailId = params.petId;
       if (params.gameId) this.state.selectedAdventureGameId = params.gameId;
       this._syncBrowserRoute(canonicalTarget, { historyMode });
       Sound.click();
