@@ -341,6 +341,8 @@ const testFiles = [
   'scratch/verify_shell_a11y_and_docked_companion.mjs',
   // In-app Calm Motion / reduced-motion toggle, CSS rules, and shared utility:
   'scratch/verify_reduced_motion.mjs',
+  // Spline iframe URL allowlist, iframe sandboxing, and cloud hydration sanitization:
+  'scratch/verify_spline_iframe_sandbox.mjs',
 ];
 
 const TIMEOUT_MS = 180000;

@@ -50,6 +50,7 @@ import {
   slimCatalogsForPersistence
 } from './catalogSerialization.js';
 import { isStandInModel } from '../utils/itemModel.js';
+import { safeSplineEmbedUrl } from '../utils/safeSplineUrl.js';
 import { DEFAULT_COMPANION_PHRASES } from '../data/companionPhrasesData.js';
 import { getRexVoicePersona } from '../data/rexVoicePersonas.js';
 import { resolveSettingValue, validateSettingsPatch } from '../data/parentSettingsSchema.js';
@@ -61,6 +62,27 @@ import {
   normalizeRecentPictureBook,
   mergePictureBookLibrary
 } from '../../shared/storyweaver/library.js';
+
+function sanitizeGiftCrate(crate) {
+  if (!crate || typeof crate !== 'object') return crate;
+  if (!crate.item || typeof crate.item !== 'object' || crate.item.splineUrl === undefined) {
+    return crate;
+  }
+  const validSplineUrl = safeSplineEmbedUrl(crate.item.splineUrl);
+  if (validSplineUrl === crate.item.splineUrl) return crate;
+  const sanitizedItem = { ...crate.item };
+  if (validSplineUrl) {
+    sanitizedItem.splineUrl = validSplineUrl;
+  } else {
+    delete sanitizedItem.splineUrl;
+  }
+  return { ...crate, item: sanitizedItem };
+}
+
+function sanitizePendingGiftCrates(crates) {
+  if (!Array.isArray(crates)) return [];
+  return crates.map(sanitizeGiftCrate);
+}
 
 // Lazy catalog accessors (non-Dashboard catalogs load via view injection or Stage-2 preload)
 const _getAdaptiveMastery = () => getCatalog('adaptiveMastery');
@@ -1204,6 +1226,8 @@ class Store {
         }
         if (!parsed.pendingGiftCrates || !Array.isArray(parsed.pendingGiftCrates)) {
           parsed.pendingGiftCrates = [];
+        } else {
+          parsed.pendingGiftCrates = sanitizePendingGiftCrates(parsed.pendingGiftCrates);
         }
         if (!parsed.pendingBounties || !Array.isArray(parsed.pendingBounties)) {
           parsed.pendingBounties = [];
@@ -10466,6 +10490,16 @@ class Store {
       if (cloudData.stateSnapshot.mealPlan && typeof cloudData.stateSnapshot.mealPlan === 'object') {
         this.state.mealPlan = mergeMealPlans(this.state.mealPlan, cloudData.stateSnapshot.mealPlan);
       }
+    }
+
+    // Sanitize cloud-synced gift crate splineUrl values at the sync boundary so
+    // non-allowlisted iframe URLs never persist in client state.
+    if (Array.isArray(cloudData.stateSnapshot?.pendingGiftCrates)) {
+      this.state.pendingGiftCrates = sanitizePendingGiftCrates(cloudData.stateSnapshot.pendingGiftCrates);
+    } else if (Array.isArray(cloudData.pendingGiftCrates)) {
+      this.state.pendingGiftCrates = sanitizePendingGiftCrates(cloudData.pendingGiftCrates);
+    } else if (Array.isArray(this.state.pendingGiftCrates)) {
+      this.state.pendingGiftCrates = sanitizePendingGiftCrates(this.state.pendingGiftCrates);
     }
 
     // 1. Household Details & Parent Administrators
