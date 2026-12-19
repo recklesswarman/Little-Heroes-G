@@ -360,7 +360,7 @@ async function main() {
   // -------------------------------------------------------------------------
   // 6. Array length caps (100 movementSessionHistory, 200 taskCompletionLogs)
   // -------------------------------------------------------------------------
-  console.log('\n--- 6. History array caps & 77-key Firestore schema check ---');
+  console.log('\n--- 6. History array caps & 76-key Firestore schema check ---');
   store.state.movementSessionHistory = Array.from({ length: 100 }, (_, i) => ({
     id: `m_${i}`, heroId: toddler.id, durationMinutes: 1, timestamp: Date.now()
   }));
