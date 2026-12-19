@@ -16,6 +16,7 @@ import { renderIcon } from '../utils/icon.js';
 import { announceStatus, buildLabelInName, renderDecorativeIcon } from '../utils/ariaControls.js';
 import { renderDockedCompanion } from '../components/liveRexShell.js';
 import { getGoldPointsDisplay } from '../components/TopHeader.js';
+import { reportError } from '../services/telemetryService.js';
 
 function renderDashboardNextLearningQuest(hero) {
   if (!hero) return '';
@@ -1345,7 +1346,7 @@ export function attachDashboardListeners() {
           bindDashboardNextQuestBtn();
         }
       })
-      .catch(() => {});
+      .catch((err) => reportError(err, { service: 'DashboardView', op: 'loadNextLearningQuest' }));
   }
 
   // ── Proactive AGY Companion Check-In Nudge (session-cached per hero, deferred) ─
@@ -1660,7 +1661,9 @@ export function attachDashboardListeners() {
   const openChorePhotoProof = (item) => {
     const loadModal = import('../components/ChorePhotoProofModal.js');
     const loadCss = import.meta.env
-      ? import('../styles/chorePhotoProofModal.css').catch(() => {})
+      ? import('../styles/chorePhotoProofModal.css').catch((err) => {
+          reportError(err, { service: 'DashboardView', op: 'loadChorePhotoProofStyles' });
+        })
       : Promise.resolve();
     Promise.all([loadModal, loadCss])
       .then(([{ chorePhotoProofModal }]) => chorePhotoProofModal.open(item))

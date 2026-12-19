@@ -17,6 +17,7 @@ import { voicePrompts } from '../utils/voicePrompts.js';
 import { speakCompanion, stopCompanionAudio } from '../services/voiceService.js';
 import { getLocalAiStatus, recordAndTranscribe } from '../services/localVoiceService.js';
 import { scoreReading, listenWithBrowserSpeech } from '../services/readAlongService.js';
+import { ignoreExpectedError } from '../services/telemetryService.js';
 import { sensorPermissionService } from '../services/sensorPermissionService.js';
 import { renderPermissionPrimerCard } from '../components/PermissionPrimerCard.js';
 import { safeConfetti as confetti } from '../utils/safeConfetti.js';
@@ -385,8 +386,8 @@ class ReadAlongController {
   destroy() {
     this.destroyed = true;
     clearInterval(this.goneTimer);
-    try { this.listener?.cancel?.(); } catch {}
-    try { this.listener?.stop?.(); } catch {}
+    try { this.listener?.cancel?.(); } catch (err) { ignoreExpectedError('read-along speech listener already cancelled', err); }
+    try { this.listener?.stop?.(); } catch (err) { ignoreExpectedError('read-along speech listener already stopped', err); }
     this.listener = null;
   }
 }

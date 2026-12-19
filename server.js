@@ -19,7 +19,7 @@ import { mountPhet } from './server/phetService.js';
 import { createStoryAudioService } from './server/storyAudioService.js';
 import { handleVoiceSttRequest, handleVoiceTtsRequest, handleVoiceStatusRequest, MAX_AUDIO_BYTES } from './server/voiceLabService.js';
 import { createReadinessHandler, createErrorMiddleware, registerProcessHandlers } from './server/serverHealth.js';
-import { logger, createRequestLoggerMiddleware } from './server/logger.js';
+import { logger, ignoreExpectedError, createRequestLoggerMiddleware } from './server/logger.js';
 
 const lazyModule = (modulePath) => {
   let promise = null;
@@ -373,7 +373,7 @@ server.on('upgrade', (request, socket, head) => {
     .then((mod) => mod.handleGeminiLiveUpgrade(request, socket, head))
     .catch((err) => {
       logger.warn('Gemini Live upgrade error', { event: 'gemini_live_upgrade_error', error: String(err?.message || err).slice(0, 300) });
-      try { socket.destroy(); } catch {}
+      try { socket.destroy(); } catch (destroyErr) { ignoreExpectedError('upgrade socket may already be destroyed', destroyErr); }
     });
 });
 

@@ -289,7 +289,9 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
   // prematurely flashing the Google Login landing modal.
   if ((!state.isAuthenticated || !state.isHouseholdConfigured) && !state.isAuthReady && isCloudAuthExpected) {
     // Prefetch LandingAuthModal in the background so it renders immediately when isAuthReady flips
-    loadModal('landing_auth').catch(() => {});
+    loadModal('landing_auth').catch((err) => {
+      reportError(err, { service: 'main', op: 'prefetchLandingAuthModal' });
+    });
     app.innerHTML = renderAppShell({
       mode: 'standalone',
       rootClass: 'min-h-screen bg-slate-950 flex flex-col select-none animate-fade-in font-body',
@@ -631,7 +633,9 @@ function applyReadingFontMode() {
     const on = Boolean(store.getState().selectedHero?.readingFont);
     document.documentElement?.classList?.toggle('reading-font-mode', on);
     if (on) ensureAtkinsonHyperlegible();
-  } catch {}
+  } catch (err) {
+    ignoreExpectedError('documentElement or reading font toggle unavailable in non-DOM env', err);
+  }
 }
 
 function flushStateUpdate() {
@@ -652,8 +656,8 @@ function flushStateUpdate() {
     if (activeTransition && typeof activeTransition.skipTransition === 'function') {
       try {
         activeTransition.skipTransition();
-      } catch {
-        // Ignore skip errors
+      } catch (err) {
+        ignoreExpectedError('view transition already finished or skipped', err);
       }
     }
 
@@ -680,14 +684,14 @@ function flushStateUpdate() {
           flushDeferredRouteFocus();
         }
         if (transition.ready) {
-          transition.ready.catch(() => {
-            // Handled: Transition was skipped or aborted
+          transition.ready.catch((err) => {
+            ignoreExpectedError('view transition ready rejected when skipped or aborted', err);
           });
         }
         if (transition.finished) {
           transition.finished
-            .catch(() => {
-              // Handled: Transition was skipped or superseded by a newer transition
+            .catch((err) => {
+              ignoreExpectedError('view transition finished rejected when superseded', err);
             })
             .finally(() => {
               if (activeTransition === transition) {
@@ -697,8 +701,8 @@ function flushStateUpdate() {
         }
       }
       return;
-    } catch {
-      // Fallback to direct render if startViewTransition throws
+    } catch (err) {
+      ignoreExpectedError('startViewTransition unsupported or aborted; using direct render', err);
     }
   }
 
@@ -797,7 +801,9 @@ setFallbackEscapeHandler(() => {
         geminiLiveService.disconnect();
       }
       rexEngine.stop();
-    }).catch(() => {});
+    }).catch((err) => {
+      reportError(err, { service: 'main', op: 'visibilityStopLiveSession' });
+    });
   }
 });
 initModalDialogA11y();
@@ -840,7 +846,9 @@ Promise.all([
   import('./services/rewardAnimationService.js').then(({ initRewardAnimations }) => initRewardAnimations()),
   import('./services/parentNotifyService.js').then(({ initParentNotifications }) => initParentNotifications()),
   import('./services/analyticsService.js').then(({ initAnalytics }) => initAnalytics())
-]).catch(() => {});
+]).catch((err) => {
+  reportError(err, { service: 'main', op: 'initDeferredServices' });
+});
 
 // Some flows set store.state.activeView directly (sign-out, household setup, the locked
 // portal fallback in the render switch) instead of calling store.navigate(). After each
@@ -941,7 +949,9 @@ const scheduleIdle = typeof window !== 'undefined' && typeof window.requestIdleC
   ? (fn) => window.requestIdleCallback(fn, { timeout: 2000 })
   : (fn) => setTimeout(fn, 0);
 scheduleIdle(() => {
-  preloadDeferredCatalogs().catch(() => {});
+  preloadDeferredCatalogs().catch((err) => {
+    reportError(err, { service: 'main', op: 'preloadDeferredCatalogs' });
+  });
 });
 
 // Stage 2: Post-Paint Async Cloud Bootstrap (Firebase Auth + Firestore Real-Time Sync)

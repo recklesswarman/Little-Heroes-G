@@ -14,6 +14,7 @@
 import { ensureCatalog } from '../state/storeCatalogs.js';
 import { store } from '../state/store.js';
 import { resolveRouteEntry, resolveCanonicalView, APP_TITLE_SUFFIX } from '../routing/routeManifest.js';
+import { reportError } from '../services/telemetryService.js';
 
 // CSS that only one screen uses ships with that screen's chunk: the loader waits for the
 // stylesheet too, so the first render is already styled (no unstyled flash). A stylesheet that
@@ -21,7 +22,12 @@ import { resolveRouteEntry, resolveCanonicalView, APP_TITLE_SUFFIX } from '../ro
 // import .css files, and there import.meta.env is undefined.
 function withViewStyles(loadScreen, loadStyles) {
   if (!import.meta.env) return loadScreen();
-  return Promise.all([loadScreen(), loadStyles().catch(() => {})]).then(([mod]) => mod);
+  return Promise.all([
+    loadScreen(),
+    loadStyles().catch((err) => {
+      reportError(err, { service: 'viewRegistry', op: 'loadViewStyles' });
+    })
+  ]).then(([mod]) => mod);
 }
 
 const LOADERS = {

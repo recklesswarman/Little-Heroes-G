@@ -10,6 +10,7 @@ import { extractSceneMoment, buildDetailedPrompt } from '../shared/storyEngine/s
 import { DEFAULT_HERO_LOOK_DETAILED } from '../shared/storyEngine/avatarLook.js';
 import { isRateLimited, getRequestIp } from './geminiService.js';
 import { tracedFetch } from './tracedFetch.js';
+import { ignoreExpectedError } from './logger.js';
 
 // Each picture spends the family's Cloudflare/Gemini allowance, so cap callers per IP
 // (a story night is ~2 pictures per chapter plus a character sheet).
@@ -180,8 +181,8 @@ export function createStoryIllustrationHandler({ fetchImpl = null, env = process
               });
             }
           }
-        } catch {
-          // Error and timeout details are logged by tracedFetch; fall through to SVG storybook fallback.
+        } catch (err) {
+          ignoreExpectedError('tracedFetch already logged image generation error; falling back to SVG', err);
         }
       }
 

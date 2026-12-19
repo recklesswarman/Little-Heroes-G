@@ -1,3 +1,5 @@
+import { ignoreExpectedError } from '../services/telemetryService.js';
+
 /**
  * Shared ARIA Dialog Controller and Focus Manager
  *
@@ -320,8 +322,8 @@ function resolveFocusDescriptor(descriptor, scope = document) {
       if (found && isElementFocusable(found)) {
         return found;
       }
-    } catch {
-      // Invalid selector fallback
+    } catch (err) {
+      ignoreExpectedError('saved focus descriptor selector may be invalid in DOM', err);
     }
   }
 
