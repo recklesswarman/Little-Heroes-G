@@ -5,7 +5,6 @@ import { EventEmitter } from 'node:events';
 import { Readable } from 'node:stream';
 import { readFileSync } from 'node:fs';
 import {
-  traceMiddleware,
   parseTraceContext,
   getTraceContext,
   isValidTraceparent,
@@ -13,6 +12,7 @@ import {
   W3C_TRACEPARENT_RE,
   MAX_ERROR_BODY_CHARS
 } from '../server/traceContext.js';
+import { traceMiddleware } from '../server/logger.js';
 import { createApiCors } from '../server/corsPolicy.js';
 import { createRexRelay } from '../server/rexAgyRelay.js';
 import { createStoryIllustrationHandler } from '../server/imageGenService.js';
@@ -109,10 +109,12 @@ await test('traceContext parses valid traceparent/X-Request-Id, X-Cloud-Trace-Co
     { GOOGLE_CLOUD_PROJECT: 'little-heroes-quest-8842' }
   );
   assert.equal(gcp.traceId, VALID_TRACE_ID);
+  assert.equal(gcp.cloudTraceContext, `${VALID_TRACE_ID}/1234567890123456789;o=1`);
   assert.ok(isValidTraceparent(gcp.traceparent));
 
   const injected = parseTraceContext({
     traceparent: `${VALID_TP}\r\nX-Evil: 1`,
+    'x-cloud-trace-context': `${VALID_TRACE_ID}/1;o=1\r\nX-Evil: 1`,
     'x-request-id': 'bad id\r\nInjected: true',
     tracestate: 'ok\r\nevil: 1'
   });
@@ -120,6 +122,7 @@ await test('traceContext parses valid traceparent/X-Request-Id, X-Cloud-Trace-Co
   assert.ok(isValidTraceparent(injected.traceparent));
   assert.ok(isValidRequestId(injected.requestId));
   assert.equal(injected.tracestate, '');
+  assert.equal(injected.cloudTraceContext, null);
 
   const zeroTrace = parseTraceContext({
     traceparent: `00-${'0'.repeat(32)}-${'0'.repeat(16)}-01`
