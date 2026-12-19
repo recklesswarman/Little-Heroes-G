@@ -152,7 +152,7 @@ assert.match(heroHqSrc, /bg-surface-container\/70 border-2 border-dashed slot-em
 
 const profileSrc = read('src/views/ProfileView.js');
 assert.match(profileSrc, /id="profile-hero-name-input"[\s\S]*?placeholder-muted-accessible/);
-assert.match(profileSrc, /text-muted-accessible uppercase">\$\{theme\.bannerPattern\} Skin/);
+assert.match(profileSrc, /text-muted-accessible uppercase">\$\{escapeHtml\(theme\.bannerPattern\)\} Skin/);
 assert.match(
   profileSrc,
   /<button[^>]*\bdisabled\b[^>]*class="[^"]*\bbtn-disabled-surface\b[^"]*"[^>]*>\s*Equipped\s*<\/button>/
