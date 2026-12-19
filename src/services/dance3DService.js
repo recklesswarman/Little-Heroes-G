@@ -6,7 +6,7 @@
 import { Sound } from '../audio/sfx.js';
 import { getPet3DProfile, isWebGLSupported } from './pet3DService.js';
 import { safeConfetti } from '../utils/safeConfetti.js';
-import { createCanvasAnimationLoop } from '../utils/canvasAnimationLoop.js';
+import { AnimatedCanvasBase } from '../utils/canvasAnimationLoop.js';
 
 export { isWebGLSupported };
 
@@ -54,8 +54,9 @@ export const DANCE_MOVES = {
  * Procedural 3D WebGL/Canvas Dance Coach that animates the child's pet companion
  * in real-time beat sync on an illuminated disco stage.
  */
-export class Dance3DInteractiveCanvas {
+export class Dance3DInteractiveCanvas extends AnimatedCanvasBase {
   constructor(canvasElement, options = {}) {
+    super();
     this.canvas = canvasElement;
     this.ctx = canvasElement.getContext('2d');
     this.pet = options.pet || null;
@@ -97,7 +98,7 @@ export class Dance3DInteractiveCanvas {
     this.stompRipples = [];
 
     // Safe RequestAnimationFrame loop
-    this.animationLoop = createCanvasAnimationLoop({
+    this.initAnimationLoop({
       maxDt: 32,
       unit: 'ms',
       onFrame: (dt) => {
@@ -108,26 +109,6 @@ export class Dance3DInteractiveCanvas {
     });
 
     this.start();
-  }
-
-  get isRunning() {
-    return this.animationLoop.isRunning;
-  }
-
-  get rafId() {
-    return this.animationLoop.rafId;
-  }
-
-  get lastTimestamp() {
-    return this.animationLoop.lastTimestamp;
-  }
-
-  start() {
-    this.animationLoop.start();
-  }
-
-  stop() {
-    this.animationLoop.stop();
   }
 
   destroy() {
@@ -243,10 +224,6 @@ export class Dance3DInteractiveCanvas {
   // -------------------------------------------------------------------------
   // ANIMATION LOOP & PHYSICS UPDATE
   // -------------------------------------------------------------------------
-
-  loop(timestamp) {
-    this.animationLoop.tick(timestamp);
-  }
 
   update(dt) {
     if (this.isFrozen) {

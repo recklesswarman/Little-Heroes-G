@@ -360,7 +360,9 @@ assert(store.state.activeUnboxingCrateId === null, 'clicking close button closes
 {
   const { readFileSync } = await import('node:fs');
   const portal = readFileSync(new URL('../src/views/ParentPortalView.js', import.meta.url), 'utf8');
+  const studio = readFileSync(new URL('../src/views/ParentStudioView.js', import.meta.url), 'utf8');
   assert(!/\$\{item\.statRefillTarget/.test(portal) && !/data-toy-id="\$\{item\.id\}"/.test(portal), 'Parent Portal custom toy card escapes its refill target and id');
+  assert(!/\$\{item\.statRefillTarget/.test(studio) && !/data-toy-id="\$\{item\.id\}"/.test(studio), 'Parent Studio custom toy card escapes its refill target and id');
 }
 
 console.log('\n--- 9. PetSanctuaryView sanitizes custom pets, eggs, treats, gear, and roster images ---');
@@ -1079,7 +1081,8 @@ console.log('\n--- 13. ParentPortalView escapes synced hero ids/stats, sync code
   }
   const { readFileSync } = await import('node:fs');
   const portal = readFileSync(new URL('../src/views/ParentPortalView.js', import.meta.url), 'utf8');
-  assert(!/<option value="\$\{h\.id\}"/.test(portal), 'Studio target-hero select escapes hero id');
+  const studio = readFileSync(new URL('../src/views/ParentStudioView.js', import.meta.url), 'utf8');
+  assert(!/<option value="\$\{h\.id\}"/.test(portal) && !/<option value="\$\{h\.id\}"/.test(studio), 'Studio target-hero select escapes hero id');
   // The household devices card is collapsed by default, so its synced fields are checked in the source.
   assert(!/\$\{state\.household\.linkedDevices/.test(portal), 'Household card escapes household.linkedDevices');
   assert(!/>\$\{devIcon\}</.test(portal), 'Household devices card escapes synced device icon');
@@ -1087,14 +1090,14 @@ console.log('\n--- 13. ParentPortalView escapes synced hero ids/stats, sync code
   assert(!/value="\$\{editingKid\.(level|coins|points)/.test(portal), 'Edit Kid modal escapes level, coins and points input values');
   // Studio form values can be filled from AI generation output, so every one is escaped where it is drawn.
   {
-    const studioStart = portal.indexOf("activeAdminTab === 'studio'");
-    const studioEnd = portal.indexOf("activeAdminTab === 'analytics'", studioStart);
-    const studioSrc = portal.slice(studioStart, studioEnd);
+    const studioStart = studio.indexOf('export function renderParentStudioContent');
+    const studioEnd = studio.indexOf('export function attachParentStudioListeners', studioStart);
+    const studioSrc = studio.slice(studioStart, studioEnd);
     const rawStudioValue = /\$\{studio(ItemPrice|StatPercent|FurnitureComfort|ToyAmount|FoodHungerFill|FoodEnergyFill|FoodJoyBoost|FoodQuantity|LandmarkCoins|LandmarkSparks|BountyStreakDays|BossHp|BossCoins)( \|\| \d+)?\}/;
-    assert(studioStart > 0 && studioEnd > studioStart, 'Studio section found in ParentPortalView source');
+    assert(studioStart > 0 && studioEnd > studioStart, 'Studio render section found in ParentStudioView source');
     assert(!rawStudioValue.test(studioSrc), 'Studio escapes AI-filled price, stat, comfort, toy, food, landmark, bounty and boss values');
     assert(!/\$\{studioToyStat\.toUpperCase\(\)\}/.test(studioSrc), 'Studio escapes the AI-filled toy stat label');
-    assert(!/escapeHtml\(escapeHtml/.test(portal), 'ParentPortalView never escapes a value twice');
+    assert(!/escapeHtml\(escapeHtml/.test(portal) && !/escapeHtml\(escapeHtml/.test(studio), 'ParentPortalView and ParentStudioView never escape a value twice');
   }
 }
 
@@ -1519,7 +1522,10 @@ const canaryHero = {
   screenTimeMinutes: 30,
   isScreenTimePaused: true,
   screenTimeLockMessage: canaries.lockMsg,
-  avatar: 'https://example.invalid/avatar.png'
+  avatar: 'https://example.invalid/avatar.png',
+  activeExpeditions: [
+    { id: 'exp_canary_1', petName: canaries.expPet, biomeName: canaries.expBiome }
+  ]
 };
 
 const canaryCloudState = {
@@ -1527,7 +1533,7 @@ const canaryCloudState = {
   selectedHero: canaryHero,
   household: { ...(store.state.household || {}), onboardingStage: 'completed' },
   activeExpeditions: [
-    { petName: canaries.expPet, biomeName: canaries.expBiome }
+    { id: 'exp_canary_1', petName: canaries.expPet, biomeName: canaries.expBiome }
   ],
   habitIslands: [
     {

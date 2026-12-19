@@ -6,7 +6,7 @@
 
 import { Sound } from '../audio/sfx.js';
 import { getPet3DProfile, isWebGLSupported } from './pet3DService.js';
-import { createCanvasAnimationLoop } from '../utils/canvasAnimationLoop.js';
+import { AnimatedCanvasBase } from '../utils/canvasAnimationLoop.js';
 import { createPetSpriteCache, drawCartoonEye } from '../utils/petCanvasRendering.js';
 import { resolveCustomPet, buildCustomPetFaceProfile } from '../state/petProfileResolver.js';
 
@@ -98,8 +98,9 @@ export function getPetFaceProfile(petOrId, customPets = null) {
  * PetSkeletalFaceCanvas
  * 2D Canvas Procedural Bone-Rigged Face Mesh Controller
  */
-export class PetSkeletalFaceCanvas {
+export class PetSkeletalFaceCanvas extends AnimatedCanvasBase {
   constructor(canvasElement, options = {}) {
+    super();
     this.canvas = canvasElement;
     this.ctx = canvasElement.getContext('2d');
     this.pet = options.pet || null;
@@ -168,7 +169,7 @@ export class PetSkeletalFaceCanvas {
 
     // Animation Loop
     this.time = 0;
-    this.animationLoop = createCanvasAnimationLoop({
+    this.initAnimationLoop({
       maxDt: 32,
       unit: 'ms',
       onFrame: (dt) => {
@@ -185,26 +186,6 @@ export class PetSkeletalFaceCanvas {
 
     this.bindSpeechEvents();
     this.start();
-  }
-
-  get isRunning() {
-    return this.animationLoop.isRunning;
-  }
-
-  get rafId() {
-    return this.animationLoop.rafId;
-  }
-
-  get lastTimestamp() {
-    return this.animationLoop.lastTimestamp;
-  }
-
-  start() {
-    this.animationLoop.start();
-  }
-
-  stop() {
-    this.animationLoop.stop();
   }
 
   destroy() {
@@ -374,10 +355,6 @@ export class PetSkeletalFaceCanvas {
   // -------------------------------------------------------------------------
   // MAIN ANIMATION LOOP
   // -------------------------------------------------------------------------
-
-  loop(timestamp) {
-    this.animationLoop.tick(timestamp);
-  }
 
   update(dt) {
     // 1. Natural Breathing Bob
