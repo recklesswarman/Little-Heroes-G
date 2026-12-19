@@ -8,15 +8,23 @@ import {
   CALM_MOTION_STORAGE_KEY,
   applyCalmMotionClass,
   getCalmMotionPreference,
+  getScrollBehavior,
   osPrefersReducedMotion,
   prefersReducedMotion,
   setCalmMotionPreference,
+  subscribeCalmMotion,
   toggleCalmMotion,
   watchOsReducedMotion
 } from '../src/utils/reducedMotion.js';
 import { renderTopHeader, attachTopHeaderListeners } from '../src/components/TopHeader.js';
 import { playRewardAnimation } from '../src/services/rewardAnimationService.js';
 import { burstForItem } from '../src/utils/itemConfetti.js';
+import { safeConfetti, _setConfettiFnForTest } from '../src/utils/safeConfetti.js';
+import { createCanvasAnimationLoop } from '../src/utils/canvasAnimationLoop.js';
+import { PetSkeletalFaceCanvas } from '../src/services/petSkeletalFaceService.js';
+import { PetSanctuaryCanvas } from '../src/components/PetSanctuaryCanvas.js';
+import { Pet3DInteractiveCanvas } from '../src/services/pet3DService.js';
+import { scanReducedMotion, scanReducedMotionSource } from '../scripts/check_reduced_motion.mjs';
 import { MATERIAL_ICON_NAMES } from '../src/data/materialIconSubset.js';
 const isMaterialIconName = (n) => MATERIAL_ICON_NAMES.includes(n);
 
@@ -93,7 +101,8 @@ toggleCalmMotion();
 const stateJson = JSON.stringify(store.state);
 assert(!/reducedMotion|calm_motion|calmMotion/.test(stateJson), 'Store state (synced to the household) carries no Calm Motion field');
 const storeSrc = fs.readFileSync('src/state/store.js', 'utf8');
-assert(!/reducedMotion/.test(storeSrc), 'store.js has no per-hero reducedMotion');
+const storeSrcNoImports = storeSrc.replace(/^\s*import\b.*$/gm, '');
+assert(!/reducedMotion/.test(storeSrcNoImports), 'store.js has no per-hero reducedMotion');
 assert(setCalmMotionPreference('bogus') === true && getCalmMotionPreference() === 'system', 'Unknown values fall back to "system"');
 
 console.log('\n--- 4. watchOsReducedMotion notifies and unsubscribes ---');
@@ -188,6 +197,223 @@ const mainSrc = fs.readFileSync('src/main.js', 'utf8');
 assert(/applyCalmMotionClass\(\);[\s\S]*watchOsReducedMotion\(\(\) => store\.notify\(\)\)/.test(mainSrc), 'main.js applies the class on boot and follows OS changes');
 assert(/!prefersReducedMotion\(\)/.test(mainSrc), 'View transitions use the shared per-device check');
 assert(!/selectedHero\?\.reducedMotion/.test(mainSrc), 'No per-hero motion flag');
+
+console.log('\n--- 9. safeConfetti(), getScrollBehavior(), and subscribeCalmMotion() ---');
+reset();
+assert(getScrollBehavior() === 'smooth', 'getScrollBehavior() returns "smooth" when motion is allowed');
+toggleCalmMotion();
+assert(getScrollBehavior() === 'auto', 'getScrollBehavior() returns "auto" when Calm Motion is on');
+reset();
+osReduce = true;
+assert(getScrollBehavior() === 'auto', 'getScrollBehavior() returns "auto" when OS prefers reduced motion');
+
+reset();
+const confettiCalls = [];
+_setConfettiFnForTest((opts) => confettiCalls.push(opts));
+try {
+  localStorage.setItem(CALM_MOTION_STORAGE_KEY, 'on');
+  safeConfetti({ particleCount: 50, spread: 70 });
+  assert(confettiCalls.length === 0, 'safeConfetti() triggers zero invocations when Calm Motion is on');
+
+  reset();
+  osReduce = true;
+  safeConfetti({ particleCount: 50, spread: 70 });
+  assert(confettiCalls.length === 0, 'safeConfetti() triggers zero invocations when OS prefers reduced motion');
+
+  reset();
+  safeConfetti({ particleCount: 50, spread: 70 });
+  assert(confettiCalls.length === 1, 'safeConfetti() invokes confetti when motion is allowed');
+  assert(confettiCalls[0]?.disableForReducedMotion === true && confettiCalls[0]?.particleCount === 50, 'safeConfetti() merges disableForReducedMotion: true');
+} finally {
+  _setConfettiFnForTest(null);
+}
+
+reset();
+const subEvents = [];
+const unsubCalm = subscribeCalmMotion((reduced) => subEvents.push(reduced));
+const unsubOsWatch = watchOsReducedMotion();
+toggleCalmMotion();
+toggleCalmMotion();
+setOs(true);
+setOs(false);
+assert(
+  subEvents.length === 4 && subEvents[0] === true && subEvents[1] === false && subEvents[2] === true && subEvents[3] === false,
+  'subscribeCalmMotion() fires on toggleCalmMotion() and watchOsReducedMotion() changes'
+);
+unsubCalm();
+toggleCalmMotion();
+assert(subEvents.length === 4, 'subscribeCalmMotion() unsubscribe stops further notifications');
+unsubOsWatch();
+
+console.log('\n--- 10. Reduced-motion canvas pausing on createCanvasAnimationLoop and all three companion controllers ---');
+reset();
+{
+  const origRaf = globalThis.requestAnimationFrame;
+  const origCancel = globalThis.cancelAnimationFrame;
+  const pendingRaf = new Map();
+  let nextRafId = 1;
+  globalThis.requestAnimationFrame = (cb) => {
+    const id = nextRafId++;
+    pendingRaf.set(id, cb);
+    return id;
+  };
+  globalThis.cancelAnimationFrame = (id) => {
+    pendingRaf.delete(id);
+  };
+
+  const noop = () => {};
+  const createStubCtx = () => new Proxy({}, {
+    get(_target, prop) {
+      if (prop === 'createRadialGradient' || prop === 'createLinearGradient') {
+        return () => ({ addColorStop: noop });
+      }
+      return noop;
+    }
+  });
+  const createStubCanvas = () => ({
+    width: 240,
+    height: 240,
+    getContext: () => createStubCtx(),
+    addEventListener: noop,
+    removeEventListener: noop,
+    getBoundingClientRect: () => ({ left: 0, top: 0, width: 240, height: 240 })
+  });
+
+  try {
+    // 10a. createCanvasAnimationLoop({ pauseOnReducedMotion: true })
+    localStorage.setItem(CALM_MOTION_STORAGE_KEY, 'on');
+    let staticDraws = 0;
+    let animDraws = 0;
+    const loop = createCanvasAnimationLoop({
+      pauseOnReducedMotion: true,
+      onFrame: () => { animDraws++; },
+      onStaticFrame: () => { staticDraws++; }
+    });
+    loop.start();
+    assert(staticDraws === 1 && animDraws === 0 && loop.isRunning === false && loop.rafId === null && pendingRaf.size === 0,
+      'createCanvasAnimationLoop draws 1 static frame with 0 pending RAF when Calm Motion is on');
+    toggleCalmMotion(); // off
+    assert(loop.isRunning === true && loop.rafId !== null && pendingRaf.size === 1,
+      'createCanvasAnimationLoop resumes RAF when Calm Motion is toggled off');
+    toggleCalmMotion(); // on
+    assert(staticDraws === 2 && loop.isRunning === false && loop.rafId === null && pendingRaf.size === 0,
+      'createCanvasAnimationLoop pauses immediately and cancels RAF when Calm Motion is toggled on');
+    loop.stop();
+    toggleCalmMotion(); // off again after stop
+    assert(loop.isRunning === false && pendingRaf.size === 0,
+      'createCanvasAnimationLoop unsubscribes on stop()');
+
+    // 10b. PetSkeletalFaceCanvas
+    reset();
+    localStorage.setItem(CALM_MOTION_STORAGE_KEY, 'on');
+    const face = new PetSkeletalFaceCanvas(createStubCanvas(), { petId: 'rex' });
+    let faceRenders = 0;
+    const origFaceRender = face.render.bind(face);
+    face.render = () => { faceRenders++; origFaceRender(); };
+    assert(face.isRunning === false && face.rafId === null && pendingRaf.size === 0,
+      'PetSkeletalFaceCanvas holds 0 pending RAF while Calm Motion is active');
+    face.applyDragOffset(12, 6);
+    assert(faceRenders === 1 && pendingRaf.size === 0,
+      'PetSkeletalFaceCanvas redraws single frame on interaction without restarting RAF');
+    toggleCalmMotion(); // off
+    assert(face.isRunning === true && face.rafId !== null && pendingRaf.size === 1,
+      'PetSkeletalFaceCanvas resumes RAF when Calm Motion is toggled off');
+    toggleCalmMotion(); // on
+    assert(face.isRunning === false && face.rafId === null && pendingRaf.size === 0,
+      'PetSkeletalFaceCanvas pauses immediately when Calm Motion is toggled on');
+    face.destroy();
+    toggleCalmMotion(); // off after destroy
+    assert(face.isRunning === false && pendingRaf.size === 0,
+      'PetSkeletalFaceCanvas destroy() unsubscribes from Calm Motion');
+
+    // 10c. PetSanctuaryCanvas
+    reset();
+    localStorage.setItem(CALM_MOTION_STORAGE_KEY, 'on');
+    const mount = document.createElement('div');
+    mount.getBoundingClientRect = () => ({ width: 600, height: 480 });
+    const origCreateEl = document.createElement.bind(document);
+    document.createElement = (tag) => {
+      const el = origCreateEl(tag);
+      if (tag === 'canvas') {
+        el.getContext = () => createStubCtx();
+        el.getBoundingClientRect = () => ({ left: 0, top: 0, width: 600, height: 480 });
+      }
+      return el;
+    };
+    let sanctuary;
+    try {
+      sanctuary = new PetSanctuaryCanvas(mount, { petId: '1' });
+    } finally {
+      document.createElement = origCreateEl;
+    }
+    let sanctuaryRenders = 0;
+    const origSanctuaryRender = sanctuary.render.bind(sanctuary);
+    sanctuary.render = () => { sanctuaryRenders++; origSanctuaryRender(); };
+    assert(sanctuary.isRunning === false && sanctuary.rafId === null && pendingRaf.size === 0,
+      'PetSanctuaryCanvas holds 0 pending RAF while Calm Motion is active');
+    sanctuary.setPetId('2');
+    assert(sanctuaryRenders === 1 && pendingRaf.size === 0,
+      'PetSanctuaryCanvas redraws single frame on interaction without restarting RAF');
+    toggleCalmMotion(); // off
+    assert(sanctuary.isRunning === true && sanctuary.rafId !== null && pendingRaf.size === 1,
+      'PetSanctuaryCanvas resumes RAF when Calm Motion is toggled off');
+    toggleCalmMotion(); // on
+    assert(sanctuary.isRunning === false && sanctuary.rafId === null && pendingRaf.size === 0,
+      'PetSanctuaryCanvas pauses immediately when Calm Motion is toggled on');
+    sanctuary.destroy();
+    toggleCalmMotion(); // off after destroy
+    assert(sanctuary.isRunning === false && pendingRaf.size === 0,
+      'PetSanctuaryCanvas destroy() unsubscribes from Calm Motion');
+
+    // 10d. Pet3DInteractiveCanvas
+    reset();
+    localStorage.setItem(CALM_MOTION_STORAGE_KEY, 'on');
+    const pet3d = new Pet3DInteractiveCanvas(createStubCanvas(), { petId: 'rex', stage: 1 });
+    let pet3dDraws = 0;
+    const origPet3dDraw = pet3d.draw.bind(pet3d);
+    pet3d.draw = () => { pet3dDraws++; origPet3dDraw(); };
+    assert(pet3d.isRunning === false && pet3d.rafId === null && pendingRaf.size === 0,
+      'Pet3DInteractiveCanvas holds 0 pending RAF while Calm Motion is active');
+    pet3d.triggerHop();
+    assert(pet3dDraws === 1 && pendingRaf.size === 0,
+      'Pet3DInteractiveCanvas redraws single frame on interaction without restarting RAF');
+    toggleCalmMotion(); // off
+    assert(pet3d.isRunning === true && pet3d.rafId !== null && pendingRaf.size === 1,
+      'Pet3DInteractiveCanvas resumes RAF when Calm Motion is toggled off');
+    toggleCalmMotion(); // on
+    assert(pet3d.isRunning === false && pet3d.rafId === null && pendingRaf.size === 0,
+      'Pet3DInteractiveCanvas pauses immediately when Calm Motion is toggled on');
+    pet3d.destroy();
+    toggleCalmMotion(); // off after destroy
+    assert(pet3d.isRunning === false && pendingRaf.size === 0,
+      'Pet3DInteractiveCanvas destroy() unsubscribes from Calm Motion');
+  } finally {
+    if (origRaf === undefined) delete globalThis.requestAnimationFrame;
+    else globalThis.requestAnimationFrame = origRaf;
+    if (origCancel === undefined) delete globalThis.cancelAnimationFrame;
+    else globalThis.cancelAnimationFrame = origCancel;
+    reset();
+  }
+}
+
+console.log('\n--- 11. Static lint guard (scripts/check_reduced_motion.mjs) ---');
+assert(scanReducedMotion().length === 0, 'scanReducedMotion() reports zero violations in src/');
+assert(
+  scanReducedMotionSource("import confetti from 'canvas-confetti';", 'src/views/FakeView.js').length === 1,
+  'Lint guard flags direct canvas-confetti import outside allowlist'
+);
+assert(
+  scanReducedMotionSource("import confetti from 'canvas-confetti';", 'src/utils/safeConfetti.js').length === 0,
+  'Lint guard allows canvas-confetti import in src/utils/safeConfetti.js'
+);
+assert(
+  scanReducedMotionSource("window.confetti({ particleCount: 10 });", 'src/views/FakeView.js').length === 1,
+  'Lint guard flags window.confetti usage'
+);
+assert(
+  scanReducedMotionSource("el.scrollIntoView({ behavior: 'smooth' });", 'src/views/FakeView.js').length === 1,
+  'Lint guard flags hardcoded behavior: \'smooth\''
+);
 
 console.log('\n=============================================');
 console.log(`TEST RESULTS: ${passed} PASSED, ${failed} FAILED`);

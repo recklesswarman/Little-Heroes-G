@@ -1,7 +1,7 @@
 import { store } from '../state/store.js';
 import { Sound } from '../audio/sfx.js';
 import { speakRex } from '../services/voiceService.js';
-import confetti from 'canvas-confetti';
+import { safeConfetti as confetti } from '../utils/safeConfetti.js';
 import { renderIcon } from '../utils/icon.js';
 import { modalDialogAttrs } from '../utils/modalDialogA11y.js';
 

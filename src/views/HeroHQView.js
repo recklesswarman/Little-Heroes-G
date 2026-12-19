@@ -6,7 +6,7 @@ import { escapeHtml } from '../utils/escapeHtml.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
 import { renderInlineModel } from '../utils/inlineModel.js';
 import { speakRex } from '../services/voiceService.js';
-import confetti from 'canvas-confetti';
+import { safeConfetti as confetti } from '../utils/safeConfetti.js';
 import { renderRewardImage } from '../utils/rewardGraphics.js';
 import { DIGITAL_REWARDS_CATALOG } from '../data/digitalRewardsCatalog.js';
 import {

@@ -4,8 +4,8 @@
 
 import { Sound } from '../audio/sfx.js';
 import { speakRex } from './voiceService.js';
-import confetti from 'canvas-confetti';
-import { ignoreExpectedError } from './telemetryService.js';
+import { safeConfetti } from '../utils/safeConfetti.js';
+import { createCanvasAnimationLoop } from '../utils/canvasAnimationLoop.js';
 import { isWebGLSupported } from '../utils/webglSupport.js';
 
 export { isWebGLSupported };
@@ -255,34 +255,66 @@ export class Pet3DInteractiveCanvas {
     this.isDragging = false;
     this.lastPointerX = 0;
     this.lastPointerY = 0;
-    this.animFrameId = null;
+    this.animationLoop = createCanvasAnimationLoop({
+      maxDt: 32,
+      unit: 'ms',
+      pauseOnReducedMotion: true,
+      onFrame: () => {
+        this.updatePhysics();
+        this.draw();
+      },
+      onStaticFrame: () => {
+        this.tailWag = 0;
+        this.draw();
+      }
+    });
 
     this.bindEvents();
     this.startLoop();
   }
 
+  get isRunning() {
+    return this.animationLoop.isRunning;
+  }
+
+  get rafId() {
+    return this.animationLoop.rafId;
+  }
+
+  get animFrameId() {
+    return this.animationLoop.rafId;
+  }
+
+  renderIfPaused() {
+    if (this.animationLoop && !this.isRunning) {
+      this.draw();
+    }
+  }
+
   setStage(newStage) {
     this.stage = Math.max(1, Math.min(3, newStage));
     this.stageData = this.profile.stages[this.stage] || this.profile.stages[1];
+    this.renderIfPaused();
   }
 
   setPetId(petId) {
     this.petId = petId;
     this.profile = getPet3DProfile(this.petId);
     this.stageData = this.profile.stages[this.stage] || this.profile.stages[1];
+    this.renderIfPaused();
   }
 
   bindEvents() {
     const el = this.canvas;
 
-    el.addEventListener('pointerdown', (e) => {
+    this._onPointerDown = (e) => {
       this.isDragging = true;
       this.lastPointerX = e.clientX;
       this.lastPointerY = e.clientY;
       this.handlePointerTap(e);
-    });
+    };
 
-    window.addEventListener('pointermove', (e) => {
+    this._onPointerMove = (e) => {
       if (!this.isDragging) return;
       const dx = e.clientX - this.lastPointerX;
       const dy = e.clientY - this.lastPointerY;
@@ -291,15 +323,25 @@ export class Pet3DInteractiveCanvas {
 
       this.targetRotationY += dx * 0.015;
       this.targetRotationX = Math.max(-0.4, Math.min(0.4, this.targetRotationX + dy * 0.01));
-    });
+      if (!this.isRunning) {
+        this.rotationY = this.targetRotationY;
+        this.rotationX = this.targetRotationX;
+        this.draw();
+      }
+    };
 
-    window.addEventListener('pointerup', () => {
+    this._onPointerUp = () => {
       this.isDragging = false;
-    });
+    };
 
-    window.addEventListener('pointercancel', () => {
-      this.isDragging = false;
-    });
+    if (el && typeof el.addEventListener === 'function') {
+      el.addEventListener('pointerdown', this._onPointerDown);
+    }
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      window.addEventListener('pointermove', this._onPointerMove);
+      window.addEventListener('pointerup', this._onPointerUp);
+      window.addEventListener('pointercancel', this._onPointerUp);
+    }
   }
 
   handlePointerTap(e) {
@@ -345,8 +387,11 @@ export class Pet3DInteractiveCanvas {
       });
     }
 
+    this.renderIfPaused();
+
     setTimeout(() => {
       this.isScratching = false;
+      this.renderIfPaused();
     }, 1200);
 
     this.onAction('scratch', { petName: this.profile.name });
@@ -357,12 +402,14 @@ export class Pet3DInteractiveCanvas {
     this.isBackflipping = true;
     Sound.boing();
     this.flipAngle = 0;
+    this.renderIfPaused();
     this.onAction('tickle', { petName: this.profile.name });
   }
 
   triggerHop() {
     this.bounceY = -35;
     Sound.pop();
+    this.renderIfPaused();
     this.onAction('hop', { petName: this.profile.name });
   }
 
@@ -376,6 +423,7 @@ export class Pet3DInteractiveCanvas {
       type: snackType,
       rotation: 0
     });
+    this.renderIfPaused();
   }
 
   triggerBathScrub(x, y) {
@@ -390,6 +438,7 @@ export class Pet3DInteractiveCanvas {
         opacity: 0.9
       });
     }
+    this.renderIfPaused();
   }
 
   triggerRinseBubbles() {
@@ -399,6 +448,7 @@ export class Pet3DInteractiveCanvas {
       b.vy = 8;
       b.vx += (Math.random() - 0.5) * 4;
     });
+    this.renderIfPaused();
   }
 
   triggerEvolutionMorph(newStage) {
@@ -425,30 +475,28 @@ export class Pet3DInteractiveCanvas {
     this.isBackflipping = true;
     this.setStage(newStage);
 
-    try {
-      confetti({
-        particleCount: 80,
-        spread: 90,
-        origin: { y: 0.6 }
-      });
-    } catch (e) { ignoreExpectedError('confetti unavailable; the celebration is optional', e); }
+    safeConfetti({
+      particleCount: 80,
+      spread: 90,
+      origin: { y: 0.6 }
+    });
   }
 
   startLoop() {
-    const req = typeof window !== 'undefined' && window.requestAnimationFrame ? window.requestAnimationFrame.bind(window) : (cb) => setTimeout(cb, 16);
-    const render = () => {
-      this.updatePhysics();
-      this.draw();
-      this.animFrameId = req(render);
-    };
-    this.animFrameId = req(render);
+    this.animationLoop.start();
   }
 
   destroy() {
-    if (this.animFrameId) {
-      const cancel = typeof window !== 'undefined' && window.cancelAnimationFrame ? window.cancelAnimationFrame.bind(window) : clearTimeout;
-      cancel(this.animFrameId);
-      this.animFrameId = null;
+    this.animationLoop.stop();
+    if (this.canvas && typeof this.canvas.removeEventListener === 'function' && this._onPointerDown) {
+      this.canvas.removeEventListener('pointerdown', this._onPointerDown);
+    }
+    if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+      if (this._onPointerMove) window.removeEventListener('pointermove', this._onPointerMove);
+      if (this._onPointerUp) {
+        window.removeEventListener('pointerup', this._onPointerUp);
+        window.removeEventListener('pointercancel', this._onPointerUp);
+      }
     }
   }
 

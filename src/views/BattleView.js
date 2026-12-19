@@ -3,7 +3,6 @@ import { store } from '../state/store.js';
 import { Sound } from '../audio/sfx.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
-import confetti from 'canvas-confetti';
 import { voicePrompts } from '../utils/voicePrompts.js';
 import { HYGIENE_BOSSES, DENTAL_BADGES, DENTAL_QUADRANTS, getDentalQuadrant, SUGAR_ATTACK_HAZARDS, getSugarHazardById } from '../data/hygieneBossesData.js';
 import { brushAudioAnalyzer } from '../audio/brushAudioAnalyzer.js';
@@ -3112,7 +3111,7 @@ function concludeVictory() {
 
     // Trigger 3D Cleanse Victory Transformation Sequence
     hanaBattle3DService.onCleanseVictory();
-    confetti({ particleCount: 80, spread: 80, origin: { y: 0.6 } });
+    safeConfetti({ particleCount: 80, spread: 80, origin: { y: 0.6 } });
 
     const boss = getBattleBoss(selectedBossId);
     const avgCadence = cadenceSamples.length > 0
