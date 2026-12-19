@@ -3,7 +3,6 @@ import { store } from '../state/store.js';
 import { Sound } from '../audio/sfx.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
-import confetti from 'canvas-confetti';
 import { voicePrompts } from '../utils/voicePrompts.js';
 import { HYGIENE_BOSSES, DENTAL_BADGES, DENTAL_QUADRANTS, getDentalQuadrant, SUGAR_ATTACK_HAZARDS, getSugarHazardById } from '../data/hygieneBossesData.js';
 import { brushAudioAnalyzer } from '../audio/brushAudioAnalyzer.js';
@@ -17,9 +16,12 @@ import { renderIcon, renderIconButton } from '../utils/icon.js';
 import { resolveSettingValue } from '../data/parentSettingsSchema.js';
 import { sensorPermissionService } from '../services/sensorPermissionService.js';
 import { renderPermissionPrimerCard } from '../components/PermissionPrimerCard.js';
+import { applyCanvasAccessibility, bindCanvasKeydown } from '../utils/canvasAccessibility.js';
 import { resolveHeroPersonalization, formatInterestEncouragement } from '../../shared/heroPersonalization.js';
 import { renderToggleGroup, announceStatus } from '../utils/ariaControls.js';
 import { battleMediaController } from '../services/battleMediaController.js';
+
+let battleCanvasKeydownCleanup = null;
 
 // How long a brushing battle lasts. A boss crafted in the Studio keeps the
 // length the parent picked for it; every other boss uses the household default
@@ -738,7 +740,7 @@ export function renderBattleView() {
     <div class="relative w-full h-[calc(100vh-64px)] min-h-[540px] overflow-hidden bg-linear-to-b from-[#0f172a] via-[#1e1b4b] to-[#081a2e] text-white font-headline select-none">
       
       <!-- ================= 1. FULL VIEWPORT 3D WEBGL ARENA CANVAS ================= -->
-      <canvas id="battle-webgl-canvas" class="absolute inset-0 w-full h-full z-0 block cursor-crosshair"></canvas>
+      <canvas id="battle-webgl-canvas" tabindex="0" role="application" aria-label="Toothbrush battle arena. Press Space or Enter to deflect falling sugar attacks and sweep Sweet-Tooth sprites." class="absolute inset-0 w-full h-full z-0 block cursor-crosshair focus-visible:ring-2 focus-visible:ring-cyan-400"></canvas>
 
       <!-- ================= 1B. PULSING DIRECTIONAL ARROW -- POINTS AT THE NEXT ZONE TO BRUSH ================= -->
       ${activeQuad.brushPosition ? `
@@ -961,9 +963,15 @@ export function renderBattleView() {
               </div>
 
               <!-- Center: Manual Scrub Fallback Trigger (camera-off mode) -->
-              <button id="fallback-scrub-btn" class="${isCameraActive ? 'hidden' : 'flex'} flex-1 min-w-0 min-h-[48px] items-center justify-center gap-1.5 bg-linear-to-r from-emerald-400 to-cyan-400 hover:brightness-110 text-slate-950 font-black text-xs sm:text-sm tracking-wide px-3 py-2.5 rounded-full border-2 border-white/60 shadow-[0_4px_18px_rgba(16,185,129,0.5)] active:scale-95 transition-all cursor-pointer">
-                <span>🪥</span>
+              <button id="fallback-scrub-btn" type="button" class="${isCameraActive ? 'hidden' : 'flex'} flex-1 min-w-0 min-h-[48px] items-center justify-center gap-1.5 bg-linear-to-r from-emerald-400 to-cyan-400 hover:brightness-110 text-slate-950 font-black text-xs sm:text-sm tracking-wide px-3 py-2.5 rounded-full border-2 border-white/60 shadow-[0_4px_18px_rgba(16,185,129,0.5)] active:scale-95 transition-all cursor-pointer focus-visible:ring-2 focus-visible:ring-cyan-400">
+                <span aria-hidden="true">🪥</span>
                 <span>SCRUB!</span>
+              </button>
+
+              <!-- Docked Single-Pointer Deflect & Sweep Button (WCAG 2.2 SC 2.1.1 & 2.5.7) -->
+              <button id="battle-deflect-sweep-btn" type="button" title="Deflect sugar attacks and sweep Sweet-Tooth sprites (Space or Enter)" aria-label="Deflect and Sweep" class="flex flex-1 min-w-[44px] min-h-[48px] items-center justify-center gap-1.5 bg-[#0d1523]/95 hover:bg-[#142033] text-amber-300 font-black text-xs sm:text-sm tracking-wide px-3 py-2 rounded-2xl border-2 border-amber-400/70 shadow-[0_4px_16px_rgba(245,158,11,0.3)] active:scale-95 transition-all cursor-pointer focus-visible:ring-2 focus-visible:ring-cyan-400">
+                <span aria-hidden="true">🛡️</span>
+                <span>DEFLECT &amp; SWEEP</span>
               </button>
 
               <!-- Right: Minty Shield Button + Horizontal Charge Bar -->
@@ -3384,7 +3392,7 @@ function concludeVictory() {
 
     // Trigger 3D Cleanse Victory Transformation Sequence
     hanaBattle3DService.onCleanseVictory();
-    confetti({ particleCount: 80, spread: 80, origin: { y: 0.6 } });
+    safeConfetti({ particleCount: 80, spread: 80, origin: { y: 0.6 } });
 
     const boss = getBattleBoss(selectedBossId);
     const avgCadence = cadenceSamples.length > 0
@@ -3482,6 +3490,10 @@ function stopBattleSensorsAndTimers() {
   if (typeof Sound?.speedUpBattleRhythm === 'function') Sound.speedUpBattleRhythm(false);
   isFinaleSpeedActive = false;
   isPointerScrubbing = false;
+  if (typeof battleCanvasKeydownCleanup === 'function') {
+    battleCanvasKeydownCleanup();
+    battleCanvasKeydownCleanup = null;
+  }
   mintyShieldActive = false;
   mintyShieldRemainingSec = 0;
   hanaBattle3DService.setStickyResidueState?.({ active: false, intensity: 0 });
@@ -3734,8 +3746,85 @@ export function attachBattleListeners() {
   });
 
   // 5. Interactive Canvas Tap & Pointer-Drag Scrubbing (Sugar attack deflection & Non-Camera Scrubbing)
+  if (typeof battleCanvasKeydownCleanup === 'function') {
+    battleCanvasKeydownCleanup();
+    battleCanvasKeydownCleanup = null;
+  }
+
   const canvas = document.getElementById('battle-webgl-canvas');
+
+  const performAccessibleDeflectAndSweep = () => {
+    if (!isBattleRunning || isBattlePaused || battlePhase !== 'brush') return false;
+    const canvasW = hanaBattle3DService.width || canvas?.width || 600;
+    const canvasH = hanaBattle3DService.height || canvas?.height || 420;
+
+    // 1. Deflect nearest active sugar attack bomb (if any) or check center
+    const activeBombs = Array.isArray(hanaBattle3DService.caramelBombs)
+      ? hanaBattle3DService.caramelBombs.filter((b) => b && !b.deflected)
+      : [];
+    const targetBomb = activeBombs[0] || null;
+    const bombX = typeof targetBomb?.x === 'number' ? targetBomb.x : canvasW * 0.5;
+    const bombY = typeof targetBomb?.y === 'number' ? targetBomb.y : canvasH * 0.5;
+
+    const deflected = typeof hanaBattle3DService.checkAndDeflectBombAt === 'function'
+      ? hanaBattle3DService.checkAndDeflectBombAt(bombX, bombY)
+      : false;
+
+    if (deflected) {
+      if (typeof Sound?.tap === 'function') Sound.tap();
+      if (typeof Sound?.sparkle === 'function') Sound.sparkle();
+      showComicHit('DEFLECTED! 🛡️✨');
+      if (isDeflectFlurryActive) {
+        triggerDeflectSuccess();
+      } else {
+        currentCombo += 2;
+      }
+    }
+
+    // 2. Run a circular scrub sweep targeting active Sweet-Tooth sprites (or center)
+    if (typeof hanaBattle3DService.registerCircularScrubSweep === 'function') {
+      const sprites = Array.isArray(hanaBattle3DService.sweetToothSprites)
+        ? hanaBattle3DService.sweetToothSprites
+        : [];
+      if (sprites.length > 0) {
+        spritesSpawnedCount = Math.max(spritesSpawnedCount, sprites.length);
+      }
+      const targetSprite = sprites[0] || null;
+      const sweepX = typeof targetSprite?.x === 'number' ? targetSprite.x : canvasW * 0.5;
+      const sweepY = typeof targetSprite?.y === 'number' ? targetSprite.y : canvasH * 0.5;
+      const cleared = hanaBattle3DService.registerCircularScrubSweep(sweepX, sweepY, 120);
+      if (Array.isArray(cleared) && cleared.length > 0 && (hanaBattle3DService.sweetToothSprites || []).length === 0) {
+        spritesClearedNoDamage = true;
+      }
+    }
+
+    // 3. Register manual scrub progress
+    lastPointerScrubAt = Date.now();
+    const activeQuad = getDentalQuadrant(secondsRemaining, totalDuration);
+    const manualSnap = brushVisionTracker.recordManualInput(activeQuad.id, lastPointerScrubAt);
+    handleScrubHit(activeQuad, 'manual', manualSnap);
+    return true;
+  };
+
   if (canvas) {
+    applyCanvasAccessibility(canvas, {
+      label: 'Toothbrush battle arena. Press Space or Enter to deflect falling sugar attacks and sweep Sweet-Tooth sprites.'
+    });
+
+    battleCanvasKeydownCleanup = bindCanvasKeydown(
+      canvas,
+      (e) => {
+        if (!isBattleRunning || isBattlePaused || battlePhase !== 'brush') return;
+        const key = e.key;
+        const code = e.code;
+        if (key === ' ' || code === 'Space' || key === 'Enter' || code === 'Enter') {
+          if (e.preventDefault) e.preventDefault();
+          performAccessibleDeflectAndSweep();
+        }
+      },
+      { target: canvas }
+    );
+
     canvas.addEventListener('pointerdown', (e) => {
       if (isBattleRunning && !isBattlePaused && battlePhase === 'brush') {
         isPointerScrubbing = true;
@@ -3884,6 +3973,13 @@ export function attachBattleListeners() {
       const activeQuad = getDentalQuadrant(secondsRemaining, totalDuration);
       const manualSnap = brushVisionTracker.recordManualInput(activeQuad.id, lastPointerScrubAt);
       handleScrubHit(activeQuad, 'manual', manualSnap);
+    });
+  }
+
+  const deflectSweepBtn = document.getElementById('battle-deflect-sweep-btn');
+  if (deflectSweepBtn) {
+    deflectSweepBtn.addEventListener('click', () => {
+      performAccessibleDeflectAndSweep();
     });
   }
 

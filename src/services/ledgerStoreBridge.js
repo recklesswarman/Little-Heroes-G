@@ -120,9 +120,11 @@ function _isRewardRequest(req) {
   return req.kind === 'reward' || req.type === 'reward_redemption' || Boolean(req.holdId);
 }
 
-function _showLedgerMessage(store, title, message) {
+function _showLedgerMessage(store, title, message, tone = 'warning', icon = 'info') {
   try {
-    if (typeof store?.showReward === 'function') store.showReward(title, message, 0, 0, null, 'info');
+    if (typeof store?.showNotice === 'function') {
+      store.showNotice({ title, message, tone, icon });
+    }
   } catch (err) { ignoreExpectedError('ledger_message_toast', err); }
 }
 
@@ -148,7 +150,7 @@ function _wrap(store, methodName, authoritativeHandler) {
     // moves balances may run: the legacy copy is already snapshotted and the
     // wallets don't exist yet.
     if (getLedgerMode() === 'migrating') {
-      _showLedgerMessage(this, 'One moment! ⏳', 'Your family\'s rewards are being updated. Try again in a few minutes.');
+      _showLedgerMessage(this, 'One moment!', 'Your family\'s rewards are being updated. Try again in a few minutes.', 'info', 'hourglass_top');
       return Promise.resolve({ success: false, error: 'ledger_migrating' });
     }
     return authoritativeHandler.call(this, original, ...args);
@@ -214,7 +216,7 @@ function _wrapShadow(store, methodName, serverHandler, { always = false } = {}) 
       return original.apply(this, args);
     }
     if (getLedgerMode() === 'migrating') {
-      _showLedgerMessage(this, 'One moment! ⏳', 'Your family\'s rewards are being updated. Try again in a few minutes.');
+      _showLedgerMessage(this, 'One moment!', 'Your family\'s rewards are being updated. Try again in a few minutes.', 'info', 'hourglass_top');
       return { success: false, error: 'ledger_migrating' };
     }
     const shadow = runInShadow(this, original, args);
@@ -303,10 +305,10 @@ export function attachLedgerBridge(store) {
   ledgerClient.onRunError(({ action, err }) => {
     if (isLegacyLedger()) return;
     console.warn('[ledgerBridge] ledger call refused:', action, err?.code || err?.message);
-    _showLedgerMessage(store, 'Hmm, that didn\'t work 🤔', _friendlyLedgerError(err));
+    _showLedgerMessage(store, 'Hmm, that didn\'t work', _friendlyLedgerError(err), 'error', 'error');
   });
   ledgerClient.onOutboxExpired((entry) => {
-    _showLedgerMessage(store, 'Couldn\'t save a change', `A change from this device (${entry?.action || 'update'}) couldn't reach the server for 24 hours and was dropped.`);
+    _showLedgerMessage(store, 'Couldn\'t save a change', `A change from this device (${entry?.action || 'update'}) couldn't reach the server for 24 hours and was dropped.`, 'warning', 'warning');
   });
 
   // Keep UI and store state in sync whenever authoritative walletService listeners update
