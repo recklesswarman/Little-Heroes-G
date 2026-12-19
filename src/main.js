@@ -44,7 +44,7 @@ import { registerServiceWorker } from './pwa/registerServiceWorker.js';
 import { initInstallPromptCapture } from './pwa/installPrompt.js';
 import { reportError, flushQueuedErrors, ignoreExpectedError } from './services/telemetryService.js';
 import { destroyActiveCanvas } from './utils/activeViewCanvasRegistry.js';
-import { isExistingActiveHousehold, usableHouseholdCode } from './utils/householdHeuristics.js';
+import { isExistingActiveHousehold, isActiveOnboardingStep, usableHouseholdCode } from './utils/householdHeuristics.js';
 import {
   initModalDialogA11y,
   captureFocusBeforeRender,
@@ -264,7 +264,7 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
 
   // Auto-heal active household devices if valid household signals exist locally AND not revoked
   const isExistingHouseholdDevice = !isRevoked && isExistingActiveHousehold(state);
-  const isInOnboardingFlow = state.householdSetupStep === 'choice' || state.householdSetupStep === 'create' || state.householdSetupStep === 'join';
+  const isInOnboardingFlow = isActiveOnboardingStep(state.householdSetupStep);
 
   if ((!state.isAuthenticated || !state.isHouseholdConfigured) && isExistingHouseholdDevice && !isInOnboardingFlow) {
     state.isAuthenticated = true;
