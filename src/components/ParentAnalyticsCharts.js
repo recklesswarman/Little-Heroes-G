@@ -38,6 +38,7 @@ export function loadEcharts() {
         components.MarkPointComponent,
         components.DataZoomComponent,
         components.VisualMapComponent,
+        components.AriaComponent,
         renderers.CanvasRenderer
       ]);
       return core;
@@ -63,12 +64,170 @@ let windowResizeListener = null;
 // Bumped by every dispose, so a draw that was waiting for ECharts to download knows it is out of date.
 let chartsGeneration = 0;
 
+function buildRoutineConsistencyDescription({ dates = [], completionRates = [], streaks = [], milestones = [], is30d = false } = {}) {
+  const daysCount = dates.length || (is30d ? 30 : 7);
+  const timeframeLabel = is30d ? '30-day' : '7-day';
+  const avgRate = completionRates.length > 0
+    ? Math.round(completionRates.reduce((sum, v) => sum + (Number(v) || 0), 0) / completionRates.length)
+    : 0;
+  const latestStreak = streaks.length > 0 ? (Number(streaks[streaks.length - 1]) || 0) : 0;
+  const peakStreak = streaks.length > 0 ? Math.max(...streaks.map(v => Number(v) || 0)) : 0;
+  const milestoneNames = Array.isArray(milestones) && milestones.length > 0
+    ? milestones.map(m => m.name || m.value).filter(Boolean).join(', ')
+    : 'none yet';
+
+  return `${timeframeLabel} routine consistency and streak milestones chart across ${daysCount} days. Average daily completion rate: ${avgRate}% (target 80%+). Active streak: ${latestStreak} ${latestStreak === 1 ? 'day' : 'days'} (peak ${peakStreak} ${peakStreak === 1 ? 'day' : 'days'}). Milestones reached: ${milestoneNames}. Expand the daily data table below for day-by-day figures.`;
+}
+
+function buildScreenTimeBalanceDescription({ dates = [], earnedMinutes = [], redeemedMinutes = [], netBalance = [], dailyCap = 60, is30d = false } = {}) {
+  const daysCount = dates.length || (is30d ? 30 : 7);
+  const timeframeLabel = is30d ? '30-day' : '7-day';
+  const avgEarned = earnedMinutes.length > 0
+    ? Math.round(earnedMinutes.reduce((sum, v) => sum + (Number(v) || 0), 0) / earnedMinutes.length)
+    : 0;
+  const avgRedeemed = redeemedMinutes.length > 0
+    ? Math.round(redeemedMinutes.reduce((sum, v) => sum + (Number(v) || 0), 0) / redeemedMinutes.length)
+    : 0;
+  const avgNet = netBalance.length > 0
+    ? Math.round(netBalance.reduce((sum, v) => sum + (Number(v) || 0), 0) / netBalance.length)
+    : 0;
+  const capWarningDates = dates.filter((_, idx) => (Number(redeemedMinutes[idx]) || 0) >= dailyCap);
+  const capWarningSummary = capWarningDates.length > 0
+    ? `Daily cap warning: ${capWarningDates.length} ${capWarningDates.length === 1 ? 'day' : 'days'} reached or exceeded the ${dailyCap}m cap (${capWarningDates.join(', ')}).`
+    : `No days reached the ${dailyCap}m daily cap.`;
+
+  return `${timeframeLabel} screen time versus responsibility balance chart across ${daysCount} days. Average earned responsibility: ${avgEarned}m/day. Average screen time redeemed: ${avgRedeemed}m/day. Average net balance: ${avgNet >= 0 ? '+' : ''}${avgNet}m/day. Daily cap: ${dailyCap}m. ${capWarningSummary} Expand the daily data table below for day-by-day figures.`;
+}
+
+function renderRoutineDataTableDisclosure(routine) {
+  const { dates = [], completionRates = [], streaks = [], milestones = [], is30d = false } = routine || {};
+  const timeframeLabel = is30d ? '30-day' : '7-day';
+  const milestonesByIndex = new Map();
+  for (const m of (Array.isArray(milestones) ? milestones : [])) {
+    const idx = Array.isArray(m?.coord) ? m.coord[0] : -1;
+    if (idx >= 0) {
+      const existing = milestonesByIndex.get(idx) || [];
+      existing.push(m.name || m.value || 'Milestone');
+      milestonesByIndex.set(idx, existing);
+    }
+  }
+
+  const rowsHtml = dates.map((date, idx) => {
+    const rate = Number(completionRates[idx]) || 0;
+    const streak = Number(streaks[idx]) || 0;
+    const dayMilestones = milestonesByIndex.get(idx) || [];
+    const milestoneText = dayMilestones.length > 0 ? dayMilestones.join(', ') : '';
+    const milestoneCellHtml = milestoneText
+      ? `<span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold bg-secondary/15 text-secondary border border-secondary/30">${escapeHtml(milestoneText)}</span>`
+      : `<span class="text-on-surface-variant/70">None</span>`;
+
+    return `
+      <tr class="hover:bg-surface-container-high/40 transition-colors">
+        <td class="py-2 px-3 sm:px-4 font-bold text-inverse-surface whitespace-nowrap">${escapeHtml(date)}</td>
+        <td class="py-2 px-3 sm:px-4 text-right text-primary font-bold whitespace-nowrap">${escapeHtml(`${rate}%`)}</td>
+        <td class="py-2 px-3 sm:px-4 text-right text-secondary font-bold whitespace-nowrap">${escapeHtml(`${streak}d`)}</td>
+        <td class="py-2 px-3 sm:px-4 text-right whitespace-nowrap">${milestoneCellHtml}</td>
+      </tr>
+    `;
+  }).join('');
+
+  return `
+    <div class="mt-2 pt-3 border-t border-surface-container-highest">
+      <details class="group" data-analytics-table="routine">
+        <summary id="routine-data-table-summary" class="list-none [&::-webkit-details-marker]:hidden cursor-pointer w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-bold text-on-surface-variant hover:text-inverse-surface hover:bg-surface-container-high/60 transition-colors">
+          <span class="flex items-center gap-2">
+            ${renderIcon('grid_view', { className: 'text-base text-on-surface-variant' })}
+            <span>View daily data table</span>
+          </span>
+          ${renderIcon('expand_more', { className: 'text-base text-on-surface-variant transition-transform duration-200 group-open:rotate-180' })}
+        </summary>
+        <div class="mt-3 overflow-x-auto rounded-2xl border border-surface-container-highest bg-surface-container-low">
+          <table class="w-full text-left border-collapse text-xs min-w-[440px]" id="routine-daily-data-table">
+            <caption class="sr-only">${escapeHtml(`Daily routine consistency and streak milestones (${timeframeLabel} view)`)}</caption>
+            <thead>
+              <tr class="border-b border-surface-container-highest text-on-surface-variant uppercase tracking-wider text-[11px]">
+                <th scope="col" class="py-2.5 px-3 sm:px-4 font-bold">Date</th>
+                <th scope="col" class="py-2.5 px-3 sm:px-4 font-bold text-right">Completion</th>
+                <th scope="col" class="py-2.5 px-3 sm:px-4 font-bold text-right">Active Streak</th>
+                <th scope="col" class="py-2.5 px-3 sm:px-4 font-bold text-right">Milestone</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-surface-container-highest/60 tabular-nums">
+              ${rowsHtml}
+            </tbody>
+          </table>
+        </div>
+      </details>
+    </div>
+  `;
+}
+
+function renderScreenTimeDataTableDisclosure(screenTime) {
+  const { dates = [], earnedMinutes = [], redeemedMinutes = [], netBalance = [], dailyCap = 60, is30d = false } = screenTime || {};
+  const timeframeLabel = is30d ? '30-day' : '7-day';
+
+  const rowsHtml = dates.map((date, idx) => {
+    const earned = Number(earnedMinutes[idx]) || 0;
+    const redeemed = Number(redeemedMinutes[idx]) || 0;
+    const net = Number(netBalance[idx]) || 0;
+    const netLabel = `${net >= 0 ? '+' : ''}${net}m`;
+    const reachedCap = redeemed >= dailyCap;
+    const capStatusHtml = reachedCap
+      ? `<span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold bg-error-container/50 text-error border border-error/40">${escapeHtml(`Reached Cap (${dailyCap}m)`)}</span>`
+      : `<span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold bg-primary/10 text-primary border border-primary/25">Within Cap</span>`;
+
+    return `
+      <tr class="hover:bg-surface-container-high/40 transition-colors">
+        <td class="py-2 px-3 sm:px-4 font-bold text-inverse-surface whitespace-nowrap">${escapeHtml(date)}</td>
+        <td class="py-2 px-3 sm:px-4 text-right text-primary font-bold whitespace-nowrap">${escapeHtml(`${earned}m`)}</td>
+        <td class="py-2 px-3 sm:px-4 text-right text-rose-400 font-bold whitespace-nowrap">${escapeHtml(`${redeemed}m`)}</td>
+        <td class="py-2 px-3 sm:px-4 text-right ${net >= 0 ? 'text-tertiary' : 'text-secondary'} font-bold whitespace-nowrap">${escapeHtml(netLabel)}</td>
+        <td class="py-2 px-3 sm:px-4 text-right whitespace-nowrap">${capStatusHtml}</td>
+      </tr>
+    `;
+  }).join('');
+
+  return `
+    <div class="mt-2 pt-3 border-t border-surface-container-highest">
+      <details class="group" data-analytics-table="screentime">
+        <summary id="screentime-data-table-summary" class="list-none [&::-webkit-details-marker]:hidden cursor-pointer w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-bold text-on-surface-variant hover:text-inverse-surface hover:bg-surface-container-high/60 transition-colors">
+          <span class="flex items-center gap-2">
+            ${renderIcon('grid_view', { className: 'text-base text-on-surface-variant' })}
+            <span>View daily data table</span>
+          </span>
+          ${renderIcon('expand_more', { className: 'text-base text-on-surface-variant transition-transform duration-200 group-open:rotate-180' })}
+        </summary>
+        <div class="mt-3 overflow-x-auto rounded-2xl border border-surface-container-highest bg-surface-container-low">
+          <table class="w-full text-left border-collapse text-xs min-w-[500px]" id="screentime-daily-data-table">
+            <caption class="sr-only">${escapeHtml(`Daily screen time versus responsibility balance (${timeframeLabel} view, daily cap ${dailyCap}m)`)}</caption>
+            <thead>
+              <tr class="border-b border-surface-container-highest text-on-surface-variant uppercase tracking-wider text-[11px]">
+                <th scope="col" class="py-2.5 px-3 sm:px-4 font-bold">Date</th>
+                <th scope="col" class="py-2.5 px-3 sm:px-4 font-bold text-right">Earned</th>
+                <th scope="col" class="py-2.5 px-3 sm:px-4 font-bold text-right">Redeemed</th>
+                <th scope="col" class="py-2.5 px-3 sm:px-4 font-bold text-right">Net Balance</th>
+                <th scope="col" class="py-2.5 px-3 sm:px-4 font-bold text-right">Cap Status</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-surface-container-highest/60 tabular-nums">
+              ${rowsHtml}
+            </tbody>
+          </table>
+        </div>
+      </details>
+    </div>
+  `;
+}
+
 /**
  * Generates the HTML layout for the charts section.
  */
 export function renderAnalyticsChartsSection(selectedKidId = 'all', timeframe = '7d') {
   const state = store.getState() || {};
   const heroes = state.heroes || (state.selectedHero ? [state.selectedHero] : []);
+  const metrics = aggregateMetrics(selectedKidId, timeframe);
+  const routineAriaLabel = buildRoutineConsistencyDescription(metrics.routine);
+  const screenTimeAriaLabel = buildScreenTimeBalanceDescription(metrics.screenTime);
 
   const kidPillsHtml = `
     <button type="button" data-analytics-kid="all" class="analytics-kid-pill shrink-0 px-4 py-2 rounded-xl text-xs font-headline font-black transition-all ${
@@ -79,7 +238,7 @@ export function renderAnalyticsChartsSection(selectedKidId = 'all', timeframe = 
       👨‍👩‍👧‍👦 All Kids (${heroes.length})
     </button>
     ${heroes.map(h => `
-      <button type="button" data-analytics-kid="${h.id}" class="analytics-kid-pill shrink-0 px-4 py-2 rounded-xl text-xs font-headline font-black transition-all flex items-center gap-2 ${
+      <button type="button" data-analytics-kid="${escapeHtml(h.id)}" class="analytics-kid-pill shrink-0 px-4 py-2 rounded-xl text-xs font-headline font-black transition-all flex items-center gap-2 ${
         selectedKidId === h.id
           ? 'bg-secondary text-on-secondary shadow-xs'
           : 'bg-surface-container-high hover:bg-surface-bright text-on-surface-variant border border-surface-container-highest'
@@ -112,12 +271,12 @@ export function renderAnalyticsChartsSection(selectedKidId = 'all', timeframe = 
       </div>
 
       <!-- Chart 1: Routine Consistency & Streak Milestones -->
-      <div class="bg-surface-container rounded-3xl p-5 sm:p-6 border-2 border-surface-container-highest card-shadow flex flex-col gap-3">
+      <section role="region" aria-labelledby="analytics-routine-heading" class="bg-surface-container rounded-3xl p-5 sm:p-6 border-2 border-surface-container-highest card-shadow flex flex-col gap-3">
         <div class="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 border-b border-surface-container-highest pb-3">
           <div class="flex items-center gap-2.5">
             ${renderIcon('task_alt', { className: 'text-primary text-2xl', filled: true })}
             <div>
-              <h3 class="font-headline text-base font-black text-inverse-surface">Routine Consistency & Streak Milestones</h3>
+              <h3 id="analytics-routine-heading" class="font-headline text-base font-black text-inverse-surface">Routine Consistency & Streak Milestones</h3>
               <p class="text-xs text-on-surface-variant font-bold">Daily habit completion rate (%) alongside cumulative streak tracking</p>
             </div>
           </div>
@@ -125,16 +284,17 @@ export function renderAnalyticsChartsSection(selectedKidId = 'all', timeframe = 
             <span class="px-2.5 py-1 rounded-lg bg-primary/20 text-primary border border-primary/30">Target: 80%+ Daily</span>
           </div>
         </div>
-        <div id="chart-routine-consistency" class="w-full h-72 sm:h-84"></div>
-      </div>
+        <div id="chart-routine-consistency" class="w-full h-72 sm:h-84" role="img" aria-label="${escapeHtml(routineAriaLabel)}" aria-describedby="routine-data-table-summary"></div>
+        ${renderRoutineDataTableDisclosure(metrics.routine)}
+      </section>
 
       <!-- Chart 2: Screen Time vs Responsibility Balance -->
-      <div class="bg-surface-container rounded-3xl p-5 sm:p-6 border-2 border-surface-container-highest card-shadow flex flex-col gap-3">
+      <section role="region" aria-labelledby="analytics-screentime-heading" class="bg-surface-container rounded-3xl p-5 sm:p-6 border-2 border-surface-container-highest card-shadow flex flex-col gap-3">
         <div class="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 border-b border-surface-container-highest pb-3">
           <div class="flex items-center gap-2.5">
             ${renderIcon('schedule', { className: 'text-secondary text-2xl', filled: true })}
             <div>
-              <h3 class="font-headline text-base font-black text-inverse-surface">Screen Time vs. Responsibility Balance</h3>
+              <h3 id="analytics-screentime-heading" class="font-headline text-base font-black text-inverse-surface">Screen Time vs. Responsibility Balance</h3>
               <p class="text-xs text-on-surface-variant font-bold">Minutes earned through positive habits vs. redeemed media time</p>
             </div>
           </div>
@@ -142,8 +302,9 @@ export function renderAnalyticsChartsSection(selectedKidId = 'all', timeframe = 
             <span class="px-2.5 py-1 rounded-lg bg-secondary/20 text-secondary border border-secondary/30">Ratio: 2m Per Point ⭐</span>
           </div>
         </div>
-        <div id="chart-screentime-balance" class="w-full h-72 sm:h-84"></div>
-      </div>
+        <div id="chart-screentime-balance" class="w-full h-72 sm:h-84" role="img" aria-label="${escapeHtml(screenTimeAriaLabel)}" aria-describedby="screentime-data-table-summary"></div>
+        ${renderScreenTimeDataTableDisclosure(metrics.screenTime)}
+      </section>
     </div>
   `;
 }
@@ -321,8 +482,16 @@ export function aggregateMetrics(selectedKidId = 'all', timeframe = '7d') {
  * Builds ECharts configuration for Chart 1: Routine Consistency Heatmap & Trends.
  */
 export function getRoutineConsistencyOption({ dates, completionRates, streaks, milestones, is30d = false }) {
+  const description = buildRoutineConsistencyDescription({ dates, completionRates, streaks, milestones, is30d });
   const options = {
     backgroundColor: 'transparent',
+    aria: {
+      enabled: true,
+      label: {
+        enabled: true,
+        description
+      }
+    },
     tooltip: {
       trigger: 'axis',
       axisPointer: { type: 'cross', crossStyle: { color: '#94a3b8' } },
@@ -423,8 +592,16 @@ export function getRoutineConsistencyOption({ dates, completionRates, streaks, m
  * Builds ECharts configuration for Chart 2: Screen Time vs Responsibility Balance.
  */
 export function getScreenTimeBalanceOption({ dates, earnedMinutes, redeemedMinutes, netBalance, dailyCap = 60, is30d = false }) {
+  const description = buildScreenTimeBalanceDescription({ dates, earnedMinutes, redeemedMinutes, netBalance, dailyCap, is30d });
   const options = {
     backgroundColor: 'transparent',
+    aria: {
+      enabled: true,
+      label: {
+        enabled: true,
+        description
+      }
+    },
     tooltip: {
       trigger: 'axis',
       axisPointer: { type: 'shadow' },

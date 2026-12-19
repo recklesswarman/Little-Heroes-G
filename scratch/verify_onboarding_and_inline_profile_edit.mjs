@@ -36,8 +36,13 @@ global.document = {
   documentElement: { classList: { toggle: () => {} } }
 };
 
-const { store, STORAGE_KEY } = await import('../src/state/store.js');
-const { renderOnboardingWizardModal, resetOnboardingWizardDraft } = await import('../src/components/OnboardingWizardModal.js');
+const { store, STORAGE_KEY, KID_AVATARS } = await import('../src/state/store.js');
+const {
+  renderOnboardingWizardModal,
+  resetOnboardingWizardDraft,
+  getOnboardingWizardSteps,
+  isOnboardingWizardAllowedView
+} = await import('../src/components/OnboardingWizardModal.js');
 const { renderDashboardView } = await import('../src/views/DashboardView.js');
 const { renderProfileView } = await import('../src/views/ProfileView.js');
 
@@ -167,6 +172,114 @@ const cloudNew = state.heroes.find((h) => h.id === 'hero_cloud_new');
 assert.ok(cloudOld, 'cloud hero is merged in');
 assert.strictEqual(cloudOld.hasCompletedOnboarding, true, 'established cloud hero without the field counts as onboarded');
 assert.strictEqual(cloudNew?.hasCompletedOnboarding, false, 'a cloud hero explicitly not onboarded keeps the wizard');
+assert.deepStrictEqual(cloudNew?.unlockedPetIds, [], 'a cloud hero with no starter pet keeps unlockedPetIds empty');
 console.log('  ✅ PASS: Requirement 9 — Cloud heroes from before onboarding skip the wizard on a new device');
+
+// 8. AC 1 & 2: New household with avatar 7 opens at Learning Tier (Step 1 of 2), preserves state across reload
+localStorage.clear();
+store.loadState();
+const avatar7 = KID_AVATARS[6];
+assert.strictEqual(avatar7.label, 'Turbo Robot Guardian', 'Avatar 7 is Turbo Robot Guardian');
+await store.initNewHousehold({
+  familyName: 'The Explorer Family',
+  childName: 'Maya',
+  avatar: avatar7.url
+});
+state = store.getState();
+assert.strictEqual(state.selectedHero.hasCompletedOnboarding, false, 'initNewHousehold sets explicit hasCompletedOnboarding=false');
+assert.strictEqual(state.selectedHero.hasChosenStarterPet, false, 'initNewHousehold sets hasChosenStarterPet=false');
+assert.deepStrictEqual(state.selectedHero.unlockedPetIds, [], 'initNewHousehold starts with zero unlocked pets');
+assert.strictEqual(state.selectedHero.activePetId, null, 'initNewHousehold starts with activePetId=null');
+assert.strictEqual(state.selectedHero.avatar, avatar7.url, 'initNewHousehold preserves avatar 7');
+assert.deepStrictEqual(getOnboardingWizardSteps(state.selectedHero), ['tier', 'companion'], 'Household-created hero gets 2-step [tier, companion] wizard');
+
+resetOnboardingWizardDraft();
+const householdWizardHtml = renderOnboardingWizardModal();
+assert.ok(householdWizardHtml.includes('data-onboarding-step="tier"'), 'Household-created hero starts directly on Learning Tier');
+assert.ok(!householdWizardHtml.includes('>Hero Name<'), 'Skipped Hero Name step is omitted from progress bar');
+assert.ok(householdWizardHtml.includes('id="onboarding-hero-summary"'), 'Hero summary pill renders on skipped-step screen');
+assert.ok(householdWizardHtml.includes('Maya'), 'Hero summary pill shows child name');
+assert.ok(householdWizardHtml.includes('Turbo Robot Guardian'), 'Hero summary pill shows chosen avatar 7');
+assert.ok(householdWizardHtml.includes('id="onboarding-edit-hero-btn"'), 'Hero summary pill includes secondary Change button');
+
+// Reload before completion keeps hasCompletedOnboarding=false and reopens at Learning Tier
+store.loadState();
+state = store.getState();
+assert.strictEqual(state.selectedHero.hasCompletedOnboarding, false, 'Reload before completion keeps hasCompletedOnboarding=false');
+assert.strictEqual(state.selectedHero.hasChosenStarterPet, false, 'Reload before completion keeps hasChosenStarterPet=false');
+assert.deepStrictEqual(state.selectedHero.unlockedPetIds, [], 'Reload before completion keeps unlockedPetIds empty');
+assert.strictEqual(state.selectedHero.activePetId, null, 'Reload before completion keeps activePetId=null');
+resetOnboardingWizardDraft();
+const reloadedWizardHtml = renderOnboardingWizardModal();
+assert.ok(reloadedWizardHtml.includes('data-onboarding-step="tier"'), 'Reload reopens wizard at Learning Tier');
+console.log('  ✅ PASS: Acceptance Criteria 1 & 2 — Household setup starts at Learning Tier with summary pill & survives reload');
+
+// 9. AC 3: Single-pet invariant during starter adoption
+store.completeOnboarding({
+  name: 'Maya',
+  avatar: avatar7.url,
+  gameDifficulty: 'medium',
+  petId: '2'
+});
+state = store.getState();
+assert.deepStrictEqual(state.selectedHero.unlockedPetIds, ['2'], 'Adopting starter pet 2 leaves unlockedPetIds strictly ["2"]');
+assert.strictEqual(state.selectedHero.activePetId, '2', 'activePetId is "2"');
+assert.strictEqual(state.selectedHero.hasChosenStarterPet, true, 'hasChosenStarterPet is true');
+assert.strictEqual(state.selectedHero.habitatSlots, 1, 'habitatSlots is 1');
+assert.strictEqual(state.selectedHero.hasCompletedOnboarding, true, 'hasCompletedOnboarding is true');
+console.log('  ✅ PASS: Acceptance Criterion 3 — Starter pet adoption enforces single-pet invariant');
+
+// 10. AC 4 & 5: Parent Portal Add Kid stays unobstructed and sibling opens single-step First Companion on dashboard
+store.state.activeView = 'parent_portal';
+const previousHeroId = store.getState().selectedHero.id;
+const avatar9 = KID_AVATARS[8];
+const sibling = store.addHero({
+  name: 'Leo',
+  role: 'Dragon Explorer',
+  avatar: avatar9.url,
+  gameDifficulty: 'hard',
+  switchToHero: false
+});
+assert.ok(sibling && sibling.id, 'Sibling hero created');
+assert.strictEqual(store.getState().selectedHero.id, previousHeroId, 'Adding sibling from Parent Portal does not switch active hero');
+assert.strictEqual(store.getState().activeView, 'parent_portal', 'Parent Portal remains on parent_portal view');
+assert.strictEqual(renderOnboardingWizardModal(), '', 'Wizard never renders on Parent Portal');
+assert.strictEqual(isOnboardingWizardAllowedView('parent_portal'), false, 'parent_portal is blocked');
+assert.strictEqual(isOnboardingWizardAllowedView('fridge'), false, 'fridge is blocked');
+assert.strictEqual(isOnboardingWizardAllowedView('fridge_display'), false, 'fridge_display is blocked');
+assert.strictEqual(isOnboardingWizardAllowedView('kiosk'), false, 'kiosk is blocked');
+assert.strictEqual(isOnboardingWizardAllowedView('boost'), false, 'boost direct preview is blocked');
+assert.strictEqual(isOnboardingWizardAllowedView('dance_party'), false, 'dance_party direct preview is blocked');
+assert.strictEqual(isOnboardingWizardAllowedView('dashboard'), true, 'dashboard is allowed');
+
+// Switch to sibling on dashboard -> single-step First Companion
+store.state.activeView = 'dashboard';
+store.switchHero(sibling.id);
+resetOnboardingWizardDraft();
+state = store.getState();
+assert.strictEqual(state.selectedHero.name, 'Leo', 'Sibling name preserved');
+assert.strictEqual(state.selectedHero.avatar, avatar9.url, 'Sibling avatar preserved');
+assert.strictEqual(state.selectedHero.gameDifficulty, 'hard', 'Sibling learning tier preserved');
+assert.strictEqual(state.selectedHero.hasCompletedOnboarding, false, 'Sibling hasCompletedOnboarding=false');
+assert.deepStrictEqual(getOnboardingWizardSteps(state.selectedHero), ['companion'], 'Portal-created sibling gets single-step [companion] wizard');
+const siblingWizardHtml = renderOnboardingWizardModal();
+assert.ok(siblingWizardHtml.includes('data-onboarding-step="companion"'), 'Sibling wizard opens directly at First Companion');
+assert.ok(siblingWizardHtml.includes('First Companion'), 'Sibling wizard displays First Companion step');
+assert.ok(!siblingWizardHtml.includes('>Learning Tier<'), 'Sibling wizard omits Learning Tier step');
+assert.ok(siblingWizardHtml.includes('Hard (7-9)'), 'Sibling summary pill displays preserved learning tier');
+console.log('  ✅ PASS: Acceptance Criteria 4 & 5 — Parent Portal stays unobstructed and sibling opens single-step First Companion');
+
+// 11. AC 6: Fresh hero Step 1 renders all 9 preset avatars from KID_AVATARS
+localStorage.clear();
+store.loadState();
+resetOnboardingWizardDraft();
+const step1Html = renderOnboardingWizardModal();
+assert.strictEqual(KID_AVATARS.length, 9, 'KID_AVATARS has 9 presets');
+KID_AVATARS.forEach((av) => {
+  assert.ok(step1Html.includes(`aria-label="${av.label}"`), `Step 1 must render preset avatar: ${av.label}`);
+});
+assert.ok(step1Html.includes('aria-pressed="true"'), 'Active avatar is marked aria-pressed="true"');
+assert.strictEqual(Object.keys(store.getState()).length, 77, 'Store state still preserves exact 77 top-level keys');
+console.log('  ✅ PASS: Acceptance Criterion 6 — Step 1 renders all 9 preset avatars with active selection');
 
 console.log('\n🎉 ALL ONBOARDING & INLINE PROFILE EDITING TESTS PASSED!\n');
