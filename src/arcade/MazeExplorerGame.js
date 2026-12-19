@@ -538,26 +538,11 @@ export class MazeExplorerGame extends BaseArcadeGame {
   }
 
   renderHUD(ctx) {
-    ctx.save();
-    // Score Pill (Top Left)
-    ctx.fillStyle = 'rgba(9, 20, 30, 0.8)';
-    ctx.strokeStyle = '#00d2d3';
-    ctx.lineWidth = 1.5;
-    this.roundRect(ctx, 16, 12, 120, 32, 10, true, true);
-
-    ctx.fillStyle = '#ffb961';
-    ctx.font = 'bold 14px "Plus Jakarta Sans", sans-serif';
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(`⭐ ${this.score}`, 28, 28);
-
-    // Gems collected pill (Top Right)
-    ctx.fillStyle = '#10b981';
-    ctx.font = 'bold 12px "Plus Jakarta Sans", sans-serif';
-    ctx.textAlign = 'right';
     const totalGems = this.gems.length;
-    ctx.fillText(`💎 ${this.gemsCollected}/${totalGems} Gems`, this.width - 20, 28);
-
-    ctx.restore();
+    this.renderTopHud(ctx, {
+      scoreText: `⭐ ${this.score}`,
+      rightText: `💎 ${this.gemsCollected}/${totalGems} Gems`,
+      rightColor: '#10b981'
+    });
   }
 }

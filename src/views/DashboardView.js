@@ -295,7 +295,7 @@ export function renderDashboardView() {
   const xpCurrent = Number(hero?.xp) || 0;
   const xpNext = Number(hero?.xpNext) || 100;
   const xpPercent = Math.min(100, Math.max(0, (xpCurrent / xpNext) * 100));
-  const activeExpeditions = state.activeExpeditions || [];
+  const activeExpeditions = Array.isArray(hero?.activeExpeditions) ? hero.activeExpeditions : (state.activeExpeditions || []);
 
   // Consolidated contextual alerts (rendered only when at least one alert is active)
   const activeAlerts = [];
