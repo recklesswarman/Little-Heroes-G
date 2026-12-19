@@ -28,7 +28,7 @@ The pre-commit hook intentionally stays fast by running only staged lint/syntax/
 
 ## Local CI Verification Commands
 
-Pull requests targeting `main` run `.github/workflows/ci.yml`, which executes `workflow-lint`, `root-tests`, `root-lint-build`, `functions`, `functions-ledger`, `ledger-emulator`, and `agy-service` in parallel and aggregates all of them (including `ledger-emulator`) under the required `test` status check, so a failure in any one of them blocks the merge.
+Pull requests and Merge Queue entries (`merge_group`) targeting `main` run `.github/workflows/ci.yml`, which executes `workflow-lint`, `root-tests`, `root-lint-build`, `functions`, `functions-ledger`, `ledger-emulator`, and `agy-service` in parallel and aggregates all of them (including `ledger-emulator`) under the required `test` status check (with both `test` and `ledger-emulator` gating Merge Queue completion), so a failure in any one of them blocks the merge.
 
 Run the equivalent checks locally from the repository root before opening or updating a pull request:
 

@@ -15,33 +15,75 @@ updates:
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 5
+    groups:
+      npm-minor-and-patch:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
 
   - package-ecosystem: "npm"
     directory: "/functions"
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 5
+    groups:
+      functions-npm-minor-and-patch:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
 
   - package-ecosystem: "npm"
     directory: "/functions-ledger"
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 5
+    groups:
+      functions-ledger-npm-minor-and-patch:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
 
   - package-ecosystem: "npm"
     directory: "/cloudflare-worker"
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 5
+    groups:
+      cloudflare-worker-npm-minor-and-patch:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
 
   - package-ecosystem: "pip"
     directory: "/little-heroes-agy-service"
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 5
+    groups:
+      agy-service-pip-minor-and-patch:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
 
   - package-ecosystem: "pip"
     directory: "/scratch"
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 5
+    groups:
+      scratch-pip-minor-and-patch:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
