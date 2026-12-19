@@ -4409,6 +4409,7 @@ export function attachParentPortalListeners() {
         gameDifficulty: diff,
         coins,
         points,
+        onboardingStage: 'first_quest',
         switchToHero: false
       });
 
