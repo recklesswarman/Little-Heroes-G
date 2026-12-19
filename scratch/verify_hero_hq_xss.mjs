@@ -178,31 +178,7 @@ hq.equippedFurniture = {
 if (hq.placedFurniture) {
   hq.placedFurniture = { ...hq.equippedFurniture };
 }
-if (hero.heroHQ && typeof hero.heroHQ === 'object') {
-  hero.heroHQ.equippedFurniture = { ...hq.equippedFurniture };
-  if (hero.heroHQ.placedFurniture) {
-    hero.heroHQ.placedFurniture = { ...hq.equippedFurniture };
-  }
-  if (Array.isArray(hero.heroHQ.unlockedFurnitureIds)) {
-    hero.heroHQ.unlockedFurnitureIds = hero.heroHQ.unlockedFurnitureIds.filter((id) => id !== CANARY_BED_LOCKED_ID);
-  }
-}
-state.heroHQ.equippedFurniture = { ...hq.equippedFurniture };
-if (state.heroHQ.placedFurniture) {
-  state.heroHQ.placedFurniture = { ...hq.equippedFurniture };
-}
-state.heroHQ.unlockedFurnitureIds = (state.heroHQ.unlockedFurnitureIds || []).filter((id) => id !== CANARY_BED_LOCKED_ID);
-const heroEntry = (state.heroes || []).find((h) => h && h.id === heroId);
-if (heroEntry && heroEntry !== hero && heroEntry.heroHQ) {
-  heroEntry.heroHQ.equippedFurniture = { ...hq.equippedFurniture };
-  if (heroEntry.heroHQ.placedFurniture) {
-    heroEntry.heroHQ.placedFurniture = { ...hq.equippedFurniture };
-  }
-  if (heroEntry.heroHQ.unlockedFurnitureIds) {
-    heroEntry.heroHQ.unlockedFurnitureIds = heroEntry.heroHQ.unlockedFurnitureIds.filter((id) => id !== CANARY_BED_LOCKED_ID);
-  }
-}
-if (hq.unlockedFurnitureIds) {
+if (Array.isArray(hq.unlockedFurnitureIds)) {
   hq.unlockedFurnitureIds = hq.unlockedFurnitureIds.filter((id) => id !== CANARY_BED_LOCKED_ID);
 }
 if (hero.heroHQ && typeof hero.heroHQ === 'object') {
@@ -212,6 +188,11 @@ if (hero.heroHQ && typeof hero.heroHQ === 'object') {
   }
   hero.heroHQ.unlockedFurnitureIds = (hero.heroHQ.unlockedFurnitureIds || []).filter((id) => id !== CANARY_BED_LOCKED_ID);
 }
+state.heroHQ.equippedFurniture = { ...hq.equippedFurniture };
+if (state.heroHQ.placedFurniture) {
+  state.heroHQ.placedFurniture = { ...hq.equippedFurniture };
+}
+state.heroHQ.unlockedFurnitureIds = (state.heroHQ.unlockedFurnitureIds || []).filter((id) => id !== CANARY_BED_LOCKED_ID);
 if (state.hqFurnitureOwners && state.hqFurnitureOwners[CANARY_BED_LOCKED_ID]) {
   delete state.hqFurnitureOwners[CANARY_BED_LOCKED_ID];
 }

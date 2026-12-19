@@ -57,9 +57,14 @@ await test('starter dashboard renders focused hero banner, 3 starter quests, doc
   assert.ok(dashHtml.includes('id="dash-explore-all-btn"'), 'Explore all activities button rendered');
   assert.ok(!dashHtml.includes('Hero HQ Playroom'), 'Full dashboard sections hidden during first_quest');
 
-  // Count all <button elements across header (including Calm Motion a11y toggle) + starter dashboard + bottom nav
-  const buttonCount = (fullShellHtml.match(/<button\b/g) || []).length;
-  assert.ok(buttonCount <= 13, `Expected <= 13 total buttons in first_quest shell, got ${buttonCount}`);
+  // Count distinct visible <button> controls (excluding stretched-action card-overlay primary buttons)
+  const buttonTags = fullShellHtml.match(/<button\b[^>]*>/g) || [];
+  const visibleControlCount = buttonTags.filter((tag) => !tag.includes('stretched-action')).length;
+  assert.ok(visibleControlCount <= 13, `Expected <= 13 distinct visible buttons in first_quest shell, got ${visibleControlCount}`);
+
+  // Phone-only Gold Points chip is rendered inside the starter hero banner
+  assert.ok(dashHtml.includes('id="dash-mobile-points"'), 'Starter hero banner renders #dash-mobile-points chip');
+  assert.ok(dashHtml.includes('sm:hidden') && dashHtml.includes('Gold Points:'), 'Starter mobile Points chip uses sm:hidden and shows Gold Points label');
 
   // No internal jargon
   assert.ok(!fullShellHtml.includes('Subagent Powered'));
@@ -142,6 +147,134 @@ await test('existing localStorage save with zero progress migrates to onboarding
   localStorage.setItem(STORAGE_KEY, JSON.stringify(emptySave));
   store.reloadState();
   assert.equal(store.getOnboardingStage(), 'first_quest');
+});
+
+await test('initNewHousehold renders drink_water, clean_toys, and one toothbrush quest with exact token badges and mobile Gold Points', async () => {
+  localStorage.clear();
+  store.reloadState();
+  await store.initNewHousehold({ familyName: 'Starter Test Family', childName: 'Little Hero' });
+
+  assert.equal(store.getOnboardingStage(), 'first_quest');
+
+  const dashHtml = renderDashboardView();
+  document.body.setMockHtml(dashHtml);
+
+  const cards = document.querySelectorAll('.habit-card-item');
+  assert.equal(cards.length, 3, `Expected 3 starter quest cards, got ${cards.length}`);
+
+  const cardIds = cards.map((c) => c.getAttribute('data-habit-card-id'));
+  assert.ok(cardIds.includes('drink_water'), 'Starter quests include drink_water');
+  assert.ok(cardIds.includes('clean_toys'), 'Starter quests include clean_toys');
+  const brushCards = cardIds.filter((id) => id && id.includes('brush'));
+  assert.equal(brushCards.length, 1, `Expected exactly 1 toothbrush quest card, got ${JSON.stringify(cardIds)}`);
+  assert.ok(!cardIds.includes('brush_teeth_pm'), 'Duplicate nighttime toothbrush card is excluded from starter 3');
+
+  // Exact configured token rewards on starter cards
+  assert.ok(dashHtml.includes('+10 Tokens'), 'Hero Hydration Power-Up shows +10 Tokens');
+  assert.ok(dashHtml.includes('+20 Tokens'), 'Tidy Toys & Hero Base shows +20 Tokens');
+  assert.ok(dashHtml.includes('+15 Tokens'), 'Morning Toothbrush Quest shows +15 Tokens');
+
+  // Stretched-action primary buttons + relative z-10 inner action buttons
+  const primaryBtns = document.querySelectorAll('.habit-card-primary-btn');
+  assert.equal(primaryBtns.length, 3, 'All 3 starter cards render .habit-card-primary-btn');
+  assert.ok(primaryBtns.every((b) => (b.className || '').includes('stretched-action')), 'Starter primary buttons use .stretched-action');
+  assert.ok(cards.every((c) => (c.className || '').includes('interactive-card')), 'Starter cards use .interactive-card');
+
+  const checkBtns = document.querySelectorAll('.habit-check-btn');
+  const arBtns = document.querySelectorAll('.habit-ar-launch-btn');
+  assert.equal(checkBtns.length, 2, '2 non-battle starter cards render .habit-check-btn');
+  assert.equal(arBtns.length, 1, '1 toothbrush starter card renders .habit-ar-launch-btn');
+  assert.ok(checkBtns.every((b) => (b.className || '').includes('relative') && (b.className || '').includes('z-10')), 'Inner check buttons have relative z-10');
+  assert.ok(arBtns.every((b) => (b.className || '').includes('relative') && (b.className || '').includes('z-10')), 'Inner battle button has relative z-10');
+
+  // Mobile Gold Points chip reflects live hero Gold Points
+  const mobilePointsEl = document.getElementById('dash-mobile-points');
+  assert.ok(mobilePointsEl, 'Found #dash-mobile-points in starter hero banner');
+  assert.ok((mobilePointsEl.className || '').includes('sm:hidden'), '#dash-mobile-points is phone-only (sm:hidden)');
+  assert.ok(dashHtml.includes('Gold Points: <strong>0</strong>'), 'Mobile Gold Points chip shows live balance 0');
+});
+
+await test('clicking a non-battle starter card body awards exact configured tokens + pet buff, logs coinsAwarded, and unlocks full dashboard without +undefined Tokens', async () => {
+  localStorage.clear();
+  store.reloadState();
+  await store.initNewHousehold({ familyName: 'Payout Family', childName: 'Little Hero' });
+
+  const heroBefore = store.getState().selectedHero;
+  const coinsBefore = heroBefore.coins || 0;
+  const petBuffs = store.getActivePetGearBuffs ? store.getActivePetGearBuffs(heroBefore.activePetId) : { coin_boost: 0 };
+  const expectedBonus = petBuffs.coin_boost > 0 ? Math.ceil(20 * (petBuffs.coin_boost / 100)) : 0;
+  const expectedPayout = 20 + expectedBonus;
+
+  document.body.setMockHtml(renderDashboardView());
+  attachDashboardListeners();
+
+  const cleanToysBtn = document.querySelector('.habit-card-primary-btn[data-habit-card-id="clean_toys"]');
+  assert.ok(cleanToysBtn, 'Found .habit-card-primary-btn for clean_toys');
+  cleanToysBtn.click();
+
+  assert.equal(store.getOnboardingStage(), 'completed', 'Completing via card body unlocks full dashboard');
+  assert.equal(store.getState().selectedHero.coins - coinsBefore, expectedPayout, `Awarded exact ${expectedPayout} tokens for clean_toys (base 20 + buff ${expectedBonus})`);
+
+  const log = store.getState().taskCompletionLogs[0];
+  assert.ok(log, 'Created task completion log');
+  assert.equal(log.taskId, 'clean_toys');
+  assert.equal(log.coinsAwarded, expectedPayout, 'Completion log records exact coinsAwarded');
+
+  const pending = store.getState().pendingApprovals.find((p) => p.taskId === 'clean_toys');
+  assert.ok(pending && pending.pendingPoints === 2, 'Queued +2 Gold Points for parent approval');
+
+  const fullDashHtml = renderDashboardView();
+  assert.ok(!fullDashHtml.includes('+undefined Tokens'), 'Full dashboard never shows +undefined Tokens');
+  assert.ok(!fullDashHtml.includes('+0 Tokens'), 'Full dashboard never shows +0 Tokens for starter habits');
+  assert.ok(fullDashHtml.includes('+20 Tokens'), 'Full dashboard shows +20 Tokens for clean_toys');
+});
+
+await test('clicking the toothbrush starter card body launches Toothbrush AR Battle', async () => {
+  localStorage.clear();
+  store.reloadState();
+  await store.initNewHousehold({ familyName: 'Brush Family', childName: 'Little Hero' });
+
+  document.body.setMockHtml(renderDashboardView());
+  attachDashboardListeners();
+
+  let navigatedView = null;
+  const origNavigate = store.navigate.bind(store);
+  store.navigate = (view, ...args) => {
+    navigatedView = view;
+    return origNavigate(view, ...args);
+  };
+
+  try {
+    const brushCardBtn = document.querySelector('.habit-card-primary-btn[data-habit-card-id="brush_teeth_am"]');
+    assert.ok(brushCardBtn, 'Found .habit-card-primary-btn for brush_teeth_am');
+    brushCardBtn.click();
+    assert.equal(navigatedView, 'ar_battle', 'Clicking toothbrush starter card body launches ar_battle');
+  } finally {
+    store.navigate = origNavigate;
+  }
+});
+
+await test('legacy saved household with tokens instead of coins migrates cleanly on load without losing progress', () => {
+  localStorage.clear();
+  const legacyHouseholdSave = {
+    selectedHero: { id: 'hero_1', name: 'Maya', points: 12, coins: 45, xp: 60, level: 2 },
+    heroes: [{ id: 'hero_1', name: 'Maya', points: 12, coins: 45, xp: 60, level: 2 }],
+    taskCompletionLogs: [{ id: 'log_old', taskId: 'drink_water', taskTitle: 'Hero Hydration Power-Up', coinsAwarded: 10 }],
+    habitIslands: [
+      { id: 'clean_toys', title: 'Tidy Toys & Hero Base', subtitle: 'Put toys away', icon: 'toys', points: 2, tokens: 20 },
+      { id: 'drink_water', title: 'Hero Hydration Power-Up', subtitle: 'Drink water', icon: 'water_drop', points: 1, tokens: 10 }
+    ]
+  };
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(legacyHouseholdSave));
+  store.reloadState();
+
+  const cleanToys = store.getState().habitIslands.find((h) => h.id === 'clean_toys');
+  const drinkWater = store.getState().habitIslands.find((h) => h.id === 'drink_water');
+  assert.equal(cleanToys?.coins, 20, 'Migrated clean_toys.tokens (20) -> coins');
+  assert.equal(drinkWater?.coins, 10, 'Migrated drink_water.tokens (10) -> coins');
+  assert.equal(cleanToys?.desc, 'Put toys away', 'Backfilled desc from legacy subtitle');
+  assert.equal(store.getState().selectedHero.points, 12, 'Preserved hero Gold Points progress');
+  assert.equal(store.getState().selectedHero.coins, 45, 'Preserved hero coins progress');
 });
 
 await test('multi-child household isolates onboardingStage per hero and Parent Portal addHero stays unobstructed', () => {
