@@ -341,6 +341,8 @@ const testFiles = [
   'scratch/verify_shell_a11y_and_docked_companion.mjs',
   // In-app Calm Motion / reduced-motion toggle, CSS rules, and shared utility:
   'scratch/verify_reduced_motion.mjs',
+  // Shared WCAG 2.2 SC 2.5.8 / SC 2.5.5 touch target utilities and Playwright target size check:
+  'scratch/verify_touch_targets.mjs',
 ];
 
 const TIMEOUT_MS = 180000;

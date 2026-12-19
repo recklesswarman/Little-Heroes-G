@@ -175,7 +175,7 @@ export function renderHeroHQView() {
       ${activePreviewItem ? `
         <div class="absolute top-3 left-1/2 -translate-x-1/2 z-40 bg-amber-400 text-slate-950 px-4 py-1.5 rounded-full font-headline text-xs font-black flex items-center gap-2 shadow-lg animate-bounce border-2 border-white">
           <span>👀 Live Preview: ${activePreviewItem.name}</span>
-          <button id="hq-cancel-preview-btn" class="bg-black/20 hover:bg-black/40 text-black px-2 py-0.5 rounded-md text-[10px] uppercase font-black">Cancel</button>
+          <button id="hq-cancel-preview-btn" type="button" class="touch-target-min bg-black/20 hover:bg-black/40 text-black px-2.5 py-1 rounded-md text-[10px] uppercase font-black">Cancel</button>
         </div>
       ` : ''}
 
@@ -1075,7 +1075,7 @@ function renderWeaponModal(state, equippedWeapon) {
                 </div>
 
                 <div class="flex items-center justify-between pt-2 border-t border-white/10">
-                  <button class="hq-weapon-voice-preview-btn text-[10px] font-bold text-cyan-300 hover:text-cyan-200 flex items-center gap-1" data-weapon-id="${weapon.id}">
+                  <button type="button" class="hq-weapon-voice-preview-btn touch-target-min px-2 py-1 rounded-lg text-[10px] font-bold text-cyan-300 hover:text-cyan-200 gap-1" data-weapon-id="${weapon.id}">
                     ${renderIcon('volume_up', { className: 'text-xs' })}
                     <span>Rex Voice</span>
                   </button>

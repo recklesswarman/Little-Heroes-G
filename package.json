@@ -19,6 +19,7 @@
     "lint:workflows": "node scripts/verify-workflow-action-pins.mjs && actionlint -pyflakes=",
     "preview": "vite preview --host 0.0.0.0 --port 3000",
     "test": "node scratch/run_all_tests.js",
+    "verify:touch-targets": "node scripts/verify_touch_targets.mjs",
     "prepare": "node scripts/install-git-hooks.mjs"
   },
   "dependencies": {

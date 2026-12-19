@@ -289,13 +289,13 @@ export function renderProfileView() {
                   </span>
                   <span class="text-[10px] font-bold text-white/60">${heroInterests.length}/${MAX_HERO_INTERESTS}</span>
                 </div>
-                <div class="flex flex-wrap items-center gap-2" id="profile-interests-list">
+                <div class="flex flex-wrap items-center gap-3" id="profile-interests-list">
                   ${heroInterests.map((tag) => `
-                    <span class="profile-interest-chip inline-flex items-center gap-1.5 min-h-[36px] px-3 rounded-full bg-teal-500/15 text-teal-200 border border-teal-400/35 text-xs font-bold">
+                    <span class="profile-interest-chip inline-flex items-center gap-1 min-h-[36px] pl-3 pr-1.5 rounded-full bg-teal-500/15 text-teal-200 border border-teal-400/35 text-xs font-bold">
                       <span>${escapeHtml(tag)}</span>
                       <button
                         type="button"
-                        class="profile-remove-interest-btn text-teal-200/80 hover:text-white leading-none px-0.5 cursor-pointer"
+                        class="profile-remove-interest-btn touch-target-min touch-target-expand text-teal-200/80 hover:text-white leading-none rounded-full cursor-pointer"
                         data-interest="${escapeHtml(tag)}"
                         aria-label="Remove ${escapeHtml(tag)}"
                       >×</button>
