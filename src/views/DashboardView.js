@@ -319,6 +319,9 @@ export function renderDashboardView() {
   const orderedHabitIslands = sortQuestsByFocusHabits(habitIslands, effectiveFocusHabits);
   const orderedTaskForest = sortQuestsByFocusHabits(taskForest, effectiveFocusHabits);
   const aiQuests = store.getAiQuests(hero?.id);
+  const todayStatus = typeof store.getTodayTaskStatusSnapshot === 'function'
+    ? store.getTodayTaskStatusSnapshot(hero?.id)
+    : null;
   const activePet = store.getActivePet();
   const pendingCount = state.pendingApprovals.filter(r => r.kidId === hero.id).length;
   const isEasyMode = store.isEasyMode();
@@ -560,10 +563,10 @@ export function renderDashboardView() {
           ${orderedHabitIslands
             .map((h) => {
               const matchedFocus = matchFocusHabit(h, effectiveFocusHabits, { getTaskAliasGroup });
-              const isPending = store.isTaskPendingApproval(h.id, hero.id);
-              const completionsToday = store.getTaskCompletionsToday(h.id, hero.id);
+              const isPending = todayStatus ? todayStatus.isPending(h.id) : store.isTaskPendingApproval(h.id, hero.id);
+              const completionsToday = todayStatus ? todayStatus.getCompletionsToday(h.id) : store.getTaskCompletionsToday(h.id, hero.id);
               const completedTodayCount = completionsToday.length;
-              const isNeedsRedo = store.isTaskNeedsRedo ? store.isTaskNeedsRedo(h.id, hero.id) : false;
+              const isNeedsRedo = todayStatus ? todayStatus.isNeedsRedo(h.id) : (store.isTaskNeedsRedo ? store.isTaskNeedsRedo(h.id, hero.id) : false);
 
               let btnClass = 'tactile-check-ready';
               let statusBadge = '';
@@ -701,10 +704,10 @@ export function renderDashboardView() {
           ${orderedTaskForest
             .map((t) => {
               const matchedFocus = matchFocusHabit(t, effectiveFocusHabits, { getTaskAliasGroup });
-              const isPending = store.isTaskPendingApproval(t.id, hero.id);
-              const completionsToday = store.getTaskCompletionsToday(t.id, hero.id);
+              const isPending = todayStatus ? todayStatus.isPending(t.id) : store.isTaskPendingApproval(t.id, hero.id);
+              const completionsToday = todayStatus ? todayStatus.getCompletionsToday(t.id) : store.getTaskCompletionsToday(t.id, hero.id);
               const completedTodayCount = completionsToday.length;
-              const isNeedsRedo = store.isTaskNeedsRedo ? store.isTaskNeedsRedo(t.id, hero.id) : false;
+              const isNeedsRedo = todayStatus ? todayStatus.isNeedsRedo(t.id) : (store.isTaskNeedsRedo ? store.isTaskNeedsRedo(t.id, hero.id) : false);
 
               let btnClass = 'tactile-check-ready';
               let statusBadge = '';
@@ -967,8 +970,8 @@ export function renderDashboardView() {
         `) : `
           <div class="grid grid-cols-1 md:grid-cols-2 gap-3.5 w-full min-w-0">
             ${aiQuests.map((q) => {
-              const isPending = store.isTaskPendingApproval(q.id, hero.id);
-              const completionsToday = store.getTaskCompletionsToday(q.id, hero.id);
+              const isPending = todayStatus ? todayStatus.isPending(q.id) : store.isTaskPendingApproval(q.id, hero.id);
+              const completionsToday = todayStatus ? todayStatus.getCompletionsToday(q.id) : store.getTaskCompletionsToday(q.id, hero.id);
               const isCompleted = q.completed || completionsToday.length > 0;
 
               let btnClass = 'tactile-check-ready';
@@ -1185,8 +1188,14 @@ export function buildProactiveCheckinPayload(state = store.getState(), now = new
   const lastBrushedEvening = heroObj.lastBrushedEvening !== undefined ? heroObj.lastBrushedEvening : state?.lastBrushedEvening;
   const lastBrushedMorning = heroObj.lastBrushedMorning !== undefined ? heroObj.lastBrushedMorning : state?.lastBrushedMorning;
   const waypoints = store.getDynamicWaypoints?.(heroObj) || [];
+  const todayStatus = typeof store.getTodayTaskStatusSnapshot === 'function'
+    ? store.getTodayTaskStatusSnapshot(heroObj.id, now)
+    : null;
   const completedQuestsCount = waypoints.filter(
-    (wp) => (store.getTaskCompletionsToday?.(wp.choreId || wp.choreKey, heroObj.id) || []).length > 0
+    (wp) => (todayStatus
+      ? todayStatus.getCompletionsToday(wp.choreId || wp.choreKey)
+      : (store.getTaskCompletionsToday?.(wp.choreId || wp.choreKey, heroObj.id) || [])
+    ).length > 0
   ).length;
   return {
     triggerType: 'bedtime_checkin',
