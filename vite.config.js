@@ -369,6 +369,7 @@ function pwaPlugin() {
         'icon-192.png',
         'assets/index-*.{js,css}',
         'assets/serverApi-*.js',
+        'assets/stream-telemetry-*.js',
         'assets/workbox-window*.js'
       ],
       globIgnores: ['**/node_modules/**', 'assets/3d/**', 'voice-lab.html', '404.html'],
@@ -506,6 +507,12 @@ export default defineConfig({
       },
       output: {
         manualChunks(id) {
+          if (id.includes('/src/services/streamLifecycleMonitor.js')) {
+            return 'stream-telemetry';
+          }
+          if (id.includes('/src/services/serverApi.js')) {
+            return 'serverApi';
+          }
           if (id.includes('node_modules')) {
             if (
               id.includes('@firebase/firestore') ||

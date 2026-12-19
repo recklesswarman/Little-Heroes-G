@@ -361,6 +361,19 @@ class FirestoreSyncService {
     this._updateDoc = updateDoc;
     this._ensureAuthReady = ensureAuthReady;
     this._joinLookupTimeoutMs = 5000;
+    this._firestoreOpCounts = { reads: 0, writes: 0 };
+
+    streamLifecycleMonitor.setAuthTokenProvider(async () => {
+      try {
+        const user = await this._ensureAuthReady();
+        if (user && typeof user.getIdToken === 'function') {
+          return await user.getIdToken();
+        }
+      } catch (err) {
+        ignoreExpectedError('telemetry_auth_token_unauthenticated', err);
+      }
+      return '';
+    });
 
     // Same-origin multi-tab real-time instant sync
     this.broadcastChannel = null;
@@ -384,6 +397,19 @@ class FirestoreSyncService {
     if (this.pushFailures.length > PUSH_FAILURE_RING_MAX) {
       this.pushFailures.splice(0, this.pushFailures.length - PUSH_FAILURE_RING_MAX);
     }
+  }
+
+  recordFirestoreOps({ reads = 0, writes = 0 } = {}) {
+    const safeReads = typeof reads === 'number' && Number.isFinite(reads) && reads > 0 ? Math.floor(reads) : 0;
+    const safeWrites = typeof writes === 'number' && Number.isFinite(writes) && writes > 0 ? Math.floor(writes) : 0;
+    if (safeReads === 0 && safeWrites === 0) return;
+    this._firestoreOpCounts.reads += safeReads;
+    this._firestoreOpCounts.writes += safeWrites;
+    streamLifecycleMonitor.recordQuotaDelta({ reads: safeReads, writes: safeWrites });
+  }
+
+  getFirestoreOpCounts() {
+    return { ...this._firestoreOpCounts };
   }
 
   _clearRetryTimer() {
@@ -574,6 +600,7 @@ class FirestoreSyncService {
           await this._ensureAuthReady();
         },
         onSnapshot: (snapshot) => {
+          this.recordFirestoreOps({ reads: 1 });
           if (!snapshot.exists()) {
             console.log(`ℹ️ Household ${code} does not exist yet on cloud. Will push on next save.`);
             if (isFirstSnapshot) {
@@ -676,7 +703,9 @@ class FirestoreSyncService {
    */
   async _fetchHouseholdDoc(cleanCode) {
     const docRef = this._doc(db, "households", cleanCode);
-    return this._getDoc(docRef);
+    const snap = await this._getDoc(docRef);
+    this.recordFirestoreOps({ reads: 1 });
+    return snap;
   }
 
   /**
@@ -797,6 +826,8 @@ class FirestoreSyncService {
         [`devices.${this.deviceId}.name`]: this.getDeviceName(),
         [`devices.${this.deviceId}.deviceId`]: this.deviceId,
         revokedDeviceIds: arrayRemove(this.deviceId)
+      }).then(() => {
+        this.recordFirestoreOps({ writes: 1 });
       }).catch((err) => ignoreExpectedError('initial_join_doc_not_found', err));
     } catch (err) {
       ignoreExpectedError('initial_join_update_doc', err);
@@ -1577,6 +1608,7 @@ class FirestoreSyncService {
         }
 
         await this._setDoc(docRef, sanitized, { merge: true });
+        this.recordFirestoreOps({ writes: 1 });
         if (!this.isQuotaExhausted()) {
           this._applyCommittedPatchToBaseline(
             householdCode,
@@ -1764,6 +1796,7 @@ class FirestoreSyncService {
           lastWriterSessionId: this.sessionId,
           lastWriterDeviceId: this.deviceId
         });
+        this.recordFirestoreOps({ writes: 1 });
       } catch (err) {
         console.warn("Could not updateDoc for revoked device, doing full push:", err);
         await this._doPush();
@@ -1970,6 +2003,7 @@ class FirestoreSyncService {
           [`devices.${this.deviceId}.revoked`]: false,
           lastWriterSessionId: this.sessionId
         });
+        this.recordFirestoreOps({ writes: 1 });
         this.lastPresencePingAt = this._now();
         this.lastPresencePingCode = cleanCode;
         return true;
@@ -2029,6 +2063,7 @@ class FirestoreSyncService {
           [`devices.${targetDeviceId}`]: deleteField(),
           revokedDeviceIds: state.revokedDeviceIds || []
         });
+        this.recordFirestoreOps({ writes: 1 });
       } catch (err) {
         console.warn("Could not remove device in Firestore:", err);
       }

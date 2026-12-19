@@ -75,9 +75,18 @@ const calendarService = {
 const fridgeExtrasService = {
   handleExtrasRequest: lazyMethod('./server/fridgeExtrasService.js', 'fridgeExtrasService', 'handleExtrasRequest')
 };
+const loadStreamTelemetryService = lazyModule('./server/streamTelemetryService.js');
 const streamTelemetryService = {
   handleIngest: lazyMethod('./server/streamTelemetryService.js', 'streamTelemetryService', 'handleIngest'),
-  handleHealth: lazyMethod('./server/streamTelemetryService.js', 'streamTelemetryService', 'handleHealth')
+  handleHealth: lazyMethod('./server/streamTelemetryService.js', 'streamTelemetryService', 'handleHealth'),
+  stop: () => {
+    loadStreamTelemetryService()
+      .then((mod) => {
+        mod.streamTelemetryService.stop();
+        return mod.streamTelemetryService.flush();
+      })
+      .catch(() => {});
+  }
 };
 
 const __filename = fileURLToPath(import.meta.url);
@@ -379,7 +388,10 @@ server.on('upgrade', (request, socket, head) => {
 
 registerProcessHandlers({
   server,
-  onShutdown: () => netGuardService.stop()
+  onShutdown: () => {
+    netGuardService.stop();
+    streamTelemetryService.stop();
+  }
 });
 
 server.listen(PORT, '0.0.0.0', () => {
