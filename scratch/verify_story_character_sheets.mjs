@@ -179,17 +179,19 @@ await test('a new sheet whose pet is clearly the wrong colour is drawn again; tr
   assert.ok(characterSheetPrompt(look).includes(YELLOW));
 });
 
-await test('Profile shows the Story look card with a draw button', () => {
+await test('ParentPortalView shows the Story look card with a draw button (relocated from kid ProfileView)', async () => {
+  const { renderParentStorySheet } = await import('../src/views/ParentPortalView.js');
   const hero = store.getState().selectedHero;
   localStorage.clear();
-  let html = renderProfileView();
+  assert.ok(!renderProfileView().includes('data-story-sheet'), 'kid ProfileView omits AI Story Look');
+  let html = renderParentStorySheet(hero);
   assert.ok(html.includes('data-story-sheet') && html.includes('Draw my story look'));
   const pet = { id: String(hero.activePetId || '1') };
   const sig = characterSheetSignature(bedtimeStoryService.sheetLookFor({ heroId: hero.id, petId: pet.id, childContext: { activePet: { name: '' } } }));
-  // The Profile reads the same look as the story service for the default pet.
+  // The Parent Portal reads the same look as the story service for the default pet.
   const image = fakeImage('profile');
   localStorage.setItem(`lh_story_sheet_${hero.id}`, JSON.stringify({ signature: sig, image }));
-  html = renderProfileView();
+  html = renderParentStorySheet(hero);
   assert.ok(html.includes('data-story-sheet-img') || html.includes('next story draws a new look'));
 });
 
@@ -198,3 +200,4 @@ if (failures) {
   process.exit(1);
 }
 console.log('\n✅ Story character sheet checks passed');
+process.exit(0);
