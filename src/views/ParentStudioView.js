@@ -20,6 +20,7 @@ import {
 } from '../data/worldMapData.js';
 import { renderIcon, renderIconButton } from '../utils/icon.js';
 import { announceStatus, renderToggleGroup } from '../utils/ariaControls.js';
+import { renderRadioCardGroup } from '../utils/formFieldHelpers.js';
 
 function flashFeedback(id, text, { error = false, ms = 3500 } = {}) {
   announceStatus(text, { politeness: error ? 'assertive' : 'polite' });
@@ -1327,32 +1328,34 @@ export function renderParentStudioContent() {
 
               <!-- Delivery Channel & Child Target (Clean Card) -->
               <div class="bg-slate-800/80 p-3.5 rounded-2xl border border-cyan-400/30 flex flex-col gap-2.5 text-white">
-                <div class="flex items-center justify-between">
-                  <span class="text-xs font-headline font-black uppercase text-cyan-300 flex items-center gap-1.5">
-                    ${renderIcon('local_shipping', { className: 'text-sm' })}
-                    <span>Delivery Option & Child Profile</span>
-                  </span>
-                </div>
-
-                <div class="grid grid-cols-3 gap-2">
-                  <label class="flex flex-col items-center gap-0.5 p-2 rounded-xl border cursor-pointer text-center transition-all ${studioDeliveryMethod === 'instant_gift' ? 'bg-cyan-500/20 border-cyan-400 text-cyan-300 font-bold' : 'bg-slate-900/60 border-slate-700 text-slate-400'}">
-                    <input type="radio" name="studio-delivery-method" value="instant_gift" ${studioDeliveryMethod === 'instant_gift' ? 'checked' : ''} class="hidden studio-delivery-radio" />
-                    <span class="text-lg">🎁</span>
-                    <span class="text-[10px] font-black">Gift Crate</span>
-                  </label>
-
-                  <label class="flex flex-col items-center gap-0.5 p-2 rounded-xl border cursor-pointer text-center transition-all ${studioDeliveryMethod === 'hero_shop' ? 'bg-cyan-500/20 border-cyan-400 text-cyan-300 font-bold' : 'bg-slate-900/60 border-slate-700 text-slate-400'}">
-                    <input type="radio" name="studio-delivery-method" value="hero_shop" ${studioDeliveryMethod === 'hero_shop' ? 'checked' : ''} class="hidden studio-delivery-radio" />
-                    <span class="text-lg">🪙</span>
-                    <span class="text-[10px] font-black">Hero Shop</span>
-                  </label>
-
-                  <label class="flex flex-col items-center gap-0.5 p-2 rounded-xl border cursor-pointer text-center transition-all ${studioDeliveryMethod === 'habit_bounty' ? 'bg-cyan-500/20 border-cyan-400 text-cyan-300 font-bold' : 'bg-slate-900/60 border-slate-700 text-slate-400'}">
-                    <input type="radio" name="studio-delivery-method" value="habit_bounty" ${studioDeliveryMethod === 'habit_bounty' ? 'checked' : ''} class="hidden studio-delivery-radio" />
-                    <span class="text-lg">🎯</span>
-                    <span class="text-[10px] font-black">Habit Goal</span>
-                  </label>
-                </div>
+                ${renderRadioCardGroup({
+                  name: 'studio-delivery-method',
+                  legend: 'Delivery Option & Child Profile',
+                  legendPrefixHtml: renderIcon('local_shipping', { className: 'text-sm' }),
+                  legendClass: 'text-xs font-headline font-black uppercase text-cyan-300 mb-2.5',
+                  groupClass: 'grid grid-cols-3 gap-2',
+                  selectedValue: studioDeliveryMethod,
+                  options: [
+                    {
+                      value: 'instant_gift',
+                      inputClass: 'studio-delivery-radio',
+                      labelClass: `flex flex-col items-center gap-0.5 p-2 rounded-xl border cursor-pointer text-center transition-all ${studioDeliveryMethod === 'instant_gift' ? 'bg-cyan-500/20 border-cyan-400 text-cyan-300 font-bold' : 'bg-slate-900/60 border-slate-700 text-slate-400'}`,
+                      contentHtml: `<span class="text-lg" aria-hidden="true">🎁</span><span class="text-[10px] font-black">Gift Crate</span>`
+                    },
+                    {
+                      value: 'hero_shop',
+                      inputClass: 'studio-delivery-radio',
+                      labelClass: `flex flex-col items-center gap-0.5 p-2 rounded-xl border cursor-pointer text-center transition-all ${studioDeliveryMethod === 'hero_shop' ? 'bg-cyan-500/20 border-cyan-400 text-cyan-300 font-bold' : 'bg-slate-900/60 border-slate-700 text-slate-400'}`,
+                      contentHtml: `<span class="text-lg" aria-hidden="true">🪙</span><span class="text-[10px] font-black">Hero Shop</span>`
+                    },
+                    {
+                      value: 'habit_bounty',
+                      inputClass: 'studio-delivery-radio',
+                      labelClass: `flex flex-col items-center gap-0.5 p-2 rounded-xl border cursor-pointer text-center transition-all ${studioDeliveryMethod === 'habit_bounty' ? 'bg-cyan-500/20 border-cyan-400 text-cyan-300 font-bold' : 'bg-slate-900/60 border-slate-700 text-slate-400'}`,
+                      contentHtml: `<span class="text-lg" aria-hidden="true">🎯</span><span class="text-[10px] font-black">Habit Goal</span>`
+                    }
+                  ]
+                })}
 
                 <div class="flex items-center gap-2">
                   <label for="studio-target-child-select" class="text-xs text-slate-300 font-bold">Target Hero:</label>
@@ -2713,9 +2716,20 @@ export function attachParentStudioListeners() {
     document.querySelectorAll('.studio-delivery-radio').forEach((r) => {
       r.addEventListener('change', () => {
         if (!r.checked) return;
-        studioDeliveryMethod = r.value;
+        const shouldRestoreFocus = typeof document !== 'undefined' && document.activeElement === r;
+        const radioName = r.name;
+        const radioValue = r.value;
+        studioDeliveryMethod = radioValue;
         Sound.click();
         store.notify();
+        if (shouldRestoreFocus) {
+          const nextRadio = [...document.querySelectorAll('.studio-delivery-radio')].find(
+            (el) => el.name === radioName && el.value === radioValue
+          );
+          if (nextRadio && typeof nextRadio.focus === 'function') {
+            nextRadio.focus();
+          }
+        }
       });
     });
     document.getElementById('studio-target-child-select')?.addEventListener('change', (e) => {
