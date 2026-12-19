@@ -29,6 +29,7 @@ export const EXCLUDED_TEST_FILES = new Set([
 
   // Playwright / CDP browser tests
   'scratch/verify_aria_playwright.mjs',
+  'scratch/verify_reflow_320px.mjs',
   'scratch/verify_toothbrush_cdp_e2e.mjs',
 
   // Live-endpoint / deployed environment checks

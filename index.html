@@ -143,7 +143,8 @@
     // Auto-recovery for chunk loading or unexpected syntax token errors from stale caches,
     // plus first-party telemetry queueing for all uncaught errors and rejections.
     function handleChunkOrCacheError(err) {
-      const isRejection = Boolean(err && err.type === 'unhandledrejection');
+      const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+      const isRejection = Boolean(err && (err.type === 'unhandledrejection' || 'reason' in err));
       const reason = isRejection ? err.reason : (err && (err.error || err));
       const rawName = (reason && reason.name) || (err && err.name) || (isRejection ? 'UnhandledRejection' : 'Error');
       const rawMsg = (reason && reason.message) || (err && err.message) || String(reason || err || 'Unknown error');
@@ -192,11 +193,15 @@
       }
 
       if (isChunkError) {
-        console.warn('[PWA] Stale chunk error detected. Auto-refreshing...', err);
-        const lastAttempt = Number(sessionStorage.getItem('lh_last_auto_reload') || 0);
-        if (Date.now() - lastAttempt > 6000) {
-          sessionStorage.setItem('lh_last_auto_reload', String(Date.now()));
-          window.forceAppHardRefresh();
+        if (isOffline) {
+          console.warn('[PWA] Offline dynamic import error detected. Preserving service worker and cache.', err);
+        } else {
+          console.warn('[PWA] Stale chunk error detected. Auto-refreshing...', err);
+          const lastAttempt = Number(sessionStorage.getItem('lh_last_auto_reload') || 0);
+          if (Date.now() - lastAttempt > 6000) {
+            sessionStorage.setItem('lh_last_auto_reload', String(Date.now()));
+            window.forceAppHardRefresh();
+          }
         }
       }
 
@@ -206,11 +211,14 @@
         setTimeout(function() {
           const currentAppEl = document.getElementById('app');
           if (currentAppEl && currentAppEl.innerHTML.includes('Loading your hero headquarters...') && !document.getElementById('lh-startup-err')) {
+            const offlineNow = typeof navigator !== 'undefined' && navigator.onLine === false;
             const lastErr = window.__lhLastBootError;
             const errCard = document.createElement('div');
             errCard.id = 'lh-startup-err';
             errCard.style.cssText = 'margin-top:16px;padding:14px 16px;background:#1e1b4b;border:1px solid #6366f1;border-radius:12px;color:#c7d2fe;font-size:12px;max-width:360px;text-align:center;box-shadow:0 4px 12px rgba(0,0,0,0.5);';
-            if (lastErr && lastErr.isChunkError) {
+            if (offlineNow) {
+              errCard.innerHTML = '<p style="margin:0 0 8px 0;font-weight:700;">📡 You are offline. Reconnect and try again.</p><button onclick="window.location.reload()" style="background:#4f46e5;color:white;border:none;padding:8px 16px;border-radius:8px;font-weight:800;font-size:12px;cursor:pointer;">Try Again</button>';
+            } else if (lastErr && lastErr.isChunkError) {
               errCard.innerHTML = '<p style="margin:0 0 8px 0;font-weight:700;">✨ New update detected! Purging old data...</p><button onclick="window.forceAppHardRefresh()" style="background:#4f46e5;color:white;border:none;padding:8px 16px;border-radius:8px;font-weight:800;font-size:12px;cursor:pointer;">Update & Launch Now</button>';
             } else {
               const errLabel = lastErr ? escapeBootHtml(lastErr.name + ': ' + lastErr.message.slice(0, 120)) : 'Startup timed out before the app finished loading.';
@@ -232,7 +240,7 @@
     window.addEventListener('unhandledrejection', handleChunkOrCacheError);
   </script>
 </head>
-<body class="bg-background text-on-background font-body select-none overflow-x-hidden min-h-screen antialiased" style="background-color: #0b0f19; color: #f8fafc;">
+<body class="bg-background text-on-background font-body select-none min-h-screen antialiased" style="background-color: #0b0f19; color: #f8fafc;">
   <div id="app" class="relative min-h-screen flex flex-col justify-between">
     <div style="min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; background: radial-gradient(circle at top, #102438 0%, #0b0f19 60%); color: #f8fafc; font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif; text-align: center; padding: 24px;">
       <div style="max-width: 420px; width: 100%; display: flex; flex-direction: column; align-items: center;">
