@@ -64,6 +64,7 @@ const testFiles = [
   'scratch/verify_per_hero_journey_records.mjs',
   'scratch/verify_custom_pets_persist.mjs',
   'scratch/verify_custom_pet_lookups.mjs',
+  'scratch/verify_custom_pet_profile_resolver.mjs',
   'scratch/test_world_adventure_map.cjs',
   'scratch/verify_dynamic_chore_waypoints.mjs',
   'scratch/test_bedtime_storybook.cjs',
@@ -348,6 +349,8 @@ const testFiles = [
   'scratch/verify_reduced_motion.mjs',
   // Bedtime Storybook stage lifecycle guards, error recovery, auto-advance pill sync, and Bookshelf blocks:
   'scratch/verify_bedtime_stage_lifecycle_and_blocks.mjs',
+  // Pet Detail XSS sanitization, safe image URL fallback, and numeric vital/bonus coercion:
+  'scratch/verify_pet_detail_xss.mjs',
   // Asynchronous bedtime character sheet + scene_a/scene_b hydration & sessionId guards:
   'scratch/verify_bedtime_async_hydration.mjs',
 ];
