@@ -9215,25 +9215,21 @@ class Store {
     Sound.hit();
   }
 
-  // Create a brand new household
-  createNewHousehold(familyName = 'The Hero Family') {
-    const newSyncCode = generateHouseholdCode();
-    this.state.household = {
-      syncCode: newSyncCode,
-      name: familyName.trim() || 'The Hero Family',
-      linkedDevices: 1,
-      lastSync: 'Created Just Now'
-    };
+  // Create a brand new household while preserving existing local heroes and signed-in parent identity
+  async createNewHousehold(familyName = 'The Hero Family') {
+    const resolvedName = (typeof familyName === 'string' ? familyName.trim() : '') || 'The Hero Family';
+    const activeParentUser = this.state.household?.parentUser || null;
     this.state.pendingApprovals = [];
-    this.saveState(true);
-    Sound.fanfare();
+    this.state.isHouseholdConfigured = true;
+    this.state.householdSetupStep = 'ready';
 
-    // Connect to new Firestore household document
-    if (this.syncService) {
-      this.syncService.startSync(newSyncCode);
-    }
-
-    return newSyncCode;
+    return this._provisionHousehold({
+      familyName: resolvedName,
+      parentUser: activeParentUser,
+      allowFallbackOwnerRecord: false,
+      playFanfare: true,
+      lastSyncLabel: 'Created Just Now'
+    });
   }
 
   // Remove test kids and reset to clean state
@@ -9841,38 +9837,176 @@ class Store {
   }
 
   /**
+   * Shared async household provisioning flow used by both onboarding (`initNewHousehold`)
+   * and settings / Household Cloud Sync (`createNewHousehold`).
+   * Preserves parent ownership, bootstraps authoritative ledger mode when online with a
+   * verified parent account and a single hero (falling back to legacy mode when offline,
+   * unauthenticated, or migrating multiple local heroes), updates persistent linking, and
+   * starts cloud sync.
+   */
+  async _provisionHousehold({
+    familyName = 'The Hero Family',
+    parentUser = null,
+    allowFallbackOwnerRecord = false,
+    playFanfare = false,
+    lastSyncLabel = 'Cloud Connected'
+  } = {}) {
+    const randomCode = generateHouseholdCode(8);
+    const user = parentUser || this.state.household?.parentUser || null;
+    const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+
+    const ownerRecord = user
+      ? {
+          uid: user.uid,
+          email: user.email || '',
+          displayName: user.displayName || 'Parent Admin',
+          role: 'owner',
+          addedAt: new Date().toISOString()
+        }
+      : (allowFallbackOwnerRecord
+          ? {
+              uid: 'parent_' + Date.now(),
+              email: '',
+              displayName: 'Parent Admin',
+              role: 'owner',
+              addedAt: new Date().toISOString()
+            }
+          : null);
+
+    this.state.household = {
+      syncCode: randomCode,
+      name: (typeof familyName === 'string' ? familyName.trim() : '') || 'The Hero Family',
+      linkedDevices: 1,
+      lastSync: isOffline ? 'Local Only (Offline)' : lastSyncLabel,
+      parents: ownerRecord ? [ownerRecord] : [],
+      parentUids: ownerRecord?.uid ? [ownerRecord.uid] : [],
+      parentEmails: ownerRecord?.email ? [ownerRecord.email] : [],
+      parentUser: user || (allowFallbackOwnerRecord ? ownerRecord : null)
+    };
+
+    // Bootstrap new households directly in authoritative ledger mode when online, signed in
+    // with a real parent account, and provisioning a single hero.
+    // Multi-hero local households stay in legacy mode so firestoreSyncService._doPush writes
+    // the full heroesMap, inventory, and heroHQ without calling openWallet without a parent session.
+    // If offline or Cloud Functions / Auth cannot be reached, fall back to legacy mode
+    // so household creation is never blocked.
+    let activeCode = randomCode;
+    let authoritativeCreated = false;
+    const hasRealParentAccount = Boolean(
+      user && user.uid && user.isAnonymous !== true && !String(user.uid).startsWith('parent_')
+    );
+    const heroes = Array.isArray(this.state.heroes) ? this.state.heroes : [];
+    const hasSingleHero = heroes.length === 1;
+
+    if (!isOffline && hasRealParentAccount && hasSingleHero) {
+      const primaryHero = heroes[0];
+      let timeZone = 'America/New_York';
+      try {
+        timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || timeZone;
+      } catch { /* ignore */ }
+      const deviceId = this.syncService?.getDeviceId
+        ? this.syncService.getDeviceId()
+        : (typeof localStorage !== 'undefined' ? localStorage.getItem('stitch_device_id') : null) || 'client';
+      const deviceLabel = this.syncService?.getDeviceName
+        ? this.syncService.getDeviceName()
+        : 'Parent Device';
+      const firstHeroPayload = {
+        id: primaryHero.id,
+        name: primaryHero.name,
+        role: primaryHero.role || primaryHero.title || 'Brave Adventurer',
+        avatar: primaryHero.avatar,
+        points: Number(primaryHero.points) || 0,
+        coins: Number(primaryHero.coins) || 0,
+        level: Number(primaryHero.level) || 1
+      };
+
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          const createRes = await ledgerClient.run(
+            'createHousehold',
+            {
+              name: this.state.household.name,
+              timeZone,
+              deviceId,
+              deviceLabel,
+              firstHero: firstHeroPayload
+            },
+            { code: activeCode, queueOnNetworkError: false, silent: true }
+          );
+          if (createRes && createRes.created) {
+            authoritativeCreated = true;
+            break;
+          }
+          break;
+        } catch (err) {
+          const errCode = String(err?.code || '').replace(/^functions\//, '');
+          if (errCode === 'already-exists' && attempt < 2) {
+            // Same strength as the first code: the household code is what devices join with.
+            activeCode = generateHouseholdCode(8);
+            continue;
+          }
+          console.warn('[store] createHousehold unavailable; falling back to legacy mode:', err?.code || err?.message || err);
+          break;
+        }
+      }
+    }
+
+    this.state.household.syncCode = activeCode;
+    if (authoritativeCreated) {
+      ledgerClient.setActiveHouseholdCode(activeCode);
+      walletService.setLedgerMode('authoritative');
+    } else {
+      walletService.setLedgerMode('legacy');
+    }
+
+    // Establish persistent linking so user_households/{uid} points to the new household
+    let persistentLinked = false;
+    let persistentLinkError = null;
+    if (!isOffline && this.persistentLinkService && user && user.uid && user.isAnonymous !== true) {
+      try {
+        const linkSession = await this.persistentLinkService.establishPersistentLink({
+          userId: user.uid,
+          email: user.email,
+          displayName: user.displayName,
+          householdCode: activeCode
+        });
+        persistentLinked = Boolean(linkSession);
+      } catch (err) {
+        console.warn('Could not establish persistent link:', err);
+        persistentLinkError = err?.message || 'Could not link household to your account right now.';
+      }
+    }
+
+    this.saveState();
+
+    if (playFanfare) {
+      Sound.fanfare();
+    }
+
+    if (this.syncService) {
+      this.syncService.startSync(activeCode);
+      if (typeof this.syncService.pushStateToCloud === 'function') {
+        this.syncService.pushStateToCloud(true);
+      }
+    }
+
+    this.notify();
+    return {
+      success: true,
+      syncCode: activeCode,
+      householdName: this.state.household.name,
+      ledgerMode: authoritativeCreated ? 'authoritative' : 'legacy',
+      offline: isOffline,
+      persistentLinked,
+      persistentLinkError
+    };
+  }
+
+  /**
    * Initialize a fresh, isolated household for a verified parent user.
    * Generates a unique 13-character sync code (HERO-XXXXXXXX) and starter habits.
    */
   async initNewHousehold({ familyName, childName, avatar, parentUser }) {
-    const randomCode = generateHouseholdCode(8);
-    const user = parentUser || this.state.household?.parentUser;
-
-    const ownerRecord = user ? {
-      uid: user.uid,
-      email: user.email || '',
-      displayName: user.displayName || 'Parent Admin',
-      role: 'owner',
-      addedAt: new Date().toISOString()
-    } : {
-      uid: 'parent_' + Date.now(),
-      email: '',
-      displayName: 'Parent Admin',
-      role: 'owner',
-      addedAt: new Date().toISOString()
-    };
-
-    this.state.household = {
-      syncCode: randomCode,
-      name: (familyName || `The ${childName || 'Hero'} Family`).trim(),
-      linkedDevices: 1,
-      lastSync: 'Cloud Connected',
-      parents: [ownerRecord],
-      parentUids: [ownerRecord.uid],
-      parentEmails: ownerRecord.email ? [ownerRecord.email] : [],
-      parentUser: user || ownerRecord
-    };
-
     const starterAvatar = avatar || KID_AVATARS[0].url;
     const heroName = (childName || 'Little Hero').trim();
 
@@ -10008,107 +10142,13 @@ class Store {
       this.state.parentSettings.biometricsEnabled = false;
     }
 
-    // Bootstrap new households directly in authoritative ledger mode when online and signed in
-    // with a real parent account. In a ledger household only the ledger Function can change who
-    // the parents are, and it only accepts a real account: a household created from an anonymous
-    // (guest / family tablet) sign-in would have no parent who could ever manage it, and a later
-    // Google sign-in gets a new uid. Those households start in legacy mode, as before.
-    // If offline or Cloud Functions / Auth cannot be reached, fall back to legacy mode
-    // so onboarding is never blocked.
-    let activeCode = randomCode;
-    let authoritativeCreated = false;
-    const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
-    const hasRealParentAccount = Boolean(
-      user && user.uid && user.isAnonymous !== true && !String(user.uid).startsWith('parent_')
-    );
-    if (!isOffline && hasRealParentAccount) {
-      let timeZone = 'America/New_York';
-      try {
-        timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || timeZone;
-      } catch { /* ignore */ }
-      const deviceId = this.syncService?.getDeviceId
-        ? this.syncService.getDeviceId()
-        : (typeof localStorage !== 'undefined' ? localStorage.getItem('stitch_device_id') : null) || 'client';
-      const deviceLabel = this.syncService?.getDeviceName
-        ? this.syncService.getDeviceName()
-        : 'Parent Device';
-      const firstHeroPayload = {
-        id: starterHero.id,
-        name: starterHero.name,
-        role: starterHero.title,
-        avatar: starterHero.avatar,
-        points: starterHero.points,
-        coins: starterHero.coins,
-        level: starterHero.level
-      };
-
-      for (let attempt = 0; attempt < 3; attempt++) {
-        try {
-          const createRes = await ledgerClient.run(
-            'createHousehold',
-            {
-              name: this.state.household.name,
-              timeZone,
-              deviceId,
-              deviceLabel,
-              firstHero: firstHeroPayload
-            },
-            { code: activeCode, queueOnNetworkError: false, silent: true }
-          );
-          if (createRes && createRes.created) {
-            authoritativeCreated = true;
-            break;
-          }
-          break;
-        } catch (err) {
-          const errCode = String(err?.code || '').replace(/^functions\//, '');
-          if (errCode === 'already-exists' && attempt < 2) {
-            // Same strength as the first code: the household code is what devices join with.
-            activeCode = generateHouseholdCode(8);
-            continue;
-          }
-          console.warn('[store] createHousehold unavailable; falling back to legacy mode:', err?.code || err?.message || err);
-          break;
-        }
-      }
-    }
-
-    this.state.household.syncCode = activeCode;
-    if (authoritativeCreated) {
-      ledgerClient.setActiveHouseholdCode(activeCode);
-      walletService.setLedgerMode('authoritative');
-    } else {
-      walletService.setLedgerMode('legacy');
-    }
-
-    // Establish persistent linking
-    if (this.persistentLinkService && user) {
-      try {
-        await this.persistentLinkService.establishPersistentLink({
-          userId: user.uid,
-          email: user.email,
-          displayName: user.displayName,
-          householdCode: activeCode
-        });
-      } catch (err) {
-        console.warn('Could not establish persistent link:', err);
-      }
-    }
-
-    this.saveState();
-
-    if (this.syncService) {
-      this.syncService.startSync(activeCode);
-      this.syncService.pushStateToCloud(true);
-    }
-
-    this.notify();
-    return {
-      success: true,
-      syncCode: activeCode,
-      householdName: this.state.household.name,
-      ledgerMode: authoritativeCreated ? 'authoritative' : 'legacy'
-    };
+    return this._provisionHousehold({
+      familyName: (familyName || `The ${childName || 'Hero'} Family`).trim(),
+      parentUser,
+      allowFallbackOwnerRecord: true,
+      playFanfare: false,
+      lastSyncLabel: 'Cloud Connected'
+    });
   }
 
   /**

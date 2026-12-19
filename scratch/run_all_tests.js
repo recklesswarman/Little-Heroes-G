@@ -341,6 +341,8 @@ const testFiles = [
   'scratch/verify_shell_a11y_and_docked_companion.mjs',
   // In-app Calm Motion / reduced-motion toggle, CSS rules, and shared utility:
   'scratch/verify_reduced_motion.mjs',
+  // Unified async household creation, parent preservation, persistent linking, and inline modal:
+  'scratch/verify_unified_household_creation.mjs',
 ];
 
 const TIMEOUT_MS = 180000;
