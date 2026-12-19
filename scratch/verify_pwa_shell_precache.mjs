@@ -38,10 +38,8 @@ await test('vite.config.js restricts precaching to the initial app shell and low
     "'voice-lab.html'",
     "'404.html'",
     'maximumFileSizeToCacheInBytes: bundleBudgets.maxPrecacheFileBytes',
-    "registerType: 'autoUpdate'",
+    "registerType: 'prompt'",
     'cleanupOutdatedCaches: true',
-    'clientsClaim: true',
-    'skipWaiting: true',
     'navigateFallbackDenylist: [/^\\/api\\//, /\\/voice-lab\\.html$/]'
   ]) {
     assert.ok(cfg.includes(needle), `vite.config.js missing ${needle}`);
@@ -51,6 +49,8 @@ await test('vite.config.js restricts precaching to the initial app shell and low
     budgets.maxPrecacheFileBytes > 0 && budgets.maxPrecacheFileBytes <= 2.5 * 1024 * 1024,
     `bundle-budgets.json maxPrecacheFileBytes (${budgets.maxPrecacheFileBytes}) must be <= 2.5 MiB`
   );
+  assert.ok(!cfg.includes('clientsClaim: true'), 'clientsClaim: true must be removed for prompted updates');
+  assert.ok(!cfg.includes('skipWaiting: true'), 'skipWaiting: true must be removed for prompted updates');
 });
 
 await test('vite.config.js defines runtime caching rules for lazy JS/CSS chunks, Lottie JSON, and optional fonts', () => {

@@ -9,7 +9,6 @@
 @source '../components/TopHeader.js';
 @source '../components/BottomNav.js';
 @source '../components/liveRexShell.js';
-@source '../components/Pet3DViewer.js';
 @source '../utils/icon.js';
 @source '../utils/liveAnnouncer.js';
 @source '../utils/ariaControls.js';
@@ -71,6 +70,16 @@
     box-shadow: 0 0 0 var(--focus-ring-offset) var(--focus-ring-offset-color);
   }
 
+  .radio-card {
+    position: relative;
+  }
+
+  .radio-card:focus-within {
+    outline: var(--focus-ring-width) solid var(--focus-ring-color);
+    outline-offset: var(--focus-ring-offset);
+    box-shadow: 0 0 0 var(--focus-ring-offset) var(--focus-ring-offset-color);
+  }
+
   @supports selector(:has(*)) {
     .interactive-card:focus-within {
       outline: none;
@@ -78,6 +87,17 @@
     }
 
     .interactive-card:has(.stretched-action:focus-visible) {
+      outline: var(--focus-ring-width) solid var(--focus-ring-color);
+      outline-offset: var(--focus-ring-offset);
+      box-shadow: 0 0 0 var(--focus-ring-offset) var(--focus-ring-offset-color);
+    }
+
+    .radio-card:focus-within {
+      outline: none;
+      box-shadow: none;
+    }
+
+    .radio-card:has(input:focus-visible) {
       outline: var(--focus-ring-width) solid var(--focus-ring-color);
       outline-offset: var(--focus-ring-offset);
       box-shadow: 0 0 0 var(--focus-ring-offset) var(--focus-ring-offset-color);
@@ -100,6 +120,35 @@
     inset: 0;
     z-index: 1;
     cursor: pointer;
+  }
+
+  /* Shared Reflow Layout Primitives (WCAG 2.2 SC 1.4.10, C31 / C33) */
+  .reflow-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+    gap: 0.5rem;
+  }
+
+  .reflow-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+    gap: 0.5rem;
+  }
+
+  .reflow-shrink {
+    min-width: 0;
+    max-width: 100%;
+    overflow-wrap: break-word;
+    word-wrap: break-word;
   }
 }
 
@@ -540,6 +589,7 @@ button:not(.no-squish):not(.stretched-action):not(:disabled):not([aria-disabled=
 
 
 
+
 /* Easy-reading mode (per kid, toggled in Parent Portal > Kids).
    Atkinson Hyperlegible (Braille Institute, SIL Open Font License) keeps
    look-alike letters such as b/d, I/l/1 and O/0 clearly different, which
@@ -583,7 +633,7 @@ html.reduced-motion-mode {
   scroll-behavior: auto !important;
 }
 
-html.reduced-motion-mode :is(.animate-float, .animate-pulse-glow, .animate-bounce-slow, .animate-coin, .animate-idle-bob, .glow-effect, .animate-bounce, .animate-ping) {
+html.reduced-motion-mode :is(.animate-float, .animate-pulse-glow, .animate-bounce-slow, .animate-coin, .animate-idle-bob, .glow-effect, .animate-bounce, .animate-ping, .hq-pet-napping, .hq-pet-bouncing) {
   animation: none !important;
 }
 
@@ -600,7 +650,7 @@ html.reduced-motion-mode :is(.chunky-btn, .chunky-btn-sm, .chunky-btn-lg, .chunk
     scroll-behavior: auto !important;
   }
 
-  html:not(.motion-allowed) :is(.animate-float, .animate-pulse-glow, .animate-bounce-slow, .animate-coin, .animate-idle-bob, .glow-effect, .animate-bounce, .animate-ping) {
+  html:not(.motion-allowed) :is(.animate-float, .animate-pulse-glow, .animate-bounce-slow, .animate-coin, .animate-idle-bob, .glow-effect, .animate-bounce, .animate-ping, .hq-pet-napping, .hq-pet-bouncing) {
     animation: none !important;
   }
 

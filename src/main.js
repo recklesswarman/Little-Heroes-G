@@ -7,7 +7,9 @@ import { preloadDeferredCatalogs } from './state/storeCatalogs.js';
 
 // Layout Components (always-visible shell only; modals & widgets load lazily via modalRegistry)
 import { renderAppShell, attachAppShellListeners, announceRouteChange, focusMainHeading, ensureRouteAnnouncer } from './components/AppShell.js';
-import { renderTopHeader, attachTopHeaderListeners } from './components/TopHeader.js';
+import { renderTopHeader, attachTopHeaderListeners, closeSyncStatusPopover } from './components/TopHeader.js';
+import { renderUpdateReadyPrompt, attachUpdateReadyPromptListeners } from './components/UpdateReadyPrompt.js';
+import { subscribePwaUpdate } from './pwa/pwaUpdateState.js';
 import { renderBottomNav, attachBottomNavListeners } from './components/BottomNav.js';
 import {
   renderPreviewBanner,
@@ -39,7 +41,6 @@ import { resolveRouteFromLocation, resolveCanonicalView, formatDocumentTitle } f
 import { isFridgeMode } from './services/fridgeModeService.js';
 import { startFamilyCalendarSync } from './services/familyCalendarService.js';
 import { registerServiceWorker } from './pwa/registerServiceWorker.js';
-import { initAnalytics, initStartupTelemetry, markAppMounted } from './services/analyticsService.js';
 import { initInstallPromptCapture } from './pwa/installPrompt.js';
 import { reportError, flushQueuedErrors, ignoreExpectedError } from './services/telemetryService.js';
 import { destroyActiveCanvas } from './utils/activeViewCanvasRegistry.js';
@@ -59,6 +60,7 @@ let lastActiveViewForBattleCleanup = null;
 let lastActiveViewForDancePartyCleanup = null;
 let lastActiveViewForDinoWorkoutCleanup = null;
 let lastActiveViewForPetSanctuaryCleanup = null;
+let lastActiveViewForHeroHQCleanup = null;
 
 // 'pet_sanctuary' is reached under several aliases (see the view switch below) --
 // keep this list in sync with that case so the leave-check doesn't false-positive.
@@ -107,8 +109,9 @@ if (app) {
 }
 
 // After a new release, a tab still running the old build can ask for a screen file that no
-// longer exists. Vite reports that here; reload once to pick up the new build.
+// longer exists. Vite reports that here; reload once to pick up the new build (never offline).
 window.addEventListener('vite:preloadError', (event) => {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
   try {
     if (sessionStorage.getItem('lh_preload_reload') === '1') return;
     sessionStorage.setItem('lh_preload_reload', '1');
@@ -285,6 +288,12 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
     loadedView('pet_sanctuary')?.abandonPetSanctuaryExpeditionIfRunning();
   }
   lastActiveViewForPetSanctuaryCleanup = activeView;
+
+  const isLeavingHeroHQView = lastActiveViewForHeroHQCleanup === 'hero_hq' && activeView !== 'hero_hq';
+  if (isLeavingHeroHQView) {
+    loadedView('hero_hq')?.teardownHeroHQView?.();
+  }
+  lastActiveViewForHeroHQCleanup = activeView;
 
   // Check if this device has been revoked by a household parent
   const myDeviceId = (typeof localStorage !== 'undefined') ? localStorage.getItem('stitch_device_id') : null;
@@ -600,7 +609,7 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
     content: mainContent,
     pageTitle,
     srOnlyHeading: needsSrOnlyHeading ? true : 'auto',
-    headerHtml: `${renderPreviewBanner()}${renderTopHeader()}`,
+    headerHtml: `${renderPreviewBanner()}${renderTopHeader()}${renderUpdateReadyPrompt()}`,
     navHtml: renderBottomNav(),
     modalsHtml: `
       ${previewSignUpSheetHtml}
@@ -621,6 +630,7 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
   attachAppShellListeners(app);
   attachPreviewBannerListeners();
   attachTopHeaderListeners();
+  attachUpdateReadyPromptListeners();
   attachBottomNavListeners();
   attachPreviewSignUpSheetListeners();
   loadedModal('reward')?.attachRewardModalListeners();
@@ -814,6 +824,7 @@ registerModalDismissHandler('gift-crate', () => {
   return true;
 });
 setFallbackEscapeHandler(() => {
+  closeSyncStatusPopover();
   if (store.getState().liveRex?.isOpen) {
     store.toggleLiveRexModal(false);
     stopRex();
@@ -847,14 +858,51 @@ setTimeout(() => {
 initInstallPromptCapture();
 flushQueuedErrors();
 initTactileSoundEngine();
-initAnalytics();
-initStartupTelemetry();
+let analyticsModulePromise = null;
+function loadAnalyticsModule() {
+  if (!analyticsModulePromise) {
+    analyticsModulePromise = import('./services/analyticsService.js').catch((err) => {
+      ignoreExpectedError('analytics_module_lazy_load_failed', err);
+      return null;
+    });
+  }
+  return analyticsModulePromise;
+}
+function recordAppMounted() {
+  let appMountMs = 0;
+  if (typeof window !== 'undefined') {
+    window.__LH_APP_MOUNTED__ = true;
+    if (window.__LH_STALL_TIMER__) {
+      clearTimeout(window.__LH_STALL_TIMER__);
+      window.__LH_STALL_TIMER__ = null;
+    }
+    const now = window.performance?.now?.();
+    appMountMs = Number.isFinite(now) ? Math.round(now) : 0;
+  }
+  loadAnalyticsModule().then((mod) => {
+    mod?.markAppMounted?.({ appMountMs });
+  });
+}
+loadAnalyticsModule().then((mod) => {
+  mod?.initAnalytics?.();
+  mod?.initStartupTelemetry?.();
+});
 initLazyModalEventBridges(renderApp);
 store.subscribe(handleStateUpdate);
+subscribePwaUpdate(handleStateUpdate);
 applyReadingFontMode();
 // Calm Motion is per device: the OS setting by default, the header toggle overrides it.
 applyCalmMotionClass();
 watchOsReducedMotion(() => store.notify());
+
+// Immediately notify the shell when browser connectivity changes so the header sync pill updates right away.
+window.addEventListener('offline', () => {
+  store.notify();
+});
+
+window.addEventListener('online', () => {
+  store.notify();
+});
 
 // Non-critical post-paint startup services (deferred out of cold-start entry chunk)
 Promise.all([
@@ -949,12 +997,12 @@ if (pendingEntryCss) {
     cancelScheduledRender();
     lastRenderedView = store.getState().activeView;
     renderApp();
-    markAppMounted();
+    recordAppMounted();
   });
 } else {
   entryStylesReady = true;
   renderApp();
-  markAppMounted();
+  recordAppMounted();
 }
 
 // Deferred catalogs (bosses, gear, furniture, learning games, workouts...) load right after

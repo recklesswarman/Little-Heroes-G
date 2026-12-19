@@ -286,7 +286,7 @@ export function initStartupTelemetry({
     }
   }
 
-  const markMounted = () => {
+  const markMounted = (overrideMountMs = null) => {
     if (win) {
       win.__LH_APP_MOUNTED__ = true;
       if (win.__LH_STALL_TIMER__) {
@@ -295,8 +295,12 @@ export function initStartupTelemetry({
       }
     }
     if (appMountMs === null) {
-      const now = win?.performance?.now?.();
-      appMountMs = Number.isFinite(now) ? Math.round(now) : 0;
+      if (Number.isFinite(overrideMountMs)) {
+        appMountMs = Math.round(overrideMountMs);
+      } else {
+        const now = win?.performance?.now?.();
+        appMountMs = Number.isFinite(now) ? Math.round(now) : 0;
+      }
     }
     readFcpFallback();
     const delay = (fcpMs !== null && lcpMs !== null) ? Math.min(settleDelayMs, 500) : settleDelayMs;
@@ -312,7 +316,7 @@ export function markAppMounted(runtime = {}) {
   if (!activeStartupTelemetry) {
     initStartupTelemetry(runtime);
   }
-  return activeStartupTelemetry.markMounted();
+  return activeStartupTelemetry.markMounted(runtime.appMountMs);
 }
 
 export function resetStartupTelemetry() {
