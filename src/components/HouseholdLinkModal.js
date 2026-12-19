@@ -18,6 +18,11 @@ let householdAuthError = '';
 let householdAuthSuccess = '';
 let householdDraftEmail = '';
 let isHouseholdAuthLoading = false;
+let isCreateHouseholdOpen = false;
+let createHouseholdDraftName = '';
+let isCreateHouseholdLoading = false;
+let createHouseholdError = '';
+let createHouseholdSuccess = '';
 
 export function setHouseholdLinkModalState(next = {}) {
   if (typeof next.isOpen === 'boolean') isHouseholdModalOpen = next.isOpen;
@@ -27,6 +32,11 @@ export function setHouseholdLinkModalState(next = {}) {
   if (typeof next.authSuccess === 'string') householdAuthSuccess = next.authSuccess;
   if (typeof next.draftEmail === 'string') householdDraftEmail = next.draftEmail;
   if (typeof next.isLoading === 'boolean') isHouseholdAuthLoading = next.isLoading;
+  if (typeof next.isCreateOpen === 'boolean') isCreateHouseholdOpen = next.isCreateOpen;
+  if (typeof next.createDraftName === 'string') createHouseholdDraftName = next.createDraftName;
+  if (typeof next.isCreateLoading === 'boolean') isCreateHouseholdLoading = next.isCreateLoading;
+  if (typeof next.createError === 'string') createHouseholdError = next.createError;
+  if (typeof next.createSuccess === 'string') createHouseholdSuccess = next.createSuccess;
 }
 
 export function renderHouseholdLinkModal() {
@@ -42,6 +52,16 @@ export function renderHouseholdLinkModal() {
   const linkSession = persistentLink.getSession();
   const isPersistentLinked = persistentLink.isLinked();
   const activeAuthError = householdAuthError || store.getAuthError();
+  const heroes = Array.isArray(state.heroes) ? state.heroes : [];
+  const heroCount = heroes.length;
+  const heroNames = heroes.map((h) => h?.name).filter(Boolean);
+  const heroNamesSummary = heroNames.length > 0
+    ? ` (${escapeHtml(heroNames.slice(0, 4).join(', '))}${heroNames.length > 4 ? ', ...' : ''})`
+    : '';
+  const heroCountPhrase = `${heroCount} local ${heroCount === 1 ? 'hero' : 'heroes'}${heroNamesSummary}`;
+  const parentDisplayName = parentUser ? (parentUser.displayName || parentUser.email || 'Parent Admin') : '';
+  const activeSyncCode = usableHouseholdCode(household.syncCode);
+  const resolvedCreateDraftName = createHouseholdDraftName || household.name || 'The Hero Family';
 
   const emailSubmitLabel = isHouseholdAuthLoading
     ? (householdEmailMode === 'signup' ? 'Creating Account...' : householdEmailMode === 'reset' ? 'Sending Reset Link...' : 'Signing In...')
@@ -280,70 +300,155 @@ export function renderHouseholdLinkModal() {
           }
         </div>
 
-        <!-- Household Sync Code Box -->
-        <div class="flex flex-col items-center text-center gap-3 py-1">
-          <div class="w-full bg-surface-container-lowest p-3.5 rounded-2xl border-2 border-primary/40 flex flex-col items-center gap-1 shadow-inner">
-            <span class="text-[10px] font-black uppercase text-secondary tracking-widest">${escapeHtml(household.name)} Sync Code</span>
-            ${usableHouseholdCode(household.syncCode) ? `
-              <span class="font-headline text-2xl font-black text-primary tracking-widest">${escapeHtml(usableHouseholdCode(household.syncCode))}</span>
-              <span class="text-[10px] text-on-surface-variant font-bold">Use on other family tablets or phones to sync this household</span>
-            ` : `
-              <span class="font-headline text-lg font-black text-amber-300 tracking-wide">Not linked yet</span>
-              <span class="text-[10px] text-on-surface-variant font-bold">Heroes are saved on this device only. Create a household or join one with your family's code to sync.</span>
-            `}
-          </div>
+        ${isCreateHouseholdOpen ? `
+          <!-- Inline Create New Household Panel -->
+          <section id="household-create-panel" class="bg-surface-container-high rounded-2xl p-4 sm:p-5 border-2 border-secondary/80 flex flex-col gap-3.5">
+            <div class="flex flex-col gap-1">
+              <h3 class="font-headline text-base sm:text-lg font-black text-inverse-surface">Create New Household</h3>
+              <p class="text-xs text-on-surface-variant font-semibold leading-relaxed">
+                ${hasLinkedParentAccount
+                  ? `Your signed-in parent account (<strong class="text-inverse-surface">${escapeHtml(parentDisplayName)}</strong>) and ${heroCountPhrase} will stay linked to this new cloud household.`
+                  : `Your ${heroCountPhrase} will stay saved in this new household on this device. Sign in above anytime to enable cloud sync.`
+                }
+              </p>
+            </div>
 
-          ${isQuotaExhaustedGlobal() ? `
-            <div class="w-full bg-amber-500/15 border border-amber-500/40 rounded-xl p-2.5 text-[11px] text-amber-200 flex items-start gap-2">
-              ${renderIcon('shield', { className: 'text-sm text-amber-400 shrink-0 mt-0.5' })}
-              <span><strong>Local Mode Active:</strong> Cloud daily free write limit reached. All hero progress, coins, chores, and pets are safely preserved on this device.</span>
+            ${createHouseholdError ? `
+              <div id="household-create-error" role="alert" class="bg-rose-500/20 border border-rose-500/50 rounded-xl p-2.5 text-rose-200 text-xs font-bold flex items-start gap-2">
+                ${renderIcon('warning', { className: 'text-base text-rose-300 shrink-0 mt-0.5' })}
+                <span class="leading-snug">${escapeHtml(createHouseholdError)}</span>
+              </div>
+            ` : ''}
+
+            <form id="household-create-form" class="flex flex-col gap-3.5" novalidate>
+              <div class="flex flex-col gap-1.5">
+                <label for="household-create-name-input" class="text-[11px] font-black uppercase text-on-surface-variant tracking-wider">
+                  Family Household Name
+                </label>
+                <input
+                  id="household-create-name-input"
+                  type="text"
+                  value="${escapeHtml(resolvedCreateDraftName)}"
+                  placeholder="e.g. The Miller Family"
+                  ${isCreateHouseholdLoading ? 'disabled' : ''}
+                  class="w-full bg-surface-container-lowest border border-surface-container-highest focus:border-primary rounded-xl px-4 py-3 text-sm font-bold text-inverse-surface placeholder-on-surface-variant/60 transition-colors ${isCreateHouseholdLoading ? 'opacity-60' : ''}"
+                />
+              </div>
+
+              <div class="flex items-center gap-2.5 pt-1">
+                <button
+                  id="household-create-cancel-btn"
+                  type="button"
+                  ${isCreateHouseholdLoading ? 'disabled' : ''}
+                  class="flex-1 bg-surface-container-highest hover:bg-surface-bright text-inverse-surface font-headline text-xs font-black py-3 px-4 rounded-xl border border-surface-container-low chunky-btn-sm active:scale-95 transition-all cursor-pointer ${isCreateHouseholdLoading ? 'opacity-60 pointer-events-none' : ''}"
+                >
+                  Cancel
+                </button>
+                <button
+                  id="household-create-submit-btn"
+                  type="submit"
+                  ${isCreateHouseholdLoading ? 'disabled' : ''}
+                  class="flex-1 bg-secondary hover:brightness-110 text-on-secondary font-headline text-xs font-black py-3 px-4 rounded-xl chunky-btn border-secondary-container active:scale-95 transition-all cursor-pointer flex items-center justify-center gap-1.5 ${isCreateHouseholdLoading ? 'opacity-75 pointer-events-none' : ''}"
+                >
+                  ${isCreateHouseholdLoading
+                    ? `${renderIcon('sync', { className: 'text-sm animate-spin' })} Creating &amp; Linking...`
+                    : 'Create &amp; Link Household'
+                  }
+                </button>
+              </div>
+            </form>
+          </section>
+
+          <!-- Muted Status Strip & Footer Done Button -->
+          <div class="flex flex-col gap-3">
+            <div class="bg-surface-container-lowest/70 rounded-xl px-3.5 py-2.5 flex items-center gap-2 text-on-surface-variant text-xs font-semibold border border-surface-container-highest">
+              ${renderIcon(activeSyncCode ? 'cloud' : 'wifi_off', { className: 'text-base text-on-surface-variant shrink-0' })}
+              <span>${activeSyncCode ? `Current code: ${escapeHtml(activeSyncCode)}` : 'Not linked yet'} &middot; ${heroCount} local ${heroCount === 1 ? 'hero' : 'heroes'} on this device</span>
+            </div>
+            <button id="household-close-action-btn" type="button" ${isCreateHouseholdLoading ? 'disabled' : ''} class="w-full bg-primary text-on-primary font-headline text-xs font-black py-3 rounded-xl chunky-btn border-primary-container cursor-pointer ${isCreateHouseholdLoading ? 'opacity-60 pointer-events-none' : ''}">
+              Done
+            </button>
+          </div>
+        ` : `
+          ${createHouseholdSuccess ? `
+            <div id="household-create-success" role="status" class="bg-emerald-500/20 border border-emerald-400/50 rounded-xl p-2.5 text-emerald-200 text-xs font-bold flex items-start gap-2">
+              ${renderIcon('check_circle', { className: 'text-base text-emerald-300 shrink-0 mt-0.5' })}
+              <span class="leading-snug">${escapeHtml(createHouseholdSuccess)}</span>
             </div>
           ` : ''}
 
-          <!-- Connected Devices Status & Manual Sync Trigger -->
-          <div class="w-full bg-surface-container-high p-3 rounded-xl border border-surface-container-highest flex items-center justify-between text-xs font-bold">
-            <span class="text-on-surface-variant flex items-center gap-1.5">
-              ${renderIcon('devices', { className: 'text-sm text-primary' })}
-              ${Number(household.linkedDevices) || 1} Family Devices
-            </span>
-            
-            <div class="flex items-center gap-2">
-              <button id="household-force-sync-btn" class="bg-surface-container-lowest hover:bg-surface-bright text-secondary border border-secondary/30 font-headline text-[10px] font-black px-2.5 py-1 rounded-lg flex items-center gap-1 active:scale-95 transition-all shadow-xs">
-                ${renderIcon('refresh', { className: 'text-xs' })}
-                Sync Now
-              </button>
-              <span class="${isQuotaExhaustedGlobal() ? 'text-amber-400' : 'text-primary'} flex items-center gap-1 text-[11px]">
-                <span class="w-2 h-2 rounded-full ${isQuotaExhaustedGlobal() ? 'bg-amber-400' : 'bg-primary animate-ping'}"></span>
-                ${isQuotaExhaustedGlobal() ? 'Local Mode (Quota Safe)' : escapeHtml(household.lastSync || 'Cloud Synced')}
+          ${createHouseholdError ? `
+            <div id="household-create-error" role="alert" class="bg-rose-500/20 border border-rose-500/50 rounded-xl p-2.5 text-rose-200 text-xs font-bold flex items-start gap-2">
+              ${renderIcon('warning', { className: 'text-base text-rose-300 shrink-0 mt-0.5' })}
+              <span class="leading-snug">${escapeHtml(createHouseholdError)}</span>
+            </div>
+          ` : ''}
+
+          <!-- Household Sync Code Box -->
+          <div class="flex flex-col items-center text-center gap-3 py-1">
+            <div class="w-full bg-surface-container-lowest p-3.5 rounded-2xl border-2 border-primary/40 flex flex-col items-center gap-1 shadow-inner">
+              <span class="text-[10px] font-black uppercase text-secondary tracking-widest">${escapeHtml(household.name)} Sync Code</span>
+              ${activeSyncCode ? `
+                <span class="font-headline text-2xl font-black text-primary tracking-widest">${escapeHtml(activeSyncCode)}</span>
+                <span class="text-[10px] text-on-surface-variant font-bold">Use on other family tablets or phones to sync this household</span>
+              ` : `
+                <span class="font-headline text-lg font-black text-amber-300 tracking-wide">Not linked yet</span>
+                <span class="text-[10px] text-on-surface-variant font-bold">Heroes are saved on this device only. Create a household or join one with your family's code to sync.</span>
+              `}
+            </div>
+
+            ${isQuotaExhaustedGlobal() ? `
+              <div class="w-full bg-amber-500/15 border border-amber-500/40 rounded-xl p-2.5 text-[11px] text-amber-200 flex items-start gap-2">
+                ${renderIcon('shield', { className: 'text-sm text-amber-400 shrink-0 mt-0.5' })}
+                <span><strong>Local Mode Active:</strong> Cloud daily free write limit reached. All hero progress, coins, chores, and pets are safely preserved on this device.</span>
+              </div>
+            ` : ''}
+
+            <!-- Connected Devices Status & Manual Sync Trigger -->
+            <div class="w-full bg-surface-container-high p-3 rounded-xl border border-surface-container-highest flex items-center justify-between text-xs font-bold">
+              <span class="text-on-surface-variant flex items-center gap-1.5">
+                ${renderIcon('devices', { className: 'text-sm text-primary' })}
+                ${Number(household.linkedDevices) || 1} Family Devices
               </span>
+              
+              <div class="flex items-center gap-2">
+                <button id="household-force-sync-btn" type="button" class="bg-surface-container-lowest hover:bg-surface-bright text-secondary border border-secondary/30 font-headline text-[10px] font-black px-2.5 py-1 rounded-lg flex items-center gap-1 active:scale-95 transition-all shadow-xs">
+                  ${renderIcon('refresh', { className: 'text-xs' })}
+                  Sync Now
+                </button>
+                <span class="${isQuotaExhaustedGlobal() ? 'text-amber-400' : 'text-primary'} flex items-center gap-1 text-[11px]">
+                  <span class="w-2 h-2 rounded-full ${isQuotaExhaustedGlobal() ? 'bg-amber-400' : 'bg-primary animate-ping'}"></span>
+                  ${isQuotaExhaustedGlobal() ? 'Local Mode (Quota Safe)' : escapeHtml(household.lastSync || 'Cloud Synced')}
+                </span>
+              </div>
+            </div>
+
+            <!-- Join Existing Household Option -->
+            <div class="w-full bg-surface-container-lowest p-3 rounded-2xl border border-surface-container-highest flex flex-col gap-2">
+              <label for="household-join-input" class="text-[10px] font-black uppercase text-on-surface-variant tracking-wider text-left">Join Another Household</label>
+              <div class="flex gap-2">
+                <input type="text" id="household-join-input" placeholder="e.g. HERO-1234" class="flex-1 bg-surface-container-high border border-surface-container-highest rounded-xl px-3 py-2 text-xs font-black uppercase tracking-wider text-inverse-surface focus:border-secondary" />
+                <button id="household-join-btn" type="button" class="bg-secondary hover:brightness-110 text-on-secondary font-headline text-xs font-black px-3 py-2 rounded-xl chunky-btn-sm active:scale-95">
+                  Join
+                </button>
+              </div>
             </div>
           </div>
 
-          <!-- Join Existing Household Option -->
-          <div class="w-full bg-surface-container-lowest p-3 rounded-2xl border border-surface-container-highest flex flex-col gap-2">
-            <label for="household-join-input" class="text-[10px] font-black uppercase text-on-surface-variant tracking-wider text-left">Join Another Household</label>
-            <div class="flex gap-2">
-              <input type="text" id="household-join-input" placeholder="e.g. HERO-1234" class="flex-1 bg-surface-container-high border border-surface-container-highest rounded-xl px-3 py-2 text-xs font-black uppercase tracking-wider text-inverse-surface focus:border-secondary" />
-              <button id="household-join-btn" class="bg-secondary hover:brightness-110 text-on-secondary font-headline text-xs font-black px-3 py-2 rounded-xl chunky-btn-sm active:scale-95">
-                Join
-              </button>
-            </div>
+          <!-- Action Buttons -->
+          <div class="flex gap-2">
+            <button id="household-create-fresh-btn" type="button" class="bg-surface-container-highest hover:bg-surface-bright text-secondary font-headline text-xs font-black py-3 px-3 rounded-xl border border-surface-container-highest chunky-btn-sm flex items-center gap-1 cursor-pointer" title="Generate a brand new household and code">
+              ${renderIcon('add_home', { className: 'text-sm' })}
+              New
+            </button>
+            <button id="household-copy-btn" type="button" class="flex-1 bg-surface-container-highest hover:bg-surface-bright text-inverse-surface font-headline text-xs font-black py-3 rounded-xl border border-surface-container-low chunky-btn-sm cursor-pointer">
+              Copy Code
+            </button>
+            <button id="household-close-action-btn" type="button" class="flex-1 bg-primary text-on-primary font-headline text-xs font-black py-3 rounded-xl chunky-btn border-primary-container cursor-pointer">
+              Done
+            </button>
           </div>
-        </div>
-
-        <!-- Action Buttons -->
-        <div class="flex gap-2">
-          <button id="household-create-fresh-btn" class="bg-surface-container-highest hover:bg-surface-bright text-secondary font-headline text-xs font-black py-3 px-3 rounded-xl border border-surface-container-highest chunky-btn-sm flex items-center gap-1" title="Generate a brand new household and code">
-            ${renderIcon('add_home', { className: 'text-sm' })}
-            New
-          </button>
-          <button id="household-copy-btn" class="flex-1 bg-surface-container-highest hover:bg-surface-bright text-inverse-surface font-headline text-xs font-black py-3 rounded-xl border border-surface-container-low chunky-btn-sm">
-            Copy Code
-          </button>
-          <button id="household-close-action-btn" class="flex-1 bg-primary text-on-primary font-headline text-xs font-black py-3 rounded-xl chunky-btn border-primary-container">
-            Done
-          </button>
-        </div>
+        `}
 
       </div>
     </div>
@@ -351,8 +456,11 @@ export function renderHouseholdLinkModal() {
 }
 
 export function closeHouseholdModal() {
-  if (!isHouseholdModalOpen) return false;
+  if (!isHouseholdModalOpen || isCreateHouseholdLoading) return false;
   isHouseholdModalOpen = false;
+  isCreateHouseholdOpen = false;
+  createHouseholdError = '';
+  createHouseholdSuccess = '';
   store.notify();
   return true;
 }
@@ -380,9 +488,13 @@ export function attachHouseholdLinkModalListeners() {
   const closeBtn = document.getElementById('household-modal-close');
   if (closeBtn) {
     closeBtn.addEventListener('click', () => {
+      if (isCreateHouseholdLoading) return;
       isHouseholdModalOpen = false;
+      isCreateHouseholdOpen = false;
       householdAuthError = '';
       householdAuthSuccess = '';
+      createHouseholdError = '';
+      createHouseholdSuccess = '';
       Sound.click();
       store.notify();
     });
@@ -391,9 +503,13 @@ export function attachHouseholdLinkModalListeners() {
   const closeActionBtn = document.getElementById('household-close-action-btn');
   if (closeActionBtn) {
     closeActionBtn.addEventListener('click', () => {
+      if (isCreateHouseholdLoading) return;
       isHouseholdModalOpen = false;
+      isCreateHouseholdOpen = false;
       householdAuthError = '';
       householdAuthSuccess = '';
+      createHouseholdError = '';
+      createHouseholdSuccess = '';
       Sound.click();
       store.notify();
     });
@@ -610,9 +726,59 @@ export function attachHouseholdLinkModalListeners() {
   const createFreshBtn = document.getElementById('household-create-fresh-btn');
   if (createFreshBtn) {
     createFreshBtn.addEventListener('click', () => {
-      const familyName = prompt('Enter Family Household Name:', store.getState().household.name || 'The Hero Family');
-      if (familyName) {
-        store.createNewHousehold(familyName);
+      Sound.click();
+      isCreateHouseholdOpen = true;
+      createHouseholdDraftName = store.getState().household?.name || 'The Hero Family';
+      createHouseholdError = '';
+      createHouseholdSuccess = '';
+      store.notify();
+    });
+  }
+
+  const createCancelBtn = document.getElementById('household-create-cancel-btn');
+  if (createCancelBtn) {
+    createCancelBtn.addEventListener('click', () => {
+      if (isCreateHouseholdLoading) return;
+      Sound.click();
+      isCreateHouseholdOpen = false;
+      createHouseholdError = '';
+      store.notify();
+    });
+  }
+
+  const createForm = document.getElementById('household-create-form');
+  if (createForm) {
+    createForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (isCreateHouseholdLoading) return;
+
+      const nameInput = document.getElementById('household-create-name-input');
+      const familyName = (nameInput?.value || '').trim() || 'The Hero Family';
+      createHouseholdDraftName = familyName;
+
+      Sound.click();
+      isCreateHouseholdLoading = true;
+      createHouseholdError = '';
+      createHouseholdSuccess = '';
+      store.notify();
+
+      try {
+        const res = await store.createNewHousehold(familyName);
+        isCreateHouseholdOpen = false;
+        if (res?.offline) {
+          createHouseholdSuccess = `Household "${res.householdName}" created locally (${res.syncCode}). Cloud linking will complete automatically when you're back online.`;
+        } else if (res?.persistentLinkError) {
+          createHouseholdError = `Household "${res.householdName}" created (${res.syncCode}), but cloud account linking could not complete: ${res.persistentLinkError}`;
+        } else {
+          createHouseholdSuccess = `Household "${res?.householdName || familyName}" created and linked (${res?.syncCode || ''})!`;
+        }
+        announceStatus(createHouseholdSuccess || createHouseholdError, { politeness: 'polite' });
+      } catch (err) {
+        console.warn('Could not create household:', err);
+        createHouseholdError = err?.message || 'Could not create household right now. Please try again.';
+        announceStatus(createHouseholdError, { politeness: 'assertive' });
+      } finally {
+        isCreateHouseholdLoading = false;
         store.notify();
       }
     });
