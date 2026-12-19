@@ -471,6 +471,41 @@ function scheduleLaunchAfterModalClose() {
 // =========================================================================
 // MAIN BATTLE VIEW RENDER FUNCTION: FULL-SCREEN VIBRANT 3D ARCADE VIEWPORT
 // =========================================================================
+function renderBrushBossHpContentHtml(boss, hpPercent = 100) {
+  return `
+    <div id="brush-hp-content" class="flex items-center gap-2.5 sm:gap-3 w-full">
+      <span class="text-xl sm:text-2xl filter drop-shadow-sm shrink-0">
+        ${escapeHtml(boss?.emoji || boss?.avatar || '🍬')}
+      </span>
+      <div class="flex flex-col min-w-0 flex-1 gap-1">
+        <div class="flex items-center justify-between gap-2">
+          <span id="battle-boss-name-hud" class="text-xs font-black tracking-wider text-amber-300 uppercase truncate">${escapeHtml(boss?.name || 'Sugar Villain')}</span>
+          <span id="boss-hp-percent" class="text-xs font-extrabold text-emerald-400 shrink-0 tabular-nums">${hpPercent}%</span>
+        </div>
+        <div class="w-full bg-slate-950 h-2.5 rounded-full overflow-hidden border border-slate-700/80 shadow-inner">
+          <div id="boss-hp-bar" class="h-full bg-linear-to-r from-rose-500 via-amber-400 to-emerald-400 rounded-full transition-all duration-300 shadow-[0_0_8px_rgba(245,158,11,0.8)]" style="width: ${hpPercent}%;"></div>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function renderActiveZoneBannerHtml(activeQuad, streakCount = 0) {
+  return `
+    <div id="active-zone-banner" class="relative z-20 w-full bg-slate-900/90 border-2 border-cyan-400 px-3.5 py-1.5 rounded-full shadow-[0_0_16px_rgba(6,182,212,0.35)] flex items-center justify-between gap-2 pointer-events-none transition-transform duration-300">
+      <div class="flex items-center gap-1.5 min-w-0">
+        <span class="text-sm shrink-0">🪥</span>
+        <span class="text-xs font-extrabold text-cyan-300 uppercase tracking-wide shrink-0">BRUSHING ZONE:</span>
+        <span id="current-zone-status-text" class="text-xs font-bold text-white truncate">${escapeHtml(activeQuad.name)}</span>
+      </div>
+      <div class="flex items-center gap-1.5 shrink-0">
+        <span id="brush-streak-badge" class="text-[11px] font-black text-orange-300 bg-orange-950/90 px-2 py-0.5 rounded-full border border-orange-500/60 ${streakCount >= 2 ? '' : 'hidden'}">🔥 x${streakCount}</span>
+        <span id="current-zone-badge" class="bg-amber-950/90 border border-amber-500/80 text-amber-300 text-[11px] font-black px-2 py-0.5 rounded-full">${activeQuad.zone}/5</span>
+      </div>
+    </div>
+  `;
+}
+
 export function renderBattleView() {
   const isExplicit = hasExplicitBossSelection || store.state?.hasExplicitBossSelection || store.state?.selectedBossId === 'sugar_boss';
   if (!isExplicit && !isBattleRunning && !store.getBossColosseumState()?.isVictoryModalOpen && !store.getBossColosseumState()?.isDefeatModalOpen) {
@@ -622,55 +657,36 @@ export function renderBattleView() {
 
             <!-- Row 2: Full-Width Villain Health Card (or Floss Progress) -->
             <div id="battle-boss-hp-card" class="relative z-20 w-full bg-slate-900/90 backdrop-blur-md px-3.5 py-1.5 sm:py-2 rounded-2xl border border-slate-700/90 shadow-md pointer-events-auto">
-              <div id="floss-hp-content" class="${battlePhase === 'floss' ? 'flex' : 'hidden'} items-center gap-2.5 sm:gap-3 w-full">
-                <span class="text-xl sm:text-2xl filter drop-shadow-sm shrink-0">🧵</span>
-                <div class="flex flex-col min-w-0 flex-1 gap-1">
-                  <div class="flex items-center justify-between gap-2">
-                    <span class="text-xs font-black text-emerald-300 uppercase tracking-wider truncate">FLOSS BATTLE</span>
-                    <span class="text-xs font-extrabold text-emerald-400 shrink-0">${Math.round(((120 - secondsRemaining) / 120) * 100)}%</span>
-                  </div>
-                  <div class="w-full bg-slate-950 h-2.5 rounded-full overflow-hidden border border-emerald-400/40">
-                    <div id="floss-progress-bar" class="h-full bg-linear-to-r from-emerald-500 to-teal-400 rounded-full transition-all duration-300 shadow-[0_0_8px_rgba(16,185,129,0.8)]" style="width: ${Math.round(((120 - secondsRemaining) / 120) * 100)}%;"></div>
-                  </div>
-                </div>
-              </div>
-              <div id="brush-hp-content" class="${battlePhase === 'floss' ? 'hidden' : 'flex'} items-center gap-2.5 sm:gap-3 w-full">
-                <span class="text-xl sm:text-2xl filter drop-shadow-sm shrink-0">
-                  ${escapeHtml(currentBoss.emoji || currentBoss.avatar || '🍬')}
-                </span>
-                <div class="flex flex-col min-w-0 flex-1 gap-1">
-                  <div class="flex items-center justify-between gap-2">
-                    <span id="battle-boss-name-hud" class="text-xs font-black tracking-wider text-amber-300 uppercase truncate">${escapeHtml(currentBoss.name)}</span>
-                    <span id="boss-hp-percent" class="text-xs font-extrabold text-emerald-400 shrink-0 tabular-nums">${hpPercent}%</span>
-                  </div>
-                  <div class="w-full bg-slate-950 h-2.5 rounded-full overflow-hidden border border-slate-700/80 shadow-inner">
-                    <div id="boss-hp-bar" class="h-full bg-linear-to-r from-rose-500 via-amber-400 to-emerald-400 rounded-full transition-all duration-300 shadow-[0_0_8px_rgba(245,158,11,0.8)]" style="width: ${hpPercent}%;"></div>
+              ${battlePhase === 'floss' ? `
+                <div id="floss-hp-content" class="flex items-center gap-2.5 sm:gap-3 w-full">
+                  <span class="text-xl sm:text-2xl filter drop-shadow-sm shrink-0">🧵</span>
+                  <div class="flex flex-col min-w-0 flex-1 gap-1">
+                    <div class="flex items-center justify-between gap-2">
+                      <span class="text-xs font-black text-emerald-300 uppercase tracking-wider truncate">FLOSS BATTLE</span>
+                      <span class="text-xs font-extrabold text-emerald-400 shrink-0">${Math.round(((120 - secondsRemaining) / 120) * 100)}%</span>
+                    </div>
+                    <div class="w-full bg-slate-950 h-2.5 rounded-full overflow-hidden border border-emerald-400/40">
+                      <div id="floss-progress-bar" class="h-full bg-linear-to-r from-emerald-500 to-teal-400 rounded-full transition-all duration-300 shadow-[0_0_8px_rgba(16,185,129,0.8)]" style="width: ${Math.round(((120 - secondsRemaining) / 120) * 100)}%;"></div>
+                    </div>
                   </div>
                 </div>
-              </div>
+              ` : renderBrushBossHpContentHtml(currentBoss, hpPercent)}
             </div>
 
             <!-- Row 3: Full-Width Active Brushing Zone Pill / Floss Battle Banner -->
-            <div id="floss-banner-container" class="${battlePhase === 'floss' ? 'flex' : 'hidden'} relative z-20 w-full flex-col items-center gap-1.5 pointer-events-none">
-              <div id="floss-active-banner" class="w-full bg-slate-900/95 border-2 border-emerald-400 px-3.5 py-1.5 rounded-full shadow-[0_0_16px_rgba(16,185,129,0.45)] flex items-center justify-center gap-2 animate-pulse">
-                <span class="text-base shrink-0">🧵</span>
-                <span class="text-xs font-black text-emerald-300 uppercase tracking-wide shrink-0">FLOSS BATTLE:</span>
-                <span id="floss-zone-status-text" class="text-xs font-bold text-white truncate">Clean between your teeth!</span>
-              </div>
-              <button id="battle-done-floss-btn" class="pointer-events-auto min-h-[44px] bg-linear-to-r from-emerald-400 via-teal-400 to-cyan-400 hover:brightness-110 text-slate-950 font-headline font-black text-xs px-5 py-2 rounded-full shadow-lg border-2 border-white/40 active:scale-95 transition-all flex items-center gap-1.5 cursor-pointer">
-                ${renderIcon('check_circle', { className: 'text-base font-black' })} Done Flossing! 🪥
-              </button>
-            </div>
-            <div id="active-zone-banner" class="${battlePhase === 'floss' ? 'hidden' : 'flex'} relative z-20 w-full bg-slate-900/90 border-2 border-cyan-400 px-3.5 py-1.5 rounded-full shadow-[0_0_16px_rgba(6,182,212,0.35)] items-center justify-between gap-2 pointer-events-none transition-transform duration-300">
-              <div class="flex items-center gap-1.5 min-w-0">
-                <span class="text-sm shrink-0">🪥</span>
-                <span class="text-xs font-extrabold text-cyan-300 uppercase tracking-wide shrink-0">BRUSHING ZONE:</span>
-                <span id="current-zone-status-text" class="text-xs font-bold text-white truncate">${activeQuad.name}</span>
-              </div>
-              <div class="flex items-center gap-1.5 shrink-0">
-                <span id="brush-streak-badge" class="text-[11px] font-black text-orange-300 bg-orange-950/90 px-2 py-0.5 rounded-full border border-orange-500/60 ${brushStreakCount >= 2 ? '' : 'hidden'}">🔥 x${brushStreakCount}</span>
-                <span id="current-zone-badge" class="bg-amber-950/90 border border-amber-500/80 text-amber-300 text-[11px] font-black px-2 py-0.5 rounded-full">${activeQuad.zone}/5</span>
-              </div>
+            <div id="battle-phase-banner-slot" class="w-full">
+              ${battlePhase === 'floss' ? `
+                <div id="floss-banner-container" class="relative z-20 w-full flex flex-col items-center gap-1.5 pointer-events-none">
+                  <div id="floss-active-banner" class="w-full bg-slate-900/95 border-2 border-emerald-400 px-3.5 py-1.5 rounded-full shadow-[0_0_16px_rgba(16,185,129,0.45)] flex items-center justify-center gap-2 animate-pulse">
+                    <span class="text-base shrink-0">🧵</span>
+                    <span class="text-xs font-black text-emerald-300 uppercase tracking-wide shrink-0">FLOSS BATTLE:</span>
+                    <span id="floss-zone-status-text" class="text-xs font-bold text-white truncate">Clean between your teeth!</span>
+                  </div>
+                  <button id="battle-done-floss-btn" class="pointer-events-auto min-h-[44px] bg-linear-to-r from-emerald-400 via-teal-400 to-cyan-400 hover:brightness-110 text-slate-950 font-headline font-black text-xs px-5 py-2 rounded-full shadow-lg border-2 border-white/40 active:scale-95 transition-all flex items-center gap-1.5 cursor-pointer">
+                    ${renderIcon('check_circle', { className: 'text-base font-black' })} Done Flossing! 🪥
+                  </button>
+                </div>
+              ` : renderActiveZoneBannerHtml(activeQuad, brushStreakCount)}
             </div>
 
             <!-- Row 3B: Compact Single-Line Rex Coach Strip -->
@@ -2174,26 +2190,29 @@ export function advanceToBrushPhase() {
       const secs = secondsRemaining % 60;
       timerDisplay.textContent = `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
     }
-    const flossHpContent = document.getElementById('floss-hp-content');
-    if (flossHpContent) {
-      flossHpContent.classList.remove('flex');
-      flossHpContent.classList.add('hidden');
+    const bossHpCard = document.getElementById('battle-boss-hp-card');
+    if (bossHpCard) {
+      const flossProgress = document.getElementById('floss-progress-bar');
+      if (flossProgress) flossProgress.remove();
+      const flossHpContent = document.getElementById('floss-hp-content');
+      if (flossHpContent) flossHpContent.remove();
+      bossHpCard.innerHTML = renderBrushBossHpContentHtml(currentBoss, 100);
     }
-    const brushHpContent = document.getElementById('brush-hp-content');
-    if (brushHpContent) {
-      brushHpContent.classList.remove('hidden');
-      brushHpContent.classList.add('flex');
-    }
+    const doneFlossBtn = document.getElementById('battle-done-floss-btn');
+    if (doneFlossBtn) doneFlossBtn.remove();
+    const flossActiveBanner = document.getElementById('floss-active-banner');
+    if (flossActiveBanner) flossActiveBanner.remove();
     const flossContainer = document.getElementById('floss-banner-container');
-    if (flossContainer) {
-      flossContainer.classList.remove('flex');
-      flossContainer.classList.add('hidden');
-      flossContainer.remove();
-    }
-    const zoneBanner = document.getElementById('active-zone-banner');
-    if (zoneBanner) {
-      zoneBanner.classList.remove('hidden');
-      zoneBanner.classList.add('flex');
+    if (flossContainer) flossContainer.remove();
+    const phaseBannerSlot = document.getElementById('battle-phase-banner-slot');
+    if (phaseBannerSlot) {
+      phaseBannerSlot.innerHTML = renderActiveZoneBannerHtml(initialQuad, brushStreakCount);
+    } else {
+      const zoneBanner = document.getElementById('active-zone-banner');
+      if (zoneBanner) {
+        zoneBanner.classList.remove('hidden');
+        zoneBanner.classList.add('flex');
+      }
     }
     const zoneArrow = document.getElementById('zone-direction-arrow');
     if (zoneArrow) {

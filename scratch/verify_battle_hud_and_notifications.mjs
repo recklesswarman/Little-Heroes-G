@@ -252,10 +252,11 @@ console.log('\n--- 4. advanceToBrushPhase switches HUD in place without store.no
   };
   const timerCapsule = addEl('battle-timer-capsule', { classes: ['border-emerald-400'] });
   const timerDisplay = addEl('battle-timer-display', { classes: ['text-emerald-300'], textContent: '02:00' });
+  const bossHpCard = addEl('battle-boss-hp-card');
   const flossHp = addEl('floss-hp-content', { classes: ['flex'] });
-  const brushHp = addEl('brush-hp-content', { classes: ['hidden'] });
+  const phaseBannerSlot = addEl('battle-phase-banner-slot');
   const flossBanner = addEl('floss-banner-container', { classes: ['flex'] });
-  const zoneBanner = addEl('active-zone-banner', { classes: ['hidden'] });
+  const doneFlossBtn = addEl('battle-done-floss-btn');
   const zoneArrow = addEl('zone-direction-arrow', { classes: ['hidden'] });
   const supernovaHud = addEl('supernova-hud', { classes: ['hidden'] });
   const rexBubble = addEl('rex-dialogue-bubble');
@@ -292,9 +293,9 @@ console.log('\n--- 4. advanceToBrushPhase switches HUD in place without store.no
 
   advanceToBrushPhase();
   assert(notifyCount === 0, 'advanceToBrushPhase does not trigger store.notify()');
-  assert(flossBanner.isRemoved, 'Floss banner removed in place');
-  assert(!zoneBanner.classList.contains('hidden') && zoneBanner.classList.contains('flex'), '#active-zone-banner shown in place');
-  assert(flossHp.classList.contains('hidden') && !brushHp.classList.contains('hidden'), 'Boss HP card switched from floss to brush in place');
+  assert(flossBanner.isRemoved && doneFlossBtn.isRemoved, 'Floss banner and Done Flossing button removed in place');
+  assert(phaseBannerSlot.innerHTML.includes('id="active-zone-banner"'), '#active-zone-banner rendered in place inside #battle-phase-banner-slot');
+  assert(flossHp.isRemoved && bossHpCard.innerHTML.includes('id="boss-hp-bar"'), 'Boss HP card switched from floss to brush #boss-hp-bar in place');
   assert(!zoneArrow.classList.contains('hidden') && !supernovaHud.classList.contains('hidden'), 'Directional arrow and action dock shown in place');
   assert(timerCapsule.classList.contains('border-amber-400') && timerDisplay.textContent === '01:00', 'Timer capsule switched to brush duration & amber styling');
   assert(rexBubble.textContent.length > 0, '#rex-dialogue-bubble updated on brush phase start');
