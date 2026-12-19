@@ -27,6 +27,7 @@ export function createKokoroAudioClient({ voice = '', pollMs = 10000, pollForMs 
       body: JSON.stringify(payload),
       signal: AbortSignal.timeout(15000)
     });
+    if (res?.status === 429) return { status: 'rate_limited' };
     const type = res.headers?.get?.('content-type') || '';
     if (!type.includes('json')) return { status: 'off' };
     const data = await res.json();
@@ -47,6 +48,7 @@ export function createKokoroAudioClient({ voice = '', pollMs = 10000, pollForMs 
         for (;;) {
           let out;
           try { out = await ask(text, effectiveVoice, fetchImpl); } catch { out = { status: 'off' }; }
+          if (out.status === 'rate_limited') return out;
           entries.set(key, out);
           if (out.status !== 'rendering' || now() - started > maxMs) return out;
           await new Promise((resolve) => setTimeout(resolve, stepMs));
