@@ -8,6 +8,8 @@ import { ignoreExpectedError } from './telemetryService.js';
 // count on longer words, extra filler words are ignored, and a small number of misses is allowed.
 // Pure functions only (no DOM) so they can be tested under plain Node.
 
+import { sensorPermissionService } from './sensorPermissionService.js';
+
 const NUMBER_WORDS = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten',
   'eleven', 'twelve', 'thirteen', 'fourteen', 'fifteen', 'sixteen', 'seventeen', 'eighteen', 'nineteen', 'twenty'];
 
@@ -113,11 +115,21 @@ export function scoreReading(sentence, transcript) {
 /**
  * Browser speech recognition, used only when the Pi's Whisper is unavailable.
  * Returns { stop, result } like recordAndTranscribe: `result` resolves to the transcript,
- * '' if nothing was heard, or null if the browser can't do it.
+ * '' if nothing was heard, { error, classification } on microphone/permission errors,
+ * or null for other non-permission failures.
  */
 export function listenWithBrowserSpeech({ maxMs = 8000, lang = 'en-US' } = {}) {
   const Ctor = typeof window !== 'undefined' ? (window.SpeechRecognition || window.webkitSpeechRecognition) : null;
-  if (!Ctor) return { stop() {}, result: Promise.resolve(null) };
+  if (!Ctor) {
+    const classification = sensorPermissionService.getSensorErrorCopy('unsupported', 'Microphone');
+    return {
+      stop() {},
+      result: Promise.resolve({
+        error: { name: 'Unsupported', message: 'SpeechRecognition unavailable' },
+        classification
+      })
+    };
+  }
   const rec = new Ctor();
   rec.lang = lang;
   rec.interimResults = false;
@@ -126,16 +138,48 @@ export function listenWithBrowserSpeech({ maxMs = 8000, lang = 'en-US' } = {}) {
   let timer = null;
   const result = new Promise((resolve) => {
     let best = '';
+    let settled = false;
+    const finish = (value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(value);
+    };
+    rec.onstart = () => {
+      sensorPermissionService.recordGrant('microphone');
+    };
     rec.onresult = (e) => {
+      sensorPermissionService.recordGrant('microphone');
       const alts = e.results?.[0];
       if (alts && alts[0]) best = alts[0].transcript || '';
     };
     rec.onerror = (e) => {
-      clearTimeout(timer);
-      resolve(e?.error === 'no-speech' ? '' : null);
+      const errCode = String(e?.error || '').toLowerCase();
+      if (errCode === 'no-speech') {
+        finish('');
+        return;
+      }
+      if (errCode === 'not-allowed' || errCode === 'service-not-allowed' || errCode === 'audio-capture') {
+        const classification = sensorPermissionService.classifySensorError(errCode, 'Microphone');
+        if (classification.kind === 'denied') {
+          sensorPermissionService.recordDenial('microphone');
+        }
+        finish({ error: e?.error || errCode, classification });
+        return;
+      }
+      finish(null);
     };
-    rec.onend = () => { clearTimeout(timer); resolve(best); };
-    try { rec.start(); } catch { resolve(null); }
+    rec.onend = () => { finish(best); };
+    try {
+      rec.start();
+    } catch (err) {
+      const classification = sensorPermissionService.classifySensorError(err, 'Microphone');
+      if (classification.kind === 'denied') {
+        sensorPermissionService.recordDenial('microphone');
+      }
+      finish({ error: err, classification });
+      return;
+    }
     timer = setTimeout(() => { try { rec.stop(); } catch (err) { ignoreExpectedError('speech recognition already stopped', err); } }, maxMs);
   });
   return { stop: () => { try { rec.stop(); } catch (err) { ignoreExpectedError('speech recognition already stopped', err); } }, result };
