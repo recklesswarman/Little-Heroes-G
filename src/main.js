@@ -579,7 +579,6 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
     : '';
   const petLockerHtml = renderLazyModal('pet_locker', Boolean(state.petLockerModal?.isOpen), 'renderPetLockerModal');
   const mysterySurpriseHtml = renderLazyModal('mystery_surprise', Boolean(state.mysterySurprise?.isOpen), 'renderMysterySurpriseModal');
-  const hygieneReminderHtml = renderLazyModal('hygiene_reminder', Boolean(state.activeHygieneReminder?.type), 'renderHygieneReminderModal');
 
   // The companion cheer button is docked in TopHeader (or the first-quest dashboard);
   // LiveRexWidget.js stays lazy: a light placeholder shows until it loads.
@@ -597,7 +596,7 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
   const previewSignUpSheetHtml = renderPreviewSignUpSheet();
   modalOpenInLastRender =
     [previewSignUpSheetHtml, rewardModalHtml, parentLockHtml, householdLinkHtml, petSelectionHtml, onboardingWizardHtml,
-      petLockerHtml, mysterySurpriseHtml, hygieneReminderHtml, giftCrateModalHtml]
+      petLockerHtml, mysterySurpriseHtml, giftCrateModalHtml]
       .some((html) => typeof html === 'string' && html.trim() !== '') ||
     Boolean(state.liveRex?.isOpen);
 
@@ -622,7 +621,6 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
       ${onboardingWizardHtml}
       ${petLockerHtml}
       ${mysterySurpriseHtml}
-      ${hygieneReminderHtml}
       ${giftCrateWidgetHtml}
       ${giftCrateModalHtml}
     `
@@ -642,7 +640,6 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
   if (canShowOnboardingWizard) loadedModal('onboarding_wizard')?.attachOnboardingWizardModalListeners();
   loadedModal('pet_locker')?.attachPetLockerModalListeners();
   loadedModal('mystery_surprise')?.attachMysterySurpriseModalListeners();
-  loadedModal('hygiene_reminder')?.attachHygieneReminderModalListeners();
   if (liveRexMod) {
     liveRexMod.attachLiveRexWidgetListeners();
   } else {
@@ -812,10 +809,6 @@ registerModalDismissHandler('pet-locker', () => {
 });
 registerModalDismissHandler('mystery-surprise', () => {
   store.closeMysterySurprise();
-  return true;
-});
-registerModalDismissHandler('hygiene-reminder', () => {
-  store.closeHygieneReminder();
   return true;
 });
 registerModalDismissHandler('gift-crate', () => {

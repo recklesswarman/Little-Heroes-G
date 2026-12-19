@@ -15,14 +15,6 @@ const recentTimestamps = [];
 const recentSignatures = new Map();
 let customTransport = null;
 
-function isDevBuild() {
-  try {
-    return Boolean(import.meta.env?.DEV);
-  } catch {
-    return false;
-  }
-}
-
 /**
  * Marks a caught error as an expected, benign browser fallback (private-mode storage,
  * autoplay blocks, already-stopped media, ...). The reason must say WHY it is expected
@@ -30,8 +22,9 @@ function isDevBuild() {
  * in dev builds the error is logged at debug level so swallowed failures stay visible.
  */
 export function ignoreExpectedError(reason, error) {
-  if (!isDevBuild() || typeof console === 'undefined') return;
-  console.debug(`[expected] ${reason}:`, error);
+  if (import.meta.env?.DEV && typeof console !== 'undefined') {
+    console.debug(`[expected] ${reason}:`, error);
+  }
 }
 
 function getReleaseVersion() {
