@@ -17,6 +17,8 @@ import { voicePrompts } from '../utils/voicePrompts.js';
 import { speakCompanion, stopCompanionAudio } from '../services/voiceService.js';
 import { getLocalAiStatus, recordAndTranscribe } from '../services/localVoiceService.js';
 import { scoreReading, listenWithBrowserSpeech } from '../services/readAlongService.js';
+import { sensorPermissionService } from '../services/sensorPermissionService.js';
+import { renderPermissionPrimerCard } from '../components/PermissionPrimerCard.js';
 import { safeConfetti as confetti } from '../utils/safeConfetti.js';
 import { renderIcon } from '../utils/icon.js';
 
@@ -41,7 +43,8 @@ export function renderReadAlongPanel(challenge, difficulty = 'medium') {
         ${words.map((w, i) => `<button type="button" data-ra-idx="${i}" class="${WORD_BASE} ${WORD_CLASS.idle}">${escapeHtml(w)}</button>`).join('')}
       </div>
       <p id="ra-status" class="text-sm font-bold text-on-surface-variant min-h-[1.5rem]" role="status" aria-live="polite">${PROMPT}</p>
-      <div class="flex flex-wrap items-center justify-center gap-3">
+      <div id="ra-permission-slot" class="w-full max-w-md hidden"></div>
+      <div id="ra-controls" class="flex flex-wrap items-center justify-center gap-3">
         <button type="button" id="ra-hear" class="bg-secondary text-on-secondary font-headline text-sm font-black px-4 py-3 rounded-2xl chunky-btn-sm flex items-center gap-1.5 active:scale-95">
           ${renderIcon('volume_up', { className: 'text-base' })} Hear Rex read it
         </button>
@@ -84,8 +87,32 @@ class ReadAlongController {
     this.passed = false;
     this.hadMiss = false;
     this.preferBrowser = false; // set after Whisper fails once, so the next try uses this device's listening
+    this.piSttAvailable = false;
+    this.permissionMode = null; // null | 'primer' | 'denied' | 'not_found' | 'busy' | 'unsupported'
+    this.permissionError = null;
     this.listener = null;
     this.goneTimer = null;
+    this.refreshPiStatus();
+  }
+
+  refreshPiStatus() {
+    if (this.preferBrowser) {
+      this.piSttAvailable = false;
+      return Promise.resolve({ stt: false });
+    }
+    return getLocalAiStatus()
+      .then((status) => {
+        this.piSttAvailable = Boolean(status?.stt);
+        return status;
+      })
+      .catch(() => {
+        this.piSttAvailable = false;
+        return { stt: false };
+      });
+  }
+
+  canUsePiStt() {
+    return !this.preferBrowser && Boolean(this.piSttAvailable);
   }
 
   // ---- DOM binding (runs again after every re-render) ----
@@ -94,6 +121,8 @@ class ReadAlongController {
     if (!this.panel) return;
     this.wordEls = Array.from(this.panel.querySelectorAll('.ra-word'));
     this.statusEl = document.getElementById('ra-status');
+    this.permissionSlot = document.getElementById('ra-permission-slot');
+    this.controlsEl = document.getElementById('ra-controls');
     this.recordBtn = document.getElementById('ra-record');
     this.recordLabelEl = document.getElementById('ra-record-label');
     this.nextBtn = document.getElementById('ra-next');
@@ -114,16 +143,100 @@ class ReadAlongController {
     this.draw();
   }
 
+  renderPermissionCardHtml() {
+    if (this.permissionMode === 'primer') {
+      return renderPermissionPrimerCard({
+        id: 'ra-permission-card',
+        mode: 'primer',
+        badgeIcon: 'mic',
+        title: 'Let Rex Hear You Read!',
+        description: 'Rex uses your microphone to hear you read out loud. Your family audio stays private.',
+        primaryAction: {
+          id: 'ra-permission-allow-btn',
+          label: 'Allow Microphone',
+          icon: 'mic'
+        },
+        secondaryAction: {
+          id: 'ra-permission-tap-btn',
+          label: 'Tap words instead'
+        }
+      });
+    }
+
+    const copy = this.permissionError || sensorPermissionService.getSensorErrorCopy(this.permissionMode, 'Microphone');
+    return renderPermissionPrimerCard({
+      id: 'ra-permission-card',
+      mode: copy.kind,
+      badgeIcon: copy.kind === 'denied' ? 'mic_off' : 'shield',
+      title: copy.title,
+      description: copy.steps && copy.steps.length > 0 ? '' : copy.message,
+      steps: copy.steps || [],
+      primaryAction: copy.canRetry
+        ? { id: 'ra-permission-retry-btn', label: 'Try Again', icon: 'refresh' }
+        : { id: 'ra-permission-tap-btn', label: 'Tap words instead' },
+      secondaryAction: copy.canRetry
+        ? { id: 'ra-permission-tap-btn', label: 'Tap words instead' }
+        : null
+    });
+  }
+
+  bindPermissionCardListeners() {
+    document.getElementById('ra-permission-allow-btn')?.addEventListener('click', () => {
+      // Runs directly inside the click handler to preserve user-gesture activation on Safari/mobile.
+      this.startListening();
+    });
+    document.getElementById('ra-permission-retry-btn')?.addEventListener('click', () => {
+      // Runs directly inside the click handler to preserve user-gesture activation on Safari/mobile.
+      this.startListening();
+    });
+    document.getElementById('ra-permission-tap-btn')?.addEventListener('click', () => {
+      Sound.click();
+      this.permissionMode = null;
+      this.permissionError = null;
+      this.enterTapMode('No microphone needed!');
+    });
+  }
+
   draw() {
     if (!this.panel) return;
     this.wordEls.forEach((el, i) => { el.className = `${WORD_BASE} ${WORD_CLASS[this.wordStates[i]]}`; });
     this.statusEl.textContent = this.statusText;
     this.recordLabelEl.textContent = this.recordLabel;
-    this.nextBtn.classList.toggle('hidden', !this.passed);
-    this.recordBtn.classList.toggle('hidden', this.passed);
+    const showPermissionCard = Boolean(this.permissionMode) && !this.passed && !this.tapMode;
+    if (this.permissionSlot) {
+      if (showPermissionCard) {
+        this.permissionSlot.classList.remove('hidden');
+        this.permissionSlot.innerHTML = this.renderPermissionCardHtml();
+        this.bindPermissionCardListeners();
+      } else {
+        this.permissionSlot.classList.add('hidden');
+        this.permissionSlot.innerHTML = '';
+      }
+    }
+    if (showPermissionCard) {
+      this.controlsEl?.classList.add('hidden');
+      this.statusEl?.classList.add('hidden');
+    } else {
+      this.controlsEl?.classList.remove('hidden');
+      this.statusEl?.classList.remove('hidden');
+    }
+    if (this.passed) {
+      this.nextBtn.classList.remove('hidden');
+      this.recordBtn.classList.add('hidden');
+    } else {
+      this.nextBtn.classList.add('hidden');
+      this.recordBtn.classList.remove('hidden');
+    }
   }
 
   setStatus(text) { this.statusText = text; this.draw(); }
+
+  showPermissionError(classification) {
+    const copy = classification || sensorPermissionService.getSensorErrorCopy('denied', 'Microphone');
+    this.permissionMode = copy.kind;
+    this.permissionError = copy;
+    this.draw();
+  }
 
   // ---- Behaviour ----
   onWordClick(i) {
@@ -139,14 +252,44 @@ class ReadAlongController {
   onRecordClick() {
     if (this.recording) { this.listener?.stop(); return; }
     if (this.tapMode) return this.enterTapMode('Starting over.');
-    this.listen().catch(() => {
+    this.handleReadTap().catch(() => {
       this.recording = false;
-      this.enterTapMode("I couldn't use the microphone.");
+      this.showPermissionError(sensorPermissionService.getSensorErrorCopy('unsupported', 'Microphone'));
     });
+  }
+
+  async handleReadTap() {
+    const [permState] = await Promise.all([
+      sensorPermissionService.queryPermission('microphone'),
+      this.refreshPiStatus()
+    ]);
+    if (this.destroyed) return;
+
+    if (permState === 'unsupported' || (!this.canUsePiStt() && !hasBrowserSpeech())) {
+      this.showPermissionError(sensorPermissionService.getSensorErrorCopy('unsupported', 'Microphone'));
+      return;
+    }
+
+    if (permState === 'prompt') {
+      this.permissionMode = 'primer';
+      this.permissionError = null;
+      this.draw();
+      return;
+    }
+
+    if (permState === 'denied') {
+      this.showPermissionError(sensorPermissionService.getSensorErrorCopy('denied', 'Microphone'));
+      return;
+    }
+
+    // Returning family with granted microphone access starts listening in one tap.
+    this.startListening();
   }
 
   enterTapMode(reason) {
     this.tapMode = true;
+    this.permissionMode = null;
+    this.permissionError = null;
     this.wordStates = this.rawWords.map(() => 'idle');
     this.recordLabel = 'Start over';
     this.setStatus(`${reason} Tap each word as you read it!`);
@@ -190,8 +333,10 @@ class ReadAlongController {
     }, GONE_CHECK_MS);
   }
 
-  async listen() {
+  startListening() {
     stopCompanionAudio();
+    this.permissionMode = null;
+    this.permissionError = null;
     this.recording = true;
     this.wordStates = this.rawWords.map(() => 'idle');
     this.recordLabel = "I'm done!";
@@ -199,18 +344,34 @@ class ReadAlongController {
     this.watchForLeaving();
 
     const maxMs = (RECORD_SECONDS[this.difficulty] || 8) * 1000;
-    const piStatus = this.preferBrowser ? { stt: false } : await getLocalAiStatus().catch(() => ({ stt: false }));
-    if (this.destroyed) return;
-    const usedPi = Boolean(piStatus.stt);
+    const usedPi = this.canUsePiStt();
     this.listener = usedPi ? recordAndTranscribe({ maxMs, fast: true }) : listenWithBrowserSpeech({ maxMs });
-    const transcript = await this.listener.result;
+    this.finishListen(this.listener.result, usedPi).catch(() => {
+      this.listener = null;
+      clearInterval(this.goneTimer);
+      this.recording = false;
+      if (this.destroyed) return;
+      this.recordLabel = 'Read it again';
+      this.showPermissionError(sensorPermissionService.getSensorErrorCopy('unsupported', 'Microphone'));
+    });
+  }
+
+  async finishListen(resultPromise, usedPi) {
+    const outcome = await resultPromise;
     this.listener = null;
     clearInterval(this.goneTimer);
     this.recording = false;
     if (this.destroyed) return;
     this.recordLabel = 'Read it again';
 
-    if (transcript === null) {
+    if (outcome && typeof outcome === 'object' && outcome.classification) {
+      // Structured microphone/permission failure: show classified recovery card
+      // instead of falling back to an unprimed browser SpeechRecognition prompt.
+      this.showPermissionError(outcome.classification);
+      return;
+    }
+
+    if (outcome === null) {
       if (usedPi && hasBrowserSpeech()) {
         // Whisper didn't answer. Offer another go using this device's own listening.
         this.preferBrowser = true;
@@ -218,7 +379,7 @@ class ReadAlongController {
       }
       return this.enterTapMode(usedPi ? "Rex's ears are resting right now." : "Rex can't listen on this device.");
     }
-    this.showResult(scoreReading(this.sentence, transcript));
+    this.showResult(scoreReading(this.sentence, outcome));
   }
 
   destroy() {

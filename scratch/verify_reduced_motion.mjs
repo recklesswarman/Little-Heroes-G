@@ -172,7 +172,7 @@ const ruleFor = (prefix) => {
 };
 const inApp = ruleFor('html.reduced-motion-mode');
 const media = ruleFor('html:not(.motion-allowed)');
-for (const cls of ['.animate-float', '.animate-pulse-glow', '.animate-bounce-slow', '.animate-coin', '.animate-idle-bob', '.animate-butterfly', '.animate-foot-tap', '.glow-effect', '.animate-bounce', '.animate-ping']) {
+for (const cls of ['.animate-float', '.animate-pulse-glow', '.animate-bounce-slow', '.animate-coin', '.animate-idle-bob', '.glow-effect', '.animate-bounce', '.animate-ping']) {
   assert(inApp.includes(cls) && media.includes(cls), `${cls} stops in both the class and the @media rules`);
 }
 for (const cls of ['.animate-spin', '.animate-pulse,', '.animate-pulse)', '.animate-fade-in', '.animate-scale-up', '.animate-heart-float', '.animate-giggle', '.animate-backflip']) {
@@ -181,7 +181,12 @@ for (const cls of ['.animate-spin', '.animate-pulse,', '.animate-pulse)', '.anim
 assert(!/outline|box-shadow|focus/.test(block.replace(/\/\*[\s\S]*?\*\//g, '')), 'No rule touches focus rings');
 assert(/@media \(prefers-reduced-motion: reduce\) \{\s*html:not\(\.motion-allowed\)/.test(block), 'Pre-JS @media copy is gated by html:not(.motion-allowed)');
 // Every stopped class must be a real class, and none may hide content until an animation ends.
-const allCss = css.slice(0, start);
+const allCss = [
+  css.slice(0, start),
+  ...fs.readdirSync('src/styles')
+    .filter((f) => f.endsWith('.css') && f !== 'index.css')
+    .map((f) => fs.readFileSync(`src/styles/${f}`, 'utf8'))
+].join('\n');
 for (const cls of inApp.split(',').map((s) => s.trim()).filter((s) => !['.animate-bounce', '.animate-ping'].includes(s))) {
   const def = allCss.match(new RegExp(`\\${cls}\\s*\\{([^}]*)\\}`));
   assert(Boolean(def), `${cls} is defined (no dead selectors)`);

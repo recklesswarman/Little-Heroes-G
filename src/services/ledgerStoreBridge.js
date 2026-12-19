@@ -247,6 +247,16 @@ function _sendPetSparks(store, shadow, heroId, pid, amt) {
   });
 }
 
+function _hasAuthoritativeWalletProgress() {
+  const wallets = walletService.getAllWallets?.() || {};
+  return Object.values(wallets).some((w) => w && (
+    Number(w.heroLevel) > 1 ||
+    Number(w.balances?.HABIT_TOKENS) > 0 ||
+    Number(w.balances?.GOLD_POINTS) > 0 ||
+    Number(w.balances?.HERO_XP) > 0
+  ));
+}
+
 // Every kid on this device shows the server's balances, levels and owned items.
 // The household copy of the kids stops at the switch, so anything read from it
 // (a cloud sync, a reload) is put right here.
@@ -293,13 +303,36 @@ export function attachLedgerBridge(store) {
           const existing = byId.get(prof.id);
           if (existing) {
             Object.assign(existing, prof);
+            if (prof.hq && typeof prof.hq === 'object') {
+              existing.heroHQ = {
+                ...(existing.heroHQ || {}),
+                themeId: prof.hq.activeTheme || prof.hq.themeId || existing.heroHQ?.themeId || 'dino_treehouse',
+                isNightMode: prof.hq.isNightMode !== undefined ? Boolean(prof.hq.isNightMode) : Boolean(existing.heroHQ?.isNightMode),
+                equippedFurniture: prof.hq.placedFurniture || prof.hq.equippedFurniture || existing.heroHQ?.equippedFurniture || {},
+                featuredTrophyIds: Array.isArray(prof.hq.featuredTrophyIds)
+                  ? [...prof.hq.featuredTrophyIds]
+                  : (existing.heroHQ?.featuredTrophyIds || existing.featuredTrophyIds || ['rookie_hero_crest'])
+              };
+            }
           } else {
-            store.state.heroes.push({ ...prof });
+            const copy = { ...prof };
+            if (prof.hq && typeof prof.hq === 'object' && !copy.heroHQ) {
+              copy.heroHQ = {
+                themeId: prof.hq.activeTheme || prof.hq.themeId || 'dino_treehouse',
+                isNightMode: Boolean(prof.hq.isNightMode),
+                equippedFurniture: prof.hq.placedFurniture || prof.hq.equippedFurniture || {},
+                featuredTrophyIds: Array.isArray(prof.hq.featuredTrophyIds) ? [...prof.hq.featuredTrophyIds] : ['rookie_hero_crest']
+              };
+            }
+            store.state.heroes.push(copy);
             byId.set(prof.id, store.state.heroes[store.state.heroes.length - 1]);
           }
         }
         if (store.state.selectedHero?.id && byId.has(store.state.selectedHero.id)) {
           Object.assign(store.state.selectedHero, byId.get(store.state.selectedHero.id));
+        }
+        if (typeof store.syncActiveHeroMirrorsToState === 'function') {
+          store.syncActiveHeroMirrorsToState();
         }
       }
       _projectBalances(store);
@@ -308,6 +341,13 @@ export function attachLedgerBridge(store) {
       const livePending = walletService.getPendingApprovals();
       if (store.state) {
         store.state.pendingApprovals = livePending.map((req) => legacyApprovalFromServer(req, store));
+      }
+
+      if (typeof store.reconcileOnboardingStage === 'function') {
+        store.reconcileOnboardingStage({
+          incomingStage: _hasAuthoritativeWalletProgress() ? 'completed' : null,
+          persist: true
+        });
       }
 
       if (typeof store.notify === 'function') {
@@ -365,6 +405,12 @@ export function attachLedgerBridge(store) {
         this.notify = origNotify;
       }
       _projectBalances(this);
+      if (typeof this.reconcileOnboardingStage === 'function') {
+        this.reconcileOnboardingStage({
+          incomingStage: _hasAuthoritativeWalletProgress() ? 'completed' : null,
+          persist: true
+        });
+      }
       if (notifyRequested && typeof this.notify === 'function') {
         this.notify();
       }
