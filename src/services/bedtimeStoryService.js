@@ -793,7 +793,7 @@ class BedtimeStoryService {
       act.activeScene = 'scene_b';
       if (typeof window !== 'undefined') {
         window.dispatchEvent(new CustomEvent('bedtime-story-scene-switch', {
-          detail: { actNumber: chapterNumber, scene: 'scene_b' }
+          detail: { sessionId: this.activeSession?.id, actNumber: chapterNumber, scene: 'scene_b' }
         }));
       }
     }, halfwayMs);
@@ -841,7 +841,12 @@ class BedtimeStoryService {
     let generatedAct = null;
 
     // The kid's story character sheet (drawn once per kid and look) starts now, alongside the text.
-    const sheetJob = waitForCharacterSheet(this.sheetLookFor(session), 25000);
+    const sheetJob = Promise.resolve()
+      .then(() => this.waitForCharacterSheet(this.sheetLookFor(session), 25000))
+      .catch((err) => {
+        ignoreExpectedError('character sheet unavailable; draw chapter without sheet reference', err);
+        return '';
+      });
 
     // 1. Try Server Route /api/gemini/bedtime-story or /api/rex/bedtime-story
     try {
@@ -896,31 +901,99 @@ class BedtimeStoryService {
       session.chapterSummaries[actNumber - 1] = generatedAct.summary || (recapSource.split(/(?<=[.!])\s+/)[0] || '').slice(0, 220);
     }
 
-    // Attach 3D Pixar / Claymation illustration from Cloudflare Workers AI (Dual-Scene: Scene A Journey + Scene B Climax)
+    // Hydrate character sheet and dual-scene illustrations asynchronously so text and narration start immediately.
     if (generatedAct) {
+      generatedAct.activeScene = 'scene_a';
+      if (!generatedAct.svgArt) {
+        generatedAct.svgArt = generateFallbackSvg(realm.id, actNumber, previousChoice || '');
+      }
       // The Pi starts reading this chapter in the Kokoro voice now, so it is ready when it is read aloud.
       const narratorPetId = resolveBedtimeNarratorPetId(session?.petId);
       prepareStoryAudio(generatedAct.text || generatedAct.chapterText || '', { petId: narratorPetId }).catch((err) => reportError(err, { service: 'bedtimeStoryService', op: 'prepareStoryAudio', severity: 'warning' }));
-      // Wait (briefly) for the character sheet so even chapter 1 is drawn from it.
-      try { await sheetJob; } catch (err) { ignoreExpectedError('bedtime_story_character_sheet_fallback', err); }
-      // Both pictures of the chapter start as soon as its text exists (scene B does not wait for scene A).
-      bedtimeIllustrationService.generateChapterIllustration({
-        sessionId: session?.id,
+      this.hydrateChapterVisuals({
+        session,
+        generatedAct,
+        actNumber,
+        realm,
+        heroName,
+        petName,
+        sheetJob
+      });
+    }
+
+    return generatedAct;
+  }
+
+  /** Wait for the child's character sheet (overridable for deterministic tests and benchmarks). */
+  waitForCharacterSheet(look, timeoutMs = 25000) {
+    return waitForCharacterSheet(look, timeoutMs);
+  }
+
+  /**
+   * Background visual hydration for a single chapter:
+   * awaits the character sheet, then generates scene_a and scene_b in parallel using the resolved reference.
+   */
+  hydrateChapterVisuals({ session, generatedAct, actNumber, realm, heroName, petName, sheetJob }) {
+    const sessionId = session?.id;
+    const isStillActiveSession = () => Boolean(sessionId && this.activeSession?.id === sessionId);
+
+    const run = async () => {
+      try {
+        await sheetJob;
+      } catch (err) {
+        ignoreExpectedError('character sheet unavailable; draw chapter without sheet reference', err);
+      }
+
+      if (!isStillActiveSession()) return;
+
+      const baseParams = {
+        sessionId,
         chapterIndex: actNumber - 1,
         chapterNumber: actNumber,
         chapterTitle: generatedAct.title,
         chapterText: generatedAct.chapterText || generatedAct.text,
-        seed: randomPictureSeed(),
         realmId: realm.id,
         realmName: realm.name,
         heroName,
         petName,
         petArchetype: session?.childContext?.activePet?.archetype || 'dino',
-        magicItem: session?.childContext?.gearAndChoices?.magicItem || 'Starlight Lantern',
+        magicItem: session?.childContext?.gearAndChoices?.magicItem || 'Starlight Lantern'
+      };
+
+      const sceneATask = bedtimeIllustrationService.generateChapterIllustration({
+        ...baseParams,
+        seed: randomPictureSeed(),
+        sceneType: 'scene_a',
+        ...this.scenePlanArgs(generatedAct, 'scene_a'),
+        referenceImageUrls: this.storyReferenceImages(session, actNumber)
+      }).then((illA) => {
+        if (!isStillActiveSession()) return;
+        if (illA && illA.imageUrl) {
+          generatedAct.imageUrl = illA.imageUrl;
+          if (!generatedAct.activeScene) generatedAct.activeScene = 'scene_a';
+          if (session && Array.isArray(session.acts) && session.acts.length > 0) {
+            try {
+              store.saveBedtimeStory(session, session.heroId);
+            } catch (err) {
+              reportError(err, { service: 'bedtimeStoryService', op: 'saveBedtimeStory.sceneA', severity: 'warning' });
+            }
+          }
+          if (typeof window !== 'undefined') {
+            window.dispatchEvent(new CustomEvent('bedtime-story-scene-a-loaded', {
+              detail: { sessionId, actNumber, imageUrl: illA.imageUrl }
+            }));
+          }
+        }
+      }).catch((err) => reportError(err, { service: 'bedtimeStoryService', op: 'generateChapterIllustration.sceneA', severity: 'warning' }));
+
+      const sceneBTask = bedtimeIllustrationService.generateChapterIllustration({
+        ...baseParams,
+        seed: randomPictureSeed(),
         sceneType: 'scene_b',
-        referenceImageUrls: this.storyReferenceImages(session, actNumber),
-        ...this.scenePlanArgs(generatedAct, 'scene_b')
+        ...this.scenePlanArgs(generatedAct, 'scene_b'),
+        referenceImageUrls: this.storyReferenceImages(session, actNumber)
       }).then((illB) => {
+        if (!isStillActiveSession()) return;
         if (illB && illB.imageUrl) {
           generatedAct.imageUrlB = illB.imageUrl;
           if (session && Array.isArray(session.acts) && session.acts.length > 0) {
@@ -932,40 +1005,16 @@ class BedtimeStoryService {
           }
           if (typeof window !== 'undefined') {
             window.dispatchEvent(new CustomEvent('bedtime-story-scene-b-loaded', {
-              detail: { actNumber, imageUrlB: illB.imageUrl }
+              detail: { sessionId, actNumber, imageUrlB: illB.imageUrl }
             }));
           }
         }
       }).catch((err) => reportError(err, { service: 'bedtimeStoryService', op: 'generateChapterIllustration.sceneB', severity: 'warning' }));
 
-      try {
-        const illResult = await bedtimeIllustrationService.generateChapterIllustration({
-          sessionId: session?.id,
-          chapterIndex: actNumber - 1,
-          chapterNumber: actNumber,
-          chapterTitle: generatedAct.title,
-          chapterText: generatedAct.chapterText || generatedAct.text,
-          seed: randomPictureSeed(),
-          realmId: realm.id,
-          realmName: realm.name,
-          heroName,
-          petName,
-          petArchetype: session?.childContext?.activePet?.archetype || 'dino',
-          magicItem: session?.childContext?.gearAndChoices?.magicItem || 'Starlight Lantern',
-          sceneType: 'scene_a',
-          referenceImageUrls: this.storyReferenceImages(session, actNumber),
-          ...this.scenePlanArgs(generatedAct, 'scene_a')
-        });
-        if (illResult && illResult.imageUrl) {
-          generatedAct.imageUrl = illResult.imageUrl;
-          generatedAct.activeScene = 'scene_a';
-        }
-      } catch (illErr) {
-        console.warn('Illustration attachment notice:', illErr.message);
-      }
-    }
+      await Promise.all([sceneATask, sceneBTask]);
+    };
 
-    return generatedAct;
+    return run().catch((err) => reportError(err, { service: 'bedtimeStoryService', op: 'hydrateChapterVisuals', severity: 'warning' }));
   }
 
   /** The look the kid's character sheet is drawn from: { heroId, heroLook, petId, petSpecies }. */
