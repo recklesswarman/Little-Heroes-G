@@ -288,7 +288,11 @@ await check('server/rexAgentService embeds questProgress & petVitals in round-0 
       }
     }
   };
-  const handler = createRexAgentHandler({ env: { GEMINI_API_KEY: 'test-key' }, getClient: () => ai });
+  const handler = createRexAgentHandler({
+    env: { GEMINI_API_KEY: 'test-key' },
+    getClient: () => ai,
+    verifyMember: async () => ({ ok: true, uid: 'test-valor-uid', householdCode: 'TEST1234' })
+  });
   const mockRes = { code: 200, body: null, status(c) { this.code = c; return this; }, json(b) { this.body = b; return this; } };
   await handler({
     body: {

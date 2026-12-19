@@ -225,13 +225,14 @@ await test('geminiService: handleBedtimeStoryRequest logs structured warnings fo
     return true;
   };
   try {
+    const testAuth = { verifyMember: async () => ({ ok: true, uid: 'safety-telemetry-uid', householdCode: 'TEST1234' }) };
     const req1 = {
       body: { heroName: 'Aria', petName: 'Rex', realmId: 'space', moralId: 'brave_dark', actNumber: 1 },
       headers: { 'x-forwarded-for': '10.99.0.1' },
       socket: { remoteAddress: '127.0.0.1' }
     };
     const res1 = mockRes();
-    await handleBedtimeStoryRequest(req1, res1);
+    await handleBedtimeStoryRequest(req1, res1, testAuth);
     assert.equal(res1.body.generationSource, 'procedural');
     assert.ok(warnings.some(w => w.meta?.event === 'bedtime_chapter_procedural_fallback' && w.meta?.realmId === 'space' && w.meta?.moralId === 'brave_dark'));
 
@@ -242,7 +243,7 @@ await test('geminiService: handleBedtimeStoryRequest logs structured warnings fo
       socket: { remoteAddress: '127.0.0.1' }
     };
     const res2 = mockRes();
-    await handleBedtimeStoryRequest(req2, res2);
+    await handleBedtimeStoryRequest(req2, res2, testAuth);
     assert.equal(res2.body.chapters.length, 4);
     assert.ok(warnings.some(w =>
       w.meta?.event === 'bedtime_full_story_procedural_fallback'

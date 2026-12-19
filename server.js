@@ -60,6 +60,7 @@ const loadGeminiService = lazyModule('./server/geminiService.js');
 const handleChatRequest = lazyHandler('./server/geminiService.js', 'handleChatRequest');
 const handleBedtimeStoryRequest = lazyHandler('./server/geminiService.js', 'handleBedtimeStoryRequest');
 const handlePictureCheckRequest = lazyHandler('./server/geminiService.js', 'handlePictureCheckRequest');
+const handleLiveTicketRequest = lazyHandler('./server/geminiService.js', 'handleLiveTicketRequest');
 const handleStoryIllustrationRequest = lazyHandler('./server/imageGenService.js', 'handleStoryIllustrationRequest');
 const handleDictionaryRequest = lazyHandler('./server/dictionaryService.js', 'handleDictionaryRequest');
 const handlePhonicsRequest = lazyHandler('./server/phonicsService.js', 'handlePhonicsRequest');
@@ -178,6 +179,7 @@ app.post('/api/gemini/chat', handleChatRequest);
 app.post('/api/gemini/bedtime-story', handleBedtimeStoryRequest);
 app.post('/api/rex/bedtime-story', handleBedtimeStoryRequest);
 app.post('/api/gemini/picture-check', handlePictureCheckRequest);
+app.post('/api/gemini/live-ticket', handleLiveTicketRequest);
 // Rex with Gemini function calling over the kid's app snapshot (server/rexAgentService.js)
 app.post('/api/rex/agent', handleRexAgentRequest);
 

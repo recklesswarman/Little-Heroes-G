@@ -6,6 +6,7 @@
  * mean "keep the picture".
  */
 import { serverApiUrl } from './serverApi.js';
+import { getMemberAuthHeaders } from './memberAuthClient.js';
 import { parsePoseVerdict, shouldRedrawForPose, redrawLine, petColourMismatch, sheetRejected, POSE_RETRY_LINE, POSE_CHECK_PROMPT, splitPictureDataUri } from '../../shared/storyEngine/picturePose.js';
 
 export { parsePoseVerdict, shouldRedrawForPose, redrawLine, petColourMismatch, sheetRejected, POSE_RETRY_LINE, POSE_CHECK_PROMPT };
@@ -21,10 +22,11 @@ export async function checkPicturePose(imageUrl, { fetchImpl = globalThis.fetch,
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
+    const { headers, householdCode } = await getMemberAuthHeaders({ 'Content-Type': 'application/json' });
     const res = await fetchImpl(url, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ image: imageUrl }),
+      headers,
+      body: JSON.stringify({ image: imageUrl, ...(householdCode ? { householdCode } : {}) }),
       signal: controller.signal
     });
     if (!res || !res.ok) return null;

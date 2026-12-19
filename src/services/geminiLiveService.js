@@ -10,6 +10,23 @@ import { lacksLiveWebSocketBridge } from '../utils/hostUtils.js';
 import { checkCompanionRules } from './companionSafety.js';
 import { reportError, ignoreExpectedError } from './telemetryService.js';
 import { streamLifecycleMonitor, classifyWsCloseCode } from './streamLifecycleMonitor.js';
+import { serverApiUrl } from './serverApi.js';
+import { getMemberAuthHeaders } from './memberAuthClient.js';
+
+const LIVE_WS_SUBPROTOCOL = 'little-heroes-live';
+
+function resolveLiveTicketUrl(customWsUrl) {
+  if (customWsUrl) {
+    try {
+      const parsed = new URL(customWsUrl);
+      const httpProtocol = parsed.protocol === 'wss:' ? 'https:' : 'http:';
+      return `${httpProtocol}//${parsed.host}/api/gemini/live-ticket`;
+    } catch (err) {
+      ignoreExpectedError('custom WebSocket URL unparseable when deriving ticket URL', err);
+    }
+  }
+  return serverApiUrl('/api/gemini/live-ticket');
+}
 
 // How long a kid can think about a quest question before Rex offers a hint.
 const STUCK_IDLE_MS = 25000;
@@ -283,6 +300,7 @@ class GeminiLiveService {
         }
       }, 3000);
 
+      (async () => {
       try {
         // 1. Initialize Audio Output Context for 24kHz PCM Playback
         if (!this.audioOutputContext || this.audioOutputContext.state === 'closed') {
@@ -322,8 +340,55 @@ class GeminiLiveService {
           ? (store.getRexVoicePersona?.()?.id || 'Puck')
           : '';
         const wsUrl = customWsUrl || `${protocol}//${host}/api/gemini/live?pet=${encodeURIComponent(activePet)}${rexVoice ? `&voice=${encodeURIComponent(rexVoice)}` : ''}`;
-        
-        const socket = new WebSocket(wsUrl);
+
+        // Mint a short-lived, single-use WebSocket ticket over authenticated HTTPS/HTTP so Firebase ID tokens never appear in WS URLs.
+        let wsProtocols = [LIVE_WS_SUBPROTOCOL];
+        if (typeof fetch === 'function') {
+          const { headers, token, householdCode } = await getMemberAuthHeaders(
+            { 'Content-Type': 'application/json' },
+            { householdCode: store.getState?.()?.household?.syncCode }
+          );
+          if (!token || !householdCode) {
+            clearTimeout(timer);
+            if (!resolved) {
+              resolved = true;
+              this.cleanup();
+              this.updateStatus('idle', `${petName} is ready! Sign in to talk live.`);
+              return reject(new Error('Household sign-in required for Gemini Live voice'));
+            }
+            return;
+          }
+          const ticketRes = await fetch(resolveLiveTicketUrl(customWsUrl), {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({ householdCode })
+          });
+          if (!ticketRes.ok) {
+            clearTimeout(timer);
+            if (!resolved) {
+              resolved = true;
+              this.cleanup();
+              this.updateStatus('error', 'Voice session authorization failed. Tap to retry!');
+              return reject(new Error(`Gemini Live ticket request failed (${ticketRes.status})`));
+            }
+            return;
+          }
+          const ticketData = await ticketRes.json();
+          if (!ticketData?.ticket) {
+            clearTimeout(timer);
+            if (!resolved) {
+              resolved = true;
+              this.cleanup();
+              this.updateStatus('error', 'Voice session authorization failed. Tap to retry!');
+              return reject(new Error('Gemini Live ticket missing from server response'));
+            }
+            return;
+          }
+          wsProtocols = [LIVE_WS_SUBPROTOCOL, `ticket.${ticketData.ticket}`];
+        }
+
+        if (resolved) return;
+        const socket = new WebSocket(wsUrl, wsProtocols);
         this.ws = socket;
 
         this.ws.onopen = () => {
@@ -410,6 +475,7 @@ class GeminiLiveService {
           reject(err);
         }
       }
+      })();
     });
   }
 

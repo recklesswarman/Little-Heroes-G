@@ -25,6 +25,7 @@ import {
   resetGeminiLiveStreamStats
 } from '../server/geminiService.js';
 import { createStreamTelemetryService, sanitizeStreamTelemetryEvent } from '../server/streamTelemetryService.js';
+import { auth } from '../src/config/firebase.js';
 import {
   createStreamLifecycleMonitor,
   streamLifecycleMonitor,
@@ -243,13 +244,35 @@ await test('geminiLiveService classifies 1006/1011 as abnormal reconnectable err
 
   streamLifecycleMonitor.reset();
   const prevWs = globalThis.WebSocket;
+  const prevFetch = globalThis.fetch;
+  const prevCurrentUserDesc = Object.getOwnPropertyDescriptor(auth, 'currentUser');
+  const prevSyncCode = store.state.household?.syncCode;
   const prevGetHours = Date.prototype.getHours;
   const createdSockets = [];
   Date.prototype.getHours = () => 12;
 
+  Object.defineProperty(auth, 'currentUser', {
+    configurable: true,
+    value: { uid: 'test-live-uid', getIdToken: async () => 'test-live-id-token' }
+  });
+  store.state.household = { ...(store.state.household || {}), syncCode: 'TEST1234' };
+  globalThis.fetch = async (url) => {
+    if (String(url).includes('/api/gemini/live-ticket')) {
+      return { ok: true, status: 200, json: async () => ({ ticket: 'test-short-lived-ticket-1234567890', protocol: 'little-heroes-live' }) };
+    }
+    return { ok: true, status: 200, json: async () => ({}) };
+  };
+
+  const waitForSocketCount = async (expected) => {
+    for (let i = 0; i < 30 && createdSockets.length < expected; i++) {
+      await new Promise((r) => setTimeout(r, 5));
+    }
+  };
+
   class FakeBrowserWs {
-    constructor(url) {
+    constructor(url, protocols) {
       this.url = url;
+      this.protocols = protocols;
       this.readyState = 1;
       createdSockets.push(this);
     }
@@ -275,8 +298,11 @@ await test('geminiLiveService classifies 1006/1011 as abnormal reconnectable err
   try {
     // Abnormal close (1006)
     const connectPromise = geminiLiveService.connect('rex').catch(() => {});
+    await waitForSocketCount(1);
     assert.equal(createdSockets.length, 1);
     const sock1 = createdSockets[0];
+    assert.ok(!sock1.url.includes('test-live-id-token'), 'ID token must never appear in WS URL');
+    assert.deepEqual(sock1.protocols, ['little-heroes-live', 'ticket.test-short-lived-ticket-1234567890']);
     sock1.onmessage({ data: JSON.stringify({ status: 'ready', sessionId: 'sess-uuid-1006', model: 'test' }) });
     await connectPromise;
 
@@ -295,6 +321,7 @@ await test('geminiLiveService classifies 1006/1011 as abnormal reconnectable err
     // Normal close (1000)
     streamLifecycleMonitor.reset();
     const connectPromise2 = geminiLiveService.connect('rex').catch(() => {});
+    await waitForSocketCount(2);
     const sock2 = createdSockets[1];
     sock2.onmessage({ data: JSON.stringify({ status: 'ready', sessionId: 'sess-uuid-1000', model: 'test' }) });
     await connectPromise2;
@@ -308,7 +335,9 @@ await test('geminiLiveService classifies 1006/1011 as abnormal reconnectable err
     // The user ends the chat and the browser reports the close later as 1005/1006: not a dropped link
     for (const code of [1005, 1006]) {
       streamLifecycleMonitor.reset();
+      const targetLen = createdSockets.length + 1;
       const connecting = geminiLiveService.connect('rex').catch(() => {});
+      await waitForSocketCount(targetLen);
       const sock = createdSockets[createdSockets.length - 1];
       sock.onmessage({ data: JSON.stringify({ status: 'ready', sessionId: 'sess-manual', model: 'test' }) });
       await connecting;
@@ -322,6 +351,10 @@ await test('geminiLiveService classifies 1006/1011 as abnormal reconnectable err
     geminiLiveService.onStatusCallback = prevCb;
     geminiLiveService.cleanup();
     globalThis.WebSocket = prevWs;
+    globalThis.fetch = prevFetch;
+    if (prevCurrentUserDesc) Object.defineProperty(auth, 'currentUser', prevCurrentUserDesc);
+    else delete auth.currentUser;
+    if (store.state.household) store.state.household.syncCode = prevSyncCode;
     globalThis.Date = RealDate;
     streamLifecycleMonitor.reset();
   }

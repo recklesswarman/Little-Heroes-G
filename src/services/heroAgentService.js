@@ -1,5 +1,7 @@
 import { speakCompanion } from "./voiceService.js";
 import { store } from "../state/store.js";
+import { auth } from "../config/firebase.js";
+import { usableHouseholdCode } from "../utils/householdHeuristics.js";
 import { registerCatalog } from "../state/storeCatalogs.js";
 import * as worldMapMod from "../data/worldMapData.js";
 import * as dynamicWaypointsMod from "../utils/dynamicWaypoints.js";
@@ -451,11 +453,18 @@ export async function getQuestGuideDirections(heroName = null, level = 1, comple
 export async function generateBedtimeChapterAGY(params) {
   const endpoint = rexUrl('/api/rex/bedtime-story');
   try {
-    const headers = await getRexAuthHeaders({ 'Content-Type': 'application/json' });
+    const householdCode = usableHouseholdCode(params?.householdCode || store.getState?.()?.household?.syncCode);
+    const headers = await getRexAuthHeaders({
+      'Content-Type': 'application/json',
+      ...(householdCode ? { 'X-Household-Code': householdCode } : {})
+    });
     const res = await fetch(endpoint, {
       method: 'POST',
       headers,
-      body: JSON.stringify(params),
+      body: JSON.stringify({
+        ...(params && typeof params === 'object' ? params : {}),
+        ...(householdCode ? { householdCode } : {})
+      }),
       signal: AbortSignal.timeout(10000)
     });
     if (res.ok) {
