@@ -12,7 +12,12 @@ import {
 import { getBuildLabel } from '../components/TopHeader.js';
 import { setFridgeMode } from '../services/fridgeModeService.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
-import { renderFormField, renderAccessibleImage } from '../utils/formFieldHelpers.js';
+import {
+  renderFormField,
+  renderAccessibleImage,
+  renderRadioCardGroup,
+  setFieldError
+} from '../utils/formFieldHelpers.js';
 import {
   registerPasskey,
   removePasskey,
@@ -61,6 +66,7 @@ import {
 } from '../services/aiDataAssistantService.js';
 import { AVOID_MAX, cleanTopic } from '../../shared/storyEngine/controls.js';
 import { renderIcon, renderIconButton } from '../utils/icon.js';
+import { createAdjustableTimer } from '../utils/adjustableTimer.js';
 
 // The Portal re-renders on every change; the story-look checks only need starting once per app session (each sheet is checked once, ever).
 let storyLooksChecked = false;
@@ -95,6 +101,8 @@ let activeAdminTab = 'approvals'; // active sub-tab id (approvals, kids, tasks, 
 let isCurrencyPolicyOpen = false;
 let editingCompanionPhraseId = null;
 let isHouseholdDevicesExpanded = false;
+let newTaskHeroIds = [];
+let activeTaskFilterHeroId = 'all';
 export function setActiveAdminTab(tab) {
   const mapped = LEGACY_TAB_MAP[tab];
   if (mapped) {
@@ -106,9 +114,41 @@ export function setActiveAdminTab(tab) {
   }
 }
 
+function formatTaskHeroLabel(hero) {
+  const name = String(hero?.name || 'Hero').trim() || 'Hero';
+  const ageNum = Number(hero?.age);
+  return Number.isFinite(ageNum) && ageNum > 0 ? `${name} (${ageNum})` : name;
+}
+
+function isCalendarSyncedTask(task) {
+  return Boolean(task && (task.calendarShowOn || task.fromCalendar || String(task.id || '').startsWith('cal_')));
+}
+
+function computeNextTaskHeroSelection(currentIds, clickedHeroId, allHeroIds) {
+  if (clickedHeroId === 'all') return [];
+  const validSet = new Set(allHeroIds);
+  const current = (Array.isArray(currentIds) ? currentIds : []).filter((id) => validSet.has(id));
+  const isAll = current.length === 0 || (allHeroIds.length > 0 && current.length >= allHeroIds.length);
+  if (isAll) {
+    if (allHeroIds.length <= 1) return [];
+    return validSet.has(clickedHeroId) ? [clickedHeroId] : [];
+  }
+  if (current.includes(clickedHeroId)) {
+    const next = current.filter((id) => id !== clickedHeroId);
+    return next.length === 0 ? [] : next;
+  }
+  if (!validSet.has(clickedHeroId)) return current;
+  const next = [...current, clickedHeroId];
+  return allHeroIds.length > 0 && next.length >= allHeroIds.length ? [] : next;
+}
+
 // Every unlock of the Parent Panel opens on the Action Inbox.
 if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
-  window.addEventListener('parent-panel-unlocked', () => { setActiveAdminTab('approvals'); });
+  window.addEventListener('parent-panel-unlocked', () => {
+    setActiveAdminTab('approvals');
+    newTaskHeroIds = [];
+    activeTaskFilterHeroId = 'all';
+  });
 }
 
 // Resolve ParentStudioView synchronously ONLY in Node.js unit tests that call legacy setActiveAdminTab('studio')
@@ -162,15 +202,108 @@ export function savedLabel() {
 }
 
 // Show a short confirmation in an element looked up after any re-render.
-function flashFeedback(id, text, { error = false, ms = 3500 } = {}) {
+// Pauses auto-hide on focus or hover, respects household timerMode, and offers a manual Dismiss button.
+export function flashFeedback(id, text, { error = false, ms = 3500 } = {}) {
   announceStatus(text, { politeness: error ? 'assertive' : 'polite' });
   const el = document.getElementById(id);
   if (!el) return;
-  el.textContent = text;
+
+  if (typeof el._flashCleanup === 'function') {
+    el._flashCleanup();
+  }
+  clearTimeout(el._flashTimer);
+  el._flashTimer = null;
+
+  const timerMode = store.getTimerMode?.() || store.getParentSetting?.('timerMode') || 'standard';
+  let isHovered = false;
+  let isFocused = false;
+  let timer = null;
+
+  const dismiss = () => {
+    if (typeof el._flashCleanup === 'function') {
+      el._flashCleanup();
+    }
+    if (el.isConnected !== false && el.classList) {
+      el.classList.add('hidden');
+    }
+  };
+
+  if (typeof document !== 'undefined' && typeof document.createElement === 'function' && typeof el.appendChild === 'function') {
+    el.textContent = '';
+    const msgSpan = document.createElement('span');
+    msgSpan.textContent = text;
+    el.appendChild(msgSpan);
+
+    const dismissBtn = document.createElement('button');
+    dismissBtn.type = 'button';
+    dismissBtn.setAttribute('data-flash-dismiss', '1');
+    dismissBtn.setAttribute('aria-label', 'Dismiss message');
+    dismissBtn.className = 'ml-2 inline-flex items-center justify-center min-h-[44px] min-w-[44px] px-2.5 py-1 rounded-xl border border-current/30 text-xs font-headline font-black hover:bg-white/10 focus-visible:ring-2 focus-visible:ring-tertiary cursor-pointer';
+    dismissBtn.textContent = 'Dismiss';
+    dismissBtn.addEventListener('click', (e) => {
+      e?.preventDefault?.();
+      e?.stopPropagation?.();
+      dismiss();
+    });
+    el.appendChild(dismissBtn);
+  } else {
+    el.textContent = text;
+  }
+
   el.classList.remove('hidden', 'text-primary', 'text-error');
   el.classList.add(error ? 'text-error' : 'text-primary');
-  clearTimeout(el._flashTimer);
-  el._flashTimer = setTimeout(() => { if (el.isConnected) el.classList.add('hidden'); }, ms);
+
+  const onMouseEnter = () => {
+    isHovered = true;
+    timer?.pause();
+  };
+  const onMouseLeave = () => {
+    isHovered = false;
+    if (!isFocused) timer?.resume();
+  };
+  const onFocusIn = () => {
+    isFocused = true;
+    timer?.pause();
+  };
+  const onFocusOut = () => {
+    isFocused = false;
+    if (!isHovered) timer?.resume();
+  };
+
+  if (typeof el.addEventListener === 'function') {
+    el.addEventListener('mouseenter', onMouseEnter);
+    el.addEventListener('mouseleave', onMouseLeave);
+    el.addEventListener('focusin', onFocusIn);
+    el.addEventListener('focusout', onFocusOut);
+  }
+
+  timer = createAdjustableTimer({
+    durationMs: ms,
+    timerMode,
+    warnAtMs: 0,
+    tickMs: Math.min(1000, Math.max(100, ms)),
+    onExpire: () => {
+      if (el.isConnected !== false) {
+        dismiss();
+      }
+    }
+  });
+  timer.start();
+  el._flashTimer = timer;
+  el._flashCleanup = () => {
+    if (timer) {
+      timer.cancel();
+      timer = null;
+    }
+    el._flashTimer = null;
+    if (typeof el.removeEventListener === 'function') {
+      el.removeEventListener('mouseenter', onMouseEnter);
+      el.removeEventListener('mouseleave', onMouseLeave);
+      el.removeEventListener('focusin', onFocusIn);
+      el.removeEventListener('focusout', onFocusOut);
+    }
+    el._flashCleanup = null;
+  };
 }
 
 let isAddKidModalOpen = false;
@@ -1850,50 +1983,148 @@ export function renderParentPortalView() {
               })}
             </div>
 
-            <button id="admin-create-task-btn" class="bg-primary text-on-primary font-headline text-xs font-black py-3.5 rounded-xl chunky-btn border-primary-container self-end px-8 mt-2 active:scale-95 hover:brightness-110">
-              + Add Task to Kid Dashboard
-            </button>
+            ${(() => {
+              const validHeroIds = heroes.map((h) => h.id).filter(Boolean);
+              const validHeroIdSet = new Set(validHeroIds);
+              const activeFormHeroIds = newTaskHeroIds.filter((id) => validHeroIdSet.has(id));
+              const formAllKids = activeFormHeroIds.length === 0 || (validHeroIds.length > 0 && activeFormHeroIds.length >= validHeroIds.length);
+              const activeChipClass = 'bg-primary text-on-primary border border-primary shadow-xs';
+              const inactiveChipClass = 'bg-surface-container-high border border-surface-container-highest text-on-surface-variant hover:text-inverse-surface hover:border-primary/40';
+              return `
+              <div class="pt-4 border-t border-surface-container-highest/60 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div class="flex flex-wrap items-center gap-2.5">
+                  <span class="text-[11px] uppercase font-black text-on-surface-variant tracking-wide">Assign to Kids:</span>
+                  <div id="new-task-hero-chips" role="group" aria-label="Assign new task to kids" class="flex flex-wrap items-center gap-2">
+                    <button type="button" data-new-task-hero-id="all" aria-pressed="${formAllKids ? 'true' : 'false'}" class="new-task-hero-chip min-h-[40px] px-3.5 py-2 rounded-full text-xs font-headline font-black inline-flex items-center gap-1.5 transition-colors cursor-pointer ${formAllKids ? activeChipClass : inactiveChipClass}">
+                      ${formAllKids ? renderIcon('check', { className: 'text-base' }) : ''}
+                      <span>All Kids</span>
+                    </button>
+                    ${heroes.map((h) => {
+                      const isSelected = !formAllKids && activeFormHeroIds.includes(h.id);
+                      const label = formatTaskHeroLabel(h);
+                      return `
+                      <button type="button" data-new-task-hero-id="${escapeHtml(h.id)}" aria-pressed="${isSelected ? 'true' : 'false'}" class="new-task-hero-chip min-h-[40px] px-3.5 py-2 rounded-full text-xs font-headline font-black inline-flex items-center gap-1.5 transition-colors cursor-pointer ${isSelected ? activeChipClass : inactiveChipClass}">
+                        ${isSelected ? renderIcon('check', { className: 'text-base' }) : ''}
+                        <span>${escapeHtml(label)}</span>
+                      </button>`;
+                    }).join('')}
+                  </div>
+                </div>
+
+                <button id="admin-create-task-btn" type="button" class="bg-primary text-on-primary font-headline text-xs font-black py-3.5 min-h-[44px] rounded-xl chunky-btn border-primary-container px-8 shrink-0 active:scale-95 hover:brightness-110">
+                  + Add Task to Kid Dashboard
+                </button>
+              </div>`;
+            })()}
           </div>
 
           <!-- Existing Active Tasks & Chores -->
+          ${(() => {
+            const validHeroIds = heroes.map((h) => h.id).filter(Boolean);
+            const validHeroIdSet = new Set(validHeroIds);
+            const heroById = new Map(heroes.map((h) => [h.id, h]));
+            const effectiveFilterHeroId = activeTaskFilterHeroId !== 'all' && validHeroIdSet.has(activeTaskFilterHeroId)
+              ? activeTaskFilterHeroId
+              : 'all';
+            const allActiveTasks = [...habitIslands, ...taskForest];
+            const visibleActiveTasks = effectiveFilterHeroId === 'all'
+              ? allActiveTasks
+              : allActiveTasks.filter((t) => !Array.isArray(t.heroIds) || t.heroIds.length === 0 || t.heroIds.includes(effectiveFilterHeroId));
+            const activePillClass = 'bg-primary text-on-primary shadow-xs';
+            const inactivePillClass = 'text-on-surface-variant hover:text-inverse-surface hover:bg-surface-container-high';
+            const activeCardChipClass = 'bg-primary text-on-primary border border-primary';
+            const inactiveCardChipClass = 'bg-surface-container-high border border-surface-container-highest text-on-surface-variant hover:text-inverse-surface hover:border-primary/40';
+            const countLabel = effectiveFilterHeroId === 'all'
+              ? `${allActiveTasks.length}`
+              : `${visibleActiveTasks.length} of ${allActiveTasks.length}`;
+
+            return `
           <div class="flex flex-col gap-3">
-            <h3 class="font-headline text-sm font-black text-inverse-surface">Currently Active Tasks (${habitIslands.length + taskForest.length})</h3>
-            
-            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-              ${[...habitIslands, ...taskForest]
-                .map((t) => {
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <h3 class="font-headline text-sm font-black text-inverse-surface">Currently Active Tasks (${countLabel})</h3>
+
+              <div id="admin-task-filter-bar" role="group" aria-label="Filter active tasks by child" class="inline-flex flex-wrap items-center gap-1.5 bg-surface-container-low p-1 rounded-full border border-surface-container-highest self-start sm:self-auto">
+                <button type="button" data-task-filter-hero="all" aria-pressed="${effectiveFilterHeroId === 'all' ? 'true' : 'false'}" class="admin-task-filter-pill min-h-[40px] px-4 py-1.5 rounded-full text-xs font-headline font-black transition-colors cursor-pointer ${effectiveFilterHeroId === 'all' ? activePillClass : inactivePillClass}">
+                  All Kids
+                </button>
+                ${heroes.map((h) => {
+                  const isActiveFilter = effectiveFilterHeroId === h.id;
                   return `
-                  <div class="bg-surface-container rounded-2xl p-4 border border-surface-container-highest flex items-center justify-between card-shadow">
-                    <div class="flex items-center gap-3.5">
-                      <div class="flex items-center justify-center w-12 h-12 rounded-xl bg-slate-800 text-emerald-400 border border-slate-700/50 shadow-inner shrink-0">
-                        ${renderIcon(t.icon || 'star', { className: 'text-2xl select-none', filled: true })}
-                      </div>
-                      <div class="flex flex-col">
-                        <span class="text-xs font-black text-inverse-surface">${escapeHtml(t.title)}</span>
-                        <span class="text-[10px] text-on-surface-variant font-bold">${escapeHtml(t.zone)} • ${escapeHtml(t.timeWindow || 'All Day')}</span>
-                        ${t.calendarShowOn ? '' : `<button type="button" data-school-days-task-id="${escapeHtml(t.id)}" data-school-days-zone="${escapeHtml(t.zone || 'Task Forest')}" data-school-days-on="${t.schoolDaysOnly ? '1' : '0'}" class="admin-school-days-btn mt-1 self-start text-[10px] font-black px-2 py-0.5 rounded-lg border ${t.schoolDaysOnly ? 'bg-primary/20 border-primary text-primary' : 'border-surface-container-highest text-on-surface-variant'}" title="Rest this chore on weekends and no-school days">🏫 ${t.schoolDaysOnly ? 'School days only' : 'Every day'}</button>`}
-                        <div class="flex items-center gap-2 text-[11px] font-black mt-1.5 flex-wrap">
-                          <label class="flex items-center gap-1 bg-surface-container-high px-2 py-0.5 rounded-lg border border-surface-container-highest" title="Habit Token Reward (Auto-awarded)">
-                            <span class="text-secondary text-xs">🪙</span>
-                            <span class="text-[10px] text-on-surface-variant font-bold">Tokens:</span>
-                            <input type="number" min="0" max="500" value="${escapeHtml(t.id === 'toothbrush_adventure_battle' && state.parentSettings?.toothbrushBattleTokens !== undefined ? state.parentSettings.toothbrushBattleTokens : (t.coins || 0))}" data-task-id="${escapeHtml(t.id)}" data-task-zone="${escapeHtml(t.zone)}" class="task-tokens-input w-12 bg-transparent text-secondary font-black text-[11px] text-center border-b border-secondary/40 focus:border-secondary" />
-                          </label>
-                          <label class="flex items-center gap-1 bg-surface-container-high px-2 py-0.5 rounded-lg border border-surface-container-highest" title="Points (Requires Parent Approval)">
-                            <span class="text-tertiary text-xs">⭐</span>
-                            <span class="text-[10px] text-on-surface-variant font-bold">Points:</span>
-                            <input type="number" min="0" max="500" value="${escapeHtml(t.id === 'toothbrush_adventure_battle' && state.parentSettings?.toothbrushBattlePoints !== undefined ? state.parentSettings.toothbrushBattlePoints : (t.points || 0))}" data-task-id="${escapeHtml(t.id)}" data-task-zone="${escapeHtml(t.zone)}" class="task-points-input w-12 bg-transparent text-tertiary font-black text-[11px] text-center border-b border-tertiary/40 focus:border-tertiary" />
-                          </label>
+                  <button type="button" data-task-filter-hero="${escapeHtml(h.id)}" aria-pressed="${isActiveFilter ? 'true' : 'false'}" class="admin-task-filter-pill min-h-[40px] px-4 py-1.5 rounded-full text-xs font-headline font-black transition-colors cursor-pointer ${isActiveFilter ? activePillClass : inactivePillClass}">
+                    ${escapeHtml(formatTaskHeroLabel(h))}
+                  </button>`;
+                }).join('')}
+              </div>
+            </div>
+            
+            <div id="admin-active-tasks-grid" class="grid grid-cols-1 md:grid-cols-2 gap-4">
+              ${visibleActiveTasks
+                .map((t) => {
+                  const isCalendarTask = isCalendarSyncedTask(t);
+                  const assignedIds = Array.isArray(t.heroIds) ? t.heroIds.filter((id) => validHeroIdSet.has(id)) : [];
+                  const isAllKids = assignedIds.length === 0 || (validHeroIds.length > 0 && assignedIds.length >= validHeroIds.length);
+                  const calendarHeroLabel = assignedIds.length > 0
+                    ? assignedIds.map((id) => formatTaskHeroLabel(heroById.get(id))).join(', ')
+                    : 'All Kids';
+
+                  return `
+                  <div class="admin-task-card bg-surface-container rounded-2xl p-4 border border-surface-container-highest flex flex-col justify-between gap-3 card-shadow" data-task-card-id="${escapeHtml(t.id)}">
+                    <div class="flex items-start justify-between gap-3">
+                      <div class="flex items-start gap-3.5 min-w-0">
+                        <div class="flex items-center justify-center w-12 h-12 rounded-xl bg-slate-800 text-emerald-400 border border-slate-700/50 shadow-inner shrink-0">
+                          ${renderIcon(t.icon || 'star', { className: 'text-2xl select-none', filled: true })}
+                        </div>
+                        <div class="flex flex-col min-w-0">
+                          <span class="text-xs font-black text-inverse-surface">${escapeHtml(t.title)}</span>
+                          <span class="text-[10px] text-on-surface-variant font-bold">${escapeHtml(t.zone || 'Task Forest')} • ${escapeHtml(t.timeWindow || 'All Day')}</span>
+                          ${isCalendarTask ? '' : `<button type="button" data-school-days-task-id="${escapeHtml(t.id)}" data-school-days-zone="${escapeHtml(t.zone || 'Task Forest')}" data-school-days-on="${t.schoolDaysOnly ? '1' : '0'}" class="admin-school-days-btn mt-1.5 self-start text-[10px] font-black px-2 py-0.5 rounded-lg border ${t.schoolDaysOnly ? 'bg-primary/20 border-primary text-primary' : 'border-surface-container-highest text-on-surface-variant'}" title="Rest this chore on weekends and no-school days">🏫 ${t.schoolDaysOnly ? 'School days only' : 'Every day'}</button>`}
                         </div>
                       </div>
+
+                      ${renderIconButton({ icon: 'delete', label: `Delete task: ${t.title || t.id}`, className: 'admin-delete-task-btn text-on-surface-variant hover:text-error p-2 rounded-xl border border-transparent hover:border-error/30 transition-colors shrink-0', attrs: { 'data-delete-task-id': t.id, 'data-delete-task-zone': t.zone || 'Task Forest' }, iconClass: 'text-lg' })}
                     </div>
 
-                    ${renderIconButton({ icon: 'delete', label: `Delete task: ${t.title || t.id}`, className: 'admin-delete-task-btn text-on-surface-variant hover:text-error p-2 rounded-xl border border-transparent hover:border-error/30 transition-colors', attrs: { 'data-delete-task-id': t.id, 'data-delete-task-zone': t.zone }, iconClass: 'text-lg' })}
+                    <div class="pt-3 border-t border-surface-container-highest/60 flex flex-wrap items-center justify-between gap-2.5">
+                      ${isCalendarTask
+                        ? `<span class="admin-calendar-hero-badge inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] rounded-full bg-tertiary/15 border border-tertiary/30 text-tertiary text-[11px] font-headline font-black" title="Assigned automatically by Calendar Sync">
+                            ${renderIcon('calendar_month', { className: 'text-sm' })}
+                            <span>Calendar Sync: ${escapeHtml(calendarHeroLabel)}</span>
+                          </span>`
+                        : `<div role="group" aria-label="Assign ${escapeHtml(t.title)} to kids" class="flex flex-wrap items-center gap-1.5">
+                            <button type="button" data-task-assign-id="${escapeHtml(t.id)}" data-task-assign-zone="${escapeHtml(t.zone || 'Task Forest')}" data-task-hero-id="all" aria-pressed="${isAllKids ? 'true' : 'false'}" class="admin-task-hero-chip min-h-[36px] px-3 py-1.5 rounded-full text-[11px] font-headline font-black inline-flex items-center gap-1 transition-colors cursor-pointer ${isAllKids ? activeCardChipClass : inactiveCardChipClass}">
+                              ${isAllKids ? renderIcon('check', { className: 'text-sm' }) : ''}
+                              <span>All Kids</span>
+                            </button>
+                            ${heroes.map((h) => {
+                              const isAssigned = !isAllKids && assignedIds.includes(h.id);
+                              return `
+                              <button type="button" data-task-assign-id="${escapeHtml(t.id)}" data-task-assign-zone="${escapeHtml(t.zone || 'Task Forest')}" data-task-hero-id="${escapeHtml(h.id)}" aria-pressed="${isAssigned ? 'true' : 'false'}" class="admin-task-hero-chip min-h-[36px] px-3 py-1.5 rounded-full text-[11px] font-headline font-black inline-flex items-center gap-1 transition-colors cursor-pointer ${isAssigned ? activeCardChipClass : inactiveCardChipClass}">
+                                ${isAssigned ? renderIcon('check', { className: 'text-sm' }) : ''}
+                                <span>${escapeHtml(formatTaskHeroLabel(h))}</span>
+                              </button>`;
+                            }).join('')}
+                          </div>`}
+
+                      <div class="flex items-center gap-2 text-[11px] font-black flex-wrap">
+                        <label class="flex items-center gap-1 bg-surface-container-high px-2 py-1 rounded-lg border border-surface-container-highest" title="Habit Token Reward (Auto-awarded)">
+                          <span class="text-secondary text-xs" aria-hidden="true">🪙</span>
+                          <span class="text-[10px] text-on-surface-variant font-bold"><span class="sr-only">${escapeHtml(t.title)} </span>Tokens:</span>
+                          <input type="number" min="0" max="500" value="${escapeHtml(t.id === 'toothbrush_adventure_battle' && state.parentSettings?.toothbrushBattleTokens !== undefined ? state.parentSettings.toothbrushBattleTokens : (t.coins || 0))}" data-task-id="${escapeHtml(t.id)}" data-task-zone="${escapeHtml(t.zone || 'Task Forest')}" class="task-tokens-input w-12 bg-transparent text-secondary font-black text-[11px] text-center border-b border-secondary/40 focus:border-secondary" />
+                        </label>
+                        <label class="flex items-center gap-1 bg-surface-container-high px-2 py-1 rounded-lg border border-surface-container-highest" title="Points (Requires Parent Approval)">
+                          <span class="text-tertiary text-xs" aria-hidden="true">⭐</span>
+                          <span class="text-[10px] text-on-surface-variant font-bold"><span class="sr-only">${escapeHtml(t.title)} </span>Points:</span>
+                          <input type="number" min="0" max="500" value="${escapeHtml(t.id === 'toothbrush_adventure_battle' && state.parentSettings?.toothbrushBattlePoints !== undefined ? state.parentSettings.toothbrushBattlePoints : (t.points || 0))}" data-task-id="${escapeHtml(t.id)}" data-task-zone="${escapeHtml(t.zone || 'Task Forest')}" class="task-points-input w-12 bg-transparent text-tertiary font-black text-[11px] text-center border-b border-tertiary/40 focus:border-tertiary" />
+                        </label>
+                      </div>
+                    </div>
                   </div>
                 `;
                 })
                 .join('')}
             </div>
-          </div>
+          </div>`;
+          })()}
         </section>
       `
           : ''
@@ -2733,9 +2964,13 @@ function renderAddParentModal() {
               label: 'Parent Email Address *',
               labelClass: 'block text-xs font-black text-on-surface-variant uppercase mb-1',
               wrapperClass: null,
-              controlHtml: `<input type="email" id="new-parent-email" placeholder="e.g. parent@family.com" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-4 py-3 text-sm font-bold text-inverse-surface focus:border-secondary" />`
+              invalid: Boolean(addParentError),
+              errorId: 'add-parent-error',
+              describedBy: 'new-parent-email-hint',
+              required: true,
+              controlHtml: `<input type="email" id="new-parent-email" placeholder="e.g. parent@family.com" class="w-full bg-surface-container-high border-2 ${addParentError ? 'border-error' : 'border-surface-container-highest focus:border-secondary'} rounded-xl px-4 py-3 text-sm font-bold text-inverse-surface" />`
             })}
-            <span class="text-[10px] text-on-surface-variant font-medium mt-1 block">Used for automatic Google Sign-In discovery and adult authorization permissions</span>
+            <span id="new-parent-email-hint" class="text-[10px] text-on-surface-variant font-medium mt-1 block">Used for automatic Google Sign-In discovery and adult authorization permissions</span>
           </div>
 
           ${renderFormField({
@@ -2785,12 +3020,17 @@ function renderAddKidModal() {
         </div>
 
         <div class="flex flex-col gap-4">
-          ${renderFormField({
-            id: 'new-kid-name',
-            label: "Child's Name",
-            labelClass: 'block text-xs font-black text-on-surface-variant uppercase mb-1',
-            controlHtml: `<input type="text" id="new-kid-name" placeholder="e.g. Liam, Leo, Noah" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-4 py-3 text-sm font-bold text-inverse-surface focus:border-primary" />`
-          })}
+          <div>
+            ${renderFormField({
+              id: 'new-kid-name',
+              label: "Child's Name",
+              labelClass: 'block text-xs font-black text-on-surface-variant uppercase mb-1',
+              wrapperClass: null,
+              required: true,
+              controlHtml: `<input type="text" id="new-kid-name" placeholder="e.g. Liam, Leo, Noah" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-4 py-3 text-sm font-bold text-inverse-surface focus:border-primary" />`
+            })}
+            <p id="new-kid-name-error" role="alert" class="text-xs text-error font-bold mt-1 hidden"></p>
+          </div>
 
           ${renderFormField({
             id: 'new-kid-role',
@@ -2838,26 +3078,30 @@ function renderAddKidModal() {
             <input type="hidden" id="new-kid-avatar-val" value="${escapeHtml(safeImageUrl(selectedAvatarUrl, KID_AVATARS[0].url))}" />
           </div>
 
-          <div>
-            <label class="block text-xs font-black text-on-surface-variant uppercase mb-1">Learning Difficulty Level (Quest Map Games)</label>
-            <div class="grid grid-cols-3 gap-2">
-              <label class="flex flex-col items-center justify-center p-2.5 rounded-xl border-2 border-surface-container-highest bg-surface-container-high cursor-pointer text-center new-diff-choice-label hover:border-primary/60">
-                <input type="radio" name="new-kid-diff" value="easy" class="hidden" />
-                <span class="text-xs font-black text-primary">🟢 Easy</span>
-                <span class="text-[9px] text-on-surface-variant font-bold">Age 3–4 (Voice)</span>
-              </label>
-              <label class="flex flex-col items-center justify-center p-2.5 rounded-xl border-2 border-secondary bg-secondary/15 cursor-pointer text-center new-diff-choice-label">
-                <input type="radio" name="new-kid-diff" value="medium" class="hidden" checked />
-                <span class="text-xs font-black text-secondary">🟡 Medium</span>
-                <span class="text-[9px] text-on-surface-variant font-bold">Age 5–6 (Reading)</span>
-              </label>
-              <label class="flex flex-col items-center justify-center p-2.5 rounded-xl border-2 border-surface-container-highest bg-surface-container-high cursor-pointer text-center new-diff-choice-label hover:border-error/60">
-                <input type="radio" name="new-kid-diff" value="hard" class="hidden" />
-                <span class="text-xs font-black text-error">🔵 Hard</span>
-                <span class="text-[9px] text-on-surface-variant font-bold">Age 7–9 (Math)</span>
-              </label>
-            </div>
-          </div>
+          ${renderRadioCardGroup({
+            name: 'new-kid-diff',
+            legend: 'Learning Difficulty Level (Quest Map Games)',
+            legendClass: 'block text-xs font-black text-on-surface-variant uppercase mb-1',
+            groupClass: 'grid grid-cols-3 gap-2',
+            selectedValue: 'medium',
+            options: [
+              {
+                value: 'easy',
+                labelClass: 'flex flex-col items-center justify-center p-2.5 rounded-xl border-2 border-surface-container-highest bg-surface-container-high cursor-pointer text-center new-diff-choice-label hover:border-primary/60',
+                contentHtml: `<span class="text-xs font-black text-primary">🟢 Easy</span><span class="text-[9px] text-on-surface-variant font-bold">Age 3–4 (Voice)</span>`
+              },
+              {
+                value: 'medium',
+                labelClass: 'flex flex-col items-center justify-center p-2.5 rounded-xl border-2 border-secondary bg-secondary/15 cursor-pointer text-center new-diff-choice-label',
+                contentHtml: `<span class="text-xs font-black text-secondary">🟡 Medium</span><span class="text-[9px] text-on-surface-variant font-bold">Age 5–6 (Reading)</span>`
+              },
+              {
+                value: 'hard',
+                labelClass: 'flex flex-col items-center justify-center p-2.5 rounded-xl border-2 border-surface-container-highest bg-surface-container-high cursor-pointer text-center new-diff-choice-label hover:border-error/60',
+                contentHtml: `<span class="text-xs font-black text-error">🔵 Hard</span><span class="text-[9px] text-on-surface-variant font-bold">Age 7–9 (Math)</span>`
+              }
+            ]
+          })}
 
           <div class="grid grid-cols-2 gap-3">
             ${renderFormField({
@@ -2957,26 +3201,33 @@ function renderEditKidModal() {
             <input type="hidden" id="edit-kid-avatar-val" value="${escapeHtml(safeImageUrl(editingKid.avatar, KID_AVATARS[0].url))}" />
           </div>
 
-          <div>
-            <label class="block text-xs font-black text-on-surface-variant uppercase mb-1">Learning Difficulty Level</label>
-            <div class="grid grid-cols-3 gap-2">
-              <label class="flex flex-col items-center justify-center p-2.5 rounded-xl border-2 cursor-pointer text-center edit-diff-choice-label ${editingKid.gameDifficulty === 'easy' ? 'border-primary bg-primary/20 text-primary' : 'border-surface-container-highest bg-surface-container-high text-on-surface-variant'}">
-                <input type="radio" name="edit-kid-diff" value="easy" class="hidden" ${editingKid.gameDifficulty === 'easy' ? 'checked' : ''} />
-                <span class="text-xs font-black">🟢 Easy</span>
-                <span class="text-[9px] font-bold">Age 3–4 (Voice)</span>
-              </label>
-              <label class="flex flex-col items-center justify-center p-2.5 rounded-xl border-2 cursor-pointer text-center edit-diff-choice-label ${editingKid.gameDifficulty === 'medium' ? 'border-secondary bg-secondary/20 text-secondary' : 'border-surface-container-highest bg-surface-container-high text-on-surface-variant'}">
-                <input type="radio" name="edit-kid-diff" value="medium" class="hidden" ${editingKid.gameDifficulty === 'medium' ? 'checked' : ''} />
-                <span class="text-xs font-black">🟡 Medium</span>
-                <span class="text-[9px] font-bold">Age 5–6 (Reading)</span>
-              </label>
-              <label class="flex flex-col items-center justify-center p-2.5 rounded-xl border-2 cursor-pointer text-center edit-diff-choice-label ${editingKid.gameDifficulty === 'hard' ? 'border-error bg-error/20 text-error' : 'border-surface-container-highest bg-surface-container-high text-on-surface-variant'}">
-                <input type="radio" name="edit-kid-diff" value="hard" class="hidden" ${editingKid.gameDifficulty === 'hard' ? 'checked' : ''} />
-                <span class="text-xs font-black">🔵 Hard</span>
-                <span class="text-[9px] font-bold">Age 7–9 (Math)</span>
-              </label>
-            </div>
-          </div>
+          ${renderRadioCardGroup({
+            name: 'edit-kid-diff',
+            legend: 'Learning Difficulty Level',
+            legendClass: 'block text-xs font-black text-on-surface-variant uppercase mb-1',
+            groupClass: 'grid grid-cols-3 gap-2',
+            selectedValue: editingKid.gameDifficulty || 'medium',
+            options: [
+              {
+                value: 'easy',
+                checked: editingKid.gameDifficulty === 'easy',
+                labelClass: `flex flex-col items-center justify-center p-2.5 rounded-xl border-2 cursor-pointer text-center edit-diff-choice-label ${editingKid.gameDifficulty === 'easy' ? 'border-primary bg-primary/20 text-primary' : 'border-surface-container-highest bg-surface-container-high text-on-surface-variant'}`,
+                contentHtml: `<span class="text-xs font-black">🟢 Easy</span><span class="text-[9px] font-bold">Age 3–4 (Voice)</span>`
+              },
+              {
+                value: 'medium',
+                checked: editingKid.gameDifficulty === 'medium',
+                labelClass: `flex flex-col items-center justify-center p-2.5 rounded-xl border-2 cursor-pointer text-center edit-diff-choice-label ${editingKid.gameDifficulty === 'medium' ? 'border-secondary bg-secondary/20 text-secondary' : 'border-surface-container-highest bg-surface-container-high text-on-surface-variant'}`,
+                contentHtml: `<span class="text-xs font-black">🟡 Medium</span><span class="text-[9px] font-bold">Age 5–6 (Reading)</span>`
+              },
+              {
+                value: 'hard',
+                checked: editingKid.gameDifficulty === 'hard',
+                labelClass: `flex flex-col items-center justify-center p-2.5 rounded-xl border-2 cursor-pointer text-center edit-diff-choice-label ${editingKid.gameDifficulty === 'hard' ? 'border-error bg-error/20 text-error' : 'border-surface-container-highest bg-surface-container-high text-on-surface-variant'}`,
+                contentHtml: `<span class="text-xs font-black">🔵 Hard</span><span class="text-[9px] font-bold">Age 7–9 (Math)</span>`
+              }
+            ]
+          })}
 
           <div class="grid grid-cols-3 gap-3">
             ${renderFormField({
@@ -3000,22 +3251,25 @@ function renderEditKidModal() {
           </div>
 
           <!-- Per-Child Reading Level -->
-          <div>
-            <label class="block text-xs font-black text-on-surface-variant uppercase mb-1">Reading Level</label>
-            <div class="grid grid-cols-3 gap-2">
-              ${READING_LEVEL_OPTIONS.map((lvl) => {
-                const currentReading = sanitizeReadingLevel(editingKid.readingLevel);
+          ${(() => {
+            const currentReading = sanitizeReadingLevel(editingKid.readingLevel);
+            return renderRadioCardGroup({
+              name: 'edit-kid-reading',
+              legend: 'Reading Level',
+              legendClass: 'block text-xs font-black text-on-surface-variant uppercase mb-1',
+              groupClass: 'grid grid-cols-3 gap-2',
+              selectedValue: currentReading,
+              options: READING_LEVEL_OPTIONS.map((lvl) => {
                 const checked = currentReading === lvl.id;
-                return `
-                  <label class="flex flex-col items-center justify-center p-2.5 rounded-xl border-2 cursor-pointer text-center edit-reading-choice-label ${checked ? 'border-primary bg-primary/20 text-primary' : 'border-surface-container-highest bg-surface-container-high text-on-surface-variant'}">
-                    <input type="radio" name="edit-kid-reading" value="${lvl.id}" class="hidden" ${checked ? 'checked' : ''} />
-                    <span class="text-xs font-black">${lvl.label}</span>
-                    <span class="text-[9px] font-bold">${lvl.shortDesc}</span>
-                  </label>
-                `;
-              }).join('')}
-            </div>
-          </div>
+                return {
+                  value: lvl.id,
+                  checked,
+                  labelClass: `flex flex-col items-center justify-center p-2.5 rounded-xl border-2 cursor-pointer text-center edit-reading-choice-label ${checked ? 'border-primary bg-primary/20 text-primary' : 'border-surface-container-highest bg-surface-container-high text-on-surface-variant'}`,
+                  contentHtml: `<span class="text-xs font-black">${escapeHtml(lvl.label)}</span><span class="text-[9px] font-bold">${escapeHtml(lvl.shortDesc)}</span>`
+                };
+              })
+            });
+          })()}
 
           <!-- Per-Child Focus Habits (Rex Coaching) -->
           <div>
@@ -3215,20 +3469,25 @@ export function attachParentPortalListeners() {
         Sound.hit();
         const errMsg = res.error || 'Could not update PIN.';
         const errEl = document.getElementById('pin-save-error');
-        if (errEl) {
-          errEl.textContent = errMsg;
-          errEl.classList.remove('hidden');
-        }
+        setFieldError(settingPinInput, errEl, errMsg);
         announceStatus(errMsg, { politeness: 'assertive' });
         return;
       }
       Sound.fanfare();
       const input = document.getElementById('parent-setting-pin-input');
-      if (input) input.value = '';
+      if (input) {
+        input.value = '';
+        setFieldError(input, document.getElementById('pin-save-error'), '');
+      }
       // Saving may have re-rendered the panel: flashFeedback looks the element up again.
       flashFeedback('pin-save-feedback', `✓ PIN ${savedLabel()}`);
     };
     savePinBtn.addEventListener('click', submitPin);
+    settingPinInput.addEventListener('input', () => {
+      if (settingPinInput.getAttribute?.('aria-invalid') === 'true') {
+        setFieldError(settingPinInput, document.getElementById('pin-save-error'), '');
+      }
+    });
     settingPinInput.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') {
         e.preventDefault();
@@ -3962,6 +4221,38 @@ export function attachParentPortalListeners() {
     });
   }
 
+  // TASKS TAB - Form "Assign to Kids" Chips (in-place DOM update to preserve typed draft fields)
+  const syncNewTaskHeroChipUI = () => {
+    const heroesNow = store.getState().heroes || [];
+    const validIds = heroesNow.map((h) => h.id).filter(Boolean);
+    const validSet = new Set(validIds);
+    const selected = newTaskHeroIds.filter((id) => validSet.has(id));
+    const isAll = selected.length === 0 || (validIds.length > 0 && selected.length >= validIds.length);
+    const baseClass = 'new-task-hero-chip min-h-[40px] px-3.5 py-2 rounded-full text-xs font-headline font-black inline-flex items-center gap-1.5 transition-colors cursor-pointer';
+    const activeClass = `${baseClass} bg-primary text-on-primary border border-primary shadow-xs`;
+    const inactiveClass = `${baseClass} bg-surface-container-high border border-surface-container-highest text-on-surface-variant hover:text-inverse-surface hover:border-primary/40`;
+    const heroById = new Map(heroesNow.map((h) => [h.id, h]));
+
+    document.querySelectorAll('.new-task-hero-chip').forEach((chip) => {
+      const chipId = chip.getAttribute('data-new-task-hero-id');
+      const pressed = chipId === 'all' ? isAll : (!isAll && selected.includes(chipId));
+      const label = chipId === 'all' ? 'All Kids' : formatTaskHeroLabel(heroById.get(chipId));
+      chip.setAttribute('aria-pressed', pressed ? 'true' : 'false');
+      chip.className = pressed ? activeClass : inactiveClass;
+      chip.innerHTML = `${pressed ? renderIcon('check', { className: 'text-base' }) : ''}<span>${escapeHtml(label)}</span>`;
+    });
+  };
+
+  document.querySelectorAll('.new-task-hero-chip').forEach((chip) => {
+    chip.addEventListener('click', () => {
+      Sound.click();
+      const clickedId = chip.getAttribute('data-new-task-hero-id');
+      const allHeroIds = (store.getState().heroes || []).map((h) => h.id).filter(Boolean);
+      newTaskHeroIds = computeNextTaskHeroSelection(newTaskHeroIds, clickedId, allHeroIds);
+      syncNewTaskHeroChipUI();
+    });
+  });
+
   // TASKS TAB - Create Task
   const createTaskBtn = document.getElementById('admin-create-task-btn');
   if (createTaskBtn) {
@@ -3976,6 +4267,8 @@ export function attachParentPortalListeners() {
       const schoolDaysOnly = document.getElementById('new-task-school-days')?.checked === true;
 
       if (title && title.trim()) {
+        const selectedHeroIds = newTaskHeroIds.length > 0 ? [...newTaskHeroIds] : undefined;
+        newTaskHeroIds = [];
         store.addNewTask({
           title: title.trim(),
           zone: zone || 'Task Forest',
@@ -3984,11 +4277,38 @@ export function attachParentPortalListeners() {
           points: points || 10,
           desc: desc || '',
           icon: icon || 'checklist',
-          schoolDaysOnly
+          schoolDaysOnly,
+          heroIds: selectedHeroIds
         });
       }
     });
   }
+
+  // TASKS TAB - Child Filter Bar
+  document.querySelectorAll('.admin-task-filter-pill').forEach((pill) => {
+    pill.addEventListener('click', () => {
+      Sound.click();
+      activeTaskFilterHeroId = pill.getAttribute('data-task-filter-hero') || 'all';
+      store.notify();
+    });
+  });
+
+  // TASKS TAB - Inline Task Card Assignment Chips
+  document.querySelectorAll('.admin-task-hero-chip').forEach((chip) => {
+    chip.addEventListener('click', () => {
+      Sound.click();
+      const taskId = chip.getAttribute('data-task-assign-id');
+      const zone = chip.getAttribute('data-task-assign-zone') || 'Task Forest';
+      const clickedHeroId = chip.getAttribute('data-task-hero-id');
+      const currentState = store.getState();
+      const allHeroIds = (currentState.heroes || []).map((h) => h.id).filter(Boolean);
+      const list = zone === 'Habit Islands' ? currentState.habitIslands : currentState.taskForest;
+      const task = (Array.isArray(list) ? list : []).find((t) => t && t.id === taskId);
+      if (!task) return;
+      const nextHeroIds = computeNextTaskHeroSelection(task.heroIds || [], clickedHeroId, allHeroIds);
+      store.setTaskHeroIds(taskId, zone, nextHeroIds);
+    });
+  });
 
   document.querySelectorAll('.admin-school-days-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -4225,15 +4545,16 @@ export function attachParentPortalListeners() {
     });
   }
 
-  document.querySelectorAll('.new-diff-choice-label').forEach((label) => {
-    label.addEventListener('click', () => {
+  document.querySelectorAll('input[name="new-kid-diff"]').forEach((input) => {
+    input.addEventListener('change', () => {
+      if (!input.checked) return;
       document.querySelectorAll('.new-diff-choice-label').forEach((l) => {
         l.classList.remove('border-primary', 'bg-primary/15', 'border-secondary', 'bg-secondary/15', 'border-error', 'bg-error/15');
         l.classList.add('border-surface-container-highest', 'bg-surface-container-high');
       });
-      const input = label.querySelector('input');
-      if (input) {
-        input.checked = true;
+      const label = input.closest?.('.new-diff-choice-label') || input.parentElement;
+      if (label?.classList) {
+        label.classList.remove('border-surface-container-highest', 'bg-surface-container-high');
         if (input.value === 'easy') label.classList.add('border-primary', 'bg-primary/15');
         else if (input.value === 'hard') label.classList.add('border-error', 'bg-error/15');
         else label.classList.add('border-secondary', 'bg-secondary/15');
@@ -4241,6 +4562,15 @@ export function attachParentPortalListeners() {
       Sound.click();
     });
   });
+
+  const newKidNameInput = document.getElementById('new-kid-name');
+  if (newKidNameInput) {
+    newKidNameInput.addEventListener('input', () => {
+      if (newKidNameInput.getAttribute?.('aria-invalid') === 'true') {
+        setFieldError(newKidNameInput, document.getElementById('new-kid-name-error'), '');
+      }
+    });
+  }
 
   const submitAddKidBtn = document.getElementById('add-kid-submit-btn');
   if (submitAddKidBtn) {
@@ -4255,12 +4585,15 @@ export function attachParentPortalListeners() {
 
       if (!name || !name.trim()) {
         const input = document.getElementById('new-kid-name');
+        const errEl = document.getElementById('new-kid-name-error');
+        setFieldError(input, errEl, "Please enter your child's name.");
         if (input) {
-          input.classList.add('border-error');
           input.focus();
         }
         return;
       }
+
+      setFieldError(document.getElementById('new-kid-name'), document.getElementById('new-kid-name-error'), '');
 
       store.addHero({
         name: name.trim(),
@@ -4269,6 +4602,7 @@ export function attachParentPortalListeners() {
         gameDifficulty: diff,
         coins,
         points,
+        onboardingStage: 'first_quest',
         switchToHero: false
       });
 
@@ -4359,15 +4693,15 @@ export function attachParentPortalListeners() {
     });
   }
 
-  document.querySelectorAll('.edit-diff-choice-label').forEach((label) => {
-    label.addEventListener('click', () => {
+  document.querySelectorAll('input[name="edit-kid-diff"]').forEach((input) => {
+    input.addEventListener('change', () => {
+      if (!input.checked) return;
       document.querySelectorAll('.edit-diff-choice-label').forEach((l) => {
         l.classList.remove('border-primary', 'bg-primary/20', 'text-primary', 'border-secondary', 'bg-secondary/20', 'text-secondary', 'border-error', 'bg-error/20', 'text-error');
         l.classList.add('border-surface-container-highest', 'bg-surface-container-high', 'text-on-surface-variant');
       });
-      const input = label.querySelector('input');
-      if (input) {
-        input.checked = true;
+      const label = input.closest?.('.edit-diff-choice-label') || input.parentElement;
+      if (label?.classList) {
         if (input.value === 'easy') label.classList.add('border-primary', 'bg-primary/20', 'text-primary');
         else if (input.value === 'hard') label.classList.add('border-error', 'bg-error/20', 'text-error');
         else label.classList.add('border-secondary', 'bg-secondary/20', 'text-secondary');
@@ -4377,16 +4711,16 @@ export function attachParentPortalListeners() {
     });
   });
 
-  document.querySelectorAll('.edit-reading-choice-label').forEach((label) => {
-    label.addEventListener('click', () => {
+  document.querySelectorAll('input[name="edit-kid-reading"]').forEach((input) => {
+    input.addEventListener('change', () => {
+      if (!input.checked) return;
       document.querySelectorAll('.edit-reading-choice-label').forEach((l) => {
         l.classList.remove('border-primary', 'bg-primary/20', 'text-primary');
         l.classList.add('border-surface-container-highest', 'bg-surface-container-high', 'text-on-surface-variant');
       });
-      const input = label.querySelector('input');
-      if (input) {
-        input.checked = true;
-        if (editingKid) editingKid.readingLevel = sanitizeReadingLevel(input.value);
+      const label = input.closest?.('.edit-reading-choice-label') || input.parentElement;
+      if (editingKid) editingKid.readingLevel = sanitizeReadingLevel(input.value);
+      if (label?.classList) {
         label.classList.add('border-primary', 'bg-primary/20', 'text-primary');
         label.classList.remove('border-surface-container-highest', 'bg-surface-container-high', 'text-on-surface-variant');
       }
@@ -4595,7 +4929,7 @@ export function attachParentPortalListeners() {
         ${renderIcon('sync', { className: 'text-sm animate-spin' })}
         Verifying...
       `;
-      const res = await firestoreSync.syncNow();
+      const res = await firestoreSync.syncNow({ force: true });
       syncNowBtn.disabled = false;
 
       if (res && res.verified) {
@@ -4828,6 +5162,16 @@ export function attachParentPortalListeners() {
         }, 2000);
       }
       announceStatus('Instructions copied', { politeness: 'polite' });
+    });
+  }
+
+  const newParentEmailInput = document.getElementById('new-parent-email');
+  if (newParentEmailInput) {
+    newParentEmailInput.addEventListener('input', () => {
+      if (addParentError || newParentEmailInput.getAttribute?.('aria-invalid') === 'true') {
+        addParentError = '';
+        setFieldError(newParentEmailInput, document.getElementById('add-parent-error'), '');
+      }
     });
   }
 
@@ -5315,7 +5659,8 @@ export function attachParentPortalListeners() {
 /**
  * Two-tap confirmation for destructive buttons (no browser dialogs). The
  * first tap arms the button and changes its label; a second tap within
- * `windowMs` runs the action. The button disarms itself after the window.
+ * the household-scaled window runs the action. Supports inline Cancel,
+ * Escape to disarm, Extended (10x), and Off (stays armed until confirmed/canceled).
  */
 export function attachTwoTapConfirm(btn, action, { windowMs = 4000, armedLabel = 'Tap again to confirm', armedHtml = null, armedTitle = null } = {}) {
   if (!btn) return;
@@ -5326,17 +5671,89 @@ export function attachTwoTapConfirm(btn, action, { windowMs = 4000, armedLabel =
   const originalHtml = armedHtml ? btn.innerHTML : null;
   const originalTitle = btn.getAttribute ? btn.getAttribute('title') : null;
   let timer = null;
+  let cancelBtn = null;
+  let escapeHandler = null;
+
   const setArmedView = (armed) => {
     if (labelEl) labelEl.textContent = armed ? armedLabel : originalLabel;
     else btn.innerHTML = armed ? armedHtml : originalHtml;
     if (armedTitle && btn.setAttribute) btn.setAttribute('title', armed ? armedTitle : (originalTitle || ''));
   };
-  const disarm = () => {
-    if (timer) clearTimeout(timer);
-    timer = null;
+
+  const removeCancelControl = () => {
+    if (cancelBtn) {
+      const cancelParent = cancelBtn.parentNode || cancelBtn.parentElement;
+      if (typeof cancelBtn.remove === 'function') {
+        cancelBtn.remove();
+      } else if (cancelParent && typeof cancelParent.removeChild === 'function') {
+        cancelParent.removeChild(cancelBtn);
+      }
+      cancelBtn = null;
+    }
+    if (escapeHandler) {
+      if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+        document.removeEventListener('keydown', escapeHandler);
+      }
+      if (typeof btn.removeEventListener === 'function') {
+        btn.removeEventListener('keydown', escapeHandler);
+      }
+      escapeHandler = null;
+    }
+  };
+
+  const disarm = ({ canceled = false } = {}) => {
+    if (timer) {
+      timer.cancel();
+      timer = null;
+    }
+    removeCancelControl();
     delete btn.dataset.confirmArmed;
     setArmedView(false);
+    if (canceled) {
+      announceStatus('Confirmation canceled.', { politeness: 'polite' });
+      if (typeof btn.focus === 'function') btn.focus();
+    }
   };
+
+  const mountCancelControl = () => {
+    removeCancelControl();
+    escapeHandler = (e) => {
+      if (e && e.key === 'Escape' && btn.dataset.confirmArmed === '1') {
+        if (typeof e.preventDefault === 'function') e.preventDefault();
+        if (typeof e.stopPropagation === 'function') e.stopPropagation();
+        disarm({ canceled: true });
+      }
+    };
+    if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+      document.addEventListener('keydown', escapeHandler);
+    }
+    if (typeof btn.addEventListener === 'function') {
+      btn.addEventListener('keydown', escapeHandler);
+    }
+
+    const parent = btn.parentNode || btn.parentElement;
+    if (typeof document !== 'undefined' && typeof document.createElement === 'function' && parent) {
+      cancelBtn = document.createElement('button');
+      cancelBtn.type = 'button';
+      cancelBtn.setAttribute('data-confirm-cancel', '1');
+      cancelBtn.setAttribute('aria-label', 'Cancel confirmation');
+      cancelBtn.className = 'inline-flex items-center justify-center min-h-[44px] min-w-[44px] px-3 py-1.5 rounded-xl bg-surface-container-highest hover:bg-surface-bright text-on-surface border border-outline-variant font-headline text-xs font-black focus-visible:ring-2 focus-visible:ring-tertiary cursor-pointer';
+      cancelBtn.textContent = 'Cancel';
+      cancelBtn.addEventListener('click', (e) => {
+        if (typeof e.preventDefault === 'function') e.preventDefault();
+        if (typeof e.stopPropagation === 'function') e.stopPropagation();
+        disarm({ canceled: true });
+      });
+      if (typeof btn.insertAdjacentElement === 'function') {
+        btn.insertAdjacentElement('afterend', cancelBtn);
+      } else if (typeof parent.insertBefore === 'function') {
+        parent.insertBefore(cancelBtn, btn.nextSibling || null);
+      } else if (typeof parent.appendChild === 'function') {
+        parent.appendChild(cancelBtn);
+      }
+    }
+  };
+
   btn.addEventListener('click', () => {
     if (btn.dataset.confirmArmed === '1') {
       disarm();
@@ -5345,7 +5762,17 @@ export function attachTwoTapConfirm(btn, action, { windowMs = 4000, armedLabel =
     }
     btn.dataset.confirmArmed = '1';
     setArmedView(true);
-    timer = setTimeout(disarm, windowMs);
+    mountCancelControl();
+    announceStatus('Action armed. Activate again to confirm, or press Cancel or Escape.', { politeness: 'polite' });
+
+    const timerMode = store.getTimerMode?.() || store.getParentSetting?.('timerMode') || 'standard';
+    timer = createAdjustableTimer({
+      durationMs: windowMs,
+      timerMode,
+      warnAtMs: 0,
+      onExpire: () => disarm()
+    });
+    timer.start();
   });
 }
 
