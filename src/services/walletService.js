@@ -71,6 +71,12 @@ const _fs = () => _firestoreApiOverride || _firestoreMod;
 let _beforeReconnectFn = null;
 let _startToken = 0;
 
+const WALLET_REFRESH_COOLDOWN_MS = 15 * 1000;
+let _refreshInFlight = null;
+let _refreshInFlightForce = false;
+let _lastRefreshAt = 0;
+let _nowFn = () => Date.now();
+
 export function getLedgerMode() {
   return _ledgerMode;
 }
@@ -469,16 +475,50 @@ function _legacyBalanceOf(hero, currency, petId) {
   return 0;
 }
 
+function _areStreamHandlesHealthy() {
+  if (_streamHandles.length === 0) return false;
+  return _streamHandles.every((handle) => {
+    const st = handle?.getState?.();
+    return Boolean(st && st.status === 'active');
+  });
+}
+
 /**
  * Trigger a one-shot server fetch of wallets on reconnect / tab resume.
+ * Skips redundant server fetches when the live listener and all stream handles
+ * are healthy, deduplicates concurrent calls, enforces a cooldown window, and
+ * only notifies subscribers when wallet state or status actually changes.
  */
-export async function refreshFromServer() {
+export async function refreshFromServer(options = {}) {
+  const opts = options && typeof options === 'object' ? options : {};
+  const force = Boolean(opts.force);
+  if (!_householdCode) return;
+
+  if (_refreshInFlight && (!force || _refreshInFlightForce)) {
+    return _refreshInFlight;
+  }
+
+  const allHandlesHealthy = _areStreamHandlesHealthy();
+  if (!force && _status === 'live' && allHandlesHealthy) {
+    return;
+  }
+
+  const currentNow = _nowFn();
+  if (!force && _lastRefreshAt > 0 && currentNow - _lastRefreshAt < WALLET_REFRESH_COOLDOWN_MS) {
+    return;
+  }
+
   if (!_firestoreApiOverride || !_firestoreOverride) {
     await _ensureFirestoreLoaded();
   }
   const activeDb = _firestoreOverride || (_firebaseCfg?.isFirebaseAvailable ? _firebaseCfg.db : null);
   const fsApi = _fs();
   if (!_householdCode || !activeDb || !fsApi || typeof fsApi.getDocsFromServer !== 'function' || typeof fsApi.collection !== 'function') return;
+
+  if (_refreshInFlight && (!force || _refreshInFlightForce)) {
+    return _refreshInFlight;
+  }
+
   if (_status === 'reconnecting' || _status === 'stale' || _streamHandles.length === 0) {
     if (_streamHandles.length === 0) {
       _attachListeners(_householdCode, _startToken);
@@ -491,17 +531,44 @@ export async function refreshFromServer() {
       }
     }
   }
-  try {
-    const snap = await fsApi.getDocsFromServer(fsApi.collection(activeDb, 'households', _householdCode, 'wallets'));
-    snap.forEach((docSnap) => {
-      ingestWalletDoc(docSnap.id, docSnap.data());
-    });
-    _hasServerWalletSnapshot = true;
-    _status = 'live';
-    _notify();
-  } catch (err) {
-    console.warn('[walletService] refreshFromServer error:', err?.message || err);
-  }
+
+  const requestCode = _householdCode;
+  const requestToken = _startToken;
+  const runRefresh = (async () => {
+    try {
+      const snap = await fsApi.getDocsFromServer(fsApi.collection(activeDb, 'households', requestCode, 'wallets'));
+      if (_householdCode !== requestCode || _startToken !== requestToken) return;
+      _lastRefreshAt = _nowFn();
+      const prevStatus = _status;
+      const prevHasServer = _hasServerWalletSnapshot;
+      const prevWalletsSig = _mapSignature(_walletsById);
+      const prevOverlaysSig = _mapSignature(_overlaysByHero);
+      snap.forEach((docSnap) => {
+        ingestWalletDoc(docSnap.id, docSnap.data());
+      });
+      _hasServerWalletSnapshot = true;
+      _status = 'live';
+      const changed =
+        _status !== prevStatus ||
+        _hasServerWalletSnapshot !== prevHasServer ||
+        _mapSignature(_walletsById) !== prevWalletsSig ||
+        _mapSignature(_overlaysByHero) !== prevOverlaysSig;
+      if (changed) {
+        _notify();
+      }
+    } catch (err) {
+      console.warn('[walletService] refreshFromServer error:', err?.message || err);
+    } finally {
+      if (_refreshInFlight === runRefresh) {
+        _refreshInFlight = null;
+        _refreshInFlightForce = false;
+      }
+    }
+  })();
+
+  _refreshInFlight = runRefresh;
+  _refreshInFlightForce = force;
+  return runRefresh;
 }
 
 function _clearUnsubs() {
@@ -774,6 +841,9 @@ export function stop() {
   _hasServerWalletSnapshot = false;
   _hasServerApprovalSnapshot = false;
   _hasServerInventorySnapshot = false;
+  _refreshInFlight = null;
+  _refreshInFlightForce = false;
+  _lastRefreshAt = 0;
   _walletsById.clear();
   _pendingApprovals.clear();
   _optimisticApprovals.clear();
@@ -786,9 +856,10 @@ export function stop() {
 /**
  * Test hooks (used by scratch/verify_wallet_service.mjs & verify_ledger_write_paths.mjs).
  */
-export function _setTestHooks({ firestore = null, firestoreApi = null } = {}) {
+export function _setTestHooks({ firestore = null, firestoreApi = null, now = null } = {}) {
   _firestoreOverride = firestore;
   _firestoreApiOverride = firestoreApi;
+  _nowFn = typeof now === 'function' ? now : () => Date.now();
 }
 
 export function _injectSnapshotForTest({
@@ -847,6 +918,7 @@ export function _resetForTest() {
   _firestoreOverride = null;
   _firestoreApiOverride = null;
   _beforeReconnectFn = null;
+  _nowFn = () => Date.now();
   _listeners.clear();
 }
 
