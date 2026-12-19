@@ -46,6 +46,7 @@ const testFiles = [
   'scratch/verify_rex_voice_persona.mjs',
   'scratch/verify_companion_rules_gate.mjs',
   'scratch/verify_parent_panel_tabs_render.js',
+  'scratch/verify_parent_portal_domains.mjs',
   'scratch/verify_parent_panel_pr1.mjs',
   'scratch/verify_parent_panel_pr2.mjs',
   'scratch/verify_sync_payload_size.mjs',
@@ -59,6 +60,7 @@ const testFiles = [
   'scratch/verify_two_kids_same_task.mjs',
   'scratch/verify_pending_approval_repair_push.mjs',
   'scratch/verify_pet_stats_isolated_per_kid.mjs',
+  'scratch/verify_per_hero_journey_records.mjs',
   'scratch/verify_custom_pets_persist.mjs',
   'scratch/verify_custom_pet_lookups.mjs',
   'scratch/test_world_adventure_map.cjs',
@@ -225,6 +227,8 @@ const testFiles = [
   'scratch/verify_ledger_parity.mjs',
   // Phase 6: One canonical App Hosting link, retired-host redirects, Pi kiosk URL & cache headers:
   'scratch/verify_phase6_one_link.mjs',
+  // Guest preview mode, multi-child household setup, and post-setup Family Handoff wizard:
+  'scratch/verify_guest_preview_and_handoff.mjs',
   // Shared ARIA dialog controller & 10 modal WCAG 2.2 Level A checks:
   'scratch/verify_modal_dialog_a11y.mjs',
   // Progressive quest-first starter dashboard & milestone-gated unlock:
@@ -341,6 +345,8 @@ const testFiles = [
   'scratch/verify_shell_a11y_and_docked_companion.mjs',
   // In-app Calm Motion / reduced-motion toggle, CSS rules, and shared utility:
   'scratch/verify_reduced_motion.mjs',
+  // Bedtime Storybook stage lifecycle guards, error recovery, auto-advance pill sync, and Bookshelf blocks:
+  'scratch/verify_bedtime_stage_lifecycle_and_blocks.mjs',
   // Docs vs CI parity guard (AGENTS.md and CLAUDE.md stay aligned with ci.yml and functions/package.json):
   'scratch/verify_docs_ci_parity.mjs',
 ];
