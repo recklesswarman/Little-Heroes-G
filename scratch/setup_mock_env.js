@@ -203,8 +203,16 @@ function createMockElement(tag = 'div') {
       // the first render in allMockElements ahead of the fresh ones, so a
       // later querySelector/querySelectorAll call returns the old, outdated
       // node instead of the just-rendered one.
+      const isDescendantOfEl = (node) => {
+        let cur = node.parentElement;
+        while (cur) {
+          if (cur === el) return true;
+          cur = cur.parentElement;
+        }
+        return false;
+      };
       for (let i = allMockElements.length - 1; i >= 0; i--) {
-        if (allMockElements[i].parentElement === el) {
+        if (isDescendantOfEl(allMockElements[i])) {
           const removed = allMockElements[i];
           if (removed.id) elementsByIdMap.delete(removed.id);
           allMockElements.splice(i, 1);
