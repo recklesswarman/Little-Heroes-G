@@ -18,16 +18,22 @@ const LEARNING_TIERS = [
   {
     id: 'easy',
     label: 'Easy (Toddler 3-4)',
+    shortLabel: 'Easy',
+    ageRange: '3-4',
     description: 'Turns on Rex Spoken Voice Guide and Letter Sounds.'
   },
   {
     id: 'medium',
     label: 'Medium (5-6)',
+    shortLabel: 'Medium',
+    ageRange: '5-6',
     description: 'Balanced daily quests and phonics practice.'
   },
   {
     id: 'hard',
     label: 'Hard (7-9)',
+    shortLabel: 'Hard',
+    ageRange: '7-9',
     description: 'Independent reading and advanced math challenges.'
   }
 ];
@@ -87,14 +93,14 @@ function renderCheckIcon(sizeClass = 'w-4 h-4') {
 
 function renderProgressBar(currentStep) {
   const steps = [
-    { num: 1, label: 'Hero Name' },
-    { num: 2, label: 'Learning Tier' },
-    { num: 3, label: 'First Companion' }
+    { num: 1, shortLabel: 'Hero', label: 'Hero Name' },
+    { num: 2, shortLabel: 'Tier', label: 'Learning Tier' },
+    { num: 3, shortLabel: 'Companion', label: 'First Companion' }
   ];
 
   return `
-    <nav aria-label="Setup Progress" class="mb-6 shrink-0">
-      <ol class="flex items-center justify-between gap-2 sm:gap-4">
+    <nav aria-label="Setup Progress" class="mb-3 sm:mb-6 shrink-0">
+      <ol class="flex items-start sm:items-center justify-between gap-1 sm:gap-4 w-full min-w-0">
         ${steps
           .map((s, idx) => {
             const isCompleted = s.num < currentStep;
@@ -111,17 +117,22 @@ function renderProgressBar(currentStep) {
               ? 'text-emerald-400 font-medium'
               : isCurrent
                 ? 'text-emerald-300 font-semibold'
-                : 'text-slate-500 font-medium';
+                : 'text-slate-400 font-medium';
 
             const lineClass = isCompleted ? 'bg-emerald-500/60' : 'bg-slate-700';
 
             return `
-              <li ${isCurrent ? 'aria-current="step"' : ''} class="flex items-center gap-2 sm:gap-2.5 ${isLast ? '' : 'flex-1'}">
-                <span class="w-7 h-7 rounded-full ${circleClass} flex items-center justify-center shrink-0">
-                  ${isCompleted ? renderCheckIcon('w-4 h-4') : s.num}
-                </span>
-                <span class="text-xs sm:text-sm ${labelClass} whitespace-nowrap">${s.label}</span>
-                ${isLast ? '' : `<div class="h-0.5 flex-1 ${lineClass} rounded-full"></div>`}
+              <li ${isCurrent ? 'aria-current="step"' : ''} class="flex items-start sm:items-center ${isLast ? 'shrink-0' : 'flex-1 min-w-0'}">
+                <div class="flex flex-col sm:flex-row items-center gap-1 sm:gap-2.5 shrink-0">
+                  <span class="w-7 h-7 rounded-full ${circleClass} flex items-center justify-center shrink-0">
+                    ${isCompleted ? renderCheckIcon('w-4 h-4') : s.num}
+                  </span>
+                  <span class="text-[11px] sm:text-sm ${labelClass} leading-tight text-center sm:text-left">
+                    <span class="sm:hidden">${s.shortLabel}</span>
+                    <span class="hidden sm:inline">${s.label}</span>
+                  </span>
+                </div>
+                ${isLast ? '' : `<div aria-hidden="true" class="h-0.5 flex-1 ${lineClass} rounded-full mt-3.5 sm:mt-0 mx-1.5 sm:mx-3 min-w-[12px]"></div>`}
               </li>
             `;
           })
@@ -216,128 +227,148 @@ function renderStep2LearningTier() {
   const headline = wizardDraft.name.trim()
     ? `Choose ${escapeHtml(displayName)}'s Learning Tier`
     : 'Choose Your Learning Tier';
+  const selectedTier = LEARNING_TIERS.find((t) => t.id === wizardDraft.gameDifficulty) || LEARNING_TIERS[0];
 
   return `
-    <div class="text-center mb-5 shrink-0">
-      <h2 id="onboarding-modal-headline" class="font-headline text-2xl sm:text-3xl font-bold tracking-tight text-white">
+    <div class="text-center mb-3 sm:mb-5 shrink-0">
+      <h2 id="onboarding-modal-headline" class="font-headline text-xl sm:text-3xl font-bold tracking-tight text-white leading-tight">
         ${headline}
       </h2>
-      <p class="text-sm text-slate-400 mt-1.5">
-        Pick the best fit for your child, plus optional interests and focus habits. You can change these anytime in Profile.
+      <p class="text-xs sm:text-sm text-slate-400 mt-1 sm:mt-1.5 leading-snug">
+        Pick a tier, plus optional interests and focus habits.
+        <span class="hidden sm:inline"> You can change these anytime in Profile.</span>
       </p>
     </div>
 
-    <div class="overflow-y-auto pr-1 flex-1 min-h-0 max-h-[54vh] mb-5 flex flex-col gap-5">
-      <div class="grid grid-cols-1 md:grid-cols-3 gap-4" id="onboarding-tier-cards">
-        ${LEARNING_TIERS.map((tier) => {
-          const isSelected = wizardDraft.gameDifficulty === tier.id;
-          return `
-            <button
-              type="button"
-              data-onboarding-tier="${tier.id}"
-              aria-pressed="${isSelected}"
-              class="onboarding-tier-card relative text-left rounded-2xl p-4 sm:p-5 min-h-[104px] transition-all duration-150 focus-visible:ring-2 focus-visible:ring-emerald-400/60 cursor-pointer ${
-                isSelected
-                  ? 'border-2 border-emerald-500 bg-emerald-500/10'
-                  : 'border border-slate-700 bg-slate-800/60 hover:border-slate-600'
-              }"
-            >
-              <span class="absolute top-3.5 right-3.5 w-6 h-6 rounded-full bg-emerald-500 text-slate-950 items-center justify-center ${
-                isSelected ? 'flex' : 'hidden'
-              }">
-                ${renderCheckIcon('w-3.5 h-3.5')}
-              </span>
-              <div class="text-base font-bold text-white pr-7">${tier.label}</div>
-              <p class="text-xs sm:text-sm ${isSelected ? 'text-slate-300' : 'text-slate-400'} mt-2 leading-relaxed">
-                ${tier.description}
-              </p>
-            </button>
-          `;
-        }).join('')}
-      </div>
+    <div class="relative flex-1 min-h-0 flex flex-col mb-3 sm:mb-5">
+      <div id="onboarding-step2-scroll" class="overflow-y-auto pr-1 flex-1 min-h-0 flex flex-col gap-3 sm:gap-5 pb-2">
+        <div>
+          <div class="grid grid-cols-3 gap-2 sm:gap-4" id="onboarding-tier-cards">
+            ${LEARNING_TIERS.map((tier) => {
+              const isSelected = wizardDraft.gameDifficulty === tier.id;
+              return `
+                <button
+                  type="button"
+                  data-onboarding-tier="${tier.id}"
+                  aria-pressed="${isSelected}"
+                  class="onboarding-tier-card relative flex flex-col items-center justify-center sm:items-start sm:justify-start text-center sm:text-left rounded-2xl py-2.5 px-2 sm:p-5 min-h-[64px] sm:min-h-[104px] transition-all duration-150 focus-visible:ring-2 focus-visible:ring-emerald-400/60 cursor-pointer ${
+                    isSelected
+                      ? 'border-2 border-emerald-500 bg-emerald-500/10'
+                      : 'border border-slate-700 bg-slate-800/60 hover:border-slate-600'
+                  }"
+                >
+                  <span class="absolute top-1.5 right-1.5 sm:top-3.5 sm:right-3.5 w-4 h-4 sm:w-6 sm:h-6 rounded-full bg-emerald-500 text-slate-950 items-center justify-center ${
+                    isSelected ? 'flex' : 'hidden'
+                  }">
+                    ${renderCheckIcon('w-2.5 h-2.5 sm:w-3.5 sm:h-3.5')}
+                  </span>
+                  <div class="sm:hidden flex flex-col items-center">
+                    <span class="text-sm font-bold ${isSelected ? 'text-white' : 'text-slate-200'}">${tier.shortLabel}</span>
+                    <span class="text-[11px] mt-0.5 ${isSelected ? 'text-emerald-300 font-semibold' : 'text-slate-400'}">${tier.ageRange}</span>
+                  </div>
+                  <div class="hidden sm:block text-base font-bold text-white pr-7">${tier.label}</div>
+                  <p class="hidden sm:block text-xs sm:text-sm ${isSelected ? 'text-slate-300' : 'text-slate-400'} mt-2 leading-relaxed">
+                    ${tier.description}
+                  </p>
+                </button>
+              `;
+            }).join('')}
+          </div>
+          <p id="onboarding-tier-description" class="sm:hidden mt-1.5 text-center text-xs text-slate-400 leading-snug">
+            ${escapeHtml(selectedTier.description)}
+          </p>
+        </div>
 
-      <!-- Optional Adventure Interests Quick Picks -->
-      <div class="rounded-2xl bg-slate-950/50 border border-slate-800 p-4 flex flex-col gap-2.5" id="onboarding-interests-section">
-        <div class="flex items-center justify-between gap-2">
-          <span class="text-xs font-bold uppercase tracking-wider text-teal-300">
-            Adventure Interests <span class="text-slate-400 font-normal normal-case">(optional)</span>
-          </span>
-          <span class="text-[11px] font-semibold text-slate-400">${wizardDraft.interests.length}/${MAX_HERO_INTERESTS}</span>
+        <!-- Optional Adventure Interests Quick Picks -->
+        <div class="rounded-2xl bg-slate-950/50 border border-slate-800 p-3 sm:p-4 flex flex-col gap-2 sm:gap-2.5" id="onboarding-interests-section">
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-[11px] sm:text-xs font-bold uppercase tracking-wider text-teal-300">
+              Adventure Interests <span class="text-slate-400 font-normal normal-case">(optional)</span>
+            </span>
+            <span class="text-[11px] font-semibold text-slate-400">${wizardDraft.interests.length}/${MAX_HERO_INTERESTS}</span>
+          </div>
+          <div class="flex flex-wrap gap-1.5 sm:gap-2" role="group" aria-label="Optional adventure interests">
+            ${HERO_INTEREST_QUICK_PICKS.map((interest) => {
+              const isSelected = wizardDraft.interests.some((i) => i.toLowerCase() === interest.toLowerCase());
+              return `
+                <button
+                  type="button"
+                  data-onboarding-interest="${escapeHtml(interest)}"
+                  aria-pressed="${isSelected}"
+                  class="onboarding-interest-chip min-h-[44px] px-3 sm:px-3.5 py-1.5 rounded-full text-xs font-bold border transition-all cursor-pointer ${
+                    isSelected
+                      ? 'bg-teal-500/20 border-teal-400 text-teal-200'
+                      : 'bg-slate-800/70 border-slate-700 text-slate-300 hover:border-teal-400/50 hover:text-white'
+                  }"
+                >
+                  ${escapeHtml(interest)}${isSelected ? ' ✓' : ''}
+                </button>
+              `;
+            }).join('')}
+          </div>
         </div>
-        <div class="flex flex-wrap gap-2" role="group" aria-label="Optional adventure interests">
-          ${HERO_INTEREST_QUICK_PICKS.map((interest) => {
-            const isSelected = wizardDraft.interests.some((i) => i.toLowerCase() === interest.toLowerCase());
-            return `
-              <button
-                type="button"
-                data-onboarding-interest="${escapeHtml(interest)}"
-                aria-pressed="${isSelected}"
-                class="onboarding-interest-chip min-h-[38px] px-3.5 py-1.5 rounded-full text-xs font-bold border transition-all cursor-pointer ${
-                  isSelected
-                    ? 'bg-teal-500/20 border-teal-400 text-teal-200'
-                    : 'bg-slate-800/70 border-slate-700 text-slate-300 hover:border-teal-400/50 hover:text-white'
-                }"
-              >
-                ${escapeHtml(interest)}${isSelected ? ' ✓' : ''}
-              </button>
-            `;
-          }).join('')}
-        </div>
-      </div>
 
-      <!-- Optional Focus Habits Quick Picks -->
-      <div class="rounded-2xl bg-slate-950/50 border border-slate-800 p-4 flex flex-col gap-2.5" id="onboarding-habits-section">
-        <div class="flex items-center justify-between gap-2">
-          <span class="text-xs font-bold uppercase tracking-wider text-amber-300">
-            Focus Habits <span class="text-slate-400 font-normal normal-case">(optional)</span>
-          </span>
-          <span class="text-[11px] font-semibold text-slate-400">${wizardDraft.focusHabits.length}/${MAX_HERO_FOCUS_HABITS}</span>
-        </div>
-        <div class="flex flex-wrap gap-2" role="group" aria-label="Optional focus habits">
-          ${HERO_FOCUS_HABIT_OPTIONS.map((habit) => {
-            const isSelected = wizardDraft.focusHabits.includes(habit.id);
-            return `
-              <button
-                type="button"
-                data-onboarding-habit="${escapeHtml(habit.id)}"
-                aria-pressed="${isSelected}"
-                class="onboarding-habit-chip min-h-[38px] px-3.5 py-1.5 rounded-full text-xs font-bold border transition-all inline-flex items-center gap-1.5 cursor-pointer ${
-                  isSelected
-                    ? 'bg-emerald-500/20 border-emerald-400 text-emerald-200'
-                    : 'bg-slate-800/70 border-slate-700 text-slate-300 hover:border-emerald-400/50 hover:text-white'
-                }"
-              >
-                <span aria-hidden="true">${habit.emoji}</span>
-                <span>${escapeHtml(habit.label)}</span>
-                ${isSelected ? '<span>✓</span>' : ''}
-              </button>
-            `;
-          }).join('')}
+        <!-- Optional Focus Habits Quick Picks -->
+        <div class="rounded-2xl bg-slate-950/50 border border-slate-800 p-3 sm:p-4 flex flex-col gap-2 sm:gap-2.5" id="onboarding-habits-section">
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-[11px] sm:text-xs font-bold uppercase tracking-wider text-amber-300">
+              Focus Habits <span class="text-slate-400 font-normal normal-case">(optional)</span>
+            </span>
+            <span class="text-[11px] font-semibold text-slate-400">${wizardDraft.focusHabits.length}/${MAX_HERO_FOCUS_HABITS}</span>
+          </div>
+          <div class="flex flex-wrap gap-1.5 sm:gap-2" role="group" aria-label="Optional focus habits">
+            ${HERO_FOCUS_HABIT_OPTIONS.map((habit) => {
+              const isSelected = wizardDraft.focusHabits.includes(habit.id);
+              return `
+                <button
+                  type="button"
+                  data-onboarding-habit="${escapeHtml(habit.id)}"
+                  aria-pressed="${isSelected}"
+                  class="onboarding-habit-chip min-h-[44px] px-3 sm:px-3.5 py-1.5 rounded-full text-xs font-bold border transition-all inline-flex items-center gap-1.5 cursor-pointer ${
+                    isSelected
+                      ? 'bg-emerald-500/20 border-emerald-400 text-emerald-200'
+                      : 'bg-slate-800/70 border-slate-700 text-slate-300 hover:border-emerald-400/50 hover:text-white'
+                  }"
+                >
+                  <span aria-hidden="true">${habit.emoji}</span>
+                  <span>${escapeHtml(habit.label)}</span>
+                  ${isSelected ? '<span>✓</span>' : ''}
+                </button>
+              `;
+            }).join('')}
+          </div>
         </div>
       </div>
+      <div
+        id="onboarding-step2-scroll-fade"
+        aria-hidden="true"
+        class="pointer-events-none absolute inset-x-0 bottom-0 h-8 bg-gradient-to-t from-slate-900 via-slate-900/75 to-transparent transition-opacity duration-200 opacity-0"
+      ></div>
     </div>
 
-    <div class="flex items-center justify-between gap-2 pt-4 border-t border-slate-800 shrink-0">
+    <div class="flex items-center justify-between gap-2 pt-3 sm:pt-4 border-t border-slate-800 shrink-0">
       <button
         id="onboarding-back-btn"
         type="button"
-        class="min-h-[44px] px-4 py-2.5 rounded-xl text-sm font-medium text-slate-400 bg-slate-800/80 hover:bg-slate-800 hover:text-slate-200 border border-slate-700/80 transition-colors cursor-pointer"
+        class="min-h-[44px] px-4 py-2 sm:py-2.5 rounded-full sm:rounded-xl text-sm font-semibold text-slate-300 bg-slate-800/80 hover:bg-slate-800 hover:text-slate-100 border border-slate-700/80 transition-colors cursor-pointer whitespace-nowrap shrink-0"
       >
         Back
       </button>
       <button
         id="onboarding-skip-btn"
         type="button"
-        class="min-h-[44px] px-3 py-2 text-xs sm:text-sm text-slate-400 hover:text-slate-200 underline underline-offset-4 transition-colors cursor-pointer"
+        class="min-h-[44px] px-2.5 sm:px-3 py-2 text-xs sm:text-sm text-slate-400 hover:text-slate-200 underline underline-offset-4 transition-colors cursor-pointer whitespace-nowrap shrink-0"
       >
-        Skip for now
+        <span class="sm:hidden">Skip</span>
+        <span class="hidden sm:inline">Skip for now</span>
       </button>
       <button
         id="onboarding-next-btn"
         type="button"
-        class="min-h-[44px] px-5 py-2.5 rounded-xl text-sm font-bold text-slate-950 bg-emerald-400 hover:bg-emerald-300 shadow-lg shadow-emerald-500/20 transition-colors cursor-pointer"
+        class="min-h-[44px] px-5 py-2 sm:py-2.5 rounded-full sm:rounded-xl text-sm font-bold text-slate-950 bg-emerald-400 hover:bg-emerald-300 shadow-lg shadow-emerald-500/20 transition-colors cursor-pointer whitespace-nowrap shrink-0"
       >
-        Next: Choose Companion
+        <span class="sm:hidden">Next</span>
+        <span class="hidden sm:inline">Next: Choose Companion</span>
       </button>
     </div>
   `;
@@ -428,11 +459,11 @@ export function renderOnboardingWizardModal() {
   syncDraftWithHero(hero);
 
   return `
-    <div id="onboarding-wizard-backdrop" class="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-sm flex items-center justify-center p-4 sm:p-6 animate-fade-in">
+    <div id="onboarding-wizard-backdrop" class="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-6 animate-fade-in">
       <div
         id="onboarding-wizard-modal"
         ${modalDialogAttrs('onboarding-wizard', 'onboarding-modal-headline')}
-        class="w-full max-w-3xl max-h-[92vh] bg-slate-900 border border-emerald-500/30 rounded-2xl shadow-2xl shadow-black/60 p-6 sm:p-8 text-slate-100 flex flex-col overflow-hidden"
+        class="w-full max-w-3xl max-h-[94vh] sm:max-h-[92vh] bg-slate-900 border border-emerald-500/30 rounded-2xl shadow-2xl shadow-black/60 p-4 sm:p-8 text-slate-100 flex flex-col overflow-hidden"
       >
         ${renderProgressBar(wizardDraft.step)}
         ${wizardDraft.step === 1 ? renderStep1HeroName() : ''}
@@ -446,6 +477,22 @@ export function renderOnboardingWizardModal() {
 export function attachOnboardingWizardModalListeners() {
   const modal = document.getElementById('onboarding-wizard-modal');
   if (!modal) return;
+
+  const step2Scroll = document.getElementById('onboarding-step2-scroll');
+  const step2ScrollFade = document.getElementById('onboarding-step2-scroll-fade');
+  if (step2Scroll && step2ScrollFade) {
+    const syncStep2ScrollFade = () => {
+      const remaining = step2Scroll.scrollHeight - step2Scroll.scrollTop - step2Scroll.clientHeight;
+      const hasOverflowBelow = remaining > 6;
+      step2ScrollFade.classList.toggle('opacity-100', hasOverflowBelow);
+      step2ScrollFade.classList.toggle('opacity-0', !hasOverflowBelow);
+    };
+    syncStep2ScrollFade();
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(syncStep2ScrollFade);
+    }
+    step2Scroll.addEventListener('scroll', syncStep2ScrollFade, { passive: true });
+  }
 
   const nameInput = document.getElementById('onboarding-hero-name-input');
   if (nameInput) {

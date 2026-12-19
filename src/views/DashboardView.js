@@ -8,6 +8,8 @@ import { Sound } from '../audio/sfx.js';
 import { safeConfetti as confetti } from '../utils/safeConfetti.js';
 import { getCurrentWeeklyChallenge } from '../data/weeklyChallengesData.js';
 import { isChoreForHeroToday, dayKey } from '../../shared/familyInsights.js';
+import { resolveEffectiveFocusHabits, matchFocusHabit } from '../../shared/heroPersonalization.js';
+import { getTaskAliasGroup } from '../../shared/ledger/ids.js';
 import { getLastCalendarPlan } from '../services/familyCalendarService.js';
 import { BUNDLED_SCHOOL_CALENDAR } from '../../shared/schoolCalendar.js';
 import { renderIcon } from '../utils/icon.js';
@@ -25,16 +27,62 @@ function safeNumber(value, fallback = 0) {
 
 const PREFERRED_STARTER_IDS = ['drink_water', 'gentle_words', 'toothbrush_adventure_battle'];
 
-function selectStarterQuests(habitIslands = [], taskForest = []) {
+function renderFocusBadge(matchedFocus, size = 'sm') {
+  if (!matchedFocus) return '';
+  const sizeClass = size === 'xs' ? 'text-[9px] px-1.5 py-0.5' : 'text-[10px] px-2 py-0.5';
+  return `<span data-focus-badge="${escapeHtml(matchedFocus)}" class="inline-flex items-center rounded-full bg-emerald-500/15 border border-emerald-400/40 text-emerald-300 ${sizeClass} font-black uppercase tracking-wide whitespace-nowrap shrink-0">Focus</span>`;
+}
+
+function sortQuestsByFocusHabits(items = [], focusHabits = []) {
+  if (!Array.isArray(items) || items.length === 0) return [];
+  if (!Array.isArray(focusHabits) || focusHabits.length === 0) return [...items];
+
+  return items
+    .map((item, originalIndex) => {
+      const matched = matchFocusHabit(item, focusHabits, { getTaskAliasGroup });
+      const priority = matched ? focusHabits.indexOf(matched) : Number.MAX_SAFE_INTEGER;
+      return { item, matched, priority, originalIndex };
+    })
+    .sort((a, b) => {
+      if (a.priority !== b.priority) return a.priority - b.priority;
+      return a.originalIndex - b.originalIndex;
+    })
+    .map((entry) => entry.item);
+}
+
+function selectStarterQuests(habitIslands = [], taskForest = [], focusHabits = []) {
   const picked = [];
   const seen = new Set();
 
-  const tryAdd = (item, source) => {
+  const tryAdd = (item, source, matchedFocus = null) => {
     if (!item || !item.id || seen.has(item.id) || picked.length >= 3) return;
     seen.add(item.id);
-    picked.push({ item, source });
+    const resolvedFocus =
+      matchedFocus || matchFocusHabit(item, focusHabits, { getTaskAliasGroup });
+    picked.push({ item, source, matchedFocus: resolvedFocus });
   };
 
+  // 1. Promote one matching quest per selected focus habit across both zones
+  if (Array.isArray(focusHabits) && focusHabits.length > 0) {
+    for (const slug of focusHabits) {
+      if (picked.length >= 3) break;
+      const foundHabit = habitIslands.find(
+        (h) => h && h.id && !seen.has(h.id) && matchFocusHabit(h, [slug], { getTaskAliasGroup }) === slug
+      );
+      if (foundHabit) {
+        tryAdd(foundHabit, 'habit', slug);
+        continue;
+      }
+      const foundTask = taskForest.find(
+        (t) => t && t.id && !seen.has(t.id) && matchFocusHabit(t, [slug], { getTaskAliasGroup }) === slug
+      );
+      if (foundTask) {
+        tryAdd(foundTask, 'task', slug);
+      }
+    }
+  }
+
+  // 2. Fill remaining slots with preferred starter IDs, then remaining habits/tasks
   for (const id of PREFERRED_STARTER_IDS) {
     const foundHabit = habitIslands.find((h) => h && h.id === id);
     if (foundHabit) tryAdd(foundHabit, 'habit');
@@ -85,7 +133,7 @@ function renderStarterDashboardView({ hero, starterQuests }) {
 
         <div class="grid grid-cols-1 md:grid-cols-3 gap-3 sm:gap-5 w-full min-w-0">
           ${starterQuests
-            .map(({ item, source }) => {
+            .map(({ item, source, matchedFocus }) => {
               const isHabit = source === 'habit';
               const isToothbrushQuest = Boolean(item.isAR || item.id?.includes('brush') || item.id === 'toothbrush_adventure_battle');
               const isWater = item.id === 'drink_water';
@@ -121,6 +169,7 @@ function renderStarterDashboardView({ hero, starterQuests }) {
                     </div>
 
                     <div class="flex flex-wrap items-center gap-1.5 sm:gap-2">
+                      ${renderFocusBadge(matchedFocus)}
                       <span class="px-2.5 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/30 text-secondary text-[11px] sm:text-xs font-black whitespace-nowrap">+${safeNumber(item.coins) || 15} Tokens</span>
                       <span class="px-2.5 py-0.5 rounded-full bg-sky-500/15 border border-sky-500/30 text-tertiary text-[11px] sm:text-xs font-black whitespace-nowrap">+${safeNumber(item.points) || 5} Points</span>
                     </div>
@@ -211,11 +260,14 @@ export function renderDashboardView() {
   const choreOpts = { hero, schoolCalendar: getLastCalendarPlan()?.schoolCalendar || BUNDLED_SCHOOL_CALENDAR };
   const habitIslands = (state.habitIslands || []).filter((t) => isChoreForHeroToday(t, hero?.id, todayKey, choreOpts));
   const taskForest = (state.taskForest || []).filter((t) => isChoreForHeroToday(t, hero?.id, todayKey, choreOpts));
+  const effectiveFocusHabits = resolveEffectiveFocusHabits(hero, state.parentSettings);
 
   if (typeof store.isOnboardingFirstQuest === 'function' && store.isOnboardingFirstQuest()) {
-    const starterQuests = selectStarterQuests(habitIslands, taskForest);
+    const starterQuests = selectStarterQuests(habitIslands, taskForest, effectiveFocusHabits);
     return renderStarterDashboardView({ hero, starterQuests });
   }
+  const orderedHabitIslands = sortQuestsByFocusHabits(habitIslands, effectiveFocusHabits);
+  const orderedTaskForest = sortQuestsByFocusHabits(taskForest, effectiveFocusHabits);
   const aiQuests = store.getAiQuests(hero?.id);
   const activePet = store.getActivePet();
   const pendingCount = state.pendingApprovals.filter(r => r.kidId === hero.id).length;
@@ -452,8 +504,9 @@ export function renderDashboardView() {
         </div>
 
         <div class="grid grid-cols-1 md:grid-cols-2 gap-3.5 w-full min-w-0">
-          ${habitIslands
+          ${orderedHabitIslands
             .map((h) => {
+              const matchedFocus = matchFocusHabit(h, effectiveFocusHabits, { getTaskAliasGroup });
               const isPending = store.isTaskPendingApproval(h.id, hero.id);
               const completionsToday = store.getTaskCompletionsToday(h.id, hero.id);
               const completedTodayCount = completionsToday.length;
@@ -521,6 +574,7 @@ export function renderDashboardView() {
                       <h3 class="font-headline text-sm sm:text-base font-bold text-inverse-surface leading-snug truncate min-w-0">
                         <button type="button" data-habit-card-id="${escapedHabitId}" data-is-ar="${isToothbrushHabit ? 'true' : 'false'}" aria-label="${escapeHtml(h.title)}, hear Rex explain" title="Tap card to hear Rex" class="stretched-action btn-reset habit-card-primary-btn w-full truncate text-left">${escapeHtml(h.title)}</button>
                       </h3>
+                      ${renderFocusBadge(matchedFocus)}
                       <span class="quest-speaking-pill hidden items-center gap-1 bg-emerald-500/20 border border-emerald-400/50 text-emerald-300 text-[10px] font-black px-2 py-0.5 rounded-full shrink-0 whitespace-nowrap" aria-hidden="true">
                         <span aria-hidden="true" class="flex items-end gap-0.5 h-2.5">
                           <span class="w-0.5 h-1.5 bg-emerald-400 rounded-full animate-pulse"></span>
@@ -591,8 +645,9 @@ export function renderDashboardView() {
         </div>
 
         <div class="grid grid-cols-1 md:grid-cols-2 gap-3.5 w-full min-w-0">
-          ${taskForest
+          ${orderedTaskForest
             .map((t) => {
+              const matchedFocus = matchFocusHabit(t, effectiveFocusHabits, { getTaskAliasGroup });
               const isPending = store.isTaskPendingApproval(t.id, hero.id);
               const completionsToday = store.getTaskCompletionsToday(t.id, hero.id);
               const completedTodayCount = completionsToday.length;
@@ -657,6 +712,7 @@ export function renderDashboardView() {
                     <div class="flex items-center gap-1.5 flex-wrap">
                       <span class="text-[9px] font-black uppercase text-secondary bg-surface-container-high px-2 py-0.5 rounded-md">${escapeHtml(t.timeWindow)}</span>
                       ${t.isAR ? `<span class="text-[9px] font-black uppercase text-error bg-error/15 px-2 py-0.5 rounded-md">AR Mode</span>` : ''}
+                      ${renderFocusBadge(matchedFocus, 'xs')}
                     </div>
                     <div class="flex items-center gap-2 min-w-0 mt-0.5">
                       <h3 class="font-headline text-sm sm:text-base font-bold text-inverse-surface leading-snug truncate min-w-0">
