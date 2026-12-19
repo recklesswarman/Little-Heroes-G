@@ -82,6 +82,8 @@ function renderStoryBlocks(act) {
 let activeViewMode = 'sanctuary'; // 'sanctuary' | 'story' | 'bookshelf'
 let isMicListening = false;
 let isGeneratingScene = false;
+let storyError = null;
+let storyRequestGeneration = 0;
 let readingSavedStory = null;
 let currentSavedActIndex = 0;
 let autoAdvanceSeconds = 3;
@@ -89,6 +91,39 @@ let autoAdvanceActive = false;
 let selectedRealmId = 'space';
 let activeBookshelfFilter = 'all'; // 'all' | 'favorites'
 const deselectedAdventureChips = new Set();
+
+function resetBedtimeViewState() {
+  storyRequestGeneration++;
+  isGeneratingScene = false;
+  storyError = null;
+  autoAdvanceActive = false;
+  readingSavedStory = null;
+}
+
+function renderStoryRecoveryBanner(error) {
+  if (!error) return '';
+  const message = escapeHtml(error.message || 'Rex paused while painting the next page. Try again or return to the Sanctuary.');
+  return `
+      <section id="story-error-banner" role="alert" class="bg-[#0f2334] rounded-2xl border-2 border-[#ffb961]/50 px-4 py-3.5 sm:px-5 sm:py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 shadow-lg animate-fade-in">
+        <div class="flex items-center gap-3 min-w-0">
+          <div class="w-10 h-10 rounded-xl bg-[#ffb961]/15 border border-[#ffb961]/30 flex items-center justify-center text-[#ffb961] shrink-0" aria-hidden="true">
+            ${renderIcon('lightbulb', { className: 'text-xl' })}
+          </div>
+          <p class="font-body text-xs sm:text-sm text-slate-100 font-semibold leading-relaxed">
+            ${message}
+          </p>
+        </div>
+        <div class="flex items-center gap-2.5 shrink-0">
+          <button type="button" id="story-error-retry-btn" class="px-4 py-2.5 min-h-[44px] rounded-xl bg-[#ffb961] hover:bg-[#ffc982] text-black font-headline font-black text-xs sm:text-sm active:scale-95 transition-all cursor-pointer">
+            Try Again
+          </button>
+          <button type="button" id="story-error-back-btn" class="px-4 py-2.5 min-h-[44px] rounded-xl bg-[#09141e] hover:bg-[#1a3850] text-slate-100 border border-surface-container-highest font-headline font-black text-xs sm:text-sm active:scale-95 transition-all cursor-pointer">
+            Back to Sanctuary
+          </button>
+        </div>
+      </section>
+  `;
+}
 
 function adventureChipStateKey(heroId, chipId) {
   const dayKey = typeof store.householdDayKey === 'function' ? store.householdDayKey() : '';
@@ -573,18 +608,54 @@ function renderSanctuaryHub(library, sanctuary, hero, pet, availableMorals) {
  * Screen 2: 4-Chapter Interactive Storybook Cinema
  */
 function renderStoryStage(session, pet, hero) {
-  if (!session) return '';
+  if (!session) {
+    if (isGeneratingScene) {
+      const petName = escapeHtml(pet?.name || 'Rex');
+      return `
+        <div id="story-launch-loading-card" role="status" class="bg-[#09141e] border-2 border-surface-container-highest rounded-3xl p-8 sm:p-12 flex flex-col items-center justify-center text-center gap-4 min-h-[320px] shadow-xl animate-fade-in">
+          <div class="w-14 h-14 rounded-full border-4 border-[#00d2d3] border-t-transparent animate-spin" aria-hidden="true"></div>
+          <div class="space-y-1.5 max-w-md">
+            <h2 class="font-headline font-black text-base sm:text-lg text-white">
+              ${petName} is opening tonight’s storybook...
+            </h2>
+            <p class="text-xs sm:text-sm text-slate-300 font-semibold leading-relaxed">
+              Gathering starlight and painting Chapter 1. Take one slow, cozy breath while the page unfolds.
+            </p>
+          </div>
+        </div>
+      `;
+    }
+    if (storyError) {
+      return `
+        <div class="flex flex-col gap-4 animate-fade-in text-left">
+          ${renderStoryRecoveryBanner(storyError)}
+        </div>
+      `;
+    }
+    return `
+      <div class="bg-[#09141e] border-2 border-surface-container-highest rounded-3xl p-8 text-center flex flex-col items-center gap-3 animate-fade-in">
+        ${renderIcon('bedtime', { className: 'text-3xl text-[#00d2d3]' })}
+        <p class="font-body text-sm text-slate-200 font-semibold">No bedtime chapter is open right now.</p>
+        <button type="button" id="story-error-back-btn" class="px-4 py-2.5 min-h-[44px] rounded-xl bg-[#0f2334] hover:bg-[#1a3850] text-slate-100 border border-surface-container-highest font-headline font-black text-xs sm:text-sm active:scale-95 transition-all cursor-pointer">
+          Back to Sanctuary
+        </button>
+      </div>
+    `;
+  }
   const currentActNumber = Math.max(1, Math.floor(safeNumber(session.actNumber, 1)));
   const currentAct = (session.acts && session.acts[currentActNumber - 1]) || (session.acts && session.acts[0]) || {};
   const totalActs = 4; // Canonical 4-chapter narrative arc
   const isLastAct = currentActNumber >= totalActs || Boolean(session.completed);
   const isParentMode = session.narrationMode === 'parent';
+  const showAutoAdvancePill = Boolean(autoAdvanceActive && !isParentMode);
   const sanctuary = store.getBedtimeSanctuaryState();
   const isAutoRead = sanctuary.autoReadMode !== false;
   const autoAdvanceState = bedtimeStoryService.getAutoAdvanceState ? bedtimeStoryService.getAutoAdvanceState() : null;
   const timerMode = store.getTimerMode?.() || store.getParentSetting?.('timerMode') || 'standard';
   const isAutoAdvanceOff = timerMode === 'off' || autoAdvanceState?.disabled;
-  const displayAutoAdvanceSec = autoAdvanceState?.remainingSeconds ?? autoAdvanceSeconds;
+  const displayAutoAdvanceSec = autoAdvanceState?.active
+    ? autoAdvanceState.remainingSeconds
+    : autoAdvanceSeconds;
   const isAutoAdvancePaused = Boolean(autoAdvanceState?.paused);
   const safeImageUrlA = safeImageUrl(currentAct.imageUrl);
   const safeImageUrlB = safeImageUrl(currentAct.imageUrlB);
@@ -636,7 +707,7 @@ function renderStoryStage(session, pet, hero) {
 
           <!-- Sleep Auto-Advance Indicator & Inline Timing Controls -->
           ${!isAutoAdvanceOff ? `
-            <div id="autoadvance-pill" class="px-2.5 py-1.5 rounded-xl bg-surface-container-lowest border border-surface-container-highest text-[10px] sm:text-xs font-black text-[#ffb961] flex flex-wrap items-center gap-1.5">
+            <div id="autoadvance-pill" style="display: ${showAutoAdvancePill ? 'flex' : 'none'};" class="${showAutoAdvancePill ? 'flex' : 'hidden'} px-2.5 py-1.5 rounded-xl bg-surface-container-lowest border border-surface-container-highest text-[10px] sm:text-xs font-black text-[#ffb961] flex-wrap items-center gap-1.5">
               ${renderIcon('timelapse', { id: 'autoadvance-spin-icon', className: `text-xs ${isAutoAdvancePaused ? '' : 'animate-spin'}` })}
               <span id="autoadvance-text" class="hidden xs:inline">${isAutoAdvancePaused ? `Paused (${displayAutoAdvanceSec}s)` : `Auto-Advance (${displayAutoAdvanceSec}s)`}</span>
               <span id="autoadvance-text-short" class="xs:hidden">${isAutoAdvancePaused ? `Paused ${displayAutoAdvanceSec}s` : `${displayAutoAdvanceSec}s`}</span>
@@ -743,6 +814,8 @@ function renderStoryStage(session, pet, hero) {
         ` : ''}
 
       </div>
+
+      ${storyError ? renderStoryRecoveryBanner(storyError) : ''}
 
       <!-- STORY NARRATIVE & CONTROLS CARD -->
       <div class="bg-[#09141e] border-2 border-surface-container-highest rounded-3xl p-4 sm:p-6 text-left flex flex-col gap-3.5 sm:gap-4">
@@ -860,7 +933,7 @@ function renderBookshelfLibrary(library) {
               ${readingSavedStory.isFavorite ? '★ Favorited' : '☆ Favorite'}
             </button>
           </div>
-          <p class="font-body text-base text-slate-200 leading-relaxed" data-story-words>${wrapTappableWords(act.text || '')}</p>
+          <div data-story-words>${renderStoryBlocks(act)}</div>
           ${act.childChoice ? `
             <div class="bg-[#0f2334] px-3 py-1.5 rounded-xl border border-[#00d2d3]/30 text-xs text-[#ffb961] font-bold">
               ★ Hero Choice: "${escapeHtml(act.childChoice)}"
@@ -1022,9 +1095,9 @@ export function setupBedtimeStoryListeners() {
     stopCompanionAudio();
     stopStoryAudio();
     bedtimeStoryService.cancelAutoAdvance();
+    resetBedtimeViewState();
     if (activeViewMode === 'story' || activeViewMode === 'bookshelf') {
       activeViewMode = 'sanctuary';
-      readingSavedStory = null;
       store.notify();
     } else {
       store.navigate('dashboard');
@@ -1037,6 +1110,7 @@ export function setupBedtimeStoryListeners() {
     stopCompanionAudio();
     stopStoryAudio();
     bedtimeStoryService.cancelAutoAdvance();
+    resetBedtimeViewState();
     store.navigate('world_map');
   });
 
@@ -1299,6 +1373,56 @@ export function setupBedtimeStoryListeners() {
     });
   }
 
+  const launchStory = async ({ realmId, moralId, wish, narrationMode, selectedChips }) => {
+    const reqGen = ++storyRequestGeneration;
+    bedtimeStoryService.clearSession();
+    storyError = null;
+    autoAdvanceActive = false;
+    activeViewMode = 'story';
+    isGeneratingScene = true;
+    store.notify();
+
+    try {
+      await bedtimeStoryService.startStory(realmId, moralId, wish, narrationMode, { selectedChips });
+    } catch (err) {
+      console.warn('Bedtime story launch failed:', err);
+      if (reqGen === storyRequestGeneration) {
+        storyError = {
+          action: 'start',
+          message: 'Rex paused while opening tonight’s storybook. Try again or return to the Sanctuary.',
+          retryArgs: { realmId, moralId, wish, narrationMode, selectedChips }
+        };
+      }
+    } finally {
+      isGeneratingScene = false;
+      store.notify();
+    }
+  };
+
+  const advanceCurrentStory = async () => {
+    const reqGen = ++storyRequestGeneration;
+    storyError = null;
+    bedtimeStoryService.cancelAutoAdvance();
+    autoAdvanceActive = false;
+    isGeneratingScene = true;
+    store.notify();
+
+    try {
+      await bedtimeStoryService.advanceStory();
+    } catch (err) {
+      console.warn('Bedtime story page turn failed:', err);
+      if (reqGen === storyRequestGeneration) {
+        storyError = {
+          action: 'advance',
+          message: 'Rex paused while painting the next page. Try again or return to the Sanctuary.'
+        };
+      }
+    } finally {
+      isGeneratingScene = false;
+      store.notify();
+    }
+  };
+
   // Launch Custom Bedtime Story Button
   document.getElementById('start-custom-story-btn')?.addEventListener('click', async () => {
     unlockVoiceAudio();
@@ -1309,13 +1433,13 @@ export function setupBedtimeStoryListeners() {
     const heroId = store.getState().selectedHero?.id;
     const selectedChips = getSelectedAdventureChips(heroId);
 
-    activeViewMode = 'story';
-    isGeneratingScene = true;
-    store.notify();
-
-    await bedtimeStoryService.startStory(selectedRealmId, sanctuary.selectedMoralId, wish, sanctuary.narrationMode, { selectedChips });
-    isGeneratingScene = false;
-    store.notify();
+    await launchStory({
+      realmId: selectedRealmId,
+      moralId: sanctuary.selectedMoralId,
+      wish,
+      narrationMode: sanctuary.narrationMode,
+      selectedChips
+    });
   });
 
   // Interactive Illustration Tap -> Chime SFX (via stretched primary-action button)
@@ -1334,12 +1458,36 @@ export function setupBedtimeStoryListeners() {
   document.getElementById('story-manual-turn-page-btn')?.addEventListener('click', async () => {
     unlockVoiceAudio();
     Sound.whoosh();
-    bedtimeStoryService.cancelAutoAdvance();
-    isGeneratingScene = true;
-    store.notify();
+    await advanceCurrentStory();
+  });
 
-    await bedtimeStoryService.advanceStory();
-    isGeneratingScene = false;
+  // Inline Recovery Banner Actions
+  document.getElementById('story-error-retry-btn')?.addEventListener('click', async () => {
+    unlockVoiceAudio();
+    Sound.tap();
+    if (storyError?.action === 'start') {
+      const sanctuary = store.getBedtimeSanctuaryState();
+      const heroId = store.getState().selectedHero?.id;
+      const retryArgs = storyError.retryArgs || {
+        realmId: selectedRealmId,
+        moralId: sanctuary.selectedMoralId,
+        wish: (sanctuary.customBedtimeWish || '').trim(),
+        narrationMode: sanctuary.narrationMode,
+        selectedChips: getSelectedAdventureChips(heroId)
+      };
+      await launchStory(retryArgs);
+    } else {
+      await advanceCurrentStory();
+    }
+  });
+
+  document.getElementById('story-error-back-btn')?.addEventListener('click', () => {
+    Sound.bloop();
+    stopCompanionAudio();
+    stopStoryAudio();
+    bedtimeStoryService.cancelAutoAdvance();
+    resetBedtimeViewState();
+    activeViewMode = 'sanctuary';
     store.notify();
   });
 
@@ -1397,6 +1545,7 @@ export function setupBedtimeStoryListeners() {
     stopStoryAudio();
     bedtimeStoryService.cancelAutoAdvance();
     completeBedtimeStoryRoutine();
+    resetBedtimeViewState();
     activeViewMode = 'sanctuary';
     store.notify();
   });
@@ -1517,6 +1666,15 @@ export function setupBedtimeStoryListeners() {
   if (typeof window !== 'undefined' && !window._bedtimeStoryAutoAdvanceListenerAttached) {
     window._bedtimeStoryAutoAdvanceListenerAttached = true;
     window.addEventListener('bedtime-story-autoadvance-tick', (e) => {
+      const detail = e?.detail;
+      if (!detail) return;
+      const session = bedtimeStoryService.getActiveSession();
+      const isParentMode = session?.narrationMode === 'parent';
+      const nextActive = Boolean(detail.active) && !isParentMode && !detail.disabled;
+      autoAdvanceActive = nextActive;
+      if (typeof detail.secondsRemaining === 'number' && Number.isFinite(detail.secondsRemaining)) {
+        autoAdvanceSeconds = Math.max(0, detail.secondsRemaining);
+      }
       const pill = document.getElementById('autoadvance-pill');
       const text = document.getElementById('autoadvance-text');
       const shortText = document.getElementById('autoadvance-text-short');
@@ -1524,13 +1682,13 @@ export function setupBedtimeStoryListeners() {
       const pauseBtn = document.getElementById('bedtime-autoadvance-pause-btn');
       const extendBtn = document.getElementById('bedtime-autoadvance-extend-btn');
       const statusEl = document.getElementById('bedtime-autoadvance-status');
-      const detail = e.detail;
-      if (!detail) return;
 
       if (pill) {
-        if (detail.active && !detail.disabled) {
+        if (nextActive) {
+          pill.classList.remove('hidden');
+          pill.classList.add('flex');
           pill.style.display = 'flex';
-          const secs = Math.max(0, Number(detail.secondsRemaining ?? 0));
+          const secs = Math.max(0, Number(detail.secondsRemaining ?? autoAdvanceSeconds ?? 0));
           if (text) {
             text.textContent = detail.paused ? `Paused (${secs}s)` : `Auto-Advance (${secs}s)`;
           }
@@ -1564,6 +1722,8 @@ export function setupBedtimeStoryListeners() {
             announceStatus(statusMessage, { politeness: 'polite' });
           }
         } else {
+          pill.classList.remove('flex');
+          pill.classList.add('hidden');
           pill.style.display = 'none';
         }
       }
