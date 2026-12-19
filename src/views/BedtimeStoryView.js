@@ -12,7 +12,7 @@ import { Sound } from '../audio/sfx.js';
 import { wrapTappableWords, attachWordHelper } from '../services/wordHelperService.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
-import { renderToggleButton, renderToggleGroup } from '../utils/ariaControls.js';
+import { renderToggleButton, renderToggleGroup, renderTimingControls, syncTimingControls, announceStatus } from '../utils/ariaControls.js';
 import { renderFormField } from '../utils/formFieldHelpers.js';
 
 import { BEDTIME_REALMS, BEDTIME_MORALS, CONSTELLATION_STICKERS, getBedtimeRealm, generateFallbackSvg } from '../data/bedtimeStoryData.js';
@@ -247,7 +247,7 @@ export function renderBedtimeStoryView() {
               <p class="text-[10px] sm:text-[11px] font-bold text-slate-300 flex items-center gap-1 sm:gap-1.5 truncate">
                 <span class="w-1.5 h-1.5 sm:w-2 sm:h-2 rounded-full bg-[#00d2d3] animate-pulse shrink-0"></span>
                 <span class="truncate max-w-[110px] sm:max-w-none">Companion: ${escapeHtml(pet.name)}</span>
-                <span class="text-slate-500 hidden xs:inline">•</span>
+                <span class="text-muted-accessible hidden xs:inline">•</span>
                 <span class="text-[#ffb961] hidden xs:inline">Sanctuary</span>
               </p>
             </div>
@@ -319,9 +319,7 @@ function renderSanctuaryHub(library, sanctuary, hero, pet, availableMorals) {
   const isTeethDone = Boolean(
     hero.dentalHabits?.bedtimeBrushDate === today ||
     store.state.lastBrushedEvening === today ||
-    store.getTaskCompletionsToday('brush_teeth_pm', hero.id).length > 0 ||
     store.getTaskCompletionsToday('bedtime_brush', hero.id).length > 0 ||
-    store.getTaskCompletionsToday('wp_night_teeth', hero.id).length > 0 ||
     hero.taskForest?.some(t => (t.id === 'teeth' || t.id === 'bedtime_brush' || t.id === 'brush_teeth_pm') && t.completed)
   );
   const narrationMode = sanctuary.narrationMode || 'rex';
@@ -501,7 +499,7 @@ function renderSanctuaryHub(library, sanctuary, hero, pet, availableMorals) {
                 content: `
                   <div class="flex items-center justify-between mb-2">
                     <span class="text-2xl">${realm.emoji}</span>
-                    ${renderIcon(isSelected ? 'radio_button_checked' : 'radio_button_unchecked', { className: `text-sm ${isSelected ? 'text-[#00d2d3]' : 'text-slate-500'}` })}
+                    ${renderIcon(isSelected ? 'radio_button_checked' : 'radio_button_unchecked', { className: `text-sm ${isSelected ? 'text-[#00d2d3]' : 'text-muted-accessible'}` })}
                   </div>
                   <h4 class="font-headline font-black text-xs sm:text-sm text-white group-hover:text-[#00d2d3] transition-colors truncate">
                     ${realm.name}
@@ -542,7 +540,7 @@ function renderSanctuaryHub(library, sanctuary, hero, pet, availableMorals) {
                 content: `
                   <div class="flex items-center justify-between mb-1.5">
                     <span class="text-xl">${moral.emoji}</span>
-                    ${renderIcon(isChosen ? 'check_circle' : 'circle', { className: `text-xs ${isChosen ? 'text-[#ffb961]' : 'text-slate-600'}` })}
+                    ${renderIcon(isChosen ? 'check_circle' : 'circle', { className: `text-xs ${isChosen ? 'text-[#ffb961]' : 'text-muted-accessible'}` })}
                   </div>
                   <h5 class="font-headline font-black text-xs text-white leading-tight truncate">
                     ${moral.name}
@@ -615,9 +613,9 @@ function renderSanctuaryHub(library, sanctuary, hero, pet, availableMorals) {
               maxlength="90"
               placeholder="e.g. Mention their cozy blue blanket, a fun trip to the park, or a gentle goodnight..." 
               value="${escapeHtml(sanctuary.customBedtimeWish || '')}"
-              class="w-full px-4 py-3 min-h-[48px] rounded-2xl bg-surface-container-lowest border-2 border-surface-container-highest text-sm text-white placeholder-slate-500 focus:border-[#00d2d3] transition-all"
+              class="w-full px-4 py-3 min-h-[48px] rounded-2xl bg-surface-container-lowest border-2 border-surface-container-highest text-sm text-white placeholder-muted-accessible focus:border-[#00d2d3] transition-all"
             />
-            <span class="absolute right-3.5 top-3.5 text-xs text-slate-500">✨</span>
+            <span class="absolute right-3.5 top-3.5 text-xs text-muted-accessible">✨</span>
           </div>`
         })}
 
@@ -681,6 +679,13 @@ function renderStoryStage(session, pet, hero) {
   const showAutoAdvancePill = Boolean(autoAdvanceActive && !isParentMode);
   const sanctuary = store.getBedtimeSanctuaryState();
   const isAutoRead = sanctuary.autoReadMode !== false;
+  const autoAdvanceState = bedtimeStoryService.getAutoAdvanceState ? bedtimeStoryService.getAutoAdvanceState() : null;
+  const timerMode = store.getTimerMode?.() || store.getParentSetting?.('timerMode') || 'standard';
+  const isAutoAdvanceOff = timerMode === 'off' || autoAdvanceState?.disabled;
+  const displayAutoAdvanceSec = autoAdvanceState?.active
+    ? autoAdvanceState.remainingSeconds
+    : autoAdvanceSeconds;
+  const isAutoAdvancePaused = Boolean(autoAdvanceState?.paused);
   const safeImageUrlA = safeImageUrl(currentAct.imageUrl);
   const safeImageUrlB = safeImageUrl(currentAct.imageUrlB);
   const activeIllustrationUrl = (currentAct.activeScene === 'scene_b' && safeImageUrlB)
@@ -691,7 +696,7 @@ function renderStoryStage(session, pet, hero) {
     <div class="flex flex-col gap-4 animate-fade-in text-left">
       
       <!-- CHAPTER PROGRESS HEADER (Responsive) -->
-      <div class="flex items-center justify-between bg-[#09141e] px-3.5 py-2 sm:px-4 sm:py-2.5 rounded-2xl border border-surface-container-highest gap-2">
+      <div class="flex flex-wrap items-center justify-between bg-[#09141e] px-3.5 py-2 sm:px-4 sm:py-2.5 rounded-2xl border border-surface-container-highest gap-2">
         <div class="flex items-center gap-2 min-w-0">
           <span class="text-xl shrink-0">${escapeHtml(session.realmEmoji || '📖')}</span>
           <div class="min-w-0">
@@ -705,13 +710,13 @@ function renderStoryStage(session, pet, hero) {
         </div>
 
         <!-- Progress Dots & Auto-Read / Auto-Advance Badge -->
-        <div class="flex items-center gap-2 shrink-0">
+        <div class="flex flex-wrap items-center gap-2">
           <!-- Hands-Free Auto-Read Mode Toggle Button -->
           ${renderToggleButton({
             id: 'toggle-autoread-btn',
             pressed: isAutoRead,
             title: 'Toggle Hands-Free Auto-Read All 4 Chapters',
-            className: `px-2.5 py-1 sm:px-3 sm:py-1.5 rounded-xl border text-[10px] sm:text-xs font-black flex items-center gap-1.5 transition-all cursor-pointer ${
+            className: `px-2.5 py-1 sm:px-3 sm:py-1.5 min-h-[44px] rounded-xl border text-[10px] sm:text-xs font-black flex items-center gap-1.5 transition-all cursor-pointer ${
               isAutoRead
                 ? 'bg-[#00d2d3]/20 text-[#00d2d3] border-[#00d2d3]/60 shadow-[0_0_10px_rgba(0,210,211,0.25)]'
                 : 'bg-[#0f2334] text-slate-400 border-surface-container-highest hover:text-white'
@@ -735,12 +740,30 @@ function renderStoryStage(session, pet, hero) {
             `).join('')}
           </div>
 
-          <!-- Sleep Auto-Advance Indicator -->
-          <div id="autoadvance-pill" style="display: ${showAutoAdvancePill ? 'flex' : 'none'};" class="${showAutoAdvancePill ? 'flex' : 'hidden'} px-2 py-1 rounded-xl bg-surface-container-lowest border border-surface-container-highest text-[10px] font-black text-[#ffb961] items-center gap-1">
-            ${renderIcon('timelapse', { className: 'text-xs animate-spin' })}
-            <span id="autoadvance-text" class="hidden xs:inline">Auto-Advance (${autoAdvanceSeconds}s)</span>
-            <span id="autoadvance-text-short" class="xs:hidden">${autoAdvanceSeconds}s</span>
-          </div>
+          <!-- Sleep Auto-Advance Indicator & Inline Timing Controls -->
+          ${!isAutoAdvanceOff ? `
+            <div id="autoadvance-pill" style="display: ${showAutoAdvancePill ? 'flex' : 'none'};" class="${showAutoAdvancePill ? 'flex' : 'hidden'} px-2.5 py-1.5 rounded-xl bg-surface-container-lowest border border-surface-container-highest text-[10px] sm:text-xs font-black text-[#ffb961] flex-wrap items-center gap-1.5">
+              ${renderIcon('timelapse', { id: 'autoadvance-spin-icon', className: `text-xs ${isAutoAdvancePaused ? '' : 'animate-spin'}` })}
+              <span id="autoadvance-text" class="hidden xs:inline">${isAutoAdvancePaused ? `Paused (${displayAutoAdvanceSec}s)` : `Auto-Advance (${displayAutoAdvanceSec}s)`}</span>
+              <span id="autoadvance-text-short" class="xs:hidden">${isAutoAdvancePaused ? `Paused ${displayAutoAdvanceSec}s` : `${displayAutoAdvanceSec}s`}</span>
+              ${renderTimingControls({
+                id: 'bedtime-autoadvance-controls',
+                className: 'flex items-center gap-1.5',
+                ariaLabel: 'Bedtime story auto-advance timer controls',
+                paused: isAutoAdvancePaused,
+                pauseId: 'bedtime-autoadvance-pause-btn',
+                pauseLabel: 'Pause',
+                resumeLabel: 'Resume',
+                extendId: 'bedtime-autoadvance-extend-btn',
+                extendLabel: '+30s',
+                extendDisabled: autoAdvanceState ? !autoAdvanceState.canExtend && autoAdvanceState.active : false,
+                statusId: 'bedtime-autoadvance-status',
+                pauseClassName: 'min-h-[44px] min-w-[44px] px-2.5 py-1.5 rounded-xl bg-[#0f2334] hover:bg-[#1a3850] text-white border border-tertiary/70 text-[11px] font-headline font-black flex items-center justify-center gap-1 active:scale-95 transition-all focus-visible:ring-2 focus-visible:ring-tertiary cursor-pointer',
+                extendClassName: 'min-h-[44px] min-w-[44px] px-2.5 py-1.5 rounded-xl bg-[#0f2334] hover:bg-[#1a3850] text-white border border-tertiary/70 text-[11px] font-headline font-black flex items-center justify-center gap-1 active:scale-95 transition-all disabled:opacity-45 disabled:cursor-not-allowed focus-visible:ring-2 focus-visible:ring-tertiary cursor-pointer',
+                iconClassName: 'text-tertiary text-sm shrink-0'
+              })}
+            </div>
+          ` : ''}
         </div>
       </div>
 
@@ -778,7 +801,7 @@ function renderStoryStage(session, pet, hero) {
           </div>
         ` : `
           <div class="w-full h-full flex items-center justify-center select-none pointer-events-auto">
-            ${renderSafeSvgFallback(currentAct.svgArt, currentAct.title || 'Bedtime Illustration', '<div class="text-slate-500">Starlight scene loading...</div>', { realmId: session.realmId, chapterNumber: currentActNumber })}
+            ${renderSafeSvgFallback(currentAct.svgArt, currentAct.title || 'Bedtime Illustration', '<div class="text-muted-accessible">Starlight scene loading...</div>', { realmId: session.realmId, chapterNumber: currentActNumber })}
           </div>
         `}
 
@@ -935,7 +958,7 @@ function renderBookshelfLibrary(library) {
                 <span>🎨</span><span>3D AI Storybook Art</span>
               </div>
             </div>
-          ` : renderSafeSvgFallback(act.svgArt, act.title || 'Saved Story Chapter', '<div class="text-slate-500">Starlight scene loading...</div>', { realmId: readingSavedStory.realmId, chapterNumber: currentSavedActIndex + 1 })}
+          ` : renderSafeSvgFallback(act.svgArt, act.title || 'Saved Story Chapter', '<div class="text-muted-accessible">Starlight scene loading...</div>', { realmId: readingSavedStory.realmId, chapterNumber: currentSavedActIndex + 1 })}
         </div>
 
         <div class="bg-[#09141e] border-2 border-surface-container-highest rounded-3xl p-5 text-left flex flex-col gap-3">
@@ -947,7 +970,7 @@ function renderBookshelfLibrary(library) {
               ariaLabel: readingSavedStory.isFavorite
                 ? `Remove ${readingSavedStory.title || 'story'} from favorites`
                 : `Add ${readingSavedStory.title || 'story'} to favorites`,
-              className: `text-sm ${readingSavedStory.isFavorite ? 'text-[#ffb961]' : 'text-slate-500'}`,
+              className: `text-sm ${readingSavedStory.isFavorite ? 'text-[#ffb961]' : 'text-muted-accessible'}`,
               content: readingSavedStory.isFavorite ? '★ Favorited' : '☆ Favorite'
             })}
           </div>
@@ -1052,7 +1075,7 @@ function renderBookshelfLibrary(library) {
                       ariaLabel: story.isFavorite
                         ? `Remove ${story.title || 'story'} from favorites`
                         : `Add ${story.title || 'story'} to favorites`,
-                      className: `text-base ${story.isFavorite ? 'text-[#ffb961]' : 'text-slate-600 hover:text-slate-400'}`,
+                      className: `text-base ${story.isFavorite ? 'text-[#ffb961]' : 'text-muted-accessible hover:text-white'}`,
                       content: `<span aria-hidden="true">${story.isFavorite ? '★' : '☆'}</span>`
                     })}
                   </div>
@@ -1680,6 +1703,23 @@ export function setupBedtimeStoryListeners() {
     }
   });
 
+  // Wire inline Auto-Advance Pause/Resume and +30s Extend controls
+  const bedtimePauseBtn = document.getElementById('bedtime-autoadvance-pause-btn');
+  if (bedtimePauseBtn) {
+    bedtimePauseBtn.addEventListener('click', () => {
+      Sound.click();
+      bedtimeStoryService.togglePauseAutoAdvance();
+    });
+  }
+
+  const bedtimeExtendBtn = document.getElementById('bedtime-autoadvance-extend-btn');
+  if (bedtimeExtendBtn) {
+    bedtimeExtendBtn.addEventListener('click', () => {
+      Sound.click();
+      bedtimeStoryService.extendAutoAdvance(30);
+    });
+  }
+
   // Listen for AutoAdvance tick custom events to update UI
   if (typeof window !== 'undefined' && !window._bedtimeStoryAutoAdvanceListenerAttached) {
     window._bedtimeStoryAutoAdvanceListenerAttached = true;
@@ -1688,21 +1728,57 @@ export function setupBedtimeStoryListeners() {
       if (!detail) return;
       const session = bedtimeStoryService.getActiveSession();
       const isParentMode = session?.narrationMode === 'parent';
-      const nextActive = Boolean(detail.active) && !isParentMode;
+      const nextActive = Boolean(detail.active) && !isParentMode && !detail.disabled;
       autoAdvanceActive = nextActive;
       if (typeof detail.secondsRemaining === 'number' && Number.isFinite(detail.secondsRemaining)) {
-        autoAdvanceSeconds = detail.secondsRemaining;
+        autoAdvanceSeconds = Math.max(0, detail.secondsRemaining);
       }
       const pill = document.getElementById('autoadvance-pill');
       const text = document.getElementById('autoadvance-text');
       const shortText = document.getElementById('autoadvance-text-short');
+      const spinIcon = document.getElementById('autoadvance-spin-icon');
+      const pauseBtn = document.getElementById('bedtime-autoadvance-pause-btn');
+      const extendBtn = document.getElementById('bedtime-autoadvance-extend-btn');
+      const statusEl = document.getElementById('bedtime-autoadvance-status');
+
       if (pill) {
         if (nextActive) {
           pill.classList.remove('hidden');
           pill.classList.add('flex');
           pill.style.display = 'flex';
-          if (text) text.textContent = `Auto-Advance (${autoAdvanceSeconds}s)`;
-          if (shortText) shortText.textContent = `${autoAdvanceSeconds}s`;
+          const secs = Math.max(0, Number(detail.secondsRemaining ?? autoAdvanceSeconds ?? 0));
+          if (text) {
+            text.textContent = detail.paused ? `Paused (${secs}s)` : `Auto-Advance (${secs}s)`;
+          }
+          if (shortText) {
+            shortText.textContent = detail.paused ? `Paused ${secs}s` : `${secs}s`;
+          }
+          if (spinIcon && spinIcon.classList) {
+            spinIcon.classList.toggle('animate-spin', !detail.paused);
+          }
+
+          let statusMessage = null;
+          if (detail.event === 'pause') {
+            statusMessage = 'Story auto-advance paused.';
+          } else if (detail.event === 'resume') {
+            statusMessage = `Story auto-advance resumed. ${secs} seconds remaining.`;
+          } else if (detail.event === 'extend') {
+            statusMessage = `Added 30 seconds to story auto-advance. ${secs} seconds remaining.`;
+          } else if (detail.event === 'warn') {
+            statusMessage = `${secs} seconds left before next chapter.`;
+          }
+
+          syncTimingControls({
+            pauseBtn,
+            extendBtn,
+            statusEl,
+            paused: Boolean(detail.paused),
+            canExtend: detail.canExtend !== false,
+            statusMessage
+          });
+          if (statusMessage) {
+            announceStatus(statusMessage, { politeness: 'polite' });
+          }
         } else {
           pill.classList.remove('flex');
           pill.classList.add('hidden');

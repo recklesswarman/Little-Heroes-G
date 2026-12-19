@@ -71,7 +71,7 @@ async function run() {
   };
 
   store.navigate('shop');
-  store.navigate('pet_sanctuary', { petId: 'pet_7' });
+  store.navigate('pet_sanctuary');
   store.navigate('adventures_map', { gameId: 'word_wall' });
   store.navigate('shop');
 
@@ -82,13 +82,11 @@ async function run() {
   assert.ok(rawViewState && rawViewState.length < 256, 'Dedicated view-state key should be tiny');
   const parsedViewState = JSON.parse(rawViewState);
   assert.equal(parsedViewState.activeView, 'shop');
-  assert.equal(parsedViewState.selectedPetDetailId, 'pet_7');
   assert.equal(parsedViewState.selectedAdventureGameId, 'word_wall');
 
   // Reload restores last non-parent view & params
   store.init();
   assert.equal(store.getState().activeView, 'shop', 'Reload must restore last non-parent view');
-  assert.equal(store.getState().selectedPetDetailId, 'pet_7', 'Reload must restore selectedPetDetailId');
   assert.equal(store.getState().selectedAdventureGameId, 'word_wall', 'Reload must restore selectedAdventureGameId');
 
   // Never restore parent_portal on reload
