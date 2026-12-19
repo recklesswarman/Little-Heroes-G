@@ -9,7 +9,6 @@
 @source '../components/TopHeader.js';
 @source '../components/BottomNav.js';
 @source '../components/liveRexShell.js';
-@source '../components/Pet3DViewer.js';
 @source '../utils/icon.js';
 @source '../utils/liveAnnouncer.js';
 @source '../utils/ariaControls.js';
@@ -45,6 +44,12 @@
     outline-offset: var(--focus-ring-offset);
     box-shadow: 0 0 0 var(--focus-ring-offset) var(--focus-ring-offset-color);
     scroll-margin-block: 5rem;
+  }
+
+  input::placeholder,
+  textarea::placeholder {
+    color: var(--color-on-surface-variant);
+    opacity: 1;
   }
 }
 
