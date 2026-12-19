@@ -1,0 +1,8 @@
+@layer theme, base, components, utilities;
+@import 'tailwindcss/theme.css' layer(theme);
+@import 'tailwindcss/utilities' layer(utilities) source(none);
+@reference './theme.css';
+
+@source '../views/DinoWorkoutView.js';
+@source '../components/WorkoutHero3DStage.js';
+@source '../components/WorkoutHeroDuoCanvas.js';
