@@ -12,7 +12,12 @@ import {
 import { getBuildLabel } from '../components/TopHeader.js';
 import { setFridgeMode } from '../services/fridgeModeService.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
-import { renderFormField, renderAccessibleImage } from '../utils/formFieldHelpers.js';
+import {
+  renderFormField,
+  renderAccessibleImage,
+  renderRadioCardGroup,
+  setFieldError
+} from '../utils/formFieldHelpers.js';
 import {
   registerPasskey,
   removePasskey,
@@ -1911,13 +1916,13 @@ export function renderParentPortalView() {
                         ${t.calendarShowOn ? '' : `<button type="button" data-school-days-task-id="${escapeHtml(t.id)}" data-school-days-zone="${escapeHtml(t.zone || 'Task Forest')}" data-school-days-on="${t.schoolDaysOnly ? '1' : '0'}" class="admin-school-days-btn mt-1 self-start text-[10px] font-black px-2 py-0.5 rounded-lg border ${t.schoolDaysOnly ? 'bg-primary/20 border-primary text-primary' : 'border-surface-container-highest text-on-surface-variant'}" title="Rest this chore on weekends and no-school days">🏫 ${t.schoolDaysOnly ? 'School days only' : 'Every day'}</button>`}
                         <div class="flex items-center gap-2 text-[11px] font-black mt-1.5 flex-wrap">
                           <label class="flex items-center gap-1 bg-surface-container-high px-2 py-0.5 rounded-lg border border-surface-container-highest" title="Habit Token Reward (Auto-awarded)">
-                            <span class="text-secondary text-xs">🪙</span>
-                            <span class="text-[10px] text-on-surface-variant font-bold">Tokens:</span>
+                            <span class="text-secondary text-xs" aria-hidden="true">🪙</span>
+                            <span class="text-[10px] text-on-surface-variant font-bold"><span class="sr-only">${escapeHtml(t.title)} </span>Tokens:</span>
                             <input type="number" min="0" max="500" value="${escapeHtml(t.id === 'toothbrush_adventure_battle' && state.parentSettings?.toothbrushBattleTokens !== undefined ? state.parentSettings.toothbrushBattleTokens : (t.coins || 0))}" data-task-id="${escapeHtml(t.id)}" data-task-zone="${escapeHtml(t.zone)}" class="task-tokens-input w-12 bg-transparent text-secondary font-black text-[11px] text-center border-b border-secondary/40 focus:border-secondary" />
                           </label>
                           <label class="flex items-center gap-1 bg-surface-container-high px-2 py-0.5 rounded-lg border border-surface-container-highest" title="Points (Requires Parent Approval)">
-                            <span class="text-tertiary text-xs">⭐</span>
-                            <span class="text-[10px] text-on-surface-variant font-bold">Points:</span>
+                            <span class="text-tertiary text-xs" aria-hidden="true">⭐</span>
+                            <span class="text-[10px] text-on-surface-variant font-bold"><span class="sr-only">${escapeHtml(t.title)} </span>Points:</span>
                             <input type="number" min="0" max="500" value="${escapeHtml(t.id === 'toothbrush_adventure_battle' && state.parentSettings?.toothbrushBattlePoints !== undefined ? state.parentSettings.toothbrushBattlePoints : (t.points || 0))}" data-task-id="${escapeHtml(t.id)}" data-task-zone="${escapeHtml(t.zone)}" class="task-points-input w-12 bg-transparent text-tertiary font-black text-[11px] text-center border-b border-tertiary/40 focus:border-tertiary" />
                           </label>
                         </div>
@@ -2770,9 +2775,13 @@ function renderAddParentModal() {
               label: 'Parent Email Address *',
               labelClass: 'block text-xs font-black text-on-surface-variant uppercase mb-1',
               wrapperClass: null,
-              controlHtml: `<input type="email" id="new-parent-email" placeholder="e.g. parent@family.com" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-4 py-3 text-sm font-bold text-inverse-surface focus:border-secondary" />`
+              invalid: Boolean(addParentError),
+              errorId: 'add-parent-error',
+              describedBy: 'new-parent-email-hint',
+              required: true,
+              controlHtml: `<input type="email" id="new-parent-email" placeholder="e.g. parent@family.com" class="w-full bg-surface-container-high border-2 ${addParentError ? 'border-error' : 'border-surface-container-highest focus:border-secondary'} rounded-xl px-4 py-3 text-sm font-bold text-inverse-surface" />`
             })}
-            <span class="text-[10px] text-on-surface-variant font-medium mt-1 block">Used for automatic Google Sign-In discovery and adult authorization permissions</span>
+            <span id="new-parent-email-hint" class="text-[10px] text-on-surface-variant font-medium mt-1 block">Used for automatic Google Sign-In discovery and adult authorization permissions</span>
           </div>
 
           ${renderFormField({
@@ -2823,12 +2832,17 @@ function renderAddKidModal() {
 
         <div class="flex flex-col gap-4">
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            ${renderFormField({
-              id: 'new-kid-name',
-              label: "Child's Name",
-              labelClass: 'block text-xs font-black text-on-surface-variant uppercase mb-1',
-              controlHtml: `<input type="text" id="new-kid-name" value="${escapeHtml(addKidNameDraft)}" placeholder="e.g. Liam, Leo, Noah" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-4 py-3 text-sm font-bold text-inverse-surface focus:border-primary" />`
-            })}
+            <div>
+              ${renderFormField({
+                id: 'new-kid-name',
+                label: "Child's Name",
+                labelClass: 'block text-xs font-black text-on-surface-variant uppercase mb-1',
+                wrapperClass: null,
+                required: true,
+                controlHtml: `<input type="text" id="new-kid-name" value="${escapeHtml(addKidNameDraft)}" placeholder="e.g. Liam, Leo, Noah" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-4 py-3 text-sm font-bold text-inverse-surface focus:border-primary" />`
+              })}
+              <p id="new-kid-name-error" role="alert" class="text-xs text-error font-bold mt-1 hidden"></p>
+            </div>
 
             ${renderFormField({
               id: 'new-kid-role',
@@ -2991,26 +3005,33 @@ function renderEditKidModal() {
             <input type="hidden" id="edit-kid-avatar-val" value="${escapeHtml(safeImageUrl(editingKid.avatar, KID_AVATARS[0].url))}" />
           </div>
 
-          <div>
-            <label class="block text-xs font-black text-on-surface-variant uppercase mb-1">Learning Difficulty Level</label>
-            <div class="grid grid-cols-3 gap-2">
-              <label class="flex flex-col items-center justify-center p-2.5 rounded-xl border-2 cursor-pointer text-center edit-diff-choice-label ${editingKid.gameDifficulty === 'easy' ? 'border-primary bg-primary/20 text-primary' : 'border-surface-container-highest bg-surface-container-high text-on-surface-variant'}">
-                <input type="radio" name="edit-kid-diff" value="easy" class="hidden" ${editingKid.gameDifficulty === 'easy' ? 'checked' : ''} />
-                <span class="text-xs font-black">🟢 Easy</span>
-                <span class="text-[9px] font-bold">Age 3–4 (Voice)</span>
-              </label>
-              <label class="flex flex-col items-center justify-center p-2.5 rounded-xl border-2 cursor-pointer text-center edit-diff-choice-label ${editingKid.gameDifficulty === 'medium' ? 'border-secondary bg-secondary/20 text-secondary' : 'border-surface-container-highest bg-surface-container-high text-on-surface-variant'}">
-                <input type="radio" name="edit-kid-diff" value="medium" class="hidden" ${editingKid.gameDifficulty === 'medium' ? 'checked' : ''} />
-                <span class="text-xs font-black">🟡 Medium</span>
-                <span class="text-[9px] font-bold">Age 5–6 (Reading)</span>
-              </label>
-              <label class="flex flex-col items-center justify-center p-2.5 rounded-xl border-2 cursor-pointer text-center edit-diff-choice-label ${editingKid.gameDifficulty === 'hard' ? 'border-error bg-error/20 text-error' : 'border-surface-container-highest bg-surface-container-high text-on-surface-variant'}">
-                <input type="radio" name="edit-kid-diff" value="hard" class="hidden" ${editingKid.gameDifficulty === 'hard' ? 'checked' : ''} />
-                <span class="text-xs font-black">🔵 Hard</span>
-                <span class="text-[9px] font-bold">Age 7–9 (Math)</span>
-              </label>
-            </div>
-          </div>
+          ${renderRadioCardGroup({
+            name: 'edit-kid-diff',
+            legend: 'Learning Difficulty Level',
+            legendClass: 'block text-xs font-black text-on-surface-variant uppercase mb-1',
+            groupClass: 'grid grid-cols-3 gap-2',
+            selectedValue: editingKid.gameDifficulty || 'medium',
+            options: [
+              {
+                value: 'easy',
+                checked: editingKid.gameDifficulty === 'easy',
+                labelClass: `flex flex-col items-center justify-center p-2.5 rounded-xl border-2 cursor-pointer text-center edit-diff-choice-label ${editingKid.gameDifficulty === 'easy' ? 'border-primary bg-primary/20 text-primary' : 'border-surface-container-highest bg-surface-container-high text-on-surface-variant'}`,
+                contentHtml: `<span class="text-xs font-black">🟢 Easy</span><span class="text-[9px] font-bold">Age 3–4 (Voice)</span>`
+              },
+              {
+                value: 'medium',
+                checked: editingKid.gameDifficulty === 'medium',
+                labelClass: `flex flex-col items-center justify-center p-2.5 rounded-xl border-2 cursor-pointer text-center edit-diff-choice-label ${editingKid.gameDifficulty === 'medium' ? 'border-secondary bg-secondary/20 text-secondary' : 'border-surface-container-highest bg-surface-container-high text-on-surface-variant'}`,
+                contentHtml: `<span class="text-xs font-black">🟡 Medium</span><span class="text-[9px] font-bold">Age 5–6 (Reading)</span>`
+              },
+              {
+                value: 'hard',
+                checked: editingKid.gameDifficulty === 'hard',
+                labelClass: `flex flex-col items-center justify-center p-2.5 rounded-xl border-2 cursor-pointer text-center edit-diff-choice-label ${editingKid.gameDifficulty === 'hard' ? 'border-error bg-error/20 text-error' : 'border-surface-container-highest bg-surface-container-high text-on-surface-variant'}`,
+                contentHtml: `<span class="text-xs font-black">🔵 Hard</span><span class="text-[9px] font-bold">Age 7–9 (Math)</span>`
+              }
+            ]
+          })}
 
           <div class="grid grid-cols-3 gap-3">
             ${renderFormField({
@@ -3034,22 +3055,25 @@ function renderEditKidModal() {
           </div>
 
           <!-- Per-Child Reading Level -->
-          <div>
-            <label class="block text-xs font-black text-on-surface-variant uppercase mb-1">Reading Level</label>
-            <div class="grid grid-cols-3 gap-2">
-              ${READING_LEVEL_OPTIONS.map((lvl) => {
-                const currentReading = sanitizeReadingLevel(editingKid.readingLevel);
+          ${(() => {
+            const currentReading = sanitizeReadingLevel(editingKid.readingLevel);
+            return renderRadioCardGroup({
+              name: 'edit-kid-reading',
+              legend: 'Reading Level',
+              legendClass: 'block text-xs font-black text-on-surface-variant uppercase mb-1',
+              groupClass: 'grid grid-cols-3 gap-2',
+              selectedValue: currentReading,
+              options: READING_LEVEL_OPTIONS.map((lvl) => {
                 const checked = currentReading === lvl.id;
-                return `
-                  <label class="flex flex-col items-center justify-center p-2.5 rounded-xl border-2 cursor-pointer text-center edit-reading-choice-label ${checked ? 'border-primary bg-primary/20 text-primary' : 'border-surface-container-highest bg-surface-container-high text-on-surface-variant'}">
-                    <input type="radio" name="edit-kid-reading" value="${lvl.id}" class="hidden" ${checked ? 'checked' : ''} />
-                    <span class="text-xs font-black">${lvl.label}</span>
-                    <span class="text-[9px] font-bold">${lvl.shortDesc}</span>
-                  </label>
-                `;
-              }).join('')}
-            </div>
-          </div>
+                return {
+                  value: lvl.id,
+                  checked,
+                  labelClass: `flex flex-col items-center justify-center p-2.5 rounded-xl border-2 cursor-pointer text-center edit-reading-choice-label ${checked ? 'border-primary bg-primary/20 text-primary' : 'border-surface-container-highest bg-surface-container-high text-on-surface-variant'}`,
+                  contentHtml: `<span class="text-xs font-black">${escapeHtml(lvl.label)}</span><span class="text-[9px] font-bold">${escapeHtml(lvl.shortDesc)}</span>`
+                };
+              })
+            });
+          })()}
 
           <!-- Per-Child Focus Habits (Rex Coaching) -->
           <div>
@@ -3249,20 +3273,25 @@ export function attachParentPortalListeners() {
         Sound.hit();
         const errMsg = res.error || 'Could not update PIN.';
         const errEl = document.getElementById('pin-save-error');
-        if (errEl) {
-          errEl.textContent = errMsg;
-          errEl.classList.remove('hidden');
-        }
+        setFieldError(settingPinInput, errEl, errMsg);
         announceStatus(errMsg, { politeness: 'assertive' });
         return;
       }
       Sound.fanfare();
       const input = document.getElementById('parent-setting-pin-input');
-      if (input) input.value = '';
+      if (input) {
+        input.value = '';
+        setFieldError(input, document.getElementById('pin-save-error'), '');
+      }
       // Saving may have re-rendered the panel: flashFeedback looks the element up again.
       flashFeedback('pin-save-feedback', `✓ PIN ${savedLabel()}`);
     };
     savePinBtn.addEventListener('click', submitPin);
+    settingPinInput.addEventListener('input', () => {
+      if (settingPinInput.getAttribute?.('aria-invalid') === 'true') {
+        setFieldError(settingPinInput, document.getElementById('pin-save-error'), '');
+      }
+    });
     settingPinInput.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') {
         e.preventDefault();
@@ -4263,6 +4292,9 @@ export function attachParentPortalListeners() {
   if (newKidNameInput) {
     newKidNameInput.addEventListener('input', (e) => {
       addKidNameDraft = e.target.value;
+      if (newKidNameInput.getAttribute?.('aria-invalid') === 'true') {
+        setFieldError(newKidNameInput, document.getElementById('new-kid-name-error'), '');
+      }
     });
   }
 
@@ -4313,12 +4345,15 @@ export function attachParentPortalListeners() {
 
       if (!name || !name.trim()) {
         const input = document.getElementById('new-kid-name');
+        const errEl = document.getElementById('new-kid-name-error');
+        setFieldError(input, errEl, "Please enter your child's name.");
         if (input) {
-          input.classList.add('border-error');
           input.focus();
         }
         return;
       }
+
+      setFieldError(document.getElementById('new-kid-name'), document.getElementById('new-kid-name-error'), '');
 
       store.addHero({
         name: name.trim(),
@@ -4422,15 +4457,15 @@ export function attachParentPortalListeners() {
     });
   }
 
-  document.querySelectorAll('.edit-diff-choice-label').forEach((label) => {
-    label.addEventListener('click', () => {
+  document.querySelectorAll('input[name="edit-kid-diff"]').forEach((input) => {
+    input.addEventListener('change', () => {
+      if (!input.checked) return;
       document.querySelectorAll('.edit-diff-choice-label').forEach((l) => {
         l.classList.remove('border-primary', 'bg-primary/20', 'text-primary', 'border-secondary', 'bg-secondary/20', 'text-secondary', 'border-error', 'bg-error/20', 'text-error');
         l.classList.add('border-surface-container-highest', 'bg-surface-container-high', 'text-on-surface-variant');
       });
-      const input = label.querySelector('input');
-      if (input) {
-        input.checked = true;
+      const label = input.closest?.('.edit-diff-choice-label') || input.parentElement;
+      if (label?.classList) {
         if (input.value === 'easy') label.classList.add('border-primary', 'bg-primary/20', 'text-primary');
         else if (input.value === 'hard') label.classList.add('border-error', 'bg-error/20', 'text-error');
         else label.classList.add('border-secondary', 'bg-secondary/20', 'text-secondary');
@@ -4440,16 +4475,16 @@ export function attachParentPortalListeners() {
     });
   });
 
-  document.querySelectorAll('.edit-reading-choice-label').forEach((label) => {
-    label.addEventListener('click', () => {
+  document.querySelectorAll('input[name="edit-kid-reading"]').forEach((input) => {
+    input.addEventListener('change', () => {
+      if (!input.checked) return;
       document.querySelectorAll('.edit-reading-choice-label').forEach((l) => {
         l.classList.remove('border-primary', 'bg-primary/20', 'text-primary');
         l.classList.add('border-surface-container-highest', 'bg-surface-container-high', 'text-on-surface-variant');
       });
-      const input = label.querySelector('input');
-      if (input) {
-        input.checked = true;
-        if (editingKid) editingKid.readingLevel = sanitizeReadingLevel(input.value);
+      const label = input.closest?.('.edit-reading-choice-label') || input.parentElement;
+      if (editingKid) editingKid.readingLevel = sanitizeReadingLevel(input.value);
+      if (label?.classList) {
         label.classList.add('border-primary', 'bg-primary/20', 'text-primary');
         label.classList.remove('border-surface-container-highest', 'bg-surface-container-high', 'text-on-surface-variant');
       }
@@ -4891,6 +4926,16 @@ export function attachParentPortalListeners() {
         }, 2000);
       }
       announceStatus('Instructions copied', { politeness: 'polite' });
+    });
+  }
+
+  const newParentEmailInput = document.getElementById('new-parent-email');
+  if (newParentEmailInput) {
+    newParentEmailInput.addEventListener('input', () => {
+      if (addParentError || newParentEmailInput.getAttribute?.('aria-invalid') === 'true') {
+        addParentError = '';
+        setFieldError(newParentEmailInput, document.getElementById('add-parent-error'), '');
+      }
     });
   }
 
