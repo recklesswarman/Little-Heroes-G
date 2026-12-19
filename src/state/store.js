@@ -824,11 +824,6 @@ const defaultState = {
   // (see mergeMealPlans in hydrateFromCloud); other apps write it through /api/meals/v1.
   mealPlan: defaultMealPlan(),
 
-  // Transient single-device prompt currently on screen for the active kid:
-  // { type: 'floss' | 'mouthwash', kidId, payload }. Never synced to the
-  // cloud/other devices (see localOnlyKeys in mergeCloudState).
-  activeHygieneReminder: null,
-
   // Live Interactive Rex the Dino (Gemini Live & Interactions API)
   liveRex: {
     isOpen: false,
@@ -1632,6 +1627,7 @@ class Store {
           incomingStage: savedOnboardingStage
         });
 
+        delete parsed.activeHygieneReminder;
         const loaded = this._attachEphemeralPreviewAccessors({ ...defaultState, ...parsed });
         this.state = loaded;
         this.reconcileCatalogsAndHeroFields(this.state);
@@ -2230,7 +2226,7 @@ class Store {
     });
     HERO_MIRROR_NON_ENUMERABLE_KEYS.forEach((prop) => {
       try {
-        // Remove any stale own enumerable property so Object.keys(store.state).length remains strictly 76.
+        // Remove any stale own enumerable property so Object.keys(store.state).length remains strictly 77.
         const desc = Object.getOwnPropertyDescriptor(stateObj, prop);
         if (!desc || desc.enumerable || desc.get === undefined) {
           if (prop in stateObj) {
@@ -3443,6 +3439,41 @@ class Store {
     return true;
   }
 
+  // Normalize a task's heroIds array against current household heroes.
+  // Returns null (meaning "all kids" / omit heroIds) when empty, invalid, or all heroes are selected.
+  normalizeTaskHeroIds(heroIds) {
+    if (!Array.isArray(heroIds) || heroIds.length === 0) return null;
+    const validIds = (Array.isArray(this.state.heroes) ? this.state.heroes : [])
+      .map((h) => h && h.id)
+      .filter((id) => typeof id === 'string' && id.length > 0);
+    const validSet = new Set(validIds);
+    const filtered = [];
+    for (const id of heroIds) {
+      if (typeof id === 'string' && validSet.has(id) && !filtered.includes(id)) {
+        filtered.push(id);
+      }
+    }
+    if (filtered.length === 0) return null;
+    if (validIds.length > 0 && filtered.length >= validIds.length) return null;
+    return filtered;
+  }
+
+  // Update per-child assignment (heroIds) on any non-calendar item in habitIslands or taskForest.
+  setTaskHeroIds(taskId, zone, heroIds) {
+    const list = zone === 'Habit Islands' ? this.state.habitIslands : this.state.taskForest;
+    const task = (Array.isArray(list) ? list : []).find((t) => t && t.id === taskId);
+    if (!task) return false;
+    if (task.calendarShowOn || task.fromCalendar || (typeof task.id === 'string' && task.id.startsWith('cal_'))) {
+      return false;
+    }
+    const normalized = this.normalizeTaskHeroIds(heroIds);
+    if (normalized && normalized.length > 0) task.heroIds = normalized;
+    else delete task.heroIds;
+    this.markDomainDirty(zone === 'Habit Islands' ? 'habits' : 'tasks');
+    this.saveState();
+    return true;
+  }
+
   // 1. ADD NEW TASK / ROUTINE (Parent Portal)
   addNewTask(taskData) {
     const isHabit = taskData.zone === 'Habit Islands';
@@ -3451,6 +3482,7 @@ class Store {
     const iconName = taskData.icon || (isHabit ? 'favorite' : 'checklist');
     const colorTheme = isHabit ? 'green' : 'blue';
     const generatedGraphic = generate3DIcon(iconName, colorTheme, taskData.title.slice(0, 12));
+    const normalizedHeroIds = this.normalizeTaskHeroIds(taskData.heroIds);
 
     const newItem = {
       id: newId,
@@ -3465,7 +3497,8 @@ class Store {
       completed: false,
       pointsApproved: false,
       desc: taskData.desc || 'Custom parent-assigned task routine.',
-      ...(taskData.schoolDaysOnly === true ? { schoolDaysOnly: true } : {})
+      ...(taskData.schoolDaysOnly === true ? { schoolDaysOnly: true } : {}),
+      ...(normalizedHeroIds ? { heroIds: normalizedHeroIds } : {})
     };
 
     if (isHabit) {
@@ -10024,6 +10057,20 @@ class Store {
     if (this.state.pendingApprovals) {
       this.state.pendingApprovals = this.state.pendingApprovals.filter((p) => p.kidId !== heroId);
     }
+    const stripDeletedHeroFromTasks = (list, domain) => {
+      if (!Array.isArray(list)) return;
+      let modified = false;
+      for (const task of list) {
+        if (!task || !Array.isArray(task.heroIds) || !task.heroIds.includes(heroId)) continue;
+        const remaining = task.heroIds.filter((id) => id !== heroId);
+        if (remaining.length === 0) delete task.heroIds;
+        else task.heroIds = remaining;
+        modified = true;
+      }
+      if (modified) this.markDomainDirty(domain);
+    };
+    stripDeletedHeroFromTasks(this.state.habitIslands, 'habits');
+    stripDeletedHeroFromTasks(this.state.taskForest, 'tasks');
     this.state.heroes = this.state.heroes.filter((h) => h.id !== heroId);
     if (this.state.heroes.length === 0) {
       // Ensure there's always at least 1 hero
@@ -10319,42 +10366,6 @@ class Store {
   // already seen it yet today (so a battle retry doesn't re-nag them).
   shouldShowHygieneReminder(kidId, type) {
     return this.isHygieneReminderActive(kidId, type) && !this.hasAcknowledgedHygieneReminderToday(kidId, type);
-  }
-
-  // Puts the full-screen Floss/Mouthwash reminder prompt on screen for the
-  // active kid. `payload` is plain serializable data consumed once the kid
-  // acknowledges it -- e.g. { navTo } to continue into the AR battle for a
-  // floss reminder, or the just-finished battle's reward args for mouthwash.
-  openHygieneReminder(type, payload = null) {
-    const kidId = this.state.selectedHero?.id;
-    if (!kidId) return;
-    this.state.activeHygieneReminder = { type, kidId, payload };
-    this.notify();
-  }
-
-  closeHygieneReminder() {
-    this.state.activeHygieneReminder = null;
-    this.notify();
-  }
-
-  // Called when the kid taps "Got it!" on the reminder prompt: records
-  // today's acknowledgement so it won't reappear, then resumes whatever the
-  // reminder was blocking (entering the battle, or crediting the victory).
-  acknowledgeActiveHygieneReminder() {
-    const active = this.state.activeHygieneReminder;
-    if (!active) return;
-    const rec = this.getHygieneReminderRecord(active.kidId);
-    rec[`${active.type}AckDate`] = new Date().toDateString();
-    this.state.activeHygieneReminder = null;
-    this.saveState();
-
-    if (active.type === 'floss' && active.payload?.navTo) {
-      this.navigate(active.payload.navTo);
-    } else if (active.type === 'mouthwash' && active.payload) {
-      const { bossId, durationSec, avgCadence } = active.payload;
-      this.completeToothbrushBattle(bossId, durationSec, avgCadence);
-    }
-    this.notify();
   }
 
   toggleLiveRexModal(forceOpen) {
@@ -11361,7 +11372,6 @@ class Store {
         'petSelectionModal',
         'rewardModal',
         'mysterySurprise',
-        'activeHygieneReminder',
         'activeUnboxingCrateId',
         'activeDrawer',
         'devices',
