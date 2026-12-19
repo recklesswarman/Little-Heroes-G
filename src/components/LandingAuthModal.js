@@ -39,6 +39,7 @@ let familyNameDraft = null;
 let draftChildren = [{ name: '', avatar: KID_AVATARS[0].url }];
 let activeChildAvatarIndex = 0;
 let authErrorMessage = '';
+let authErrorCode = '';
 let authSuccessMessage = '';
 let isAuthLoading = false;
 let activeAuthTab = 'google'; // 'google' | 'email'
@@ -47,6 +48,9 @@ let draftEmail = '';
 let joinErrorMessage = '';
 let isJoinLoading = false;
 let joinCodeDraft = '';
+let verificationFeedbackMessage = '';
+let verificationFeedbackTone = 'info'; // 'info' | 'success' | 'error'
+let isVerificationActionLoading = false;
 let createWizardStep = 1; // 1: Family & Hero, 2: Tier & Personalization, 3: Companion & Launch
 let createSelectedPetId = String(PETS_DATABASE[0]?.id || '1');
 let createPersonalizationDraft = createDefaultPersonalizationDraft();
@@ -90,9 +94,13 @@ export function setLandingAuthUiState(next = {}) {
   if (typeof next.activeAuthTab === 'string') activeAuthTab = next.activeAuthTab;
   if (typeof next.emailAuthMode === 'string') emailAuthMode = next.emailAuthMode;
   if (typeof next.authErrorMessage === 'string') authErrorMessage = next.authErrorMessage;
+  if (typeof next.authErrorCode === 'string') authErrorCode = next.authErrorCode;
   if (typeof next.authSuccessMessage === 'string') authSuccessMessage = next.authSuccessMessage;
   if (typeof next.draftEmail === 'string') draftEmail = next.draftEmail;
   if (typeof next.isAuthLoading === 'boolean') isAuthLoading = next.isAuthLoading;
+  if (typeof next.verificationFeedbackMessage === 'string') verificationFeedbackMessage = next.verificationFeedbackMessage;
+  if (typeof next.verificationFeedbackTone === 'string') verificationFeedbackTone = next.verificationFeedbackTone;
+  if (typeof next.isVerificationActionLoading === 'boolean') isVerificationActionLoading = next.isVerificationActionLoading;
   if (typeof next.createWizardStep === 'number' && [1, 2, 3].includes(next.createWizardStep)) {
     createWizardStep = next.createWizardStep;
   }
@@ -123,6 +131,8 @@ export function renderLandingAuthModal() {
   if (lastDraftOwnerUid && draftOwnerUid !== lastDraftOwnerUid) {
     draftEmail = '';
     resetOnboardingDrafts();
+    verificationFeedbackMessage = '';
+    verificationFeedbackTone = 'info';
   }
   lastDraftOwnerUid = draftOwnerUid;
   const step = (!state.isAuthenticated || !state.isHouseholdConfigured) && state.householdSetupStep === 'ready'
@@ -148,7 +158,7 @@ export function renderLandingAuthModal() {
       <div ${modalDialogAttrs('landing-auth', 'landing-auth-modal-title')} class="${modalCardClass}">
         
         ${step === 'auth' ? renderWelcomeAuthScreen() : ''}
-        ${step === 'choice' ? renderHouseholdChoiceScreen(parentDisplayName) : ''}
+        ${step === 'choice' ? renderHouseholdChoiceScreen(parentDisplayName, parentUser) : ''}
         ${step === 'create' ? renderCreateHouseholdScreen(parentDisplayName) : ''}
         ${step === 'join' ? renderJoinHouseholdScreen() : ''}
         ${step === 'handoff' ? renderHouseholdHandoffScreen() : ''}
@@ -299,7 +309,7 @@ function renderWelcomeAuthScreen() {
               Use Sync Code
             </button>
           </div>
-        ` : ''}
+        ` : renderEmailErrorRecoveryButtons(authErrorCode)}
       </div>
     ` : ''}
 
@@ -501,12 +511,93 @@ function renderWelcomeAuthScreen() {
   `;
 }
 
+function renderEmailErrorRecoveryButtons(errorCode) {
+  const code = String(errorCode || '').toLowerCase();
+
+  if (code === 'auth/email-already-in-use') {
+    return `
+      <div class="flex items-center gap-2 pt-0.5">
+        <button
+          type="button"
+          id="auth-error-signin-instead-btn"
+          class="flex-1 bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-200 border border-emerald-400/40 rounded-xl px-3 min-h-[48px] text-xs font-black transition-colors cursor-pointer"
+        >
+          Sign In Instead
+        </button>
+        <button
+          type="button"
+          id="auth-error-forgot-password-btn"
+          class="flex-1 bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-400/40 rounded-xl px-3 min-h-[48px] text-xs font-black transition-colors cursor-pointer"
+        >
+          Forgot Password
+        </button>
+      </div>
+    `;
+  }
+
+  if (
+    code === 'auth/invalid-credential' ||
+    code === 'auth/invalid-login-credentials' ||
+    code === 'auth/wrong-password' ||
+    code === 'auth/user-not-found'
+  ) {
+    return `
+      <div class="flex items-center gap-2 pt-0.5">
+        <button
+          type="button"
+          id="auth-error-forgot-password-btn"
+          class="flex-1 bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-200 border border-emerald-400/40 rounded-xl px-3 min-h-[48px] text-xs font-black transition-colors cursor-pointer"
+        >
+          Forgot Password
+        </button>
+        <button
+          type="button"
+          id="auth-error-create-account-btn"
+          class="flex-1 bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-400/40 rounded-xl px-3 min-h-[48px] text-xs font-black transition-colors cursor-pointer"
+        >
+          Create Account
+        </button>
+      </div>
+    `;
+  }
+
+  return `
+    <div class="flex items-center gap-2 pt-0.5">
+      <button
+        type="button"
+        id="auth-error-email-retry-btn"
+        class="flex-1 bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-200 border border-emerald-400/40 rounded-xl px-3 min-h-[48px] text-xs font-black transition-colors cursor-pointer"
+      >
+        Try Again
+      </button>
+      <button
+        type="button"
+        id="auth-error-use-code-btn"
+        class="flex-1 bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-400/40 rounded-xl px-3 min-h-[48px] text-xs font-black transition-colors cursor-pointer"
+      >
+        Use Sync Code
+      </button>
+    </div>
+  `;
+}
+
 /**
- * Screen 2: Household Choice Screen (New Google Account)
+ * Screen 2: Household Choice Screen (New Parent Account)
  * 2-Card Choice: Create New Family vs Join Existing Household
  */
-function renderHouseholdChoiceScreen(parentDisplayName) {
+function renderHouseholdChoiceScreen(parentDisplayName, parentUser = null) {
   const safeParentName = escapeHtml(parentDisplayName);
+  const isEmailUnverified = Boolean(
+    parentUser &&
+    !parentUser.isAnonymous &&
+    parentUser.email &&
+    parentUser.emailVerified === false
+  );
+  const feedbackColorClass = verificationFeedbackTone === 'success'
+    ? 'text-emerald-200'
+    : verificationFeedbackTone === 'error'
+      ? 'text-secondary-fixed'
+      : 'text-slate-200';
   return `
     <div class="flex flex-col items-center text-center gap-2">
       <div class="w-14 h-14 rounded-2xl bg-secondary/20 text-secondary border border-secondary/40 flex items-center justify-center text-2xl shadow-xs">
@@ -516,9 +607,65 @@ function renderHouseholdChoiceScreen(parentDisplayName) {
         Welcome, ${safeParentName}!
       </h2>
       <p class="text-xs sm:text-sm text-slate-300 font-bold max-w-sm mx-auto">
-        Your account is verified. How would you like to set up your family devices?
+        ${isEmailUnverified
+          ? 'Your account is created. Verify your email to enable recovery and multi-device lookup.'
+          : 'Your account is verified. How would you like to set up your family devices?'
+        }
       </p>
     </div>
+
+    ${isEmailUnverified ? `
+      <section
+        id="choice-email-verification-banner"
+        aria-labelledby="choice-verification-title"
+        class="bg-secondary/10 border border-secondary/40 rounded-2xl p-4 text-left flex flex-col gap-3"
+      >
+        <div class="flex items-start gap-3">
+          <div aria-hidden="true" class="mt-0.5 shrink-0 text-secondary">
+            <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" viewBox="0 0 24 24">
+              <rect height="16" rx="2" width="20" x="2" y="4"></rect>
+              <path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"></path>
+            </svg>
+          </div>
+          <div class="flex-1 min-w-0">
+            <h3 id="choice-verification-title" class="font-headline text-sm font-black text-white leading-snug">
+              Email verification pending
+            </h3>
+            <p class="mt-1 text-xs leading-relaxed text-slate-300 font-medium">
+              We sent a link to <span class="text-white font-bold break-all">${escapeHtml(parentUser.email)}</span>. Check your inbox or spam folder.
+            </p>
+          </div>
+        </div>
+        ${verificationFeedbackMessage ? `
+          <p role="status" data-choice-verification-feedback="true" class="text-xs font-bold leading-snug ${feedbackColorClass}">
+            ${escapeHtml(verificationFeedbackMessage)}
+          </p>
+        ` : ''}
+        <div class="grid grid-cols-2 gap-2.5">
+          <button
+            id="choice-resend-verification-btn"
+            type="button"
+            class="w-full py-2.5 px-3 min-h-[44px] rounded-xl border border-secondary/60 bg-transparent text-secondary font-headline text-xs font-black hover:bg-secondary/10 active:scale-[0.98] transition-all cursor-pointer ${isVerificationActionLoading ? 'opacity-60 pointer-events-none' : ''}"
+            ${isVerificationActionLoading ? 'disabled' : ''}
+          >
+            Resend Email
+          </button>
+          <button
+            id="choice-check-verification-btn"
+            type="button"
+            class="w-full py-2.5 px-3 min-h-[44px] rounded-xl bg-primary text-slate-950 font-headline text-xs font-black hover:brightness-110 active:scale-[0.98] transition-all shadow-sm cursor-pointer ${isVerificationActionLoading ? 'opacity-60 pointer-events-none' : ''}"
+            ${isVerificationActionLoading ? 'disabled' : ''}
+          >
+            I've Verified
+          </button>
+        </div>
+      </section>
+    ` : (verificationFeedbackMessage && verificationFeedbackTone === 'success' ? `
+      <div role="status" class="bg-emerald-500/20 border border-emerald-400/50 rounded-2xl p-3 text-emerald-200 text-xs font-bold flex items-start gap-2 text-left">
+        ${renderIcon('check_circle', { className: 'text-base text-emerald-300 shrink-0 mt-0.5' })}
+        <span data-choice-verification-feedback="true" class="leading-snug">${escapeHtml(verificationFeedbackMessage)}</span>
+      </div>
+    ` : '')}
 
     <!-- 2 Setup Choices -->
     <div class="grid grid-cols-1 gap-4 pt-2">
@@ -1293,7 +1440,7 @@ export function attachLandingAuthModalListeners() {
     });
   }
 
-  // 2b. Inline error recovery buttons (Try Email / Use Sync Code)
+  // 2b. Inline error recovery buttons (Google & Email tabs)
   const errorTryEmailBtn = document.getElementById('auth-error-try-email-btn');
   if (errorTryEmailBtn) {
     errorTryEmailBtn.addEventListener('click', () => {
@@ -1301,6 +1448,7 @@ export function attachLandingAuthModalListeners() {
       activeAuthTab = 'email';
       emailAuthMode = 'signin';
       authErrorMessage = '';
+      authErrorCode = '';
       authSuccessMessage = '';
       store.clearAuthError();
       store.notify();
@@ -1312,10 +1460,74 @@ export function attachLandingAuthModalListeners() {
     errorUseCodeBtn.addEventListener('click', () => {
       Sound.click();
       authErrorMessage = '';
+      authErrorCode = '';
       authSuccessMessage = '';
       joinErrorMessage = '';
       store.clearAuthError();
       store.setHouseholdSetupStep('join');
+    });
+  }
+
+  const errorSignInInsteadBtn = document.getElementById('auth-error-signin-instead-btn');
+  if (errorSignInInsteadBtn) {
+    errorSignInInsteadBtn.addEventListener('click', () => {
+      Sound.click();
+      const emailInput = document.getElementById('auth-email-input');
+      if (emailInput) draftEmail = emailInput.value.trim();
+      activeAuthTab = 'email';
+      emailAuthMode = 'signin';
+      authErrorMessage = '';
+      authErrorCode = '';
+      authSuccessMessage = '';
+      store.clearAuthError();
+      store.notify();
+    });
+  }
+
+  const errorForgotPasswordBtn = document.getElementById('auth-error-forgot-password-btn');
+  if (errorForgotPasswordBtn) {
+    errorForgotPasswordBtn.addEventListener('click', () => {
+      Sound.click();
+      const emailInput = document.getElementById('auth-email-input');
+      if (emailInput) draftEmail = emailInput.value.trim();
+      activeAuthTab = 'email';
+      emailAuthMode = 'reset';
+      authErrorMessage = '';
+      authErrorCode = '';
+      authSuccessMessage = '';
+      store.clearAuthError();
+      store.notify();
+    });
+  }
+
+  const errorCreateAccountBtn = document.getElementById('auth-error-create-account-btn');
+  if (errorCreateAccountBtn) {
+    errorCreateAccountBtn.addEventListener('click', () => {
+      Sound.click();
+      const emailInput = document.getElementById('auth-email-input');
+      if (emailInput) draftEmail = emailInput.value.trim();
+      activeAuthTab = 'email';
+      emailAuthMode = 'signup';
+      authErrorMessage = '';
+      authErrorCode = '';
+      authSuccessMessage = '';
+      store.clearAuthError();
+      store.notify();
+    });
+  }
+
+  const errorEmailRetryBtn = document.getElementById('auth-error-email-retry-btn');
+  if (errorEmailRetryBtn) {
+    errorEmailRetryBtn.addEventListener('click', () => {
+      Sound.click();
+      const emailInput = document.getElementById('auth-email-input');
+      if (emailInput) draftEmail = emailInput.value.trim();
+      authErrorMessage = '';
+      authErrorCode = '';
+      authSuccessMessage = '';
+      store.clearAuthError();
+      store.notify();
+      document.getElementById('auth-email-input')?.focus?.();
     });
   }
 
@@ -1327,6 +1539,7 @@ export function attachLandingAuthModalListeners() {
       Sound.click();
       activeAuthTab = nextTab;
       authErrorMessage = '';
+      authErrorCode = '';
       authSuccessMessage = '';
       store.clearAuthError();
       store.notify();
@@ -1342,6 +1555,7 @@ export function attachLandingAuthModalListeners() {
       if (emailInput) draftEmail = emailInput.value.trim();
       emailAuthMode = 'signup';
       authErrorMessage = '';
+      authErrorCode = '';
       authSuccessMessage = '';
       store.clearAuthError();
       store.notify();
@@ -1356,6 +1570,7 @@ export function attachLandingAuthModalListeners() {
       if (emailInput) draftEmail = emailInput.value.trim();
       emailAuthMode = 'reset';
       authErrorMessage = '';
+      authErrorCode = '';
       authSuccessMessage = '';
       store.clearAuthError();
       store.notify();
@@ -1370,6 +1585,7 @@ export function attachLandingAuthModalListeners() {
       if (emailInput) draftEmail = emailInput.value.trim();
       emailAuthMode = 'signin';
       authErrorMessage = '';
+      authErrorCode = '';
       authSuccessMessage = '';
       store.clearAuthError();
       store.notify();
@@ -1422,6 +1638,7 @@ export function attachLandingAuthModalListeners() {
       Sound.click();
       isAuthLoading = true;
       authErrorMessage = '';
+      authErrorCode = '';
       authSuccessMessage = '';
       store.clearAuthError();
       store.notify();
@@ -1439,6 +1656,7 @@ export function attachLandingAuthModalListeners() {
       } catch (err) {
         console.warn("Email auth error:", err);
         authErrorMessage = err?.message || 'Could not complete email sign-in. Please try again.';
+        authErrorCode = String(err?.code || '').toLowerCase();
       } finally {
         isAuthLoading = false;
         store.notify();
@@ -1479,7 +1697,62 @@ export function attachLandingAuthModalListeners() {
     authRetryBtn.addEventListener('click', runGoogleSignIn);
   }
 
-  // 4. Choice Buttons (Create vs Join)
+  // 4. Choice Buttons (Create vs Join) & Email Verification Controls
+  const choiceResendBtn = document.getElementById('choice-resend-verification-btn');
+  if (choiceResendBtn) {
+    choiceResendBtn.addEventListener('click', async () => {
+      if (isVerificationActionLoading) return;
+      Sound.click();
+      isVerificationActionLoading = true;
+      verificationFeedbackMessage = '';
+      store.notify();
+      try {
+        const res = await firebaseAuth.resendVerificationEmail();
+        if (res?.alreadyVerified) {
+          verificationFeedbackTone = 'success';
+          verificationFeedbackMessage = 'Your email is already verified!';
+        } else {
+          verificationFeedbackTone = 'success';
+          verificationFeedbackMessage = `Verification link resent to ${res?.email || 'your email'}. Check your inbox or spam folder.`;
+        }
+      } catch (err) {
+        verificationFeedbackTone = 'error';
+        verificationFeedbackMessage = err?.message || 'Could not resend verification email right now. Please try again in a minute.';
+      } finally {
+        isVerificationActionLoading = false;
+        store.notify();
+      }
+    });
+  }
+
+  const choiceCheckVerifyBtn = document.getElementById('choice-check-verification-btn');
+  if (choiceCheckVerifyBtn) {
+    choiceCheckVerifyBtn.addEventListener('click', async () => {
+      if (isVerificationActionLoading) return;
+      Sound.click();
+      isVerificationActionLoading = true;
+      verificationFeedbackMessage = '';
+      store.notify();
+      try {
+        const res = await firebaseAuth.refreshEmailVerification();
+        if (res?.verified) {
+          Sound.fanfare();
+          verificationFeedbackTone = 'success';
+          verificationFeedbackMessage = 'Email verified! Account recovery and multi-device lookup are now enabled.';
+        } else {
+          verificationFeedbackTone = 'info';
+          verificationFeedbackMessage = 'Not verified yet. Open the verification link in your inbox, then tap I\'ve Verified again.';
+        }
+      } catch (err) {
+        verificationFeedbackTone = 'error';
+        verificationFeedbackMessage = err?.message || 'Could not check verification status right now. Please try again.';
+      } finally {
+        isVerificationActionLoading = false;
+        store.notify();
+      }
+    });
+  }
+
   const choiceCreateBtn = document.getElementById('choice-create-new-btn');
   if (choiceCreateBtn) {
     choiceCreateBtn.addEventListener('click', () => {
