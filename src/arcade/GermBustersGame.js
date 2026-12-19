@@ -455,33 +455,35 @@ export class GermBustersGame extends BaseArcadeGame {
   }
 
   renderHUD(ctx) {
-    ctx.save();
-    // Timer Pill (Top Center)
-    ctx.fillStyle = 'rgba(9, 20, 30, 0.8)';
-    ctx.strokeStyle = '#00d2d3';
-    ctx.lineWidth = 1.5;
-    this.roundRect(ctx, this.width / 2 - 55, 12, 110, 34, 10, true, true);
+    const modeLabel = this.streak >= 3
+      ? `🔥 ${this.streak}x Combo!`
+      : (this.toddlerMode ? '👶 Toddler Mode' : '🚀 Big Kid');
 
-    ctx.fillStyle = this.timeLeft <= 5 ? '#f59e0b' : '#00d2d3';
-    ctx.font = 'bold 15px "Plus Jakarta Sans", sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(`⏱️ ${Math.ceil(this.timeLeft)}s`, this.width / 2, 29);
-
-    // Score Pill (Top Left)
-    this.roundRect(ctx, 16, 12, 120, 34, 10, true, true);
-    ctx.fillStyle = '#ffb961';
-    ctx.font = 'bold 14px "Plus Jakarta Sans", sans-serif';
-    ctx.textAlign = 'left';
-    ctx.fillText(`⭐ ${this.score}`, 28, 29);
-
-    // Streak / Mode Pill (Top Right)
-    ctx.fillStyle = this.streak >= 3 ? '#10b981' : '#00d2d3';
-    ctx.font = 'bold 12px "Plus Jakarta Sans", sans-serif';
-    ctx.textAlign = 'right';
-    const modeLabel = this.streak >= 3 ? `🔥 ${this.streak}x Combo!` : (this.toddlerMode ? '👶 Toddler Mode' : '🚀 Big Kid');
-    ctx.fillText(modeLabel, this.width - 20, 29);
-
-    ctx.restore();
+    this.renderTopHud(ctx, {
+      scoreText: `⭐ ${this.score}`,
+      scorePill: {
+        x: 16,
+        y: 12,
+        width: 120,
+        height: 34,
+        textX: 28,
+        textY: 29
+      },
+      centerPill: {
+        x: this.width / 2 - 55,
+        y: 12,
+        width: 110,
+        height: 34,
+        text: `⏱️ ${Math.ceil(this.timeLeft)}s`,
+        textX: this.width / 2,
+        textY: 29,
+        textColor: this.timeLeft <= 5 ? '#f59e0b' : '#00d2d3',
+        font: 'bold 15px "Plus Jakarta Sans", sans-serif',
+        textAlign: 'center'
+      },
+      rightText: modeLabel,
+      rightColor: this.streak >= 3 ? '#10b981' : '#00d2d3',
+      rightY: 29
+    });
   }
 }

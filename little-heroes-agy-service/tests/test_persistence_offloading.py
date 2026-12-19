@@ -241,6 +241,62 @@ class _FakeDocumentRef:
             self._store[self._path] = dict(data)
 
 
+class _FakeQuery:
+    def __init__(
+        self,
+        store: dict,
+        path: str,
+        *,
+        order_field: str | None = None,
+        direction: str = "ASCENDING",
+        limit_n: int | None = None,
+    ):
+        self._store = store
+        self._path = path
+        self._order_field = order_field
+        self._direction = direction
+        self._limit_n = limit_n
+
+    def order_by(self, field: str, direction: str = "ASCENDING") -> "_FakeQuery":
+        return _FakeQuery(
+            self._store,
+            self._path,
+            order_field=field,
+            direction=direction,
+            limit_n=self._limit_n,
+        )
+
+    def limit(self, n: int) -> "_FakeQuery":
+        return _FakeQuery(
+            self._store,
+            self._path,
+            order_field=self._order_field,
+            direction=self._direction,
+            limit_n=n,
+        )
+
+    def stream(self):
+        prefix = f"{self._path}/"
+        items: list[tuple[str, dict]] = []
+        for key, value in list(self._store.items()):
+            if key.startswith(prefix):
+                remainder = key[len(prefix):]
+                if "/" not in remainder:
+                    items.append((remainder, value))
+
+        if self._order_field is not None:
+            # Mirror Firestore semantics: order_by excludes documents lacking the ordered field.
+            items = [(doc_id, data) for doc_id, data in items if self._order_field in data]
+            reverse = str(self._direction).upper() == "DESCENDING"
+            items.sort(key=lambda pair: pair[1][self._order_field], reverse=reverse)
+
+        if self._limit_n is not None:
+            items = items[: self._limit_n]
+
+        for doc_id, data in items:
+            yield _FakeDocSnapshot(doc_id, data)
+
+
 class _FakeCollectionRef:
     def __init__(self, store: dict, path: str):
         self._store = store
@@ -249,13 +305,14 @@ class _FakeCollectionRef:
     def document(self, doc_id: str) -> _FakeDocumentRef:
         return _FakeDocumentRef(self._store, f"{self._path}/{doc_id}")
 
+    def order_by(self, field: str, direction: str = "ASCENDING") -> _FakeQuery:
+        return _FakeQuery(self._store, self._path, order_field=field, direction=direction)
+
+    def limit(self, n: int) -> _FakeQuery:
+        return _FakeQuery(self._store, self._path, limit_n=n)
+
     def stream(self):
-        prefix = f"{self._path}/"
-        for key, value in list(self._store.items()):
-            if key.startswith(prefix):
-                remainder = key[len(prefix):]
-                if "/" not in remainder:
-                    yield _FakeDocSnapshot(remainder, value)
+        return _FakeQuery(self._store, self._path).stream()
 
 
 class _FakeFirestoreClient:
@@ -500,6 +557,124 @@ class TestFirestoreStoreThreadSafetyAndContracts(unittest.TestCase):
         self.assertIn("users/uid_solo/heroes/hero_7/rexAgent/state", fake_db.store)
         self.assertIn("users/uid_solo/heroes/hero_7/rexMemory/bedtime", fake_db.store)
 
+    def test_load_rex_memory_bounds_100_facts_and_preserves_child_name(self):
+        from datetime import datetime, timedelta, timezone
+
+        fake_db = _FakeFirestoreClient()
+        base_time = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        prefix = "households/hh_bound/heroes/hero_bound/rexMemory"
+        # Seed child_name with the oldest timestamp so it falls outside the top-N ordered query.
+        fake_db.store[f"{prefix}/child_name"] = {
+            "value": "Leo",
+            "updatedAt": base_time,
+        }
+        for idx in range(1, 100):
+            fake_db.store[f"{prefix}/fact_{idx:03d}"] = {
+                "value": f"val_{idx}",
+                "updatedAt": base_time + timedelta(minutes=idx),
+            }
+
+        with mock.patch.object(firestore_store, "_get_firestore_client", return_value=fake_db):
+            mem = load_rex_memory("hero_bound", "hh_bound")
+
+        self.assertLessEqual(len(mem), firestore_store.REX_MEMORY_MAX_FACTS)
+        self.assertEqual(len(mem), firestore_store.REX_MEMORY_MAX_FACTS)
+        self.assertEqual(mem.get("child_name"), "Leo")
+        # Most recent facts are retained
+        self.assertEqual(mem.get("fact_099"), "val_99")
+        # Oldest non-name facts are excluded
+        self.assertNotIn("fact_001", mem)
+
+    def test_load_rex_memory_falls_back_to_unordered_limit_for_legacy_docs(self):
+        fake_db = _FakeFirestoreClient()
+        prefix = "households/hh_legacy/heroes/hero_legacy/rexMemory"
+        # Legacy documents lack updatedAt
+        for idx in range(50):
+            fake_db.store[f"{prefix}/legacy_{idx:03d}"] = {"value": f"legacy_val_{idx}"}
+        fake_db.store[f"{prefix}/child_name"] = {"value": "Maya"}
+
+        with mock.patch.object(firestore_store, "_get_firestore_client", return_value=fake_db):
+            mem = load_rex_memory("hero_legacy", "hh_legacy")
+
+        self.assertLessEqual(len(mem), firestore_store.REX_MEMORY_MAX_FACTS)
+        self.assertEqual(len(mem), firestore_store.REX_MEMORY_MAX_FACTS)
+        self.assertEqual(mem.get("child_name"), "Maya")
+
+    def test_per_hero_path_locks_parallel_different_heroes_and_atomic_same_hero(self):
+        # 1. Different heroes writing local fallback files must NOT block each other.
+        parallel_barrier = threading.Barrier(2, timeout=2.0)
+        orig_atomic_write = firestore_store._atomic_write_text
+        different_hero_errors: list[Exception] = []
+
+        def barrier_atomic_write(target_path: Path, content: str) -> None:
+            parallel_barrier.wait()
+            orig_atomic_write(target_path, content)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            with (
+                mock.patch.dict(os.environ, {"AGY_SAVE_DIR": tmpdir}),
+                mock.patch.object(
+                    firestore_store,
+                    "_get_firestore_client",
+                    side_effect=RuntimeError("offline"),
+                ),
+                mock.patch.object(
+                    firestore_store, "_atomic_write_text", side_effect=barrier_atomic_write
+                ),
+            ):
+                def write_hero(hid: str):
+                    try:
+                        save_rex_fact(hid, "hh_par", "pet", f"dino_{hid}")
+                    except Exception as exc:  # noqa: BLE001
+                        different_hero_errors.append(exc)
+
+                t1 = threading.Thread(target=write_hero, args=("hero_alpha",))
+                t2 = threading.Thread(target=write_hero, args=("hero_beta",))
+                t1.start()
+                t2.start()
+                t1.join(timeout=5.0)
+                t2.join(timeout=5.0)
+
+            self.assertEqual(different_hero_errors, [])
+            alpha_file = Path(tmpdir) / "households" / "hh_par" / "hero_alpha" / "rex_memory.json"
+            beta_file = Path(tmpdir) / "households" / "hh_par" / "hero_beta" / "rex_memory.json"
+            self.assertEqual(json.loads(alpha_file.read_text(encoding="utf-8")), {"pet": "dino_hero_alpha"})
+            self.assertEqual(json.loads(beta_file.read_text(encoding="utf-8")), {"pet": "dino_hero_beta"})
+
+            # 2. Same-hero concurrent writes must preserve all keys with no stray .tmp files.
+            num_writers = 16
+            same_barrier = threading.Barrier(num_writers, timeout=5.0)
+            same_hero_errors: list[Exception] = []
+
+            def write_same_hero(idx: int):
+                try:
+                    same_barrier.wait()
+                    save_rex_fact("hero_same", "hh_par", f"k_{idx}", f"v_{idx}")
+                except Exception as exc:  # noqa: BLE001
+                    same_hero_errors.append(exc)
+
+            with (
+                mock.patch.dict(os.environ, {"AGY_SAVE_DIR": tmpdir}),
+                mock.patch.object(
+                    firestore_store,
+                    "_get_firestore_client",
+                    side_effect=RuntimeError("offline"),
+                ),
+            ):
+                threads = [threading.Thread(target=write_same_hero, args=(i,)) for i in range(num_writers)]
+                for t in threads:
+                    t.start()
+                for t in threads:
+                    t.join(timeout=10.0)
+
+            self.assertEqual(same_hero_errors, [])
+            same_dir = Path(tmpdir) / "households" / "hh_par" / "hero_same"
+            saved = json.loads((same_dir / "rex_memory.json").read_text(encoding="utf-8"))
+            self.assertEqual(len(saved), num_writers)
+            for idx in range(num_writers):
+                self.assertEqual(saved.get(f"k_{idx}"), f"v_{idx}")
+            self.assertEqual(list(same_dir.glob("*.tmp")), [])
+
 
 class TestRexCompanionAndMemoryToolsAsync(unittest.IsolatedAsyncioTestCase):
     async def test_chat_with_rex_loads_pre_turn_reads_in_parallel(self):
@@ -604,6 +779,8 @@ class TestRexCompanionAndMemoryToolsAsync(unittest.IsolatedAsyncioTestCase):
         loop_thread_id = threading.get_ident()
         observed_threads: dict[str, int] = {}
         saved_facts: list[tuple] = []
+        save_conv_done = threading.Event()
+        save_fact_done = threading.Event()
 
         orig_ensure = rex_companion._ensure_agent_dirs
 
@@ -613,10 +790,12 @@ class TestRexCompanionAndMemoryToolsAsync(unittest.IsolatedAsyncioTestCase):
 
         def tracked_save_conv(hero_id, household_id, conversation_id, save_dir_base, total_turns=0):
             observed_threads["save_conv"] = threading.get_ident()
+            save_conv_done.set()
 
         def tracked_save_fact(hero_id, household_id, key, value):
             observed_threads["save_fact"] = threading.get_ident()
             saved_facts.append((hero_id, household_id, key, value))
+            save_fact_done.set()
 
         with tempfile.TemporaryDirectory() as tmpdir:
             with (
@@ -636,12 +815,168 @@ class TestRexCompanionAndMemoryToolsAsync(unittest.IsolatedAsyncioTestCase):
                     rex_memory={},
                     conversation_id=None,
                 )
+                self.assertTrue(await asyncio.to_thread(save_conv_done.wait, 2.0))
+                self.assertTrue(await asyncio.to_thread(save_fact_done.wait, 2.0))
 
         self.assertEqual(res.emotion, "happy")
         self.assertEqual(set(observed_threads.keys()), {"dirs", "save_conv", "save_fact"})
         for op, tid in observed_threads.items():
             self.assertNotEqual(tid, loop_thread_id, f"{op} ran on event loop thread!")
         self.assertEqual(saved_facts, [("hero_leo", "hh_9", "child_name", "Leo")])
+
+    def test_context_preamble_caps_fact_count_and_character_length(self):
+        huge_memory = {f"fact_{i:03d}": "x" * 200 for i in range(100)}
+        huge_memory["child_name"] = "Leo"
+        with (
+            mock.patch.object(rex_companion, "REX_PREAMBLE_MAX_FACTS", 10),
+            mock.patch.object(rex_companion, "REX_PREAMBLE_MAX_CHARS", 250),
+        ):
+            preamble = rex_companion._context_preamble({"hero": {"name": "Leo"}}, huge_memory)
+
+        self.assertIn("child_name=Leo", preamble)
+        marker = "remembered facts: "
+        self.assertIn(marker, preamble)
+        facts_section = preamble.split(marker, 1)[1].split("]", 1)[0]
+        self.assertLessEqual(len(facts_section), 250)
+        self.assertLessEqual(len(facts_section.split("; ")), 10)
+
+    async def test_run_rex_turn_skips_save_conversation_id_when_unchanged(self):
+        save_conv_calls: list[tuple] = []
+
+        def tracked_save_conv(*args, **kwargs):
+            save_conv_calls.append((args, kwargs))
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            with (
+                mock.patch.object(rex_companion, "Agent", _MockRexAgent),
+                mock.patch.object(rex_companion, "AGY_SAVE_DIR_BASE", tmpdir),
+                mock.patch.object(
+                    firestore_store, "save_conversation_id", side_effect=tracked_save_conv
+                ),
+            ):
+                res = await rex_companion._run_rex_turn(
+                    message="Still chatting!",
+                    hero_id="hero_steady",
+                    household_id="hh_steady",
+                    app_state={"hero": {"name": "Leo"}},
+                    rex_memory={"child_name": "Leo"},
+                    conversation_id=f"conv-existing-{'0' * 32}",
+                )
+                # Yield briefly to ensure no background save was scheduled
+                await asyncio.sleep(0.05)
+
+        self.assertEqual(res.emotion, "happy")
+        self.assertEqual(save_conv_calls, [])
+
+    async def test_run_rex_turn_returns_without_waiting_for_slow_post_turn_writes(self):
+        chat_finished_at: list[float] = []
+        conv_done = threading.Event()
+        fact_done = threading.Event()
+
+        class _TimedMockAgent(_MockRexAgent):
+            async def chat(self, prompt):
+                resp = await super().chat(prompt)
+                chat_finished_at.append(time.perf_counter())
+                return resp
+
+        def slow_save_conv(*args, **kwargs):
+            time.sleep(0.15)
+            conv_done.set()
+
+        def slow_save_fact(*args, **kwargs):
+            time.sleep(0.15)
+            fact_done.set()
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            with (
+                mock.patch.object(rex_companion, "Agent", _TimedMockAgent),
+                mock.patch.object(rex_companion, "AGY_SAVE_DIR_BASE", tmpdir),
+                mock.patch.object(firestore_store, "save_conversation_id", side_effect=slow_save_conv),
+                mock.patch.object(firestore_store, "save_rex_fact", side_effect=slow_save_fact),
+            ):
+                res = await rex_companion._run_rex_turn(
+                    message="Hi Rex!",
+                    hero_id="hero_fast",
+                    household_id="hh_fast",
+                    app_state={"hero": {"name": "Leo"}},
+                    rex_memory={},
+                    conversation_id=None,
+                )
+                after_chat_ms = (time.perf_counter() - chat_finished_at[0]) * 1000.0
+                self.assertEqual(res.emotion, "happy")
+                self.assertLess(
+                    after_chat_ms,
+                    50.0,
+                    f"_run_rex_turn blocked for {after_chat_ms:.1f}ms after agent.chat completed",
+                )
+                self.assertTrue(await asyncio.to_thread(conv_done.wait, 2.0))
+                self.assertTrue(await asyncio.to_thread(fact_done.wait, 2.0))
+
+    async def test_ensure_agent_dirs_parallel_on_first_turn_and_cached_on_warm_turns(self):
+        barrier = threading.Barrier(3, timeout=2.0)
+        makedirs_calls = 0
+        orig_makedirs = os.makedirs
+
+        def counted_makedirs(path, exist_ok=False):
+            nonlocal makedirs_calls
+            makedirs_calls += 1
+            return orig_makedirs(path, exist_ok=exist_ok)
+
+        orig_ensure = rex_companion._ensure_agent_dirs
+        first_turn = True
+
+        def barrier_ensure(hero_id: str, household_id=None, uid=None):
+            if first_turn:
+                barrier.wait()
+            return orig_ensure(hero_id, household_id=household_id, uid=uid)
+
+        def barrier_load_conv(hero_id, household_id, save_dir_base):
+            if first_turn:
+                barrier.wait()
+            return "conv-cached"
+
+        def barrier_load_mem(hero_id, household_id):
+            if first_turn:
+                barrier.wait()
+            return {"child_name": "Leo"}
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            with (
+                mock.patch.object(rex_companion, "AGY_SAVE_DIR_BASE", tmpdir),
+                mock.patch.object(rex_companion, "_ensure_agent_dirs", side_effect=barrier_ensure),
+                mock.patch.object(rex_companion.os, "makedirs", side_effect=counted_makedirs),
+                mock.patch.object(firestore_store, "load_conversation_id", side_effect=barrier_load_conv),
+                mock.patch.object(firestore_store, "load_rex_memory", side_effect=barrier_load_mem),
+            ):
+                # First turn: all 3 pre-turn tasks (load_conv, load_mem, _ensure_agent_dirs) run in parallel
+                conv_id, mem = await rex_companion._load_pre_turn_state("hero_warm", "hh_warm")
+                self.assertEqual(conv_id, "conv-cached")
+                self.assertEqual(mem, {"child_name": "Leo"})
+                first_turn_makedirs_calls = makedirs_calls
+                self.assertGreaterEqual(first_turn_makedirs_calls, 2)
+
+                # Subsequent turn for the same hero: hits in-process cache and skips os.makedirs
+                first_turn = False
+                conv_id2, mem2 = await rex_companion._load_pre_turn_state("hero_warm", "hh_warm")
+                self.assertEqual(conv_id2, "conv-cached")
+                self.assertEqual(mem2, {"child_name": "Leo"})
+                self.assertEqual(makedirs_calls, first_turn_makedirs_calls)
+
+    async def test_fastapi_lifespan_flushes_pending_persistence_tasks(self):
+        task_finished = threading.Event()
+
+        def pending_write():
+            time.sleep(0.1)
+            task_finished.set()
+
+        async with agy_main._lifespan(agy_main.app):
+            get_persistence_executor().submit(pending_write)
+            self.assertFalse(task_finished.is_set())
+
+        # Lifespan shutdown must have waited for the pending persistence task to finish.
+        self.assertTrue(task_finished.is_set())
+        # Executor can be lazily recreated cleanly after shutdown.
+        self.assertIsNotNone(get_persistence_executor())
 
     async def test_remember_rex_fact_non_blocking_in_running_loop(self):
         loop_thread_id = threading.get_ident()
@@ -911,8 +1246,8 @@ class TestConcurrencyBenchmarkAndHealthRegression(unittest.IsolatedAsyncioTestCa
             75.0,
             f"Expected blocking regression to stall /health (>75ms), got {health_p95:.2f}ms",
         )
-        # And total batch time degrades linearly with C * 3 * T_Firestore
-        self.assertGreater(batch_elapsed_s, 1.5)
+        # And total batch time degrades linearly with C * 2 * T_Firestore (steady-state skips conv_id write)
+        self.assertGreater(batch_elapsed_s, 1.0)
 
 
 if __name__ == "__main__":
