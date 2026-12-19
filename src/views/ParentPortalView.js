@@ -376,13 +376,13 @@ export function renderParentPortalView() {
     <div class="max-w-6xl mx-auto px-4 pt-4 pb-32 flex flex-col gap-6 animate-fade-in">
       
       <!-- Top Title & Navigation -->
-      <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 border-b-2 border-surface-container-highest pb-3">
-        <div class="flex items-center gap-3">
+      <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 border-b-2 border-surface-container-highest pb-3 w-full min-w-0">
+        <div class="flex items-center gap-3 w-full min-w-0 sm:flex-1">
           <div class="w-12 h-12 rounded-full bg-secondary text-on-secondary flex items-center justify-center text-2xl shadow-md shrink-0">
             ${renderIcon('shield_person', { filled: true })}
           </div>
-          <div class="min-w-0">
-            <h1 class="font-headline text-2xl sm:text-3xl font-black text-secondary leading-tight">Parent Admin Portal</h1>
+          <div class="min-w-0 flex-1 reflow-shrink">
+            <h1 class="font-headline text-2xl sm:text-3xl font-black text-secondary leading-tight break-words">Parent Admin Portal</h1>
             <p class="text-xs text-on-surface-variant font-bold truncate">Household: ${escapeHtml(state.household.name)} • Code: ${escapeHtml(state.household.syncCode || 'not linked yet')}</p>
           </div>
         </div>
