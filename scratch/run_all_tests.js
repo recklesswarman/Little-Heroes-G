@@ -341,6 +341,8 @@ const testFiles = [
   'scratch/verify_shell_a11y_and_docked_companion.mjs',
   // In-app Calm Motion / reduced-motion toggle, CSS rules, and shared utility:
   'scratch/verify_reduced_motion.mjs',
+  // Pet Detail XSS sanitization, safe image URL fallback, and numeric vital/bonus coercion:
+  'scratch/verify_pet_detail_xss.mjs',
 ];
 
 const TIMEOUT_MS = 180000;

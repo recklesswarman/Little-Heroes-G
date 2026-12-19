@@ -2,8 +2,23 @@ import { store, PET_PRICE_COINS } from '../state/store.js';
 import { getPetArchetype, getPetLevelData, calculatePetStatBonus } from '../data/petsData.js';
 import { Sound } from '../audio/sfx.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
+import { safeImageUrl } from '../utils/safeImageUrl.js';
 import { renderIcon } from '../utils/icon.js';
 import { resolvePet } from '../state/customPets.js';
+
+const SAFE_PET_KEY_RE = /^[a-z0-9_-]+$/i;
+function safePetKey(key) {
+  const trimmed = typeof key === 'string' ? key.trim() : '';
+  return SAFE_PET_KEY_RE.test(trimmed) ? trimmed : 'rex';
+}
+
+function clampPetVital(value, fallback) {
+  const parsed = value === null || value === undefined || value === '' || typeof value === 'boolean'
+    ? NaN
+    : Number(value);
+  const resolved = Number.isFinite(parsed) ? Math.round(parsed) : fallback;
+  return Math.max(0, Math.min(100, resolved));
+}
 
 export function renderPetDetailView() {
   const state = store.getState();
@@ -16,11 +31,22 @@ export function renderPetDetailView() {
   const statBonus = calculatePetStatBonus(pet, level);
   const isOwned = store.isPetUnlocked(pet.id);
   const isEquipped = isOwned && String(hero.activePetId || '1') === String(pet.id);
-  const currentAvatar = pet.avatar || `assets/pets/${pet.key || 'rex'}.webp`;
-  const stats = store.getPetStats(pet.id, { hunger: 75, hygiene: 85, energy: 90, joy: 80 });
-  const exclusiveGear = pet.exclusiveGear || [
-    { name: `${escapeHtml(pet.name)}'s Crest`, desc: `Empowers ${escapeHtml(pet.name)}'s signature moves`, icon: 'shield' }
-  ];
+  const petKey = safePetKey(pet.key);
+  const fallbackAvatar = `assets/pets/${petKey}.webp`;
+  const currentAvatar = safeImageUrl(pet.avatar, fallbackAvatar);
+  const rawStats = store.getPetStats(pet.id, { hunger: 75, hygiene: 85, energy: 90, joy: 80 }) || {};
+  const stats = {
+    hunger: clampPetVital(rawStats.hunger, 75),
+    hygiene: clampPetVital(rawStats.hygiene, 85),
+    energy: clampPetVital(rawStats.energy, 90),
+    joy: clampPetVital(rawStats.joy, 80)
+  };
+  const rawPetName = pet.name ?? '';
+  const exclusiveGear = Array.isArray(pet.exclusiveGear)
+    ? pet.exclusiveGear.filter((gear) => gear && typeof gear === 'object')
+    : [
+        { name: `${rawPetName}'s Crest`, desc: `Empowers ${rawPetName}'s signature moves`, icon: 'shield' }
+      ];
 
   return `
     <div class="max-w-3xl mx-auto px-4 pt-4 pb-28 flex flex-col gap-5 animate-fade-in select-none">
@@ -44,7 +70,7 @@ export function renderPetDetailView() {
             </span>
           `
           }
-          <span class="text-xs font-black uppercase text-secondary tracking-wider">Companion #${pet.id}</span>
+          <span class="text-xs font-black uppercase text-secondary tracking-wider">Companion #${escapeHtml(pet.id)}</span>
         </div>
       </div>
 
@@ -52,7 +78,7 @@ export function renderPetDetailView() {
       <div class="bg-surface-container rounded-3xl p-5 border-2 border-surface-container-highest card-shadow flex flex-col sm:flex-row items-center justify-between gap-4 text-center sm:text-left">
         <div class="flex flex-col">
           <span class="text-[10px] font-black uppercase tracking-widest text-primary flex items-center justify-center sm:justify-start gap-1">
-            ${renderIcon('auto_awesome', { className: 'text-sm' })} ${archetype.name} • Level ${level} (${levelData.title})
+            ${renderIcon('auto_awesome', { className: 'text-sm' })} ${escapeHtml(archetype.name)} • Level ${escapeHtml(level)} (${escapeHtml(levelData.title)})
           </span>
           <h1 class="font-headline text-2xl sm:text-3xl font-black text-inverse-surface text-shadow">${escapeHtml(pet.name)}</h1>
           <p class="text-sm font-bold text-secondary">${escapeHtml(pet.title)}</p>
@@ -74,7 +100,7 @@ export function renderPetDetailView() {
             </button>
           `
               : `
-            <button id="pet-detail-unlock-btn" data-buy-pet-id="${pet.id}" class="bg-amber-500 text-slate-950 font-headline text-xs font-black px-6 py-3.5 rounded-2xl chunky-btn border-b-2 border-amber-700 shadow-md flex items-center gap-2 hover:brightness-110 active:scale-95 min-h-[48px]">
+            <button id="pet-detail-unlock-btn" data-buy-pet-id="${escapeHtml(pet.id)}" class="bg-amber-500 text-slate-950 font-headline text-xs font-black px-6 py-3.5 rounded-2xl chunky-btn border-b-2 border-amber-700 shadow-md flex items-center gap-2 hover:brightness-110 active:scale-95 min-h-[48px]">
               ${renderIcon('lock_open', { className: 'text-lg' })} UNLOCK: ${PET_PRICE_COINS} 🪙
             </button>
           `
@@ -91,11 +117,12 @@ export function renderPetDetailView() {
         <!-- 3D Floating Pet Image -->
         <div class="relative z-10 w-52 h-52 flex items-center justify-center animate-float">
           <img 
+            id="pet-detail-avatar-img"
             class="w-full h-full object-contain drop-shadow-[0_20px_20px_rgba(0,0,0,0.8)] ${!isOwned ? 'grayscale opacity-60' : ''}" 
-            src="${currentAvatar}"
+            src="${escapeHtml(currentAvatar)}"
+            data-fallback-key="${escapeHtml(petKey)}"
             alt="${escapeHtml(pet.name)}"
             loading="lazy"
-            onerror="this.onerror=null; this.src='assets/pets/${pet.key || 'rex'}.png';"
           />
           ${!isOwned ? renderIcon('lock', { className: 'absolute text-6xl text-amber-300/90 drop-shadow-[0_4px_12px_rgba(0,0,0,0.8)] pointer-events-none' }) : ''}
         </div>
@@ -111,7 +138,7 @@ export function renderPetDetailView() {
           <h2 class="font-headline text-sm font-black uppercase tracking-wider">Whimsical Backstory</h2>
         </div>
         <p class="font-body text-sm font-medium text-on-surface leading-relaxed italic">
-          "${pet.backstory}"
+          "${escapeHtml(pet.backstory)}"
         </p>
       </section>
 
@@ -121,8 +148,8 @@ export function renderPetDetailView() {
           ${renderIcon('military_tech', { className: 'text-2xl' })}
         </div>
         <div class="flex flex-col">
-          <span class="text-[10px] font-black uppercase text-primary tracking-wider">Unique Habit Buff • ${statBonus.label}</span>
-          <span class="font-headline text-sm font-black text-inverse-surface">${pet.habitBonus || 'Bravery Boost: +10% Quest XP'}</span>
+          <span class="text-[10px] font-black uppercase text-primary tracking-wider">Unique Habit Buff • ${escapeHtml(statBonus.label)}</span>
+          <span class="font-headline text-sm font-black text-inverse-surface">${escapeHtml(pet.habitBonus || 'Bravery Boost: +10% Quest XP')}</span>
         </div>
       </div>
 
@@ -195,13 +222,15 @@ export function renderPetDetailView() {
         <div class="grid grid-cols-2 sm:grid-cols-3 gap-3">
           ${exclusiveGear
             .map((gear) => {
+              const safeGearName = escapeHtml(gear.name);
+              const safeGearDesc = escapeHtml(gear.desc);
               return `
-              <button data-gear-name="${gear.name}" data-gear-desc="${gear.desc}" class="gear-inspect-btn bg-surface-container-high hover:bg-surface-bright rounded-2xl p-3.5 border-2 border-surface-container-highest flex flex-col items-center justify-center gap-2 chunky-btn-sm text-center active:scale-95 min-h-[80px]">
+              <button data-gear-name="${safeGearName}" data-gear-desc="${safeGearDesc}" class="gear-inspect-btn bg-surface-container-high hover:bg-surface-bright rounded-2xl p-3.5 border-2 border-surface-container-highest flex flex-col items-center justify-center gap-2 chunky-btn-sm text-center active:scale-95 min-h-[80px]">
                 <div class="w-12 h-12 rounded-xl bg-surface-container-low flex items-center justify-center text-2xl shadow-inner text-secondary">
                   ${renderIcon(gear.icon || 'shield', { className: 'text-2xl', filled: true })}
                 </div>
-                <span class="text-xs font-headline font-black text-inverse-surface leading-tight">${gear.name}</span>
-                <span class="text-[10px] text-on-surface-variant line-clamp-1">${gear.desc}</span>
+                <span class="text-xs font-headline font-black text-inverse-surface leading-tight">${safeGearName}</span>
+                <span class="text-[10px] text-on-surface-variant line-clamp-1">${safeGearDesc}</span>
               </button>
             `;
             })
@@ -214,6 +243,21 @@ export function renderPetDetailView() {
 }
 
 export function attachPetDetailListeners() {
+  const avatarImg = document.getElementById('pet-detail-avatar-img');
+  if (avatarImg) {
+    let fallbackApplied = false;
+    avatarImg.addEventListener(
+      'error',
+      () => {
+        if (fallbackApplied) return;
+        fallbackApplied = true;
+        const fallbackKey = safePetKey(avatarImg.getAttribute('data-fallback-key'));
+        avatarImg.src = `assets/pets/${fallbackKey}.png`;
+      },
+      { once: true }
+    );
+  }
+
   const backBtn = document.getElementById('pet-detail-back-btn');
   if (backBtn) {
     backBtn.addEventListener('click', () => store.navigate('pet_roster'));
