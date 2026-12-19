@@ -30,11 +30,12 @@ const VIEWPORTS = [
 const SAVE_SCREENSHOTS = process.env.SAVE_SCREENSHOTS === '1';
 const CHROME_PATH = process.env.CHROME_PATH || '/usr/bin/google-chrome';
 
-const ADMIN_TAB_GROUPS = [
-  { groupId: 'home', tabs: ['approvals', 'screentime'] },
-  { groupId: 'family', tabs: ['kids', 'meals', 'reports'] },
-  { groupId: 'chores', tabs: ['tasks', 'rewards', 'pricing', 'studio'] },
-  { groupId: 'controls', tabs: ['settings', 'story', 'analytics'] }
+const ADMIN_DOMAINS = [
+  { domainId: 'inbox', subTabs: [] },
+  { domainId: 'family', subTabs: ['kids', 'tasks', 'meals'] },
+  { domainId: 'rewards', subTabs: [] },
+  { domainId: 'safety', subTabs: ['screentime', 'settings', 'story'] },
+  { domainId: 'insights', subTabs: ['analytics', 'reports'] }
 ];
 
 function getFreePort() {
@@ -334,7 +335,7 @@ async function runViewportSuite(browser, baseUrl, vp) {
   }
   console.log(`  ✅ Dance Party (${vp.name}): 0px overflow, Back/Title/Coins wrapped cleanly`);
 
-  // 5. Parent Portal (all 12 tabs)
+  // 5. Parent Portal (all 5 domains & subtabs)
   await page.click('#header-lock-btn');
   await page.waitForTimeout(300);
   const pinTab = page.locator('#parent-auth-tab-pin');
@@ -352,29 +353,33 @@ async function runViewportSuite(browser, baseUrl, vp) {
   assert.equal(await page.locator('#live-rex-floating-btn').count(), 0, `[${vp.name} Parent Portal] Live Rex must be hidden on Parent Portal`);
   assert.equal(await page.locator('#narrow-companion-strip').count(), 0, `[${vp.name} Parent Portal] #narrow-companion-strip must be hidden on Parent Portal`);
 
-  let checkedTabs = 0;
-  for (const group of ADMIN_TAB_GROUPS) {
-    const groupBtn = page.locator(`[data-admin-group="${group.groupId}"]`);
-    if (await groupBtn.count() > 0) {
-      await groupBtn.click();
-      await page.waitForTimeout(200);
-    }
-    for (const tabId of group.tabs) {
-      const tabBtn = page.locator(`#admin-tab-${tabId}`);
-      await tabBtn.waitFor({ state: 'visible', timeout: 10000 });
-      await tabBtn.click();
-      await page.waitForTimeout(200);
-      await assertNoHorizontalOverflow(page, `${vp.name} Parent Portal tab:${tabId}`);
-      checkedTabs += 1;
+  let checkedPanels = 0;
+  for (const domain of ADMIN_DOMAINS) {
+    const domainBtn = page.locator(`#admin-domain-${domain.domainId}`);
+    await domainBtn.waitFor({ state: 'visible', timeout: 10000 });
+    await domainBtn.click();
+    await page.waitForTimeout(200);
+    if (domain.subTabs.length === 0) {
+      await assertNoHorizontalOverflow(page, `${vp.name} Parent Portal domain:${domain.domainId}`);
+      checkedPanels += 1;
+    } else {
+      for (const tabId of domain.subTabs) {
+        const tabBtn = page.locator(`#admin-tab-${tabId}`);
+        await tabBtn.waitFor({ state: 'visible', timeout: 10000 });
+        await tabBtn.click();
+        await page.waitForTimeout(200);
+        await assertNoHorizontalOverflow(page, `${vp.name} Parent Portal domain:${domain.domainId} tab:${tabId}`);
+        checkedPanels += 1;
+      }
     }
   }
-  assert.equal(checkedTabs, 12, `[${vp.name} Parent Portal] Expected to verify all 12 tabs, checked ${checkedTabs}`);
+  assert.equal(checkedPanels, 10, `[${vp.name} Parent Portal] Expected to verify all 10 domain panels, checked ${checkedPanels}`);
   if (SAVE_SCREENSHOTS) {
     await page.evaluate(() => window.scrollTo(0, 0));
     await page.waitForTimeout(100);
     await page.screenshot({ path: `/tmp/reflow-${vp.width}-parent-portal.png`, fullPage: false });
   }
-  console.log(`  ✅ Parent Portal (${vp.name}): 0px overflow across all 12 tabs, Live Rex hidden`);
+  console.log(`  ✅ Parent Portal (${vp.name}): 0px overflow across all 5 domains / 10 panels, Live Rex hidden`);
 
   await context.close();
 }
