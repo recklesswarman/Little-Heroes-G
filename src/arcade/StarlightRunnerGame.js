@@ -582,44 +582,38 @@ export class StarlightRunnerGame extends BaseArcadeGame {
   }
 
   renderHUD(ctx) {
-    ctx.save();
-    // Top Score & Distance Pill (Explorer Slate/Cyan)
-    ctx.fillStyle = 'rgba(9, 20, 30, 0.75)';
-    ctx.strokeStyle = '#00d2d3';
-    ctx.lineWidth = 1.5;
-    this.roundRect(ctx, 12, 12, 140, 34, 10, true, true);
-
-    ctx.fillStyle = '#ffb961';
-    ctx.font = 'bold 14px "Plus Jakarta Sans", sans-serif';
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(`⭐ ${this.score}`, 22, 29);
-
-    // Hearts (Big Kid) or Toddler badge
+    let rightText = '👶 Toddler Practice Mode';
+    let rightFont = 'bold 11px "Plus Jakarta Sans", sans-serif';
     if (!this.toddlerMode) {
       let heartStr = '';
       for (let i = 0; i < 3; i++) {
         heartStr += (i < this.hearts) ? '⚡' : '⚪';
       }
-      ctx.fillStyle = '#10b981';
-      ctx.font = '14px sans-serif';
-      ctx.textAlign = 'right';
-      ctx.fillText(heartStr, this.width - 20, 29);
-    } else {
-      ctx.fillStyle = '#10b981';
-      ctx.font = 'bold 11px "Plus Jakarta Sans", sans-serif';
-      ctx.textAlign = 'right';
-      ctx.fillText('👶 Toddler Practice Mode', this.width - 20, 29);
+      rightText = heartStr;
+      rightFont = '14px sans-serif';
     }
 
-    // Streak badge if active
-    if (this.streak >= 3) {
-      ctx.fillStyle = '#f59e0b';
-      ctx.font = 'bold 12px "Plus Jakarta Sans", sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillText(`🔥 ${this.streak}x Combo!`, this.width / 2, 29);
-    }
-
-    ctx.restore();
+    this.renderTopHud(ctx, {
+      scoreText: `⭐ ${this.score}`,
+      scorePill: {
+        x: 12,
+        y: 12,
+        width: 140,
+        height: 34,
+        fillStyle: 'rgba(9, 20, 30, 0.75)',
+        textX: 22,
+        textY: 29
+      },
+      centerLabel: this.streak >= 3 ? {
+        text: `🔥 ${this.streak}x Combo!`,
+        color: '#f59e0b',
+        font: 'bold 12px "Plus Jakarta Sans", sans-serif',
+        y: 29
+      } : null,
+      rightText,
+      rightColor: '#10b981',
+      rightFont,
+      rightY: 29
+    });
   }
 }
