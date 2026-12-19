@@ -323,6 +323,8 @@ const testFiles = [
   'scratch/verify_pr_preview_opt_in.mjs',
   // Read-only workflow token defaults; write access only in the jobs that publish:
   'scratch/verify_workflow_permissions.mjs',
+  // Unified shell sync status pill/popover, safe offline recovery, and prompted PWA updates:
+  'scratch/verify_shell_sync_offline_updates.mjs',
   // Nightly security fix only reports alerts as fixed once npm audit agrees:
   'scratch/verify_security_remediate_audit.mjs',
   // Accessibility: shared semantic accent button & badge contrast utilities (WCAG 2.2 SC 1.4.3):
