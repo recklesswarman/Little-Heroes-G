@@ -66,8 +66,11 @@ function findLowContrastPairs(src) {
 
 console.log('Verifying semantic accent button and badge contrast utilities...\n');
 
-// 1. Verify the five paired @utility classes exist in src/styles/index.css
-const css = read('src/styles/index.css');
+// 1. Verify the five paired @utility classes are available from src/styles/index.css (including @import './theme.css')
+const indexCss = read('src/styles/index.css');
+const css = indexCss.includes("@import './theme.css'")
+  ? `${indexCss}\n${read('src/styles/theme.css')}`
+  : indexCss;
 const expectedUtilities = [
   {
     name: 'btn-accent-primary',
