@@ -1234,11 +1234,15 @@ class FirestoreSyncService {
         }
       }
 
+      const hadError = Boolean(this.lastPushError);
       state.household.lastSync = "Synced Just Now";
       this.lastPushError = null;
       this.lastPushOkAt = Date.now();
       this.retryDelayMs = this.retryBaseDelayMs;
       this._clearRetryTimer();
+      if (hadError) {
+        store.notify();
+      }
 
       // Slide persistent link window forward (RFC 6749 Section 6)
       persistentLink.slideWindow().catch((err) => reportError(err, { service: 'firestoreSyncService', op: 'persistentLink.slideWindow.push' }));
@@ -1247,6 +1251,7 @@ class FirestoreSyncService {
         this.lastPushError = 'quota';
         this._recordPushFailure('quota');
         this.markQuotaExhausted(error);
+        store.notify();
         return;
       }
       const code = error?.code || error?.message || 'unknown';
@@ -1256,6 +1261,7 @@ class FirestoreSyncService {
       this.lastPushError = detail;
       this._recordPushFailure(detail);
       this._scheduleRetry();
+      store.notify();
       console.error('[sync] push failed', error?.code, error?.message);
     } finally {
       this.isPushing = false;
@@ -1406,6 +1412,16 @@ class FirestoreSyncService {
    * Ensure active real-time subscription is healthy and verify device data is in sync
    */
   async syncNow() {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      store.notify();
+      return {
+        success: false,
+        verified: false,
+        mode: 'offline',
+        message: "Saved on this device. Will sync automatically when back online."
+      };
+    }
+
     if (this.isQuotaExhausted()) {
       const code = (store.getState().household?.syncCode || this.currentCode || '').trim().toUpperCase();
       if (code && (!this.unsubscribe || this.currentCode !== code)) {
@@ -1445,6 +1461,9 @@ class FirestoreSyncService {
 
       // 2. Update this device's presence and slide token window
       await this.pingDevicePresence(code);
+      if (this.lastPushError && !this.isQuotaExhausted()) {
+        await this._doPush();
+      }
       await persistentLink.slideWindow();
 
       const currentHeroes = state.heroes || [];

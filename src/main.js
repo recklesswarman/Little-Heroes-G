@@ -7,7 +7,9 @@ import { preloadDeferredCatalogs } from './state/storeCatalogs.js';
 
 // Layout Components (always-visible shell only; modals & widgets load lazily via modalRegistry)
 import { renderAppShell, attachAppShellListeners, announceRouteChange, focusMainHeading, ensureRouteAnnouncer } from './components/AppShell.js';
-import { renderTopHeader, attachTopHeaderListeners } from './components/TopHeader.js';
+import { renderTopHeader, attachTopHeaderListeners, closeSyncStatusPopover } from './components/TopHeader.js';
+import { renderUpdateReadyPrompt, attachUpdateReadyPromptListeners } from './components/UpdateReadyPrompt.js';
+import { subscribePwaUpdate } from './pwa/pwaUpdateState.js';
 import { renderBottomNav, attachBottomNavListeners } from './components/BottomNav.js';
 import {
   renderPreviewBanner,
@@ -58,6 +60,7 @@ let lastActiveViewForBattleCleanup = null;
 let lastActiveViewForDancePartyCleanup = null;
 let lastActiveViewForDinoWorkoutCleanup = null;
 let lastActiveViewForPetSanctuaryCleanup = null;
+let lastActiveViewForHeroHQCleanup = null;
 
 // 'pet_sanctuary' is reached under several aliases (see the view switch below) --
 // keep this list in sync with that case so the leave-check doesn't false-positive.
@@ -106,8 +109,9 @@ if (app) {
 }
 
 // After a new release, a tab still running the old build can ask for a screen file that no
-// longer exists. Vite reports that here; reload once to pick up the new build.
+// longer exists. Vite reports that here; reload once to pick up the new build (never offline).
 window.addEventListener('vite:preloadError', (event) => {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
   try {
     if (sessionStorage.getItem('lh_preload_reload') === '1') return;
     sessionStorage.setItem('lh_preload_reload', '1');
@@ -284,6 +288,12 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
     loadedView('pet_sanctuary')?.abandonPetSanctuaryExpeditionIfRunning();
   }
   lastActiveViewForPetSanctuaryCleanup = activeView;
+
+  const isLeavingHeroHQView = lastActiveViewForHeroHQCleanup === 'hero_hq' && activeView !== 'hero_hq';
+  if (isLeavingHeroHQView) {
+    loadedView('hero_hq')?.teardownHeroHQView?.();
+  }
+  lastActiveViewForHeroHQCleanup = activeView;
 
   // Check if this device has been revoked by a household parent
   const myDeviceId = (typeof localStorage !== 'undefined') ? localStorage.getItem('stitch_device_id') : null;
@@ -600,7 +610,7 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
     content: mainContent,
     pageTitle,
     srOnlyHeading: needsSrOnlyHeading ? true : 'auto',
-    headerHtml: `${renderPreviewBanner()}${renderTopHeader()}`,
+    headerHtml: `${renderPreviewBanner()}${renderTopHeader()}${renderUpdateReadyPrompt()}`,
     navHtml: renderBottomNav(),
     modalsHtml: `
       ${previewSignUpSheetHtml}
@@ -621,6 +631,7 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
   attachAppShellListeners(app);
   attachPreviewBannerListeners();
   attachTopHeaderListeners();
+  attachUpdateReadyPromptListeners();
   attachBottomNavListeners();
   attachPreviewSignUpSheetListeners();
   loadedModal('reward')?.attachRewardModalListeners();
@@ -645,36 +656,11 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
   applyModelTints(app);
 }
 
-const INVENTORY_VIEWS = new Set([
-  'shop', 'pet_sanctuary', 'pet-sanctuary', 'pet_pen', 'pet-pen',
-  'pet_roster', 'pet_detail', 'pet_bath', 'pet_locker', 'evolution',
-  'hero_hq', 'hero_forge', 'hero-forge', 'profile'
-]);
-const STORY_VIEWS = new Set([
-  'bedtime_sanctuary', 'bedtime-sanctuary', 'bedtime_story', 'bedtime-story',
-  'storybook', 'story_library', 'picture_books'
-]);
-const LOG_VIEWS = new Set([
-  'parent_portal', 'hero_hq', 'hero_forge', 'hero-forge', 'profile'
-]);
-
 function ensureViewDataListeners(activeView) {
-  if (!activeView) return;
-  if (INVENTORY_VIEWS.has(activeView)) {
-    import('./services/walletService.js')
-      .then(({ walletService }) => walletService?.ensureInventory?.())
-      .catch(() => {});
-  }
-  if (STORY_VIEWS.has(activeView)) {
-    import('./services/domainSyncService.js')
-      .then(({ domainSyncService }) => domainSyncService?.ensureDomain?.('bedtime_stories'))
-      .catch(() => {});
-  }
-  if (LOG_VIEWS.has(activeView)) {
-    import('./services/domainSyncService.js')
-      .then(({ domainSyncService }) => domainSyncService?.ensureDomain?.('task_logs'))
-      .catch(() => {});
-  }
+  if (!activeView || activeView === 'dashboard') return;
+  import('./services/domainSyncService.js')
+    .then(({ ensureViewDataListeners: ensure }) => ensure?.(activeView))
+    .catch(() => {});
 }
 
 const BOOT_COALESCE_DELAY_MS = 200;
@@ -907,6 +893,7 @@ registerModalDismissHandler('gift-crate', () => {
   return true;
 });
 setFallbackEscapeHandler(() => {
+  closeSyncStatusPopover();
   if (store.getState().liveRex?.isOpen) {
     store.toggleLiveRexModal(false);
     stopRex();
@@ -942,10 +929,20 @@ flushQueuedErrors();
 initTactileSoundEngine();
 initLazyModalEventBridges(renderApp);
 store.subscribe(handleStateUpdate);
+subscribePwaUpdate(handleStateUpdate);
 applyReadingFontMode();
 // Calm Motion is per device: the OS setting by default, the header toggle overrides it.
 applyCalmMotionClass();
 watchOsReducedMotion(() => store.notify());
+
+// Immediately notify the shell when browser connectivity changes so the header sync pill updates right away.
+window.addEventListener('offline', () => {
+  store.notify();
+});
+
+window.addEventListener('online', () => {
+  store.notify();
+});
 
 // Non-critical post-paint startup services (deferred out of cold-start entry chunk)
 Promise.all([

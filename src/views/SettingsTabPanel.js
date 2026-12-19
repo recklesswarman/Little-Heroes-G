@@ -500,7 +500,7 @@ function renderKidsSection({ heroes, settings, editingCompanionPhraseId, phrases
                       </div>
                       <button
                         type="button"
-                        data-kid-id="${h.id}"
+                        data-kid-id="${escapeHtml(h.id)}"
                         data-adaptive-enabled="${autoAdaptive ? 'off' : 'on'}"
                         aria-pressed="${autoAdaptive ? 'true' : 'false'}"
                         class="kid-adaptive-toggle-btn shrink-0 px-3 py-1.5 rounded-xl font-headline text-[11px] font-black border-2 transition-all active:scale-95 cursor-pointer ${
@@ -555,7 +555,7 @@ function renderKidsSection({ heroes, settings, editingCompanionPhraseId, phrases
                     })}
 
                     <!-- Per-Standard Common Core Mastery Breakdown (All 35 Standards, Reading & Math) -->
-                    <details class="bg-[#0b121e] rounded-xl border border-slate-800 p-3" data-kid-standards-breakdown="${h.id}">
+                    <details class="bg-[#0b121e] rounded-xl border border-slate-800 p-3" data-kid-standards-breakdown="${escapeHtml(h.id)}">
                       <summary class="cursor-pointer list-none flex items-center justify-between gap-2 text-xs font-headline font-black text-white">
                         <span class="flex items-center gap-1.5">
                           ${renderIcon('monitoring', { className: 'text-base text-emerald-400' })}
@@ -584,7 +584,7 @@ function renderKidsSection({ heroes, settings, editingCompanionPhraseId, phrases
                         ${currentDiff === 'easy' ? '✨ Realistic toddler voice narration.' : currentDiff === 'hard' ? '🧠 Advanced math & logic.' : '📚 Phonics & counting.'}
                       </p>
                       <div class="flex items-center gap-1">
-                        <button data-kid-id="${h.id}" data-reading-font="${h.readingFont ? 'off' : 'on'}" class="kid-reading-font-btn ${h.readingFont ? 'bg-primary text-on-primary border-primary-container' : 'bg-surface-container hover:bg-surface-bright text-primary border-surface-container-highest'} font-headline text-[10px] font-black px-2.5 py-1 rounded-lg border flex items-center gap-1 active:scale-95" title="Easy-reading font (Atkinson Hyperlegible)" aria-pressed="${h.readingFont ? 'true' : 'false'}">
+                        <button data-kid-id="${escapeHtml(h.id)}" data-reading-font="${h.readingFont ? 'off' : 'on'}" class="kid-reading-font-btn ${h.readingFont ? 'bg-primary text-on-primary border-primary-container' : 'bg-surface-container hover:bg-surface-bright text-primary border-surface-container-highest'} font-headline text-[10px] font-black px-2.5 py-1 rounded-lg border flex items-center gap-1 active:scale-95" title="Easy-reading font (Atkinson Hyperlegible)" aria-pressed="${h.readingFont ? 'true' : 'false'}">
                           ${renderIcon('format_size', { className: 'text-xs' })} ${h.readingFont ? 'Easy Font On' : 'Easy Font'}
                         </button>
                       </div>
@@ -710,6 +710,10 @@ function renderRoutinesSection({ heroes, settings, editingCompanionPhraseId, phr
 
             <div class="pt-3 border-t border-surface-container-highest">
               ${renderSettingControl('motionSensitivity', settings)}
+            </div>
+
+            <div class="pt-3 border-t border-surface-container-highest">
+              ${renderSettingControl('timerMode', settings)}
             </div>
 
             <div class="pt-3 border-t border-surface-container-highest flex flex-col gap-4">

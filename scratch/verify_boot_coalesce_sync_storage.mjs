@@ -91,6 +91,10 @@ console.log('🧪 Running boot coalesce, sync dedup, and storage trim checks...'
 // ---------------------------------------------------------------------------
 {
   store.state.household.onboardingStage = 'completed';
+  if (store.state.selectedHero) store.state.selectedHero.onboardingStage = 'completed';
+  if (Array.isArray(store.state.heroes)) {
+    store.state.heroes.forEach((h) => { if (h) h.onboardingStage = 'completed'; });
+  }
   let setItemCalls = 0;
   const origSetItem = localStorage.setItem.bind(localStorage);
   localStorage.setItem = (k, v) => {

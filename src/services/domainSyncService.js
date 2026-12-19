@@ -22,6 +22,7 @@ import * as firestoreMod from 'firebase/firestore';
 import { db, isFirebaseAvailable } from '../config/firebase.js';
 import { reportError, ignoreExpectedError } from './telemetryService.js';
 import { streamLifecycleMonitor } from './streamLifecycleMonitor.js';
+import { walletService } from './walletService.js';
 import {
   DOMAIN_SYNC_MODE_FIELD,
   DOMAIN_SYNC_MODE_SPLIT,
@@ -271,6 +272,32 @@ export function pushDomains(state, options = {}) {
   const next = _writing.then(run, run);
   _writing = next.catch((err) => reportError(err, { service: 'domainSyncService', op: 'pushDomains' }));
   return next;
+}
+
+const INVENTORY_VIEWS = new Set([
+  'shop', 'pet_sanctuary', 'pet-sanctuary', 'pet_pen', 'pet-pen',
+  'pet_roster', 'pet_detail', 'pet_bath', 'pet_locker', 'evolution',
+  'hero_hq', 'hero_forge', 'hero-forge', 'profile'
+]);
+const STORY_VIEWS = new Set([
+  'bedtime_sanctuary', 'bedtime-sanctuary', 'bedtime_story', 'bedtime-story',
+  'storybook', 'story_library', 'picture_books'
+]);
+const LOG_VIEWS = new Set([
+  'parent_portal', 'hero_hq', 'hero_forge', 'hero-forge', 'profile'
+]);
+
+export function ensureViewDataListeners(activeView) {
+  if (!activeView) return;
+  if (INVENTORY_VIEWS.has(activeView)) {
+    walletService?.ensureInventory?.();
+  }
+  if (STORY_VIEWS.has(activeView)) {
+    ensureDomain('bedtime_stories');
+  }
+  if (LOG_VIEWS.has(activeView)) {
+    ensureDomain('task_logs');
+  }
 }
 
 export const domainSyncService = {

@@ -241,7 +241,10 @@ console.log('🧪 Running Persistent Firestore Cache & Phased Boot Sync Verifica
   const htmlCached = renderTopHeader();
   assert.ok(htmlCached.includes('345'), 'TopHeader renders IndexedDB-cached coins during boot');
   assert.ok(htmlCached.includes('88'), 'TopHeader renders IndexedDB-cached points during boot');
-  assert.ok(htmlCached.includes('id="ledger-reconnecting-pill"'), 'TopHeader keeps #ledger-reconnecting-pill visible until server snapshot confirms');
+  assert.ok(
+    htmlCached.includes('id="header-sync-status-pill"') && htmlCached.includes('data-sync-status-kind="reconnecting"'),
+    'TopHeader keeps reconnecting status pill visible until server snapshot confirms'
+  );
 
   // Server snapshot confirms freshness -> pill disappears
   walletService._injectSnapshotForTest({
@@ -255,9 +258,9 @@ console.log('🧪 Running Persistent Firestore Cache & Phased Boot Sync Verifica
   });
   const htmlLive = renderTopHeader();
   assert.ok(htmlLive.includes('350'), 'TopHeader updates to confirmed server coins');
-  assert.equal(htmlLive.includes('id="ledger-reconnecting-pill"'), false, 'TopHeader hides #ledger-reconnecting-pill once live');
+  assert.equal(htmlLive.includes('id="header-sync-status-pill"'), false, 'TopHeader hides reconnecting status pill once live');
   walletService._resetForTest();
-  console.log('  ✅ 6. Cached balance display + #ledger-reconnecting-pill lifecycle verified');
+  console.log('  ✅ 6. Cached balance display + reconnecting status pill lifecycle verified');
 }
 
 // ---------------------------------------------------------------------------
