@@ -7,6 +7,7 @@ import { speakRex } from './voiceService.js';
 import confetti from 'canvas-confetti';
 import { ignoreExpectedError } from './telemetryService.js';
 import { isWebGLSupported } from '../utils/webglSupport.js';
+import { resolveCustomPet, buildCustomPet3DProfile } from '../state/petProfileResolver.js';
 
 export { isWebGLSupported };
 
@@ -203,8 +204,13 @@ export const PETS_3D_CATALOG = {
   }
 };
 
-export function getPet3DProfile(petId) {
-  const normId = String(petId || 'rex').toLowerCase();
+export function getPet3DProfile(petOrId, customPets = null) {
+  const customPet = resolveCustomPet(petOrId, customPets);
+  if (customPet) {
+    return buildCustomPet3DProfile(customPet);
+  }
+  const rawId = (petOrId && typeof petOrId === 'object') ? (petOrId.id ?? petOrId.key ?? 'rex') : petOrId;
+  const normId = String(rawId || 'rex').toLowerCase();
   if (normId.includes('aqua') || normId.includes('drake')) return PETS_3D_CATALOG.aqua;
   if (normId.includes('bella') || normId.includes('bunny')) return PETS_3D_CATALOG.bella;
   if (normId.includes('barnaby') || normId.includes('bear')) return PETS_3D_CATALOG.barnaby;
@@ -221,12 +227,13 @@ export class Pet3DInteractiveCanvas {
   constructor(canvasElement, options = {}) {
     this.canvas = canvasElement;
     this.ctx = canvasElement.getContext('2d');
-    this.petId = options.petId || 'rex';
+    this.pet = options.pet || null;
+    this.petId = options.petId || (this.pet && this.pet.id) || 'rex';
     this.stage = options.stage || 1;
     this.mode = options.mode || 'sanctuary'; // 'sanctuary', 'bath', 'evolution', 'hq'
     this.onAction = options.onAction || (() => {});
 
-    this.profile = getPet3DProfile(this.petId);
+    this.profile = getPet3DProfile(this.pet || this.petId);
     this.stageData = this.profile.stages[this.stage] || this.profile.stages[1];
 
     // 3D Transform & Physics State

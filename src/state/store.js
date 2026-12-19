@@ -14,6 +14,11 @@ import { CURRENCIES } from '../../shared/ledger/currencies.js';
 import { activityTxnId, getTaskAliasGroup } from '../../shared/ledger/ids.js';
 import { mergeCustomPets, buildPetList, findCustomPet, resolvePet, isKnownPetId } from './customPets.js';
 import {
+  registerCustomPetsProvider,
+  sanitizeCustomVoiceLines,
+  evaluateCustomPetHabitSynergy
+} from './petProfileResolver.js';
+import {
   sanitizeInterests,
   sanitizeReadingLevel,
   sanitizeFocusHabits,
@@ -3916,12 +3921,24 @@ class Store {
       }
     });
 
-    // Factor in Pet Gear Stat Buffs
+    // Factor in Pet Gear Stat Buffs & Custom Pet Assigned Habit Synergy
     const petBuffs = this.getActivePetGearBuffs ? this.getActivePetGearBuffs(currentHero.activePetId) : { coin_boost: 0, xp_boost: 0 };
-    const bonusCoins = petBuffs.coin_boost > 0 ? Math.ceil((habit.coins || 10) * (petBuffs.coin_boost / 100)) : 0;
+    const activePet = this.getActivePet ? this.getActivePet() : null;
+    const habitSynergy = evaluateCustomPetHabitSynergy(activePet, habit.id, habit.title, aliases, habit.coins || 10);
+    const gearBonusCoins = petBuffs.coin_boost > 0 ? Math.ceil((habit.coins || 10) * (petBuffs.coin_boost / 100)) : 0;
+    const bonusCoins = gearBonusCoins + habitSynergy.bonusCoins;
     const finalCoins = (habit.coins || 10) + bonusCoins;
     const bonusXP = petBuffs.xp_boost > 0 ? Math.ceil((habit.xp || 15) * (petBuffs.xp_boost / 100)) : 0;
     const finalXP = (habit.xp || 15) + bonusXP;
+    completionLog.coinsAwarded = finalCoins;
+    if (habitSynergy.matched) {
+      completionLog.customPetSynergy = {
+        petId: String(activePet.id),
+        petName: habitSynergy.petName,
+        habitLabel: habitSynergy.habitLabel,
+        bonusCoins: habitSynergy.bonusCoins
+      };
+    }
 
     // 🪙 Tokens, Hero XP, and Pet Sparks are auto-issued immediately
     currentHero.coins += finalCoins;
@@ -3962,7 +3979,10 @@ class Store {
       status: 'pending'
     });
 
-    const buffMsg = bonusCoins > 0 ? ` (Includes +${bonusCoins} Pet Gear Buff! 🐾)` : '';
+    const buffParts = [];
+    if (gearBonusCoins > 0) buffParts.push(`+${gearBonusCoins} Pet Gear Buff! 🐾`);
+    if (habitSynergy.matched) buffParts.push(`+${habitSynergy.bonusCoins} ${habitSynergy.petName} Habit Synergy! ✨`);
+    const buffMsg = buffParts.length > 0 ? ` (Includes ${buffParts.join(' & ')})` : '';
     this.logAction(`${currentHero.name} logged '${habit.title}'`, `+${finalCoins} Tokens 🪙 auto-issued${buffMsg}. (${habit.points} Points ⭐ pending Parent Approval)`);
     this.showReward(
       `Habit Logged!`,
@@ -4074,12 +4094,24 @@ class Store {
       }
     });
 
-    // Factor in Pet Gear Stat Buffs
+    // Factor in Pet Gear Stat Buffs & Custom Pet Assigned Habit Synergy
     const petBuffs = this.getActivePetGearBuffs ? this.getActivePetGearBuffs(currentHero.activePetId) : { coin_boost: 0, xp_boost: 0 };
-    const bonusCoins = petBuffs.coin_boost > 0 ? Math.ceil((task.coins || 15) * (petBuffs.coin_boost / 100)) : 0;
+    const activePet = this.getActivePet ? this.getActivePet() : null;
+    const habitSynergy = evaluateCustomPetHabitSynergy(activePet, task.id, task.title, aliases, task.coins || 15);
+    const gearBonusCoins = petBuffs.coin_boost > 0 ? Math.ceil((task.coins || 15) * (petBuffs.coin_boost / 100)) : 0;
+    const bonusCoins = gearBonusCoins + habitSynergy.bonusCoins;
     const finalCoins = (task.coins || 15) + bonusCoins;
     const bonusXP = petBuffs.xp_boost > 0 ? Math.ceil((task.xp || 20) * (petBuffs.xp_boost / 100)) : 0;
     const finalXP = (task.xp || 20) + bonusXP;
+    completionLog.coinsAwarded = finalCoins;
+    if (habitSynergy.matched) {
+      completionLog.customPetSynergy = {
+        petId: String(activePet.id),
+        petName: habitSynergy.petName,
+        habitLabel: habitSynergy.habitLabel,
+        bonusCoins: habitSynergy.bonusCoins
+      };
+    }
 
     // 🪙 Tokens, Hero XP, and Pet Sparks are auto-issued immediately
     currentHero.coins += finalCoins;
@@ -4121,7 +4153,10 @@ class Store {
       status: 'pending'
     });
 
-    const buffMsg = bonusCoins > 0 ? ` (Includes +${bonusCoins} Pet Gear Buff! 🐾)` : '';
+    const buffParts = [];
+    if (gearBonusCoins > 0) buffParts.push(`+${gearBonusCoins} Pet Gear Buff! 🐾`);
+    if (habitSynergy.matched) buffParts.push(`+${habitSynergy.bonusCoins} ${habitSynergy.petName} Habit Synergy! ✨`);
+    const buffMsg = buffParts.length > 0 ? ` (Includes ${buffParts.join(' & ')})` : '';
     this.logAction(`${currentHero.name} finished '${task.title}'`, `+${finalCoins} Tokens 🪙 auto-issued${buffMsg}. (${task.points} Points ⭐ pending Parent Approval)`);
     this.showReward(
       `Chore Done: ${task.title}!`,
@@ -15164,8 +15199,29 @@ class Store {
     return this.state.parentSettings.companionPhrases;
   }
 
-  pickRandomCompanionPhrase() {
-    const phrases = this.getCompanionPhrases();
+  pickRandomCompanionPhrase(options = {}) {
+    const basePhrases = this.getCompanionPhrases();
+    const activePet = this.getActivePet ? this.getActivePet() : null;
+    const customLines = activePet?.isCustom
+      ? sanitizeCustomVoiceLines(activePet.customVoiceLines).map((text, idx) => ({
+          id: `custom_${activePet.id}_${idx}`,
+          category: idx === 1 ? 'bedtime' : 'custom',
+          text,
+          isCustomVoiceLine: true
+        }))
+      : [];
+
+    let phrases = [...customLines, ...basePhrases];
+    if (options && options.category === 'bedtime') {
+      const bedtimeCustom = customLines.filter((p) => p.category === 'bedtime');
+      if (bedtimeCustom.length > 0) {
+        phrases = bedtimeCustom;
+      } else {
+        const bedtimeBase = basePhrases.filter((p) => p.category === 'bedtime');
+        if (bedtimeBase.length > 0) phrases = bedtimeBase;
+      }
+    }
+
     if (phrases.length === 0) {
       return { id: 'cp_fallback', text: 'Rawr! You are doing an amazing job today, Little Hero!' };
     }
@@ -15397,6 +15453,7 @@ class Store {
 }
 
 export const store = attachLedgerBridge(new Store());
+registerCustomPetsProvider(() => store?.state?.customPets || []);
 
 // When deferred catalogs load later (e.g. when a lazy view opens), hydrate any
 // parent-created custom items saved in state into the newly registered catalogs.

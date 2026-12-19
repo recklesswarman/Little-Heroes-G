@@ -777,8 +777,11 @@ export const SANCTUARY_TREATS = [
 ];
 
 export function normalizePetArchetype(archetype) {
-  const raw = String(archetype || 'dino').toLowerCase().trim();
+  const rawVal = (archetype && typeof archetype === 'object') ? archetype.archetype : archetype;
+  const raw = String(rawVal || 'dino').toLowerCase().trim();
   if (raw === 'dragon' || raw === 'mystics') return 'mystic';
+  if (raw === 'robot') return 'mech';
+  if (raw === 'dinosaur') return 'dino';
   return PET_ARCHETYPES[raw] ? raw : 'dino';
 }
 
