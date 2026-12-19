@@ -178,7 +178,7 @@ hq.equippedFurniture = {
 if (hq.placedFurniture) {
   hq.placedFurniture = { ...hq.equippedFurniture };
 }
-if (hero.heroHQ) {
+if (hero.heroHQ && typeof hero.heroHQ === 'object') {
   hero.heroHQ.equippedFurniture = { ...hq.equippedFurniture };
   if (hero.heroHQ.placedFurniture) {
     hero.heroHQ.placedFurniture = { ...hq.equippedFurniture };
@@ -188,6 +188,9 @@ if (hero.heroHQ) {
   }
 }
 state.heroHQ.equippedFurniture = { ...hq.equippedFurniture };
+if (state.heroHQ.placedFurniture) {
+  state.heroHQ.placedFurniture = { ...hq.equippedFurniture };
+}
 state.heroHQ.unlockedFurnitureIds = (state.heroHQ.unlockedFurnitureIds || []).filter((id) => id !== CANARY_BED_LOCKED_ID);
 if (hero.heroHQ) {
   hero.heroHQ.equippedFurniture = { ...hq.equippedFurniture };
