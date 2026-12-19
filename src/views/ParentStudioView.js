@@ -16,7 +16,7 @@ import {
   BIOME_PLACEMENT_PRESETS
 } from '../data/worldMapData.js';
 import { renderIcon, renderIconButton } from '../utils/icon.js';
-import { announceStatus } from '../utils/ariaControls.js';
+import { announceStatus, renderToggleGroup } from '../utils/ariaControls.js';
 
 function flashFeedback(id, text, { error = false, ms = 3500 } = {}) {
   announceStatus(text, { politeness: error ? 'assertive' : 'polite' });
@@ -730,32 +730,37 @@ export function renderParentStudioContent() {
                 <!-- Lighting for 3D models -->
                 <div class="w-full p-2 bg-slate-800/60 rounded-xl border border-slate-700/60 flex items-center justify-between gap-2">
                   <span class="text-[10px] font-bold text-cyan-300 uppercase">Lighting:</span>
-                  <div class="flex items-center gap-1">
-                    ${Object.entries(LIGHTING_PRESETS).map(([key, p]) => `
-                      <button type="button" class="studio-lighting-btn px-2 py-1 min-h-[32px] rounded-lg text-[10px] font-black border ${studioLighting === key ? 'bg-amber-400 text-slate-950 border-amber-300' : 'bg-slate-900 text-slate-300 border-slate-700'}" data-lighting="${key}">${p.label}</button>
-                    `).join('')}
-                  </div>
+                  ${renderToggleGroup({
+                    ariaLabel: 'Studio lighting preset',
+                    className: 'flex items-center gap-1',
+                    items: Object.entries(LIGHTING_PRESETS).map(([key, p]) => ({
+                      pressed: studioLighting === key,
+                      className: `studio-lighting-btn px-2 py-1 min-h-[32px] rounded-lg text-[10px] font-black border ${studioLighting === key ? 'bg-amber-400 text-slate-950 border-amber-300' : 'bg-slate-900 text-slate-300 border-slate-700'}`,
+                      dataAttrs: { 'data-lighting': key },
+                      content: escapeHtml(p.label)
+                    }))
+                  })}
                 </div>
 
                 <!-- Superhero Dye Swatch -->
                 <div class="w-full p-2 bg-slate-800/60 rounded-xl border border-slate-700/60 flex items-center justify-between">
                   <span class="text-[10px] font-bold text-cyan-300 uppercase">Dye Color:</span>
-                  <div class="flex flex-wrap items-center gap-1">
-                    ${COLOR_DYES.map(dye => {
+                  ${renderToggleGroup({
+                    ariaLabel: 'Hero gear dye color',
+                    className: 'flex flex-wrap items-center gap-1',
+                    items: COLOR_DYES.map((dye) => {
                       const isDyeActive = studioSelectedDye === dye.hex;
-                      return `
-                      <button 
-                        type="button"
-                        class="studio-dye-btn w-5 h-5 rounded-full border transition-transform hover:scale-115 active:scale-95 shadow-sm flex items-center justify-center ${isDyeActive ? 'border-white ring-2 ring-cyan-400 scale-110' : 'border-white/30'}"
-                        style="background-color: ${dye.hex};"
-                        data-hex="${dye.hex}"
-                        title="${dye.name}"
-                      >
-                        ${isDyeActive ? '<span class="text-white text-[8px] font-black">✓</span>' : ''}
-                      </button>
-                      `;
-                    }).join('')}
-                  </div>
+                      return {
+                        pressed: isDyeActive,
+                        className: `studio-dye-btn w-5 h-5 rounded-full border transition-transform hover:scale-115 active:scale-95 shadow-sm flex items-center justify-center ${isDyeActive ? 'border-white ring-2 ring-cyan-400 scale-110' : 'border-white/30'}`,
+                        style: `background-color: ${dye.hex};`,
+                        dataAttrs: { 'data-hex': dye.hex },
+                        ariaLabel: `${dye.name} dye color`,
+                        title: dye.name,
+                        content: isDyeActive ? '<span class="text-white text-[8px] font-black" aria-hidden="true">✓</span>' : ''
+                      };
+                    })
+                  })}
                 </div>
 
                 <!-- Poses -->
@@ -2332,13 +2337,15 @@ export function attachParentStudioListeners() {
           activeStudioCanvasInstance.setGearColor(studioSelectedSocket, hex);
         }
         document.querySelectorAll('.studio-dye-btn').forEach(b => {
-          b.classList.remove('border-white', 'ring-2', 'ring-amber-400', 'scale-110');
+          b.setAttribute('aria-pressed', 'false');
+          b.classList.remove('border-white', 'ring-2', 'ring-cyan-400', 'ring-amber-400', 'scale-110');
           b.classList.add('border-white/30');
           b.innerHTML = '';
         });
+        btn.setAttribute('aria-pressed', 'true');
         btn.classList.remove('border-white/30');
         btn.classList.add('border-white', 'ring-2', 'ring-amber-400', 'scale-110');
-        btn.innerHTML = '<span class="text-white text-[10px] font-black drop-shadow-sm">✓</span>';
+        btn.innerHTML = '<span class="text-white text-[10px] font-black drop-shadow-sm" aria-hidden="true">✓</span>';
       });
     });
 
