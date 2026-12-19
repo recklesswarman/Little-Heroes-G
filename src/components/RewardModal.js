@@ -154,20 +154,30 @@ export function renderRewardModal() {
             ${escapeHtml(reward.message) || 'You completed an awesome heroic adventure! Keep up the great work!'}
           </p>
 
-          <!-- Reward Value / Habit Coins (Glass Pill) -->
-          ${
-            reward.coins > 0 || reward.xp > 0
-              ? `
+          <!-- Reward Value Pill -->
+          ${(() => {
+            const hasCoins =
+              reward.coins > 0 ||
+              (typeof reward.coins === 'string' && reward.coins.trim() !== '' && Number(reward.coins) !== 0);
+            const hasXp = reward.xp > 0;
+            if (!hasCoins && !hasXp) return '';
+            return `
             <div class="glass-pill rounded-full px-5 sm:px-6 py-2.5 flex items-center justify-center gap-3 mb-6 border border-secondary/30 shrink-0">
-              <div class="bg-secondary text-on-secondary rounded-full p-1 flex items-center justify-center shadow-inner">
-                ${renderIcon('generating_tokens', { className: 'text-base sm:text-lg', filled: true })}
-              </div>
-              <span class="font-headline text-xl sm:text-2xl text-secondary font-black">+${escapeHtml(reward.coins || 50)}</span>
-              <span class="font-headline text-xs sm:text-sm text-on-surface font-bold uppercase tracking-wider">Habit Coins</span>
               ${
-                reward.xp > 0
+                hasCoins
                   ? `
-                <div class="w-px h-5 bg-white/20"></div>
+                <div class="bg-secondary text-on-secondary rounded-full p-1 flex items-center justify-center shadow-inner">
+                  ${renderIcon('generating_tokens', { className: 'text-base sm:text-lg', filled: true })}
+                </div>
+                <span class="font-headline text-xl sm:text-2xl text-secondary font-black">+${escapeHtml(reward.coins)}</span>
+                <span class="font-headline text-xs sm:text-sm text-on-surface font-bold uppercase tracking-wider">Habit Coins</span>
+              `
+                  : ''
+              }
+              ${hasCoins && hasXp ? '<div class="w-px h-5 bg-white/20"></div>' : ''}
+              ${
+                hasXp
+                  ? `
                 <div class="flex items-center gap-1 text-primary font-headline text-xs sm:text-sm font-black">
                   ${renderIcon('bolt', { className: 'text-base' })}
                   +${escapeHtml(reward.xp)} XP
@@ -176,9 +186,8 @@ export function renderRewardModal() {
                   : ''
               }
             </div>
-          `
-              : ''
-          }
+          `;
+          })()}
 
           <div class="flex flex-col gap-3 w-full">
             <!-- Interactive Celebration Star Popping Mini-Game -->

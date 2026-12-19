@@ -7758,7 +7758,12 @@ export function attachParentPortalListeners() {
               voiceLine: voiceVal.trim() || 'Welcome to our secret hero landmark!'
             };
             store.addCustomWorldLandmark(landmarkToPublish);
-            store.showReward('3D Landmark Placed on Island!', `Created ${landmarkToPublish.name} in ${preset.name}!`, 0, 0);
+            store.showNotice({
+              title: '3D Landmark Placed on Island!',
+              message: `Created ${landmarkToPublish.name} in ${preset.name}!`,
+              tone: 'success',
+              icon: 'check_circle'
+            });
           } else {
             const biomeSelect = document.getElementById('studio-stash-biome-select')?.value || 'whispering_meadows';
             const coinsVal = Number(document.getElementById('studio-stash-coins-slider')?.value) || studioItemPrice || 100;
@@ -7774,7 +7779,12 @@ export function attachParentPortalListeners() {
               coordinates: { x: (Math.random() - 0.5) * 36, y: 2, z: (Math.random() - 0.5) * 36 }
             };
             store.placeParentWorldChest(stashToPublish);
-            store.showReward('Secret Stash Placed on 3D Map!', `Hidden with a ${stashToPublish.requiredStreak}-day streak requirement!`, 0, 0);
+            store.showNotice({
+              title: 'Secret Stash Placed on 3D Map!',
+              message: `Hidden with a ${stashToPublish.requiredStreak}-day streak requirement!`,
+              tone: 'success',
+              icon: 'check_circle'
+            });
           }
         }
 

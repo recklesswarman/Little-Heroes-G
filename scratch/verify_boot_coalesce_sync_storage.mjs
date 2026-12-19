@@ -29,7 +29,7 @@ console.log('🧪 Running boot coalesce, sync dedup, and storage trim checks...'
 // ---------------------------------------------------------------------------
 {
   const initialKeys = Object.keys(store.getState());
-  assert.equal(initialKeys.length, 78, 'Initial top-level key count must remain 78');
+  assert.equal(initialKeys.length, 79, 'Initial top-level key count must remain 79');
   const defaultRaw = store._serializeStateForLocalStorage(store.getState());
   const defaultBytes = Buffer.byteLength(defaultRaw, 'utf8');
   const defaultKiB = defaultBytes / 1024;

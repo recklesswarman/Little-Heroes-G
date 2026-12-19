@@ -687,6 +687,9 @@ const defaultState = {
   // Reward celebration modal
   rewardModal: null,
 
+  // Non-celebratory feedback notice (modal in kid views, top banner in Parent Portal)
+  feedbackNotice: null,
+
   // Mystery Surprise Unboxing (Glowing Egg / Treasure Chest)
   mysterySurprise: null,
 
@@ -2375,6 +2378,9 @@ class Store {
           col.victoryReward = null;
         }
       }
+      if (this.state.activeView === 'parent_portal' && targetView !== 'parent_portal') {
+        this.state.feedbackNotice = null;
+      }
       this.state.previousView = this.state.activeView;
       this.state.activeView = targetView;
       if (params.petId) this.state.selectedPetDetailId = params.petId;
@@ -2698,14 +2704,14 @@ class Store {
     }
     if ((this.state.selectedHero.coins || 0) < PET_PRICE_COINS) {
       Sound.hit();
-      this.showReward(
-        'Need More Habit Coins! 🪙',
-        `You need ${PET_PRICE_COINS} Habit Coins to unlock this companion. Keep completing habits to earn more!`,
-        0,
-        0,
-        null,
-        'lock'
-      );
+      const currentCoins = this.state.selectedHero.coins || 0;
+      this.showNotice({
+        title: 'Need More Habit Coins!',
+        message: `You need ${PET_PRICE_COINS} Habit Coins to unlock this companion. Keep completing habits to earn more!`,
+        tone: 'warning',
+        icon: 'generating_tokens',
+        pill: `You have ${currentCoins} · Need ${PET_PRICE_COINS} Habit Coins`
+      });
       return false;
     }
     const pet = resolvePet(this.getAllPets(), id);
@@ -3017,7 +3023,14 @@ class Store {
 
     if (this.state.selectedHero.coins < theme.costCoins) {
       Sound.hit();
-      this.showReward('Need More Tokens!', `You need ${theme.costCoins - this.state.selectedHero.coins} more Habit Tokens to unlock this profile theme!`, 0, 0, null, 'palette');
+      const currentCoins = this.state.selectedHero.coins || 0;
+      this.showNotice({
+        title: 'Need More Tokens!',
+        message: `You need ${theme.costCoins - currentCoins} more Habit Tokens to unlock this profile theme!`,
+        tone: 'warning',
+        icon: 'palette',
+        pill: `You have ${currentCoins} · Need ${theme.costCoins} Habit Tokens`
+      });
       return;
     }
 
@@ -3464,27 +3477,23 @@ class Store {
       // Per requirements: All habits remain clickable, but when pending approval:
       // - NO duplicate tokens auto-issued until parent approves original request first
       Sound.click();
-      this.showReward(
-        'Waiting for Parent Sign-Off',
-        `"${habit.title}" is currently pending review in the Parent Portal! Once approved, your Gold Points ⭐ will be credited!`,
-        0,
-        0,
-        null,
-        'hourglass_top'
-      );
+      this.showNotice({
+        title: 'Waiting for Parent Sign-Off',
+        message: `"${habit.title}" is currently pending review in the Parent Portal! Once approved, your Gold Points will be credited.`,
+        tone: 'info',
+        icon: 'hourglass_top'
+      });
       return;
     }
 
     if (this.hasTaskPaidOutToday(habit.id, heroId)) {
       Sound.click();
-      this.showReward(
-        'Already Done Today!',
-        `"${habit.title}" already earned its reward today. Come back tomorrow for more! 🌅`,
-        0,
-        0,
-        null,
-        'event_available'
-      );
+      this.showNotice({
+        title: 'Already Done Today!',
+        message: `"${habit.title}" already earned its reward today. Come back tomorrow for more!`,
+        tone: 'info',
+        icon: 'event_available'
+      });
       return;
     }
 
@@ -3623,27 +3632,23 @@ class Store {
 
     if (isPending) {
       Sound.click();
-      this.showReward(
-        'Waiting for Parent Sign-Off',
-        `"${task.title}" is currently pending review in the Parent Portal! Once approved, your Gold Points ⭐ will be credited!`,
-        0,
-        0,
-        null,
-        'hourglass_top'
-      );
+      this.showNotice({
+        title: 'Waiting for Parent Sign-Off',
+        message: `"${task.title}" is currently pending review in the Parent Portal! Once approved, your Gold Points will be credited.`,
+        tone: 'info',
+        icon: 'hourglass_top'
+      });
       return;
     }
 
     if (this.isOncePerDayChore(task.id) && this.hasTaskPaidOutToday(task.id, heroId)) {
       Sound.click();
-      this.showReward(
-        'Already Done Today!',
-        `"${task.title}" already earned its reward today. Come back tomorrow for more! 🌅`,
-        0,
-        0,
-        null,
-        'event_available'
-      );
+      this.showNotice({
+        title: 'Already Done Today!',
+        message: `"${task.title}" already earned its reward today. Come back tomorrow for more!`,
+        tone: 'info',
+        icon: 'event_available'
+      });
       return;
     }
 
@@ -3919,16 +3924,14 @@ class Store {
 
     if (this.isChoreClosedForNow(task.id, heroId)) {
       const waiting = this.isTaskPendingApproval(task.id, heroId);
-      this.showReward(
-        waiting ? 'Waiting for Parent Sign-Off' : 'Already Done Today!',
-        waiting
+      this.showNotice({
+        title: waiting ? 'Waiting for Parent Sign-Off' : 'Already Done Today!',
+        message: waiting
           ? `"${task.title}" is waiting for a parent to check it. Once it's approved you can do it again!`
-          : `"${task.title}" already earned its reward today. Come back tomorrow for more! 🌅`,
-        0,
-        0,
-        null,
-        'event_available'
-      );
+          : `"${task.title}" already earned its reward today. Come back tomorrow for more!`,
+        tone: 'info',
+        icon: waiting ? 'hourglass_top' : 'event_available'
+      });
       return { alreadyDone: true };
     }
 
@@ -6765,14 +6768,13 @@ class Store {
     const cost = 15;
     if (hero.coins < cost) {
       Sound.hit();
-      this.showReward(
-        'Need 15 Habit Tokens! 🧺',
-        `You need 15 Tokens 🪙 to host a Group Treat Picnic! Complete a chore or brush teeth to earn more tokens!`,
-        0,
-        0,
-        null,
-        'shopping_basket'
-      );
+      this.showNotice({
+        title: 'Need 15 Habit Tokens!',
+        message: `You need ${cost} Habit Tokens to host a Group Treat Picnic! Complete a chore or brush teeth to earn more tokens.`,
+        tone: 'warning',
+        icon: 'shopping_basket',
+        pill: `You have ${hero.coins || 0} · Need ${cost} Habit Tokens`
+      });
       return false;
     }
 
@@ -6825,14 +6827,13 @@ class Store {
 
     if (hero.coins < cost) {
       Sound.hit();
-      this.showReward(
-        'Need 5 Habit Tokens! 🍎',
-        `You need 5 Tokens 🪙 for a crunchy snack treat! Complete a chore to earn tokens!`,
-        0,
-        0,
-        null,
-        'nutrition'
-      );
+      this.showNotice({
+        title: 'Need 5 Habit Tokens!',
+        message: `You need ${cost} Habit Tokens for a crunchy snack treat! Complete a chore to earn more tokens.`,
+        tone: 'warning',
+        icon: 'nutrition',
+        pill: `You have ${hero.coins || 0} · Need ${cost} Habit Tokens`
+      });
       return false;
     }
 
@@ -7105,14 +7106,15 @@ class Store {
 
     if (this.state.selectedHero.points < reward.costPoints) {
       Sound.hit();
-      this.showReward(
-        'Need More Gold Points!',
-        `You have ${this.state.selectedHero.points} Points. Complete more Task Forest chores and have a parent verify them to earn ${reward.costPoints} Points!`,
-        0,
-        0,
-        reward.image,
-        reward.icon
-      );
+      const currentPoints = this.state.selectedHero.points || 0;
+      this.showNotice({
+        title: 'Need More Gold Points!',
+        message: `You have ${currentPoints} Points. Complete more Task Forest chores and have a parent verify them to earn ${reward.costPoints} Points!`,
+        tone: 'warning',
+        icon: reward.icon || 'stars',
+        image: reward.image || null,
+        pill: `You have ${currentPoints} · Need ${reward.costPoints} Gold Points`
+      });
       return;
     }
 
@@ -7167,14 +7169,14 @@ class Store {
     const price = this.getGearPrice(item);
     if ((this.state.selectedHero.coins || 0) < price) {
       Sound.hit();
-      this.showReward(
-        'Need More Habit Coins! 🪙',
-        `You need ${price} Habit Coins to unlock ${item.name || 'this gear'}. Keep completing habits!`,
-        0,
-        0,
-        null,
-        'lock'
-      );
+      const currentCoins = this.state.selectedHero.coins || 0;
+      this.showNotice({
+        title: 'Need More Habit Coins!',
+        message: `You need ${price} Habit Coins to unlock ${item.name || 'this gear'}. Keep completing habits!`,
+        tone: 'warning',
+        icon: 'lock',
+        pill: `You have ${currentCoins} · Need ${price} Habit Coins`
+      });
       return false;
     }
     if (!this.state.inventory) this.state.inventory = [];
@@ -7309,24 +7311,24 @@ class Store {
     const checkDualBalances = () => {
       if (currentCoins < coinCost) {
         Sound.deny();
-        this.showReward(
-          'Not Enough Habit Tokens!',
-          `You need ${coinCost - currentCoins} more Habit Tokens for ${item.title || item.name}!`,
-          0,
-          0,
-          item.image
-        );
+        this.showNotice({
+          title: 'Not Enough Habit Tokens!',
+          message: `You need ${coinCost - currentCoins} more Habit Tokens for ${item.title || item.name}! Complete a quest to earn more tokens.`,
+          tone: 'warning',
+          icon: 'generating_tokens',
+          pill: `You have ${currentCoins} · Need ${coinCost} Habit Tokens`
+        });
         return { ok: false, reason: 'Insufficient coins' };
       }
       if (sparkCost > 0 && currentSparks < sparkCost) {
         Sound.deny();
-        this.showReward(
-          'Not Enough Pet Sparks!',
-          `You need ${sparkCost - currentSparks} more Pet Sparks ⚡ for ${item.title || item.name}!`,
-          0,
-          0,
-          item.image
-        );
+        this.showNotice({
+          title: 'Not Enough Pet Sparks!',
+          message: `You need ${sparkCost - currentSparks} more Pet Sparks for ${item.title || item.name}!`,
+          tone: 'warning',
+          icon: 'bolt',
+          pill: `You have ${currentSparks} · Need ${sparkCost} Pet Sparks`
+        });
         return { ok: false, reason: 'Insufficient sparks' };
       }
       return { ok: true };
@@ -7672,7 +7674,12 @@ class Store {
 
     if (remaining <= 0) {
       Sound.deny();
-      this.showReward('Out of Treats!', 'No servings remaining for this snack! Buy more in the Hero Shop.', 0, 0, null, 'nutrition');
+      this.showNotice({
+        title: 'Out of Treats!',
+        message: 'No servings remaining for this snack! Buy more in the Hero Shop.',
+        tone: 'warning',
+        icon: 'nutrition'
+      });
       return { success: false, reason: 'Out of treats' };
     }
 
@@ -8771,14 +8778,13 @@ class Store {
 
     const activePet = this.getActivePet();
     if (activePet.energy < game.energyCost) {
-      this.showReward(
-        'Pet Needs Energy!',
-        'Feed snacks or let your pet rest to restore energy before playing!',
-        0,
-        0,
-        activePet.avatar,
-        'battery_low'
-      );
+      this.showNotice({
+        title: 'Pet Needs Energy!',
+        message: 'Feed snacks or let your pet rest to restore energy before playing!',
+        tone: 'warning',
+        icon: 'battery_low',
+        image: activePet.avatar || null
+      });
       return;
     }
 
@@ -9320,8 +9326,41 @@ class Store {
     }
   }
 
+  showNotice(options = {}) {
+    const opts = typeof options === 'string' ? { message: options } : (options || {});
+    const allowedTones = new Set(['info', 'warning', 'error', 'success']);
+    const tone = allowedTones.has(opts.tone) ? opts.tone : 'info';
+    this.state.feedbackNotice = {
+      title: opts.title || 'Notice',
+      message: opts.message || '',
+      tone,
+      icon: opts.icon || null,
+      image: opts.image || null,
+      pill: opts.pill || null,
+      buttonLabel: opts.buttonLabel || 'OK, Got It',
+      originView: this.state.activeView || 'dashboard'
+    };
+    this.notify();
+  }
+
+  closeNotice() {
+    if (!this.state.feedbackNotice) return;
+    this.state.feedbackNotice = null;
+    this.notify();
+  }
+
   showReward(title, message, coins = 0, xp = 0, image = null, icon = null) {
     if (this._suppressRewardModal) return;
+    if (this.state.activeView === 'parent_portal') {
+      this.showNotice({
+        title,
+        message,
+        tone: 'info',
+        icon: icon || 'info',
+        image
+      });
+      return;
+    }
     this.state.rewardModal = { title, message, coins, xp, image, icon };
     this.notify();
   }
@@ -10393,6 +10432,7 @@ class Store {
         'selectedAdventureGameId',
         'petSelectionModal',
         'rewardModal',
+        'feedbackNotice',
         'mysterySurprise',
         'activeHygieneReminder',
         'activeUnboxingCrateId',
@@ -12340,14 +12380,14 @@ class Store {
     if (!treat || treat.costCoins <= 0) return false;
     if ((this.state.selectedHero.coins || 0) < treat.costCoins) {
       if (typeof Sound?.hit === 'function') Sound.hit();
-      this.showReward(
-        'Need More Habit Coins! 🪙',
-        `You need ${treat.costCoins} Habit Coins for a pack of ${treat.name}.`,
-        0,
-        0,
-        null,
-        'lock'
-      );
+      const currentCoins = this.state.selectedHero.coins || 0;
+      this.showNotice({
+        title: 'Need More Habit Coins!',
+        message: `You need ${treat.costCoins} Habit Coins for a pack of ${treat.name}.`,
+        tone: 'warning',
+        icon: 'lock',
+        pill: `You have ${currentCoins} · Need ${treat.costCoins} Habit Coins`
+      });
       return false;
     }
     this.state.selectedHero.coins -= treat.costCoins;
@@ -12379,14 +12419,12 @@ class Store {
       const stock = this.getTreatStock(treatId);
       if (stock <= 0) {
         if (typeof Sound?.hit === 'function') Sound.hit();
-        this.showReward(
-          'Out of Stock! 📦',
-          `You're out of ${treat.name}! Buy another pack for ${treat.costCoins} Habit Coins.`,
-          0,
-          0,
-          null,
-          'nutrition'
-        );
+        this.showNotice({
+          title: 'Out of Stock!',
+          message: `You're out of ${treat.name}! Buy another pack for ${treat.costCoins} Habit Coins.`,
+          tone: 'warning',
+          icon: 'nutrition'
+        });
         return { success: false, message: 'Out of stock for this treat!' };
       }
 

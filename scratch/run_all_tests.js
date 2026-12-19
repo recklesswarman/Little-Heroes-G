@@ -341,6 +341,8 @@ const testFiles = [
   'scratch/verify_shell_a11y_and_docked_companion.mjs',
   // In-app Calm Motion / reduced-motion toggle, CSS rules, and shared utility:
   'scratch/verify_reduced_motion.mjs',
+  // Separated non-celebratory feedbackNotice channel, Parent Portal banner, and zero-coin XP RewardModal:
+  'scratch/verify_feedback_notice_channel.mjs',
 ];
 
 const TIMEOUT_MS = 180000;

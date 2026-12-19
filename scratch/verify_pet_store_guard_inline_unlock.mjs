@@ -184,7 +184,7 @@ const buyFail = store.buyPet('7');
 check('buyPet with < 150 coins returns false', buyFail === false);
 check('buyPet with < 150 coins keeps pet locked', !store.isPetUnlocked('7'));
 check('buyPet with < 150 coins keeps activePetId unchanged', String(store.getState().selectedHero.activePetId) === '1');
-check('buyPet with < 150 coins shows insufficient-coins reward modal', Boolean(store.getState().rewardModal) && String(store.getState().rewardModal?.title || '').includes('Need More Habit Coins'));
+check('buyPet with < 150 coins shows insufficient-coins feedback notice and leaves rewardModal null', store.getState().rewardModal === null && Boolean(store.getState().feedbackNotice) && String(store.getState().feedbackNotice?.title || '').includes('Need More Habit Coins'));
 
 // 6. buyPet with >= 150 coins deducts 150 coins, unlocks, and equips
 state.selectedHero.coins = 200;

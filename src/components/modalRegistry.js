@@ -14,6 +14,7 @@ export { renderLiveRexShellPlaceholder };
 const LOADERS = {
   landing_auth: () => import('./LandingAuthModal.js'),
   reward: () => import('./RewardModal.js'),
+  feedback_notice: () => import('./FeedbackNoticeModal.js'),
   parent_lock: () => import('./ParentLockModal.js'),
   household_link: () => import('./HouseholdLinkModal.js'),
   pet_selection: () => import('./PetSelectionModal.js'),

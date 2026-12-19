@@ -135,7 +135,7 @@ const { store } = await import('../src/state/store.js');
 const state = store.getState();
 const stateKeys = Object.keys(state);
 
-check(stateKeys.length === 78, `Store state contains exactly 78 schema keys (found: ${stateKeys.length})`);
+check(stateKeys.length === 79, `Store state contains exactly 79 schema keys (found: ${stateKeys.length})`);
 
 const requiredKeys = [
   'isAuthenticated', 'isAuthReady', 'isHouseholdConfigured', 'householdSetupStep',
@@ -154,7 +154,7 @@ const requiredKeys = [
   'lastBrushedMorning', 'lastBrushedEvening', 'heroHQ', 'activeExpeditions',
   'expeditionHistory', 'unlockedArtifacts', 'expeditionModal', 'pendingApprovals',
   'resolvedApprovals', 'taskCompletionLogs', 'taskLedgerLogs', 'parentSettings',
-  'rewardModal', 'mysterySurprise', 'hygieneReminders', 'activeHygieneReminder',
+  'rewardModal', 'feedbackNotice', 'mysterySurprise', 'hygieneReminders', 'activeHygieneReminder',
   'liveRex', 'worldAdventureMap', 'bedtimeStoryLibrary', 'activeBedtimeStory',
   'bedtimeSanctuaryState', 'deletedHeroIds', 'deletedCustomItemIds', 'devices',
   // Meal planner (shared/mealPlan.js), synced in stateSnapshot.mealPlan
@@ -171,13 +171,13 @@ for (const key of requiredKeys) {
     missingKeys.push(key);
   }
 }
-check(allRequiredPresent, `All 78 required schema keys are present in store.state (missing: ${missingKeys.join(', ') || 'none'})`);
+check(allRequiredPresent, `All 79 required schema keys are present in store.state (missing: ${missingKeys.join(', ') || 'none'})`);
 
 // Verify transient key exclusion from cloud snapshot
 const transientKeys = [
   'isAuthenticated', 'isAuthReady', 'householdSetupStep', 'activeView',
   'previousView', 'selectedPetDetailId', 'selectedAdventureGameId',
-  'petSelectionModal', 'rewardModal', 'mysterySurprise', 'activeUnboxingCrateId',
+  'petSelectionModal', 'rewardModal', 'feedbackNotice', 'mysterySurprise', 'activeUnboxingCrateId',
   'activeDrawer', 'activeHygieneReminder', 'bossColosseum', 'aiQuests', 'heroAiQuestsMap'
 ];
 

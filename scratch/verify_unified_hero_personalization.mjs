@@ -112,10 +112,10 @@ test('resolveHeroPersonalization maps all three tiers deterministically and sani
   assert.equal(formatInterestEncouragement({ interests: [] }, 'workout'), '');
 });
 
-// 2. Store key count invariant (must remain exactly 78)
-test('store.getState() preserves the exact 78 top-level keys invariant', () => {
+// 2. Store key count invariant (must remain exactly 79)
+test('store.getState() preserves the exact 79 top-level keys invariant', () => {
   const keys = Object.keys(store.getState());
-  assert.equal(keys.length, 78, `Expected 78 top-level keys, found ${keys.length}`);
+  assert.equal(keys.length, 79, `Expected 79 top-level keys, found ${keys.length}`);
 });
 
 // 3. Synchronized tiers across addHero, editHero, completeOnboarding, skipOnboarding, setStoryProfile

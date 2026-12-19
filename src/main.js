@@ -538,6 +538,8 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
   const needsGiftCrate = hasPendingGiftCrate || Boolean(state.activeUnboxingCrateId);
 
   const rewardModalHtml = renderLazyModal('reward', Boolean(state.rewardModal) && activeView !== 'parent_portal', 'renderRewardModal');
+  const feedbackNoticeHtml = renderLazyModal('feedback_notice', Boolean(state.feedbackNotice), 'renderFeedbackNoticeModal');
+  const feedbackNoticeIsModal = activeView !== 'parent_portal' && typeof feedbackNoticeHtml === 'string' && feedbackNoticeHtml.trim() !== '';
   const parentLockHtml = loadedModal('parent_lock')?.renderParentLockModal() || '';
   const householdLinkHtml = loadedModal('household_link')?.renderHouseholdLinkModal() || '';
   const petSelectionHtml = renderLazyModal('pet_selection', Boolean(state.petSelectionModal?.isOpen), 'renderPetSelectionModal');
@@ -563,6 +565,7 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
   const giftCrateWidgetHtml = giftCrateMod ? giftCrateMod.renderGiftCrateWidget() : '';
   const giftCrateModalHtml = giftCrateMod ? giftCrateMod.renderGiftCrateModal() : '';
   modalOpenInLastRender =
+    feedbackNoticeIsModal ||
     [rewardModalHtml, parentLockHtml, householdLinkHtml, petSelectionHtml, onboardingWizardHtml,
       petLockerHtml, mysterySurpriseHtml, hygieneReminderHtml, giftCrateModalHtml]
       .some((html) => typeof html === 'string' && html.trim() !== '') ||
@@ -582,6 +585,7 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
     navHtml: renderBottomNav(),
     modalsHtml: `
       ${rewardModalHtml}
+      ${feedbackNoticeHtml}
       ${parentLockHtml}
       ${householdLinkHtml}
       ${petSelectionHtml}
@@ -599,6 +603,7 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
   attachTopHeaderListeners();
   attachBottomNavListeners();
   loadedModal('reward')?.attachRewardModalListeners();
+  loadedModal('feedback_notice')?.attachFeedbackNoticeModalListeners();
   loadedModal('parent_lock')?.attachParentLockListeners();
   loadedModal('household_link')?.attachHouseholdLinkModalListeners();
   loadedModal('pet_selection')?.attachPetSelectionModalListeners();
@@ -735,6 +740,12 @@ registerModalDismissHandler('reward', () => {
   const mod = loadedModal('reward');
   if (mod?.dismissRewardModal) return mod.dismissRewardModal();
   store.closeReward();
+  return true;
+});
+registerModalDismissHandler('feedback-notice', () => {
+  const mod = loadedModal('feedback_notice');
+  if (mod?.dismissFeedbackNoticeModal) return mod.dismissFeedbackNoticeModal();
+  store.closeNotice();
   return true;
 });
 registerModalDismissHandler('parent-lock', () => {

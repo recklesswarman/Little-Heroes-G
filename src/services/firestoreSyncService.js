@@ -40,6 +40,7 @@ const LOCAL_ONLY_STATE_KEYS = new Set([
   'selectedAdventureGameId',
   'petSelectionModal',
   'rewardModal',
+  'feedbackNotice',
   'mysterySurprise',
   'activeUnboxingCrateId',
   'activeDrawer',
