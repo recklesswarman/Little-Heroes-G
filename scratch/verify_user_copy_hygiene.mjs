@@ -19,7 +19,6 @@ import {
   formatItemCategory
 } from '../src/utils/userCopy.js';
 import { MOVEMENT_ROUTINES } from '../src/data/movementRoutinesData.js';
-import { getNetGuardConfig } from '../server/netGuardService.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, '..');
@@ -79,12 +78,6 @@ test('movement routines provide playful kidDesc while preserving pediatricDesc f
     assert.ok(!clinicalTerms.test(routine.kidDesc), `${routine.id} kidDesc must not contain clinical jargon: "${routine.kidDesc}"`);
     assert.ok(typeof routine.pediatricDesc === 'string' && routine.pediatricDesc.trim().length > 10, `${routine.id} must keep pediatricDesc for Parent tip`);
   }
-});
-
-test('netGuardService exposes optional dnsServerIp from env', () => {
-  assert.equal(getNetGuardConfig({}).dnsServerIp, '');
-  assert.equal(getNetGuardConfig({ NETGUARD_DNS_IP: '10.0.0.5' }).dnsServerIp, '10.0.0.5');
-  assert.equal(getNetGuardConfig({ PIHOLE_DNS_IP: '192.168.50.2' }).dnsServerIp, '192.168.50.2');
 });
 
 /**

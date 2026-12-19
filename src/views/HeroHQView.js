@@ -5,7 +5,7 @@ import { HABIT_COINS } from '../utils/userCopy.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
 import { renderInlineModel } from '../utils/inlineModel.js';
 import { speakRex } from '../services/voiceService.js';
-import confetti from 'canvas-confetti';
+import { safeConfetti as confetti } from '../utils/safeConfetti.js';
 import { renderRewardImage } from '../utils/rewardGraphics.js';
 import { DIGITAL_REWARDS_CATALOG } from '../data/digitalRewardsCatalog.js';
 import {
@@ -238,7 +238,6 @@ export function renderHeroHQView() {
         <!-- Soft Ceiling Galaxy Glow -->
         <div class="absolute -top-12 inset-x-0 h-40 bg-radial from-indigo-500/20 via-transparent to-transparent blur-xl"></div>
       </div>
-
 
       <!-- Back Wall: 3D Trophy Showcase & Spotlights -->
       <div class="relative z-10 w-full px-4 pt-4 pb-2 flex flex-col gap-2">
@@ -1174,7 +1173,7 @@ function renderWeaponModal(state, equippedWeapon) {
                 </div>
 
                 <div class="flex items-center justify-between pt-2 border-t border-white/10">
-                  <button class="hq-weapon-voice-preview-btn text-[10px] font-bold text-cyan-300 hover:text-cyan-200 flex items-center gap-1" data-weapon-id="${escapeHtml(weapon.id)}">
+                  <button type="button" class="hq-weapon-voice-preview-btn touch-target-min px-2 py-1 rounded-lg text-[10px] font-bold text-cyan-300 hover:text-cyan-200 gap-1" data-weapon-id="${escapeHtml(weapon.id)}">
                     ${renderIcon('volume_up', { className: 'text-xs' })}
                     <span>Rex Voice</span>
                   </button>
