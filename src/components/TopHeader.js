@@ -4,6 +4,8 @@ import { escapeHtml } from '../utils/escapeHtml.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
 import { walletService } from '../services/walletService.js';
 import { CURRENCIES } from '../../shared/ledger/currencies.js';
+import { isGuestPreviewSession } from './PreviewOverlay.js';
+import { renderDockedCompanion } from './liveRexShell.js';
 import { osPrefersReducedMotion, prefersReducedMotion, getCalmMotionPreference, toggleCalmMotion } from '../utils/reducedMotion.js';
 import { renderIcon } from '../utils/icon.js';
 import { renderToggleButton } from '../utils/ariaControls.js';
@@ -26,6 +28,19 @@ export function getGoldPointsDisplay(hero) {
   return walletService.isLegacyLedger()
     ? String(hero?.points || 0)
     : walletService.formatBalance(hero?.id, CURRENCIES.GOLD_POINTS, null, hero);
+}
+
+// Docked companion cheer button (between Bedtime and the coin pill). Not on battle or
+// parent views, nor on the first-quest dashboard (DashboardView docks it there).
+// Measured with the built CSS (5-digit coin total, which makes the coin pill widest):
+// next to the coin pill, Calm Motion, sound and parent buttons the left side only has room
+// for a fourth 44px button from 428px wide (4px spare there; at 414px it would overlap by
+// 9px), so it is not shown below that rather than crowding the coins and gear.
+export function renderHeaderCompanionDock(state, isFirstQuest) {
+  if (isFirstQuest && state.activeView === 'dashboard') return '';
+  const companionHtml = renderDockedCompanion(state.activeView);
+  if (!companionHtml) return '';
+  return `<div id="header-companion-dock" class="hidden min-[428px]:flex items-center shrink-0">${companionHtml}</div>`;
 }
 
 export function renderTopHeader() {
@@ -57,8 +72,12 @@ export function renderTopHeader() {
 
   return `
     <header class="app-top-header bg-surface/95 backdrop-blur-md font-headline docked sticky top-0 border-b-4 border-surface-container-highest shadow-chunky-sm flex justify-between items-center gap-1 sm:gap-2 px-1.5 sm:px-4 md:px-8 h-16 sm:h-18 md:h-20 w-full z-40 max-w-full select-none overflow-hidden">
-      <!-- Left: Hero Avatar, Compact Hero HQ, and Bedtime Sanctuary -->
-      <div class="flex items-center gap-1 sm:gap-2 md:gap-2.5 min-w-0 flex-1">
+      <!-- Left: Hero Avatar, Compact Hero HQ, Bedtime Sanctuary and the docked companion.
+           The right group (coins, Calm Motion, sound, parent gear) never shrinks; this group is
+           its own horizontal scroller, so on the narrowest phones with a big coin total it
+           scrolls instead of painting over the coins and gear. The 5px padding (cancelled by the
+           negative top/bottom/left margin) keeps the 3px focus ring + 2px offset from being clipped. -->
+      <div id="header-left-group" class="flex items-center gap-1 sm:gap-2 md:gap-2.5 min-w-0 flex-1 overflow-x-auto overflow-y-hidden no-scrollbar p-[5px] -my-[5px] -ml-[5px]">
         <button id="header-profile-btn" type="button" class="flex items-center gap-1 sm:gap-2 bg-surface-container hover:bg-surface-bright rounded-2xl p-1 sm:p-1.5 pr-1.5 sm:pr-3 border-2 border-surface-container-highest chunky-btn-sm transition-all group active:scale-95 min-h-[44px] min-w-[46px] max-w-full">
           <div class="w-8 h-8 sm:w-10 sm:h-10 md:w-11 md:h-11 rounded-full overflow-hidden border-2 border-primary bg-surface-variant flex items-center justify-center shadow-inner shrink-0">
             <img class="w-full h-full object-cover group-hover:scale-105 transition-transform" src="${escapeHtml(avatarUrl)}" alt="${escapeHtml(hero.name)}" onerror="this.onerror=null; this.src='${KID_AVATARS[0].url}';" />
@@ -100,6 +119,8 @@ export function renderTopHeader() {
           <span class="text-sm sm:text-base leading-none" aria-hidden="true">🌙</span>
           <span class="font-headline text-xs font-black text-[#ffb961] hidden sm:inline">Bedtime</span>
         </button>
+
+        ${renderHeaderCompanionDock(state, isFirstQuest)}
       </div>
 
       <!-- Right: Unified Dual-Currency Pill (Points ⭐ on sm+ & Coins 🪙), Sound & Parent Gate -->
@@ -156,9 +177,16 @@ export function renderTopHeader() {
 }
 
 export function attachTopHeaderListeners() {
+  const isGuestPreview = () => isGuestPreviewSession(store.getState());
+
   const profileBtn = document.getElementById('header-profile-btn');
   if (profileBtn) {
     profileBtn.addEventListener('click', () => {
+      if (isGuestPreview()) {
+        Sound.click();
+        store.openPreviewSignUpPrompt('Hero Profiles');
+        return;
+      }
       store.navigate('profile');
     });
   }
@@ -166,6 +194,11 @@ export function attachTopHeaderListeners() {
   const heroHQBtn = document.getElementById('header-hero-hq-btn');
   if (heroHQBtn) {
     heroHQBtn.addEventListener('click', () => {
+      if (isGuestPreview()) {
+        Sound.click();
+        store.openPreviewSignUpPrompt('Hero HQ');
+        return;
+      }
       Sound.whoosh();
       store.navigate('hero_hq');
     });
@@ -174,6 +207,11 @@ export function attachTopHeaderListeners() {
   const bedtimeBtn = document.getElementById('header-bedtime-btn');
   if (bedtimeBtn) {
     bedtimeBtn.addEventListener('click', () => {
+      if (isGuestPreview()) {
+        Sound.click();
+        store.openPreviewSignUpPrompt('Bedtime Sanctuary');
+        return;
+      }
       Sound.bloop();
       store.navigate('bedtime_sanctuary');
     });
@@ -205,6 +243,10 @@ export function attachTopHeaderListeners() {
   if (lockBtn) {
     lockBtn.addEventListener('click', () => {
       Sound.click();
+      if (isGuestPreview()) {
+        store.openPreviewSignUpPrompt('Parent Portal');
+        return;
+      }
       // Security Enforcement: Header button ALWAYS locks and requires fresh adult authentication
       store.lockParentSession();
       window.dispatchEvent(new CustomEvent('open-parent-modal'));
