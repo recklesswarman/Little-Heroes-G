@@ -25,6 +25,7 @@ import { speakStoryChapter, stopStoryAudio, prepareStoryAudio, matchSpokenWord }
 import { checkCharacterSheet, getSheetCheck, sheetRefreshAdvice, dismissSheetAdvice, ensureCharacterSheet } from '../services/characterSheetService.js';
 import { heroSheetLook, storyPetName } from '../services/storySheetLook.js';
 import { renderIcon, renderIconButton } from '../utils/icon.js';
+import { getScrollBehavior } from '../utils/reducedMotion.js';
 
 // The "story look needs a redraw" banner on the hub (its Draw button's state).
 const sheetRefresh = { drawing: false, failed: false };
@@ -1229,7 +1230,7 @@ export function setupBedtimeStoryListeners() {
   // Routine Step 3: Scroll down to Tonight's Story Customizer
   document.getElementById('step-goto-customizer-btn')?.addEventListener('click', () => {
     Sound.tap();
-    document.getElementById('storybook-customizer-anchor')?.scrollIntoView({ behavior: 'smooth' });
+    document.getElementById('storybook-customizer-anchor')?.scrollIntoView({ behavior: getScrollBehavior() });
   });
 
   // Dual-Scene Toggle Buttons (Scene 1: Journey vs Scene 2: Climax)

@@ -2,6 +2,7 @@ import { store, KID_AVATARS, UNLIMITED_COMPANION_TURNS, MAX_COMPANION_PHRASES } 
 import { Sound } from '../audio/sfx.js';
 import { processProfilePhoto } from '../utils/photoUploader.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
+import { getScrollBehavior } from '../utils/reducedMotion.js';
 import {
   renderTabList,
   renderToggleButton,
@@ -3868,7 +3869,7 @@ export function attachParentPortalListeners() {
       setTimeout(() => {
         const input = document.getElementById('parent-setting-pin-input');
         if (input) {
-          input.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+          input.scrollIntoView?.({ behavior: getScrollBehavior(), block: 'center' });
           input.focus();
         }
       }, 60);
@@ -5626,7 +5627,7 @@ export function attachParentPortalListeners() {
         setTimeout(() => {
           const target = document.querySelector(`[data-approve-id="${id}"]`)?.closest('.card-shadow') || document.querySelector(`[data-approve-id="${id}"]`);
           if (target) {
-            target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            target.scrollIntoView({ behavior: getScrollBehavior(), block: 'center' });
             target.classList.add('ring-4', 'ring-primary', 'bg-primary/20', 'animate-pulse');
             setTimeout(() => target.classList.remove('ring-4', 'ring-primary', 'bg-primary/20', 'animate-pulse'), 3000);
           }
@@ -5637,7 +5638,7 @@ export function attachParentPortalListeners() {
       if (type === 'habit' || type === 'task') {
         const inTable = document.querySelector(`[data-log-task-id="${id}"]`) || document.querySelector(`[data-log-id="${id}"]`);
         if (inTable) {
-          inTable.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          inTable.scrollIntoView({ behavior: getScrollBehavior(), block: 'center' });
           inTable.classList.add('ring-4', 'ring-primary', 'bg-primary/20', 'animate-pulse');
           setTimeout(() => inTable.classList.remove('ring-4', 'ring-primary', 'bg-primary/20', 'animate-pulse'), 3000);
           return;
@@ -5647,7 +5648,7 @@ export function attachParentPortalListeners() {
         setTimeout(() => {
           const target = document.querySelector(`[data-task-id="${id}"]`) || document.getElementById(`task-card-${id}`);
           if (target) {
-            target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            target.scrollIntoView({ behavior: getScrollBehavior(), block: 'center' });
             target.classList.add('ring-4', 'ring-primary', 'bg-primary/20', 'animate-pulse');
             setTimeout(() => target.classList.remove('ring-4', 'ring-primary', 'bg-primary/20', 'animate-pulse'), 3000);
           }
@@ -5658,7 +5659,7 @@ export function attachParentPortalListeners() {
       if (type === 'log') {
         const inTable = document.getElementById(`log-row-${id}`) || document.querySelector(`[data-log-id="${id}"]`);
         if (inTable) {
-          inTable.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          inTable.scrollIntoView({ behavior: getScrollBehavior(), block: 'center' });
           inTable.classList.add('ring-4', 'ring-primary', 'bg-primary/20', 'animate-pulse');
           setTimeout(() => inTable.classList.remove('ring-4', 'ring-primary', 'bg-primary/20', 'animate-pulse'), 3000);
         }

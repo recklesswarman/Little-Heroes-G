@@ -6,6 +6,7 @@ import {
   buildRouteUrl
 } from '../routing/routeManifest.js';
 import { safeConfetti } from '../utils/safeConfetti.js';
+import { getScrollBehavior } from '../utils/reducedMotion.js';
 const confetti = safeConfetti;
 import { walletService, isLegacyLedger } from '../services/walletService.js';
 import { ledgerClient } from '../services/ledgerClient.js';
@@ -3055,7 +3056,7 @@ class Store {
       this._persistViewState();
       this.notify();
       if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
-        window.scrollTo({ top: 0, behavior: 'smooth' });
+        window.scrollTo({ top: 0, behavior: getScrollBehavior() });
       }
 
       // When kid selects the pet sanctuary for the first time after profile creation:
