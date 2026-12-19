@@ -85,6 +85,9 @@ let battleIntroTimeoutId = null;
 let activeHypeCaptionLine = '';
 let battleHypeCaptionShownAt = 0;
 let battleHypeCaptionHideTimer = null;
+let battleIntroCountdownTimeoutId = null;
+let battleIntroRemainingSec = 0;
+let pendingBattleLaunchOpts = null;
 
 export function setExplicitBossSelection(val = true) {
   hasExplicitBossSelection = val;
@@ -398,12 +401,8 @@ function checkLaserToothbrushEquipped() {
   return getActiveCombatWeapon().hasWeapon;
 }
 
-function getBattleVideoIntroDelayMs() {
-  if (typeof window !== 'undefined' && window.location?.search) {
-    const override = parseFloat(new URLSearchParams(window.location.search).get('battleVideoDelay'));
-    if (Number.isFinite(override) && override >= 0) return override * 1000;
-  }
-  return DEFAULT_BATTLE_VIDEO_INTRO_DELAY_SEC * 1000;
+function isBattleVideoEnabled() {
+  return resolveSettingValue('battleVideoEnabled', store.getState()?.parentSettings || {}) !== false;
 }
 
 // Display live captions in #battle-hype-caption on announcerService.js's
@@ -466,12 +465,66 @@ if (typeof window !== 'undefined' && typeof window.addEventListener === 'functio
   window.addEventListener('battle-hype-end', handleBattleHypeEnd);
 }
 
-function cancelBattleIntroTimer() {
+function getBattleVideoIntroDelayMs() {
+  if (typeof window !== 'undefined' && window.location?.search) {
+    const raw = new URLSearchParams(window.location.search).get('battleVideoDelay');
+    if (raw !== null) {
+      const override = parseFloat(raw);
+      if (Number.isFinite(override) && override >= 0) return override * 1000;
+    }
+  }
+  const delaySec = resolveSettingValue('battleVideoIntroDelaySec', store.getState()?.parentSettings || {});
+  const safeSec = Number.isFinite(delaySec) && delaySec >= 0 ? delaySec : DEFAULT_BATTLE_VIDEO_INTRO_DELAY_SEC;
+  return safeSec * 1000;
+}
+
+function clearBattleIntroTimers() {
   if (battleIntroTimeoutId) {
     clearTimeout(battleIntroTimeoutId);
     battleIntroTimeoutId = null;
   }
+  if (battleIntroCountdownTimeoutId) {
+    clearTimeout(battleIntroCountdownTimeoutId);
+    battleIntroCountdownTimeoutId = null;
+  }
+  battleIntroRemainingSec = 0;
+}
+
+function scheduleBattleIntroCountdownTick() {
+  if (battleIntroCountdownTimeoutId) {
+    clearTimeout(battleIntroCountdownTimeoutId);
+    battleIntroCountdownTimeoutId = null;
+  }
+  if (!battleIntroPending || battleIntroRemainingSec <= 1) return;
+  battleIntroCountdownTimeoutId = setTimeout(() => {
+    battleIntroCountdownTimeoutId = null;
+    if (!battleIntroPending) return;
+    battleIntroRemainingSec = Math.max(1, battleIntroRemainingSec - 1);
+    battleMediaController.syncIntroControls({
+      pending: battleIntroPending,
+      remainingSec: battleIntroRemainingSec
+    });
+    if (battleIntroRemainingSec > 1) {
+      scheduleBattleIntroCountdownTick();
+    }
+  }, 1000);
+}
+
+function skipBattleVideoIntro() {
+  if (!battleIntroPending) return;
+  const opts = pendingBattleLaunchOpts || {};
+  clearBattleIntroTimers();
   battleIntroPending = false;
+  pendingBattleLaunchOpts = null;
+  battleMediaController.syncIntroControls({ pending: false, remainingSec: 0 });
+  Sound.click();
+  startBattle(opts);
+}
+
+function cancelBattleIntroTimer() {
+  clearBattleIntroTimers();
+  battleIntroPending = false;
+  pendingBattleLaunchOpts = null;
 }
 
 function cancelBattleIntro() {
@@ -481,38 +534,57 @@ function cancelBattleIntro() {
 
 // Called from the production UI flow (preflight callbacks, retry/rematch
 // buttons) in place of startBattle() directly. Starts immediately by default
-// (DEFAULT_BATTLE_VIDEO_INTRO_DELAY_SEC = 0) while keeping ?battleVideoDelay=<sec>
-// support for deferred-launch tests. Re-entrant calls while an intro is already
-// pending are no-ops -- only the first call per launch starts the clock.
+// (DEFAULT_BATTLE_VIDEO_INTRO_DELAY_SEC = 0) while supporting parent-configured
+// battleVideoIntroDelaySec and ?battleVideoDelay=<sec> overrides. Re-entrant
+// calls while an intro is already pending are no-ops -- only the first call per
+// launch starts the clock.
 function scheduleBattleLaunch(opts = {}) {
   if (battleIntroPending) return;
+  if (!isBattleVideoEnabled()) {
+    battleMediaController.teardown();
+    startBattle(opts);
+    return;
+  }
   const delayMs = getBattleVideoIntroDelayMs();
   const handlePipFallback = () => {
     const wasPending = battleIntroPending;
+    const launchOpts = pendingBattleLaunchOpts || opts;
     cancelBattleIntroTimer();
     if (wasPending && !isBattleRunning) {
-      startBattle(opts);
+      startBattle(launchOpts);
     }
   };
   if (delayMs <= 0) {
+    battleIntroPending = false;
+    pendingBattleLaunchOpts = null;
     battleMediaController.mountPip({
       onPosition: syncCanvasHudInset,
-      onFallback: handlePipFallback
+      onFallback: handlePipFallback,
+      onSkipIntro: skipBattleVideoIntro,
+      introPending: false,
+      introRemainingSec: 0
     });
     startBattle(opts);
     return;
   }
+  pendingBattleLaunchOpts = opts;
   battleIntroPending = true;
+  battleIntroRemainingSec = Math.ceil(delayMs / 1000);
   if (battleIntroTimeoutId) clearTimeout(battleIntroTimeoutId);
   battleIntroTimeoutId = setTimeout(() => {
-    battleIntroTimeoutId = null;
-    battleIntroPending = false;
-    startBattle(opts);
+    const launchOpts = pendingBattleLaunchOpts || opts;
+    cancelBattleIntroTimer();
+    battleMediaController.syncIntroControls({ pending: false, remainingSec: 0 });
+    startBattle(launchOpts);
   }, delayMs);
   battleMediaController.mountPip({
     onPosition: syncCanvasHudInset,
-    onFallback: handlePipFallback
+    onFallback: handlePipFallback,
+    onSkipIntro: skipBattleVideoIntro,
+    introPending: true,
+    introRemainingSec: battleIntroRemainingSec
   });
+  scheduleBattleIntroCountdownTick();
 }
 
 // =========================================================================
@@ -685,7 +757,7 @@ export function renderBattleView() {
                     }
                   ]
                 })}
-                ${renderIconButton({ icon: battleMediaController.isMusicEnabled() ? 'music_note' : 'music_off', label: 'Toggle Rhythm', id: 'rhythm-toggle-btn', className: 'min-w-[44px] min-h-[44px] rounded-full bg-slate-900/90 border-2 border-slate-600 text-sky-400 flex items-center justify-center hover:bg-slate-800 active:scale-95 shadow-sm cursor-pointer', title: 'Toggle Rhythm', iconClass: 'text-lg sm:text-xl' })}
+                ${renderIconButton({ icon: battleMediaController.isMusicEnabled() ? 'music_note' : 'music_off', label: 'Toggle Rhythm', id: 'rhythm-toggle-btn', className: 'min-w-[44px] min-h-[44px] rounded-full bg-slate-900/90 border-2 border-slate-600 text-sky-400 flex items-center justify-center hover:bg-slate-800 active:scale-95 shadow-sm cursor-pointer', title: 'Toggle Rhythm', attrs: { 'aria-pressed': String(battleMediaController.isMusicEnabled()) }, iconClass: 'text-lg sm:text-xl' })}
                 ${renderIconButton({ icon: 'cameraswitch', label: 'Flip Camera', id: 'camera-flip-btn', className: 'min-w-[44px] min-h-[44px] rounded-full bg-slate-900/90 border-2 border-amber-400/80 text-amber-300 flex items-center justify-center hover:bg-slate-800 active:scale-95 shadow-sm cursor-pointer', title: 'Flip Camera', iconClass: 'text-lg sm:text-xl' })}
               </div>
             </div>
@@ -1298,7 +1370,7 @@ async function checkBattlePreflight(mountedCanvas) {
     return;
   }
   const colState = store.getBossColosseumState ? store.getBossColosseumState() : {};
-  if (isBattleRunning || isConcludingVictory || colState.isVictoryModalOpen || colState.isDefeatModalOpen || colState.hasAwardedVictory) {
+  if (isBattleRunning || battleIntroPending || isConcludingVictory || colState.isVictoryModalOpen || colState.isDefeatModalOpen || colState.hasAwardedVictory) {
     return;
   }
 
@@ -1333,18 +1405,26 @@ async function checkBattlePreflight(mountedCanvas) {
 // =========================================================================
 function syncCanvasHudInset() {
   if (typeof document === 'undefined') return;
-  const headerRows = document.getElementById('battle-header-rows');
-  if (!headerRows || typeof headerRows.getBoundingClientRect !== 'function') return;
-  const headerRect = headerRows.getBoundingClientRect();
-  if (!(headerRect.height > 0)) return;
-  // getBoundingClientRect() is already viewport-relative, which is exactly
-  // what the body-level, position:fixed PiP root needs -- this keeps it
-  // clear of the boss HP card on every screen size, phones included,
-  // instead of a fixed CSS offset that only fit one layout.
   const pipRoot = document.getElementById('battle-video-pip-root');
-  if (pipRoot) {
-    pipRoot.style.top = `${Math.ceil(headerRect.bottom + 8)}px`;
-  }
+  if (!pipRoot) return;
+  const pipWindow = document.getElementById('pip-window');
+  const headerRows = document.getElementById('battle-header-rows');
+  const pipWindowRect = pipWindow && typeof pipWindow.getBoundingClientRect === 'function'
+    ? pipWindow.getBoundingClientRect()
+    : null;
+  const headerRect = headerRows && typeof headerRows.getBoundingClientRect === 'function'
+    ? headerRows.getBoundingClientRect()
+    : null;
+  const anchorRect = (pipWindowRect && pipWindowRect.height > 0)
+    ? pipWindowRect
+    : (headerRect && headerRect.height > 0 ? headerRect : null);
+  if (!anchorRect) return;
+  // getBoundingClientRect() is already viewport-relative, which is exactly
+  // what the body-level, position:fixed PiP root needs -- placing it below
+  // the Non-Camera Mode pill on the left keeps the boss and SMILE MAP clear.
+  pipRoot.style.top = `${Math.ceil(anchorRect.bottom + 8)}px`;
+  pipRoot.style.left = `${Math.max(10, Math.floor(anchorRect.left || 10))}px`;
+  pipRoot.style.right = 'auto';
 }
 
 let lastAnnouncedAlertSlot = null;

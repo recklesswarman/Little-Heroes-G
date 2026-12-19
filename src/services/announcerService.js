@@ -21,7 +21,7 @@
  */
 import { selectPreferredVoice } from './voiceService.js';
 import { ignoreExpectedError } from './telemetryService.js';
-import { playHypeAudio, prewarmHypeLines } from './battleHypeAudioService.js';
+import { playHypeAudio, prewarmHypeLines, readyHypeAudio } from './battleHypeAudioService.js';
 import { Sound } from '../audio/sfx.js';
 
 export const HYPE_LINES = {
@@ -121,7 +121,7 @@ function getAnnouncerVoice() {
   return announcerVoice;
 }
 
-function pickLine(trigger) {
+function ensureBag(trigger) {
   const pool = HYPE_LINES[trigger];
   if (!pool || !pool.length) return null;
   let bag = bags.get(trigger);
@@ -134,6 +134,37 @@ function pickLine(trigger) {
     }
     bags.set(trigger, bag);
   }
+  return bag;
+}
+
+/** Reads up to `perTrigger` upcoming lines from each trigger bag without popping them. */
+export function peekUpcomingLines(perTrigger = 2) {
+  const count = Math.max(0, Math.floor(perTrigger));
+  if (count === 0) return [];
+  const upcoming = [];
+  for (const trigger of Object.keys(HYPE_LINES)) {
+    const bag = ensureBag(trigger);
+    if (!bag || !bag.length) continue;
+    const take = Math.min(count, bag.length);
+    for (let i = 0; i < take; i++) {
+      upcoming.push(bag[bag.length - 1 - i]);
+    }
+  }
+  return upcoming;
+}
+
+function peekNextUncachedLine(trigger) {
+  const bag = ensureBag(trigger);
+  if (!bag || !bag.length) return null;
+  for (let i = bag.length - 1; i >= 0; i--) {
+    if (!readyHypeAudio(bag[i])) return bag[i];
+  }
+  return null;
+}
+
+function pickLine(trigger) {
+  const bag = ensureBag(trigger);
+  if (!bag || !bag.length) return null;
   const line = bag.pop();
   lastPlayed.set(trigger, line);
   return line;
@@ -239,13 +270,16 @@ export function speakHype(trigger, nowMs = Date.now()) {
       emitSilentHypeCaption(line, false);
     }
   }
+
+  const nextLine = peekNextUncachedLine(trigger);
+  if (nextLine) prewarmHypeLines([nextLine]);
 }
 
 /** Call once per battle so idle encouragement can't fire the instant it starts. */
 export function resetAnnouncerHitCounter(nowMs = Date.now()) {
   hitSinceLastHype = 0;
   nextIdleAt = nowMs + IDLE_MIN_GAP_MS + Math.random() * (IDLE_MAX_GAP_MS - IDLE_MIN_GAP_MS);
-  prewarmHypeLines(getAllHypeLines());
+  prewarmHypeLines(peekUpcomingLines(2));
 }
 
 /**

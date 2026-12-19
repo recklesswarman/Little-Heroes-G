@@ -1,5 +1,6 @@
 import { Sound } from '../audio/sfx.js';
 import { ignoreExpectedError } from './telemetryService.js';
+import { renderIcon, renderIconButton } from '../utils/icon.js';
 
 // Curated kid-brushing songs from other channels. These are standard YouTube
 // embeds, so ads always remain possible -- that's outside what this app can
@@ -23,6 +24,7 @@ let isBattleActive = false;
 let youtubeApiLoadTimeoutId = null;
 let youtubeApiLoadAttemptId = 0;
 let activeFallbackCallback = null;
+let activeSkipIntroCallback = null;
 
 function getYtPlayingState() {
   return (typeof window !== 'undefined' && window.YT?.PlayerState?.PLAYING) ?? 1;
@@ -37,10 +39,11 @@ function getYtEndedState() {
 }
 
 // The procedural rhythm stands in whenever the battle is on, music is wanted and
-// the PiP song isn't actually playing (still loading, autoplay blocked, offline,
-// or finished). The PiP's PLAYING event stops it again, so the two never overlap.
+// the PiP song isn't audibly playing (still loading, autoplay blocked, offline,
+// muted by the user, or finished). The PiP's PLAYING event stops it again when
+// unmuted, so the two tracks never overlap.
 function startStandInRhythmIfWanted() {
-  if (isBattleActive && musicEnabled && !userPausedPip && !isPipPlaying) {
+  if (isBattleActive && musicEnabled && !userPausedPip && (!isPipPlaying || isPipEffectivelyMuted())) {
     Sound.startBattleRhythm();
   }
 }
@@ -116,23 +119,23 @@ function syncPipMuteButton() {
   if (icon) icon.textContent = muted ? 'volume_off' : 'volume_up';
 }
 
-function applyPipMuteState() {
+function applyPipMuteState(player = battleVideoPlayer) {
   const muted = isPipEffectivelyMuted();
   try {
     if (muted) {
-      battleVideoPlayer?.mute?.();
+      player?.mute?.();
     } else {
-      battleVideoPlayer?.unMute?.();
+      player?.unMute?.();
     }
   } catch (err) {
     ignoreExpectedError('battleMediaController.applyPipMuteState', err);
   }
   syncPipMuteButton();
+  syncMuteButtonUi();
 }
 
 function togglePipMute() {
-  isPipLocalMuted = !isPipLocalMuted;
-  applyPipMuteState();
+  setMuted(!isPipLocalMuted);
   return isPipEffectivelyMuted();
 }
 
@@ -140,8 +143,68 @@ function syncRhythmToggleIcon() {
   if (typeof document === 'undefined') return;
   const rhythmBtn = document.getElementById('rhythm-toggle-btn');
   if (!rhythmBtn) return;
+  if (typeof rhythmBtn.setAttribute === 'function') {
+    rhythmBtn.setAttribute('aria-pressed', String(musicEnabled));
+  }
   const icon = rhythmBtn.querySelector ? rhythmBtn.querySelector('span') : null;
   if (icon) icon.textContent = musicEnabled ? 'music_note' : 'music_off';
+}
+
+function syncMuteButtonUi() {
+  if (typeof document === 'undefined') return;
+  const muted = isPipEffectivelyMuted();
+  const muteBtn = document.getElementById('battle-video-mute-btn');
+  if (muteBtn && typeof muteBtn.setAttribute === 'function') {
+    muteBtn.setAttribute('aria-pressed', String(muted));
+    muteBtn.setAttribute('aria-label', muted ? 'Unmute battle song video' : 'Mute battle song video');
+    muteBtn.title = muted ? 'Unmute video' : 'Mute video';
+  }
+  const muteIcon = document.getElementById('battle-video-mute-icon');
+  if (muteIcon) {
+    muteIcon.textContent = muted ? 'volume_off' : 'volume_up';
+  }
+}
+
+function syncIntroControls({ pending = false, remainingSec = 0 } = {}) {
+  if (typeof document === 'undefined') return;
+  const skipBtn = document.getElementById('battle-video-skip-btn');
+  if (skipBtn && skipBtn.classList) {
+    if (pending) {
+      skipBtn.classList.remove('hidden');
+      skipBtn.classList.add('flex');
+    } else {
+      skipBtn.classList.add('hidden');
+      skipBtn.classList.remove('flex');
+    }
+  }
+  const introLabel = document.getElementById('battle-video-intro-label');
+  if (introLabel && introLabel.classList) {
+    if (pending && remainingSec > 0) {
+      introLabel.textContent = `Song Intro · ${remainingSec}s`;
+      introLabel.classList.remove('hidden');
+    } else {
+      introLabel.classList.add('hidden');
+    }
+  }
+}
+
+function setMuted(muted) {
+  isPipLocalMuted = Boolean(muted);
+  applyPipMuteState();
+  const effectivelyMuted = isPipEffectivelyMuted();
+  if (effectivelyMuted) {
+    startStandInRhythmIfWanted();
+  } else {
+    const playingState = getYtPlayingState();
+    const currentlyPlaying = Boolean(
+      isPipPlaying ||
+      (battleVideoPlayer && typeof battleVideoPlayer.getPlayerState === 'function' && battleVideoPlayer.getPlayerState() === playingState)
+    );
+    if (currentlyPlaying) {
+      Sound.stopBattleRhythm();
+    }
+  }
+  syncRhythmToggleIcon();
 }
 
 function destroyBattleVideoPipDomAndPlayer() {
@@ -160,6 +223,8 @@ function destroyBattleVideoPipDomAndPlayer() {
   battleVideoCurrentId = null;
   isPipMounted = false;
   isPipPlaying = false;
+  isPipLocalMuted = false;
+  activeSkipIntroCallback = null;
   if (typeof document !== 'undefined') {
     const root = document.getElementById('battle-video-pip-root');
     if (root && typeof root.remove === 'function') root.remove();
@@ -281,10 +346,10 @@ function createBattleVideoPlayer() {
         cc_lang_pref: 'en'
       },
       events: {
-        onReady: () => {
+        onReady: (event) => {
           if (!isPipMounted || attemptId !== youtubeApiLoadAttemptId) return;
           syncBattleVideoIframeA11y();
-          applyPipMuteState();
+          applyPipMuteState(event?.target || battleVideoPlayer);
         },
         onError: () => {
           if (!isPipMounted || attemptId !== youtubeApiLoadAttemptId) return;
@@ -298,7 +363,11 @@ function createBattleVideoPlayer() {
             isPipPlaying = true;
             musicEnabled = true;
             userPausedPip = false;
-            Sound.stopBattleRhythm();
+            if (!isPipEffectivelyMuted()) {
+              Sound.stopBattleRhythm();
+            } else {
+              startStandInRhythmIfWanted();
+            }
             syncPipToggleIcon(true);
             syncRhythmToggleIcon();
           } else if (event?.data === pausedState) {
@@ -434,8 +503,9 @@ if (typeof window !== 'undefined' && typeof window.addEventListener === 'functio
 }
 
 export const battleMediaController = {
-  mountPip({ onPosition, onFallback } = {}) {
+  mountPip({ onPosition, onFallback, onSkipIntro, introPending = false, introRemainingSec = 0 } = {}) {
     activeFallbackCallback = typeof onFallback === 'function' ? onFallback : null;
+    activeSkipIntroCallback = typeof onSkipIntro === 'function' ? onSkipIntro : null;
     // Offline: the YouTube song can't load (it is never cached by the service
     // worker), so skip the PiP and go straight to the built-in rhythm.
     if (isKnownOffline()) {
@@ -446,16 +516,61 @@ export const battleMediaController = {
     if (!root) return;
     isPipMounted = true;
     isPipPlaying = false;
+    isPipLocalMuted = false;
     userPausedPip = !musicEnabled;
     battleVideoRemainingIds = [...BATTLE_VIDEO_IDS];
     battleVideoCurrentId = pickBattleVideoId();
 
-    // Interactive PiP controls (#battle-video-pip-toggle and #battle-video-pip-mute)
-    // live inside #battle-top-hud for proper keyboard tab order; this body-level
-    // root hosts only the non-interactive YouTube player container.
-    root.innerHTML = `<div id="battle-video-pip-player" class="w-full h-full pointer-events-none"></div>`;
+    const muted = isPipEffectivelyMuted();
+    // Primary PiP playback controls (#battle-video-pip-toggle and #battle-video-pip-mute)
+    // live inside #battle-top-hud for proper keyboard tab order. The body-level root hosts
+    // the non-interactive YouTube player container plus optional intro-skip and quick mute
+    // overlays (siblings of #battle-video-pip-player, since YT.Player replaces its target).
+    root.innerHTML = `
+      <div id="battle-video-pip-player" class="w-full h-full pointer-events-none"></div>
+      <span id="battle-video-intro-label" class="${introPending && introRemainingSec > 0 ? '' : 'hidden'} absolute top-1 left-1 px-1.5 py-0.5 rounded-full bg-slate-950/85 border border-cyan-400/50 text-[9px] font-black text-cyan-200 tracking-wide pointer-events-none">Song Intro · ${introRemainingSec}s</span>
+      <button id="battle-video-skip-btn" type="button" aria-label="Skip song intro and start battle" class="${introPending ? 'flex' : 'hidden'} absolute top-1 right-1 items-center gap-0.5 px-2 py-0.5 rounded-full bg-amber-400 hover:bg-amber-300 text-slate-950 font-headline text-[10px] font-black shadow-xs pointer-events-auto cursor-pointer active:scale-95 transition-all">
+        ${renderIcon('skip_next', { className: 'text-xs leading-none' })}
+        <span>Skip</span>
+      </button>
+      ${renderIconButton({
+        icon: muted ? 'volume_off' : 'volume_up',
+        label: muted ? 'Unmute battle song video' : 'Mute battle song video',
+        id: 'battle-video-mute-btn',
+        title: muted ? 'Unmute video' : 'Mute video',
+        className: 'absolute bottom-1 left-1 w-8 h-8 rounded-full bg-slate-900/90 hover:bg-slate-800 border-2 border-cyan-400/80 text-cyan-300 flex items-center justify-center pointer-events-auto cursor-pointer active:scale-95 transition-all',
+        attrs: { 'aria-pressed': String(muted) },
+        iconOptions: { id: 'battle-video-mute-icon', className: 'text-sm leading-none' }
+      })}
+    `;
+    const skipBtn = document.getElementById('battle-video-skip-btn');
+    if (skipBtn) {
+      const handleSkip = () => {
+        if (typeof activeSkipIntroCallback === 'function') {
+          activeSkipIntroCallback();
+        }
+      };
+      if (typeof skipBtn.addEventListener === 'function') {
+        skipBtn.addEventListener('click', handleSkip);
+      } else {
+        skipBtn.onclick = handleSkip;
+      }
+    }
+    const muteBtn = document.getElementById('battle-video-mute-btn');
+    if (muteBtn) {
+      const handleMute = () => {
+        Sound.click();
+        setMuted(!isPipLocalMuted);
+      };
+      if (typeof muteBtn.addEventListener === 'function') {
+        muteBtn.addEventListener('click', handleMute);
+      } else {
+        muteBtn.onclick = handleMute;
+      }
+    }
     syncPipToggleIcon(false);
     syncPipMuteButton();
+    syncMuteButtonUi();
 
     if (typeof onPosition === 'function') {
       onPosition();
@@ -469,9 +584,9 @@ export const battleMediaController = {
     // Music starts with the battle (from the kid's tap) instead of waiting for
     // the YouTube song, which may load slowly, be blocked from autoplaying with
     // sound, or never load offline. The rhythm stands in only until the PiP
-    // reports PLAYING (which stops it), so the two never play together; a
-    // paused/muted kid gets silence.
-    if (isPipPlaying || userPausedPip || !musicEnabled) {
+    // reports PLAYING (which stops it when unmuted), so the two never play
+    // together; a paused/disabled music setting gets silence.
+    if ((isPipPlaying && !isPipEffectivelyMuted()) || userPausedPip || !musicEnabled) {
       Sound.stopBattleRhythm();
     } else {
       Sound.startBattleRhythm();
@@ -483,13 +598,13 @@ export const battleMediaController = {
     musicEnabled = !musicEnabled;
     if (musicEnabled) {
       userPausedPip = false;
-      if (isPipMounted && battleVideoPlayer && typeof battleVideoPlayer.playVideo === 'function') {
+      if (isPipMounted && !isPipEffectivelyMuted() && battleVideoPlayer && typeof battleVideoPlayer.playVideo === 'function') {
         Sound.stopBattleRhythm();
         try { battleVideoPlayer.playVideo(); } catch (err) { ignoreExpectedError('battleMediaController.togglePlayVideo', err); }
         syncPipToggleIcon(true);
       } else {
-        // No PiP, or its player isn't created yet: the rhythm plays (and the
-        // PiP's PLAYING event takes over from it if the song starts later).
+        // No PiP, muted PiP, or its player isn't created yet: the rhythm plays
+        // (and the PiP's PLAYING event takes over from it if unmuted later).
         Sound.startBattleRhythm();
       }
     } else {
@@ -507,6 +622,12 @@ export const battleMediaController = {
 
   togglePipPlayback,
   togglePipMute,
+  setMuted,
+  syncIntroControls,
+
+  isMuted() {
+    return isPipEffectivelyMuted();
+  },
 
   isMusicEnabled() {
     return musicEnabled;
