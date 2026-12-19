@@ -778,6 +778,7 @@ const defaultState = {
     toothbrushBattlePoints: 15,
     toothbrushBattleTokens: 30,
     motionSensitivity: 'medium',
+    timerMode: 'standard',
     // Rex's voice persona (see src/data/rexVoicePersonas.js). Household-wide.
     rexVoice: 'Puck',
     // Story controls (household): topics to avoid, research on/off, the parent's own story ideas.
@@ -10367,6 +10368,10 @@ class Store {
   // src/data/parentSettingsSchema.js when it is unset or not an allowed value.
   getParentSetting(key) {
     return resolveSettingValue(key, this.state?.parentSettings || {});
+  }
+
+  getTimerMode() {
+    return this.getParentSetting('timerMode');
   }
 
   updateParentSettings(newSettings, { immediate = false } = {}) {
