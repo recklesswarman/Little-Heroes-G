@@ -6,6 +6,7 @@ import {
   buildRouteUrl
 } from '../routing/routeManifest.js';
 import { safeConfetti } from '../utils/safeConfetti.js';
+import { getScrollBehavior } from '../utils/reducedMotion.js';
 const confetti = safeConfetti;
 import { walletService, isLegacyLedger } from '../services/walletService.js';
 import { ledgerClient } from '../services/ledgerClient.js';
@@ -50,6 +51,37 @@ import {
 import { generateId } from '../utils/idGenerator.js';
 import { secureRandomHex, secureRandomInteger } from '../utils/secureRandom.js';
 import { dayKey } from '../../shared/familyInsights.js';
+
+const HOUSEHOLD_DAY_FORMATTERS = new Map();
+const HOUSEHOLD_DAY_FORMATTER_CACHE_LIMIT = 64;
+let defaultHouseholdDayFormatter = null;
+
+function getDefaultHouseholdDayFormatter() {
+  if (!defaultHouseholdDayFormatter) {
+    defaultHouseholdDayFormatter = new Intl.DateTimeFormat('en-CA');
+  }
+  return defaultHouseholdDayFormatter;
+}
+
+function getHouseholdDayFormatter(tz) {
+  if (!tz || typeof tz !== 'string') {
+    return getDefaultHouseholdDayFormatter();
+  }
+  const cached = HOUSEHOLD_DAY_FORMATTERS.get(tz);
+  if (cached) return cached;
+  let formatter;
+  try {
+    formatter = new Intl.DateTimeFormat('en-CA', { timeZone: tz });
+  } catch {
+    formatter = getDefaultHouseholdDayFormatter();
+  }
+  if (HOUSEHOLD_DAY_FORMATTERS.size >= HOUSEHOLD_DAY_FORMATTER_CACHE_LIMIT) {
+    const oldestKey = HOUSEHOLD_DAY_FORMATTERS.keys().next().value;
+    HOUSEHOLD_DAY_FORMATTERS.delete(oldestKey);
+  }
+  HOUSEHOLD_DAY_FORMATTERS.set(tz, formatter);
+  return formatter;
+}
 import { BUNDLED_SCHOOL_CALENDAR } from '../../shared/schoolCalendar.js';
 import { DIGITAL_REWARDS_CATALOG } from '../data/digitalRewardsCatalog.js';
 import {
@@ -1437,9 +1469,20 @@ class Store {
         // and sanitize legacy permanent lockouts so routines are repeatable
         if (parsed.habitIslands) {
           parsed.habitIslands.forEach((h) => {
+            if (!h) return;
             const def = HABIT_ISLANDS.find((d) => d.id === h.id);
             if (def) {
               h.icon = def.icon;
+            }
+            if (h.coins === undefined && h.tokens !== undefined) {
+              const migratedCoins = Number(h.tokens);
+              if (Number.isFinite(migratedCoins)) h.coins = migratedCoins;
+            }
+            if (h.xp === undefined) {
+              h.xp = def?.xp ?? 15;
+            }
+            if (h.desc === undefined && (h.subtitle || def?.desc)) {
+              h.desc = h.subtitle || def.desc;
             }
             delete h.image;
             if (!pendingTaskIds.has(h.id)) {
@@ -2381,6 +2424,20 @@ class Store {
     if (!Array.isArray(stateObj.habitIslands)) {
       stateObj.habitIslands = HABIT_ISLANDS.map((h) => ({ ...h }));
     } else {
+      stateObj.habitIslands.forEach((h) => {
+        if (!h) return;
+        const def = HABIT_ISLANDS.find((d) => d.id === h.id);
+        if (h.coins === undefined && h.tokens !== undefined) {
+          const migratedCoins = Number(h.tokens);
+          if (Number.isFinite(migratedCoins)) h.coins = migratedCoins;
+        }
+        if (h.xp === undefined) {
+          h.xp = def?.xp ?? 15;
+        }
+        if (h.desc === undefined && (h.subtitle || def?.desc)) {
+          h.desc = h.subtitle || def.desc;
+        }
+      });
       HABIT_ISLANDS.forEach((def) => {
         if (!stateObj.habitIslands.some((h) => h && h.id === def.id)) {
           stateObj.habitIslands.push({ ...def });
@@ -3012,7 +3069,7 @@ class Store {
       this._persistViewState();
       this.notify();
       if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
-        window.scrollTo({ top: 0, behavior: 'smooth' });
+        window.scrollTo({ top: 0, behavior: getScrollBehavior() });
       }
 
       // When kid selects the pet sanctuary for the first time after profile creation:
@@ -3914,13 +3971,152 @@ class Store {
       actualTaskId = null;
     }
     const kidId = actualHeroId || this.state.selectedHero?.id;
-    if (actualTaskId && !includeRejected && this.isTaskNeedsRedo(actualTaskId, kidId)) {
-      return [];
-    }
+    const targetIds = actualTaskId ? this.getTaskAliasGroup(actualTaskId) : null;
     const todayStr = this.householdDayKey();
-    return this.getTaskCompletions(actualTaskId, kidId, includeRejected).filter((l) => (
-      this.householdDayKey(l.completedAt || l.timestamp) === todayStr
-    ));
+    const logs = this.state.taskCompletionLogs || [];
+    const results = [];
+    let checkedLatest = false;
+
+    for (let i = 0; i < logs.length; i++) {
+      const l = logs[i];
+      if (!l) continue;
+      if (targetIds && !targetIds.includes(l.taskId)) continue;
+      if (kidId && l.heroId !== kidId) continue;
+      if (this.householdDayKey(l.completedAt || l.timestamp) !== todayStr) continue;
+
+      if (actualTaskId && !includeRejected && !checkedLatest) {
+        checkedLatest = true;
+        if (l.status === 'rejected' && !this.isTaskPendingApproval(actualTaskId, kidId)) {
+          return [];
+        }
+      }
+
+      if (includeRejected || l.status !== 'rejected') {
+        results.push(l);
+      }
+    }
+
+    return results;
+  }
+
+  // Read-only per-render status snapshot for a single hero on the current
+  // household day. Scans pendingApprovals once and taskCompletionLogs once,
+  // indexing entries by canonical alias key for O(1) lookups without mutating
+  // or persisting anything on this.state.
+  getTodayTaskStatusSnapshot(heroId = null, now = Date.now()) {
+    const kidId = heroId || this.state.selectedHero?.id;
+    const todayStr = this.householdDayKey(now);
+    const canonicalKey = (id) => (id ? (this.getTaskAliasGroup(id)[0] || id) : '');
+    const customPending = this.isTaskPendingApproval !== Store.prototype.isTaskPendingApproval;
+    const customNeedsRedo = this.isTaskNeedsRedo !== Store.prototype.isTaskNeedsRedo;
+    const customCompletions = this.getTaskCompletionsToday !== Store.prototype.getTaskCompletionsToday;
+
+    const pendingKeys = new Set();
+    if (!customPending || !customNeedsRedo || !customCompletions) {
+      const approvals = this.state.pendingApprovals || [];
+      for (let i = 0; i < approvals.length; i++) {
+        const r = approvals[i];
+        if (!r || r.status !== 'pending' || !r.taskId) continue;
+        if (kidId && r.kidId !== kidId) continue;
+        pendingKeys.add(canonicalKey(r.taskId));
+      }
+    }
+
+    const latestStatusByKey = new Map();
+    const allLogsByKey = new Map();
+    const nonRejectedLogsByKey = new Map();
+    const allTodayLogs = [];
+    const nonRejectedTodayLogs = [];
+
+    const logs = this.state.taskCompletionLogs || [];
+    const defaultDayKey = this.householdDayKey === Store.prototype.householdDayKey;
+    const nowMs = now instanceof Date ? now.getTime() : new Date(now).getTime();
+    const useFastDayFilter = defaultDayKey && Number.isFinite(nowMs);
+    const dayFormatter = useFastDayFilter ? getHouseholdDayFormatter(this.state?.parentSettings?.timeZone) : null;
+    const MAX_SAME_DAY_DELTA_MS = 26 * 60 * 60 * 1000;
+
+    if (!customNeedsRedo || !customCompletions) {
+      for (let i = 0; i < logs.length; i++) {
+        const l = logs[i];
+        if (!l) continue;
+        if (kidId && l.heroId !== kidId) continue;
+        const rawTs = l.completedAt || l.timestamp;
+        if (useFastDayFilter) {
+          const tsMs = rawTs instanceof Date
+            ? rawTs.getTime()
+            : (typeof rawTs === 'number' ? rawTs : Date.parse(rawTs));
+          if (!Number.isFinite(tsMs) || Math.abs(tsMs - nowMs) > MAX_SAME_DAY_DELTA_MS) continue;
+          if (dayFormatter.format(new Date(tsMs)) !== todayStr) continue;
+        } else if (this.householdDayKey(rawTs) !== todayStr) {
+          continue;
+        }
+
+        allTodayLogs.push(l);
+        if (l.status !== 'rejected') {
+          nonRejectedTodayLogs.push(l);
+        }
+
+        const key = canonicalKey(l.taskId);
+        if (!key) continue;
+
+        if (!latestStatusByKey.has(key)) {
+          latestStatusByKey.set(key, l.status);
+        }
+
+        let allList = allLogsByKey.get(key);
+        if (!allList) {
+          allList = [];
+          allLogsByKey.set(key, allList);
+        }
+        allList.push(l);
+
+        if (l.status !== 'rejected') {
+          let nonRejectedList = nonRejectedLogsByKey.get(key);
+          if (!nonRejectedList) {
+            nonRejectedList = [];
+            nonRejectedLogsByKey.set(key, nonRejectedList);
+          }
+          nonRejectedList.push(l);
+        }
+      }
+    }
+
+    const isPending = customPending
+      ? (taskId) => this.isTaskPendingApproval(taskId, kidId)
+      : (taskId) => {
+          if (!taskId) return false;
+          return pendingKeys.has(canonicalKey(taskId));
+        };
+
+    const isNeedsRedo = customNeedsRedo
+      ? (taskId) => this.isTaskNeedsRedo(taskId, kidId)
+      : (taskId) => {
+          if (!taskId) return false;
+          const key = canonicalKey(taskId);
+          return latestStatusByKey.get(key) === 'rejected' && !pendingKeys.has(key);
+        };
+
+    const getCompletionsToday = customCompletions
+      ? (taskId, includeRejected = false) => this.getTaskCompletionsToday(taskId, kidId, includeRejected)
+      : (taskId, includeRejected = false) => {
+          if (!taskId) {
+            return (includeRejected ? allTodayLogs : nonRejectedTodayLogs).slice();
+          }
+          const key = canonicalKey(taskId);
+          if (!includeRejected && latestStatusByKey.get(key) === 'rejected' && !pendingKeys.has(key)) {
+            return [];
+          }
+          const list = includeRejected ? allLogsByKey.get(key) : nonRejectedLogsByKey.get(key);
+          return list ? list.slice() : [];
+        };
+
+    return {
+      heroId: kidId,
+      todayStr,
+      isPending,
+      isNeedsRedo,
+      getCompletionsToday
+    };
   }
 
   // The household's local calendar day (YYYY-MM-DD) for a time, using the
@@ -3930,11 +4126,7 @@ class Store {
     const d = when instanceof Date ? when : new Date(when);
     if (Number.isNaN(d.getTime())) return '';
     const tz = this.state?.parentSettings?.timeZone;
-    try {
-      return new Intl.DateTimeFormat('en-CA', tz ? { timeZone: tz } : {}).format(d);
-    } catch {
-      return new Intl.DateTimeFormat('en-CA').format(d);
-    }
+    return getHouseholdDayFormatter(tz).format(d);
   }
 
   // A habit or chore pays out at most once per household day per kid (alias
@@ -4185,6 +4377,21 @@ class Store {
     const approvalReqId = 'task_habit_' + habit.id + '_' + Date.now();
     const nowIso = new Date().toISOString();
 
+    const aliases = this.getTaskAliasGroup(habit.id);
+    const rawBaseCoins = Number(habit.coins ?? habit.tokens ?? 10);
+    const baseCoins = Number.isFinite(rawBaseCoins) ? rawBaseCoins : 10;
+    const rawBaseXP = Number(habit.xp ?? 15);
+    const baseXP = Number.isFinite(rawBaseXP) ? rawBaseXP : 15;
+    // Factor in Pet Gear Stat Buffs & Custom Pet Assigned Habit Synergy
+    const petBuffs = this.getActivePetGearBuffs ? this.getActivePetGearBuffs(currentHero.activePetId) : { coin_boost: 0, xp_boost: 0 };
+    const activePet = this.getActivePet ? this.getActivePet() : null;
+    const habitSynergy = evaluateCustomPetHabitSynergy(activePet, habit.id, habit.title, aliases, baseCoins);
+    const gearBonusCoins = petBuffs.coin_boost > 0 ? Math.ceil(baseCoins * (petBuffs.coin_boost / 100)) : 0;
+    const bonusCoins = gearBonusCoins + habitSynergy.bonusCoins;
+    const finalCoins = baseCoins + bonusCoins;
+    const bonusXP = petBuffs.xp_boost > 0 ? Math.ceil(baseXP * (petBuffs.xp_boost / 100)) : 0;
+    const finalXP = baseXP + bonusXP;
+
     const sparksEarned = habit.sparks || 15;
     const completionLog = {
       id: logId,
@@ -4197,15 +4404,23 @@ class Store {
       timestamp: Date.now(),
       dateString: new Date().toLocaleDateString(),
       timeString: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-      coinsAwarded: habit.coins,
+      coinsAwarded: finalCoins,
       pointsAwarded: habit.points,
-      xpAwarded: habit.xp,
+      xpAwarded: finalXP,
       sparksAwarded: sparksEarned,
       status: 'pending',
       approvalRequestId: approvalReqId,
       approvedAt: null,
       rejectedAt: null
     };
+    if (habitSynergy.matched) {
+      completionLog.customPetSynergy = {
+        petId: String(activePet.id),
+        petName: habitSynergy.petName,
+        habitLabel: habitSynergy.habitLabel,
+        bonusCoins: habitSynergy.bonusCoins
+      };
+    }
 
     if (!this.state.taskCompletionLogs) {
       this.state.taskCompletionLogs = [];
@@ -4222,7 +4437,6 @@ class Store {
     this.markDomainDirty('habits');
 
     // 1:1 Parity: Also set matching aliases in taskForest
-    const aliases = this.getTaskAliasGroup(habit.id);
     (this.state.taskForest || []).forEach(t => {
       if (aliases.includes(t.id)) {
         t.completed = true;
@@ -4230,26 +4444,6 @@ class Store {
         this.markDomainDirty('tasks');
       }
     });
-
-    // Factor in Pet Gear Stat Buffs & Custom Pet Assigned Habit Synergy
-    const petBuffs = this.getActivePetGearBuffs ? this.getActivePetGearBuffs(currentHero.activePetId) : { coin_boost: 0, xp_boost: 0 };
-    const activePet = this.getActivePet ? this.getActivePet() : null;
-    const habitSynergy = evaluateCustomPetHabitSynergy(activePet, habit.id, habit.title, aliases, habit.coins || 10);
-    const gearBonusCoins = petBuffs.coin_boost > 0 ? Math.ceil((habit.coins || 10) * (petBuffs.coin_boost / 100)) : 0;
-    const bonusCoins = gearBonusCoins + habitSynergy.bonusCoins;
-    const finalCoins = (habit.coins || 10) + bonusCoins;
-    const bonusXP = petBuffs.xp_boost > 0 ? Math.ceil((habit.xp || 15) * (petBuffs.xp_boost / 100)) : 0;
-    const finalXP = (habit.xp || 15) + bonusXP;
-    completionLog.coinsAwarded = finalCoins;
-    if (habitSynergy.matched) {
-      completionLog.customPetSynergy = {
-        petId: String(activePet.id),
-        petName: habitSynergy.petName,
-        habitLabel: habitSynergy.habitLabel,
-        bonusCoins: habitSynergy.bonusCoins
-      };
-    }
-
     // 🪙 Tokens, Hero XP, and Pet Sparks are auto-issued immediately
     currentHero.coins += finalCoins;
     this.addXP(finalXP);
@@ -9850,6 +10044,9 @@ class Store {
       }
 
       Sound.fanfare();
+      if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
+        window.dispatchEvent(new CustomEvent('hero-switched', { detail: { heroId: hero.id } }));
+      }
       this.saveState();
     }
   }
@@ -12466,7 +12663,18 @@ class Store {
       this.state.taskForest = cloudData.taskForest;
     }
     if (cloudData.habitIslands && Array.isArray(cloudData.habitIslands)) {
-      this.state.habitIslands = cloudData.habitIslands;
+      this.state.habitIslands = cloudData.habitIslands.map((h) => {
+        if (!h) return h;
+        const copy = { ...h };
+        if (copy.coins === undefined && copy.tokens !== undefined) {
+          const migratedCoins = Number(copy.tokens);
+          if (Number.isFinite(migratedCoins)) copy.coins = migratedCoins;
+        }
+        if (copy.desc === undefined && copy.subtitle) {
+          copy.desc = copy.subtitle;
+        }
+        return copy;
+      });
     }
     if (cloudData.realLifeRewards && Array.isArray(cloudData.realLifeRewards)) {
       this.state.realLifeRewards = cloudData.realLifeRewards;

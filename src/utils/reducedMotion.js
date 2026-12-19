@@ -12,8 +12,37 @@
 //                                it switches off the pre-JS `@media (prefers-reduced-motion)` copy
 //                                of those rules.
 
+import { reportError } from '../services/telemetryService.js';
+
 export const CALM_MOTION_STORAGE_KEY = 'lh_calm_motion';
 const REDUCE_QUERY = '(prefers-reduced-motion: reduce)';
+const calmMotionListeners = new Set();
+
+function notifyCalmMotionListeners() {
+  const reduced = prefersReducedMotion();
+  for (const listener of [...calmMotionListeners]) {
+    try {
+      listener(reduced);
+    } catch (err) {
+      // Isolate subscriber errors so all listeners still receive updates.
+      reportError(err, { service: 'reducedMotion', op: 'notifyCalmMotionListeners' });
+    }
+  }
+}
+
+/** Subscribes to Calm Motion state changes (toggle or OS media change). Returns an unsubscribe. */
+export function subscribeCalmMotion(listener) {
+  if (typeof listener !== 'function') return () => {};
+  calmMotionListeners.add(listener);
+  return () => {
+    calmMotionListeners.delete(listener);
+  };
+}
+
+/** Returns 'auto' when Calm Motion or OS reduced motion is active, otherwise 'smooth'. */
+export function getScrollBehavior() {
+  return prefersReducedMotion() ? 'auto' : 'smooth';
+}
 
 function storage() {
   try {
@@ -81,6 +110,7 @@ export function toggleCalmMotion() {
   // Matching the OS again means "follow the OS" so a later OS change still applies.
   setCalmMotionPreference(next === osPrefersReducedMotion() ? 'system' : next ? 'on' : 'off');
   applyCalmMotionClass();
+  notifyCalmMotionListeners();
   return next;
 }
 
@@ -91,6 +121,7 @@ export function watchOsReducedMotion(onChange) {
     const mql = window.matchMedia(REDUCE_QUERY);
     const handler = () => {
       applyCalmMotionClass();
+      notifyCalmMotionListeners();
       if (typeof onChange === 'function') onChange(prefersReducedMotion());
     };
     if (typeof mql.addEventListener === 'function') {
