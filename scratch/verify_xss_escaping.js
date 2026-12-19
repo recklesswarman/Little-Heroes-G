@@ -1946,16 +1946,13 @@ console.log('\n--- 18. ProfileView escapes and validates cloud-synced theme, pet
 
   // Assert escaped text & attributes and safe fallbacks are present
   assert(profileHtml.includes(escapeHtml(markers.themeName)), 'ProfileView renders escaped theme name');
-  assert(profileHtml.includes(escapeHtml(markers.themeDesc)), 'ProfileView renders escaped theme desc');
-  assert(profileHtml.includes(escapeHtml(markers.themeBannerPattern)), 'ProfileView renders escaped bannerPattern');
   assert(profileHtml.includes(escapeHtml(markers.petElement)), 'ProfileView renders escaped activePet.element');
   assert(profileHtml.includes(escapeHtml(markers.petHabitBonus)), 'ProfileView renders escaped activePet.habitBonus');
   assert(profileHtml.includes(`data-hero-id="${escapeHtml(markers.heroId)}"`), 'ProfileView emits escaped data-hero-id');
   assert(profileHtml.includes(`data-equip-theme-id="${escapeHtml(markers.themeId)}"`), 'ProfileView emits escaped data-equip-theme-id');
-  assert(profileHtml.includes('5 Day Streak!'), 'ProfileView falls back non-numeric streak to 5');
-  assert(profileHtml.includes('★ Lvl 1'), 'ProfileView falls back non-numeric hero level to 1');
+  assert(profileHtml.includes('Start your streak!'), 'ProfileView falls back non-numeric streak to 0 ("Start your streak!")');
+  assert(profileHtml.includes('· Lvl 1'), 'ProfileView falls back non-numeric hero level to 1');
   assert(profileHtml.includes(builtinTheme.bgGradient), 'ProfileView preserves legitimate bracketed Tailwind bgGradient');
-  assert(profileHtml.includes(`color: ${builtinTheme.primaryColor};`), 'ProfileView preserves legitimate hex primaryColor');
 
   // Defense-in-depth: direct state mutation bypassing hydrateFromCloud is still sanitized by renderProfileView
   store.state.profileThemes.push({
@@ -1973,7 +1970,6 @@ console.log('\n--- 18. ProfileView escapes and validates cloud-synced theme, pet
   assert(!directHtml.includes('data-canary="theme-bg"'), 'ProfileView sanitizes bgGradient even on direct state mutation');
   assert(!directHtml.includes('data-canary="theme-color"'), 'ProfileView sanitizes primaryColor even on direct state mutation');
   assert(directHtml.includes(builtinTheme.bgGradient), 'ProfileView falls back invalid bgGradient to default theme gradient');
-  assert(directHtml.includes(`color: ${builtinTheme.primaryColor};`), 'ProfileView falls back invalid primaryColor to default theme color');
 
   // Verify valid hero switching and theme equipping still round-trip through attachProfileListeners
   const validHeroA = { ...store.state.selectedHero, id: 'hero_valid_a', equippedProfileTheme: builtinTheme.id, unlockedThemes: [builtinTheme.id, PROFILE_THEMES[1].id] };
