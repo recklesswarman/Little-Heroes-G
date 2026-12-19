@@ -8,6 +8,7 @@
 // 4. Strict Explorer Palette compliance (zero pink or purple).
 
 import { store } from '../state/store.js';
+import { sanitizeCustomVoiceLines } from '../state/petProfileResolver.js';
 import { speakCompanion, isRexSpeaking, unlockVoiceAudio, warmUpVoiceEngine, prewarmPhrasesAudio } from '../services/voiceService.js';
 import { Sound } from '../audio/sfx.js';
 import {
@@ -120,6 +121,7 @@ export function renderLiveRexWidget() {
     faceHtml: renderPetSkeletalFaceViewer({
       canvasId: 'floating-mascot-skeletal-canvas',
       petId,
+      pet: activePet,
       width: 40,
       height: 40,
       isInteractive: false,
@@ -176,6 +178,7 @@ export function attachLiveRexWidgetListeners() {
 
   // 1. Mount skeletal face rig on the floating companion disc
   const rig = initPetSkeletalFaceViewer('floating-mascot-skeletal-canvas', {
+    pet: activePet,
     petId: activePetId,
     isInteractive: false
   });
@@ -185,7 +188,9 @@ export function attachLiveRexWidgetListeners() {
 
   // 2. Initialize voice engine & pre-cache all preset/custom phrases for the active pet
   warmUpVoiceEngine();
-  const phrases = (store.getCompanionPhrases?.() || []).map((p) => p.text).filter(Boolean);
+  const basePhrases = (store.getCompanionPhrases?.() || []).map((p) => p.text).filter(Boolean);
+  const customPhrases = activePet?.isCustom ? sanitizeCustomVoiceLines(activePet.customVoiceLines) : [];
+  const phrases = [...customPhrases, ...basePhrases];
   const sig = `${activePetId}:${phrases.length}`;
   if (sig !== prewarmedPetSignature && phrases.length > 0) {
     prewarmedPetSignature = sig;

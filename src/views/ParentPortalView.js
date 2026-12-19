@@ -4268,7 +4268,8 @@ export function attachParentPortalListeners() {
         avatar,
         gameDifficulty: diff,
         coins,
-        points
+        points,
+        switchToHero: false
       });
 
       isAddKidModalOpen = false;

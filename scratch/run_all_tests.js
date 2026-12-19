@@ -21,6 +21,7 @@ const testFiles = [
   'scratch/verify_toothbrush_revamp.js',
   'scratch/verify_battle_duration_and_hygiene_reminders.js',
   'scratch/verify_xss_escaping.js',
+  'scratch/verify_hero_hq_xss.mjs',
   'scratch/verify_single_notify_per_action.js',
   'scratch/verify_waypoint_breadcrumb_cleared_on_abandon.js',
   'scratch/verify_waypoint_breadcrumb_survives_retry.js',
@@ -63,6 +64,7 @@ const testFiles = [
   'scratch/verify_per_hero_journey_records.mjs',
   'scratch/verify_custom_pets_persist.mjs',
   'scratch/verify_custom_pet_lookups.mjs',
+  'scratch/verify_custom_pet_profile_resolver.mjs',
   'scratch/test_world_adventure_map.cjs',
   'scratch/verify_dynamic_chore_waypoints.mjs',
   'scratch/test_bedtime_storybook.cjs',
@@ -349,6 +351,8 @@ const testFiles = [
   'scratch/verify_bedtime_stage_lifecycle_and_blocks.mjs',
   // Shared WCAG 2.2 SC 2.5.8 / SC 2.5.5 touch target utilities and Playwright target size check:
   'scratch/verify_touch_targets.mjs',
+  // Pet Detail XSS sanitization, safe image URL fallback, and numeric vital/bonus coercion:
+  'scratch/verify_pet_detail_xss.mjs',
 ];
 
 const TIMEOUT_MS = 180000;

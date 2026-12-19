@@ -99,7 +99,7 @@ assert.match(
 );
 assert.match(
   studioSrc,
-  /class="[^"]*\bstudio-dye-btn\b[^"]*\btouch-target-expand\b/,
+  /(?:class="|className:\s*[`'"])[^"'`]*\bstudio-dye-btn\b[^"'`]*\btouch-target-expand\b/,
   'ParentStudioView.js must apply .touch-target-expand to .studio-dye-btn'
 );
 assert.match(
