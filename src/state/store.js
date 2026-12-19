@@ -822,11 +822,6 @@ const defaultState = {
   // (see mergeMealPlans in hydrateFromCloud); other apps write it through /api/meals/v1.
   mealPlan: defaultMealPlan(),
 
-  // Transient single-device prompt currently on screen for the active kid:
-  // { type: 'floss' | 'mouthwash', kidId, payload }. Never synced to the
-  // cloud/other devices (see localOnlyKeys in mergeCloudState).
-  activeHygieneReminder: null,
-
   // Live Interactive Rex the Dino (Gemini Live & Interactions API)
   liveRex: {
     isOpen: false,
@@ -1630,6 +1625,7 @@ class Store {
           incomingStage: savedOnboardingStage
         });
 
+        delete parsed.activeHygieneReminder;
         const loaded = this._attachEphemeralPreviewAccessors({ ...defaultState, ...parsed });
         this.state = loaded;
         this.reconcileCatalogsAndHeroFields(this.state);
@@ -2228,7 +2224,7 @@ class Store {
     });
     HERO_MIRROR_NON_ENUMERABLE_KEYS.forEach((prop) => {
       try {
-        // Remove any stale own enumerable property so Object.keys(store.state).length remains strictly 76.
+        // Remove any stale own enumerable property so Object.keys(store.state).length remains strictly 77.
         const desc = Object.getOwnPropertyDescriptor(stateObj, prop);
         if (!desc || desc.enumerable || desc.get === undefined) {
           if (prop in stateObj) {
@@ -10315,42 +10311,6 @@ class Store {
     return this.isHygieneReminderActive(kidId, type) && !this.hasAcknowledgedHygieneReminderToday(kidId, type);
   }
 
-  // Puts the full-screen Floss/Mouthwash reminder prompt on screen for the
-  // active kid. `payload` is plain serializable data consumed once the kid
-  // acknowledges it -- e.g. { navTo } to continue into the AR battle for a
-  // floss reminder, or the just-finished battle's reward args for mouthwash.
-  openHygieneReminder(type, payload = null) {
-    const kidId = this.state.selectedHero?.id;
-    if (!kidId) return;
-    this.state.activeHygieneReminder = { type, kidId, payload };
-    this.notify();
-  }
-
-  closeHygieneReminder() {
-    this.state.activeHygieneReminder = null;
-    this.notify();
-  }
-
-  // Called when the kid taps "Got it!" on the reminder prompt: records
-  // today's acknowledgement so it won't reappear, then resumes whatever the
-  // reminder was blocking (entering the battle, or crediting the victory).
-  acknowledgeActiveHygieneReminder() {
-    const active = this.state.activeHygieneReminder;
-    if (!active) return;
-    const rec = this.getHygieneReminderRecord(active.kidId);
-    rec[`${active.type}AckDate`] = new Date().toDateString();
-    this.state.activeHygieneReminder = null;
-    this.saveState();
-
-    if (active.type === 'floss' && active.payload?.navTo) {
-      this.navigate(active.payload.navTo);
-    } else if (active.type === 'mouthwash' && active.payload) {
-      const { bossId, durationSec, avgCadence } = active.payload;
-      this.completeToothbrushBattle(bossId, durationSec, avgCadence);
-    }
-    this.notify();
-  }
-
   toggleLiveRexModal(forceOpen) {
     if (!this.state.liveRex) {
       this.state.liveRex = { ...defaultState.liveRex };
@@ -11355,7 +11315,6 @@ class Store {
         'petSelectionModal',
         'rewardModal',
         'mysterySurprise',
-        'activeHygieneReminder',
         'activeUnboxingCrateId',
         'activeDrawer',
         'devices',
