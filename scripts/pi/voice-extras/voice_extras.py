@@ -42,6 +42,7 @@ MAX_AUDIO = 6 * 1024 * 1024
 WORD_RE = re.compile(r"[A-Za-z][A-Za-z'’]*")
 SENTENCE_RE = re.compile(r"[^.!?]+[.!?]*[\"'”]?\s*")
 VOICE_RE = re.compile(r"^[a-z]{2}_[a-z]{1,20}$")
+REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
 CTRL_RE = re.compile(r"[\r\n\t\x00-\x1f]")
 
 _lock = threading.Lock()
@@ -76,8 +77,8 @@ def log_json(severity, event, message="", **fields):
 def extract_request_id(headers):
     raw = headers.get("X-Request-Id") if headers else None
     if isinstance(raw, str):
-        clean = CTRL_RE.sub("", raw.strip())[:128]
-        if clean:
+        clean = CTRL_RE.sub("", raw.replace("\r", "").replace("\n", "").strip())[:128]
+        if clean and REQUEST_ID_RE.fullmatch(clean):
             return clean
     return str(uuid.uuid4())
 
@@ -308,8 +309,11 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
-        if getattr(self, "_request_id", None):
-            self.send_header("X-Request-Id", self._request_id)
+        req_id = getattr(self, "_request_id", None)
+        if isinstance(req_id, str):
+            safe_req_id = req_id.replace("\r", "").replace("\n", "")
+            if REQUEST_ID_RE.fullmatch(safe_req_id):
+                self.send_header("X-Request-Id", safe_req_id)
         self.end_headers()
         self.wfile.write(body)
 
