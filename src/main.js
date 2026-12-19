@@ -448,12 +448,10 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
       ({ mainContent, attachViewListeners } = lazyView('dino_workout', 'renderDinoWorkoutView', 'attachDinoWorkoutListeners'));
       break;
     case 'pet_roster':
+    case 'pet_detail':
       store.state.activeView = 'pet_sanctuary';
       store.getPetSanctuaryState().activeDrawer = 'roster';
       ({ mainContent, attachViewListeners } = lazyView('pet_sanctuary', 'renderPetSanctuaryView', 'attachPetSanctuaryListeners'));
-      break;
-    case 'pet_detail':
-      ({ mainContent, attachViewListeners } = lazyView('pet_detail', 'renderPetDetailView', 'attachPetDetailListeners'));
       break;
     case 'pet_bath':
       store.state.activeView = 'pet_sanctuary';

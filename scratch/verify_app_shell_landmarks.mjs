@@ -341,7 +341,6 @@ await test('All standard views satisfy mainCount=1 and h1Count=1 when wrapped in
   const viewRenderers = [
     ['world_map', 'renderWorldAdventureMapView'],
     ['dino_workout', 'renderDinoWorkoutView'],
-    ['pet_detail', 'renderPetDetailView'],
     ['shop', 'renderShopView'],
     ['dance_party', 'renderDancePartyView'],
     ['profile', 'renderProfileView'],
