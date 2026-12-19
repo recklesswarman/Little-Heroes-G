@@ -10,6 +10,12 @@ import { MATH_SIM_STANDARDS, rankMathSims, createEmptyHeroProgress } from '../se
 
 const lab = { open: '', localIds: [], checked: false };
 
+if (typeof store.onHeroSwitch === 'function') {
+  store.onHeroSwitch(() => {
+    lab.open = '';
+  });
+}
+
 async function checkLocalSims() {
   if (lab.checked) return;
   lab.checked = true;

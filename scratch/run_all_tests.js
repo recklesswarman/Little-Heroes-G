@@ -290,18 +290,24 @@ const testFiles = [
   'scratch/verify_form_field_and_image_helpers.mjs',
   // Shared vanilla JS ARIA primitives with roving tabindex:
   'scratch/verify_aria_controls.mjs',
+  // Shared adjustable timer controller & WCAG 2.2.1 timing controls across 5 flows:
+  'scratch/verify_adjustable_timers.mjs',
   // Shared persistent live-region announcer (WCAG 2.2 SC 4.1.3):
   'scratch/verify_aria_live_regions.mjs',
   // Per-hero personalization profile & closed-loop report steering:
   'scratch/verify_per_hero_personalization_and_steering.mjs',
   // Shared sensor permission service with pre-flight primers & recovery (Toothbrush Battle + Chore Photo Proof):
   'scratch/verify_sensor_permission_primers.mjs',
+  // Shared microphone helper & inline permission primers (Read-Along + Parent Portal Studio + BrushAudioAnalyzer):
+  'scratch/verify_mic_permission_primers.mjs',
   // PWA app-shell precaching, runtime chunk/Lottie caching, and deferred SW registration:
   'scratch/verify_pwa_shell_precache.mjs',
   // WCAG 2.2 SC 2.5.3 Label in Name regression checks:
   'scratch/verify_label_in_name.mjs',
   // Guided first-visit hero setup wizard & inline profile editing:
   'scratch/verify_onboarding_and_inline_profile_edit.mjs',
+  // Focus habit starter seeding, Dashboard promotion & compact 3-step mobile wizard:
+  'scratch/verify_focus_habits_and_mobile_wizard.mjs',
   // First-party error telemetry beacon, reportError helper, and silent-catch lint guard:
   'scratch/verify_error_telemetry.mjs',
   // Sanctuary hub consolidation, unified 4-slot gear state, legacy redirects & ProfileView theme dedup:
@@ -323,6 +329,8 @@ const testFiles = [
   'scratch/verify_pr_preview_opt_in.mjs',
   // Read-only workflow token defaults; write access only in the jobs that publish:
   'scratch/verify_workflow_permissions.mjs',
+  // Unified shell sync status pill/popover, safe offline recovery, and prompted PWA updates:
+  'scratch/verify_shell_sync_offline_updates.mjs',
   // Nightly security fix only reports alerts as fixed once npm audit agrees:
   'scratch/verify_security_remediate_audit.mjs',
   // Accessibility: shared semantic accent button & badge contrast utilities (WCAG 2.2 SC 1.4.3):
@@ -353,10 +361,18 @@ const testFiles = [
   'scratch/verify_shell_a11y_and_docked_companion.mjs',
   // In-app Calm Motion / reduced-motion toggle, CSS rules, and shared utility:
   'scratch/verify_reduced_motion.mjs',
+  // Centralized hero-switch teardown hooks & explicit heroId attribution:
+  'scratch/verify_hero_switch_teardown_and_attribution.mjs',
   // Bedtime Storybook stage lifecycle guards, error recovery, auto-advance pill sync, and Bookshelf blocks:
   'scratch/verify_bedtime_stage_lifecycle_and_blocks.mjs',
+  // Unified Hero HQ 2D figurine stage, empty pedestal pinning, timer teardown, and per-hero ledger parity:
+  'scratch/verify_hero_hq_stage_and_state.mjs',
   // Pet Detail XSS sanitization, safe image URL fallback, and numeric vital/bonus coercion:
   'scratch/verify_pet_detail_xss.mjs',
+  // SettingsTabPanel Kids section hero ID HTML attribute escaping:
+  'scratch/verify_kids_settings_hero_id_escaping.mjs',
+  // Dino Workout live DOM updates, phase hydration, paused 3D remounts, tier-scaled circuit rewards & auto-advancing water breaks:
+  'scratch/verify_dino_workout_live_dom_and_circuit.mjs',
 ];
 
 const TIMEOUT_MS = 180000;

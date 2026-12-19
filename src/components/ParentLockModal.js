@@ -13,7 +13,7 @@ import { escapeHtml } from '../utils/escapeHtml.js';
 import { renderIcon, renderIconButton } from '../utils/icon.js';
 import { modalDialogAttrs } from '../utils/modalDialogA11y.js';
 import { renderTabList, attachTabListKeyboard } from '../utils/ariaControls.js';
-import { renderFormField } from '../utils/formFieldHelpers.js';
+import { renderFormField, setFieldError } from '../utils/formFieldHelpers.js';
 
 let isOpen = false;
 let activeAuthTab = 'pin'; // 'fingerprint' | 'pin'
@@ -191,13 +191,29 @@ export function renderParentLockModal() {
             </div>
 
             <div class="flex flex-col gap-2.5 w-full max-w-xs">
-              <input id="parent-pin-setup-input" type="password" inputmode="numeric" pattern="[0-9]*" autocomplete="new-password" maxlength="8" aria-label="New Parent PIN (4 to 8 digits)" placeholder="New PIN (4–8 digits)" class="bg-surface-container-high border-2 ${
-                pinErrorMsg ? 'border-error ring-2 ring-error/50' : 'border-surface-container-highest focus:border-secondary'
-              } rounded-2xl px-4 py-3 text-center text-xl font-headline tracking-widest text-inverse-surface w-full transition-all shadow-inner" autofocus />
+              ${renderFormField({
+                id: 'parent-pin-setup-input',
+                label: 'New Parent PIN (4 to 8 digits)',
+                srOnlyLabel: true,
+                wrapperClass: null,
+                invalid: Boolean(pinErrorMsg),
+                errorId: 'parent-pin-setup-error-msg',
+                controlHtml: `<input id="parent-pin-setup-input" type="password" inputmode="numeric" pattern="[0-9]*" autocomplete="new-password" maxlength="8" placeholder="New PIN (4–8 digits)" class="bg-surface-container-high border-2 ${
+                  pinErrorMsg ? 'border-error ring-2 ring-error/50' : 'border-surface-container-highest focus:border-secondary'
+                } rounded-2xl px-4 py-3 text-center text-xl font-headline tracking-widest text-inverse-surface w-full transition-all shadow-inner" autofocus />`
+              })}
 
-              <input id="parent-pin-confirm-input" type="password" inputmode="numeric" pattern="[0-9]*" autocomplete="new-password" maxlength="8" aria-label="Confirm Parent PIN" placeholder="Confirm PIN" class="bg-surface-container-high border-2 ${
-                pinErrorMsg ? 'border-error ring-2 ring-error/50' : 'border-surface-container-highest focus:border-secondary'
-              } rounded-2xl px-4 py-3 text-center text-xl font-headline tracking-widest text-inverse-surface w-full transition-all shadow-inner" />
+              ${renderFormField({
+                id: 'parent-pin-confirm-input',
+                label: 'Confirm Parent PIN',
+                srOnlyLabel: true,
+                wrapperClass: null,
+                invalid: Boolean(pinErrorMsg),
+                errorId: 'parent-pin-setup-error-msg',
+                controlHtml: `<input id="parent-pin-confirm-input" type="password" inputmode="numeric" pattern="[0-9]*" autocomplete="new-password" maxlength="8" placeholder="Confirm PIN" class="bg-surface-container-high border-2 ${
+                  pinErrorMsg ? 'border-error ring-2 ring-error/50' : 'border-surface-container-highest focus:border-secondary'
+                } rounded-2xl px-4 py-3 text-center text-xl font-headline tracking-widest text-inverse-surface w-full transition-all shadow-inner" />`
+              })}
 
               <button id="parent-pin-setup-submit" ${isVerifying ? 'disabled' : ''} class="w-full min-h-[44px] bg-secondary text-on-secondary font-headline text-sm font-black py-3.5 rounded-2xl chunky-btn border-secondary-container shadow-md hover:brightness-110 active:scale-95 flex items-center justify-center gap-2 disabled:opacity-60">
                 ${renderIcon('lock_open', { className: 'text-lg' })}
@@ -217,7 +233,7 @@ export function renderParentLockModal() {
 
             ${
               pinErrorMsg
-                ? `<p role="alert" class="text-xs text-error font-bold bg-error/10 border border-error/30 rounded-xl py-1.5 px-3">${escapeHtml(pinErrorMsg)}</p>`
+                ? `<p id="parent-pin-setup-error-msg" role="alert" class="text-xs text-error font-bold bg-error/10 border border-error/30 rounded-xl py-1.5 px-3">${escapeHtml(pinErrorMsg)}</p>`
                 : `<p class="text-[11px] text-on-surface-variant font-medium">You can change your PIN anytime in Controls &amp; AI → Safety &amp; Sliders.</p>`
             }
           </div>
@@ -236,6 +252,8 @@ export function renderParentLockModal() {
                 label: 'Parent PIN',
                 srOnlyLabel: true,
                 wrapperClass: null,
+                invalid: Boolean(pinErrorMsg),
+                errorId: 'parent-pin-error-msg',
                 controlHtml: `<input id="parent-pin-input" type="password" inputmode="numeric" pattern="[0-9]*" autocomplete="off" maxlength="8" placeholder="••••" class="bg-surface-container-high border-2 ${
                   pinErrorMsg ? 'border-error ring-2 ring-error/50' : 'border-secondary/60 focus:border-secondary'
                 } rounded-2xl px-4 py-3.5 text-center text-2xl font-headline tracking-widest text-inverse-surface w-full transition-all shadow-inner" autofocus />`
@@ -499,6 +517,13 @@ export function attachParentLockListeners() {
     };
 
     pinSubmit.addEventListener('click', handlePinCheck);
+    pinInput.addEventListener('input', () => {
+      if (pinErrorMsg || pinInput.getAttribute?.('aria-invalid') === 'true') {
+        pinErrorMsg = '';
+        pinInput.classList?.remove?.('ring-2', 'ring-error/50');
+        setFieldError(pinInput, document.getElementById('parent-pin-error-msg'), '');
+      }
+    });
     pinInput.addEventListener('keyup', (e) => {
       if (e.key === 'Enter') handlePinCheck();
     });
@@ -604,6 +629,18 @@ export function attachParentLockListeners() {
     };
 
     setupSubmitBtn.addEventListener('click', handleSetupPin);
+    const clearSetupPinError = () => {
+      if (pinErrorMsg || setupPinInput.getAttribute?.('aria-invalid') === 'true' || setupConfirmInput.getAttribute?.('aria-invalid') === 'true') {
+        pinErrorMsg = '';
+        const errEl = document.getElementById('parent-pin-setup-error-msg');
+        setupPinInput.classList?.remove?.('ring-2', 'ring-error/50');
+        setupConfirmInput.classList?.remove?.('ring-2', 'ring-error/50');
+        setFieldError(setupPinInput, errEl, '');
+        setFieldError(setupConfirmInput, errEl, '');
+      }
+    };
+    setupPinInput.addEventListener('input', clearSetupPinError);
+    setupConfirmInput.addEventListener('input', clearSetupPinError);
     setupPinInput.addEventListener('keyup', (e) => {
       if (e.key === 'Enter') setupConfirmInput.focus();
     });
