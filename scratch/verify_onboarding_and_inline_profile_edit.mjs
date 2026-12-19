@@ -65,8 +65,8 @@ assert.deepStrictEqual(state.heroes[0].unlockedPetIds, [], 'Fresh heroes[0] must
 assert.strictEqual(state.heroes[0].activePetId, null, 'Fresh heroes[0] must start with activePetId=null');
 assert.strictEqual(state.heroes[0].hasCompletedOnboarding, false, 'Fresh heroes[0] must start with hasCompletedOnboarding=false');
 assert.strictEqual(state.heroes[0].onboardingStage, 'first_quest', 'Fresh heroes[0] must start with onboardingStage=first_quest');
-assert.strictEqual(Object.keys(state).length, 77, 'Store state must preserve exact 77 schema keys');
-console.log('  ✅ PASS: Requirement 1 — Fresh defaultState hero defaults & 77-key schema preserved');
+assert.strictEqual(Object.keys(state).length, 76, 'Store state must preserve exact 76 schema keys');
+console.log('  ✅ PASS: Requirement 1 — Fresh defaultState hero defaults & 76-key schema preserved');
 
 // 2. OnboardingWizardModal renders on fresh load, suppressed in Parent Portal
 resetOnboardingWizardDraft();
@@ -180,12 +180,11 @@ assert.strictEqual(store.getState().petSelectionModal.isOpen, true, 'Sanctuary o
 assert.strictEqual(store.getState().petSelectionModal.type, 'starter', 'Sanctuary PetSelectionModal opens in starter mode');
 console.log('  ✅ PASS: Requirement 6 — Skip for now enters dashboard and Sanctuary still prompts starter pet');
 
-// 5. ProfileView renders inline hero name input & learning tier controls wired to editHero
+// 5. Kid-only ProfileView omits ungated hero name & learning tier controls while store.editHero still syncs
 const profileHtml = renderProfileView();
-assert.ok(profileHtml.includes('id="profile-hero-name-input"'), 'ProfileView renders editable hero name input');
-assert.ok(profileHtml.includes('data-profile-difficulty="easy"'), 'ProfileView renders Easy (Toddler 3-4) button');
-assert.ok(profileHtml.includes('data-profile-difficulty="medium"'), 'ProfileView renders Medium (5-6) button');
-assert.ok(profileHtml.includes('data-profile-difficulty="hard"'), 'ProfileView renders Hard (7-9) button');
+assert.ok(!profileHtml.includes('id="profile-hero-name-input"'), 'Kid-only ProfileView omits ungated hero name input');
+assert.ok(!profileHtml.includes('data-profile-difficulty='), 'Kid-only ProfileView omits ungated difficulty tier buttons');
+assert.ok(profileHtml.includes('id="profile-parent-portal-btn"'), 'ProfileView renders Parents & Settings button');
 
 store.editHero(state.selectedHero.id, { name: 'Oliver', gameDifficulty: 'hard' });
 state = store.getState();
@@ -193,7 +192,7 @@ assert.strictEqual(state.selectedHero.name, 'Oliver', 'editHero updates selected
 assert.strictEqual(state.heroes[0].name, 'Oliver', 'editHero updates heroes[0].name immediately');
 assert.strictEqual(state.selectedHero.gameDifficulty, 'hard', 'editHero updates selectedHero.gameDifficulty immediately');
 assert.strictEqual(state.heroes[0].gameDifficulty, 'hard', 'editHero updates heroes[0].gameDifficulty immediately');
-console.log('  ✅ PASS: Requirement 7 — ProfileView inline controls & store.editHero synchronization verified');
+console.log('  ✅ PASS: Requirement 7 — Kid-only ProfileView & store.editHero synchronization verified');
 
 // 6. Legacy localStorage migration skips onboarding for existing households
 localStorage.clear();
@@ -334,7 +333,7 @@ KID_AVATARS.forEach((av) => {
   assert.ok(step1Html.includes(`aria-label="${av.label}"`), `Step 1 must render preset avatar: ${av.label}`);
 });
 assert.ok(step1Html.includes('aria-pressed="true"'), 'Active avatar is marked aria-pressed="true"');
-assert.strictEqual(Object.keys(store.getState()).length, 77, 'Store state still preserves exact 77 top-level keys');
+assert.strictEqual(Object.keys(store.getState()).length, 76, 'Store state still preserves exact 76 top-level keys');
 console.log('  ✅ PASS: Acceptance Criterion 6 — Step 1 renders all 9 preset avatars with active selection');
 
 console.log('\n🎉 ALL ONBOARDING & INLINE PROFILE EDITING TESTS PASSED!\n');

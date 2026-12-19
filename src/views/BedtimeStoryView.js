@@ -25,6 +25,7 @@ import { speakStoryChapter, stopStoryAudio, matchSpokenWord } from '../services/
 import { checkCharacterSheet, getSheetCheck, sheetRefreshAdvice, dismissSheetAdvice, ensureCharacterSheet } from '../services/characterSheetService.js';
 import { heroSheetLook, storyPetName } from '../services/storySheetLook.js';
 import { renderIcon, renderIconButton } from '../utils/icon.js';
+import { getScrollBehavior } from '../utils/reducedMotion.js';
 
 // The "story look needs a redraw" banner on the hub (its Draw button's state).
 const sheetRefresh = { drawing: false, failed: false };
@@ -317,9 +318,7 @@ function renderSanctuaryHub(library, sanctuary, hero, pet, availableMorals) {
   const isTeethDone = Boolean(
     hero.dentalHabits?.bedtimeBrushDate === today ||
     store.state.lastBrushedEvening === today ||
-    store.getTaskCompletionsToday('brush_teeth_pm', hero.id).length > 0 ||
     store.getTaskCompletionsToday('bedtime_brush', hero.id).length > 0 ||
-    store.getTaskCompletionsToday('wp_night_teeth', hero.id).length > 0 ||
     hero.taskForest?.some(t => (t.id === 'teeth' || t.id === 'bedtime_brush' || t.id === 'brush_teeth_pm') && t.completed)
   );
   const narrationMode = sanctuary.narrationMode || 'rex';
@@ -1229,7 +1228,7 @@ export function setupBedtimeStoryListeners() {
   // Routine Step 3: Scroll down to Tonight's Story Customizer
   document.getElementById('step-goto-customizer-btn')?.addEventListener('click', () => {
     Sound.tap();
-    document.getElementById('storybook-customizer-anchor')?.scrollIntoView({ behavior: 'smooth' });
+    document.getElementById('storybook-customizer-anchor')?.scrollIntoView({ behavior: getScrollBehavior() });
   });
 
   // Dual-Scene Toggle Buttons (Scene 1: Journey vs Scene 2: Climax)

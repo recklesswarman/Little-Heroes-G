@@ -19,7 +19,7 @@ import { getLocalAiStatus, recordAndTranscribe } from '../services/localVoiceSer
 import { scoreReading, listenWithBrowserSpeech } from '../services/readAlongService.js';
 import { sensorPermissionService } from '../services/sensorPermissionService.js';
 import { renderPermissionPrimerCard } from '../components/PermissionPrimerCard.js';
-import confetti from 'canvas-confetti';
+import { safeConfetti as confetti } from '../utils/safeConfetti.js';
 import { renderIcon } from '../utils/icon.js';
 
 const RECORD_SECONDS = { easy: 6, medium: 8, hard: 10 };
