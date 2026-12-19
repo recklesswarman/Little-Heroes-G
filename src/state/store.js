@@ -778,6 +778,7 @@ const defaultState = {
     toothbrushBattlePoints: 15,
     toothbrushBattleTokens: 30,
     motionSensitivity: 'medium',
+    timerMode: 'standard',
     // Rex's voice persona (see src/data/rexVoicePersonas.js). Household-wide.
     rexVoice: 'Puck',
     // Story controls (household): topics to avoid, research on/off, the parent's own story ideas.
@@ -10369,6 +10370,10 @@ class Store {
     return resolveSettingValue(key, this.state?.parentSettings || {});
   }
 
+  getTimerMode() {
+    return this.getParentSetting('timerMode');
+  }
+
   updateParentSettings(newSettings, { immediate = false } = {}) {
     // Schema settings only take allowed values; anything else is dropped (never thrown).
     const { clean, rejected } = validateSettingsPatch(newSettings);
@@ -12726,13 +12731,24 @@ class Store {
     const item = getFurnitureItem(furnitureId);
     if (!item) return false;
 
-    const unlockedIds = hero.heroHQ.unlockedFurnitureIds || [];
-    const owned = unlockedIds.includes(furnitureId) || this.isHQFurnitureOwnedByHero(hero?.id, furnitureId);
-    if (!owned) {
+    const heroId = hero?.id || this.state.selectedHero?.id || this.state.heroes?.[0]?.id || null;
+    if (!this.isHQFurnitureOwnedByHero(heroId, furnitureId)) {
       return false;
     }
 
     hero.heroHQ.equippedFurniture[slot] = furnitureId;
+    if (!isLegacyLedger() && heroId) {
+      const profile = walletService.getHeroProfile(heroId);
+      if (profile) {
+        if (!profile.hq || typeof profile.hq !== 'object') {
+          profile.hq = { activeTheme: hero.heroHQ.themeId || DEFAULT_HQ_THEME_ID, placedFurniture: {} };
+        }
+        if (!profile.hq.placedFurniture || typeof profile.hq.placedFurniture !== 'object') {
+          profile.hq.placedFurniture = {};
+        }
+        profile.hq.placedFurniture[slot] = furnitureId;
+      }
+    }
     this.syncActiveHeroMirrorsToState();
     Sound.placeFurniture();
     this.saveState();
@@ -12760,29 +12776,44 @@ class Store {
     const item = getFurnitureItem(furnitureId);
     if (!item) return { success: false, reason: 'Item not found' };
 
-    if (hero.heroHQ.unlockedFurnitureIds.includes(furnitureId)) {
+    const heroId = hero?.id || this.state.selectedHero?.id || this.state.heroes?.[0]?.id || null;
+    if (this.isHQFurnitureOwnedByHero(heroId, furnitureId)) {
       if (autoEquip && item.slot) {
         this.equipHQFurniture(item.slot, furnitureId);
       }
       return { success: true, reason: 'Already unlocked' };
     }
 
-    const currentCoins = hero?.coins || 0;
-    const cost = item.costCoins || 0;
+    const currentCoins = Number(this.getHeroBalance(heroId, CURRENCIES.HABIT_TOKENS)) || 0;
+    const cost = Number(item.costCoins ?? item.cost ?? 0) || 0;
 
     if (cost > 0 && currentCoins < cost) {
       Sound.pop();
       return { success: false, reason: `Need ${cost - currentCoins} more Tokens 🪙` };
     }
 
-    if (cost > 0) {
+    if (cost > 0 && hero) {
       hero.coins = Math.max(0, currentCoins - cost);
     }
 
-    hero.heroHQ.unlockedFurnitureIds.push(furnitureId);
-    this._recordFurnitureOwner(furnitureId, hero?.id);
+    if (!hero.heroHQ.unlockedFurnitureIds.includes(furnitureId)) {
+      hero.heroHQ.unlockedFurnitureIds.push(furnitureId);
+    }
+    this._recordFurnitureOwner(furnitureId, heroId);
     if (autoEquip && item.slot) {
       hero.heroHQ.equippedFurniture[item.slot] = furnitureId;
+      if (!isLegacyLedger() && heroId) {
+        const profile = walletService.getHeroProfile(heroId);
+        if (profile) {
+          if (!profile.hq || typeof profile.hq !== 'object') {
+            profile.hq = { activeTheme: hero.heroHQ.themeId || DEFAULT_HQ_THEME_ID, placedFurniture: {} };
+          }
+          if (!profile.hq.placedFurniture || typeof profile.hq.placedFurniture !== 'object') {
+            profile.hq.placedFurniture = {};
+          }
+          profile.hq.placedFurniture[item.slot] = furnitureId;
+        }
+      }
     }
     this.syncActiveHeroMirrorsToState();
 
@@ -15657,7 +15688,8 @@ class Store {
   isHQFurnitureOwnedByHero(heroId, itemId) {
     if (!itemId) return false;
     const item = getFurnitureItem(itemId);
-    if (item && (item.isStarter || (Number(item.cost) || 0) === 0)) {
+    const itemCost = item ? (Number(item.costCoins ?? item.cost ?? 0) || 0) : null;
+    if (item && (item.isStarter || item.unlockedByDefault || itemCost === 0)) {
       return true;
     }
     const hid = heroId || this.state.selectedHero?.id || this.state.heroes?.[0]?.id;
