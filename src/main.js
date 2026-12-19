@@ -384,8 +384,8 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
     return;
   }
 
-  let mainContent = '';
-  let attachViewListeners = () => {};
+  let mainContent;
+  let attachViewListeners;
   let isLoadingView = false;
   let loadingViewKey = null;
   // A screen that isn't loaded yet shows a loading card and renders again when it arrives.
@@ -631,7 +631,7 @@ function applyReadingFontMode() {
     const on = Boolean(store.getState().selectedHero?.readingFont);
     document.documentElement?.classList?.toggle('reading-font-mode', on);
     if (on) ensureAtkinsonHyperlegible();
-  } catch {}
+  } catch { /* ignore */ }
 }
 
 function flushStateUpdate() {

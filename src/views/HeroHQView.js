@@ -20,8 +20,6 @@ import {
 import {
   getGearItem,
   getGearHaloStyle,
-  normalizeGearSlot,
-  calculateActiveGearBuffs
 } from '../data/petGearStudioData.js';
 import { getPetLevelData, calculatePetStatBonus } from '../data/petsData.js';
 import { preserveScrollPosition } from '../utils/scrollPreserve.js';
@@ -1385,7 +1383,7 @@ export function attachHeroHQListeners() {
           spread: 60,
           origin: { y: 0.7 }
         });
-      } catch (e) {}
+      } catch { /* ignore */ }
       store.notify();
       if (bounceTimeout) clearTimeout(bounceTimeout);
       bounceTimeout = setTimeout(() => {
@@ -1455,7 +1453,7 @@ export function attachHeroHQListeners() {
           origin: { y: 0.6 },
           colors: ['#ff6b6b', '#f06595', '#ffd43b']
         });
-      } catch (e) {}
+      } catch { /* ignore */ }
     });
   }
 
@@ -1660,7 +1658,7 @@ export function attachHeroHQListeners() {
         Sound.gearSnap();
         try {
           confetti({ particleCount: 35, spread: 55, origin: { y: 0.6 } });
-        } catch (err) {}
+        } catch { /* ignore */ }
         const weapon = (store.getState().digitalGear || []).find(g => g.id === weaponId) ||
                        DIGITAL_REWARDS_CATALOG.find(g => g.id === weaponId);
         if (weapon?.voiceLine) {

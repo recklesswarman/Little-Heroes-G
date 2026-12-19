@@ -212,7 +212,7 @@ function applyMasterMuteGain(muted) {
     const target = muted ? 0 : MIX_DEFAULTS.buses.master;
     buses.masterGain.gain.cancelScheduledValues?.(now);
     buses.masterGain.gain.setValueAtTime(target, now);
-  } catch {}
+  } catch { /* ignore */ }
 }
 
 function applySpeechDucking(ducked) {
@@ -235,7 +235,7 @@ function applySpeechDucking(ducked) {
       buses.battleSfxGain.gain.setValueAtTime(buses.battleSfxGain.gain.value ?? sfxTarget, now);
       buses.battleSfxGain.gain.linearRampToValueAtTime(sfxTarget, now + (isSpeechDucked ? 0.12 : 0.4));
     }
-  } catch {}
+  } catch { /* ignore */ }
 }
 
 if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
@@ -317,7 +317,7 @@ function resolveSampleUrl(file) {
   let base = '/';
   try {
     base = (import.meta && import.meta.env && import.meta.env.BASE_URL) || '/';
-  } catch {}
+  } catch { /* ignore */ }
   if (!base.endsWith('/')) base += '/';
   return `${base}assets/audio/${file}`;
 }
@@ -1468,7 +1468,7 @@ export const Sound = {
 
         if (onBeat) onBeat(step);
         step++;
-      } catch (e) {}
+      } catch { /* ignore */ }
     }, 280);
   },
 
@@ -1574,7 +1574,7 @@ export const Sound = {
 
         if (lastBattleRhythmOnBeat) lastBattleRhythmOnBeat(step);
         step++;
-      } catch (e) {}
+      } catch { /* ignore */ }
     }, intervalMs);
   },
 
@@ -1680,7 +1680,7 @@ export const Sound = {
 
         if (onBeat) onBeat(step);
         step++;
-      } catch (e) {}
+      } catch { /* ignore */ }
     }, intervalMs);
   },
 
@@ -1715,7 +1715,7 @@ export const Sound = {
       gain.connect(getBusDestination(ctx, 'battleSfxGain'));
       osc.start(now);
       osc.stop(now + 0.16);
-    } catch (e) {}
+    } catch { /* ignore */ }
   },
 
   // 19. FOAM SPLOOSH (Bubbly foamy splash for toothpaste cannons)
@@ -1738,7 +1738,7 @@ export const Sound = {
       gain.connect(getBusDestination(ctx, 'battleSfxGain'));
       osc.start(now);
       osc.stop(now + 0.14);
-    } catch (e) {}
+    } catch { /* ignore */ }
   },
 
   // 21. LIGHT SWITCH (Crisp dual-tone click for starlight lamps and lamps)
@@ -1777,7 +1777,7 @@ export const Sound = {
       osc1.stop(now + 0.03);
       osc2.start(now + 0.02);
       osc2.stop(now + 0.07);
-    } catch (e) {}
+    } catch { /* ignore */ }
   },
 
   // 23. SNORE (Gentle rhythmic cartoon slumber purr)
@@ -1804,7 +1804,7 @@ export const Sound = {
 
       osc.start(now);
       osc.stop(now + 0.43);
-    } catch (e) {}
+    } catch { /* ignore */ }
   },
 
   // 24. HOLOGRAM (Shimmering sci-fi hologram sweep)
@@ -1828,7 +1828,7 @@ export const Sound = {
         osc.start(now + idx * 0.03);
         osc.stop(now + idx * 0.03 + 0.19);
       });
-    } catch (e) {}
+    } catch { /* ignore */ }
   },
 
   // 25. PLACE FURNITURE (Satisfying tactile thud & sparkle chime)
@@ -1857,7 +1857,7 @@ export const Sound = {
           Sound.sparkle();
         }
       }, 70);
-    } catch (e) {}
+    } catch { /* ignore */ }
   },
 
   // 26. BOSS 3D LUNGE (Deep charging whoosh with softened lowpass filter, 120ms debounce)
@@ -1888,7 +1888,7 @@ export const Sound = {
       gain.connect(getBusDestination(ctx, 'battleSfxGain'));
       osc.start(now);
       osc.stop(now + 0.4);
-    } catch (e) {}
+    } catch { /* ignore */ }
   },
 
   // 27. BOSS SLIME SPLAT (Squishy wet caramel/biofilm slap on mirror teeth, 100ms debounce)
@@ -1912,7 +1912,7 @@ export const Sound = {
       gain.connect(getBusDestination(ctx, 'battleSfxGain'));
       osc.start(now);
       osc.stop(now + 0.17);
-    } catch (e) {}
+    } catch { /* ignore */ }
   },
 
   // 28. FOAM HIT (Crisp fizzy toothpaste bubble blast against 3D boss, 100ms debounce)
@@ -1936,7 +1936,7 @@ export const Sound = {
       gain.connect(getBusDestination(ctx, 'battleSfxGain'));
       osc.start(now);
       osc.stop(now + 0.11);
-    } catch (e) {}
+    } catch { /* ignore */ }
   },
 
   // 29. DIZZY STARS (Cartoon twinkling chime arpeggio)
@@ -1962,7 +1962,7 @@ export const Sound = {
         osc.start(now + idx * 0.06);
         osc.stop(now + idx * 0.06 + 0.19);
       });
-    } catch (e) {}
+    } catch { /* ignore */ }
   },
 
   // 30. SHIELD SHATTER (Single deduplicated definition, softened via lowpass 2400 Hz, 100ms debounce)
@@ -1995,7 +1995,7 @@ export const Sound = {
         osc.start(now + idx * 0.02);
         osc.stop(now + idx * 0.02 + 0.23);
       });
-    } catch (e) {}
+    } catch { /* ignore */ }
   },
 
   // 31. RECORD SCRATCH (Classic funny DJ vinyl scratch for sudden freeze pauses)
@@ -2020,7 +2020,7 @@ export const Sound = {
       gain.connect(ctx.destination);
       osc.start(now);
       osc.stop(now + 0.28);
-    } catch (e) {}
+    } catch { /* ignore */ }
   },
 
   // 32. FREEZE CHIME (Crystalline frost sound when freezing into an ice statue)
@@ -2046,7 +2046,7 @@ export const Sound = {
         osc.start(now + idx * 0.03);
         osc.stop(now + idx * 0.03 + 0.29);
       });
-    } catch (e) {}
+    } catch { /* ignore */ }
   },
 
   // 33. FEVER HORN (Celebratory funky party brass horn for Rainbow Fever Mode)
@@ -2072,7 +2072,7 @@ export const Sound = {
         osc.start(now);
         osc.stop(now + 0.36);
       });
-    } catch (e) {}
+    } catch { /* ignore */ }
   },
 
   // 34. CAMERA SHUTTER (Mechanical dual click + quick flash charge tone)
@@ -2120,7 +2120,7 @@ export const Sound = {
       flashGain.connect(ctx.destination);
       flashOsc.start(now + 0.02);
       flashOsc.stop(now + 0.23);
-    } catch (e) {}
+    } catch { /* ignore */ }
   },
 
   // 35. CROWD CHEER (Catwalk audience celebration, clapping resonance & whoops)
@@ -2163,7 +2163,7 @@ export const Sound = {
         osc.start(t);
         osc.stop(t + 0.05);
       }
-    } catch (e) {}
+    } catch { /* ignore */ }
   },
 
   // 36. CAPE WHOOSH (Airy flutter and gust of wind)
@@ -2198,7 +2198,7 @@ export const Sound = {
 
       osc.start(now);
       osc.stop(now + 0.36);
-    } catch (e) {}
+    } catch { /* ignore */ }
   },
 
   // 37. GEAR SNAP (Satisfying magnetic lock-in click when equipping items)
@@ -2231,7 +2231,7 @@ export const Sound = {
       gain2.connect(ctx.destination);
       osc2.start(now + 0.015);
       osc2.stop(now + 0.12);
-    } catch (e) {}
+    } catch { /* ignore */ }
   },
 
   // 38. PROCEDURAL BEDTIME LULLABY MUSIC BOX
@@ -2377,7 +2377,7 @@ export const Sound = {
           master.gain.linearRampToValueAtTime(1.0, now + 1.3);
         }
       }
-    } catch (e) {
+    } catch {
       // AudioContext state handling
     }
   },
@@ -2418,7 +2418,7 @@ export const Sound = {
 
       osc.start(now);
       osc.stop(now + 0.8);
-    } catch (e) {}
+    } catch { /* ignore */ }
   },
 
   stopLullaby() {
@@ -2436,7 +2436,7 @@ export const Sound = {
           lullabyMasterGain.gain.cancelScheduledValues(ctx.currentTime);
           lullabyMasterGain.gain.setValueAtTime(1.0, ctx.currentTime);
         }
-      } catch (e) {}
+      } catch { /* ignore */ }
     }
   },
 
@@ -2456,7 +2456,7 @@ export function initTactileSoundEngine() {
   const unlockAudio = () => {
     getAudioContext();
     // Warm the recorded sample cache so the first quiz answer already uses them.
-    try { Sound.preloadSamples(); } catch {}
+    try { Sound.preloadSamples(); } catch { /* ignore */ }
     window.removeEventListener('pointerdown', unlockAudio);
     window.removeEventListener('keydown', unlockAudio);
   };

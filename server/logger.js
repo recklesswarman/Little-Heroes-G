@@ -47,7 +47,10 @@ export function sanitizeHeaderId(value, maxLen = 128) {
   if (typeof value !== 'string') return null;
   const trimmed = value.trim();
   if (!trimmed) return null;
-  const clean = trimmed.replace(/[\r\n\t\u0000-\u001f]/g, '').slice(0, maxLen);
+  let clean = '';
+  for (let i = 0; i < trimmed.length && clean.length < maxLen; i += 1) {
+    if (trimmed.charCodeAt(i) > 0x1f) clean += trimmed[i];
+  }
   return clean || null;
 }
 

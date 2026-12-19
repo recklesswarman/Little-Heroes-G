@@ -79,10 +79,10 @@ export function parseTraceContext(headers = {}, env = process.env) {
   const rawRequestId = readHeader(headers, 'x-request-id');
   const rawTracestate = readHeader(headers, 'tracestate');
 
-  let traceId = '';
-  let spanId = '';
-  let traceFlags = '01';
-  let traceparent = '';
+  let traceId;
+  let spanId;
+  let traceFlags;
+  let traceparent;
 
   const tpMatch = W3C_TRACEPARENT_RE.exec(rawTraceparent);
   if (tpMatch && tpMatch[1] !== ZERO_TRACE_ID && tpMatch[2] !== ZERO_SPAN_ID) {

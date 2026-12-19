@@ -1,4 +1,4 @@
-import { store, KID_AVATARS, UNLIMITED_COMPANION_TURNS, MAX_COMPANION_PHRASES } from '../state/store.js';
+import { store, KID_AVATARS } from '../state/store.js';
 import { Sound } from '../audio/sfx.js';
 import { processProfilePhoto } from '../utils/photoUploader.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
@@ -6,11 +6,9 @@ import { getScrollBehavior } from '../utils/reducedMotion.js';
 import {
   renderTabList,
   renderToggleButton,
-  renderToggleGroup,
   attachTabListKeyboard,
   announceStatus
 } from '../utils/ariaControls.js';
-import { getBuildLabel } from '../components/TopHeader.js';
 import { setFridgeMode } from '../services/fridgeModeService.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
 import {
@@ -55,7 +53,6 @@ import {
   attachHeroPersonalizationPanelListeners
 } from '../components/HeroPersonalizationPanel.js';
 import { preserveScrollPosition as preserveScrollBarPosition } from '../utils/scrollPreserve.js';
-import { PETS_DATABASE } from '../data/petsData.js';
 import { renderSettingsTab, bindSettingsTab, scheduleRexRulesSync, describeLastSeen } from './SettingsTabPanel.js';
 import { renderStoryControlsTab, bindStoryControlsTab, storyLooksToRedraw, checkStoryLooks } from './StoryControlsPanel.js';
 
@@ -63,7 +60,7 @@ import { renderMealPlannerTab, bindMealPlannerTab } from './MealPlannerPanel.js'
 import { renderWeeklyReportCard, bindWeeklyReportCard } from './WeeklyReportCard.js';
 import { renderTabletInternetCard, bindTabletInternetCard, refreshTabletInternetCard } from './TabletInternetCard.js';
 import { speakCompanion, previewRexPersona, prewarmPhrasesAudio } from '../services/voiceService.js';
-import { REX_VOICE_PERSONAS, getRexVoicePersona } from '../data/rexVoicePersonas.js';
+import { getRexVoicePersona } from '../data/rexVoicePersonas.js';
 import {
   renderAnalyticsChartsSection,
   initAnalyticsCharts,
@@ -73,7 +70,7 @@ import {
   streamChatWithData,
   parseHabitDeepLinks
 } from '../services/aiDataAssistantService.js';
-import { AVOID_MAX, cleanTopic } from '../../shared/storyEngine/controls.js';
+import { cleanTopic } from '../../shared/storyEngine/controls.js';
 import { renderIcon, renderIconButton } from '../utils/icon.js';
 import { createAdjustableTimer } from '../utils/adjustableTimer.js';
 import {
@@ -3559,7 +3556,7 @@ export function attachParentPortalListeners() {
       // on plain-HTTP devices like the Pi). Only Fingerprint can be switched off.
       if (type !== 'biometrics') return;
       Sound.click();
-      store.updateParentSettings({ biometricsEnabled: !Boolean(settings.biometricsEnabled) });
+      store.updateParentSettings({ biometricsEnabled: !settings.biometricsEnabled });
     });
   });
 
@@ -5669,7 +5666,7 @@ export function attachParentPortalListeners() {
         await streamChatWithData({
           userQuery: q,
           selectedKidId: selectedAnalyticsKidId,
-          onChunk: (accumulated, chunk) => {
+          onChunk: (accumulated) => {
             if (streamingContent) {
               streamingContent.innerHTML = parseHabitDeepLinks(accumulated);
               if (chatThread) chatThread.scrollTop = chatThread.scrollHeight;
@@ -5694,7 +5691,7 @@ export function attachParentPortalListeners() {
             store.notify();
           }
         });
-      } catch (err) {
+      } catch {
         isAssistantStreaming = false;
         if (streamingBubble) streamingBubble.classList.add('hidden');
         if (chatSendBtn) chatSendBtn.disabled = false;

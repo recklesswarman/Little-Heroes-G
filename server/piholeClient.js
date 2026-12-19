@@ -79,7 +79,7 @@ export function createPiholeClient({ config = getPiholeConfig(), fetchImpl = glo
       return call(method, path, body, authed, true);
     }
     const text = await res.text().catch(() => '');
-    let data = null;
+    let data;
     try {
       data = text ? JSON.parse(text) : null;
     } catch {

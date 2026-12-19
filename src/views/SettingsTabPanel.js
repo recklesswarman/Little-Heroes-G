@@ -1,10 +1,10 @@
 // The Parent Panel's "Safety & Sliders" tab (renderSettingsTab). Its
 // listeners still live in ParentPortalView.attachParentPortalListeners.
-import { store, KID_AVATARS, UNLIMITED_COMPANION_TURNS, MAX_COMPANION_PHRASES } from '../state/store.js';
+import { store, KID_AVATARS, MAX_COMPANION_PHRASES } from '../state/store.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { renderToggleButton, renderToggleGroup, renderTabList, renderTabPanel, bindTabList } from '../utils/ariaControls.js';
 import { getBuildLabel } from '../components/TopHeader.js';
-import { renderFormField, renderAccessibleImage } from '../utils/formFieldHelpers.js';
+import { renderAccessibleImage } from '../utils/formFieldHelpers.js';
 import { isPasskeySupported, getCurrentRpId } from '../services/passkeyClient.js';
 import { walletService } from '../services/walletService.js';
 import { PETS_DATABASE, PET_ARCHETYPES } from '../data/petsData.js';
@@ -106,7 +106,7 @@ function currentValue(entry) {
  * Draws one schema setting: a switch, a button group or a set of tags.
  * Buttons keep their existing classes and data-* attributes.
  */
-export function renderSettingControl(key, settings = {}, { hideLabel = false } = {}) {
+export function renderSettingControl(key, settings, { hideLabel = false } = {}) {
   const entry = getSettingSchema(key);
   if (!entry) return '';
   const value = currentValue(entry);
@@ -415,7 +415,7 @@ function renderSecuritySection({ settings, enrolledPasskeys = [], enrolledPasske
   `;
 }
 
-function renderKidsSection({ heroes, settings, editingCompanionPhraseId, phrasesOpen }) {
+function renderKidsSection({ heroes }) {
   return `
           <!-- Mini Games Difficulty Configuration Individually for Each Kid -->
           <div class="bg-surface-container rounded-3xl p-6 border-2 border-secondary-container card-shadow flex flex-col gap-5">
@@ -594,7 +594,7 @@ function renderKidsSection({ heroes, settings, editingCompanionPhraseId, phrases
   `;
 }
 
-function renderRexSection({ heroes, settings, editingCompanionPhraseId, phrasesOpen }) {
+function renderRexSection({ heroes, settings }) {
   return `
           <!-- Rex AI Companion Voice Persona -->
           <div class="bg-surface-container rounded-3xl p-6 border-2 border-primary/30 card-shadow flex flex-col gap-5">
@@ -975,7 +975,7 @@ function renderRoutinesSection({ heroes, settings, editingCompanionPhraseId, phr
   `;
 }
 
-function renderMaintenanceSection({ heroes, settings, editingCompanionPhraseId, phrasesOpen }) {
+function renderMaintenanceSection() {
   return `
           <!-- Task & Button Diagnostics & Clearing Stuck Approvals -->
           <div class="bg-surface-container rounded-3xl p-6 border-2 border-secondary-container card-shadow flex flex-col gap-4">

@@ -15,7 +15,7 @@
  */
 
 import { store } from '../state/store.js';
-import { getPetArchetype, getPetBondBonus, PETS_DATABASE, getPetById } from '../data/petsData.js';
+import { getPetArchetype, PETS_DATABASE, getPetById } from '../data/petsData.js';
 import { Sound } from '../audio/sfx.js';
 import { createCanvasAnimationLoop } from '../utils/canvasAnimationLoop.js';
 
@@ -783,7 +783,7 @@ export class PetSanctuaryCanvas {
     }
   }
 
-  renderCreatureMesh(ctx, pet, archetype) {
+  renderCreatureMesh(ctx, pet) {
     const petImgSrc = pet.avatar || `assets/pets/${pet.key || 'rex'}.webp`;
     let img = PET_SPRITE_CACHE.get(petImgSrc);
     if (!img) {

@@ -4,7 +4,6 @@
  * from the Cloudflare Workers AI free image generation API.
  */
 
-import { store } from '../state/store.js';
 import { computeMd5 } from '../utils/md5.js';
 import {
   extractSceneFocalNarrative as sharedExtract,
@@ -241,7 +240,6 @@ export class BedtimeIllustrationService {
   generateFallbackIllustration(params = {}) {
     const {
       chapterNumber = 1,
-      chapterTitle = '',
       realmName = 'Starlight Realm',
       heroName = 'Hero',
       petName = 'Companion'
@@ -399,8 +397,8 @@ export class BedtimeIllustrationService {
                       binary += String.fromCharCode.apply(null, bytes.subarray(i, Math.min(i + 8192, len)));
                     }
                     imageUrl = `data:${contentType || 'image/jpeg'};base64,${btoa(binary)}`;
-                  } else if (typeof Buffer !== 'undefined') {
-                    imageUrl = `data:${contentType || 'image/jpeg'};base64,${Buffer.from(arrayBuffer).toString('base64')}`;
+                  } else if (typeof globalThis.Buffer !== 'undefined') {
+                    imageUrl = `data:${contentType || 'image/jpeg'};base64,${globalThis.Buffer.from(arrayBuffer).toString('base64')}`;
                   }
                 }
               }

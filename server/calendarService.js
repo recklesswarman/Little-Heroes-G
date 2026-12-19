@@ -148,7 +148,7 @@ export async function verifyCalendarMemberRequest(
     verifyFn = (idToken) => adminAuth.verifyIdToken(idToken);
   }
 
-  let decoded = null;
+  let decoded;
   try {
     decoded = await verifyFn(token);
   } catch (err) {

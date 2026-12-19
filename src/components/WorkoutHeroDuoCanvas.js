@@ -24,7 +24,6 @@
  * 6. Zero pink/purple palette (Electric Cyan, Emerald Green, Solar Amber, Midnight Slate)
  */
 
-import { store } from '../state/store.js';
 import { getPetById, PETS_DATABASE } from '../data/petsData.js';
 
 // Preload Pet 3D Toy Figurine Sprites

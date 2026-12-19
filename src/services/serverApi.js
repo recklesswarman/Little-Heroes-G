@@ -31,7 +31,7 @@ export function serverApiUrl(path) {
  * server.js relays to the AGY Cloud Run service (server/rexAgyRelay.js).
  */
 export function rexUrl(path) {
-  let agy = '';
+  let agy;
   try {
     agy = String(import.meta.env?.VITE_AGY_REX_URL ?? '').trim().replace(/\/+$/, '');
   } catch {

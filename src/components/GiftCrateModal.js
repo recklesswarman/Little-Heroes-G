@@ -8,7 +8,6 @@
 import { modelViewerLightingAttrs } from '../utils/modelViewerTint.js';
 import { renderItemCredit } from '../utils/itemCredit.js';
 import { store } from '../state/store.js';
-import { Sound } from '../audio/sfx.js';
 import { celebrateItem } from '../services/rewardCelebration.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';

@@ -27,6 +27,7 @@ const AGY_REX_URL = import.meta.env?.VITE_AGY_REX_URL || '';
 async function getRexAuthHeaders(extraHeaders = {}) {
   const headers = { ...extraHeaders };
   try {
+    const { auth } = await import("../config/firebase.js");
     if (auth && !auth.currentUser && typeof auth.authStateReady === 'function') {
       await auth.authStateReady();
     }
@@ -351,7 +352,7 @@ export async function sendRexAudioAGY(audioBlob, heroId = null, petId = null) {
  * Convenience wrapper — sends a message to Rex and returns just the reply text.
  * Backwards-compatible with all existing callers of talkToRex().
  */
-export async function talkToRex(message, heroId = "hero_demo_1", currentHabit = null, petId = null) {
+export async function talkToRex(message, heroId = "hero_demo_1", currentHabit, petId = null) {
   const result = await talkToRexAGY(message, heroId, petId);
   return result?.reply || `*Happy cheer!* Great job, Little Hero!`;
 }

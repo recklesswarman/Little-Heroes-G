@@ -39,7 +39,7 @@ registerCatalog('worldMap', {
 });
 registerCatalog('dynamicWaypoints', dynamicWaypointsMod);
 import { WorldAdventureMapCanvas } from '../components/WorldAdventureMapCanvas.js';
-import { ADVENTURE_GAMES, getGameChallenges, shuffleChallenges, createAdaptiveGameSession } from '../data/learningGamesData.js';
+import { ADVENTURE_GAMES, getGameChallenges, createAdaptiveGameSession } from '../data/learningGamesData.js';
 import {
   getSkillKey,
   getDomainForGame,
@@ -50,8 +50,6 @@ import {
 import { PHET_SIMS } from '../../shared/phetSims.js';
 import { defaultReadingLevelForHero } from '../../shared/storyweaver/library.js';
 import { STANDARD_DESCRIPTIONS } from '../data/gradeLevelSkillsData.js';
-import { geminiLiveService } from '../services/geminiLiveService.js';
-import { renderRexAvatarSvg } from '../components/LiveRexWidget.js';
 import { voicePrompts } from '../utils/voicePrompts.js';
 import { safeConfetti as confetti } from '../utils/safeConfetti.js';
 import { renderReadAlongPanel, attachReadAlongPanel, stopReadAlong } from './readAlongPanel.js';
@@ -861,7 +859,7 @@ function renderIslandSandboxTab(hero, activePet, mapState, timeOfDay) {
   `;
 }
 
-function renderLandmarkModal(landmark, hero) {
+function renderLandmarkModal(landmark) {
   const archetype = LANDMARK_ARCHETYPES.find(a => a.type === landmark.type) || { emoji: '🏰', name: 'Hero Landmark' };
   const coinsReward = landmark.rewardCoins || 35;
   const sparksReward = landmark.rewardSparks || 15;

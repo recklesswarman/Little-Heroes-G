@@ -20,7 +20,7 @@ function safeNumber(value, fallback = 0) {
 function sanitizeCssClassList(value, fallback = DEFAULT_THEME_BG_GRADIENT) {
   if (typeof value !== 'string') return fallback;
   const trimmed = value.trim();
-  if (!trimmed || !/^[a-zA-Z0-9_\-\/\[\]#:\s]+$/.test(trimmed)) {
+  if (!trimmed || !/^[a-zA-Z0-9_\-/[\]#:\s]+$/.test(trimmed)) {
     return fallback;
   }
   return escapeHtml(trimmed);

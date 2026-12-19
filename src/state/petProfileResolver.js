@@ -66,7 +66,7 @@ export function sanitizeAvatarUrl(value) {
 export function sanitizeCustomText(value, maxLength = 180) {
   return String(value ?? '')
     .replace(/<[^>]*>/g, ' ')
-    .replace(/[\u0000-\u001f\u007f]/g, ' ')
+    .replace(/\p{Cc}/gu, ' ')
     .replace(/\s+/g, ' ')
     .trim()
     .slice(0, maxLength);

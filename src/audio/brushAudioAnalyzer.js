@@ -148,7 +148,7 @@ class BrushAudioAnalyzer {
       this.filter = null;
     }
     if (this.audioCtx && this.audioCtx.state !== 'closed') {
-      try { this.audioCtx.close(); } catch (e) {}
+      try { this.audioCtx.close(); } catch { /* ignore */ }
       this.audioCtx = null;
     }
     this.cadenceScore = 0;

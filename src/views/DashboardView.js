@@ -2,7 +2,6 @@ import { store, KID_AVATARS } from '../state/store.js';
 import { ensureCatalog } from '../state/storeCatalogs.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
-import { getTaskVisualSvg } from '../utils/taskVisuals.js';
 import { speakRex } from '../services/voiceService.js';
 import { Sound } from '../audio/sfx.js';
 import { safeConfetti as confetti } from '../utils/safeConfetti.js';

@@ -208,7 +208,7 @@ class MovementAudioSynthesizer {
       gain.connect(this.masterGain);
       osc.start(startTime);
       osc.stop(startTime + duration);
-    } catch (e) {}
+    } catch { /* ignore */ }
   }
 
   _playSynthBass(freq, startTime, duration) {
@@ -233,7 +233,7 @@ class MovementAudioSynthesizer {
 
       osc.start(startTime);
       osc.stop(startTime + duration);
-    } catch (e) {}
+    } catch { /* ignore */ }
   }
 
   _playMarimba(freq, startTime) {
@@ -250,7 +250,7 @@ class MovementAudioSynthesizer {
       gain.connect(this.masterGain);
       osc.start(startTime);
       osc.stop(startTime + 0.35);
-    } catch (e) {}
+    } catch { /* ignore */ }
   }
 
   _playKick(startTime) {
@@ -268,7 +268,7 @@ class MovementAudioSynthesizer {
       gain.connect(this.masterGain);
       osc.start(startTime);
       osc.stop(startTime + 0.15);
-    } catch (e) {}
+    } catch { /* ignore */ }
   }
 
   _playSnare(startTime) {
@@ -295,7 +295,7 @@ class MovementAudioSynthesizer {
       gain.connect(this.masterGain);
 
       noise.start(startTime);
-    } catch (e) {}
+    } catch { /* ignore */ }
   }
 
   _playHiHat(startTime, duration = 0.05) {
@@ -321,7 +321,7 @@ class MovementAudioSynthesizer {
       filter.connect(gain);
       gain.connect(this.masterGain);
       noise.start(startTime);
-    } catch (e) {}
+    } catch { /* ignore */ }
   }
 
   _playWoodblock(startTime) {

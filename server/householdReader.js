@@ -55,7 +55,7 @@ export function startOfLocalDayMs(ms, timeZone = DEFAULT_TIME_ZONE) {
     if (Number.isFinite(asUtc)) {
       return utcMidnight - (asUtc - utcMidnight);
     }
-  } catch {}
+  } catch { /* ignore */ }
   return utcMidnight;
 }
 
@@ -65,7 +65,7 @@ export function readFirebaseConfig(env = process.env) {
   let file = {};
   try {
     file = JSON.parse(readFileSync(path.join(here, '../firebase-applet-config.json'), 'utf8'));
-  } catch {}
+  } catch { /* ignore */ }
   return {
     projectId: env.VITE_FIREBASE_PROJECT_ID || file.projectId || 'little-heroes-quest-8842',
     apiKey: env.VITE_FIREBASE_API_KEY || file.apiKey || '',

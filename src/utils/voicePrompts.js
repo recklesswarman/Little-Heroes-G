@@ -16,7 +16,7 @@ class VoicePromptsService {
     await speakCompanion(text, { petId: targetPetId, onEnded: onEndCallback, instant: Boolean(options.instant) });
   }
 
-  speakGuidance(stepName, questionText, options = []) {
+  speakGuidance(stepName, questionText) {
     const welcome = stepName ? `Welcome to ${stepName}!` : '';
     const prompt = questionText ? `${questionText}. Can you tap the right answer?` : '';
     const textToSpeak = [welcome, prompt].filter(Boolean).join(' ');
@@ -63,7 +63,7 @@ class VoicePromptsService {
     this.speak(`Watch out, Little Hero! ${bossName} is lunging at ${quadrantName}! Brush in circles to knock him back!`);
   }
 
-  speakShieldActive(bossName = 'The Boss') {
+  speakShieldActive() {
     this.speak(`He summoned a sugar shield! Keep scrubbing with power to smash through it!`);
   }
 

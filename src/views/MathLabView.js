@@ -34,7 +34,7 @@ export function abandonSession() {
   lab.heroId = null;
 }
 
-export function resetSession(_reason = 'reset') {
+export function resetSession() {
   abandonSession();
 }
 

@@ -26,6 +26,28 @@ If you stage changes in `functions/` or `functions-ledger/` without its `node_mo
 
 The pre-commit hook intentionally stays fast by running only staged lint/syntax/unit checks. Run the full verification commands below before pushing or opening a PR.
 
+## Local Lint Commands
+
+All root and Cloudflare Worker linting is configured in the shared ESLint flat config at `eslint.config.js` and fails with a non-zero exit code on any static error.
+
+- **Root app (`src/`, `server/`, `shared/`, `server.js`)** — matches `.github/workflows/ci.yml`:
+  ```bash
+  npm run lint
+  ```
+- **Cloudflare Worker (`cloudflare-worker/worker.js`)** — matches `.github/workflows/deploy-worker.yml`:
+  ```bash
+  cd cloudflare-worker && npm run lint
+  ```
+  (Or equivalently from the repository root: `npm run lint:worker`.)
+- **Firebase Functions (`functions/`)** — matches `.github/workflows/ci.yml`:
+  ```bash
+  cd functions && npm run lint
+  ```
+- **Firebase Ledger Functions (`functions-ledger/`)** — matches `.github/workflows/ci.yml`:
+  ```bash
+  cd functions-ledger && npm run lint
+  ```
+
 ## Local CI Verification Commands
 
 Pull requests targeting `main` run `.github/workflows/ci.yml`, which executes `workflow-lint`, `root-tests`, `root-lint-build`, `functions`, `functions-ledger`, `ledger-emulator`, and `agy-service` in parallel and aggregates all of them (including `ledger-emulator`) under the required `test` status check, so a failure in any one of them blocks the merge.
@@ -67,7 +89,7 @@ node scripts/verify-workflow-action-pins.mjs
 npm run lint
 npm run build
 ```
-`npm run lint` runs `node --check src/main.js` and `node scripts/check_silent_catches.mjs`, which fails on empty `catch` blocks (comment-only included), `.catch(() => {})`, and `ignoreExpectedError(...)` calls without a specific string-literal reason anywhere in `src/services/`. Report real failures with `reportError(err, { service, op })` and mark benign browser fallbacks with `ignoreExpectedError('why this failure is expected', err)` (both from `src/services/telemetryService.js`; reports go only to this app's own `POST /api/telemetry/errors`, which logs an allowlisted, free-text-free record defined in `src/utils/telemetrySchema.js`).
+`npm run lint` runs `eslint src server shared server.js` and `node scripts/check_silent_catches.mjs`, which fails on empty `catch` blocks (comment-only included), `.catch(() => {})`, and `ignoreExpectedError(...)` calls without a specific string-literal reason anywhere in `src/services/`. Report real failures with `reportError(err, { service, op })` and mark benign browser fallbacks with `ignoreExpectedError('why this failure is expected', err)` (both from `src/services/telemetryService.js`; reports go only to this app's own `POST /api/telemetry/errors`, which logs an allowlisted, free-text-free record defined in `src/utils/telemetrySchema.js`).
 
 ### 3. Firebase Functions (`functions`)
 ```bash

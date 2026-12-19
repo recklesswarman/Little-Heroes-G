@@ -4,7 +4,7 @@ import { Sound } from '../audio/sfx.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
 import { voicePrompts } from '../utils/voicePrompts.js';
-import { HYGIENE_BOSSES, DENTAL_BADGES, DENTAL_QUADRANTS, getDentalQuadrant, SUGAR_ATTACK_HAZARDS, getSugarHazardById } from '../data/hygieneBossesData.js';
+import { HYGIENE_BOSSES, DENTAL_BADGES, getDentalQuadrant, getSugarHazardById } from '../data/hygieneBossesData.js';
 import { brushAudioAnalyzer } from '../audio/brushAudioAnalyzer.js';
 import { brushVisionTracker } from '../services/brushVisionTracker.js';
 import { DIGITAL_REWARDS_CATALOG } from '../data/digitalRewardsCatalog.js';
@@ -75,7 +75,6 @@ let lastSpokenQuadId = null;
 let isBattleRunning = false;
 let isBattlePaused = false;
 let isConcludingVictory = false;
-let isIntroCountingDown = false;
 let currentSugarHazard = null;
 
 // ================= Battle Launch Timing =================
@@ -162,7 +161,6 @@ let lastZoneFlairConfettiAt = 0;
 let lastFoamSplashImpactAt = 0;
 let volleyCount = 0;
 let autoAssistInterval = null;
-let isAutoAssistPulseActive = false;
 // Simulate Battle mode (Parent Portal > Settings): drives the existing
 // Hero Shield / Non-Camera fallback auto-assist hands-free, and additionally
 // resolves deflect flurries and activates the Minty Shield on its own, so a
@@ -688,10 +686,6 @@ export function renderBattleView() {
   if (!currentSugarHazard) {
     currentSugarHazard = getSugarHazardById(store.drawNextSugarHazardId(getActiveHeroId()));
   }
-
-  const activeCombatWeapon = getActiveCombatWeapon();
-  const hasLaserSword = activeCombatWeapon.hasWeapon;
-  const activePet = store.getActivePet ? store.getActivePet() : { name: 'Rex', avatar: '🦖' };
 
   const elapsed = totalDuration - secondsRemaining;
   const progressRatio = Math.min(1, elapsed / totalDuration);
@@ -1631,7 +1625,7 @@ function updateVisionHudState() {
 function stopStreamTracks(stream) {
   if (stream && typeof stream.getTracks === 'function') {
     stream.getTracks().forEach(t => {
-      try { t.stop(); } catch {}
+      try { t.stop(); } catch { /* ignore */ }
     });
   }
 }
@@ -2101,7 +2095,7 @@ function stopBattleVoiceRecognition() {
     try {
       if (typeof battleSpeechRecognizer.stop === 'function') battleSpeechRecognizer.stop();
       else if (typeof battleSpeechRecognizer.abort === 'function') battleSpeechRecognizer.abort();
-    } catch {}
+    } catch { /* ignore */ }
     battleSpeechRecognizer = null;
   }
 }
@@ -2278,7 +2272,6 @@ function triggerDeflectSuccess() {
   if (deflectFlurryTimer) clearTimeout(deflectFlurryTimer);
   hideDeflectBanner();
 
-  const boss = getBattleBoss(selectedBossId);
   hanaBattle3DService.onDeflectRicochet();
   store.triggerColosseumDeflect(true);
   sync3DServiceFromStore(null);
@@ -2600,9 +2593,7 @@ export function startBattle({ manualMode = false, simulate = false } = {}) {
     if (battlePhase !== 'brush') return;
 
     if (now - lastScrubTimestamp > battleCfg.autoAssistIdleMs) {
-      isAutoAssistPulseActive = true;
       handleScrubHit(activeQuad, 'assist');
-      setTimeout(() => { isAutoAssistPulseActive = false; }, 400);
     }
   }, 1000);
 
@@ -4260,7 +4251,7 @@ export function attachBattleListeners() {
       window.removeEventListener('rex-battle-shield', window._rexBattleShieldHandler);
     }
 
-    window._rexBattleFoamHandler = (e) => {
+    window._rexBattleFoamHandler = () => {
       if (isBattleRunning && !isBattlePaused && battlePhase === 'brush') {
         const activeQuad = getDentalQuadrant(secondsRemaining, totalDuration);
         handleScrubHit(activeQuad, 'voice');
@@ -4271,7 +4262,7 @@ export function attachBattleListeners() {
       }
     };
 
-    window._rexBattleShieldHandler = (e) => {
+    window._rexBattleShieldHandler = () => {
       if (isBattleRunning && !isBattlePaused && battlePhase === 'brush') {
         if (mintyShieldCharge >= 40 || mintyShieldActive) {
           activateMintyShield('voice');

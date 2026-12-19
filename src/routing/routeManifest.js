@@ -232,7 +232,7 @@ export function resolveRouteFromLocation(pathname = '', hash = '') {
   let rawHash = String(hash || '').toLowerCase();
   try {
     rawHash = decodeURIComponent(rawHash);
-  } catch {}
+  } catch { /* ignore */ }
   while (rawHash.startsWith('#')) rawHash = rawHash.slice(1);
   const hashClean = trimSlashes(rawHash.split('?')[0].split('&')[0].split('#')[0]);
   if (hashClean) {
@@ -244,7 +244,7 @@ export function resolveRouteFromLocation(pathname = '', hash = '') {
   let rawPath = String(pathname || '').toLowerCase();
   try {
     rawPath = decodeURIComponent(rawPath);
-  } catch {}
+  } catch { /* ignore */ }
 
   if (rawPath === GH_PAGES_BASE_LOWER || rawPath.startsWith(`${GH_PAGES_BASE_LOWER}/`)) {
     rawPath = rawPath.slice(GH_PAGES_BASE_LOWER.length);

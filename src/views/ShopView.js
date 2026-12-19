@@ -67,7 +67,7 @@ function safeRarity(value) {
 function sanitizeCssClassList(value, fallback = '') {
   if (typeof value !== 'string') return fallback;
   const trimmed = value.trim();
-  if (!trimmed || !/^[a-zA-Z0-9_\-\/\[\]#:\s]+$/.test(trimmed)) {
+  if (!trimmed || !/^[a-zA-Z0-9_\-/[\]#:\s]+$/.test(trimmed)) {
     return fallback;
   }
   return escapeHtml(trimmed);
@@ -376,7 +376,7 @@ export function renderShopView() {
                   const servingsCount = getServingsRemaining(hero, item.id);
 
                   const isOwned = heroInventory.includes(item.id) || heroInventory.includes(item.title) || heroInventory.includes(item.name);
-                  let isEquipped = false;
+                  let isEquipped;
                   if (isWeapon) {
                     isEquipped = (hero.equippedWeapon === item.id) || (hero.equippedWeapon === item.title) || (hero.equippedWeapon === item.name);
                   } else if (item.targetPetSocket || item.equipSlot) {
@@ -751,7 +751,7 @@ function renderShopItemInspectModal(item, hero, state) {
   const isFood = item.category === 'Snacks' || item.subCategory === 'food' || item.usageType === 'single_use' || item.usageType === 'multi_use';
   const servingsCount = getServingsRemaining(hero, item.id);
   const isOwned = heroInventory.includes(item.id) || heroInventory.includes(item.title) || heroInventory.includes(item.name);
-  let isEquipped = false;
+  let isEquipped;
   if (isWeapon) {
     isEquipped = (hero?.equippedWeapon === item.id) || (hero?.equippedWeapon === item.title) || (hero?.equippedWeapon === item.name);
   } else if (item.targetPetSocket || item.equipSlot) {

@@ -132,7 +132,7 @@ export function generateHouseholdCodeSuffix(length = 8) {
 // code (with the 8-character suffix it can't collide anyway; the check keeps it
 // that way if the length ever changes).
 export function generateHouseholdCode(length = 8) {
-  let code = '';
+  let code;
   do {
     code = `HERO-${generateHouseholdCodeSuffix(length)}`;
   } while (isRetiredSharedHouseholdCode(code));
