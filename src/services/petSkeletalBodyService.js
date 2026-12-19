@@ -7,7 +7,7 @@
 import { Sound } from '../audio/sfx.js';
 import { getPetFaceProfile } from './petSkeletalFaceService.js';
 import { getGearItem, COLOR_DYES } from '../data/petGearStudioData.js';
-import { createCanvasAnimationLoop } from '../utils/canvasAnimationLoop.js';
+import { AnimatedCanvasBase } from '../utils/canvasAnimationLoop.js';
 import { createPetSpriteCache, drawCartoonEye } from '../utils/petCanvasRendering.js';
 
 export const RUNWAY_POSES = {
@@ -19,8 +19,9 @@ export const RUNWAY_POSES = {
   HERO_SALUTE: 'hero_salute'
 };
 
-export class PetSkeletalBodyCanvas {
+export class PetSkeletalBodyCanvas extends AnimatedCanvasBase {
   constructor(canvasElement, options = {}) {
+    super();
     this.canvas = canvasElement;
     this.ctx = canvasElement.getContext('2d');
     this.petId = options.petId || 'rex';
@@ -91,7 +92,7 @@ export class PetSkeletalBodyCanvas {
     this.petSpriteCache = createPetSpriteCache();
 
     // Animation Loop
-    this.animationLoop = createCanvasAnimationLoop({
+    this.initAnimationLoop({
       maxDt: 0.032,
       unit: 'seconds',
       onFrame: (dt) => {
@@ -101,18 +102,6 @@ export class PetSkeletalBodyCanvas {
     });
 
     this.start();
-  }
-
-  get isRunning() {
-    return this.animationLoop.isRunning;
-  }
-
-  get rafId() {
-    return this.animationLoop.rafId;
-  }
-
-  get lastTimestamp() {
-    return this.animationLoop.lastTimestamp;
   }
 
   initCapeCloth() {
@@ -128,14 +117,6 @@ export class PetSkeletalBodyCanvas {
         pinned: i === 0 // Top node pinned to chest bone
       });
     }
-  }
-
-  start() {
-    this.animationLoop.start();
-  }
-
-  stop() {
-    this.animationLoop.stop();
   }
 
   destroy() {
@@ -487,10 +468,6 @@ export class PetSkeletalBodyCanvas {
   // -------------------------------------------------------------------------
   // CANVAS RENDERING
   // -------------------------------------------------------------------------
-
-  loop(timestamp) {
-    this.animationLoop.tick(timestamp);
-  }
 
   render() {
     const ctx = this.ctx;

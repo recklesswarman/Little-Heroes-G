@@ -6,8 +6,9 @@
 
 import { Sound } from '../audio/sfx.js';
 import { getPet3DProfile, isWebGLSupported } from './pet3DService.js';
-import { createCanvasAnimationLoop } from '../utils/canvasAnimationLoop.js';
+import { AnimatedCanvasBase } from '../utils/canvasAnimationLoop.js';
 import { createPetSpriteCache, drawCartoonEye } from '../utils/petCanvasRendering.js';
+import { resolveCustomPet, buildCustomPetFaceProfile } from '../state/petProfileResolver.js';
 
 export { isWebGLSupported };
 
@@ -79,8 +80,13 @@ export const PET_FACE_PROFILES = {
   }
 };
 
-export function getPetFaceProfile(petId) {
-  const norm = String(petId || 'rex').toLowerCase();
+export function getPetFaceProfile(petOrId, customPets = null) {
+  const customPet = resolveCustomPet(petOrId, customPets);
+  if (customPet) {
+    return buildCustomPetFaceProfile(customPet);
+  }
+  const rawId = (petOrId && typeof petOrId === 'object') ? (petOrId.id ?? petOrId.key ?? 'rex') : petOrId;
+  const norm = String(rawId || 'rex').toLowerCase();
   if (norm.includes('aqua') || norm.includes('drake') || norm.includes('hydro') || norm.includes('water') || norm === '4') return PET_FACE_PROFILES.aqua;
   if (norm.includes('bella') || norm.includes('bunny') || norm.includes('flipper')) return PET_FACE_PROFILES.bella;
   if (norm.includes('barnaby') || norm.includes('bear') || norm === '3') return PET_FACE_PROFILES.barnaby;
@@ -92,12 +98,14 @@ export function getPetFaceProfile(petId) {
  * PetSkeletalFaceCanvas
  * 2D Canvas Procedural Bone-Rigged Face Mesh Controller
  */
-export class PetSkeletalFaceCanvas {
+export class PetSkeletalFaceCanvas extends AnimatedCanvasBase {
   constructor(canvasElement, options = {}) {
+    super();
     this.canvas = canvasElement;
     this.ctx = canvasElement.getContext('2d');
-    this.petId = options.petId || 'rex';
-    this.profile = getPetFaceProfile(this.petId);
+    this.pet = options.pet || null;
+    this.petId = options.petId || (this.pet && this.pet.id) || 'rex';
+    this.profile = getPetFaceProfile(this.pet || this.petId);
     this.width = canvasElement.width || 120;
     this.height = canvasElement.height || 120;
     this.isInteractive = options.isInteractive !== false;
@@ -161,7 +169,7 @@ export class PetSkeletalFaceCanvas {
 
     // Animation Loop
     this.time = 0;
-    this.animationLoop = createCanvasAnimationLoop({
+    this.initAnimationLoop({
       maxDt: 32,
       unit: 'ms',
       onFrame: (dt) => {
@@ -178,26 +186,6 @@ export class PetSkeletalFaceCanvas {
 
     this.bindSpeechEvents();
     this.start();
-  }
-
-  get isRunning() {
-    return this.animationLoop.isRunning;
-  }
-
-  get rafId() {
-    return this.animationLoop.rafId;
-  }
-
-  get lastTimestamp() {
-    return this.animationLoop.lastTimestamp;
-  }
-
-  start() {
-    this.animationLoop.start();
-  }
-
-  stop() {
-    this.animationLoop.stop();
   }
 
   destroy() {
@@ -368,10 +356,6 @@ export class PetSkeletalFaceCanvas {
   // MAIN ANIMATION LOOP
   // -------------------------------------------------------------------------
 
-  loop(timestamp) {
-    this.animationLoop.tick(timestamp);
-  }
-
   update(dt) {
     // 1. Natural Breathing Bob
     this.bones.head.y = Math.sin(this.time * 2) * 2.5;
@@ -441,10 +425,21 @@ export class PetSkeletalFaceCanvas {
     const p = this.profile;
     const radius = Math.min(this.width, this.height) * 0.44;
 
-    const readySprite = this.petSpriteCache.getReadySprite(this.petId, this.profile?.id);
+    const readySprite = p.isCustom
+      ? this.petSpriteCache.getReadySprite(this.petId, this.profile?.id, p.avatar || '')
+      : this.petSpriteCache.getReadySprite(this.petId, this.profile?.id);
     if (readySprite) {
       const size = Math.min(this.width, this.height) * 0.92;
-      ctx.drawImage(readySprite, -size / 2, -size / 2, size, size);
+      if (p.isCustom) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(0, 0, size / 2, 0, Math.PI * 2);
+        ctx.clip();
+        ctx.drawImage(readySprite, -size / 2, -size / 2, size, size);
+        ctx.restore();
+      } else {
+        ctx.drawImage(readySprite, -size / 2, -size / 2, size, size);
+      }
       this.renderHeartParticles(ctx);
       ctx.restore();
       return;
