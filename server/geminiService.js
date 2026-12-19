@@ -17,7 +17,7 @@ import {
   PET_VOICE_CATALOG,
   resolvePetCompanion
 } from '../shared/petCompanions.js';
-import { sanitizeHeroContextPayload } from '../shared/heroPersonalization.js';
+import { sanitizeHeroContextPayload } from '../shared/heroContextSanitizer.js';
 export { isRateLimited, getRequestIp };
 
 let WebSocketServer = null;

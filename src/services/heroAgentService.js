@@ -11,7 +11,7 @@ registerCatalog("dynamicWaypoints", dynamicWaypointsMod);
 import { askRexAgent, applyRexActions } from './rexAgentClient.js';
 import { rexUrl } from "./serverApi.js";
 import { guardOutgoingMessage, guardRexData, guardReplyText, guardTextField, householdAvoidTopics, logServerSafetyEvents, admitCompanionTurn } from './companionSafety.js';
-import { buildHeroContextPayload } from '../../shared/heroPersonalization.js';
+import { buildHeroContextPayload } from '../../shared/heroContextPayload.js';
 import { ignoreExpectedError } from './telemetryService.js';
 
 // ── AGY Rex microservice URL ──────────────────────────────────────────────────

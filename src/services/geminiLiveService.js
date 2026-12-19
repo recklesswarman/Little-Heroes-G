@@ -8,7 +8,7 @@ import { speakCompanion, isRexSpeaking } from './voiceService.js';
 import { triggerInteractiveCelebration } from '../components/InteractiveCelebrationOverlay.js';
 import { lacksLiveWebSocketBridge } from '../utils/hostUtils.js';
 import { checkCompanionRules, householdAvoidTopics } from './companionSafety.js';
-import { buildHeroContextPayload } from '../../shared/heroPersonalization.js';
+import { buildHeroContextPayload } from '../../shared/heroContextPayload.js';
 import { reportError, ignoreExpectedError } from './telemetryService.js';
 import { streamLifecycleMonitor, classifyWsCloseCode } from './streamLifecycleMonitor.js';
 

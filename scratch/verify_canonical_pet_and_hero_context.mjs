@@ -30,10 +30,8 @@ import {
   LEGACY_PET_COMPANIONS,
   resolvePetCompanion
 } from '../shared/petCompanions.js';
-import {
-  buildHeroContextPayload,
-  sanitizeHeroContextPayload
-} from '../shared/heroPersonalization.js';
+import { buildHeroContextPayload } from '../shared/heroContextPayload.js';
+import { sanitizeHeroContextPayload } from '../shared/heroContextSanitizer.js';
 import {
   PET_PERSONAS,
   PET_VOICE_MAP,
