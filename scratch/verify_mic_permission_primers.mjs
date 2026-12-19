@@ -8,10 +8,9 @@ import {
   stopReadAlong
 } from '../src/views/readAlongPanel.js';
 import {
-  renderParentPortalView,
-  attachParentPortalListeners,
-  setActiveAdminTab
-} from '../src/views/ParentPortalView.js';
+  renderParentStudioView,
+  attachParentStudioListeners
+} from '../src/views/ParentStudioView.js';
 import { brushAudioAnalyzer } from '../src/audio/brushAudioAnalyzer.js';
 import { store } from '../src/state/store.js';
 
@@ -356,9 +355,9 @@ try {
   }
 
   // =========================================================================
-  // 5. ParentPortalView.js: Studio compact primer, rec.onerror recovery, Type idea instead, Granted bypass
+  // 5. ParentStudioView.js: Studio compact primer, rec.onerror recovery, Type idea instead, Granted bypass
   // =========================================================================
-  console.log('\n--- 5. Testing ParentPortalView studio voice primer, error recovery, and granted bypass ---');
+  console.log('\n--- 5. Testing ParentStudioView studio voice primer, error recovery, and granted bypass ---');
   {
     sensorPermissionService.resetCache();
     let studioSpeechStarts = 0;
@@ -384,9 +383,8 @@ try {
     };
 
     const rerenderStudio = () => {
-      setActiveAdminTab('studio');
-      document.body.setMockHtml(renderParentPortalView());
-      attachParentPortalListeners();
+      document.body.setMockHtml(renderParentStudioView());
+      attachParentStudioListeners();
     };
     const origNotify = store.notify.bind(store);
     store.notify = () => {
