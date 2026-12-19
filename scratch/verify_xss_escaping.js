@@ -15,6 +15,7 @@ import {
   setActiveAdminTab,
   setSelectedAnalyticsKidIdForTest
 } from '../src/views/ParentPortalView.js';
+import { renderAnalyticsChartsSection } from '../src/components/ParentAnalyticsCharts.js';
 import { renderGiftCrateWidget, renderGiftCrateModal, attachGiftCrateListeners } from '../src/components/GiftCrateModal.js';
 import { renderBedtimeStoryView, setupBedtimeStoryListeners } from '../src/views/BedtimeStoryView.js';
 import { bedtimeStoryService } from '../src/services/bedtimeStoryService.js';
@@ -1784,6 +1785,41 @@ store.state.taskForest = snapshotBeforeDashXss.taskForest;
 store.state.aiQuests = snapshotBeforeDashXss.aiQuests;
 store.state.heroAiQuestsMap = snapshotBeforeDashXss.heroAiQuestsMap;
 store.state.household = snapshotBeforeDashXss.household;
+
+console.log('\n--- 17. ParentAnalyticsCharts escapes cloud-synced hero IDs in data-analytics-kid ---');
+{
+  const savedHeroes = store.state.heroes;
+  const savedSelectedHero = store.state.selectedHero;
+  const savedHouseholdCode = store.state.householdCode;
+  try {
+    const canaryId = 'hero1" data-xss-canary="analytics-breakout';
+    store.hydrateFromCloud({
+      householdCode: 'HERO-TEST1234',
+      heroes: [
+        { id: canaryId, name: 'Test Hero', avatar: 'https://example.com/avatar.png' },
+        { id: undefined, name: 'Missing ID Hero', avatar: 'https://example.com/avatar.png' },
+        { id: null, name: 'Null ID Hero', avatar: 'https://example.com/avatar.png' }
+      ]
+    });
+    const html = renderAnalyticsChartsSection('all', '7d');
+    assert(
+      !/data-analytics-kid="hero1"\s+data-xss-canary="analytics-breakout"/.test(html),
+      'ParentAnalyticsCharts does not allow quote breakout in data-analytics-kid attribute'
+    );
+    assert(
+      html.includes('data-analytics-kid="hero1&quot; data-xss-canary=&quot;analytics-breakout"'),
+      'ParentAnalyticsCharts escapes quotes in data-analytics-kid attribute'
+    );
+    assert(
+      !html.includes('data-analytics-kid="undefined"') && !html.includes('data-analytics-kid="null"'),
+      'ParentAnalyticsCharts renders empty string instead of "undefined"/"null" for missing hero IDs'
+    );
+  } finally {
+    store.state.heroes = savedHeroes;
+    store.state.selectedHero = savedSelectedHero;
+    store.state.householdCode = savedHouseholdCode;
+  }
+}
 
 console.log('\n(ParentPortalView.js:3775 and ShopView.js:491 were fixed the same way -- verified by direct');
 console.log(' code inspection; not re-exercised here since both require simulating extra UI state/clicks.)');
