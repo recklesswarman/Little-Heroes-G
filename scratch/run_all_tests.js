@@ -302,6 +302,8 @@ const testFiles = [
   'scratch/verify_label_in_name.mjs',
   // Guided first-visit hero setup wizard & inline profile editing:
   'scratch/verify_onboarding_and_inline_profile_edit.mjs',
+  // Focus habit starter seeding, Dashboard promotion & compact 3-step mobile wizard:
+  'scratch/verify_focus_habits_and_mobile_wizard.mjs',
   // First-party error telemetry beacon, reportError helper, and silent-catch lint guard:
   'scratch/verify_error_telemetry.mjs',
   // Sanctuary hub consolidation, unified 4-slot gear state, legacy redirects & ProfileView theme dedup:
@@ -355,10 +357,14 @@ const testFiles = [
   'scratch/verify_shell_a11y_and_docked_companion.mjs',
   // In-app Calm Motion / reduced-motion toggle, CSS rules, and shared utility:
   'scratch/verify_reduced_motion.mjs',
+  // Centralized hero-switch teardown hooks & explicit heroId attribution:
+  'scratch/verify_hero_switch_teardown_and_attribution.mjs',
   // Bedtime Storybook stage lifecycle guards, error recovery, auto-advance pill sync, and Bookshelf blocks:
   'scratch/verify_bedtime_stage_lifecycle_and_blocks.mjs',
   // Pet Detail XSS sanitization, safe image URL fallback, and numeric vital/bonus coercion:
   'scratch/verify_pet_detail_xss.mjs',
+  // SettingsTabPanel Kids section hero ID HTML attribute escaping:
+  'scratch/verify_kids_settings_hero_id_escaping.mjs',
 ];
 
 const TIMEOUT_MS = 180000;
