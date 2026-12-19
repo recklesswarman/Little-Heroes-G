@@ -42,16 +42,22 @@ Runs `node scripts/verify-workflow-action-pins.mjs` and `actionlint` (with `.git
   - Go: `go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12`
 
 ### 1. Root Tests (`root-tests`)
-- **Full suite (default, continue-and-summarize)**:
+- **Full suite (default, parallel continue-and-summarize)**:
   ```bash
   npm test
   ```
-  Automatically discovers and runs all `scratch/verify_*`, `scratch/test_*`, and `scratch/adversarial_*` scripts (`.js`, `.mjs`, `.cjs`) in deterministic sorted order—excluding emulator, Playwright, and live-endpoint scripts listed in `EXCLUDED_TEST_FILES`—with a 180s timeout per script, prints a consolidated summary of passed, failed, and timed-out scripts, and exits with status `1` if any script fails or times out.
-- **Fail-fast mode (stop on first failure for rapid local debugging)**:
+  Automatically discovers all offline test scripts in `scratch/` matching `scratch/{verify_,test_,adversarial_}*.{js,mjs,cjs}` (sorted deterministically) and runs each in an isolated Node child process using a bounded worker pool (default concurrency: `Math.min(os.availableParallelism(), 4)`, 180s timeout per script). Scripts that build or inspect `dist/` (`verify_bundle_budget.mjs`, `verify_pwa_shell_precache.mjs`, `verify_perf_revalidation_and_hydration.mjs`) are serialized automatically. Prints a consolidated summary of passed, failed, and timed-out scripts (with full captured logs for any failures) and exits with status `1` if any script fails or times out.
+- **Fail-fast mode (stop scheduling new scripts on first failure for rapid local debugging)**:
   ```bash
   npm test -- --fail-fast
   ```
   (Equivalently: `node scratch/run_all_tests.js --fail-fast`.)
+- **Concurrency & discovery inspection flags**:
+  - `npm test -- --concurrency=1` — run scripts sequentially (or pass any positive integer `--concurrency=<n>`).
+  - `node scratch/run_all_tests.js --list` — print the sorted list of auto-discovered offline scripts without executing them.
+- **Automatic exclusions**:
+  - Scripts importing `scratch/_require_firestore_emulator.mjs` (the Firestore/Storage emulator suites run in `ledger-emulator`) or `scratch/_require_live_firebase_opt_in.mjs` (manual live-Firebase tools) are excluded automatically.
+  - Non-offline scripts live in subdirectories outside top-level discovery: live-endpoint probes in `scratch/live/` and browser E2E scripts in `scratch/e2e/`.
 - **Python prerequisite**: `scratch/verify_pi_voice_extras.mjs` invokes `python3 scratch/fixtures/check_voice_extras.py`, which requires Python 3.12 with `numpy` (`python -m pip install --quiet -r scratch/requirements-test.txt`). The same pinned file is installed by the `root-tests` job in `.github/workflows/ci.yml` and by the pre-PR test gate in `.github/workflows/refresh-story-seeds.yml`.
 
 ### 2. Root Lint & Build (`root-lint-build`)
@@ -88,7 +94,7 @@ npx --no-install firebase emulators:exec --only firestore,storage --project litt
 
 Every test that uses `firebase-admin` or `@firebase/rules-unit-testing` imports `scratch/_require_firestore_emulator.mjs` as its **first** import. It stops the test unless `FIRESTORE_EMULATOR_HOST` points at a local emulator (`emulators:exec` sets it). Without it, a machine with Google Cloud application-default credentials would let these tests write into the live `little-heroes-quest-8842` project. Always run them through `emulators:exec` as above, and add the same first import to any new emulator test; `scratch/verify_emulator_guard.mjs` (part of `npm test`) fails if one is missing.
 
-The Firebase **web** SDK (`firebase/*`, used through `src/config/firebase.js`) ignores `FIRESTORE_EMULATOR_HOST`, so a Node test that imports `src/config/firebase.js` (directly or through any service or `src/state/store.js`) would sign in anonymously and write households to the live project. Under Node, `src/config/firebase.js` therefore wires Auth, Firestore, Storage and Functions to emulators on an unreachable local port (`127.0.0.1:1`) and keeps Firebase AI Logic (which has no emulator) off: the SDK objects exist, so tests that stub SDK calls keep working, but every real call (anonymous sign-in, a household write, a callable such as `createHousehold`) fails locally and nothing reaches Google. An unstubbed Firestore write waits forever offline, so stub it in the test rather than letting it hang. This is the default for any Node process (including `node scratch/x.mjs` run by hand), and `scratch/run_all_tests.js` also sets `LITTLE_HEROES_OFFLINE_TESTS=1` for every test, which always wins. Browsers have no Node `process`, so the deployed app is unaffected. Write tests against the offline fallbacks (or stub the service), never against the live project. The only exceptions are hand-run live tools (`scratch/test_live_firestore.js`, `scratch/test_db_comparison.js`): they import `scratch/_require_live_firebase_opt_in.mjs` first and refuse to run unless you set `LITTLE_HEROES_LIVE_FIREBASE=1` on purpose. Never register such a tool in `run_all_tests.js`. `scratch/verify_no_live_firebase_in_tests.mjs` (part of `npm test`) checks this and runs representative tests with all outbound network blocked; it fails if any of them signs in, writes, creates a household, or otherwise reaches Google/Firebase.
+The Firebase **web** SDK (`firebase/*`, used through `src/config/firebase.js`) ignores `FIRESTORE_EMULATOR_HOST`, so a Node test that imports `src/config/firebase.js` (directly or through any service or `src/state/store.js`) would sign in anonymously and write households to the live project. Under Node, `src/config/firebase.js` therefore wires Auth, Firestore, Storage and Functions to emulators on an unreachable local port (`127.0.0.1:1`) and keeps Firebase AI Logic (which has no emulator) off: the SDK objects exist, so tests that stub SDK calls keep working, but every real call (anonymous sign-in, a household write, a callable such as `createHousehold`) fails locally and nothing reaches Google. An unstubbed Firestore write waits forever offline, so stub it in the test rather than letting it hang. This is the default for any Node process (including `node scratch/x.mjs` run by hand), and `scratch/run_all_tests.js` also sets `LITTLE_HEROES_OFFLINE_TESTS=1` for every test, which always wins. Browsers have no Node `process`, so the deployed app is unaffected. Write tests against the offline fallbacks (or stub the service), never against the live project. The only exceptions are hand-run live tools (`scratch/test_live_firestore.js`, `scratch/test_db_comparison.js`): they import `scratch/_require_live_firebase_opt_in.mjs` first, refuse to run unless you set `LITTLE_HEROES_LIVE_FIREBASE=1` on purpose, and are automatically excluded by `scratch/run_all_tests.js`. `scratch/verify_no_live_firebase_in_tests.mjs` (part of `npm test`) checks this and runs representative tests with all outbound network blocked; it fails if any of them signs in, writes, creates a household, or otherwise reaches Google/Firebase.
 
 ### 6. AGY Python Microservice (`agy-service`, `little-heroes-agy-service/`)
 
@@ -197,6 +203,7 @@ node scratch/verify_cloudflare_worker_origin.mjs
 
 ## Testing Conventions
 
-- `scratch/run_all_tests.js` automatically discovers any `scratch/verify_*`, `scratch/test_*`, or `scratch/adversarial_*` script (`.js`, `.mjs`, or `.cjs`) in deterministic sorted order—do **not** edit `scratch/run_all_tests.js` when adding a new default test. Only add an entry to `EXCLUDED_TEST_FILES` in `scratch/run_all_tests.js` if a new script requires Firebase emulators, Playwright/CDP, or live network endpoints.
+- Name any new offline verification script `scratch/verify_*.{js,mjs,cjs}`, `scratch/test_*.{js,mjs,cjs}`, or `scratch/adversarial_*.{js,mjs,cjs}`; `scratch/run_all_tests.js` discovers and executes it automatically without editing the runner.
+- Place live-endpoint probes in `scratch/live/` and browser E2E scripts in `scratch/e2e/` so they stay out of the offline root test suite; scripts importing `_require_firestore_emulator.mjs` or `_require_live_firebase_opt_in.mjs` are also excluded automatically.
 - Use `scratch/setup_mock_env.js` when writing view-rendering tests that need a mock DOM/`document`/`localStorage` under plain Node.
 - Keep `CLAUDE.md` aligned whenever CI or local testing commands change.
