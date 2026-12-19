@@ -19,6 +19,7 @@ const DIST_SERIAL_GROUP = [
   'scratch/verify_bundle_budget.mjs',
   'scratch/verify_pwa_shell_precache.mjs',
   'scratch/verify_perf_revalidation_and_hydration.mjs',
+  'scratch/verify_touch_targets.mjs',
 ];
 
 function parseArgs(argv) {
@@ -79,8 +80,8 @@ const { failFast, listOnly, concurrency } = parseArgs(process.argv.slice(2));
 const testFiles = discoverTestFiles();
 
 if (listOnly) {
-  for (const file of testFiles) {
-    console.log(file);
+  if (testFiles.length > 0) {
+    await new Promise((resolve) => process.stdout.write(`${testFiles.join('\n')}\n`, resolve));
   }
   process.exit(0);
 }
