@@ -390,6 +390,9 @@ function renderSecuritySection({ settings, enrolledPasskeys = [], enrolledPasske
             </div>
 
             ${(() => {
+              if (typeof walletService.ensureMembers === 'function') {
+                walletService.ensureMembers();
+              }
               const members = walletService.getMembers();
               if (!members || members.length === 0) return '';
               return `

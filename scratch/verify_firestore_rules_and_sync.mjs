@@ -488,7 +488,7 @@ const syncServicePath = path.join(REPO_ROOT, 'src/services/firestoreSyncService.
 const syncServiceCode = fs.readFileSync(syncServicePath, 'utf8');
 
 check(syncServiceCode.includes('import { db, isFirebaseAvailable, ensureAuthReady } from "../config/firebase.js";'), 'firestoreSyncService imports ensureAuthReady from firebase.js');
-check(syncServiceCode.includes('await ensureAuthReady()') && syncServiceCode.includes('async _doPush()'), 'firestoreSyncService._doPush() awaits ensureAuthReady()');
+check((syncServiceCode.includes('await ensureAuthReady()') || (syncServiceCode.includes('this._ensureAuthReady = ensureAuthReady') && syncServiceCode.includes('await this._ensureAuthReady()'))) && syncServiceCode.includes('async _doPush()'), 'firestoreSyncService._doPush() awaits ensureAuthReady()');
 check(syncServiceCode.includes('async joinHousehold(code)'), 'firestoreSyncService.joinHousehold() awaits ensureAuthReady()');
 check(syncServiceCode.includes('async pingDevicePresence(code)'), 'firestoreSyncService.pingDevicePresence() awaits ensureAuthReady()');
 

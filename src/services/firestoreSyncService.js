@@ -22,6 +22,9 @@ import { usableHouseholdCode, isRetiredSharedHouseholdCode } from "../utils/hous
 
 const DEVICE_ID_KEY = 'stitch_device_id';
 const QUOTA_EXHAUSTED_KEY = 'firestore_quota_exhausted_until';
+const LEDGER_MODE_CACHE_KEY = 'lh_ledger_mode_cache_v1';
+const LEDGER_MEMBER_CACHE_KEY = 'lh_ledger_member_v1';
+const BOOT_PRESENCE_DELAY_MS = 2500;
 const CLOUD_SYNC_DEBOUNCE_MS = 350;
 const PRESENCE_HEARTBEAT_INTERVAL_MS = 5 * 60 * 1000;
 const PUSH_FAILURE_RING_MAX = 20;
@@ -559,10 +562,19 @@ class FirestoreSyncService {
     this.stopSync();
     this.currentCode = code;
     this._ledgerBootGen = (this._ledgerBootGen || 0) + 1;
+    this._ledgerBootedGen = 0;
     const bootGen = this._ledgerBootGen;
     ledgerClient.setActiveHouseholdCode(code);
-    // S1: Ensure auth + household membership exist BEFORE attaching member-gated walletService listeners
-    this._bootLedgerSync(code, bootGen);
+    // Gate _bootLedgerSync on known or cached ledgerMode so legacy households never attach
+    // authoritative wallet listeners, while returning authoritative households start immediately.
+    const knownLedgerMode = !walletService.isLegacyLedger()
+      ? walletService.getLedgerMode()
+      : this._getCachedLedgerMode(code);
+    if (knownLedgerMode === 'authoritative' || knownLedgerMode === 'migrating') {
+      walletService.setLedgerMode(knownLedgerMode);
+      this._ledgerBootedGen = bootGen;
+      this._bootLedgerSync(code, bootGen);
+    }
     const docRef = doc(db, "households", code);
 
     let isFirstSnapshot = true;
@@ -588,8 +600,17 @@ class FirestoreSyncService {
           const cloudData = snapshot.data();
           if (!cloudData) return;
 
-          // Keep walletService in sync with server-owned ledgerMode
-          walletService.setLedgerMode(cloudData.ledgerMode || 'legacy');
+          // Keep walletService in sync with server-owned ledgerMode and cache it for fast returning boots
+          const serverLedgerMode = cloudData.ledgerMode || 'legacy';
+          this._setCachedLedgerMode(code, serverLedgerMode);
+          walletService.setLedgerMode(serverLedgerMode);
+          if (
+            (serverLedgerMode === 'authoritative' || serverLedgerMode === 'migrating') &&
+            this._ledgerBootedGen !== bootGen
+          ) {
+            this._ledgerBootedGen = bootGen;
+            this._bootLedgerSync(code, bootGen);
+          }
 
           // Phase 5: a split household keeps chores, habits, logs and stories in subcollections.
           // Any copies still in the household doc are stale, so they never reach the store.
@@ -657,9 +678,9 @@ class FirestoreSyncService {
       this._householdStreamHandle = handle;
       this.unsubscribe = () => handle.stop();
 
-      // Register this device's presence if quota is healthy
+      // Defer device presence write until after initial boot settles
       if (!this.isQuotaExhausted()) {
-        this.pingDevicePresence(code);
+        this._scheduleDeferredPresencePing(code);
       }
 
     } catch (e) {
@@ -2038,60 +2059,190 @@ class FirestoreSyncService {
     return { success: true };
   }
 
-  async _bootLedgerSync(code, bootGen) {
+  _readSmallCacheMap(storageKey) {
+    if (typeof localStorage === 'undefined') return {};
     try {
-      await ensureAuthReady();
+      const raw = localStorage.getItem(storageKey);
+      const parsed = raw ? JSON.parse(raw) : null;
+      return parsed && typeof parsed === 'object' ? parsed : {};
+    } catch {
+      return {};
+    }
+  }
+
+  _writeSmallCacheMap(storageKey, map) {
+    if (typeof localStorage === 'undefined') return;
+    try {
+      localStorage.setItem(storageKey, JSON.stringify(map));
+    } catch (err) {
+      ignoreExpectedError('localStorage_quota_or_private_mode_for_sync_cache', err);
+    }
+  }
+
+  _getCachedLedgerMode(code) {
+    const normalized = String(code || '').trim().toUpperCase();
+    if (!normalized) return null;
+    const map = this._readSmallCacheMap(LEDGER_MODE_CACHE_KEY);
+    const mode = map[normalized];
+    return (mode === 'authoritative' || mode === 'migrating' || mode === 'legacy') ? mode : null;
+  }
+
+  _setCachedLedgerMode(code, mode) {
+    const normalized = String(code || '').trim().toUpperCase();
+    if (!normalized) return;
+    const normalizedMode = (mode === 'authoritative' || mode === 'migrating') ? mode : 'legacy';
+    const map = this._readSmallCacheMap(LEDGER_MODE_CACHE_KEY);
+    if (map[normalized] === normalizedMode) return;
+    map[normalized] = normalizedMode;
+    this._writeSmallCacheMap(LEDGER_MODE_CACHE_KEY, map);
+  }
+
+  _hasConfirmedMembership(code, uid) {
+    const normalized = String(code || '').trim().toUpperCase();
+    if (!normalized || !uid) return false;
+    const map = this._readSmallCacheMap(LEDGER_MEMBER_CACHE_KEY);
+    return Boolean(map[`${normalized}:${uid}`]);
+  }
+
+  _markConfirmedMembership(code, uid) {
+    const normalized = String(code || '').trim().toUpperCase();
+    if (!normalized || !uid) return;
+    const map = this._readSmallCacheMap(LEDGER_MEMBER_CACHE_KEY);
+    const key = `${normalized}:${uid}`;
+    if (map[key]) return;
+    map[key] = Date.now();
+    this._writeSmallCacheMap(LEDGER_MEMBER_CACHE_KEY, map);
+  }
+
+  _clearConfirmedMembership(code, uid) {
+    const normalized = String(code || '').trim().toUpperCase();
+    if (!normalized || !uid) return;
+    const map = this._readSmallCacheMap(LEDGER_MEMBER_CACHE_KEY);
+    const key = `${normalized}:${uid}`;
+    if (!(key in map)) return;
+    delete map[key];
+    this._writeSmallCacheMap(LEDGER_MEMBER_CACHE_KEY, map);
+  }
+
+  _clearDeferredPresencePing() {
+    if (this._presenceBootTimer) {
+      clearTimeout(this._presenceBootTimer);
+      this._presenceBootTimer = null;
+    }
+    if (this._presenceBootIdleId != null && typeof cancelIdleCallback === 'function') {
+      cancelIdleCallback(this._presenceBootIdleId);
+      this._presenceBootIdleId = null;
+    }
+  }
+
+  _scheduleDeferredPresencePing(code) {
+    this._clearDeferredPresencePing();
+    const runPing = () => {
+      this._presenceBootTimer = null;
+      this._presenceBootIdleId = null;
+      if (this.currentCode === code && this.unsubscribe && !this.isQuotaExhausted()) {
+        this.pingDevicePresence(code);
+      }
+    };
+    this._presenceBootTimer = setTimeout(() => {
+      this._presenceBootTimer = null;
+      if (typeof requestIdleCallback === 'function') {
+        this._presenceBootIdleId = requestIdleCallback(runPing, { timeout: 1000 });
+      } else {
+        runPing();
+      }
+    }, BOOT_PRESENCE_DELAY_MS);
+    if (typeof this._presenceBootTimer?.unref === 'function') {
+      this._presenceBootTimer.unref();
+    }
+  }
+
+  async _bootLedgerSync(code, bootGen) {
+    let authUser = null;
+    try {
+      authUser = await this._ensureAuthReady();
     } catch (err) {
       console.warn('[firestoreSync] _bootLedgerSync auth notice:', err?.code || err?.message || err);
     }
 
     if (this._ledgerBootGen !== bootGen || this.currentCode !== code) return;
 
+    const uid = authUser?.uid || null;
+    const isConfirmedMember = Boolean(uid && this._hasConfirmedMembership(code, uid));
+
     let joinPromise = null;
     let joinSucceeded = false;
 
-    const runJoinWithRetries = async () => {
+    const attemptJoinOnce = async () => {
+      if (this._ledgerBootGen !== bootGen || this.currentCode !== code) return false;
+      try {
+        const res = await ledgerClient.joinHouseholdOnStart(code, this.deviceId, this.getDeviceName());
+        if (res && res.joined) {
+          joinSucceeded = true;
+          if (uid) this._markConfirmedMembership(code, uid);
+          return true;
+        }
+      } catch (err) {
+        console.warn('[firestoreSync] _bootLedgerSync notice:', err?.code || err?.message || err);
+      }
+      return false;
+    };
+
+    const runJoinWithRetries = async (skipInitialAttempt = false) => {
       const delays = [1500, 3000, 6000];
-      for (let attempt = 0; attempt <= delays.length; attempt++) {
+      if (!skipInitialAttempt) {
+        if (await attemptJoinOnce()) return true;
+      }
+      for (let attempt = 0; attempt < delays.length; attempt++) {
         if (this._ledgerBootGen !== bootGen || this.currentCode !== code) return false;
-        try {
-          const res = await ledgerClient.joinHouseholdOnStart(code, this.deviceId, this.getDeviceName());
-          if (res && res.joined) {
-            joinSucceeded = true;
-            return true;
-          }
-        } catch (err) {
-          console.warn('[firestoreSync] _bootLedgerSync notice:', err?.code || err?.message || err);
-        }
-        if (attempt < delays.length) {
-          await new Promise((r) => setTimeout(r, delays[attempt]));
-        }
+        await new Promise((r) => setTimeout(r, delays[attempt]));
+        if (await attemptJoinOnce()) return true;
       }
       return false;
     };
 
     const ensureSharedJoin = () => {
       if (!joinPromise) {
-        joinPromise = runJoinWithRetries().finally(() => {
+        joinPromise = runJoinWithRetries(false).finally(() => {
           if (!joinSucceeded) joinPromise = null;
         });
       }
       return joinPromise;
     };
 
-    // Launch membership join in the background so returning devices hydrate wallets immediately.
-    ensureSharedJoin().catch((err) => ignoreExpectedError('background_household_join', err));
+    if (isConfirmedMember) {
+      // Returning confirmed member: attach wallet listeners immediately without blocking on join.
+      ensureSharedJoin().catch((err) => ignoreExpectedError('background_household_join', err));
+    } else {
+      // Unconfirmed device: await initial membership creation BEFORE attaching wallet listeners
+      // to prevent permission-denied storms on fresh devices.
+      const joinedImmediately = await attemptJoinOnce();
+      if (this._ledgerBootGen !== bootGen || this.currentCode !== code) return;
+      if (!joinedImmediately) {
+        joinPromise = runJoinWithRetries(true).finally(() => {
+          if (!joinSucceeded) joinPromise = null;
+        });
+        joinPromise.catch((err) => ignoreExpectedError('background_household_join_retry', err));
+      }
+    }
+
+    if (this._ledgerBootGen !== bootGen || this.currentCode !== code) return;
 
     walletService.start(code, {
       onBeforeReconnect: async () => {
         if (this._ledgerBootGen !== bootGen || this.currentCode !== code) return;
-        await ensureAuthReady();
+        const freshUser = await this._ensureAuthReady();
+        const activeUid = freshUser?.uid || uid;
+        if (activeUid) this._clearConfirmedMembership(code, activeUid);
         if (this._ledgerBootGen !== bootGen || this.currentCode !== code) return;
         if (!joinSucceeded || joinPromise) {
           await ensureSharedJoin();
           return;
         }
-        await ledgerClient.joinHouseholdOnStart(code, this.deviceId, this.getDeviceName());
+        const res = await ledgerClient.joinHouseholdOnStart(code, this.deviceId, this.getDeviceName());
+        if (res && res.joined && activeUid) {
+          this._markConfirmedMembership(code, activeUid);
+        }
       }
     });
   }
@@ -2101,7 +2252,10 @@ class FirestoreSyncService {
     if (isSplitHousehold(cloudData)) {
       if (!this.domainSplit || !domainSyncService.isDomainSyncActive()) {
         this.domainSplit = true;
-        domainSyncService.start(code, null, { getState: () => store.getState() });
+        domainSyncService.start(code, null, {
+          getState: () => store.getState(),
+          domains: domainSyncService.CORE_BOOT_DOMAINS
+        });
         if (!this._domainUnsub) {
           this._domainUnsub = domainSyncService.subscribe(({ domain, stateKey, items, hasLocalPending }) => {
             store.applyDomainList(stateKey, items);
@@ -2130,6 +2284,8 @@ class FirestoreSyncService {
 
   stopSync() {
     this._ledgerBootGen = (this._ledgerBootGen || 0) + 1;
+    this._ledgerBootedGen = 0;
+    this._clearDeferredPresencePing();
     this.resetSyncedBaseline();
     walletService.stop();
     if (this.domainSplit) {

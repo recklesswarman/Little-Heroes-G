@@ -243,14 +243,32 @@ class FirebaseAuthService {
       });
       const hasLocalProgress = hasLocalHouseholdProgress(state);
 
+      const prevParentUser = state.household?.parentUser || null;
+      const nextDisplayName = user.displayName || (user.email ? user.email.split('@')[0] : "Parent Admin");
+      const nextPhotoURL = user.photoURL || null;
+      const parentUserChanged =
+        !prevParentUser ||
+        prevParentUser.uid !== user.uid ||
+        prevParentUser.email !== user.email ||
+        prevParentUser.displayName !== nextDisplayName ||
+        (prevParentUser.photoURL || null) !== nextPhotoURL ||
+        prevParentUser.isAnonymous !== false;
+
       state.household.parentUser = {
         uid: user.uid,
         email: user.email,
-        displayName: user.displayName || (user.email ? user.email.split('@')[0] : "Parent Admin"),
-        photoURL: user.photoURL || null,
+        displayName: nextDisplayName,
+        photoURL: nextPhotoURL,
         isAnonymous: false
       };
       state.household.lastSync = "Cloud Connected";
+
+      const wasReady =
+        state.household.syncCode === localCode &&
+        state.isAuthenticated === true &&
+        state.isHouseholdConfigured === true &&
+        state.householdSetupStep === 'ready';
+      let skipRedundantBootSave = false;
 
       // 1. CROSS-DEVICE DISCOVERY:
       // Always ask the cloud which household this account belongs to (UID and email lookups
@@ -294,6 +312,11 @@ class FirebaseAuthService {
             await persistentLink.establishPersistentLink(linkParams);
             if (isStale()) return;
           }
+          skipRedundantBootSave =
+            alreadySynced &&
+            targetCode === localCode &&
+            wasReady &&
+            !parentUserChanged;
         } else if (localCode && isExistingLocalHousehold) {
           const targetCode = localCode;
           state.household.syncCode = targetCode;
@@ -341,7 +364,9 @@ class FirebaseAuthService {
         }
       }
 
-      store.saveState(false);
+      if (!skipRedundantBootSave) {
+        store.saveState(false);
+      }
     } else {
       if (user?.isAnonymous) {
         console.log("Firebase Auth: Anonymous session active (treating as unlinked device session, not a parent account)");
