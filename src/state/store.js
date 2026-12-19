@@ -23,6 +23,8 @@ import {
   sanitizeReadingLevel,
   sanitizeFocusHabits,
   resolveEffectiveFocusHabits,
+  FOCUS_HABIT_STARTER_QUEST_MAP,
+  matchFocusHabit,
   difficultyToReadingLevel,
   readingLevelToDifficulty,
   readingLevelToAgeBand,
@@ -776,6 +778,7 @@ const defaultState = {
     toothbrushBattlePoints: 15,
     toothbrushBattleTokens: 30,
     motionSensitivity: 'medium',
+    timerMode: 'standard',
     // Rex's voice persona (see src/data/rexVoicePersonas.js). Household-wide.
     rexVoice: 'Puck',
     // Story controls (household): topics to avoid, research on/off, the parent's own story ideas.
@@ -885,6 +888,7 @@ const defaultState = {
 class Store {
   constructor() {
     this.subscribers = new Set();
+    this.heroSwitchListeners = new Set();
     this.isParentSessionUnlocked = false;
     this._isPreviewMode = false;
     this._previewSignUpPrompt = null;
@@ -1717,6 +1721,44 @@ class Store {
     return promoted;
   }
 
+  // Idempotently seed missing starter habits/routines for chosen focus habits without
+  // duplicating existing entries or overwriting custom parent-edited chores.
+  _seedFocusHabitStarterQuests(focusHabits) {
+    if (!this.state || !Array.isArray(focusHabits) || focusHabits.length === 0) return false;
+    if (!Array.isArray(this.state.habitIslands)) this.state.habitIslands = [];
+    if (!Array.isArray(this.state.taskForest)) this.state.taskForest = [];
+
+    let seeded = false;
+    for (const slug of focusHabits) {
+      const mapping = FOCUS_HABIT_STARTER_QUEST_MAP[slug];
+      if (!mapping) continue;
+
+      const existingAll = [...this.state.habitIslands, ...this.state.taskForest];
+      const alreadyPresent = existingAll.some(
+        (item) =>
+          item &&
+          (item.id === mapping.id || matchFocusHabit(item, [slug], { getTaskAliasGroup }) === slug)
+      );
+      if (alreadyPresent) continue;
+
+      const catalog = mapping.zone === 'taskForest' ? ROUTINES : HABIT_ISLANDS;
+      const template = catalog.find((entry) => entry && entry.id === mapping.id);
+      if (!template) continue;
+
+      if (mapping.zone === 'taskForest') {
+        this.state.taskForest.push({ ...template });
+      } else {
+        this.state.habitIslands.push({ ...template });
+      }
+      seeded = true;
+    }
+
+    if (seeded) {
+      this.markDomainDirty('habits');
+    }
+    return seeded;
+  }
+
   // Complete onboarding: supports both 3-step hero setup wizard payload and progressive first-quest stage unlock
   completeOnboarding({ name, avatar, gameDifficulty, readingLevel, interests, focusHabits, petId, save = true } = {}) {
     if (!this.state) return;
@@ -1756,6 +1798,7 @@ class Store {
         const cleanHabits = sanitizeFocusHabits(focusHabits);
         hero.focusHabits = cleanHabits;
         this.state.selectedHero.focusHabits = [...cleanHabits];
+        this._seedFocusHabitStarterQuests(cleanHabits);
       }
       const validDiff = gameDifficulty && ['easy', 'medium', 'hard'].includes(gameDifficulty) ? gameDifficulty : null;
       const validReading = typeof readingLevel === 'string' && ['pre_reader', 'early', 'independent'].includes(readingLevel.trim().toLowerCase())
@@ -2427,6 +2470,9 @@ class Store {
       flawlessZonesBest: sHero.flawlessZonesBest !== undefined
         ? Number(sHero.flawlessZonesBest) || 0
         : (idx !== -1 ? (Number(this.state.heroes[idx].flawlessZonesBest) || 0) : 0),
+      bedtimeHistory: Array.isArray(sHero.bedtimeHistory)
+        ? [...sHero.bedtimeHistory]
+        : (idx !== -1 && Array.isArray(this.state.heroes[idx].bedtimeHistory) ? [...this.state.heroes[idx].bedtimeHistory] : []),
       worldMapProgress: this._normalizeHeroWorldMapProgress(
         sHero.worldMapProgress || (idx !== -1 ? this.state.heroes[idx].worldMapProgress : null)
       ),
@@ -2652,6 +2698,12 @@ class Store {
   subscribe(fn) {
     this.subscribers.add(fn);
     return () => this.subscribers.delete(fn);
+  }
+
+  onHeroSwitch(listener) {
+    if (typeof listener !== 'function') return () => {};
+    this.heroSwitchListeners.add(listener);
+    return () => this.heroSwitchListeners.delete(listener);
   }
 
   notify() {
@@ -9428,11 +9480,13 @@ class Store {
   }
 
   switchHero(heroId) {
+    const previousHeroId = this.state.selectedHero?.id || this.state.selectedKidId || null;
     // 1. Sync outgoing selectedHero state back into heroes array first
     this.syncSelectedHeroWithHeroes();
 
     const hero = this.state.heroes.find((h) => h.id === heroId);
     if (hero) {
+      const didChangeHero = Boolean(previousHeroId && hero.id && previousHeroId !== hero.id);
       if (!hero.unlockedPetIds) {
         hero.unlockedPetIds = hero.activePetId ? [hero.activePetId] : [];
       }
@@ -9509,6 +9563,7 @@ class Store {
       this.state.selectedHero.storyMemory = normalizeStoryMemory(hero.storyMemory);
       this.state.selectedHero.storyProfile = normalizeStoryProfile(hero.storyProfile);
       this.state.selectedHero.storyAgeBandOverride = Boolean(hero.storyAgeBandOverride);
+      this.state.selectedHero.bedtimeHistory = Array.isArray(hero.bedtimeHistory) ? [...hero.bedtimeHistory] : [];
       this.state.selectedHero.pictureBookLibrary = normalizePictureBookLibrary(hero.pictureBookLibrary, hero);
       this._ensureHeroHygieneFields(hero);
       this._ensureHeroJourneyFields(hero);
@@ -9555,6 +9610,23 @@ class Store {
       this.state.aiQuests = this.getAiQuests(hero.id);
       this._syncSanctuaryExpeditionForHero(this.state.selectedHero);
       this.syncActiveHeroMirrorsToState();
+
+      if (didChangeHero) {
+        this.state.activeBedtimeStory = null;
+        for (const listener of this.heroSwitchListeners) {
+          try {
+            listener({ previousHeroId, nextHeroId: hero.id, hero });
+          } catch (e) {
+            console.error('Hero switch listener error', e);
+          }
+        }
+        this.state.liveRex = {
+          ...defaultState.liveRex,
+          voiceMode: this.state.liveRex?.voiceMode || defaultState.liveRex.voiceMode,
+          voiceName: this.state.liveRex?.voiceName || defaultState.liveRex.voiceName,
+          autoListenInQuests: this.state.liveRex?.autoListenInQuests ?? defaultState.liveRex.autoListenInQuests
+        };
+      }
 
       Sound.fanfare();
       this.saveState();
@@ -9773,6 +9845,7 @@ class Store {
       const cleanHabits = sanitizeFocusHabits(focusHabits);
       hero.focusHabits = cleanHabits;
       this.state.selectedHero.focusHabits = [...cleanHabits];
+      this._seedFocusHabitStarterQuests(cleanHabits);
     }
     const validDiff = gameDifficulty && ['easy', 'medium', 'hard'].includes(gameDifficulty) ? gameDifficulty : null;
     const validReading = typeof readingLevel === 'string' && ['pre_reader', 'early', 'independent'].includes(readingLevel.trim().toLowerCase())
@@ -10295,6 +10368,10 @@ class Store {
   // src/data/parentSettingsSchema.js when it is unset or not an allowed value.
   getParentSetting(key) {
     return resolveSettingValue(key, this.state?.parentSettings || {});
+  }
+
+  getTimerMode() {
+    return this.getParentSetting('timerMode');
   }
 
   updateParentSettings(newSettings, { immediate = false } = {}) {
@@ -12402,7 +12479,34 @@ class Store {
       this.resetParentSettingsBaseline();
     }
     if (cloudData.profileThemes && Array.isArray(cloudData.profileThemes)) {
-      this.state.profileThemes = cloudData.profileThemes;
+      const SAFE_THEME_CLASS_RE = /^[a-zA-Z0-9_\-\/\[\]#:\s]+$/;
+      const SAFE_HEX_COLOR_RE = /^#(?:[0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
+      this.state.profileThemes = cloudData.profileThemes
+        .filter((theme) => theme && typeof theme === 'object' && !Array.isArray(theme) && typeof theme.id === 'string' && theme.id.trim().length > 0)
+        .map((theme) => {
+          const clean = { ...theme };
+          for (const classField of ['bgGradient', 'cardBorder']) {
+            if (classField in clean) {
+              const val = typeof clean[classField] === 'string' ? clean[classField].trim() : '';
+              if (!val || !SAFE_THEME_CLASS_RE.test(val)) {
+                delete clean[classField];
+              } else {
+                clean[classField] = val;
+              }
+            }
+          }
+          for (const colorField of ['primaryColor', 'accentColor']) {
+            if (colorField in clean) {
+              const val = typeof clean[colorField] === 'string' ? clean[colorField].trim() : '';
+              if (!val || !SAFE_HEX_COLOR_RE.test(val)) {
+                delete clean[colorField];
+              } else {
+                clean[colorField] = val;
+              }
+            }
+          }
+          return clean;
+        });
     }
     if (cloudData.gameProgress && typeof cloudData.gameProgress === 'object') {
       const mergedProgress = { ...(this.state.gameProgress || {}) };
@@ -12627,13 +12731,24 @@ class Store {
     const item = getFurnitureItem(furnitureId);
     if (!item) return false;
 
-    const unlockedIds = hero.heroHQ.unlockedFurnitureIds || [];
-    const owned = unlockedIds.includes(furnitureId) || this.isHQFurnitureOwnedByHero(hero?.id, furnitureId);
-    if (!owned) {
+    const heroId = hero?.id || this.state.selectedHero?.id || this.state.heroes?.[0]?.id || null;
+    if (!this.isHQFurnitureOwnedByHero(heroId, furnitureId)) {
       return false;
     }
 
     hero.heroHQ.equippedFurniture[slot] = furnitureId;
+    if (!isLegacyLedger() && heroId) {
+      const profile = walletService.getHeroProfile(heroId);
+      if (profile) {
+        if (!profile.hq || typeof profile.hq !== 'object') {
+          profile.hq = { activeTheme: hero.heroHQ.themeId || DEFAULT_HQ_THEME_ID, placedFurniture: {} };
+        }
+        if (!profile.hq.placedFurniture || typeof profile.hq.placedFurniture !== 'object') {
+          profile.hq.placedFurniture = {};
+        }
+        profile.hq.placedFurniture[slot] = furnitureId;
+      }
+    }
     this.syncActiveHeroMirrorsToState();
     Sound.placeFurniture();
     this.saveState();
@@ -12661,29 +12776,44 @@ class Store {
     const item = getFurnitureItem(furnitureId);
     if (!item) return { success: false, reason: 'Item not found' };
 
-    if (hero.heroHQ.unlockedFurnitureIds.includes(furnitureId)) {
+    const heroId = hero?.id || this.state.selectedHero?.id || this.state.heroes?.[0]?.id || null;
+    if (this.isHQFurnitureOwnedByHero(heroId, furnitureId)) {
       if (autoEquip && item.slot) {
         this.equipHQFurniture(item.slot, furnitureId);
       }
       return { success: true, reason: 'Already unlocked' };
     }
 
-    const currentCoins = hero?.coins || 0;
-    const cost = item.costCoins || 0;
+    const currentCoins = Number(this.getHeroBalance(heroId, CURRENCIES.HABIT_TOKENS)) || 0;
+    const cost = Number(item.costCoins ?? item.cost ?? 0) || 0;
 
     if (cost > 0 && currentCoins < cost) {
       Sound.pop();
       return { success: false, reason: `Need ${cost - currentCoins} more Tokens 🪙` };
     }
 
-    if (cost > 0) {
+    if (cost > 0 && hero) {
       hero.coins = Math.max(0, currentCoins - cost);
     }
 
-    hero.heroHQ.unlockedFurnitureIds.push(furnitureId);
-    this._recordFurnitureOwner(furnitureId, hero?.id);
+    if (!hero.heroHQ.unlockedFurnitureIds.includes(furnitureId)) {
+      hero.heroHQ.unlockedFurnitureIds.push(furnitureId);
+    }
+    this._recordFurnitureOwner(furnitureId, heroId);
     if (autoEquip && item.slot) {
       hero.heroHQ.equippedFurniture[item.slot] = furnitureId;
+      if (!isLegacyLedger() && heroId) {
+        const profile = walletService.getHeroProfile(heroId);
+        if (profile) {
+          if (!profile.hq || typeof profile.hq !== 'object') {
+            profile.hq = { activeTheme: hero.heroHQ.themeId || DEFAULT_HQ_THEME_ID, placedFurniture: {} };
+          }
+          if (!profile.hq.placedFurniture || typeof profile.hq.placedFurniture !== 'object') {
+            profile.hq.placedFurniture = {};
+          }
+          profile.hq.placedFurniture[item.slot] = furnitureId;
+        }
+      }
     }
     this.syncActiveHeroMirrorsToState();
 
@@ -15107,14 +15237,59 @@ class Store {
   }
 
   completeBedtimeStory(storyData) {
-    const hero = this.state.selectedHero || (this.state.heroes && this.state.heroes[0]);
-    const heroId = hero?.id || 'hero_1';
+    const requestedHeroId = storyData?.heroId || null;
+    const selectedHero = this.state.selectedHero;
+    const heroInArray = requestedHeroId
+      ? (this.state.heroes || []).find(h => h.id === requestedHeroId)
+      : (selectedHero ? (this.state.heroes || []).find(h => h.id === selectedHero.id) : null);
+    const isSelectedHeroTarget = Boolean(
+      selectedHero && (!requestedHeroId || selectedHero.id === requestedHeroId)
+    );
+    const hero = isSelectedHeroTarget
+      ? selectedHero
+      : (heroInArray || selectedHero || (this.state.heroes && this.state.heroes[0]));
+    const heroId = requestedHeroId || hero?.id || 'hero_1';
 
     // Always save/update the story in the bookshelf first so no story is ever lost,
     // even if today's sleep_on_time reward is already pending parent approval.
     // Remember the plot first: memory must not depend on whether today's reward is pending approval.
     this.commitStoryMemory(heroId, storyData);
     const savedStory = this.saveBedtimeStory(storyData, heroId);
+
+    // Anti-Repetition Story Memory:
+    // Track last 25 story records containing { seed, archetype, title, chapterOpenings, timestamp } per child (heroId)
+    if (hero) {
+      const chapterOpenings = Array.isArray(storyData?.chapters)
+        ? storyData.chapters.map(ch => (ch.chapterText || ch.text || '').slice(0, 120)).filter(Boolean)
+        : (Array.isArray(storyData?.acts) ? storyData.acts.map(a => (a.text || '').slice(0, 120)).filter(Boolean) : []);
+
+      if (!Array.isArray(hero.bedtimeHistory)) {
+        hero.bedtimeHistory = [];
+      }
+      const explicitStoryId = storyData?.id || null;
+      const alreadyRecorded = Boolean(
+        explicitStoryId && hero.bedtimeHistory.some(entry => entry && entry.id === explicitStoryId)
+      );
+      if (!alreadyRecorded) {
+        hero.bedtimeHistory.unshift({
+          id: explicitStoryId || `story_${Date.now()}`,
+          seed: storyData?.seed || storyData?.combinatorialSeed || storyData?.childContext?.antiRepetition?.deterministicSeed || Date.now(),
+          archetype: storyData?.archetype || storyData?.archetypeId || storyData?.realmId || 'calm_journey',
+          archetypeId: storyData?.archetypeId || storyData?.archetype || storyData?.realmId || 'calm_journey',
+          realmId: storyData?.realmId || undefined,
+          title: storyData?.title || 'Bedtime Story',
+          moralId: storyData?.moralId || 'brave_dark',
+          chapterOpenings,
+          timestamp: Date.now()
+        });
+        if (hero.bedtimeHistory.length > 25) {
+          hero.bedtimeHistory = hero.bedtimeHistory.slice(0, 25);
+        }
+      }
+      if (isSelectedHeroTarget && heroInArray && heroInArray !== hero) {
+        heroInArray.bedtimeHistory = hero.bedtimeHistory;
+      }
+    }
 
     // Enforce the one completion payout at a time invariant:
     // Call isTaskPendingApproval('sleep_on_time', hero.id). If true, return failure message.
@@ -15146,32 +15321,9 @@ class Store {
       hero.xp = (hero.xp || 0) + xpAwarded;
       this.addPetSparks(hero.activePetId || '1', sparksAwarded, hero.id);
 
-      // Anti-Repetition Story Memory:
-      // Track last 25 story records containing { seed, archetype, title, chapterOpenings, timestamp } per child (heroId)
-      const chapterOpenings = Array.isArray(storyData?.chapters)
-        ? storyData.chapters.map(ch => (ch.chapterText || ch.text || '').slice(0, 120)).filter(Boolean)
-        : (Array.isArray(storyData?.acts) ? storyData.acts.map(a => (a.text || '').slice(0, 120)).filter(Boolean) : []);
-
-      if (!Array.isArray(hero.bedtimeHistory)) {
-        hero.bedtimeHistory = [];
-      }
-      hero.bedtimeHistory.unshift({
-        id: storyData?.id || `story_${Date.now()}`,
-        seed: storyData?.seed || storyData?.combinatorialSeed || Date.now(),
-        archetype: storyData?.archetype || storyData?.archetypeId || storyData?.realmId || 'calm_journey',
-        archetypeId: storyData?.archetypeId || storyData?.archetype || storyData?.realmId || 'calm_journey',
-        title: storyData?.title || 'Bedtime Story',
-        moralId: storyData?.moralId || 'brave_dark',
-        chapterOpenings,
-        timestamp: Date.now()
-      });
-      if (hero.bedtimeHistory.length > 25) {
-        hero.bedtimeHistory = hero.bedtimeHistory.slice(0, 25);
-      }
-
-      // Also mirror to matching hero in heroes array
+      // Also mirror to matching hero in heroes array when target is selectedHero
       const hIdx = (this.state.heroes || []).findIndex(h => h.id === hero.id);
-      if (hIdx !== -1) {
+      if (hIdx !== -1 && this.state.heroes[hIdx] !== hero) {
         this.state.heroes[hIdx].coins = hero.coins;
         this.state.heroes[hIdx].tokens = hero.tokens;
         this.state.heroes[hIdx].xp = hero.xp;
@@ -15536,7 +15688,8 @@ class Store {
   isHQFurnitureOwnedByHero(heroId, itemId) {
     if (!itemId) return false;
     const item = getFurnitureItem(itemId);
-    if (item && (item.isStarter || (Number(item.cost) || 0) === 0)) {
+    const itemCost = item ? (Number(item.costCoins ?? item.cost ?? 0) || 0) : null;
+    if (item && (item.isStarter || item.unlockedByDefault || itemCost === 0)) {
       return true;
     }
     const hid = heroId || this.state.selectedHero?.id || this.state.heroes?.[0]?.id;
