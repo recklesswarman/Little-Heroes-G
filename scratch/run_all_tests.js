@@ -279,6 +279,8 @@ const testFiles = [
   'scratch/verify_form_field_and_image_helpers.mjs',
   // Shared vanilla JS ARIA primitives with roving tabindex:
   'scratch/verify_aria_controls.mjs',
+  // Shared adjustable timer controller & WCAG 2.2.1 timing controls across 5 flows:
+  'scratch/verify_adjustable_timers.mjs',
   // Shared persistent live-region announcer (WCAG 2.2 SC 4.1.3):
   'scratch/verify_aria_live_regions.mjs',
   // Per-hero personalization profile & closed-loop report steering:

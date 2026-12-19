@@ -25,6 +25,8 @@ import confetti from 'canvas-confetti';
 import { voicePrompts } from '../utils/voicePrompts.js';
 import { launchArcadeGame, closeActiveArcadeGame } from '../arcade/arcadeManager.js';
 import { renderIcon } from '../utils/icon.js';
+import { renderTimingControls, syncTimingControls, announceStatus } from '../utils/ariaControls.js';
+import { createAdjustableTimer } from '../utils/adjustableTimer.js';
 import { resolveHeroPersonalization, formatInterestEncouragement } from '../../shared/heroPersonalization.js';
 
 // -------------------------------------------------------------
@@ -110,6 +112,7 @@ let feverBurstsCount = 0;
 let isFeverActive = false;
 let feverTimeout = null;
 let isFreezeActive = false;
+let isRoutinePaused = false;
 let routineCompleted = false;
 let routineRewards = null;
 let isMusicMuted = false;
@@ -583,8 +586,8 @@ function renderMovementSession(hero, activePet, petAvatarUrl, petName) {
     <div class="max-w-3xl mx-auto px-4 pt-4 pb-28 flex flex-col gap-5 animate-fade-in select-none">
       
       <!-- Top Session Bar -->
-      <div class="flex items-center justify-between">
-        <button id="movement-exit-to-hub-btn" class="bg-surface-container hover:bg-surface-bright text-on-surface-variant font-headline text-xs font-black px-3.5 py-2.5 min-h-[44px] rounded-2xl border-2 border-surface-container-highest flex items-center gap-1.5 chunky-btn-sm active:scale-95">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <button type="button" id="movement-exit-to-hub-btn" class="bg-surface-container hover:bg-surface-bright text-on-surface-variant font-headline text-xs font-black px-3.5 py-2.5 min-h-[44px] rounded-2xl border-2 border-surface-container-highest flex items-center gap-1.5 chunky-btn-sm active:scale-95">
           ${renderIcon('arrow_back', { className: 'text-base' })} Hub
         </button>
 
@@ -594,17 +597,34 @@ function renderMovementSession(hero, activePet, petAvatarUrl, petName) {
           </span>
         </div>
 
-        <div class="flex items-center gap-2">
+        <div class="flex flex-wrap items-center gap-2">
+          <!-- Pause / Resume Routine Control (matches DinoWorkoutView #btn-pause-resume) -->
+          ${renderTimingControls({
+            id: 'dance-routine-timing-controls',
+            className: 'flex items-center',
+            ariaLabel: 'Dance routine timer controls',
+            paused: isRoutinePaused,
+            pauseId: 'btn-pause-resume',
+            pauseIconId: 'pause-resume-icon',
+            pauseLabelId: 'pause-resume-text',
+            pauseLabel: 'Pause',
+            resumeLabel: 'Resume',
+            showExtend: false,
+            statusId: 'dance-routine-timer-status',
+            pauseClassName: 'min-h-[44px] min-w-[44px] px-3.5 py-2 rounded-2xl bg-surface-container-high hover:bg-surface-bright text-on-surface font-headline font-black text-xs uppercase tracking-wider border-2 border-tertiary flex items-center justify-center gap-1.5 shadow-sm active:scale-95 transition-all focus-visible:ring-2 focus-visible:ring-tertiary cursor-pointer',
+            iconClassName: 'text-tertiary text-base shrink-0'
+          })}
+
           <!-- Audio Mute Toggle -->
-          <button id="movement-toggle-audio-btn" class="bg-surface-container hover:bg-surface-bright px-3 py-2 min-h-[44px] rounded-xl border border-surface-container-highest text-xs font-black flex items-center gap-1">
+          <button type="button" id="movement-toggle-audio-btn" class="bg-surface-container hover:bg-surface-bright px-3 py-2 min-h-[44px] rounded-xl border border-surface-container-highest text-xs font-black flex items-center gap-1">
             ${renderIcon(isMusicMuted ? 'volume_off' : 'volume_up', { className: 'text-sm' })}
             <span>${isMusicMuted ? 'Muted' : 'Music ON'}</span>
           </button>
 
           <!-- Countdown Timer -->
-          <div class="bg-surface-container-high px-3.5 py-1.5 rounded-full border-2 border-primary text-xs font-black text-primary flex items-center gap-1">
+          <div class="bg-surface-container-high px-3.5 py-1.5 min-h-[44px] rounded-full border-2 border-primary text-xs font-black text-primary flex items-center gap-1">
             ${renderIcon('timer', { className: 'text-sm' })}
-            <span id="movement-total-timer-val">${totalRoutineTimeLeft}s</span>
+            <span id="movement-total-timer-val">${isRoutinePaused ? `Paused (${totalRoutineTimeLeft}s)` : `${totalRoutineTimeLeft}s`}</span>
           </div>
         </div>
       </div>
@@ -1173,6 +1193,13 @@ export function attachDancePartyEvents() {
   });
 
   // --- MOVEMENT SESSION INTERACTIONS ---
+  const pauseResumeBtn = document.getElementById('btn-pause-resume');
+  if (pauseResumeBtn) {
+    pauseResumeBtn.addEventListener('click', () => {
+      toggleMovementRoutinePause();
+    });
+  }
+
   const toggleAudioBtn = document.getElementById('movement-toggle-audio-btn');
   if (toggleAudioBtn) {
     toggleAudioBtn.addEventListener('click', () => {
@@ -1199,6 +1226,9 @@ export function attachDancePartyEvents() {
     freezeResumeBtn.addEventListener('click', () => {
       isFreezeActive = false;
       movementSynth.unfreezeMusic();
+      if (!isRoutinePaused) {
+        routineTimer?.resume();
+      }
       if (typeof Sound.shieldShatter === 'function') Sound.shieldShatter();
       const danceCoach = getActiveDance3DInstance('dance-coach-3d-canvas');
       if (danceCoach) danceCoach.triggerFreeze(false);
@@ -1504,6 +1534,43 @@ export const attachDancePartyListeners = attachDancePartyEvents;
 // -------------------------------------------------------------
 // MOVEMENT ROUTINE ENGINE CONTROLS
 // -------------------------------------------------------------
+function toggleMovementRoutinePause() {
+  if (!activeRoutine || routineCompleted) return;
+  isRoutinePaused = !isRoutinePaused;
+
+  const statusMessage = isRoutinePaused
+    ? 'Dance routine paused.'
+    : `Dance routine resumed. ${totalRoutineTimeLeft} seconds remaining.`;
+
+  if (isRoutinePaused) {
+    routineTimer?.pause();
+    movementSynth.pauseMusic();
+  } else {
+    if (!isFreezeActive) {
+      routineTimer?.resume();
+      if (!isMusicMuted) {
+        movementSynth.resumeMusic();
+      }
+    }
+  }
+
+  const timerValEl = document.getElementById('movement-total-timer-val');
+  if (timerValEl) {
+    timerValEl.textContent = isRoutinePaused ? `Paused (${totalRoutineTimeLeft}s)` : `${totalRoutineTimeLeft}s`;
+  }
+
+  syncTimingControls({
+    pauseBtn: document.getElementById('btn-pause-resume'),
+    statusEl: document.getElementById('dance-routine-timer-status'),
+    paused: isRoutinePaused,
+    pauseLabel: 'Pause',
+    resumeLabel: 'Resume',
+    statusMessage
+  });
+  announceStatus(statusMessage, { politeness: 'polite' });
+  Sound.click();
+}
+
 function startMovementRoutine(routineId) {
   cleanupMovementSession();
   const hero = store.getState().selectedHero;
@@ -1517,6 +1584,7 @@ function startMovementRoutine(routineId) {
   feverBurstsCount = 0;
   isFeverActive = false;
   isFreezeActive = false;
+  isRoutinePaused = false;
   routineCompleted = false;
   routineRewards = null;
   arcadeMode = 'movement_session';
@@ -1544,33 +1612,43 @@ function startMovementRoutine(routineId) {
     voicePrompts.speak(firstPose.coachSpeech);
   }
 
-  // Master Timer Loop
-  routineTimer = setInterval(() => {
-    if (isFreezeActive) return; // Freeze pauses the timers
+  // Master Timer Loop wired through createAdjustableTimer
+  const householdTimerMode = store.getTimerMode?.() || store.getParentSetting?.('timerMode') || 'standard';
+  const routineTimerMode = householdTimerMode === 'off' ? 'off' : 'standard';
+  let lastTickSeconds = activeRoutineTotalSec;
 
-    if (totalRoutineTimeLeft > 0) {
-      totalRoutineTimeLeft--;
+  routineTimer = createAdjustableTimer({
+    durationMs: activeRoutineTotalSec * 1000,
+    timerMode: routineTimerMode,
+    warnAtMs: 0,
+    onTick: (remainingSeconds) => {
+      if (isFreezeActive || isRoutinePaused) return;
+      const elapsedSec = Math.max(0, lastTickSeconds - remainingSeconds);
+      if (elapsedSec <= 0) return;
+      lastTickSeconds = remainingSeconds;
+
+      totalRoutineTimeLeft = remainingSeconds;
       const el = document.getElementById('movement-total-timer-val');
       if (el) el.textContent = `${totalRoutineTimeLeft}s`;
-    }
 
-    if (poseTimeLeft > 1) {
-      poseTimeLeft--;
-      const poseVal = document.getElementById('pose-timer-val');
-      if (poseVal) poseVal.textContent = `Pose Timer: ${poseTimeLeft}s`;
-      const poseBar = document.getElementById('pose-timer-bar');
-      const curPose = activeRoutine?.poses?.[currentPoseIdx];
-      if (poseBar && curPose) {
-        poseBar.style.width = `${Math.max(5, (poseTimeLeft / (activePoseDurationSec || curPose.duration || 20)) * 100)}%`;
+      if (poseTimeLeft > elapsedSec) {
+        poseTimeLeft -= elapsedSec;
+        const poseVal = document.getElementById('pose-timer-val');
+        if (poseVal) poseVal.textContent = `Pose Timer: ${poseTimeLeft}s`;
+        const poseBar = document.getElementById('pose-timer-bar');
+        const curPose = activeRoutine?.poses?.[currentPoseIdx];
+        if (poseBar && curPose) {
+          poseBar.style.width = `${Math.max(5, (poseTimeLeft / (activePoseDurationSec || curPose.duration || 20)) * 100)}%`;
+        }
+      } else {
+        advanceNextPose();
       }
-    } else {
-      advanceNextPose();
-    }
-
-    if (totalRoutineTimeLeft <= 0) {
+    },
+    onExpire: () => {
       finishMovementRoutine();
     }
-  }, 1000);
+  });
+  routineTimer.start();
 
   Sound.click();
   store.notify();
@@ -1589,6 +1667,7 @@ function advanceNextPose() {
     const danceCoach = getActiveDance3DInstance('dance-coach-3d-canvas');
     if (nextP.actionType === 'freeze' || nextP.id.includes('freeze')) {
       isFreezeActive = true;
+      routineTimer?.pause();
       movementSynth.freezeMusic();
       if (typeof Sound.recordScratch === 'function') Sound.recordScratch();
       if (danceCoach) danceCoach.triggerFreeze(true);
@@ -1732,7 +1811,11 @@ function finishMovementRoutine() {
 
 function cleanupMovementSession() {
   if (routineTimer) {
-    clearInterval(routineTimer);
+    if (typeof routineTimer.cancel === 'function') {
+      routineTimer.cancel();
+    } else {
+      clearInterval(routineTimer);
+    }
     routineTimer = null;
   }
   if (feverTimeout) {
@@ -1742,6 +1825,7 @@ function cleanupMovementSession() {
   movementSynth.stopMusic();
   voicePrompts.stop();
   isFreezeActive = false;
+  isRoutinePaused = false;
   isFeverActive = false;
 }
 

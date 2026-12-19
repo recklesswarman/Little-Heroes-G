@@ -1,4 +1,5 @@
 import { escapeHtml } from './escapeHtml.js';
+import { renderIcon } from './icon.js';
 
 function serializeDataAttrs(dataAttrs) {
   if (!dataAttrs || typeof dataAttrs !== 'object') return '';
@@ -174,6 +175,128 @@ export function attachTabListKeyboard(containerId, onSelect) {
       onSelect(targetTab, nextIndex);
     }
   });
+}
+
+/**
+ * Renders shared accessible timing controls (WCAG 2.2 SC 2.2.1):
+ * - Native <button type="button"> Pause/Resume button with aria-pressed
+ * - Optional native <button type="button"> Extend (+30s) button
+ * - Minimum 44x44px touch targets and visible focus rings
+ * - Polite role="status" live region for state transitions (never 1s ticks)
+ */
+export function renderTimingControls({
+  id = '',
+  className = 'w-full grid grid-cols-2 gap-2.5',
+  ariaLabel = 'Timer controls',
+  paused = false,
+  pauseId = '',
+  pauseIconId = '',
+  pauseLabelId = '',
+  pauseLabel = 'Pause Timer',
+  resumeLabel = 'Resume Timer',
+  pauseAriaLabel = '',
+  pauseClassName = '',
+  pauseDataAttrs = null,
+  showExtend = true,
+  extendId = '',
+  extendLabel = '+30s More Time',
+  extendAriaLabel = '',
+  extendDisabled = false,
+  extendClassName = '',
+  extendDataAttrs = null,
+  statusId = '',
+  statusText = '',
+  statusClassName = 'sr-only',
+  iconClassName = 'text-tertiary text-lg shrink-0'
+} = {}) {
+  const isPaused = Boolean(paused);
+  const currentPauseText = isPaused ? resumeLabel : pauseLabel;
+  const pauseBaseClass = pauseClassName
+    || 'min-h-[44px] min-w-[44px] bg-surface-container-high hover:bg-surface-container-highest text-on-surface border-2 border-tertiary rounded-full px-3 py-2 font-headline text-xs sm:text-sm font-black flex items-center justify-center gap-1.5 active:scale-95 transition-all focus-visible:ring-2 focus-visible:ring-tertiary focus-visible:ring-offset-2 focus-visible:ring-offset-surface-container cursor-pointer';
+  const extendBaseClass = extendClassName
+    || 'min-h-[44px] min-w-[44px] bg-surface-container-high hover:bg-surface-container-highest text-on-surface border-2 border-tertiary rounded-full px-3 py-2 font-headline text-xs sm:text-sm font-black flex items-center justify-center gap-1.5 active:scale-95 transition-all disabled:opacity-45 disabled:cursor-not-allowed focus-visible:ring-2 focus-visible:ring-tertiary focus-visible:ring-offset-2 focus-visible:ring-offset-surface-container cursor-pointer';
+
+  const pauseIconHtml = isPaused
+    ? renderIcon('play_arrow', { id: pauseIconId, className: iconClassName })
+    : renderIcon('pause', { id: pauseIconId, className: iconClassName });
+  const pauseLabelAttr = pauseLabelId ? ` id="${escapeHtml(pauseLabelId)}"` : '';
+  const pauseBtnHtml = renderToggleButton({
+    id: pauseId || undefined,
+    pressed: isPaused,
+    ariaLabel: pauseAriaLabel || undefined,
+    dataAttrs: {
+      'data-timing-action': 'pause',
+      'data-pause-label': pauseLabel,
+      'data-resume-label': resumeLabel,
+      ...(pauseDataAttrs || {})
+    },
+    className: pauseBaseClass,
+    content: `${pauseIconHtml}<span${pauseLabelAttr}>${escapeHtml(currentPauseText)}</span>`
+  });
+
+  const extendBtnHtml = showExtend
+    ? `<button type="button"${serializeOptionalAttrs({
+        id: extendId || undefined,
+        className: extendBaseClass,
+        ariaLabel: extendAriaLabel || undefined,
+        disabled: Boolean(extendDisabled)
+      })}${serializeDataAttrs({ 'data-timing-action': 'extend', ...(extendDataAttrs || {}) })}>${renderIcon('more_time', { className: iconClassName })}<span>${escapeHtml(extendLabel)}</span></button>`
+    : '';
+
+  const statusIdAttr = statusId ? ` id="${escapeHtml(statusId)}"` : '';
+  const statusClassAttr = statusClassName ? ` class="${escapeHtml(statusClassName)}"` : '';
+  const statusHtml = `<div${statusIdAttr} role="status" aria-live="polite" aria-atomic="true"${statusClassAttr}>${escapeHtml(statusText)}</div>`;
+
+  const idAttr = id ? ` id="${escapeHtml(id)}"` : '';
+  const classAttr = className ? ` class="${escapeHtml(className)}"` : '';
+  const labelAttr = ariaLabel ? ` aria-label="${escapeHtml(ariaLabel)}"` : '';
+  return `<div${idAttr} role="group"${labelAttr}${classAttr}>${pauseBtnHtml}${extendBtnHtml}${statusHtml}</div>`;
+}
+
+/**
+ * Updates DOM attributes and text for a rendered timing control pair after a state transition.
+ */
+export function syncTimingControls({
+  pauseBtn = null,
+  extendBtn = null,
+  statusEl = null,
+  paused = false,
+  canExtend = true,
+  pauseLabel = null,
+  resumeLabel = null,
+  statusMessage = null
+} = {}) {
+  const isPaused = Boolean(paused);
+  if (pauseBtn) {
+    if (typeof pauseBtn.setAttribute === 'function') {
+      pauseBtn.setAttribute('aria-pressed', isPaused ? 'true' : 'false');
+    }
+    const resolvedPauseLabel = pauseLabel || pauseBtn.getAttribute?.('data-pause-label') || 'Pause Timer';
+    const resolvedResumeLabel = resumeLabel || pauseBtn.getAttribute?.('data-resume-label') || 'Resume Timer';
+    const iconEl = pauseBtn.querySelector?.('.material-symbols-outlined');
+    if (iconEl) {
+      iconEl.textContent = isPaused ? 'play_arrow' : 'pause';
+    }
+    const labelEl = pauseBtn.querySelector?.('span:not(.material-symbols-outlined)');
+    if (labelEl) {
+      labelEl.textContent = isPaused ? resolvedResumeLabel : resolvedPauseLabel;
+    }
+  }
+  if (extendBtn) {
+    extendBtn.disabled = !canExtend;
+    if (typeof extendBtn.setAttribute === 'function') {
+      if (canExtend) {
+        extendBtn.removeAttribute?.('disabled');
+        extendBtn.removeAttribute?.('aria-disabled');
+      } else {
+        extendBtn.setAttribute('disabled', '');
+        extendBtn.setAttribute('aria-disabled', 'true');
+      }
+    }
+  }
+  if (statusEl && typeof statusMessage === 'string' && statusMessage.trim()) {
+    statusEl.textContent = statusMessage.trim();
+  }
 }
 
 // The shared live-region announcer lives in liveAnnouncer.js; re-exported here so views

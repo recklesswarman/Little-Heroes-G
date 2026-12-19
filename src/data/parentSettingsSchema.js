@@ -122,6 +122,17 @@ export const PARENT_SETTINGS_SCHEMA = Object.freeze([
       { value: 'high', label: 'High' }
     ],
     ui: { className: 'motion-sensitivity-btn', dataAttr: 'data-motion-sensitivity', columns: 3, tone: 'primary' }
+  },
+  {
+    key: 'timerMode', section: 'routines', type: 'choice', default: 'standard',
+    label: 'Auto-Timers & Countdowns',
+    hint: 'Choose how long reward popups, bedtime auto-advance, and confirmation prompts wait. Extended gives 10× more time; Off disables auto-timers.',
+    options: [
+      { value: 'standard', label: 'Standard', desc: 'Default pace' },
+      { value: 'extended', label: 'Extended (10×)', desc: '10× more time' },
+      { value: 'off', label: 'Off', desc: 'No auto-timers' }
+    ],
+    ui: { className: 'timer-mode-btn', dataAttr: 'data-timer-mode', columns: 3, tone: 'primary' }
   }
 ]);
 
