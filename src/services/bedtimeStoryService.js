@@ -9,6 +9,7 @@
 
 import { store, KID_AVATARS } from '../state/store.js';
 import { firebaseAI } from './firebaseAILogicService.js';
+import { getMemberAuthHeaders } from './memberAuthClient.js';
 import { stopCompanionAudio } from './voiceService.js';
 import { speakStoryChapter, stopStoryAudio, prepareStoryAudio } from './storyAudioService.js';
 import { Sound } from '../audio/sfx.js';
@@ -699,10 +700,16 @@ class BedtimeStoryService {
         : (process.env.TEST_SERVER_URL || '');
 
       if (baseUrl !== '' || (typeof window !== 'undefined' && window.location?.origin)) {
+        const { headers, householdCode } = await getMemberAuthHeaders(
+          { 'Content-Type': 'application/json' },
+          { householdCode: store.getState?.()?.household?.syncCode }
+        );
+        const storyBody = this.buildStoryRequestBody(session, actNumber, previousChoice, { realm, moral, pastTitles, recentArchetypes });
+        if (householdCode) storyBody.householdCode = householdCode;
         const res = await fetch(`${baseUrl}/api/gemini/bedtime-story`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(this.buildStoryRequestBody(session, actNumber, previousChoice, { realm, moral, pastTitles, recentArchetypes }))
+          headers,
+          body: JSON.stringify(storyBody)
         });
 
         // Hosts without the route answer with an HTML page or an error: only a JSON reply is a story.
@@ -1059,9 +1066,13 @@ class BedtimeStoryService {
     try {
       const baseUrl = typeof window !== 'undefined' && window.location?.origin ? getServerApiBase() : (process.env.TEST_SERVER_URL || '');
       if (baseUrl !== '' || (typeof window !== 'undefined' && window.location?.origin)) {
+        const { headers, householdCode } = await getMemberAuthHeaders(
+          { 'Content-Type': 'application/json' },
+          { householdCode: store.getState?.()?.household?.syncCode }
+        );
         const res = await fetch(`${baseUrl}/api/gemini/bedtime-story`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers,
           body: JSON.stringify({
             heroName: context.child.name,
             heroId: context.child.heroId,
@@ -1078,7 +1089,8 @@ class BedtimeStoryService {
             customWish: options.customWish || '',
             userChoices: options.userChoices || [],
             recentTitles: context.antiRepetition.recentTitles,
-            recentArchetypes: context.antiRepetition.recentArchetypes
+            recentArchetypes: context.antiRepetition.recentArchetypes,
+            ...(householdCode ? { householdCode } : {})
           })
         });
         if (res.ok) {

@@ -33,6 +33,7 @@ export function createApiCors({ env = process.env } = {}) {
     const netguardApi = path === '/netguard' || path.startsWith('/netguard/');
     const rexApi = path.startsWith('/rex');
     const calendarApi = path.startsWith('/calendar');
+    const geminiApi = path.startsWith('/gemini');
     const ok = Boolean(origin) && (allowed.has(origin) || (mealsApi && mealsOrigins.has(origin)));
     res.setHeader('Vary', 'Origin');
     if (ok) {
@@ -40,8 +41,8 @@ export function createApiCors({ env = process.env } = {}) {
       res.setHeader('Access-Control-Allow-Methods', mealsApi ? 'GET, POST, PUT, PATCH, DELETE, OPTIONS' : 'GET, POST, OPTIONS');
       res.setHeader(
         'Access-Control-Allow-Headers',
-        (mealsApi || rexApi || calendarApi)
-          ? 'Content-Type, Authorization, traceparent, tracestate, X-Request-Id'
+        (mealsApi || rexApi || calendarApi || geminiApi)
+          ? 'Content-Type, Authorization, X-Household-Code, traceparent, tracestate, X-Request-Id'
           : (netguardApi
             ? 'Content-Type, Authorization, X-Parent-Id-Token, traceparent, tracestate, X-Request-Id'
             : 'Content-Type, traceparent, tracestate, X-Request-Id')

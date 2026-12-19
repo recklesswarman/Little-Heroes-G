@@ -6,6 +6,7 @@
 // request, and navigation only reaches kid screens (never the Parent Portal).
 import { store } from '../state/store.js';
 import { serverApiUrl } from './serverApi.js';
+import { getMemberAuthHeaders } from './memberAuthClient.js';
 import { buildRexAgentContext } from '../../shared/familyInsights.js';
 import {
   resolveEffectiveFocusHabits,
@@ -61,9 +62,13 @@ export async function askRexAgent({ message, hero, petId = 'rex', childName, app
     parentRules = null;
   }
   try {
+    const { headers, householdCode } = await getMemberAuthHeaders(
+      { 'Content-Type': 'application/json' },
+      { householdCode: state.household?.syncCode }
+    );
     const res = await fetchImpl(serverApiUrl('/api/rex/agent'), {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       body: JSON.stringify({
         message,
         petId,
@@ -78,7 +83,8 @@ export async function askRexAgent({ message, hero, petId = 'rex', childName, app
             }
           : { hero: { gameDifficulty: targetHero.gameDifficulty || 'medium' } },
         agentContext,
-        parentRules
+        parentRules,
+        ...(householdCode ? { householdCode } : {})
       }),
       signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(timeoutMs) : undefined
     });

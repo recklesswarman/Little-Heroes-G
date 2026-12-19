@@ -245,6 +245,8 @@ const testFiles = [
   'scratch/verify_dance_party_in_place_updates.mjs',
   // chatWithPet authentication, household membership, and hero ownership guards:
   'scratch/verify_chat_with_pet_auth.mjs',
+  // Firebase member auth, WebSocket Origin allowlist, and rate-limit hardening on Gemini routes:
+  'scratch/verify_gemini_auth_and_origin.mjs',
   // Daytime context pipeline with selectable story chips:
   'scratch/verify_daytime_story_chips.mjs',
   // Scoped householdReader reads, time-bounded task_logs queries, parity & benchmarks:
