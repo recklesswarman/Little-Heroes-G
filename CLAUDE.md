@@ -57,8 +57,10 @@
 - **Multi-Host Adaptive Base Path**: `vite.config.js` must account for the
   execution context:
   `base: process.env.VITE_BASE_PATH || (process.env.GITHUB_ACTIONS === 'true' ? '/Little-Heroes-G/' : '/')`.
-  `firebase.json` headers must disallow caching for HTML and JSON
-  (`no-cache, no-store, must-revalidate`) while caching immutable versioned
+  `firebase.json` and `server.js` headers must require origin revalidation for
+  HTML and JSON (`public, no-cache`, enabling ETag `304` and bfcache without
+  serving stale HTML), keep `sw.js` strictly uncached
+  (`no-cache, no-store, must-revalidate`), and cache immutable versioned
   assets (`public, max-age=31536000, immutable`).
 
 ## Testing & Verification
