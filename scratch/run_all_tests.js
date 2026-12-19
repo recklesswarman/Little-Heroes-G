@@ -373,6 +373,8 @@ const testFiles = [
   'scratch/verify_kids_settings_hero_id_escaping.mjs',
   // Dino Workout live DOM updates, phase hydration, paused 3D remounts, tier-scaled circuit rewards & auto-advancing water breaks:
   'scratch/verify_dino_workout_live_dom_and_circuit.mjs',
+  // Docs vs CI parity guard (AGENTS.md and CLAUDE.md stay aligned with ci.yml and functions/package.json):
+  'scratch/verify_docs_ci_parity.mjs',
 ];
 
 const TIMEOUT_MS = 180000;
