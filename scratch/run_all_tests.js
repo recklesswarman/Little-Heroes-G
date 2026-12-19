@@ -341,6 +341,8 @@ const testFiles = [
   'scratch/verify_shell_a11y_and_docked_companion.mjs',
   // In-app Calm Motion / reduced-motion toggle, CSS rules, and shared utility:
   'scratch/verify_reduced_motion.mjs',
+  // Asynchronous bedtime character sheet + scene_a/scene_b hydration & sessionId guards:
+  'scratch/verify_bedtime_async_hydration.mjs',
 ];
 
 const TIMEOUT_MS = 180000;
