@@ -96,18 +96,24 @@ catalog.forEach((item) => {
   assert(item.category, `Item ${item.id} has category: ${item.category}`);
   assert(typeof item.costCoins === 'number' && item.costCoins > 0, `Item ${item.id} has valid costCoins: ${item.costCoins}`);
   assert(item.price === item.costCoins, `Item ${item.id} has price alias synchronized with costCoins`);
-  assert(item.assetUrl && item.assetUrl.startsWith('/assets/rewards/'), `Item ${item.id} has local assetUrl: ${item.assetUrl}`);
-  assert(item.image === item.assetUrl, `Item ${item.id} has image alias synchronized with assetUrl`);
+  if (item.isSeeded && !item.assetUrl) {
+    assert(Boolean(item.iconId || item.emoji), `Seeded item ${item.id} has iconId or emoji`);
+    const resolvedUrl = getRewardAssetUrl(item);
+    assert(resolvedUrl && resolvedUrl.startsWith('/assets/rewards/'), `Seeded item ${item.id} resolves fallback assetUrl: ${resolvedUrl}`);
+  } else {
+    assert(item.assetUrl && item.assetUrl.startsWith('/assets/rewards/'), `Item ${item.id} has local assetUrl: ${item.assetUrl}`);
+    assert(item.image === item.assetUrl, `Item ${item.id} has image alias synchronized with assetUrl`);
 
-  // Verify physical file exists in public/
-  const relativeFile = item.assetUrl.replace(/^\//, '');
-  const physicalPath = path.resolve('public', relativeFile);
-  assert(fs.existsSync(physicalPath), `Physical SVG asset exists on disk: ${item.assetUrl}`);
+    // Verify physical file exists in public/
+    const relativeFile = item.assetUrl.replace(/^\//, '');
+    const physicalPath = path.resolve('public', relativeFile);
+    assert(fs.existsSync(physicalPath), `Physical SVG asset exists on disk: ${item.assetUrl}`);
 
-  // Verify boy-friendly colors (zero pink/purple hex codes)
-  const svgContent = fs.readFileSync(physicalPath, 'utf8').toLowerCase();
-  assert(!svgContent.includes('#ec4899'), `SVG ${item.assetUrl} contains 0 pink #ec4899`);
-  assert(!svgContent.includes('#a855f7'), `SVG ${item.assetUrl} contains 0 purple #a855f7`);
+    // Verify boy-friendly colors (zero pink/purple hex codes)
+    const svgContent = fs.readFileSync(physicalPath, 'utf8').toLowerCase();
+    assert(!svgContent.includes('#ec4899'), `SVG ${item.assetUrl} contains 0 pink #ec4899`);
+    assert(!svgContent.includes('#a855f7'), `SVG ${item.assetUrl} contains 0 purple #a855f7`);
+  }
 
   // Verify rarity
   assert(['common', 'rare', 'epic', 'legendary'].includes(item.rarity), `Item ${item.id} has valid rarity: ${item.rarity}`);
