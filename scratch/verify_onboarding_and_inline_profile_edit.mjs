@@ -180,12 +180,11 @@ assert.strictEqual(store.getState().petSelectionModal.isOpen, true, 'Sanctuary o
 assert.strictEqual(store.getState().petSelectionModal.type, 'starter', 'Sanctuary PetSelectionModal opens in starter mode');
 console.log('  ✅ PASS: Requirement 6 — Skip for now enters dashboard and Sanctuary still prompts starter pet');
 
-// 5. ProfileView renders inline hero name input & learning tier controls wired to editHero
+// 5. Kid-only ProfileView omits ungated hero name & learning tier controls while store.editHero still syncs
 const profileHtml = renderProfileView();
-assert.ok(profileHtml.includes('id="profile-hero-name-input"'), 'ProfileView renders editable hero name input');
-assert.ok(profileHtml.includes('data-profile-difficulty="easy"'), 'ProfileView renders Easy (Toddler 3-4) button');
-assert.ok(profileHtml.includes('data-profile-difficulty="medium"'), 'ProfileView renders Medium (5-6) button');
-assert.ok(profileHtml.includes('data-profile-difficulty="hard"'), 'ProfileView renders Hard (7-9) button');
+assert.ok(!profileHtml.includes('id="profile-hero-name-input"'), 'Kid-only ProfileView omits ungated hero name input');
+assert.ok(!profileHtml.includes('data-profile-difficulty='), 'Kid-only ProfileView omits ungated difficulty tier buttons');
+assert.ok(profileHtml.includes('id="profile-parent-portal-btn"'), 'ProfileView renders Parents & Settings button');
 
 store.editHero(state.selectedHero.id, { name: 'Oliver', gameDifficulty: 'hard' });
 state = store.getState();
@@ -193,7 +192,7 @@ assert.strictEqual(state.selectedHero.name, 'Oliver', 'editHero updates selected
 assert.strictEqual(state.heroes[0].name, 'Oliver', 'editHero updates heroes[0].name immediately');
 assert.strictEqual(state.selectedHero.gameDifficulty, 'hard', 'editHero updates selectedHero.gameDifficulty immediately');
 assert.strictEqual(state.heroes[0].gameDifficulty, 'hard', 'editHero updates heroes[0].gameDifficulty immediately');
-console.log('  ✅ PASS: Requirement 7 — ProfileView inline controls & store.editHero synchronization verified');
+console.log('  ✅ PASS: Requirement 7 — Kid-only ProfileView & store.editHero synchronization verified');
 
 // 6. Legacy localStorage migration skips onboarding for existing households
 localStorage.clear();
