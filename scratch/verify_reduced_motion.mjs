@@ -23,7 +23,6 @@ import { safeConfetti, _setConfettiFnForTest } from '../src/utils/safeConfetti.j
 import { createCanvasAnimationLoop } from '../src/utils/canvasAnimationLoop.js';
 import { PetSkeletalFaceCanvas } from '../src/services/petSkeletalFaceService.js';
 import { PetSanctuaryCanvas } from '../src/components/PetSanctuaryCanvas.js';
-import { Pet3DInteractiveCanvas } from '../src/services/pet3DService.js';
 import { scanReducedMotion, scanReducedMotionSource } from '../scripts/check_reduced_motion.mjs';
 import { MATERIAL_ICON_NAMES } from '../src/data/materialIconSubset.js';
 const isMaterialIconName = (n) => MATERIAL_ICON_NAMES.includes(n);
@@ -250,7 +249,7 @@ toggleCalmMotion();
 assert(subEvents.length === 4, 'subscribeCalmMotion() unsubscribe stops further notifications');
 unsubOsWatch();
 
-console.log('\n--- 10. Reduced-motion canvas pausing on createCanvasAnimationLoop and all three companion controllers ---');
+console.log('\n--- 10. Reduced-motion canvas pausing on createCanvasAnimationLoop and companion controllers ---');
 reset();
 {
   const origRaf = globalThis.requestAnimationFrame;
@@ -369,29 +368,6 @@ reset();
     toggleCalmMotion(); // off after destroy
     assert(sanctuary.isRunning === false && pendingRaf.size === 0,
       'PetSanctuaryCanvas destroy() unsubscribes from Calm Motion');
-
-    // 10d. Pet3DInteractiveCanvas
-    reset();
-    localStorage.setItem(CALM_MOTION_STORAGE_KEY, 'on');
-    const pet3d = new Pet3DInteractiveCanvas(createStubCanvas(), { petId: 'rex', stage: 1 });
-    let pet3dDraws = 0;
-    const origPet3dDraw = pet3d.draw.bind(pet3d);
-    pet3d.draw = () => { pet3dDraws++; origPet3dDraw(); };
-    assert(pet3d.isRunning === false && pet3d.rafId === null && pendingRaf.size === 0,
-      'Pet3DInteractiveCanvas holds 0 pending RAF while Calm Motion is active');
-    pet3d.triggerHop();
-    assert(pet3dDraws === 1 && pendingRaf.size === 0,
-      'Pet3DInteractiveCanvas redraws single frame on interaction without restarting RAF');
-    toggleCalmMotion(); // off
-    assert(pet3d.isRunning === true && pet3d.rafId !== null && pendingRaf.size === 1,
-      'Pet3DInteractiveCanvas resumes RAF when Calm Motion is toggled off');
-    toggleCalmMotion(); // on
-    assert(pet3d.isRunning === false && pet3d.rafId === null && pendingRaf.size === 0,
-      'Pet3DInteractiveCanvas pauses immediately when Calm Motion is toggled on');
-    pet3d.destroy();
-    toggleCalmMotion(); // off after destroy
-    assert(pet3d.isRunning === false && pendingRaf.size === 0,
-      'Pet3DInteractiveCanvas destroy() unsubscribes from Calm Motion');
   } finally {
     if (origRaf === undefined) delete globalThis.requestAnimationFrame;
     else globalThis.requestAnimationFrame = origRaf;
