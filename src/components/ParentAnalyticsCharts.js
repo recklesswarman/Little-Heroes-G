@@ -79,7 +79,7 @@ export function renderAnalyticsChartsSection(selectedKidId = 'all', timeframe = 
       👨‍👩‍👧‍👦 All Kids (${heroes.length})
     </button>
     ${heroes.map(h => `
-      <button type="button" data-analytics-kid="${h.id}" class="analytics-kid-pill shrink-0 px-4 py-2 rounded-xl text-xs font-headline font-black transition-all flex items-center gap-2 ${
+      <button type="button" data-analytics-kid="${escapeHtml(h.id)}" class="analytics-kid-pill shrink-0 px-4 py-2 rounded-xl text-xs font-headline font-black transition-all flex items-center gap-2 ${
         selectedKidId === h.id
           ? 'bg-secondary text-on-secondary shadow-xs'
           : 'bg-surface-container-high hover:bg-surface-bright text-on-surface-variant border border-surface-container-highest'
