@@ -2854,11 +2854,28 @@ class Store {
   getPetStats(petId, defaults = { hunger: 75, hygiene: 90, energy: 65, joy: 85 }) {
     const id = String(petId);
     const hero = this.state.selectedHero;
-    if (hero?.petStatsMap?.[id]) return hero.petStatsMap[id];
     // Legacy data saved before per-hero tracking existed: fall back to the
     // shared copy once, but never let it override a hero who already has
     // their own value (handled by the branch above).
-    return this.state.petStatsMap?.[id] || { ...defaults };
+    const raw = hero?.petStatsMap?.[id] ?? this.state.petStatsMap?.[id];
+    const source = raw && typeof raw === 'object' ? raw : {};
+    const clampVital = (value, fallback) => {
+      const parsed = value === null || value === undefined || value === '' || typeof value === 'boolean'
+        ? NaN
+        : Number(value);
+      const fallbackNum = Number(fallback);
+      const resolved = Number.isFinite(parsed)
+        ? Math.round(parsed)
+        : (Number.isFinite(fallbackNum) ? Math.round(fallbackNum) : 0);
+      return Math.max(0, Math.min(100, resolved));
+    };
+    return {
+      ...source,
+      hunger: clampVital(source.hunger, defaults?.hunger ?? 75),
+      hygiene: clampVital(source.hygiene, defaults?.hygiene ?? 90),
+      energy: clampVital(source.energy, defaults?.energy ?? 65),
+      joy: clampVital(source.joy, defaults?.joy ?? 85)
+    };
   }
 
   ensurePetStats(petId, defaults = { hunger: 75, hygiene: 90, energy: 65, joy: 85 }) {

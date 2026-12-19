@@ -349,6 +349,8 @@ const testFiles = [
   'scratch/verify_reduced_motion.mjs',
   // Bedtime Storybook stage lifecycle guards, error recovery, auto-advance pill sync, and Bookshelf blocks:
   'scratch/verify_bedtime_stage_lifecycle_and_blocks.mjs',
+  // Pet Detail XSS sanitization, safe image URL fallback, and numeric vital/bonus coercion:
+  'scratch/verify_pet_detail_xss.mjs',
 ];
 
 const TIMEOUT_MS = 180000;

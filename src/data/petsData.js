@@ -838,7 +838,11 @@ export function getPetLevelData(level = 1) {
 export function calculatePetStatBonus(pet, level = 1) {
   if (!pet) return { bonusPercent: 0, label: '+0%' };
   const lvlData = getPetLevelData(level);
-  const base = pet.baseBonusPercent || 15;
+  const rawBase = pet.baseBonusPercent;
+  const parsedBase = rawBase === null || rawBase === undefined || rawBase === '' || typeof rawBase === 'boolean'
+    ? NaN
+    : Number(rawBase);
+  const base = Number.isFinite(parsedBase) ? parsedBase : 15;
   const totalPercent = base + lvlData.bonusPercent;
   return {
     bonusPercent: totalPercent,
