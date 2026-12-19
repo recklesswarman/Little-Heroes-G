@@ -1,0 +1,12 @@
+@layer theme, base, components, utilities;
+@import 'tailwindcss/theme.css' layer(theme);
+@import 'tailwindcss/utilities' layer(utilities) source(none);
+@reference './theme.css';
+
+@source '../views/ShopView.js';
+@source '../utils/itemCredit.js';
+@source '../utils/itemVisual.js';
+@source '../data/digitalRewardsCatalog.js';
+@source '../data/petGearStudioData.js';
+@source '../data/seedItems2026.js';
+@source '../data/profileThemesData.js';
