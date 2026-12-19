@@ -127,15 +127,15 @@ if (auth) {
 
 
 // -----------------------------------------------------------------------------
-// SUITE 3: 76-Key Store State & Cloud Snapshot Schema Compliance
+// SUITE 3: 77-Key Store State & Cloud Snapshot Schema Compliance
 // -----------------------------------------------------------------------------
-console.log('\n📊 --- Suite 3: 76-Key Store State & Cloud Snapshot Schema Compliance ---');
+console.log('\n📊 --- Suite 3: 77-Key Store State & Cloud Snapshot Schema Compliance ---');
 
 const { store } = await import('../src/state/store.js');
 const state = store.getState();
 const stateKeys = Object.keys(state);
 
-check(stateKeys.length === 76, `Store state contains exactly 76 schema keys (found: ${stateKeys.length})`);
+check(stateKeys.length === 77, `Store state contains exactly 77 schema keys (found: ${stateKeys.length})`);
 
 const requiredKeys = [
   'isAuthenticated', 'isAuthReady', 'isHouseholdConfigured', 'householdSetupStep',
@@ -154,7 +154,7 @@ const requiredKeys = [
   'lastBrushedMorning', 'lastBrushedEvening', 'heroHQ', 'activeExpeditions',
   'expeditionHistory', 'unlockedArtifacts', 'expeditionModal', 'pendingApprovals',
   'resolvedApprovals', 'taskCompletionLogs', 'taskLedgerLogs', 'parentSettings',
-  'rewardModal', 'mysterySurprise', 'hygieneReminders',
+  'rewardModal', 'feedbackNotice', 'mysterySurprise', 'hygieneReminders',
   'liveRex', 'worldAdventureMap', 'bedtimeStoryLibrary', 'activeBedtimeStory',
   'bedtimeSanctuaryState', 'deletedHeroIds', 'deletedCustomItemIds', 'devices',
   // Meal planner (shared/mealPlan.js), synced in stateSnapshot.mealPlan
@@ -171,13 +171,13 @@ for (const key of requiredKeys) {
     missingKeys.push(key);
   }
 }
-check(allRequiredPresent, `All 76 required schema keys are present in store.state (missing: ${missingKeys.join(', ') || 'none'})`);
+check(allRequiredPresent, `All 77 required schema keys are present in store.state (missing: ${missingKeys.join(', ') || 'none'})`);
 
 // Verify transient key exclusion from cloud snapshot
 const transientKeys = [
   'isAuthenticated', 'isAuthReady', 'householdSetupStep', 'activeView',
   'previousView', 'selectedPetDetailId', 'selectedAdventureGameId',
-  'petSelectionModal', 'rewardModal', 'mysterySurprise', 'activeUnboxingCrateId',
+  'petSelectionModal', 'rewardModal', 'feedbackNotice', 'mysterySurprise', 'activeUnboxingCrateId',
   'activeDrawer', 'bossColosseum', 'aiQuests', 'heroAiQuestsMap'
 ];
 
