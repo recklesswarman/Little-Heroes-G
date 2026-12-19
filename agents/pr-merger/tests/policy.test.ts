@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import {
   AGENT_LABELS,
+  classifyBranch,
   evaluateCheckRuns,
   evaluateHoldback,
   REQUIRED_CI_CHECKS,
@@ -154,6 +155,84 @@ function allGreenChecks(): CheckRunLike[] {
   );
   assert.deepEqual(batch.map((p) => p.number), [1, 3, 4, 5, 6]);
   assert.deepEqual(deferredForOverlap, [2]);
+}
+
+// 7. Branch classification rules for branch_janitor subagent
+{
+  const openPrBranches = new Set(["stitch/open-1"]);
+  const mergedPrByBranch = new Map([["stitch/merged-1", 101]]);
+  const closedUnmergedPrByBranch = new Map([["stitch/closed-268", 268]]);
+
+  const cMain = classifyBranch({
+    name: "main",
+    sha: "111",
+    openPrBranches,
+    mergedPrByBranch,
+    closedUnmergedPrByBranch,
+  });
+  assert.equal(cMain.category, "protected");
+  assert.equal(cMain.safeToAutoDelete, false);
+
+  const cAssets = classifyBranch({
+    name: "stitch/pr-assets",
+    sha: "222",
+    openPrBranches,
+    mergedPrByBranch,
+    closedUnmergedPrByBranch,
+  });
+  assert.equal(cAssets.category, "protected");
+  assert.equal(cAssets.safeToAutoDelete, false);
+
+  const cOpen = classifyBranch({
+    name: "stitch/open-1",
+    sha: "333",
+    openPrBranches,
+    mergedPrByBranch,
+    closedUnmergedPrByBranch,
+  });
+  assert.equal(cOpen.category, "open_pr");
+  assert.equal(cOpen.safeToAutoDelete, false);
+
+  const cMerged = classifyBranch({
+    name: "stitch/merged-1",
+    sha: "444",
+    openPrBranches,
+    mergedPrByBranch,
+    closedUnmergedPrByBranch,
+  });
+  assert.equal(cMerged.category, "merged_leftover");
+  assert.equal(cMerged.safeToAutoDelete, true);
+
+  const cAncestor = classifyBranch({
+    name: "feat/already-in-main",
+    sha: "555",
+    openPrBranches,
+    mergedPrByBranch,
+    closedUnmergedPrByBranch,
+    isAncestorOfMain: true,
+  });
+  assert.equal(cAncestor.category, "merged_leftover");
+  assert.equal(cAncestor.safeToAutoDelete, true);
+
+  const cClosed = classifyBranch({
+    name: "stitch/closed-268",
+    sha: "666",
+    openPrBranches,
+    mergedPrByBranch,
+    closedUnmergedPrByBranch,
+  });
+  assert.equal(cClosed.category, "closed_unmerged_pr");
+  assert.equal(cClosed.safeToAutoDelete, false);
+
+  const cOrphan = classifyBranch({
+    name: "stitch/orphan-xyz",
+    sha: "777",
+    openPrBranches,
+    mergedPrByBranch,
+    closedUnmergedPrByBranch,
+  });
+  assert.equal(cOrphan.category, "orphan_no_pr");
+  assert.equal(cOrphan.safeToAutoDelete, false);
 }
 
 console.log("PASS: all PR agent policy assertions succeeded.");
