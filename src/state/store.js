@@ -5255,12 +5255,13 @@ class Store {
     return { levelsGained, bonusCoinsEarned };
   }
 
-  addCoins(amount) {
+  addCoins(amount, options = {}) {
     if (!amount || isNaN(amount)) return;
     const hero = this.state.selectedHero;
     if (!hero) return;
     hero.coins = (hero.coins || 0) + Number(amount);
-    this.saveState();
+    const skipNotify = Boolean(options && typeof options === 'object' ? options.skipNotify : options);
+    this.saveState(false, skipNotify);
   }
 
   feedPet(petId) {
@@ -9442,11 +9443,12 @@ class Store {
   }
 
   // Directly acknowledge a hygiene reminder (floss or mouthwash) for a kid.
-  acknowledgeHygieneReminder(kidId, type) {
+  acknowledgeHygieneReminder(kidId, type, options = {}) {
     if (!kidId || !type) return;
     const rec = this.getHygieneReminderRecord(kidId);
     rec[`${type}AckDate`] = new Date().toDateString();
-    this.saveState();
+    const skipNotify = Boolean(options && typeof options === 'object' ? options.skipNotify : options);
+    this.saveState(false, skipNotify);
   }
 
   // True when the parent flagged this reminder for today AND the kid hasn't
