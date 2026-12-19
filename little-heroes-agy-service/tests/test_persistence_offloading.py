@@ -860,7 +860,7 @@ class TestRexCompanionAndMemoryToolsAsync(unittest.IsolatedAsyncioTestCase):
                     household_id="hh_steady",
                     app_state={"hero": {"name": "Leo"}},
                     rex_memory={"child_name": "Leo"},
-                    conversation_id="conv-existing-123",
+                    conversation_id=f"conv-existing-{'0' * 32}",
                 )
                 # Yield briefly to ensure no background save was scheduled
                 await asyncio.sleep(0.05)
