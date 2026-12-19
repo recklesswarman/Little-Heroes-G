@@ -339,6 +339,8 @@ const testFiles = [
   'scratch/verify_app_shell_landmarks.mjs',
   // Battle media controller (immediate start, YouTube PiP offline fallback, audio arbitration, victory teardown):
   'scratch/verify_battle_media_controller.mjs',
+  // Unified household creation and child personalization setup flow:
+  'scratch/verify_unified_household_personalization.mjs',
   // Centralized route manifest, History API & title sync, and compact mobile chrome:
   'scratch/verify_route_manifest_and_mobile_chrome.mjs',
   // Unified pet catalog resolution, Sanctuary roster live counts, and switch-modal unlock flows:
