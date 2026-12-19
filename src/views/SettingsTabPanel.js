@@ -2,12 +2,14 @@
 // listeners still live in ParentPortalView.attachParentPortalListeners.
 import { store, KID_AVATARS, UNLIMITED_COMPANION_TURNS, MAX_COMPANION_PHRASES } from '../state/store.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
-import { renderToggleButton, renderToggleGroup, renderTabList } from '../utils/ariaControls.js';
+import { renderToggleButton, renderToggleGroup, renderTabList, renderTabPanel, bindTabList } from '../utils/ariaControls.js';
 import { getBuildLabel } from '../components/TopHeader.js';
 import { renderFormField, renderAccessibleImage } from '../utils/formFieldHelpers.js';
 import { isPasskeySupported, getCurrentRpId } from '../services/passkeyClient.js';
 import { walletService } from '../services/walletService.js';
-import { PETS_DATABASE } from '../data/petsData.js';
+import { PETS_DATABASE, PET_ARCHETYPES } from '../data/petsData.js';
+import { customPetsForHero } from '../state/customPets.js';
+import { normalizePetArchetype, sanitizeAvatarUrl } from '../state/petProfileResolver.js';
 import { GRADE_LEVEL_GAMES, getStandardsForGame } from '../data/gradeLevelSkillsData.js';
 import { REX_VOICE_PERSONAS, getRexVoicePersona } from '../data/rexVoicePersonas.js';
 import {
@@ -78,9 +80,13 @@ export function renderSettingsTab({
               content: `${renderIcon(s.icon, { className: 'text-sm' })}${escapeHtml(s.label)}`
             }))
           })}
-          <div id="settings-section-panel" role="tabpanel" aria-labelledby="settings-section-tab-${section}" data-settings-section-panel="${section}" class="flex flex-col gap-6">
-            ${SECTION_RENDERERS[section](ctx)}
-          </div>
+          ${renderTabPanel({
+            id: 'settings-section-panel',
+            labelledBy: `settings-section-tab-${section}`,
+            dataAttrs: { 'data-settings-section-panel': section },
+            className: 'flex flex-col gap-6',
+            content: SECTION_RENDERERS[section](ctx)
+          })}
         </section>
   `;
 }
@@ -491,7 +497,7 @@ function renderKidsSection({ heroes, settings, editingCompanionPhraseId, phrases
                       </div>
                       <button
                         type="button"
-                        data-kid-id="${h.id}"
+                        data-kid-id="${escapeHtml(h.id)}"
                         data-adaptive-enabled="${autoAdaptive ? 'off' : 'on'}"
                         aria-pressed="${autoAdaptive ? 'true' : 'false'}"
                         class="kid-adaptive-toggle-btn shrink-0 px-3 py-1.5 rounded-xl font-headline text-[11px] font-black border-2 transition-all active:scale-95 cursor-pointer ${
@@ -546,7 +552,7 @@ function renderKidsSection({ heroes, settings, editingCompanionPhraseId, phrases
                     })}
 
                     <!-- Per-Standard Common Core Mastery Breakdown (All 35 Standards, Reading & Math) -->
-                    <details class="bg-[#0b121e] rounded-xl border border-slate-800 p-3" data-kid-standards-breakdown="${h.id}">
+                    <details class="bg-[#0b121e] rounded-xl border border-slate-800 p-3" data-kid-standards-breakdown="${escapeHtml(h.id)}">
                       <summary class="cursor-pointer list-none flex items-center justify-between gap-2 text-xs font-headline font-black text-white">
                         <span class="flex items-center gap-1.5">
                           ${renderIcon('monitoring', { className: 'text-base text-emerald-400' })}
@@ -575,7 +581,7 @@ function renderKidsSection({ heroes, settings, editingCompanionPhraseId, phrases
                         ${currentDiff === 'easy' ? '✨ Realistic toddler voice narration.' : currentDiff === 'hard' ? '🧠 Advanced math & logic.' : '📚 Phonics & counting.'}
                       </p>
                       <div class="flex items-center gap-1">
-                        <button data-kid-id="${h.id}" data-reading-font="${h.readingFont ? 'off' : 'on'}" class="kid-reading-font-btn ${h.readingFont ? 'bg-primary text-on-primary border-primary-container' : 'bg-surface-container hover:bg-surface-bright text-primary border-surface-container-highest'} font-headline text-[10px] font-black px-2.5 py-1 rounded-lg border flex items-center gap-1 active:scale-95" title="Easy-reading font (Atkinson Hyperlegible)" aria-pressed="${h.readingFont ? 'true' : 'false'}">
+                        <button data-kid-id="${escapeHtml(h.id)}" data-reading-font="${h.readingFont ? 'off' : 'on'}" class="kid-reading-font-btn ${h.readingFont ? 'bg-primary text-on-primary border-primary-container' : 'bg-surface-container hover:bg-surface-bright text-primary border-surface-container-highest'} font-headline text-[10px] font-black px-2.5 py-1 rounded-lg border flex items-center gap-1 active:scale-95" title="Easy-reading font (Atkinson Hyperlegible)" aria-pressed="${h.readingFont ? 'true' : 'false'}">
                           ${renderIcon('format_size', { className: 'text-xs' })} ${h.readingFont ? 'Easy Font On' : 'Easy Font'}
                         </button>
                       </div>
@@ -650,23 +656,29 @@ function renderRexSection({ heroes, settings, editingCompanionPhraseId, phrasesO
               <div class="pt-2 border-t border-surface-container-highest">${renderSettingControl('maxDailyTurns', settings)}</div>
               <div class="pt-2 border-t border-surface-container-highest">${renderSettingControl('focusAreas', settings)}</div>
 
-              <!-- 5. Restricted Topics -->
-              <div class="flex flex-col gap-1 pt-2 border-t border-surface-container-highest">
-                ${renderFormField({
-                  id: 'admin-restricted-topics-input',
-                  label: '🚫 Restricted / Forbidden Topics',
-                  labelClass: 'text-xs font-black text-inverse-surface',
-                  wrapperClass: null,
-                  controlHtml: `<input
-                  type="text"
-                  id="admin-restricted-topics-input"
-                  data-keep-draft="rex-topics"
-                  placeholder="e.g. scary monsters, sweets, sugar bugs"
-                  value="${escapeHtml((settings.restrictedTopics || []).join(', '))}"
-                  class="bg-surface-container-lowest border-2 border-surface-container-highest rounded-xl px-3.5 py-2.5 text-xs text-inverse-surface focus:border-secondary font-medium"
-                />`
-                })}
-                <span class="text-[10px] text-on-surface-variant">Separate topics with commas. Saves when you press Enter or leave the box. Rex won't bring these up.</span>
+              <!-- 5. Unified Household Blocked Topics (Rex & Stories) -->
+              <div class="flex flex-col gap-2 pt-2 border-t border-surface-container-highest">
+                <label for="admin-restricted-topics-input" class="text-xs font-black text-inverse-surface">🚫 Household Blocked Topics (Rex &amp; Stories)</label>
+                <span class="text-[10px] text-on-surface-variant">Shared with Story Controls — topics here are kept out of both Rex chats and bedtime stories.</span>
+                <div id="blocked-topics-chips" class="flex flex-wrap gap-2">
+                  ${(store.getUnifiedBlockedTopics?.() || settings.restrictedTopics || []).map((topic) => `
+                    <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-error/15 text-error border border-error/30 text-xs font-bold">
+                      <span>${escapeHtml(topic)}</span>
+                      <button type="button" data-remove-blocked-topic="${escapeHtml(topic)}" aria-label="Remove blocked topic ${escapeHtml(topic)}" class="w-5 h-5 rounded-full hover:bg-error/20 flex items-center justify-center font-black">&times;</button>
+                    </span>
+                  `).join('')}
+                </div>
+                <div class="flex gap-2">
+                  <input
+                    type="text"
+                    id="admin-restricted-topics-input"
+                    data-keep-draft="rex-topics"
+                    maxlength="30"
+                    placeholder="e.g. scary monsters, spiders"
+                    class="flex-1 bg-surface-container-lowest border-2 border-surface-container-highest rounded-xl px-3.5 py-2.5 text-xs text-inverse-surface focus:border-secondary font-medium min-h-[44px]"
+                  />
+                  <button id="blocked-topics-add" type="button" class="bg-secondary text-on-secondary font-headline text-xs font-black px-4 rounded-xl min-h-[44px] active:scale-95">Add</button>
+                </div>
               </div>
             </div>
 
@@ -781,11 +793,24 @@ function renderRoutinesSection({ heroes, settings, editingCompanionPhraseId, phr
 
             <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5">
               ${(() => {
-                const sanctuary = store.getBedtimeSanctuaryState();
+                const state = store.getState();
                 const selectedVoicePetId = store.getBedtimeNarratorPetId() || '';
+                const eligibleCustomPets = customPetsForHero(state.customPets, store.getSelectedHero?.() || state.selectedHero);
                 const options = [
                   { id: '', emoji: '🔄', name: 'Match Active Companion', desc: 'Default' },
-                  ...PETS_DATABASE.map(p => ({ id: p.id, emoji: p.emoji || '🦖', name: p.shortName || p.name, desc: p.archetype || '' }))
+                  ...PETS_DATABASE.map(p => ({ id: p.id, emoji: p.emoji || '🦖', name: p.shortName || p.name, desc: p.archetype || '' })),
+                  ...eligibleCustomPets.map(p => {
+                    const arch = normalizePetArchetype(p);
+                    const archMeta = PET_ARCHETYPES[arch] || PET_ARCHETYPES.dino;
+                    return {
+                      id: String(p.id),
+                      emoji: p.emoji || archMeta.emoji,
+                      avatar: sanitizeAvatarUrl(p.avatar),
+                      name: p.shortName || p.name,
+                      desc: arch,
+                      isCustom: true
+                    };
+                  })
                 ];
                 return options.map(opt => {
                   const isSelected = selectedVoicePetId === opt.id;
@@ -793,7 +818,10 @@ function renderRoutinesSection({ heroes, settings, editingCompanionPhraseId, phr
                     <button data-bedtime-voice-pet-id="${escapeHtml(opt.id)}" class="bedtime-voice-select-btn rounded-2xl p-3 flex flex-col items-center justify-center gap-1 border-2 transition-all active:scale-95 ${
                       isSelected ? 'bg-primary text-on-primary border-primary-container shadow-xs font-black' : 'bg-surface-container-high hover:bg-surface-bright text-inverse-surface border-surface-container-highest'
                     }">
-                      <span class="text-2xl">${opt.emoji}</span>
+                      ${opt.isCustom && opt.avatar
+                        ? `<img src="${escapeHtml(opt.avatar)}" alt="${escapeHtml(opt.name)}" class="w-8 h-8 rounded-full object-cover border border-cyan-400/50" />`
+                        : `<span class="text-2xl">${escapeHtml(opt.emoji)}</span>`
+                      }
                       <span class="font-headline text-[11px] font-black text-center leading-tight">${escapeHtml(opt.name)}</span>
                       <span class="text-[9px] text-center leading-tight capitalize ${isSelected ? 'text-on-primary/90' : 'text-on-surface-variant'}">${escapeHtml(opt.desc)}</span>
                     </button>
@@ -1086,18 +1114,16 @@ export function bindSettingsTab({ flashFeedback = null, savedLabel = null, onSec
   if (flashFeedback) feedbackFn = flashFeedback;
   if (savedLabel) savedLabelFn = savedLabel;
 
-  const tabs = document.getElementById('settings-section-tabs');
-  if (tabs) {
-    tabs.querySelectorAll('[data-settings-section]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const id = btn.getAttribute('data-settings-section');
-        if (!id || id === activeSettingsSection) return;
-        Sound.click();
-        setActiveSettingsSection(id);
-        if (onSectionChange) onSectionChange(id); else store.notify();
-      });
-    });
-  }
+  bindTabList('settings-section-tabs', {
+    tabSelector: '[data-settings-section]',
+    onSelect: (btn) => {
+      const id = btn.getAttribute('data-settings-section');
+      if (!id || id === activeSettingsSection) return;
+      Sound.click();
+      setActiveSettingsSection(id);
+      if (onSectionChange) onSectionChange(id); else store.notify();
+    }
+  });
 
   const phrases = document.getElementById('companion-phrases-section');
   if (phrases) phrases.addEventListener('toggle', () => { phrasesSectionOpen = phrases.open; });
