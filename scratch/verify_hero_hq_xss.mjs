@@ -180,7 +180,7 @@ if (hero.heroHQ) {
   if (hero.heroHQ.placedFurniture) {
     hero.heroHQ.placedFurniture = { ...hq.equippedFurniture };
   }
-  if (hero.heroHQ.unlockedFurnitureIds) {
+  if (Array.isArray(hero.heroHQ.unlockedFurnitureIds)) {
     hero.heroHQ.unlockedFurnitureIds = hero.heroHQ.unlockedFurnitureIds.filter((id) => id !== CANARY_BED_LOCKED_ID);
   }
 }
