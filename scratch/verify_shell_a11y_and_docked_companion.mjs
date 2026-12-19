@@ -8,7 +8,8 @@ import {
   shouldShowDockedCompanion,
   COMPANION_DOCK_HIDDEN_VIEWS,
   setLoadedLiveRexModule,
-  getLoadedLiveRexModule
+  getLoadedLiveRexModule,
+  renderDockedCompanionButton
 } from '../src/components/liveRexShell.js';
 import { renderGiftCrateModal, attachGiftCrateListeners } from '../src/components/GiftCrateModal.js';
 
@@ -63,6 +64,46 @@ function checkDockedHeader(label) {
   assert.ok(!/\bmin-[wh]-lg\b/.test(header), `${label}: no container-size min-w-lg/min-h-lg (32rem) classes`);
   return header;
 }
+function extractDockedButtonDetails(html) {
+  const btnStart = html.indexOf('id="live-rex-floating-btn"');
+  assert.ok(btnStart !== -1, 'expected #live-rex-floating-btn');
+  const btnEnd = html.indexOf('</button>', btnStart);
+  assert.ok(btnEnd !== -1, 'expected closing </button>');
+  const btnHtml = html.slice(btnStart, btnEnd);
+
+  const btnTagEnd = btnHtml.indexOf('>');
+  const btnTag = btnHtml.slice(0, btnTagEnd);
+  const ringsIdx = btnHtml.indexOf('id="live-rex-speaking-rings"');
+  assert.ok(ringsIdx !== -1, 'expected #live-rex-speaking-rings');
+  const ringsTag = btnHtml.slice(ringsIdx, btnHtml.indexOf('>', ringsIdx));
+
+  const badgeIdx = btnHtml.indexOf('id="live-rex-status-badge"');
+  assert.ok(badgeIdx !== -1, 'expected #live-rex-status-badge');
+  const badgeTagEnd = btnHtml.indexOf('>', badgeIdx);
+  const badgeTag = btnHtml.slice(badgeIdx, badgeTagEnd);
+  const badgeClose = btnHtml.indexOf('</div>', badgeTagEnd);
+  const badgeInner = btnHtml.slice(badgeTagEnd + 1, badgeClose).trim();
+
+  const readAttr = (tag, attr) => {
+    const marker = `${attr}="`;
+    const start = tag.indexOf(marker);
+    assert.ok(start !== -1, `expected ${attr} attribute`);
+    const valueStart = start + marker.length;
+    const end = tag.indexOf('"', valueStart);
+    assert.ok(end !== -1, `expected closing quote for ${attr}`);
+    return tag.slice(valueStart, end);
+  };
+
+  return {
+    ariaLabel: readAttr(btnTag, 'aria-label'),
+    title: readAttr(btnTag, 'title'),
+    btnClass: readAttr(btnTag, 'class'),
+    ringsClass: readAttr(ringsTag, 'class'),
+    badgeClass: readAttr(badgeTag, 'class'),
+    badgeInner
+  };
+}
+
 const placeholderHeader = checkDockedHeader('placeholder');
 assert.ok(!placeholderHeader.includes('floating-mascot-skeletal-canvas'), 'before LiveRexWidget.js loads, the header shows the light placeholder');
 
@@ -70,6 +111,63 @@ const liveRexModule = await import('../src/components/LiveRexWidget.js');
 setLoadedLiveRexModule(liveRexModule);
 const loadedHeader = checkDockedHeader('loaded');
 assert.ok(loadedHeader.includes('floating-mascot-skeletal-canvas'), 'after it loads, the header shows the skeletal companion face');
+
+// Parity between placeholder and loaded idle button outputs
+const placeholderBtn = extractDockedButtonDetails(placeholderHeader);
+const loadedBtn = extractDockedButtonDetails(loadedHeader);
+assert.strictEqual(loadedBtn.ariaLabel, placeholderBtn.ariaLabel, 'placeholder and loaded buttons must share identical aria-label');
+assert.strictEqual(loadedBtn.title, placeholderBtn.title, 'placeholder and loaded buttons must share identical title');
+assert.strictEqual(loadedBtn.btnClass, placeholderBtn.btnClass, 'placeholder and loaded buttons must share identical idle button classes');
+assert.strictEqual(loadedBtn.ringsClass, placeholderBtn.ringsClass, 'placeholder and loaded buttons must share identical idle #live-rex-speaking-rings classes');
+assert.strictEqual(loadedBtn.badgeClass, placeholderBtn.badgeClass, 'placeholder and loaded buttons must share identical idle #live-rex-status-badge classes');
+assert.strictEqual(loadedBtn.badgeInner, placeholderBtn.badgeInner, 'placeholder and loaded buttons must share identical idle badge icon markup');
+
+// Speaking-state classes and badge icon when isSpeaking is true
+const speakingBtnHtml = renderDockedCompanionButton({
+  petName: 'Rex the Dino',
+  faceHtml: '<span>face</span>',
+  isSpeaking: true
+});
+const speakingBtn = extractDockedButtonDetails(speakingBtnHtml);
+assert.ok(
+  speakingBtn.btnClass.includes('border-[#00d2d3] ring-2 ring-[#10b981]/60 shadow-[0_0_16px_rgba(0,210,211,0.65)] scale-105'),
+  'speaking button must include active speaking border, ring, shadow, and scale classes'
+);
+assert.ok(!speakingBtn.btnClass.includes('border-[#10b981] '), 'speaking button must not include idle border class');
+assert.ok(speakingBtn.ringsClass.includes('opacity-90 animate-ping'), 'speaking rings must include opacity-90 and animate-ping');
+assert.ok(!speakingBtn.ringsClass.includes('opacity-0'), 'speaking rings must not include opacity-0');
+assert.ok(speakingBtn.badgeClass.includes('bg-[#00d2d3] text-slate-950 animate-bounce'), 'speaking badge must include active cyan bounce classes');
+assert.ok(speakingBtn.badgeInner.includes('volume_up'), 'speaking badge must render volume_up icon');
+
+// Speaking-state parity through renderLiveRexWidget()
+const prevLiveRexState = store.state.liveRex;
+store.state.liveRex = { ...(prevLiveRexState || {}), isSpeaking: true };
+try {
+  const speakingWidget = extractDockedButtonDetails(liveRexModule.renderLiveRexWidget());
+  assert.strictEqual(speakingWidget.btnClass, speakingBtn.btnClass, 'loaded widget speaking classes must match renderDockedCompanionButton');
+  assert.strictEqual(speakingWidget.ringsClass, speakingBtn.ringsClass, 'loaded widget speaking rings must match renderDockedCompanionButton');
+  assert.strictEqual(speakingWidget.badgeClass, speakingBtn.badgeClass, 'loaded widget speaking badge must match renderDockedCompanionButton');
+  assert.strictEqual(speakingWidget.badgeInner, speakingBtn.badgeInner, 'loaded widget speaking badge icon must match renderDockedCompanionButton');
+} finally {
+  store.state.liveRex = prevLiveRexState;
+}
+
+// Fallback and HTML-escaping for petName
+const fallbackBtn = extractDockedButtonDetails(renderDockedCompanionButton({ petName: '', faceHtml: '' }));
+assert.strictEqual(fallbackBtn.ariaLabel, 'Tap Rex the Dino for a hero cheer', 'missing petName falls back to Rex the Dino in aria-label');
+assert.strictEqual(fallbackBtn.title, 'Tap Rex the Dino', 'missing petName falls back to Rex the Dino in title');
+
+const escapedBtn = extractDockedButtonDetails(renderDockedCompanionButton({ petName: 'Rex <"Dino"> & Co', faceHtml: '' }));
+assert.strictEqual(
+  escapedBtn.ariaLabel,
+  'Tap Rex &lt;&quot;Dino&quot;&gt; &amp; Co for a hero cheer',
+  'petName HTML characters must be escaped in aria-label'
+);
+assert.strictEqual(
+  escapedBtn.title,
+  'Tap Rex &lt;&quot;Dino&quot;&gt; &amp; Co',
+  'petName HTML characters must be escaped in title'
+);
 console.log('  ✅ 2. Companion cheer docked in TopHeader (lazy placeholder, then loaded widget), 44px, hidden below 428px, left group scrolls instead of overlapping');
 
 // 3. Hidden on battle and parent_portal views, and on the first-quest dashboard (DashboardView docks it there)
