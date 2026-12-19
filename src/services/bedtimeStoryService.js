@@ -48,8 +48,7 @@ export function resolveBedtimeNarratorPetId(fallbackPetId) {
       : store.getBedtimeSanctuaryState?.()?.bedtimeVoicePetId;
     if (override) return override;
   } catch (err) { ignoreExpectedError('narrator override not set up yet; use the default narrator', err); }
-  // Dedicated unified bedtime narrator (Luna soothing storyteller) for cohesive storybook narration
-  return 'luna';
+  return fallbackPetId || 'luna';
 }
 
 function localDayKey(when = Date.now()) {
@@ -747,7 +746,8 @@ class BedtimeStoryService {
     // Attach 3D Pixar / Claymation illustration from Cloudflare Workers AI (Dual-Scene: Scene A Journey + Scene B Climax)
     if (generatedAct) {
       // The Pi starts reading this chapter in the Kokoro voice now, so it is ready when it is read aloud.
-      prepareStoryAudio(generatedAct.text || generatedAct.chapterText || '').catch((err) => reportError(err, { service: 'bedtimeStoryService', op: 'prepareStoryAudio', severity: 'warning' }));
+      const narratorPetId = resolveBedtimeNarratorPetId(session?.petId);
+      prepareStoryAudio(generatedAct.text || generatedAct.chapterText || '', { petId: narratorPetId }).catch((err) => reportError(err, { service: 'bedtimeStoryService', op: 'prepareStoryAudio', severity: 'warning' }));
       // Wait (briefly) for the character sheet so even chapter 1 is drawn from it.
       try { await sheetJob; } catch (err) { ignoreExpectedError('bedtime_story_character_sheet_fallback', err); }
       // Both pictures of the chapter start as soon as its text exists (scene B does not wait for scene A).
