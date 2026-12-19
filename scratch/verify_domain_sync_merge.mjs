@@ -5,8 +5,11 @@
  * logs and bedtime stories): what a device writes, and how a remote snapshot merges with
  * the device's list without losing its unsaved edits or bringing back deleted items.
  */
+import './setup_mock_env.js';
 import assert from 'node:assert/strict';
 import {
+  STORY_LIMIT,
+  SORT_FIELD,
   planDomainWrites,
   mergeRemoteDomain,
   contentKey,
@@ -14,6 +17,7 @@ import {
   fitStoryInDoc,
   isSplitHousehold
 } from '../shared/domainSync.js';
+import * as domainSync from '../src/services/domainSyncService.js';
 
 const agreed = (domain, items) => {
   const synced = new Map();
@@ -133,4 +137,154 @@ console.log('🎉 Domain sync merge suite passed.');
   assert.ok(JSON.stringify(payload).length < 6000, 'hero copies carry no pictures');
   assert.ok(JSON.stringify(fitStoryInDoc({ ...story, acts: [story.acts[0], story.acts[0], story.acts[0]] })).length < 5000, 'oversized story fits');
   console.log('✅ story pictures stay out of synced documents');
+}
+
+// --- Deferred and bounded bedtime_stories sync ---
+{
+  assert.equal(STORY_LIMIT, 25, 'shared/domainSync.js exports STORY_LIMIT === 25');
+  assert.equal(domainSync.STORY_LIMIT, 25, 'domainSyncService re-exports STORY_LIMIT === 25');
+  assert.equal(domainSync.domainSyncService.STORY_LIMIT, 25, 'domainSyncService object exposes STORY_LIMIT === 25');
+  assert.equal(domainSync.LAZY_DOMAIN_SUBCOLLECTIONS.has('bedtime_stories'), true, 'bedtime_stories is lazy');
+
+  // planDomainWrites never emits deletes for bedtime_stories outside the bounded window
+  const thirtyStories = Array.from({ length: 30 }, (_, i) => ({
+    id: `story_${String(i).padStart(2, '0')}`,
+    title: `Bedtime Tale ${i}`,
+    acts: [{ text: `Once upon a star ${i}`, imageUrl: `data:image/jpeg;base64,${'B'.repeat(400_000)}` }]
+  }));
+  const syncedWindow = agreed('bedtime_stories', thirtyStories.slice(0, STORY_LIMIT));
+  const newStory = { id: 'story_new', title: 'Brand New Tale', acts: [{ text: 'New chapter' }] };
+  const localTrimmed = [newStory, ...thirtyStories.slice(0, STORY_LIMIT - 1)];
+  const storyPlan = planDomainWrites('bedtime_stories', localTrimmed, syncedWindow);
+  assert.deepEqual(storyPlan.deletes, [], 'planDomainWrites never deletes bedtime_stories beyond STORY_LIMIT');
+  assert.equal(storyPlan.upserts[0].id, 'story_new');
+  assert.equal(storyPlan.upserts[0].data[SORT_FIELD], 0);
+  const emptyPlan = planDomainWrites('bedtime_stories', [], syncedWindow);
+  assert.deepEqual(emptyPlan.deletes, [], 'emptying local bedtime_stories never deletes cloud stories');
+
+  // mergeRemoteDomain preserves unsaved local stories on firstSnapshot and caps to STORY_LIMIT
+  const remote25 = remoteOf(thirtyStories.slice(0, STORY_LIMIT));
+  const mergedFirst = mergeRemoteDomain('bedtime_stories', [newStory], remote25, { synced: new Map(), firstSnapshot: true });
+  assert.equal(mergedFirst.items.length, STORY_LIMIT, 'mergeRemoteDomain caps bedtime_stories to STORY_LIMIT');
+  assert.equal(mergedFirst.items[0].id, 'story_new', 'unsaved local story created before first snapshot is preserved');
+  assert.equal(mergedFirst.items[1].id, 'story_00');
+  assert.equal(mergedFirst.items[STORY_LIMIT - 1].id, `story_${String(STORY_LIMIT - 2).padStart(2, '0')}`);
+
+  // Fake Firestore harness to verify lazy attachment, bounded query, and measure 30-story boot payload
+  const makeFakeFirestore = (collectionsData) => {
+    const calls = [];
+    const api = {
+      collection(_db, ...segments) {
+        return { kind: 'collection', path: segments.join('/'), sub: segments[segments.length - 1] };
+      },
+      query: (col, ...constraints) => ({ kind: 'query', col, constraints }),
+      orderBy: (field, dir = 'asc') => ({ kind: 'orderBy', field, dir }),
+      limit: (n) => ({ kind: 'limit', n }),
+      onSnapshot(target, onNext, onError) {
+        const sub = target.kind === 'query' ? target.col.sub : target.sub;
+        let docs = [...(collectionsData[sub] || [])];
+        if (target.kind === 'query') {
+          for (const c of target.constraints) {
+            if (c.kind === 'orderBy') {
+              docs = docs.filter((d) => d[c.field] !== undefined && d[c.field] !== null);
+              docs.sort((a, b) => {
+                const av = a[c.field];
+                const bv = b[c.field];
+                const cmp = typeof av === 'number' && typeof bv === 'number'
+                  ? av - bv
+                  : String(av) < String(bv) ? -1 : String(av) > String(bv) ? 1 : 0;
+                return c.dir === 'desc' ? -cmp : cmp;
+              });
+            }
+          }
+          for (const c of target.constraints) {
+            if (c.kind === 'limit') docs = docs.slice(0, c.n);
+          }
+        }
+        const bytesRead = docs.reduce((sum, d) => sum + Buffer.byteLength(JSON.stringify(d), 'utf8'), 0);
+        const rec = { sub, target, docsRead: docs.length, bytesRead, unsubscribed: false };
+        calls.push(rec);
+        onNext({
+          size: docs.length,
+          forEach(cb) {
+            for (const d of docs) cb({ id: d.id, data: () => ({ ...d }) });
+          }
+        });
+        return () => { rec.unsubscribed = true; };
+      }
+    };
+    return { api, calls };
+  };
+
+  // Deliberately unsorted stories in Firestore to verify orderBy('_sortIndex', 'asc')
+  const remoteStories30 = thirtyStories
+    .map((st, i) => ({ ...st, [SORT_FIELD]: i, _domainUpdatedAt: '2026-12-01T00:00:00Z' }))
+    .reverse();
+  const fixtureData = {
+    tasks: [{ id: 't1', title: 'Clean Room', [SORT_FIELD]: 0 }],
+    habits: [{ id: 'h1', title: 'Brush Teeth', [SORT_FIELD]: 0 }],
+    task_logs: [{ id: 'l1', taskId: 't1', status: 'pending', completedAt: '2026-12-01T10:00:00Z' }],
+    bedtime_stories: remoteStories30
+  };
+
+  // Baseline (before): eager unbounded read of all 4 subcollections including all 30 stories
+  const baselineBootDocs =
+    fixtureData.tasks.length +
+    fixtureData.habits.length +
+    fixtureData.task_logs.length +
+    fixtureData.bedtime_stories.length;
+  const baselineBootBytes = Object.values(fixtureData)
+    .flat()
+    .reduce((sum, d) => sum + Buffer.byteLength(JSON.stringify(d), 'utf8'), 0);
+
+  // ensureDomainAttached is a safe no-op when inactive
+  domainSync.stop();
+  assert.equal(domainSync.ensureDomainAttached('bedtime_stories'), false, 'ensureDomainAttached returns false when inactive');
+
+  const fakeFs = makeFakeFirestore(fixtureData);
+  const state = { taskForest: [], habitIslands: [], taskCompletionLogs: [], bedtimeStoryLibrary: [] };
+  const unsub = domainSync.subscribe(({ stateKey, items }) => { state[stateKey] = items; });
+  try {
+    assert.equal(domainSync.start('STORYBOUND1', { fake: true }, { getState: () => state, firestoreApi: fakeFs.api }), true);
+
+    // Boot attaches tasks, habits, task_logs only — skips bedtime_stories
+    assert.deepEqual(
+      fakeFs.calls.map((c) => c.sub).sort(),
+      ['habits', 'task_logs', 'tasks'],
+      'domainSyncService.start skips bedtime_stories at boot'
+    );
+    assert.equal(state.bedtimeStoryLibrary.length, 0, 'bedtimeStoryLibrary is not downloaded on boot');
+
+    const afterBootDocs = fakeFs.calls.reduce((sum, c) => sum + c.docsRead, 0);
+    const afterBootBytes = fakeFs.calls.reduce((sum, c) => sum + c.bytesRead, 0);
+    assert.equal(afterBootDocs, 3, 'boot downloads only tasks + habits + task_logs (0 bedtime_stories)');
+    assert.ok(afterBootBytes < 2_000, `boot payload is tiny (${afterBootBytes} B vs baseline ${baselineBootBytes} B)`);
+
+    // On-demand attachment is idempotent and bounded with orderBy('_sortIndex', 'asc') + limit(STORY_LIMIT)
+    assert.equal(domainSync.ensureDomainAttached('bedtime_stories'), true, 'first ensureDomainAttached attaches bedtime_stories');
+    assert.equal(domainSync.ensureDomainAttached('bedtime_stories'), true, 'second ensureDomainAttached is idempotent');
+    const storyCalls = fakeFs.calls.filter((c) => c.sub === 'bedtime_stories');
+    assert.equal(storyCalls.length, 1, 'bedtime_stories listener attached exactly once');
+    assert.equal(storyCalls[0].target.kind, 'query', 'bedtime_stories uses a bounded Firestore query');
+    assert.deepEqual(
+      storyCalls[0].target.constraints,
+      [
+        { kind: 'orderBy', field: SORT_FIELD, dir: 'asc' },
+        { kind: 'limit', n: STORY_LIMIT }
+      ],
+      'bedtime_stories query uses orderBy("_sortIndex", "asc") and limit(STORY_LIMIT)'
+    );
+    assert.equal(storyCalls[0].docsRead, STORY_LIMIT, `on-demand attach reads ${STORY_LIMIT} of 30 stories`);
+    assert.equal(state.bedtimeStoryLibrary.length, STORY_LIMIT);
+    assert.equal(state.bedtimeStoryLibrary[0].id, 'story_00', 'newest story (_sortIndex 0) is first');
+    assert.equal(state.bedtimeStoryLibrary[STORY_LIMIT - 1].id, `story_${String(STORY_LIMIT - 1).padStart(2, '0')}`);
+
+    console.log(
+      `  📊 Boot snapshot benchmark (30 saved stories): before=${baselineBootDocs} docs (${(baselineBootBytes / 1024 / 1024).toFixed(2)} MB) -> after=${afterBootDocs} docs (${afterBootBytes} B); on-demand bedtime_stories=${storyCalls[0].docsRead} docs (${(storyCalls[0].bytesRead / 1024 / 1024).toFixed(2)} MB)`
+    );
+    console.log('  ✅ deferred and bounded bedtime_stories sync verified');
+  } finally {
+    domainSync.stop();
+    unsub();
+  }
 }

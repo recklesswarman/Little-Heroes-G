@@ -67,12 +67,12 @@ export function resolveHeroHQViewModel(state = store.getState()) {
   const hero = safeState.selectedHero || {};
   const heroId = hero.id || null;
   const defaultHQ = createDefaultHeroHQ();
-  const baseHQ = typeof store.getHeroHQ === 'function' ? store.getHeroHQ(heroId) : safeState.heroHQ;
+  const baseHQ = typeof store.getHeroHQ === 'function' ? store.getHeroHQ(heroId) : (hero.heroHQ || safeState.heroHQ);
   const stateHQ = safeState.heroHQ || {};
 
   const equippedFurniture = {
     ...defaultHQ.equippedFurniture,
-    ...(baseHQ?.placedFurniture || baseHQ?.equippedFurniture || stateHQ.equippedFurniture || {})
+    ...(baseHQ?.placedFurniture || baseHQ?.equippedFurniture || {})
   };
 
   const featuredTrophyIds = Array.isArray(hero.featuredTrophyIds)
@@ -83,14 +83,13 @@ export function resolveHeroHQViewModel(state = store.getState()) {
 
   const heroHQ = {
     ...defaultHQ,
-    ...stateHQ,
     ...(baseHQ || {}),
-    themeId: baseHQ?.activeTheme || baseHQ?.themeId || stateHQ.themeId || defaultHQ.themeId,
-    isNightMode: baseHQ?.isNightMode !== undefined ? Boolean(baseHQ.isNightMode) : Boolean(stateHQ.isNightMode),
+    themeId: baseHQ?.activeTheme || baseHQ?.themeId || defaultHQ.themeId,
+    isNightMode: baseHQ?.isNightMode !== undefined ? Boolean(baseHQ.isNightMode) : Boolean(defaultHQ.isNightMode),
     equippedFurniture,
     featuredTrophyIds,
     redecorateDrawerOpen: Boolean(stateHQ.redecorateDrawerOpen),
-    redecorateActiveCategory: stateHQ.redecorateActiveCategory || 'themes'
+    redecorateActiveCategory: stateHQ.redecorateActiveCategory || defaultHQ.redecorateActiveCategory || 'themes'
   };
 
   const rawBalance = typeof store.getHeroBalance === 'function'
