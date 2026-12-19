@@ -252,7 +252,7 @@ export function attachPetDetailListeners() {
         if (fallbackApplied) return;
         fallbackApplied = true;
         const fallbackKey = safePetKey(avatarImg.getAttribute('data-fallback-key'));
-        avatarImg.src = `assets/pets/${fallbackKey}.png`;
+        avatarImg.src = `assets/pets/${fallbackKey}.png`; // onerror fallback
       },
       { once: true }
     );
