@@ -341,6 +341,8 @@ const testFiles = [
   'scratch/verify_shell_a11y_and_docked_companion.mjs',
   // In-app Calm Motion / reduced-motion toggle, CSS rules, and shared utility:
   'scratch/verify_reduced_motion.mjs',
+  // Deep health validation, storyAudio queue snapshots, relay logging, and Pi voice_extras telemetry:
+  'scratch/verify_deep_health_queue_pi_telemetry.mjs',
 ];
 
 const TIMEOUT_MS = 180000;

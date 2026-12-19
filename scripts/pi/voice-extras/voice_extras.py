@@ -14,12 +14,19 @@ Only the app server on the Pi calls this (server/storyAudioService.js, server/lo
 it listens on localhost. Installed by scripts/pi/setup-voice-extras.sh.
 """
 import base64
+import datetime
+import importlib.util
 import io
 import json
 import os
 import re
+import shutil
 import subprocess
+import sys
 import threading
+import time
+import traceback
+import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HOME = os.path.expanduser("~")
@@ -28,15 +35,173 @@ KOKORO_MODEL = os.path.join(MODEL_DIR, "kokoro-v1.0.onnx")
 KOKORO_VOICES = os.path.join(MODEL_DIR, "voices-v1.0.bin")
 DEFAULT_VOICE = os.environ.get("KOKORO_VOICE", "af_heart")
 MOONSHINE_MODEL = os.environ.get("MOONSHINE_MODEL", "moonshine/base")
+ALERT_THRESHOLD = max(1, int(os.environ.get("VOICE_EXTRAS_ALERT_THRESHOLD", "3")))
+ALERT_COOLDOWN_SEC = str(os.environ.get("VOICE_EXTRAS_ALERT_COOLDOWN_SEC", "600"))
 MAX_TEXT = 6000
 MAX_AUDIO = 6 * 1024 * 1024
 WORD_RE = re.compile(r"[A-Za-z][A-Za-z'’]*")
 SENTENCE_RE = re.compile(r"[^.!?]+[.!?]*[\"'”]?\s*")
 VOICE_RE = re.compile(r"^[a-z]{2}_[a-z]{1,20}$")
+CTRL_RE = re.compile(r"[\r\n\t\x00-\x1f]")
 
 _lock = threading.Lock()
+_metrics_lock = threading.Lock()
 _kokoro = None
 _moonshine = None
+_consecutive_errors = 0
+_total_errors = 0
+_last_lock_wait_ms = 0.0
+_max_lock_wait_ms = 0.0
+_total_lock_wait_ms = 0.0
+_lock_acquisitions = 0
+
+
+def log_json(severity, event, message="", **fields):
+    sev = str(severity or "INFO").upper()
+    entry = {
+        "ts": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+        "severity": sev,
+        "service": "voice-extras",
+        "event": event,
+        "message": str(message or event),
+    }
+    entry.update(fields)
+    line = json.dumps(entry, separators=(",", ":")) + "\n"
+    stream = sys.stderr if sev in ("WARNING", "ERROR", "CRITICAL") else sys.stdout
+    stream.write(line)
+    stream.flush()
+    return entry
+
+
+def extract_request_id(headers):
+    raw = headers.get("X-Request-Id") if headers else None
+    if isinstance(raw, str):
+        clean = CTRL_RE.sub("", raw.strip())[:128]
+        if clean:
+            return clean
+    return str(uuid.uuid4())
+
+
+def _record_lock_wait(wait_ms):
+    global _last_lock_wait_ms, _max_lock_wait_ms, _total_lock_wait_ms, _lock_acquisitions
+    with _metrics_lock:
+        _last_lock_wait_ms = wait_ms
+        if wait_ms > _max_lock_wait_ms:
+            _max_lock_wait_ms = wait_ms
+        _total_lock_wait_ms += wait_ms
+        _lock_acquisitions += 1
+
+
+def _record_success():
+    global _consecutive_errors
+    with _metrics_lock:
+        _consecutive_errors = 0
+
+
+def _record_error():
+    global _consecutive_errors, _total_errors
+    with _metrics_lock:
+        _consecutive_errors += 1
+        _total_errors += 1
+        return _consecutive_errors
+
+
+def get_metrics():
+    with _metrics_lock:
+        avg_wait = round(_total_lock_wait_ms / _lock_acquisitions, 2) if _lock_acquisitions else 0.0
+        return {
+            "consecutiveErrors": _consecutive_errors,
+            "totalErrors": _total_errors,
+            "lockWaitMs": {
+                "last": round(_last_lock_wait_ms, 2),
+                "max": round(_max_lock_wait_ms, 2),
+                "avg": avg_wait,
+                "samples": _lock_acquisitions,
+            },
+        }
+
+
+def resolve_alert_script():
+    candidates = []
+    env_override = os.environ.get("PI_ALERT_HELPER", "").strip()
+    if env_override:
+        candidates.append(env_override)
+    candidates.append(os.path.join(HOME, "bin", "notify-pi-alert.sh"))
+    candidates.append(os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "notify-pi-alert.sh")))
+    for candidate in candidates:
+        if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+            return candidate
+    return None
+
+
+def notify_repeated_errors(path, error_type, consecutive, request_id):
+    script = resolve_alert_script()
+    if not script:
+        log_json(
+            "WARNING",
+            "voice_extras_alert_skipped",
+            message="notify-pi-alert.sh not found or not executable",
+            path=path,
+            consecutiveErrors=consecutive,
+            requestId=request_id,
+        )
+        return False
+    msg = (
+        f"voice_extras.py hit {consecutive} consecutive HTTP 500 errors "
+        f"(latest: {path}, {error_type}, requestId={request_id}). "
+        f"Check journalctl --user -u little-heroes-voice-extras."
+    )
+    try:
+        proc = subprocess.run(
+            [
+                script,
+                "--key",
+                "voice-extras-500",
+                "--title",
+                "Pi voice-extras repeated HTTP 500 errors",
+                "--message",
+                msg,
+                "--cooldown",
+                ALERT_COOLDOWN_SEC,
+            ],
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=False,
+        )
+        if proc.returncode == 0:
+            log_json(
+                "WARNING",
+                "voice_extras_alert_sent",
+                message="Triggered Pi alert for consecutive HTTP 500 errors",
+                path=path,
+                consecutiveErrors=consecutive,
+                requestId=request_id,
+                alertKey="voice-extras-500",
+            )
+            return True
+        log_json(
+            "ERROR",
+            "voice_extras_alert_failed",
+            message="notify-pi-alert.sh exited non-zero",
+            path=path,
+            consecutiveErrors=consecutive,
+            requestId=request_id,
+            returncode=proc.returncode,
+            stderr=(proc.stderr or "")[:300],
+        )
+        return False
+    except Exception as alert_err:
+        log_json(
+            "ERROR",
+            "voice_extras_alert_failed",
+            message="Failed to invoke notify-pi-alert.sh",
+            path=path,
+            consecutiveErrors=consecutive,
+            requestId=request_id,
+            error=str(alert_err)[:300],
+        )
+        return False
 
 
 def kokoro():
@@ -56,13 +221,26 @@ def moonshine():
 
 
 def available():
-    out = {"kokoro": os.path.exists(KOKORO_MODEL) and os.path.exists(KOKORO_VOICES), "moonshine": False}
+    ffmpeg_ok = shutil.which("ffmpeg") is not None
+    kokoro_ok = os.path.exists(KOKORO_MODEL) and os.path.exists(KOKORO_VOICES)
+    moonshine_pkg = False
     try:
-        import importlib.util
-        out["moonshine"] = importlib.util.find_spec("moonshine_onnx") is not None
+        moonshine_pkg = importlib.util.find_spec("moonshine_onnx") is not None
     except Exception:
         pass
-    return out
+    metrics = get_metrics()
+    return {
+        "kokoro": kokoro_ok,
+        "moonshine": moonshine_pkg and ffmpeg_ok,
+        "ffmpeg": ffmpeg_ok,
+        "modelsLoaded": {
+            "kokoro": _kokoro is not None,
+            "moonshine": _moonshine is not None,
+        },
+        "consecutiveErrors": metrics["consecutiveErrors"],
+        "totalErrors": metrics["totalErrors"],
+        "lockWaitMs": metrics["lockWaitMs"],
+    }
 
 
 def split_sentences(text):
@@ -114,14 +292,24 @@ def transcribe(audio_bytes):
 class Handler(BaseHTTPRequestHandler):
     server_version = "LittleHeroesVoiceExtras/1"
 
-    def log_message(self, fmt, *args):  # keep the journal quiet
-        pass
+    def log_message(self, fmt, *args):
+        msg = fmt % args if args else str(fmt)
+        log_json(
+            "INFO",
+            "http_access",
+            message=msg,
+            client=self.address_string(),
+            path=getattr(self, "path", None),
+            requestId=getattr(self, "_request_id", None),
+        )
 
     def send_json(self, status, data):
         body = json.dumps(data).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
+        if getattr(self, "_request_id", None):
+            self.send_header("X-Request-Id", self._request_id)
         self.end_headers()
         self.wfile.write(body)
 
@@ -132,32 +320,111 @@ class Handler(BaseHTTPRequestHandler):
         return self.rfile.read(length)
 
     def do_GET(self):
+        self._request_id = extract_request_id(self.headers)
         if self.path == "/health":
             return self.send_json(200, available())
         self.send_json(404, {"error": "not found"})
 
     def do_POST(self):
+        self._request_id = extract_request_id(self.headers)
+        lock_wait_ms = 0.0
+        render_ms = 0.0
+        render_start = None
         try:
             if self.path == "/kokoro":
                 raw = self.read_body(64 * 1024)
                 data = json.loads(raw or b"{}")
                 text = str(data.get("text") or "").strip()[:MAX_TEXT]
                 if not text:
+                    log_json(
+                        "WARNING",
+                        "voice_extras_request",
+                        message="POST /kokoro 400",
+                        path=self.path,
+                        status=400,
+                        lockWaitMs=0.0,
+                        renderMs=0.0,
+                        requestId=self._request_id,
+                    )
                     return self.send_json(400, {"error": "text is required"})
                 voice = str(data.get("voice") or DEFAULT_VOICE)
                 voice = voice if VOICE_RE.match(voice) else DEFAULT_VOICE
                 speed = min(1.3, max(0.6, float(data.get("speed") or 0.9)))
+                wait_start = time.monotonic()
                 with _lock:  # one story at a time: the Pi has 4 cores and 4 GB
-                    return self.send_json(200, read_story(text, voice, speed))
+                    lock_wait_ms = round((time.monotonic() - wait_start) * 1000.0, 2)
+                    _record_lock_wait(lock_wait_ms)
+                    render_start = time.monotonic()
+                    result = read_story(text, voice, speed)
+                    render_ms = round((time.monotonic() - render_start) * 1000.0, 2)
+                _record_success()
+                log_json(
+                    "INFO",
+                    "voice_extras_request",
+                    message="POST /kokoro 200",
+                    path=self.path,
+                    status=200,
+                    lockWaitMs=lock_wait_ms,
+                    renderMs=render_ms,
+                    requestId=self._request_id,
+                )
+                return self.send_json(200, result)
             if self.path == "/moonshine":
                 raw = self.read_body(MAX_AUDIO)
                 if not raw:
+                    log_json(
+                        "WARNING",
+                        "voice_extras_request",
+                        message="POST /moonshine 400",
+                        path=self.path,
+                        status=400,
+                        lockWaitMs=0.0,
+                        renderMs=0.0,
+                        requestId=self._request_id,
+                    )
                     return self.send_json(400, {"error": "send the recording as the body"})
+                wait_start = time.monotonic()
                 with _lock:
-                    return self.send_json(200, {"text": transcribe(raw)})
+                    lock_wait_ms = round((time.monotonic() - wait_start) * 1000.0, 2)
+                    _record_lock_wait(lock_wait_ms)
+                    render_start = time.monotonic()
+                    transcript = transcribe(raw)
+                    render_ms = round((time.monotonic() - render_start) * 1000.0, 2)
+                _record_success()
+                log_json(
+                    "INFO",
+                    "voice_extras_request",
+                    message="POST /moonshine 200",
+                    path=self.path,
+                    status=200,
+                    lockWaitMs=lock_wait_ms,
+                    renderMs=render_ms,
+                    requestId=self._request_id,
+                )
+                return self.send_json(200, {"text": transcript})
             self.send_json(404, {"error": "not found"})
         except Exception as err:  # never crash the service on one bad request
-            self.send_json(500, {"error": str(err)[:200]})
+            if render_start is not None and render_ms == 0.0:
+                render_ms = round((time.monotonic() - render_start) * 1000.0, 2)
+            consecutive = _record_error()
+            tb = traceback.format_exc()
+            log_json(
+                "ERROR",
+                "voice_extras_error",
+                message=f"POST {self.path} 500: {type(err).__name__}",
+                path=self.path,
+                status=500,
+                lockWaitMs=lock_wait_ms,
+                renderMs=render_ms,
+                requestId=self._request_id,
+                errorType=type(err).__name__,
+                error=str(err)[:300],
+                traceback=tb,
+                consecutiveErrors=consecutive,
+            )
+            if consecutive >= ALERT_THRESHOLD:
+                notify_repeated_errors(self.path, type(err).__name__, consecutive, self._request_id)
+            self.send_json(500, {"error": "Internal voice extras error", "requestId": self._request_id})
 
 
 if __name__ == "__main__":
