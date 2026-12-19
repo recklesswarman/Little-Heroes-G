@@ -4,9 +4,11 @@ import assert from 'node:assert/strict';
 import {
   renderNavItem,
   renderTabList,
+  renderTabPanel,
   renderToggleButton,
   renderToggleGroup,
-  attachTabListKeyboard
+  attachTabListKeyboard,
+  bindTabList
 } from '../src/utils/ariaControls.js';
 import { store } from '../src/state/store.js';
 import { renderBottomNav } from '../src/components/BottomNav.js';
@@ -14,9 +16,20 @@ import { renderTopHeader } from '../src/components/TopHeader.js';
 import { renderShopView } from '../src/views/ShopView.js';
 import { renderHeroHQView } from '../src/views/HeroHQView.js';
 import { renderWorldAdventureMapView } from '../src/views/WorldAdventureMapView.js';
-import { renderBedtimeStoryView } from '../src/views/BedtimeStoryView.js';
+import { renderBedtimeStoryView, setupBedtimeStoryListeners } from '../src/views/BedtimeStoryView.js';
 import { renderParentPortalView, setActiveAdminTab } from '../src/views/ParentPortalView.js';
-import { renderLandingAuthModal } from '../src/components/LandingAuthModal.js';
+import {
+  renderSettingsTab,
+  bindSettingsTab,
+  getActiveSettingsSection,
+  setActiveSettingsSection
+} from '../src/views/SettingsTabPanel.js';
+import { renderLandingAuthModal, attachLandingAuthModalListeners } from '../src/components/LandingAuthModal.js';
+import {
+  renderHouseholdLinkModal,
+  attachHouseholdLinkModalListeners,
+  setHouseholdLinkModalState
+} from '../src/components/HouseholdLinkModal.js';
 
 let passed = 0;
 function check(name, fn) {
@@ -133,6 +146,78 @@ check('attachTabListKeyboard supports ArrowRight, ArrowLeft, Home, End with wrap
 
   fireKey(tabs[2], 'Home');
   assert.equal(selectedIds.at(-1), 'kt-0', 'Home should jump to first tab');
+  host.innerHTML = '';
+});
+
+check('renderToggleButton and renderToggleGroup escape optional style attribute', () => {
+  const btn = renderToggleButton({
+    id: 'swatch-1',
+    pressed: true,
+    style: 'background-color: #ef4444;',
+    ariaLabel: 'Crimson Red dye color',
+    content: ''
+  });
+  assert.match(btn, /style="background-color: #ef4444;"/);
+  assert.match(btn, /aria-label="Crimson Red dye color"/);
+  assert.match(btn, /aria-pressed="true"/);
+
+  const escaped = renderToggleButton({
+    pressed: false,
+    style: 'color: "red"',
+    content: 'X'
+  });
+  assert.match(escaped, /style="color: &quot;red&quot;"/);
+});
+
+check('renderTabPanel emits role="tabpanel", aria-labelledby, class, and dataAttrs', () => {
+  const html = renderTabPanel({
+    id: 'panel-a',
+    labelledBy: 'tab-a',
+    className: 'flex flex-col',
+    dataAttrs: { 'data-panel-key': 'a' },
+    content: '<p>Hello</p>'
+  });
+  assert.match(html, /^<div id="panel-a" role="tabpanel" aria-labelledby="tab-a" class="flex flex-col" data-panel-key="a"><p>Hello<\/p><\/div>$/);
+});
+
+check('bindTabList binds both click and keyboard navigation without duplicate listeners', () => {
+  const host = document.createElement('div');
+  host.innerHTML = renderTabList({
+    id: 'bound-tablist',
+    ariaLabel: 'Bound tabs',
+    items: [
+      { id: 'bt-0', controls: 'bp-0', selected: true, dataAttrs: { 'data-tab-key': 'zero' }, content: 'Zero' },
+      { id: 'bt-1', controls: 'bp-1', selected: false, dataAttrs: { 'data-tab-key': 'one' }, content: 'One' },
+      { id: 'bt-2', controls: 'bp-2', selected: false, dataAttrs: { 'data-tab-key': 'two' }, content: 'Two' }
+    ]
+  });
+  const container = document.getElementById('bound-tablist');
+  const tabs = container.querySelectorAll('[role="tab"]');
+  const picks = [];
+
+  bindTabList('bound-tablist', {
+    tabSelector: '[data-tab-key]',
+    onSelect: (el) => picks.push(el.getAttribute('data-tab-key'))
+  });
+  // Calling a second time must not double-bind
+  bindTabList('bound-tablist', {
+    tabSelector: '[data-tab-key]',
+    onSelect: (el) => picks.push(el.getAttribute('data-tab-key'))
+  });
+
+  tabs[1].click();
+  assert.deepEqual(picks, ['one']);
+
+  let prevented = false;
+  container.dispatchEvent({
+    type: 'keydown',
+    key: 'ArrowRight',
+    target: tabs[1],
+    preventDefault: () => { prevented = true; }
+  });
+  assert.equal(prevented, true);
+  assert.deepEqual(picks, ['one', 'two']);
+  host.innerHTML = '';
 });
 
 // 2. View markup verification
@@ -176,10 +261,55 @@ check('WorldAdventureMapView exposes role="tablist" with #tab-btn-path/#tab-btn-
   assert.match(html, /id="world-map-tabpanel-path" role="tabpanel" aria-labelledby="tab-btn-path"/);
 });
 
-check('BedtimeStoryView exposes aria-pressed on #toggle-story-lullaby-btn and #view-bookshelf-tab-btn', () => {
+check('BedtimeStoryView exposes aria-pressed across sanctuary, bookshelf, and favorite toggles with aria-labels', () => {
+  // Seed a saved bedtime story so bookshelf & saved-story favorite buttons render
+  const savedStory = {
+    id: 'story-aria-1',
+    title: 'Starlight Dragon Rescue',
+    realmName: 'Starlight Valley',
+    realmEmoji: '🌌',
+    isFavorite: false,
+    savedAt: Date.now(),
+    acts: [{ title: 'Chapter 1', text: 'Once upon a starry night.' }]
+  };
+  store.state.bedtimeStoryLibrary = [savedStory];
+
   const html = renderBedtimeStoryView();
   assert.match(html, /id="toggle-story-lullaby-btn"[^>]*aria-pressed="(true|false)"/);
   assert.match(html, /id="view-bookshelf-tab-btn"[^>]*aria-pressed="(true|false)"/);
+  assert.match(html, /role="group" aria-label="Story narration mode"/);
+  assert.match(html, /id="toggle-narration-rex"[^>]*aria-pressed="(true|false)"/);
+  assert.match(html, /id="toggle-narration-parent"[^>]*aria-pressed="(true|false)"/);
+  assert.match(html, /role="group" aria-label="Fantasy realm"/);
+  assert.match(html, /data-select-realm="[^"]+" aria-pressed="(true|false)"/);
+  assert.match(html, /role="group" aria-label="Today&#39;s bedtime moral"/);
+  assert.match(html, /data-select-moral="[^"]+" aria-pressed="(true|false)"/);
+
+  // Switch to bookshelf mode via listener click and verify filters + icon-only favorite aria-label
+  const host = document.createElement('div');
+  host.innerHTML = html;
+  setupBedtimeStoryListeners();
+  document.getElementById('view-bookshelf-tab-btn').click();
+  const bookshelfHtml = renderBedtimeStoryView();
+  assert.match(bookshelfHtml, /role="group" aria-label="Filter bedtime bookshelf"/);
+  assert.match(bookshelfHtml, /id="filter-bookshelf-all"[^>]*aria-pressed="true"/);
+  assert.match(bookshelfHtml, /id="filter-bookshelf-favs"[^>]*aria-pressed="false"/);
+  assert.match(bookshelfHtml, /aria-label="Add Starlight Dragon Rescue to favorites"[^>]*data-toggle-fav="story-aria-1" aria-pressed="false"/);
+
+  // Open saved story and verify reader favorite button
+  host.innerHTML = bookshelfHtml;
+  setupBedtimeStoryListeners();
+  const openBtn = host.querySelector('[data-open-saved-story="story-aria-1"]');
+  assert.ok(openBtn, 'Expected open saved story button');
+  openBtn.click();
+  const readerHtml = renderBedtimeStoryView();
+  assert.match(readerHtml, /aria-label="Add Starlight Dragon Rescue to favorites"[^>]*data-toggle-fav="story-aria-1" aria-pressed="false"/);
+
+  // Return to sanctuary mode so later tests see default state
+  host.innerHTML = readerHtml;
+  setupBedtimeStoryListeners();
+  document.getElementById('view-bookshelf-tab-btn').click();
+  host.innerHTML = '';
 });
 
 check('ParentPortalView exposes 5 domain navigation items, role="tablist" sub-navigation, and role="tabpanel"', () => {
@@ -209,6 +339,131 @@ check('LandingAuthModal exposes role="group" with aria-pressed on .landing-avata
   assert.match(html, /role="group" aria-label="Choose starter hero avatar"/);
   const avatarBtns = html.match(/class="landing-avatar-btn[^"]*"[^>]*aria-pressed="(true|false)"/g) || [];
   assert.ok(avatarBtns.length >= 4, `Expected avatar toggle buttons, got ${avatarBtns.length}`);
+});
+
+check('LandingAuthModal Google/Email tablist exposes ARIA tab/tabpanel wiring and keyboard navigation', () => {
+  store.state.household.isInitialized = false;
+  store.setHouseholdSetupStep('auth');
+  const html = renderLandingAuthModal();
+  assert.match(html, /id="auth-method-tablist" role="tablist" aria-label="Parent sign-in method"/);
+  assert.match(html, /id="auth-tab-google"[^>]*aria-selected="true" tabindex="0" aria-controls="auth-tabpanel-google"/);
+  assert.match(html, /id="auth-tab-email"[^>]*aria-selected="false" tabindex="-1" aria-controls="auth-tabpanel-email"/);
+  assert.match(html, /id="auth-tabpanel-google" role="tabpanel" aria-labelledby="auth-tab-google"/);
+
+  const host = document.createElement('div');
+  host.innerHTML = html;
+  attachLandingAuthModalListeners();
+  const tablist = document.getElementById('auth-method-tablist');
+  const googleTab = document.getElementById('auth-tab-google');
+  let prevented = false;
+  tablist.dispatchEvent({
+    type: 'keydown',
+    key: 'ArrowRight',
+    target: googleTab,
+    preventDefault: () => { prevented = true; }
+  });
+  assert.equal(prevented, true);
+  const emailHtml = renderLandingAuthModal();
+  assert.match(emailHtml, /id="auth-tab-email"[^>]*aria-selected="true" tabindex="0" aria-controls="auth-tabpanel-email"/);
+  assert.match(emailHtml, /id="auth-tabpanel-email" role="tabpanel" aria-labelledby="auth-tab-email"/);
+
+  // Switch back to Google via ArrowLeft
+  host.innerHTML = emailHtml;
+  attachLandingAuthModalListeners();
+  const tablist2 = document.getElementById('auth-method-tablist');
+  const emailTab = document.getElementById('auth-tab-email');
+  tablist2.dispatchEvent({
+    type: 'keydown',
+    key: 'ArrowLeft',
+    target: emailTab,
+    preventDefault: () => {}
+  });
+  assert.match(renderLandingAuthModal(), /id="auth-tabpanel-google" role="tabpanel" aria-labelledby="auth-tab-google"/);
+  host.innerHTML = '';
+});
+
+check('HouseholdLinkModal Google/Email tablist exposes ARIA tab/tabpanel wiring and keyboard navigation', () => {
+  store.isParentSessionUnlocked = true;
+  setHouseholdLinkModalState({ isOpen: true, authTab: 'google' });
+  const html = renderHouseholdLinkModal();
+  assert.match(html, /id="household-auth-tablist" role="tablist" aria-label="Household parent sign-in method"/);
+  assert.match(html, /id="household-tab-google"[^>]*aria-selected="true" tabindex="0" aria-controls="household-tabpanel-google"/);
+  assert.match(html, /id="household-tab-email"[^>]*aria-selected="false" tabindex="-1" aria-controls="household-tabpanel-email"/);
+  assert.match(html, /id="household-tabpanel-google" role="tabpanel" aria-labelledby="household-tab-google"/);
+
+  const host = document.createElement('div');
+  host.innerHTML = html;
+  attachHouseholdLinkModalListeners();
+  const tablist = document.getElementById('household-auth-tablist');
+  const googleTab = document.getElementById('household-tab-google');
+  let prevented = false;
+  tablist.dispatchEvent({
+    type: 'keydown',
+    key: 'ArrowRight',
+    target: googleTab,
+    preventDefault: () => { prevented = true; }
+  });
+  assert.equal(prevented, true);
+  const emailHtml = renderHouseholdLinkModal();
+  assert.match(emailHtml, /id="household-tab-email"[^>]*aria-selected="true" tabindex="0" aria-controls="household-tabpanel-email"/);
+  assert.match(emailHtml, /id="household-tabpanel-email" role="tabpanel" aria-labelledby="household-tab-email"/);
+  setHouseholdLinkModalState({ isOpen: false, authTab: 'google' });
+  host.innerHTML = '';
+});
+
+check('SettingsTabPanel #settings-section-tabs cycles all 5 sections via ArrowRight, ArrowLeft, Home, and End', () => {
+  setActiveSettingsSection('security');
+  const sectionOrder = ['security', 'kids', 'rex', 'routines', 'maintenance'];
+  const host = document.createElement('div');
+
+  const mountAndPress = (key) => {
+    host.innerHTML = renderSettingsTab({ heroes: store.state.heroes, settings: store.state.settings });
+    let changed = null;
+    bindSettingsTab({ onSectionChange: (id) => { changed = id; } });
+    const tablist = document.getElementById('settings-section-tabs');
+    const activeTab = document.getElementById(`settings-section-tab-${getActiveSettingsSection()}`);
+    let prevented = false;
+    tablist.dispatchEvent({
+      type: 'keydown',
+      key,
+      target: activeTab,
+      preventDefault: () => { prevented = true; }
+    });
+    assert.equal(prevented, true, `Expected preventDefault on ${key}`);
+    return changed;
+  };
+
+  for (let i = 1; i < sectionOrder.length; i++) {
+    assert.equal(mountAndPress('ArrowRight'), sectionOrder[i]);
+    assert.equal(getActiveSettingsSection(), sectionOrder[i]);
+  }
+  // Wrap around from maintenance -> security
+  assert.equal(mountAndPress('ArrowRight'), 'security');
+  // Wrap backward from security -> maintenance
+  assert.equal(mountAndPress('ArrowLeft'), 'maintenance');
+  // Home -> security
+  assert.equal(mountAndPress('Home'), 'security');
+  // End -> maintenance
+  assert.equal(mountAndPress('End'), 'maintenance');
+
+  const finalHtml = renderSettingsTab({ heroes: store.state.heroes, settings: store.state.settings });
+  assert.match(finalHtml, /id="settings-section-panel" role="tabpanel" aria-labelledby="settings-section-tab-maintenance"/);
+  setActiveSettingsSection('security');
+  host.innerHTML = '';
+});
+
+check('ParentPortalView studio tab exposes role="group", aria-pressed, style, and aria-label on lighting and dye controls', () => {
+  store.state.activeView = 'parent_portal';
+  setActiveAdminTab('studio');
+  const html = renderParentPortalView();
+  assert.match(html, /role="group" aria-label="Studio lighting preset"/);
+  const lightingBtns = html.match(/class="studio-lighting-btn[^"]*"[^>]*aria-pressed="(true|false)"/g) || [];
+  assert.ok(lightingBtns.length >= 2, `Expected studio lighting toggle buttons, got ${lightingBtns.length}`);
+
+  assert.match(html, /role="group" aria-label="Hero gear dye color"/);
+  const dyeBtns = html.match(/class="studio-dye-btn[^"]*" style="background-color: [^"]+;" aria-label="[^"]+ dye color"[^>]*aria-pressed="(true|false)"/g) || [];
+  assert.ok(dyeBtns.length >= 4, `Expected studio dye swatch toggle buttons with style and aria-label, got ${dyeBtns.length}`);
+  setActiveAdminTab('approvals');
 });
 
 console.log(`\n✅ All ${passed} ARIA unit checks passed!\n`);
