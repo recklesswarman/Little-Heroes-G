@@ -154,6 +154,8 @@ test('full Dashboard sorts focus-matched quests first in Habit Islands and Task 
     focusHabits: ['healthy_meals', 'reading_homework'],
     petId: '1'
   });
+  // Wizard completion hands off to the starter dashboard; unlock the full Dashboard next
+  store.completeOnboarding();
 
   const fullHtml = renderDashboardView();
   const healthyIdx = fullHtml.indexOf('data-habit-card-id="healthy_snack"');
