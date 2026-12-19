@@ -35,6 +35,7 @@ import { scenePromptFromPlan } from '../../shared/storyEngine/scenes.js';
 import { getServerApiBase } from './serverApi.js';
 import { domainSyncService } from './domainSyncService.js';
 import { resolveHeroPersonalization } from '../../shared/heroPersonalization.js';
+import { createAdjustableTimer, resolveTimerDurationMs } from '../utils/adjustableTimer.js';
 
 /**
  * Resolves which pet's voice should narrate bedtime stories: a parent-chosen
@@ -356,6 +357,57 @@ class BedtimeStoryService {
     this.isListening = false;
   }
 
+  _defaultAutoAdvanceSeconds() {
+    return (this.activeSession?.realmId === 'pirate_lagoon' && this.activeSession?.moralId === 'calm_feelings') ? 15 : 3;
+  }
+
+  _emitAutoAdvanceState(detail) {
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('bedtime-story-autoadvance-tick', { detail }));
+    }
+  }
+
+  getAutoAdvanceState() {
+    if (this.autoAdvanceTimer) {
+      return this.autoAdvanceTimer.getState();
+    }
+    const timerMode = store.getTimerMode?.() || store.getParentSetting?.('timerMode') || 'standard';
+    const baseSec = this._defaultAutoAdvanceSeconds();
+    const scaledMs = resolveTimerDurationMs(baseSec * 1000, timerMode);
+    return {
+      active: false,
+      paused: false,
+      disabled: scaledMs === null,
+      timerMode,
+      remainingMs: scaledMs === null ? Infinity : scaledMs,
+      remainingSeconds: scaledMs === null ? null : Math.ceil(scaledMs / 1000),
+      extensionsUsed: 0,
+      maxExtensions: 10,
+      canExtend: false,
+      warned: false
+    };
+  }
+
+  pauseAutoAdvance() {
+    if (!this.autoAdvanceTimer) return null;
+    return this.autoAdvanceTimer.pause();
+  }
+
+  resumeAutoAdvance() {
+    if (!this.autoAdvanceTimer) return null;
+    return this.autoAdvanceTimer.resume();
+  }
+
+  togglePauseAutoAdvance() {
+    if (!this.autoAdvanceTimer) return null;
+    return this.autoAdvanceTimer.togglePause();
+  }
+
+  extendAutoAdvance(extraSeconds = 30) {
+    if (!this.autoAdvanceTimer) return false;
+    return this.autoAdvanceTimer.extend(Math.max(1, Number(extraSeconds) || 30) * 1000);
+  }
+
   cancelAutoAdvance() {
     this.narrationGeneration = (this.narrationGeneration || 0) + 1;
     if (this.speechWatchdogTimer) {
@@ -363,20 +415,37 @@ class BedtimeStoryService {
       this.speechWatchdogTimer = null;
     }
     if (this.autoAdvanceTimer) {
-      clearTimeout(this.autoAdvanceTimer);
+      if (typeof this.autoAdvanceTimer.cancel === 'function') {
+        this.autoAdvanceTimer.cancel();
+      } else {
+        clearTimeout(this.autoAdvanceTimer);
+      }
       this.autoAdvanceTimer = null;
     }
     if (this.autoAdvanceInterval) {
-      clearInterval(this.autoAdvanceInterval);
+      if (typeof this.autoAdvanceInterval.cancel === 'function') {
+        this.autoAdvanceInterval.cancel();
+      } else {
+        clearInterval(this.autoAdvanceInterval);
+      }
       this.autoAdvanceInterval = null;
     }
     stopCompanionAudio();
     stopStoryAudio();
-    const defaultSec = (this.activeSession?.realmId === 'pirate_lagoon' && this.activeSession?.moralId === 'calm_feelings') ? 15 : 3;
-    this.autoAdvanceSecondsRemaining = defaultSec;
-    if (typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent('bedtime-story-autoadvance-tick', { detail: { secondsRemaining: defaultSec, active: false } }));
-    }
+    const defaultSec = this._defaultAutoAdvanceSeconds();
+    const timerMode = store.getTimerMode?.() || store.getParentSetting?.('timerMode') || 'standard';
+    const scaledMs = resolveTimerDurationMs(defaultSec * 1000, timerMode);
+    const displaySec = scaledMs === null ? null : Math.ceil(scaledMs / 1000);
+    this.autoAdvanceSecondsRemaining = displaySec ?? defaultSec;
+    this._emitAutoAdvanceState({
+      secondsRemaining: displaySec,
+      active: false,
+      paused: false,
+      disabled: scaledMs === null,
+      canExtend: false,
+      extensionsUsed: 0,
+      event: 'cancel'
+    });
   }
 
   startAutoAdvance(onAdvance, seconds) {
@@ -384,24 +453,98 @@ class BedtimeStoryService {
     if (!this.activeSession || this.activeSession.completed) return;
 
     const currentGeneration = this.narrationGeneration;
-    const defaultSec = (this.activeSession?.realmId === 'pirate_lagoon' && this.activeSession?.moralId === 'calm_feelings') ? 15 : 3;
-    this.autoAdvanceSecondsRemaining = typeof seconds === 'number' && seconds > 0 ? seconds : defaultSec;
-    if (typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent('bedtime-story-autoadvance-tick', { detail: { secondsRemaining: this.autoAdvanceSecondsRemaining, active: true } }));
+    const defaultSec = this._defaultAutoAdvanceSeconds();
+    const baseSec = typeof seconds === 'number' && seconds > 0 ? seconds : defaultSec;
+    const timerMode = store.getTimerMode?.() || store.getParentSetting?.('timerMode') || 'standard';
+
+    if (timerMode === 'off') {
+      this.autoAdvanceSecondsRemaining = null;
+      this._emitAutoAdvanceState({
+        secondsRemaining: null,
+        active: false,
+        paused: false,
+        disabled: true,
+        canExtend: false,
+        extensionsUsed: 0,
+        event: 'disabled'
+      });
+      return;
     }
 
-    this.autoAdvanceInterval = setInterval(() => {
-      this.autoAdvanceSecondsRemaining--;
-      if (typeof window !== 'undefined') {
-        window.dispatchEvent(new CustomEvent('bedtime-story-autoadvance-tick', { detail: { secondsRemaining: Math.max(0, this.autoAdvanceSecondsRemaining), active: true } }));
-      }
-      if (this.autoAdvanceSecondsRemaining <= 0) {
+    this.autoAdvanceTimer = createAdjustableTimer({
+      durationMs: baseSec * 1000,
+      timerMode,
+      extendMs: 30000,
+      maxExtensions: 10,
+      warnAtMs: 20000,
+      onTick: (remainingSeconds, timerState) => {
+        this.autoAdvanceSecondsRemaining = remainingSeconds;
+        this._emitAutoAdvanceState({
+          secondsRemaining: remainingSeconds,
+          active: timerState.active,
+          paused: timerState.paused,
+          disabled: false,
+          canExtend: timerState.canExtend,
+          extensionsUsed: timerState.extensionsUsed,
+          event: 'tick'
+        });
+      },
+      onWarn: (remainingSeconds, timerState) => {
+        this._emitAutoAdvanceState({
+          secondsRemaining: remainingSeconds,
+          active: timerState.active,
+          paused: timerState.paused,
+          disabled: false,
+          canExtend: timerState.canExtend,
+          extensionsUsed: timerState.extensionsUsed,
+          event: 'warn'
+        });
+      },
+      onPause: (timerState) => {
+        this._emitAutoAdvanceState({
+          secondsRemaining: timerState.remainingSeconds,
+          active: timerState.active,
+          paused: true,
+          disabled: false,
+          canExtend: timerState.canExtend,
+          extensionsUsed: timerState.extensionsUsed,
+          event: 'pause'
+        });
+      },
+      onResume: (timerState) => {
+        this._emitAutoAdvanceState({
+          secondsRemaining: timerState.remainingSeconds,
+          active: timerState.active,
+          paused: false,
+          disabled: false,
+          canExtend: timerState.canExtend,
+          extensionsUsed: timerState.extensionsUsed,
+          event: 'resume'
+        });
+      },
+      onExtend: (timerState) => {
+        this.autoAdvanceSecondsRemaining = timerState.remainingSeconds;
+        this._emitAutoAdvanceState({
+          secondsRemaining: timerState.remainingSeconds,
+          active: timerState.active,
+          paused: timerState.paused,
+          disabled: false,
+          canExtend: timerState.canExtend,
+          extensionsUsed: timerState.extensionsUsed,
+          event: 'extend'
+        });
+      },
+      onExpire: () => {
         this.cancelAutoAdvance();
         if (currentGeneration === this.narrationGeneration && typeof onAdvance === 'function') {
           onAdvance();
         }
       }
-    }, 1000);
+    });
+
+    const initial = this.autoAdvanceTimer.start();
+    this.autoAdvanceInterval = this.autoAdvanceTimer;
+    this.autoAdvanceSecondsRemaining = initial.remainingSeconds;
   }
 
   /**
