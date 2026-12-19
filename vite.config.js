@@ -449,11 +449,35 @@ function pwaPlugin() {
   });
 }
 
+function nonBlockingEntryCssPlugin() {
+  return {
+    name: 'non-blocking-entry-css',
+    transformIndexHtml: {
+      order: 'post',
+      handler(html) {
+        return html.replace(
+          /<link\b([^>]*)\brel="stylesheet"([^>]*)\bhref="([^"]*assets\/index-[^"]+\.css)"([^>]*)>/gi,
+          (match, pre, mid, href, post) => {
+            if (/\bmedia="print"/i.test(match)) return match;
+            const hasCrossorigin = /\bcrossorigin\b/i.test(`${pre}${mid}${post}`);
+            const co = hasCrossorigin ? ' crossorigin' : '';
+            return [
+              `<link rel="preload" as="style"${co} href="${href}" />`,
+              `<link rel="stylesheet"${co} href="${href}" media="print" onload="this.media='all'" data-lh-entry-css="1" />`,
+              `<noscript><link rel="stylesheet"${co} href="${href}" /></noscript>`
+            ].join('\n  ');
+          }
+        );
+      }
+    }
+  };
+}
+
 const isGitHubActions = process.env.GITHUB_ACTIONS === 'true';
 const base = process.env.VITE_BASE_PATH || (process.env.TARGET_HOST === 'firebase' ? '/' : (isGitHubActions ? '/Little-Heroes-G/' : '/'));
 
 export default defineConfig({
-  plugins: [geminiServerPlugin(), pwaPlugin()],
+  plugins: [geminiServerPlugin(), pwaPlugin(), nonBlockingEntryCssPlugin()],
   base,
   build: {
     // Keep AudioWorklet modules as standalone hashed files under dist/assets/
