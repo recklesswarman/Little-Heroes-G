@@ -45,6 +45,12 @@
     box-shadow: 0 0 0 var(--focus-ring-offset) var(--focus-ring-offset-color);
     scroll-margin-block: 5rem;
   }
+
+  input::placeholder,
+  textarea::placeholder {
+    color: var(--color-on-surface-variant);
+    opacity: 1;
+  }
 }
 
 @layer components {
