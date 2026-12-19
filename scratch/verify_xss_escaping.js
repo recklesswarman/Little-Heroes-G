@@ -1728,7 +1728,7 @@ console.log('\n--- 16b. DashboardView hero/pet images, hero numbers, and no doub
   }
   assert(html.includes('Sanctuary Check-In'), 'Pet needs nudge rendered for the image checks');
   assert(!html.includes('javascript:'), 'Unsafe hero avatar URL is not rendered');
-  assert(html.includes('src="https://lh3.googleusercontent.com/'), 'Unsafe hero avatar falls back to the default avatar');
+  assert(html.includes(`src="${KID_AVATARS[0].url}"`), 'Unsafe hero avatar falls back to the default avatar');
   assert(!html.includes('data-xss-canary="pet-avatar'), 'Pet avatar URL with a quote cannot break out of src');
   assert(!html.includes(escapeHtml(petAvatarCanary)), 'Unsafe pet avatar URL is dropped, not just escaped');
   assert(html.includes(escapeHtml('<b data-xss-canary="pet-emoji">🐉</b>')), 'Pet emoji fallback is escaped');
