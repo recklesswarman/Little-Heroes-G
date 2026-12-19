@@ -4269,8 +4269,8 @@ export function attachParentPortalListeners() {
         gameDifficulty: diff,
         coins,
         points,
-        hasCompletedOnboarding: true,
-        onboardingStage: 'first_quest'
+        onboardingStage: 'first_quest',
+        switchToHero: false
       });
 
       isAddKidModalOpen = false;

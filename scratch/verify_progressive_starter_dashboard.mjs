@@ -158,14 +158,16 @@ await test('multi-child household isolates onboardingStage per hero and Parent P
 
   // Parent opens Parent Portal and adds a second child
   store.getState().activeView = 'parent_portal';
-  const sibling = store.addHero({ name: 'Leo', gameDifficulty: 'easy', coins: 50, points: 0 });
-  assert.equal(sibling.hasCompletedOnboarding, true);
+  const sibling = store.addHero({ name: 'Leo', gameDifficulty: 'easy', coins: 50, points: 0, switchToHero: false });
+  assert.equal(sibling.hasCompletedOnboarding, false);
   assert.equal(sibling.onboardingStage, 'first_quest');
   assert.equal(sibling.hasChosenStarterPet, false);
   assert.equal(renderOnboardingWizardModal(), '', 'Wizard must not overlay Parent Portal after adding sibling');
 
-  // Exiting Parent Portal to the new sibling shows starter dashboard with 3 tabs
+  // Exiting Parent Portal and switching to the new sibling -> completing companion picker hands off to starter dashboard with 3 tabs
   store.getState().activeView = 'dashboard';
+  store.switchHero(sibling.id);
+  store.completeOnboarding({ petId: '2' });
   assert.equal(store.getOnboardingStage(), 'first_quest');
   const sibDash = renderDashboardView();
   const sibNav = renderBottomNav();
