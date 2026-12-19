@@ -158,6 +158,12 @@ export function buildCloudStateSnapshot(state, { includeDeletes = true, authorit
     if (key === 'household' && value && typeof value === 'object') {
       const cleanedHh = { ...value };
       delete cleanedHh.lastSync;
+      // Monotonic guard: only write 'completed' to cloud snapshots; omit 'first_quest' so stale devices never regress completed households
+      if (cleanedHh.onboardingStage === 'completed') {
+        cleanedHh.onboardingStage = 'completed';
+      } else {
+        delete cleanedHh.onboardingStage;
+      }
       // Never push empty parentUids/parentEmails that would trip anti-takeover rules on non-parent devices
       if (!Array.isArray(cleanedHh.parentUids) || cleanedHh.parentUids.length === 0) {
         delete cleanedHh.parentUids;

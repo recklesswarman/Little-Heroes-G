@@ -247,6 +247,16 @@ function _sendPetSparks(store, shadow, heroId, pid, amt) {
   });
 }
 
+function _hasAuthoritativeWalletProgress() {
+  const wallets = walletService.getAllWallets?.() || {};
+  return Object.values(wallets).some((w) => w && (
+    Number(w.heroLevel) > 1 ||
+    Number(w.balances?.HABIT_TOKENS) > 0 ||
+    Number(w.balances?.GOLD_POINTS) > 0 ||
+    Number(w.balances?.HERO_XP) > 0
+  ));
+}
+
 // Every kid on this device shows the server's balances, levels and owned items.
 // The household copy of the kids stops at the switch, so anything read from it
 // (a cloud sync, a reload) is put right here.
@@ -310,6 +320,13 @@ export function attachLedgerBridge(store) {
         store.state.pendingApprovals = livePending.map((req) => legacyApprovalFromServer(req, store));
       }
 
+      if (typeof store.reconcileOnboardingStage === 'function') {
+        store.reconcileOnboardingStage({
+          incomingStage: _hasAuthoritativeWalletProgress() ? 'completed' : null,
+          persist: true
+        });
+      }
+
       if (typeof store.notify === 'function') {
         store.notify();
       }
@@ -365,6 +382,12 @@ export function attachLedgerBridge(store) {
         this.notify = origNotify;
       }
       _projectBalances(this);
+      if (typeof this.reconcileOnboardingStage === 'function') {
+        this.reconcileOnboardingStage({
+          incomingStage: _hasAuthoritativeWalletProgress() ? 'completed' : null,
+          persist: true
+        });
+      }
       if (notifyRequested && typeof this.notify === 'function') {
         this.notify();
       }
