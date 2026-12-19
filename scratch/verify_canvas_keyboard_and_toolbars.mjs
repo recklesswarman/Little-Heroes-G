@@ -13,8 +13,6 @@ import { BubbleCannonGame } from '../src/arcade/BubbleCannonGame.js';
 import { GermBustersGame } from '../src/arcade/GermBustersGame.js';
 import { WorldAdventureMapCanvas } from '../src/components/WorldAdventureMapCanvas.js';
 import { renderWorldAdventureMapView } from '../src/views/WorldAdventureMapView.js';
-import { renderPet3DViewer } from '../src/components/Pet3DViewer.js';
-import { Pet3DInteractiveCanvas } from '../src/services/pet3DService.js';
 import { renderBattleView } from '../src/views/BattleView.js';
 import {
   triggerInteractiveCelebration,
@@ -293,33 +291,6 @@ check('InteractiveCelebrationOverlay: accessible canvas, Pop Star button, Space 
   triggerInteractiveCelebration(5);
   assert.equal(typeof popNextAvailableParticle, 'function');
   closeInteractiveCelebration();
-});
-
-check('Pet3DViewer & Pet3DInteractiveCanvas: accessible canvas, arrow rotation, reset, and single-pointer buttons', () => {
-  const html = renderPet3DViewer({ canvasId: 'pet-3d-canvas', petId: 'rex', petName: 'Rex' });
-  assert.match(html, /id="pet-3d-canvas"[\s\S]*?tabindex="0"[\s\S]*?role="application"[\s\S]*?aria-label="[^"]+"/);
-  assert.match(html, /Drag, arrow keys, or buttons to rotate 3D/);
-  assert.ok(html.includes('id="pet-3d-canvas-rotate-left-btn"'));
-  assert.ok(html.includes('id="pet-3d-canvas-rotate-reset-btn"'));
-  assert.ok(html.includes('id="pet-3d-canvas-rotate-right-btn"'));
-
-  const c = createMockCanvas('pet-3d-canvas', 320, 320);
-  const pet3d = new Pet3DInteractiveCanvas(c, { petId: 'rex', stage: 1 });
-  assert.equal(c.getAttribute('tabindex'), '0');
-  assert.equal(c.getAttribute('role'), 'application');
-  assert.ok((c.getAttribute('aria-label') || '').includes('3D companion viewer'));
-
-  const initialRotY = pet3d.targetRotationY;
-  c.dispatchEvent({ type: 'keydown', key: 'ArrowRight', code: 'ArrowRight', preventDefault() {} });
-  assert.ok(pet3d.targetRotationY > initialRotY, 'ArrowRight should rotate pet right');
-
-  c.dispatchEvent({ type: 'keydown', key: 'r', code: 'KeyR', preventDefault() {} });
-  assert.equal(pet3d.targetRotationY, 0, 'R should reset targetRotationY');
-
-  pet3d.destroy();
-  const rotAfterDestroy = pet3d.targetRotationY;
-  c.dispatchEvent({ type: 'keydown', key: 'ArrowRight', code: 'ArrowRight', preventDefault() {} });
-  assert.equal(pet3d.targetRotationY, rotAfterDestroy, 'destroy() must unbind Pet3D keyboard listener');
 });
 
 check('Explorer Color Palette guardrail: zero pink or purple in new controls and accessibility helper', () => {

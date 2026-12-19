@@ -560,7 +560,7 @@ export function attachHouseholdLinkModalListeners() {
         ${renderIcon('sync', { className: 'text-xs animate-spin' })}
         Verifying...
       `;
-      const res = await firestoreSync.syncNow();
+      const res = await firestoreSync.syncNow({ force: true });
       forceSyncBtn.disabled = false;
 
       if (res && res.verified) {
