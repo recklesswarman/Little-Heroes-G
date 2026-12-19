@@ -40,7 +40,15 @@ registerCatalog('worldMap', {
 registerCatalog('dynamicWaypoints', dynamicWaypointsMod);
 import { WorldAdventureMapCanvas } from '../components/WorldAdventureMapCanvas.js';
 import { ADVENTURE_GAMES, getGameChallenges, shuffleChallenges, createAdaptiveGameSession } from '../data/learningGamesData.js';
-import { getSkillKey } from '../services/adaptiveMasteryEngine.js';
+import {
+  getSkillKey,
+  getDomainForGame,
+  getSkillRecord,
+  rankMathSims,
+  LETTER_SOUNDS_STANDARDS
+} from '../services/adaptiveMasteryEngine.js';
+import { PHET_SIMS } from '../../shared/phetSims.js';
+import { defaultReadingLevelForHero } from '../../shared/storyweaver/library.js';
 import { STANDARD_DESCRIPTIONS } from '../data/gradeLevelSkillsData.js';
 import { geminiLiveService } from '../services/geminiLiveService.js';
 import { renderRexAvatarSvg } from '../components/LiveRexWidget.js';
@@ -56,6 +64,18 @@ let activeChallengeSet = null;
 let activeAdaptiveSession = null;
 let selectedModalWaypoint = null;
 let selectedModalLandmark = null;
+
+if (typeof store.onHeroSwitch === 'function') {
+  store.onHeroSwitch(() => {
+    stopReadAlong();
+    activeMiniGame = null;
+    currentMiniGameIdx = 0;
+    activeChallengeSet = null;
+    activeAdaptiveSession = null;
+    selectedModalWaypoint = null;
+    selectedModalLandmark = null;
+  });
+}
 
 export function renderWorldAdventureMapView() {
   const state = store.getState();
@@ -80,12 +100,14 @@ export function renderWorldAdventureMapView() {
     if (requestedGame) {
       activeMiniGame = requestedGame;
       currentMiniGameIdx = 0;
+      const effectiveDiff = store.getEffectiveDifficulty(hero?.id, getDomainForGame(requestedGame));
       activeAdaptiveSession = createAdaptiveGameSession(
         requestedGame,
-        kidDifficulty,
+        effectiveDiff,
         store.getHeroGameProgress(hero?.id),
         { autoAdaptive: store.isHeroAutoAdaptive(hero?.id) }
       );
+      activeAdaptiveSession.heroId = hero?.id || null;
       activeChallengeSet = activeAdaptiveSession.queue;
     }
   }
@@ -285,6 +307,26 @@ function renderAdaptiveMasteryHub(hero) {
   const gradeAlignedIds = new Set(ADVENTURE_GAMES.filter(g => g.gradeAligned).map(g => g.id));
   const realms = (recData?.realms || []).filter((r) => gradeAlignedIds.has(r.gameId) || !r.gradeAligned);
   const autoAdaptive = store.isHeroAutoAdaptive(hero?.id);
+  const progress = store.getHeroGameProgress(hero?.id);
+  const now = Date.now();
+
+  const recDomain = recommended?.domain || 'general';
+  const recDomainLabel = recDomain === 'math' ? 'MATH TIER' : recDomain === 'reading' ? 'READING TIER' : 'QUEST TIER';
+  const recTierLabel = String(recommended?.effectiveTier || store.getEffectiveDifficulty(hero?.id, recDomain)).toUpperCase();
+
+  // Matched Practice Labs & Reading summaries
+  const mathTier = store.getEffectiveDifficulty(hero?.id, 'math');
+  const rankedSims = rankMathSims(PHET_SIMS, progress, mathTier, { autoAdaptive, now });
+  const topSim = rankedSims[0] || PHET_SIMS[0];
+  const practicedLettersCount = Array.isArray(hero?.practicedLetters) ? hero.practicedLetters.length : 0;
+  const phonicsDue = LETTER_SOUNDS_STANDARDS.some((code) => {
+    const rec = getSkillRecord(progress, code);
+    return (rec.nr > 0 && rec.nr <= now) || (rec.a > 0 && rec.m < 65);
+  });
+  const readingTier = store.getEffectiveDifficulty(hero?.id, 'reading');
+  const matchedBookLevel = autoAdaptive && progress.tiers?.reading
+    ? (readingTier === 'easy' ? 1 : readingTier === 'hard' ? 3 : 2)
+    : defaultReadingLevelForHero(hero);
 
   // Compute SVG ring dashoffset for 2*pi*26 = 163.36
   const recPct = recommended ? recommended.masteryPercent : 0;
@@ -312,6 +354,9 @@ function renderAdaptiveMasteryHub(hero) {
           Recommended Next Quest
         </span>
         <div class="flex flex-wrap items-center gap-2">
+          <span data-domain-tier-badge class="bg-amber-500/15 border border-amber-400/40 text-amber-300 text-[11px] font-extrabold tracking-wide uppercase px-2.5 py-0.5 rounded-full">
+            ${recDomainLabel}: ${escapeHtml(recTierLabel)}
+          </span>
           <span class="bg-cyan-500/15 border border-cyan-400/40 text-cyan-300 text-[11px] font-extrabold tracking-wide uppercase px-2.5 py-0.5 rounded-full">
             ${autoAdaptive ? 'AUTO-ADAPTIVE' : 'MANUAL LEVEL'}
           </span>
@@ -351,7 +396,7 @@ function renderAdaptiveMasteryHub(hero) {
           <span class="sm:hidden inline-flex items-center px-3 py-1 rounded-full bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 text-xs font-extrabold">
             ${recPct}% Mastery
           </span>
-          <button type="button" data-launch-game="${recommended.gameId}" class="w-full sm:w-auto inline-flex items-center justify-center gap-2.5 bg-[#22c55e] hover:bg-[#16a34a] active:scale-[0.99] text-[#052e16] font-headline font-extrabold text-sm sm:text-base px-6 py-3.5 rounded-2xl transition-all shadow-lg shadow-emerald-500/20 cursor-pointer">
+          <button type="button" data-launch-game="${recommended.gameId}" class="w-full sm:w-auto min-h-[44px] inline-flex items-center justify-center gap-2.5 bg-[#22c55e] hover:bg-[#16a34a] active:scale-[0.99] text-[#052e16] font-headline font-extrabold text-sm sm:text-base px-6 py-3.5 rounded-2xl transition-all shadow-lg shadow-emerald-500/20 cursor-pointer">
             ${renderIcon('play_circle', { className: 'text-xl', filled: true })}
             <span>Play Adaptive Quest</span>
           </button>
@@ -359,6 +404,57 @@ function renderAdaptiveMasteryHub(hero) {
       </div>
     </section>
     ` : ''}
+
+    <!-- MATCHED PRACTICE LABS & READING ROW -->
+    <section class="space-y-3" data-purpose="matched-practice-labs">
+      <h2 class="font-headline text-base sm:text-lg font-bold text-white">Matched Practice Labs &amp; Reading</h2>
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <article class="bg-[#131d2e] border border-slate-800 hover:border-emerald-500/40 rounded-2xl p-4 flex flex-col justify-between gap-4 transition-colors">
+          <div>
+            <div class="flex items-start justify-between gap-2">
+              <h3 class="font-headline text-sm font-bold text-white">Math Lab: ${escapeHtml(topSim.title)}</h3>
+              <span class="shrink-0 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-500/40">
+                ${autoAdaptive ? 'Recommended' : escapeHtml(topSim.grade)}
+              </span>
+            </div>
+            <p class="text-xs text-slate-400 mt-1.5">Practice ${escapeHtml(topSim._focusStandard || 'K.CC.B.5')} hands-on</p>
+          </div>
+          <button type="button" data-open-view="math_lab" class="w-full min-h-[44px] py-2 px-3 rounded-xl bg-[#0d1526] hover:bg-emerald-500/15 border border-slate-700 hover:border-emerald-500/50 text-xs font-bold text-emerald-300 transition-colors cursor-pointer">
+            Open Lab
+          </button>
+        </article>
+
+        <article class="bg-[#131d2e] border border-slate-800 hover:border-amber-500/40 rounded-2xl p-4 flex flex-col justify-between gap-4 transition-colors">
+          <div>
+            <div class="flex items-start justify-between gap-2">
+              <h3 class="font-headline text-sm font-bold text-white">Letter Sounds</h3>
+              <span class="shrink-0 px-2 py-0.5 rounded-full text-[10px] font-bold ${phonicsDue || practicedLettersCount < 26 ? 'bg-amber-500/15 text-amber-300 border border-amber-500/40' : 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/40'}">
+                ${phonicsDue ? 'Due Review' : practicedLettersCount < 26 ? 'Practice' : 'Ready'}
+              </span>
+            </div>
+            <p class="text-xs text-slate-400 mt-1.5">${practicedLettersCount} of 26 practiced · ${practicedLettersCount < 26 ? 'Focus on unpracticed letters' : 'Ready for phonics quiz'}</p>
+          </div>
+          <button type="button" data-open-view="letter_sounds" class="w-full min-h-[44px] py-2 px-3 rounded-xl bg-[#0d1526] hover:bg-amber-500/15 border border-slate-700 hover:border-amber-500/50 text-xs font-bold text-amber-300 transition-colors cursor-pointer">
+            Open Cards
+          </button>
+        </article>
+
+        <article class="bg-[#131d2e] border border-slate-800 hover:border-cyan-500/40 rounded-2xl p-4 flex flex-col justify-between gap-4 transition-colors">
+          <div>
+            <div class="flex items-start justify-between gap-2">
+              <h3 class="font-headline text-sm font-bold text-white">Picture Book Library</h3>
+              <span class="shrink-0 px-2 py-0.5 rounded-full text-[10px] font-bold bg-cyan-500/15 text-cyan-300 border border-cyan-500/40">
+                Level ${matchedBookLevel} Matched
+              </span>
+            </div>
+            <p class="text-xs text-slate-400 mt-1.5">Stories matched to your reading tier</p>
+          </div>
+          <button type="button" data-open-view="story_library" class="w-full min-h-[44px] py-2 px-3 rounded-xl bg-[#0d1526] hover:bg-cyan-500/15 border border-slate-700 hover:border-cyan-500/50 text-xs font-bold text-cyan-300 transition-colors cursor-pointer">
+            Open Books
+          </button>
+        </article>
+      </div>
+    </section>
 
     <!-- YOUR MASTERY REALMS 3-COLUMN GRID -->
     <section class="space-y-4 pt-1" data-purpose="mastery-realms-section">
@@ -1116,6 +1212,17 @@ export function attachWorldAdventureMapListeners() {
     });
   }
 
+  // Matched Practice Labs & Reading quick links
+  document.querySelectorAll('[data-open-view]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const targetView = btn.getAttribute('data-open-view');
+      if (targetView) {
+        Sound.click();
+        store.navigate(targetView);
+      }
+    });
+  });
+
   // 5. Mini-game launcher (uses adaptive mastery engine & spaced-repetition router)
   document.querySelectorAll('[data-launch-game]').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -1124,15 +1231,16 @@ export function attachWorldAdventureMapListeners() {
       if (game) {
         Sound.click();
         const hero = store.getState().selectedHero;
-        const kidDiff = hero?.gameDifficulty || 'medium';
+        const effectiveDiff = store.getEffectiveDifficulty(hero?.id, getDomainForGame(game));
         activeMiniGame = game;
         currentMiniGameIdx = 0;
         activeAdaptiveSession = createAdaptiveGameSession(
           game,
-          kidDiff,
+          effectiveDiff,
           store.getHeroGameProgress(hero?.id),
           { autoAdaptive: store.isHeroAutoAdaptive(hero?.id) }
         );
+        activeAdaptiveSession.heroId = hero?.id || null;
         activeChallengeSet = activeAdaptiveSession.queue;
         store.notify();
       }
@@ -1142,7 +1250,8 @@ export function attachWorldAdventureMapListeners() {
   // Read-Along: the child reads a sentence out loud; the panel calls back on misses and passes.
   if (activeMiniGame?.mode === 'read-along') {
     const hero = store.getState().selectedHero;
-    const kidDiff = activeAdaptiveSession?.currentTier || hero?.gameDifficulty || 'medium';
+    const kidDiff = activeAdaptiveSession?.currentTier
+      || store.getEffectiveDifficulty(hero?.id, getDomainForGame(activeMiniGame));
     const currentChallenge = activeAdaptiveSession
       ? activeAdaptiveSession.getCurrentChallenge()
       : (activeChallengeSet || getGameChallenges(activeMiniGame, kidDiff))[currentMiniGameIdx];
@@ -1152,25 +1261,33 @@ export function attachWorldAdventureMapListeners() {
       onResult: (res) => {
         if (!activeMiniGame || !currentChallenge) return;
         const skillKey = currentChallenge._skillKey || getSkillKey(activeMiniGame, currentChallenge);
+        const sessionHeroId = activeAdaptiveSession?.heroId || hero?.id || store.getState().selectedHero?.id || null;
         if (!res.passed) {
-          activeAdaptiveSession?.recordWrongAnswer();
-          store.recordSkillAttempt({ skillKey, firstTryCorrect: false, missedCount: 1 });
+          const miss = activeAdaptiveSession?.recordWrongAnswer();
+          if (miss?.steppedDown) {
+            store.recordDomainTierShift(sessionHeroId, getDomainForGame(activeMiniGame), activeAdaptiveSession.currentTier);
+          }
+          store.recordSkillAttempt({ skillKey, firstTryCorrect: false, missedCount: 1, heroId: sessionHeroId });
         }
       },
       onPass: (passInfo = {}) => {
         if (!activeMiniGame) return;
         const game = activeMiniGame;
+        const sessionHeroId = activeAdaptiveSession?.heroId || hero?.id || store.getState().selectedHero?.id || null;
         if (activeAdaptiveSession) {
           const outcome = activeAdaptiveSession.recordCorrectAnswer();
+          if (outcome.promoted) {
+            store.recordDomainTierShift(sessionHeroId, getDomainForGame(game), activeAdaptiveSession.currentTier);
+          }
           if (outcome.firstTry || passInfo.firstTry) {
-            store.recordSkillAttempt({ skillKey: outcome.skillKey, firstTryCorrect: true });
+            store.recordSkillAttempt({ skillKey: outcome.skillKey, firstTryCorrect: true, heroId: sessionHeroId });
           }
           currentMiniGameIdx = activeAdaptiveSession.index;
           if (!outcome.done) {
             store.notify();
             return;
           }
-          store.recordAdventureGameMastery(game.id, outcome.score, outcome.maxScore);
+          store.recordAdventureGameMastery(game.id, outcome.score, outcome.maxScore, sessionHeroId);
         } else {
           const challenges = activeChallengeSet || getGameChallenges(game, kidDiff);
           if (currentMiniGameIdx + 1 < challenges.length) {
@@ -1178,7 +1295,7 @@ export function attachWorldAdventureMapListeners() {
             store.notify();
             return;
           }
-          store.recordAdventureGameMastery(game.id, challenges.length, challenges.length);
+          store.recordAdventureGameMastery(game.id, challenges.length, challenges.length, sessionHeroId);
         }
         store.awardWorldMapRewards(25, 20, `world_read_along_${game.id || 'realm'}`);
         activeMiniGame = null;
@@ -1206,16 +1323,19 @@ export function attachWorldAdventureMapListeners() {
     btn.addEventListener('click', () => {
       if (!activeMiniGame) return;
       const hero = store.getState().selectedHero;
-      const kidDiff = hero?.gameDifficulty || 'medium';
+      const effectiveDiff = store.getEffectiveDifficulty(hero?.id, getDomainForGame(activeMiniGame));
       if (!activeAdaptiveSession) {
         activeAdaptiveSession = createAdaptiveGameSession(
           activeMiniGame,
-          kidDiff,
+          effectiveDiff,
           store.getHeroGameProgress(hero?.id),
           { autoAdaptive: store.isHeroAutoAdaptive(hero?.id) }
         );
+        activeAdaptiveSession.heroId = hero?.id || null;
         activeChallengeSet = activeAdaptiveSession.queue;
       }
+      const sessionSnapshot = activeAdaptiveSession;
+      const sessionHeroId = sessionSnapshot?.heroId || hero?.id || store.getState().selectedHero?.id || null;
       const challenge = activeAdaptiveSession.getCurrentChallenge();
       const optIdx = parseInt(btn.getAttribute('data-opt-idx'), 10);
 
@@ -1225,18 +1345,21 @@ export function attachWorldAdventureMapListeners() {
         btn.classList.add('bg-emerald-500/20', 'border-emerald-400');
 
         const outcome = activeAdaptiveSession.recordCorrectAnswer();
+        if (outcome.promoted) {
+          store.recordDomainTierShift(sessionHeroId, getDomainForGame(activeMiniGame), activeAdaptiveSession.currentTier);
+        }
         if (outcome.firstTry) {
-          store.recordSkillAttempt({ skillKey: outcome.skillKey, firstTryCorrect: true });
+          store.recordSkillAttempt({ skillKey: outcome.skillKey, firstTryCorrect: true, heroId: sessionHeroId });
         }
         currentMiniGameIdx = activeAdaptiveSession.index;
 
         setTimeout(() => {
-          if (!activeMiniGame) return;
+          if (!activeMiniGame || activeAdaptiveSession !== sessionSnapshot) return;
           if (!outcome.done) {
             store.notify();
           } else {
             const gId = activeMiniGame.id || 'realm';
-            store.recordAdventureGameMastery(gId, outcome.score, outcome.maxScore);
+            store.recordAdventureGameMastery(gId, outcome.score, outcome.maxScore, sessionHeroId);
             store.awardWorldMapRewards(25, 20, `world_quiz_${gId}`);
             activeMiniGame = null;
             currentMiniGameIdx = 0;
@@ -1253,7 +1376,10 @@ export function attachWorldAdventureMapListeners() {
       } else {
         Sound.wrongAnswer();
         const miss = activeAdaptiveSession.recordWrongAnswer();
-        store.recordSkillAttempt({ skillKey: miss.skillKey, firstTryCorrect: false, missedCount: 1 });
+        if (miss?.steppedDown) {
+          store.recordDomainTierShift(sessionHeroId, getDomainForGame(activeMiniGame), activeAdaptiveSession.currentTier);
+        }
+        store.recordSkillAttempt({ skillKey: miss.skillKey, firstTryCorrect: false, missedCount: 1, heroId: sessionHeroId });
         btn.classList.add('border-amber-400', 'text-amber-300', 'animate-shake');
         if (miss?.hint) {
           announceStatus(`Rex's hint: ${miss.hint}`, { politeness: 'polite' });
