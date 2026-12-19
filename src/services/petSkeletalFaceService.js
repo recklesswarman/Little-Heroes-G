@@ -172,9 +172,19 @@ export class PetSkeletalFaceCanvas extends AnimatedCanvasBase {
     this.initAnimationLoop({
       maxDt: 32,
       unit: 'ms',
+      pauseOnReducedMotion: true,
       onFrame: (dt) => {
         this.time += dt * 0.002;
         this.update(dt);
+        this.render();
+      },
+      onStaticFrame: () => {
+        this.bones.head.y = 0;
+        this.bones.eyelids.left = this.bones.eyelids.squint;
+        this.bones.eyelids.right = this.bones.eyelids.squint;
+        this.bones.jaw.open = this.bones.jaw.targetOpen;
+        this.dragOffsetX = this.targetDragX;
+        this.dragOffsetY = this.targetDragY;
         this.render();
       }
     });
@@ -202,6 +212,13 @@ export class PetSkeletalFaceCanvas extends AnimatedCanvasBase {
   setPet(petId) {
     this.petId = petId;
     this.profile = getPetFaceProfile(petId);
+    this.renderIfPaused();
+  }
+
+  renderIfPaused() {
+    if (this.animationLoop && !this.isRunning) {
+      this.animationLoop.renderFrame();
+    }
   }
 
   // -------------------------------------------------------------------------
@@ -249,6 +266,7 @@ export class PetSkeletalFaceCanvas extends AnimatedCanvasBase {
     this.bones.jaw.shape = 'neutral';
     this.bones.eyebrows.height = 0;
     this.bones.eyebrows.tilt = 0;
+    this.renderIfPaused();
   }
 
   advanceSpeechSyllable() {
@@ -274,6 +292,7 @@ export class PetSkeletalFaceCanvas extends AnimatedCanvasBase {
       this.bones.ears.velocityLeft += (Math.random() - 0.5) * 0.15;
       this.bones.ears.velocityRight += (Math.random() - 0.5) * 0.15;
     }
+    this.renderIfPaused();
   }
 
   // -------------------------------------------------------------------------
@@ -306,10 +325,13 @@ export class PetSkeletalFaceCanvas extends AnimatedCanvasBase {
       Sound.chirp();
     }
 
+    this.renderIfPaused();
+
     setTimeout(() => {
       this.bones.eyelids.squint = 0;
       this.bones.eyebrows.height = 0;
       this.bones.eyebrows.tilt = 0;
+      this.renderIfPaused();
     }, 900);
   }
 
@@ -324,11 +346,14 @@ export class PetSkeletalFaceCanvas extends AnimatedCanvasBase {
       Sound.rubberPop();
     }
 
+    this.renderIfPaused();
+
     setTimeout(() => {
       this.bones.cheeks.squish = 0;
       this.bones.cheeks.blush = 0.65;
       this.bones.jaw.targetOpen = 0;
       this.bones.jaw.shape = 'neutral';
+      this.renderIfPaused();
     }, 750);
   }
 
@@ -339,6 +364,7 @@ export class PetSkeletalFaceCanvas extends AnimatedCanvasBase {
     this.bones.head.tilt = (dx / 50) * 0.25;
     this.bones.ears.targetAngleLeft = (dx / 50) * 0.4;
     this.bones.ears.targetAngleRight = (dx / 50) * 0.4;
+    this.renderIfPaused();
   }
 
   releaseDrag() {
@@ -350,6 +376,7 @@ export class PetSkeletalFaceCanvas extends AnimatedCanvasBase {
     if (typeof Sound.boing === 'function') {
       Sound.boing();
     }
+    this.renderIfPaused();
   }
 
   // -------------------------------------------------------------------------
