@@ -90,30 +90,32 @@ assert.match(
   /class="[^"]*\badmin-school-days-btn\b[^"]*\btouch-target-min\b/,
   'ParentPortalView.js must apply .touch-target-min to .admin-school-days-btn'
 );
+
+const studioSrc = read('src/views/ParentStudioView.js');
 assert.match(
-  parentSrc,
+  studioSrc,
   /class="[^"]*\bstudio-edit-chip\b[^"]*\btouch-target-min\b/,
-  'ParentPortalView.js must apply .touch-target-min to .studio-edit-chip'
+  'ParentStudioView.js must apply .touch-target-min to .studio-edit-chip'
 );
 assert.match(
-  parentSrc,
+  studioSrc,
   /class="[^"]*\bstudio-dye-btn\b[^"]*\btouch-target-expand\b/,
-  'ParentPortalView.js must apply .touch-target-expand to .studio-dye-btn'
+  'ParentStudioView.js must apply .touch-target-expand to .studio-dye-btn'
 );
 assert.match(
-  parentSrc,
+  studioSrc,
   /class="[^"]*\bstudio-pose-btn\b[^"]*\btouch-target-min\b/,
-  'ParentPortalView.js must apply .touch-target-min to .studio-pose-btn'
+  'ParentStudioView.js must apply .touch-target-min to .studio-pose-btn'
 );
 assert.match(
-  parentSrc,
+  studioSrc,
   /class="[^"]*\bstudio-boss-duration-btn\b[^"]*\btouch-target-min\b/,
-  'ParentPortalView.js must apply .touch-target-min to .studio-boss-duration-btn'
+  'ParentStudioView.js must apply .touch-target-min to .studio-boss-duration-btn'
 );
 assert.match(
-  parentSrc,
+  studioSrc,
   /class="[^"]*\bstudio-boss-attack-btn\b[^"]*\btouch-target-min\b/,
-  'ParentPortalView.js must apply .touch-target-min to .studio-boss-attack-btn'
+  'ParentStudioView.js must apply .touch-target-min to .studio-boss-attack-btn'
 );
 
 const hqSrc = read('src/views/HeroHQView.js');

@@ -520,10 +520,10 @@ export async function runPlaywrightTargetSizeAudit(options = {}) {
           const ppRes = await auditScreen(page, `${vp.name}: /parent-portal`, allFailures);
           summary.push({ label: `${vp.name}: /parent-portal`, ...ppRes });
 
-          // Open "Chores & Rewards" group to access Tasks and 3D Studio tabs
-          const choresGroupBtn = page.locator('button[data-admin-group="chores"]');
-          if (await choresGroupBtn.isVisible().catch(() => false)) {
-            await choresGroupBtn.click();
+          // Open "Family & Chores" domain to access Tasks tab
+          const familyDomainBtn = page.locator('#admin-domain-family, button[data-admin-domain="family"], button[data-admin-group="chores"]').first();
+          if (await familyDomainBtn.isVisible().catch(() => false)) {
+            await familyDomainBtn.click();
             await page.waitForTimeout(350);
           }
 
@@ -536,13 +536,14 @@ export async function runPlaywrightTargetSizeAudit(options = {}) {
             summary.push({ label: `${vp.name}: /parent-portal (tasks)`, ...tasksRes });
           }
 
-          // Switch to 3D Studio tab to verify .studio-dye-btn, .studio-pose-btn, etc.
-          const studioTab = page.locator('#admin-tab-studio');
-          if (await studioTab.isVisible().catch(() => false)) {
-            await studioTab.click();
+          // Open lazy-loaded 3D Studio route (/parent-studio) to verify .studio-dye-btn, .studio-pose-btn, etc.
+          const studioLaunchBtn = page.locator('#admin-open-studio-header-btn, #admin-tab-studio').first();
+          if (await studioLaunchBtn.isVisible().catch(() => false)) {
+            await studioLaunchBtn.click();
+            await page.waitForSelector('.studio-dye-btn, .studio-pose-btn, .studio-category-pill', { timeout: 15_000 }).catch(() => null);
             await page.waitForTimeout(450);
-            const studioRes = await auditScreen(page, `${vp.name}: /parent-portal (studio)`, allFailures);
-            summary.push({ label: `${vp.name}: /parent-portal (studio)`, ...studioRes });
+            const studioRes = await auditScreen(page, `${vp.name}: /parent-studio`, allFailures);
+            summary.push({ label: `${vp.name}: /parent-studio`, ...studioRes });
 
             // Check dye swatch spacing / non-overlap including scaled active swatch
             const dyeOverlap = await page.evaluate(() => {
