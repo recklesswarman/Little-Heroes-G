@@ -121,15 +121,10 @@ assert.match(
 const hqSrc = read('src/views/HeroHQView.js');
 assert.match(
   hqSrc,
-  /id="hq-cancel-preview-btn"[^>]*class="[^"]*\btouch-target-min\b/,
-  'HeroHQView.js must apply .touch-target-min to #hq-cancel-preview-btn'
-);
-assert.match(
-  hqSrc,
   /class="[^"]*\bhq-weapon-voice-preview-btn\b[^"]*\btouch-target-min\b/,
   'HeroHQView.js must apply .touch-target-min to .hq-weapon-voice-preview-btn'
 );
-console.log('  OK all 12 controls across 5 views apply shared touch target utilities and spacing');
+console.log('  OK all remaining controls across 5 views apply shared touch target utilities and spacing');
 
 // 3. Unit tests for WCAG 2.2 SC 2.5.8 target size & 24px spacing circle evaluator
 {

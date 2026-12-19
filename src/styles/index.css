@@ -620,6 +620,7 @@ button:not(.no-squish):not(.stretched-action):not(:disabled):not([aria-disabled=
 
 
 
+
 /* Easy-reading mode (per kid, toggled in Parent Portal > Kids).
    Atkinson Hyperlegible (Braille Institute, SIL Open Font License) keeps
    look-alike letters such as b/d, I/l/1 and O/0 clearly different, which
@@ -663,7 +664,7 @@ html.reduced-motion-mode {
   scroll-behavior: auto !important;
 }
 
-html.reduced-motion-mode :is(.animate-float, .animate-pulse-glow, .animate-bounce-slow, .animate-coin, .animate-idle-bob, .glow-effect, .animate-bounce, .animate-ping) {
+html.reduced-motion-mode :is(.animate-float, .animate-pulse-glow, .animate-bounce-slow, .animate-coin, .animate-idle-bob, .glow-effect, .animate-bounce, .animate-ping, .hq-pet-napping, .hq-pet-bouncing) {
   animation: none !important;
 }
 
@@ -680,7 +681,7 @@ html.reduced-motion-mode :is(.chunky-btn, .chunky-btn-sm, .chunky-btn-lg, .chunk
     scroll-behavior: auto !important;
   }
 
-  html:not(.motion-allowed) :is(.animate-float, .animate-pulse-glow, .animate-bounce-slow, .animate-coin, .animate-idle-bob, .glow-effect, .animate-bounce, .animate-ping) {
+  html:not(.motion-allowed) :is(.animate-float, .animate-pulse-glow, .animate-bounce-slow, .animate-coin, .animate-idle-bob, .glow-effect, .animate-bounce, .animate-ping, .hq-pet-napping, .hq-pet-bouncing) {
     animation: none !important;
   }
 
