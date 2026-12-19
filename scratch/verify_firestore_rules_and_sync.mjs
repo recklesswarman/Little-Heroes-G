@@ -127,20 +127,20 @@ if (auth) {
 
 
 // -----------------------------------------------------------------------------
-// SUITE 3: 78-Key Store State & Cloud Snapshot Schema Compliance
+// SUITE 3: 77-Key Store State & Cloud Snapshot Schema Compliance
 // -----------------------------------------------------------------------------
-console.log('\n📊 --- Suite 3: 78-Key Store State & Cloud Snapshot Schema Compliance ---');
+console.log('\n📊 --- Suite 3: 77-Key Store State & Cloud Snapshot Schema Compliance ---');
 
 const { store } = await import('../src/state/store.js');
 const state = store.getState();
 const stateKeys = Object.keys(state);
 
-check(stateKeys.length === 78, `Store state contains exactly 78 schema keys (found: ${stateKeys.length})`);
+check(stateKeys.length === 77, `Store state contains exactly 77 schema keys (found: ${stateKeys.length})`);
 
 const requiredKeys = [
   'isAuthenticated', 'isAuthReady', 'isHouseholdConfigured', 'householdSetupStep',
   'isDeviceRevoked', 'revokedDeviceIds', 'activeView', 'previousView',
-  'selectedPetDetailId', 'selectedAdventureGameId', 'parentCustomWeapons',
+  'selectedAdventureGameId', 'parentCustomWeapons',
   'parentCustomGear', 'parentCustomFurniture', 'parentCustomToys', 'parentCustomFood',
   'parentCustomBosses', 'selectedBossId', 'pendingGiftCrates', 'pendingBounties',
   'activeUnboxingCrateId', 'heroForge', 'bossColosseum', 'petSanctuary',
@@ -171,7 +171,7 @@ for (const key of requiredKeys) {
     missingKeys.push(key);
   }
 }
-check(allRequiredPresent, `All 78 required schema keys are present in store.state (missing: ${missingKeys.join(', ') || 'none'})`);
+check(allRequiredPresent, `All 77 required schema keys are present in store.state (missing: ${missingKeys.join(', ') || 'none'})`);
 
 // Verify transient key exclusion from cloud snapshot
 const transientKeys = [

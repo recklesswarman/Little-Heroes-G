@@ -237,7 +237,7 @@ const testFiles = [
   'scratch/verify_viewport_zoom.mjs',
   // Admin controls moved from kid TopHeader to Parent Portal & HouseholdLinkModal parent lock guard:
   'scratch/verify_admin_controls_parent_portal.mjs',
-  // Pet ownership store guard & inline Habit Coin unlock in PetDetailView and PetSanctuaryView:
+  // Pet ownership store guard & inline Habit Coin unlock in PetSanctuaryView:
   'scratch/verify_pet_store_guard_inline_unlock.mjs',
   // AudioWorklet off-thread DSP live voice capture pipeline:
   'scratch/verify_audioworklet_live_capture.mjs',
