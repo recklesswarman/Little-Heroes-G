@@ -290,10 +290,15 @@ async function run() {
     assert.equal(byEventOutcome('passkey_remove', 'allowed').length, 1, 'passkey removal audited');
 
     // Verify 90-day expireAt TTL and zero secret leakage across all audit docs & logs
-    // Exclude randomly generated Firestore document IDs so a 4-digit PIN cannot false-positive on an auto-ID.
+    // Exclude randomly generated Firestore document IDs and requestId/latencyMs so a 4-digit PIN cannot false-positive.
     const docsWithoutId = docs.map(({ id: _docId, ...rest }) => rest);
+    const logsWithoutRandomMeta = capturedLogs.map((entry) => {
+      if (!entry || typeof entry.payload !== 'object' || entry.payload === null) return entry;
+      const { requestId: _requestId, latencyMs: _latencyMs, ...payloadRest } = entry.payload;
+      return { ...entry, payload: payloadRest };
+    });
     const serializedDocs = JSON.stringify(docsWithoutId);
-    const serializedLogs = JSON.stringify(capturedLogs);
+    const serializedLogs = JSON.stringify(logsWithoutRandomMeta);
     assert.ok(!serializedDocs.includes(FIRST_PIN), 'audit docs must never contain raw first PIN');
     assert.ok(!serializedDocs.includes(SECOND_PIN), 'audit docs must never contain raw second PIN');
     assert.ok(!serializedLogs.includes(FIRST_PIN), 'structured logs must never contain raw first PIN');
