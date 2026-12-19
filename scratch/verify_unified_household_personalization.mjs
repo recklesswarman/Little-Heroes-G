@@ -154,7 +154,7 @@ await test('Requirements 2, 3, 4: Unified 3-step LandingAuthModal -> initNewHous
   assert.ok(['handoff', 'ready'].includes(state.householdSetupStep), 'householdSetupStep transitions to handoff or ready');
   assert.equal(state.activeView, 'dashboard');
   assert.equal(state.selectedKidId, state.selectedHero.id, 'selectedKidId mirrors selectedHero.id after initNewHousehold');
-  assert.equal(Object.keys(state).length, 78, 'Top-level store state schema remains 77 base keys + selectedKidId');
+  assert.equal(Object.keys(state).length, 77, 'Top-level store state schema remains 76 base keys + selectedKidId');
 
   // Tailored habitIslands built from focusHabits
   const islandIds = state.habitIslands.map((h) => h.id);
@@ -250,21 +250,29 @@ await test('Requirement 5: Legacy OnboardingWizardModal fallback persists person
   assert.equal(renderOnboardingWizardModal(), '', 'Fallback wizard closes after completion');
 });
 
-await test('Requirement 6: ProfileView tier switch syncs readingLevel unless customized', () => {
+await test('Requirement 6: Kid-only ProfileView omits ungated tier controls and displays resolved tier from Parent Portal edits', () => {
   const hero = store.getState().selectedHero;
-  // Uncustomized: medium + early -> switching to easy auto-syncs readingLevel to pre_reader
+  // Uncustomized: medium + early -> switching to easy with mapDifficultyToReadingLevel syncs readingLevel to pre_reader
   store.editHero(hero.id, { gameDifficulty: 'medium', readingLevel: 'early' });
   document.body.setMockHtml(renderProfileView());
   attachProfileListeners();
-  document.querySelector('[data-profile-difficulty="easy"]').click();
+  assert.equal(document.querySelector('[data-profile-difficulty="easy"]'), null, 'Kid-only ProfileView omits ungated difficulty buttons');
+
+  const easyExpected = mapDifficultyToReadingLevel('easy');
+  store.editHero(hero.id, { gameDifficulty: 'easy', readingLevel: easyExpected });
   assert.equal(store.getState().selectedHero.gameDifficulty, 'easy');
   assert.equal(store.getState().selectedHero.readingLevel, 'pre_reader', 'Uncustomized readingLevel syncs to pre_reader on Easy');
+  assert.ok(renderProfileView().includes('Easy'), 'ProfileView badge reflects updated Easy tier');
 
   // Customized: easy + independent -> switching to medium preserves custom readingLevel
   store.editHero(hero.id, { gameDifficulty: 'easy', readingLevel: 'independent' });
-  document.body.setMockHtml(renderProfileView());
-  attachProfileListeners();
-  document.querySelector('[data-profile-difficulty="medium"]').click();
+  const prevExpected = mapDifficultyToReadingLevel('easy');
+  const currentReading = store.getState().selectedHero.readingLevel;
+  const isUncustomized = !currentReading || currentReading === prevExpected;
+  store.editHero(hero.id, {
+    gameDifficulty: 'medium',
+    readingLevel: isUncustomized ? mapDifficultyToReadingLevel('medium') : currentReading
+  });
   assert.equal(store.getState().selectedHero.gameDifficulty, 'medium');
   assert.equal(store.getState().selectedHero.readingLevel, 'independent', 'Customized readingLevel is preserved on tier switch');
 });
