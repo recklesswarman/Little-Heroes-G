@@ -140,6 +140,112 @@ await test('the shared client imports nothing that imports it back', () => {
   assert.ok(!src.includes('AudioContext'), 'plays through <audio>, no AudioContext per client');
 });
 
+await test('kokoroAudioClient: per-call voice override, constructor fallback, and composite (voice, text) cache isolation', async () => {
+  const { createKokoroAudioClient } = await import('../src/services/kokoroAudioClient.js');
+  const client = createKokoroAudioClient({ voice: 'am_adam', pollMs: 1, pollForMs: 500 });
+  const calls = [];
+  const fetchImpl = async (url, init) => {
+    const body = JSON.parse(init.body);
+    calls.push(body);
+    const id = body.voice === 'bm_george' ? '1'.repeat(24) : '2'.repeat(24);
+    return { ok: true, headers: { get: () => 'application/json' }, json: async () => ({ status: 'ready', id }) };
+  };
+
+  // Omitting voice falls back to constructor voice ('am_adam')
+  await client.prepare('Hello hero', { fetchImpl });
+  assert.deepEqual(calls[0], { text: 'Hello hero', voice: 'am_adam' });
+  assert.equal(client.ready('Hello hero')?.id, '2'.repeat(24));
+  assert.equal(client.ready('Hello hero', { voice: 'am_adam' })?.id, '2'.repeat(24));
+
+  // Same text with a different per-call voice does not hit the 'am_adam' entry
+  assert.equal(client.ready('Hello hero', { voice: 'bm_george' }), null);
+  assert.equal(client.play('Hello hero', { voice: 'bm_george' }), false);
+
+  // Preparing with 'bm_george' sends voice: 'bm_george' and stores an isolated entry
+  await client.prepare('Hello hero', { voice: 'bm_george', fetchImpl });
+  assert.deepEqual(calls[1], { text: 'Hello hero', voice: 'bm_george' });
+  assert.equal(client.ready('Hello hero', { voice: 'bm_george' })?.id, '1'.repeat(24));
+  assert.equal(client.ready('Hello hero')?.id, '2'.repeat(24));
+
+  // Playback selects the exact (voice, text) audio clip
+  audios.length = 0;
+  assert.equal(client.play('Hello hero', { voice: 'bm_george' }), true);
+  assert.ok(audios[0].src.endsWith(`/api/local/story-audio/${'1'.repeat(24)}.wav`));
+  assert.equal(client.play('Hello hero'), true);
+  assert.ok(audios[1].src.endsWith(`/api/local/story-audio/${'2'.repeat(24)}.wav`));
+  client.stop();
+});
+
+await test('storyAudioService: pet-to-Kokoro voice mapping uses only verified v1.0 voices and falls back to af_heart', () => {
+  const ALLOWED_VOICES = new Set(['af_heart', 'af_bella', 'af_sky', 'af_sarah', 'am_adam', 'am_michael', 'bf_emma', 'bm_george']);
+  const VOICE_RE = /^[a-z]{2}_[a-z]{1,20}$/;
+
+  for (const [petKey, voiceId] of Object.entries(story.PET_KOKORO_VOICES)) {
+    assert.ok(VOICE_RE.test(voiceId), `${petKey} -> ${voiceId} must match VOICE_RE`);
+    assert.ok(ALLOWED_VOICES.has(voiceId), `${petKey} -> ${voiceId} must be a verified Kokoro v1.0 voice`);
+  }
+  for (let id = 1; id <= 24; id++) {
+    const mapped = story.kokoroVoiceForPet(String(id));
+    assert.ok(ALLOWED_VOICES.has(mapped), `pet id ${id} mapped to ${mapped}`);
+  }
+  assert.equal(story.kokoroVoiceForPet('13'), 'af_heart');
+  assert.equal(story.kokoroVoiceForPet('luna'), 'af_heart');
+  assert.equal(story.kokoroVoiceForPet('23'), 'bm_george');
+  assert.equal(story.kokoroVoiceForPet('barnaby'), 'bm_george');
+  assert.equal(story.kokoroVoiceForPet('unknown_pet_xyz'), 'af_heart');
+  assert.equal(story.kokoroVoiceForPet(null), 'af_heart');
+  assert.equal(story.kokoroVoiceForPet(''), 'af_heart');
+});
+
+await test('storyAudioService: prepare/ready/play/speakStoryChapter pass mapped voice and isolate by narrator pet', async () => {
+  story._resetStoryAudio();
+  audios.length = 0;
+  const calls = [];
+  const fetchImpl = async (url, init) => {
+    const body = JSON.parse(init.body);
+    calls.push(body);
+    const id = body.voice === 'bm_george' ? 'e'.repeat(24) : 'f'.repeat(24);
+    return { ok: true, headers: { get: () => 'application/json' }, json: async () => ({ status: 'ready', id, words: [], duration: 1 }) };
+  };
+
+  await story.prepareStoryAudio('Starlight chapter', { petId: 'barnaby', fetchImpl });
+  assert.deepEqual(calls[0], { text: 'Starlight chapter', voice: 'bm_george' });
+  assert.equal(story.readyStoryAudio('Starlight chapter', { petId: '23' })?.id, 'e'.repeat(24), 'numeric id 23 normalizes to barnaby');
+  assert.equal(story.readyStoryAudio('Starlight chapter', { petId: 'luna' }), null, 'different narrator voice is isolated');
+  assert.equal(story.playStoryAudio('Starlight chapter', { petId: 'luna' }), false, 'does not play cached audio from another voice');
+  assert.equal(story.playStoryAudio('Starlight chapter', { petId: 'barnaby' }), true);
+  assert.ok(audios[0].src.endsWith(`/api/local/story-audio/${'e'.repeat(24)}.wav`));
+  story.stopStoryAudio();
+
+  // speakStoryChapter uses Kokoro when the exact narrator voice is cached
+  assert.equal(story.speakStoryChapter('Starlight chapter', 'barnaby', null, { rate: 0.94 }), 'kokoro');
+  story.stopStoryAudio();
+
+  // speakStoryChapter falls back and triggers prepareStoryAudio with the new petId when only another voice is cached
+  const origFetch = globalThis.fetch;
+  const speakFetchCalls = [];
+  globalThis.fetch = async (url, init) => {
+    speakFetchCalls.push(JSON.parse(init.body));
+    return { ok: true, headers: { get: () => 'application/json' }, json: async () => ({ status: 'ready', id: '9'.repeat(24), words: [], duration: 1 }) };
+  };
+  try {
+    assert.equal(story.speakStoryChapter('Starlight chapter', 'luna', null, { rate: 0.94 }), 'voice');
+    await tick();
+    assert.deepEqual(speakFetchCalls[0], { text: 'Starlight chapter', voice: 'af_heart' });
+    assert.equal(story.readyStoryAudio('Starlight chapter', { petId: 'luna' })?.id, '9'.repeat(24));
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
+await test('bedtimeStoryService: generateAct pre-renders chapters with resolveBedtimeNarratorPetId(session.petId)', () => {
+  const src = fs.readFileSync(new URL('../src/services/bedtimeStoryService.js', import.meta.url), 'utf8');
+  assert.ok(
+    src.includes('resolveBedtimeNarratorPetId(session?.petId)') && src.includes('prepareStoryAudio(generatedAct.text || generatedAct.chapterText || \'\', { petId: narratorPetId })'),
+    'generateAct must resolve narrator petId and pass it to prepareStoryAudio'
+  );
+});
+
 if (failures) {
   console.error(`\n❌ ${failures} Kokoro audio client check(s) failed`);
   process.exit(1);
