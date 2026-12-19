@@ -308,6 +308,7 @@ const testFiles = [
   'scratch/verify_sanctuary_hub_and_gear_consolidation.mjs',
   // Client-side per-child adaptive mastery engine and spaced-repetition router:
   'scratch/verify_adaptive_mastery_engine.mjs',
+  'scratch/verify_adaptive_tiers_persistence.mjs',
   // Unified async state, Shop catalog lookup & affordability, & Fridge Display resilience:
   'scratch/verify_unified_async_catalog_feedback.mjs',
   // Habit-first dashboard reorder, duplicate removal, and mobile Hero HQ header button:
