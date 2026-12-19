@@ -94,15 +94,15 @@ jobs:
           fi
 
   cleanup:
-    # Deletes this pull request's preview channel when the pull request is
+    # Deletes this pull request's preview channel when a labeled pull request is
     # merged or closed, or when the "preview" label is taken off.
     if: >-
       github.event.pull_request.head.repo.full_name == github.repository &&
-      (github.event.action == 'closed' ||
+      ((github.event.action == 'closed' && contains(github.event.pull_request.labels.*.name, 'preview')) ||
        (github.event.action == 'unlabeled' && github.event.label.name == 'preview'))
     concurrency:
       group: "pr-preview-${{ github.event.pull_request.number }}"
-      cancel-in-progress: true
+      cancel-in-progress: false
     permissions:
       contents: read
     runs-on: ubuntu-latest
