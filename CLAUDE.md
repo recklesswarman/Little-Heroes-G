@@ -17,18 +17,27 @@
   - **Firebase Functions, Firestore & Storage Rules** (`functions/`, `functions-ledger/`, `firestore.rules`, `firestore.indexes.json`, `storage.rules`): deployed via `.github/workflows/firebase-functions-deploy.yml` on pushes to `main` (or manually via `workflow_dispatch`), deploying `--only functions,firestore:rules,firestore:indexes,storage` to `little-heroes-quest-8842` with `--force` (needed for functions with a retry policy, such as `ledgerMirrorWalletSummary`; it also deletes deployed functions that are no longer in `functions/` or `functions-ledger/`). Local Storage rules validation/dry-run: `npx firebase-tools deploy --only storage --project little-heroes-quest-8842 --dry-run`.
   - Confirm GitHub Actions deploy workflows finish successfully against the merge commit before concluding the task.
 - **Nightly security fix** (`.github/workflows/nightly-security-fix.yml`, 07:23 UTC + manual dispatch): reads open Dependabot alerts, applies non-breaking fixes with `.github/scripts/security-remediate.mjs` (same-major direct bumps, `npm update` for transitive deps, `npm audit fix` without `--force`, `==` pip pins), pushes `bot/nightly-security-fix`, dispatches `ci.yml` on that branch and waits for it, squash-merges, dispatches the deploy workflows and waits for them plus the App Hosting rollout check. Major upgrades are only listed in the PR body. Run the fixer locally: `gh api --paginate "repos/recklesswarman/Little-Heroes-G/dependabot/alerts?state=open&per_page=100" > alerts.json && node .github/scripts/security-remediate.mjs alerts.json`.
-- **Standalone Python microservice (CI-verified, manual deploy)**:
+- **Standalone Python microservice (automated Cloud Run CD)**:
   `little-heroes-agy-service/` (AI companion agents, Cloud Run service
-  `little-heroes-rex-agy`) is verified on pull requests by the `agy-service` job
-  in `.github/workflows/ci.yml` (Python compilation, dependency installation,
-  FastAPI import/route smoke check, Python unit tests, and Docker image build; see `AGENTS.md` for
-  the matching local commands). Cloud Run deployment remains manual
-  (`gcloud run deploy`, see its own README) and "Deploy Everywhere" above
-  doesn't cover it. The client calls `/api/rex/*` on the app's own server
-  (`rexUrl()` in `src/services/serverApi.js`), and `server.js` relays it to Cloud Run
-  server-side (`server/rexAgyRelay.js`, `AGY_REX_SERVICE_URL` to override), so it works
-  on the Pi, App Hosting and both static sites. `VITE_AGY_REX_URL` is for local dev only. Voice narration
-  is handled entirely on the client via the Web Speech API.
+  `little-heroes-rex-agy` in `us-central1`) is verified on pull requests by the
+  `agy-service` job in `.github/workflows/ci.yml` (Python compilation, dependency
+  installation, FastAPI import/route smoke check, Python unit tests, and Docker
+  image build; see `AGENTS.md` for the matching local commands) and deployed
+  automatically on merges to `main` (or manually via `workflow_dispatch`) by
+  `.github/workflows/deploy-agy-service.yml` (`verify` → `deploy` → `smoke-check`).
+  The workflow reuses `FIREBASE_SERVICE_ACCOUNT` (requires `roles/artifactregistry.writer`,
+  `roles/run.admin`, and `roles/iam.serviceAccountUser` on the Cloud Run runtime
+  service account), pushes a digest-pinned image to Artifact Registry
+  (`us-central1-docker.pkg.dev/little-heroes-quest-8842/cloud-run-source-deploy/little-heroes-rex-agy`),
+  updates `little-heroes-rex-agy` while preserving existing runtime env vars and
+  mounted secrets, and runs read-only `/health` and auth-rejection smoke checks.
+  `.github/workflows/nightly-security-fix.yml` also dispatches `deploy-agy-service.yml`
+  when `little-heroes-agy-service/` changes. The client calls `/api/rex/*` on the
+  app's own server (`rexUrl()` in `src/services/serverApi.js`), and `server.js`
+  relays it to Cloud Run server-side (`server/rexAgyRelay.js`, `AGY_REX_SERVICE_URL`
+  to override), so it works on the Pi, App Hosting and both static sites.
+  `VITE_AGY_REX_URL` is for local dev only. Voice narration is handled entirely on
+  the client via the Web Speech API.
 
 ## Cache Sync, Store Migrations & Multi-Host Base Path
 
