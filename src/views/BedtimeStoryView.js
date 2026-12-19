@@ -632,6 +632,169 @@ function renderSanctuaryHub(library, sanctuary, hero, pet, availableMorals) {
   `;
 }
 
+function renderStageIllustrationHtml(imageUrl, title) {
+  const safeUrl = safeImageUrl(imageUrl, '');
+  if (!safeUrl) return '';
+  return `
+          <!-- 3D Pixar / Claymation AI Illustration with Ken Burns Subtle Motion -->
+          <div class="relative w-full h-full min-h-[220px] sm:min-h-[340px] md:min-h-[400px] flex items-center justify-center overflow-hidden rounded-3xl group bg-[#050f18] select-none">
+            <img 
+              id="active-chapter-illustration-img"
+              src="${escapeHtml(safeUrl)}" 
+              alt="${escapeHtml(title || 'Bedtime Illustration')}" 
+              class="w-full h-full object-cover transition-transform duration-1000 ease-out group-hover:scale-105 pointer-events-none" 
+            />
+            <div class="absolute inset-0 bg-radial-[circle_at_center,_transparent_50%,_#09141e_100%] opacity-60 pointer-events-none"></div>
+            <div class="absolute bottom-2.5 left-2.5 sm:bottom-3 sm:left-3 bg-[#09141e]/85 backdrop-blur-xs px-2 sm:px-2.5 py-0.5 sm:py-1 rounded-full text-[9px] sm:text-[10px] font-bold text-[#00d2d3] border border-[#00d2d3]/40 flex items-center gap-1 shadow-md pointer-events-none">
+              <span>🎨</span>
+              <span>3D Pixar AI Art</span>
+            </div>
+          </div>
+        `;
+}
+
+function renderDualSceneTogglePillHtml(currentAct, safeImageUrlB) {
+  return `
+          <div id="dual-scene-toggle-pill" class="absolute bottom-2.5 sm:bottom-3 left-1/2 -translate-x-1/2 flex items-center gap-2 bg-[#09141e]/90 backdrop-blur-xs px-2 py-1.5 rounded-2xl border border-surface-container-highest shadow-lg z-10 max-w-[calc(100%-1rem)]">
+            <button type="button" id="toggle-scene-a-btn" data-scene="scene_a" class="touch-target-kid relative z-10 px-3 py-1.5 rounded-xl text-[10px] sm:text-xs font-black transition-all inline-flex items-center justify-center gap-1 whitespace-nowrap cursor-pointer ${
+              (currentAct?.activeScene !== 'scene_b')
+                ? 'bg-[#00d2d3] text-black shadow-sm'
+                : 'text-slate-400 hover:text-white'
+            }">
+              <span>🌄</span>
+              <span>Scene 1: Journey</span>
+            </button>
+            <button type="button" id="toggle-scene-b-btn" data-scene="scene_b" class="touch-target-kid relative z-10 px-3 py-1.5 rounded-xl text-[10px] sm:text-xs font-black transition-all inline-flex items-center justify-center gap-1 whitespace-nowrap cursor-pointer ${
+              (currentAct?.activeScene === 'scene_b')
+                ? 'bg-[#ffb961] text-black shadow-sm'
+                : 'text-slate-400 hover:text-white'
+            }">
+              <span>✨</span>
+              <span>Scene 2: Climax</span>
+              ${!safeImageUrlB ? '<span class="text-[9px] opacity-70 animate-pulse">(...)</span>' : ''}
+            </button>
+          </div>
+        `;
+}
+
+function updateScenePillStyles(activeScene) {
+  const btnA = document.getElementById('toggle-scene-a-btn');
+  const btnB = document.getElementById('toggle-scene-b-btn');
+  if (activeScene === 'scene_b') {
+    btnA?.classList.remove('bg-[#00d2d3]', 'text-black', 'shadow-sm');
+    btnA?.classList.add('text-slate-400');
+    btnB?.classList.remove('text-slate-400');
+    btnB?.classList.add('bg-[#ffb961]', 'text-black', 'shadow-sm');
+  } else {
+    btnB?.classList.remove('bg-[#ffb961]', 'text-black', 'shadow-sm');
+    btnB?.classList.add('text-slate-400');
+    btnA?.classList.remove('text-slate-400');
+    btnA?.classList.add('bg-[#00d2d3]', 'text-black', 'shadow-sm');
+  }
+}
+
+function attachDualSceneToggleListeners() {
+  const btnA = document.getElementById('toggle-scene-a-btn');
+  if (btnA && btnA.dataset?.sceneBound !== '1') {
+    if (btnA.dataset) btnA.dataset.sceneBound = '1';
+    btnA.addEventListener('click', (e) => {
+      e.stopPropagation();
+      Sound.tap();
+      const session = bedtimeStoryService.getActiveSession();
+      if (session && session.acts) {
+        const currentAct = session.acts[session.actNumber - 1];
+        if (currentAct) {
+          currentAct.activeScene = 'scene_a';
+          const img = document.getElementById('active-chapter-illustration-img');
+          if (img && currentAct.imageUrl) {
+            img.src = safeImageUrl(currentAct.imageUrl, '');
+          }
+          updateScenePillStyles('scene_a');
+        }
+      }
+    });
+  }
+
+  const btnB = document.getElementById('toggle-scene-b-btn');
+  if (btnB && btnB.dataset?.sceneBound !== '1') {
+    if (btnB.dataset) btnB.dataset.sceneBound = '1';
+    btnB.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      Sound.tap();
+      const session = bedtimeStoryService.getActiveSession();
+      if (session && session.acts) {
+        const currentAct = session.acts[session.actNumber - 1];
+        if (currentAct) {
+          currentAct.activeScene = 'scene_b';
+          const img = document.getElementById('active-chapter-illustration-img');
+          const safeSceneBUrl = safeImageUrl(currentAct.imageUrlB);
+          if (safeSceneBUrl) {
+            if (img) img.src = safeSceneBUrl;
+            updateScenePillStyles('scene_b');
+          } else {
+            const liveBtnB = document.getElementById('toggle-scene-b-btn');
+            if (liveBtnB) liveBtnB.classList.add('animate-pulse');
+            try {
+              const res = await bedtimeIllustrationService.generateChapterIllustration({
+                sessionId: session.id,
+                chapterIndex: session.actNumber - 1,
+                chapterNumber: session.actNumber,
+                chapterTitle: currentAct.title,
+                chapterText: currentAct.chapterText || currentAct.text,
+                realmId: session.realmId,
+                realmName: getBedtimeRealm(session.realmId)?.name || 'Starlight Woods',
+                heroName: session.heroName,
+                petName: session.petName,
+                petArchetype: session?.childContext?.activePet?.archetype || 'dino',
+                magicItem: session?.childContext?.gearAndChoices?.magicItem || 'Starlight Lantern',
+                sceneType: 'scene_b',
+                referenceImageUrls: bedtimeStoryService.storyReferenceImages(session, session.actNumber),
+                ...bedtimeStoryService.scenePlanArgs(currentAct, 'scene_b')
+              });
+              if (res && res.imageUrl && bedtimeStoryService.getActiveSession()?.id === session.id) {
+                currentAct.imageUrlB = res.imageUrl;
+                const currentImg = document.getElementById('active-chapter-illustration-img');
+                if (currentImg && currentAct.activeScene === 'scene_b') {
+                  currentImg.src = safeImageUrl(res.imageUrl, '');
+                }
+              }
+            } catch (err) {
+              console.warn('Scene B on-demand fetch note:', err);
+            } finally {
+              const latestBtnB = document.getElementById('toggle-scene-b-btn');
+              if (latestBtnB) {
+                latestBtnB.classList.remove('animate-pulse');
+                latestBtnB.innerHTML = '<span>✨</span><span>Scene 2: Climax</span>';
+              }
+              updateScenePillStyles(currentAct.activeScene || 'scene_b');
+            }
+          }
+        }
+      }
+    });
+  }
+}
+
+function hydrateStageIllustration(currentAct, rawImageUrl) {
+  const safeUrl = safeImageUrl(rawImageUrl, '');
+  if (!safeUrl) return false;
+  const existingImg = document.getElementById('active-chapter-illustration-img');
+  if (existingImg) {
+    existingImg.src = safeUrl;
+  } else {
+    const visualSlot = document.getElementById('story-stage-visual-slot');
+    if (visualSlot) {
+      visualSlot.innerHTML = renderStageIllustrationHtml(safeUrl, currentAct?.title);
+    }
+  }
+  const pillSlot = document.getElementById('story-stage-pill-slot');
+  if (pillSlot && !document.getElementById('dual-scene-toggle-pill')) {
+    pillSlot.innerHTML = renderDualSceneTogglePillHtml(currentAct, safeImageUrl(currentAct?.imageUrlB));
+    attachDualSceneToggleListeners();
+  }
+  return true;
+}
+
 /**
  * Screen 2: 4-Chapter Interactive Storybook Cinema
  */
@@ -786,49 +949,18 @@ function renderStoryStage(session, pet, hero) {
           <span class="sr-only">Tap stars or scenery for gentle lullaby chimes</span>
         </button>
         
-        ${activeIllustrationUrl ? `
-          <!-- 3D Pixar / Claymation AI Illustration with Ken Burns Subtle Motion -->
-          <div class="relative w-full h-full min-h-[220px] sm:min-h-[340px] md:min-h-[400px] flex items-center justify-center overflow-hidden rounded-3xl group bg-[#050f18] select-none">
-            <img 
-              id="active-chapter-illustration-img"
-              src="${escapeHtml(activeIllustrationUrl)}" 
-              alt="${escapeHtml(currentAct.title || 'Bedtime Illustration')}" 
-              class="w-full h-full object-cover transition-transform duration-1000 ease-out group-hover:scale-105 pointer-events-none" 
-            />
-            <div class="absolute inset-0 bg-radial-[circle_at_center,_transparent_50%,_#09141e_100%] opacity-60 pointer-events-none"></div>
-            <div class="absolute bottom-2.5 left-2.5 sm:bottom-3 sm:left-3 bg-[#09141e]/85 backdrop-blur-xs px-2 sm:px-2.5 py-0.5 sm:py-1 rounded-full text-[9px] sm:text-[10px] font-bold text-[#00d2d3] border border-[#00d2d3]/40 flex items-center gap-1 shadow-md pointer-events-none">
-              <span>🎨</span>
-              <span>3D Pixar AI Art</span>
-            </div>
-          </div>
-        ` : `
+        <div id="story-stage-visual-slot" class="w-full h-full flex items-center justify-center">
+        ${activeIllustrationUrl ? renderStageIllustrationHtml(activeIllustrationUrl, currentAct.title) : `
           <div class="w-full h-full flex items-center justify-center select-none pointer-events-auto">
             ${renderSafeSvgFallback(currentAct.svgArt, currentAct.title || 'Bedtime Illustration', '<div class="text-muted-accessible">Starlight scene loading...</div>', { realmId: session.realmId, chapterNumber: currentActNumber })}
           </div>
         `}
+        </div>
 
         <!-- Dual Scene Toggle: Scene 1 (Journey) vs Scene 2 (Climax) -->
-        ${activeIllustrationUrl ? `
-          <div id="dual-scene-toggle-pill" class="absolute bottom-2.5 sm:bottom-3 left-1/2 -translate-x-1/2 flex items-center gap-1 bg-[#09141e]/90 backdrop-blur-xs px-1.5 py-1 rounded-2xl border border-surface-container-highest shadow-lg z-10">
-            <button type="button" id="toggle-scene-a-btn" data-scene="scene_a" class="relative z-10 px-2.5 py-0.5 sm:py-1 rounded-xl text-[10px] sm:text-xs font-black transition-all flex items-center gap-1 cursor-pointer ${
-              (currentAct.activeScene !== 'scene_b')
-                ? 'bg-[#00d2d3] text-black shadow-sm'
-                : 'text-slate-400 hover:text-white'
-            }">
-              <span>🌄</span>
-              <span>Scene 1: Journey</span>
-            </button>
-            <button type="button" id="toggle-scene-b-btn" data-scene="scene_b" class="relative z-10 px-2.5 py-0.5 sm:py-1 rounded-xl text-[10px] sm:text-xs font-black transition-all flex items-center gap-1 cursor-pointer ${
-              (currentAct.activeScene === 'scene_b')
-                ? 'bg-[#ffb961] text-black shadow-sm'
-                : 'text-slate-400 hover:text-white'
-            }">
-              <span>✨</span>
-              <span>Scene 2: Climax</span>
-              ${!safeImageUrlB ? '<span class="text-[9px] opacity-70 animate-pulse">(...)</span>' : ''}
-            </button>
-          </div>
-        ` : ''}
+        <div id="story-stage-pill-slot" class="contents">
+        ${activeIllustrationUrl ? renderDualSceneTogglePillHtml(currentAct, safeImageUrlB) : ''}
+        </div>
 
         <!-- Tap-To-Chime Hint Overlay -->
         <div class="absolute top-2.5 left-2.5 sm:top-3 sm:left-3 bg-[#09141e]/85 backdrop-blur-xs px-2 sm:px-2.5 py-0.5 sm:py-1 rounded-full text-[9px] sm:text-[10px] font-bold text-[#00d2d3] border border-[#00d2d3]/30 pointer-events-none flex items-center gap-1">
@@ -1235,91 +1367,7 @@ export function setupBedtimeStoryListeners() {
   });
 
   // Dual-Scene Toggle Buttons (Scene 1: Journey vs Scene 2: Climax)
-  const updateScenePillStyles = (activeScene) => {
-    const btnA = document.getElementById('toggle-scene-a-btn');
-    const btnB = document.getElementById('toggle-scene-b-btn');
-    if (activeScene === 'scene_b') {
-      btnA?.classList.remove('bg-[#00d2d3]', 'text-black', 'shadow-sm');
-      btnA?.classList.add('text-slate-400');
-      btnB?.classList.remove('text-slate-400');
-      btnB?.classList.add('bg-[#ffb961]', 'text-black', 'shadow-sm');
-    } else {
-      btnB?.classList.remove('bg-[#ffb961]', 'text-black', 'shadow-sm');
-      btnB?.classList.add('text-slate-400');
-      btnA?.classList.remove('text-slate-400');
-      btnA?.classList.add('bg-[#00d2d3]', 'text-black', 'shadow-sm');
-    }
-  };
-
-  document.getElementById('toggle-scene-a-btn')?.addEventListener('click', (e) => {
-    e.stopPropagation();
-    Sound.tap();
-    const session = bedtimeStoryService.getActiveSession();
-    if (session && session.acts) {
-      const currentAct = session.acts[session.actNumber - 1];
-      if (currentAct) {
-        currentAct.activeScene = 'scene_a';
-        const img = document.getElementById('active-chapter-illustration-img');
-        if (img && currentAct.imageUrl) {
-          img.src = safeImageUrl(currentAct.imageUrl, '');
-        }
-        updateScenePillStyles('scene_a');
-      }
-    }
-  });
-
-  document.getElementById('toggle-scene-b-btn')?.addEventListener('click', async (e) => {
-    e.stopPropagation();
-    Sound.tap();
-    const session = bedtimeStoryService.getActiveSession();
-    if (session && session.acts) {
-      const currentAct = session.acts[session.actNumber - 1];
-      if (currentAct) {
-        currentAct.activeScene = 'scene_b';
-        const img = document.getElementById('active-chapter-illustration-img');
-        const safeSceneBUrl = safeImageUrl(currentAct.imageUrlB);
-        if (safeSceneBUrl) {
-          if (img) img.src = safeSceneBUrl;
-          updateScenePillStyles('scene_b');
-        } else {
-          const btnB = document.getElementById('toggle-scene-b-btn');
-          if (btnB) btnB.classList.add('animate-pulse');
-          try {
-            const res = await bedtimeIllustrationService.generateChapterIllustration({
-              sessionId: session.id,
-              chapterIndex: session.actNumber - 1,
-              chapterNumber: session.actNumber,
-              chapterTitle: currentAct.title,
-              chapterText: currentAct.chapterText || currentAct.text,
-              realmId: session.realmId,
-              realmName: getBedtimeRealm(session.realmId)?.name || 'Starlight Woods',
-              heroName: session.heroName,
-              petName: session.petName,
-              petArchetype: session?.childContext?.activePet?.archetype || 'dino',
-              magicItem: session?.childContext?.gearAndChoices?.magicItem || 'Starlight Lantern',
-              sceneType: 'scene_b',
-              referenceImageUrls: bedtimeStoryService.storyReferenceImages(session, session.actNumber),
-              ...bedtimeStoryService.scenePlanArgs(currentAct, 'scene_b')
-            });
-            if (res && res.imageUrl) {
-              currentAct.imageUrlB = res.imageUrl;
-              if (img && currentAct.activeScene === 'scene_b') {
-                img.src = safeImageUrl(res.imageUrl, '');
-              }
-            }
-          } catch (err) {
-            console.warn('Scene B on-demand fetch note:', err);
-          } finally {
-            if (btnB) {
-              btnB.classList.remove('animate-pulse');
-              btnB.innerHTML = '<span>✨</span><span>Scene 2: Climax</span>';
-            }
-            updateScenePillStyles(currentAct.activeScene || 'scene_b');
-          }
-        }
-      }
-    }
-  });
+  attachDualSceneToggleListeners();
 
   // Kokoro voice: light up each word as it is read (storyAudioService 'bedtime-story-word').
   if (typeof window !== 'undefined' && !window._bedtimeStoryWordListenerAttached) {
@@ -1340,21 +1388,33 @@ export function setupBedtimeStoryListeners() {
 
   if (typeof window !== 'undefined' && !window._bedtimeStorySceneBListenerAttached) {
     window._bedtimeStorySceneBListenerAttached = true;
+
+    window.addEventListener('bedtime-story-scene-a-loaded', (e) => {
+      const session = bedtimeStoryService.getActiveSession();
+      const detail = e.detail || {};
+      if (!session || !session.acts || !session.id || !detail.sessionId || detail.sessionId !== session.id) return;
+      const currentAct = session.acts[session.actNumber - 1];
+      if (!currentAct || currentAct.chapterNumber !== detail.actNumber) return;
+      if (currentAct.activeScene === 'scene_b' && safeImageUrl(currentAct.imageUrlB)) return;
+      const safeUrl = safeImageUrl(detail.imageUrl || currentAct.imageUrl, '');
+      if (!safeUrl) return;
+      hydrateStageIllustration(currentAct, safeUrl);
+      updateScenePillStyles(currentAct.activeScene || 'scene_a');
+    });
+
     window.addEventListener('bedtime-story-scene-b-loaded', (e) => {
       const session = bedtimeStoryService.getActiveSession();
-      if (session && session.acts) {
-        const currentAct = session.acts[session.actNumber - 1];
-        if (currentAct && currentAct.chapterNumber === e.detail?.actNumber) {
-          const btnB = document.getElementById('toggle-scene-b-btn');
-          if (btnB) {
-            btnB.innerHTML = '<span>✨</span><span>Scene 2: Climax</span>';
-          }
-          if (currentAct.activeScene === 'scene_b') {
-            const img = document.getElementById('active-chapter-illustration-img');
-            if (img && e.detail?.imageUrlB) {
-              img.src = safeImageUrl(e.detail.imageUrlB, '');
-            }
-          }
+      const detail = e.detail || {};
+      if (!session || !session.acts || !session.id || !detail.sessionId || detail.sessionId !== session.id) return;
+      const currentAct = session.acts[session.actNumber - 1];
+      if (currentAct && currentAct.chapterNumber === detail.actNumber) {
+        const btnB = document.getElementById('toggle-scene-b-btn');
+        if (btnB) {
+          btnB.innerHTML = '<span>✨</span><span>Scene 2: Climax</span>';
+        }
+        if (currentAct.activeScene === 'scene_b' && detail.imageUrlB) {
+          hydrateStageIllustration(currentAct, detail.imageUrlB);
+          updateScenePillStyles('scene_b');
         }
       }
     });
@@ -1362,16 +1422,25 @@ export function setupBedtimeStoryListeners() {
     // Narration reached the middle of the chapter: fade to the second illustration.
     window.addEventListener('bedtime-story-scene-switch', (e) => {
       const session = bedtimeStoryService.getActiveSession();
-      const currentAct = session?.acts?.[session.actNumber - 1];
-      if (!currentAct || currentAct.chapterNumber !== e.detail?.actNumber || !safeImageUrl(currentAct.imageUrlB)) return;
+      const detail = e.detail || {};
+      if (!session || !session.acts || !session.id || !detail.sessionId || detail.sessionId !== session.id) return;
+      const currentAct = session.acts[session.actNumber - 1];
+      const safeUrlB = safeImageUrl(currentAct?.imageUrlB, '');
+      if (!currentAct || currentAct.chapterNumber !== detail.actNumber || !safeUrlB) return;
       const img = document.getElementById('active-chapter-illustration-img');
       if (img) {
         img.style.transition = 'opacity 500ms ease';
         img.style.opacity = '0';
+        const expectedSessionId = session.id;
+        const expectedActNumber = detail.actNumber;
         setTimeout(() => {
+          const latestSession = bedtimeStoryService.getActiveSession();
+          if (!latestSession || latestSession.id !== expectedSessionId || latestSession.actNumber !== expectedActNumber) return;
           img.src = safeImageUrl(currentAct.imageUrlB, '');
           img.style.opacity = '1';
         }, 450);
+      } else {
+        hydrateStageIllustration(currentAct, safeUrlB);
       }
       updateScenePillStyles('scene_b');
     });

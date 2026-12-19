@@ -28,6 +28,7 @@ function withModalStyles(loadModalMod, loadStyles) {
 const LOADERS = {
   landing_auth: () => withModalStyles(() => import('./LandingAuthModal.js'), () => import('../styles/landingAuthModal.css')),
   reward: () => withModalStyles(() => import('./RewardModal.js'), () => import('../styles/rewardModal.css')),
+  feedback_notice: () => withModalStyles(() => import('./FeedbackNoticeModal.js'), () => import('../styles/feedbackNoticeModal.css')),
   parent_lock: () => withModalStyles(() => import('./ParentLockModal.js'), () => import('../styles/parentLockModal.css')),
   household_link: () => withModalStyles(() => import('./HouseholdLinkModal.js'), () => import('../styles/householdLinkModal.css')),
   pet_selection: () => withModalStyles(() => import('./PetSelectionModal.js'), () => import('../styles/petSelectionModal.css')),

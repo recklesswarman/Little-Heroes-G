@@ -570,14 +570,24 @@ export function attachHouseholdLinkModalListeners() {
           ${renderIcon('check_circle', { className: 'text-xs text-primary' })}
           Verified & In Sync!
         `;
-        store.showReward("Verified In Sync!", res.message || "All family devices connected", 0, 0);
+        store.showNotice({
+          title: 'Verified In Sync!',
+          message: res.message || 'All family devices connected',
+          tone: 'success',
+          icon: 'check_circle'
+        });
       } else {
         Sound.hit();
         forceSyncBtn.innerHTML = `
           ${renderIcon('shield', { className: 'text-xs text-amber-400' })}
           Local Mode Active
         `;
-        store.showReward("Local Mode Active", res?.message || res?.error || "All hero progress is saved safely on this device", 0, 0);
+        store.showNotice({
+          title: 'Local Mode Active',
+          message: res?.message || res?.error || 'All hero progress is saved safely on this device',
+          tone: 'warning',
+          icon: 'shield'
+        });
       }
 
       setTimeout(() => {
@@ -647,16 +657,21 @@ export function attachHouseholdLinkModalListeners() {
 
         if (res?.success && !res.isNew) {
           Sound.fanfare();
-          store.showReward(
-            "Household Linked!",
-            `Successfully linked to Household ${code}! Synced all kids and family data.`,
-            0,
-            0
-          );
+          store.showNotice({
+            title: 'Household Linked!',
+            message: `Successfully linked to Household ${code}! Synced all kids and family data.`,
+            tone: 'success',
+            icon: 'check_circle'
+          });
           isHouseholdModalOpen = false;
           store.notify();
         } else {
-          store.showReward("Could Not Link", res?.error || 'Please check the code and try again.', 0, 0);
+          store.showNotice({
+            title: 'Could Not Link',
+            message: res?.error || 'Please check the code and try again.',
+            tone: 'error',
+            icon: 'error'
+          });
         }
       }
     });
