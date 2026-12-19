@@ -23,9 +23,11 @@ export const DOMAIN_STATE_KEY_SET = new Set(Object.values(DOMAIN_STATE_KEYS));
 export const NON_CURRENCY_SUBCOLLECTIONS = Object.freeze([...DOMAIN_SUBCOLLECTIONS, 'studio_items']);
 
 // Lists kept in order on the device (the order chores and habits show in). Logs are sorted
-// by time instead, and are never deleted from the cloud by a device trimming its local copy.
+// by time instead; logs and bedtime stories are bounded windows and are never deleted from
+// the cloud by a device trimming its local copy.
 export const ORDERED_DOMAINS = new Set(['tasks', 'habits', 'bedtime_stories']);
 export const LOG_LIMIT = 300;
+export const STORY_LIMIT = 25;
 // Firestore's per-document limit is 1 MiB; leave room for field names and metadata.
 const MAX_DOC_BYTES = 900_000;
 
@@ -209,7 +211,7 @@ export function planDomainWrites(domain, localItems, { synced = new Map(), synce
     if (synced.get(id) === key && !moved) continue;
     upserts.push({ id, data: ordered ? { ...data, [SORT_FIELD]: sort } : data, key, sort });
   }
-  if (domain !== 'task_logs') {
+  if (domain !== 'task_logs' && domain !== 'bedtime_stories') {
     for (const id of synced.keys()) {
       if (!seen.has(id)) deletes.push(id);
     }
@@ -275,11 +277,12 @@ export function mergeRemoteDomain(domain, localItems, remoteItems, { synced = ne
 
   // New on this device and not written yet: keep it, where it was. On a device's first
   // snapshot its list is the household doc's old copy, so the cloud's list stands (task
-  // logs only ever add, so a log the cloud lacks is still kept).
+  // logs and bedtime stories only ever add within a bounded window, so local items the
+  // cloud lacks are still kept).
   local.forEach((l, localIndex) => {
     const id = itemId(l);
     if (nextSynced.has(id) || synced.has(id)) return;
-    if (firstSnapshot && domain !== 'task_logs') return;
+    if (firstSnapshot && domain !== 'task_logs' && domain !== 'bedtime_stories') return;
     if (ordered) out.splice(Math.min(localIndex, out.length), 0, l);
     else out.push(l);
     hasLocalPending = true;
@@ -288,6 +291,9 @@ export function mergeRemoteDomain(domain, localItems, remoteItems, { synced = ne
   if (domain === 'task_logs') {
     out.sort((a, b) => logTime(b) - logTime(a));
     return { items: out.slice(0, LOG_LIMIT), synced: nextSynced, syncedSort: nextSort, hasLocalPending };
+  }
+  if (domain === 'bedtime_stories') {
+    return { items: out.slice(0, STORY_LIMIT), synced: nextSynced, syncedSort: nextSort, hasLocalPending };
   }
   return { items: out, synced: nextSynced, syncedSort: nextSort, hasLocalPending };
 }

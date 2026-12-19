@@ -17,6 +17,7 @@ import { renderFormField } from '../utils/formFieldHelpers.js';
 
 import { BEDTIME_REALMS, CONSTELLATION_STICKERS, getBedtimeRealm, generateFallbackSvg } from '../data/bedtimeStoryData.js';
 import { bedtimeStoryService, resolveBedtimeNarratorPetId, buildTodayAdventureChips } from '../services/bedtimeStoryService.js';
+import { domainSyncService } from '../services/domainSyncService.js';
 import { bedtimeIllustrationService } from '../services/bedtimeIllustrationService.js';
 import { noteBedtimeStarted } from '../services/netGuardClient.js';
 import { stopCompanionAudio, prefetchCompanionAudio, unlockVoiceAudio } from '../services/voiceService.js';
@@ -961,6 +962,7 @@ function renderBookshelfLibrary(library) {
  * Event Handlers Wiring
  */
 export function setupBedtimeStoryListeners() {
+  domainSyncService.ensureDomainAttached('bedtime_stories');
   // Opening the Bedtime Sanctuary in the evening starts bedtime on this kid's tablet: the Pi's
   // Pi-hole turns its internet off (the app keeps working) until morning. Once per evening.
   noteBedtimeStarted(store.getState().selectedHero?.id);
