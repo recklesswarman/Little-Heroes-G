@@ -1,3 +1,5 @@
+import { ignoreExpectedError } from '../services/telemetryService.js';
+
 let _confettiFn = null;
 let _confettiPromise = null;
 
@@ -12,7 +14,9 @@ export function safeConfetti(options) {
   if (typeof _confettiFn === 'function') {
     try {
       _confettiFn(options);
-    } catch { /* ignore */ }
+    } catch (err) {
+      ignoreExpectedError('confetti canvas animation unavailable in restricted browser context', err);
+    }
     return;
   }
   if (!_confettiPromise) {
@@ -28,6 +32,8 @@ export function safeConfetti(options) {
       if (typeof fn === 'function' && typeof document !== 'undefined' && document.body) {
         fn(options);
       }
-    } catch { /* ignore */ }
+    } catch (err) {
+      ignoreExpectedError('async confetti canvas animation unavailable in restricted browser context', err);
+    }
   });
 }

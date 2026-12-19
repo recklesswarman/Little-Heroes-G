@@ -119,7 +119,14 @@ export function createStoryAudioService({ env = process.env, fetchImpl = globalT
           fs.rm(path.join(dir, f.replace(/\.wav$/, '.json')), { force: true })
         ])));
       }
-    } catch { /* best effort */ }
+    } catch (err) {
+      logger.warn('Story audio cache prune failed', {
+        event: 'story_audio_prune_failed',
+        service: 'storyAudioService',
+        op: 'prune',
+        error: err
+      });
+    }
   }
 
   async function render(id, text, voice) {

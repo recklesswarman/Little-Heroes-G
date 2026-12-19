@@ -54,6 +54,11 @@ const MAX_EDIT_BYTES = 2 * 1024 * 1024; // picture to edit / cut out
 // refused before it is read into memory.
 const MAX_BODY_BYTES = 3.5 * 1024 * 1024; // not exported: every named export of a Worker entry module must be a function or class
 
+function ignoreExpectedError(reason, error) {
+  void reason;
+  void error;
+}
+
 /**
  * The request's JSON body, read with a size cap: { body } or { tooLarge: true }. A declared Content-Length over the cap
  * is refused without reading; a body sent without one is read in chunks and abandoned as soon as it goes over. A body
@@ -71,7 +76,7 @@ export async function readJsonBody(request, maxBytes = MAX_BODY_BYTES) {
     if (done) break;
     total += value.byteLength;
     if (total > maxBytes) {
-      try { await reader.cancel(); } catch { /* already closed */ }
+      try { await reader.cancel(); } catch (err) { ignoreExpectedError("request body stream already closed or cancelled", err); }
       return { tooLarge: true };
     }
     chunks.push(value);
@@ -417,7 +422,11 @@ export async function dispatchWorkerQuotaAlert(env, usage, { fetchImpl = globalT
       body: `Cloudflare Worker reached ${summary} on ${usage.date} UTC.`
     });
     return Boolean(resp && resp.ok);
-  } catch {
+  } catch (err) {
+    logEvent("warn", "quota_alert_failed", {
+      message: String(err && err.message ? err.message : err).slice(0, 300),
+      utcDate: usage?.date || null
+    });
     return false;
   }
 }
@@ -684,7 +693,13 @@ export default {
         if (dailyUsage && dailyUsage.shouldAlert) {
           const alertPromise = dispatchWorkerQuotaAlert(env, dailyUsage);
           if (ctx && typeof ctx.waitUntil === "function") ctx.waitUntil(alertPromise);
-          else alertPromise.catch(() => {});
+          else alertPromise.catch((err) => {
+            logEvent("warn", "quota_alert_failed", {
+              ...traceFields,
+              mode: "edit",
+              message: String(err && err.message ? err.message : err).slice(0, 300)
+            });
+          });
         }
         return respond(imageResponse(done.finalBytes, done.cutDone ? "image/webp" : sniffMime(done.finalBytes), format, {
           model: usedModel, cutout: wantCutout ? done.cutDone : undefined, edited: true, prompt, seed, attempts
@@ -748,7 +763,13 @@ export default {
       if (dailyUsage && dailyUsage.shouldAlert) {
         const alertPromise = dispatchWorkerQuotaAlert(env, dailyUsage);
         if (ctx && typeof ctx.waitUntil === "function") ctx.waitUntil(alertPromise);
-        else alertPromise.catch(() => {});
+        else alertPromise.catch((err) => {
+          logEvent("warn", "quota_alert_failed", {
+            ...traceFields,
+            mode: "generate",
+            message: String(err && err.message ? err.message : err).slice(0, 300)
+          });
+        });
       }
       return respond(imageResponse(done.finalBytes, done.cutDone ? "image/webp" : sniffMime(done.finalBytes), format, {
         model: usedModel,

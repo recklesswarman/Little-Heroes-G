@@ -165,6 +165,17 @@ export const logger = {
   }
 };
 
+/**
+ * Marks a caught backend error as an intentional, expected best-effort fallback
+ * (e.g. already-closed socket destroy, best-effort logger guard, plain-text body parse).
+ * scripts/check_silent_catches.mjs enforces a specific string-literal reason.
+ * Never throws.
+ */
+export function ignoreExpectedError(reason, error) {
+  void reason;
+  void error;
+}
+
 export function createRequestLoggerMiddleware({ service = SERVICE_NAME, logFn = writeLog } = {}) {
   return function requestLoggerMiddleware(req, res, next) {
     const requestId = extractRequestId(req);

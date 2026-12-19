@@ -18,6 +18,7 @@ import { renderFormField } from '../utils/formFieldHelpers.js';
 import { BEDTIME_REALMS, BEDTIME_MORALS, CONSTELLATION_STICKERS, getBedtimeRealm, generateFallbackSvg } from '../data/bedtimeStoryData.js';
 import { bedtimeStoryService, resolveBedtimeNarratorPetId, buildTodayAdventureChips } from '../services/bedtimeStoryService.js';
 import { bedtimeIllustrationService } from '../services/bedtimeIllustrationService.js';
+import { reportError } from '../services/telemetryService.js';
 import { noteBedtimeStarted } from '../services/netGuardClient.js';
 import { stopCompanionAudio, prefetchCompanionAudio, unlockVoiceAudio } from '../services/voiceService.js';
 import { speakStoryChapter, stopStoryAudio, prepareStoryAudio, matchSpokenWord } from '../services/storyAudioService.js';
@@ -1499,7 +1500,9 @@ export function setupBedtimeStoryListeners() {
           voiceStyle: 'bedtime',
           pipelined: true,
           rate: [0.94, 0.88, 0.82, 0.76][Math.min(session.actNumber, 3)]
-        }).catch(() => {});
+        }).catch((err) => {
+          reportError(err, { service: 'BedtimeStoryView', op: 'prefetchCompanionAudio' });
+        });
       }
     }
   }
@@ -1515,7 +1518,9 @@ function bindSheetRefreshBanner() {
   if (!getSheetCheck(look)) {
     checkCharacterSheet(look).then((check) => {
       if (check && !check.ok && activeViewMode === 'sanctuary' && store.getState().selectedHero?.id === hero.id) store.notify();
-    }).catch(() => {});
+    }).catch((err) => {
+      reportError(err, { service: 'BedtimeStoryView', op: 'checkCharacterSheet' });
+    });
   }
 
   document.querySelector('[data-sheet-refresh-draw]')?.addEventListener('click', async () => {

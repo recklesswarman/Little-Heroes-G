@@ -1,3 +1,5 @@
+import { ignoreExpectedError } from '../services/telemetryService.js';
+
 // Web Audio API Procedural Cartoon Sound Engine
 // Distinct cartoon tactile sound effects for micro-interactions:
 // - Buttons that "bloop" with bouncy rubbery resonance
@@ -201,7 +203,7 @@ function applyMasterMuteGain(muted) {
     const target = muted ? 0 : MIX_DEFAULTS.buses.master;
     buses.masterGain.gain.cancelScheduledValues?.(now);
     buses.masterGain.gain.setValueAtTime(target, now);
-  } catch {}
+  } catch (err) { ignoreExpectedError('Web Audio gain scheduling unavailable in current AudioContext state', err); }
 }
 
 function applySpeechDucking(ducked) {
@@ -224,7 +226,7 @@ function applySpeechDucking(ducked) {
       buses.battleSfxGain.gain.setValueAtTime(buses.battleSfxGain.gain.value ?? sfxTarget, now);
       buses.battleSfxGain.gain.linearRampToValueAtTime(sfxTarget, now + (isSpeechDucked ? 0.12 : 0.4));
     }
-  } catch {}
+  } catch (err) { ignoreExpectedError('Web Audio gain scheduling unavailable in current AudioContext state', err); }
 }
 
 if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
@@ -306,7 +308,9 @@ function resolveSampleUrl(file) {
   let base = '/';
   try {
     base = (import.meta && import.meta.env && import.meta.env.BASE_URL) || '/';
-  } catch {}
+  } catch (err) {
+    ignoreExpectedError('import.meta.env.BASE_URL unavailable outside Vite bundle', err);
+  }
   if (!base.endsWith('/')) base += '/';
   return `${base}assets/audio/${file}`;
 }
@@ -1455,7 +1459,7 @@ export const Sound = {
 
         if (onBeat) onBeat(step);
         step++;
-      } catch (e) {}
+      } catch (e) { ignoreExpectedError('Web Audio procedural sound skipped when AudioContext unavailable', e); }
     }, 280);
   },
 
@@ -1561,7 +1565,7 @@ export const Sound = {
 
         if (lastBattleRhythmOnBeat) lastBattleRhythmOnBeat(step);
         step++;
-      } catch (e) {}
+      } catch (e) { ignoreExpectedError('Web Audio procedural sound skipped when AudioContext unavailable', e); }
     }, intervalMs);
   },
 
@@ -1667,7 +1671,7 @@ export const Sound = {
 
         if (onBeat) onBeat(step);
         step++;
-      } catch (e) {}
+      } catch (e) { ignoreExpectedError('Web Audio procedural sound skipped when AudioContext unavailable', e); }
     }, intervalMs);
   },
 
@@ -1702,7 +1706,7 @@ export const Sound = {
       gain.connect(getBusDestination(ctx, 'battleSfxGain'));
       osc.start(now);
       osc.stop(now + 0.16);
-    } catch (e) {}
+    } catch (e) { ignoreExpectedError('Web Audio procedural sound skipped when AudioContext unavailable', e); }
   },
 
   // 19. FOAM SPLOOSH (Bubbly foamy splash for toothpaste cannons)
@@ -1725,7 +1729,7 @@ export const Sound = {
       gain.connect(getBusDestination(ctx, 'battleSfxGain'));
       osc.start(now);
       osc.stop(now + 0.14);
-    } catch (e) {}
+    } catch (e) { ignoreExpectedError('Web Audio procedural sound skipped when AudioContext unavailable', e); }
   },
 
   // 21. LIGHT SWITCH (Crisp dual-tone click for starlight lamps and lamps)
@@ -1764,7 +1768,7 @@ export const Sound = {
       osc1.stop(now + 0.03);
       osc2.start(now + 0.02);
       osc2.stop(now + 0.07);
-    } catch (e) {}
+    } catch (e) { ignoreExpectedError('Web Audio procedural sound skipped when AudioContext unavailable', e); }
   },
 
   // 23. SNORE (Gentle rhythmic cartoon slumber purr)
@@ -1791,7 +1795,7 @@ export const Sound = {
 
       osc.start(now);
       osc.stop(now + 0.43);
-    } catch (e) {}
+    } catch (e) { ignoreExpectedError('Web Audio procedural sound skipped when AudioContext unavailable', e); }
   },
 
   // 24. HOLOGRAM (Shimmering sci-fi hologram sweep)
@@ -1815,7 +1819,7 @@ export const Sound = {
         osc.start(now + idx * 0.03);
         osc.stop(now + idx * 0.03 + 0.19);
       });
-    } catch (e) {}
+    } catch (e) { ignoreExpectedError('Web Audio procedural sound skipped when AudioContext unavailable', e); }
   },
 
   // 25. PLACE FURNITURE (Satisfying tactile thud & sparkle chime)
@@ -1844,7 +1848,7 @@ export const Sound = {
           Sound.sparkle();
         }
       }, 70);
-    } catch (e) {}
+    } catch (e) { ignoreExpectedError('Web Audio procedural sound skipped when AudioContext unavailable', e); }
   },
 
   // 26. BOSS 3D LUNGE (Deep charging whoosh with softened lowpass filter, 120ms debounce)
@@ -1875,7 +1879,7 @@ export const Sound = {
       gain.connect(getBusDestination(ctx, 'battleSfxGain'));
       osc.start(now);
       osc.stop(now + 0.4);
-    } catch (e) {}
+    } catch (e) { ignoreExpectedError('Web Audio procedural sound skipped when AudioContext unavailable', e); }
   },
 
   // 27. BOSS SLIME SPLAT (Squishy wet caramel/biofilm slap on mirror teeth, 100ms debounce)
@@ -1899,7 +1903,7 @@ export const Sound = {
       gain.connect(getBusDestination(ctx, 'battleSfxGain'));
       osc.start(now);
       osc.stop(now + 0.17);
-    } catch (e) {}
+    } catch (e) { ignoreExpectedError('Web Audio procedural sound skipped when AudioContext unavailable', e); }
   },
 
   // 28. FOAM HIT (Crisp fizzy toothpaste bubble blast against 3D boss, 100ms debounce)
@@ -1923,7 +1927,7 @@ export const Sound = {
       gain.connect(getBusDestination(ctx, 'battleSfxGain'));
       osc.start(now);
       osc.stop(now + 0.11);
-    } catch (e) {}
+    } catch (e) { ignoreExpectedError('Web Audio procedural sound skipped when AudioContext unavailable', e); }
   },
 
   // 29. DIZZY STARS (Cartoon twinkling chime arpeggio)
@@ -1949,7 +1953,7 @@ export const Sound = {
         osc.start(now + idx * 0.06);
         osc.stop(now + idx * 0.06 + 0.19);
       });
-    } catch (e) {}
+    } catch (e) { ignoreExpectedError('Web Audio procedural sound skipped when AudioContext unavailable', e); }
   },
 
   // 30. SHIELD SHATTER (Single deduplicated definition, softened via lowpass 2400 Hz, 100ms debounce)
@@ -1982,7 +1986,7 @@ export const Sound = {
         osc.start(now + idx * 0.02);
         osc.stop(now + idx * 0.02 + 0.23);
       });
-    } catch (e) {}
+    } catch (e) { ignoreExpectedError('Web Audio procedural sound skipped when AudioContext unavailable', e); }
   },
 
   // 31. RECORD SCRATCH (Classic funny DJ vinyl scratch for sudden freeze pauses)
@@ -2007,7 +2011,7 @@ export const Sound = {
       gain.connect(ctx.destination);
       osc.start(now);
       osc.stop(now + 0.28);
-    } catch (e) {}
+    } catch (e) { ignoreExpectedError('Web Audio procedural sound skipped when AudioContext unavailable', e); }
   },
 
   // 32. FREEZE CHIME (Crystalline frost sound when freezing into an ice statue)
@@ -2033,7 +2037,7 @@ export const Sound = {
         osc.start(now + idx * 0.03);
         osc.stop(now + idx * 0.03 + 0.29);
       });
-    } catch (e) {}
+    } catch (e) { ignoreExpectedError('Web Audio procedural sound skipped when AudioContext unavailable', e); }
   },
 
   // 33. FEVER HORN (Celebratory funky party brass horn for Rainbow Fever Mode)
@@ -2059,7 +2063,7 @@ export const Sound = {
         osc.start(now);
         osc.stop(now + 0.36);
       });
-    } catch (e) {}
+    } catch (e) { ignoreExpectedError('Web Audio procedural sound skipped when AudioContext unavailable', e); }
   },
 
   // 34. CAMERA SHUTTER (Mechanical dual click + quick flash charge tone)
@@ -2107,7 +2111,7 @@ export const Sound = {
       flashGain.connect(ctx.destination);
       flashOsc.start(now + 0.02);
       flashOsc.stop(now + 0.23);
-    } catch (e) {}
+    } catch (e) { ignoreExpectedError('Web Audio procedural sound skipped when AudioContext unavailable', e); }
   },
 
   // 35. CROWD CHEER (Catwalk audience celebration, clapping resonance & whoops)
@@ -2150,7 +2154,7 @@ export const Sound = {
         osc.start(t);
         osc.stop(t + 0.05);
       }
-    } catch (e) {}
+    } catch (e) { ignoreExpectedError('Web Audio procedural sound skipped when AudioContext unavailable', e); }
   },
 
   // 36. CAPE WHOOSH (Airy flutter and gust of wind)
@@ -2185,7 +2189,7 @@ export const Sound = {
 
       osc.start(now);
       osc.stop(now + 0.36);
-    } catch (e) {}
+    } catch (e) { ignoreExpectedError('Web Audio procedural sound skipped when AudioContext unavailable', e); }
   },
 
   // 37. GEAR SNAP (Satisfying magnetic lock-in click when equipping items)
@@ -2218,7 +2222,7 @@ export const Sound = {
       gain2.connect(ctx.destination);
       osc2.start(now + 0.015);
       osc2.stop(now + 0.12);
-    } catch (e) {}
+    } catch (e) { ignoreExpectedError('Web Audio procedural sound skipped when AudioContext unavailable', e); }
   },
 
   // 38. PROCEDURAL BEDTIME LULLABY MUSIC BOX
@@ -2263,7 +2267,7 @@ export const Sound = {
         const context = getAudioContext();
         if (!context) return;
         if (context.state === 'suspended') {
-          context.resume().catch(() => {});
+          context.resume().catch((err) => ignoreExpectedError('AudioContext resume blocked until user gesture', err));
         }
         const now = context.currentTime;
         const freq = LULLABY_NOTES[lullabyNoteIndex % LULLABY_NOTES.length];
@@ -2365,7 +2369,7 @@ export const Sound = {
         }
       }
     } catch (e) {
-      // AudioContext state handling
+      ignoreExpectedError('AudioContext lullaby state handling skipped when context closed', e);
     }
   },
 
@@ -2379,7 +2383,7 @@ export const Sound = {
     const ctx = getAudioContext();
     if (!ctx) return;
     try {
-      if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+      if (ctx.state === 'suspended') ctx.resume().catch((err) => ignoreExpectedError('AudioContext resume blocked until user gesture', err));
       const now = ctx.currentTime;
       const CHIME_PENTATONIC = [523.25, 587.33, 659.25, 783.99, 880.00, 1046.50];
       const freq = customFreq || CHIME_PENTATONIC[Math.floor(Math.random() * CHIME_PENTATONIC.length)];
@@ -2405,7 +2409,7 @@ export const Sound = {
 
       osc.start(now);
       osc.stop(now + 0.8);
-    } catch (e) {}
+    } catch (e) { ignoreExpectedError('Web Audio procedural sound skipped when AudioContext unavailable', e); }
   },
 
   stopLullaby() {
@@ -2423,7 +2427,7 @@ export const Sound = {
           lullabyMasterGain.gain.cancelScheduledValues(ctx.currentTime);
           lullabyMasterGain.gain.setValueAtTime(1.0, ctx.currentTime);
         }
-      } catch (e) {}
+      } catch (e) { ignoreExpectedError('Web Audio procedural sound skipped when AudioContext unavailable', e); }
     }
   },
 
@@ -2443,7 +2447,7 @@ export function initTactileSoundEngine() {
   const unlockAudio = () => {
     getAudioContext();
     // Warm the recorded sample cache so the first quiz answer already uses them.
-    try { Sound.preloadSamples(); } catch {}
+    try { Sound.preloadSamples(); } catch (err) { ignoreExpectedError('audio sample preload skipped in restricted browser environment', err); }
     window.removeEventListener('pointerdown', unlockAudio);
     window.removeEventListener('keydown', unlockAudio);
   };

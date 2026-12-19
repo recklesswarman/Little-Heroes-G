@@ -10,6 +10,7 @@
 import { store } from '../state/store.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { speakCompanion, isRexSpeaking, unlockVoiceAudio, warmUpVoiceEngine, prewarmPhrasesAudio } from '../services/voiceService.js';
+import { reportError } from '../services/telemetryService.js';
 import { Sound } from '../audio/sfx.js';
 import {
   renderPetSkeletalFaceViewer,
@@ -226,7 +227,9 @@ export function attachLiveRexWidgetListeners() {
   if (sig !== prewarmedPetSignature && phrases.length > 0) {
     prewarmedPetSignature = sig;
     setTimeout(() => {
-      prewarmPhrasesAudio(phrases, activePetId).catch(() => {});
+      prewarmPhrasesAudio(phrases, activePetId).catch((err) => {
+        reportError(err, { service: 'LiveRexWidget', op: 'prewarmPhrasesAudio' });
+      });
     }, 300);
   }
 

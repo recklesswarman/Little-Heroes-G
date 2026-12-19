@@ -6,6 +6,7 @@ import { announceStatus } from '../utils/ariaControls.js';
 import { firebaseAuth } from '../services/firebaseAuthService.js';
 import { firestoreSync, isQuotaExhaustedGlobal } from '../services/firestoreSyncService.js';
 import { persistentLink } from '../services/persistentLinkService.js';
+import { reportError } from '../services/telemetryService.js';
 import { renderIcon, renderIconButton } from '../utils/icon.js';
 import { modalDialogAttrs } from '../utils/modalDialogA11y.js';
 import { usableHouseholdCode } from '../utils/householdHeuristics.js';
@@ -575,13 +576,27 @@ export function attachHouseholdLinkModalListeners() {
         announceStatus('This device has no household code yet. Create a household or join one first.', { politeness: 'polite' });
         return;
       }
-      navigator.clipboard?.writeText(code).catch(() => {});
-      Sound.fanfare();
-      copyBtn.textContent = 'Copied!';
-      announceStatus('Household code copied', { politeness: 'polite' });
-      setTimeout(() => {
-        copyBtn.textContent = 'Copy Code';
-      }, 1500);
+      const clipboard = typeof navigator !== 'undefined' ? navigator.clipboard : null;
+      if (!clipboard || typeof clipboard.writeText !== 'function') {
+        reportError(new Error('Clipboard API unavailable'), { service: 'HouseholdLinkModal', op: 'copyHouseholdCode' });
+        Sound.hit();
+        announceStatus('Could not copy household code automatically', { politeness: 'polite' });
+        return;
+      }
+      Promise.resolve(clipboard.writeText(code))
+        .then(() => {
+          Sound.fanfare();
+          copyBtn.textContent = 'Copied!';
+          announceStatus('Household code copied', { politeness: 'polite' });
+          setTimeout(() => {
+            copyBtn.textContent = 'Copy Code';
+          }, 1500);
+        })
+        .catch((err) => {
+          reportError(err, { service: 'HouseholdLinkModal', op: 'copyHouseholdCode' });
+          Sound.hit();
+          announceStatus('Could not copy household code automatically', { politeness: 'polite' });
+        });
     });
   }
 

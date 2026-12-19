@@ -6,6 +6,7 @@ import { escapeHtml } from '../utils/escapeHtml.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
 import { renderInlineModel } from '../utils/inlineModel.js';
 import { speakRex } from '../services/voiceService.js';
+import { ignoreExpectedError } from '../services/telemetryService.js';
 import confetti from 'canvas-confetti';
 import { renderRewardImage } from '../utils/rewardGraphics.js';
 import { DIGITAL_REWARDS_CATALOG } from '../data/digitalRewardsCatalog.js';
@@ -1303,7 +1304,9 @@ export function attachHeroHQListeners() {
           spread: 60,
           origin: { y: 0.7 }
         });
-      } catch (e) {}
+      } catch (e) {
+        ignoreExpectedError('HeroHQ celebration confetti unavailable in canvas context', e);
+      }
       store.notify();
       if (bounceTimeout) clearTimeout(bounceTimeout);
       bounceTimeout = setTimeout(() => {
@@ -1372,7 +1375,9 @@ export function attachHeroHQListeners() {
           origin: { y: 0.6 },
           colors: ['#ff6b6b', '#f06595', '#ffd43b']
         });
-      } catch (e) {}
+      } catch (e) {
+        ignoreExpectedError('HeroHQ pet celebration confetti unavailable in canvas context', e);
+      }
     });
   }
 
@@ -1544,7 +1549,9 @@ export function attachHeroHQListeners() {
         Sound.gearSnap();
         try {
           confetti({ particleCount: 35, spread: 55, origin: { y: 0.6 } });
-        } catch (err) {}
+        } catch (err) {
+          ignoreExpectedError('HeroHQ gear equip confetti unavailable in canvas context', err);
+        }
         const weapon = (store.getState().digitalGear || []).find(g => g.id === weaponId) ||
                        DIGITAL_REWARDS_CATALOG.find(g => g.id === weaponId);
         if (weapon?.voiceLine) {

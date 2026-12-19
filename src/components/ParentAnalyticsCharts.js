@@ -13,6 +13,7 @@
 import { store, KID_AVATARS } from '../state/store.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { renderIcon } from '../utils/icon.js';
+import { ignoreExpectedError } from '../services/telemetryService.js';
 import { renderAccessibleImage } from '../utils/formFieldHelpers.js';
 
 // ECharts (about 1 MB) is only needed on the parent analytics screen, so it is downloaded the first time the
@@ -531,11 +532,11 @@ export function getScreenTimeBalanceOption({ dates, earnedMinutes, redeemedMinut
 export function disposeAnalyticsCharts() {
   chartsGeneration += 1;
   if (routineResizeObserver) {
-    try { routineResizeObserver.disconnect(); } catch {}
+    try { routineResizeObserver.disconnect(); } catch (err) { ignoreExpectedError('routine chart ResizeObserver already disconnected', err); }
     routineResizeObserver = null;
   }
   if (screenTimeResizeObserver) {
-    try { screenTimeResizeObserver.disconnect(); } catch {}
+    try { screenTimeResizeObserver.disconnect(); } catch (err) { ignoreExpectedError('screen-time chart ResizeObserver already disconnected', err); }
     screenTimeResizeObserver = null;
   }
   if (windowResizeListener) {
@@ -543,11 +544,11 @@ export function disposeAnalyticsCharts() {
     windowResizeListener = null;
   }
   if (routineChartInstance) {
-    try { routineChartInstance.dispose(); } catch {}
+    try { routineChartInstance.dispose(); } catch (err) { ignoreExpectedError('routine echarts instance already disposed', err); }
     routineChartInstance = null;
   }
   if (screenTimeChartInstance) {
-    try { screenTimeChartInstance.dispose(); } catch {}
+    try { screenTimeChartInstance.dispose(); } catch (err) { ignoreExpectedError('screen-time echarts instance already disposed', err); }
     screenTimeChartInstance = null;
   }
 }

@@ -16,6 +16,7 @@ import { speakHype, maybeSpeakIdleEncouragement, resetAnnouncerHitCounter } from
 import { renderIcon, renderIconButton } from '../utils/icon.js';
 import { resolveSettingValue } from '../data/parentSettingsSchema.js';
 import { sensorPermissionService } from '../services/sensorPermissionService.js';
+import { reportError, ignoreExpectedError } from '../services/telemetryService.js';
 import { renderPermissionPrimerCard } from '../components/PermissionPrimerCard.js';
 import { resolveHeroPersonalization, formatInterestEncouragement } from '../../shared/heroPersonalization.js';
 import { announceStatus } from '../utils/ariaControls.js';
@@ -1413,7 +1414,7 @@ function updateVisionHudState() {
 function stopStreamTracks(stream) {
   if (stream && typeof stream.getTracks === 'function') {
     stream.getTracks().forEach(t => {
-      try { t.stop(); } catch {}
+      try { t.stop(); } catch (err) { ignoreExpectedError('battle camera MediaStreamTrack already stopped', err); }
     });
   }
 }
@@ -1482,7 +1483,7 @@ async function initSensors() {
     if (video) {
       video.srcObject = videoStream;
       video.classList.remove('hidden');
-      if (typeof video.play === 'function') video.play().catch(() => {});
+      if (typeof video.play === 'function') video.play().catch((err) => ignoreExpectedError('battle AR video autoplay blocked or detached', err));
     }
     hanaBattle3DService.setVideoElement(video);
     isCameraActive = true;
@@ -1498,7 +1499,9 @@ async function initSensors() {
         if (!isStaleInit()) {
           isMicActive = Boolean(ok && brushAudioAnalyzer.isListening());
         }
-      }).catch(() => {});
+      }).catch((err) => {
+        reportError(err, { service: 'BattleView', op: 'startBrushAudioListening' });
+      });
       initBattleVoiceRecognition();
     }
     return;
@@ -1632,7 +1635,7 @@ async function initSensors() {
     if (liveVideo) {
       liveVideo.srcObject = acquiredStream;
       liveVideo.classList.remove('hidden');
-      if (typeof liveVideo.play === 'function') liveVideo.play().catch(() => {});
+      if (typeof liveVideo.play === 'function') liveVideo.play().catch((err) => ignoreExpectedError('battle AR live video autoplay blocked or detached', err));
     }
     hanaBattle3DService.setVideoElement(liveVideo);
     updateVisionHudState();
@@ -1645,7 +1648,9 @@ async function initSensors() {
         if (!isStaleInit()) {
           isMicActive = Boolean(ok && brushAudioAnalyzer.isListening());
         }
-      }).catch(() => {});
+      }).catch((err) => {
+        reportError(err, { service: 'BattleView', op: 'startBrushAudioListening' });
+      });
       initBattleVoiceRecognition();
     }
     return;
@@ -1883,7 +1888,9 @@ function stopBattleVoiceRecognition() {
     try {
       if (typeof battleSpeechRecognizer.stop === 'function') battleSpeechRecognizer.stop();
       else if (typeof battleSpeechRecognizer.abort === 'function') battleSpeechRecognizer.abort();
-    } catch {}
+    } catch (err) {
+      ignoreExpectedError('battle speech recognizer already stopped', err);
+    }
     battleSpeechRecognizer = null;
   }
 }
@@ -2023,7 +2030,9 @@ function triggerDeflectFlurry() {
         updateRexDialogue();
       }
     })
-    .catch(() => {});
+    .catch((err) => {
+      reportError(err, { service: 'BattleView', op: 'getBattleCoachAdvice' });
+    });
 
   if (deflectFlurryTimer) clearTimeout(deflectFlurryTimer);
   deflectFlurryTimer = setTimeout(() => {
@@ -3385,7 +3394,7 @@ export function attachBattleListeners() {
   );
   if (video && hasActiveVideoTracks) {
     video.srcObject = videoStream;
-    if (typeof video.play === 'function') video.play().catch(() => {});
+    if (typeof video.play === 'function') video.play().catch((err) => ignoreExpectedError('battle PiP video autoplay blocked or detached', err));
     hanaBattle3DService.setVideoElement(video);
     const placeholder = document.getElementById('pip-placeholder');
     if (placeholder) placeholder.classList.add('hidden');

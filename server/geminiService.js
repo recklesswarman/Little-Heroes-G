@@ -10,7 +10,7 @@ import { buildRequest, generateBedtimeChapter, generateBedtimeStory } from '../s
 import { makeGeminiGenerate } from '../shared/storyEngine/gemini.js';
 import { logGeminiUsage } from '../shared/storyEngine/geminiUsage.js';
 import { checkPictureWithGemini } from '../shared/storyEngine/picturePose.js';
-import { logger } from './logger.js';
+import { logger, ignoreExpectedError } from './logger.js';
 import { isRateLimited, getRequestIp } from './requestRateLimit.js';
 export { isRateLimited, getRequestIp };
 
@@ -590,7 +590,9 @@ function createLiveWss(WssCtor, options = {}) {
       if (session) {
         try {
           session.close();
-        } catch {}
+        } catch (err) {
+          ignoreExpectedError('upstream Gemini Live session already closed', err);
+        }
         session = null;
       }
     };
@@ -801,7 +803,7 @@ function createLiveWss(WssCtor, options = {}) {
       });
 
       if (!isSessionAlive || clientWs.readyState !== clientWs.OPEN) {
-        try { live.session?.close?.(); } catch {}
+        try { live.session?.close?.(); } catch (err) { ignoreExpectedError('abandoned Gemini Live session already closed', err); }
         return;
       }
 

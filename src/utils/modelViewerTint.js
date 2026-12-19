@@ -1,4 +1,5 @@
 import { getPublicBaseUrl } from './assetUrl.js';
+import { ignoreExpectedError } from '../services/telemetryService.js';
 
 // Recolour and light <model-viewer> models from one place (Studio preview, Shop, gift crates).
 
@@ -46,7 +47,9 @@ export function applyModelTints(root = document) {
       mv.dataset.tintApplied = mv.dataset.tint;
       tintModelViewer(mv, mv.dataset.tint);
     });
-  } catch { /* ignore */ }
+  } catch (err) {
+    ignoreExpectedError('model-viewer tint querySelector unavailable in mock root', err);
+  }
 }
 
 // Studio and Cozy use real HDRI lighting from public/hdri/ (CC0, Poly Haven). Sunny uses a bright clear-sky HDRI too.

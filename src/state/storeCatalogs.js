@@ -10,6 +10,8 @@
  *    affecting the Vite browser bundle (dead-code eliminated when import.meta.env is defined).
  */
 
+import { reportError, ignoreExpectedError } from '../services/telemetryService.js';
+
 const LOADERS = {
   bedtimeStory: () => import('../data/bedtimeStoryData.js'),
   learningGames: () => import('../data/learningGamesData.js'),
@@ -55,7 +57,7 @@ export function onCatalogRegistered(key, fn) {
   if (!hooks.has(key)) hooks.set(key, new Set());
   hooks.get(key).add(fn);
   if (registry.has(key)) {
-    try { fn(registry.get(key)); } catch {}
+    try { fn(registry.get(key)); } catch (err) { reportError(err, { service: 'storeCatalogs', op: 'onCatalogRegisteredHook' }); }
   }
 }
 
@@ -65,7 +67,7 @@ export function registerCatalog(key, mod) {
   registry.set(key, mod);
   if (isNew && hooks.has(key)) {
     for (const fn of hooks.get(key)) {
-      try { fn(mod); } catch {}
+      try { fn(mod); } catch (err) { reportError(err, { service: 'storeCatalogs', op: 'registerCatalogHook' }); }
     }
   }
   return mod;
@@ -85,8 +87,8 @@ function tryLoadSyncInNode(key) {
     const req = modBuiltin.createRequire(import.meta.url);
     const loaded = req(relPath);
     if (loaded) return registerCatalog(key, loaded);
-  } catch {
-    // Ignore if unavailable in sandboxed VM / esbuild IIFE environment
+  } catch (err) {
+    ignoreExpectedError('Node createRequire unavailable in browser or sandboxed VM', err);
   }
   return null;
 }

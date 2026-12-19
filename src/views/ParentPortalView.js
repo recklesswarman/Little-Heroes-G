@@ -11,6 +11,7 @@ import {
 } from '../utils/ariaControls.js';
 import { getBuildLabel } from '../components/TopHeader.js';
 import { setFridgeMode } from '../services/fridgeModeService.js';
+import { reportError, ignoreExpectedError } from '../services/telemetryService.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
 import { renderFormField, renderAccessibleImage } from '../utils/formFieldHelpers.js';
 import {
@@ -82,7 +83,9 @@ let storyLooksChecked = false;
 function checkStoryLooksOnce() {
   if (storyLooksChecked) return;
   storyLooksChecked = true;
-  checkStoryLooks().catch(() => {});
+  checkStoryLooks().catch((err) => {
+    reportError(err, { service: 'ParentPortalView', op: 'checkStoryLooks' });
+  });
 }
 
 let activeAdminTab = 'approvals'; // approvals, screentime, reports, kids, tasks, rewards, pricing, studio, analytics, story, meals, settings
@@ -4951,7 +4954,9 @@ export function attachParentPortalListeners() {
       e.stopPropagation();
       // Listening to a voice doesn't pick it: only tapping the voice card saves.
       const persona = getRexVoicePersona(btn.getAttribute('data-rex-voice-preview'));
-      previewRexPersona(persona, `Rawr! Hi, I'm Rex! This is my ${persona.label} voice!`).catch(() => {});
+      previewRexPersona(persona, `Rawr! Hi, I'm Rex! This is my ${persona.label} voice!`).catch((err) => {
+        reportError(err, { service: 'ParentPortalView', op: 'previewRexPersona' });
+      });
     });
   });
 
@@ -6314,7 +6319,9 @@ export function attachParentPortalListeners() {
     if (activeStudioCanvasInstance) {
       try {
         activeStudioCanvasInstance.destroy();
-      } catch (e) {}
+      } catch (e) {
+        ignoreExpectedError('prior studio skeletal canvas already destroyed', e);
+      }
       activeStudioCanvasInstance = null;
     }
 
@@ -7328,7 +7335,9 @@ export function attachParentPortalListeners() {
         studioArtMessage = '';
         if (studioGeneratedImage) studioViewportMode = 'concept';
         if (studioGeneratedImage && studioImageFeatures === null) {
-          firebaseAI.getImageFeatures().then((f) => { studioImageFeatures = f; store.notify(); }).catch(() => {});
+          firebaseAI.getImageFeatures().then((f) => { studioImageFeatures = f; store.notify(); }).catch((err) => {
+            reportError(err, { service: 'ParentPortalView', op: 'getImageFeatures' });
+          });
         }
         Sound.fanfare();
       } catch (err) {
@@ -7473,7 +7482,7 @@ export function attachParentPortalListeners() {
       const Rec = window.SpeechRecognition || window.webkitSpeechRecognition;
       if (!Rec) return;
       if (isRecordingVoice && studioSpeechRecognition) {
-        try { studioSpeechRecognition.stop(); } catch { /* ignore */ }
+        try { studioSpeechRecognition.stop(); } catch (err) { ignoreExpectedError('studio speech recognition already stopped', err); }
         return;
       }
       const rec = new Rec();
