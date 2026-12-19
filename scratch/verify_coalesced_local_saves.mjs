@@ -344,6 +344,19 @@ async function run() {
       'Stale queued microtask from before store.init() must not overwrite cleared STORAGE_KEY'
     );
 
+    // Also verify fresh-store case where _lastKnownStorageRaw is null (never flushed yet)
+    resetClean();
+    store.setSyncService(null);
+    store.addCoins(55);
+    localStorage.clear();
+    store.reloadState();
+    await Promise.resolve();
+    assert.equal(
+      localStorage.getItem(STORAGE_KEY),
+      null,
+      'Stale queued microtask from fresh store must not flush into empty STORAGE_KEY on reloadState()'
+    );
+
     // Queue save then sign out
     store.addCoins(77);
     await store.signOutHousehold();
