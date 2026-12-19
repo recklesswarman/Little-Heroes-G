@@ -101,6 +101,35 @@
     z-index: 1;
     cursor: pointer;
   }
+
+  /* Shared Reflow Layout Primitives (WCAG 2.2 SC 1.4.10, C31 / C33) */
+  .reflow-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+    gap: 0.5rem;
+  }
+
+  .reflow-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+    gap: 0.5rem;
+  }
+
+  .reflow-shrink {
+    min-width: 0;
+    max-width: 100%;
+    overflow-wrap: break-word;
+    word-wrap: break-word;
+  }
 }
 
 /* Custom utilities live in ./theme.css so lazy stylesheets can @reference them */
