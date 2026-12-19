@@ -888,3 +888,9 @@ class GeminiLiveService {
 }
 
 export const geminiLiveService = new GeminiLiveService();
+
+if (typeof store.onHeroSwitch === 'function') {
+  store.onHeroSwitch(() => {
+    geminiLiveService.disconnect();
+  });
+}
