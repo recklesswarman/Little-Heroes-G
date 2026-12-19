@@ -1,8 +1,8 @@
 /**
  * src/routing/routeManifest.js
  *
- * Single source of truth for all 16 canonical screens in Little Hero Adventures
- * (dashboard + all 15 lazy views in src/views/viewRegistry.js):
+ * Single source of truth for all 17 canonical screens in Little Hero Adventures
+ * (dashboard + all 16 lazy views in src/views/viewRegistry.js):
  * - Canonical URL path & legacy aliases / shortcuts
  * - Document title (<Screen Title> - Little Hero Adventures)
  * - BottomNav visibility (hideBottomNav)
@@ -101,6 +101,14 @@ export const ROUTE_MANIFEST = Object.freeze([
     path: '/parent-portal',
     title: 'Parent Portal',
     aliases: Object.freeze(['parent_portal', 'parent-portal', 'approvals', 'parent-approvals']),
+    hideBottomNav: false,
+    activeNav: Object.freeze({ region: 'header', id: 'header-lock-btn' })
+  }),
+  Object.freeze({
+    id: 'parent_studio',
+    path: '/parent-studio',
+    title: '3D Studio',
+    aliases: Object.freeze(['parent_studio', 'parent-studio']),
     hideBottomNav: false,
     activeNav: Object.freeze({ region: 'header', id: 'header-lock-btn' })
   }),
