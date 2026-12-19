@@ -32,6 +32,15 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Verify workflow action pins
         run: node scripts/verify-workflow-action-pins.mjs
+      - name: Reject tracked Swift/Xcode files
+        run: |
+          set -euo pipefail
+          swift_files="$(git ls-files '*.swift' '*.xcodeproj*' '*.xcworkspace*')"
+          if [ -n "$swift_files" ]; then
+            echo "Error: Tracked Swift/Xcode files are not allowed in this repository:"
+            echo "$swift_files"
+            exit 1
+          fi
       - name: Install pinned actionlint and shellcheck (checksum-verified)
         run: |
           set -euo pipefail
