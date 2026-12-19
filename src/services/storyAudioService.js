@@ -4,7 +4,67 @@
 // word lights up as it is read ('bedtime-story-word' events). Otherwise the usual voice
 // (Piper or the browser's) reads it, exactly as before.
 import { createKokoroAudioClient } from './kokoroAudioClient.js';
-import { speakCompanion, stopCompanionAudio } from './voiceService.js';
+import { normalizePetKey, speakCompanion, stopCompanionAudio } from './voiceService.js';
+
+export const DEFAULT_STORY_VOICE = 'af_heart';
+const KOKORO_VOICE_RE = /^[a-z]{2}_[a-z]{1,20}$/;
+
+/**
+ * Maps canonical companion pet keys (from normalizePetKey) to verified Kokoro v1.0 voice IDs
+ * present in standard voices-v1.0.bin.
+ */
+export const PET_KOKORO_VOICES = Object.freeze({
+  rex: 'am_adam',
+  raptor: 'am_adam',
+  stego: 'bf_emma',
+  pterry: 'af_sky',
+  chomper: 'af_sky',
+  brachio: 'bm_george',
+  dippy: 'am_michael',
+  spino: 'am_michael',
+  sparky: 'am_adam',
+  aero: 'bf_emma',
+  blaze: 'af_bella',
+  hydra: 'bm_george',
+  luna: 'af_heart',
+  kira: 'bf_emma',
+  boulder: 'am_michael',
+  cosmo: 'am_adam',
+  leo: 'am_michael',
+  stripe: 'af_bella',
+  fang: 'bm_george',
+  scout: 'af_sarah',
+  gnasher: 'am_michael',
+  'shadow-sm': 'bm_george',
+  shadow_sm: 'bm_george',
+  barnaby: 'bm_george',
+  ollie: 'af_sky',
+  aqua_drake: 'bm_george',
+  aqua: 'bm_george',
+  bella: 'af_bella',
+  pip: 'af_sky',
+  bedtime_narrator: 'af_heart'
+});
+
+/** Resolves a companion pet ID or canonical key to a verified Kokoro v1.0 voice ID. */
+export function kokoroVoiceForPet(petId) {
+  if (!petId) return DEFAULT_STORY_VOICE;
+  const key = normalizePetKey(petId);
+  return PET_KOKORO_VOICES[key] || DEFAULT_STORY_VOICE;
+}
+
+function resolveStoryVoice(options) {
+  if (!options) return '';
+  if (typeof options === 'string') return kokoroVoiceForPet(options);
+  if (options.voice) {
+    const voice = String(options.voice).trim();
+    return KOKORO_VOICE_RE.test(voice) ? voice : DEFAULT_STORY_VOICE;
+  }
+  if (options.petId !== undefined && options.petId !== null && options.petId !== '') {
+    return kokoroVoiceForPet(options.petId);
+  }
+  return '';
+}
 
 const client = createKokoroAudioClient({ pollMs: 10000, pollForMs: 360000 });
 
@@ -12,13 +72,16 @@ const client = createKokoroAudioClient({ pollMs: 10000, pollForMs: 360000 });
  * Asks the Pi to read this chapter ahead of time, and keeps checking until it is ready
  * (or gives up). Safe to call many times. Resolves to the latest status.
  */
-export function prepareStoryAudio(rawText, options) {
-  return client.prepare(rawText, options);
+export function prepareStoryAudio(rawText, options = {}) {
+  const opts = typeof options === 'string' ? { petId: options } : (options || {});
+  const voice = resolveStoryVoice(opts);
+  const { petId: _petId, ...rest } = opts;
+  return client.prepare(rawText, { ...rest, voice });
 }
 
-/** The ready Kokoro audio for this text, or null. */
-export function readyStoryAudio(rawText) {
-  return client.ready(rawText);
+/** The ready Kokoro audio for this text (and optional narrator petId/voice), or null. */
+export function readyStoryAudio(rawText, options = {}) {
+  return client.ready(rawText, { voice: resolveStoryVoice(options) });
 }
 
 /** Index of the word being read at `seconds` (-1 before the first). */
@@ -61,8 +124,10 @@ function emitWord(index, word) {
  * Plays the chapter in the Kokoro voice. Returns false (and plays nothing) when its audio is
  * not ready, so the caller can use the usual voice.
  */
-export function playStoryAudio(rawText, { onEnded = null, rate = 0.94 } = {}) {
+export function playStoryAudio(rawText, { onEnded = null, rate = 0.94, petId = null, voice = '' } = {}) {
+  const resolvedVoice = resolveStoryVoice({ petId, voice });
   return client.play(rawText, {
+    voice: resolvedVoice,
     configureAudio(audio, ready) {
       stopCompanionAudio();
       audio.preservesPitch = true;
@@ -83,8 +148,8 @@ export function playStoryAudio(rawText, { onEnded = null, rate = 0.94 } = {}) {
 
 /** Reads a chapter: Kokoro when the Pi has it ready, else the usual companion voice. */
 export function speakStoryChapter(text, petId, onEnded, options = {}) {
-  if (playStoryAudio(text, { onEnded, rate: options.rate })) return 'kokoro';
-  prepareStoryAudio(text); // so a replay (or the next night's reread) can use it
+  if (playStoryAudio(text, { onEnded, rate: options.rate, petId, voice: options.voice })) return 'kokoro';
+  prepareStoryAudio(text, { petId, voice: options.voice }); // so a replay (or the next night's reread) can use it
   speakCompanion(text, petId, onEnded, options);
   return 'voice';
 }
