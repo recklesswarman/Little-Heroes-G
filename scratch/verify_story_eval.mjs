@@ -183,7 +183,7 @@ await test('the run summary, the baseline comparison and the report', () => {
   assert.ok(md.includes('chapter 2: no text'), 'errors are shown');
 });
 
-await test('the workflow is started by hand only and the key reaches only the evaluation step', () => {
+await test('the workflow is started by hand only and the key reaches only the evaluation step', async () => {
   const wf = readFileSync('.github/workflows/story-eval.yml', 'utf8');
   assert.ok(/^on:\n  workflow_dispatch:/m.test(wf), 'workflow_dispatch only');
   assert.ok(!/schedule:|pull_request:|push:/.test(wf));
