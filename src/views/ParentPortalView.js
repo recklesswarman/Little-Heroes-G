@@ -33,19 +33,27 @@ import { firestoreSync, getDeviceFriendlyName, getDeviceIcon } from '../services
 import { cloudFunctionsService } from '../services/cloudFunctionsService.js';
 import { aiDevelopmentalReportService } from '../services/aiDevelopmentalReportService.js';
 import {
-  HERO_FOCUS_HABIT_OPTIONS,
-  READING_LEVEL_OPTIONS,
   MAX_HERO_INTERESTS,
   MAX_HERO_INTEREST_LENGTH,
   MAX_HERO_FOCUS_HABITS,
+  mapDifficultyToReadingLevel,
   sanitizeInterests,
   sanitizeInterestTag,
   sanitizeReadingLevel,
   sanitizeFocusHabits,
-  mapSuggestedHabitToSlug,
-  formatFocusHabitLabel,
   resolveEffectiveFocusHabits
 } from '../../shared/heroPersonalization.js';
+import {
+  HERO_FOCUS_HABIT_OPTIONS,
+  READING_LEVEL_OPTIONS,
+  DEFAULT_STARTER_FOCUS_HABITS,
+  mapSuggestedHabitToSlug,
+  formatFocusHabitLabel
+} from '../../shared/heroPersonalizationPresets.js';
+import {
+  renderHeroPersonalizationPanel,
+  attachHeroPersonalizationPanelListeners
+} from '../components/HeroPersonalizationPanel.js';
 import { preserveScrollPosition as preserveScrollBarPosition } from '../utils/scrollPreserve.js';
 import { PETS_DATABASE } from '../data/petsData.js';
 import { renderSettingsTab, bindSettingsTab, scheduleRexRulesSync, describeLastSeen } from './SettingsTabPanel.js';
@@ -102,6 +110,8 @@ let activeAdminTab = 'approvals'; // active sub-tab id (approvals, kids, tasks, 
 let isCurrencyPolicyOpen = false;
 let editingCompanionPhraseId = null;
 let isHouseholdDevicesExpanded = false;
+let newTaskHeroIds = [];
+let activeTaskFilterHeroId = 'all';
 export function setActiveAdminTab(tab) {
   const mapped = LEGACY_TAB_MAP[tab];
   if (mapped) {
@@ -113,9 +123,41 @@ export function setActiveAdminTab(tab) {
   }
 }
 
+function formatTaskHeroLabel(hero) {
+  const name = String(hero?.name || 'Hero').trim() || 'Hero';
+  const ageNum = Number(hero?.age);
+  return Number.isFinite(ageNum) && ageNum > 0 ? `${name} (${ageNum})` : name;
+}
+
+function isCalendarSyncedTask(task) {
+  return Boolean(task && (task.calendarShowOn || task.fromCalendar || String(task.id || '').startsWith('cal_')));
+}
+
+function computeNextTaskHeroSelection(currentIds, clickedHeroId, allHeroIds) {
+  if (clickedHeroId === 'all') return [];
+  const validSet = new Set(allHeroIds);
+  const current = (Array.isArray(currentIds) ? currentIds : []).filter((id) => validSet.has(id));
+  const isAll = current.length === 0 || (allHeroIds.length > 0 && current.length >= allHeroIds.length);
+  if (isAll) {
+    if (allHeroIds.length <= 1) return [];
+    return validSet.has(clickedHeroId) ? [clickedHeroId] : [];
+  }
+  if (current.includes(clickedHeroId)) {
+    const next = current.filter((id) => id !== clickedHeroId);
+    return next.length === 0 ? [] : next;
+  }
+  if (!validSet.has(clickedHeroId)) return current;
+  const next = [...current, clickedHeroId];
+  return allHeroIds.length > 0 && next.length >= allHeroIds.length ? [] : next;
+}
+
 // Every unlock of the Parent Panel opens on the Action Inbox.
 if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
-  window.addEventListener('parent-panel-unlocked', () => { setActiveAdminTab('approvals'); });
+  window.addEventListener('parent-panel-unlocked', () => {
+    setActiveAdminTab('approvals');
+    newTaskHeroIds = [];
+    activeTaskFilterHeroId = 'all';
+  });
 }
 
 // Resolve ParentStudioView synchronously ONLY in Node.js unit tests that call legacy setActiveAdminTab('studio')
@@ -274,6 +316,37 @@ export function flashFeedback(id, text, { error = false, ms = 3500 } = {}) {
 }
 
 let isAddKidModalOpen = false;
+let addKidNameDraft = '';
+let addKidRoleDraft = 'Dragon Explorer';
+let addKidCoinsDraft = '50';
+let addKidPointsDraft = '0';
+let addKidPersonalizationDraft = createDefaultAddKidPersonalizationDraft();
+
+function createDefaultAddKidPersonalizationDraft() {
+  return {
+    gameDifficulty: 'medium',
+    readingLevel: mapDifficultyToReadingLevel('medium'),
+    readingLevelCustomized: false,
+    focusHabits: [...DEFAULT_STARTER_FOCUS_HABITS],
+    interests: [],
+    showCustomInterestInput: false,
+    customInterestDraft: ''
+  };
+}
+
+function resetAddKidDrafts() {
+  addKidNameDraft = '';
+  addKidRoleDraft = 'Dragon Explorer';
+  addKidCoinsDraft = '50';
+  addKidPointsDraft = '0';
+  selectedAvatarUrl = KID_AVATARS[0].url;
+  addKidPersonalizationDraft = createDefaultAddKidPersonalizationDraft();
+}
+
+export function openAddKidModalForTest() {
+  isAddKidModalOpen = true;
+  resetAddKidDrafts();
+}
 let isAddParentModalOpen = false;
 let addParentSubmitting = false;
 let addParentError = '';
@@ -1950,50 +2023,148 @@ export function renderParentPortalView() {
               })}
             </div>
 
-            <button id="admin-create-task-btn" class="bg-primary text-on-primary font-headline text-xs font-black py-3.5 rounded-xl chunky-btn border-primary-container self-end px-8 mt-2 active:scale-95 hover:brightness-110">
-              + Add Task to Kid Dashboard
-            </button>
+            ${(() => {
+              const validHeroIds = heroes.map((h) => h.id).filter(Boolean);
+              const validHeroIdSet = new Set(validHeroIds);
+              const activeFormHeroIds = newTaskHeroIds.filter((id) => validHeroIdSet.has(id));
+              const formAllKids = activeFormHeroIds.length === 0 || (validHeroIds.length > 0 && activeFormHeroIds.length >= validHeroIds.length);
+              const activeChipClass = 'bg-primary text-on-primary border border-primary shadow-xs';
+              const inactiveChipClass = 'bg-surface-container-high border border-surface-container-highest text-on-surface-variant hover:text-inverse-surface hover:border-primary/40';
+              return `
+              <div class="pt-4 border-t border-surface-container-highest/60 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div class="flex flex-wrap items-center gap-2.5">
+                  <span class="text-[11px] uppercase font-black text-on-surface-variant tracking-wide">Assign to Kids:</span>
+                  <div id="new-task-hero-chips" role="group" aria-label="Assign new task to kids" class="flex flex-wrap items-center gap-2">
+                    <button type="button" data-new-task-hero-id="all" aria-pressed="${formAllKids ? 'true' : 'false'}" class="new-task-hero-chip min-h-[40px] px-3.5 py-2 rounded-full text-xs font-headline font-black inline-flex items-center gap-1.5 transition-colors cursor-pointer ${formAllKids ? activeChipClass : inactiveChipClass}">
+                      ${formAllKids ? renderIcon('check', { className: 'text-base' }) : ''}
+                      <span>All Kids</span>
+                    </button>
+                    ${heroes.map((h) => {
+                      const isSelected = !formAllKids && activeFormHeroIds.includes(h.id);
+                      const label = formatTaskHeroLabel(h);
+                      return `
+                      <button type="button" data-new-task-hero-id="${escapeHtml(h.id)}" aria-pressed="${isSelected ? 'true' : 'false'}" class="new-task-hero-chip min-h-[40px] px-3.5 py-2 rounded-full text-xs font-headline font-black inline-flex items-center gap-1.5 transition-colors cursor-pointer ${isSelected ? activeChipClass : inactiveChipClass}">
+                        ${isSelected ? renderIcon('check', { className: 'text-base' }) : ''}
+                        <span>${escapeHtml(label)}</span>
+                      </button>`;
+                    }).join('')}
+                  </div>
+                </div>
+
+                <button id="admin-create-task-btn" type="button" class="bg-primary text-on-primary font-headline text-xs font-black py-3.5 min-h-[44px] rounded-xl chunky-btn border-primary-container px-8 shrink-0 active:scale-95 hover:brightness-110">
+                  + Add Task to Kid Dashboard
+                </button>
+              </div>`;
+            })()}
           </div>
 
           <!-- Existing Active Tasks & Chores -->
+          ${(() => {
+            const validHeroIds = heroes.map((h) => h.id).filter(Boolean);
+            const validHeroIdSet = new Set(validHeroIds);
+            const heroById = new Map(heroes.map((h) => [h.id, h]));
+            const effectiveFilterHeroId = activeTaskFilterHeroId !== 'all' && validHeroIdSet.has(activeTaskFilterHeroId)
+              ? activeTaskFilterHeroId
+              : 'all';
+            const allActiveTasks = [...habitIslands, ...taskForest];
+            const visibleActiveTasks = effectiveFilterHeroId === 'all'
+              ? allActiveTasks
+              : allActiveTasks.filter((t) => !Array.isArray(t.heroIds) || t.heroIds.length === 0 || t.heroIds.includes(effectiveFilterHeroId));
+            const activePillClass = 'bg-primary text-on-primary shadow-xs';
+            const inactivePillClass = 'text-on-surface-variant hover:text-inverse-surface hover:bg-surface-container-high';
+            const activeCardChipClass = 'bg-primary text-on-primary border border-primary';
+            const inactiveCardChipClass = 'bg-surface-container-high border border-surface-container-highest text-on-surface-variant hover:text-inverse-surface hover:border-primary/40';
+            const countLabel = effectiveFilterHeroId === 'all'
+              ? `${allActiveTasks.length}`
+              : `${visibleActiveTasks.length} of ${allActiveTasks.length}`;
+
+            return `
           <div class="flex flex-col gap-3">
-            <h3 class="font-headline text-sm font-black text-inverse-surface">Currently Active Tasks (${habitIslands.length + taskForest.length})</h3>
-            
-            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-              ${[...habitIslands, ...taskForest]
-                .map((t) => {
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <h3 class="font-headline text-sm font-black text-inverse-surface">Currently Active Tasks (${countLabel})</h3>
+
+              <div id="admin-task-filter-bar" role="group" aria-label="Filter active tasks by child" class="inline-flex flex-wrap items-center gap-1.5 bg-surface-container-low p-1 rounded-full border border-surface-container-highest self-start sm:self-auto">
+                <button type="button" data-task-filter-hero="all" aria-pressed="${effectiveFilterHeroId === 'all' ? 'true' : 'false'}" class="admin-task-filter-pill min-h-[40px] px-4 py-1.5 rounded-full text-xs font-headline font-black transition-colors cursor-pointer ${effectiveFilterHeroId === 'all' ? activePillClass : inactivePillClass}">
+                  All Kids
+                </button>
+                ${heroes.map((h) => {
+                  const isActiveFilter = effectiveFilterHeroId === h.id;
                   return `
-                  <div class="bg-surface-container rounded-2xl p-4 border border-surface-container-highest flex items-center justify-between card-shadow">
-                    <div class="flex items-center gap-3.5">
-                      <div class="flex items-center justify-center w-12 h-12 rounded-xl bg-slate-800 text-emerald-400 border border-slate-700/50 shadow-inner shrink-0">
-                        ${renderIcon(t.icon || 'star', { className: 'text-2xl select-none', filled: true })}
-                      </div>
-                      <div class="flex flex-col">
-                        <span class="text-xs font-black text-inverse-surface">${escapeHtml(t.title)}</span>
-                        <span class="text-[10px] text-on-surface-variant font-bold">${escapeHtml(t.zone)} • ${escapeHtml(t.timeWindow || 'All Day')}</span>
-                        ${t.calendarShowOn ? '' : `<button type="button" data-school-days-task-id="${escapeHtml(t.id)}" data-school-days-zone="${escapeHtml(t.zone || 'Task Forest')}" data-school-days-on="${t.schoolDaysOnly ? '1' : '0'}" class="admin-school-days-btn mt-1 self-start text-[10px] font-black px-2 py-0.5 rounded-lg border ${t.schoolDaysOnly ? 'bg-primary/20 border-primary text-primary' : 'border-surface-container-highest text-on-surface-variant'}" title="Rest this chore on weekends and no-school days">🏫 ${t.schoolDaysOnly ? 'School days only' : 'Every day'}</button>`}
-                        <div class="flex items-center gap-2 text-[11px] font-black mt-1.5 flex-wrap">
-                          <label class="flex items-center gap-1 bg-surface-container-high px-2 py-0.5 rounded-lg border border-surface-container-highest" title="Habit Token Reward (Auto-awarded)">
-                            <span class="text-secondary text-xs" aria-hidden="true">🪙</span>
-                            <span class="text-[10px] text-on-surface-variant font-bold"><span class="sr-only">${escapeHtml(t.title)} </span>Tokens:</span>
-                            <input type="number" min="0" max="500" value="${escapeHtml(t.id === 'toothbrush_adventure_battle' && state.parentSettings?.toothbrushBattleTokens !== undefined ? state.parentSettings.toothbrushBattleTokens : (t.coins || 0))}" data-task-id="${escapeHtml(t.id)}" data-task-zone="${escapeHtml(t.zone)}" class="task-tokens-input w-12 bg-transparent text-secondary font-black text-[11px] text-center border-b border-secondary/40 focus:border-secondary" />
-                          </label>
-                          <label class="flex items-center gap-1 bg-surface-container-high px-2 py-0.5 rounded-lg border border-surface-container-highest" title="Points (Requires Parent Approval)">
-                            <span class="text-tertiary text-xs" aria-hidden="true">⭐</span>
-                            <span class="text-[10px] text-on-surface-variant font-bold"><span class="sr-only">${escapeHtml(t.title)} </span>Points:</span>
-                            <input type="number" min="0" max="500" value="${escapeHtml(t.id === 'toothbrush_adventure_battle' && state.parentSettings?.toothbrushBattlePoints !== undefined ? state.parentSettings.toothbrushBattlePoints : (t.points || 0))}" data-task-id="${escapeHtml(t.id)}" data-task-zone="${escapeHtml(t.zone)}" class="task-points-input w-12 bg-transparent text-tertiary font-black text-[11px] text-center border-b border-tertiary/40 focus:border-tertiary" />
-                          </label>
+                  <button type="button" data-task-filter-hero="${escapeHtml(h.id)}" aria-pressed="${isActiveFilter ? 'true' : 'false'}" class="admin-task-filter-pill min-h-[40px] px-4 py-1.5 rounded-full text-xs font-headline font-black transition-colors cursor-pointer ${isActiveFilter ? activePillClass : inactivePillClass}">
+                    ${escapeHtml(formatTaskHeroLabel(h))}
+                  </button>`;
+                }).join('')}
+              </div>
+            </div>
+            
+            <div id="admin-active-tasks-grid" class="grid grid-cols-1 md:grid-cols-2 gap-4">
+              ${visibleActiveTasks
+                .map((t) => {
+                  const isCalendarTask = isCalendarSyncedTask(t);
+                  const assignedIds = Array.isArray(t.heroIds) ? t.heroIds.filter((id) => validHeroIdSet.has(id)) : [];
+                  const isAllKids = assignedIds.length === 0 || (validHeroIds.length > 0 && assignedIds.length >= validHeroIds.length);
+                  const calendarHeroLabel = assignedIds.length > 0
+                    ? assignedIds.map((id) => formatTaskHeroLabel(heroById.get(id))).join(', ')
+                    : 'All Kids';
+
+                  return `
+                  <div class="admin-task-card bg-surface-container rounded-2xl p-4 border border-surface-container-highest flex flex-col justify-between gap-3 card-shadow" data-task-card-id="${escapeHtml(t.id)}">
+                    <div class="flex items-start justify-between gap-3">
+                      <div class="flex items-start gap-3.5 min-w-0">
+                        <div class="flex items-center justify-center w-12 h-12 rounded-xl bg-slate-800 text-emerald-400 border border-slate-700/50 shadow-inner shrink-0">
+                          ${renderIcon(t.icon || 'star', { className: 'text-2xl select-none', filled: true })}
+                        </div>
+                        <div class="flex flex-col min-w-0">
+                          <span class="text-xs font-black text-inverse-surface">${escapeHtml(t.title)}</span>
+                          <span class="text-[10px] text-on-surface-variant font-bold">${escapeHtml(t.zone || 'Task Forest')} • ${escapeHtml(t.timeWindow || 'All Day')}</span>
+                          ${isCalendarTask ? '' : `<button type="button" data-school-days-task-id="${escapeHtml(t.id)}" data-school-days-zone="${escapeHtml(t.zone || 'Task Forest')}" data-school-days-on="${t.schoolDaysOnly ? '1' : '0'}" class="admin-school-days-btn mt-1.5 self-start text-[10px] font-black px-2 py-0.5 rounded-lg border ${t.schoolDaysOnly ? 'bg-primary/20 border-primary text-primary' : 'border-surface-container-highest text-on-surface-variant'}" title="Rest this chore on weekends and no-school days">🏫 ${t.schoolDaysOnly ? 'School days only' : 'Every day'}</button>`}
                         </div>
                       </div>
+
+                      ${renderIconButton({ icon: 'delete', label: `Delete task: ${t.title || t.id}`, className: 'admin-delete-task-btn text-on-surface-variant hover:text-error p-2 rounded-xl border border-transparent hover:border-error/30 transition-colors shrink-0', attrs: { 'data-delete-task-id': t.id, 'data-delete-task-zone': t.zone || 'Task Forest' }, iconClass: 'text-lg' })}
                     </div>
 
-                    ${renderIconButton({ icon: 'delete', label: `Delete task: ${t.title || t.id}`, className: 'admin-delete-task-btn text-on-surface-variant hover:text-error p-2 rounded-xl border border-transparent hover:border-error/30 transition-colors', attrs: { 'data-delete-task-id': t.id, 'data-delete-task-zone': t.zone }, iconClass: 'text-lg' })}
+                    <div class="pt-3 border-t border-surface-container-highest/60 flex flex-wrap items-center justify-between gap-2.5">
+                      ${isCalendarTask
+                        ? `<span class="admin-calendar-hero-badge inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] rounded-full bg-tertiary/15 border border-tertiary/30 text-tertiary text-[11px] font-headline font-black" title="Assigned automatically by Calendar Sync">
+                            ${renderIcon('calendar_month', { className: 'text-sm' })}
+                            <span>Calendar Sync: ${escapeHtml(calendarHeroLabel)}</span>
+                          </span>`
+                        : `<div role="group" aria-label="Assign ${escapeHtml(t.title)} to kids" class="flex flex-wrap items-center gap-1.5">
+                            <button type="button" data-task-assign-id="${escapeHtml(t.id)}" data-task-assign-zone="${escapeHtml(t.zone || 'Task Forest')}" data-task-hero-id="all" aria-pressed="${isAllKids ? 'true' : 'false'}" class="admin-task-hero-chip min-h-[36px] px-3 py-1.5 rounded-full text-[11px] font-headline font-black inline-flex items-center gap-1 transition-colors cursor-pointer ${isAllKids ? activeCardChipClass : inactiveCardChipClass}">
+                              ${isAllKids ? renderIcon('check', { className: 'text-sm' }) : ''}
+                              <span>All Kids</span>
+                            </button>
+                            ${heroes.map((h) => {
+                              const isAssigned = !isAllKids && assignedIds.includes(h.id);
+                              return `
+                              <button type="button" data-task-assign-id="${escapeHtml(t.id)}" data-task-assign-zone="${escapeHtml(t.zone || 'Task Forest')}" data-task-hero-id="${escapeHtml(h.id)}" aria-pressed="${isAssigned ? 'true' : 'false'}" class="admin-task-hero-chip min-h-[36px] px-3 py-1.5 rounded-full text-[11px] font-headline font-black inline-flex items-center gap-1 transition-colors cursor-pointer ${isAssigned ? activeCardChipClass : inactiveCardChipClass}">
+                                ${isAssigned ? renderIcon('check', { className: 'text-sm' }) : ''}
+                                <span>${escapeHtml(formatTaskHeroLabel(h))}</span>
+                              </button>`;
+                            }).join('')}
+                          </div>`}
+
+                      <div class="flex items-center gap-2 text-[11px] font-black flex-wrap">
+                        <label class="flex items-center gap-1 bg-surface-container-high px-2 py-1 rounded-lg border border-surface-container-highest" title="Habit Token Reward (Auto-awarded)">
+                          <span class="text-secondary text-xs" aria-hidden="true">🪙</span>
+                          <span class="text-[10px] text-on-surface-variant font-bold"><span class="sr-only">${escapeHtml(t.title)} </span>Tokens:</span>
+                          <input type="number" min="0" max="500" value="${escapeHtml(t.id === 'toothbrush_adventure_battle' && state.parentSettings?.toothbrushBattleTokens !== undefined ? state.parentSettings.toothbrushBattleTokens : (t.coins || 0))}" data-task-id="${escapeHtml(t.id)}" data-task-zone="${escapeHtml(t.zone || 'Task Forest')}" class="task-tokens-input w-12 bg-transparent text-secondary font-black text-[11px] text-center border-b border-secondary/40 focus:border-secondary" />
+                        </label>
+                        <label class="flex items-center gap-1 bg-surface-container-high px-2 py-1 rounded-lg border border-surface-container-highest" title="Points (Requires Parent Approval)">
+                          <span class="text-tertiary text-xs" aria-hidden="true">⭐</span>
+                          <span class="text-[10px] text-on-surface-variant font-bold"><span class="sr-only">${escapeHtml(t.title)} </span>Points:</span>
+                          <input type="number" min="0" max="500" value="${escapeHtml(t.id === 'toothbrush_adventure_battle' && state.parentSettings?.toothbrushBattlePoints !== undefined ? state.parentSettings.toothbrushBattlePoints : (t.points || 0))}" data-task-id="${escapeHtml(t.id)}" data-task-zone="${escapeHtml(t.zone || 'Task Forest')}" class="task-points-input w-12 bg-transparent text-tertiary font-black text-[11px] text-center border-b border-tertiary/40 focus:border-tertiary" />
+                        </label>
+                      </div>
+                    </div>
                   </div>
                 `;
                 })
                 .join('')}
             </div>
-          </div>
+          </div>`;
+          })()}
         </section>
       `
           : ''
@@ -2412,7 +2583,7 @@ export function renderParentPortalView() {
                 aria-label="Ask AI Data Assistant"
                 autocomplete="off"
                 placeholder="Ask about routines, screen balance, streaks, or pending chores..."
-                class="flex-1 bg-surface-container-high border border-surface-container-highest focus:border-primary focus:ring-1 focus:ring-primary rounded-2xl px-4 py-3 text-xs sm:text-sm text-on-surface placeholder:text-on-surface-variant/60 font-semibold transition-all"
+                class="flex-1 bg-surface-container-high border border-surface-container-highest focus:border-primary focus:ring-1 focus:ring-primary rounded-2xl px-4 py-3 text-xs sm:text-sm text-on-surface placeholder-muted-accessible font-semibold transition-all"
               />
               <button
                 type="submit"
@@ -2878,35 +3049,37 @@ function renderAddKidModal() {
   if (!isAddKidModalOpen) return '';
   return `
     <div id="add-kid-modal-backdrop" class="fixed inset-0 bg-[#09141e]/85 backdrop-blur-md z-50 flex items-center justify-center p-4 animate-fade-in select-none">
-      <div class="bg-surface-container border-4 border-primary rounded-4xl p-6 max-w-lg w-full card-shadow-lg flex flex-col gap-4 max-h-[90vh] overflow-y-auto">
+      <div class="bg-surface-container border-4 border-primary rounded-4xl p-6 max-w-2xl w-full card-shadow-lg flex flex-col gap-4 max-h-[90vh] overflow-y-auto">
         
         <div class="flex justify-between items-center border-b-2 border-surface-container-highest pb-3">
           <div class="flex items-center gap-2">
             ${renderIcon('person_add', { className: 'text-primary text-2xl' })}
             <h2 class="font-headline text-xl font-black text-inverse-surface">Add New Adventurer</h2>
           </div>
-          ${renderIconButton({ icon: 'close', label: 'Close Add Kid Modal', id: 'add-kid-modal-close-btn', className: 'text-on-surface-variant hover:text-error text-2xl p-1' })}
+          ${renderIconButton({ icon: 'close', label: 'Close Add New Adventurer modal', id: 'add-kid-modal-close-btn', className: 'text-on-surface-variant hover:text-error text-2xl p-1' })}
         </div>
 
         <div class="flex flex-col gap-4">
-          <div>
-            ${renderFormField({
-              id: 'new-kid-name',
-              label: "Child's Name",
-              labelClass: 'block text-xs font-black text-on-surface-variant uppercase mb-1',
-              wrapperClass: null,
-              required: true,
-              controlHtml: `<input type="text" id="new-kid-name" placeholder="e.g. Liam, Leo, Noah" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-4 py-3 text-sm font-bold text-inverse-surface focus:border-primary" />`
-            })}
-            <p id="new-kid-name-error" role="alert" class="text-xs text-error font-bold mt-1 hidden"></p>
-          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              ${renderFormField({
+                id: 'new-kid-name',
+                label: "Child's Name",
+                labelClass: 'block text-xs font-black text-on-surface-variant uppercase mb-1',
+                wrapperClass: null,
+                required: true,
+                controlHtml: `<input type="text" id="new-kid-name" value="${escapeHtml(addKidNameDraft)}" placeholder="e.g. Liam, Leo, Noah" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-4 py-3 text-sm font-bold text-inverse-surface focus:border-primary" />`
+              })}
+              <p id="new-kid-name-error" role="alert" class="text-xs text-error font-bold mt-1 hidden"></p>
+            </div>
 
-          ${renderFormField({
-            id: 'new-kid-role',
-            label: 'Adventurer Title / Role',
-            labelClass: 'block text-xs font-black text-on-surface-variant uppercase mb-1',
-            controlHtml: `<input type="text" id="new-kid-role" placeholder="e.g. Dragon Explorer, Cyber Knight" value="Dragon Explorer" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-4 py-3 text-sm font-bold text-inverse-surface focus:border-primary" />`
-          })}
+            ${renderFormField({
+              id: 'new-kid-role',
+              label: 'Adventurer Title / Role',
+              labelClass: 'block text-xs font-black text-on-surface-variant uppercase mb-1',
+              controlHtml: `<input type="text" id="new-kid-role" placeholder="e.g. Dragon Explorer, Cyber Knight" value="${escapeHtml(addKidRoleDraft)}" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-4 py-3 text-sm font-bold text-inverse-surface focus:border-primary" />`
+            })}
+          </div>
 
           <!-- Photo Upload Option -->
           <div class="flex items-center gap-3 p-3 bg-surface-container-high rounded-2xl border-2 border-surface-container-highest">
@@ -2931,8 +3104,8 @@ function renderAddKidModal() {
           </div>
 
           <div>
-            <label class="block text-xs font-black text-on-surface-variant uppercase mb-1">Or Select 3D Preset Avatar</label>
-            <div class="grid grid-cols-4 gap-2.5">
+            <span class="block text-xs font-black text-on-surface-variant uppercase mb-1">Or Select 3D Preset Avatar</span>
+            <div class="grid grid-cols-4 sm:grid-cols-5 gap-2.5">
               ${KID_AVATARS.map((av) => `
                 <button type="button" data-avatar-id="${escapeHtml(av.id)}" data-avatar-url="${escapeHtml(safeImageUrl(av.url))}" class="new-kid-avatar-choice rounded-2xl p-1.5 border-3 transition-all flex flex-col items-center gap-1 ${selectedAvatarUrl === av.url ? 'border-primary bg-primary/20 scale-102 ring-2 ring-primary' : 'border-surface-container-highest bg-surface-container-high hover:border-primary/50'}">
                   ${renderAccessibleImage({
@@ -2947,52 +3120,43 @@ function renderAddKidModal() {
             <input type="hidden" id="new-kid-avatar-val" value="${escapeHtml(safeImageUrl(selectedAvatarUrl, KID_AVATARS[0].url))}" />
           </div>
 
-          ${renderRadioCardGroup({
-            name: 'new-kid-diff',
-            legend: 'Learning Difficulty Level (Quest Map Games)',
-            legendClass: 'block text-xs font-black text-on-surface-variant uppercase mb-1',
-            groupClass: 'grid grid-cols-3 gap-2',
-            selectedValue: 'medium',
-            options: [
-              {
-                value: 'easy',
-                labelClass: 'flex flex-col items-center justify-center p-2.5 rounded-xl border-2 border-surface-container-highest bg-surface-container-high cursor-pointer text-center new-diff-choice-label hover:border-primary/60',
-                contentHtml: `<span class="text-xs font-black text-primary">🟢 Easy</span><span class="text-[9px] text-on-surface-variant font-bold">Age 3–4 (Voice)</span>`
-              },
-              {
-                value: 'medium',
-                labelClass: 'flex flex-col items-center justify-center p-2.5 rounded-xl border-2 border-secondary bg-secondary/15 cursor-pointer text-center new-diff-choice-label',
-                contentHtml: `<span class="text-xs font-black text-secondary">🟡 Medium</span><span class="text-[9px] text-on-surface-variant font-bold">Age 5–6 (Reading)</span>`
-              },
-              {
-                value: 'hard',
-                labelClass: 'flex flex-col items-center justify-center p-2.5 rounded-xl border-2 border-surface-container-highest bg-surface-container-high cursor-pointer text-center new-diff-choice-label hover:border-error/60',
-                contentHtml: `<span class="text-xs font-black text-error">🔵 Hard</span><span class="text-[9px] text-on-surface-variant font-bold">Age 7–9 (Math)</span>`
-              }
-            ]
-          })}
+          <!-- Shared Hero Personalization Panel (Tier, Reading Level, Focus Habits, Interests) -->
+          <div class="p-4 rounded-2xl bg-surface-container-low/60 border border-outline-variant/60">
+            ${renderHeroPersonalizationPanel({
+              idPrefix: 'add-kid',
+              gameDifficulty: addKidPersonalizationDraft.gameDifficulty,
+              readingLevel: addKidPersonalizationDraft.readingLevel,
+              readingLevelCustomized: addKidPersonalizationDraft.readingLevelCustomized,
+              focusHabits: addKidPersonalizationDraft.focusHabits,
+              interests: addKidPersonalizationDraft.interests,
+              showCustomInterestInput: addKidPersonalizationDraft.showCustomInterestInput,
+              customInterestDraft: addKidPersonalizationDraft.customInterestDraft,
+              showStarterQuestsPreview: false,
+              layout: 'stacked'
+            })}
+          </div>
 
           <div class="grid grid-cols-2 gap-3">
             ${renderFormField({
               id: 'new-kid-coins',
               label: 'Starting Tokens 🪙',
               labelClass: 'block text-xs font-black text-on-surface-variant uppercase mb-1',
-              controlHtml: `<input type="number" id="new-kid-coins" value="50" min="0" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-4 py-2.5 text-sm font-bold text-secondary focus:border-secondary" />`
+              controlHtml: `<input type="number" id="new-kid-coins" value="${escapeHtml(addKidCoinsDraft)}" min="0" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-4 py-2.5 text-sm font-bold text-secondary focus:border-secondary" />`
             })}
             ${renderFormField({
               id: 'new-kid-points',
               label: 'Starting Points ⭐',
               labelClass: 'block text-xs font-black text-on-surface-variant uppercase mb-1',
-              controlHtml: `<input type="number" id="new-kid-points" value="0" min="0" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-4 py-2.5 text-sm font-bold text-tertiary focus:border-tertiary" />`
+              controlHtml: `<input type="number" id="new-kid-points" value="${escapeHtml(addKidPointsDraft)}" min="0" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-4 py-2.5 text-sm font-bold text-tertiary focus:border-tertiary" />`
             })}
           </div>
         </div>
 
         <div class="flex gap-2.5 pt-3 border-t border-surface-container-highest">
-          <button id="add-kid-cancel-btn" class="flex-1 bg-surface-container-high hover:bg-surface-bright text-inverse-surface font-headline text-xs font-black py-3 rounded-xl border border-surface-container-highest chunky-btn-sm active:scale-95">
+          <button type="button" id="add-kid-cancel-btn" class="flex-1 bg-surface-container-high hover:bg-surface-bright text-inverse-surface font-headline text-xs font-black py-3 rounded-xl border border-surface-container-highest chunky-btn-sm active:scale-95">
             Cancel
           </button>
-          <button id="add-kid-submit-btn" class="flex-1 bg-primary text-on-primary font-headline text-xs font-black py-3 rounded-xl chunky-btn border-primary-container shadow-sm hover:brightness-110 active:scale-95">
+          <button type="button" id="add-kid-submit-btn" class="flex-1 bg-primary text-on-primary font-headline text-xs font-black py-3 rounded-xl chunky-btn border-primary-container shadow-sm hover:brightness-110 active:scale-95">
             Create Adventurer
           </button>
         </div>
@@ -3717,7 +3881,7 @@ export function attachParentPortalListeners() {
     quickSetupAddKidBtn.addEventListener('click', () => {
       setActiveAdminTab('kids');
       isAddKidModalOpen = true;
-      selectedAvatarUrl = KID_AVATARS[0].url;
+      resetAddKidDrafts();
       Sound.click();
       store.notify();
     });
@@ -4090,6 +4254,38 @@ export function attachParentPortalListeners() {
     });
   }
 
+  // TASKS TAB - Form "Assign to Kids" Chips (in-place DOM update to preserve typed draft fields)
+  const syncNewTaskHeroChipUI = () => {
+    const heroesNow = store.getState().heroes || [];
+    const validIds = heroesNow.map((h) => h.id).filter(Boolean);
+    const validSet = new Set(validIds);
+    const selected = newTaskHeroIds.filter((id) => validSet.has(id));
+    const isAll = selected.length === 0 || (validIds.length > 0 && selected.length >= validIds.length);
+    const baseClass = 'new-task-hero-chip min-h-[40px] px-3.5 py-2 rounded-full text-xs font-headline font-black inline-flex items-center gap-1.5 transition-colors cursor-pointer';
+    const activeClass = `${baseClass} bg-primary text-on-primary border border-primary shadow-xs`;
+    const inactiveClass = `${baseClass} bg-surface-container-high border border-surface-container-highest text-on-surface-variant hover:text-inverse-surface hover:border-primary/40`;
+    const heroById = new Map(heroesNow.map((h) => [h.id, h]));
+
+    document.querySelectorAll('.new-task-hero-chip').forEach((chip) => {
+      const chipId = chip.getAttribute('data-new-task-hero-id');
+      const pressed = chipId === 'all' ? isAll : (!isAll && selected.includes(chipId));
+      const label = chipId === 'all' ? 'All Kids' : formatTaskHeroLabel(heroById.get(chipId));
+      chip.setAttribute('aria-pressed', pressed ? 'true' : 'false');
+      chip.className = pressed ? activeClass : inactiveClass;
+      chip.innerHTML = `${pressed ? renderIcon('check', { className: 'text-base' }) : ''}<span>${escapeHtml(label)}</span>`;
+    });
+  };
+
+  document.querySelectorAll('.new-task-hero-chip').forEach((chip) => {
+    chip.addEventListener('click', () => {
+      Sound.click();
+      const clickedId = chip.getAttribute('data-new-task-hero-id');
+      const allHeroIds = (store.getState().heroes || []).map((h) => h.id).filter(Boolean);
+      newTaskHeroIds = computeNextTaskHeroSelection(newTaskHeroIds, clickedId, allHeroIds);
+      syncNewTaskHeroChipUI();
+    });
+  });
+
   // TASKS TAB - Create Task
   const createTaskBtn = document.getElementById('admin-create-task-btn');
   if (createTaskBtn) {
@@ -4104,6 +4300,8 @@ export function attachParentPortalListeners() {
       const schoolDaysOnly = document.getElementById('new-task-school-days')?.checked === true;
 
       if (title && title.trim()) {
+        const selectedHeroIds = newTaskHeroIds.length > 0 ? [...newTaskHeroIds] : undefined;
+        newTaskHeroIds = [];
         store.addNewTask({
           title: title.trim(),
           zone: zone || 'Task Forest',
@@ -4112,11 +4310,38 @@ export function attachParentPortalListeners() {
           points: points || 10,
           desc: desc || '',
           icon: icon || 'checklist',
-          schoolDaysOnly
+          schoolDaysOnly,
+          heroIds: selectedHeroIds
         });
       }
     });
   }
+
+  // TASKS TAB - Child Filter Bar
+  document.querySelectorAll('.admin-task-filter-pill').forEach((pill) => {
+    pill.addEventListener('click', () => {
+      Sound.click();
+      activeTaskFilterHeroId = pill.getAttribute('data-task-filter-hero') || 'all';
+      store.notify();
+    });
+  });
+
+  // TASKS TAB - Inline Task Card Assignment Chips
+  document.querySelectorAll('.admin-task-hero-chip').forEach((chip) => {
+    chip.addEventListener('click', () => {
+      Sound.click();
+      const taskId = chip.getAttribute('data-task-assign-id');
+      const zone = chip.getAttribute('data-task-assign-zone') || 'Task Forest';
+      const clickedHeroId = chip.getAttribute('data-task-hero-id');
+      const currentState = store.getState();
+      const allHeroIds = (currentState.heroes || []).map((h) => h.id).filter(Boolean);
+      const list = zone === 'Habit Islands' ? currentState.habitIslands : currentState.taskForest;
+      const task = (Array.isArray(list) ? list : []).find((t) => t && t.id === taskId);
+      if (!task) return;
+      const nextHeroIds = computeNextTaskHeroSelection(task.heroIds || [], clickedHeroId, allHeroIds);
+      store.setTaskHeroIds(taskId, zone, nextHeroIds);
+    });
+  });
 
   document.querySelectorAll('.admin-school-days-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -4279,7 +4504,7 @@ export function attachParentPortalListeners() {
   if (openAddKidBtn) {
     openAddKidBtn.addEventListener('click', () => {
       isAddKidModalOpen = true;
-      selectedAvatarUrl = KID_AVATARS[0].url;
+      resetAddKidDrafts();
       Sound.click();
       store.notify();
     });
@@ -4353,43 +4578,60 @@ export function attachParentPortalListeners() {
     });
   }
 
-  document.querySelectorAll('input[name="new-kid-diff"]').forEach((input) => {
-    input.addEventListener('change', () => {
-      if (!input.checked) return;
-      document.querySelectorAll('.new-diff-choice-label').forEach((l) => {
-        l.classList.remove('border-primary', 'bg-primary/15', 'border-secondary', 'bg-secondary/15', 'border-error', 'bg-error/15');
-        l.classList.add('border-surface-container-highest', 'bg-surface-container-high');
-      });
-      const label = input.closest?.('.new-diff-choice-label') || input.parentElement;
-      if (label?.classList) {
-        label.classList.remove('border-surface-container-highest', 'bg-surface-container-high');
-        if (input.value === 'easy') label.classList.add('border-primary', 'bg-primary/15');
-        else if (input.value === 'hard') label.classList.add('border-error', 'bg-error/15');
-        else label.classList.add('border-secondary', 'bg-secondary/15');
-      }
-      Sound.click();
-    });
-  });
-
   const newKidNameInput = document.getElementById('new-kid-name');
   if (newKidNameInput) {
-    newKidNameInput.addEventListener('input', () => {
+    newKidNameInput.addEventListener('input', (e) => {
+      addKidNameDraft = e.target.value;
       if (newKidNameInput.getAttribute?.('aria-invalid') === 'true') {
         setFieldError(newKidNameInput, document.getElementById('new-kid-name-error'), '');
       }
     });
   }
 
+  const newKidRoleInput = document.getElementById('new-kid-role');
+  if (newKidRoleInput) {
+    newKidRoleInput.addEventListener('input', (e) => {
+      addKidRoleDraft = e.target.value;
+    });
+  }
+
+  const newKidCoinsInput = document.getElementById('new-kid-coins');
+  if (newKidCoinsInput) {
+    newKidCoinsInput.addEventListener('input', (e) => {
+      addKidCoinsDraft = e.target.value;
+    });
+  }
+
+  const newKidPointsInput = document.getElementById('new-kid-points');
+  if (newKidPointsInput) {
+    newKidPointsInput.addEventListener('input', (e) => {
+      addKidPointsDraft = e.target.value;
+    });
+  }
+
+  if (isAddKidModalOpen) {
+    attachHeroPersonalizationPanelListeners({
+      idPrefix: 'add-kid',
+      draft: addKidPersonalizationDraft,
+      onChange: () => store.notify()
+    });
+  }
+
   const submitAddKidBtn = document.getElementById('add-kid-submit-btn');
   if (submitAddKidBtn) {
     submitAddKidBtn.addEventListener('click', () => {
-      const name = document.getElementById('new-kid-name')?.value;
-      const role = document.getElementById('new-kid-role')?.value;
+      const name = document.getElementById('new-kid-name')?.value ?? addKidNameDraft;
+      const role = document.getElementById('new-kid-role')?.value ?? addKidRoleDraft;
       const avatar = safeImageUrl(document.getElementById('new-kid-avatar-val')?.value || selectedAvatarUrl, KID_AVATARS[0].url);
-      const diffInput = document.querySelector('input[name="new-kid-diff"]:checked');
-      const diff = diffInput ? diffInput.value : 'medium';
-      const coins = parseInt(document.getElementById('new-kid-coins')?.value || '50', 10);
-      const points = parseInt(document.getElementById('new-kid-points')?.value || '0', 10);
+      const diff = addKidPersonalizationDraft.gameDifficulty || 'medium';
+      const readingLevel = sanitizeReadingLevel(
+        addKidPersonalizationDraft.readingLevel,
+        mapDifficultyToReadingLevel(diff)
+      );
+      const focusHabits = sanitizeFocusHabits(addKidPersonalizationDraft.focusHabits);
+      const interests = sanitizeInterests(addKidPersonalizationDraft.interests);
+      const coins = parseInt(document.getElementById('new-kid-coins')?.value || addKidCoinsDraft || '50', 10);
+      const points = parseInt(document.getElementById('new-kid-points')?.value || addKidPointsDraft || '0', 10);
 
       if (!name || !name.trim()) {
         const input = document.getElementById('new-kid-name');
@@ -4408,6 +4650,10 @@ export function attachParentPortalListeners() {
         role: role ? role.trim() : 'Dragon Explorer',
         avatar,
         gameDifficulty: diff,
+        readingLevel,
+        focusHabits,
+        interests,
+        hasCompletedOnboarding: true,
         coins,
         points,
         onboardingStage: 'first_quest',
@@ -4415,6 +4661,7 @@ export function attachParentPortalListeners() {
       });
 
       isAddKidModalOpen = false;
+      resetAddKidDrafts();
       store.notify();
     });
   }
