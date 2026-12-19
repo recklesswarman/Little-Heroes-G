@@ -8,14 +8,6 @@
 import { serverApiUrl } from './serverApi.js';
 import { ignoreExpectedError } from './telemetryService.js';
 
-let sensorPermissionServicePromise = null;
-function getSensorPermissionService() {
-  if (!sensorPermissionServicePromise) {
-    sensorPermissionServicePromise = import('./sensorPermissionService.js').then((m) => m.sensorPermissionService);
-  }
-  return sensorPermissionServicePromise;
-}
-
 const STATUS_TTL_MS = 60 * 1000;
 const STATUS_TIMEOUT_MS = 3000;
 const PREF_KEY = 'lh_local_voice';
@@ -171,7 +163,7 @@ export function recordAndTranscribe({ maxMs = 8000, fast = false } = {}) {
   // cancel(): stop recording, free the microphone, and never upload what was captured.
   const cancel = () => { cancelled = true; stop(); releaseMic(); };
   const result = (async () => {
-    const sensorPermissionService = await getSensorPermissionService();
+    const { sensorPermissionService } = await import('./sensorPermissionService.js');
     if (typeof MediaRecorder === 'undefined') {
       const classification = sensorPermissionService.getSensorErrorCopy('unsupported', 'Microphone');
       return {

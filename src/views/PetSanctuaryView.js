@@ -17,6 +17,7 @@ import { Sound } from '../audio/sfx.js';
 import { registerActiveCanvas } from '../utils/activeViewCanvasRegistry.js';
 import { preserveScrollPosition } from '../utils/scrollPreserve.js';
 import { renderIcon } from '../utils/icon.js';
+import { safeConfetti } from '../utils/safeConfetti.js';
 import { customPetsForHero, isCustomPet } from '../state/customPets.js';
 import {
   sanitizeAvatarUrl,
@@ -1440,9 +1441,7 @@ export function attachPetSanctuaryListeners() {
       } else {
         // Hatch!
         Sound.fanfare();
-        if (typeof window !== 'undefined' && typeof window.confetti === 'function') {
-          window.confetti({ particleCount: 100, spread: 90, origin: { y: 0.5 } });
-        }
+        safeConfetti({ particleCount: 100, spread: 90, origin: { y: 0.5 } });
         delete eggCrackTaps[eggId];
         store.hatchMagicEgg(eggId);
       }
