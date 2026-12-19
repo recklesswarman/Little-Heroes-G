@@ -341,6 +341,8 @@ const testFiles = [
   'scratch/verify_shell_a11y_and_docked_companion.mjs',
   // In-app Calm Motion / reduced-motion toggle, CSS rules, and shared utility:
   'scratch/verify_reduced_motion.mjs',
+  // Kid-only Hero Passport, 9-avatar preset picker, streak/tier consistency, state reset & Parent Portal Story Look:
+  'scratch/verify_kid_only_hero_passport.mjs',
 ];
 
 const TIMEOUT_MS = 180000;
