@@ -58,6 +58,12 @@ function renderRexSilhouetteSvg(className = 'w-12 h-12 text-[#34d399]') {
     </svg>`;
 }
 
+if (typeof store.onHeroSwitch === 'function') {
+  store.onHeroSwitch(() => {
+    resetSession('hero_switch');
+  });
+}
+
 async function checkLocalSims() {
   if (lab.checked) return;
   lab.checked = true;

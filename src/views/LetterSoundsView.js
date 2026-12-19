@@ -25,6 +25,12 @@ export function resetSession(_reason = 'reset') {
   abandonSession();
 }
 
+if (typeof store.onHeroSwitch === 'function') {
+  store.onHeroSwitch(() => {
+    resetSession('hero_switch');
+  });
+}
+
 export function renderLetterSoundsView() {
   const hero = store.getState().selectedHero || {};
   const activeHeroId = hero?.id || null;
