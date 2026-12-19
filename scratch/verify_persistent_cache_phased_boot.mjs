@@ -39,11 +39,11 @@ console.log('🧪 Running Persistent Firestore Cache & Phased Boot Sync Verifica
 }
 
 // ---------------------------------------------------------------------------
-// 2. Store state preserves exact 78 top-level keys
+// 2. Store state preserves exact 77 top-level keys
 // ---------------------------------------------------------------------------
 {
-  assert.equal(Object.keys(store.getState()).length, 78, 'store.getState() must keep exactly 78 keys');
-  console.log('  ✅ 2. store.getState() preserves exactly 78 top-level keys');
+  assert.equal(Object.keys(store.getState()).length, 77, 'store.getState() must keep exactly 77 keys');
+  console.log('  ✅ 2. store.getState() preserves exactly 77 top-level keys');
 }
 
 // ---------------------------------------------------------------------------

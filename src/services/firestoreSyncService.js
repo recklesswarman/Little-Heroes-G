@@ -14,7 +14,7 @@ import { secureRandomHex } from "../utils/secureRandom.js";
 import { walletService } from "./walletService.js";
 import { ledgerClient } from "./ledgerClient.js";
 import { domainSyncService, isSplitHousehold, DOMAIN_STATE_KEY_SET } from "./domainSyncService.js";
-import { stripStoryImages, stripHeroStoryImages } from "../../shared/domainSync.js";
+import { stripStoryImages, stripHeroStoryImages, stableStringify } from "../../shared/domainSync.js";
 import { reportError, ignoreExpectedError } from "./telemetryService.js";
 import { sendThrottledOpsAlert } from "./parentNotifyService.js";
 import { streamLifecycleMonitor } from "./streamLifecycleMonitor.js";
@@ -26,6 +26,7 @@ const LEDGER_MODE_CACHE_KEY = 'lh_ledger_mode_cache_v1';
 const LEDGER_MEMBER_CACHE_KEY = 'lh_ledger_member_v1';
 const BOOT_PRESENCE_DELAY_MS = 2500;
 const CLOUD_SYNC_DEBOUNCE_MS = 350;
+const PRESENCE_HEARTBEAT_INTERVAL_MS = 5 * 60 * 1000;
 const PUSH_FAILURE_RING_MAX = 20;
 const RETRY_BASE_DELAY_MS = 2000;
 const RETRY_MAX_DELAY_MS = 60000;
@@ -45,10 +46,10 @@ const LOCAL_ONLY_STATE_KEYS = new Set([
   'selectedAdventureGameId',
   'petSelectionModal',
   'rewardModal',
+  'feedbackNotice',
   'mysterySurprise',
   'activeUnboxingCrateId',
   'activeDrawer',
-  'activeHygieneReminder',
   'bossColosseum',
   'aiQuests',
   'heroAiQuestsMap',
@@ -64,6 +65,32 @@ export const RETIRED_SNAPSHOT_KEYS = ['activeBedtimeStory'];
 
 const INLINE_IMAGE_MIN_CHARS = 4096;
 const isFieldSentinel = (v) => Boolean(v && typeof v === 'object' && (v._methodName || v.__op));
+const isPlainObject = (v) => Boolean(v && typeof v === 'object' && !Array.isArray(v) && !isFieldSentinel(v));
+const WRITER_META_KEYS = new Set(['updatedAt', 'lastWriterSessionId', 'lastWriterDeviceId', 'devices']);
+const SPLIT_TOP_LEVEL_KEYS = Object.freeze(['taskForest', 'habitIslands', 'taskCompletionLogs']);
+const PROTECTED_NESTED_MAP_KEYS = new Set(['pin', 'parentUids', 'parentEmails', 'parents', 'pendingParentEmails']);
+
+function normalizeHeroForBaseline(hero) {
+  if (!isPlainObject(hero)) return hero;
+  const { updatedAt: _omitUpdatedAt, lastUpdated: _omitLastUpdated, ...rest } = hero;
+  return rest;
+}
+
+function collectMapChildKeys(val) {
+  return isPlainObject(val) ? new Set(Object.keys(val)) : null;
+}
+
+function attachRemovedMapKeySentinels(prevKeys, nextObj, skipKeys = null) {
+  if (!prevKeys || !isPlainObject(nextObj)) return nextObj;
+  let patched = null;
+  for (const prevKey of prevKeys) {
+    if (Object.prototype.hasOwnProperty.call(nextObj, prevKey)) continue;
+    if (skipKeys && skipKeys.has(prevKey)) continue;
+    if (!patched) patched = { ...nextObj };
+    patched[prevKey] = deleteField();
+  }
+  return patched || nextObj;
+}
 
 /**
  * Last-resort trim: removes every inline picture (a data: URL longer than 4 KB) anywhere
@@ -311,8 +338,16 @@ class FirestoreSyncService {
     this.lastPushOkAt = 0;
     this.lastCloudTimestamp = null;
     this.lastKnownDevices = {};
+    this._syncedBaseline = null;
     this.initialSyncCallbacks = [];
     this.presenceInterval = null;
+    this.lastPresencePingAt = 0;
+    this.lastPresencePingCode = null;
+    this._presencePingInFlight = null;
+    this._presencePingInFlightCode = null;
+    this._syncNowInFlight = null;
+    this._syncNowInFlightForce = false;
+    this._now = () => Date.now();
     this.pushInFlight = false;
     this.pushPending = false;
     // Phase 0: ring buffer of last 20 push failures ({code, at}) and exponential backoff retry
@@ -494,7 +529,7 @@ class FirestoreSyncService {
       if (this.currentCode && this.unsubscribe && isFirebaseAvailable && db && !this.isQuotaExhausted()) {
         this.pingDevicePresence(this.currentCode);
       }
-    }, 5 * 60 * 1000);
+    }, PRESENCE_HEARTBEAT_INTERVAL_MS);
   }
 
   /**
@@ -580,6 +615,8 @@ class FirestoreSyncService {
           // Phase 5: a split household keeps chores, habits, logs and stories in subcollections.
           // Any copies still in the household doc are stale, so they never reach the store.
           this._applyDomainSyncMode(code, cloudData);
+          const hasRemoteDiff = this._hasCloudDiffFromBaseline(code, cloudData);
+          this._seedSyncedBaselineFromCloud(code, cloudData);
           if (this.domainSplit) stripDomainLists(cloudData);
 
           if (cloudData.devices && typeof cloudData.devices === 'object') {
@@ -588,8 +625,9 @@ class FirestoreSyncService {
 
           this.lastCloudTimestamp = cloudData.updatedAt || new Date().toISOString();
 
-          // If the write was pushed from this exact session in this window, avoid redundant re-hydrating
-          if (cloudData.lastWriterSessionId === this.sessionId) {
+          // If the write was pushed from this exact session in this window and no concurrent
+          // remote partial patch merged into the document, avoid redundant re-hydrating.
+          if (cloudData.lastWriterSessionId === this.sessionId && !hasRemoteDiff) {
             if (cloudData.devices && typeof cloudData.devices === 'object') {
               const count = Object.keys(cloudData.devices).length;
               if (store.getState().household.linkedDevices !== count) {
@@ -861,6 +899,188 @@ class FirestoreSyncService {
     }
   }
 
+  resetSyncedBaseline() {
+    this._syncedBaseline = null;
+  }
+
+  _createEmptyBaseline(code, authoritative, domainSplit) {
+    return {
+      code,
+      authoritative: Boolean(authoritative),
+      domainSplit: Boolean(domainSplit),
+      topLevel: new Map(),
+      topLevelFastJson: new Map(),
+      topLevelMapKeys: new Map(),
+      stateSnapshot: new Map(),
+      stateSnapshotFastJson: new Map(),
+      heroesMap: new Map(),
+      presentTopKeys: new Set(),
+      presentSnapshotKeys: new Set(),
+      presentHeroIds: new Set()
+    };
+  }
+
+  _hasCloudDiffFromBaseline(code, cloudData) {
+    const baseline = this._syncedBaseline;
+    if (!baseline || baseline.code !== code || !cloudData || typeof cloudData !== 'object') {
+      return false;
+    }
+    const isAuthoritative = !walletService.isLegacyLedger();
+    for (const [key, rawVal] of Object.entries(cloudData)) {
+      if (WRITER_META_KEYS.has(key)) continue;
+      if (key === 'stateSnapshot' && isPlainObject(rawVal)) {
+        for (const [snapKey, snapVal] of Object.entries(rawVal)) {
+          if (baseline.stateSnapshot.get(snapKey) !== stableStringify(sanitizeForFirestore(snapVal))) {
+            return true;
+          }
+        }
+        continue;
+      }
+      if (key === 'heroesMap' && isPlainObject(rawVal)) {
+        if (!isAuthoritative) {
+          for (const [heroId, heroVal] of Object.entries(rawVal)) {
+            if (!isPlainObject(heroVal)) continue;
+            const safeHero = stripHeroStoryImages({ selectedHero: sanitizeForFirestore(heroVal) }).selectedHero;
+            if (baseline.heroesMap.get(heroId) !== stableStringify(normalizeHeroForBaseline(safeHero))) {
+              return true;
+            }
+          }
+        }
+        continue;
+      }
+      if (baseline.topLevel.get(key) !== stableStringify(sanitizeForFirestore(rawVal))) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  _seedSyncedBaselineFromCloud(code, cloudData) {
+    if (!code || !cloudData || typeof cloudData !== 'object') return;
+    const isAuthoritative = !walletService.isLegacyLedger();
+    const split = Boolean(this.domainSplit);
+    const baseline = this._createEmptyBaseline(code, isAuthoritative, split);
+
+    for (const [key, rawVal] of Object.entries(cloudData)) {
+      if (WRITER_META_KEYS.has(key)) continue;
+      baseline.presentTopKeys.add(key);
+
+      if (key === 'stateSnapshot' && isPlainObject(rawVal)) {
+        for (const [snapKey, snapVal] of Object.entries(rawVal)) {
+          baseline.presentSnapshotKeys.add(snapKey);
+          const safeSnapVal = sanitizeForFirestore(snapVal);
+          baseline.stateSnapshot.set(snapKey, stableStringify(safeSnapVal));
+        }
+        continue;
+      }
+
+      if (key === 'heroesMap' && isPlainObject(rawVal)) {
+        for (const [heroId, heroVal] of Object.entries(rawVal)) {
+          baseline.presentHeroIds.add(heroId);
+          if (!isAuthoritative && isPlainObject(heroVal)) {
+            const safeHero = stripHeroStoryImages({ selectedHero: sanitizeForFirestore(heroVal) }).selectedHero;
+            baseline.heroesMap.set(heroId, stableStringify(normalizeHeroForBaseline(safeHero)));
+          }
+        }
+        continue;
+      }
+
+      const safeVal = sanitizeForFirestore(rawVal);
+      baseline.topLevel.set(key, stableStringify(safeVal));
+      const childKeys = collectMapChildKeys(safeVal);
+      if (childKeys) baseline.topLevelMapKeys.set(key, childKeys);
+    }
+
+    this._syncedBaseline = baseline;
+  }
+
+  _applyCommittedPatchToBaseline(code, isAuthoritative, split, sanitizedPatch, precomputed = null) {
+    let baseline = this._syncedBaseline;
+    if (
+      !baseline ||
+      baseline.code !== code ||
+      baseline.authoritative !== Boolean(isAuthoritative) ||
+      baseline.domainSplit !== Boolean(split)
+    ) {
+      baseline = this._createEmptyBaseline(code, isAuthoritative, split);
+      this._syncedBaseline = baseline;
+    }
+
+    for (const [key, val] of Object.entries(sanitizedPatch)) {
+      if (WRITER_META_KEYS.has(key)) continue;
+
+      if (isFieldSentinel(val)) {
+        baseline.presentTopKeys.delete(key);
+        baseline.topLevel.delete(key);
+        baseline.topLevelFastJson.delete(key);
+        baseline.topLevelMapKeys.delete(key);
+        continue;
+      }
+
+      if (key === 'stateSnapshot' && isPlainObject(val)) {
+        baseline.presentTopKeys.add('stateSnapshot');
+        for (const [snapKey, snapVal] of Object.entries(val)) {
+          if (isFieldSentinel(snapVal)) {
+            baseline.presentSnapshotKeys.delete(snapKey);
+            baseline.stateSnapshot.delete(snapKey);
+            baseline.stateSnapshotFastJson.delete(snapKey);
+          } else {
+            baseline.presentSnapshotKeys.add(snapKey);
+            const cachedSer = precomputed?.snapshotSerialized?.get(snapKey);
+            baseline.stateSnapshot.set(snapKey, cachedSer !== undefined ? cachedSer : stableStringify(snapVal));
+            baseline.stateSnapshotFastJson.set(snapKey, JSON.stringify(snapVal));
+          }
+        }
+        continue;
+      }
+
+      if (key === 'heroesMap' && isPlainObject(val)) {
+        baseline.presentTopKeys.add('heroesMap');
+        for (const [heroId, heroVal] of Object.entries(val)) {
+          if (isFieldSentinel(heroVal)) {
+            baseline.presentHeroIds.delete(heroId);
+            baseline.heroesMap.delete(heroId);
+          } else if (isPlainObject(heroVal)) {
+            baseline.presentHeroIds.add(heroId);
+            const cachedSer = precomputed?.heroSerialized?.get(heroId);
+            baseline.heroesMap.set(heroId, cachedSer !== undefined ? cachedSer : stableStringify(normalizeHeroForBaseline(heroVal)));
+          }
+        }
+        continue;
+      }
+
+      baseline.presentTopKeys.add(key);
+      if (isPlainObject(val)) {
+        let hasSentinel = false;
+        for (const cv of Object.values(val)) {
+          if (isFieldSentinel(cv)) {
+            hasSentinel = true;
+            break;
+          }
+        }
+        if (hasSentinel) {
+          const cleaned = {};
+          for (const [ck, cv] of Object.entries(val)) {
+            if (!isFieldSentinel(cv)) cleaned[ck] = cv;
+          }
+          baseline.topLevel.set(key, stableStringify(cleaned));
+          baseline.topLevelFastJson.set(key, JSON.stringify(cleaned));
+          baseline.topLevelMapKeys.set(key, new Set(Object.keys(cleaned)));
+        } else {
+          const cachedSer = precomputed?.topSerialized?.get(key);
+          baseline.topLevel.set(key, cachedSer !== undefined ? cachedSer : stableStringify(val));
+          baseline.topLevelFastJson.set(key, JSON.stringify(val));
+          baseline.topLevelMapKeys.set(key, new Set(Object.keys(val)));
+        }
+      } else {
+        const cachedSer = precomputed?.topSerialized?.get(key);
+        baseline.topLevel.set(key, cachedSer !== undefined ? cachedSer : stableStringify(val));
+        baseline.topLevelFastJson.set(key, JSON.stringify(val));
+        baseline.topLevelMapKeys.delete(key);
+      }
+    }
+  }
+
   async _doPush() {
     if (!isFirebaseAvailable || !db) return;
     if (this.isQuotaExhausted()) {
@@ -895,185 +1115,35 @@ class FirestoreSyncService {
       this.isPushing = true;
       this.pushInFlight = true;
       await this._ensureAuthReady();
-      const timestamp = new Date().toISOString();
-      this.lastCloudTimestamp = timestamp;
-
-      // Build authoritative heroesMap for robust field-level merging across concurrent devices
-      const heroesMap = {};
-      (state.heroes || []).forEach((h) => {
-        if (h && h.id) {
-          heroesMap[h.id] = {
-            ...h,
-            coins: Math.max(0, Number(h.coins) || 0),
-            points: Math.max(0, Number(h.points) || 0),
-            tokens: Math.max(0, Number(h.tokens ?? h.coins) || 0),
-            level: h.level || 1,
-            xp: h.xp || 0,
-            xpNext: h.xpNext || 100,
-            sparks: Math.max(0, Number(h.sparks) || 0),
-            evolutionSparks: Math.max(0, Number(h.evolutionSparks ?? h.sparks) || 0),
-            petSparkMap: h.petSparkMap ? { ...h.petSparkMap } : {},
-            streak: h.streak || 1,
-            stars: h.stars || 0,
-            role: h.role || h.title || 'Adventurer',
-            title: h.title || h.role || 'Adventurer',
-            avatar: h.avatar || '',
-            activePetId: h.activePetId || null,
-            unlockedPetIds: h.unlockedPetIds || [],
-            hasChosenStarterPet: h.hasChosenStarterPet ?? ((h.unlockedPetIds || []).length > 0),
-            habitatSlots: h.habitatSlots || 1,
-            gameDifficulty: h.gameDifficulty || 'medium',
-            equippedProfileTheme: h.equippedProfileTheme || 'theme_dragon_emerald',
-            unlockedThemes: h.unlockedThemes || ['theme_dragon_emerald'],
-            equippedGear: h.equippedGear || {},
-            equippedPetGearMap: h.equippedPetGearMap || {},
-            customGearDyesMap: h.customGearDyesMap || {},
-            savedHeroCards: h.savedHeroCards || [],
-            screenTimeMinutes: h.screenTimeMinutes !== undefined ? Number(h.screenTimeMinutes) : 45,
-            screenTimeUsedToday: h.screenTimeUsedToday !== undefined ? Number(h.screenTimeUsedToday) : 0,
-            screenTimeUsageDate: h.screenTimeUsageDate || '',
-            dailyMaxScreenTime: h.dailyMaxScreenTime !== undefined ? Number(h.dailyMaxScreenTime) : 60,
-            bedtimeCurfew: h.bedtimeCurfew ?? '20:00',
-            screenTimeRate: h.screenTimeRate !== undefined ? Number(h.screenTimeRate) : 2,
-            isScreenTimePaused: h.isScreenTimePaused !== undefined ? Boolean(h.isScreenTimePaused) : false,
-            screenTimeLockMessage: h.screenTimeLockMessage || 'Rex says: Great job today! Time to play outside or get cozy for bedtime! 🦖🌙',
-            arcadeHighScores: h.arcadeHighScores || {},
-            arcadeCoinsEarnedToday: h.arcadeCoinsEarnedToday !== undefined ? Number(h.arcadeCoinsEarnedToday) : 0,
-            arcadeCoinsLastDate: h.arcadeCoinsLastDate || '',
-            inventory: h.inventory || [],
-            dentalBadges: Array.isArray(h.dentalBadges) ? [...h.dentalBadges] : ['enamel_guardian'],
-            dentalBattleHistory: Array.isArray(h.dentalBattleHistory) ? [...h.dentalBattleHistory] : [],
-            cleanseAlbum: (h.cleanseAlbum && typeof h.cleanseAlbum === 'object') ? { ...h.cleanseAlbum } : {},
-            brushStreakData: (h.brushStreakData && typeof h.brushStreakData === 'object')
-              ? {
-                  count: Number(h.brushStreakData.count) || 0,
-                  lastDate: h.brushStreakData.lastDate || null,
-                  morningDate: h.brushStreakData.morningDate || null,
-                  eveningDate: h.brushStreakData.eveningDate || null
-                }
-              : { count: 0, lastDate: null, morningDate: null, eveningDate: null },
-            weeklyChallenges: (h.weeklyChallenges && typeof h.weeklyChallenges === 'object') ? { ...h.weeklyChallenges } : {},
-            unlockedTrophyIds: Array.isArray(h.unlockedTrophyIds) ? [...h.unlockedTrophyIds] : ['rookie_hero_crest'],
-            featuredTrophyIds: Array.isArray(h.featuredTrophyIds) ? [...h.featuredTrophyIds] : ['rookie_hero_crest'],
-            colosseumBossesDefeated: Array.isArray(h.colosseumBossesDefeated) ? [...h.colosseumBossesDefeated] : [],
-            lastBossId: h.lastBossId || null,
-            bossRotationQueue: Array.isArray(h.bossRotationQueue) ? [...h.bossRotationQueue] : [],
-            lastBrushedMorning: h.lastBrushedMorning || null,
-            lastBrushedEvening: h.lastBrushedEvening || null,
-            brushStreak: Number(h.brushStreak) || 0,
-            dentalHabits: (h.dentalHabits && typeof h.dentalHabits === 'object')
-              ? {
-                  morningBrushDate: h.dentalHabits.morningBrushDate || null,
-                  bedtimeBrushDate: h.dentalHabits.bedtimeBrushDate || null
-                }
-              : { morningBrushDate: null, bedtimeBrushDate: null },
-            hazardRotationQueue: Array.isArray(h.hazardRotationQueue) ? [...h.hazardRotationQueue] : [],
-            lastHazardId: h.lastHazardId || null,
-            flawlessZonesBest: Number(h.flawlessZonesBest) || 0,
-            worldMapProgress: (h.worldMapProgress && typeof h.worldMapProgress === 'object' && !Array.isArray(h.worldMapProgress))
-              ? {
-                  discoveredSecrets: Array.isArray(h.worldMapProgress.discoveredSecrets) ? [...h.worldMapProgress.discoveredSecrets] : [],
-                  unlockedChestIds: Array.isArray(h.worldMapProgress.unlockedChestIds) ? [...h.worldMapProgress.unlockedChestIds] : [],
-                  claimedLandmarkIds: Array.isArray(h.worldMapProgress.claimedLandmarkIds) ? [...h.worldMapProgress.claimedLandmarkIds] : [],
-                  landmarkInteractionCounts: (h.worldMapProgress.landmarkInteractionCounts && typeof h.worldMapProgress.landmarkInteractionCounts === 'object')
-                    ? { ...h.worldMapProgress.landmarkInteractionCounts }
-                    : {},
-                  season: h.worldMapProgress.season || 'auto',
-                  islandTimeOverride: h.worldMapProgress.islandTimeOverride ?? null,
-                  bedtimeLullabyActive: Boolean(h.worldMapProgress.bedtimeLullabyActive),
-                  toyBoxInteractions: (h.worldMapProgress.toyBoxInteractions && typeof h.worldMapProgress.toyBoxInteractions === 'object')
-                    ? {
-                        applesHarvested: Number(h.worldMapProgress.toyBoxInteractions.applesHarvested) || 0,
-                        waterfallSplashes: Number(h.worldMapProgress.toyBoxInteractions.waterfallSplashes) || 0,
-                        chimesPlayed: Number(h.worldMapProgress.toyBoxInteractions.chimesPlayed) || 0
-                      }
-                    : { applesHarvested: 0, waterfallSplashes: 0, chimesPlayed: 0 }
-                }
-              : {
-                  discoveredSecrets: [],
-                  unlockedChestIds: [],
-                  claimedLandmarkIds: [],
-                  landmarkInteractionCounts: {},
-                  season: 'auto',
-                  islandTimeOverride: null,
-                  bedtimeLullabyActive: false,
-                  toyBoxInteractions: { applesHarvested: 0, waterfallSplashes: 0, chimesPlayed: 0 }
-                },
-            heroHQ: (h.heroHQ && typeof h.heroHQ === 'object' && !Array.isArray(h.heroHQ))
-              ? {
-                  themeId: h.heroHQ.themeId || 'dino_treehouse',
-                  isNightMode: Boolean(h.heroHQ.isNightMode),
-                  equippedFurniture: (h.heroHQ.equippedFurniture && typeof h.heroHQ.equippedFurniture === 'object')
-                    ? { ...h.heroHQ.equippedFurniture }
-                    : {},
-                  unlockedFurnitureIds: Array.isArray(h.heroHQ.unlockedFurnitureIds) ? [...h.heroHQ.unlockedFurnitureIds] : [],
-                  featuredTrophyIds: Array.isArray(h.heroHQ.featuredTrophyIds)
-                    ? [...h.heroHQ.featuredTrophyIds]
-                    : (Array.isArray(h.featuredTrophyIds) ? [...h.featuredTrophyIds] : ['rookie_hero_crest'])
-                }
-              : {
-                  themeId: 'dino_treehouse',
-                  isNightMode: false,
-                  equippedFurniture: {},
-                  unlockedFurnitureIds: [],
-                  featuredTrophyIds: Array.isArray(h.featuredTrophyIds) ? [...h.featuredTrophyIds] : ['rookie_hero_crest']
-                },
-            activeExpeditions: Array.isArray(h.activeExpeditions) ? [...h.activeExpeditions] : [],
-            expeditionHistory: Array.isArray(h.expeditionHistory) ? h.expeditionHistory.slice(0, 50) : [],
-            unlockedArtifacts: Array.isArray(h.unlockedArtifacts) ? [...h.unlockedArtifacts] : [],
-            gameMasteryMap: (h.gameMasteryMap && typeof h.gameMasteryMap === 'object' && !Array.isArray(h.gameMasteryMap))
-              ? { ...h.gameMasteryMap }
-              : {},
-            // Every stamped field is always written (0 = never stamped): the
-            // doc is written with {merge:true}, which deep-merges nested maps,
-            // so a partial map would leave another device's newer stamp next
-            // to this device's older value.
-            fieldStamps: Object.fromEntries(HERO_STAMPED_FIELDS.map((f) => [f, Number(h.fieldStamps?.[f]) || 0])),
-            updatedAt: timestamp
-          };
-        }
-      });
-
-      // Physically remove deleted heroes from Firestore heroesMap
-      (state.deletedHeroIds || []).forEach((deletedId) => {
-        if (deletedId) {
-          try {
-            heroesMap[deletedId] = deleteField();
-          } catch (err) {
-            ignoreExpectedError('firestore_delete_field_fallback', err);
-          }
-        }
-      });
-
-      // Register or update ONLY this device in Firestore (merge: true preserves other active
-      // devices without ever resurrecting devices that were removed from another device).
-      const myDeviceRecord = {
-        deviceId: this.deviceId,
-        lastSeen: timestamp,
-        name: state.devices?.[this.deviceId]?.name || this.getDeviceName(),
-        revoked: Boolean(state.devices?.[this.deviceId]?.revoked)
-      };
-      state.devices = {
-        ...(this.lastKnownDevices || {}),
-        [this.deviceId]: myDeviceRecord
-      };
 
       const isAuthoritative = !walletService.isLegacyLedger();
+      const split = Boolean(this.domainSplit);
+
+      if (
+        this._syncedBaseline &&
+        (this._syncedBaseline.code !== householdCode ||
+          this._syncedBaseline.authoritative !== isAuthoritative ||
+          this._syncedBaseline.domainSplit !== split)
+      ) {
+        this.resetSyncedBaseline();
+      }
+      const baseline = this._syncedBaseline;
+
       const pushParentSettings = state.parentSettings ? { ...state.parentSettings } : {};
       if (isAuthoritative) {
         delete pushParentSettings.pin;
       }
 
-      const pushPayload = {
-        // Generic snapshot keeps newly added mutable fields live across devices
-        // without duplicating large top-level fields (heroes, digitalGear, pets, heroHQ, logs, cards).
-        stateSnapshot: buildCloudStateSnapshot(state, { includeDeletes: !isAuthoritative, authoritative: isAuthoritative }),
+      const rawLedgerLogs = state.taskLedgerLogs || [];
+      const rawExpeditionHistory = state.expeditionHistory || [];
+
+      const candidateTopLevel = {
         householdName: state.household?.name || 'The Hero Family',
+        onboardingStage: state.household?.onboardingStage === 'completed' ? 'completed' : 'first_quest',
         syncCode: householdCode,
         deletedHeroIds: state.deletedHeroIds || [],
         deletedCustomItemIds: state.deletedCustomItemIds || [],
-        taskCompletionLogs: (state.taskCompletionLogs || []).slice(0, 200),
-        taskLedgerLogs: (state.taskLedgerLogs || []).slice(0, 200),
+        taskLedgerLogs: rawLedgerLogs.length > 200 ? rawLedgerLogs.slice(0, 200) : rawLedgerLogs,
         petStatsMap: state.petStatsMap || {},
         equippedGearMap: state.equippedGearMap || {},
         equippedPetGear: state.equippedPetGear || null,
@@ -1085,11 +1155,9 @@ class FirestoreSyncService {
         heroForge: state.heroForge || {},
         petStreakShield: state.petStreakShield || {},
         activeExpeditions: state.activeExpeditions || [],
-        expeditionHistory: (state.expeditionHistory || []).slice(0, 100),
+        expeditionHistory: rawExpeditionHistory.length > 100 ? rawExpeditionHistory.slice(0, 100) : rawExpeditionHistory,
         unlockedArtifacts: state.unlockedArtifacts || [],
         gameMasteryMap: state.gameMasteryMap || {},
-        taskForest: state.taskForest || [],
-        habitIslands: state.habitIslands || [],
         aiQuests: state.aiQuests || [],
         heroAiQuestsMap: state.heroAiQuestsMap || {},
         recentlyUnlocked: state.recentlyUnlocked || [],
@@ -1098,121 +1166,448 @@ class FirestoreSyncService {
         // Only the setting other devices read back (store merges just this key);
         // the rest of liveRex (open/status/transcripts) is this device's session.
         liveRex: { autoListenInQuests: state.liveRex?.autoListenInQuests !== false },
-        parents: state.household?.parents || [],
         parentSettings: pushParentSettings,
         profileThemes: buildSlimProfileThemes(state.profileThemes),
-        gameProgress: state.gameProgress || {},
-        updatedAt: timestamp,
-        lastWriterSessionId: this.sessionId,
-        lastWriterDeviceId: this.deviceId,
-        devices: { [this.deviceId]: myDeviceRecord }
+        gameProgress: state.gameProgress || {}
       };
 
-      // Only include parentUids / parentEmails in legacy mode (and when non-empty) so non-parent
+      if (!split) {
+        const rawTaskLogs = state.taskCompletionLogs || [];
+        candidateTopLevel.taskCompletionLogs = rawTaskLogs.length > 200 ? rawTaskLogs.slice(0, 200) : rawTaskLogs;
+        candidateTopLevel.taskForest = state.taskForest || [];
+        candidateTopLevel.habitIslands = state.habitIslands || [];
+      }
+
+      // Only include parentUids / parentEmails / parents in legacy mode (and when non-empty) so non-parent
       // devices never overwrite Firestore's parent claims with [] and authoritative/migrating
       // pushes never trip isAllowedAuthoritativeHouseholdUpdate in firestore.rules.
-      // In a ledger household the parent roster is the server's: a stale device must never send it back.
-      if (isAuthoritative) delete pushPayload.parents;
-
       if (!isAuthoritative) {
         if (Array.isArray(state.household?.parentUids) && state.household.parentUids.length > 0) {
-          pushPayload.parentUids = state.household.parentUids;
+          candidateTopLevel.parentUids = state.household.parentUids;
         }
         if (Array.isArray(state.household?.parentEmails) && state.household.parentEmails.length > 0) {
-          pushPayload.parentEmails = state.household.parentEmails;
+          candidateTopLevel.parentEmails = state.household.parentEmails;
         }
-        pushPayload.revokedDeviceIds = state.revokedDeviceIds || [];
+        candidateTopLevel.parents = state.household?.parents || [];
+        candidateTopLevel.revokedDeviceIds = state.revokedDeviceIds || [];
+        candidateTopLevel.pendingApprovals = state.pendingApprovals || [];
+        candidateTopLevel.resolvedApprovals = (state.resolvedApprovals || []).slice(0, 200);
+        candidateTopLevel.petLevelMap = state.petLevelMap || {};
+        candidateTopLevel.petXpMap = state.petXpMap || {};
+        candidateTopLevel.heroHQ = state.heroHQ || {};
+        candidateTopLevel.inventory = state.inventory || [];
       }
 
-      if (!isAuthoritative) {
-        // heroesMap is the one cloud copy of the kids. The old heroes[] array and the
-        // selectedHero copy (which kid this device has open; never read from the cloud)
-        // repeated the same data and filled most of the 1 MiB household document.
-        pushPayload.heroesMap = heroesMap;
-        pushPayload.heroes = deleteField();
-        pushPayload.selectedHero = deleteField();
-        pushPayload.pendingApprovals = state.pendingApprovals || [];
-        pushPayload.resolvedApprovals = (state.resolvedApprovals || []).slice(0, 200);
-        pushPayload.petLevelMap = state.petLevelMap || {};
-        pushPayload.petXpMap = state.petXpMap || {};
-        pushPayload.heroHQ = state.heroHQ || {};
-        pushPayload.inventory = state.inventory || [];
-      }
+      const patch = {};
+      let hasParentChanges = false;
+      const topSerialized = new Map();
+      const topSafeValues = new Map();
+      const snapshotSerialized = new Map();
+      const heroSerialized = new Map();
 
-      const split = Boolean(this.domainSplit);
-      if (split) {
-        // The lists live in subcollections; remove the old copies from the household doc.
-        pushPayload.taskForest = deleteField();
-        pushPayload.habitIslands = deleteField();
-        pushPayload.taskCompletionLogs = deleteField();
-        for (const key of DOMAIN_STATE_KEY_SET) pushPayload.stateSnapshot[key] = deleteField();
-      }
-
-      for (const key of RETIRED_SNAPSHOT_KEYS) pushPayload.stateSnapshot[key] = deleteField();
-
-      const sanitized = sanitizeForFirestore(pushPayload);
-
-      // Each hero also carries its own copy of its stories (with the same base64 pictures).
-      // Those duplicates are never worth the document budget: drop their pictures always.
-      stripHeroStoryImages(sanitized);
-
-      // Guard against Firestore's 1 MiB document size ceiling (which throws invalid-argument):
-      // warn at 750 KB, and if payload > 850 KB strip inline data:image/ blobs from savedHeroCards & bedtimeStoryLibrary,
-      // then from anywhere else if it is still over 850 KB.
-      try {
-        const approxBytes = JSON.stringify(sanitized).length;
-        const householdCode = this.currentCode || 'unknown';
-        if (approxBytes > 750_000) {
-          const trimmed = approxBytes > 850_000;
-          if (trimmed) {
-            if (Array.isArray(sanitized.savedHeroCards)) {
-              sanitized.savedHeroCards = sanitized.savedHeroCards.map((c) => {
-                if (c && typeof c === 'object' && typeof c.imageData === 'string' && c.imageData.startsWith('data:')) {
-                  const { imageData: _omit, ...rest } = c;
-                  return rest;
-                }
-                return c;
-              });
-            }
-            if (!split && sanitized.stateSnapshot && Array.isArray(sanitized.stateSnapshot.bedtimeStoryLibrary)) {
-              sanitized.stateSnapshot.bedtimeStoryLibrary = sanitized.stateSnapshot.bedtimeStoryLibrary
-                .slice(0, 30)
-                .map(stripStoryImages);
-            }
-            if (Array.isArray(sanitized.taskCompletionLogs)) sanitized.taskCompletionLogs = sanitized.taskCompletionLogs.slice(0, 50);
-            if (Array.isArray(sanitized.taskLedgerLogs)) sanitized.taskLedgerLogs = sanitized.taskLedgerLogs.slice(0, 50);
-            // Still too big: drop every inline picture left anywhere, so the write can't fail.
-            if (JSON.stringify(sanitized).length > 850_000) stripInlineImagesDeep(sanitized);
+      // 1. Diff top-level data fields against synced baseline
+      for (const [key, rawVal] of Object.entries(candidateTopLevel)) {
+        if (baseline) {
+          const prevFast = baseline.topLevelFastJson.get(key);
+          const curFast = JSON.stringify(rawVal);
+          if (typeof curFast === 'string' && curFast === prevFast) {
+            continue;
           }
-          const trimmedBytes = trimmed ? JSON.stringify(sanitized).length : approxBytes;
-          console.warn(JSON.stringify({
-            event: 'firestore_payload_size_warning',
-            householdCode,
-            approxBytes,
-            trimmedBytes,
-            thresholdBytes: trimmed ? 850_000 : 750_000,
-            trimmed
-          }));
-          const sizeKb = Math.round(approxBytes / 1024);
-          const trimmedKb = Math.round(trimmedBytes / 1024);
-          sendThrottledOpsAlert('firestore_size_warning', {
-            title: trimmed ? `${sizeKb} KB (trimmed to ${trimmedKb} KB)` : `${sizeKb} KB`
-          }).catch((err) => ignoreExpectedError('firestore_size_warning_alert', err));
-        }
-      } catch (guardErr) {
-        reportError(guardErr, { service: 'firestoreSyncService', op: 'payloadSizeCheck', severity: 'warning' });
-        try {
-          console.warn(JSON.stringify({
-            event: 'firestore_size_guard_error',
-            householdCode: this.currentCode || 'unknown',
-            message: String(guardErr?.message || guardErr || 'unknown').slice(0, 120)
-          }));
-        } catch (logErr) {
-          ignoreExpectedError('firestore_size_guard_log', logErr);
+          const safeVal = sanitizeForFirestore(rawVal);
+          const serialized = stableStringify(safeVal);
+          if (baseline.topLevel.get(key) === serialized) {
+            if (typeof curFast === 'string') baseline.topLevelFastJson.set(key, curFast);
+            continue;
+          }
+          topSerialized.set(key, serialized);
+          topSafeValues.set(key, safeVal);
+          const skipKeys = key === 'parentSettings' ? PROTECTED_NESTED_MAP_KEYS : null;
+          patch[key] = attachRemovedMapKeySentinels(baseline.topLevelMapKeys.get(key), safeVal, skipKeys);
+          hasParentChanges = true;
+        } else {
+          const safeVal = sanitizeForFirestore(rawVal);
+          topSafeValues.set(key, safeVal);
+          patch[key] = safeVal;
+          hasParentChanges = true;
         }
       }
 
-      await this._setDoc(docRef, sanitized, { merge: true });
+      // 2. One-time top-level deleteField() sentinels for retired/split keys still in cloud
+      if (!isAuthoritative) {
+        for (const key of ['heroes', 'selectedHero']) {
+          if (!baseline || baseline.presentTopKeys.has(key)) {
+            patch[key] = deleteField();
+            hasParentChanges = true;
+          }
+        }
+      }
+      if (split) {
+        for (const key of SPLIT_TOP_LEVEL_KEYS) {
+          if (!baseline || baseline.presentTopKeys.has(key)) {
+            patch[key] = deleteField();
+            hasParentChanges = true;
+          }
+        }
+      }
+
+      // 3. Diff stateSnapshot keys against synced baseline
+      const fullSnapshot = buildCloudStateSnapshot(state, { includeDeletes: false, authoritative: isAuthoritative });
+      if (split) {
+        for (const key of DOMAIN_STATE_KEY_SET) delete fullSnapshot[key];
+      }
+
+      const snapshotPatch = {};
+      let hasSnapshotChanges = false;
+      for (const [snapKey, rawSnapVal] of Object.entries(fullSnapshot)) {
+        const canReuseTop = topSafeValues.has(snapKey) && (
+          rawSnapVal === candidateTopLevel[snapKey] ||
+          snapKey === 'parentSettings'
+        );
+        if (baseline) {
+          const prevFast = baseline.stateSnapshotFastJson.get(snapKey);
+          const curFast = canReuseTop ? undefined : JSON.stringify(rawSnapVal);
+          if (typeof curFast === 'string' && curFast === prevFast) {
+            continue;
+          }
+          const safeSnapVal = canReuseTop ? topSafeValues.get(snapKey) : sanitizeForFirestore(rawSnapVal);
+          const serialized = (canReuseTop && topSerialized.has(snapKey))
+            ? topSerialized.get(snapKey)
+            : stableStringify(safeSnapVal);
+          if (baseline.stateSnapshot.get(snapKey) === serialized) {
+            if (typeof curFast === 'string') baseline.stateSnapshotFastJson.set(snapKey, curFast);
+            continue;
+          }
+          snapshotSerialized.set(snapKey, serialized);
+          snapshotPatch[snapKey] = safeSnapVal;
+          hasSnapshotChanges = true;
+        } else {
+          snapshotPatch[snapKey] = canReuseTop ? topSafeValues.get(snapKey) : sanitizeForFirestore(rawSnapVal);
+          hasSnapshotChanges = true;
+        }
+      }
+
+      for (const key of RETIRED_SNAPSHOT_KEYS) {
+        if (!baseline || baseline.presentSnapshotKeys.has(key)) {
+          snapshotPatch[key] = deleteField();
+          hasSnapshotChanges = true;
+        }
+      }
+      if (split) {
+        for (const key of DOMAIN_STATE_KEY_SET) {
+          if (!baseline || baseline.presentSnapshotKeys.has(key)) {
+            snapshotPatch[key] = deleteField();
+            hasSnapshotChanges = true;
+          }
+        }
+      }
+      if (!isAuthoritative) {
+        for (const key of REDUNDANT_SNAPSHOT_KEYS) {
+          if (!baseline || baseline.presentSnapshotKeys.has(key)) {
+            snapshotPatch[key] = deleteField();
+            hasSnapshotChanges = true;
+          }
+        }
+      }
+      if (baseline) {
+        for (const prevSnapKey of baseline.presentSnapshotKeys) {
+          if (Object.prototype.hasOwnProperty.call(fullSnapshot, prevSnapKey)) continue;
+          if (Object.prototype.hasOwnProperty.call(snapshotPatch, prevSnapKey)) continue;
+          if (isAuthoritative && AUTHORITATIVE_FORBIDDEN_KEYS.has(prevSnapKey)) continue;
+          if (LOCAL_ONLY_STATE_KEYS.has(prevSnapKey)) continue;
+          snapshotPatch[prevSnapKey] = deleteField();
+          hasSnapshotChanges = true;
+        }
+      }
+      if (hasSnapshotChanges) {
+        patch.stateSnapshot = snapshotPatch;
+        hasParentChanges = true;
+      }
+
+      // 4. Build and diff heroesMap ONLY in legacy (non-authoritative) mode
+      if (!isAuthoritative) {
+        const heroesMap = {};
+        (state.heroes || []).forEach((h) => {
+          if (h && h.id) {
+            heroesMap[h.id] = {
+              ...h,
+              coins: Math.max(0, Number(h.coins) || 0),
+              points: Math.max(0, Number(h.points) || 0),
+              tokens: Math.max(0, Number(h.tokens ?? h.coins) || 0),
+              level: h.level || 1,
+              xp: h.xp || 0,
+              xpNext: h.xpNext || 100,
+              sparks: Math.max(0, Number(h.sparks) || 0),
+              evolutionSparks: Math.max(0, Number(h.evolutionSparks ?? h.sparks) || 0),
+              petSparkMap: h.petSparkMap ? { ...h.petSparkMap } : {},
+              streak: h.streak || 1,
+              stars: h.stars || 0,
+              role: h.role || h.title || 'Adventurer',
+              title: h.title || h.role || 'Adventurer',
+              avatar: h.avatar || '',
+              activePetId: h.activePetId || null,
+              unlockedPetIds: h.unlockedPetIds || [],
+              hasChosenStarterPet: h.hasChosenStarterPet ?? ((h.unlockedPetIds || []).length > 0),
+              habitatSlots: h.habitatSlots || 1,
+              gameDifficulty: h.gameDifficulty || 'medium',
+              equippedProfileTheme: h.equippedProfileTheme || 'theme_dragon_emerald',
+              unlockedThemes: h.unlockedThemes || ['theme_dragon_emerald'],
+              equippedGear: h.equippedGear || {},
+              equippedPetGearMap: h.equippedPetGearMap || {},
+              customGearDyesMap: h.customGearDyesMap || {},
+              savedHeroCards: h.savedHeroCards || [],
+              screenTimeMinutes: h.screenTimeMinutes !== undefined ? Number(h.screenTimeMinutes) : 45,
+              screenTimeUsedToday: h.screenTimeUsedToday !== undefined ? Number(h.screenTimeUsedToday) : 0,
+              screenTimeUsageDate: h.screenTimeUsageDate || '',
+              dailyMaxScreenTime: h.dailyMaxScreenTime !== undefined ? Number(h.dailyMaxScreenTime) : 60,
+              bedtimeCurfew: h.bedtimeCurfew ?? '20:00',
+              screenTimeRate: h.screenTimeRate !== undefined ? Number(h.screenTimeRate) : 2,
+              isScreenTimePaused: h.isScreenTimePaused !== undefined ? Boolean(h.isScreenTimePaused) : false,
+              screenTimeLockMessage: h.screenTimeLockMessage || 'Rex says: Great job today! Time to play outside or get cozy for bedtime! 🦖🌙',
+              arcadeHighScores: h.arcadeHighScores || {},
+              arcadeCoinsEarnedToday: h.arcadeCoinsEarnedToday !== undefined ? Number(h.arcadeCoinsEarnedToday) : 0,
+              arcadeCoinsLastDate: h.arcadeCoinsLastDate || '',
+              inventory: h.inventory || [],
+              dentalBadges: Array.isArray(h.dentalBadges) ? [...h.dentalBadges] : ['enamel_guardian'],
+              dentalBattleHistory: Array.isArray(h.dentalBattleHistory) ? [...h.dentalBattleHistory] : [],
+              cleanseAlbum: (h.cleanseAlbum && typeof h.cleanseAlbum === 'object') ? { ...h.cleanseAlbum } : {},
+              brushStreakData: (h.brushStreakData && typeof h.brushStreakData === 'object')
+                ? {
+                    count: Number(h.brushStreakData.count) || 0,
+                    lastDate: h.brushStreakData.lastDate || null,
+                    morningDate: h.brushStreakData.morningDate || null,
+                    eveningDate: h.brushStreakData.eveningDate || null
+                  }
+                : { count: 0, lastDate: null, morningDate: null, eveningDate: null },
+              weeklyChallenges: (h.weeklyChallenges && typeof h.weeklyChallenges === 'object') ? { ...h.weeklyChallenges } : {},
+              unlockedTrophyIds: Array.isArray(h.unlockedTrophyIds) ? [...h.unlockedTrophyIds] : ['rookie_hero_crest'],
+              featuredTrophyIds: Array.isArray(h.featuredTrophyIds) ? [...h.featuredTrophyIds] : ['rookie_hero_crest'],
+              colosseumBossesDefeated: Array.isArray(h.colosseumBossesDefeated) ? [...h.colosseumBossesDefeated] : [],
+              lastBossId: h.lastBossId || null,
+              bossRotationQueue: Array.isArray(h.bossRotationQueue) ? [...h.bossRotationQueue] : [],
+              lastBrushedMorning: h.lastBrushedMorning || null,
+              lastBrushedEvening: h.lastBrushedEvening || null,
+              brushStreak: Number(h.brushStreak) || 0,
+              dentalHabits: (h.dentalHabits && typeof h.dentalHabits === 'object')
+                ? {
+                    morningBrushDate: h.dentalHabits.morningBrushDate || null,
+                    bedtimeBrushDate: h.dentalHabits.bedtimeBrushDate || null
+                  }
+                : { morningBrushDate: null, bedtimeBrushDate: null },
+              hazardRotationQueue: Array.isArray(h.hazardRotationQueue) ? [...h.hazardRotationQueue] : [],
+              lastHazardId: h.lastHazardId || null,
+              flawlessZonesBest: Number(h.flawlessZonesBest) || 0,
+              worldMapProgress: (h.worldMapProgress && typeof h.worldMapProgress === 'object' && !Array.isArray(h.worldMapProgress))
+                ? {
+                    discoveredSecrets: Array.isArray(h.worldMapProgress.discoveredSecrets) ? [...h.worldMapProgress.discoveredSecrets] : [],
+                    unlockedChestIds: Array.isArray(h.worldMapProgress.unlockedChestIds) ? [...h.worldMapProgress.unlockedChestIds] : [],
+                    claimedLandmarkIds: Array.isArray(h.worldMapProgress.claimedLandmarkIds) ? [...h.worldMapProgress.claimedLandmarkIds] : [],
+                    landmarkInteractionCounts: (h.worldMapProgress.landmarkInteractionCounts && typeof h.worldMapProgress.landmarkInteractionCounts === 'object')
+                      ? { ...h.worldMapProgress.landmarkInteractionCounts }
+                      : {},
+                    season: h.worldMapProgress.season || 'auto',
+                    islandTimeOverride: h.worldMapProgress.islandTimeOverride ?? null,
+                    bedtimeLullabyActive: Boolean(h.worldMapProgress.bedtimeLullabyActive),
+                    toyBoxInteractions: (h.worldMapProgress.toyBoxInteractions && typeof h.worldMapProgress.toyBoxInteractions === 'object')
+                      ? {
+                          applesHarvested: Number(h.worldMapProgress.toyBoxInteractions.applesHarvested) || 0,
+                          waterfallSplashes: Number(h.worldMapProgress.toyBoxInteractions.waterfallSplashes) || 0,
+                          chimesPlayed: Number(h.worldMapProgress.toyBoxInteractions.chimesPlayed) || 0
+                        }
+                      : { applesHarvested: 0, waterfallSplashes: 0, chimesPlayed: 0 }
+                  }
+                : {
+                    discoveredSecrets: [],
+                    unlockedChestIds: [],
+                    claimedLandmarkIds: [],
+                    landmarkInteractionCounts: {},
+                    season: 'auto',
+                    islandTimeOverride: null,
+                    bedtimeLullabyActive: false,
+                    toyBoxInteractions: { applesHarvested: 0, waterfallSplashes: 0, chimesPlayed: 0 }
+                  },
+              heroHQ: (h.heroHQ && typeof h.heroHQ === 'object' && !Array.isArray(h.heroHQ))
+                ? {
+                    themeId: h.heroHQ.themeId || 'dino_treehouse',
+                    isNightMode: Boolean(h.heroHQ.isNightMode),
+                    equippedFurniture: (h.heroHQ.equippedFurniture && typeof h.heroHQ.equippedFurniture === 'object')
+                      ? { ...h.heroHQ.equippedFurniture }
+                      : {},
+                    unlockedFurnitureIds: Array.isArray(h.heroHQ.unlockedFurnitureIds) ? [...h.heroHQ.unlockedFurnitureIds] : [],
+                    featuredTrophyIds: Array.isArray(h.heroHQ.featuredTrophyIds)
+                      ? [...h.heroHQ.featuredTrophyIds]
+                      : (Array.isArray(h.featuredTrophyIds) ? [...h.featuredTrophyIds] : ['rookie_hero_crest'])
+                  }
+                : {
+                    themeId: 'dino_treehouse',
+                    isNightMode: false,
+                    equippedFurniture: {},
+                    unlockedFurnitureIds: [],
+                    featuredTrophyIds: Array.isArray(h.featuredTrophyIds) ? [...h.featuredTrophyIds] : ['rookie_hero_crest']
+                  },
+              activeExpeditions: Array.isArray(h.activeExpeditions) ? [...h.activeExpeditions] : [],
+              expeditionHistory: Array.isArray(h.expeditionHistory) ? h.expeditionHistory.slice(0, 50) : [],
+              unlockedArtifacts: Array.isArray(h.unlockedArtifacts) ? [...h.unlockedArtifacts] : [],
+              gameMasteryMap: (h.gameMasteryMap && typeof h.gameMasteryMap === 'object' && !Array.isArray(h.gameMasteryMap))
+                ? { ...h.gameMasteryMap }
+                : {},
+              // Every stamped field is always written (0 = never stamped): the
+              // doc is written with {merge:true}, which deep-merges nested maps,
+              // so a partial map would leave another device's newer stamp next
+              // to this device's older value.
+              fieldStamps: Object.fromEntries(HERO_STAMPED_FIELDS.map((f) => [f, Number(h.fieldStamps?.[f]) || 0]))
+            };
+          }
+        });
+
+        // Physically remove deleted heroes from Firestore heroesMap
+        (state.deletedHeroIds || []).forEach((deletedId) => {
+          if (deletedId) {
+            try {
+              heroesMap[deletedId] = deleteField();
+            } catch (err) {
+              ignoreExpectedError('firestore_delete_field_fallback', err);
+            }
+          }
+        });
+
+        const heroesMapPatch = {};
+        let hasHeroesMapChanges = false;
+        for (const [heroId, rawHero] of Object.entries(heroesMap)) {
+          if (isFieldSentinel(rawHero)) {
+            if (!baseline || baseline.presentHeroIds.has(heroId)) {
+              heroesMapPatch[heroId] = rawHero;
+              hasHeroesMapChanges = true;
+            }
+            continue;
+          }
+          const safeHero = stripHeroStoryImages({ selectedHero: sanitizeForFirestore(rawHero) }).selectedHero;
+          const serialized = stableStringify(normalizeHeroForBaseline(safeHero));
+          if (!baseline || baseline.heroesMap.get(heroId) !== serialized) {
+            heroSerialized.set(heroId, serialized);
+            heroesMapPatch[heroId] = safeHero;
+            hasHeroesMapChanges = true;
+          }
+        }
+        if (baseline) {
+          for (const prevHeroId of baseline.presentHeroIds) {
+            if (Object.prototype.hasOwnProperty.call(heroesMap, prevHeroId)) continue;
+            if (Object.prototype.hasOwnProperty.call(heroesMapPatch, prevHeroId)) continue;
+            heroesMapPatch[prevHeroId] = deleteField();
+            hasHeroesMapChanges = true;
+          }
+        }
+        if (hasHeroesMapChanges) {
+          patch.heroesMap = heroesMapPatch;
+          hasParentChanges = true;
+        }
+      }
+
+      // 5. Only write parent household doc when at least one data field changed (or no baseline exists)
+      if (hasParentChanges) {
+        const timestamp = new Date().toISOString();
+        this.lastCloudTimestamp = timestamp;
+
+        if (patch.heroesMap && isPlainObject(patch.heroesMap)) {
+          for (const heroVal of Object.values(patch.heroesMap)) {
+            if (isPlainObject(heroVal)) {
+              heroVal.updatedAt = timestamp;
+            }
+          }
+        }
+
+        // Register or update ONLY this device in Firestore (merge: true preserves other active
+        // devices without ever resurrecting devices that were removed from another device).
+        const myDeviceRecord = {
+          deviceId: this.deviceId,
+          lastSeen: timestamp,
+          name: state.devices?.[this.deviceId]?.name || this.getDeviceName(),
+          revoked: Boolean(state.devices?.[this.deviceId]?.revoked)
+        };
+        state.devices = {
+          ...(this.lastKnownDevices || {}),
+          [this.deviceId]: myDeviceRecord
+        };
+
+        patch.updatedAt = timestamp;
+        patch.lastWriterSessionId = this.sessionId;
+        patch.lastWriterDeviceId = this.deviceId;
+        patch.devices = { [this.deviceId]: myDeviceRecord };
+
+        const sanitized = sanitizeForFirestore(patch);
+
+        // Each hero also carries its own copy of its stories (with the same base64 pictures).
+        // Those duplicates are never worth the document budget: drop their pictures always.
+        stripHeroStoryImages(sanitized);
+
+        // Guard against Firestore's 1 MiB document size ceiling (which throws invalid-argument):
+        // warn at 750 KB, and if payload > 850 KB strip inline data:image/ blobs from savedHeroCards & bedtimeStoryLibrary,
+        // then from anywhere else if it is still over 850 KB.
+        let trimmedByGuard = false;
+        try {
+          const approxBytes = JSON.stringify(sanitized).length;
+          const activeCode = this.currentCode || householdCode || 'unknown';
+          if (approxBytes > 750_000) {
+            const trimmed = approxBytes > 850_000;
+            if (trimmed) {
+              trimmedByGuard = true;
+              if (Array.isArray(sanitized.savedHeroCards)) {
+                sanitized.savedHeroCards = sanitized.savedHeroCards.map((c) => {
+                  if (c && typeof c === 'object' && typeof c.imageData === 'string' && c.imageData.startsWith('data:')) {
+                    const { imageData: _omit, ...rest } = c;
+                    return rest;
+                  }
+                  return c;
+                });
+              }
+              if (!split && sanitized.stateSnapshot && Array.isArray(sanitized.stateSnapshot.bedtimeStoryLibrary)) {
+                sanitized.stateSnapshot.bedtimeStoryLibrary = sanitized.stateSnapshot.bedtimeStoryLibrary
+                  .slice(0, 30)
+                  .map(stripStoryImages);
+              }
+              if (Array.isArray(sanitized.taskCompletionLogs)) sanitized.taskCompletionLogs = sanitized.taskCompletionLogs.slice(0, 50);
+              if (Array.isArray(sanitized.taskLedgerLogs)) sanitized.taskLedgerLogs = sanitized.taskLedgerLogs.slice(0, 50);
+              // Still too big: drop every inline picture left anywhere, so the write can't fail.
+              if (JSON.stringify(sanitized).length > 850_000) stripInlineImagesDeep(sanitized);
+            }
+            const trimmedBytes = trimmed ? JSON.stringify(sanitized).length : approxBytes;
+            console.warn(JSON.stringify({
+              event: 'firestore_payload_size_warning',
+              householdCode: activeCode,
+              approxBytes,
+              trimmedBytes,
+              thresholdBytes: trimmed ? 850_000 : 750_000,
+              trimmed
+            }));
+            const sizeKb = Math.round(approxBytes / 1024);
+            const trimmedKb = Math.round(trimmedBytes / 1024);
+            sendThrottledOpsAlert('firestore_size_warning', {
+              title: trimmed ? `${sizeKb} KB (trimmed to ${trimmedKb} KB)` : `${sizeKb} KB`
+            }).catch((err) => ignoreExpectedError('firestore_size_warning_alert', err));
+          }
+        } catch (guardErr) {
+          reportError(guardErr, { service: 'firestoreSyncService', op: 'payloadSizeCheck', severity: 'warning' });
+          try {
+            console.warn(JSON.stringify({
+              event: 'firestore_size_guard_error',
+              householdCode: this.currentCode || 'unknown',
+              message: String(guardErr?.message || guardErr || 'unknown').slice(0, 120)
+            }));
+          } catch (logErr) {
+            ignoreExpectedError('firestore_size_guard_log', logErr);
+          }
+        }
+
+        await this._setDoc(docRef, sanitized, { merge: true });
+        if (!this.isQuotaExhausted()) {
+          this._applyCommittedPatchToBaseline(
+            householdCode,
+            isAuthoritative,
+            split,
+            sanitized,
+            trimmedByGuard ? null : { topSerialized, snapshotSerialized, heroSerialized }
+          );
+        }
+      }
 
       if (split) {
         const dirtySnapshot = store.getDirtyDomainVersions();
@@ -1408,10 +1803,22 @@ class FirestoreSyncService {
     return { success: true };
   }
 
+  isPresenceFresh(code, nowMs = this._now()) {
+    const cleanCode = String(code || '').trim().toUpperCase();
+    if (!cleanCode || !this.lastPresencePingAt || this.lastPresencePingCode !== cleanCode) {
+      return false;
+    }
+    return (nowMs - this.lastPresencePingAt) < PRESENCE_HEARTBEAT_INTERVAL_MS;
+  }
+
   /**
    * Ensure active real-time subscription is healthy and verify device data is in sync
    */
-  async syncNow() {
+  async syncNow(options = {}) {
+    const opts = options && typeof options === 'object' ? options : {};
+    const force = Boolean(opts.force);
+    const isResume = opts.reason === 'resume' && !force;
+
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {
       store.notify();
       return {
@@ -1422,25 +1829,37 @@ class FirestoreSyncService {
       };
     }
 
+    if (this._syncNowInFlight && (!force || this._syncNowInFlightForce)) {
+      return this._syncNowInFlight;
+    }
+
     if (this.isQuotaExhausted()) {
-      const code = (store.getState().household?.syncCode || this.currentCode || '').trim().toUpperCase();
+      const state = store.getState();
+      const code = (state.household?.syncCode || this.currentCode || '').trim().toUpperCase();
       if (code && (!this.unsubscribe || this.currentCode !== code)) {
         this.stopSync();
         this.startSync(code);
       }
-      store.getState().household.lastSync = "Live Read-Only (Write Quota Paused)";
-      store.notify();
-      return { 
-        success: true, 
-        verified: true, 
+      const nextLastSync = "Live Read-Only (Write Quota Paused)";
+      if (state.household && (!isResume || state.household.lastSync !== nextLastSync)) {
+        state.household.lastSync = nextLastSync;
+        store.notify();
+      }
+      return {
+        success: true,
+        verified: true,
         mode: 'read-only',
         message: "Live cloud updates remain active. Writes are paused until Firestore quota resets."
       };
     }
 
     if (!isFirebaseAvailable || !db) {
-      store.getState().household.lastSync = "Local Mode Active";
-      store.notify();
+      const state = store.getState();
+      const nextLastSync = "Local Mode Active";
+      if (state.household && (!isResume || state.household.lastSync !== nextLastSync)) {
+        state.household.lastSync = nextLastSync;
+        store.notify();
+      }
       return { success: true, verified: true, mode: 'local', message: "Running in local resilient mode" };
     }
 
@@ -1450,89 +1869,159 @@ class FirestoreSyncService {
       return { success: true, verified: true, mode: 'local', message: "Household ready in local mode" };
     }
 
-    console.log(`🔄 Sync Now: Ensuring active real-time subscription for household ${code}...`);
+    const runSync = (async () => {
+      console.log(`🔄 Sync Now: Ensuring active real-time subscription for household ${code}...`);
 
-    try {
-      // 1. Ensure live real-time onSnapshot listener is connected and healthy
-      if (!this.unsubscribe || this.currentCode !== code) {
-        this.stopSync();
-        this.startSync(code);
-      }
+      try {
+        // 1. Ensure live real-time onSnapshot listener is connected and healthy
+        let listenerReattached = false;
+        if (!this.unsubscribe || this.currentCode !== code) {
+          this.stopSync();
+          this.startSync(code);
+          listenerReattached = true;
+        } else if (this._householdStreamHandle) {
+          const st = this._householdStreamHandle.getState?.();
+          if (st && (st.status === 'circuit_open' || st.status === 'reconnecting')) {
+            this._householdStreamHandle.reconnectNow({ resetCircuit: true, trigger: isResume ? 'resume' : 'manual' }).catch((err) => reportError(err, { service: 'firestoreSyncService', op: 'householdStream.reconnectNow' }));
+          }
+        }
 
-      // 2. Update this device's presence and slide token window
-      await this.pingDevicePresence(code);
-      if (this.lastPushError && !this.isQuotaExhausted()) {
-        await this._doPush();
-      }
-      await persistentLink.slideWindow();
+        // 2. Update this device's presence (respecting 5-minute heartbeat on automatic resume), retry failed push, and slide token window
+        let didPingPresence = false;
+        if (force || !this.isPresenceFresh(code)) {
+          didPingPresence = Boolean(await this.pingDevicePresence(code, { force }));
+        }
+        if (this.lastPushError && !this.isQuotaExhausted()) {
+          await this._doPush();
+        }
+        await persistentLink.slideWindow();
 
-      const currentHeroes = state.heroes || [];
-      const kidCount = currentHeroes.length;
-      const deviceCount = state.household?.linkedDevices || 1;
-      const householdName = state.household?.name || 'The Hero Family';
+        const currentHeroes = state.heroes || [];
+        const kidCount = currentHeroes.length;
+        const deviceCount = state.household?.linkedDevices || 1;
+        const householdName = state.household?.name || 'The Hero Family';
 
-      state.household.lastSync = "Verified In Sync Just Now";
-      store.notify();
+        const prevLastSync = state.household?.lastSync;
+        const needsLastSyncUpdate =
+          !isResume ||
+          listenerReattached ||
+          didPingPresence ||
+          !prevLastSync ||
+          prevLastSync === 'Not connected' ||
+          prevLastSync === 'Local Mode Active' ||
+          prevLastSync === 'Live Read-Only (Write Quota Paused)';
 
-      return {
-        success: true,
-        verified: true,
-        householdName,
-        code,
-        kidCount,
-        deviceCount,
-        kids: currentHeroes.map(h => h.name),
-        updatedAt: this.lastCloudTimestamp || new Date().toISOString(),
-        message: `Verified in sync with ${householdName} (${code}): ${kidCount} kid(s) on ${deviceCount} device(s).`
-      };
+        if (state.household && needsLastSyncUpdate) {
+          const nextLastSync = "Verified In Sync Just Now";
+          if (!isResume || prevLastSync !== nextLastSync) {
+            state.household.lastSync = nextLastSync;
+            if (!isResume || state.household.lastSync !== prevLastSync) {
+              store.notify();
+            }
+          }
+        }
 
-    } catch (e) {
-      if (isQuotaError(e)) {
-        this.markQuotaExhausted(e);
-        return { 
-          success: true, 
-          verified: true, 
-          mode: 'local', 
-          message: "Data preserved locally. Cloud sync temporarily paused due to free quota limits." 
+        return {
+          success: true,
+          verified: true,
+          householdName,
+          code,
+          kidCount,
+          deviceCount,
+          kids: currentHeroes.map(h => h.name),
+          updatedAt: this.lastCloudTimestamp || new Date().toISOString(),
+          message: `Verified in sync with ${householdName} (${code}): ${kidCount} kid(s) on ${deviceCount} device(s).`
         };
+
+      } catch (e) {
+        if (isQuotaError(e)) {
+          this.markQuotaExhausted(e);
+          return {
+            success: true,
+            verified: true,
+            mode: 'local',
+            message: "Data preserved locally. Cloud sync temporarily paused due to free quota limits."
+          };
+        }
+        console.warn("Sync Now error:", e.message);
+        return { success: false, verified: false, error: e.message };
+      } finally {
+        if (this._syncNowInFlight === runSync) {
+          this._syncNowInFlight = null;
+          this._syncNowInFlightForce = false;
+        }
       }
-      console.warn("Sync Now error:", e.message);
-      return { success: false, verified: false, error: e.message };
-    }
+    })();
+
+    this._syncNowInFlight = runSync;
+    this._syncNowInFlightForce = force;
+    return runSync;
   }
 
   /**
    * Ping this device's presence to track connected household devices
    */
   async pingDevicePresence(code) {
-    if (!isFirebaseAvailable || !db || this.isQuotaExhausted() || !code) return;
-    if (store.getState().isDeviceRevoked) return; // Never ping presence while revoked
-    await ensureAuthReady();
-    try {
-      const docRef = doc(db, "households", code);
-      const timestamp = new Date().toISOString();
-      await updateDoc(docRef, {
-        [`devices.${this.deviceId}.lastSeen`]: timestamp,
-        [`devices.${this.deviceId}.name`]: this.getDeviceName(),
-        [`devices.${this.deviceId}.deviceId`]: this.deviceId,
-        [`devices.${this.deviceId}.revoked`]: false
-      });
-    } catch (err) {
-      if (isQuotaError(err)) {
-        this.markQuotaExhausted(err);
-        return;
-      }
-      // If doc simply doesn't exist yet, attempt full push only if not quota error
-      if (err?.code === 'not-found') {
-        try {
-          await this._doPush();
-        } catch (pushErr) {
-          if (isQuotaError(pushErr)) {
-            this.markQuotaExhausted(pushErr);
+    const options = arguments.length > 1 && arguments[1] && typeof arguments[1] === 'object'
+      ? arguments[1]
+      : {};
+    const force = Boolean(options.force);
+    const cleanCode = String(code || '').trim().toUpperCase();
+
+    if (!isFirebaseAvailable || !db || this.isQuotaExhausted() || !cleanCode) return false;
+    if (store.getState().isDeviceRevoked) return false; // Never ping presence while revoked
+
+    if (!force && this.isPresenceFresh(cleanCode)) {
+      return false;
+    }
+
+    if (this._presencePingInFlight && this._presencePingInFlightCode === cleanCode) {
+      return this._presencePingInFlight;
+    }
+
+    const pingPromise = (async () => {
+      await this._ensureAuthReady();
+      try {
+        const docRef = this._doc(db, "households", cleanCode);
+        const timestamp = new Date(this._now()).toISOString();
+        await this._updateDoc(docRef, {
+          [`devices.${this.deviceId}.lastSeen`]: timestamp,
+          [`devices.${this.deviceId}.name`]: this.getDeviceName(),
+          [`devices.${this.deviceId}.deviceId`]: this.deviceId,
+          [`devices.${this.deviceId}.revoked`]: false,
+          lastWriterSessionId: this.sessionId
+        });
+        this.lastPresencePingAt = this._now();
+        this.lastPresencePingCode = cleanCode;
+        return true;
+      } catch (err) {
+        if (isQuotaError(err)) {
+          this.markQuotaExhausted(err);
+          return false;
+        }
+        // If doc simply doesn't exist yet, attempt full push only if not quota error
+        if (err?.code === 'not-found') {
+          try {
+            this.resetSyncedBaseline();
+            await this._doPush();
+          } catch (pushErr) {
+            if (isQuotaError(pushErr)) {
+              this.markQuotaExhausted(pushErr);
+            }
           }
         }
+        return false;
+      } finally {
+        if (this._presencePingInFlight === pingPromise) {
+          this._presencePingInFlight = null;
+          this._presencePingInFlightCode = null;
+        }
       }
-    }
+    })();
+
+    this._presencePingInFlight = pingPromise;
+    this._presencePingInFlightCode = cleanCode;
+    return pingPromise;
   }
 
   /**
@@ -1797,6 +2286,7 @@ class FirestoreSyncService {
     this._ledgerBootGen = (this._ledgerBootGen || 0) + 1;
     this._ledgerBootedGen = 0;
     this._clearDeferredPresencePing();
+    this.resetSyncedBaseline();
     walletService.stop();
     if (this.domainSplit) {
       this.domainSplit = false;

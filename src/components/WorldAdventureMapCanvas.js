@@ -19,6 +19,7 @@ import {
   SEASONS_DATA
 } from '../data/worldMapData.js';
 import { registerActiveCanvas } from '../utils/activeViewCanvasRegistry.js';
+import { applyCanvasAccessibility, bindCanvasKeydown } from '../utils/canvasAccessibility.js';
 
 export class WorldAdventureMapCanvas {
   constructor(canvasElement, options = {}) {
@@ -76,8 +77,14 @@ export class WorldAdventureMapCanvas {
     this.targetWaypointIdx = 0;
     this.pathProgress = 0;
 
-    // Raycast Clickable Entities
+    // Raycast Clickable Entities & Keyboard Target Cycle
     this.renderedHitTargets = [];
+    this.focusedTargetIndex = -1;
+    this._keydownCleanup = null;
+
+    applyCanvasAccessibility(this.canvas, {
+      label: '3D Adventure Island map. Use Arrow keys to orbit and tilt, Plus and Minus to zoom, Bracket or N and P keys to cycle targets, Enter or Space to activate, and R or 0 to reset view.'
+    });
 
     this.initEnvironment();
     this.bindEvents();
@@ -152,6 +159,7 @@ export class WorldAdventureMapCanvas {
     this.handlePointerMove = this.onPointerMove.bind(this);
     this.handlePointerUp = this.onPointerUp.bind(this);
     this.handleWheel = this.onWheel.bind(this);
+    this.handleKeyDown = this.onKeyDown.bind(this);
     this.handleResize = () => this.resize();
 
     this.canvas.addEventListener('pointerdown', this.handlePointerDown);
@@ -159,18 +167,18 @@ export class WorldAdventureMapCanvas {
     window.addEventListener('pointerup', this.handlePointerUp);
     this.canvas.addEventListener('wheel', this.handleWheel, { passive: false });
     window.addEventListener('resize', this.handleResize);
+    this._keydownCleanup = bindCanvasKeydown(this.canvas, this.handleKeyDown, { target: this.canvas });
 
     // Touch Pinch Zoom
-    this.canvas.addEventListener('touchstart', (e) => {
+    this.handleTouchStart = (e) => {
       if (e.touches.length === 2) {
         this.pinchStartDist = Math.hypot(
           e.touches[0].clientX - e.touches[1].clientX,
           e.touches[0].clientY - e.touches[1].clientY
         );
       }
-    }, { passive: true });
-
-    this.canvas.addEventListener('touchmove', (e) => {
+    };
+    this.handleTouchMove = (e) => {
       if (e.touches.length === 2 && this.pinchStartDist > 0) {
         const dist = Math.hypot(
           e.touches[0].clientX - e.touches[1].clientX,
@@ -180,7 +188,139 @@ export class WorldAdventureMapCanvas {
         this.camera.targetZoom = Math.max(0.65, Math.min(1.85, this.camera.targetZoom * factor));
         this.pinchStartDist = dist;
       }
-    }, { passive: true });
+    };
+    this.canvas.addEventListener('touchstart', this.handleTouchStart, { passive: true });
+    this.canvas.addEventListener('touchmove', this.handleTouchMove, { passive: true });
+  }
+
+  orbitBy(deltaRad = 0.22) {
+    this.camera.rotY += deltaRad;
+  }
+
+  tiltBy(deltaRad = 0.12) {
+    this.camera.tilt = Math.max(0.35, Math.min(1.15, this.camera.tilt + deltaRad));
+  }
+
+  zoomBy(delta = 0.18) {
+    this.camera.targetZoom = Math.max(0.65, Math.min(1.85, this.camera.targetZoom + delta));
+    this.camera.zoom = this.camera.targetZoom;
+  }
+
+  cycleFocusTarget(step = 1) {
+    const targets = this.renderedHitTargets || [];
+    if (targets.length === 0) {
+      this.focusedTargetIndex = -1;
+      return null;
+    }
+    if (this.focusedTargetIndex < 0) {
+      this.focusedTargetIndex = step >= 0 ? 0 : targets.length - 1;
+    } else {
+      this.focusedTargetIndex = (this.focusedTargetIndex + step + targets.length) % targets.length;
+    }
+    const target = targets[this.focusedTargetIndex];
+    if (target && target.type === 'waypoint' && target.data?.id) {
+      store.setWorldWaypointSelected?.(target.data.id);
+    }
+    return target || null;
+  }
+
+  activateFocusedTarget() {
+    const targets = this.renderedHitTargets || [];
+    if (targets.length > 0) {
+      const idx = this.focusedTargetIndex >= 0 && this.focusedTargetIndex < targets.length
+        ? this.focusedTargetIndex
+        : 0;
+      const target = targets[idx];
+      if (target) {
+        this.onEntityTapped(target);
+        return target;
+      }
+    }
+    return this.triggerQuickTreeShake();
+  }
+
+  triggerQuickTreeShake() {
+    const rendered = (this.renderedHitTargets || []).find((t) => t.type === 'fruit_tree');
+    const entity = rendered || TOY_BOX_ENTITIES.find((e) => e.type === 'fruit_tree') || { id: 'tree_apple_1' };
+    const sx = rendered?.screenX ?? (this.width * 0.4 || 260);
+    const sy = rendered?.screenY ?? (this.height * 0.45 || 220);
+    this.shakeTree(entity.id, sx, sy);
+    return entity;
+  }
+
+  triggerQuickWaterfallSplash() {
+    const rendered = (this.renderedHitTargets || []).find((t) => t.type === 'waterfall');
+    const sx = rendered?.screenX ?? (this.width * 0.65 || 420);
+    const sy = rendered?.screenY ?? (this.height * 0.48 || 240);
+    this.triggerWaterfallSplash(sx, sy);
+    return rendered || { id: 'waterfall_cascade', type: 'waterfall' };
+  }
+
+  triggerQuickRuneChime() {
+    const rendered = (this.renderedHitTargets || []).find((t) => t.type === 'rune_monolith');
+    const entity = rendered?.data || TOY_BOX_ENTITIES.find((e) => e.type === 'rune_monolith') || { id: 'monolith_rune_1', pitch: 261.63 };
+    const sx = rendered?.screenX ?? (this.width * 0.52 || 340);
+    const sy = rendered?.screenY ?? (this.height * 0.6 || 280);
+    this.chimeRune(entity, sx, sy);
+    return entity;
+  }
+
+  triggerQuickLandmark() {
+    const rendered = (this.renderedHitTargets || []).find((t) => t.type === 'custom_landmark');
+    const mapState = store.getWorldAdventureMapState ? store.getWorldAdventureMapState() : {};
+    const customLandmarks = mapState.customLandmarks || [];
+    const landmark = rendered?.data || customLandmarks[0] || null;
+    if (landmark) {
+      const sx = rendered?.screenX ?? (this.width * 0.5 || 320);
+      const sy = rendered?.screenY ?? (this.height * 0.5 || 240);
+      this.tapCustomLandmark(landmark, sx, sy);
+      return landmark;
+    }
+    if (typeof Sound?.tap === 'function') Sound.tap();
+    store.showReward?.(
+      'Island Landmarks',
+      'Ask a grown-up in Parent Portal to build custom AI Hero Landmarks on your 3D Adventure Island!',
+      0,
+      0
+    );
+    return null;
+  }
+
+  onKeyDown(e) {
+    const key = e.key;
+    const code = e.code;
+
+    if (key === 'ArrowLeft' || code === 'ArrowLeft') {
+      if (e.preventDefault) e.preventDefault();
+      this.orbitBy(-0.22);
+    } else if (key === 'ArrowRight' || code === 'ArrowRight') {
+      if (e.preventDefault) e.preventDefault();
+      this.orbitBy(0.22);
+    } else if (key === 'ArrowUp' || code === 'ArrowUp') {
+      if (e.preventDefault) e.preventDefault();
+      this.tiltBy(-0.12);
+    } else if (key === 'ArrowDown' || code === 'ArrowDown') {
+      if (e.preventDefault) e.preventDefault();
+      this.tiltBy(0.12);
+    } else if (key === '+' || key === '=' || code === 'NumpadAdd' || code === 'Equal') {
+      if (e.preventDefault) e.preventDefault();
+      this.zoomBy(0.18);
+    } else if (key === '-' || key === '_' || code === 'NumpadSubtract' || code === 'Minus') {
+      if (e.preventDefault) e.preventDefault();
+      this.zoomBy(-0.18);
+    } else if (key === ']' || key === 'n' || key === 'N') {
+      if (e.preventDefault) e.preventDefault();
+      this.cycleFocusTarget(1);
+    } else if (key === '[' || key === 'p' || key === 'P') {
+      if (e.preventDefault) e.preventDefault();
+      this.cycleFocusTarget(-1);
+    } else if (key === 'Enter' || code === 'Enter' || key === ' ' || code === 'Space') {
+      if (e.preventDefault) e.preventDefault();
+      this.activateFocusedTarget();
+    } else if (key === 'r' || key === 'R' || key === '0' || key === 'Home') {
+      if (e.preventDefault) e.preventDefault();
+      this.recenter();
+    }
   }
 
   onPointerDown(e) {
@@ -401,12 +541,12 @@ export class WorldAdventureMapCanvas {
         Math.round(chestData.rewardCoins / 2)
       );
     } else {
-      store.showReward(
-        'Locked Secret Stash 🔒',
-        res.reason || `Requires a ${chestData.requiredStreak}-day streak to open! Keep going!`,
-        0,
-        0
-      );
+      store.showNotice({
+        title: 'Locked Secret Stash',
+        message: res.reason || `Requires a ${chestData.requiredStreak}-day streak to open! Keep going!`,
+        tone: 'warning',
+        icon: 'lock'
+      });
     }
   }
 
@@ -1520,9 +1660,15 @@ export class WorldAdventureMapCanvas {
       cancelAnimationFrame(this.animFrameId);
       this.animFrameId = null;
     }
+    if (typeof this._keydownCleanup === 'function') {
+      this._keydownCleanup();
+      this._keydownCleanup = null;
+    }
     if (this.canvas) {
       this.canvas.removeEventListener('pointerdown', this.handlePointerDown);
       this.canvas.removeEventListener('wheel', this.handleWheel);
+      if (this.handleTouchStart) this.canvas.removeEventListener('touchstart', this.handleTouchStart);
+      if (this.handleTouchMove) this.canvas.removeEventListener('touchmove', this.handleTouchMove);
     }
     window.removeEventListener('pointermove', this.handlePointerMove);
     window.removeEventListener('pointerup', this.handlePointerUp);

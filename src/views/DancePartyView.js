@@ -21,9 +21,10 @@ import { PETS_DATABASE } from '../data/petsData.js';
 import { MOVEMENT_ROUTINES, getMovementRoutine } from '../data/movementRoutinesData.js';
 import { movementSynth } from '../audio/movementAudioSynthesizer.js';
 import { Sound } from '../audio/sfx.js';
-import confetti from 'canvas-confetti';
+import { safeConfetti as confetti } from '../utils/safeConfetti.js';
 import { voicePrompts } from '../utils/voicePrompts.js';
 import { launchArcadeGame, closeActiveArcadeGame } from '../arcade/arcadeManager.js';
+import { buildLabelInName } from '../utils/ariaControls.js';
 import { renderIcon } from '../utils/icon.js';
 import { renderTimingControls, syncTimingControls, announceStatus } from '../utils/ariaControls.js';
 import { createAdjustableTimer } from '../utils/adjustableTimer.js';
@@ -98,6 +99,8 @@ export function getPetDisplayAvatar(pet) {
 // State Machine for Movement Hub & Mini-Games
 // -------------------------------------------------------------
 let arcadeMode = 'hub'; // 'hub', 'movement_session', 'treat_catch', 'memory_match', 'disco_party', 'color_dash', 'echo_match'
+let sessionHeroId = null;
+let memoryMismatchTimeout = null;
 
 // 1. Movement Routine Session State
 let activeRoutine = null;
@@ -266,15 +269,15 @@ export function renderDancePartyView() {
           })()}
 
           <!-- Pet Avatar Actor -->
-          <button type="button" id="arcade-pet-actor" class="btn-reset relative cursor-pointer group select-none rounded-full" aria-label="Tap ${petName} to warm up">
+          <button type="button" id="arcade-pet-actor" class="btn-reset relative cursor-pointer group select-none rounded-full" aria-label="${escapeHtml(buildLabelInName('Tap to Warm Up!', petName))}">
             <div class="w-32 h-32 sm:w-36 sm:h-36 rounded-full bg-linear-to-b from-primary/20 to-surface-container-highest/80 border-4 border-primary p-2 flex items-center justify-center shadow-[0_0_30px_rgba(46,204,113,0.35)] transition-transform group-hover:scale-105 active:scale-95 ${petAnimation}">
               <img src="${escapeHtml(petAvatarUrl)}" alt="${petName}" class="w-full h-full object-contain drop-shadow-xl" />
             </div>
 
             ${
               petHearts
-                ? `<div class="absolute -top-4 -right-2 text-2xl animate-bounce">💖</div>
-                   <div class="absolute -top-2 -left-2 text-xl animate-pulse">✨</div>`
+                ? `<div class="absolute -top-4 -right-2 text-2xl animate-bounce" aria-hidden="true">💖</div>
+                   <div class="absolute -top-2 -left-2 text-xl animate-pulse" aria-hidden="true">✨</div>`
                 : ''
             }
 
@@ -1287,6 +1290,7 @@ export function attachDancePartyEvents() {
   if (launchDiscoBtn) {
     launchDiscoBtn.addEventListener('click', () => {
       cleanupMovementSession();
+      sessionHeroId = hero?.id || store.getState().selectedHero?.id || null;
       arcadeMode = 'disco_party';
       Sound.click();
       store.notify();
@@ -1297,6 +1301,7 @@ export function attachDancePartyEvents() {
   if (launchColorDashBtn) {
     launchColorDashBtn.addEventListener('click', () => {
       cleanupMovementSession();
+      sessionHeroId = hero?.id || store.getState().selectedHero?.id || null;
       arcadeMode = 'color_dash';
       colorDashActive = false;
       colorDashWon = false;
@@ -1311,6 +1316,7 @@ export function attachDancePartyEvents() {
   if (launchEchoMatchBtn) {
     launchEchoMatchBtn.addEventListener('click', () => {
       cleanupMovementSession();
+      sessionHeroId = hero?.id || store.getState().selectedHero?.id || null;
       arcadeMode = 'echo_match';
       echoActive = false;
       echoWon = false;
@@ -1579,6 +1585,7 @@ function toggleMovementRoutinePause() {
 function startMovementRoutine(routineId) {
   cleanupMovementSession();
   const hero = store.getState().selectedHero;
+  sessionHeroId = hero?.id || null;
   const routineScale = MOVEMENT_ROUTINE_DIFFICULTY[getDifficultyTier(hero)] || MOVEMENT_ROUTINE_DIFFICULTY.medium;
   activeRoutine = getMovementRoutine(routineId);
   currentPoseIdx = 0;
@@ -1599,6 +1606,7 @@ function startMovementRoutine(routineId) {
 
   // Sync 3D Dance Coach
   setTimeout(() => {
+    if (!activeRoutine || arcadeMode !== 'movement_session') return;
     const danceCoach = getActiveDance3DInstance('dance-coach-3d-canvas');
     if (danceCoach) {
       danceCoach.setBpm(activeRoutine.bpm || 112);
@@ -1795,8 +1803,11 @@ function triggerFeverBurst() {
 }
 
 function finishMovementRoutine() {
-  if (routineCompleted) return;
+  if (routineCompleted || !activeRoutine) return;
+  const lockedHeroId = sessionHeroId || store.getState().selectedHero?.id || null;
   cleanupMovementSession();
+  const activeHeroId = store.getState().selectedHero?.id || null;
+  if (lockedHeroId && activeHeroId && activeHeroId !== lockedHeroId) return;
   routineCompleted = true;
 
   const durationMinutes = Math.max(1, Math.round((activeRoutineTotalSec || activeRoutine.durationSec || 90) / 60));
@@ -1807,10 +1818,13 @@ function finishMovementRoutine() {
     activeRoutine.id,
     durationMinutes,
     posesCompleted,
-    Math.max(1, feverBurstsCount)
+    Math.max(1, feverBurstsCount),
+    lockedHeroId
   );
 
-  voicePrompts.speak(`Incredible job, Little Hero! You mastered ${activeRoutine.title}!`);
+  if (routineRewards) {
+    voicePrompts.speak(`Incredible job, Little Hero! You mastered ${activeRoutine.title}!`);
+  }
   store.notify();
 }
 
@@ -1841,6 +1855,10 @@ function cleanupTimers() {
   echoSessionToken++;
   echoActivePad = null;
   echoIsPlaying = false;
+  if (memoryMismatchTimeout) {
+    clearTimeout(memoryMismatchTimeout);
+    memoryMismatchTimeout = null;
+  }
   if (treatTimer) {
     clearInterval(treatTimer);
     treatTimer = null;
@@ -1859,14 +1877,49 @@ function cleanupTimers() {
   }
 }
 
-// Exported for main.js to call when the player navigates away from this view
-// without tapping a quit/finish button -- otherwise the movement-routine
-// timer/music or the treat-catch/color-dash/disco-challenge timers keep
-// running behind whatever screen they're now on.
+// Exported for viewRegistry / main.js to call when the player navigates away
+// or switches siblings -- stops all timers, audio, and ArcadeModal, and resets
+// arcadeMode back to 'hub' with all routine and sub-game flags cleared.
 export function abandonDancePartyIfRunning() {
   cleanupMovementSession();
   cleanupTimers();
   closeActiveArcadeGame();
+  arcadeMode = 'hub';
+  sessionHeroId = null;
+  activeRoutine = null;
+  currentPoseIdx = 0;
+  grooveCombo = 0;
+  feverBurstsCount = 0;
+  routineCompleted = false;
+  routineRewards = null;
+  treatGameActive = false;
+  treatScore = 0;
+  treatItems = [];
+  memoryCards = [];
+  flippedCardIdxs = [];
+  matchedCardIds = [];
+  memoryWon = false;
+  discoChallengeActive = false;
+  discoChallengeTarget = null;
+  discoChallengeHits = 0;
+  discoChallengeWon = false;
+  colorDashActive = false;
+  colorDashTarget = null;
+  colorDashChoices = [];
+  colorDashRound = 0;
+  colorDashScore = 0;
+  colorDashWon = false;
+  echoSequence = [];
+  echoPlayerIdx = 0;
+  echoActive = false;
+  echoLost = false;
+  echoWon = false;
+}
+
+export const abandonSession = abandonDancePartyIfRunning;
+
+export function resetSession(_reason = 'reset') {
+  abandonDancePartyIfRunning();
 }
 
 function generateTreatItems(bubbleCount = 5) {
@@ -1893,6 +1946,7 @@ function generateTreatItems(bubbleCount = 5) {
 
 function startTreatCatchGame(hero) {
   const cfg = TREAT_DIFFICULTY[getDifficultyTier(hero)];
+  sessionHeroId = hero?.id || store.getState().selectedHero?.id || null;
   treatScore = 0;
   treatTimeLeft = cfg.duration;
   treatPointsPerPop = cfg.pointsPerPop;
@@ -1905,6 +1959,7 @@ function startTreatCatchGame(hero) {
 }
 
 function startTreatTimer(hero) {
+  const lockedHeroId = sessionHeroId || hero?.id || store.getState().selectedHero?.id || null;
   if (treatTimer) clearInterval(treatTimer);
   treatTimer = setInterval(() => {
     if (treatTimeLeft > 1) {
@@ -1915,13 +1970,15 @@ function startTreatTimer(hero) {
       clearInterval(treatTimer);
       treatTimer = null;
       treatGameActive = false;
+      const activeHeroId = store.getState().selectedHero?.id || null;
+      if (lockedHeroId && activeHeroId && activeHeroId !== lockedHeroId) return;
       Sound.fanfare();
       confetti({ particleCount: 80, spread: 70, origin: { y: 0.6 } });
       const coinsWon = Math.max(10, Math.floor(treatScore / 2));
-      store.awardDancePartyRewards(coinsWon, 'treat_catcher');
+      store.awardDancePartyRewards(coinsWon, 'treat_catcher', lockedHeroId);
       const currentPet = store.getActivePet();
       if (currentPet) {
-        store.addPetTrainingXp(currentPet.id, 25);
+        store.addPetTrainingXp(currentPet.id, 25, false, lockedHeroId);
       }
       store.saveState();
       if (isToddlerHero(hero)) {
@@ -1933,6 +1990,7 @@ function startTreatTimer(hero) {
 }
 
 function initMemoryGame(hero) {
+  sessionHeroId = hero?.id || store.getState().selectedHero?.id || null;
   const pairs = MEMORY_DIFFICULTY[getDifficultyTier(hero)].pairs;
   memoryPairsTarget = pairs;
   const shuffledPets = [...PETS_DATABASE].sort(() => Math.random() - 0.5).slice(0, pairs);
@@ -1973,13 +2031,16 @@ function handleMemoryCardClick(idx, hero) {
       matchedCardIds.push(card1.id);
       flippedCardIdxs = [];
       if (matchedCardIds.length === memoryPairsTarget) {
+        const lockedHeroId = sessionHeroId || hero?.id || store.getState().selectedHero?.id || null;
+        const activeHeroId = store.getState().selectedHero?.id || null;
+        if (lockedHeroId && activeHeroId && activeHeroId !== lockedHeroId) return;
         memoryWon = true;
         Sound.fanfare();
         confetti({ particleCount: 80, spread: 70, origin: { y: 0.6 } });
-        store.awardDancePartyRewards(25, 'memory_match');
+        store.awardDancePartyRewards(25, 'memory_match', lockedHeroId);
         const currentPet = store.getActivePet();
         if (currentPet) {
-          store.addPetTrainingXp(currentPet.id, 25);
+          store.addPetTrainingXp(currentPet.id, 25, false, lockedHeroId);
         }
         store.saveState();
         if (isToddlerHero(hero)) {
@@ -1989,7 +2050,10 @@ function handleMemoryCardClick(idx, hero) {
         voicePrompts.speak('Great match! Keep going!');
       }
     } else {
-      setTimeout(() => {
+      if (memoryMismatchTimeout) clearTimeout(memoryMismatchTimeout);
+      memoryMismatchTimeout = setTimeout(() => {
+        memoryMismatchTimeout = null;
+        if (arcadeMode !== 'memory_match') return;
         flippedCardIdxs = [];
         store.notify();
       }, 900);
@@ -2013,6 +2077,7 @@ function generateColorDashRound(hero) {
 }
 
 function startColorDashGame(hero) {
+  sessionHeroId = hero?.id || store.getState().selectedHero?.id || null;
   const cfg = COLOR_DASH_DIFFICULTY[getDifficultyTier(hero)];
   if (colorDashTimer) clearInterval(colorDashTimer);
   colorDashActive = true;
@@ -2057,15 +2122,18 @@ function finishColorDashGame(hero) {
     clearInterval(colorDashTimer);
     colorDashTimer = null;
   }
+  const lockedHeroId = sessionHeroId || hero?.id || store.getState().selectedHero?.id || null;
+  const activeHeroId = store.getState().selectedHero?.id || null;
   colorDashActive = false;
+  if (lockedHeroId && activeHeroId && activeHeroId !== lockedHeroId) return;
   colorDashWon = true;
   Sound.fanfare();
   confetti({ particleCount: 90, spread: 75, origin: { y: 0.6 } });
   const coinsWon = 15 + colorDashScore * 5;
-  store.awardDancePartyRewards(coinsWon, 'color_dash');
+  store.awardDancePartyRewards(coinsWon, 'color_dash', lockedHeroId);
   const currentPet = store.getActivePet();
   if (currentPet) {
-    store.addPetTrainingXp(currentPet.id, 20 + colorDashScore * 2);
+    store.addPetTrainingXp(currentPet.id, 20 + colorDashScore * 2, false, lockedHeroId);
   }
   store.saveState();
   if (isToddlerHero(hero)) {
@@ -2138,6 +2206,7 @@ function playEchoSequence(hero, token = echoSessionToken) {
 }
 
 function startEchoMatchGame(hero) {
+  sessionHeroId = hero?.id || store.getState().selectedHero?.id || null;
   const cfg = ECHO_MATCH_DIFFICULTY[getDifficultyTier(hero)];
   const token = ++echoSessionToken;
   echoActive = true;
@@ -2200,15 +2269,18 @@ function finishEchoMatchGame(hero, won) {
   echoActive = false;
   echoIsPlaying = false;
   echoActivePad = null;
+  const lockedHeroId = sessionHeroId || hero?.id || store.getState().selectedHero?.id || null;
+  const activeHeroId = store.getState().selectedHero?.id || null;
+  if (lockedHeroId && activeHeroId && activeHeroId !== lockedHeroId) return;
   if (won) {
     echoWon = true;
     Sound.fanfare();
     confetti({ particleCount: 100, spread: 80, origin: { y: 0.6 } });
     const coinsWon = 20 + echoSequence.length * 3;
-    store.awardDancePartyRewards(coinsWon, 'echo_match');
+    store.awardDancePartyRewards(coinsWon, 'echo_match', lockedHeroId);
     const currentPet = store.getActivePet();
     if (currentPet) {
-      store.addPetTrainingXp(currentPet.id, 25);
+      store.addPetTrainingXp(currentPet.id, 25, false, lockedHeroId);
     }
     store.saveState();
     if (isToddlerHero(hero)) {
@@ -2228,6 +2300,7 @@ function finishEchoMatchGame(hero, won) {
 // DISCO BEAT MATCH CHALLENGE HELPERS
 // -------------------------------------------------------------
 function startDiscoChallenge(hero) {
+  sessionHeroId = hero?.id || store.getState().selectedHero?.id || null;
   const cfg = DISCO_DIFFICULTY[getDifficultyTier(hero)];
   if (discoChallengeTimer) clearInterval(discoChallengeTimer);
   discoChallengeActive = true;
@@ -2261,14 +2334,17 @@ function finishDiscoChallenge(hero) {
     clearInterval(discoChallengeTimer);
     discoChallengeTimer = null;
   }
+  const lockedHeroId = sessionHeroId || hero?.id || store.getState().selectedHero?.id || null;
+  const activeHeroId = store.getState().selectedHero?.id || null;
   discoChallengeActive = false;
+  if (lockedHeroId && activeHeroId && activeHeroId !== lockedHeroId) return;
   discoChallengeWon = true;
   Sound.fanfare();
   confetti({ particleCount: 100, spread: 80, origin: { y: 0.6 } });
-  store.awardDancePartyRewards(30, 'disco_challenge');
+  store.awardDancePartyRewards(30, 'disco_challenge', lockedHeroId);
   const currentPet = store.getActivePet();
   if (currentPet) {
-    store.addPetTrainingXp(currentPet.id, 30);
+    store.addPetTrainingXp(currentPet.id, 30, false, lockedHeroId);
   }
   store.saveState();
   if (isToddlerHero(hero)) {

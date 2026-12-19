@@ -3,7 +3,7 @@
  *
  * Lazy modal & widget registry so closed modals (LandingAuthModal, RewardModal,
  * ParentLockModal, HouseholdLinkModal, PetSelectionModal, PetLockerModal,
- * MysterySurpriseModal, HygieneReminderModal, LiveRexWidget, GiftCrateModal)
+ * MysterySurpriseModal, LiveRexWidget, GiftCrateModal)
  * are code-split out of the cold-start main entry bundle and loaded only when
  * their open state or trigger event fires.
  */
@@ -22,13 +22,13 @@ function withModalStyles(loadModalMod, loadStyles) {
 const LOADERS = {
   landing_auth: () => withModalStyles(() => import('./LandingAuthModal.js'), () => import('../styles/landingAuthModal.css')),
   reward: () => withModalStyles(() => import('./RewardModal.js'), () => import('../styles/rewardModal.css')),
+  feedback_notice: () => withModalStyles(() => import('./FeedbackNoticeModal.js'), () => import('../styles/feedbackNoticeModal.css')),
   parent_lock: () => withModalStyles(() => import('./ParentLockModal.js'), () => import('../styles/parentLockModal.css')),
   household_link: () => withModalStyles(() => import('./HouseholdLinkModal.js'), () => import('../styles/householdLinkModal.css')),
   pet_selection: () => withModalStyles(() => import('./PetSelectionModal.js'), () => import('../styles/petSelectionModal.css')),
   onboarding_wizard: () => withModalStyles(() => import('./OnboardingWizardModal.js'), () => import('../styles/onboardingWizardModal.css')),
   pet_locker: () => withModalStyles(() => import('./PetLockerModal.js'), () => import('../styles/petLockerModal.css')),
   mystery_surprise: () => withModalStyles(() => import('./MysterySurpriseModal.js'), () => import('../styles/mysterySurpriseModal.css')),
-  hygiene_reminder: () => withModalStyles(() => import('./HygieneReminderModal.js'), () => import('../styles/hygieneReminderModal.css')),
   live_rex: () => withModalStyles(() => import('./LiveRexWidget.js'), () => import('../styles/liveRexWidget.css')),
   gift_crate: () => withModalStyles(() => import('./GiftCrateModal.js'), () => import('../styles/giftCrateModal.css'))
 };
