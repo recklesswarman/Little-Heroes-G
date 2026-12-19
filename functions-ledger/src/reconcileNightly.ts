@@ -595,7 +595,8 @@ export async function runNightlyReconcile(
   const baseHhQuery = db
     .collection("households")
     .where("ledgerMode", "==", "authoritative")
-    .orderBy(FieldPath.documentId());
+    .orderBy(FieldPath.documentId())
+    .select();
 
   let householdsChecked = 0;
   let walletsChecked = 0;

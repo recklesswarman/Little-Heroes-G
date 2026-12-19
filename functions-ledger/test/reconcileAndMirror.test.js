@@ -18,6 +18,7 @@ const {
   mirrorWalletSummaryForHero,
   MAX_MIRROR_EVENT_AGE_MS
 } = require("../lib/mirrorWalletSummary");
+const { requireLedgerAccess } = require("../lib/auth");
 
 /**
  * Lightweight in-memory Firestore double supporting the exact query/doc paths
@@ -25,6 +26,7 @@ const {
  */
 function createMockDb(initial = {}) {
   const households = new Map();
+  const hhQuerySelectCalls = [];
 
   for (const [code, hh] of Object.entries(initial.households || {})) {
     households.set(code, {
@@ -216,6 +218,7 @@ function createMockDb(initial = {}) {
 
   return {
     _households: households,
+    _hhQuerySelectCalls: hhQuerySelectCalls,
     batch() {
       const writes = [];
       return {
@@ -246,6 +249,10 @@ function createMockDb(initial = {}) {
             orderBy() {
               return makeHhQuery({ ...state, orderById: true });
             },
+            select(...fields) {
+              hhQuerySelectCalls.push(fields);
+              return makeHhQuery({ ...state, selectedFields: fields });
+            },
             limit(n) {
               return makeHhQuery({ ...state, limit: n });
             },
@@ -256,10 +263,17 @@ function createMockDb(initial = {}) {
               let docs = [];
               for (const [code, hh] of households.entries()) {
                 if (hh.data.ledgerMode === val) {
+                  const projected = Array.isArray(state.selectedFields)
+                    ? Object.fromEntries(
+                        state.selectedFields
+                          .filter((f) => Object.prototype.hasOwnProperty.call(hh.data, f))
+                          .map((f) => [f, hh.data[f]])
+                      )
+                    : hh.data;
                   docs.push({
                     id: code,
                     ref: makeHouseholdRef(code),
-                    data: () => hh.data
+                    data: () => projected
                   });
                 }
               }
@@ -838,5 +852,169 @@ describe("Cloud Monitoring log-based alert policy & structured JSON output", () 
     assert.equal(driftLog.severity, "ERROR");
     assert.match(driftLog.householdCode, /^hh_[0-9a-f]{10}$/);
     assert.equal(driftLog.heroId, "hero_drift");
+  });
+});
+
+describe("household read projection regression guards", () => {
+  it("runNightlyReconcile chains empty .select() on households query", async () => {
+    const db = createMockDb({
+      households: {
+        FAM1: {
+          data: {
+            ledgerMode: "authoritative",
+            heroes: [{ id: "hero_1", bio: "x".repeat(4096) }],
+            expeditionHistory: [{ id: "exp_1" }]
+          },
+          wallets: {
+            hero_1: {
+              version: 1,
+              balances: { GOLD_POINTS: 10, HABIT_TOKENS: 0, HERO_XP: 0 },
+              held: { GOLD_POINTS: 0 },
+              pets: {}
+            }
+          },
+          txns: [
+            {
+              heroId: "hero_1",
+              walletVersionBefore: 0,
+              walletVersionAfter: 1,
+              delta: { GOLD_POINTS: 10, HABIT_TOKENS: 0, HERO_XP: 0 },
+              heldDelta: { GOLD_POINTS: 0 }
+            }
+          ]
+        }
+      }
+    });
+
+    const summary = await runNightlyReconcile(db, "2026-12-09");
+    assert.equal(summary.householdsChecked, 1);
+    assert.equal(summary.driftsFound, 0);
+    assert.equal(
+      db._hhQuerySelectCalls.length,
+      1,
+      "runNightlyReconcile must call .select() on the households query"
+    );
+    assert.deepEqual(
+      db._hhQuerySelectCalls[0],
+      [],
+      "runNightlyReconcile must pass zero fields to .select() so household payloads are not downloaded"
+    );
+  });
+
+  function createAuthProjectionMockDb({ householdData, memberData, sessionData }) {
+    const getAllCalls = [];
+    const docGetCalls = [];
+    const docs = new Map();
+    if (householdData !== undefined) docs.set("households/FAM1", householdData);
+    if (memberData !== undefined) docs.set("households/FAM1/members/u1", memberData);
+    if (sessionData !== undefined) docs.set("households/FAM1/parent_sessions/u1", sessionData);
+
+    function applyFieldMask(data, fieldMask) {
+      if (!data) return undefined;
+      if (!Array.isArray(fieldMask)) return data;
+      const out = {};
+      for (const f of fieldMask) {
+        if (Object.prototype.hasOwnProperty.call(data, f)) out[f] = data[f];
+      }
+      return out;
+    }
+
+    function makeDocRef(docPath) {
+      return {
+        path: docPath,
+        async get() {
+          docGetCalls.push(docPath);
+          const exists = docs.has(docPath);
+          const data = exists ? docs.get(docPath) : undefined;
+          return { exists, data: () => data };
+        },
+        collection(sub) {
+          return {
+            doc(id) {
+              return makeDocRef(`${docPath}/${sub}/${id}`);
+            }
+          };
+        }
+      };
+    }
+
+    return {
+      _getAllCalls: getAllCalls,
+      _docGetCalls: docGetCalls,
+      collection(name) {
+        return {
+          doc(id) {
+            return makeDocRef(`${name}/${id}`);
+          }
+        };
+      },
+      async getAll(...args) {
+        const last = args[args.length - 1];
+        const hasReadOptions = Boolean(last && typeof last === "object" && !("path" in last));
+        const readOptions = hasReadOptions ? last : undefined;
+        const refs = hasReadOptions ? args.slice(0, -1) : args;
+        getAllCalls.push({
+          paths: refs.map((r) => r.path),
+          fieldMask: readOptions?.fieldMask
+        });
+        return refs.map((r) => {
+          const exists = docs.has(r.path);
+          const raw = exists ? docs.get(r.path) : undefined;
+          const masked = exists ? applyFieldMask(raw, readOptions?.fieldMask) : undefined;
+          return { exists, data: () => masked };
+        });
+      }
+    };
+  }
+
+  it("requireLedgerAccess(requireParent=false) masks hRef with ledgerMode and keeps memData intact", async () => {
+    const db = createAuthProjectionMockDb({
+      householdData: { ledgerMode: "authoritative", heroes: [{ id: "h1" }], largeBlob: "z".repeat(2048) },
+      memberData: { uid: "u1", role: "device", deviceId: "tab_1", deviceLabel: "Family Tablet" }
+    });
+
+    const mem = await requireLedgerAccess(db, "FAM1", { uid: "u1" }, { requireParent: false, nowMs: 1000 });
+    assert.deepEqual(mem, { uid: "u1", role: "device", deviceId: "tab_1", deviceLabel: "Family Tablet" });
+    assert.equal(db._getAllCalls.length, 1);
+    assert.deepEqual(db._getAllCalls[0], {
+      paths: ["households/FAM1"],
+      fieldMask: ["ledgerMode"]
+    });
+    assert.deepEqual(db._docGetCalls, ["households/FAM1/members/u1"]);
+  });
+
+  it("requireLedgerAccess(requireParent=true) masks only hRef and leaves memRef and sessRef unmasked", async () => {
+    const db = createAuthProjectionMockDb({
+      householdData: { ledgerMode: "authoritative", heroes: [{ id: "h1" }], largeBlob: "z".repeat(2048) },
+      memberData: { uid: "u1", role: "parent", deviceId: "phone_1" },
+      sessionData: { uid: "u1", expiresAt: 5000 }
+    });
+
+    const mem = await requireLedgerAccess(db, "FAM1", { uid: "u1" }, { requireParent: true, nowMs: 1000 });
+    assert.deepEqual(mem, { uid: "u1", role: "parent", deviceId: "phone_1" });
+    assert.equal(db._getAllCalls.length, 2);
+    const hCall = db._getAllCalls.find((c) => c.paths.includes("households/FAM1"));
+    const memSessCall = db._getAllCalls.find((c) => c.paths.includes("households/FAM1/members/u1"));
+    assert.deepEqual(hCall, {
+      paths: ["households/FAM1"],
+      fieldMask: ["ledgerMode"]
+    });
+    assert.deepEqual(memSessCall, {
+      paths: ["households/FAM1/members/u1", "households/FAM1/parent_sessions/u1"],
+      fieldMask: undefined
+    });
+  });
+
+  it("requireLedgerAccess defaults missing ledgerMode on legacy household to legacy under fieldMask", async () => {
+    const db = createAuthProjectionMockDb({
+      householdData: { heroes: [{ id: "h1" }] },
+      memberData: { uid: "u1", role: "parent" },
+      sessionData: { uid: "u1", expiresAt: 5000 }
+    });
+
+    await assert.rejects(
+      () => requireLedgerAccess(db, "FAM1", { uid: "u1" }, { requireParent: true, nowMs: 1000 }),
+      (err) => err.code === "failed-precondition" && /not using the ledger/.test(err.message)
+    );
   });
 });
