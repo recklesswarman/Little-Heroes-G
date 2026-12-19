@@ -1,5 +1,7 @@
 // Shared pet canvas rendering helpers: lazy sprite caching and cartoon eye drawing.
 
+import { safeImageUrl } from './safeImageUrl.js';
+
 /**
  * Normalizes a pet identifier into a sprite asset key, falling back to the
  * resolved profile id when the raw id is numeric (e.g. '1').
@@ -17,7 +19,8 @@ export function resolvePetSpriteKey(petId, fallbackProfileId = 'rex') {
 
 /**
  * Creates a lazy single-slot sprite cache for pet canvas renderers.
- * Resolves `assets/pets/${safePetKey}.webp` and tracks Image load readiness.
+ * Loads sanitized custom pet avatars directly when provided, or resolves
+ * `assets/pets/${safePetKey}.webp` for built-in pets, and tracks load readiness.
  *
  * @param {object} [options]
  * @param {() => HTMLImageElement | null} [options.createImage] - Optional Image factory for testing.
@@ -28,29 +31,47 @@ export function createPetSpriteCache({
   let cachedImg = null;
   let cachedSrc = null;
   let cachedLoaded = false;
+  let cachedFailed = false;
 
   return {
-    getReadySprite(petId, fallbackProfileId = 'rex') {
-      const safePetKey = resolvePetSpriteKey(petId, fallbackProfileId);
-      // The same address as every other pet picture, so the browser fetches and caches it once.
-      const petImgSrc = `assets/pets/${safePetKey}.webp`;
+    getReadySprite(petId, fallbackProfileId = 'rex', customAvatarSrc = undefined) {
+      let spriteSrc = null;
+      if (customAvatarSrc !== undefined) {
+        spriteSrc = safeImageUrl(customAvatarSrc, '');
+        if (!spriteSrc) {
+          return null;
+        }
+      } else {
+        const safePetKey = resolvePetSpriteKey(petId, fallbackProfileId);
+        // The same address as every other pet picture, so the browser fetches and caches it once.
+        const petImgSrc = `assets/pets/${safePetKey}.webp`;
+        spriteSrc = petImgSrc;
+      }
 
-      if (!cachedImg || cachedSrc !== petImgSrc) {
-        cachedSrc = petImgSrc;
+      if (!cachedImg || cachedSrc !== spriteSrc) {
+        cachedSrc = spriteSrc;
         cachedLoaded = false;
+        cachedFailed = false;
         const img = createImage();
         cachedImg = img;
         if (img) {
           img.onload = () => {
             if (cachedImg === img) {
               cachedLoaded = true;
+              cachedFailed = false;
             }
           };
-          img.src = petImgSrc;
+          img.onerror = () => {
+            if (cachedImg === img) {
+              cachedLoaded = false;
+              cachedFailed = true;
+            }
+          };
+          img.src = spriteSrc;
         }
       }
 
-      if (cachedLoaded && cachedImg && cachedImg.complete && cachedImg.naturalWidth > 0) {
+      if (!cachedFailed && cachedLoaded && cachedImg && cachedImg.complete && cachedImg.naturalWidth > 0) {
         return cachedImg;
       }
       return null;

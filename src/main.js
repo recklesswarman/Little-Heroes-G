@@ -10,6 +10,13 @@ import { renderAppShell, attachAppShellListeners, announceRouteChange, focusMain
 import { renderTopHeader, attachTopHeaderListeners } from './components/TopHeader.js';
 import { renderBottomNav, attachBottomNavListeners } from './components/BottomNav.js';
 import {
+  renderPreviewBanner,
+  attachPreviewBannerListeners,
+  renderPreviewSignUpSheet,
+  attachPreviewSignUpSheetListeners,
+  isPreviewableView
+} from './components/PreviewOverlay.js';
+import {
   loadedModal,
   loadModal,
   requestModal,
@@ -17,6 +24,7 @@ import {
   initLazyModalEventBridges,
   attachLiveRexShellListener
 } from './components/modalRegistry.js';
+import { isOnboardingWizardAllowedView } from './components/onboardingWizardViews.js';
 import { stopRex, warmUpVoiceEngine } from './services/voiceService.js';
 import { ensureModelViewerIfUsed } from './utils/modelViewerLoader.js';
 import { ensureAndikaIfUsed, ensureAtkinsonHyperlegible } from './utils/readingFontLoader.js';
@@ -31,6 +39,7 @@ import { resolveRouteFromLocation, resolveCanonicalView, formatDocumentTitle } f
 import { isFridgeMode } from './services/fridgeModeService.js';
 import { startFamilyCalendarSync } from './services/familyCalendarService.js';
 import { registerServiceWorker } from './pwa/registerServiceWorker.js';
+import { initInstallPromptCapture } from './pwa/installPrompt.js';
 import { reportError, flushQueuedErrors, ignoreExpectedError } from './services/telemetryService.js';
 import { destroyActiveCanvas } from './utils/activeViewCanvasRegistry.js';
 import { isExistingActiveHousehold, usableHouseholdCode } from './utils/householdHeuristics.js';
@@ -357,13 +366,14 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
     activeView === 'boost' ||
     activeView === '/boost' ||
     activeView === 'adventures_map' ||
+    (activeView === 'quest_map' && state.isPreviewMode) ||
     activeView === 'world_map' ||
     activeView === 'learn' ||
     activeView === '/learn' ||
     DANCE_PARTY_VIEW_NAMES.includes(activeView)
   );
 
-  if ((!state.isAuthenticated || !state.isHouseholdConfigured) && !isDirectPreview) {
+  if (((!state.isAuthenticated || !state.isHouseholdConfigured) && !isDirectPreview) || state.householdSetupStep === 'handoff') {
     const landingAuth = loadedModal('landing_auth');
     if (!landingAuth) {
       // The sign-in screen is its own file. If it can't be fetched (offline on a device
@@ -498,6 +508,15 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
         ({ mainContent, attachViewListeners } = lazyView('parent_portal', 'renderParentPortalView', 'attachParentPortalListeners'));
       }
       break;
+    case 'parent_studio':
+      if (!store.isParentUnlocked()) {
+        store.state.activeView = 'dashboard';
+        mainContent = renderDashboardView();
+        attachViewListeners = attachDashboardListeners;
+      } else {
+        ({ mainContent, attachViewListeners } = lazyView('parent_studio', 'renderParentStudioView', 'attachParentStudioListeners'));
+      }
+      break;
     case 'bedtime_sanctuary':
     case 'bedtime-sanctuary':
     case 'bedtime_story':
@@ -541,10 +560,11 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
   const parentLockHtml = loadedModal('parent_lock')?.renderParentLockModal() || '';
   const householdLinkHtml = loadedModal('household_link')?.renderHouseholdLinkModal() || '';
   const petSelectionHtml = renderLazyModal('pet_selection', Boolean(state.petSelectionModal?.isOpen), 'renderPetSelectionModal');
-  const needsOnboardingWizard = !isDirectPreview && Boolean(state.selectedHero) && state.selectedHero.hasCompletedOnboarding !== true;
-  const onboardingWizardHtml = isDirectPreview
-    ? ''
-    : renderLazyModal('onboarding_wizard', needsOnboardingWizard, 'renderOnboardingWizardModal');
+  const canShowOnboardingWizard = !isDirectPreview && isOnboardingWizardAllowedView(activeView);
+  const needsOnboardingWizard = canShowOnboardingWizard && Boolean(state.selectedHero) && state.selectedHero.hasCompletedOnboarding !== true;
+  const onboardingWizardHtml = canShowOnboardingWizard
+    ? renderLazyModal('onboarding_wizard', needsOnboardingWizard, 'renderOnboardingWizardModal')
+    : '';
   const petLockerHtml = renderLazyModal('pet_locker', Boolean(state.petLockerModal?.isOpen), 'renderPetLockerModal');
   const mysterySurpriseHtml = renderLazyModal('mystery_surprise', Boolean(state.mysterySurprise?.isOpen), 'renderMysterySurpriseModal');
   const hygieneReminderHtml = renderLazyModal('hygiene_reminder', Boolean(state.activeHygieneReminder?.type), 'renderHygieneReminderModal');
@@ -562,8 +582,9 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
   }
   const giftCrateWidgetHtml = giftCrateMod ? giftCrateMod.renderGiftCrateWidget() : '';
   const giftCrateModalHtml = giftCrateMod ? giftCrateMod.renderGiftCrateModal() : '';
+  const previewSignUpSheetHtml = renderPreviewSignUpSheet();
   modalOpenInLastRender =
-    [rewardModalHtml, parentLockHtml, householdLinkHtml, petSelectionHtml, onboardingWizardHtml,
+    [previewSignUpSheetHtml, rewardModalHtml, parentLockHtml, householdLinkHtml, petSelectionHtml, onboardingWizardHtml,
       petLockerHtml, mysterySurpriseHtml, hygieneReminderHtml, giftCrateModalHtml]
       .some((html) => typeof html === 'string' && html.trim() !== '') ||
     Boolean(state.liveRex?.isOpen);
@@ -578,9 +599,10 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
     content: mainContent,
     pageTitle,
     srOnlyHeading: needsSrOnlyHeading ? true : 'auto',
-    headerHtml: renderTopHeader(),
+    headerHtml: `${renderPreviewBanner()}${renderTopHeader()}`,
     navHtml: renderBottomNav(),
     modalsHtml: `
+      ${previewSignUpSheetHtml}
       ${rewardModalHtml}
       ${parentLockHtml}
       ${householdLinkHtml}
@@ -596,13 +618,15 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
 
   // Attach All Component Listeners (only for loaded modals)
   attachAppShellListeners(app);
+  attachPreviewBannerListeners();
   attachTopHeaderListeners();
   attachBottomNavListeners();
+  attachPreviewSignUpSheetListeners();
   loadedModal('reward')?.attachRewardModalListeners();
   loadedModal('parent_lock')?.attachParentLockListeners();
   loadedModal('household_link')?.attachHouseholdLinkModalListeners();
   loadedModal('pet_selection')?.attachPetSelectionModalListeners();
-  if (!isDirectPreview) loadedModal('onboarding_wizard')?.attachOnboardingWizardModalListeners();
+  if (canShowOnboardingWizard) loadedModal('onboarding_wizard')?.attachOnboardingWizardModalListeners();
   loadedModal('pet_locker')?.attachPetLockerModalListeners();
   loadedModal('mystery_surprise')?.attachMysterySurpriseModalListeners();
   loadedModal('hygiene_reminder')?.attachHygieneReminderModalListeners();
@@ -712,7 +736,10 @@ function flushStateUpdate() {
   renderApp({ isViewChange });
 }
 
+let entryStylesReady = true;
+
 function handleStateUpdate() {
+  if (!entryStylesReady) return;
   if (typeof requestAnimationFrame !== 'function') {
     flushStateUpdate();
     return;
@@ -727,6 +754,10 @@ function handleStateUpdate() {
 }
 
 // Unified ARIA modal dialog keyboard & Escape stack controller
+registerModalDismissHandler('preview-signup', () => {
+  store.closePreviewSignUpPrompt();
+  return true;
+});
 registerModalDismissHandler('landing-auth', () => {
   const mod = loadedModal('landing_auth');
   return mod?.handleLandingAuthEscape ? mod.handleLandingAuthEscape() : false;
@@ -812,6 +843,7 @@ setTimeout(() => {
 }, 1200);
 
 // Initial Listeners & Store Subscription
+initInstallPromptCapture();
 flushQueuedErrors();
 initTactileSoundEngine();
 initLazyModalEventBridges(renderApp);
@@ -852,7 +884,13 @@ const initialRoute = (isFridgeMode() && resolveRouteFromUrl() === 'dashboard')
   ? 'fridge'
   : (resolveRouteFromUrl() || (isFridgeMode() ? 'fridge' : null));
 if (initialRoute) {
-  store.navigate(initialRoute, { historyMode: 'replace' });
+  const st = store.getState();
+  if ((!st.isAuthenticated || !st.isHouseholdConfigured) && isPreviewableView(initialRoute)) {
+    store.enterPreviewMode(initialRoute);
+    store._syncBrowserRoute(store.getState().activeView, { historyMode: 'replace' });
+  } else {
+    store.navigate(initialRoute, { historyMode: 'replace' });
+  }
 } else {
   store._syncBrowserRoute(store.getState().activeView, { historyMode: 'replace' });
 }
@@ -864,6 +902,36 @@ window.addEventListener('popstate', () => {
   }
 });
 
+function getPendingEntryStylesheet() {
+  if (typeof document === 'undefined' || typeof document.querySelector !== 'function') return null;
+  const link = document.querySelector('link[data-lh-entry-css], link[rel="stylesheet"][href*="assets/index-"][href$=".css"]');
+  if (!link || link.media !== 'print') return null;
+  if (link.sheet) {
+    link.media = 'all';
+    return null;
+  }
+  return link;
+}
+
+function waitForEntryStylesheet(link, timeoutMs = 2500) {
+  return new Promise((resolve) => {
+    let settled = false;
+    const done = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      link.removeEventListener('load', done);
+      link.removeEventListener('error', done);
+      if (link.media === 'print') link.media = 'all';
+      resolve();
+    };
+    const timer = setTimeout(done, timeoutMs);
+    link.addEventListener('load', done, { once: true });
+    link.addEventListener('error', done, { once: true });
+    if (link.media !== 'print' || link.sheet) done();
+  });
+}
+
 // Stage 1: Initial Shell / Dashboard Render (from localStorage, before cloud SDKs download)
 // The shared live regions (polite + assertive, src/utils/liveAnnouncer.js) go in first, so
 // they are already in the page when the first announcement is written (screen readers ignore
@@ -871,7 +939,19 @@ window.addEventListener('popstate', () => {
 ensureRouteAnnouncer();
 lastRenderedView = store.getState().activeView;
 cancelScheduledRender();
-renderApp();
+const pendingEntryCss = getPendingEntryStylesheet();
+if (pendingEntryCss) {
+  entryStylesReady = false;
+  waitForEntryStylesheet(pendingEntryCss).then(() => {
+    entryStylesReady = true;
+    cancelScheduledRender();
+    lastRenderedView = store.getState().activeView;
+    renderApp();
+  });
+} else {
+  entryStylesReady = true;
+  renderApp();
+}
 
 // Deferred catalogs (bosses, gear, furniture, learning games, workouts...) load right after
 // the first paint: Dashboard actions use them too, so they can't wait for their screens.
