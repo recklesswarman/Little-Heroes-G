@@ -7,7 +7,9 @@ import { preloadDeferredCatalogs } from './state/storeCatalogs.js';
 
 // Layout Components (always-visible shell only; modals & widgets load lazily via modalRegistry)
 import { renderAppShell, attachAppShellListeners, announceRouteChange, focusMainHeading, ensureRouteAnnouncer } from './components/AppShell.js';
-import { renderTopHeader, attachTopHeaderListeners } from './components/TopHeader.js';
+import { renderTopHeader, attachTopHeaderListeners, closeSyncStatusPopover } from './components/TopHeader.js';
+import { renderUpdateReadyPrompt, attachUpdateReadyPromptListeners } from './components/UpdateReadyPrompt.js';
+import { subscribePwaUpdate } from './pwa/pwaUpdateState.js';
 import { renderBottomNav, attachBottomNavListeners } from './components/BottomNav.js';
 import {
   renderPreviewBanner,
@@ -33,7 +35,7 @@ import { applyModelTints } from './utils/modelViewerTint.js';
 // Views
 import { renderDashboardView, attachDashboardListeners } from './views/DashboardView.js';
 // Every other screen loads on first use (see views/viewRegistry.js).
-import { loadedView, loadView, viewLoadFailed, renderViewLoading, getViewTitle } from './views/viewRegistry.js';
+import { loadedView, loadView, viewLoadFailed, renderViewLoading, getViewTitle, abandonViewSession } from './views/viewRegistry.js';
 import { FRIDGE_VIEW_NAMES } from './views/fridgeViewNames.js';
 import { resolveRouteFromLocation, resolveCanonicalView, formatDocumentTitle } from './routing/routeManifest.js';
 import { isFridgeMode } from './services/fridgeModeService.js';
@@ -54,14 +56,8 @@ import { prefersReducedMotion, applyCalmMotionClass, watchOsReducedMotion } from
 
 const app = document.getElementById('app');
 
-let lastActiveViewForBattleCleanup = null;
-let lastActiveViewForDancePartyCleanup = null;
-let lastActiveViewForDinoWorkoutCleanup = null;
-let lastActiveViewForPetSanctuaryCleanup = null;
+let lastCanonicalView = null;
 
-// 'pet_sanctuary' is reached under several aliases (see the view switch below) --
-// keep this list in sync with that case so the leave-check doesn't false-positive.
-const PET_SANCTUARY_VIEW_NAMES = ['pet_sanctuary', 'pet-sanctuary', 'pet_pen', 'pet-pen', 'evolution'];
 const DANCE_PARTY_VIEW_NAMES = ['dance_party', 'teamwork-preview', 'teamwork_preview', '/teamwork-preview', '/teamwork_preview'];
 const BATTLE_VIEW_NAMES = ['battle', 'ar_battle', 'dental_battle', 'boost', '/boost'];
 
@@ -106,8 +102,9 @@ if (app) {
 }
 
 // After a new release, a tab still running the old build can ask for a screen file that no
-// longer exists. Vite reports that here; reload once to pick up the new build.
+// longer exists. Vite reports that here; reload once to pick up the new build (never offline).
 window.addEventListener('vite:preloadError', (event) => {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
   try {
     if (sessionStorage.getItem('lh_preload_reload') === '1') return;
     sessionStorage.setItem('lh_preload_reload', '1');
@@ -245,45 +242,15 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
   }
   loadedView('fridge')?.stopFridgeDisplay();
 
-  // The AR Toothbrush Battle keeps its countdown timer, rhythm music and
-  // camera/mic sensors running in module-level state that isn't tied to the
-  // Battle view's DOM (see BattleView.js's stopBattleSensorsAndTimers). If the
-  // player navigates away without tapping Quit, none of that stops on its
-  // own -- the timer keeps ticking and the music keeps playing behind
-  // whatever screen they're now on. Catch that the instant we're about to
-  // render a different view.
-  const wasOnBattleView = BATTLE_VIEW_NAMES.includes(lastActiveViewForBattleCleanup);
-  const isLeavingBattleView = wasOnBattleView && !BATTLE_VIEW_NAMES.includes(activeView);
-  if (isLeavingBattleView) {
-    loadedView('battle')?.abandonBattleIfRunning();
+  // Centralized leave-view cleanup: whenever the canonical view changes,
+  // tear down timers, microphones, speech audio, and active mini-games for the
+  // outgoing screen (covers world_map, dance_party, math_lab, letter_sounds,
+  // battle, dino_workout, pet_sanctuary, and hero_hq).
+  const canonicalActiveView = resolveCanonicalView(activeView);
+  if (lastCanonicalView && lastCanonicalView !== canonicalActiveView) {
+    abandonViewSession(lastCanonicalView);
   }
-  lastActiveViewForBattleCleanup = activeView;
-
-  // Same problem as the Battle view above, for the other views that run
-  // their own setInterval timers (and in Dance Party's case, music/sound)
-  // outside the destroyActiveCanvas() registry: left running, they either
-  // waste CPU behind the new screen or -- for the expedition timer -- fire
-  // a surprise store.notify() (full app re-render) while the player is
-  // somewhere else entirely.
-  const wasOnDancePartyView = DANCE_PARTY_VIEW_NAMES.includes(lastActiveViewForDancePartyCleanup);
-  const isLeavingDancePartyView = wasOnDancePartyView && !DANCE_PARTY_VIEW_NAMES.includes(activeView);
-  if (isLeavingDancePartyView) {
-    loadedView('dance_party')?.abandonDancePartyIfRunning();
-  }
-  lastActiveViewForDancePartyCleanup = activeView;
-
-  const isLeavingDinoWorkoutView = lastActiveViewForDinoWorkoutCleanup === 'dino_workout' && activeView !== 'dino_workout';
-  if (isLeavingDinoWorkoutView) {
-    loadedView('dino_workout')?.abandonDinoWorkoutIfRunning();
-  }
-  lastActiveViewForDinoWorkoutCleanup = activeView;
-
-  const wasOnPetSanctuaryView = PET_SANCTUARY_VIEW_NAMES.includes(lastActiveViewForPetSanctuaryCleanup);
-  const isLeavingPetSanctuaryView = wasOnPetSanctuaryView && !PET_SANCTUARY_VIEW_NAMES.includes(activeView);
-  if (isLeavingPetSanctuaryView) {
-    loadedView('pet_sanctuary')?.abandonPetSanctuaryExpeditionIfRunning();
-  }
-  lastActiveViewForPetSanctuaryCleanup = activeView;
+  lastCanonicalView = canonicalActiveView;
 
   // Check if this device has been revoked by a household parent
   const myDeviceId = (typeof localStorage !== 'undefined') ? localStorage.getItem('stitch_device_id') : null;
@@ -454,12 +421,10 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
       ({ mainContent, attachViewListeners } = lazyView('dino_workout', 'renderDinoWorkoutView', 'attachDinoWorkoutListeners'));
       break;
     case 'pet_roster':
+    case 'pet_detail':
       store.state.activeView = 'pet_sanctuary';
       store.getPetSanctuaryState().activeDrawer = 'roster';
       ({ mainContent, attachViewListeners } = lazyView('pet_sanctuary', 'renderPetSanctuaryView', 'attachPetSanctuaryListeners'));
-      break;
-    case 'pet_detail':
-      ({ mainContent, attachViewListeners } = lazyView('pet_detail', 'renderPetDetailView', 'attachPetDetailListeners'));
       break;
     case 'pet_bath':
       store.state.activeView = 'pet_sanctuary';
@@ -556,7 +521,10 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
     store.getGiftCratesForHero(currentHeroId).length > 0;
   const needsGiftCrate = hasPendingGiftCrate || Boolean(state.activeUnboxingCrateId);
 
-  const rewardModalHtml = renderLazyModal('reward', Boolean(state.rewardModal) && activeView !== 'parent_portal', 'renderRewardModal');
+  const isParentView = activeView === 'parent_portal' || activeView === 'parent_studio';
+  const rewardModalHtml = renderLazyModal('reward', Boolean(state.rewardModal) && !isParentView, 'renderRewardModal');
+  const feedbackNoticeHtml = renderLazyModal('feedback_notice', Boolean(state.feedbackNotice), 'renderFeedbackNoticeModal');
+  const feedbackNoticeIsModal = !isParentView && typeof feedbackNoticeHtml === 'string' && feedbackNoticeHtml.trim() !== '';
   const parentLockHtml = loadedModal('parent_lock')?.renderParentLockModal() || '';
   const householdLinkHtml = loadedModal('household_link')?.renderHouseholdLinkModal() || '';
   const petSelectionHtml = renderLazyModal('pet_selection', Boolean(state.petSelectionModal?.isOpen), 'renderPetSelectionModal');
@@ -567,7 +535,6 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
     : '';
   const petLockerHtml = renderLazyModal('pet_locker', Boolean(state.petLockerModal?.isOpen), 'renderPetLockerModal');
   const mysterySurpriseHtml = renderLazyModal('mystery_surprise', Boolean(state.mysterySurprise?.isOpen), 'renderMysterySurpriseModal');
-  const hygieneReminderHtml = renderLazyModal('hygiene_reminder', Boolean(state.activeHygieneReminder?.type), 'renderHygieneReminderModal');
 
   // The companion cheer button is docked in TopHeader (or the first-quest dashboard);
   // LiveRexWidget.js stays lazy: a light placeholder shows until it loads.
@@ -584,8 +551,9 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
   const giftCrateModalHtml = giftCrateMod ? giftCrateMod.renderGiftCrateModal() : '';
   const previewSignUpSheetHtml = renderPreviewSignUpSheet();
   modalOpenInLastRender =
+    feedbackNoticeIsModal ||
     [previewSignUpSheetHtml, rewardModalHtml, parentLockHtml, householdLinkHtml, petSelectionHtml, onboardingWizardHtml,
-      petLockerHtml, mysterySurpriseHtml, hygieneReminderHtml, giftCrateModalHtml]
+      petLockerHtml, mysterySurpriseHtml, giftCrateModalHtml]
       .some((html) => typeof html === 'string' && html.trim() !== '') ||
     Boolean(state.liveRex?.isOpen);
 
@@ -599,18 +567,18 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
     content: mainContent,
     pageTitle,
     srOnlyHeading: needsSrOnlyHeading ? true : 'auto',
-    headerHtml: `${renderPreviewBanner()}${renderTopHeader()}`,
+    headerHtml: `${renderPreviewBanner()}${renderTopHeader()}${renderUpdateReadyPrompt()}`,
     navHtml: renderBottomNav(),
     modalsHtml: `
       ${previewSignUpSheetHtml}
       ${rewardModalHtml}
+      ${feedbackNoticeHtml}
       ${parentLockHtml}
       ${householdLinkHtml}
       ${petSelectionHtml}
       ${onboardingWizardHtml}
       ${petLockerHtml}
       ${mysterySurpriseHtml}
-      ${hygieneReminderHtml}
       ${giftCrateWidgetHtml}
       ${giftCrateModalHtml}
     `
@@ -620,16 +588,17 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
   attachAppShellListeners(app);
   attachPreviewBannerListeners();
   attachTopHeaderListeners();
+  attachUpdateReadyPromptListeners();
   attachBottomNavListeners();
   attachPreviewSignUpSheetListeners();
   loadedModal('reward')?.attachRewardModalListeners();
+  loadedModal('feedback_notice')?.attachFeedbackNoticeModalListeners();
   loadedModal('parent_lock')?.attachParentLockListeners();
   loadedModal('household_link')?.attachHouseholdLinkModalListeners();
   loadedModal('pet_selection')?.attachPetSelectionModalListeners();
   if (canShowOnboardingWizard) loadedModal('onboarding_wizard')?.attachOnboardingWizardModalListeners();
   loadedModal('pet_locker')?.attachPetLockerModalListeners();
   loadedModal('mystery_surprise')?.attachMysterySurpriseModalListeners();
-  loadedModal('hygiene_reminder')?.attachHygieneReminderModalListeners();
   if (liveRexMod) {
     liveRexMod.attachLiveRexWidgetListeners();
   } else {
@@ -768,6 +737,12 @@ registerModalDismissHandler('reward', () => {
   store.closeReward();
   return true;
 });
+registerModalDismissHandler('feedback-notice', () => {
+  const mod = loadedModal('feedback_notice');
+  if (mod?.dismissFeedbackNoticeModal) return mod.dismissFeedbackNoticeModal();
+  store.closeNotice();
+  return true;
+});
 registerModalDismissHandler('parent-lock', () => {
   const mod = loadedModal('parent_lock');
   if (mod?.closeParentModal) {
@@ -799,10 +774,6 @@ registerModalDismissHandler('mystery-surprise', () => {
   store.closeMysterySurprise();
   return true;
 });
-registerModalDismissHandler('hygiene-reminder', () => {
-  store.closeHygieneReminder();
-  return true;
-});
 registerModalDismissHandler('gift-crate', () => {
   if (typeof window.closeGiftCrateModal === 'function') {
     window.closeGiftCrateModal();
@@ -813,6 +784,7 @@ registerModalDismissHandler('gift-crate', () => {
   return true;
 });
 setFallbackEscapeHandler(() => {
+  closeSyncStatusPopover();
   if (store.getState().liveRex?.isOpen) {
     store.toggleLiveRexModal(false);
     stopRex();
@@ -848,10 +820,20 @@ flushQueuedErrors();
 initTactileSoundEngine();
 initLazyModalEventBridges(renderApp);
 store.subscribe(handleStateUpdate);
+subscribePwaUpdate(handleStateUpdate);
 applyReadingFontMode();
 // Calm Motion is per device: the OS setting by default, the header toggle overrides it.
 applyCalmMotionClass();
 watchOsReducedMotion(() => store.notify());
+
+// Immediately notify the shell when browser connectivity changes so the header sync pill updates right away.
+window.addEventListener('offline', () => {
+  store.notify();
+});
+
+window.addEventListener('online', () => {
+  store.notify();
+});
 
 // Non-critical post-paint startup services (deferred out of cold-start entry chunk)
 Promise.all([

@@ -13,33 +13,110 @@ export const FOCUS_HABIT_SLUG_RE = /^[a-z_]{2,32}$/;
 
 export const READING_LEVELS = ['pre_reader', 'early', 'independent'];
 
-export const READING_LEVEL_OPTIONS = [
-  { id: 'pre_reader', label: 'Pre-Reader', shortDesc: 'Audio & pictures' },
-  { id: 'early', label: 'Early', shortDesc: 'Short words & phonics' },
-  { id: 'independent', label: 'Independent', shortDesc: 'Chapter stories' }
-];
+export {
+  READING_LEVEL_OPTIONS,
+  HERO_INTEREST_QUICK_PICKS,
+  HERO_FOCUS_HABIT_OPTIONS,
+  DEFAULT_STARTER_FOCUS_HABITS,
+  HERO_LEARNING_TIERS,
+  STARTER_INTEREST_SUGGESTIONS,
+  buildStarterHabitIslands,
+  mapSuggestedHabitToSlug,
+  formatFocusHabitLabel
+} from './heroPersonalizationPresets.js';
 
-export const HERO_INTEREST_QUICK_PICKS = [
-  'Dinosaurs',
-  'Space',
-  'Ocean',
-  'Trains',
-  'Soccer',
-  'Robots',
-  'Animals',
-  'Art'
-];
+export const ALLOWED_FOCUS_HABIT_SLUGS = new Set([
+  'brushing_teeth',
+  'reading_homework',
+  'bedtime_rest',
+  'cleaning_toys',
+  'healthy_meals',
+  'drinking_water'
+]);
 
-export const HERO_FOCUS_HABIT_OPTIONS = [
-  { id: 'brushing_teeth', label: 'Brushing Teeth', emoji: '🪥' },
-  { id: 'cleaning_toys', label: 'Cleaning Toys', emoji: '🧸' },
-  { id: 'healthy_meals', label: 'Healthy Veggies', emoji: '🥦' },
-  { id: 'drinking_water', label: 'Drinking Water', emoji: '💧' },
-  { id: 'reading_homework', label: 'Reading Time', emoji: '📚' },
-  { id: 'bedtime_rest', label: 'Bedtime Wind-Down', emoji: '😴' }
-];
+/**
+ * Single source of truth for matching household quests (habitIslands & taskForest)
+ * and map waypoints against the 6 selectable HERO_FOCUS_HABIT_OPTIONS slugs.
+ */
+export const FOCUS_HABIT_MATCHERS = Object.freeze({
+  brushing_teeth: Object.freeze({
+    ids: new Set([
+      'morning_brush',
+      'bedtime_brush',
+      'brush_teeth_am',
+      'brush_teeth_pm',
+      'wp_morning_teeth',
+      'wp_night_teeth',
+      'brush_teeth',
+      'teeth_am',
+      'teeth_pm',
+      'sugar_fortress_night_showdown',
+      'toothbrush_adventure_battle'
+    ]),
+    pattern: /brush|teeth|dental|floss/i
+  }),
+  cleaning_toys: Object.freeze({
+    ids: new Set(['clean_room', 'clean_toys', 'wp_tidy_room', 'pajamas_tidy', 'toys', 'make_bed', 'wp_wake_up']),
+    pattern: /toy|clean|tidy|room/i
+  }),
+  healthy_meals: Object.freeze({
+    ids: new Set(['healthy_snack', 'healthy_meals', 'eat_veggies', 'veggies']),
+    pattern: /veggie|meal|eat|food|dinner|breakfast|lunch|fruit|snack|healthy/i
+  }),
+  drinking_water: Object.freeze({
+    ids: new Set(['drink_water', 'wp_hydration', 'water']),
+    pattern: /water|hydrat|drink/i
+  }),
+  reading_homework: Object.freeze({
+    ids: new Set(['homework', 'homework_reading', 'wp_homework', 'reading']),
+    pattern: /read|homework|book|study|phonics/i
+  }),
+  bedtime_rest: Object.freeze({
+    ids: new Set(['sleep_on_time', 'night_bedtime', 'wp_bedtime', 'bedtime_story', 'sleep']),
+    pattern: /bedtime|sleep|rest|wind[\s_-]?down/i
+  })
+});
 
-export const ALLOWED_FOCUS_HABIT_SLUGS = new Set(HERO_FOCUS_HABIT_OPTIONS.map((h) => h.id));
+/**
+ * Canonical starter quest mapping for each focus habit slug, referencing
+ * definitions in src/constants/routines.js (HABIT_ISLANDS / ROUTINES).
+ */
+export const FOCUS_HABIT_STARTER_QUEST_MAP = Object.freeze({
+  brushing_teeth: Object.freeze({ zone: 'habitIslands', id: 'toothbrush_adventure_battle' }),
+  cleaning_toys: Object.freeze({ zone: 'taskForest', id: 'clean_toys' }),
+  healthy_meals: Object.freeze({ zone: 'habitIslands', id: 'healthy_snack' }),
+  drinking_water: Object.freeze({ zone: 'habitIslands', id: 'drink_water' }),
+  reading_homework: Object.freeze({ zone: 'taskForest', id: 'homework_reading' }),
+  bedtime_rest: Object.freeze({ zone: 'taskForest', id: 'night_bedtime' })
+});
+
+/**
+ * Returns the first matching focus habit slug for a chore (and optional static
+ * waypoint template), or null if none of `focusHabits` match.
+ */
+export function matchFocusHabit(chore, focusHabits, { template = null, getTaskAliasGroup = null } = {}) {
+  if (!chore || !Array.isArray(focusHabits) || focusHabits.length === 0) return null;
+  const aliasList = typeof getTaskAliasGroup === 'function' ? getTaskAliasGroup(chore?.id) : [];
+  const aliases = new Set([
+    ...(Array.isArray(aliasList) ? aliasList : []),
+    ...(template?.id ? [String(template.id)] : []),
+    ...(template?.choreKey ? [String(template.choreKey)] : []),
+    ...(chore?.id ? [String(chore.id)] : [])
+  ]);
+  const text = `${chore?.id || ''} ${chore?.title || ''} ${template?.id || ''} ${template?.title || ''}`;
+  for (const slug of focusHabits) {
+    const matcher = FOCUS_HABIT_MATCHERS[slug];
+    if (matcher) {
+      for (const alias of aliases) {
+        if (matcher.ids.has(alias)) return slug;
+      }
+      if (matcher.pattern.test(text)) return slug;
+    } else if (slug && text.toLowerCase().includes(String(slug).replace(/_/g, ' '))) {
+      return slug;
+    }
+  }
+  return null;
+}
 
 const VALID_DIFFICULTIES = ['easy', 'medium', 'hard'];
 const VALID_AGE_BANDS = ['3-4', '5-6', '7-8'];
@@ -49,6 +126,10 @@ export function difficultyToReadingLevel(difficulty) {
   if (norm === 'easy') return 'pre_reader';
   if (norm === 'hard') return 'independent';
   return 'early';
+}
+
+export function mapDifficultyToReadingLevel(difficulty) {
+  return difficultyToReadingLevel(difficulty);
 }
 
 export function readingLevelToDifficulty(readingLevel) {
@@ -133,37 +214,6 @@ export function sanitizeFocusHabits(list) {
     if (out.length >= MAX_HERO_FOCUS_HABITS) break;
   }
   return out;
-}
-
-/**
- * Maps a free-text AI habit suggestion (e.g. "Gentle bedtime wind-down" or
- * "Brushing teeth") or an existing slug to a valid allowlisted focus habit slug.
- */
-export function mapSuggestedHabitToSlug(text) {
-  if (typeof text !== 'string') return null;
-  const raw = text.trim().toLowerCase();
-  if (!raw) return null;
-  if (FOCUS_HABIT_SLUG_RE.test(raw) && ALLOWED_FOCUS_HABIT_SLUGS.has(raw)) {
-    return raw;
-  }
-  if (/brush|teeth|dental|floss|hygiene/.test(raw)) return 'brushing_teeth';
-  if (/bedtime|sleep|wind[\s_-]?down|rest|night|calm/.test(raw)) return 'bedtime_rest';
-  if (/toy|clean|tidy|room|\bbed\b|chore|organiz/.test(raw)) return 'cleaning_toys';
-  if (/veggie|meal|eat|food|fruit|nutrition|healthy/.test(raw)) return 'healthy_meals';
-  if (/water|hydrat|drink/.test(raw)) return 'drinking_water';
-  if (/read|book|homework|study|math|learn|phonics/.test(raw)) return 'reading_homework';
-  const slugified = raw.replace(/[^a-z]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 32);
-  return FOCUS_HABIT_SLUG_RE.test(slugified) ? slugified : null;
-}
-
-export function formatFocusHabitLabel(slug) {
-  const match = HERO_FOCUS_HABIT_OPTIONS.find((h) => h.id === slug);
-  if (match) return match.label;
-  return String(slug || '')
-    .split('_')
-    .filter(Boolean)
-    .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
-    .join(' ');
 }
 
 /**
