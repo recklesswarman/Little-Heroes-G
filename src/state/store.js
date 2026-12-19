@@ -25,6 +25,8 @@ import {
   resolveEffectiveFocusHabits,
   mapDifficultyToReadingLevel,
   buildStarterHabitIslands,
+  FOCUS_HABIT_STARTER_QUEST_MAP,
+  matchFocusHabit,
   difficultyToReadingLevel,
   readingLevelToDifficulty,
   readingLevelToAgeBand,
@@ -92,15 +94,31 @@ export function hasHouseholdOnboardingProgress(targetState) {
 
 // Lazy catalog accessors (non-Dashboard catalogs load via view injection or Stage-2 preload)
 const _getAdaptiveMastery = () => getCatalog('adaptiveMastery');
-const _fallbackNormalizeHeroProgress = (raw) => ({
-  autoAdaptive: raw?.autoAdaptive === undefined ? true : Boolean(raw.autoAdaptive),
-  skills: raw?.skills && typeof raw.skills === 'object' ? { ...raw.skills } : {},
-  games: raw?.games && typeof raw.games === 'object' ? { ...raw.games } : {},
-  labs: {
-    mathSims: raw?.labs?.mathSims && typeof raw.labs.mathSims === 'object' ? { ...raw.labs.mathSims } : {},
-    letters: raw?.labs?.letters && typeof raw.labs.letters === 'object' ? { ...raw.labs.letters } : {}
-  }
-});
+const _VALID_ADAPTIVE_TIERS = ['easy', 'medium', 'hard'];
+const _VALID_ADAPTIVE_DOMAINS = ['math', 'reading', 'general'];
+const _normalizeAdaptiveTier = (tier) => (_VALID_ADAPTIVE_TIERS.includes(tier) ? tier : null);
+const _normalizeAdaptiveDomain = (domain) => {
+  if (_VALID_ADAPTIVE_DOMAINS.includes(domain)) return domain;
+  const fn = _getAdaptiveMastery()?.getDomainForGame;
+  return fn ? fn(domain) : 'general';
+};
+const _fallbackNormalizeHeroProgress = (raw) => {
+  const rawTiers = raw?.tiers && typeof raw.tiers === 'object' ? raw.tiers : {};
+  return {
+    autoAdaptive: raw?.autoAdaptive === undefined ? true : Boolean(raw.autoAdaptive),
+    tiers: {
+      math: _normalizeAdaptiveTier(rawTiers.math),
+      reading: _normalizeAdaptiveTier(rawTiers.reading),
+      general: _normalizeAdaptiveTier(rawTiers.general)
+    },
+    skills: raw?.skills && typeof raw.skills === 'object' ? { ...raw.skills } : {},
+    games: raw?.games && typeof raw.games === 'object' ? { ...raw.games } : {},
+    labs: {
+      mathSims: raw?.labs?.mathSims && typeof raw.labs.mathSims === 'object' ? { ...raw.labs.mathSims } : {},
+      letters: raw?.labs?.letters && typeof raw.labs.letters === 'object' ? { ...raw.labs.letters } : {}
+    }
+  };
+};
 const normalizeHeroProgress = (raw) => {
   const fn = _getAdaptiveMastery()?.normalizeHeroProgress;
   return fn ? fn(raw) : _fallbackNormalizeHeroProgress(raw);
@@ -1703,6 +1721,44 @@ class Store {
     return promoted;
   }
 
+  // Idempotently seed missing starter habits/routines for chosen focus habits without
+  // duplicating existing entries or overwriting custom parent-edited chores.
+  _seedFocusHabitStarterQuests(focusHabits) {
+    if (!this.state || !Array.isArray(focusHabits) || focusHabits.length === 0) return false;
+    if (!Array.isArray(this.state.habitIslands)) this.state.habitIslands = [];
+    if (!Array.isArray(this.state.taskForest)) this.state.taskForest = [];
+
+    let seeded = false;
+    for (const slug of focusHabits) {
+      const mapping = FOCUS_HABIT_STARTER_QUEST_MAP[slug];
+      if (!mapping) continue;
+
+      const existingAll = [...this.state.habitIslands, ...this.state.taskForest];
+      const alreadyPresent = existingAll.some(
+        (item) =>
+          item &&
+          (item.id === mapping.id || matchFocusHabit(item, [slug], { getTaskAliasGroup }) === slug)
+      );
+      if (alreadyPresent) continue;
+
+      const catalog = mapping.zone === 'taskForest' ? ROUTINES : HABIT_ISLANDS;
+      const template = catalog.find((entry) => entry && entry.id === mapping.id);
+      if (!template) continue;
+
+      if (mapping.zone === 'taskForest') {
+        this.state.taskForest.push({ ...template });
+      } else {
+        this.state.habitIslands.push({ ...template });
+      }
+      seeded = true;
+    }
+
+    if (seeded) {
+      this.markDomainDirty('habits');
+    }
+    return seeded;
+  }
+
   // Complete onboarding: supports both 3-step hero setup wizard payload and progressive first-quest stage unlock
   completeOnboarding({ name, avatar, gameDifficulty, readingLevel, focusHabits, interests, petId, save = true } = {}) {
     if (!this.state) return;
@@ -1742,6 +1798,7 @@ class Store {
         const cleanHabits = sanitizeFocusHabits(focusHabits);
         hero.focusHabits = cleanHabits;
         this.state.selectedHero.focusHabits = [...cleanHabits];
+        this._seedFocusHabitStarterQuests(cleanHabits);
       }
       const validDiff = gameDifficulty && ['easy', 'medium', 'hard'].includes(gameDifficulty) ? gameDifficulty : null;
       const validReading = typeof readingLevel === 'string' && ['pre_reader', 'early', 'independent'].includes(readingLevel.trim().toLowerCase())
@@ -5780,12 +5837,13 @@ class Store {
     return { levelsGained, bonusCoinsEarned };
   }
 
-  addCoins(amount) {
+  addCoins(amount, options = {}) {
     if (!amount || isNaN(amount)) return;
     const hero = this.state.selectedHero;
     if (!hero) return;
     hero.coins = (hero.coins || 0) + Number(amount);
-    this.saveState();
+    const skipNotify = Boolean(options && typeof options === 'object' ? options.skipNotify : options);
+    this.saveState(false, skipNotify);
   }
 
   feedPet(petId) {
@@ -8865,6 +8923,35 @@ class Store {
     return this.getHeroGameProgress(heroId).autoAdaptive !== false;
   }
 
+  getEffectiveDifficulty(heroId = null, domain = 'general') {
+    const hid = heroId || this.state.selectedHero?.id || this.state.heroes?.[0]?.id || 'default';
+    const hero = (this.state.heroes || []).find((h) => h.id === hid)
+      || (this.state.selectedHero?.id === hid ? this.state.selectedHero : null)
+      || this.state.selectedHero
+      || {};
+    const staticDiff = _normalizeAdaptiveTier(hero.gameDifficulty) || 'medium';
+    if (!this.isHeroAutoAdaptive(hid)) return staticDiff;
+    const domainKey = _normalizeAdaptiveDomain(domain);
+    const progress = this.getHeroGameProgress(hid);
+    return _normalizeAdaptiveTier(progress.tiers?.[domainKey]) || staticDiff;
+  }
+
+  recordDomainTierShift(heroId = null, domain = 'general', tier = null) {
+    const validTier = _normalizeAdaptiveTier(tier);
+    if (!validTier) return null;
+    const hid = heroId || this.state.selectedHero?.id || this.state.heroes?.[0]?.id || 'default';
+    if (!this.isHeroAutoAdaptive(hid)) return null;
+    if (!this.state.gameProgress || typeof this.state.gameProgress !== 'object') {
+      this.state.gameProgress = {};
+    }
+    const domainKey = _normalizeAdaptiveDomain(domain);
+    const current = normalizeHeroProgress(this.state.gameProgress[hid]);
+    current.tiers[domainKey] = validTier;
+    this.state.gameProgress[hid] = current;
+    this.saveState(false);
+    return validTier;
+  }
+
   setHeroAutoAdaptive(heroId, enabled) {
     if (!heroId) return;
     if (!this.state.gameProgress || typeof this.state.gameProgress !== 'object') {
@@ -8991,7 +9078,8 @@ class Store {
       : (hid === this.state.heroes?.[0]?.id ? (this.state.gameMasteryMap || {}) : {});
     return getRecommendedNextQuest(_getAdventureGames(), diff, progress, legacyMastery, {
       now,
-      anyHeroHasGame
+      anyHeroHasGame,
+      resolveDifficulty: (game) => this.getEffectiveDifficulty(hid, _normalizeAdaptiveDomain(game))
     });
   }
 
@@ -9726,6 +9814,7 @@ class Store {
       const cleanHabits = sanitizeFocusHabits(focusHabits);
       hero.focusHabits = cleanHabits;
       this.state.selectedHero.focusHabits = [...cleanHabits];
+      this._seedFocusHabitStarterQuests(cleanHabits);
     }
     const validDiff = gameDifficulty && ['easy', 'medium', 'hard'].includes(gameDifficulty) ? gameDifficulty : null;
     const validReading = typeof readingLevel === 'string' && ['pre_reader', 'early', 'independent'].includes(readingLevel.trim().toLowerCase())
@@ -10052,11 +10141,12 @@ class Store {
   }
 
   // Directly acknowledge a hygiene reminder (floss or mouthwash) for a kid.
-  acknowledgeHygieneReminder(kidId, type) {
+  acknowledgeHygieneReminder(kidId, type, options = {}) {
     if (!kidId || !type) return;
     const rec = this.getHygieneReminderRecord(kidId);
     rec[`${type}AckDate`] = new Date().toDateString();
-    this.saveState();
+    const skipNotify = Boolean(options && typeof options === 'object' ? options.skipNotify : options);
+    this.saveState(false, skipNotify);
   }
 
   // True when the parent flagged this reminder for today AND the kid hasn't

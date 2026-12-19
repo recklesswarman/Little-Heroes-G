@@ -24,24 +24,30 @@ const LEARNING_TIERS = [
   {
     id: 'easy',
     label: 'Easy (Toddler 3-4)',
+    shortLabel: 'Easy',
+    ageRange: '3-4',
     description: 'Turns on Rex Spoken Voice Guide and Letter Sounds.'
   },
   {
     id: 'medium',
     label: 'Medium (5-6)',
+    shortLabel: 'Medium',
+    ageRange: '5-6',
     description: 'Balanced daily quests and phonics practice.'
   },
   {
     id: 'hard',
     label: 'Hard (7-9)',
+    shortLabel: 'Hard',
+    ageRange: '7-9',
     description: 'Independent reading and advanced math challenges.'
   }
 ];
 
 const STEP_META = {
-  profile: { id: 'profile', label: 'Hero Name' },
-  tier: { id: 'tier', label: 'Learning Tier' },
-  companion: { id: 'companion', label: 'First Companion' }
+  profile: { id: 'profile', shortLabel: 'Hero', label: 'Hero Name' },
+  tier: { id: 'tier', shortLabel: 'Tier', label: 'Learning Tier' },
+  companion: { id: 'companion', shortLabel: 'Companion', label: 'First Companion' }
 };
 
 export function getOnboardingWizardSteps(hero) {
@@ -153,11 +159,11 @@ function renderProgressBar(steps, currentStepId, isEditingProfile) {
   const isCenteredCompact = displaySteps.length <= 2;
 
   return `
-    <nav aria-label="Onboarding progress" class="mb-6 shrink-0">
-      <ol class="flex items-center ${isCenteredCompact ? 'justify-center gap-4' : 'justify-between gap-2 sm:gap-4'}">
+    <nav aria-label="Onboarding progress" class="mb-3 sm:mb-6 shrink-0">
+      <ol class="flex items-start sm:items-center ${isCenteredCompact ? 'justify-center gap-4' : 'justify-between gap-1 sm:gap-4'} w-full min-w-0">
         ${displaySteps
           .map((stepKey, idx) => {
-            const meta = STEP_META[stepKey] || { id: stepKey, label: stepKey };
+            const meta = STEP_META[stepKey] || { id: stepKey, shortLabel: stepKey, label: stepKey };
             const isCompleted = idx < currentIdx;
             const isCurrent = idx === currentIdx;
             const isLast = idx === displaySteps.length - 1;
@@ -177,15 +183,20 @@ function renderProgressBar(steps, currentStepId, isEditingProfile) {
             const lineClass = isCompleted ? 'bg-emerald-400/60' : 'bg-slate-700/70';
 
             return `
-              <li ${isCurrent ? 'aria-current="step"' : ''} class="flex items-center gap-2 sm:gap-2.5 ${isCenteredCompact || isLast ? '' : 'flex-1'}">
-                <span class="w-7 h-7 rounded-full ${circleClass} flex items-center justify-center shrink-0">
-                  ${isCompleted ? renderCheckIcon('w-4 h-4') : idx + 1}
-                </span>
-                <span class="text-xs sm:text-sm ${labelClass} whitespace-nowrap">${meta.label}</span>
+              <li ${isCurrent ? 'aria-current="step"' : ''} class="flex items-start sm:items-center ${isCenteredCompact || isLast ? 'shrink-0' : 'flex-1 min-w-0'}">
+                <div class="flex flex-col sm:flex-row items-center gap-1 sm:gap-2.5 shrink-0">
+                  <span class="w-7 h-7 rounded-full ${circleClass} flex items-center justify-center shrink-0">
+                    ${isCompleted ? renderCheckIcon('w-4 h-4') : idx + 1}
+                  </span>
+                  <span class="text-[11px] sm:text-sm ${labelClass} leading-tight text-center sm:text-left">
+                    <span class="sm:hidden">${meta.shortLabel}</span>
+                    <span class="hidden sm:inline">${meta.label}</span>
+                  </span>
+                </div>
                 ${
                   isLast
                     ? ''
-                    : `<div class="h-[1.5px] ${isCenteredCompact ? 'w-16 sm:w-28' : 'flex-1'} ${lineClass} rounded-full"></div>`
+                    : `<div aria-hidden="true" class="h-[1.5px] ${isCenteredCompact ? 'w-16 sm:w-28' : 'flex-1 min-w-[12px]'} ${lineClass} rounded-full mt-3.5 sm:mt-0 mx-1.5 sm:mx-3"></div>`
                 }
               </li>
             `;
@@ -207,7 +218,7 @@ function renderHeroSummaryStrip(steps) {
     : null;
 
   return `
-    <div class="flex justify-center mb-6 shrink-0">
+    <div class="flex justify-center mb-3 sm:mb-6 shrink-0">
       <div id="onboarding-hero-summary" class="inline-flex items-center gap-2.5 bg-slate-800/90 border border-slate-700/70 rounded-full pl-2 pr-1.5 py-0.5">
         <div class="w-7 h-7 rounded-full bg-sky-500/20 border border-sky-400/50 flex items-center justify-center overflow-hidden shrink-0">
           <img src="${escapeHtml(avatarSrc)}" alt="${escapeHtml(avatarAlt)}" class="w-full h-full object-cover" />
@@ -335,38 +346,48 @@ function renderStep2LearningTier(steps) {
   return `
     ${renderHeroSummaryStrip(steps)}
 
-    <div class="text-center mb-5 shrink-0">
-      <h2 id="onboarding-modal-headline" class="font-headline text-2xl sm:text-3xl font-bold tracking-tight text-white">
+    <div class="text-center mb-3 sm:mb-5 shrink-0">
+      <h2 id="onboarding-modal-headline" class="font-headline text-xl sm:text-3xl font-bold tracking-tight text-white leading-tight">
         ${headline}
       </h2>
-      <p class="text-sm text-slate-400 mt-1.5">
-        One quick setup for daily quests, reading level, and Rex coaching. You can change this anytime in Profile.
+      <p class="text-xs sm:text-sm text-slate-400 mt-1 sm:mt-1.5 leading-snug max-w-lg mx-auto">
+        One quick setup for daily quests, reading level, and Rex coaching.
+        <span class="hidden sm:inline"> You can change these anytime in Profile.</span>
       </p>
     </div>
 
-    <div class="overflow-y-auto pr-1 flex-1 min-h-0 max-h-[54vh] mb-5">
-      ${renderHeroPersonalizationPanel({
-        idPrefix: 'onboarding-legacy',
-        gameDifficulty: wizardDraft.gameDifficulty,
-        readingLevel: wizardDraft.readingLevel,
-        readingLevelCustomized: wizardDraft.readingLevelCustomized,
-        focusHabits: wizardDraft.focusHabits,
-        interests: wizardDraft.interests,
-        showCustomInterestInput: wizardDraft.showCustomInterestInput,
-        customInterestDraft: wizardDraft.customInterestDraft,
-        showStarterQuestsPreview: false,
-        layout: 'two-column'
-      })}
+    <div class="relative flex-1 min-h-0 flex flex-col mb-3 sm:mb-5">
+      <div id="onboarding-step2-scroll" class="overflow-y-auto pr-1 flex-1 min-h-0 max-h-[54vh] pb-2">
+        ${renderHeroPersonalizationPanel({
+          idPrefix: 'onboarding-legacy',
+          gameDifficulty: wizardDraft.gameDifficulty,
+          readingLevel: wizardDraft.readingLevel,
+          readingLevelCustomized: wizardDraft.readingLevelCustomized,
+          focusHabits: wizardDraft.focusHabits,
+          interests: wizardDraft.interests,
+          showCustomInterestInput: wizardDraft.showCustomInterestInput,
+          customInterestDraft: wizardDraft.customInterestDraft,
+          showStarterQuestsPreview: false,
+          layout: 'two-column',
+          compactMobileTiers: true,
+          tierDescriptionId: 'onboarding-tier-description'
+        })}
+      </div>
+      <div
+        id="onboarding-step2-scroll-fade"
+        aria-hidden="true"
+        class="pointer-events-none absolute inset-x-0 bottom-0 h-8 bg-gradient-to-t from-[#0e1726] via-[#0e1726]/75 to-transparent transition-opacity duration-200 opacity-0"
+      ></div>
     </div>
 
-    <div class="flex items-center justify-between gap-2 pt-5 border-t border-slate-800/80 shrink-0">
+    <div class="flex items-center justify-between gap-2 pt-3 sm:pt-5 border-t border-slate-800/80 shrink-0">
       ${
         hasPreviousStep
           ? `
             <button
               id="onboarding-back-btn"
               type="button"
-              class="min-h-[44px] px-4 py-2.5 rounded-full text-sm font-medium text-slate-300 bg-slate-800/80 hover:bg-slate-800 hover:text-white border border-slate-700/80 transition-colors cursor-pointer"
+              class="min-h-[44px] px-4 py-2 sm:py-2.5 rounded-full text-sm font-medium text-slate-300 bg-slate-800/80 hover:bg-slate-800 hover:text-white border border-slate-700/80 transition-colors cursor-pointer whitespace-nowrap shrink-0"
             >
               Back
             </button>
@@ -376,16 +397,18 @@ function renderStep2LearningTier(steps) {
       <button
         id="onboarding-skip-btn"
         type="button"
-        class="min-h-[44px] px-3 py-2 text-xs sm:text-sm text-slate-400 hover:text-slate-200 underline underline-offset-4 transition-colors cursor-pointer"
+        class="min-h-[44px] px-2.5 sm:px-3 py-2 text-xs sm:text-sm text-slate-400 hover:text-slate-200 underline underline-offset-4 transition-colors cursor-pointer whitespace-nowrap shrink-0"
       >
-        Skip for now
+        <span class="sm:hidden">Skip</span>
+        <span class="hidden sm:inline">Skip for now</span>
       </button>
       <button
         id="onboarding-next-btn"
         type="button"
-        class="min-h-[44px] px-6 py-2.5 rounded-full text-sm font-bold text-slate-950 bg-emerald-400 hover:bg-emerald-300 shadow-lg shadow-emerald-500/20 transition-colors cursor-pointer"
+        class="min-h-[44px] px-5 sm:px-6 py-2 sm:py-2.5 rounded-full text-sm font-bold text-slate-950 bg-emerald-400 hover:bg-emerald-300 shadow-lg shadow-emerald-500/20 transition-colors cursor-pointer whitespace-nowrap shrink-0"
       >
-        Next: Choose Companion
+        <span class="sm:hidden">Next</span>
+        <span class="hidden sm:inline">Next: Choose Companion</span>
       </button>
     </div>
   `;
@@ -496,12 +519,12 @@ export function renderOnboardingWizardModal() {
   const activeStepId = wizardDraft.stepId;
 
   return `
-    <div id="onboarding-wizard-backdrop" class="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-sm flex items-center justify-center p-4 sm:p-6 animate-fade-in">
+    <div id="onboarding-wizard-backdrop" class="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-6 animate-fade-in">
       <div
         id="onboarding-wizard-modal"
         ${modalDialogAttrs('onboarding-wizard', 'onboarding-modal-headline')}
         data-onboarding-step="${escapeHtml(activeStepId)}"
-        class="w-full ${activeStepId === 'tier' ? 'max-w-4xl' : 'max-w-[740px]'} max-h-[92vh] bg-[#0e1726] border border-emerald-400/25 rounded-3xl shadow-2xl shadow-black/75 p-6 sm:p-10 text-slate-100 flex flex-col overflow-hidden"
+        class="w-full ${activeStepId === 'tier' ? 'max-w-4xl' : 'max-w-[740px]'} max-h-[94vh] sm:max-h-[92vh] bg-[#0e1726] border border-emerald-400/25 rounded-3xl shadow-2xl shadow-black/75 p-4 sm:p-10 text-slate-100 flex flex-col overflow-hidden"
       >
         ${renderProgressBar(steps, activeStepId, wizardDraft.isEditingProfile)}
         ${activeStepId === 'profile' ? renderStep1HeroName(wizardDraft.isEditingProfile) : ''}
@@ -515,6 +538,22 @@ export function renderOnboardingWizardModal() {
 export function attachOnboardingWizardModalListeners() {
   const modal = document.getElementById('onboarding-wizard-modal');
   if (!modal) return;
+
+  const step2Scroll = document.getElementById('onboarding-step2-scroll');
+  const step2ScrollFade = document.getElementById('onboarding-step2-scroll-fade');
+  if (step2Scroll && step2ScrollFade) {
+    const syncStep2ScrollFade = () => {
+      const remaining = step2Scroll.scrollHeight - step2Scroll.scrollTop - step2Scroll.clientHeight;
+      const hasOverflowBelow = remaining > 6;
+      step2ScrollFade.classList.toggle('opacity-100', hasOverflowBelow);
+      step2ScrollFade.classList.toggle('opacity-0', !hasOverflowBelow);
+    };
+    syncStep2ScrollFade();
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(syncStep2ScrollFade);
+    }
+    step2Scroll.addEventListener('scroll', syncStep2ScrollFade, { passive: true });
+  }
 
   const hero = store.getState().selectedHero;
   const steps = getOnboardingWizardSteps(hero);

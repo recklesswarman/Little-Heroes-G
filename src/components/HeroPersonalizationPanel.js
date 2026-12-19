@@ -38,7 +38,9 @@ export function renderHeroPersonalizationPanel({
   showCustomInterestInput = false,
   customInterestDraft = '',
   showStarterQuestsPreview = true,
-  layout = 'two-column'
+  layout = 'two-column',
+  compactMobileTiers = false,
+  tierDescriptionId = ''
 } = {}) {
   const safeDifficulty = ['easy', 'medium', 'hard'].includes(gameDifficulty) ? gameDifficulty : 'medium';
   const expectedReading = mapDifficultyToReadingLevel(safeDifficulty);
@@ -52,6 +54,7 @@ export function renderHeroPersonalizationPanel({
   const suggestionLowerSet = new Set(STARTER_INTEREST_SUGGESTIONS.map((s) => s.label.toLowerCase()));
   const customTags = safeInterests.filter((t) => !suggestionLowerSet.has(t.toLowerCase()));
   const starterQuests = showStarterQuestsPreview ? buildStarterHabitIslands(safeHabits) : [];
+  const selectedTierObj = HERO_LEARNING_TIERS.find((t) => t.id === safeDifficulty) || HERO_LEARNING_TIERS[0];
 
   const gridClass = layout === 'stacked'
     ? 'flex flex-col gap-5'
@@ -72,6 +75,16 @@ export function renderHeroPersonalizationPanel({
     return 'bg-surface-container-high text-primary';
   };
 
+  const tierListClass = compactMobileTiers
+    ? 'grid grid-cols-3 sm:flex sm:flex-col gap-2 sm:gap-2.5'
+    : 'flex flex-col gap-2.5';
+
+  const getCompactTierMeta = (tier) => {
+    if (tier.id === 'easy') return { shortLabel: 'Easy', ageRange: '3-4' };
+    if (tier.id === 'hard') return { shortLabel: 'Hard', ageRange: '7-9' };
+    return { shortLabel: 'Medium', ageRange: '5-6' };
+  };
+
   return `
     <div id="${escapeHtml(idPrefix)}-panel" class="${gridClass} text-left">
       <!-- Left Column: Learning & Reading Level -->
@@ -83,22 +96,29 @@ export function renderHeroPersonalizationPanel({
           <span class="text-[11px] font-bold text-on-surface-variant">Select 1 tier</span>
         </div>
 
-        <div class="flex flex-col gap-2.5" role="group" aria-label="Learning tier">
+        <div class="${tierListClass}" role="group" aria-label="Learning tier">
           ${HERO_LEARNING_TIERS.map((tier) => {
             const isSelected = safeDifficulty === tier.id;
+            const compactMeta = compactMobileTiers ? getCompactTierMeta(tier) : null;
             return `
               <button
                 type="button"
                 data-hp-prefix="${escapeHtml(idPrefix)}"
                 data-hp-tier="${escapeHtml(tier.id)}"
                 aria-pressed="${isSelected ? 'true' : 'false'}"
-                class="hp-tier-card w-full text-left p-3.5 rounded-xl transition-all flex items-start justify-between gap-3 cursor-pointer ${
+                class="hp-tier-card w-full ${compactMobileTiers ? 'flex-col items-center justify-center text-center py-2.5 px-2 min-h-[64px] sm:min-h-0 sm:flex-row sm:items-start sm:justify-between sm:text-left sm:p-3.5' : 'text-left p-3.5 items-start justify-between'} rounded-xl transition-all flex gap-2 sm:gap-3 cursor-pointer ${
                   isSelected
                     ? 'bg-surface-container-high/90 border-2 border-primary shadow-[0_0_16px_rgba(16,185,129,0.18)]'
                     : 'bg-surface-container-low border border-outline-variant/70 hover:border-primary/40'
                 }"
               >
-                <div class="flex items-start gap-3 min-w-0">
+                ${compactMobileTiers ? `
+                  <div class="sm:hidden flex flex-col items-center">
+                    <span class="font-headline text-sm font-black ${isSelected ? 'text-on-surface' : 'text-on-surface/90'}">${escapeHtml(compactMeta.shortLabel)}</span>
+                    <span class="text-[11px] mt-0.5 ${isSelected ? 'text-primary font-bold' : 'text-on-surface-variant'}">${escapeHtml(compactMeta.ageRange)}</span>
+                  </div>
+                ` : ''}
+                <div class="${compactMobileTiers ? 'hidden sm:flex' : 'flex'} items-start gap-3 min-w-0">
                   <div class="w-9 h-9 rounded-lg ${getTierAccentClasses(tier, isSelected)} flex items-center justify-center shrink-0 mt-0.5">
                     ${renderIcon(tier.icon, { className: 'text-[20px]', safe: true })}
                   </div>
@@ -107,7 +127,7 @@ export function renderHeroPersonalizationPanel({
                     <div class="text-xs font-medium text-on-surface-variant mt-0.5 leading-snug">${escapeHtml(tier.description)}</div>
                   </div>
                 </div>
-                <span class="w-6 h-6 rounded-full shrink-0 mt-0.5 flex items-center justify-center ${
+                <span class="${compactMobileTiers ? 'hidden sm:flex' : 'flex'} w-6 h-6 rounded-full shrink-0 mt-0.5 items-center justify-center ${
                   isSelected
                     ? 'bg-primary-container text-on-primary-container'
                     : 'border-2 border-outline-variant'
@@ -118,6 +138,11 @@ export function renderHeroPersonalizationPanel({
             `;
           }).join('')}
         </div>
+        ${compactMobileTiers ? `
+          <p ${tierDescriptionId ? `id="${escapeHtml(tierDescriptionId)}"` : ''} class="sm:hidden mt-1 text-center text-xs text-on-surface-variant leading-snug">
+            ${escapeHtml(selectedTierObj.description)}
+          </p>
+        ` : ''}
 
         <!-- Inline Reading Level Segmented Toggle -->
         <div class="p-3 rounded-xl bg-surface-container-low border border-outline-variant/60 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">

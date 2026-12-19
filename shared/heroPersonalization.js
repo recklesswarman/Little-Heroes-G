@@ -78,6 +78,90 @@ export const STARTER_INTEREST_SUGGESTIONS = [
 
 export const ALLOWED_FOCUS_HABIT_SLUGS = new Set(HERO_FOCUS_HABIT_OPTIONS.map((h) => h.id));
 
+/**
+ * Single source of truth for matching household quests (habitIslands & taskForest)
+ * and map waypoints against the 6 selectable HERO_FOCUS_HABIT_OPTIONS slugs.
+ */
+export const FOCUS_HABIT_MATCHERS = Object.freeze({
+  brushing_teeth: Object.freeze({
+    ids: new Set([
+      'morning_brush',
+      'bedtime_brush',
+      'brush_teeth_am',
+      'brush_teeth_pm',
+      'wp_morning_teeth',
+      'wp_night_teeth',
+      'brush_teeth',
+      'teeth_am',
+      'teeth_pm',
+      'sugar_fortress_night_showdown',
+      'toothbrush_adventure_battle'
+    ]),
+    pattern: /brush|teeth|dental|floss/i
+  }),
+  cleaning_toys: Object.freeze({
+    ids: new Set(['clean_room', 'clean_toys', 'wp_tidy_room', 'pajamas_tidy', 'toys', 'make_bed', 'wp_wake_up']),
+    pattern: /toy|clean|tidy|room/i
+  }),
+  healthy_meals: Object.freeze({
+    ids: new Set(['healthy_snack', 'healthy_meals', 'eat_veggies', 'veggies']),
+    pattern: /veggie|meal|eat|food|dinner|breakfast|lunch|fruit|snack|healthy/i
+  }),
+  drinking_water: Object.freeze({
+    ids: new Set(['drink_water', 'wp_hydration', 'water']),
+    pattern: /water|hydrat|drink/i
+  }),
+  reading_homework: Object.freeze({
+    ids: new Set(['homework', 'homework_reading', 'wp_homework', 'reading']),
+    pattern: /read|homework|book|study|phonics/i
+  }),
+  bedtime_rest: Object.freeze({
+    ids: new Set(['sleep_on_time', 'night_bedtime', 'wp_bedtime', 'bedtime_story', 'sleep']),
+    pattern: /bedtime|sleep|rest|wind[\s_-]?down/i
+  })
+});
+
+/**
+ * Canonical starter quest mapping for each focus habit slug, referencing
+ * definitions in src/constants/routines.js (HABIT_ISLANDS / ROUTINES).
+ */
+export const FOCUS_HABIT_STARTER_QUEST_MAP = Object.freeze({
+  brushing_teeth: Object.freeze({ zone: 'habitIslands', id: 'toothbrush_adventure_battle' }),
+  cleaning_toys: Object.freeze({ zone: 'taskForest', id: 'clean_toys' }),
+  healthy_meals: Object.freeze({ zone: 'habitIslands', id: 'healthy_snack' }),
+  drinking_water: Object.freeze({ zone: 'habitIslands', id: 'drink_water' }),
+  reading_homework: Object.freeze({ zone: 'taskForest', id: 'homework_reading' }),
+  bedtime_rest: Object.freeze({ zone: 'taskForest', id: 'night_bedtime' })
+});
+
+/**
+ * Returns the first matching focus habit slug for a chore (and optional static
+ * waypoint template), or null if none of `focusHabits` match.
+ */
+export function matchFocusHabit(chore, focusHabits, { template = null, getTaskAliasGroup = null } = {}) {
+  if (!chore || !Array.isArray(focusHabits) || focusHabits.length === 0) return null;
+  const aliasList = typeof getTaskAliasGroup === 'function' ? getTaskAliasGroup(chore?.id) : [];
+  const aliases = new Set([
+    ...(Array.isArray(aliasList) ? aliasList : []),
+    ...(template?.id ? [String(template.id)] : []),
+    ...(template?.choreKey ? [String(template.choreKey)] : []),
+    ...(chore?.id ? [String(chore.id)] : [])
+  ]);
+  const text = `${chore?.id || ''} ${chore?.title || ''} ${template?.id || ''} ${template?.title || ''}`;
+  for (const slug of focusHabits) {
+    const matcher = FOCUS_HABIT_MATCHERS[slug];
+    if (matcher) {
+      for (const alias of aliases) {
+        if (matcher.ids.has(alias)) return slug;
+      }
+      if (matcher.pattern.test(text)) return slug;
+    } else if (slug && text.toLowerCase().includes(String(slug).replace(/_/g, ' '))) {
+      return slug;
+    }
+  }
+  return null;
+}
+
 const VALID_DIFFICULTIES = ['easy', 'medium', 'hard'];
 const VALID_AGE_BANDS = ['3-4', '5-6', '7-8'];
 
