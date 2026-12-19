@@ -285,6 +285,8 @@ const testFiles = [
   'scratch/verify_per_hero_personalization_and_steering.mjs',
   // Shared sensor permission service with pre-flight primers & recovery (Toothbrush Battle + Chore Photo Proof):
   'scratch/verify_sensor_permission_primers.mjs',
+  // Authoritative ledger photo proof submission, optimistic preservation, and Dashboard/Modal UI guards:
+  'scratch/verify_ledger_photo_proof_and_ui_guards.mjs',
   // PWA app-shell precaching, runtime chunk/Lottie caching, and deferred SW registration:
   'scratch/verify_pwa_shell_precache.mjs',
   // WCAG 2.2 SC 2.5.3 Label in Name regression checks:

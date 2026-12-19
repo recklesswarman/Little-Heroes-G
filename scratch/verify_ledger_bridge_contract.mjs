@@ -179,6 +179,54 @@ async function run() {
     assert.equal((await wallet()).balances.GOLD_POINTS, pts + 10, 'approved redo pays the points');
     console.log('  ✅ task approve / reject / redo from the parent panel reach the server');
 
+    // Chore photo proof: single authoritative recordActivity with +5 bonus tokens, +15 XP, +15 sparks,
+    // optimistic preservation across immediate walletService.subscribe, and photo metadata on approval_requests.
+    await syncSnapshot();
+    const tokensBeforePhoto = (await wallet()).balances.HABIT_TOKENS;
+    const xpBeforePhoto = (await wallet()).balances.HERO_XP;
+    const sparksBeforePhoto = (await wallet()).pets?.['1']?.PET_SPARKS ?? 0;
+    const photoTask = store.state.taskForest.find((t) => t.id === 'clean_room');
+    const photoUrl = 'https://storage.googleapis.com/little-heroes-quest-8842/proofs/clean_room.jpg';
+    const photoOpPromise = (async () => {
+      store.__lastLedgerOp = null;
+      store.submitChoreWithPhoto({
+        task: photoTask,
+        photoUrl,
+        aiConfidence: 94,
+        aiFeedback: 'Room looks spotless and tidy!',
+        kidFeedback: 'Awesome work!',
+        badgeEarned: 'Photo Master'
+      });
+      // Immediately after synchronous submission (before server snapshot), optimistic balance & approval survive subscribe.
+      assert.equal(walletService.balanceOf('hero_a', 'HABIT_TOKENS'), tokensBeforePhoto + 15, 'optimistic tokens include base + 5 photo bonus immediately');
+      assert.equal(walletService.balanceOf('hero_a', 'HERO_XP'), xpBeforePhoto + 25, 'optimistic XP includes base + 15 photo bonus immediately');
+      assert.equal(walletService.balanceOf('hero_a', 'PET_SPARKS', '1'), sparksBeforePhoto + 15, 'optimistic pet sparks include +15 photo bonus immediately');
+      assert.ok(
+        store.state.pendingApprovals.some((r) => r.taskId === 'clean_room' && r.hasPhotoProof && r.photoUrl === photoUrl),
+        'optimistic pending approval with photo metadata survives immediate walletService.subscribe'
+      );
+      await store.__lastLedgerOp?.catch?.(() => {});
+      await new Promise((r) => setTimeout(r, 0));
+    })();
+    await photoOpPromise;
+
+    const walletAfterPhoto = await wallet();
+    assert.equal(walletAfterPhoto.balances.HABIT_TOKENS, tokensBeforePhoto + 15, 'photo proof credits base 10 + 5 bonus tokens');
+    assert.equal(walletAfterPhoto.balances.HERO_XP, xpBeforePhoto + 25, 'photo proof credits base 10 + 15 bonus XP');
+    assert.equal(walletAfterPhoto.pets?.['1']?.PET_SPARKS, sparksBeforePhoto + 15, 'photo proof credits +15 pet sparks');
+    await syncSnapshot();
+    const photoReq = await pendingFor('clean_room');
+    assert.ok(photoReq, 'photo proof creates server approval_requests document');
+    assert.equal(photoReq.hasPhotoProof, true, 'server approval persists hasPhotoProof');
+    assert.equal(photoReq.photoUrl, photoUrl, 'server approval persists photoUrl');
+    assert.equal(photoReq.aiConfidence, 94, 'server approval persists aiConfidence');
+    assert.equal(photoReq.aiFeedback, 'Room looks spotless and tidy!', 'server approval persists aiFeedback');
+    assert.equal(photoReq.badgeEarned, 'Photo Master', 'server approval persists badgeEarned');
+    const syncedApproval = store.state.pendingApprovals.find((r) => r.id === photoReq.id || r.requestId === photoReq.requestId);
+    assert.ok(syncedApproval && syncedApproval.hasPhotoProof && syncedApproval.photoUrl === photoUrl, 'synced store approval carries photo metadata');
+    await op(() => store.approveParentRequest(photoReq.id));
+    console.log('  ✅ submitChoreWithPhoto writes authoritative +5 photo bonus and synced approval metadata');
+
     // Purchase a pet.
     await syncSnapshot();
     const beforeBuy = (await wallet()).balances.HABIT_TOKENS;

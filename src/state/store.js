@@ -3189,12 +3189,16 @@ class Store {
     return approval;
   }
 
-  isTaskPendingApproval(taskId, heroId = null) {
+  getPendingTaskApproval(taskId, heroId = null) {
     const kidId = heroId || this.state.selectedHero?.id;
     const targetIds = this.getTaskAliasGroup(taskId);
-    return (this.state.pendingApprovals || []).some(
-      (r) => targetIds.includes(r.taskId) && (!kidId || r.kidId === kidId) && r.status === 'pending'
-    );
+    return (this.state.pendingApprovals || []).find(
+      (r) => r && targetIds.includes(r.taskId) && (!kidId || r.kidId === kidId || r.heroId === kidId) && r.status === 'pending'
+    ) || null;
+  }
+
+  isTaskPendingApproval(taskId, heroId = null) {
+    return Boolean(this.getPendingTaskApproval(taskId, heroId));
   }
 
   getTaskCompletions(taskId, heroId = null, includeRejected = false) {
