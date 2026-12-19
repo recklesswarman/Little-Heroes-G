@@ -134,6 +134,12 @@
     box-shadow: 0 0 0 var(--focus-ring-offset) var(--focus-ring-offset-color);
     scroll-margin-block: 5rem;
   }
+
+  input::placeholder,
+  textarea::placeholder {
+    color: var(--color-on-surface-variant);
+    opacity: 1;
+  }
 }
 
 @layer components {
@@ -241,6 +247,18 @@
 
 @utility text-muted-accessible {
   color: var(--color-slate-300, #cbd5e1);
+}
+
+@utility placeholder-muted-accessible {
+  &::placeholder {
+    color: var(--color-on-surface-variant);
+    opacity: 1;
+  }
+}
+
+@utility slot-empty-accessible {
+  border-color: var(--color-outline);
+  color: var(--color-on-surface-variant);
 }
 
 @utility btn-accent-primary {

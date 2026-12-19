@@ -215,11 +215,11 @@ export function renderHeroHQView() {
               `;
             } else {
               return `
-                <button type="button" class="btn-reset no-squish flex flex-col items-center justify-center cursor-pointer opacity-70 hover:opacity-100 transition-opacity rounded-2xl" data-pin-slot="${idx}" aria-label="Empty trophy spotlight slot ${idx + 1}">
-                  <div class="w-11 h-11 sm:w-14 sm:h-14 rounded-2xl bg-white/5 border-2 border-dashed border-white/20 flex flex-col items-center justify-center text-white/50 hover:border-amber-400 hover:text-amber-300 transition-colors">
+                <button type="button" class="btn-reset no-squish flex flex-col items-center justify-center cursor-pointer rounded-2xl" data-pin-slot="${idx}" aria-label="Empty trophy spotlight slot ${idx + 1}">
+                  <div class="w-11 h-11 sm:w-14 sm:h-14 rounded-2xl bg-white/5 border-2 border-dashed slot-empty-accessible flex flex-col items-center justify-center hover:border-amber-400 hover:text-amber-300 transition-colors">
                     ${renderIcon('add', { className: 'text-base sm:text-xl' })}
                   </div>
-                  <span class="text-[8px] sm:text-[9px] text-white/40 font-black mt-1 uppercase">Trophy #${idx + 1}</span>
+                  <span class="text-[8px] sm:text-[9px] text-muted-accessible font-black mt-1 uppercase">Trophy #${idx + 1}</span>
                 </button>
               `;
             }
@@ -821,7 +821,7 @@ function renderAllTrophiesShowcaseModal(state, equippedWeapon) {
                     : `<span class="text-xl">${isDefeated ? (boss.cleansedAvatar || boss.avatar || '✨') : '❓'}</span>`
                   }
                 </div>
-                <span class="text-[7px] font-black text-center truncate max-w-[52px] ${isDefeated ? 'text-emerald-200' : 'text-white/40'}">
+                <span class="text-[7px] font-black text-center truncate max-w-[52px] ${isDefeated ? 'text-emerald-200' : 'text-muted-accessible'}">
                   ${isDefeated ? escapeHtml(boss.cleansedTitle || boss.name) : 'Not Yet'}
                 </span>
               </div>
@@ -847,14 +847,14 @@ function renderAllTrophiesShowcaseModal(state, equippedWeapon) {
                 <button type="button" class="btn-reset no-squish flex flex-col items-center bg-white/5 border border-amber-400/40 rounded-xl p-1.5 cursor-pointer hover:border-amber-300 transition-colors hq-inspect-from-showcase-btn" data-trophy-id="${trophy.id}" aria-label="Inspect trophy ${escapeHtml(trophy.title)}">
                   <span class="text-2xl">${trophy.emoji}</span>
                   <span class="text-[8px] font-bold text-amber-200 truncate max-w-[50px] mt-0.5">${trophy.title}</span>
-                  <span class="text-[7px] text-white/50 font-bold">#${slotIdx + 1}</span>
+                  <span class="text-[7px] text-muted-accessible font-bold">#${slotIdx + 1}</span>
                 </button>
               `;
             } else {
               return `
-                <div class="flex flex-col items-center bg-white/5 border border-dashed border-white/20 rounded-xl p-1.5 justify-center">
-                  <span class="text-xs text-white/40 font-bold">Empty</span>
-                  <span class="text-[7px] text-white/40 mt-1">#${slotIdx + 1}</span>
+                <div class="flex flex-col items-center bg-white/5 border border-dashed slot-empty-accessible rounded-xl p-1.5 justify-center">
+                  <span class="text-xs text-muted-accessible font-bold">Empty</span>
+                  <span class="text-[7px] text-muted-accessible mt-1">#${slotIdx + 1}</span>
                 </div>
               `;
             }
@@ -983,13 +983,13 @@ function renderGearSlotTile(slot) {
       <div class="absolute -top-3 w-10 h-14 bg-linear-to-b ${item ? halo.beam : 'from-white/10 to-transparent'} blur-[2px] pointer-events-none rounded-full"></div>
       
       <!-- Squircle Rounded-Corner Gear Tile -->
-      <div class="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl ${item ? `${halo.bg} border-2 ${halo.border} ${halo.haloShadow}` : 'bg-surface-container/70 border-2 border-dashed border-white/25 hover:border-cyan-400/80'} flex flex-col items-center justify-center relative overflow-hidden transition-all">
+      <div class="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl ${item ? `${halo.bg} border-2 ${halo.border} ${halo.haloShadow}` : 'bg-surface-container/70 border-2 border-dashed slot-empty-accessible hover:border-cyan-400/80'} flex flex-col items-center justify-center relative overflow-hidden transition-all">
         ${item ? `
           ${renderIcon(item.icon || slot.icon, { className: `text-2xl sm:text-3xl ${halo.text} drop-shadow-sm` })}
           <span class="absolute bottom-0.5 text-[8px] font-black px-1 rounded bg-black/80 ${halo.text}">L${item.level || 1}</span>
         ` : `
-          ${renderIcon(slot.icon, { className: 'text-xl sm:text-2xl text-white/40 group-hover:text-cyan-300 transition-colors' })}
-          <span class="text-[7px] font-black uppercase tracking-wider text-white/40 group-hover:text-cyan-200 mt-0.5">${slot.label}</span>
+          ${renderIcon(slot.icon, { className: 'text-xl sm:text-2xl text-muted-accessible group-hover:text-cyan-300 transition-colors' })}
+          <span class="text-[7px] font-black uppercase tracking-wider text-muted-accessible group-hover:text-cyan-200 mt-0.5">${slot.label}</span>
         `}
       </div>
 

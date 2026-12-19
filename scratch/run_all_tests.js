@@ -315,6 +315,8 @@ const testFiles = [
   'scratch/verify_security_remediate_audit.mjs',
   // Accessibility: shared semantic accent button & badge contrast utilities (WCAG 2.2 SC 1.4.3):
   'scratch/verify_accent_button_contrast.mjs',
+  // Accessibility: semantic muted text, placeholder, and empty-slot contrast utilities & guard (WCAG 2.2 SC 1.4.3, 1.4.11):
+  'scratch/verify_muted_contrast.mjs',
   // Authoritative household bootstrap & full passkey lifecycle:
   'scratch/verify_passkey_lifecycle.mjs',
   // Shared AppShell wrapper, skip-link, route announcer, and main/h1 DOM invariants:
