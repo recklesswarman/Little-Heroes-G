@@ -15,6 +15,30 @@ import {
 const DAY_MS = 86_400_000;
 const REVIEW_INTERVALS_DAYS = [1, 2, 4, 7, 14, 30];
 const TIER_ORDER = ['easy', 'medium', 'hard'];
+export const ADAPTIVE_DOMAINS = Object.freeze(['math', 'reading', 'general']);
+export const PRACTICE_FAMILIARITY_FLOOR = 20;
+
+export function normalizeTier(tier) {
+  return TIER_ORDER.includes(tier) ? tier : null;
+}
+
+export function normalizeDomain(domain) {
+  return ADAPTIVE_DOMAINS.includes(domain) ? domain : 'general';
+}
+
+export function getDomainForGame(game) {
+  if (!game) return 'general';
+  if (typeof game === 'string') {
+    if (ADAPTIVE_DOMAINS.includes(game)) return game;
+    if (/math|number|count|shape|fraction/i.test(game)) return 'math';
+    if (/read|phonics|word|letter|story/i.test(game)) return 'reading';
+    return 'general';
+  }
+  const combined = `${game.id || ''} ${game.subject || ''}`;
+  if (/math|number|geometry|shape|counting/i.test(combined)) return 'math';
+  if (/read|phonics|sight|word|letter/i.test(combined)) return 'reading';
+  return 'general';
+}
 
 export const MATH_SIM_STANDARDS = Object.freeze({
   'number-play': ['K.CC.B.5', 'K.CC.A.3'],
@@ -28,6 +52,11 @@ export const LETTER_SOUNDS_STANDARDS = Object.freeze(['RF.K.1.d', 'RF.K.3.a']);
 export function createEmptyHeroProgress() {
   return {
     autoAdaptive: true,
+    tiers: {
+      math: null,
+      reading: null,
+      general: null
+    },
     skills: {},
     games: {},
     labs: {
@@ -40,8 +69,14 @@ export function createEmptyHeroProgress() {
 export function normalizeHeroProgress(raw) {
   const base = createEmptyHeroProgress();
   if (!raw || typeof raw !== 'object') return base;
+  const rawTiers = raw.tiers && typeof raw.tiers === 'object' ? raw.tiers : {};
   return {
     autoAdaptive: raw.autoAdaptive === undefined ? true : Boolean(raw.autoAdaptive),
+    tiers: {
+      math: normalizeTier(rawTiers.math),
+      reading: normalizeTier(rawTiers.reading),
+      general: normalizeTier(rawTiers.general)
+    },
     skills: raw.skills && typeof raw.skills === 'object' ? { ...raw.skills } : {},
     games: raw.games && typeof raw.games === 'object' ? { ...raw.games } : {},
     labs: {
@@ -49,6 +84,15 @@ export function normalizeHeroProgress(raw) {
       letters: raw.labs?.letters && typeof raw.labs.letters === 'object' ? { ...raw.labs.letters } : {}
     }
   };
+}
+
+export function recordDomainTier(profile, domain, tier) {
+  const p = normalizeHeroProgress(profile);
+  const validTier = normalizeTier(tier);
+  if (!validTier) return p;
+  const domainKey = normalizeDomain(domain);
+  p.tiers[domainKey] = validTier;
+  return p;
 }
 
 export function getSkillKey(game, challenge) {
@@ -127,7 +171,8 @@ export function recordSkillAttempt(profile, { skillKey, firstTryCorrect, missedC
 
 /**
  * Records hands-on practice exposure from MathLabView or LetterSoundsView.
- * Gently builds familiarity up to a 65% practice cap without replacing quiz mastery.
+ * Logs lab interaction counts under profile.labs without inflating skill mastery
+ * past the 20% familiarity floor; mastery gains above 20% come from verified quiz attempts.
  */
 export function recordPracticeExposure(profile, { skillKeys = [], kind = 'lab', itemId = '', now = Date.now() }) {
   const p = normalizeHeroProgress(profile);
@@ -144,14 +189,14 @@ export function recordPracticeExposure(profile, { skillKeys = [], kind = 'lab', 
   const keys = Array.isArray(skillKeys) ? skillKeys.filter(Boolean) : [];
   for (const key of keys) {
     const prev = getSkillRecord(p, key);
-    const practiceCap = 65;
     const bump = kind === 'math_sim' ? 6 : 3;
-    const nextM = prev.m < practiceCap ? Math.min(practiceCap, prev.m + bump) : prev.m;
+    const nextM = prev.m < PRACTICE_FAMILIARITY_FLOOR
+      ? Math.min(PRACTICE_FAMILIARITY_FLOOR, prev.m + bump)
+      : prev.m;
     p.skills[key] = {
       ...prev,
       m: nextM,
-      lp: ts,
-      nr: prev.nr || (ts + DAY_MS)
+      lp: ts
     };
   }
 
@@ -379,20 +424,20 @@ export function createAdaptiveSession(game, baseDifficulty = 'medium', profile =
       if (this.autoAdaptive && this.missesBySkill[skillKey] >= 2) {
         const lowerTier = getNextTierDown(this.currentTier);
         if (lowerTier) {
+          this.currentTier = lowerTier;
+          this.tierShift = 'down';
+          this.tierShiftMessage = 'Warm-up boost activated to build confidence!';
+          steppedDown = true;
           const lowerPool = getTierChallenges(game, lowerTier);
           const candidate = lowerPool.find((c) => !usedSupportQuestions.has(c.question || c.sentence));
           if (candidate && this.index + 1 < this.queue.length) {
             usedSupportQuestions.add(candidate.question || candidate.sentence);
-            this.currentTier = lowerTier;
-            this.tierShift = 'down';
-            this.tierShiftMessage = 'Warm-up boost activated to build confidence!';
             this.queue[this.index + 1] = {
               ...candidate,
               _tier: lowerTier,
               _skillKey: getSkillKey(game, candidate),
               _isSupport: true
             };
-            steppedDown = true;
           }
         }
       }
@@ -402,13 +447,14 @@ export function createAdaptiveSession(game, baseDifficulty = 'medium', profile =
         steppedDown,
         requeued,
         skillKey,
-        firstMissOnItem: wasFirstMissOnItem
+        firstMissOnItem: wasFirstMissOnItem,
+        currentTier: this.currentTier
       };
     },
 
     recordCorrectAnswer() {
       const ch = this.getCurrentChallenge();
-      if (!ch) return { firstTry: false, promoted: false, done: true, skillKey: '' };
+      if (!ch) return { firstTry: false, promoted: false, done: true, skillKey: '', currentTier: this.currentTier };
 
       const skillKey = ch._skillKey || getSkillKey(game, ch);
       const firstTry = !this.missedCurrent;
@@ -424,21 +470,21 @@ export function createAdaptiveSession(game, baseDifficulty = 'medium', profile =
         if (this.autoAdaptive && this.streak >= 3) {
           const upperTier = getNextTierUp(this.currentTier);
           if (upperTier) {
+            this.currentTier = upperTier;
+            this.tierShift = 'up';
+            this.tierShiftMessage = '3 in a row! Stretch challenge unlocked!';
+            this.streak = 0;
+            promoted = true;
             const upperPool = getTierChallenges(game, upperTier);
             const candidate = upperPool.find((c) => !usedStretchQuestions.has(c.question || c.sentence));
             if (candidate && this.index + 1 < this.queue.length) {
               usedStretchQuestions.add(candidate.question || candidate.sentence);
-              this.currentTier = upperTier;
-              this.tierShift = 'up';
-              this.tierShiftMessage = '3 in a row! Stretch challenge unlocked!';
-              this.streak = 0;
               this.queue[this.index + 1] = {
                 ...candidate,
                 _tier: upperTier,
                 _skillKey: getSkillKey(game, candidate),
                 _isStretch: true
               };
-              promoted = true;
             }
           }
         }
@@ -461,7 +507,8 @@ export function createAdaptiveSession(game, baseDifficulty = 'medium', profile =
         done: !hasMore,
         skillKey,
         score: this.firstTryCorrectCount,
-        maxScore: this.totalUniqueQuestions
+        maxScore: this.totalUniqueQuestions,
+        currentTier: this.currentTier
       };
     }
   };
@@ -520,11 +567,14 @@ export function getRealmMasterySummary(game, difficulty = 'medium', profile = nu
   if (isDue) priorityScore -= 40;
   else if (practicedCount === 0) priorityScore += 5;
 
+  const domain = getDomainForGame(game);
   return {
     gameId: game.id,
     title: game.title,
     realm: game.realm || game.title,
     subject: game.subject,
+    domain,
+    effectiveTier: diffKey,
     icon: game.icon || 'school',
     gradeAligned: Boolean(game.gradeAligned),
     masteryPercent,
@@ -543,8 +593,9 @@ export function getRealmMasterySummary(game, difficulty = 'medium', profile = nu
  */
 export function getRecommendedNextQuest(games = [], difficulty = 'medium', profile = null, legacyMasteryMap = {}, options = {}) {
   const uniqueGames = games.filter((g) => g && g.id !== 'counting_castle' && g.id !== 'shape_shifter');
+  const resolveDiff = typeof options.resolveDifficulty === 'function' ? options.resolveDifficulty : null;
   const summaries = uniqueGames.map((g) =>
-    getRealmMasterySummary(g, difficulty, profile, legacyMasteryMap, options)
+    getRealmMasterySummary(g, resolveDiff ? resolveDiff(g) : difficulty, profile, legacyMasteryMap, options)
   );
 
   summaries.sort((a, b) => {
@@ -558,6 +609,95 @@ export function getRecommendedNextQuest(games = [], difficulty = 'medium', profi
     recommended: summaries[0] || null,
     realms: summaries
   };
+}
+
+/**
+ * Ranks PhET Math Lab simulations by due status and lowest mapped Common Core mastery.
+ * Falls back to static grade-fit ordering when autoAdaptive is false.
+ */
+export function rankMathSims(sims = [], profile = null, effectiveDifficulty = 'medium', options = {}) {
+  const list = Array.isArray(sims) ? sims : [];
+  const diffKey = TIER_ORDER.includes(effectiveDifficulty) ? effectiveDifficulty : 'medium';
+  const p = normalizeHeroProgress(profile);
+  const autoAdaptive = options.autoAdaptive !== undefined ? Boolean(options.autoAdaptive) : p.autoAdaptive;
+  const now = Number(options.now) || Date.now();
+
+  const gradeRank = (sim) => {
+    const g = String(sim?.grade || '');
+    if (diffKey === 'easy') return g.startsWith('K') ? 0 : 1;
+    if (diffKey === 'hard') return g.includes('2') || g.includes('3') ? 0 : 1;
+    return g.startsWith('K') ? 0 : 1;
+  };
+
+  if (!autoAdaptive) {
+    const ordered = diffKey === 'easy'
+      ? [...list].sort((a, b) => Number(String(b.grade || '').startsWith('K')) - Number(String(a.grade || '').startsWith('K')))
+      : [...list];
+    return ordered.map((sim) => {
+      const stds = MATH_SIM_STANDARDS[sim.id] || [];
+      return {
+        ...sim,
+        _standards: stds,
+        _focusStandard: stds[0] || null,
+        _isDue: false,
+        _lowestMastery: 0,
+        _recommended: false
+      };
+    });
+  }
+
+  const scored = list.map((sim, idx) => {
+    const stds = MATH_SIM_STANDARDS[sim.id] || [];
+    let isDue = false;
+    let lowestMastery = Infinity;
+    let totalMastery = 0;
+    let focusStandard = stds[0] || null;
+    let bestEffective = Infinity;
+
+    for (const code of stds) {
+      const rec = getSkillRecord(p, code);
+      const due = (rec.nr > 0 && rec.nr <= now) || (rec.a > 0 && rec.m < 65);
+      if (due) isDue = true;
+      if (rec.m < lowestMastery) lowestMastery = rec.m;
+      totalMastery += rec.m;
+      const eff = rec.m - (due ? 25 : 0);
+      if (eff < bestEffective) {
+        bestEffective = eff;
+        focusStandard = code;
+      }
+    }
+
+    if (!Number.isFinite(lowestMastery)) lowestMastery = 0;
+    const avgMastery = stds.length ? totalMastery / stds.length : 0;
+
+    return {
+      sim,
+      idx,
+      stds,
+      focusStandard,
+      isDue,
+      lowestMastery,
+      avgMastery,
+      gradeFit: gradeRank(sim)
+    };
+  });
+
+  scored.sort((a, b) => {
+    if (a.isDue !== b.isDue) return a.isDue ? -1 : 1;
+    if (a.lowestMastery !== b.lowestMastery) return a.lowestMastery - b.lowestMastery;
+    if (a.avgMastery !== b.avgMastery) return a.avgMastery - b.avgMastery;
+    if (a.gradeFit !== b.gradeFit) return a.gradeFit - b.gradeFit;
+    return a.idx - b.idx;
+  });
+
+  return scored.map((entry, rankIdx) => ({
+    ...entry.sim,
+    _standards: entry.stds,
+    _focusStandard: entry.focusStandard,
+    _isDue: entry.isDue,
+    _lowestMastery: entry.lowestMastery,
+    _recommended: rankIdx === 0
+  }));
 }
 
 /**
