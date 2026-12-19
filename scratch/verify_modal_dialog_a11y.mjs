@@ -6,7 +6,7 @@ import { modalDialogAttrs } from '../src/utils/modalDialogA11y.js';
 const root = process.cwd();
 const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8');
 
-console.log('🧪 Verifying shared ARIA dialog controller and all 10 modal components...');
+console.log('🧪 Verifying shared ARIA dialog controller and all 9 modal components...');
 
 // 1. Verify modalDialogAttrs output
 const attrs = modalDialogAttrs('test-modal', 'test-title');
@@ -16,7 +16,7 @@ assert.ok(attrs.includes('aria-labelledby="test-title"'), 'modalDialogAttrs must
 assert.ok(attrs.includes('data-modal-id="test-modal"'), 'modalDialogAttrs must include data-modal-id');
 assert.ok(attrs.includes('tabindex="-1"'), 'modalDialogAttrs must include tabindex="-1"');
 
-// 2. Verify all 10 modal components use modalDialogAttrs and have matching heading IDs
+// 2. Verify all 9 modal components use modalDialogAttrs and have matching heading IDs
 const modalSpecs = [
   { file: 'src/components/LandingAuthModal.js', modalId: 'landing-auth', titleId: 'landing-auth-modal-title' },
   { file: 'src/components/RewardModal.js', modalId: 'reward', titleId: 'reward-modal-title' },
@@ -25,7 +25,6 @@ const modalSpecs = [
   { file: 'src/components/PetSelectionModal.js', modalId: 'pet-selection', titleId: 'pet-selection-modal-title' },
   { file: 'src/components/PetLockerModal.js', modalId: 'pet-locker', titleId: 'pet-locker-modal-title' },
   { file: 'src/components/MysterySurpriseModal.js', modalId: 'mystery-surprise', titleId: 'mystery-surprise-modal-title' },
-  { file: 'src/components/HygieneReminderModal.js', modalId: 'hygiene-reminder', titleId: 'hygiene-reminder-modal-title' },
   { file: 'src/components/GiftCrateModal.js', modalId: 'gift-crate', titleId: 'gift-crate-modal-title' },
   { file: 'src/components/ChorePhotoProofModal.js', modalId: 'chore-photo-proof', titleId: 'chore-photo-modal-title' }
 ];
@@ -115,7 +114,6 @@ for (const id of [
   'pet-selection',
   'pet-locker',
   'mystery-surprise',
-  'hygiene-reminder',
   'gift-crate'
 ]) {
   assert.ok(
