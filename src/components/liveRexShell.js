@@ -43,6 +43,49 @@ export function shouldShowDockedCompanion(activeView) {
 export const DOCKED_COMPANION_BTN_SIZE = 'w-11 h-11 min-w-[44px] min-h-[44px]';
 
 /**
+ * Shared docked companion button markup used by both the lightweight shell
+ * placeholder and the loaded LiveRexWidget so the swap never causes a layout,
+ * styling, or ARIA shift.
+ */
+export function renderDockedCompanionButton({ petName, faceHtml, isSpeaking = false } = {}) {
+  const safePetName = escapeHtml(petName || 'Rex the Dino');
+
+  return `
+    <button
+      id="live-rex-floating-btn"
+      type="button"
+      aria-label="Tap ${safePetName} for a hero cheer"
+      title="Tap ${safePetName}"
+      class="relative ${DOCKED_COMPANION_BTN_SIZE} rounded-full bg-[#09141e] border-2 ${
+        isSpeaking
+          ? 'border-[#00d2d3] ring-2 ring-[#10b981]/60 shadow-[0_0_16px_rgba(0,210,211,0.65)] scale-105'
+          : 'border-[#10b981] hover:border-[#00d2d3] shadow-[0_3px_10px_rgba(0,0,0,0.45)] hover:scale-105'
+      } flex items-center justify-center p-0.5 transition-all duration-200 active:scale-95 cursor-pointer group shrink-0 select-none"
+    >
+      <span
+        id="live-rex-speaking-rings"
+        class="absolute -inset-1 rounded-full border-2 border-[#00d2d3] pointer-events-none transition-opacity duration-200 ${
+          isSpeaking ? 'opacity-90 animate-ping' : 'opacity-0'
+        }"
+      ></span>
+      <div class="w-full h-full rounded-full overflow-hidden flex items-center justify-center bg-[#0f2334] pointer-events-none">
+        ${faceHtml || ''}
+      </div>
+      <div
+        id="live-rex-status-badge"
+        class="absolute -bottom-0.5 -right-0.5 w-4 h-4 rounded-full flex items-center justify-center shadow-md border border-[#09141e] pointer-events-none transition-all ${
+          isSpeaking
+            ? 'bg-[#00d2d3] text-slate-950 animate-bounce'
+            : 'bg-[#10b981] text-slate-950 group-hover:bg-[#ffb961]'
+        }"
+      >
+        ${renderIcon(isSpeaking ? 'volume_up' : 'pets', { style: 'font-size: 10px; line-height: 1;' })}
+      </div>
+    </button>
+  `;
+}
+
+/**
  * Lightweight placeholder for the Live Rex button rendered before
  * LiveRexWidget.js loads. Uses the same DOM id and look as the loaded docked
  * button so there is no visual shift, and loads LiveRexWidget.js on first tap
@@ -50,32 +93,13 @@ export const DOCKED_COMPANION_BTN_SIZE = 'w-11 h-11 min-w-[44px] min-h-[44px]';
  */
 export function renderLiveRexShellPlaceholder() {
   const activePet = store.getActivePet?.() || { id: 'rex', name: 'Rex the Dino', avatar: 'assets/pets/rex.webp' };
-  const petName = escapeHtml(activePet.name || 'Rex the Dino');
   const petAvatar = escapeHtml(safeImageUrl(activePet.avatar || `assets/pets/${activePet.key || 'rex'}.webp`));
 
-  return `
-    <button
-      id="live-rex-floating-btn"
-      type="button"
-      aria-label="Tap ${petName} for a hero cheer"
-      title="Tap ${petName}"
-      class="relative ${DOCKED_COMPANION_BTN_SIZE} rounded-full bg-[#09141e] border-2 border-[#10b981] hover:border-[#00d2d3] shadow-[0_3px_10px_rgba(0,0,0,0.45)] hover:scale-105 flex items-center justify-center p-0.5 transition-all duration-200 active:scale-95 cursor-pointer group shrink-0 select-none"
-    >
-      <span
-        id="live-rex-speaking-rings"
-        class="absolute -inset-1 rounded-full border-2 border-[#00d2d3] pointer-events-none transition-opacity duration-200 opacity-0"
-      ></span>
-      <div class="w-full h-full rounded-full overflow-hidden flex items-center justify-center bg-[#0f2334] pointer-events-none">
-        <img src="${petAvatar}" alt="" class="w-full h-full object-cover pointer-events-none" />
-      </div>
-      <div
-        id="live-rex-status-badge"
-        class="absolute -bottom-0.5 -right-0.5 w-4 h-4 rounded-full flex items-center justify-center shadow-md border border-[#09141e] pointer-events-none transition-all bg-[#10b981] text-slate-950 group-hover:bg-[#ffb961]"
-      >
-        ${renderIcon('pets', { style: 'font-size: 10px; line-height: 1;' })}
-      </div>
-    </button>
-  `;
+  return renderDockedCompanionButton({
+    petName: activePet.name,
+    faceHtml: `<img src="${petAvatar}" alt="" class="w-full h-full object-cover pointer-events-none" />`,
+    isSpeaking: false
+  });
 }
 
 /**
