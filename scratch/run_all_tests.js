@@ -31,6 +31,7 @@ const testFiles = [
   'scratch/verify_battle_stops_on_navigation.js',
   'scratch/verify_battle_survives_cloud_sync.js',
   'scratch/verify_battle_timer_completes_on_screen.js',
+  'scratch/verify_battle_hud_and_notifications.mjs',
   'scratch/verify_parent_portal_shows_battle_approval.js',
   'scratch/verify_chore_photo_preserves_aspect_ratio.js',
   'scratch/verify_multi_kid_hygiene_isolation.js',
@@ -305,6 +306,7 @@ const testFiles = [
   'scratch/verify_sanctuary_hub_and_gear_consolidation.mjs',
   // Client-side per-child adaptive mastery engine and spaced-repetition router:
   'scratch/verify_adaptive_mastery_engine.mjs',
+  'scratch/verify_adaptive_tiers_persistence.mjs',
   // Unified async state, Shop catalog lookup & affordability, & Fridge Display resilience:
   'scratch/verify_unified_async_catalog_feedback.mjs',
   // Habit-first dashboard reorder, duplicate removal, and mobile Hero HQ header button:
