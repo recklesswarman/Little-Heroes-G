@@ -158,6 +158,18 @@
   color: var(--color-slate-300, #cbd5e1);
 }
 
+@utility placeholder-muted-accessible {
+  &::placeholder {
+    color: var(--color-on-surface-variant);
+    opacity: 1;
+  }
+}
+
+@utility slot-empty-accessible {
+  border-color: var(--color-outline);
+  color: var(--color-on-surface-variant);
+}
+
 @utility btn-accent-primary {
   background-color: var(--color-primary);
   color: var(--color-on-primary);

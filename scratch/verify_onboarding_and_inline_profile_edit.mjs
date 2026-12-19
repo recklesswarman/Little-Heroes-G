@@ -65,8 +65,8 @@ assert.deepStrictEqual(state.heroes[0].unlockedPetIds, [], 'Fresh heroes[0] must
 assert.strictEqual(state.heroes[0].activePetId, null, 'Fresh heroes[0] must start with activePetId=null');
 assert.strictEqual(state.heroes[0].hasCompletedOnboarding, false, 'Fresh heroes[0] must start with hasCompletedOnboarding=false');
 assert.strictEqual(state.heroes[0].onboardingStage, 'first_quest', 'Fresh heroes[0] must start with onboardingStage=first_quest');
-assert.strictEqual(Object.keys(state).length, 78, 'Store state must preserve exact 78 schema keys');
-console.log('  ✅ PASS: Requirement 1 — Fresh defaultState hero defaults & 78-key schema preserved');
+assert.strictEqual(Object.keys(state).length, 77, 'Store state must preserve exact 77 schema keys');
+console.log('  ✅ PASS: Requirement 1 — Fresh defaultState hero defaults & 77-key schema preserved');
 
 // 2. OnboardingWizardModal renders on fresh load, suppressed in Parent Portal
 resetOnboardingWizardDraft();
@@ -153,23 +153,23 @@ assert.strictEqual(store.getOnboardingStage(), 'first_quest', 'Switching back to
 assert.ok(renderDashboardView().includes('data-purpose="starter-quests-section"'), 'Younger sibling still renders starter dashboard');
 console.log('  ✅ PASS: Acceptance Criterion 3 — Persistence & multi-child Parent Portal sibling flow verified');
 
-// 4. Skip flow keeps hasChosenStarterPet=false and onboardingStage='first_quest'
+// 4. Skip flow keeps hasChosenStarterPet=false and unlocks onboardingStage='completed'
 localStorage.clear();
 store.loadState();
 store.skipOnboarding({ name: 'Sam' });
 state = store.getState();
 assert.strictEqual(state.selectedHero.name, 'Sam', 'Skipped wizard preserves entered name');
 assert.strictEqual(state.selectedHero.hasCompletedOnboarding, true, 'Skipped wizard marks onboarding complete');
-assert.strictEqual(state.selectedHero.onboardingStage, 'first_quest', 'Skipped wizard keeps onboardingStage=first_quest');
+assert.strictEqual(state.selectedHero.onboardingStage, 'completed', 'Skipped wizard transitions onboardingStage to completed');
 assert.strictEqual(state.selectedHero.hasChosenStarterPet, false, 'Skipped wizard keeps hasChosenStarterPet=false');
 assert.deepStrictEqual(state.selectedHero.unlockedPetIds, [], 'Skipped wizard keeps unlockedPetIds empty');
 assert.strictEqual(state.selectedHero.activePetId, null, 'Skipped wizard keeps activePetId=null');
 
-// Reload after skip still preserves hasChosenStarterPet=false and onboardingStage='first_quest'
+// Reload after skip still preserves hasChosenStarterPet=false and onboardingStage='completed'
 store.loadState();
 state = store.getState();
 assert.strictEqual(state.selectedHero.hasCompletedOnboarding, true, 'Skipped onboarding stays completed after reload');
-assert.strictEqual(state.selectedHero.onboardingStage, 'first_quest', 'Skipped onboardingStage stays first_quest after reload');
+assert.strictEqual(state.selectedHero.onboardingStage, 'completed', 'Skipped onboardingStage stays completed after reload');
 assert.strictEqual(state.selectedHero.hasChosenStarterPet, false, 'hasChosenStarterPet remains false after reload');
 assert.deepStrictEqual(state.selectedHero.unlockedPetIds, [], 'unlockedPetIds remains empty after reload');
 
@@ -180,12 +180,11 @@ assert.strictEqual(store.getState().petSelectionModal.isOpen, true, 'Sanctuary o
 assert.strictEqual(store.getState().petSelectionModal.type, 'starter', 'Sanctuary PetSelectionModal opens in starter mode');
 console.log('  ✅ PASS: Requirement 6 — Skip for now enters dashboard and Sanctuary still prompts starter pet');
 
-// 5. ProfileView renders inline hero name input & learning tier controls wired to editHero
+// 5. Kid-only ProfileView omits ungated hero name & learning tier controls while store.editHero still syncs
 const profileHtml = renderProfileView();
-assert.ok(profileHtml.includes('id="profile-hero-name-input"'), 'ProfileView renders editable hero name input');
-assert.ok(profileHtml.includes('data-profile-difficulty="easy"'), 'ProfileView renders Easy (Toddler 3-4) button');
-assert.ok(profileHtml.includes('data-profile-difficulty="medium"'), 'ProfileView renders Medium (5-6) button');
-assert.ok(profileHtml.includes('data-profile-difficulty="hard"'), 'ProfileView renders Hard (7-9) button');
+assert.ok(!profileHtml.includes('id="profile-hero-name-input"'), 'Kid-only ProfileView omits ungated hero name input');
+assert.ok(!profileHtml.includes('data-profile-difficulty='), 'Kid-only ProfileView omits ungated difficulty tier buttons');
+assert.ok(profileHtml.includes('id="profile-parent-portal-btn"'), 'ProfileView renders Parents & Settings button');
 
 store.editHero(state.selectedHero.id, { name: 'Oliver', gameDifficulty: 'hard' });
 state = store.getState();
@@ -193,7 +192,7 @@ assert.strictEqual(state.selectedHero.name, 'Oliver', 'editHero updates selected
 assert.strictEqual(state.heroes[0].name, 'Oliver', 'editHero updates heroes[0].name immediately');
 assert.strictEqual(state.selectedHero.gameDifficulty, 'hard', 'editHero updates selectedHero.gameDifficulty immediately');
 assert.strictEqual(state.heroes[0].gameDifficulty, 'hard', 'editHero updates heroes[0].gameDifficulty immediately');
-console.log('  ✅ PASS: Requirement 7 — ProfileView inline controls & store.editHero synchronization verified');
+console.log('  ✅ PASS: Requirement 7 — Kid-only ProfileView & store.editHero synchronization verified');
 
 // 6. Legacy localStorage migration skips onboarding for existing households
 localStorage.clear();
@@ -230,7 +229,8 @@ assert.strictEqual(cloudNew?.onboardingStage, 'first_quest', 'a fresh cloud hero
 assert.deepStrictEqual(cloudNew?.unlockedPetIds, [], 'a cloud hero with no starter pet keeps unlockedPetIds empty');
 console.log('  ✅ PASS: Requirement 9 — Cloud heroes from before onboarding skip the wizard and migrate onboardingStage on a new device');
 
-// 8. AC 1 & 2: New household with avatar 7 opens at Learning Tier (Step 1 of 2), preserves state across reload
+// 8. AC 1 & 2: Single-pass initNewHousehold lands directly on Starter Dashboard with Rex active,
+// while an un-onboarded hero with profile configured opens at Learning Tier (Step 1 of 2) and survives reload
 localStorage.clear();
 store.loadState();
 const avatar7 = KID_AVATARS[6];
@@ -238,19 +238,40 @@ assert.strictEqual(avatar7.label, 'Turbo Robot Guardian', 'Avatar 7 is Turbo Rob
 await store.initNewHousehold({
   familyName: 'The Explorer Family',
   childName: 'Maya',
-  avatar: avatar7.url
+  avatar: avatar7.url,
+  gameDifficulty: 'medium'
 });
 state = store.getState();
-assert.strictEqual(state.selectedHero.hasCompletedOnboarding, false, 'initNewHousehold sets explicit hasCompletedOnboarding=false');
-assert.strictEqual(state.selectedHero.hasChosenStarterPet, false, 'initNewHousehold sets hasChosenStarterPet=false');
-assert.deepStrictEqual(state.selectedHero.unlockedPetIds, [], 'initNewHousehold starts with zero unlocked pets');
-assert.strictEqual(state.selectedHero.activePetId, null, 'initNewHousehold starts with activePetId=null');
+assert.strictEqual(state.selectedHero.hasCompletedOnboarding, true, 'initNewHousehold completes first-run hero setup in a single pass');
+assert.strictEqual(state.selectedHero.hasChosenStarterPet, true, 'initNewHousehold activates starter pet Rex');
+assert.deepStrictEqual(state.selectedHero.unlockedPetIds, ['1'], 'initNewHousehold unlocks Rex ("1")');
+assert.strictEqual(state.selectedHero.activePetId, '1', 'initNewHousehold sets activePetId="1"');
 assert.strictEqual(state.selectedHero.avatar, avatar7.url, 'initNewHousehold preserves avatar 7');
-assert.deepStrictEqual(getOnboardingWizardSteps(state.selectedHero), ['tier', 'companion'], 'Household-created hero gets 2-step [tier, companion] wizard');
+assert.strictEqual(state.selectedHero.onboardingProfileConfigured, true, 'initNewHousehold marks profile configured');
+assert.strictEqual(state.selectedHero.onboardingTierConfigured, true, 'initNewHousehold marks learning tier configured');
+resetOnboardingWizardDraft();
+assert.strictEqual(renderOnboardingWizardModal(), '', 'New household lands directly on Starter Dashboard without duplicate wizard');
+
+// Context-aware 2-step [tier, companion] wizard for a hero with profile configured but tier/companion pending
+state.selectedHero.hasCompletedOnboarding = false;
+state.selectedHero.hasChosenStarterPet = false;
+state.selectedHero.unlockedPetIds = [];
+state.selectedHero.activePetId = null;
+state.selectedHero.onboardingProfileConfigured = true;
+state.selectedHero.onboardingTierConfigured = false;
+state.heroes[0].hasCompletedOnboarding = false;
+state.heroes[0].hasChosenStarterPet = false;
+state.heroes[0].unlockedPetIds = [];
+state.heroes[0].activePetId = null;
+state.heroes[0].onboardingProfileConfigured = true;
+state.heroes[0].onboardingTierConfigured = false;
+state.hasCompletedOnboarding = false;
+store.saveState();
+assert.deepStrictEqual(getOnboardingWizardSteps(state.selectedHero), ['tier', 'companion'], 'Profile-configured hero gets 2-step [tier, companion] wizard');
 
 resetOnboardingWizardDraft();
 const householdWizardHtml = renderOnboardingWizardModal();
-assert.ok(householdWizardHtml.includes('data-onboarding-step="tier"'), 'Household-created hero starts directly on Learning Tier');
+assert.ok(householdWizardHtml.includes('data-onboarding-step="tier"'), 'Profile-configured hero starts directly on Learning Tier');
 assert.ok(!householdWizardHtml.includes('>Hero Name<'), 'Skipped Hero Name step is omitted from progress bar');
 assert.ok(householdWizardHtml.includes('id="onboarding-hero-summary"'), 'Hero summary pill renders on skipped-step screen');
 assert.ok(householdWizardHtml.includes('Maya'), 'Hero summary pill shows child name');
@@ -267,7 +288,7 @@ assert.strictEqual(state.selectedHero.activePetId, null, 'Reload before completi
 resetOnboardingWizardDraft();
 const reloadedWizardHtml = renderOnboardingWizardModal();
 assert.ok(reloadedWizardHtml.includes('data-onboarding-step="tier"'), 'Reload reopens wizard at Learning Tier');
-console.log('  ✅ PASS: Acceptance Criteria 1 & 2 — Household setup starts at Learning Tier with summary pill & survives reload');
+console.log('  ✅ PASS: Acceptance Criteria 1 & 2 — Single-pass household setup & 2-step Learning Tier wizard with summary pill verified');
 
 // 9. AC 3: Single-pet invariant during starter adoption
 store.completeOnboarding({
@@ -334,7 +355,7 @@ KID_AVATARS.forEach((av) => {
   assert.ok(step1Html.includes(`aria-label="${av.label}"`), `Step 1 must render preset avatar: ${av.label}`);
 });
 assert.ok(step1Html.includes('aria-pressed="true"'), 'Active avatar is marked aria-pressed="true"');
-assert.strictEqual(Object.keys(store.getState()).length, 78, 'Store state still preserves exact 78 top-level keys');
+assert.strictEqual(Object.keys(store.getState()).length, 77, 'Store state still preserves exact 77 top-level keys');
 console.log('  ✅ PASS: Acceptance Criterion 6 — Step 1 renders all 9 preset avatars with active selection');
 
 console.log('\n🎉 ALL ONBOARDING & INLINE PROFILE EDITING TESTS PASSED!\n');
