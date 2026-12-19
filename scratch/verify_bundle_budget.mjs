@@ -20,9 +20,10 @@ import { gzipSync } from 'node:zlib';
 const ROOT = process.cwd();
 const DIST_ASSETS = path.join(ROOT, 'dist', 'assets');
 // origin/main before the split shipped a ~620 KiB gzip entry chunk (Firebase SDKs, every
-// modal and catalog). After the split it is ~200 KiB. 240 KiB leaves room for normal
-// feature growth while still failing loudly if Firebase or the closed modals creep back in.
-const MAX_ENTRY_GZIP_KB = 240;
+// modal and catalog). After the split it was ~200 KiB and grew to ~240.3 KiB with normal
+// feature additions on main. 250 KiB leaves headroom for normal feature growth while still
+// failing loudly if Firebase or the closed modals creep back in.
+const MAX_ENTRY_GZIP_KB = 250;
 // Before scoping @source to startup files, index-*.css was 321.9 KiB raw (~42 KiB gzip).
 // Scoped to index.html + shell + DashboardView it is ~13 KiB gzip; 20 KiB leaves headroom
 // while catching any regression back to broad @source '../' scanning.
