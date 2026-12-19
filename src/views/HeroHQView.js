@@ -1,5 +1,3 @@
-import { renderPet3DViewer, initPet3DViewer } from '../components/Pet3DViewer.js';
-import { registerActiveCanvas } from '../utils/activeViewCanvasRegistry.js';
 import { store } from '../state/store.js';
 import { Sound } from '../audio/sfx.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
@@ -33,37 +31,102 @@ import { resolvePublicAssetUrl } from '../utils/assetUrl.js';
 import { setExplicitBossSelection } from './BattleView.js';
 import { renderIcon, renderIconButton } from '../utils/icon.js';
 
-// Local UI state for live previewing and interactive widgets
-let activePreviewItem = null;
+// Local UI state for interactive widgets and modals
 let selectedTrophyForModal = null;
 let isWeaponModalOpen = false;
 let isAllTrophiesShowcaseOpen = false;
+let targetPinSlot = null;
 let isHologramActive = false;
 let isNapping = false;
 let isBouncing = false;
 let napTimeout = null;
 let bounceTimeout = null;
+let greetingTimeout = null;
 let hasSpokenHQGreeting = false;
 
-export function renderHeroHQView() {
-  const state = store.getState();
-  const hero = state.selectedHero || {};
-  const baseHQ = store.getHeroHQ ? store.getHeroHQ(hero.id) : (hero.heroHQ || state.heroHQ);
+function safeAssetImageUrl(rawUrl, fallbackAsset = '') {
+  const fallback = fallbackAsset ? resolvePublicAssetUrl(fallbackAsset) : '';
+  if (!rawUrl || typeof rawUrl !== 'string') return fallback;
+  const validatedRaw = safeImageUrl(rawUrl, '');
+  if (!validatedRaw) return fallback;
+  return safeImageUrl(resolvePublicAssetUrl(validatedRaw), fallback);
+}
+
+function safeNumber(value, fallback = 0) {
+  const num = Number(value);
+  return Number.isFinite(num) ? num : fallback;
+}
+
+export function teardownHeroHQView() {
+  if (napTimeout) {
+    clearTimeout(napTimeout);
+    napTimeout = null;
+  }
+  if (bounceTimeout) {
+    clearTimeout(bounceTimeout);
+    bounceTimeout = null;
+  }
+  if (greetingTimeout) {
+    clearTimeout(greetingTimeout);
+    greetingTimeout = null;
+  }
+  isNapping = false;
+  isBouncing = false;
+  targetPinSlot = null;
+}
+
+export function resolveHeroHQViewModel(state = store.getState()) {
+  const safeState = state || {};
+  const hero = safeState.selectedHero || {};
+  const heroId = hero.id || null;
   const defaultHQ = createDefaultHeroHQ();
+  const baseHQ = typeof store.getHeroHQ === 'function' ? store.getHeroHQ(heroId) : (hero.heroHQ || safeState.heroHQ);
+  const stateHQ = safeState.heroHQ || {};
+
+  const equippedFurniture = {
+    ...defaultHQ.equippedFurniture,
+    ...(baseHQ?.placedFurniture || baseHQ?.equippedFurniture || {})
+  };
+
+  const featuredTrophyIds = Array.isArray(hero.featuredTrophyIds)
+    ? hero.featuredTrophyIds
+    : (Array.isArray(baseHQ?.featuredTrophyIds)
+      ? baseHQ.featuredTrophyIds
+      : (Array.isArray(stateHQ.featuredTrophyIds) ? stateHQ.featuredTrophyIds : defaultHQ.featuredTrophyIds));
+
   const heroHQ = {
     ...defaultHQ,
     ...(baseHQ || {}),
-    redecorateDrawerOpen: Boolean(state.heroHQ?.redecorateDrawerOpen),
-    redecorateActiveCategory: state.heroHQ?.redecorateActiveCategory || defaultHQ.redecorateActiveCategory,
-    equippedFurniture:
-      baseHQ?.placedFurniture ||
-      baseHQ?.equippedFurniture ||
-      defaultHQ.equippedFurniture
+    themeId: baseHQ?.activeTheme || baseHQ?.themeId || defaultHQ.themeId,
+    isNightMode: baseHQ?.isNightMode !== undefined ? Boolean(baseHQ.isNightMode) : Boolean(defaultHQ.isNightMode),
+    equippedFurniture,
+    featuredTrophyIds,
+    redecorateDrawerOpen: Boolean(stateHQ.redecorateDrawerOpen),
+    redecorateActiveCategory: stateHQ.redecorateActiveCategory || defaultHQ.redecorateActiveCategory || 'themes'
   };
 
-  const currentTheme = getHQTheme(heroHQ.themeId || heroHQ.activeTheme);
+  const rawBalance = typeof store.getHeroBalance === 'function'
+    ? store.getHeroBalance(heroId, 'HABIT_TOKENS')
+    : hero.coins;
+  const coins = Number(rawBalance ?? 0) || 0;
+
+  return {
+    hero,
+    heroId,
+    heroHQ,
+    coins,
+    equipped: equippedFurniture,
+    featuredTrophyIds
+  };
+}
+
+export function renderHeroHQView() {
+  const state = store.getState();
+  const viewModel = resolveHeroHQViewModel(state);
+  const { hero, heroHQ, coins, equipped, featuredTrophyIds } = viewModel;
+
+  const currentTheme = getHQTheme(heroHQ.themeId);
   const isNight = Boolean(heroHQ.isNightMode);
-  const coins = (store.getHeroBalance ? store.getHeroBalance(hero.id, 'HABIT_TOKENS') : hero.coins) ?? 0;
   const activePet = store.getActivePet ? store.getActivePet() : { id: '1', key: 'rex', name: 'Rex the T-Rex', shortName: 'Rex', avatar: 'assets/pets/rex.webp', emoji: '🦖' };
   const petLevel = store.getPetLevel ? store.getPetLevel(activePet.id) : 1;
   const petLevelData = getPetLevelData(petLevel);
@@ -81,12 +144,6 @@ export function renderHeroHQView() {
     return { ...slot, item, halo };
   });
 
-  // Resolve equipped items (applying live preview if active)
-  const equipped = { ...(heroHQ.equippedFurniture || {}) };
-  if (activePreviewItem && activePreviewItem.slot) {
-    equipped[activePreviewItem.slot] = activePreviewItem.id;
-  }
-
   const bedItem = getFurnitureItem(equipped.bed) || FURNITURE_ITEMS[0];
   const petLoungeItem = getFurnitureItem(equipped.petLounge) || FURNITURE_ITEMS[5];
   const deskItem = getFurnitureItem(equipped.desk) || FURNITURE_ITEMS[10];
@@ -94,11 +151,21 @@ export function renderHeroHQView() {
   const rugItem = getFurnitureItem(equipped.rug) || FURNITURE_ITEMS[20];
 
   const trophies = getTrophiesForDisplay(state);
-  const featuredTrophyIds = Array.isArray(heroHQ.featuredTrophyIds) ? heroHQ.featuredTrophyIds : ['rookie_hero_crest'];
   const featuredTrophies = [0, 1, 2, 3].map(slotIdx => {
     const tId = featuredTrophyIds[slotIdx];
     return tId ? trophies.find(t => t.id === tId) || null : null;
   });
+
+  const petReaction = isNapping ? 'napping' : (isBouncing ? 'bouncing' : 'idle');
+  const petReactionClass = isNapping ? 'hq-pet-napping' : (isBouncing ? 'hq-pet-bouncing' : '');
+  const petFigurineAnimClass = isNapping
+    ? 'hq-pet-napping'
+    : (isBouncing ? 'hq-pet-bouncing' : 'animate-float-gentle');
+  const petSpeechText = isNapping
+    ? 'Zzz... Power nap! 💤'
+    : (isBouncing
+      ? 'WHEEEE! Super bounce! ✨'
+      : (isNight ? 'Nighty night, Hero! 🌙' : `${escapeHtml(activePet.shortName || activePet.name)} is ready for action! ⚡`));
 
   const equippedWeapon = store.getEquippedHeroWeaponObject ? store.getEquippedHeroWeaponObject() : (store.getEquippedHeroWeapon ? store.getEquippedHeroWeapon(true) : null);
 
@@ -124,7 +191,7 @@ export function renderHeroHQView() {
             </span>
           </div>
           <h1 class="font-headline text-lg sm:text-xl font-black text-inverse-surface flex items-center gap-1.5">
-            ${currentTheme.name}
+            ${escapeHtml(currentTheme.name)}
           </h1>
         </div>
       </div>
@@ -151,7 +218,7 @@ export function renderHeroHQView() {
         <!-- Tokens Counter -->
         <div class="flex items-center gap-1 bg-surface-bright/90 px-3 py-1.5 rounded-2xl border border-amber-400/40 shadow-inner">
           <span class="text-sm">🪙</span>
-          <span class="font-headline text-xs font-black text-amber-300">${coins}</span>
+          <span class="font-headline text-xs font-black text-amber-300">${safeNumber(coins, 0)}</span>
         </div>
       </div>
     </div>
@@ -171,13 +238,6 @@ export function renderHeroHQView() {
         <div class="absolute -top-12 inset-x-0 h-40 bg-radial from-indigo-500/20 via-transparent to-transparent blur-xl"></div>
       </div>
 
-      <!-- Live Preview Banner if Active -->
-      ${activePreviewItem ? `
-        <div class="absolute top-3 left-1/2 -translate-x-1/2 z-40 bg-amber-400 text-slate-950 px-4 py-1.5 rounded-full font-headline text-xs font-black flex items-center gap-2 shadow-lg animate-bounce border-2 border-white">
-          <span>👀 Live Preview: ${activePreviewItem.name}</span>
-          <button id="hq-cancel-preview-btn" class="bg-black/20 hover:bg-black/40 text-black px-2 py-0.5 rounded-md text-[10px] uppercase font-black">Cancel</button>
-        </div>
-      ` : ''}
 
       <!-- Back Wall: 3D Trophy Showcase & Spotlights -->
       <div class="relative z-10 w-full px-4 pt-4 pb-2 flex flex-col gap-2">
@@ -199,27 +259,27 @@ export function renderHeroHQView() {
           ${featuredTrophies.map((trophy, idx) => {
             if (trophy) {
               return `
-                <button type="button" class="btn-reset no-squish group relative flex flex-col items-center cursor-pointer transition-transform hover:scale-105 rounded-2xl" data-inspect-trophy-id="${trophy.id}" aria-label="Inspect trophy ${escapeHtml(trophy.title)}">
+                <button type="button" class="btn-reset no-squish group relative flex flex-col items-center cursor-pointer transition-transform hover:scale-105 rounded-2xl" data-inspect-trophy-id="${escapeHtml(trophy.id)}" aria-label="Inspect trophy ${escapeHtml(trophy.title)}">
                   <!-- Spotlight Beam -->
                   <div class="absolute -top-4 w-10 sm:w-12 h-16 bg-linear-to-b from-yellow-300/20 to-transparent blur-[2px] pointer-events-none rounded-full"></div>
                   <!-- Trophy 3D Icon & Pedestal -->
-                  <div class="w-11 h-11 sm:w-14 sm:h-14 rounded-2xl bg-linear-to-br ${trophy.iconColor} p-0.5 shadow-[0_0_15px_rgba(234,179,8,0.4)] border-2 border-yellow-200 flex items-center justify-center text-xl sm:text-3xl animate-pulse">
-                    ${trophy.emoji}
+                  <div class="w-11 h-11 sm:w-14 sm:h-14 rounded-2xl bg-linear-to-br ${escapeHtml(trophy.iconColor)} p-0.5 shadow-[0_0_15px_rgba(234,179,8,0.4)] border-2 border-yellow-200 flex items-center justify-center text-xl sm:text-3xl animate-pulse">
+                    ${escapeHtml(trophy.emoji)}
                   </div>
                   <!-- Mini Plaque -->
                   <div class="mt-1.5 px-1 sm:px-2 py-0.5 rounded-lg bg-black/60 border border-yellow-400/40 text-[8px] sm:text-[10px] font-black text-amber-200 text-center truncate max-w-[65px] sm:max-w-[85px]">
-                    ${trophy.title}
+                    ${escapeHtml(trophy.title)}
                   </div>
                   <span class="text-[7px] sm:text-[8px] text-white/60 font-bold uppercase tracking-widest mt-0.5">Trophy #${idx + 1}</span>
                 </button>
               `;
             } else {
               return `
-                <button type="button" class="btn-reset no-squish flex flex-col items-center justify-center cursor-pointer opacity-70 hover:opacity-100 transition-opacity rounded-2xl" data-pin-slot="${idx}" aria-label="Empty trophy spotlight slot ${idx + 1}">
-                  <div class="w-11 h-11 sm:w-14 sm:h-14 rounded-2xl bg-white/5 border-2 border-dashed border-white/20 flex flex-col items-center justify-center text-white/50 hover:border-amber-400 hover:text-amber-300 transition-colors">
+                <button type="button" class="btn-reset no-squish flex flex-col items-center justify-center cursor-pointer opacity-80 hover:opacity-100 transition-opacity rounded-2xl min-w-[44px] min-h-[44px]" data-pin-slot="${idx}" aria-label="Pin a trophy to spotlight slot ${idx + 1}">
+                  <div class="w-11 h-11 sm:w-14 sm:h-14 rounded-2xl bg-amber-500/10 border-2 border-dashed border-amber-400/50 flex flex-col items-center justify-center text-amber-300/80 hover:border-amber-300 hover:bg-amber-500/20 hover:text-amber-200 transition-colors">
                     ${renderIcon('add', { className: 'text-base sm:text-xl' })}
                   </div>
-                  <span class="text-[8px] sm:text-[9px] text-white/40 font-black mt-1 uppercase">Trophy #${idx + 1}</span>
+                  <span class="text-[8px] sm:text-[9px] text-amber-200/80 font-black mt-1 uppercase">Trophy #${idx + 1}</span>
                 </button>
               `;
             }
@@ -272,24 +332,26 @@ export function renderHeroHQView() {
               ${renderGearSlotTile(gearSlotDefinitions[1])}
             </div>
 
-            <!-- Center: Elevated 3D Figurine Companion Pedestal -->
-            <button type="button" id="hq-roaming-pet" class="btn-reset no-squish flex flex-col items-center cursor-pointer transition-transform hover:scale-105 group select-none rounded-3xl" title="${escapeHtml(activePet.name)} - Tap to cuddle!" aria-label="${escapeHtml(activePet.name)} - Tap to cuddle">
+            <!-- Center: Elevated 2D Figurine Companion Pedestal -->
+            <button type="button" id="hq-roaming-pet" data-pet-reaction="${petReaction}" class="btn-reset no-squish flex flex-col items-center cursor-pointer transition-transform hover:scale-105 group select-none rounded-3xl ${petReactionClass}" title="${escapeHtml(activePet.name)} - Tap to cuddle!" aria-label="${escapeHtml(activePet.name)} - Tap to cuddle">
               <!-- Speech Bubble -->
-              <div class="mb-1.5 bg-surface-container-highest/95 backdrop-blur-md text-on-surface text-[10px] sm:text-xs font-black px-3 py-1 rounded-full shadow-lg border-2 border-emerald-400 animate-bounce flex items-center gap-1.5 z-10">
-                <span>🐾</span>
-                <span>${isNight ? 'Nighty night, Hero! 🌙' : `${escapeHtml(activePet.shortName || activePet.name)} is ready for action! ⚡`}</span>
+              <div class="mb-1.5 bg-surface-container-highest/95 backdrop-blur-md text-on-surface text-[10px] sm:text-xs font-black px-3 py-1 rounded-full shadow-lg border-2 ${isNapping ? 'border-indigo-400' : isBouncing ? 'border-amber-400' : 'border-emerald-400'} animate-bounce flex items-center gap-1.5 z-10">
+                <span>${isNapping ? '💤' : isBouncing ? '✨' : '🐾'}</span>
+                <span>${petSpeechText}</span>
               </div>
 
               <!-- Figurine & Pedestal Glow -->
               <div class="relative w-32 h-32 sm:w-40 sm:h-40 flex items-center justify-center">
                 <!-- Radial Pedestal Beam Aura -->
-                <div class="absolute inset-0 bg-radial from-emerald-400/30 via-cyan-400/10 to-transparent rounded-full blur-md animate-pulse"></div>
+                <div class="absolute inset-0 bg-radial ${isNapping ? 'from-indigo-400/35 via-purple-400/15' : isBouncing ? 'from-amber-400/40 via-emerald-400/20' : 'from-emerald-400/30 via-cyan-400/10'} to-transparent rounded-full blur-md animate-pulse"></div>
+                ${isNapping ? '<span class="absolute -top-2 right-1 text-lg animate-bounce pointer-events-none">💤</span>' : ''}
+                ${isBouncing ? '<span class="absolute -top-2 -left-1 text-lg animate-ping pointer-events-none">✨</span><span class="absolute top-2 -right-1 text-base animate-bounce pointer-events-none">⭐</span>' : ''}
                 
-                <!-- 3D Chunky Figurine Image -->
-                <img 
-                  src="${resolvePublicAssetUrl(activePet.avatar || `assets/pets/${activePet.key || 'rex'}.webp`)}" 
+                <!-- 2D Chunky Figurine Image -->
+                <img
+                  src="${escapeHtml(safeAssetImageUrl(activePet.avatar || `assets/pets/${activePet.key || 'rex'}.webp`, 'assets/pets/rex.webp'))}"
                   alt="${escapeHtml(activePet.name)}"
-                  class="w-28 h-28 sm:w-36 sm:h-36 object-contain drop-shadow-[0_12px_24px_rgba(0,0,0,0.7)] animate-float-gentle transition-transform group-hover:scale-110"
+                  class="w-28 h-28 sm:w-36 sm:h-36 object-contain drop-shadow-[0_12px_24px_rgba(0,0,0,0.7)] ${petFigurineAnimClass} transition-transform group-hover:scale-110"
                 />
 
                 <!-- Pedestal Ring Base -->
@@ -300,14 +362,14 @@ export function renderHeroHQView() {
 
               <!-- Pet Name & Level Pill -->
               <div class="mt-2 flex items-center gap-1.5 bg-surface-container-lowest/90 border border-white/20 px-3 py-1 rounded-full shadow-md">
-                <span class="text-xs">${activePet.emoji || '🐾'}</span>
+                <span class="text-xs">${escapeHtml(activePet.emoji || '🐾')}</span>
                 <span class="font-headline text-xs font-black text-white">${escapeHtml(activePet.name)}</span>
                 <span class="text-[10px] font-black px-2 py-0.5 rounded-full ${petLevelData.badgeColor}">
-                  Lv.${petLevel}
+                  Lv.${safeNumber(petLevel, 1)}
                 </span>
               </div>
               <span class="text-[9px] font-bold text-amber-300 mt-0.5 drop-shadow-sm">
-                ${petStatBonus.label} ${activePet.habitBonus ? `• ${activePet.habitBonus.split(':')[0]}` : ''}
+                ${escapeHtml(petStatBonus.label)} ${activePet.habitBonus ? `• ${escapeHtml(String(activePet.habitBonus).split(':')[0])}` : ''}
               </span>
             </button>
 
@@ -332,19 +394,19 @@ export function renderHeroHQView() {
             <div class="text-[11px] font-bold space-y-1">
               <div class="flex justify-between">
                 <span>🔥 Brushing Streak:</span>
-                <span class="font-black text-amber-300">${brushStreak} Days</span>
+                <span class="font-black text-amber-300">${safeNumber(brushStreak, 0)} Days</span>
               </div>
               <div class="flex justify-between">
                 <span>🛡️ Chores Mastered:</span>
-                <span class="font-black text-emerald-300">${choresDone} Done</span>
+                <span class="font-black text-emerald-300">${safeNumber(choresDone, 0)} Done</span>
               </div>
               <div class="flex justify-between">
                 <span>🏆 Trophies Displayed:</span>
-                <span class="font-black text-yellow-300">${totalTrophies} Cups</span>
+                <span class="font-black text-yellow-300">${safeNumber(totalTrophies, 0)} Cups</span>
               </div>
               <div class="flex justify-between">
                 <span>🪙 Habit Tokens:</span>
-                <span class="font-black text-cyan-300">${coins}</span>
+                <span class="font-black text-cyan-300">${safeNumber(coins, 0)}</span>
               </div>
             </div>
             <div class="text-[9px] bg-cyan-900/50 p-1.5 rounded-xl text-center text-cyan-100 font-bold">
@@ -370,14 +432,14 @@ export function renderHeroHQView() {
                   ${renderInlineModel(bedItem, { controls: false })}
                 ` : `
                   <div class="text-3xl sm:text-4xl transition-transform group-hover:scale-110">
-                    ${bedItem.icon || bedItem.emoji}
+                    ${escapeHtml(bedItem.icon || bedItem.emoji)}
                   </div>
                 `}
                 <div class="text-[10px] font-headline font-black text-inverse-surface truncate w-full mt-1">
                   ${escapeHtml(bedItem.name)}
                 </div>
                 <span class="text-[9px] text-primary font-bold bg-primary/10 px-2 py-0.5 rounded-md mt-0.5">
-                  ${isNapping ? 'Snoozing... 💤' : bedItem.actionPrompt || 'Take a Snooze'}
+                  ${isNapping ? 'Snoozing... 💤' : escapeHtml(bedItem.actionPrompt || 'Take a Snooze')}
                 </span>
               </div>
             </button>
@@ -392,14 +454,14 @@ export function renderHeroHQView() {
                   ${renderInlineModel(petLoungeItem, { controls: false })}
                 ` : `
                   <div class="text-3xl sm:text-4xl transition-transform group-hover:scale-110 ${isBouncing ? 'animate-spin' : ''}">
-                    ${petLoungeItem.icon || petLoungeItem.emoji}
+                    ${escapeHtml(petLoungeItem.icon || petLoungeItem.emoji)}
                   </div>
                 `}
                 <div class="text-[10px] font-headline font-black text-inverse-surface truncate w-full mt-1">
                   ${escapeHtml(petLoungeItem.name)}
                 </div>
                 <span class="text-[9px] text-amber-400 font-bold bg-amber-500/10 px-2 py-0.5 rounded-md mt-0.5">
-                  ${isBouncing ? 'SUPER BOING!' : petLoungeItem.actionPrompt || 'Bounce & Play'}
+                  ${isBouncing ? 'SUPER BOING!' : escapeHtml(petLoungeItem.actionPrompt || 'Bounce & Play')}
                 </span>
               </div>
             </button>
@@ -411,14 +473,14 @@ export function renderHeroHQView() {
                   ${renderInlineModel(deskItem, { controls: false })}
                 ` : `
                   <div class="text-3xl sm:text-4xl transition-transform group-hover:scale-110 ${isHologramActive ? 'animate-pulse' : ''}">
-                    ${deskItem.icon || deskItem.emoji}
+                    ${escapeHtml(deskItem.icon || deskItem.emoji)}
                   </div>
                 `}
                 <div class="text-[10px] font-headline font-black text-inverse-surface truncate w-full mt-1">
                   ${escapeHtml(deskItem.name)}
                 </div>
                 <span class="text-[9px] text-cyan-400 font-bold bg-cyan-500/10 px-2 py-0.5 rounded-md mt-0.5">
-                  ${isHologramActive ? 'Holo Active 🌐' : deskItem.actionPrompt || 'Hologram Globe'}
+                  ${isHologramActive ? 'Holo Active 🌐' : escapeHtml(deskItem.actionPrompt || 'Hologram Globe')}
                 </span>
               </div>
             </button>
@@ -427,7 +489,7 @@ export function renderHeroHQView() {
             <button type="button" id="hq-slot-decor" class="btn-reset no-squish flex flex-col items-center cursor-pointer group transition-transform hover:-translate-y-1 w-full rounded-3xl" title="${escapeHtml(decorItem.name)} - Tap to toggle nightlight!" aria-label="${escapeHtml(decorItem.name)} - ${isNight ? 'Turn Day' : 'Toggle Night Starlight'}">
               <div class="relative w-full max-w-[140px] h-28 sm:h-32 rounded-3xl bg-surface-container/80 backdrop-blur-xs border-2 ${isNight ? 'border-yellow-400 shadow-[0_0_25px_rgba(250,204,21,0.5)]' : 'border-white/30'} flex flex-col items-center justify-center p-2 text-center group-hover:border-yellow-400 transition-all">
                 ${decorItem.modelUrl ? renderInlineModel(decorItem, { controls: false }) : `<div class="text-3xl sm:text-4xl transition-transform group-hover:scale-110 animate-pulse">
-                  ${decorItem.icon || decorItem.emoji}
+                  ${escapeHtml(decorItem.icon || decorItem.emoji)}
                 </div>`}
                 <div class="text-[10px] font-headline font-black text-inverse-surface truncate w-full mt-1">
                   ${escapeHtml(decorItem.name)}
@@ -491,7 +553,7 @@ function renderDentalBadgesAndCleanseAlbumSection(state, hero) {
             const isUnlocked = unlockedBadges.has(badge.id);
             return `
               <div class="rounded-2xl p-2.5 border ${isUnlocked ? 'bg-cyan-950/50 border-cyan-400/70 shadow-[0_0_12px_rgba(34,211,238,0.2)]' : 'bg-surface-container-low border-dashed border-outline-variant'} flex flex-col items-center text-center gap-1">
-                <span class="text-2xl">${badge.icon || '🏅'}</span>
+                <span class="text-2xl">${escapeHtml(badge.icon || '🏅')}</span>
                 <span class="font-headline text-[11px] font-black ${isUnlocked ? 'text-cyan-200' : 'text-on-surface-variant'} leading-tight">${escapeHtml(badge.title || badge.name)}</span>
                 <span class="text-[9px] text-on-surface-variant line-clamp-2">${escapeHtml(badge.desc)}</span>
                 <span class="text-[8px] font-black uppercase px-2 py-0.5 rounded-full mt-auto ${isUnlocked ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/40' : 'bg-slate-800 text-slate-300 border border-slate-700'}">
@@ -520,25 +582,28 @@ function renderDentalBadgesAndCleanseAlbumSection(state, hero) {
           ${HYGIENE_BOSSES.map(boss => {
             const entry = album[boss.id] || null;
             const isCleansed = Boolean(entry && entry.cleansedCount > 0);
-            const imgSrc = resolvePublicAssetUrl(isCleansed ? (boss.cleansedImage || boss.image) : boss.image);
+            const imgSrc = safeAssetImageUrl(
+              isCleansed ? (boss.cleansedImage || boss.image) : boss.image,
+              isCleansed ? '/assets/bosses/sugar_bandit_cleansed.jpg' : '/assets/bosses/sugar_bandit.jpg'
+            );
             const bestMs = entry?.bestSpeedScrubMs;
-            const bestSecStr = (typeof bestMs === 'number' && bestMs > 0)
+            const bestSecStr = (typeof bestMs === 'number' && Number.isFinite(bestMs) && bestMs > 0)
               ? `${(bestMs / 1000).toFixed(1)}s (${bestMs}ms)`
               : null;
-            const bestMult = entry?.bestSpeedScrubMultiplier || 1;
+            const bestMult = safeNumber(entry?.bestSpeedScrubMultiplier, 1);
 
             return `
               <div class="rounded-2xl p-3 border ${isCleansed ? 'bg-emerald-950/35 border-emerald-400/60' : 'bg-surface-container-low/60 border-white/10'} flex items-center justify-between gap-2.5">
                 <div class="flex items-center gap-2.5 min-w-0">
                   <div class="w-12 h-12 rounded-xl overflow-hidden border-2 ${isCleansed ? 'border-emerald-400' : 'border-slate-700'} bg-slate-900 shrink-0 flex items-center justify-center">
-                    <img src="${imgSrc}" alt="${escapeHtml(isCleansed ? boss.cleansedTitle : boss.name)}" class="w-full h-full object-cover" />
+                    <img src="${escapeHtml(imgSrc)}" alt="${escapeHtml(isCleansed ? (boss.cleansedTitle || boss.name) : boss.name)}" class="w-full h-full object-cover" />
                   </div>
                   <div class="flex flex-col min-w-0">
                     <span class="font-headline text-xs font-black text-white truncate">
-                      ${escapeHtml(isCleansed ? boss.cleansedTitle : boss.name)}
+                      ${escapeHtml(isCleansed ? (boss.cleansedTitle || boss.name) : boss.name)}
                     </span>
                     <span class="text-[10px] text-amber-300 font-bold truncate">
-                      ${escapeHtml(boss.name)} ${isCleansed ? `• Cleansed ${entry.cleansedCount}x` : '• Not Yet Cleansed'}
+                      ${escapeHtml(boss.name)} ${isCleansed ? `• Cleansed ${safeNumber(entry.cleansedCount, 0)}x` : '• Not Yet Cleansed'}
                     </span>
                     ${isCleansed && bestSecStr ? `
                       <span class="text-[9px] text-cyan-300 font-black">
@@ -547,7 +612,7 @@ function renderDentalBadgesAndCleanseAlbumSection(state, hero) {
                     ` : ''}
                   </div>
                 </div>
-                <button data-rematch-boss-id="${boss.id}" data-boss-id="${boss.id}" class="hq-cleanse-rematch-btn shrink-0 bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-headline text-[10px] font-black px-2.5 py-1.5 rounded-xl border border-cyan-200 shadow-xs active:scale-95 cursor-pointer">
+                <button data-rematch-boss-id="${escapeHtml(boss.id)}" data-boss-id="${escapeHtml(boss.id)}" class="hq-cleanse-rematch-btn shrink-0 bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-headline text-[10px] font-black px-2.5 py-1.5 rounded-xl border border-cyan-200 shadow-xs active:scale-95 cursor-pointer">
                   ⚔️ Rematch
                 </button>
               </div>
@@ -560,16 +625,9 @@ function renderDentalBadgesAndCleanseAlbumSection(state, hero) {
 }
 
 function renderRedecorateDrawer(state) {
-  const scopedHQ = store.getHeroHQ ? store.getHeroHQ(state.selectedHero?.id) : (state.selectedHero?.heroHQ || state.heroHQ || {});
-  const heroHQ = {
-    ...(scopedHQ || {}),
-    redecorateDrawerOpen: Boolean(state.heroHQ?.redecorateDrawerOpen),
-    redecorateActiveCategory: state.heroHQ?.redecorateActiveCategory || 'themes'
-  };
+  const viewModel = resolveHeroHQViewModel(state);
+  const { heroHQ, coins } = viewModel;
   const activeCategory = heroHQ.redecorateActiveCategory || 'themes';
-  const unlockedIds = new Set(heroHQ.unlockedFurnitureIds || []);
-  const equipped = heroHQ.equippedFurniture || heroHQ.placedFurniture || {};
-  const coins = state.selectedHero?.coins || 0;
 
   return `
   <div id="hq-redecorate-backdrop" class="fixed inset-0 bg-black/60 backdrop-blur-xs z-50 flex flex-col justify-end animate-fade-in">
@@ -592,7 +650,7 @@ function renderRedecorateDrawer(state) {
         <div class="flex items-center gap-3">
           <div class="flex items-center gap-1.5 bg-surface-bright px-3 py-1.5 rounded-2xl border border-amber-400/40">
             <span class="text-base">🪙</span>
-            <span class="font-headline text-sm font-black text-amber-300">${coins}</span>
+            <span class="font-headline text-sm font-black text-amber-300">${safeNumber(coins, 0)}</span>
           </div>
           ${renderIconButton({ icon: 'close', label: 'Close Redecorate', id: 'hq-close-redecorate-btn', className: 'bg-surface-bright hover:bg-surface-container-highest text-on-surface p-2 rounded-2xl border border-surface-container-highest chunky-btn-sm', iconClass: 'text-lg' })}
         </div>
@@ -625,7 +683,7 @@ function renderRedecorateDrawer(state) {
 
       <!-- Items Grid -->
       <div id="hq-cat-tabpanel-${escapeHtml(activeCategory)}" role="tabpanel" aria-labelledby="hq-cat-tab-${escapeHtml(activeCategory)}" class="overflow-y-auto max-h-[50vh] pr-1 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-        ${activeCategory === 'themes' ? renderThemesGrid(heroHQ) : renderFurnitureGrid(activeCategory, heroHQ, coins)}
+        ${activeCategory === 'themes' ? renderThemesGrid(heroHQ) : renderFurnitureGrid(activeCategory, viewModel)}
       </div>
 
     </div>
@@ -642,31 +700,31 @@ function renderThemesGrid(heroHQ) {
       <div class="p-4 rounded-3xl border-2 ${isEquipped ? 'border-primary bg-primary/10 shadow-[0_0_15px_rgba(46,204,113,0.3)]' : 'border-surface-container-highest bg-surface-bright/60'} flex flex-col justify-between gap-3">
         <div class="flex items-start gap-3">
           <div class="text-3xl p-2.5 rounded-2xl bg-surface-container border border-white/10">
-            ${theme.emoji}
+            ${escapeHtml(theme.emoji)}
           </div>
           <div class="flex-1 min-w-0">
             <div class="flex items-center gap-1.5">
               <h4 class="font-headline text-sm font-black text-inverse-surface truncate">
-                ${theme.shortName}
+                ${escapeHtml(theme.shortName)}
               </h4>
               ${isEquipped ? '<span class="bg-primary text-on-primary text-[9px] font-black px-2 py-0.5 rounded-full">ACTIVE</span>' : ''}
             </div>
             <p class="text-xs text-on-surface-variant line-clamp-2 mt-0.5">
-              ${theme.desc}
+              ${escapeHtml(theme.desc)}
             </p>
           </div>
         </div>
 
         <div class="flex items-center justify-between pt-1 border-t border-white/5">
           <span class="text-[10px] uppercase font-black tracking-wider text-primary">
-            ${theme.bannerBadge}
+            ${escapeHtml(theme.bannerBadge)}
           </span>
           ${isEquipped ? `
             <button class="bg-surface-container text-primary text-xs font-black px-3.5 py-1.5 rounded-xl border border-primary/40 cursor-default" disabled>
               Equipped ✅
             </button>
           ` : `
-            <button class="hq-select-theme-btn bg-primary hover:bg-primary/90 text-on-primary text-xs font-black px-4 py-1.5 rounded-xl shadow-sm chunky-btn-sm" data-theme-id="${theme.id}">
+            <button class="hq-select-theme-btn bg-primary hover:bg-primary/90 text-on-primary text-xs font-black px-4 py-1.5 rounded-xl shadow-sm chunky-btn-sm" data-theme-id="${escapeHtml(theme.id)}">
               Apply Theme 🪄
             </button>
           `}
@@ -676,9 +734,12 @@ function renderThemesGrid(heroHQ) {
   }).join('');
 }
 
-function renderFurnitureGrid(slotId, heroHQ, userCoins) {
+function renderFurnitureGrid(slotId, viewModel) {
   const items = getFurnitureForSlot(slotId);
-  const selectedHeroId = store.getState().selectedHero?.id || null;
+  const resolved = viewModel && viewModel.heroHQ ? viewModel : resolveHeroHQViewModel(store.getState());
+  const selectedHeroId = resolved.heroId;
+  const heroHQ = resolved.heroHQ;
+  const userCoins = resolved.coins;
   const unlocked = new Set(heroHQ.unlockedFurnitureIds || []);
   const equippedId = heroHQ.equippedFurniture?.[slotId];
 
@@ -687,13 +748,15 @@ function renderFurnitureGrid(slotId, heroHQ, userCoins) {
     const isUnlocked = store.isHQFurnitureOwnedByHero
       ? store.isHQFurnitureOwnedByHero(selectedHeroId, item.id)
       : unlocked.has(item.id);
-    const canAfford = userCoins >= item.costCoins;
+    const costCoins = safeNumber(item.costCoins, 0);
+    const canAfford = safeNumber(userCoins, 0) >= costCoins;
+    const safeThumb = item.thumbnail ? safeImageUrl(item.thumbnail, '') : '';
 
     return `
       <div class="p-4 rounded-3xl border-2 ${isEquipped ? 'border-emerald-400 bg-emerald-500/10 shadow-[0_0_15px_rgba(16,185,129,0.3)]' : 'border-surface-container-highest bg-surface-bright/60'} flex flex-col justify-between gap-3">
         <div class="flex items-start gap-3">
           <div class="text-3xl p-2.5 rounded-2xl bg-surface-container border border-white/10 w-14 h-14 flex items-center justify-center shrink-0">
-            ${item.thumbnail ? `<img src="${escapeHtml(safeImageUrl(item.thumbnail))}" alt="" loading="lazy" class="w-full h-full object-contain" />` : (item.icon || item.emoji)}
+            ${safeThumb ? `<img src="${escapeHtml(safeThumb)}" alt="" loading="lazy" class="w-full h-full object-contain" />` : escapeHtml(item.icon || item.emoji)}
           </div>
           <div class="flex-1 min-w-0">
             <div class="flex items-center gap-1.5">
@@ -711,9 +774,9 @@ function renderFurnitureGrid(slotId, heroHQ, userCoins) {
         <!-- Action / Unlock Section -->
         <div class="flex items-center justify-between pt-1 border-t border-white/5">
           <div class="flex items-center gap-1">
-            ${item.costCoins > 0 ? `
+            ${costCoins > 0 ? `
               <span class="text-xs">🪙</span>
-              <span class="font-headline text-xs font-black text-amber-300">${item.costCoins}</span>
+              <span class="font-headline text-xs font-black text-amber-300">${escapeHtml(costCoins)}</span>
             ` : `
               <span class="text-[10px] font-black uppercase text-emerald-400">Starter Free</span>
             `}
@@ -725,11 +788,11 @@ function renderFurnitureGrid(slotId, heroHQ, userCoins) {
                 Equipped ✅
               </button>
             ` : isUnlocked ? `
-              <button class="hq-equip-item-btn btn-accent-primary text-xs font-black px-4 py-1.5 rounded-xl shadow-sm chunky-btn-sm" data-slot="${item.slot}" data-item-id="${item.id}">
+              <button class="hq-equip-item-btn btn-accent-primary text-xs font-black px-4 py-1.5 rounded-xl shadow-sm chunky-btn-sm" data-slot="${escapeHtml(item.slot)}" data-item-id="${escapeHtml(item.id)}">
                 Place in Room 🪄
               </button>
             ` : `
-              <button class="hq-unlock-item-btn ${canAfford ? 'bg-amber-500 hover:bg-amber-400 text-slate-950' : 'bg-surface-container text-on-surface-variant opacity-60'} text-xs font-black px-3.5 py-1.5 rounded-xl border border-amber-400/40 flex items-center gap-1 chunky-btn-sm" data-item-id="${item.id}" ${!canAfford ? 'disabled' : ''}>
+              <button class="hq-unlock-item-btn ${canAfford ? 'bg-amber-500 hover:bg-amber-400 text-slate-950' : 'bg-surface-container text-on-surface-variant opacity-60'} text-xs font-black px-3.5 py-1.5 rounded-xl border border-amber-400/40 flex items-center gap-1 chunky-btn-sm" data-item-id="${escapeHtml(item.id)}" ${!canAfford ? 'disabled' : ''}>
                 <span>🪙</span> Unlock
               </button>
             `}
@@ -739,7 +802,7 @@ function renderFurnitureGrid(slotId, heroHQ, userCoins) {
         ${!isUnlocked && item.reqLabel ? `
           <div class="text-[10px] text-amber-300/90 font-bold bg-amber-500/10 px-2.5 py-1 rounded-xl flex items-center gap-1">
             ${renderIcon('lock', { className: 'text-xs' })}
-            <span>Milestone: ${item.reqLabel}</span>
+            <span>Milestone: ${escapeHtml(item.reqLabel)}</span>
           </div>
         ` : ''}
       </div>
@@ -748,11 +811,12 @@ function renderFurnitureGrid(slotId, heroHQ, userCoins) {
 }
 
 function renderAllTrophiesShowcaseModal(state, equippedWeapon) {
-  const heroHQ = state.heroHQ || {};
+  const { featuredTrophyIds } = resolveHeroHQViewModel(state);
   const trophies = getTrophiesForDisplay(state);
-  const featuredIds = heroHQ.featuredTrophyIds || ['rookie_hero_crest'];
+  const featuredIds = featuredTrophyIds || ['rookie_hero_crest'];
   const defeatedBossIds = store.getBossColosseumState?.()?.bossesDefeated || [];
   const bossTrophyCaseCount = HYGIENE_BOSSES.filter((b) => defeatedBossIds.includes(b.id)).length;
+  const isTargetingSlot = targetPinSlot !== null && targetPinSlot >= 0 && targetPinSlot < 4;
 
   return `
   <div id="hq-all-trophies-modal-backdrop" class="fixed inset-0 bg-black/80 backdrop-blur-md z-50 flex items-center justify-center p-3 sm:p-5 animate-fade-in font-body">
@@ -766,7 +830,7 @@ function renderAllTrophiesShowcaseModal(state, equippedWeapon) {
           </div>
           <div>
             <h3 class="font-headline text-lg sm:text-xl font-black text-inverse-surface flex items-center gap-2">
-              <span>Trophy Showcase & Spotlights</span>
+              <span>All Trophies Showcase</span>
               <span class="text-xs bg-amber-400/20 text-amber-300 border border-amber-400/40 px-2 py-0.5 rounded-full font-bold">
                 ${trophies.length} Earned
               </span>
@@ -774,8 +838,19 @@ function renderAllTrophiesShowcaseModal(state, equippedWeapon) {
             <p class="text-xs text-on-surface-variant font-medium">Spotlight pedestals, battle weapon, and earned achievements!</p>
           </div>
         </div>
-        ${renderIconButton({ icon: 'close', label: 'Close All Trophies', id: 'hq-close-all-trophies-btn', className: 'w-9 h-9 rounded-xl bg-surface-container hover:bg-surface-bright flex items-center justify-center text-white/70 hover:text-white border border-white/20 transition-colors', iconClass: 'text-lg' })}
+        ${renderIconButton({ icon: 'close', label: 'Close All Trophies', id: 'hq-close-all-trophies-btn', className: 'min-w-[44px] min-h-[44px] rounded-xl bg-surface-container hover:bg-surface-bright flex items-center justify-center text-white/70 hover:text-white border border-white/20 transition-colors', iconClass: 'text-lg' })}
       </div>
+
+      ${isTargetingSlot ? `
+      <!-- Amber Target Slot Banner -->
+      <div id="hq-pin-target-banner" class="px-4 py-3 rounded-2xl bg-amber-500/15 border border-amber-400/50 flex flex-wrap items-center justify-between gap-2">
+        <div class="flex items-center gap-2 text-amber-300">
+          ${renderIcon('push_pin', { className: 'text-lg' })}
+          <span class="font-headline text-sm font-black">Pinning to Spotlight Trophy #${targetPinSlot + 1}</span>
+        </div>
+        <span class="text-xs font-bold text-amber-100">Tap any trophy below to display it!</span>
+      </div>
+      ` : ''}
 
       <!-- HIGHLIGHT SLOT: Dedicated Equipped Combat Weapon -->
       <div class="bg-linear-to-r from-cyan-950/90 via-slate-900 to-blue-950/90 rounded-2xl p-4 border-2 border-cyan-400 shadow-[0_0_20px_rgba(6,182,212,0.3)] flex flex-col sm:flex-row items-center justify-between gap-3">
@@ -792,10 +867,10 @@ function renderAllTrophiesShowcaseModal(state, equippedWeapon) {
               <span class="text-[9px] bg-emerald-500/20 text-emerald-300 border border-emerald-400/40 px-1.5 py-0.2 rounded font-bold">Active in Battle</span>
             </div>
             <h4 class="font-headline text-base sm:text-lg font-black text-white truncate">
-              ${equippedWeapon?.title || 'Laser Toothbrush Saber'}
+              ${escapeHtml(equippedWeapon?.title || 'Laser Toothbrush Saber')}
             </h4>
             <p class="text-[11px] text-cyan-200/80 font-medium">
-              ${equippedWeapon?.description || 'Focus photon beams to scrub plaque villains with maximum power!'}
+              ${escapeHtml(equippedWeapon?.description || 'Focus photon beams to scrub plaque villains with maximum power!')}
             </p>
           </div>
         </div>
@@ -817,13 +892,13 @@ function renderAllTrophiesShowcaseModal(state, equippedWeapon) {
         <div class="grid grid-cols-4 sm:grid-cols-8 gap-2 pt-1">
           ${HYGIENE_BOSSES.map((boss) => {
             const isDefeated = defeatedBossIds.includes(boss.id);
-            const cleansedArt = boss.cleansedImage ? resolvePublicAssetUrl(boss.cleansedImage) : '';
+            const cleansedArt = boss.cleansedImage ? safeAssetImageUrl(boss.cleansedImage, '') : '';
             return `
               <div class="flex flex-col items-center gap-1 rounded-xl p-1.5 border ${isDefeated ? 'bg-emerald-950/60 border-emerald-400/50' : 'bg-white/5 border-white/15'}" title="${escapeHtml(boss.name)}">
                 <div class="w-10 h-10 sm:w-12 sm:h-12 rounded-xl overflow-hidden flex items-center justify-center ${isDefeated ? '' : 'grayscale opacity-40'} bg-slate-900/60">
                   ${cleansedArt
-                    ? `<img src="${cleansedArt}" alt="${escapeHtml(boss.name)}" class="w-full h-full object-cover" onerror="this.onerror=null; this.style.display='none';" />`
-                    : `<span class="text-xl">${isDefeated ? (boss.cleansedAvatar || boss.avatar || '✨') : '❓'}</span>`
+                    ? `<img src="${escapeHtml(cleansedArt)}" alt="${escapeHtml(boss.name)}" class="w-full h-full object-cover" onerror="this.onerror=null; this.style.display='none';" />`
+                    : `<span class="text-xl">${isDefeated ? escapeHtml(boss.cleansedAvatar || boss.avatar || '✨') : '❓'}</span>`
                   }
                 </div>
                 <span class="text-[7px] font-black text-center truncate max-w-[52px] ${isDefeated ? 'text-emerald-200' : 'text-white/40'}">
@@ -849,25 +924,26 @@ function renderAllTrophiesShowcaseModal(state, equippedWeapon) {
             const trophy = tId ? trophies.find(t => t.id === tId) : null;
             if (trophy) {
               return `
-                <button type="button" class="btn-reset no-squish flex flex-col items-center bg-white/5 border border-amber-400/40 rounded-xl p-1.5 cursor-pointer hover:border-amber-300 transition-colors hq-inspect-from-showcase-btn" data-trophy-id="${trophy.id}" aria-label="Inspect trophy ${escapeHtml(trophy.title)}">
-                  <span class="text-2xl">${trophy.emoji}</span>
-                  <span class="text-[8px] font-bold text-amber-200 truncate max-w-[50px] mt-0.5">${trophy.title}</span>
+                <button type="button" class="btn-reset no-squish flex flex-col items-center bg-white/5 border border-amber-400/40 rounded-xl p-1.5 cursor-pointer hover:border-amber-300 transition-colors hq-inspect-from-showcase-btn" data-trophy-id="${escapeHtml(trophy.id)}" aria-label="Inspect trophy ${escapeHtml(trophy.title)}">
+                  <span class="text-2xl">${escapeHtml(trophy.emoji)}</span>
+                  <span class="text-[8px] font-bold text-amber-200 truncate max-w-[50px] mt-0.5">${escapeHtml(trophy.title)}</span>
                   <span class="text-[7px] text-white/50 font-bold">#${slotIdx + 1}</span>
                 </button>
               `;
             } else {
+              const isTargeted = isTargetingSlot && targetPinSlot === slotIdx;
               return `
-                <div class="flex flex-col items-center bg-white/5 border border-dashed border-white/20 rounded-xl p-1.5 justify-center">
-                  <span class="text-xs text-white/40 font-bold">Empty</span>
-                  <span class="text-[7px] text-white/40 mt-1">#${slotIdx + 1}</span>
+                <div class="flex flex-col items-center ${isTargeted ? 'bg-amber-500/15 border-2 border-dashed border-amber-400' : 'bg-white/5 border border-dashed border-white/20'} rounded-xl p-1.5 justify-center">
+                  <span class="text-xs ${isTargeted ? 'text-amber-300' : 'text-white/40'} font-bold">${isTargeted ? 'Target' : 'Empty'}</span>
+                  <span class="text-[7px] ${isTargeted ? 'text-amber-200' : 'text-white/40'} mt-1">#${slotIdx + 1}</span>
                 </div>
               `;
             }
           }).join('')}
           <!-- 5th: Weapon Slot -->
           <button type="button" id="hq-showcase-weapon-pedestal-slot" class="btn-reset no-squish flex flex-col items-center bg-cyan-950/60 border border-cyan-400 rounded-xl p-1.5 cursor-pointer hover:border-cyan-200 transition-colors" title="Combat Weapon Slot" aria-label="Switch combat weapon: ${equippedWeapon ? escapeHtml(equippedWeapon.title) : 'Weapon'}">
-            <span class="text-2xl">${equippedWeapon?.icon || '⚔️'}</span>
-            <span class="text-[8px] font-bold text-cyan-200 truncate max-w-[50px] mt-0.5">${equippedWeapon?.title || 'Weapon'}</span>
+            <span class="text-2xl">${escapeHtml(equippedWeapon?.icon || '⚔️')}</span>
+            <span class="text-[8px] font-bold text-cyan-200 truncate max-w-[50px] mt-0.5">${escapeHtml(equippedWeapon?.title || 'Weapon')}</span>
             <span class="text-[7px] text-cyan-300 font-bold">Weapon 1/1</span>
           </button>
         </div>
@@ -881,19 +957,26 @@ function renderAllTrophiesShowcaseModal(state, equippedWeapon) {
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-h-[36vh] overflow-y-auto pr-1">
           ${trophies.map(trophy => `
             <div class="bg-surface-container border border-white/10 hover:border-amber-400/60 rounded-2xl p-3 flex items-center justify-between gap-2.5 transition-all">
-              <button type="button" class="btn-reset no-squish flex items-center gap-2.5 min-w-0 cursor-pointer hq-inspect-from-showcase-btn text-left flex-1 rounded-xl" data-trophy-id="${trophy.id}" aria-label="Inspect trophy ${escapeHtml(trophy.title)}">
-                <div class="w-12 h-12 rounded-xl bg-linear-to-br ${trophy.iconColor} border border-amber-200 flex items-center justify-center text-2xl shrink-0 shadow-sm">
-                  ${trophy.emoji}
+              <button type="button" class="btn-reset no-squish flex items-center gap-2.5 min-w-0 cursor-pointer hq-inspect-from-showcase-btn text-left flex-1 rounded-xl" data-trophy-id="${escapeHtml(trophy.id)}" aria-label="Inspect trophy ${escapeHtml(trophy.title)}">
+                <div class="w-12 h-12 rounded-xl bg-linear-to-br ${escapeHtml(trophy.iconColor)} border border-amber-200 flex items-center justify-center text-2xl shrink-0 shadow-sm">
+                  ${escapeHtml(trophy.emoji)}
                 </div>
                 <div class="flex flex-col min-w-0">
-                  <h5 class="font-headline text-sm font-black text-white truncate">${trophy.title}</h5>
-                  <span class="text-[10px] text-amber-300/90 font-bold">${trophy.category} • ${trophy.dateEarned}</span>
+                  <h5 class="font-headline text-sm font-black text-white truncate">${escapeHtml(trophy.title)}</h5>
+                  <span class="text-[10px] text-amber-300/90 font-bold">${escapeHtml(trophy.category)} • ${escapeHtml(trophy.dateEarned)}</span>
                 </div>
               </button>
-              <button type="button" class="hq-showcase-inspect-btn bg-surface-bright hover:bg-amber-400 hover:text-slate-950 text-white text-[11px] font-black px-2.5 py-1.5 rounded-xl border border-white/20 transition-all flex items-center gap-1 shrink-0" data-trophy-id="${trophy.id}">
-                ${renderIcon('visibility', { className: 'text-sm' })}
-                <span>Inspect</span>
-              </button>
+              ${isTargetingSlot ? `
+                <button type="button" class="hq-showcase-direct-pin-btn min-h-[44px] bg-amber-500 hover:bg-amber-400 text-slate-950 font-headline text-xs font-black px-3.5 py-2 rounded-xl shadow-sm active:scale-95 transition-all flex items-center gap-1 shrink-0" data-pin-trophy-id="${escapeHtml(trophy.id)}" data-target-slot="${targetPinSlot}" aria-label="Pin ${escapeHtml(trophy.title)} to Spotlight #${targetPinSlot + 1}">
+                  ${renderIcon('push_pin', { className: 'text-sm' })}
+                  <span>Pin to #${targetPinSlot + 1}</span>
+                </button>
+              ` : `
+                <button type="button" class="hq-showcase-inspect-btn min-h-[44px] bg-surface-bright hover:bg-amber-400 hover:text-slate-950 text-white text-[11px] font-black px-2.5 py-1.5 rounded-xl border border-white/20 transition-all flex items-center gap-1 shrink-0" data-trophy-id="${escapeHtml(trophy.id)}">
+                  ${renderIcon('visibility', { className: 'text-sm' })}
+                  <span>Inspect</span>
+                </button>
+              `}
             </div>
           `).join('')}
         </div>
@@ -905,8 +988,8 @@ function renderAllTrophiesShowcaseModal(state, equippedWeapon) {
 }
 
 function renderTrophyModal(trophy, state) {
-  const heroHQ = state.heroHQ || {};
-  const featuredIds = heroHQ.featuredTrophyIds || [];
+  const { featuredTrophyIds } = resolveHeroHQViewModel(state);
+  const featuredIds = featuredTrophyIds || [];
 
   return `
   <div id="hq-trophy-modal-backdrop" class="fixed inset-0 bg-black/70 backdrop-blur-md z-50 flex items-center justify-center p-4 animate-fade-in">
@@ -915,25 +998,25 @@ function renderTrophyModal(trophy, state) {
       <!-- Trophy 3D Icon & Glow -->
       <div class="relative">
         <div class="absolute -inset-3 bg-radial from-amber-400/40 via-transparent to-transparent rounded-full blur-md"></div>
-        <div class="relative w-24 h-24 rounded-3xl bg-linear-to-br ${trophy.iconColor} p-1 shadow-2xl border-4 border-amber-200 flex items-center justify-center text-6xl">
-          ${trophy.emoji}
+        <div class="relative w-24 h-24 rounded-3xl bg-linear-to-br ${escapeHtml(trophy.iconColor)} p-1 shadow-2xl border-4 border-amber-200 flex items-center justify-center text-6xl">
+          ${escapeHtml(trophy.emoji)}
         </div>
       </div>
 
       <div class="flex flex-col gap-1">
         <span class="text-[11px] font-black uppercase tracking-widest text-amber-400 font-headline">
-          ${trophy.category}
+          ${escapeHtml(trophy.category)}
         </span>
         <h3 class="font-headline text-xl sm:text-2xl font-black text-inverse-surface">
-          ${trophy.title}
+          ${escapeHtml(trophy.title)}
         </h3>
         <span class="text-xs text-on-surface-variant font-bold">
-          Achieved: ${trophy.dateEarned}
+          Achieved: ${escapeHtml(trophy.dateEarned)}
         </span>
       </div>
 
       <p class="text-sm text-on-surface font-medium bg-surface-bright/80 p-3.5 rounded-2xl border border-white/10">
-        ${trophy.lore}
+        ${escapeHtml(trophy.lore)}
       </p>
 
       <!-- Rex Spoken Voice Praise Box -->
@@ -942,12 +1025,12 @@ function renderTrophyModal(trophy, state) {
           <span class="text-xs font-headline font-black text-emerald-300 flex items-center gap-1.5">
             <span>🦖</span> Rex Companion Praise
           </span>
-          <button id="hq-speak-trophy-btn" class="btn-accent-primary text-xs font-black px-2.5 py-1 rounded-xl flex items-center gap-1 chunky-btn-sm" data-praise="${trophy.rexPraise}">
+          <button id="hq-speak-trophy-btn" class="btn-accent-primary text-xs font-black px-2.5 py-1 rounded-xl flex items-center gap-1 chunky-btn-sm" data-praise="${escapeHtml(trophy.rexPraise)}">
             ${renderIcon('volume_up', { className: 'text-sm' })} Hear Rex!
           </button>
         </div>
         <p class="text-xs text-emerald-100 italic">
-          "${trophy.rexPraise}"
+          "${escapeHtml(trophy.rexPraise)}"
         </p>
       </div>
 
@@ -960,7 +1043,7 @@ function renderTrophyModal(trophy, state) {
           ${[0, 1, 2, 3].map(slotIdx => {
             const isPinnedHere = featuredIds[slotIdx] === trophy.id;
             return `
-              <button class="hq-pin-trophy-btn px-2 py-1.5 rounded-xl font-headline text-xs font-black border transition-all chunky-btn-sm ${isPinnedHere ? 'bg-amber-400 text-slate-950 border-amber-300 shadow-sm' : 'bg-surface-bright text-on-surface border-white/10 hover:border-amber-400'}" data-slot="${slotIdx}" data-trophy-id="${trophy.id}">
+              <button class="hq-pin-trophy-btn px-2 py-1.5 rounded-xl font-headline text-xs font-black border transition-all chunky-btn-sm ${isPinnedHere ? 'bg-amber-400 text-slate-950 border-amber-300 shadow-sm' : 'bg-surface-bright text-on-surface border-white/10 hover:border-amber-400'}" data-slot="${slotIdx}" data-trophy-id="${escapeHtml(trophy.id)}">
                 #${slotIdx + 1} ${isPinnedHere ? '★' : ''}
               </button>
             `;
@@ -983,7 +1066,7 @@ function renderGearSlotTile(slot) {
   const halo = slot.halo;
 
   return `
-    <button type="button" class="btn-reset no-squish relative flex flex-col items-center cursor-pointer hq-gear-spotlight-slot min-w-[44px] min-h-[44px] transition-transform hover:scale-108 active:scale-95 group rounded-2xl" data-gear-category="${slot.category}" title="${item ? `${escapeHtml(item.name)} (${halo.badge}) - Open Sanctuary Wardrobe` : `Open Sanctuary Wardrobe to equip ${slot.label}`}" aria-label="${item ? `${escapeHtml(item.name)} — open Sanctuary Wardrobe` : `Equip ${slot.label} in Sanctuary Wardrobe`}">
+    <button type="button" class="btn-reset no-squish relative flex flex-col items-center cursor-pointer hq-gear-spotlight-slot min-w-[44px] min-h-[44px] transition-transform hover:scale-108 active:scale-95 group rounded-2xl" data-gear-category="${escapeHtml(slot.category)}" title="${item ? `${escapeHtml(item.name)} (${escapeHtml(halo.badge)}) - Open Sanctuary Wardrobe` : `Open Sanctuary Wardrobe to equip ${escapeHtml(slot.label)}`}" aria-label="${item ? `${escapeHtml(item.name)} — open Sanctuary Wardrobe` : `Equip ${escapeHtml(slot.label)} in Sanctuary Wardrobe`}">
       <!-- Overhead Spotlight Beam -->
       <div class="absolute -top-3 w-10 h-14 bg-linear-to-b ${item ? halo.beam : 'from-white/10 to-transparent'} blur-[2px] pointer-events-none rounded-full"></div>
       
@@ -991,16 +1074,16 @@ function renderGearSlotTile(slot) {
       <div class="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl ${item ? `${halo.bg} border-2 ${halo.border} ${halo.haloShadow}` : 'bg-surface-container/70 border-2 border-dashed border-white/25 hover:border-cyan-400/80'} flex flex-col items-center justify-center relative overflow-hidden transition-all">
         ${item ? `
           ${renderIcon(item.icon || slot.icon, { className: `text-2xl sm:text-3xl ${halo.text} drop-shadow-sm` })}
-          <span class="absolute bottom-0.5 text-[8px] font-black px-1 rounded bg-black/80 ${halo.text}">L${item.level || 1}</span>
+          <span class="absolute bottom-0.5 text-[8px] font-black px-1 rounded bg-black/80 ${halo.text}">L${safeNumber(item.level, 1)}</span>
         ` : `
           ${renderIcon(slot.icon, { className: 'text-xl sm:text-2xl text-white/40 group-hover:text-cyan-300 transition-colors' })}
-          <span class="text-[7px] font-black uppercase tracking-wider text-white/40 group-hover:text-cyan-200 mt-0.5">${slot.label}</span>
+          <span class="text-[7px] font-black uppercase tracking-wider text-white/40 group-hover:text-cyan-200 mt-0.5">${escapeHtml(slot.label)}</span>
         `}
       </div>
 
       <!-- Mini Plaque Name Pill -->
       <div class="mt-1 px-1.5 py-0.5 rounded-md bg-black/70 border border-white/10 text-[8px] sm:text-[9px] font-black ${item ? halo.text : 'text-white/60'} text-center truncate max-w-[68px]">
-        ${item ? escapeHtml(item.name) : `+ ${slot.label}`}
+        ${item ? escapeHtml(item.name) : `+ ${escapeHtml(slot.label)}`}
       </div>
     </button>
   `;
@@ -1045,7 +1128,7 @@ function renderWeaponModal(state, equippedWeapon) {
           <h4 class="font-headline text-base font-black text-white truncate">${escapeHtml(equippedWeapon?.title) || 'Laser Toothbrush Saber'}</h4>
           <span class="text-xs font-bold text-emerald-400 flex items-center gap-1">
             ${renderIcon('bolt', { className: 'text-sm' })}
-            ${equippedWeapon?.statBonus || '+20% Battle Scrub Damage'}
+            ${escapeHtml(equippedWeapon?.statBonus || '+20% Battle Scrub Damage')}
           </span>
         </div>
         <div class="bg-emerald-500/20 text-emerald-300 border border-emerald-400/50 px-3 py-1 rounded-xl text-xs font-black uppercase">
@@ -1074,13 +1157,13 @@ function renderWeaponModal(state, equippedWeapon) {
                       <h5 class="font-headline text-xs font-black text-inverse-surface truncate">${escapeHtml(weapon.title)}</h5>
                       ${isEquipped ? '<span class="text-[9px] bg-cyan-400 text-slate-950 font-black px-1.5 py-0.5 rounded">Active</span>' : ''}
                     </div>
-                    <span class="text-[10px] text-emerald-400 font-bold">${weapon.statBonus || '+20% Damage'}</span>
+                    <span class="text-[10px] text-emerald-400 font-bold">${escapeHtml(weapon.statBonus || '+20% Damage')}</span>
                     <p class="text-[10px] text-on-surface-variant line-clamp-1 mt-0.5">${escapeHtml(weapon.desc) || ''}</p>
                   </div>
                 </div>
 
                 <div class="flex items-center justify-between pt-2 border-t border-white/10">
-                  <button class="hq-weapon-voice-preview-btn text-[10px] font-bold text-cyan-300 hover:text-cyan-200 flex items-center gap-1" data-weapon-id="${weapon.id}">
+                  <button class="hq-weapon-voice-preview-btn text-[10px] font-bold text-cyan-300 hover:text-cyan-200 flex items-center gap-1" data-weapon-id="${escapeHtml(weapon.id)}">
                     ${renderIcon('volume_up', { className: 'text-xs' })}
                     <span>Rex Voice</span>
                   </button>
@@ -1090,12 +1173,12 @@ function renderWeaponModal(state, equippedWeapon) {
                       Equipped
                     </span>
                   ` : isOwned ? `
-                    <button class="hq-equip-specific-weapon-btn bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-headline text-xs font-black px-3.5 py-1.5 rounded-xl border border-cyan-300 shadow-sm chunky-btn-sm active:scale-95" data-weapon-id="${weapon.id}">
+                    <button class="hq-equip-specific-weapon-btn bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-headline text-xs font-black px-3.5 py-1.5 rounded-xl border border-cyan-300 shadow-sm chunky-btn-sm active:scale-95" data-weapon-id="${escapeHtml(weapon.id)}">
                       Equip for Battle
                     </button>
                   ` : `
-                    <button class="hq-go-shop-weapon-btn bg-surface-container-high hover:bg-secondary text-inverse-surface hover:text-on-secondary font-headline text-xs font-black px-3 py-1 rounded-xl border border-white/20 transition-all flex items-center gap-1" data-weapon-id="${weapon.id}">
-                      <span>Unlock 🪙 ${weapon.costCoins || 50}</span>
+                    <button class="hq-go-shop-weapon-btn bg-surface-container-high hover:bg-secondary text-inverse-surface hover:text-on-secondary font-headline text-xs font-black px-3 py-1 rounded-xl border border-white/20 transition-all flex items-center gap-1" data-weapon-id="${escapeHtml(weapon.id)}">
+                      <span>Unlock 🪙 ${escapeHtml(safeNumber(weapon.costCoins, 0) || 50)}</span>
                     </button>
                   `}
                 </div>
@@ -1111,17 +1194,6 @@ function renderWeaponModal(state, equippedWeapon) {
 }
 
 export function attachHeroHQListeners() {
-  // Initialize 3D Roaming Companion Pet in Hero HQ
-  const activePetForViewer = store.getActivePet ? store.getActivePet() : null;
-  const hqPetController = initPet3DViewer('hq-roaming-pet-3d', {
-    petId: activePetForViewer?.key || 'rex',
-    stage: 1,
-    mode: 'hq'
-  });
-  // See src/utils/activeViewCanvasRegistry.js (registerActiveCanvas) for why this is needed --
-  // Pet3DViewer.js alone never stops this canvas's RAF loop on navigate-away.
-  if (hqPetController) registerActiveCanvas(hqPetController);
-
   // Cleanse Album Boss Rematch Buttons
   document.querySelectorAll('[data-rematch-boss-id]').forEach(btn => {
     btn.addEventListener('click', (e) => {
@@ -1147,11 +1219,11 @@ export function attachHeroHQListeners() {
   // Speak welcoming greeting once when entering HQ
   if (!hasSpokenHQGreeting) {
     hasSpokenHQGreeting = true;
-    const state = store.getState();
-    const hero = state.selectedHero || {};
-    const heroHQ = state.heroHQ || {};
+    const { hero, heroHQ } = resolveHeroHQViewModel(store.getState());
     const theme = getHQTheme(heroHQ.themeId);
-    setTimeout(() => {
+    if (greetingTimeout) clearTimeout(greetingTimeout);
+    greetingTimeout = setTimeout(() => {
+      greetingTimeout = null;
       speakRex(`Welcome to Hero HQ, ${hero.name || 'Hero'}! Your secret hideout is in ${theme.shortName} mode! Tap anywhere to explore!`);
     }, 600);
   }
@@ -1189,7 +1261,6 @@ export function attachHeroHQListeners() {
   if (closeRedecorateBtn) {
     closeRedecorateBtn.addEventListener('click', () => {
       Sound.pop();
-      activePreviewItem = null;
       store.setHQRedecorateDrawer(false);
     });
   }
@@ -1197,7 +1268,6 @@ export function attachHeroHQListeners() {
   if (redecorateBackdrop) {
     redecorateBackdrop.addEventListener('click', (e) => {
       if (e.target === redecorateBackdrop) {
-        activePreviewItem = null;
         store.setHQRedecorateDrawer(false);
       }
     });
@@ -1234,7 +1304,6 @@ export function attachHeroHQListeners() {
     btn.addEventListener('click', () => {
       const slot = btn.getAttribute('data-slot');
       const itemId = btn.getAttribute('data-item-id');
-      activePreviewItem = null;
       store.equipHQFurniture(slot, itemId);
       Sound.placeFurniture();
     });
@@ -1252,27 +1321,21 @@ export function attachHeroHQListeners() {
     });
   });
 
-  // 9. Cancel Live Preview
-  const cancelPreviewBtn = document.getElementById('hq-cancel-preview-btn');
-  if (cancelPreviewBtn) {
-    cancelPreviewBtn.addEventListener('click', () => {
-      activePreviewItem = null;
-      Sound.pop();
-      store.notify();
-    });
-  }
-
-  // 10. Interactive Furniture Slots
-  const currentEquippedFurniture = store.getState().heroHQ?.equippedFurniture || {};
+  // 9. Interactive Furniture Slots
+  const currentEquippedFurniture = resolveHeroHQViewModel(store.getState()).equipped || {};
 
   // A. Bed Nap
   const bedSlot = document.getElementById('hq-slot-bed');
   if (bedSlot) {
     bedSlot.addEventListener('click', () => {
       if (isNapping) return;
+      if (bounceTimeout) {
+        clearTimeout(bounceTimeout);
+        bounceTimeout = null;
+      }
+      isBouncing = false;
       isNapping = true;
       Sound.snore();
-      hqPetController?.triggerHeadScratch();
       const equippedBed = currentEquippedFurniture.bed;
       if (equippedBed && store.interactWithHQFurniture) {
         store.interactWithHQFurniture(equippedBed);
@@ -1282,6 +1345,7 @@ export function attachHeroHQListeners() {
       store.notify();
       if (napTimeout) clearTimeout(napTimeout);
       napTimeout = setTimeout(() => {
+        napTimeout = null;
         isNapping = false;
         store.notify();
       }, 3500);
@@ -1293,9 +1357,13 @@ export function attachHeroHQListeners() {
   if (loungeSlot) {
     loungeSlot.addEventListener('click', () => {
       if (isBouncing) return;
+      if (napTimeout) {
+        clearTimeout(napTimeout);
+        napTimeout = null;
+      }
+      isNapping = false;
       isBouncing = true;
       Sound.boing();
-      hqPetController?.triggerBellyTickle();
       const equippedLounge = currentEquippedFurniture.petLounge;
       if (equippedLounge && store.interactWithHQFurniture) {
         store.interactWithHQFurniture(equippedLounge);
@@ -1312,6 +1380,7 @@ export function attachHeroHQListeners() {
       store.notify();
       if (bounceTimeout) clearTimeout(bounceTimeout);
       bounceTimeout = setTimeout(() => {
+        bounceTimeout = null;
         isBouncing = false;
         store.notify();
       }, 2500);
@@ -1433,10 +1502,23 @@ export function attachHeroHQListeners() {
     });
   });
 
-  // 15. View All Trophies Showcase & Spotlights Gallery
+  // 15. Empty Trophy Spotlight Pedestal Buttons -> Open All Trophies Showcase targeting that slot
+  document.querySelectorAll('[data-pin-slot]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const slotIdx = parseInt(btn.getAttribute('data-pin-slot'), 10);
+      if (Number.isNaN(slotIdx) || slotIdx < 0 || slotIdx > 3) return;
+      targetPinSlot = slotIdx;
+      isAllTrophiesShowcaseOpen = true;
+      Sound.bloop();
+      store.notify();
+    });
+  });
+
+  // 15a. View All Trophies Showcase & Spotlights Gallery
   const viewAllTrophiesBtn = document.getElementById('hq-view-all-trophies-btn');
   if (viewAllTrophiesBtn) {
     viewAllTrophiesBtn.addEventListener('click', () => {
+      targetPinSlot = null;
       isAllTrophiesShowcaseOpen = true;
       Sound.bloop();
       store.notify();
@@ -1447,6 +1529,7 @@ export function attachHeroHQListeners() {
   const closeAllTrophiesBtn = document.getElementById('hq-close-all-trophies-btn');
   if (closeAllTrophiesBtn) {
     closeAllTrophiesBtn.addEventListener('click', () => {
+      targetPinSlot = null;
       isAllTrophiesShowcaseOpen = false;
       Sound.pop();
       store.notify();
@@ -1456,6 +1539,7 @@ export function attachHeroHQListeners() {
   if (allTrophiesModalBackdrop) {
     allTrophiesModalBackdrop.addEventListener('click', (e) => {
       if (e.target === allTrophiesModalBackdrop) {
+        targetPinSlot = null;
         isAllTrophiesShowcaseOpen = false;
         Sound.pop();
         store.notify();
@@ -1463,10 +1547,26 @@ export function attachHeroHQListeners() {
     });
   }
 
+  // 15b2. One-Tap Pin from Showcase Modal (when opened via an empty spotlight pedestal)
+  document.querySelectorAll('.hq-showcase-direct-pin-btn').forEach(btn => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const trophyId = btn.getAttribute('data-pin-trophy-id');
+      const slotIdx = parseInt(btn.getAttribute('data-target-slot'), 10);
+      if (!trophyId || Number.isNaN(slotIdx) || slotIdx < 0 || slotIdx > 3) return;
+      targetPinSlot = null;
+      isAllTrophiesShowcaseOpen = false;
+      store.setFeaturedTrophy(slotIdx, trophyId);
+      Sound.fanfare();
+      speakRex(`Pinned to Spotlight #${slotIdx + 1}! It looks majestic up there!`);
+    });
+  });
+
   // 15c. Switch Weapon from Showcase Modal
   const switchWeaponFromShowcase = document.getElementById('hq-showcase-switch-weapon-btn');
   if (switchWeaponFromShowcase) {
     switchWeaponFromShowcase.addEventListener('click', () => {
+      targetPinSlot = null;
       isAllTrophiesShowcaseOpen = false;
       isWeaponModalOpen = true;
       Sound.bloop();
@@ -1476,6 +1576,7 @@ export function attachHeroHQListeners() {
   const showcaseWeaponPedestalSlot = document.getElementById('hq-showcase-weapon-pedestal-slot');
   if (showcaseWeaponPedestalSlot) {
     showcaseWeaponPedestalSlot.addEventListener('click', () => {
+      targetPinSlot = null;
       isAllTrophiesShowcaseOpen = false;
       isWeaponModalOpen = true;
       Sound.bloop();
@@ -1491,6 +1592,7 @@ export function attachHeroHQListeners() {
       const trophies = getTrophiesForDisplay(store.getState());
       const trophy = trophies.find(t => t.id === trophyId);
       if (trophy) {
+        targetPinSlot = null;
         isAllTrophiesShowcaseOpen = false;
         selectedTrophyForModal = trophy;
         Sound.bloop();

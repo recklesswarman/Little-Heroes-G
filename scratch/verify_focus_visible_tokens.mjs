@@ -33,15 +33,16 @@ assert.doesNotMatch(css, /(^|[^-]):focus\s*\{[^}]*outline:\s*(none|0)/, 'no :foc
 console.log('  OK index.css defines focus-ring tokens and a global two-colour :focus-visible ring');
 
 // 2. Every remaining `outline: none` in index.css is a deliberate hand-off
-//    (.stretched-action delegates to its card; the :has() card resets the fallback).
+//    (.stretched-action delegates to its card; the :has() card/radio-card resets the fallback).
 const outlineNone = [...css.matchAll(/([^{}]+)\{[^{}]*outline:\s*(none|0)\b[^}]*\}/g)].map((m) => m[1].trim());
 for (const selector of outlineNone) {
   assert.ok(
-    /\.stretched-action:focus-visible$|\.interactive-card:focus-within$/.test(selector),
+    /\.stretched-action:focus-visible$|\.interactive-card:focus-within$|\.radio-card:focus-within$/.test(selector),
     `unexpected outline suppression in index.css for selector: ${selector}`
   );
 }
 assert.match(css, /\.interactive-card:has\(\.stretched-action:focus-visible\)\s*\{[^}]*outline:\s*var\(--focus-ring-width\)/, 'card must re-draw the ring for its stretched action');
+assert.match(css, /\.radio-card:has\(input:focus-visible\)\s*\{[^}]*outline:\s*var\(--focus-ring-width\)/, 'radio-card must re-draw the ring for its keyboard-focused radio input');
 console.log('  OK index.css only suppresses outlines where a replacement ring is drawn');
 
 // 3. No bare outline suppression utilities in markup.

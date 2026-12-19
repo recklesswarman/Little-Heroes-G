@@ -1,4 +1,5 @@
 import { store, KID_AVATARS } from '../state/store.js';
+import { PROFILE_THEMES } from '../data/profileThemesData.js';
 import { resolvePet } from '../state/customPets.js';
 import { Sound } from '../audio/sfx.js';
 import { processProfilePhoto } from '../utils/photoUploader.js';
@@ -16,6 +17,34 @@ import {
   sanitizeInterests,
   resolveHeroPersonalization
 } from '../../shared/heroPersonalization.js';
+
+const DEFAULT_THEME_BG_GRADIENT =
+  PROFILE_THEMES[0]?.bgGradient || 'from-[#081c15] via-[#0d281e] to-[#040e0b]';
+const DEFAULT_THEME_PRIMARY_COLOR = PROFILE_THEMES[0]?.primaryColor || '#2ecc71';
+
+function safeNumber(value, fallback = 0) {
+  if (value === null || value === undefined || value === '') return fallback;
+  const n = Number(value);
+  return Number.isFinite(n) ? n : fallback;
+}
+
+function sanitizeCssClassList(value, fallback = DEFAULT_THEME_BG_GRADIENT) {
+  if (typeof value !== 'string') return fallback;
+  const trimmed = value.trim();
+  if (!trimmed || !/^[a-zA-Z0-9_\-\/\[\]#:\s]+$/.test(trimmed)) {
+    return fallback;
+  }
+  return escapeHtml(trimmed);
+}
+
+function sanitizeHexColor(value, fallback = DEFAULT_THEME_PRIMARY_COLOR) {
+  if (typeof value !== 'string') return fallback;
+  const trimmed = value.trim();
+  if (!/^#(?:[0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(trimmed)) {
+    return fallback;
+  }
+  return escapeHtml(trimmed);
+}
 
 // "Design your hero" panel state (this screen only).
 const designer = { open: false, style: '', roll: 0, loadFailed: false };
@@ -167,25 +196,27 @@ export function renderProfileView() {
     <div class="max-w-4xl mx-auto px-4 pt-4 pb-32 flex flex-col gap-6 animate-fade-in select-none">
       
       <!-- Top Navigation & Header -->
-      <div class="flex items-center justify-between">
-        <button id="profile-back-btn" class="bg-surface-container hover:bg-surface-bright text-on-surface-variant font-headline text-xs font-bold px-3.5 py-2.5 rounded-2xl border-2 border-surface-container-highest flex items-center gap-1.5 chunky-btn-sm active:scale-95 min-h-[44px]">
+      <div class="reflow-toolbar gap-2">
+        <button id="profile-back-btn" class="bg-surface-container hover:bg-surface-bright text-on-surface-variant font-headline text-xs font-bold px-3.5 py-2.5 rounded-2xl border-2 border-surface-container-highest flex items-center gap-1.5 chunky-btn-sm active:scale-95 min-h-[44px] min-w-[44px] shrink-0">
           ${renderIcon('arrow_back', { className: 'text-base' })} Back to Quests
         </button>
-        <div class="flex items-center gap-2">
+        <div class="flex flex-wrap items-center gap-2 min-w-0">
           <span class="text-xs font-black uppercase text-secondary">Active Theme:</span>
           <span class="bg-surface-container-high px-3 py-1 rounded-full text-xs font-bold text-inverse-surface border border-secondary/40">
-            ${activeTheme.name}
+            ${escapeHtml(activeTheme.name)}
           </span>
         </div>
       </div>
 
       <!-- ACTIVE HERO IDENTITY CARD (Styled with Equipped Profile Theme) -->
-      <div class="bg-linear-to-br ${activeTheme.bgGradient} rounded-4xl p-6 sm:p-8 border-3 border-primary/50 shadow-[0_12px_24px_rgba(0,0,0,0.6)] flex flex-col sm:flex-row items-center justify-between gap-6 relative overflow-hidden">
-        <!-- Ambient Decorative Glow -->
-        <div class="absolute -top-10 -right-10 w-48 h-48 bg-primary/20 rounded-full blur-3xl pointer-events-none"></div>
-        <div class="absolute -bottom-10 -left-10 w-48 h-48 bg-secondary/20 rounded-full blur-3xl pointer-events-none"></div>
+      <div class="bg-linear-to-br ${sanitizeCssClassList(activeTheme.bgGradient)} rounded-4xl p-4 sm:p-8 border-3 border-primary/50 shadow-[0_12px_24px_rgba(0,0,0,0.6)] flex flex-col sm:flex-row items-center justify-between gap-6 relative w-full min-w-0">
+        <!-- Ambient Decorative Glow (isolated inside its own overflow-hidden wrapper) -->
+        <div class="absolute inset-0 overflow-hidden rounded-4xl pointer-events-none" aria-hidden="true">
+          <div class="absolute -top-10 -right-10 w-48 h-48 bg-primary/20 rounded-full blur-3xl"></div>
+          <div class="absolute -bottom-10 -left-10 w-48 h-48 bg-secondary/20 rounded-full blur-3xl"></div>
+        </div>
 
-        <div class="flex items-center gap-5 z-10">
+        <div class="flex flex-col sm:flex-row items-center sm:items-start gap-5 w-full min-w-0 z-10">
           <div class="relative group shrink-0">
             <div class="w-24 h-24 sm:w-28 sm:h-28 rounded-full border-4 border-primary overflow-hidden shadow-2xl relative bg-surface-container-high">
               <img id="profile-avatar-display" class="w-full h-full object-cover" src="${escapeHtml(safeImageUrl(currentHero.avatar))}" alt="${escapeHtml(currentHero.name)}" />
@@ -206,16 +237,16 @@ export function renderProfileView() {
             <input type="file" id="profile-avatar-file-input" accept="image/*" class="hidden" />
           </div>
 
-          <div class="flex flex-col text-left">
-            <div class="flex items-center gap-2">
-              <h1 class="font-headline text-2xl sm:text-3xl font-black text-white">${escapeHtml(currentHero.name)}</h1>
-              <span class="bg-primary/25 text-primary text-[11px] font-black uppercase px-2.5 py-0.5 rounded-full border border-primary/40">
-                ${activeTheme.name}
+          <div class="flex flex-col text-left w-full min-w-0 flex-1 reflow-shrink">
+            <div class="reflow-row gap-2">
+              <h1 class="font-headline text-2xl sm:text-3xl font-black text-white break-words min-w-0">${escapeHtml(currentHero.name)}</h1>
+              <span class="bg-primary/25 text-primary text-[11px] font-black uppercase px-2.5 py-0.5 rounded-full border border-primary/40 shrink-0">
+                ${escapeHtml(activeTheme.name)}
               </span>
             </div>
-            <p class="text-xs text-white/80 font-bold">${escapeHtml(currentHero.title || 'Little Hero Adventurer')}</p>
+            <p class="text-xs text-white/80 font-bold break-words">${escapeHtml(currentHero.title || 'Little Hero Adventurer')}</p>
 
-            <div class="flex items-center gap-3 mt-2 text-xs font-black">
+            <div class="reflow-row gap-x-3 gap-y-1 mt-2 text-xs font-black">
               <span class="text-secondary flex items-center gap-1">
                 ${renderIcon('monetization_on', { className: 'text-sm', filled: true })}
                 ${escapeHtml(currentHero.coins)} Tokens
@@ -231,35 +262,35 @@ export function renderProfileView() {
             </div>
 
             <!-- Inline Hero Name, Learning & Reading Tier, and Adventure Interests Personalization (No Parent PIN Required) -->
-            <div class="mt-3 flex flex-col gap-3.5 bg-slate-950/55 border border-white/15 rounded-2xl p-4 max-w-2xl">
-              <div class="flex flex-col gap-1.5">
+            <div class="mt-3 flex flex-col gap-3.5 bg-slate-950/55 border border-white/15 rounded-2xl p-3.5 sm:p-4 w-full max-w-2xl min-w-0">
+              <div class="flex flex-col gap-1.5 w-full min-w-0">
                 <label for="profile-hero-name-input" class="text-[11px] font-black uppercase tracking-wider text-white/80 shrink-0">
                   Hero Name
                 </label>
-                <div class="flex items-center gap-2 max-w-md">
+                <div class="reflow-row sm:flex-nowrap gap-2 max-w-md">
                   <input
                     id="profile-hero-name-input"
                     type="text"
                     maxlength="32"
                     value="${escapeHtml(currentHero.name)}"
                     placeholder="Enter hero name"
-                    class="flex-1 min-w-0 min-h-[44px] px-3.5 py-2 rounded-xl bg-slate-900/90 border border-white/20 focus:border-primary text-sm font-bold text-white placeholder:text-white/40"
+                    class="flex-1 min-w-[140px] w-full min-h-[44px] px-3.5 py-2 rounded-xl bg-slate-900/90 border border-white/20 focus:border-primary text-sm font-bold text-white placeholder:text-white/40"
                   />
                   <button
                     id="profile-save-name-btn"
                     type="button"
-                    class="min-h-[44px] px-5 py-2 rounded-xl bg-primary text-on-primary font-headline text-xs font-black active:scale-95 transition-transform shrink-0 cursor-pointer"
+                    class="min-h-[44px] min-w-[44px] px-5 py-2 rounded-xl bg-primary text-on-primary font-headline text-xs font-black active:scale-95 transition-transform shrink-0 cursor-pointer"
                   >
                     Save
                   </button>
                 </div>
               </div>
 
-              <div class="flex flex-col gap-1.5">
+              <div class="flex flex-col gap-1.5 w-full min-w-0">
                 <span class="text-[11px] font-black uppercase tracking-wider text-white/80">
                   Learning &amp; Reading Tier
                 </span>
-                <div class="grid grid-cols-1 sm:grid-cols-3 gap-2" role="group" aria-label="Learning and Reading Tier">
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 w-full min-w-0" role="group" aria-label="Learning and Reading Tier">
                   ${difficultyOptions
                     .map((opt) => {
                       const isSelected = activeDifficulty === opt.id;
@@ -268,7 +299,7 @@ export function renderProfileView() {
                           type="button"
                           data-profile-difficulty="${opt.id}"
                           aria-pressed="${isSelected}"
-                          class="profile-difficulty-btn min-h-[44px] px-3.5 py-2 rounded-full text-xs font-black border transition-all active:scale-95 cursor-pointer text-center ${
+                          class="profile-difficulty-btn w-full min-w-0 min-h-[44px] px-3.5 py-2 rounded-full text-xs font-black border transition-all active:scale-95 cursor-pointer text-center break-words ${
                             isSelected
                               ? 'bg-emerald-500 text-slate-950 border-emerald-400 shadow-sm'
                               : 'bg-slate-900/75 text-white/85 border-white/20 hover:border-primary/50 hover:text-white'
@@ -282,17 +313,17 @@ export function renderProfileView() {
                 </div>
               </div>
 
-              <div class="flex flex-col gap-2">
+              <div class="flex flex-col gap-2 w-full min-w-0">
                 <div class="flex items-center justify-between gap-2">
                   <span class="text-[11px] font-black uppercase tracking-wider text-white/80">
                     Adventure Interests
                   </span>
                   <span class="text-[10px] font-bold text-white/60">${heroInterests.length}/${MAX_HERO_INTERESTS}</span>
                 </div>
-                <div class="flex flex-wrap items-center gap-2" id="profile-interests-list">
+                <div class="reflow-row gap-2" id="profile-interests-list">
                   ${heroInterests.map((tag) => `
-                    <span class="profile-interest-chip inline-flex items-center gap-1.5 min-h-[36px] px-3 rounded-full bg-teal-500/15 text-teal-200 border border-teal-400/35 text-xs font-bold">
-                      <span>${escapeHtml(tag)}</span>
+                    <span class="profile-interest-chip inline-flex items-center gap-1.5 min-h-[36px] px-3 rounded-full bg-teal-500/15 text-teal-200 border border-teal-400/35 text-xs font-bold max-w-full">
+                      <span class="break-words min-w-0">${escapeHtml(tag)}</span>
                       <button
                         type="button"
                         class="profile-remove-interest-btn text-teal-200/80 hover:text-white leading-none px-0.5 cursor-pointer"
@@ -301,7 +332,7 @@ export function renderProfileView() {
                       >×</button>
                     </span>
                   `).join('')}
-                  <div class="flex items-center gap-1.5">
+                  <div class="reflow-row sm:w-auto gap-1.5">
                     <input
                       id="profile-add-interest-input"
                       type="text"
@@ -309,52 +340,52 @@ export function renderProfileView() {
                       maxlength="${MAX_HERO_INTEREST_LENGTH}"
                       placeholder="+ Add interest"
                       ${heroInterests.length >= MAX_HERO_INTERESTS ? 'disabled' : ''}
-                      class="w-36 sm:w-40 min-h-[40px] px-3 py-1.5 rounded-xl bg-slate-900/90 border border-white/20 focus:border-primary text-xs font-bold text-white placeholder:text-white/45 disabled:opacity-50"
+                      class="flex-1 min-w-[120px] sm:flex-none sm:w-40 min-h-[44px] px-3 py-1.5 rounded-xl bg-slate-900/90 border border-white/20 focus:border-primary text-xs font-bold text-white placeholder:text-white/45 disabled:opacity-50"
                     />
                     <button
                       id="profile-add-interest-btn"
                       type="button"
                       ${heroInterests.length >= MAX_HERO_INTERESTS ? 'disabled' : ''}
-                      class="min-h-[40px] px-3.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-white border border-white/20 text-xs font-black active:scale-95 transition-all cursor-pointer disabled:opacity-50"
+                      class="min-h-[44px] min-w-[44px] px-3.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-white border border-white/20 text-xs font-black active:scale-95 transition-all cursor-pointer disabled:opacity-50 shrink-0"
                     >
                       Add
                     </button>
                   </div>
                 </div>
                 ${quickPickSuggestions.length && heroInterests.length < MAX_HERO_INTERESTS ? `
-                  <div class="flex items-center gap-1.5 flex-wrap pt-0.5">
+                  <div class="reflow-row gap-1.5 pt-0.5">
                     <span class="text-[11px] font-bold text-white/60 mr-1">Quick picks:</span>
                     ${quickPickSuggestions.map((tag) => `
                       <button
                         type="button"
                         data-quick-interest="${escapeHtml(tag)}"
-                        class="profile-quick-pick-btn min-h-[32px] px-3 py-1 rounded-full bg-slate-900/70 border border-white/15 text-white/80 hover:text-white hover:border-teal-400/50 text-[11px] font-bold transition-colors cursor-pointer"
+                        class="profile-quick-pick-btn min-h-[44px] min-w-[44px] px-3 py-1.5 rounded-full bg-slate-900/70 border border-white/15 text-white/80 hover:text-white hover:border-teal-400/50 text-[11px] font-bold transition-colors cursor-pointer"
                       >${escapeHtml(tag)}</button>
                     `).join('')}
                   </div>
                 ` : ''}
               </div>
 
-              <div class="pt-2 border-t border-white/10 flex items-center gap-2 text-[11px] font-medium text-white/70">
-                ${renderIcon('sync', { className: 'text-primary text-base' })}
-                <span>Synced to Bedtime Stories, Picture Book Library, and Adventure Map.</span>
+              <div class="pt-2 border-t border-white/10 flex items-center gap-2 text-[11px] font-medium text-white/70 min-w-0">
+                ${renderIcon('sync', { className: 'text-primary text-base shrink-0' })}
+                <span class="break-words min-w-0">Synced to Bedtime Stories, Picture Book Library, and Adventure Map.</span>
               </div>
             </div>
 
             <!-- Profile Photo Upload & Options Buttons -->
-            <div class="flex flex-wrap items-center gap-2 mt-3">
-              <label for="profile-avatar-file-input" class="bg-white/20 hover:bg-white/30 text-white text-xs font-black px-3.5 py-1.5 rounded-xl border border-white/30 inline-flex items-center gap-1.5 cursor-pointer active:scale-95 transition-all shadow-xs min-h-[44px]">
+            <div class="reflow-row gap-2 mt-3">
+              <label for="profile-avatar-file-input" class="bg-white/20 hover:bg-white/30 text-white text-xs font-black px-3.5 py-1.5 rounded-xl border border-white/30 inline-flex items-center gap-1.5 cursor-pointer active:scale-95 transition-all shadow-xs min-h-[44px] min-w-[44px]">
                 ${renderIcon('photo_camera', { className: 'text-sm' })}
                 <span>Upload Photo</span>
               </label>
 
-              <button id="profile-design-hero-btn" class="bg-white/20 hover:bg-white/30 text-white text-xs font-black px-3.5 py-1.5 rounded-xl border border-white/30 inline-flex items-center gap-1.5 active:scale-95 transition-all shadow-xs min-h-[44px]">
+              <button id="profile-design-hero-btn" class="bg-white/20 hover:bg-white/30 text-white text-xs font-black px-3.5 py-1.5 rounded-xl border border-white/30 inline-flex items-center gap-1.5 active:scale-95 transition-all shadow-xs min-h-[44px] min-w-[44px]">
                 <span aria-hidden="true">🎨</span>
                 <span>Design your hero</span>
               </button>
 
               <!-- Reset to Default 3D Avatar -->
-              <button id="profile-reset-avatar-btn" class="bg-surface-container/60 hover:bg-surface-container text-white/80 hover:text-white text-xs font-bold px-3 py-1.5 rounded-xl border border-white/20 inline-flex items-center gap-1 active:scale-95 transition-all min-h-[44px]" title="Reset to default 3D adventurer avatar">
+              <button id="profile-reset-avatar-btn" class="bg-surface-container/60 hover:bg-surface-container text-white/80 hover:text-white text-xs font-bold px-3 py-1.5 rounded-xl border border-white/20 inline-flex items-center gap-1 active:scale-95 transition-all min-h-[44px] min-w-[44px]" title="Reset to default 3D adventurer avatar">
                 ${renderIcon('replay', { className: 'text-sm' })}
                 <span>Preset Avatars</span>
               </button>
@@ -362,12 +393,12 @@ export function renderProfileView() {
           </div>
         </div>
 
-        <div class="flex flex-col items-center sm:items-end gap-2 z-10">
+        <div class="flex flex-col items-center sm:items-end gap-2 z-10 shrink-0">
           <div class="bg-surface-container/60 backdrop-blur-md px-4 py-2 rounded-2xl border border-white/20 flex items-center gap-2">
             ${renderIcon('local_fire_department', { className: 'text-secondary text-base' })}
-            <span class="text-xs font-black text-white">${currentHero.streak || 5} Day Streak!</span>
+            <span class="text-xs font-black text-white">${safeNumber(currentHero.streak, 5)} Day Streak!</span>
           </div>
-          <span class="text-[11px] font-bold text-white/60">Theme: ${activeTheme.bannerPattern} ${activeTheme.name}</span>
+          <span class="text-[11px] font-bold text-white/60">Theme: ${escapeHtml(activeTheme.bannerPattern)} ${escapeHtml(activeTheme.name)}</span>
         </div>
       </div>
 
@@ -424,7 +455,7 @@ export function renderProfileView() {
       <div class="bg-surface-container rounded-4xl p-5 sm:p-6 border-3 border-secondary/40 card-shadow flex flex-col sm:flex-row items-center justify-between gap-5 relative overflow-hidden">
         <div class="flex items-center gap-4 z-10 w-full sm:w-auto">
           <div class="w-20 h-20 sm:w-24 sm:h-24 rounded-3xl bg-surface-container-high border-3 border-secondary/50 flex items-center justify-center p-2 shadow-inner shrink-0 relative">
-            <img class="w-full h-full object-contain drop-shadow-md" src="${activePet.avatar}" alt="${escapeHtml(activePet.name)}" />
+            <img class="w-full h-full object-contain drop-shadow-md" src="${escapeHtml(safeImageUrl(activePet.avatar))}" alt="${escapeHtml(activePet.name)}" />
             <span class="absolute -bottom-1 -right-1 bg-secondary text-on-secondary font-headline text-[10px] font-black px-2 py-0.5 rounded-full border border-surface-container-lowest shadow-sm">
               Lvl ${petLevel}
             </span>
@@ -432,7 +463,7 @@ export function renderProfileView() {
           <div class="flex flex-col text-left min-w-0 flex-1">
             <div class="flex items-center gap-2 flex-wrap">
               <span class="text-[10px] font-black uppercase text-secondary tracking-wider bg-secondary/15 px-2.5 py-0.5 rounded-full border border-secondary/30">
-                Active Companion • ${activePet.element}
+                Active Companion • ${escapeHtml(activePet.element)}
               </span>
               <span class="text-[10px] font-bold text-on-surface-variant">
                 ${unlockedPetsCount} Companions Unlocked
@@ -442,7 +473,7 @@ export function renderProfileView() {
             <p class="text-xs text-on-surface-variant line-clamp-1 italic">"${escapeHtml(activePet.title)}"</p>
             <div class="mt-1 text-[11px] font-bold text-primary flex items-center gap-1">
               <span>⚡</span>
-              <span>${activePet.habitBonus}</span>
+              <span>${escapeHtml(activePet.habitBonus)}</span>
             </div>
           </div>
         </div>
@@ -478,7 +509,7 @@ export function renderProfileView() {
               const hPet = resolvePet(allPets, hPetId);
 
               return `
-              <button data-hero-id="${h.id}" class="select-hero-btn bg-surface-container rounded-3xl p-4 border-3 ${
+              <button data-hero-id="${escapeHtml(h.id)}" class="select-hero-btn bg-surface-container rounded-3xl p-4 border-3 ${
                 isSelected
                   ? 'border-primary bg-surface-container-high shadow-[0_0_24px_rgba(84,233,138,0.35)] scale-102'
                   : 'border-surface-container-highest hover:border-primary/50'
@@ -494,7 +525,7 @@ export function renderProfileView() {
                 </div>
 
                 <div class="bg-surface-container-highest px-2.5 py-0.5 rounded-full flex items-center gap-1 border border-surface-container-low text-[10px] font-black text-secondary">
-                  <span>★ Lvl ${h.level}</span>
+                  <span>★ Lvl ${safeNumber(h.level, 1)}</span>
                   <span>• ${kidDiff === 'easy' ? 'Toddler' : kidDiff === 'hard' ? 'Hard' : 'Med'}</span>
                 </div>
 
@@ -552,9 +583,9 @@ export function renderProfileView() {
               const isEquipped = currentHero.equippedProfileTheme === theme.id;
 
               return `
-                <div class="bg-linear-to-br ${theme.bgGradient} rounded-3xl p-4 border-2 ${isEquipped ? 'border-primary shadow-[0_0_16px_rgba(46,204,113,0.5)] ring-2 ring-primary' : 'border-white/10'} flex flex-col justify-between gap-3 text-left">
+                <div class="bg-linear-to-br ${sanitizeCssClassList(theme.bgGradient)} rounded-3xl p-4 border-2 ${isEquipped ? 'border-primary shadow-[0_0_16px_rgba(46,204,113,0.5)] ring-2 ring-primary' : 'border-white/10'} flex flex-col justify-between gap-3 text-left">
                   <div class="flex items-start justify-between">
-                    <div class="w-10 h-10 rounded-xl bg-surface-container/60 backdrop-blur-md flex items-center justify-center text-xl shadow-sm" style="color: ${theme.primaryColor};">
+                    <div class="w-10 h-10 rounded-xl bg-surface-container/60 backdrop-blur-md flex items-center justify-center text-xl shadow-sm" style="color: ${sanitizeHexColor(theme.primaryColor)};">
                       ${renderIcon(theme.badgeIcon)}
                     </div>
                     
@@ -570,19 +601,19 @@ export function renderProfileView() {
                   </div>
 
                   <div>
-                    <h3 class="font-headline text-sm font-black text-white">${theme.name}</h3>
-                    <p class="text-[11px] text-white/70 font-medium line-clamp-2">${theme.desc}</p>
+                    <h3 class="font-headline text-sm font-black text-white">${escapeHtml(theme.name)}</h3>
+                    <p class="text-[11px] text-white/70 font-medium line-clamp-2">${escapeHtml(theme.desc)}</p>
                   </div>
 
                   <div class="pt-2 border-t border-white/15 flex items-center justify-between">
-                    <span class="text-[9px] font-black text-white/50 uppercase">${theme.bannerPattern} Skin</span>
+                    <span class="text-[9px] font-black text-white/50 uppercase">${escapeHtml(theme.bannerPattern)} Skin</span>
                     
                     ${isEquipped ? `
                       <button class="bg-surface-container/50 text-white/40 text-xs font-black px-3 py-1.5 rounded-xl cursor-default min-h-[44px] inline-flex items-center justify-center">
                         Equipped
                       </button>
                     ` : `
-                      <button data-equip-theme-id="${theme.id}" class="profile-equip-theme-btn bg-primary text-on-primary font-headline text-xs font-black px-4 py-1.5 rounded-xl chunky-btn-sm hover:brightness-110 active:scale-95 shadow-sm min-h-[44px] inline-flex items-center justify-center">
+                      <button data-equip-theme-id="${escapeHtml(theme.id)}" class="profile-equip-theme-btn bg-primary text-on-primary font-headline text-xs font-black px-4 py-1.5 rounded-xl chunky-btn-sm hover:brightness-110 active:scale-95 shadow-sm min-h-[44px] inline-flex items-center justify-center">
                         Equip
                       </button>
                     `}

@@ -1,5 +1,5 @@
 import { store, KID_AVATARS } from '../state/store.js';
-import { ensureCatalog } from '../state/storeCatalogs.js';
+import { getCatalog, ensureCatalog } from '../state/storeCatalogs.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
 import { getTaskVisualSvg } from '../utils/taskVisuals.js';
@@ -8,13 +8,64 @@ import { Sound } from '../audio/sfx.js';
 import { safeConfetti as confetti } from '../utils/safeConfetti.js';
 import { getCurrentWeeklyChallenge } from '../data/weeklyChallengesData.js';
 import { isChoreForHeroToday, dayKey } from '../../shared/familyInsights.js';
+import { resolveEffectiveFocusHabits, matchFocusHabit } from '../../shared/heroPersonalization.js';
+import { getTaskAliasGroup } from '../../shared/ledger/ids.js';
 import { getLastCalendarPlan } from '../services/familyCalendarService.js';
 import { BUNDLED_SCHOOL_CALENDAR } from '../../shared/schoolCalendar.js';
-import { getDailyJourneySnapshot, buildAiMicroQuestPayload } from '../services/journeyCoordinator.js';
 import { renderIcon } from '../utils/icon.js';
 import { announceStatus } from '../utils/ariaControls.js';
 import { renderDockedCompanion } from '../components/liveRexShell.js';
 import { getGoldPointsDisplay } from '../components/TopHeader.js';
+
+function renderDashboardNextLearningQuest(hero) {
+  if (!hero) return '';
+  const recData = store.getRecommendedQuestForHero(hero.id);
+  const rec = recData?.recommended;
+  if (!rec) return '';
+
+  const autoAdaptive = store.isHeroAutoAdaptive(hero.id);
+  const domain = rec.domain || 'general';
+  const domainLabel = domain === 'math' ? 'MATH TIER' : domain === 'reading' ? 'READING TIER' : 'QUEST TIER';
+  const tierLabel = String(rec.effectiveTier || store.getEffectiveDifficulty(hero.id, domain)).toUpperCase();
+  const pct = Math.max(0, Math.min(100, Math.round(Number(rec.masteryPercent) || 0)));
+  const circumference = 125.66;
+  const dashOffset = (circumference * (1 - pct / 100)).toFixed(2);
+
+  return `
+    <section data-purpose="dashboard-next-learning-quest" class="w-full rounded-2xl sm:rounded-3xl bg-[#121c2e] border-2 border-emerald-500/45 px-4 py-3.5 sm:px-5 sm:py-4 shadow-[0_0_20px_-6px_rgba(34,197,94,0.22)] flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 min-w-0">
+      <div class="flex items-center gap-3.5 min-w-0">
+        <div class="w-12 h-12 rounded-2xl bg-cyan-500/15 border border-cyan-400/40 flex items-center justify-center text-cyan-300 shrink-0">
+          ${renderIcon(rec.icon || 'school', { className: 'text-2xl' })}
+        </div>
+        <div class="min-w-0">
+          <div class="flex flex-wrap items-center gap-1.5">
+            <span class="text-[10px] font-extrabold uppercase tracking-wider text-emerald-400">Next Learning Quest</span>
+            <span data-dash-tier-badge class="text-[9px] font-black uppercase px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-400/40">
+              ${domainLabel}: ${escapeHtml(tierLabel)}
+            </span>
+            ${rec.isDue ? `<span class="text-[9px] font-black uppercase px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-400/40">Due Review</span>` : `<span class="text-[9px] font-black uppercase px-2 py-0.5 rounded-full bg-cyan-500/15 text-cyan-300 border border-cyan-400/40">${autoAdaptive ? 'Auto-Adaptive' : 'Manual'}</span>`}
+          </div>
+          <h3 class="font-headline text-base sm:text-lg font-black text-white leading-tight truncate mt-0.5">${escapeHtml(rec.title)}</h3>
+          <p class="text-xs font-bold text-slate-300 truncate">Focus: <span class="text-cyan-300">${escapeHtml(rec.focusLabel)}</span></p>
+        </div>
+      </div>
+
+      <div class="flex items-center justify-between sm:justify-end gap-3.5 shrink-0">
+        <div aria-label="${pct} percent mastery" class="relative w-12 h-12 flex items-center justify-center shrink-0">
+          <svg class="w-12 h-12 -rotate-90" viewBox="0 0 48 48">
+            <circle cx="24" cy="24" fill="none" r="20" stroke="#1e293b" stroke-width="5"></circle>
+            <circle cx="24" cy="24" fill="none" r="20" stroke="#22c55e" stroke-dasharray="${circumference}" stroke-dashoffset="${dashOffset}" stroke-linecap="round" stroke-width="5"></circle>
+          </svg>
+          <span class="absolute text-[11px] font-extrabold text-emerald-300">${pct}%</span>
+        </div>
+        <button type="button" id="dash-next-quest-play-btn" data-launch-dashboard-quest="${escapeHtml(rec.gameId)}" class="min-h-[44px] inline-flex items-center justify-center gap-1.5 bg-[#22c55e] hover:bg-[#16a34a] active:scale-95 text-[#052e16] font-headline font-black text-sm px-4 py-2.5 rounded-xl shadow-md shadow-emerald-500/20 transition-all cursor-pointer">
+          ${renderIcon('play_circle', { className: 'text-lg', filled: true })}
+          <span>Play</span>
+        </button>
+      </div>
+    </section>
+  `;
+}
 
 // Counts and rewards can arrive from cloud-synced household data, so they are
 // coerced to finite numbers before they reach the page (same helper as the Shop
@@ -26,16 +77,62 @@ function safeNumber(value, fallback = 0) {
 
 const PREFERRED_STARTER_IDS = ['drink_water', 'gentle_words', 'toothbrush_adventure_battle'];
 
-function selectStarterQuests(habitIslands = [], taskForest = []) {
+function renderFocusBadge(matchedFocus, size = 'sm') {
+  if (!matchedFocus) return '';
+  const sizeClass = size === 'xs' ? 'text-[9px] px-1.5 py-0.5' : 'text-[10px] px-2 py-0.5';
+  return `<span data-focus-badge="${escapeHtml(matchedFocus)}" class="inline-flex items-center rounded-full bg-emerald-500/15 border border-emerald-400/40 text-emerald-300 ${sizeClass} font-black uppercase tracking-wide whitespace-nowrap shrink-0">Focus</span>`;
+}
+
+function sortQuestsByFocusHabits(items = [], focusHabits = []) {
+  if (!Array.isArray(items) || items.length === 0) return [];
+  if (!Array.isArray(focusHabits) || focusHabits.length === 0) return [...items];
+
+  return items
+    .map((item, originalIndex) => {
+      const matched = matchFocusHabit(item, focusHabits, { getTaskAliasGroup });
+      const priority = matched ? focusHabits.indexOf(matched) : Number.MAX_SAFE_INTEGER;
+      return { item, matched, priority, originalIndex };
+    })
+    .sort((a, b) => {
+      if (a.priority !== b.priority) return a.priority - b.priority;
+      return a.originalIndex - b.originalIndex;
+    })
+    .map((entry) => entry.item);
+}
+
+function selectStarterQuests(habitIslands = [], taskForest = [], focusHabits = []) {
   const picked = [];
   const seen = new Set();
 
-  const tryAdd = (item, source) => {
+  const tryAdd = (item, source, matchedFocus = null) => {
     if (!item || !item.id || seen.has(item.id) || picked.length >= 3) return;
     seen.add(item.id);
-    picked.push({ item, source });
+    const resolvedFocus =
+      matchedFocus || matchFocusHabit(item, focusHabits, { getTaskAliasGroup });
+    picked.push({ item, source, matchedFocus: resolvedFocus });
   };
 
+  // 1. Promote one matching quest per selected focus habit across both zones
+  if (Array.isArray(focusHabits) && focusHabits.length > 0) {
+    for (const slug of focusHabits) {
+      if (picked.length >= 3) break;
+      const foundHabit = habitIslands.find(
+        (h) => h && h.id && !seen.has(h.id) && matchFocusHabit(h, [slug], { getTaskAliasGroup }) === slug
+      );
+      if (foundHabit) {
+        tryAdd(foundHabit, 'habit', slug);
+        continue;
+      }
+      const foundTask = taskForest.find(
+        (t) => t && t.id && !seen.has(t.id) && matchFocusHabit(t, [slug], { getTaskAliasGroup }) === slug
+      );
+      if (foundTask) {
+        tryAdd(foundTask, 'task', slug);
+      }
+    }
+  }
+
+  // 2. Fill remaining slots with preferred starter IDs, then remaining habits/tasks
   for (const id of PREFERRED_STARTER_IDS) {
     const foundHabit = habitIslands.find((h) => h && h.id === id);
     if (foundHabit) tryAdd(foundHabit, 'habit');
@@ -86,7 +183,7 @@ function renderStarterDashboardView({ hero, starterQuests }) {
 
         <div class="grid grid-cols-1 md:grid-cols-3 gap-3 sm:gap-5 w-full min-w-0">
           ${starterQuests
-            .map(({ item, source }) => {
+            .map(({ item, source, matchedFocus }) => {
               const isHabit = source === 'habit';
               const isToothbrushQuest = Boolean(item.isAR || item.id?.includes('brush') || item.id === 'toothbrush_adventure_battle');
               const isWater = item.id === 'drink_water';
@@ -122,6 +219,7 @@ function renderStarterDashboardView({ hero, starterQuests }) {
                     </div>
 
                     <div class="flex flex-wrap items-center gap-1.5 sm:gap-2">
+                      ${renderFocusBadge(matchedFocus)}
                       <span class="px-2.5 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/30 text-secondary text-[11px] sm:text-xs font-black whitespace-nowrap">+${safeNumber(item.coins) || 15} Tokens</span>
                       <span class="px-2.5 py-0.5 rounded-full bg-sky-500/15 border border-sky-500/30 text-tertiary text-[11px] sm:text-xs font-black whitespace-nowrap">+${safeNumber(item.points) || 5} Points</span>
                     </div>
@@ -215,23 +313,33 @@ export function renderDashboardView(options = {}) {
   const choreOpts = { hero, schoolCalendar: getLastCalendarPlan()?.schoolCalendar || BUNDLED_SCHOOL_CALENDAR };
   const habitIslands = (state.habitIslands || []).filter((t) => isChoreForHeroToday(t, hero?.id, todayKey, choreOpts));
   const taskForest = (state.taskForest || []).filter((t) => isChoreForHeroToday(t, hero?.id, todayKey, choreOpts));
+  const effectiveFocusHabits = resolveEffectiveFocusHabits(hero, state.parentSettings);
 
   if (typeof store.isOnboardingFirstQuest === 'function' && store.isOnboardingFirstQuest()) {
-    const starterQuests = selectStarterQuests(habitIslands, taskForest);
+    const starterQuests = selectStarterQuests(habitIslands, taskForest, effectiveFocusHabits);
     return renderStarterDashboardView({ hero, starterQuests });
   }
+  const orderedHabitIslands = sortQuestsByFocusHabits(habitIslands, effectiveFocusHabits);
+  const orderedTaskForest = sortQuestsByFocusHabits(taskForest, effectiveFocusHabits);
   const aiQuests = store.getAiQuests(hero?.id);
   const activePet = store.getActivePet();
   const pendingCount = state.pendingApprovals.filter(r => r.kidId === hero.id).length;
   const isEasyMode = store.isEasyMode();
-  const journey = getDailyJourneySnapshot(store, {
-    heroId: hero?.id,
-    now: options.now,
-    phaseOverride: options.phaseOverride ?? dashboardPhasePreview
-  });
-  const activePhase = journey.activePhase;
-  const nextAdventure = journey.nextAdventure;
-  const highlightedAiQuest = journey.highlightedAiQuest;
+  const jc = getCatalog('journeyCoordinator');
+  const journey = jc?.getDailyJourneySnapshot
+    ? jc.getDailyJourneySnapshot(store, {
+        heroId: hero?.id,
+        now: options.now,
+        phaseOverride: options.phaseOverride ?? dashboardPhasePreview
+      })
+    : null;
+  const fallbackHour = (options.now ? new Date(options.now) : new Date()).getHours();
+  const isEveningOrBedtime = journey
+    ? journey.isEveningOrBedtime
+    : (fallbackHour >= 17 || fallbackHour < 5);
+  const journeyMarkup = journey && jc?.renderDashboardJourneyMarkup
+    ? jc.renderDashboardJourneyMarkup(journey, hero)
+    : '';
   const hasOfflineAiQuests = aiQuests.some((q) => q && q.source === 'offline');
 
   // Gentle Pet Needs Nudge: surfaces only when a need has quietly decayed
@@ -453,140 +561,11 @@ export function renderDashboardView(options = {}) {
       <!-- Rex AGY Proactive Check-In Nudge Container (fixed-height reserved slot to prevent layout shift) -->
       <div id="rex-proactive-container" class="min-h-[68px] w-full">${renderProactiveCheckinContent(proactiveCheckinCache.get(hero?.id || 'default'))}</div>
 
-      <!-- TODAY'S ADVENTURE ARC (Guided Daily Journey Coordinator) -->
-      <section id="dash-adventure-arc-card" data-purpose="today-adventure-arc" data-time-phase="${escapeHtml(activePhase.id)}" class="bg-slate-900 border-2 border-emerald-500/35 rounded-3xl p-4 sm:p-5 shadow-xl w-full max-w-full min-w-0">
-        <!-- Kicker & Title -->
-        <div class="flex items-start justify-between gap-2">
-          <div>
-            <p class="text-[11px] font-headline font-black uppercase tracking-wider text-emerald-400">
-              ${escapeHtml(activePhase.label.toUpperCase())} · STEP ${activePhase.stepDisplay} OF ${activePhase.totalSteps}
-            </p>
-            <h2 class="font-headline text-xl sm:text-2xl font-black text-white tracking-tight mt-0.5">
-              Today's Adventure Arc
-            </h2>
-          </div>
-          <span class="bg-slate-950/80 border border-cyan-400/35 text-cyan-300 font-headline text-[10px] font-black px-2.5 py-1 rounded-full whitespace-nowrap">
-            ${journey.completedStopsCount} / ${journey.totalStopsCount} Map Stops
-          </span>
-        </div>
+      <!-- TODAY'S ADVENTURE ARC, AI SPARK SPOTLIGHT & EVENING SANCTUARY (lazy-hydrated via journeyCoordinator) -->
+      <div id="dash-journey-slot" class="flex flex-col gap-4 w-full max-w-full min-w-0">${journeyMarkup}</div>
 
-        <!-- Four-Stop Horizontal Progress Stepper -->
-        <div class="mt-4 relative flex items-center justify-between px-1" data-purpose="adventure-stepper" role="tablist" aria-label="Daily adventure phases">
-          <div class="absolute left-7 right-7 top-5 h-0.5 bg-slate-800 pointer-events-none"></div>
-          ${journey.phases.map((phase) => {
-            const isPhaseActive = phase.isActive;
-            const isPhaseDone = phase.isCompleted && !isPhaseActive;
-            const circleClass = isPhaseActive
-              ? 'bg-emerald-400 text-slate-950 ring-2 ring-emerald-400/40 shadow-[0_0_16px_rgba(52,211,153,0.3)]'
-              : isPhaseDone
-              ? 'bg-emerald-500/20 border border-emerald-400/60 text-emerald-300'
-              : 'bg-slate-800 border border-slate-700 text-slate-400';
-            const labelClass = isPhaseActive
-              ? 'text-emerald-300 font-black'
-              : isPhaseDone
-              ? 'text-emerald-400/90 font-bold'
-              : 'text-slate-400 font-semibold';
-            return `
-              <button type="button" data-phase-step="${phase.id}" role="tab" aria-selected="${isPhaseActive ? 'true' : 'false'}" class="dash-phase-step-btn relative z-10 flex flex-col items-center justify-center gap-1 min-w-[56px] min-h-[48px] px-1 rounded-xl focus-visible:ring-2 focus-visible:ring-emerald-400 cursor-pointer transition-transform active:scale-95">
-                <span class="w-10 h-10 rounded-full flex items-center justify-center ${circleClass}">
-                  ${renderIcon(isPhaseDone ? 'check' : phase.icon, { className: 'text-lg', filled: isPhaseActive || isPhaseDone })}
-                </span>
-                <span class="text-[11px] leading-tight ${labelClass}">${escapeHtml(phase.shortLabel)}</span>
-              </button>
-            `;
-          }).join('')}
-        </div>
-
-        <!-- Focused Next Adventure Highlight Box -->
-        <div class="mt-4 bg-slate-950/85 border border-cyan-400/30 rounded-2xl p-3.5 sm:p-4" data-purpose="next-adventure-box">
-          <div class="flex items-center justify-between gap-2">
-            <span class="text-[10px] font-headline font-black uppercase tracking-wider text-cyan-300">Next Adventure</span>
-            <span class="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse" aria-hidden="true"></span>
-          </div>
-          <h3 class="font-headline text-base sm:text-lg font-black text-white mt-1">
-            ${escapeHtml(nextAdventure.title)}
-          </h3>
-          <p class="text-xs sm:text-sm text-slate-300 leading-relaxed mt-0.5">
-            ${escapeHtml(nextAdventure.description)}
-          </p>
-          <div class="flex flex-wrap items-center gap-2 mt-2.5">
-            <span class="inline-flex items-center gap-1 bg-amber-500/15 border border-amber-500/40 text-amber-300 text-[11px] font-black px-2.5 py-0.5 rounded-full">
-              +${safeNumber(nextAdventure.rewardCoins)} Tokens
-            </span>
-            ${safeNumber(nextAdventure.mapStopDelta) > 0 ? `
-              <span class="inline-flex items-center gap-1 bg-cyan-500/15 border border-cyan-400/40 text-cyan-300 text-[11px] font-black px-2.5 py-0.5 rounded-full">
-                +${safeNumber(nextAdventure.mapStopDelta)} Map Stop
-              </span>
-            ` : ''}
-          </div>
-        </div>
-
-        <!-- Single Primary Action CTA Button (44px+ touch target) -->
-        <button id="dash-adventure-arc-cta-btn" type="button" data-arc-action-type="${escapeHtml(nextAdventure.actionType)}" data-arc-action-target="${escapeHtml(nextAdventure.actionTarget)}" class="mt-3.5 w-full min-h-[48px] bg-emerald-400 hover:bg-emerald-300 active:scale-[0.99] text-slate-950 font-headline font-black text-sm sm:text-base py-3.5 px-4 rounded-2xl shadow-[0_0_16px_rgba(52,211,153,0.28)] transition-all flex items-center justify-center gap-2 cursor-pointer">
-          <span>${escapeHtml(nextAdventure.ctaLabel)}</span>
-          ${renderIcon('arrow_forward', { className: 'text-lg' })}
-        </button>
-      </section>
-
-      <!-- Highlighted AI Spark Quest Spotlight Card -->
-      ${highlightedAiQuest ? `
-        <section data-purpose="ai-spark-quest-spotlight" class="bg-slate-900 border-2 border-amber-500/55 rounded-2xl p-3.5 sm:p-4 shadow-[0_0_14px_rgba(245,158,11,0.14)] flex items-center justify-between gap-3 w-full max-w-full min-w-0">
-          <div class="min-w-0 flex-1">
-            <div class="flex items-center gap-2 flex-wrap">
-              <p class="text-[10px] font-headline font-black uppercase tracking-wider text-amber-400">
-                ✨ AI Spark Quest for ${escapeHtml(hero.name)}
-              </p>
-              ${highlightedAiQuest.source === 'offline' ? `
-                <span class="text-[9px] font-black uppercase px-2 py-0.5 rounded-full bg-cyan-500/15 border border-cyan-400/40 text-cyan-300">
-                  Local Mode
-                </span>
-              ` : ''}
-            </div>
-            <h3 class="font-headline text-sm sm:text-base font-black text-white mt-0.5 truncate">
-              ${escapeHtml(highlightedAiQuest.title)}
-            </h3>
-            <p class="text-xs text-slate-300 mt-0.5 leading-snug line-clamp-2">
-              ${escapeHtml(highlightedAiQuest.description || '')}
-            </p>
-            <span class="inline-block mt-1.5 text-[11px] font-black text-amber-300">
-              +${safeNumber(highlightedAiQuest.coinReward) || 25} Tokens
-            </span>
-          </div>
-          <button type="button" data-ai-quest-id="${escapeHtml(highlightedAiQuest.id)}" aria-label="Mark ${escapeHtml(highlightedAiQuest.title)} Done" class="ai-quest-check-btn shrink-0 w-14 h-14 min-w-[56px] min-h-[56px] rounded-xl bg-emerald-400 hover:bg-emerald-300 active:scale-95 text-slate-950 flex items-center justify-center transition-all shadow-[0_0_14px_rgba(52,211,153,0.25)] cursor-pointer">
-            ${renderIcon('check', { className: 'text-2xl font-black' })}
-          </button>
-        </section>
-      ` : ''}
-
-      <!-- Time-Gated Evening Wind-Down Sanctuary Banner (surfaces automatically in evening & bedtime phases) -->
-      ${journey.isEveningOrBedtime ? `
-      <div id="dashboard-evening-sanctuary-banner" class="bg-linear-to-r from-[#091e2b] via-[#0f2d40] to-[#091e2b] border-2 border-[#00d2d3]/50 rounded-2xl p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 animate-fade-in card-shadow">
-        <div class="flex items-center gap-3">
-          <div class="w-12 h-12 rounded-2xl bg-surface-container-lowest text-[#00d2d3] border-2 border-[#00d2d3] flex items-center justify-center text-2xl shrink-0 shadow-inner">
-            🌙
-          </div>
-          <div>
-            <div class="flex items-center gap-2">
-              <span class="px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider bg-[#00d2d3]/20 text-[#00d2d3] border border-[#00d2d3]/40">
-                Evening Wind-Down
-              </span>
-              <span class="text-xs text-amber-300 font-bold">✨ Bedtime Sanctuary</span>
-            </div>
-            <h3 class="font-headline text-sm font-black text-white mt-0.5">
-              Ready for bedtime, ${escapeHtml(hero.name)}?
-            </h3>
-            <p class="text-[11px] text-slate-300">
-              Brush teeth, put on cozy pajamas, and embark on tonight's 4-chapter AI storybook!
-            </p>
-          </div>
-        </div>
-
-        <button id="dashboard-goto-bedtime-btn" class="w-full sm:w-auto px-4 py-2.5 min-w-[44px] min-h-[44px] rounded-xl bg-linear-to-r from-[#00d2d3] to-primary-container text-surface-container-lowest font-headline font-black text-xs flex items-center justify-center gap-1.5 shadow-sm active:scale-95 transition-all shrink-0 cursor-pointer">
-          ${renderIcon('auto_stories', { className: 'text-sm' })}
-          <span>Open Bedtime Sanctuary 🌙</span>
-        </button>
-      </div>
-      ` : ''}
+      <!-- COMPACT NEXT LEARNING QUEST CARD (powered by adaptive mastery engine) -->
+      <div id="dashboard-next-quest-slot" class="w-full">${renderDashboardNextLearningQuest(hero)}</div>
 
       <!-- ZONE 1: Habit Islands (Preset Positive Behaviors) -->
       <section class="flex flex-col gap-3.5">
@@ -599,8 +578,9 @@ export function renderDashboardView(options = {}) {
         </div>
 
         <div class="grid grid-cols-1 md:grid-cols-2 gap-3.5 w-full min-w-0">
-          ${habitIslands
+          ${orderedHabitIslands
             .map((h) => {
+              const matchedFocus = matchFocusHabit(h, effectiveFocusHabits, { getTaskAliasGroup });
               const isPending = store.isTaskPendingApproval(h.id, hero.id);
               const completionsToday = store.getTaskCompletionsToday(h.id, hero.id);
               const completedTodayCount = completionsToday.length;
@@ -668,6 +648,7 @@ export function renderDashboardView(options = {}) {
                       <h3 class="font-headline text-sm sm:text-base font-bold text-inverse-surface leading-snug truncate min-w-0">
                         <button type="button" data-habit-card-id="${escapedHabitId}" data-is-ar="${isToothbrushHabit ? 'true' : 'false'}" aria-label="${escapeHtml(h.title)}, hear Rex explain" title="Tap card to hear Rex" class="stretched-action btn-reset habit-card-primary-btn w-full truncate text-left">${escapeHtml(h.title)}</button>
                       </h3>
+                      ${renderFocusBadge(matchedFocus)}
                       <span class="quest-speaking-pill hidden items-center gap-1 bg-emerald-500/20 border border-emerald-400/50 text-emerald-300 text-[10px] font-black px-2 py-0.5 rounded-full shrink-0 whitespace-nowrap" aria-hidden="true">
                         <span aria-hidden="true" class="flex items-end gap-0.5 h-2.5">
                           <span class="w-0.5 h-1.5 bg-emerald-400 rounded-full animate-pulse"></span>
@@ -738,8 +719,9 @@ export function renderDashboardView(options = {}) {
         </div>
 
         <div class="grid grid-cols-1 md:grid-cols-2 gap-3.5 w-full min-w-0">
-          ${taskForest
+          ${orderedTaskForest
             .map((t) => {
+              const matchedFocus = matchFocusHabit(t, effectiveFocusHabits, { getTaskAliasGroup });
               const isPending = store.isTaskPendingApproval(t.id, hero.id);
               const completionsToday = store.getTaskCompletionsToday(t.id, hero.id);
               const completedTodayCount = completionsToday.length;
@@ -804,6 +786,7 @@ export function renderDashboardView(options = {}) {
                     <div class="flex items-center gap-1.5 flex-wrap">
                       <span class="text-[9px] font-black uppercase text-secondary bg-surface-container-high px-2 py-0.5 rounded-md">${escapeHtml(t.timeWindow)}</span>
                       ${t.isAR ? `<span class="text-[9px] font-black uppercase text-error bg-error/15 px-2 py-0.5 rounded-md">AR Mode</span>` : ''}
+                      ${renderFocusBadge(matchedFocus, 'xs')}
                     </div>
                     <div class="flex items-center gap-2 min-w-0 mt-0.5">
                       <h3 class="font-headline text-sm sm:text-base font-bold text-inverse-surface leading-snug truncate min-w-0">
@@ -965,160 +948,20 @@ export function renderDashboardView(options = {}) {
           </button>
         </div>
 
-        ${!journey.isEveningOrBedtime ? `
-        <!-- Manual Bedtime Sanctuary Access inside Explore More during daytime -->
-        <button id="dashboard-goto-bedtime-btn" class="w-full min-h-[56px] rounded-2xl p-4 flex items-center gap-3 bg-linear-to-r from-[#091e2b] to-[#0f2d40] border-2 border-[#00d2d3]/45 text-left active:scale-[0.99] transition-transform card-shadow cursor-pointer">
-          <span class="w-12 h-12 rounded-2xl bg-slate-950 text-[#00d2d3] border-2 border-[#00d2d3] flex items-center justify-center text-2xl shrink-0">🌙</span>
-          <span class="flex-1 min-w-0">
-            <span class="block font-headline text-sm font-black text-white">Bedtime Sanctuary</span>
-            <span class="block text-[11px] text-slate-300">Open tonight's 4-chapter AI storybook anytime</span>
-          </span>
-          ${renderIcon('auto_stories', { className: 'text-cyan-300' })}
-        </button>` : ''}
-
-        <!-- ZONE 3: AI Spark Quests (Rex's Quest Ideas) -->
-        ${(() => {
+        <!-- ZONE 3: Bedtime Sanctuary (daytime) & AI Spark Quests (lazy-hydrated via journeyCoordinator) -->
+        <div id="dash-ai-quests-slot" class="flex flex-col gap-4 w-full max-w-full min-w-0">${(() => {
           const aiStatus = aiQuestGenState.heroId === (hero?.id || 'hero_1') ? aiQuestGenState.status : 'idle';
-          const isGeneratingAi = aiStatus === 'loading';
-          const isAiError = aiStatus === 'error';
-          const recoveryBannerHtml = isAiError ? `
+          const recoveryBannerHtml = aiStatus === 'error' ? `
           <div id="dash-ai-quests-error-banner" class="bg-surface-container/90 border-2 border-dashed border-amber-500/60 rounded-3xl px-5 py-7 flex flex-col items-center text-center shadow-lg gap-1 w-full max-w-full min-w-0">
-            <div class="w-14 h-14 rounded-2xl bg-amber-500/15 border border-amber-400/35 flex items-center justify-center text-3xl mb-2">
-              🦕
-            </div>
-            <h4 class="font-headline text-base font-extrabold text-inverse-surface tracking-tight">
-              Rex couldn't fetch new quests
-            </h4>
-            <p class="text-xs text-on-surface-variant font-medium mt-1 mb-4 max-w-xs">
-              Check your connection and try again.
-            </p>
-            <button id="dash-retry-ai-quests-btn" type="button" class="w-full max-w-[220px] min-h-[44px] bg-secondary hover:brightness-110 active:scale-[0.98] text-on-secondary font-headline font-extrabold text-sm py-3 px-6 rounded-2xl chunky-btn border-secondary-container transition-all shadow-md">
-              Try Again
-            </button>
-          </div>
-        ` : '';
-          return `
-        <div class="flex flex-col gap-3.5 w-full max-w-full min-w-0" data-ai-quests-status="${aiStatus}">
-        <div class="flex flex-wrap justify-between items-center gap-2 px-1">
-          <div class="flex items-center flex-wrap gap-2 min-w-0">
-            ${renderIcon('auto_awesome', { className: 'text-tertiary text-2xl shrink-0', filled: true })}
-            <h2 class="font-headline text-xl font-black text-inverse-surface">AI Spark Quests</h2>
-            <span class="${hasOfflineAiQuests ? 'bg-cyan-500/20 text-cyan-300 border-cyan-400/40' : 'bg-tertiary/20 text-tertiary border-tertiary/40'} text-[9px] font-black uppercase px-2 py-0.5 rounded-full border whitespace-nowrap">${hasOfflineAiQuests ? 'Local Mode' : "Rex's Quest Ideas"}</span>
-          </div>
-          <button id="dash-generate-ai-quests-btn" type="button" ${isGeneratingAi ? 'disabled' : ''} class="bg-linear-to-r from-tertiary to-amber-500 text-slate-900 font-headline text-xs font-black px-3.5 py-2 min-w-[44px] min-h-[44px] rounded-xl chunky-btn-sm border border-tertiary shadow-xs hover:brightness-110 active:scale-95 flex items-center gap-1.5 transition-transform shrink-0 max-w-full ${isGeneratingAi ? 'opacity-75 cursor-wait' : ''}" title="Get fun daily quest ideas from Rex tailored to your hero">
-            ${renderIcon('auto_awesome', { id: 'ai-quest-btn-icon', className: `text-sm ${isGeneratingAi ? 'animate-spin' : ''}` })}
-            <span id="ai-quest-btn-text">${isGeneratingAi ? 'Sparking...' : 'Generate Quests'}</span>
-          </button>
-        </div>
-
-        ${recoveryBannerHtml}
-
-        ${aiQuests.length === 0 ? (isAiError ? '' : `
-          <div class="bg-surface-container/60 border-2 border-dashed border-tertiary/30 rounded-3xl p-5 text-center flex flex-col items-center gap-2.5 w-full max-w-full min-w-0">
-            <div class="w-12 h-12 rounded-2xl bg-tertiary/20 text-tertiary flex items-center justify-center text-2xl">
-              ${renderIcon(isGeneratingAi ? 'progress_activity' : 'psychology', { className: `text-2xl ${isGeneratingAi ? 'animate-spin' : ''}`, filled: true })}
-            </div>
-            <h4 class="font-headline text-sm font-black text-inverse-surface">${isGeneratingAi ? 'Rex is crafting new Spark Quests...' : 'No Spark Quests Generated Yet'}</h4>
-            <p class="text-xs text-on-surface-variant max-w-md">${isGeneratingAi ? 'Hang tight! Rex is picking fun mini-missions for you.' : 'Tap "Generate Quests" above for Rex\'s Quest Ideas tailored to your hero\'s age and daily habits!'}</p>
-          </div>
-        `) : `
-          <div class="grid grid-cols-1 md:grid-cols-2 gap-3.5 w-full min-w-0">
-            ${aiQuests.map((q) => {
-              const isPending = store.isTaskPendingApproval(q.id, hero.id);
-              const completionsToday = store.getTaskCompletionsToday(q.id, hero.id);
-              const isCompleted = q.completed || completionsToday.length > 0;
-
-              let btnClass = 'tactile-check-ready';
-              let statusBadge = '';
-              let btnTitle = 'Complete AI Quest';
-              let pendingBadgeHtml = '';
-
-              if (isPending) {
-                btnClass = 'tactile-check-pending animate-pulse';
-                btnTitle = 'Waiting for Parent Approval';
-                pendingBadgeHtml = `<span class="absolute -top-1.5 -right-1.5 bg-amber-400 text-slate-900 rounded-full w-5 h-5 flex items-center justify-center text-[10px] font-black shadow-sm border border-amber-200" title="Pending Parent Approval">⏳</span>`;
-                statusBadge = `
-                  <span class="text-[9px] font-black uppercase px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/40 flex items-center gap-1 shadow-xs whitespace-nowrap">
-                    ${renderIcon('hourglass_empty', { className: 'text-[11px] animate-spin' })} Pending Parent ⭐
-                  </span>
-                `;
-              } else if (isCompleted) {
-                btnClass = 'tactile-check-ready';
-                btnTitle = 'Completed today • Tap to log again';
-                pendingBadgeHtml = `<span class="absolute -top-1.5 -right-1.5 bg-primary text-slate-900 rounded-full w-5 h-5 flex items-center justify-center text-[10px] font-black shadow-sm border border-emerald-200" title="Completed Today">⭐</span>`;
-                statusBadge = `
-                  <span class="text-[9px] font-black uppercase px-2 py-0.5 rounded-full bg-primary/20 text-primary border border-primary/40 flex items-center gap-1 shadow-xs whitespace-nowrap">
-                    ${renderIcon('verified', { className: 'text-[11px]' })} Verified ⭐
-                  </span>
-                `;
-              }
-
-              const escapedQuestId = escapeHtml(q.id);
-              return `
-                <div data-ai-quest-card-id="${escapedQuestId}" class="ai-quest-card-item interactive-card tactile-card bg-surface-container rounded-3xl p-3.5 sm:p-4 flex items-center justify-between gap-2.5 sm:gap-3.5 border-2 ${
-                  isPending
-                    ? 'border-amber-500/50 bg-surface-container'
-                    : isCompleted
-                    ? 'border-primary/40 bg-surface-container'
-                    : 'border-tertiary/40 bg-surface-container'
-                } w-full max-w-full min-w-0 transition-all cursor-pointer">
-                  <div class="flex items-center gap-2.5 sm:gap-3 flex-1 min-w-0">
-                    <div class="relative shrink-0">
-                      <div class="flex items-center justify-center w-11 h-11 sm:w-12 sm:h-12 rounded-xl bg-slate-800 text-tertiary border border-slate-700/50 shadow-inner">
-                        ${renderIcon(q.icon || 'auto_awesome', { className: 'text-2xl select-none', filled: true })}
-                      </div>
-                      <span class="quest-speaker-badge absolute -bottom-1 -right-1 w-5 h-5 rounded-full bg-emerald-500 border-2 border-surface-container flex items-center justify-center text-[#062419] shadow-xs overflow-hidden" aria-hidden="true" title="Tap card to hear Rex">
-                        ${renderIcon('volume_up', { className: 'font-black leading-none select-none', style: 'font-size: 12px; line-height: 1;', filled: true })}
-                      </span>
-                    </div>
-                    <div class="flex flex-col min-w-0 flex-1">
-                      <div class="flex items-center gap-1.5 flex-wrap">
-                        <span class="text-[9px] font-black uppercase text-tertiary bg-tertiary/10 px-2 py-0.5 rounded-md border border-tertiary/20">${escapeHtml(q.timeWindow || 'Daily')}</span>
-                        ${q.source === 'offline' ? `<span class="text-[9px] font-black uppercase text-cyan-300 bg-cyan-500/15 px-2 py-0.5 rounded-md border border-cyan-400/35">Local Mode</span>` : ''}
-                        <span class="text-[9px] font-bold text-on-surface-variant italic truncate max-w-[140px]">${escapeHtml(q.petCheer || "Let's do it!")}</span>
-                      </div>
-                      <div class="flex items-center gap-2 min-w-0 mt-0.5">
-                        <h3 class="font-headline text-sm sm:text-base font-bold text-inverse-surface leading-snug truncate min-w-0">
-                          <button type="button" data-ai-quest-card-id="${escapedQuestId}" aria-label="${escapeHtml(q.title)}, hear Rex explain" title="Tap card to hear Rex" class="stretched-action btn-reset ai-quest-card-primary-btn w-full truncate text-left">${escapeHtml(q.title)}</button>
-                        </h3>
-                        <span class="quest-speaking-pill hidden items-center gap-1 bg-emerald-500/20 border border-emerald-400/50 text-emerald-300 text-[10px] font-black px-2 py-0.5 rounded-full shrink-0 whitespace-nowrap" aria-hidden="true">
-                          <span aria-hidden="true" class="flex items-end gap-0.5 h-2.5">
-                            <span class="w-0.5 h-1.5 bg-emerald-400 rounded-full animate-pulse"></span>
-                            <span class="w-0.5 h-2.5 bg-emerald-400 rounded-full animate-pulse"></span>
-                            <span class="w-0.5 h-1 bg-emerald-400 rounded-full animate-pulse"></span>
-                          </span>
-                          <span>Rex is speaking...</span>
-                        </span>
-                      </div>
-                      <p class="text-xs text-on-surface-variant line-clamp-1 mt-0.5">${escapeHtml(q.description)}</p>
-                      
-                      <div class="flex items-center flex-wrap gap-1.5 sm:gap-2 text-[11px] sm:text-xs font-black mt-1">
-                        <span class="text-secondary flex items-center gap-0.5 whitespace-nowrap">
-                          ${renderIcon('monetization_on', { className: 'text-sm' })} +${safeNumber(q.coinReward) || 25} Tokens
-                        </span>
-                        <span class="text-tertiary flex items-center gap-0.5 whitespace-nowrap">
-                          ${renderIcon('star', { className: 'text-sm' })} +${safeNumber(q.pointReward) || 10} Points
-                        </span>
-                        ${statusBadge}
-                      </div>
-                    </div>
-                  </div>
-
-                  <div class="flex items-center justify-center shrink-0 pl-2.5 sm:pl-3 border-l border-slate-700/70">
-                    <button type="button" data-ai-quest-id="${escapedQuestId}" aria-label="${isPending ? `Waiting for parent approval on ${escapeHtml(q.title)}` : `Mark ${escapeHtml(q.title)} as Done`}" class="ai-quest-check-btn tactile-check-btn ${btnClass} rounded-2xl w-14 h-14 min-w-[56px] min-h-[56px] sm:w-16 sm:h-16 sm:min-w-xl sm:min-h-xl flex flex-col items-center justify-center gap-0.5 shrink-0 active:scale-95 shadow-chunky-sm relative z-10" title="${btnTitle}">
-                      ${renderIcon(isPending ? 'hourglass_top' : 'check', { className: `text-xl sm:text-2xl font-black leading-none ${isPending ? 'text-slate-950' : 'text-white'}`, filled: true })}
-                      <span class="font-headline font-black uppercase leading-none ${isPending ? 'text-[8px] sm:text-[9px] tracking-tight text-slate-950' : 'text-[9px] sm:text-[10px] tracking-wider text-white'}">${isPending ? 'Pending' : 'Done'}</span>
-                      ${pendingBadgeHtml}
-                    </button>
-                  </div>
-                </div>
-              `;
-            }).join('')}
-          </div>
-        `}
-        </div>
-        `;
-        })()}
+            <div class="w-14 h-14 rounded-2xl bg-amber-500/15 border border-amber-400/35 flex items-center justify-center text-3xl mb-2">🦕</div>
+            <h4 class="font-headline text-base font-extrabold text-inverse-surface tracking-tight">Rex couldn't fetch new quests</h4>
+            <p class="text-xs text-on-surface-variant font-medium mt-1 mb-4 max-w-xs">Check your connection and try again.</p>
+            <button id="dash-retry-ai-quests-btn" type="button" class="w-full max-w-[220px] min-h-[44px] bg-secondary hover:brightness-110 active:scale-[0.98] text-on-secondary font-headline font-extrabold text-sm py-3 px-6 rounded-2xl chunky-btn border-secondary-container transition-all shadow-md">Try Again</button>
+          </div>` : '';
+          return jc?.renderDashboardAiSparkQuestsSection
+            ? jc.renderDashboardAiSparkQuestsSection({ store, hero, aiQuests, aiStatus, hasOfflineAiQuests, isEveningOrBedtime, recoveryBannerHtml })
+            : recoveryBannerHtml;
+        })()}</div>
 
         <!-- MINI ADVENTURE MAP QUICK LAUNCHER -->
         <div class="bg-linear-to-r from-surface-container to-surface-container-high rounded-3xl p-4 sm:p-5 border-2 border-secondary-container flex flex-col sm:flex-row items-center justify-between gap-4 card-shadow w-full max-w-full min-w-0">
@@ -1275,7 +1118,8 @@ export async function requestAiSparkQuests({ loadService = () => import('../serv
   store.notify();
 
   // Build repaired hero-filtered payload with real age, pet archetype, focus areas, learning gaps, and time phase
-  const payload = buildAiMicroQuestPayload(store, {
+  const jcMod = await ensureCatalog('journeyCoordinator');
+  const payload = jcMod.buildAiMicroQuestPayload(store, {
     heroId: hero?.id,
     phaseOverride: dashboardPhasePreview
   });
@@ -1349,6 +1193,61 @@ export function attachDashboardListeners() {
     });
   }
 
+  // ── Daily Journey Coordinator (lazy-hydrate Adventure Arc & AI Quests in-place without shell re-render) ─
+  if (!getCatalog('journeyCoordinator')) {
+    const expectedHeroId = currentHeroId;
+    ensureCatalog('journeyCoordinator')
+      .then((mod) => mod?.hydrateDashboardJourneySlots?.({
+        store,
+        expectedHeroId,
+        dashboardPhasePreview,
+        aiQuestGenState,
+        Sound,
+        speakRex,
+        launchToothbrushBattle,
+        onTogglePhasePreview: (p) => {
+          dashboardPhasePreview = dashboardPhasePreview === p ? null : p;
+        },
+        onToggleExploreMore: () => {
+          dashboardExploreMoreOpen = !dashboardExploreMoreOpen;
+          return dashboardExploreMoreOpen;
+        }
+      }))
+      .catch(() => {});
+  }
+
+  // ── Compact Next Learning Quest Card (lazy-hydrate catalogs on first load if needed) ─
+  const bindDashboardNextQuestBtn = () => {
+    const playBtn = document.getElementById('dash-next-quest-play-btn');
+    if (!playBtn || playBtn.dataset.bound === '1') return;
+    playBtn.dataset.bound = '1';
+    playBtn.addEventListener('click', () => {
+      const gameId = playBtn.getAttribute('data-launch-dashboard-quest');
+      Sound.click();
+      if (gameId) {
+        store.navigate('world_map', { gameId });
+      } else {
+        store.navigate('world_map');
+      }
+    });
+  };
+  bindDashboardNextQuestBtn();
+  const nextQuestSlot = document.getElementById('dashboard-next-quest-slot');
+  if (nextQuestSlot && !nextQuestSlot.innerHTML.trim()) {
+    const expectedHeroId = currentHeroId;
+    Promise.all([ensureCatalog('adaptiveMastery'), ensureCatalog('learningGames')])
+      .then(() => {
+        const activeHero = store.getState().selectedHero;
+        if (!activeHero || (expectedHeroId && activeHero.id !== expectedHeroId)) return;
+        const slot = document.getElementById('dashboard-next-quest-slot');
+        if (slot) {
+          slot.innerHTML = renderDashboardNextLearningQuest(activeHero);
+          bindDashboardNextQuestBtn();
+        }
+      })
+      .catch(() => {});
+  }
+
   // ── Proactive AGY Companion Check-In Nudge (session-cached per hero, deferred) ─
   const isFirstQuest = typeof store.isOnboardingFirstQuest === 'function' ? store.isOnboardingFirstQuest() : false;
   if (!isFirstQuest) {
@@ -1410,63 +1309,20 @@ export function attachDashboardListeners() {
     }
   }
 
-  // Adventure Arc Phase Stepper & Primary CTA
-  document.querySelectorAll('.dash-phase-step-btn').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const clickedPhase = btn.getAttribute('data-phase-step');
-      Sound.tap();
+  // Adventure Arc Phase Stepper, Primary CTA & Explore More Toggle (delegated to lazy journeyCoordinator)
+  getCatalog('journeyCoordinator')?.attachDashboardJourneyListeners?.({
+    store,
+    Sound,
+    speakRex,
+    launchToothbrushBattle,
+    onTogglePhasePreview: (clickedPhase) => {
       dashboardPhasePreview = dashboardPhasePreview === clickedPhase ? null : clickedPhase;
-      store.notify();
-    });
-  });
-
-  const arcCtaBtn = document.getElementById('dash-adventure-arc-cta-btn');
-  if (arcCtaBtn) {
-    arcCtaBtn.addEventListener('click', () => {
-      const actionType = arcCtaBtn.getAttribute('data-arc-action-type');
-      const actionTarget = arcCtaBtn.getAttribute('data-arc-action-target');
-      Sound.click();
-      if (actionType === 'navigate' && actionTarget) {
-        if (actionTarget === 'ar_battle') {
-          launchToothbrushBattle();
-        } else {
-          store.navigate(actionTarget);
-        }
-      } else if (actionType === 'complete_waypoint' && actionTarget) {
-        const res = store.completeWaypointChore(actionTarget);
-        if (res?.success) {
-          Sound.fanfare();
-          speakRex(`Awesome job finishing ${res.waypoint?.title || 'your adventure stop'}!`);
-        } else {
-          store.navigate('world_map');
-        }
-      } else if (actionType === 'complete_ai_quest' && actionTarget) {
-        store.completeAiQuest(actionTarget);
-        speakRex('Hooray! Spark quest complete!');
-      } else {
-        store.navigate('world_map');
-      }
-    });
-  }
-
-  // Collapsible Explore More Toggle
-  const exploreMoreToggle = document.getElementById('dash-explore-more-toggle');
-  if (exploreMoreToggle) {
-    exploreMoreToggle.addEventListener('click', () => {
-      Sound.tap();
+    },
+    onToggleExploreMore: () => {
       dashboardExploreMoreOpen = !dashboardExploreMoreOpen;
-      const panel = document.getElementById('dash-explore-more-panel');
-      const chevron = document.getElementById('dash-explore-more-chevron');
-      exploreMoreToggle.setAttribute('aria-expanded', dashboardExploreMoreOpen ? 'true' : 'false');
-      if (panel) {
-        panel.classList.toggle('hidden', !dashboardExploreMoreOpen);
-        panel.classList.toggle('flex', dashboardExploreMoreOpen);
-      }
-      if (chevron) {
-        chevron.classList.toggle('rotate-90', dashboardExploreMoreOpen);
-      }
-    });
-  }
+      return dashboardExploreMoreOpen;
+    }
+  });
 
   document.getElementById('dashboard-goto-letters-btn')?.addEventListener('click', () => {
     Sound.bloop();
@@ -1707,6 +1563,16 @@ export function attachDashboardListeners() {
   });
 
   // Chore Photo Proof Modal Triggers
+  const openChorePhotoProof = (item) => {
+    const loadModal = import('../components/ChorePhotoProofModal.js');
+    const loadCss = import.meta.env
+      ? import('../styles/chorePhotoProofModal.css').catch(() => {})
+      : Promise.resolve();
+    Promise.all([loadModal, loadCss])
+      .then(([{ chorePhotoProofModal }]) => chorePhotoProofModal.open(item))
+      .catch((err) => console.warn('Failed to open chore photo modal:', err));
+  };
+
   document.querySelectorAll('.task-proof-btn').forEach((btn) => {
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -1714,9 +1580,7 @@ export function attachDashboardListeners() {
       const task = store.getState().taskForest.find((t) => t.id === taskId);
       if (task) {
         Sound.click();
-        import('../components/ChorePhotoProofModal.js')
-          .then(({ chorePhotoProofModal }) => chorePhotoProofModal.open(task))
-          .catch((err) => console.warn('Failed to open chore photo modal:', err));
+        openChorePhotoProof(task);
       }
     });
   });
@@ -1728,9 +1592,7 @@ export function attachDashboardListeners() {
       const habit = store.getState().habitIslands.find((h) => h.id === habitId);
       if (habit) {
         Sound.click();
-        import('../components/ChorePhotoProofModal.js')
-          .then(({ chorePhotoProofModal }) => chorePhotoProofModal.open(habit))
-          .catch((err) => console.warn('Failed to open chore photo modal:', err));
+        openChorePhotoProof(habit);
       }
     });
   });

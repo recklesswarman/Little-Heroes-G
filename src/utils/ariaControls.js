@@ -1,4 +1,5 @@
 import { escapeHtml } from './escapeHtml.js';
+import { renderIcon } from './icon.js';
 
 function serializeDataAttrs(dataAttrs) {
   if (!dataAttrs || typeof dataAttrs !== 'object') return '';
@@ -11,10 +12,11 @@ function serializeDataAttrs(dataAttrs) {
     .join('');
 }
 
-function serializeOptionalAttrs({ id, className, ariaLabel, title, disabled }) {
+function serializeOptionalAttrs({ id, className, style, ariaLabel, title, disabled }) {
   let attrs = '';
   if (id) attrs += ` id="${escapeHtml(id)}"`;
   if (className) attrs += ` class="${escapeHtml(className)}"`;
+  if (style) attrs += ` style="${escapeHtml(style)}"`;
   if (ariaLabel) attrs += ` aria-label="${escapeHtml(ariaLabel)}"`;
   if (title) attrs += ` title="${escapeHtml(title)}"`;
   if (disabled) attrs += ' disabled';
@@ -75,6 +77,19 @@ export function renderTabList({
   return `<div${idAttr} role="tablist"${labelAttr}${classAttr}>${buttonsHtml}</div>`;
 }
 
+export function renderTabPanel({
+  id,
+  labelledBy,
+  className = '',
+  dataAttrs,
+  content = ''
+} = {}) {
+  const idAttr = id ? ` id="${escapeHtml(id)}"` : '';
+  const labelledByAttr = labelledBy ? ` aria-labelledby="${escapeHtml(labelledBy)}"` : '';
+  const classAttr = className ? ` class="${escapeHtml(className)}"` : '';
+  return `<div${idAttr} role="tabpanel"${labelledByAttr}${classAttr}${serializeDataAttrs(dataAttrs)}>${content}</div>`;
+}
+
 /**
  * Renders a native <button type="button"> toggle button or switch.
  * Uses role="switch" + aria-checked when role === 'switch', otherwise aria-pressed.
@@ -83,6 +98,7 @@ export function renderTabList({
 export function renderToggleButton({
   id,
   className = '',
+  style,
   pressed = false,
   checked,
   role,
@@ -100,7 +116,7 @@ export function renderToggleButton({
     ? ` role="switch" aria-checked="${stateValue ? 'true' : 'false'}"`
     : ` aria-pressed="${stateValue ? 'true' : 'false'}"`;
 
-  return `<button type="button"${serializeOptionalAttrs({ id, className, ariaLabel, title, disabled })}${serializeDataAttrs(dataAttrs)}${stateAttrs}>${content}</button>`;
+  return `<button type="button"${serializeOptionalAttrs({ id, className, style, ariaLabel, title, disabled })}${serializeDataAttrs(dataAttrs)}${stateAttrs}>${content}</button>`;
 }
 
 /**
@@ -174,6 +190,152 @@ export function attachTabListKeyboard(containerId, onSelect) {
       onSelect(targetTab, nextIndex);
     }
   });
+}
+
+/**
+ * Binds both click selection and roving-tabindex keyboard navigation
+ * (ArrowLeft, ArrowRight, Home, End) to a role="tablist" container by ID.
+ */
+export function bindTabList(containerId, { tabSelector = '[role="tab"]', onSelect } = {}) {
+  const container = document.getElementById(containerId);
+  if (!container) return;
+
+  if (!container.dataset || container.dataset.ariaTabClickBound !== '1') {
+    if (container.dataset) container.dataset.ariaTabClickBound = '1';
+    const tabs = Array.from(container.querySelectorAll(tabSelector));
+    tabs.forEach((tabEl, idx) => {
+      tabEl.addEventListener('click', () => {
+        if (tabEl.disabled) return;
+        if (typeof onSelect === 'function') {
+          onSelect(tabEl, idx);
+        }
+      });
+    });
+  }
+
+  attachTabListKeyboard(containerId, onSelect);
+}
+
+/**
+ * Renders shared accessible timing controls (WCAG 2.2 SC 2.2.1):
+ * - Native <button type="button"> Pause/Resume button with aria-pressed
+ * - Optional native <button type="button"> Extend (+30s) button
+ * - Minimum 44x44px touch targets and visible focus rings
+ * - Polite role="status" live region for state transitions (never 1s ticks)
+ */
+export function renderTimingControls({
+  id = '',
+  className = 'w-full grid grid-cols-2 gap-2.5',
+  ariaLabel = 'Timer controls',
+  paused = false,
+  pauseId = '',
+  pauseIconId = '',
+  pauseLabelId = '',
+  pauseLabel = 'Pause Timer',
+  resumeLabel = 'Resume Timer',
+  pauseAriaLabel = '',
+  pauseClassName = '',
+  pauseDataAttrs = null,
+  showExtend = true,
+  extendId = '',
+  extendLabel = '+30s More Time',
+  extendAriaLabel = '',
+  extendDisabled = false,
+  extendClassName = '',
+  extendDataAttrs = null,
+  statusId = '',
+  statusText = '',
+  statusClassName = 'sr-only',
+  iconClassName = 'text-tertiary text-lg shrink-0'
+} = {}) {
+  const isPaused = Boolean(paused);
+  const currentPauseText = isPaused ? resumeLabel : pauseLabel;
+  const pauseBaseClass = pauseClassName
+    || 'min-h-[44px] min-w-[44px] bg-surface-container-high hover:bg-surface-container-highest text-on-surface border-2 border-tertiary rounded-full px-3 py-2 font-headline text-xs sm:text-sm font-black flex items-center justify-center gap-1.5 active:scale-95 transition-all focus-visible:ring-2 focus-visible:ring-tertiary focus-visible:ring-offset-2 focus-visible:ring-offset-surface-container cursor-pointer';
+  const extendBaseClass = extendClassName
+    || 'min-h-[44px] min-w-[44px] bg-surface-container-high hover:bg-surface-container-highest text-on-surface border-2 border-tertiary rounded-full px-3 py-2 font-headline text-xs sm:text-sm font-black flex items-center justify-center gap-1.5 active:scale-95 transition-all disabled:opacity-45 disabled:cursor-not-allowed focus-visible:ring-2 focus-visible:ring-tertiary focus-visible:ring-offset-2 focus-visible:ring-offset-surface-container cursor-pointer';
+
+  const pauseIconHtml = isPaused
+    ? renderIcon('play_arrow', { id: pauseIconId, className: iconClassName })
+    : renderIcon('pause', { id: pauseIconId, className: iconClassName });
+  const pauseLabelAttr = pauseLabelId ? ` id="${escapeHtml(pauseLabelId)}"` : '';
+  const pauseBtnHtml = renderToggleButton({
+    id: pauseId || undefined,
+    pressed: isPaused,
+    ariaLabel: pauseAriaLabel || undefined,
+    dataAttrs: {
+      'data-timing-action': 'pause',
+      'data-pause-label': pauseLabel,
+      'data-resume-label': resumeLabel,
+      ...(pauseDataAttrs || {})
+    },
+    className: pauseBaseClass,
+    content: `${pauseIconHtml}<span${pauseLabelAttr}>${escapeHtml(currentPauseText)}</span>`
+  });
+
+  const extendBtnHtml = showExtend
+    ? `<button type="button"${serializeOptionalAttrs({
+        id: extendId || undefined,
+        className: extendBaseClass,
+        ariaLabel: extendAriaLabel || undefined,
+        disabled: Boolean(extendDisabled)
+      })}${serializeDataAttrs({ 'data-timing-action': 'extend', ...(extendDataAttrs || {}) })}>${renderIcon('more_time', { className: iconClassName })}<span>${escapeHtml(extendLabel)}</span></button>`
+    : '';
+
+  const statusIdAttr = statusId ? ` id="${escapeHtml(statusId)}"` : '';
+  const statusClassAttr = statusClassName ? ` class="${escapeHtml(statusClassName)}"` : '';
+  const statusHtml = `<div${statusIdAttr} role="status" aria-live="polite" aria-atomic="true"${statusClassAttr}>${escapeHtml(statusText)}</div>`;
+
+  const idAttr = id ? ` id="${escapeHtml(id)}"` : '';
+  const classAttr = className ? ` class="${escapeHtml(className)}"` : '';
+  const labelAttr = ariaLabel ? ` aria-label="${escapeHtml(ariaLabel)}"` : '';
+  return `<div${idAttr} role="group"${labelAttr}${classAttr}>${pauseBtnHtml}${extendBtnHtml}${statusHtml}</div>`;
+}
+
+/**
+ * Updates DOM attributes and text for a rendered timing control pair after a state transition.
+ */
+export function syncTimingControls({
+  pauseBtn = null,
+  extendBtn = null,
+  statusEl = null,
+  paused = false,
+  canExtend = true,
+  pauseLabel = null,
+  resumeLabel = null,
+  statusMessage = null
+} = {}) {
+  const isPaused = Boolean(paused);
+  if (pauseBtn) {
+    if (typeof pauseBtn.setAttribute === 'function') {
+      pauseBtn.setAttribute('aria-pressed', isPaused ? 'true' : 'false');
+    }
+    const resolvedPauseLabel = pauseLabel || pauseBtn.getAttribute?.('data-pause-label') || 'Pause Timer';
+    const resolvedResumeLabel = resumeLabel || pauseBtn.getAttribute?.('data-resume-label') || 'Resume Timer';
+    const iconEl = pauseBtn.querySelector?.('.material-symbols-outlined');
+    if (iconEl) {
+      iconEl.textContent = isPaused ? 'play_arrow' : 'pause';
+    }
+    const labelEl = pauseBtn.querySelector?.('span:not(.material-symbols-outlined)');
+    if (labelEl) {
+      labelEl.textContent = isPaused ? resolvedResumeLabel : resolvedPauseLabel;
+    }
+  }
+  if (extendBtn) {
+    extendBtn.disabled = !canExtend;
+    if (typeof extendBtn.setAttribute === 'function') {
+      if (canExtend) {
+        extendBtn.removeAttribute?.('disabled');
+        extendBtn.removeAttribute?.('aria-disabled');
+      } else {
+        extendBtn.setAttribute('disabled', '');
+        extendBtn.setAttribute('aria-disabled', 'true');
+      }
+    }
+  }
+  if (statusEl && typeof statusMessage === 'string' && statusMessage.trim()) {
+    statusEl.textContent = statusMessage.trim();
+  }
 }
 
 // The shared live-region announcer lives in liveAnnouncer.js; re-exported here so views
