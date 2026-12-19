@@ -9,7 +9,7 @@ This repository enforces local parity with GitHub Actions CI (`.github/workflows
 - **Node.js 22** (22.22.1 or later for the `lint-staged` pre-commit hook; required for root app, `functions/`, `functions-ledger/`, and `cloudflare-worker/`)
 - **Python 3.12 with `numpy`** (required by `scratch/fixtures/check_voice_extras.py`, executed during `npm test`, and for `little-heroes-agy-service/`):
   ```bash
-  python -m pip install --quiet numpy
+  python -m pip install --quiet -r scratch/requirements-test.txt
   ```
 - **Java 21 (Temurin / OpenJDK 21)** (required for the Firebase Firestore emulator suite)
 
@@ -90,7 +90,7 @@ npm run build
 (cd functions && npm ci && npm run lint && npm run build && npm test)
 ```
 
-`npm test` in `functions/` runs `test/updateCompanionSettings.test.mjs` and `scratch/verify_subagents_auth_cooldown.mjs` against an in-memory Firestore; it needs no secrets or emulator.
+`npm test` in `functions/` runs `test/updateCompanionSettings.test.mjs`, `test/petCompanion.test.mjs`, and `scratch/verify_subagents_auth_cooldown.mjs` against an in-memory Firestore; it needs no secrets or emulator.
 
 ### 4. Firebase Ledger Functions (`functions-ledger`)
 ```bash
@@ -100,7 +100,7 @@ npm run build
 ### 5. Ledger Firestore Emulator Suite (`ledger-emulator`, requires Java 21)
 Uses the `firebase-tools` version pinned in the root `devDependencies` (run `npm ci` at the root first); `--no-install` stops npx from fetching a different, unpinned copy.
 ```bash
-npx --no-install firebase emulators:exec --only firestore --project little-heroes-quest-8842 "node scratch/verify_ledger_emulator.mjs && node scratch/verify_ledger_backfill_rollback.mjs && node scratch/verify_ledger_restore_snapshot.mjs && node scratch/verify_ledger_bridge_contract.mjs && node scratch/verify_ledger_security.mjs && node scratch/verify_ledger_seed.mjs && node scratch/verify_household_admin_reader.mjs && node scratch/verify_domain_split_emulator.mjs && node scratch/verify_phase5_subcollections_and_hardening.mjs && node scratch/verify_household_copy_emulator.mjs && node scratch/verify_ledger_switch_gaps_emulator.mjs && node scratch/verify_ledger_practice_flows.mjs && node scratch/verify_ledger_read_batching.mjs && node scratch/verify_ledger_reconcile_nightly.mjs"
+npx --no-install firebase emulators:exec --only firestore --project little-heroes-quest-8842 "node scratch/verify_ledger_emulator.mjs && node scratch/verify_ledger_backfill_rollback.mjs && node scratch/verify_ledger_restore_snapshot.mjs && node scratch/verify_ledger_bridge_contract.mjs && node scratch/verify_ledger_security.mjs && node scratch/verify_ledger_security_audit_emulator.mjs && node scratch/verify_ledger_seed.mjs && node scratch/verify_household_admin_reader.mjs && node scratch/verify_domain_split_emulator.mjs && node scratch/verify_phase5_subcollections_and_hardening.mjs && node scratch/verify_household_copy_emulator.mjs && node scratch/verify_ledger_switch_gaps_emulator.mjs && node scratch/verify_ledger_practice_flows.mjs && node scratch/verify_ledger_read_batching.mjs && node scratch/verify_ledger_reconcile_nightly.mjs"
 ```
 
 The same job then checks the Storage security rules (`storage.rules`) against the Firestore and Storage emulators:

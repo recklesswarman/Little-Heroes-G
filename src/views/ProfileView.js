@@ -9,14 +9,17 @@ import { getCharacterSheet, getSavedSheetInfo, ensureCharacterSheet, checkCharac
 import { storyPetFor, heroSheetLook, storyPetName } from '../services/storySheetLook.js';
 import { renderIcon } from '../utils/icon.js';
 import {
-  HERO_INTEREST_QUICK_PICKS,
   MAX_HERO_INTERESTS,
   MAX_HERO_INTEREST_LENGTH,
-  READING_LEVEL_OPTIONS,
+  mapDifficultyToReadingLevel,
   sanitizeInterestTag,
   sanitizeInterests,
   resolveHeroPersonalization
 } from '../../shared/heroPersonalization.js';
+import {
+  HERO_INTEREST_QUICK_PICKS,
+  READING_LEVEL_OPTIONS
+} from '../../shared/heroPersonalizationPresets.js';
 
 const DEFAULT_THEME_BG_GRADIENT =
   PROFILE_THEMES[0]?.bgGradient || 'from-[#081c15] via-[#0d281e] to-[#040e0b]';
@@ -274,7 +277,7 @@ export function renderProfileView() {
                     maxlength="32"
                     value="${escapeHtml(currentHero.name)}"
                     placeholder="Enter hero name"
-                    class="flex-1 min-w-[140px] w-full min-h-[44px] px-3.5 py-2 rounded-xl bg-slate-900/90 border border-white/20 focus:border-primary text-sm font-bold text-white placeholder:text-white/40"
+                    class="flex-1 min-w-[140px] w-full min-h-[44px] px-3.5 py-2 rounded-xl bg-slate-900/90 border border-white/20 focus:border-primary text-sm font-bold text-white placeholder-muted-accessible"
                   />
                   <button
                     id="profile-save-name-btn"
@@ -340,7 +343,7 @@ export function renderProfileView() {
                       maxlength="${MAX_HERO_INTEREST_LENGTH}"
                       placeholder="+ Add interest"
                       ${heroInterests.length >= MAX_HERO_INTERESTS ? 'disabled' : ''}
-                      class="flex-1 min-w-[120px] sm:flex-none sm:w-40 min-h-[44px] px-3 py-1.5 rounded-xl bg-slate-900/90 border border-white/20 focus:border-primary text-xs font-bold text-white placeholder:text-white/45 disabled:opacity-50"
+                      class="flex-1 min-w-[120px] sm:flex-none sm:w-40 min-h-[44px] px-3 py-1.5 rounded-xl bg-slate-900/90 border border-white/20 focus:border-primary text-xs font-bold text-white placeholder-muted-accessible disabled:opacity-50"
                     />
                     <button
                       id="profile-add-interest-btn"
@@ -606,10 +609,10 @@ export function renderProfileView() {
                   </div>
 
                   <div class="pt-2 border-t border-white/15 flex items-center justify-between">
-                    <span class="text-[9px] font-black text-white/50 uppercase">${escapeHtml(theme.bannerPattern)} Skin</span>
+                    <span class="text-[9px] font-black text-muted-accessible uppercase">${escapeHtml(theme.bannerPattern)} Skin</span>
                     
                     ${isEquipped ? `
-                      <button class="bg-surface-container/50 text-white/40 text-xs font-black px-3 py-1.5 rounded-xl cursor-default min-h-[44px] inline-flex items-center justify-center">
+                      <button type="button" disabled class="btn-disabled-surface text-xs font-black px-3 py-1.5 rounded-xl min-h-[44px] inline-flex items-center justify-center">
                         Equipped
                       </button>
                     ` : `
@@ -812,7 +815,13 @@ export function attachProfileListeners() {
       const hero = store.getState().selectedHero;
       if (!hero || !nextTier || !['easy', 'medium', 'hard'].includes(nextTier)) return;
       Sound.click();
-      store.editHero(hero.id, { gameDifficulty: nextTier });
+      const prevExpectedReading = mapDifficultyToReadingLevel(hero.gameDifficulty || 'medium');
+      const isReadingUncustomized = !hero.readingLevel || hero.readingLevel === prevExpectedReading;
+      const updates = {
+        gameDifficulty: nextTier,
+        readingLevel: isReadingUncustomized ? mapDifficultyToReadingLevel(nextTier) : hero.readingLevel
+      };
+      store.editHero(hero.id, updates);
       store.notify();
     });
   });

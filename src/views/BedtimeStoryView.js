@@ -245,7 +245,7 @@ export function renderBedtimeStoryView() {
               <p class="text-[10px] sm:text-[11px] font-bold text-slate-300 flex items-center gap-1 sm:gap-1.5 truncate">
                 <span class="w-1.5 h-1.5 sm:w-2 sm:h-2 rounded-full bg-[#00d2d3] animate-pulse shrink-0"></span>
                 <span class="truncate max-w-[110px] sm:max-w-none">Companion: ${escapeHtml(pet.name)}</span>
-                <span class="text-slate-500 hidden xs:inline">•</span>
+                <span class="text-muted-accessible hidden xs:inline">•</span>
                 <span class="text-[#ffb961] hidden xs:inline">Sanctuary</span>
               </p>
             </div>
@@ -499,7 +499,7 @@ function renderSanctuaryHub(library, sanctuary, hero, pet, availableMorals) {
                 content: `
                   <div class="flex items-center justify-between mb-2">
                     <span class="text-2xl">${realm.emoji}</span>
-                    ${renderIcon(isSelected ? 'radio_button_checked' : 'radio_button_unchecked', { className: `text-sm ${isSelected ? 'text-[#00d2d3]' : 'text-slate-500'}` })}
+                    ${renderIcon(isSelected ? 'radio_button_checked' : 'radio_button_unchecked', { className: `text-sm ${isSelected ? 'text-[#00d2d3]' : 'text-muted-accessible'}` })}
                   </div>
                   <h4 class="font-headline font-black text-xs sm:text-sm text-white group-hover:text-[#00d2d3] transition-colors truncate">
                     ${realm.name}
@@ -540,7 +540,7 @@ function renderSanctuaryHub(library, sanctuary, hero, pet, availableMorals) {
                 content: `
                   <div class="flex items-center justify-between mb-1.5">
                     <span class="text-xl">${moral.emoji}</span>
-                    ${renderIcon(isChosen ? 'check_circle' : 'circle', { className: `text-xs ${isChosen ? 'text-[#ffb961]' : 'text-slate-600'}` })}
+                    ${renderIcon(isChosen ? 'check_circle' : 'circle', { className: `text-xs ${isChosen ? 'text-[#ffb961]' : 'text-muted-accessible'}` })}
                   </div>
                   <h5 class="font-headline font-black text-xs text-white leading-tight truncate">
                     ${moral.name}
@@ -613,9 +613,9 @@ function renderSanctuaryHub(library, sanctuary, hero, pet, availableMorals) {
               maxlength="90"
               placeholder="e.g. Mention their cozy blue blanket, a fun trip to the park, or a gentle goodnight..." 
               value="${escapeHtml(sanctuary.customBedtimeWish || '')}"
-              class="w-full px-4 py-3 min-h-[48px] rounded-2xl bg-surface-container-lowest border-2 border-surface-container-highest text-sm text-white placeholder-slate-500 focus:border-[#00d2d3] transition-all"
+              class="w-full px-4 py-3 min-h-[48px] rounded-2xl bg-surface-container-lowest border-2 border-surface-container-highest text-sm text-white placeholder-muted-accessible focus:border-[#00d2d3] transition-all"
             />
-            <span class="absolute right-3.5 top-3.5 text-xs text-slate-500">✨</span>
+            <span class="absolute right-3.5 top-3.5 text-xs text-muted-accessible">✨</span>
           </div>`
         })}
 
@@ -801,7 +801,7 @@ function renderStoryStage(session, pet, hero) {
           </div>
         ` : `
           <div class="w-full h-full flex items-center justify-center select-none pointer-events-auto">
-            ${renderSafeSvgFallback(currentAct.svgArt, currentAct.title || 'Bedtime Illustration', '<div class="text-slate-500">Starlight scene loading...</div>', { realmId: session.realmId, chapterNumber: currentActNumber })}
+            ${renderSafeSvgFallback(currentAct.svgArt, currentAct.title || 'Bedtime Illustration', '<div class="text-muted-accessible">Starlight scene loading...</div>', { realmId: session.realmId, chapterNumber: currentActNumber })}
           </div>
         `}
 
@@ -958,7 +958,7 @@ function renderBookshelfLibrary(library) {
                 <span>🎨</span><span>3D AI Storybook Art</span>
               </div>
             </div>
-          ` : renderSafeSvgFallback(act.svgArt, act.title || 'Saved Story Chapter', '<div class="text-slate-500">Starlight scene loading...</div>', { realmId: readingSavedStory.realmId, chapterNumber: currentSavedActIndex + 1 })}
+          ` : renderSafeSvgFallback(act.svgArt, act.title || 'Saved Story Chapter', '<div class="text-muted-accessible">Starlight scene loading...</div>', { realmId: readingSavedStory.realmId, chapterNumber: currentSavedActIndex + 1 })}
         </div>
 
         <div class="bg-[#09141e] border-2 border-surface-container-highest rounded-3xl p-5 text-left flex flex-col gap-3">
@@ -970,7 +970,7 @@ function renderBookshelfLibrary(library) {
               ariaLabel: readingSavedStory.isFavorite
                 ? `Remove ${readingSavedStory.title || 'story'} from favorites`
                 : `Add ${readingSavedStory.title || 'story'} to favorites`,
-              className: `text-sm ${readingSavedStory.isFavorite ? 'text-[#ffb961]' : 'text-slate-500'}`,
+              className: `text-sm ${readingSavedStory.isFavorite ? 'text-[#ffb961]' : 'text-muted-accessible'}`,
               content: readingSavedStory.isFavorite ? '★ Favorited' : '☆ Favorite'
             })}
           </div>
@@ -1075,7 +1075,7 @@ function renderBookshelfLibrary(library) {
                       ariaLabel: story.isFavorite
                         ? `Remove ${story.title || 'story'} from favorites`
                         : `Add ${story.title || 'story'} to favorites`,
-                      className: `text-base ${story.isFavorite ? 'text-[#ffb961]' : 'text-slate-600 hover:text-slate-400'}`,
+                      className: `text-base ${story.isFavorite ? 'text-[#ffb961]' : 'text-muted-accessible hover:text-white'}`,
                       content: `<span aria-hidden="true">${story.isFavorite ? '★' : '☆'}</span>`
                     })}
                   </div>
