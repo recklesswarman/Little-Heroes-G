@@ -123,8 +123,8 @@ test('starter and full Dashboard views promote and badge all 6 focus habits', ()
     state.habitIslands = [];
     state.taskForest = [];
 
-    // Use skipOnboarding so starter dashboard (onboardingStage: 'first_quest') remains active
-    store.skipOnboarding({
+    // Hero wizard payload seeds focus habits while keeping starter dashboard (onboardingStage: 'first_quest') active
+    store.completeOnboarding({
       name: 'Maya',
       focusHabits: [option.id]
     });
