@@ -1,8 +1,8 @@
 /**
  * src/routing/routeManifest.js
  *
- * Single source of truth for all 17 canonical screens in Little Hero Adventures
- * (dashboard + all 16 lazy views in src/views/viewRegistry.js):
+ * Single source of truth for all 16 canonical screens in Little Hero Adventures
+ * (dashboard + all 15 lazy views in src/views/viewRegistry.js):
  * - Canonical URL path & legacy aliases / shortcuts
  * - Document title (<Screen Title> - Little Hero Adventures)
  * - BottomNav visibility (hideBottomNav)
@@ -36,7 +36,7 @@ export const ROUTE_MANIFEST = Object.freeze([
     id: 'pet_sanctuary',
     path: '/sanctuary',
     title: 'Pet Sanctuary',
-    aliases: Object.freeze(['pet_sanctuary', 'pet-sanctuary', 'pet_pen', 'pet-pen', 'pet_roster', 'pet_bath', 'pet_locker', 'evolution']),
+    aliases: Object.freeze(['pet_sanctuary', 'pet-sanctuary', 'pet_pen', 'pet-pen', 'pet_roster', 'pet_bath', 'pet_locker', 'pet', 'pet_detail', 'pet-detail', 'evolution']),
     hideBottomNav: false,
     activeNav: Object.freeze({ region: 'bottom', id: 'pet_sanctuary' })
   }),
@@ -45,14 +45,6 @@ export const ROUTE_MANIFEST = Object.freeze([
     path: '/workout',
     title: 'Dino Workout',
     aliases: Object.freeze(['dino_workout', 'dino-workout']),
-    hideBottomNav: false,
-    activeNav: Object.freeze({ region: 'bottom', id: 'pet_sanctuary' })
-  }),
-  Object.freeze({
-    id: 'pet_detail',
-    path: '/pet',
-    title: 'Pet Companion',
-    aliases: Object.freeze(['pet_detail', 'pet-detail']),
     hideBottomNav: false,
     activeNav: Object.freeze({ region: 'bottom', id: 'pet_sanctuary' })
   }),
