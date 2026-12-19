@@ -14,6 +14,7 @@
 //
 // /api/rex/bedtime-story is not relayed: server.js answers it with Gemini directly.
 import { getRequestId, getTraceContext as getLoggerTraceContext } from './logger.js';
+import { getClientIp, logSecurityEvent, shouldLogSecurityEvent } from './securityLogger.js';
 import { tracedFetch } from './tracedFetch.js';
 
 export const DEFAULT_AGY_REX_SERVICE_URL = 'https://little-heroes-rex-agy-bnocc5pgdq-uc.a.run.app';
@@ -59,6 +60,19 @@ export function createRexRelay({ env = process.env, fetchImpl = globalThis.fetch
     if (req.method === 'POST') {
       authHeader = String(req.headers?.authorization || req.headers?.Authorization || '').trim();
       if (!BEARER_AUTH_HEADER.test(authHeader)) {
+        const ip = getClientIp(req);
+        const reason = authHeader ? 'invalid_authorization_header' : 'missing_authorization_header';
+        if (shouldLogSecurityEvent(`rex_relay|${reason}|${ip}`)) {
+          logSecurityEvent({
+            service: 'rex-agy-relay',
+            event: 'rex_relay_auth_rejected',
+            route: req?.originalUrl || `/api/rex${routePath}`,
+            method: req?.method || 'POST',
+            statusCode: 401,
+            ip,
+            reason
+          });
+        }
         return res.status(401).json({ error: 'Authentication required' });
       }
       const type = String(req.headers?.['content-type'] || '');
