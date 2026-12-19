@@ -586,6 +586,11 @@ pers.load_rex_memory_async = _empty_dict_async
 pers.save_rex_fact = lambda *a, **k: None
 pers.save_rex_fact_async = _noop_async
 pers.run_in_persistence_executor = _run_exec
+pers.get_persistence_executor = lambda: None
+pers.firestore_store = types.SimpleNamespace(
+    save_conversation_id=pers.save_conversation_id,
+    save_rex_fact=pers.save_rex_fact,
+)
 pers.validate_hero_id = lambda h: h
 pers.validate_household_id = lambda h: h
 pers.validate_uid = lambda u: u
