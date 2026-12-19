@@ -288,6 +288,8 @@ const testFiles = [
   'scratch/verify_form_field_and_image_helpers.mjs',
   // Shared vanilla JS ARIA primitives with roving tabindex:
   'scratch/verify_aria_controls.mjs',
+  // Shared adjustable timer controller & WCAG 2.2.1 timing controls across 5 flows:
+  'scratch/verify_adjustable_timers.mjs',
   // Shared persistent live-region announcer (WCAG 2.2 SC 4.1.3):
   'scratch/verify_aria_live_regions.mjs',
   // Per-hero personalization profile & closed-loop report steering:
@@ -359,6 +361,8 @@ const testFiles = [
   'scratch/verify_reduced_motion.mjs',
   // Centralized hero-switch teardown hooks & explicit heroId attribution:
   'scratch/verify_hero_switch_teardown_and_attribution.mjs',
+  // Coalesced resume sync, 5-minute presence freshness guard, and walletService refresh guards:
+  'scratch/verify_resume_sync_guards.mjs',
   // Bedtime Storybook stage lifecycle guards, error recovery, auto-advance pill sync, and Bookshelf blocks:
   'scratch/verify_bedtime_stage_lifecycle_and_blocks.mjs',
   // Unified Hero HQ 2D figurine stage, empty pedestal pinning, timer teardown, and per-hero ledger parity:
@@ -369,6 +373,8 @@ const testFiles = [
   'scratch/verify_kids_settings_hero_id_escaping.mjs',
   // Dino Workout live DOM updates, phase hydration, paused 3D remounts, tier-scaled circuit rewards & auto-advancing water breaks:
   'scratch/verify_dino_workout_live_dom_and_circuit.mjs',
+  // Docs vs CI parity guard (AGENTS.md and CLAUDE.md stay aligned with ci.yml and functions/package.json):
+  'scratch/verify_docs_ci_parity.mjs',
   // Field-diffed parent patch with split-domain bypass, authoritative heroesMap skip, and catalog memoization:
   'scratch/verify_parent_patch_diff_and_split_bypass.mjs',
 ];
