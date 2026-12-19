@@ -6,13 +6,12 @@
  */
 
 import { resolvePublicAssetUrl } from '../utils/assetUrl.js';
-import { SEED_FOAM_BLASTER_ASSETS, SEED_HEALTHY_SNACK_ASSETS } from './seedThreeDAssets.js';
+import { KENNEY_CREDIT as KENNEY, SEED_FOAM_BLASTER_ASSETS, SEED_HEALTHY_SNACK_ASSETS } from './seedThreeDAssets.js';
 
 // Real, themed models (CC0). Files live in public/models/<pack>/<name>.glb with a 256 px picture in
 // public/assets/rewards/seed/models/. Credits are listed in public/models/LICENSES.md and Settings > Credits.
 const model = (path) => resolvePublicAssetUrl(`models/${path}.glb`);
 const thumb = (path) => resolvePublicAssetUrl(`assets/rewards/seed/models/${path}.webp`);
-const KENNEY = { author: 'Kenney', license: 'CC0', sourceUrl: 'https://kenney.nl' };
 const QUATERNIUS = { author: 'Quaternius', license: 'CC0', sourceUrl: 'https://quaternius.com' };
 const ANIM = { idle: 'Idle', walk: 'Walk', cheer: 'Jump' };
 const FLY = { idle: 'Flying_Idle', cheer: 'Flying_Idle' };
