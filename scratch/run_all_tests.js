@@ -379,6 +379,8 @@ const testFiles = [
   'scratch/verify_dino_workout_live_dom_and_circuit.mjs',
   // Docs vs CI parity guard (AGENTS.md and CLAUDE.md stay aligned with ci.yml and functions/package.json):
   'scratch/verify_docs_ci_parity.mjs',
+  // Accessible battle PiP controls, mute sync, and live announcer captions (WCAG 2.2 SC 1.4.2, 1.2.1, 1.2.2, 4.1.2):
+  'scratch/test_battle_audio_a11y.mjs',
 ];
 
 const TIMEOUT_MS = 180000;
