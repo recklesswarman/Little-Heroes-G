@@ -127,13 +127,12 @@ await test('CLI exits 0 when within budget and non-zero when any threshold is ex
   }
 });
 
-await test('CI workflow runs npm run check:budgets right after npm run build and package.json has zero new deps', () => {
+await test('CI workflow runs npm run build and package.json hooks postbuild to check-bundle-budgets.mjs', () => {
   const ci = readFileSync('.github/workflows/ci.yml', 'utf8');
-  const buildIdx = ci.indexOf('run: npm run build');
-  const budgetIdx = ci.indexOf('run: npm run check:budgets');
-  assert.ok(buildIdx > 0 && budgetIdx > buildIdx, 'check:budgets runs after build in ci.yml');
+  assert.ok(ci.includes('run: npm run build'), 'ci.yml runs npm run build');
   const pkg = JSON.parse(readFileSync('package.json', 'utf8'));
   assert.equal(pkg.scripts['check:budgets'], 'node scripts/check-bundle-budgets.mjs');
+  assert.equal(pkg.scripts['postbuild'], 'node scripts/check-bundle-budgets.mjs');
 });
 
 console.log('🧪 Umami trackPerfEvent queuing, DNT, PII & startup RUM');
