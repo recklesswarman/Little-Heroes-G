@@ -1851,12 +1851,17 @@ class Store {
       this.state.selectedHero.hasCompletedOnboarding = true;
 
       if (petId) {
-        this.choosePet(String(petId), 'starter');
+        this.batch(() => {
+          this.choosePet(String(petId), 'starter');
+        });
+        if (save) {
+          this.flushPendingLocalSave();
+        }
         return;
       }
       if (save) {
         this.saveState();
-        this.notify();
+        this.flushPendingLocalSave();
       }
       return;
     }
@@ -9993,7 +9998,7 @@ class Store {
     hero.hasCompletedOnboarding = true;
     this.state.selectedHero.hasCompletedOnboarding = true;
     this.saveState();
-    this.notify();
+    this.flushPendingLocalSave();
   }
 
   // Delete a Kid Profile
