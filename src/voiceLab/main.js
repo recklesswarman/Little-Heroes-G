@@ -2,6 +2,7 @@
 // Server side lives in server/voiceLabService.js (env: WHISPER_CPP_URL, PIPER_URL, PIPER_MODE, PIPER_VOICE).
 import { encodeWav, resampleMono, toMono } from './wav.js';
 import { serverApiUrl } from '../services/serverApi.js';
+import { getScrollBehavior } from '../utils/reducedMotion.js';
 
 const $ = id => document.getElementById(id);
 const history = [];
@@ -44,7 +45,7 @@ function addMessage(who, text, note = '') {
     div.appendChild(small);
   }
   log.appendChild(div);
-  div.scrollIntoView({ behavior: 'smooth', block: 'end' });
+  div.scrollIntoView({ behavior: getScrollBehavior(), block: 'end' });
   return div;
 }
 
