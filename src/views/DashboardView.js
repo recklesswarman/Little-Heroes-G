@@ -113,8 +113,8 @@ function renderStarterDashboardView({ hero, starterQuests }) {
               const cardAttr = isHabit ? `data-habit-card-id="${escapedItemId}"` : `data-task-card-id="${escapedItemId}"`;
               const cardClass = isHabit ? 'habit-card-item' : 'task-card-item';
               const primaryBtnClass = isHabit ? 'habit-card-primary-btn' : 'task-card-primary-btn';
-              const displayCoins = safeNumber(item.coins ?? item.tokens ?? 10, 10);
-              const displayPoints = safeNumber(item.points ?? 5, 5);
+              const displayCoins = safeNumber(item.coins ?? item.tokens) || 15;
+              const displayPoints = safeNumber(item.points) || 5;
 
               const actionBtnHtml = isToothbrushQuest
                 ? `<button ${isHabit ? `data-habit-ar-id="${escapedItemId}"` : `data-task-ar-id="${escapedItemId}"`} type="button" class="${isHabit ? 'habit-ar-launch-btn' : 'task-ar-launch-btn'} relative z-10 min-w-[84px] md:w-full min-h-[44px] px-4 py-2 rounded-full btn-accent-action font-headline font-black text-xs sm:text-sm flex items-center justify-center gap-1.5 shrink-0 transition-all active:scale-95 shadow-sm cursor-pointer" title="Launch Toothbrush AR Battle">
