@@ -148,7 +148,7 @@ function syncLockedControlsState() {
 
 function updateAudioToggleButtonInPlace(btn, iconId, enabled, enabledClasses, disabledClasses, titleOn, titleOff, iconOn, iconOff) {
   if (!btn) return;
-  const baseClasses = 'w-10 h-10 rounded-2xl border-2 flex items-center justify-center shadow-xs active:scale-95 transition-all';
+  const baseClasses = 'w-11 h-11 min-w-[44px] min-h-[44px] rounded-2xl border-2 flex items-center justify-center shadow-xs active:scale-95 transition-all';
   btn.className = `${baseClasses} ${enabled ? enabledClasses : disabledClasses}`;
   btn.title = enabled ? titleOn : titleOff;
   btn.setAttribute('aria-pressed', String(enabled));
@@ -222,13 +222,13 @@ export function renderDinoWorkoutView() {
       <div class="flex flex-col sm:flex-row items-center justify-between gap-3 mb-3 max-w-3xl mx-auto w-full">
         
         <!-- Title & Coach Identity -->
-        <div class="flex items-center gap-3 w-full sm:w-auto">
+        <div class="flex items-center gap-3 w-full min-w-0 sm:w-auto sm:flex-1">
           <div class="w-11 h-11 rounded-2xl bg-amber-400/20 border-2 border-amber-400 flex items-center justify-center text-amber-300 shadow-sm shrink-0">
             ${renderIcon('fitness_center', { className: 'text-2xl' })}
           </div>
-          <div class="min-w-0">
+          <div class="min-w-0 flex-1 reflow-shrink">
             <h2 class="font-headline font-black text-xl sm:text-2xl text-on-surface truncate">Prehistoric Hero Workout</h2>
-            <div class="flex items-center gap-2">
+            <div class="flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0">
               <span class="text-xs font-bold text-amber-400">Coach ${escapeHtml(workout.coachName)}</span>
               <span class="text-xs text-on-surface-variant">•</span>
               <span class="text-xs font-semibold text-secondary">${escapeHtml(workout.signatureMove)}</span>
@@ -237,13 +237,13 @@ export function renderDinoWorkoutView() {
         </div>
 
         <!-- Mode Toggle & Sound Controls -->
-        <div class="flex items-center gap-2 self-end sm:self-auto">
+        <div class="reflow-toolbar sm:w-auto sm:justify-end gap-2">
           
           <!-- Mode Tabs (Circuit vs Practice) -->
-          <div class="flex items-center bg-surface-container rounded-2xl p-1 border border-surface-container-highest shrink-0">
+          <div class="flex flex-wrap items-center bg-surface-container rounded-2xl p-1 border border-surface-container-highest max-w-full min-w-0 gap-1">
             <button 
               id="btn-mode-circuit"
-              class="px-3 py-1.5 rounded-xl font-headline font-black text-xs whitespace-nowrap transition-all flex items-center gap-1.5 ${sessionMode === 'circuit' ? 'bg-amber-400 text-slate-950 shadow-sm' : 'text-on-surface-variant hover:text-on-surface'} ${isSessionLocked ? 'opacity-60 cursor-not-allowed' : ''}"
+              class="px-3 py-1.5 min-h-[44px] min-w-[44px] rounded-xl font-headline font-black text-xs whitespace-nowrap transition-all flex items-center gap-1.5 ${sessionMode === 'circuit' ? 'bg-amber-400 text-slate-950 shadow-sm' : 'text-on-surface-variant hover:text-on-surface'} ${isSessionLocked ? 'opacity-60 cursor-not-allowed' : ''}"
               ${isSessionLocked ? 'disabled' : ''}
             >
               ${renderIcon('route', { className: 'text-base' })}
@@ -251,7 +251,7 @@ export function renderDinoWorkoutView() {
             </button>
             <button 
               id="btn-mode-practice"
-              class="px-3 py-1.5 rounded-xl font-headline font-black text-xs whitespace-nowrap transition-all flex items-center gap-1.5 ${sessionMode === 'practice' ? 'bg-amber-400 text-slate-950 shadow-sm' : 'text-on-surface-variant hover:text-on-surface'} ${isSessionLocked ? 'opacity-60 cursor-not-allowed' : ''}"
+              class="px-3 py-1.5 min-h-[44px] min-w-[44px] rounded-xl font-headline font-black text-xs whitespace-nowrap transition-all flex items-center gap-1.5 ${sessionMode === 'practice' ? 'bg-amber-400 text-slate-950 shadow-sm' : 'text-on-surface-variant hover:text-on-surface'} ${isSessionLocked ? 'opacity-60 cursor-not-allowed' : ''}"
               ${isSessionLocked ? 'disabled' : ''}
             >
               ${renderIcon('sports_gymnastics', { className: 'text-base' })}
@@ -259,36 +259,38 @@ export function renderDinoWorkoutView() {
             </button>
           </div>
 
-          <!-- Music Toggle -->
-          <button 
-            id="btn-toggle-music" 
-            class="w-10 h-10 rounded-2xl border-2 flex items-center justify-center shadow-xs active:scale-95 transition-all ${isMusicEnabled ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/50' : 'bg-surface-container text-on-surface-variant border-surface-container-highest'}"
-            title="${isMusicEnabled ? 'Workout Music On' : 'Workout Music Muted'}"
-            aria-label="Toggle Workout Music"
-            aria-pressed="${isMusicEnabled}"
-          >
-            ${renderIcon(isMusicEnabled ? 'music_note' : 'music_off', { id: 'music-toggle-icon', className: 'text-xl' })}
-          </button>
+          <div class="flex items-center gap-2 shrink-0">
+            <!-- Music Toggle -->
+            <button 
+              id="btn-toggle-music" 
+              class="w-11 h-11 min-w-[44px] min-h-[44px] rounded-2xl border-2 flex items-center justify-center shadow-xs active:scale-95 transition-all ${isMusicEnabled ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/50' : 'bg-surface-container text-on-surface-variant border-surface-container-highest'}"
+              title="${isMusicEnabled ? 'Workout Music On' : 'Workout Music Muted'}"
+              aria-label="Toggle Workout Music"
+              aria-pressed="${isMusicEnabled}"
+            >
+              ${renderIcon(isMusicEnabled ? 'music_note' : 'music_off', { id: 'music-toggle-icon', className: 'text-xl' })}
+            </button>
 
-          <!-- Voice Coach Toggle -->
-          <button 
-            id="btn-toggle-voice" 
-            class="w-10 h-10 rounded-2xl border-2 flex items-center justify-center shadow-xs active:scale-95 transition-all ${isVoiceEnabled ? 'bg-cyan-500/20 text-cyan-300 border-cyan-500/50' : 'bg-surface-container text-on-surface-variant border-surface-container-highest'}"
-            title="${isVoiceEnabled ? 'Voice Guidance On' : 'Voice Guidance Muted'}"
-            aria-label="Toggle Voice Guidance"
-            aria-pressed="${isVoiceEnabled}"
-          >
-            ${renderIcon(isVoiceEnabled ? 'record_voice_over' : 'voice_over_off', { id: 'voice-toggle-icon', className: 'text-xl' })}
-          </button>
+            <!-- Voice Coach Toggle -->
+            <button 
+              id="btn-toggle-voice" 
+              class="w-11 h-11 min-w-[44px] min-h-[44px] rounded-2xl border-2 flex items-center justify-center shadow-xs active:scale-95 transition-all ${isVoiceEnabled ? 'bg-cyan-500/20 text-cyan-300 border-cyan-500/50' : 'bg-surface-container text-on-surface-variant border-surface-container-highest'}"
+              title="${isVoiceEnabled ? 'Voice Guidance On' : 'Voice Guidance Muted'}"
+              aria-label="Toggle Voice Guidance"
+              aria-pressed="${isVoiceEnabled}"
+            >
+              ${renderIcon(isVoiceEnabled ? 'record_voice_over' : 'voice_over_off', { id: 'voice-toggle-icon', className: 'text-xl' })}
+            </button>
 
-          <!-- Exit Button -->
-          <button 
-            id="btn-close-workout" 
-            class="w-10 h-10 rounded-2xl bg-surface-container hover:bg-surface-bright text-on-surface border-2 border-surface-container-highest flex items-center justify-center shadow-xs active:scale-95 transition-all" 
-            aria-label="Exit Workout Studio"
-          >
-            ${renderIcon('close', { className: 'text-xl' })}
-          </button>
+            <!-- Exit Button -->
+            <button 
+              id="btn-close-workout" 
+              class="w-11 h-11 min-w-[44px] min-h-[44px] rounded-2xl bg-surface-container hover:bg-surface-bright text-on-surface border-2 border-surface-container-highest flex items-center justify-center shadow-xs active:scale-95 transition-all" 
+              aria-label="Exit Workout Studio"
+            >
+              ${renderIcon('close', { className: 'text-xl' })}
+            </button>
+          </div>
         </div>
       </div>
 
