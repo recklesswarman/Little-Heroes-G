@@ -49,8 +49,7 @@ export function resolveBedtimeNarratorPetId(fallbackPetId) {
       : store.getBedtimeSanctuaryState?.()?.bedtimeVoicePetId;
     if (override) return override;
   } catch (err) { ignoreExpectedError('narrator override not set up yet; use the default narrator', err); }
-  // Dedicated unified bedtime narrator (Luna soothing storyteller) for cohesive storybook narration
-  return 'luna';
+  return fallbackPetId || 'luna';
 }
 
 function localDayKey(when = Date.now()) {
@@ -512,7 +511,11 @@ class BedtimeStoryService {
       // 4 chapters total
       if (currentActNumber >= 4 || this.activeSession.completed) {
         this.activeSession.completed = true;
-        store.completeBedtimeStory(this.activeSession);
+        try {
+          store.completeBedtimeStory(this.activeSession);
+        } catch (err) {
+          console.warn('Bedtime story completion sync error:', err);
+        }
         store.notify();
         return this.activeSession.acts[this.activeSession.acts.length - 1];
       }
@@ -553,7 +556,11 @@ class BedtimeStoryService {
         }
 
         // Complete bedtime story quietly per guidelines
-        store.completeBedtimeStory(this.activeSession);
+        try {
+          store.completeBedtimeStory(this.activeSession);
+        } catch (err) {
+          console.warn('Bedtime story completion sync error:', err);
+        }
       }
 
       // Reactive UI refresh so Chapter 2/3/4 renders immediately on screen
@@ -576,6 +583,7 @@ class BedtimeStoryService {
       Sound.duckLullaby(false);
       // In Parent Mode, do NOT auto-advance; let the parent manually turn the page
       if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('bedtime-story-autoadvance-tick', { detail: { secondsRemaining: 0, active: false } }));
         window.dispatchEvent(new CustomEvent('bedtime-story-speech-finished'));
       }
       return;
@@ -749,7 +757,8 @@ class BedtimeStoryService {
     // Attach 3D Pixar / Claymation illustration from Cloudflare Workers AI (Dual-Scene: Scene A Journey + Scene B Climax)
     if (generatedAct) {
       // The Pi starts reading this chapter in the Kokoro voice now, so it is ready when it is read aloud.
-      prepareStoryAudio(generatedAct.text || generatedAct.chapterText || '').catch((err) => reportError(err, { service: 'bedtimeStoryService', op: 'prepareStoryAudio', severity: 'warning' }));
+      const narratorPetId = resolveBedtimeNarratorPetId(session?.petId);
+      prepareStoryAudio(generatedAct.text || generatedAct.chapterText || '', { petId: narratorPetId }).catch((err) => reportError(err, { service: 'bedtimeStoryService', op: 'prepareStoryAudio', severity: 'warning' }));
       // Wait (briefly) for the character sheet so even chapter 1 is drawn from it.
       try { await sheetJob; } catch (err) { ignoreExpectedError('bedtime_story_character_sheet_fallback', err); }
       // Both pictures of the chapter start as soon as its text exists (scene B does not wait for scene A).
