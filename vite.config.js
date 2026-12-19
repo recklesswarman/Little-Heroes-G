@@ -321,11 +321,11 @@ function geminiServerPlugin() {
 // precached with content hashes; lazy view chunks, optional self-hosted fonts,
 // Lottie animations, and large public/ media (3D models, audio, images, ~45 MB)
 // are runtime-cached on first use so the first install stays small. Old
-// precaches are removed on activate (cleanupOutdatedCaches) and the new worker
-// takes over open tabs at once (skipWaiting + clientsClaim).
+// precaches are removed on activate (cleanupOutdatedCaches), and new builds
+// wait in the background until the family confirms via the prompted update card.
 function pwaPlugin() {
   return VitePWA({
-    registerType: 'autoUpdate',
+    registerType: 'prompt',
     injectRegister: false, // registered from src/pwa/registerServiceWorker.js
     filename: 'sw.js',
     manifest: false, // keep the hand-written public/manifest.json
@@ -344,8 +344,6 @@ function pwaPlugin() {
       navigateFallback: 'index.html',
       navigateFallbackDenylist: [/^\/api\//, /\/voice-lab\.html$/],
       cleanupOutdatedCaches: true,
-      clientsClaim: true,
-      skipWaiting: true,
       runtimeCaching: [
         {
           // Content-hashed lazy JS/CSS chunks emitted by Vite under assets/ --
@@ -434,11 +432,35 @@ function pwaPlugin() {
   });
 }
 
+function nonBlockingEntryCssPlugin() {
+  return {
+    name: 'non-blocking-entry-css',
+    transformIndexHtml: {
+      order: 'post',
+      handler(html) {
+        return html.replace(
+          /<link\b([^>]*)\brel="stylesheet"([^>]*)\bhref="([^"]*assets\/index-[^"]+\.css)"([^>]*)>/gi,
+          (match, pre, mid, href, post) => {
+            if (/\bmedia="print"/i.test(match)) return match;
+            const hasCrossorigin = /\bcrossorigin\b/i.test(`${pre}${mid}${post}`);
+            const co = hasCrossorigin ? ' crossorigin' : '';
+            return [
+              `<link rel="preload" as="style"${co} href="${href}" />`,
+              `<link rel="stylesheet"${co} href="${href}" media="print" onload="this.media='all'" data-lh-entry-css="1" />`,
+              `<noscript><link rel="stylesheet"${co} href="${href}" /></noscript>`
+            ].join('\n  ');
+          }
+        );
+      }
+    }
+  };
+}
+
 const isGitHubActions = process.env.GITHUB_ACTIONS === 'true';
 const base = process.env.VITE_BASE_PATH || (process.env.TARGET_HOST === 'firebase' ? '/' : (isGitHubActions ? '/Little-Heroes-G/' : '/'));
 
 export default defineConfig({
-  plugins: [geminiServerPlugin(), pwaPlugin()],
+  plugins: [geminiServerPlugin(), pwaPlugin(), nonBlockingEntryCssPlugin()],
   base,
   build: {
     // Keep AudioWorklet modules as standalone hashed files under dist/assets/
