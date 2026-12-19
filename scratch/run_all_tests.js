@@ -31,6 +31,7 @@ const testFiles = [
   'scratch/verify_battle_stops_on_navigation.js',
   'scratch/verify_battle_survives_cloud_sync.js',
   'scratch/verify_battle_timer_completes_on_screen.js',
+  'scratch/verify_battle_hud_and_notifications.mjs',
   'scratch/verify_parent_portal_shows_battle_approval.js',
   'scratch/verify_chore_photo_preserves_aspect_ratio.js',
   'scratch/verify_multi_kid_hygiene_isolation.js',
@@ -237,6 +238,8 @@ const testFiles = [
   'scratch/verify_progressive_starter_dashboard.mjs',
   // Consolidated first-run setup & starter quest state:
   'scratch/verify_first_run_setup_and_starter_quests.mjs',
+  // Monotonic onboarding reconciliation across local boot, cloud hydration, domain lists, and authoritative wallets:
+  'scratch/verify_monotonic_onboarding_reconciliation.mjs',
   // Backend health probes (/readyz, /health) and global error boundaries:
   'scratch/verify_backend_health_and_errors.mjs',
   // Native JSON structured logging across Express, Functions, Ledger, Worker, and Python AGY:

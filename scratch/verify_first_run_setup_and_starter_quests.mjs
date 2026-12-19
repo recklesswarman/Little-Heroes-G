@@ -182,7 +182,7 @@ await test('hydrateFromCloud syncs onboardingStage and defaults existing cloud h
     householdName: 'Synced Family',
     syncCode: 'HERO-SYNC9999',
     heroes: [
-      { id: 'hero_1', name: 'Maya', activePetId: '1', unlockedPetIds: ['1'], hasChosenStarterPet: true, gameDifficulty: 'medium' }
+      { id: 'hero_1', name: 'Maya', coins: 25, activePetId: '1', unlockedPetIds: ['1'], hasChosenStarterPet: true, gameDifficulty: 'medium' }
     ]
   });
 
