@@ -48,6 +48,17 @@ const BATTLE_MUSIC_TRACKS = {
 function setBattleMusicTrack(trackId) {
   activeBattleMusicTrack = BATTLE_MUSIC_TRACKS[trackId] ? trackId : 'cosmic_pulse';
 }
+
+function dispatchSoundMuteChanged(muted) {
+  if (typeof window === 'undefined' || typeof window.dispatchEvent !== 'function') return;
+  try {
+    const EventCtor = window.CustomEvent || (typeof CustomEvent === 'function' ? CustomEvent : null);
+    if (!EventCtor) return;
+    window.dispatchEvent(new EventCtor('sound-mute-changed', { detail: { muted: Boolean(muted) } }));
+  } catch (err) {
+    ignoreExpectedError('headless environment may not support CustomEvent dispatch for mute changes', err);
+  }
+}
 let isSpeechDucked = false;
 
 // Audio Mix Constants (R3 Normalized Headroom & Voice Ducking)
@@ -484,6 +495,7 @@ export const Sound = {
       this.stopLullaby();
       applySpeechDucking(false);
     }
+    dispatchSoundMuteChanged(isMuted);
     return isMuted;
   },
 
@@ -497,6 +509,7 @@ export const Sound = {
       this.stopLullaby();
       applySpeechDucking(false);
     }
+    dispatchSoundMuteChanged(isMuted);
   },
 
   tap() {

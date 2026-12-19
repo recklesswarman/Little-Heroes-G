@@ -12,7 +12,8 @@
  */
 
 import { ensureCatalog } from '../state/storeCatalogs.js';
-import { resolveRouteEntry, APP_TITLE_SUFFIX } from '../routing/routeManifest.js';
+import { store } from '../state/store.js';
+import { resolveRouteEntry, resolveCanonicalView, APP_TITLE_SUFFIX } from '../routing/routeManifest.js';
 import { reportError } from '../services/telemetryService.js';
 
 // CSS that only one screen uses ships with that screen's chunk: the loader waits for the
@@ -72,10 +73,71 @@ const loaded = new Map();
 const pending = new Map();
 const failed = new Map();
 
+const LEGACY_ABANDON_FN = Object.freeze({
+  battle: 'abandonBattleIfRunning',
+  dance_party: 'abandonDancePartyIfRunning',
+  dino_workout: 'abandonDinoWorkoutIfRunning',
+  pet_sanctuary: 'abandonPetSanctuaryExpeditionIfRunning',
+  hero_hq: 'teardownHeroHQView'
+});
+
 /** The screen's module if it has been loaded, otherwise null. */
 export function loadedView(key) {
   return loaded.get(key) || null;
 }
+
+/**
+ * Tears down transient session state (timers, audio, microphones, active mini-games)
+ * for a single loaded view when the user navigates away from it.
+ */
+export function abandonViewSession(viewKey) {
+  if (!viewKey) return false;
+  const canonicalKey = loaded.has(viewKey) ? viewKey : resolveCanonicalView(viewKey);
+  const mod = loaded.get(canonicalKey);
+  if (!mod) return false;
+  try {
+    if (typeof mod.abandonSession === 'function') {
+      mod.abandonSession();
+      return true;
+    }
+    const legacyFn = LEGACY_ABANDON_FN[canonicalKey];
+    if (legacyFn && typeof mod[legacyFn] === 'function') {
+      mod[legacyFn]();
+      return true;
+    }
+  } catch (err) {
+    console.warn(`Failed to abandon session for view "${canonicalKey}":`, err);
+  }
+  return false;
+}
+
+/**
+ * Resets transient per-hero session state across all currently loaded views
+ * (for example, immediately when switching siblings via store.switchHero).
+ */
+export function resetAllViewSessions(reason = 'hero_switch') {
+  for (const [key, mod] of loaded.entries()) {
+    if (!mod) continue;
+    try {
+      if (typeof mod.resetSession === 'function') {
+        mod.resetSession(reason);
+      } else if (typeof mod.abandonSession === 'function') {
+        mod.abandonSession();
+      } else {
+        const legacyFn = LEGACY_ABANDON_FN[key];
+        if (legacyFn && typeof mod[legacyFn] === 'function') {
+          mod[legacyFn]();
+        }
+      }
+    } catch (err) {
+      console.warn(`Failed to reset session for view "${key}" (${reason}):`, err);
+    }
+  }
+}
+
+store.onHeroSwitch(({ reason } = {}) => {
+  resetAllViewSessions(reason || 'hero_switch');
+});
 
 /** True when the last attempt to load the screen failed (and no retry has started since). */
 export function viewLoadFailed(key) {

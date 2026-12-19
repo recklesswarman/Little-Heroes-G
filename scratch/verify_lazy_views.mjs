@@ -31,9 +31,17 @@ await test('every lazily loaded screen in the switch is in the registry and expo
   }
   const fridge = await loadView('fridge');
   for (const fn of ['renderFridgeDisplayView', 'attachFridgeDisplayListeners', 'stopFridgeDisplay']) assert.equal(typeof fridge[fn], 'function', fn);
-  for (const [key, fn] of [['battle', 'abandonBattleIfRunning'], ['dance_party', 'abandonDancePartyIfRunning'], ['dino_workout', 'abandonDinoWorkoutIfRunning'], ['pet_sanctuary', 'abandonPetSanctuaryExpeditionIfRunning']]) {
-    assert.ok(main.includes(`loadedView('${key}')?.${fn}()`), `${fn} only runs when its screen was loaded`);
-    assert.equal(typeof (await loadView(key))[fn], 'function', fn);
+  assert.ok(main.includes('abandonViewSession('), 'main.js delegates leave-view cleanup to abandonViewSession()');
+  for (const [key, fn] of [
+    ['battle', 'abandonBattleIfRunning'],
+    ['dance_party', 'abandonDancePartyIfRunning'],
+    ['dino_workout', 'abandonDinoWorkoutIfRunning'],
+    ['pet_sanctuary', 'abandonPetSanctuaryExpeditionIfRunning'],
+    ['world_map', 'abandonSession'],
+    ['math_lab', 'abandonSession'],
+    ['letter_sounds', 'abandonSession']
+  ]) {
+    assert.equal(typeof (await loadView(key))[fn], 'function', `${key}.${fn}`);
   }
 });
 

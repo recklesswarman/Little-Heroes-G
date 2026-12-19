@@ -181,7 +181,7 @@ function renderProgressBar(steps, currentStepId, isEditingProfile) {
               ? 'text-emerald-400 font-medium'
               : isCurrent
                 ? 'text-emerald-400 font-semibold'
-                : 'text-slate-400 font-medium';
+                : 'text-muted-accessible font-medium';
 
             const lineClass = isCompleted ? 'bg-emerald-400/60' : 'bg-slate-700/70';
 
@@ -270,7 +270,7 @@ function renderStep1HeroName(isEditingProfile) {
           value="${escapeHtml(wizardDraft.name)}"
           placeholder="e.g. Maya or Leo (defaults to Little Hero)"
           autocomplete="off"
-          class="w-full min-h-[48px] px-4 py-3 rounded-xl bg-slate-800/80 border-2 border-slate-700 focus:border-emerald-400 text-base font-bold text-white placeholder:text-slate-500 transition-colors"
+          class="w-full min-h-[48px] px-4 py-3 rounded-xl bg-slate-800/80 border-2 border-slate-700 focus:border-emerald-400 text-base font-bold text-white placeholder-muted-accessible transition-colors"
         />
       </div>
 
