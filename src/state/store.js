@@ -3150,7 +3150,14 @@ class Store {
     return hero?.petXpMap?.[id] ?? this.state.petXpMap?.[id] ?? 0;
   }
 
-  addPetTrainingXp(petId, amount = 25, skipSave = false) {
+  _isHeroMismatch(heroId) {
+    if (!heroId) return false;
+    const activeHeroId = this.state.selectedHero?.id || null;
+    return Boolean(activeHeroId && String(heroId) !== String(activeHeroId));
+  }
+
+  addPetTrainingXp(petId, amount = 25, skipSave = false, heroId = null) {
+    if (this._isHeroMismatch(heroId)) return null;
     const id = petId !== undefined && petId !== null ? String(petId) : (this.state.selectedHero?.activePetId || '1');
     const hero = this.state.selectedHero;
     if (hero) {
@@ -9440,7 +9447,8 @@ class Store {
     };
   }
 
-  completeMovementRoutine(routineId, durationMinutes = 2, posesCompleted = 4, feverBursts = 1) {
+  completeMovementRoutine(routineId, durationMinutes = 2, posesCompleted = 4, feverBursts = 1, heroId = null) {
+    if (this._isHeroMismatch(heroId)) return null;
     const routine = getMovementRoutine(routineId);
     const currentHero = this.state.selectedHero;
     const activePet = this.getActivePet();
@@ -9772,7 +9780,13 @@ class Store {
         this.state.activeBedtimeStory = null;
         for (const listener of this.heroSwitchListeners) {
           try {
-            listener({ previousHeroId, nextHeroId: hero.id, hero });
+            listener({
+              previousHeroId,
+              prevHeroId: previousHeroId,
+              nextHeroId: hero.id,
+              hero,
+              reason: 'hero_switch'
+            });
           } catch (e) {
             console.error('Hero switch listener error', e);
           }
@@ -15738,7 +15752,8 @@ class Store {
   // PHASE 3: AUTHORITATIVE LEDGER & PER-KID HQ HELPERS
   // =========================================================================
 
-  awardDancePartyRewards(coins, sourceKey = 'dance_party') {
+  awardDancePartyRewards(coins, sourceKey = 'dance_party', heroId = null) {
+    if (this._isHeroMismatch(heroId)) return null;
     const amt = Math.trunc(Number(coins) || 0);
     if (amt <= 0) return null;
     const hero = this.getSelectedHero() || this.state.selectedHero;
@@ -15760,7 +15775,8 @@ class Store {
     });
   }
 
-  awardWorldMapRewards(coins, xp, sourceKey = 'world_map') {
+  awardWorldMapRewards(coins, xp, sourceKey = 'world_map', heroId = null) {
+    if (this._isHeroMismatch(heroId)) return null;
     const c = Math.trunc(Number(coins) || 0);
     const x = Math.trunc(Number(xp) || 0);
     const hero = this.getSelectedHero() || this.state.selectedHero;
