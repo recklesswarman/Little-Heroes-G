@@ -34,6 +34,12 @@ export function resetRexAgentHistory() {
   history.length = 0;
 }
 
+if (typeof store.onHeroSwitch === 'function') {
+  store.onHeroSwitch(() => {
+    resetRexAgentHistory();
+  });
+}
+
 /** Ask the function-calling Rex. Resolves to the server's JSON, or null if unavailable. */
 export async function askRexAgent({ message, hero, petId = 'rex', childName, appState = null, fetchImpl = globalThis.fetch, timeoutMs = 10000 } = {}) {
   if (!isRexAgentEnabled() || typeof fetchImpl !== 'function' || !message) return null;

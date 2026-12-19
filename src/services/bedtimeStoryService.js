@@ -264,6 +264,7 @@ store.buildChildStoryContext = function(heroId = null, options = {}) {
 class BedtimeStoryService {
   constructor() {
     this.activeSession = null;
+    this._sessionEpoch = 0;
     this.recognition = null;
     this.isListening = false;
     this.isGenerating = false;
@@ -441,6 +442,7 @@ class BedtimeStoryService {
           equippedGear: context.gearAndChoices?.equippedWeapon?.title || context.gearAndChoices?.equippedWeapon?.name || ''
         };
 
+    const startEpoch = ++this._sessionEpoch;
     this.activeSession = {
       id: `story_${Date.now()}`,
       heroId: context.child.heroId,
@@ -468,20 +470,28 @@ class BedtimeStoryService {
       createdAt: Date.now()
     };
 
-    store.state.activeBedtimeStory = this.activeSession;
+    const session = this.activeSession;
+    store.state.activeBedtimeStory = session;
 
     // Start background bedtime lullaby softly
     store.toggleBedtimeLullaby(true);
 
     // Build Chapter 1
     const act1 = await this.generateAct(1, null);
-    if (!this.activeSession) return act1;
+    if (this._sessionEpoch !== startEpoch || !this.activeSession || this.activeSession !== session) {
+      return null;
+    }
     this.activeSession.acts.push(act1);
 
     // Auto-save active story to history/bookshelf immediately so no story is ever lost
     try {
       store.saveBedtimeStory(this.activeSession, this.activeSession.heroId);
     } catch (err) { reportError(err, { service: 'bedtimeStoryService', op: 'saveBedtimeStory.start' }); }
+
+    const activeHeroId = store.getState().selectedHero?.id;
+    if (activeHeroId && this.activeSession.heroId && this.activeSession.heroId !== activeHeroId) {
+      return null;
+    }
 
     // Narrate Chapter 1
     this.narrateAct(act1.text, this.activeSession.petId, 1);
@@ -521,11 +531,15 @@ class BedtimeStoryService {
         return this.activeSession.acts[this.activeSession.acts.length - 1];
       }
 
+      const session = this.activeSession;
+      const startEpoch = this._sessionEpoch;
       const nextActNumber = currentActNumber + 1;
-      this.activeSession.actNumber = nextActNumber;
+      session.actNumber = nextActNumber;
 
       const nextAct = await this.generateAct(nextActNumber, childInput);
-      if (!this.activeSession) return nextAct;
+      if (this._sessionEpoch !== startEpoch || !this.activeSession || this.activeSession !== session) {
+        return null;
+      }
       this.activeSession.acts.push(nextAct);
 
       // Auto-save updated chapter progress to bookshelf
@@ -535,33 +549,20 @@ class BedtimeStoryService {
 
       if (nextActNumber === 4 || nextAct.isSleepingEnd) {
         this.activeSession.completed = true;
-
-        // Update hero.bedtimeHistory anti-repetition record
-        const state = store.getState();
-        const hero = state.selectedHero;
-        if (hero) {
-          if (!Array.isArray(hero.bedtimeHistory)) hero.bedtimeHistory = [];
-          hero.bedtimeHistory.unshift({
-            id: this.activeSession.id,
-            seed: this.activeSession.childContext?.antiRepetition?.deterministicSeed || Date.now(),
-            archetypeId: nextAct.archetypeId || 'lost_baby_constellation',
-            realmId: this.activeSession.realmId,
-            title: this.activeSession.title,
-            moralId: this.activeSession.moralId,
-            chapterOpenings: this.activeSession.acts.map(a => (a.text || '').slice(0, 40)),
-            timestamp: Date.now()
-          });
-          if (hero.bedtimeHistory.length > 25) {
-            hero.bedtimeHistory = hero.bedtimeHistory.slice(0, 25);
-          }
+        if (nextAct.archetypeId && !this.activeSession.archetypeId) {
+          this.activeSession.archetypeId = nextAct.archetypeId;
         }
-
-        // Complete bedtime story quietly per guidelines
+        // Complete bedtime story quietly per guidelines (attributes bedtimeHistory & rewards via session.heroId)
         try {
           store.completeBedtimeStory(this.activeSession);
         } catch (err) {
           console.warn('Bedtime story completion sync error:', err);
         }
+      }
+
+      const activeHeroId = store.getState().selectedHero?.id;
+      if (activeHeroId && this.activeSession.heroId && this.activeSession.heroId !== activeHeroId) {
+        return null;
       }
 
       // Reactive UI refresh so Chapter 2/3/4 renders immediately on screen
@@ -692,8 +693,8 @@ class BedtimeStoryService {
     const petId = session.petId || 'rex';
     const customWish = session.customWish || '';
 
-    // Collect past titles and archetypes for strict anti-repetition
-    const pastStories = store.getBedtimeStoryLibrary() || [];
+    // Collect past titles and archetypes for strict anti-repetition (scoped to this child)
+    const pastStories = store.getBedtimeStoryLibrary(session.heroId) || [];
     const pastTitles = pastStories.map(s => s.title).filter(Boolean).slice(0, 25);
     const recentArchetypes = session.childContext?.antiRepetition?.recentArchetypes || [];
 
@@ -1129,6 +1130,7 @@ class BedtimeStoryService {
   }
 
   clearSession() {
+    this._sessionEpoch += 1;
     this.cancelAutoAdvance();
     stopCompanionAudio();
     stopStoryAudio();
@@ -1140,3 +1142,9 @@ class BedtimeStoryService {
 }
 
 export const bedtimeStoryService = new BedtimeStoryService();
+
+if (typeof store.onHeroSwitch === 'function') {
+  store.onHeroSwitch(() => {
+    bedtimeStoryService.clearSession();
+  });
+}
