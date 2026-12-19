@@ -185,6 +185,11 @@ node scratch/verify_cloudflare_worker_origin.mjs
 - Self-hosted (Pi) jobs never run for pull requests.
 - Local check (also part of `npm test`): `node scratch/verify_workflow_permissions.mjs`.
 
+## Raspberry Pi Deploy Pinning & Checksums
+
+- `.github/workflows/deploy-pi.yml` passes `DEPLOY_SHA: ${{ github.sha }}` so the Pi checks out the exact commit SHA in detached HEAD mode, and `scripts/pi/setup-voice-extras.sh` installs pinned Python packages (`scripts/pi/voice-extras/requirements.txt`), a SHA-pinned `useful-moonshine-onnx` commit, and verifies Kokoro model files against `scripts/pi/voice-extras/SHA256SUMS`.
+- Local check (also included in `npm test`): `node scratch/verify_pi_deploy_pinning.mjs`.
+
 ## Household Codes (no shared default)
 
 - A device with no household code has **no household**: it never gets a default code and never joins, syncs to or links to one. With local heroes/progress it runs local-only (`syncCode` is `''`); otherwise it shows the sign-in wall, or the create-or-join choice for a signed-in parent. It reaches the cloud only after the parent creates a household (fresh `HERO-XXXXXXXX` from `generateHouseholdCode()`) or joins one by code.

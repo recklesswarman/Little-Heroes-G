@@ -56,7 +56,19 @@ if [ -x "$HOME/apps/voice-extras/venv/bin/python" ]; then
   fi
 else
   mkdir -p "$HOME/apps/voice-extras"
-  nohup bash scripts/pi/setup-voice-extras.sh >"$HOME/apps/voice-extras/setup.log" 2>&1 &
+  status_file="$HOME/apps/voice-extras/setup.status"
+  printf 'status=running\nstarted_at=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$status_file"
+  nohup bash -c '
+    set +e
+    bash "$1"
+    rc=$?
+    if [ "$rc" -eq 0 ]; then
+      printf "status=ok\nexit_code=0\nfinished_at=%s\n" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$2"
+    else
+      printf "status=failed\nexit_code=%s\nfinished_at=%s\n" "$rc" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$2"
+    fi
+    exit "$rc"
+  ' _ "scripts/pi/setup-voice-extras.sh" "$status_file" >"$HOME/apps/voice-extras/setup.log" 2>&1 &
 fi
 # Kids' tablet internet (Pi-hole): let the app manage the tablets' groups (scripts/pi/setup-netguard.sh).
 bash scripts/pi/setup-netguard.sh
