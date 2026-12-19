@@ -3,6 +3,9 @@ name: Deploy Redirect to Firebase Hosting
 on:
   push:
     branches: ["main"]
+    paths:
+      - "redirect/**"
+      - ".github/workflows/firebase-hosting-deploy.yml"
   workflow_dispatch:
 
 permissions:
