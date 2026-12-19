@@ -221,7 +221,7 @@ const voiceLimiter = rateLimit({
 const rawAudio = (limit) => express.raw({ type: ['audio/*', 'video/webm', 'application/octet-stream'], limit });
 
 if (getPiRelayConfig()) {
-  const relay = createPiRelayHandlers();
+  const relay = createPiRelayHandlers({ logger });
   app.get('/api/voice/status', voiceLimiter, relay.handleVoiceStatus);
   app.post('/api/voice/stt', voiceLimiter, rawAudio(RELAY_MAX_AUDIO_BYTES), relay.handleVoiceStt);
   app.post('/api/voice/tts', voiceLimiter, relay.handleVoiceTts);
@@ -236,14 +236,14 @@ if (getPiRelayConfig()) {
   app.get('/api/voice/status', voiceLimiter, handleVoiceStatusRequest);
   app.post('/api/voice/stt', voiceLimiter, express.raw({ type: ['audio/wav', 'audio/x-wav', 'application/octet-stream'], limit: MAX_AUDIO_BYTES }), handleVoiceSttRequest);
   app.post('/api/voice/tts', voiceLimiter, handleVoiceTtsRequest);
+  // Kokoro bedtime story audio, read ahead of time on the Pi (server/storyAudioService.js)
+  const storyAudio = createStoryAudioService({ logger });
   // Rex's everyday voice (server/localAiService.js): family network, or the relay token from App Hosting
-  const localAi = createLocalAiHandlers();
+  const localAi = createLocalAiHandlers({ logger, getStoryAudioStatus: () => storyAudio.getStatus() });
   app.get('/api/local/status', voiceLimiter, localAi.handleStatus);
   app.post('/api/local/tts', voiceLimiter, localAi.handleTts);
   app.post('/api/local/stt', voiceLimiter, rawAudio(localAi.STT_MAX_BYTES), localAi.handleStt);
   app.post('/api/local/stt-fast', voiceLimiter, rawAudio(localAi.STT_MAX_BYTES), localAi.handleSttFast);
-  // Kokoro bedtime story audio, read ahead of time on the Pi (server/storyAudioService.js)
-  const storyAudio = createStoryAudioService();
   app.post('/api/local/story-audio', voiceLimiter, storyAudio.handleRequest);
   app.get('/api/local/story-audio/:id.wav', voiceLimiter, storyAudio.handleAudio);
 }
