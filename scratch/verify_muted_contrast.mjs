@@ -49,9 +49,12 @@ function findForbiddenMutedClasses(src) {
 console.log('Verifying semantic muted contrast tokens, base placeholder rule, and static guard...\n');
 
 // 1. Verify @layer base ::placeholder rule and accessible contrast @utility rules
-const css = read('src/styles/index.css');
+const indexCss = read('src/styles/index.css');
+const css = indexCss.includes("@import './theme.css'")
+  ? `${indexCss}\n${read('src/styles/theme.css')}`
+  : indexCss;
 
-const baseLayerMatch = css.match(/@layer\s+base\s*\{([\s\S]*?)\n\}/);
+const baseLayerMatch = indexCss.match(/@layer\s+base\s*\{([\s\S]*?)\n\}/);
 assert.ok(baseLayerMatch, 'src/styles/index.css must define @layer base');
 const baseLayerBody = baseLayerMatch[1];
 const placeholderRuleMatch = baseLayerBody.match(
@@ -159,8 +162,8 @@ const bedtimeSrc = read('src/views/BedtimeStoryView.js');
 assert.match(bedtimeSrc, /id="custom-bedtime-wish-input"[\s\S]*?placeholder-muted-accessible/);
 assert.match(bedtimeSrc, /radio_button_unchecked[\s\S]*?text-muted-accessible/);
 assert.match(bedtimeSrc, /'check_circle' : 'circle'[\s\S]*?text-muted-accessible/);
-assert.match(bedtimeSrc, /data-toggle-fav="\$\{escapeHtml\(readingSavedStory\.id\)\}"[\s\S]*?text-muted-accessible/);
-assert.match(bedtimeSrc, /data-toggle-fav="\$\{escapedStoryId\}"[\s\S]*?text-muted-accessible/);
+assert.match(bedtimeSrc, /'data-toggle-fav':\s*readingSavedStory\.id[\s\S]*?text-muted-accessible/);
+assert.match(bedtimeSrc, /'data-toggle-fav':\s*story\.id[\s\S]*?text-muted-accessible/);
 console.log('  OK target controls across OnboardingWizardModal, FridgeDisplayView, HeroHQView, ProfileView, and BedtimeStoryView verified');
 
 // 3. Scan active files under src/views/ and src/components/ for forbidden low-contrast classes

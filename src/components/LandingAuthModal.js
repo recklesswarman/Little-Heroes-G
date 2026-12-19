@@ -1,5 +1,5 @@
 import { store, KID_AVATARS } from '../state/store.js';
-import { renderToggleGroup } from '../utils/ariaControls.js';
+import { renderTabList, renderTabPanel, renderToggleGroup, bindTabList } from '../utils/ariaControls.js';
 import { firebaseAuth } from '../services/firebaseAuthService.js';
 import { Sound } from '../audio/sfx.js';
 import { speakRex } from '../services/voiceService.js';
@@ -289,32 +289,34 @@ function renderWelcomeAuthScreen() {
 
     <!-- Parent Sign-In Section (Google | Email Segmented Control) -->
     <div class="flex flex-col gap-3">
-      <div
-        role="tablist"
-        aria-label="Parent sign-in method"
-        class="w-full bg-surface-container-lowest border border-surface-container-highest/80 rounded-full p-1 grid grid-cols-2 gap-1"
-      >
-        <button
-          id="auth-tab-google"
-          type="button"
-          role="tab"
-          aria-selected="${activeAuthTab === 'google' ? 'true' : 'false'}"
-          class="min-h-[48px] rounded-full text-sm font-headline transition-all cursor-pointer ${activeAuthTab === 'google' ? 'bg-primary text-slate-950 font-black shadow-sm' : 'text-slate-300 hover:text-white font-bold'}"
-        >
-          Google
-        </button>
-        <button
-          id="auth-tab-email"
-          type="button"
-          role="tab"
-          aria-selected="${activeAuthTab === 'email' ? 'true' : 'false'}"
-          class="min-h-[48px] rounded-full text-sm font-headline transition-all cursor-pointer ${activeAuthTab === 'email' ? 'bg-primary text-slate-950 font-black shadow-sm' : 'text-slate-300 hover:text-white font-bold'}"
-        >
-          Email
-        </button>
-      </div>
+      ${renderTabList({
+        id: 'auth-method-tablist',
+        ariaLabel: 'Parent sign-in method',
+        className: 'w-full bg-surface-container-lowest border border-surface-container-highest/80 rounded-full p-1 grid grid-cols-2 gap-1',
+        items: [
+          {
+            id: 'auth-tab-google',
+            controls: 'auth-tabpanel-google',
+            selected: activeAuthTab === 'google',
+            dataAttrs: { 'data-auth-tab': 'google' },
+            className: `min-h-[48px] rounded-full text-sm font-headline transition-all cursor-pointer ${activeAuthTab === 'google' ? 'bg-primary text-slate-950 font-black shadow-sm' : 'text-slate-300 hover:text-white font-bold'}`,
+            content: 'Google'
+          },
+          {
+            id: 'auth-tab-email',
+            controls: 'auth-tabpanel-email',
+            selected: activeAuthTab === 'email',
+            dataAttrs: { 'data-auth-tab': 'email' },
+            className: `min-h-[48px] rounded-full text-sm font-headline transition-all cursor-pointer ${activeAuthTab === 'email' ? 'bg-primary text-slate-950 font-black shadow-sm' : 'text-slate-300 hover:text-white font-bold'}`,
+            content: 'Email'
+          }
+        ]
+      })}
 
-      ${activeAuthTab === 'google' ? `
+      ${renderTabPanel({
+        id: `auth-tabpanel-${activeAuthTab}`,
+        labelledBy: `auth-tab-${activeAuthTab}`,
+        content: activeAuthTab === 'google' ? `
         <div class="flex flex-col gap-2">
           <button 
             id="auth-google-signin-btn" 
@@ -407,7 +409,8 @@ function renderWelcomeAuthScreen() {
             `}
           </div>
         </form>
-      `}
+      `
+      })}
 
       <!-- 1-Tap Read-Only Interactive Guest Preview -->
       <button
@@ -1075,31 +1078,18 @@ export function attachLandingAuthModalListeners() {
   }
 
   // 2c. Segmented Tab Switcher (Google | Email)
-  const googleTabBtn = document.getElementById('auth-tab-google');
-  if (googleTabBtn) {
-    googleTabBtn.addEventListener('click', () => {
-      if (activeAuthTab === 'google') return;
+  bindTabList('auth-method-tablist', {
+    onSelect: (tabEl) => {
+      const nextTab = tabEl.getAttribute('data-auth-tab');
+      if (!nextTab || activeAuthTab === nextTab) return;
       Sound.click();
-      activeAuthTab = 'google';
+      activeAuthTab = nextTab;
       authErrorMessage = '';
       authSuccessMessage = '';
       store.clearAuthError();
       store.notify();
-    });
-  }
-
-  const emailTabBtn = document.getElementById('auth-tab-email');
-  if (emailTabBtn) {
-    emailTabBtn.addEventListener('click', () => {
-      if (activeAuthTab === 'email') return;
-      Sound.click();
-      activeAuthTab = 'email';
-      authErrorMessage = '';
-      authSuccessMessage = '';
-      store.clearAuthError();
-      store.notify();
-    });
-  }
+    }
+  });
 
   // 2d. Email mode switchers (Sign In / Create Account / Forgot Password)
   const modeSignUpBtn = document.getElementById('auth-mode-signup-btn');
