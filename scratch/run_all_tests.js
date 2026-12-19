@@ -345,6 +345,8 @@ const testFiles = [
   'scratch/verify_shell_a11y_and_docked_companion.mjs',
   // In-app Calm Motion / reduced-motion toggle, CSS rules, and shared utility:
   'scratch/verify_reduced_motion.mjs',
+  // Bedtime Storybook stage lifecycle guards, error recovery, auto-advance pill sync, and Bookshelf blocks:
+  'scratch/verify_bedtime_stage_lifecycle_and_blocks.mjs',
 ];
 
 const TIMEOUT_MS = 180000;
