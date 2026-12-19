@@ -202,6 +202,51 @@ check('pipAuditAlertsFrom converts pip-audit JSON and prefers same-major fix ver
   assert.equal(alerts[1].security_vulnerability.first_patched_version, null);
 });
 
+check('pipAuditAlertsFrom filters fix_versions strictly above dep.version and sorts ascending before selecting', () => {
+  const report = parsePipAudit(JSON.stringify({
+    dependencies: [
+      {
+        name: 'pydantic',
+        version: '2.14.0',
+        vulns: [
+          {
+            id: 'PYSEC-2026-210',
+            fix_versions: ['2.12.9', '3.0.0', '2.15.0', '2.14.4'],
+            aliases: [],
+          },
+        ],
+      },
+      {
+        name: 'urllib3',
+        version: '2.14.0',
+        vulns: [
+          {
+            id: 'PYSEC-2026-211',
+            fix_versions: ['2.12.9', '3.1.0', '3.0.2'],
+            aliases: [],
+          },
+        ],
+      },
+      {
+        name: 'starlette',
+        version: '2.14.0',
+        vulns: [
+          {
+            id: 'PYSEC-2026-212',
+            fix_versions: ['2.12.9', '2.14.0'],
+            aliases: [],
+          },
+        ],
+      },
+    ],
+  }));
+  const alerts = pipAuditAlertsFrom(report, 'little-heroes-agy-service/requirements.txt');
+  assert.equal(alerts.length, 3);
+  assert.equal(alerts[0].security_vulnerability.first_patched_version.identifier, '2.14.4');
+  assert.equal(alerts[1].security_vulnerability.first_patched_version.identifier, '3.0.2');
+  assert.equal(alerts[2].security_vulnerability.first_patched_version, null);
+});
+
 check('patchPipRequirement updates exact == pins, >= bounds, extras, and PEP 503 names while skipping majors', () => {
   const reqs = [
     'fastapi==0.168.0',
@@ -251,6 +296,23 @@ check('patchPipRequirement updates exact == pins, >= bounds, extras, and PEP 503
   // Missing patch version
   const rNoPatch = patchPipRequirement(r4.text, 'fastapi', null);
   assert.equal(rNoPatch.status, 'no-patch');
+
+  // Dotted PEP 503 package names (e.g. zope.interface)
+  const dottedReqs = [
+    'zope.interface==6.0.0',
+    'zope-event==5.0.0',
+    'zopeXinterface==6.0.0',
+  ].join('\n');
+  const rDotExact = patchPipRequirement(dottedReqs, 'zope.interface', '6.1.0');
+  assert.equal(rDotExact.status, 'patched');
+  assert.equal(rDotExact.changed, true);
+  assert.match(rDotExact.text, /^zope\.interface==6\.1\.0$/m);
+  assert.match(rDotExact.text, /^zopeXinterface==6\.0\.0$/m);
+
+  const rDotCross = patchPipRequirement(rDotExact.text, 'zope.event', '5.1.0');
+  assert.equal(rDotCross.status, 'patched');
+  assert.equal(rDotCross.changed, true);
+  assert.match(rDotCross.text, /^zope-event==5\.1\.0$/m);
 });
 
 check('verifyPipAttempts checks post-edit pip-audit reports by GHSA alias, PYSEC ID, and missing report', () => {
@@ -283,6 +345,55 @@ check('verifyPipAttempts checks post-edit pip-audit reports by GHSA alias, PYSEC
   assert.deepEqual(unverified.fixed, []);
   assert.equal(unverified.skipped.length, 1);
   assert.match(unverified.skipped[0], /`pip-audit` did not run, so it is unverified/);
+
+  // Dependabot alert matched via security_advisory.cve_id or security_advisory.identifiers[].value
+  const aCve = {
+    number: 13,
+    state: 'open',
+    dependency: { package: { name: 'urllib3', ecosystem: 'pip' }, manifest_path: 'little-heroes-agy-service/requirements.txt' },
+    security_advisory: { ghsa_id: 'GHSA-only-in-dependabot', cve_id: 'CVE-2026-3333', severity: 'high' },
+    security_vulnerability: { first_patched_version: { identifier: '2.2.3' } },
+  };
+  const aIdentifier = {
+    number: 14,
+    state: 'open',
+    dependency: { package: { name: 'starlette', ecosystem: 'pip' }, manifest_path: 'little-heroes-agy-service/requirements.txt' },
+    security_advisory: {
+      ghsa_id: 'GHSA-other-only-in-dependabot',
+      cve_id: null,
+      identifiers: [
+        { type: 'GHSA', value: 'GHSA-other-only-in-dependabot' },
+        { type: 'CVE', value: 'CVE-2026-4444' },
+      ],
+      severity: 'high',
+    },
+    security_vulnerability: { first_patched_version: { identifier: '0.41.0' } },
+  };
+  const cveReport = parsePipAudit(JSON.stringify({
+    dependencies: [
+      {
+        name: 'urllib3',
+        version: '2.2.3',
+        vulns: [{ id: 'PYSEC-2026-333', fix_versions: ['2.2.4'], aliases: ['cve-2026-3333'] }],
+      },
+      {
+        name: 'starlette',
+        version: '0.41.0',
+        vulns: [{ id: 'CVE-2026-4444', fix_versions: ['0.41.1'], aliases: [] }],
+      },
+    ],
+  }));
+  const cveRes = verifyPipAttempts(
+    [
+      { a: aCve, note: ' -> 2.2.3' },
+      { a: aIdentifier, note: ' -> 0.41.0' },
+    ],
+    remainingPipAdvisoriesOf(cveReport),
+  );
+  assert.deepEqual(cveRes.fixed, []);
+  assert.equal(cveRes.skipped.length, 2);
+  assert.match(cveRes.skipped[0], /^#13 urllib3 .*still vulnerable/);
+  assert.match(cveRes.skipped[1], /^#14 starlette .*still vulnerable/);
 });
 
 check('remediatePipManifest falls back to pip-audit when alerts are empty, patches non-breaking, and verifies', () => {

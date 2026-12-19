@@ -209,14 +209,19 @@ function pipAudit(file) {
 }
 
 // Converts a parsed `pip-audit --format json` report into Dependabot-alert-shaped objects
-// for `manifestPath`. Prefers a same-major fix version when multiple fix_versions exist.
+// for `manifestPath`. Filters fix_versions to versions strictly greater than `dep.version`,
+// sorts ascending, and prefers the lowest same-major fix version when multiple exist.
 export function pipAuditAlertsFrom(report, manifestPath) {
   if (!report || !Array.isArray(report.dependencies)) return [];
   const alerts = [];
   for (const dep of report.dependencies) {
     if (!dep || !Array.isArray(dep.vulns) || !dep.vulns.length) continue;
     for (const vuln of dep.vulns) {
-      const fixes = Array.isArray(vuln.fix_versions) ? vuln.fix_versions.filter(Boolean) : [];
+      const rawFixes = Array.isArray(vuln.fix_versions) ? vuln.fix_versions.filter(Boolean) : [];
+      const fixes = (dep.version != null
+        ? rawFixes.filter((v) => compareVersions(v, dep.version) > 0)
+        : [...rawFixes]
+      ).sort(compareVersions);
       const sameMajor = dep.version != null
         ? fixes.find((v) => major(v) === major(dep.version))
         : null;
@@ -276,7 +281,10 @@ export function remainingPipAdvisoriesOf(report) {
 // upgrades and avoiding downgrades.
 export function patchPipRequirement(text, name, patched) {
   if (!patched) return { status: 'no-patch', text, changed: false };
-  const escaped = String(name).replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/[-_.]+/g, '[-_.]+');
+  const escaped = String(name)
+    .split(/[-_.]+/)
+    .map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+    .join('[-_.]+');
   const re = new RegExp(`^(${escaped}(?:\\[[^\\]]*\\])?)\\s*(==|>=)\\s*([^\\s;#,]+)`, 'im');
   const m = text.match(re);
   if (!m) return { status: 'unmatched', text, changed: false };
@@ -296,15 +304,20 @@ export function verifyPipAttempts(attempted, left) {
   const fixed = [];
   const skipped = [];
   for (const { a, note } of attempted) {
-    const ghsa = String(a.security_advisory?.ghsa_id || '').toUpperCase();
-    const pipId = String(a.security_advisory?.pip_audit_id || '').toUpperCase();
-    const aliases = (a.security_advisory?.aliases || []).map((id) => String(id).toUpperCase());
+    const adv = a.security_advisory || {};
+    const ghsa = String(adv.ghsa_id || '').toUpperCase();
+    const cve = String(adv.cve_id || '').toUpperCase();
+    const pipId = String(adv.pip_audit_id || '').toUpperCase();
+    const aliases = Array.isArray(adv.aliases) ? adv.aliases.map((id) => String(id || '').toUpperCase()) : [];
+    const identifiers = Array.isArray(adv.identifiers)
+      ? adv.identifiers.map((entry) => String(entry?.value || '').toUpperCase())
+      : [];
     const normName = normalizePipName(a.dependency.package.name);
     if (!left) {
       skipped.push(`${describe(a)}: tried a non-breaking fix${note}, but \`pip-audit\` did not run, so it is unverified; check by hand`);
       continue;
     }
-    const ids = [ghsa, pipId, ...aliases].filter(Boolean);
+    const ids = [ghsa, cve, pipId, ...aliases, ...identifiers].filter(Boolean);
     const hit = ids.length
       ? ids.map((id) => left.get(id)).find(Boolean)
       : [...left.values()].find((v) => v.normalizedName === normName);
