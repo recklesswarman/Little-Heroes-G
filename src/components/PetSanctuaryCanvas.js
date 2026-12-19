@@ -17,6 +17,7 @@
 import { store } from '../state/store.js';
 import { getPetArchetype, getPetBondBonus, PETS_DATABASE, getPetById } from '../data/petsData.js';
 import { Sound } from '../audio/sfx.js';
+import { createCanvasAnimationLoop } from '../utils/canvasAnimationLoop.js';
 
 // All 24 pet figurine images in a static memory cache, filled the first time a sanctuary is drawn.
 // (It used to run when this module loaded, which downloaded every pet picture on every screen of the app.)
@@ -49,12 +50,26 @@ export class PetSanctuaryCanvas {
     this.height = 480;
     this.canvas = null;
     this.ctx = null;
-    this.animId = null;
     this.isDestroyed = false;
 
     // Simulation Timing & Animation Clock
     this.clock = 0;
-    this.lastTimestamp = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
+    this.animationLoop = createCanvasAnimationLoop({
+      maxDt: 0.1,
+      unit: 'seconds',
+      pauseOnReducedMotion: true,
+      onFrame: (dt) => {
+        if (this.isDestroyed) return;
+        this.update(dt);
+        this.render();
+      },
+      onStaticFrame: () => {
+        if (this.isDestroyed) return;
+        this.petY = 0;
+        this.petHeadRot = 0;
+        this.render();
+      }
+    });
 
     // Turntable Orbit Camera State
     this.rotY = 0;
@@ -114,6 +129,7 @@ export class PetSanctuaryCanvas {
       this.ctx.resetTransform();
       this.ctx.scale(dpr, dpr);
     }
+    this.renderIfPaused();
   }
 
   initPondBubbles() {
@@ -159,6 +175,10 @@ export class PetSanctuaryCanvas {
       const currentX = e.clientX || (e.touches && e.touches[0]?.clientX) || this.dragStartX;
       const deltaX = currentX - this.dragStartX;
       this.targetRotY = this.dragStartRotY + deltaX * 0.008;
+      if (!this.isRunning && !this.isDestroyed) {
+        this.rotY = this.targetRotY;
+        this.render();
+      }
     };
 
     this._onPointerUp = (e) => {
@@ -235,7 +255,11 @@ export class PetSanctuaryCanvas {
       store.saveState();
     }
 
-    setTimeout(() => { this.isPettingHead = false; }, 800);
+    this.renderIfPaused();
+    setTimeout(() => {
+      this.isPettingHead = false;
+      this.renderIfPaused();
+    }, 800);
   }
 
   triggerBellyTickle() {
@@ -258,12 +282,14 @@ export class PetSanctuaryCanvas {
       });
     }
 
+    this.renderIfPaused();
     const interval = setInterval(() => {
       this.flipProgress += 0.12;
       if (this.flipProgress >= Math.PI * 2) {
         clearInterval(interval);
         this.flipProgress = 0;
         this.isTickled = false;
+        this.renderIfPaused();
       }
     }, 16);
   }
@@ -272,6 +298,7 @@ export class PetSanctuaryCanvas {
     this.eatingSnack = treat;
     this.snackProgress = 0;
     if (typeof Sound?.bloop === 'function') Sound.bloop();
+    this.renderIfPaused();
 
     const interval = setInterval(() => {
       this.snackProgress += 0.1;
@@ -287,7 +314,7 @@ export class PetSanctuaryCanvas {
     if (typeof Sound?.sparkle === 'function') Sound.sparkle();
     for (const b of this.floatingBubbles) {
       b.radius *= 1.8;
-      setTimeout(() => { b.radius /= 1.8; }, 900);
+      setTimeout(() => { b.radius /= 1.8; this.renderIfPaused(); }, 900);
     }
     this.triggerCheer();
   }
@@ -296,41 +323,48 @@ export class PetSanctuaryCanvas {
     // Joyful hop
     this.petScaleY = 0.85;
     this.petScaleX = 1.15;
+    this.renderIfPaused();
     setTimeout(() => {
       this.petScaleY = 1.15;
       this.petScaleX = 0.9;
+      this.renderIfPaused();
       setTimeout(() => {
         this.petScaleY = 1.0;
         this.petScaleX = 1.0;
+        this.renderIfPaused();
       }, 150);
     }, 120);
   }
 
-  startLoop() {
-    const loop = (timestamp) => {
-      if (this.isDestroyed) return;
-      const now = timestamp || ((typeof performance !== 'undefined') ? performance.now() : Date.now());
-      const dt = Math.min((now - this.lastTimestamp) / 1000, 0.1);
-      this.lastTimestamp = now;
+  get isRunning() {
+    return this.animationLoop.isRunning;
+  }
 
-      this.update(dt);
+  get rafId() {
+    return this.animationLoop.rafId;
+  }
+
+  get animId() {
+    return this.animationLoop.rafId;
+  }
+
+  get lastTimestamp() {
+    return this.animationLoop.lastTimestamp;
+  }
+
+  renderIfPaused() {
+    if (this.animationLoop && !this.isRunning && !this.isDestroyed) {
       this.render();
-
-      if (typeof requestAnimationFrame === 'function') {
-        this.animId = requestAnimationFrame(loop);
-      }
-    };
-
-    if (typeof requestAnimationFrame === 'function') {
-      this.animId = requestAnimationFrame(loop);
     }
   }
 
+  startLoop() {
+    if (this.isDestroyed) return;
+    this.animationLoop.start();
+  }
+
   stopLoop() {
-    if (this.animId && typeof cancelAnimationFrame === 'function') {
-      cancelAnimationFrame(this.animId);
-      this.animId = null;
-    }
+    this.animationLoop.stop();
   }
 
   update(dt) {
@@ -908,11 +942,13 @@ export class PetSanctuaryCanvas {
   
   setPetId(petId) {
     this.petId = String(petId);
+    this.renderIfPaused();
   }
 
   setWorkoutMode(workoutId) {
     this.workoutMode = workoutId;
     this.workoutAnimProgress = 0;
+    this.renderIfPaused();
   }
 
   startWorkoutAnimation() {
@@ -922,6 +958,7 @@ export class PetSanctuaryCanvas {
       clearInterval(this.workoutInterval);
       this.workoutInterval = null;
     }
+    this.renderIfPaused();
   }
 
   stopWorkoutAnimation() {
@@ -936,6 +973,7 @@ export class PetSanctuaryCanvas {
     this.petScaleX = 1.0;
     this.petScaleY = 1.0;
     this.petHeadRot = 0;
+    this.renderIfPaused();
   }
 
   destroy() {
