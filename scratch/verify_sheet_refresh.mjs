@@ -164,16 +164,18 @@ await test('the Parent Portal lists kids to redraw, with a count on the Story Co
   assert.ok(portal.includes('checkStoryLooksOnce();'), 'the Portal starts the background checks');
 });
 
-await test('the Profile has "Check this look" and shows what the check found', async () => {
+await test('the Parent Portal has "Check this look" and shows what the check found (removed from kid ProfileView)', async () => {
   const { renderProfileView } = await import('../src/views/ProfileView.js');
+  const { renderParentStorySheet } = await import('../src/views/ParentPortalView.js');
   localStorage.clear();
   saveHeroSheet(null);
-  const html = renderProfileView();
+  assert.ok(!renderProfileView().includes('data-story-sheet-check'), 'kid ProfileView omits Check this look');
+  const html = renderParentStorySheet(hero);
   assert.ok(html.includes('data-story-sheet-check'), 'the button');
   saveHeroSheet(failing);
-  assert.ok(renderProfileView().includes(`Checked: ${storyPetName(hero)} came out blue`));
+  assert.ok(renderParentStorySheet(hero).includes(`Checked: ${storyPetName(hero)} came out blue`));
   saveHeroSheet({ ...failing, ok: true, wrongColour: '' });
-  assert.ok(renderProfileView().includes('Checked: this look is good.'));
+  assert.ok(renderParentStorySheet(hero).includes('Checked: this look is good.'));
   assert.equal(storyPetFor(hero) && typeof storyPetName(hero), 'string');
 });
 
