@@ -10,6 +10,13 @@ import { renderAppShell, attachAppShellListeners, announceRouteChange, focusMain
 import { renderTopHeader, attachTopHeaderListeners } from './components/TopHeader.js';
 import { renderBottomNav, attachBottomNavListeners } from './components/BottomNav.js';
 import {
+  renderPreviewBanner,
+  attachPreviewBannerListeners,
+  renderPreviewSignUpSheet,
+  attachPreviewSignUpSheetListeners,
+  isPreviewableView
+} from './components/PreviewOverlay.js';
+import {
   loadedModal,
   loadModal,
   requestModal,
@@ -31,6 +38,7 @@ import { resolveRouteFromLocation, resolveCanonicalView, formatDocumentTitle } f
 import { isFridgeMode } from './services/fridgeModeService.js';
 import { startFamilyCalendarSync } from './services/familyCalendarService.js';
 import { registerServiceWorker } from './pwa/registerServiceWorker.js';
+import { initInstallPromptCapture } from './pwa/installPrompt.js';
 import { reportError, flushQueuedErrors, ignoreExpectedError } from './services/telemetryService.js';
 import { destroyActiveCanvas } from './utils/activeViewCanvasRegistry.js';
 import { isExistingActiveHousehold, usableHouseholdCode } from './utils/householdHeuristics.js';
@@ -357,13 +365,14 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
     activeView === 'boost' ||
     activeView === '/boost' ||
     activeView === 'adventures_map' ||
+    (activeView === 'quest_map' && state.isPreviewMode) ||
     activeView === 'world_map' ||
     activeView === 'learn' ||
     activeView === '/learn' ||
     DANCE_PARTY_VIEW_NAMES.includes(activeView)
   );
 
-  if ((!state.isAuthenticated || !state.isHouseholdConfigured) && !isDirectPreview) {
+  if (((!state.isAuthenticated || !state.isHouseholdConfigured) && !isDirectPreview) || state.householdSetupStep === 'handoff') {
     const landingAuth = loadedModal('landing_auth');
     if (!landingAuth) {
       // The sign-in screen is its own file. If it can't be fetched (offline on a device
@@ -569,8 +578,9 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
   }
   const giftCrateWidgetHtml = giftCrateMod ? giftCrateMod.renderGiftCrateWidget() : '';
   const giftCrateModalHtml = giftCrateMod ? giftCrateMod.renderGiftCrateModal() : '';
+  const previewSignUpSheetHtml = renderPreviewSignUpSheet();
   modalOpenInLastRender =
-    [rewardModalHtml, parentLockHtml, householdLinkHtml, petSelectionHtml, onboardingWizardHtml,
+    [previewSignUpSheetHtml, rewardModalHtml, parentLockHtml, householdLinkHtml, petSelectionHtml, onboardingWizardHtml,
       petLockerHtml, mysterySurpriseHtml, hygieneReminderHtml, giftCrateModalHtml]
       .some((html) => typeof html === 'string' && html.trim() !== '') ||
     Boolean(state.liveRex?.isOpen);
@@ -585,9 +595,10 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
     content: mainContent,
     pageTitle,
     srOnlyHeading: needsSrOnlyHeading ? true : 'auto',
-    headerHtml: renderTopHeader(),
+    headerHtml: `${renderPreviewBanner()}${renderTopHeader()}`,
     navHtml: renderBottomNav(),
     modalsHtml: `
+      ${previewSignUpSheetHtml}
       ${rewardModalHtml}
       ${parentLockHtml}
       ${householdLinkHtml}
@@ -603,8 +614,10 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
 
   // Attach All Component Listeners (only for loaded modals)
   attachAppShellListeners(app);
+  attachPreviewBannerListeners();
   attachTopHeaderListeners();
   attachBottomNavListeners();
+  attachPreviewSignUpSheetListeners();
   loadedModal('reward')?.attachRewardModalListeners();
   loadedModal('parent_lock')?.attachParentLockListeners();
   loadedModal('household_link')?.attachHouseholdLinkModalListeners();
@@ -734,6 +747,10 @@ function handleStateUpdate() {
 }
 
 // Unified ARIA modal dialog keyboard & Escape stack controller
+registerModalDismissHandler('preview-signup', () => {
+  store.closePreviewSignUpPrompt();
+  return true;
+});
 registerModalDismissHandler('landing-auth', () => {
   const mod = loadedModal('landing_auth');
   return mod?.handleLandingAuthEscape ? mod.handleLandingAuthEscape() : false;
@@ -819,6 +836,7 @@ setTimeout(() => {
 }, 1200);
 
 // Initial Listeners & Store Subscription
+initInstallPromptCapture();
 flushQueuedErrors();
 initTactileSoundEngine();
 initLazyModalEventBridges(renderApp);
@@ -859,7 +877,13 @@ const initialRoute = (isFridgeMode() && resolveRouteFromUrl() === 'dashboard')
   ? 'fridge'
   : (resolveRouteFromUrl() || (isFridgeMode() ? 'fridge' : null));
 if (initialRoute) {
-  store.navigate(initialRoute, { historyMode: 'replace' });
+  const st = store.getState();
+  if ((!st.isAuthenticated || !st.isHouseholdConfigured) && isPreviewableView(initialRoute)) {
+    store.enterPreviewMode(initialRoute);
+    store._syncBrowserRoute(store.getState().activeView, { historyMode: 'replace' });
+  } else {
+    store.navigate(initialRoute, { historyMode: 'replace' });
+  }
 } else {
   store._syncBrowserRoute(store.getState().activeView, { historyMode: 'replace' });
 }

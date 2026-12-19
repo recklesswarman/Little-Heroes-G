@@ -14,7 +14,109 @@ export const AGENT_LABELS = {
   failed: "pr-agent:failed",
   autoFixed: "pr-agent:auto-fixed",
   overrideApprove: "pr-agent:override-approve",
+  fromOrphan: "pr-agent:from-orphan",
 } as const;
+
+/**
+ * Remote branches that the branch_janitor subagent must NEVER delete or open PRs for.
+ */
+export const PROTECTED_BRANCHES = new Set([
+  "main",
+  "master",
+  "gh-pages",
+  "stitch/pr-assets",
+]);
+
+export type BranchCategory =
+  | "protected"
+  | "open_pr"
+  | "merged_leftover"
+  | "closed_unmerged_pr"
+  | "orphan_no_pr";
+
+export interface BranchClassification {
+  name: string;
+  sha: string;
+  category: BranchCategory;
+  safeToAutoDelete: boolean;
+  reason: string;
+  associatedPrNumber?: number;
+}
+
+/**
+ * Deterministically classify a remote branch so the branch_janitor subagent
+ * never deletes protected branches, open-PR branches, or unverified orphan work.
+ */
+export function classifyBranch(input: {
+  name: string;
+  sha: string;
+  openPrBranches: Set<string>;
+  mergedPrByBranch: Map<string, number>;
+  closedUnmergedPrByBranch: Map<string, number>;
+  isAncestorOfMain?: boolean;
+}): BranchClassification {
+  if (PROTECTED_BRANCHES.has(input.name)) {
+    return {
+      name: input.name,
+      sha: input.sha,
+      category: "protected",
+      safeToAutoDelete: false,
+      reason: `Protected branch (${input.name})`,
+    };
+  }
+
+  if (input.openPrBranches.has(input.name)) {
+    return {
+      name: input.name,
+      sha: input.sha,
+      category: "open_pr",
+      safeToAutoDelete: false,
+      reason: "Owned by an open pull request (handled by pr-merger)",
+    };
+  }
+
+  const mergedPr = input.mergedPrByBranch.get(input.name);
+  if (mergedPr !== undefined) {
+    return {
+      name: input.name,
+      sha: input.sha,
+      category: "merged_leftover",
+      safeToAutoDelete: true,
+      reason: `Leftover branch from merged PR #${mergedPr}`,
+      associatedPrNumber: mergedPr,
+    };
+  }
+
+  if (input.isAncestorOfMain) {
+    return {
+      name: input.name,
+      sha: input.sha,
+      category: "merged_leftover",
+      safeToAutoDelete: true,
+      reason: "Tip commit is already contained in main",
+    };
+  }
+
+  const closedPr = input.closedUnmergedPrByBranch.get(input.name);
+  if (closedPr !== undefined) {
+    return {
+      name: input.name,
+      sha: input.sha,
+      category: "closed_unmerged_pr",
+      safeToAutoDelete: false,
+      reason: `PR #${closedPr} was closed without merging — inspect diff vs main before deleting`,
+      associatedPrNumber: closedPr,
+    };
+  }
+
+  return {
+    name: input.name,
+    sha: input.sha,
+    category: "orphan_no_pr",
+    safeToAutoDelete: false,
+    reason: "No associated PR and commits are not yet on main — compare against main",
+  };
+}
 
 /**
  * Exact file paths and path prefixes that automatically hold a PR for human approval.
