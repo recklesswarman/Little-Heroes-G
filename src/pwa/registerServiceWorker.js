@@ -1,9 +1,27 @@
 // Registers the vite-plugin-pwa (Workbox) service worker that replaced the
-// hand-maintained public/sw.js. `registerType: 'autoUpdate'` in vite.config.js
-// means a new deploy installs in the background, takes over with skipWaiting +
-// clientsClaim, and the page reloads itself once onto the new build.
+// hand-maintained public/sw.js. `registerType: 'prompt'` in vite.config.js
+// means a new deploy installs in the background and waits until the user
+// confirms via the non-blocking "Update ready" prompt before activating.
 import { registerSW } from 'virtual:pwa-register';
+import {
+  setPwaUpdateHandler,
+  notifyUpdateReady,
+  getPwaUpdateState,
+  isPwaUpdatePromptVisible,
+  subscribePwaUpdate,
+  applyPendingUpdate,
+  dismissPendingUpdate
+} from './pwaUpdateState.js';
 import { reportError } from '../services/telemetryService.js';
+
+export {
+  getPwaUpdateState,
+  isPwaUpdatePromptVisible,
+  subscribePwaUpdate,
+  notifyUpdateReady,
+  applyPendingUpdate,
+  dismissPendingUpdate
+};
 
 // Caches made by the old hand-written worker were named "little-heroes-<version>".
 // Workbox only cleans up its own precaches, so remove the legacy ones once.
@@ -34,8 +52,13 @@ export function registerServiceWorker() {
 
   const start = () => {
     deleteLegacyCaches();
-    registerSW({
+    let updateSW = null;
+    updateSW = registerSW({
       immediate: true,
+      onNeedRefresh() {
+        console.log('[PWA] New version ready; waiting for user confirmation.');
+        notifyUpdateReady(updateSW);
+      },
       onOfflineReady() {
         console.log('[PWA] Ready to work offline.');
       },
@@ -53,6 +76,7 @@ export function registerServiceWorker() {
         reportError(err, { service: 'pwa', op: 'serviceWorker.register', severity: 'warning' });
       }
     });
+    setPwaUpdateHandler(updateSW);
   };
 
   if (typeof document !== 'undefined' && document.readyState === 'complete') {
