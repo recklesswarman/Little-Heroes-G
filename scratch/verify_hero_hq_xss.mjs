@@ -175,7 +175,7 @@ hq.equippedFurniture = {
 if (hq.placedFurniture) {
   hq.placedFurniture = { ...hq.equippedFurniture };
 }
-if (hero.heroHQ && typeof hero.heroHQ === 'object') {
+if (hero.heroHQ) {
   hero.heroHQ.equippedFurniture = { ...hq.equippedFurniture };
   if (hero.heroHQ.placedFurniture) {
     hero.heroHQ.placedFurniture = { ...hq.equippedFurniture };
