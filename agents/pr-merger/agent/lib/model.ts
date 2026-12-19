@@ -1,7 +1,8 @@
 /**
  * Resilient model provider wrapper for Little-Heroes-G agents:
- *   1. Primary: Vercel AI Gateway (`openai/gpt-6-luna-fast`) — consumes free monthly credit first.
- *   2. Automatic fallback: Google Gemini (`@ai-sdk/google`, default `gemini-2.5-flash`) — kicks in
+ *   1. Primary: Vercel AI Gateway free model (`nvidia/nemotron-3.5-lightning-free`,
+ *      overrideable via `AI_GATEWAY_MODEL`) — $0 input/output, tool-use + reasoning.
+ *   2. Automatic fallback: Google Gemini (`@ai-sdk/google`, default `gemini-3.5-flash-lite`) — kicks in
  *      automatically when AI Gateway returns 402 (out of credit), 403 (`customer_verification_required`
  *      or exhausted credit), or 429 (rate limit), provided `GEMINI_API_KEY` or
  *      `GOOGLE_GENERATIVE_AI_API_KEY` is configured in the environment.
@@ -13,9 +14,13 @@ import { createGoogleGenerativeAI } from "@ai-sdk/google";
 import { createGateway } from "ai";
 import type { EveLanguageModel } from "eve";
 
-export const PRIMARY_GATEWAY_MODEL_ID = "openai/gpt-6-luna-fast";
+export const PRIMARY_GATEWAY_MODEL_ID = "nvidia/nemotron-3.5-lightning-free";
 export const DEFAULT_GEMINI_FALLBACK_MODEL_ID = "gemini-3.5-flash-lite";
 export const SHARED_CONTEXT_WINDOW_TOKENS = 128_000;
+
+export function getPrimaryGatewayModelId(): string {
+  return process.env.AI_GATEWAY_MODEL?.trim() || PRIMARY_GATEWAY_MODEL_ID;
+}
 
 export function getGeminiApiKey(): string | undefined {
   const key =
@@ -70,7 +75,7 @@ export function shouldFallbackToGemini(error: unknown): boolean {
  * automatically falls back to Google Gemini on credit/quota/verification errors.
  */
 export function createGatewayWithGeminiFallback(
-  gatewayModelId = PRIMARY_GATEWAY_MODEL_ID,
+  gatewayModelId = getPrimaryGatewayModelId(),
 ): EveLanguageModel {
   const gateway = createGateway({});
   const primary = gateway(gatewayModelId);
