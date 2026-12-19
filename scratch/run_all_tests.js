@@ -227,6 +227,8 @@ const testFiles = [
   'scratch/verify_ledger_parity.mjs',
   // Phase 6: One canonical App Hosting link, retired-host redirects, Pi kiosk URL & cache headers:
   'scratch/verify_phase6_one_link.mjs',
+  // Guest preview mode, multi-child household setup, and post-setup Family Handoff wizard:
+  'scratch/verify_guest_preview_and_handoff.mjs',
   // Shared ARIA dialog controller & 10 modal WCAG 2.2 Level A checks:
   'scratch/verify_modal_dialog_a11y.mjs',
   // Progressive quest-first starter dashboard & milestone-gated unlock:
