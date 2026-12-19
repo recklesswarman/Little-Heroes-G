@@ -1317,9 +1317,20 @@ class Store {
         // and sanitize legacy permanent lockouts so routines are repeatable
         if (parsed.habitIslands) {
           parsed.habitIslands.forEach((h) => {
+            if (!h) return;
             const def = HABIT_ISLANDS.find((d) => d.id === h.id);
             if (def) {
               h.icon = def.icon;
+            }
+            if (h.coins === undefined && h.tokens !== undefined) {
+              const migratedCoins = Number(h.tokens);
+              if (Number.isFinite(migratedCoins)) h.coins = migratedCoins;
+            }
+            if (h.xp === undefined) {
+              h.xp = def?.xp ?? 15;
+            }
+            if (h.desc === undefined && (h.subtitle || def?.desc)) {
+              h.desc = h.subtitle || def.desc;
             }
             delete h.image;
             if (!pendingTaskIds.has(h.id)) {
@@ -1843,6 +1854,20 @@ class Store {
     if (!Array.isArray(stateObj.habitIslands)) {
       stateObj.habitIslands = HABIT_ISLANDS.map((h) => ({ ...h }));
     } else {
+      stateObj.habitIslands.forEach((h) => {
+        if (!h) return;
+        const def = HABIT_ISLANDS.find((d) => d.id === h.id);
+        if (h.coins === undefined && h.tokens !== undefined) {
+          const migratedCoins = Number(h.tokens);
+          if (Number.isFinite(migratedCoins)) h.coins = migratedCoins;
+        }
+        if (h.xp === undefined) {
+          h.xp = def?.xp ?? 15;
+        }
+        if (h.desc === undefined && (h.subtitle || def?.desc)) {
+          h.desc = h.subtitle || def.desc;
+        }
+      });
       HABIT_ISLANDS.forEach((def) => {
         if (!stateObj.habitIslands.some((h) => h && h.id === def.id)) {
           stateObj.habitIslands.push({ ...def });
@@ -3492,6 +3517,16 @@ class Store {
     const approvalReqId = 'task_habit_' + habit.id + '_' + Date.now();
     const nowIso = new Date().toISOString();
 
+    const rawBaseCoins = Number(habit.coins ?? habit.tokens ?? 10);
+    const baseCoins = Number.isFinite(rawBaseCoins) ? rawBaseCoins : 10;
+    const rawBaseXP = Number(habit.xp ?? 15);
+    const baseXP = Number.isFinite(rawBaseXP) ? rawBaseXP : 15;
+    const petBuffs = this.getActivePetGearBuffs ? this.getActivePetGearBuffs(currentHero.activePetId) : { coin_boost: 0, xp_boost: 0 };
+    const bonusCoins = petBuffs.coin_boost > 0 ? Math.ceil(baseCoins * (petBuffs.coin_boost / 100)) : 0;
+    const finalCoins = baseCoins + bonusCoins;
+    const bonusXP = petBuffs.xp_boost > 0 ? Math.ceil(baseXP * (petBuffs.xp_boost / 100)) : 0;
+    const finalXP = baseXP + bonusXP;
+
     const sparksEarned = habit.sparks || 15;
     const completionLog = {
       id: logId,
@@ -3504,9 +3539,9 @@ class Store {
       timestamp: Date.now(),
       dateString: new Date().toLocaleDateString(),
       timeString: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-      coinsAwarded: habit.coins,
+      coinsAwarded: finalCoins,
       pointsAwarded: habit.points,
-      xpAwarded: habit.xp,
+      xpAwarded: finalXP,
       sparksAwarded: sparksEarned,
       status: 'pending',
       approvalRequestId: approvalReqId,
@@ -3537,13 +3572,6 @@ class Store {
         this.markDomainDirty('tasks');
       }
     });
-
-    // Factor in Pet Gear Stat Buffs
-    const petBuffs = this.getActivePetGearBuffs ? this.getActivePetGearBuffs(currentHero.activePetId) : { coin_boost: 0, xp_boost: 0 };
-    const bonusCoins = petBuffs.coin_boost > 0 ? Math.ceil((habit.coins || 10) * (petBuffs.coin_boost / 100)) : 0;
-    const finalCoins = (habit.coins || 10) + bonusCoins;
-    const bonusXP = petBuffs.xp_boost > 0 ? Math.ceil((habit.xp || 15) * (petBuffs.xp_boost / 100)) : 0;
-    const finalXP = (habit.xp || 15) + bonusXP;
 
     // 🪙 Tokens, Hero XP, and Pet Sparks are auto-issued immediately
     currentHero.coins += finalCoins;
@@ -9948,15 +9976,21 @@ class Store {
     this.markDomainDirty('task_logs');
     this.markDomainDirty('habits');
 
-    // Clean starter habits (Dentist & Parent Approved)
+    // Clean starter habits (Dentist & Parent Approved) using canonical HABIT_ISLANDS schema
     this.state.habitIslands = [
       {
         id: 'brush_teeth_am',
         title: 'Morning Toothbrush Quest',
+        zone: 'Habit Islands',
         subtitle: '2 min brush to banish morning sugar bugs',
+        desc: '2 min brush to banish morning sugar bugs',
         icon: 'clean_hands',
+        coins: 15,
         points: 1,
-        tokens: 15,
+        xp: 25,
+        completed: false,
+        pointsApproved: false,
+        isAR: true,
         type: 'hygiene',
         category: 'hygiene',
         targetPerDay: 1,
@@ -9965,10 +9999,16 @@ class Store {
       {
         id: 'brush_teeth_pm',
         title: 'Nighttime Toothbrush Quest',
+        zone: 'Habit Islands',
         subtitle: 'Defeat the Plaque Monster before bed',
+        desc: 'Defeat the Plaque Monster before bed',
         icon: 'bedtime',
+        coins: 15,
         points: 1,
-        tokens: 15,
+        xp: 25,
+        completed: false,
+        pointsApproved: false,
+        isAR: true,
         type: 'hygiene',
         category: 'hygiene',
         targetPerDay: 1,
@@ -9977,10 +10017,15 @@ class Store {
       {
         id: 'clean_toys',
         title: 'Tidy Toys & Hero Base',
+        zone: 'Habit Islands',
         subtitle: 'Put toys in bins and make bed neat',
+        desc: 'Put toys in bins and make bed neat',
         icon: 'toys',
+        coins: 20,
         points: 2,
-        tokens: 20,
+        xp: 30,
+        completed: false,
+        pointsApproved: false,
         type: 'responsibility',
         category: 'chores',
         targetPerDay: 1,
@@ -9989,10 +10034,15 @@ class Store {
       {
         id: 'drink_water',
         title: 'Hero Hydration Power-Up',
+        zone: 'Habit Islands',
         subtitle: 'Drink a glass of water to recharge energy',
+        desc: 'Drink a glass of water to recharge energy',
         icon: 'water_drop',
+        coins: 10,
         points: 1,
-        tokens: 10,
+        xp: 15,
+        completed: false,
+        pointsApproved: false,
         type: 'health',
         category: 'health',
         targetPerDay: 3,
@@ -11088,7 +11138,18 @@ class Store {
       this.state.taskForest = cloudData.taskForest;
     }
     if (cloudData.habitIslands && Array.isArray(cloudData.habitIslands)) {
-      this.state.habitIslands = cloudData.habitIslands;
+      this.state.habitIslands = cloudData.habitIslands.map((h) => {
+        if (!h) return h;
+        const copy = { ...h };
+        if (copy.coins === undefined && copy.tokens !== undefined) {
+          const migratedCoins = Number(copy.tokens);
+          if (Number.isFinite(migratedCoins)) copy.coins = migratedCoins;
+        }
+        if (copy.desc === undefined && copy.subtitle) {
+          copy.desc = copy.subtitle;
+        }
+        return copy;
+      });
     }
     if (cloudData.realLifeRewards && Array.isArray(cloudData.realLifeRewards)) {
       this.state.realLifeRewards = cloudData.realLifeRewards;
