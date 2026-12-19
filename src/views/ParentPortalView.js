@@ -2,6 +2,7 @@ import { store, KID_AVATARS, UNLIMITED_COMPANION_TURNS, MAX_COMPANION_PHRASES } 
 import { Sound } from '../audio/sfx.js';
 import { processProfilePhoto } from '../utils/photoUploader.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
+import { getScrollBehavior } from '../utils/reducedMotion.js';
 import {
   renderTabList,
   renderToggleButton,
@@ -75,6 +76,73 @@ import {
 import { AVOID_MAX, cleanTopic } from '../../shared/storyEngine/controls.js';
 import { renderIcon, renderIconButton } from '../utils/icon.js';
 import { createAdjustableTimer } from '../utils/adjustableTimer.js';
+import {
+  getCharacterSheet,
+  getSavedSheetInfo,
+  ensureCharacterSheet,
+  checkCharacterSheet,
+  getSheetCheck,
+  sheetRefreshAdvice
+} from '../services/characterSheetService.js';
+import { storyPetFor, heroSheetLook, storyPetName } from '../services/storySheetLook.js';
+
+// Per-hero AI Story Look (character sheet) UI state inside the PIN-gated Parent Portal.
+const parentStorySheetState = new Map();
+function getParentStorySheetState(heroId) {
+  const key = String(heroId || '');
+  if (!parentStorySheetState.has(key)) {
+    parentStorySheetState.set(key, { drawing: false, failed: false, checking: false, checkFailed: false });
+  }
+  return parentStorySheetState.get(key);
+}
+
+function parentSheetCheckStatus(hero, look) {
+  const advice = sheetRefreshAdvice(look, { petName: storyPetName(hero) });
+  if (advice) return `Checked: ${advice.reasons.join(', and ')}. Tap "Draw it again" to fix it.`;
+  return getSheetCheck(look)?.ok ? 'Checked: this look is good. Every bedtime story picture uses it.' : '';
+}
+
+export function renderParentStorySheet(hero) {
+  if (!hero) return '';
+  const st = getParentStorySheetState(hero.id);
+  const look = heroSheetLook(hero, storyPetFor(hero));
+  const image = getCharacterSheet(look);
+  const old = !image && getSavedSheetInfo(hero?.id);
+  let status;
+  if (st.drawing) status = 'Drawing story look… this takes a few seconds.';
+  else if (st.failed) status = 'The picture maker is busy. Try again in a minute.';
+  else if (st.checking) status = 'Checking this look… a few seconds.';
+  else if (st.checkFailed) status = "The check couldn't run right now. Try again in a minute.";
+  else if (image) status = parentSheetCheckStatus(hero, look) || 'Every bedtime story picture uses this look, so your hero looks the same in every story.';
+  else if (old) status = 'Hero or companion changed, so the next story draws a new look.';
+  else status = 'The first bedtime story draws this look, or tap the button to draw it now.';
+
+  return `
+    <div class="flex flex-col gap-2.5 pt-2 border-t border-surface-container-highest" data-story-sheet data-story-sheet-hero="${escapeHtml(hero.id)}">
+      <div class="flex items-center justify-between gap-2">
+        <h4 class="text-xs font-black text-inverse-surface">📖 AI Story Look</h4>
+        <span class="text-[10px] font-bold text-tertiary">Parent QA</span>
+      </div>
+      <div class="rounded-2xl bg-surface-container-low border border-tertiary/35 p-3 flex flex-col sm:flex-row items-center gap-3">
+        <div class="w-full sm:w-28 aspect-[4/3] rounded-xl bg-surface-container-high border border-tertiary/40 overflow-hidden flex items-center justify-center shrink-0">
+          ${image
+            ? `<img src="${escapeHtml(safeImageUrl(image, ''))}" alt="Story look for ${escapeHtml(hero.name || 'Hero')}" class="w-full h-full object-cover" data-story-sheet-img />`
+            : '<span class="text-3xl" aria-hidden="true">🖍️</span>'}
+        </div>
+        <div class="flex flex-col gap-2 text-left flex-1 min-w-0 w-full">
+          <p class="text-[11px] font-bold text-on-surface-variant leading-snug" data-story-sheet-status>${escapeHtml(status)}</p>
+          <div class="flex flex-wrap items-center gap-2">
+            <button type="button" data-story-sheet-draw data-story-sheet-hero-id="${escapeHtml(hero.id)}" ${st.drawing ? 'disabled' : ''}
+              class="px-3.5 py-2 rounded-xl bg-tertiary text-on-tertiary font-black text-xs min-h-[44px] active:scale-95 disabled:opacity-60">
+              ${image ? '🔄 Draw it again' : '🖍️ Draw my story look'}</button>
+            ${image ? `<button type="button" data-story-sheet-check data-story-sheet-hero-id="${escapeHtml(hero.id)}" ${st.drawing || st.checking ? 'disabled' : ''}
+              class="px-3.5 py-2 rounded-xl bg-surface-container-high text-on-surface border border-tertiary/40 font-black text-xs min-h-[44px] active:scale-95 disabled:opacity-60">
+              🔍 Check this look</button>` : ''}
+          </div>
+        </div>
+      </div>
+    </div>`;
+}
 
 // The Portal re-renders on every change; the story-look checks only need starting once per app session (each sheet is checked once, ever).
 let storyLooksChecked = false;
@@ -1543,6 +1611,9 @@ export function renderParentPortalView() {
                         >Add</button>
                       </div>
                     </div>
+
+                    <!-- 5. AI Story Look (Parent-gated character sheet & QA check) -->
+                    ${renderParentStorySheet(reportHero)}
 
                     <!-- Save & Sync CTA -->
                     <div class="flex flex-col gap-1.5 pt-1">
@@ -3354,6 +3425,9 @@ function renderEditKidModal() {
               <button type="button" id="edit-kid-add-interest-btn" class="px-3.5 py-2 rounded-xl bg-surface-container-high hover:bg-surface-bright border border-surface-container-highest text-xs font-black text-inverse-surface">Add</button>
             </div>
           </div>
+
+          <!-- Per-Child AI Story Look (Character Sheet & QA Check) -->
+          ${renderParentStorySheet(editingKid)}
         </div>
 
         <div class="flex gap-2.5 pt-3 border-t border-surface-container-highest">
@@ -3868,7 +3942,7 @@ export function attachParentPortalListeners() {
       setTimeout(() => {
         const input = document.getElementById('parent-setting-pin-input');
         if (input) {
-          input.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+          input.scrollIntoView?.({ behavior: getScrollBehavior(), block: 'center' });
           input.focus();
         }
       }, 60);
@@ -4243,6 +4317,48 @@ export function attachParentPortalListeners() {
       store.notify();
     });
   }
+
+  // AI Story Look (Parent-gated character sheet generator & vision QA check)
+  document.querySelectorAll('[data-story-sheet-draw]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const heroId = btn.getAttribute('data-story-sheet-hero-id');
+      const state = store.getState();
+      const hero = (state.heroes || []).find((h) => h.id === heroId) || state.selectedHero;
+      if (!hero) return;
+      const st = getParentStorySheetState(hero.id);
+      if (st.drawing) return;
+      Sound.click();
+      const look = heroSheetLook(hero, storyPetFor(hero));
+      st.drawing = true;
+      st.failed = false;
+      st.checkFailed = false;
+      store.notify();
+      const image = await ensureCharacterSheet(look, { redraw: Boolean(getCharacterSheet(look)) });
+      st.drawing = false;
+      st.failed = !image;
+      if (image) Sound.fanfare();
+      store.notify();
+    });
+  });
+
+  document.querySelectorAll('[data-story-sheet-check]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const heroId = btn.getAttribute('data-story-sheet-hero-id');
+      const state = store.getState();
+      const hero = (state.heroes || []).find((h) => h.id === heroId) || state.selectedHero;
+      if (!hero) return;
+      const st = getParentStorySheetState(hero.id);
+      if (st.checking || st.drawing) return;
+      Sound.click();
+      st.checking = true;
+      st.checkFailed = false;
+      store.notify();
+      const check = await checkCharacterSheet(heroSheetLook(hero, storyPetFor(hero)), { force: true });
+      st.checking = false;
+      st.checkFailed = !check;
+      store.notify();
+    });
+  });
 
   // 4-PILLAR AI DEVELOPMENTAL REPORTS: Print / Export
   const reportPrintBtn = document.getElementById('report-print-btn');
@@ -5626,7 +5742,7 @@ export function attachParentPortalListeners() {
         setTimeout(() => {
           const target = document.querySelector(`[data-approve-id="${id}"]`)?.closest('.card-shadow') || document.querySelector(`[data-approve-id="${id}"]`);
           if (target) {
-            target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            target.scrollIntoView({ behavior: getScrollBehavior(), block: 'center' });
             target.classList.add('ring-4', 'ring-primary', 'bg-primary/20', 'animate-pulse');
             setTimeout(() => target.classList.remove('ring-4', 'ring-primary', 'bg-primary/20', 'animate-pulse'), 3000);
           }
@@ -5637,7 +5753,7 @@ export function attachParentPortalListeners() {
       if (type === 'habit' || type === 'task') {
         const inTable = document.querySelector(`[data-log-task-id="${id}"]`) || document.querySelector(`[data-log-id="${id}"]`);
         if (inTable) {
-          inTable.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          inTable.scrollIntoView({ behavior: getScrollBehavior(), block: 'center' });
           inTable.classList.add('ring-4', 'ring-primary', 'bg-primary/20', 'animate-pulse');
           setTimeout(() => inTable.classList.remove('ring-4', 'ring-primary', 'bg-primary/20', 'animate-pulse'), 3000);
           return;
@@ -5647,7 +5763,7 @@ export function attachParentPortalListeners() {
         setTimeout(() => {
           const target = document.querySelector(`[data-task-id="${id}"]`) || document.getElementById(`task-card-${id}`);
           if (target) {
-            target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            target.scrollIntoView({ behavior: getScrollBehavior(), block: 'center' });
             target.classList.add('ring-4', 'ring-primary', 'bg-primary/20', 'animate-pulse');
             setTimeout(() => target.classList.remove('ring-4', 'ring-primary', 'bg-primary/20', 'animate-pulse'), 3000);
           }
@@ -5658,7 +5774,7 @@ export function attachParentPortalListeners() {
       if (type === 'log') {
         const inTable = document.getElementById(`log-row-${id}`) || document.querySelector(`[data-log-id="${id}"]`);
         if (inTable) {
-          inTable.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          inTable.scrollIntoView({ behavior: getScrollBehavior(), block: 'center' });
           inTable.classList.add('ring-4', 'ring-primary', 'bg-primary/20', 'animate-pulse');
           setTimeout(() => inTable.classList.remove('ring-4', 'ring-primary', 'bg-primary/20', 'animate-pulse'), 3000);
         }
