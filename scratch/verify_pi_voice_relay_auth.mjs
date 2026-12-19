@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import express from 'express';
+import { rateLimit } from 'express-rate-limit';
 import {
   createRequireHouseholdMemberMiddleware,
   extractHouseholdCode,
@@ -126,15 +127,24 @@ function buildHostedRelayApp({ db, verifyIdTokenImpl, fetchImpl, env = RELAY_ENV
     serviceName: 'Pi voice relay'
   });
 
-  app.get('/api/voice/status', requirePiRelayAuth, relay.handleVoiceStatus);
-  app.post('/api/voice/stt', requirePiRelayAuth, rawAudio(RELAY_MAX_AUDIO_BYTES), relay.handleVoiceStt);
-  app.post('/api/voice/tts', requirePiRelayAuth, relay.handleVoiceTts);
-  app.get('/api/local/status', requirePiRelayAuth, relay.handleLocalStatus);
-  app.post('/api/local/tts', requirePiRelayAuth, relay.handleLocalTts);
-  app.post('/api/local/stt', requirePiRelayAuth, rawAudio(RELAY_MAX_AUDIO_BYTES), relay.handleLocalStt);
-  app.post('/api/local/stt-fast', requirePiRelayAuth, rawAudio(RELAY_MAX_AUDIO_BYTES), relay.handleLocalSttFast);
-  app.post('/api/local/story-audio', requirePiRelayAuth, relay.handleStoryAudio);
-  app.get('/api/local/story-audio/:id.wav', requirePiRelayAuth, relay.handleStoryAudioFile);
+  // Rate-limited like server.js (voiceLimiter).
+  const limiter = rateLimit({
+    windowMs: 60 * 1000,
+    limit: 120,
+    standardHeaders: true,
+    legacyHeaders: false,
+    validate: { xForwardedForHeader: false }
+  });
+
+  app.get('/api/voice/status', limiter, requirePiRelayAuth, relay.handleVoiceStatus);
+  app.post('/api/voice/stt', limiter, requirePiRelayAuth, rawAudio(RELAY_MAX_AUDIO_BYTES), relay.handleVoiceStt);
+  app.post('/api/voice/tts', limiter, requirePiRelayAuth, relay.handleVoiceTts);
+  app.get('/api/local/status', limiter, requirePiRelayAuth, relay.handleLocalStatus);
+  app.post('/api/local/tts', limiter, requirePiRelayAuth, relay.handleLocalTts);
+  app.post('/api/local/stt', limiter, requirePiRelayAuth, rawAudio(RELAY_MAX_AUDIO_BYTES), relay.handleLocalStt);
+  app.post('/api/local/stt-fast', limiter, requirePiRelayAuth, rawAudio(RELAY_MAX_AUDIO_BYTES), relay.handleLocalSttFast);
+  app.post('/api/local/story-audio', limiter, requirePiRelayAuth, relay.handleStoryAudio);
+  app.get('/api/local/story-audio/:id.wav', limiter, requirePiRelayAuth, relay.handleStoryAudioFile);
   return app;
 }
 
@@ -514,8 +524,15 @@ await test('end-to-end Pi + hosted relay harness: unauthenticated /api/local/tts
       return { ok: true, status: 200, json: async () => ({ wav: WAV_BYTES.toString('base64'), words: [], duration: 1 }) };
     }
   });
-  piApp.post('/api/local/tts', localAi.handleTts);
-  piApp.post('/api/local/story-audio', storyAudio.handleRequest);
+  const piLimiter = rateLimit({
+    windowMs: 60 * 1000,
+    limit: 120,
+    standardHeaders: true,
+    legacyHeaders: false,
+    validate: { xForwardedForHeader: false }
+  });
+  piApp.post('/api/local/tts', piLimiter, localAi.handleTts);
+  piApp.post('/api/local/story-audio', piLimiter, storyAudio.handleRequest);
   const piServer = piApp.listen(0, '127.0.0.1');
   await new Promise((resolve) => piServer.once('listening', resolve));
   const piPort = piServer.address().port;
