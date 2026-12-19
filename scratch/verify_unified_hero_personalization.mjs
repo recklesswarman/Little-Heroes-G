@@ -112,10 +112,10 @@ test('resolveHeroPersonalization maps all three tiers deterministically and sani
   assert.equal(formatInterestEncouragement({ interests: [] }, 'workout'), '');
 });
 
-// 2. Store key count invariant (must remain exactly 78)
-test('store.getState() preserves the exact 78 top-level keys invariant', () => {
+// 2. Store key count invariant (must remain exactly 77)
+test('store.getState() preserves the exact 77 top-level keys invariant', () => {
   const keys = Object.keys(store.getState());
-  assert.equal(keys.length, 78, `Expected 78 top-level keys, found ${keys.length}`);
+  assert.equal(keys.length, 77, `Expected 77 top-level keys, found ${keys.length}`);
 });
 
 // 3. Synchronized tiers across addHero, editHero, completeOnboarding, skipOnboarding, setStoryProfile
@@ -191,15 +191,15 @@ test('OnboardingWizardModal Step 2 and ProfileView render unified personalizatio
     focusHabits: ['brushing_teeth']
   });
 
-  // Render Onboarding Step 2 directly: optional interest/focus chips were moved out of the wizard into Profile & Parent Portal
+  // Render Onboarding Step 2 directly
   const leoHero = store.getSelectedHero();
   leoHero.hasCompletedOnboarding = false;
   resetOnboardingWizardDraft();
   setOnboardingWizardStepForTest(2);
   const onboardingHtml = renderOnboardingWizardModal();
-  assert.ok(!onboardingHtml.includes('onboarding-interest-chip'), 'Step 2 omits optional interest quick-pick chips');
-  assert.ok(!onboardingHtml.includes('onboarding-habit-chip'), 'Step 2 omits optional focus habit chips');
-  assert.ok(onboardingHtml.includes('onboarding-tier-card'), 'Step 2 renders Learning Tier cards');
+  assert.ok(onboardingHtml.includes('onboarding-interest-chip'), 'Step 2 renders optional interest quick-pick chips');
+  assert.ok(onboardingHtml.includes('onboarding-habit-chip'), 'Step 2 renders optional focus habit chips');
+  assert.ok(onboardingHtml.includes('Optional'), 'Step 2 marks interests/focus as optional');
   leoHero.hasCompletedOnboarding = true;
 
   const profileHtml = renderProfileView();

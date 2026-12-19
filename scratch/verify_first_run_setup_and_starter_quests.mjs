@@ -2,7 +2,7 @@
 import './setup_mock_env.js';
 import assert from 'node:assert/strict';
 import { store, STORAGE_KEY } from '../src/state/store.js';
-import { renderLandingAuthModal, attachLandingAuthModalListeners } from '../src/components/LandingAuthModal.js';
+import { renderLandingAuthModal, setLandingAuthUiState } from '../src/components/LandingAuthModal.js';
 import { renderOnboardingWizardModal, resetOnboardingWizardDraft, setOnboardingWizardStepForTest } from '../src/components/OnboardingWizardModal.js';
 import { renderDashboardView } from '../src/views/DashboardView.js';
 import { renderTopHeader } from '../src/components/TopHeader.js';
@@ -25,12 +25,12 @@ await test('LandingAuthModal Create New Household renders 3-option Learning Tier
   localStorage.clear();
   store.reloadState();
   store.setHouseholdSetupStep('create');
+  setLandingAuthUiState({ createWizardStep: 2 });
   const html = renderLandingAuthModal();
-  assert.ok(html.includes('data-tier-id="easy"'), 'Renders Easy tier option');
-  assert.ok(html.includes('data-tier-id="medium"'), 'Renders Medium tier option');
-  assert.ok(html.includes('data-tier-id="hard"'), 'Renders Hard tier option');
-  assert.ok(html.includes('data-tier-id="medium"'), 'Medium tier exists');
-  assert.match(html, /data-tier-id="medium"[^>]*aria-pressed="true"|aria-pressed="true"[^>]*data-tier-id="medium"/, 'Medium tier is selected by default');
+  assert.ok(html.includes('data-hp-tier="easy"'), 'Renders Easy tier option');
+  assert.ok(html.includes('data-hp-tier="medium"'), 'Renders Medium tier option');
+  assert.ok(html.includes('data-hp-tier="hard"'), 'Renders Hard tier option');
+  assert.match(html, /data-hp-tier="medium"[^>]*aria-pressed="true"|aria-pressed="true"[^>]*data-hp-tier="medium"/, 'Medium tier is selected by default');
 });
 
 await test('initNewHousehold sets hasCompletedOnboarding=true, onboardingStage=first_quest, gameDifficulty, Rex active, and skips OnboardingWizardModal', async () => {
@@ -141,7 +141,7 @@ await test('Legacy saved habits with tokens instead of coins normalize on loadSt
   assert.equal(store.getState().taskCompletionLogs[0].coinsAwarded, 20, 'coinsAwarded is numeric 20, not undefined');
 });
 
-await test('OnboardingWizardModal omits the 14 optional interest/focus chips and does not bypass household first_quest stage', () => {
+await test('OnboardingWizardModal fallback Step 2 mounts HeroPersonalizationPanel and does not bypass household first_quest stage', () => {
   localStorage.clear();
   store.reloadState();
   assert.equal(store.getOnboardingStage(), 'first_quest');
@@ -149,8 +149,7 @@ await test('OnboardingWizardModal omits the 14 optional interest/focus chips and
   resetOnboardingWizardDraft();
   setOnboardingWizardStepForTest(2);
   const step2Html = renderOnboardingWizardModal();
-  assert.ok(!step2Html.includes('onboarding-interest-chip'), 'Wizard Step 2 omits interest chips');
-  assert.ok(!step2Html.includes('onboarding-habit-chip'), 'Wizard Step 2 omits focus habit chips');
+  assert.ok(step2Html.includes('id="onboarding-legacy-panel"'), 'Wizard Step 2 mounts shared HeroPersonalizationPanel');
 
   // Completing wizard for a hero marks hero complete without bypassing first_quest
   store.completeOnboarding({ name: 'Milo', gameDifficulty: 'medium', petId: '1' });
