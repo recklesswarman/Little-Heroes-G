@@ -377,9 +377,12 @@ check('Messages sent to the shared announcer are not also live regions on screen
     assert.ok(!/role="(status|alert)"|aria-live=/.test(tag), `${marker} must not be a live region: ${tag}`);
   };
   const portalSrc = readRepoFile('src/views/ParentPortalView.js');
-  for (const id of ['steering-save-feedback', 'coparent-authorized-banner', 'studio-spline-url-input-msg', 'add-parent-error', 'screentime-save-feedback']) {
+  for (const id of ['steering-save-feedback', 'coparent-authorized-banner', 'add-parent-error', 'screentime-save-feedback']) {
     noLive(portalSrc, `id="${id}"`);
   }
+  const studioSrc = readRepoFile('src/views/ParentStudioView.js');
+  noLive(studioSrc, 'id="studio-spline-url-input-msg"');
+  assert.ok(studioSrc.includes("announceStatus(text, { politeness: error ? 'assertive' : 'polite' });"));
   assert.ok(portalSrc.includes("announceStatus(text, { politeness: error ? 'assertive' : 'polite' });"));
   assert.ok(!portalSrc.includes("setAttribute('aria-live', 'off')"));
   assert.ok(portalSrc.includes("announceStatus(addParentError, { politeness: 'assertive' });"));
