@@ -359,6 +359,8 @@ const testFiles = [
   'scratch/verify_bedtime_stage_lifecycle_and_blocks.mjs',
   // Pet Detail XSS sanitization, safe image URL fallback, and numeric vital/bonus coercion:
   'scratch/verify_pet_detail_xss.mjs',
+  // SettingsTabPanel Kids section hero ID HTML attribute escaping:
+  'scratch/verify_kids_settings_hero_id_escaping.mjs',
 ];
 
 const TIMEOUT_MS = 180000;
