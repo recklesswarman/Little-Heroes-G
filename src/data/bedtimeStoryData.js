@@ -1192,6 +1192,8 @@ export function generateProceduralBedtimeStory(
   };
 }
 
+let fullStoryIdCounter = 0;
+
 /**
  * Generate a complete 4-Chapter Bedtime Story Payload
  * Conforms to PROJECT.md § Interface Contracts.
@@ -1225,7 +1227,7 @@ export function generateFullBedtimeStory(
 
   return {
     success: true,
-    storyId: `story_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
+    storyId: `story_${Date.now()}_${++fullStoryIdCounter}_${Math.floor(Math.random() * 1000000)}`,
     title: `${hName} and ${pName}'s ${realm.name} Journey`,
     theme: moral.id,
     realm: realm.id,
