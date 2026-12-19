@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
+  detectDistBasePath,
   evaluateTargetSizes,
   findChromeExecutable,
   runPlaywrightTargetSizeAudit
@@ -157,6 +158,18 @@ console.log('  OK all 12 controls across 5 views apply shared touch target utili
     { selector: 'button.near', tag: 'button', left: 0, top: 18, right: 40, bottom: 42, width: 40, height: 24 }
   ]);
   assert.equal(inlinePass.length, 0, 'Inline links inside prose must be exempt per SC 2.5.8');
+
+  // Subpath base detection for dist/ built under GITHUB_ACTIONS=true
+  assert.equal(
+    detectDistBasePath('<script type="module" src="/Little-Heroes-G/assets/index-abc.js"></script>'),
+    '/Little-Heroes-G',
+    'detectDistBasePath must detect GitHub Pages subpath base from dist/index.html'
+  );
+  assert.equal(
+    detectDistBasePath('<script type="module" src="/assets/index-abc.js"></script>'),
+    '',
+    'detectDistBasePath must return empty string for root-hosted dist/index.html'
+  );
 }
 console.log('  OK WCAG 2.2 SC 2.5.8 spacing circle evaluator unit tests passed');
 

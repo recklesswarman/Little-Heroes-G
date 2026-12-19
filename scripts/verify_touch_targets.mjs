@@ -181,13 +181,28 @@ function buildSeededState() {
   };
 }
 
+export function detectDistBasePath(indexHtml) {
+  const match = String(indexHtml || '').match(/(?:src|href)="(\/[^"/?#]+)\/assets\//);
+  return match ? match[1] : '';
+}
+
 async function startLocalServer(rootDir) {
   const distDir = path.join(rootDir, 'dist');
   const distIndex = path.join(distDir, 'index.html');
 
   if (fs.existsSync(distIndex)) {
+    const indexHtml = fs.readFileSync(distIndex, 'utf8');
+    const basePath = detectDistBasePath(indexHtml);
+
     const server = http.createServer((req, res) => {
-      const filePath = resolveDistFile(distDir, req.url || '/');
+      const rawUrl = String(req.url || '/');
+      const [rawPath, query = ''] = rawUrl.split('?');
+      let normalizedPath = rawPath || '/';
+      if (basePath && (normalizedPath === basePath || normalizedPath.startsWith(`${basePath}/`))) {
+        normalizedPath = normalizedPath.slice(basePath.length) || '/';
+      }
+      const strippedUrl = query ? `${normalizedPath}?${query}` : normalizedPath;
+      const filePath = resolveDistFile(distDir, strippedUrl);
       if (!filePath) {
         res.writeHead(404);
         res.end('Not found');
@@ -216,7 +231,7 @@ async function startLocalServer(rootDir) {
     await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
     const { port } = server.address();
     return {
-      baseUrl: `http://127.0.0.1:${port}`,
+      baseUrl: `http://127.0.0.1:${port}${basePath}`,
       close: () => new Promise((resolve) => server.close(resolve))
     };
   }
@@ -234,7 +249,7 @@ async function startLocalServer(rootDir) {
   const proc = spawn(viteBin, ['--host', '127.0.0.1', '--port', String(freePort), '--strictPort'], {
     cwd: rootDir,
     stdio: ['ignore', 'pipe', 'pipe'],
-    env: { ...process.env, BROWSER: 'none' }
+    env: { ...process.env, BROWSER: 'none', VITE_BASE_PATH: '/' }
   });
 
   const baseUrl = `http://127.0.0.1:${freePort}`;
