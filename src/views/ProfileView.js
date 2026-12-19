@@ -223,28 +223,30 @@ export function renderProfileView() {
   const streakLabel = streakCount > 0 ? `${streakCount} Day Streak!` : 'Start your streak!';
 
   return `
-    <div class="max-w-5xl mx-auto px-4 pt-4 pb-32 flex flex-col gap-6 animate-fade-in select-none">
+    <div class="max-w-5xl mx-auto px-4 pt-4 pb-32 flex flex-col gap-6 animate-fade-in select-none w-full min-w-0">
 
       <!-- Top Navigation Bar -->
-      <div class="flex flex-wrap items-center justify-between gap-3">
-        <button id="profile-back-btn" type="button" class="bg-surface-container-high hover:bg-surface-bright text-on-surface font-headline text-xs sm:text-sm font-black px-4 py-2.5 rounded-xl border border-outline-variant/60 flex items-center gap-2 chunky-btn-sm active:scale-95 min-h-[48px]">
+      <div class="reflow-toolbar gap-3">
+        <button id="profile-back-btn" type="button" class="bg-surface-container-high hover:bg-surface-bright text-on-surface font-headline text-xs sm:text-sm font-black px-4 py-2.5 rounded-xl border border-outline-variant/60 flex items-center gap-2 chunky-btn-sm active:scale-95 min-h-[48px] min-w-[44px] shrink-0">
           ${renderIcon('arrow_back', { className: 'text-base text-primary' })}
           <span>Back to Quests</span>
         </button>
 
-        <div class="inline-flex items-center gap-2 px-4 py-2 min-h-[44px] rounded-full bg-primary/15 border border-primary/40 text-primary text-xs sm:text-sm font-black">
-          ${renderIcon('verified_user', { className: 'text-base text-primary', filled: true })}
-          <span>${escapeHtml(activeTheme.name)}</span>
+        <div class="inline-flex items-center gap-2 px-4 py-2 min-h-[44px] rounded-full bg-primary/15 border border-primary/40 text-primary text-xs sm:text-sm font-black max-w-full min-w-0">
+          ${renderIcon('verified_user', { className: 'text-base text-primary shrink-0', filled: true })}
+          <span class="break-words min-w-0">${escapeHtml(activeTheme.name)}</span>
         </div>
       </div>
 
       <!-- SECTION 1: HERO IDENTITY CARD -->
-      <section aria-label="Hero Identity" class="bg-linear-to-br ${activeTheme.bgGradient} rounded-3xl p-6 sm:p-8 border-2 border-primary/40 shadow-[0_12px_24px_rgba(0,0,0,0.55)] relative overflow-hidden">
-        <!-- Ambient Decorative Glow -->
-        <div class="absolute -top-10 -right-10 w-48 h-48 bg-primary/15 rounded-full blur-3xl pointer-events-none"></div>
-        <div class="absolute -bottom-10 -left-10 w-48 h-48 bg-tertiary/15 rounded-full blur-3xl pointer-events-none"></div>
+      <section aria-label="Hero Identity" class="bg-linear-to-br ${activeTheme.bgGradient} rounded-3xl p-5 sm:p-8 border-2 border-primary/40 shadow-[0_12px_24px_rgba(0,0,0,0.55)] relative w-full min-w-0">
+        <!-- Ambient Decorative Glow (isolated inside its own overflow-hidden wrapper) -->
+        <div class="absolute inset-0 overflow-hidden rounded-3xl pointer-events-none" aria-hidden="true">
+          <div class="absolute -top-10 -right-10 w-48 h-48 bg-primary/15 rounded-full blur-3xl"></div>
+          <div class="absolute -bottom-10 -left-10 w-48 h-48 bg-tertiary/15 rounded-full blur-3xl"></div>
+        </div>
 
-        <div class="relative z-10 flex flex-col lg:flex-row items-center lg:items-start gap-6">
+        <div class="relative z-10 flex flex-col lg:flex-row items-center lg:items-start gap-6 w-full min-w-0">
           <!-- Hero Avatar + Floating Mint Camera Badge -->
           <div class="relative group shrink-0">
             <div class="w-28 h-28 sm:w-32 sm:h-32 rounded-full p-1 bg-linear-to-tr from-primary to-tertiary shadow-2xl">
@@ -269,11 +271,11 @@ export function renderProfileView() {
           </div>
 
           <!-- Hero Info, Metrics & Chunky Kid Action Buttons -->
-          <div class="flex-1 w-full flex flex-col gap-4 text-center lg:text-left min-w-0">
-            <div class="flex flex-col lg:flex-row lg:items-start justify-between gap-3">
+          <div class="flex-1 w-full flex flex-col gap-4 text-center lg:text-left min-w-0 reflow-shrink">
+            <div class="flex flex-col lg:flex-row lg:items-start justify-between gap-3 w-full min-w-0">
               <div class="min-w-0">
-                <h1 class="font-headline text-3xl sm:text-4xl font-black text-white truncate">${escapeHtml(currentHero.name)}</h1>
-                <p class="text-sm sm:text-base text-on-surface-variant font-bold mt-0.5">${escapeHtml(currentHero.title || 'Little Hero Adventurer')}</p>
+                <h1 class="font-headline text-3xl sm:text-4xl font-black text-white break-words">${escapeHtml(currentHero.name)}</h1>
+                <p class="text-sm sm:text-base text-on-surface-variant font-bold mt-0.5 break-words">${escapeHtml(currentHero.title || 'Little Hero Adventurer')}</p>
               </div>
 
               <!-- Honest Streak Pill -->
@@ -284,7 +286,7 @@ export function renderProfileView() {
             </div>
 
             <!-- Metric Row -->
-            <div class="flex flex-wrap items-center justify-center lg:justify-start gap-2.5">
+            <div class="reflow-row justify-center lg:justify-start gap-2.5">
               <div class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-secondary/15 border border-secondary/40 text-secondary text-xs sm:text-sm font-black">
                 ${renderIcon('stars', { className: 'text-base text-secondary', filled: true })}
                 <span>${escapeHtml(currentHero.coins ?? 0)} Tokens</span>
@@ -305,12 +307,12 @@ export function renderProfileView() {
                 <div class="flex items-center gap-2.5 min-w-0">
                   ${renderIcon('warning', { className: 'text-error text-xl shrink-0' })}
                   <div class="min-w-0">
-                    <p class="text-xs font-black text-on-error-container">${escapeHtml(uploadError)}</p>
+                    <p class="text-xs font-black text-on-error-container break-words">${escapeHtml(uploadError)}</p>
                     <p class="text-[11px] font-bold text-on-error-container/80">Try another image file or pick a preset avatar below.</p>
                   </div>
                 </div>
                 <div class="flex items-center gap-2 shrink-0 self-end sm:self-center">
-                  <label for="profile-avatar-file-input" class="min-h-[44px] px-3.5 py-2 rounded-xl bg-surface-container-high hover:bg-surface-bright text-on-surface text-xs font-black inline-flex items-center justify-center cursor-pointer active:scale-95">
+                  <label for="profile-avatar-file-input" class="min-h-[44px] min-w-[44px] px-3.5 py-2 rounded-xl bg-surface-container-high hover:bg-surface-bright text-on-surface text-xs font-black inline-flex items-center justify-center cursor-pointer active:scale-95">
                     Try Again
                   </label>
                   ${renderIconButton({
@@ -324,18 +326,18 @@ export function renderProfileView() {
             ` : ''}
 
             <!-- Three Chunky Avatar Action Buttons -->
-            <div class="flex flex-wrap items-center justify-center lg:justify-start gap-3 pt-1">
-              <label for="profile-avatar-file-input" class="inline-flex items-center gap-2 min-h-[48px] px-5 rounded-xl bg-surface-container-high hover:bg-surface-bright text-on-surface text-xs sm:text-sm font-black border-2 border-tertiary/50 chunky-btn-sm cursor-pointer transition-all active:scale-95">
+            <div class="reflow-row justify-center lg:justify-start gap-3 pt-1">
+              <label for="profile-avatar-file-input" class="inline-flex items-center gap-2 min-h-[48px] min-w-[44px] px-5 rounded-xl bg-surface-container-high hover:bg-surface-bright text-on-surface text-xs sm:text-sm font-black border-2 border-tertiary/50 chunky-btn-sm cursor-pointer transition-all active:scale-95">
                 ${renderIcon('add_a_photo', { className: 'text-base text-tertiary' })}
                 <span>Upload Photo</span>
               </label>
 
-              <button id="profile-design-hero-btn" type="button" aria-expanded="${designer.open ? 'true' : 'false'}" class="inline-flex items-center gap-2 min-h-[48px] px-5 rounded-xl bg-surface-container-high hover:bg-surface-bright text-on-surface text-xs sm:text-sm font-black border-2 border-tertiary/50 chunky-btn-sm transition-all active:scale-95">
+              <button id="profile-design-hero-btn" type="button" aria-expanded="${designer.open ? 'true' : 'false'}" class="inline-flex items-center gap-2 min-h-[48px] min-w-[44px] px-5 rounded-xl bg-surface-container-high hover:bg-surface-bright text-on-surface text-xs sm:text-sm font-black border-2 border-tertiary/50 chunky-btn-sm transition-all active:scale-95">
                 ${renderIcon('palette', { className: 'text-base text-tertiary' })}
                 <span>Design your hero</span>
               </button>
 
-              <button id="profile-preset-avatars-btn" type="button" aria-expanded="${presetPicker.open ? 'true' : 'false'}" class="inline-flex items-center gap-2 min-h-[48px] px-5 rounded-xl bg-primary hover:brightness-110 text-on-primary text-xs sm:text-sm font-black chunky-btn-sm transition-all active:scale-95">
+              <button id="profile-preset-avatars-btn" type="button" aria-expanded="${presetPicker.open ? 'true' : 'false'}" class="inline-flex items-center gap-2 min-h-[48px] min-w-[44px] px-5 rounded-xl bg-primary hover:brightness-110 text-on-primary text-xs sm:text-sm font-black chunky-btn-sm transition-all active:scale-95">
                 ${renderIcon('face', { className: 'text-base', filled: true })}
                 <span>Preset Avatars</span>
               </button>

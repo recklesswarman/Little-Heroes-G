@@ -23,6 +23,10 @@ const DIST_ASSETS = path.join(ROOT, 'dist', 'assets');
 // modal and catalog). After the split it is ~200 KiB. 240 KiB leaves room for normal
 // feature growth while still failing loudly if Firebase or the closed modals creep back in.
 const MAX_ENTRY_GZIP_KB = 240;
+// Before scoping @source to startup files, index-*.css was 321.9 KiB raw (~42 KiB gzip).
+// Scoped to index.html + shell + DashboardView it is ~13 KiB gzip; 20 KiB leaves headroom
+// while catching any regression back to broad @source '../' scanning.
+const MAX_ENTRY_CSS_GZIP_KB = 20;
 
 let passed = 0;
 let failures = 0;
@@ -46,6 +50,14 @@ function findEntryChunk() {
   return path.join(DIST_ASSETS, files[0]);
 }
 
+function findEntryCss() {
+  if (!existsSync(DIST_ASSETS)) return null;
+  const files = readdirSync(DIST_ASSETS).filter((f) => /^index-[A-Za-z0-9_-]+\.css$/.test(f));
+  if (!files.length) return null;
+  files.sort((a, b) => statSync(path.join(DIST_ASSETS, b)).mtimeMs - statSync(path.join(DIST_ASSETS, a)).mtimeMs);
+  return path.join(DIST_ASSETS, files[0]);
+}
+
 function isDistFresh(entryPath) {
   if (!entryPath || !existsSync(entryPath) || !existsSync(path.join(ROOT, 'dist', 'index.html'))) return false;
   const builtAt = statSync(entryPath).mtimeMs;
@@ -57,6 +69,8 @@ function isDistFresh(entryPath) {
     'src/services/cloudBootstrap.js',
     'src/services/familyCalendarService.js',
     'src/components/modalRegistry.js',
+    'src/styles/index.css',
+    'src/styles/theme.css',
     'vite.config.js'
   ];
   return watchFiles.every((rel) => {
@@ -197,6 +211,39 @@ await test('lazy chunks that fail to load (offline, never cached) degrade gracef
 
   const ledger = readFileSync(path.join(ROOT, 'src/services/ledgerClient.js'), 'utf8');
   assert.ok(ledger.includes('_asUnavailable(err)'), 'a Firebase chunk load failure keeps ledger writes in the outbox');
+});
+
+await test(`entry CSS is at or below ${MAX_ENTRY_CSS_GZIP_KB} kB gzip and loads non-blocking in dist/index.html`, () => {
+  const cssPath = findEntryCss();
+  assert.ok(cssPath && existsSync(cssPath), 'dist/assets/index-*.css must exist');
+  const raw = readFileSync(cssPath);
+  const gz = gzipSync(raw);
+  const rawKb = raw.length / 1024;
+  const gzKb = gz.length / 1024;
+  console.log(`     Entry CSS: ${path.basename(cssPath)} (${rawKb.toFixed(2)} kB raw, ${gzKb.toFixed(2)} kB gzip)`);
+  assert.ok(
+    gzKb <= MAX_ENTRY_CSS_GZIP_KB,
+    `Entry CSS ${gzKb.toFixed(2)} kB gzip exceeds budget of ${MAX_ENTRY_CSS_GZIP_KB} kB gzip`
+  );
+
+  const distHtml = readFileSync(path.join(ROOT, 'dist', 'index.html'), 'utf8');
+  const htmlWithoutNoscript = distHtml.replace(/<noscript>[\s\S]*?<\/noscript>/g, '');
+  const entryCssName = path.basename(cssPath);
+  const escaped = entryCssName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const styleLinks = [...htmlWithoutNoscript.matchAll(new RegExp(`<link\\b[^>]*rel="stylesheet"[^>]*href="[^"]*assets/${escaped}"[^>]*>`, 'g'))].map((m) => m[0]);
+  assert.equal(styleLinks.length, 1, 'dist/index.html must contain one non-blocking entry stylesheet link outside <noscript>');
+  assert.ok(styleLinks[0].includes('media="print"'), 'entry stylesheet link must use media="print"');
+  assert.ok(styleLinks[0].includes("onload=\"this.media='all'\""), 'entry stylesheet link must swap media to all on load');
+  assert.match(
+    htmlWithoutNoscript,
+    new RegExp(`<link\\b[^>]*rel="preload"[^>]*as="style"[^>]*href="[^"]*assets/${escaped}"[^>]*>`),
+    'dist/index.html must preload the entry stylesheet'
+  );
+  assert.match(
+    distHtml,
+    new RegExp(`<noscript>\\s*<link\\b[^>]*rel="stylesheet"[^>]*href="[^"]*assets/${escaped}"[^>]*>\\s*</noscript>`),
+    'dist/index.html must include a <noscript> stylesheet fallback'
+  );
 });
 
 console.log(`\nBUNDLE BUDGET RESULTS: ${passed} PASSED, ${failures} FAILED`);
