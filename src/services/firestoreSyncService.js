@@ -33,6 +33,8 @@ const ALWAYS_PUSHED_DOMAINS = Object.freeze(['tasks', 'habits']);
 const LOCAL_ONLY_STATE_KEYS = new Set([
   'isAuthenticated',
   'isAuthReady',
+  'isPreviewMode',
+  'previewSignUpPrompt',
   'householdSetupStep',
   'activeView',
   'previousView',
