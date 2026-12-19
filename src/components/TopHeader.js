@@ -11,6 +11,11 @@ import { renderIcon } from '../utils/icon.js';
 import { renderToggleButton } from '../utils/ariaControls.js';
 import { getActiveNavTarget } from '../routing/routeManifest.js';
 
+let syncStatusPopoverOpen = false;
+let syncRetryInFlight = false;
+let syncRetryNotice = '';
+let outsideClickHandler = null;
+
 /** Short build id for the header badge, e.g. 'v1.0.0-6f8c88f' -> '6f8c88f'. */
 export function getBuildLabel(raw = (typeof window !== 'undefined' ? window.__LITTLE_HEROES_VERSION__ : '')) {
   const text = String(raw || '');
@@ -28,6 +33,95 @@ export function getGoldPointsDisplay(hero) {
   return walletService.isLegacyLedger()
     ? String(hero?.points || 0)
     : walletService.formatBalance(hero?.id, CURRENCIES.GOLD_POINTS, null, hero);
+}
+
+/**
+ * Computes the unified plain-language connectivity & sync status for the main app shell.
+ * Returns null when online and healthy so the header stays uncluttered.
+ */
+export function getShellSyncStatus() {
+  const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+  if (isOffline) {
+    return {
+      kind: 'offline',
+      icon: 'wifi_off',
+      pillLabel: 'Offline · Saved on device',
+      shortLabel: 'Offline',
+      title: 'Offline · Saved on device',
+      description: 'Everything you do is saved safely on this device and will sync automatically when the internet returns.',
+      showRetry: true
+    };
+  }
+
+  const syncHealth = typeof store.getSyncHealth === 'function'
+    ? (store.getSyncHealth() || { mode: 'local' })
+    : { mode: 'local' };
+
+  if (syncHealth.mode === 'paused') {
+    return {
+      kind: 'paused',
+      icon: 'pause_circle',
+      pillLabel: 'Sync paused',
+      shortLabel: 'Sync paused',
+      title: 'Cloud sync paused',
+      description: 'Your progress is saved safely on this device. Cloud sync is taking a short break and will resume automatically.',
+      showRetry: true
+    };
+  }
+
+  if (syncHealth.mode === 'error') {
+    return {
+      kind: 'error',
+      icon: 'sync',
+      pillLabel: 'Saved on device',
+      shortLabel: 'Saved locally',
+      title: 'Saved on this device',
+      description: 'We could not reach the family cloud just now. Your progress is safe here — tap Retry Sync to try again.',
+      showRetry: true
+    };
+  }
+
+  const walletReconnecting = !walletService.isLegacyLedger() && walletService.getStatus() !== 'live';
+  if (walletReconnecting) {
+    return {
+      kind: 'reconnecting',
+      icon: 'sync',
+      pillLabel: 'Reconnecting…',
+      shortLabel: 'Reconnecting…',
+      title: 'Reconnecting family sync',
+      description: 'Checking in with your family account so stars and coins stay up to date across devices.',
+      showRetry: true
+    };
+  }
+
+  return null;
+}
+
+export function isSyncStatusPopoverOpen() {
+  return syncStatusPopoverOpen;
+}
+
+export function setSyncStatusPopoverOpen(open, { notify = true } = {}) {
+  const next = Boolean(open);
+  if (syncStatusPopoverOpen === next) return;
+  syncStatusPopoverOpen = next;
+  if (!next) {
+    syncRetryNotice = '';
+  }
+  if (notify && typeof store.notify === 'function') {
+    store.notify();
+  }
+}
+
+export function closeSyncStatusPopover(options) {
+  setSyncStatusPopoverOpen(false, options);
+}
+
+function detachOutsideClickListener() {
+  if (outsideClickHandler && typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+    document.removeEventListener('click', outsideClickHandler);
+  }
+  outsideClickHandler = null;
 }
 
 export const COMPANION_HEADER_MIN_WIDTH = 428;
@@ -90,7 +184,83 @@ export function renderTopHeader({ viewportWidth } = {}) {
     ? (Number(hero.coins) || 0)
     : walletService.balanceOf(hero.id, CURRENCIES.HABIT_TOKENS, null, hero);
   const coinsDisplay = coinsVal === null ? '…' : coinsVal.toLocaleString();
-  const showReconnectingPill = !walletService.isLegacyLedger() && walletService.getStatus() !== 'live';
+  const shellStatus = getShellSyncStatus();
+
+  if (!shellStatus && syncStatusPopoverOpen) {
+    syncStatusPopoverOpen = false;
+    syncRetryNotice = '';
+  }
+
+  const statusPillHtml = shellStatus
+    ? `
+        <button
+          type="button"
+          id="header-sync-status-pill"
+          data-sync-status-kind="${escapeHtml(shellStatus.kind)}"
+          aria-expanded="${syncStatusPopoverOpen ? 'true' : 'false'}"
+          aria-controls="shell-sync-status-popover"
+          title="${escapeHtml(shellStatus.title)}"
+          class="flex items-center gap-1.5 bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/40 text-amber-300 rounded-full px-2 sm:px-3 py-1.5 min-h-[36px] text-[11px] sm:text-xs font-bold whitespace-nowrap transition-colors cursor-pointer shrink-0"
+        >
+          ${renderIcon(shellStatus.icon, { className: `text-sm text-amber-400 shrink-0 ${shellStatus.kind === 'reconnecting' ? 'animate-spin' : ''}` })}
+          <span class="hidden md:inline">${escapeHtml(shellStatus.pillLabel)}</span>
+          <span class="md:hidden">${escapeHtml(shellStatus.shortLabel)}</span>
+        </button>
+      `
+    : '';
+
+  const statusPopoverHtml = shellStatus && syncStatusPopoverOpen
+    ? `
+      <div
+        id="shell-sync-status-popover"
+        role="dialog"
+        aria-label="Sync status"
+        class="fixed top-[72px] sm:top-[80px] md:top-[88px] right-3 sm:right-6 z-50 w-80 max-w-[calc(100vw-1.5rem)] bg-surface-container/95 backdrop-blur-md border border-amber-500/40 rounded-2xl p-4 shadow-2xl shadow-black/60 font-body"
+      >
+        <div class="flex items-start justify-between gap-2">
+          <div class="flex items-center gap-2 min-w-0">
+            <span class="w-8 h-8 rounded-xl bg-amber-500/15 border border-amber-500/35 flex items-center justify-center text-amber-400 shrink-0">
+              ${renderIcon(shellStatus.icon, { className: 'text-base' })}
+            </span>
+            <h2 class="font-headline text-sm font-black text-on-surface leading-tight">${escapeHtml(shellStatus.title)}</h2>
+          </div>
+          <button
+            type="button"
+            id="shell-sync-popover-close-btn"
+            aria-label="Close sync status"
+            class="w-7 h-7 rounded-lg bg-surface hover:bg-surface-bright text-on-surface-variant flex items-center justify-center cursor-pointer shrink-0"
+          >
+            ${renderIcon('close', { className: 'text-base' })}
+          </button>
+        </div>
+        <p class="text-xs text-on-surface-variant font-semibold mt-2 leading-relaxed">
+          ${escapeHtml(shellStatus.description)}
+        </p>
+        ${
+          syncRetryNotice
+            ? `<p id="shell-sync-retry-notice" class="text-[11px] font-bold text-amber-300 mt-2">${escapeHtml(syncRetryNotice)}</p>`
+            : ''
+        }
+        ${
+          shellStatus.showRetry
+            ? `
+          <div class="mt-3 flex items-center gap-2">
+            <button
+              type="button"
+              id="shell-sync-retry-btn"
+              ${syncRetryInFlight ? 'disabled' : ''}
+              class="flex-1 bg-amber-400 hover:bg-amber-300 text-slate-950 font-headline font-black text-xs py-2 px-3 rounded-xl transition-colors flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60"
+            >
+              ${renderIcon('refresh', { className: `text-sm ${syncRetryInFlight ? 'animate-spin' : ''}` })}
+              <span>${syncRetryInFlight ? 'Retrying…' : 'Retry Sync'}</span>
+            </button>
+          </div>
+        `
+            : ''
+        }
+      </div>
+    `
+    : '';
 
   const activeNavTarget = getActiveNavTarget(state.activeView);
   const activeHeaderId = activeNavTarget?.region === 'header' ? activeNavTarget.id : null;
@@ -151,9 +321,9 @@ export function renderTopHeader({ viewportWidth } = {}) {
         ${renderHeaderCompanionDock(state, isFirstQuest, { narrow })}
       </div>
 
-      <!-- Right: Unified Dual-Currency Pill (Points ⭐ on sm+ & Coins 🪙), Sound & Parent Gate -->
+      <!-- Right: Unified Sync Status Pill, Dual-Currency Pill (Points ⭐ on sm+ & Coins 🪙), Sound & Parent Gate -->
       <div class="flex items-center gap-0.5 min-[375px]:gap-1 sm:gap-1.5 md:gap-2.5 shrink-0">
-        ${showReconnectingPill ? `<span id="ledger-reconnecting-pill" class="text-[10px] font-black uppercase px-2 py-1 rounded-full bg-amber-500/20 text-amber-300 border border-amber-400/40 animate-pulse hidden sm:inline-flex">Reconnecting…</span>` : ''}
+        ${statusPillHtml}
         <!-- Unified Dual-Currency Pill (Gold Points shown at sm+ here and in dashboard hero strip on phones) -->
         <div id="header-currency-pill" class="flex items-center bg-surface-container-high rounded-full px-1.5 min-[375px]:px-2 py-1 sm:px-2.5 sm:py-1.5 border-2 border-secondary-container/70 gap-1 sm:gap-2 shadow-xs shrink-0 min-h-[36px]">
           <div title="Gold Points: Used for Real-Life Rewards (Needs Parent Approval)" role="group" aria-label="Gold Points" class="hidden sm:flex items-center gap-1 shrink-0">
@@ -202,10 +372,12 @@ export function renderTopHeader({ viewportWidth } = {}) {
       </div>
     </header>
     ${renderNarrowCompanionStrip(state, isFirstQuest, { narrow })}
+    ${statusPopoverHtml}
   `;
 }
 
 export function attachTopHeaderListeners() {
+  detachOutsideClickListener();
   const isGuestPreview = () => isGuestPreviewSession(store.getState());
 
   const profileBtn = document.getElementById('header-profile-btn');
@@ -246,6 +418,70 @@ export function attachTopHeaderListeners() {
     });
   }
 
+  const statusPillBtn = document.getElementById('header-sync-status-pill');
+  if (statusPillBtn) {
+    statusPillBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      Sound.click();
+      setSyncStatusPopoverOpen(!syncStatusPopoverOpen);
+    });
+  }
+
+  const popoverCloseBtn = document.getElementById('shell-sync-popover-close-btn');
+  if (popoverCloseBtn) {
+    popoverCloseBtn.addEventListener('click', () => {
+      Sound.click();
+      closeSyncStatusPopover();
+    });
+  }
+
+  const retrySyncBtn = document.getElementById('shell-sync-retry-btn');
+  if (retrySyncBtn) {
+    retrySyncBtn.addEventListener('click', async () => {
+      if (syncRetryInFlight) return;
+      Sound.click();
+      syncRetryInFlight = true;
+      syncRetryNotice = '';
+      store.notify();
+      try {
+        let syncSvc = store.syncService;
+        if (!syncSvc) {
+          const mod = await import('../services/firestoreSyncService.js');
+          syncSvc = mod.firestoreSync;
+        }
+        if (typeof syncSvc?.syncNow === 'function') {
+          await syncSvc.syncNow();
+        }
+        const remainingStatus = getShellSyncStatus();
+        if (!remainingStatus) {
+          syncStatusPopoverOpen = false;
+          syncRetryNotice = '';
+        } else if (remainingStatus.kind === 'offline') {
+          syncRetryNotice = 'Still offline. Your progress stays safe on this device.';
+        } else {
+          syncRetryNotice = 'Still waiting for cloud sync. Your progress is saved on this device.';
+        }
+      } catch {
+        syncRetryNotice = 'Still waiting for cloud sync. Your progress is saved on this device.';
+      } finally {
+        syncRetryInFlight = false;
+        store.notify();
+      }
+    });
+  }
+
+  if (syncStatusPopoverOpen && typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+    outsideClickHandler = (event) => {
+      const target = event?.target;
+      if (!target) return;
+      const popoverEl = document.getElementById('shell-sync-status-popover');
+      const pillEl = document.getElementById('header-sync-status-pill');
+      if (popoverEl?.contains?.(target) || pillEl?.contains?.(target)) return;
+      closeSyncStatusPopover();
+    };
+    document.addEventListener('click', outsideClickHandler);
+  }
+
   const motionBtn = document.getElementById('header-motion-btn');
   if (motionBtn) {
     motionBtn.addEventListener('click', () => {
@@ -258,7 +494,6 @@ export function attachTopHeaderListeners() {
       }
     });
   }
-
   const soundBtn = document.getElementById('header-sound-btn');
   if (soundBtn) {
     soundBtn.addEventListener('click', () => {
