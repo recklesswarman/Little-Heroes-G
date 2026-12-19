@@ -361,6 +361,8 @@ const testFiles = [
   'scratch/verify_reduced_motion.mjs',
   // Centralized hero-switch teardown hooks & explicit heroId attribution:
   'scratch/verify_hero_switch_teardown_and_attribution.mjs',
+  // Coalesced resume sync, 5-minute presence freshness guard, and walletService refresh guards:
+  'scratch/verify_resume_sync_guards.mjs',
   // Bedtime Storybook stage lifecycle guards, error recovery, auto-advance pill sync, and Bookshelf blocks:
   'scratch/verify_bedtime_stage_lifecycle_and_blocks.mjs',
   // Shared WCAG 2.2 SC 2.5.8 / SC 2.5.5 touch target utilities and Playwright target size check:
@@ -371,8 +373,12 @@ const testFiles = [
   'scratch/verify_pet_detail_xss.mjs',
   // SettingsTabPanel Kids section hero ID HTML attribute escaping:
   'scratch/verify_kids_settings_hero_id_escaping.mjs',
+  // Inline per-child heroIds assignment chips in Task Manager and store:
+  'scratch/verify_task_hero_assignment_chips.mjs',
   // Dino Workout live DOM updates, phase hydration, paused 3D remounts, tier-scaled circuit rewards & auto-advancing water breaks:
   'scratch/verify_dino_workout_live_dom_and_circuit.mjs',
+  // Docs vs CI parity guard (AGENTS.md and CLAUDE.md stay aligned with ci.yml and functions/package.json):
+  'scratch/verify_docs_ci_parity.mjs',
 ];
 
 const TIMEOUT_MS = 180000;
