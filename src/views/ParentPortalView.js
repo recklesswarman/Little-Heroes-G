@@ -1653,10 +1653,14 @@ export function renderParentPortalView() {
                 </div>
 
                 ${lastAuthorizedParent ? `
-                  <div id="coparent-authorized-banner" class="bg-emerald-500/10 border border-emerald-500/30 rounded-xl px-4 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                    <div class="flex items-center gap-2.5 text-xs text-emerald-200 font-medium">
-                      ${renderIcon('check_circle', { className: 'text-emerald-400 text-lg shrink-0', filled: true })}
-                      <span>Co-parent authorized: <strong class="font-bold text-white">${escapeHtml(lastAuthorizedParent.email)}</strong> can sign in with Google to join automatically.</span>
+                  <div id="coparent-authorized-banner" class="${lastAuthorizedParent.autoDiscoveryEnabled === false ? 'bg-secondary/10 border border-secondary/40' : 'bg-emerald-500/10 border border-emerald-500/30'} rounded-xl px-4 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div class="flex items-center gap-2.5 text-xs ${lastAuthorizedParent.autoDiscoveryEnabled === false ? 'text-secondary-fixed' : 'text-emerald-200'} font-medium">
+                      ${lastAuthorizedParent.autoDiscoveryEnabled === false
+                        ? renderIcon('warning', { className: 'text-secondary text-lg shrink-0' })
+                        : renderIcon('check_circle', { className: 'text-emerald-400 text-lg shrink-0', filled: true })}
+                      ${lastAuthorizedParent.autoDiscoveryEnabled === false
+                        ? `<span>Co-parent saved locally: share your Household Sync Code with <strong class="font-bold text-white">${escapeHtml(lastAuthorizedParent.email)}</strong> so they can connect manually.</span>`
+                        : `<span>Co-parent authorized: <strong class="font-bold text-white">${escapeHtml(lastAuthorizedParent.email)}</strong> can sign in with Google to join automatically.</span>`}
                     </div>
                     <button id="coparent-banner-copy-code-btn" type="button" data-sync-code="${escapeHtml(state.household.syncCode || lastAuthorizedParent.syncCode || '')}" class="shrink-0 bg-surface-container-high hover:bg-surface-bright border border-surface-container-highest text-inverse-surface rounded-full px-3.5 py-1.5 text-[11px] font-mono font-bold transition-colors active:scale-95">
                       Copy Code: ${escapeHtml(state.household.syncCode || lastAuthorizedParent.syncCode || '')}
@@ -4245,24 +4249,35 @@ function renderAddParentModal() {
   if (addParentSuccess) {
     const invitedEmail = escapeHtml(addParentSuccess.email || '');
     const codeText = escapeHtml(addParentSuccess.syncCode || syncCode);
-    const signInInstructions = `You've been added as a Parent Admin for ${householdName} on Little Hero Adventures! Open the app and tap "Continue with Google" using ${addParentSuccess.email} to join automatically. Fallback Household Sync Code: ${addParentSuccess.syncCode || syncCode}`;
+    const autoDiscoveryEnabled = addParentSuccess.autoDiscoveryEnabled === true;
+    const signInInstructions = autoDiscoveryEnabled
+      ? `You've been added as a Parent Admin for ${householdName} on Little Hero Adventures! Open the app and tap "Continue with Google" using ${addParentSuccess.email} to join automatically. Fallback Household Sync Code: ${addParentSuccess.syncCode || syncCode}`
+      : `You've been added as a Parent Admin for ${householdName} on Little Hero Adventures! Open the app, choose "Join Existing Household", and enter this Household Sync Code: ${addParentSuccess.syncCode || syncCode}`;
     return `
       <div id="add-parent-modal-backdrop" class="fixed inset-0 bg-[#09141e]/85 backdrop-blur-md z-50 flex items-center justify-center p-4 animate-fade-in select-none">
-        <div class="bg-surface-container border-4 border-emerald-500/70 rounded-4xl p-6 max-w-md w-full card-shadow-lg flex flex-col gap-4">
+        <div class="bg-surface-container border-4 ${autoDiscoveryEnabled ? 'border-emerald-500/70' : 'border-secondary/70'} rounded-4xl p-6 max-w-md w-full card-shadow-lg flex flex-col gap-4">
           <div class="flex justify-between items-center border-b-2 border-surface-container-highest pb-3">
             <div class="flex items-center gap-2">
-              ${renderIcon('check_circle', { className: 'text-emerald-400 text-2xl', filled: true })}
-              <h2 class="font-headline text-xl font-black text-inverse-surface">Co-Parent Authorized!</h2>
+              ${autoDiscoveryEnabled
+                ? renderIcon('check_circle', { className: 'text-emerald-400 text-2xl', filled: true })
+                : renderIcon('warning', { className: 'text-secondary text-2xl' })}
+              <h2 class="font-headline text-xl font-black text-inverse-surface">${autoDiscoveryEnabled ? 'Co-Parent Authorized!' : 'Co-Parent Saved Locally'}</h2>
             </div>
             ${renderIconButton({ icon: 'close', label: 'Close Add Parent modal', id: 'add-parent-modal-close-btn', className: 'text-on-surface-variant hover:text-error text-2xl p-1' })}
           </div>
 
-          <div class="bg-emerald-500/10 border border-emerald-500/30 rounded-2xl p-4 text-xs text-emerald-100 leading-relaxed">
-            <strong class="text-white">${invitedEmail}</strong> can now tap <strong class="text-white">Continue with Google</strong> on their device to join <strong class="text-white">${escapeHtml(householdName)}</strong> automatically as a Parent Administrator.
-          </div>
+          ${autoDiscoveryEnabled ? `
+            <div class="bg-emerald-500/10 border border-emerald-500/30 rounded-2xl p-4 text-xs text-emerald-100 leading-relaxed">
+              <strong class="text-white">${invitedEmail}</strong> can now tap <strong class="text-white">Continue with Google</strong> on their device to join <strong class="text-white">${escapeHtml(householdName)}</strong> automatically as a Parent Administrator.
+            </div>
+          ` : `
+            <div id="add-parent-offline-handoff-notice" class="bg-secondary/10 border border-secondary/40 rounded-2xl p-4 text-xs text-secondary-fixed leading-relaxed">
+              <strong class="text-white">${invitedEmail}</strong> was saved locally while offline, so automatic Google discovery is unavailable right now. Share the <strong class="text-white">Household Sync Code</strong> below so they can choose <strong class="text-white">Join Existing Household</strong> on their device.
+            </div>
+          `}
 
           <div class="bg-surface-container-high border-2 border-surface-container-highest rounded-2xl p-4 flex flex-col gap-2">
-            <span class="text-[10px] font-black uppercase tracking-wider text-on-surface-variant">Fallback Household Sync Code</span>
+            <span class="text-[10px] font-black uppercase tracking-wider text-on-surface-variant">${autoDiscoveryEnabled ? 'Fallback Household Sync Code' : 'Household Sync Code (Manual Handoff)'}</span>
             <div class="flex items-center justify-between gap-2">
               <span class="font-mono text-lg font-black text-secondary tracking-wider">${codeText}</span>
               <button id="add-parent-copy-code-btn" type="button" data-sync-code="${codeText}" class="bg-secondary text-on-secondary font-headline text-xs font-black px-3.5 py-2 rounded-xl chunky-btn-sm active:scale-95 hover:brightness-110 flex items-center gap-1.5">
@@ -4273,18 +4288,18 @@ function renderAddParentModal() {
           </div>
 
           <div class="flex flex-col gap-2">
-            <span class="text-[10px] font-black uppercase tracking-wider text-on-surface-variant">Shareable Sign-In Instruction</span>
+            <span class="text-[10px] font-black uppercase tracking-wider text-on-surface-variant">${autoDiscoveryEnabled ? 'Shareable Sign-In Instruction' : 'Manual Sync-Code Instructions'}</span>
             <div class="bg-surface-container-lowest border border-surface-container-highest rounded-xl p-3 text-[11px] text-slate-300 leading-relaxed select-text">
               ${escapeHtml(signInInstructions)}
             </div>
             <button id="add-parent-copy-instructions-btn" type="button" data-instructions="${escapeHtml(signInInstructions)}" class="w-full bg-surface-container-high hover:bg-surface-bright text-inverse-surface font-headline text-xs font-black py-2.5 rounded-xl border border-surface-container-highest flex items-center justify-center gap-1.5 active:scale-95">
               ${renderIcon('content_copy', { className: 'text-sm' })}
-              <span>Copy Sign-In Instructions</span>
+              <span>${autoDiscoveryEnabled ? 'Copy Sign-In Instructions' : 'Copy Manual Join Instructions'}</span>
             </button>
           </div>
 
           <div class="flex pt-2 border-t border-surface-container-highest">
-            <button id="add-parent-done-btn" type="button" class="w-full bg-emerald-500 hover:bg-emerald-400 text-[#090e1a] font-headline text-xs font-black py-3 rounded-xl chunky-btn shadow-sm active:scale-95">
+            <button id="add-parent-done-btn" type="button" class="w-full ${autoDiscoveryEnabled ? 'bg-emerald-500 hover:bg-emerald-400' : 'bg-secondary hover:brightness-110'} text-[#090e1a] font-headline text-xs font-black py-3 rounded-xl chunky-btn shadow-sm active:scale-95">
               Done
             </button>
           </div>
@@ -8017,9 +8032,9 @@ export function attachParentPortalListeners() {
       const state = store.getState();
       const syncCode = (state.household?.syncCode || '').trim().toUpperCase();
       const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
-      // In a ledger household only the server decides who is a parent: no local-only change.
-      const useLedger = !walletService.isLegacyLedger() && Boolean(syncCode);
-      if (useLedger && isOffline) {
+      const isAuthoritative = !walletService.isLegacyLedger() && Boolean(syncCode);
+      // In an authoritative ledger household only the server decides who is a parent: no local-only change.
+      if (isAuthoritative && isOffline) {
         Sound.hit();
         addParentError = "You're offline. Adding or removing a parent needs a connection, so nothing was changed.";
         announceStatus(addParentError, { politeness: 'assertive' });
@@ -8035,13 +8050,14 @@ export function attachParentPortalListeners() {
           const handoff = {
             email: res.parent?.email || email.toLowerCase(),
             displayName: res.parent?.displayName || name || email.split('@')[0],
-            syncCode
+            syncCode,
+            autoDiscoveryEnabled: false
           };
           addParentError = '';
           addParentSuccess = handoff;
           lastAuthorizedParent = handoff;
           addParentSubmitting = false;
-          announceStatus(`Co-parent authorized: ${handoff.email} can sign in with Google to join automatically.`, { politeness: 'polite' });
+          announceStatus(`Co-parent saved locally: share your Household Sync Code with ${handoff.email} to connect manually.`, { politeness: 'polite' });
           store.notify();
         } else {
           Sound.hit();
@@ -8052,7 +8068,10 @@ export function attachParentPortalListeners() {
         }
       };
 
-      if (!useLedger) {
+      // Route all online invites with a syncCode through the server (both legacy and authoritative)
+      // so user_households/email_* discovery links are created server-side.
+      const useServerInvite = Boolean(syncCode) && !isOffline;
+      if (!useServerInvite) {
         finishLocalFallback();
         return;
       }
@@ -8082,7 +8101,8 @@ export function attachParentPortalListeners() {
         const handoff = {
           email: res?.parent?.email || email.toLowerCase(),
           displayName: res?.parent?.displayName || name || email.split('@')[0],
-          syncCode
+          syncCode,
+          autoDiscoveryEnabled: true
         };
         addParentSuccess = handoff;
         lastAuthorizedParent = handoff;

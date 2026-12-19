@@ -33,6 +33,8 @@ export function setLandingAuthUiState(next = {}) {
   if (typeof next.authSuccessMessage === 'string') authSuccessMessage = next.authSuccessMessage;
   if (typeof next.draftEmail === 'string') draftEmail = next.draftEmail;
   if (typeof next.isAuthLoading === 'boolean') isAuthLoading = next.isAuthLoading;
+  if (typeof next.joinCodeDraft === 'string') joinCodeDraft = next.joinCodeDraft;
+  if (typeof next.joinErrorMessage === 'string') joinErrorMessage = next.joinErrorMessage;
 }
 
 function resetOnboardingDrafts() {
@@ -41,6 +43,9 @@ function resetOnboardingDrafts() {
   joinCodeDraft = '';
   joinErrorMessage = '';
   isJoinLoading = false;
+  if (typeof store.clearPendingJoinRecovery === 'function') {
+    store.clearPendingJoinRecovery();
+  }
 }
 
 // Typed drafts belong to whoever was signed in; forget them once that parent signs out.
@@ -57,6 +62,14 @@ export function renderLandingAuthModal() {
     joinErrorMessage = '';
   }
   lastDraftOwnerUid = draftOwnerUid;
+  const pendingRecovery = typeof store.consumePendingJoinRecovery === 'function'
+    ? store.consumePendingJoinRecovery()
+    : null;
+  if (pendingRecovery) {
+    if (pendingRecovery.code) joinCodeDraft = pendingRecovery.code;
+    if (pendingRecovery.error) joinErrorMessage = pendingRecovery.error;
+    isJoinLoading = false;
+  }
   const step = (!state.isAuthenticated || !state.isHouseholdConfigured) && state.householdSetupStep === 'ready'
     ? 'auth'
     : (state.householdSetupStep || 'auth');

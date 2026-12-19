@@ -634,14 +634,23 @@ class FirestoreSyncService {
   }
 
   /**
+   * Ensure server-side household membership (households/{code}/members/{uid}) exists
+   * before reading households/{code} so strictMemberReads succeeds on first attempt.
+   */
+  async _ensureServerMembership(cleanCode) {
+    return ledgerClient.joinHouseholdOnStart(cleanCode, this.deviceId, this.getDeviceName());
+  }
+
+  /**
    * Safely join an existing household and immediately subscribe to its live real-time stream.
-   * Accepts an optional second options object: { requireExisting?: boolean, timeoutMs?: number }.
+   * Accepts an optional second options object: { requireExisting?: boolean, timeoutMs?: number, skipLedgerJoin?: boolean }.
    */
   async joinHousehold(code) {
     const options = arguments.length > 1 && arguments[1] && typeof arguments[1] === 'object'
       ? arguments[1]
       : {};
     const requireExisting = options.requireExisting !== false;
+    const skipLedgerJoin = options.skipLedgerJoin === true;
     const timeoutMs = Number(options.timeoutMs) > 0
       ? Number(options.timeoutMs)
       : (typeof this._joinLookupTimeoutMs === 'number' && this._joinLookupTimeoutMs > 0 ? this._joinLookupTimeoutMs : 5000);
@@ -687,6 +696,9 @@ class FirestoreSyncService {
         const snap = await Promise.race([
           (async () => {
             await this._ensureAuthReady();
+            if (!skipLedgerJoin) {
+              await this._ensureServerMembership(cleanCode);
+            }
             return this._fetchHouseholdDoc(cleanCode);
           })(),
           lookupTimeout
@@ -720,6 +732,9 @@ class FirestoreSyncService {
       }
     } else {
       await this._ensureAuthReady();
+      if (!skipLedgerJoin) {
+        await this._ensureServerMembership(cleanCode);
+      }
     }
 
     const docRef = this._doc(db, "households", cleanCode);
@@ -769,6 +784,7 @@ class FirestoreSyncService {
           resolve({
             success: true,
             isNew: false,
+            ledgerJoined: !skipLedgerJoin,
             kidCount: store.getState().heroes?.length || 1,
             householdName: verifiedCloudData?.householdName || verifiedCloudData?.household?.name || store.getState().household?.name || 'The Hero Family',
             message: `Subscribed to ${cleanCode}`
@@ -791,6 +807,7 @@ class FirestoreSyncService {
           resolve({
             success: true,
             isNew: requireExisting ? false : !exists,
+            ledgerJoined: !skipLedgerJoin,
             kidCount: store.getState().heroes?.length || 1,
             householdName: cloudData?.householdName || cloudData?.household?.name || store.getState().household?.name || 'The Hero Family'
           });

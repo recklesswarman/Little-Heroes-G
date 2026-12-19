@@ -341,6 +341,8 @@ const testFiles = [
   'scratch/verify_shell_a11y_and_docked_companion.mjs',
   // In-app Calm Motion / reduced-motion toggle, CSS rules, and shared utility:
   'scratch/verify_reduced_motion.mjs',
+  // Unified server-backed co-parent invites (legacy + authoritative) & membership-first join recovery:
+  'scratch/verify_coparent_membership_first_join.mjs',
 ];
 
 const TIMEOUT_MS = 180000;
