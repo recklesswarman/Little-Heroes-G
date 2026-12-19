@@ -4409,6 +4409,7 @@ export function attachParentPortalListeners() {
         gameDifficulty: diff,
         coins,
         points,
+        onboardingStage: 'first_quest',
         switchToHero: false
       });
 
@@ -4735,7 +4736,7 @@ export function attachParentPortalListeners() {
         ${renderIcon('sync', { className: 'text-sm animate-spin' })}
         Verifying...
       `;
-      const res = await firestoreSync.syncNow();
+      const res = await firestoreSync.syncNow({ force: true });
       syncNowBtn.disabled = false;
 
       if (res && res.verified) {
