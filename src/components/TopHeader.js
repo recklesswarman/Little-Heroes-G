@@ -4,6 +4,7 @@ import { escapeHtml } from '../utils/escapeHtml.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
 import { walletService } from '../services/walletService.js';
 import { CURRENCIES } from '../../shared/ledger/currencies.js';
+import { isGuestPreviewSession } from './PreviewOverlay.js';
 import { renderDockedCompanion } from './liveRexShell.js';
 import { osPrefersReducedMotion, prefersReducedMotion, getCalmMotionPreference, toggleCalmMotion } from '../utils/reducedMotion.js';
 import { renderIcon } from '../utils/icon.js';
@@ -29,20 +30,48 @@ export function getGoldPointsDisplay(hero) {
     : walletService.formatBalance(hero?.id, CURRENCIES.GOLD_POINTS, null, hero);
 }
 
-// Docked companion cheer button (between Bedtime and the coin pill). Not on battle or
-// parent views, nor on the first-quest dashboard (DashboardView docks it there).
-// Measured with the built CSS (5-digit coin total, which makes the coin pill widest):
-// next to the coin pill, Calm Motion, sound and parent buttons the left side only has room
-// for a fourth 44px button from 428px wide (4px spare there; at 414px it would overlap by
-// 9px), so it is not shown below that rather than crowding the coins and gear.
-export function renderHeaderCompanionDock(state, isFirstQuest) {
+export const COMPANION_HEADER_MIN_WIDTH = 428;
+
+export function isNarrowCompanionViewport(viewportWidth) {
+  if (typeof viewportWidth === 'number' && viewportWidth > 0) {
+    return viewportWidth < COMPANION_HEADER_MIN_WIDTH;
+  }
+  if (typeof window !== 'undefined' && typeof window.innerWidth === 'number' && window.innerWidth > 0) {
+    return window.innerWidth < COMPANION_HEADER_MIN_WIDTH;
+  }
+  return false;
+}
+
+// Docked companion cheer button (between Bedtime and the coin pill on >= 428px,
+// or in the dedicated in-flow narrow companion strip directly under <header> below 428px).
+// Not shown on battle/boost/parent views, nor on the first-quest dashboard (DashboardView docks it there).
+// Only one slot renders the button for the current viewport width so #live-rex-floating-btn
+// remains unique in the DOM and keyboard/click/skeletal listeners always bind to the visible control.
+export function renderHeaderCompanionDock(state, isFirstQuest, { narrow = isNarrowCompanionViewport() } = {}) {
+  if (narrow) return '';
   if (isFirstQuest && state.activeView === 'dashboard') return '';
   const companionHtml = renderDockedCompanion(state.activeView);
   if (!companionHtml) return '';
   return `<div id="header-companion-dock" class="hidden min-[428px]:flex items-center shrink-0">${companionHtml}</div>`;
 }
 
-export function renderTopHeader() {
+export function renderNarrowCompanionStrip(state, isFirstQuest, { narrow = isNarrowCompanionViewport() } = {}) {
+  if (!narrow) return '';
+  if (isFirstQuest && state.activeView === 'dashboard') return '';
+  const companionHtml = renderDockedCompanion(state.activeView);
+  if (!companionHtml) return '';
+  const activePet = store.getActivePet?.() || { name: 'Rex' };
+  const shortPetName = String(activePet.name || 'Rex').trim().split(/\s+/)[0] || 'Rex';
+  return `
+    <div id="narrow-companion-strip" class="flex min-[428px]:hidden items-center gap-3 w-full max-w-full min-w-0 bg-surface-container border-b border-primary/30 px-4 py-2">
+      ${companionHtml}
+      <span class="text-sm font-bold text-on-surface truncate min-w-0">Tap ${escapeHtml(shortPetName)} for a cheer</span>
+    </div>
+  `;
+}
+
+export function renderTopHeader({ viewportWidth } = {}) {
+  const narrow = isNarrowCompanionViewport(viewportWidth);
   const state = store.getState();
   const hero = state.selectedHero;
   const isMuted = Sound.isMuted();
@@ -119,7 +148,7 @@ export function renderTopHeader() {
           <span class="font-headline text-xs font-black text-[#ffb961] hidden sm:inline">Bedtime</span>
         </button>
 
-        ${renderHeaderCompanionDock(state, isFirstQuest)}
+        ${renderHeaderCompanionDock(state, isFirstQuest, { narrow })}
       </div>
 
       <!-- Right: Unified Dual-Currency Pill (Points ⭐ on sm+ & Coins 🪙), Sound & Parent Gate -->
@@ -172,13 +201,21 @@ export function renderTopHeader() {
         </button>
       </div>
     </header>
+    ${renderNarrowCompanionStrip(state, isFirstQuest, { narrow })}
   `;
 }
 
 export function attachTopHeaderListeners() {
+  const isGuestPreview = () => isGuestPreviewSession(store.getState());
+
   const profileBtn = document.getElementById('header-profile-btn');
   if (profileBtn) {
     profileBtn.addEventListener('click', () => {
+      if (isGuestPreview()) {
+        Sound.click();
+        store.openPreviewSignUpPrompt('Hero Profiles');
+        return;
+      }
       store.navigate('profile');
     });
   }
@@ -186,6 +223,11 @@ export function attachTopHeaderListeners() {
   const heroHQBtn = document.getElementById('header-hero-hq-btn');
   if (heroHQBtn) {
     heroHQBtn.addEventListener('click', () => {
+      if (isGuestPreview()) {
+        Sound.click();
+        store.openPreviewSignUpPrompt('Hero HQ');
+        return;
+      }
       Sound.whoosh();
       store.navigate('hero_hq');
     });
@@ -194,6 +236,11 @@ export function attachTopHeaderListeners() {
   const bedtimeBtn = document.getElementById('header-bedtime-btn');
   if (bedtimeBtn) {
     bedtimeBtn.addEventListener('click', () => {
+      if (isGuestPreview()) {
+        Sound.click();
+        store.openPreviewSignUpPrompt('Bedtime Sanctuary');
+        return;
+      }
       Sound.bloop();
       store.navigate('bedtime_sanctuary');
     });
@@ -225,9 +272,25 @@ export function attachTopHeaderListeners() {
   if (lockBtn) {
     lockBtn.addEventListener('click', () => {
       Sound.click();
+      if (isGuestPreview()) {
+        store.openPreviewSignUpPrompt('Parent Portal');
+        return;
+      }
       // Security Enforcement: Header button ALWAYS locks and requires fresh adult authentication
       store.lockParentSession();
       window.dispatchEvent(new CustomEvent('open-parent-modal'));
     });
+  }
+
+  // Re-render header when crossing the 428px companion dock breakpoint (e.g., zoom or rotation)
+  if (typeof window !== 'undefined' && typeof window.matchMedia === 'function' && !window.__lhCompanionViewportMql) {
+    const mql = window.matchMedia(`(min-width: ${COMPANION_HEADER_MIN_WIDTH}px)`);
+    const onBreakpointChange = () => store.notify();
+    if (typeof mql.addEventListener === 'function') {
+      mql.addEventListener('change', onBreakpointChange);
+    } else if (typeof mql.addListener === 'function') {
+      mql.addListener(onBreakpointChange);
+    }
+    window.__lhCompanionViewportMql = mql;
   }
 }

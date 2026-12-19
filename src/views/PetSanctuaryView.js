@@ -18,6 +18,10 @@ import { registerActiveCanvas } from '../utils/activeViewCanvasRegistry.js';
 import { preserveScrollPosition } from '../utils/scrollPreserve.js';
 import { renderIcon } from '../utils/icon.js';
 import { customPetsForHero, isCustomPet } from '../state/customPets.js';
+import {
+  sanitizeAvatarUrl,
+  formatAssignedHabitLabel
+} from '../state/petProfileResolver.js';
 
 let activeCanvasInstance = null;
 let eggCrackTaps = {}; // { [eggId]: tapCount }
@@ -980,7 +984,11 @@ function renderRosterDrawer(activePet) {
           const statBonus = calculatePetStatBonus(pet, level);
           const petKey = safePetKey(pet.key);
           const petFallbackImg = `assets/pets/${petKey}.webp`;
-          const petImg = safeImageUrl(pet.avatar, petFallbackImg);
+          const safeCustomAvatar = pet.isCustom ? sanitizeAvatarUrl(pet.avatar) : '';
+          const petImg = pet.isCustom
+            ? (safeCustomAvatar || petFallbackImg)
+            : safeImageUrl(pet.avatar, petFallbackImg);
+          const assignedHabitLabel = pet.isCustom && pet.assignedHabit ? formatAssignedHabitLabel(pet.assignedHabit) : '';
 
           return `
             <div 
@@ -1018,7 +1026,14 @@ function renderRosterDrawer(activePet) {
                     ` : ''}
                   </div>
                   <span class="text-[11px] font-bold text-cyan-300 mt-1">Lvl ${level}: ${levelData.title}</span>
-                  <span class="text-[10px] font-black text-emerald-400 mt-0.5">${escapeHtml(statBonus.label)}</span>
+                  ${assignedHabitLabel ? `
+                    <span class="text-[10px] font-black text-amber-300 mt-0.5 inline-flex items-center gap-1">
+                      ${renderIcon('auto_awesome', { className: 'text-[12px]' })}
+                      <span>${escapeHtml(assignedHabitLabel)} · +25% Coins</span>
+                    </span>
+                  ` : `
+                    <span class="text-[10px] font-black text-emerald-400 mt-0.5">${escapeHtml(statBonus.label)}</span>
+                  `}
                 </div>
               </div>
 
