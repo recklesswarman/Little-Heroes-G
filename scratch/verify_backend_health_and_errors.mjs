@@ -523,7 +523,10 @@ await test('functions/src/voiceApi.ts exposes /health, /api/gemini/health, and 4
     let geminiProbes = 0;
     setVoiceHealthFetchForTests(async (url, init) => {
       geminiProbes++;
-      assert.ok(String(url).includes('generativelanguage.googleapis.com'));
+      const parsedUrl = new URL(String(url));
+      assert.equal(parsedUrl.protocol, 'https:');
+      assert.equal(parsedUrl.hostname, 'generativelanguage.googleapis.com');
+      assert.equal(parsedUrl.pathname, '/v1beta/models');
       assert.equal(init?.headers?.['x-goog-api-key'], 'test-gemini-key');
       return { ok: true, status: 200 };
     });
