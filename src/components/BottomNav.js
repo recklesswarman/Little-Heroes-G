@@ -1,16 +1,19 @@
 import { store } from '../state/store.js';
 import { Sound } from '../audio/sfx.js';
+import { renderIcon } from '../utils/icon.js';
 import { renderNavItem } from '../utils/ariaControls.js';
+import { shouldHideBottomNav, getActiveNavTarget } from '../routing/routeManifest.js';
 
 export function renderBottomNav() {
   const state = store.getState();
   const activeView = state.activeView;
 
-  // Don't display bottom navigation bar during full-screen battle cockpits
-  if (['battle', 'ar_battle'].includes(activeView)) {
+  // Hide bottom navigation bar on full-screen battle cockpits and fridge display
+  if (shouldHideBottomNav(activeView)) {
     return '';
   }
 
+  const activeNavTarget = getActiveNavTarget(activeView);
   const isFirstQuest = typeof store.isOnboardingFirstQuest === 'function' ? store.isOnboardingFirstQuest() : false;
 
   const allNavItems = [
@@ -30,11 +33,7 @@ export function renderBottomNav() {
       <div class="${isFirstQuest ? 'max-w-md mx-auto grid grid-cols-3 gap-2' : 'max-w-xl mx-auto grid grid-cols-5 gap-1'} items-center">
         ${navItems
           .map((item) => {
-            const isTabActive =
-              activeView === item.id ||
-              (item.id === 'quest_map' && ['quest_map', 'world_map', 'adventures_map', 'adventure_map'].includes(activeView)) ||
-              (['pet_sanctuary', 'pet_pen'].includes(item.id) && ['pet_sanctuary', 'pet_pen', 'pet_roster', 'pet_detail', 'pet_bath', 'pet_locker', 'dino_workout'].includes(activeView)) ||
-              (item.id === 'dashboard' && ['profile', 'ar_battle', 'hero_hq'].includes(activeView));
+            const isTabActive = activeNavTarget?.region === 'bottom' && activeNavTarget.id === item.id;
 
             return renderNavItem({
               active: isTabActive,
@@ -45,11 +44,7 @@ export function renderBottomNav() {
                   : 'text-on-surface-variant hover:text-primary hover:bg-surface-container-high/50'
               }`,
               content: `
-              <span class="material-symbols-outlined text-2xl transition-transform ${isTabActive ? 'scale-110' : ''}" style="font-variation-settings: 'FILL' ${
-                isTabActive ? '1' : '0'
-              };">
-                ${item.icon}
-              </span>
+              ${renderIcon(item.icon, { className: `text-2xl transition-transform ${isTabActive ? 'scale-110' : ''}`, filled: isTabActive })}
               <span class="font-headline text-[11px] font-black tracking-tight leading-tight mt-0.5">
                 ${item.label}
               </span>

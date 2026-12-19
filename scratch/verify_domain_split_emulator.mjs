@@ -14,6 +14,7 @@
  *
  * Run inside `firebase emulators:exec --only firestore`.
  */
+import './_require_firestore_emulator.mjs'; // must stay first: refuses to run outside the emulator
 import './setup_mock_env.js';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -120,7 +121,10 @@ async function run() {
     const applyList = ({ stateKey, items }) => { state[stateKey] = items; };
     const unsub = domainSync.subscribe(applyList);
     assert.equal(domainSync.start(CODE, dbA, { getState: () => state }), true);
-    await until(() => state.taskForest.length === 2 && state.bedtimeStoryLibrary.length === 1 && state.taskCompletionLogs.length === 5, 'first snapshot');
+    await until(() => state.taskForest.length === 2 && state.taskCompletionLogs.length === 5, 'first eager snapshot');
+    assert.equal(state.bedtimeStoryLibrary.length, 0, 'bedtime_stories is deferred at boot');
+    assert.equal(domainSync.ensureDomainAttached('bedtime_stories'), true, 'attach bedtime_stories on demand');
+    await until(() => state.bedtimeStoryLibrary.length === 1, 'bedtime_stories first snapshot');
     assert.deepEqual(state.taskForest.map((t) => t.id), ['clean_room', 'homework'], 'the cloud replaces a stale local copy');
     assert.equal('_sortIndex' in state.taskForest[0], false);
     assert.equal((await domainSync.pushDomains(state)).written, 0, 'nothing to write after the first snapshot');

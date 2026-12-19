@@ -294,7 +294,7 @@
   box-shadow: 0 0 0 var(--focus-ring-offset) var(--focus-ring-offset-color), 0 4px 0 0 rgba(0, 0, 0, 0.35);
   filter: brightness(1.08);
 }
-.chunky-btn:active {
+.chunky-btn:not(:disabled):not([aria-disabled="true"]):active {
   border-bottom-width: 1px !important;
   transform: translateY(5px) scale(0.98);
   box-shadow: 0 1px 0 0 rgba(0, 0, 0, 0.5) !important;
@@ -317,7 +317,7 @@
   box-shadow: 0 0 0 var(--focus-ring-offset) var(--focus-ring-offset-color), 0 6px 0 0 rgba(0, 0, 0, 0.4);
   filter: brightness(1.08);
 }
-.chunky-btn-lg:active {
+.chunky-btn-lg:not(:disabled):not([aria-disabled="true"]):active {
   border-bottom-width: 2px !important;
   transform: translateY(6px) scale(0.98);
   box-shadow: 0 2px 0 0 rgba(0, 0, 0, 0.5) !important;
@@ -340,7 +340,7 @@
   box-shadow: 0 0 0 var(--focus-ring-offset) var(--focus-ring-offset-color), 0 3px 0 0 rgba(0, 0, 0, 0.35);
   filter: brightness(1.08);
 }
-.chunky-btn-sm:active {
+.chunky-btn-sm:not(:disabled):not([aria-disabled="true"]):active {
   border-bottom-width: 1px !important;
   transform: translateY(3px) scale(0.97);
   box-shadow: 0 1px 0 0 rgba(0, 0, 0, 0.5) !important;
@@ -365,7 +365,7 @@
   box-shadow: 0 0 0 var(--focus-ring-offset) var(--focus-ring-offset-color), 0 5px 0 0 rgba(0, 0, 0, 0.4);
   filter: brightness(1.08);
 }
-.tactile-check-btn:active {
+.tactile-check-btn:not(:disabled):not([aria-disabled="true"]):active {
   border-bottom-width: 1px !important;
   transform: translateY(4px) scale(0.96);
   box-shadow: 0 1px 0 0 rgba(0, 0, 0, 0.5) !important;
@@ -404,6 +404,22 @@
 .tactile-card:hover {
   transform: translateY(-2px);
   box-shadow: 0 8px 0 0 rgba(0, 0, 0, 0.5);
+}
+
+/* Active Rex Speaking Highlight on Quest Cards (no layout shift) */
+.tactile-card.quest-card-speaking {
+  border-color: #34d399 !important;
+  box-shadow: 0 0 24px rgba(16, 185, 129, 0.28), inset 0 0 12px rgba(16, 185, 129, 0.1), 0 6px 0 0 rgba(0, 0, 0, 0.45);
+}
+.tactile-card.quest-card-speaking:hover {
+  border-color: #34d399 !important;
+  box-shadow: 0 0 24px rgba(16, 185, 129, 0.32), inset 0 0 12px rgba(16, 185, 129, 0.12), 0 8px 0 0 rgba(0, 0, 0, 0.5);
+}
+.quest-card-speaking .quest-speaking-pill {
+  display: inline-flex !important;
+}
+.quest-card-speaking .quest-speaker-badge {
+  box-shadow: 0 0 0 3px rgba(52, 211, 153, 0.35);
 }
 
 /* Tactile Range Sliders (Mixer Knob / Toy Slider feel) */
@@ -638,7 +654,7 @@ input[type="range"]::-webkit-slider-thumb:active {
 .chunky-button-primary:hover {
   filter: brightness(1.08);
 }
-.chunky-button-primary:active {
+.chunky-button-primary:not(:disabled):not([aria-disabled="true"]):active {
   transform: translateY(4px);
   border-bottom-width: 4px;
   filter: brightness(0.95);
@@ -677,14 +693,19 @@ button:not(.no-squish):not(.stretched-action), .tactile-check-btn, .nav-tab-btn,
   -webkit-tap-highlight-color: transparent;
 }
 
-.chunky-btn:active, .chunky-btn-sm:active, .chunky-btn-lg:active, .chunky-button-primary:active,
-button:not(.no-squish):not(.stretched-action):active, .tactile-check-btn:active, .squishy-toy-btn:active {
+.chunky-btn:not(:disabled):not([aria-disabled="true"]):active,
+.chunky-btn-sm:not(:disabled):not([aria-disabled="true"]):active,
+.chunky-btn-lg:not(:disabled):not([aria-disabled="true"]):active,
+.chunky-button-primary:not(:disabled):not([aria-disabled="true"]):active,
+button:not(.no-squish):not(.stretched-action):not(:disabled):not([aria-disabled="true"]):active,
+.tactile-check-btn:not(:disabled):not([aria-disabled="true"]):active,
+.squishy-toy-btn:not(:disabled):not([aria-disabled="true"]):active {
   transform: scale(0.91, 0.85) translateY(5px) !important;
   transition: transform 0.05s ease-in-out !important;
   filter: brightness(0.96);
 }
 
-.nav-tab-btn:active {
+.nav-tab-btn:not(:disabled):not([aria-disabled="true"]):active {
   transform: scale(0.88, 0.84) translateY(3px) !important;
   transition: transform 0.05s ease-in-out !important;
 }
@@ -837,4 +858,47 @@ html .lh-tap-word,
 html [data-word-phonics] {
   font-family: 'Andika', 'Atkinson Hyperlegible', Quicksand, sans-serif;
   letter-spacing: 0.02em;
+}
+/* ==========================================================================
+   Calm Motion / reduced motion (WCAG 2.2 SC 2.2.2 & 2.3.3), per device.
+   src/utils/reducedMotion.js sets html.reduced-motion-mode from the OS setting or the
+   header toggle. The @media copy covers the first paint before JS runs and is switched
+   off by html.motion-allowed when the user turned motion back on for this device.
+   Only decorative infinite loops and button squish transitions stop. Deliberately NOT
+   stopped: .animate-spin (progress spinners) and .animate-pulse (loading/listening status),
+   focus rings, one-shot entrance/reaction animations (fade-in, scale-up, giggle, backflip,
+   heart-float), and canvas/Lottie game loops, which CSS does not drive.
+   ========================================================================== */
+html.reduced-motion-mode {
+  scroll-behavior: auto !important;
+}
+
+html.reduced-motion-mode :is(.animate-float, .animate-pulse-glow, .animate-bounce-slow, .animate-coin, .animate-bubble-float, .animate-idle-bob, .animate-butterfly, .animate-foot-tap, .glow-effect, .animate-bounce, .animate-ping) {
+  animation: none !important;
+}
+
+html.reduced-motion-mode :is(.chunky-btn, .chunky-btn-sm, .chunky-btn-lg, .chunky-button-primary, .tactile-check-btn, .nav-tab-btn, .squishy-toy-btn, button:not(.no-squish)) {
+  transition: none !important;
+}
+
+html.reduced-motion-mode :is(.chunky-btn, .chunky-btn-sm, .chunky-btn-lg, .chunky-button-primary, .tactile-check-btn, .nav-tab-btn, .squishy-toy-btn, button:not(.no-squish)):active {
+  transform: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html:not(.motion-allowed) {
+    scroll-behavior: auto !important;
+  }
+
+  html:not(.motion-allowed) :is(.animate-float, .animate-pulse-glow, .animate-bounce-slow, .animate-coin, .animate-bubble-float, .animate-idle-bob, .animate-butterfly, .animate-foot-tap, .glow-effect, .animate-bounce, .animate-ping) {
+    animation: none !important;
+  }
+
+  html:not(.motion-allowed) :is(.chunky-btn, .chunky-btn-sm, .chunky-btn-lg, .chunky-button-primary, .tactile-check-btn, .nav-tab-btn, .squishy-toy-btn, button:not(.no-squish)) {
+    transition: none !important;
+  }
+
+  html:not(.motion-allowed) :is(.chunky-btn, .chunky-btn-sm, .chunky-btn-lg, .chunky-button-primary, .tactile-check-btn, .nav-tab-btn, .squishy-toy-btn, button:not(.no-squish)):active {
+    transform: none !important;
+  }
 }

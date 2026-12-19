@@ -14,7 +14,16 @@ import { store, STORAGE_KEY } from "../state/store.js";
 import { Sound } from "../audio/sfx.js";
 import { persistentLink, isPermissionDeniedError } from "./persistentLinkService.js";
 import { firestoreSync } from "./firestoreSyncService.js";
-import { isExistingActiveHousehold } from "../utils/householdHeuristics.js";
+import { isExistingActiveHousehold, hasLocalHouseholdProgress, usableHouseholdCode } from "../utils/householdHeuristics.js";
+import { reportError, ignoreExpectedError } from "./telemetryService.js";
+
+// A household code read back from user_households is used in Firestore paths and shown in
+// the UI: accept only the shape firestore.rules allows (isValidHouseholdCode), else ignore it.
+// A cloud link to a retired shared code (one many unrelated families were put
+// in) is treated like no link at all.
+function normalizeLinkedHouseholdCode(code) {
+  return usableHouseholdCode(code);
+}
 
 const POPUP_FALLBACK_CODES = new Set([
   'auth/popup-blocked',
@@ -157,7 +166,7 @@ class FirebaseAuthService {
         wasRedirectPending = sessionStorage.getItem('lh_google_redirect_pending') === '1';
         sessionStorage.removeItem('lh_google_redirect_pending');
       }
-    } catch (e) {}
+    } catch (e) { ignoreExpectedError('firebaseAuthService.sessionStorage', e); }
 
     try {
       const result = await this.authApi.getRedirectResult(auth);
@@ -220,16 +229,19 @@ class FirebaseAuthService {
     }
 
     if (user && !user.isAnonymous) {
-      console.log("Firebase Auth: User authenticated as", user.displayName || user.email || user.uid);
+      console.log("Firebase Auth: parent account signed in");
       store.clearAuthError();
 
       // Evaluate local household status BEFORE writing state.household.parentUser
-      // so brand-new non-anonymous parents are routed to the choice screen instead of HERO-8842.
-      const localCode = (state.household?.syncCode || (persistentLink.isLinked() ? persistentLink.getSession()?.householdCode : '')).trim().toUpperCase();
+      // so brand-new non-anonymous parents are routed to the choice screen instead of
+      // being given a shared default household. A retired shared code counts as none.
+      const localCode = usableHouseholdCode(state.household?.syncCode)
+        || (persistentLink.isLinked() ? usableHouseholdCode(persistentLink.getSession()?.householdCode) : '');
       const isExistingLocalHousehold = isExistingActiveHousehold({
         ...state,
         household: { ...state.household, syncCode: localCode }
       });
+      const hasLocalProgress = hasLocalHouseholdProgress(state);
 
       state.household.parentUser = {
         uid: user.uid,
@@ -241,19 +253,25 @@ class FirebaseAuthService {
       state.household.lastSync = "Cloud Connected";
 
       // 1. CROSS-DEVICE DISCOVERY:
-      // Check if this account already owns an existing household in Firestore
+      // Always ask the cloud which household this account belongs to (UID and email lookups
+      // run in parallel; the UID match wins), so a household switch made on another device is
+      // followed after a reload. The persistent-link throttle only skips the link *write*.
       try {
-        const existingLink = await persistentLink.lookupHouseholdForUser(user.uid) || (user.email ? await persistentLink.lookupHouseholdForUser(user.email) : null);
+        const [uidLink, emailLink] = await Promise.all([
+          persistentLink.lookupHouseholdForUser(user.uid),
+          user.email ? persistentLink.lookupHouseholdForUser(user.email) : Promise.resolve(null)
+        ]);
         if (isStale()) return;
-        if (existingLink && existingLink.householdCode) {
-          const targetCode = existingLink.householdCode.trim().toUpperCase();
+        const existingLink = [uidLink, emailLink].find((link) => normalizeLinkedHouseholdCode(link?.householdCode));
+        if (existingLink) {
+          const targetCode = normalizeLinkedHouseholdCode(existingLink.householdCode);
           const alreadySynced = firestoreSync.currentCode === targetCode && Boolean(firestoreSync.unsubscribe);
           if (!alreadySynced) {
-            console.log(`🏠 Multi-Device Sync: User ${user.email} belongs to Household ${targetCode}. Joining & hydrating all data...`);
+            console.log('🏠 Multi-Device Sync: this account belongs to a household. Joining & hydrating all data...');
             await firestoreSync.joinHousehold(targetCode);
             if (isStale()) return;
           } else {
-            console.log(`🏠 Multi-Device Sync: Already actively synced to Household ${targetCode}; skipping redundant join.`);
+            console.log('🏠 Multi-Device Sync: already synced to this household; skipping redundant join.');
           }
           state.household.syncCode = targetCode;
           state.isAuthenticated = true;
@@ -267,11 +285,17 @@ class FirebaseAuthService {
             displayName: state.household.parentUser.displayName,
             householdCode: targetCode
           };
-          if (!persistentLink.isSessionCurrent || !persistentLink.isSessionCurrent(linkParams)) {
+          const isTargetCurrent = Boolean(
+            persistentLink.isSessionCurrent &&
+            await persistentLink.isSessionCurrent(linkParams)
+          );
+          if (isStale()) return;
+          if (!isTargetCurrent) {
             await persistentLink.establishPersistentLink(linkParams);
+            if (isStale()) return;
           }
-        } else if (isExistingLocalHousehold) {
-          const targetCode = (localCode && localCode.length >= 4) ? localCode : 'HERO-8842';
+        } else if (localCode && isExistingLocalHousehold) {
+          const targetCode = localCode;
           state.household.syncCode = targetCode;
           state.isAuthenticated = true;
           state.isHouseholdConfigured = true;
@@ -283,6 +307,7 @@ class FirebaseAuthService {
             displayName: state.household.parentUser.displayName,
             householdCode: targetCode
           }).catch((linkErr) => {
+            reportError(linkErr, { service: 'firebaseAuthService', op: 'establishPersistentLink.signedIn' });
             if (isPermissionDeniedError(linkErr)) {
               console.error("Failed to link parent account to household (permission-denied):", linkErr.message);
               store.setAuthError('Signed in, but cloud household linking was rejected by security rules. Please try again.');
@@ -291,8 +316,18 @@ class FirebaseAuthService {
 
           firestoreSync.startSync(targetCode);
           firestoreSync.pushStateToCloud(true);
+        } else if (hasLocalProgress) {
+          // Heroes/progress on this device but no household of its own (none, or only the
+          // retired shared code): keep playing local-only (no link, no join, no cloud writes)
+          // until the parent creates a household or joins one by code from Household Link.
+          state.household.syncCode = '';
+          state.isAuthenticated = true;
+          state.isHouseholdConfigured = true;
+          state.householdSetupStep = 'ready';
+          state.household.lastSync = "This device only";
         } else {
           // Brand-new parent user: route to 2-Card Choice Screen (Create vs Join)!
+          state.household.syncCode = '';
           state.isAuthenticated = true;
           state.isHouseholdConfigured = false;
           state.householdSetupStep = 'choice';
@@ -317,15 +352,25 @@ class FirebaseAuthService {
       if (state.household?.parentUser?.isAnonymous) {
         delete state.household.parentUser;
       }
-      const activeHouseholdCode = (state.household?.syncCode || (persistentLink.isLinked() ? persistentLink.getSession()?.householdCode : '')).trim().toUpperCase();
+      const activeHouseholdCode = usableHouseholdCode(state.household?.syncCode)
+        || (persistentLink.isLinked() ? usableHouseholdCode(persistentLink.getSession()?.householdCode) : '');
       const hasConfiguredHousehold = isExistingActiveHousehold({
         ...state,
         household: { ...state.household, syncCode: activeHouseholdCode }
       });
 
-      if (hasConfiguredHousehold) {
-        const resolvedCode = (activeHouseholdCode && activeHouseholdCode.length >= 4) ? activeHouseholdCode : 'HERO-8842';
-        console.log(`🛡️ Active household device retained for Household ${resolvedCode || state.household?.name || 'Active'}`);
+      if (hasConfiguredHousehold && !activeHouseholdCode) {
+        // Local heroes/progress but no household of its own (none, or only the retired
+        // shared code): stay local-only. No persistent link, no join, no cloud sync.
+        console.log('🛡️ Device kept local-only (no household code yet)');
+        state.household.syncCode = '';
+        state.isAuthenticated = true;
+        state.isHouseholdConfigured = true;
+        state.householdSetupStep = 'ready';
+        state.household.lastSync = "This device only";
+      } else if (hasConfiguredHousehold) {
+        const resolvedCode = activeHouseholdCode;
+        console.log('🛡️ Active household device retained');
         state.household.syncCode = resolvedCode;
         state.isAuthenticated = true;
         state.isHouseholdConfigured = true;
@@ -337,7 +382,7 @@ class FirebaseAuthService {
           persistentLink.establishPersistentLink({
             householdCode: resolvedCode,
             displayName: state.household?.name || 'Household Device'
-          }).catch(() => {});
+          }).catch((err) => reportError(err, { service: 'firebaseAuthService', op: 'establishPersistentLink.retained' }));
         }
         firestoreSync.startSync(resolvedCode);
       } else {
@@ -347,6 +392,7 @@ class FirebaseAuthService {
         state.isAuthenticated = false;
         state.isHouseholdConfigured = false;
         state.householdSetupStep = 'auth';
+        state.household.syncCode = '';
         state.household.lastSync = "Not connected";
       }
       store.notify();
@@ -372,7 +418,7 @@ class FirebaseAuthService {
           if (typeof sessionStorage !== 'undefined') {
             sessionStorage.setItem('lh_google_redirect_pending', '1');
           }
-        } catch (e) {}
+        } catch (e) { ignoreExpectedError('firebaseAuthService.sessionStorage', e); }
         await this.authApi.signInWithRedirect(auth, googleProvider);
         return null;
       } catch (redirErr) {
@@ -380,7 +426,7 @@ class FirebaseAuthService {
           if (typeof sessionStorage !== 'undefined') {
             sessionStorage.removeItem('lh_google_redirect_pending');
           }
-        } catch (e) {}
+        } catch (e) { ignoreExpectedError('firebaseAuthService.sessionStorage', e); }
         console.warn("Standalone PWA redirect sign-in error:", redirErr?.code || redirErr?.message);
         const friendlyErr = createFriendlyAuthError(redirErr, 'google-redirect');
         store.setAuthError(friendlyErr.message);
@@ -409,7 +455,7 @@ class FirebaseAuthService {
             if (typeof sessionStorage !== 'undefined') {
               sessionStorage.setItem('lh_google_redirect_pending', '1');
             }
-          } catch (e) {}
+          } catch (e) { ignoreExpectedError('firebaseAuthService.sessionStorage', e); }
           await this.authApi.signInWithRedirect(auth, googleProvider);
           return null;
         } catch (redirErr) {
@@ -417,7 +463,7 @@ class FirebaseAuthService {
             if (typeof sessionStorage !== 'undefined') {
               sessionStorage.removeItem('lh_google_redirect_pending');
             }
-          } catch (e) {}
+          } catch (e) { ignoreExpectedError('firebaseAuthService.sessionStorage', e); }
           console.warn("Redirect sign-in error:", redirErr?.code || redirErr?.message);
           const friendlyErr = createFriendlyAuthError(redirErr, 'google-redirect');
           store.setAuthError(friendlyErr.message);
@@ -578,7 +624,7 @@ class FirebaseAuthService {
       if (typeof localStorage !== 'undefined') {
         localStorage.removeItem(STORAGE_KEY);
       }
-    } catch (e) {}
+    } catch (err) { ignoreExpectedError('auth_signout_storage_clear', err); }
 
     Sound.click();
     store.notify();

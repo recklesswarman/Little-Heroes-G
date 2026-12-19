@@ -13,6 +13,7 @@ Endpoints:
 from __future__ import annotations
 
 import asyncio
+from contextlib import asynccontextmanager
 import contextvars
 import json
 import logging
@@ -51,7 +52,7 @@ from agents import (
     DevelopmentalReportResponse,
 )
 from auth import authorize_household_access, require_authenticated_uid
-from persistence import validate_hero_id
+from persistence import shutdown_persistence_executor, validate_hero_id
 from persistence.firestore_store import _ensure_firebase
 from schemas import AgentUnavailableError
 from triggers import evaluate_proactive_trigger, ProactiveTriggerResult
@@ -62,10 +63,19 @@ load_dotenv()
 configure_logging()
 logger = logging.getLogger("little_heroes.main")
 
+@asynccontextmanager
+async def _lifespan(_app: FastAPI):
+    try:
+        yield
+    finally:
+        await asyncio.to_thread(shutdown_persistence_executor, True)
+
+
 app = FastAPI(
     title="Little Heroes AGY Rex Multi-Agent Service",
     description="Persistent AI Companions and Multi-Agent Orchestration powered by Google Antigravity SDK",
     version="2.0.0",
+    lifespan=_lifespan,
 )
 
 # ── Trace Context & Structured JSON Logging ──────────────────────────────────

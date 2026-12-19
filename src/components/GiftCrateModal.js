@@ -14,6 +14,7 @@ import { escapeHtml } from '../utils/escapeHtml.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
 import { realModelUrl } from '../utils/itemModel.js';
 import { speakCompanion } from '../services/voiceService.js';
+import { modalDialogAttrs } from '../utils/modalDialogA11y.js';
 
 const ALLOWED_GIFT_CRATE_CATEGORIES = new Set(['gear', 'furniture', 'toy', 'boss']);
 
@@ -91,19 +92,18 @@ export function renderGiftCrateModal() {
 
   return `
     <div id="gift-crate-modal-backdrop" class="fixed inset-0 z-100 flex items-center justify-center p-4 bg-black/85 backdrop-blur-md animate-fadeIn">
-      <div class="relative w-full max-w-md max-h-[90vh] overflow-y-auto my-auto bg-linear-to-b from-slate-900 to-slate-950 border-2 border-amber-400/50 rounded-3xl p-6 text-center text-white shadow-2xl">
+      <div ${modalDialogAttrs('gift-crate', 'gift-crate-modal-title')} class="relative w-full max-w-md max-h-[90vh] overflow-y-auto my-auto bg-linear-to-b from-slate-900 to-slate-950 border-2 border-amber-400/50 rounded-3xl p-6 text-center text-white shadow-2xl">
         
         <!-- Background Glowing Ray Aura -->
         <div class="absolute -top-24 -left-24 w-72 h-72 bg-amber-500/20 rounded-full blur-3xl pointer-events-none"></div>
         <div class="absolute -bottom-24 -right-24 w-72 h-72 bg-purple-500/20 rounded-full blur-3xl pointer-events-none"></div>
 
-        <!-- Close button if opened -->
-        ${isOpened ? `
-          <button type="button" data-gift-crate-action="close"
-            class="absolute top-4 right-4 w-11 h-11 min-w-[44px] min-h-[44px] rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center text-lg active:scale-95 transition-colors" title="Close Gift Crate" aria-label="Close Gift Crate">
-            ✕
-          </button>
-        ` : ''}
+        <!-- Close button (always visible for both unopened and opened crates) -->
+        <button id="gift-crate-close-btn" type="button" data-gift-crate-action="close"
+          aria-label="Close gift crate"
+          class="absolute top-4 right-4 z-10 w-11 h-11 min-w-[44px] min-h-[44px] rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center text-lg active:scale-95 transition-colors cursor-pointer" title="Close Gift Crate">
+          <span aria-hidden="true">✕</span>
+        </button>
 
         <!-- Header -->
         <div class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-linear-to-r ${categoryColor} text-white text-xs font-bold uppercase tracking-wider mb-3 shadow-lg">
@@ -123,7 +123,7 @@ export function renderGiftCrateModal() {
               </div>
             </button>
 
-            <h2 class="text-2xl font-black text-white mt-6 mb-1">
+            <h2 id="gift-crate-modal-title" class="text-2xl font-black text-white mt-6 mb-1">
               Surprise from Mom & Dad!
             </h2>
             <p class="text-slate-300 text-sm max-w-xs mb-6">
@@ -167,7 +167,7 @@ export function renderGiftCrateModal() {
             </div>
 
             <!-- Item Name & Lore -->
-            <h2 class="text-2xl font-black text-amber-300 mb-1">
+            <h2 id="gift-crate-modal-title" class="text-2xl font-black text-amber-300 mb-1">
               ${escapeHtml(item.name) || 'Hero Creation'}
             </h2>
             <p class="text-slate-300 text-xs leading-relaxed max-w-sm mb-3">
@@ -246,6 +246,18 @@ export function attachGiftCrateListeners() {
     store.state.activeUnboxingCrateId = null;
     store.notify();
   };
+
+  if (typeof document !== 'undefined') {
+    const backdrop = document.getElementById('gift-crate-modal-backdrop');
+    if (backdrop && !backdrop._giftCrateBound) {
+      backdrop._giftCrateBound = true;
+      backdrop.addEventListener('click', (e) => {
+        if (e.target === backdrop) {
+          window.closeGiftCrateModal?.();
+        }
+      });
+    }
+  }
 
   window.unboxGiftCrate = (crateId) => {
     const crate = (store.state.pendingGiftCrates || []).find(c => c.id === crateId);

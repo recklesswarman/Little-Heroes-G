@@ -77,32 +77,7 @@ export const ROOM_THEMES = [
   }
 ];
 
-export const DEFAULT_HQ_THEME_ID = 'dino_treehouse';
-
-export function createDefaultHeroHQ() {
-  return {
-    themeId: DEFAULT_HQ_THEME_ID,
-    isNightMode: false,
-    equippedFurniture: {
-      bed: 'dino_leaf_canopy',
-      petLounge: 'giant_beanbag',
-      desk: 'hologram_mission_table',
-      decor: 'starlight_projector_lamp',
-      rug: 'hero_road_rug'
-    },
-    unlockedFurnitureIds: [
-      'dino_leaf_canopy',
-      'giant_beanbag',
-      'hologram_mission_table',
-      'starlight_projector_lamp',
-      'hero_road_rug'
-    ],
-    furnitureOwners: {},
-    featuredTrophyIds: ['rookie_hero_crest'],
-    redecorateDrawerOpen: false,
-    redecorateActiveCategory: 'themes'
-  };
-}
+export { DEFAULT_HQ_THEME_ID, createDefaultHeroHQ } from './heroHQDefaults.js';
 
 export const FURNITURE_SLOTS = [
   { id: 'bed', name: 'Bed & Napping Pod', emoji: '🛏️' },
@@ -744,7 +719,11 @@ export function getTrophiesForDisplay(storeState = {}) {
 
   // 5. Pet Companion & Expedition Trophies
   const expeditions = safeState.petExpeditions || {};
-  const completedExp = expeditions.completedExpeditions || [];
+  const completedExp = Array.isArray(safeState.selectedHero?.expeditionHistory)
+    ? safeState.selectedHero.expeditionHistory
+    : (Array.isArray(safeState.expeditionHistory) && safeState.expeditionHistory.length > 0
+      ? safeState.expeditionHistory
+      : (expeditions.completedExpeditions || []));
   if (completedExp.length >= 1 || safeState.expeditionChampion) {
     trophies.push({
       id: 'trophy_explorer_compass',
@@ -759,7 +738,9 @@ export function getTrophiesForDisplay(storeState = {}) {
   }
 
   // 5b. World Map Exploration Trophy: every (non-seasonal) shrine found in at least one biome
-  const discoveredSecrets = safeState.worldAdventureMap?.discoveredSecrets || [];
+  const discoveredSecrets = Array.isArray(safeState.selectedHero?.worldMapProgress?.discoveredSecrets)
+    ? safeState.selectedHero.worldMapProgress.discoveredSecrets
+    : (safeState.worldAdventureMap?.discoveredSecrets || []);
   const shrinesByBiome = {};
   SECRET_SHRINES.filter(s => !s.seasonId).forEach((s) => {
     if (!shrinesByBiome[s.biomeId]) shrinesByBiome[s.biomeId] = [];
@@ -782,7 +763,9 @@ export function getTrophiesForDisplay(storeState = {}) {
   }
 
   // 5c. Learning Realms Hard-Tier Mastery Trophy
-  const gameMastery = safeState.gameMasteryMap || {};
+  const gameMastery = (safeState.selectedHero?.gameMasteryMap && typeof safeState.selectedHero.gameMasteryMap === 'object')
+    ? safeState.selectedHero.gameMasteryMap
+    : (safeState.gameMasteryMap || {});
   const hasHardTierMastery = safeState.selectedHero?.gameDifficulty === 'hard'
     && Object.values(gameMastery).some((g) => (g?.stars || 0) >= 3);
   if (hasHardTierMastery) {

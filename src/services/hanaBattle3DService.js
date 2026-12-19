@@ -22,6 +22,7 @@
 import { Sound } from '../audio/sfx.js';
 import { HYGIENE_BOSSES, SUGAR_ATTACK_HAZARDS } from '../data/hygieneBossesData.js';
 import { resolvePublicAssetUrl } from '../utils/assetUrl.js';
+import { reportError, ignoreExpectedError } from './telemetryService.js';
 
 class HanaBattle3DService {
   constructor() {
@@ -345,9 +346,7 @@ class HanaBattle3DService {
           if (h.image) this.loadImage(h.image);
         });
       }
-    } catch (e) {
-      // Non-blocking asset preload
-    }
+    } catch (e) { ignoreExpectedError('optional hazard image preload failed', e); }
 
     this.hasLaserEquipped = Boolean(options.hasLaserEquipped || this.equippedWeapon);
     this.dpr = Math.min((typeof window !== 'undefined' && window.devicePixelRatio) || 1, 2);
@@ -435,7 +434,7 @@ class HanaBattle3DService {
         this.canvas.parentElement.replaceChild(newCanvas, this.canvas);
         this.canvas = newCanvas;
         this.ctx = typeof this.canvas.getContext === 'function' ? this.canvas.getContext('2d') : null;
-      } catch (e) {}
+      } catch (e) { reportError(e, { service: 'hanaBattle3DService', op: 'replaceCanvas', severity: 'warning' }); }
     }
 
     if (this.ctx) {
@@ -730,7 +729,7 @@ class HanaBattle3DService {
           this.splineApp.setVariable('ActiveQuadrant', qNum);
           this.splineApp.setVariable('LaserEquipped', Boolean(this.hasLaserEquipped || this.equippedWeapon));
         }
-      } catch (e) {}
+      } catch (e) { ignoreExpectedError('Spline scene lacks these optional variables', e); }
     }
   }
 
@@ -3711,7 +3710,7 @@ class HanaBattle3DService {
       window.removeEventListener('resize', this.handleResize);
     }
     if (this.splineApp && typeof this.splineApp.dispose === 'function') {
-      try { this.splineApp.dispose(); } catch (e) {}
+      try { this.splineApp.dispose(); } catch (e) { ignoreExpectedError('Spline app already disposed', e); }
       this.splineApp = null;
     }
     this.resetBattleState();
