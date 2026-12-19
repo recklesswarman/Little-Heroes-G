@@ -30,7 +30,6 @@ import { isOnboardingWizardAllowedView } from './components/onboardingWizardView
 import { stopRex, warmUpVoiceEngine } from './services/voiceService.js';
 import { ensureModelViewerIfUsed } from './utils/modelViewerLoader.js';
 import { ensureAndikaIfUsed, ensureAtkinsonHyperlegible } from './utils/readingFontLoader.js';
-import { applyModelTints } from './utils/modelViewerTint.js';
 
 // Views
 import { renderDashboardView, attachDashboardListeners } from './views/DashboardView.js';
@@ -652,7 +651,11 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
   finalizeFocus(pageTitle, loadingViewKey);
   ensureModelViewerIfUsed(app);
   ensureAndikaIfUsed(app);
-  applyModelTints(app);
+  if (app?.querySelector?.('model-viewer[data-tint]')) {
+    import('./utils/modelViewerTint.js')
+      .then(({ applyModelTints }) => applyModelTints(app))
+      .catch((err) => ignoreExpectedError('lazy modelViewerTint load', err));
+  }
 }
 
 let lastRenderedView = null;
