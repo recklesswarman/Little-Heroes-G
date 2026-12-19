@@ -17,6 +17,7 @@ import { PETS_DATABASE } from '../data/petsData.js';
 import { getCatalog } from '../state/storeCatalogs.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { renderIcon } from '../utils/icon.js';
+import { buildLabelInName } from '../utils/ariaControls.js';
 
 const WORLD_BIOMES_FALLBACK = [
   { id: 'whispering_meadows', name: 'Whispering Meadows', subtitle: 'Morning Trailhead & Orchard', timePhase: 'morning' },
@@ -1336,7 +1337,7 @@ export function renderDashboardAiSparkQuestsSection({
                   </div>
 
                   <div class="flex items-center justify-center shrink-0 pl-2.5 sm:pl-3 border-l border-slate-700/70">
-                    <button type="button" data-ai-quest-id="${escapedQuestId}" aria-label="${isPending ? `Waiting for parent approval on ${escapeHtml(q.title)}` : `Mark ${escapeHtml(q.title)} as Done`}" class="ai-quest-check-btn tactile-check-btn ${btnClass} rounded-2xl w-14 h-14 min-w-[56px] min-h-[56px] sm:w-16 sm:h-16 sm:min-w-xl sm:min-h-xl flex flex-col items-center justify-center gap-0.5 shrink-0 active:scale-95 shadow-chunky-sm relative z-10" title="${btnTitle}">
+                    <button type="button" data-ai-quest-id="${escapedQuestId}" aria-label="${escapeHtml(buildLabelInName(isPending ? 'Pending' : 'Done', isPending ? `Waiting for parent approval on ${q.title}` : `Mark ${q.title} as Done`))}" class="ai-quest-check-btn tactile-check-btn ${btnClass} rounded-2xl w-14 h-14 min-w-[56px] min-h-[56px] sm:w-16 sm:h-16 sm:min-w-xl sm:min-h-xl flex flex-col items-center justify-center gap-0.5 shrink-0 active:scale-95 shadow-chunky-sm relative z-10" title="${btnTitle}">
                       ${renderIcon(isPending ? 'hourglass_top' : 'check', { className: `text-xl sm:text-2xl font-black leading-none ${isPending ? 'text-slate-950' : 'text-white'}`, filled: true })}
                       <span class="font-headline font-black uppercase leading-none ${isPending ? 'text-[8px] sm:text-[9px] tracking-tight text-slate-950' : 'text-[9px] sm:text-[10px] tracking-wider text-white'}">${isPending ? 'Pending' : 'Done'}</span>
                       ${pendingBadgeHtml}
@@ -1349,6 +1350,153 @@ export function renderDashboardAiSparkQuestsSection({
         `}
         </div>
   `;
+}
+
+export function renderDashboardBonusStreaksHtml({
+  dailyBrushStreakCount = 0,
+  brushStreakMultiplier = 1,
+  activeWeeklyChallengeInfo = null,
+  activeWeeklyChallenge = null,
+  weeklyChallengeState = { progress: 0, target: 3, completed: false }
+} = {}) {
+  const streakNum = Number.isFinite(Number(dailyBrushStreakCount)) ? Number(dailyBrushStreakCount) : 0;
+  const progressNum = Number.isFinite(Number(weeklyChallengeState?.progress)) ? Number(weeklyChallengeState.progress) : 0;
+  const targetNum = Number.isFinite(Number(weeklyChallengeState?.target)) ? Number(weeklyChallengeState.target) : 0;
+  const rewardCoins = Number.isFinite(Number(activeWeeklyChallenge?.rewardCoins)) ? Number(activeWeeklyChallenge.rewardCoins) : 75;
+  return `
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-3.5 w-full max-w-full min-w-0">
+          <!-- Daily Brush Streak Card -->
+          <div class="bg-surface-container rounded-2xl p-4 border-2 border-cyan-500/40 card-shadow flex items-center justify-between gap-3">
+            <div class="flex items-center gap-3 min-w-0">
+              <div class="w-12 h-12 rounded-2xl bg-cyan-950/80 border-2 border-cyan-400 flex items-center justify-center text-2xl shrink-0">
+                🪥🔥
+              </div>
+              <div class="flex flex-col min-w-0">
+                <span class="text-[10px] font-black uppercase tracking-wider text-cyan-300 font-headline">
+                  Daily Brush Streak
+                </span>
+                <span class="font-headline text-base sm:text-lg font-black text-inverse-surface truncate">
+                  ${streakNum} Day Brush Streak
+                </span>
+                <span class="text-[11px] font-bold text-emerald-400">
+                  ${brushStreakMultiplier.toFixed(2).replace(/0$/, '')}x Bonus Multiplier Active (+${Math.round((brushStreakMultiplier - 1) * 100)}%)
+                </span>
+              </div>
+            </div>
+            <span class="bg-cyan-500/20 text-cyan-300 border border-cyan-400/50 font-headline text-xs font-black px-3 py-1.5 rounded-xl shrink-0">
+              ${streakNum} 🔥
+            </span>
+          </div>
+
+          <!-- Rotating Weekly Challenge Card -->
+          <div class="bg-surface-container rounded-2xl p-4 border-2 border-amber-500/40 card-shadow flex items-center justify-between gap-3">
+            <div class="flex items-center gap-3 min-w-0">
+              <div class="w-12 h-12 rounded-2xl bg-amber-950/80 border-2 border-amber-400 flex items-center justify-center text-2xl shrink-0">
+                🏆⚡
+              </div>
+              <div class="flex flex-col min-w-0">
+                <span class="text-[10px] font-black uppercase tracking-wider text-amber-300 font-headline">
+                  Weekly Challenge • ${escapeHtml(activeWeeklyChallengeInfo?.weekKey || '')}
+                </span>
+                <span class="font-headline text-sm sm:text-base font-black text-inverse-surface truncate">
+                  ${escapeHtml(activeWeeklyChallenge?.title || 'Minty Shield Defender')}
+                </span>
+                <span class="text-[11px] text-on-surface-variant font-medium line-clamp-1">
+                  ${escapeHtml(activeWeeklyChallenge?.description || 'Complete toothbrush boss battles this week!')}
+                </span>
+              </div>
+            </div>
+            <div class="flex flex-col items-end shrink-0">
+              <span class="bg-amber-500/20 text-amber-300 border border-amber-400/50 font-headline text-xs font-black px-3 py-1 rounded-xl">
+                ${progressNum} / ${targetNum}
+              </span>
+              <span class="text-[9px] font-black text-emerald-400 mt-1">
+                ${weeklyChallengeState?.completed ? 'Completed ✓' : `+${rewardCoins} 🪙`}
+              </span>
+            </div>
+          </div>
+        </div>`;
+}
+
+export function attachDashboardAiQuestListeners({
+  store,
+  Sound,
+  speakRex,
+  requestAiSparkQuests,
+  loadCloudFunctionsService,
+  aiQuestCompletionsInFlight,
+  clearSpeakingCardHighlight,
+  highlightSpeakingCard,
+  triggerQuestVoice
+}) {
+  const triggerAiQuestGeneration = () => requestAiSparkQuests?.();
+  const generateQuestsBtn = document.getElementById('dash-generate-ai-quests-btn');
+  if (generateQuestsBtn && generateQuestsBtn.dataset?.bound !== '1') {
+    if (generateQuestsBtn.dataset) generateQuestsBtn.dataset.bound = '1';
+    generateQuestsBtn.addEventListener('click', triggerAiQuestGeneration);
+  }
+
+  const retryQuestsBtn = document.getElementById('dash-retry-ai-quests-btn');
+  if (retryQuestsBtn && retryQuestsBtn.dataset?.bound !== '1') {
+    if (retryQuestsBtn.dataset) retryQuestsBtn.dataset.bound = '1';
+    retryQuestsBtn.addEventListener('click', triggerAiQuestGeneration);
+  }
+
+  document.querySelectorAll('.ai-quest-check-btn').forEach((btn) => {
+    if (btn.dataset?.bound === '1') return;
+    if (btn.dataset) btn.dataset.bound = '1';
+    btn.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      const questId = btn.getAttribute('data-ai-quest-id');
+      const quest = (store.getAiQuests() || []).find((q) => q.id === questId);
+      if (!quest) return;
+      if (aiQuestCompletionsInFlight.has(questId)) return;
+      aiQuestCompletionsInFlight.add(questId);
+      btn.disabled = true;
+      clearSpeakingCardHighlight();
+
+      const hero = store.getState().selectedHero;
+      Sound.click();
+
+      try {
+        const { cloudFunctionsService } = await loadCloudFunctionsService();
+        const result = await cloudFunctionsService.verifyChoreSubmission({
+          heroId: hero?.id,
+          taskId: quest.id,
+          taskTitle: quest.title,
+          evidenceText: `Completed AI Spark Quest: ${quest.description}`,
+          petId: store.getActivePet()?.id || 'rex'
+        });
+        store.completeAiQuest(questId, result);
+        speakRex(result.feedbackForKid || quest.petCheer || 'Super job on your spark quest!');
+      } catch (subagentErr) {
+        console.warn('Subagent verification fallback:', subagentErr);
+        store.completeAiQuest(questId);
+        speakRex(quest.petCheer || 'Awesome work completing your spark quest!');
+      } finally {
+        aiQuestCompletionsInFlight.delete(questId);
+        btn.disabled = false;
+      }
+    });
+  });
+
+  document.querySelectorAll('.ai-quest-card-primary-btn').forEach((btn) => {
+    if (btn.dataset?.bound === '1') return;
+    if (btn.dataset) btn.dataset.bound = '1';
+    btn.addEventListener('click', () => {
+      const questId = btn.getAttribute('data-ai-quest-card-id');
+      const quest = (store.getAiQuests() || []).find((q) => q.id === questId);
+      if (quest) {
+        const escapedId = questId
+          ? (typeof CSS !== 'undefined' && typeof CSS.escape === 'function' ? CSS.escape(questId) : questId.replace(/["\\]/g, '\\$&'))
+          : '';
+        const card = btn.closest?.('.ai-quest-card-item')
+          || (escapedId ? document.querySelector(`.ai-quest-card-item[data-ai-quest-card-id="${escapedId}"]`) : null);
+        const onSpeechEnd = highlightSpeakingCard(card);
+        triggerQuestVoice(quest.title, quest.id, quest.description, onSpeechEnd);
+      }
+    });
+  });
 }
 
 /**
@@ -1365,7 +1513,13 @@ export function hydrateDashboardJourneySlots({
   speakRex,
   launchToothbrushBattle,
   onTogglePhasePreview,
-  onToggleExploreMore
+  onToggleExploreMore,
+  requestAiSparkQuests,
+  loadCloudFunctionsService,
+  aiQuestCompletionsInFlight,
+  clearSpeakingCardHighlight,
+  highlightSpeakingCard,
+  triggerQuestVoice
 }) {
   if (store.getState().activeView !== 'dashboard') return;
   const activeHero = store.getState().selectedHero;
@@ -1389,6 +1543,22 @@ export function hydrateDashboardJourneySlots({
     });
   }
 
+  const bonusStreaksSlot = document.getElementById('dash-bonus-streaks-slot');
+  if (bonusStreaksSlot && !bonusStreaksSlot.innerHTML.trim()) {
+    const dailyBrushStreakCount = store.getBrushStreak(activeHero.id);
+    const brushStreakMultiplier = store.getBrushStreakMultiplier(activeHero.id);
+    const activeWeeklyChallengeInfo = store.getActiveWeeklyChallenge();
+    const activeWeeklyChallenge = activeWeeklyChallengeInfo?.challenge;
+    const weeklyChallengeState = store.getHeroWeeklyChallengeState(activeHero.id);
+    bonusStreaksSlot.innerHTML = renderDashboardBonusStreaksHtml({
+      dailyBrushStreakCount,
+      brushStreakMultiplier,
+      activeWeeklyChallengeInfo,
+      activeWeeklyChallenge,
+      weeklyChallengeState
+    });
+  }
+
   const aiSlot = document.getElementById('dash-ai-quests-slot');
   if (aiSlot && !aiSlot.innerHTML.trim()) {
     const quests = store.getAiQuests(activeHero.id);
@@ -1401,4 +1571,16 @@ export function hydrateDashboardJourneySlots({
       isEveningOrBedtime: snap.isEveningOrBedtime
     });
   }
+
+  attachDashboardAiQuestListeners({
+    store,
+    Sound,
+    speakRex,
+    requestAiSparkQuests,
+    loadCloudFunctionsService,
+    aiQuestCompletionsInFlight,
+    clearSpeakingCardHighlight,
+    highlightSpeakingCard,
+    triggerQuestVoice
+  });
 }
