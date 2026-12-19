@@ -383,7 +383,10 @@ export class WorldAdventureMapCanvas {
   }
 
   tapParentChest(chestData) {
-    if (chestData.unlocked) {
+    const isUnlocked = store.isParentChestUnlocked
+      ? store.isParentChestUnlocked(chestData.id)
+      : Boolean(chestData.unlocked);
+    if (isUnlocked) {
       if (typeof Sound?.bloop === 'function') Sound.bloop();
       store.showReward('Mystery Stash Unlocked', 'You already claimed this secret stash!', 0, 0);
       return;
@@ -1084,13 +1087,16 @@ export class WorldAdventureMapCanvas {
 
     chests.forEach((chest) => {
       const p = this.project3D(chest.coordinates.x, chest.coordinates.y + 0.8, chest.coordinates.z);
+      const isUnlocked = store.isParentChestUnlocked
+        ? store.isParentChestUnlocked(chest.id)
+        : Boolean(chest.unlocked);
 
       ctx.save();
       ctx.translate(p.screenX, p.screenY);
       ctx.scale(p.scale, p.scale);
 
       // Chest Base Box
-      ctx.fillStyle = chest.unlocked ? '#2ecc71' : '#f39c12';
+      ctx.fillStyle = isUnlocked ? '#2ecc71' : '#f39c12';
       ctx.fillRect(-10, -14, 20, 14);
       ctx.strokeStyle = '#ffb961';
       ctx.lineWidth = 2;
@@ -1101,7 +1107,7 @@ export class WorldAdventureMapCanvas {
       ctx.font = 'bold 9px sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(chest.unlocked ? '🔓' : '🔒', 0, -7);
+      ctx.fillText(isUnlocked ? '🔓' : '🔒', 0, -7);
 
       ctx.restore();
 
