@@ -13,7 +13,7 @@
 //                        Set to "off" to disable the relay (routes answer 503).
 //
 // /api/rex/bedtime-story is not relayed: server.js answers it with Gemini directly.
-import { getRequestId, getTraceContext as getLoggerTraceContext } from './logger.js';
+import { getRequestId, getTraceContext } from './logger.js';
 import { getClientIp, logSecurityEvent, shouldLogSecurityEvent } from './securityLogger.js';
 import { tracedFetch } from './tracedFetch.js';
 
@@ -84,10 +84,9 @@ export function createRexRelay({ env = process.env, fetchImpl = globalThis.fetch
       }
     }
 
-    const requestId = req.requestId || req.headers?.['x-request-id'] || getRequestId();
-    const rawCloudTrace = req.headers?.['x-cloud-trace-context']
-      || (typeof req.traceContext === 'string' ? req.traceContext : null)
-      || getLoggerTraceContext();
+    const activeCtx = req.traceContext || getTraceContext();
+    const requestId = req.requestId || activeCtx?.requestId || req.headers?.['x-request-id'] || getRequestId();
+    const rawCloudTrace = activeCtx?.cloudTraceContext || req.headers?.['x-cloud-trace-context'] || null;
     const upstreamHeaders = {};
     if (body) upstreamHeaders['Content-Type'] = req.headers['content-type'];
     if (authHeader) upstreamHeaders.Authorization = authHeader;

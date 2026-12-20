@@ -32,6 +32,29 @@ async function loadPetCompanionModule() {
   const stripped = stripTypeScriptTypes(rawTs, { mode: 'transform' });
 
   const companionGuard = await import(new URL('../shared/storyEngine/companionGuard.js', import.meta.url));
+  const heroPersonalization = await import(new URL('../shared/heroPersonalization.js', import.meta.url));
+
+  const validatorsSrcPath = path.join(ROOT, 'functions', 'src', 'heroValidators.ts');
+  const validatorsStripped = stripTypeScriptTypes(fs.readFileSync(validatorsSrcPath, 'utf8'), { mode: 'transform' });
+  const validatorsCjs = validatorsStripped
+    .replace(/import\s+\{[\s\S]*?\}\s+from\s+["']firebase-functions\/v2\/https["'];?/g,
+      'const { HttpsError } = __deps.https;')
+    .replace(/export\s+function\s+(\w+)/g, 'function $1')
+    + '\nmodule.exports = { normalizeHouseholdCode, validateHeroId };\n';
+  const validatorsMod = { exports: {} };
+  vm.runInNewContext(
+    validatorsCjs,
+    {
+      module: validatorsMod,
+      exports: validatorsMod.exports,
+      RegExp,
+      String,
+      __deps: { https: { HttpsError: MockHttpsError } },
+    },
+    { filename: validatorsSrcPath }
+  );
+  const heroValidators = validatorsMod.exports;
+
   const cjsCode = stripped
     .replace(/import\s+\{[\s\S]*?\}\s+from\s+["']firebase-functions\/v2\/https["'];?/g,
       'const { onCall, HttpsError } = __deps.https;')
@@ -45,6 +68,11 @@ async function loadPetCompanionModule() {
       'const { CHAT_SAFETY_SETTINGS, TECHNICAL_REASONS, cleanTopics, describeReplyShape, companionSafetyRule, guardChildMessage, guardCompanionReply, safeCompanionLine } = __deps.companionGuard;')
     .replace(/import\s+\{[\s\S]*?\}\s+from\s+["']\.\/logging["'];?/g,
       'const { errorSummary, extractRequestIdFromHeaders, logInfo, logSecurityEvent, logWarn } = __deps.logging;')
+    .replace(/import\s+\{[\s\S]*?\}\s+from\s+["']\.\/heroPersonalization["'];?/g,
+      'const { sanitizeFocusHabits, sanitizeInterests } = __deps.heroPersonalization;')
+    .replace(/import\s+\{[\s\S]*?\}\s+from\s+["']\.\/heroValidators["'];?/g,
+      'const { normalizeHouseholdCode, validateHeroId } = __deps.heroValidators;')
+    .replace(/export\s+\{\s*normalizeHouseholdCode\s*,\s*validateHeroId\s*\};?/g, '')
     .replace(/export\s+async\s+function\s+(\w+)/g, 'async function $1')
     .replace(/export\s+function\s+(\w+)/g, 'function $1')
     .replace(/export\s+const\s+(\w+)/g, 'const $1')
@@ -93,6 +121,8 @@ async function loadPetCompanionModule() {
         },
       },
       companionGuard,
+      heroPersonalization,
+      heroValidators,
       logging: {
         errorSummary: (err) => (err instanceof Error ? { name: err.name, message: err.message } : { message: String(err) }),
         extractRequestIdFromHeaders: (headers) => headers?.['x-request-id'] || 'test-request-id',
@@ -277,7 +307,7 @@ await check('rejects unauthenticated requests before touching Firestore or Gemin
 await check('rejects missing or malformed householdCode with invalid-argument', async () => {
   const db = createMockDb();
   const ai = createMockAI();
-  for (const badCode of [undefined, '', 'AB', 'BAD CODE!', '../households', 'A'.repeat(33)]) {
+  for (const badCode of [undefined, '', 'AB', 'BAD CODE!', '../households', 'A'.repeat(33), 1234]) {
     await assert.rejects(
       () => handleChatWithPet({
         auth: { uid: 'uid_parent_a' },
@@ -296,7 +326,7 @@ await check('rejects missing or malformed heroId values (path traversal / slash 
     'households/HERO-1234/members/uid_parent_a': { uid: 'uid_parent_a', role: 'parent' },
   });
   const ai = createMockAI();
-  for (const badHeroId of [undefined, '', '   ', '.', '..', '../secret', 'a/b', 'hero..1', 'x'.repeat(129)]) {
+  for (const badHeroId of [undefined, '', '   ', '.', '..', '../secret', 'a/b', 'hero..1', 'hero 1', 'x'.repeat(129)]) {
     await assert.rejects(
       () => handleChatWithPet({
         auth: { uid: 'uid_parent_a' },

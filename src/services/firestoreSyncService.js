@@ -361,6 +361,19 @@ class FirestoreSyncService {
     this._updateDoc = updateDoc;
     this._ensureAuthReady = ensureAuthReady;
     this._joinLookupTimeoutMs = 5000;
+    this._firestoreOpCounts = { reads: 0, writes: 0 };
+
+    streamLifecycleMonitor.setAuthTokenProvider(async () => {
+      try {
+        const user = await this._ensureAuthReady();
+        if (user && typeof user.getIdToken === 'function') {
+          return await user.getIdToken();
+        }
+      } catch (err) {
+        ignoreExpectedError('telemetry_auth_token_unauthenticated', err);
+      }
+      return '';
+    });
 
     // Same-origin multi-tab real-time instant sync
     this.broadcastChannel = null;
@@ -384,6 +397,19 @@ class FirestoreSyncService {
     if (this.pushFailures.length > PUSH_FAILURE_RING_MAX) {
       this.pushFailures.splice(0, this.pushFailures.length - PUSH_FAILURE_RING_MAX);
     }
+  }
+
+  recordFirestoreOps({ reads = 0, writes = 0 } = {}) {
+    const safeReads = typeof reads === 'number' && Number.isFinite(reads) && reads > 0 ? Math.floor(reads) : 0;
+    const safeWrites = typeof writes === 'number' && Number.isFinite(writes) && writes > 0 ? Math.floor(writes) : 0;
+    if (safeReads === 0 && safeWrites === 0) return;
+    this._firestoreOpCounts.reads += safeReads;
+    this._firestoreOpCounts.writes += safeWrites;
+    streamLifecycleMonitor.recordQuotaDelta({ reads: safeReads, writes: safeWrites });
+  }
+
+  getFirestoreOpCounts() {
+    return { ...this._firestoreOpCounts };
   }
 
   _clearRetryTimer() {
@@ -445,7 +471,7 @@ class FirestoreSyncService {
     return getDeviceFriendlyName();
   }
 
-  broadcastState(payload) {
+  broadcastState(payload, { alreadySlimmed = false } = {}) {
     if (!this.broadcastChannel) return;
     try {
       this.broadcastChannel.postMessage({
@@ -453,7 +479,7 @@ class FirestoreSyncService {
         senderSessionId: this.sessionId,
         senderDeviceId: this.deviceId,
         timestamp: Date.now(),
-        payload: slimCatalogsForPersistence(payload)
+        payload: alreadySlimmed ? payload : slimCatalogsForPersistence(payload)
       });
     } catch (e) {
       console.warn('BroadcastChannel postMessage warning:', e);
@@ -574,6 +600,7 @@ class FirestoreSyncService {
           await this._ensureAuthReady();
         },
         onSnapshot: (snapshot) => {
+          this.recordFirestoreOps({ reads: 1 });
           if (!snapshot.exists()) {
             console.log(`ℹ️ Household ${code} does not exist yet on cloud. Will push on next save.`);
             if (isFirstSnapshot) {
@@ -676,17 +703,22 @@ class FirestoreSyncService {
    */
   async _fetchHouseholdDoc(cleanCode) {
     const docRef = this._doc(db, "households", cleanCode);
-    return this._getDoc(docRef);
+    const snap = await this._getDoc(docRef);
+    this.recordFirestoreOps({ reads: 1 });
+    return snap;
   }
 
   /**
    * Safely join an existing household and immediately subscribe to its live real-time stream.
-   * Accepts an optional second options object: { requireExisting?: boolean, timeoutMs?: number }.
+   * Accepts an optional second argument: either an `inviteToken` string or an options object
+   * `{ requireExisting?: boolean, timeoutMs?: number, inviteToken?: string }`.
    */
   async joinHousehold(code) {
-    const options = arguments.length > 1 && arguments[1] && typeof arguments[1] === 'object'
-      ? arguments[1]
-      : {};
+    const secondArg = arguments.length > 1 ? arguments[1] : undefined;
+    const options = secondArg && typeof secondArg === 'object' ? secondArg : {};
+    const inviteToken = typeof secondArg === 'string'
+      ? secondArg.trim()
+      : String(options.inviteToken || '').trim();
     const requireExisting = options.requireExisting !== false;
     const timeoutMs = Number(options.timeoutMs) > 0
       ? Number(options.timeoutMs)
@@ -705,6 +737,26 @@ class FirestoreSyncService {
         error: 'That is an old shared code that is no longer used. Ask your family\'s parent for your household\'s own code, or create a new household.'
       };
     }
+
+    const enrollViaLedger = async () => {
+      try {
+        await ledgerClient.joinHouseholdWithInvite(
+          cleanCode,
+          inviteToken,
+          this.deviceId,
+          this.getDeviceName()
+        );
+      } catch (err) {
+        const errCode = String(err?.code || '').toLowerCase();
+        if (errCode === 'permission-denied' || errCode === 'functions/permission-denied') {
+          const permErr = new Error(err?.message || 'A valid parent invite token is required to join this household.');
+          permErr.code = 'PERMISSION_DENIED';
+          throw permErr;
+        }
+        // Non-fatal for not-found (fresh/missing household) or unavailable (offline/local mode)
+        console.warn('[firestoreSync] joinHousehold ledger notice:', err?.code || err?.message || err);
+      }
+    };
 
     let verifiedCloudData = null;
 
@@ -733,6 +785,7 @@ class FirestoreSyncService {
         const snap = await Promise.race([
           (async () => {
             await this._ensureAuthReady();
+            await enrollViaLedger();
             return this._fetchHouseholdDoc(cleanCode);
           })(),
           lookupTimeout
@@ -749,6 +802,13 @@ class FirestoreSyncService {
 
         verifiedCloudData = typeof snap.data === 'function' ? (snap.data() || null) : null;
       } catch (err) {
+        if (err?.code === 'PERMISSION_DENIED') {
+          return {
+            success: false,
+            code: 'PERMISSION_DENIED',
+            error: err.message || 'A valid parent invite token is required to join this household.'
+          };
+        }
         if (err?.code === 'TIMEOUT' || err?.code === 'timeout' || err?.code === 'deadline-exceeded') {
           return {
             success: false,
@@ -766,6 +826,18 @@ class FirestoreSyncService {
       }
     } else {
       await this._ensureAuthReady();
+      try {
+        await enrollViaLedger();
+      } catch (err) {
+        if (err?.code === 'PERMISSION_DENIED') {
+          return {
+            success: false,
+            code: 'PERMISSION_DENIED',
+            error: err.message || 'A valid parent invite token is required to join this household.'
+          };
+        }
+        throw err;
+      }
     }
 
     const docRef = this._doc(db, "households", cleanCode);
@@ -797,6 +869,8 @@ class FirestoreSyncService {
         [`devices.${this.deviceId}.name`]: this.getDeviceName(),
         [`devices.${this.deviceId}.deviceId`]: this.deviceId,
         revokedDeviceIds: arrayRemove(this.deviceId)
+      }).then(() => {
+        this.recordFirestoreOps({ writes: 1 });
       }).catch((err) => ignoreExpectedError('initial_join_doc_not_found', err));
     } catch (err) {
       ignoreExpectedError('initial_join_update_doc', err);
@@ -1343,6 +1417,7 @@ class FirestoreSyncService {
               isScreenTimePaused: h.isScreenTimePaused !== undefined ? Boolean(h.isScreenTimePaused) : false,
               screenTimeLockMessage: h.screenTimeLockMessage || 'Rex says: Great job today! Time to play outside or get cozy for bedtime! 🦖🌙',
               arcadeHighScores: h.arcadeHighScores || {},
+              arcadeSessionHistory: Array.isArray(h.arcadeSessionHistory) ? h.arcadeSessionHistory.slice(0, 50) : [],
               arcadeCoinsEarnedToday: h.arcadeCoinsEarnedToday !== undefined ? Number(h.arcadeCoinsEarnedToday) : 0,
               arcadeCoinsLastDate: h.arcadeCoinsLastDate || '',
               inventory: h.inventory || [],
@@ -1577,6 +1652,7 @@ class FirestoreSyncService {
         }
 
         await this._setDoc(docRef, sanitized, { merge: true });
+        this.recordFirestoreOps({ writes: 1 });
         if (!this.isQuotaExhausted()) {
           this._applyCommittedPatchToBaseline(
             householdCode,
@@ -1708,6 +1784,9 @@ class FirestoreSyncService {
    * visibilitychange to hidden). No-op if no debounced write is queued.
    */
   flushPendingPush() {
+    if (typeof store?.flushPendingLocalSave === 'function') {
+      store.flushPendingLocalSave();
+    }
     if (!this.debounceTimer) return false;
     clearTimeout(this.debounceTimer);
     this.debounceTimer = null;
@@ -1764,6 +1843,7 @@ class FirestoreSyncService {
           lastWriterSessionId: this.sessionId,
           lastWriterDeviceId: this.deviceId
         });
+        this.recordFirestoreOps({ writes: 1 });
       } catch (err) {
         console.warn("Could not updateDoc for revoked device, doing full push:", err);
         await this._doPush();
@@ -1970,6 +2050,7 @@ class FirestoreSyncService {
           [`devices.${this.deviceId}.revoked`]: false,
           lastWriterSessionId: this.sessionId
         });
+        this.recordFirestoreOps({ writes: 1 });
         this.lastPresencePingAt = this._now();
         this.lastPresencePingCode = cleanCode;
         return true;
@@ -2029,6 +2110,7 @@ class FirestoreSyncService {
           [`devices.${targetDeviceId}`]: deleteField(),
           revokedDeviceIds: state.revokedDeviceIds || []
         });
+        this.recordFirestoreOps({ writes: 1 });
       } catch (err) {
         console.warn("Could not remove device in Firestore:", err);
       }
