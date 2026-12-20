@@ -43,6 +43,12 @@ export const NTFY_EVENTS = {
     priority: '4',
     message: d => `Your household's sync payload reached ${d.title || 'the size warning threshold'}.`
   },
+  firestore_quota_warning: {
+    title: 'Firestore daily quota warning',
+    tags: 'warning,chart_with_upwards_trend',
+    priority: '4',
+    message: d => `Firestore daily usage reached ${d.title || 'the quota warning threshold'}.`
+  },
   firestore_quota_cooldown: {
     title: 'Firestore write quota paused',
     tags: 'rotating_light,hourglass',
