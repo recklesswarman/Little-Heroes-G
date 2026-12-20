@@ -39,7 +39,8 @@ export function makeGeminiGenerate(ai, { model = DEFAULT_STORY_MODEL, feature = 
           response,
           latencyMs: elapsed(),
           outcome: 'ok',
-          extra: { json: Boolean(json), grounded: Boolean(grounded), attempt }
+          extra: { json: Boolean(json), grounded: Boolean(grounded), attempt },
+          logFn: typeof logger?.info === 'function' ? (payload) => logger[payload.severity === 'WARNING' && typeof logger.warn === 'function' ? 'warn' : 'info']('Gemini API usage', payload) : null
         });
         return response.text || '';
       } catch (err) {
@@ -50,7 +51,8 @@ export function makeGeminiGenerate(ai, { model = DEFAULT_STORY_MODEL, feature = 
           latencyMs: elapsed(),
           outcome: 'error',
           errorCode: err?.status ?? err?.code ?? err?.name ?? 'error',
-          extra: { json: Boolean(json), grounded: Boolean(grounded), attempt }
+          extra: { json: Boolean(json), grounded: Boolean(grounded), attempt },
+          logFn: typeof logger?.info === 'function' ? (payload) => logger[payload.severity === 'WARNING' && typeof logger.warn === 'function' ? 'warn' : 'info']('Gemini API usage', payload) : null
         });
         throw err;
       }

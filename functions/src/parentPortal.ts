@@ -5,7 +5,7 @@ import * as logger from "firebase-functions/logger";
 import { GoogleGenAI, Type } from "@google/genai";
 import { getApps, initializeApp } from "firebase-admin/app";
 import { Firestore, getFirestore, Timestamp } from "firebase-admin/firestore";
-import { errorSummary, extractRequestIdFromHeaders, logError, logSecurityEvent } from "./logging";
+import { errorSummary, extractRequestIdFromHeaders, logError, logInfo, logSecurityEvent, logWarn, runCallableWithTrace } from "./logging";
 import { logGeminiUsage, startGeminiTimer } from "./storyEngine/geminiUsage";
 import { sanitizeFocusHabits, sanitizeInterests } from "./heroPersonalization";
 import { normalizeHouseholdCode, validateHeroId } from "./heroValidators";
@@ -406,19 +406,21 @@ export async function handleUpdateCompanionSettings(
 }
 
 export const updateCompanionSettings = onCall({ cors: true }, async (request) => {
-  const auth: ParentAuthContext | null = request.auth
-    ? {
-        uid: request.auth.uid,
-        email: typeof request.auth.token?.email === "string" ? request.auth.token.email : null,
-        emailVerified: request.auth.token?.email_verified === true,
-        signInProvider:
-          typeof request.auth.token?.firebase?.sign_in_provider === "string"
-            ? request.auth.token.firebase.sign_in_provider
-            : null,
-      }
-    : null;
+  return runCallableWithTrace(request, async (_traceCtx, cleanData) => {
+    const auth: ParentAuthContext | null = request.auth
+      ? {
+          uid: request.auth.uid,
+          email: typeof request.auth.token?.email === "string" ? request.auth.token.email : null,
+          emailVerified: request.auth.token?.email_verified === true,
+          signInProvider:
+            typeof request.auth.token?.firebase?.sign_in_provider === "string"
+              ? request.auth.token.firebase.sign_in_provider
+              : null,
+        }
+      : null;
 
-  return handleUpdateCompanionSettings(getFirestore(), auth, request.data);
+    return handleUpdateCompanionSettings(getFirestore(), auth, cleanData);
+  });
 });
 
 export interface ParentInsightsMetricsSummary {
@@ -467,20 +469,21 @@ export interface ParentInsightsRequest {
 }
 
 export const getParentInsights = onCall({ secrets: ["GEMINI_API_KEY"], cors: true }, async (request) => {
-  // Every app device signs in (anonymously at least) before calling, so an unsigned caller is
-  // not the app: refuse it instead of spending the family's Gemini key. The app falls back to
-  // its local report when this call fails.
-  if (!request.auth) {
-    logSecurityEvent({
-      event: "auth_unauthenticated",
-      errorCode: "unauthenticated",
-      functionName: "getParentInsights",
-      reason: "missing_auth",
-      requestId: extractRequestIdFromHeaders(request.rawRequest?.headers as Record<string, unknown> | undefined),
-    });
-    throw new HttpsError("unauthenticated", "Sign in to get parent insights.");
-  }
-  const raw = (request.data || {}) as ParentInsightsRequest;
+  return runCallableWithTrace(request, async (traceCtx, cleanData) => {
+    // Every app device signs in (anonymously at least) before calling, so an unsigned caller is
+    // not the app: refuse it instead of spending the family's Gemini key. The app falls back to
+    // its local report when this call fails.
+    if (!request.auth) {
+      logSecurityEvent({
+        event: "auth_unauthenticated",
+        errorCode: "unauthenticated",
+        functionName: "getParentInsights",
+        reason: "missing_auth",
+        requestId: traceCtx.requestId,
+      });
+      throw new HttpsError("unauthenticated", "Sign in to get parent insights.");
+    }
+    const raw = (cleanData || {}) as ParentInsightsRequest;
   const safeNum = (v: unknown, fallback = 0): number => {
     const n = Number(v);
     return Number.isFinite(n) ? Math.max(0, n) : fallback;
@@ -673,7 +676,8 @@ Generate a concise, uplifting Parent Insight report in valid JSON:
       response,
       latencyMs: elapsed(),
       outcome: "ok",
-      extra: { heroCount: Array.isArray(data.heroes) ? data.heroes.length : 0 }
+      extra: { heroCount: Array.isArray(data.heroes) ? data.heroes.length : 0 },
+      logFn: (payload) => (payload.severity === "WARNING" ? logWarn : logInfo)("gemini_usage", "Gemini API usage", payload)
     });
 
     let insights: any = null;
@@ -713,4 +717,5 @@ Generate a concise, uplifting Parent Insight report in valid JSON:
     });
     throw new HttpsError("internal", error.message || "Failed to generate parent insights.");
   }
+  });
 });

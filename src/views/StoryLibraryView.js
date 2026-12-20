@@ -14,7 +14,7 @@ import { Sound } from '../audio/sfx.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
 import { STORYWEAVER_SEED_BOOKS } from '../data/storyweaverSeedBooks.js';
-import { serverApiUrl } from '../services/serverApi.js';
+import { serverApiUrl, tracedFetch } from '../services/serverApi.js';
 import {
   STORYWEAVER_LICENSE,
   STORYWEAVER_ORIGIN,
@@ -410,7 +410,7 @@ export async function loadMoreStoryWeaverBooks(fetchImpl = globalThis.fetch) {
   try {
     const level = prefs.preferredLevel === 'all' ? '' : `&level=${encodeURIComponent(prefs.preferredLevel)}`;
     const audioOnly = prefs.readAlongOnly ? '&audioOnly=1' : '';
-    const resp = await fetchImpl(apiUrl(`/api/storyweaver/books?page=${libraryState.nextPage}${level}${audioOnly}`));
+    const resp = await tracedFetch(apiUrl(`/api/storyweaver/books?page=${libraryState.nextPage}${level}${audioOnly}`), {}, fetchImpl);
     const json = await resp.json().catch(() => ({}));
     if (!resp.ok || !json.ok) throw new Error(json.error || 'StoryWeaver is unreachable right now.');
     libraryState.liveBooks.push(...(json.books || []));
