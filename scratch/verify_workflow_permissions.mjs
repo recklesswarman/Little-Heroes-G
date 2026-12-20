@@ -82,37 +82,41 @@ for (const f of files) {
   check('firebase-hosting-deploy.yml: one deploy at a time', /^concurrency:\n  group: "firebase-hosting"\n  cancel-in-progress: false/m.test(wf));
 }
 
-// Firebase Functions, Firestore & Storage rules: verify (read-only, no GCP auth) -> deploy (main-only, firebase-production).
+// Firebase Functions, Firestore & Storage rules: check (read-only, no GCP auth) -> deploy (main-only, firebase-production) -> verify (read-only).
 {
   const wf = read('firebase-functions-deploy.yml');
   const head = wf.slice(0, wf.indexOf('\njobs:'));
-  const verify = jobBlock(wf, 'verify');
+  const preCheck = jobBlock(wf, 'check');
   const deploy = jobBlock(wf, 'deploy');
-  const vp = permsOf(verify) || {};
+  const postVerify = jobBlock(wf, 'verify');
+  const cp = permsOf(preCheck) || {};
   const dp = permsOf(deploy) || {};
+  const vp = permsOf(postVerify) || {};
   check('firebase-functions-deploy.yml: on.push.paths includes the workflow file itself',
     head.includes('".github/workflows/firebase-functions-deploy.yml"') || head.includes("'.github/workflows/firebase-functions-deploy.yml'"));
   check('firebase-functions-deploy.yml: concurrency is scoped per ref without canceling in-progress runs',
     /^concurrency:\n  group: "firebase-functions-\$\{\{ github\.ref \}\}"\n  cancel-in-progress: false/m.test(wf));
-  check('firebase-functions-deploy.yml: verify job exists, is read-only, and has >= 20m timeout',
-    !!verify && !Object.values(vp).includes('write') && timeoutOf(verify) >= 20);
-  check('firebase-functions-deploy.yml: verify runs Firestore and Storage emulator suites',
-    verify.includes('actions/setup-java@') &&
-    verify.includes('firebase emulators:exec --only firestore --project little-heroes-quest-8842') &&
-    verify.includes('scratch/verify_ledger_emulator.mjs') &&
-    verify.includes('scratch/verify_ledger_reconcile_nightly.mjs') &&
-    verify.includes('firebase emulators:exec --only firestore,storage --project little-heroes-quest-8842') &&
-    verify.includes('scratch/verify_storage_rules_emulator.mjs'));
-  check('firebase-functions-deploy.yml: verify never authenticates to Google Cloud or reads FIREBASE_SERVICE_ACCOUNT',
-    !verify.includes('google-github-actions/auth') && !verify.includes('FIREBASE_SERVICE_ACCOUNT'));
-  check('firebase-functions-deploy.yml: deploy waits for verify, is read-only, and has >= 20m timeout',
-    !!deploy && /(?:^|\n)    needs: verify\n/.test(deploy) && !Object.values(dp).includes('write') && timeoutOf(deploy) >= 20);
+  check('firebase-functions-deploy.yml: check job exists, is read-only, and has >= 20m timeout',
+    !!preCheck && !Object.values(cp).includes('write') && timeoutOf(preCheck) >= 20);
+  check('firebase-functions-deploy.yml: check runs Firestore and Storage emulator suites',
+    preCheck.includes('actions/setup-java@') &&
+    preCheck.includes('firebase emulators:exec --only firestore --project little-heroes-quest-8842') &&
+    preCheck.includes('scratch/verify_ledger_emulator.mjs') &&
+    preCheck.includes('scratch/verify_ledger_reconcile_nightly.mjs') &&
+    preCheck.includes('firebase emulators:exec --only firestore,storage --project little-heroes-quest-8842') &&
+    preCheck.includes('scratch/verify_storage_rules_emulator.mjs'));
+  check('firebase-functions-deploy.yml: check never authenticates to Google Cloud or reads FIREBASE_SERVICE_ACCOUNT',
+    !preCheck.includes('google-github-actions/auth') && !preCheck.includes('FIREBASE_SERVICE_ACCOUNT'));
+  check('firebase-functions-deploy.yml: deploy waits for check, is read-only, and has >= 20m timeout',
+    !!deploy && /(?:^|\n)    needs: check\n/.test(deploy) && !Object.values(dp).includes('write') && timeoutOf(deploy) >= 20);
   check('firebase-functions-deploy.yml: deploy is gated to refs/heads/main on push or workflow_dispatch',
     /(?:^|\n)    if: github\.ref == 'refs\/heads\/main' && \(github\.event_name == 'push' \|\| github\.event_name == 'workflow_dispatch'\)\n/.test(deploy));
   check('firebase-functions-deploy.yml: deploy uses the firebase-production environment',
     /(?:^|\n)    environment: firebase-production\n/.test(deploy));
   check('firebase-functions-deploy.yml: deploy deploys all Firebase targets with --non-interactive --force',
     deploy.includes('firebase deploy --only functions,firestore:rules,firestore:indexes,storage --project little-heroes-quest-8842 --non-interactive --force'));
+  check('firebase-functions-deploy.yml: verify runs after deploy and is read-only',
+    !!postVerify && /(?:^|\n)    needs: deploy\n/.test(postVerify) && !Object.values(vp).includes('write'));
 }
 
 // Split prepare (read-only) -> publish (write) jobs hand files over through a named artifact.
