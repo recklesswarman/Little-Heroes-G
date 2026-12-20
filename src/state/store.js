@@ -11549,6 +11549,7 @@ class Store {
     );
 
     const primaryChildName = createdHeroes[0]?.name || 'Hero';
+    const isVerifiedOwnerEmail = Boolean(ownerRecord.email && user?.emailVerified === true);
 
     this.state.household = {
       syncCode: randomCode,
@@ -11557,7 +11558,7 @@ class Store {
       lastSync: 'Cloud Connected',
       parents: [ownerRecord],
       parentUids: [ownerRecord.uid],
-      parentEmails: ownerRecord.email ? [ownerRecord.email] : [],
+      parentEmails: isVerifiedOwnerEmail ? [ownerRecord.email] : [],
       parentUser: user || ownerRecord,
       onboardingStage: 'first_quest'
     };

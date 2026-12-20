@@ -4,6 +4,7 @@ import {
   getRedirectResult,
   signInWithEmailAndPassword, 
   createUserWithEmailAndPassword, 
+  sendEmailVerification,
   sendPasswordResetEmail,
   signInAnonymously, 
   signOut, 
@@ -82,7 +83,9 @@ export function mapAuthError(error, context = 'auth') {
     case 'auth/weak-password':
       return 'Please choose a password with at least 8 characters.';
     case 'auth/too-many-requests':
-      return 'Too many sign-in attempts right now. Please wait a minute and try again.';
+      return context === 'email-verification'
+        ? 'Too many verification email requests right now. Please wait a minute before requesting another link.'
+        : 'Too many sign-in attempts right now. Please wait a minute and try again.';
     case 'auth/network-request-failed':
       return 'Unable to reach the sign-in service. Check your internet connection and try again.';
     case 'auth/unauthorized-domain':
@@ -98,6 +101,9 @@ export function mapAuthError(error, context = 'auth') {
     case 'auth/popup-closed-by-user':
       return 'Sign-in was cancelled before finishing. You can try again, use Email sign-in, or enter a Family Sync Code.';
     default:
+      if (context === 'email-verification') {
+        return 'We could not send a verification email right now. Please wait a moment and try again.';
+      }
       if (context === 'password-reset') {
         return 'We could not send a password reset email right now. Please check your email address and try again.';
       }
@@ -123,12 +129,14 @@ function createFriendlyAuthError(error, context) {
 class FirebaseAuthService {
   constructor() {
     this.currentUser = null;
+    this._lastVerificationResendAt = 0;
     this.authApi = {
       signInWithPopup,
       signInWithRedirect,
       getRedirectResult,
       signInWithEmailAndPassword,
       createUserWithEmailAndPassword,
+      sendEmailVerification,
       sendPasswordResetEmail,
       signInAnonymously,
       signOut,
@@ -271,7 +279,8 @@ class FirebaseAuthService {
         email: user.email,
         displayName: user.displayName || (user.email ? user.email.split('@')[0] : "Parent Admin"),
         photoURL: user.photoURL || null,
-        isAnonymous: false
+        isAnonymous: false,
+        emailVerified: Boolean(user.emailVerified)
       };
       state.household.lastSync = "Cloud Connected";
 
@@ -615,6 +624,11 @@ class FirebaseAuthService {
 
     try {
       const result = await this.authApi.createUserWithEmailAndPassword(auth, cleanEmail, rawPassword);
+      try {
+        await this.authApi.sendEmailVerification(result.user);
+      } catch (verifyErr) {
+        console.warn("Verification email dispatch notice:", verifyErr?.code || verifyErr?.message);
+      }
       Sound.fanfare();
       await this.handleAuthUser(result.user);
       return result.user;
@@ -624,6 +638,115 @@ class FirebaseAuthService {
       store.setAuthError(friendlyErr.message);
       throw friendlyErr;
     }
+  }
+
+  async resendVerificationEmail({ minIntervalMs = 30000 } = {}) {
+    store.clearAuthError();
+    const state = store.getState();
+
+    if (!isFirebaseAvailable || !auth) {
+      return { sent: true, email: state.household?.parentUser?.email || '' };
+    }
+
+    const user = this.currentUser || auth.currentUser;
+    if (!user || user.isAnonymous) {
+      const err = new Error('Please sign in with your parent account first.');
+      err.code = 'auth/no-current-user';
+      throw err;
+    }
+
+    if (user.emailVerified) {
+      if (state.household?.parentUser) {
+        state.household.parentUser.emailVerified = true;
+        store.notify();
+      }
+      return { sent: false, alreadyVerified: true, email: user.email || '' };
+    }
+
+    const now = Date.now();
+    if (this._lastVerificationResendAt && (now - this._lastVerificationResendAt) < minIntervalMs) {
+      const rateErr = createFriendlyAuthError({ code: 'auth/too-many-requests' }, 'email-verification');
+      throw rateErr;
+    }
+
+    try {
+      await this.authApi.sendEmailVerification(user);
+      this._lastVerificationResendAt = now;
+      return { sent: true, email: user.email || '' };
+    } catch (error) {
+      console.warn("Resend verification email error:", error?.code || error?.message);
+      const friendlyErr = createFriendlyAuthError(error, 'email-verification');
+      throw friendlyErr;
+    }
+  }
+
+  async refreshEmailVerification() {
+    const state = store.getState();
+
+    if (!isFirebaseAvailable || !auth) {
+      if (state.household?.parentUser) {
+        state.household.parentUser.emailVerified = true;
+        store.notify();
+        return { verified: true, email: state.household.parentUser.email || '' };
+      }
+      return { verified: false, email: '' };
+    }
+
+    const user = this.currentUser || auth.currentUser;
+    if (!user || user.isAnonymous) {
+      return { verified: false, email: '' };
+    }
+
+    if (typeof user.reload === 'function') {
+      await user.reload();
+    }
+    const refreshedUser = (auth.currentUser && auth.currentUser.uid === user.uid) ? auth.currentUser : user;
+    this.currentUser = refreshedUser;
+
+    // Force an ID token refresh because Firestore security rules read request.auth.token.email_verified from the JWT.
+    if (typeof refreshedUser.getIdToken === 'function') {
+      await refreshedUser.getIdToken(true);
+    }
+
+    const isVerified = Boolean(refreshedUser.emailVerified);
+    if (state.household?.parentUser) {
+      state.household.parentUser.emailVerified = isVerified;
+    }
+
+    if (isVerified) {
+      const cleanEmail = String(refreshedUser.email || state.household?.parentUser?.email || '').trim();
+      if (cleanEmail && state.household) {
+        if (!Array.isArray(state.household.parentEmails)) {
+          state.household.parentEmails = [];
+        }
+        const alreadyListed = state.household.parentEmails.some(
+          (em) => String(em || '').trim().toLowerCase() === cleanEmail.toLowerCase()
+        );
+        if (!alreadyListed) {
+          state.household.parentEmails.push(cleanEmail);
+        }
+      }
+
+      const householdCode = (state.household?.syncCode || '').trim().toUpperCase();
+      if (householdCode && householdCode.length >= 4) {
+        try {
+          await persistentLink.establishPersistentLink({
+            userId: refreshedUser.uid,
+            email: cleanEmail,
+            displayName: state.household?.parentUser?.displayName || refreshedUser.displayName || 'Parent Admin',
+            householdCode
+          });
+        } catch (linkErr) {
+          console.warn("Could not refresh persistent link after email verification:", linkErr?.message || linkErr);
+        }
+        if (state.isHouseholdConfigured) {
+          firestoreSync.pushStateToCloud(true);
+        }
+      }
+    }
+
+    store.saveState(false);
+    return { verified: isVerified, email: refreshedUser.email || '' };
   }
 
   async sendPasswordReset(email) {
@@ -668,6 +791,7 @@ class FirebaseAuthService {
 
   async signOut() {
     this._authGeneration = (this._authGeneration || 0) + 1;
+    this._lastVerificationResendAt = 0;
     this.currentUser = null;
     // The next person on this device must enter the parent PIN again.
     if (typeof store.lockParentSession === 'function') store.lockParentSession();
@@ -718,7 +842,8 @@ class FirebaseAuthService {
       email: "parent@littleheroes.local",
       displayName: name,
       photoURL: "https://lh3.googleusercontent.com/aida-public/AB6AXuAZfP7_Cwlp4sz41asI8ymuapAKvjmqHtvI4zcMAF_XwUmibj8IheGrS5cA5QD5gmXgVxEkZM9FlWJPRZnct3x6-9SQB7zJKqkEDjJ3m95tAy3zRqS-PbmcQ4kv_9pmIfm2Py4mh3Fw083hkDookz1w4_r50SBA1jc9igDaAPFLYBFgSP2aQBz7Q4jVE-DwhMOyUEHlxDkQk6Gwc2EAFCSKs1c0QuhUOi3tkrk5MXRARKqZcYVzyJe6gA",
-      isAnonymous: false
+      isAnonymous: false,
+      emailVerified: true
     };
     state.household.lastSync = "Cloud Connected";
     state.isAuthenticated = true;
