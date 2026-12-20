@@ -16,6 +16,7 @@
 import { PETS_DATABASE } from '../data/petsData.js';
 import { getCatalog } from '../state/storeCatalogs.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
+import { COINS, formatWeekLabel } from '../utils/userCopy.js';
 import { renderIcon } from '../utils/icon.js';
 import { buildLabelInName } from '../utils/ariaControls.js';
 
@@ -1103,7 +1104,7 @@ export function renderDashboardJourneyMarkup(journey, hero) {
           </p>
           <div class="flex flex-wrap items-center gap-2 mt-2.5">
             <span class="inline-flex items-center gap-1 bg-amber-500/15 border border-amber-500/40 text-amber-300 text-[11px] font-black px-2.5 py-0.5 rounded-full">
-              +${safeNum(nextAdventure.rewardCoins)} Tokens
+              +${safeNum(nextAdventure.rewardCoins)} ${COINS}
             </span>
             ${safeNum(nextAdventure.mapStopDelta) > 0 ? `
               <span class="inline-flex items-center gap-1 bg-cyan-500/15 border border-cyan-400/40 text-cyan-300 text-[11px] font-black px-2.5 py-0.5 rounded-full">
@@ -1141,7 +1142,7 @@ export function renderDashboardJourneyMarkup(journey, hero) {
               ${escapeHtml(highlightedAiQuest.description || '')}
             </p>
             <span class="inline-block mt-1.5 text-[11px] font-black text-amber-300">
-              +${safeNum(highlightedAiQuest.coinReward) || 25} Tokens
+              +${safeNum(highlightedAiQuest.coinReward) || 25} ${COINS}
             </span>
           </div>
           <button type="button" data-ai-quest-id="${escapeHtml(highlightedAiQuest.id)}" aria-label="Mark ${escapeHtml(highlightedAiQuest.title)} Done" class="ai-quest-check-btn shrink-0 w-14 h-14 min-w-[56px] min-h-[56px] rounded-xl bg-emerald-400 hover:bg-emerald-300 active:scale-95 text-slate-950 flex items-center justify-center transition-all shadow-[0_0_14px_rgba(52,211,153,0.25)] cursor-pointer">
@@ -1381,7 +1382,7 @@ export function renderDashboardAiSparkQuestsSection({
 
                       <div class="flex items-center flex-wrap gap-1.5 sm:gap-2 text-[11px] sm:text-xs font-black mt-1">
                         <span class="text-secondary flex items-center gap-0.5 whitespace-nowrap">
-                          ${renderIcon('monetization_on', { className: 'text-sm' })} +${safeNum(q.coinReward) || 25} Tokens
+                          ${renderIcon('monetization_on', { className: 'text-sm' })} +${safeNum(q.coinReward) || 25} ${COINS}
                         </span>
                         <span class="text-tertiary flex items-center gap-0.5 whitespace-nowrap">
                           ${renderIcon('star', { className: 'text-sm' })} +${safeNum(q.pointReward) || 10} Points
@@ -1451,7 +1452,7 @@ export function renderDashboardBonusStreaksHtml({
               </div>
               <div class="flex flex-col min-w-0">
                 <span class="text-[10px] font-black uppercase tracking-wider text-amber-300 font-headline">
-                  Weekly Challenge • ${escapeHtml(activeWeeklyChallengeInfo?.weekKey || '')}
+                  Weekly Challenge • ${escapeHtml(formatWeekLabel(activeWeeklyChallengeInfo?.weekKey))}
                 </span>
                 <span class="font-headline text-sm sm:text-base font-black text-inverse-surface truncate">
                   ${escapeHtml(activeWeeklyChallenge?.title || 'Minty Shield Defender')}
