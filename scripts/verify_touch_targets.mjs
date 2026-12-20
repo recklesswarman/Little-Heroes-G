@@ -423,10 +423,16 @@ export async function runPlaywrightTargetSizeAudit(options = {}) {
       const dashRes = await auditScreen(page, `${vp.name}: /`, allFailures);
       summary.push({ label: `${vp.name}: /`, ...dashRes });
 
-      // 2. Hero Shop (/shop) + specific #shop-sort-select & pill bar separation checks
-      await openRoute(page, server.baseUrl, '/shop', '#shop-sort-select');
-      const shopRes = await auditScreen(page, `${vp.name}: /shop`, allFailures);
-      summary.push({ label: `${vp.name}: /shop`, ...shopRes });
+      // 2. Hero Shop (/shop) — audit default Real-Life Rewards mode, then switch to Digital Gear mode for #shop-sort-select & pill bar checks
+      await openRoute(page, server.baseUrl, '/shop', '#shop-mode-switcher');
+      const shopRealLifeRes = await auditScreen(page, `${vp.name}: /shop (Real-Life)`, allFailures);
+      summary.push({ label: `${vp.name}: /shop (Real-Life)`, ...shopRealLifeRes });
+
+      await page.click('#shop-mode-tab-digital');
+      await page.waitForSelector('#shop-sort-select', { timeout: 15_000 });
+      await page.waitForTimeout(300);
+      const shopRes = await auditScreen(page, `${vp.name}: /shop (Digital)`, allFailures);
+      summary.push({ label: `${vp.name}: /shop (Digital)`, ...shopRes });
 
       const shopCheck = await page.evaluate(() => {
         const select = document.getElementById('shop-sort-select');
