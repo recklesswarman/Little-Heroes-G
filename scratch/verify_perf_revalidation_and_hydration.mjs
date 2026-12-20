@@ -177,7 +177,17 @@ registerHooks({
       console.log('     (dist/ not built yet; skipping live static asset assertions)');
     }
   } finally {
-    child.kill('SIGTERM');
+    if (child.exitCode === null && child.signalCode === null) {
+      const exited = new Promise((resolve) => child.once('exit', resolve));
+      child.kill('SIGTERM');
+      await Promise.race([
+        exited,
+        new Promise((resolve) => setTimeout(() => {
+          if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+          resolve();
+        }, 2000))
+      ]);
+    }
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
