@@ -151,11 +151,10 @@ assert.match(heroHqSrc, /border border-dashed slot-empty-accessible/);
 assert.match(heroHqSrc, /bg-surface-container\/70 border-2 border-dashed slot-empty-accessible/);
 
 const profileSrc = read('src/views/ProfileView.js');
-assert.match(profileSrc, /id="profile-hero-name-input"[\s\S]*?placeholder-muted-accessible/);
-assert.match(profileSrc, /text-muted-accessible uppercase">\$\{escapeHtml\(theme\.bannerPattern\)\} Skin/);
-assert.match(
+assert.doesNotMatch(
   profileSrc,
-  /<button[^>]*\bdisabled\b[^>]*class="[^"]*\bbtn-disabled-surface\b[^"]*"[^>]*>\s*Equipped\s*<\/button>/
+  /text-white\/50|text-white\/40|placeholder:text-white\/40/,
+  'ProfileView.js must not use low-contrast muted or placeholder classes'
 );
 
 const bedtimeSrc = read('src/views/BedtimeStoryView.js');

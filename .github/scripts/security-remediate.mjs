@@ -372,7 +372,7 @@ export function remediatePipManifest({
       continue;
     }
     currentText = res.text;
-    attempted.push({ a, note: ` -> ${res.patched} (deploy of the Cloud Run service is manual)` });
+    attempted.push({ a, note: ` -> ${res.patched}` });
   }
 
   const changed = currentText !== text;

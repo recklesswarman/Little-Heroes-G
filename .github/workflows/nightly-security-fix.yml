@@ -30,6 +30,7 @@ env:
 jobs:
   remediate:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: write # push the fix branch
       pull-requests: write # open / update the PR
@@ -107,6 +108,7 @@ jobs:
     needs: remediate
     if: needs.remediate.outputs.changed == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 35
     permissions:
       actions: write # dispatch and watch ci.yml
       contents: read
@@ -136,6 +138,7 @@ jobs:
     needs: [remediate, ci]
     if: needs.remediate.outputs.changed == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     permissions:
       contents: write
       pull-requests: write
@@ -162,6 +165,7 @@ jobs:
   deploy:
     needs: merge
     runs-on: ubuntu-latest
+    timeout-minutes: 90
     permissions:
       actions: write # dispatch and watch the deploy workflows
       checks: read # read the App Hosting rollout check
@@ -174,10 +178,11 @@ jobs:
           CHANGED_FILES: ${{ needs.merge.outputs.changed_files }}
         run: |
           set -euo pipefail
-          # Same set a normal push to main would run (deploy-worker and Functions only when their paths changed).
+          # Same set a normal push to main would run (deploy-worker, Functions, and AGY Cloud Run only when their paths changed).
           workflows="deploy.yml firebase-hosting-deploy.yml deploy-pi.yml"
           case " $CHANGED_FILES" in *" functions/"*|*" functions-ledger/"*) workflows="$workflows firebase-functions-deploy.yml" ;; esac
           case " $CHANGED_FILES" in *" cloudflare-worker/"*) workflows="$workflows deploy-worker.yml" ;; esac
+          case " $CHANGED_FILES" in *" little-heroes-agy-service/"*) workflows="$workflows deploy-agy-service.yml" ;; esac
 
           started=$(date -u +%Y-%m-%dT%H:%M:%SZ)
           for wf in $workflows; do gh workflow run "$wf" --ref main; done
@@ -221,6 +226,7 @@ jobs:
     needs: [remediate, ci, merge, deploy]
     if: failure() && needs.remediate.outputs.changed == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     permissions:
       pull-requests: write
     steps:
