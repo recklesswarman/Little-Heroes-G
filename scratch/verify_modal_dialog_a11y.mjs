@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { modalDialogAttrs } from '../src/utils/modalDialogA11y.js';
+import {
+  modalDialogAttrs,
+  syncModalDialogA11y,
+  resetModalDialogA11yForTests
+} from '../src/utils/modalDialogA11y.js';
 
 const root = process.cwd();
 const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8');
@@ -145,5 +149,86 @@ assert.ok(arcadeSrc.includes("root.setAttribute('data-modal-id', 'arcade')"), 'A
 assert.ok(arcadeSrc.includes("root.setAttribute('data-modal-initial-focus', 'dialog')"), 'ArcadeModal must take initial focus on the dialog itself');
 assert.ok(arcadeSrc.includes("registerModalDismissHandler('arcade'"), 'ArcadeModal must handle Escape');
 assert.ok(controllerSrc.includes("'data-modal-initial-focus') === 'dialog'"), 'Controller must honour data-modal-initial-focus="dialog"');
+
+// 11. Closing a modal whose opener disappeared focuses <main> with preventScroll: true
+const origDocument = globalThis.document;
+try {
+  const focusCalls = [];
+  let dialogOpen = true;
+  let openerConnected = true;
+
+  const makeEl = (tag, attrs = {}) => {
+    const attrMap = new Map(Object.entries(attrs));
+    return {
+      nodeType: 1,
+      tagName: tag.toUpperCase(),
+      style: {},
+      children: [],
+      getAttribute(k) { return attrMap.has(k) ? attrMap.get(k) : null; },
+      setAttribute(k, v) { attrMap.set(k, String(v)); },
+      hasAttribute(k) { return attrMap.has(k); },
+      removeAttribute(k) { attrMap.delete(k); },
+      contains(target) { return target === this; },
+      querySelectorAll() { return []; },
+      focus(opts) {
+        focusCalls.push({ tag, opts });
+        globalThis.document.activeElement = this;
+      }
+    };
+  };
+
+  const mainEl = makeEl('main', { id: 'main-content' });
+  const openerEl = makeEl('button', { id: 'onboarding-opener' });
+  const dialogEl = makeEl('div', { role: 'dialog', 'data-modal-id': 'onboarding-wizard' });
+  const appRoot = makeEl('div', { id: 'app' });
+
+  globalThis.document = {
+    body: makeEl('body'),
+    documentElement: makeEl('html'),
+    activeElement: openerEl,
+    getElementById(id) { return id === 'app' ? appRoot : null; },
+    contains(target) {
+      if (target === openerEl) return openerConnected;
+      return target === mainEl || target === dialogEl || target === appRoot;
+    },
+    querySelector(sel) {
+      if (sel === 'main') return mainEl;
+      if (sel === '#onboarding-opener') return openerConnected ? openerEl : null;
+      return null;
+    },
+    querySelectorAll(sel) {
+      if (sel === '[role="dialog"][data-modal-id]') return dialogOpen ? [dialogEl] : [];
+      return [];
+    }
+  };
+
+  resetModalDialogA11yForTests();
+  // Open modal with opener descriptor
+  syncModalDialogA11y({
+    appRoot,
+    beforeRenderFocus: { element: openerEl, selector: '#onboarding-opener', modalId: null }
+  });
+  focusCalls.length = 0;
+
+  // Simulate onboarding completion where opener disappears and modal closes
+  openerConnected = false;
+  dialogOpen = false;
+  syncModalDialogA11y({ appRoot });
+
+  assert.equal(mainEl.getAttribute('tabindex'), '-1', 'fallback <main> gets tabindex="-1" when missing');
+  assert.equal(globalThis.document.activeElement, mainEl, 'focus moves to <main> when opener disappears');
+  assert.deepEqual(
+    focusCalls,
+    [{ tag: 'main', opts: { preventScroll: true } }],
+    'restoreFocusToOpener must focus <main> with { preventScroll: true }'
+  );
+  resetModalDialogA11yForTests();
+} finally {
+  if (origDocument === undefined) {
+    delete globalThis.document;
+  } else {
+    globalThis.document = origDocument;
+  }
+}
 
 console.log('✅ All 10 modal components and shared ARIA dialog controller passed static & contract checks!');
