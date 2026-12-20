@@ -3,6 +3,9 @@ name: Deploy Redirect to GitHub Pages
 on:
   push:
     branches: ["main"]
+    paths:
+      - "redirect/**"
+      - ".github/workflows/deploy.yml"
   workflow_dispatch:
 
 permissions:
