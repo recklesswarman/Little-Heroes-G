@@ -158,11 +158,11 @@ await check('deploy-pi.yml defines alert-deploy-failure with needs: deploy and i
   assert.doesNotMatch(wf, /pull_request/);
 });
 
-await check('firebase-functions-deploy.yml has post-deploy-verify job probing /api/gemini/health and ledger callable, and voiceApi.ts exposes /health', () => {
+await check('firebase-functions-deploy.yml has verify job probing /api/gemini/health and ledger callable, and voiceApi.ts exposes /health', () => {
   const voiceApi = readFileSync('functions/src/voiceApi.ts', 'utf8');
   assert.match(voiceApi, /app\.get\(\["\/health",\s*"\/api\/gemini\/health"\]/);
   const wf = readFileSync('.github/workflows/firebase-functions-deploy.yml', 'utf8');
-  assert.match(wf, /^\s{2}post-deploy-verify:\n\s{4}needs:\s*deploy\b/m);
+  assert.match(wf, /^\s{2}verify(?:-live)?:\r?\n\s{4}needs:\s*deploy\b/m);
   assert.ok(wf.includes('/api/gemini/health'));
   assert.ok(wf.includes('cloudfunctions.net/ledger'));
   assert.ok(wf.includes('UNAUTHENTICATED'));
