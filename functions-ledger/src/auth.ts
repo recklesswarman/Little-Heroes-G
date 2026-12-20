@@ -423,7 +423,12 @@ export async function handleJoinHousehold(
   const nowIso = new Date(nowMs).toISOString();
 
   const txResult = await db.runTransaction(async (tx) => {
-    const [hSnap, existing] = await tx.getAll(hRef, memRef);
+    const snaps = inviteToken
+      ? await tx.getAll(hRef, memRef, invitesRef)
+      : await tx.getAll(hRef, memRef);
+    const hSnap = snaps[0];
+    const existing = snaps[1];
+    const invitesSnap = inviteToken ? snaps[2] : null;
     if (!hSnap.exists) {
       throw new HttpsError("not-found", "Household not found");
     }
@@ -531,9 +536,9 @@ export async function handleJoinHousehold(
       }
 
       const providedHashBuf = hashInviteToken(inviteToken);
-      const invitesSnap = await tx.get(invitesRef);
-      const tokens = (invitesSnap.exists && invitesSnap.data()?.tokens && typeof invitesSnap.data()?.tokens === "object")
-        ? (invitesSnap.data()?.tokens as Record<string, InviteRecord>)
+      const resolvedInvitesSnap = invitesSnap ?? (await tx.get(invitesRef));
+      const tokens = (resolvedInvitesSnap.exists && resolvedInvitesSnap.data()?.tokens && typeof resolvedInvitesSnap.data()?.tokens === "object")
+        ? (resolvedInvitesSnap.data()?.tokens as Record<string, InviteRecord>)
         : {};
 
       let matchedId: string | null = null;
@@ -565,7 +570,7 @@ export async function handleJoinHousehold(
       };
 
       tx.set(invitesRef, {
-        ...(invitesSnap.data() || {}),
+        ...(resolvedInvitesSnap.data() || {}),
         tokens: updatedTokens,
         updatedAt: nowTs
       });
