@@ -423,7 +423,14 @@ export async function handleJoinHousehold(
   const nowIso = new Date(nowMs).toISOString();
 
   const txResult = await db.runTransaction(async (tx) => {
-    const [hSnap, existing] = await tx.getAll(hRef, memRef);
+    let hSnap;
+    let existing;
+    let prefetchedInvitesSnap = null;
+    if (inviteToken) {
+      [hSnap, existing, prefetchedInvitesSnap] = await tx.getAll(hRef, memRef, invitesRef);
+    } else {
+      [hSnap, existing] = await tx.getAll(hRef, memRef);
+    }
     if (!hSnap.exists) {
       throw new HttpsError("not-found", "Household not found");
     }
@@ -531,7 +538,7 @@ export async function handleJoinHousehold(
       }
 
       const providedHashBuf = hashInviteToken(inviteToken);
-      const invitesSnap = await tx.get(invitesRef);
+      const invitesSnap = prefetchedInvitesSnap ?? await tx.get(invitesRef);
       const tokens = (invitesSnap.exists && invitesSnap.data()?.tokens && typeof invitesSnap.data()?.tokens === "object")
         ? (invitesSnap.data()?.tokens as Record<string, InviteRecord>)
         : {};
