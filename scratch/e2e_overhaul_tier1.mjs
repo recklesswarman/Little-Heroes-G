@@ -979,7 +979,10 @@ addTest('F10', 'F10.3 buyDigitalGear deducts Coins and/or Pet Sparks cleanly for
 addTest('F10', 'F10.4 ShopView renders Coins & Pet Sparks balance and Minty Shield upgrade cards', () => {
   resetStoreBaseline({ coins: 321, sparks: 88 });
   store.getState().activeView = 'shop';
+  shopViewMod.setShopMode('digital');
+  shopViewMod.setShopVisibleDigitalCount(200);
   const html = shopViewMod.renderShopView();
+  shopViewMod.resetShopViewState();
   assert.ok(html.includes('321'), 'ShopView must display Coin balance');
   assert.ok(html.includes('88') && /spark/i.test(html), 'ShopView must display Pet Sparks balance');
   assert.ok(/Minty Shield/i.test(html), 'ShopView must display Minty Shield upgrades');
