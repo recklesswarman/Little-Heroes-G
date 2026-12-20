@@ -50,6 +50,7 @@ let emailAuthMode = 'signin'; // 'signin' | 'signup' | 'reset'
 let draftEmail = '';
 let joinErrorMessage = '';
 let isJoinLoading = false;
+let joinAttemptToken = 0;
 let joinCodeDraft = '';
 let joinInviteTokenDraft = '';
 let verificationFeedbackMessage = '';
@@ -140,6 +141,7 @@ export function setLandingAuthUiState(next = {}) {
 }
 
 function resetOnboardingDrafts() {
+  joinAttemptToken += 1;
   familyNameDraft = null;
   draftChildren = [{ name: '', avatar: KID_AVATARS[0].url }];
   activeChildAvatarIndex = 0;
@@ -2212,6 +2214,7 @@ export function attachLandingAuthModalListeners() {
     });
 
     Sound.click();
+    const attemptToken = ++joinAttemptToken;
     isJoinLoading = true;
     joinErrorMessage = '';
     const joinBtn = document.getElementById('btn-join-family');
@@ -2220,6 +2223,7 @@ export function attachLandingAuthModalListeners() {
 
     try {
       const result = await store.joinExistingHousehold(syncCode, inviteToken);
+      if (attemptToken !== joinAttemptToken) return;
       if (result?.success) {
         lastTrackedOnboardingStep = null;
         resetOnboardingDrafts();
@@ -2233,6 +2237,7 @@ export function attachLandingAuthModalListeners() {
         store.notify();
       }
     } catch (err) {
+      if (attemptToken !== joinAttemptToken) return;
       console.warn('Join household error:', err);
       isJoinLoading = false;
       joinErrorMessage = err?.message || 'Could not connect right now. Check your internet connection and tap Retry.';

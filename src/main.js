@@ -36,7 +36,7 @@ import { trackViewPageViewLazy, syncOnboardingRouteLazy } from './services/analy
 import { reportError, flushQueuedErrors, ignoreExpectedError } from './services/telemetryService.js';
 import { markPerformance, measurePerformance, queueRumMetric, queueRumEvent } from './utils/rumQueue.js';
 import { destroyActiveCanvas } from './utils/activeViewCanvasRegistry.js';
-import { isExistingActiveHousehold, usableHouseholdCode } from './utils/householdHeuristics.js';
+import { isExistingActiveHousehold, isActiveOnboardingStep, usableHouseholdCode } from './utils/householdHeuristics.js';
 import {
   initModalDialogA11y,
   captureFocusBeforeRender,
@@ -285,7 +285,7 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
   // Auto-heal active household devices if valid household signals exist locally AND not revoked
   const isExistingHouseholdDevice = !isRevoked && isExistingActiveHousehold(state);
   const isPendingHandoff = Boolean(state.isHouseholdConfigured) && (state.pendingHouseholdHandoff === true || state.householdSetupStep === 'handoff');
-  const isInOnboardingFlow = state.householdSetupStep === 'choice' || state.householdSetupStep === 'create' || state.householdSetupStep === 'join' || isPendingHandoff;
+  const isInOnboardingFlow = isActiveOnboardingStep(state.householdSetupStep) || isPendingHandoff;
 
   if ((!state.isAuthenticated || !state.isHouseholdConfigured) && isExistingHouseholdDevice && !isInOnboardingFlow) {
     state.isAuthenticated = true;
@@ -410,6 +410,7 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
 
   let mainContent = '';
   let attachViewListeners = () => {};
+  ensureViewDataListeners(activeView);
   let isLoadingView = false;
   let loadingViewKey = null;
   // A screen that isn't loaded yet shows a loading card and renders again when it arrives.
@@ -664,17 +665,44 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
   }
 }
 
+function ensureViewDataListeners(activeView) {
+  if (!activeView || activeView === 'dashboard') return;
+  import('./services/domainSyncService.js')
+    .then(({ ensureViewDataListeners: ensure }) => ensure?.(activeView))
+    .catch(() => {});
+}
+
+const BOOT_COALESCE_DELAY_MS = 200;
+const BOOT_COALESCE_WINDOW_MS = 2000;
+const bootCoalesceDeadline = Date.now() + BOOT_COALESCE_WINDOW_MS;
+let bootCoalesceActive = true;
+let bootCoalesceTimerId = null;
+
 let lastRenderedView = null;
 let activeTransition = null;
 let renderScheduled = false;
 let renderRafId = null;
 
 function cancelScheduledRender() {
+  if (bootCoalesceTimerId !== null) {
+    clearTimeout(bootCoalesceTimerId);
+    bootCoalesceTimerId = null;
+  }
   if (renderRafId !== null && typeof cancelAnimationFrame === 'function') {
     cancelAnimationFrame(renderRafId);
   }
   renderRafId = null;
   renderScheduled = false;
+}
+
+function endBootCoalescingAndFlush() {
+  bootCoalesceActive = false;
+  if (bootCoalesceTimerId !== null) {
+    clearTimeout(bootCoalesceTimerId);
+    bootCoalesceTimerId = null;
+    renderScheduled = false;
+    flushStateUpdate();
+  }
 }
 
 function applyReadingFontMode() {
@@ -767,6 +795,42 @@ function handleStateUpdate() {
     flushStateUpdate();
     return;
   }
+
+  const currentView = store.getState().activeView;
+  const isViewChange = lastRenderedView !== null && lastRenderedView !== currentView;
+
+  if (isViewChange) {
+    // Never delay view navigation: end boot coalescing and render on the next frame immediately.
+    bootCoalesceActive = false;
+    if (bootCoalesceTimerId !== null) {
+      clearTimeout(bootCoalesceTimerId);
+      bootCoalesceTimerId = null;
+      renderScheduled = false;
+    }
+  }
+
+  // Merge cross-frame startup snapshot notifications into one render during the initial boot window.
+  if (bootCoalesceActive && Date.now() < bootCoalesceDeadline) {
+    if (bootCoalesceTimerId !== null) {
+      clearTimeout(bootCoalesceTimerId);
+    }
+    renderScheduled = true;
+    bootCoalesceTimerId = setTimeout(() => {
+      bootCoalesceTimerId = null;
+      renderScheduled = false;
+      if (typeof requestAnimationFrame === 'function') {
+        renderRafId = requestAnimationFrame(() => {
+          renderRafId = null;
+          flushStateUpdate();
+        });
+      } else {
+        flushStateUpdate();
+      }
+    }, BOOT_COALESCE_DELAY_MS);
+    return;
+  }
+
+  bootCoalesceActive = false;
   if (renderScheduled) return;
   renderScheduled = true;
   renderRafId = requestAnimationFrame(() => {
@@ -774,6 +838,11 @@ function handleStateUpdate() {
     renderRafId = null;
     flushStateUpdate();
   });
+}
+
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  window.addEventListener('pointerdown', endBootCoalescingAndFlush, { passive: true, capture: true });
+  window.addEventListener('keydown', endBootCoalescingAndFlush, { passive: true, capture: true });
 }
 
 // Unified ARIA modal dialog keyboard & Escape stack controller

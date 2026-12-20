@@ -1,4 +1,5 @@
 """Stdlib-only Cloud Logging JSON formatter, request correlation middleware, and Uvicorn log config."""
+
 from __future__ import annotations
 
 import contextvars
@@ -14,8 +15,12 @@ from typing import Any
 
 SERVICE_NAME = os.environ.get("K_SERVICE") or "little-heroes-agy-service"
 
-request_id_var: contextvars.ContextVar[str | None] = contextvars.ContextVar("request_id", default=None)
-trace_var: contextvars.ContextVar[str | None] = contextvars.ContextVar("trace", default=None)
+request_id_var: contextvars.ContextVar[str | None] = contextvars.ContextVar(
+    "request_id", default=None
+)
+trace_var: contextvars.ContextVar[str | None] = contextvars.ContextVar(
+    "trace", default=None
+)
 
 _REDACTED_KEY_RE = re.compile(
     r"^(authorization|cookie|set-cookie|pin|newpin|currentpin|parentpin|password|passcode|"
@@ -162,7 +167,9 @@ class CloudLoggingJsonFormatter(logging.Formatter):
             tb_lines = traceback.format_exception(exc_type, exc_val, exc_tb)
             payload["traceback"] = "".join(tb_lines)[-2000:]
 
-        return json.dumps(payload, default=str, ensure_ascii=False, separators=(",", ":"))
+        return json.dumps(
+            payload, default=str, ensure_ascii=False, separators=(",", ":")
+        )
 
 
 def build_uvicorn_log_config(level: str | None = None) -> dict[str, Any]:
@@ -216,8 +223,12 @@ def install_request_logging(app: Any, logger_name: str = "little_heroes.http") -
 
     @app.middleware("http")
     async def request_logging_middleware(request: Any, call_next: Any) -> Any:
-        request_id = sanitize_header_id(request.headers.get("x-request-id")) or str(uuid.uuid4())
-        trace_context = sanitize_header_id(request.headers.get("x-cloud-trace-context"), 256)
+        request_id = sanitize_header_id(request.headers.get("x-request-id")) or str(
+            uuid.uuid4()
+        )
+        trace_context = sanitize_header_id(
+            request.headers.get("x-cloud-trace-context"), 256
+        )
         trace = format_cloud_trace(trace_context)
 
         req_token = request_id_var.set(request_id)
