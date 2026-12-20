@@ -79,7 +79,7 @@ console.log('  ✅ HeroHQView.js: all interactive room slots, pedestals, and sho
 
 // 4. Verify DashboardView.js (3 leaf triggers + 3 composite cards)
 const dashboard = readFile('src/views/DashboardView.js');
-assert.match(dashboard, /<button\s+type="button"[^>]*id="dash-hero-avatar-trigger"/);
+assert.equal((dashboard.match(/<button\s+type="button"[^>]*id="dash-hero-avatar-trigger"[^>]*aria-label=/g) || []).length, 2, 'DashboardView.js must convert both #dash-hero-avatar-trigger branches to buttons with aria-label');
 assert.equal((dashboard.match(/<button\s+type="button"[^>]*id="dash-active-pet-trigger"/g) || []).length, 2, 'DashboardView.js must convert both #dash-active-pet-trigger branches to buttons');
 assert.doesNotMatch(dashboard, /activePetImg\.addEventListener\('click'/, 'DashboardView.js must unify #dash-active-pet-img handler into #dash-active-pet-trigger');
 assert.match(dashboard, /class="habit-card-item interactive-card/);
@@ -160,8 +160,36 @@ assertNoNestedButtons(sanctuaryHtml, 'PetSanctuaryView');
 const hqHtml = renderHeroHQView();
 assertNoNestedButtons(hqHtml, 'HeroHQView');
 
+const prevHouseholdStage = store.state.household?.onboardingStage;
+const prevHeroStage = store.state.selectedHero?.onboardingStage;
+const prevHeroName = store.state.selectedHero?.name;
+
+if (store.state.household) store.state.household.onboardingStage = 'first_quest';
+if (store.state.selectedHero) store.state.selectedHero.onboardingStage = 'first_quest';
+const starterDashHtml = renderDashboardView();
+assert.match(starterDashHtml, /<button\s+type="button"\s+id="dash-hero-avatar-trigger"[^>]*aria-label=/);
+assertNoNestedButtons(starterDashHtml, 'DashboardView (starter)');
+
+// Edge case: empty hero name falls back to action label and HTML characters are escaped
+if (store.state.selectedHero) {
+  store.state.selectedHero.name = '';
+  const emptyNameStarterHtml = renderDashboardView();
+  assert.match(emptyNameStarterHtml, /<button\s+type="button"\s+id="dash-hero-avatar-trigger"[^>]*aria-label="Tap to giggle or do a backflip"/);
+
+  store.state.selectedHero.name = 'Leo & "Mia" <3';
+  const specialNameStarterHtml = renderDashboardView();
+  assert.match(specialNameStarterHtml, /<button\s+type="button"\s+id="dash-hero-avatar-trigger"[^>]*aria-label="Leo &amp; &quot;Mia&quot; &lt;3, Tap to giggle or do a backflip"/);
+  store.state.selectedHero.name = prevHeroName;
+}
+
+if (store.state.household) store.state.household.onboardingStage = 'completed';
+if (store.state.selectedHero) store.state.selectedHero.onboardingStage = 'completed';
 const dashHtml = renderDashboardView();
+assert.match(dashHtml, /<button\s+type="button"\s+id="dash-hero-avatar-trigger"[^>]*aria-label=/);
 assertNoNestedButtons(dashHtml, 'DashboardView');
+
+if (store.state.household) store.state.household.onboardingStage = prevHouseholdStage;
+if (store.state.selectedHero) store.state.selectedHero.onboardingStage = prevHeroStage;
 
 const shopHtml = renderShopView();
 assertNoNestedButtons(shopHtml, 'ShopView');
