@@ -2,7 +2,7 @@
  * The character-sheet look for a kid in the store (their built-in avatar's look and their active companion), shared by
  * the Profile, Story Time and the Parent Portal so all three talk about the same sheet.
  */
-import { KID_AVATARS, store } from '../state/store.js';
+import { findKidAvatarByUrl, store } from '../state/store.js';
 import { resolvePet } from '../state/customPets.js';
 import { sheetLook } from './characterSheetService.js';
 import { lookForAvatarId } from '../../shared/storyEngine/avatarLook.js';
@@ -19,7 +19,7 @@ export function storyPetFor(hero) {
 
 /** { heroId, heroLook, petId, petSpecies } for the kid's sheet. */
 export function heroSheetLook(hero, pet = storyPetFor(hero)) {
-  const avatar = KID_AVATARS.find((a) => a.url === hero?.avatar);
+  const avatar = findKidAvatarByUrl(hero?.avatar);
   return sheetLook({
     heroId: hero?.id,
     heroLook: avatar ? lookForAvatarId(avatar.id) : '',
