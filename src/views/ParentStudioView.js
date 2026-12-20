@@ -20,7 +20,11 @@ import {
 } from '../data/worldMapData.js';
 import { renderIcon, renderIconButton } from '../utils/icon.js';
 import { announceStatus, renderToggleGroup } from '../utils/ariaControls.js';
-import { renderRadioCardGroup } from '../utils/formFieldHelpers.js';
+import {
+  renderRadioCardGroup,
+  renderFileUploadTrigger,
+  bindFileUploadTriggers
+} from '../utils/formFieldHelpers.js';
 
 function flashFeedback(id, text, { error = false, ms = 3500 } = {}) {
   announceStatus(text, { politeness: error ? 'assertive' : 'polite' });
@@ -429,11 +433,15 @@ export function renderParentStudioContent() {
                 </button>
                 ` : ''}
 
-                <label class="px-3 py-2.5 min-h-[44px] rounded-2xl text-xs font-headline font-black bg-slate-800 text-cyan-300 border border-cyan-400/30 flex items-center gap-1.5 cursor-pointer active:scale-95" title="Turn a photo or a child's drawing into a prop">
-                  <span>📷</span>
-                  <span class="hidden sm:inline">Photo</span>
-                  <input type="file" id="studio-photo-upload" accept="image/*" class="hidden" />
-                </label>
+                ${renderFileUploadTrigger({
+                  inputId: 'studio-photo-upload',
+                  ariaLabel: 'Upload photo or drawing',
+                  title: "Turn a photo or a child's drawing into a prop",
+                  className: 'px-3 py-2.5 min-h-[44px] rounded-2xl text-xs font-headline font-black bg-slate-800 text-cyan-300 border border-cyan-400/30 flex items-center gap-1.5 cursor-pointer active:scale-95',
+                  contentHtml: '<span aria-hidden="true">📷</span><span class="hidden sm:inline">Photo</span>',
+                  includeInput: true,
+                  accept: 'image/*'
+                })}
 
                 ${studioUploadedImageBase64 ? `
                   <div class="flex items-center gap-1.5">
@@ -2897,6 +2905,7 @@ export function attachParentStudioListeners() {
     document.getElementById('studio-vision-generate-btn')?.addEventListener('click', () => runStudioGeneration({ fromPhoto: true }));
 
     // Photo or a child's drawing -> small reference picture (kept out of the household document).
+    bindFileUploadTriggers();
     document.getElementById('studio-photo-upload')?.addEventListener('change', async (e) => {
       const file = e.target.files && e.target.files[0];
       if (!file) return;
