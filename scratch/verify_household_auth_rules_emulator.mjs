@@ -113,15 +113,11 @@ async function run() {
       heroes: { hero_1: { coins: 100, points: 20, level: 1 } }
     });
 
-    // Family tablet joins via joinHousehold Cloud Function with parent-issued invite token
+    // Family tablet joins via joinHousehold Cloud Function using a parent-issued invite token
     const { inviteToken: kidInvite } = await dispatchLedgerAction(
       adminDb,
       PARENT_AUTH,
-      {
-        action: 'createInviteToken',
-        code: CODE,
-        args: {}
-      },
+      { action: 'createInviteToken', code: CODE, args: {} },
       { nowMs: NOW }
     );
     await dispatchLedgerAction(
@@ -144,14 +140,15 @@ async function run() {
       parentUids: [],
       parentEmails: [],
       revokedDeviceIds: [],
-      devices: {}
+      devices: {
+        dev_anon_unclaimed: { uid: ANON_MEMBER_AUTH.uid, label: 'Anon Tablet', revoked: false }
+      }
     });
-    // Seed pre-existing anonymous member doc directly (unclaimed legacy households have no parent to mint invite tokens)
     await adminDb.doc(`households/${UNCLAIMED_CODE}/members/${ANON_MEMBER_AUTH.uid}`).set({
       uid: ANON_MEMBER_AUTH.uid,
-      role: 'device',
       deviceId: 'dev_anon_unclaimed',
-      deviceLabel: 'Anon Tablet'
+      deviceLabel: 'Anon Tablet',
+      role: 'device'
     });
 
     const unauthDb = testEnv.unauthenticatedContext().firestore();
@@ -268,12 +265,12 @@ async function run() {
       'real account create household claiming another uid'
     );
 
-    // Real account member of UNCLAIMED_CODE CAN bootstrap-claim parentUids
+    // Real account who is a member of UNCLAIMED_CODE CAN bootstrap-claim parentUids
     await adminDb.doc(`households/${UNCLAIMED_CODE}/members/${PARENT_AUTH.uid}`).set({
       uid: PARENT_AUTH.uid,
-      role: 'device',
       deviceId: 'dev_parent_phone',
-      deviceLabel: 'Parent Phone'
+      deviceLabel: 'Parent Phone',
+      role: 'device'
     });
     await assertSucceeds(
       updateDoc(doc(parentDb, 'households', UNCLAIMED_CODE), {
