@@ -11,6 +11,7 @@ import { PETS_DATABASE, PET_ARCHETYPES } from '../data/petsData.js';
 import { customPetsForHero } from '../state/customPets.js';
 import { normalizePetArchetype, sanitizeAvatarUrl } from '../state/petProfileResolver.js';
 import { GRADE_LEVEL_GAMES, getStandardsForGame } from '../data/gradeLevelSkillsData.js';
+import { resolveHeroPersonalization } from '../../shared/heroPersonalization.js';
 import { REX_VOICE_PERSONAS, getRexVoicePersona } from '../data/rexVoicePersonas.js';
 import {
   SETTINGS_SECTIONS, DEFAULT_SETTINGS_SECTION, getSettingSchema, settingsInSection, parseOptionValue
@@ -431,8 +432,19 @@ function renderKidsSection({ heroes, settings, editingCompanionPhraseId, phrases
 
             <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
               ${heroes.map((h) => {
-                const currentDiff = h.gameDifficulty || 'medium';
+                const currentDiff = resolveHeroPersonalization(h, settings).gameDifficulty || 'medium';
                 const autoAdaptive = store.isHeroAutoAdaptive(h.id);
+                const mathTier = store.getEffectiveDifficulty(h.id, 'math');
+                const readingTier = store.getEffectiveDifficulty(h.id, 'reading');
+                const generalTier = store.getEffectiveDifficulty(h.id, 'general');
+                const tierPillClass = (tier) => (
+                  tier === 'easy'
+                    ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40'
+                    : tier === 'hard'
+                      ? 'bg-cyan-500/15 text-cyan-300 border-cyan-400/40'
+                      : 'bg-amber-500/15 text-amber-300 border-amber-400/40'
+                );
+                const tierLabel = (tier) => (tier === 'easy' ? 'Easy' : tier === 'hard' ? 'Hard' : 'Medium');
                 const breakdown = store.getStandardsBreakdownForHero(h.id);
                 const tierStandardCount = [...new Set(
                   GRADE_LEVEL_GAMES.flatMap((g) => getStandardsForGame(g, currentDiff))
@@ -509,6 +521,25 @@ function renderKidsSection({ heroes, settings, editingCompanionPhraseId, phrases
                         ${autoAdaptive ? 'Auto-Adaptive On' : 'Enable Adaptive'}
                       </button>
                     </div>
+
+                    ${autoAdaptive ? `
+                    <!-- Active Domain Tiers Summary & Reset -->
+                    <div class="flex flex-wrap items-center justify-between gap-2 bg-[#0b121e] rounded-xl px-3 py-2.5 border border-slate-800" data-kid-active-tiers="${escapeHtml(h.id)}">
+                      <div class="flex flex-wrap items-center gap-1.5">
+                        <span class="text-[10px] font-extrabold uppercase tracking-wider text-slate-400 mr-1">Active Tiers:</span>
+                        <span data-domain-tier="math" class="text-[10px] font-black px-2 py-0.5 rounded-full border ${tierPillClass(mathTier)}">Math: ${tierLabel(mathTier)}</span>
+                        <span data-domain-tier="reading" class="text-[10px] font-black px-2 py-0.5 rounded-full border ${tierPillClass(readingTier)}">Reading: ${tierLabel(readingTier)}</span>
+                        <span data-domain-tier="general" class="text-[10px] font-black px-2 py-0.5 rounded-full border ${tierPillClass(generalTier)}">General: ${tierLabel(generalTier)}</span>
+                      </div>
+                      <button
+                        type="button"
+                        data-kid-id="${escapeHtml(h.id)}"
+                        class="kid-reset-adaptive-tiers-btn shrink-0 px-2.5 py-1.5 rounded-lg font-headline text-[10px] font-black bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 hover:border-cyan-400/50 transition-all active:scale-95 cursor-pointer"
+                      >
+                        Reset adaptive tiers
+                      </button>
+                    </div>
+                    ` : ''}
 
                     <!-- 3 Manual Tier Floor Toggle Buttons for this Child -->
                     ${renderToggleGroup({

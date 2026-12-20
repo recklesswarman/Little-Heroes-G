@@ -18,31 +18,42 @@ import { renderAccessibleImage } from '../utils/formFieldHelpers.js';
 // ECharts (about 1 MB) is only needed on the parent analytics screen, so it is downloaded the first time the
 // charts are drawn instead of being part of the app's main script.
 let echartsPromise = null;
+let customEchartsLoader = null;
+
+export function setEchartsLoaderForTest(loader) {
+  customEchartsLoader = typeof loader === 'function' ? loader : null;
+  echartsPromise = null;
+}
+
 export function loadEcharts() {
   if (!echartsPromise) {
-    echartsPromise = Promise.all([
-      import('echarts/core'),
-      import('echarts/charts'),
-      import('echarts/components'),
-      import('echarts/renderers')
-    ]).then(([core, charts, components, renderers]) => {
-      core.use([
-        charts.BarChart,
-        charts.LineChart,
-        charts.HeatmapChart,
-        components.TitleComponent,
-        components.TooltipComponent,
-        components.GridComponent,
-        components.LegendComponent,
-        components.MarkLineComponent,
-        components.MarkPointComponent,
-        components.DataZoomComponent,
-        components.VisualMapComponent,
-        components.AriaComponent,
-        renderers.CanvasRenderer
-      ]);
-      return core;
-    }).catch((err) => {
+    const loaderPromise = customEchartsLoader
+      ? Promise.resolve().then(() => customEchartsLoader())
+      : Promise.all([
+          import('echarts/core'),
+          import('echarts/charts'),
+          import('echarts/components'),
+          import('echarts/renderers')
+        ]).then(([core, charts, components, renderers]) => {
+          core.use([
+            charts.BarChart,
+            charts.LineChart,
+            charts.HeatmapChart,
+            components.TitleComponent,
+            components.TooltipComponent,
+            components.GridComponent,
+            components.LegendComponent,
+            components.MarkLineComponent,
+            components.MarkPointComponent,
+            components.DataZoomComponent,
+            components.VisualMapComponent,
+            components.AriaComponent,
+            renderers.CanvasRenderer
+          ]);
+          return core;
+        });
+
+    echartsPromise = loaderPromise.catch((err) => {
       echartsPromise = null; // try again next time (offline, or a chunk gone after a deploy)
       throw err;
     });
@@ -732,17 +743,75 @@ export function disposeAnalyticsCharts() {
 /**
  * Initializes or refreshes both ECharts instances with responsive observers.
  */
+function renderChartLoadError({ selectedKidId = 'all', timeframe = '7d' } = {}) {
+  if (typeof document === 'undefined') return;
+
+  const containers = [
+    document.getElementById('chart-routine-consistency'),
+    document.getElementById('chart-screentime-balance')
+  ].filter(Boolean);
+
+  const errorPanelHtml = `
+    <div class="analytics-chart-error rounded-2xl border border-rose-500/35 bg-rose-500/5 px-5 py-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4" role="alert">
+      <div class="flex items-start gap-3.5">
+        <div class="w-9 h-9 rounded-full bg-rose-500/15 border border-rose-500/30 flex items-center justify-center text-rose-300 shrink-0 mt-0.5">
+          ${renderIcon('warning', { className: 'text-lg' })}
+        </div>
+        <div>
+          <h4 class="text-sm font-black text-rose-200">Charts could not load right now</h4>
+          <p class="text-xs text-on-surface-variant font-semibold mt-1">Check your connection and retry, or review the daily numbers below.</p>
+        </div>
+      </div>
+      <button type="button" class="analytics-retry-charts-btn min-h-[44px] px-4 py-2.5 rounded-full bg-primary hover:brightness-110 text-on-primary font-headline text-xs font-black transition-all active:scale-95 shrink-0 self-start sm:self-center cursor-pointer">
+        Retry Charts
+      </button>
+    </div>
+  `;
+
+  for (const el of containers) {
+    el.classList?.remove('h-72', 'sm:h-84');
+    el.removeAttribute?.('role');
+    el.innerHTML = errorPanelHtml;
+    const retryBtn = el.querySelector?.('.analytics-retry-charts-btn');
+    if (retryBtn) {
+      retryBtn.addEventListener('click', () => {
+        retryBtn.disabled = true;
+        retryBtn.textContent = 'Retrying...';
+        initAnalyticsCharts({ selectedKidId, timeframe });
+      });
+    }
+  }
+
+  for (const tableKey of ['routine', 'screentime']) {
+    const details = document.querySelector?.(`[data-analytics-table="${tableKey}"]`);
+    if (details) {
+      details.setAttribute?.('open', '');
+      details.open = true;
+    }
+  }
+}
+
 /**
  * Draws (or redraws) both charts. ECharts is downloaded on first use, so this returns a promise; a dispose or a newer
- * call made while it loads wins, and a failed download leaves the chart boxes empty instead of breaking the screen.
+ * call made while it loads wins, and a failed download renders an inline error notice with a retry action and opens
+ * the daily data tables so exact numbers stay readable.
  */
 export function initAnalyticsCharts({ selectedKidId = 'all', timeframe = '7d' } = {}) {
   // Always cleanup prior instances first
   disposeAnalyticsCharts();
   const generation = chartsGeneration;
   return loadEcharts()
-    .then((echarts) => { if (generation === chartsGeneration) drawAnalyticsCharts(echarts, { selectedKidId, timeframe }); })
-    .catch((err) => { console.warn('Analytics charts could not load:', err?.message || err); });
+    .then((echarts) => {
+      if (generation === chartsGeneration) {
+        drawAnalyticsCharts(echarts, { selectedKidId, timeframe });
+      }
+    })
+    .catch((err) => {
+      console.warn('Analytics charts could not load:', err?.message || err);
+      if (generation === chartsGeneration) {
+        renderChartLoadError({ selectedKidId, timeframe });
+      }
+    });
 }
 
 function drawAnalyticsCharts(echarts, { selectedKidId, timeframe }) {
@@ -752,6 +821,12 @@ function drawAnalyticsCharts(echarts, { selectedKidId, timeframe }) {
   const routineEl = document.getElementById('chart-routine-consistency');
   const screenTimeEl = document.getElementById('chart-screentime-balance');
   if (!routineEl || !screenTimeEl) return;
+
+  for (const el of [routineEl, screenTimeEl]) {
+    el.innerHTML = '';
+    el.classList?.add('h-72', 'sm:h-84');
+    el.setAttribute?.('role', 'img');
+  }
 
   // Initialize instances
   routineChartInstance = echarts.init(routineEl, null, { renderer: 'canvas' });
