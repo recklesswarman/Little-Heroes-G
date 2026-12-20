@@ -76,6 +76,10 @@ function clearQuizAdvanceTimeout() {
 }
 
 export function abandonSession() {
+  if (activeCanvasInstance) {
+    activeCanvasInstance.destroy();
+    activeCanvasInstance = null;
+  }
   stopReadAlong();
   clearQuizAdvanceTimeout();
   activeMiniGame = null;
@@ -1067,13 +1071,14 @@ export function attachWorldAdventureMapListeners() {
     selectWorldMapTab(tabEl.getAttribute('data-map-tab'));
   });
 
-  // 2. Initialize 3D Canvas if Island Tab is active
+  // 2. Tear down any previous 3D Canvas before initializing if Island Tab is active
+  if (activeCanvasInstance) {
+    activeCanvasInstance.destroy();
+    activeCanvasInstance = null;
+  }
   if (activeTab === 'island') {
     const canvasElem = document.getElementById('world-adventure-canvas');
     if (canvasElem) {
-      if (activeCanvasInstance) {
-        activeCanvasInstance.destroy();
-      }
       activeCanvasInstance = new WorldAdventureMapCanvas(canvasElem, {
         onWaypointClick: (wp) => {
           selectedModalWaypoint = wp;
