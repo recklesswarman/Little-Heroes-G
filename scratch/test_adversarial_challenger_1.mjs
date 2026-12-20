@@ -342,9 +342,13 @@ test('S3_1: Illustration seed strictly conforms to 31-bit positive integer range
     seeds.add(seed);
   }
 
-  // With N=10000 out of 2.14 billion, collisions are virtually impossible (P < 0.000025)
-  assertEqual(seeds.size, sampleCount, `Expected ${sampleCount} distinct seeds in 10k samples, got ${seeds.size}`);
-  console.log(`    ℹ️ Verified 10,000/10,000 distinct 31-bit integer seeds with zero duplicates.`);
+  // With N=10000 in 2^31 space, P(>=1 collision) ~= 1 - exp(-1e8 / 2^32) ~= 2.3% (birthday paradox),
+  // whereas P(>=4 collisions) < 2e-8. Allow up to 3 collisions while still catching low-entropy RNGs.
+  assert(
+    seeds.size >= sampleCount - 3,
+    `Expected at least ${sampleCount - 3} distinct seeds in 10k samples, got ${seeds.size}`
+  );
+  console.log(`    ℹ️ Verified ${seeds.size}/${sampleCount} distinct 31-bit integer seeds.`);
 });
 
 test('S3_2: generateFullBedtimeStory seed parameter reflection & dynamic fallback', () => {
