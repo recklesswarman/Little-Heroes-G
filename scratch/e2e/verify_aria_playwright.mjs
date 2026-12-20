@@ -179,16 +179,19 @@ async function main() {
   await page.screenshot({ path: '/tmp/aria-dashboard.png', fullPage: false });
   console.log('  ✅ Dashboard BottomNav & TopHeader verified');
 
-  // 3. ShopView: #shop-category-pill-bar (13 .cat-pill-btn)
-  console.log('Checking ShopView (#shop-category-pill-bar)...');
+  // 3. ShopView: #shop-mode-switcher + #shop-category-pill-bar (5 .cat-pill-btn in Digital Gear mode)
+  console.log('Checking ShopView (#shop-mode-switcher & #shop-category-pill-bar)...');
   await page.click('.nav-tab-btn[data-nav-id="shop"]');
-  await page.waitForSelector('#shop-category-pill-bar', { timeout: 15000 });
+  await page.waitForSelector('#shop-mode-switcher', { timeout: 15000 });
   assert.equal(await page.locator('.nav-tab-btn[data-nav-id="shop"]').getAttribute('aria-current'), 'page');
+  await assertNoConflictingAria(page, 'ShopView (Real-Life)');
+  await page.click('#shop-mode-tab-digital');
+  await page.waitForSelector('#shop-category-pill-bar', { timeout: 15000 });
   const pillBar = page.locator('#shop-category-pill-bar');
   assert.equal(await pillBar.getAttribute('role'), 'group');
   assert.ok(await pillBar.getAttribute('aria-label'), 'Shop category pill bar needs aria-label');
   const pills = pillBar.locator('.cat-pill-btn');
-  assert.equal(await pills.count(), 13, 'Expected 13 shop category pills');
+  assert.equal(await pills.count(), 5, 'Expected 5 shop digital filter pills');
   assert.equal(await pillBar.locator('.cat-pill-btn[aria-pressed="true"]').count(), 1);
   await pills.nth(2).click();
   await page.waitForTimeout(200);

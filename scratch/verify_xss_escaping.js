@@ -9,7 +9,7 @@ import { renderTopHeader } from '../src/components/TopHeader.js';
 import { PET_GEAR_CATALOG } from '../src/data/petGearStudioData.js';
 import { renderLandingAuthModal, attachLandingAuthModalListeners } from '../src/components/LandingAuthModal.js';
 import { renderBattleView, attachBattleListeners } from '../src/views/BattleView.js';
-import { renderShopView, attachShopListeners } from '../src/views/ShopView.js';
+import { renderShopView, attachShopListeners, setShopMode, setShopVisibleDigitalCount, resetShopViewState } from '../src/views/ShopView.js';
 import { renderPetSanctuaryView, attachPetSanctuaryListeners } from '../src/views/PetSanctuaryView.js';
 import {
   renderParentPortalView,
@@ -1167,18 +1167,22 @@ console.log('\n--- 14. ShopView escapes and validates cloud-synced realLifeRewar
   });
   store.state.selectedHero = store.state.heroes.find((h) => h.id === 'hero-verifier-1') || store.state.heroes[0];
 
-  const shopHtml = renderShopView();
-  assert(!shopHtml.includes('src="https://example.invalid/x.png" data-src-canary="1"'), 'ShopView rejects attribute-breaking reward.image URLs');
-  assert(!shopHtml.includes('data-src-canary="1"'), 'ShopView does not emit unescaped reward.image canary');
-  assert(!shopHtml.includes(rewardFallbackIconCanary), 'ShopView escapes fallback reward.icon when reward.image is rejected');
-  assert(shopHtml.includes(escapeHtml(rewardFallbackIconCanary)), 'ShopView falls back to escaped reward.icon span when reward.image is rejected');
-  assert(!shopHtml.includes(rewardIconCanary), 'ShopView does not emit raw reward.icon HTML');
-  assert(shopHtml.includes(escapeHtml(rewardIconCanary)), 'ShopView emits escaped reward.icon text');
-  assert(!shopHtml.includes('data-redeem-id="r1" data-id-canary="1"'), 'ShopView escapes reward.id in data-redeem-id');
-  assert(shopHtml.includes(`data-redeem-id="${escapeHtml(rewardIdCanary)}"`), 'ShopView emits escaped data-redeem-id attribute');
-  assert(shopHtml.includes('src="https://example.invalid/valid.png"'), 'ShopView preserves valid https:// reward.image');
-  assert(!shopHtml.includes('javascript:alert(1)'), 'ShopView rejects javascript: reward.image URLs');
+  resetShopViewState();
+  const realLifeShopHtml = renderShopView();
+  assert(!realLifeShopHtml.includes('src="https://example.invalid/x.png" data-src-canary="1"'), 'ShopView rejects attribute-breaking reward.image URLs');
+  assert(!realLifeShopHtml.includes('data-src-canary="1"'), 'ShopView does not emit unescaped reward.image canary');
+  assert(!realLifeShopHtml.includes(rewardFallbackIconCanary), 'ShopView escapes fallback reward.icon when reward.image is rejected');
+  assert(realLifeShopHtml.includes(escapeHtml(rewardFallbackIconCanary)), 'ShopView falls back to escaped reward.icon span when reward.image is rejected');
+  assert(!realLifeShopHtml.includes(rewardIconCanary), 'ShopView does not emit raw reward.icon HTML');
+  assert(realLifeShopHtml.includes(escapeHtml(rewardIconCanary)), 'ShopView emits escaped reward.icon text');
+  assert(!realLifeShopHtml.includes('data-redeem-id="r1" data-id-canary="1"'), 'ShopView escapes reward.id in data-redeem-id');
+  assert(realLifeShopHtml.includes(`data-redeem-id="${escapeHtml(rewardIdCanary)}"`), 'ShopView emits escaped data-redeem-id attribute');
+  assert(realLifeShopHtml.includes('src="https://example.invalid/valid.png"'), 'ShopView preserves valid https:// reward.image');
+  assert(!realLifeShopHtml.includes('javascript:alert(1)'), 'ShopView rejects javascript: reward.image URLs');
 
+  setShopMode('digital');
+  setShopVisibleDigitalCount(200);
+  const shopHtml = renderShopView();
   assert(!shopHtml.includes('data-gear-card-id="w1" data-item-canary="1"'), 'ShopView escapes item.id in data-gear-card-id');
   assert(!shopHtml.includes('data-inspect-id="w1" data-item-canary="1"'), 'ShopView escapes item.id in data-inspect-id');
   assert(!shopHtml.includes('data-buy-gear-id="w1" data-item-canary="1"'), 'ShopView escapes item.id in data-buy-gear-id');
@@ -1278,6 +1282,7 @@ console.log('\n--- 14. ShopView escapes and validates cloud-synced realLifeRewar
   assert(coinsBefore - Number(store.state.selectedHero.coins) === 75, 'The store charges the 75 Coins the Shop showed');
   store.buyDigitalGear = origBuy;
   store.openMysterySurprise = origMystery;
+  resetShopViewState();
 }
 
 console.log('\n--- 15. BedtimeStoryView escapes synced fields, validates image URLs, blocks raw svgArt, and uses safe DOM error fallback ---');

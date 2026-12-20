@@ -3,6 +3,7 @@
 All external Antigravity and Firestore calls are stubbed so CI runs offline
 without production credentials or AI quota.
 """
+
 from __future__ import annotations
 
 import sys
@@ -32,7 +33,9 @@ client = TestClient(main.app)
 @pytest.fixture(autouse=True)
 def _stub_auth(monkeypatch):
     """Stub Firebase ID token and household membership checks for offline route tests."""
-    main.app.dependency_overrides[main.require_authenticated_uid] = lambda: "test_uid_123"
+    main.app.dependency_overrides[main.require_authenticated_uid] = lambda: (
+        "test_uid_123"
+    )
     monkeypatch.setattr(
         main,
         "authorize_household_access",
@@ -176,7 +179,11 @@ def test_parent_report_endpoint(monkeypatch):
 
     res = client.post(
         "/api/rex/parent-report",
-        json={"childName": "Leo", "weekLabel": "Week 12", "metricsSummary": {"quests": 5}},
+        json={
+            "childName": "Leo",
+            "weekLabel": "Week 12",
+            "metricsSummary": {"quests": 5},
+        },
     )
     assert res.status_code == 200
     assert res.json()["standout_milestone"] == "7-day brushing streak"

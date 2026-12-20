@@ -13,7 +13,7 @@ import {
 import { store } from '../src/state/store.js';
 import { renderBottomNav } from '../src/components/BottomNav.js';
 import { renderTopHeader } from '../src/components/TopHeader.js';
-import { renderShopView } from '../src/views/ShopView.js';
+import { renderShopView, setShopMode, resetShopViewState } from '../src/views/ShopView.js';
 import { renderHeroHQView } from '../src/views/HeroHQView.js';
 import { renderWorldAdventureMapView } from '../src/views/WorldAdventureMapView.js';
 import { renderBedtimeStoryView, setupBedtimeStoryListeners } from '../src/views/BedtimeStoryView.js';
@@ -24,6 +24,15 @@ import {
   attachHouseholdLinkModalListeners,
   setHouseholdLinkModalState
 } from '../src/components/HouseholdLinkModal.js';
+import {
+  renderParentStudioContent,
+  setStudioCategoryForTest
+} from '../src/views/ParentStudioView.js';
+import {
+  renderDinoWorkoutView,
+  attachDinoWorkoutListeners,
+  abandonDinoWorkoutIfRunning
+} from '../src/views/DinoWorkoutView.js';
 
 let passed = 0;
 function check(name, fn) {
@@ -229,11 +238,18 @@ check('TopHeader #header-sound-btn exposes role="switch" and aria-checked', () =
   assert.match(html, /id="header-sound-btn"[^>]*role="switch" aria-checked="(true|false)"/);
 });
 
-check('ShopView #shop-category-pill-bar exposes role="group", aria-label, and 13 aria-pressed pills', () => {
+check('ShopView exposes mode switcher tablist and Digital Gear #shop-category-pill-bar with 5 aria-pressed pills', () => {
+  resetShopViewState();
+  const realLifeHtml = renderShopView();
+  assert.match(realLifeHtml, /id="shop-mode-switcher" role="tablist" aria-label="Hero Shop modes"/);
+  assert.match(realLifeHtml, /id="shop-mode-tab-real-life"[^>]*aria-selected="true"/);
+
+  setShopMode('digital');
   const html = renderShopView();
   assert.match(html, /id="shop-category-pill-bar" role="group" aria-label="Shop categories"/);
   const pillMatches = html.match(/class="cat-pill-btn[^"]*"[^>]*aria-pressed="(true|false)"/g) || [];
-  assert.equal(pillMatches.length, 13);
+  assert.equal(pillMatches.length, 5);
+  resetShopViewState();
 });
 
 check('HeroHQView exposes aria-pressed on #hq-toggle-night-btn and role="tablist"/role="tab"/role="tabpanel" in redecorate drawer', () => {
@@ -472,6 +488,179 @@ check('ParentPortalView studio tab exposes role="group", aria-pressed, style, an
   const dyeBtns = html.match(/class="studio-dye-btn[^"]*" style="background-color: [^"]+;" aria-label="[^"]+ dye color"[^>]*aria-pressed="(true|false)"/g) || [];
   assert.ok(dyeBtns.length >= 4, `Expected studio dye swatch toggle buttons with style and aria-label, got ${dyeBtns.length}`);
   setActiveAdminTab('approvals');
+});
+
+check('ParentStudioView migrates all 14 selector and toggle groups to renderToggleGroup / renderToggleButton with pet aria-labels', () => {
+  const prevSpeech = globalThis.window?.SpeechRecognition;
+  if (globalThis.window) {
+    globalThis.window.SpeechRecognition = function MockSpeechRecognition() {};
+  }
+  try {
+    // 1. Gear category: category pills, quick sparks, voice mic, viewport modes, pet buttons, 3D assets, sockets, lighting, dye
+    setStudioCategoryForTest('gear');
+    const gearHtml = renderParentStudioContent();
+    assert.match(gearHtml, /role="group" aria-label="Reward category"/);
+    assert.equal((gearHtml.match(/class="studio-category-pill[^"]*"[^>]*aria-pressed="(true|false)"/g) || []).length, 8);
+    assert.match(gearHtml, /data-category="gear" aria-pressed="true"/);
+
+    assert.match(gearHtml, /role="group" aria-label="Quick Sparks presets"/);
+    assert.ok((gearHtml.match(/class="studio-spark-chip[^"]*"[^>]*aria-pressed="(true|false)"/g) || []).length >= 5);
+
+    assert.match(gearHtml, /id="studio-voice-mic-btn"[^>]*aria-label="[^"]+"[^>]*aria-pressed="false"/);
+
+    assert.match(gearHtml, /role="group" aria-label="Studio viewport mode"/);
+    assert.match(gearHtml, /id="studio-mode-canvas-btn"[^>]*aria-pressed="(true|false)"/);
+    assert.match(gearHtml, /id="studio-mode-concept-btn"[^>]*aria-pressed="false"/);
+    assert.match(gearHtml, /id="studio-mode-modelviewer-btn"[^>]*aria-pressed="(true|false)"/);
+
+    assert.match(gearHtml, /role="group" aria-label="Preview companion pet"/);
+    const petBtns = gearHtml.match(/class="studio-pet-btn[^"]*" aria-label="Preview on [^"]+"[^>]*aria-pressed="(true|false)"><span aria-hidden="true">/g) || [];
+    assert.equal(petBtns.length, 5, `Expected 5 named pet preview toggle buttons with aria-hidden emojis, got ${petBtns.length}`);
+
+    assert.match(gearHtml, /role="group" aria-label="Curated 3D asset models"/);
+    assert.ok((gearHtml.match(/class="studio-3d-asset-card[^"]*"[^>]*aria-pressed="(true|false)"/g) || []).length >= 1);
+
+    assert.match(gearHtml, /role="group" aria-label="Target gear socket"/);
+    assert.equal((gearHtml.match(/class="studio-socket-btn[^"]*"[^>]*aria-pressed="(true|false)"/g) || []).length, 4);
+
+    // 2. Furniture category: room zones
+    setStudioCategoryForTest('furniture');
+    const furnitureHtml = renderParentStudioContent();
+    assert.match(furnitureHtml, /role="group" aria-label="Hero HQ room zone"/);
+    assert.equal((furnitureHtml.match(/class="studio-zone-btn[^"]*"[^>]*aria-pressed="(true|false)"/g) || []).length, 4);
+
+    // 3. Toy category: pet need refills
+    setStudioCategoryForTest('toy');
+    const toyHtml = renderParentStudioContent();
+    assert.match(toyHtml, /role="group" aria-label="Pet need refill"/);
+    assert.equal((toyHtml.match(/class="studio-toy-stat-btn[^"]*"[^>]*aria-pressed="(true|false)"/g) || []).length, 4);
+
+    // 4. Food category: snack themes
+    setStudioCategoryForTest('food');
+    const foodHtml = renderParentStudioContent();
+    assert.match(foodHtml, /role="group" aria-label="Snack flavor theme"/);
+    assert.equal((foodHtml.match(/class="studio-food-theme-btn[^"]*"[^>]*aria-pressed="(true|false)"/g) || []).length, 4);
+
+    // 5. Pet category: companion archetypes
+    setStudioCategoryForTest('pet');
+    const petHtml = renderParentStudioContent();
+    assert.match(petHtml, /role="group" aria-label="Companion archetype"/);
+    assert.equal((petHtml.match(/class="studio-pet-arch-btn[^"]*"[^>]*aria-pressed="(true|false)"/g) || []).length, 6);
+
+    // 6. Boss category: habit domain, dental timer, dental attack
+    setStudioCategoryForTest('boss');
+    const bossHtml = renderParentStudioContent();
+    assert.match(bossHtml, /role="group" aria-label="Boss habit domain"/);
+    assert.equal((bossHtml.match(/class="studio-boss-domain-btn[^"]*"[^>]*aria-pressed="(true|false)"/g) || []).length, 4);
+    assert.match(bossHtml, /role="group" aria-label="Dental battle duration"/);
+    assert.equal((bossHtml.match(/class="studio-boss-duration-btn[^"]*"[^>]*aria-pressed="(true|false)"/g) || []).length, 3);
+    assert.match(bossHtml, /role="group" aria-label="Boss dental attack type"/);
+    assert.equal((bossHtml.match(/class="studio-boss-attack-btn[^"]*"[^>]*aria-pressed="(true|false)"/g) || []).length, 2);
+
+    // 7. World Stash category: world mode and landmark archetypes
+    setStudioCategoryForTest('world_stash');
+    const worldHtml = renderParentStudioContent();
+    assert.match(worldHtml, /role="group" aria-label="3D island configuration mode"/);
+    assert.equal((worldHtml.match(/class="studio-world-mode-btn[^"]*"[^>]*aria-pressed="(true|false)"/g) || []).length, 2);
+    assert.match(worldHtml, /role="group" aria-label="3D landmark archetype"/);
+    assert.ok((worldHtml.match(/class="studio-landmark-arch-btn[^"]*"[^>]*aria-pressed="(true|false)"/g) || []).length >= 4);
+  } finally {
+    setStudioCategoryForTest('gear');
+    if (globalThis.window) {
+      if (prevSpeech === undefined) delete globalThis.window.SpeechRecognition;
+      else globalThis.window.SpeechRecognition = prevSpeech;
+    }
+  }
+});
+
+check('DinoWorkoutView exposes ARIA states on all 5 control groups, names completed steps, and updates #btn-pause-resume in place', () => {
+  const scheduled = new Map();
+  let nextId = 1;
+  const origSetInterval = globalThis.setInterval;
+  const origClearInterval = globalThis.clearInterval;
+  globalThis.setInterval = (fn) => {
+    const id = nextId++;
+    scheduled.set(id, fn);
+    return id;
+  };
+  globalThis.clearInterval = (id) => {
+    scheduled.delete(id);
+  };
+
+  try {
+    abandonDinoWorkoutIfRunning();
+    let html = renderDinoWorkoutView();
+
+    // 1. Mode toggle group
+    assert.match(html, /role="group" aria-label="Workout mode"/);
+    assert.match(html, /id="btn-mode-circuit"[^>]*aria-pressed="true"/);
+    assert.match(html, /id="btn-mode-practice"[^>]*aria-pressed="false"/);
+
+    // 2. Circuit step dots (initial step 1 current)
+    assert.match(html, /role="group" aria-label="Circuit workout steps"/);
+    assert.match(html, /data-index="0"[^>]*aria-current="step"[^>]*aria-label="Move 1: [^"]+, current move"/);
+
+    // 3. Duration tier toggle group
+    assert.match(html, /role="group" aria-label="Workout Duration Tier"/);
+    assert.equal((html.match(/class="duration-tier-btn[^"]*"[^>]*aria-pressed="(true|false)"/g) || []).length, 3);
+
+    // Jump to Move 3 and verify Move 1 & 2 expose completed aria-label alongside check icon
+    document.body.setMockHtml(html);
+    attachDinoWorkoutListeners();
+    document.querySelector('.circuit-step-dot[data-index="2"]').click();
+    html = renderDinoWorkoutView();
+    assert.match(html, /data-index="0"[^>]*aria-label="Move 1: [^"]+, completed"/);
+    assert.match(html, /data-index="1"[^>]*aria-label="Move 2: [^"]+, completed"/);
+    assert.match(html, /data-index="2"[^>]*aria-current="step"[^>]*aria-label="Move 3: [^"]+, current move"/);
+
+    // 4. Switch to Practice mode and verify practice move chips
+    document.body.setMockHtml(html);
+    attachDinoWorkoutListeners();
+    document.getElementById('btn-mode-practice').click();
+    html = renderDinoWorkoutView();
+    assert.match(html, /id="btn-mode-practice"[^>]*aria-pressed="true"/);
+    assert.match(html, /role="group" aria-label="Practice workout moves"/);
+    assert.equal((html.match(/class="practice-select-btn[^"]*"[^>]*aria-pressed="(true|false)"/g) || []).length, 8);
+
+    // 5. Pause/Resume button in-place aria-pressed updates on pause, resume, and restart
+    assert.match(html, /id="btn-pause-resume"[^>]*aria-pressed="false"/);
+    document.body.setMockHtml(html);
+    attachDinoWorkoutListeners();
+    document.getElementById('btn-start-workout').click();
+    // Advance ready countdown: 3 -> 2 -> 1 -> GO! -> active
+    for (let i = 0; i < 4; i++) {
+      for (const [id, fn] of Array.from(scheduled.entries())) {
+        if (scheduled.has(id)) fn();
+      }
+    }
+    const pauseBtn = document.getElementById('btn-pause-resume');
+    assert.equal(pauseBtn.getAttribute('aria-pressed'), 'false');
+    assert.ok(scheduled.size > 0, 'Expected active workout timer interval');
+
+    pauseBtn.click();
+    assert.equal(pauseBtn.getAttribute('aria-pressed'), 'true');
+    assert.ok(scheduled.size > 0, 'Pausing must keep the live timer interval attached');
+
+    pauseBtn.click();
+    assert.equal(pauseBtn.getAttribute('aria-pressed'), 'false');
+
+    pauseBtn.click();
+    assert.equal(pauseBtn.getAttribute('aria-pressed'), 'true');
+    document.getElementById('btn-repeat-move').click();
+    assert.equal(pauseBtn.getAttribute('aria-pressed'), 'false', 'Restarting move must reset aria-pressed to false');
+    assert.ok(scheduled.size > 0, 'Restarting move must maintain an active timer interval');
+
+    // Return to circuit mode for clean state
+    abandonDinoWorkoutIfRunning();
+    document.body.setMockHtml(renderDinoWorkoutView());
+    attachDinoWorkoutListeners();
+    document.getElementById('btn-mode-circuit').click();
+    abandonDinoWorkoutIfRunning();
+  } finally {
+    abandonDinoWorkoutIfRunning();
+    globalThis.setInterval = origSetInterval;
+    globalThis.clearInterval = origClearInterval;
+  }
 });
 
 console.log(`\n✅ All ${passed} ARIA unit checks passed!\n`);
