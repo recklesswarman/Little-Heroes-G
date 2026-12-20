@@ -276,7 +276,9 @@ function init() {
     }
   });
 
-  $('file-input').addEventListener('change', async e => {
+  const fileInput = $('file-input');
+  $('file-upload-btn')?.addEventListener('click', () => fileInput?.click());
+  fileInput.addEventListener('change', async e => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;

@@ -49,14 +49,26 @@ export const MATH_SIM_STANDARDS = Object.freeze({
 
 export const LETTER_SOUNDS_STANDARDS = Object.freeze(['RF.K.1.d', 'RF.K.3.a']);
 
+function normalizeTimestamp(val) {
+  const n = Number(val);
+  return Number.isFinite(n) && n > 0 ? Math.trunc(n) : 0;
+}
+
 export function createEmptyHeroProgress() {
   return {
     autoAdaptive: true,
+    autoAdaptiveUpdatedAt: 0,
     tiers: {
       math: null,
       reading: null,
       general: null
     },
+    tierStamps: {
+      math: 0,
+      reading: 0,
+      general: 0
+    },
+    tiersResetAt: 0,
     skills: {},
     games: {},
     labs: {
@@ -70,13 +82,21 @@ export function normalizeHeroProgress(raw) {
   const base = createEmptyHeroProgress();
   if (!raw || typeof raw !== 'object') return base;
   const rawTiers = raw.tiers && typeof raw.tiers === 'object' ? raw.tiers : {};
+  const rawTierStamps = raw.tierStamps && typeof raw.tierStamps === 'object' ? raw.tierStamps : {};
   return {
     autoAdaptive: raw.autoAdaptive === undefined ? true : Boolean(raw.autoAdaptive),
+    autoAdaptiveUpdatedAt: normalizeTimestamp(raw.autoAdaptiveUpdatedAt),
     tiers: {
       math: normalizeTier(rawTiers.math),
       reading: normalizeTier(rawTiers.reading),
       general: normalizeTier(rawTiers.general)
     },
+    tierStamps: {
+      math: normalizeTimestamp(rawTierStamps.math),
+      reading: normalizeTimestamp(rawTierStamps.reading),
+      general: normalizeTimestamp(rawTierStamps.general)
+    },
+    tiersResetAt: normalizeTimestamp(raw.tiersResetAt),
     skills: raw.skills && typeof raw.skills === 'object' ? { ...raw.skills } : {},
     games: raw.games && typeof raw.games === 'object' ? { ...raw.games } : {},
     labs: {
@@ -86,12 +106,14 @@ export function normalizeHeroProgress(raw) {
   };
 }
 
-export function recordDomainTier(profile, domain, tier) {
+export function recordDomainTier(profile, domain, tier, now = Date.now()) {
   const p = normalizeHeroProgress(profile);
   const validTier = normalizeTier(tier);
   if (!validTier) return p;
   const domainKey = normalizeDomain(domain);
+  const ts = normalizeTimestamp(now) || Date.now();
   p.tiers[domainKey] = validTier;
+  p.tierStamps[domainKey] = ts;
   return p;
 }
 
