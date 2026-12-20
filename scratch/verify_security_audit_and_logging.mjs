@@ -13,6 +13,14 @@ import { readFileSync } from 'node:fs';
 import { logSecurityEvent, createRateLimitHandler, hashIp, sanitizeDetails, resetSecurityLogThrottleForTest } from '../server/securityLogger.js';
 import { createMealsHandlers } from '../server/mealsService.js';
 import { isRateLimited, handleChatRequest, handleGeminiLiveUpgrade } from '../server/geminiService.js';
+import { verifyParentAuthorization, createNetGuardService } from '../server/netGuardService.js';
+import { createApiCors } from '../server/corsPolicy.js';
+import { createRexRelay } from '../server/rexAgyRelay.js';
+import { verifyCalendarMemberRequest, createCalendarService } from '../server/calendarService.js';
+import { createFridgeHandler } from '../server/fridgeService.js';
+import { createLocalAiHandlers } from '../server/localAiService.js';
+import { handleVoiceSttRequest } from '../server/voiceLabService.js';
+import { createStoryAudioService } from '../server/storyAudioService.js';
 import worker from '../cloudflare-worker/worker.js';
 
 let failed = 0;
@@ -360,6 +368,260 @@ await check('cloudflare-worker/worker.js emits structured JSON via console.warn 
   assert.equal(parsed429.statusCode, 429);
   assert.equal(parsed429.reason, 'worker_rate_limit');
   assert.equal(parsed429.callerIpMasked, '203.0.x.x');
+});
+
+await check('netGuardService emits throttled security logs for all 401 and 403 paths without leaking secrets', async () => {
+  resetSecurityLogThrottleForTest();
+  const SECRET_TOKEN = 'netguard-secret-jwt-999999999999';
+  const PUBLIC_IP = '203.0.113.88';
+  const makeReq = (headers = {}) => ({
+    method: 'POST',
+    originalUrl: '/api/netguard',
+    headers: { 'x-forwarded-for': PUBLIC_IP, ...headers },
+    socket: { remoteAddress: '127.0.0.1' }
+  });
+
+  const logs = await captureStderr(async () => {
+    // 1. Invalid household code -> 403
+    let r = await verifyParentAuthorization({ req: makeReq(), householdCode: 'x' });
+    assert.equal(r.status, 403);
+    // Repeat immediately -> throttled
+    await verifyParentAuthorization({ req: makeReq(), householdCode: 'x' });
+
+    // 2. Missing Admin SDK -> 403
+    r = await verifyParentAuthorization({
+      req: makeReq(),
+      householdCode: 'FAM01',
+      getAdminAuthImpl: () => null,
+      getAdminDbImpl: () => null
+    });
+    assert.equal(r.status, 403);
+
+    const mockDb = (opts = {}) => ({
+      collection: () => ({
+        doc: () => ({
+          get: async () => (opts.missingHousehold ? { exists: false } : { exists: true, data: () => ({ revokedUids: opts.revoked ? ['u1'] : [] }) }),
+          collection: (sub) => ({
+            doc: () => ({
+              get: async () => {
+                if (sub === 'members') return { exists: opts.member !== false };
+                if (sub === 'parent_sessions') {
+                  if (opts.expiredSession) return { exists: true, data: () => ({ expiresAt: 1000 }) };
+                  return { exists: false };
+                }
+                return { exists: false };
+              }
+            })
+          })
+        })
+      })
+    });
+
+    // 3. Missing parent token -> 401
+    r = await verifyParentAuthorization({
+      req: makeReq(),
+      householdCode: 'FAM01',
+      getAdminAuthImpl: () => ({ verifyIdToken: async () => ({ uid: 'u1' }) }),
+      getAdminDbImpl: () => mockDb()
+    });
+    assert.equal(r.status, 401);
+
+    // 4. Invalid parent token -> 401
+    r = await verifyParentAuthorization({
+      req: makeReq({ authorization: `Bearer ${SECRET_TOKEN}` }),
+      householdCode: 'FAM01',
+      getAdminAuthImpl: () => ({ verifyIdToken: async () => { throw new Error('bad'); } }),
+      getAdminDbImpl: () => mockDb()
+    });
+    assert.equal(r.status, 401);
+
+    // 5. Empty token uid -> 401
+    r = await verifyParentAuthorization({
+      req: makeReq({ authorization: `Bearer ${SECRET_TOKEN}` }),
+      householdCode: 'FAM01',
+      getAdminAuthImpl: () => ({ verifyIdToken: async () => ({ uid: '' }) }),
+      getAdminDbImpl: () => mockDb()
+    });
+    assert.equal(r.status, 401);
+
+    // 6. Revoked uid / non-member -> 403
+    r = await verifyParentAuthorization({
+      req: makeReq({ authorization: `Bearer ${SECRET_TOKEN}` }),
+      householdCode: 'FAM01',
+      getAdminAuthImpl: () => ({ verifyIdToken: async () => ({ uid: 'u1' }) }),
+      getAdminDbImpl: () => mockDb({ revoked: true })
+    });
+    assert.equal(r.status, 403);
+
+    // 7. Missing / expired parent session -> 403
+    r = await verifyParentAuthorization({
+      req: makeReq({ authorization: `Bearer ${SECRET_TOKEN}` }),
+      householdCode: 'FAM01',
+      now: () => 5000,
+      getAdminAuthImpl: () => ({ verifyIdToken: async () => ({ uid: 'u1' }) }),
+      getAdminDbImpl: () => mockDb({ expiredSession: true })
+    });
+    assert.equal(r.status, 403);
+
+    // 8 & 9. handleRequest off-network and unknown household -> 403
+    const svc = createNetGuardService({
+      env: { PIHOLE_URL: 'http://127.0.0.1:8080', HOUSEHOLD_CODES: 'FAM01' }
+    });
+    const resOffNet = makeMockRes();
+    await svc.handleRequest(
+      { ...makeReq(), body: { action: 'status', householdCode: 'FAM01' } },
+      resOffNet
+    );
+    assert.equal(resOffNet.statusCode, 403);
+
+    const resUnknownHh = makeMockRes();
+    await svc.handleRequest(
+      { method: 'POST', originalUrl: '/api/netguard', headers: {}, socket: { remoteAddress: '192.168.1.50' }, body: { action: 'status', householdCode: 'OTHER99' } },
+      resUnknownHh
+    );
+    assert.equal(resUnknownHh.statusCode, 403);
+  });
+
+  const parsed = logs.map((l) => JSON.parse(l)).filter((e) => e.category === 'security');
+  const reasons = new Set(parsed.map((e) => e.reason));
+  for (const expected of [
+    'invalid_household_code',
+    'admin_sdk_unavailable',
+    'missing_parent_token',
+    'invalid_parent_token',
+    'empty_token_uid',
+    'revoked_uid',
+    'parent_session_expired',
+    'off_family_network',
+    'unknown_household'
+  ]) {
+    assert.ok(reasons.has(expected), `expected netguard security log reason ${expected}`);
+  }
+  assert.equal(
+    parsed.filter((e) => e.reason === 'invalid_household_code').length,
+    1,
+    'repeated invalid_household_code from same IP must be throttled'
+  );
+  const combined = logs.join('\n');
+  assert.ok(!combined.includes(SECRET_TOKEN), 'netguard logs must never leak bearer token');
+  assert.ok(!combined.includes(PUBLIC_IP), 'netguard logs must never leak raw IP');
+});
+
+await check('corsPolicy, rexAgyRelay, calendarService, fridgeService, localAiService, voiceLabService, and storyAudioService emit throttled security logs', async () => {
+  resetSecurityLogThrottleForTest();
+  const IP = '198.51.100.201';
+  const makeMockResWithEnd = () => {
+    const r = makeMockRes();
+    r.end = () => r;
+    return r;
+  };
+  const offNetReq = (url, method = 'POST', extraHeaders = {}, body = {}) => ({
+    method,
+    url,
+    originalUrl: url,
+    path: url.replace(/^\/api/, ''),
+    headers: { 'x-forwarded-for': IP, ...extraHeaders },
+    socket: { remoteAddress: '127.0.0.1' },
+    body,
+    params: { id: 'abc123' }
+  });
+
+  const logs = await captureStderr(async () => {
+    // 1. corsPolicy disallowed OPTIONS preflight + throttle
+    const cors = createApiCors({ env: {} });
+    const rCors1 = makeMockResWithEnd();
+    cors(offNetReq('/api/netguard', 'OPTIONS', { origin: 'https://evil.example' }), rCors1, () => {});
+    assert.equal(rCors1.statusCode, 403);
+    const rCors2 = makeMockResWithEnd();
+    cors(offNetReq('/api/netguard', 'OPTIONS', { origin: 'https://evil.example' }), rCors2, () => {});
+    assert.equal(rCors2.statusCode, 403);
+
+    // 2. rexAgyRelay 401 missing auth + throttle
+    const relay = createRexRelay({ env: {} });
+    const rRex1 = makeMockRes();
+    await relay(offNetReq('/chat', 'POST'), rRex1, () => {});
+    assert.equal(rRex1.statusCode, 401);
+    const rRex2 = makeMockRes();
+    await relay(offNetReq('/chat', 'POST'), rRex2, () => {});
+    assert.equal(rRex2.statusCode, 401);
+
+    // 3. calendarService empty_token_uid (401), off_family_network (403), unknown_household (403)
+    const calEmpty = await verifyCalendarMemberRequest(
+      offNetReq('/api/calendar/plan', 'POST', { authorization: 'Bearer tok' }),
+      'FAM01',
+      { getAdminDbImpl: async () => ({}), verifyIdTokenImpl: async () => ({ uid: '' }) }
+    );
+    assert.equal(calEmpty.status, 401);
+    const calSvc = createCalendarService({
+      env: { GOOGLE_CALENDAR_ICS_URL: 'https://calendar.example/basic.ics', HOUSEHOLD_CODES: 'FAM01' }
+    });
+    const rCalOff = makeMockRes();
+    await calSvc.handleLocalRelayRequest(offNetReq('/api/local/calendar', 'POST'), rCalOff);
+    assert.equal(rCalOff.statusCode, 403);
+    const rCalUnknown = makeMockRes();
+    await calSvc.handleLocalRelayRequest(
+      { method: 'POST', originalUrl: '/api/local/calendar', headers: {}, socket: { remoteAddress: '192.168.1.50' }, body: { householdCode: 'BAD99' } },
+      rCalUnknown
+    );
+    assert.equal(rCalUnknown.statusCode, 403);
+
+    // 4. fridgeService 403 off-network
+    const fridge = createFridgeHandler({ env: { HOUSEHOLD_CODES: 'FAM01' } });
+    const rFridge = makeMockRes();
+    await fridge(offNetReq('/api/fridge/snapshot', 'GET'), rFridge);
+    assert.equal(rFridge.statusCode, 403);
+
+    // 5. localAiService 403 off-network
+    const localAi = createLocalAiHandlers({ env: {} });
+    const rLocalAi = makeMockRes();
+    await localAi.handleTts(offNetReq('/api/local/tts', 'POST', {}, { text: 'hello' }), rLocalAi);
+    assert.equal(rLocalAi.statusCode, 403);
+
+    // 6. voiceLabService 403 off-network
+    const rVoice = makeMockRes();
+    await handleVoiceSttRequest(offNetReq('/api/voice/stt', 'POST'), rVoice, { env: {} });
+    assert.equal(rVoice.statusCode, 403);
+
+    // 7. storyAudioService 403 on handleRequest and handleAudio
+    const storyAudio = createStoryAudioService({ env: {} });
+    const rStory1 = makeMockRes();
+    await storyAudio.handleRequest(offNetReq('/api/local/story-audio', 'POST', {}, { text: 'hi' }), rStory1);
+    assert.equal(rStory1.statusCode, 403);
+    const rStory2 = makeMockRes();
+    await storyAudio.handleAudio(offNetReq('/api/local/story-audio/abc.wav', 'GET'), rStory2);
+    assert.equal(rStory2.statusCode, 403);
+  });
+
+  const events = logs.map((l) => JSON.parse(l)).filter((e) => e.category === 'security');
+  assert.equal(events.filter((e) => e.event === 'origin_blocked').length, 1, 'cors origin_blocked must be emitted once and throttled');
+  assert.equal(events.find((e) => e.event === 'origin_blocked').reason, 'disallowed_origin');
+  assert.equal(events.filter((e) => e.event === 'rex_relay_auth_rejected').length, 1, 'rex_relay_auth_rejected must be emitted once and throttled');
+  assert.ok(events.some((e) => e.event === 'calendar_auth_rejected' && e.reason === 'empty_token_uid'));
+  assert.ok(events.some((e) => e.event === 'calendar_auth_rejected' && e.reason === 'off_family_network'));
+  assert.ok(events.some((e) => e.event === 'calendar_auth_rejected' && e.reason === 'unknown_household'));
+  assert.ok(events.some((e) => e.event === 'fridge_access_rejected' && e.statusCode === 403));
+  assert.ok(events.some((e) => e.event === 'local_ai_access_rejected' && e.statusCode === 403));
+  assert.ok(events.some((e) => e.event === 'voice_lab_access_rejected' && e.statusCode === 403));
+  assert.equal(events.filter((e) => e.event === 'story_audio_access_rejected').length, 1, 'story_audio_access_rejected must be throttled across handleRequest & handleAudio');
+  assert.ok(!logs.join('\n').includes(IP), 'no raw IP may appear in any Express security log');
+});
+
+await check('scripts/ledger/monitoring/security-alert-policy.json validates cleanly and covers critical security alerts', async () => {
+  const raw = readFileSync('scripts/ledger/monitoring/security-alert-policy.json', 'utf8');
+  const policy = JSON.parse(raw);
+  assert.ok(policy.displayName && typeof policy.displayName === 'string');
+  assert.equal(policy.enabled, true);
+  assert.equal(policy.combiner, 'OR');
+  assert.equal(policy.documentation?.mimeType, 'text/markdown');
+  assert.ok(policy.documentation?.content?.includes('Operator Triage'), 'policy must include operator triage runbook');
+  assert.ok(Array.isArray(policy.conditions) && policy.conditions.length >= 1);
+  const filter = policy.conditions[0]?.conditionMatchedLog?.filter || '';
+  assert.ok(filter.includes('passkey_clone_detected'), 'filter must cover passkey_clone_detected');
+  assert.ok(filter.includes('security_audit_write_failed'), 'filter must cover security_audit_write_failed');
+  assert.ok(filter.includes('just_locked'), 'filter must cover PIN/passkey lockouts');
+  assert.ok(filter.includes('category="security"'), 'filter must scope to category="security"');
+  assert.ok(policy.alertStrategy?.notificationRateLimit?.period, 'policy must set notificationRateLimit');
+  assert.ok(policy.alertStrategy?.autoClose, 'policy must set autoClose');
 });
 
 if (failed > 0) {

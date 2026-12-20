@@ -164,7 +164,7 @@ export function createPictureCheckHandler(adapters = {}) {
 }
 
 /**
- * Factory for POST /api/rex/bedtime-story and /api/gemini/bedtime-story.
+ * Factory for POST /api/gemini/bedtime-story.
  * Generates a single chapter or full 4-chapter bedtime story with procedural fallback
  * and offline error recovery.
  */

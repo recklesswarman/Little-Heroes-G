@@ -8,8 +8,8 @@ export default defineTool({
     "Poll CI and CodeQL check runs for a specific commit SHA until the Little-Heroes-G gate policy evaluates to green or failed (ignores Analyze (swift):CANCELLED and opt-in preview failures).",
   inputSchema: z.object({
     headSha: z.string().min(7),
-    timeoutMinutes: z.number().int().min(1).max(30).default(15),
-    pollSeconds: z.number().int().min(10).max(120).default(30),
+    timeoutMinutes: z.number().int().min(1).max(3).default(3),
+    pollSeconds: z.number().int().min(10).max(60).default(20),
   }),
   async execute({ headSha, timeoutMinutes, pollSeconds }) {
     const deadline = Date.now() + timeoutMinutes * 60 * 1000;

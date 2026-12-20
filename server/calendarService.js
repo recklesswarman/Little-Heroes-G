@@ -16,10 +16,12 @@ import { householdCodesFromEnv } from './householdReader.js';
 import { isFamilyNetworkRequest, hasValidRelayToken } from './localAiService.js';
 import { getPiRelayConfig } from './piRelayService.js';
 import { getMemberCheckAdminAuth, getMemberCheckAdminDb } from './adminFirestore.js';
+import { logger as serviceLogger } from './logger.js';
 import {
   extractBearerToken,
   normalizeHouseholdCode,
   isVerifiedHouseholdMember,
+  logMemberAuthRejection,
   verifyHouseholdMemberRequest
 } from './memberAuth.js';
 import { weatherService as defaultWeather } from './weatherService.js';
@@ -53,6 +55,13 @@ export function isKnownHouseholdCode(code, env = process.env) {
   const clean = normalizeHouseholdCode(code);
   if (!clean) return false;
   return householdCodesFromEnv(env).some((c) => sameText(c, clean));
+}
+
+function logCalendarAuthRejection(req, statusCode, reason) {
+  logMemberAuthRejection(req, statusCode, reason, {
+    eventPrefix: 'calendar_auth',
+    defaultRoute: '/api/calendar/plan'
+  });
 }
 
 /**
@@ -200,11 +209,12 @@ export function createCalendarService({
     });
   }
 
-  async function serveLocalPlan(body, res) {
+  async function serveLocalPlan(req, body, res) {
     const days = Math.max(1, Math.min(14, Number(body.days) || 7));
     const heroes = sanitizeHeroes(body.heroes);
     const month = body.month === true;
     if (!isKnownHouseholdCode(body.householdCode, env)) {
+      logCalendarAuthRejection(req, 403, 'unknown_household');
       return res.status(403).json({ error: 'Unknown household', configured: false });
     }
     try {
@@ -258,7 +268,7 @@ export function createCalendarService({
       }
     }
 
-    return serveLocalPlan(body, res);
+    return serveLocalPlan(req, body, res);
   }
 
   /**
@@ -269,6 +279,7 @@ export function createCalendarService({
   async function handleLocalRelayRequest(req, res) {
     res.setHeader('Cache-Control', 'no-store');
     if (!(isFamilyNetworkRequest(req) || hasValidRelayToken(req, env))) {
+      logCalendarAuthRejection(req, 403, 'off_family_network');
       return res.status(403).json({ error: 'The family calendar is only available on the family network', configured: false });
     }
     const { icsUrl } = getCalendarConfig(env);
@@ -276,7 +287,7 @@ export function createCalendarService({
       return res.json({ configured: false, events: [], prepTasks: [] });
     }
     const body = req.body && typeof req.body === 'object' ? req.body : {};
-    return serveLocalPlan(body, res);
+    return serveLocalPlan(req, body, res);
   }
 
   return { loadEvents, plan, handlePlanRequest, handleLocalRelayRequest };

@@ -373,7 +373,7 @@ await test('functions/src/voiceApi.ts enforces exact-origin CORS allowlist and F
     assert.equal(goodCors.headers.get('access-control-allow-origin'), 'https://little-heroes-quest-8842.web.app');
 
     // Unauthenticated POSTs return 401
-    for (const route of ['/api/gemini/picture-check', '/api/rex/bedtime-story', '/api/gemini/bedtime-story']) {
+    for (const route of ['/api/gemini/picture-check', '/api/gemini/bedtime-story']) {
       const r = await fetch(`${baseUrl}${route}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Origin: 'https://untrusted.invalid' },
@@ -422,7 +422,7 @@ await test('functions/src/voiceApi.ts enforces exact-origin CORS allowlist and F
     const rlSrv = http.createServer(rlApp);
     await new Promise((resolve) => rlSrv.listen(0, '127.0.0.1', resolve));
     try {
-      const rlUrl = `http://127.0.0.1:${rlSrv.address().port}/api/rex/bedtime-story`;
+      const rlUrl = `http://127.0.0.1:${rlSrv.address().port}/api/gemini/bedtime-story`;
       for (let i = 0; i < 20; i += 1) {
         const res = await fetch(rlUrl, {
           method: 'POST',

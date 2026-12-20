@@ -2,6 +2,8 @@
 // server's /api routes cross-origin. Only these exact origins are allowed; every other
 // site gets no CORS headers, so browsers block it. Override with CORS_ALLOWED_ORIGINS
 // (comma separated). Same-origin requests (the Pi, App Hosting) need none of this.
+import { getClientIp, logSecurityEvent, shouldLogSecurityEvent } from './securityLogger.js';
+
 export const DEFAULT_ALLOWED_ORIGINS = Object.freeze([
   'https://recklesswarman.github.io',
   'https://little-heroes-quest-8842.web.app',
@@ -51,6 +53,21 @@ export function createApiCors({ env = process.env } = {}) {
       res.setHeader('Access-Control-Max-Age', '600');
     }
     if (req.method === 'OPTIONS') {
+      if (!ok) {
+        const ip = getClientIp(req);
+        const reason = origin ? 'disallowed_origin' : 'missing_origin';
+        if (shouldLogSecurityEvent(`cors|${reason}|${ip}`)) {
+          logSecurityEvent({
+            service: 'little-heroes-server',
+            event: 'origin_blocked',
+            route: req?.originalUrl || req?.url || path || '/',
+            method: 'OPTIONS',
+            statusCode: 403,
+            ip,
+            reason
+          });
+        }
+      }
       return res.status(ok ? 204 : 403).end();
     }
     return next();

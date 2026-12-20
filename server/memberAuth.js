@@ -53,7 +53,7 @@ export async function isVerifiedHouseholdMember(db, householdCode, uid) {
   return !(Array.isArray(revokedUids) && revokedUids.includes(cleanUid));
 }
 
-function logMemberAuthRejection(req, statusCode, reason, { eventPrefix = 'member_auth', defaultRoute = '/api' } = {}) {
+export function logMemberAuthRejection(req, statusCode, reason, { eventPrefix = 'member_auth', defaultRoute = '/api' } = {}) {
   const ip = getClientIp(req);
   if (!shouldLogSecurityEvent(`${eventPrefix}|${reason}|${ip}`)) return;
   logSecurityEvent({
@@ -128,6 +128,7 @@ export async function verifyHouseholdMemberRequest(
 
   const uid = String(decoded?.uid || '').trim();
   if (!uid) {
+    logMemberAuthRejection(req, 401, 'empty_token_uid', { eventPrefix, defaultRoute });
     return { ok: false, status: 401, error: 'Invalid authentication token' };
   }
 

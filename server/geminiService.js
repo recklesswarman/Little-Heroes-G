@@ -1188,7 +1188,7 @@ export const handlePictureCheckRequest = createPictureCheckHandler({
 });
 
 /**
- * POST /api/rex/bedtime-story and /api/gemini/bedtime-story.
+ * POST /api/gemini/bedtime-story.
  * Generates structured 4-chapter bedtime story chapters with plot-coherent sceneDescriptor
  * via shared/storyEngine/httpHandlers.js with lazy @google/genai loading and body.apiKey support.
  */
