@@ -25,6 +25,7 @@
     #talk-btn { background: linear-gradient(90deg,#10b981,#06b6d4); color:#04131a; font-size:18px; padding:18px; touch-action:none; user-select:none; }
     #talk-btn.recording { background: #b91c1c; color:#fff; }
     button:disabled { opacity:.5; cursor:default; }
+    :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; box-shadow: 0 0 0 2px var(--bg); }
     .row { display:flex; gap:8px; }
     .row input[type=text] { flex:1; min-width:0; font:inherit; padding:10px 12px; border-radius:12px; border:1px solid var(--line); background:#0b1220; color:var(--text); }
     .secondary { background:#1e293b; color:var(--text); }
@@ -62,9 +63,8 @@
       <button type="button" id="talk-btn" aria-pressed="false">Hold to talk to Rex</button>
       <p class="muted">Keep it short: recordings stop by themselves after 10 seconds.</p>
       <div class="row">
-        <label class="secondary" style="border-radius:14px;padding:10px 14px;font-weight:700;cursor:pointer;">
-          Upload a recording <input type="file" id="file-input" accept="audio/*" capture hidden />
-        </label>
+        <button type="button" id="file-upload-btn" data-file-trigger-for="file-input" class="secondary">Upload a recording</button>
+        <input type="file" id="file-input" accept="audio/*" capture hidden aria-hidden="true" tabindex="-1" />
       </div>
       <div class="row">
         <label for="text-input" class="sr-only">Type a message to Rex</label>
