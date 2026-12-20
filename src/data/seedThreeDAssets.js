@@ -4,6 +4,10 @@ const model = (path) => resolvePublicAssetUrl(`models/${path}.glb`);
 const thumb = (path) => resolvePublicAssetUrl(`assets/rewards/seed/models/${path}.webp`);
 export const KENNEY_CREDIT = { author: 'Kenney', license: 'CC0', sourceUrl: 'https://kenney.nl' };
 
+// Real models added 2026-11 (CC0 packs by Kenney). Kept in a small module so
+// seedItems2026.js can reference them without pulling the full deferred
+// threeDAssetCatalog.js into the cold-start main entry chunk.
+
 // Weapons: foam-dart style blasters, no realistic guns.
 export const SEED_FOAM_BLASTER_ASSETS = [
   ['weapon_foam_blaster_a', 'blaster-a', 'Splash Foam Blaster', 'A cyan foam-dart blaster. Safe, loud and very splashy.', 1.2, 50],

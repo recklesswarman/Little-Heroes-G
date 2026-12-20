@@ -339,10 +339,23 @@ class BedtimeStoryRequest(BaseModel):
     pastTitles: list[str] = Field(default_factory=list)
 
 
+class ParentReportHero(BaseModel):
+    name: str = "Little Hero"
+    level: int = 1
+    points: int = 0
+    coins: int = 0
+    streak: int = 0
+    gameDifficulty: str = "medium"
+    readingLevel: str = "early"
+    interests: list[str] = Field(default_factory=list)
+    focusHabits: list[str] = Field(default_factory=list)
+
+
 class ParentReportRequest(BaseModel):
     childName: str = "The Little Heroes Household"
     weekLabel: str = "This Week"
     metricsSummary: dict[str, Any] = Field(default_factory=dict)
+    heroes: list[ParentReportHero] = Field(default_factory=list)
 
 
 class ProactiveCheckinRequest(BaseModel):
@@ -697,6 +710,7 @@ async def parent_report(
         child_name=req.childName,
         week_label=req.weekLabel,
         metrics_summary=req.metricsSummary,
+        heroes=[h.model_dump() for h in req.heroes] if req.heroes else None,
     )
 
 

@@ -20,12 +20,149 @@ from __future__ import annotations
 import json
 import logging
 import os
-from typing import Any
+import re
+from typing import Any, Optional
+
 from pydantic import BaseModel, Field
 
 from google.antigravity import Agent, LocalAgentConfig, types
+from schemas import AgentUnavailableError
 
 logger = logging.getLogger("little_heroes_agy.parent_intelligence")
+
+_FOCUS_HABIT_SLUG_RE = re.compile(r"^[a-z_]{2,32}$")
+_INTEREST_CLEAN_RE = re.compile(r"[^A-Za-z0-9 &'-]")
+_ALLOWED_READING_LEVELS = {"pre_reader", "early", "independent"}
+_ALLOWED_DIFFICULTIES = {"easy", "medium", "hard"}
+
+
+def _safe_int(value: Any, default: int = 0) -> int:
+    try:
+        n = int(float(value))
+        return max(0, n)
+    except (TypeError, ValueError):
+        return default
+
+
+def _sanitize_text(value: Any, max_len: int = 40) -> str:
+    if not isinstance(value, str):
+        return ""
+    cleaned = re.sub(r"[\x00-\x1f\x7f]+", " ", value)
+    cleaned = _INTEREST_CLEAN_RE.sub("", cleaned)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    return cleaned[:max_len].strip()
+
+
+def _sanitize_interests(items: Any) -> list[str]:
+    if not isinstance(items, list):
+        return []
+    seen: set[str] = set()
+    out: list[str] = []
+    for item in items:
+        clean = _sanitize_text(item, 24)
+        if not clean:
+            continue
+        key = clean.lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(clean)
+        if len(out) >= 8:
+            break
+    return out
+
+
+def _sanitize_focus_habits(items: Any) -> list[str]:
+    if not isinstance(items, list):
+        return []
+    seen: set[str] = set()
+    out: list[str] = []
+    for item in items:
+        if not isinstance(item, str):
+            continue
+        slug = item.strip().lower()
+        if not _FOCUS_HABIT_SLUG_RE.match(slug) or slug in seen:
+            continue
+        seen.add(slug)
+        out.append(slug)
+        if len(out) >= 6:
+            break
+    return out
+
+
+def _sanitize_heroes(heroes: Optional[list[dict[str, Any]]]) -> list[dict[str, Any]]:
+    if not isinstance(heroes, list):
+        return []
+    sanitized: list[dict[str, Any]] = []
+    for raw in heroes[:10]:
+        if not isinstance(raw, dict):
+            continue
+        reading_level = str(raw.get("readingLevel") or "early").strip().lower()
+        if reading_level not in _ALLOWED_READING_LEVELS:
+            reading_level = "early"
+        difficulty = (
+            str(raw.get("gameDifficulty") or raw.get("difficulty") or "medium")
+            .strip()
+            .lower()
+        )
+        if difficulty not in _ALLOWED_DIFFICULTIES:
+            difficulty = "medium"
+        sanitized.append(
+            {
+                "name": _sanitize_text(raw.get("name"), 40) or "Little Hero",
+                "level": max(1, _safe_int(raw.get("level"), 1)),
+                "points": _safe_int(raw.get("points"), 0),
+                "coins": _safe_int(raw.get("coins"), 0),
+                "streak": _safe_int(raw.get("streak"), 0),
+                "gameDifficulty": difficulty,
+                "readingLevel": reading_level,
+                "interests": _sanitize_interests(raw.get("interests")),
+                "focusHabits": _sanitize_focus_habits(raw.get("focusHabits")),
+            }
+        )
+    return sanitized
+
+
+def _sanitize_metrics_summary(
+    metrics_summary: Optional[dict[str, Any]],
+) -> dict[str, Any]:
+    raw = metrics_summary if isinstance(metrics_summary, dict) else {}
+    subjects_raw = raw.get("uniqueSubjects")
+    unique_subjects: list[str] = []
+    if isinstance(subjects_raw, list):
+        seen: set[str] = set()
+        for subj in subjects_raw:
+            clean = _sanitize_text(subj, 32)
+            if clean and clean.lower() not in seen:
+                seen.add(clean.lower())
+                unique_subjects.append(clean)
+            if len(unique_subjects) >= 12:
+                break
+
+    return {
+        "totalChores": _safe_int(raw.get("totalChores"), 0),
+        "approvedChores": _safe_int(raw.get("approvedChores"), 0),
+        "activeDays": _safe_int(raw.get("activeDays"), 0),
+        "readingSessions": _safe_int(raw.get("readingSessions"), 0),
+        "brushSessions": _safe_int(raw.get("brushSessions"), 0),
+        "morningRoutines": _safe_int(raw.get("morningRoutines"), 0),
+        "hygieneBattles": _safe_int(raw.get("hygieneBattles"), 0),
+        "totalGames": _safe_int(raw.get("totalGames"), 0),
+        "totalGameStars": _safe_int(raw.get("totalGameStars"), 0),
+        "uniqueSubjects": unique_subjects,
+        "totalMovementMinutes": _safe_int(raw.get("totalMovementMinutes"), 0),
+        "totalMovementSessions": _safe_int(raw.get("totalMovementSessions"), 0),
+        "feverBursts": _safe_int(raw.get("feverBursts"), 0),
+        "totalExpeditions": _safe_int(raw.get("totalExpeditions"), 0),
+        "bedtimeStories": _safe_int(raw.get("bedtimeStories"), 0),
+        "pictureBooksOpened": _safe_int(raw.get("pictureBooksOpened"), 0),
+        "arcadeSessions": _safe_int(raw.get("arcadeSessions"), 0),
+        "pointsEarned": _safe_int(raw.get("pointsEarned"), 0),
+        "streak": _safe_int(raw.get("streak"), 0),
+        "pendingChores": _safe_int(raw.get("pendingChores"), 0),
+        "petJoy": _safe_int(raw.get("petJoy"), 0),
+        "petHygiene": _safe_int(raw.get("petHygiene"), 0),
+    }
 
 
 class PillarScore(BaseModel):
@@ -48,25 +185,38 @@ class DevelopmentalReportResponse(BaseModel):
     emotional_pillar: PillarScore
     standout_milestone: str
     coach_recommendation_for_next_week: str
+    habit_focus_areas: list[str] = Field(
+        default_factory=list,
+        description="1-3 gentle focus habit slugs or labels for next week (e.g. 'brushing_teeth', 'bedtime_rest').",
+    )
+    recommended_reward: str = Field(
+        default="",
+        description="A fun, non-screen real-life family reward or bonding activity tailored to the child's interests.",
+    )
 
 
 PARENT_INTELLIGENCE_PROMPT = """\
 You are the Parent Intelligence & Child Development specialist for Little Heroes Adventures.
 You review children's activity metrics across four foundational pillars of early childhood growth:
 1. Daily Routine Mastery & Independence (chores, bedtime/morning routines, task completion)
-2. Cognitive Focus & Learning Agility (adventure learning games, phonics, math mountain)
-3. Hygiene Defense & Physical Health (toothbrush battles, cadence, gross motor dance sessions)
-4. Emotional Resilience & Companion Empathy (pet feeding, bath time, gentle morals)
+2. Cognitive Focus & Learning Agility (adventure learning games, phonics, math mountain, picture books, Starlight Arcade)
+3. Hygiene Defense & Physical Health (toothbrush battles, cadence, gross motor dance sessions, fever bursts)
+4. Emotional Resilience & Companion Empathy (pet feeding, bath time, expeditions, bedtime stories, gentle morals)
 
 Voice & Tone:
 - Professional, uplifting, constructive, and deeply encouraging to parents.
+- Tailor coaching notes, habit_focus_areas, and recommended_reward to each child's saved interests, reading level, focus habits, and game difficulty when provided.
+- Ground every summary strictly in the provided 7-day metrics (never invent completed activities when counts are zero).
 - Focus on effort and consistency over perfection.
 - Provide specific, actionable parenting tips for the upcoming week.
 """
 
 
 async def generate_developmental_report(
-    child_name: str, week_label: str, metrics_summary: dict[str, Any]
+    child_name: str,
+    week_label: str,
+    metrics_summary: dict[str, Any],
+    heroes: Optional[list[dict[str, Any]]] = None,
 ) -> DevelopmentalReportResponse:
     """Synthesizes a 4-pillar developmental report via AGY."""
     use_vertex = os.environ.get("USE_VERTEX", "false").lower() in (
@@ -103,13 +253,22 @@ async def generate_developmental_report(
         **auth_kwargs,
     )
 
-    prompt = f"""
-Household/Child: {child_name}
-Week: {week_label}
-Activity Metrics:
-{json.dumps(metrics_summary, indent=2)}
+    safe_metrics = _sanitize_metrics_summary(metrics_summary)
+    safe_heroes = _sanitize_heroes(heroes)
+    heroes_section = (
+        f"\nChild Personalization Profiles:\n{json.dumps(safe_heroes, indent=2)}\n"
+        if safe_heroes
+        else ""
+    )
 
-Please synthesize the 4-Pillar Developmental Growth Report for this family.
+    prompt = f"""
+Household/Child: {_sanitize_text(child_name, 60) or "The Little Heroes Household"}
+Week: {_sanitize_text(week_label, 40) or "This Week"}
+{heroes_section}
+7-Day Activity Metrics:
+{json.dumps(safe_metrics, indent=2)}
+
+Please synthesize the 4-Pillar Developmental Growth Report for this family, including habit_focus_areas and a non-screen recommended_reward.
 """
 
     try:
@@ -121,45 +280,13 @@ Please synthesize the 4-Pillar Developmental Growth Report for this family.
             raise RuntimeError(
                 "ParentIntelligence agent returned empty structured output"
             )
+    except AgentUnavailableError:
+        raise
     except Exception as exc:
         logger.warning(
-            "ParentIntelligence fallback triggered",
-            extra={"event": "parent_intelligence_fallback", "error": str(exc)[:300]},
+            "ParentIntelligence agent unavailable",
+            extra={"event": "parent_intelligence_unavailable", "error": str(exc)[:300]},
         )
-
-    # Fallback response
-    return DevelopmentalReportResponse(
-        child_or_household_name=child_name,
-        week_label=week_label,
-        executive_summary=f"{child_name} demonstrated wonderful curiosity and enthusiasm this week, maintaining positive momentum across morning and bedtime routines!",
-        routine_mastery_pillar=PillarScore(
-            title="Daily Routine Mastery & Independence",
-            score=88,
-            status="Thriving",
-            key_achievement="Consistently engaged with morning & evening adventure tasks.",
-            actionable_tip="Celebrate their self-starter attitude with positive verbal praise!",
-        ),
-        cognitive_pillar=PillarScore(
-            title="Cognitive Focus & Learning Agility",
-            score=82,
-            status="Thriving",
-            key_achievement="Explored phonics and puzzle adventure games.",
-            actionable_tip="Introduce 5 minutes of Math Mountain during weekend wind-down.",
-        ),
-        hygiene_pillar=PillarScore(
-            title="Hygiene Defense & Physical Health",
-            score=90,
-            status="Thriving",
-            key_achievement="Defeated sugar villains with strong brushing combos.",
-            actionable_tip="Keep maintaining the 2-minute cadence twice daily!",
-        ),
-        emotional_pillar=PillarScore(
-            title="Emotional Resilience & Companion Empathy",
-            score=85,
-            status="Thriving",
-            key_achievement="Cared for companion pet with regular treats and affection.",
-            actionable_tip="Ask them how their pet felt after being fed today.",
-        ),
-        standout_milestone="Master Defender of Pearly Whites",
-        coach_recommendation_for_next_week="Try letting them choose their morning adventure quest independently.",
-    )
+        raise AgentUnavailableError(
+            f"ParentIntelligence agent unavailable: {exc}"
+        ) from exc

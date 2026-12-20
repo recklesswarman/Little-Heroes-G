@@ -112,10 +112,10 @@ test('resolveHeroPersonalization maps all three tiers deterministically and sani
   assert.equal(formatInterestEncouragement({ interests: [] }, 'workout'), '');
 });
 
-// 2. Store key count invariant (must remain exactly 76)
-test('store.getState() preserves the exact 76 top-level keys invariant', () => {
+// 2. Store key count invariant (must remain exactly 77)
+test('store.getState() preserves the exact 77 top-level keys invariant', () => {
   const keys = Object.keys(store.getState());
-  assert.equal(keys.length, 76, `Expected 76 top-level keys, found ${keys.length}`);
+  assert.equal(keys.length, 77, `Expected 77 top-level keys, found ${keys.length}`);
 });
 
 // 3. Synchronized tiers across addHero, editHero, completeOnboarding, skipOnboarding, setStoryProfile
@@ -203,11 +203,10 @@ test('OnboardingWizardModal Step 2 and ProfileView render unified personalizatio
   leoHero.hasCompletedOnboarding = true;
 
   const profileHtml = renderProfileView();
-  assert.ok(profileHtml.includes('Easy · Pre-Reader (3-4)'), 'ProfileView shows synced tier pill label');
-  assert.ok(profileHtml.includes('id="profile-add-interest-input"'), 'ProfileView renders add-interest input');
-  assert.ok(profileHtml.includes('id="profile-preview-story-btn"'), 'ProfileView renders Tonight\'s Story Spark live preview');
-  assert.ok(profileHtml.includes('id="profile-preview-library-btn"'), 'ProfileView renders Library Pick live preview');
-  assert.ok(profileHtml.includes('Dinosaurs'), 'ProfileView renders hero interest chips');
+  assert.ok(profileHtml.includes('Easy (3-4)'), 'ProfileView shows resolved read-only tier badge');
+  assert.ok(!profileHtml.includes('id="profile-add-interest-input"'), 'Kid-only ProfileView omits ungated add-interest input');
+  assert.ok(!profileHtml.includes('id="profile-preview-story-btn"'), 'Kid-only ProfileView omits live story preview strip');
+  assert.ok(!profileHtml.includes('id="profile-preview-library-btn"'), 'Kid-only ProfileView omits live library preview strip');
 });
 
 // 5. Bedtime story service + Story Engine prompt + avoidTopics filtering
