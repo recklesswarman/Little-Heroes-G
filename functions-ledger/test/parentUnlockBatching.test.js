@@ -4,7 +4,7 @@
 // isGoogleParent short-circuiting, folded parent_sessions writes, error
 // precedence, lockout & clone-counter safety, and best-effort security audits.
 
-const { describe, it } = require("node:test");
+const { describe, it, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const { Timestamp } = require("firebase-admin/firestore");
 
@@ -298,15 +298,25 @@ describe("isGoogleParent short-circuit and snapshot helper", () => {
 });
 
 describe("handleJoinHousehold batching", () => {
-  it("reads household and member docs in 1 transaction wave and preserves not-found precedence", async () => {
+  // Invites are off by default; check the read count with them on.
+  before(() => { process.env.LEDGER_REQUIRE_INVITES = "1"; });
+  after(() => { delete process.env.LEDGER_REQUIRE_INVITES; });
+
+  it("reads household, member, and invite docs in 1 transaction wave and preserves not-found precedence", async () => {
     const db = createInstrumentedMockDb();
     await seedHousehold(db);
+    const invite = await dispatchLedgerAction(
+      db,
+      PARENT_AUTH,
+      { action: "createInviteToken", code: CODE, args: {} },
+      { nowMs: BASE_NOW }
+    );
 
     db.stats.reset();
     const res = await dispatchLedgerAction(
       db,
       { uid: "uid_new_kid", signInProvider: "anonymous" },
-      { action: "joinHousehold", code: CODE, args: { deviceId: "kid_pad", deviceLabel: "Kid Pad" } },
+      { action: "joinHousehold", code: CODE, args: { deviceId: "kid_pad", deviceLabel: "Kid Pad", inviteToken: invite.inviteToken } },
       { nowMs: BASE_NOW }
     );
     assert.equal(res.joined, true);
