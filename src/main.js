@@ -1,7 +1,7 @@
 import './styles/index.css';
 import { store } from './state/store.js';
 import { captureFieldDrafts, restoreFieldDrafts } from './utils/fieldDrafts.js';
-import { initTactileSoundEngine } from './audio/sfx.js';
+import { initTactileSoundEngine } from './audio/soundFacade.js';
 import { bootstrapCloudServices } from './services/cloudBootstrap.js';
 
 // Layout Components (always-visible shell only; modals & widgets load lazily via modalRegistry)
@@ -25,8 +25,8 @@ import {
   attachLiveRexShellListener
 } from './components/modalRegistry.js';
 import { isOnboardingWizardAllowedView } from './components/onboardingWizardViews.js';
-import { stopRex } from './services/voiceService.js';
-import { isOAuthRedirectPending } from './utils/oauthRedirectPending.js';
+import { stopRex } from './services/voiceFacade.js';
+import { isOAuthRedirectPending, clearOAuthRedirectPending } from './utils/oauthRedirectPending.js';
 import { ensureModelViewerIfUsed } from './utils/modelViewerLoader.js';
 import { ensureAndikaIfUsed, ensureAtkinsonHyperlegible } from './utils/readingFontLoader.js';
 
@@ -967,6 +967,18 @@ if (pendingEntryCss) {
 Promise.resolve().then(() => {
   bootstrapCloudServices();
 });
+
+// A returning Google redirect normally settles in a second or two (firebaseAuthService clears
+// the flag). If the network hangs, don't leave a parent on "Completing Google Sign-In..." for
+// the flag's whole 5-minute lifetime: after 20 seconds go back to the sign-in screen.
+if (isOAuthRedirectPending()) {
+  setTimeout(() => {
+    if (isOAuthRedirectPending()) {
+      clearOAuthRedirectPending();
+      store.notify();
+    }
+  }, 20000);
+}
 
 // Offline support: vite-plugin-pwa service worker (see vite.config.js).
 import('./pwa/registerServiceWorker.js')

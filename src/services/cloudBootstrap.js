@@ -10,7 +10,19 @@
 import { store } from '../state/store.js';
 import { preloadStoryEngineHelpers, storyEngineHelpersReady } from '../state/storeCatalogs.js';
 import { createResumeSyncHandler } from './resumeSyncCoordinator.js';
+import { registerLedgerServices } from './ledgerFacade.js';
 import { reportError } from './telemetryService.js';
+import { isOAuthRedirectPending, clearOAuthRedirectPending } from '../utils/oauthRedirectPending.js';
+
+// The "Completing Google Sign-In" screen shows while a redirect sign-in is pending. If the
+// cloud services can't run here (no Firebase, or the chunk failed to load offline), nothing
+// will finish that sign-in, so drop the flag and show the sign-in screen again.
+function releasePendingRedirectSignIn() {
+  if (isOAuthRedirectPending()) {
+    clearOAuthRedirectPending();
+    store.notify();
+  }
+}
 
 let bootstrapPromise = null;
 let cloudServices = null;
@@ -79,20 +91,34 @@ export function bootstrapCloudServices() {
   bootstrapPromise = (async () => {
     try {
       // Download the story-memory, story-controls and meal-plan helpers in parallel with
-      // the Firebase SDK chunks to avoid a sequential waterfall during cold start.
+      // the Firebase SDK and ledger chunks to avoid a sequential waterfall during cold start.
       // Because firebaseAuth.init() is deferred, neither onAuthStateChanged nor Firestore
       // sync (which both call hydrateFromCloud) can run until storyEngineHelpersReady()
       // confirms all three merge helpers loaded.
-      const [, firebaseCfg, { firestoreSync }, { firebaseAuth }] = await Promise.all([
+      const [
+        ,
+        firebaseCfg,
+        { firestoreSync },
+        { firebaseAuth },
+        { walletService },
+        { ledgerClient },
+        { attachLedgerBridge }
+      ] = await Promise.all([
         preloadStoryEngineHelpers(),
         import('../config/firebase.js'),
         import('./firestoreSyncService.js'),
-        import('./firebaseAuthService.js')
+        import('./firebaseAuthService.js'),
+        import('./walletService.js'),
+        import('./ledgerClient.js'),
+        import('./ledgerStoreBridge.js')
       ]);
 
       if (!storyEngineHelpersReady()) {
         throw new Error('story and meal plan helpers did not load');
       }
+
+      // Attach authoritative ledger bridge and wire real wallet/ledger services before sync starts.
+      registerLedgerServices({ walletService, ledgerClient, attachLedgerBridge }, store);
 
       // Connect centralized Firestore Sync Service to Store and start Firebase Auth
       // listeners only after the real merge helpers are registered.
@@ -120,6 +146,7 @@ export function bootstrapCloudServices() {
         state.isAuthReady = true;
         store.notify();
       }
+      if (!firebaseCfg.isFirebaseAvailable) releasePendingRedirectSignIn();
 
       return cloudServices;
     } catch (err) {
@@ -131,6 +158,7 @@ export function bootstrapCloudServices() {
         state.isAuthReady = true;
         store.notify();
       }
+      releasePendingRedirectSignIn();
       return { isFirebaseAvailable: false, firestoreSync: null, firebaseAuth: null };
     }
   })();
