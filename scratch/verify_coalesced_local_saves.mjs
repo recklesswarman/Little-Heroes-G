@@ -418,20 +418,22 @@ async function run() {
       }));
     };
 
+    const measureCpuMs = (fn) => {
+      const start = process.cpuUsage();
+      fn();
+      const diff = process.cpuUsage(start);
+      return (diff.user + diff.system) / 1000;
+    };
+
+    const median = (values) => {
+      const sorted = [...values].sort((a, b) => a - b);
+      const mid = Math.floor(sorted.length / 2);
+      return sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+    };
+
     try {
-      // Warm-up
+      // Warm-up both paths so JIT compilation does not skew early rounds
       for (let w = 0; w < 5; w++) {
-        seed(10);
-        store.approveAllPendingRequests();
-        store.flushPendingLocalSave();
-      }
-
-      const ITERS = 20;
-
-      // Measure unbatched baseline simulation (N+1 immediate flushes)
-      setItemCount = 0;
-      const tUnbatched0 = performance.now();
-      for (let i = 0; i < ITERS; i++) {
         seed(10);
         const reqs = [...store.state.pendingApprovals];
         for (const req of reqs) {
@@ -440,23 +442,70 @@ async function run() {
         }
         store.saveState();
         store.flushPendingLocalSave();
-      }
-      const unbatchedMs = (performance.now() - tUnbatched0) / ITERS;
-      const unbatchedWrites = setItemCount / ITERS;
 
-      // Measure batched approveAllPendingRequests() + single flush
-      setItemCount = 0;
-      const tBatched0 = performance.now();
-      for (let i = 0; i < ITERS; i++) {
         seed(10);
         store.approveAllPendingRequests();
         store.flushPendingLocalSave();
       }
-      const batchedMs = (performance.now() - tBatched0) / ITERS;
-      const batchedWrites = setItemCount / ITERS;
+
+      const ROUNDS = 7;
+      const ITERS_PER_ROUND = 4;
+      const unbatchedSamples = [];
+      const batchedSamples = [];
+      let totalUnbatchedWrites = 0;
+      let totalBatchedWrites = 0;
+
+      // Interleave rounds using per-process CPU time so parallel test workers
+      // (npm test concurrency=4) and isolated GC pauses cannot skew wall-clock ratios.
+      for (let r = 0; r < ROUNDS; r++) {
+        const runUnbatched = () => {
+          setItemCount = 0;
+          const cpuMs = measureCpuMs(() => {
+            for (let i = 0; i < ITERS_PER_ROUND; i++) {
+              seed(10);
+              const reqs = [...store.state.pendingApprovals];
+              for (const req of reqs) {
+                store.approveParentRequest(req.id);
+                store.flushPendingLocalSave();
+              }
+              store.saveState();
+              store.flushPendingLocalSave();
+            }
+          });
+          unbatchedSamples.push(cpuMs / ITERS_PER_ROUND);
+          totalUnbatchedWrites += setItemCount;
+        };
+
+        const runBatched = () => {
+          setItemCount = 0;
+          const cpuMs = measureCpuMs(() => {
+            for (let i = 0; i < ITERS_PER_ROUND; i++) {
+              seed(10);
+              store.approveAllPendingRequests();
+              store.flushPendingLocalSave();
+            }
+          });
+          batchedSamples.push(cpuMs / ITERS_PER_ROUND);
+          totalBatchedWrites += setItemCount;
+        };
+
+        if (r % 2 === 0) {
+          runUnbatched();
+          runBatched();
+        } else {
+          runBatched();
+          runUnbatched();
+        }
+      }
+
+      const totalIters = ROUNDS * ITERS_PER_ROUND;
+      const unbatchedMs = median(unbatchedSamples);
+      const batchedMs = median(batchedSamples);
+      const unbatchedWrites = totalUnbatchedWrites / totalIters;
+      const batchedWrites = totalBatchedWrites / totalIters;
 
       console.log(
-        `  📊 10-item bulk approval benchmark: unbatched ${unbatchedMs.toFixed(3)} ms (${unbatchedWrites} writes) -> batched ${batchedMs.toFixed(3)} ms (${batchedWrites} write) | ${(unbatchedMs / Math.max(0.001, batchedMs)).toFixed(1)}x faster`
+        `  📊 10-item bulk approval benchmark (median CPU): unbatched ${unbatchedMs.toFixed(3)} ms (${unbatchedWrites} writes) -> batched ${batchedMs.toFixed(3)} ms (${batchedWrites} write) | ${(unbatchedMs / Math.max(0.001, batchedMs)).toFixed(1)}x faster`
       );
       assert.equal(unbatchedWrites, 11, 'Unbatched 10-item burst performs 11 writes');
       assert.equal(batchedWrites, 1, 'Batched 10-item approveAllPendingRequests performs 1 write');
