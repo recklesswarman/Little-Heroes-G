@@ -1,6 +1,6 @@
 import { store, KID_AVATARS } from '../state/store.js';
 import { PARENT_INVITES_ENABLED } from '../config/parentInvites.js';
-import { PETS_DATABASE } from '../data/petsData.js';
+import { PETS_DATABASE, STARTER_COMPANION_IDS, getVisibleStarterPets } from '../data/petsData.js';
 import { renderTabList, renderTabPanel, renderToggleGroup, bindTabList } from '../utils/ariaControls.js';
 import { firebaseAuth } from '../services/firebaseAuthService.js';
 import { Sound } from '../audio/sfx.js';
@@ -57,6 +57,7 @@ let verificationFeedbackTone = 'info'; // 'info' | 'success' | 'error'
 let isVerificationActionLoading = false;
 let createWizardStep = 1; // 1: Family & Hero, 2: Tier & Personalization, 3: Companion & Launch
 let createSelectedPetId = String(PETS_DATABASE[0]?.id || '1');
+let createShowAllPets = false;
 let createPersonalizationDraft = createDefaultPersonalizationDraft();
 let handoffCopiedFeedback = false;
 let handoffShareFeedback = '';
@@ -129,6 +130,9 @@ export function setLandingAuthUiState(next = {}) {
   if (typeof next.createWizardStep === 'number' && [1, 2, 3].includes(next.createWizardStep)) {
     createWizardStep = next.createWizardStep;
   }
+  if (typeof next.createShowAllPets === 'boolean') {
+    createShowAllPets = next.createShowAllPets;
+  }
 }
 
 function resetOnboardingDrafts() {
@@ -141,6 +145,7 @@ function resetOnboardingDrafts() {
   isJoinLoading = false;
   createWizardStep = 1;
   createSelectedPetId = String(PETS_DATABASE[0]?.id || '1');
+  createShowAllPets = false;
   createPersonalizationDraft = createDefaultPersonalizationDraft();
 }
 
@@ -793,6 +798,32 @@ function renderCreateSetupStepper(activeStep) {
   `;
 }
 
+function formatSiblingList(names) {
+  if (names.length === 0) return '';
+  if (names.length === 1) return names[0];
+  if (names.length === 2) return `${names[0]} and ${names[1]}`;
+  return `${names.slice(0, -1).join(', ')}, and ${names[names.length - 1]}`;
+}
+
+function renderSiblingDeferralNotice(childDisplayName) {
+  if (!Array.isArray(draftChildren) || draftChildren.length <= 1) return '';
+  const remainingNames = draftChildren
+    .slice(1)
+    .map((child, idx) => (child?.name || '').trim() || `Child ${idx + 2}`);
+  const siblingSummary = formatSiblingList(remainingNames);
+  return `
+    <div
+      id="landing-sibling-deferral-notice"
+      class="bg-surface-container-low border border-outline-variant/60 rounded-xl px-3.5 py-2.5 flex items-start gap-2.5 text-left"
+    >
+      ${renderIcon('info', { className: 'text-[18px] text-on-surface-variant shrink-0 mt-0.5' })}
+      <p class="text-xs text-on-surface-variant leading-snug">
+        Setting up <span class="font-bold text-on-surface">${escapeHtml(childDisplayName)}</span> first. ${escapeHtml(siblingSummary)} will pick their own tier and companion when you switch profiles.
+      </p>
+    </div>
+  `;
+}
+
 /**
  * Screen 3: Unified 3-Step Family Setup Flow (Supports 1 to 4 child heroes)
  * Step 1: Family & Hero Basics
@@ -808,9 +839,15 @@ function renderCreateHouseholdScreen(parentDisplayName) {
   const canAddMore = draftChildren.length < MAX_SETUP_CHILDREN;
   const childDisplayName = (draftChildren[0]?.name || '').trim() || 'Your Hero';
   const selectedPet = PETS_DATABASE.find((p) => String(p.id) === String(createSelectedPetId)) || PETS_DATABASE[0];
+  const visiblePets = getVisibleStarterPets({
+    expanded: createShowAllPets,
+    selectedPetId: createSelectedPetId
+  });
+  const remainingPetsCount = Math.max(0, PETS_DATABASE.length - STARTER_COMPANION_IDS.length);
   const selectedTierObj = HERO_LEARNING_TIERS.find((t) => t.id === createPersonalizationDraft.gameDifficulty) || HERO_LEARNING_TIERS[1];
   const selectedReadingObj = READING_LEVEL_OPTIONS.find((r) => r.id === createPersonalizationDraft.readingLevel) || READING_LEVEL_OPTIONS[1];
   const activeHabitsCount = sanitizeFocusHabits(createPersonalizationDraft.focusHabits).length;
+  const siblingNoticeHtml = renderSiblingDeferralNotice(childDisplayName);
 
   const topBackId = createWizardStep === 1 ? 'auth-back-to-choice-btn' : 'btn-create-step-back-top';
 
@@ -977,6 +1014,8 @@ function renderCreateHouseholdScreen(parentDisplayName) {
           </p>
         </div>
 
+        ${siblingNoticeHtml}
+
         ${renderHeroPersonalizationPanel({
           idPrefix: 'landing-create',
           gameDifficulty: createPersonalizationDraft.gameDifficulty,
@@ -1013,9 +1052,9 @@ function renderCreateHouseholdScreen(parentDisplayName) {
 
     ${createWizardStep === 3 ? `
       <!-- Step 3: Starter Companion & Launch -->
-      <div class="px-5 sm:px-8 py-6 flex flex-col gap-5 max-h-[68vh] overflow-y-auto">
+      <div id="landing-step3-scroll" class="px-4 sm:px-8 py-3.5 sm:py-4 flex flex-col gap-3 sm:gap-3.5 max-h-[72vh] overflow-y-auto">
         <div class="text-center max-w-xl mx-auto">
-          <h2 id="landing-auth-modal-title" class="font-headline text-2xl sm:text-3xl font-black text-on-surface">
+          <h2 id="landing-auth-modal-title" class="font-headline text-[22px] sm:text-3xl font-black text-on-surface leading-snug">
             Choose ${escapeHtml(childDisplayName)}'s First Companion
           </h2>
           <p class="text-xs sm:text-sm text-on-surface-variant font-medium mt-1">
@@ -1024,50 +1063,56 @@ function renderCreateHouseholdScreen(parentDisplayName) {
         </div>
 
         <!-- Compact Setup Summary Pill -->
-        <div class="flex flex-wrap items-center justify-center gap-2 p-3 rounded-xl bg-surface-container-low border border-outline-variant/60 text-xs font-bold text-on-surface-variant">
-          <span class="px-2.5 py-1 rounded-lg bg-surface-container-high text-on-surface">${escapeHtml(currentFamilyName)}</span>
-          <span class="px-2.5 py-1 rounded-lg bg-primary-container/15 text-primary border border-primary/30">${escapeHtml(selectedTierObj.label)}</span>
-          <span class="px-2.5 py-1 rounded-lg bg-secondary-container/20 text-secondary border border-secondary/35">Reading: ${escapeHtml(selectedReadingObj.label)}</span>
-          <span class="px-2.5 py-1 rounded-lg bg-tertiary/15 text-tertiary border border-tertiary/35">${activeHabitsCount} focus ${activeHabitsCount === 1 ? 'habit' : 'habits'}</span>
+        <div class="flex flex-wrap items-center justify-center gap-2 p-2.5 sm:p-3 rounded-2xl bg-surface-container-low border border-outline-variant/60 text-[11px] sm:text-xs font-bold text-on-surface-variant">
+          <span class="px-2.5 py-1 rounded-full bg-surface-container-high text-on-surface">${escapeHtml(currentFamilyName)}</span>
+          <span class="px-2.5 py-1 rounded-full bg-primary-container/15 text-primary border border-primary/30">${escapeHtml(selectedTierObj.label)}</span>
+          <span class="px-2.5 py-1 rounded-full bg-secondary-container/20 text-secondary border border-secondary/35">Reading: ${escapeHtml(selectedReadingObj.label)}</span>
+          <span class="px-2.5 py-1 rounded-full bg-tertiary/15 text-tertiary border border-tertiary/35">${activeHabitsCount} focus ${activeHabitsCount === 1 ? 'habit' : 'habits'}</span>
         </div>
 
-        <div id="landing-pets-grid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3" role="group" aria-label="Choose starter companion">
-          ${PETS_DATABASE.map((pet) => {
+        ${siblingNoticeHtml}
+
+        <div id="landing-pets-grid" class="grid grid-cols-2 lg:grid-cols-3 gap-2.5 sm:gap-3" role="group" aria-label="Choose starter companion">
+          ${visiblePets.map((pet) => {
             const isSelected = String(pet.id) === String(createSelectedPetId);
             return `
               <button
                 type="button"
                 data-landing-pet-id="${escapeHtml(String(pet.id))}"
                 aria-pressed="${isSelected ? 'true' : 'false'}"
-                class="landing-pet-card relative text-left rounded-xl p-3.5 min-h-[108px] flex flex-col gap-2 transition-all cursor-pointer ${
+                class="landing-pet-card relative flex flex-col items-center text-center rounded-2xl p-3 sm:p-3.5 min-h-[124px] transition-all cursor-pointer ${
                   isSelected
                     ? 'border-2 border-primary bg-primary-container/15 shadow-[0_0_16px_rgba(16,185,129,0.18)]'
                     : 'border border-outline-variant/70 bg-surface-container-low hover:border-primary/40'
                 }"
               >
-                <div class="flex items-center justify-between gap-2 w-full">
-                  <span class="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-primary-container/20 text-primary border border-primary/30 whitespace-nowrap shrink-0">
-                    Stage 1
-                  </span>
-                  ${isSelected
-                    ? `<span class="w-5 h-5 rounded-full bg-primary-container text-on-primary-container flex items-center justify-center shrink-0">${renderIcon('check', { className: 'text-[14px]' })}</span>`
-                    : `<span class="text-[10px] font-semibold text-tertiary truncate">${escapeHtml(pet.element)}</span>`
-                  }
+                ${isSelected
+                  ? `<span class="absolute top-2 right-2 w-5 h-5 rounded-full bg-primary-container text-on-primary-container flex items-center justify-center shrink-0">${renderIcon('check', { className: 'text-[14px]' })}</span>`
+                  : ''
+                }
+                <div class="w-14 h-14 rounded-xl bg-surface-container-lowest border border-outline-variant/60 flex items-center justify-center p-1 mb-2 shrink-0 overflow-hidden">
+                  <img src="${escapeHtml(pet.avatar)}" alt="${escapeHtml(pet.name)}" class="w-full h-full object-contain" onerror="this.style.display='none'; if(this.nextElementSibling) this.nextElementSibling.style.display='flex';" />
+                  <span class="hidden w-full h-full items-center justify-center text-2xl select-none">${escapeHtml(pet.emoji || '🦖')}</span>
                 </div>
-                <div class="flex items-center gap-3">
-                  <div class="w-12 h-12 rounded-xl bg-surface-container-lowest border border-outline-variant/60 flex items-center justify-center p-1 shrink-0">
-                    <img src="${escapeHtml(pet.avatar)}" alt="${escapeHtml(pet.name)}" class="w-full h-full object-contain" onerror="this.style.display='none'; if(this.nextElementSibling) this.nextElementSibling.style.display='flex';" />
-                    <span class="hidden w-full h-full items-center justify-center text-2xl select-none">${escapeHtml(pet.emoji || '🦖')}</span>
-                  </div>
-                  <div class="min-w-0 flex-1">
-                    <div class="text-sm font-bold text-on-surface truncate">${escapeHtml(pet.name)}</div>
-                    <div class="text-[11px] font-semibold text-tertiary/90 truncate">${escapeHtml(pet.title)}</div>
-                  </div>
-                </div>
+                <div class="text-xs sm:text-sm font-bold text-on-surface leading-tight">${escapeHtml(pet.name)}</div>
+                <div class="text-[10px] sm:text-[11px] font-medium mt-0.5 leading-tight ${isSelected ? 'text-primary' : 'text-on-surface-variant'}">${escapeHtml(pet.title)}</div>
               </button>
             `;
           }).join('')}
         </div>
+
+        <button
+          type="button"
+          id="btn-landing-toggle-all-pets"
+          aria-expanded="${createShowAllPets ? 'true' : 'false'}"
+          class="w-full min-h-[44px] py-2.5 px-4 rounded-xl border border-outline-variant/80 bg-surface-container-low/70 hover:bg-surface-container-high text-on-surface-variant hover:text-on-surface text-xs sm:text-sm font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+        >
+          <span>${createShowAllPets
+            ? `Show top ${STARTER_COMPANION_IDS.length} starters`
+            : `See all ${PETS_DATABASE.length} companions (${remainingPetsCount} more)`
+          }</span>
+          ${renderIcon('expand_more', { className: `text-[18px] transition-transform ${createShowAllPets ? 'rotate-180' : ''}` })}
+        </button>
       </div>
 
       <footer class="flex items-center justify-between px-5 sm:px-8 py-4 bg-surface-container-low/90 border-t border-outline-variant/60">
@@ -2063,6 +2108,15 @@ export function attachLandingAuthModalListeners() {
       }
     });
   });
+
+  const toggleAllPetsBtn = document.getElementById('btn-landing-toggle-all-pets');
+  if (toggleAllPetsBtn) {
+    toggleAllPetsBtn.addEventListener('click', () => {
+      createShowAllPets = !createShowAllPets;
+      Sound.click();
+      store.notify();
+    });
+  }
 
   const launchFamilyBtn = document.getElementById('btn-launch-family');
   if (launchFamilyBtn) {

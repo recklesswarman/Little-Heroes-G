@@ -17,6 +17,7 @@ import { Sound } from '../audio/sfx.js';
 import { registerActiveCanvas } from '../utils/activeViewCanvasRegistry.js';
 import { preserveScrollPosition } from '../utils/scrollPreserve.js';
 import { renderIcon } from '../utils/icon.js';
+import { buildLabelInName } from '../utils/ariaControls.js';
 import { safeConfetti } from '../utils/safeConfetti.js';
 import { customPetsForHero, isCustomPet } from '../state/customPets.js';
 import {
@@ -221,15 +222,17 @@ export function renderPetSanctuaryView() {
           const egg = unhatchedEggs[0];
           const eggTaps = eggCrackTaps[egg.id] || 0;
           const remaining = 3 - eggTaps;
+          const tapsLeftLabel = `${remaining} tap${remaining === 1 ? '' : 's'} left`;
+          const eggVisibleLabel = `Mysterious Magic Egg! Tap to crack & hatch (${tapsLeftLabel})`;
           return `
             <button 
               type="button"
               id="magic-egg-pedestal" 
               class="btn-reset absolute z-20 bottom-8 px-6 py-4 rounded-3xl bg-surface-container/95 backdrop-blur-lg border-2 border-tertiary shadow-2xl flex flex-col items-center gap-2 animate-bounce cursor-pointer active:scale-95 transition-all max-w-xs"
               data-egg-id="${escapeHtml(egg.id)}"
-              aria-label="Crack mysterious magic egg, ${remaining} tap${remaining === 1 ? '' : 's'} left"
+              aria-label="${escapeHtml(buildLabelInName(eggVisibleLabel))}"
             >
-              <div class="relative w-16 h-20 flex items-center justify-center">
+              <div class="relative w-16 h-20 flex items-center justify-center" aria-hidden="true">
                 <span class="text-5xl filter drop-shadow-[0_0_12px_#00d2d3] ${eggTaps > 0 ? 'animate-pulse' : ''}">🥚</span>
                 <span class="absolute inset-0 flex items-center justify-center text-xs font-black text-slate-950">
                   ${eggTaps === 1 ? '⚡' : eggTaps === 2 ? '✨⚡' : ''}
@@ -237,7 +240,7 @@ export function renderPetSanctuaryView() {
               </div>
               <div class="text-center">
                 <span class="font-headline font-black text-sm text-tertiary-fixed block">Mysterious Magic Egg!</span>
-                <span class="text-[11px] font-bold text-on-surface-variant block">Tap to crack & hatch (${remaining} taps left)</span>
+                <span class="text-[11px] font-bold text-on-surface-variant block">Tap to crack &amp; hatch (${tapsLeftLabel})</span>
               </div>
             </button>
           `;
