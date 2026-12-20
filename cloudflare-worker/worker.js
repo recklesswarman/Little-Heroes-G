@@ -431,6 +431,53 @@ function quotaHeaders(dailyUsage) {
   };
 }
 
+function shouldSyncQuota(request, url) {
+  return url.searchParams.get("syncQuota") === "1" || (request.headers.get("X-Quota-Sync") || "").trim() === "1";
+}
+
+function scheduleBackgroundTask(ctx, promise) {
+  if (ctx && typeof ctx.waitUntil === "function") {
+    ctx.waitUntil(promise);
+  } else {
+    promise.catch(() => {});
+  }
+}
+
+async function trackDailyQuotaInBackground(env, { model, route, traceFields }) {
+  try {
+    const dailyUsage = await recordDailyImageUsage(env, { model, route });
+    if (!dailyUsage) return null;
+    logEvent("log", "daily_image_quota_recorded", {
+      ...traceFields,
+      model,
+      route,
+      dailyCount: dailyUsage.count,
+      dailyLimit: dailyUsage.limit,
+      dailyRemaining: dailyUsage.remaining,
+      utcDate: dailyUsage.date
+    });
+    if (dailyUsage.shouldAlert) {
+      await dispatchWorkerQuotaAlert(env, dailyUsage);
+    }
+    return dailyUsage;
+  } catch {
+    return null;
+  }
+}
+
+async function resolveOrScheduleDailyQuota(env, ctx, { model, route, traceFields, syncQuota }) {
+  if (!env || !env.DAILY_IMAGE_COUNTER) return null;
+  if (syncQuota) {
+    const dailyUsage = await recordDailyImageUsage(env, { model, route });
+    if (dailyUsage && dailyUsage.shouldAlert) {
+      scheduleBackgroundTask(ctx, dispatchWorkerQuotaAlert(env, dailyUsage));
+    }
+    return dailyUsage;
+  }
+  scheduleBackgroundTask(ctx, trackDailyQuotaInBackground(env, { model, route, traceFields }));
+  return null;
+}
+
 function getAllowedOrigins(env) {
   const configured = typeof env.ALLOWED_ORIGINS === "string"
     ? env.ALLOWED_ORIGINS.split(",").map(o => o.trim()).filter(Boolean)
@@ -643,6 +690,7 @@ export default {
       let usedModel = "";
 
       const wantCutout = body.cutout === true;
+      const syncQuota = shouldSyncQuota(request, url);
       const finish = async (outBytes, model, extra = {}) => {
         let finalBytes = outBytes;
         let cutDone = false;
@@ -680,12 +728,12 @@ export default {
           }, 502, corsHeaders), "image_edit_failed", { mode: "edit", failedModels: attempts.length });
         }
         const done = await finish(bytes, usedModel);
-        const dailyUsage = await recordDailyImageUsage(env, { model: usedModel, route: url.pathname });
-        if (dailyUsage && dailyUsage.shouldAlert) {
-          const alertPromise = dispatchWorkerQuotaAlert(env, dailyUsage);
-          if (ctx && typeof ctx.waitUntil === "function") ctx.waitUntil(alertPromise);
-          else alertPromise.catch(() => {});
-        }
+        const dailyUsage = await resolveOrScheduleDailyQuota(env, ctx, {
+          model: usedModel,
+          route: url.pathname,
+          traceFields,
+          syncQuota
+        });
         return respond(imageResponse(done.finalBytes, done.cutDone ? "image/webp" : sniffMime(done.finalBytes), format, {
           model: usedModel, cutout: wantCutout ? done.cutDone : undefined, edited: true, prompt, seed, attempts
         }, { ...corsHeaders, ...quotaHeaders(dailyUsage) }), "image_edited", {
@@ -744,12 +792,12 @@ export default {
       }
 
       const done = await finish(bytes, usedModel);
-      const dailyUsage = await recordDailyImageUsage(env, { model: usedModel, route: url.pathname });
-      if (dailyUsage && dailyUsage.shouldAlert) {
-        const alertPromise = dispatchWorkerQuotaAlert(env, dailyUsage);
-        if (ctx && typeof ctx.waitUntil === "function") ctx.waitUntil(alertPromise);
-        else alertPromise.catch(() => {});
-      }
+      const dailyUsage = await resolveOrScheduleDailyQuota(env, ctx, {
+        model: usedModel,
+        route: url.pathname,
+        traceFields,
+        syncQuota
+      });
       return respond(imageResponse(done.finalBytes, done.cutDone ? "image/webp" : sniffMime(done.finalBytes), format, {
         model: usedModel,
         cutout: wantCutout ? done.cutDone : undefined,
