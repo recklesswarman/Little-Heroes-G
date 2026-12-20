@@ -42,8 +42,12 @@ const cleanupIf = ifOf(cleanup);
 check('cleanup job exists', cleanup.length > 0);
 check('cleanup still limited to same-repo pull requests', cleanupIf.includes('github.event.pull_request.head.repo.full_name == github.repository'));
 check('cleanup skips Dependabot pull requests', cleanupIf.includes("github.actor != 'dependabot[bot]'"));
-check('cleanup runs on close only when the "preview" label is present', cleanupIf.includes("(github.event.action == 'closed' && contains(github.event.pull_request.labels.*.name, 'preview'))"));
+check('cleanup runs when the pull request closes', cleanupIf.includes("github.event.action == 'closed'"));
+check('cleanup only runs on close when the pull request has the "preview" label',
+  cleanupIf.includes("github.event.action == 'closed' && contains(github.event.pull_request.labels.*.name, 'preview')"));
 check('cleanup runs when the "preview" label is removed', cleanupIf.includes("github.event.action == 'unlabeled' && github.event.label.name == 'preview'"));
+check('cleanup uses the per-PR concurrency group without cancelling in-progress runs',
+  /concurrency:\n {6}group: "pr-preview-\$\{\{ github\.event\.pull_request\.number \}\}"\n {6}cancel-in-progress: false\n/.test(cleanup));
 check('cleanup matches this pull request only (trailing dash)', cleanup.includes('"pr${PR_NUMBER}-"'));
 check('cleanup tolerates a missing channel', /nothing to delete[\s\S]*exit 0/.test(cleanup));
 check('cleanup job token is read-only', /permissions:\n {6}contents: read\n/.test(cleanup) && !/pull-requests: write|checks: write/.test(cleanup));

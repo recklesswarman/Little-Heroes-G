@@ -158,6 +158,46 @@ try {
   await aiVisionChoreService.syncOfflineProofs();
   const remaining = JSON.parse(globalThis.localStorage.getItem(aiVisionChoreService.storageKey) || '[]');
   assert.strictEqual(remaining.length, 1, 'Failed offline proof must remain queued for retry');
+
+  // aiVisionChoreService.syncOfflineProofs skips subsequent items for a throttled hero in the same pass
+  const origVerify = cloudFunctionsService.verifyChoreSubmission.bind(cloudFunctionsService);
+  try {
+    for (const throttleCode of ['resource-exhausted', 'functions/resource-exhausted']) {
+      const calls = [];
+      cloudFunctionsService.verifyChoreSubmission = async (params) => {
+        calls.push(`${params.heroId}:${params.taskId}`);
+        if (params.heroId === 'hero_throttled') {
+          const err = new Error('Please wait a moment before submitting another chore.');
+          err.code = throttleCode;
+          throw err;
+        }
+        return { verified: true, confidenceScore: 95, feedbackForKid: 'Great!', parentRecommendation: 'Approve', xpEarned: 25, coinsEarned: 10 };
+      };
+
+      globalThis.localStorage.setItem(aiVisionChoreService.storageKey, JSON.stringify([
+        { heroId: 'hero_throttled', taskId: 'q1', taskTitle: 'Brush Teeth', heroName: 'Leo', childAge: 5, photoUrl: 'data:image/jpeg;base64,AAA', timestamp: 1 },
+        { heroId: 'hero_throttled', taskId: 'q2', taskTitle: 'Make Bed', heroName: 'Leo', childAge: 5, photoUrl: 'data:image/jpeg;base64,BBB', timestamp: 2 },
+        { heroId: 'hero_other', taskId: 'q3', taskTitle: 'Tidy Toys', heroName: 'Maya', childAge: 6, photoUrl: 'data:image/jpeg;base64,CCC', timestamp: 3 },
+        { heroId: 'hero_throttled', taskId: 'q4', taskTitle: 'Read Book', heroName: 'Leo', childAge: 5, photoUrl: 'data:image/jpeg;base64,DDD', timestamp: 4 }
+      ]));
+
+      await aiVisionChoreService.syncOfflineProofs();
+
+      assert.deepStrictEqual(
+        calls,
+        ['hero_throttled:q1', 'hero_other:q3'],
+        `Expected throttled hero (${throttleCode}) to be called once while other hero still syncs`
+      );
+      const afterThrottle = JSON.parse(globalThis.localStorage.getItem(aiVisionChoreService.storageKey) || '[]');
+      assert.deepStrictEqual(
+        afterThrottle.map((item) => item.taskId),
+        ['q1', 'q2', 'q4'],
+        `All queued proofs for throttled hero (${throttleCode}) must remain queued`
+      );
+    }
+  } finally {
+    cloudFunctionsService.verifyChoreSubmission = origVerify;
+  }
 } finally {
   cloudFunctionsService.functionsInstance = origFunctions;
 }
