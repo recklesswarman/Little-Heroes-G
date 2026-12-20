@@ -308,7 +308,7 @@ export function renderProfileView() {
             <div class="reflow-row justify-center lg:justify-start gap-2.5">
               <div class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-secondary/15 border border-secondary/40 text-secondary text-xs sm:text-sm font-black">
                 ${renderIcon('stars', { className: 'text-base text-secondary', filled: true })}
-                <span>${escapeHtml(currentHero.coins ?? 0)} Tokens</span>
+                <span>${escapeHtml(currentHero.coins ?? 0)} Coins</span>
               </div>
               <div class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-tertiary/15 border border-tertiary/40 text-tertiary text-xs sm:text-sm font-black">
                 ${renderIcon('bolt', { className: 'text-base text-tertiary', filled: true })}

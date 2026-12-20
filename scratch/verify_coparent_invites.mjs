@@ -2,6 +2,9 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 
+// Invites are off by default; this suite covers the enforced behavior.
+process.env.LEDGER_REQUIRE_INVITES = '1';
+
 const ledgerHandlerUrl = new URL('../functions-ledger/lib/handler.js', import.meta.url);
 let dispatchLedgerAction = null;
 if (existsSync(ledgerHandlerUrl)) {
@@ -221,18 +224,44 @@ async function testFunctionsLedgerCoParentFlow() {
     'duplicate addParent'
   );
 
-  // 5. Anonymous & unverified accounts NEVER get role 'parent' on joinHousehold
+  // 5. Anonymous & unverified accounts cannot bypass invite tokens and NEVER get role 'parent' on joinHousehold
+  await expectError(
+    dispatchLedgerAction(db, ANON_AUTH, {
+      action: 'joinHousehold',
+      code: CODE,
+      args: { deviceId: 'dev_anon', deviceLabel: 'Shared Tablet' }
+    }, { nowMs: NOW + 1000 }),
+    'anonymous joinHousehold without invite token'
+  );
+  const anonInvite = await dispatchLedgerAction(db, OWNER_AUTH, {
+    action: 'createInviteToken',
+    code: CODE,
+    args: {}
+  }, { nowMs: NOW + 1000 });
   const anonJoin = await dispatchLedgerAction(db, ANON_AUTH, {
     action: 'joinHousehold',
     code: CODE,
-    args: { deviceId: 'dev_anon', deviceLabel: 'Shared Tablet' }
+    args: { deviceId: 'dev_anon', deviceLabel: 'Shared Tablet', inviteToken: anonInvite.inviteToken }
   }, { nowMs: NOW + 1000 });
   assert.equal(anonJoin.role, 'device');
 
+  await expectError(
+    dispatchLedgerAction(db, UNVERIFIED_AUTH, {
+      action: 'joinHousehold',
+      code: CODE,
+      args: { deviceId: 'dev_unver', deviceLabel: 'Unverified Device' }
+    }, { nowMs: NOW + 2000 }),
+    'unverified joinHousehold without invite token'
+  );
+  const unverInvite = await dispatchLedgerAction(db, OWNER_AUTH, {
+    action: 'createInviteToken',
+    code: CODE,
+    args: {}
+  }, { nowMs: NOW + 2000 });
   const unverifiedJoin = await dispatchLedgerAction(db, UNVERIFIED_AUTH, {
     action: 'joinHousehold',
     code: CODE,
-    args: { deviceId: 'dev_unver', deviceLabel: 'Unverified Device' }
+    args: { deviceId: 'dev_unver', deviceLabel: 'Unverified Device', inviteToken: unverInvite.inviteToken }
   }, { nowMs: NOW + 2000 });
   assert.equal(unverifiedJoin.role, 'device');
 
