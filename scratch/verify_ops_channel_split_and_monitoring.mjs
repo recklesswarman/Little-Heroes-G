@@ -58,6 +58,7 @@ await test('every event in NTFY_EVENTS is explicitly classified as family or ops
   ]);
   assert.deepEqual(OPS_NTFY_EVENT_KINDS, [
     'firestore_size_warning',
+    'firestore_quota_warning',
     'firestore_quota_cooldown',
     'firebase_storage_fallback',
     'ai_quota_warning'
