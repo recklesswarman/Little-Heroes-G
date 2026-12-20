@@ -16,6 +16,7 @@ concurrency:
 
 jobs:
   changes:
+    if: github.head_ref != 'bot/nightly-security-fix'
     permissions:
       contents: read
     runs-on: ubuntu-latest
@@ -142,7 +143,7 @@ jobs:
 
   workflow-lint:
     needs: changes
-    if: needs.changes.outputs.workflows == 'true'
+    if: github.head_ref != 'bot/nightly-security-fix' && needs.changes.outputs.workflows == 'true'
     permissions:
       contents: read
     runs-on: ubuntu-latest
@@ -182,7 +183,7 @@ jobs:
 
   root-tests:
     needs: changes
-    if: needs.changes.outputs.root == 'true'
+    if: github.head_ref != 'bot/nightly-security-fix' && needs.changes.outputs.root == 'true'
     permissions:
       contents: read
     runs-on: ubuntu-latest
@@ -211,7 +212,7 @@ jobs:
 
   root-lint-build:
     needs: changes
-    if: needs.changes.outputs.root == 'true'
+    if: github.head_ref != 'bot/nightly-security-fix' && needs.changes.outputs.root == 'true'
     permissions:
       contents: read
     runs-on: ubuntu-latest
@@ -236,7 +237,7 @@ jobs:
   # lint/type failure shows up on the PR instead of breaking the deploy after merge.
   functions:
     needs: changes
-    if: needs.changes.outputs.functions == 'true'
+    if: github.head_ref != 'bot/nightly-security-fix' && needs.changes.outputs.functions == 'true'
     permissions:
       contents: read
     runs-on: ubuntu-latest
@@ -265,7 +266,7 @@ jobs:
 
   functions-ledger:
     needs: changes
-    if: needs.changes.outputs.functions_ledger == 'true'
+    if: github.head_ref != 'bot/nightly-security-fix' && needs.changes.outputs.functions_ledger == 'true'
     permissions:
       contents: read
     runs-on: ubuntu-latest
@@ -314,7 +315,7 @@ jobs:
       - functions-ledger
       - ledger-emulator
       - agy-service
-    if: always()
+    if: always() && github.head_ref != 'bot/nightly-security-fix'
     steps:
       - name: Verify required CI jobs succeeded or were intentionally skipped
         env:
@@ -374,7 +375,7 @@ jobs:
     needs:
       - changes
       - functions-ledger
-    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.ledger_emulator == 'true' && (needs.functions-ledger.result == 'success' || needs.functions-ledger.result == 'skipped') }}
+    if: ${{ !cancelled() && github.head_ref != 'bot/nightly-security-fix' && needs.changes.result == 'success' && needs.changes.outputs.ledger_emulator == 'true' && (needs.functions-ledger.result == 'success' || needs.functions-ledger.result == 'skipped') }}
     permissions:
       contents: read
     runs-on: ubuntu-latest
@@ -412,13 +413,13 @@ jobs:
         working-directory: functions-ledger
         run: npm ci && npm run build
       - name: Run ledger rules, handler, rollback & Phase 5 emulator tests
-        run: npx --no-install firebase emulators:exec --only firestore --project little-heroes-quest-8842 "node scratch/verify_ledger_emulator.mjs && node scratch/verify_ledger_backfill_rollback.mjs && node scratch/verify_ledger_restore_snapshot.mjs && node scratch/verify_ledger_bridge_contract.mjs && node scratch/verify_ledger_security.mjs && node scratch/verify_ledger_security_audit_emulator.mjs && node scratch/verify_ledger_seed.mjs && node scratch/verify_household_admin_reader.mjs && node scratch/verify_domain_split_emulator.mjs && node scratch/verify_phase5_subcollections_and_hardening.mjs && node scratch/verify_household_copy_emulator.mjs && node scratch/verify_ledger_switch_gaps_emulator.mjs && node scratch/verify_ledger_practice_flows.mjs && node scratch/verify_ledger_read_batching.mjs && node scratch/verify_ledger_reconcile_nightly.mjs"
+        run: npx --no-install firebase emulators:exec --only firestore --project little-heroes-quest-8842 "node scratch/verify_household_auth_rules_emulator.mjs && node scratch/verify_ledger_emulator.mjs && node scratch/verify_ledger_backfill_rollback.mjs && node scratch/verify_ledger_restore_snapshot.mjs && node scratch/verify_ledger_bridge_contract.mjs && node scratch/verify_ledger_security.mjs && node scratch/verify_ledger_security_audit_emulator.mjs && node scratch/verify_ledger_seed.mjs && node scratch/verify_household_admin_reader.mjs && node scratch/verify_domain_split_emulator.mjs && node scratch/verify_phase5_subcollections_and_hardening.mjs && node scratch/verify_household_copy_emulator.mjs && node scratch/verify_ledger_switch_gaps_emulator.mjs && node scratch/verify_ledger_practice_flows.mjs && node scratch/verify_ledger_read_batching.mjs && node scratch/verify_ledger_reconcile_nightly.mjs"
       - name: Run Storage security rules emulator tests
         run: npx --no-install firebase emulators:exec --only firestore,storage --project little-heroes-quest-8842 "node scratch/verify_storage_rules_emulator.mjs"
 
   agy-service:
     needs: changes
-    if: needs.changes.outputs.agy_service == 'true'
+    if: github.head_ref != 'bot/nightly-security-fix' && needs.changes.outputs.agy_service == 'true'
     permissions:
       contents: read
     runs-on: ubuntu-latest

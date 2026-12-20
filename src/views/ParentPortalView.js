@@ -18,7 +18,9 @@ import {
   renderFormField,
   renderAccessibleImage,
   renderRadioCardGroup,
-  setFieldError
+  setFieldError,
+  renderFileUploadTrigger,
+  bindFileUploadTriggers
 } from '../utils/formFieldHelpers.js';
 import {
   registerPasskey,
@@ -3167,11 +3169,13 @@ function renderAddKidModal() {
               <span class="text-xs font-headline font-black text-inverse-surface">Upload Child's Photo</span>
               <span class="text-[10px] text-on-surface-variant font-bold">Upload a photo or pick an avatar below</span>
             </div>
-            <label for="new-kid-photo-input" class="bg-primary text-on-primary font-headline text-xs font-black px-3.5 py-2.5 rounded-xl chunky-btn-sm border-primary-container cursor-pointer hover:brightness-110 active:scale-95 flex items-center gap-1.5 shadow-xs">
-              ${renderIcon('photo_camera', { className: 'text-sm' })}
-              Upload
-            </label>
-            <input type="file" id="new-kid-photo-input" accept="image/*" class="hidden" />
+            ${renderFileUploadTrigger({
+              inputId: 'new-kid-photo-input',
+              className: 'bg-primary text-on-primary font-headline text-xs font-black px-3.5 py-2.5 rounded-xl chunky-btn-sm border-primary-container cursor-pointer hover:brightness-110 active:scale-95 flex items-center gap-1.5 shadow-xs',
+              contentHtml: `${renderIcon('photo_camera', { className: 'text-sm' })}<span>Upload</span>`,
+              includeInput: true,
+              accept: 'image/*'
+            })}
           </div>
 
           <div>
@@ -3281,11 +3285,13 @@ function renderEditKidModal() {
               <span class="text-xs font-headline font-black text-inverse-surface">Custom Profile Photo</span>
               <span class="text-[10px] text-on-surface-variant font-bold">Upload a photo of your child from this device</span>
             </div>
-            <label for="edit-kid-photo-input" class="bg-secondary text-on-secondary font-headline text-xs font-black px-3.5 py-2.5 rounded-xl chunky-btn-sm border-secondary-container cursor-pointer hover:brightness-110 active:scale-95 flex items-center gap-1.5 shadow-xs">
-              ${renderIcon('photo_camera', { className: 'text-sm' })}
-              Upload
-            </label>
-            <input type="file" id="edit-kid-photo-input" accept="image/*" class="hidden" />
+            ${renderFileUploadTrigger({
+              inputId: 'edit-kid-photo-input',
+              className: 'bg-secondary text-on-secondary font-headline text-xs font-black px-3.5 py-2.5 rounded-xl chunky-btn-sm border-secondary-container cursor-pointer hover:brightness-110 active:scale-95 flex items-center gap-1.5 shadow-xs',
+              contentHtml: `${renderIcon('photo_camera', { className: 'text-sm' })}<span>Upload</span>`,
+              includeInput: true,
+              accept: 'image/*'
+            })}
           </div>
 
           <div>
@@ -3739,8 +3745,9 @@ export function attachParentPortalListeners() {
   document.querySelectorAll('.bedtime-voice-select-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
       const petId = btn.getAttribute('data-bedtime-voice-pet-id') || '';
+      const heroId = btn.getAttribute('data-bedtime-voice-hero-id') || store.getState().selectedHero?.id || null;
       Sound.click();
-      store.setBedtimeNarratorPetId(petId || null);
+      store.setBedtimeNarratorPetId(petId || null, heroId);
     });
   });
 
@@ -4675,6 +4682,7 @@ export function attachParentPortalListeners() {
     });
   });
 
+  bindFileUploadTriggers();
   const newKidPhotoInput = document.getElementById('new-kid-photo-input');
   if (newKidPhotoInput) {
     newKidPhotoInput.addEventListener('change', async (e) => {
@@ -4845,6 +4853,7 @@ export function attachParentPortalListeners() {
     });
   });
 
+  bindFileUploadTriggers();
   const editKidPhotoInput = document.getElementById('edit-kid-photo-input');
   if (editKidPhotoInput && editingKid) {
     editKidPhotoInput.addEventListener('change', async (e) => {
