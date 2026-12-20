@@ -165,8 +165,8 @@ app.get('/healthz', (req, res) => {
   res.status(200).send('OK');
 });
 
-// Readiness probe verifying Gemini credentials and configured upstream relays
-app.get('/readyz', createReadinessHandler());
+// Readiness probe verifying critical dependencies and non-critical integrations
+app.get('/readyz', createReadinessHandler({ netGuardService }));
 
 // Stream lifecycle telemetry & live health endpoints (server/streamTelemetryService.js)
 const streamTelemetryLimiter = rateLimit({
@@ -183,7 +183,6 @@ app.get('/api/health/streams', streamTelemetryLimiter, streamTelemetryService.ha
 // Gemini API Endpoints
 app.post('/api/gemini/chat', handleChatRequest);
 app.post('/api/gemini/bedtime-story', handleBedtimeStoryRequest);
-app.post('/api/rex/bedtime-story', handleBedtimeStoryRequest);
 app.post('/api/gemini/picture-check', handlePictureCheckRequest);
 // Rex with Gemini function calling over the kid's app snapshot (server/rexAgentService.js)
 app.post('/api/rex/agent', handleRexAgentRequest);
@@ -361,7 +360,7 @@ app.use((req, res) => {
   res.sendFile(path.join(distPath, 'index.html'));
 });
 
-app.use(createErrorMiddleware());
+app.use(createErrorMiddleware({ logger }));
 
 const server = http.createServer(app);
 server.on('upgrade', (request, socket, head) => {
@@ -385,7 +384,8 @@ registerProcessHandlers({
   onShutdown: () => {
     netGuardService.stop();
     streamTelemetryService.stop();
-  }
+  },
+  logger
 });
 
 server.listen(PORT, '0.0.0.0', () => {

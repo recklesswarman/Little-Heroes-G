@@ -136,7 +136,12 @@ await test('4. Calendar sync is gated on configured household and syncCode', asy
     assert.equal(scheduledTimeouts, 0, 'unconfigured household must not schedule calendar sync timeout');
     assert.equal(scheduledIntervals, 0, 'unconfigured household must not schedule calendar sync interval');
 
+    // The retired shared code is not a household: such a device stays local-only.
     state.isHouseholdConfigured = true;
+    state.household.syncCode = 'HERO-8842';
+    startFamilyCalendarSync();
+    assert.equal(scheduledTimeouts + scheduledIntervals, 0, 'retired shared household code must not start calendar sync');
+
     state.household.syncCode = 'HERO-1234';
     startFamilyCalendarSync();
     assert.equal(scheduledTimeouts, 1, 'configured household schedules initial calendar sync');
@@ -191,6 +196,26 @@ await test('6. Default hero avatar is a local WebP and initial Dashboard/TopHead
   assert.ok(dashHtml.includes('id="dash-hero-avatar-img"') && dashHtml.includes('width="48" height="48" decoding="async" fetchpriority="high"'), 'Dashboard hero avatar has width, height, decoding="async", and fetchpriority="high"');
   assert.ok(!dashHtml.includes('id="dash-active-pet-img"'), 'Streamlined Dashboard omits duplicate Sanctuary active pet shortcut img');
   assert.ok(topHeaderSrc.includes('decoding="async"') && dashboardSrc.includes('fetchpriority="high"'), 'Source templates contain image hints');
+});
+
+await test('2b. A pending redirect sign-in never strands the parent on the progress screen', () => {
+  const bootstrapSrc = fs.readFileSync(path.join(REPO_ROOT, 'src/services/cloudBootstrap.js'), 'utf8');
+  assert.ok(/releasePendingRedirectSignIn\(\);\s*\r?\n\s*return \{ isFirebaseAvailable: false/.test(bootstrapSrc), 'cloudBootstrap drops the pending flag when the cloud chunk fails to load');
+  assert.ok(bootstrapSrc.includes('if (!firebaseCfg.isFirebaseAvailable) releasePendingRedirectSignIn();'), 'cloudBootstrap drops the pending flag when Firebase is unavailable');
+  assert.ok(/if \(isOAuthRedirectPending\(\)\) \{\s*\r?\n\s*setTimeout\(/.test(mainSrc) && mainSrc.includes('}, 20000);'), 'main.js gives a hung redirect 20 seconds, then shows the sign-in screen again');
+});
+
+await test('7. Kids who picked the Dragon Explorer before keep it (old saved URL still matches)', async () => {
+  const { KID_AVATARS, findKidAvatarByUrl } = await import('../src/state/store.js');
+  const { heroSheetLook } = await import('../src/services/storySheetLook.js');
+  const oldUrl = KID_AVATARS[0].legacyUrls?.[0];
+  assert.ok(oldUrl && oldUrl.startsWith('https://lh3.googleusercontent.com/'), 'the old Dragon Explorer URL is kept as a legacy URL');
+  assert.equal(findKidAvatarByUrl(oldUrl)?.id, 'avatar_dragon', 'old saved URL resolves to the Dragon Explorer avatar');
+  assert.equal(findKidAvatarByUrl(KID_AVATARS[0].url)?.id, 'avatar_dragon', 'new local URL resolves to the Dragon Explorer avatar');
+  assert.equal(findKidAvatarByUrl('https://example.com/custom.png'), null, 'a custom avatar is not a built-in one');
+  const oldLook = heroSheetLook({ id: 'hero_old', avatar: oldUrl });
+  const newLook = heroSheetLook({ id: 'hero_old', avatar: KID_AVATARS[0].url });
+  assert.deepEqual(oldLook, newLook, 'story picture look is the same for the old and the new URL');
 });
 
 console.log(`\n=============================================`);

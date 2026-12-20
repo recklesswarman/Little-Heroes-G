@@ -66,9 +66,15 @@ else
       printf "status=ok\nexit_code=0\nfinished_at=%s\n" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$2"
     else
       printf "status=failed\nexit_code=%s\nfinished_at=%s\n" "$rc" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$2"
+      curl_args=(-s -m 10 -H "Title: Little Heroes voice-extras setup FAILED" -H "Tags: warning")
+      if [ -r "$4" ]; then
+        token="$(tr -d "\r\n" < "$4" 2>/dev/null || true)"
+        [ -n "$token" ] && curl_args+=(-H "Authorization: Bearer $token")
+      fi
+      curl "${curl_args[@]}" -d "setup-voice-extras.sh failed on $(hostname 2>/dev/null || echo unknown) (exit $rc) - see $HOME/apps/voice-extras/setup.log" "$3" >/dev/null 2>&1 || true
     fi
     exit "$rc"
-  ' _ "scripts/pi/setup-voice-extras.sh" "$status_file" >"$HOME/apps/voice-extras/setup.log" 2>&1 &
+  ' _ "scripts/pi/setup-voice-extras.sh" "$status_file" "$NTFY" "$NTFY_TOKEN_FILE" >"$HOME/apps/voice-extras/setup.log" 2>&1 &
 fi
 # Kids' tablet internet (Pi-hole): let the app manage the tablets' groups (scripts/pi/setup-netguard.sh).
 bash scripts/pi/setup-netguard.sh

@@ -1,11 +1,11 @@
 import { store, KID_AVATARS } from '../state/store.js';
-import { ensureCatalog } from '../state/storeCatalogs.js';
+import { getCatalog, ensureCatalog } from '../state/storeCatalogs.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { COINS } from '../utils/userCopy.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
 import { getTaskVisualSvg } from '../utils/taskVisuals.js';
-import { speakRex } from '../services/voiceService.js';
-import { Sound } from '../audio/sfx.js';
+import { speakRex } from '../services/voiceFacade.js';
+import { Sound } from '../audio/soundFacade.js';
 import { safeConfetti as confetti } from '../utils/safeConfetti.js';
 import { getCurrentWeeklyChallenge } from '../data/weeklyChallengesData.js';
 import { isChoreForHeroToday, dayKey } from '../../shared/familyInsights.js';
@@ -276,7 +276,7 @@ function renderProactiveCheckinContent(cached) {
   `;
 }
 
-export function renderDashboardView() {
+export function renderDashboardView(options = {}) {
   const state = store.getState();
   const hero = state.selectedHero;
   // Calendar "get ready" chores only show for their kids, on their evening, and
@@ -1107,31 +1107,28 @@ export async function requestAiSparkQuests({ loadService = () => import('../serv
   if (aiQuestGenState.status === 'loading' && aiQuestGenState.heroId === heroKey) return;
 
   Sound.sparkle();
-  const activePet = store.getActivePet();
-  const isEasy = store.isEasyMode();
 
   const requestId = ++aiQuestRequestSeq;
   aiQuestGenState = { status: 'loading', heroId: heroKey, requestId };
   store.notify();
 
-  // Extract recently completed habit titles to inform personalized quest generation
-  const logs = store.getState().taskCompletionLogs || [];
-  const completedHabits = logs.slice(0, 10).map((l) => l.taskTitle).filter(Boolean);
+  // Build repaired hero-filtered payload with real age, pet archetype, focus areas, learning gaps, and time phase
+  const jcMod = await ensureCatalog('journeyCoordinator');
+  const payload = jcMod.buildAiMicroQuestPayload(store, {
+    heroId: hero?.id
+  });
 
   const isLatest = () => aiQuestGenState.requestId === requestId;
   const stillSelected = () => (store.getState().selectedHero?.id || 'hero_1') === heroKey;
   let quests = null;
+  let source = 'cloud';
   try {
     const { cloudFunctionsService } = await loadService();
-    const res = await cloudFunctionsService.generateDailyMicroQuests({
-      heroId: heroKey,
-      heroName: hero?.name || 'Little Hero',
-      childAge: isEasy ? 3 : 6,
-      ageTier: isEasy ? 'toddler' : 'kid',
-      petId: activePet?.id || 'rex',
-      completedHabits
-    });
-    quests = Array.isArray(res?.quests) && res.quests.length > 0 ? res.quests : null;
+    const res = await cloudFunctionsService.generateDailyMicroQuests(payload);
+    if (Array.isArray(res?.quests) && res.quests.length > 0) {
+      source = res.source || 'cloud';
+      quests = res.quests.map((q) => ({ ...q, source: q.source || source }));
+    }
   } catch (err) {
     console.warn('Failed to generate AI quests:', err);
   }
@@ -1152,7 +1149,11 @@ export async function requestAiSparkQuests({ loadService = () => import('../serv
   }
   try {
     Sound.fanfare();
-    speakRex(`*Happy giggle!* Hooray! I created ${quests.length} new spark quests for you!`);
+    speakRex(
+      source === 'offline'
+        ? `*Happy giggle!* I crafted ${quests.length} local spark quests for you, ${payload.heroName}!`
+        : `*Happy giggle!* Hooray! I created ${quests.length} new spark quests for you, ${payload.heroName}!`
+    );
   } catch (err) {
     console.warn('AI quest celebration failed:', err);
   }
