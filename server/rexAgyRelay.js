@@ -3,8 +3,8 @@
 //
 // Before this, only classic Firebase Hosting reached that service (through its
 // firebase.json rewrite). The Pi and App Hosting answered /api/rex/* with index.html,
-// and GitHub Pages had no server at all, so Rex chat, voice, battle coach, quest guide,
-// parent report and proactive nudges quietly fell back to canned lines there.
+// and GitHub Pages had no server at all, so Rex chat, battle coach, parent report,
+// and proactive nudges quietly fell back to canned lines there.
 // Now every host's browser calls this server (same origin, or VITE_SERVER_API_BASE
 // cross-origin), and this server calls Cloud Run server-to-server, so the AGY
 // service's own CORS list no longer matters.
@@ -12,8 +12,9 @@
 //   AGY_REX_SERVICE_URL  Cloud Run base URL (defaults to the deployed service below).
 //                        Set to "off" to disable the relay (routes answer 503).
 //
-// /api/rex/bedtime-story is not relayed: server.js answers it with Gemini directly.
+// Bedtime stories are answered directly via /api/gemini/bedtime-story in server.js.
 import { getRequestId, getTraceContext } from './logger.js';
+import { getClientIp, logSecurityEvent, shouldLogSecurityEvent } from './securityLogger.js';
 import { tracedFetch } from './tracedFetch.js';
 
 export const DEFAULT_AGY_REX_SERVICE_URL = 'https://little-heroes-rex-agy-bnocc5pgdq-uc.a.run.app';
@@ -22,15 +23,13 @@ export const REX_RELAY_MAX_BYTES = 8 * 1024 * 1024;
 // Route -> upstream timeout. Anything else under /api/rex is passed on (next()).
 const ROUTES = Object.freeze({
   'POST /chat': 20000,
-  'POST /audio': 30000,
   'POST /battle-coach': 10000,
-  'POST /quest-guide': 10000,
   'POST /parent-report': 45000,
   'POST /proactive': 10000,
   'GET /health': 5000
 });
 
-const FORWARDED_TYPES = /^(application\/json|multipart\/form-data)/i;
+const FORWARDED_TYPES = /^application\/json/i;
 const BEARER_AUTH_HEADER = /^Bearer\s+\S+$/i;
 
 export function getRexRelayConfig(env = process.env) {
@@ -42,7 +41,7 @@ export function getRexRelayConfig(env = process.env) {
 
 /**
  * Express middleware for app.use('/api/rex', ...). Mount it BEFORE express.json():
- * it reads the raw body itself so multipart audio uploads pass through untouched.
+ * it reads the raw JSON body itself so requests pass through untouched.
  */
 export function createRexRelay({ env = process.env, fetchImpl = globalThis.fetch, logger = null } = {}) {
   const cfg = getRexRelayConfig(env);
@@ -59,6 +58,19 @@ export function createRexRelay({ env = process.env, fetchImpl = globalThis.fetch
     if (req.method === 'POST') {
       authHeader = String(req.headers?.authorization || req.headers?.Authorization || '').trim();
       if (!BEARER_AUTH_HEADER.test(authHeader)) {
+        const ip = getClientIp(req);
+        const reason = authHeader ? 'invalid_authorization_header' : 'missing_authorization_header';
+        if (shouldLogSecurityEvent(`rex_relay|${reason}|${ip}`)) {
+          logSecurityEvent({
+            service: 'rex-agy-relay',
+            event: 'rex_relay_auth_rejected',
+            route: req?.originalUrl || `/api/rex${routePath}`,
+            method: req?.method || 'POST',
+            statusCode: 401,
+            ip,
+            reason
+          });
+        }
         return res.status(401).json({ error: 'Authentication required' });
       }
       const type = String(req.headers?.['content-type'] || '');

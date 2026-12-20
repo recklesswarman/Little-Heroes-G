@@ -32,6 +32,7 @@ import { reportError, ignoreExpectedError } from './telemetryService.js';
 import { sheetLook, sheetPromptFields, getCharacterReference, waitForCharacterSheet } from './characterSheetService.js';
 import { scenePromptFromPlan } from '../../shared/storyEngine/scenes.js';
 import { getServerApiBase } from './serverApi.js';
+import { getDailyStoryHighlights } from './journeyCoordinator.js';
 import { domainSyncService } from './domainSyncService.js';
 import { resolveHeroPersonalization } from '../../shared/heroPersonalization.js';
 import { createAdjustableTimer, resolveTimerDurationMs } from '../utils/adjustableTimer.js';
@@ -43,11 +44,11 @@ import { createAdjustableTimer, resolveTimerDurationMs } from '../utils/adjustab
  * currently has active, so a parent can pick a calmer/different narrator
  * voice without changing the child's active companion.
  */
-export function resolveBedtimeNarratorPetId(fallbackPetId) {
+export function resolveBedtimeNarratorPetId(fallbackPetId, heroId = null) {
   try {
     const override = store.getBedtimeNarratorPetId
-      ? store.getBedtimeNarratorPetId()
-      : store.getBedtimeSanctuaryState?.()?.bedtimeVoicePetId;
+      ? store.getBedtimeNarratorPetId(heroId)
+      : store.getBedtimeSanctuaryState?.(heroId)?.bedtimeVoicePetId;
     if (override) return override;
   } catch (err) { ignoreExpectedError('narrator override not set up yet; use the default narrator', err); }
   return fallbackPetId || 'luna';
@@ -92,19 +93,35 @@ export function buildChildStoryContext(heroId = null, options = {}) {
   const title = hero.title || (level >= 10 ? 'Grand Master Hero' : level >= 5 ? 'Brave Starlight Guardian' : 'Little Explorer');
   const streak = Number(hero.streak) || 1;
 
-  // 2. Daytime Accomplishments (Today's completed chores & pet expeditions using household local day)
-  const todayStr = localDayKey(options.now ?? Date.now());
-  const validLogsToday = (state.taskCompletionLogs || []).filter(log =>
-    (!effectiveHeroId || log.heroId === effectiveHeroId) &&
-    localDayKey(log.completedAt || log.timestamp) === todayStr &&
-    log.status !== 'rejected'
-  );
+  // 2. Daytime Accomplishments (Today's completed chores, AI Spark Quests, map stops & pet expeditions using household local day)
+  const nowVal = options.now ?? Date.now();
+  const todayStr = localDayKey(nowVal);
+  const todayStatus = typeof store.getTodayTaskStatusSnapshot === 'function'
+    ? store.getTodayTaskStatusSnapshot(effectiveHeroId, nowVal)
+    : null;
+  const validLogsToday = todayStatus
+    ? todayStatus.getCompletionsToday()
+    : (state.taskCompletionLogs || []).filter(log =>
+        (!effectiveHeroId || log.heroId === effectiveHeroId) &&
+        localDayKey(log.completedAt || log.timestamp) === todayStr &&
+        log.status !== 'rejected'
+      );
   const choreLogsToday = validLogsToday.filter(log =>
     log.category !== 'companion_exploration' && !String(log.taskId || '').startsWith('expedition_')
   );
-  const taskTitles = Array.from(new Set(choreLogsToday.map(l => l.taskTitle || l.taskId))).filter(Boolean).slice(0, 4);
+  const journeyHighlights = getDailyStoryHighlights(store, effectiveHeroId, todayStr, todayStatus);
+  const logTitles = choreLogsToday.map(l => l.taskTitle || l.taskId).filter(Boolean);
+  const taskTitles = Array.from(new Set([
+    ...logTitles,
+    ...journeyHighlights.aiSparkQuests,
+    ...journeyHighlights.learningActivities
+  ])).filter(Boolean).slice(0, 4);
 
-  const expeditionsToday = (state.expeditionHistory || []).filter(entry =>
+  const isTargetActiveHero = !effectiveHeroId || effectiveHeroId === selectedHero?.id;
+  const heroExpeditionSource = Array.isArray(hero?.expeditionHistory) && hero.expeditionHistory.length > 0
+    ? hero.expeditionHistory
+    : (isTargetActiveHero ? (state.expeditionHistory || []) : (hero?.expeditionHistory || []));
+  const expeditionsToday = heroExpeditionSource.filter(entry =>
     entry &&
     (!entry.heroId || entry.heroId === effectiveHeroId) &&
     localDayKey(entry.claimedAt || entry.endTime || entry.startTime) === todayStr
@@ -168,6 +185,8 @@ export function buildChildStoryContext(heroId = null, options = {}) {
       localDayKey: todayStr,
       taskIds: choreLogsToday.map(l => l.taskId).filter(Boolean),
       taskTitles,
+      aiSparkQuests: journeyHighlights.aiSparkQuests,
+      completedMapStops: journeyHighlights.completedMapStops,
       expeditions,
       summarySentence,
       celebrationHook
@@ -722,7 +741,7 @@ class BedtimeStoryService {
 
   narrateAct(text, petId, chapterNumber = 1, options = {}) {
     const session = this.activeSession;
-    const narratorPetId = resolveBedtimeNarratorPetId(petId);
+    const narratorPetId = resolveBedtimeNarratorPetId(petId, session?.heroId);
     if (session?.narrationMode === 'parent') {
       Sound.duckLullaby(false);
       // In Parent Mode, do NOT auto-advance; let the parent manually turn the page
@@ -850,7 +869,7 @@ class BedtimeStoryService {
         return '';
       });
 
-    // 1. Try Server Route /api/gemini/bedtime-story or /api/rex/bedtime-story
+    // 1. Try Server Route /api/gemini/bedtime-story
     try {
       this.isGenerating = true;
       const baseUrl = typeof window !== 'undefined' && window.location?.origin

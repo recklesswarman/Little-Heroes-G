@@ -37,6 +37,7 @@ jobs:
     # new pushes, on reopen, and when the label itself is added. Any other label
     # change is ignored so it doesn't redeploy (or cancel) a preview for nothing.
     if: >-
+      github.head_ref != 'bot/nightly-security-fix' &&
       github.event.pull_request.head.repo.full_name == github.repository &&
       github.actor != 'dependabot[bot]' &&
       github.event.action != 'closed' &&
@@ -99,6 +100,7 @@ jobs:
     # merged or closed, or when the "preview" label is taken off. Skips
     # Dependabot events because repository secrets are not available to them.
     if: >-
+      github.head_ref != 'bot/nightly-security-fix' &&
       github.event.pull_request.head.repo.full_name == github.repository &&
       github.actor != 'dependabot[bot]' &&
       ((github.event.action == 'closed' && contains(github.event.pull_request.labels.*.name, 'preview')) ||

@@ -90,25 +90,32 @@ await test('wrangler.toml: a reviewed compatibility date, logs and traces on', (
 
 await test('the Worker deploys from GitHub Actions on main, after a build, unit checks and a token check', () => {
   const wf = readFileSync('.github/workflows/deploy-worker.yml', 'utf8').replace(/\r\n/g, '\n');
+  const jobsSection = wf.slice(wf.indexOf('\njobs:'));
+  const jobBlock = (name) => {
+    const m = jobsSection.match(new RegExp(`\\n  ${name}:\\n([\\s\\S]*?)(?=\\n  [A-Za-z][\\w-]*:\\n|$)`));
+    return m ? m[1] : '';
+  };
+  const checkJob = jobBlock('check');
+  const deployJob = jobBlock('deploy');
+
   assert.match(wf, /push:\n    branches: \["main"\]\n    paths:\n      - "cloudflare-worker\/\*\*"/);
   assert.ok(wf.includes('pull_request:'), 'pull requests run the checks');
-  assert.ok(wf.includes("if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')"), 'only main deploys');
-  assert.ok(wf.includes('needs: check'));
-  assert.ok(wf.includes('npx wrangler deploy --dry-run'));
-  assert.ok(wf.includes('CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}'));
-  assert.ok(wf.includes('tokens/verify'), 'the token secret is checked');
-  const tokenStep = wf.match(/- name: Check the Cloudflare token secret\n\s+if: ([^\n]+)/);
-  assert.ok(tokenStep, 'Check the Cloudflare token secret step has an if condition');
-  const tokenIf = tokenStep[1].trim();
-  assert.ok(tokenIf.includes("github.event_name != 'pull_request'"), 'token check still runs on push and workflow_dispatch');
+  assert.ok(checkJob.length > 0, 'check job exists');
+  assert.ok(deployJob.length > 0, 'deploy job exists');
+  assert.ok(checkJob.includes('npx wrangler deploy --dry-run'), 'check job runs dry-run build');
+  assert.ok(!checkJob.includes('secrets.CLOUDFLARE_API_TOKEN'), 'check job does not reference secrets.CLOUDFLARE_API_TOKEN');
+  assert.ok(!checkJob.includes('tokens/verify'), 'check job does not run tokens/verify');
+  assert.ok(deployJob.includes("if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')"), 'only main deploys');
+  assert.ok(deployJob.includes('needs: check'), 'deploy job waits for check');
+  const tokenVerifyAt = deployJob.indexOf('tokens/verify');
+  const wranglerDeployAt = deployJob.indexOf('npx wrangler deploy');
+  assert.ok(tokenVerifyAt !== -1, 'deploy job verifies the token secret');
+  assert.ok(wranglerDeployAt !== -1, 'deploy job runs npx wrangler deploy');
+  assert.ok(tokenVerifyAt < wranglerDeployAt, 'deploy job runs tokens/verify before npx wrangler deploy');
   assert.ok(
-    tokenIf.includes("(github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]')"),
-    'token check runs on same-repo pull requests but excludes dependabot[bot]'
+    deployJob.slice(0, tokenVerifyAt).includes('CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}'),
+    'deploy job passes CLOUDFLARE_API_TOKEN to the token verification step'
   );
-  const buildStep = wf.match(/- name: Build without deploying\n([\s\S]*?)(?=\n      - name: )/);
-  const unitStep = wf.match(/- name: Worker unit checks\n([\s\S]*?)(?=\n      #|\n      - name: )/);
-  assert.ok(buildStep && !/^\s+if:/m.test(buildStep[1]), 'Build without deploying stays active for all pull requests');
-  assert.ok(unitStep && !/^\s+if:/m.test(unitStep[1]), 'Worker unit checks stay active for all pull requests');
   assert.ok(!/\$\{\{\s*github\.event\.(pull_request\.(title|body|head\.ref)|head_commit|comment)/.test(wf), 'no untrusted text in run steps');
   assert.ok(wf.includes('permissions:\n  contents: read'));
   const lock = JSON.parse(readFileSync('cloudflare-worker/package-lock.json', 'utf8'));
