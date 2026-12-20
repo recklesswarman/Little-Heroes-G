@@ -24,6 +24,33 @@ const { runNightlyReconcile, createNightlyReconcileJob } = ledgerRequire('./lib/
 const PROJECT_ID = 'little-heroes-quest-8842';
 const EMULATOR_HOST = process.env.FIRESTORE_EMULATOR_HOST || '127.0.0.1:8080';
 process.env.FIRESTORE_EMULATOR_HOST = EMULATOR_HOST;
+const BASELINE_MODE = process.argv.includes('--baseline');
+
+function buildLargeHouseholdPayload() {
+  return {
+    heroes: Array.from({ length: 4 }, (_, i) => ({
+      id: `hero_${i + 1}`,
+      name: `Hero ${i + 1}`,
+      avatar: 'astronaut',
+      bio: 'A'.repeat(2048),
+      badges: Array.from({ length: 20 }, (__, b) => `badge_${b}`)
+    })),
+    selectedHero: 'hero_1',
+    digitalGear: Object.fromEntries(Array.from({ length: 30 }, (_, i) => [`gear_${i}`, { owned: true, desc: 'G'.repeat(512) }])),
+    pets: Array.from({ length: 12 }, (_, i) => ({ id: `pet_${i}`, name: `Pet ${i}`, traits: 'P'.repeat(512) })),
+    profileThemes: Array.from({ length: 10 }, (_, i) => ({ id: `theme_${i}`, css: 'T'.repeat(512) })),
+    realLifeRewards: Array.from({ length: 20 }, (_, i) => ({ id: `rew_${i}`, title: `Reward ${i}`, notes: 'R'.repeat(256) })),
+    heroHQ: { rooms: Array.from({ length: 6 }, (_, i) => ({ id: `room_${i}`, layout: 'H'.repeat(1024) })) },
+    savedHeroCards: Array.from({ length: 10 }, (_, i) => ({ id: `card_${i}`, payload: 'C'.repeat(1024) })),
+    taskCompletionLogs: Array.from({ length: 50 }, (_, i) => ({ id: `tcl_${i}`, ts: '2026-12-01T00:00:00.000Z', note: 'L'.repeat(256) })),
+    taskLedgerLogs: Array.from({ length: 50 }, (_, i) => ({ id: `tll_${i}`, ts: '2026-12-01T00:00:00.000Z', note: 'X'.repeat(256) })),
+    resolvedApprovals: Array.from({ length: 40 }, (_, i) => ({ id: `ra_${i}`, summary: 'S'.repeat(256) })),
+    pendingApprovals: Array.from({ length: 10 }, (_, i) => ({ id: `pa_${i}`, summary: 'Q'.repeat(256) })),
+    inventory: Object.fromEntries(Array.from({ length: 30 }, (_, i) => [`inv_${i}`, { qty: i + 1, meta: 'I'.repeat(256) }])),
+    expeditionHistory: Array.from({ length: 25 }, (_, i) => ({ id: `exp_${i}`, log: 'E'.repeat(512) }))
+  };
+}
+const LARGE_HOUSEHOLD_PAYLOAD = buildLargeHouseholdPayload();
 
 async function clearEmulatorFirestore() {
   const res = await fetch(
@@ -49,7 +76,10 @@ async function withFirestoreCounters(fn) {
     txnQueries: 0,
     otherQueries: 0,
     standaloneDocSets: 0,
-    batchCommits: 0
+    batchCommits: 0,
+    householdSnapDocs: 0,
+    householdSnapBytes: 0,
+    maxHouseholdDataKeys: 0
   };
 
   const origDocGet = DocumentReference.prototype.get;
@@ -78,6 +108,18 @@ async function withFirestoreCounters(fn) {
     const colId = String(this._queryOptions?.collectionId || this.id || '');
     if (colId === 'households') {
       counters.householdQueries++;
+      return origQueryGet.apply(this, args).then((snap) => {
+        for (const doc of snap.docs || []) {
+          const data = doc.data() || {};
+          const keys = Object.keys(data);
+          counters.householdSnapDocs++;
+          counters.householdSnapBytes += Buffer.byteLength(JSON.stringify(data), 'utf8');
+          if (keys.length > counters.maxHouseholdDataKeys) {
+            counters.maxHouseholdDataKeys = keys.length;
+          }
+        }
+        return snap;
+      });
     } else if (colId === 'wallets') {
       counters.walletCollectionQueries++;
     } else if (colId === 'ledger_transactions') {
@@ -117,7 +159,7 @@ async function seedHousehold(db, code, {
 } = {}) {
   const hRef = db.collection('households').doc(code);
   const ops = [];
-  ops.push({ ref: hRef, data: { syncCode: code, ledgerMode } });
+  ops.push({ ref: hRef, data: { syncCode: code, ledgerMode, ...LARGE_HOUSEHOLD_PAYLOAD } });
 
   for (let w = 0; w < walletCount; w++) {
     const heroId = `hero_${String(w + 1).padStart(2, '0')}`;
@@ -357,6 +399,9 @@ async function run() {
     assert.equal(mixedCounters.standaloneDocSets, 0, 'REGRESSION: all writes must be batched');
     assert.equal(mixedCounters.batchCommits, 3, 'must commit exactly 1 WriteBatch per household');
     assert.equal(mixedCounters.householdQueries, 2, '3 households with pageSize=2 should issue 2 household page queries');
+    if (!BASELINE_MODE) {
+      assert.equal(mixedCounters.maxHouseholdDataKeys, 0, 'REGRESSION: household query returned non-empty hhDoc.data() fields');
+    }
     console.log('  ✅ Mixed drift/clean batching, household pagination, deterministic ordering, and zero duplicate reads verified');
 
     // 4. Scale benchmark: 100 authoritative households x 3 wallets each (300 wallets)
@@ -425,15 +470,19 @@ async function run() {
     assert.equal(measuredPerHhReads, perHhReadsAfter, `Expected ${perHhReadsAfter} reads/household, got ${measuredPerHhReads}`);
     assert.equal(benchCounters.standaloneDocSets, 0, 'REGRESSION: unbatched writes in benchmark');
     assert.equal(benchCounters.batchCommits, HOUSEHOLDS, `Expected ${HOUSEHOLDS} batched commits, got ${benchCounters.batchCommits}`);
+    if (!BASELINE_MODE) {
+      assert.equal(benchCounters.maxHouseholdDataKeys, 0, 'REGRESSION: household query in benchmark returned non-empty hhDoc.data() fields');
+    }
     assert.ok(elapsedMs < 60_000, `Benchmark must finish well under 60s, took ${(elapsedMs / 1000).toFixed(2)}s`);
 
     console.log('  📊 Benchmark & I/O Comparison (100 households x 3 wallets):');
     console.log(`     - Reads per household:  ${perHhReadsBefore} (before: 1+3W) -> ${measuredPerHhReads} (after: 2+W)`);
     console.log(`     - Total read calls:     ${totalReadsBefore} (before) -> ${totalReadsAfter} (after, incl. ${benchCounters.householdQueries} hh pages)`);
+    console.log(`     - Household snap bytes: ${benchCounters.householdSnapBytes} B total across ${benchCounters.householdSnapDocs} docs (max keys=${benchCounters.maxHouseholdDataKeys})`);
     console.log(`     - Write commits/hh:     ${WALLETS_PER_HH + 1} (before: W+1) -> ${benchCounters.batchCommits / HOUSEHOLDS} (after: 1 batch)`);
     console.log(`     - Total write commits:  ${totalWritesBefore} (before) -> ${totalWritesAfter} (after)`);
     console.log(`     - Elapsed wall time:    ${(elapsedMs / 1000).toFixed(2)}s (< 60s target)`);
-    console.log(`     - Process RSS delta:    ${memBeforeMb.toFixed(1)}MiB -> ${memAfterMb.toFixed(1)}MiB`);
+    console.log(`     - Process RSS delta:    ${memBeforeMb.toFixed(1)}MiB -> ${memAfterMb.toFixed(1)}MiB (delta ${(memAfterMb - memBeforeMb).toFixed(1)}MiB)`);
     console.log('✅ All Nightly Reconcile regression and benchmark checks passed!');
   } finally {
     await deleteApp(app);
