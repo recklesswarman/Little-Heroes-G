@@ -12,7 +12,8 @@ import {
   createErrorMiddleware,
   registerProcessHandlers
 } from '../server/serverHealth.js';
-import { writeLog, requestContext } from '../server/logger.js';
+import { writeLog } from '../server/logger.js';
+import { traceStorage } from '../server/traceContext.js';
 import { createVoiceStatusHandler } from '../server/voiceLabService.js';
 import worker from '../cloudflare-worker/worker.js';
 
@@ -254,7 +255,12 @@ await test('Express 4-arg error middleware returns 400/500 and emits Cloud Loggi
   };
   const app = express();
   app.use((req, res, next) => {
-    requestContext.run({ requestId: 'req-err-1', trace: 'projects/test/traces/abc123' }, () => next());
+    traceStorage.run({
+      requestId: 'req-err-1',
+      traceId: 'abc123',
+      spanId: '0000000000000001',
+      gcpTrace: 'projects/test/traces/abc123'
+    }, () => next());
   });
   app.use(express.json());
   app.post('/echo', (req, res) => res.json(req.body));

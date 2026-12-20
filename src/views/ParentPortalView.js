@@ -2,6 +2,8 @@ import { store, KID_AVATARS, UNLIMITED_COMPANION_TURNS, MAX_COMPANION_PHRASES } 
 import { Sound } from '../audio/sfx.js';
 import { processProfilePhoto } from '../utils/photoUploader.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
+import { HABIT_COINS, COINS } from '../utils/userCopy.js';
+import { getScrollBehavior } from '../utils/reducedMotion.js';
 import {
   renderTabList,
   renderToggleButton,
@@ -75,6 +77,73 @@ import {
 import { AVOID_MAX, cleanTopic } from '../../shared/storyEngine/controls.js';
 import { renderIcon, renderIconButton } from '../utils/icon.js';
 import { createAdjustableTimer } from '../utils/adjustableTimer.js';
+import {
+  getCharacterSheet,
+  getSavedSheetInfo,
+  ensureCharacterSheet,
+  checkCharacterSheet,
+  getSheetCheck,
+  sheetRefreshAdvice
+} from '../services/characterSheetService.js';
+import { storyPetFor, heroSheetLook, storyPetName } from '../services/storySheetLook.js';
+
+// Per-hero AI Story Look (character sheet) UI state inside the PIN-gated Parent Portal.
+const parentStorySheetState = new Map();
+function getParentStorySheetState(heroId) {
+  const key = String(heroId || '');
+  if (!parentStorySheetState.has(key)) {
+    parentStorySheetState.set(key, { drawing: false, failed: false, checking: false, checkFailed: false });
+  }
+  return parentStorySheetState.get(key);
+}
+
+function parentSheetCheckStatus(hero, look) {
+  const advice = sheetRefreshAdvice(look, { petName: storyPetName(hero) });
+  if (advice) return `Checked: ${advice.reasons.join(', and ')}. Tap "Draw it again" to fix it.`;
+  return getSheetCheck(look)?.ok ? 'Checked: this look is good. Every bedtime story picture uses it.' : '';
+}
+
+export function renderParentStorySheet(hero) {
+  if (!hero) return '';
+  const st = getParentStorySheetState(hero.id);
+  const look = heroSheetLook(hero, storyPetFor(hero));
+  const image = getCharacterSheet(look);
+  const old = !image && getSavedSheetInfo(hero?.id);
+  let status;
+  if (st.drawing) status = 'Drawing story look… this takes a few seconds.';
+  else if (st.failed) status = 'The picture maker is busy. Try again in a minute.';
+  else if (st.checking) status = 'Checking this look… a few seconds.';
+  else if (st.checkFailed) status = "The check couldn't run right now. Try again in a minute.";
+  else if (image) status = parentSheetCheckStatus(hero, look) || 'Every bedtime story picture uses this look, so your hero looks the same in every story.';
+  else if (old) status = 'Hero or companion changed, so the next story draws a new look.';
+  else status = 'The first bedtime story draws this look, or tap the button to draw it now.';
+
+  return `
+    <div class="flex flex-col gap-2.5 pt-2 border-t border-surface-container-highest" data-story-sheet data-story-sheet-hero="${escapeHtml(hero.id)}">
+      <div class="flex items-center justify-between gap-2">
+        <h4 class="text-xs font-black text-inverse-surface">📖 AI Story Look</h4>
+        <span class="text-[10px] font-bold text-tertiary">Parent QA</span>
+      </div>
+      <div class="rounded-2xl bg-surface-container-low border border-tertiary/35 p-3 flex flex-col sm:flex-row items-center gap-3">
+        <div class="w-full sm:w-28 aspect-[4/3] rounded-xl bg-surface-container-high border border-tertiary/40 overflow-hidden flex items-center justify-center shrink-0">
+          ${image
+            ? `<img src="${escapeHtml(safeImageUrl(image, ''))}" alt="Story look for ${escapeHtml(hero.name || 'Hero')}" class="w-full h-full object-cover" data-story-sheet-img />`
+            : '<span class="text-3xl" aria-hidden="true">🖍️</span>'}
+        </div>
+        <div class="flex flex-col gap-2 text-left flex-1 min-w-0 w-full">
+          <p class="text-[11px] font-bold text-on-surface-variant leading-snug" data-story-sheet-status>${escapeHtml(status)}</p>
+          <div class="flex flex-wrap items-center gap-2">
+            <button type="button" data-story-sheet-draw data-story-sheet-hero-id="${escapeHtml(hero.id)}" ${st.drawing ? 'disabled' : ''}
+              class="px-3.5 py-2 rounded-xl bg-tertiary text-on-tertiary font-black text-xs min-h-[44px] active:scale-95 disabled:opacity-60">
+              ${image ? '🔄 Draw it again' : '🖍️ Draw my story look'}</button>
+            ${image ? `<button type="button" data-story-sheet-check data-story-sheet-hero-id="${escapeHtml(hero.id)}" ${st.drawing || st.checking ? 'disabled' : ''}
+              class="px-3.5 py-2 rounded-xl bg-surface-container-high text-on-surface border border-tertiary/40 font-black text-xs min-h-[44px] active:scale-95 disabled:opacity-60">
+              🔍 Check this look</button>` : ''}
+          </div>
+        </div>
+      </div>
+    </div>`;
+}
 
 // The Portal re-renders on every change; the story-look checks only need starting once per app session (each sheet is checked once, ever).
 let storyLooksChecked = false;
@@ -704,7 +773,7 @@ export function renderParentPortalView() {
 
               <button id="inbox-currency-info-toggle" type="button" aria-expanded="${isCurrencyPolicyOpen ? 'true' : 'false'}" aria-controls="inbox-currency-info-panel" class="inline-flex items-center gap-1.5 text-xs font-bold text-on-surface-variant hover:text-secondary transition-colors py-2 min-h-[44px]">
                 ${renderIcon('info', { className: 'text-base' })}
-                <span>How Tokens &amp; Points work</span>
+                <span>How ${COINS} &amp; Points work</span>
               </button>
             </div>
           </div>
@@ -720,7 +789,7 @@ export function renderParentPortalView() {
                   Verified Currency &amp; Parent Approval System
                 </span>
                 <span class="text-on-surface-variant font-medium">
-                  <strong>Tokens (🪙):</strong> Auto-issued immediately to kids for digital gear.<br/>
+                  <strong>${COINS} (🪙):</strong> Auto-issued immediately to kids for digital gear.<br/>
                   <strong>Points (⭐):</strong> Placed in this Inbox and <em>ONLY</em> credited upon parent approval.
                 </span>
               </div>
@@ -777,7 +846,7 @@ export function renderParentPortalView() {
                         <div class="text-xs font-bold mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
                           ${
                             isTaskPointApproval
-                              ? `<span class="text-tertiary">⭐ Pending Approval: <strong>+${escapeHtml(pointsAmount)} Gold Points</strong></span> &nbsp;•&nbsp; <span class="text-amber-300 font-bold">+${escapeHtml(tokensAmount)} Tokens 🪙</span> &nbsp;•&nbsp; <span class="text-emerald-300 font-bold">+${escapeHtml(xpAmount)} XP</span> &nbsp;•&nbsp; <span class="text-sky-300 font-bold">+${escapeHtml(sparksAmount)} Sparks ⚡</span>`
+                              ? `<span class="text-tertiary">⭐ Pending Approval: <strong>+${escapeHtml(pointsAmount)} Gold Points</strong></span> &nbsp;•&nbsp; <span class="text-amber-300 font-bold">+${escapeHtml(tokensAmount)} ${COINS} 🪙</span> &nbsp;•&nbsp; <span class="text-emerald-300 font-bold">+${escapeHtml(xpAmount)} XP</span> &nbsp;•&nbsp; <span class="text-sky-300 font-bold">+${escapeHtml(sparksAmount)} Sparks ⚡</span>`
                               : `<span class="text-error">🎁 Redemption Cost: <strong>-${escapeHtml(req.costPoints)} Gold Points ⭐</strong></span>`
                           }
                         </div>
@@ -1151,7 +1220,7 @@ export function renderParentPortalView() {
               <div>
                 <div class="flex items-center gap-2">
                   <h2 class="font-headline text-lg sm:text-xl font-black text-inverse-surface">Weekly AI Developmental Summaries</h2>
-                  <span class="bg-primary/20 text-primary text-[10px] font-black uppercase px-2 py-0.5 rounded-full border border-primary/40">Gemini 2.5 Flash</span>
+                  <span class="bg-primary/20 text-primary text-[10px] font-black uppercase px-2 py-0.5 rounded-full border border-primary/40">Smart Summary</span>
                 </div>
                 <p class="text-xs text-on-surface-variant font-bold">Holistic 4-pillar evaluation: Independence, Cognitive Milestones, Emotional Wellness & Parenting Advice</p>
               </div>
@@ -1515,13 +1584,13 @@ export function renderParentPortalView() {
                         <h4 class="text-xs font-black text-inverse-surface">Adventure Interests</h4>
                         <span class="text-[10px] font-bold text-on-surface-variant">${draft.interests.length}/${MAX_HERO_INTERESTS}</span>
                       </div>
-                      <div class="flex flex-wrap gap-2" id="steering-interests-container">
+                      <div class="flex flex-wrap gap-3" id="steering-interests-container">
                         ${draft.interests.length === 0
                           ? `<span class="text-[11px] text-on-surface-variant italic">No interests added yet (e.g. Dinosaurs, Space, Soccer)</span>`
                           : draft.interests.map((tag) => `
-                            <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-surface-container-low border border-surface-container-highest text-xs font-bold text-inverse-surface">
+                            <span class="inline-flex items-center gap-1.5 pl-3 pr-1.5 py-1 rounded-full bg-surface-container-low border border-surface-container-highest text-xs font-bold text-inverse-surface">
                               <span>${escapeHtml(tag)}</span>
-                              <button type="button" class="steering-remove-interest-btn text-on-surface-variant hover:text-error leading-none" data-interest="${escapeHtml(tag)}" aria-label="Remove ${escapeHtml(tag)}">×</button>
+                              <button type="button" class="steering-remove-interest-btn touch-target-min touch-target-expand text-on-surface-variant hover:text-error leading-none rounded-full cursor-pointer" data-interest="${escapeHtml(tag)}" aria-label="Remove ${escapeHtml(tag)}">×</button>
                             </span>
                           `).join('')}
                       </div>
@@ -1543,6 +1612,9 @@ export function renderParentPortalView() {
                         >Add</button>
                       </div>
                     </div>
+
+                    <!-- 5. AI Story Look (Parent-gated character sheet & QA check) -->
+                    ${renderParentStorySheet(reportHero)}
 
                     <!-- Save & Sync CTA -->
                     <div class="flex flex-col gap-1.5 pt-1">
@@ -1631,7 +1703,7 @@ export function renderParentPortalView() {
                   <div class="bg-surface-container-high rounded-2xl p-3 flex items-center justify-between border border-surface-container-highest text-xs font-black">
                     <div class="flex items-center gap-1.5 text-secondary">
                       ${renderIcon('monetization_on', { className: 'text-base', filled: true })}
-                      <span>${escapeHtml((Number(h.coins) || 0).toLocaleString())} Tokens</span>
+                      <span>${escapeHtml((Number(h.coins) || 0).toLocaleString())} ${COINS}</span>
                     </div>
                     <div class="flex items-center gap-1.5 text-tertiary">
                       ${renderIcon('star', { className: 'text-base' })}
@@ -1986,7 +2058,7 @@ export function renderParentPortalView() {
 
               ${renderFormField({
                 id: 'new-task-tokens',
-                label: 'Tokens (🪙 Auto-Issued)',
+                label: `${COINS} (🪙 Auto-Issued)`,
                 labelClass: 'text-[10px] uppercase font-black text-on-surface-variant',
                 controlHtml: `<input id="new-task-tokens" type="number" value="25" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-3 text-xs font-bold text-secondary focus:border-secondary" />`
               })}
@@ -2116,7 +2188,7 @@ export function renderParentPortalView() {
                         <div class="flex flex-col min-w-0">
                           <span class="text-xs font-black text-inverse-surface">${escapeHtml(t.title)}</span>
                           <span class="text-[10px] text-on-surface-variant font-bold">${escapeHtml(t.zone || 'Task Forest')} • ${escapeHtml(t.timeWindow || 'All Day')}</span>
-                          ${isCalendarTask ? '' : `<button type="button" data-school-days-task-id="${escapeHtml(t.id)}" data-school-days-zone="${escapeHtml(t.zone || 'Task Forest')}" data-school-days-on="${t.schoolDaysOnly ? '1' : '0'}" class="admin-school-days-btn mt-1.5 self-start text-[10px] font-black px-2 py-0.5 rounded-lg border ${t.schoolDaysOnly ? 'bg-primary/20 border-primary text-primary' : 'border-surface-container-highest text-on-surface-variant'}" title="Rest this chore on weekends and no-school days">🏫 ${t.schoolDaysOnly ? 'School days only' : 'Every day'}</button>`}
+                          ${isCalendarTask ? '' : `<button type="button" data-school-days-task-id="${escapeHtml(t.id)}" data-school-days-zone="${escapeHtml(t.zone || 'Task Forest')}" data-school-days-on="${t.schoolDaysOnly ? '1' : '0'}" class="admin-school-days-btn touch-target-min mt-1.5 self-start text-[10px] font-black px-2.5 py-1 rounded-lg border gap-1 ${t.schoolDaysOnly ? 'bg-primary/20 border-primary text-primary' : 'border-surface-container-highest text-on-surface-variant'}" title="Rest this chore on weekends and no-school days">🏫 ${t.schoolDaysOnly ? 'School days only' : 'Every day'}</button>`}
                         </div>
                       </div>
 
@@ -2145,9 +2217,9 @@ export function renderParentPortalView() {
                           </div>`}
 
                       <div class="flex items-center gap-2 text-[11px] font-black flex-wrap">
-                        <label class="flex items-center gap-1 bg-surface-container-high px-2 py-1 rounded-lg border border-surface-container-highest" title="Habit Token Reward (Auto-awarded)">
+                        <label class="flex items-center gap-1 bg-surface-container-high px-2 py-1 rounded-lg border border-surface-container-highest" title="Habit Coin Reward (Auto-awarded)">
                           <span class="text-secondary text-xs" aria-hidden="true">🪙</span>
-                          <span class="text-[10px] text-on-surface-variant font-bold"><span class="sr-only">${escapeHtml(t.title)} </span>Tokens:</span>
+                          <span class="text-[10px] text-on-surface-variant font-bold"><span class="sr-only">${escapeHtml(t.title)} </span>${COINS}:</span>
                           <input type="number" min="0" max="500" value="${escapeHtml(t.id === 'toothbrush_adventure_battle' && state.parentSettings?.toothbrushBattleTokens !== undefined ? state.parentSettings.toothbrushBattleTokens : (t.coins || 0))}" data-task-id="${escapeHtml(t.id)}" data-task-zone="${escapeHtml(t.zone || 'Task Forest')}" class="task-tokens-input w-12 bg-transparent text-secondary font-black text-[11px] text-center border-b border-secondary/40 focus:border-secondary" />
                         </label>
                         <label class="flex items-center gap-1 bg-surface-container-high px-2 py-1 rounded-lg border border-surface-container-highest" title="Points (Requires Parent Approval)">
@@ -2307,7 +2379,7 @@ export function renderParentPortalView() {
                 ${renderIcon('payments', { className: 'text-secondary' })}
                 Shop Pricing & Cost Editor
               </h2>
-              <p class="text-xs text-on-surface-variant">Adjust prices for every Real-Life reward (Points ⭐) and Digital Goodie (Tokens 🪙).</p>
+              <p class="text-xs text-on-surface-variant">Adjust prices for every Real-Life reward (Points ⭐) and Digital Goodie (${COINS} 🪙).</p>
             </div>
             
             <button id="admin-save-pricing-btn" class="bg-primary text-on-primary font-headline text-xs font-black px-6 py-3 rounded-xl chunky-btn border-primary-container shadow-md active:scale-95 hover:brightness-110">
@@ -2375,7 +2447,7 @@ export function renderParentPortalView() {
                     <!-- Price Input -->
                     ${renderFormField({
                       id: `pricing-digital-${g.id}`,
-                      label: 'Price (🪙 Tokens)',
+                      label: `Price (🪙 ${COINS})`,
                       labelClass: 'text-[9px] font-black uppercase text-on-surface-variant',
                       wrapperClass: 'flex flex-col gap-1',
                       controlHtml: `<div class="flex items-center gap-1">
@@ -2427,7 +2499,7 @@ export function renderParentPortalView() {
           <div class="bg-surface-container rounded-3xl p-5 border-2 border-primary/40 card-shadow flex flex-col gap-4">
             <h3 class="font-headline text-sm font-black text-primary flex items-center gap-2">
               ${renderIcon('palette')}
-              Kids Profile Themes Pricing (Cost in Habit Tokens 🪙)
+              Kids Profile Themes Pricing (Cost in ${HABIT_COINS} 🪙)
             </h3>
 
             <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
@@ -2440,7 +2512,7 @@ export function renderParentPortalView() {
                     <span class="text-xs font-bold text-inverse-surface truncate">${escapeHtml(t.name)}</span>
                   </div>
                   <div class="flex items-center gap-1 shrink-0">
-                    <input type="number" data-pricing-theme-id="${escapeHtml(t.id)}" aria-label="${escapeHtml(t.name)} price in Habit Tokens" value="${escapeHtml(t.costCoins)}" class="w-20 bg-surface-container-lowest border border-primary/40 rounded-lg p-1.5 text-xs font-black text-secondary text-center" />
+                    <input type="number" data-pricing-theme-id="${escapeHtml(t.id)}" aria-label="${escapeHtml(t.name)} price in ${HABIT_COINS}" value="${escapeHtml(t.costCoins)}" class="w-20 bg-surface-container-lowest border border-primary/40 rounded-lg p-1.5 text-xs font-black text-secondary text-center" />
                     <span class="text-xs text-secondary font-bold">🪙</span>
                   </div>
                 </div>
@@ -2487,7 +2559,7 @@ export function renderParentPortalView() {
                       <span class="text-tertiary">${escapeHtml(h.points)}</span>
                     </div>
                     <div class="flex flex-col">
-                      <span class="text-[9px] text-on-surface-variant uppercase">Tokens 🪙</span>
+                      <span class="text-[9px] text-on-surface-variant uppercase">${COINS} 🪙</span>
                       <span class="text-secondary">${escapeHtml(h.coins)}</span>
                     </div>
                     <div class="flex flex-col">
@@ -2514,7 +2586,7 @@ export function renderParentPortalView() {
                 <div>
                   <h3 class="font-headline text-base font-black text-inverse-surface flex items-center gap-2">
                     <span>"Chat with Your Data" Assistant</span>
-                    <span class="text-[10px] font-black uppercase px-2 py-0.5 rounded-full bg-primary/20 text-primary border border-primary/30">Gemini Grounded</span>
+                    <span class="text-[10px] font-black uppercase px-2 py-0.5 rounded-full bg-primary/20 text-primary border border-primary/30">Household Data</span>
                   </h3>
                   <p class="text-xs text-on-surface-variant font-bold">Ask questions grounded in verified routine logs, streaks, and screen time balance for ${
                     selectedAnalyticsKidId === 'all' ? 'all children' : escapeHtml(heroes.find(h => h.id === selectedAnalyticsKidId)?.name || 'this child')
@@ -2601,7 +2673,7 @@ export function renderParentPortalView() {
               ? `
             <div class="bg-surface-container rounded-3xl p-6 border-2 border-primary/40 card-shadow flex flex-col items-center justify-center gap-3 text-center py-10 animate-pulse">
               <div class="w-10 h-10 rounded-full border-4 border-primary border-t-transparent animate-spin"></div>
-              <span class="font-headline text-sm font-black text-primary">Gemini is analyzing family habits and sibling consistency...</span>
+              <span class="font-headline text-sm font-black text-primary">Analyzing family habits and sibling consistency...</span>
               <span class="text-xs text-on-surface-variant font-medium">Generating positive reinforcement and pediatric advice</span>
             </div>
           `
@@ -2613,7 +2685,7 @@ export function renderParentPortalView() {
                   <span class="text-2xl">✨</span>
                   <div>
                     <h3 class="font-headline text-base font-black text-inverse-surface">AI Pediatric Habit Insights & Coaching</h3>
-                    <p class="text-[11px] text-on-surface-variant font-bold">Personalized psychological feedback powered by Gemini 3.7 Flash</p>
+                    <p class="text-[11px] text-on-surface-variant font-bold">Personalized habit coaching based on your family's recent progress</p>
                   </div>
                 </div>
                 <button id="admin-refresh-insights-btn" class="bg-surface-container-high hover:bg-surface-bright text-primary border border-primary/30 font-headline text-xs font-black px-3 py-1.5 rounded-xl chunky-btn-sm active:scale-95 flex items-center gap-1.5 shadow-xs">
@@ -2813,7 +2885,7 @@ export function renderParentPortalView() {
                         <th class="py-2">Hero</th>
                         <th class="py-2">Routine / Chore</th>
                         <th class="py-2">Zone</th>
-                        <th class="py-2">Tokens 🪙</th>
+                        <th class="py-2">${COINS} 🪙</th>
                         <th class="py-2">Points ⭐ Status</th>
                         <th class="py-2 text-right">Signed Off</th>
                       </tr>
@@ -3138,7 +3210,7 @@ function renderAddKidModal() {
           <div class="grid grid-cols-2 gap-3">
             ${renderFormField({
               id: 'new-kid-coins',
-              label: 'Starting Tokens 🪙',
+              label: `Starting ${COINS} 🪙`,
               labelClass: 'block text-xs font-black text-on-surface-variant uppercase mb-1',
               controlHtml: `<input type="number" id="new-kid-coins" value="${escapeHtml(addKidCoinsDraft)}" min="0" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-4 py-2.5 text-sm font-bold text-secondary focus:border-secondary" />`
             })}
@@ -3270,7 +3342,7 @@ function renderEditKidModal() {
             })}
             ${renderFormField({
               id: 'edit-kid-coins',
-              label: 'Tokens 🪙',
+              label: `${COINS} 🪙`,
               labelClass: 'block text-xs font-black text-on-surface-variant uppercase mb-1',
               controlHtml: `<input type="number" id="edit-kid-coins" value="${escapeHtml(editingKid.coins || 0)}" min="0" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-3 py-2 text-sm font-bold text-secondary focus:border-secondary" />`
             })}
@@ -3335,11 +3407,11 @@ function renderEditKidModal() {
               <label for="edit-kid-add-interest-input" class="block text-xs font-black text-on-surface-variant uppercase">Adventure Interests</label>
               <span class="text-[10px] font-bold text-on-surface-variant">Max ${MAX_HERO_INTERESTS} tags (${MAX_HERO_INTEREST_LENGTH} chars)</span>
             </div>
-            <div class="flex flex-wrap gap-1.5 mb-2" id="edit-kid-interests-container">
+            <div class="flex flex-wrap gap-3 mb-2" id="edit-kid-interests-container">
               ${sanitizeInterests(editingKid.interests).map((tag) => `
-                <span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-surface-container-high border border-surface-container-highest text-xs font-bold text-inverse-surface">
+                <span class="inline-flex items-center gap-1 pl-2.5 pr-1 py-1 rounded-full bg-surface-container-high border border-surface-container-highest text-xs font-bold text-inverse-surface">
                   <span>${escapeHtml(tag)}</span>
-                  <button type="button" class="edit-kid-remove-interest-btn text-on-surface-variant hover:text-error leading-none" data-interest="${escapeHtml(tag)}" aria-label="Remove ${escapeHtml(tag)}">×</button>
+                  <button type="button" class="edit-kid-remove-interest-btn touch-target-min touch-target-expand text-on-surface-variant hover:text-error leading-none rounded-full cursor-pointer" data-interest="${escapeHtml(tag)}" aria-label="Remove ${escapeHtml(tag)}">×</button>
                 </span>
               `).join('')}
             </div>
@@ -3354,6 +3426,9 @@ function renderEditKidModal() {
               <button type="button" id="edit-kid-add-interest-btn" class="px-3.5 py-2 rounded-xl bg-surface-container-high hover:bg-surface-bright border border-surface-container-highest text-xs font-black text-inverse-surface">Add</button>
             </div>
           </div>
+
+          <!-- Per-Child AI Story Look (Character Sheet & QA Check) -->
+          ${renderParentStorySheet(editingKid)}
         </div>
 
         <div class="flex gap-2.5 pt-3 border-t border-surface-container-highest">
@@ -3868,7 +3943,7 @@ export function attachParentPortalListeners() {
       setTimeout(() => {
         const input = document.getElementById('parent-setting-pin-input');
         if (input) {
-          input.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+          input.scrollIntoView?.({ behavior: getScrollBehavior(), block: 'center' });
           input.focus();
         }
       }, 60);
@@ -4121,6 +4196,8 @@ export function attachParentPortalListeners() {
       draft.hasExplicitFocusHabits = true;
       store.editHero(reportHero.id, { focusHabits: nextHabits });
       store.updateHeroProfile(reportHero.id, { focusHabits: nextHabits });
+      aiDevelopmentalReportService.clearCachedReports(reportHero.id);
+      currentDevelopmentalReport = null;
       await syncHeroCompanionRules(reportHero.id);
       steeringSaveFeedback = `✓ Applied ${formatFocusHabitLabel(slug)} for ${reportHero.name}`;
       announceStatus(steeringSaveFeedback, { politeness: 'polite' });
@@ -4235,6 +4312,8 @@ export function attachParentPortalListeners() {
       };
       store.editHero(reportHero.id, patch);
       store.updateHeroProfile(reportHero.id, patch);
+      aiDevelopmentalReportService.clearCachedReports(reportHero.id);
+      currentDevelopmentalReport = null;
       const syncRes = await syncHeroCompanionRules(reportHero.id);
       steeringSaveFeedback = syncRes?.status === 'success'
         ? `✓ Synced ${reportHero.name}'s Journey`
@@ -4243,6 +4322,48 @@ export function attachParentPortalListeners() {
       store.notify();
     });
   }
+
+  // AI Story Look (Parent-gated character sheet generator & vision QA check)
+  document.querySelectorAll('[data-story-sheet-draw]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const heroId = btn.getAttribute('data-story-sheet-hero-id');
+      const state = store.getState();
+      const hero = (state.heroes || []).find((h) => h.id === heroId) || state.selectedHero;
+      if (!hero) return;
+      const st = getParentStorySheetState(hero.id);
+      if (st.drawing) return;
+      Sound.click();
+      const look = heroSheetLook(hero, storyPetFor(hero));
+      st.drawing = true;
+      st.failed = false;
+      st.checkFailed = false;
+      store.notify();
+      const image = await ensureCharacterSheet(look, { redraw: Boolean(getCharacterSheet(look)) });
+      st.drawing = false;
+      st.failed = !image;
+      if (image) Sound.fanfare();
+      store.notify();
+    });
+  });
+
+  document.querySelectorAll('[data-story-sheet-check]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const heroId = btn.getAttribute('data-story-sheet-hero-id');
+      const state = store.getState();
+      const hero = (state.heroes || []).find((h) => h.id === heroId) || state.selectedHero;
+      if (!hero) return;
+      const st = getParentStorySheetState(hero.id);
+      if (st.checking || st.drawing) return;
+      Sound.click();
+      st.checking = true;
+      st.checkFailed = false;
+      store.notify();
+      const check = await checkCharacterSheet(heroSheetLook(hero, storyPetFor(hero)), { force: true });
+      st.checking = false;
+      st.checkFailed = !check;
+      store.notify();
+    });
+  });
 
   // 4-PILLAR AI DEVELOPMENTAL REPORTS: Print / Export
   const reportPrintBtn = document.getElementById('report-print-btn');
@@ -5626,7 +5747,7 @@ export function attachParentPortalListeners() {
         setTimeout(() => {
           const target = document.querySelector(`[data-approve-id="${id}"]`)?.closest('.card-shadow') || document.querySelector(`[data-approve-id="${id}"]`);
           if (target) {
-            target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            target.scrollIntoView({ behavior: getScrollBehavior(), block: 'center' });
             target.classList.add('ring-4', 'ring-primary', 'bg-primary/20', 'animate-pulse');
             setTimeout(() => target.classList.remove('ring-4', 'ring-primary', 'bg-primary/20', 'animate-pulse'), 3000);
           }
@@ -5637,7 +5758,7 @@ export function attachParentPortalListeners() {
       if (type === 'habit' || type === 'task') {
         const inTable = document.querySelector(`[data-log-task-id="${id}"]`) || document.querySelector(`[data-log-id="${id}"]`);
         if (inTable) {
-          inTable.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          inTable.scrollIntoView({ behavior: getScrollBehavior(), block: 'center' });
           inTable.classList.add('ring-4', 'ring-primary', 'bg-primary/20', 'animate-pulse');
           setTimeout(() => inTable.classList.remove('ring-4', 'ring-primary', 'bg-primary/20', 'animate-pulse'), 3000);
           return;
@@ -5647,7 +5768,7 @@ export function attachParentPortalListeners() {
         setTimeout(() => {
           const target = document.querySelector(`[data-task-id="${id}"]`) || document.getElementById(`task-card-${id}`);
           if (target) {
-            target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            target.scrollIntoView({ behavior: getScrollBehavior(), block: 'center' });
             target.classList.add('ring-4', 'ring-primary', 'bg-primary/20', 'animate-pulse');
             setTimeout(() => target.classList.remove('ring-4', 'ring-primary', 'bg-primary/20', 'animate-pulse'), 3000);
           }
@@ -5658,7 +5779,7 @@ export function attachParentPortalListeners() {
       if (type === 'log') {
         const inTable = document.getElementById(`log-row-${id}`) || document.querySelector(`[data-log-id="${id}"]`);
         if (inTable) {
-          inTable.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          inTable.scrollIntoView({ behavior: getScrollBehavior(), block: 'center' });
           inTable.classList.add('ring-4', 'ring-primary', 'bg-primary/20', 'animate-pulse');
           setTimeout(() => inTable.classList.remove('ring-4', 'ring-primary', 'bg-primary/20', 'animate-pulse'), 3000);
         }

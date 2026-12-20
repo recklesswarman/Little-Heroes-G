@@ -46,6 +46,72 @@ async function runWithTimeout(promise, timeoutMs) {
   }
 }
 
+async function probePiRelayStatus(url, { headers = {}, timeoutMs = DEFAULT_READINESS_TIMEOUT_MS, fetchImpl = globalThis.fetch, logger = defaultLogger } = {}) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetchImpl(url, { method: 'GET', headers, signal: controller.signal });
+    if (!res.ok) {
+      const reason = (res.status === 401 || res.status === 403)
+        ? `HTTP ${res.status} (relay token mismatch or unauthorized)`
+        : `HTTP ${res.status}`;
+      logger?.warn?.('Pi relay readiness check failed', {
+        event: 'readiness_pi_relay_failed',
+        status: res.status,
+        reason: (res.status === 401 || res.status === 403) ? 'token_mismatch' : 'upstream_status'
+      });
+      return { ok: false, status: res.status, error: reason };
+    }
+    if (typeof res.json === 'function') {
+      let data;
+      try {
+        data = await res.json();
+      } catch (parseErr) {
+        logger?.warn?.('Pi relay readiness check returned invalid JSON', {
+          event: 'readiness_pi_relay_failed',
+          status: res.status,
+          reason: 'invalid_json',
+          errorMessage: String(parseErr?.message || parseErr).slice(0, 200)
+        });
+        return { ok: false, status: res.status, error: 'Invalid Pi status JSON response' };
+      }
+      if (!data || typeof data !== 'object') {
+        logger?.warn?.('Pi relay readiness check returned non-object payload', {
+          event: 'readiness_pi_relay_failed',
+          status: res.status,
+          reason: 'invalid_payload'
+        });
+        return { ok: false, status: res.status, error: 'Invalid Pi status payload' };
+      }
+      const tts = data.tts === true;
+      const stt = data.stt === true;
+      if (!tts && !stt) {
+        logger?.warn?.('Pi relay reports all voice services unavailable', {
+          event: 'readiness_pi_relay_failed',
+          status: res.status,
+          reason: 'voice_services_down',
+          tts: false,
+          stt: false
+        });
+        return { ok: false, status: res.status, tts: false, stt: false, error: 'Pi voice services unavailable (tts=false, stt=false)' };
+      }
+      return { ok: true, status: res.status, tts, stt };
+    }
+    return { ok: true, status: res.status };
+  } catch (err) {
+    const timedOut = err?.name === 'AbortError';
+    const errorText = timedOut ? 'timeout' : String(err?.message || err);
+    logger?.warn?.('Pi relay readiness probe threw error', {
+      event: 'readiness_pi_relay_failed',
+      reason: timedOut ? 'timeout' : 'network_error',
+      errorMessage: errorText.slice(0, 200)
+    });
+    return { ok: false, error: errorText };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function probeFirestore({
   env,
   timeoutMs,
@@ -107,7 +173,6 @@ async function inspectNetGuard(netGuardService, timeoutMs) {
     return { ok: false, error: 'pihole_unavailable' };
   }
 }
-
 /**
  * Evaluates tiered readiness of dependencies for GET /readyz:
  *  - Critical (failure -> HTTP 503):
@@ -125,7 +190,8 @@ export async function checkServerReadiness({
   timeoutMs = DEFAULT_READINESS_TIMEOUT_MS,
   netGuardService = null,
   getAdminDbImpl = getAdminDb,
-  getNetGuardAdminDbImpl = getNetGuardAdminDb
+  getNetGuardAdminDbImpl = getNetGuardAdminDb,
+  logger = defaultLogger
 } = {}) {
   const geminiConfigured = Boolean(String(env.GEMINI_API_KEY || '').trim());
   const checks = {
@@ -147,10 +213,11 @@ export async function checkServerReadiness({
   const piCfg = getPiRelayConfig(env);
   if (piCfg) {
     probes.push(
-      probeUrl(`${piCfg.url}/status`, {
+      probePiRelayStatus(`${piCfg.url}/status`, {
         headers: { Authorization: `Bearer ${piCfg.token}` },
         timeoutMs,
-        fetchImpl
+        fetchImpl,
+        logger
       }).then((result) => {
         checks.piRelay = result;
       })

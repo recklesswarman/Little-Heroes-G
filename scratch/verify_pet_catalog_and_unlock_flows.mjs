@@ -163,6 +163,7 @@ check('clicking locked pet in switch mode with low coins keeps modal open and sh
   s.selectedHero.activePetId = '1';
   s.selectedHero.unlockedPetIds = ['1', CUSTOM_ID];
   s.rewardModal = null;
+  s.feedbackNotice = null;
   s.petSelectionModal = { isOpen: true, type: 'switch' };
 
   document.body.setMockHtml(renderPetSelectionModal());
@@ -172,8 +173,9 @@ check('clicking locked pet in switch mode with low coins keeps modal open and sh
   stegoBtn.click();
 
   assert.equal(s.petSelectionModal.isOpen, true, 'switch modal closed silently on insufficient coins');
-  assert.ok(s.rewardModal, 'insufficient coins reward notice was not shown');
-  assert.ok(String(s.rewardModal.title).includes('Habit Coins'), 'reward notice title did not mention Habit Coins');
+  assert.equal(s.rewardModal, null, 'insufficient coins should not open celebration rewardModal');
+  assert.ok(s.feedbackNotice, 'insufficient coins feedback notice was not shown');
+  assert.ok(String(s.feedbackNotice.title).includes('Habit Coins'), 'feedback notice title did not mention Habit Coins');
   assert.equal(String(s.selectedHero.activePetId), '1', 'active pet should not change on failed purchase');
 });
 

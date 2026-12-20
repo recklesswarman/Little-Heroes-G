@@ -18,6 +18,7 @@ import { orderedSims, renderMathLabView } from '../src/views/MathLabView.js';
 import { renderLetterSoundsView } from '../src/views/LetterSoundsView.js';
 import { renderStoryLibraryView, __resetStoryLibraryStateForTests } from '../src/views/StoryLibraryView.js';
 import { renderDashboardView, attachDashboardListeners } from '../src/views/DashboardView.js';
+import { escapeHtml } from '../src/utils/escapeHtml.js';
 
 let passed = 0;
 let failed = 0;
@@ -84,7 +85,7 @@ console.log('\n--- 1. Persisted per-domain adaptive tiers: promotion & step-down
     const btns = Array.from(document.querySelectorAll('.world-game-opt-btn'));
     // Find the correct option by matching the current question from the easy pool
     const allPool = [...mathGame.challengesByDifficulty.easy, ...mathGame.challengesByDifficulty.medium];
-    const match = allPool.find((c) => quizHtml.includes(c.question));
+    const match = allPool.find((c) => quizHtml.includes(escapeHtml(c.question)));
     const rightIdx = match ? match.answer : 0;
     btns[rightIdx].click();
     // Wait for 450ms timer or re-render after synchronous recordCorrectAnswer
@@ -112,7 +113,7 @@ console.log('\n--- 1. Persisted per-domain adaptive tiers: promotion & step-down
   // Re-launch Math Mountain -> should start at medium; miss the same skill twice -> steps down to easy and persists
   store.state.selectedAdventureGameId = 'rex_math_mountain';
   let mediumQuizHtml = renderWorldAdventureMapView();
-  const mediumMatch = mathGame.challengesByDifficulty.medium.find((c) => mediumQuizHtml.includes(c.question));
+  const mediumMatch = mathGame.challengesByDifficulty.medium.find((c) => mediumQuizHtml.includes(escapeHtml(c.question)));
   assert(Boolean(mediumMatch), 'Re-launched Math Mountain starts with a medium-tier challenge');
 
   const wrongIdx = mediumMatch ? (mediumMatch.answer + 1) % mediumMatch.options.length : 1;
