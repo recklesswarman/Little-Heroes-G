@@ -11,7 +11,7 @@ import {
   onAuthStateChanged 
 } from "firebase/auth";
 import { auth, googleProvider, isFirebaseAvailable } from "../config/firebase.js";
-import { store, STORAGE_KEY } from "../state/store.js";
+import { store, STORAGE_KEY, KID_AVATARS } from "../state/store.js";
 import { Sound } from "../audio/sfx.js";
 import { persistentLink, isPermissionDeniedError } from "./persistentLinkService.js";
 import { firestoreSync } from "./firestoreSyncService.js";
@@ -142,7 +142,7 @@ class FirebaseAuthService {
       signOut,
       onAuthStateChanged
     };
-    this.init();
+    this._initialized = false;
   }
 
   isRedirectSignInPending() {
@@ -154,6 +154,9 @@ class FirebaseAuthService {
   }
 
   init() {
+    if (this._initialized) return;
+    this._initialized = true;
+
     store.getState().isAuthReady = true;
     if (!isFirebaseAvailable || !auth) {
       clearOAuthRedirectPending();
@@ -891,7 +894,7 @@ class FirebaseAuthService {
       uid: "simulated_parent_" + Date.now(),
       email: "parent@littleheroes.local",
       displayName: name,
-      photoURL: "https://lh3.googleusercontent.com/aida-public/AB6AXuAZfP7_Cwlp4sz41asI8ymuapAKvjmqHtvI4zcMAF_XwUmibj8IheGrS5cA5QD5gmXgVxEkZM9FlWJPRZnct3x6-9SQB7zJKqkEDjJ3m95tAy3zRqS-PbmcQ4kv_9pmIfm2Py4mh3Fw083hkDookz1w4_r50SBA1jc9igDaAPFLYBFgSP2aQBz7Q4jVE-DwhMOyUEHlxDkQk6Gwc2EAFCSKs1c0QuhUOi3tkrk5MXRARKqZcYVzyJe6gA",
+      photoURL: KID_AVATARS[0].url,
       isAnonymous: false,
       emailVerified: true
     };

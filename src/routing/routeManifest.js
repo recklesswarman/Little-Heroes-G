@@ -93,16 +93,16 @@ export const ROUTE_MANIFEST = Object.freeze([
     path: '/parent-portal',
     title: 'Parent Portal',
     aliases: Object.freeze(['parent_portal', 'parent-portal', 'approvals', 'parent-approvals']),
-    hideBottomNav: false,
-    activeNav: Object.freeze({ region: 'header', id: 'header-lock-btn' })
+    hideBottomNav: true,
+    activeNav: null
   }),
   Object.freeze({
     id: 'parent_studio',
     path: '/parent-studio',
     title: '3D Studio',
     aliases: Object.freeze(['parent_studio', 'parent-studio']),
-    hideBottomNav: false,
-    activeNav: Object.freeze({ region: 'header', id: 'header-lock-btn' })
+    hideBottomNav: true,
+    activeNav: null
   }),
   Object.freeze({
     id: 'bedtime_story',
