@@ -11,11 +11,11 @@ import {
   onAuthStateChanged 
 } from "firebase/auth";
 import { auth, googleProvider, isFirebaseAvailable } from "../config/firebase.js";
-import { store, STORAGE_KEY } from "../state/store.js";
+import { store, STORAGE_KEY, KID_AVATARS } from "../state/store.js";
 import { Sound } from "../audio/sfx.js";
 import { persistentLink, isPermissionDeniedError } from "./persistentLinkService.js";
 import { firestoreSync } from "./firestoreSyncService.js";
-import { isExistingActiveHousehold, hasLocalHouseholdProgress, usableHouseholdCode } from "../utils/householdHeuristics.js";
+import { isExistingActiveHousehold, hasLocalHouseholdProgress, usableHouseholdCode, isActiveUnlinkedOnboardingStep } from "../utils/householdHeuristics.js";
 import { trackEvent } from "./analyticsService.js";
 import {
   OAUTH_REDIRECT_PENDING_KEY,
@@ -142,7 +142,7 @@ class FirebaseAuthService {
       signOut,
       onAuthStateChanged
     };
-    this.init();
+    this._initialized = false;
   }
 
   isRedirectSignInPending() {
@@ -154,6 +154,9 @@ class FirebaseAuthService {
   }
 
   init() {
+    if (this._initialized) return;
+    this._initialized = true;
+
     store.getState().isAuthReady = true;
     if (!isFirebaseAvailable || !auth) {
       clearOAuthRedirectPending();
@@ -227,6 +230,7 @@ class FirebaseAuthService {
     const isStale = () => authGeneration !== this._authGeneration;
     this.currentUser = user;
     const state = store.getState();
+    const wasAuthReady = state.isAuthReady;
     state.isAuthReady = true;
 
     // REVOCATION BARRIER: If device is revoked, prohibit auto-healing into active household
@@ -274,15 +278,35 @@ class FirebaseAuthService {
       });
       const hasLocalProgress = hasLocalHouseholdProgress(state);
 
+      const prevParentUser = state.household?.parentUser || null;
+      const nextDisplayName = user.displayName || (user.email ? user.email.split('@')[0] : "Parent Admin");
+      const nextPhotoURL = user.photoURL || null;
+      const nextEmailVerified = Boolean(user.emailVerified);
+      const parentUserChanged =
+        !prevParentUser ||
+        prevParentUser.uid !== user.uid ||
+        prevParentUser.email !== user.email ||
+        prevParentUser.displayName !== nextDisplayName ||
+        (prevParentUser.photoURL || null) !== nextPhotoURL ||
+        prevParentUser.isAnonymous !== false ||
+        Boolean(prevParentUser.emailVerified) !== nextEmailVerified;
+
       state.household.parentUser = {
         uid: user.uid,
         email: user.email,
-        displayName: user.displayName || (user.email ? user.email.split('@')[0] : "Parent Admin"),
-        photoURL: user.photoURL || null,
+        displayName: nextDisplayName,
+        photoURL: nextPhotoURL,
         isAnonymous: false,
-        emailVerified: Boolean(user.emailVerified)
+        emailVerified: nextEmailVerified
       };
       state.household.lastSync = "Cloud Connected";
+
+      const wasReady =
+        state.household.syncCode === localCode &&
+        state.isAuthenticated === true &&
+        state.isHouseholdConfigured === true &&
+        state.householdSetupStep === 'ready';
+      let skipRedundantBootSave = false;
 
       // 1. CROSS-DEVICE DISCOVERY:
       // Always ask the cloud which household this account belongs to (UID and email lookups
@@ -326,6 +350,11 @@ class FirebaseAuthService {
             await persistentLink.establishPersistentLink(linkParams);
             if (isStale()) return;
           }
+          skipRedundantBootSave =
+            alreadySynced &&
+            targetCode === localCode &&
+            wasReady &&
+            !parentUserChanged;
           trackEvent('auth_outcome', {
             step: 'ready',
             method: 'google',
@@ -403,7 +432,9 @@ class FirebaseAuthService {
         });
       }
 
-      store.saveState(false);
+      if (!skipRedundantBootSave) {
+        store.saveState(false);
+      }
     } else {
       if (user?.isAnonymous) {
         console.log("Firebase Auth: Anonymous session active (treating as unlinked device session, not a parent account)");
@@ -428,15 +459,20 @@ class FirebaseAuthService {
         state.household.syncCode = '';
         state.isAuthenticated = true;
         state.isHouseholdConfigured = true;
-        state.householdSetupStep = 'ready';
+        if (state.householdSetupStep !== 'handoff') {
+          state.householdSetupStep = 'ready';
+        }
         state.household.lastSync = "This device only";
+        store.notify();
       } else if (hasConfiguredHousehold) {
         const resolvedCode = activeHouseholdCode;
         console.log('🛡️ Active household device retained');
         state.household.syncCode = resolvedCode;
         state.isAuthenticated = true;
         state.isHouseholdConfigured = true;
-        state.householdSetupStep = 'ready';
+        if (state.householdSetupStep !== 'handoff') {
+          state.householdSetupStep = 'ready';
+        }
         if (!state.household.lastSync || state.household.lastSync === "Not connected") {
           state.household.lastSync = persistentLink.isLinked() ? "Persistent Link Active" : "Household Active";
         }
@@ -447,17 +483,34 @@ class FirebaseAuthService {
           }).catch((err) => reportError(err, { service: 'firebaseAuthService', op: 'establishPersistentLink.retained' }));
         }
         firestoreSync.startSync(resolvedCode);
+        store.notify();
       } else {
-        if (state.household?.parentUser) {
+        const hadParentUser = Boolean(state.household?.parentUser);
+        if (hadParentUser) {
           delete state.household.parentUser;
         }
+        const preserveStep = isActiveUnlinkedOnboardingStep(state.householdSetupStep);
+        const stateChanged =
+          !wasAuthReady ||
+          hadParentUser ||
+          Boolean(state.household.syncCode) ||
+          state.isAuthenticated !== false ||
+          state.isHouseholdConfigured !== false ||
+          (!preserveStep && state.householdSetupStep !== 'auth') ||
+          state.household.lastSync !== "Not connected";
+
         state.isAuthenticated = false;
         state.isHouseholdConfigured = false;
-        state.householdSetupStep = 'auth';
+        if (!preserveStep) {
+          state.householdSetupStep = 'auth';
+        }
         state.household.syncCode = '';
         state.household.lastSync = "Not connected";
+
+        if (!preserveStep || stateChanged) {
+          store.notify();
+        }
       }
-      store.notify();
     }
   }
 
@@ -841,7 +894,7 @@ class FirebaseAuthService {
       uid: "simulated_parent_" + Date.now(),
       email: "parent@littleheroes.local",
       displayName: name,
-      photoURL: "https://lh3.googleusercontent.com/aida-public/AB6AXuAZfP7_Cwlp4sz41asI8ymuapAKvjmqHtvI4zcMAF_XwUmibj8IheGrS5cA5QD5gmXgVxEkZM9FlWJPRZnct3x6-9SQB7zJKqkEDjJ3m95tAy3zRqS-PbmcQ4kv_9pmIfm2Py4mh3Fw083hkDookz1w4_r50SBA1jc9igDaAPFLYBFgSP2aQBz7Q4jVE-DwhMOyUEHlxDkQk6Gwc2EAFCSKs1c0QuhUOi3tkrk5MXRARKqZcYVzyJe6gA",
+      photoURL: KID_AVATARS[0].url,
       isAnonymous: false,
       emailVerified: true
     };

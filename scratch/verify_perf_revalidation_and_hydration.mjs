@@ -247,8 +247,8 @@ function makeWalletSnap(heroId, balances) {
   };
 }
 
-// 4. Returning-device test: hanging joinHouseholdOnStart does not block wallet hydration
-await test('returning device attaches walletService listeners and hydrates balances while joinHouseholdOnStart hangs', async () => {
+// 4. Returning confirmed-member test: hanging joinHouseholdOnStart does not block wallet hydration
+await test('returning confirmed member attaches 3 core walletService listeners and hydrates balances while joinHouseholdOnStart hangs', async () => {
   walletService._resetForTest();
   ledgerClient._resetForTest();
   walletService.setLedgerMode('authoritative');
@@ -257,12 +257,15 @@ await test('returning device attaches walletService listeners and hydrates balan
   walletService._setTestHooks({ firestore: { mock: true }, firestoreApi: api });
 
   const originalJoin = ledgerClient.joinHouseholdOnStart;
+  const originalEnsureAuth = firestoreSync._ensureAuthReady;
   let joinCalls = 0;
   // Mock joinHouseholdOnStart to hang indefinitely
   ledgerClient.joinHouseholdOnStart = () => {
     joinCalls += 1;
     return new Promise(() => {});
   };
+  firestoreSync._ensureAuthReady = async () => ({ uid: 'uid_returning_member' });
+  firestoreSync._markConfirmedMembership('FAMRET', 'uid_returning_member');
 
   try {
     firestoreSync.currentCode = 'FAMRET';
@@ -270,6 +273,16 @@ await test('returning device attaches walletService listeners and hydrates balan
     await firestoreSync._bootLedgerSync('FAMRET', 101);
 
     assert.equal(joinCalls, 1, 'joinHouseholdOnStart should be launched in the background');
+    const attachedPaths = activeListeners.filter((l) => l.active).map((l) => l.path).sort();
+    assert.deepEqual(
+      attachedPaths,
+      [
+        'households/FAMRET/approval_requests',
+        'households/FAMRET/heroes',
+        'households/FAMRET/wallets'
+      ],
+      'only 3 core walletService listeners attach on boot (inventory & members are demand-gated)'
+    );
     const walletListener = activeListeners.find((l) => l.path === 'households/FAMRET/wallets' && l.active);
     assert.ok(walletListener, 'walletService must attach wallets listener without waiting for joinHouseholdOnStart');
     assert.equal(walletService.formatBalance('hero_1', CURRENCIES.HABIT_TOKENS), '…');
@@ -280,13 +293,15 @@ await test('returning device attaches walletService listeners and hydrates balan
     assert.equal(walletService.formatBalance('hero_1', CURRENCIES.GOLD_POINTS), '40');
   } finally {
     ledgerClient.joinHouseholdOnStart = originalJoin;
+    firestoreSync._ensureAuthReady = originalEnsureAuth;
+    firestoreSync._clearConfirmedMembership('FAMRET', 'uid_returning_member');
     walletService._resetForTest();
     firestoreSync.currentCode = null;
   }
 });
 
-// 5. New-device test: permission-denied awaits in-flight joinHouseholdOnStart without duplicate calls or 1500ms backoff
-await test('new device recovers from permission-denied by awaiting the single in-flight joinHouseholdOnStart promise', async () => {
+// 5. New/unconfirmed device awaits joinHouseholdOnStart BEFORE attaching wallet listeners (0 permission-denied)
+await test('unconfirmed device awaits joinHouseholdOnStart before attaching listeners, preventing permission-denied retries', async () => {
   walletService._resetForTest();
   ledgerClient._resetForTest();
   walletService.setLedgerMode('authoritative');
@@ -295,49 +310,42 @@ await test('new device recovers from permission-denied by awaiting the single in
   walletService._setTestHooks({ firestore: { mock: true }, firestoreApi: api });
 
   const originalJoin = ledgerClient.joinHouseholdOnStart;
+  const originalEnsureAuth = firestoreSync._ensureAuthReady;
   let joinCalls = 0;
   let resolveJoin = null;
   ledgerClient.joinHouseholdOnStart = () => {
     joinCalls += 1;
     return new Promise((resolve) => { resolveJoin = resolve; });
   };
+  firestoreSync._ensureAuthReady = async () => ({ uid: 'uid_new_device' });
+  firestoreSync._clearConfirmedMembership('FAMNEW', 'uid_new_device');
 
   try {
     firestoreSync.currentCode = 'FAMNEW';
     firestoreSync._ledgerBootGen = 202;
-    await firestoreSync._bootLedgerSync('FAMNEW', 202);
+    const bootPromise = firestoreSync._bootLedgerSync('FAMNEW', 202);
 
-    assert.equal(joinCalls, 1, 'exactly one background joinHouseholdOnStart call should be in flight');
-    const initialListeners = activeListeners.filter((l) => l.active);
-    assert.equal(initialListeners.length, 5, 'all 5 walletService listeners should attach initially');
-
-    const t0 = Date.now();
-    // Simulate permission-denied firing on wallets AND approvals simultaneously
-    for (const l of initialListeners) {
-      l.onErr({ code: 'permission-denied', message: 'Missing or insufficient permissions' });
-    }
-    assert.equal(walletService.getStatus(), 'reconnecting');
-
-    // Allow microtasks to run; reconnect must be waiting on the same in-flight join promise
-    await new Promise((r) => setTimeout(r, 25));
-    assert.equal(joinCalls, 1, 'permission-denied must await the in-flight join promise without duplicate calls');
+    await new Promise((r) => setTimeout(r, 15));
+    assert.equal(joinCalls, 1, 'exactly one joinHouseholdOnStart call should be in flight');
+    assert.equal(activeListeners.filter((l) => l.active).length, 0, 'no wallet listeners attach before unconfirmed membership is created');
 
     // Complete membership creation
     resolveJoin({ joined: true });
-    await new Promise((r) => setTimeout(r, 25));
+    await bootPromise;
 
-    const elapsedMs = Date.now() - t0;
-    assert.ok(elapsedMs < 1000, `re-attach must happen immediately after join resolves, not wait 1500ms backoff (took ${elapsedMs}ms)`);
+    assert.equal(firestoreSync._hasConfirmedMembership('FAMNEW', 'uid_new_device'), true, 'membership flag persisted after successful join');
+    const attached = activeListeners.filter((l) => l.active);
+    assert.equal(attached.length, 3, '3 core walletService listeners attach cleanly once joined');
     assert.equal(joinCalls, 1, 'still only 1 joinHouseholdOnStart call total');
 
-    const reattachedWallet = activeListeners.filter((l) => l.path === 'households/FAMNEW/wallets' && l.active);
-    assert.equal(reattachedWallet.length, 1, 'wallets listener must be cleanly re-attached');
-
-    reattachedWallet[0].onNext(makeWalletSnap('hero_2', { HABIT_TOKENS: 250, GOLD_POINTS: 80, HERO_XP: 30 }));
+    const walletListener = attached.find((l) => l.path === 'households/FAMNEW/wallets');
+    walletListener.onNext(makeWalletSnap('hero_2', { HABIT_TOKENS: 250, GOLD_POINTS: 80, HERO_XP: 30 }));
     assert.equal(walletService.getStatus(), 'live');
     assert.equal(walletService.formatBalance('hero_2', CURRENCIES.HABIT_TOKENS), '250');
   } finally {
     ledgerClient.joinHouseholdOnStart = originalJoin;
+    firestoreSync._ensureAuthReady = originalEnsureAuth;
+    firestoreSync._clearConfirmedMembership('FAMNEW', 'uid_new_device');
     walletService._resetForTest();
     firestoreSync.currentCode = null;
   }

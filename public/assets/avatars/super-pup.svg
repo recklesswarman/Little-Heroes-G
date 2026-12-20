@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-label="Super Pup">
+  <defs>
+    <radialGradient id="bg-pup" cx="50%" cy="35%" r="70%">
+      <stop offset="0%" stop-color="#fde047"/>
+      <stop offset="58%" stop-color="#f97316"/>
+      <stop offset="100%" stop-color="#9a3412"/>
+    </radialGradient>
+    <linearGradient id="pup-fur" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#fcd34d"/>
+      <stop offset="100%" stop-color="#d97706"/>
+    </linearGradient>
+  </defs>
+  <rect width="128" height="128" fill="url(#bg-pup)"/>
+  <!-- Action burst stars -->
+  <circle cx="24" cy="28" r="3" fill="#fef9c3" opacity="0.9"/>
+  <circle cx="104" cy="26" r="2.5" fill="#fef9c3" opacity="0.85"/>
+  <!-- Hero cape & collar -->
+  <path d="M18 128c8-24 22-36 46-36s38 12 46 36z" fill="#dc2626"/>
+  <path d="M36 96c14 7 42 7 56 0l-6 14c-14 6-30 6-44 0z" fill="#2563eb"/>
+  <circle cx="64" cy="106" r="6" fill="#fde047" stroke="#92400e" stroke-width="1.5"/>
+  <!-- Floppy puppy ears -->
+  <ellipse cx="30" cy="60" rx="13" ry="22" transform="rotate(16 30 60)" fill="#92400e"/>
+  <ellipse cx="98" cy="60" rx="13" ry="22" transform="rotate(-16 98 60)" fill="#92400e"/>
+  <!-- Head -->
+  <ellipse cx="64" cy="64" rx="33" ry="30" fill="url(#pup-fur)"/>
+  <!-- Hero mask -->
+  <path d="M34 55c10-6 22-4 30 2 8-6 20-8 30-2 2 6 1 13-3 16-9 5-20 3-27-3-7 6-18 8-27 3-4-3-5-10-3-16z" fill="#ef4444"/>
+  <!-- Bright eyes -->
+  <circle cx="50" cy="62" r="5.5" fill="#1c1917"/>
+  <circle cx="48.5" cy="60.3" r="2" fill="#ffffff"/>
+  <circle cx="78" cy="62" r="5.5" fill="#1c1917"/>
+  <circle cx="76.5" cy="60.3" r="2" fill="#ffffff"/>
+  <!-- Snout -->
+  <ellipse cx="64" cy="79" rx="18" ry="12" fill="#fef3c7"/>
+  <ellipse cx="64" cy="74" rx="6" ry="4.2" fill="#1c1917"/>
+  <path d="M56 82c3 5 13 5 16 0" fill="none" stroke="#78350f" stroke-width="2.8" stroke-linecap="round"/>
+  <!-- Little happy tongue -->
+  <path d="M61 85c0 4 6 4 6 0z" fill="#fb7185"/>
+</svg>

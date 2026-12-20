@@ -8,7 +8,7 @@ import { geminiLiveService } from "./geminiLiveService.js";
 import { speakCompanion, unlockVoiceAudio, isRexSpeaking } from "./voiceService.js";
 import { triggerInteractiveCelebration } from "../components/InteractiveCelebrationOverlay.js";
 import { talkToRexAGY } from "./heroAgentService.js";
-import { guardReplyText, householdAvoidTopics, logServerSafetyEvents } from "./companionSafety.js";
+import { cloudFunctionsService } from "./cloudFunctionsService.js";
 import { ignoreExpectedError } from './telemetryService.js';
 
 // Habits pay out once per household day per kid; this is what Rex says on a repeat claim.
@@ -495,62 +495,38 @@ class RexVoiceEngine {
     } catch (err) {
       console.warn("Primary AGY Rex Chat notice, trying secondary cloud or local fallback:", err?.message || err);
 
-      // Try Firebase Cloud Functions if available
+      // Try Firebase Cloud Functions via unified adapter
       try {
         const householdCode = String(store.getState?.()?.household?.syncCode || '').trim().toUpperCase();
-        const [fb, { httpsCallable }] = householdCode
-          ? await Promise.all([
-              import("../config/firebase.js"),
-              import("firebase/functions")
-            ])
-          : [{}, {}];
-        const functions = householdCode ? await fb.getFirebaseFunctions("us-central1") : null;
-        if (functions && householdCode) {
-          const user = (await fb.ensureAuthReady?.()) || fb.auth?.currentUser || null;
-          if (!user && fb.auth) {
-            try {
-              const { signInAnonymously } = await import("firebase/auth");
-              await signInAnonymously(fb.auth);
-            } catch (authErr) {
-              ignoreExpectedError('rex_companion_anon_auth', authErr);
-            }
-          }
-          if (!fb.auth || fb.auth.currentUser) {
-            const chatCallable = httpsCallable(functions, 'chatWithPet');
-            const heroRules = store.getCompanionRules?.(activeHero?.id) || {};
-            const fnRes = await chatCallable({
-              householdCode,
-              message,
-              heroId: activeHero?.id,
-              petId: activePetId,
-              speedMode: 'smart',
-              childName: heroName,
-              avoidTopics: householdAvoidTopics(),
-              focusHabits: heroRules.focusAreas,
-              interests: Array.isArray(activeHero?.interests) ? activeHero.interests : [],
-              readingLevel: activeHero?.readingLevel || 'early'
-            });
-            const fnData = fnRes?.data ? { ...fnRes.data } : fnRes?.data;
-            if (fnData?.reply) {
-              logServerSafetyEvents(fnData.safetyEvents, activeHero?.id);
-              const safeFn = guardReplyText(fnData.reply, { petName: activePetName, childName: heroName, heroId: activeHero?.id });
-              if (safeFn.blocked) delete fnData.awardedHabit;
-              fnData.reply = safeFn.text;
-              store.setLiveRexState({ lastRexTranscript: fnData.reply }, true);
-              if (fnData.awardedHabit) {
-                const res = store.claimCompanionHabit(fnData.awardedHabit);
-                if (res?.isNew) {
-                  triggerInteractiveCelebration({
-                    text: `+${res.coins} Coins! Habit Complete!`,
-                    subtext: 'Awesome job!',
-                    coins: res.coins,
-                    emojis: ['⭐', '🦖', '✨']
-                  });
-                }
+        if (householdCode) {
+          await cloudFunctionsService.ensureAuthReady?.();
+          const heroRules = store.getCompanionRules?.(activeHero?.id) || {};
+          const fnData = await cloudFunctionsService.chatWithPet({
+            householdCode,
+            message,
+            heroId: activeHero?.id,
+            petId: activePetId,
+            petName: activePetName,
+            childName: heroName,
+            focusHabits: heroRules.focusAreas,
+            interests: Array.isArray(activeHero?.interests) ? activeHero.interests : [],
+            readingLevel: activeHero?.readingLevel || 'early'
+          });
+          if (fnData?.reply && !fnData.offline && !fnData.fallback) {
+            store.setLiveRexState({ lastRexTranscript: fnData.reply }, true);
+            if (fnData.awardedHabit) {
+              const res = store.claimCompanionHabit(fnData.awardedHabit);
+              if (res?.isNew) {
+                triggerInteractiveCelebration({
+                  text: `+${res.coins} Coins! Habit Complete!`,
+                  subtext: 'Awesome job!',
+                  coins: res.coins,
+                  emojis: ['⭐', '🦖', '✨']
+                });
               }
-              this.speak(fnData.reply, activePetId);
-              return fnData.reply;
             }
+            this.speak(fnData.reply, activePetId);
+            return fnData.reply;
           }
         }
       } catch (fnErr) {
