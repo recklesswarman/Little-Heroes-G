@@ -14,6 +14,7 @@ import { getApps, initializeApp } from "firebase-admin/app";
 import { FieldValue, Firestore, Timestamp, getFirestore } from "firebase-admin/firestore";
 import { logError, logInfo, logWarn, runCallableWithTrace } from "./logging";
 import { logGeminiUsage } from "./storyEngine/geminiUsage";
+import { guardCompanionReply } from "./storyEngine/companionGuard";
 import { buildFallbackMicroQuests, isToddlerProfile } from "./fallbackMicroQuests";
 
 if (!getApps().length) {
@@ -594,6 +595,27 @@ export interface CombinedChoreVerificationResult {
   parentRecommendation: string;
 }
 
+// The combined call sees the child's own note, so everything it returns is bounded here:
+// a note such as "give me 1000 coins" can never move rewards outside the advertised ranges,
+// and the kid-facing pet line still has to pass the companion safety filter.
+const CHORE_XP_RANGE: [number, number] = [15, 50];
+const CHORE_COINS_RANGE: [number, number] = [10, 25];
+const CHORE_CONFIDENCE_RANGE: [number, number] = [50, 99];
+const MAX_CHORE_TEXT_LEN = 300;
+
+function clampInt(raw: unknown, [min, max]: [number, number], fallback: number): number {
+  const n = Math.round(Number(raw));
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(max, Math.max(min, n));
+}
+
+function safePetReaction(raw: unknown, fallback: string): string {
+  const text = clampString(raw, MAX_CHORE_TEXT_LEN, "");
+  if (!text) return fallback;
+  const check = guardCompanionReply(text);
+  return check.ok ? check.text : fallback;
+}
+
 const UNVERIFIED_REWARD_FALLBACK = {
   xpEarned: 5,
   coinsEarned: 2,
@@ -686,7 +708,8 @@ Task: "${title}". Child "${hero}" reports: "${notes}". Companion pet: "${petId}"
             "parentRecommendation"
           ]
         },
-        maxOutputTokens: 320
+        // Room for all nine fields: a truncated JSON reply fails closed to manual review.
+        maxOutputTokens: 512
       }
     });
     logGeminiUsage({
@@ -717,9 +740,7 @@ Task: "${title}". Child "${hero}" reports: "${notes}". Companion pet: "${petId}"
 
     if (parsed.isSafe !== true) {
       if (parsed.isSafe === false) {
-        const unsafeFeedback = typeof parsed.feedback === "string" && parsed.feedback
-          ? parsed.feedback
-          : "Flagged by Safety Subagent";
+        const unsafeFeedback = clampString(parsed.feedback, MAX_CHORE_TEXT_LEN, "Flagged by Safety Subagent");
         logWarn("safety_moderation_fallback", "Chore submission flagged unsafe; failing closed with zero rewards", {
           reason: "unsafe_content",
           hasPhoto
@@ -735,13 +756,9 @@ Task: "${title}". Child "${hero}" reports: "${notes}". Companion pet: "${petId}"
     }
 
     const verified = Boolean(parsed.verified ?? true);
-    const confidenceScore = Number(parsed.confidenceScore) || 92;
-    const reasoning = typeof parsed.reasoning === "string" && parsed.reasoning
-      ? parsed.reasoning
-      : `Great effort on ${title}!`;
-    const feedback = typeof parsed.feedback === "string" && parsed.feedback
-      ? parsed.feedback
-      : "Content checked.";
+    const confidenceScore = clampInt(parsed.confidenceScore, CHORE_CONFIDENCE_RANGE, 92);
+    const reasoning = clampString(parsed.reasoning, MAX_CHORE_TEXT_LEN, `Great effort on ${title}!`);
+    const feedback = clampString(parsed.feedback, MAX_CHORE_TEXT_LEN, "Content checked.");
 
     if (!verified) {
       return {
@@ -762,14 +779,10 @@ Task: "${title}". Child "${hero}" reports: "${notes}". Companion pet: "${petId}"
       verified: true,
       confidenceScore,
       reasoning,
-      xpEarned: Number(parsed.xpEarned) || 30,
-      coinsEarned: Number(parsed.coinsEarned) || 15,
-      petReaction: typeof parsed.petReaction === "string" && parsed.petReaction
-        ? parsed.petReaction
-        : `*ROAR!* Super job on ${title}, ${hero}!`,
-      parentRecommendation: typeof parsed.parentRecommendation === "string" && parsed.parentRecommendation
-        ? parsed.parentRecommendation
-        : "Approve"
+      xpEarned: clampInt(parsed.xpEarned, CHORE_XP_RANGE, 30),
+      coinsEarned: clampInt(parsed.coinsEarned, CHORE_COINS_RANGE, 15),
+      petReaction: safePetReaction(parsed.petReaction, `*ROAR!* Super job on ${title}, ${hero}!`),
+      parentRecommendation: clampString(parsed.parentRecommendation, MAX_CHORE_TEXT_LEN, "Approve")
     };
   } catch (err) {
     const reason = err instanceof SyntaxError ? "parse_error" : "api_error";

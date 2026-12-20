@@ -111,7 +111,9 @@ export async function refreshFamilyCalendar({
 export function startFamilyCalendarSync() {
   if (timer || typeof window === 'undefined') return;
   const state = store.getState();
-  const householdCode = String(state.household?.syncCode || '').trim();
+  // Same rule as refreshFamilyCalendar(): a device without a usable code (none, or the
+  // retired shared one) stays local-only, so no calendar polling either.
+  const householdCode = usableHouseholdCode(state.household?.syncCode);
   if (!state.isHouseholdConfigured || !householdCode) return;
   setTimeout(() => { refreshFamilyCalendar(); }, 4000);
   timer = setInterval(() => { refreshFamilyCalendar(); }, REFRESH_MS);

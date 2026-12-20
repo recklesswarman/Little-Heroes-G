@@ -146,6 +146,28 @@ describe("retired shared household codes", () => {
     assert.equal((await db.doc(`households/${RETIRED}`).get()).exists, false);
   });
 
+  it("lets a new device join with the code alone unless invites are required", async () => {
+    const db = await seed();
+    const join = (auth, args) => dispatchLedgerAction(db, auth, { action: "joinHousehold", code: "HERO-4321", args }, { nowMs: NOW });
+
+    process.env.LEDGER_REQUIRE_INVITES = "1";
+    try {
+      await assert.rejects(join(NEW_DEVICE, { deviceId: "dev_new" }), (err) => err.code === "permission-denied");
+      assert.equal((await db.doc("households/HERO-4321/members/uid_new_device").get()).exists, false);
+    } finally {
+      delete process.env.LEDGER_REQUIRE_INVITES;
+    }
+
+    const joined = await join(NEW_DEVICE, { deviceId: "dev_new" });
+    assert.equal(joined.alreadyMember, false);
+    assert.equal(joined.role, "device", "the code alone never makes a parent");
+
+    // A removed device stays out with invites off too.
+    await db.doc("households/HERO-4321").update({ revokedDeviceIds: ["dev_gone"], revokedUids: ["uid_gone"] });
+    await assert.rejects(join({ uid: "uid_other", signInProvider: "anonymous" }, { deviceId: "dev_gone" }), (err) => err.code === "permission-denied");
+    await assert.rejects(join({ uid: "uid_gone", signInProvider: "anonymous" }, { deviceId: "dev_x" }), (err) => err.code === "permission-denied");
+  });
+
   it("leaves other households joinable and creatable", async () => {
     const db = await seed();
     const { inviteToken } = await dispatchLedgerAction(db, NEW_PARENT, { action: "createInviteToken", code: "HERO-4321", args: {} }, { nowMs: NOW });
