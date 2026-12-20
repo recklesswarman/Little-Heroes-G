@@ -1,4 +1,5 @@
 import { store } from '../state/store.js';
+import { PARENT_INVITES_ENABLED } from '../config/parentInvites.js';
 import { Sound } from '../audio/sfx.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
@@ -321,7 +322,7 @@ export function renderHouseholdLinkModal() {
             </div>
           </div>
 
-          <!-- Parent Device Pairing Invite Token Generator -->
+          ${PARENT_INVITES_ENABLED ? `<!-- Parent Device Pairing Invite Token Generator -->
           <div class="w-full bg-surface-container-high p-3 rounded-2xl border border-surface-container-highest flex flex-col gap-2 text-left">
             <div class="flex items-center justify-between gap-2">
               <span class="text-[10px] font-black uppercase text-secondary tracking-wider flex items-center gap-1">
@@ -358,7 +359,7 @@ export function renderHouseholdLinkModal() {
                     ? `<span class="text-[10px] text-primary font-bold">${escapeHtml(activeInviteState.status)}</span>`
                     : `<span class="text-[10px] text-on-surface-variant font-medium">Unlock Parent Portal or sign in with Google to generate a single-use invite token for a new family tablet.</span>`
             }
-          </div>
+          </div>` : ''}
 
           <!-- Join Existing Household Option -->
           <div class="w-full bg-surface-container-lowest p-3 rounded-2xl border border-surface-container-highest flex flex-col gap-2">
@@ -366,8 +367,8 @@ export function renderHouseholdLinkModal() {
             <div class="flex flex-col gap-2">
               <input type="text" id="household-join-input" placeholder="Household Code (e.g. HERO-1234)" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl px-3 py-2 text-xs font-black uppercase tracking-wider text-inverse-surface focus:border-secondary" />
               <div class="flex gap-2">
-                <label for="household-join-invite-input" class="sr-only">Parent Invite Token</label>
-                <input type="text" id="household-join-invite-input" placeholder="Parent Invite Token (new device)" class="flex-1 bg-surface-container-high border border-surface-container-highest rounded-xl px-3 py-2 text-xs font-mono font-bold text-inverse-surface focus:border-secondary" />
+                ${PARENT_INVITES_ENABLED ? `<label for="household-join-invite-input" class="sr-only">Parent Invite Token</label>
+                <input type="text" id="household-join-invite-input" placeholder="Parent Invite Token (new device)" class="flex-1 bg-surface-container-high border border-surface-container-highest rounded-xl px-3 py-2 text-xs font-mono font-bold text-inverse-surface focus:border-secondary" />` : ''}
                 <button id="household-join-btn" class="bg-secondary hover:brightness-110 text-on-secondary font-headline text-xs font-black px-3 py-2 rounded-xl chunky-btn-sm active:scale-95">
                   Join
                 </button>
