@@ -57,7 +57,8 @@ const { firebaseAuth, isStandalonePWA, mapAuthError } = await import('../src/ser
 const { persistentLink, isPermissionDeniedError } = await import('../src/services/persistentLinkService.js');
 const { renderLandingAuthModal, setLandingAuthUiState } = await import('../src/components/LandingAuthModal.js');
 const { renderHouseholdLinkModal, setHouseholdLinkModalState } = await import('../src/components/HouseholdLinkModal.js');
-const { markQuotaExhaustedGlobal } = await import('../src/services/firestoreSyncService.js');
+const { markQuotaExhaustedGlobal, buildCloudStateSnapshot, firestoreSync } = await import('../src/services/firestoreSyncService.js');
+const { ledgerClient } = await import('../src/services/ledgerClient.js');
 
 // Keep Firestore network calls stubbed for deterministic unit tests
 markQuotaExhaustedGlobal(24 * 60 * 60 * 1000);
@@ -209,30 +210,137 @@ assert.strictEqual(store.state.household.parentUser, undefined, 'auth/unauthoriz
 assert(/email/i.test(unauthorizedErr.message) && /sync code/i.test(unauthorizedErr.message), 'Unauthorized domain guidance must mention Email and Sync Code');
 pass('auth/unauthorized-domain avoids prompt(), fabricated user_ UID, and fake success modal');
 
-// 7. Email sign-up, sign-in, and password reset flows
+// 7. Email sign-up, verification dispatch, sign-in, and password reset flows
 alertCalled = false;
 showRewardCalls = 0;
+let verificationSentUsers = [];
+let reloadCalls = 0;
+let forceTokenRefreshCalls = 0;
+let mockEmailVerifiedState = false;
+firebaseAuth.authApi.sendEmailVerification = async (user) => {
+  verificationSentUsers.push(user.email);
+};
 firebaseAuth.authApi.createUserWithEmailAndPassword = async (_auth, email, _password) => ({
   user: {
     uid: 'firebase_real_uid_email_1',
     email,
     displayName: null,
     photoURL: null,
-    isAnonymous: false
+    isAnonymous: false,
+    get emailVerified() {
+      return mockEmailVerifiedState;
+    },
+    reload: async () => {
+      reloadCalls++;
+    },
+    getIdToken: async (forceRefresh) => {
+      if (forceRefresh) forceTokenRefreshCalls++;
+      return 'mock_refreshed_jwt';
+    }
   }
 });
 store.state.isAuthenticated = false;
 store.state.isHouseholdConfigured = false;
 store.state.household.syncCode = '';
 store.state.household.parents = [];
+store.state.household.parentUids = [];
 store.state.household.parentEmails = [];
 store.state.heroes = [{ id: 'hero_1', name: 'Little Hero', points: 0, coins: 0, level: 1 }];
 
 const createdUser = await firebaseAuth.signUpWithEmail('parent@family.org', 'SuperSecret123');
 assert.strictEqual(createdUser.uid, 'firebase_real_uid_email_1', 'signUpWithEmail must return real Firebase UID');
+assert.deepStrictEqual(verificationSentUsers, ['parent@family.org'], 'signUpWithEmail must call sendEmailVerification');
 assert.strictEqual(store.state.household.parentUser.uid, 'firebase_real_uid_email_1', 'parentUser.uid must be real Firebase UID');
+assert.strictEqual(store.state.household.parentUser.emailVerified, false, 'parentUser.emailVerified must reflect unverified email state');
 assert.strictEqual(store.state.isAuthenticated, true, 'signUpWithEmail must authenticate parent');
 assert.strictEqual(store.state.householdSetupStep, 'choice', 'Brand-new email parent must route to household choice screen');
+
+// 7b. Choice screen must show truthful unverified copy and verification banner (never "Your account is verified.")
+setLandingAuthUiState({ verificationFeedbackMessage: '', verificationFeedbackTone: 'info' });
+const unverifiedChoiceHtml = renderLandingAuthModal();
+assert(!unverifiedChoiceHtml.includes('Your account is verified.'), 'Choice screen must NOT claim an unverified email account is verified');
+assert(unverifiedChoiceHtml.includes('Your account is created. Verify your email'), 'Choice screen must show truthful unverified welcome copy');
+assert(unverifiedChoiceHtml.includes('id="choice-email-verification-banner"'), 'Choice screen must show inline email verification banner');
+assert(unverifiedChoiceHtml.includes('id="choice-resend-verification-btn"') && unverifiedChoiceHtml.includes('Resend Email'), 'Choice screen banner must render Resend Email button');
+assert(unverifiedChoiceHtml.includes('id="choice-check-verification-btn"') && unverifiedChoiceHtml.includes("I've Verified"), 'Choice screen banner must render I\'ve Verified button');
+
+// 7c. HouseholdLinkModal must show unverified email banner inside signed-in parent card
+store.isParentSessionUnlocked = true;
+setHouseholdLinkModalState({ isOpen: true, verifyFeedback: '' });
+const unverifiedHouseholdModalHtml = renderHouseholdLinkModal();
+assert(unverifiedHouseholdModalHtml.includes('id="household-email-verification-banner"'), 'HouseholdLinkModal must show unverified email banner');
+assert(unverifiedHouseholdModalHtml.includes('id="household-resend-verification-btn"') && unverifiedHouseholdModalHtml.includes('Resend Email'), 'HouseholdLinkModal must render Resend Email button');
+assert(unverifiedHouseholdModalHtml.includes('id="household-check-verification-btn"') && unverifiedHouseholdModalHtml.includes('Check Status'), 'HouseholdLinkModal must render Check Status button');
+
+// 7d. initNewHousehold & sync snapshot must omit parentEmails for unverified email parents while keeping parentUids
+const origStartSync = firestoreSync.startSync;
+const origPushState = firestoreSync.pushStateToCloud;
+firestoreSync.startSync = () => {};
+firestoreSync.pushStateToCloud = () => {};
+ledgerClient.setCallableForTest(async () => ({ created: false }));
+await store.initNewHousehold({ familyName: 'Unverified Family', childName: 'Leo' });
+assert.deepStrictEqual(store.state.household.parentUids, ['firebase_real_uid_email_1'], 'initNewHousehold must populate parentUids for UID-based auth');
+assert.deepStrictEqual(store.state.household.parentEmails, [], 'initNewHousehold must leave parentEmails empty when emailVerified is false');
+const unverifiedSnap = buildCloudStateSnapshot({
+  ...store.state,
+  household: { ...store.state.household, parentEmails: ['parent@family.org'] }
+}, { authoritative: false });
+assert.strictEqual(unverifiedSnap.household.parentEmails, undefined, 'buildCloudStateSnapshot must omit parentEmails for unverified email accounts');
+
+// 7e. resendVerificationEmail dispatches verification and rate-limits immediate repeat taps
+firebaseAuth._lastVerificationResendAt = 0;
+const resendRes = await firebaseAuth.resendVerificationEmail();
+assert.strictEqual(resendRes.sent, true, 'resendVerificationEmail must send verification email');
+assert.strictEqual(verificationSentUsers.length, 2, 'resendVerificationEmail must invoke sendEmailVerification');
+let resendRateLimitErr = null;
+try {
+  await firebaseAuth.resendVerificationEmail();
+} catch (err) {
+  resendRateLimitErr = err;
+}
+assert(resendRateLimitErr && resendRateLimitErr.code === 'auth/too-many-requests', 'Immediate repeat resend must be rate-limited');
+assert(!resendRateLimitErr.message.includes('auth/'), 'Rate-limit guidance must be user-friendly');
+
+// 7f. refreshEmailVerification calls reload() + getIdToken(true), backfills parentEmails, and re-establishes persistent link
+let establishLinkCalls = [];
+const origEstablishLink = persistentLink.establishPersistentLink.bind(persistentLink);
+persistentLink.establishPersistentLink = async (params) => {
+  establishLinkCalls.push(params);
+  return { ...params, status: 'active' };
+};
+mockEmailVerifiedState = true;
+const refreshRes = await firebaseAuth.refreshEmailVerification();
+assert.strictEqual(refreshRes.verified, true, 'refreshEmailVerification must report verified after reload');
+assert.strictEqual(reloadCalls, 1, 'refreshEmailVerification must call user.reload()');
+assert.strictEqual(forceTokenRefreshCalls, 1, 'refreshEmailVerification must call user.getIdToken(true)');
+assert.strictEqual(store.state.household.parentUser.emailVerified, true, 'refreshEmailVerification must update parentUser.emailVerified');
+assert.deepStrictEqual(store.state.household.parentEmails, ['parent@family.org'], 'refreshEmailVerification must backfill parentEmails');
+assert.strictEqual(establishLinkCalls.length, 1, 'refreshEmailVerification must call persistentLink.establishPersistentLink');
+assert.strictEqual(establishLinkCalls[0].email, 'parent@family.org', 'establishPersistentLink must receive verified parent email');
+
+// Verified choice screen & HouseholdLinkModal must now hide unverified banners
+store.state.isHouseholdConfigured = false;
+store.state.householdSetupStep = 'choice';
+const verifiedChoiceHtml = renderLandingAuthModal();
+assert(verifiedChoiceHtml.includes('Your account is verified.'), 'Choice screen must show verified copy once emailVerified is true');
+assert(!verifiedChoiceHtml.includes('id="choice-email-verification-banner"'), 'Choice screen must hide unverified banner once verified');
+const verifiedHouseholdModalHtml = renderHouseholdLinkModal();
+assert(!verifiedHouseholdModalHtml.includes('id="household-email-verification-banner"'), 'HouseholdLinkModal must hide unverified banner once verified');
+
+// Non-fatal sendEmailVerification error must not abort signUpWithEmail
+firebaseAuth.authApi.sendEmailVerification = async () => {
+  const err = new Error('Firebase: Error (auth/too-many-requests).');
+  err.code = 'auth/too-many-requests';
+  throw err;
+};
+const createdDespiteVerifyErr = await firebaseAuth.signUpWithEmail('parent2@family.org', 'SuperSecret123');
+assert.strictEqual(createdDespiteVerifyErr.uid, 'firebase_real_uid_email_1', 'signUpWithEmail must still complete when sendEmailVerification fails');
+
+persistentLink.establishPersistentLink = origEstablishLink;
+firestoreSync.startSync = origStartSync;
+firestoreSync.pushStateToCloud = origPushState;
+ledgerClient._resetForTest();
+pass('Email verification dispatch, truthful choice/household banners, unverified parentEmails gating, resend rate-limit, and refreshEmailVerification backfill work end-to-end');
 
 firebaseAuth.authApi.signInWithEmailAndPassword = async (_auth, email, _password) => ({
   user: {
@@ -240,7 +348,8 @@ firebaseAuth.authApi.signInWithEmailAndPassword = async (_auth, email, _password
     email,
     displayName: 'Alex Parent',
     photoURL: null,
-    isAnonymous: false
+    isAnonymous: false,
+    emailVerified: true
   }
 });
 const signedInUser = await firebaseAuth.signInWithEmail('alex@family.org', 'SuperSecret123');
@@ -293,6 +402,40 @@ setLandingAuthUiState({
 });
 const landingResetSuccessHtml = renderLandingAuthModal();
 assert(landingResetSuccessHtml.includes('data-auth-success-message="true"'), 'LandingAuthModal renders inline password reset confirmation notice');
+
+// 8b. Email tab error recovery buttons by error code
+setLandingAuthUiState({
+  activeAuthTab: 'email',
+  emailAuthMode: 'signup',
+  authErrorMessage: 'An account with that email already exists.',
+  authErrorCode: 'auth/email-already-in-use',
+  authSuccessMessage: ''
+});
+const emailInUseHtml = renderLandingAuthModal();
+assert(emailInUseHtml.includes('id="auth-error-signin-instead-btn"') && emailInUseHtml.includes('Sign In Instead'), 'Email already-in-use error offers Sign In Instead');
+assert(emailInUseHtml.includes('id="auth-error-forgot-password-btn"') && emailInUseHtml.includes('Forgot Password'), 'Email already-in-use error offers Forgot Password');
+
+setLandingAuthUiState({
+  activeAuthTab: 'email',
+  emailAuthMode: 'signin',
+  authErrorMessage: 'That email or password did not match.',
+  authErrorCode: 'auth/invalid-credential',
+  authSuccessMessage: ''
+});
+const invalidCredHtml = renderLandingAuthModal();
+assert(invalidCredHtml.includes('id="auth-error-forgot-password-btn"') && invalidCredHtml.includes('Forgot Password'), 'Invalid credential error offers Forgot Password');
+assert(invalidCredHtml.includes('id="auth-error-create-account-btn"') && invalidCredHtml.includes('Create Account'), 'Invalid credential error offers Create Account');
+
+setLandingAuthUiState({
+  activeAuthTab: 'email',
+  emailAuthMode: 'signin',
+  authErrorMessage: 'Unable to reach the sign-in service.',
+  authErrorCode: 'auth/network-request-failed',
+  authSuccessMessage: ''
+});
+const otherEmailErrHtml = renderLandingAuthModal();
+assert(otherEmailErrHtml.includes('id="auth-error-email-retry-btn"') && otherEmailErrHtml.includes('Try Again'), 'Other email errors offer Try Again');
+assert(otherEmailErrHtml.includes('id="auth-error-use-code-btn"') && otherEmailErrHtml.includes('Use Sync Code'), 'Other email errors offer Use Sync Code');
 
 store.isParentSessionUnlocked = true;
 delete store.state.household.parentUser;
