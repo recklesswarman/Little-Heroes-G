@@ -16,12 +16,20 @@ import {
   getRewardRarityBadge
 } from '../utils/rewardGraphics.js';
 import { renderIcon, renderIconButton } from '../utils/icon.js';
+import { modalDialogAttrs, registerModalDismissHandler } from '../utils/modalDialogA11y.js';
 
 let selectedCategory = 'all'; 
 // Granular categories:
 // 'all', 'weapons', 'avatar_gear', 'pet_gear', 'accessories', 'badges', 'trophies', 'stickers', 'loot', 'snacks', 'themes', 'real_life'
 let selectedSort = 'cheapest'; // 'cheapest', 'expensive'
 let inspectingShopItem = null;
+
+registerModalDismissHandler('shop-inspect', () => {
+  if (!inspectingShopItem) return false;
+  inspectingShopItem = null;
+  store.notify();
+  return true;
+});
 
 // Prices, balances and servings come from the cloud-synced household document
 // (parent-crafted items, hero balances), so they can arrive as strings or junk.
@@ -764,8 +772,8 @@ function renderShopItemInspectModal(item, hero, state) {
   const { itemPrice, itemSparks, canAfford, shortageLabel } = affordability;
 
   return `
-  <div id="shop-inspect-modal-backdrop" class="fixed inset-0 bg-black/80 backdrop-blur-md z-50 flex items-center justify-center p-4 animate-fade-in font-body">
-    <div class="bg-surface-container-high border-4 border-amber-400 rounded-3xl p-6 max-w-md w-full shadow-[0_0_40px_rgba(245,158,11,0.4)] flex flex-col items-center gap-4 text-center animate-scale-up text-on-surface">
+  <div id="shop-inspect-modal-backdrop" data-modal-backdrop class="fixed inset-0 bg-black/80 backdrop-blur-md z-50 flex items-center justify-center p-4 animate-fade-in font-body">
+    <div ${modalDialogAttrs('shop-inspect', 'shop-inspect-modal-title')} class="bg-surface-container-high border-4 border-amber-400 rounded-3xl p-6 max-w-md w-full shadow-[0_0_40px_rgba(245,158,11,0.4)] flex flex-col items-center gap-4 text-center animate-scale-up text-on-surface">
       
       <!-- Modal Header -->
       <div class="w-full flex items-center justify-between border-b border-white/10 pb-3">
@@ -785,7 +793,7 @@ function renderShopItemInspectModal(item, hero, state) {
 
       <!-- Title & Stat Badge -->
       <div class="flex flex-col gap-1 items-center">
-        <h3 class="font-headline text-xl font-black text-inverse-surface">${escapeHtml(item.title || item.name)}</h3>
+        <h3 id="shop-inspect-modal-title" class="font-headline text-xl font-black text-inverse-surface">${escapeHtml(item.title || item.name)}</h3>
         <p class="text-xs text-on-surface-variant max-w-xs font-medium">${escapeHtml(item.desc) || ''}</p>
         ${renderItemCredit(item)}
         

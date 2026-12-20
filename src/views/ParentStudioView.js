@@ -20,6 +20,7 @@ import {
 import { renderIcon, renderIconButton } from '../utils/icon.js';
 import { announceStatus, renderToggleGroup } from '../utils/ariaControls.js';
 import { renderRadioCardGroup } from '../utils/formFieldHelpers.js';
+import { modalDialogAttrs, registerModalDismissHandler } from '../utils/modalDialogA11y.js';
 
 function flashFeedback(id, text, { error = false, ms = 3500 } = {}) {
   announceStatus(text, { politeness: error ? 'assertive' : 'polite' });
@@ -1415,13 +1416,13 @@ export function renderParentStudioContent() {
               </p>
               <div id="studio-publish-feedback" role="status" aria-live="polite" class="text-xs font-black text-emerald-500 text-center sm:text-right ${studioPublishFeedback ? '' : 'hidden'}">${escapeHtml(studioPublishFeedback)}</div>
               ${isChildEyePreviewOpen ? `
-                <div id="studio-child-preview-backdrop" class="fixed inset-0 z-[200] bg-black/60 flex items-center justify-center p-4">
-                  <div role="dialog" aria-label="What your child will see" class="w-full max-w-xs rounded-3xl bg-surface p-4 shadow-2xl flex flex-col items-center gap-2 text-center">
+                <div id="studio-child-preview-backdrop" data-modal-backdrop class="fixed inset-0 z-[200] bg-black/60 flex items-center justify-center p-4">
+                  <div ${modalDialogAttrs('studio-child-preview', 'studio-child-preview-title')} class="w-full max-w-xs rounded-3xl bg-surface p-4 shadow-2xl flex flex-col items-center gap-2 text-center">
                     <p class="text-[10px] font-black uppercase tracking-wider text-on-surface-variant">What your child will see</p>
                     <div class="w-32 h-32 rounded-2xl bg-slate-100 flex items-center justify-center overflow-hidden">
                       ${studioGeneratedImage ? `<img src="${escapeHtml(safeImageUrl(studioGeneratedImage))}" alt="" class="w-full h-full object-contain" />` : '<span class="text-5xl">🎁</span>'}
                     </div>
-                    <h4 class="font-headline text-base font-black text-inverse-surface">${escapeHtml(studioItemName || 'New reward')}</h4>
+                    <h4 id="studio-child-preview-title" class="font-headline text-base font-black text-inverse-surface">${escapeHtml(studioItemName || 'New reward')}</h4>
                     <p class="text-xs text-on-surface-variant">${escapeHtml(studioItemDesc || '')}</p>
                     <p class="text-xs font-black text-amber-600">${studioDeliveryMethod === 'hero_shop' ? `🪙 ${Number(studioItemPrice) || 0} coins` : studioDeliveryMethod === 'habit_bounty' ? `🔥 ${Number(studioBountyStreakDays) || 3}-day streak bounty` : '🎁 A surprise gift crate'}</p>
                     <p class="text-[10px] text-on-surface-variant">Made by ${escapeHtml(studioCraftedBy || 'Mom & Dad')}</p>
@@ -3074,6 +3075,11 @@ export function attachParentStudioListeners() {
       store.notify();
     });
     const closeChildPreview = () => { isChildEyePreviewOpen = false; store.notify(); };
+    registerModalDismissHandler('studio-child-preview', () => {
+      if (!isChildEyePreviewOpen) return false;
+      closeChildPreview();
+      return true;
+    });
     document.getElementById('studio-child-preview-close')?.addEventListener('click', closeChildPreview);
     document.getElementById('studio-child-preview-backdrop')?.addEventListener('click', (e) => {
       if (e.target.id === 'studio-child-preview-backdrop') closeChildPreview();

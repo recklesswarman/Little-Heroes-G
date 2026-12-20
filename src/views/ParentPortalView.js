@@ -11,6 +11,7 @@ import {
   announceStatus
 } from '../utils/ariaControls.js';
 import { getBuildLabel } from '../components/TopHeader.js';
+import { modalDialogAttrs, registerModalDismissHandler } from '../utils/modalDialogA11y.js';
 import { setFridgeMode } from '../services/fridgeModeService.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
 import {
@@ -2967,12 +2968,12 @@ export function renderParentPortalView() {
 function renderPhotoProofZoomModal() {
   if (!zoomedProofPhotoUrl) return '';
   return `
-    <div id="admin-proof-zoom-backdrop" class="fixed inset-0 bg-[#09141e]/90 backdrop-blur-md z-50 flex items-center justify-center p-4 animate-fade-in select-none">
-      <div class="bg-surface-container border-4 border-primary rounded-4xl max-w-xl w-full card-shadow-lg flex flex-col overflow-hidden animate-scale-up">
+    <div id="admin-proof-zoom-backdrop" data-modal-backdrop class="fixed inset-0 bg-[#09141e]/90 backdrop-blur-md z-50 flex items-center justify-center p-4 animate-fade-in select-none">
+      <div ${modalDialogAttrs('admin-proof-zoom', 'admin-proof-zoom-title')} class="bg-surface-container border-4 border-primary rounded-4xl max-w-xl w-full card-shadow-lg flex flex-col overflow-hidden animate-scale-up">
         <div class="bg-linear-to-r from-primary to-emerald-600 p-4 text-white flex items-center justify-between">
           <div class="flex items-center gap-2.5">
             ${renderIcon('photo_camera', { className: 'text-xl' })}
-            <h3 class="font-headline text-base font-black">Chore Proof Verification Photo</h3>
+            <h3 id="admin-proof-zoom-title" class="font-headline text-base font-black">Chore Proof Verification Photo</h3>
           </div>
           ${renderIconButton({ icon: 'close', label: 'Close Photo Preview', id: 'admin-proof-zoom-close-btn', className: 'w-8 h-8 rounded-full bg-black/20 hover:bg-black/40 text-white flex items-center justify-center', iconClass: 'text-lg' })}
         </div>
@@ -3003,12 +3004,12 @@ function renderAddParentModal() {
     const codeText = escapeHtml(addParentSuccess.syncCode || syncCode);
     const signInInstructions = `You've been added as a Parent Admin for ${householdName} on Little Hero Adventures! Open the app and tap "Continue with Google" using ${addParentSuccess.email} to join automatically. Fallback Household Sync Code: ${addParentSuccess.syncCode || syncCode}`;
     return `
-      <div id="add-parent-modal-backdrop" class="fixed inset-0 bg-[#09141e]/85 backdrop-blur-md z-50 flex items-center justify-center p-4 animate-fade-in select-none">
-        <div class="bg-surface-container border-4 border-emerald-500/70 rounded-4xl p-6 max-w-md w-full card-shadow-lg flex flex-col gap-4">
+      <div id="add-parent-modal-backdrop" data-modal-backdrop class="fixed inset-0 bg-[#09141e]/85 backdrop-blur-md z-50 flex items-center justify-center p-4 animate-fade-in select-none">
+        <div ${modalDialogAttrs('add-parent', 'add-parent-modal-title')} class="bg-surface-container border-4 border-emerald-500/70 rounded-4xl p-6 max-w-md w-full card-shadow-lg flex flex-col gap-4">
           <div class="flex justify-between items-center border-b-2 border-surface-container-highest pb-3">
             <div class="flex items-center gap-2">
               ${renderIcon('check_circle', { className: 'text-emerald-400 text-2xl', filled: true })}
-              <h2 class="font-headline text-xl font-black text-inverse-surface">Co-Parent Authorized!</h2>
+              <h2 id="add-parent-modal-title" class="font-headline text-xl font-black text-inverse-surface">Co-Parent Authorized!</h2>
             </div>
             ${renderIconButton({ icon: 'close', label: 'Close Add Parent modal', id: 'add-parent-modal-close-btn', className: 'text-on-surface-variant hover:text-error text-2xl p-1' })}
           </div>
@@ -3050,13 +3051,13 @@ function renderAddParentModal() {
   }
 
   return `
-    <div id="add-parent-modal-backdrop" class="fixed inset-0 bg-[#09141e]/85 backdrop-blur-md z-50 flex items-center justify-center p-4 animate-fade-in select-none">
-      <div class="bg-surface-container border-4 border-secondary rounded-4xl p-6 max-w-md w-full card-shadow-lg flex flex-col gap-4">
+    <div id="add-parent-modal-backdrop" data-modal-backdrop class="fixed inset-0 bg-[#09141e]/85 backdrop-blur-md z-50 flex items-center justify-center p-4 animate-fade-in select-none">
+      <div ${modalDialogAttrs('add-parent', 'add-parent-modal-title')} class="bg-surface-container border-4 border-secondary rounded-4xl p-6 max-w-md w-full card-shadow-lg flex flex-col gap-4">
         
         <div class="flex justify-between items-center border-b-2 border-surface-container-highest pb-3">
           <div class="flex items-center gap-2">
             ${renderIcon('person_add', { className: 'text-secondary text-2xl' })}
-            <h2 class="font-headline text-xl font-black text-inverse-surface">Add Parent Administrator</h2>
+            <h2 id="add-parent-modal-title" class="font-headline text-xl font-black text-inverse-surface">Add Parent Administrator</h2>
           </div>
           ${renderIconButton({ icon: 'close', label: 'Close Add Parent Modal', id: 'add-parent-modal-close-btn', className: 'text-on-surface-variant hover:text-error text-2xl p-1' })}
         </div>
@@ -3118,13 +3119,13 @@ function renderAddParentModal() {
 function renderAddKidModal() {
   if (!isAddKidModalOpen) return '';
   return `
-    <div id="add-kid-modal-backdrop" class="fixed inset-0 bg-[#09141e]/85 backdrop-blur-md z-50 flex items-center justify-center p-4 animate-fade-in select-none">
-      <div class="bg-surface-container border-4 border-primary rounded-4xl p-6 max-w-2xl w-full card-shadow-lg flex flex-col gap-4 max-h-[90vh] overflow-y-auto">
+    <div id="add-kid-modal-backdrop" data-modal-backdrop class="fixed inset-0 bg-[#09141e]/85 backdrop-blur-md z-50 flex items-center justify-center p-4 animate-fade-in select-none">
+      <div ${modalDialogAttrs('add-kid', 'add-kid-modal-title')} class="bg-surface-container border-4 border-primary rounded-4xl p-6 max-w-2xl w-full card-shadow-lg flex flex-col gap-4 max-h-[90vh] overflow-y-auto">
         
         <div class="flex justify-between items-center border-b-2 border-surface-container-highest pb-3">
           <div class="flex items-center gap-2">
             ${renderIcon('person_add', { className: 'text-primary text-2xl' })}
-            <h2 class="font-headline text-xl font-black text-inverse-surface">Add New Adventurer</h2>
+            <h2 id="add-kid-modal-title" class="font-headline text-xl font-black text-inverse-surface">Add New Adventurer</h2>
           </div>
           ${renderIconButton({ icon: 'close', label: 'Close Add New Adventurer modal', id: 'add-kid-modal-close-btn', className: 'text-on-surface-variant hover:text-error text-2xl p-1' })}
         </div>
@@ -3239,13 +3240,13 @@ function renderAddKidModal() {
 function renderEditKidModal() {
   if (!editingKid) return '';
   return `
-    <div id="edit-kid-modal-backdrop" class="fixed inset-0 bg-[#09141e]/85 backdrop-blur-md z-50 flex items-center justify-center p-4 animate-fade-in select-none">
-      <div class="bg-surface-container border-4 border-secondary rounded-4xl p-6 max-w-lg w-full card-shadow-lg flex flex-col gap-4 max-h-[90vh] overflow-y-auto">
+    <div id="edit-kid-modal-backdrop" data-modal-backdrop class="fixed inset-0 bg-[#09141e]/85 backdrop-blur-md z-50 flex items-center justify-center p-4 animate-fade-in select-none">
+      <div ${modalDialogAttrs('edit-kid', 'edit-kid-modal-title')} class="bg-surface-container border-4 border-secondary rounded-4xl p-6 max-w-lg w-full card-shadow-lg flex flex-col gap-4 max-h-[90vh] overflow-y-auto">
         
         <div class="flex justify-between items-center border-b-2 border-surface-container-highest pb-3">
           <div class="flex items-center gap-2">
             ${renderIcon('edit', { className: 'text-secondary text-2xl' })}
-            <h2 class="font-headline text-xl font-black text-inverse-surface">Edit ${escapeHtml(editingKid.name)}</h2>
+            <h2 id="edit-kid-modal-title" class="font-headline text-xl font-black text-inverse-surface">Edit ${escapeHtml(editingKid.name)}</h2>
           </div>
           ${renderIconButton({ icon: 'close', label: 'Close Edit Kid Modal', id: 'edit-kid-modal-close-btn', className: 'text-on-surface-variant hover:text-error text-2xl p-1' })}
         </div>
@@ -3447,15 +3448,15 @@ function renderEditKidModal() {
 function renderDeleteKidModal() {
   if (!deletingKid) return '';
   return `
-    <div id="delete-kid-modal-backdrop" class="fixed inset-0 bg-[#09141e]/90 backdrop-blur-md z-50 flex items-center justify-center p-4 animate-fade-in select-none">
-      <div class="bg-surface-container border-4 border-error rounded-4xl p-6 max-w-md w-full card-shadow-lg flex flex-col items-center text-center gap-4 animate-scale-up">
+    <div id="delete-kid-modal-backdrop" data-modal-backdrop class="fixed inset-0 bg-[#09141e]/90 backdrop-blur-md z-50 flex items-center justify-center p-4 animate-fade-in select-none">
+      <div ${modalDialogAttrs('delete-kid', 'delete-kid-modal-title')} class="bg-surface-container border-4 border-error rounded-4xl p-6 max-w-md w-full card-shadow-lg flex flex-col items-center text-center gap-4 animate-scale-up">
         
         <div class="w-16 h-16 rounded-3xl bg-error/20 text-error flex items-center justify-center text-3xl border-2 border-error/40 shadow-sm">
           ${renderIcon('delete_forever', { className: 'text-4xl' })}
         </div>
 
         <div>
-          <h2 class="font-headline text-xl font-black text-inverse-surface">Delete ${escapeHtml(deletingKid.name)}?</h2>
+          <h2 id="delete-kid-modal-title" class="font-headline text-xl font-black text-inverse-surface">Delete ${escapeHtml(deletingKid.name)}?</h2>
           <p class="text-xs text-on-surface-variant font-bold mt-1.5 leading-relaxed">
             Are you sure you want to remove <strong>${escapeHtml(deletingKid.name)}</strong> from the family roster? Their quest records, level, and coin balances will be removed.
           </p>
@@ -3478,13 +3479,13 @@ function renderDeleteKidModal() {
 function renderNewHouseholdModal() {
   if (!isNewHouseholdModalOpen) return '';
   return `
-    <div id="new-household-modal-backdrop" class="fixed inset-0 bg-[#09141e]/90 backdrop-blur-md z-50 flex items-center justify-center p-4 animate-fade-in select-none">
-      <div class="bg-surface-container border-4 border-secondary rounded-4xl p-6 max-w-md w-full card-shadow-lg flex flex-col gap-4 animate-scale-up">
+    <div id="new-household-modal-backdrop" data-modal-backdrop class="fixed inset-0 bg-[#09141e]/90 backdrop-blur-md z-50 flex items-center justify-center p-4 animate-fade-in select-none">
+      <div ${modalDialogAttrs('new-household', 'new-household-modal-title')} class="bg-surface-container border-4 border-secondary rounded-4xl p-6 max-w-md w-full card-shadow-lg flex flex-col gap-4 animate-scale-up">
         
         <div class="flex justify-between items-center border-b-2 border-surface-container-highest pb-3">
           <div class="flex items-center gap-2">
             ${renderIcon('add_home', { className: 'text-secondary text-2xl' })}
-            <h2 class="font-headline text-xl font-black text-inverse-surface">Create New Household</h2>
+            <h2 id="new-household-modal-title" class="font-headline text-xl font-black text-inverse-surface">Create New Household</h2>
           </div>
           ${renderIconButton({ icon: 'close', label: 'Close New Household Modal', id: 'new-household-close-btn', className: 'text-on-surface-variant hover:text-error text-2xl p-1' })}
         </div>
@@ -3517,6 +3518,42 @@ function renderNewHouseholdModal() {
 }
 
 export function attachParentPortalListeners() {
+  registerModalDismissHandler('admin-proof-zoom', () => {
+    if (!zoomedProofPhotoUrl) return false;
+    zoomedProofPhotoUrl = null;
+    store.notify();
+    return true;
+  });
+  registerModalDismissHandler('add-parent', () => {
+    if (!isAddParentModalOpen) return false;
+    closeAddParentModal();
+    return true;
+  });
+  registerModalDismissHandler('add-kid', () => {
+    if (!isAddKidModalOpen) return false;
+    isAddKidModalOpen = false;
+    store.notify();
+    return true;
+  });
+  registerModalDismissHandler('edit-kid', () => {
+    if (!editingKid) return false;
+    editingKid = null;
+    store.notify();
+    return true;
+  });
+  registerModalDismissHandler('delete-kid', () => {
+    if (!deletingKid) return false;
+    deletingKid = null;
+    store.notify();
+    return true;
+  });
+  registerModalDismissHandler('new-household', () => {
+    if (!isNewHouseholdModalOpen) return false;
+    isNewHouseholdModalOpen = false;
+    store.notify();
+    return true;
+  });
+
   document.getElementById('parent-fridge-mode-btn')?.addEventListener('click', () => {
     Sound.click();
     setFridgeMode(true);

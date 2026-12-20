@@ -15,6 +15,9 @@ let syncStatusPopoverOpen = false;
 let syncRetryInFlight = false;
 let syncRetryNotice = '';
 let outsideClickHandler = null;
+let popoverKeydownHandler = null;
+let shouldFocusSyncPopoverOnRender = false;
+let shouldRestoreSyncPillFocusOnRender = false;
 
 /** Short build id for the header badge, e.g. 'v1.0.0-6f8c88f' -> '6f8c88f'. */
 export function getBuildLabel(raw = (typeof window !== 'undefined' ? window.__LITTLE_HEROES_VERSION__ : '')) {
@@ -101,20 +104,25 @@ export function isSyncStatusPopoverOpen() {
   return syncStatusPopoverOpen;
 }
 
-export function setSyncStatusPopoverOpen(open, { notify = true } = {}) {
+export function setSyncStatusPopoverOpen(open, { notify = true, restoreFocus = false } = {}) {
   const next = Boolean(open);
   if (syncStatusPopoverOpen === next) return;
   syncStatusPopoverOpen = next;
-  if (!next) {
+  if (next) {
+    shouldFocusSyncPopoverOnRender = true;
+    shouldRestoreSyncPillFocusOnRender = false;
+  } else {
     syncRetryNotice = '';
+    shouldFocusSyncPopoverOnRender = false;
+    shouldRestoreSyncPillFocusOnRender = Boolean(restoreFocus);
   }
   if (notify && typeof store.notify === 'function') {
     store.notify();
   }
 }
 
-export function closeSyncStatusPopover(options) {
-  setSyncStatusPopoverOpen(false, options);
+export function closeSyncStatusPopover({ notify = true, restoreFocus = true } = {}) {
+  setSyncStatusPopoverOpen(false, { notify, restoreFocus });
 }
 
 function detachOutsideClickListener() {
@@ -122,6 +130,10 @@ function detachOutsideClickListener() {
     document.removeEventListener('click', outsideClickHandler);
   }
   outsideClickHandler = null;
+  if (popoverKeydownHandler && typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+    document.removeEventListener('keydown', popoverKeydownHandler);
+  }
+  popoverKeydownHandler = null;
 }
 
 export const COMPANION_HEADER_MIN_WIDTH = 428;
@@ -214,7 +226,8 @@ export function renderTopHeader({ viewportWidth } = {}) {
       <div
         id="shell-sync-status-popover"
         role="dialog"
-        aria-label="Sync status"
+        aria-labelledby="shell-sync-status-popover-title"
+        tabindex="-1"
         class="fixed top-[72px] sm:top-[80px] md:top-[88px] right-3 sm:right-6 z-50 w-80 max-w-[calc(100vw-1.5rem)] bg-surface-container/95 backdrop-blur-md border border-amber-500/40 rounded-2xl p-4 shadow-2xl shadow-black/60 font-body"
       >
         <div class="flex items-start justify-between gap-2">
@@ -222,7 +235,7 @@ export function renderTopHeader({ viewportWidth } = {}) {
             <span class="w-8 h-8 rounded-xl bg-amber-500/15 border border-amber-500/35 flex items-center justify-center text-amber-400 shrink-0">
               ${renderIcon(shellStatus.icon, { className: 'text-base' })}
             </span>
-            <h2 class="font-headline text-sm font-black text-on-surface leading-tight">${escapeHtml(shellStatus.title)}</h2>
+            <h2 id="shell-sync-status-popover-title" class="font-headline text-sm font-black text-on-surface leading-tight">${escapeHtml(shellStatus.title)}</h2>
           </div>
           <button
             type="button"
@@ -477,9 +490,28 @@ export function attachTopHeaderListeners() {
       const popoverEl = document.getElementById('shell-sync-status-popover');
       const pillEl = document.getElementById('header-sync-status-pill');
       if (popoverEl?.contains?.(target) || pillEl?.contains?.(target)) return;
-      closeSyncStatusPopover();
+      closeSyncStatusPopover({ restoreFocus: false });
     };
     document.addEventListener('click', outsideClickHandler);
+
+    popoverKeydownHandler = (event) => {
+      if (event?.key !== 'Escape') return;
+      if (!syncStatusPopoverOpen) return;
+      event.preventDefault?.();
+      closeSyncStatusPopover({ restoreFocus: true });
+    };
+    document.addEventListener('keydown', popoverKeydownHandler);
+
+    if (shouldFocusSyncPopoverOnRender) {
+      shouldFocusSyncPopoverOnRender = false;
+      const focusTarget =
+        document.getElementById('shell-sync-popover-close-btn') ||
+        document.getElementById('shell-sync-status-popover');
+      focusTarget?.focus?.();
+    }
+  } else if (!syncStatusPopoverOpen && shouldRestoreSyncPillFocusOnRender && typeof document !== 'undefined') {
+    shouldRestoreSyncPillFocusOnRender = false;
+    document.getElementById('header-sync-status-pill')?.focus?.();
   }
 
   const motionBtn = document.getElementById('header-motion-btn');
