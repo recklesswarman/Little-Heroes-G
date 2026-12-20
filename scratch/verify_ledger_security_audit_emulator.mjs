@@ -104,8 +104,9 @@ async function run() {
       parentEmails: ['parent@example.com']
     });
     await call(TABLET, 'joinHousehold', { deviceId: 'tablet_1', deviceLabel: 'Family Tablet' }, NOW + 100);
-    await call(KID, 'joinHousehold', { deviceId: 'kid_1', deviceLabel: 'Kid Tablet' }, NOW + 200);
-    await call(GOOGLE_PARENT, 'joinHousehold', { deviceId: 'parent_phone', deviceLabel: 'Parent Phone' }, NOW + 300);
+    await call(GOOGLE_PARENT, 'joinHousehold', { deviceId: 'parent_phone', deviceLabel: 'Parent Phone' }, NOW + 200);
+    const { inviteToken: kidInvite } = await call(GOOGLE_PARENT, 'createInviteToken', {}, NOW + 250);
+    await call(KID, 'joinHousehold', { deviceId: 'kid_1', deviceLabel: 'Kid Tablet', inviteToken: kidInvite }, NOW + 300);
     // Re-joining on every app start is not an audit event.
     await call(KID, 'joinHousehold', { deviceId: 'kid_1', deviceLabel: 'Kid Tablet' }, NOW + 310);
 

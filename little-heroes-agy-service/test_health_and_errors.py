@@ -154,17 +154,23 @@ class TestAgyHealthAndErrors(unittest.TestCase):
             self.assertEqual(body["error"], "Internal server error")
 
     def test_specialist_agents_return_friendly_fallbacks_and_proactive_reports_degraded_on_error(self):
-        # Active specialist agents use the stubbed Agent which raises RuntimeError ->
+        # Kid-facing specialist agents use the stubbed Agent which raises RuntimeError ->
         # friendly HTTP 200 fallbacks so a brief model outage never shows the child an error.
         cases = [
             ("/api/rex/battle-coach", {"bossId": "sugar_bandit", "heroName": "Leo"}, "coach_text"),
-            ("/api/rex/parent-report", {"childName": "Leo", "weekLabel": "This Week"}, "executive_summary"),
         ]
         for path, payload, expected_key in cases:
             with self.subTest(path=path):
                 res = self.client.post(path, json=payload)
                 self.assertEqual(res.status_code, 200, f"Expected 200 fallback for {path}, got {res.status_code}: {res.text}")
                 self.assertIn(expected_key, res.json())
+
+        # Parent developmental reports fail closed with HTTP 503 (AgentUnavailableError)
+        # instead of returning hardcoded synthetic fallback scores.
+        with self.subTest(path="/api/rex/parent-report"):
+            res = self.client.post("/api/rex/parent-report", json={"childName": "Leo", "weekLabel": "This Week"})
+            self.assertEqual(res.status_code, 503, f"Expected 503 for /api/rex/parent-report, got {res.status_code}: {res.text}")
+            self.assertEqual(res.json()["detail"], "AI agent service unavailable")
 
         # Explicit AgentUnavailableError is still mapped to HTTP 503 by the global handler.
         with patch.object(
