@@ -18,7 +18,13 @@ import { sensorPermissionService } from '../services/sensorPermissionService.js'
 import { renderPermissionPrimerCard } from '../components/PermissionPrimerCard.js';
 import { applyCanvasAccessibility, bindCanvasKeydown } from '../utils/canvasAccessibility.js';
 import { resolveHeroPersonalization, formatInterestEncouragement } from '../../shared/heroPersonalization.js';
-import { renderToggleGroup, announceStatus } from '../utils/ariaControls.js';
+import {
+  renderToggleGroup,
+  announceStatus,
+  renderDecorativeIcon,
+  buildLabelInName,
+  syncLabelInName
+} from '../utils/ariaControls.js';
 import { battleMediaController } from '../services/battleMediaController.js';
 import { isGuestPreviewSession } from '../components/previewableViews.js';
 
@@ -768,7 +774,7 @@ export function renderBattleView() {
             <!-- Row 1: Map Exit Button, Centered Countdown Timer, Audio & Camera Controls -->
             <div class="relative z-45 grid grid-cols-[1fr_auto_1fr] items-center gap-1.5 sm:gap-2">
               <div class="justify-self-start pointer-events-auto flex items-center">
-                <button id="battle-quit-btn" class="min-w-[44px] min-h-[44px] bg-linear-to-b from-amber-400 to-amber-500 hover:brightness-110 text-slate-950 font-black text-xs sm:text-sm px-2.5 sm:px-3.5 py-2 rounded-full border-2 border-amber-200 shadow-[0_3px_0_0_#b45309] flex items-center justify-center gap-1 active:translate-y-0.5 active:shadow-none transition-all shrink-0 cursor-pointer" title="Return to Map" aria-label="Return to Map">
+                <button id="battle-quit-btn" class="min-w-[44px] min-h-[44px] bg-linear-to-b from-amber-400 to-amber-500 hover:brightness-110 text-slate-950 font-black text-xs sm:text-sm px-2.5 sm:px-3.5 py-2 rounded-full border-2 border-amber-200 shadow-[0_3px_0_0_#b45309] flex items-center justify-center gap-1 active:translate-y-0.5 active:shadow-none transition-all shrink-0 cursor-pointer" title="Return to Map" aria-label="${escapeHtml(buildLabelInName('Map', 'Return to Map'))}">
                   ${renderIcon('arrow_back', { className: 'text-lg sm:text-xl font-black' })}
                   <span class="hidden sm:inline">Map</span>
                 </button>
@@ -957,8 +963,8 @@ export function renderBattleView() {
           <div id="supernova-hud" class="${battlePhase === 'brush' ? 'flex' : 'hidden'} w-full max-w-xl items-stretch justify-center gap-2 pointer-events-auto">
               <!-- Left: Minty Foam Blast Button + Horizontal Charge Bar -->
               <div id="blast-hud-left" class="flex-1 min-w-0">
-                <button id="supernova-blast-btn" title="Minty Fresh Blast" aria-label="Minty Fresh Blast" class="w-full min-h-[48px] rounded-2xl px-2.5 py-2 border-2 flex flex-col items-center justify-center gap-1.5 shadow-md transition-all ${(colState.choreSupernovaCharge || 0) >= 40 ? 'bg-linear-to-r from-amber-400 to-emerald-400 text-slate-950 border-cyan-200 shadow-[0_0_16px_rgba(16,185,129,0.7)] animate-pulse cursor-pointer' : 'bg-slate-900/95 text-cyan-300 border-cyan-400/80 cursor-not-allowed'}" ${(colState.choreSupernovaCharge || 0) >= 40 ? '' : 'disabled'}>
-                  <span id="supernova-blast-label" class="text-xs font-black tracking-wide uppercase leading-none">BLAST! 🌟</span>
+                <button id="supernova-blast-btn" title="Minty Fresh Blast" aria-label="${escapeHtml(buildLabelInName('BLAST!', 'Minty Fresh Blast'))}" class="w-full min-h-[48px] rounded-2xl px-2.5 py-2 border-2 flex flex-col items-center justify-center gap-1.5 shadow-md transition-all ${(colState.choreSupernovaCharge || 0) >= 40 ? 'bg-linear-to-r from-amber-400 to-emerald-400 text-slate-950 border-cyan-200 shadow-[0_0_16px_rgba(16,185,129,0.7)] animate-pulse cursor-pointer' : 'bg-slate-900/95 text-cyan-300 border-cyan-400/80 cursor-not-allowed'}" ${(colState.choreSupernovaCharge || 0) >= 40 ? '' : 'disabled'}>
+                  <span id="supernova-blast-label" class="text-xs font-black tracking-wide uppercase leading-none">BLAST! ${renderDecorativeIcon('🌟')}</span>
                   <div class="w-full h-1.5 bg-slate-950 rounded-full overflow-hidden border border-slate-700">
                     <div id="supernova-charge-bar" class="h-full bg-linear-to-r from-cyan-400 to-emerald-400 rounded-full transition-all duration-300" style="width: ${Math.min(100, Math.round(colState.choreSupernovaCharge || 0))}%;"></div>
                   </div>
@@ -972,20 +978,26 @@ export function renderBattleView() {
               </button>
 
               <!-- Docked Single-Pointer Deflect & Sweep Button (WCAG 2.2 SC 2.1.1 & 2.5.7) -->
-              <button id="battle-deflect-sweep-btn" type="button" title="Deflect sugar attacks and sweep Sweet-Tooth sprites (Space or Enter)" aria-label="Deflect and Sweep" class="flex flex-1 min-w-[44px] min-h-[48px] items-center justify-center gap-1.5 bg-[#0d1523]/95 hover:bg-[#142033] text-amber-300 font-black text-xs sm:text-sm tracking-wide px-3 py-2 rounded-2xl border-2 border-amber-400/70 shadow-[0_4px_16px_rgba(245,158,11,0.3)] active:scale-95 transition-all cursor-pointer focus-visible:ring-2 focus-visible:ring-cyan-400">
+              <button id="battle-deflect-sweep-btn" type="button" title="Deflect sugar attacks and sweep Sweet-Tooth sprites (Space or Enter)" aria-label="${escapeHtml(buildLabelInName('DEFLECT & SWEEP', 'Deflect sugar attacks and sweep Sweet-Tooth sprites'))}" class="flex flex-1 min-w-[44px] min-h-[48px] items-center justify-center gap-1.5 bg-[#0d1523]/95 hover:bg-[#142033] text-amber-300 font-black text-xs sm:text-sm tracking-wide px-3 py-2 rounded-2xl border-2 border-amber-400/70 shadow-[0_4px_16px_rgba(245,158,11,0.3)] active:scale-95 transition-all cursor-pointer focus-visible:ring-2 focus-visible:ring-cyan-400">
                 <span aria-hidden="true">🛡️</span>
                 <span>DEFLECT &amp; SWEEP</span>
               </button>
 
               <!-- Right: Minty Shield Button + Horizontal Charge Bar -->
+              ${(() => {
+                const shieldVisibleText = mintyShieldActive ? `${Math.max(1, Math.ceil(mintyShieldRemainingSec))}s` : 'SHIELD';
+                const shieldContext = mintyShieldActive ? 'Minty Shield active' : 'Minty Shield';
+                return `
               <div id="shield-hud-right" class="flex-1 min-w-0">
-                <button id="minty-shield-btn" data-active="${mintyShieldActive ? 'true' : 'false'}" title="Minty Shield" aria-label="Minty Shield" class="w-full min-h-[48px] rounded-2xl px-2.5 py-2 border-2 flex flex-col items-center justify-center gap-1.5 shadow-md transition-all ${mintyShieldActive ? 'bg-linear-to-r from-cyan-300 to-sky-400 text-slate-950 border-white shadow-[0_0_16px_rgba(56,189,248,0.85)] cursor-pointer' : (mintyShieldCharge >= 40 ? 'bg-linear-to-r from-sky-400 to-cyan-400 text-slate-950 border-cyan-200 shadow-lg animate-pulse cursor-pointer' : 'bg-slate-900/95 text-sky-300 border-sky-400/80 cursor-not-allowed')}" ${(mintyShieldCharge >= 40 || mintyShieldActive) ? '' : 'disabled'}>
-                  <span id="minty-shield-label" class="text-xs font-black tracking-wide uppercase leading-none">${mintyShieldActive ? `${Math.ceil(mintyShieldRemainingSec)}s ❄️` : `SHIELD ❄️`}</span>
+                <button id="minty-shield-btn" data-active="${mintyShieldActive ? 'true' : 'false'}" title="Minty Shield" aria-label="${escapeHtml(buildLabelInName(shieldVisibleText, shieldContext))}" class="w-full min-h-[48px] rounded-2xl px-2.5 py-2 border-2 flex flex-col items-center justify-center gap-1.5 shadow-md transition-all ${mintyShieldActive ? 'bg-linear-to-r from-cyan-300 to-sky-400 text-slate-950 border-white shadow-[0_0_16px_rgba(56,189,248,0.85)] cursor-pointer' : (mintyShieldCharge >= 40 ? 'bg-linear-to-r from-sky-400 to-cyan-400 text-slate-950 border-cyan-200 shadow-lg animate-pulse cursor-pointer' : 'bg-slate-900/95 text-sky-300 border-sky-400/80 cursor-not-allowed')}" ${(mintyShieldCharge >= 40 || mintyShieldActive) ? '' : 'disabled'}>
+                  <span class="text-xs font-black tracking-wide uppercase leading-none"><span id="minty-shield-label">${shieldVisibleText}</span> ${renderDecorativeIcon('❄️')}</span>
                   <div class="w-full h-1.5 bg-slate-950 rounded-full overflow-hidden border border-slate-700">
                     <div id="minty-shield-charge-bar" class="h-full bg-sky-400 rounded-full transition-all duration-300" style="width: ${mintyShieldActive ? 100 : Math.min(100, Math.round(mintyShieldCharge))}%;"></div>
                   </div>
                 </button>
               </div>
+                `;
+              })()}
           </div>
 
           <!-- Bottom In-Game 3D Villain Switcher Bar -->
@@ -994,7 +1006,7 @@ export function renderBattleView() {
               const isSelected = v.id === selectedBossId;
               return `
                 <button data-villain-id="${escapeHtml(v.id)}" aria-label="${escapeHtml(v.name)}" title="${escapeHtml(v.name)}" class="villain-switch-btn shrink-0 min-w-[44px] min-h-[44px] flex items-center justify-center gap-1 px-2 sm:px-2.5 py-1 rounded-full text-lg sm:text-base font-black transition-all cursor-pointer ${isSelected ? 'bg-linear-to-r from-amber-400 to-amber-500 text-slate-950 shadow-md ring-2 ring-amber-300 scale-105' : 'bg-slate-800/80 text-slate-300 hover:bg-slate-700'}">
-                  <span>${escapeHtml(v.emoji)}</span>
+                  ${renderDecorativeIcon(v.emoji)}
                   <span class="hidden sm:inline text-xs">${escapeHtml(v.name)}</span>
                 </button>
               `;
@@ -3319,21 +3331,17 @@ function syncCockpitHUD() {
     if (shieldBar) shieldBar.style.width = `${isActive ? 100 : shieldCharge}%`;
     if (shieldBtn) {
       shieldBtn.dataset.active = isActive ? 'true' : 'false';
-      const setLabel = (txt) => {
-        if (shieldLabel) shieldLabel.textContent = txt;
-        else shieldBtn.textContent = txt;
-      };
       if (isActive) {
         shieldBtn.disabled = false;
-        setLabel(`${remSec}s ❄️`);
+        syncLabelInName(shieldBtn, `${remSec}s`, 'Minty Shield active', { labelEl: shieldLabel });
         shieldBtn.className = 'w-full min-h-[48px] rounded-2xl px-2.5 py-2 border-2 flex flex-col items-center justify-center gap-1.5 shadow-md transition-all bg-linear-to-r from-cyan-300 to-sky-400 text-slate-950 border-white shadow-[0_0_16px_rgba(56,189,248,0.85)] cursor-pointer';
       } else if (shieldCharge >= 40) {
         shieldBtn.disabled = false;
-        setLabel(`SHIELD ❄️`);
+        syncLabelInName(shieldBtn, 'SHIELD', 'Minty Shield', { labelEl: shieldLabel });
         shieldBtn.className = 'w-full min-h-[48px] rounded-2xl px-2.5 py-2 border-2 flex flex-col items-center justify-center gap-1.5 shadow-md transition-all bg-linear-to-r from-sky-400 to-cyan-400 text-slate-950 border-cyan-200 shadow-lg animate-pulse cursor-pointer';
       } else {
         shieldBtn.disabled = true;
-        setLabel(`SHIELD ❄️`);
+        syncLabelInName(shieldBtn, 'SHIELD', 'Minty Shield', { labelEl: shieldLabel });
         shieldBtn.className = 'w-full min-h-[48px] rounded-2xl px-2.5 py-2 border-2 flex flex-col items-center justify-center gap-1.5 shadow-md transition-all bg-slate-900/95 text-sky-300 border-sky-400/80 cursor-not-allowed';
       }
     }

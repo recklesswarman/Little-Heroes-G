@@ -78,7 +78,7 @@ npm run build
 (cd functions && npm ci && npm run lint && npm run build && npm test)
 ```
 
-`npm test` in `functions/` runs `test/updateCompanionSettings.test.mjs`, `test/petCompanion.test.mjs`, `test/verifyChoreSubmission.test.mjs`, and `scratch/verify_subagents_auth_cooldown.mjs` against an in-memory Firestore; it needs no secrets or emulator.
+`npm test` in `functions/` runs `test/updateCompanionSettings.test.mjs`, `test/petCompanion.test.mjs`, `test/verifyChoreSubmission.test.mjs`, `test/securityLogging.test.mjs`, and `scratch/verify_subagents_auth_cooldown.mjs` against an in-memory Firestore; it needs no secrets or emulator.
 
 ### 4. Firebase Ledger Functions (`functions-ledger`)
 ```bash
@@ -165,7 +165,7 @@ node scratch/verify_worker_contract.mjs
 node scratch/verify_cloudflare_worker_origin.mjs
 ```
 
-*(Note: CI also validates the `CLOUDFLARE_API_TOKEN` repository secret against the Cloudflare API on non-fork pull requests; that check is CI-only and does not need to be run locally.)*
+*(Note: Pull requests run the dry-run build and Worker unit checks without secrets; CI validates the `CLOUDFLARE_API_TOKEN` repository secret against the Cloudflare API in the `main`-only `deploy` job before deploying, so that check is CI-only and does not need to be run locally.)*
 
 ## Pull Request Previews (opt-in)
 
