@@ -91,7 +91,7 @@ export class WorldAdventureMapCanvas {
     this.resize();
 
     // Register canvas with global registry to kill RAF loops on view transitions
-    registerActiveCanvas(() => this.destroy());
+    registerActiveCanvas(this);
 
     // Start 60fps render loop
     this.startLoop();
