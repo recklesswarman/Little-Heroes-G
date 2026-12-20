@@ -14,6 +14,8 @@
   "scripts": {
     "dev": "vite --host 0.0.0.0 --port 3000",
     "build": "vite build",
+    "postbuild": "node scripts/verify_entry_bundle_budget.mjs",
+    "verify:bundle-budget": "node scripts/verify_entry_bundle_budget.mjs",
     "start": "node server.js",
     "lint": "node --check src/main.js && node scripts/check_silent_catches.mjs && node scripts/check_reduced_motion.mjs",
     "lint:workflows": "node scripts/verify-workflow-action-pins.mjs && actionlint -pyflakes=",

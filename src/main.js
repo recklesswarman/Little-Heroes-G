@@ -1,7 +1,7 @@
 import './styles/index.css';
 import { store } from './state/store.js';
 import { captureFieldDrafts, restoreFieldDrafts } from './utils/fieldDrafts.js';
-import { initTactileSoundEngine } from './audio/sfx.js';
+import { initTactileSoundEngine } from './audio/soundFacade.js';
 import { bootstrapCloudServices } from './services/cloudBootstrap.js';
 import { preloadDeferredCatalogs } from './state/storeCatalogs.js';
 
@@ -27,7 +27,7 @@ import {
   attachLiveRexShellListener
 } from './components/modalRegistry.js';
 import { isOnboardingWizardAllowedView } from './components/onboardingWizardViews.js';
-import { stopRex, warmUpVoiceEngine } from './services/voiceService.js';
+import { stopRex, warmUpVoiceEngine } from './services/voiceFacade.js';
 import { ensureModelViewerIfUsed } from './utils/modelViewerLoader.js';
 import { ensureAndikaIfUsed, ensureAtkinsonHyperlegible } from './utils/readingFontLoader.js';
 import { applyModelTints } from './utils/modelViewerTint.js';
@@ -942,6 +942,8 @@ const scheduleIdle = typeof window !== 'undefined' && typeof window.requestIdleC
   : (fn) => setTimeout(fn, 0);
 scheduleIdle(() => {
   preloadDeferredCatalogs().catch(() => {});
+  // Initialize client-side voice synthesis on idle so voices are ready without blocking cold start.
+  warmUpVoiceEngine().catch(() => {});
 });
 
 // Stage 2: Post-Paint Async Cloud Bootstrap (Firebase Auth + Firestore Real-Time Sync)
@@ -958,9 +960,6 @@ registerServiceWorker();
 
 // Family calendar "get ready" chores (shared/calendarPrep.js), refreshed every 30 minutes.
 startFamilyCalendarSync();
-
-// Initialize client-side voice synthesis so voices are populated and ready instantly.
-warmUpVoiceEngine();
 
 // Expose Live Rex Companion Service & Firebase Storage Service on window via lazy proxies
 // so console helpers work without pulling heroAgentService or firebase/storage into cold start.

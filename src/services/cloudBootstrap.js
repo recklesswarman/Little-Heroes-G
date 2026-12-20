@@ -10,6 +10,7 @@
 import { store } from '../state/store.js';
 import { preloadStoryEngineHelpers, storyEngineHelpersReady } from '../state/storeCatalogs.js';
 import { createResumeSyncHandler } from './resumeSyncCoordinator.js';
+import { registerLedgerServices } from './ledgerFacade.js';
 import { reportError } from './telemetryService.js';
 
 let bootstrapPromise = null;
@@ -85,11 +86,24 @@ export function bootstrapCloudServices() {
         throw new Error('story and meal plan helpers did not load');
       }
 
-      const [firebaseCfg, { firestoreSync }, { firebaseAuth }] = await Promise.all([
+      const [
+        firebaseCfg,
+        { firestoreSync },
+        { firebaseAuth },
+        { walletService },
+        { ledgerClient },
+        { attachLedgerBridge }
+      ] = await Promise.all([
         import('../config/firebase.js'),
         import('./firestoreSyncService.js'),
-        import('./firebaseAuthService.js')
+        import('./firebaseAuthService.js'),
+        import('./walletService.js'),
+        import('./ledgerClient.js'),
+        import('./ledgerStoreBridge.js')
       ]);
+
+      // Attach authoritative ledger bridge and wire real wallet/ledger services before sync starts.
+      registerLedgerServices({ walletService, ledgerClient, attachLedgerBridge }, store);
 
       // Connect centralized Firestore Sync Service to Store (firebaseAuthService already
       // connects firebaseAuth & persistentLink on import, and we ensure sync is wired too)

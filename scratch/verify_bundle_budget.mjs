@@ -20,10 +20,11 @@ import { gzipSync } from 'node:zlib';
 const ROOT = process.cwd();
 const DIST_ASSETS = path.join(ROOT, 'dist', 'assets');
 // origin/main before the split shipped a ~620 KiB gzip entry chunk (Firebase SDKs, every
-// modal and catalog). After the split it was ~200 KiB and grew to ~240.3 KiB with normal
-// feature additions on main. 250 KiB leaves headroom for normal feature growth while still
-// failing loudly if Firebase or the closed modals creep back in.
-const MAX_ENTRY_GZIP_KB = 250;
+// modal and catalog). After deferring the five eager subsystems (sfx, voiceService,
+// petsData, digitalRewardsCatalog, and the ledger sync modules) behind thin facades,
+// the entry chunk stays strictly below 200 kB gzip (decimal kB, matching Vite output).
+const MAX_ENTRY_GZIP_KB = 200;
+const MAX_ENTRY_GZIP_BYTES = MAX_ENTRY_GZIP_KB * 1000;
 // Before scoping @source to startup files, index-*.css was 321.9 KiB raw (~42 KiB gzip).
 // Scoped to index.html + shell + DashboardView it is ~13 KiB gzip; 20 KiB leaves headroom
 // while catching any regression back to broad @source '../' scanning.
@@ -66,10 +67,18 @@ function isDistFresh(entryPath) {
     'src/main.js',
     'src/state/store.js',
     'src/state/storeCatalogs.js',
+    'src/state/petFallbacks.js',
+    'src/state/customPets.js',
+    'src/state/petProfileResolver.js',
+    'src/state/catalogSerialization.js',
+    'src/audio/soundFacade.js',
+    'src/services/voiceFacade.js',
+    'src/services/ledgerFacade.js',
     'src/config/firebase.js',
     'src/services/cloudBootstrap.js',
     'src/services/familyCalendarService.js',
     'src/components/modalRegistry.js',
+    'src/components/TopHeader.js',
     'src/styles/index.css',
     'src/styles/theme.css',
     'vite.config.js'
@@ -91,16 +100,16 @@ await test(`main entry chunk is at or below ${MAX_ENTRY_GZIP_KB} kB gzip`, () =>
   assert.ok(entryPath && existsSync(entryPath), 'dist/assets/index-*.js must exist');
   const raw = readFileSync(entryPath);
   const gz = gzipSync(raw);
-  const rawKb = raw.length / 1024;
-  const gzKb = gz.length / 1024;
+  const rawKb = raw.length / 1000;
+  const gzKb = gz.length / 1000;
   console.log(`     Entry chunk: ${path.basename(entryPath)} (${rawKb.toFixed(2)} kB raw, ${gzKb.toFixed(2)} kB gzip)`);
   assert.ok(
-    gzKb <= MAX_ENTRY_GZIP_KB,
-    `Main entry chunk ${gzKb.toFixed(2)} kB gzip exceeds budget of ${MAX_ENTRY_GZIP_KB} kB gzip`
+    gz.length <= MAX_ENTRY_GZIP_BYTES,
+    `Main entry chunk ${gzKb.toFixed(2)} kB gzip (${gz.length} B) exceeds budget of ${MAX_ENTRY_GZIP_KB} kB gzip (${MAX_ENTRY_GZIP_BYTES} B)`
   );
 });
 
-await test('deferred SDKs, AI services, and closed modals are excluded from the main entry chunk', () => {
+await test('deferred SDKs, AI services, five deferred subsystems, and closed modals are excluded from the main entry chunk', () => {
   const code = readFileSync(entryPath, 'utf8');
   const bodySignatures = [
     ['firebase/firestore', /firestore\.googleapis\.com|@firebase\/firestore/],
@@ -114,7 +123,16 @@ await test('deferred SDKs, AI services, and closed modals are excluded from the 
     ['HouseholdLinkModal', /household-modal-close/],
     ['ChorePhotoProofModal', /chore-photo-modal-root/],
     ['LandingAuthModal', /landing-google-signin-btn|landing-join-code-input/],
-    ['GiftCrateModal', /floating-gift-crate-banner/]
+    ['GiftCrateModal', /floating-gift-crate-banner/],
+    ['src/audio/sfx.js', /turbo_groove_track|starlight_serenade_track|synthLightSwitch/],
+    ['src/services/voiceService.js', /lh_kokoro_audio_cache_v1|lh_voice_audio_cache_v2/],
+    ['src/data/petsData.js', /Raptor the Velociraptor|Stego the Stegosaurus|The Lightning Sprinter/],
+    ['src/data/digitalRewardsCatalog.js', /Cosmic Starlight Blaster|Plasma Hydra Blade|Sonic Foam Cannon/],
+    ['src/services/ledgerStoreBridge.js', /\[ledgerBridge\] ledger call refused/],
+    ['src/services/walletService.js', /\[walletService\] Firestore lazy load notice/],
+    ['src/services/ledgerShadow.js', /projectHeroFromServer/],
+    ['src/services/streamLifecycleMonitor.js', /classifyWsCloseCode|WATCHED_CHURN_STREAMS/],
+    ['src/services/ledgerClient.js', /ledger_outbox_v1/]
   ];
 
   for (const [label, pattern] of bodySignatures) {
