@@ -283,71 +283,6 @@ export async function talkToRexAGY(message, heroId = null, petId = null) {
 }
 
 /**
- * Sends a recorded audio blob directly to the Cloud Run AGY Rex service (/api/rex/audio)
- * for multimodal audio comprehension and returns structured Rex response.
- */
-export async function sendRexAudioAGY(audioBlob, heroId = null, petId = null) {
-  const state = store.getState?.() || {};
-  const currentHero = store.getSelectedHero?.() || state.selectedHero || {};
-  const effectiveHeroId = heroId || currentHero.id || store.getSelectedKidId?.() || "hero_1";
-  const activePet = store.getActivePet?.();
-  const effectivePetId = petId || activePet?.id || "rex";
-  // Households are keyed by their sync code (households/{code}); the service checks membership.
-  const householdId = state.household?.id || String(state.household?.syncCode || "").trim().toUpperCase() || null;
-  const appState = buildAppState(effectiveHeroId);
-  const heroName = appState.hero.name || "Little Hero";
-  const safetyCtx = { petName: activePet?.shortName || activePet?.name || 'Rex', childName: heroName, heroId: effectiveHeroId };
-
-  const agyAudioEndpoint = rexUrl('/api/rex/audio');
-
-  try {
-    const formData = new FormData();
-    formData.append('audio', audioBlob, 'toddler_voice.webm');
-    formData.append('heroId', effectiveHeroId);
-    formData.append('childId', effectiveHeroId);
-    formData.append('heroName', heroName);
-    formData.append('childName', heroName);
-    if (householdId) formData.append('householdId', householdId);
-    formData.append('petId', effectivePetId);
-    formData.append('appState', JSON.stringify(appState));
-
-    const headers = await getRexAuthHeaders();
-    const res = await fetch(agyAudioEndpoint, {
-      method: 'POST',
-      headers,
-      body: formData,
-      signal: AbortSignal.timeout(15000), // 15s timeout
-    });
-
-    if (res.ok) {
-      const data = await res.json();
-      if (data?.reply) {
-        if (data.habitAwarded) {
-          store.toggleHabitIsland?.(data.habitAwarded);
-        }
-        if (data.suggestedAction) {
-          const [action, target] = data.suggestedAction.split(':');
-          if (action === 'navigate' && target) {
-            store.dispatchCustomEvent?.('rex-navigate', { view: target });
-          }
-        }
-        return guardRexData(data, safetyCtx);
-      }
-    }
-  } catch (err) {
-    console.warn("[heroAgentService] AGY audio endpoint notice, falling back:", err?.message || err);
-  }
-
-  // Graceful fallback if audio processing had a network hiccup
-  return {
-    userTranscript: "I want to explore with Rex!",
-    reply: `Rawr! Rex heard your super voice, ${heroName}! Let's have fun adventures together! 🦖✨`,
-    emotion: 'excited',
-    voiceTone: 'energetic',
-  };
-}
-
-/**
  * Convenience wrapper — sends a message to Rex and returns just the reply text.
  * Backwards-compatible with all existing callers of talkToRex().
  */
@@ -407,64 +342,6 @@ export async function getBattleCoachAdvice(bossId, bossHpPercent, currentQuadran
     target_quadrant: currentQuadrant,
     urgency: "normal"
   };
-}
-
-/**
- * Invokes the Quest Guide AGY agent for Path of Valor directions
- */
-export async function getQuestGuideDirections(heroName = null, level = 1, completedWaypoints = [], currentWaypointId = null) {
-  const state = store.getState?.() || {};
-  const currentHero = store.getSelectedHero?.() || state.selectedHero || {};
-  const effectiveHeroName = heroName || currentHero.name || "Little Hero";
-  const endpoint = rexUrl('/api/rex/quest-guide');
-  try {
-    const headers = await getRexAuthHeaders({ 'Content-Type': 'application/json' });
-    const res = await fetch(endpoint, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({
-        heroName: effectiveHeroName,
-        childName: effectiveHeroName,
-        level,
-        completedWaypoints,
-        currentWaypointId
-      }),
-      signal: AbortSignal.timeout(6000)
-    });
-    if (res.ok) {
-      return guardTextField(await res.json(), 'guidance_text', { petName: 'Rex', childName: effectiveHeroName, heroId: currentHero.id });
-    }
-  } catch (err) {
-    console.warn("[heroAgentService] Quest guide unavailable:", err?.message || err);
-  }
-  return {
-    guidance_text: `Onward ${effectiveHeroName}! Check your map for the next glowing waypoint!`,
-    recommended_waypoint_id: currentWaypointId || "wp_night_teeth",
-    unlocked_biome: "Dino Meadow",
-    required_habit_or_chore: "Daily Quest"
-  };
-}
-
-/**
- * Invokes the Bedtime Story Narrator AGY agent
- */
-export async function generateBedtimeChapterAGY(params) {
-  const endpoint = rexUrl('/api/rex/bedtime-story');
-  try {
-    const headers = await getRexAuthHeaders({ 'Content-Type': 'application/json' });
-    const res = await fetch(endpoint, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify(params),
-      signal: AbortSignal.timeout(10000)
-    });
-    if (res.ok) {
-      return await res.json();
-    }
-  } catch (err) {
-    console.warn("[heroAgentService] AGY Bedtime story unavailable:", err?.message || err);
-  }
-  return null;
 }
 
 /**
