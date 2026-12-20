@@ -427,33 +427,49 @@ async function run() {
       }
 
       const ITERS = 20;
+      const median = (arr) => {
+        const sorted = [...arr].sort((a, b) => a - b);
+        const mid = Math.floor(sorted.length / 2);
+        return sorted.length % 2 === 0 ? (sorted[mid - 1] + sorted[mid]) / 2 : sorted[mid];
+      };
 
-      // Measure unbatched baseline simulation (N+1 immediate flushes)
-      setItemCount = 0;
-      const tUnbatched0 = performance.now();
+      // Interleave unbatched vs batched iterations and use median per-iteration
+      // duration so single-iteration GC pauses or parallel CI worker contention
+      // cannot skew one side of the benchmark.
+      const unbatchedSamples = [];
+      const batchedSamples = [];
+      let unbatchedTotalWrites = 0;
+      let batchedTotalWrites = 0;
+
       for (let i = 0; i < ITERS; i++) {
+        // Measure unbatched baseline simulation (N+1 immediate flushes)
+        setItemCount = 0;
         seed(10);
         const reqs = [...store.state.pendingApprovals];
+        const tUnbatched0 = performance.now();
         for (const req of reqs) {
           store.approveParentRequest(req.id);
           store.flushPendingLocalSave();
         }
         store.saveState();
         store.flushPendingLocalSave();
-      }
-      const unbatchedMs = (performance.now() - tUnbatched0) / ITERS;
-      const unbatchedWrites = setItemCount / ITERS;
+        unbatchedSamples.push(performance.now() - tUnbatched0);
+        unbatchedTotalWrites += setItemCount;
 
-      // Measure batched approveAllPendingRequests() + single flush
-      setItemCount = 0;
-      const tBatched0 = performance.now();
-      for (let i = 0; i < ITERS; i++) {
+        // Measure batched approveAllPendingRequests() + single flush
+        setItemCount = 0;
         seed(10);
+        const tBatched0 = performance.now();
         store.approveAllPendingRequests();
         store.flushPendingLocalSave();
+        batchedSamples.push(performance.now() - tBatched0);
+        batchedTotalWrites += setItemCount;
       }
-      const batchedMs = (performance.now() - tBatched0) / ITERS;
-      const batchedWrites = setItemCount / ITERS;
+
+      const unbatchedMs = median(unbatchedSamples);
+      const unbatchedWrites = unbatchedTotalWrites / ITERS;
+      const batchedMs = median(batchedSamples);
+      const batchedWrites = batchedTotalWrites / ITERS;
 
       console.log(
         `  📊 10-item bulk approval benchmark: unbatched ${unbatchedMs.toFixed(3)} ms (${unbatchedWrites} writes) -> batched ${batchedMs.toFixed(3)} ms (${batchedWrites} write) | ${(unbatchedMs / Math.max(0.001, batchedMs)).toFixed(1)}x faster`

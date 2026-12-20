@@ -2,7 +2,7 @@ import './setup_mock_env.js';
 import assert from 'node:assert/strict';
 import { readFileSync, existsSync } from 'node:fs';
 import { store } from '../src/state/store.js';
-import { renderShopView, getShopItemAffordability } from '../src/views/ShopView.js';
+import { renderShopView, getShopItemAffordability, setShopMode, resetShopViewState } from '../src/views/ShopView.js';
 import { renderPetSanctuaryView } from '../src/views/PetSanctuaryView.js';
 import {
   renderDashboardView,
@@ -155,9 +155,11 @@ test('getShopItemAffordability reports exact Habit Coin and Pet Spark shortages'
       desc: 'Spark test item'
     }
   ];
+  setShopMode('digital');
   const html = renderShopView();
   assert.ok(html.includes('Pet Spark'), 'rendered ShopView displays Pet Spark shortage');
   assert.ok(!html.includes('Need 0 more'), 'rendered ShopView never displays Need 0 more');
+  resetShopViewState();
   state.digitalGear = origGear;
 });
 
