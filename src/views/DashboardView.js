@@ -1656,15 +1656,9 @@ export function attachDashboardListeners() {
     });
   });
 
-  // Chore Photo Proof Modal Triggers
+  // Chore Photo Proof Modal Triggers (routed through shared modalRegistry event bridge)
   const openChorePhotoProof = (item) => {
-    const loadModal = import('../components/ChorePhotoProofModal.js');
-    const loadCss = import.meta.env
-      ? import('../styles/chorePhotoProofModal.css').catch(() => {})
-      : Promise.resolve();
-    Promise.all([loadModal, loadCss])
-      .then(([{ chorePhotoProofModal }]) => chorePhotoProofModal.open(item))
-      .catch((err) => console.warn('Failed to open chore photo modal:', err));
+    window.dispatchEvent(new CustomEvent('open-chore-photo-proof', { detail: item }));
   };
 
   document.querySelectorAll('.task-proof-btn').forEach((btn) => {

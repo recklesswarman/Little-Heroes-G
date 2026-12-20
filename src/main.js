@@ -22,6 +22,10 @@ import {
   loadedModal,
   loadModal,
   requestModal,
+  retryModal,
+  dismissModalFallback,
+  noteModalNotNeeded,
+  getActiveModalFallback,
   modalLoadFailed,
   initLazyModalEventBridges,
   attachLiveRexShellListener
@@ -46,12 +50,14 @@ import { reportError, flushQueuedErrors, ignoreExpectedError } from './services/
 import { destroyActiveCanvas } from './utils/activeViewCanvasRegistry.js';
 import { isExistingActiveHousehold, usableHouseholdCode } from './utils/householdHeuristics.js';
 import {
+  modalDialogAttrs,
   initModalDialogA11y,
   captureFocusBeforeRender,
   syncModalDialogA11y,
   registerModalDismissHandler,
   setFallbackEscapeHandler
 } from './utils/modalDialogA11y.js';
+import { escapeHtml } from './utils/escapeHtml.js';
 import { prefersReducedMotion, applyCalmMotionClass, watchOsReducedMotion } from './utils/reducedMotion.js';
 
 const app = document.getElementById('app');
@@ -91,13 +97,119 @@ function requestView(key) {
     });
 }
 
+let activeFallbackModalKey = null;
+
+function resetStoreStateForDismissedModal(key) {
+  switch (key) {
+    case 'reward':
+      store.closeReward();
+      break;
+    case 'feedback_notice':
+      store.closeNotice();
+      break;
+    case 'pet_selection':
+      store.closePetSelectionModal();
+      break;
+    case 'pet_locker':
+      store.closePetLockerModal();
+      break;
+    case 'mystery_surprise':
+      store.closeMysterySurprise();
+      break;
+    case 'live_rex':
+      if (store.getState().liveRex?.isOpen) {
+        store.toggleLiveRexModal(false);
+      }
+      break;
+    case 'gift_crate':
+      if (store.state.activeUnboxingCrateId) {
+        store.state.activeUnboxingCrateId = null;
+      }
+      break;
+    default:
+      break;
+  }
+}
+
+function closeModalFallback(key) {
+  const targetKey = key || activeFallbackModalKey;
+  if (!targetKey) return false;
+  dismissModalFallback(targetKey);
+  activeFallbackModalKey = null;
+  resetStoreStateForDismissedModal(targetKey);
+  renderApp();
+  return true;
+}
+
+function renderModalFallbackDialog(fallback) {
+  if (!fallback) return '';
+  const { key, status, label } = fallback;
+  const safeKey = escapeHtml(key);
+  const safeLabel = escapeHtml(label);
+  const isFailed = status === 'failed';
+  return `
+    <div id="lazy-modal-fallback-backdrop" data-modal-fallback-backdrop="${safeKey}" class="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 backdrop-blur-sm p-4 font-body">
+      <div ${modalDialogAttrs('lazy-modal-fallback', 'lazy-modal-fallback-title')} data-modal-fallback="${safeKey}" data-modal-fallback-status="${escapeHtml(status)}" class="w-full max-w-sm rounded-3xl bg-surface-container-high border border-outline-variant p-6 text-center shadow-2xl">
+        <div class="text-4xl mb-3 ${isFailed ? '' : 'animate-bounce'}" aria-hidden="true">🦖</div>
+        <h2 id="lazy-modal-fallback-title" class="font-headline text-lg font-black text-on-surface tracking-tight">
+          ${isFailed ? `Couldn't open ${safeLabel}` : `Opening ${safeLabel}…`}
+        </h2>
+        ${isFailed ? `
+          <p role="alert" class="text-sm text-on-surface-variant mt-2">
+            Check the internet connection, then try again.
+          </p>
+          <div class="mt-5 flex flex-wrap items-center justify-center gap-3">
+            <button type="button" data-modal-fallback-retry="${safeKey}" class="min-h-[44px] px-5 py-2.5 rounded-xl bg-primary text-on-primary font-headline font-black text-sm cursor-pointer">
+              Try again
+            </button>
+            <button type="button" data-modal-fallback-close="${safeKey}" class="min-h-[44px] px-5 py-2.5 rounded-xl bg-surface-container-highest text-on-surface font-bold text-sm border border-outline-variant cursor-pointer">
+              Close
+            </button>
+          </div>
+        ` : `
+          <p aria-busy="true" class="text-sm text-on-surface-variant mt-2">
+            Just a moment while Rex gets things ready.
+          </p>
+          <div class="mt-5 flex items-center justify-center">
+            <button type="button" data-modal-fallback-close="${safeKey}" class="min-h-[44px] px-5 py-2.5 rounded-xl bg-surface-container-highest text-on-surface font-bold text-sm border border-outline-variant cursor-pointer">
+              Close
+            </button>
+          </div>
+        `}
+      </div>
+    </div>
+  `;
+}
+
 if (app) {
   app.addEventListener('click', (e) => {
     const retry = e.target?.closest?.('[data-view-retry]');
-    if (!retry) return;
-    const key = retry.getAttribute('data-view-retry');
-    loadView(key).catch((err) => reportError(err, { service: 'main', op: `retryView:${key}` })); // clears the failure, so the render below waits for it
-    renderApp();
+    if (retry) {
+      const key = retry.getAttribute('data-view-retry');
+      loadView(key).catch((err) => reportError(err, { service: 'main', op: `retryView:${key}` })); // clears the failure, so the render below waits for it
+      renderApp();
+      return;
+    }
+
+    const modalRetry = e.target?.closest?.('[data-modal-fallback-retry]');
+    if (modalRetry) {
+      const key = modalRetry.getAttribute('data-modal-fallback-retry');
+      retryModal(key, renderApp);
+      renderApp();
+      return;
+    }
+
+    const modalClose = e.target?.closest?.('[data-modal-fallback-close]');
+    if (modalClose) {
+      const key = modalClose.getAttribute('data-modal-fallback-close');
+      closeModalFallback(key);
+      return;
+    }
+
+    if (e.target?.hasAttribute?.('data-modal-fallback-backdrop')) {
+      const key = e.target.getAttribute('data-modal-fallback-backdrop');
+      closeModalFallback(key);
+    }
   });
 }
 
@@ -289,7 +401,7 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
   // prematurely flashing the Google Login landing modal.
   if ((!state.isAuthenticated || !state.isHouseholdConfigured) && !state.isAuthReady && isCloudAuthExpected) {
     // Prefetch LandingAuthModal in the background so it renders immediately when isAuthReady flips
-    loadModal('landing_auth').catch(() => {});
+    loadModal('landing_auth', { silent: true }).catch(() => {});
     app.innerHTML = renderAppShell({
       mode: 'standalone',
       rootClass: 'min-h-screen bg-slate-950 flex flex-col select-none animate-fade-in font-body',
@@ -507,10 +619,16 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
   }
 
   // Lazy Modal & Widget Resolution (load each modal chunk only when open or triggered)
+  const neededStateModals = [];
   const renderLazyModal = (key, isNeeded, renderFnName) => {
     const mod = loadedModal(key);
     if (mod) return mod[renderFnName]();
-    if (isNeeded) requestModal(key, renderApp);
+    if (isNeeded) {
+      neededStateModals.push(key);
+      requestModal(key, renderApp);
+    } else {
+      noteModalNotNeeded(key);
+    }
     return '';
   };
 
@@ -532,28 +650,41 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
   const needsOnboardingWizard = canShowOnboardingWizard && Boolean(state.selectedHero) && state.selectedHero.hasCompletedOnboarding !== true;
   const onboardingWizardHtml = canShowOnboardingWizard
     ? renderLazyModal('onboarding_wizard', needsOnboardingWizard, 'renderOnboardingWizardModal')
-    : '';
+    : (noteModalNotNeeded('onboarding_wizard'), '');
   const petLockerHtml = renderLazyModal('pet_locker', Boolean(state.petLockerModal?.isOpen), 'renderPetLockerModal');
   const mysterySurpriseHtml = renderLazyModal('mystery_surprise', Boolean(state.mysterySurprise?.isOpen), 'renderMysterySurpriseModal');
 
   // The companion cheer button is docked in TopHeader (or the first-quest dashboard);
   // LiveRexWidget.js stays lazy: a light placeholder shows until it loads.
   const liveRexMod = loadedModal('live_rex');
-  if (!liveRexMod && state.liveRex?.isOpen) {
-    requestModal('live_rex', renderApp);
+  if (!liveRexMod) {
+    if (state.liveRex?.isOpen) {
+      neededStateModals.push('live_rex');
+      requestModal('live_rex', renderApp);
+    } else {
+      noteModalNotNeeded('live_rex');
+    }
   }
 
   const giftCrateMod = loadedModal('gift_crate');
-  if (!giftCrateMod && needsGiftCrate) {
-    requestModal('gift_crate', renderApp);
+  if (!giftCrateMod) {
+    if (needsGiftCrate) {
+      neededStateModals.push('gift_crate');
+      requestModal('gift_crate', renderApp);
+    } else {
+      noteModalNotNeeded('gift_crate');
+    }
   }
   const giftCrateWidgetHtml = giftCrateMod ? giftCrateMod.renderGiftCrateWidget() : '';
   const giftCrateModalHtml = giftCrateMod ? giftCrateMod.renderGiftCrateModal() : '';
   const previewSignUpSheetHtml = renderPreviewSignUpSheet();
+  const modalFallback = getActiveModalFallback(neededStateModals);
+  activeFallbackModalKey = modalFallback ? modalFallback.key : null;
+  const modalFallbackHtml = renderModalFallbackDialog(modalFallback);
   modalOpenInLastRender =
     feedbackNoticeIsModal ||
     [previewSignUpSheetHtml, rewardModalHtml, parentLockHtml, householdLinkHtml, petSelectionHtml, onboardingWizardHtml,
-      petLockerHtml, mysterySurpriseHtml, giftCrateModalHtml]
+      petLockerHtml, mysterySurpriseHtml, giftCrateModalHtml, modalFallbackHtml]
       .some((html) => typeof html === 'string' && html.trim() !== '') ||
     Boolean(state.liveRex?.isOpen);
 
@@ -581,6 +712,7 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
       ${mysterySurpriseHtml}
       ${giftCrateWidgetHtml}
       ${giftCrateModalHtml}
+      ${modalFallbackHtml}
     `
   });
 
@@ -783,6 +915,7 @@ registerModalDismissHandler('gift-crate', () => {
   }
   return true;
 });
+registerModalDismissHandler('lazy-modal-fallback', () => closeModalFallback(activeFallbackModalKey));
 setFallbackEscapeHandler(() => {
   closeSyncStatusPopover();
   if (store.getState().liveRex?.isOpen) {
