@@ -142,7 +142,7 @@ jobs:
           ntfy_topic: ${{ secrets.NTFY_TOPIC }}
           ntfy_token: ${{ secrets.NTFY_TOKEN }}
 
-  verify:
+  smoke-check:
     needs: deploy
     permissions:
       contents: read
