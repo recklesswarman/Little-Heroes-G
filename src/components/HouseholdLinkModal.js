@@ -18,6 +18,9 @@ let householdAuthError = '';
 let householdAuthSuccess = '';
 let householdDraftEmail = '';
 let isHouseholdAuthLoading = false;
+let isCreateHouseholdFormOpen = false;
+let createHouseholdNameDraft = '';
+let createHouseholdError = '';
 
 export function setHouseholdLinkModalState(next = {}) {
   if (typeof next.isOpen === 'boolean') isHouseholdModalOpen = next.isOpen;
@@ -27,6 +30,9 @@ export function setHouseholdLinkModalState(next = {}) {
   if (typeof next.authSuccess === 'string') householdAuthSuccess = next.authSuccess;
   if (typeof next.draftEmail === 'string') householdDraftEmail = next.draftEmail;
   if (typeof next.isLoading === 'boolean') isHouseholdAuthLoading = next.isLoading;
+  if (typeof next.isCreateFormOpen === 'boolean') isCreateHouseholdFormOpen = next.isCreateFormOpen;
+  if (typeof next.createHouseholdName === 'string') createHouseholdNameDraft = next.createHouseholdName;
+  if (typeof next.createHouseholdError === 'string') createHouseholdError = next.createHouseholdError;
 }
 
 export function renderHouseholdLinkModal() {
@@ -331,9 +337,42 @@ export function renderHouseholdLinkModal() {
           </div>
         </div>
 
+        ${isCreateHouseholdFormOpen ? `
+          <!-- Inline Create New Household Form (replaces native prompt) -->
+          <form id="household-create-form" class="w-full bg-surface-container-lowest p-3.5 rounded-2xl border-2 border-secondary/50 flex flex-col gap-2.5 text-left" novalidate>
+            <div class="flex items-center justify-between gap-2">
+              <div class="flex items-center gap-1.5">
+                ${renderIcon('add_home', { className: 'text-secondary text-lg' })}
+                <span class="font-headline text-xs font-black uppercase tracking-wider text-inverse-surface">Create New Household</span>
+              </div>
+            </div>
+            <p class="text-[11px] text-on-surface-variant font-semibold leading-snug">
+              Enter a family name to generate a fresh cloud sync code for your devices.
+            </p>
+            ${renderFormField({
+              id: 'household-create-name-input',
+              label: 'Family Household Name',
+              labelClass: 'block text-[10px] font-black text-on-surface-variant uppercase tracking-wider mb-1',
+              invalid: Boolean(createHouseholdError),
+              errorId: 'household-create-name-error',
+              errorMessage: createHouseholdError,
+              required: true,
+              controlHtml: `<input type="text" id="household-create-name-input" placeholder="e.g. The Miller Family" value="${escapeHtml(createHouseholdNameDraft)}" class="w-full bg-surface-container-high border-2 ${createHouseholdError ? 'border-error' : 'border-surface-container-highest focus:border-secondary'} rounded-xl px-3.5 py-2.5 min-h-[44px] text-xs font-bold text-inverse-surface" />`
+            })}
+            <div class="flex gap-2 pt-1">
+              <button id="household-create-cancel-btn" type="button" class="flex-1 min-h-[44px] bg-surface-container-high hover:bg-surface-bright text-inverse-surface font-headline text-xs font-black py-2 rounded-xl border border-surface-container-highest chunky-btn-sm active:scale-95">
+                Cancel
+              </button>
+              <button id="household-create-submit-btn" type="submit" class="flex-1 min-h-[44px] bg-secondary hover:brightness-110 text-on-secondary font-headline text-xs font-black py-2 rounded-xl chunky-btn border-secondary-container active:scale-95">
+                Create Household
+              </button>
+            </div>
+          </form>
+        ` : ''}
+
         <!-- Action Buttons -->
         <div class="flex gap-2">
-          <button id="household-create-fresh-btn" class="bg-surface-container-highest hover:bg-surface-bright text-secondary font-headline text-xs font-black py-3 px-3 rounded-xl border border-surface-container-highest chunky-btn-sm flex items-center gap-1" title="Generate a brand new household and code">
+          <button id="household-create-fresh-btn" type="button" aria-expanded="${isCreateHouseholdFormOpen ? 'true' : 'false'}" class="bg-surface-container-highest hover:bg-surface-bright text-secondary font-headline text-xs font-black py-3 px-3 rounded-xl border border-surface-container-highest chunky-btn-sm flex items-center gap-1" title="Generate a brand new household and code">
             ${renderIcon('add_home', { className: 'text-sm' })}
             New
           </button>
@@ -353,6 +392,8 @@ export function renderHouseholdLinkModal() {
 export function closeHouseholdModal() {
   if (!isHouseholdModalOpen) return false;
   isHouseholdModalOpen = false;
+  isCreateHouseholdFormOpen = false;
+  createHouseholdError = '';
   store.notify();
   return true;
 }
@@ -381,6 +422,8 @@ export function attachHouseholdLinkModalListeners() {
   if (closeBtn) {
     closeBtn.addEventListener('click', () => {
       isHouseholdModalOpen = false;
+      isCreateHouseholdFormOpen = false;
+      createHouseholdError = '';
       householdAuthError = '';
       householdAuthSuccess = '';
       Sound.click();
@@ -392,6 +435,8 @@ export function attachHouseholdLinkModalListeners() {
   if (closeActionBtn) {
     closeActionBtn.addEventListener('click', () => {
       isHouseholdModalOpen = false;
+      isCreateHouseholdFormOpen = false;
+      createHouseholdError = '';
       householdAuthError = '';
       householdAuthSuccess = '';
       Sound.click();
@@ -620,11 +665,73 @@ export function attachHouseholdLinkModalListeners() {
   const createFreshBtn = document.getElementById('household-create-fresh-btn');
   if (createFreshBtn) {
     createFreshBtn.addEventListener('click', () => {
-      const familyName = prompt('Enter Family Household Name:', store.getState().household.name || 'The Hero Family');
-      if (familyName) {
-        store.createNewHousehold(familyName);
+      Sound.click();
+      isCreateHouseholdFormOpen = !isCreateHouseholdFormOpen;
+      if (isCreateHouseholdFormOpen) {
+        createHouseholdNameDraft = store.getState().household.name || 'The Hero Family';
+        createHouseholdError = '';
+      }
+      store.notify();
+      if (isCreateHouseholdFormOpen) {
+        document.getElementById('household-create-name-input')?.focus?.();
+      }
+    });
+  }
+
+  const createNameInput = document.getElementById('household-create-name-input');
+  if (createNameInput) {
+    createNameInput.addEventListener('input', (e) => {
+      createHouseholdNameDraft = e.target.value;
+      if (createHouseholdError) {
+        createHouseholdError = '';
+        setFieldError(createNameInput, document.getElementById('household-create-name-error'), '');
+      }
+    });
+    createNameInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        isCreateHouseholdFormOpen = false;
+        createHouseholdError = '';
         store.notify();
       }
+    });
+  }
+
+  const createCancelBtn = document.getElementById('household-create-cancel-btn');
+  if (createCancelBtn) {
+    createCancelBtn.addEventListener('click', () => {
+      Sound.click();
+      isCreateHouseholdFormOpen = false;
+      createHouseholdError = '';
+      store.notify();
+    });
+  }
+
+  const createForm = document.getElementById('household-create-form');
+  if (createForm) {
+    createForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const input = document.getElementById('household-create-name-input');
+      const familyName = (input?.value ?? createHouseholdNameDraft).trim();
+      if (!familyName) {
+        Sound.hit();
+        createHouseholdError = 'Please enter a household name.';
+        announceStatus(createHouseholdError, { politeness: 'assertive' });
+        store.notify();
+        document.getElementById('household-create-name-input')?.focus?.();
+        return;
+      }
+      const newCode = store.createNewHousehold(familyName);
+      isCreateHouseholdFormOpen = false;
+      createHouseholdError = '';
+      createHouseholdNameDraft = '';
+      store.showNotice({
+        title: 'Household Created!',
+        message: `${familyName} is ready with sync code ${newCode}.`,
+        tone: 'success',
+        icon: 'check_circle'
+      });
     });
   }
 

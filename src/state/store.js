@@ -8010,7 +8010,16 @@ class Store {
     const cost = 250;
 
     if (this.state.selectedHero.coins < cost) {
-      alert(`You need ${cost} Habit Coins (🪙) to unlock a new Habitat Slot! Complete your daily habits and routines to earn more coins.`);
+      const haveCoins = Number(this.state.selectedHero.coins) || 0;
+      const needed = Math.max(0, cost - haveCoins);
+      if (typeof Sound?.hit === 'function') Sound.hit();
+      this.showNotice({
+        title: 'Need More Habit Coins',
+        message: `You need ${cost} Habit Coins to unlock a new Habitat Slot. Complete your daily habits and routines to earn ${needed} more!`,
+        tone: 'warning',
+        icon: 'monetization_on',
+        pill: `${haveCoins} / ${cost} Habit Coins`
+      });
       return false;
     }
 
@@ -8046,11 +8055,21 @@ class Store {
     }
 
     if (hero.unlockedPetIds.length >= currentSlots) {
-      if (confirm(`Your Habitat Slots are full (${hero.unlockedPetIds.length}/${currentSlots})! Would you like to unlock a new Habitat Slot for 250 Habit Coins (🪙)?`)) {
-        if (this.buyHabitatSlot()) {
-          this.adoptPetIntoSlot(pId);
+      const slotCost = 250;
+      this.showNotice({
+        title: 'Habitat Slots Full',
+        message: `Your Habitat Slots are full (${hero.unlockedPetIds.length}/${currentSlots}). Unlock a new Habitat Slot for ${slotCost} Habit Coins to adopt this companion!`,
+        tone: 'info',
+        icon: 'holiday_village',
+        pill: `${hero.unlockedPetIds.length} / ${currentSlots} Slots Used`,
+        actionLabel: `Unlock Slot (${slotCost} Coins)`,
+        buttonLabel: 'Maybe Later',
+        onAction: () => {
+          if (this.buyHabitatSlot()) {
+            this.adoptPetIntoSlot(pId);
+          }
         }
-      }
+      });
       return;
     }
 
@@ -10488,6 +10507,8 @@ class Store {
       image: opts.image || null,
       pill: opts.pill || null,
       buttonLabel: opts.buttonLabel || 'OK, Got It',
+      actionLabel: typeof opts.actionLabel === 'string' && opts.actionLabel.trim() ? opts.actionLabel.trim() : null,
+      onAction: typeof opts.onAction === 'function' ? opts.onAction : null,
       originView: this.state.activeView || 'dashboard'
     };
     this.notify();
