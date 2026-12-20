@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import enum
 import importlib
+import importlib.util
 import io
 import json
 import logging
@@ -18,12 +19,18 @@ if SERVICE_ROOT not in sys.path:
     sys.path.insert(0, SERVICE_ROOT)
 
 from logging_config import CloudLoggingJsonFormatter
-from agents.telemetry import (
-    extract_agy_token_counts,
-    is_budget_stop_reason,
-    log_agy_usage,
-    start_timer,
+
+_telemetry_spec = importlib.util.spec_from_file_location(
+    "agents_telemetry_standalone",
+    os.path.join(SERVICE_ROOT, "agents", "telemetry.py"),
 )
+_telemetry_mod = importlib.util.module_from_spec(_telemetry_spec)
+assert _telemetry_spec and _telemetry_spec.loader
+_telemetry_spec.loader.exec_module(_telemetry_mod)
+extract_agy_token_counts = _telemetry_mod.extract_agy_token_counts
+is_budget_stop_reason = _telemetry_mod.is_budget_stop_reason
+log_agy_usage = _telemetry_mod.log_agy_usage
+start_timer = _telemetry_mod.start_timer
 
 
 class _StopReason(enum.Enum):
@@ -355,16 +362,18 @@ class TestAllFivePythonAgyAgentsTelemetry(unittest.TestCase):
                     "cognitive_pillar": pillar,
                     "hygiene_pillar": pillar,
                     "emotional_pillar": pillar,
-                    "standout_strengths": ["Kindness"],
-                    "recommended_micro_challenges": ["Read 10 mins"],
-                    "milestone_badges_earned": ["Star"],
+                    "standout_milestone": "Completed morning routine all week",
+                    "coach_recommendation_for_next_week": "Keep reading 10 minutes before bed",
+                    "habit_focus_areas": ["reading"],
+                    "recommended_reward": "Family park picnic",
                 },
             ),
             _FakeResponse(_StopReason.END_TURN, _FakeUsage(310, 0, 0, 310), structured=None),
         ])
 
         asyncio.run(pi.generate_developmental_report("SecretFamily", "This Week", {"tasks": 5}))
-        asyncio.run(pi.generate_developmental_report("SecretFamily", "This Week", {"tasks": 5}))
+        with self.assertRaises(pi.AgentUnavailableError):
+            asyncio.run(pi.generate_developmental_report("SecretFamily", "This Week", {"tasks": 5}))
 
         events = self._usage_events()
         self.assertEqual(len(events), 2)
