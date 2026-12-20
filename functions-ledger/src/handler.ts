@@ -610,6 +610,14 @@ async function dispatchLedgerActionInner(
   if (action === "createHousehold") {
     // A retired shared code is never a new household's code (it already exists anyway).
     if (isRetiredSharedHouseholdCode(code)) {
+      logSecurityEvent(code, auth, {
+        event: "retired_household_code",
+        outcome: "denied",
+        severity: "WARNING",
+        deviceId,
+        nowMs,
+        details: { action: "createHousehold", reason: "retired_shared_household_code" }
+      });
       throw new HttpsError("invalid-argument", RETIRED_SHARED_HOUSEHOLD_MESSAGE);
     }
     const name = String(args.name || "The Hero Family").trim().slice(0, 100);

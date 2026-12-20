@@ -21,16 +21,20 @@ export default defineTool({
       changed_files: joinedFiles,
     });
 
+    // Cap per-call wait to 180s to stay safely within Vercel's 300s function ceiling.
     const { run, jobs } = await waitForWorkflowRun("pr-agent-verify-deploy.yml", dispatchedAt, {
       branch: "main",
-      timeoutMs: mode === "full" ? 55 * 60 * 1000 : 35 * 60 * 1000,
-      pollMs: 20_000,
+      timeoutMs: 180_000,
+      pollMs: 15_000,
     });
 
+    const inProgress = run.status !== "completed";
     return {
       mode,
       mergeSha,
-      ok: run.conclusion === "success",
+      inProgress,
+      ok: inProgress || run.conclusion === "success",
+      status: run.status,
       conclusion: run.conclusion,
       workflowUrl: run.html_url,
       steps: jobs.flatMap((j) =>

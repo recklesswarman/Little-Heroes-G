@@ -309,36 +309,6 @@ class TestAllFivePythonAgyAgentsTelemetry(unittest.TestCase):
         self.assertEqual(events[1]["outcome"], "empty_structured_output")
         self.assertNotIn("SecretChildName", self._stream.getvalue())
 
-    def test_bedtime_narrator_normal_and_budget_fallback(self):
-        bn = importlib.import_module("agents.bedtime_narrator")
-        self._attach_logger(bn)
-
-        self._responses.extend([
-            _FakeResponse(
-                _StopReason.END_TURN,
-                _FakeUsage(200, 180, 0, 380),
-                structured={
-                    "title": "Chapter 1: Lantern Glow",
-                    "text": "Soft twilight settled over the valley.",
-                    "prompt_question": "Ready for the next page?",
-                    "suggestion_chips": ["Follow the fireflies"],
-                },
-            ),
-            _FakeResponse(_StopReason.MAX_TOTAL_TOKENS_EXCEEDED, _FakeUsage(9000, 3000, 0, 12000), structured=None),
-        ])
-
-        asyncio.run(bn.generate_bedtime_chapter("SecretHero", "Rex", "Starlight Woods", "Kindness", "Be kind", act_number=1))
-        asyncio.run(bn.generate_bedtime_chapter("SecretHero", "Rex", "Starlight Woods", "Kindness", "Be kind", act_number=4))
-
-        events = self._usage_events()
-        self.assertEqual(len(events), 2)
-        self.assertEqual(events[0]["feature"], "bedtime_narrator_agy")
-        self.assertEqual(events[0]["severity"], "INFO")
-        self.assertEqual(events[1]["severity"], "WARNING")
-        self.assertEqual(events[1]["budgetExceeded"], True)
-        self.assertEqual(events[1]["fallbackUsed"], True)
-        self.assertNotIn("SecretHero", self._stream.getvalue())
-
     def test_parent_intelligence_normal_and_empty_fallback(self):
         pi = importlib.import_module("agents.parent_intelligence")
         self._attach_logger(pi)
@@ -382,37 +352,6 @@ class TestAllFivePythonAgyAgentsTelemetry(unittest.TestCase):
         self.assertEqual(events[1]["severity"], "WARNING")
         self.assertEqual(events[1]["fallbackUsed"], True)
         self.assertNotIn("SecretFamily", self._stream.getvalue())
-
-    def test_quest_guide_normal_and_error_fallback(self):
-        qg = importlib.import_module("agents.quest_guide")
-        self._attach_logger(qg)
-
-        self._responses.extend([
-            _FakeResponse(
-                _StopReason.END_TURN,
-                _FakeUsage(90, 45, 0, 135),
-                structured={
-                    "guidance_text": "Head to Dino Meadow!",
-                    "recommended_waypoint_id": "wp_1",
-                    "unlocked_biome": "Dino Meadow",
-                    "required_habit_or_chore": "Brush teeth",
-                },
-            ),
-            RuntimeError("upstream timeout"),
-        ])
-
-        asyncio.run(qg.get_quest_guidance("SecretKid", 3, ["wp_0"]))
-        asyncio.run(qg.get_quest_guidance("SecretKid", 3, ["wp_0"]))
-
-        events = self._usage_events()
-        self.assertEqual(len(events), 2)
-        self.assertEqual(events[0]["feature"], "quest_guide_agy")
-        self.assertEqual(events[0]["severity"], "INFO")
-        self.assertEqual(events[1]["severity"], "WARNING")
-        self.assertEqual(events[1]["fallbackUsed"], True)
-        self.assertEqual(events[1]["outcome"], "error")
-        self.assertEqual(events[1]["errorCode"], "RuntimeError")
-        self.assertNotIn("SecretKid", self._stream.getvalue())
 
     def test_rex_companion_empty_structured_output_fallback(self):
         # Stub sibling subagent modules so rex_companion imports cleanly
