@@ -3,6 +3,7 @@ import { Sound } from '../audio/sfx.js';
 import { sensorPermissionService } from '../services/sensorPermissionService.js';
 import { renderPermissionPrimerCard } from '../components/PermissionPrimerCard.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
+import { HABIT_COINS, COINS } from '../utils/userCopy.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
 import { PetSkeletalBodyCanvas, RUNWAY_POSES } from '../services/petSkeletalBodyService.js';
 import { firebaseAI, SPLINE_3D_PRESETS } from '../services/firebaseAILogicService.js';
@@ -292,7 +293,7 @@ export function renderParentStudioContent() {
                   </span>
                 </div>
                 <p class="text-xs text-slate-300 mt-0.5">
-                  Craft custom weapons, pet gear, treats, HQ furniture & AR quest bosses with Gemini AI!
+                  Craft custom weapons, pet gear, treats, HQ furniture & AR quest bosses with AI Studio!
                 </p>
               </div>
             </div>
@@ -404,11 +405,11 @@ export function renderParentStudioContent() {
               <div class="flex items-center gap-2">
                 <span class="w-6 h-6 rounded-full bg-cyan-500/20 text-cyan-400 text-xs font-black flex items-center justify-center border border-cyan-400/40">2</span>
                 <span class="font-headline text-xs font-black uppercase tracking-wider text-inverse-surface">
-                  Describe Concept or Prompt Gemini AI
+                  Describe Your Idea
                 </span>
               </div>
               <span class="text-[10px] text-cyan-400 font-bold bg-cyan-500/10 px-2 py-0.5 rounded-full border border-cyan-400/30">
-                Gemini 2.5 Flash Lite
+                Quick Creator
               </span>
             </div>
 
@@ -948,7 +949,7 @@ export function renderParentStudioContent() {
                 </span>
                 <span class="text-xs font-black text-amber-400 flex items-center gap-1">
                   <span>🪙</span>
-                  <span id="studio-item-price-label">${escapeHtml(studioItemPrice)} Tokens</span>
+                  <span id="studio-item-price-label">${escapeHtml(studioItemPrice)} ${COINS}</span>
                 </span>
               </div>
 
@@ -1042,7 +1043,7 @@ export function renderParentStudioContent() {
               <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-surface-container-high/60 p-3 rounded-2xl border border-surface-container-highest">
                 <div>
                   <div class="flex items-center justify-between mb-1">
-                    <label for="studio-gear-price" class="text-[10px] font-black uppercase text-on-surface-variant">Price in Tokens</label>
+                    <label for="studio-gear-price" class="text-[10px] font-black uppercase text-on-surface-variant">Price in ${COINS}</label>
                     <span class="text-xs font-black text-amber-400">🪙 ${escapeHtml(studioItemPrice)}</span>
                   </div>
                   <input 
@@ -1087,7 +1088,7 @@ export function renderParentStudioContent() {
                       <select id="studio-gear-stat-type" aria-label="Gameplay Stat Buff Type" class="w-full bg-surface-container border border-surface-container-highest rounded-xl p-2 text-xs font-bold text-inverse-surface focus:border-cyan-400">
                         <option value="damage_boost" ${studioStatType === 'damage_boost' ? 'selected' : ''}>⚔️ +Boss Battle Damage</option>
                         ${studioActiveCategory === 'gear' ? `
-                          <option value="coin_boost" ${studioStatType === 'coin_boost' ? 'selected' : ''}>🪙 +Habit Tokens</option>
+                          <option value="coin_boost" ${studioStatType === 'coin_boost' ? 'selected' : ''}>🪙 +${HABIT_COINS}</option>
                           <option value="xp_boost" ${studioStatType === 'xp_boost' ? 'selected' : ''}>✨ +Adventure XP</option>
                           <option value="speed_boost" ${studioStatType === 'speed_boost' ? 'selected' : ''}>⚡ +Hero Speed</option>
                           <option value="defense_boost" ${studioStatType === 'defense_boost' ? 'selected' : ''}>🛡️ +Defense Vitality</option>
@@ -1223,7 +1224,7 @@ export function renderParentStudioContent() {
                     <div class="grid grid-cols-2 gap-2 mt-1">
                       <div>
                         <div class="flex items-center justify-between text-[10px] font-black uppercase text-on-surface-variant">
-                          <label for="studio-landmark-coins-slider">Tokens</label>
+                          <label for="studio-landmark-coins-slider">${COINS}</label>
                           <span id="studio-landmark-coins-val" class="text-cyan-400">🪙 ${escapeHtml(studioLandmarkCoins)}</span>
                         </div>
                         <input id="studio-landmark-coins-slider" type="range" min="15" max="100" step="5" value="${escapeHtml(studioLandmarkCoins)}" class="w-full accent-cyan-400 mt-1" />
@@ -1248,7 +1249,7 @@ export function renderParentStudioContent() {
                       <option value="molten_volcano">Molten Volcano (Evening)</option>
                       <option value="crystal_summit">Crystal Summit (Bedtime)</option>
                     </select>
-                    <input id="studio-stash-coins-slider" aria-label="Stash Bonus Tokens" type="range" min="50" max="300" step="25" value="${escapeHtml(studioItemPrice || 100)}" class="w-full accent-cyan-400" />
+                    <input id="studio-stash-coins-slider" aria-label="Stash Bonus ${COINS}" type="range" min="50" max="300" step="25" value="${escapeHtml(studioItemPrice || 100)}" class="w-full accent-cyan-400" />
                   `}
                 </div>
               ` : studioActiveCategory === 'pet' ? `
@@ -1275,7 +1276,7 @@ export function renderParentStudioContent() {
                       <input id="studio-boss-hp-slider" type="range" min="100" max="500" step="25" value="${escapeHtml(studioBossHp)}" class="w-full accent-cyan-400" />
                     </div>
                     <div>
-                      <label for="studio-boss-coins-slider" class="text-[9px] font-black uppercase text-on-surface-variant block mb-1">Token Bounty</label>
+                      <label for="studio-boss-coins-slider" class="text-[9px] font-black uppercase text-on-surface-variant block mb-1">Coin Bounty</label>
                       <input id="studio-boss-coins-slider" type="range" min="20" max="120" step="10" value="${escapeHtml(studioBossCoins)}" class="w-full accent-cyan-400" />
                     </div>
                   </div>
@@ -1466,7 +1467,7 @@ export function renderParentStudioContent() {
                         <div class="min-w-0 flex-1">
                           <div class="flex items-center gap-1.5 flex-wrap">
                             <span class="px-2 py-0.2 rounded-full text-[9px] font-black uppercase bg-cyan-400/20 text-cyan-300 border border-cyan-400/30">⚔️ Weapon</span>
-                            <span class="text-[9px] font-black uppercase text-secondary">🪙 ${escapeHtml(item.costCoins)} Tokens</span>
+                            <span class="text-[9px] font-black uppercase text-secondary">🪙 ${escapeHtml(item.costCoins)} ${COINS}</span>
                           </div>
                           <h5 class="font-headline text-xs font-black text-inverse-surface truncate mt-0.5">${escapeHtml(item.name || item.title)}</h5>
                           <span class="text-[10px] text-amber-300 font-bold block truncate">⭐ Crafted by ${escapeHtml(item.craftedBy || 'Mom & Dad')}</span>
@@ -1500,7 +1501,7 @@ export function renderParentStudioContent() {
                         <div class="min-w-0 flex-1">
                           <div class="flex items-center gap-1.5">
                             <span class="px-2 py-0.2 rounded-full text-[9px] font-black uppercase bg-amber-400/20 text-amber-400 border border-amber-400/30">${escapeHtml(item.socket)}</span>
-                            <span class="text-[9px] font-black uppercase text-secondary">🪙 ${escapeHtml(item.costCoins)} Tokens</span>
+                            <span class="text-[9px] font-black uppercase text-secondary">🪙 ${escapeHtml(item.costCoins)} ${COINS}</span>
                           </div>
                           <h5 class="font-headline text-xs font-black text-inverse-surface truncate mt-0.5">${escapeHtml(item.name)}</h5>
                         </div>
@@ -2564,7 +2565,7 @@ export function attachParentStudioListeners() {
       priceSlider.addEventListener('input', (e) => {
         studioItemPrice = parseInt(e.target.value, 10) || 100;
         const priceLabel = document.getElementById('studio-item-price-label');
-        if (priceLabel) priceLabel.textContent = `🪙 ${studioItemPrice} Tokens`;
+        if (priceLabel) priceLabel.textContent = `🪙 ${studioItemPrice} ${COINS}`;
       });
     }
 

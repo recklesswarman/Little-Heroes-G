@@ -346,7 +346,7 @@ function restoreFocusToOpener(opener) {
     if (!mainEl.hasAttribute('tabindex')) {
       mainEl.setAttribute('tabindex', '-1');
     }
-    focusElement(mainEl);
+    focusElement(mainEl, null, { preventScroll: true });
   }
 }
 

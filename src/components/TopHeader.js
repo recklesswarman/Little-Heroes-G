@@ -291,7 +291,7 @@ export function renderTopHeader({ viewportWidth } = {}) {
       <div id="header-left-group" class="flex items-center gap-1 sm:gap-2 md:gap-2.5 min-w-0 flex-1 overflow-x-auto overflow-y-hidden no-scrollbar p-[5px] -my-[5px] -ml-[5px]">
         <button id="header-profile-btn" type="button" class="flex items-center gap-1 sm:gap-2 bg-surface-container hover:bg-surface-bright rounded-2xl p-1 sm:p-1.5 pr-1.5 sm:pr-3 border-2 border-surface-container-highest chunky-btn-sm transition-all group active:scale-95 min-h-[44px] min-w-[46px] max-w-full">
           <div class="w-8 h-8 sm:w-10 sm:h-10 md:w-11 md:h-11 rounded-full overflow-hidden border-2 border-primary bg-surface-variant flex items-center justify-center shadow-inner shrink-0">
-            <img class="w-full h-full object-cover group-hover:scale-105 transition-transform" src="${escapeHtml(avatarUrl)}" alt="${escapeHtml(hero.name)}" onerror="this.onerror=null; this.src='${KID_AVATARS[0].url}';" />
+            <img class="w-full h-full object-cover group-hover:scale-105 transition-transform" width="44" height="44" decoding="async" src="${escapeHtml(avatarUrl)}" alt="${escapeHtml(hero.name)}" onerror="this.onerror=null; this.src='${KID_AVATARS[0].url}';" />
           </div>
           <!-- Name/title: the profile button may shrink (down to its avatar) and the name truncates with an ellipsis,
                so it never pushes the other header buttons off-screen. Below 375px there is no room for
