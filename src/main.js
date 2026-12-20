@@ -40,8 +40,6 @@ import { FRIDGE_VIEW_NAMES } from './views/fridgeViewNames.js';
 import { resolveRouteFromLocation, resolveCanonicalView, formatDocumentTitle } from './routing/routeManifest.js';
 import { isFridgeMode } from './services/fridgeModeService.js';
 import { startFamilyCalendarSync } from './services/familyCalendarService.js';
-import { registerServiceWorker } from './pwa/registerServiceWorker.js';
-import { initInstallPromptCapture } from './pwa/installPrompt.js';
 import { reportError, flushQueuedErrors, ignoreExpectedError } from './services/telemetryService.js';
 import { destroyActiveCanvas } from './utils/activeViewCanvasRegistry.js';
 import { isExistingActiveHousehold, usableHouseholdCode } from './utils/householdHeuristics.js';
@@ -815,9 +813,40 @@ setTimeout(() => {
 }, 1200);
 
 // Initial Listeners & Store Subscription
-initInstallPromptCapture();
+import('./pwa/installPrompt.js')
+  .then(({ initInstallPromptCapture }) => initInstallPromptCapture())
+  .catch((err) => ignoreExpectedError('pwa_install_prompt_lazy_load_failed', err));
 flushQueuedErrors();
 initTactileSoundEngine();
+let analyticsModulePromise = null;
+function loadAnalyticsModule() {
+  if (!analyticsModulePromise) {
+    analyticsModulePromise = import('./services/analyticsService.js').catch((err) => {
+      ignoreExpectedError('analytics_module_lazy_load_failed', err);
+      return null;
+    });
+  }
+  return analyticsModulePromise;
+}
+function recordAppMounted() {
+  let appMountMs = 0;
+  if (typeof window !== 'undefined') {
+    window.__LH_APP_MOUNTED__ = true;
+    if (window.__LH_STALL_TIMER__) {
+      clearTimeout(window.__LH_STALL_TIMER__);
+      window.__LH_STALL_TIMER__ = null;
+    }
+    const now = window.performance?.now?.();
+    appMountMs = Number.isFinite(now) ? Math.round(now) : 0;
+  }
+  loadAnalyticsModule().then((mod) => {
+    mod?.markAppMounted?.({ appMountMs });
+  });
+}
+loadAnalyticsModule().then((mod) => {
+  mod?.initAnalytics?.();
+  mod?.initStartupTelemetry?.();
+});
 initLazyModalEventBridges(renderApp);
 store.subscribe(handleStateUpdate);
 subscribePwaUpdate(handleStateUpdate);
@@ -838,8 +867,7 @@ window.addEventListener('online', () => {
 // Non-critical post-paint startup services (deferred out of cold-start entry chunk)
 Promise.all([
   import('./services/rewardAnimationService.js').then(({ initRewardAnimations }) => initRewardAnimations()),
-  import('./services/parentNotifyService.js').then(({ initParentNotifications }) => initParentNotifications()),
-  import('./services/analyticsService.js').then(({ initAnalytics }) => initAnalytics())
+  import('./services/parentNotifyService.js').then(({ initParentNotifications }) => initParentNotifications())
 ]).catch(() => {});
 
 // Some flows set store.state.activeView directly (sign-out, household setup, the locked
@@ -929,10 +957,12 @@ if (pendingEntryCss) {
     cancelScheduledRender();
     lastRenderedView = store.getState().activeView;
     renderApp();
+    recordAppMounted();
   });
 } else {
   entryStylesReady = true;
   renderApp();
+  recordAppMounted();
 }
 
 // Deferred catalogs (bosses, gear, furniture, learning games, workouts...) load right after
@@ -954,7 +984,9 @@ Promise.resolve().then(() => {
 });
 
 // Offline support: vite-plugin-pwa service worker (see vite.config.js).
-registerServiceWorker();
+import('./pwa/registerServiceWorker.js')
+  .then(({ registerServiceWorker }) => registerServiceWorker())
+  .catch((err) => ignoreExpectedError('pwa_sw_register_lazy_load_failed', err));
 
 // Family calendar "get ready" chores (shared/calendarPrep.js), refreshed every 30 minutes.
 startFamilyCalendarSync();
