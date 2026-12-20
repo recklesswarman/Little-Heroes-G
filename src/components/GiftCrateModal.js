@@ -11,6 +11,7 @@ import { store } from '../state/store.js';
 import { Sound } from '../audio/sfx.js';
 import { celebrateItem } from '../services/rewardCelebration.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
+import { formatItemCategory } from '../utils/userCopy.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
 import { realModelUrl } from '../utils/itemModel.js';
 import { speakCompanion } from '../services/voiceService.js';
@@ -219,7 +220,7 @@ export function renderGiftCrateModal() {
               data-gift-crate-action="claim"
               data-crate-category="${escapeHtml(safeCategory)}"
               class="w-full py-3.5 px-6 min-h-[50px] rounded-2xl bg-linear-to-r from-emerald-400 to-green-500 text-slate-950 font-black text-sm shadow-xl shadow-green-500/20 hover:scale-[1.02] active:scale-95 transition-all flex items-center justify-center gap-2">
-              <span>🚀 Use My New 3D ${escapeHtml(safeCategory.toUpperCase())}!</span>
+              <span>🚀 Use My New ${escapeHtml(formatItemCategory(safeCategory))}!</span>
             </button>
           </div>
         `}

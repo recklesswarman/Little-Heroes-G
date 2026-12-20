@@ -1,6 +1,7 @@
 import { store, KID_AVATARS } from '../state/store.js';
 import { ensureCatalog } from '../state/storeCatalogs.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
+import { COINS, formatWeekLabel } from '../utils/userCopy.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
 import { getTaskVisualSvg } from '../utils/taskVisuals.js';
 import { speakRex } from '../services/voiceService.js';
@@ -182,9 +183,9 @@ function renderStarterDashboardView({ hero, starterQuests }) {
           ${renderDockedCompanion('dashboard')}
         </div>
 
-        <!-- Center/Inline: Plain-Language Tokens & Points Guide -->
+        <!-- Center/Inline: Plain-Language Coins & Points Guide -->
         <p class="order-3 lg:order-2 w-full lg:w-auto lg:flex-1 text-xs sm:text-sm text-on-surface-variant text-left lg:text-center font-bold leading-snug">
-          Complete a quest to earn <span class="text-secondary font-black">Tokens</span> for fun gear and <span class="text-tertiary font-black">Points</span> for family rewards
+          Complete a quest to earn <span class="text-secondary font-black">${COINS}</span> for fun gear and <span class="text-tertiary font-black">Points</span> for family rewards
         </p>
       </section>
 
@@ -238,7 +239,7 @@ function renderStarterDashboardView({ hero, starterQuests }) {
 
                     <div class="flex flex-wrap items-center gap-1.5 sm:gap-2">
                       ${renderFocusBadge(matchedFocus)}
-                      <span class="px-2.5 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/30 text-secondary text-[11px] sm:text-xs font-black whitespace-nowrap">+${displayCoins} Tokens</span>
+                      <span class="px-2.5 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/30 text-secondary text-[11px] sm:text-xs font-black whitespace-nowrap">+${displayCoins} ${COINS}</span>
                       <span class="px-2.5 py-0.5 rounded-full bg-sky-500/15 border border-sky-500/30 text-tertiary text-[11px] sm:text-xs font-black whitespace-nowrap">+${displayPoints} Points</span>
                     </div>
                   </div>
@@ -667,12 +668,12 @@ export function renderDashboardView() {
                     
                     <div class="flex items-center flex-wrap gap-1.5 sm:gap-2 text-[11px] sm:text-xs font-black mt-1">
                       <span class="text-secondary flex items-center gap-0.5 whitespace-nowrap">
-                        ${renderIcon('monetization_on', { className: 'text-sm' })} +${safeNumber(h.coins ?? h.tokens ?? 10, 10)} Tokens
+                        ${renderIcon('monetization_on', { className: 'text-sm' })} +${safeNumber(h.coins ?? h.tokens ?? 10, 10)} ${COINS}
                       </span>
                       <span class="text-tertiary flex items-center gap-0.5 whitespace-nowrap">
                         ${renderIcon('star', { className: 'text-sm' })} +${safeNumber(h.points)} Points
                       </span>
-                      <button type="button" data-habit-proof-id="${escapedHabitId}" aria-label="${escapeHtml(buildLabelInName(isPending ? 'Photo Added' : 'Photo +5', `Add photo proof for ${h.title}`))}" class="habit-proof-btn relative z-10 inline-flex items-center gap-1 ${isPending ? 'bg-amber-500/25 border-amber-500/50 text-amber-300' : 'bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border-amber-500/40'} border font-headline text-[10px] sm:text-xs font-bold px-3 py-1.5 rounded-xl min-w-[44px] min-h-[44px] active:scale-95 shadow-xs transition-all shrink-0" title="Snap photo proof for +5 bonus tokens!">
+                      <button type="button" data-habit-proof-id="${escapedHabitId}" aria-label="${escapeHtml(buildLabelInName(isPending ? 'Photo Added' : 'Photo +5', `Add photo proof for ${h.title}`))}" class="habit-proof-btn relative z-10 inline-flex items-center gap-1 ${isPending ? 'bg-amber-500/25 border-amber-500/50 text-amber-300' : 'bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border-amber-500/40'} border font-headline text-[10px] sm:text-xs font-bold px-3 py-1.5 rounded-xl min-w-[44px] min-h-[44px] active:scale-95 shadow-xs transition-all shrink-0" title="Snap photo proof for +5 bonus coins!">
                         ${renderIcon('photo_camera', { className: 'text-sm' })}
                         <span>${isPending ? `Photo Added ${renderDecorativeIcon('📸')}` : `Photo +5${renderDecorativeIcon('🪙')}`}</span>
                       </button>
@@ -809,13 +810,13 @@ export function renderDashboardView() {
                     
                     <div class="flex items-center flex-wrap gap-1.5 sm:gap-2 text-[11px] sm:text-xs font-black mt-1">
                       <span class="text-secondary flex items-center gap-0.5 whitespace-nowrap">
-                        ${renderIcon('monetization_on', { className: 'text-sm' })} +${safeNumber(t.coins)} Tokens
+                        ${renderIcon('monetization_on', { className: 'text-sm' })} +${safeNumber(t.coins)} ${COINS}
                       </span>
                       <span class="text-tertiary flex items-center gap-0.5 whitespace-nowrap">
                         ${renderIcon('star', { className: 'text-sm' })} +${safeNumber(t.points)} Points
                       </span>
                       ${!t.isAR ? `
-                        <button type="button" data-task-proof-id="${escapedTaskId}" aria-label="${escapeHtml(buildLabelInName(isPending ? 'Photo Added' : 'Photo +5', `Add photo proof for ${t.title}`))}" class="task-proof-btn relative z-10 inline-flex items-center gap-1 ${isPending ? 'bg-amber-500/25 border-amber-500/50 text-amber-300' : 'bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border-amber-500/40'} border font-headline text-[10px] sm:text-xs font-bold px-3 py-1.5 rounded-xl min-w-[44px] min-h-[44px] active:scale-95 shadow-xs transition-all shrink-0" title="Snap photo proof for +5 bonus tokens!">
+                        <button type="button" data-task-proof-id="${escapedTaskId}" aria-label="${escapeHtml(buildLabelInName(isPending ? 'Photo Added' : 'Photo +5', `Add photo proof for ${t.title}`))}" class="task-proof-btn relative z-10 inline-flex items-center gap-1 ${isPending ? 'bg-amber-500/25 border-amber-500/50 text-amber-300' : 'bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border-amber-500/40'} border font-headline text-[10px] sm:text-xs font-bold px-3 py-1.5 rounded-xl min-w-[44px] min-h-[44px] active:scale-95 shadow-xs transition-all shrink-0" title="Snap photo proof for +5 bonus coins!">
                           ${renderIcon('photo_camera', { className: 'text-sm' })}
                           <span>${isPending ? `Photo Added ${renderDecorativeIcon('📸')}` : `Photo +5${renderDecorativeIcon('🪙')}`}</span>
                         </button>
@@ -895,7 +896,7 @@ export function renderDashboardView() {
               </div>
               <div class="flex flex-col min-w-0">
                 <span class="text-[10px] font-black uppercase tracking-wider text-amber-300 font-headline">
-                  Weekly Challenge • ${escapeHtml(activeWeeklyChallengeInfo?.weekKey || '')}
+                  Weekly Challenge • ${escapeHtml(formatWeekLabel(activeWeeklyChallengeInfo?.weekKey))}
                 </span>
                 <span class="font-headline text-sm sm:text-base font-black text-inverse-surface truncate">
                   ${escapeHtml(activeWeeklyChallenge?.title || 'Minty Shield Defender')}
@@ -1057,7 +1058,7 @@ export function renderDashboardView() {
                       
                       <div class="flex items-center flex-wrap gap-1.5 sm:gap-2 text-[11px] sm:text-xs font-black mt-1">
                         <span class="text-secondary flex items-center gap-0.5 whitespace-nowrap">
-                          ${renderIcon('monetization_on', { className: 'text-sm' })} +${safeNumber(q.coinReward) || 25} Tokens
+                          ${renderIcon('monetization_on', { className: 'text-sm' })} +${safeNumber(q.coinReward) || 25} ${COINS}
                         </span>
                         <span class="text-tertiary flex items-center gap-0.5 whitespace-nowrap">
                           ${renderIcon('star', { className: 'text-sm' })} +${safeNumber(q.pointReward) || 10} Points
@@ -1092,7 +1093,7 @@ export function renderDashboardView() {
             <div class="min-w-0 flex-1">
               <span class="text-[10px] font-black uppercase text-secondary tracking-wider">Educational Quests</span>
               <h3 class="font-headline text-base font-bold text-inverse-surface truncate">Adventure Learning Map</h3>
-              <p class="text-xs text-on-surface-variant line-clamp-1">Phonics, counting, colors & geometry quests for bonus tokens!</p>
+              <p class="text-xs text-on-surface-variant line-clamp-1">Phonics, counting, colors & geometry quests for bonus coins!</p>
             </div>
           </div>
           <button id="dash-to-adventures-btn" class="w-full sm:w-auto bg-secondary text-on-secondary font-headline text-xs sm:text-sm font-black px-5 py-3 min-h-[48px] rounded-xl chunky-btn border-secondary-container shadow-chunky-sm hover:brightness-110 active:scale-95 shrink-0">

@@ -51,7 +51,7 @@ await test('starter dashboard renders focused hero banner, 3 starter quests, doc
 
   // Dashboard renders compact banner, plain-language guide, docked Rex, 3 starter quests, and Explore all activities
   assert.ok(dashHtml.includes('data-purpose="compact-hero-greeting"'));
-  assert.ok(dashHtml.includes('Tokens') && dashHtml.includes('Points'));
+  assert.ok(dashHtml.includes('Coins') && dashHtml.includes('Points'));
   assert.ok(dashHtml.includes('Today\'s Starter Quests'));
   assert.ok(dashHtml.includes('id="live-rex-floating-btn"'), 'Docked Rex button rendered in greeting card');
   assert.ok(dashHtml.includes('id="dash-explore-all-btn"'), 'Explore all activities button rendered');
@@ -167,10 +167,10 @@ await test('initNewHousehold renders drink_water, clean_toys, and one toothbrush
   assert.equal(brushCards.length, 1, `Expected exactly 1 toothbrush quest card, got ${JSON.stringify(cardIds)}`);
   assert.ok(!cardIds.includes('brush_teeth_pm'), 'Duplicate nighttime toothbrush card is excluded from starter 3');
 
-  // Exact configured token rewards on starter cards
-  assert.ok(dashHtml.includes('+10 Tokens'), 'Hero Hydration Power-Up shows +10 Tokens');
-  assert.ok(dashHtml.includes('+20 Tokens'), 'Tidy Toys & Hero Base shows +20 Tokens');
-  assert.ok(dashHtml.includes('+15 Tokens'), 'Morning Toothbrush Quest shows +15 Tokens');
+  // Exact configured coin rewards on starter cards
+  assert.ok(dashHtml.includes('+10 Coins'), 'Hero Hydration Power-Up shows +10 Coins');
+  assert.ok(dashHtml.includes('+20 Coins'), 'Tidy Toys & Hero Base shows +20 Coins');
+  assert.ok(dashHtml.includes('+15 Coins'), 'Morning Toothbrush Quest shows +15 Coins');
 
   // Stretched-action primary buttons + relative z-10 inner action buttons
   const primaryBtns = document.querySelectorAll('.habit-card-primary-btn');
@@ -222,9 +222,9 @@ await test('clicking a non-battle starter card body awards exact configured toke
   assert.ok(pending && pending.pendingPoints === 2, 'Queued +2 Gold Points for parent approval');
 
   const fullDashHtml = renderDashboardView();
-  assert.ok(!fullDashHtml.includes('+undefined Tokens'), 'Full dashboard never shows +undefined Tokens');
-  assert.ok(!fullDashHtml.includes('+0 Tokens'), 'Full dashboard never shows +0 Tokens for starter habits');
-  assert.ok(fullDashHtml.includes('+20 Tokens'), 'Full dashboard shows +20 Tokens for clean_toys');
+  assert.ok(!fullDashHtml.includes('+undefined Coins'), 'Full dashboard never shows +undefined Coins');
+  assert.ok(!fullDashHtml.includes('+0 Coins'), 'Full dashboard never shows +0 Coins for starter habits');
+  assert.ok(fullDashHtml.includes('+20 Coins'), 'Full dashboard shows +20 Coins for clean_toys');
 });
 
 await test('clicking the toothbrush starter card body launches Toothbrush AR Battle', async () => {
