@@ -9,6 +9,7 @@
 @source '../views/StoryControlsPanel.js';
 @source '../views/TabletInternetCard.js';
 @source '../views/WeeklyReportCard.js';
+@source '../components/HeroPersonalizationPanel.js';
 @source '../components/ParentAnalyticsCharts.js';
 @source '../services/aiDataAssistantService.js';
 @source '../utils/formFieldHelpers.js';
