@@ -192,7 +192,9 @@ function init() {
   talk.addEventListener('pointerdown', e => { e.preventDefault(); startRecording(); });
   ['pointerup', 'pointerleave', 'pointercancel'].forEach(evt => talk.addEventListener(evt, stopRecording));
 
-  $('file-input').addEventListener('change', async e => {
+  const fileInput = $('file-input');
+  $('file-upload-btn')?.addEventListener('click', () => fileInput?.click());
+  fileInput.addEventListener('change', async e => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
