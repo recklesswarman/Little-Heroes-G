@@ -164,33 +164,15 @@ class CloudFunctionsService {
   async getParentInsights(params) {
     const callable = await this._getCallable("getParentInsights");
     if (!callable) {
-      return {
-        household: params.householdName || "The Hero Family",
-        insights: {
-          executiveSummary: "Your household is showing wonderful consistency with daily routines!",
-          praiseHighlights: ["Consistent morning routine completion", "Proactive quest participation"],
-          parentTips: ["Acknowledge effort and consistency", "Offer choice between two positive rewards"],
-          recommendedReward: "Family picnic or special reading night"
-        },
-        generatedAt: new Date().toISOString()
-      };
+      throw new Error("Parent insights service is currently unavailable.");
     }
 
     try {
       const result = await callable(params);
       return result.data;
     } catch (err) {
-      console.warn("Cloud function getParentInsights error, falling back:", err);
-      return {
-        household: params.householdName || "The Hero Family",
-        insights: {
-          executiveSummary: "Your little heroes are steadily building life-long positive habits.",
-          praiseHighlights: ["Great momentum across core tasks"],
-          parentTips: ["Celebrate small steps forward together"],
-          recommendedReward: "Special weekend family outing"
-        },
-        generatedAt: new Date().toISOString()
-      };
+      console.warn("Cloud function getParentInsights error:", err);
+      throw err;
     }
   }
 
