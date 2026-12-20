@@ -76,15 +76,13 @@ function legacyParentPlaceholderId(email: string): string {
   return "parent_" + email.trim().toLowerCase().replace(/[^a-z0-9]/g, "_");
 }
 
-export async function isGoogleParent(
-  db: Firestore,
-  code: string,
+export function isGoogleParentFromSnapshot(
+  hSnap: FirebaseFirestore.DocumentSnapshot,
   auth: AuthContext
-): Promise<boolean> {
-  const snap = await householdRef(db, code).get();
-  if (!snap.exists) return false;
-  const data = snap.data() || {};
+): boolean {
   if (!isRealAccount(auth)) return false;
+  if (!hSnap.exists) return false;
+  const data = hSnap.data() || {};
   const parentUids: string[] = Array.isArray(data.parentUids) ? data.parentUids : [];
   if (parentUids.includes(auth.uid)) return true;
   if (auth.emailVerified && auth.email && Array.isArray(data.parentEmails)) {
@@ -92,6 +90,16 @@ export async function isGoogleParent(
     return data.parentEmails.some((e) => String(e || "").trim().toLowerCase() === normalizedEmail);
   }
   return false;
+}
+
+export async function isGoogleParent(
+  db: Firestore,
+  code: string,
+  auth: AuthContext
+): Promise<boolean> {
+  if (!isRealAccount(auth)) return false;
+  const snap = await householdRef(db, code).get();
+  return isGoogleParentFromSnapshot(snap, auth);
 }
 
 function assertAuthoritativeLedgerMode(hSnap: FirebaseFirestore.DocumentSnapshot): void {
@@ -106,7 +114,7 @@ function assertAuthoritativeLedgerMode(hSnap: FirebaseFirestore.DocumentSnapshot
   }
 }
 
-function assertMemberSnapshot(memSnap: FirebaseFirestore.DocumentSnapshot): FirebaseFirestore.DocumentData {
+export function assertMemberSnapshot(memSnap: FirebaseFirestore.DocumentSnapshot): FirebaseFirestore.DocumentData {
   if (!memSnap.exists) {
     throw new HttpsError("permission-denied", "Caller is not a household member");
   }
@@ -197,19 +205,33 @@ export async function requireLedgerAccess(
   return assertMemberSnapshot(memSnap);
 }
 
+export function buildParentSession(
+  uid: string,
+  nowMs: number = Date.now()
+): {
+  doc: { uid: string; expiresAt: Timestamp; issuedAt: Timestamp };
+  result: { expiresAt: string; expiresAtMs: number };
+} {
+  const expiresAtMs = nowMs + PIN_SESSION_TTL_MS;
+  return {
+    doc: {
+      uid,
+      expiresAt: Timestamp.fromMillis(expiresAtMs),
+      issuedAt: Timestamp.fromMillis(nowMs)
+    },
+    result: { expiresAt: new Date(expiresAtMs).toISOString(), expiresAtMs }
+  };
+}
+
 export async function issueParentSession(
   db: Firestore,
   code: string,
   uid: string,
   nowMs: number = Date.now()
 ): Promise<{ expiresAt: string; expiresAtMs: number }> {
-  const expiresAtMs = nowMs + PIN_SESSION_TTL_MS;
-  await householdRef(db, code).collection("parent_sessions").doc(uid).set({
-    uid,
-    expiresAt: Timestamp.fromMillis(expiresAtMs),
-    issuedAt: Timestamp.fromMillis(nowMs)
-  });
-  return { expiresAt: new Date(expiresAtMs).toISOString(), expiresAtMs };
+  const { doc, result } = buildParentSession(uid, nowMs);
+  await householdRef(db, code).collection("parent_sessions").doc(uid).set(doc);
+  return result;
 }
 
 interface InviteRecord {
@@ -401,11 +423,10 @@ export async function handleJoinHousehold(
   const nowIso = new Date(nowMs).toISOString();
 
   const txResult = await db.runTransaction(async (tx) => {
-    const hSnap = await tx.get(hRef);
+    const [hSnap, existing] = await tx.getAll(hRef, memRef);
     if (!hSnap.exists) {
       throw new HttpsError("not-found", "Household not found");
     }
-    const existing = await tx.get(memRef);
     // Existing members of a retired shared household keep their doc; nobody new is added.
     if (!existing.exists && isRetiredSharedHouseholdCode(code)) {
       throw new HttpsError("failed-precondition", RETIRED_SHARED_HOUSEHOLD_MESSAGE);
@@ -891,20 +912,31 @@ export async function handleVerifyParentPin(
   args: Record<string, unknown>,
   nowMs: number = Date.now()
 ) {
-  await requireMember(db, code, auth);
   const pin = String(args.pin || "").trim();
-  if (!/^\d{4,8}$/.test(pin)) {
-    throw new HttpsError("invalid-argument", "PIN must be 4 to 8 digits");
-  }
-
-  const bypassLockout = await isGoogleParent(db, code, auth);
-  const authRef = householdRef(db, code).collection("private").doc("parentAuth");
+  const hRef = householdRef(db, code);
+  const memRef = hRef.collection("members").doc(auth.uid);
+  const authRef = hRef.collection("private").doc("parentAuth");
+  const sessRef = hRef.collection("parent_sessions").doc(auth.uid);
+  const checkGoogleParent = isRealAccount(auth);
 
   const actorDeviceId = String(args.deviceId || "").trim() || null;
   const result = await db.runTransaction(async (tx) => {
-    const authSnap = await tx.get(authRef);
+    const snaps = checkGoogleParent
+      ? await tx.getAll(memRef, authRef, hRef)
+      : await tx.getAll(memRef, authRef);
+    const memSnap = snaps[0];
+    const authSnap = snaps[1];
+    const hSnap = checkGoogleParent ? snaps[2] : null;
+
+    // Preserve error precedence: non-members get permission-denied before invalid-argument.
+    assertMemberSnapshot(memSnap);
+    if (!/^\d{4,8}$/.test(pin)) {
+      throw new HttpsError("invalid-argument", "PIN must be 4 to 8 digits");
+    }
+
+    const bypassLockout = hSnap ? isGoogleParentFromSnapshot(hSnap, auth) : false;
     if (!authSnap.exists) {
-      return { status: "not_configured" as const };
+      return { status: "not_configured" as const, bypassLockout };
     }
     const data = authSnap.data() || {};
     const lockedUntilMs = data.lockedUntil instanceof Timestamp
@@ -912,7 +944,7 @@ export async function handleVerifyParentPin(
       : (typeof data.lockedUntil === "number" ? data.lockedUntil : 0);
 
     if (!bypassLockout && lockedUntilMs > nowMs) {
-      return { status: "locked" as const };
+      return { status: "locked" as const, bypassLockout };
     }
 
     const ok = verifyPinHash(pin, String(data.pinHash || ""), String(data.pinSalt || ""));
@@ -923,14 +955,16 @@ export async function handleVerifyParentPin(
           failedAttempts: 0,
           lockedUntil: Timestamp.fromMillis(nowMs + LOCKOUT_DURATION_MS)
         });
-        return { status: "just_locked" as const, failedAttempts: nextFails };
+        return { status: "just_locked" as const, failedAttempts: nextFails, bypassLockout };
       }
       tx.update(authRef, { failedAttempts: nextFails });
-      return { status: "wrong" as const, failedAttempts: nextFails };
+      return { status: "wrong" as const, failedAttempts: nextFails, bypassLockout };
     }
 
     tx.update(authRef, { failedAttempts: 0, lockedUntil: null });
-    return { status: "ok" as const };
+    const { doc: sessionDoc, result: session } = buildParentSession(auth.uid, nowMs);
+    tx.set(sessRef, sessionDoc);
+    return { status: "ok" as const, bypassLockout, session };
   });
 
   if (result.status === "not_configured") {
@@ -966,16 +1000,15 @@ export async function handleVerifyParentPin(
     throw new HttpsError("resource-exhausted", "Too many wrong PIN attempts; locked for 15 minutes");
   }
   if (result.status === "ok") {
-    const session = await issueParentSession(db, code, auth.uid, nowMs);
     await recordSecurityEvent(db, code, auth, {
       event: "pin_verify",
       outcome: "ok",
       severity: "INFO",
       deviceId: actorDeviceId,
       nowMs,
-      details: { bypassLockout }
+      details: { bypassLockout: result.bypassLockout }
     });
-    return { unlocked: true, ...session };
+    return { unlocked: true, ...result.session };
   }
   await recordSecurityEvent(db, code, auth, {
     event: "pin_verify",
@@ -1000,16 +1033,28 @@ export async function handleSetParentPin(
     throw new HttpsError("invalid-argument", "PIN must be 4 to 8 digits");
   }
 
-  const authRef = householdRef(db, code).collection("private").doc("parentAuth");
-  const googleParent = await isGoogleParent(db, code, auth);
-  await requireMember(db, code, auth);
-  const existing = await authRef.get();
+  const hRef = householdRef(db, code);
+  const memRef = hRef.collection("members").doc(auth.uid);
+  const authRef = hRef.collection("private").doc("parentAuth");
+  const sessRef = hRef.collection("parent_sessions").doc(auth.uid);
+  const checkGoogleParent = isRealAccount(auth);
+
+  const snaps = checkGoogleParent
+    ? await db.getAll(memRef, authRef, sessRef, hRef)
+    : await db.getAll(memRef, authRef, sessRef);
+  const memSnap = snaps[0];
+  const existing = snaps[1];
+  const sessSnap = snaps[2];
+  const hSnap = checkGoogleParent ? snaps[3] : null;
+
+  assertMemberSnapshot(memSnap);
+  const googleParent = hSnap ? isGoogleParentFromSnapshot(hSnap, auth) : false;
   const isFirstClaim = !(existing.exists && existing.data()?.pinHash);
   if (!googleParent && !isFirstClaim) {
     // First-time setup on the family tablet: no PIN exists yet, so any member
     // may set the first one (as in legacy mode). Changing an existing PIN needs
     // the current one (a parent session) or a real parent account.
-    await requireParentSession(db, code, auth, nowMs);
+    assertParentSessionSnapshot(sessSnap, nowMs);
   }
 
   const { hash, salt } = hashPin(newPin);
