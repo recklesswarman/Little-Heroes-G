@@ -7,7 +7,10 @@ import { ignoreExpectedError } from '../services/telemetryService.js';
 // - Celebratory fanfares when marking tasks/habits complete
 // - Springy "boings", fairy dust "sparkles", snack "crunches", and "rubber pops"
 
+import { bindSoundEngine } from './soundFacade.js';
+
 let audioCtx = null;
+let tactileInitialized = false;
 let isMuted = false;
 let discoInterval = null;
 let battleRhythmInterval = null;
@@ -2454,7 +2457,8 @@ export const Sound = {
  * Automatically binds cartoon sound effects to EVERY SINGLE micro-interaction in the app!
  */
 export function initTactileSoundEngine() {
-  if (typeof window === 'undefined') return;
+  if (typeof window === 'undefined' || tactileInitialized) return;
+  tactileInitialized = true;
 
   // 1. Gesture Unlock for Browser Audio Context
   const unlockAudio = () => {
@@ -2537,3 +2541,5 @@ export function initTactileSoundEngine() {
     }
   }, { passive: true });
 }
+
+bindSoundEngine(Sound, initTactileSoundEngine);

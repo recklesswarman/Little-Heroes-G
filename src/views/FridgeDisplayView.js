@@ -24,6 +24,7 @@ import { eveningState, formatCountdown } from '../../shared/fridgeExtras.js';
 import { renderIcon } from '../utils/icon.js';
 import { renderAppShell } from '../components/AppShell.js';
 import { announceStatus } from '../utils/ariaControls.js';
+import { buildStableSelector } from '../utils/modalDialogA11y.js';
 
 const REFRESH_MS = 60 * 1000;
 const CLOCK_MS = 15 * 1000;
@@ -96,7 +97,10 @@ export function renderSpaceCard(snapshot) {
     <section class="bg-slate-900/80 rounded-3xl border-2 border-indigo-400/40 overflow-hidden" data-fridge-space>
       <img src="${escapeHtml(sp.image)}" alt="${escapeHtml(sp.title)}" class="w-full max-h-56 object-cover" loading="lazy" referrerpolicy="no-referrer" />
       <div class="p-4">
-        <h3 class="font-headline text-xl font-black text-indigo-200">🔭 ${escapeHtml(sp.title)}<button type="button" data-fridge-say class="ml-2 align-middle w-10 h-10 rounded-full bg-slate-800 text-xl" aria-label="Rex, read it">🔊</button></h3>
+        <div class="flex items-center justify-between gap-2">
+          <h2 class="font-headline text-xl font-black text-indigo-200 min-w-0">🔭 ${escapeHtml(sp.title)}</h2>
+          <button type="button" data-fridge-say="space" class="shrink-0 w-10 h-10 rounded-full bg-slate-800 text-xl flex items-center justify-center" aria-label="Rex, read space picture of the day"><span aria-hidden="true">🔊</span></button>
+        </div>
         <p data-fridge-say-text class="mt-1 text-base font-bold text-slate-200">${escapeHtml(sp.fact)}</p>
         <p class="mt-1 text-xs font-bold text-muted-accessible">Space picture of the day: ${escapeHtml(sp.credit)} · NASA APOD</p>
       </div>
@@ -109,7 +113,10 @@ export function renderHistoryCard(snapshot) {
   if (!h) return '';
   return `
     <section class="bg-slate-900/80 rounded-3xl border-2 border-amber-300/40 p-4" data-fridge-history>
-      <h3 class="font-headline text-xl font-black text-amber-200">📜 On this day<button type="button" data-fridge-say class="ml-2 align-middle w-10 h-10 rounded-full bg-slate-800 text-xl" aria-label="Rex, read it">🔊</button></h3>
+      <div class="flex items-center justify-between gap-2">
+        <h2 class="font-headline text-xl font-black text-amber-200">📜 On this day</h2>
+        <button type="button" data-fridge-say="history" class="shrink-0 w-10 h-10 rounded-full bg-slate-800 text-xl flex items-center justify-center" aria-label="Rex, read on this day"><span aria-hidden="true">🔊</span></button>
+      </div>
       <p data-fridge-say-text class="kid-read mt-1 text-lg font-bold text-slate-100">${escapeHtml(h.text)}</p>
       <p class="mt-1 text-xs font-bold text-muted-accessible">From ${escapeHtml(h.source || 'Wikipedia')} (CC BY-SA)</p>
     </section>`;
@@ -140,9 +147,9 @@ function dayLabel(dayKey, todayKey) {
 
 // Emoji, not icon-font names, so the board still reads right if the icon font can't load.
 const STATUS_STYLE = {
-  done: { icon: '✅', cls: 'text-emerald-300', row: 'bg-emerald-500/15 border-emerald-400/40 line-through decoration-emerald-300/60' },
-  waiting_for_parent: { icon: '⏳', cls: 'text-amber-300', row: 'bg-amber-500/15 border-amber-400/40' },
-  to_do: { icon: '⬜', cls: 'text-slate-400', row: 'bg-slate-800/70 border-slate-700' }
+  done: { icon: '✅', label: 'Done', cls: 'text-emerald-300', row: 'bg-emerald-500/15 border-emerald-400/40 line-through decoration-emerald-300/60' },
+  waiting_for_parent: { icon: '⏳', label: 'Waiting for parent', cls: 'text-amber-300', row: 'bg-amber-500/15 border-amber-400/40' },
+  to_do: { icon: '⬜', label: 'To do', cls: 'text-slate-400', row: 'bg-slate-800/70 border-slate-700' }
 };
 
 function renderHero(hero) {
@@ -156,6 +163,7 @@ function renderHero(hero) {
       return `
         <li class="flex items-center gap-3 rounded-2xl border px-3 py-2.5 ${s.row}" data-status="${escapeHtml(c.status)}">
           <span class="text-3xl leading-none ${s.cls}" aria-hidden="true">${s.icon}</span>
+          <span class="sr-only">${escapeHtml(s.label)}: </span>
           <span class="flex-1 text-xl font-bold text-white leading-tight">${escapeHtml(c.title)}${c.fromCalendar ? ' <span class="text-sm" title="From the family calendar">📅</span>' : ''}</span>
           ${c.when ? `<span class="text-xs font-black uppercase text-slate-400">${escapeHtml(c.when)}</span>` : ''}
         </li>`;
@@ -308,11 +316,11 @@ export function renderMeals(snapshot, view = getMealView()) {
   return `
     <section class="bg-slate-900/80 rounded-3xl border-2 border-lime-400/40 p-4" data-fridge-meals>
       <div class="flex items-center justify-between gap-2 mb-3">
-        <h3 class="font-headline text-2xl font-black text-white">🍎 School meals</h3>
+        <h2 class="font-headline text-2xl font-black text-white">🍎 School meals</h2>
         ${renderMealSwitch(view)}
       </div>
       ${body}
-      ${meals.schoolError ? `<p class="mt-2 text-sm font-bold text-amber-300">${escapeHtml(meals.schoolError)}</p>` : ''}
+      ${meals.schoolError ? `<p role="alert" class="mt-2 text-sm font-bold text-amber-300">${escapeHtml(meals.schoolError)}</p>` : ''}
     </section>`;
 }
 
@@ -331,7 +339,7 @@ export function renderWeather(snapshot, { now = new Date(), compact = false } = 
       <div class="flex items-center gap-3">
         <span class="text-5xl">${escapeHtml(day.emoji)}</span>
         <div class="min-w-0">
-          <h3 class="font-headline text-2xl font-black text-sky-200">What to wear ${escapeHtml(when === 'Today' ? 'today' : (when === 'Tomorrow' ? 'tomorrow' : `on ${when}`))}</h3>
+          <h2 class="font-headline text-2xl font-black text-sky-200">What to wear ${escapeHtml(when === 'Today' ? 'today' : (when === 'Tomorrow' ? 'tomorrow' : `on ${when}`))}</h2>
           <div class="text-base font-bold text-slate-300">${escapeHtml(day.label)}${temps ? ` · ${temps}` : ''}${day.rainChance >= 30 ? ` · ${Math.round(day.rainChance)}% rain` : ''}${now_}</div>
         </div>
       </div>
@@ -386,7 +394,7 @@ export function renderFridgeBody(snapshot, { now = new Date(), calendarView = ge
           <div class="text-6xl" aria-hidden="true">🦕</div>
           <h1 class="font-headline text-2xl sm:text-4xl font-black text-white">Couldn't load the family display</h1>
           <p class="text-base sm:text-xl text-slate-300 font-bold max-w-xl">Check your connection and try again in a moment.</p>
-          <button type="button" data-fridge-retry class="min-h-[44px] px-6 py-3 rounded-2xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-headline text-base font-black shadow-md active:scale-95 transition-transform">
+          <button type="button" data-fridge-retry="1" class="min-h-[44px] px-6 py-3 rounded-2xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-headline text-base font-black shadow-md active:scale-95 transition-transform">
             Try Again
           </button>
         </div>`;
@@ -428,7 +436,7 @@ export function renderFridgeBody(snapshot, { now = new Date(), calendarView = ge
         ${renderWeather(snapshot, { now })}
         <section class="bg-slate-900/80 rounded-3xl border-2 border-slate-700 p-4">
           <div class="flex items-center justify-between gap-2 mb-3">
-            <h3 class="font-headline text-2xl font-black text-white">📅 Family calendar</h3>
+            <h2 class="font-headline text-2xl font-black text-white">📅 Family calendar</h2>
             ${renderCalendarSwitch(monthView ? 'month' : 'week')}
           </div>
           ${monthView ? renderMonthGrid(snapshot) : renderEvents(snapshot)}
@@ -438,11 +446,11 @@ export function renderFridgeBody(snapshot, { now = new Date(), calendarView = ge
         ${renderSpaceCard(snapshot)}
         ${snapshot.challenge ? `
         <section class="bg-slate-900/80 rounded-3xl border-2 border-cyan-500/40 p-4">
-          <h3 class="font-headline text-2xl font-black text-cyan-200 mb-1">🛡️ ${escapeHtml(snapshot.challenge.title)}</h3>
+          <h2 class="font-headline text-2xl font-black text-cyan-200 mb-1">🛡️ ${escapeHtml(snapshot.challenge.title)}</h2>
           <p class="text-lg font-bold text-slate-300">${escapeHtml(snapshot.challenge.description)}</p>
         </section>` : ''}
         <section class="bg-slate-900/80 rounded-3xl border-2 border-emerald-500/40 p-4 text-center">
-          <div class="text-lg font-black uppercase text-emerald-200">Family chores today</div>
+          <h2 class="text-lg font-black uppercase text-emerald-200">Family chores today</h2>
           <div class="text-6xl font-black text-emerald-300">${snapshot.familyDone}<span class="text-3xl text-slate-400">/${snapshot.familyTotal}</span></div>
         </section>
       </aside>
@@ -601,11 +609,41 @@ export function stopFridgeDisplay() {
 export function attachFridgeDisplayListeners() {
   const root = document.getElementById('fridge-display-root');
   if (!root) return;
+  let lastBodyHtml = null;
   const renderCurrentBody = () => {
     const effectiveStatus = lastSnapshot ? 'ready' : loadStatus;
     root.dataset.fridgeStatus = effectiveStatus;
     const body = root.querySelector('[data-fridge-body]');
-    if (body) body.innerHTML = renderFridgeBody(lastSnapshot, { status: effectiveStatus });
+    if (!body) return;
+    const nextHtml = renderFridgeBody(lastSnapshot, { status: effectiveStatus });
+    if (nextHtml === lastBodyHtml) return;
+    const active = typeof document !== 'undefined' ? document.activeElement : null;
+    const hadFocusInside = Boolean(
+      active &&
+      (typeof body.contains === 'function'
+        ? body.contains(active)
+        : (() => {
+          let cur = active;
+          while (cur) {
+            if (cur === body) return true;
+            cur = cur.parentElement;
+          }
+          return false;
+        })())
+    );
+    const focusSelector = hadFocusInside ? buildStableSelector(active) : null;
+    body.innerHTML = nextHtml;
+    lastBodyHtml = nextHtml;
+    if (hadFocusInside) {
+      const nextFocus = (focusSelector ? body.querySelector(focusSelector) : null) || body;
+      if (typeof nextFocus?.focus === 'function') {
+        try {
+          nextFocus.focus({ preventScroll: true });
+        } catch {
+          nextFocus.focus();
+        }
+      }
+    }
   };
   // showLoading: only the first load and a Retry show the skeleton; the background
   // refresh leaves a settled "not set up" or error screen in place until it has news.
@@ -651,12 +689,21 @@ export function attachFridgeDisplayListeners() {
         return;
       }
       const mealBtn = ev.target?.closest?.('[data-fridge-meal-view]');
-      if (mealBtn) setMealView(mealBtn.dataset.fridgeMealView);
+      if (mealBtn) {
+        const nextMealView = (mealBtn.dataset?.fridgeMealView || mealBtn.getAttribute?.('data-fridge-meal-view')) === 'week' ? 'week' : 'today';
+        setMealView(nextMealView);
+        renderCurrentBody();
+        updateClock(root);
+        announceStatus(nextMealView === 'week' ? 'School meals showing week view' : 'School meals showing today view');
+        return;
+      }
       const btn = ev.target?.closest?.('[data-fridge-cal-view]');
-      if (!btn && !mealBtn) return;
-      if (btn) setCalendarView(btn.dataset.fridgeCalView);
+      if (!btn) return;
+      const nextCalView = (btn.dataset?.fridgeCalView || btn.getAttribute?.('data-fridge-cal-view')) === 'month' ? 'month' : 'week';
+      setCalendarView(nextCalView);
       renderCurrentBody();
       updateClock(root);
+      announceStatus(nextCalView === 'month' ? 'Family calendar showing month view' : 'Family calendar showing week view');
     });
   }
   stopFridgeDisplay();
