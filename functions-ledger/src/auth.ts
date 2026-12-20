@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import { DocumentSnapshot, FieldValue, Firestore, Timestamp } from "firebase-admin/firestore";
+import { FieldValue, Firestore, Timestamp } from "firebase-admin/firestore";
 import { HttpsError } from "firebase-functions/v2/https";
 import { markSecurityAudited, recordSecurityEvent } from "./securityAudit";
 
@@ -406,6 +406,15 @@ export async function handleRevokeInviteTokens(
   return { revoked: true, revokedCount };
 }
 
+/**
+ * Whether a new device needs a parent-issued invite token as well as the household code.
+ * Off unless the Function is deployed with LEDGER_REQUIRE_INVITES=1. Revoked devices and
+ * removed parents are refused either way.
+ */
+export function invitesRequired(): boolean {
+  return process.env.LEDGER_REQUIRE_INVITES === "1";
+}
+
 export async function handleJoinHousehold(
   db: Firestore,
   code: string,
@@ -421,16 +430,12 @@ export async function handleJoinHousehold(
   const invitesRef = hRef.collection("private").doc("invites");
   const nowTs = Timestamp.fromMillis(nowMs);
   const nowIso = new Date(nowMs).toISOString();
+  const requireInvite = invitesRequired();
 
   const txResult = await db.runTransaction(async (tx) => {
-    let hSnap: DocumentSnapshot;
-    let existing: DocumentSnapshot;
-    let invitesSnap: DocumentSnapshot | null = null;
-    if (inviteToken) {
-      [hSnap, existing, invitesSnap] = await tx.getAll(hRef, memRef, invitesRef);
-    } else {
-      [hSnap, existing] = await tx.getAll(hRef, memRef);
-    }
+    const [hSnap, existing, prefetchedInvitesSnap] = requireInvite && inviteToken
+      ? await tx.getAll(hRef, memRef, invitesRef)
+      : await tx.getAll(hRef, memRef);
     if (!hSnap.exists) {
       throw new HttpsError("not-found", "Household not found");
     }
@@ -532,15 +537,15 @@ export async function handleJoinHousehold(
       return { status: "joined" as const, alreadyMember: true, role, effectiveDeviceId, roleChanged };
     }
 
-    if (!isVerifiedParent) {
+    if (requireInvite && !isVerifiedParent) {
       if (!inviteToken) {
         throw new HttpsError("permission-denied", "An invite token from a parent is required to join this household");
       }
 
       const providedHashBuf = hashInviteToken(inviteToken);
-      const resolvedInvitesSnap = invitesSnap ?? await tx.get(invitesRef);
-      const tokens = (resolvedInvitesSnap.exists && resolvedInvitesSnap.data()?.tokens && typeof resolvedInvitesSnap.data()?.tokens === "object")
-        ? (resolvedInvitesSnap.data()?.tokens as Record<string, InviteRecord>)
+      const invitesSnap = prefetchedInvitesSnap ?? await tx.get(invitesRef);
+      const tokens = (invitesSnap.exists && invitesSnap.data()?.tokens && typeof invitesSnap.data()?.tokens === "object")
+        ? (invitesSnap.data()?.tokens as Record<string, InviteRecord>)
         : {};
 
       let matchedId: string | null = null;
@@ -572,7 +577,7 @@ export async function handleJoinHousehold(
       };
 
       tx.set(invitesRef, {
-        ...(resolvedInvitesSnap.data() || {}),
+        ...(invitesSnap.data() || {}),
         tokens: updatedTokens,
         updatedAt: nowTs
       });

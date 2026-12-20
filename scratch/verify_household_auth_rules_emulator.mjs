@@ -141,13 +141,15 @@ async function run() {
       parentUids: [],
       parentEmails: [],
       revokedDeviceIds: [],
-      devices: {}
+      devices: {
+        dev_anon_unclaimed: { uid: ANON_MEMBER_AUTH.uid, label: 'Anon Tablet', revoked: false }
+      }
     });
     await adminDb.doc(`households/${UNCLAIMED_CODE}/members/${ANON_MEMBER_AUTH.uid}`).set({
       uid: ANON_MEMBER_AUTH.uid,
-      role: 'device',
       deviceId: 'dev_anon_unclaimed',
-      deviceLabel: 'Anon Tablet'
+      deviceLabel: 'Anon Tablet',
+      role: 'device'
     });
 
     const unauthDb = testEnv.unauthenticatedContext().firestore();
@@ -267,9 +269,9 @@ async function run() {
     // Real account who is a member of UNCLAIMED_CODE CAN bootstrap-claim parentUids
     await adminDb.doc(`households/${UNCLAIMED_CODE}/members/${PARENT_AUTH.uid}`).set({
       uid: PARENT_AUTH.uid,
-      role: 'device',
       deviceId: 'dev_parent_phone',
-      deviceLabel: 'Parent Phone'
+      deviceLabel: 'Parent Phone',
+      role: 'device'
     });
     await assertSucceeds(
       updateDoc(doc(parentDb, 'households', UNCLAIMED_CODE), {
