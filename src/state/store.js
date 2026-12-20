@@ -1,4 +1,5 @@
-import { Sound } from '../audio/sfx.js';
+import { Sound } from '../audio/soundFacade.js';
+import { trackEventLazy, trackViewPageViewLazy, syncOnboardingRouteLazy } from '../services/analyticsLazy.js';
 import { HABIT_COINS, COINS } from '../utils/userCopy.js';
 import {
   resolveRouteEntry,
@@ -9,9 +10,12 @@ import {
 import { safeConfetti } from '../utils/safeConfetti.js';
 import { getScrollBehavior } from '../utils/reducedMotion.js';
 const confetti = safeConfetti;
-import { walletService, isLegacyLedger } from '../services/walletService.js';
-import { ledgerClient } from '../services/ledgerClient.js';
-import { attachLedgerBridge } from '../services/ledgerStoreBridge.js';
+import {
+  walletFacade as walletService,
+  isLegacyLedger,
+  ledgerClientFacade as ledgerClient,
+  attachLedgerBridge
+} from '../services/ledgerFacade.js';
 import { CURRENCIES } from '../../shared/ledger/currencies.js';
 import { activityTxnId, getTaskAliasGroup } from '../../shared/ledger/ids.js';
 import { mergeCustomPets, buildPetList, findCustomPet, resolvePet, isKnownPetId } from './customPets.js';
@@ -35,13 +39,25 @@ import {
   difficultyToAgeBand,
   ageBandToDifficulty
 } from '../../shared/heroPersonalization.js';
-import { PETS_DATABASE, getPetById, getPetArchetype, getPetBondBonus, SANCTUARY_TREATS, makePetSvg, getPetLevelData, calculatePetStatBonus, getDailyRotatingPetCoach, getWorkoutById } from '../data/petsData.js';
+import {
+  getPetsDatabase,
+  getPetByIdSafe as getPetById,
+  getPetArchetypeSafe as getPetArchetype,
+  getPetBondBonusSafe as getPetBondBonus,
+  getSanctuaryTreats,
+  makePetSvgFallback as makePetSvg,
+  getPetLevelDataSafe as getPetLevelData,
+  calculatePetStatBonusSafe as calculatePetStatBonus,
+  getDailyRotatingPetCoachSafe as getDailyRotatingPetCoach,
+  getWorkoutByIdSafe as getWorkoutById,
+  getDigitalRewardsCatalog
+} from './petFallbacks.js';
 import { PROFILE_THEMES } from '../data/profileThemesData.js';
 import { generate3DIcon } from '../utils/graphicsGenerator.js';
 import { ROUTINES, HABIT_ISLANDS } from '../constants/routines.js';
 import { getCurrentWeeklyChallenge } from '../data/weeklyChallengesData.js';
 import { DEFAULT_HQ_THEME_ID, createDefaultHeroHQ } from '../data/heroHQDefaults.js';
-import { speakCompanion } from '../services/voiceService.js';
+import { speakCompanion } from '../services/voiceFacade.js';
 import {
   isExistingActiveHousehold,
   usableHouseholdCode,
@@ -83,7 +99,6 @@ function getHouseholdDayFormatter(tz) {
   return formatter;
 }
 import { BUNDLED_SCHOOL_CALENDAR } from '../../shared/schoolCalendar.js';
-import { DIGITAL_REWARDS_CATALOG } from '../data/digitalRewardsCatalog.js';
 import {
   DEFAULT_REAL_LIFE_REWARDS,
   hydrateRealLifeRewards,
@@ -95,6 +110,28 @@ import { DEFAULT_COMPANION_PHRASES } from '../data/companionPhrasesData.js';
 import { getRexVoicePersona } from '../data/rexVoicePersonas.js';
 import { resolveSettingValue, validateSettingsPatch } from '../data/parentSettingsSchema.js';
 import { getCatalog, ensureCatalog, onCatalogRegistered } from './storeCatalogs.js';
+
+function recordJourneyCompletion(storeInstance, event) {
+  const jc = getCatalog('journeyCoordinator');
+  if (jc?.recordJourneyCompletion) return jc.recordJourneyCompletion(storeInstance, event);
+  ensureCatalog('journeyCoordinator')
+    .then((mod) => {
+      if (mod?.recordJourneyCompletion) {
+        mod.recordJourneyCompletion(storeInstance, event);
+        storeInstance.saveState();
+        storeInstance.notify();
+      }
+    })
+    .catch(() => {});
+  return null;
+}
+
+function isJourneyWaypointCompletedToday(storeInstance, waypointId, kidId, todayStr) {
+  const jc = getCatalog('journeyCoordinator');
+  return jc?.isJourneyWaypointCompletedToday
+    ? jc.isJourneyWaypointCompletedToday(storeInstance, waypointId, kidId, todayStr)
+    : false;
+}
 import {
   PICTURE_BOOK_SAVED_MAX,
   PICTURE_BOOK_RECENT_MAX,
@@ -296,7 +333,9 @@ const cleanTopic = (raw) => {
 };
 
 export const KID_AVATARS = [
-  { id: 'avatar_dragon', label: 'Dragon Explorer', url: 'assets/avatars/dragon-explorer.webp' },
+  // legacyUrls: where this picture used to load from. Kids who picked it before keep that
+  // URL saved on their hero, and still have to count as this avatar (story pictures use it).
+  { id: 'avatar_dragon', label: 'Dragon Explorer', url: 'assets/avatars/dragon-explorer.webp', legacyUrls: ['https://lh3.googleusercontent.com/aida-public/AB6AXuAZfP7_Cwlp4sz41asI8ymuapAKvjmqHtvI4zcMAF_XwUmibj8IheGrS5cA5QD5gmXgVxEkZM9FlWJPRZnct3x6-9SQB7zJKqkEDjJ3m95tAy3zRqS-PbmcQ4kv_9pmIfm2Py4mh3Fw083hkDookz1w4_r50SBA1jc9igDaAPFLYBFgSP2aQBz7Q4jVE-DwhMOyUEHlxDkQk6Gwc2EAFCSKs1c0QuhUOi3tkrk5MXRARKqZcYVzyJe6gA'] },
   { id: 'avatar_cyber', label: 'Cyber Scout', url: 'https://lh3.googleusercontent.com/aida-public/AB6AXuARR2klW8usL-qhZiz0_G-YpTDfniXDjgHoCQ_TULj1qzslQkdWxX4Wq2evyu74EP6D3_HZhuWK7Ur01vaB-ih5z8SIKSqawthIwUeiiFFVbRjUfS_ESM6_-NzIkcPl9lgdpDNEqBDaoiMnhRiHE2oY84NKDgpdDwGB-ns1Pl0rX6OlqQa93LVIUhJuD5us2LFiF8zPaPCw3LYoZuCs5m2Eie-8vAsBx3XfthE2qlYBO4kcHUFrN_gtiA' },
   { id: 'avatar_superpup', label: 'Super Pup', url: 'https://lh3.googleusercontent.com/aida-public/AB6AXuBt3DBwfpcbbvoWYvwpXt_crRM01oD2FlSmnTjRotHTDi6sCpEpo0HGRngqdUbBC_cgHu1T3JOXkMdw4-qLzPcPEslBONYLu1qXkoOJ6btgq7pAJfCm1FvcueHfEMAmidhqBIchTbwNZKOjkPMEDo6oKzVt1PgftBS6r7sVVYel_-bHhlmi-n4oZI1RzBckf3DMsFIgVmoLzSNj29eK9AS8dChk10e_WQuIwzYNt21e4MKdKn02dg4RWg' },
   { id: 'avatar_space', label: 'Knight Adventurer', url: 'https://lh3.googleusercontent.com/aida-public/AB6AXuAUTWERGwaJXM82ZeJ0adcNsuOm_cR4z5CXAleJ2oKcekqKsuaZZD315RkB188DDt6fevx8guS2V20knvs93SzLKjox7deSVry-v8kiyTM-H0Kg5vmB8inoBoKz2SqYnVzUKVk9uulAHGfsUmnIs4VI7GkWcmmfE2gvPnoehqZqjhxHZuHz9Tqs_Omja5bwoX9aPmW8Xf63V9KIQsux3ucTJHZBdI2U8eRyOy7bO0XQMqe2BNGXc3SoWg' },
@@ -307,8 +346,29 @@ export const KID_AVATARS = [
   { id: 'avatar_falcon', label: 'Soaring Falcon Ranger', url: 'https://cdn.jsdelivr.net/gh/twitter/twemoji@14.0.2/assets/72x72/1f985.png' }
 ];
 
+/** The built-in avatar a saved avatar URL stands for (also matching its old URLs), or null. */
+export function findKidAvatarByUrl(url) {
+  if (!url) return null;
+  return KID_AVATARS.find((a) => a.url === url || (Array.isArray(a.legacyUrls) && a.legacyUrls.includes(url))) || null;
+}
+
 export const STORAGE_KEY = 'little_heroes_adventure_master_v10';
 export const VIEW_STATE_STORAGE_KEY = 'little_heroes_view_state_v1';
+export const BEDTIME_SESSIONS_STORAGE_KEY = 'little_heroes_bedtime_sessions_v1';
+
+const createDefaultBedtimeSanctuaryState = () => ({
+  currentStep: 1,
+  pajamasCompletedDate: null,
+  selectedMoralId: 'brave_dark',
+  customBedtimeWish: '',
+  selectedRealmId: 'space',
+  narrationMode: 'rex',
+  autoReadMode: true,
+  // Parent-selected companion voice for bedtime narration, overriding
+  // whichever pet the child currently has active. null = match active
+  // companion (default, matches pre-existing behavior).
+  bedtimeVoicePetId: null
+});
 
 export const ALL_24_PET_IDS = Array.from({ length: 24 }, (_, i) => String(i + 1));
 export const DEFAULT_PET_LEVEL_MAP = Object.fromEntries(ALL_24_PET_IDS.map((id) => [id, 1]));
@@ -734,7 +794,7 @@ const defaultState = {
   heroAiQuestsMap: {},
 
   // 24 Pets Universe & Active Pet State
-  pets: PETS_DATABASE,
+  pets: getPetsDatabase(),
   // Parent Studio pets (isCustom). state.pets is always PETS_DATABASE + these.
   customPets: [],
   petLevelMap: { ...DEFAULT_PET_LEVEL_MAP },
@@ -788,7 +848,7 @@ const defaultState = {
   realLifeRewards: DEFAULT_REAL_LIFE_REWARDS.map((r) => ({ ...r })),
 
   // Digital Goods Catalog (Cost Habit Tokens 🪙 - Auto-Issued & Instant Unlock)
-  digitalGear: DIGITAL_REWARDS_CATALOG.map((g) => ({ ...g })),
+  digitalGear: getDigitalRewardsCatalog().map((g) => ({ ...g })),
 
   // Pet Economy: no gear is free -- everything here starts empty and is
   // only populated once a kid actually purchases an item.
@@ -929,18 +989,7 @@ const defaultState = {
   // Bedtime AI Storybook Adventure & Bookshelf Library
   bedtimeStoryLibrary: [],
   activeBedtimeStory: null,
-  bedtimeSanctuaryState: {
-    currentStep: 1,
-    pajamasCompletedDate: null,
-    selectedMoralId: 'brave_dark',
-    customBedtimeWish: '',
-    narrationMode: 'rex',
-    autoReadMode: true,
-    // Parent-selected companion voice for bedtime narration, overriding
-    // whichever pet the child currently has active. null = match active
-    // companion (default, matches pre-existing behavior).
-    bedtimeVoicePetId: null
-  },
+  bedtimeSanctuaryState: createDefaultBedtimeSanctuaryState(),
 
   // Deleted kid profiles tracked to prevent resurrection across concurrent devices
   deletedHeroIds: [],
@@ -964,6 +1013,7 @@ class Store {
     this._dirtyDomainSeq = 0;
     this._domainPersistScheduled = false;
     this._domainPersistDirty = false;
+    this._bedtimeSanctuaryByHero = {};
     this._batchDepth = 0;
     this._batchDirty = false;
     this._batchImmediate = false;
@@ -1135,7 +1185,7 @@ class Store {
         if (!parsed.digitalRewardsOverhaulApplied) {
           parsed.digitalRewardsOverhaulApplied = true;
           if (!Array.isArray(parsed.digitalGear) || parsed.digitalGear.length === 0) {
-            parsed.digitalGear = [...DIGITAL_REWARDS_CATALOG];
+            parsed.digitalGear = [...getDigitalRewardsCatalog()];
           }
           const ensureStarterHeroItems = (h) => {
             if (!h || typeof h !== 'object') return;
@@ -1163,8 +1213,9 @@ class Store {
         // Automatic Schema Sync for Returning Browsers:
         // Ensure all entries in DIGITAL_REWARDS_CATALOG that are missing from parsed.digitalGear
         // are merged in upon initialization regardless of digitalRewardsOverhaulApplied flag
+        const loadedDigitalCatalog = getDigitalRewardsCatalog();
         if (Array.isArray(parsed.digitalGear)) {
-          DIGITAL_REWARDS_CATALOG.forEach((catItem) => {
+          loadedDigitalCatalog.forEach((catItem) => {
             const existingIdx = parsed.digitalGear.findIndex((d) => d.id === catItem.id);
             if (existingIdx === -1) {
               parsed.digitalGear.push({ ...catItem });
@@ -1186,7 +1237,7 @@ class Store {
             }
           });
         } else {
-          parsed.digitalGear = DIGITAL_REWARDS_CATALOG.map((g) => ({ ...g }));
+          parsed.digitalGear = loadedDigitalCatalog.map((g) => ({ ...g }));
         }
 
         if (Array.isArray(parsed.realLifeRewards)) {
@@ -1413,9 +1464,9 @@ class Store {
         parsed.parentCustomWeapons = parsed.parentCustomWeapons.filter(item => item && !deletedInSave.has(item.id));
         parsed.parentCustomWeapons.forEach(item => {
           if (item && item.id) {
-            const inCatalog = DIGITAL_REWARDS_CATALOG.some(w => w.id === item.id);
-            if (!inCatalog) {
-              DIGITAL_REWARDS_CATALOG.unshift(item);
+            const cat = getCatalog('digitalRewardsCatalog')?.DIGITAL_REWARDS_CATALOG;
+            if (Array.isArray(cat) && !cat.some(w => w.id === item.id)) {
+              cat.unshift(item);
             }
             if (parsed.digitalGear && Array.isArray(parsed.digitalGear)) {
               const inDigital = parsed.digitalGear.some(g => g.id === item.id);
@@ -1476,9 +1527,9 @@ class Store {
         parsed.parentCustomFood = parsed.parentCustomFood.filter(item => item && !deletedInSave.has(item.id));
         parsed.parentCustomFood.forEach(item => {
           if (item && item.id) {
-            const inCatalog = DIGITAL_REWARDS_CATALOG.some(w => w.id === item.id);
-            if (!inCatalog) {
-              DIGITAL_REWARDS_CATALOG.unshift(item);
+            const cat = getCatalog('digitalRewardsCatalog')?.DIGITAL_REWARDS_CATALOG;
+            if (Array.isArray(cat) && !cat.some(w => w.id === item.id)) {
+              cat.unshift(item);
             }
             if (parsed.digitalGear && Array.isArray(parsed.digitalGear)) {
               const inDigital = parsed.digitalGear.some(g => g.id === item.id);
@@ -1672,13 +1723,11 @@ class Store {
           parsed.gameMasteryMap = {};
         }
         if (!parsed.bedtimeSanctuaryState) {
-          parsed.bedtimeSanctuaryState = { ...defaultState.bedtimeSanctuaryState };
+          parsed.bedtimeSanctuaryState = createDefaultBedtimeSanctuaryState();
         } else {
-          parsed.bedtimeSanctuaryState = {
-            ...defaultState.bedtimeSanctuaryState,
-            ...parsed.bedtimeSanctuaryState
-          };
+          parsed.bedtimeSanctuaryState = this._normalizeBedtimeSanctuarySession(parsed.bedtimeSanctuaryState);
         }
+        this._loadBedtimeSessions(parsed);
         if (!parsed.bedtimeStoryLibrary || !Array.isArray(parsed.bedtimeStoryLibrary)) {
           parsed.bedtimeStoryLibrary = [];
         }
@@ -2240,7 +2289,21 @@ class Store {
     return normalized;
   }
 
-  _ensureHeroJourneyFields(hero, legacyState = null) {
+  // Furniture a kid bought out of the old shared HQ, read from its furnitureOwners
+  // map, so a brother or sister keeps what they paid for when the shared HQ moves
+  // to heroes[0] (the old household-wide HQ only ever had one unlocked list).
+  _legacyFurnitureOwnedBy(heroId, legacyHq) {
+    if (!heroId || !legacyHq || typeof legacyHq !== 'object') return [];
+    const owners = (legacyHq.furnitureOwners && typeof legacyHq.furnitureOwners === 'object')
+      ? legacyHq.furnitureOwners
+      : {};
+    const unlocked = new Set(Array.isArray(legacyHq.unlockedFurnitureIds) ? legacyHq.unlockedFurnitureIds : []);
+    return Object.entries(owners)
+      .filter(([itemId, owner]) => itemId && owner === heroId && (unlocked.size === 0 || unlocked.has(itemId)))
+      .map(([itemId]) => itemId);
+  }
+
+  _ensureHeroJourneyFields(hero, legacyState = null, householdState = null) {
     if (!hero || typeof hero !== 'object') return hero;
 
     hero.worldMapProgress = this._normalizeHeroWorldMapProgress(
@@ -2248,12 +2311,19 @@ class Store {
       legacyState?.worldAdventureMap || null
     );
 
+    const hadHeroHQ = Boolean(hero.heroHQ && typeof hero.heroHQ === 'object' && !Array.isArray(hero.heroHQ));
     hero.heroHQ = this._normalizeHeroHQRecord(
       hero.heroHQ,
       legacyState?.heroHQ || null,
       hero.featuredTrophyIds,
       hero.hq || null
     );
+    if (!hadHeroHQ && !legacyState && householdState?.heroHQ) {
+      const owned = this._legacyFurnitureOwnedBy(hero.id, householdState.heroHQ);
+      if (owned.length > 0) {
+        hero.heroHQ.unlockedFurnitureIds = Array.from(new Set([...hero.heroHQ.unlockedFurnitureIds, ...owned]));
+      }
+    }
     if (Array.isArray(hero.featuredTrophyIds) && hero.featuredTrophyIds.length > 0) {
       hero.heroHQ.featuredTrophyIds = [...hero.featuredTrophyIds];
     }
@@ -2473,7 +2543,7 @@ class Store {
       stateObj.digitalGear = [];
     }
     stateObj.digitalGear = stateObj.digitalGear.filter((d) => d && d.id && !deletedSet.has(d.id));
-    DIGITAL_REWARDS_CATALOG.forEach((catItem) => {
+    getDigitalRewardsCatalog().forEach((catItem) => {
       if (!catItem || !catItem.id || deletedSet.has(catItem.id)) return;
       const existingIdx = stateObj.digitalGear.findIndex((d) => d.id === catItem.id);
       if (existingIdx === -1) {
@@ -2561,7 +2631,7 @@ class Store {
     if (Array.isArray(stateObj.heroes)) {
       stateObj.heroes.forEach((h, idx) => {
         this._ensureHeroHygieneFields(h, idx === 0 ? stateObj : null);
-        this._ensureHeroJourneyFields(h, idx === 0 ? stateObj : null);
+        this._ensureHeroJourneyFields(h, idx === 0 ? stateObj : null, stateObj);
       });
     }
     if (stateObj.selectedHero) {
@@ -2569,7 +2639,7 @@ class Store {
         ? stateObj.heroes.findIndex((h) => h && h.id === stateObj.selectedHero.id)
         : -1;
       this._ensureHeroHygieneFields(stateObj.selectedHero, heroIdx <= 0 ? stateObj : null);
-      this._ensureHeroJourneyFields(stateObj.selectedHero, heroIdx <= 0 ? stateObj : null);
+      this._ensureHeroJourneyFields(stateObj.selectedHero, heroIdx <= 0 ? stateObj : null, stateObj);
     }
     this._stripLegacyWorldMapFlags(stateObj);
 
@@ -2792,6 +2862,59 @@ class Store {
         targetState.selectedAdventureGameId = viewState.selectedAdventureGameId;
       }
     } catch (e) {}
+  }
+
+  _normalizeBedtimeSanctuarySession(raw = null) {
+    const base = createDefaultBedtimeSanctuaryState();
+    if (!raw || typeof raw !== 'object') return base;
+    const merged = { ...base, ...raw };
+    if (merged.autoReadMode === undefined) merged.autoReadMode = true;
+    if (merged.bedtimeVoicePetId === undefined) merged.bedtimeVoicePetId = null;
+    if (!merged.selectedRealmId || typeof merged.selectedRealmId !== 'string') {
+      merged.selectedRealmId = 'space';
+    }
+    return merged;
+  }
+
+  _persistBedtimeSessions() {
+    if (typeof localStorage === 'undefined') return;
+    try {
+      const map = this._bedtimeSanctuaryByHero && typeof this._bedtimeSanctuaryByHero === 'object'
+        ? this._bedtimeSanctuaryByHero
+        : {};
+      localStorage.setItem(BEDTIME_SESSIONS_STORAGE_KEY, JSON.stringify(map));
+    } catch (e) {
+      console.warn('Could not persist local bedtime sessions:', e);
+    }
+  }
+
+  _loadBedtimeSessions(targetState) {
+    this._bedtimeSanctuaryByHero = {};
+    const activeHeroId = targetState?.selectedHero?.id || targetState?.heroes?.[0]?.id || '__default__';
+    if (typeof localStorage !== 'undefined') {
+      try {
+        const raw = localStorage.getItem(BEDTIME_SESSIONS_STORAGE_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+            for (const [hid, session] of Object.entries(parsed)) {
+              if (!hid || !session || typeof session !== 'object') continue;
+              this._bedtimeSanctuaryByHero[hid] = this._normalizeBedtimeSanctuarySession(session);
+            }
+          }
+        }
+      } catch (e) {
+        console.warn('Could not load local bedtime sessions:', e);
+      }
+    }
+    if (!this._bedtimeSanctuaryByHero[activeHeroId]) {
+      this._bedtimeSanctuaryByHero[activeHeroId] = this._normalizeBedtimeSanctuarySession(
+        targetState?.bedtimeSanctuaryState
+      );
+    }
+    if (targetState && typeof targetState === 'object') {
+      targetState.bedtimeSanctuaryState = this._bedtimeSanctuaryByHero[activeHeroId];
+    }
   }
 
   _serializeStateForLocalStorage(stateObj = this.state, { alreadySlimmed = false } = {}) {
@@ -3238,6 +3361,12 @@ class Store {
       Sound.click();
       this._persistViewState();
       this.notify();
+      if (
+        (this.state.isAuthenticated && this.state.isHouseholdConfigured) ||
+        ['dance_party', 'battle', 'adventures_map', 'fridge'].includes(targetView)
+      ) {
+        trackViewPageViewLazy(targetView);
+      }
       if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
         window.scrollTo({ top: 0, behavior: getScrollBehavior() });
       }
@@ -3281,9 +3410,10 @@ class Store {
 
   getAllPets() {
     const customPets = mergeCustomPets(this.state.pets, this.state.customPets);
+    const builtInPets = getPetsDatabase();
     if (
       Array.isArray(this.state.pets) &&
-      this.state.pets.length === PETS_DATABASE.length + customPets.length &&
+      this.state.pets.length === builtInPets.length + customPets.length &&
       customPets.every((cp) => this.state.pets.some((p) => p === cp))
     ) {
       return this.state.pets;
@@ -3293,7 +3423,7 @@ class Store {
 
   getPet(id) {
     if (id === undefined || id === null) return this.getActivePet();
-    const petData = resolvePet(this.getAllPets(), id) || PETS_DATABASE[0];
+    const petData = resolvePet(this.getAllPets(), id) || getPetsDatabase()[0];
     const level = this.getPetLevel(petData.id);
     const xp = this.getPetXp(petData.id);
     const levelData = getPetLevelData(level);
@@ -3306,7 +3436,7 @@ class Store {
   getActivePet() {
     const hero = this.state.selectedHero;
     const petId = hero?.activePetId || '1';
-    const petData = resolvePet(this.getAllPets(), petId) || PETS_DATABASE[0];
+    const petData = resolvePet(this.getAllPets(), petId) || getPetsDatabase()[0];
     const level = this.getPetLevel(petData.id);
     const xp = this.getPetXp(petData.id);
     const levelData = getPetLevelData(level);
@@ -3571,7 +3701,7 @@ class Store {
     }
     // Only a built-in catalog pet, by its exact id, can be bought: an unknown id
     // would otherwise be charged for and then resolve to Rex.
-    if (!PETS_DATABASE.some((p) => String(p.id) === id)) {
+    if (!getPetsDatabase().some((p) => String(p.id) === id)) {
       Sound.hit();
       return false;
     }
@@ -4302,6 +4432,12 @@ class Store {
     return getHouseholdDayFormatter(tz).format(d);
   }
 
+  isJourneyWaypointCompletedToday(waypointId, heroId = null) {
+    const kidId = heroId || this.state.selectedHero?.id || 'hero_1';
+    const todayStr = this.householdDayKey();
+    return isJourneyWaypointCompletedToday(this, waypointId, kidId, todayStr);
+  }
+
   // A habit or chore pays out at most once per household day per kid (alias
   // groups count as one). A parent's "Needs Redo" reopens it for that day.
   hasTaskPaidOutToday(taskId, heroId = null) {
@@ -4617,6 +4753,14 @@ class Store {
     this.addXP(finalXP);
     this.addPetSparks(currentHero.activePetId, sparksEarned);
     this.awardTaskCareSynergy(habit.id, 'habit');
+    recordJourneyCompletion(this, {
+      heroId,
+      kind: 'habit',
+      taskId: habit.id,
+      title: habit.title,
+      zone: 'Habit Islands',
+      boostExpedition: false
+    });
     this.checkAndAwardHabitBounties(habit.id, currentHero);
     Sound.coin();
     Sound.fanfare();
@@ -4786,6 +4930,14 @@ class Store {
     this.addXP(finalXP);
     this.addPetSparks(currentHero.activePetId, sparksEarned);
     this.awardTaskCareSynergy(task.id, 'task');
+    recordJourneyCompletion(this, {
+      heroId,
+      kind: 'task',
+      taskId: task.id,
+      title: task.title,
+      zone: 'Task Forest',
+      boostExpedition: false
+    });
     Sound.coin();
     Sound.fanfare();
     this.celebrate('confetti');
@@ -5833,7 +5985,8 @@ class Store {
     const pId = Number(rawPetId) || rawPetId;
     const isAlreadyExploring = activeList.some(e => String(e.petId) === String(pId));
     if (!isAlreadyExploring && activeList.length < maxSlots) {
-      const pet = this.state.pets.find(p => String(p.id) === String(pId)) || PETS_DATABASE.find(p => String(p.id) === String(pId)) || this.state.pets[0] || PETS_DATABASE[0];
+      const builtInPets = getPetsDatabase();
+      const pet = this.state.pets.find(p => String(p.id) === String(pId)) || builtInPets.find(p => String(p.id) === String(pId)) || this.state.pets[0] || builtInPets[0];
       const biome = getExpeditionBiome(biomeId);
       const affinity = calculateExpeditionAffinity(pet, biomeId);
 
@@ -6290,6 +6443,18 @@ class Store {
     currentHero.coins += coins;
     this.addXP(xp);
     this.awardTaskCareSynergy(quest.id, 'ai_quest');
+    recordJourneyCompletion(this, {
+      heroId,
+      kind: 'ai_quest',
+      taskId: quest.id,
+      choreKey: quest.choreKey || null,
+      title: quest.title,
+      targetAction: quest.targetAction || '',
+      description: quest.description || '',
+      category: quest.category || '',
+      zone: 'AI Spark Quests',
+      boostExpedition: false
+    });
     Sound.coin();
     Sound.fanfare();
 
@@ -7057,11 +7222,14 @@ class Store {
       this.state.digitalGear.unshift(weapon);
     }
 
-    const catIdx = DIGITAL_REWARDS_CATALOG.findIndex(w => w.id === weapon.id);
-    if (catIdx >= 0) {
-      DIGITAL_REWARDS_CATALOG[catIdx] = weapon;
-    } else {
-      DIGITAL_REWARDS_CATALOG.unshift(weapon);
+    const digitalCatalog = getCatalog('digitalRewardsCatalog')?.DIGITAL_REWARDS_CATALOG;
+    if (Array.isArray(digitalCatalog)) {
+      const catIdx = digitalCatalog.findIndex(w => w.id === weapon.id);
+      if (catIdx >= 0) {
+        digitalCatalog[catIdx] = weapon;
+      } else {
+        digitalCatalog.unshift(weapon);
+      }
     }
 
     // Handle delivery channels
@@ -7130,9 +7298,12 @@ class Store {
     if (this.state.digitalGear) {
       this.state.digitalGear = this.state.digitalGear.filter(w => w.id !== weaponId);
     }
-    const catIdx = DIGITAL_REWARDS_CATALOG.findIndex(w => w.id === weaponId);
-    if (catIdx >= 0) {
-      DIGITAL_REWARDS_CATALOG.splice(catIdx, 1);
+    const digitalCatalog = getCatalog('digitalRewardsCatalog')?.DIGITAL_REWARDS_CATALOG;
+    if (Array.isArray(digitalCatalog)) {
+      const catIdx = digitalCatalog.findIndex(w => w.id === weaponId);
+      if (catIdx >= 0) {
+        digitalCatalog.splice(catIdx, 1);
+      }
     }
 
     // Global Cascade Purge: remove from all hero inventories and reset equipped slot
@@ -7286,9 +7457,12 @@ class Store {
     if (this.state.digitalGear) {
       this.state.digitalGear = this.state.digitalGear.filter(g => g.id !== gearId);
     }
-    const catIdx = DIGITAL_REWARDS_CATALOG.findIndex(g => g.id === gearId);
-    if (catIdx >= 0) {
-      DIGITAL_REWARDS_CATALOG.splice(catIdx, 1);
+    const digitalCatalog = getCatalog('digitalRewardsCatalog')?.DIGITAL_REWARDS_CATALOG;
+    if (Array.isArray(digitalCatalog)) {
+      const catIdx = digitalCatalog.findIndex(g => g.id === gearId);
+      if (catIdx >= 0) {
+        digitalCatalog.splice(catIdx, 1);
+      }
     }
 
     // Global Cascade Purge: remove from all hero inventories and equipped slots
@@ -7578,11 +7752,14 @@ class Store {
       this.state.digitalGear.unshift(food);
     }
 
-    const catIdx = DIGITAL_REWARDS_CATALOG.findIndex(w => w.id === food.id);
-    if (catIdx >= 0) {
-      DIGITAL_REWARDS_CATALOG[catIdx] = food;
-    } else {
-      DIGITAL_REWARDS_CATALOG.unshift(food);
+    const digitalCatalog = getCatalog('digitalRewardsCatalog')?.DIGITAL_REWARDS_CATALOG;
+    if (Array.isArray(digitalCatalog)) {
+      const catIdx = digitalCatalog.findIndex(w => w.id === food.id);
+      if (catIdx >= 0) {
+        digitalCatalog[catIdx] = food;
+      } else {
+        digitalCatalog.unshift(food);
+      }
     }
 
     this.logAction(
@@ -7621,9 +7798,12 @@ class Store {
     if (this.state.digitalGear) {
       this.state.digitalGear = this.state.digitalGear.filter(g => g.id !== foodId);
     }
-    const catIdx = DIGITAL_REWARDS_CATALOG.findIndex(w => w.id === foodId);
-    if (catIdx >= 0) {
-      DIGITAL_REWARDS_CATALOG.splice(catIdx, 1);
+    const digitalCatalog = getCatalog('digitalRewardsCatalog')?.DIGITAL_REWARDS_CATALOG;
+    if (Array.isArray(digitalCatalog)) {
+      const catIdx = digitalCatalog.findIndex(w => w.id === foodId);
+      if (catIdx >= 0) {
+        digitalCatalog.splice(catIdx, 1);
+      }
     }
 
     // Global Cascade Purge: remove from all hero consumables and inventories
@@ -7970,7 +8150,7 @@ class Store {
       origin: { y: 0.7 }
     });
 
-    const pet = this.state.pets.find(p => p.id === id) || PETS_DATABASE.find(p => p.id === id);
+    const pet = this.state.pets.find(p => p.id === id) || getPetsDatabase().find(p => p.id === id);
     this.logAction(
       `${hero.name} fed ${pet?.name || 'companion'} a snack`,
       `+25 Fullness, +15 Joy, +10 Training XP ⚡`
@@ -8129,8 +8309,9 @@ class Store {
 
     // Mystery Surprise Unboxing: Pet arrives in a Glowing Mystic Egg only for new milestone unlocks!
     if (type !== 'switch' && !isAlreadyUnlocked) {
-      const allPets = this.state.pets || PETS_DATABASE;
-      const pet = allPets.find(p => String(p.id) === pId || p.key === pId) || getPetById(pId) || PETS_DATABASE[0];
+      const builtInPets = getPetsDatabase();
+      const allPets = this.state.pets || builtInPets;
+      const pet = allPets.find(p => String(p.id) === pId || p.key === pId) || getPetById(pId) || builtInPets[0];
       this.openMysterySurprise({
         type: 'egg',
         title: `${pet?.name || 'Companion'} Hatched!`,
@@ -8207,8 +8388,9 @@ class Store {
       this.state.heroes[heroIdx].unlockedPetIds = [...hero.unlockedPetIds];
     }
 
-    const allPets = this.state.pets || PETS_DATABASE;
-    const pet = allPets.find(p => String(p.id) === pId || p.key === pId) || getPetById(pId) || PETS_DATABASE[0];
+    const builtInPets = getPetsDatabase();
+    const allPets = this.state.pets || builtInPets;
+    const pet = allPets.find(p => String(p.id) === pId || p.key === pId) || getPetById(pId) || builtInPets[0];
     Sound.fanfare();
     confetti({ particleCount: 100, spread: 80, origin: { y: 0.5 } });
     this.showReward(
@@ -8333,7 +8515,7 @@ class Store {
       ? eqGear
       : (eqGear && typeof eqGear === 'object' ? Object.values(eqGear) : []);
     const catalogById = new Map();
-    [...(this.state.digitalGear || []), ...DIGITAL_REWARDS_CATALOG].forEach((item) => {
+    [...(this.state.digitalGear || []), ...getDigitalRewardsCatalog()].forEach((item) => {
       if (item && item.id && Number(item.shieldDurationBonusSec) > 0 && !catalogById.has(item.id)) {
         catalogById.set(item.id, item);
       }
@@ -8406,7 +8588,7 @@ class Store {
       ...(typeof this.getParentCustomFood === 'function' ? this.getParentCustomFood() : [])
     ];
     const item = (this.state.digitalGear || []).find(byId) ||
-      DIGITAL_REWARDS_CATALOG.find(byId) ||
+      getDigitalRewardsCatalog().find(byId) ||
       _getThreeDAssets().find(byId) ||
       parentItems.find(byId) ||
       null;
@@ -9809,6 +9991,15 @@ class Store {
       status: 'pending'
     });
 
+    recordJourneyCompletion(this, {
+      heroId: currentHero.id,
+      kind: 'learning',
+      taskId: gameId,
+      title: game.title,
+      zone: 'Adventure Learning Games',
+      boostExpedition: true
+    });
+
     this.logAction(
       `${currentHero.name} mastered ${game.realm || game.title} (${starsEarned}⭐)`,
       `+${totalCoins} Tokens 🪙 auto-issued, +${totalXP} XP, +${sparksEarned * 2} Training XP ⚡ for ${activePet.name} (${pendingPoints} Points ⭐ pending Parent Approval)`
@@ -10026,6 +10217,14 @@ class Store {
 
   switchHero(heroId) {
     const previousHeroId = this.state.selectedHero?.id || this.state.selectedKidId || null;
+    if (previousHeroId && this.state.bedtimeSanctuaryState && typeof this.state.bedtimeSanctuaryState === 'object') {
+      if (!this._bedtimeSanctuaryByHero || typeof this._bedtimeSanctuaryByHero !== 'object') {
+        this._bedtimeSanctuaryByHero = {};
+      }
+      this._bedtimeSanctuaryByHero[previousHeroId] = this._normalizeBedtimeSanctuarySession(
+        this.state.bedtimeSanctuaryState
+      );
+    }
     // 1. Sync outgoing selectedHero state back into heroes array first
     this.syncSelectedHeroWithHeroes();
 
@@ -10155,9 +10354,11 @@ class Store {
       this.state.inventory = [...this.state.selectedHero.inventory];
       this.state.equippedPetGear = this.state.selectedHero.equippedPetGear;
 
-      // Restore hero-specific AI Spark Quests, Sanctuary Expedition & Journey/Hygiene Mirrors
+      // Restore hero-specific AI Spark Quests, Sanctuary Expedition, Bedtime Session & Journey/Hygiene Mirrors
       this.state.aiQuests = this.getAiQuests(hero.id);
       this._syncSanctuaryExpeditionForHero(this.state.selectedHero);
+      this.state.bedtimeSanctuaryState = this.getBedtimeSanctuaryState(hero.id);
+      this._persistBedtimeSessions();
       this.syncActiveHeroMirrorsToState();
 
       if (didChangeHero) {
@@ -10751,16 +10952,40 @@ class Store {
   }
 
   // Which companion voice reads bedtime stories ('' / null = the kid's active pet).
-  // A parent setting (parentSettings.bedtimeNarratorPetId); older data kept it in
-  // bedtimeSanctuaryState, which a kid's bedtime routine also saves.
-  getBedtimeNarratorPetId() {
+  // Stored per hero in parentSettings.bedtimeNarratorPetIdByHero[heroId] (per-key stamped),
+  // falling back to legacy household-wide parentSettings.bedtimeNarratorPetId and older
+  // bedtimeSanctuaryState.bedtimeVoicePetId when no per-child entry exists.
+  getBedtimeNarratorPetId(heroId = null) {
+    const targetHeroId = heroId || this.state.selectedHero?.id || null;
     const ps = this.state.parentSettings || {};
-    if (Object.prototype.hasOwnProperty.call(ps, 'bedtimeNarratorPetId')) return ps.bedtimeNarratorPetId || null;
-    return this.state.bedtimeSanctuaryState?.bedtimeVoicePetId || null;
+    const byHero = ps.bedtimeNarratorPetIdByHero;
+    if (
+      targetHeroId &&
+      byHero &&
+      typeof byHero === 'object' &&
+      Object.prototype.hasOwnProperty.call(byHero, targetHeroId)
+    ) {
+      return byHero[targetHeroId] || null;
+    }
+    if (Object.prototype.hasOwnProperty.call(ps, 'bedtimeNarratorPetId')) {
+      return ps.bedtimeNarratorPetId || null;
+    }
+    const sanctuary = targetHeroId
+      ? this.getBedtimeSanctuaryState(targetHeroId)
+      : this.state.bedtimeSanctuaryState;
+    return sanctuary?.bedtimeVoicePetId || null;
   }
 
-  setBedtimeNarratorPetId(petId) {
-    this.updateParentSettings({ bedtimeNarratorPetId: petId ? String(petId) : null });
+  setBedtimeNarratorPetId(petId, heroId = null) {
+    const targetHeroId = heroId || this.state.selectedHero?.id || null;
+    const normalized = petId ? String(petId) : null;
+    if (targetHeroId) {
+      const all = { ...(this.state.parentSettings?.bedtimeNarratorPetIdByHero || {}) };
+      all[targetHeroId] = normalized;
+      this.updateParentSettings({ bedtimeNarratorPetIdByHero: all });
+      return;
+    }
+    this.updateParentSettings({ bedtimeNarratorPetId: normalized });
   }
 
   // Auto-Wake Rex in Easy Mode quests (parentSettings.rexAutoWake; older data: liveRex.autoListenInQuests).
@@ -11138,7 +11363,17 @@ class Store {
   }
 
   setHouseholdSetupStep(step) {
+    const previousStep = this.state.householdSetupStep || 'auth';
     this.state.householdSetupStep = step;
+    if (previousStep !== step) {
+      trackEventLazy('onboarding_step_changed', {
+        step,
+        previous_step: previousStep
+      });
+    }
+    if (step && step !== 'ready') {
+      syncOnboardingRouteLazy(step);
+    }
     this.notify();
   }
 
@@ -11234,7 +11469,7 @@ class Store {
     const resolvedBookLevel = readingLevelToBookLevel(safeReadingLevel);
     const safeFocusHabits = sanitizeFocusHabits(focusHabits);
     const safeInterests = sanitizeInterests(interests);
-    const resolvedPetId = petId ? String(petId) : (hasCompletedOnboarding ? String(PETS_DATABASE[0]?.id || '1') : null);
+    const resolvedPetId = petId ? String(petId) : (hasCompletedOnboarding ? String(getPetsDatabase()[0]?.id || '1') : null);
     return {
       id,
       name: (name || 'Little Hero').trim() || 'Little Hero',
@@ -11382,7 +11617,7 @@ class Store {
     const safeInterests = sanitizeInterests(interests);
     const safePetId = hasExplicitPet
       ? String(petId)
-      : (isUnifiedSetupComplete ? String(PETS_DATABASE[0]?.id || '1') : null);
+      : (isUnifiedSetupComplete ? String(getPetsDatabase()[0]?.id || '1') : null);
     const tierConfigured = Boolean(gameDifficulty !== undefined || isUnifiedSetupComplete);
 
     const heroPalette = ['#2ecc71', '#38bdf8', '#f59e0b', '#a855f7'];
@@ -11404,6 +11639,7 @@ class Store {
     );
 
     const primaryChildName = createdHeroes[0]?.name || 'Hero';
+    const isVerifiedOwnerEmail = Boolean(ownerRecord.email && user?.emailVerified === true);
 
     this.state.household = {
       syncCode: randomCode,
@@ -11412,7 +11648,7 @@ class Store {
       lastSync: 'Cloud Connected',
       parents: [ownerRecord],
       parentUids: [ownerRecord.uid],
-      parentEmails: ownerRecord.email ? [ownerRecord.email] : [],
+      parentEmails: isVerifiedOwnerEmail ? [ownerRecord.email] : [],
       parentUser: user || ownerRecord,
       onboardingStage: 'first_quest'
     };
@@ -11540,6 +11776,15 @@ class Store {
       this.syncService.pushStateToCloud(true);
     }
 
+    trackEventLazy('onboarding_completed', {
+      step: 'ready',
+      previous_step: 'create',
+      method: 'create_household',
+      outcome: 'success',
+      view: 'dashboard'
+    });
+    trackViewPageViewLazy('dashboard');
+
     this.notify();
     return {
       success: true,
@@ -11556,6 +11801,12 @@ class Store {
   async joinExistingHousehold(syncCode, inviteToken = '') {
     const cleanCode = (syncCode || '').trim().replace(/\s+/g, '').toUpperCase();
     if (!cleanCode || cleanCode.length < 4) {
+      trackEventLazy('onboarding_join_failed', {
+        step: 'join',
+        method: 'sync_code',
+        outcome: 'error',
+        error_code: 'invalid_sync_code'
+      });
       return {
         success: false,
         code: 'INVALID_CODE',
@@ -11572,6 +11823,12 @@ class Store {
     }
 
     if (!this.syncService || typeof this.syncService.joinHousehold !== 'function') {
+      trackEventLazy('onboarding_join_failed', {
+        step: 'join',
+        method: 'sync_code',
+        outcome: 'error',
+        error_code: 'sync_service_unavailable'
+      });
       return {
         success: false,
         code: 'OFFLINE',
@@ -11581,6 +11838,12 @@ class Store {
 
     const joinRes = await this.syncService.joinHousehold(cleanCode, { requireExisting: true, inviteToken });
     if (!joinRes || joinRes.success !== true || joinRes.isNew === true) {
+      trackEventLazy('onboarding_join_failed', {
+        step: 'join',
+        method: 'sync_code',
+        outcome: 'error',
+        error_code: joinRes?.errorCode || joinRes?.code || 'household_not_found'
+      });
       return {
         success: false,
         code: joinRes?.code || ((joinRes?.notFound || joinRes?.isNew) ? 'NOT_FOUND' : 'JOIN_FAILED'),
@@ -11634,6 +11897,14 @@ class Store {
     }
 
     this.saveState(true);
+    trackEventLazy('onboarding_completed', {
+      step: 'ready',
+      previous_step: 'join',
+      method: 'sync_code',
+      outcome: 'success',
+      view: 'dashboard'
+    });
+    trackViewPageViewLazy('dashboard');
     this.notify();
     return { success: true, householdName: joinRes.householdName || this.state.household.name || cleanCode };
   }
@@ -11674,7 +11945,9 @@ class Store {
         localStorage.setItem(STORAGE_KEY, serialized);
         this._lastKnownStorageRaw = serialized;
         localStorage.removeItem(VIEW_STATE_STORAGE_KEY);
+        localStorage.removeItem(BEDTIME_SESSIONS_STORAGE_KEY);
       }
+      this._bedtimeSanctuaryByHero = {};
     } catch (e) {
       console.warn('Could not save revoked state:', e);
     }
@@ -11774,8 +12047,10 @@ class Store {
       if (typeof localStorage !== 'undefined') {
         localStorage.removeItem(STORAGE_KEY);
         localStorage.removeItem(VIEW_STATE_STORAGE_KEY);
+        localStorage.removeItem(BEDTIME_SESSIONS_STORAGE_KEY);
         this._lastKnownStorageRaw = null;
       }
+      this._bedtimeSanctuaryByHero = {};
     } catch (e) {
       console.warn('Could not remove storage on signout:', e);
     }
@@ -11854,8 +12129,10 @@ class Store {
         // Household fields are merged explicitly in Section 1 below so local-only
         // fields (parentUser) and monotonic onboardingStage are never clobbered.
         'household',
-        // The story being read belongs to this device; older builds still push theirs.
+        // The story being read and bedtime sanctuary draft belong to this device;
+        // older builds still push theirs in stateSnapshot.
         'activeBedtimeStory',
+        'bedtimeSanctuaryState',
         // A live AR Toothbrush Battle is single-device and second-to-second (HP,
         // countdown, victory modal); a wholesale overwrite here would reset or
         // clobber an in-progress battle from a stale/foreign snapshot. The
@@ -12733,7 +13010,17 @@ class Store {
         primaryHero.heroHQ = {
           themeId: curHQ.themeId !== 'dino_treehouse' ? curHQ.themeId : migratedHQ.themeId,
           isNightMode: curHQ.isNightMode || migratedHQ.isNightMode,
-          equippedFurniture: { ...migratedHQ.equippedFurniture, ...curHQ.equippedFurniture },
+          // Both sides are normalized with the starter pieces in every slot, so a
+          // slot this device never changed must not hide the cloud's arrangement.
+          equippedFurniture: (() => {
+            const out = { ...migratedHQ.equippedFurniture };
+            Object.entries(curHQ.equippedFurniture || {}).forEach(([slot, itemId]) => {
+              if (itemId && (itemId !== DEFAULT_HERO_HQ_EQUIPPED_FURNITURE[slot] || out[slot] === undefined)) {
+                out[slot] = itemId;
+              }
+            });
+            return out;
+          })(),
           unlockedFurnitureIds: Array.from(new Set([...curHQ.unlockedFurnitureIds, ...migratedHQ.unlockedFurnitureIds])),
           featuredTrophyIds: Array.from(new Set([...(curHQ.featuredTrophyIds || []), ...(migratedHQ.featuredTrophyIds || [])]))
         };
@@ -12805,6 +13092,23 @@ class Store {
         this.state.selectedHero.unlockedArtifacts = cloneJourneyValue(primaryHero.unlockedArtifacts);
         this.state.selectedHero.gameMasteryMap = cloneJourneyValue(primaryHero.gameMasteryMap);
       }
+    }
+    // Brothers and sisters keep the furniture they bought out of the old shared HQ
+    // (recorded in its furnitureOwners map) when the cloud has no HQ of their own yet.
+    if (cloudData.heroHQ && typeof cloudData.heroHQ === 'object' && Array.isArray(this.state.heroes)) {
+      this.state.heroes.forEach((h, idx) => {
+        if (idx === 0 || !h || !h.id) return;
+        const cloudH = incomingHeroes.find((c) => c && c.id === h.id);
+        if (cloudH?.heroHQ || cloudH?.hq) return;
+        const owned = this._legacyFurnitureOwnedBy(h.id, cloudData.heroHQ);
+        if (owned.length === 0) return;
+        this._ensureHeroJourneyFields(h);
+        h.heroHQ.unlockedFurnitureIds = Array.from(new Set([...h.heroHQ.unlockedFurnitureIds, ...owned]));
+        if (this.state.selectedHero?.id === h.id) {
+          this._ensureHeroJourneyFields(this.state.selectedHero);
+          this.state.selectedHero.heroHQ.unlockedFurnitureIds = [...h.heroHQ.unlockedFurnitureIds];
+        }
+      });
     }
     if (cloudData.heroHQ?.furnitureOwners && typeof cloudData.heroHQ.furnitureOwners === 'object') {
       if (!this.state.heroHQ) this.state.heroHQ = cloneJourneyValue(defaultState.heroHQ);
@@ -12904,7 +13208,7 @@ class Store {
       });
       const defaultIds = new Set();
       const mergedGear = [];
-      DIGITAL_REWARDS_CATALOG.forEach((catItem) => {
+      getDigitalRewardsCatalog().forEach((catItem) => {
         if (!catItem || !catItem.id || deletedCustomItemIdsSet.has(catItem.id)) return;
         defaultIds.add(catItem.id);
         const override = cloudById.get(catItem.id);
@@ -12917,7 +13221,7 @@ class Store {
       this.state.digitalGear = [...mergedGear, ...extraCloudItems];
     } else if (Array.isArray(this.state.digitalGear)) {
       this.state.digitalGear = this.state.digitalGear.filter(d => d && !deletedCustomItemIdsSet.has(d.id));
-      DIGITAL_REWARDS_CATALOG.forEach((catItem) => {
+      getDigitalRewardsCatalog().forEach((catItem) => {
         if (catItem && catItem.id && !deletedCustomItemIdsSet.has(catItem.id) && !this.state.digitalGear.some(d => d.id === catItem.id)) {
           this.state.digitalGear.push({ ...catItem });
         }
@@ -12925,18 +13229,23 @@ class Store {
     }
 
     // Prune tombstoned custom items from in-memory DIGITAL_REWARDS_CATALOG
-    for (let i = DIGITAL_REWARDS_CATALOG.length - 1; i >= 0; i--) {
-      if (deletedCustomItemIdsSet.has(DIGITAL_REWARDS_CATALOG[i]?.id)) {
-        DIGITAL_REWARDS_CATALOG.splice(i, 1);
+    const loadedDigitalCatalog = getCatalog('digitalRewardsCatalog')?.DIGITAL_REWARDS_CATALOG;
+    if (Array.isArray(loadedDigitalCatalog)) {
+      for (let i = loadedDigitalCatalog.length - 1; i >= 0; i--) {
+        if (deletedCustomItemIdsSet.has(loadedDigitalCatalog[i]?.id)) {
+          loadedDigitalCatalog.splice(i, 1);
+        }
       }
     }
     if (cloudData.parentCustomWeapons && Array.isArray(cloudData.parentCustomWeapons)) {
       this.state.parentCustomWeapons = cloudData.parentCustomWeapons.filter(w => w && !deletedCustomItemIdsSet.has(w.id));
-      this.state.parentCustomWeapons.forEach(w => {
-        if (w && w.id && !DIGITAL_REWARDS_CATALOG.some(cat => cat.id === w.id)) {
-          DIGITAL_REWARDS_CATALOG.unshift(w);
-        }
-      });
+      if (Array.isArray(loadedDigitalCatalog)) {
+        this.state.parentCustomWeapons.forEach(w => {
+          if (w && w.id && !loadedDigitalCatalog.some(cat => cat.id === w.id)) {
+            loadedDigitalCatalog.unshift(w);
+          }
+        });
+      }
     } else if (Array.isArray(this.state.parentCustomWeapons)) {
       this.state.parentCustomWeapons = this.state.parentCustomWeapons.filter(w => w && !deletedCustomItemIdsSet.has(w.id));
     } else {
@@ -12946,8 +13255,8 @@ class Store {
       this.state.parentCustomGear = cloudData.parentCustomGear.filter(g => g && !deletedCustomItemIdsSet.has(g.id));
       const _petGearCat = _getPetGearCatalog();
       this.state.parentCustomGear.forEach(g => {
-        if (g && g.id && !DIGITAL_REWARDS_CATALOG.some(cat => cat.id === g.id)) {
-          DIGITAL_REWARDS_CATALOG.unshift(g);
+        if (Array.isArray(loadedDigitalCatalog) && g && g.id && !loadedDigitalCatalog.some(cat => cat.id === g.id)) {
+          loadedDigitalCatalog.unshift(g);
         }
         if (g && g.id && g.socket && _petGearCat[g.socket] && !_petGearCat[g.socket].some(cat => cat.id === g.id)) {
           _petGearCat[g.socket].unshift(g);
@@ -12960,11 +13269,13 @@ class Store {
     }
     if (cloudData.parentCustomFood && Array.isArray(cloudData.parentCustomFood)) {
       this.state.parentCustomFood = cloudData.parentCustomFood.filter(f => f && !deletedCustomItemIdsSet.has(f.id));
-      this.state.parentCustomFood.forEach(f => {
-        if (f && f.id && !DIGITAL_REWARDS_CATALOG.some(cat => cat.id === f.id)) {
-          DIGITAL_REWARDS_CATALOG.unshift(f);
-        }
-      });
+      if (Array.isArray(loadedDigitalCatalog)) {
+        this.state.parentCustomFood.forEach(f => {
+          if (f && f.id && !loadedDigitalCatalog.some(cat => cat.id === f.id)) {
+            loadedDigitalCatalog.unshift(f);
+          }
+        });
+      }
     } else if (Array.isArray(this.state.parentCustomFood)) {
       this.state.parentCustomFood = this.state.parentCustomFood.filter(f => f && !deletedCustomItemIdsSet.has(f.id));
     } else {
@@ -14178,7 +14489,7 @@ class Store {
   // Every feedable item: the 4 built-in SANCTUARY_TREATS plus any
   // parent-published AI food packs.
   getAllFeedableTreats() {
-    return [...SANCTUARY_TREATS, ...this.getParentCustomFood()];
+    return [...getSanctuaryTreats(), ...this.getParentCustomFood()];
   }
 
   getTreatStock(treatId) {
@@ -14237,7 +14548,7 @@ class Store {
   feedPetTreat(petId = null, treatId = 'crunchy_apple') {
     const sanct = this.getPetSanctuaryState();
     const pId = String(petId || this.getActivePet()?.id || '2');
-    const treat = this.getAllFeedableTreats().find(t => t.id === treatId) || SANCTUARY_TREATS[0];
+    const treat = this.getAllFeedableTreats().find(t => t.id === treatId) || getSanctuaryTreats()[0];
 
     // Consumable stock check (the free fallback treat has unlimited stock)
     const hero = this.state.selectedHero;
@@ -15312,6 +15623,17 @@ class Store {
       this.syncHabitPetCare('brush_teeth', 'daily_routine');
     }
 
+    recordJourneyCompletion(this, {
+      heroId,
+      kind: 'waypoint',
+      waypointId: waypoint.id,
+      taskId: waypoint.choreKey,
+      choreKey: waypoint.choreKey,
+      title: waypoint.title,
+      zone: "Today's Path",
+      boostExpedition: true
+    });
+
     this.logAction(
       `${hero.name} completed '${waypoint.title}'`,
       `+${coinsToAward} Tokens 🪙 auto-issued. (${pendingPoints} Points ⭐ pending Parent Approval)`
@@ -15334,43 +15656,92 @@ class Store {
   }
 
   // --- Bedtime AI Storybook Adventure & Bookshelf Library Methods ---
-  getBedtimeSanctuaryState() {
-    if (!this.state.bedtimeSanctuaryState) {
-      this.state.bedtimeSanctuaryState = {
-        currentStep: 1,
-        pajamasCompletedDate: null,
-        selectedMoralId: 'brave_dark',
-        customBedtimeWish: '',
-        narrationMode: 'rex',
-        autoReadMode: true,
-        bedtimeVoicePetId: null
-      };
+  getBedtimeSanctuaryState(heroId = null) {
+    const activeHeroId = this.state?.selectedHero?.id || '__default__';
+    const targetHeroId = heroId || activeHeroId;
+    if (!this._bedtimeSanctuaryByHero || typeof this._bedtimeSanctuaryByHero !== 'object') {
+      this._bedtimeSanctuaryByHero = {};
     }
-    if (this.state.bedtimeSanctuaryState.autoReadMode === undefined) {
-      this.state.bedtimeSanctuaryState.autoReadMode = true;
+    if (!heroId && this.state.bedtimeSanctuaryState === undefined) {
+      this._bedtimeSanctuaryByHero[targetHeroId] = createDefaultBedtimeSanctuaryState();
     }
-    if (this.state.bedtimeSanctuaryState.bedtimeVoicePetId === undefined) {
-      this.state.bedtimeSanctuaryState.bedtimeVoicePetId = null;
+    let session = this._bedtimeSanctuaryByHero[targetHeroId];
+    if (!session || typeof session !== 'object') {
+      session = createDefaultBedtimeSanctuaryState();
+      this._bedtimeSanctuaryByHero[targetHeroId] = session;
+    } else {
+      if (session.autoReadMode === undefined) session.autoReadMode = true;
+      if (session.bedtimeVoicePetId === undefined) session.bedtimeVoicePetId = null;
+      if (!session.selectedRealmId || typeof session.selectedRealmId !== 'string') {
+        session.selectedRealmId = 'space';
+      }
     }
-    return this.state.bedtimeSanctuaryState;
+    if (targetHeroId === activeHeroId) {
+      this.state.bedtimeSanctuaryState = session;
+    }
+    return session;
   }
 
-  updateBedtimeSanctuaryState(partial = {}) {
-    this.state.bedtimeSanctuaryState = {
-      ...this.getBedtimeSanctuaryState(),
+  updateBedtimeSanctuaryState(partial = {}, heroId = null) {
+    const activeHeroId = this.state?.selectedHero?.id || '__default__';
+    const targetHeroId = heroId || activeHeroId;
+    const next = this._normalizeBedtimeSanctuarySession({
+      ...this.getBedtimeSanctuaryState(targetHeroId),
       ...partial
-    };
+    });
+    this._bedtimeSanctuaryByHero[targetHeroId] = next;
+    if (targetHeroId === activeHeroId) {
+      this.state.bedtimeSanctuaryState = next;
+    }
+    this._persistBedtimeSessions();
     this.saveState();
-    return this.state.bedtimeSanctuaryState;
+    return next;
+  }
+
+  isPajamasCompletedToday(heroId = null, nowOrOptions = Date.now()) {
+    const isOptionsObj = nowOrOptions && typeof nowOrOptions === 'object' && !(nowOrOptions instanceof Date);
+    const now = isOptionsObj ? (nowOrOptions.now ?? Date.now()) : nowOrOptions;
+    const snapshot = isOptionsObj ? nowOrOptions.snapshot : null;
+    const targetHeroId = heroId || this.state?.selectedHero?.id || null;
+    const todayKey = this.householdDayKey(now);
+    const todayDateStr = new Date(now).toDateString();
+    const logs = snapshot && typeof snapshot.getCompletionsToday === 'function'
+      ? snapshot.getCompletionsToday(null, true)
+      : (this.state?.taskCompletionLogs || []);
+    const fromSnapshot = Boolean(snapshot && typeof snapshot.getCompletionsToday === 'function');
+    let checkedLatest = false;
+    for (let i = 0; i < logs.length; i++) {
+      const l = logs[i];
+      if (!l || l.taskId !== 'pajamas_tidy') continue;
+      if (!fromSnapshot) {
+        if (targetHeroId && l.heroId !== targetHeroId) continue;
+        if (this.householdDayKey(l.completedAt || l.timestamp) !== todayKey) continue;
+      }
+      if (!checkedLatest) {
+        checkedLatest = true;
+        const isPending = fromSnapshot && typeof snapshot.isPending === 'function'
+          ? snapshot.isPending('pajamas_tidy')
+          : this.isTaskPendingApproval('pajamas_tidy', targetHeroId);
+        if (l.status === 'rejected' && !isPending) {
+          return false;
+        }
+      }
+      if (l.status !== 'rejected') {
+        return true;
+      }
+    }
+    const localSanctuary = this.getBedtimeSanctuaryState(targetHeroId);
+    const localDate = localSanctuary?.pajamasCompletedDate;
+    return Boolean(localDate && (localDate === todayDateStr || localDate === todayKey));
   }
 
   completePajamasTidyStep() {
     const today = new Date().toDateString();
-    const sanctuary = this.getBedtimeSanctuaryState();
+    const hero = this.state.selectedHero;
+    const sanctuary = this.getBedtimeSanctuaryState(hero?.id || null);
     sanctuary.pajamasCompletedDate = today;
     sanctuary.currentStep = 3;
-
-    const hero = this.state.selectedHero;
+    this._persistBedtimeSessions();
     const coinsAwarded = 15;
     const xpAwarded = 10;
     const sparksAwarded = 10;
@@ -15513,7 +15884,7 @@ class Store {
 
     // 3. Active pet companion details from unified pet catalog
     const activePetId = String(hero?.activePetId || '1');
-    const petFromDb = resolvePet(this.getAllPets(), activePetId) || PETS_DATABASE[0];
+    const petFromDb = resolvePet(this.getAllPets(), activePetId) || getPetsDatabase()[0];
 
     const activePet = {
       id: petFromDb?.id || activePetId,
@@ -16260,6 +16631,16 @@ class Store {
     const x = Math.trunc(Number(xp) || 0);
     const hero = this.getSelectedHero() || this.state.selectedHero;
     if (!hero) return null;
+    if (String(sourceKey || '').startsWith('world_')) {
+      recordJourneyCompletion(this, {
+        heroId: hero.id,
+        kind: 'learning',
+        taskId: sourceKey,
+        title: String(sourceKey).replace(/^world_(quiz|read_along)_/, '').replace(/_/g, ' '),
+        zone: 'Adventure Learning Games',
+        boostExpedition: true
+      });
+    }
     if (isLegacyLedger()) {
       if (c > 0) hero.coins = (Number(hero.coins) || 0) + c; // LEGACY_LEDGER
       if (x > 0) hero.xp = (Number(hero.xp) || 0) + x; // LEGACY_LEDGER
@@ -16475,4 +16856,48 @@ onCatalogRegistered('hygieneBosses', (mod) => {
       bosses.unshift(boss);
     }
   });
+});
+
+onCatalogRegistered('petsData', () => {
+  if (!store?.state) return;
+  store.state.pets = buildPetList(store.state.customPets);
+  if (typeof store.notify === 'function') store.notify();
+});
+
+onCatalogRegistered('digitalRewardsCatalog', (mod) => {
+  const catalog = mod?.DIGITAL_REWARDS_CATALOG;
+  if (!Array.isArray(catalog) || !store?.state) return;
+  const deletedSet = new Set(Array.isArray(store.state.deletedCustomItemIds) ? store.state.deletedCustomItemIds : []);
+  if (!Array.isArray(store.state.digitalGear)) {
+    store.state.digitalGear = [];
+  }
+  catalog.forEach((catItem) => {
+    if (!catItem || !catItem.id || deletedSet.has(catItem.id)) return;
+    const existingIdx = store.state.digitalGear.findIndex((d) => d && d.id === catItem.id);
+    if (existingIdx === -1) {
+      store.state.digitalGear.push({ ...catItem });
+    } else {
+      store.state.digitalGear[existingIdx] = {
+        ...catItem,
+        ...store.state.digitalGear[existingIdx],
+        assetUrl: catItem.assetUrl,
+        image: catItem.image,
+        modelUrl: catItem.modelUrl || (isStandInModel(store.state.digitalGear[existingIdx].modelUrl) ? undefined : store.state.digitalGear[existingIdx].modelUrl),
+        name: catItem.name,
+        title: catItem.title,
+        category: catItem.category,
+        subCategory: catItem.subCategory,
+        rarity: catItem.rarity
+      };
+    }
+  });
+  for (const list of [store.state.parentCustomWeapons, store.state.parentCustomGear, store.state.parentCustomFood]) {
+    if (!Array.isArray(list)) continue;
+    list.forEach((item) => {
+      if (item && item.id && !deletedSet.has(item.id) && !catalog.some((c) => c && c.id === item.id)) {
+        catalog.unshift(item);
+      }
+    });
+  }
+  if (typeof store.notify === 'function') store.notify();
 });

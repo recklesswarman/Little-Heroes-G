@@ -784,56 +784,60 @@ function renderRoutinesSection({ heroes, settings, editingCompanionPhraseId, phr
           </div>
 
           <!-- Bedtime AI Storybook Narrator Voice -->
+          ${(() => {
+            const state = store.getState();
+            const selectedHero = store.getSelectedHero?.() || state.selectedHero;
+            const targetHeroId = selectedHero?.id || '';
+            const targetHeroName = selectedHero?.name || '';
+            const selectedVoicePetId = store.getBedtimeNarratorPetId(targetHeroId || null) || '';
+            const eligibleCustomPets = customPetsForHero(state.customPets, selectedHero);
+            const options = [
+              { id: '', emoji: '🔄', name: 'Match Active Companion', desc: 'Default' },
+              ...PETS_DATABASE.map(p => ({ id: p.id, emoji: p.emoji || '🦖', name: p.shortName || p.name, desc: p.archetype || '' })),
+              ...eligibleCustomPets.map(p => {
+                const arch = normalizePetArchetype(p);
+                const archMeta = PET_ARCHETYPES[arch] || PET_ARCHETYPES.dino;
+                return {
+                  id: String(p.id),
+                  emoji: p.emoji || archMeta.emoji,
+                  avatar: sanitizeAvatarUrl(p.avatar),
+                  name: p.shortName || p.name,
+                  desc: arch,
+                  isCustom: true
+                };
+              })
+            ];
+            return `
           <div class="bg-surface-container rounded-3xl p-6 border-2 border-primary/30 card-shadow flex flex-col gap-5">
             <div class="flex items-center gap-3">
               <div class="w-12 h-12 rounded-2xl bg-primary/20 text-primary border border-primary/40 flex items-center justify-center text-2xl shadow-xs">
                 📖
               </div>
               <div>
-                <h3 class="font-headline text-base sm:text-lg font-black text-inverse-surface">Bedtime Storybook Narrator Voice</h3>
-                <p class="text-xs text-on-surface-variant font-bold">Choose which companion voice reads bedtime stories aloud, regardless of which pet the child has active.</p>
+                <h3 class="font-headline text-base sm:text-lg font-black text-inverse-surface">Bedtime Storybook Narrator Voice${targetHeroName ? ` — ${escapeHtml(targetHeroName)}` : ''}</h3>
+                <p class="text-xs text-on-surface-variant font-bold">Choose which companion voice reads ${targetHeroName ? `${escapeHtml(targetHeroName)}'s` : 'bedtime'} stories aloud, regardless of which pet they currently have active.</p>
               </div>
             </div>
 
             <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5">
-              ${(() => {
-                const state = store.getState();
-                const selectedVoicePetId = store.getBedtimeNarratorPetId() || '';
-                const eligibleCustomPets = customPetsForHero(state.customPets, store.getSelectedHero?.() || state.selectedHero);
-                const options = [
-                  { id: '', emoji: '🔄', name: 'Match Active Companion', desc: 'Default' },
-                  ...PETS_DATABASE.map(p => ({ id: p.id, emoji: p.emoji || '🦖', name: p.shortName || p.name, desc: p.archetype || '' })),
-                  ...eligibleCustomPets.map(p => {
-                    const arch = normalizePetArchetype(p);
-                    const archMeta = PET_ARCHETYPES[arch] || PET_ARCHETYPES.dino;
-                    return {
-                      id: String(p.id),
-                      emoji: p.emoji || archMeta.emoji,
-                      avatar: sanitizeAvatarUrl(p.avatar),
-                      name: p.shortName || p.name,
-                      desc: arch,
-                      isCustom: true
-                    };
-                  })
-                ];
-                return options.map(opt => {
-                  const isSelected = selectedVoicePetId === opt.id;
-                  return `
-                    <button data-bedtime-voice-pet-id="${escapeHtml(opt.id)}" class="bedtime-voice-select-btn rounded-2xl p-3 flex flex-col items-center justify-center gap-1 border-2 transition-all active:scale-95 ${
-                      isSelected ? 'bg-primary text-on-primary border-primary-container shadow-xs font-black' : 'bg-surface-container-high hover:bg-surface-bright text-inverse-surface border-surface-container-highest'
-                    }">
-                      ${opt.isCustom && opt.avatar
-                        ? `<img src="${escapeHtml(opt.avatar)}" alt="${escapeHtml(opt.name)}" class="w-8 h-8 rounded-full object-cover border border-cyan-400/50" />`
-                        : `<span class="text-2xl">${escapeHtml(opt.emoji)}</span>`
-                      }
-                      <span class="font-headline text-[11px] font-black text-center leading-tight">${escapeHtml(opt.name)}</span>
-                      <span class="text-[9px] text-center leading-tight capitalize ${isSelected ? 'text-on-primary/90' : 'text-on-surface-variant'}">${escapeHtml(opt.desc)}</span>
-                    </button>
-                  `;
-                }).join('');
-              })()}
+              ${options.map(opt => {
+                const isSelected = selectedVoicePetId === opt.id;
+                return `
+                  <button data-bedtime-voice-pet-id="${escapeHtml(opt.id)}" data-bedtime-voice-hero-id="${escapeHtml(targetHeroId)}" class="bedtime-voice-select-btn rounded-2xl p-3 flex flex-col items-center justify-center gap-1 border-2 transition-all active:scale-95 ${
+                    isSelected ? 'bg-primary text-on-primary border-primary-container shadow-xs font-black' : 'bg-surface-container-high hover:bg-surface-bright text-inverse-surface border-surface-container-highest'
+                  }">
+                    ${opt.isCustom && opt.avatar
+                      ? `<img src="${escapeHtml(opt.avatar)}" alt="${escapeHtml(opt.name)}" class="w-8 h-8 rounded-full object-cover border border-cyan-400/50" />`
+                      : `<span class="text-2xl">${escapeHtml(opt.emoji)}</span>`
+                    }
+                    <span class="font-headline text-[11px] font-black text-center leading-tight">${escapeHtml(opt.name)}</span>
+                    <span class="text-[9px] text-center leading-tight capitalize ${isSelected ? 'text-on-primary/90' : 'text-on-surface-variant'}">${escapeHtml(opt.desc)}</span>
+                  </button>
+                `;
+              }).join('')}
             </div>
-          </div>
+          </div>`;
+          })()}
 
           <details id="companion-phrases-section" class="group" ${phrasesOpen ? 'open' : ''}>
             <summary class="cursor-pointer select-none font-headline text-sm font-black text-inverse-surface flex items-center gap-2 bg-surface-container rounded-3xl p-4 border-2 border-surface-container-highest card-shadow">

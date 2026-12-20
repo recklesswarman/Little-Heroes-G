@@ -10,10 +10,21 @@ let mediaStream = null;
 let recorder = null;
 let chunks = [];
 let busy = false;
+let startingRecording = false;
+let cancelPendingStart = false;
+let pointerActive = false;
+let lastPointerStopAt = 0;
 
 function setDot(id, ok) {
-  $(id).classList.toggle('ok', ok === true);
-  $(id).classList.toggle('bad', ok === false);
+  const dot = $(id);
+  if (dot) {
+    dot.classList.toggle('ok', ok === true);
+    dot.classList.toggle('bad', ok === false);
+  }
+  const stateEl = $(id.replace(/-dot$/, '-state'));
+  if (stateEl) {
+    stateEl.textContent = ok === true ? 'Online' : ok === false ? 'Offline' : 'Checking';
+  }
 }
 
 async function checkStatus() {
@@ -30,12 +41,21 @@ async function checkStatus() {
     setDot('whisper-dot', false);
     setDot('piper-dot', false);
     $('whisper-url').textContent = '(app server not reachable)';
+    $('piper-url').textContent = '';
   }
 }
 
 function addMessage(who, text, note = '') {
   const log = $('log');
-  if (log.firstElementChild?.tagName === 'P') log.innerHTML = '';
+  if (log.firstElementChild?.tagName === 'P') {
+    if (typeof log.firstElementChild.remove === 'function') {
+      log.firstElementChild.remove();
+    } else if (typeof log.removeChild === 'function') {
+      log.removeChild(log.firstElementChild);
+    } else {
+      log.innerHTML = '';
+    }
+  }
   const div = document.createElement('div');
   div.className = `msg ${who}`;
   div.textContent = text;
@@ -147,22 +167,29 @@ async function runTurn({ wavBlob = null, typed = '' }) {
   }
 }
 
-async function startRecording() {
-  if (busy || recorder) return;
+async function startRecording({ toggleMode = false } = {}) {
+  if (busy || recorder || startingRecording) return;
+  startingRecording = true;
+  cancelPendingStart = false;
   try {
     mediaStream = mediaStream || await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } });
   } catch (err) {
     addMessage('rex', `Microphone blocked: ${err.message}`);
     return;
+  } finally {
+    startingRecording = false;
   }
+  if (cancelPendingStart) return;
   chunks = [];
   recorder = new MediaRecorder(mediaStream);
   recorder.addEventListener('dataavailable', e => e.data.size && chunks.push(e.data));
   recorder.addEventListener('stop', async () => {
     const blob = new Blob(chunks, { type: recorder?.mimeType || 'audio/webm' });
     recorder = null;
-    $('talk-btn').classList.remove('recording');
-    $('talk-btn').textContent = 'Hold to talk to Rex';
+    const talkBtn = $('talk-btn');
+    talkBtn.classList.remove('recording');
+    talkBtn.setAttribute('aria-pressed', 'false');
+    talkBtn.textContent = 'Hold to talk to Rex';
     if (blob.size < 2000) return; // tap without speech
     try {
       await runTurn({ wavBlob: await blobToWav(blob) });
@@ -174,12 +201,26 @@ async function startRecording() {
   // whisper.cpp on the Pi takes ~5 s per short clip; keep clips under ~10 s.
   const thisRecorder = recorder;
   setTimeout(() => { if (recorder === thisRecorder) stopRecording(); }, 10_000);
-  $('talk-btn').classList.add('recording');
-  $('talk-btn').textContent = 'Listening… let go when done';
+  const talkBtn = $('talk-btn');
+  talkBtn.classList.add('recording');
+  talkBtn.setAttribute('aria-pressed', 'true');
+  talkBtn.textContent = toggleMode ? 'Listening… press again to stop' : 'Listening… let go when done';
 }
 
 function stopRecording() {
+  if (startingRecording) {
+    cancelPendingStart = true;
+    return;
+  }
   if (recorder && recorder.state === 'recording') recorder.stop();
+}
+
+function toggleRecording() {
+  if (recorder || startingRecording) {
+    stopRecording();
+  } else {
+    startRecording({ toggleMode: true });
+  }
 }
 
 function init() {
@@ -189,10 +230,46 @@ function init() {
     $('talk-btn').disabled = true;
   }
   const talk = $('talk-btn');
-  talk.addEventListener('pointerdown', e => { e.preventDefault(); startRecording(); });
-  ['pointerup', 'pointerleave', 'pointercancel'].forEach(evt => talk.addEventListener(evt, stopRecording));
+  talk.setAttribute('aria-pressed', 'false');
+  talk.addEventListener('pointerdown', e => {
+    if (talk.disabled) return;
+    if (e.button !== undefined && e.button !== 0) return;
+    pointerActive = true;
+    startRecording({ toggleMode: false });
+  });
+  const endPointerRecording = () => {
+    if (!pointerActive) return;
+    pointerActive = false;
+    lastPointerStopAt = Date.now();
+    stopRecording();
+  };
+  ['pointerup', 'pointerleave', 'pointercancel'].forEach(evt => talk.addEventListener(evt, endPointerRecording));
+  talk.addEventListener('keydown', e => {
+    if (talk.disabled) return;
+    if (e.key === ' ' || e.key === 'Spacebar' || e.key === 'Enter') {
+      e.preventDefault();
+      if (e.repeat) return;
+      toggleRecording();
+    } else if (e.key === 'Escape' && (recorder || startingRecording)) {
+      e.preventDefault();
+      stopRecording();
+    }
+  });
+  talk.addEventListener('click', () => {
+    if (talk.disabled) return;
+    if (Date.now() - lastPointerStopAt < 400) return;
+    toggleRecording();
+  });
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && (recorder || startingRecording)) {
+      e.preventDefault();
+      stopRecording();
+    }
+  });
 
-  $('file-input').addEventListener('change', async e => {
+  const fileInput = $('file-input');
+  $('file-upload-btn')?.addEventListener('click', () => fileInput?.click());
+  fileInput.addEventListener('change', async e => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
@@ -223,4 +300,6 @@ function init() {
   checkStatus();
 }
 
-init();
+if (typeof document !== 'undefined' && $('talk-btn')) {
+  init();
+}

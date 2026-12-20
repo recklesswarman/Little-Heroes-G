@@ -1,0 +1,372 @@
+"use strict";
+
+const { describe, it } = require("node:test");
+const assert = require("node:assert/strict");
+const { Timestamp } = require("firebase-admin/firestore");
+const loggerMod = require("firebase-functions/logger");
+
+const { dispatchLedgerAction } = require("../lib/handler");
+const { isSecurityAudited } = require("../lib/securityAudit");
+
+const NOW = Date.parse("2026-12-18T12:00:00.000Z");
+const CODE = "FAM-9021";
+const RETIRED = "HERO-8842";
+const OWNER = {
+  uid: "uid_owner_secret_1",
+  email: "owner.secret@example.com",
+  emailVerified: true,
+  signInProvider: "google.com"
+};
+const CO_PARENT = {
+  uid: "uid_coparent_secret_2",
+  email: "coparent.secret@example.com",
+  emailVerified: true,
+  signInProvider: "google.com"
+};
+const INVITEE_EMAIL = "invitee.secret@example.com";
+
+function createMockDb({ onPasskeyTxRead } = {}) {
+  const docs = new Map();
+  const clone = (v) => {
+    if (v === null || v === undefined || typeof v !== "object") return v;
+    if (v instanceof Timestamp) return Timestamp.fromMillis(v.toMillis());
+    if (Array.isArray(v)) return v.map(clone);
+    const out = {};
+    for (const [k, val] of Object.entries(v)) out[k] = clone(val);
+    return out;
+  };
+  function docRef(p) {
+    return {
+      path: p,
+      id: p.split("/").pop(),
+      collection: (sub) => collRef(`${p}/${sub}`),
+      async get() {
+        const exists = docs.has(p);
+        const data = exists ? clone(docs.get(p)) : undefined;
+        return { exists, id: p.split("/").pop(), data: () => data };
+      },
+      async set(data, opts) {
+        const next = opts && opts.merge && docs.has(p)
+          ? { ...clone(docs.get(p)), ...clone(data) }
+          : clone(data);
+        docs.set(p, next);
+      },
+      async create(data) {
+        if (docs.has(p)) {
+          const err = new Error("ALREADY_EXISTS");
+          err.code = 6;
+          throw err;
+        }
+        docs.set(p, clone(data));
+      },
+      async update(data) {
+        if (!docs.has(p)) throw new Error(`Document ${p} does not exist`);
+        docs.set(p, { ...clone(docs.get(p)), ...clone(data) });
+      },
+      async delete() {
+        docs.delete(p);
+      }
+    };
+  }
+  function collRef(p) {
+    let autoId = 0;
+    return {
+      path: p,
+      doc: (id) => docRef(`${p}/${id}`),
+      async add(data) {
+        const ref = docRef(`${p}/auto_${++autoId}`);
+        await ref.set(data);
+        return ref;
+      }
+    };
+  }
+  return {
+    _docs: docs,
+    collection: (name) => collRef(name),
+    doc: (p) => docRef(p),
+    async getAll(...refs) {
+      return Promise.all(refs.map((r) => r.get()));
+    },
+    async runTransaction(fn) {
+      const writes = [];
+      const tx = {
+        get: async (ref) => {
+          if (onPasskeyTxRead && ref.path.endsWith("/private/passkeys")) {
+            await onPasskeyTxRead(docs, ref.path);
+          }
+          return ref.get();
+        },
+        getAll: (...refs) => Promise.all(refs.map((r) => r.get())),
+        set: (ref, data, opts) => writes.push(() => ref.set(data, opts)),
+        create: (ref, data) => writes.push(() => ref.create(data)),
+        update: (ref, data) => writes.push(() => ref.update(data)),
+        delete: (ref) => writes.push(() => ref.delete())
+      };
+      const result = await fn(tx);
+      for (const w of writes) await w();
+      return result;
+    },
+    getAuditDocs(code) {
+      const prefix = `households/${code}/security_audit/`;
+      const out = [];
+      for (const [k, v] of docs.entries()) {
+        if (k.startsWith(prefix)) out.push({ id: k.slice(prefix.length), ...v });
+      }
+      return out;
+    }
+  };
+}
+
+async function captureLogs(fn) {
+  const logs = [];
+  const origInfo = loggerMod.info;
+  const origWarn = loggerMod.warn;
+  const origError = loggerMod.error;
+  loggerMod.info = (msg, payload) => logs.push({ level: "INFO", msg, payload });
+  loggerMod.warn = (msg, payload) => logs.push({ level: "WARNING", msg, payload });
+  loggerMod.error = (msg, payload) => logs.push({ level: "ERROR", msg, payload });
+  try {
+    await fn(logs);
+  } finally {
+    loggerMod.info = origInfo;
+    loggerMod.warn = origWarn;
+    loggerMod.error = origError;
+  }
+  return logs;
+}
+
+async function seedHousehold(db) {
+  await db.doc(`households/${CODE}`).set({
+    syncCode: CODE,
+    parentUids: [OWNER.uid, CO_PARENT.uid],
+    parentEmails: [OWNER.email, CO_PARENT.email],
+    pendingParentEmails: [],
+    revokedUids: [],
+    parents: [
+      { uid: OWNER.uid, email: OWNER.email, role: "owner", status: "active" },
+      { uid: CO_PARENT.uid, email: CO_PARENT.email, role: "admin", status: "active" }
+    ]
+  });
+  await db.doc(`households/${CODE}/members/${OWNER.uid}`).set({ uid: OWNER.uid, role: "parent" });
+  await db.doc(`households/${CODE}/members/${CO_PARENT.uid}`).set({ uid: CO_PARENT.uid, role: "parent" });
+  await db.doc(`households/${CODE}/parent_sessions/${OWNER.uid}`).set({
+    uid: OWNER.uid,
+    expiresAt: Timestamp.fromMillis(NOW + 60_000)
+  });
+  await db.doc(`households/${CODE}/parent_sessions/${CO_PARENT.uid}`).set({
+    uid: CO_PARENT.uid,
+    expiresAt: Timestamp.fromMillis(NOW + 60_000)
+  });
+}
+
+describe("functions-ledger security guard instrumentation", () => {
+  it("records parent_added in security_audit and structured logs without leaking raw email", async () => {
+    const db = createMockDb();
+    await seedHousehold(db);
+
+    const logs = await captureLogs(async () => {
+      const res = await dispatchLedgerAction(
+        db,
+        OWNER,
+        { action: "addParent", code: CODE, args: { email: INVITEE_EMAIL, displayName: "Aunt Bea", deviceId: "dev_owner" } },
+        { nowMs: NOW }
+      );
+      assert.equal(res.added, true);
+    });
+
+    const audits = db.getAuditDocs(CODE);
+    assert.equal(audits.length, 1);
+    assert.equal(audits[0].event, "parent_added");
+    assert.equal(audits[0].outcome, "allowed");
+    assert.equal(audits[0].severity, "WARNING");
+    assert.ok(!JSON.stringify(audits[0]).includes(INVITEE_EMAIL), "audit doc must never leak raw email");
+    assert.ok(!JSON.stringify(audits[0]).includes(OWNER.uid), "audit doc must never leak raw uid");
+
+    const secLog = logs.find((l) => l.payload?.event === "parent_added");
+    assert.ok(secLog, "structured log must record parent_added");
+    assert.equal(secLog.payload.category, "security");
+    assert.ok(!JSON.stringify(secLog.payload).includes(INVITEE_EMAIL), "log must never leak raw email");
+    assert.ok(!JSON.stringify(secLog.payload).includes(CODE), "log must never leak raw household code");
+  });
+
+  it("records parent_removed for owner-removal denial and marks error audited", async () => {
+    const db = createMockDb();
+    await seedHousehold(db);
+
+    let thrown = null;
+    const logs = await captureLogs(async () => {
+      try {
+        await dispatchLedgerAction(
+          db,
+          CO_PARENT,
+          { action: "removeParent", code: CODE, args: { targetUid: OWNER.uid } },
+          { nowMs: NOW }
+        );
+      } catch (err) {
+        thrown = err;
+      }
+    });
+
+    assert.ok(thrown, "non-owner removing owner must reject");
+    assert.equal(thrown.code, "permission-denied");
+    assert.equal(isSecurityAudited(thrown), true, "owner-removal denial error must be marked security audited");
+
+    const audits = db.getAuditDocs(CODE);
+    assert.equal(audits.length, 1);
+    assert.equal(audits[0].event, "parent_removed");
+    assert.equal(audits[0].outcome, "denied");
+    assert.equal(audits[0].details.reason, "owner_removal_requires_owner");
+    assert.match(audits[0].details.targetUid, /^uid_[0-9a-f]{10}$/);
+    assert.ok(!JSON.stringify(audits[0]).includes(OWNER.uid));
+
+    const dupCatchAll = logs.filter((l) => l.payload?.event === "auth_denied");
+    assert.equal(dupCatchAll.length, 0, "catch-all must not emit duplicate auth_denied");
+  });
+
+  it("records parent_removed with hashed revokedUids when owner removes co-parent", async () => {
+    const db = createMockDb();
+    await seedHousehold(db);
+
+    const logs = await captureLogs(async () => {
+      const res = await dispatchLedgerAction(
+        db,
+        OWNER,
+        { action: "removeParent", code: CODE, args: { targetUid: CO_PARENT.uid } },
+        { nowMs: NOW }
+      );
+      assert.equal(res.removed, true);
+    });
+
+    const audits = db.getAuditDocs(CODE);
+    assert.equal(audits.length, 1);
+    assert.equal(audits[0].event, "parent_removed");
+    assert.equal(audits[0].outcome, "allowed");
+    assert.equal(audits[0].details.revokedUidsUpdated, true);
+    assert.equal(audits[0].details.revokedUids.length, 1);
+    assert.match(audits[0].details.revokedUids[0], /^uid_[0-9a-f]{10}$/);
+    assert.ok(!JSON.stringify(audits[0]).includes(CO_PARENT.uid));
+    assert.ok(!JSON.stringify(audits[0]).includes(CO_PARENT.email));
+
+    const secLog = logs.find((l) => l.payload?.event === "parent_removed");
+    assert.ok(secLog);
+    assert.equal(secLog.payload.category, "security");
+  });
+
+  it("logs retired_household_code via logSecurityEvent for joinHousehold, addParent, and createHousehold", async () => {
+    const db = createMockDb();
+    await db.doc(`households/${RETIRED}`).set({
+      syncCode: RETIRED,
+      parentUids: [],
+      revokedDeviceIds: []
+    });
+
+    const logs = await captureLogs(async () => {
+      await assert.rejects(
+        dispatchLedgerAction(db, OWNER, { action: "joinHousehold", code: RETIRED, args: { deviceId: "d1" } }, { nowMs: NOW }),
+        (err) => err.code === "failed-precondition"
+      );
+      await assert.rejects(
+        dispatchLedgerAction(db, OWNER, { action: "addParent", code: RETIRED, args: { email: INVITEE_EMAIL } }, { nowMs: NOW }),
+        (err) => err.code === "failed-precondition"
+      );
+      await assert.rejects(
+        dispatchLedgerAction(db, OWNER, { action: "createHousehold", code: RETIRED, args: { name: "Test" } }, { nowMs: NOW }),
+        (err) => err.code === "invalid-argument"
+      );
+    });
+
+    const retiredLogs = logs.filter((l) => l.payload?.event === "retired_household_code");
+    assert.equal(retiredLogs.length, 3);
+    assert.deepEqual(
+      retiredLogs.map((l) => l.payload.details.action).sort(),
+      ["addParent", "createHousehold", "joinHousehold"]
+    );
+    for (const entry of retiredLogs) {
+      assert.equal(entry.payload.category, "security");
+      assert.equal(entry.payload.outcome, "denied");
+      assert.ok(!JSON.stringify(entry.payload).includes(RETIRED), "retired code must be tagged, not raw");
+    }
+    assert.equal(db.getAuditDocs(RETIRED).length, 0, "retired code rejections use logSecurityEvent, not security_audit docs");
+  });
+
+  it("records ERROR passkey_clone_detected and marks audited on transactional counter race", async () => {
+    const RP_ID = "littleheroes-g1--little-heroes-quest-8842.us-east4.hosted.app";
+    const ORIGIN = `https://${RP_ID}`;
+    let raced = false;
+    const db = createMockDb({
+      onPasskeyTxRead: async (docs, path) => {
+        if (!raced) {
+          raced = true;
+          const doc = docs.get(path);
+          if (doc?.credentials?.["cred-race"]) {
+            // Simulate concurrent sign-in advancing counter from 10 to 15 before our tx commits counter 12
+            doc.credentials["cred-race"].counter = 15;
+          }
+        }
+      }
+    });
+    await seedHousehold(db);
+    await db.doc(`households/${CODE}/private/passkeys`).set({
+      credentials: {
+        "cred-race": {
+          id: "cred-race",
+          rpId: RP_ID,
+          publicKey: Buffer.from([1, 2, 3, 4]).toString("base64url"),
+          counter: 10,
+          transports: ["internal"],
+          label: "Parent Phone",
+          ownerUid: OWNER.uid
+        }
+      },
+      failedAttempts: 0,
+      lockedUntil: null
+    });
+    await db.doc(`households/${CODE}/passkey_challenges/${OWNER.uid}`).set({
+      kind: "authenticate",
+      challenge: "chal-1",
+      rpId: RP_ID,
+      expiresAt: Timestamp.fromMillis(NOW + 60_000)
+    });
+
+    let thrown = null;
+    const logs = await captureLogs(async () => {
+      try {
+        await dispatchLedgerAction(
+          db,
+          OWNER,
+          {
+            action: "passkeyAuthFinish",
+            code: CODE,
+            args: { rpId: RP_ID, origin: ORIGIN, deviceId: "dev_owner", response: { id: "cred-race" } }
+          },
+          {
+            nowMs: NOW,
+            verifyPasskeyAuth: async () => ({
+              verified: true,
+              authenticationInfo: { newCounter: 12 }
+            })
+          }
+        );
+      } catch (err) {
+        thrown = err;
+      }
+    });
+
+    assert.ok(thrown, "transactional clone race must reject");
+    assert.equal(thrown.code, "permission-denied");
+    assert.equal(isSecurityAudited(thrown), true, "clone race error must be marked audited");
+
+    const audits = db.getAuditDocs(CODE);
+    assert.equal(audits.length, 1);
+    assert.equal(audits[0].event, "passkey_clone_detected");
+    assert.equal(audits[0].outcome, "clone_detected");
+    assert.equal(audits[0].severity, "ERROR");
+    assert.equal(audits[0].details.reason, "clone_counter_race");
+    assert.equal(audits[0].details.storedCounter, 15);
+    assert.equal(audits[0].details.newCounter, 12);
+
+    const errLog = logs.find((l) => l.level === "ERROR" && l.payload?.event === "passkey_clone_detected");
+    assert.ok(errLog, "ERROR passkey_clone_detected log must be emitted");
+    assert.equal(logs.filter((l) => l.payload?.event === "auth_denied").length, 0, "must not double-log auth_denied");
+  });
+});
