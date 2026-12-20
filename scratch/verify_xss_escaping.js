@@ -284,7 +284,7 @@ assert(!openedModalHtml.includes(REFILL_MARKER.toUpperCase()), 'opened GiftCrate
 assert(!openedModalHtml.includes(CATEGORY_MARKER), 'opened GiftCrateModal does not emit raw category marker');
 assert(!openedModalHtml.includes('onclick='), 'opened GiftCrateModal emits no inline onclick handlers');
 assert(openedModalHtml.includes('data-crate-category="gear"'), 'opened GiftCrateModal falls back unknown category to gear');
-assert(openedModalHtml.includes('Use My New 3D GEAR!'), 'opened GiftCrateModal renders safe normalized category label');
+assert(openedModalHtml.includes('Use My New Pet Gear!'), 'opened GiftCrateModal renders safe normalized category label');
 assert(openedModalHtml.includes(escapeHtml(COMFORT_MARKER)), 'opened GiftCrateModal includes escaped comfortBuffLabel');
 assert(openedModalHtml.includes(escapeHtml(REFILL_MARKER.toUpperCase())), 'opened GiftCrateModal includes escaped uppercased statRefillTarget');
 
@@ -1262,7 +1262,7 @@ console.log('\n--- 14. ShopView escapes and validates cloud-synced realLifeRewar
     'ShopView coerces synced item prices, spark costs and servings to numbers'
   );
   assert(!numHtml.includes('data-points-canary') && !numHtml.includes('data-cons-canary'), 'ShopView coerces synced hero points and snack servings to numbers');
-  assert(numHtml.includes('<span>75 Tokens</span>'), 'ShopView shows the defaultPrice the store charges when an item has no costCoins');
+  assert(numHtml.includes('<span>75 Coins</span>'), 'ShopView shows the defaultPrice the store charges when an item has no costCoins');
 
   const origBuy = store.buyDigitalGear;
   const boughtIds = [];
@@ -1279,7 +1279,7 @@ console.log('\n--- 14. ShopView escapes and validates cloud-synced realLifeRewar
   const coinsBefore = Number(store.state.selectedHero.coins);
   if (defaultPriceBtn) defaultPriceBtn.click();
   assert(boughtIds[0] === 'price-canary-1', 'Buy button passes the item id to store.buyDigitalGear');
-  assert(coinsBefore - Number(store.state.selectedHero.coins) === 75, 'The store charges the 75 Tokens the Shop showed');
+  assert(coinsBefore - Number(store.state.selectedHero.coins) === 75, 'The store charges the 75 Coins the Shop showed');
   store.buyDigitalGear = origBuy;
   store.openMysterySurprise = origMystery;
   resetShopViewState();
@@ -1658,8 +1658,8 @@ for (const [key, value] of Object.entries(canaries)) {
   }
   assert(fullDashHtml.includes(escapeHtml(value)), `DashboardView emits escaped form for ${key}`);
 }
-assert(fullDashHtml.includes('+0 Tokens') && fullDashHtml.includes('+0 Points'), 'Non-numeric habit/task rewards show 0');
-assert(fullDashHtml.includes('+25 Tokens') && fullDashHtml.includes('+10 Points'), 'Non-numeric AI quest rewards show the 25/10 defaults');
+assert(fullDashHtml.includes('+0 Coins') && fullDashHtml.includes('+0 Points'), 'Non-numeric habit/task rewards show 0');
+assert(fullDashHtml.includes('+25 Coins') && fullDashHtml.includes('+10 Points'), 'Non-numeric AI quest rewards show the 25/10 defaults');
 
 // Verify starter dashboard mode also escapes habit/task ids, icons, coins, and points
 store.state.household = { ...(store.state.household || {}), onboardingStage: 'first_quest' };
@@ -1678,7 +1678,7 @@ assert(!starterDashHtml.includes(canaries.habitPoints), 'Starter DashboardView e
 assert(starterDashHtml.includes(escapeHtml(canaries.habitId)), 'Starter DashboardView emits escaped habit id');
 assert(starterDashHtml.includes(escapeHtml(canaries.habitArId)), 'Starter DashboardView emits escaped habit AR id');
 assert(starterDashHtml.includes(escapeHtml(canaries.taskId)), 'Starter DashboardView emits escaped task id');
-assert(starterDashHtml.includes('+15 Tokens') && starterDashHtml.includes('+5 Points'), 'Starter DashboardView shows default rewards for non-numeric coins/points');
+assert(starterDashHtml.includes('+15 Coins') && starterDashHtml.includes('+5 Points'), 'Starter DashboardView shows default rewards for non-numeric coins/points');
 assert(!/\sonerror\s*=/i.test(starterDashHtml), 'Starter DashboardView has no inline onerror handler');
 
 // Verify null/undefined fields retain safe fallback defaults
@@ -1691,9 +1691,9 @@ store.state.heroAiQuestsMap = {
 };
 const fallbackDashHtml = renderDashboardView();
 assert(fallbackDashHtml.includes('Rex says: Great job today!'), 'Curfew lock message falls back cleanly when undefined');
-assert(fallbackDashHtml.includes('+0 Tokens') && fallbackDashHtml.includes('+0 Points'), 'Null/undefined habit & task coins/points fall back to 0');
+assert(fallbackDashHtml.includes('+0 Coins') && fallbackDashHtml.includes('+0 Points'), 'Null/undefined habit & task coins/points fall back to 0');
 assert(fallbackDashHtml.includes('Daily') && fallbackDashHtml.includes('Let&#39;s do it!'), 'Null/undefined AI quest timeWindow & petCheer fall back cleanly');
-assert(fallbackDashHtml.includes('+25 Tokens') && fallbackDashHtml.includes('+10 Points'), 'Null/undefined AI quest rewards fall back to 25 and 10');
+assert(fallbackDashHtml.includes('+25 Coins') && fallbackDashHtml.includes('+10 Points'), 'Null/undefined AI quest rewards fall back to 25 and 10');
 
 console.log('\n--- 16b. DashboardView hero/pet images, hero numbers, and no double escaping ---');
 {
@@ -1733,7 +1733,7 @@ console.log('\n--- 16b. DashboardView hero/pet images, hero numbers, and no doub
   }
   assert(html.includes('Sanctuary Check-In'), 'Pet needs nudge rendered for the image checks');
   assert(!html.includes('javascript:'), 'Unsafe hero avatar URL is not rendered');
-  assert(html.includes('src="https://lh3.googleusercontent.com/'), 'Unsafe hero avatar falls back to the default avatar');
+  assert(html.includes(`src="${KID_AVATARS[0].url}"`), 'Unsafe hero avatar falls back to the default avatar');
   assert(!html.includes('data-xss-canary="pet-avatar'), 'Pet avatar URL with a quote cannot break out of src');
   assert(!html.includes(escapeHtml(petAvatarCanary)), 'Unsafe pet avatar URL is dropped, not just escaped');
   assert(html.includes(escapeHtml('<b data-xss-canary="pet-emoji">🐉</b>')), 'Pet emoji fallback is escaped');

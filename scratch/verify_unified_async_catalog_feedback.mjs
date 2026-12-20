@@ -111,10 +111,10 @@ test('store.getShopCatalog and store.findShopItem merge digitalGear with parent-
 });
 
 // ── Requirement 2: Dual-currency affordability helper & exact shortage labels ─
-test('getShopItemAffordability reports exact Habit Token and Pet Spark shortages', () => {
+test('getShopItemAffordability reports exact Habit Coin and Pet Spark shortages', () => {
   const dualItem = { id: 'spark_blade', title: 'Spark Blade', costCoins: 50, costSparks: 10 };
 
-  // Enough tokens, insufficient sparks -> must NOT say "Need 0 more"
+  // Enough coins, insufficient sparks -> must NOT say "Need 0 more"
   const sparksOnly = getShopItemAffordability(dualItem, { coins: 100 }, 3);
   assert.equal(sparksOnly.canAfford, false);
   assert.equal(sparksOnly.missingCoins, 0);
@@ -122,17 +122,17 @@ test('getShopItemAffordability reports exact Habit Token and Pet Spark shortages
   assert.ok(sparksOnly.shortageLabel.includes('7') && sparksOnly.shortageLabel.includes('Pet Spark'));
   assert.ok(!sparksOnly.shortageLabel.includes('Need 0 more'));
 
-  // Insufficient tokens, enough sparks
+  // Insufficient coins, enough sparks
   const coinsOnly = getShopItemAffordability(dualItem, { coins: 35 }, 12);
   assert.equal(coinsOnly.canAfford, false);
   assert.equal(coinsOnly.missingCoins, 15);
   assert.equal(coinsOnly.missingSparks, 0);
-  assert.ok(coinsOnly.shortageLabel.includes('15') && coinsOnly.shortageLabel.includes('Habit Token'));
+  assert.ok(coinsOnly.shortageLabel.includes('15') && coinsOnly.shortageLabel.includes('Habit Coin'));
 
   // Insufficient both
   const bothMissing = getShopItemAffordability(dualItem, { coins: 40 }, 4);
   assert.equal(bothMissing.canAfford, false);
-  assert.ok(bothMissing.shortageLabel.includes('10') && bothMissing.shortageLabel.includes('Habit Token'));
+  assert.ok(bothMissing.shortageLabel.includes('10') && bothMissing.shortageLabel.includes('Habit Coin'));
   assert.ok(bothMissing.shortageLabel.includes('6') && bothMissing.shortageLabel.includes('Pet Spark'));
 
   // Sufficient both
@@ -208,10 +208,12 @@ test('FridgeDisplayView tracks loading/error/unconfigured states without flashin
   assert.ok(errorHtml.includes('data-fridge-retry'), 'error state renders Retry button');
   assert.ok(!errorHtml.includes('HOUSEHOLD_CODES'), 'error state does not show HOUSEHOLD_CODES');
 
-  // Unconfigured state (and backward-compatible renderFridgeBody(null)) shows HOUSEHOLD_CODES
+  // Unconfigured state (and backward-compatible renderFridgeBody(null)) shows friendly household sync guidance without env var leaks
   const unconfiguredHtml = renderFridgeBody(null, { status: 'unconfigured' });
-  assert.ok(unconfiguredHtml.includes('HOUSEHOLD_CODES'), 'unconfigured state shows HOUSEHOLD_CODES');
-  assert.ok(renderFridgeBody(null).includes('HOUSEHOLD_CODES'), 'direct renderFridgeBody(null) stays backward-compatible');
+  assert.ok(unconfiguredHtml.includes('data-fridge-unconfigured'), 'unconfigured state renders unconfigured container');
+  assert.ok(unconfiguredHtml.includes('household sync code'), 'unconfigured state guides parent to link with household sync code');
+  assert.ok(!unconfiguredHtml.includes('HOUSEHOLD_CODES'), 'unconfigured state does not leak HOUSEHOLD_CODES');
+  assert.ok(renderFridgeBody(null).includes('data-fridge-unconfigured'), 'direct renderFridgeBody(null) stays backward-compatible');
 
   // Day layout uses responsive .fridge-main-grid instead of inline grid-template-columns
   const dayHtml = renderFridgeBody(

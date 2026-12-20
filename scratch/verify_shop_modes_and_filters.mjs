@@ -53,12 +53,12 @@ test('Default shop mode is Real-Life Rewards with Gold Points only and real-life
   assert.ok(html.includes('Real-Life Rewards'), 'Real-Life Rewards tab label rendered');
   assert.ok(html.includes('Digital Gear'), 'Digital Gear tab label rendered');
 
-  // Mode-scoped currency: Gold Points only (no Habit Tokens or Pet Sparks)
+  // Mode-scoped currency: Gold Points only (no Habit Coins or Pet Sparks)
   assert.ok(html.includes('id="shop-currency-real-life"'), 'Real-life currency banner rendered');
   assert.ok(html.includes('Gold Points'), 'Gold Points label rendered');
   assert.ok(html.includes('Parent Sign-off Required'), 'Parent Sign-off Required note rendered');
   assert.ok(!html.includes('id="shop-currency-digital"'), 'Digital currency pills hidden in Real-Life mode');
-  assert.ok(!html.includes('Habit Tokens'), 'Habit Tokens hidden in Real-Life mode');
+  assert.ok(!html.includes('Habit Coins'), 'Habit Coins hidden in Real-Life mode');
   assert.ok(!html.includes('Pet Sparks'), 'Pet Sparks hidden in Real-Life mode');
 
   // Default 5 real-life rewards rendered with Request Parent Sign-off buttons
@@ -94,7 +94,7 @@ test('Real-Life mode shows sort control when parent has added more than 6 real-l
 });
 
 // 3. Switching to Digital Gear mode via DOM click
-test('Switching to Digital Gear displays Habit Tokens & Pet Sparks, Recently Unlocked, sort, and 5 filter chips', () => {
+test('Switching to Digital Gear displays Habit Coins & Pet Sparks, Recently Unlocked, sort, and 5 filter chips', () => {
   resetShopViewState();
   document.body.innerHTML = renderShopView();
   attachShopListeners();
@@ -107,9 +107,9 @@ test('Switching to Digital Gear displays Habit Tokens & Pet Sparks, Recently Unl
   assert.match(html, /id="shop-mode-tab-digital"[^>]*aria-selected="true"/);
   assert.match(html, /id="shop-mode-tab-real-life"[^>]*aria-selected="false"/);
 
-  // Scoped currency: Habit Tokens & Pet Sparks only (no Gold Points)
+  // Scoped currency: Habit Coins & Pet Sparks only (no Gold Points)
   assert.ok(html.includes('id="shop-currency-digital"'), 'Digital currency pills rendered');
-  assert.ok(html.includes('Habit Tokens'), 'Habit Tokens rendered in Digital Gear mode');
+  assert.ok(html.includes('Habit Coins'), 'Habit Coins rendered in Digital Gear mode');
   assert.ok(html.includes('Pet Sparks'), 'Pet Sparks rendered in Digital Gear mode');
   assert.ok(!html.includes('id="shop-currency-real-life"'), 'Real-life currency banner hidden in Digital Gear mode');
   assert.ok(!html.includes('Gold Points'), 'Gold Points hidden in Digital Gear mode');
