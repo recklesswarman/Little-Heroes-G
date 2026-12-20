@@ -23,7 +23,7 @@ const DEFAULT_ROOT_CLASS =
   'min-h-screen w-full min-w-0 max-w-full bg-background text-on-surface flex flex-col font-body ' +
   'selection:bg-primary selection:text-on-primary';
 
-const DEFAULT_STANDARD_MAIN_CLASS = 'flex-1 w-full min-w-0 max-w-7xl mx-auto';
+const DEFAULT_STANDARD_MAIN_CLASS = 'flex-1 w-full min-w-0 max-w-7xl mx-auto scroll-mt-20';
 const DEFAULT_STANDALONE_MAIN_CLASS = 'flex-1 flex flex-col min-h-0 w-full min-w-0 max-w-full';
 
 function hasPrimaryHeading(html) {
@@ -134,7 +134,11 @@ export function attachAppShellListeners(root = typeof document !== 'undefined' ?
         : null) || root.querySelector('#main-content');
     if (main) {
       if (typeof main.focus === 'function') {
-        main.focus();
+        try {
+          main.focus({ preventScroll: true });
+        } catch {
+          main.focus();
+        }
       }
       if (typeof main.scrollIntoView === 'function') {
         main.scrollIntoView({ block: 'start' });
