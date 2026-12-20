@@ -26,13 +26,16 @@ assert.equal(walletService.balanceOf('hero_a', CURRENCIES.HABIT_TOKENS), null);
 assert.equal(walletService.formatBalance('hero_a', CURRENCIES.HABIT_TOKENS), '…');
 console.log('  ✅ Returns null / "…" before first server snapshot');
 
-// 2. Cached snapshot marks status connecting/stale and does not satisfy hasServerSnapshot
+// 2. Cached snapshot marks status connecting and does not satisfy hasServerSnapshot,
+//    while balanceOf returns the IndexedDB-cached balance so UI avoids "…" flicker
 walletService._injectSnapshotForTest({
   wallets: { hero_a: { version: 1, balances: { HABIT_TOKENS: 50, GOLD_POINTS: 20, HERO_XP: 10 }, held: { GOLD_POINTS: 5 } } },
   fromCache: true
 });
 assert.equal(walletService.hasServerSnapshot(), false);
-assert.equal(walletService.formatBalance('hero_a', CURRENCIES.HABIT_TOKENS), '…');
+assert.equal(walletService.getStatus(), 'connecting');
+assert.equal(walletService.formatBalance('hero_a', CURRENCIES.HABIT_TOKENS), '50');
+assert.equal(walletService.balanceOf('hero_unknown', CURRENCIES.HABIT_TOKENS), null);
 
 // 3. First server snapshot flips status to live
 walletService._injectSnapshotForTest({
