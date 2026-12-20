@@ -2,6 +2,8 @@
 // Fully complies with DESIGN.md and Adventurous Explorer guidelines:
 // Zero pink/purple palette, Level 1-25 progression, 5 archetypes, chunky 3D toy figurines.
 
+import { registerCatalog } from '../state/storeCatalogs.js';
+
 export function makePetSvg(emoji, bgGradient, glowColor) {
   const cleanGlow = (glowColor || '#2ecc71').replace('#', '');
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="100%" height="100%">
@@ -1174,5 +1176,22 @@ export function getWorkoutById(workoutId) {
   return DINO_WORKOUTS.find(w => w.id === normalized || normalized.includes(w.id)) || 
          (normalized === 'diplodocus_balance' ? DINO_WORKOUTS[6] : DINO_WORKOUTS[0]);
 }
+
+registerCatalog('petsData', {
+  makePetSvg,
+  PET_ARCHETYPES,
+  PETS_DATABASE,
+  PET_EMOJIS,
+  SANCTUARY_TREATS,
+  normalizePetArchetype,
+  getPetArchetype,
+  getPetLevelData,
+  calculatePetStatBonus,
+  getPetBondBonus,
+  getPetById,
+  getDailyRotatingPetCoach,
+  DINO_WORKOUTS,
+  getWorkoutById
+});
 
 
