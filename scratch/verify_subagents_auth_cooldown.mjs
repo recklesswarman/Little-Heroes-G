@@ -247,6 +247,25 @@ function createSpyAi({ failOnCall = null, unsafe = false } = {}) {
           throw new Error('Simulated Gemini upstream outage');
         }
         const sys = String(req?.config?.systemInstruction || '');
+        if (
+          sys.includes('Safety Guardian') &&
+          sys.includes('Habit Verification') &&
+          sys.includes('Progression & Reward')
+        ) {
+          return {
+            text: JSON.stringify({
+              isSafe: !unsafe,
+              feedback: unsafe ? 'Unsafe content detected' : 'All safe!',
+              verified: true,
+              confidenceScore: 95,
+              reasoning: 'Great effort!',
+              xpEarned: 30,
+              coinsEarned: 15,
+              petReaction: '*ROAR!* Great job!',
+              parentRecommendation: 'Approve'
+            })
+          };
+        }
         if (sys.includes('Safety Guardian')) {
           return {
             text: JSON.stringify({
@@ -551,7 +570,7 @@ try {
     assert.equal(res.verified, true);
     assert.equal(res.xpEarned, 30);
     assert.equal(res.coinsEarned, 15);
-    assert.equal(ai.calls.length, 3);
+    assert.equal(ai.calls.length, 1);
 
     const heroSnap = await db.collection('heroes').doc(HERO_MILO).get();
     assert.equal(heroSnap.exists, true);
@@ -617,7 +636,7 @@ try {
       { ai: healthyAi, nowMs: () => T_FAIL }
     );
     assert.equal(retryRes.approved, true);
-    assert.equal(healthyAi.calls.length, 3);
+    assert.equal(healthyAi.calls.length, 1);
     const afterRetry = await db.collection('heroes').doc(HERO_MILO).get();
     assert.equal(afterRetry.data().xp, 60);
   });

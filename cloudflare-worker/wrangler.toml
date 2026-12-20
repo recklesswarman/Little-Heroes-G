@@ -47,3 +47,11 @@ head_sampling_rate = 1
 [observability.traces]
 enabled = true
 head_sampling_rate = 0.1
+
+# Operator alerting (daily image quota 70%/90% warnings never route to the family topic):
+# Configure secrets/vars via `wrangler secret put` or Dashboard -> Variables and Secrets:
+#   ALERT_API_URL  = "https://littleheroes-g1--little-heroes-quest-8842.us-east4.hosted.app/api/notify"
+#   NTFY_URL       = "https://meshlink.tail9d175a.ts.net" (direct fallback if ALERT_API_URL is unset)
+#   NTFY_OPS_TOPIC = "little-heroes-ops" (must never be "little-heroes")
+#   NTFY_OPS_TOKEN = "<secret>" (optional dedicated publish-only token for NTFY_OPS_TOPIC)
+# See cloudflare-worker/README.md for Cloudflare 5xx spike notification setup and infra/monitoring/ for GCP uptime checks.
