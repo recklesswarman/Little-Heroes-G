@@ -1,0 +1,75 @@
+name: Verify App Hosting deployment
+
+on:
+  push:
+    branches: ["main"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: "verify-apphosting"
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+
+      - name: Wait for App Hosting /healthz
+        env:
+          HEALTHZ_URL: https://littleheroes-g1--little-heroes-quest-8842.us-east4.hosted.app/healthz
+        run: |
+          set -euo pipefail
+          # Cloud Run / Firebase App Hosting rollouts can take a couple of minutes after a push to main.
+          delays=(15 15 20 30 30 30 45 45 60 60)
+          for i in "${!delays[@]}"; do
+            attempt=$((i + 1))
+            body=$(curl -sS --max-time 15 -w '\n%{http_code}' "$HEALTHZ_URL" || true)
+            code=$(printf '%s\n' "$body" | tail -n 1)
+            text=$(printf '%s\n' "$body" | sed '$d')
+            if [ "$code" = "200" ] && [ "$text" = "OK" ]; then
+              echo "App Hosting /healthz responded HTTP 200 OK (attempt ${attempt})."
+              exit 0
+            fi
+            echo "Attempt ${attempt}/${#delays[@]}: /healthz returned HTTP ${code:-err} (body: ${text:-empty}); retrying in ${delays[$i]}s..."
+            sleep "${delays[$i]}"
+          done
+          echo "::error::App Hosting /healthz did not return HTTP 200 OK after ${#delays[@]} attempts."
+          exit 1
+
+      - name: Verify live multi-host parity
+        env:
+          PARITY_LIVE: '1'
+        run: |
+          set -euo pipefail
+          delays=(30 45 60)
+          for i in "${!delays[@]}"; do
+            attempt=$((i + 1))
+            if node scratch/verify_multi_host_parity.mjs; then
+              exit 0
+            fi
+            if [ "$attempt" -lt "${#delays[@]}" ]; then
+              echo "Parity verification failed on attempt ${attempt}/${#delays[@]}; retrying in ${delays[$i]}s for rollout propagation..."
+              sleep "${delays[$i]}"
+            fi
+          done
+          echo "::error::Live multi-host parity verification failed after ${#delays[@]} attempts."
+          exit 1
+
+      - name: Notify failure via ntfy
+        if: failure()
+        uses: ./.github/actions/notify-ntfy
+        with:
+          ntfy_url: ${{ secrets.NTFY_URL }}
+          ntfy_topic: ${{ secrets.NTFY_TOPIC }}
+          ntfy_token: ${{ secrets.NTFY_TOKEN }}

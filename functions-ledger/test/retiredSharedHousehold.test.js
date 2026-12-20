@@ -89,7 +89,7 @@ async function seed() {
     revokedDeviceIds: []
   });
   await db.doc(`households/${RETIRED}/members/uid_old_device`).set({ uid: "uid_old_device", role: "device", deviceId: "dev_old" });
-  await db.doc("households/HERO-4321").set({ syncCode: "HERO-4321", parentUids: [], revokedDeviceIds: [] });
+  await db.doc("households/HERO-4321").set({ syncCode: "HERO-4321", parentUids: ["uid_new_parent"], revokedDeviceIds: [] });
   return db;
 }
 
@@ -134,6 +134,10 @@ describe("retired shared household codes", () => {
       dispatchLedgerAction(db, NEW_PARENT, { action: "addParent", code: RETIRED, args: { email: "someone@example.com" } }, { nowMs: NOW }),
       (err) => err.code === "failed-precondition"
     );
+    await assert.rejects(
+      dispatchLedgerAction(db, NEW_PARENT, { action: "createInviteToken", code: RETIRED, args: {} }, { nowMs: NOW }),
+      (err) => err.code === "failed-precondition"
+    );
     await db.doc(`households/${RETIRED}`).delete();
     await assert.rejects(
       dispatchLedgerAction(db, NEW_PARENT, { action: "createHousehold", code: RETIRED, args: { name: "X" } }, { nowMs: NOW }),
@@ -144,7 +148,8 @@ describe("retired shared household codes", () => {
 
   it("leaves other households joinable and creatable", async () => {
     const db = await seed();
-    const joined = await dispatchLedgerAction(db, NEW_DEVICE, { action: "joinHousehold", code: "HERO-4321", args: { deviceId: "dev_new" } }, { nowMs: NOW });
+    const { inviteToken } = await dispatchLedgerAction(db, NEW_PARENT, { action: "createInviteToken", code: "HERO-4321", args: {} }, { nowMs: NOW });
+    const joined = await dispatchLedgerAction(db, NEW_DEVICE, { action: "joinHousehold", code: "HERO-4321", args: { deviceId: "dev_new", inviteToken } }, { nowMs: NOW });
     assert.equal(joined.joined, true);
     assert.equal(joined.alreadyMember, false);
     const created = await dispatchLedgerAction(db, NEW_PARENT, { action: "createHousehold", code: "HERO-ABCD2345", args: { name: "Fresh" } }, { nowMs: NOW });
