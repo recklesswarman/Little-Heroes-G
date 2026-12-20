@@ -1269,7 +1269,10 @@ await test('status reads (device-free and includeDevices) resolve without waitin
 
     // Device-free status must return immediately while reconcile is still blocked.
     const fastRes = fakeRes();
-    await service.handleRequest(lanReq({ householdCode: 'HERO42', action: 'status' }), fastRes);
+    await service.handleRequest({
+      ...lanReq({ householdCode: 'HERO42', action: 'status' }),
+      headers: { 'x-parent-id-token': 'tok-parent' }
+    }, fastRes);
     assert.equal(fastRes.statusCode, 200);
     assert.equal(fastRes.body.tablets.length, 1);
     assert.equal(reconcileDone, false, 'device-free status must resolve before slow reconcile finishes');
