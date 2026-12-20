@@ -36,6 +36,27 @@ function allGreenChecks(): CheckRunLike[] {
   assert.ok(res.ignoredNonBlocking.includes("preview:failure"));
 }
 
+// 1b. Path-filtered skipped sub-jobs with test:success evaluate to green, while test:skipped fails
+{
+  const pathFilteredChecks: CheckRunLike[] = REQUIRED_CI_CHECKS.map((name) => ({
+    name,
+    status: "completed",
+    conclusion: name === "test" || name === "root-tests" || name === "root-lint-build" ? "success" : "skipped",
+  }));
+  pathFilteredChecks.push({ name: "workflow-lint", status: "completed", conclusion: "skipped" });
+  const resOk = evaluateCheckRuns(pathFilteredChecks);
+  assert.equal(resOk.classification, "green");
+
+  const testSkippedChecks: CheckRunLike[] = REQUIRED_CI_CHECKS.map((name) => ({
+    name,
+    status: "completed",
+    conclusion: "skipped",
+  }));
+  const resFail = evaluateCheckRuns(testSkippedChecks);
+  assert.equal(resFail.classification, "failed");
+  assert.ok(resFail.failedChecks.includes("test:skipped"));
+}
+
 // 2. Zero check runs (e.g. PR #444 from github-actions) => missing_ci (NOT green)
 {
   const res = evaluateCheckRuns([]);

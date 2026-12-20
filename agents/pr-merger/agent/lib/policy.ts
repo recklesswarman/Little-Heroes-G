@@ -322,17 +322,21 @@ export function evaluateCheckRuns(checks: CheckRunLike[]): CiEvaluation {
     }
     if (run.status !== "completed") {
       pendingChecks.push(required);
-    } else if (run.conclusion !== "success") {
+    } else if (
+      required === "test"
+        ? run.conclusion !== "success"
+        : run.conclusion !== "success" && run.conclusion !== "skipped"
+    ) {
       failedChecks.push(`${required}:${run.conclusion ?? "unknown"}`);
     }
   }
 
-  // `workflow-lint` is present on newer branches; gate on it when it appears.
+  // `workflow-lint` is present on newer branches; gate on it when it appears (skipped allowed by path-filtered ci.yml).
   const workflowLint = latestByName.get("workflow-lint");
   if (workflowLint) {
     if (workflowLint.status !== "completed") {
       pendingChecks.push("workflow-lint");
-    } else if (workflowLint.conclusion !== "success") {
+    } else if (workflowLint.conclusion !== "success" && workflowLint.conclusion !== "skipped") {
       failedChecks.push(`workflow-lint:${workflowLint.conclusion ?? "unknown"}`);
     }
   }
