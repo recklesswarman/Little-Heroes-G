@@ -438,8 +438,8 @@ await test('client flushTelemetry preserves batches on fetch error & HTML respon
 // -----------------------------------------------------------------------------
 await test('read/write quota deltas aggregate per UTC day and emit one deduplicated firestore_quota_warning at 70% and 85%', async () => {
   assert.ok(NTFY_EVENT_KINDS.includes('firestore_quota_warning'), 'firestore_quota_warning must be in NTFY_EVENT_KINDS');
-  const sampleNtfy = buildNtfyRequest('firestore_quota_warning', { title: '70% of daily writes (14000/20000, 2026-12-12)', kidName: 'HERO-SECRET' }, { url: 'http://pi:8090', topic: 'little-heroes' });
-  const serverSampleNtfy = serverBuildNtfyRequest('firestore_quota_warning', { title: '70% of daily writes (14000/20000, 2026-12-12)', kidName: 'HERO-SECRET' }, { url: 'http://pi:8090', topic: 'little-heroes' });
+  const sampleNtfy = buildNtfyRequest('firestore_quota_warning', { title: '70% of daily writes (14000/20000, 2026-12-12)', kidName: 'HERO-SECRET' }, { url: 'http://pi:8090', topic: 'little-heroes', opsTopic: 'little-heroes-ops' });
+  const serverSampleNtfy = serverBuildNtfyRequest('firestore_quota_warning', { title: '70% of daily writes (14000/20000, 2026-12-12)', kidName: 'HERO-SECRET' }, { url: 'http://pi:8090', topic: 'little-heroes', opsTopic: 'little-heroes-ops' });
   assert.deepEqual(serverSampleNtfy, sampleNtfy);
   assert.ok(!sampleNtfy.init.body.includes('HERO-SECRET'), 'quota warning must never include household codes or names');
 
