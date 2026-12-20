@@ -8,6 +8,7 @@
 @source '../components/AppShell.js';
 @source '../components/TopHeader.js';
 @source '../components/BottomNav.js';
+@source '../components/PreviewOverlay.js';
 @source '../components/liveRexShell.js';
 @source '../utils/icon.js';
 @source '../utils/liveAnnouncer.js';

@@ -14,8 +14,11 @@ import { renderBottomNav, attachBottomNavListeners } from './components/BottomNa
 import {
   renderPreviewBanner,
   attachPreviewBannerListeners,
+  renderPreviewBottomNav,
+  attachPreviewBottomNavListeners,
   renderPreviewSignUpSheet,
   attachPreviewSignUpSheetListeners,
+  isGuestPreviewSession,
   isPreviewableView
 } from './components/PreviewOverlay.js';
 import {
@@ -558,6 +561,7 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
     Boolean(state.liveRex?.isOpen);
 
   const resolvedView = store.getState().activeView;
+  const isGuestPreview = isGuestPreviewSession(store.getState());
   const pageTitle = getViewTitle(resolvedView);
   const needsSrOnlyHeading = isLoadingView || BATTLE_VIEW_NAMES.includes(resolvedView);
 
@@ -567,8 +571,10 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
     content: mainContent,
     pageTitle,
     srOnlyHeading: needsSrOnlyHeading ? true : 'auto',
-    headerHtml: `${renderPreviewBanner()}${renderTopHeader()}${renderUpdateReadyPrompt()}`,
-    navHtml: renderBottomNav(),
+    headerHtml: isGuestPreview
+      ? `${renderPreviewBanner()}${renderUpdateReadyPrompt()}`
+      : `${renderTopHeader()}${renderUpdateReadyPrompt()}`,
+    navHtml: isGuestPreview ? renderPreviewBottomNav() : renderBottomNav(),
     modalsHtml: `
       ${previewSignUpSheetHtml}
       ${rewardModalHtml}
@@ -586,10 +592,14 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
 
   // Attach All Component Listeners (only for loaded modals)
   attachAppShellListeners(app);
-  attachPreviewBannerListeners();
-  attachTopHeaderListeners();
+  if (isGuestPreview) {
+    attachPreviewBannerListeners();
+    attachPreviewBottomNavListeners();
+  } else {
+    attachTopHeaderListeners();
+    attachBottomNavListeners();
+  }
   attachUpdateReadyPromptListeners();
-  attachBottomNavListeners();
   attachPreviewSignUpSheetListeners();
   loadedModal('reward')?.attachRewardModalListeners();
   loadedModal('feedback_notice')?.attachFeedbackNoticeModalListeners();

@@ -20,6 +20,7 @@ import { applyCanvasAccessibility, bindCanvasKeydown } from '../utils/canvasAcce
 import { resolveHeroPersonalization, formatInterestEncouragement } from '../../shared/heroPersonalization.js';
 import { renderToggleGroup, announceStatus } from '../utils/ariaControls.js';
 import { battleMediaController } from '../services/battleMediaController.js';
+import { isGuestPreviewSession } from '../components/PreviewOverlay.js';
 
 let battleCanvasKeydownCleanup = null;
 
@@ -736,8 +737,10 @@ export function renderBattleView() {
     }
   });
 
+  const isGuestPreview = isGuestPreviewSession(store.getState());
+
   return `
-    <div class="relative w-full h-[calc(100vh-64px)] min-h-[540px] overflow-hidden bg-linear-to-b from-[#0f172a] via-[#1e1b4b] to-[#081a2e] text-white font-headline select-none">
+    <div class="relative w-full ${isGuestPreview ? 'h-[calc(100vh-124px)] min-h-[480px]' : 'h-[calc(100vh-64px)] min-h-[540px]'} overflow-hidden bg-linear-to-b from-[#0f172a] via-[#1e1b4b] to-[#081a2e] text-white font-headline select-none">
       
       <!-- ================= 1. FULL VIEWPORT 3D WEBGL ARENA CANVAS ================= -->
       <canvas id="battle-webgl-canvas" tabindex="0" role="application" aria-label="Toothbrush battle arena. Press Space or Enter to deflect falling sugar attacks and sweep Sweet-Tooth sprites." class="absolute inset-0 w-full h-full z-0 block cursor-crosshair focus-visible:ring-2 focus-visible:ring-cyan-400"></canvas>
