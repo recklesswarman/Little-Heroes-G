@@ -59,6 +59,7 @@ await check('default settings never turn the PIN off', async () => {
 await check('hygiene reminder: parentSettings wins over the old record and is stamped', async () => {
   const kid = store.getState().heroes[0].id;
   store.setHygieneReminder(kid, 'floss', true);
+  store.flushPendingLocalSave();
   const today = new Date().toDateString();
   expect(store.getHygieneReminderDate(kid, 'floss') === today, 'floss date not set');
   expect(store.state.parentSettings.hygieneReminderDates?.[kid]?.floss === today, 'not stored in parentSettings');

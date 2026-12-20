@@ -221,18 +221,44 @@ async function testFunctionsLedgerCoParentFlow() {
     'duplicate addParent'
   );
 
-  // 5. Anonymous & unverified accounts NEVER get role 'parent' on joinHousehold
+  // 5. Anonymous & unverified accounts cannot bypass invite tokens and NEVER get role 'parent' on joinHousehold
+  await expectError(
+    dispatchLedgerAction(db, ANON_AUTH, {
+      action: 'joinHousehold',
+      code: CODE,
+      args: { deviceId: 'dev_anon', deviceLabel: 'Shared Tablet' }
+    }, { nowMs: NOW + 1000 }),
+    'anonymous joinHousehold without invite token'
+  );
+  const anonInvite = await dispatchLedgerAction(db, OWNER_AUTH, {
+    action: 'createInviteToken',
+    code: CODE,
+    args: {}
+  }, { nowMs: NOW + 1000 });
   const anonJoin = await dispatchLedgerAction(db, ANON_AUTH, {
     action: 'joinHousehold',
     code: CODE,
-    args: { deviceId: 'dev_anon', deviceLabel: 'Shared Tablet' }
+    args: { deviceId: 'dev_anon', deviceLabel: 'Shared Tablet', inviteToken: anonInvite.inviteToken }
   }, { nowMs: NOW + 1000 });
   assert.equal(anonJoin.role, 'device');
 
+  await expectError(
+    dispatchLedgerAction(db, UNVERIFIED_AUTH, {
+      action: 'joinHousehold',
+      code: CODE,
+      args: { deviceId: 'dev_unver', deviceLabel: 'Unverified Device' }
+    }, { nowMs: NOW + 2000 }),
+    'unverified joinHousehold without invite token'
+  );
+  const unverInvite = await dispatchLedgerAction(db, OWNER_AUTH, {
+    action: 'createInviteToken',
+    code: CODE,
+    args: {}
+  }, { nowMs: NOW + 2000 });
   const unverifiedJoin = await dispatchLedgerAction(db, UNVERIFIED_AUTH, {
     action: 'joinHousehold',
     code: CODE,
-    args: { deviceId: 'dev_unver', deviceLabel: 'Unverified Device' }
+    args: { deviceId: 'dev_unver', deviceLabel: 'Unverified Device', inviteToken: unverInvite.inviteToken }
   }, { nowMs: NOW + 2000 });
   assert.equal(unverifiedJoin.role, 'device');
 
