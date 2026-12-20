@@ -449,7 +449,10 @@ addTest('F15+F10+F12+F9', 'C18 Pre-overhaul legacy save migrates non-destructive
   assert.ok(store.getState().digitalGear.some(isMintyShieldUpgrade));
   assert.ok(store.getWeeklyChallengeState(hero.id).challengeId);
   assert.deepStrictEqual(store.getCleanseAlbum(hero.id), {});
+  shopViewMod.setShopMode('digital');
+  shopViewMod.setShopVisibleDigitalCount(200);
   const shopHtml = shopViewMod.renderShopView();
+  shopViewMod.resetShopViewState();
   const dashHtml = dashboardViewMod.renderDashboardView();
   assert.ok(/Minty Shield/i.test(shopHtml));
   assert.ok(dashHtml.includes(bossesDataMod.getCurrentWeeklyChallenge().challenge.title));

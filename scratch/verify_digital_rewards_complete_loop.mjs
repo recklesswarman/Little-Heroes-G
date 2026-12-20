@@ -45,7 +45,7 @@ if (typeof global.document === 'undefined') {
 }
 
 import { store } from '../src/state/store.js';
-import { renderShopView } from '../src/views/ShopView.js';
+import { renderShopView, setShopMode, setShopVisibleDigitalCount, resetShopViewState } from '../src/views/ShopView.js';
 import { renderParentPortalView, setActiveAdminTab } from '../src/views/ParentPortalView.js';
 
 let totalTests = 0;
@@ -108,10 +108,13 @@ assert(equippedWeaponObj.statBonusPercent === 35, 'Weapon stat bonus multiplier 
 
 // 3. Shop View Display & Golden "Crafted by" Badge
 console.log('\n--- 3. Testing Kid Shop View & Crafted By Badge ---');
+setShopMode('digital');
+setShopVisibleDigitalCount(200);
 const shopHtml = renderShopView();
 assert(shopHtml.includes('Starlight Laser Katana'), 'Shop View displays parent-crafted weapon');
 assert(shopHtml.includes('⭐ Crafted by Dad &amp; Coach') || shopHtml.includes('⭐ Crafted by Dad & Coach'), 'Shop View displays "⭐ Crafted by Dad & Coach" badge');
 assert(shopHtml.includes('Equipped (1/1)'), 'Shop View indicates weapon is currently equipped (1/1)');
+resetShopViewState();
 
 // 4. Parent Studio Custom Food & Dynamic Servings Counter
 console.log('\n--- 4. Testing Pet Snack Publishing & Multi-Use Servings ---');
