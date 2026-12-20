@@ -77,11 +77,11 @@ for (const pattern of [
 assert.equal((heroHq.match(/<button\s+type="button"[^>]*hq-inspect-from-showcase-btn/g) || []).length, 2, 'HeroHQView.js must convert both showcase inspect divs to buttons');
 console.log('  ✅ HeroHQView.js: all interactive room slots, pedestals, and showcase items are native buttons');
 
-// 4. Verify DashboardView.js (3 leaf triggers + 3 composite cards)
+// 4. Verify DashboardView.js (leaf trigger + 3 composite cards)
 const dashboard = readFile('src/views/DashboardView.js');
 assert.match(dashboard, /<button\s+type="button"[^>]*id="dash-hero-avatar-trigger"/);
-assert.equal((dashboard.match(/<button\s+type="button"[^>]*id="dash-active-pet-trigger"/g) || []).length, 2, 'DashboardView.js must convert both #dash-active-pet-trigger branches to buttons');
-assert.doesNotMatch(dashboard, /activePetImg\.addEventListener\('click'/, 'DashboardView.js must unify #dash-active-pet-img handler into #dash-active-pet-trigger');
+assert.doesNotMatch(dashboard, /id="dash-active-pet-trigger"/, 'DashboardView.js removed duplicate Sanctuary shortcut pet trigger');
+assert.doesNotMatch(dashboard, /activePetImg\.addEventListener\('click'/, 'DashboardView.js must not bind click handler on pet img');
 assert.match(dashboard, /class="habit-card-item interactive-card/);
 assert.match(dashboard, /<button\s+type="button"[^>]*class="stretched-action btn-reset habit-card-primary-btn/);
 assert.match(dashboard, /class="task-card-item interactive-card/);

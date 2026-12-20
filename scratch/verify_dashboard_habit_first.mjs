@@ -38,29 +38,30 @@ if (activePet && store.state.petSanctuary?.petNeedsMap) {
 const origIsEasyMode = store.isEasyMode;
 store.isEasyMode = () => false;
 
-console.log('\n--- 1. Habit Islands & Task Forest appear before Bonus Activities ---');
+console.log('\n--- 1. Segmented quest tabs render directly after slim hero strip and above compact streak strip ---');
 const dashHtml = renderDashboardView();
 const heroStripIdx = dashHtml.indexOf('dash-hero-avatar-trigger');
-const habitIdx = dashHtml.indexOf('Habit Islands');
-const taskIdx = dashHtml.indexOf('Task Forest');
-const bonusIdx = dashHtml.indexOf('Bonus Activities');
-const brushIdx = dashHtml.indexOf('Daily Brush Streak');
-const weeklyIdx = dashHtml.indexOf('Weekly Challenge');
-const mathIdx = dashHtml.indexOf('dashboard-goto-math-lab-btn');
-const lettersIdx = dashHtml.indexOf('dashboard-goto-letters-btn');
-const aiIdx = dashHtml.indexOf('AI Spark Quests');
-const mapIdx = dashHtml.indexOf('Adventure Learning Map');
+const tabsIdx = dashHtml.indexOf('id="dashboard-quest-tabs"');
+const habitsPanelIdx = dashHtml.indexOf('id="dash-quest-panel-habits"');
+const choresPanelIdx = dashHtml.indexOf('id="dash-quest-panel-chores"');
+const sparkPanelIdx = dashHtml.indexOf('id="dash-quest-panel-spark"');
+const streakBarIdx = dashHtml.indexOf('data-purpose="streak-summary-bar"');
+const brushIdx = dashHtml.indexOf('Daily Brush Streak', streakBarIdx);
+const weeklyIdx = dashHtml.indexOf('Weekly Challenge', streakBarIdx);
 
-assert(heroStripIdx !== -1 && habitIdx > heroStripIdx, 'Habit Islands renders directly after slim hero strip');
-assert(taskIdx > habitIdx, 'Task Forest renders directly after Habit Islands');
-assert(bonusIdx > taskIdx, 'Bonus Activities section renders below Task Forest');
-assert(brushIdx > bonusIdx && weeklyIdx > bonusIdx, 'Daily Brush Streak & Weekly Challenge are under Bonus Activities');
-assert(mathIdx > bonusIdx && lettersIdx > bonusIdx, 'Math Lab & Letter Sounds with Rex are under Bonus Activities');
-assert(aiIdx > bonusIdx && mapIdx > bonusIdx, 'AI Spark Quests & Adventure Learning Map are under Bonus Activities');
+assert(heroStripIdx !== -1 && tabsIdx > heroStripIdx, 'Segmented quest switcher renders directly after slim hero strip');
+assert(habitsPanelIdx > tabsIdx && choresPanelIdx > habitsPanelIdx && sparkPanelIdx > choresPanelIdx, 'Habits, Chores, and Spark panels render below the segmented switcher');
+assert(streakBarIdx > sparkPanelIdx, 'Compact streak summary strip renders below the quest panels');
+assert(brushIdx > streakBarIdx && weeklyIdx > streakBarIdx, 'Daily Brush Streak & Weekly Challenge appear in the compact secondary strip');
 
 console.log('\n--- 2. Duplicates and raw currency bar are removed from DashboardView ---');
 assert(!dashHtml.includes('Hero HQ Playroom'), 'Duplicate Hero HQ Playroom card is removed');
 assert(!dashHtml.includes('dash-to-hero-hq-btn'), 'Duplicate #dash-to-hero-hq-btn is removed');
+assert(!dashHtml.includes('dash-to-pen-btn'), 'Duplicate Sanctuary shortcut #dash-to-pen-btn is removed');
+assert(!dashHtml.includes('dashboard-next-learning-quest'), 'Duplicate Next Learning Quest card is removed');
+assert(!dashHtml.includes('dashboard-goto-letters-btn'), 'Duplicate Letter Sounds button is removed');
+assert(!dashHtml.includes('dashboard-goto-math-lab-btn'), 'Duplicate Math Lab button is removed');
+assert(!dashHtml.includes('dash-to-adventures-btn'), 'Duplicate Mini Adventure Map button is removed');
 assert(!dashHtml.includes('dashboard-evening-sanctuary-banner'), 'Duplicate Evening Wind-Down banner is removed');
 assert(!dashHtml.includes('dashboard-goto-bedtime-btn'), 'Duplicate #dashboard-goto-bedtime-btn is removed');
 assert(!dashHtml.includes('Tokens: <strong>'), 'Raw currency bar Tokens readout is removed');
@@ -79,7 +80,7 @@ hero.screenTimeLockMessage = 'Curfew active';
 const pausedHtml = renderDashboardView();
 assert(pausedHtml.includes('id="dashboard-alerts-slot"'), 'Alert slot renders when Screen Time curfew is active');
 assert(pausedHtml.indexOf('id="dashboard-alerts-slot"') > pausedHtml.indexOf('dash-hero-avatar-trigger'), 'Alert slot renders below hero strip');
-assert(pausedHtml.indexOf('id="dashboard-alerts-slot"') < pausedHtml.indexOf('Habit Islands'), 'Alert slot renders above Habit Islands');
+assert(pausedHtml.indexOf('id="dashboard-alerts-slot"') < pausedHtml.indexOf('id="dashboard-quest-tabs"'), 'Alert slot renders above segmented quest tabs');
 assert(pausedHtml.includes('Locked'), 'Screen Time pill shows Locked badge when paused');
 hero.isScreenTimePaused = false;
 
@@ -129,7 +130,7 @@ assert(/class="hidden sm:flex/.test(headerPointsPill), 'Header Points pill is st
 assert(Boolean(chipMatch), 'Dashboard renders a #dash-mobile-points Gold Points chip in the hero strip');
 assert(chipMatch && /(^|\s)sm:hidden(\s|$)/.test(chipMatch[1]), 'Gold Points chip is hidden at sm and up (no duplicate on desktop)');
 assert(chipMatch && headerPointsMatch && chipMatch[2] === headerPointsMatch[1], 'Gold Points chip shows the same wallet-backed balance as the header Points pill');
-assert(phoneDashHtml.indexOf('id="dash-mobile-points"') !== -1 && phoneDashHtml.indexOf('id="dash-mobile-points"') < phoneDashHtml.indexOf('Habit Islands'), 'Gold Points chip renders above Habit Islands');
+assert(phoneDashHtml.indexOf('id="dash-mobile-points"') !== -1 && phoneDashHtml.indexOf('id="dash-mobile-points"') < phoneDashHtml.indexOf('id="dashboard-quest-tabs"'), 'Gold Points chip renders above segmented quest tabs');
 
 // Verify attachDashboardListeners runs cleanly without errors
 document.body.setMockHtml(dashHtml);

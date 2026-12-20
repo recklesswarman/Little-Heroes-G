@@ -161,16 +161,16 @@ test('getShopItemAffordability reports exact Habit Token and Pet Spark shortages
   state.digitalGear = origGear;
 });
 
-// ── Requirement 3 & 4: Dashboard AI Quest recovery & fixed-height proactive slot
-test('DashboardView reserves fixed-height proactive slot and wires AI quest error recovery', () => {
+// ── Requirement 3 & 4: Dashboard AI Quest recovery & conditional proactive banner
+test('DashboardView hides idle proactive slot until ready and wires AI quest error recovery', () => {
   resetDashboardAsyncState();
   if (typeof store.completeOnboarding === 'function') {
     store.completeOnboarding();
   }
   const html = renderDashboardView();
   assert.ok(html.includes('id="rex-proactive-container"'), 'proactive container exists');
-  assert.ok(!html.includes('id="rex-proactive-container" class="hidden"'), 'proactive container is not hidden (fixed height reserved)');
-  assert.ok(html.includes('min-h-[68px]'), 'proactive container reserves fixed height');
+  assert.ok(html.includes('id="rex-proactive-container" class="hidden"'), 'proactive container stays hidden when no active notification is ready');
+  assert.ok(!html.includes('data-proactive-placeholder'), 'no idle proactive placeholder block is rendered');
   assert.ok(html.includes('data-ai-quests-status="idle"'), 'AI quests section tracks explicit status');
 
   const dashSrc = readFileSync('src/views/DashboardView.js', 'utf8');

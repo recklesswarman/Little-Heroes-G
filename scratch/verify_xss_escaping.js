@@ -1732,7 +1732,7 @@ console.log('\n--- 16b. DashboardView hero/pet images, hero numbers, and no doub
   assert(!html.includes('data-xss-canary="pet-avatar'), 'Pet avatar URL with a quote cannot break out of src');
   assert(!html.includes(escapeHtml(petAvatarCanary)), 'Unsafe pet avatar URL is dropped, not just escaped');
   assert(html.includes(escapeHtml('<b data-xss-canary="pet-emoji">🐉</b>')), 'Pet emoji fallback is escaped');
-  assert(html.includes(escapeHtml('<i data-xss-canary="pet-title">Buddy</i>')), 'Pet title is escaped');
+  assert(!html.includes('<i data-xss-canary="pet-title">'), 'Raw pet title XSS canary is not emitted');
   for (const c of [levelCanary, streakCanary, screenCanary]) {
     assert(!html.includes(c) && !html.includes(escapeHtml(c)), `Non-numeric hero value is not printed: ${c}`);
   }

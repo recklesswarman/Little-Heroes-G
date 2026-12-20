@@ -285,19 +285,28 @@ check('Every non-battle, non-fridge canonical view has exactly one aria-current=
       }
     }
 
-    // Also verify letters / letter_sounds / math_lab highlight Quests tab
-    for (const v of ['letters', 'letter_sounds', 'math_lab']) {
+    // Verify letters / letter_sounds / math_lab / story_library highlight Map tab and clear header highlights
+    for (const v of ['letters', 'letter_sounds', 'math_lab', 'story_library']) {
       store.state.activeView = v;
       const navHtml = renderBottomNav();
-      assert.match(navHtml, /data-nav-id="dashboard"[^>]*aria-current="page"/, `${v} should highlight Quests tab`);
+      const headerHtml = renderTopHeader();
+      assert.match(navHtml, /data-nav-id="quest_map"[^>]*aria-current="page"/, `${v} should highlight Map tab`);
+      assert.ok(!headerHtml.includes('aria-current="page"'), `${v} should clear header highlights`);
     }
 
-    // Verify bedtime_sanctuary and story_library highlight #header-bedtime-btn
-    for (const v of ['bedtime_sanctuary', 'bedtime_story', 'story_library']) {
+    // Verify bedtime_sanctuary / bedtime_story highlight #header-bedtime-btn
+    for (const v of ['bedtime_sanctuary', 'bedtime_story']) {
       store.state.activeView = v;
       const headerHtml = renderTopHeader();
       assert.match(headerHtml, /id="header-bedtime-btn"[^>]*aria-current="page"/, `${v} should highlight #header-bedtime-btn`);
     }
+
+    // Verify profile highlights #header-profile-btn and clears bottom tab highlights
+    store.state.activeView = 'profile';
+    const profileHeaderHtml = renderTopHeader();
+    const profileNavHtml = renderBottomNav();
+    assert.match(profileHeaderHtml, /id="header-profile-btn"[^>]*aria-current="page"/, 'profile should highlight #header-profile-btn');
+    assert.ok(!profileNavHtml.includes('aria-current="page"'), 'profile should clear bottom tab highlights');
   } finally {
     store.lockParentSession();
   }
