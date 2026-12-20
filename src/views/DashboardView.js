@@ -1500,15 +1500,16 @@ export function attachDashboardListeners() {
   // AI Spark Quests Generation, Completion & Voice Listeners (delegated to lazy journeyCoordinator)
   getCatalog('journeyCoordinator')?.attachDashboardAiQuestListeners?.(aiQuestListenerDeps);
 
-  // Chore Photo Proof Modal Triggers
+  // Chore Photo Proof Modal Triggers (routed through shared modalRegistry event bridge)
   const openChorePhotoProof = (item) => {
-    const loadModal = import('../components/ChorePhotoProofModal.js');
-    const loadCss = import.meta.env
-      ? import('../styles/chorePhotoProofModal.css').catch(() => {})
-      : Promise.resolve();
-    Promise.all([loadModal, loadCss])
-      .then(([{ chorePhotoProofModal }]) => chorePhotoProofModal.open(item))
-      .catch((err) => console.warn('Failed to open chore photo modal:', err));
+    const bridge = { item, handled: false };
+    window.dispatchEvent(new CustomEvent('open-chore-photo-proof', { detail: bridge }));
+    if (!bridge.handled) {
+      // Fallback for isolated view unit tests where main.js has not mounted initLazyModalEventBridges().
+      import('../components/ChorePhotoProofModal.js')
+        .then((m) => m.chorePhotoProofModal.open(item))
+        .catch((err) => console.warn('Failed to load ChorePhotoProofModal:', err));
+    }
   };
 
   document.querySelectorAll('.task-proof-btn').forEach((btn) => {
