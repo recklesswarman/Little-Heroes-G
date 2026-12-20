@@ -425,14 +425,19 @@ export async function dispatchWorkerQuotaAlert(env, usage, { fetchImpl = globalT
       ntfyUrl = ntfyUrl.slice(0, -1);
     }
     if (!ntfyUrl || !/^https:\/\//i.test(ntfyUrl)) return false;
-    const topic = String(env.NTFY_TOPIC || "little-heroes").replace(/[^A-Za-z0-9_-]/g, "").slice(0, 64) || "little-heroes";
+    const familyTopic = String(env.NTFY_TOPIC || "little-heroes").replace(/[^A-Za-z0-9_-]/g, "").slice(0, 64) || "little-heroes";
+    const configuredOps = env.NTFY_OPS_TOPIC !== undefined ? String(env.NTFY_OPS_TOPIC).replace(/[^A-Za-z0-9_-]/g, "").slice(0, 64) : "";
+    const topic = configuredOps || "little-heroes-ops";
+    // Operational alerts must never publish to the family topic.
+    if (topic === "little-heroes" || topic === familyTopic) return false;
     const headers = {
       Title: "AI daily quota warning",
       Tags: "warning,robot",
       Priority: "4",
       "Content-Type": "text/plain; charset=utf-8"
     };
-    if (env.NTFY_TOKEN) headers.Authorization = `Bearer ${String(env.NTFY_TOKEN)}`;
+    const token = env.NTFY_OPS_TOKEN || env.NTFY_TOKEN;
+    if (token) headers.Authorization = `Bearer ${String(token)}`;
     const resp = await fetchImpl(`${ntfyUrl}/${topic}`, {
       method: "POST",
       headers,

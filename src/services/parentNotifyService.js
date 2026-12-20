@@ -9,7 +9,7 @@
 //    so it must be PUBLISH-ONLY and limited to the one alerts topic (ntfy `access` write-only).
 //    The message text comes from the same whitelist as the server (ntfyEvents.js).
 // Turn off on a build with VITE_PARENT_NOTIFY=false.
-import { buildNtfyRequest, NTFY_EVENT_KINDS } from './ntfyEvents.js';
+import { buildNtfyRequest, isOpsNtfyEvent, NTFY_EVENT_KINDS } from './ntfyEvents.js';
 import { serverApiUrl, tracedFetch } from './serverApi.js';
 import { reportError, ignoreExpectedError } from './telemetryService.js';
 
@@ -46,7 +46,7 @@ async function postViaAppServer(payload, fetchImpl) {
       reportError(err, { service: 'parentNotifyService', op: 'postViaAppServer.parseJson', severity: 'warning' });
       return null;
     });
-    return data?.ok === true && data?.sent === true;
+    return data?.ok === true && (data?.sent === true || data?.deduplicated === true);
   } catch {
     return false;
   }
@@ -104,12 +104,13 @@ export function resetOpsAlertCooldowns() {
   }
 }
 
-/** Sends one alert. Resolves 'server', 'direct' or false. */
+/** Sends one alert. Resolves 'server', 'direct' or false. Ops alerts never fall back to the direct family topic. */
 export async function sendParentAlert(detail = {}, { fetchImpl = globalThis.fetch, directConfig = getDirectNtfyConfig() } = {}) {
   if (typeof fetchImpl !== 'function') return false;
   if (!NTFY_EVENT_KINDS.includes(detail.kind)) return false;
   const payload = { kind: detail.kind, kidName: detail.kidName || '', title: detail.title || '' };
   if (await postViaAppServer(payload, fetchImpl)) return 'server';
+  if (isOpsNtfyEvent(detail.kind)) return false;
   if (directConfig && await postDirectToNtfy(payload, directConfig, fetchImpl)) return 'direct';
   return false;
 }
@@ -117,6 +118,7 @@ export async function sendParentAlert(detail = {}, { fetchImpl = globalThis.fetc
 /**
  * Sends a whitelisted operational alert at most once per cooldown window (minimum 15 minutes)
  * per event kind on this device. Non-blocking and silent on network errors.
+ * Never falls back to direct family VITE_NTFY_TOPIC publishing when /api/notify is unavailable.
  */
 export async function sendThrottledOpsAlert(
   kind,
@@ -125,7 +127,7 @@ export async function sendThrottledOpsAlert(
     cooldownMs = OPS_ALERT_MIN_COOLDOWN_MS,
     now = Date.now(),
     fetchImpl = globalThis.fetch,
-    directConfig = getDirectNtfyConfig(),
+    directConfig = null,
     sendImpl = sendParentAlert
   } = {}
 ) {
@@ -138,7 +140,8 @@ export async function sendThrottledOpsAlert(
     }
     // Stamp immediately so concurrent bursts within the same tick cannot race and double-send.
     writeLastAlertTimestamp(kind, now);
-    const channel = await sendImpl({ ...detail, kind }, { fetchImpl, directConfig });
+    const effectiveDirectConfig = isOpsNtfyEvent(kind) ? null : directConfig;
+    const channel = await sendImpl({ ...detail, kind }, { fetchImpl, directConfig: effectiveDirectConfig });
     return { sent: Boolean(channel), channel: channel || null };
   } catch {
     return { sent: false, reason: 'error' };
