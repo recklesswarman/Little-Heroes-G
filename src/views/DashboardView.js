@@ -1288,10 +1288,32 @@ export async function requestAiSparkQuests({ loadService = () => import('../serv
   }
 }
 
+export function hasEquippedPetGear(state, hero) {
+  if (!hero) return false;
+  const petId = String(hero.activePetId || '1');
+  const activeEntry = state?.equippedPetGearMap?.[petId] || hero.equippedPetGearMap?.[petId];
+  if (activeEntry && typeof activeEntry === 'object' && Object.values(activeEntry).some(Boolean)) {
+    return true;
+  }
+  if (hero.equippedPetGearMap && typeof hero.equippedPetGearMap === 'object') {
+    return Object.values(hero.equippedPetGearMap).some(
+      (entry) => entry && typeof entry === 'object' && Object.values(entry).some(Boolean)
+    );
+  }
+  return false;
+}
+
 export function attachDashboardListeners() {
   clearSpeakingCardHighlight();
+  const dashState = store.getState();
   const isEasy = store.isEasyMode();
-  const currentHeroId = store.getState().selectedHero?.id;
+  const currentHeroId = dashState.selectedHero?.id;
+
+  // Load petGearStudio on demand after auth settles when the active hero has equipped pet gear
+  // so chore completion multipliers in getActivePetGearBuffs() stay accurate without delaying cold start.
+  if (dashState.isAuthReady && hasEquippedPetGear(dashState, dashState.selectedHero)) {
+    ensureCatalog('petGearStudio').catch(() => {});
+  }
 
   if (isEasy && lastSpokenHeroId !== currentHeroId) {
     lastSpokenHeroId = currentHeroId;

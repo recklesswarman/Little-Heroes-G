@@ -125,7 +125,7 @@ class FirebaseAuthService {
       signOut,
       onAuthStateChanged
     };
-    this.init();
+    this._initialized = false;
   }
 
   isStandalonePWA() {
@@ -133,6 +133,9 @@ class FirebaseAuthService {
   }
 
   init() {
+    if (this._initialized) return;
+    this._initialized = true;
+
     if (!isFirebaseAvailable || !auth) {
       store.getState().isAuthReady = true;
       return;

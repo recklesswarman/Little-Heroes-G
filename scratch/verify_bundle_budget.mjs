@@ -195,20 +195,39 @@ await test('lazy chunks that fail to load (offline, never cached) degrade gracef
   const bootstrap = readFileSync(path.join(ROOT, 'src/services/cloudBootstrap.js'), 'utf8');
   assert.ok(/bootstrapPromise = null;/.test(bootstrap), 'a failed cloud bootstrap is not remembered');
   assert.ok(/addEventListener\('online'/.test(bootstrap), 'a failed cloud bootstrap retries when the device comes back online');
+  const parallelBatchMatch = bootstrap.match(/Promise\.all\(\[([\s\S]*?)\]\)/);
+  assert.ok(parallelBatchMatch, 'cloudBootstrap.js must batch helper and Firebase imports in Promise.all');
+  const parallelBatchBody = parallelBatchMatch[1];
+  assert.ok(parallelBatchBody.includes('preloadStoryEngineHelpers()'), 'cloudBootstrap.js starts preloadStoryEngineHelpers() inside Promise.all');
+  assert.ok(parallelBatchBody.includes("import('../config/firebase.js')"), 'cloudBootstrap.js starts firebase.js import in the same Promise.all');
+  assert.ok(parallelBatchBody.includes("import('./firestoreSyncService.js')"), 'cloudBootstrap.js starts firestoreSyncService.js import in the same Promise.all');
+  assert.ok(parallelBatchBody.includes("import('./firebaseAuthService.js')"), 'cloudBootstrap.js starts firebaseAuthService.js import in the same Promise.all');
+
+  const bootstrapCode = bootstrap.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
+  const helpersReadyIdx = bootstrapCode.indexOf('storyEngineHelpersReady()');
+  const authInitIdx = bootstrapCode.indexOf('firebaseAuth.init()');
+  const setSyncIdx = bootstrapCode.indexOf('store.setSyncService(firestoreSync)');
   assert.ok(
-    bootstrap.indexOf('storyEngineHelpersReady()') !== -1 &&
-      bootstrap.indexOf('storyEngineHelpersReady()') < bootstrap.indexOf("import('./firestoreSyncService.js')"),
-    'cloud sync and auth wait for the real story/meal-plan merge helpers'
+    helpersReadyIdx !== -1 && authInitIdx !== -1 && helpersReadyIdx < authInitIdx,
+    'firebaseAuth.init() must wait until storyEngineHelpersReady() is confirmed'
   );
+  assert.ok(
+    setSyncIdx !== -1 && helpersReadyIdx < setSyncIdx,
+    'store.setSyncService(firestoreSync) must wait until storyEngineHelpersReady() is confirmed'
+  );
+
+  const authService = readFileSync(path.join(ROOT, 'src/services/firebaseAuthService.js'), 'utf8');
+  const ctorMatch = authService.match(/constructor\s*\(\)\s*\{([\s\S]*?)\n  \}/);
+  assert.ok(ctorMatch && !ctorMatch[1].includes('this.init('), 'FirebaseAuthService constructor must not call this.init() at module evaluation time');
 
   const registry = readFileSync(path.join(ROOT, 'src/components/modalRegistry.js'), 'utf8');
   assert.ok(registry.includes('RETRY_AFTER_FAILURE_MS'), 'a modal that failed to load is not re-requested on every render');
   assert.ok(registry.includes('export function modalLoadFailed('), 'main.js can tell a failed sign-in load from a slow one');
 
   const catalogs = readFileSync(path.join(ROOT, 'src/state/storeCatalogs.js'), 'utf8');
-  assert.ok(catalogs.includes('export function preloadDeferredCatalogs('), 'deferred catalogs can be preloaded after first paint');
+  assert.ok(catalogs.includes('export function preloadDeferredCatalogs('), 'preloadDeferredCatalogs remains exported for tests and explicit warmups');
   const main = readFileSync(path.join(ROOT, 'src/main.js'), 'utf8');
-  assert.ok(main.includes('preloadDeferredCatalogs()'), 'main.js preloads deferred catalogs after the first paint');
+  assert.ok(!main.includes('preloadDeferredCatalogs('), 'main.js must not eagerly schedule preloadDeferredCatalogs() on boot');
 
   const ledger = readFileSync(path.join(ROOT, 'src/services/ledgerClient.js'), 'utf8');
   assert.ok(ledger.includes('_asUnavailable(err)'), 'a Firebase chunk load failure keeps ledger writes in the outbox');

@@ -3,7 +3,6 @@ import { store } from './state/store.js';
 import { captureFieldDrafts, restoreFieldDrafts } from './utils/fieldDrafts.js';
 import { initTactileSoundEngine } from './audio/sfx.js';
 import { bootstrapCloudServices } from './services/cloudBootstrap.js';
-import { preloadDeferredCatalogs } from './state/storeCatalogs.js';
 
 // Layout Components (always-visible shell only; modals & widgets load lazily via modalRegistry)
 import { renderAppShell, attachAppShellListeners, announceRouteChange, focusMainHeading, ensureRouteAnnouncer } from './components/AppShell.js';
@@ -934,15 +933,6 @@ if (pendingEntryCss) {
   entryStylesReady = true;
   renderApp();
 }
-
-// Deferred catalogs (bosses, gear, furniture, learning games, workouts...) load right after
-// the first paint: Dashboard actions use them too, so they can't wait for their screens.
-const scheduleIdle = typeof window !== 'undefined' && typeof window.requestIdleCallback === 'function'
-  ? (fn) => window.requestIdleCallback(fn, { timeout: 2000 })
-  : (fn) => setTimeout(fn, 0);
-scheduleIdle(() => {
-  preloadDeferredCatalogs().catch(() => {});
-});
 
 // Stage 2: Post-Paint Async Cloud Bootstrap (Firebase Auth + Firestore Real-Time Sync)
 Promise.resolve().then(() => {
