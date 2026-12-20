@@ -153,7 +153,7 @@ console.log('PASS: adoptPetIntoSlot() uses actionable FeedbackNoticeModal and ch
   const state = store.getState();
   state.activeView = 'parent_portal';
   store.isParentSessionUnlocked = true;
-  setHouseholdLinkModalState({ isOpen: true, isCreateFormOpen: false, createHouseholdError: '' });
+  setHouseholdLinkModalState({ isOpen: true, isCreateOpen: false, createError: '', createSuccess: '' });
   app.innerHTML = renderHouseholdLinkModal();
   attachHouseholdLinkModalListeners();
 
@@ -175,18 +175,30 @@ console.log('PASS: adoptPetIntoSlot() uses actionable FeedbackNoticeModal and ch
   const errHtml = renderHouseholdLinkModal();
   assert.ok(errHtml.includes('Please enter a household name.'), 'Empty submission renders inline validation error');
 
-  // Valid submit creates household and shows notice
-  app.innerHTML = errHtml;
-  attachHouseholdLinkModalListeners();
-  const nameInput2 = document.getElementById('household-create-name-input');
-  nameInput2.value = 'The Rivera Family';
-  const submitEv2 = new CustomEvent('submit');
-  submitEv2.preventDefault = () => {};
-  document.getElementById('household-create-form').dispatchEvent(submitEv2);
-  assert.equal(store.getState().household.name, 'The Rivera Family', 'Inline form creates new household');
-  assert.equal(store.getState().feedbackNotice?.title, 'Household Created!', 'Household creation shows notice');
-  setHouseholdLinkModalState({ isOpen: false });
-  store.closeNotice();
+  // Valid submit creates household asynchronously and shows inline success status
+  const prevCreate = store.createNewHousehold;
+  store.createNewHousehold = async (name) => {
+    store.state.household.name = name;
+    store.state.household.syncCode = 'HERO-TEST1234';
+    return { success: true, householdName: name, syncCode: 'HERO-TEST1234', offline: false, persistentLinkError: null };
+  };
+  try {
+    app.innerHTML = errHtml;
+    attachHouseholdLinkModalListeners();
+    const nameInput2 = document.getElementById('household-create-name-input');
+    nameInput2.value = 'The Rivera Family';
+    const submitEv2 = new CustomEvent('submit');
+    submitEv2.preventDefault = () => {};
+    document.getElementById('household-create-form').dispatchEvent(submitEv2);
+    await new Promise((r) => setTimeout(r, 0));
+    assert.equal(store.getState().household.name, 'The Rivera Family', 'Inline form creates new household');
+    const successHtml = renderHouseholdLinkModal();
+    assert.ok(successHtml.includes('id="household-create-success"'), 'Household creation renders inline success status');
+    assert.ok(successHtml.includes('The Rivera Family'), 'Inline success status includes new household name');
+  } finally {
+    store.createNewHousehold = prevCreate;
+    setHouseholdLinkModalState({ isOpen: false, isCreateOpen: false, createError: '', createSuccess: '' });
+  }
 }
 console.log('PASS: HouseholdLinkModal inline creation form works without prompt()');
 

@@ -29,7 +29,6 @@ else
   BRANCH="main"
 fi
 TARGET_LABEL="${TARGET_SHA:-$BRANCH}"
-
 BASE_DIR="$HOME/apps/little-heroes"
 REPO_DIR="$BASE_DIR/repo"
 RELEASES_DIR="$BASE_DIR/releases"
@@ -39,6 +38,13 @@ HEALTHZ_URL="${LITTLE_HEROES_HEALTHZ_URL:-http://127.0.0.1:3000/healthz}"
 HEALTHZ_ATTEMPTS="${LITTLE_HEROES_HEALTHZ_ATTEMPTS:-30}"
 HEALTHZ_INTERVAL="${LITTLE_HEROES_HEALTHZ_INTERVAL:-2}"
 KEEP_RELEASES="${LITTLE_HEROES_KEEP_RELEASES:-3}"
+
+LOCK_DIR="${XDG_RUNTIME_DIR:-$HOME/.cache}"
+if [ ! -d "$LOCK_DIR" ] || [ ! -w "$LOCK_DIR" ]; then
+  LOCK_DIR="/tmp"
+fi
+LOCK_FILE="${PI_UPDATE_LOCK_FILE:-$LOCK_DIR/little-heroes-update.lock}"
+LOCK_WAIT_SECONDS="${PI_UPDATE_LOCK_WAIT_SECONDS:-300}"
 
 NTFY="${PI_ALERTS_URL:-http://192.168.1.163:8090/pi-alerts}"
 NTFY_TOKEN_FILE="${PI_ALERTS_TOKEN_FILE:-$HOME/.config/ntfy/pi-scripts-token}"
@@ -52,6 +58,7 @@ PREV_RELEASE=""
 BACKUP_DIR=""
 TMP_LINK=""
 ROLLBACK_ALERT_SENT=0
+CHILD_PID=""
 
 atomic_swap_current() {
   local target="$1"
@@ -75,13 +82,31 @@ wait_for_healthz() {
   return 1
 }
 
-on_err() {
+cleanup_staging() {
   if [ -n "$TMP_LINK" ]; then
     rm -f "$TMP_LINK" || true
+    TMP_LINK=""
   fi
   if [ "$CLEANUP_BUILD_DIR" -eq 1 ] && [ -n "$BUILD_DIR" ] && [ -d "$BUILD_DIR" ]; then
     rm -rf "$BUILD_DIR" || true
+    CLEANUP_BUILD_DIR=0
   fi
+}
+
+on_interrupt() {
+  trap - ERR
+  if [ -n "$CHILD_PID" ]; then
+    kill "$CHILD_PID" 2>/dev/null || true
+    wait "$CHILD_PID" 2>/dev/null || true
+    CHILD_PID=""
+  fi
+  cleanup_staging
+  echo "Little Heroes update interrupted; cleaned up staging build and exiting." >&2
+  exit 130
+}
+
+on_err() {
+  cleanup_staging
   if [ "$SWAPPED" -eq 1 ] && [ "$ROLLBACK_ALERT_SENT" -eq 0 ] && [ -n "$PREV_RELEASE" ] && [ -d "$PREV_RELEASE" ]; then
     atomic_swap_current "$PREV_RELEASE" || true
     local svc="little-heroes.service"
@@ -91,7 +116,16 @@ on_err() {
     notify "Little Heroes update FAILED" warning "Update to $TARGET_LABEL failed - see journalctl --user -u little-heroes"
   fi
 }
+
+trap on_interrupt INT TERM
 trap on_err ERR
+
+mkdir -p "$(dirname "$LOCK_FILE")"
+exec 9>"$LOCK_FILE"
+if ! flock -w "$LOCK_WAIT_SECONDS" 9; then
+  echo "Timed out waiting for Little Heroes update lock ($LOCK_FILE) after ${LOCK_WAIT_SECONDS}s" >&2
+  exit 1
+fi
 
 # One-time migration from legacy in-place checkout (~/apps/little-heroes/.git)
 # to the shared repo + releases/ + current symlink layout.
@@ -152,11 +186,18 @@ if [ "$ACTUAL_SHA" != "$RELEASE_SHA" ]; then
 fi
 
 cd "$BUILD_DIR"
-npm ci --no-audit --no-fund --loglevel=error
+npm ci --no-audit --no-fund --loglevel=error &
+CHILD_PID=$!
+wait "$CHILD_PID"
+CHILD_PID=""
+
 # Build with the Pi's settings so VITE_* values (e.g. Umami) are baked in; only VITE_*
 # names ever reach the browser bundle.
 # shellcheck source=/dev/null
-( set -a; [ -f "$HOME/apps/little-heroes.env" ] && . "$HOME/apps/little-heroes.env"; set +a; npm run build --silent >/dev/null )
+( set -a; [ -f "$HOME/apps/little-heroes.env" ] && . "$HOME/apps/little-heroes.env"; set +a; exec npm run build --silent >/dev/null ) &
+CHILD_PID=$!
+wait "$CHILD_PID"
+CHILD_PID=""
 
 if [ ! -f "$BUILD_DIR/server.js" ] || [ ! -f "$BUILD_DIR/dist/index.html" ]; then
   echo "Build verification failed: server.js and dist/index.html must exist in $BUILD_DIR" >&2
