@@ -13,7 +13,7 @@ import {
 import { store } from '../src/state/store.js';
 import { renderBottomNav } from '../src/components/BottomNav.js';
 import { renderTopHeader } from '../src/components/TopHeader.js';
-import { renderShopView } from '../src/views/ShopView.js';
+import { renderShopView, setShopMode, resetShopViewState } from '../src/views/ShopView.js';
 import { renderHeroHQView } from '../src/views/HeroHQView.js';
 import { renderWorldAdventureMapView } from '../src/views/WorldAdventureMapView.js';
 import { renderBedtimeStoryView, setupBedtimeStoryListeners } from '../src/views/BedtimeStoryView.js';
@@ -244,11 +244,18 @@ check('TopHeader #header-sound-btn exposes role="switch" and aria-checked', () =
   assert.match(html, /id="header-sound-btn"[^>]*role="switch" aria-checked="(true|false)"/);
 });
 
-check('ShopView #shop-category-pill-bar exposes role="group", aria-label, and 13 aria-pressed pills', () => {
+check('ShopView exposes mode switcher tablist and Digital Gear #shop-category-pill-bar with 5 aria-pressed pills', () => {
+  resetShopViewState();
+  const realLifeHtml = renderShopView();
+  assert.match(realLifeHtml, /id="shop-mode-switcher" role="tablist" aria-label="Hero Shop modes"/);
+  assert.match(realLifeHtml, /id="shop-mode-tab-real-life"[^>]*aria-selected="true"/);
+
+  setShopMode('digital');
   const html = renderShopView();
   assert.match(html, /id="shop-category-pill-bar" role="group" aria-label="Shop categories"/);
   const pillMatches = html.match(/class="cat-pill-btn[^"]*"[^>]*aria-pressed="(true|false)"/g) || [];
-  assert.equal(pillMatches.length, 13);
+  assert.equal(pillMatches.length, 5);
+  resetShopViewState();
 });
 
 check('HeroHQView exposes aria-pressed on #hq-toggle-night-btn and role="tablist"/role="tab"/role="tabpanel" in redecorate drawer', () => {
