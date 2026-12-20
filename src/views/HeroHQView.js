@@ -27,7 +27,13 @@ import {
 } from '../data/petGearStudioData.js';
 import { getPetLevelData, calculatePetStatBonus } from '../data/petsData.js';
 import { preserveScrollPosition } from '../utils/scrollPreserve.js';
-import { renderTabList, renderToggleButton, attachTabListKeyboard, renderDecorativeIcon } from '../utils/ariaControls.js';
+import {
+  renderTabList,
+  renderToggleButton,
+  attachTabListKeyboard,
+  renderDecorativeIcon,
+  buildLabelInName
+} from '../utils/ariaControls.js';
 import { HYGIENE_BOSSES, DENTAL_BADGES } from '../data/hygieneBossesData.js';
 import { resolvePublicAssetUrl } from '../utils/assetUrl.js';
 import { setExplicitBossSelection } from './BattleView.js';
@@ -983,7 +989,7 @@ function renderAllTrophiesShowcaseModal(state, equippedWeapon) {
                 <span class="sr-only">, inspect trophy</span>
               </button>
               ${isTargetingSlot ? `
-                <button type="button" class="hq-showcase-direct-pin-btn min-h-[44px] bg-amber-500 hover:bg-amber-400 text-slate-950 font-headline text-xs font-black px-3.5 py-2 rounded-xl shadow-sm active:scale-95 transition-all flex items-center gap-1 shrink-0" data-pin-trophy-id="${escapeHtml(trophy.id)}" data-target-slot="${targetPinSlot}" aria-label="Pin ${escapeHtml(trophy.title)} to Spotlight #${targetPinSlot + 1}">
+                <button type="button" class="hq-showcase-direct-pin-btn min-h-[44px] bg-amber-500 hover:bg-amber-400 text-slate-950 font-headline text-xs font-black px-3.5 py-2 rounded-xl shadow-sm active:scale-95 transition-all flex items-center gap-1 shrink-0" data-pin-trophy-id="${escapeHtml(trophy.id)}" data-target-slot="${targetPinSlot}" aria-label="${escapeHtml(buildLabelInName(`Pin to #${targetPinSlot + 1}`, `${trophy.title} in Spotlight`))}">
                   ${renderIcon('push_pin', { className: 'text-sm' })}
                   <span>Pin to #${targetPinSlot + 1}</span>
                 </button>

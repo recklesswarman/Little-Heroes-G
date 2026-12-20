@@ -29,6 +29,7 @@ import {
   sanitizeReadingLevel,
   sanitizeFocusHabits,
   resolveEffectiveFocusHabits,
+  resolveHeroPersonalization,
   FOCUS_HABIT_STARTER_QUEST_MAP,
   matchFocusHabit,
   difficultyToReadingLevel,
@@ -185,8 +186,13 @@ export function hasHouseholdOnboardingProgress(targetState) {
 // Lazy catalog accessors (non-Dashboard catalogs load via view injection or Stage-2 preload)
 const _getAdaptiveMastery = () => getCatalog('adaptiveMastery');
 const _VALID_ADAPTIVE_TIERS = ['easy', 'medium', 'hard'];
+const _TIER_RANK = Object.freeze({ easy: 0, medium: 1, hard: 2 });
 const _VALID_ADAPTIVE_DOMAINS = ['math', 'reading', 'general'];
 const _normalizeAdaptiveTier = (tier) => (_VALID_ADAPTIVE_TIERS.includes(tier) ? tier : null);
+const _normalizeTimestamp = (val) => {
+  const n = Number(val);
+  return Number.isFinite(n) && n > 0 ? Math.trunc(n) : 0;
+};
 const _normalizeAdaptiveDomain = (domain) => {
   if (_VALID_ADAPTIVE_DOMAINS.includes(domain)) return domain;
   const fn = _getAdaptiveMastery()?.getDomainForGame;
@@ -194,13 +200,21 @@ const _normalizeAdaptiveDomain = (domain) => {
 };
 const _fallbackNormalizeHeroProgress = (raw) => {
   const rawTiers = raw?.tiers && typeof raw.tiers === 'object' ? raw.tiers : {};
+  const rawTierStamps = raw?.tierStamps && typeof raw.tierStamps === 'object' ? raw.tierStamps : {};
   return {
     autoAdaptive: raw?.autoAdaptive === undefined ? true : Boolean(raw.autoAdaptive),
+    autoAdaptiveUpdatedAt: _normalizeTimestamp(raw?.autoAdaptiveUpdatedAt),
     tiers: {
       math: _normalizeAdaptiveTier(rawTiers.math),
       reading: _normalizeAdaptiveTier(rawTiers.reading),
       general: _normalizeAdaptiveTier(rawTiers.general)
     },
+    tierStamps: {
+      math: _normalizeTimestamp(rawTierStamps.math),
+      reading: _normalizeTimestamp(rawTierStamps.reading),
+      general: _normalizeTimestamp(rawTierStamps.general)
+    },
+    tiersResetAt: _normalizeTimestamp(raw?.tiersResetAt),
     skills: raw?.skills && typeof raw.skills === 'object' ? { ...raw.skills } : {},
     games: raw?.games && typeof raw.games === 'object' ? { ...raw.games } : {},
     labs: {
@@ -213,6 +227,253 @@ const normalizeHeroProgress = (raw) => {
   const fn = _getAdaptiveMastery()?.normalizeHeroProgress;
   return fn ? fn(raw) : _fallbackNormalizeHeroProgress(raw);
 };
+
+function _hasNonDefaultHeroProgress(progress) {
+  if (!progress || typeof progress !== 'object') return false;
+  const norm = normalizeHeroProgress(progress);
+  return Boolean(
+    norm.tiers.math ||
+    norm.tiers.reading ||
+    norm.tiers.general ||
+    norm.tiersResetAt > 0 ||
+    norm.autoAdaptiveUpdatedAt > 0 ||
+    norm.autoAdaptive === false ||
+    Object.keys(norm.skills).length > 0 ||
+    Object.keys(norm.games).length > 0 ||
+    Object.keys(norm.labs.mathSims).length > 0 ||
+    Object.keys(norm.labs.letters).length > 0
+  );
+}
+
+export function mergeHeroGameProgress(localRaw, remoteRaw) {
+  const local = normalizeHeroProgress(localRaw);
+  const remote = normalizeHeroProgress(remoteRaw);
+  let localRetainedNewer = false;
+
+  const mergedResetAt = Math.max(local.tiersResetAt, remote.tiersResetAt);
+  if (local.tiersResetAt > remote.tiersResetAt) {
+    localRetainedNewer = true;
+  }
+
+  const mergedTiers = { math: null, reading: null, general: null };
+  const mergedTierStamps = { math: 0, reading: 0, general: 0 };
+  for (const domain of _VALID_ADAPTIVE_DOMAINS) {
+    const lTier = local.tiers[domain];
+    const rTier = remote.tiers[domain];
+    const lStamp = local.tierStamps[domain];
+    const rStamp = remote.tierStamps[domain];
+
+    const lInvalidated = lTier !== null && mergedResetAt > 0 && (
+      lStamp > 0 ? lStamp <= mergedResetAt : remote.tiersResetAt > local.tiersResetAt
+    );
+    const rInvalidated = rTier !== null && mergedResetAt > 0 && (
+      rStamp > 0 ? rStamp <= mergedResetAt : local.tiersResetAt > remote.tiersResetAt
+    );
+
+    const effLTier = lInvalidated ? null : lTier;
+    const effLStamp = lInvalidated ? 0 : lStamp;
+    const effRTier = rInvalidated ? null : rTier;
+    const effRStamp = rInvalidated ? 0 : rStamp;
+
+    if (effLTier === null && effRTier === null) {
+      mergedTiers[domain] = null;
+      mergedTierStamps[domain] = 0;
+      if (rTier !== null) localRetainedNewer = true;
+    } else if (effLTier !== null && effRTier === null) {
+      mergedTiers[domain] = effLTier;
+      mergedTierStamps[domain] = effLStamp;
+      localRetainedNewer = true;
+    } else if (effLTier === null && effRTier !== null) {
+      mergedTiers[domain] = effRTier;
+      mergedTierStamps[domain] = effRStamp;
+    } else if (effLStamp > effRStamp) {
+      mergedTiers[domain] = effLTier;
+      mergedTierStamps[domain] = effLStamp;
+      if (effLTier !== rTier || effLStamp !== rStamp) localRetainedNewer = true;
+    } else {
+      mergedTiers[domain] = effRTier;
+      mergedTierStamps[domain] = effRStamp;
+    }
+  }
+
+  let mergedAutoAdaptive = remote.autoAdaptive;
+  let mergedAutoAdaptiveUpdatedAt = remote.autoAdaptiveUpdatedAt;
+  if (local.autoAdaptiveUpdatedAt > remote.autoAdaptiveUpdatedAt) {
+    mergedAutoAdaptive = local.autoAdaptive;
+    mergedAutoAdaptiveUpdatedAt = local.autoAdaptiveUpdatedAt;
+    if (local.autoAdaptive !== remote.autoAdaptive || local.autoAdaptiveUpdatedAt !== remote.autoAdaptiveUpdatedAt) {
+      localRetainedNewer = true;
+    }
+  }
+
+  const mergedSkills = {};
+  const skillKeys = new Set([
+    ...Object.keys(local.skills || {}),
+    ...Object.keys(remote.skills || {})
+  ]);
+  for (const key of skillKeys) {
+    const lRec = local.skills?.[key];
+    const rRec = remote.skills?.[key];
+    if (lRec && !rRec) {
+      mergedSkills[key] = { ...lRec };
+      localRetainedNewer = true;
+    } else if (!lRec && rRec) {
+      mergedSkills[key] = { ...rRec };
+    } else if (lRec && rRec) {
+      const lLp = _normalizeTimestamp(lRec.lp);
+      const rLp = _normalizeTimestamp(rRec.lp);
+      const lA = Math.max(0, Math.trunc(Number(lRec.a) || 0));
+      const rA = Math.max(0, Math.trunc(Number(rRec.a) || 0));
+      const lM = Math.max(0, Math.round(Number(lRec.m) || 0));
+      const rM = Math.max(0, Math.round(Number(rRec.m) || 0));
+
+      let base;
+      if (lLp > rLp && lA >= rA) {
+        base = lRec;
+      } else if (rLp > lLp && rA >= lA) {
+        base = rRec;
+      } else if (lA !== rA) {
+        base = lA > rA ? lRec : rRec;
+      } else if (lLp !== rLp) {
+        base = lLp > rLp ? lRec : rRec;
+      } else {
+        base = lM > rM ? lRec : rRec;
+      }
+      const mergedRec = {
+        ...base,
+        a: Math.max(lA, rA),
+        lp: Math.max(lLp, rLp)
+      };
+      mergedSkills[key] = mergedRec;
+      if (
+        mergedRec.lp > rLp ||
+        mergedRec.a > rA ||
+        (base === lRec && JSON.stringify(mergedRec) !== JSON.stringify(rRec))
+      ) {
+        localRetainedNewer = true;
+      }
+    }
+  }
+
+  const mergedGames = {};
+  const gameKeys = new Set([
+    ...Object.keys(local.games || {}),
+    ...Object.keys(remote.games || {})
+  ]);
+  for (const gameId of gameKeys) {
+    const lGame = local.games?.[gameId];
+    const rGame = remote.games?.[gameId];
+    if (lGame && !rGame) {
+      mergedGames[gameId] = { ...lGame };
+      localRetainedNewer = true;
+    } else if (!lGame && rGame) {
+      mergedGames[gameId] = { ...rGame };
+    } else if (lGame && rGame) {
+      const lStars = Math.max(0, Math.trunc(Number(lGame.stars) || 0));
+      const rStars = Math.max(0, Math.trunc(Number(rGame.stars) || 0));
+      const lCount = Math.max(0, Math.trunc(Number(lGame.completedCount) || 0));
+      const rCount = Math.max(0, Math.trunc(Number(rGame.completedCount) || 0));
+      const lHigh = Math.max(0, Math.trunc(Number(lGame.highScore) || 0));
+      const rHigh = Math.max(0, Math.trunc(Number(rGame.highScore) || 0));
+      const lPlayed = Date.parse(lGame.lastPlayed) || 0;
+      const rPlayed = Date.parse(rGame.lastPlayed) || 0;
+      const newer = lPlayed > rPlayed ? lGame : rGame;
+      const mergedGame = {
+        ...rGame,
+        ...newer,
+        stars: Math.max(lStars, rStars),
+        completedCount: Math.max(lCount, rCount),
+        highScore: Math.max(lHigh, rHigh)
+      };
+      mergedGames[gameId] = mergedGame;
+      if (
+        mergedGame.stars > rStars ||
+        mergedGame.completedCount > rCount ||
+        mergedGame.highScore > rHigh ||
+        lPlayed > rPlayed
+      ) {
+        localRetainedNewer = true;
+      }
+    }
+  }
+
+  const mergedMathSims = {};
+  const simKeys = new Set([
+    ...Object.keys(local.labs?.mathSims || {}),
+    ...Object.keys(remote.labs?.mathSims || {})
+  ]);
+  for (const simId of simKeys) {
+    const lSim = local.labs?.mathSims?.[simId];
+    const rSim = remote.labs?.mathSims?.[simId];
+    if (lSim && !rSim) {
+      mergedMathSims[simId] = typeof lSim === 'object' ? { ...lSim } : lSim;
+      localRetainedNewer = true;
+    } else if (!lSim && rSim) {
+      mergedMathSims[simId] = typeof rSim === 'object' ? { ...rSim } : rSim;
+    } else if (lSim && rSim) {
+      const lCount = Math.max(0, Math.trunc(Number(lSim.count) || 0));
+      const rCount = Math.max(0, Math.trunc(Number(rSim.count) || 0));
+      const lLp = _normalizeTimestamp(lSim.lp);
+      const rLp = _normalizeTimestamp(rSim.lp);
+      const count = Math.max(lCount, rCount);
+      const lp = Math.max(lLp, rLp);
+      mergedMathSims[simId] = { count, lp };
+      if (count > rCount || lp > rLp) {
+        localRetainedNewer = true;
+      }
+    }
+  }
+
+  const mergedLetters = {};
+  const letterKeys = new Set([
+    ...Object.keys(local.labs?.letters || {}),
+    ...Object.keys(remote.labs?.letters || {})
+  ]);
+  for (const letterKey of letterKeys) {
+    const lVal = local.labs?.letters?.[letterKey];
+    const rVal = remote.labs?.letters?.[letterKey];
+    if (lVal !== undefined && rVal === undefined) {
+      mergedLetters[letterKey] = typeof lVal === 'object' && lVal !== null ? { ...lVal } : lVal;
+      localRetainedNewer = true;
+    } else if (lVal === undefined && rVal !== undefined) {
+      mergedLetters[letterKey] = typeof rVal === 'object' && rVal !== null ? { ...rVal } : rVal;
+    } else if (lVal !== undefined && rVal !== undefined) {
+      if ((typeof lVal === 'object' && lVal !== null) || (typeof rVal === 'object' && rVal !== null)) {
+        const lCount = Math.max(0, Math.trunc(Number(typeof lVal === 'object' ? lVal.count : lVal) || 0));
+        const rCount = Math.max(0, Math.trunc(Number(typeof rVal === 'object' ? rVal.count : rVal) || 0));
+        const lLp = _normalizeTimestamp(typeof lVal === 'object' ? lVal.lp : 0);
+        const rLp = _normalizeTimestamp(typeof rVal === 'object' ? rVal.lp : 0);
+        const count = Math.max(lCount, rCount);
+        const lp = Math.max(lLp, rLp);
+        mergedLetters[letterKey] = { count, lp };
+        if (count > rCount || lp > rLp) localRetainedNewer = true;
+      } else {
+        const lCount = Math.max(0, Math.trunc(Number(lVal) || 0));
+        const rCount = Math.max(0, Math.trunc(Number(rVal) || 0));
+        const count = Math.max(lCount, rCount);
+        mergedLetters[letterKey] = count;
+        if (count > rCount) localRetainedNewer = true;
+      }
+    }
+  }
+
+  return {
+    merged: {
+      autoAdaptive: mergedAutoAdaptive,
+      autoAdaptiveUpdatedAt: mergedAutoAdaptiveUpdatedAt,
+      tiers: mergedTiers,
+      tierStamps: mergedTierStamps,
+      tiersResetAt: mergedResetAt,
+      skills: mergedSkills,
+      games: mergedGames,
+      labs: {
+        mathSims: mergedMathSims,
+        letters: mergedLetters
+      }
+    },
+    localRetainedNewer
+  };
+}
 const engineRecordSkillAttempt = (...args) => _getAdaptiveMastery()?.recordSkillAttempt?.(...args) || _fallbackNormalizeHeroProgress(args[0]);
 const engineRecordPracticeExposure = (...args) => _getAdaptiveMastery()?.recordPracticeExposure?.(...args) || _fallbackNormalizeHeroProgress(args[0]);
 const engineRecordGameCompletion = (...args) => _getAdaptiveMastery()?.recordGameCompletion?.(...args) || _fallbackNormalizeHeroProgress(args[0]);
@@ -367,6 +628,21 @@ export function findKidAvatarByUrl(url) {
 
 export const STORAGE_KEY = 'little_heroes_adventure_master_v10';
 export const VIEW_STATE_STORAGE_KEY = 'little_heroes_view_state_v1';
+export const BEDTIME_SESSIONS_STORAGE_KEY = 'little_heroes_bedtime_sessions_v1';
+
+const createDefaultBedtimeSanctuaryState = () => ({
+  currentStep: 1,
+  pajamasCompletedDate: null,
+  selectedMoralId: 'brave_dark',
+  customBedtimeWish: '',
+  selectedRealmId: 'space',
+  narrationMode: 'rex',
+  autoReadMode: true,
+  // Parent-selected companion voice for bedtime narration, overriding
+  // whichever pet the child currently has active. null = match active
+  // companion (default, matches pre-existing behavior).
+  bedtimeVoicePetId: null
+});
 
 export const ALL_24_PET_IDS = Array.from({ length: 24 }, (_, i) => String(i + 1));
 export const DEFAULT_PET_LEVEL_MAP = Object.fromEntries(ALL_24_PET_IDS.map((id) => [id, 1]));
@@ -987,18 +1263,7 @@ const defaultState = {
   // Bedtime AI Storybook Adventure & Bookshelf Library
   bedtimeStoryLibrary: [],
   activeBedtimeStory: null,
-  bedtimeSanctuaryState: {
-    currentStep: 1,
-    pajamasCompletedDate: null,
-    selectedMoralId: 'brave_dark',
-    customBedtimeWish: '',
-    narrationMode: 'rex',
-    autoReadMode: true,
-    // Parent-selected companion voice for bedtime narration, overriding
-    // whichever pet the child currently has active. null = match active
-    // companion (default, matches pre-existing behavior).
-    bedtimeVoicePetId: null
-  },
+  bedtimeSanctuaryState: createDefaultBedtimeSanctuaryState(),
 
   // Deleted kid profiles tracked to prevent resurrection across concurrent devices
   deletedHeroIds: [],
@@ -1022,6 +1287,7 @@ class Store {
     this._dirtyDomainSeq = 0;
     this._domainPersistScheduled = false;
     this._domainPersistDirty = false;
+    this._bedtimeSanctuaryByHero = {};
     this._batchDepth = 0;
     this._batchDirty = false;
     this._batchImmediate = false;
@@ -1731,13 +1997,11 @@ class Store {
           parsed.gameMasteryMap = {};
         }
         if (!parsed.bedtimeSanctuaryState) {
-          parsed.bedtimeSanctuaryState = { ...defaultState.bedtimeSanctuaryState };
+          parsed.bedtimeSanctuaryState = createDefaultBedtimeSanctuaryState();
         } else {
-          parsed.bedtimeSanctuaryState = {
-            ...defaultState.bedtimeSanctuaryState,
-            ...parsed.bedtimeSanctuaryState
-          };
+          parsed.bedtimeSanctuaryState = this._normalizeBedtimeSanctuarySession(parsed.bedtimeSanctuaryState);
         }
+        this._loadBedtimeSessions(parsed);
         if (!parsed.bedtimeStoryLibrary || !Array.isArray(parsed.bedtimeStoryLibrary)) {
           parsed.bedtimeStoryLibrary = [];
         }
@@ -2883,6 +3147,59 @@ class Store {
     } catch (e) {}
   }
 
+  _normalizeBedtimeSanctuarySession(raw = null) {
+    const base = createDefaultBedtimeSanctuaryState();
+    if (!raw || typeof raw !== 'object') return base;
+    const merged = { ...base, ...raw };
+    if (merged.autoReadMode === undefined) merged.autoReadMode = true;
+    if (merged.bedtimeVoicePetId === undefined) merged.bedtimeVoicePetId = null;
+    if (!merged.selectedRealmId || typeof merged.selectedRealmId !== 'string') {
+      merged.selectedRealmId = 'space';
+    }
+    return merged;
+  }
+
+  _persistBedtimeSessions() {
+    if (typeof localStorage === 'undefined') return;
+    try {
+      const map = this._bedtimeSanctuaryByHero && typeof this._bedtimeSanctuaryByHero === 'object'
+        ? this._bedtimeSanctuaryByHero
+        : {};
+      localStorage.setItem(BEDTIME_SESSIONS_STORAGE_KEY, JSON.stringify(map));
+    } catch (e) {
+      console.warn('Could not persist local bedtime sessions:', e);
+    }
+  }
+
+  _loadBedtimeSessions(targetState) {
+    this._bedtimeSanctuaryByHero = {};
+    const activeHeroId = targetState?.selectedHero?.id || targetState?.heroes?.[0]?.id || '__default__';
+    if (typeof localStorage !== 'undefined') {
+      try {
+        const raw = localStorage.getItem(BEDTIME_SESSIONS_STORAGE_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+            for (const [hid, session] of Object.entries(parsed)) {
+              if (!hid || !session || typeof session !== 'object') continue;
+              this._bedtimeSanctuaryByHero[hid] = this._normalizeBedtimeSanctuarySession(session);
+            }
+          }
+        }
+      } catch (e) {
+        console.warn('Could not load local bedtime sessions:', e);
+      }
+    }
+    if (!this._bedtimeSanctuaryByHero[activeHeroId]) {
+      this._bedtimeSanctuaryByHero[activeHeroId] = this._normalizeBedtimeSanctuarySession(
+        targetState?.bedtimeSanctuaryState
+      );
+    }
+    if (targetState && typeof targetState === 'object') {
+      targetState.bedtimeSanctuaryState = this._bedtimeSanctuaryByHero[activeHeroId];
+    }
+  }
+
   _serializeStateForLocalStorage(stateObj = this.state, { alreadySlimmed = false } = {}) {
     const slimmed = alreadySlimmed ? stateObj : slimCatalogsForPersistence(stateObj);
     if (!isLegacyLedger()) {
@@ -3999,12 +4316,11 @@ class Store {
 
   // 4. PER-KID DIFFICULTY CONTROLS (Parent Portal)
   setKidDifficulty(kidId, difficultyLevel) {
-    const hero = this.state.heroes.find(h => h.id === kidId);
+    if (!_VALID_ADAPTIVE_TIERS.includes(difficultyLevel)) return;
+    const hero = (this.state.heroes || []).find((h) => h.id === kidId)
+      || (this.state.selectedHero?.id === kidId ? this.state.selectedHero : null);
     if (hero) {
-      hero.gameDifficulty = difficultyLevel;
-      if (this.state.selectedHero?.id === kidId) {
-        this.state.selectedHero.gameDifficulty = difficultyLevel;
-      }
+      this._applyHeroTierUpdate(hero, { gameDifficulty: difficultyLevel }, { forceClearAdaptiveTiers: true, forceSyncPictureBook: true });
       this.logAction(`Parent set ${hero.name}'s learning level to ${difficultyLevel.toUpperCase()}`, `Learning Level: ${difficultyLevel}`);
       Sound.click();
       this.saveState();
@@ -9625,20 +9941,101 @@ class Store {
     return this.getHeroGameProgress(heroId).autoAdaptive !== false;
   }
 
+  _clearHeroAdaptiveTiers(heroId, now = Date.now()) {
+    if (!heroId) return null;
+    if (!this.state.gameProgress || typeof this.state.gameProgress !== 'object') {
+      this.state.gameProgress = {};
+    }
+    const ts = _normalizeTimestamp(now) || Date.now();
+    const current = normalizeHeroProgress(this.state.gameProgress[heroId]);
+    current.tiers = { math: null, reading: null, general: null };
+    current.tierStamps = { math: 0, reading: 0, general: 0 };
+    current.tiersResetAt = Math.max(current.tiersResetAt || 0, ts);
+    this.state.gameProgress[heroId] = current;
+    return current;
+  }
+
+  _syncHeroTierFieldsToSelected(hero) {
+    if (!hero || !this.state.selectedHero || this.state.selectedHero.id !== hero.id) return;
+    if (this.state.selectedHero === hero) return;
+    this.state.selectedHero.gameDifficulty = hero.gameDifficulty;
+    this.state.selectedHero.readingLevel = sanitizeReadingLevel(hero.readingLevel);
+    if (hero.storyProfile) {
+      this.state.selectedHero.storyProfile = { ...normalizeStoryProfile(hero.storyProfile) };
+    }
+    if (hero.pictureBookLibrary) {
+      this.state.selectedHero.pictureBookLibrary = {
+        ...hero.pictureBookLibrary,
+        savedSlugs: [...(hero.pictureBookLibrary.savedSlugs || [])],
+        recentlyOpened: (hero.pictureBookLibrary.recentlyOpened || []).map((item) => ({ ...item }))
+      };
+    }
+  }
+
+  _applyHeroTierUpdate(hero, { gameDifficulty, readingLevel } = {}, { forceClearAdaptiveTiers = false, forceSyncPictureBook = false, now = Date.now() } = {}) {
+    if (!hero) return false;
+    const prevResolved = resolveHeroPersonalization(hero, this.state.parentSettings);
+    const prevDifficulty = _normalizeAdaptiveTier(hero.gameDifficulty) || prevResolved.gameDifficulty || 'medium';
+    const prevReadingLevel = sanitizeReadingLevel(hero.readingLevel, difficultyToReadingLevel(prevDifficulty));
+    const hasDiffUpdate = gameDifficulty !== undefined && _VALID_ADAPTIVE_TIERS.includes(gameDifficulty);
+    const hasReadingUpdate = readingLevel !== undefined;
+    if (!hasDiffUpdate && !hasReadingUpdate) return false;
+
+    const nextDiffCandidate = hasDiffUpdate ? gameDifficulty : prevDifficulty;
+    const nextReadingCandidate = hasReadingUpdate ? sanitizeReadingLevel(readingLevel) : prevReadingLevel;
+    const diffChanged = hasDiffUpdate && nextDiffCandidate !== prevDifficulty;
+    const readingChanged = hasReadingUpdate && nextReadingCandidate !== prevReadingLevel;
+
+    let syncedDiff = nextDiffCandidate;
+    let syncedReading = nextReadingCandidate;
+    if (hasDiffUpdate && !hasReadingUpdate) {
+      syncedReading = difficultyToReadingLevel(syncedDiff);
+    } else if (hasReadingUpdate && !hasDiffUpdate) {
+      syncedDiff = readingLevelToDifficulty(syncedReading);
+    }
+
+    hero.gameDifficulty = syncedDiff;
+    hero.readingLevel = syncedReading;
+
+    const targetAgeBand = readingLevelToAgeBand(syncedReading);
+    const currentProfile = normalizeStoryProfile(hero.storyProfile);
+    if (!hero.storyAgeBandOverride) {
+      hero.storyProfile = normalizeStoryProfile({ ...currentProfile, ageBand: targetAgeBand });
+    }
+
+    const nextBookLevel = readingLevelToBookLevel(syncedReading);
+    if (forceSyncPictureBook || diffChanged || readingChanged || !hero.pictureBookLibrary) {
+      hero.pictureBookLibrary = normalizePictureBookLibrary(
+        { ...(hero.pictureBookLibrary || {}), preferredLevel: String(nextBookLevel), readAlongOnly: nextBookLevel === 1 },
+        hero
+      );
+    }
+
+    this._syncHeroTierFieldsToSelected(hero);
+
+    if (forceClearAdaptiveTiers || diffChanged || readingChanged) {
+      this._clearHeroAdaptiveTiers(hero.id, now);
+    }
+    return true;
+  }
+
   getEffectiveDifficulty(heroId = null, domain = 'general') {
     const hid = heroId || this.state.selectedHero?.id || this.state.heroes?.[0]?.id || 'default';
     const hero = (this.state.heroes || []).find((h) => h.id === hid)
       || (this.state.selectedHero?.id === hid ? this.state.selectedHero : null)
       || this.state.selectedHero
       || {};
-    const staticDiff = _normalizeAdaptiveTier(hero.gameDifficulty) || 'medium';
+    const resolved = resolveHeroPersonalization(hero, this.state.parentSettings);
+    const staticDiff = _normalizeAdaptiveTier(resolved?.gameDifficulty) || 'medium';
     if (!this.isHeroAutoAdaptive(hid)) return staticDiff;
     const domainKey = _normalizeAdaptiveDomain(domain);
     const progress = this.getHeroGameProgress(hid);
-    return _normalizeAdaptiveTier(progress.tiers?.[domainKey]) || staticDiff;
+    const adaptiveTier = _normalizeAdaptiveTier(progress.tiers?.[domainKey]);
+    if (!adaptiveTier) return staticDiff;
+    return _TIER_RANK[adaptiveTier] >= _TIER_RANK[staticDiff] ? adaptiveTier : staticDiff;
   }
 
-  recordDomainTierShift(heroId = null, domain = 'general', tier = null) {
+  recordDomainTierShift(heroId = null, domain = 'general', tier = null, now = Date.now()) {
     const validTier = _normalizeAdaptiveTier(tier);
     if (!validTier) return null;
     const hid = heroId || this.state.selectedHero?.id || this.state.heroes?.[0]?.id || 'default';
@@ -9647,20 +10044,39 @@ class Store {
       this.state.gameProgress = {};
     }
     const domainKey = _normalizeAdaptiveDomain(domain);
+    const ts = _normalizeTimestamp(now) || Date.now();
     const current = normalizeHeroProgress(this.state.gameProgress[hid]);
     current.tiers[domainKey] = validTier;
+    current.tierStamps[domainKey] = ts;
     this.state.gameProgress[hid] = current;
     this.saveState(false);
     return validTier;
   }
 
-  setHeroAutoAdaptive(heroId, enabled) {
+  resetHeroAdaptiveTiers(heroId, { now = Date.now() } = {}) {
+    if (!heroId) return null;
+    const updated = this._clearHeroAdaptiveTiers(heroId, now);
+    const hero = (this.state.heroes || []).find((h) => h.id === heroId);
+    if (hero) {
+      this.logAction(
+        `Parent reset adaptive learning tiers for ${hero.name}`,
+        'Adaptive Tiers Reset'
+      );
+    }
+    Sound.click();
+    this.saveState();
+    return updated;
+  }
+
+  setHeroAutoAdaptive(heroId, enabled, now = Date.now()) {
     if (!heroId) return;
     if (!this.state.gameProgress || typeof this.state.gameProgress !== 'object') {
       this.state.gameProgress = {};
     }
+    const ts = _normalizeTimestamp(now) || Date.now();
     const current = normalizeHeroProgress(this.state.gameProgress[heroId]);
     current.autoAdaptive = Boolean(enabled);
+    current.autoAdaptiveUpdatedAt = ts;
     this.state.gameProgress[heroId] = current;
     const hero = (this.state.heroes || []).find((h) => h.id === heroId);
     if (hero) {
@@ -9770,7 +10186,7 @@ class Store {
     const hero = (this.state.selectedHero?.id === hid ? this.state.selectedHero : null) ||
       (this.state.heroes || []).find((h) => h.id === hid) ||
       this.state.selectedHero || {};
-    const diff = hero.gameDifficulty || 'medium';
+    const diff = _normalizeAdaptiveTier(resolveHeroPersonalization(hero, this.state.parentSettings)?.gameDifficulty) || 'medium';
     const progress = this.getHeroGameProgress(hid);
     const anyHeroHasGame = Object.values(this.state.gameProgress || {}).some(
       (p) => p && p.games && Object.keys(p.games).length > 0
@@ -9843,13 +10259,11 @@ class Store {
   }
 
   setGameDifficulty(difficulty) {
-    if (!['easy', 'medium', 'hard'].includes(difficulty)) return;
-    if (this.state.selectedHero) {
-      this.state.selectedHero.gameDifficulty = difficulty;
-    }
-    if (this.state.heroes) {
-      const hero = this.state.heroes.find(h => h.id === this.state.selectedHero?.id);
-      if (hero) hero.gameDifficulty = difficulty;
+    if (!_VALID_ADAPTIVE_TIERS.includes(difficulty)) return;
+    const targetHero = (this.state.heroes || []).find((h) => h.id === this.state.selectedHero?.id)
+      || this.state.selectedHero;
+    if (targetHero) {
+      this._applyHeroTierUpdate(targetHero, { gameDifficulty: difficulty }, { forceClearAdaptiveTiers: true, forceSyncPictureBook: true });
     }
     Sound.click();
     this.saveState();
@@ -10183,6 +10597,14 @@ class Store {
 
   switchHero(heroId) {
     const previousHeroId = this.state.selectedHero?.id || this.state.selectedKidId || null;
+    if (previousHeroId && this.state.bedtimeSanctuaryState && typeof this.state.bedtimeSanctuaryState === 'object') {
+      if (!this._bedtimeSanctuaryByHero || typeof this._bedtimeSanctuaryByHero !== 'object') {
+        this._bedtimeSanctuaryByHero = {};
+      }
+      this._bedtimeSanctuaryByHero[previousHeroId] = this._normalizeBedtimeSanctuarySession(
+        this.state.bedtimeSanctuaryState
+      );
+    }
     // 1. Sync outgoing selectedHero state back into heroes array first
     this.syncSelectedHeroWithHeroes();
 
@@ -10312,9 +10734,11 @@ class Store {
       this.state.inventory = [...this.state.selectedHero.inventory];
       this.state.equippedPetGear = this.state.selectedHero.equippedPetGear;
 
-      // Restore hero-specific AI Spark Quests, Sanctuary Expedition & Journey/Hygiene Mirrors
+      // Restore hero-specific AI Spark Quests, Sanctuary Expedition, Bedtime Session & Journey/Hygiene Mirrors
       this.state.aiQuests = this.getAiQuests(hero.id);
       this._syncSanctuaryExpeditionForHero(this.state.selectedHero);
+      this.state.bedtimeSanctuaryState = this.getBedtimeSanctuaryState(hero.id);
+      this._persistBedtimeSessions();
       this.syncActiveHeroMirrorsToState();
 
       if (didChangeHero) {
@@ -10443,8 +10867,6 @@ class Store {
   editHero(heroId, updatedData) {
     const hero = this.state.heroes.find((h) => h.id === heroId);
     if (!hero) return;
-    const prevDifficulty = hero.gameDifficulty || 'medium';
-    const prevReadingLevel = sanitizeReadingLevel(hero.readingLevel, difficultyToReadingLevel(prevDifficulty));
     if (updatedData.name !== undefined) hero.name = updatedData.name.trim() || hero.name;
     if (updatedData.role !== undefined) hero.role = updatedData.role.trim() || hero.role;
     if (updatedData.avatar !== undefined) hero.avatar = updatedData.avatar;
@@ -10452,37 +10874,10 @@ class Store {
       const d = updatedData.avatarDesign;
       hero.avatarDesign = { style: String(d.style || '').slice(0, 20), seed: String(d.seed || '').slice(0, 40), background: String(d.background || '').slice(0, 6) };
     }
-    const hasDiffUpdate = updatedData.gameDifficulty !== undefined && ['easy', 'medium', 'hard'].includes(updatedData.gameDifficulty);
-    const hasReadingUpdate = updatedData.readingLevel !== undefined;
-    const nextDiffCandidate = hasDiffUpdate ? updatedData.gameDifficulty : prevDifficulty;
-    const nextReadingCandidate = hasReadingUpdate ? sanitizeReadingLevel(updatedData.readingLevel) : prevReadingLevel;
-    const diffChanged = hasDiffUpdate && nextDiffCandidate !== prevDifficulty;
-    const readingChanged = hasReadingUpdate && nextReadingCandidate !== prevReadingLevel;
-
-    if (hasDiffUpdate || hasReadingUpdate) {
-      let syncedDiff = nextDiffCandidate;
-      let syncedReading = nextReadingCandidate;
-      if (hasDiffUpdate && !hasReadingUpdate) {
-        syncedReading = difficultyToReadingLevel(syncedDiff);
-      } else if (hasReadingUpdate && !hasDiffUpdate) {
-        syncedDiff = readingLevelToDifficulty(syncedReading);
-      }
-      hero.gameDifficulty = syncedDiff;
-      hero.readingLevel = syncedReading;
-
-      const targetAgeBand = readingLevelToAgeBand(syncedReading);
-      const currentProfile = normalizeStoryProfile(hero.storyProfile);
-      if (!hero.storyAgeBandOverride) {
-        hero.storyProfile = normalizeStoryProfile({ ...currentProfile, ageBand: targetAgeBand });
-      }
-      const nextBookLevel = readingLevelToBookLevel(syncedReading);
-      if (diffChanged || readingChanged || !hero.pictureBookLibrary) {
-        hero.pictureBookLibrary = normalizePictureBookLibrary(
-          { ...(hero.pictureBookLibrary || {}), preferredLevel: String(nextBookLevel), readAlongOnly: nextBookLevel === 1 },
-          hero
-        );
-      }
-    }
+    this._applyHeroTierUpdate(hero, {
+      gameDifficulty: updatedData.gameDifficulty,
+      readingLevel: updatedData.readingLevel
+    });
     if (updatedData.interests !== undefined) hero.interests = sanitizeInterests(updatedData.interests);
     if (updatedData.focusHabits !== undefined) hero.focusHabits = sanitizeFocusHabits(updatedData.focusHabits);
     if (updatedData.level !== undefined) hero.level = Math.max(1, Number(updatedData.level));
@@ -10908,16 +11303,40 @@ class Store {
   }
 
   // Which companion voice reads bedtime stories ('' / null = the kid's active pet).
-  // A parent setting (parentSettings.bedtimeNarratorPetId); older data kept it in
-  // bedtimeSanctuaryState, which a kid's bedtime routine also saves.
-  getBedtimeNarratorPetId() {
+  // Stored per hero in parentSettings.bedtimeNarratorPetIdByHero[heroId] (per-key stamped),
+  // falling back to legacy household-wide parentSettings.bedtimeNarratorPetId and older
+  // bedtimeSanctuaryState.bedtimeVoicePetId when no per-child entry exists.
+  getBedtimeNarratorPetId(heroId = null) {
+    const targetHeroId = heroId || this.state.selectedHero?.id || null;
     const ps = this.state.parentSettings || {};
-    if (Object.prototype.hasOwnProperty.call(ps, 'bedtimeNarratorPetId')) return ps.bedtimeNarratorPetId || null;
-    return this.state.bedtimeSanctuaryState?.bedtimeVoicePetId || null;
+    const byHero = ps.bedtimeNarratorPetIdByHero;
+    if (
+      targetHeroId &&
+      byHero &&
+      typeof byHero === 'object' &&
+      Object.prototype.hasOwnProperty.call(byHero, targetHeroId)
+    ) {
+      return byHero[targetHeroId] || null;
+    }
+    if (Object.prototype.hasOwnProperty.call(ps, 'bedtimeNarratorPetId')) {
+      return ps.bedtimeNarratorPetId || null;
+    }
+    const sanctuary = targetHeroId
+      ? this.getBedtimeSanctuaryState(targetHeroId)
+      : this.state.bedtimeSanctuaryState;
+    return sanctuary?.bedtimeVoicePetId || null;
   }
 
-  setBedtimeNarratorPetId(petId) {
-    this.updateParentSettings({ bedtimeNarratorPetId: petId ? String(petId) : null });
+  setBedtimeNarratorPetId(petId, heroId = null) {
+    const targetHeroId = heroId || this.state.selectedHero?.id || null;
+    const normalized = petId ? String(petId) : null;
+    if (targetHeroId) {
+      const all = { ...(this.state.parentSettings?.bedtimeNarratorPetIdByHero || {}) };
+      all[targetHeroId] = normalized;
+      this.updateParentSettings({ bedtimeNarratorPetIdByHero: all });
+      return;
+    }
+    this.updateParentSettings({ bedtimeNarratorPetId: normalized });
   }
 
   // Auto-Wake Rex in Easy Mode quests (parentSettings.rexAutoWake; older data: liveRex.autoListenInQuests).
@@ -11553,22 +11972,40 @@ class Store {
     const tierConfigured = Boolean(gameDifficulty !== undefined || isUnifiedSetupComplete);
 
     const heroPalette = ['#2ecc71', '#38bdf8', '#f59e0b', '#a855f7'];
-    const createdHeroes = normalizedChildren.slice(0, 4).map((child, idx) =>
-      this._buildStarterHero({
+    const createdHeroes = normalizedChildren.slice(0, 4).map((child, idx) => {
+      if (idx === 0) {
+        return this._buildStarterHero({
+          id: `hero_${idx + 1}`,
+          name: child.name,
+          avatar: child.avatar,
+          color: heroPalette[idx % heroPalette.length],
+          gameDifficulty: child.gameDifficulty || safeDifficulty,
+          readingLevel: safeReadingLevel,
+          focusHabits: safeFocusHabits,
+          interests: safeInterests,
+          petId: safePetId,
+          hasCompletedOnboarding: isUnifiedSetupComplete,
+          onboardingProfileConfigured: true,
+          onboardingTierConfigured: tierConfigured
+        });
+      }
+
+      // Siblings (idx > 0): defer tier, habits, interests, and companion choice to first profile switch
+      return this._buildStarterHero({
         id: `hero_${idx + 1}`,
         name: child.name,
         avatar: child.avatar,
         color: heroPalette[idx % heroPalette.length],
-        gameDifficulty: child.gameDifficulty || safeDifficulty,
-        readingLevel: safeReadingLevel,
-        focusHabits: safeFocusHabits,
-        interests: safeInterests,
-        petId: safePetId,
-        hasCompletedOnboarding: isUnifiedSetupComplete,
+        gameDifficulty: 'medium',
+        readingLevel: undefined,
+        focusHabits: [],
+        interests: [],
+        petId: null,
+        hasCompletedOnboarding: false,
         onboardingProfileConfigured: true,
-        onboardingTierConfigured: tierConfigured
-      })
-    );
+        onboardingTierConfigured: false
+      });
+    });
 
     const primaryChildName = createdHeroes[0]?.name || 'Hero';
     const isVerifiedOwnerEmail = Boolean(ownerRecord.email && user?.emailVerified === true);
@@ -11877,7 +12314,9 @@ class Store {
         localStorage.setItem(STORAGE_KEY, serialized);
         this._lastKnownStorageRaw = serialized;
         localStorage.removeItem(VIEW_STATE_STORAGE_KEY);
+        localStorage.removeItem(BEDTIME_SESSIONS_STORAGE_KEY);
       }
+      this._bedtimeSanctuaryByHero = {};
     } catch (e) {
       console.warn('Could not save revoked state:', e);
     }
@@ -11977,8 +12416,10 @@ class Store {
       if (typeof localStorage !== 'undefined') {
         localStorage.removeItem(STORAGE_KEY);
         localStorage.removeItem(VIEW_STATE_STORAGE_KEY);
+        localStorage.removeItem(BEDTIME_SESSIONS_STORAGE_KEY);
         this._lastKnownStorageRaw = null;
       }
+      this._bedtimeSanctuaryByHero = {};
     } catch (e) {
       console.warn('Could not remove storage on signout:', e);
     }
@@ -12057,8 +12498,10 @@ class Store {
         // Household fields are merged explicitly in Section 1 below so local-only
         // fields (parentUser) and monotonic onboardingStage are never clobbered.
         'household',
-        // The story being read belongs to this device; older builds still push theirs.
+        // The story being read and bedtime sanctuary draft belong to this device;
+        // older builds still push theirs in stateSnapshot.
         'activeBedtimeStory',
+        'bedtimeSanctuaryState',
         // A live AR Toothbrush Battle is single-device and second-to-second (HP,
         // countdown, victory modal); a wholesale overwrite here would reset or
         // clobber an in-progress battle from a stale/foreign snapshot. The
@@ -13417,23 +13860,26 @@ class Store {
         });
     }
     if (cloudData.gameProgress && typeof cloudData.gameProgress === 'object') {
-      const mergedProgress = { ...(this.state.gameProgress || {}) };
+      const localProgressMap = this.state.gameProgress && typeof this.state.gameProgress === 'object'
+        ? this.state.gameProgress
+        : {};
+      const mergedProgress = { ...localProgressMap };
+      for (const [hid, localHeroProg] of Object.entries(localProgressMap)) {
+        if (!(hid in cloudData.gameProgress) && _hasNonDefaultHeroProgress(localHeroProg)) {
+          repairPushNeeded = true;
+        }
+      }
       for (const [hid, remoteHeroProg] of Object.entries(cloudData.gameProgress)) {
         if (!remoteHeroProg || typeof remoteHeroProg !== 'object') continue;
         const localHeroProg = mergedProgress[hid];
         if (!localHeroProg || typeof localHeroProg !== 'object') {
-          mergedProgress[hid] = remoteHeroProg;
+          mergedProgress[hid] = normalizeHeroProgress(remoteHeroProg);
         } else {
-          mergedProgress[hid] = {
-            ...localHeroProg,
-            ...remoteHeroProg,
-            skills: { ...(localHeroProg.skills || {}), ...(remoteHeroProg.skills || {}) },
-            games: { ...(localHeroProg.games || {}), ...(remoteHeroProg.games || {}) },
-            labs: {
-              mathSims: { ...(localHeroProg.labs?.mathSims || {}), ...(remoteHeroProg.labs?.mathSims || {}) },
-              letters: { ...(localHeroProg.labs?.letters || {}), ...(remoteHeroProg.labs?.letters || {}) }
-            }
-          };
+          const { merged, localRetainedNewer } = mergeHeroGameProgress(localHeroProg, remoteHeroProg);
+          mergedProgress[hid] = merged;
+          if (localRetainedNewer) {
+            repairPushNeeded = true;
+          }
         }
       }
       this.state.gameProgress = mergedProgress;
@@ -15582,43 +16028,92 @@ class Store {
   }
 
   // --- Bedtime AI Storybook Adventure & Bookshelf Library Methods ---
-  getBedtimeSanctuaryState() {
-    if (!this.state.bedtimeSanctuaryState) {
-      this.state.bedtimeSanctuaryState = {
-        currentStep: 1,
-        pajamasCompletedDate: null,
-        selectedMoralId: 'brave_dark',
-        customBedtimeWish: '',
-        narrationMode: 'rex',
-        autoReadMode: true,
-        bedtimeVoicePetId: null
-      };
+  getBedtimeSanctuaryState(heroId = null) {
+    const activeHeroId = this.state?.selectedHero?.id || '__default__';
+    const targetHeroId = heroId || activeHeroId;
+    if (!this._bedtimeSanctuaryByHero || typeof this._bedtimeSanctuaryByHero !== 'object') {
+      this._bedtimeSanctuaryByHero = {};
     }
-    if (this.state.bedtimeSanctuaryState.autoReadMode === undefined) {
-      this.state.bedtimeSanctuaryState.autoReadMode = true;
+    if (!heroId && this.state.bedtimeSanctuaryState === undefined) {
+      this._bedtimeSanctuaryByHero[targetHeroId] = createDefaultBedtimeSanctuaryState();
     }
-    if (this.state.bedtimeSanctuaryState.bedtimeVoicePetId === undefined) {
-      this.state.bedtimeSanctuaryState.bedtimeVoicePetId = null;
+    let session = this._bedtimeSanctuaryByHero[targetHeroId];
+    if (!session || typeof session !== 'object') {
+      session = createDefaultBedtimeSanctuaryState();
+      this._bedtimeSanctuaryByHero[targetHeroId] = session;
+    } else {
+      if (session.autoReadMode === undefined) session.autoReadMode = true;
+      if (session.bedtimeVoicePetId === undefined) session.bedtimeVoicePetId = null;
+      if (!session.selectedRealmId || typeof session.selectedRealmId !== 'string') {
+        session.selectedRealmId = 'space';
+      }
     }
-    return this.state.bedtimeSanctuaryState;
+    if (targetHeroId === activeHeroId) {
+      this.state.bedtimeSanctuaryState = session;
+    }
+    return session;
   }
 
-  updateBedtimeSanctuaryState(partial = {}) {
-    this.state.bedtimeSanctuaryState = {
-      ...this.getBedtimeSanctuaryState(),
+  updateBedtimeSanctuaryState(partial = {}, heroId = null) {
+    const activeHeroId = this.state?.selectedHero?.id || '__default__';
+    const targetHeroId = heroId || activeHeroId;
+    const next = this._normalizeBedtimeSanctuarySession({
+      ...this.getBedtimeSanctuaryState(targetHeroId),
       ...partial
-    };
+    });
+    this._bedtimeSanctuaryByHero[targetHeroId] = next;
+    if (targetHeroId === activeHeroId) {
+      this.state.bedtimeSanctuaryState = next;
+    }
+    this._persistBedtimeSessions();
     this.saveState();
-    return this.state.bedtimeSanctuaryState;
+    return next;
+  }
+
+  isPajamasCompletedToday(heroId = null, nowOrOptions = Date.now()) {
+    const isOptionsObj = nowOrOptions && typeof nowOrOptions === 'object' && !(nowOrOptions instanceof Date);
+    const now = isOptionsObj ? (nowOrOptions.now ?? Date.now()) : nowOrOptions;
+    const snapshot = isOptionsObj ? nowOrOptions.snapshot : null;
+    const targetHeroId = heroId || this.state?.selectedHero?.id || null;
+    const todayKey = this.householdDayKey(now);
+    const todayDateStr = new Date(now).toDateString();
+    const logs = snapshot && typeof snapshot.getCompletionsToday === 'function'
+      ? snapshot.getCompletionsToday(null, true)
+      : (this.state?.taskCompletionLogs || []);
+    const fromSnapshot = Boolean(snapshot && typeof snapshot.getCompletionsToday === 'function');
+    let checkedLatest = false;
+    for (let i = 0; i < logs.length; i++) {
+      const l = logs[i];
+      if (!l || l.taskId !== 'pajamas_tidy') continue;
+      if (!fromSnapshot) {
+        if (targetHeroId && l.heroId !== targetHeroId) continue;
+        if (this.householdDayKey(l.completedAt || l.timestamp) !== todayKey) continue;
+      }
+      if (!checkedLatest) {
+        checkedLatest = true;
+        const isPending = fromSnapshot && typeof snapshot.isPending === 'function'
+          ? snapshot.isPending('pajamas_tidy')
+          : this.isTaskPendingApproval('pajamas_tidy', targetHeroId);
+        if (l.status === 'rejected' && !isPending) {
+          return false;
+        }
+      }
+      if (l.status !== 'rejected') {
+        return true;
+      }
+    }
+    const localSanctuary = this.getBedtimeSanctuaryState(targetHeroId);
+    const localDate = localSanctuary?.pajamasCompletedDate;
+    return Boolean(localDate && (localDate === todayDateStr || localDate === todayKey));
   }
 
   completePajamasTidyStep() {
     const today = new Date().toDateString();
-    const sanctuary = this.getBedtimeSanctuaryState();
+    const hero = this.state.selectedHero;
+    const sanctuary = this.getBedtimeSanctuaryState(hero?.id || null);
     sanctuary.pajamasCompletedDate = today;
     sanctuary.currentStep = 3;
-
-    const hero = this.state.selectedHero;
+    this._persistBedtimeSessions();
     const coinsAwarded = 15;
     const xpAwarded = 10;
     const sparksAwarded = 10;
