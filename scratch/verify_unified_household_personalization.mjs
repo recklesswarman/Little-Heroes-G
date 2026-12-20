@@ -127,9 +127,15 @@ await test('Requirements 2, 3, 4: Unified 3-step LandingAuthModal -> initNewHous
   attachLandingAuthModalListeners();
   assert.ok(document.body.innerHTML.includes('id="landing-pets-grid"'), 'Step 3 renders companion picker');
 
-  // Choose pet #2 (Raptor) and launch
+  // Expand full companion catalog to choose non-starter pet #2 (Raptor) and launch
+  const toggleAllBtn = document.getElementById('btn-landing-toggle-all-pets');
+  assert.ok(toggleAllBtn, 'Step 3 renders toggle to reveal all 24 companions');
+  toggleAllBtn.click();
+  document.body.setMockHtml(renderLandingAuthModal());
+  attachLandingAuthModalListeners();
+
   const pet2Card = document.querySelector('[data-landing-pet-id="2"]');
-  assert.ok(pet2Card, 'Companion pet #2 card exists');
+  assert.ok(pet2Card, 'Companion pet #2 card exists after expanding all companions');
   pet2Card.click();
 
   document.body.setMockHtml(renderLandingAuthModal());
