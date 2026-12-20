@@ -4,6 +4,7 @@ import { Sound } from '../audio/sfx.js';
 import { preserveScrollPosition } from '../utils/scrollPreserve.js';
 import { renderToggleGroup } from '../utils/ariaControls.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
+import { HABIT_COINS, COINS } from '../utils/userCopy.js';
 import { resolvePublicAssetUrl } from '../utils/assetUrl.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
 import { renderItemVisual } from '../utils/itemVisual.js';
@@ -106,11 +107,11 @@ export function getShopItemAffordability(item, hero = {}, activePetSparks = null
 
   let shortageLabel = '';
   if (missingCoins > 0 && missingSparks > 0) {
-    shortageLabel = `Need ${missingCoins} Habit Token${missingCoins === 1 ? '' : 's'} & ${missingSparks} Pet Spark${missingSparks === 1 ? '' : 's'}`;
+    shortageLabel = `Need ${missingCoins} Habit Coin${missingCoins === 1 ? '' : 's'} & ${missingSparks} Pet Spark${missingSparks === 1 ? '' : 's'}`;
   } else if (missingSparks > 0) {
     shortageLabel = `Need ${missingSparks} more Pet Spark${missingSparks === 1 ? '' : 's'}`;
   } else if (missingCoins > 0) {
-    shortageLabel = `Need ${missingCoins} more Habit Token${missingCoins === 1 ? '' : 's'}`;
+    shortageLabel = `Need ${missingCoins} more Habit Coin${missingCoins === 1 ? '' : 's'}`;
   }
 
   return {
@@ -234,7 +235,7 @@ export function renderShopView() {
       <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
         <div>
           <h1 class="font-headline text-2xl sm:text-3xl font-black text-secondary text-shadow">The Hero Shop</h1>
-          <p class="text-xs sm:text-sm font-semibold text-on-surface-variant">Trade tokens for awesome digital gear, collect trophies, or redeem real-world rewards!</p>
+          <p class="text-xs sm:text-sm font-semibold text-on-surface-variant">Trade coins for awesome digital gear, collect trophies, or redeem real-world rewards!</p>
         </div>
 
         <!-- Currency Display -->
@@ -245,7 +246,7 @@ export function renderShopView() {
               ${renderIcon('monetization_on', { className: 'text-secondary text-xl animate-coin', filled: true })}
             </div>
             <div class="flex flex-col">
-              <span class="text-[9px] text-on-surface-variant uppercase font-black tracking-wider">Habit Tokens</span>
+              <span class="text-[9px] text-on-surface-variant uppercase font-black tracking-wider">${HABIT_COINS}</span>
               <span class="font-headline text-sm font-black text-secondary leading-none">${heroCoins.toLocaleString()}</span>
             </div>
           </div>
@@ -460,7 +461,7 @@ export function renderShopView() {
                       <div class="flex items-center gap-2 font-headline text-sm font-black text-secondary flex-wrap">
                         <span class="flex items-center gap-1">
                           ${renderIcon('monetization_on', { className: 'text-base' })}
-                          <span>${itemPrice} Tokens</span>
+                          <span>${itemPrice} ${COINS}</span>
                         </span>
                         ${itemSparks > 0 ? `
                           <span class="text-xs font-black text-cyan-300 bg-cyan-950/60 border border-cyan-500/40 px-2 py-0.5 rounded-full">
@@ -573,7 +574,7 @@ export function renderShopView() {
           <div class="flex items-center justify-between">
             <h2 class="font-headline text-lg font-black text-inverse-surface flex items-center gap-2">
               ${renderIcon('palette', { className: 'text-primary' })}
-              Kids Profile Themes (Tokens 🪙)
+              Kids Profile Themes (${COINS} 🪙)
             </h2>
             <span class="text-xs font-bold text-on-surface-variant">Customize your hero profile look!</span>
           </div>
@@ -834,7 +835,7 @@ function renderShopItemInspectModal(item, hero, state) {
         <div class="flex items-center gap-2 text-secondary font-headline text-sm font-black flex-wrap">
           <span class="flex items-center gap-1">
             ${renderIcon('monetization_on', { className: 'text-base' })}
-            <span>${itemPrice} Tokens</span>
+            <span>${itemPrice} ${COINS}</span>
           </span>
           ${itemSparks > 0 ? `
             <span class="text-xs font-black text-cyan-300 bg-cyan-950/60 border border-cyan-500/40 px-2 py-0.5 rounded-full">

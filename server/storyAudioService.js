@@ -69,11 +69,20 @@ export function cleanWordTimings(words) {
   return out;
 }
 
-export function createStoryAudioService({ env = process.env, fetchImpl = globalThis.fetch, now = () => Date.now() } = {}) {
+export function createStoryAudioService({
+  env = process.env,
+  fetchImpl = globalThis.fetch,
+  now = () => Date.now(),
+  logger: customLogger = logger,
+  fsImpl = fs
+} = {}) {
   const cfg = () => getStoryAudioConfig(env);
+  const log = customLogger || logger;
   const queue = [];
   const pending = new Set();
   const failed = new Map();
+  const recentRenderLatencies = [];
+  const MAX_RECENT_LATENCIES = 20;
   let running = false;
 
   const files = (id) => {
@@ -81,11 +90,40 @@ export function createStoryAudioService({ env = process.env, fetchImpl = globalT
     return { wav: path.join(dir, `${id}.wav`), json: path.join(dir, `${id}.json`) };
   };
 
+  function getStatus() {
+    const currentTime = now();
+    const oldestQueuedMs = queue.length > 0 ? Math.max(0, currentTime - queue[0].enqueuedAt) : 0;
+    let recentRenderMs = null;
+    if (recentRenderLatencies.length > 0) {
+      let sum = 0;
+      let max = 0;
+      for (const ms of recentRenderLatencies) {
+        sum += ms;
+        if (ms > max) max = ms;
+      }
+      recentRenderMs = {
+        last: recentRenderLatencies[recentRenderLatencies.length - 1],
+        avg: Math.round(sum / recentRenderLatencies.length),
+        max,
+        samples: recentRenderLatencies.length
+      };
+    }
+    return {
+      configured: Boolean(cfg().kokoroUrl),
+      queueDepth: queue.length,
+      pendingCount: pending.size,
+      failedCount: failed.size,
+      oldestQueuedMs,
+      running,
+      recentRenderMs
+    };
+  }
+
   async function readReady(id) {
     try {
       const { wav, json } = files(id);
-      await fs.access(wav);
-      const meta = JSON.parse(await fs.readFile(json, 'utf8'));
+      await fsImpl.access(wav);
+      const meta = JSON.parse(await fsImpl.readFile(json, 'utf8'));
       return { status: 'ready', id, words: cleanWordTimings(meta.words), duration: Number(meta.duration) || 0 };
     } catch {
       return null;
@@ -95,15 +133,21 @@ export function createStoryAudioService({ env = process.env, fetchImpl = globalT
   async function prune() {
     try {
       const { dir } = cfg();
-      const names = (await fs.readdir(dir)).filter((f) => f.endsWith('.wav'));
+      const names = (await fsImpl.readdir(dir)).filter((f) => f.endsWith('.wav'));
       if (names.length <= KEEP_FILES) return;
       const wavs = [];
       for (let i = 0; i < names.length; i += PRUNE_STAT_CONCURRENCY) {
         const batch = await Promise.all(names.slice(i, i + PRUNE_STAT_CONCURRENCY).map(async (f) => {
           try {
-            const st = await fs.stat(path.join(dir, f));
+            const st = await fsImpl.stat(path.join(dir, f));
             return { f, t: st.mtimeMs };
-          } catch {
+          } catch (err) {
+            log.warn('Story audio prune stat failed', {
+              event: 'story_audio_prune_error',
+              operation: 'stat',
+              file: f,
+              error: String(err?.message || err).slice(0, 300)
+            });
             return null;
           }
         }));
@@ -115,11 +159,17 @@ export function createStoryAudioService({ env = process.env, fetchImpl = globalT
       const stale = wavs.slice(KEEP_FILES);
       for (let i = 0; i < stale.length; i += PRUNE_STAT_CONCURRENCY) {
         await Promise.all(stale.slice(i, i + PRUNE_STAT_CONCURRENCY).map(({ f }) => Promise.all([
-          fs.rm(path.join(dir, f), { force: true }),
-          fs.rm(path.join(dir, f.replace(/\.wav$/, '.json')), { force: true })
+          fsImpl.rm(path.join(dir, f), { force: true }),
+          fsImpl.rm(path.join(dir, f.replace(/\.wav$/, '.json')), { force: true })
         ])));
       }
-    } catch { /* best effort */ }
+    } catch (err) {
+      log.warn('Story audio prune failed', {
+        event: 'story_audio_prune_error',
+        operation: 'prune',
+        error: String(err?.message || err).slice(0, 300)
+      });
+    }
   }
 
   async function render(id, text, voice) {
@@ -137,14 +187,14 @@ export function createStoryAudioService({ env = process.env, fetchImpl = globalT
       const data = await res.json();
       const wav = Buffer.from(String(data?.wav || ''), 'base64');
       if (wav.length < 1000 || wav.toString('ascii', 0, 4) !== 'RIFF') throw new Error('Kokoro sent no audio');
-      await fs.mkdir(dir, { recursive: true });
+      await fsImpl.mkdir(dir, { recursive: true });
       const f = files(id);
       await Promise.all([
-        fs.writeFile(`${f.json}.tmp`, JSON.stringify({ words: cleanWordTimings(data.words), duration: Number(data.duration) || 0, createdAt: now() })),
-        fs.writeFile(`${f.wav}.tmp`, wav)
+        fsImpl.writeFile(`${f.json}.tmp`, JSON.stringify({ words: cleanWordTimings(data.words), duration: Number(data.duration) || 0, createdAt: now() })),
+        fsImpl.writeFile(`${f.wav}.tmp`, wav)
       ]);
-      await fs.rename(`${f.json}.tmp`, f.json);
-      await fs.rename(`${f.wav}.tmp`, f.wav);
+      await fsImpl.rename(`${f.json}.tmp`, f.json);
+      await fsImpl.rename(`${f.wav}.tmp`, f.wav);
       await prune();
     } finally {
       clearTimeout(timer);
@@ -156,12 +206,35 @@ export function createStoryAudioService({ env = process.env, fetchImpl = globalT
     running = true;
     try {
       while (queue.length) {
-        const { id, text, voice } = queue.shift();
+        const { id, text, voice, enqueuedAt } = queue.shift();
+        const renderStart = now();
+        const queueWaitMs = Math.max(0, renderStart - enqueuedAt);
         try {
           await render(id, text, voice);
+          const renderMs = Math.max(0, now() - renderStart);
+          recentRenderLatencies.push(renderMs);
+          if (recentRenderLatencies.length > MAX_RECENT_LATENCIES) {
+            recentRenderLatencies.shift();
+          }
+          log.info('Story audio rendered', {
+            event: 'story_audio_completed',
+            audioId: id,
+            voice,
+            latencyMs: renderMs,
+            renderMs,
+            queueWaitMs,
+            queueDepth: queue.length
+          });
         } catch (err) {
           failed.set(id, now());
-          logger.warn('Story audio not made', { event: 'story_audio_error', audioId: id, error: String(err?.message || err).slice(0, 300) });
+          log.warn('Story audio not made', {
+            event: 'story_audio_error',
+            audioId: id,
+            voice,
+            latencyMs: Math.max(0, now() - renderStart),
+            queueWaitMs,
+            error: String(err?.message || err).slice(0, 300)
+          });
         } finally {
           pending.delete(id);
         }
@@ -190,7 +263,14 @@ export function createStoryAudioService({ env = process.env, fetchImpl = globalT
     if (failedAt && now() - failedAt < FAILED_RETRY_MS) return { status: 'failed', id };
     failed.delete(id);
     pending.add(id);
-    queue.push({ id, text, voice });
+    queue.push({ id, text, voice, enqueuedAt: now() });
+    log.info('Story audio enqueued', {
+      event: 'story_audio_enqueued',
+      audioId: id,
+      voice,
+      queueDepth: queue.length,
+      pendingCount: pending.size
+    });
     drain();
     return { status: 'rendering', id };
   }
@@ -212,7 +292,7 @@ export function createStoryAudioService({ env = process.env, fetchImpl = globalT
     if (!ID_RE.test(id)) return res.status(400).json({ error: 'Bad id' });
     const { wav } = files(id);
     try {
-      await fs.access(wav);
+      await fsImpl.access(wav);
     } catch {
       return res.status(404).json({ error: 'Not ready' });
     }
@@ -221,7 +301,7 @@ export function createStoryAudioService({ env = process.env, fetchImpl = globalT
     return res.sendFile(wav);
   }
 
-  return { request, handleRequest, handleAudio, _queue: queue };
+  return { request, handleRequest, handleAudio, getStatus, _queue: queue, _prune: prune };
 }
 
 export const STORY_AUDIO_ID_RE = ID_RE;

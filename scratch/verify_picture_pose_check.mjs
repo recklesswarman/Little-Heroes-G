@@ -98,7 +98,9 @@ await test('the server route answers { verdict: null } with no key, is rate limi
 await test('the route is wired on both servers and the Functions copy of the shared module exists', () => {
   assert.match(readFileSync('server.js', 'utf8'), /app\.post\('\/api\/gemini\/picture-check', handlePictureCheckRequest\)/);
   const fn = readFileSync('functions/src/voiceApi.ts', 'utf8');
-  assert.ok(fn.includes('"/api/gemini/picture-check"') && fn.includes('checkPictureWithGemini') && fn.includes('./storyEngine/picturePose'));
+  assert.ok(fn.includes('"/api/gemini/picture-check"') && fn.includes('createPictureCheckHandler') && fn.includes('./storyEngine/httpHandlers'));
+  const fnHandlers = readFileSync('functions/src/storyEngine/httpHandlers.js', 'utf8');
+  assert.ok(fnHandlers.includes('checkPictureWithGemini') && fnHandlers.includes('./picturePose.js'));
   assert.equal(readFileSync('functions/src/storyEngine/picturePose.js', 'utf8'), readFileSync('shared/storyEngine/picturePose.js', 'utf8'), 'synced copy');
   const fb = JSON.parse(readFileSync('firebase.json', 'utf8'));
   const rewrites = JSON.stringify(fb.hosting?.rewrites || fb.hosting || []);

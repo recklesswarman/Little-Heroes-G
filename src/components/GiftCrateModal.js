@@ -10,7 +10,9 @@ import { renderItemCredit } from '../utils/itemCredit.js';
 import { store } from '../state/store.js';
 import { celebrateItem } from '../services/rewardCelebration.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
+import { formatItemCategory } from '../utils/userCopy.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
+import { safeSplineEmbedUrl } from '../utils/safeSplineUrl.js';
 import { realModelUrl } from '../utils/itemModel.js';
 import { speakCompanion } from '../services/voiceService.js';
 import { buildLabelInName } from '../utils/ariaControls.js';
@@ -72,6 +74,8 @@ export function renderGiftCrateModal() {
   if (state.activeView === 'parent_portal' || state.activeView === 'parent_studio' || !forThisKid) return '';
 
   const item = crate.item || {};
+  const splineEmbedUrl = safeSplineEmbedUrl(item.splineUrl);
+  const iframeTitle = item.name ? `${item.name} 3D Preview` : '3D Gift Preview';
   const isOpened = store.isGiftCrateOpenFor(crate, currentHeroId);
   const safeCategory = normalizeGiftCrateCategory(item.category || crate.category);
   const safeRefillTarget = typeof item.statRefillTarget === 'string' && item.statRefillTarget.trim()
@@ -158,8 +162,8 @@ export function renderGiftCrateModal() {
                     📱 View in Room
                   </button>
                 </model-viewer>
-              ` : item.splineUrl ? `
-                <iframe src="${escapeHtml(safeImageUrl(item.splineUrl))}" frameborder="0" width="100%" height="100%" class="rounded-xl"></iframe>
+              ` : splineEmbedUrl ? `
+                <iframe src="${escapeHtml(splineEmbedUrl)}" title="${escapeHtml(iframeTitle)}" sandbox="allow-scripts" referrerpolicy="no-referrer" frameborder="0" width="100%" height="100%" class="rounded-xl"></iframe>
               ` : `
                 ${safeImageUrl(item.image || '')
                   ? `<img src="${escapeHtml(safeImageUrl(item.image))}" alt="${escapeHtml(item.name || '')}" class="max-h-full max-w-full object-contain animate-bounce" />`
@@ -218,7 +222,7 @@ export function renderGiftCrateModal() {
               data-gift-crate-action="claim"
               data-crate-category="${escapeHtml(safeCategory)}"
               class="w-full py-3.5 px-6 min-h-[50px] rounded-2xl bg-linear-to-r from-emerald-400 to-green-500 text-slate-950 font-black text-sm shadow-xl shadow-green-500/20 hover:scale-[1.02] active:scale-95 transition-all flex items-center justify-center gap-2">
-              <span>🚀 Use My New 3D ${escapeHtml(safeCategory.toUpperCase())}!</span>
+              <span>🚀 Use My New ${escapeHtml(formatItemCategory(safeCategory))}!</span>
             </button>
           </div>
         `}
