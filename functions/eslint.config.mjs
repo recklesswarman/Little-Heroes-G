@@ -8,6 +8,9 @@ export default [
       "lib/**",
       // Generated copy of shared/storyEngine (scripts/sync-story-engine.mjs); edit the source there.
       "src/storyEngine/**",
+      // Generated copies of shared/heroPersonalization*.js (scripts/sync-hero-personalization.mjs); edit the sources there.
+      "src/heroPersonalization.js",
+      "src/heroPersonalizationPresets.js",
       "eslint.config.*",
     ],
   },
