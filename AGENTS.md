@@ -18,13 +18,17 @@ This repository enforces local parity with GitHub Actions CI (`.github/workflows
 Running `npm install` / `npm ci` at the repository root installs the Git hook via Husky (`prepare` runs `scripts/install-git-hooks.mjs`). That script does nothing, and never fails the install, in CI (`CI` set), with `HUSKY=0`, without a `.git` directory (Firebase App Hosting's Cloud Build) or without husky (`npm ci --omit=dev`). On every `git commit`, `.husky/pre-commit` runs `npx --no -- lint-staged` (any non-zero exit code aborts the commit) with path-scoped checks defined in `lint-staged.config.js`.
 
 - **Root JavaScript files (`*.{js,mjs,cjs}`, excluding sub-packages)**: `node --check <file>` on each staged file
-- **`functions/**/*.{js,ts}`**: `npm --prefix functions run lint`
-- **`functions-ledger/**/*.{js,ts}`**: `npm --prefix functions-ledger run lint`
+- **GitHub Actions workflows (`.github/workflows/*.{yml,yaml}`)**: `node scripts/verify-workflow-action-pins.mjs` (blocks unpinned remote `uses:` references; run `npm run lint:workflows` locally before pushing to also run `actionlint`/`shellcheck`)
+- **Python files (`*.py`, excluding `.agents/`)**: `python3 -m py_compile <file>` on each staged file (verifies `python3` is on `PATH` and fails closed if missing)
+- **`functions/**/*.{js,ts}`**: `npm --prefix functions run lint` and `npm --prefix functions run typecheck` (`tsc --noEmit`, without emitting files into `functions/lib/`)
+- **`functions-ledger/**/*.{js,ts}`**: `npm --prefix functions-ledger run lint` and `npm --prefix functions-ledger run typecheck` (`tsc --noEmit`, without emitting files into `functions-ledger/lib/`)
 - **`cloudflare-worker/**/*`**: runs the three Worker verification scripts (`scratch/verify_worker_hardening.mjs`, `scratch/verify_worker_contract.mjs`, `scratch/verify_cloudflare_worker_origin.mjs`)
 
-If you stage changes in `functions/` or `functions-ledger/` without its `node_modules` installed, the hook fails with an explicit setup error instead of silently skipping ESLint. Install sub-package dependencies first (`npm --prefix functions ci` or `npm --prefix functions-ledger ci`).
+If you stage changes in `functions/` or `functions-ledger/` without its `node_modules` installed, or stage Python files without `python3` on `PATH`, the hook fails closed with an explicit setup error instead of silently skipping checks. Install sub-package dependencies (`npm --prefix functions ci` or `npm --prefix functions-ledger ci`) or Python 3.12 first.
 
-The pre-commit hook intentionally stays fast by running only staged lint/syntax/unit checks. Run the full verification commands below before pushing or opening a PR.
+To run these checks manually before committing: `node scripts/verify-workflow-action-pins.mjs`, `python3 -m py_compile <file>`, `npm --prefix functions run typecheck`, `npm --prefix functions-ledger run typecheck`, or `npx --no -- lint-staged` on staged files.
+
+The pre-commit hook intentionally stays fast by running only staged lint/syntax/typecheck/unit checks. Run the full verification commands below before pushing or opening a PR.
 
 ## Local CI Verification Commands
 
@@ -42,16 +46,22 @@ Runs `node scripts/verify-workflow-action-pins.mjs` and `actionlint` (with `.git
   - Go: `go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12`
 
 ### 1. Root Tests (`root-tests`)
-- **Full suite (default, continue-and-summarize)**:
+- **Full suite (default, parallel continue-and-summarize)**:
   ```bash
   npm test
   ```
-  Automatically discovers and runs all `scratch/verify_*`, `scratch/test_*`, and `scratch/adversarial_*` scripts (`.js`, `.mjs`, `.cjs`) in deterministic sorted order—excluding emulator, Playwright, and live-endpoint scripts listed in `EXCLUDED_TEST_FILES`—with a 180s timeout per script, prints a consolidated summary of passed, failed, and timed-out scripts, and exits with status `1` if any script fails or times out.
-- **Fail-fast mode (stop on first failure for rapid local debugging)**:
+  Automatically discovers all offline test scripts in `scratch/` matching `scratch/{verify_,test_,adversarial_}*.{js,mjs,cjs}` (sorted deterministically) and runs each in an isolated Node child process using a bounded worker pool (default concurrency: `Math.min(os.availableParallelism(), 4)`, 180s timeout per script). Scripts that build or inspect `dist/` (`verify_bundle_budget.mjs`, `verify_pwa_shell_precache.mjs`, `verify_perf_revalidation_and_hydration.mjs`) are serialized automatically. Prints a consolidated summary of passed, failed, and timed-out scripts (with full captured logs for any failures) and exits with status `1` if any script fails or times out.
+- **Fail-fast mode (stop scheduling new scripts on first failure for rapid local debugging)**:
   ```bash
   npm test -- --fail-fast
   ```
   (Equivalently: `node scratch/run_all_tests.js --fail-fast`.)
+- **Concurrency & discovery inspection flags**:
+  - `npm test -- --concurrency=1` — run scripts sequentially (or pass any positive integer `--concurrency=<n>`).
+  - `node scratch/run_all_tests.js --list` — print the sorted list of auto-discovered offline scripts without executing them.
+- **Automatic exclusions**:
+  - Scripts importing `scratch/_require_firestore_emulator.mjs` (the Firestore/Storage emulator suites run in `ledger-emulator`) or `scratch/_require_live_firebase_opt_in.mjs` (manual live-Firebase tools) are excluded automatically.
+  - Non-offline scripts live in subdirectories outside top-level discovery: live-endpoint probes in `scratch/live/` and browser E2E scripts in `scratch/e2e/`.
 - **Python prerequisite**: `scratch/verify_pi_voice_extras.mjs` invokes `python3 scratch/fixtures/check_voice_extras.py`, which requires Python 3.12 with `numpy` (`python -m pip install --quiet -r scratch/requirements-test.txt`). The same pinned file is installed by the `root-tests` job in `.github/workflows/ci.yml` and by the pre-PR test gate in `.github/workflows/refresh-story-seeds.yml`.
 
 ### 2. Root Lint & Build (`root-lint-build`)
@@ -68,7 +78,7 @@ npm run build
 (cd functions && npm ci && npm run lint && npm run build && npm test)
 ```
 
-`npm test` in `functions/` runs `test/updateCompanionSettings.test.mjs`, `test/petCompanion.test.mjs`, and `scratch/verify_subagents_auth_cooldown.mjs` against an in-memory Firestore; it needs no secrets or emulator.
+`npm test` in `functions/` runs `test/updateCompanionSettings.test.mjs`, `test/petCompanion.test.mjs`, `test/verifyChoreSubmission.test.mjs`, and `scratch/verify_subagents_auth_cooldown.mjs` against an in-memory Firestore; it needs no secrets or emulator.
 
 ### 4. Firebase Ledger Functions (`functions-ledger`)
 ```bash
@@ -88,7 +98,7 @@ npx --no-install firebase emulators:exec --only firestore,storage --project litt
 
 Every test that uses `firebase-admin` or `@firebase/rules-unit-testing` imports `scratch/_require_firestore_emulator.mjs` as its **first** import. It stops the test unless `FIRESTORE_EMULATOR_HOST` points at a local emulator (`emulators:exec` sets it). Without it, a machine with Google Cloud application-default credentials would let these tests write into the live `little-heroes-quest-8842` project. Always run them through `emulators:exec` as above, and add the same first import to any new emulator test; `scratch/verify_emulator_guard.mjs` (part of `npm test`) fails if one is missing.
 
-The Firebase **web** SDK (`firebase/*`, used through `src/config/firebase.js`) ignores `FIRESTORE_EMULATOR_HOST`, so a Node test that imports `src/config/firebase.js` (directly or through any service or `src/state/store.js`) would sign in anonymously and write households to the live project. Under Node, `src/config/firebase.js` therefore wires Auth, Firestore, Storage and Functions to emulators on an unreachable local port (`127.0.0.1:1`) and keeps Firebase AI Logic (which has no emulator) off: the SDK objects exist, so tests that stub SDK calls keep working, but every real call (anonymous sign-in, a household write, a callable such as `createHousehold`) fails locally and nothing reaches Google. An unstubbed Firestore write waits forever offline, so stub it in the test rather than letting it hang. This is the default for any Node process (including `node scratch/x.mjs` run by hand), and `scratch/run_all_tests.js` also sets `LITTLE_HEROES_OFFLINE_TESTS=1` for every test, which always wins. Browsers have no Node `process`, so the deployed app is unaffected. Write tests against the offline fallbacks (or stub the service), never against the live project. The only exceptions are hand-run live tools (`scratch/test_live_firestore.js`, `scratch/test_db_comparison.js`): they import `scratch/_require_live_firebase_opt_in.mjs` first and refuse to run unless you set `LITTLE_HEROES_LIVE_FIREBASE=1` on purpose. Never register such a tool in `run_all_tests.js`. `scratch/verify_no_live_firebase_in_tests.mjs` (part of `npm test`) checks this and runs representative tests with all outbound network blocked; it fails if any of them signs in, writes, creates a household, or otherwise reaches Google/Firebase.
+The Firebase **web** SDK (`firebase/*`, used through `src/config/firebase.js`) ignores `FIRESTORE_EMULATOR_HOST`, so a Node test that imports `src/config/firebase.js` (directly or through any service or `src/state/store.js`) would sign in anonymously and write households to the live project. Under Node, `src/config/firebase.js` therefore wires Auth, Firestore, Storage and Functions to emulators on an unreachable local port (`127.0.0.1:1`) and keeps Firebase AI Logic (which has no emulator) off: the SDK objects exist, so tests that stub SDK calls keep working, but every real call (anonymous sign-in, a household write, a callable such as `createHousehold`) fails locally and nothing reaches Google. An unstubbed Firestore write waits forever offline, so stub it in the test rather than letting it hang. This is the default for any Node process (including `node scratch/x.mjs` run by hand), and `scratch/run_all_tests.js` also sets `LITTLE_HEROES_OFFLINE_TESTS=1` for every test, which always wins. Browsers have no Node `process`, so the deployed app is unaffected. Write tests against the offline fallbacks (or stub the service), never against the live project. The only exceptions are hand-run live tools (`scratch/test_live_firestore.js`, `scratch/test_db_comparison.js`): they import `scratch/_require_live_firebase_opt_in.mjs` first, refuse to run unless you set `LITTLE_HEROES_LIVE_FIREBASE=1` on purpose, and are automatically excluded by `scratch/run_all_tests.js`. `scratch/verify_no_live_firebase_in_tests.mjs` (part of `npm test`) checks this and runs representative tests with all outbound network blocked; it fails if any of them signs in, writes, creates a household, or otherwise reaches Google/Firebase.
 
 ### 6. AGY Python Microservice (`agy-service`, `little-heroes-agy-service/`)
 
@@ -142,14 +152,16 @@ node scratch/verify_cloudflare_worker_origin.mjs
 ## Pull Request Previews (opt-in)
 
 - `.github/workflows/pr-preview.yml` deploys a Firebase Hosting preview channel only for pull requests that carry the `preview` label (Firebase allows 50 preview channels per site, so previewing every pull request ran out of channels).
-- Add the `preview` label to get a preview link; it is redeployed on each push while the label stays on. Removing the label, or merging or closing the pull request, deletes the channel (`cleanup` job). Channels also expire after 3 days.
-- Pull requests without the label show the `preview` job as skipped; that is expected and is not a failing check.
+- Add the `preview` label to get a preview link; it is redeployed on each push while the label stays on. Removing the `preview` label (`unlabeled`) or merging/closing a pull request that carries the `preview` label (`closed`) deletes the channel (`cleanup` job); `cleanup` sets `cancel-in-progress: false` so it never cancels in-progress runs. Channels also expire after 3 days.
+- Pull requests without the label show the `preview` (and on close, `cleanup`) jobs as skipped; that is expected and is not a failing check.
 - The `preview` job runs `npm run lint` before building, and after deploying it checks that the preview URL answers HTTP 200 (failing the job otherwise).
 - Local check: `node scratch/verify_pr_preview_opt_in.mjs`.
 
 ## Firebase Functions Deploy Checks
 
-- `.github/workflows/firebase-functions-deploy.yml` runs lint, build and `npm test` for both `functions/` and `functions-ledger/` **before** it authenticates to Google Cloud or deploys, so a failing unit test stops the deploy. These tests use no secrets.
+- `.github/workflows/firebase-functions-deploy.yml` splits verification and deployment into two read-only-token jobs (`verify` → `deploy`) and includes itself in `on.push.paths`, with concurrency scoped to `firebase-functions-${{ github.ref }}` (`cancel-in-progress: false`):
+  - **`verify`** runs lint, build, and `npm test` for both `functions/` and `functions-ledger/`, plus Java 21 setup and the full Firestore rules/ledger emulator suite (15 scripts) and Storage rules emulator suite (`scratch/verify_storage_rules_emulator.mjs`), **without** accessing `FIREBASE_SERVICE_ACCOUNT` or authenticating to Google Cloud. A failing unit or emulator check stops the workflow before deployment.
+  - **`deploy`** (`needs: verify`, `environment: firebase-production`) is gated to `github.ref == 'refs/heads/main'` on `push` or `workflow_dispatch`. Manual dispatches from non-`main` branches run `verify` only and skip `deploy`, so production is never mutated from a feature branch.
 - After the deploy it runs read-only smoke checks and fails the workflow if either is wrong: `GET https://us-central1-little-heroes-quest-8842.cloudfunctions.net/api/health` must return HTTP 200 with `"status": "ok"`, and an unauthenticated `POST` to the `ledger` callable must be rejected with HTTP 401 or 403. Neither spends Gemini quota or writes to Firestore.
 - Local equivalent: `curl -sS https://us-central1-little-heroes-quest-8842.cloudfunctions.net/api/health` and `curl -sS -X POST -H 'Content-Type: application/json' -d '{"data":{}}' https://us-central1-little-heroes-quest-8842.cloudfunctions.net/ledger`.
 
@@ -183,7 +195,7 @@ node scratch/verify_cloudflare_worker_origin.mjs
 
 - `.github/workflows/deploy-pi.yml` passes `DEPLOY_SHA: ${{ github.sha }}` and runs `scripts/pi/update-little-heroes.sh` directly from `${{ github.sha }}` via `git show`. Releases are built in isolated `~/apps/little-heroes/releases/<sha>` directories (migrating legacy in-place checkouts to `~/apps/little-heroes/repo` on first run), swapped atomically onto `~/apps/little-heroes/current` via `mv -Tf`, health-checked on `/healthz` with automatic rollback + ntfy alerting on failure, and pruned to the 3 most recent releases.
 - `scripts/pi/setup-voice-extras.sh` installs pinned Python packages (`scripts/pi/voice-extras/requirements.txt`), a SHA-pinned `useful-moonshine-onnx` commit, verifies Kokoro model files against `scripts/pi/voice-extras/SHA256SUMS`, and writes progress/exit status to `~/apps/voice-extras/setup.status` (with ntfy failure alerts from `scripts/pi/install-extras.sh`).
-- Local check (also part of `npm test`): `node scratch/verify_pi_atomic_releases.mjs`.
+- Local checks (also part of `npm test`): `node scratch/verify_pi_atomic_releases.mjs` and `node scratch/verify_pi_deploy_pinning.mjs`.
 
 ## Household Codes (no shared default)
 
@@ -198,6 +210,7 @@ node scratch/verify_cloudflare_worker_origin.mjs
 
 ## Testing Conventions
 
-- `scratch/run_all_tests.js` automatically discovers any `scratch/verify_*`, `scratch/test_*`, or `scratch/adversarial_*` script (`.js`, `.mjs`, or `.cjs`) in deterministic sorted order—do **not** edit `scratch/run_all_tests.js` when adding a new default test. Only add an entry to `EXCLUDED_TEST_FILES` in `scratch/run_all_tests.js` if a new script requires Firebase emulators, Playwright/CDP, or live network endpoints.
+- Name any new offline verification script `scratch/verify_*.{js,mjs,cjs}`, `scratch/test_*.{js,mjs,cjs}`, or `scratch/adversarial_*.{js,mjs,cjs}`; `scratch/run_all_tests.js` discovers and executes it automatically without editing the runner.
+- Place live-endpoint probes in `scratch/live/` and browser E2E scripts in `scratch/e2e/` so they stay out of the offline root test suite; scripts importing `_require_firestore_emulator.mjs` or `_require_live_firebase_opt_in.mjs` are also excluded automatically.
 - Use `scratch/setup_mock_env.js` when writing view-rendering tests that need a mock DOM/`document`/`localStorage` under plain Node.
 - Keep `CLAUDE.md` aligned whenever CI or local testing commands change.
