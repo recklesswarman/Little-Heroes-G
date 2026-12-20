@@ -558,13 +558,29 @@ export default {
     // Health check endpoint
     if (request.method === "GET" && (url.pathname === "/health" || url.pathname === "/")) {
       const aiReady = Boolean(env && env.AI && typeof env.AI.run === "function");
+      const rateLimiterReady = Boolean(env && env.RATE_LIMITER && typeof env.RATE_LIMITER.limit === "function");
+      const dailyImageCounterReady = Boolean(
+        env &&
+        env.DAILY_IMAGE_COUNTER &&
+        (
+          (typeof env.DAILY_IMAGE_COUNTER.idFromName === "function" && typeof env.DAILY_IMAGE_COUNTER.get === "function") ||
+          (typeof env.DAILY_IMAGE_COUNTER.get === "function" && typeof env.DAILY_IMAGE_COUNTER.put === "function")
+        )
+      );
+      const checks = {
+        AI: aiReady,
+        RATE_LIMITER: rateLimiterReady,
+        DAILY_IMAGE_COUNTER: dailyImageCounterReady
+      };
+      const ready = aiReady && rateLimiterReady && dailyImageCounterReady;
       return respond(json({
-        status: aiReady ? "ok" : "degraded",
+        status: ready ? "ok" : "degraded",
         service: "little-heroes-free-image-api",
+        checks,
         models: MODEL_CHAIN,
         referenceModel: FLUX2_KLEIN,
         features: FEATURES.filter(f => f !== "cutout" || !!(env && env.IMAGES))
-      }, aiReady ? 200 : 503, corsHeaders), "health_check");
+      }, ready ? 200 : 503, corsHeaders), "health_check");
     }
 
     // Only allow POST requests to / or /generate

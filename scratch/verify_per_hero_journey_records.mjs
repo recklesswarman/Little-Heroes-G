@@ -362,6 +362,7 @@ check('Child A expeditionHistory capped at 50 entries', store.getState().selecte
 // =========================================================================
 // LEGACY MIGRATION TEST (reconcileCatalogsAndHeroFields)
 // =========================================================================
+const siblingPaidItem = FURNITURE_ITEMS.find((f) => (f.costCoins || 0) > 0 && f.slot && f.id !== paidItem.id);
 const devMig = createDevice();
 const legacyState = devMig.store.state;
 legacyState.heroes = [
@@ -383,7 +384,9 @@ legacyState.heroHQ = {
   themeId: 'cyber_bunker',
   isNightMode: true,
   equippedFurniture: { bed: 'dino_leaf_canopy' },
-  unlockedFurnitureIds: ['dino_leaf_canopy', paidItem.id],
+  unlockedFurnitureIds: ['dino_leaf_canopy', paidItem.id, siblingPaidItem.id],
+  // The old shared HQ recorded who paid for each piece.
+  furnitureOwners: { [paidItem.id]: 'hero_legacy_1', [siblingPaidItem.id]: 'hero_legacy_2' },
   featuredTrophyIds: ['rookie_hero_crest'],
   redecorateDrawerOpen: false,
   redecorateActiveCategory: 'themes',
@@ -400,6 +403,8 @@ check('Legacy migration transferred worldMapProgress to heroes[0]', h0.worldMapP
 check('Legacy migration stripped global unlocked/claimed flags from shared definitions', !('unlocked' in legacyState.worldAdventureMap.parentHiddenChests[0]) && !('claimed' in legacyState.worldAdventureMap.customLandmarks[0]));
 check('Legacy migration transferred heroHQ, expeditions, artifacts, mastery to heroes[0]', h0.heroHQ.themeId === 'cyber_bunker' && h0.heroHQ.isNightMode === true && h0.activeExpeditions.length === 1 && h0.expeditionHistory.length === 1 && h0.unlockedArtifacts.length === 1 && h0.gameMasteryMap.phonics_forest.stars === 3);
 check('Legacy migration gave heroes[1] clean defaults', h1.worldMapProgress.discoveredSecrets.length === 0 && h1.worldMapProgress.unlockedChestIds.length === 0 && h1.heroHQ.themeId === 'dino_treehouse' && h1.heroHQ.isNightMode === false && h1.activeExpeditions.length === 0 && Object.keys(h1.gameMasteryMap).length === 0);
+check('Legacy migration keeps the furniture the sibling paid for (furnitureOwners)', h1.heroHQ.unlockedFurnitureIds.includes(siblingPaidItem.id) && !h1.heroHQ.unlockedFurnitureIds.includes(paidItem.id));
+check('Legacy migration keeps every shared furniture piece on heroes[0] (no loss)', h0.heroHQ.unlockedFurnitureIds.includes(paidItem.id) && h0.heroHQ.unlockedFurnitureIds.includes(siblingPaidItem.id));
 
 // =========================================================================
 // HYDRATE FROM CLOUD CONFLICT-SAFE MERGE TEST
@@ -458,6 +463,34 @@ check('hydrateFromCloud unioned Child B local + cloud shrines', sCloud.getHeroWo
 check('hydrateFromCloud merged Child B local + cloud gameMasteryMap without leaking Child A 3-star phonics', sCloud.getGameMastery('phonics_forest').stars === 2 && sCloud.getGameMastery('math_mountain').stars === 3);
 check('hydrateFromCloud did NOT leak Child A active expedition into Child B mirror', sCloud.state.activeExpeditions.length === 0);
 check('hydrateFromCloud synced shared parent chest definition without leaking Child A unlock', sCloud.getWorldAdventureMapState().parentHiddenChests.some((c) => c.id === 'cloud_parent_chest') && sCloud.isParentChestUnlocked('cloud_parent_chest') === false);
+
+// =========================================================================
+// OLD CLOUD SCHEMA (shared top-level HQ, no per-hero HQ) ON A FRESH DEVICE
+// =========================================================================
+const devOld = createDevice();
+const sOld = devOld.store;
+const oHeroA = sOld.state.selectedHero.id;
+const oHeroB = sOld.addHero({ name: 'OldCloudSibling' });
+sOld.switchHero(oHeroA);
+const layoutItem = FURNITURE_ITEMS.find((f) => (f.costCoins || 0) > 0 && f.slot === 'bed') || paidItem;
+sOld.hydrateFromCloud({
+  householdName: 'Old Family',
+  syncCode: 'OLD123',
+  heroHQ: {
+    themeId: 'cyber_bunker',
+    equippedFurniture: { [layoutItem.slot]: layoutItem.id },
+    unlockedFurnitureIds: ['dino_leaf_canopy', layoutItem.id, siblingPaidItem.id],
+    furnitureOwners: { [layoutItem.id]: oHeroA, [siblingPaidItem.id]: oHeroB.id },
+  },
+  heroesMap: {
+    [oHeroA]: { id: oHeroA, name: 'Primary' },
+    [oHeroB.id]: { id: oHeroB.id, name: 'OldCloudSibling' },
+  },
+});
+const oA = sOld.state.heroes.find((h) => h.id === oHeroA);
+const oB = sOld.state.heroes.find((h) => h.id === oHeroB.id);
+check('Old cloud HQ arrangement reaches heroes[0] (starter defaults do not hide it)', oA.heroHQ.equippedFurniture[layoutItem.slot] === layoutItem.id, `(got ${oA.heroHQ.equippedFurniture[layoutItem.slot]})`);
+check('Old cloud HQ: sibling keeps the furniture it paid for', oB.heroHQ.unlockedFurnitureIds.includes(siblingPaidItem.id) && !oB.heroHQ.unlockedFurnitureIds.includes(layoutItem.id));
 
 const finalKeys = Object.keys(store.state).sort();
 const addedKeys = finalKeys.filter((k) => !initialKeys.includes(k));
