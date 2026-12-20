@@ -43,7 +43,24 @@ function detectNodeOfflineMode() {
   return env.LITTLE_HEROES_LIVE_FIREBASE !== '1';
 }
 
-const isNodeOfflineMode = detectNodeOfflineMode();
+/**
+ * The same switch for test browsers. A browser on localhost (vite dev/preview, the browser
+ * tests, a preview bot) or one driven by automation (navigator.webdriver) used to sign in
+ * anonymously and create households in the live project. Families only ever open the hosted
+ * app, so these browsers stay local-only. To sign in from a local dev server on purpose, start
+ * it with VITE_USE_PRODUCTION_FIREBASE=1.
+ */
+function detectTestBrowser(win, env) {
+  if (!win?.location || env?.VITE_USE_PRODUCTION_FIREBASE === '1') return false;
+  const host = String(win.location.hostname || '').toLowerCase();
+  return host === 'localhost' || host.endsWith('.localhost') || host === '127.0.0.1' || host === '[::1]'
+    || win.navigator?.webdriver === true;
+}
+
+const isTestBrowser = !globalThis.process?.versions?.node
+  && detectTestBrowser(typeof window !== 'undefined' ? window : undefined, import.meta.env);
+// True under Node and in test browsers: every service below is then wired offline.
+const isNodeOfflineMode = detectNodeOfflineMode() || isTestBrowser;
 // Nothing listens on port 1, so every emulator call is refused locally.
 const OFFLINE_EMULATOR_HOST = '127.0.0.1';
 const OFFLINE_EMULATOR_PORT = 1;
@@ -195,6 +212,10 @@ function initializeFirebase() {
     isFirebaseAvailable = true;
 
     if (isNodeOfflineMode) {
+      if (isTestBrowser) {
+        console.log('Firebase offline in a local or automated browser: nothing is saved to the live project. Set VITE_USE_PRODUCTION_FIREBASE=1 to opt in.');
+        return;
+      }
       console.log(`Firebase offline under Node (tests): wired to unreachable local emulators at ${OFFLINE_EMULATOR_HOST}:${OFFLINE_EMULATOR_PORT}, never the live project. Set LITTLE_HEROES_LIVE_FIREBASE=1 to opt in.`);
       return;
     }
