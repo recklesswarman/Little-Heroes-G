@@ -18,13 +18,17 @@ This repository enforces local parity with GitHub Actions CI (`.github/workflows
 Running `npm install` / `npm ci` at the repository root installs the Git hook via Husky (`prepare` runs `scripts/install-git-hooks.mjs`). That script does nothing, and never fails the install, in CI (`CI` set), with `HUSKY=0`, without a `.git` directory (Firebase App Hosting's Cloud Build) or without husky (`npm ci --omit=dev`). On every `git commit`, `.husky/pre-commit` runs `npx --no -- lint-staged` (any non-zero exit code aborts the commit) with path-scoped checks defined in `lint-staged.config.js`.
 
 - **Root JavaScript files (`*.{js,mjs,cjs}`, excluding sub-packages)**: `node --check <file>` on each staged file
-- **`functions/**/*.{js,ts}`**: `npm --prefix functions run lint`
-- **`functions-ledger/**/*.{js,ts}`**: `npm --prefix functions-ledger run lint`
+- **GitHub Actions workflows (`.github/workflows/*.{yml,yaml}`)**: `node scripts/verify-workflow-action-pins.mjs` (blocks unpinned remote `uses:` references; run `npm run lint:workflows` locally before pushing to also run `actionlint`/`shellcheck`)
+- **Python files (`*.py`, excluding `.agents/`)**: `python3 -m py_compile <file>` on each staged file (verifies `python3` is on `PATH` and fails closed if missing)
+- **`functions/**/*.{js,ts}`**: `npm --prefix functions run lint` and `npm --prefix functions run typecheck` (`tsc --noEmit`, without emitting files into `functions/lib/`)
+- **`functions-ledger/**/*.{js,ts}`**: `npm --prefix functions-ledger run lint` and `npm --prefix functions-ledger run typecheck` (`tsc --noEmit`, without emitting files into `functions-ledger/lib/`)
 - **`cloudflare-worker/**/*`**: runs the three Worker verification scripts (`scratch/verify_worker_hardening.mjs`, `scratch/verify_worker_contract.mjs`, `scratch/verify_cloudflare_worker_origin.mjs`)
 
-If you stage changes in `functions/` or `functions-ledger/` without its `node_modules` installed, the hook fails with an explicit setup error instead of silently skipping ESLint. Install sub-package dependencies first (`npm --prefix functions ci` or `npm --prefix functions-ledger ci`).
+If you stage changes in `functions/` or `functions-ledger/` without its `node_modules` installed, or stage Python files without `python3` on `PATH`, the hook fails closed with an explicit setup error instead of silently skipping checks. Install sub-package dependencies (`npm --prefix functions ci` or `npm --prefix functions-ledger ci`) or Python 3.12 first.
 
-The pre-commit hook intentionally stays fast by running only staged lint/syntax/unit checks. Run the full verification commands below before pushing or opening a PR.
+To run these checks manually before committing: `node scripts/verify-workflow-action-pins.mjs`, `python3 -m py_compile <file>`, `npm --prefix functions run typecheck`, `npm --prefix functions-ledger run typecheck`, or `npx --no -- lint-staged` on staged files.
+
+The pre-commit hook intentionally stays fast by running only staged lint/syntax/typecheck/unit checks. Run the full verification commands below before pushing or opening a PR.
 
 ## Local CI Verification Commands
 
@@ -74,7 +78,7 @@ npm run build
 (cd functions && npm ci && npm run lint && npm run build && npm test)
 ```
 
-`npm test` in `functions/` runs `test/updateCompanionSettings.test.mjs`, `test/petCompanion.test.mjs`, and `scratch/verify_subagents_auth_cooldown.mjs` against an in-memory Firestore; it needs no secrets or emulator.
+`npm test` in `functions/` runs `test/updateCompanionSettings.test.mjs`, `test/petCompanion.test.mjs`, `test/verifyChoreSubmission.test.mjs`, and `scratch/verify_subagents_auth_cooldown.mjs` against an in-memory Firestore; it needs no secrets or emulator.
 
 ### 4. Firebase Ledger Functions (`functions-ledger`)
 ```bash
@@ -84,7 +88,7 @@ npm run build
 ### 5. Ledger Firestore Emulator Suite (`ledger-emulator`, requires Java 21)
 Uses the `firebase-tools` version pinned in the root `devDependencies` (run `npm ci` at the root first); `--no-install` stops npx from fetching a different, unpinned copy.
 ```bash
-npx --no-install firebase emulators:exec --only firestore --project little-heroes-quest-8842 "node scratch/verify_ledger_emulator.mjs && node scratch/verify_ledger_backfill_rollback.mjs && node scratch/verify_ledger_restore_snapshot.mjs && node scratch/verify_ledger_bridge_contract.mjs && node scratch/verify_ledger_security.mjs && node scratch/verify_ledger_security_audit_emulator.mjs && node scratch/verify_ledger_seed.mjs && node scratch/verify_household_admin_reader.mjs && node scratch/verify_domain_split_emulator.mjs && node scratch/verify_phase5_subcollections_and_hardening.mjs && node scratch/verify_household_copy_emulator.mjs && node scratch/verify_ledger_switch_gaps_emulator.mjs && node scratch/verify_ledger_practice_flows.mjs && node scratch/verify_ledger_read_batching.mjs && node scratch/verify_ledger_reconcile_nightly.mjs"
+npx --no-install firebase emulators:exec --only firestore --project little-heroes-quest-8842 "node scratch/verify_household_auth_rules_emulator.mjs && node scratch/verify_ledger_emulator.mjs && node scratch/verify_ledger_backfill_rollback.mjs && node scratch/verify_ledger_restore_snapshot.mjs && node scratch/verify_ledger_bridge_contract.mjs && node scratch/verify_ledger_security.mjs && node scratch/verify_ledger_security_audit_emulator.mjs && node scratch/verify_ledger_seed.mjs && node scratch/verify_household_admin_reader.mjs && node scratch/verify_domain_split_emulator.mjs && node scratch/verify_phase5_subcollections_and_hardening.mjs && node scratch/verify_household_copy_emulator.mjs && node scratch/verify_ledger_switch_gaps_emulator.mjs && node scratch/verify_ledger_practice_flows.mjs && node scratch/verify_ledger_read_batching.mjs && node scratch/verify_ledger_reconcile_nightly.mjs"
 ```
 
 The same job then checks the Storage security rules (`storage.rules`) against the Firestore and Storage emulators:
@@ -148,14 +152,16 @@ node scratch/verify_cloudflare_worker_origin.mjs
 ## Pull Request Previews (opt-in)
 
 - `.github/workflows/pr-preview.yml` deploys a Firebase Hosting preview channel only for pull requests that carry the `preview` label (Firebase allows 50 preview channels per site, so previewing every pull request ran out of channels).
-- Add the `preview` label to get a preview link; it is redeployed on each push while the label stays on. Removing the label, or merging or closing the pull request, deletes the channel (`cleanup` job). Channels also expire after 3 days.
-- Pull requests without the label show the `preview` job as skipped; that is expected and is not a failing check.
+- Add the `preview` label to get a preview link; it is redeployed on each push while the label stays on. Removing the `preview` label (`unlabeled`) or merging/closing a pull request that carries the `preview` label (`closed`) deletes the channel (`cleanup` job); `cleanup` sets `cancel-in-progress: false` so it never cancels in-progress runs. Channels also expire after 3 days.
+- Pull requests without the label show the `preview` (and on close, `cleanup`) jobs as skipped; that is expected and is not a failing check.
 - The `preview` job runs `npm run lint` before building, and after deploying it checks that the preview URL answers HTTP 200 (failing the job otherwise).
 - Local check: `node scratch/verify_pr_preview_opt_in.mjs`.
 
 ## Firebase Functions Deploy Checks
 
-- `.github/workflows/firebase-functions-deploy.yml` runs lint, build and `npm test` for both `functions/` and `functions-ledger/` **before** it authenticates to Google Cloud or deploys, so a failing unit test stops the deploy. These tests use no secrets.
+- `.github/workflows/firebase-functions-deploy.yml` splits verification and deployment into two read-only-token jobs (`verify` → `deploy`) and includes itself in `on.push.paths`, with concurrency scoped to `firebase-functions-${{ github.ref }}` (`cancel-in-progress: false`):
+  - **`verify`** runs lint, build, and `npm test` for both `functions/` and `functions-ledger/`, plus Java 21 setup and the full Firestore rules/ledger emulator suite (15 scripts) and Storage rules emulator suite (`scratch/verify_storage_rules_emulator.mjs`), **without** accessing `FIREBASE_SERVICE_ACCOUNT` or authenticating to Google Cloud. A failing unit or emulator check stops the workflow before deployment.
+  - **`deploy`** (`needs: verify`, `environment: firebase-production`) is gated to `github.ref == 'refs/heads/main'` on `push` or `workflow_dispatch`. Manual dispatches from non-`main` branches run `verify` only and skip `deploy`, so production is never mutated from a feature branch.
 - After the deploy it runs read-only smoke checks and fails the workflow if either is wrong: `GET https://us-central1-little-heroes-quest-8842.cloudfunctions.net/api/health` must return HTTP 200 with `"status": "ok"`, and an unauthenticated `POST` to the `ledger` callable must be rejected with HTTP 401 or 403. Neither spends Gemini quota or writes to Firestore.
 - Local equivalent: `curl -sS https://us-central1-little-heroes-quest-8842.cloudfunctions.net/api/health` and `curl -sS -X POST -H 'Content-Type: application/json' -d '{"data":{}}' https://us-central1-little-heroes-quest-8842.cloudfunctions.net/ledger`.
 
@@ -184,6 +190,11 @@ node scratch/verify_cloudflare_worker_origin.mjs
 - Every workflow sets a read-only default (`permissions: contents: read`, or `{}`); only the job that publishes asks for write access. Pages: `build` (`contents: read`, `pages: read` for `configure-pages`) → `deploy` (`pages: write`, `id-token: write`) → `verify` (read-only). Story seeds: `prepare` (read-only) uploads an artifact → `open-pr` / `commit` downloads it and pushes.
 - Self-hosted (Pi) jobs never run for pull requests.
 - Local check (also part of `npm test`): `node scratch/verify_workflow_permissions.mjs`.
+
+## Raspberry Pi Deploy Pinning & Checksums
+
+- `.github/workflows/deploy-pi.yml` passes `DEPLOY_SHA: ${{ github.sha }}` so the Pi checks out the exact commit SHA in detached HEAD mode, and `scripts/pi/setup-voice-extras.sh` installs pinned Python packages (`scripts/pi/voice-extras/requirements.txt`), a SHA-pinned `useful-moonshine-onnx` commit, and verifies Kokoro model files against `scripts/pi/voice-extras/SHA256SUMS`.
+- Local check (also included in `npm test`): `node scratch/verify_pi_deploy_pinning.mjs`.
 
 ## Household Codes (no shared default)
 

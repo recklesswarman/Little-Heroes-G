@@ -26,6 +26,7 @@ await test('server and browser build the same whitelisted message', () => {
     'tablet_internet_off',
     'tablet_internet_on',
     'firestore_size_warning',
+    'firestore_quota_warning',
     'firestore_quota_cooldown',
     'firebase_storage_fallback',
     'ai_quota_warning'
