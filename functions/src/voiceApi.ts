@@ -4,7 +4,7 @@
 // and the plain Firebase Hosting site (.web.app/.firebaseapp.com) serve
 // static files only, so a relative fetch('/api/gemini/bedtime-story') from
 // those origins has nothing to answer it. firebase.json's hosting.rewrites
-// routes "/api/rex/bedtime-story" and "/api/gemini/bedtime-story" here
+// routes "/api/gemini/bedtime-story" here
 // instead. Everything else -- /api/gemini/chat (already has its own
 // client-side fallback to the chatWithPet callable below), the
 // WebSocket-only /api/gemini/live Rex companion (can't be proxied through a
@@ -20,7 +20,7 @@
 import { onRequest } from "firebase-functions/v2/https";
 import express, { NextFunction, Request, Response } from "express";
 import { createBedtimeStoryHandler, createPictureCheckHandler } from "./storyEngine/httpHandlers";
-import { createRequestLoggingMiddleware, createStoryLogger, logError } from "./logging";
+import { createRequestLoggingMiddleware, createStoryLogger, logError, logWarn } from "./logging";
 
 const app = express();
 app.use(createRequestLoggingMiddleware());
@@ -38,16 +38,91 @@ app.use((req: Request, res: Response, next) => {
 });
 app.use(express.json({ limit: "2mb" }));
 
-// Zero-quota health check for direct Cloud Function probes (/health) and
-// Firebase Hosting rewrites (/api/gemini/health).
-app.get(["/health", "/api/gemini/health"], (_req: Request, res: Response) => {
-  const geminiConfigured = Boolean(process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY.trim());
+const VOICE_HEALTH_CACHE_TTL_MS = 10_000;
+const VOICE_HEALTH_TIMEOUT_MS = 2_500;
+const GEMINI_HEALTH_URL = "https://generativelanguage.googleapis.com/v1beta/models?pageSize=1";
+
+interface VoiceHealthResult {
+  ok: boolean;
+  error?: string;
+}
+
+type FetchLike = typeof fetch;
+
+let voiceHealthFetchImpl: FetchLike = (...args) => globalThis.fetch(...args);
+let voiceHealthTimeoutMs = VOICE_HEALTH_TIMEOUT_MS;
+let voiceHealthCache: { at: number; key: string; result: VoiceHealthResult } | null = null;
+let voiceHealthInFlight: Promise<VoiceHealthResult> | null = null;
+
+export function setVoiceHealthFetchForTests(
+  fn: FetchLike | null,
+  options: { timeoutMs?: number } = {}
+): void {
+  voiceHealthFetchImpl = fn ?? ((...args) => globalThis.fetch(...args));
+  voiceHealthTimeoutMs = typeof options.timeoutMs === "number" ? options.timeoutMs : VOICE_HEALTH_TIMEOUT_MS;
+  voiceHealthCache = null;
+  voiceHealthInFlight = null;
+}
+
+export function resetVoiceHealthCacheForTests(): void {
+  voiceHealthCache = null;
+  voiceHealthInFlight = null;
+}
+
+async function probeGeminiReachability(apiKey: string, timeoutMs = VOICE_HEALTH_TIMEOUT_MS): Promise<VoiceHealthResult> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await voiceHealthFetchImpl(GEMINI_HEALTH_URL, {
+      method: "GET",
+      headers: { "x-goog-api-key": apiKey },
+      signal: controller.signal,
+    });
+    if (res.ok) {
+      return { ok: true };
+    }
+    logWarn("voice_api_health_gemini_failed", "Gemini reachability check returned non-OK status", {
+      status: res.status,
+    });
+    return { ok: false, error: `HTTP ${res.status}` };
+  } catch (err) {
+    const timedOut = err instanceof Error && err.name === "AbortError";
+    logWarn("voice_api_health_gemini_error", "Gemini reachability check failed", {
+      error: timedOut ? "timeout" : errorMessage(err, "unreachable"),
+    });
+    return { ok: false, error: timedOut ? "timeout" : "unreachable" };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function checkVoiceApiReadiness(timeoutMs = voiceHealthTimeoutMs): Promise<VoiceHealthResult> {
+  const apiKey = (process.env.GEMINI_API_KEY || "").trim();
+  if (!apiKey) {
+    return { ok: false, error: "GEMINI_API_KEY is not configured" };
+  }
+  const now = Date.now();
+  if (voiceHealthCache && voiceHealthCache.key === apiKey && now - voiceHealthCache.at < VOICE_HEALTH_CACHE_TTL_MS) {
+    return voiceHealthCache.result;
+  }
+  if (!voiceHealthInFlight) {
+    voiceHealthInFlight = probeGeminiReachability(apiKey, timeoutMs).finally(() => {
+      voiceHealthInFlight = null;
+    });
+  }
+  const result = await voiceHealthInFlight;
+  voiceHealthCache = { at: Date.now(), key: apiKey, result };
+  return result;
+}
+
+app.get(["/health", "/api/gemini/health"], async (_req: Request, res: Response) => {
   res.setHeader("Cache-Control", "no-store");
-  res.status(geminiConfigured ? 200 : 503).json({
-    status: geminiConfigured ? "ok" : "degraded",
+  const result = await checkVoiceApiReadiness();
+  res.status(result.ok ? 200 : 503).json({
+    status: result.ok ? "ok" : "degraded",
     service: "little-heroes-voice-api",
     checks: {
-      gemini: geminiConfigured
+      gemini: result.ok
     }
   });
 });
@@ -90,7 +165,7 @@ app.post("/api/gemini/picture-check", async (req: Request, res: Response) => {
   await handlePictureCheck(req, res);
 });
 
-app.post(["/api/rex/bedtime-story", "/api/gemini/bedtime-story"], async (req: Request, res: Response) => {
+app.post("/api/gemini/bedtime-story", async (req: Request, res: Response) => {
   await handleBedtimeStory(req, res);
 });
 

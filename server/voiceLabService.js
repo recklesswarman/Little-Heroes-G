@@ -18,6 +18,7 @@
 
 import { isAllowedLocalCaller } from './localAiService.js';
 import { tracedFetch } from './tracedFetch.js';
+import { getClientIp, logSecurityEvent, shouldLogSecurityEvent } from './securityLogger.js';
 
 const DEFAULT_WHISPER_URL = 'http://127.0.0.1:8178';
 const DEFAULT_PIPER_URL = 'http://127.0.0.1:5000';
@@ -155,6 +156,18 @@ function resolveEnv(opts) {
 
 function rejectOutsideFamilyNetwork(req, res, env) {
   if (isAllowedLocalCaller(req, env)) return false;
+  const ip = getClientIp(req);
+  if (shouldLogSecurityEvent(`voice_lab|off_family_network|${ip}`)) {
+    logSecurityEvent({
+      service: 'voice-lab',
+      event: 'voice_lab_access_rejected',
+      route: req?.originalUrl || req?.url || '/api/voice',
+      method: req?.method || 'POST',
+      statusCode: 403,
+      ip,
+      reason: 'off_family_network'
+    });
+  }
   res.setHeader?.('Cache-Control', 'no-store');
   res.status(403).json({ ok: false, error: 'Local Pi services are only available on the family network' });
   return true;

@@ -12,7 +12,7 @@ import * as logger from "firebase-functions/logger";
 import { GoogleGenAI, Type } from "@google/genai";
 import { getApps, initializeApp } from "firebase-admin/app";
 import { FieldValue, Firestore, Timestamp, getFirestore } from "firebase-admin/firestore";
-import { logError, logInfo, logWarn, runCallableWithTrace } from "./logging";
+import { logError, logInfo, logSecurityEvent, logWarn, runCallableWithTrace } from "./logging";
 import { logGeminiUsage } from "./storyEngine/geminiUsage";
 import { guardCompanionReply } from "./storyEngine/companionGuard";
 import { buildFallbackMicroQuests, isToddlerProfile } from "./fallbackMicroQuests";
@@ -100,8 +100,13 @@ export interface MicroQuestRequest {
   householdCode?: string;
   ageTier?: "toddler" | "kid";
   completedHabits?: string[];
+  completedTaskIds?: string[];
   focusAreas?: string[];
+  learningGaps?: string[];
   petId?: string;
+  petName?: string;
+  petArchetype?: string;
+  timePhase?: "morning" | "afternoon" | "evening" | "bedtime";
 }
 
 function toMillis(val: unknown): number | null {
@@ -167,6 +172,12 @@ function normalizeOptionalHouseholdCode(raw: unknown): string | null {
 
 function requireAuth(auth: SubagentAuthContext | undefined | null): SubagentAuthContext {
   if (!auth || typeof auth.uid !== "string" || !auth.uid.trim()) {
+    logSecurityEvent({
+      event: "auth_unauthenticated",
+      errorCode: "unauthenticated",
+      functionName: "subagents",
+      reason: "missing_auth",
+    });
     throw new HttpsError("unauthenticated", "Authentication is required.");
   }
   return auth;
@@ -316,6 +327,14 @@ async function authorizeHeroAccess(
         }
       }
 
+      logSecurityEvent({
+        event: "auth_denied",
+        errorCode: "permission-denied",
+        functionName: "subagents",
+        reason: "hero_not_authorized",
+        householdCode: docHouseholdCode || explicitCode,
+        uid: auth.uid,
+      });
       throw new HttpsError("permission-denied", "Caller is not authorized for this hero.");
     }
   }
@@ -324,16 +343,40 @@ async function authorizeHeroAccess(
   // require verified household membership AND hero presence in that household.
   const candidateCode = await resolveCandidateHouseholdCode(db, auth.uid, explicitCode);
   if (!candidateCode) {
+    logSecurityEvent({
+      event: "auth_denied",
+      errorCode: "permission-denied",
+      functionName: "subagents",
+      reason: "no_household_link",
+      householdCode: explicitCode,
+      uid: auth.uid,
+    });
     throw new HttpsError("permission-denied", "Caller is not authorized for this hero.");
   }
 
   const { authorized, householdData } = await isAuthorizedHouseholdMember(db, candidateCode, auth);
   if (!authorized) {
+    logSecurityEvent({
+      event: "auth_denied",
+      errorCode: "permission-denied",
+      functionName: "subagents",
+      reason: "not_household_member",
+      householdCode: candidateCode,
+      uid: auth.uid,
+    });
     throw new HttpsError("permission-denied", "Caller is not a member of this household.");
   }
 
   const hasHero = await householdContainsHero(db, candidateCode, heroId, householdData);
   if (!hasHero) {
+    logSecurityEvent({
+      event: "auth_denied",
+      errorCode: "permission-denied",
+      functionName: "subagents",
+      reason: "hero_not_in_household",
+      householdCode: candidateCode,
+      uid: auth.uid,
+    });
     throw new HttpsError("permission-denied", "Hero does not belong to caller's household.");
   }
 
@@ -1178,6 +1221,14 @@ async function releaseMicroQuestReservation(
   }
 }
 
+export const generateDailyMicroQuests = onCall(
+  { secrets: ["GEMINI_API_KEY"], cors: true },
+  async (request) => runCallableWithTrace(request, async (_traceCtx, cleanData) => {
+    const db = getFirestore();
+    return handleGenerateDailyMicroQuests(db, request.auth as SubagentAuthContext | undefined, cleanData);
+  })
+);
+
 export async function handleGenerateDailyMicroQuests(
   db: Firestore,
   auth: SubagentAuthContext | undefined | null,
@@ -1195,38 +1246,55 @@ export async function handleGenerateDailyMicroQuests(
   const nowMs = (deps.nowMs || Date.now)();
   const reservation = await reserveMicroQuestQuota(db, caller.uid, nowMs);
 
-  const child = clampString(data.childName || data.heroName || heroId, MAX_HERO_NAME_LEN, "Little Hero");
-  const isToddler = isToddlerProfile(data);
-  const pet = clampString(data.petId, MAX_PET_ID_LEN, "rex");
+  const child = clampString(data.heroName || data.childName, MAX_HERO_NAME_LEN, "Little Hero");
+  const childAge =
+    typeof data.childAge === "number" && Number.isFinite(data.childAge) && data.childAge > 0
+      ? data.childAge
+      : data.ageTier === "toddler"
+        ? 3
+        : 6;
+  const isToddler = isToddlerProfile({ ageTier: data.ageTier, childAge });
+  const pet = clampString(data.petName || data.petId, MAX_PET_ID_LEN, "Rex");
+  const petArchetype = clampString(data.petArchetype, MAX_PET_ID_LEN, "dino");
+  const timePhase = clampString(data.timePhase, 16, "morning");
   const completedList = clampStringList(
     data.completedHabits,
     MAX_COMPLETED_HABITS,
     MAX_COMPLETED_HABIT_LEN,
-    ["Morning basics"]
+    []
   );
+  const completed = completedList.length > 0 ? completedList.join(", ") : "None yet today";
   const focusList = clampStringList(
     data.focusAreas,
     MAX_FOCUS_AREAS,
     MAX_FOCUS_AREA_LEN,
-    ["brushing_teeth", "cleaning_toys"]
+    ["drink_water", "clean_room", "homework"]
   );
-  const completed = completedList.join(", ");
   const focus = focusList.join(", ");
+  const learningGapsList = clampStringList(
+    data.learningGaps,
+    MAX_FOCUS_AREAS,
+    MAX_FOCUS_AREA_LEN,
+    ["Phonics", "Math"]
+  );
+  const learningGaps = learningGapsList.join(", ");
 
-  const prompt = `Generate 3 delightful daily micro-quests for child hero "${child}" (Age tier: ${isToddler ? "Toddler 3-4 years old" : "Kid 5-8 years old"}).
-Companion: "${pet}".
-Completed so far: "${completed}".
+  const prompt = `Generate 3 delightful daily micro-quests for child hero "${child}" (Age: ${childAge}, tier: ${isToddler ? "Toddler 3-4 years old" : "Kid 5-8 years old"}).
+Active companion: "${pet}" (archetype: ${petArchetype}).
+Current time phase: "${timePhase}".
+Already completed today (DO NOT repeat these): "${completed}".
 Family habit focus areas: "${focus}".
-Tailor the tasks to be fun, actionable, and age-appropriate (e.g. for toddlers, 1-minute fun tasks like finding 5 red toys, drinking fresh water, or toothbrush battle; for kids, reading 15m, organizing desk, folding clothes).`;
+Learning gaps to gently reinforce: "${learningGaps}".
+Tailor the tasks to be fun, actionable, and age-appropriate for the "${timePhase}" phase.`;
 
   const ai = deps.ai || new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
 
   try {
     const result = await ai.models.generateContent({
-      model: "gemini-3.8-flash",
+      model: "gemini-3.7-flash",
       contents: prompt,
       config: {
-        systemInstruction: "You are the Little Heroes Autonomous Quest Architect. Generate creative, engaging micro-adventures with valid Material Symbols icon ligatures.",
+        systemInstruction: "You are the Little Heroes Autonomous Quest Architect. Generate creative, engaging micro-adventures with valid Material Symbols icon ligatures. Never repeat habits already completed today.",
         responseMimeType: "application/json",
         responseSchema: {
           type: Type.ARRAY,
@@ -1236,7 +1304,7 @@ Tailor the tasks to be fun, actionable, and age-appropriate (e.g. for toddlers, 
               id: { type: Type.STRING },
               title: { type: Type.STRING },
               description: { type: Type.STRING },
-              category: { type: Type.STRING, description: "morning | afternoon | bedtime | active | learning" },
+              category: { type: Type.STRING, description: "morning | afternoon | evening | bedtime | active | learning" },
               timeWindow: { type: Type.STRING },
               targetAction: { type: Type.STRING },
               coinReward: { type: Type.INTEGER },
@@ -1264,15 +1332,18 @@ Tailor the tasks to be fun, actionable, and age-appropriate (e.g. for toddlers, 
     });
     logGeminiUsage({
       feature: "subagent_micro_quests",
-      model: "gemini-3.8-flash",
+      model: "gemini-3.7-flash",
       response: result,
       extra: { ageTier: isToddler ? "toddler" : "kid" },
       logFn: (payload) => logInfo("gemini_usage", "Gemini API usage", payload),
     });
 
-    let quests: any[] = [];
+    let quests: Record<string, unknown>[] = [];
     if (result.text) {
-      quests = JSON.parse(result.text);
+      const parsed = JSON.parse(result.text);
+      if (Array.isArray(parsed)) {
+        quests = parsed.map((q) => ({ ...q, source: "cloud" }));
+      }
     } else {
       logger.warn("Autonomous micro-quest generation returned empty response", {
         event: "micro_quest_generation_fallback",
@@ -1283,25 +1354,127 @@ Tailor the tasks to be fun, actionable, and age-appropriate (e.g. for toddlers, 
     }
     return {
       success: true,
+      source: "cloud",
       quests,
       generatedAt: new Date(nowMs).toISOString()
     };
-  } catch (err: any) {
+  } catch (err: unknown) {
     await releaseMicroQuestReservation(db, caller.uid, reservation);
     logWarn("micro_quest_generation_fallback", "Autonomous micro-quest generation failed; using fallback set", {
       reason: err instanceof SyntaxError ? "parse_error" : "api_error",
       errorMessage: err instanceof Error ? err.message : String(err),
       ageTier: data.ageTier || "kid",
-      petId: pet,
+      petId: pet
     });
-    return buildFallbackMicroQuests(data);
+    if (completedList.length === 0) {
+      const canonical = buildFallbackMicroQuests(data);
+      return {
+        ...canonical,
+        source: "fallback",
+        quests: canonical.quests.map((q) => ({ ...q, source: "fallback" }))
+      };
+    }
+    const completedLower = completedList.map((c) => c.toLowerCase());
+    const fallbackPool = [
+      {
+        match: ["water", "drink", "hydrat"],
+        quest: {
+          id: `ai_quest_water_${nowMs}`,
+          title: isToddler ? `Dino Water Splash with ${pet}` : `Hydration Boost with ${pet}`,
+          description: `Drink a fresh cup of cool water to boost ${pet}'s ${timePhase} adventure!`,
+          category: "active",
+          timeWindow: "Anytime",
+          targetAction: "Drink water",
+          coinReward: 25,
+          pointReward: 10,
+          xpReward: 35,
+          petCheer: `*Splish splash!* Way to go, ${child}!`,
+          icon: "local_drink",
+          source: "fallback"
+        }
+      },
+      {
+        match: ["toy", "tidy", "clean"],
+        quest: {
+          id: `ai_quest_toys_${nowMs}`,
+          title: isToddler ? "5-Toy Tidy Race!" : `Toy Chest Speed Clear with ${pet}`,
+          description: "Put away 5 toys or blocks neatly into the hero toy bin!",
+          category: "afternoon",
+          timeWindow: "Afternoon",
+          targetAction: "Clean toys",
+          coinReward: 30,
+          pointReward: 15,
+          xpReward: 40,
+          petCheer: `*Happy stomp!* Amazing tidy power, ${child}!`,
+          icon: "toys",
+          source: "fallback"
+        }
+      },
+      {
+        match: ["read", "book", "homework", "learn"],
+        quest: {
+          id: `ai_quest_story_${nowMs}`,
+          title: isToddler ? `Picture Book Safari with ${pet}` : "Storybook Scholar Quest",
+          description: `Explore a favorite book and share 3 cool discoveries with ${pet}!`,
+          category: "learning",
+          timeWindow: "Evening",
+          targetAction: "Read book",
+          coinReward: 35,
+          pointReward: 20,
+          xpReward: 45,
+          petCheer: `*Proud cheer!* Reading makes your hero brain strong, ${child}!`,
+          icon: "menu_book",
+          source: "fallback"
+        }
+      },
+      {
+        match: ["exercise", "workout", "jump", "stretch"],
+        quest: {
+          id: `ai_quest_move_${nowMs}`,
+          title: isToddler ? `${pet}'s Wiggle & Stomp` : "Hero Stretch & Jump Circuit",
+          description: `Do 5 big superhero stretches to energize ${pet}!`,
+          category: "active",
+          timeWindow: "Anytime",
+          targetAction: "Get moving",
+          coinReward: 25,
+          pointReward: 15,
+          xpReward: 35,
+          petCheer: `*Turbo cheer!* Look at those moves, ${child}!`,
+          icon: "directions_run",
+          source: "fallback"
+        }
+      },
+      {
+        match: ["kind", "share", "help"],
+        quest: {
+          id: `ai_quest_kind_${nowMs}`,
+          title: "Kindness Beacon Helper",
+          description: `Share a kind word or helpful hand to brighten ${pet}'s day!`,
+          category: "active",
+          timeWindow: "Anytime",
+          targetAction: "Practice kindness",
+          coinReward: 25,
+          pointReward: 15,
+          xpReward: 35,
+          petCheer: `*Warm glow!* So kind, ${child}!`,
+          icon: "volunteer_activism",
+          source: "fallback"
+        }
+      }
+    ];
+
+    const filtered = fallbackPool.filter(
+      (item) => !completedLower.some((c) => item.match.some((m) => c.includes(m)))
+    );
+    const chosen = (filtered.length >= 3 ? filtered : fallbackPool)
+      .slice(0, 3)
+      .map((item) => item.quest);
+
+    return {
+      success: true,
+      source: "fallback",
+      quests: chosen,
+      generatedAt: new Date(nowMs).toISOString()
+    };
   }
 }
-
-export const generateDailyMicroQuests = onCall(
-  { secrets: ["GEMINI_API_KEY"], cors: true },
-  async (request) => runCallableWithTrace(request, async (_traceCtx, cleanData) => {
-    const db = getFirestore();
-    return handleGenerateDailyMicroQuests(db, request.auth as SubagentAuthContext | undefined, cleanData);
-  })
-);

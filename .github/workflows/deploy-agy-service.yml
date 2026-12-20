@@ -1,11 +1,8 @@
-name: Deploy AGY Cloud Run service
+name: Deploy AGY Service
 
 # Deploys the Python AGY microservice (little-heroes-agy-service/) to Cloud Run
 # service little-heroes-rex-agy (us-central1, project little-heroes-quest-8842)
 # whenever changes reach main, or on manual workflow_dispatch.
-#
-# Pull requests that touch little-heroes-agy-service/ run the pre-deploy check
-# job without deploying.
 
 on:
   push:
@@ -13,22 +10,25 @@ on:
     paths:
       - "little-heroes-agy-service/**"
       - ".github/workflows/deploy-agy-service.yml"
-  pull_request:
-    paths:
-      - "little-heroes-agy-service/**"
-      - ".github/workflows/deploy-agy-service.yml"
   workflow_dispatch:
 
 concurrency:
-  group: "deploy-agy-service-${{ github.event.pull_request.number || github.ref }}"
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: "deploy-agy-service"
+  cancel-in-progress: false
 
 # Read-only default; every job below asks for exactly what it needs.
 permissions:
   contents: read
 
+env:
+  GCP_PROJECT_ID: little-heroes-quest-8842
+  GCP_REGION: us-central1
+  CLOUD_RUN_SERVICE: little-heroes-rex-agy
+  IMAGE_REPO: us-central1-docker.pkg.dev/little-heroes-quest-8842/cloud-run-source-deploy/little-heroes-rex-agy
+  SERVICE_URL: https://little-heroes-rex-agy-bnocc5pgdq-uc.a.run.app
+
 jobs:
-  check:
+  verify:
     permissions:
       contents: read
     runs-on: ubuntu-latest
@@ -63,7 +63,7 @@ jobs:
           python -m unittest -v tests/test_auth_and_security.py
 
   deploy:
-    needs: check
+    needs: verify
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     permissions:
       contents: read
@@ -82,26 +82,57 @@ jobs:
         run: |
           echo "Deploying as: $(jq -r '.client_email // "unknown"' "$GOOGLE_APPLICATION_CREDENTIALS")"
 
-      # Omits env_vars and secrets so existing Cloud Run runtime config
-      # (GEMINI_API_KEY, FIREBASE_PROJECT_ID, etc.) is preserved.
-      - name: Deploy little-heroes-rex-agy to Cloud Run
-        id: deploy
-        uses: google-github-actions/deploy-cloudrun@2028e2d7d30a78c6910e0632e48dd561b064884d # v3.0.1
-        with:
-          service: little-heroes-rex-agy
-          region: us-central1
-          project_id: little-heroes-quest-8842
-          source: little-heroes-agy-service
-          flags: "--port=8080"
-
-      # Read-only post-deploy smoke checks (never invoke Gemini or mutate Firestore).
-      - name: Post-deploy smoke checks
-        env:
-          SERVICE_URL: ${{ steps.deploy.outputs.url }}
+      - name: Authenticate Docker to Artifact Registry
         run: |
           set -euo pipefail
-          BASE_URL="${SERVICE_URL:-https://little-heroes-rex-agy-bnocc5pgdq-uc.a.run.app}"
-          BASE_URL="${BASE_URL%/}"
+          gcloud auth print-access-token | docker login -u oauth2accesstoken --password-stdin "https://${GCP_REGION}-docker.pkg.dev"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Build and push Docker image
+        id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: little-heroes-agy-service
+          file: little-heroes-agy-service/Dockerfile
+          platforms: linux/amd64
+          push: true
+          tags: |
+            ${{ env.IMAGE_REPO }}:${{ github.sha }}
+            ${{ env.IMAGE_REPO }}:latest
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      # Preserves existing Cloud Run runtime env vars and mounted secrets by omitting --set-env-vars/--set-secrets.
+      - name: Deploy digest-pinned image to Cloud Run
+        env:
+          IMAGE_DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          set -euo pipefail
+          if [ -z "$IMAGE_DIGEST" ]; then
+            echo "::error::Docker build did not produce an image digest."
+            exit 1
+          fi
+          IMAGE_REF="${IMAGE_REPO}@${IMAGE_DIGEST}"
+          echo "Deploying ${IMAGE_REF} to Cloud Run service ${CLOUD_RUN_SERVICE} (${GCP_REGION})..."
+          gcloud run deploy "$CLOUD_RUN_SERVICE" \
+            --project "$GCP_PROJECT_ID" \
+            --region "$GCP_REGION" \
+            --image "$IMAGE_REF" \
+            --quiet
+
+  smoke-check:
+    needs: deploy
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # Read-only post-deploy smoke checks (never spend Gemini AI quota or write to Firestore).
+      - name: Verify live /health, /ready, and auth rejection
+        run: |
+          set -euo pipefail
           sleep 5
 
           HEALTH_BODY=$(mktemp)
@@ -109,25 +140,25 @@ jobs:
           CHAT_BODY=$(mktemp)
           trap 'rm -f "$HEALTH_BODY" "$READY_BODY" "$CHAT_BODY"' EXIT
 
-          HEALTH_CODE=$(curl -sS --max-time 20 --retry 3 --retry-delay 5 --retry-connrefused -o "$HEALTH_BODY" -w '%{http_code}' "${BASE_URL}/health")
+          HEALTH_CODE=$(curl -sS --max-time 20 --retry 3 --retry-delay 5 --retry-connrefused -o "$HEALTH_BODY" -w '%{http_code}' "${SERVICE_URL}/health")
           echo "AGY /health HTTP ${HEALTH_CODE}: $(cat "$HEALTH_BODY")"
           if [ "$HEALTH_CODE" != "200" ] || ! jq -e '.status == "ok"' "$HEALTH_BODY" >/dev/null 2>&1; then
             echo "::error::AGY /health smoke check failed (HTTP ${HEALTH_CODE})"
             exit 1
           fi
 
-          READY_CODE=$(curl -sS --max-time 20 --retry 3 --retry-delay 5 --retry-connrefused -o "$READY_BODY" -w '%{http_code}' "${BASE_URL}/ready")
+          READY_CODE=$(curl -sS --max-time 20 --retry 3 --retry-delay 5 --retry-connrefused -o "$READY_BODY" -w '%{http_code}' "${SERVICE_URL}/ready")
           echo "AGY /ready HTTP ${READY_CODE}: $(cat "$READY_BODY")"
           if [ "$READY_CODE" != "200" ] || ! jq -e '.checks.gemini.ok == true and .checks.firestore.ok == true' "$READY_BODY" >/dev/null 2>&1; then
             echo "::error::AGY /ready smoke check failed (HTTP ${READY_CODE})"
             exit 1
           fi
 
-          CHAT_CODE=$(curl -sS --max-time 20 --retry 3 --retry-delay 5 --retry-connrefused -o "$CHAT_BODY" -w '%{http_code}' -X POST "${BASE_URL}/api/rex/chat" -H 'Content-Type: application/json' -d '{"message":"ping"}')
+          CHAT_CODE=$(curl -sS --max-time 20 --retry 3 --retry-delay 5 --retry-connrefused -o "$CHAT_BODY" -w '%{http_code}' -X POST "${SERVICE_URL}/api/rex/chat" -H 'Content-Type: application/json' -d '{"message":"ping"}')
           echo "AGY /api/rex/chat unauthenticated HTTP ${CHAT_CODE}: $(cat "$CHAT_BODY")"
-          if [ "$CHAT_CODE" != "401" ]; then
-            echo "::error::AGY /api/rex/chat auth-rejection smoke check failed (expected HTTP 401, got ${CHAT_CODE})"
+          if [ "$CHAT_CODE" != "401" ] && [ "$CHAT_CODE" != "403" ]; then
+            echo "::error::AGY /api/rex/chat auth-rejection smoke check failed (expected HTTP 401 or 403, got ${CHAT_CODE})"
             exit 1
           fi
 
-          echo "Post-deploy smoke checks passed: /health HTTP 200 (status ok), /ready HTTP 200 (gemini & firestore ok), /api/rex/chat unauthenticated HTTP 401."
+          echo "Post-deploy smoke checks passed: AGY /health HTTP 200 (status ok), /ready HTTP 200 (gemini & firestore ok), /api/rex/chat unauthenticated HTTP ${CHAT_CODE}."

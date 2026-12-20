@@ -3,6 +3,7 @@ import { auth, ensureAuthReady, getFirebaseFunctions } from "../config/firebase.
 import { store } from "../state/store.js";
 import { buildFallbackMicroQuests } from "../../shared/fallbackMicroQuests.js";
 import { createCallableTracePayload } from "./serverApi.js";
+import { generateOfflineMicroQuests } from "./journeyCoordinator.js";
 
 function getActiveHouseholdCode() {
   try {
@@ -166,33 +167,15 @@ class CloudFunctionsService {
   async getParentInsights(params) {
     const callable = await this._getCallable("getParentInsights");
     if (!callable) {
-      return {
-        household: params.householdName || "The Hero Family",
-        insights: {
-          executiveSummary: "Your household is showing wonderful consistency with daily routines!",
-          praiseHighlights: ["Consistent morning routine completion", "Proactive quest participation"],
-          parentTips: ["Acknowledge effort and consistency", "Offer choice between two positive rewards"],
-          recommendedReward: "Family picnic or special reading night"
-        },
-        generatedAt: new Date().toISOString()
-      };
+      throw new Error("Parent insights service is currently unavailable.");
     }
 
     try {
       const result = await callable({ ...(params && typeof params === "object" ? params : {}), _trace: createCallableTracePayload() });
       return result.data;
     } catch (err) {
-      console.warn("Cloud function getParentInsights error, falling back:", err);
-      return {
-        household: params.householdName || "The Hero Family",
-        insights: {
-          executiveSummary: "Your little heroes are steadily building life-long positive habits.",
-          praiseHighlights: ["Great momentum across core tasks"],
-          parentTips: ["Celebrate small steps forward together"],
-          recommendedReward: "Special weekend family outing"
-        },
-        generatedAt: new Date().toISOString()
-      };
+      console.warn("Cloud function getParentInsights error:", err);
+      throw err;
     }
   }
 
@@ -217,37 +200,76 @@ class CloudFunctionsService {
       return { status: "local", updated: settings };
     }
   }
-
   /**
-   * Autonomous Quest Generation via Gemini 2.5 Flash SDK subagent.
-   * Dynamically generates personalized micro-quests based on child age tier and habit history.
+   * Autonomous Quest Generation via Gemini 3.7 Flash SDK subagent.
+   * Dynamically generates personalized micro-quests based on child age tier, pet archetype,
+   * time phase, focus areas, learning gaps, and hero-filtered habit history.
    * @param {Object} params
    * @param {string} [params.heroId]
    * @param {string} [params.heroName]
+   * @param {string} [params.childName]
    * @param {number} [params.childAge]
    * @param {string} [params.ageTier]
    * @param {string} [params.petId]
+   * @param {string} [params.petName]
+   * @param {string} [params.petArchetype]
    * @param {Array<string>} [params.completedHabits]
-   * @returns {Promise<{success: boolean, quests: Array<Object>, generatedAt: string}>}
+   * @param {Array<string>} [params.completedTaskIds]
+   * @param {Array<string>} [params.focusAreas]
+   * @param {Array<string>} [params.learningGaps]
+   * @param {string} [params.timePhase]
+   * @param {Object} [options]
+   * @param {Function} [options.callableFn]
+   * @returns {Promise<{success: boolean, source: string, quests: Array<Object>, generatedAt: string}>}
    */
-  async generateDailyMicroQuests(params = {}) {
-    const callable = await this._getCallable("generateDailyMicroQuests");
+  async generateDailyMicroQuests(params = {}, options = {}) {
+    const buildOfflineResult = () => {
+      const hasJourneyContext =
+        (Array.isArray(params?.completedHabits) && params.completedHabits.length > 0) ||
+        (Array.isArray(params?.completedTaskIds) && params.completedTaskIds.length > 0) ||
+        Boolean(params?.petArchetype) ||
+        Boolean(params?.timePhase);
+      if (hasJourneyContext) {
+        return generateOfflineMicroQuests(params);
+      }
+      const canonical = buildFallbackMicroQuests(params);
+      return {
+        ...canonical,
+        source: "offline",
+        quests: (canonical.quests || []).map((q) => ({ ...q, source: "offline" }))
+      };
+    };
+
+    const callable = options?.callableFn || (await this._getCallable("generateDailyMicroQuests"));
     if (!callable) {
-      return buildFallbackMicroQuests(params);
+      return buildOfflineResult();
     }
 
     try {
-      await ensureAuthReady();
+      if (!options?.callableFn) {
+        await ensureAuthReady();
+      }
       const resolvedHouseholdCode = params?.householdCode || getActiveHouseholdCode();
       const result = await callable({
         ...(params && typeof params === "object" ? params : {}),
         ...(resolvedHouseholdCode ? { householdCode: resolvedHouseholdCode } : {}),
         _trace: createCallableTracePayload()
       });
-      return result.data;
+      const data = result?.data || result || {};
+      if (Array.isArray(data.quests) && data.quests.length > 0) {
+        const source = data.source || "cloud";
+        return {
+          ...data,
+          success: data.success !== false,
+          source,
+          quests: data.quests.map((q) => ({ ...q, source: q.source || source })),
+          generatedAt: data.generatedAt || new Date().toISOString()
+        };
+      }
+      return buildOfflineResult();
     } catch (err) {
       console.warn("Cloud function generateDailyMicroQuests error, falling back:", err);
-      return buildFallbackMicroQuests(params);
+      return buildOfflineResult();
     }
   }
 }
