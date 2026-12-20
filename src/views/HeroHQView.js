@@ -1,6 +1,7 @@
 import { store } from '../state/store.js';
 import { Sound } from '../audio/sfx.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
+import { HABIT_COINS } from '../utils/userCopy.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
 import { renderInlineModel } from '../utils/inlineModel.js';
 import { speakRex } from '../services/voiceService.js';
@@ -238,7 +239,6 @@ export function renderHeroHQView() {
         <div class="absolute -top-12 inset-x-0 h-40 bg-radial from-indigo-500/20 via-transparent to-transparent blur-xl"></div>
       </div>
 
-
       <!-- Back Wall: 3D Trophy Showcase & Spotlights -->
       <div class="relative z-10 w-full px-4 pt-4 pb-2 flex flex-col gap-2">
         <div class="flex items-center justify-between border-b border-white/10 pb-1.5">
@@ -410,7 +410,7 @@ export function renderHeroHQView() {
                 <span class="font-black text-yellow-300">${safeNumber(totalTrophies, 0)} Cups</span>
               </div>
               <div class="flex justify-between">
-                <span>🪙 Habit Tokens:</span>
+                <span>🪙 ${HABIT_COINS}:</span>
                 <span class="font-black text-cyan-300">${safeNumber(coins, 0)}</span>
               </div>
             </div>
@@ -1173,7 +1173,7 @@ function renderWeaponModal(state, equippedWeapon) {
                 </div>
 
                 <div class="flex items-center justify-between pt-2 border-t border-white/10">
-                  <button class="hq-weapon-voice-preview-btn text-[10px] font-bold text-cyan-300 hover:text-cyan-200 flex items-center gap-1" data-weapon-id="${escapeHtml(weapon.id)}">
+                  <button type="button" class="hq-weapon-voice-preview-btn touch-target-min px-2 py-1 rounded-lg text-[10px] font-bold text-cyan-300 hover:text-cyan-200 gap-1" data-weapon-id="${escapeHtml(weapon.id)}">
                     ${renderIcon('volume_up', { className: 'text-xs' })}
                     <span>Rex Voice</span>
                   </button>
@@ -1326,7 +1326,7 @@ export function attachHeroHQListeners() {
       const res = store.unlockHQFurniture(itemId, true);
       if (!res.success) {
         Sound.pop();
-        speakRex(res.reason || 'Not enough Habit Tokens yet! Complete chores to earn more!');
+        speakRex(res.reason || `Not enough ${HABIT_COINS} yet! Complete chores to earn more!`);
       }
     });
   });

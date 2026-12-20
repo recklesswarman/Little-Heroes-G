@@ -3,6 +3,7 @@ import { Sound } from '../audio/sfx.js';
 import { sensorPermissionService } from '../services/sensorPermissionService.js';
 import { renderPermissionPrimerCard } from '../components/PermissionPrimerCard.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
+import { HABIT_COINS, COINS } from '../utils/userCopy.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
 import { PetSkeletalBodyCanvas, RUNWAY_POSES } from '../services/petSkeletalBodyService.js';
 import { firebaseAI, SPLINE_3D_PRESETS } from '../services/firebaseAILogicService.js';
@@ -291,7 +292,7 @@ export function renderParentStudioContent() {
                   </span>
                 </div>
                 <p class="text-xs text-slate-300 mt-0.5">
-                  Craft custom weapons, pet gear, treats, HQ furniture & AR quest bosses with Gemini AI!
+                  Craft custom weapons, pet gear, treats, HQ furniture & AR quest bosses with AI Studio!
                 </p>
               </div>
             </div>
@@ -403,11 +404,11 @@ export function renderParentStudioContent() {
               <div class="flex items-center gap-2">
                 <span class="w-6 h-6 rounded-full bg-cyan-500/20 text-cyan-400 text-xs font-black flex items-center justify-center border border-cyan-400/40">2</span>
                 <span class="font-headline text-xs font-black uppercase tracking-wider text-inverse-surface">
-                  Describe Concept or Prompt Gemini AI
+                  Describe Your Idea
                 </span>
               </div>
               <span class="text-[10px] text-cyan-400 font-bold bg-cyan-500/10 px-2 py-0.5 rounded-full border border-cyan-400/30">
-                Gemini 2.5 Flash Lite
+                Quick Creator
               </span>
             </div>
 
@@ -670,8 +671,8 @@ export function renderParentStudioContent() {
                     <input id="studio-edit-art-input" type="text" maxlength="200" value="${escapeHtml(studioEditText)}" placeholder="make it blue, add stars, bigger handle…" class="flex-1 min-w-0 px-2.5 py-1.5 rounded-xl bg-slate-900 border border-slate-600 text-xs text-white" ${studioArtBusy ? 'disabled' : ''} />
                     <button type="button" id="studio-edit-art-btn" class="px-3 py-1.5 rounded-xl bg-amber-400 text-slate-950 text-xs font-black active:scale-95 ${studioArtBusy ? 'opacity-60 cursor-wait' : ''}" ${studioArtBusy ? 'disabled' : ''}>${studioArtBusy === 'edit' ? 'Changing…' : 'Change it'}</button>
                   </div>
-                  <div class="flex flex-wrap gap-1">
-                    ${['Make it blue', 'Add stars', 'Make it shinier', 'Make it bigger'].map(c => `<button type="button" class="studio-edit-chip px-2 py-0.5 rounded-lg bg-slate-700 text-[10px] font-bold text-slate-200 active:scale-95" data-chip="${escapeHtml(c)}" ${studioArtBusy ? 'disabled' : ''}>${escapeHtml(c)}</button>`).join('')}
+                  <div class="flex flex-wrap gap-2">
+                    ${['Make it blue', 'Add stars', 'Make it shinier', 'Make it bigger'].map(c => `<button type="button" class="studio-edit-chip touch-target-min px-2.5 py-1 rounded-lg bg-slate-700 text-[10px] font-bold text-slate-200 active:scale-95" data-chip="${escapeHtml(c)}" ${studioArtBusy ? 'disabled' : ''}>${escapeHtml(c)}</button>`).join('')}
                   </div>
                 ` : ''}
                 <div class="flex gap-1.5">
@@ -786,16 +787,16 @@ export function renderParentStudioContent() {
                 </div>
 
                 <!-- Superhero Dye Swatch -->
-                <div class="w-full p-2 bg-slate-800/60 rounded-xl border border-slate-700/60 flex items-center justify-between">
-                  <span class="text-[10px] font-bold text-cyan-300 uppercase">Dye Color:</span>
+                <div class="w-full p-2.5 bg-slate-800/60 rounded-xl border border-slate-700/60 flex items-center justify-between gap-2">
+                  <span class="text-[10px] font-bold text-cyan-300 uppercase shrink-0">Dye Color:</span>
                   ${renderToggleGroup({
                     ariaLabel: 'Hero gear dye color',
-                    className: 'flex flex-wrap items-center gap-1',
+                    className: 'flex flex-wrap items-center gap-3.5 py-1',
                     items: COLOR_DYES.map((dye) => {
                       const isDyeActive = studioSelectedDye === dye.hex;
                       return {
                         pressed: isDyeActive,
-                        className: `studio-dye-btn w-5 h-5 rounded-full border transition-transform hover:scale-115 active:scale-95 shadow-sm flex items-center justify-center ${isDyeActive ? 'border-white ring-2 ring-cyan-400 scale-110' : 'border-white/30'}`,
+                        className: `studio-dye-btn touch-target-expand w-5 h-5 rounded-full border transition-transform hover:scale-110 active:scale-95 shadow-sm flex items-center justify-center ${isDyeActive ? 'border-white ring-2 ring-cyan-400 scale-110' : 'border-white/30'}`,
                         style: `background-color: ${dye.hex};`,
                         dataAttrs: { 'data-hex': dye.hex },
                         ariaLabel: `${dye.name} dye color`,
@@ -809,10 +810,10 @@ export function renderParentStudioContent() {
                 <!-- Poses -->
                 <div class="w-full">
                   <span class="text-[10px] font-bold text-cyan-300 uppercase tracking-wider mb-1 block">Poses</span>
-                  <div class="grid grid-cols-3 gap-1">
-                    <button type="button" class="studio-pose-btn p-1 rounded-lg bg-slate-800 hover:bg-cyan-500/20 border border-slate-700 text-[10px] font-bold text-slate-200 transition-all active:scale-95 flex items-center justify-center gap-1" data-pose="hero_landing"><span>🦸</span><span>Landing</span></button>
-                    <button type="button" class="studio-pose-btn p-1 rounded-lg bg-slate-800 hover:bg-cyan-500/20 border border-slate-700 text-[10px] font-bold text-slate-200 transition-all active:scale-95 flex items-center justify-center gap-1" data-pose="wing_flare"><span>✨</span><span>Flare</span></button>
-                    <button type="button" class="studio-pose-btn p-1 rounded-lg bg-slate-800 hover:bg-cyan-500/20 border border-slate-700 text-[10px] font-bold text-slate-200 transition-all active:scale-95 flex items-center justify-center gap-1" data-pose="spin_360"><span>🔄</span><span>Spin</span></button>
+                  <div class="grid grid-cols-3 gap-2">
+                    <button type="button" class="studio-pose-btn touch-target-min px-2 py-1 rounded-lg bg-slate-800 hover:bg-cyan-500/20 border border-slate-700 text-[10px] font-bold text-slate-200 transition-all active:scale-95 gap-1" data-pose="hero_landing"><span>🦸</span><span>Landing</span></button>
+                    <button type="button" class="studio-pose-btn touch-target-min px-2 py-1 rounded-lg bg-slate-800 hover:bg-cyan-500/20 border border-slate-700 text-[10px] font-bold text-slate-200 transition-all active:scale-95 gap-1" data-pose="wing_flare"><span>✨</span><span>Flare</span></button>
+                    <button type="button" class="studio-pose-btn touch-target-min px-2 py-1 rounded-lg bg-slate-800 hover:bg-cyan-500/20 border border-slate-700 text-[10px] font-bold text-slate-200 transition-all active:scale-95 gap-1" data-pose="spin_360"><span>🔄</span><span>Spin</span></button>
                   </div>
                 </div>
               ` : studioActiveCategory === 'furniture' ? `
@@ -919,15 +920,15 @@ export function renderParentStudioContent() {
                     <div class="mt-2.5 pt-2 border-t border-slate-700/60 flex flex-col gap-2">
                       <div class="flex items-center justify-between text-[10px] font-bold text-cyan-300">
                         <span>Timer:</span>
-                        <div class="flex gap-1">
-                          <button type="button" class="studio-boss-duration-btn px-2 py-0.5 rounded text-[10px] font-black border ${studioBossBattleDuration === 60 ? 'bg-cyan-500 text-slate-950' : 'bg-slate-800 text-slate-300 border-slate-700'}" data-duration="60">60s</button>
-                          <button type="button" class="studio-boss-duration-btn px-2 py-0.5 rounded text-[10px] font-black border ${studioBossBattleDuration === 120 ? 'bg-cyan-500 text-slate-950' : 'bg-slate-800 text-slate-300 border-slate-700'}" data-duration="120">120s</button>
-                          <button type="button" class="studio-boss-duration-btn px-2 py-0.5 rounded text-[10px] font-black border ${studioBossBattleDuration === 180 ? 'bg-cyan-500 text-slate-950' : 'bg-slate-800 text-slate-300 border-slate-700'}" data-duration="180">180s</button>
+                        <div class="flex gap-2">
+                          <button type="button" class="studio-boss-duration-btn touch-target-min px-2.5 py-1 rounded text-[10px] font-black border ${studioBossBattleDuration === 60 ? 'bg-cyan-500 text-slate-950' : 'bg-slate-800 text-slate-300 border-slate-700'}" data-duration="60">60s</button>
+                          <button type="button" class="studio-boss-duration-btn touch-target-min px-2.5 py-1 rounded text-[10px] font-black border ${studioBossBattleDuration === 120 ? 'bg-cyan-500 text-slate-950' : 'bg-slate-800 text-slate-300 border-slate-700'}" data-duration="120">120s</button>
+                          <button type="button" class="studio-boss-duration-btn touch-target-min px-2.5 py-1 rounded text-[10px] font-black border ${studioBossBattleDuration === 180 ? 'bg-cyan-500 text-slate-950' : 'bg-slate-800 text-slate-300 border-slate-700'}" data-duration="180">180s</button>
                         </div>
                       </div>
-                      <div class="grid grid-cols-2 gap-1">
-                        <button type="button" class="studio-boss-attack-btn p-1 rounded text-[10px] font-bold border flex items-center gap-1 ${studioBossAttackType === 'caramel_bomb' ? 'bg-amber-500 text-slate-950' : 'bg-slate-800 text-slate-300 border-slate-700'}" data-attack="caramel_bomb"><span>🍬</span><span>Caramel</span></button>
-                        <button type="button" class="studio-boss-attack-btn p-1 rounded text-[10px] font-bold border flex items-center gap-1 ${studioBossAttackType === 'plaque_slime' ? 'bg-emerald-500 text-slate-950' : 'bg-slate-800 text-slate-300 border-slate-700'}" data-attack="plaque_slime"><span>🦠</span><span>Slime</span></button>
+                      <div class="grid grid-cols-2 gap-2">
+                        <button type="button" class="studio-boss-attack-btn touch-target-min px-2 py-1 rounded text-[10px] font-bold border gap-1 ${studioBossAttackType === 'caramel_bomb' ? 'bg-amber-500 text-slate-950' : 'bg-slate-800 text-slate-300 border-slate-700'}" data-attack="caramel_bomb"><span>🍬</span><span>Caramel</span></button>
+                        <button type="button" class="studio-boss-attack-btn touch-target-min px-2 py-1 rounded text-[10px] font-bold border gap-1 ${studioBossAttackType === 'plaque_slime' ? 'bg-emerald-500 text-slate-950' : 'bg-slate-800 text-slate-300 border-slate-700'}" data-attack="plaque_slime"><span>🦠</span><span>Slime</span></button>
                       </div>
                     </div>
                   ` : ''}
@@ -947,7 +948,7 @@ export function renderParentStudioContent() {
                 </span>
                 <span class="text-xs font-black text-amber-400 flex items-center gap-1">
                   <span>🪙</span>
-                  <span id="studio-item-price-label">${escapeHtml(studioItemPrice)} Tokens</span>
+                  <span id="studio-item-price-label">${escapeHtml(studioItemPrice)} ${COINS}</span>
                 </span>
               </div>
 
@@ -1041,7 +1042,7 @@ export function renderParentStudioContent() {
               <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-surface-container-high/60 p-3 rounded-2xl border border-surface-container-highest">
                 <div>
                   <div class="flex items-center justify-between mb-1">
-                    <label for="studio-gear-price" class="text-[10px] font-black uppercase text-on-surface-variant">Price in Tokens</label>
+                    <label for="studio-gear-price" class="text-[10px] font-black uppercase text-on-surface-variant">Price in ${COINS}</label>
                     <span class="text-xs font-black text-amber-400">🪙 ${escapeHtml(studioItemPrice)}</span>
                   </div>
                   <input 
@@ -1086,7 +1087,7 @@ export function renderParentStudioContent() {
                       <select id="studio-gear-stat-type" aria-label="Gameplay Stat Buff Type" class="w-full bg-surface-container border border-surface-container-highest rounded-xl p-2 text-xs font-bold text-inverse-surface focus:border-cyan-400">
                         <option value="damage_boost" ${studioStatType === 'damage_boost' ? 'selected' : ''}>⚔️ +Boss Battle Damage</option>
                         ${studioActiveCategory === 'gear' ? `
-                          <option value="coin_boost" ${studioStatType === 'coin_boost' ? 'selected' : ''}>🪙 +Habit Tokens</option>
+                          <option value="coin_boost" ${studioStatType === 'coin_boost' ? 'selected' : ''}>🪙 +${HABIT_COINS}</option>
                           <option value="xp_boost" ${studioStatType === 'xp_boost' ? 'selected' : ''}>✨ +Adventure XP</option>
                           <option value="speed_boost" ${studioStatType === 'speed_boost' ? 'selected' : ''}>⚡ +Hero Speed</option>
                           <option value="defense_boost" ${studioStatType === 'defense_boost' ? 'selected' : ''}>🛡️ +Defense Vitality</option>
@@ -1222,7 +1223,7 @@ export function renderParentStudioContent() {
                     <div class="grid grid-cols-2 gap-2 mt-1">
                       <div>
                         <div class="flex items-center justify-between text-[10px] font-black uppercase text-on-surface-variant">
-                          <label for="studio-landmark-coins-slider">Tokens</label>
+                          <label for="studio-landmark-coins-slider">${COINS}</label>
                           <span id="studio-landmark-coins-val" class="text-cyan-400">🪙 ${escapeHtml(studioLandmarkCoins)}</span>
                         </div>
                         <input id="studio-landmark-coins-slider" type="range" min="15" max="100" step="5" value="${escapeHtml(studioLandmarkCoins)}" class="w-full accent-cyan-400 mt-1" />
@@ -1247,7 +1248,7 @@ export function renderParentStudioContent() {
                       <option value="molten_volcano">Molten Volcano (Evening)</option>
                       <option value="crystal_summit">Crystal Summit (Bedtime)</option>
                     </select>
-                    <input id="studio-stash-coins-slider" aria-label="Stash Bonus Tokens" type="range" min="50" max="300" step="25" value="${escapeHtml(studioItemPrice || 100)}" class="w-full accent-cyan-400" />
+                    <input id="studio-stash-coins-slider" aria-label="Stash Bonus ${COINS}" type="range" min="50" max="300" step="25" value="${escapeHtml(studioItemPrice || 100)}" class="w-full accent-cyan-400" />
                   `}
                 </div>
               ` : studioActiveCategory === 'pet' ? `
@@ -1274,7 +1275,7 @@ export function renderParentStudioContent() {
                       <input id="studio-boss-hp-slider" type="range" min="100" max="500" step="25" value="${escapeHtml(studioBossHp)}" class="w-full accent-cyan-400" />
                     </div>
                     <div>
-                      <label for="studio-boss-coins-slider" class="text-[9px] font-black uppercase text-on-surface-variant block mb-1">Token Bounty</label>
+                      <label for="studio-boss-coins-slider" class="text-[9px] font-black uppercase text-on-surface-variant block mb-1">Coin Bounty</label>
                       <input id="studio-boss-coins-slider" type="range" min="20" max="120" step="10" value="${escapeHtml(studioBossCoins)}" class="w-full accent-cyan-400" />
                     </div>
                   </div>
@@ -1465,7 +1466,7 @@ export function renderParentStudioContent() {
                         <div class="min-w-0 flex-1">
                           <div class="flex items-center gap-1.5 flex-wrap">
                             <span class="px-2 py-0.2 rounded-full text-[9px] font-black uppercase bg-cyan-400/20 text-cyan-300 border border-cyan-400/30">⚔️ Weapon</span>
-                            <span class="text-[9px] font-black uppercase text-secondary">🪙 ${escapeHtml(item.costCoins)} Tokens</span>
+                            <span class="text-[9px] font-black uppercase text-secondary">🪙 ${escapeHtml(item.costCoins)} ${COINS}</span>
                           </div>
                           <h5 class="font-headline text-xs font-black text-inverse-surface truncate mt-0.5">${escapeHtml(item.name || item.title)}</h5>
                           <span class="text-[10px] text-amber-300 font-bold block truncate">⭐ Crafted by ${escapeHtml(item.craftedBy || 'Mom & Dad')}</span>
@@ -1499,7 +1500,7 @@ export function renderParentStudioContent() {
                         <div class="min-w-0 flex-1">
                           <div class="flex items-center gap-1.5">
                             <span class="px-2 py-0.2 rounded-full text-[9px] font-black uppercase bg-amber-400/20 text-amber-400 border border-amber-400/30">${escapeHtml(item.socket)}</span>
-                            <span class="text-[9px] font-black uppercase text-secondary">🪙 ${escapeHtml(item.costCoins)} Tokens</span>
+                            <span class="text-[9px] font-black uppercase text-secondary">🪙 ${escapeHtml(item.costCoins)} ${COINS}</span>
                           </div>
                           <h5 class="font-headline text-xs font-black text-inverse-surface truncate mt-0.5">${escapeHtml(item.name)}</h5>
                         </div>
@@ -2563,7 +2564,7 @@ export function attachParentStudioListeners() {
       priceSlider.addEventListener('input', (e) => {
         studioItemPrice = parseInt(e.target.value, 10) || 100;
         const priceLabel = document.getElementById('studio-item-price-label');
-        if (priceLabel) priceLabel.textContent = `🪙 ${studioItemPrice} Tokens`;
+        if (priceLabel) priceLabel.textContent = `🪙 ${studioItemPrice} ${COINS}`;
       });
     }
 
@@ -3322,7 +3323,12 @@ export function attachParentStudioListeners() {
               voiceLine: voiceVal.trim() || 'Welcome to our secret hero landmark!'
             };
             store.addCustomWorldLandmark(landmarkToPublish);
-            store.showReward('3D Landmark Placed on Island!', `Created ${landmarkToPublish.name} in ${preset.name}!`, 0, 0);
+            store.showNotice({
+              title: '3D Landmark Placed on Island!',
+              message: `Created ${landmarkToPublish.name} in ${preset.name}!`,
+              tone: 'success',
+              icon: 'check_circle'
+            });
           } else {
             const biomeSelect = document.getElementById('studio-stash-biome-select')?.value || 'whispering_meadows';
             const coinsVal = Number(document.getElementById('studio-stash-coins-slider')?.value) || studioItemPrice || 100;
@@ -3338,7 +3344,12 @@ export function attachParentStudioListeners() {
               coordinates: { x: (Math.random() - 0.5) * 36, y: 2, z: (Math.random() - 0.5) * 36 }
             };
             store.placeParentWorldChest(stashToPublish);
-            store.showReward('Secret Stash Placed on 3D Map!', `Hidden with a ${stashToPublish.requiredStreak}-day streak requirement!`, 0, 0);
+            store.showNotice({
+              title: 'Secret Stash Placed on 3D Map!',
+              message: `Hidden with a ${stashToPublish.requiredStreak}-day streak requirement!`,
+              tone: 'success',
+              icon: 'check_circle'
+            });
           }
         }
 

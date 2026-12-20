@@ -9,6 +9,7 @@
 // is off or slow, every route answers so the client falls back to Web Speech.
 import { STORY_AUDIO_ID_RE, STORY_AUDIO_MAX_CHARS } from './storyAudioService.js';
 import { tracedFetch } from './tracedFetch.js';
+import { logger as defaultLogger } from './logger.js';
 
 const STATUS_TIMEOUT_MS = 4000;
 const TTS_TIMEOUT_MS = 30000;
@@ -71,16 +72,56 @@ export function createPiRelayHandlers({ env = process.env, fetchImpl = globalThi
   let usedThisHour = 0;
   let inFlight = 0;
   const storyAudioUsedByHousehold = new Map();
-  function takeSlot(householdCode = '') {
+
+  function logWarn(message, fields = {}) {
+    if (typeof logger === 'function') {
+      const payload = { severity: 'WARNING', message, ...fields };
+      logger(payload, JSON.stringify(payload));
+      return;
+    }
+    if (logger && typeof logger.warn === 'function') {
+      logger.warn(message, fields);
+      return;
+    }
+    defaultLogger.warn(message, fields);
+  }
+
+  function takeSlot(route = 'unknown', householdCode = '') {
     if (now() - windowStart > 3600000) {
       windowStart = now();
       usedThisHour = 0;
       storyAudioUsedByHousehold.clear();
     }
-    if (usedThisHour >= RELAY_BUDGET_PER_HOUR || inFlight >= RELAY_MAX_CONCURRENT) return false;
+    if (usedThisHour >= RELAY_BUDGET_PER_HOUR || inFlight >= RELAY_MAX_CONCURRENT) {
+      const reason = inFlight >= RELAY_MAX_CONCURRENT ? 'max_concurrent' : 'hourly_budget';
+      logWarn('Pi relay slot rejected (HTTP 429)', {
+        event: 'pi_relay_rate_limited',
+        route,
+        status: 429,
+        reason,
+        usedThisHour,
+        inFlight,
+        maxConcurrent: RELAY_MAX_CONCURRENT,
+        budgetPerHour: RELAY_BUDGET_PER_HOUR
+      });
+      return false;
+    }
     if (householdCode) {
       const usedForHousehold = storyAudioUsedByHousehold.get(householdCode) || 0;
-      if (usedForHousehold >= STORY_AUDIO_HOUSEHOLD_BUDGET_PER_HOUR) return false;
+      if (usedForHousehold >= STORY_AUDIO_HOUSEHOLD_BUDGET_PER_HOUR) {
+        logWarn('Pi relay slot rejected (HTTP 429)', {
+          event: 'pi_relay_rate_limited',
+          route,
+          status: 429,
+          reason: 'household_hourly_budget',
+          usedThisHour,
+          inFlight,
+          maxConcurrent: RELAY_MAX_CONCURRENT,
+          budgetPerHour: RELAY_BUDGET_PER_HOUR,
+          householdBudgetPerHour: STORY_AUDIO_HOUSEHOLD_BUDGET_PER_HOUR
+        });
+        return false;
+      }
       storyAudioUsedByHousehold.set(householdCode, usedForHousehold + 1);
     }
     usedThisHour++; inFlight++;
@@ -94,7 +135,14 @@ export function createPiRelayHandlers({ env = process.env, fetchImpl = globalThi
     try {
       const { res, data } = await relayFetch(c, '/status', { method: 'GET' }, STATUS_TIMEOUT_MS, (r) => r.json(), fetchImpl, fetchOpts);
       if (!res.ok || !data) return { tts: false, stt: false };
-      return { tts: data.tts === true, stt: data.stt === true };
+      const out = { tts: data.tts === true, stt: data.stt === true };
+      if (typeof data.kokoro === 'boolean') out.kokoro = data.kokoro;
+      if (typeof data.moonshine === 'boolean') out.moonshine = data.moonshine;
+      if (data.piper && typeof data.piper === 'object') out.piper = data.piper;
+      if (data.whisper && typeof data.whisper === 'object') out.whisper = data.whisper;
+      if (data.voiceExtras && typeof data.voiceExtras === 'object') out.voiceExtras = data.voiceExtras;
+      if (data.storyAudio && typeof data.storyAudio === 'object') out.storyAudio = data.storyAudio;
+      return out;
     } catch {
       return { tts: false, stt: false };
     }
@@ -103,7 +151,7 @@ export function createPiRelayHandlers({ env = process.env, fetchImpl = globalThi
   async function tts(text) {
     const c = cfg();
     if (!c) return { status: 503 };
-    if (!takeSlot()) return { status: 429 };
+    if (!takeSlot('/tts')) return { status: 429 };
     try {
       const { res, data } = await relayFetch(c, '/tts', {
         method: 'POST',
@@ -121,7 +169,7 @@ export function createPiRelayHandlers({ env = process.env, fetchImpl = globalThi
   async function stt(body, type, route = '/stt') {
     const c = cfg();
     if (!c) return { status: 503 };
-    if (!takeSlot()) return { status: 429 };
+    if (!takeSlot(route)) return { status: 429 };
     try {
       const { res, data } = await relayFetch(c, route, {
         method: 'POST',
@@ -174,17 +222,29 @@ export function createPiRelayHandlers({ env = process.env, fetchImpl = globalThi
     if (!c) return res.json({ status: 'off' });
     if (!text.trim() || text.length > STORY_AUDIO_MAX_CHARS) return res.status(400).json({ status: 'bad' });
     const householdCode = typeof req.householdAuth?.householdCode === 'string' ? req.householdAuth.householdCode : '';
-    if (!takeSlot(householdCode)) return res.status(429).json({ status: 'off', error: 'Busy', fallback: 'web-speech' });
+    if (!takeSlot('/story-audio', householdCode)) return res.status(429).json({ status: 'off', error: 'Busy', fallback: 'web-speech' });
     try {
       const { res: up, data } = await relayFetch(c, '/story-audio', {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text, voice })
       }, STATUS_TIMEOUT_MS * 3, (r) => r.json(), fetchImpl, fetchOpts);
-      if (!up.ok && up.status !== 202) return res.json({ status: 'off' });
+      if (!up.ok && up.status !== 202) {
+        logWarn('Pi relay story audio upstream returned non-OK status', {
+          event: 'pi_relay_story_audio_error',
+          status: up.status,
+          reason: 'upstream_status'
+        });
+        return res.json({ status: 'off' });
+      }
       const out = data && typeof data === 'object' ? data : {};
       const status = ['ready', 'rendering', 'failed', 'off'].includes(out.status) ? out.status : 'off';
       const id = typeof out.id === 'string' && STORY_AUDIO_ID_RE.test(out.id) ? out.id : undefined;
       return res.status(status === 'rendering' ? 202 : 200).json({ status, id, words: Array.isArray(out.words) ? out.words : undefined, duration: Number(out.duration) || undefined });
-    } catch {
+    } catch (err) {
+      logWarn('Pi relay story audio upstream request failed', {
+        event: 'pi_relay_story_audio_error',
+        reason: 'request_error',
+        errorMessage: String(err?.message || err).slice(0, 300)
+      });
       return res.json({ status: 'off' });
     } finally {
       releaseSlot();
@@ -196,7 +256,7 @@ export function createPiRelayHandlers({ env = process.env, fetchImpl = globalThi
     const id = String(req.params?.id || '');
     if (!c) return res.status(503).json({ error: 'Pi is not linked' });
     if (!STORY_AUDIO_ID_RE.test(id)) return res.status(400).json({ error: 'Bad id' });
-    if (!takeSlot()) return res.status(429).json({ error: 'Busy' });
+    if (!takeSlot('/story-audio/:id.wav')) return res.status(429).json({ error: 'Busy' });
     try {
       const { res: up, data } = await relayFetch(c, `/story-audio/${id}.wav`, { method: 'GET' }, TTS_TIMEOUT_MS * 2, (r) => r.arrayBuffer(), fetchImpl, fetchOpts);
       if (!up.ok) return res.status(up.status === 404 ? 404 : 502).json({ error: 'Not available' });
@@ -222,8 +282,9 @@ export function createPiRelayHandlers({ env = process.env, fetchImpl = globalThi
   // ---- Voice lab page (same shapes as server/voiceLabService.js) ----
   async function handleVoiceStatus(req, res) {
     const s = await status();
-    return res.json({
-      ok: true,
+    const ok = Boolean(s.tts || s.stt);
+    return res.status(ok ? 200 : 503).json({
+      ok,
       whisper: { url: 'family Pi (relay)', reachable: s.stt },
       piper: { url: 'family Pi (relay)', reachable: s.tts }
     });

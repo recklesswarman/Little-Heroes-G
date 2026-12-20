@@ -9,7 +9,6 @@ import { getRequestIp } from './server/requestRateLimit.js';
 import { createRateLimitHandler } from './server/securityLogger.js';
 import { createLocalAiHandlers } from './server/localAiService.js';
 import { createApiCors } from './server/corsPolicy.js';
-import { traceMiddleware } from './server/traceContext.js';
 import { createPiRelayHandlers, getPiRelayConfig, RELAY_MAX_AUDIO_BYTES } from './server/piRelayService.js';
 import { createRequireHouseholdMemberMiddleware } from './server/householdMemberAuth.js';
 import { handleTelemetryErrorRequest, MAX_TELEMETRY_BYTES } from './server/telemetryService.js';
@@ -20,7 +19,7 @@ import { mountPhet } from './server/phetService.js';
 import { createStoryAudioService } from './server/storyAudioService.js';
 import { handleVoiceSttRequest, handleVoiceTtsRequest, handleVoiceStatusRequest, MAX_AUDIO_BYTES } from './server/voiceLabService.js';
 import { createReadinessHandler, createErrorMiddleware, registerProcessHandlers } from './server/serverHealth.js';
-import { logger, createRequestLoggerMiddleware } from './server/logger.js';
+import { logger, traceMiddleware } from './server/logger.js';
 
 const lazyModule = (modulePath) => {
   let promise = null;
@@ -76,9 +75,18 @@ const calendarService = {
 const fridgeExtrasService = {
   handleExtrasRequest: lazyMethod('./server/fridgeExtrasService.js', 'fridgeExtrasService', 'handleExtrasRequest')
 };
+const loadStreamTelemetryService = lazyModule('./server/streamTelemetryService.js');
 const streamTelemetryService = {
   handleIngest: lazyMethod('./server/streamTelemetryService.js', 'streamTelemetryService', 'handleIngest'),
-  handleHealth: lazyMethod('./server/streamTelemetryService.js', 'streamTelemetryService', 'handleHealth')
+  handleHealth: lazyMethod('./server/streamTelemetryService.js', 'streamTelemetryService', 'handleHealth'),
+  stop: () => {
+    loadStreamTelemetryService()
+      .then((mod) => {
+        mod.streamTelemetryService.stop();
+        return mod.streamTelemetryService.flush();
+      })
+      .catch(() => {});
+  }
 };
 
 const __filename = fileURLToPath(import.meta.url);
@@ -90,10 +98,9 @@ const PORT = process.env.PORT || 3000;
 // gzip/brotli for text responses: the app script (about 5.5 MB) goes over the wire as about 1.5 MB. The default
 // filter skips responses that are already compressed (images, audio) and anything a client asks not to compress.
 app.use(compression());
-// W3C Trace Context + X-Request-Id middleware (AsyncLocalStorage) mounted before CORS, /api/rex, and express.json().
+// Unified W3C Trace Context + X-Request-Id + JSON completion logging middleware (AsyncLocalStorage)
+// mounted once before CORS, /api/rex, and express.json().
 app.use(traceMiddleware());
-// One JSON completion line per API request (path only, never the query string or body).
-app.use('/api', createRequestLoggerMiddleware());
 const staticRequestLimiter = rateLimit({
   windowMs: 60 * 1000,
   limit: 600,
@@ -222,7 +229,7 @@ const voiceLimiter = rateLimit({
 const rawAudio = (limit) => express.raw({ type: ['audio/*', 'video/webm', 'application/octet-stream'], limit });
 
 if (getPiRelayConfig()) {
-  const relay = createPiRelayHandlers();
+  const relay = createPiRelayHandlers({ logger });
   const requirePiRelayAuth = createRequireHouseholdMemberMiddleware({
     eventPrefix: 'pi_relay_auth',
     serviceName: 'Pi voice relay'
@@ -241,14 +248,14 @@ if (getPiRelayConfig()) {
   app.get('/api/voice/status', voiceLimiter, handleVoiceStatusRequest);
   app.post('/api/voice/stt', voiceLimiter, express.raw({ type: ['audio/wav', 'audio/x-wav', 'application/octet-stream'], limit: MAX_AUDIO_BYTES }), handleVoiceSttRequest);
   app.post('/api/voice/tts', voiceLimiter, handleVoiceTtsRequest);
+  // Kokoro bedtime story audio, read ahead of time on the Pi (server/storyAudioService.js)
+  const storyAudio = createStoryAudioService({ logger });
   // Rex's everyday voice (server/localAiService.js): family network, or the relay token from App Hosting
-  const localAi = createLocalAiHandlers();
+  const localAi = createLocalAiHandlers({ logger, getStoryAudioStatus: () => storyAudio.getStatus() });
   app.get('/api/local/status', voiceLimiter, localAi.handleStatus);
   app.post('/api/local/tts', voiceLimiter, localAi.handleTts);
   app.post('/api/local/stt', voiceLimiter, rawAudio(localAi.STT_MAX_BYTES), localAi.handleStt);
   app.post('/api/local/stt-fast', voiceLimiter, rawAudio(localAi.STT_MAX_BYTES), localAi.handleSttFast);
-  // Kokoro bedtime story audio, read ahead of time on the Pi (server/storyAudioService.js)
-  const storyAudio = createStoryAudioService();
   app.post('/api/local/story-audio', voiceLimiter, storyAudio.handleRequest);
   app.get('/api/local/story-audio/:id.wav', voiceLimiter, storyAudio.handleAudio);
 }
@@ -384,7 +391,10 @@ server.on('upgrade', (request, socket, head) => {
 
 registerProcessHandlers({
   server,
-  onShutdown: () => netGuardService.stop()
+  onShutdown: () => {
+    netGuardService.stop();
+    streamTelemetryService.stop();
+  }
 });
 
 server.listen(PORT, '0.0.0.0', () => {
