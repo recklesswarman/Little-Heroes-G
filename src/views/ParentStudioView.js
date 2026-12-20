@@ -1723,54 +1723,14 @@ export function renderParentStudioContent() {
 
 /** Standalone lazy-loaded Parent 3D Studio screen. */
 export function renderParentStudioView() {
-  const state = store.getState();
   return `
-    <div class="max-w-5xl mx-auto px-4 pt-4 pb-32 flex flex-col gap-6 animate-fade-in">
-      <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 border-b-2 border-surface-container-highest pb-4">
-        <div class="flex items-center gap-3">
-          <div class="w-12 h-12 rounded-2xl bg-secondary text-on-secondary flex items-center justify-center text-2xl shadow-md">
-            ${renderIcon('auto_awesome', { filled: true })}
-          </div>
-          <div>
-            <h1 class="font-headline text-2xl sm:text-3xl font-black text-secondary">3D Studio &amp; AI Crafting</h1>
-            <p class="text-xs text-on-surface-variant font-bold">Household: ${escapeHtml(state.household?.name || 'Hero Family')} • Craft custom rewards, gear, pets &amp; worlds</p>
-          </div>
-        </div>
-
-        <div class="flex items-center gap-2 flex-wrap">
-          <button id="studio-back-to-portal-btn" type="button" class="bg-surface-container hover:bg-surface-bright text-inverse-surface border-2 border-surface-container-highest font-headline text-xs font-black px-4 py-2.5 rounded-xl flex items-center gap-1.5 chunky-btn-sm active:scale-95 shadow-xs min-h-[44px]">
-            ${renderIcon('arrow_back', { className: 'text-base' })}
-            <span>Back to Parent Portal</span>
-          </button>
-          <button id="studio-lock-exit-btn" type="button" class="bg-error/20 hover:bg-error/30 text-error border-2 border-error/40 font-headline text-xs font-black px-4 py-2.5 rounded-xl flex items-center gap-1.5 chunky-btn-sm active:scale-95 shadow-xs min-h-[44px]" title="Lock Parent Dashboard and return to Kid Mode">
-            ${renderIcon('lock', { className: 'text-base' })}
-            <span>Lock &amp; Exit to Kids</span>
-          </button>
-        </div>
-      </div>
-
+    <div class="max-w-5xl mx-auto px-4 sm:px-6 pt-5 sm:pt-7 pb-16 flex flex-col gap-6 animate-fade-in">
       ${renderParentStudioContent()}
     </div>
   `;
 }
 
 export function attachParentStudioListeners() {
-  const backBtn = document.getElementById('studio-back-to-portal-btn');
-  if (backBtn) {
-    backBtn.addEventListener('click', () => {
-      Sound.click();
-      store.navigate('parent_portal');
-    });
-  }
-
-  const lockExitBtn = document.getElementById('studio-lock-exit-btn');
-  if (lockExitBtn) {
-    lockExitBtn.addEventListener('click', () => {
-      Sound.click();
-      store.lockParentSession();
-    });
-  }
-
   // MULTI-CATEGORY 3D STUDIO & AI CRAFTING LISTENERS
   const studioCanvasEl = document.getElementById('parent-ai-preview-canvas');
     // 1. Cancel any active animation frame

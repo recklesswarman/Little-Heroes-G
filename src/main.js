@@ -7,7 +7,13 @@ import { preloadDeferredCatalogs } from './state/storeCatalogs.js';
 
 // Layout Components (always-visible shell only; modals & widgets load lazily via modalRegistry)
 import { renderAppShell, attachAppShellListeners, announceRouteChange, focusMainHeading, ensureRouteAnnouncer } from './components/AppShell.js';
-import { renderTopHeader, attachTopHeaderListeners, closeSyncStatusPopover } from './components/TopHeader.js';
+import {
+  renderTopHeader,
+  attachTopHeaderListeners,
+  renderParentTopHeader,
+  attachParentTopHeaderListeners,
+  closeSyncStatusPopover
+} from './components/TopHeader.js';
 import { renderUpdateReadyPrompt, attachUpdateReadyPromptListeners } from './components/UpdateReadyPrompt.js';
 import { subscribePwaUpdate } from './pwa/pwaUpdateState.js';
 import { renderBottomNav, attachBottomNavListeners } from './components/BottomNav.js';
@@ -567,8 +573,8 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
     content: mainContent,
     pageTitle,
     srOnlyHeading: needsSrOnlyHeading ? true : 'auto',
-    headerHtml: `${renderPreviewBanner()}${renderTopHeader()}${renderUpdateReadyPrompt()}`,
-    navHtml: renderBottomNav(),
+    headerHtml: `${renderPreviewBanner()}${isParentView ? renderParentTopHeader() : renderTopHeader()}${renderUpdateReadyPrompt()}`,
+    navHtml: isParentView ? '' : renderBottomNav(),
     modalsHtml: `
       ${previewSignUpSheetHtml}
       ${rewardModalHtml}
@@ -587,9 +593,13 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
   // Attach All Component Listeners (only for loaded modals)
   attachAppShellListeners(app);
   attachPreviewBannerListeners();
-  attachTopHeaderListeners();
+  if (isParentView) {
+    attachParentTopHeaderListeners();
+  } else {
+    attachTopHeaderListeners();
+  }
   attachUpdateReadyPromptListeners();
-  attachBottomNavListeners();
+  if (!isParentView) attachBottomNavListeners();
   attachPreviewSignUpSheetListeners();
   loadedModal('reward')?.attachRewardModalListeners();
   loadedModal('feedback_notice')?.attachFeedbackNoticeModalListeners();

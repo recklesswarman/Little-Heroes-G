@@ -3082,8 +3082,9 @@ class Store {
         }
       }
       const isParentView = (view) => view === 'parent_portal' || view === 'parent_studio';
-      if (isParentView(this.state.activeView) && !isParentView(targetView)) {
+      if (isParentView(canonicalCurrent) && !isParentView(canonicalTarget)) {
         this.state.feedbackNotice = null;
+        this._clearParentSession();
       }
       this.state.previousView = this.state.activeView;
       this.state.activeView = targetView;
@@ -10751,11 +10752,27 @@ class Store {
     return reason;
   }
 
+  _isParentRouteActive() {
+    const view = resolveCanonicalView(this.state?.activeView);
+    return view === 'parent_portal' || view === 'parent_studio';
+  }
+
+  _clearParentSession() {
+    this.isParentSessionUnlocked = false;
+    this.parentSessionExpiresAtMs = null;
+    this.parentLockReason = null;
+    this._stopParentSessionWatch();
+  }
+
   _startParentSessionWatch() {
     if (typeof window === 'undefined' || typeof window.setInterval !== 'function') return;
     if (!this._parentActivityListenersAdded && typeof window.addEventListener === 'function') {
       this._parentActivityListenersAdded = true;
-      const touch = () => { if (this.isParentSessionUnlocked) this.touchParentActivity(); };
+      const touch = () => {
+        if (this.isParentSessionUnlocked && this._isParentRouteActive()) {
+          this.touchParentActivity();
+        }
+      };
       ['pointerdown', 'keydown', 'touchstart', 'wheel'].forEach((type) => {
         window.addEventListener(type, touch, { capture: true, passive: true });
       });
@@ -10776,11 +10793,8 @@ class Store {
   }
 
   lockParentSession() {
-    this.isParentSessionUnlocked = false;
-    this.parentSessionExpiresAtMs = null;
-    this.parentLockReason = null;
-    this._stopParentSessionWatch();
-    if (this.state.activeView === 'parent_portal' || this.state.activeView === 'parent_studio') {
+    this._clearParentSession();
+    if (this._isParentRouteActive()) {
       this.navigate('dashboard');
     } else {
       this.notify();
