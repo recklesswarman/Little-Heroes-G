@@ -44,7 +44,8 @@ const SIGNED_IN_PARENT = {
   email: 'sarah.miller@example.com',
   displayName: 'Sarah Miller',
   photoURL: '',
-  isAnonymous: false
+  isAnonymous: false,
+  emailVerified: true
 };
 
 function makeHero(id, name) {

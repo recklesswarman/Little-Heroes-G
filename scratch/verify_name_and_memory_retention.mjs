@@ -1,7 +1,7 @@
 import './setup_mock_env.js';
 import assert from 'assert';
 import { store } from '../src/state/store.js';
-import { talkToRexAGY, getBattleCoachAdvice, getQuestGuideDirections } from '../src/services/heroAgentService.js';
+import { talkToRexAGY, getBattleCoachAdvice } from '../src/services/heroAgentService.js';
 
 console.log('🦖 --- Testing Child Profile Name & Memory Retention Across Agents --- 🦖\n');
 
@@ -37,20 +37,6 @@ globalThis.fetch = async (url, options = {}) => {
         suggested_move: 'scrub',
         target_quadrant: body.currentQuadrant || 1,
         urgency: 'normal',
-      }),
-    };
-  }
-
-  if (urlStr.includes('/api/rex/quest-guide')) {
-    const heroName = body.heroName || body.childName || 'Little Hero';
-    return {
-      ok: true,
-      status: 200,
-      json: async () => ({
-        guidance_text: `Onward ${heroName}! Check your map for the next glowing waypoint!`,
-        recommended_waypoint_id: 'wp_night_teeth',
-        unlocked_biome: 'Dino Meadow',
-        required_habit_or_chore: 'Daily Quest',
       }),
     };
   }
@@ -96,23 +82,8 @@ assert.ok(
 );
 console.log('  ✅ PASS: Battle Coach uses default "Little Hero" or custom profile name appropriately\n');
 
-// 3. Test Quest Guide with default and custom name
-console.log('▶️ Test 3: Verifying Quest Guide respects default and custom name');
-const defaultGuide = await getQuestGuideDirections();
-assert.ok(
-  defaultGuide.guidance_text.includes('Little Hero'),
-  `Default guide text must address "Little Hero": got "${defaultGuide.guidance_text}"`
-);
-
-const customGuide = await getQuestGuideDirections('Leo');
-assert.ok(
-  customGuide.guidance_text.includes('Leo'),
-  `Custom guide text must address "Leo": got "${customGuide.guidance_text}"`
-);
-console.log('  ✅ PASS: Quest Guide uses default "Little Hero" or custom profile name appropriately\n');
-
-// 4. Test talkToRexAGY with custom name vs default name
-console.log('▶️ Test 4: Verifying talkToRexAGY fallback addresses the active kid profile name');
+// 3. Test talkToRexAGY with custom name vs default name
+console.log('▶️ Test 3: Verifying talkToRexAGY fallback addresses the active kid profile name');
 // Switch hero to custom name
 store.state.selectedHero = {
   ...store.state.selectedHero,

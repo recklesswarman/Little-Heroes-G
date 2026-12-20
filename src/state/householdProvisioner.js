@@ -45,6 +45,8 @@ export async function provisionHousehold(store, {
           }
         : null);
 
+  const isVerifiedOwnerEmail = Boolean(ownerRecord?.email && user?.emailVerified === true);
+
   store.state.household = {
     syncCode: randomCode,
     name: (typeof familyName === 'string' ? familyName.trim() : '') || 'The Hero Family',
@@ -52,7 +54,7 @@ export async function provisionHousehold(store, {
     lastSync: isOffline ? 'Local Only (Offline)' : lastSyncLabel,
     parents: ownerRecord ? [ownerRecord] : [],
     parentUids: ownerRecord?.uid ? [ownerRecord.uid] : [],
-    parentEmails: ownerRecord?.email ? [ownerRecord.email] : [],
+    parentEmails: isVerifiedOwnerEmail ? [ownerRecord.email] : [],
     parentUser: user || (allowFallbackOwnerRecord ? ownerRecord : null),
     ...(resolvedOnboardingStage !== undefined ? { onboardingStage: resolvedOnboardingStage } : {})
   };
