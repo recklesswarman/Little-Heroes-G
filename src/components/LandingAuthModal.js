@@ -1,4 +1,5 @@
 import { store, KID_AVATARS } from '../state/store.js';
+import { PARENT_INVITES_ENABLED } from '../config/parentInvites.js';
 import { PETS_DATABASE } from '../data/petsData.js';
 import { renderTabList, renderTabPanel, renderToggleGroup, bindTabList } from '../utils/ariaControls.js';
 import { firebaseAuth } from '../services/firebaseAuthService.js';
@@ -996,7 +997,7 @@ function renderJoinHouseholdScreen() {
         </p>
       </div>
 
-      <div class="flex flex-col gap-1.5 text-left">
+      ${PARENT_INVITES_ENABLED ? `<div class="flex flex-col gap-1.5 text-left">
         <label for="input-join-invite-token" class="font-headline text-xs font-black text-slate-200">
           Parent Invite Token:
         </label>
@@ -1012,7 +1013,7 @@ function renderJoinHouseholdScreen() {
         <p class="text-[11px] text-slate-400 font-medium text-center mt-0.5">
           Required for new devices. Generate in Household Cloud Sync on a parent device.
         </p>
-      </div>
+      </div>` : ''}
 
       ${joinErrorMessage ? `
         <div id="join-error-banner" role="alert" class="flex items-center justify-between gap-3 p-3.5 rounded-2xl bg-secondary/10 border border-secondary/40">

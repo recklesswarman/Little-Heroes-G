@@ -1,8 +1,8 @@
 import { store, KID_AVATARS } from '../state/store.js';
-import { Sound } from '../audio/sfx.js';
+import { Sound } from '../audio/soundFacade.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
-import { walletService } from '../services/walletService.js';
+import { walletFacade as walletService } from '../services/ledgerFacade.js';
 import { CURRENCIES } from '../../shared/ledger/currencies.js';
 import { isGuestPreviewSession } from './previewableViews.js';
 import { renderDockedCompanion } from './liveRexShell.js';

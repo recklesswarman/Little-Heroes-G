@@ -1,5 +1,5 @@
 import { store } from '../state/store.js';
-import { Sound } from '../audio/sfx.js';
+import { Sound } from '../audio/soundFacade.js';
 import { isGuestPreviewSession } from './previewableViews.js';
 import { renderIcon } from '../utils/icon.js';
 import { renderNavItem } from '../utils/ariaControls.js';
