@@ -33,7 +33,7 @@
     "@dicebear/fun-emoji": "^9.4.3",
     "@dicebear/pixel-art": "^9.4.3",
     "@fontsource/andika": "^5.3.1",
-    "@google/genai": "^2.23.0",
+    "@google/genai": "^3.11.1",
     "@google/model-viewer": "4.4.0",
     "@splinetool/runtime": "^2.0.258",
     "canvas-confetti": "^1.9.4",
