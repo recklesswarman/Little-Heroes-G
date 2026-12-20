@@ -148,8 +148,8 @@ node scratch/verify_cloudflare_worker_origin.mjs
 ## Pull Request Previews (opt-in)
 
 - `.github/workflows/pr-preview.yml` deploys a Firebase Hosting preview channel only for pull requests that carry the `preview` label (Firebase allows 50 preview channels per site, so previewing every pull request ran out of channels).
-- Add the `preview` label to get a preview link; it is redeployed on each push while the label stays on. Removing the label, or merging or closing the pull request, deletes the channel (`cleanup` job). Channels also expire after 3 days.
-- Pull requests without the label show the `preview` job as skipped; that is expected and is not a failing check.
+- Add the `preview` label to get a preview link; it is redeployed on each push while the label stays on. Removing the `preview` label (`unlabeled`) or merging/closing a pull request that carries the `preview` label (`closed`) deletes the channel (`cleanup` job); `cleanup` sets `cancel-in-progress: false` so it never cancels in-progress runs. Channels also expire after 3 days.
+- Pull requests without the label show the `preview` (and on close, `cleanup`) jobs as skipped; that is expected and is not a failing check.
 - The `preview` job runs `npm run lint` before building, and after deploying it checks that the preview URL answers HTTP 200 (failing the job otherwise).
 - Local check: `node scratch/verify_pr_preview_opt_in.mjs`.
 
