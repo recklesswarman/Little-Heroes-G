@@ -42,6 +42,7 @@ console.log('  ✅ src/styles/index.css defines .btn-reset, .stretched-action, .
 const auditedFiles = [
   'src/views/HeroHQView.js',
   'src/views/DashboardView.js',
+  'src/services/journeyCoordinator.js',
   'src/views/DancePartyView.js',
   'src/views/ParentPortalView.js',
   'src/views/PetSanctuaryView.js',
@@ -77,8 +78,9 @@ for (const pattern of [
 assert.equal((heroHq.match(/<button\s+type="button"[^>]*hq-inspect-from-showcase-btn/g) || []).length, 2, 'HeroHQView.js must convert both showcase inspect divs to buttons');
 console.log('  ✅ HeroHQView.js: all interactive room slots, pedestals, and showcase items are native buttons');
 
-// 4. Verify DashboardView.js (3 leaf triggers + 3 composite cards)
+// 4. Verify DashboardView.js & journeyCoordinator.js (3 leaf triggers + 3 composite cards)
 const dashboard = readFile('src/views/DashboardView.js');
+const journeyCoordinator = readFile('src/services/journeyCoordinator.js');
 assert.equal((dashboard.match(/<button\s+type="button"[^>]*id="dash-hero-avatar-trigger"[^>]*aria-label=/g) || []).length, 2, 'DashboardView.js must convert both #dash-hero-avatar-trigger branches to buttons with aria-label');
 assert.equal((dashboard.match(/<button\s+type="button"[^>]*id="dash-active-pet-trigger"/g) || []).length, 2, 'DashboardView.js must convert both #dash-active-pet-trigger branches to buttons');
 assert.doesNotMatch(dashboard, /activePetImg\.addEventListener\('click'/, 'DashboardView.js must unify #dash-active-pet-img handler into #dash-active-pet-trigger');
@@ -86,12 +88,13 @@ assert.match(dashboard, /class="habit-card-item interactive-card/);
 assert.match(dashboard, /<button\s+type="button"[^>]*class="stretched-action btn-reset habit-card-primary-btn/);
 assert.match(dashboard, /class="task-card-item interactive-card/);
 assert.match(dashboard, /<button\s+type="button"[^>]*class="stretched-action btn-reset task-card-primary-btn/);
-assert.match(dashboard, /class="ai-quest-card-item interactive-card/);
-assert.match(dashboard, /<button\s+type="button"[^>]*class="stretched-action btn-reset ai-quest-card-primary-btn/);
+assert.match(journeyCoordinator, /class="ai-quest-card-item interactive-card/);
+assert.match(journeyCoordinator, /<button\s+type="button"[^>]*class="stretched-action btn-reset ai-quest-card-primary-btn/);
 assert.doesNotMatch(dashboard, /querySelectorAll\('\.habit-card-item'\)/);
 assert.doesNotMatch(dashboard, /querySelectorAll\('\.task-card-item'\)/);
 assert.doesNotMatch(dashboard, /querySelectorAll\('\.ai-quest-card-item'\)/);
-console.log('  ✅ DashboardView.js: leaf triggers converted, pet handler unified, 3 composite cards use stretched-action');
+assert.doesNotMatch(journeyCoordinator, /querySelectorAll\('\.ai-quest-card-item'\)/);
+console.log('  ✅ DashboardView.js & journeyCoordinator.js: leaf triggers converted, pet handler unified, 3 composite cards use stretched-action');
 
 // 5. Verify DancePartyView, ParentPortalView, PetSanctuaryView, GiftCrateModal, MysterySurpriseModal
 

@@ -14,6 +14,7 @@ import { getCurrentWeeklyChallenge } from '../src/data/hygieneBossesData.js';
 import { buildHouseholdMealDays, getSchoolMenu } from './mealsService.js';
 import { weatherService as defaultWeather } from './weatherService.js';
 import { fridgeExtrasService } from './fridgeExtrasService.js';
+import { getClientIp, logSecurityEvent, shouldLogSecurityEvent } from './securityLogger.js';
 
 const CACHE_MS = 30 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -72,6 +73,18 @@ export function createFridgeHandler({ env = process.env, fetchHouseholdImpl = fe
   return async function handleFridgeSnapshot(req, res) {
     res.setHeader('Cache-Control', 'no-store');
     if (env.FRIDGE_ALLOW_ANY_NETWORK !== 'true' && !isFamilyNetworkRequest(req)) {
+      const ip = getClientIp(req);
+      if (shouldLogSecurityEvent(`fridge|off_family_network|${ip}`)) {
+        logSecurityEvent({
+          service: 'fridge-display',
+          event: 'fridge_access_rejected',
+          route: req?.originalUrl || req?.url || '/api/fridge/snapshot',
+          method: req?.method || 'GET',
+          statusCode: 403,
+          ip,
+          reason: 'off_family_network'
+        });
+      }
       return res.status(403).json({ error: 'The fridge display only works on the family network' });
     }
     const codes = householdCodesFromEnv(env);

@@ -54,7 +54,7 @@ await test('deploy-pi.yml passes DEPLOY_SHA, bootstraps safely, keeps read-only 
   assert.doesNotMatch(wf, /:\s*write\b/, 'workflow must not elevate permissions to write');
   assert.doesNotMatch(wf, /\bpull_request\b/, 'workflow must never trigger on pull_request');
   assert.match(wf, /SKIP_INSTALL_EXTRAS:\s*["']?1["']?/, 'update step must skip duplicate install-extras.sh invocation');
-  assert.match(wf, /git -C "\$APP_DIR" show "\$\{DEPLOY_SHA\}:scripts\/pi\/update-little-heroes\.sh"/, 'workflow must safely bootstrap update-little-heroes.sh from DEPLOY_SHA');
+  assert.match(wf, /git -C "\$(?:APP_DIR|GIT_SRC)" show "\$\{DEPLOY_SHA\}:scripts\/pi\/update-little-heroes\.sh"/, 'workflow must safely bootstrap update-little-heroes.sh from DEPLOY_SHA');
   const installCalls = wf.match(/install-extras\.sh/g) || [];
   assert.equal(installCalls.length, 1, 'deploy-pi.yml must invoke install-extras.sh exactly once');
   assert.doesNotMatch(wf, /install-extras\.sh[^\n]*\|\|\s*true/, 'deploy-pi.yml must not mask install-extras.sh exit codes');
@@ -87,17 +87,22 @@ await test('update-little-heroes.sh checks out exact 40-char commit SHA, sources
     fs.mkdirSync(path.join(piDir, 'little-heroes.service.d'), { recursive: true });
     fs.copyFileSync('scripts/pi/update-little-heroes.sh', path.join(piDir, 'update-little-heroes.sh'));
     fs.copyFileSync('scripts/pi/notify-pi-alert.sh', path.join(piDir, 'notify-pi-alert.sh'));
+    fs.copyFileSync('scripts/pi/little-heroes.service', path.join(piDir, 'little-heroes.service'));
     fs.copyFileSync('scripts/pi/little-heroes.service.d/pi-alert.conf', path.join(piDir, 'little-heroes.service.d/pi-alert.conf'));
+    fs.copyFileSync('scripts/pi/little-heroes.service.d/current-release.conf', path.join(piDir, 'little-heroes.service.d/current-release.conf'));
     for (const unit of [
       'pi-alert@.service',
       'little-heroes-weekly-report.service',
       'little-heroes-weekly-report.timer',
       'little-heroes-calendar-prep.service',
-      'little-heroes-calendar-prep.timer'
+      'little-heroes-calendar-prep.timer',
+      'little-heroes-school-calendar.service',
+      'little-heroes-school-calendar.timer'
     ]) {
       fs.copyFileSync(path.join('scripts/pi', unit), path.join(piDir, unit));
     }
     writeExecutable(path.join(piDir, 'install-extras.sh'), '#!/usr/bin/env bash\necho "should not run when SKIP_INSTALL_EXTRAS=1" >&2\nexit 99\n');
+    fs.writeFileSync(path.join(seedRepo, 'server.js'), 'console.log("ok");\n');
     fs.writeFileSync(path.join(seedRepo, 'version.txt'), 'release-1\n');
     assert.equal(spawnSync('git', ['-C', seedRepo, 'add', '.'], { encoding: 'utf8' }).status, 0);
     assert.equal(spawnSync('git', ['-C', seedRepo, 'commit', '-m', 'release 1'], { encoding: 'utf8' }).status, 0);
@@ -116,6 +121,8 @@ await test('update-little-heroes.sh checks out exact 40-char commit SHA, sources
     // Stub npm, systemctl, and curl so the script runs fully offline.
     writeExecutable(path.join(binDir, 'npm'), `#!/usr/bin/env bash
 if [ "$1" = "run" ] && [ "$2" = "build" ]; then
+  mkdir -p dist
+  echo "<html>ok</html>" > dist/index.html
   printf 'UMAMI=%s/%s\\n' "\${VITE_UMAMI_HOST:-}" "\${VITE_UMAMI_WEBSITE_ID:-}" > "${buildEnvLog}"
 fi
 exit 0
@@ -156,11 +163,14 @@ exit 0
       env: { ...baseEnv, DEPLOY_SHA: sha1.toUpperCase() }
     });
     assert.equal(ok.status, 0, `SHA deploy failed: ${ok.stderr}`);
-    const checkedOutSha = spawnSync('git', ['-C', appDir, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout.trim();
+    const currentDir = path.join(appDir, 'current');
+    const releaseDir = path.join(appDir, 'releases', sha1);
+    assert.equal(fs.realpathSync(currentDir), fs.realpathSync(releaseDir), 'current symlink must point to the deployed commit SHA release directory');
+    const checkedOutSha = spawnSync('git', ['-C', currentDir, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout.trim();
     assert.equal(checkedOutSha, sha1, 'must check out exact requested commit SHA');
-    const symRef = spawnSync('git', ['-C', appDir, 'symbolic-ref', '-q', 'HEAD'], { encoding: 'utf8' });
-    assert.notEqual(symRef.status, 0, 'SHA deploy must leave repo in detached HEAD mode');
-    assert.equal(fs.readFileSync(path.join(appDir, 'version.txt'), 'utf8').trim(), 'release-1');
+    const symRef = spawnSync('git', ['-C', currentDir, 'symbolic-ref', '-q', 'HEAD'], { encoding: 'utf8' });
+    assert.notEqual(symRef.status, 0, 'SHA deploy must leave release in detached HEAD mode');
+    assert.equal(fs.readFileSync(path.join(currentDir, 'version.txt'), 'utf8').trim(), 'release-1');
     assert.equal(fs.readFileSync(buildEnvLog, 'utf8').trim(), 'UMAMI=https://umami.local/test-site-id', 'must source little-heroes.env during npm run build');
     assert.match(fs.readFileSync(systemctlLog, 'utf8'), /--user restart little-heroes\.service/, 'must restart little-heroes.service');
   } finally {
@@ -241,6 +251,7 @@ await test('install-extras.sh records background voice setup failure status in s
     writeExecutable(path.join(binDir, 'systemctl'), '#!/usr/bin/env bash\nexit 0\n');
     writeExecutable(path.join(binDir, 'gio'), '#!/usr/bin/env bash\nexit 0\n');
     writeExecutable(path.join(binDir, 'ffmpeg'), '#!/usr/bin/env bash\nexit 0\n');
+    writeExecutable(path.join(binDir, 'curl'), '#!/usr/bin/env bash\nexit 0\n');
     // Stub python3 so background setup-voice-extras.sh fails fast when creating the venv.
     writeExecutable(path.join(binDir, 'python3'), '#!/usr/bin/env bash\necho "simulated venv failure" >&2\nexit 42\n');
     // Stub node so background phet-sims.mjs exits immediately without network access.
@@ -268,7 +279,7 @@ await test('install-extras.sh records background voice setup failure status in s
     assert.match(content, /^exit_code=42$/m, `setup.status must record exit code 42, got:\n${content}`);
     assert.match(content, /^finished_at=/m, 'setup.status must record finished_at timestamp');
   } finally {
-    fs.rmSync(tmp, { recursive: true, force: true });
+    fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   }
 });
 
