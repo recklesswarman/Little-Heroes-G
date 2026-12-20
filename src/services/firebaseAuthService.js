@@ -142,7 +142,7 @@ class FirebaseAuthService {
       signOut,
       onAuthStateChanged
     };
-    this.init();
+    this._initialized = false;
   }
 
   isRedirectSignInPending() {
@@ -154,6 +154,9 @@ class FirebaseAuthService {
   }
 
   init() {
+    if (this._initialized) return;
+    this._initialized = true;
+
     store.getState().isAuthReady = true;
     if (!isFirebaseAvailable || !auth) {
       clearOAuthRedirectPending();

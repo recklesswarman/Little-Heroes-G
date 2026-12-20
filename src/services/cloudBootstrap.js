@@ -123,16 +123,13 @@ export function bootstrapCloudServices() {
 
   bootstrapPromise = (async () => {
     try {
-      // The cloud merge (hydrateFromCloud) needs the real story-memory, story-controls and
-      // meal-plan helpers: the store's stand-ins can't merge two devices' data without
-      // losing one side. Load them first, and don't connect sync or auth (which hydrates
-      // on sign-in) until they are here.
-      await preloadStoryEngineHelpers();
-      if (!storyEngineHelpersReady()) {
-        throw new Error('story and meal plan helpers did not load');
-      }
-
+      // Download the story-memory, story-controls and meal-plan helpers in parallel with
+      // the Firebase SDK and ledger chunks to avoid a sequential waterfall during cold start.
+      // Because firebaseAuth.init() is deferred, neither onAuthStateChanged nor Firestore
+      // sync (which both call hydrateFromCloud) can run until storyEngineHelpersReady()
+      // confirms all three merge helpers loaded.
       const [
+        ,
         firebaseCfg,
         { firestoreSync },
         { firebaseAuth },
@@ -140,6 +137,7 @@ export function bootstrapCloudServices() {
         { ledgerClient },
         { attachLedgerBridge }
       ] = await Promise.all([
+        preloadStoryEngineHelpers(),
         import('../config/firebase.js'),
         import('./firestoreSyncService.js'),
         import('./firebaseAuthService.js'),
@@ -148,12 +146,19 @@ export function bootstrapCloudServices() {
         import('./ledgerStoreBridge.js')
       ]);
 
+      if (!storyEngineHelpersReady()) {
+        throw new Error('story and meal plan helpers did not load');
+      }
+
       // Attach authoritative ledger bridge and wire real wallet/ledger services before sync starts.
       registerLedgerServices({ walletService, ledgerClient, attachLedgerBridge }, store);
 
-      // Connect centralized Firestore Sync Service to Store (firebaseAuthService already
-      // connects firebaseAuth & persistentLink on import, and we ensure sync is wired too)
+      // Connect centralized Firestore Sync Service to Store and start Firebase Auth
+      // listeners only after the real merge helpers are registered.
+      const state = store.getState();
+      const wasAuthReady = Boolean(state.isAuthReady);
       store.setSyncService(firestoreSync);
+      firebaseAuth.init();
 
       cloudServices = {
         isFirebaseAvailable: Boolean(firebaseCfg.isFirebaseAvailable),
@@ -162,7 +167,6 @@ export function bootstrapCloudServices() {
       };
 
       // Start Real-Time Live Multi-Device Sync ONLY if household is configured
-      const state = store.getState();
       const activeHouseholdCode = state.household?.syncCode;
       if (state.isHouseholdConfigured && activeHouseholdCode && !state.isPreviewMode) {
         firestoreSync.startSync(activeHouseholdCode);
@@ -171,7 +175,7 @@ export function bootstrapCloudServices() {
       wireSyncLifecycleListeners(firestoreSync);
 
       // If Firebase is unavailable in this environment, release the auth readiness gate immediately
-      if (!firebaseCfg.isFirebaseAvailable && !state.isAuthReady) {
+      if (!firebaseCfg.isFirebaseAvailable && (!wasAuthReady || !state.isAuthReady)) {
         state.isAuthReady = true;
         store.notify();
       }
