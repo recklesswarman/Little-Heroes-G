@@ -22,6 +22,7 @@ import os from 'node:os';
 import { logger } from './logger.js';
 import path from 'node:path';
 import { isAllowedLocalCaller } from './localAiService.js';
+import { getClientIp, logSecurityEvent, shouldLogSecurityEvent } from './securityLogger.js';
 
 export const STORY_AUDIO_MAX_CHARS = 6000;
 const RENDER_TIMEOUT_MS = 6 * 60 * 1000; // a long chapter on a Pi 4 takes a minute or two
@@ -275,9 +276,26 @@ export function createStoryAudioService({
     return { status: 'rendering', id };
   }
 
+  function logStoryAudioRejection(req, fallbackRoute, fallbackMethod) {
+    const ip = getClientIp(req);
+    if (!shouldLogSecurityEvent(`story_audio|off_family_network|${ip}`)) return;
+    logSecurityEvent({
+      service: 'story-audio',
+      event: 'story_audio_access_rejected',
+      route: req?.originalUrl || req?.url || fallbackRoute,
+      method: req?.method || fallbackMethod,
+      statusCode: 403,
+      ip,
+      reason: 'off_family_network'
+    });
+  }
+
   async function handleRequest(req, res) {
     res.setHeader('Cache-Control', 'no-store');
-    if (!isAllowedLocalCaller(req, env)) return res.status(403).json({ status: 'off' });
+    if (!isAllowedLocalCaller(req, env)) {
+      logStoryAudioRejection(req, '/api/local/story-audio', 'POST');
+      return res.status(403).json({ status: 'off' });
+    }
     const text = typeof req.body?.text === 'string' ? req.body.text : '';
     if (text.length > STORY_AUDIO_MAX_CHARS) return res.status(413).json({ status: 'bad', error: 'Chapter is too long' });
     const voice = typeof req.body?.voice === 'string' ? req.body.voice : undefined;
@@ -287,7 +305,10 @@ export function createStoryAudioService({
   }
 
   async function handleAudio(req, res) {
-    if (!isAllowedLocalCaller(req, env)) return res.status(403).json({ error: 'Family network only' });
+    if (!isAllowedLocalCaller(req, env)) {
+      logStoryAudioRejection(req, '/api/local/story-audio/:id.wav', 'GET');
+      return res.status(403).json({ error: 'Family network only' });
+    }
     const id = String(req.params?.id || '');
     if (!ID_RE.test(id)) return res.status(400).json({ error: 'Bad id' });
     const { wav } = files(id);

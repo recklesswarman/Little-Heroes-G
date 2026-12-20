@@ -10,10 +10,22 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 DIR="$HOME/apps/voice-extras"
 MODELS="$DIR/models"
+STATUS_FILE="$DIR/setup.status"
 RELEASE="${VOICE_EXTRAS_RELEASE_URL:-https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0}"
 CHECKSUMS_FILE="scripts/pi/voice-extras/SHA256SUMS"
 REQUIREMENTS_FILE="scripts/pi/voice-extras/requirements.txt"
 mkdir -p "$MODELS" "$HOME/.config/systemd/user"
+
+printf 'status=running\nstarted_at=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$STATUS_FILE"
+record_voice_status() {
+  local rc=$?
+  if [ "$rc" -eq 0 ]; then
+    printf 'status=ok\nexit_code=0\nfinished_at=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$STATUS_FILE"
+  else
+    printf 'status=failed\nexit_code=%s\nfinished_at=%s\n' "$rc" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$STATUS_FILE"
+  fi
+}
+trap record_voice_status EXIT
 
 command -v ffmpeg >/dev/null 2>&1 || sudo -n apt-get install -y ffmpeg python3-venv >/dev/null 2>&1 || true
 [ -x "$DIR/venv/bin/python" ] || python3 -m venv "$DIR/venv"

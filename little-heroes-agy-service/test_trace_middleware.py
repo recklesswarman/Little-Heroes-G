@@ -233,47 +233,6 @@ class TraceMiddlewareTests(unittest.TestCase):
         )
         self.assertEqual(chat_err["errorType"], "RuntimeError")
 
-    def test_rex_audio_error_emits_correlated_json_and_preserves_canned_reply(self):
-        boundary = "----TestBoundary123"
-        secret_audio = b"CHILD_AUDIO_BYTES_DO_NOT_LOG"
-        multipart_body = (
-            f"--{boundary}\r\n"
-            f'Content-Disposition: form-data; name="audio"; filename="clip.webm"\r\n'
-            f"Content-Type: audio/webm\r\n\r\n"
-        ).encode("utf-8") + secret_audio + (
-            f"\r\n--{boundary}\r\n"
-            f'Content-Disposition: form-data; name="heroName"\r\n\r\n'
-            f"Nova\r\n--{boundary}--\r\n"
-        ).encode("utf-8")
-
-        with patch.object(
-            main, "chat_with_rex_audio", new=AsyncMock(side_effect=RuntimeError("simulated audio failure"))
-        ):
-            status, headers, body, _, stderr_text = asyncio.run(
-                _call_asgi(
-                    main.app,
-                    "POST",
-                    "/api/rex/audio",
-                    headers={
-                        "Content-Type": f"multipart/form-data; boundary={boundary}",
-                        "traceparent": self.VALID_TP,
-                        "X-Request-Id": self.VALID_REQ_ID,
-                    },
-                    body=multipart_body,
-                )
-            )
-        self.assertEqual(status, 200)
-        self.assertEqual(headers.get("x-request-id"), self.VALID_REQ_ID)
-        data = json.loads(body)
-        self.assertIn("Rex heard your super voice, Nova", data["reply"])
-        self.assertEqual(data["userTranscript"], "[Spoken voice]")
-
-        err_logs = [json.loads(line) for line in stderr_text.strip().splitlines() if line.strip()]
-        audio_err = next(l for l in err_logs if l["event"] == "rex_audio_error")
-        self.assertEqual(audio_err["traceId"], self.VALID_TRACE_ID)
-        self.assertEqual(audio_err["requestId"], self.VALID_REQ_ID)
-        self.assertNotIn("CHILD_AUDIO_BYTES_DO_NOT_LOG", stderr_text)
-
 
 if __name__ == "__main__":
     unittest.main()

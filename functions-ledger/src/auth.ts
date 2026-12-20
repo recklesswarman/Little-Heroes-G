@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import { FieldValue, Firestore, Timestamp } from "firebase-admin/firestore";
 import { HttpsError } from "firebase-functions/v2/https";
-import { markSecurityAudited, recordSecurityEvent } from "./securityAudit";
+import { logSecurityEvent, markSecurityAudited, recordSecurityEvent } from "./securityAudit";
 
 export const PIN_SESSION_TTL_MS = 20 * 60 * 1000;
 export const LOCKOUT_DURATION_MS = 15 * 60 * 1000;
@@ -194,13 +194,19 @@ export async function requireLedgerAccess(
   const memRef = hRef.collection("members").doc(auth.uid);
   if (requireParent) {
     const sessRef = hRef.collection("parent_sessions").doc(auth.uid);
-    const [hSnap, memSnap, sessSnap] = await db.getAll(hRef, memRef, sessRef);
+    const [[hSnap], [memSnap, sessSnap]] = await Promise.all([
+      db.getAll(hRef, { fieldMask: ["ledgerMode"] }),
+      db.getAll(memRef, sessRef)
+    ]);
     assertAuthoritativeLedgerMode(hSnap);
     const memData = assertMemberSnapshot(memSnap);
     assertParentSessionSnapshot(sessSnap, nowMs);
     return memData;
   }
-  const [hSnap, memSnap] = await db.getAll(hRef, memRef);
+  const [[hSnap], memSnap] = await Promise.all([
+    db.getAll(hRef, { fieldMask: ["ledgerMode"] }),
+    memRef.get()
+  ]);
   assertAuthoritativeLedgerMode(hSnap);
   return assertMemberSnapshot(memSnap);
 }
@@ -441,7 +447,7 @@ export async function handleJoinHousehold(
     }
     // Existing members of a retired shared household keep their doc; nobody new is added.
     if (!existing.exists && isRetiredSharedHouseholdCode(code)) {
-      throw new HttpsError("failed-precondition", RETIRED_SHARED_HOUSEHOLD_MESSAGE);
+      return { status: "retired_code" as const };
     }
 
     const hData = hSnap.data() || {};
@@ -594,6 +600,18 @@ export async function handleJoinHousehold(
     return { status: "joined" as const, alreadyMember: false, role, effectiveDeviceId: deviceId, roleChanged: true };
   });
 
+  if (txResult.status === "retired_code") {
+    logSecurityEvent(code, auth, {
+      event: "retired_household_code",
+      outcome: "denied",
+      severity: "WARNING",
+      deviceId: deviceId || null,
+      nowMs,
+      details: { action: "joinHousehold", reason: "retired_shared_household_code" }
+    });
+    throw new HttpsError("failed-precondition", RETIRED_SHARED_HOUSEHOLD_MESSAGE);
+  }
+
   if (txResult.status === "revoked") {
     await recordSecurityEvent(db, code, auth, {
       event: "household_join_revoked",
@@ -631,7 +649,16 @@ export async function handleAddParent(
   args: Record<string, unknown>,
   nowMs: number = Date.now()
 ) {
+  const actorDeviceId = String(args.actorDeviceId || args.deviceId || "").trim() || null;
   if (isRetiredSharedHouseholdCode(code)) {
+    logSecurityEvent(code, auth, {
+      event: "retired_household_code",
+      outcome: "denied",
+      severity: "WARNING",
+      deviceId: actorDeviceId,
+      nowMs,
+      details: { action: "addParent", reason: "retired_shared_household_code" }
+    });
     throw new HttpsError("failed-precondition", RETIRED_SHARED_HOUSEHOLD_MESSAGE);
   }
   await requireRealParentSession(db, code, auth, nowMs);
@@ -647,7 +674,7 @@ export async function handleAddParent(
   const hRef = householdRef(db, code);
   const emailLinkRef = db.collection("user_households").doc(sanitizeEmailKey(rawEmail));
 
-  return db.runTransaction(async (tx) => {
+  const result = await db.runTransaction(async (tx) => {
     const hSnap = await tx.get(hRef);
     if (!hSnap.exists) {
       throw new HttpsError("not-found", "Household not found");
@@ -717,6 +744,22 @@ export async function handleAddParent(
       pendingParentEmails: nextPending
     };
   });
+
+  await recordSecurityEvent(db, code, auth, {
+    event: "parent_added",
+    outcome: "allowed",
+    severity: "WARNING",
+    deviceId: actorDeviceId,
+    nowMs,
+    details: {
+      role,
+      status: "pending",
+      totalParents: result.parents.length,
+      pendingCount: result.pendingParentEmails.length
+    }
+  });
+
+  return result;
 }
 
 export async function handleRemoveParent(
@@ -735,10 +778,11 @@ export async function handleRemoveParent(
     throw new HttpsError("invalid-argument", "Target parent uid or email is required");
   }
 
+  const actorDeviceId = String(args.actorDeviceId || args.deviceId || "").trim() || null;
   const nowIso = new Date(nowMs).toISOString();
   const hRef = householdRef(db, code);
 
-  return db.runTransaction(async (tx) => {
+  const txResult = await db.runTransaction(async (tx) => {
     const hSnap = await tx.get(hRef);
     if (!hSnap.exists) {
       throw new HttpsError("not-found", "Household not found");
@@ -771,19 +815,24 @@ export async function handleRemoveParent(
     }
 
     const target = existingParents[targetIndex];
+    const targetUid = String(target.uid || targetUidArg || "").trim();
+    const targetEmail = String(target.email || targetEmailArg || "").trim().toLowerCase();
+    const targetRole = String(target.role || "admin");
     // Only an owner can remove an owner, and the last owner always stays.
     if (target.role === "owner") {
       const caller = existingParents.find((p) => p && typeof p === "object" && String(p.uid || "") === auth.uid);
       if (!caller || caller.role !== "owner") {
-        throw new HttpsError("permission-denied", "Only the household owner can remove an owner");
+        return {
+          status: "owner_removal_denied" as const,
+          targetUid: targetUid || null,
+          targetRole
+        };
       }
       const owners = existingParents.filter((p) => p && typeof p === "object" && p.role === "owner");
       if (owners.length <= 1) {
         throw new HttpsError("failed-precondition", "The household needs at least one owner");
       }
     }
-    const targetUid = String(target.uid || targetUidArg || "").trim();
-    const targetEmail = String(target.email || targetEmailArg || "").trim().toLowerCase();
     const isRealTargetUid = Boolean(targetUid && !targetUid.startsWith("parent_"));
 
     const emailLinkRef = targetEmail
@@ -848,12 +897,53 @@ export async function handleRemoveParent(
     }
 
     return {
-      removed: true,
+      status: "removed" as const,
+      targetUid: isRealTargetUid ? targetUid : null,
+      targetRole,
+      revokedUidsUpdated: isRealTargetUid,
       parents: nextParents,
       parentUids: nextParentUids,
       parentEmails: nextParentEmails
     };
   });
+
+  if (txResult.status === "owner_removal_denied") {
+    await recordSecurityEvent(db, code, auth, {
+      event: "parent_removed",
+      outcome: "denied",
+      severity: "WARNING",
+      deviceId: actorDeviceId,
+      nowMs,
+      details: {
+        reason: "owner_removal_requires_owner",
+        targetUid: txResult.targetUid,
+        targetRole: txResult.targetRole
+      }
+    });
+    throw markSecurityAudited(new HttpsError("permission-denied", "Only the household owner can remove an owner"));
+  }
+
+  await recordSecurityEvent(db, code, auth, {
+    event: "parent_removed",
+    outcome: "allowed",
+    severity: "WARNING",
+    deviceId: actorDeviceId,
+    nowMs,
+    details: {
+      targetUid: txResult.targetUid,
+      targetRole: txResult.targetRole,
+      revokedUids: txResult.revokedUidsUpdated && txResult.targetUid ? [txResult.targetUid] : [],
+      revokedUidsUpdated: txResult.revokedUidsUpdated,
+      remainingParents: txResult.parents.length
+    }
+  });
+
+  return {
+    removed: true,
+    parents: txResult.parents,
+    parentUids: txResult.parentUids,
+    parentEmails: txResult.parentEmails
+  };
 }
 
 export async function handleRevokeDevice(
