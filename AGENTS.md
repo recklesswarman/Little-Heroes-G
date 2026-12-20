@@ -131,7 +131,7 @@ Pull requests targeting `main` run the `agy-service` job in `.github/workflows/c
 
 5. **Run Python unit tests** (each file in a separate Python process for clean module isolation):
    ```bash
-   (cd little-heroes-agy-service && python -m unittest -v test_health_and_errors.py && python -m unittest -v test_trace_middleware.py && python -m unittest -v tests/test_persistence_offloading.py && python -m unittest -v tests/test_auth_and_security.py && pytest -v tests/test_main.py)
+   (cd little-heroes-agy-service && python -m unittest -v test_health_and_errors.py && python -m unittest -v test_trace_middleware.py && python -m unittest -v tests/test_persistence_offloading.py && python -m unittest -v tests/test_auth_and_security.py && python -m unittest -v tests/test_telemetry.py && pytest -v tests/test_main.py)
    ```
 
 6. **Build the Docker image** (validates `little-heroes-agy-service/Dockerfile` without pushing):
