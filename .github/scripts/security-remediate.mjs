@@ -7,14 +7,17 @@
 //     the same major as the declared range;
 //   * transitive npm dependencies are refreshed with `npm update <pkg>` inside the
 //     existing ranges, then `npm audit fix` (never --force) picks up anything else;
-//   * pinned pip requirements (`name==x.y.z` or `name>=x.y.z`) move to the first patched
-//     version when the major version is unchanged, falling back to `pip-audit --format json`
-//     when Dependabot alerts are unavailable or empty and verifying edits with `pip-audit`.
+//   * pip requirements (`name==x.y.z`, `name>=x.y.z`, or unpinned `name`) move to the
+//     first patched version (preserving extras and inline comments) when the major
+//     version is unchanged, falling back to `pip-audit --format json` when Dependabot
+//     alerts are unavailable or empty and verifying edits with `pip-audit`.
 // Everything runs with --package-lock-only --ignore-scripts, so no install scripts run.
 // Anything it cannot fix safely is listed in the summary for a human.
 //
 // Writes a Markdown report to $GITHUB_STEP_SUMMARY (when set) and to argv[3]
-// (default: security-fix-report.md), used as the pull request body.
+// (default: security-fix-report.md), used as the pull request body. Optional argv[4]
+// accepts a JSON map of `pip-audit --format json` reports (`{ "<file>": <report> }`)
+// used as a fallback when Dependabot alerts are unavailable.
 //
 // Run locally:  gh api --paginate "repos/OWNER/REPO/dependabot/alerts?state=open&per_page=100" > alerts.json
 //               node .github/scripts/security-remediate.mjs alerts.json
@@ -25,7 +28,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const NPM_DIRS = ['.', 'functions', 'functions-ledger', 'cloudflare-worker'];
-const PIP_FILES = ['little-heroes-agy-service/requirements.txt', 'scratch/requirements-test.txt'];
+export const PIP_FILES = ['little-heroes-agy-service/requirements.txt', 'scratch/requirements-test.txt'];
 const NPM_FLAGS = ['--package-lock-only', '--ignore-scripts', '--no-audit', '--no-fund'];
 
 export function loadAlerts(path) {
@@ -122,7 +125,7 @@ export function dependentsOf(lock, name, nodes = []) {
 
 function describe(a) {
   const adv = a.security_advisory || {};
-  const ref = a.number != null ? `#${a.number}` : 'pip-audit';
+  const ref = typeof a.number === 'number' ? `#${a.number}` : (a.number ? `[${a.number}]` : 'pip-audit');
   return `${ref} ${a.dependency.package.name} (${adv.severity || '?'}) ${adv.ghsa_id || ''} in \`${a.dependency.manifest_path}\``;
 }
 
@@ -168,31 +171,31 @@ function normalizePipName(name) {
   return String(name || '').toLowerCase().replace(/[-_.]+/g, '-');
 }
 
-function compareVersions(a, b) {
-  const toParts = (v) => String(v).split('.').map((part) => {
-    const m = part.match(/^(\d+)/);
-    return m ? Number(m[1]) : 0;
-  });
-  const pa = toParts(a);
-  const pb = toParts(b);
+function parseVersionParts(version) {
+  const m = String(version || '').match(/\d+(?:\.\d+)*/);
+  return m ? m[0].split('.').map(Number) : [];
+}
+
+export function compareVersions(a, b) {
+  const pa = parseVersionParts(a);
+  const pb = parseVersionParts(b);
   const len = Math.max(pa.length, pb.length);
   for (let i = 0; i < len; i += 1) {
-    const diff = (pa[i] || 0) - (pb[i] || 0);
-    if (diff !== 0) return diff;
+    const da = pa[i] || 0;
+    const db = pb[i] || 0;
+    if (da !== db) return da < db ? -1 : 1;
   }
   return 0;
 }
 
 // A `pip-audit --format json` report, or null when pip-audit did not produce one.
 export function parsePipAudit(out) {
-  try {
-    const report = JSON.parse(out);
-    return report && typeof report === 'object' && Array.isArray(report.dependencies)
-      ? report
-      : null;
-  } catch {
-    return null;
-  }
+  const report = typeof out === 'string'
+    ? (() => { try { return JSON.parse(out); } catch { return null; } })()
+    : out;
+  return report && typeof report === 'object' && Array.isArray(report.dependencies)
+    ? report
+    : null;
 }
 
 function pipAudit(file) {
@@ -212,11 +215,13 @@ function pipAudit(file) {
 // for `manifestPath`. Filters fix_versions to versions strictly greater than `dep.version`,
 // sorts ascending, and prefers the lowest same-major fix version when multiple exist.
 export function pipAuditAlertsFrom(report, manifestPath) {
-  if (!report || !Array.isArray(report.dependencies)) return [];
+  const parsed = parsePipAudit(report);
+  if (!parsed) return [];
   const alerts = [];
-  for (const dep of report.dependencies) {
-    if (!dep || !Array.isArray(dep.vulns) || !dep.vulns.length) continue;
+  for (const dep of parsed.dependencies) {
+    if (!dep?.name || !Array.isArray(dep.vulns) || !dep.vulns.length) continue;
     for (const vuln of dep.vulns) {
+      if (!vuln) continue;
       const rawFixes = Array.isArray(vuln.fix_versions) ? vuln.fix_versions.filter(Boolean) : [];
       const fixes = (dep.version != null
         ? rawFixes.filter((v) => compareVersions(v, dep.version) > 0)
@@ -231,6 +236,7 @@ export function pipAuditAlertsFrom(report, manifestPath) {
       alerts.push({
         number: null,
         state: 'open',
+        source: 'pip-audit',
         dependency: {
           package: { name: dep.name, ecosystem: 'pip' },
           manifest_path: manifestPath,
@@ -242,12 +248,30 @@ export function pipAuditAlertsFrom(report, manifestPath) {
           severity: vuln.severity || 'pip-audit',
         },
         security_vulnerability: {
-          first_patched_version: firstPatched ? { identifier: firstPatched } : null,
+          current_version: dep.version || undefined,
+          first_patched_version: firstPatched ? { identifier: String(firstPatched) } : null,
         },
       });
     }
   }
   return alerts;
+}
+
+export function loadPipAuditAlerts(path) {
+  if (!path || !existsSync(path)) return [];
+  const text = readFileSync(path, 'utf8').trim();
+  if (!text) return [];
+  try {
+    const reports = JSON.parse(text);
+    if (!reports || typeof reports !== 'object') return [];
+    const alerts = [];
+    for (const [manifestPath, report] of Object.entries(reports)) {
+      alerts.push(...pipAuditAlertsFrom(report, manifestPath));
+    }
+    return alerts;
+  } catch {
+    return [];
+  }
 }
 
 // Remaining advisories from a `pip-audit --format json` report keyed by uppercase advisory ID
@@ -276,27 +300,66 @@ export function remainingPipAdvisoriesOf(report) {
   return left;
 }
 
-// Patches a single exact `==` pin or `>=` lower bound in a requirements file, preserving
-// extras (e.g. `uvicorn[standard]`) and PEP 503 name normalization, while skipping major
-// upgrades and avoiding downgrades.
-export function patchPipRequirement(text, name, patched) {
-  if (!patched) return { status: 'no-patch', text, changed: false };
+// Patches a single exact `==` pin, `>=` lower bound, or unpinned package line in a requirements
+// file, preserving extras (e.g. `uvicorn[standard]`), inline comments, and PEP 503 name
+// normalization, while skipping major upgrades and avoiding downgrades.
+export function patchPipRequirement(text, name, patched, options = {}) {
+  if (!patched || Number.isNaN(major(patched))) return { status: 'no-patch', text, changed: false };
   const escaped = String(name)
     .split(/[-_.]+/)
     .map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
     .join('[-_.]+');
-  const re = new RegExp(`^(${escaped}(?:\\[[^\\]]*\\])?)\\s*(==|>=)\\s*([^\\s;#,]+)`, 'im');
+  const re = new RegExp(
+    `^([ \\t]*${escaped}(?:\\[[^\\]]*\\])?)(?:[ \\t]*(==|>=)[ \\t]*([^\\s,;#]+)([^\\r\\n]*)|([ \\t]*(?:;[^#\\r\\n]*)?(?:#[^\\r\\n]*)?))(\\r?)$`,
+    'im',
+  );
   const m = text.match(re);
   if (!m) return { status: 'unmatched', text, changed: false };
-  const [, pkgWithExtras, op, currentVersion] = m;
-  if (major(currentVersion) !== major(patched)) {
-    return { status: 'major-upgrade', currentVersion, op, patched, text, changed: false };
+  const [, prefix, op, currentVer, pinnedRest, unpinnedRest, cr] = m;
+  const baselineVer = currentVer || options.currentVersion;
+  if (baselineVer && major(baselineVer) !== major(patched)) {
+    return { status: 'major-upgrade', currentVersion: baselineVer, op: op || '>=', patched, text, changed: false };
   }
-  if (compareVersions(currentVersion, patched) >= 0) {
-    return { status: 'patched', currentVersion, op, patched: currentVersion, text, changed: false };
+  if (currentVer && compareVersions(currentVer, patched) >= 0) {
+    return { status: 'patched', currentVersion: currentVer, op, patched: currentVer, text, changed: false };
   }
-  const updated = text.replace(re, `${pkgWithExtras}${op}${patched}`);
-  return { status: 'patched', currentVersion, op, patched, text: updated, changed: updated !== text };
+  if (op === '==' || op === '>=') {
+    const updated = text.replace(re, `${prefix}${op}${patched}${pinnedRest}${cr}`);
+    return { status: 'patched', currentVersion: currentVer, op, patched, text: updated, changed: updated !== text };
+  }
+  const suffix = unpinnedRest && unpinnedRest.trim() ? unpinnedRest : '';
+  const updated = text.replace(re, `${prefix}>=${patched}${suffix}${cr}`);
+  return { status: 'patched', currentVersion: baselineVer, op: '>=', patched, text: updated, changed: updated !== text };
+}
+
+// Applies non-breaking pip fixes to a requirements.txt string without running live pip-audit.
+export function patchPipRequirements(initialText, pipAlerts) {
+  let text = initialText;
+  const fixed = [];
+  const skipped = [];
+  for (const a of pipAlerts) {
+    const name = a.dependency.package.name;
+    const patched = a.security_vulnerability?.first_patched_version?.identifier || null;
+    const res = patchPipRequirement(text, name, patched, {
+      currentVersion: a.security_vulnerability?.current_version,
+    });
+    if (res.status === 'no-patch') {
+      skipped.push(`${describe(a)}: no patched version published yet`);
+      continue;
+    }
+    if (res.status === 'unmatched') {
+      skipped.push(`${describe(a)}: not a supported pin (\`==\`, \`>=\`, or unpinned) in manifest; needs a human`);
+      continue;
+    }
+    if (res.status === 'major-upgrade') {
+      skipped.push(`${describe(a)}: fix ${patched} is a major upgrade from ${res.currentVersion}; needs a human`);
+      continue;
+    }
+    if (!res.changed) continue;
+    text = res.text;
+    fixed.push(`${describe(a)} -> ${res.op}${res.patched}`);
+  }
+  return { text, fixed, skipped };
 }
 
 // Sorts attempted Python fixes into fixed / left for a human by what pip-audit reports after them.
@@ -358,13 +421,15 @@ export function remediatePipManifest({
   for (const a of mine) {
     const name = a.dependency.package.name;
     const patched = a.security_vulnerability?.first_patched_version?.identifier || null;
-    const res = patchPipRequirement(currentText, name, patched);
+    const res = patchPipRequirement(currentText, name, patched, {
+      currentVersion: a.security_vulnerability?.current_version,
+    });
     if (res.status === 'no-patch') {
       skipped.push(`${describe(a)}: no patched version published yet`);
       continue;
     }
     if (res.status === 'unmatched') {
-      skipped.push(`${describe(a)}: not a simple \`==\` pin or \`>=\` bound; needs a human`);
+      skipped.push(`${describe(a)}: not a supported pin (\`==\`, \`>=\`, or unpinned) in manifest; needs a human`);
       continue;
     }
     if (res.status === 'major-upgrade') {
@@ -404,8 +469,10 @@ export function unhandledAlerts(alerts, handledManifests) {
   return alerts.filter((a) => !handledManifests.has(a.dependency?.manifest_path));
 }
 
-export function main(alertsPath, reportPath) {
-  const alerts = loadAlerts(alertsPath);
+export function main(alertsPath, reportPath, pipAuditPath) {
+  const dependabotAlerts = loadAlerts(alertsPath);
+  const pipAuditAlerts = loadPipAuditAlerts(pipAuditPath);
+  const alerts = [...dependabotAlerts, ...pipAuditAlerts];
   const fixed = [];
   const skipped = [];
   const commandErrors = [];
@@ -476,10 +543,18 @@ export function main(alertsPath, reportPath) {
   for (const file of PIP_FILES) {
     if (!existsSync(file)) continue;
     handled.add(file);
-    const text = readFileSync(file, 'utf8');
-    const result = remediatePipManifest({ file, text, alerts });
-    fixed.push(...result.fixed);
-    skipped.push(...result.skipped);
+    const original = readFileSync(file, 'utf8');
+    if (pipAuditPath) {
+      const pipAlerts = alerts.filter((x) => x.dependency?.package?.ecosystem === 'pip' && x.dependency?.manifest_path === file);
+      const result = patchPipRequirements(original, pipAlerts);
+      fixed.push(...result.fixed);
+      skipped.push(...result.skipped);
+      if (result.text !== original) writeFileSync(file, result.text);
+    } else {
+      const result = remediatePipManifest({ file, text: original, alerts });
+      fixed.push(...result.fixed);
+      skipped.push(...result.skipped);
+    }
   }
 
   for (const a of unhandledAlerts(alerts, handled)) {
@@ -487,10 +562,16 @@ export function main(alertsPath, reportPath) {
   }
 
   const list = (items) => (items.length ? items.map((i) => `- ${i}`).join('\n') : '- none');
-  const report = [
+  const reportLines = [
     '## Nightly security fix',
     '',
-    `Open Dependabot alerts read: **${alerts.length}**`,
+    `Open Dependabot alerts read: **${dependabotAlerts.length}**`,
+  ];
+  if (pipAuditAlerts.length) {
+    reportLines.push(`Fallback pip-audit advisories read: **${pipAuditAlerts.length}**`);
+  }
+  const report = [
+    ...reportLines,
     '',
     '### Fixed (non-breaking)',
     list(fixed),
@@ -514,5 +595,5 @@ export function main(alertsPath, reportPath) {
 
 // Run only when executed directly, so tests can import the decision helpers.
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  main(process.argv[2], process.argv[3] || 'security-fix-report.md');
+  main(process.argv[2], process.argv[3] || 'security-fix-report.md', process.argv[4]);
 }

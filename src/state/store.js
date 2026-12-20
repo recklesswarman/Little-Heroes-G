@@ -1,4 +1,5 @@
 import { Sound } from '../audio/soundFacade.js';
+import { trackEventLazy, trackViewPageViewLazy, syncOnboardingRouteLazy } from '../services/analyticsLazy.js';
 import { HABIT_COINS, COINS } from '../utils/userCopy.js';
 import {
   resolveRouteEntry,
@@ -109,6 +110,28 @@ import { DEFAULT_COMPANION_PHRASES } from '../data/companionPhrasesData.js';
 import { getRexVoicePersona } from '../data/rexVoicePersonas.js';
 import { resolveSettingValue, validateSettingsPatch } from '../data/parentSettingsSchema.js';
 import { getCatalog, ensureCatalog, onCatalogRegistered } from './storeCatalogs.js';
+
+function recordJourneyCompletion(storeInstance, event) {
+  const jc = getCatalog('journeyCoordinator');
+  if (jc?.recordJourneyCompletion) return jc.recordJourneyCompletion(storeInstance, event);
+  ensureCatalog('journeyCoordinator')
+    .then((mod) => {
+      if (mod?.recordJourneyCompletion) {
+        mod.recordJourneyCompletion(storeInstance, event);
+        storeInstance.saveState();
+        storeInstance.notify();
+      }
+    })
+    .catch(() => {});
+  return null;
+}
+
+function isJourneyWaypointCompletedToday(storeInstance, waypointId, kidId, todayStr) {
+  const jc = getCatalog('journeyCoordinator');
+  return jc?.isJourneyWaypointCompletedToday
+    ? jc.isJourneyWaypointCompletedToday(storeInstance, waypointId, kidId, todayStr)
+    : false;
+}
 import {
   PICTURE_BOOK_SAVED_MAX,
   PICTURE_BOOK_RECENT_MAX,
@@ -3282,6 +3305,12 @@ class Store {
       Sound.click();
       this._persistViewState();
       this.notify();
+      if (
+        (this.state.isAuthenticated && this.state.isHouseholdConfigured) ||
+        ['dance_party', 'battle', 'adventures_map', 'fridge'].includes(targetView)
+      ) {
+        trackViewPageViewLazy(targetView);
+      }
       if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
         window.scrollTo({ top: 0, behavior: getScrollBehavior() });
       }
@@ -4347,6 +4376,12 @@ class Store {
     return getHouseholdDayFormatter(tz).format(d);
   }
 
+  isJourneyWaypointCompletedToday(waypointId, heroId = null) {
+    const kidId = heroId || this.state.selectedHero?.id || 'hero_1';
+    const todayStr = this.householdDayKey();
+    return isJourneyWaypointCompletedToday(this, waypointId, kidId, todayStr);
+  }
+
   // A habit or chore pays out at most once per household day per kid (alias
   // groups count as one). A parent's "Needs Redo" reopens it for that day.
   hasTaskPaidOutToday(taskId, heroId = null) {
@@ -4662,6 +4697,14 @@ class Store {
     this.addXP(finalXP);
     this.addPetSparks(currentHero.activePetId, sparksEarned);
     this.awardTaskCareSynergy(habit.id, 'habit');
+    recordJourneyCompletion(this, {
+      heroId,
+      kind: 'habit',
+      taskId: habit.id,
+      title: habit.title,
+      zone: 'Habit Islands',
+      boostExpedition: false
+    });
     this.checkAndAwardHabitBounties(habit.id, currentHero);
     Sound.coin();
     Sound.fanfare();
@@ -4831,6 +4874,14 @@ class Store {
     this.addXP(finalXP);
     this.addPetSparks(currentHero.activePetId, sparksEarned);
     this.awardTaskCareSynergy(task.id, 'task');
+    recordJourneyCompletion(this, {
+      heroId,
+      kind: 'task',
+      taskId: task.id,
+      title: task.title,
+      zone: 'Task Forest',
+      boostExpedition: false
+    });
     Sound.coin();
     Sound.fanfare();
     this.celebrate('confetti');
@@ -6336,6 +6387,18 @@ class Store {
     currentHero.coins += coins;
     this.addXP(xp);
     this.awardTaskCareSynergy(quest.id, 'ai_quest');
+    recordJourneyCompletion(this, {
+      heroId,
+      kind: 'ai_quest',
+      taskId: quest.id,
+      choreKey: quest.choreKey || null,
+      title: quest.title,
+      targetAction: quest.targetAction || '',
+      description: quest.description || '',
+      category: quest.category || '',
+      zone: 'AI Spark Quests',
+      boostExpedition: false
+    });
     Sound.coin();
     Sound.fanfare();
 
@@ -9872,6 +9935,15 @@ class Store {
       status: 'pending'
     });
 
+    recordJourneyCompletion(this, {
+      heroId: currentHero.id,
+      kind: 'learning',
+      taskId: gameId,
+      title: game.title,
+      zone: 'Adventure Learning Games',
+      boostExpedition: true
+    });
+
     this.logAction(
       `${currentHero.name} mastered ${game.realm || game.title} (${starsEarned}⭐)`,
       `+${totalCoins} Tokens 🪙 auto-issued, +${totalXP} XP, +${sparksEarned * 2} Training XP ⚡ for ${activePet.name} (${pendingPoints} Points ⭐ pending Parent Approval)`
@@ -11201,7 +11273,17 @@ class Store {
   }
 
   setHouseholdSetupStep(step) {
+    const previousStep = this.state.householdSetupStep || 'auth';
     this.state.householdSetupStep = step;
+    if (previousStep !== step) {
+      trackEventLazy('onboarding_step_changed', {
+        step,
+        previous_step: previousStep
+      });
+    }
+    if (step && step !== 'ready') {
+      syncOnboardingRouteLazy(step);
+    }
     this.notify();
   }
 
@@ -11467,6 +11549,7 @@ class Store {
     );
 
     const primaryChildName = createdHeroes[0]?.name || 'Hero';
+    const isVerifiedOwnerEmail = Boolean(ownerRecord.email && user?.emailVerified === true);
 
     this.state.household = {
       syncCode: randomCode,
@@ -11475,7 +11558,7 @@ class Store {
       lastSync: 'Cloud Connected',
       parents: [ownerRecord],
       parentUids: [ownerRecord.uid],
-      parentEmails: ownerRecord.email ? [ownerRecord.email] : [],
+      parentEmails: isVerifiedOwnerEmail ? [ownerRecord.email] : [],
       parentUser: user || ownerRecord,
       onboardingStage: 'first_quest'
     };
@@ -11603,6 +11686,15 @@ class Store {
       this.syncService.pushStateToCloud(true);
     }
 
+    trackEventLazy('onboarding_completed', {
+      step: 'ready',
+      previous_step: 'create',
+      method: 'create_household',
+      outcome: 'success',
+      view: 'dashboard'
+    });
+    trackViewPageViewLazy('dashboard');
+
     this.notify();
     return {
       success: true,
@@ -11619,6 +11711,12 @@ class Store {
   async joinExistingHousehold(syncCode, inviteToken = '') {
     const cleanCode = (syncCode || '').trim().replace(/\s+/g, '').toUpperCase();
     if (!cleanCode || cleanCode.length < 4) {
+      trackEventLazy('onboarding_join_failed', {
+        step: 'join',
+        method: 'sync_code',
+        outcome: 'error',
+        error_code: 'invalid_sync_code'
+      });
       return {
         success: false,
         code: 'INVALID_CODE',
@@ -11635,6 +11733,12 @@ class Store {
     }
 
     if (!this.syncService || typeof this.syncService.joinHousehold !== 'function') {
+      trackEventLazy('onboarding_join_failed', {
+        step: 'join',
+        method: 'sync_code',
+        outcome: 'error',
+        error_code: 'sync_service_unavailable'
+      });
       return {
         success: false,
         code: 'OFFLINE',
@@ -11644,6 +11748,12 @@ class Store {
 
     const joinRes = await this.syncService.joinHousehold(cleanCode, { requireExisting: true, inviteToken });
     if (!joinRes || joinRes.success !== true || joinRes.isNew === true) {
+      trackEventLazy('onboarding_join_failed', {
+        step: 'join',
+        method: 'sync_code',
+        outcome: 'error',
+        error_code: joinRes?.errorCode || joinRes?.code || 'household_not_found'
+      });
       return {
         success: false,
         code: joinRes?.code || ((joinRes?.notFound || joinRes?.isNew) ? 'NOT_FOUND' : 'JOIN_FAILED'),
@@ -11697,6 +11807,14 @@ class Store {
     }
 
     this.saveState(true);
+    trackEventLazy('onboarding_completed', {
+      step: 'ready',
+      previous_step: 'join',
+      method: 'sync_code',
+      outcome: 'success',
+      view: 'dashboard'
+    });
+    trackViewPageViewLazy('dashboard');
     this.notify();
     return { success: true, householdName: joinRes.householdName || this.state.household.name || cleanCode };
   }
@@ -15409,6 +15527,17 @@ class Store {
       this.syncHabitPetCare('brush_teeth', 'daily_routine');
     }
 
+    recordJourneyCompletion(this, {
+      heroId,
+      kind: 'waypoint',
+      waypointId: waypoint.id,
+      taskId: waypoint.choreKey,
+      choreKey: waypoint.choreKey,
+      title: waypoint.title,
+      zone: "Today's Path",
+      boostExpedition: true
+    });
+
     this.logAction(
       `${hero.name} completed '${waypoint.title}'`,
       `+${coinsToAward} Tokens 🪙 auto-issued. (${pendingPoints} Points ⭐ pending Parent Approval)`
@@ -16357,6 +16486,16 @@ class Store {
     const x = Math.trunc(Number(xp) || 0);
     const hero = this.getSelectedHero() || this.state.selectedHero;
     if (!hero) return null;
+    if (String(sourceKey || '').startsWith('world_')) {
+      recordJourneyCompletion(this, {
+        heroId: hero.id,
+        kind: 'learning',
+        taskId: sourceKey,
+        title: String(sourceKey).replace(/^world_(quiz|read_along)_/, '').replace(/_/g, ' '),
+        zone: 'Adventure Learning Games',
+        boostExpedition: true
+      });
+    }
     if (isLegacyLedger()) {
       if (c > 0) hero.coins = (Number(hero.coins) || 0) + c; // LEGACY_LEDGER
       if (x > 0) hero.xp = (Number(hero.xp) || 0) + x; // LEGACY_LEDGER
