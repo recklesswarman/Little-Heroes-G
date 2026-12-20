@@ -1142,10 +1142,32 @@ export async function requestAiSparkQuests({ loadService = () => import('../serv
   }
 }
 
+export function hasEquippedPetGear(state, hero) {
+  if (!hero) return false;
+  const petId = String(hero.activePetId || '1');
+  const activeEntry = state?.equippedPetGearMap?.[petId] || hero.equippedPetGearMap?.[petId];
+  if (activeEntry && typeof activeEntry === 'object' && Object.values(activeEntry).some(Boolean)) {
+    return true;
+  }
+  if (hero.equippedPetGearMap && typeof hero.equippedPetGearMap === 'object') {
+    return Object.values(hero.equippedPetGearMap).some(
+      (entry) => entry && typeof entry === 'object' && Object.values(entry).some(Boolean)
+    );
+  }
+  return false;
+}
+
 export function attachDashboardListeners() {
   clearSpeakingCardHighlight();
+  const dashState = store.getState();
   const isEasy = store.isEasyMode();
-  const currentHeroId = store.getState().selectedHero?.id;
+  const currentHeroId = dashState.selectedHero?.id;
+
+  // Load petGearStudio on demand after auth settles when the active hero has equipped pet gear
+  // so chore completion multipliers in getActivePetGearBuffs() stay accurate without delaying cold start.
+  if (dashState.isAuthReady && hasEquippedPetGear(dashState, dashState.selectedHero)) {
+    ensureCatalog('petGearStudio').catch(() => {});
+  }
 
   if (isEasy && lastSpokenHeroId !== currentHeroId) {
     lastSpokenHeroId = currentHeroId;
@@ -1499,15 +1521,16 @@ export function attachDashboardListeners() {
   // AI Spark Quests Generation, Completion & Voice Listeners (delegated to lazy journeyCoordinator)
   getCatalog('journeyCoordinator')?.attachDashboardAiQuestListeners?.(aiQuestListenerDeps);
 
-  // Chore Photo Proof Modal Triggers
+  // Chore Photo Proof Modal Triggers (routed through shared modalRegistry event bridge)
   const openChorePhotoProof = (item) => {
-    const loadModal = import('../components/ChorePhotoProofModal.js');
-    const loadCss = import.meta.env
-      ? import('../styles/chorePhotoProofModal.css').catch(() => {})
-      : Promise.resolve();
-    Promise.all([loadModal, loadCss])
-      .then(([{ chorePhotoProofModal }]) => chorePhotoProofModal.open(item))
-      .catch((err) => console.warn('Failed to open chore photo modal:', err));
+    const bridge = { item, handled: false };
+    window.dispatchEvent(new CustomEvent('open-chore-photo-proof', { detail: bridge }));
+    if (!bridge.handled) {
+      // Fallback for isolated view unit tests where main.js has not mounted initLazyModalEventBridges().
+      import('../components/ChorePhotoProofModal.js')
+        .then((m) => m.chorePhotoProofModal.open(item))
+        .catch((err) => console.warn('Failed to load ChorePhotoProofModal:', err));
+    }
   };
 
   document.querySelectorAll('.task-proof-btn').forEach((btn) => {

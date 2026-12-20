@@ -9,6 +9,13 @@ import {
 import { renderIcon } from '../utils/icon.js';
 import { announceStatus, renderTimingControls, syncTimingControls } from '../utils/ariaControls.js';
 import { createAdjustableTimer, resolveTimerDurationMs } from '../utils/adjustableTimer.js';
+import {
+  initModalDialogA11y,
+  captureOpenerForExternalModal,
+  modalDialogAttrs,
+  registerModalDismissHandler,
+  syncModalDialogA11y
+} from '../utils/modalDialogA11y.js';
 
 let activeParticles = [];
 let animFrameId = null;
@@ -147,6 +154,8 @@ let celebrationTimer = null;
 
 export function triggerInteractiveCelebration(particleCount = 50) {
   if (typeof document === 'undefined') return;
+  initModalDialogA11y();
+  const opener = captureOpenerForExternalModal();
   isOverlayActive = true;
   poppedStarsCount = 0;
 
@@ -163,6 +172,7 @@ export function triggerInteractiveCelebration(particleCount = 50) {
   if (!overlay) {
     overlay = document.createElement('div');
     overlay.id = 'interactive-celebration-container';
+    overlay.setAttribute('data-modal-backdrop', '');
     overlay.className = 'fixed inset-0 z-50 pointer-events-auto flex flex-col justify-between p-4 overflow-hidden animate-fade-in select-none';
     document.body.appendChild(overlay);
   }
@@ -186,44 +196,46 @@ export function triggerInteractiveCelebration(particleCount = 50) {
     : '';
 
   overlay.innerHTML = `
-    <!-- Top Pop Counter & Encouragement -->
-    <div class="flex flex-wrap items-center justify-between pointer-events-none z-10 max-w-2xl mx-auto w-full gap-2">
-      <div class="flex flex-wrap items-center gap-2">
-        <div class="bg-surface-container/90 backdrop-blur-md border-2 border-primary/50 px-3.5 py-2 rounded-2xl shadow-xl flex items-center gap-2">
-          <span class="text-xl animate-bounce" aria-hidden="true">✨</span>
-          <span class="font-headline text-xs sm:text-sm font-black text-primary">
-            Tap, Press Space, or Click Pop Star!
-          </span>
-          <span id="pop-counter-badge" class="bg-primary text-on-primary font-black text-xs px-2 py-0.5 rounded-full shadow-sm">
-            ${poppedStarsCount} Popped
-          </span>
+    <div ${modalDialogAttrs('interactive-celebration', 'interactive-celebration-title')} data-modal-initial-focus="dialog" class="relative w-full h-full flex flex-col justify-between">
+      <!-- Top Pop Counter & Encouragement -->
+      <div class="flex flex-wrap items-center justify-between pointer-events-none z-10 max-w-2xl mx-auto w-full gap-2">
+        <div class="flex flex-wrap items-center gap-2">
+          <div class="bg-surface-container/90 backdrop-blur-md border-2 border-primary/50 px-3.5 py-2 rounded-2xl shadow-xl flex items-center gap-2">
+            <span class="text-xl animate-bounce" aria-hidden="true">✨</span>
+            <h2 id="interactive-celebration-title" class="font-headline text-xs sm:text-sm font-black text-primary">
+              Tap, Press Space, or Click Pop Star!
+            </h2>
+            <span id="pop-counter-badge" class="bg-primary text-on-primary font-black text-xs px-2 py-0.5 rounded-full shadow-sm">
+              ${poppedStarsCount} Popped
+            </span>
+          </div>
+
+          ${initialSeconds !== null ? `
+            <!-- Timed Super Hero Celebration Countdown -->
+            <div class="bg-amber-400 text-amber-950 border-2 border-amber-300 font-headline text-xs sm:text-sm font-black px-3 py-2 rounded-2xl shadow-xl flex items-center gap-1">
+              ${renderIcon('timer', { className: 'text-sm' })}
+              <span id="celebration-timer-display">${initialSeconds}s</span>
+            </div>
+          ` : ''}
         </div>
 
-        ${initialSeconds !== null ? `
-          <!-- Timed Super Hero Celebration Countdown -->
-          <div class="bg-amber-400 text-amber-950 border-2 border-amber-300 font-headline text-xs sm:text-sm font-black px-3 py-2 rounded-2xl shadow-xl flex items-center gap-1">
-            ${renderIcon('timer', { className: 'text-sm' })}
-            <span id="celebration-timer-display">${initialSeconds}s</span>
-          </div>
-        ` : ''}
+        <div class="flex flex-wrap items-center gap-2 pointer-events-auto">
+          ${timingControlsHtml}
+          <button id="interactive-celebration-pop-btn" type="button" class="pointer-events-auto min-w-[44px] min-h-[44px] bg-emerald-500 hover:bg-emerald-400 text-[#09141e] font-headline text-xs sm:text-sm font-black px-4 py-2 rounded-xl border-2 border-cyan-300 chunky-btn-sm active:scale-95 shadow-lg focus-visible:ring-2 focus-visible:ring-cyan-400 cursor-pointer">
+            Pop Star ⭐
+          </button>
+          <button type="button" id="interactive-celebration-close-btn" class="pointer-events-auto min-w-[44px] min-h-[44px] bg-surface-container-highest hover:bg-surface-bright text-on-surface font-headline text-xs font-black px-4 py-2 rounded-xl border border-surface-bright chunky-btn-sm active:scale-95 shadow-sm focus-visible:ring-2 focus-visible:ring-cyan-400 cursor-pointer">
+            Done ✨
+          </button>
+        </div>
       </div>
 
-      <div class="flex flex-wrap items-center gap-2 pointer-events-auto">
-        ${timingControlsHtml}
-        <button id="interactive-celebration-pop-btn" type="button" class="pointer-events-auto min-w-[44px] min-h-[44px] bg-emerald-500 hover:bg-emerald-400 text-[#09141e] font-headline text-xs sm:text-sm font-black px-4 py-2 rounded-xl border-2 border-cyan-300 chunky-btn-sm active:scale-95 shadow-lg focus-visible:ring-2 focus-visible:ring-cyan-400 cursor-pointer">
-          Pop Star ⭐
-        </button>
-        <button type="button" id="interactive-celebration-close-btn" class="pointer-events-auto min-w-[44px] min-h-[44px] bg-surface-container-highest hover:bg-surface-bright text-on-surface font-headline text-xs font-black px-4 py-2 rounded-xl border border-surface-bright chunky-btn-sm active:scale-95 shadow-sm focus-visible:ring-2 focus-visible:ring-cyan-400 cursor-pointer">
-          Done ✨
-        </button>
-      </div>
+      <!-- Interactive Canvas Layer -->
+      <canvas id="interactive-celebration-canvas" tabindex="0" role="application" aria-label="Interactive celebration stars. Press Space or Enter to pop a glowing star, or Escape to close." class="absolute inset-0 w-full h-full cursor-pointer touch-none focus-visible:ring-2 focus-visible:ring-cyan-400"></canvas>
+
+      <!-- Floating pop popup layer -->
+      <div id="interactive-pop-floating-layer" class="absolute inset-0 pointer-events-none overflow-hidden"></div>
     </div>
-
-    <!-- Interactive Canvas Layer -->
-    <canvas id="interactive-celebration-canvas" tabindex="0" role="application" aria-label="Interactive celebration stars. Press Space or Enter to pop a glowing star, or Escape to close." class="absolute inset-0 w-full h-full cursor-pointer touch-none focus-visible:ring-2 focus-visible:ring-cyan-400"></canvas>
-
-    <!-- Floating pop popup layer -->
-    <div id="interactive-pop-floating-layer" class="absolute inset-0 pointer-events-none overflow-hidden"></div>
   `;
 
   canvas = document.getElementById('interactive-celebration-canvas');
@@ -244,6 +256,7 @@ export function triggerInteractiveCelebration(particleCount = 50) {
     attachParticleInteractionListeners();
     focusCanvasSafely(canvas);
   }
+  syncModalDialogA11y({ externalOpener: opener });
 
   // Announce celebration start milestone once (avoid announcing every 1s tick)
   if (initialSeconds !== null) {
@@ -550,4 +563,15 @@ export function closeInteractiveCelebration() {
   if (overlay) {
     overlay.remove();
   }
+  syncModalDialogA11y();
 }
+
+registerModalDismissHandler('interactive-celebration', () => {
+  if (!isOverlayActive) return false;
+  Sound.pop();
+  closeInteractiveCelebration();
+  if (store && store.getState().rewardModal) {
+    store.closeReward();
+  }
+  return true;
+});

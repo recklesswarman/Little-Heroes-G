@@ -26,6 +26,7 @@ import {
   syncLabelInName
 } from '../utils/ariaControls.js';
 import { battleMediaController } from '../services/battleMediaController.js';
+import { modalDialogAttrs, registerModalDismissHandler, syncModalDialogA11y } from '../utils/modalDialogA11y.js';
 
 let battleCanvasKeydownCleanup = null;
 
@@ -1021,9 +1022,9 @@ export function renderBattleView() {
       </div>
 
       <!-- ================= 9B. PRE-FLIGHT SENSOR READINESS OVERLAY ================= -->
-      <div id="battle-preflight-overlay" class="${isAwaitingPreflight ? '' : 'hidden'} absolute inset-0 z-40 bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-4 animate-fade-in">
+      <div id="battle-preflight-overlay" data-modal-backdrop class="${isAwaitingPreflight ? '' : 'hidden'} absolute inset-0 z-40 bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-4 animate-fade-in">
         <div id="battle-preflight-card-slot" class="w-full max-w-sm flex flex-col items-center gap-3">
-          ${isAwaitingPreflight ? renderBattlePreflightOverlayHtml() : ''}
+          ${isAwaitingPreflight ? renderBattlePreflightDialogHtml() : ''}
         </div>
       </div>
 
@@ -1077,8 +1078,8 @@ function renderVictoryModal(colState, selectedBoss) {
   const cleansedFallbackAvatar = currentBoss.cleansedAvatar || currentBoss.avatar || '✨';
 
   return `
-    <div id="colosseum-victory-modal" class="fixed inset-0 z-40 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4 animate-fade-in">
-      <div class="w-full max-w-sm bg-[#0b1320] border-4 border-emerald-400 rounded-3xl p-5 sm:p-6 shadow-[0_20px_50px_rgba(0,0,0,0.9)] flex flex-col items-center text-center relative overflow-hidden">
+    <div id="colosseum-victory-modal" data-modal-backdrop class="fixed inset-0 z-40 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4 animate-fade-in">
+      <div ${modalDialogAttrs('colosseum-victory', 'colosseum-victory-title')} class="w-full max-w-sm bg-[#0b1320] border-4 border-emerald-400 rounded-3xl p-5 sm:p-6 shadow-[0_20px_50px_rgba(0,0,0,0.9)] flex flex-col items-center text-center relative overflow-hidden">
         
         <!-- Transformed Cleansed Boss Hero Avatar with Animated Rainbow Aura -->
         <div class="relative mb-3 flex items-center justify-center">
@@ -1094,7 +1095,7 @@ function renderVictoryModal(colState, selectedBoss) {
           </div>
         </div>
 
-        <h2 class="font-headline font-black text-xl sm:text-2xl text-emerald-400 tracking-tight uppercase">
+        <h2 id="colosseum-victory-title" class="font-headline font-black text-xl sm:text-2xl text-emerald-400 tracking-tight uppercase">
           VILLAIN CLEANSED! 🎉
         </h2>
         <p class="font-headline font-bold text-xs text-slate-300 mt-1">
@@ -1193,8 +1194,8 @@ function renderDefeatModal(colState) {
   const info = colState.defeatInfo || { bossName: 'The Hygiene Boss', bossAvatar: '🍬' };
 
   return `
-    <div id="colosseum-defeat-modal" class="fixed inset-0 z-40 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4 animate-fade-in">
-      <div class="w-full max-w-sm bg-[#1a1207] border-4 border-amber-500 rounded-3xl p-5 sm:p-6 shadow-[0_20px_50px_rgba(0,0,0,0.9)] flex flex-col items-center text-center relative overflow-hidden">
+    <div id="colosseum-defeat-modal" data-modal-backdrop class="fixed inset-0 z-40 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4 animate-fade-in">
+      <div ${modalDialogAttrs('colosseum-defeat', 'colosseum-defeat-title')} class="w-full max-w-sm bg-[#1a1207] border-4 border-amber-500 rounded-3xl p-5 sm:p-6 shadow-[0_20px_50px_rgba(0,0,0,0.9)] flex flex-col items-center text-center relative overflow-hidden">
 
         <div class="relative mb-3 flex items-center justify-center">
           <div class="absolute -inset-3 rounded-full bg-amber-500/30 blur-md"></div>
@@ -1203,7 +1204,7 @@ function renderDefeatModal(colState) {
           </div>
         </div>
 
-        <h2 class="font-headline font-black text-xl sm:text-2xl text-amber-400 tracking-tight uppercase">
+        <h2 id="colosseum-defeat-title" class="font-headline font-black text-xl sm:text-2xl text-amber-400 tracking-tight uppercase">
           ${escapeHtml(info.bossName)} Escaped!
         </h2>
         <p class="font-headline font-bold text-xs text-slate-300 mt-1 mb-4">
@@ -1228,10 +1229,15 @@ function renderDefeatModal(colState) {
 // =========================================================================
 // PRE-FLIGHT SENSOR READINESS & HUD RECOVERY PANEL
 // =========================================================================
+function renderBattlePreflightDialogHtml() {
+  return `<div ${modalDialogAttrs('battle-preflight', 'battle-preflight-title')} class="w-full">${renderBattlePreflightOverlayHtml()}</div>`;
+}
+
 function renderBattlePreflightOverlayHtml() {
   if (preflightMode === 'primer') {
     return renderPermissionPrimerCard({
       id: 'battle-preflight-card',
+      titleId: 'battle-preflight-title',
       mode: 'primer',
       badgeEmoji: '🦖',
       title: 'Ready for Magic Mirror?',
@@ -1252,6 +1258,7 @@ function renderBattlePreflightOverlayHtml() {
   const copy = sensorErrorState || sensorPermissionService.getSensorErrorCopy(preflightMode, 'Camera');
   return renderPermissionPrimerCard({
     id: 'battle-preflight-card',
+    titleId: 'battle-preflight-title',
     mode: copy.kind,
     badgeIcon: 'shield',
     title: copy.title,
@@ -1306,13 +1313,14 @@ function updateBattlePreflightOverlay() {
   if (isAwaitingPreflight) {
     overlay.classList.remove('hidden');
     if (slot) {
-      slot.innerHTML = renderBattlePreflightOverlayHtml();
+      slot.innerHTML = renderBattlePreflightDialogHtml();
       bindBattlePreflightEvents();
     }
   } else {
     overlay.classList.add('hidden');
     if (slot) slot.innerHTML = '';
   }
+  syncModalDialogA11y();
 }
 
 function updateSensorRecoveryPanel() {
@@ -4322,6 +4330,42 @@ export function attachBattleListeners() {
       store.navigate('quest_map');
     });
   }
+
+  registerModalDismissHandler('battle-preflight', () => {
+    if (!isAwaitingPreflight) return false;
+    const quitBtn = document.getElementById('battle-quit-btn');
+    if (quitBtn) {
+      quitBtn.click();
+      return true;
+    }
+    isAwaitingPreflight = false;
+    updateBattlePreflightOverlay();
+    return true;
+  });
+
+  registerModalDismissHandler('colosseum-victory', () => {
+    const col = store.getBossColosseumState ? store.getBossColosseumState() : null;
+    if (!col?.isVictoryModalOpen) return false;
+    const visitHqBtn = document.getElementById('colosseum-visit-hq-btn');
+    if (visitHqBtn) {
+      visitHqBtn.click();
+      return true;
+    }
+    store.closeColosseumVictoryModal(false);
+    return true;
+  });
+
+  registerModalDismissHandler('colosseum-defeat', () => {
+    const col = store.getBossColosseumState ? store.getBossColosseumState() : null;
+    if (!col?.isDefeatModalOpen) return false;
+    const defeatReturnBtnEl = document.getElementById('colosseum-defeat-return-btn');
+    if (defeatReturnBtnEl) {
+      defeatReturnBtnEl.click();
+      return true;
+    }
+    store.closeColosseumDefeatModal(false);
+    return true;
+  });
 
   const playAgainBtn = document.getElementById('colosseum-play-again-btn');
   if (playAgainBtn) {

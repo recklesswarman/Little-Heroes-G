@@ -32,6 +32,7 @@ import { registerActiveCanvas } from '../utils/activeViewCanvasRegistry.js';
 import { Sound } from '../audio/sfx.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { renderIcon } from '../utils/icon.js';
+import { announceStatus, renderToggleButton, renderToggleGroup } from '../utils/ariaControls.js';
 
 // Module-level persistent workout session state
 let activeDuoCanvas = null;
@@ -59,6 +60,7 @@ let isVoiceEnabled = true;
 
 // Cadence Tracking
 let spokenTimelineSet = new Set();
+let lastAnnouncedPhase = '';
 
 export const DURATION_TIERS = {
   toddler: { duration: 30, label: '30s Toddler Hop', xp: 45, coins: 40, sparks: 10 },
@@ -239,24 +241,26 @@ export function renderDinoWorkoutView() {
         <div class="reflow-toolbar sm:w-auto sm:justify-end gap-2">
           
           <!-- Mode Tabs (Circuit vs Practice) -->
-          <div class="flex flex-wrap items-center bg-surface-container rounded-2xl p-1 border border-surface-container-highest max-w-full min-w-0 gap-1">
-            <button 
-              id="btn-mode-circuit"
-              class="px-3 py-1.5 min-h-[44px] min-w-[44px] rounded-xl font-headline font-black text-xs whitespace-nowrap transition-all flex items-center gap-1.5 ${sessionMode === 'circuit' ? 'bg-amber-400 text-slate-950 shadow-sm' : 'text-on-surface-variant hover:text-on-surface'} ${isSessionLocked ? 'opacity-60 cursor-not-allowed' : ''}"
-              ${isSessionLocked ? 'disabled' : ''}
-            >
-              ${renderIcon('route', { className: 'text-base' })}
-              <span>${circuitMinutes}-Min Circuit</span>
-            </button>
-            <button 
-              id="btn-mode-practice"
-              class="px-3 py-1.5 min-h-[44px] min-w-[44px] rounded-xl font-headline font-black text-xs whitespace-nowrap transition-all flex items-center gap-1.5 ${sessionMode === 'practice' ? 'bg-amber-400 text-slate-950 shadow-sm' : 'text-on-surface-variant hover:text-on-surface'} ${isSessionLocked ? 'opacity-60 cursor-not-allowed' : ''}"
-              ${isSessionLocked ? 'disabled' : ''}
-            >
-              ${renderIcon('sports_gymnastics', { className: 'text-base' })}
-              <span>Practice Move</span>
-            </button>
-          </div>
+          ${renderToggleGroup({
+            ariaLabel: 'Workout mode',
+            className: 'flex flex-wrap items-center bg-surface-container rounded-2xl p-1 border border-surface-container-highest max-w-full min-w-0 gap-1',
+            items: [
+              {
+                id: 'btn-mode-circuit',
+                pressed: sessionMode === 'circuit',
+                disabled: isSessionLocked,
+                className: `px-3 py-1.5 min-h-[44px] min-w-[44px] rounded-xl font-headline font-black text-xs whitespace-nowrap transition-all flex items-center gap-1.5 ${sessionMode === 'circuit' ? 'bg-amber-400 text-slate-950 shadow-sm' : 'text-on-surface-variant hover:text-on-surface'} ${isSessionLocked ? 'opacity-60 cursor-not-allowed' : ''}`,
+                content: `${renderIcon('route', { className: 'text-base' })}<span>${circuitMinutes}-Min Circuit</span>`
+              },
+              {
+                id: 'btn-mode-practice',
+                pressed: sessionMode === 'practice',
+                disabled: isSessionLocked,
+                className: `px-3 py-1.5 min-h-[44px] min-w-[44px] rounded-xl font-headline font-black text-xs whitespace-nowrap transition-all flex items-center gap-1.5 ${sessionMode === 'practice' ? 'bg-amber-400 text-slate-950 shadow-sm' : 'text-on-surface-variant hover:text-on-surface'} ${isSessionLocked ? 'opacity-60 cursor-not-allowed' : ''}`,
+                content: `${renderIcon('sports_gymnastics', { className: 'text-base' })}<span>Practice Move</span>`
+              }
+            ]
+          })}
 
           <div class="flex items-center gap-2 shrink-0">
             <!-- Music Toggle -->
@@ -300,12 +304,14 @@ export function renderDinoWorkoutView() {
             ${renderIcon('flag', { className: 'text-amber-400 text-sm' })}
             <span class="text-xs font-black uppercase text-amber-300 tracking-wider">Circuit: Move ${currentCircuitIndex + 1}/8</span>
           </div>
-          <div class="flex items-center gap-1.5 shrink-0">
+          <div class="flex items-center gap-1.5 shrink-0" role="group" aria-label="Circuit workout steps">
             ${DINO_WORKOUTS.map((w, idx) => {
               const isPast = idx < currentCircuitIndex;
               const isCurrent = idx === currentCircuitIndex;
+              const stepStatus = isPast ? ', completed' : isCurrent ? ', current move' : '';
               return `
                 <button 
+                  type="button"
                   class="circuit-step-dot w-8 h-8 rounded-xl font-headline font-black text-xs flex items-center justify-center transition-all ${
                     isPast 
                       ? 'bg-emerald-500 text-slate-950 shadow-xs' 
@@ -315,7 +321,9 @@ export function renderDinoWorkoutView() {
                   } ${isSessionLocked ? 'cursor-not-allowed' : ''}"
                   data-index="${idx}"
                   ${isSessionLocked ? 'disabled' : ''}
-                  title="Move ${idx + 1}: ${w.name}"
+                  ${isCurrent ? 'aria-current="step"' : ''}
+                  aria-label="Move ${idx + 1}: ${escapeHtml(w.name)}${stepStatus}"
+                  title="Move ${idx + 1}: ${escapeHtml(w.name)}"
                 >
                   ${isPast ? renderIcon('check', { className: 'text-base font-black' }) : idx + 1}
                 </button>
@@ -326,26 +334,23 @@ export function renderDinoWorkoutView() {
       ` : ''}
 
       <!-- Quick Practice Move Selector Carousel (Practice Mode Only) -->
-      ${sessionMode === 'practice' && workoutPhase === 'idle' ? `
-        <div class="max-w-3xl mx-auto w-full mb-3 flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none">
-          ${DINO_WORKOUTS.map(w => {
-            const isSelected = w.id === activeWorkoutId;
-            return `
-              <button 
-                class="practice-select-btn px-3 py-2 rounded-2xl font-headline font-black text-xs shrink-0 flex items-center gap-2 border-2 transition-all ${
-                  isSelected 
-                    ? 'bg-amber-400 text-slate-950 border-amber-300 shadow-md scale-105' 
-                    : 'bg-surface-container text-on-surface-variant border-surface-container-highest hover:text-on-surface'
-                }"
-                data-workout-id="${w.id}"
-              >
-                <span class="text-lg">${w.visualDemo}</span>
-                <span>${w.name}</span>
-              </button>
-            `;
-          }).join('')}
-        </div>
-      ` : ''}
+      ${sessionMode === 'practice' && workoutPhase === 'idle' ? renderToggleGroup({
+        ariaLabel: 'Practice workout moves',
+        className: 'max-w-3xl mx-auto w-full mb-3 flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none',
+        items: DINO_WORKOUTS.map((w) => {
+          const isSelected = w.id === activeWorkoutId;
+          return {
+            pressed: isSelected,
+            className: `practice-select-btn px-3 py-2 rounded-2xl font-headline font-black text-xs shrink-0 flex items-center gap-2 border-2 transition-all ${
+              isSelected
+                ? 'bg-amber-400 text-slate-950 border-amber-300 shadow-md scale-105'
+                : 'bg-surface-container text-on-surface-variant border-surface-container-highest hover:text-on-surface'
+            }`,
+            dataAttrs: { 'data-workout-id': w.id },
+            content: `<span class="text-lg" aria-hidden="true">${w.visualDemo}</span><span>${escapeHtml(w.name)}</span>`
+          };
+        })
+      }) : ''}
 
       <!-- Main Stage Container -->
       <div class="max-w-3xl mx-auto w-full bg-surface-container rounded-3xl p-4 sm:p-6 flex-1 flex flex-col items-center justify-between border-2 border-surface-container-highest shadow-2xl relative overflow-hidden">
@@ -414,24 +419,23 @@ export function renderDinoWorkoutView() {
             ${renderIcon('auto_awesome', { className: 'text-sm' })}
             <span>${escapeHtml(autoPaceLabel)}</span>
           </span>
-          <div class="flex flex-wrap items-center justify-center gap-1.5 sm:gap-2" role="group" aria-label="Workout Duration Tier">
-            ${Object.entries(DURATION_TIERS).map(([tierKey, tier]) => {
+          ${renderToggleGroup({
+            ariaLabel: 'Workout Duration Tier',
+            className: 'flex flex-wrap items-center justify-center gap-1.5 sm:gap-2',
+            items: Object.entries(DURATION_TIERS).map(([tierKey, tier]) => {
               const isSelected = selectedDurationTier === tierKey;
-              return `
-                <button 
-                  class="duration-tier-btn px-3.5 py-1.5 rounded-full font-headline font-black text-xs transition-all ${
-                    isSelected 
-                      ? 'bg-amber-400 text-slate-950 border-2 border-amber-300 shadow-sm' 
-                      : 'bg-surface-container-lowest text-on-surface-variant border border-surface-container-highest hover:bg-surface-container-high hover:text-on-surface'
-                  }"
-                  data-tier="${tierKey}"
-                  type="button"
-                >
-                  ${tier.label}
-                </button>
-              `;
-            }).join('')}
-          </div>
+              return {
+                pressed: isSelected,
+                className: `duration-tier-btn px-3.5 py-1.5 rounded-full font-headline font-black text-xs transition-all ${
+                  isSelected
+                    ? 'bg-amber-400 text-slate-950 border-2 border-amber-300 shadow-sm'
+                    : 'bg-surface-container-lowest text-on-surface-variant border border-surface-container-highest hover:bg-surface-container-high hover:text-on-surface'
+                }`,
+                dataAttrs: { 'data-tier': tierKey },
+                content: escapeHtml(tier.label)
+              };
+            })
+          })}
         </div>
 
         <!-- 3D SYNCHRONIZED DUO STAGE (Coach Dino on Left + Articulated Toddler Hero on Right) -->
@@ -503,13 +507,12 @@ export function renderDinoWorkoutView() {
 
           <!-- Toddler-Safe Controls (Pause / Resume / Restart / Next) -->
           <div class="flex items-center gap-3 mt-4">
-            <button 
-              id="btn-pause-resume"
-              class="px-5 py-2.5 rounded-2xl bg-surface-container-high hover:bg-surface-bright text-on-surface font-headline font-black text-xs uppercase tracking-wider border border-surface-container-highest flex items-center gap-1.5 shadow-sm active:scale-95"
-            >
-              ${renderIcon(isPaused ? 'play_arrow' : 'pause', { id: 'pause-resume-icon', className: 'text-lg' })}
-              <span id="pause-resume-text">${isPaused ? 'Resume' : 'Pause'}</span>
-            </button>
+            ${renderToggleButton({
+              id: 'btn-pause-resume',
+              pressed: isPaused,
+              className: 'px-5 py-2.5 rounded-2xl bg-surface-container-high hover:bg-surface-bright text-on-surface font-headline font-black text-xs uppercase tracking-wider border border-surface-container-highest flex items-center gap-1.5 shadow-sm active:scale-95',
+              content: `${renderIcon(isPaused ? 'play_arrow' : 'pause', { id: 'pause-resume-icon', className: 'text-lg' })}<span id="pause-resume-text">${isPaused ? 'Resume' : 'Pause'}</span>`
+            })}
             <button 
               id="btn-repeat-move"
               class="px-5 py-2.5 rounded-2xl bg-surface-container-high hover:bg-surface-bright text-on-surface font-headline font-black text-xs uppercase tracking-wider border border-surface-container-highest flex items-center gap-1.5 shadow-sm active:scale-95"
@@ -778,6 +781,8 @@ export function attachDinoWorkoutListeners() {
     btnPauseResume.addEventListener('click', () => {
       Sound.bloop();
       isPaused = !isPaused;
+      const livePauseBtn = document.getElementById('btn-pause-resume') || btnPauseResume;
+      livePauseBtn.setAttribute('aria-pressed', String(isPaused));
       const pauseResumeIcon = document.getElementById('pause-resume-icon');
       const pauseResumeText = document.getElementById('pause-resume-text');
       if (isPaused) {
@@ -785,6 +790,7 @@ export function attachDinoWorkoutListeners() {
         if (pauseResumeText) pauseResumeText.textContent = 'Resume';
         Sound.stopWorkoutBeat();
         if (activeDuoCanvas) activeDuoCanvas.pauseAnimation();
+        announceStatus('Workout paused.', { politeness: 'polite' });
       } else {
         if (pauseResumeIcon) pauseResumeIcon.textContent = 'pause';
         if (pauseResumeText) pauseResumeText.textContent = 'Pause';
@@ -793,6 +799,7 @@ export function attachDinoWorkoutListeners() {
           startWorkoutBeatLoop(currentWorkout);
         }
         if (activeDuoCanvas) activeDuoCanvas.resumeAnimation();
+        announceStatus('Workout resumed.', { politeness: 'polite' });
       }
     });
   }
@@ -805,10 +812,14 @@ export function attachDinoWorkoutListeners() {
       stopTimer();
       spokenTimelineSet.clear();
       isPaused = false;
+      const livePauseBtn = document.getElementById('btn-pause-resume');
+      if (livePauseBtn) livePauseBtn.setAttribute('aria-pressed', 'false');
       const pauseResumeIcon = document.getElementById('pause-resume-icon');
       const pauseResumeText = document.getElementById('pause-resume-text');
       if (pauseResumeIcon) pauseResumeIcon.textContent = 'pause';
       if (pauseResumeText) pauseResumeText.textContent = 'Pause';
+      const { workout: currentWorkout } = getCurrentWorkoutContext();
+      announceStatus(`Restarted ${currentWorkout.name}.`, { politeness: 'polite' });
       startActiveWorkoutTimer();
     });
   }
@@ -908,6 +919,7 @@ function startReadyCountdown() {
     readyDisplay.classList.remove('hidden');
     readyDisplay.textContent = readyCountdownValue;
   }
+  announceStatus(`Get ready for ${workout.name}! Starting in 3 seconds.`, { politeness: 'polite' });
 
   // Voice Intro: Announce move and form
   if (isVoiceEnabled) {
@@ -929,6 +941,7 @@ function startReadyCountdown() {
       readyCountdownValue = 'GO!';
       Sound.whistle ? Sound.whistle() : Sound.fanfare();
       if (liveReadyDisplay) liveReadyDisplay.textContent = readyCountdownValue;
+      announceStatus(`Go! ${workout.name} started.`, { politeness: 'polite' });
     } else {
       stopCountdownPhase();
       startActiveWorkoutTimer();
@@ -991,7 +1004,10 @@ function startActiveWorkoutTimer() {
   const progressBar = document.getElementById('workout-progress-bar');
   if (progressBar) progressBar.style.width = '100%';
   const phaseLabel = document.getElementById('workout-phase-label');
-  if (phaseLabel) phaseLabel.textContent = 'High Energy Interval';
+  lastAnnouncedPhase = 'High Energy Interval';
+  if (phaseLabel) phaseLabel.textContent = lastAnnouncedPhase;
+  const pauseResumeBtn = document.getElementById('btn-pause-resume');
+  if (pauseResumeBtn) pauseResumeBtn.setAttribute('aria-pressed', 'false');
   const pauseResumeIcon = document.getElementById('pause-resume-icon');
   if (pauseResumeIcon) pauseResumeIcon.textContent = 'pause';
   const pauseResumeText = document.getElementById('pause-resume-text');
@@ -1024,11 +1040,21 @@ function startActiveWorkoutTimer() {
     remainingTime--;
     const liveTimerDisplay = document.getElementById('workout-timer-display');
     if (liveTimerDisplay) liveTimerDisplay.textContent = `${remainingTime}s`;
+    const nextPhaseText = remainingTime > halfwaySec
+      ? 'High Energy Interval'
+      : (currentWorkout.hasHalfwaySideSwitch ? 'Switched Sides • Push to Finish!' : 'Home Stretch • Keep Moving!');
     const livePhaseLabel = document.getElementById('workout-phase-label');
     if (livePhaseLabel) {
-      livePhaseLabel.textContent = remainingTime > halfwaySec
-        ? 'High Energy Interval'
-        : (currentWorkout.hasHalfwaySideSwitch ? 'Switched Sides • Push to Finish!' : 'Home Stretch • Keep Moving!');
+      livePhaseLabel.textContent = nextPhaseText;
+    }
+    if (nextPhaseText !== lastAnnouncedPhase) {
+      lastAnnouncedPhase = nextPhaseText;
+      announceStatus(
+        currentWorkout.hasHalfwaySideSwitch
+          ? 'Halfway! Switch sides and push to finish!'
+          : 'Halfway! Home stretch, keep moving!',
+        { politeness: 'polite' }
+      );
     }
     if (activeDuoCanvas) {
       activeDuoCanvas.setTimeRemaining(remainingTime);
@@ -1075,7 +1101,7 @@ function handleMoveCompletion() {
   if (sessionMode === 'circuit') {
     if (currentCircuitIndex < DINO_WORKOUTS.length - 1) {
       // Start 10s Water Break before next circuit move!
-      startRestBreak();
+      startRestBreak(workout.name);
     } else {
       // Grand Circuit Completed!
       workoutPhase = 'circuit_complete';
@@ -1083,6 +1109,7 @@ function handleMoveCompletion() {
       if (activeControls) activeControls.classList.add('hidden');
       const btnFinishCircuit = document.getElementById('btn-finish-circuit');
       if (btnFinishCircuit) btnFinishCircuit.classList.remove('hidden');
+      announceStatus(`Grand Dino Circuit complete! All ${DINO_WORKOUTS.length} moves finished. Claim your trophy!`, { politeness: 'polite' });
       store.notify();
     }
   } else {
@@ -1092,12 +1119,13 @@ function handleMoveCompletion() {
     if (activeControls) activeControls.classList.add('hidden');
     const btnFinish = document.getElementById('btn-finish-workout');
     if (btnFinish) btnFinish.classList.remove('hidden');
+    announceStatus(`${workout.name} complete! Claim your rewards!`, { politeness: 'polite' });
     store.notify();
   }
 }
 
 // 10-Second Water Break Rest Intermission
-function startRestBreak() {
+function startRestBreak(completedMoveName = '') {
   const { coachPet } = getCurrentWorkoutContext();
   workoutPhase = 'rest_break';
   isPaused = false;
@@ -1111,6 +1139,13 @@ function startRestBreak() {
   if (restDisplay) restDisplay.classList.remove('hidden');
   if (restTimer) restTimer.textContent = restRemainingTime;
   syncLockedControlsState();
+
+  const nextMove = DINO_WORKOUTS[currentCircuitIndex + 1];
+  const prefix = completedMoveName ? `${completedMoveName} complete! ` : '';
+  const nextMoveSuffix = nextMove
+    ? ` Next up: Move ${currentCircuitIndex + 2} of ${DINO_WORKOUTS.length}, ${nextMove.name}.`
+    : '';
+  announceStatus(`${prefix}10-second water break! Take a sip of water and catch your breath.${nextMoveSuffix}`, { politeness: 'polite' });
 
   if (isVoiceEnabled) {
     try {
@@ -1197,6 +1232,7 @@ function resetWorkoutState() {
   remainingTime = tierDuration;
   totalDuration = tierDuration;
   spokenTimelineSet.clear();
+  lastAnnouncedPhase = '';
 }
 
 function teardownAndExit() {
