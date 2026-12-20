@@ -445,6 +445,9 @@ function copyTextToClipboard(text) {
 }
 let deletingKid = null;
 let isNewHouseholdModalOpen = false;
+let isCreatingNewHousehold = false;
+let newHouseholdDraftName = '';
+let newHouseholdError = '';
 let selectedAvatarUrl = KID_AVATARS[0].url;
 let activeParentInsights = null;
 let isLoadingInsights = false;
@@ -642,33 +645,7 @@ export function renderParentPortalView() {
   const setupStepCount = (!isPinConfigured ? 1 : 0) + (heroes.length <= 1 ? 1 : 0) + 1;
 
   return `
-    <div class="max-w-6xl mx-auto px-4 pt-4 pb-32 flex flex-col gap-6 animate-fade-in">
-      
-      <!-- Top Title & Navigation -->
-      <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 border-b-2 border-surface-container-highest pb-3 w-full min-w-0">
-        <div class="flex items-center gap-3 w-full min-w-0 sm:flex-1">
-          <div class="w-12 h-12 rounded-full bg-secondary text-on-secondary flex items-center justify-center text-2xl shadow-md shrink-0">
-            ${renderIcon('shield_person', { filled: true })}
-          </div>
-          <div class="min-w-0 flex-1 reflow-shrink">
-            <h1 class="font-headline text-2xl sm:text-3xl font-black text-secondary leading-tight break-words">Parent Admin Portal</h1>
-            <p class="text-xs text-on-surface-variant font-bold truncate">Household: ${escapeHtml(state.household.name)} • Code: ${escapeHtml(state.household.syncCode || 'not linked yet')}</p>
-          </div>
-        </div>
-
-        <!-- Header Action Buttons -->
-        <div class="flex items-center gap-2.5 flex-wrap">
-          <button id="admin-open-studio-header-btn" type="button" class="bg-surface-container hover:bg-surface-bright text-inverse-surface border border-surface-container-highest font-headline text-xs font-black px-4 py-2.5 rounded-full flex items-center gap-1.5 active:scale-95 shadow-xs min-h-[44px] transition-colors">
-            ${renderIcon('auto_awesome', { className: 'text-base text-secondary' })}
-            <span>Open 3D Studio</span>
-          </button>
-          <button id="admin-lock-exit-btn" type="button" class="bg-error/20 hover:bg-error/30 text-error border-2 border-error/40 font-headline text-xs font-black px-5 py-2.5 rounded-full flex items-center gap-1.5 chunky-btn-sm active:scale-95 shadow-xs min-h-[44px]" title="Lock Parent Dashboard and return to Kid Mode">
-            ${renderIcon('lock', { className: 'text-base' })}
-            <span>Lock &amp; Exit to Kids</span>
-          </button>
-        </div>
-      </div>
-
+    <div class="max-w-6xl mx-auto px-4 sm:px-6 pt-5 sm:pt-7 pb-16 flex flex-col gap-6 animate-fade-in">
       <!-- Five-Domain Navigation Bar (fits on one row at 1280px desktop without horizontal scrolling) -->
       <nav id="admin-tab-bar" aria-label="Parent Portal Sections" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
         ${domains
@@ -3560,6 +3537,9 @@ function renderDeleteKidModal() {
 
 function renderNewHouseholdModal() {
   if (!isNewHouseholdModalOpen) return '';
+  const state = store.getState();
+  const draftName = newHouseholdDraftName || state.household?.name || 'The Hero Family';
+  const heroCount = Array.isArray(state.heroes) ? state.heroes.length : 0;
   return `
     <div id="new-household-modal-backdrop" class="fixed inset-0 bg-[#09141e]/90 backdrop-blur-md z-50 flex items-center justify-center p-4 animate-fade-in select-none">
       <div class="bg-surface-container border-4 border-secondary rounded-4xl p-6 max-w-md w-full card-shadow-lg flex flex-col gap-4 animate-scale-up">
@@ -3569,28 +3549,38 @@ function renderNewHouseholdModal() {
             ${renderIcon('add_home', { className: 'text-secondary text-2xl' })}
             <h2 class="font-headline text-xl font-black text-inverse-surface">Create New Household</h2>
           </div>
-          ${renderIconButton({ icon: 'close', label: 'Close New Household Modal', id: 'new-household-close-btn', className: 'text-on-surface-variant hover:text-error text-2xl p-1' })}
+          ${renderIconButton({ icon: 'close', label: 'Close New Household Modal', id: 'new-household-close-btn', className: `text-on-surface-variant hover:text-error text-2xl p-1 ${isCreatingNewHousehold ? 'opacity-50 pointer-events-none' : ''}`, disabled: isCreatingNewHousehold })}
         </div>
 
         <div class="flex flex-col gap-3">
           <p class="text-xs text-on-surface-variant font-bold leading-relaxed">
-            Creating a new household will generate a brand new unique family cloud sync code so you can link all your family's devices cleanly.
+            Creating a new household generates a unique family cloud sync code while keeping your signed-in parent account and ${heroCount} local ${heroCount === 1 ? 'hero' : 'heroes'} intact.
           </p>
+
+          ${newHouseholdError ? `
+            <div id="new-household-error" role="alert" class="bg-rose-500/20 border border-rose-500/50 rounded-xl p-2.5 text-rose-200 text-xs font-bold flex items-start gap-2">
+              ${renderIcon('warning', { className: 'text-base text-rose-300 shrink-0 mt-0.5' })}
+              <span class="leading-snug">${escapeHtml(newHouseholdError)}</span>
+            </div>
+          ` : ''}
 
           ${renderFormField({
             id: 'new-household-name-input',
             label: 'Family Household Name',
             labelClass: 'block text-xs font-black text-on-surface-variant uppercase mb-1',
-            controlHtml: `<input type="text" id="new-household-name-input" placeholder="e.g. The Miller Family" value="The Hero Family" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-4 py-3 text-sm font-bold text-inverse-surface focus:border-secondary" />`
+            controlHtml: `<input type="text" id="new-household-name-input" placeholder="e.g. The Miller Family" value="${escapeHtml(draftName)}" ${isCreatingNewHousehold ? 'disabled' : ''} class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-4 py-3 text-sm font-bold text-inverse-surface focus:border-secondary ${isCreatingNewHousehold ? 'opacity-60' : ''}" />`
           })}
         </div>
 
         <div class="flex gap-2.5 pt-2 border-t border-surface-container-highest">
-          <button id="new-household-cancel-btn" class="flex-1 bg-surface-container-high hover:bg-surface-bright text-inverse-surface font-headline text-xs font-black py-3 rounded-xl border border-surface-container-highest chunky-btn-sm active:scale-95">
+          <button id="new-household-cancel-btn" type="button" ${isCreatingNewHousehold ? 'disabled' : ''} class="flex-1 bg-surface-container-high hover:bg-surface-bright text-inverse-surface font-headline text-xs font-black py-3 rounded-xl border border-surface-container-highest chunky-btn-sm active:scale-95 ${isCreatingNewHousehold ? 'opacity-60 pointer-events-none' : ''}">
             Cancel
           </button>
-          <button id="new-household-submit-btn" class="flex-1 bg-secondary text-on-secondary font-headline text-xs font-black py-3 rounded-xl chunky-btn border-secondary-container shadow-sm hover:brightness-110 active:scale-95">
-            Create Household
+          <button id="new-household-submit-btn" type="button" ${isCreatingNewHousehold ? 'disabled' : ''} class="flex-1 bg-secondary text-on-secondary font-headline text-xs font-black py-3 rounded-xl chunky-btn border-secondary-container shadow-sm hover:brightness-110 active:scale-95 flex items-center justify-center gap-1.5 ${isCreatingNewHousehold ? 'opacity-75 pointer-events-none' : ''}">
+            ${isCreatingNewHousehold
+              ? `${renderIcon('sync', { className: 'text-sm animate-spin' })} Creating &amp; Linking...`
+              : 'Create Household'
+            }
           </button>
         </div>
 
@@ -3624,13 +3614,6 @@ export function attachParentPortalListeners() {
     if (typeof window.forceAppHardRefresh === 'function') window.forceAppHardRefresh();
     else window.location.reload();
   });
-  const lockExitBtn = document.getElementById('admin-lock-exit-btn');
-  if (lockExitBtn) {
-    lockExitBtn.addEventListener('click', () => {
-      Sound.click();
-      store.lockParentSession();
-    });
-  }
 
   // Security & Biometric gate toggle settings
   document.querySelectorAll('.lock-option-toggle-btn').forEach((btn) => {
@@ -3948,14 +3931,6 @@ export function attachParentPortalListeners() {
       const fallback = setTimeout(openLive, 8000);
       speakCompanion(`Rex voice check with my ${persona.label} voice! Can you hear me?`, 'rex', openLive)
         .catch(openLive);
-    });
-  }
-
-  const openStudioFromHeader = document.getElementById('admin-open-studio-header-btn');
-  if (openStudioFromHeader) {
-    openStudioFromHeader.addEventListener('click', () => {
-      Sound.click();
-      store.navigate('parent_studio');
     });
   }
 
@@ -5208,6 +5183,9 @@ export function attachParentPortalListeners() {
   if (openNewHouseholdBtn) {
     openNewHouseholdBtn.addEventListener('click', () => {
       isNewHouseholdModalOpen = true;
+      isCreatingNewHousehold = false;
+      newHouseholdDraftName = store.getState().household?.name || 'The Hero Family';
+      newHouseholdError = '';
       Sound.click();
       store.notify();
     });
@@ -5216,7 +5194,9 @@ export function attachParentPortalListeners() {
   const closeNewHouseholdBtn = document.getElementById('new-household-close-btn');
   if (closeNewHouseholdBtn) {
     closeNewHouseholdBtn.addEventListener('click', () => {
+      if (isCreatingNewHousehold) return;
       isNewHouseholdModalOpen = false;
+      newHouseholdError = '';
       Sound.click();
       store.notify();
     });
@@ -5225,7 +5205,9 @@ export function attachParentPortalListeners() {
   const cancelNewHouseholdBtn = document.getElementById('new-household-cancel-btn');
   if (cancelNewHouseholdBtn) {
     cancelNewHouseholdBtn.addEventListener('click', () => {
+      if (isCreatingNewHousehold) return;
       isNewHouseholdModalOpen = false;
+      newHouseholdError = '';
       Sound.click();
       store.notify();
     });
@@ -5234,8 +5216,9 @@ export function attachParentPortalListeners() {
   const newHouseholdBackdrop = document.getElementById('new-household-modal-backdrop');
   if (newHouseholdBackdrop) {
     newHouseholdBackdrop.addEventListener('click', (e) => {
-      if (e.target === newHouseholdBackdrop) {
+      if (e.target === newHouseholdBackdrop && !isCreatingNewHousehold) {
         isNewHouseholdModalOpen = false;
+        newHouseholdError = '';
         store.notify();
       }
     });
@@ -5243,11 +5226,38 @@ export function attachParentPortalListeners() {
 
   const submitNewHouseholdBtn = document.getElementById('new-household-submit-btn');
   if (submitNewHouseholdBtn) {
-    submitNewHouseholdBtn.addEventListener('click', () => {
-      const name = document.getElementById('new-household-name-input')?.value;
-      store.createNewHousehold(name || 'The Hero Family');
-      isNewHouseholdModalOpen = false;
+    submitNewHouseholdBtn.addEventListener('click', async () => {
+      if (isCreatingNewHousehold) return;
+      const name = (document.getElementById('new-household-name-input')?.value || '').trim() || 'The Hero Family';
+      newHouseholdDraftName = name;
+      isCreatingNewHousehold = true;
+      newHouseholdError = '';
+      Sound.click();
       store.notify();
+
+      try {
+        const res = await store.createNewHousehold(name);
+        if (res?.persistentLinkError) {
+          newHouseholdError = `Household "${res.householdName}" created (${res.syncCode}), but cloud account linking failed: ${res.persistentLinkError}`;
+        } else {
+          isNewHouseholdModalOpen = false;
+          newHouseholdError = '';
+          if (res?.offline) {
+            store.showReward(
+              'Household Created Offline',
+              `"${res.householdName}" (${res.syncCode}) was created locally. Cloud linking will complete when you're back online.`,
+              0,
+              0
+            );
+          }
+        }
+      } catch (err) {
+        console.warn('Failed to create new household:', err);
+        newHouseholdError = err?.message || 'Could not create household right now. Please try again.';
+      } finally {
+        isCreatingNewHousehold = false;
+        store.notify();
+      }
     });
   }
 

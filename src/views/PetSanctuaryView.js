@@ -64,7 +64,16 @@ export function renderPetSanctuaryView() {
   const xpNeeded = petLevelData.xpNeededForNext || 100;
 
   const sanctuaryState = store.getPetSanctuaryState();
-  const bondState = store.getPetBondState(activePet.id);
+  const bondState = store.getPetBondState(activePet.id) || {};
+  const bondLevel = Math.max(1, Math.floor(safeNumber(bondState.level, 1)));
+  const bondXp = Math.max(0, safeNumber(bondState.currentXp, 0));
+  const bondXpNeeded = Math.max(0, safeNumber(bondState.xpNeededForNext, 0));
+  const bondPercent = bondXpNeeded > 0
+    ? Math.max(0, Math.min(100, Math.floor((bondXp / bondXpNeeded) * 100)))
+    : 100;
+  const bondXpLabel = bondXpNeeded > 0
+    ? `${bondXp}/${bondXpNeeded} XP`
+    : 'Max Level';
   const isPearly = store.getPearlyGleamStatus(activePet.id);
   const activeDrawer = sanctuaryState.activeDrawer; // null | 'feed' | 'bath' | 'wardrobe' | 'roster' | 'workout' | 'expedition'
   if (sanctuaryState.wardrobeCategory) {
@@ -150,15 +159,15 @@ export function renderPetSanctuaryView() {
       <div class="sm:hidden px-4 py-2 bg-surface-container-low border-b border-surface-container-highest flex items-center justify-between text-xs">
         <div class="flex items-center gap-1 text-secondary font-black">
           ${renderIcon('favorite', { className: 'text-base' })}
-          <span>Bond Lv.${bondState.level}</span>
+          <span>Bond Lv.${bondLevel}</span>
         </div>
         <div class="flex-1 mx-3 h-3 bg-surface-container-high rounded-full overflow-hidden border border-surface-container-highest">
           <div 
             class="h-full bg-linear-to-r from-secondary to-secondary-fixed rounded-full transition-all"
-            style="width: ${Math.min(100, (bondState.xp % 100))}%"
+            style="width: ${bondPercent}%"
           ></div>
         </div>
-        <span class="text-[10px] font-bold text-on-surface-variant">${bondState.xp % 100}/100 XP</span>
+        <span class="text-[10px] font-bold text-on-surface-variant">${bondXpLabel}</span>
       </div>
 
       <!-- ===================================================================== -->
