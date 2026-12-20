@@ -14,6 +14,7 @@ and pet companion interactions to produce:
   • Standout Strengths & Recommended Micro-Challenges for next week
   • Milestone Badges unlocked
 """
+
 from __future__ import annotations
 
 import json
@@ -101,24 +102,32 @@ def _sanitize_heroes(heroes: Optional[list[dict[str, Any]]]) -> list[dict[str, A
         reading_level = str(raw.get("readingLevel") or "early").strip().lower()
         if reading_level not in _ALLOWED_READING_LEVELS:
             reading_level = "early"
-        difficulty = str(raw.get("gameDifficulty") or raw.get("difficulty") or "medium").strip().lower()
+        difficulty = (
+            str(raw.get("gameDifficulty") or raw.get("difficulty") or "medium")
+            .strip()
+            .lower()
+        )
         if difficulty not in _ALLOWED_DIFFICULTIES:
             difficulty = "medium"
-        sanitized.append({
-            "name": _sanitize_text(raw.get("name"), 40) or "Little Hero",
-            "level": max(1, _safe_int(raw.get("level"), 1)),
-            "points": _safe_int(raw.get("points"), 0),
-            "coins": _safe_int(raw.get("coins"), 0),
-            "streak": _safe_int(raw.get("streak"), 0),
-            "gameDifficulty": difficulty,
-            "readingLevel": reading_level,
-            "interests": _sanitize_interests(raw.get("interests")),
-            "focusHabits": _sanitize_focus_habits(raw.get("focusHabits")),
-        })
+        sanitized.append(
+            {
+                "name": _sanitize_text(raw.get("name"), 40) or "Little Hero",
+                "level": max(1, _safe_int(raw.get("level"), 1)),
+                "points": _safe_int(raw.get("points"), 0),
+                "coins": _safe_int(raw.get("coins"), 0),
+                "streak": _safe_int(raw.get("streak"), 0),
+                "gameDifficulty": difficulty,
+                "readingLevel": reading_level,
+                "interests": _sanitize_interests(raw.get("interests")),
+                "focusHabits": _sanitize_focus_habits(raw.get("focusHabits")),
+            }
+        )
     return sanitized
 
 
-def _sanitize_metrics_summary(metrics_summary: Optional[dict[str, Any]]) -> dict[str, Any]:
+def _sanitize_metrics_summary(
+    metrics_summary: Optional[dict[str, Any]],
+) -> dict[str, Any]:
     raw = metrics_summary if isinstance(metrics_summary, dict) else {}
     subjects_raw = raw.get("uniqueSubjects")
     unique_subjects: list[str] = []
@@ -212,7 +221,10 @@ async def generate_developmental_report(
     heroes: Optional[list[dict[str, Any]]] = None,
 ) -> DevelopmentalReportResponse:
     """Synthesizes a 4-pillar developmental report via AGY."""
-    use_vertex = os.environ.get("USE_VERTEX", "false").lower() in ("true", "1") or not os.environ.get("GEMINI_API_KEY")
+    use_vertex = os.environ.get("USE_VERTEX", "false").lower() in (
+        "true",
+        "1",
+    ) or not os.environ.get("GEMINI_API_KEY")
     model_name = os.environ.get(
         "GEMINI_MODEL",
         "gemini-2.5-flash" if use_vertex else "gemini-3.8-flash",
@@ -220,7 +232,10 @@ async def generate_developmental_report(
     auth_kwargs = (
         {
             "vertex": True,
-            "project": os.environ.get("GOOGLE_CLOUD_PROJECT", os.environ.get("PROJECT_ID", "little-heroes-quest-8842")),
+            "project": os.environ.get(
+                "GOOGLE_CLOUD_PROJECT",
+                os.environ.get("PROJECT_ID", "little-heroes-quest-8842"),
+            ),
             "location": os.environ.get("GOOGLE_CLOUD_LOCATION", "us-central1"),
         }
         if use_vertex
@@ -286,7 +301,9 @@ Please synthesize the 4-Pillar Developmental Growth Report for this family, incl
                 latency_ms=latency_ms,
                 budget_exceeded=budget_exceeded,
                 fallback_used=True,
-                outcome="budget_exceeded" if budget_exceeded else "empty_structured_output",
+                outcome="budget_exceeded"
+                if budget_exceeded
+                else "empty_structured_output",
                 target_logger=logger,
             )
             usage_logged = True
@@ -314,4 +331,6 @@ Please synthesize the 4-Pillar Developmental Growth Report for this family, incl
             "ParentIntelligence agent unavailable",
             extra={"event": "parent_intelligence_unavailable", "error": str(exc)[:300]},
         )
-        raise AgentUnavailableError(f"ParentIntelligence agent unavailable: {exc}") from exc
+        raise AgentUnavailableError(
+            f"ParentIntelligence agent unavailable: {exc}"
+        ) from exc
