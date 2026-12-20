@@ -629,7 +629,7 @@ const OFFLINE_QUEST_TEMPLATES = [
     phases: ['morning'],
     matchTokens: ['make bed', 'make_bed', 'bed', 'wake up', 'wp_wake_up'],
     toddlerTitle: (f, pet) => `${f.prefix} Blanket Pull with ${pet}`,
-    kidTitle: (f, pet) => `${f.prefix} Basecamp Bed Reset`,
+    kidTitle: (f) => `${f.prefix} Basecamp Bed Reset`,
     toddlerDesc: (pet) => `Pull your blanket up nice and flat so ${pet} has a cozy launchpad!`,
     kidDesc: (pet) => `Straighten your pillow and blanket to launch ${pet}'s morning trail!`,
     targetAction: 'Make bed',
@@ -676,7 +676,7 @@ const OFFLINE_QUEST_TEMPLATES = [
     key: 'clean_room',
     phases: ['afternoon', 'evening', 'morning'],
     matchTokens: ['toy', 'tidy', 'clean', 'clean_room', 'clean_toys', 'wp_tidy_room'],
-    toddlerTitle: (f, pet) => `5-Toy ${f.prefix} Rescue`,
+    toddlerTitle: (f) => `5-Toy ${f.prefix} Rescue`,
     kidTitle: (f, pet) => `Loot Stash Tidy Sprint with ${pet}`,
     toddlerDesc: (pet) => `Put 5 toys back into their bin before ${pet} finishes counting to ten!`,
     kidDesc: (pet) => `Clear and organize your play area so ${pet} has room to explore!`,
@@ -693,7 +693,7 @@ const OFFLINE_QUEST_TEMPLATES = [
     phases: ['afternoon', 'evening'],
     matchTokens: ['read', 'book', 'homework', 'learn', 'letter', 'math', 'wp_homework'],
     toddlerTitle: (f, pet) => `Picture Book Safari with ${pet}`,
-    kidTitle: (f, pet) => `Scholar Forge Reading Quest`,
+    kidTitle: () => `Scholar Forge Reading Quest`,
     toddlerDesc: (pet) => `Open a favorite picture book and point out 3 cool things to ${pet}!`,
     kidDesc: (pet) => `Read for 10 minutes or complete a learning lab challenge with ${pet}!`,
     targetAction: 'Read or practice learning',
@@ -708,7 +708,7 @@ const OFFLINE_QUEST_TEMPLATES = [
     key: 'exercise',
     phases: ['afternoon', 'evening', 'morning'],
     matchTokens: ['exercise', 'workout', 'stomp', 'jump', 'stretch', 'move', 'wp_workout'],
-    toddlerTitle: (f, pet) => `${f.prefix} Wiggle & Stomp`,
+    toddlerTitle: (f) => `${f.prefix} Wiggle & Stomp`,
     kidTitle: (f, pet) => `Hero Movement Circuit with ${pet}`,
     toddlerDesc: (pet, f) => `Do 5 big ${f.verb}s and stretch your arms to the sky with ${pet}!`,
     kidDesc: (pet) => `Complete 10 jumping jacks and a superhero stretch to energize ${pet}!`,
@@ -724,8 +724,8 @@ const OFFLINE_QUEST_TEMPLATES = [
     key: 'kindness',
     phases: ['morning', 'afternoon', 'evening'],
     matchTokens: ['kind', 'share', 'help', 'thank', 'hug', 'gentle'],
-    toddlerTitle: (f, pet) => `Hero High-Five & Kind Words`,
-    kidTitle: (f, pet) => `Kindness Beacon Helper`,
+    toddlerTitle: () => `Hero High-Five & Kind Words`,
+    kidTitle: () => `Kindness Beacon Helper`,
     toddlerDesc: (pet) => `Give someone a big smile or say thank you to make ${pet} beam!`,
     kidDesc: (pet) => `Do one helpful act for a family member to light up ${pet}'s beacon!`,
     targetAction: 'Practice kindness',
@@ -740,10 +740,10 @@ const OFFLINE_QUEST_TEMPLATES = [
     key: 'brush_teeth_pm',
     phases: ['evening', 'bedtime'],
     matchTokens: ['brush_teeth_pm', 'bedtime_brush', 'night brush', 'wp_night_teeth'],
-    toddlerTitle: (f, pet) => `Starlight Sparkle Brush`,
-    kidTitle: (f, pet) => `Sugar Fortress Night Shield`,
+    toddlerTitle: () => `Starlight Sparkle Brush`,
+    kidTitle: () => `Sugar Fortress Night Shield`,
     toddlerDesc: (pet) => `Brush away today's sugar bugs so ${pet} can guard your dreams!`,
-    kidDesc: (pet) => `Complete your evening brush to unlock the Crystal Peak summit!`,
+    kidDesc: () => `Complete your evening brush to unlock the Crystal Peak summit!`,
     targetAction: 'Night brush',
     category: 'bedtime',
     timeWindow: 'Bedtime',
@@ -757,9 +757,9 @@ const OFFLINE_QUEST_TEMPLATES = [
     phases: ['bedtime', 'evening'],
     matchTokens: ['sleep', 'bedtime', 'pajama', 'sleep_on_time', 'wp_bedtime'],
     toddlerTitle: (f, pet) => `Cozy Pajama Snuggle with ${pet}`,
-    kidTitle: (f, pet) => `Starlight Wind-Down Ready`,
+    kidTitle: () => `Starlight Wind-Down Ready`,
     toddlerDesc: (pet) => `Put on cozy pajamas and pick tonight's bedtime story with ${pet}!`,
-    kidDesc: (pet) => `Get into pajamas, dim the lights, and open tonight's bedtime adventure!`,
+    kidDesc: () => `Get into pajamas, dim the lights, and open tonight's bedtime adventure!`,
     targetAction: 'Bedtime wind-down',
     category: 'bedtime',
     timeWindow: 'Bedtime',
@@ -909,7 +909,7 @@ export function getDailyJourneySnapshot(storeOrState, options = {}) {
     return true;
   }) || null;
 
-  let nextAdventure = null;
+  let nextAdventure;
 
   if (nextPhaseWaypoint) {
     const biome = getBiomeForPhase(nextPhaseWaypoint.category);

@@ -416,7 +416,7 @@ function renderSecuritySection({ settings, enrolledPasskeys = [], enrolledPasske
   `;
 }
 
-function renderKidsSection({ heroes }) {
+function renderKidsSection({ heroes, settings }) {
   return `
           <!-- Mini Games Difficulty Configuration Individually for Each Kid -->
           <div class="bg-surface-container rounded-3xl p-6 border-2 border-secondary-container card-shadow flex flex-col gap-5">

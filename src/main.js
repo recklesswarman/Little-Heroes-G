@@ -954,7 +954,7 @@ function resolveOnboardingStepFromUrl() {
   let rawHash = (window.location.hash || '').toLowerCase();
   try {
     rawHash = decodeURIComponent(rawHash);
-  } catch {}
+  } catch { /* ignore */ }
   rawHash = rawHash.replace(/^#+/, '').replace(/^\/+/, '');
   const hash = rawHash.split('?')[0].split('&')[0].split('#')[0].replace(/\/+$/, '');
   if (hash === 'onboarding/auth') return 'auth';
