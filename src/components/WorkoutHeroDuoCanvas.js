@@ -24,20 +24,9 @@
  * 6. Zero pink/purple palette (Electric Cyan, Emerald Green, Solar Amber, Midnight Slate)
  */
 
-import { getPetById, PETS_DATABASE } from '../data/petsData.js';
-
-// Preload Pet 3D Toy Figurine Sprites
-const PET_IMG_CACHE = new Map();
-function getOrLoadPetImage(src) {
-  if (!src) return null;
-  let img = PET_IMG_CACHE.get(src);
-  if (!img) {
-    img = new Image();
-    img.src = src;
-    PET_IMG_CACHE.set(src, img);
-  }
-  return img;
-}
+import { PETS_DATABASE } from '../data/petsData.js';
+import { resolveUnifiedPet, sanitizeHexColor } from '../state/petProfileResolver.js';
+import { createPetSpriteCache } from '../utils/petCanvasRendering.js';
 
 export class WorkoutHeroDuoCanvas {
   constructor(container, options = {}) {
@@ -45,6 +34,9 @@ export class WorkoutHeroDuoCanvas {
     this.options = options;
     this.workoutId = options.workoutId || 'velociraptor_run';
     this.coachId = String(options.coachId || '2');
+    this.petSpriteCache = createPetSpriteCache(
+      typeof options.createImage === 'function' ? { createImage: options.createImage } : undefined
+    );
 
     this.width = 640;
     this.height = 360;
@@ -388,8 +380,10 @@ export class WorkoutHeroDuoCanvas {
    * Render the 3D Dinosaur Coach with matching movement kinematics
    */
   renderDinoCoach(ctx, x, floorY) {
-    const coach = getPetById(this.coachId) || PETS_DATABASE[0];
-    const img = getOrLoadPetImage(coach.avatar || `assets/pets/${coach.key || 'rex'}.webp`);
+    const coach = resolveUnifiedPet(this.coachId) || PETS_DATABASE[0];
+    const img = coach.isCustom
+      ? this.petSpriteCache.getReadySprite(coach.id, coach.key || 'rex', coach.avatar || '')
+      : this.petSpriteCache.getReadySprite(coach.id, coach.key || 'rex');
     const progress = this.clock * (this.tempoBpm / 60) * Math.PI * 2;
 
     ctx.save();
@@ -487,18 +481,18 @@ export class WorkoutHeroDuoCanvas {
 
     // Render Dino Toy Figurine Image
     const imgSize = 138;
-    if (img && img.complete && img.naturalWidth > 0) {
+    if (img) {
       ctx.drawImage(img, -imgSize / 2, -imgSize + 14, imgSize, imgSize);
     } else {
       // High-resolution procedural dino placeholder
-      ctx.fillStyle = coach.color || '#2ecc71';
+      ctx.fillStyle = sanitizeHexColor(coach.color || coach.primaryColor, '#2ecc71');
       ctx.beginPath();
       ctx.arc(0, -imgSize * 0.45, 42, 0, Math.PI * 2);
       ctx.fill();
       ctx.fillStyle = '#ffffff';
       ctx.font = '34px sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillText(coach.emoji || '🦖', 0, -imgSize * 0.35);
+      ctx.fillText(coach.emoji || (coach.isCustom ? '🐾' : '🦖'), 0, -imgSize * 0.35);
     }
 
     ctx.restore();
