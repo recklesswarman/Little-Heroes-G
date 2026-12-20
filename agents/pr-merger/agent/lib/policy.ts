@@ -129,13 +129,12 @@ export const HOLDBACK_EXACT_PATHS = new Set([
   "apphosting.yaml",
 ]);
 
-export const HOLDBACK_PREFIXES = [
-  "functions/",
-  "functions-ledger/",
-  ".github/workflows/",
-  "server/",
-  "cloudflare-worker/",
-];
+/**
+ * Narrowed per maintainer policy: CI-green PRs in `functions/`, `functions-ledger/`,
+ * `.github/workflows/`, `server/`, and `cloudflare-worker/` are allowed to merge
+ * automatically unless they touch rules/apphosting, billing/secrets, or major bumps.
+ */
+export const HOLDBACK_PREFIXES: string[] = [];
 
 const SECRET_OR_BILLING_PATH_RE =
   /(?:^|\/)(?:\.env(?:\.|$)|.*secret.*|.*credential.*|.*billing.*|.*payment.*|.*stripe.*|.*auth.*service.*|firebase-adminsdk.*\.json$)/i;

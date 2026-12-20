@@ -79,7 +79,6 @@ function allGreenChecks(): CheckRunLike[] {
     changedFiles: ["functions/package.json"],
   });
   assert.equal(h2.hold, true);
-  assert.ok(h2.reasons.some((r) => r.includes("functions/")));
   assert.ok(h2.reasons.some((r) => r.includes("2.x -> 3.x")));
 
   const h3 = evaluateHoldback({
@@ -92,12 +91,19 @@ function allGreenChecks(): CheckRunLike[] {
   assert.ok(h3.reasons.some((r) => r.includes("foo")));
 
   const h4 = evaluateHoldback({
-    title: "Reviewed workflow change",
+    title: "Reviewed rules change",
     labels: [AGENT_LABELS.overrideApprove],
-    changedFiles: [".github/workflows/ci.yml"],
+    changedFiles: ["firestore.rules"],
   });
   assert.equal(h4.hold, false);
   assert.equal(h4.overridden, true);
+
+  const hWorkflow = evaluateHoldback({
+    title: "Safe workflow timeout tweak",
+    labels: ["ci-deploy"],
+    changedFiles: [".github/workflows/ci.yml"],
+  });
+  assert.equal(hWorkflow.hold, false);
 
   const h5 = evaluateHoldback({
     title: "Safe Stitch UI fix",
