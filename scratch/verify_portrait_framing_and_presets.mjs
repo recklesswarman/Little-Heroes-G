@@ -104,10 +104,11 @@ check('5. KID_AVATARS[0..2] point to clean local SVG assets and legacy checkerbo
   }
 
   const legacyUrls = Object.keys(LEGACY_HERO_AVATAR_URL_MAP);
-  assert.equal(legacyUrls.length, 3, 'tracks all 3 legacy checkerboard URLs');
+  assert.equal(legacyUrls.length, 4, 'tracks all 4 legacy checkerboard URLs (3 external + local webp)');
   assert.equal(migrateLegacyHeroAvatarUrl(legacyUrls[0]), 'assets/avatars/dragon-explorer.svg');
   assert.equal(migrateLegacyHeroAvatarUrl(legacyUrls[1]), 'assets/avatars/cyber-scout.svg');
   assert.equal(migrateLegacyHeroAvatarUrl(legacyUrls[2]), 'assets/avatars/super-pup.svg');
+  assert.equal(migrateLegacyHeroAvatarUrl('assets/avatars/dragon-explorer.webp'), 'assets/avatars/dragon-explorer.svg');
 
   // Verify loadState migrates legacy saved heroes while preserving name, level, and activePetId
   const savedPayload = {

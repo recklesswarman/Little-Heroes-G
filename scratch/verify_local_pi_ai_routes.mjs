@@ -60,11 +60,19 @@ await test('status reports each service from its health probe', async () => {
     env: PI_ENV,
     fetchImpl: async (url) => {
       if (url.startsWith('http://pi:8178')) throw new Error('down');
+      if (url.endsWith('/health')) return okResponse({ kokoro: true, moonshine: true, ffmpeg: true });
       return okResponse('{}');
     }
   });
   const res = mockRes(); await h.handleStatus({ socket: LAN }, res);
-  assert.deepEqual(res.body, { tts: true, stt: false });
+  assert.equal(res.statusCode, 200);
+  assert.equal(res.body.tts, true);
+  assert.equal(res.body.stt, false);
+  assert.equal(res.body.kokoro, true);
+  assert.equal(res.body.moonshine, true);
+  assert.equal(res.body.piper.ok, true);
+  assert.equal(res.body.whisper.ok, false);
+  assert.equal(res.body.storyAudio.queueDepth, 0);
 });
 
 await test('TTS forwards text to Piper /synthesize and returns WAV', async () => {
@@ -136,7 +144,9 @@ await test('requests from outside the family network are refused, even with a sp
   const tts = mockRes(); await h.handleTts({ socket: outside, headers: xff, body: { text: 'hi' } }, tts);
   const st = mockRes(); await h.handleStatus({ socket: outside, headers: xff }, st);
   assert.equal(tts.statusCode, 403);
-  assert.deepEqual(st.body, { tts: false, stt: false });
+  assert.equal(st.statusCode, 403);
+  assert.equal(st.body.tts, false);
+  assert.equal(st.body.stt, false);
 });
 
 await test('requests relayed through a Cloudflare Tunnel are refused even from 127.0.0.1', async () => {
