@@ -155,7 +155,9 @@ node scratch/verify_cloudflare_worker_origin.mjs
 
 ## Firebase Functions Deploy Checks
 
-- `.github/workflows/firebase-functions-deploy.yml` runs lint, build and `npm test` for both `functions/` and `functions-ledger/` **before** it authenticates to Google Cloud or deploys, so a failing unit test stops the deploy. These tests use no secrets.
+- `.github/workflows/firebase-functions-deploy.yml` splits verification and deployment into two read-only-token jobs (`verify` → `deploy`) and includes itself in `on.push.paths`, with concurrency scoped to `firebase-functions-${{ github.ref }}` (`cancel-in-progress: false`):
+  - **`verify`** runs lint, build, and `npm test` for both `functions/` and `functions-ledger/`, plus Java 21 setup and the full Firestore rules/ledger emulator suite (15 scripts) and Storage rules emulator suite (`scratch/verify_storage_rules_emulator.mjs`), **without** accessing `FIREBASE_SERVICE_ACCOUNT` or authenticating to Google Cloud. A failing unit or emulator check stops the workflow before deployment.
+  - **`deploy`** (`needs: verify`, `environment: firebase-production`) is gated to `github.ref == 'refs/heads/main'` on `push` or `workflow_dispatch`. Manual dispatches from non-`main` branches run `verify` only and skip `deploy`, so production is never mutated from a feature branch.
 - After the deploy it runs read-only smoke checks and fails the workflow if either is wrong: `GET https://us-central1-little-heroes-quest-8842.cloudfunctions.net/api/health` must return HTTP 200 with `"status": "ok"`, and an unauthenticated `POST` to the `ledger` callable must be rejected with HTTP 401 or 403. Neither spends Gemini quota or writes to Firestore.
 - Local equivalent: `curl -sS https://us-central1-little-heroes-quest-8842.cloudfunctions.net/api/health` and `curl -sS -X POST -H 'Content-Type: application/json' -d '{"data":{}}' https://us-central1-little-heroes-quest-8842.cloudfunctions.net/ledger`.
 
