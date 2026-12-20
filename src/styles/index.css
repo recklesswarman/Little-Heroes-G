@@ -4,11 +4,14 @@
 @source '../../index.html';
 @source '../main.js';
 @source '../views/DashboardView.js';
+@source '../services/journeyCoordinator.js';
 @source '../views/viewRegistry.js';
 @source '../components/AppShell.js';
 @source '../components/TopHeader.js';
 @source '../components/BottomNav.js';
 @source '../components/liveRexShell.js';
+@source '../components/PreviewOverlay.js';
+@source '../components/UpdateReadyPrompt.js';
 @source '../utils/icon.js';
 @source '../utils/liveAnnouncer.js';
 @source '../utils/ariaControls.js';

@@ -78,7 +78,7 @@ npm run build
 (cd functions && npm ci && npm run lint && npm run build && npm test)
 ```
 
-`npm test` in `functions/` runs `test/updateCompanionSettings.test.mjs`, `test/petCompanion.test.mjs`, `test/verifyChoreSubmission.test.mjs`, and `scratch/verify_subagents_auth_cooldown.mjs` against an in-memory Firestore; it needs no secrets or emulator.
+`npm test` in `functions/` runs `test/updateCompanionSettings.test.mjs`, `test/petCompanion.test.mjs`, `test/verifyChoreSubmission.test.mjs`, `test/securityLogging.test.mjs`, and `scratch/verify_subagents_auth_cooldown.mjs` against an in-memory Firestore; it needs no secrets or emulator.
 
 ### 4. Firebase Ledger Functions (`functions-ledger`)
 ```bash
@@ -97,6 +97,8 @@ npx --no-install firebase emulators:exec --only firestore,storage --project litt
 ```
 
 Every test that uses `firebase-admin` or `@firebase/rules-unit-testing` imports `scratch/_require_firestore_emulator.mjs` as its **first** import. It stops the test unless `FIRESTORE_EMULATOR_HOST` points at a local emulator (`emulators:exec` sets it). Without it, a machine with Google Cloud application-default credentials would let these tests write into the live `little-heroes-quest-8842` project. Always run them through `emulators:exec` as above, and add the same first import to any new emulator test; `scratch/verify_emulator_guard.mjs` (part of `npm test`) fails if one is missing.
+
+A browser on `localhost`/`127.0.0.1`, or one driven by automation (`navigator.webdriver`), is wired offline the same way, so local previews and browser tests never create accounts or households in the live project; start the dev server with `VITE_USE_PRODUCTION_FIREBASE=1` to sign in for real. Any test that must sign up should use an `@example.com` address: the nightly `testDataCleanupNightly` function (`functions-ledger/src/testDataCleanup.ts`) deletes households whose every email is a reserved test address after a day idle, and anonymous accounts in no household after a week idle.
 
 The Firebase **web** SDK (`firebase/*`, used through `src/config/firebase.js`) ignores `FIRESTORE_EMULATOR_HOST`, so a Node test that imports `src/config/firebase.js` (directly or through any service or `src/state/store.js`) would sign in anonymously and write households to the live project. Under Node, `src/config/firebase.js` therefore wires Auth, Firestore, Storage and Functions to emulators on an unreachable local port (`127.0.0.1:1`) and keeps Firebase AI Logic (which has no emulator) off: the SDK objects exist, so tests that stub SDK calls keep working, but every real call (anonymous sign-in, a household write, a callable such as `createHousehold`) fails locally and nothing reaches Google. An unstubbed Firestore write waits forever offline, so stub it in the test rather than letting it hang. This is the default for any Node process (including `node scratch/x.mjs` run by hand), and `scratch/run_all_tests.js` also sets `LITTLE_HEROES_OFFLINE_TESTS=1` for every test, which always wins. Browsers have no Node `process`, so the deployed app is unaffected. Write tests against the offline fallbacks (or stub the service), never against the live project. The only exceptions are hand-run live tools (`scratch/test_live_firestore.js`, `scratch/test_db_comparison.js`): they import `scratch/_require_live_firebase_opt_in.mjs` first, refuse to run unless you set `LITTLE_HEROES_LIVE_FIREBASE=1` on purpose, and are automatically excluded by `scratch/run_all_tests.js`. `scratch/verify_no_live_firebase_in_tests.mjs` (part of `npm test`) checks this and runs representative tests with all outbound network blocked; it fails if any of them signs in, writes, creates a household, or otherwise reaches Google/Firebase.
 
@@ -132,6 +134,22 @@ Pull requests targeting `main` run the `agy-service` job in `.github/workflows/c
    ```bash
    docker buildx build -f little-heroes-agy-service/Dockerfile little-heroes-agy-service
    ```
+
+6. **Automated Cloud Run deployment & post-deploy smoke checks (`.github/workflows/deploy-agy-service.yml`)**:
+   - Triggered on pushes to `main` touching `little-heroes-agy-service/**` or `.github/workflows/deploy-agy-service.yml`, on `workflow_dispatch`, and by `.github/workflows/nightly-security-fix.yml` when `little-heroes-agy-service/` changes.
+   - Runs three serialized jobs (`concurrency.group: deploy-agy-service`, `cancel-in-progress: false`): `verify` (Python compile, FastAPI `/health` import check, 4 `unittest` suites — read-only, before GCP auth) → `deploy` (authenticates via `FIREBASE_SERVICE_ACCOUNT`, builds/pushes `linux/amd64` to `us-central1-docker.pkg.dev/little-heroes-quest-8842/cloud-run-source-deploy/little-heroes-rex-agy`, deploys the immutable `@sha256` digest to `little-heroes-rex-agy` in `us-central1` without overwriting existing env vars or mounted secrets) → `smoke-check` (read-only live verification).
+   - Required GCP IAM roles for `FIREBASE_SERVICE_ACCOUNT`: `roles/artifactregistry.writer` (push container images to Artifact Registry), `roles/run.admin` (deploy new revisions to `little-heroes-rex-agy`), and `roles/iam.serviceAccountUser` on the Cloud Run runtime service account.
+   - Local read-only smoke-check equivalents (never spend Gemini quota or write to Firestore):
+     ```bash
+     # Expect HTTP 200 with {"status":"ok",...}
+     curl -sS https://little-heroes-rex-agy-bnocc5pgdq-uc.a.run.app/health
+
+     # Expect HTTP 401 or 403 (unauthenticated request rejected)
+     curl -sS -o /dev/null -w '%{http_code}\n' -X POST \
+       -H 'Content-Type: application/json' \
+       -d '{"message":"ping"}' \
+       https://little-heroes-rex-agy-bnocc5pgdq-uc.a.run.app/api/rex/chat
+     ```
 
 ### 7. Cloudflare Image Worker (`cloudflare-worker/`, `.github/workflows/deploy-worker.yml`)
 
@@ -191,10 +209,11 @@ node scratch/verify_cloudflare_worker_origin.mjs
 - Self-hosted (Pi) jobs never run for pull requests.
 - Local check (also part of `npm test`): `node scratch/verify_workflow_permissions.mjs`.
 
-## Raspberry Pi Deploy Pinning & Checksums
+## Raspberry Pi Atomic Releases, Rollback & Voice Pinning
 
-- `.github/workflows/deploy-pi.yml` passes `DEPLOY_SHA: ${{ github.sha }}` so the Pi checks out the exact commit SHA in detached HEAD mode, and `scripts/pi/setup-voice-extras.sh` installs pinned Python packages (`scripts/pi/voice-extras/requirements.txt`), a SHA-pinned `useful-moonshine-onnx` commit, and verifies Kokoro model files against `scripts/pi/voice-extras/SHA256SUMS`.
-- Local check (also included in `npm test`): `node scratch/verify_pi_deploy_pinning.mjs`.
+- `.github/workflows/deploy-pi.yml` passes `DEPLOY_SHA: ${{ github.sha }}` and runs `scripts/pi/update-little-heroes.sh` directly from `${{ github.sha }}` via `git show`. Releases are built in isolated `~/apps/little-heroes/releases/<sha>` directories (migrating legacy in-place checkouts to `~/apps/little-heroes/repo` on first run), swapped atomically onto `~/apps/little-heroes/current` via `mv -Tf`, health-checked on `/healthz` with automatic rollback + ntfy alerting on failure, and pruned to the 3 most recent releases.
+- `scripts/pi/setup-voice-extras.sh` installs pinned Python packages (`scripts/pi/voice-extras/requirements.txt`), a SHA-pinned `useful-moonshine-onnx` commit, verifies Kokoro model files against `scripts/pi/voice-extras/SHA256SUMS`, and writes progress/exit status to `~/apps/voice-extras/setup.status` (with ntfy failure alerts from `scripts/pi/install-extras.sh`).
+- Local checks (also part of `npm test`): `node scratch/verify_pi_atomic_releases.mjs` and `node scratch/verify_pi_deploy_pinning.mjs`.
 
 ## Household Codes (no shared default)
 
