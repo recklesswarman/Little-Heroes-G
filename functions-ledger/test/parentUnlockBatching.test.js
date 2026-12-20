@@ -302,11 +302,18 @@ describe("handleJoinHousehold batching", () => {
     const db = createInstrumentedMockDb();
     await seedHousehold(db);
 
+    const { inviteToken } = await dispatchLedgerAction(
+      db,
+      PARENT_AUTH,
+      { action: "createInviteToken", code: CODE, args: {} },
+      { nowMs: BASE_NOW }
+    );
+
     db.stats.reset();
     const res = await dispatchLedgerAction(
       db,
       { uid: "uid_new_kid", signInProvider: "anonymous" },
-      { action: "joinHousehold", code: CODE, args: { deviceId: "kid_pad", deviceLabel: "Kid Pad" } },
+      { action: "joinHousehold", code: CODE, args: { deviceId: "kid_pad", deviceLabel: "Kid Pad", inviteToken } },
       { nowMs: BASE_NOW }
     );
     assert.equal(res.joined, true);
