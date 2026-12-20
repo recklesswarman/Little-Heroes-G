@@ -2213,6 +2213,10 @@ class Store {
       try {
         if (typeof localStorage !== 'undefined') {
           localStorage.setItem(STORAGE_KEY, this._serializeStateForLocalStorage(targetState));
+          if (targetState === this.state) {
+            this._domainPersistDirty = false;
+            this._clearPendingPersistTimers();
+          }
         }
       } catch (e) {
         console.warn('Could not persist promoted onboardingStage to localStorage:', e);
@@ -3237,6 +3241,7 @@ class Store {
   _performLocalSaveFlush() {
     this.stampHeroFieldChanges();
     this.stampParentSettingsChanges();
+    this._clearPendingPersistTimers();
     this._domainPersistDirty = false;
     const slimmed = slimCatalogsForPersistence(this.state);
     if (typeof localStorage !== 'undefined') {
@@ -3260,16 +3265,7 @@ class Store {
       return true;
     }
     if (this._domainPersistDirty) {
-      this._domainPersistDirty = false;
-      try {
-        if (typeof localStorage !== 'undefined') {
-          const serialized = this._serializeStateForLocalStorage(this.state);
-          localStorage.setItem(STORAGE_KEY, serialized);
-          this._lastKnownStorageRaw = serialized;
-        }
-      } catch (e) {
-        console.warn('Could not save synced list to localStorage:', e);
-      }
+      this.flushPendingPersist();
       return true;
     }
     return false;
@@ -3348,28 +3344,75 @@ class Store {
     if (!skipNotify) this.notify();
   }
 
-  _scheduleDomainListPersist() {
-    this._domainPersistDirty = true;
-    if (this._domainPersistScheduled) return;
-    this._domainPersistScheduled = true;
-    const flush = () => {
-      this._domainPersistScheduled = false;
-      if (!this._domainPersistDirty) return;
-      this._domainPersistDirty = false;
-      try {
-        if (typeof localStorage !== 'undefined') {
-          const serialized = this._serializeStateForLocalStorage(this.state);
-          localStorage.setItem(STORAGE_KEY, serialized);
-          this._lastKnownStorageRaw = serialized;
+  _clearPendingPersistTimers() {
+    if (this._domainPersistTimer) {
+      clearTimeout(this._domainPersistTimer);
+      this._domainPersistTimer = null;
+    }
+    if (this._domainPersistIdleId != null && typeof cancelIdleCallback === 'function') {
+      cancelIdleCallback(this._domainPersistIdleId);
+      this._domainPersistIdleId = null;
+    }
+    this._domainPersistScheduled = false;
+  }
+
+  _ensurePersistFlushListeners() {
+    if (this._persistLifecycleWired) return;
+    this._persistLifecycleWired = true;
+    if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'hidden') {
+          this.flushPendingPersist();
         }
-      } catch (e) {
-        console.warn('Could not save synced list to localStorage:', e);
+      });
+    }
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      window.addEventListener('pagehide', () => {
+        this.flushPendingPersist();
+      });
+    }
+  }
+
+  flushPendingPersist() {
+    this._clearPendingPersistTimers();
+    if (!this._domainPersistDirty) return false;
+    this._domainPersistDirty = false;
+    try {
+      if (typeof localStorage !== 'undefined') {
+        const serialized = this._serializeStateForLocalStorage(this.state);
+        localStorage.setItem(STORAGE_KEY, serialized);
+        this._lastKnownStorageRaw = serialized;
+        return true;
       }
-    };
-    if (typeof queueMicrotask === 'function') {
-      queueMicrotask(flush);
-    } else {
-      flush();
+    } catch (e) {
+      console.warn('Could not save synced list to localStorage:', e);
+    }
+    return false;
+  }
+
+  _scheduleDomainListPersist(delayMs = 750) {
+    this._ensurePersistFlushListeners();
+    this._domainPersistDirty = true;
+    this._clearPendingPersistTimers();
+    this._domainPersistScheduled = true;
+    const waitMs = typeof delayMs === 'number' && delayMs >= 0 ? delayMs : 750;
+    this._domainPersistTimer = setTimeout(() => {
+      this._domainPersistTimer = null;
+      if (!this._domainPersistDirty) {
+        this._domainPersistScheduled = false;
+        return;
+      }
+      if (typeof requestIdleCallback === 'function') {
+        this._domainPersistIdleId = requestIdleCallback(() => {
+          this._domainPersistIdleId = null;
+          this.flushPendingPersist();
+        }, { timeout: 250 });
+      } else {
+        this.flushPendingPersist();
+      }
+    }, waitMs);
+    if (typeof this._domainPersistTimer?.unref === 'function') {
+      this._domainPersistTimer.unref();
     }
   }
 
@@ -3417,8 +3460,10 @@ class Store {
   applyDomainList(stateKey, items) {
     if (!stateKey || !Array.isArray(items)) return;
     this.state[stateKey] = items;
-    this.reconcileOnboardingStage();
-    this._scheduleDomainListPersist();
+    const promotedOnboarding = this.reconcileOnboardingStage({ persist: true });
+    if (!promotedOnboarding) {
+      this._scheduleDomainListPersist();
+    }
     this.notify();
   }
 
@@ -14008,20 +14053,17 @@ class Store {
     // Unconditionally reconcile catalogs & per-kid hygiene fields/mirrors after cloud merge
     this.reconcileCatalogsAndHeroFields(this.state);
 
-    // Monotonically reconcile onboardingStage from local state, incoming cloud stage, and hydrated progress
-    this.reconcileOnboardingStage({ incomingStage: incomingOnboardingStage });
-
-    // Persist to actual localStorage key
-    this._localSavePending = false;
-    this._domainPersistDirty = false;
-    try {
-      if (typeof localStorage !== 'undefined') {
-        const serialized = this._serializeStateForLocalStorage(this.state);
-        localStorage.setItem(STORAGE_KEY, serialized);
-        this._lastKnownStorageRaw = serialized;
-      }
-    } catch (e) {
-      console.warn('Could not save hydrated state to localStorage:', e);
+    // Monotonically reconcile onboardingStage from local state, incoming cloud stage, and hydrated progress.
+    // Persist immediately only on the one-time first_quest -> completed transition or if a local save was
+    // already pending; otherwise debounce cloud hydration writes.
+    const promotedOnboarding = this.reconcileOnboardingStage({ incomingStage: incomingOnboardingStage, persist: true });
+    if (promotedOnboarding) {
+      this._localSavePending = false;
+    } else if (this._localSavePending) {
+      this.flushPendingLocalSave();
+    } else {
+      // Persist hydrated cloud state via debounced idle write (flushes immediately on visibilitychange/pagehide)
+      this._scheduleDomainListPersist();
     }
 
     // The cloud copy was stale somewhere -- a hero field older than ours, or a

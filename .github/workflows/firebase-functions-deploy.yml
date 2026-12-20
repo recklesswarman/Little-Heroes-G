@@ -42,11 +42,11 @@ jobs:
             functions/package-lock.json
             functions-ledger/package-lock.json
 
-      - name: Set up Java 21 (for Firestore emulator)
+      - name: Set up Java 25 (for Firestore emulator)
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
-          java-version: '21'
+          java-version: '25'
 
       - name: Install root dependencies
         run: npm ci

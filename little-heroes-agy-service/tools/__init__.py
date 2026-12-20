@@ -1,4 +1,5 @@
 """tools/__init__.py"""
+
 from . import request_state
 from .hero_tools import (
     get_hero_profile,
