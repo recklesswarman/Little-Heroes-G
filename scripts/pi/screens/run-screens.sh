@@ -10,13 +10,13 @@
 # then kept as the new good picture, so each deploy is compared with the one before it.
 # Pictures live in SCREENS_DIR (default ~/apps/screen-checks).
 set -uo pipefail
-APP_DIR="${APP_DIR:-$HOME/apps/little-heroes}"
+APP_DIR="${APP_DIR:-$HOME/apps/little-heroes/current}"
 export SCREENS_DIR="${SCREENS_DIR:-$HOME/apps/screen-checks}"
 NTFY=http://192.168.1.163:8090/pi-alerts
 NTFY_AUTH="Authorization: Bearer $(cat "$HOME/.config/ntfy/pi-scripts-token" 2>/dev/null)"
 notify(){ curl -s -m 10 -H "$NTFY_AUTH" -H "Title: $1" -H "Tags: $2" -d "$3" "$NTFY" >/dev/null || true; }
 
-cd "$APP_DIR"
+cd "$APP_DIR" || exit 1
 mkdir -p "$SCREENS_DIR"
 CONFIG=scripts/pi/screens/playwright.config.mjs
 
@@ -42,7 +42,7 @@ summary=$(node scripts/pi/screens/summarize.mjs "$report" 2>/dev/null || echo '{
 broken=$(node -e 'const s=JSON.parse(process.argv[1]);console.log(s.broken.join(", "))' "$summary")
 changed=$(node -e 'const s=JSON.parse(process.argv[1]);console.log(s.changed.join(", "))' "$summary")
 # Keep this run's before/after pictures (a later --update-snapshots run clears last-run).
-[ -d "$SCREENS_DIR/last-run" ] && cp -r "$SCREENS_DIR/last-run" "$SCREENS_DIR/pictures"
+[ -d "$SCREENS_DIR/last-run" ] && cp -R "$SCREENS_DIR/last-run" "$SCREENS_DIR/pictures"
 commit=$(git log -1 --format='%h %s' | cut -c1-70)
 
 if [ -n "$broken" ]; then

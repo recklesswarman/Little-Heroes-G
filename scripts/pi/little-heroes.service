@@ -3,7 +3,7 @@ Description=Little Heroes app (server.js on port 3000)
 After=network-online.target piper-tts.service whisper-server.service
 OnFailure=pi-alert@%n.service
 [Service]
-WorkingDirectory=%h/apps/little-heroes
+WorkingDirectory=%h/apps/little-heroes/current
 EnvironmentFile=%h/apps/little-heroes.env
 ExecStart=/usr/bin/node server.js
 Restart=always

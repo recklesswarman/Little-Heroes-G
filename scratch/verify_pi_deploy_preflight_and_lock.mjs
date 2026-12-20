@@ -119,10 +119,10 @@ await test('pr-agent-verify-deploy.yml and nightly-security-fix.yml treat offlin
 await test('update-little-heroes.sh acquires flock before git fetch and npm ci', async () => {
   const sh = read('scripts/pi/update-little-heroes.sh');
   const flockIdx = sh.indexOf('flock -w');
-  const fetchIdx = sh.indexOf('git fetch');
+  const fetchIdx = sh.search(/git (?:-C "\$REPO_DIR" )?fetch/);
   const npmCiIdx = sh.indexOf('npm ci');
   assert.ok(flockIdx > 0, 'update-little-heroes.sh invokes flock');
-  assert.ok(flockIdx < fetchIdx, 'flock is acquired before git fetch');
+  assert.ok(fetchIdx > 0 && flockIdx < fetchIdx, 'flock is acquired before git fetch');
   assert.ok(flockIdx < npmCiIdx, 'flock is acquired before npm ci');
 
   const ntfy = await startMockNtfy();
@@ -133,7 +133,7 @@ await test('update-little-heroes.sh acquires flock before git fetch and npm ci',
     const fakeBin = path.join(tmp, 'bin');
     const logFile = path.join(tmp, 'calls.log');
     const lockFile = path.join(tmp, 'update.lock');
-    fs.mkdirSync(path.join(appDir, '.git'), { recursive: true });
+    fs.mkdirSync(path.join(appDir, 'repo', '.git'), { recursive: true });
     fs.mkdirSync(fakeBin, { recursive: true });
 
     writeExecutable(path.join(fakeBin, 'git'), `#!/usr/bin/env bash
@@ -177,31 +177,40 @@ await test('update-little-heroes.sh cleans up staging build and avoids false fai
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'lh-interrupt-test-'));
   try {
     const fakeHome = path.join(tmp, 'home');
-    const appDir = path.join(fakeHome, 'apps', 'little-heroes');
+    const baseDir = path.join(fakeHome, 'apps', 'little-heroes');
+    const repoDir = path.join(baseDir, 'repo');
+    const releasesDir = path.join(baseDir, 'releases');
+    const prevSha = '1111111111111111111111111111111111111111';
+    const nextSha = '2222222222222222222222222222222222222222';
+    const prevReleaseDir = path.join(releasesDir, prevSha);
     const fakeBin = path.join(tmp, 'bin');
     const lockFile = path.join(tmp, 'update.lock');
     const markerFile = path.join(tmp, 'build-started');
-    fs.mkdirSync(path.join(appDir, '.git'), { recursive: true });
-    fs.mkdirSync(path.join(appDir, 'dist'), { recursive: true });
-    fs.writeFileSync(path.join(appDir, 'dist', 'index.html'), 'known-good-build');
+
+    fs.mkdirSync(path.join(repoDir, '.git'), { recursive: true });
+    fs.mkdirSync(path.join(prevReleaseDir, 'dist'), { recursive: true });
+    fs.writeFileSync(path.join(prevReleaseDir, 'dist', 'index.html'), 'known-good-build');
+    fs.symlinkSync(prevReleaseDir, path.join(baseDir, 'current'));
     fs.mkdirSync(fakeBin, { recursive: true });
 
-    writeExecutable(path.join(fakeBin, 'git'), '#!/usr/bin/env bash\nexit 0\n');
+    writeExecutable(path.join(fakeBin, 'git'), `#!/usr/bin/env bash
+if [ "$1" = "clone" ]; then
+  dest="\${@: -1}"
+  mkdir -p "$dest/.git"
+  exit 0
+fi
+if [ "$1" = "-C" ] && [ "$3" = "rev-parse" ]; then
+  echo "${nextSha}"
+  exit 0
+fi
+exit 0
+`);
     writeExecutable(path.join(fakeBin, 'npm'), `#!/usr/bin/env bash
 if [ "$1" = "ci" ]; then
   exit 0
 fi
-out_dir=""
-while [ "$#" -gt 0 ]; do
-  if [ "$1" = "--outDir" ]; then
-    out_dir="$2"
-    shift 2
-    continue
-  fi
-  shift
-done
-mkdir -p "$out_dir"
-echo "partial-build" > "$out_dir/index.html"
+mkdir -p dist
+echo "partial-build" > dist/index.html
 touch "${markerFile}"
 sleep 30
 `);
@@ -221,7 +230,7 @@ sleep 30
     let stderr = '';
     child.stderr.on('data', (d) => { stderr += d; });
 
-    // Wait for mock npm run build to start writing to staging dir.
+    // Wait for mock npm run build to start writing to the isolated release dir.
     const deadline = Date.now() + 5000;
     while (!fs.existsSync(markerFile) && Date.now() < deadline) {
       await new Promise((r) => setTimeout(r, 50));
@@ -231,10 +240,11 @@ sleep 30
     child.kill('SIGTERM');
     const exitCode = await new Promise((resolve) => child.on('close', (code) => resolve(code)));
     assert.equal(exitCode, 130, `expected clean interrupt exit 130, got ${exitCode} (stderr: ${stderr})`);
-    assert.equal(fs.readFileSync(path.join(appDir, 'dist', 'index.html'), 'utf8'), 'known-good-build', 'existing dist/ must remain intact');
+    assert.equal(fs.realpathSync(path.join(baseDir, 'current')), fs.realpathSync(prevReleaseDir), 'current symlink must remain on previous release');
+    assert.equal(fs.readFileSync(path.join(baseDir, 'current', 'dist', 'index.html'), 'utf8'), 'known-good-build', 'existing active release dist/ must remain intact');
 
-    const leftovers = fs.readdirSync(appDir).filter((name) => name.startsWith('dist.staging.') || name.startsWith('dist.prev.'));
-    assert.deepEqual(leftovers, [], 'no staging or backup dist directories left behind');
+    const leftovers = fs.readdirSync(releasesDir).filter((name) => name === nextSha || name.startsWith('.staging-'));
+    assert.deepEqual(leftovers, [], 'no interrupted release or staging directories left behind');
     assert.equal(ntfy.requests.length, 0, 'interrupt must not trigger a false update FAILED alert');
   } finally {
     await ntfy.close();
