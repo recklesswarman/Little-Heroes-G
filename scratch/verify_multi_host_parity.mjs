@@ -127,8 +127,12 @@ const htmlHeaderRule = firebaseJson.hosting.headers.find(h => h.source === '**/*
 testAssert(Boolean(htmlHeaderRule), 'firebase.json contains cache control rule for html/json');
 const htmlCacheValue = htmlHeaderRule.headers.find(h => h.key === 'Cache-Control')?.value || '';
 testAssert(
-  htmlCacheValue.includes('no-cache') && htmlCacheValue.includes('no-store'),
-  'HTML/JSON cache-control headers enforce no-cache, no-store'
+  htmlCacheValue === 'public, no-cache' && !htmlCacheValue.includes('no-store'),
+  'HTML/JSON cache-control headers enforce public, no-cache without no-store'
+);
+testAssert(
+  !htmlHeaderRule.headers.some(h => h.key === 'Pragma' || h.key === 'Expires'),
+  'HTML/JSON headers omit legacy Pragma and Expires'
 );
 const swHeaderRule = firebaseJson.hosting.headers.find(h => h.source === 'sw.js');
 testAssert(Boolean(swHeaderRule), 'firebase.json contains cache control rule for sw.js');
@@ -216,14 +220,19 @@ console.log('\n--- 4b. Deploy workflows keep the live check AFTER the deploy and
   const wf = (name) => fs.readFileSync(path.join(process.cwd(), '.github', 'workflows', name), 'utf8');
   for (const [file, deployStep] of [['deploy.yml', 'Deploy to GitHub Pages'], ['firebase-hosting-deploy.yml', 'Deploy to Firebase Hosting']]) {
     const text = wf(file);
+    const deployIdx = text.indexOf(deployStep);
     const live = text.indexOf('PARITY_LIVE');
-    testAssert(live > text.indexOf(deployStep) && text.indexOf(deployStep) > 0, `${file}: the live-site probe runs after "${deployStep}", never before it`);
-    const block = text.slice(text.lastIndexOf('- name:', live), live + 120);
-    testAssert(!/continue-on-error:\s*true/.test(block), `${file}: the post-deploy live-site probe fails strictly (no continue-on-error: true)`);
-    testAssert(!/PARITY_LIVE/.test(text.slice(0, text.indexOf(deployStep))), `${file}: nothing before "${deployStep}" probes the live sites`);
+    testAssert(live > deployIdx && deployIdx > 0, `${file}: the live-site probe runs after "${deployStep}", never before it`);
+    testAssert(/^\s{2}verify:\n\s{4}needs:\s*deploy\b/m.test(text), `${file}: the live-site probe runs in a dependent verify job (needs: deploy)`);
+    const verifyStart = text.indexOf('\n  verify:');
+    const nextJobOffset = verifyStart >= 0 ? text.slice(verifyStart + 1).search(/\n  [a-zA-Z0-9_-]+:/) : -1;
+    const verifyJob = verifyStart < 0
+      ? ''
+      : (nextJobOffset === -1 ? text.slice(verifyStart) : text.slice(verifyStart, verifyStart + 1 + nextJobOffset));
+    testAssert(!/continue-on-error:\s*true/.test(verifyJob), `${file}: the post-deploy live-site probe fails strictly (no continue-on-error: true)`);
+    testAssert(!/PARITY_LIVE/.test(text.slice(0, deployIdx)), `${file}: nothing before "${deployStep}" probes the live sites`);
     const on = text.slice(text.indexOf('\non:'), text.indexOf('\npermissions:'));
     testAssert(/\n  push:\s*\n\s+branches: \["main"\]/.test(on) && !/pull_request/.test(on), `${file}: runs on pushes to main (and manual dispatch), never on pull_request`);
-    const verifyJob = text.slice(text.indexOf('\n  verify:'));
     const hosts = (verifyJob.match(/PARITY_LIVE_HOSTS: '([^']+)'/) || [])[1] || '';
     testAssert(hosts && hosts.split(',').every((h) => ['app-hosting', 'rex', 'pages', 'classic'].includes(h)), `${file}: PARITY_LIVE_HOSTS names known hosts only (${hosts})`);
     const deadline = Number((verifyJob.match(/PARITY_LIVE_DEADLINE_SECONDS: '(\d+)'/) || [])[1]);

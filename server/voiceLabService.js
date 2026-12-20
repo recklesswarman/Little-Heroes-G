@@ -121,6 +121,12 @@ export async function checkVoiceLabStatus({ config = getVoiceLabConfig(), fetchI
   const ping = async url => {
     try {
       const r = await withTimeout(2500, signal => fetchImpl(url, { signal }));
+      const reachable = typeof r.ok === 'boolean'
+        ? r.ok
+        : (Number.isFinite(r.status) && r.status >= 200 && r.status < 400);
+      if (!reachable) {
+        return { reachable: false, status: r.status, error: `HTTP ${r.status}` };
+      }
       return { reachable: true, status: r.status };
     } catch (e) {
       return { reachable: false, error: String(e?.message || e) };

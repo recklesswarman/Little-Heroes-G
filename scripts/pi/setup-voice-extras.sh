@@ -10,18 +10,33 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 DIR="$HOME/apps/voice-extras"
 MODELS="$DIR/models"
-RELEASE="https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0"
+RELEASE="${VOICE_EXTRAS_RELEASE_URL:-https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0}"
+CHECKSUMS_FILE="scripts/pi/voice-extras/SHA256SUMS"
+REQUIREMENTS_FILE="scripts/pi/voice-extras/requirements.txt"
 mkdir -p "$MODELS" "$HOME/.config/systemd/user"
 
 command -v ffmpeg >/dev/null 2>&1 || sudo -n apt-get install -y ffmpeg python3-venv >/dev/null 2>&1 || true
 [ -x "$DIR/venv/bin/python" ] || python3 -m venv "$DIR/venv"
 "$DIR/venv/bin/pip" install --quiet --upgrade pip
-"$DIR/venv/bin/pip" install --quiet "kokoro-onnx>=0.4,<1" soundfile numpy \
-  "useful-moonshine-onnx @ git+https://github.com/usefulsensors/moonshine.git#subdirectory=moonshine-onnx"
+"$DIR/venv/bin/pip" install --quiet -r "$REQUIREMENTS_FILE" \
+  "useful-moonshine-onnx @ git+https://github.com/usefulsensors/moonshine.git@54f98b6f6b88042c59af11fc16611dc14985dfa7#subdirectory=moonshine-onnx"
 
 for f in kokoro-v1.0.onnx voices-v1.0.bin; do
   if [ ! -s "$MODELS/$f" ]; then
-    curl -fsSL --retry 3 -o "$MODELS/$f.tmp" "$RELEASE/$f"
+    expected_sha="$(awk -v name="$f" '$2 == name { print $1; exit }' "$CHECKSUMS_FILE")"
+    if [ -z "$expected_sha" ]; then
+      echo "Missing SHA-256 digest for $f in $CHECKSUMS_FILE" >&2
+      exit 1
+    fi
+    if ! curl -fsSL --retry 3 -o "$MODELS/$f.tmp" "$RELEASE/$f"; then
+      rm -f "$MODELS/$f.tmp"
+      exit 1
+    fi
+    if ! printf '%s  %s\n' "$expected_sha" "$MODELS/$f.tmp" | sha256sum -c - >/dev/null; then
+      echo "SHA-256 verification failed for $f; removing $MODELS/$f.tmp" >&2
+      rm -f "$MODELS/$f.tmp"
+      exit 1
+    fi
     mv "$MODELS/$f.tmp" "$MODELS/$f"
   fi
 done
