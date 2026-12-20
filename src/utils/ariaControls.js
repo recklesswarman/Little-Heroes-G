@@ -63,6 +63,24 @@ export function buildLabelInName(visibleLabel, context = '') {
 }
 
 /**
+ * Updates a button's visible label text and sets its `aria-label` via
+ * `buildLabelInName` in one call so live DOM updates stay compliant with
+ * WCAG 2.2 SC 2.5.3 (Label in Name) and Technique G208.
+ */
+export function syncLabelInName(buttonEl, visibleLabel, context = '', { labelEl = null } = {}) {
+  const text = String(visibleLabel ?? '').replace(/\s+/g, ' ').trim();
+  const targetEl = labelEl || buttonEl;
+  if (targetEl) {
+    targetEl.textContent = text;
+  }
+  const ariaLabel = buildLabelInName(text, context);
+  if (buttonEl && typeof buttonEl.setAttribute === 'function') {
+    buttonEl.setAttribute('aria-label', ariaLabel);
+  }
+  return ariaLabel;
+}
+
+/**
  * Renders a native <button type="button"> navigation item.
  * Sets aria-current="page" only when active is truthy.
  */
