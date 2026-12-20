@@ -64,24 +64,15 @@ await test('GET /health remains unauthenticated', async () => {
   assert.equal(calls[0].init.headers.Authorization, undefined);
 });
 
-await test('multipart audio passes through with its boundary and Authorization header', async () => {
-  let seen;
-  const relay = createRexRelay({ env: {}, fetchImpl: async (url, init) => { seen = { url, init }; return upstreamOk({ reply: 'heard you' }); } });
-  const type = 'multipart/form-data; boundary=abc';
-  await relay(mockReq('POST', '/audio', '--abc\r\nAUDIO\r\n--abc--', type, 'Bearer audio-token'), mockRes(), () => {});
-  assert.ok(seen.url.endsWith('/api/rex/audio'));
-  assert.equal(seen.init.headers['Content-Type'], type);
-  assert.equal(seen.init.headers.Authorization, 'Bearer audio-token');
-  assert.ok(seen.init.body.toString().includes('AUDIO'));
-});
-
-await test('bedtime-story and unknown paths fall through to the next handler', async () => {
+await test('retired and unknown paths fall through to the next handler', async () => {
   const relay = createRexRelay({ env: {}, fetchImpl: async () => assert.fail('should not fetch') });
   let nexts = 0;
+  await relay(mockReq('POST', '/audio', '{}'), mockRes(), () => nexts++);
+  await relay(mockReq('POST', '/quest-guide', '{}'), mockRes(), () => nexts++);
   await relay(mockReq('POST', '/bedtime-story', '{}'), mockRes(), () => nexts++);
   await relay(mockReq('POST', '/agent', '{}'), mockRes(), () => nexts++);
   await relay(mockReq('GET', '/chat'), mockRes(), () => nexts++);
-  assert.equal(nexts, 3);
+  assert.equal(nexts, 5);
 });
 
 await test('upstream down -> 502 JSON so the client uses its fallback', async () => {
@@ -99,6 +90,8 @@ await test('relay off -> 503; wrong content type -> 415', async () => {
   const on = createRexRelay({ env: {}, fetchImpl: async () => assert.fail() });
   const r2 = mockRes(); await on(mockReq('POST', '/chat', 'x', 'text/plain'), r2, () => {});
   assert.equal(r2.statusCode, 415);
+  const r3 = mockRes(); await on(mockReq('POST', '/chat', '--abc--', 'multipart/form-data; boundary=abc'), r3, () => {});
+  assert.equal(r3.statusCode, 415);
 });
 
 await test('client builds /api/rex URLs through the server API helper and attaches Firebase ID tokens', () => {
@@ -107,8 +100,8 @@ await test('client builds /api/rex URLs through the server API helper and attach
   assert.ok(!/:\s*'\/api\/rex\//.test(src), 'heroAgentService still has a hard-coded relative /api/rex path');
   assert.ok(src.includes('getIdToken()'), 'heroAgentService must attach Firebase ID token');
   // Households are keyed by their sync code; household.id is never set, so without this no membership check runs.
-  assert.equal((src.match(/const householdId = state\.household\?\.id \|\| String\(state\.household\?\.syncCode/g) || []).length, 2,
-    'chat and audio send the household sync code as householdId');
+  assert.equal((src.match(/const householdId = state\.household\?\.id \|\| String\(state\.household\?\.syncCode/g) || []).length, 1,
+    'chat sends the household sync code as householdId');
   const reportSrc = readFileSync(new URL('../src/services/aiDevelopmentalReportService.js', import.meta.url), 'utf8');
   assert.ok(reportSrc.includes('getIdToken()'), 'aiDevelopmentalReportService must attach Firebase ID token');
   const server = readFileSync(new URL('../server.js', import.meta.url), 'utf8');

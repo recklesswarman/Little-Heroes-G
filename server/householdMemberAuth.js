@@ -73,7 +73,7 @@ export async function isVerifiedHouseholdMember(db, householdCode, uid) {
 
 // Rejections go to the structured security log with a hashed caller network, throttled to one
 // line per caller and reason each minute, so a flood of bad tokens cannot flood the logs.
-function logMemberAuthRejection(req, statusCode, reason, eventPrefix) {
+export function logMemberAuthRejection(req, statusCode, reason, eventPrefix = 'household_auth') {
   const ip = getClientIp(req);
   if (!shouldLogSecurityEvent(`${eventPrefix}|${reason}|${ip}`)) return;
   logSecurityEvent({
@@ -147,7 +147,7 @@ export async function verifyHouseholdMemberRequest(
 
   const uid = String(decoded?.uid || '').trim();
   if (!uid) {
-    logMemberAuthRejection(req, 401, 'missing_uid', eventPrefix);
+    logMemberAuthRejection(req, 401, 'empty_token_uid', eventPrefix);
     return { ok: false, status: 401, error: 'Invalid authentication token' };
   }
 

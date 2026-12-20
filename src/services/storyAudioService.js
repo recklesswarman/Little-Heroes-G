@@ -5,6 +5,7 @@
 // (Piper or the browser's) reads it, exactly as before.
 import { createKokoroAudioClient } from './kokoroAudioClient.js';
 import { normalizePetKey, speakCompanion, stopCompanionAudio } from './voiceService.js';
+import { resolveCustomPet, getCustomPetVoiceKey } from '../state/petProfileResolver.js';
 
 export const DEFAULT_STORY_VOICE = 'af_heart';
 const KOKORO_VOICE_RE = /^[a-z]{2}_[a-z]{1,20}$/;
@@ -49,6 +50,11 @@ export const PET_KOKORO_VOICES = Object.freeze({
 /** Resolves a companion pet ID or canonical key to a verified Kokoro v1.0 voice ID. */
 export function kokoroVoiceForPet(petId) {
   if (!petId) return DEFAULT_STORY_VOICE;
+  const customPet = resolveCustomPet(petId);
+  if (customPet) {
+    const voiceKey = getCustomPetVoiceKey(customPet);
+    return PET_KOKORO_VOICES[voiceKey] || DEFAULT_STORY_VOICE;
+  }
   const key = normalizePetKey(petId);
   return PET_KOKORO_VOICES[key] || DEFAULT_STORY_VOICE;
 }

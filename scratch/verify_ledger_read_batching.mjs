@@ -24,6 +24,7 @@ const ledgerRequire = createRequire(new URL('../functions-ledger/package.json', 
 const { initializeApp, deleteApp } = ledgerRequire('firebase-admin/app');
 const { getFirestore } = ledgerRequire('firebase-admin/firestore');
 const { dispatchLedgerAction } = ledgerRequire('./lib/handler.js');
+const { requireLedgerAccess } = ledgerRequire('./lib/auth.js');
 
 const PROJECT_ID = 'little-heroes-quest-8842';
 const HOST_PORT = (process.env.FIRESTORE_EMULATOR_HOST || '127.0.0.1:8080').split(':');
@@ -45,6 +46,31 @@ function sleep(ms) {
  * - Also verifies no transaction read occurs after a transaction write.
  * - Optional simulatedRttMs injects per-RPC delay to model REST transport RTT.
  */
+function buildLargeHouseholdPayload() {
+  return {
+    heroes: Array.from({ length: 4 }, (_, i) => ({
+      id: `hero_${i + 1}`,
+      name: `Hero ${i + 1}`,
+      avatar: 'astronaut',
+      bio: 'A'.repeat(2048),
+      badges: Array.from({ length: 20 }, (__, b) => `badge_${b}`)
+    })),
+    selectedHero: 'hero_1',
+    digitalGear: Object.fromEntries(Array.from({ length: 30 }, (_, i) => [`gear_${i}`, { owned: true, desc: 'G'.repeat(512) }])),
+    pets: Array.from({ length: 12 }, (_, i) => ({ id: `pet_${i}`, name: `Pet ${i}`, traits: 'P'.repeat(512) })),
+    profileThemes: Array.from({ length: 10 }, (_, i) => ({ id: `theme_${i}`, css: 'T'.repeat(512) })),
+    realLifeRewards: Array.from({ length: 20 }, (_, i) => ({ id: `rew_${i}`, title: `Reward ${i}`, notes: 'R'.repeat(256) })),
+    heroHQ: { rooms: Array.from({ length: 6 }, (_, i) => ({ id: `room_${i}`, layout: 'H'.repeat(1024) })) },
+    savedHeroCards: Array.from({ length: 10 }, (_, i) => ({ id: `card_${i}`, payload: 'C'.repeat(1024) })),
+    taskCompletionLogs: Array.from({ length: 50 }, (_, i) => ({ id: `tcl_${i}`, ts: '2026-12-01T00:00:00.000Z', note: 'L'.repeat(256) })),
+    taskLedgerLogs: Array.from({ length: 50 }, (_, i) => ({ id: `tll_${i}`, ts: '2026-12-01T00:00:00.000Z', note: 'X'.repeat(256) })),
+    resolvedApprovals: Array.from({ length: 40 }, (_, i) => ({ id: `ra_${i}`, summary: 'S'.repeat(256) })),
+    pendingApprovals: Array.from({ length: 10 }, (_, i) => ({ id: `pa_${i}`, summary: 'Q'.repeat(256) })),
+    inventory: Object.fromEntries(Array.from({ length: 30 }, (_, i) => [`inv_${i}`, { qty: i + 1, meta: 'I'.repeat(256) }])),
+    expeditionHistory: Array.from({ length: 25 }, (_, i) => ({ id: `exp_${i}`, log: 'E'.repeat(512) }))
+  };
+}
+
 function createInstrumentedDb(rawDb, { simulatedRttMs = 0 } = {}) {
   const stats = {
     preTxWaves: 0,
@@ -55,6 +81,9 @@ function createInstrumentedDb(rawDb, { simulatedRttMs = 0 } = {}) {
     preTxWritePaths: [],
     txWritePaths: [],
     readAfterWrite: false,
+    householdSnapReads: 0,
+    householdSnapBytes: 0,
+    householdSnapKeys: [],
     reset() {
       this.preTxWaves = 0;
       this.txWaves = 0;
@@ -64,8 +93,21 @@ function createInstrumentedDb(rawDb, { simulatedRttMs = 0 } = {}) {
       this.preTxWritePaths = [];
       this.txWritePaths = [];
       this.readAfterWrite = false;
+      this.householdSnapReads = 0;
+      this.householdSnapBytes = 0;
+      this.householdSnapKeys = [];
     }
   };
+
+  function recordHouseholdSnapshot(snap) {
+    const p = String(snap?.ref?.path || '');
+    if (/^households\/[^/]+$/.test(p)) {
+      const data = snap.data() || {};
+      stats.householdSnapReads += 1;
+      stats.householdSnapBytes += Buffer.byteLength(JSON.stringify(data), 'utf8');
+      stats.householdSnapKeys.push(Object.keys(data).sort());
+    }
+  }
 
   let preTxInFlight = 0;
 
@@ -93,7 +135,11 @@ function createInstrumentedDb(rawDb, { simulatedRttMs = 0 } = {}) {
         if (prop === 'get') {
           return (...args) => {
             if (typeof obj.path === 'string') stats.readPaths.push(obj.path);
-            return trackPreTxRead(() => obj.get(...args));
+            return trackPreTxRead(async () => {
+              const snap = await obj.get(...args);
+              recordHouseholdSnapshot(snap);
+              return snap;
+            });
           };
         }
         if (prop === 'set' || prop === 'create' || prop === 'update' || prop === 'delete') {
@@ -172,7 +218,11 @@ function createInstrumentedDb(rawDb, { simulatedRttMs = 0 } = {}) {
           for (const r of rawRefs) {
             if (r && typeof r.path === 'string') stats.readPaths.push(r.path);
           }
-          return trackPreTxRead(() => obj.getAll(...rawRefs));
+          return trackPreTxRead(async () => {
+            const snaps = await obj.getAll(...rawRefs);
+            for (const snap of snaps) recordHouseholdSnapshot(snap);
+            return snaps;
+          });
         };
       }
       if (prop === 'collection' || prop === 'doc') {
@@ -280,6 +330,37 @@ async function run() {
       code: CODE,
       args: { pin: '2468' }
     }, { nowMs: BASE_NOW });
+
+    // Seed realistic large top-level household state fields (matching firestoreSyncService.js)
+    await rawDb.collection('households').doc(CODE).set(buildLargeHouseholdPayload(), { merge: true });
+
+    // Verify requireLedgerAccess projection (both requireParent branches), preTxWaves === 1,
+    // and intact memData + expiresAt.
+    {
+      stats.reset();
+      const kidMemData = await requireLedgerAccess(db, CODE, KID_AUTH, { requireParent: false, nowMs: BASE_NOW });
+      assert.equal(stats.preTxWaves, 1, 'requireLedgerAccess(requireParent=false) must run in 1 pre-tx wave');
+      assert.equal(kidMemData.uid, KID_AUTH.uid, 'requireLedgerAccess(requireParent=false) must preserve memData.uid');
+      assert.equal(kidMemData.deviceId, 'kid_tablet', 'requireLedgerAccess(requireParent=false) must preserve memData.deviceId');
+      assert.equal(kidMemData.deviceLabel, 'Kid Tablet', 'requireLedgerAccess(requireParent=false) must preserve memData.deviceLabel');
+      if (!BASELINE_MODE) {
+        assert.equal(stats.householdSnapReads, 1, 'requireLedgerAccess(requireParent=false) must read household once');
+        assert.deepEqual(stats.householdSnapKeys[0], ['ledgerMode'], 'requireLedgerAccess(requireParent=false) must project only ledgerMode');
+      }
+
+      stats.reset();
+      const parentMemData = await requireLedgerAccess(db, CODE, PARENT_AUTH, { requireParent: true, nowMs: BASE_NOW });
+      assert.equal(stats.preTxWaves, 1, 'requireLedgerAccess(requireParent=true) must run in 1 pre-tx wave');
+      assert.equal(parentMemData.uid, PARENT_AUTH.uid, 'requireLedgerAccess(requireParent=true) must preserve memData.uid');
+      assert.equal(parentMemData.role, 'parent', 'requireLedgerAccess(requireParent=true) must preserve memData.role');
+      const sessSnap = await rawDb.doc(`households/${CODE}/parent_sessions/${PARENT_AUTH.uid}`).get();
+      assert.ok(sessSnap.data()?.expiresAt, 'parent session expiresAt must remain intact');
+      if (!BASELINE_MODE) {
+        assert.equal(stats.householdSnapReads, 1, 'requireLedgerAccess(requireParent=true) must read household once');
+        assert.deepEqual(stats.householdSnapKeys[0], ['ledgerMode'], 'requireLedgerAccess(requireParent=true) must project only ledgerMode');
+      }
+      console.log(`  📦 requireLedgerAccess household snapshot bytes: ${stats.householdSnapBytes} B (keys: ${JSON.stringify(stats.householdSnapKeys[0])})`);
+    }
 
     // Non-money parent action: upsertCatalog should use 1 pre-tx read wave via requireParentSession
     await measure(
@@ -897,16 +978,19 @@ async function run() {
     if (BENCHMARK_MODE) {
       const RTT_MS = 25;
       const benchResults = [];
+      const memBeforeMb = process.memoryUsage().rss / (1024 * 1024);
 
       async function benchAction(name, { prepare, runAction, cleanup }, iterations = 3) {
         const realTimes = [];
         const simTimes = [];
+        let hhBytes = 0;
         for (let i = 0; i < iterations; i++) {
           const ctxReal = prepare ? await prepare(`real_${i}`) : undefined;
-          const { db: realDb } = createInstrumentedDb(rawDb, { simulatedRttMs: 0 });
+          const { db: realDb, stats: realStats } = createInstrumentedDb(rawDb, { simulatedRttMs: 0 });
           const t0 = performance.now();
           await runAction(realDb, `real_${i}`, ctxReal);
           realTimes.push(performance.now() - t0);
+          hhBytes = realStats.householdSnapBytes;
           if (cleanup) await cleanup(`real_${i}`, ctxReal);
 
           const ctxSim = prepare ? await prepare(`sim_${i}`) : undefined;
@@ -919,6 +1003,7 @@ async function run() {
         const avg = (arr) => Number((arr.reduce((a, b) => a + b, 0) / arr.length).toFixed(1));
         benchResults.push({
           Action: name,
+          HouseholdSnapBytes: hhBytes,
           EmulatorAvgMs: avg(realTimes),
           SimulatedRest25msRttAvgMs: avg(simTimes)
         });
@@ -1046,8 +1131,10 @@ async function run() {
         }
       });
 
+      const memAfterMb = process.memoryUsage().rss / (1024 * 1024);
       console.log('\n⏱️  Latency Benchmark (avg over 3 runs):');
       console.table(benchResults);
+      console.log(`   Process RSS delta (benchmark): ${memBeforeMb.toFixed(1)}MiB -> ${memAfterMb.toFixed(1)}MiB (delta ${(memAfterMb - memBeforeMb).toFixed(1)}MiB)`);
     }
 
     console.log('✅ Ledger read-batching verification completed.');
