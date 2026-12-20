@@ -57,12 +57,15 @@ const LOCAL_ONLY_STATE_KEYS = new Set([
   // The bedtime story being read right now belongs to the device reading it. Each act
   // carries an inline picture (about 700 KB), so syncing it filled most of the 1 MiB
   // household document, and other devices only ever overwrote it with their own copy.
-  'activeBedtimeStory'
+  'activeBedtimeStory',
+  // Bedtime sanctuary draft state (step, moral, wish, realm, narration toggles) is
+  // local per hero on each device; daily pajamas completion syncs via taskCompletionLogs.
+  'bedtimeSanctuaryState'
 ]);
 
 // Session-only keys that older builds wrote into stateSnapshot: every push deletes them
-// so the cloud copy (with its inline pictures) leaves the household document.
-export const RETIRED_SNAPSHOT_KEYS = ['activeBedtimeStory'];
+// so the cloud copy leaves the household document.
+export const RETIRED_SNAPSHOT_KEYS = ['activeBedtimeStory', 'bedtimeSanctuaryState'];
 
 const INLINE_IMAGE_MIN_CHARS = 4096;
 const isFieldSentinel = (v) => Boolean(v && typeof v === 'object' && (v._methodName || v.__op));
