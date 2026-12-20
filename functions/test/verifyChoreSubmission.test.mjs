@@ -1,0 +1,478 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import Module, { createRequire } from "node:module";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const subagentsLib = path.resolve(__dirname, "../lib/subagents.js");
+const fnRequire = createRequire(subagentsLib);
+
+function createHarness() {
+  const logEvents = { error: [], warn: [], info: [] };
+  const generateContentCalls = [];
+  let nextGenerateContent = async () => ({ text: "{}" });
+  let firestoreState = {
+    docs: new Map(),
+    transactionCalls: 0,
+    writes: [],
+  };
+
+  const mockLogger = {
+    error: (msg, meta) => logEvents.error.push({ msg, meta }),
+    warn: (msg, meta) => logEvents.warn.push({ msg, meta }),
+    info: (msg, meta) => logEvents.info.push({ msg, meta }),
+    debug: () => {},
+  };
+
+  class MockGoogleGenAI {
+    constructor() {
+      this.models = {
+        generateContent: async (args) => {
+          generateContentCalls.push(args);
+          return nextGenerateContent(args);
+        },
+      };
+    }
+  }
+
+  function applyPatch(base, patch) {
+    const out = { ...base };
+    for (const [key, value] of Object.entries(patch || {})) {
+      if (value && typeof value === "object" && value.__delete === true) {
+        delete out[key];
+      } else if (value && typeof value === "object" && typeof value.__increment === "number") {
+        out[key] = (typeof out[key] === "number" ? out[key] : 0) + value.__increment;
+      } else {
+        out[key] = value;
+      }
+    }
+    return out;
+  }
+
+  function makeSnap(docPath) {
+    const data = firestoreState.docs.get(docPath);
+    return {
+      exists: Boolean(data),
+      data: () => (data ? { ...data } : undefined),
+    };
+  }
+
+  function makeDocRef(docPath) {
+    return {
+      path: docPath,
+      collection(subName) {
+        return {
+          doc(id = `auto_${firestoreState.writes.length + 1}`) {
+            return makeDocRef(`${docPath}/${subName}/${id}`);
+          },
+        };
+      },
+      async get() {
+        return makeSnap(docPath);
+      },
+    };
+  }
+
+  const mockFirestore = {
+    collection(colName) {
+      return {
+        doc(id) {
+          return makeDocRef(`${colName}/${id}`);
+        },
+      };
+    },
+    async runTransaction(fn) {
+      firestoreState.transactionCalls++;
+      const staged = [];
+      const tx = {
+        async get(ref) {
+          return makeSnap(ref.path);
+        },
+        set(ref, payload, opts) {
+          staged.push({ op: "set", path: ref.path, payload, opts });
+        },
+        update(ref, payload) {
+          staged.push({ op: "update", path: ref.path, payload });
+        },
+        delete(ref) {
+          staged.push({ op: "delete", path: ref.path });
+        },
+      };
+      const result = await fn(tx);
+      for (const write of staged) {
+        firestoreState.writes.push(write);
+        if (write.op === "delete") {
+          firestoreState.docs.delete(write.path);
+        } else if (write.op === "set") {
+          const prev = write.opts?.merge ? (firestoreState.docs.get(write.path) || {}) : {};
+          firestoreState.docs.set(write.path, applyPatch(prev, write.payload));
+        } else if (write.op === "update") {
+          const prev = firestoreState.docs.get(write.path) || {};
+          firestoreState.docs.set(write.path, applyPatch(prev, write.payload));
+        }
+      }
+      return result;
+    },
+  };
+
+  const origLoad = Module._load;
+  Module._load = function patchedLoad(request, parent, isMain) {
+    if (request === "firebase-functions/logger") return mockLogger;
+    if (request === "@google/genai") {
+      return {
+        GoogleGenAI: MockGoogleGenAI,
+        Type: {
+          OBJECT: "OBJECT",
+          BOOLEAN: "BOOLEAN",
+          STRING: "STRING",
+          INTEGER: "INTEGER",
+          ARRAY: "ARRAY",
+        },
+      };
+    }
+    if (request === "firebase-admin/app") {
+      return { getApps: () => [{}], initializeApp: () => ({}) };
+    }
+    if (request === "firebase-admin/firestore") {
+      return {
+        FieldValue: {
+          serverTimestamp: () => ({ toMillis: () => Date.now() }),
+          increment: (n) => ({ __increment: n }),
+          delete: () => ({ __delete: true }),
+        },
+        Timestamp: {
+          fromMillis: (ms) => ({ toMillis: () => ms }),
+        },
+        getFirestore: () => mockFirestore,
+      };
+    }
+    return origLoad.call(this, request, parent, isMain);
+  };
+
+  let subagentsMod;
+  try {
+    delete fnRequire.cache[fnRequire.resolve(subagentsLib)];
+    subagentsMod = fnRequire(subagentsLib);
+  } finally {
+    Module._load = origLoad;
+  }
+
+  return {
+    subagentsMod,
+    logEvents,
+    generateContentCalls,
+    setNextGenerateContent(fn) {
+      nextGenerateContent = fn;
+    },
+    seedOwnedHero(heroId, extra = {}) {
+      firestoreState.docs.set(`heroes/${heroId}`, {
+        parentUid: "parent_1",
+        xp: 0,
+        coins: 0,
+        streak: 0,
+        ...extra,
+      });
+    },
+    reset() {
+      logEvents.error.length = 0;
+      logEvents.warn.length = 0;
+      logEvents.info.length = 0;
+      generateContentCalls.length = 0;
+      firestoreState = {
+        docs: new Map(),
+        transactionCalls: 0,
+        writes: [],
+      };
+    },
+    getFirestoreState() {
+      return firestoreState;
+    },
+  };
+}
+
+const harness = createHarness();
+const { subagentsMod } = harness;
+const AUTH_PARENT = { uid: "parent_1" };
+
+function safeVerifiedPayload(overrides = {}) {
+  return {
+    text: JSON.stringify({
+      isSafe: true,
+      feedback: "Wholesome and safe!",
+      verified: true,
+      confidenceScore: 95,
+      reasoning: "All toys are neatly put away.",
+      xpEarned: 35,
+      coinsEarned: 18,
+      petReaction: "*ROAR!* Awesome cleanup!",
+      parentRecommendation: "Approve",
+      ...overrides,
+    }),
+  };
+}
+
+test("executes exactly one Gemini call with one inlineData photo attachment and updates Firestore", async () => {
+  harness.reset();
+  harness.seedOwnedHero("hero_leo");
+  harness.setNextGenerateContent(async () => safeVerifiedPayload());
+
+  const res = await subagentsMod.verifyChoreSubmission.run({
+    auth: AUTH_PARENT,
+    data: {
+      heroId: "hero_leo",
+      taskId: "clean_toys",
+      taskTitle: "Clean Toys",
+      evidenceText: "Put all blocks in the bin!",
+      evidenceImageBase64: "data:image/jpeg;base64,QUJDREVGRw==",
+      petId: "rex",
+    },
+  });
+
+  assert.equal(harness.generateContentCalls.length, 1, "must consolidate 3 sequential calls into 1 Gemini call");
+  const callArgs = harness.generateContentCalls[0];
+  assert.equal(callArgs.model, "gemini-3.8-flash");
+  const inlineParts = callArgs.contents.filter((part) => Boolean(part.inlineData));
+  assert.equal(inlineParts.length, 1, "must attach photo inlineData only once");
+  assert.equal(inlineParts[0].inlineData.data, "QUJDREVGRw==");
+
+  assert.equal(res.verified, true);
+  assert.equal(res.approved, true);
+  assert.equal(res.confidenceScore, 95);
+  assert.equal(res.xpEarned, 35);
+  assert.equal(res.coinsEarned, 18);
+  assert.equal(res.badgeEarned, "Hero Star");
+  assert.equal(res.feedbackForKid, "*ROAR!* Awesome cleanup!");
+  assert.equal(res.petReaction, "*ROAR!* Awesome cleanup!");
+  assert.equal(res.parentRecommendation, "Approve");
+  assert.equal(res.reasoning, "All toys are neatly put away.");
+
+  const state = harness.getFirestoreState();
+  const heroDoc = state.docs.get("heroes/hero_leo");
+  assert.equal(heroDoc.xp, 35);
+  assert.equal(heroDoc.coins, 18);
+  assert.equal(heroDoc.streak, 1);
+  assert.equal(heroDoc.pendingReservationToken, undefined);
+  assert.ok(
+    state.writes.some((w) => w.path.startsWith("heroes/hero_leo/questHistory/")),
+    "must write questHistory entry"
+  );
+});
+
+test("rejects cooldown-throttled hero before calling Gemini (zero Gemini calls)", async () => {
+  harness.reset();
+  harness.seedOwnedHero("hero_leo", {
+    lastChoreSubmissionAt: { toMillis: () => Date.now() - 10_000 },
+  });
+  harness.setNextGenerateContent(async () => safeVerifiedPayload());
+
+  await assert.rejects(
+    () =>
+      subagentsMod.verifyChoreSubmission.run({
+        auth: AUTH_PARENT,
+        data: {
+          heroId: "hero_leo",
+          taskTitle: "Brush Teeth",
+          evidenceText: "Done!",
+        },
+      }),
+    (err) => {
+      assert.equal(err?.code, "resource-exhausted");
+      return true;
+    }
+  );
+
+  assert.equal(harness.generateContentCalls.length, 0, "must not call Gemini when hero is within cooldown");
+  assert.equal(harness.getFirestoreState().writes.length, 0);
+});
+
+test("releases cooldown reservation on Gemini failure so immediate retry succeeds with 1 Gemini call", async () => {
+  harness.reset();
+  harness.seedOwnedHero("hero_retry");
+  harness.setNextGenerateContent(async () => {
+    throw new Error("Gemini transient outage");
+  });
+
+  const failRes = await subagentsMod.verifyChoreSubmission.run({
+    auth: AUTH_PARENT,
+    data: {
+      heroId: "hero_retry",
+      taskTitle: "Make Bed",
+      evidenceText: "Done!",
+    },
+  });
+
+  assert.equal(failRes.verified, false);
+  assert.equal(failRes.xpEarned, 0);
+  assert.equal(harness.generateContentCalls.length, 1);
+  const afterFail = harness.getFirestoreState().docs.get("heroes/hero_retry");
+  assert.equal(afterFail.xp, 0);
+  assert.equal(afterFail.pendingReservationToken, undefined);
+
+  harness.setNextGenerateContent(async () => safeVerifiedPayload());
+  const retryRes = await subagentsMod.verifyChoreSubmission.run({
+    auth: AUTH_PARENT,
+    data: {
+      heroId: "hero_retry",
+      taskTitle: "Make Bed",
+      evidenceText: "Done!",
+    },
+  });
+
+  assert.equal(retryRes.verified, true);
+  assert.equal(harness.generateContentCalls.length, 2, "retry executes 1 consolidated Gemini call");
+  assert.equal(harness.getFirestoreState().docs.get("heroes/hero_retry").xp, 35);
+});
+
+test("fails closed with zero rewards, no progression writes, and safety_moderation_fallback telemetry on errors or non-true isSafe", async () => {
+  const cases = [
+    {
+      name: "API error",
+      responder: async () => {
+        throw new Error("Gemini 503 unavailable");
+      },
+      expectedLogBucket: "error",
+      expectedReason: "api_error",
+    },
+    {
+      name: "JSON parse error",
+      responder: async () => ({ text: "{broken json" }),
+      expectedLogBucket: "error",
+      expectedReason: "parse_error",
+    },
+    {
+      name: "empty response",
+      responder: async () => ({ text: "" }),
+      expectedLogBucket: "error",
+      expectedReason: "empty_response",
+    },
+    {
+      name: "explicit isSafe=false",
+      responder: async () =>
+        safeVerifiedPayload({ isSafe: false, feedback: "Unsafe activity detected" }),
+      expectedLogBucket: "warn",
+      expectedReason: "unsafe_content",
+    },
+    {
+      name: "non-boolean isSafe string",
+      responder: async () =>
+        safeVerifiedPayload({ isSafe: "true" }),
+      expectedLogBucket: "error",
+      expectedReason: "invalid_safety_flag",
+    },
+    {
+      name: "missing isSafe property",
+      responder: async () => {
+        const payload = JSON.parse(safeVerifiedPayload().text);
+        delete payload.isSafe;
+        return { text: JSON.stringify(payload) };
+      },
+      expectedLogBucket: "error",
+      expectedReason: "invalid_safety_flag",
+    },
+  ];
+
+  for (const tc of cases) {
+    harness.reset();
+    harness.seedOwnedHero("hero_safe");
+    harness.setNextGenerateContent(tc.responder);
+
+    const res = await subagentsMod.verifyChoreSubmission.run({
+      auth: AUTH_PARENT,
+      data: {
+        heroId: "hero_safe",
+        taskTitle: "Tidy Desk",
+        evidenceText: "SECRET_CHILD_NOTE_XYZ",
+        evidenceImageBase64: "data:image/jpeg;base64,SECRET_PHOTO_BYTES_XYZ",
+      },
+    });
+
+    assert.equal(harness.generateContentCalls.length, 1, `${tc.name}: expected 1 Gemini call`);
+    assert.equal(res.verified, false, `${tc.name}: verified must be false`);
+    assert.equal(res.approved, false, `${tc.name}: approved must be false`);
+    assert.equal(res.xpEarned, 0, `${tc.name}: xpEarned must be 0`);
+    assert.equal(res.coinsEarned, 0, `${tc.name}: coinsEarned must be 0`);
+    assert.equal(harness.getFirestoreState().docs.get("heroes/hero_safe").xp, 0, `${tc.name}: hero xp must remain 0`);
+    assert.ok(
+      !harness.getFirestoreState().writes.some((w) => w.path.includes("/questHistory/")),
+      `${tc.name}: must skip questHistory writes`
+    );
+
+    const bucket = harness.logEvents[tc.expectedLogBucket];
+    const match = bucket.find(
+      (entry) =>
+        entry.meta?.event === "safety_moderation_fallback" &&
+        entry.meta?.reason === tc.expectedReason
+    );
+    assert.ok(match, `${tc.name}: expected safety_moderation_fallback log with reason=${tc.expectedReason}`);
+    assert.ok(!JSON.stringify(match).includes("SECRET_CHILD_NOTE_XYZ"), `${tc.name}: must not log child notes`);
+    assert.ok(!JSON.stringify(match).includes("SECRET_PHOTO_BYTES_XYZ"), `${tc.name}: must not log photo bytes`);
+  }
+});
+
+test("applies deterministic unverified rewards when isSafe is true and verified is false", async () => {
+  harness.reset();
+  harness.seedOwnedHero("hero_unverified");
+  harness.setNextGenerateContent(async () =>
+    safeVerifiedPayload({
+      isSafe: true,
+      verified: false,
+      confidenceScore: 55,
+      reasoning: "Photo was a bit blurry, let's check with a grown-up!",
+      xpEarned: 45,
+      coinsEarned: 20,
+      parentRecommendation: "Approve",
+    })
+  );
+
+  const res = await subagentsMod.verifyChoreSubmission.run({
+    auth: AUTH_PARENT,
+    data: {
+      heroId: "hero_unverified",
+      taskTitle: "Put Away Shoes",
+      evidenceText: "I tried!",
+    },
+  });
+
+  assert.equal(res.verified, false);
+  assert.equal(res.approved, false);
+  assert.equal(res.xpEarned, 5);
+  assert.equal(res.coinsEarned, 2);
+  assert.equal(res.parentRecommendation, "Needs Review");
+  assert.equal(res.petReaction, "*Warm hug!* Nice try, Little Hero! Let's do it together!");
+  assert.equal(res.feedbackForKid, "*Warm hug!* Nice try, Little Hero! Let's do it together!");
+  assert.equal(res.badgeEarned, undefined);
+});
+
+test("preserves legacy input/output contract fields and subagent exports", async () => {
+  harness.reset();
+  harness.setNextGenerateContent(async () => safeVerifiedPayload());
+
+  const res = await subagentsMod.verifyChoreSubmission.run({
+    auth: AUTH_PARENT,
+    data: {
+      heroName: "Little Hero",
+      questId: "legacy_q1",
+      questTitle: "Brush the dragon teeth",
+      childNotes: "All shiny now",
+      photoBase64: "data:image/jpeg;base64,TEVHQUNZ",
+    },
+  });
+
+  assert.equal(harness.generateContentCalls.length, 1);
+  const serializedContents = JSON.stringify(harness.generateContentCalls[0].contents);
+  assert.ok(serializedContents.includes("Brush the dragon teeth"));
+  assert.ok(serializedContents.includes("All shiny now"));
+  assert.ok(serializedContents.includes("TEVHQUNZ"));
+  assert.equal(res.approved, res.verified);
+  assert.equal(res.petReaction, res.feedbackForKid);
+  assert.equal(typeof res.reasoning, "string");
+  assert.ok(
+    !harness.getFirestoreState().writes.some((w) => w.path.startsWith("heroes/")),
+    "omitted heroId skips hero progression writes"
+  );
+
+  assert.equal(typeof subagentsMod.moderateSubmission, "function");
+  assert.equal(typeof subagentsMod.evaluateHabitProof, "function");
+  assert.equal(typeof subagentsMod.calculateRewardsAndProgression, "function");
+});

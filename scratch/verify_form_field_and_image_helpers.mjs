@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { renderFormField, renderAccessibleImage } from '../src/utils/formFieldHelpers.js';
+import {
+  renderFormField,
+  renderAccessibleImage,
+  renderRadioCardGroup,
+  setFieldError
+} from '../src/utils/formFieldHelpers.js';
 
 console.log('🧪 Running formFieldHelpers unit tests and static accessibility scan...');
 
@@ -74,6 +79,131 @@ console.log('🧪 Running formFieldHelpers unit tests and static accessibility s
   assert.throws(() => renderFormField({ id: 'foo', label: '' }), /non-empty label/);
   assert.throws(() => renderFormField({ id: 'foo', label: '   ' }), /non-empty label/);
   assert.throws(() => renderFormField(), /non-empty id/);
+}
+
+{
+  // renderFormField ARIA error/description/required injection
+  const html = renderFormField({
+    id: 'parent-email',
+    label: 'Parent Email',
+    wrapperClass: null,
+    invalid: true,
+    errorId: 'parent-email-error',
+    describedBy: 'parent-email-hint',
+    required: true,
+    controlHtml: '<input id="parent-email" type="email" />'
+  });
+  assert.ok(html.includes('aria-invalid="true"'), 'invalid field must include aria-invalid="true"');
+  assert.ok(html.includes('aria-describedby="parent-email-hint parent-email-error"'), 'invalid field must merge describedBy and errorId');
+  assert.ok(html.includes('aria-required="true"'), 'required field must include aria-required="true"');
+}
+
+{
+  // renderFormField inline errorMessage emits alert <p> and defaults errorId when omitted
+  const html = renderFormField({
+    id: 'kid-name',
+    label: 'Kid Name',
+    wrapperClass: null,
+    errorMessage: 'Please enter a <name>',
+    controlHtml: '<input id="kid-name" type="text" aria-describedby="kid-hint" />'
+  });
+  assert.ok(html.includes('aria-invalid="true"'), 'errorMessage should mark control aria-invalid="true"');
+  assert.ok(html.includes('aria-describedby="kid-hint kid-name-error"'), 'existing aria-describedby should be merged with default errorId');
+  assert.ok(html.includes('<p id="kid-name-error" role="alert"'), 'errorMessage should emit role="alert" paragraph');
+  assert.ok(html.includes('Please enter a &lt;name&gt;'), 'errorMessage must be HTML-escaped');
+}
+
+{
+  // renderFormField only injects ARIA attributes onto the control matching id (nested inputs edge case)
+  const html = renderFormField({
+    id: 'target-input',
+    label: 'Target',
+    wrapperClass: null,
+    invalid: true,
+    errorId: 'target-err',
+    controlHtml: '<div class="wrap"><input id="other-input" type="text" /><input id="target-input" type="text" /></div>'
+  });
+  assert.ok(html.includes('<input id="other-input" type="text" />'), 'sibling input must remain untouched');
+  assert.ok(html.includes('<input id="target-input" type="text" aria-describedby="target-err" aria-invalid="true" />'), 'matching input must receive ARIA attrs');
+}
+
+{
+  // renderFormField valid state omits errorId and aria-invalid while preserving static describedBy
+  const html = renderFormField({
+    id: 'join-code',
+    label: 'Sync Code',
+    wrapperClass: null,
+    invalid: false,
+    errorId: 'join-err',
+    describedBy: 'join-hint',
+    controlHtml: '<input id="join-code" type="text" />'
+  });
+  assert.ok(!html.includes('aria-invalid'), 'valid field must not set aria-invalid');
+  assert.ok(html.includes('aria-describedby="join-hint"'), 'valid field must preserve static describedBy');
+  assert.ok(!html.includes('join-err'), 'valid field must not attach errorId');
+}
+
+// 1b. Unit tests for renderRadioCardGroup
+{
+  const html = renderRadioCardGroup({
+    name: 'kid-diff',
+    legend: 'Difficulty <Level>',
+    legendClass: 'text-xs font-bold',
+    groupClass: 'grid grid-cols-3 gap-2',
+    selectedValue: 'medium',
+    options: [
+      { value: 'easy', label: 'Easy', labelClass: 'choice-label' },
+      { value: 'medium', contentHtml: '<span>Medium</span>', labelClass: 'choice-label', inputClass: 'custom-radio' }
+    ]
+  });
+  assert.ok(html.startsWith('<fieldset><legend class="text-xs font-bold">Difficulty &lt;Level&gt;</legend>'), 'must emit fieldset + escaped legend');
+  assert.ok(html.includes('class="radio-card choice-label"'), 'each option label must include radio-card class');
+  assert.ok(html.includes('class="sr-only peer"'), 'radio input must use sr-only peer');
+  assert.ok(html.includes('class="sr-only peer custom-radio" checked'), 'selected option must be checked and preserve custom inputClass');
+  assert.ok(!html.includes('class="hidden'), 'radio inputs must never use class="hidden"');
+  assert.throws(() => renderRadioCardGroup({ name: '', legend: 'L' }), /non-empty name/);
+  assert.throws(() => renderRadioCardGroup({ name: 'n', legend: '  ' }), /non-empty legend/);
+}
+
+// 1c. Unit tests for setFieldError
+{
+  const attrs = new Map([['aria-describedby', 'static-hint']]);
+  const classes = new Set(['border-surface']);
+  const errClasses = new Set(['hidden']);
+  const errAttrs = new Map();
+  const inputEl = {
+    getAttribute: (k) => attrs.get(k) ?? null,
+    setAttribute: (k, v) => attrs.set(k, String(v)),
+    removeAttribute: (k) => attrs.delete(k),
+    classList: {
+      add: (...c) => c.forEach((x) => classes.add(x)),
+      remove: (...c) => c.forEach((x) => classes.delete(x))
+    }
+  };
+  const errorEl = {
+    id: 'field-error',
+    textContent: '',
+    getAttribute: (k) => errAttrs.get(k) ?? null,
+    setAttribute: (k, v) => errAttrs.set(k, String(v)),
+    classList: {
+      add: (...c) => c.forEach((x) => errClasses.add(x)),
+      remove: (...c) => c.forEach((x) => errClasses.delete(x))
+    }
+  };
+
+  setFieldError(inputEl, errorEl, 'PIN must be 4-8 digits.');
+  assert.equal(attrs.get('aria-invalid'), 'true');
+  assert.equal(attrs.get('aria-describedby'), 'static-hint field-error');
+  assert.ok(classes.has('border-error'));
+  assert.equal(errorEl.textContent, 'PIN must be 4-8 digits.');
+  assert.ok(!errClasses.has('hidden'));
+
+  setFieldError(inputEl, errorEl, '');
+  assert.equal(attrs.has('aria-invalid'), false, 'clearing error must remove aria-invalid');
+  assert.equal(attrs.get('aria-describedby'), 'static-hint', 'clearing error must preserve static hint ID');
+  assert.ok(!classes.has('border-error'), 'clearing error must remove border-error');
+  assert.equal(errorEl.textContent, '');
+  assert.ok(errClasses.has('hidden'), 'clearing error must hide error element');
 }
 
 // 2. Unit tests for renderAccessibleImage
@@ -222,4 +352,42 @@ for (const field of ['executiveSummary']) {
 }
 assert.ok(/<span>\$\{escapeHtml\(p\)\}<\/span>/.test(portalSrc) && /<span>\$\{escapeHtml\(t\)\}<\/span>/.test(portalSrc), 'praiseHighlights and parentTips items must go through escapeHtml');
 
-console.log(`✅ Static accessibility scan passed across ${files.length} files (0 missing-alt imgs, 0 unlabeled controls).`);
+// 4. Static regression checks for accessible radios, voice-lab label, and unique task reward labels
+{
+  const hiddenRadioViolations = [];
+  for (const file of files) {
+    const src = fs.readFileSync(file, 'utf8');
+    for (const m of src.matchAll(/<input\b[^>]*\btype\s*=\s*["']radio["'][^>]*>/gi)) {
+      const tag = m[0];
+      if (/\bclass\s*=\s*["'][^"']*\bhidden\b[^"']*["']/i.test(tag) || /display\s*:\s*none/i.test(tag)) {
+        const line = src.slice(0, m.index).split('\n').length;
+        hiddenRadioViolations.push(`${file}:L${line}: ${tag}`);
+      }
+    }
+  }
+  assert.equal(
+    hiddenRadioViolations.length,
+    0,
+    `Found <input type="radio"> with hidden/display:none:\n${hiddenRadioViolations.join('\n')}`
+  );
+
+  const voiceLabHtml = fs.readFileSync(path.join(process.cwd(), 'voice-lab.html'), 'utf8');
+  assert.match(
+    voiceLabHtml,
+    /<label\b[^>]*\bfor\s*=\s*["']text-input["'][^>]*>/i,
+    'voice-lab.html #text-input must have an explicit <label for="text-input">'
+  );
+
+  assert.match(
+    portalSrc,
+    /<span class="sr-only">\$\{escapeHtml\(t\.title\)\} <\/span>\$\{COINS\}:/,
+    'ParentPortalView task Coins label must include task title in sr-only text'
+  );
+  assert.match(
+    portalSrc,
+    /<span class="sr-only">\$\{escapeHtml\(t\.title\)\} <\/span>Points:/,
+    'ParentPortalView task Points label must include task title in sr-only text'
+  );
+}
+
+console.log(`✅ Static accessibility scan passed across ${files.length} files (0 missing-alt imgs, 0 unlabeled controls, 0 hidden radios).`);

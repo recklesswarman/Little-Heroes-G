@@ -32,13 +32,23 @@ ledgerClient.setCallableForTest(async (payload) => {
   return { ok: true, action: payload.action };
 });
 
-// 1. S1: joinHouseholdOnStart runs in legacy mode too
+// 1. S1: joinHouseholdOnStart runs in legacy mode too (without inviteToken for already-enrolled devices)
 walletService.setLedgerMode('legacy');
 await ledgerClient.joinHouseholdOnStart('TESTFAM', 'dev_ipad_1', 'Apple iPad');
 assert.equal(calls.length, 1);
 assert.equal(calls[0].action, 'joinHousehold');
 assert.equal(calls[0].args.deviceId, 'dev_ipad_1');
-console.log('  ✅ joinHouseholdOnStart runs in legacy mode (S1)');
+assert.equal('inviteToken' in calls[0].args, false, 'startup join omits inviteToken');
+
+// 1b. Pairing helpers pass inviteToken and dispatch createInviteToken / revokeInviteTokens
+await ledgerClient.joinHouseholdWithInvite('TESTFAM', 'tok_secret_123', 'dev_new_1', 'New Tablet');
+assert.equal(calls[1].action, 'joinHousehold');
+assert.equal(calls[1].args.inviteToken, 'tok_secret_123');
+await ledgerClient.createInviteToken('TESTFAM');
+assert.equal(calls[2].action, 'createInviteToken');
+await ledgerClient.revokeInviteTokens('TESTFAM');
+assert.equal(calls[3].action, 'revokeInviteTokens');
+console.log('  ✅ joinHouseholdOnStart & invite token client helpers verified (S1)');
 
 // 2. Persistent outbox FIFO retry & 24h expiry
 calls.length = 0;
@@ -239,16 +249,16 @@ console.log('  ✅ server errors are reported once and not queued');
 
 // 8. While migrating, nothing that moves balances is sent, and the kid sees a message
 const shown = [];
-const realShow = store.showReward;
-store.showReward = (title, message) => { shown.push({ title, message }); };
+const realShow = store.showNotice;
+store.showNotice = (opts) => { shown.push(opts || {}); };
 const migratingCalls = [];
 ledgerClient.setCallableForTest(async (payload) => { migratingCalls.push(payload); return { ok: true }; });
 walletService.setLedgerMode('migrating');
 const res = await store.buyPet('2');
 assert.equal(res?.error, 'ledger_migrating');
 assert.equal(migratingCalls.length, 0, 'no ledger call while migrating');
-assert.ok(shown.some((m) => /updated/i.test(m.message)), 'kid sees a "being updated" message');
-store.showReward = realShow;
+assert.ok(shown.some((m) => /updated/i.test(m.message || '')), 'kid sees a "being updated" message');
+store.showNotice = realShow;
 console.log('  ✅ migrating mode blocks balance changes with a message');
 
 ledgerClient.onRunError(null);

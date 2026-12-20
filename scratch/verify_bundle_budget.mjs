@@ -8,7 +8,7 @@
  *    and closed modal chunks do NOT appear in the main entry chunk.
  * 3. Deferred Firebase SDKs are split into independently cacheable chunks via manualChunks.
  * 4. Lazy getters (getFirebaseStorage, getFirebaseFunctions), cloudBootstrap, modalRegistry,
- *    1200ms isAuthReady timeout, vite:preloadError recovery, and window proxies remain intact.
+ *    OAuth redirect pending check, vite:preloadError recovery, and window proxies remain intact.
  */
 
 import assert from 'node:assert/strict';
@@ -20,9 +20,14 @@ import { gzipSync } from 'node:zlib';
 const ROOT = process.cwd();
 const DIST_ASSETS = path.join(ROOT, 'dist', 'assets');
 // origin/main before the split shipped a ~620 KiB gzip entry chunk (Firebase SDKs, every
-// modal and catalog). After the split it is ~200 KiB. 240 KiB leaves room for normal
-// feature growth while still failing loudly if Firebase or the closed modals creep back in.
-const MAX_ENTRY_GZIP_KB = 240;
+// modal and catalog). After the split it was ~200 KiB and grew to ~240.3 KiB with normal
+// feature additions on main. 250 KiB leaves headroom for normal feature growth while still
+// failing loudly if Firebase or the closed modals creep back in.
+const MAX_ENTRY_GZIP_KB = 250;
+// Before scoping @source to startup files, index-*.css was 321.9 KiB raw (~42 KiB gzip).
+// Scoped to index.html + shell + DashboardView it is ~13 KiB gzip; 20 KiB leaves headroom
+// while catching any regression back to broad @source '../' scanning.
+const MAX_ENTRY_CSS_GZIP_KB = 20;
 
 let passed = 0;
 let failures = 0;
@@ -46,6 +51,14 @@ function findEntryChunk() {
   return path.join(DIST_ASSETS, files[0]);
 }
 
+function findEntryCss() {
+  if (!existsSync(DIST_ASSETS)) return null;
+  const files = readdirSync(DIST_ASSETS).filter((f) => /^index-[A-Za-z0-9_-]+\.css$/.test(f));
+  if (!files.length) return null;
+  files.sort((a, b) => statSync(path.join(DIST_ASSETS, b)).mtimeMs - statSync(path.join(DIST_ASSETS, a)).mtimeMs);
+  return path.join(DIST_ASSETS, files[0]);
+}
+
 function isDistFresh(entryPath) {
   if (!entryPath || !existsSync(entryPath) || !existsSync(path.join(ROOT, 'dist', 'index.html'))) return false;
   const builtAt = statSync(entryPath).mtimeMs;
@@ -57,6 +70,8 @@ function isDistFresh(entryPath) {
     'src/services/cloudBootstrap.js',
     'src/services/familyCalendarService.js',
     'src/components/modalRegistry.js',
+    'src/styles/index.css',
+    'src/styles/theme.css',
     'vite.config.js'
   ];
   return watchFiles.every((rel) => {
@@ -161,7 +176,7 @@ await test('src/config/firebase.js loads storage and functions lazily via async 
   assert.ok(src.includes('async function getFirebaseFunctions('), 'exports getFirebaseFunctions');
 });
 
-await test('src/main.js preserves two-stage bootstrap, 1200ms auth gate, preload recovery, and lazy window proxies', () => {
+await test('src/main.js preserves two-stage bootstrap, OAuth redirect check, preload recovery, and lazy window proxies', () => {
   const main = readFileSync(path.join(ROOT, 'src/main.js'), 'utf8');
   assert.ok(!/^import [^;]*from '\.\/config\/firebase\.js'/m.test(main), 'no static config/firebase import in main.js');
   assert.ok(!/^import [^;]*from '\.\/services\/firestoreSyncService\.js'/m.test(main), 'no static firestoreSyncService import');
@@ -170,7 +185,7 @@ await test('src/main.js preserves two-stage bootstrap, 1200ms auth gate, preload
   assert.ok(!/^import [^;]*from '\.\/services\/geminiLiveService\.js'/m.test(main), 'no static geminiLiveService import');
   assert.ok(!/^import [^;]*from '\.\/services\/rexCompanionEngine\.js'/m.test(main), 'no static rexCompanionEngine import');
   assert.ok(main.includes('bootstrapCloudServices()'), 'invokes Stage-2 cloud bootstrap');
-  assert.ok(main.includes('1200'), 'preserves 1200ms auth readiness safety timeout');
+  assert.ok(main.includes('isOAuthRedirectPending()'), 'gates sign-in progress strictly on active OAuth redirect');
   assert.ok(main.includes('window.firebaseStorage = new Proxy('), 'exposes lazy window.firebaseStorage proxy');
   assert.ok(main.includes('window.talkToRex = async'), 'exposes lazy window.talkToRex helper');
   assert.ok(main.includes("'vite:preloadError'"), 'preserves Vite preload recovery');
@@ -197,6 +212,39 @@ await test('lazy chunks that fail to load (offline, never cached) degrade gracef
 
   const ledger = readFileSync(path.join(ROOT, 'src/services/ledgerClient.js'), 'utf8');
   assert.ok(ledger.includes('_asUnavailable(err)'), 'a Firebase chunk load failure keeps ledger writes in the outbox');
+});
+
+await test(`entry CSS is at or below ${MAX_ENTRY_CSS_GZIP_KB} kB gzip and loads non-blocking in dist/index.html`, () => {
+  const cssPath = findEntryCss();
+  assert.ok(cssPath && existsSync(cssPath), 'dist/assets/index-*.css must exist');
+  const raw = readFileSync(cssPath);
+  const gz = gzipSync(raw);
+  const rawKb = raw.length / 1024;
+  const gzKb = gz.length / 1024;
+  console.log(`     Entry CSS: ${path.basename(cssPath)} (${rawKb.toFixed(2)} kB raw, ${gzKb.toFixed(2)} kB gzip)`);
+  assert.ok(
+    gzKb <= MAX_ENTRY_CSS_GZIP_KB,
+    `Entry CSS ${gzKb.toFixed(2)} kB gzip exceeds budget of ${MAX_ENTRY_CSS_GZIP_KB} kB gzip`
+  );
+
+  const distHtml = readFileSync(path.join(ROOT, 'dist', 'index.html'), 'utf8');
+  const htmlWithoutNoscript = distHtml.replace(/<noscript>[\s\S]*?<\/noscript>/g, '');
+  const entryCssName = path.basename(cssPath);
+  const escaped = entryCssName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const styleLinks = [...htmlWithoutNoscript.matchAll(new RegExp(`<link\\b[^>]*rel="stylesheet"[^>]*href="[^"]*assets/${escaped}"[^>]*>`, 'g'))].map((m) => m[0]);
+  assert.equal(styleLinks.length, 1, 'dist/index.html must contain one non-blocking entry stylesheet link outside <noscript>');
+  assert.ok(styleLinks[0].includes('media="print"'), 'entry stylesheet link must use media="print"');
+  assert.ok(styleLinks[0].includes("onload=\"this.media='all'\""), 'entry stylesheet link must swap media to all on load');
+  assert.match(
+    htmlWithoutNoscript,
+    new RegExp(`<link\\b[^>]*rel="preload"[^>]*as="style"[^>]*href="[^"]*assets/${escaped}"[^>]*>`),
+    'dist/index.html must preload the entry stylesheet'
+  );
+  assert.match(
+    distHtml,
+    new RegExp(`<noscript>\\s*<link\\b[^>]*rel="stylesheet"[^>]*href="[^"]*assets/${escaped}"[^>]*>\\s*</noscript>`),
+    'dist/index.html must include a <noscript> stylesheet fallback'
+  );
 });
 
 console.log(`\nBUNDLE BUDGET RESULTS: ${passed} PASSED, ${failures} FAILED`);
