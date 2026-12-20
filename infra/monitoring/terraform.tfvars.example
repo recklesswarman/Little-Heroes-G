@@ -1,0 +1,16 @@
+project_id              = "little-heroes-quest-8842"
+region                  = "us-east4"
+billing_account_id      = "012345-6789AB-CDEF01"
+apphosting_host         = "littleheroes-g1--little-heroes-quest-8842.us-east4.hosted.app"
+apphosting_service_name = "littleheroes-g1"
+cloudflare_worker_host  = "little-heroes-free-image-api.recklesswarman.workers.dev"
+
+# Independent operator email (delivers even when the home Raspberry Pi is offline):
+operator_email = "ops@example.com"
+
+# Optional ntfy operator webhook (must never be /little-heroes):
+# ntfy_ops_webhook_url   = "https://meshlink.tail9d175a.ts.net/little-heroes-ops"
+# ntfy_ops_webhook_token = ""
+
+monthly_budget_amount = 25
+budget_thresholds     = [0.5, 0.8, 1.0]

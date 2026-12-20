@@ -23,7 +23,7 @@ permissions:
   contents: read
 
 jobs:
-  check:
+  verify:
     permissions:
       contents: read
     runs-on: ubuntu-latest
@@ -90,7 +90,7 @@ jobs:
         run: npx --no-install firebase emulators:exec --only firestore,storage --project little-heroes-quest-8842 "node scratch/verify_storage_rules_emulator.mjs"
 
   deploy:
-    needs: check
+    needs: verify
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     environment: firebase-production
     permissions:
@@ -142,7 +142,7 @@ jobs:
           ntfy_topic: ${{ secrets.NTFY_TOPIC }}
           ntfy_token: ${{ secrets.NTFY_TOKEN }}
 
-  verify:
+  verify-live:
     needs: deploy
     permissions:
       contents: read

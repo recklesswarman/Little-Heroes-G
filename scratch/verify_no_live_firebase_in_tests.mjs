@@ -116,6 +116,19 @@ try {
     check(evalWith(node({ LITTLE_HEROES_OFFLINE_TESTS: '1', LITTLE_HEROES_LIVE_FIREBASE: '1' })) === true, 'LITTLE_HEROES_OFFLINE_TESTS=1 wins over the live opt-in');
   }
 
+  const browserFn = firebaseSrc.match(/function detectTestBrowser\(win, env\) \{[\s\S]*?\n\}/);
+  check(Boolean(browserFn) && /const isNodeOfflineMode = detectNodeOfflineMode\(\) \|\| isTestBrowser;/.test(firebaseSrc), 'Test browsers use the same offline wiring');
+  if (browserFn) {
+    const detect = new Function(`${browserFn[0]}\nreturn detectTestBrowser;`)();
+    const win = (hostname, webdriver = false) => ({ location: { hostname }, navigator: { webdriver } });
+    for (const host of ['localhost', '127.0.0.1', '[::1]', 'app.localhost']) check(detect(win(host), {}) === true, `Browser on ${host}: offline`);
+    check(detect(win('littleheroes-g1--little-heroes-quest-8842.us-east4.hosted.app'), {}) === false, 'A family on the hosted app: live as before');
+    check(detect(win('little-heroes-quest-8842.web.app'), undefined) === false, 'Other real hosts: live as before');
+    check(detect(win('littleheroes-g1--little-heroes-quest-8842.us-east4.hosted.app', true), {}) === true, 'An automated browser on the hosted app: offline');
+    check(detect(win('localhost'), { VITE_USE_PRODUCTION_FIREBASE: '1' }) === false, 'VITE_USE_PRODUCTION_FIREBASE=1 opts a local dev server in');
+    check(detect(undefined, {}) === false, 'No window: left to the Node check');
+  }
+
   console.log('\n--- 2. The suite runner and the live tools ---');
   const runnerSrc = read('scratch/run_all_tests.js');
   check(/LITTLE_HEROES_OFFLINE_TESTS: '1'/.test(runnerSrc) && /env: childEnv/.test(runnerSrc), 'run_all_tests.js passes LITTLE_HEROES_OFFLINE_TESTS=1 to every test');
