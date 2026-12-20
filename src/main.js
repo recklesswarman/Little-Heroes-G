@@ -7,17 +7,27 @@ import { preloadDeferredCatalogs } from './state/storeCatalogs.js';
 
 // Layout Components (always-visible shell only; modals & widgets load lazily via modalRegistry)
 import { renderAppShell, attachAppShellListeners, announceRouteChange, focusMainHeading, ensureRouteAnnouncer } from './components/AppShell.js';
-import { renderTopHeader, attachTopHeaderListeners } from './components/TopHeader.js';
+import { renderTopHeader, attachTopHeaderListeners, closeSyncStatusPopover } from './components/TopHeader.js';
+import { renderUpdateReadyPrompt, attachUpdateReadyPromptListeners } from './components/UpdateReadyPrompt.js';
+import { subscribePwaUpdate } from './pwa/pwaUpdateState.js';
 import { renderBottomNav, attachBottomNavListeners } from './components/BottomNav.js';
 import {
+  renderPreviewBanner,
+  attachPreviewBannerListeners,
+  renderPreviewSignUpSheet,
+  attachPreviewSignUpSheetListeners,
+  isPreviewableView
+} from './components/PreviewOverlay.js';
+import {
   loadedModal,
-  loadModal,
   requestModal,
   modalLoadFailed,
   initLazyModalEventBridges,
   attachLiveRexShellListener
 } from './components/modalRegistry.js';
-import { stopRex, warmUpVoiceEngine } from './services/voiceService.js';
+import { isOnboardingWizardAllowedView } from './components/onboardingWizardViews.js';
+import { stopRex } from './services/voiceService.js';
+import { isOAuthRedirectPending } from './utils/oauthRedirectPending.js';
 import { ensureModelViewerIfUsed } from './utils/modelViewerLoader.js';
 import { ensureAndikaIfUsed, ensureAtkinsonHyperlegible } from './utils/readingFontLoader.js';
 import { applyModelTints } from './utils/modelViewerTint.js';
@@ -25,12 +35,11 @@ import { applyModelTints } from './utils/modelViewerTint.js';
 // Views
 import { renderDashboardView, attachDashboardListeners } from './views/DashboardView.js';
 // Every other screen loads on first use (see views/viewRegistry.js).
-import { loadedView, loadView, viewLoadFailed, renderViewLoading, getViewTitle } from './views/viewRegistry.js';
+import { loadedView, loadView, viewLoadFailed, renderViewLoading, getViewTitle, abandonViewSession } from './views/viewRegistry.js';
 import { FRIDGE_VIEW_NAMES } from './views/fridgeViewNames.js';
 import { resolveRouteFromLocation, resolveCanonicalView, formatDocumentTitle } from './routing/routeManifest.js';
 import { isFridgeMode } from './services/fridgeModeService.js';
 import { startFamilyCalendarSync } from './services/familyCalendarService.js';
-import { registerServiceWorker } from './pwa/registerServiceWorker.js';
 import { reportError, flushQueuedErrors, ignoreExpectedError } from './services/telemetryService.js';
 import { destroyActiveCanvas } from './utils/activeViewCanvasRegistry.js';
 import { isExistingActiveHousehold, usableHouseholdCode } from './utils/householdHeuristics.js';
@@ -45,14 +54,8 @@ import { prefersReducedMotion, applyCalmMotionClass, watchOsReducedMotion } from
 
 const app = document.getElementById('app');
 
-let lastActiveViewForBattleCleanup = null;
-let lastActiveViewForDancePartyCleanup = null;
-let lastActiveViewForDinoWorkoutCleanup = null;
-let lastActiveViewForPetSanctuaryCleanup = null;
+let lastCanonicalView = null;
 
-// 'pet_sanctuary' is reached under several aliases (see the view switch below) --
-// keep this list in sync with that case so the leave-check doesn't false-positive.
-const PET_SANCTUARY_VIEW_NAMES = ['pet_sanctuary', 'pet-sanctuary', 'pet_pen', 'pet-pen', 'evolution'];
 const DANCE_PARTY_VIEW_NAMES = ['dance_party', 'teamwork-preview', 'teamwork_preview', '/teamwork-preview', '/teamwork_preview'];
 const BATTLE_VIEW_NAMES = ['battle', 'ar_battle', 'dental_battle', 'boost', '/boost'];
 
@@ -97,8 +100,9 @@ if (app) {
 }
 
 // After a new release, a tab still running the old build can ask for a screen file that no
-// longer exists. Vite reports that here; reload once to pick up the new build.
+// longer exists. Vite reports that here; reload once to pick up the new build (never offline).
 window.addEventListener('vite:preloadError', (event) => {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
   try {
     if (sessionStorage.getItem('lh_preload_reload') === '1') return;
     sessionStorage.setItem('lh_preload_reload', '1');
@@ -236,45 +240,15 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
   }
   loadedView('fridge')?.stopFridgeDisplay();
 
-  // The AR Toothbrush Battle keeps its countdown timer, rhythm music and
-  // camera/mic sensors running in module-level state that isn't tied to the
-  // Battle view's DOM (see BattleView.js's stopBattleSensorsAndTimers). If the
-  // player navigates away without tapping Quit, none of that stops on its
-  // own -- the timer keeps ticking and the music keeps playing behind
-  // whatever screen they're now on. Catch that the instant we're about to
-  // render a different view.
-  const wasOnBattleView = BATTLE_VIEW_NAMES.includes(lastActiveViewForBattleCleanup);
-  const isLeavingBattleView = wasOnBattleView && !BATTLE_VIEW_NAMES.includes(activeView);
-  if (isLeavingBattleView) {
-    loadedView('battle')?.abandonBattleIfRunning();
+  // Centralized leave-view cleanup: whenever the canonical view changes,
+  // tear down timers, microphones, speech audio, and active mini-games for the
+  // outgoing screen (covers world_map, dance_party, math_lab, letter_sounds,
+  // battle, dino_workout, pet_sanctuary, and hero_hq).
+  const canonicalActiveView = resolveCanonicalView(activeView);
+  if (lastCanonicalView && lastCanonicalView !== canonicalActiveView) {
+    abandonViewSession(lastCanonicalView);
   }
-  lastActiveViewForBattleCleanup = activeView;
-
-  // Same problem as the Battle view above, for the other views that run
-  // their own setInterval timers (and in Dance Party's case, music/sound)
-  // outside the destroyActiveCanvas() registry: left running, they either
-  // waste CPU behind the new screen or -- for the expedition timer -- fire
-  // a surprise store.notify() (full app re-render) while the player is
-  // somewhere else entirely.
-  const wasOnDancePartyView = DANCE_PARTY_VIEW_NAMES.includes(lastActiveViewForDancePartyCleanup);
-  const isLeavingDancePartyView = wasOnDancePartyView && !DANCE_PARTY_VIEW_NAMES.includes(activeView);
-  if (isLeavingDancePartyView) {
-    loadedView('dance_party')?.abandonDancePartyIfRunning();
-  }
-  lastActiveViewForDancePartyCleanup = activeView;
-
-  const isLeavingDinoWorkoutView = lastActiveViewForDinoWorkoutCleanup === 'dino_workout' && activeView !== 'dino_workout';
-  if (isLeavingDinoWorkoutView) {
-    loadedView('dino_workout')?.abandonDinoWorkoutIfRunning();
-  }
-  lastActiveViewForDinoWorkoutCleanup = activeView;
-
-  const wasOnPetSanctuaryView = PET_SANCTUARY_VIEW_NAMES.includes(lastActiveViewForPetSanctuaryCleanup);
-  const isLeavingPetSanctuaryView = wasOnPetSanctuaryView && !PET_SANCTUARY_VIEW_NAMES.includes(activeView);
-  if (isLeavingPetSanctuaryView) {
-    loadedView('pet_sanctuary')?.abandonPetSanctuaryExpeditionIfRunning();
-  }
-  lastActiveViewForPetSanctuaryCleanup = activeView;
+  lastCanonicalView = canonicalActiveView;
 
   // Check if this device has been revoked by a household parent
   const myDeviceId = (typeof localStorage !== 'undefined') ? localStorage.getItem('stitch_device_id') : null;
@@ -307,13 +281,26 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
     }
   }
 
-  // Auth Readiness Gate:
-  // If user is unauthenticated and Firebase Auth is still asynchronously checking cached
-  // Google sessions / redirect results, display a momentary Rex loading splash instead of
-  // prematurely flashing the Google Login landing modal.
-  if ((!state.isAuthenticated || !state.isHouseholdConfigured) && !state.isAuthReady && isCloudAuthExpected) {
-    // Prefetch LandingAuthModal in the background so it renders immediately when isAuthReady flips
-    loadModal('landing_auth').catch(() => {});
+  // Strict Auth Wall Gate:
+  // If user is unauthenticated OR household has not been configured/joined yet,
+  // strictly render the Landing Auth Wall so that NO stranger's data is displayed!
+  // Exception: Direct preview shortcuts (/teamwork-preview, /boost, /learn) bypass
+  // the wall to allow instant demonstration of gross-motor routines, battles, and maps.
+  const isDirectPreview = Boolean(
+    activeView === 'dance_party' ||
+    activeView === 'battle' ||
+    activeView === 'boost' ||
+    activeView === '/boost' ||
+    activeView === 'adventures_map' ||
+    (activeView === 'quest_map' && state.isPreviewMode) ||
+    activeView === 'world_map' ||
+    activeView === 'learn' ||
+    activeView === '/learn' ||
+    DANCE_PARTY_VIEW_NAMES.includes(activeView)
+  );
+
+  // Only show a sign-in progress screen when actively returning from an OAuth redirect.
+  if ((!state.isAuthenticated || !state.isHouseholdConfigured) && !isDirectPreview && isOAuthRedirectPending()) {
     app.innerHTML = renderAppShell({
       mode: 'standalone',
       rootClass: 'min-h-screen bg-slate-950 flex flex-col select-none animate-fade-in font-body',
@@ -327,18 +314,15 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
             <span class="text-4xl sm:text-5xl" role="img" aria-label="Rex">🦖</span>
           </div>
           <span class="absolute -bottom-2 -right-2 bg-amber-400 text-slate-950 font-headline font-black text-[10px] px-2.5 py-0.5 rounded-full border-2 border-slate-900 shadow-sm">
-            CONNECTING
+            SIGNING IN
           </span>
         </div>
         <h1 class="font-headline text-xl sm:text-2xl font-black text-white tracking-tight">
-          Opening Little Hero Adventures...
+          Completing Google Sign-In...
         </h1>
         <p class="text-xs sm:text-sm text-slate-400 mt-1 font-bold max-w-xs">
-          Waking up Rex and restoring your family headquarters...
+          Linking your family headquarters...
         </p>
-        <div class="mt-6 w-32 h-1.5 bg-surface-container-highest rounded-full overflow-hidden">
-          <div class="h-full bg-linear-to-r from-primary to-emerald-400 rounded-full animate-pulse w-full"></div>
-        </div>
       `
     });
     attachAppShellListeners(app);
@@ -346,24 +330,7 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
     return;
   }
 
-  // Strict Auth Wall Gate:
-  // If user is unauthenticated OR household has not been configured/joined yet,
-  // strictly render the Landing Auth Wall so that NO stranger's data is displayed!
-  // Exception: Direct preview shortcuts (/teamwork-preview, /boost, /learn) bypass
-  // the wall to allow instant demonstration of gross-motor routines, battles, and maps.
-  const isDirectPreview = Boolean(
-    activeView === 'dance_party' ||
-    activeView === 'battle' ||
-    activeView === 'boost' ||
-    activeView === '/boost' ||
-    activeView === 'adventures_map' ||
-    activeView === 'world_map' ||
-    activeView === 'learn' ||
-    activeView === '/learn' ||
-    DANCE_PARTY_VIEW_NAMES.includes(activeView)
-  );
-
-  if ((!state.isAuthenticated || !state.isHouseholdConfigured) && !isDirectPreview) {
+  if (((!state.isAuthenticated || !state.isHouseholdConfigured) && !isDirectPreview) || state.householdSetupStep === 'handoff') {
     const landingAuth = loadedModal('landing_auth');
     if (!landingAuth) {
       // The sign-in screen is its own file. If it can't be fetched (offline on a device
@@ -407,6 +374,10 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
     return;
   }
 
+  if (state.isHouseholdConfigured && state.household?.syncCode) {
+    startFamilyCalendarSync();
+  }
+
   let mainContent = '';
   let attachViewListeners = () => {};
   let isLoadingView = false;
@@ -444,12 +415,10 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
       ({ mainContent, attachViewListeners } = lazyView('dino_workout', 'renderDinoWorkoutView', 'attachDinoWorkoutListeners'));
       break;
     case 'pet_roster':
+    case 'pet_detail':
       store.state.activeView = 'pet_sanctuary';
       store.getPetSanctuaryState().activeDrawer = 'roster';
       ({ mainContent, attachViewListeners } = lazyView('pet_sanctuary', 'renderPetSanctuaryView', 'attachPetSanctuaryListeners'));
-      break;
-    case 'pet_detail':
-      ({ mainContent, attachViewListeners } = lazyView('pet_detail', 'renderPetDetailView', 'attachPetDetailListeners'));
       break;
     case 'pet_bath':
       store.state.activeView = 'pet_sanctuary';
@@ -498,6 +467,15 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
         ({ mainContent, attachViewListeners } = lazyView('parent_portal', 'renderParentPortalView', 'attachParentPortalListeners'));
       }
       break;
+    case 'parent_studio':
+      if (!store.isParentUnlocked()) {
+        store.state.activeView = 'dashboard';
+        mainContent = renderDashboardView();
+        attachViewListeners = attachDashboardListeners;
+      } else {
+        ({ mainContent, attachViewListeners } = lazyView('parent_studio', 'renderParentStudioView', 'attachParentStudioListeners'));
+      }
+      break;
     case 'bedtime_sanctuary':
     case 'bedtime-sanctuary':
     case 'bedtime_story':
@@ -537,17 +515,20 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
     store.getGiftCratesForHero(currentHeroId).length > 0;
   const needsGiftCrate = hasPendingGiftCrate || Boolean(state.activeUnboxingCrateId);
 
-  const rewardModalHtml = renderLazyModal('reward', Boolean(state.rewardModal) && activeView !== 'parent_portal', 'renderRewardModal');
+  const isParentView = activeView === 'parent_portal' || activeView === 'parent_studio';
+  const rewardModalHtml = renderLazyModal('reward', Boolean(state.rewardModal) && !isParentView, 'renderRewardModal');
+  const feedbackNoticeHtml = renderLazyModal('feedback_notice', Boolean(state.feedbackNotice), 'renderFeedbackNoticeModal');
+  const feedbackNoticeIsModal = !isParentView && typeof feedbackNoticeHtml === 'string' && feedbackNoticeHtml.trim() !== '';
   const parentLockHtml = loadedModal('parent_lock')?.renderParentLockModal() || '';
   const householdLinkHtml = loadedModal('household_link')?.renderHouseholdLinkModal() || '';
   const petSelectionHtml = renderLazyModal('pet_selection', Boolean(state.petSelectionModal?.isOpen), 'renderPetSelectionModal');
-  const needsOnboardingWizard = !isDirectPreview && Boolean(state.selectedHero) && state.selectedHero.hasCompletedOnboarding !== true;
-  const onboardingWizardHtml = isDirectPreview
-    ? ''
-    : renderLazyModal('onboarding_wizard', needsOnboardingWizard, 'renderOnboardingWizardModal');
+  const canShowOnboardingWizard = !isDirectPreview && isOnboardingWizardAllowedView(activeView);
+  const needsOnboardingWizard = canShowOnboardingWizard && Boolean(state.selectedHero) && state.selectedHero.hasCompletedOnboarding !== true;
+  const onboardingWizardHtml = canShowOnboardingWizard
+    ? renderLazyModal('onboarding_wizard', needsOnboardingWizard, 'renderOnboardingWizardModal')
+    : '';
   const petLockerHtml = renderLazyModal('pet_locker', Boolean(state.petLockerModal?.isOpen), 'renderPetLockerModal');
   const mysterySurpriseHtml = renderLazyModal('mystery_surprise', Boolean(state.mysterySurprise?.isOpen), 'renderMysterySurpriseModal');
-  const hygieneReminderHtml = renderLazyModal('hygiene_reminder', Boolean(state.activeHygieneReminder?.type), 'renderHygieneReminderModal');
 
   // The companion cheer button is docked in TopHeader (or the first-quest dashboard);
   // LiveRexWidget.js stays lazy: a light placeholder shows until it loads.
@@ -562,9 +543,11 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
   }
   const giftCrateWidgetHtml = giftCrateMod ? giftCrateMod.renderGiftCrateWidget() : '';
   const giftCrateModalHtml = giftCrateMod ? giftCrateMod.renderGiftCrateModal() : '';
+  const previewSignUpSheetHtml = renderPreviewSignUpSheet();
   modalOpenInLastRender =
-    [rewardModalHtml, parentLockHtml, householdLinkHtml, petSelectionHtml, onboardingWizardHtml,
-      petLockerHtml, mysterySurpriseHtml, hygieneReminderHtml, giftCrateModalHtml]
+    feedbackNoticeIsModal ||
+    [previewSignUpSheetHtml, rewardModalHtml, parentLockHtml, householdLinkHtml, petSelectionHtml, onboardingWizardHtml,
+      petLockerHtml, mysterySurpriseHtml, giftCrateModalHtml]
       .some((html) => typeof html === 'string' && html.trim() !== '') ||
     Boolean(state.liveRex?.isOpen);
 
@@ -578,17 +561,18 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
     content: mainContent,
     pageTitle,
     srOnlyHeading: needsSrOnlyHeading ? true : 'auto',
-    headerHtml: renderTopHeader(),
+    headerHtml: `${renderPreviewBanner()}${renderTopHeader()}${renderUpdateReadyPrompt()}`,
     navHtml: renderBottomNav(),
     modalsHtml: `
+      ${previewSignUpSheetHtml}
       ${rewardModalHtml}
+      ${feedbackNoticeHtml}
       ${parentLockHtml}
       ${householdLinkHtml}
       ${petSelectionHtml}
       ${onboardingWizardHtml}
       ${petLockerHtml}
       ${mysterySurpriseHtml}
-      ${hygieneReminderHtml}
       ${giftCrateWidgetHtml}
       ${giftCrateModalHtml}
     `
@@ -596,16 +580,19 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
 
   // Attach All Component Listeners (only for loaded modals)
   attachAppShellListeners(app);
+  attachPreviewBannerListeners();
   attachTopHeaderListeners();
+  attachUpdateReadyPromptListeners();
   attachBottomNavListeners();
+  attachPreviewSignUpSheetListeners();
   loadedModal('reward')?.attachRewardModalListeners();
+  loadedModal('feedback_notice')?.attachFeedbackNoticeModalListeners();
   loadedModal('parent_lock')?.attachParentLockListeners();
   loadedModal('household_link')?.attachHouseholdLinkModalListeners();
   loadedModal('pet_selection')?.attachPetSelectionModalListeners();
-  if (!isDirectPreview) loadedModal('onboarding_wizard')?.attachOnboardingWizardModalListeners();
+  if (canShowOnboardingWizard) loadedModal('onboarding_wizard')?.attachOnboardingWizardModalListeners();
   loadedModal('pet_locker')?.attachPetLockerModalListeners();
   loadedModal('mystery_surprise')?.attachMysterySurpriseModalListeners();
-  loadedModal('hygiene_reminder')?.attachHygieneReminderModalListeners();
   if (liveRexMod) {
     liveRexMod.attachLiveRexWidgetListeners();
   } else {
@@ -712,7 +699,10 @@ function flushStateUpdate() {
   renderApp({ isViewChange });
 }
 
+let entryStylesReady = true;
+
 function handleStateUpdate() {
+  if (!entryStylesReady) return;
   if (typeof requestAnimationFrame !== 'function') {
     flushStateUpdate();
     return;
@@ -727,6 +717,10 @@ function handleStateUpdate() {
 }
 
 // Unified ARIA modal dialog keyboard & Escape stack controller
+registerModalDismissHandler('preview-signup', () => {
+  store.closePreviewSignUpPrompt();
+  return true;
+});
 registerModalDismissHandler('landing-auth', () => {
   const mod = loadedModal('landing_auth');
   return mod?.handleLandingAuthEscape ? mod.handleLandingAuthEscape() : false;
@@ -735,6 +729,12 @@ registerModalDismissHandler('reward', () => {
   const mod = loadedModal('reward');
   if (mod?.dismissRewardModal) return mod.dismissRewardModal();
   store.closeReward();
+  return true;
+});
+registerModalDismissHandler('feedback-notice', () => {
+  const mod = loadedModal('feedback_notice');
+  if (mod?.dismissFeedbackNoticeModal) return mod.dismissFeedbackNoticeModal();
+  store.closeNotice();
   return true;
 });
 registerModalDismissHandler('parent-lock', () => {
@@ -768,10 +768,6 @@ registerModalDismissHandler('mystery-surprise', () => {
   store.closeMysterySurprise();
   return true;
 });
-registerModalDismissHandler('hygiene-reminder', () => {
-  store.closeHygieneReminder();
-  return true;
-});
 registerModalDismissHandler('gift-crate', () => {
   if (typeof window.closeGiftCrateModal === 'function') {
     window.closeGiftCrateModal();
@@ -782,6 +778,7 @@ registerModalDismissHandler('gift-crate', () => {
   return true;
 });
 setFallbackEscapeHandler(() => {
+  closeSyncStatusPopover();
   if (store.getState().liveRex?.isOpen) {
     store.toggleLiveRexModal(false);
     stopRex();
@@ -799,34 +796,75 @@ setFallbackEscapeHandler(() => {
 });
 initModalDialogA11y();
 
-let isCloudAuthExpected = true;
-
-// Safety timeout for Stage-2 Auth Readiness Gate: ensures isAuthReady flips within 1200ms
-// even if the deferred cloud bootstrap chunk or network hangs on an unauthenticated cold visit.
-setTimeout(() => {
-  const state = store.getState();
-  if (!state.isAuthReady) {
-    state.isAuthReady = true;
-    store.notify();
-  }
-}, 1200);
-
 // Initial Listeners & Store Subscription
+import('./pwa/installPrompt.js')
+  .then(({ initInstallPromptCapture }) => initInstallPromptCapture())
+  .catch((err) => ignoreExpectedError('pwa_install_prompt_lazy_load_failed', err));
 flushQueuedErrors();
 initTactileSoundEngine();
+let analyticsModulePromise = null;
+function loadAnalyticsModule() {
+  if (!analyticsModulePromise) {
+    analyticsModulePromise = import('./services/analyticsService.js').catch((err) => {
+      ignoreExpectedError('analytics_module_lazy_load_failed', err);
+      return null;
+    });
+  }
+  return analyticsModulePromise;
+}
+function recordAppMounted() {
+  let appMountMs = 0;
+  if (typeof window !== 'undefined') {
+    window.__LH_APP_MOUNTED__ = true;
+    if (window.__LH_STALL_TIMER__) {
+      clearTimeout(window.__LH_STALL_TIMER__);
+      window.__LH_STALL_TIMER__ = null;
+    }
+    const now = window.performance?.now?.();
+    appMountMs = Number.isFinite(now) ? Math.round(now) : 0;
+  }
+  loadAnalyticsModule().then((mod) => {
+    mod?.markAppMounted?.({ appMountMs });
+  });
+}
+loadAnalyticsModule().then((mod) => {
+  mod?.initAnalytics?.();
+  mod?.initStartupTelemetry?.();
+});
 initLazyModalEventBridges(renderApp);
 store.subscribe(handleStateUpdate);
+subscribePwaUpdate(handleStateUpdate);
 applyReadingFontMode();
 // Calm Motion is per device: the OS setting by default, the header toggle overrides it.
 applyCalmMotionClass();
 watchOsReducedMotion(() => store.notify());
 
+// Immediately notify the shell when browser connectivity changes so the header sync pill updates right away.
+window.addEventListener('offline', () => {
+  store.notify();
+});
+
+window.addEventListener('online', () => {
+  store.notify();
+});
+
 // Non-critical post-paint startup services (deferred out of cold-start entry chunk)
 Promise.all([
   import('./services/rewardAnimationService.js').then(({ initRewardAnimations }) => initRewardAnimations()),
-  import('./services/parentNotifyService.js').then(({ initParentNotifications }) => initParentNotifications()),
-  import('./services/analyticsService.js').then(({ initAnalytics }) => initAnalytics())
+  import('./services/parentNotifyService.js').then(({ initParentNotifications }) => initParentNotifications())
 ]).catch(() => {});
+
+// Flush any coalesced localStorage write immediately on tab backgrounding/unload,
+// even if Stage-2 cloudBootstrap has not finished loading yet or the device is offline.
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') {
+    store.flushPendingLocalSave();
+  }
+});
+
+window.addEventListener('pagehide', () => {
+  store.flushPendingLocalSave();
+});
 
 // Some flows set store.state.activeView directly (sign-out, household setup, the locked
 // portal fallback in the render switch) instead of calling store.navigate(). After each
@@ -852,7 +890,13 @@ const initialRoute = (isFridgeMode() && resolveRouteFromUrl() === 'dashboard')
   ? 'fridge'
   : (resolveRouteFromUrl() || (isFridgeMode() ? 'fridge' : null));
 if (initialRoute) {
-  store.navigate(initialRoute, { historyMode: 'replace' });
+  const st = store.getState();
+  if ((!st.isAuthenticated || !st.isHouseholdConfigured) && isPreviewableView(initialRoute)) {
+    store.enterPreviewMode(initialRoute);
+    store._syncBrowserRoute(store.getState().activeView, { historyMode: 'replace' });
+  } else {
+    store.navigate(initialRoute, { historyMode: 'replace' });
+  }
 } else {
   store._syncBrowserRoute(store.getState().activeView, { historyMode: 'replace' });
 }
@@ -864,6 +908,36 @@ window.addEventListener('popstate', () => {
   }
 });
 
+function getPendingEntryStylesheet() {
+  if (typeof document === 'undefined' || typeof document.querySelector !== 'function') return null;
+  const link = document.querySelector('link[data-lh-entry-css], link[rel="stylesheet"][href*="assets/index-"][href$=".css"]');
+  if (!link || link.media !== 'print') return null;
+  if (link.sheet) {
+    link.media = 'all';
+    return null;
+  }
+  return link;
+}
+
+function waitForEntryStylesheet(link, timeoutMs = 2500) {
+  return new Promise((resolve) => {
+    let settled = false;
+    const done = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      link.removeEventListener('load', done);
+      link.removeEventListener('error', done);
+      if (link.media === 'print') link.media = 'all';
+      resolve();
+    };
+    const timer = setTimeout(done, timeoutMs);
+    link.addEventListener('load', done, { once: true });
+    link.addEventListener('error', done, { once: true });
+    if (link.media !== 'print' || link.sheet) done();
+  });
+}
+
 // Stage 1: Initial Shell / Dashboard Render (from localStorage, before cloud SDKs download)
 // The shared live regions (polite + assertive, src/utils/liveAnnouncer.js) go in first, so
 // they are already in the page when the first announcement is written (screen readers ignore
@@ -871,7 +945,21 @@ window.addEventListener('popstate', () => {
 ensureRouteAnnouncer();
 lastRenderedView = store.getState().activeView;
 cancelScheduledRender();
-renderApp();
+const pendingEntryCss = getPendingEntryStylesheet();
+if (pendingEntryCss) {
+  entryStylesReady = false;
+  waitForEntryStylesheet(pendingEntryCss).then(() => {
+    entryStylesReady = true;
+    cancelScheduledRender();
+    lastRenderedView = store.getState().activeView;
+    renderApp();
+    recordAppMounted();
+  });
+} else {
+  entryStylesReady = true;
+  renderApp();
+  recordAppMounted();
+}
 
 // Deferred catalogs (bosses, gear, furniture, learning games, workouts...) load right after
 // the first paint: Dashboard actions use them too, so they can't wait for their screens.
@@ -884,21 +972,20 @@ scheduleIdle(() => {
 
 // Stage 2: Post-Paint Async Cloud Bootstrap (Firebase Auth + Firestore Real-Time Sync)
 Promise.resolve().then(() => {
-  bootstrapCloudServices().then((cloud) => {
-    if (cloud && cloud.isFirebaseAvailable === false) {
-      isCloudAuthExpected = false;
-    }
-  });
+  bootstrapCloudServices();
 });
 
 // Offline support: vite-plugin-pwa service worker (see vite.config.js).
-registerServiceWorker();
+import('./pwa/registerServiceWorker.js')
+  .then(({ registerServiceWorker }) => registerServiceWorker())
+  .catch((err) => ignoreExpectedError('pwa_sw_register_lazy_load_failed', err));
 
-// Family calendar "get ready" chores (shared/calendarPrep.js), refreshed every 30 minutes.
-startFamilyCalendarSync();
-
-// Initialize client-side voice synthesis so voices are populated and ready instantly.
-warmUpVoiceEngine();
+// Family calendar "get ready" chores (shared/calendarPrep.js), refreshed every 30 minutes
+// once a household is configured with a sync code.
+const startupState = store.getState();
+if (startupState.isHouseholdConfigured && startupState.household?.syncCode) {
+  startFamilyCalendarSync();
+}
 
 // Expose Live Rex Companion Service & Firebase Storage Service on window via lazy proxies
 // so console helpers work without pulling heroAgentService or firebase/storage into cold start.

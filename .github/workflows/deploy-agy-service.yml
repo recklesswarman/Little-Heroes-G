@@ -1,5 +1,9 @@
 name: Deploy AGY Service
 
+# Deploys the Python AGY microservice (little-heroes-agy-service/) to Cloud Run
+# service little-heroes-rex-agy (us-central1, project little-heroes-quest-8842)
+# whenever changes reach main, or on manual workflow_dispatch.
+
 on:
   push:
     branches: ["main"]
@@ -60,6 +64,7 @@ jobs:
 
   deploy:
     needs: verify
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     permissions:
       contents: read
     runs-on: ubuntu-latest
@@ -125,29 +130,35 @@ jobs:
     timeout-minutes: 5
     steps:
       # Read-only post-deploy smoke checks (never spend Gemini AI quota or write to Firestore).
-      - name: Verify live /health and auth rejection
+      - name: Verify live /health, /ready, and auth rejection
         run: |
           set -euo pipefail
           sleep 5
-          HEALTH_URL="${SERVICE_URL}/health"
+
           HEALTH_BODY=$(mktemp)
-          HEALTH_CODE=$(curl -sS --max-time 20 --retry 3 --retry-delay 5 --retry-connrefused -o "$HEALTH_BODY" -w '%{http_code}' "$HEALTH_URL")
+          READY_BODY=$(mktemp)
+          CHAT_BODY=$(mktemp)
+          trap 'rm -f "$HEALTH_BODY" "$READY_BODY" "$CHAT_BODY"' EXIT
+
+          HEALTH_CODE=$(curl -sS --max-time 20 --retry 3 --retry-delay 5 --retry-connrefused -o "$HEALTH_BODY" -w '%{http_code}' "${SERVICE_URL}/health")
           echo "AGY /health HTTP ${HEALTH_CODE}: $(cat "$HEALTH_BODY")"
           if [ "$HEALTH_CODE" != "200" ] || ! jq -e '.status == "ok"' "$HEALTH_BODY" >/dev/null 2>&1; then
             echo "::error::AGY /health smoke check failed (HTTP ${HEALTH_CODE})"
-            rm -f "$HEALTH_BODY"
             exit 1
           fi
-          rm -f "$HEALTH_BODY"
 
-          CHAT_URL="${SERVICE_URL}/api/rex/chat"
-          CHAT_BODY=$(mktemp)
-          CHAT_CODE=$(curl -sS --max-time 20 --retry 3 --retry-delay 5 --retry-connrefused -o "$CHAT_BODY" -w '%{http_code}' -X POST "$CHAT_URL" -H 'Content-Type: application/json' -d '{"message":"ping"}')
+          READY_CODE=$(curl -sS --max-time 20 --retry 3 --retry-delay 5 --retry-connrefused -o "$READY_BODY" -w '%{http_code}' "${SERVICE_URL}/ready")
+          echo "AGY /ready HTTP ${READY_CODE}: $(cat "$READY_BODY")"
+          if [ "$READY_CODE" != "200" ] || ! jq -e '.checks.gemini.ok == true and .checks.firestore.ok == true' "$READY_BODY" >/dev/null 2>&1; then
+            echo "::error::AGY /ready smoke check failed (HTTP ${READY_CODE})"
+            exit 1
+          fi
+
+          CHAT_CODE=$(curl -sS --max-time 20 --retry 3 --retry-delay 5 --retry-connrefused -o "$CHAT_BODY" -w '%{http_code}' -X POST "${SERVICE_URL}/api/rex/chat" -H 'Content-Type: application/json' -d '{"message":"ping"}')
           echo "AGY /api/rex/chat unauthenticated HTTP ${CHAT_CODE}: $(cat "$CHAT_BODY")"
           if [ "$CHAT_CODE" != "401" ] && [ "$CHAT_CODE" != "403" ]; then
             echo "::error::AGY /api/rex/chat auth-rejection smoke check failed (expected HTTP 401 or 403, got ${CHAT_CODE})"
-            rm -f "$CHAT_BODY"
             exit 1
           fi
-          rm -f "$CHAT_BODY"
-          echo "Post-deploy smoke checks passed: AGY /health HTTP 200 (status ok), /api/rex/chat unauthenticated HTTP ${CHAT_CODE}."
+
+          echo "Post-deploy smoke checks passed: AGY /health HTTP 200 (status ok), /ready HTTP 200 (gemini & firestore ok), /api/rex/chat unauthenticated HTTP ${CHAT_CODE}."

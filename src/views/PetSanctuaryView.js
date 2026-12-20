@@ -17,7 +17,12 @@ import { Sound } from '../audio/sfx.js';
 import { registerActiveCanvas } from '../utils/activeViewCanvasRegistry.js';
 import { preserveScrollPosition } from '../utils/scrollPreserve.js';
 import { renderIcon } from '../utils/icon.js';
+import { safeConfetti } from '../utils/safeConfetti.js';
 import { customPetsForHero, isCustomPet } from '../state/customPets.js';
+import {
+  sanitizeAvatarUrl,
+  formatAssignedHabitLabel
+} from '../state/petProfileResolver.js';
 
 let activeCanvasInstance = null;
 let eggCrackTaps = {}; // { [eggId]: tapCount }
@@ -980,7 +985,11 @@ function renderRosterDrawer(activePet) {
           const statBonus = calculatePetStatBonus(pet, level);
           const petKey = safePetKey(pet.key);
           const petFallbackImg = `assets/pets/${petKey}.webp`;
-          const petImg = safeImageUrl(pet.avatar, petFallbackImg);
+          const safeCustomAvatar = pet.isCustom ? sanitizeAvatarUrl(pet.avatar) : '';
+          const petImg = pet.isCustom
+            ? (safeCustomAvatar || petFallbackImg)
+            : safeImageUrl(pet.avatar, petFallbackImg);
+          const assignedHabitLabel = pet.isCustom && pet.assignedHabit ? formatAssignedHabitLabel(pet.assignedHabit) : '';
 
           return `
             <div 
@@ -1018,7 +1027,14 @@ function renderRosterDrawer(activePet) {
                     ` : ''}
                   </div>
                   <span class="text-[11px] font-bold text-cyan-300 mt-1">Lvl ${level}: ${levelData.title}</span>
-                  <span class="text-[10px] font-black text-emerald-400 mt-0.5">${escapeHtml(statBonus.label)}</span>
+                  ${assignedHabitLabel ? `
+                    <span class="text-[10px] font-black text-amber-300 mt-0.5 inline-flex items-center gap-1">
+                      ${renderIcon('auto_awesome', { className: 'text-[12px]' })}
+                      <span>${escapeHtml(assignedHabitLabel)} · +25% Coins</span>
+                    </span>
+                  ` : `
+                    <span class="text-[10px] font-black text-emerald-400 mt-0.5">${escapeHtml(statBonus.label)}</span>
+                  `}
                 </div>
               </div>
 
@@ -1246,11 +1262,15 @@ export function attachPetSanctuaryListeners() {
         expeditionInterval = null;
       }
       Sound.fanfare();
-      store.claimExpeditionRewards();
-      const activePet = store.getActivePet();
-      store.addPetTrainingXp(activePet.id, 50);
-      store.showReward('Expedition Complete! 🏆', `${activePet?.name || 'Your companion'} brought back 100 Coins 🪙 and 50 Pet Training XP ⚡!`, 100, 0, null, 'explore');
-      store.closeSanctuaryDrawer();
+      store.batch(() => {
+        store.claimExpeditionRewards();
+        const activePet = store.getActivePet();
+        if (activePet) {
+          store.addPetTrainingXp(activePet.id, 50);
+        }
+        store.showReward('Expedition Complete! 🏆', `${activePet?.name || 'Your companion'} brought back 100 Coins 🪙 and 50 Pet Training XP ⚡!`, 100, 0, null, 'explore');
+        store.closeSanctuaryDrawer();
+      });
     });
   }
 
@@ -1425,9 +1445,7 @@ export function attachPetSanctuaryListeners() {
       } else {
         // Hatch!
         Sound.fanfare();
-        if (typeof window !== 'undefined' && typeof window.confetti === 'function') {
-          window.confetti({ particleCount: 100, spread: 90, origin: { y: 0.5 } });
-        }
+        safeConfetti({ particleCount: 100, spread: 90, origin: { y: 0.5 } });
         delete eggCrackTaps[eggId];
         store.hatchMagicEgg(eggId);
       }
