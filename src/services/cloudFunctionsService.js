@@ -15,6 +15,81 @@ function getActiveHouseholdCode() {
 }
 
 /**
+ * Build the unified payload sent to the chatWithPet Cloud Function so every client caller
+ * sends the same contract (householdCode, heroId, petId, childName, ageTier, clientHour,
+ * timezoneOffsetMinutes, avoidTopics, and message).
+ * @param {Object} [params]
+ * @param {Object} [deps]
+ */
+export function buildChatWithPetPayload(params = {}, deps = {}) {
+  const storeRef = deps.store || store;
+  const now = deps.now instanceof Date ? deps.now : new Date();
+  const avoidTopicsFn = deps.householdAvoidTopics || householdAvoidTopics;
+
+  const state = storeRef?.getState?.() || {};
+  const currentHero = storeRef?.getSelectedHero?.() || state.selectedHero || {};
+  const activePet = storeRef?.getActivePet?.() || {};
+
+  const householdCode = String(params.householdCode || state?.household?.syncCode || "").trim().toUpperCase();
+  const heroId = params.heroId || currentHero.id || storeRef?.getSelectedKidId?.() || "hero_1";
+  const petId = params.petId !== undefined && params.petId !== null && String(params.petId).trim() !== ""
+    ? String(params.petId).trim()
+    : String(activePet?.id || "1");
+  const childName = (typeof params.childName === "string" && params.childName.trim())
+    || (typeof params.heroName === "string" && params.heroName.trim())
+    || (typeof currentHero.name === "string" && currentHero.name.trim())
+    || "Little Hero";
+
+  let ageTier;
+  if (typeof params.ageTier === "string" && (params.ageTier === "toddler" || params.ageTier === "kid")) {
+    ageTier = params.ageTier;
+  } else {
+    const isEasy = typeof storeRef?.isEasyMode === "function" ? storeRef.isEasyMode() : true;
+    ageTier = isEasy ? "toddler" : "kid";
+  }
+
+  const clientHour = typeof params.clientHour === "number" && Number.isFinite(params.clientHour)
+    ? params.clientHour
+    : now.getHours();
+  const timezoneOffsetMinutes = typeof params.timezoneOffsetMinutes === "number" && Number.isFinite(params.timezoneOffsetMinutes)
+    ? params.timezoneOffsetMinutes
+    : now.getTimezoneOffset();
+  const avoidTopics = Array.isArray(params.avoidTopics) ? params.avoidTopics : avoidTopicsFn();
+
+  const targetHero = (Array.isArray(state.heroes) ? state.heroes.find((h) => h && h.id === heroId) : null) || currentHero || {};
+  const heroRules = storeRef?.getCompanionRules?.(heroId) || {};
+  const focusHabits = Array.isArray(params.focusHabits)
+    ? params.focusHabits
+    : (Array.isArray(heroRules.focusAreas) ? heroRules.focusAreas : undefined);
+  const interests = Array.isArray(params.interests)
+    ? params.interests
+    : (Array.isArray(targetHero.interests) ? targetHero.interests : []);
+  const readingLevel = typeof params.readingLevel === "string" && params.readingLevel.trim()
+    ? params.readingLevel.trim()
+    : (targetHero.readingLevel || "early");
+
+  const payload = {
+    householdCode,
+    heroId,
+    petId,
+    childName,
+    heroName: childName,
+    ageTier,
+    clientHour,
+    timezoneOffsetMinutes,
+    avoidTopics,
+    ...(focusHabits !== undefined ? { focusHabits } : {}),
+    interests,
+    readingLevel,
+    message: params.message
+  };
+  if (params.currentHabit) {
+    payload.currentHabit = params.currentHabit;
+  }
+  return payload;
+}
+
+/**
  * Service to call server-side Firebase Cloud Functions powered by Gemini 3.7 Flash (@google/genai).
  */
 class CloudFunctionsService {
@@ -22,6 +97,8 @@ class CloudFunctionsService {
     this._functionsLoaded = false;
     this._functionsInstance = null;
     this._httpsCallable = null;
+    this.callableFactory = null;
+    this.ensureAuthReady = ensureAuthReady;
   }
 
   get functionsInstance() {
@@ -37,6 +114,9 @@ class CloudFunctionsService {
   // ever cached) returns null so callers take their offline fallback, and is retried
   // on the next call instead of being remembered.
   async _getCallable(name) {
+    if (this._functionsInstance && typeof this.callableFactory === 'function') {
+      return this.callableFactory(this._functionsInstance, name);
+    }
     try {
       if (!this._functionsLoaded) {
         const [fnInstance, fnMod] = await Promise.all([
@@ -65,52 +145,62 @@ class CloudFunctionsService {
   /**
    * Interact with the child's pet companion.
    * @param {Object} params
-   * @param {string} params.petId - "rex" | "bella" | "barnaby" | "pip"
-   * @param {string} params.petName
+   * @param {string} [params.householdCode]
+   * @param {string} [params.petId]
+   * @param {string} [params.petName]
    * @param {string} params.message
-   * @param {Object} [params.petStats]
-   * @param {number} [params.childAge]
-   * @returns {Promise<{reply: string, petName: string, timestamp: string}>}
+   * @param {string} [params.heroId]
+   * @param {string} [params.childName]
+   * @param {string} [params.heroName]
+   * @param {string} [params.ageTier]
+   * @param {number} [params.clientHour]
+   * @param {number} [params.timezoneOffsetMinutes]
+   * @param {string[]} [params.avoidTopics]
+   * @param {string[]} [params.focusHabits]
+   * @param {string[]} [params.interests]
+   * @param {string} [params.readingLevel]
+   * @param {string} [params.currentHabit]
+   * @returns {Promise<{reply: string, petName?: string, safetyEvents?: Array<Object>, blocked?: boolean, offline?: boolean, fallback?: boolean}>}
    */
-  async chatWithPet({ petId, petName, message, petStats, childAge, heroId, householdCode, focusHabits, interests, readingLevel }) {
-    const resolvedHouseholdCode = String(householdCode || store.getState?.()?.household?.syncCode || "").trim().toUpperCase();
-    const callable = await this._getCallable("chatWithPet");
-    if (!callable || !resolvedHouseholdCode) {
+  async chatWithPet(params = {}) {
+    const payload = buildChatWithPetPayload(params);
+    const fallbackPetName = params.petName || store.getActivePet?.()?.name || "Hero Pet";
+
+    const callable = payload.householdCode ? await this._getCallable("chatWithPet") : null;
+    if (!callable || !payload.householdCode) {
       return {
-        reply: `*${petName || "Your pet"} gives a warm happy purr!* (Offline mode)`,
-        petName: petName || "Hero Pet",
-        timestamp: new Date().toISOString()
+        reply: `*${fallbackPetName} gives a warm happy purr!* (Offline mode)`,
+        petName: fallbackPetName,
+        timestamp: new Date().toISOString(),
+        offline: true,
+        fallback: true
       };
     }
 
     try {
-      const user = (await ensureAuthReady?.()) || auth?.currentUser || null;
+      const user = (await this.ensureAuthReady?.()) || auth?.currentUser || null;
       if (auth && !user && !auth.currentUser) {
         throw new Error("Firebase auth required for chatWithPet");
       }
-      const result = await callable({
-        householdCode: resolvedHouseholdCode,
-        petId,
-        petName,
-        message,
-        petStats,
-        childAge,
-        heroId,
-        focusHabits,
-        interests,
-        readingLevel,
-        avoidTopics: householdAvoidTopics(),
-        _trace: createCallableTracePayload()
-      });
-      logServerSafetyEvents(result.data?.safetyEvents);
+      const result = await callable({ ...payload, _trace: createCallableTracePayload() });
+      const rawData = result?.data || {};
+      logServerSafetyEvents(rawData.safetyEvents, payload.heroId);
       // Checked again here so a reply from any version of the function is safe to show and speak.
-      return { ...result.data, reply: guardReplyText(result.data?.reply, { petName }).text };
+      const safe = guardReplyText(rawData.reply, {
+        petName: rawData.petName || fallbackPetName,
+        childName: payload.childName,
+        heroId: payload.heroId
+      });
+      const response = { ...rawData, reply: safe.text, blocked: safe.blocked };
+      if (safe.blocked) delete response.awardedHabit;
+      return response;
     } catch (err) {
       console.warn("Cloud function chatWithPet error, falling back:", err);
       return {
-        reply: `*${petName || "Your pet"} bounces enthusiastically!* "Let's go on an adventure!"`,
-        petName: petName || "Hero Pet",
-        timestamp: new Date().toISOString()
+        reply: `*${fallbackPetName} bounces enthusiastically!* "Let's go on an adventure!"`,
+        petName: fallbackPetName,
+        timestamp: new Date().toISOString(),
+        fallback: true
       };
     }
   }

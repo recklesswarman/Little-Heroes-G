@@ -6,6 +6,8 @@
 // cross-origin (server.js only allows the family's own site origins via CORS).
 // Secrets such as the Gemini key stay on that server; nothing secret is in this file.
 
+import { usableHouseholdCode } from '../utils/householdHeuristics.js';
+
 function readBase() {
   try {
     return String(import.meta.env?.VITE_SERVER_API_BASE ?? '').trim().replace(/\/+$/, '');
@@ -109,4 +111,76 @@ export function createCallableTracePayload() {
     requestId: createRequestId(),
     traceparent: createTraceparent()
   };
+}
+
+const STATE_STORAGE_KEY = 'little_heroes_adventure_master_v10';
+const LINK_SESSION_STORAGE_KEY = 'stitch_persistent_link_session';
+
+/**
+ * Reads the active usable household code from localStorage without pulling store.js
+ * into standalone entry points (such as voice-lab.html) or creating import cycles.
+ */
+export function readStoredHouseholdCode(storage = globalThis.localStorage) {
+  if (!storage || typeof storage.getItem !== 'function') return '';
+  try {
+    const rawState = storage.getItem(STATE_STORAGE_KEY);
+    if (rawState) {
+      const parsed = JSON.parse(rawState);
+      const code = usableHouseholdCode(parsed?.household?.syncCode);
+      if (code) return code;
+    }
+  } catch {
+    // Ignore unreadable or malformed state JSON and try the persistent link session next.
+    return readPersistentLinkHouseholdCode(storage);
+  }
+  return readPersistentLinkHouseholdCode(storage);
+}
+
+function readPersistentLinkHouseholdCode(storage) {
+  try {
+    const rawSession = storage.getItem(LINK_SESSION_STORAGE_KEY);
+    if (!rawSession) return '';
+    const parsed = JSON.parse(rawSession);
+    return usableHouseholdCode(parsed?.householdCode);
+  } catch {
+    return '';
+  }
+}
+
+async function resolveAuthToken(authImpl) {
+  try {
+    let authObj = authImpl;
+    if (authObj === undefined) {
+      const mod = await import('../config/firebase.js');
+      authObj = mod?.auth || null;
+    }
+    if (!authObj) return '';
+    if (!authObj.currentUser && typeof authObj.authStateReady === 'function') {
+      await authObj.authStateReady();
+    }
+    if (authObj.currentUser && typeof authObj.currentUser.getIdToken === 'function') {
+      return String((await authObj.currentUser.getIdToken()) || '').trim();
+    }
+  } catch {
+    return '';
+  }
+  return '';
+}
+
+/**
+ * Returns Authorization and X-Household-Code headers for hosted Pi voice relay routes
+ * (/api/local/* and /api/voice/*). Returns an empty object when signed out or unlinked
+ * so direct LAN Pi requests keep working and hosted callers fall back to Web Speech.
+ */
+export async function getVoiceAuthHeaders({ authImpl, householdCode, storage = globalThis.localStorage } = {}) {
+  const headers = {};
+  const token = await resolveAuthToken(authImpl);
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+  const code = usableHouseholdCode(householdCode !== undefined ? householdCode : readStoredHouseholdCode(storage));
+  if (code) {
+    headers['X-Household-Code'] = code;
+  }
+  return headers;
 }

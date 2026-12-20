@@ -164,12 +164,21 @@ await test('2. Frontend tracedFetch + createCallableTracePayload + voiceApi CORS
 
   for (const file of [
     'src/services/cloudFunctionsService.js',
-    'src/services/ledgerClient.js',
-    'src/services/heroAgentService.js',
-    'src/services/rexCompanionEngine.js'
+    'src/services/ledgerClient.js'
   ]) {
     const src = readFileSync(file, 'utf8');
     assert.match(src, /createCallableTracePayload/, `${file} must attach _trace via createCallableTracePayload`);
+  }
+
+  // chatWithPet callers (hero agent + Rex engine) go through the unified
+  // cloudFunctionsService.chatWithPet adapter, which attaches _trace itself.
+  const cfs = readFileSync('src/services/cloudFunctionsService.js', 'utf8');
+  assert.match(cfs, /callable\(\{\s*\.\.\.payload,\s*_trace:\s*createCallableTracePayload\(\)\s*\}\)/,
+    'cloudFunctionsService.chatWithPet must attach _trace to the callable payload');
+  for (const file of ['src/services/heroAgentService.js', 'src/services/rexCompanionEngine.js']) {
+    const src = readFileSync(file, 'utf8');
+    assert.match(src, /cloudFunctionsService\.chatWithPet\(/, `${file} must call chatWithPet through the traced cloudFunctionsService adapter`);
+    assert.doesNotMatch(src, /httpsCallable\([^)]*['"]chatWithPet['"]/, `${file} must not call the chatWithPet callable directly (bypassing _trace)`);
   }
 });
 

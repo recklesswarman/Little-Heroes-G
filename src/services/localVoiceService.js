@@ -5,7 +5,7 @@
 //   /api/local/stt     -> whisper.cpp speech-to-text ({ text })
 // Anywhere else (GitHub Pages, Firebase) the status check reports everything as
 // unavailable and callers keep using the browser's Web Speech API.
-import { serverApiUrl, tracedFetch } from './serverApi.js';
+import { serverApiUrl, getVoiceAuthHeaders, tracedFetch } from './serverApi.js';
 import { ignoreExpectedError } from './telemetryService.js';
 
 const STATUS_TTL_MS = 60 * 1000;
@@ -36,14 +36,19 @@ async function fetchWithTimeout(url, init = {}, timeoutMs = 20000, read = null) 
 }
 
 /** Which local services the Pi currently offers. Cached for a minute. */
-export async function getLocalAiStatus({ force = false } = {}) {
+export async function getLocalAiStatus({ force = false, authImpl, householdCode } = {}) {
   if (typeof fetch !== 'function') return OFFLINE_STATUS;
   if (!force && statusCache && Date.now() - statusCheckedAt < STATUS_TTL_MS) return statusCache;
   if (statusPromise) return statusPromise;
   statusPromise = (async () => {
     try {
-      const { res, data } = await fetchWithTimeout(apiUrl('/api/local/status'), { cache: 'no-store' }, STATUS_TIMEOUT_MS,
-        (r) => ((r.headers?.get?.('content-type') || '').includes('json') ? r.json() : null));
+      const authHeaders = await getVoiceAuthHeaders({ authImpl, householdCode });
+      const { res, data } = await fetchWithTimeout(
+        apiUrl('/api/local/status'),
+        { cache: 'no-store', headers: authHeaders },
+        STATUS_TIMEOUT_MS,
+        (r) => ((r.headers?.get?.('content-type') || '').includes('json') ? r.json() : null)
+      );
       if (!res.ok || !data) return OFFLINE_STATUS;
       return { tts: data?.tts === true, stt: data?.stt === true };
     } catch {
@@ -89,19 +94,20 @@ export async function isLocalVoiceAvailable() {
  * Asks Piper to speak `text`. Returns an object URL for the WAV, or null when the
  * Pi voice is unavailable (the caller should fall back to Web Speech).
  */
-export async function fetchLocalSpeechUrl(text, { lengthScale } = {}) {
+export async function fetchLocalSpeechUrl(text, { lengthScale, authImpl, householdCode } = {}) {
   const clean = String(text || '').trim().slice(0, 600);
   if (!clean || typeof URL?.createObjectURL !== 'function') return null;
   try {
     const body = { text: clean };
     if (Number.isFinite(lengthScale)) body.length_scale = lengthScale;
+    const authHeaders = await getVoiceAuthHeaders({ authImpl, householdCode });
     const { res, data: blob } = await fetchWithTimeout(apiUrl('/api/local/tts'), {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...authHeaders },
       body: JSON.stringify(body)
     }, 20000, (r) => r.blob());
     if (!res.ok) {
-      if (res.status === 503 || res.status === 403) resetLocalAiStatusCache();
+      if (res.status === 503 || res.status === 403 || res.status === 401) resetLocalAiStatusCache();
       return null;
     }
     return blob && blob.size > 44 ? URL.createObjectURL(blob) : null;
@@ -115,13 +121,14 @@ export async function fetchLocalSpeechUrl(text, { lengthScale } = {}) {
  * Transcribes on the Pi. `fast` (Read-Along) asks for Moonshine first (/api/local/stt-fast,
  * which falls back to Whisper on the Pi); an older server without that route gets /api/local/stt.
  */
-export async function transcribeWithLocalWhisper(audioBlob, { fast = false } = {}) {
+export async function transcribeWithLocalWhisper(audioBlob, { fast = false, authImpl, householdCode } = {}) {
   if (!audioBlob || !audioBlob.size) return null;
+  const authHeaders = await getVoiceAuthHeaders({ authImpl, householdCode });
   if (fast) {
     try {
       const { res, data } = await fetchWithTimeout(apiUrl('/api/local/stt-fast'), {
         method: 'POST',
-        headers: { 'Content-Type': audioBlob.type || 'audio/webm' },
+        headers: { 'Content-Type': audioBlob.type || 'audio/webm', ...authHeaders },
         body: audioBlob
       }, 30000, (r) => r.json());
       if (res.ok) return typeof data?.text === 'string' ? data.text.trim() : '';
@@ -133,7 +140,7 @@ export async function transcribeWithLocalWhisper(audioBlob, { fast = false } = {
   try {
     const { res, data } = await fetchWithTimeout(apiUrl('/api/local/stt'), {
       method: 'POST',
-      headers: { 'Content-Type': audioBlob.type || 'audio/webm' },
+      headers: { 'Content-Type': audioBlob.type || 'audio/webm', ...authHeaders },
       body: audioBlob
     }, 45000, (r) => r.json());
     if (!res.ok) return null;
