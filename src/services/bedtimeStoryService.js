@@ -44,11 +44,11 @@ import { createAdjustableTimer, resolveTimerDurationMs } from '../utils/adjustab
  * currently has active, so a parent can pick a calmer/different narrator
  * voice without changing the child's active companion.
  */
-export function resolveBedtimeNarratorPetId(fallbackPetId) {
+export function resolveBedtimeNarratorPetId(fallbackPetId, heroId = null) {
   try {
     const override = store.getBedtimeNarratorPetId
-      ? store.getBedtimeNarratorPetId()
-      : store.getBedtimeSanctuaryState?.()?.bedtimeVoicePetId;
+      ? store.getBedtimeNarratorPetId(heroId)
+      : store.getBedtimeSanctuaryState?.(heroId)?.bedtimeVoicePetId;
     if (override) return override;
   } catch (err) { ignoreExpectedError('narrator override not set up yet; use the default narrator', err); }
   return fallbackPetId || 'luna';
@@ -117,7 +117,11 @@ export function buildChildStoryContext(heroId = null, options = {}) {
     ...journeyHighlights.learningActivities
   ])).filter(Boolean).slice(0, 4);
 
-  const expeditionsToday = (state.expeditionHistory || []).filter(entry =>
+  const isTargetActiveHero = !effectiveHeroId || effectiveHeroId === selectedHero?.id;
+  const heroExpeditionSource = Array.isArray(hero?.expeditionHistory) && hero.expeditionHistory.length > 0
+    ? hero.expeditionHistory
+    : (isTargetActiveHero ? (state.expeditionHistory || []) : (hero?.expeditionHistory || []));
+  const expeditionsToday = heroExpeditionSource.filter(entry =>
     entry &&
     (!entry.heroId || entry.heroId === effectiveHeroId) &&
     localDayKey(entry.claimedAt || entry.endTime || entry.startTime) === todayStr
@@ -737,7 +741,7 @@ class BedtimeStoryService {
 
   narrateAct(text, petId, chapterNumber = 1, options = {}) {
     const session = this.activeSession;
-    const narratorPetId = resolveBedtimeNarratorPetId(petId);
+    const narratorPetId = resolveBedtimeNarratorPetId(petId, session?.heroId);
     if (session?.narrationMode === 'parent') {
       Sound.duckLullaby(false);
       // In Parent Mode, do NOT auto-advance; let the parent manually turn the page

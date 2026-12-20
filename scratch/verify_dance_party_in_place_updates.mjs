@@ -6,6 +6,7 @@ import {
   abandonDancePartyIfRunning
 } from '../src/views/DancePartyView.js';
 import { getActiveDance3DInstance } from '../src/components/Dance3DViewer.js';
+import { LIVE_REGION_POLITE_ID, initLiveRegions } from '../src/utils/ariaControls.js';
 
 let passed = 0;
 let failed = 0;
@@ -228,7 +229,27 @@ console.log('\n--- 2. Color Dash: Timer bar updates in place, notifies only on r
 document.getElementById('launch-color-dash-btn').click();
 renderAndAttach();
 document.getElementById('start-color-dash-btn').click();
-renderAndAttach();
+const colorDashHtml = renderDancePartyView();
+document.body.setMockHtml(colorDashHtml);
+attachDancePartyEvents();
+
+// Accessibility checks for Color Dash: target symbol + visible button labels, shape cues, type="button", focus-visible
+assert(
+  /<span id="color-dash-target-label"[\s\S]*?aria-hidden="true">[^<]+<\/span>[\s\S]*?<span>[A-Z]+<\/span>/.test(colorDashHtml),
+  'Color Dash target pill renders a decorative shape symbol beside the target color name'
+);
+const colorDashBtnMatches = [...colorDashHtml.matchAll(/<button\b([^>]*class="[^"]*color-dash-choice-btn[^"]*"[^>]*)>([\s\S]*?)<\/button>/g)];
+assert(colorDashBtnMatches.length === 5, `Color Dash medium renders 5 choice buttons (got ${colorDashBtnMatches.length})`);
+const colorDashSymbols = new Set();
+for (const [, attrs, inner] of colorDashBtnMatches) {
+  assert(/\btype="button"/.test(attrs), 'Color Dash choice button has type="button"');
+  assert(attrs.includes('focus-visible:ring-2'), 'Color Dash choice button has visible focus-visible ring');
+  const symMatch = inner.match(/aria-hidden="true">([^<]+)<\/span>/);
+  assert(!!symMatch && symMatch[1].trim().length > 0, 'Color Dash choice button renders a decorative aria-hidden shape symbol');
+  if (symMatch) colorDashSymbols.add(symMatch[1].trim());
+  assert(/<span>(Red|Blue|Yellow|Green|Cyan|Orange|Amber)<\/span>/.test(inner), 'Color Dash choice button renders visible color name text');
+}
+assert(colorDashSymbols.size === colorDashBtnMatches.length, `All ${colorDashBtnMatches.length} Color Dash buttons use distinct geometric shape symbols`);
 
 notifyCount = 0;
 // Medium difficulty = 5 seconds per round. First 4 ticks should update DOM in place with 0 notifies.
@@ -303,6 +324,9 @@ document.body.setMockHtml(echoStartHtml);
 attachDancePartyEvents();
 
 notifyCount = 0;
+const liveRegions = initLiveRegions();
+if (liveRegions?.polite) liveRegions.polite.textContent = '';
+
 assert(
   echoStartHtml.includes('<span id="echo-sequence-len">3</span>') && !!document.getElementById('echo-sequence-len'),
   'Initial render includes #echo-sequence-len with "3"'
@@ -311,6 +335,49 @@ assert(
   echoStartHtml.includes('id="echo-status-label"') && echoStartHtml.includes('>Watch closely...</span>') && !!document.getElementById('echo-status-label'),
   'Initial render includes #echo-status-label with "Watch closely..."'
 );
+assert(
+  /<span id="echo-status-label"[^>]*role="status"[^>]*aria-live="polite"[^>]*aria-atomic="true"/.test(echoStartHtml),
+  '#echo-status-label has role="status", aria-live="polite", and aria-atomic="true"'
+);
+
+// Accessibility checks for Echo Match pads: type="button", focus-visible, flex layout, number, shape, label
+const echoPadMatches = [...echoStartHtml.matchAll(/<button\b([^>]*class="[^"]*echo-pad-btn[^"]*"[^>]*)>([\s\S]*?)<\/button>/g)];
+assert(echoPadMatches.length === 4, `Echo Match medium renders 4 pad buttons (got ${echoPadMatches.length})`);
+const expectedEchoPads = [
+  { key: 'red', number: '1', label: 'Red' },
+  { key: 'blue', number: '2', label: 'Blue' },
+  { key: 'yellow', number: '3', label: 'Yellow' },
+  { key: 'green', number: '4', label: 'Green' }
+];
+const echoPadSymbols = new Set();
+echoPadMatches.forEach(([, attrs, inner], idx) => {
+  const exp = expectedEchoPads[idx];
+  assert(/\btype="button"/.test(attrs), `Echo pad ${exp.key} has type="button"`);
+  assert(attrs.includes('focus-visible:ring-2'), `Echo pad ${exp.key} has visible focus-visible ring`);
+  assert(
+    attrs.includes('flex') && attrs.includes('flex-col') && attrs.includes('items-center') && attrs.includes('justify-center'),
+    `Echo pad ${exp.key} has centered flex column layout classes`
+  );
+  assert(inner.includes(`>${exp.number}</span>`), `Echo pad ${exp.key} renders visible pad number ${exp.number}`);
+  assert(inner.includes(`>${exp.label}</span>`), `Echo pad ${exp.key} renders visible color label "${exp.label}"`);
+  const symMatch = inner.match(/aria-hidden="true">([^<]+)<\/span>/);
+  assert(!!symMatch && symMatch[1].trim().length > 0, `Echo pad ${exp.key} renders decorative aria-hidden shape symbol`);
+  if (symMatch) echoPadSymbols.add(symMatch[1].trim());
+});
+assert(echoPadSymbols.size === 4, 'All 4 Echo Match pads use distinct geometric shape symbols');
+
+// Track #echo-status-label writes to verify syncEchoMatchUI does not rewrite unchanged turn text on every pad dim
+const echoStatusEl = document.getElementById('echo-status-label');
+let echoStatusWrites = 0;
+let echoStatusValue = 'Watch closely...';
+Object.defineProperty(echoStatusEl, 'textContent', {
+  configurable: true,
+  get: () => echoStatusValue,
+  set: (val) => {
+    echoStatusWrites++;
+    echoStatusValue = val;
+  }
+});
 
 // Advance 400ms lead-in -> first note ('red') lights up
 advanceTime(400);
@@ -322,6 +389,10 @@ assert(
   'First note highlights red pad with scale-105 and border-white in place'
 );
 assert(
+  redPad.className.includes('flex') && redPad.className.includes('flex-col') && redPad.className.includes('items-center') && redPad.className.includes('justify-center') && redPad.className.includes('focus-visible:ring-2'),
+  'syncEchoMatchUI preserves flex layout and focus-visible classes on active pad'
+);
+assert(
   redPad.style.backgroundColor === '#ef4444',
   `Active red pad backgroundColor has full opacity #ef4444 (got "${redPad.style.backgroundColor}")`
 );
@@ -331,11 +402,23 @@ assert(
 );
 assert(notifyCount === 0, `Highlighting first Echo note triggers 0 store.notify() calls (got ${notifyCount})`);
 
-// Advance 385ms (550 * 0.7) -> first note dims
+// Advance 385ms (550 * 0.7) -> first note dims (and step 1 RAF announcement has committed)
 advanceTime(385);
+assert(
+  document.getElementById(LIVE_REGION_POLITE_ID)?.textContent === 'Step 1 of 3: Pad 1, Red',
+  `playEchoSequence announces step 1 via announceStatus (got "${document.getElementById(LIVE_REGION_POLITE_ID)?.textContent}")`
+);
 assert(
   !redPad.className.includes('scale-105') && redPad.style.backgroundColor === '#ef4444cc',
   `Red pad dims in place after 70% of stepMs (got bg="${redPad.style.backgroundColor}")`
+);
+assert(
+  redPad.className.includes('flex') && redPad.className.includes('flex-col') && redPad.className.includes('items-center') && redPad.className.includes('justify-center') && redPad.className.includes('focus-visible:ring-2'),
+  'syncEchoMatchUI preserves flex layout and focus-visible classes after pad dims'
+);
+assert(
+  echoStatusWrites === 0,
+  `syncEchoMatchUI does not rewrite #echo-status-label when turn state is unchanged (writes=${echoStatusWrites})`
 );
 assert(notifyCount === 0, `Dimming first Echo note triggers 0 store.notify() calls (got ${notifyCount})`);
 
@@ -344,6 +427,14 @@ advanceTime(165 + 550 + 550);
 assert(
   document.getElementById('echo-status-label')?.textContent === 'Your turn!',
   `#echo-status-label switches to "Your turn!" after sequence ends (got "${document.getElementById('echo-status-label')?.textContent}")`
+);
+assert(
+  echoStatusWrites === 1,
+  `#echo-status-label updated exactly once when transitioning from Watch closely... to Your turn! (writes=${echoStatusWrites})`
+);
+assert(
+  document.getElementById(LIVE_REGION_POLITE_ID)?.textContent === 'Step 3 of 3: Pad 1, Red',
+  `playEchoSequence announces final step 3 without duplicating turn prompt (got "${document.getElementById(LIVE_REGION_POLITE_ID)?.textContent}")`
 );
 assert(notifyCount === 0, `Full 3-note Echo sequence playback triggers 0 store.notify() calls (got ${notifyCount})`);
 
