@@ -379,6 +379,7 @@ await test('calendarService and netGuardService relays propagate trace headers a
   const ngSvc = createNetGuardService({
     env: { ...PI_ENV, PIHOLE_URL: '' },
     logger: (p, line) => { logs.push(p); rawLines.push(line); },
+    verifyParent: async () => ({ ok: true, uid: 'trace-user', token: 'trace-token' }),
     fetchImpl: async (_url, init) => {
       ngHeaders = init.headers;
       return new Response(JSON.stringify({ configured: false, error: 'Pi-hole API unreachable' }), {
@@ -402,6 +403,7 @@ await test('calendarService and netGuardService relays propagate trace headers a
   const ngTimeoutSvc = createNetGuardService({
     env: { ...PI_ENV, PIHOLE_URL: '' },
     logger: (p, line) => { logs.push(p); rawLines.push(line); },
+    verifyParent: async () => ({ ok: true, uid: 'trace-user', token: 'trace-token' }),
     fetchImpl: async () => { throw abortError(); }
   });
   const ngRes2 = mockRes();
