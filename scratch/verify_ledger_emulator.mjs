@@ -69,10 +69,16 @@ async function run() {
     );
     assert.equal(created.created, true);
 
+    const { inviteToken: kidInvite } = await dispatchLedgerAction(adminDb, PARENT_AUTH, {
+      action: 'createInviteToken',
+      code: CODE,
+      args: {}
+    }, { nowMs: BASE_NOW });
+
     const j1 = await dispatchLedgerAction(adminDb, KID_AUTH, {
       action: 'joinHousehold',
       code: CODE,
-      args: { deviceId: 'dev_kid_1', deviceLabel: 'Kid Tablet' }
+      args: { deviceId: 'dev_kid_1', deviceLabel: 'Kid Tablet', inviteToken: kidInvite }
     }, { nowMs: BASE_NOW });
     assert.equal(j1.joined, true);
     assert.equal(j1.alreadyMember, false);
@@ -120,9 +126,11 @@ async function run() {
     await assertFails(setDoc(doc(kidDb, `households/${CODE}`), { heroesMap: { hero_a: { coins: 1 } } }, { merge: true }));
     await adminDb.doc(`households/${CODE}`).update({ ledgerMode: 'authoritative' });
 
-    // public/walletSummary readable with valid code, not listable or writable
+    // public/walletSummary readable only by household members, not unauthenticated/non-members, and not listable or writable
     await adminDb.doc(`households/${CODE}/public/walletSummary`).set({ heroes: { hero_a: { points: 50 } } });
-    await assertSucceeds(getDoc(doc(unauthDb, `households/${CODE}/public/walletSummary`)));
+    await assertSucceeds(getDoc(doc(kidDb, `households/${CODE}/public/walletSummary`)));
+    await assertFails(getDoc(doc(unauthDb, `households/${CODE}/public/walletSummary`)));
+    await assertFails(getDoc(doc(outsiderDb, `households/${CODE}/public/walletSummary`)));
     await assertFails(getDocs(collection(unauthDb, `households/${CODE}/public`)));
     await assertFails(setDoc(doc(kidDb, `households/${CODE}/public/walletSummary`), { heroes: {} }));
     console.log('  ✅ Firestore security rules (member read, deny direct writes, heroes, migrating/authoritative, PIN, public/walletSummary) verified');
