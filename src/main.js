@@ -1,7 +1,7 @@
 import './styles/index.css';
 import { store } from './state/store.js';
 import { captureFieldDrafts, restoreFieldDrafts } from './utils/fieldDrafts.js';
-import { initTactileSoundEngine } from './audio/sfx.js';
+import { initTactileSoundEngine } from './audio/soundFacade.js';
 import { bootstrapCloudServices } from './services/cloudBootstrap.js';
 import { preloadDeferredCatalogs } from './state/storeCatalogs.js';
 
@@ -14,16 +14,9 @@ import {
   attachParentTopHeaderListeners,
   closeSyncStatusPopover
 } from './components/TopHeader.js';
-import { renderUpdateReadyPrompt, attachUpdateReadyPromptListeners } from './components/UpdateReadyPrompt.js';
-import { subscribePwaUpdate } from './pwa/pwaUpdateState.js';
+import { subscribePwaUpdate, isPwaUpdatePromptVisible } from './pwa/pwaUpdateState.js';
 import { renderBottomNav, attachBottomNavListeners } from './components/BottomNav.js';
-import {
-  renderPreviewBanner,
-  attachPreviewBannerListeners,
-  renderPreviewSignUpSheet,
-  attachPreviewSignUpSheetListeners,
-  isPreviewableView
-} from './components/PreviewOverlay.js';
+import { isPreviewableView } from './components/previewableViews.js';
 import {
   loadedModal,
   requestModal,
@@ -32,11 +25,10 @@ import {
   attachLiveRexShellListener
 } from './components/modalRegistry.js';
 import { isOnboardingWizardAllowedView } from './components/onboardingWizardViews.js';
-import { stopRex } from './services/voiceService.js';
-import { isOAuthRedirectPending } from './utils/oauthRedirectPending.js';
+import { stopRex } from './services/voiceFacade.js';
+import { isOAuthRedirectPending, clearOAuthRedirectPending } from './utils/oauthRedirectPending.js';
 import { ensureModelViewerIfUsed } from './utils/modelViewerLoader.js';
 import { ensureAndikaIfUsed, ensureAtkinsonHyperlegible } from './utils/readingFontLoader.js';
-import { applyModelTints } from './utils/modelViewerTint.js';
 
 // Views
 import { renderDashboardView, attachDashboardListeners } from './views/DashboardView.js';
@@ -46,7 +38,9 @@ import { FRIDGE_VIEW_NAMES } from './views/fridgeViewNames.js';
 import { resolveRouteFromLocation, resolveCanonicalView, formatDocumentTitle } from './routing/routeManifest.js';
 import { isFridgeMode } from './services/fridgeModeService.js';
 import { startFamilyCalendarSync } from './services/familyCalendarService.js';
+import { trackViewPageViewLazy, syncOnboardingRouteLazy } from './services/analyticsLazy.js';
 import { reportError, flushQueuedErrors, ignoreExpectedError } from './services/telemetryService.js';
+import { markPerformance, measurePerformance, queueRumMetric, queueRumEvent } from './utils/rumQueue.js';
 import { destroyActiveCanvas } from './utils/activeViewCanvasRegistry.js';
 import { isExistingActiveHousehold, usableHouseholdCode } from './utils/householdHeuristics.js';
 import {
@@ -61,6 +55,7 @@ import { prefersReducedMotion, applyCalmMotionClass, watchOsReducedMotion } from
 const app = document.getElementById('app');
 
 let lastCanonicalView = null;
+let isHandlingPopState = false;
 
 const DANCE_PARTY_VIEW_NAMES = ['dance_party', 'teamwork-preview', 'teamwork_preview', '/teamwork-preview', '/teamwork_preview'];
 const BATTLE_VIEW_NAMES = ['battle', 'ar_battle', 'dental_battle', 'boost', '/boost'];
@@ -144,11 +139,37 @@ function focusMainContentAndAnnounce(pageTitle) {
   focusMainHeading(document);
 }
 
+let authReadyMetricRecorded = false;
+
+function recordAuthReadyMetric(timedOut = false) {
+  if (authReadyMetricRecorded) return;
+  authReadyMetricRecorded = true;
+  const endMark = timedOut ? 'lh:auth_timeout' : 'lh:auth_ready';
+  markPerformance(endMark);
+  const measured = measurePerformance('lh:auth_readiness', 'lh:boot_start', endMark);
+  const durationMs = measured !== null
+    ? measured
+    : (typeof performance !== 'undefined' && typeof performance.now === 'function' ? performance.now() : 0);
+  queueRumMetric('auth_ready_ms', durationMs, { outcome: timedOut ? 'timeout' : 'success' });
+  if (timedOut) {
+    queueRumEvent('auth_timeout_hit', { outcome: 'timeout' });
+  }
+}
+
 function renderApp(options = {}) {
   try {
     _renderAppInternal(options);
     if (typeof window !== 'undefined') {
+      const wasMounted = Boolean(window.__lhAppMounted);
       window.__lhAppMounted = true;
+      if (!wasMounted) {
+        markPerformance('lh:stage1_mounted');
+        const measured = measurePerformance('lh:stage1_mount', 'lh:boot_start', 'lh:stage1_mounted');
+        const durationMs = measured !== null
+          ? measured
+          : (typeof performance !== 'undefined' && typeof performance.now === 'function' ? performance.now() : 0);
+        queueRumMetric('stage1_mount_ms', durationMs, { outcome: 'success' });
+      }
     }
     syncUrlAndTitleWithView();
   } catch (renderErr) {
@@ -223,6 +244,7 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
   // needs no sign-in on the Pi (it reads /api/fridge/snapshot), so it comes before the
   // auth wall, and it is not rebuilt on every store change.
   if (FRIDGE_VIEW_NAMES.includes(activeView)) {
+    trackViewPageViewLazy('fridge');
     const fridge = loadedView('fridge');
     const fridgeTitle = getViewTitle('fridge');
     if (!fridge) {
@@ -337,6 +359,12 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
   }
 
   if (((!state.isAuthenticated || !state.isHouseholdConfigured) && !isDirectPreview) || state.householdSetupStep === 'handoff') {
+    const onboardingStep = state.householdSetupStep === 'handoff'
+      ? 'handoff'
+      : (((!state.isAuthenticated || !state.isHouseholdConfigured) && state.householdSetupStep === 'ready')
+        ? 'auth'
+        : (state.householdSetupStep || 'auth'));
+    syncOnboardingRouteLazy(onboardingStep, { replace: isHandlingPopState });
     const landingAuth = loadedModal('landing_auth');
     if (!landingAuth) {
       // The sign-in screen is its own file. If it can't be fetched (offline on a device
@@ -506,6 +534,9 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
       break;
   }
 
+  // Emit virtual page view for the active app view (browser URL & title are synced by routeManifest)
+  trackViewPageViewLazy(state.activeView);
+
   // Lazy Modal & Widget Resolution (load each modal chunk only when open or triggered)
   const renderLazyModal = (key, isNeeded, renderFnName) => {
     const mod = loadedModal(key);
@@ -549,7 +580,21 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
   }
   const giftCrateWidgetHtml = giftCrateMod ? giftCrateMod.renderGiftCrateWidget() : '';
   const giftCrateModalHtml = giftCrateMod ? giftCrateMod.renderGiftCrateModal() : '';
-  const previewSignUpSheetHtml = renderPreviewSignUpSheet();
+  const needsPreviewOverlay = Boolean(
+    state.previewSignUpPrompt ||
+    ((!state.isAuthenticated || !state.isHouseholdConfigured) && (state.isPreviewMode || isPreviewableView(activeView)))
+  );
+  const previewOverlayMod = loadedModal('preview_overlay');
+  if (!previewOverlayMod && needsPreviewOverlay) {
+    requestModal('preview_overlay', renderApp);
+  }
+  const previewBannerHtml = previewOverlayMod ? previewOverlayMod.renderPreviewBanner() : '';
+  const previewSignUpSheetHtml = previewOverlayMod ? previewOverlayMod.renderPreviewSignUpSheet() : '';
+  const updateReadyPromptMod = loadedModal('update_ready_prompt');
+  if (!updateReadyPromptMod && isPwaUpdatePromptVisible()) {
+    requestModal('update_ready_prompt', renderApp);
+  }
+  const updateReadyPromptHtml = updateReadyPromptMod ? updateReadyPromptMod.renderUpdateReadyPrompt() : '';
   modalOpenInLastRender =
     feedbackNoticeIsModal ||
     [previewSignUpSheetHtml, rewardModalHtml, parentLockHtml, householdLinkHtml, petSelectionHtml, onboardingWizardHtml,
@@ -567,7 +612,7 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
     content: mainContent,
     pageTitle,
     srOnlyHeading: needsSrOnlyHeading ? true : 'auto',
-    headerHtml: `${renderPreviewBanner()}${isParentView ? renderParentTopHeader() : renderTopHeader()}${renderUpdateReadyPrompt()}`,
+    headerHtml: `${previewBannerHtml}${isParentView ? renderParentTopHeader() : renderTopHeader()}${updateReadyPromptHtml}`,
     navHtml: isParentView ? '' : renderBottomNav(),
     modalsHtml: `
       ${previewSignUpSheetHtml}
@@ -586,15 +631,21 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
 
   // Attach All Component Listeners (only for loaded modals)
   attachAppShellListeners(app);
-  attachPreviewBannerListeners();
+  if (previewOverlayMod) {
+    previewOverlayMod.attachPreviewBannerListeners();
+  }
   if (isParentView) {
     attachParentTopHeaderListeners();
   } else {
     attachTopHeaderListeners();
   }
-  attachUpdateReadyPromptListeners();
+  if (updateReadyPromptMod) {
+    updateReadyPromptMod.attachUpdateReadyPromptListeners();
+  }
   if (!isParentView) attachBottomNavListeners();
-  attachPreviewSignUpSheetListeners();
+  if (previewOverlayMod) {
+    previewOverlayMod.attachPreviewSignUpSheetListeners();
+  }
   loadedModal('reward')?.attachRewardModalListeners();
   loadedModal('feedback_notice')?.attachFeedbackNoticeModalListeners();
   loadedModal('parent_lock')?.attachParentLockListeners();
@@ -614,7 +665,11 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
   finalizeFocus(pageTitle, loadingViewKey);
   ensureModelViewerIfUsed(app);
   ensureAndikaIfUsed(app);
-  applyModelTints(app);
+  if (app?.querySelector?.('model-viewer[data-tint]')) {
+    import('./utils/modelViewerTint.js')
+      .then(({ applyModelTints }) => applyModelTints(app))
+      .catch((err) => ignoreExpectedError('lazy modelViewerTint load', err));
+  }
 }
 
 let lastRenderedView = null;
@@ -712,6 +767,9 @@ function flushStateUpdate() {
 let entryStylesReady = true;
 
 function handleStateUpdate() {
+  if (!authReadyMetricRecorded && store.getState().isAuthReady) {
+    recordAuthReadyMetric(false);
+  }
   if (!entryStylesReady) return;
   if (typeof requestAnimationFrame !== 'function') {
     flushStateUpdate();
@@ -861,7 +919,8 @@ window.addEventListener('online', () => {
 // Non-critical post-paint startup services (deferred out of cold-start entry chunk)
 Promise.all([
   import('./services/rewardAnimationService.js').then(({ initRewardAnimations }) => initRewardAnimations()),
-  import('./services/parentNotifyService.js').then(({ initParentNotifications }) => initParentNotifications())
+  import('./services/parentNotifyService.js').then(({ initParentNotifications }) => initParentNotifications()),
+  import('./services/rumService.js').then(({ initRum }) => initRum())
 ]).catch(() => {});
 
 // Flush any coalesced localStorage write immediately on tab backgrounding/unload,
@@ -882,7 +941,12 @@ window.addEventListener('pagehide', () => {
 // replacing the history entry so Back doesn't revisit a screen that was never shown.
 function syncUrlAndTitleWithView() {
   if (typeof window === 'undefined' || typeof document === 'undefined') return;
-  const activeView = store.getState().activeView;
+  const state = store.getState();
+  const activeView = state.activeView;
+  const isDirectPreview = isPreviewableView(activeView) || DANCE_PARTY_VIEW_NAMES.includes(activeView);
+  if ((!state.isAuthenticated || !state.isHouseholdConfigured) && !FRIDGE_VIEW_NAMES.includes(activeView) && !isDirectPreview) {
+    return;
+  }
   const canonical = resolveCanonicalView(activeView);
   if (resolveRouteFromUrl() !== canonical || document.title !== formatDocumentTitle(canonical)) {
     store._syncBrowserRoute(activeView, { historyMode: 'replace' });
@@ -895,11 +959,27 @@ function resolveRouteFromUrl() {
   return resolveRouteFromLocation(window.location.pathname || '', window.location.hash || '');
 }
 
+function resolveOnboardingStepFromUrl() {
+  if (typeof window === 'undefined') return null;
+  let rawHash = (window.location.hash || '').toLowerCase();
+  try {
+    rawHash = decodeURIComponent(rawHash);
+  } catch {}
+  rawHash = rawHash.replace(/^#+/, '').replace(/^\/+/, '');
+  const hash = rawHash.split('?')[0].split('&')[0].split('#')[0].replace(/\/+$/, '');
+  if (hash === 'onboarding/auth') return 'auth';
+  if (hash === 'onboarding/choice') return 'choice';
+  if (hash === 'onboarding/create') return 'create';
+  if (hash === 'onboarding/join') return 'join';
+  return null;
+}
+
 // A tablet switched to fridge mode (Parent Portal setting) opens straight to the Fridge Display when landing on /.
+const initialOnboardingStep = resolveOnboardingStepFromUrl();
 const initialRoute = (isFridgeMode() && resolveRouteFromUrl() === 'dashboard')
   ? 'fridge'
   : (resolveRouteFromUrl() || (isFridgeMode() ? 'fridge' : null));
-if (initialRoute) {
+if (initialRoute && !initialOnboardingStep) {
   const st = store.getState();
   if ((!st.isAuthenticated || !st.isHouseholdConfigured) && isPreviewableView(initialRoute)) {
     store.enterPreviewMode(initialRoute);
@@ -907,14 +987,31 @@ if (initialRoute) {
   } else {
     store.navigate(initialRoute, { historyMode: 'replace' });
   }
-} else {
+} else if (!initialOnboardingStep) {
   store._syncBrowserRoute(store.getState().activeView, { historyMode: 'replace' });
 }
 
 window.addEventListener('popstate', () => {
-  const route = resolveRouteFromUrl();
-  if (route) {
-    store.navigate(route, { historyMode: 'none' });
+  isHandlingPopState = true;
+  try {
+    const state = store.getState();
+    const onboardingStep = resolveOnboardingStepFromUrl();
+    if (onboardingStep && (!state.isAuthenticated || !state.isHouseholdConfigured)) {
+      const hasParent = Boolean(state.household?.parentUser?.uid);
+      const safeStep = (onboardingStep === 'choice' || onboardingStep === 'create') && !hasParent
+        ? 'auth'
+        : onboardingStep;
+      if (state.householdSetupStep !== safeStep) {
+        store.setHouseholdSetupStep(safeStep);
+      }
+      return;
+    }
+    const route = resolveRouteFromUrl();
+    if (route) {
+      store.navigate(route, { historyMode: 'none' });
+    }
+  } finally {
+    isHandlingPopState = false;
   }
 });
 
@@ -984,6 +1081,18 @@ scheduleIdle(() => {
 Promise.resolve().then(() => {
   bootstrapCloudServices();
 });
+
+// A returning Google redirect normally settles in a second or two (firebaseAuthService clears
+// the flag). If the network hangs, don't leave a parent on "Completing Google Sign-In..." for
+// the flag's whole 5-minute lifetime: after 20 seconds go back to the sign-in screen.
+if (isOAuthRedirectPending()) {
+  setTimeout(() => {
+    if (isOAuthRedirectPending()) {
+      clearOAuthRedirectPending();
+      store.notify();
+    }
+  }, 20000);
+}
 
 // Offline support: vite-plugin-pwa service worker (see vite.config.js).
 import('./pwa/registerServiceWorker.js')

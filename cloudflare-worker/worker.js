@@ -403,14 +403,19 @@ export async function dispatchWorkerQuotaAlert(env, usage, { fetchImpl = globalT
       ntfyUrl = ntfyUrl.slice(0, -1);
     }
     if (!ntfyUrl || !/^https:\/\//i.test(ntfyUrl)) return false;
-    const topic = String(env.NTFY_TOPIC || "little-heroes").replace(/[^A-Za-z0-9_-]/g, "").slice(0, 64) || "little-heroes";
+    const familyTopic = String(env.NTFY_TOPIC || "little-heroes").replace(/[^A-Za-z0-9_-]/g, "").slice(0, 64) || "little-heroes";
+    const configuredOps = env.NTFY_OPS_TOPIC !== undefined ? String(env.NTFY_OPS_TOPIC).replace(/[^A-Za-z0-9_-]/g, "").slice(0, 64) : "";
+    const topic = configuredOps || "little-heroes-ops";
+    // Operational alerts must never publish to the family topic.
+    if (topic === "little-heroes" || topic === familyTopic) return false;
     const headers = {
       Title: "AI daily quota warning",
       Tags: "warning,robot",
       Priority: "4",
       "Content-Type": "text/plain; charset=utf-8"
     };
-    if (env.NTFY_TOKEN) headers.Authorization = `Bearer ${String(env.NTFY_TOKEN)}`;
+    const token = env.NTFY_OPS_TOKEN || env.NTFY_TOKEN;
+    if (token) headers.Authorization = `Bearer ${String(token)}`;
     const resp = await fetchImpl(`${ntfyUrl}/${topic}`, {
       method: "POST",
       headers,
@@ -553,13 +558,29 @@ export default {
     // Health check endpoint
     if (request.method === "GET" && (url.pathname === "/health" || url.pathname === "/")) {
       const aiReady = Boolean(env && env.AI && typeof env.AI.run === "function");
+      const rateLimiterReady = Boolean(env && env.RATE_LIMITER && typeof env.RATE_LIMITER.limit === "function");
+      const dailyImageCounterReady = Boolean(
+        env &&
+        env.DAILY_IMAGE_COUNTER &&
+        (
+          (typeof env.DAILY_IMAGE_COUNTER.idFromName === "function" && typeof env.DAILY_IMAGE_COUNTER.get === "function") ||
+          (typeof env.DAILY_IMAGE_COUNTER.get === "function" && typeof env.DAILY_IMAGE_COUNTER.put === "function")
+        )
+      );
+      const checks = {
+        AI: aiReady,
+        RATE_LIMITER: rateLimiterReady,
+        DAILY_IMAGE_COUNTER: dailyImageCounterReady
+      };
+      const ready = aiReady && rateLimiterReady && dailyImageCounterReady;
       return respond(json({
-        status: aiReady ? "ok" : "degraded",
+        status: ready ? "ok" : "degraded",
         service: "little-heroes-free-image-api",
+        checks,
         models: MODEL_CHAIN,
         referenceModel: FLUX2_KLEIN,
         features: FEATURES.filter(f => f !== "cutout" || !!(env && env.IMAGES))
-      }, aiReady ? 200 : 503, corsHeaders), "health_check");
+      }, ready ? 200 : 503, corsHeaders), "health_check");
     }
 
     // Only allow POST requests to / or /generate
