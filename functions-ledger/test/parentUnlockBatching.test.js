@@ -4,7 +4,7 @@
 // isGoogleParent short-circuiting, folded parent_sessions writes, error
 // precedence, lockout & clone-counter safety, and best-effort security audits.
 
-const { describe, it } = require("node:test");
+const { describe, it, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const { Timestamp } = require("firebase-admin/firestore");
 
@@ -298,6 +298,10 @@ describe("isGoogleParent short-circuit and snapshot helper", () => {
 });
 
 describe("handleJoinHousehold batching", () => {
+  // Invites are off by default; check the read count with them on.
+  before(() => { process.env.LEDGER_REQUIRE_INVITES = "1"; });
+  after(() => { delete process.env.LEDGER_REQUIRE_INVITES; });
+
   it("reads household, member, and invite docs in 1 transaction wave and preserves not-found precedence", async () => {
     const db = createInstrumentedMockDb();
     await seedHousehold(db);
