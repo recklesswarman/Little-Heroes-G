@@ -372,7 +372,7 @@ await test('Cloudflare Worker increments daily UTC counter, exposes quota header
     NTFY_TOKEN: 'tk_test'
   };
 
-  const makeReq = () => new Request('https://w.example/generate', {
+  const makeReq = () => new Request('https://w.example/generate?syncQuota=1', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Origin: 'https://little-heroes-quest-8842.web.app' },
     body: JSON.stringify({ prompt: 'a friendly dinosaur in a sunny garden', format: 'json' })
@@ -417,9 +417,211 @@ await test('Cloudflare Worker increments daily UTC counter, exposes quota header
   });
   assert.equal(dispatched, true);
   assert.equal(alertCalls.length, 1);
-  assert.equal(alertCalls[0].url, 'https://ntfy.example.ts.net/little-heroes');
+  assert.equal(alertCalls[0].url, 'https://ntfy.example.ts.net/little-heroes-ops');
   assert.ok(alertCalls[0].init.body.includes('90/100 daily images (90%)'));
   assert.ok(!alertCalls[0].init.body.includes('dinosaur'), 'prompt text must never be in alert');
+});
+
+await test('Cloudflare Worker offloads daily quota writes and alerts to ctx.waitUntil on generate and edit routes', async () => {
+  const DO_DELAY_MS = 120;
+  const storageMap = new Map();
+  const fakeState = {
+    storage: {
+      get: async (k) => storageMap.get(k),
+      put: async (k, v) => { storageMap.set(k, v); }
+    }
+  };
+  const counterInstance = new DailyImageCounter(fakeState, {});
+  let doCompleted = false;
+  let shouldFailDo = false;
+  const delayedCounterNamespace = {
+    idFromName: (name) => name,
+    get: () => ({
+      fetch: async (url, init) => {
+        await new Promise((r) => setTimeout(r, DO_DELAY_MS));
+        if (shouldFailDo) {
+          doCompleted = true;
+          throw new Error('simulated DO failure');
+        }
+        const resp = await counterInstance.fetch(new Request(url, init));
+        doCompleted = true;
+        return resp;
+      }
+    })
+  };
+
+  const today = new Date().toISOString().slice(0, 10);
+  const png = new Uint8Array(4000);
+  png[0] = 0x89; png[1] = 0x50;
+  const b64 = Buffer.from(png).toString('base64');
+  const fakeAI = { run: async () => ({ image: b64 }) };
+
+  const env = {
+    AI: fakeAI,
+    DAILY_IMAGE_COUNTER: delayedCounterNamespace,
+    NTFY_URL: 'https://ntfy.example.ts.net',
+    NTFY_TOPIC: 'little-heroes',
+    NTFY_TOKEN: 'tk_test'
+  };
+
+  const origFetch = globalThis.fetch;
+  const alertCalls = [];
+  globalThis.fetch = async (url, init) => {
+    alertCalls.push({ url: String(url), init });
+    return { ok: true, status: 200 };
+  };
+
+  try {
+    // 1. Generation route crossing 70%: resolves before DO finishes, then waitUntil completes count + warning + alert
+    storageMap.set(`count:${today}`, 69);
+    doCompleted = false;
+    const genPromises = [];
+    const genCtx = { waitUntil: (p) => genPromises.push(p) };
+    const genReq = new Request('https://w.example/generate', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Origin: 'https://little-heroes-quest-8842.web.app',
+        'X-Request-Id': 'req-gen-async-70'
+      },
+      body: JSON.stringify({ prompt: 'a happy dragon reading a book', format: 'json' })
+    });
+
+    const genStart = performance.now();
+    const { res: genRes, logs: genLogs, warns: genWarns } = await captureConsole(async () => {
+      const r = await worker.fetch(genReq, env, genCtx);
+      const genLatencyMs = performance.now() - genStart;
+      assert.equal(r.status, 200);
+      assert.equal(doCompleted, false, 'generation route must return before delayed DO write completes');
+      assert.ok(genLatencyMs < DO_DELAY_MS * 0.75, `expected async generation latency (${genLatencyMs.toFixed(1)}ms) < ${DO_DELAY_MS * 0.75}ms`);
+      assert.equal(r.headers.get('X-Daily-Image-Count'), null, 'default async response omits X-Daily-Image-Count');
+      assert.equal(genPromises.length, 1, 'generation route must schedule one waitUntil task');
+      await Promise.all(genPromises);
+      return { r, genLatencyMs };
+    });
+
+    assert.equal(doCompleted, true, 'DO write completes once waitUntil promise settles');
+    assert.equal(storageMap.get(`count:${today}`), 70);
+    const genQuotaLogs = parseJsonLines(genLogs).filter((e) => e.event === 'daily_image_quota_recorded');
+    assert.equal(genQuotaLogs.length, 1);
+    assert.equal(genQuotaLogs[0].requestId, 'req-gen-async-70');
+    assert.ok(typeof genQuotaLogs[0].traceId === 'string' && genQuotaLogs[0].traceId.length === 32);
+    assert.equal(genQuotaLogs[0].dailyCount, 70);
+    assert.equal(genQuotaLogs[0].dailyLimit, 100);
+    assert.equal(genQuotaLogs[0].dailyRemaining, 30);
+    assert.equal(genQuotaLogs[0].utcDate, today);
+    const genWarnEvents = parseJsonLines(genWarns).filter((e) => e.event === 'daily_image_quota_warning');
+    assert.equal(genWarnEvents.length, 1);
+    assert.equal(genWarnEvents[0].thresholdPct, 70);
+    assert.equal(alertCalls.length, 1, '70% threshold alert must be dispatched inside waitUntil');
+    assert.ok(alertCalls[0].init.body.includes('70/100 daily images (70%)'));
+
+    // 2. Edit route crossing 90%: resolves before DO finishes, then waitUntil completes count + warning + alert
+    storageMap.set(`count:${today}`, 89);
+    doCompleted = false;
+    const editPromises = [];
+    const editCtx = { waitUntil: (p) => editPromises.push(p) };
+    const editReq = new Request('https://w.example/', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Origin: 'https://little-heroes-quest-8842.web.app',
+        'X-Request-Id': 'req-edit-async-90'
+      },
+      body: JSON.stringify({
+        mode: 'edit',
+        prompt: 'add a golden star hat',
+        image: `data:image/png;base64,${b64}`,
+        format: 'json'
+      })
+    });
+
+    const editStart = performance.now();
+    const { res: editRes, logs: editLogs, warns: editWarns } = await captureConsole(async () => {
+      const r = await worker.fetch(editReq, env, editCtx);
+      const editLatencyMs = performance.now() - editStart;
+      assert.equal(r.status, 200);
+      assert.equal(doCompleted, false, 'edit route must return before delayed DO write completes');
+      assert.ok(editLatencyMs < DO_DELAY_MS * 0.75, `expected async edit latency (${editLatencyMs.toFixed(1)}ms) < ${DO_DELAY_MS * 0.75}ms`);
+      assert.equal(r.headers.get('X-Daily-Image-Count'), null, 'default async edit response omits X-Daily-Image-Count');
+      assert.equal(editPromises.length, 1, 'edit route must schedule one waitUntil task');
+      await Promise.all(editPromises);
+      return { r, editLatencyMs };
+    });
+
+    assert.equal(doCompleted, true, 'edit DO write completes once waitUntil promise settles');
+    assert.equal(storageMap.get(`count:${today}`), 90);
+    const editQuotaLogs = parseJsonLines(editLogs).filter((e) => e.event === 'daily_image_quota_recorded');
+    assert.equal(editQuotaLogs.length, 1);
+    assert.equal(editQuotaLogs[0].requestId, 'req-edit-async-90');
+    assert.equal(editQuotaLogs[0].dailyCount, 90);
+    assert.equal(editQuotaLogs[0].dailyRemaining, 10);
+    const editWarnEvents = parseJsonLines(editWarns).filter((e) => e.event === 'daily_image_quota_warning');
+    assert.equal(editWarnEvents.length, 1);
+    assert.equal(editWarnEvents[0].thresholdPct, 90);
+    assert.equal(alertCalls.length, 2, '90% threshold alert must be dispatched inside waitUntil');
+    assert.ok(alertCalls[1].init.body.includes('90/100 daily images (90%)'));
+
+    // 3. Opt-in synchronous mode via X-Quota-Sync: 1 header awaits the DO write (before-vs-after latency check)
+    doCompleted = false;
+    const syncStart = performance.now();
+    const syncReq = new Request('https://w.example/generate', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Origin: 'https://little-heroes-quest-8842.web.app',
+        'X-Quota-Sync': '1'
+      },
+      body: JSON.stringify({ prompt: 'a starry night sky', format: 'json' })
+    });
+    const { res: syncRes } = await captureConsole(() => worker.fetch(syncReq, env, { waitUntil: () => {} }));
+    const syncLatencyMs = performance.now() - syncStart;
+    assert.equal(syncRes.status, 200);
+    assert.equal(doCompleted, true, 'X-Quota-Sync: 1 must await DO write');
+    assert.equal(syncRes.headers.get('X-Daily-Image-Count'), '91');
+    assert.ok(syncLatencyMs >= DO_DELAY_MS * 0.8, `expected sync latency (${syncLatencyMs.toFixed(1)}ms) >= ${DO_DELAY_MS * 0.8}ms`);
+    assert.ok(genRes.genLatencyMs < syncLatencyMs && editRes.editLatencyMs < syncLatencyMs, 'async routes must be faster than sync quota write');
+
+    // 4. Edge cases: omitted ctx and failing DO still return HTTP 200 immediately and log daily_counter_failed
+    shouldFailDo = true;
+    doCompleted = false;
+    const failPromises = [];
+    const { res: failRes, warns: failWarns } = await captureConsole(async () => {
+      const r = await worker.fetch(
+        new Request('https://w.example/generate', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Origin: 'https://little-heroes-quest-8842.web.app' },
+          body: JSON.stringify({ prompt: 'a cheerful robot', format: 'json' })
+        }),
+        env,
+        { waitUntil: (p) => failPromises.push(p) }
+      );
+      assert.equal(r.status, 200);
+      assert.equal(doCompleted, false);
+      await Promise.all(failPromises);
+      return r;
+    });
+    assert.equal(failRes.status, 200);
+    assert.ok(parseJsonLines(failWarns).some((e) => e.event === 'daily_counter_failed'), 'failing DO logs daily_counter_failed in background');
+
+    // Omitted ctx without ?syncQuota=1 attaches .catch(() => {}) and returns 200 cleanly
+    const { res: noCtxRes, warns: noCtxWarns } = await captureConsole(async () => {
+      const r = await worker.fetch(
+        new Request('https://w.example/generate', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Origin: 'https://little-heroes-quest-8842.web.app' },
+          body: JSON.stringify({ prompt: 'a friendly whale', format: 'json' })
+        }),
+        env
+      );
+      await new Promise((resolve) => setTimeout(resolve, DO_DELAY_MS + 30));
+      return r;
+    });
+    assert.equal(noCtxRes.status, 200);
+    assert.ok(parseJsonLines(noCtxWarns).some((e) => e.event === 'daily_counter_failed'), 'omitted ctx background failure is handled cleanly');
+  } finally {
+    globalThis.fetch = origFetch;
+  }
 });
 
 // ── 4. Closed NTFY_EVENTS whitelist & 15-minute cooldown throttling ──────────

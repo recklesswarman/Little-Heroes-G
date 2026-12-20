@@ -2,6 +2,9 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 
+// Invites are off by default; this suite covers the enforced behavior.
+process.env.LEDGER_REQUIRE_INVITES = '1';
+
 const ledgerHandlerUrl = new URL('../functions-ledger/lib/handler.js', import.meta.url);
 let dispatchLedgerAction = null;
 if (existsSync(ledgerHandlerUrl)) {

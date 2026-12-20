@@ -8,7 +8,7 @@ import {
   CHAT_SAFETY_SETTINGS, TECHNICAL_REASONS, cleanTopics, describeReplyShape, companionSafetyRule, guardChildMessage, guardCompanionReply, safeCompanionLine,
 } from "./storyEngine/companionGuard";
 import { resolvePetPersona } from "./petPersonas";
-import { errorSummary, extractRequestIdFromHeaders, logInfo, logWarn } from "./logging";
+import { errorSummary, extractRequestIdFromHeaders, logInfo, logSecurityEvent, logWarn } from "./logging";
 import { sanitizeFocusHabits, sanitizeInterests } from "./heroPersonalization";
 import { normalizeHouseholdCode, validateHeroId } from "./heroValidators";
 
@@ -105,6 +105,13 @@ export async function handleChatWithPet(
   const requestId = extractRequestIdFromHeaders(request.rawRequest?.headers as Record<string, unknown> | undefined);
   const uid = request.auth?.uid;
   if (!request.auth || !uid) {
+    logSecurityEvent({
+      event: "auth_unauthenticated",
+      errorCode: "unauthenticated",
+      functionName: "chatWithPet",
+      reason: "missing_auth",
+      requestId,
+    });
     throw new HttpsError("unauthenticated", "Sign in to chat with your pet.");
   }
 
@@ -159,6 +166,15 @@ export async function handleChatWithPet(
     settingsPromise,
   ]);
   if (!memberSnap.exists) {
+    logSecurityEvent({
+      event: "auth_denied",
+      errorCode: "permission-denied",
+      functionName: "chatWithPet",
+      reason: "not_household_member",
+      householdCode,
+      uid,
+      requestId,
+    });
     throw new HttpsError("permission-denied", "Caller is not a household member.");
   }
 
@@ -173,6 +189,15 @@ export async function handleChatWithPet(
       Boolean(legacyHeroSnap.exists && legacyHeroSnap.data()?.parentUid === uid);
   }
   if (!ownsHero) {
+    logSecurityEvent({
+      event: "auth_denied",
+      errorCode: "permission-denied",
+      functionName: "chatWithPet",
+      reason: "hero_not_in_household",
+      householdCode,
+      uid,
+      requestId,
+    });
     throw new HttpsError("permission-denied", "Hero does not belong to this household.");
   }
 
