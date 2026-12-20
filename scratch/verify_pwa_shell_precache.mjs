@@ -37,13 +37,18 @@ await test('vite.config.js restricts precaching to the initial app shell and low
     "'assets/workbox-window*.js'",
     "'voice-lab.html'",
     "'404.html'",
-    'maximumFileSizeToCacheInBytes: 2.5 * 1024 * 1024',
+    'maximumFileSizeToCacheInBytes: bundleBudgets.maxPrecacheFileBytes',
     "registerType: 'prompt'",
     'cleanupOutdatedCaches: true',
     'navigateFallbackDenylist: [/^\\/api\\//, /\\/voice-lab\\.html$/]'
   ]) {
     assert.ok(cfg.includes(needle), `vite.config.js missing ${needle}`);
   }
+  const budgets = JSON.parse(fs.readFileSync('bundle-budgets.json', 'utf8'));
+  assert.ok(
+    budgets.maxPrecacheFileBytes > 0 && budgets.maxPrecacheFileBytes <= 2.5 * 1024 * 1024,
+    `bundle-budgets.json maxPrecacheFileBytes (${budgets.maxPrecacheFileBytes}) must be <= 2.5 MiB`
+  );
   assert.ok(!cfg.includes('clientsClaim: true'), 'clientsClaim: true must be removed for prompted updates');
   assert.ok(!cfg.includes('skipWaiting: true'), 'skipWaiting: true must be removed for prompted updates');
 });

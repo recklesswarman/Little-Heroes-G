@@ -264,7 +264,7 @@ export function main(alertsPath, reportPath) {
         continue;
       }
       text = text.replace(re, `$1==${patched}`);
-      fixed.push(`${describe(a)} -> ${patched} (deploy of the Cloud Run service is manual)`);
+      fixed.push(`${describe(a)} -> ${patched}`);
     }
     writeFileSync(file, text);
   }
