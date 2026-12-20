@@ -36,7 +36,7 @@ function addQuotedTokens(str, tokens) {
 
 export function scanIconNames() {
   const valid = new Set(readFileSync(CODEPOINTS, 'utf8').split('\n').map((l) => l.split(' ')[0]).filter(Boolean));
-  const files = [...walk(path.join(ROOT, 'src')), HTML];
+  const files = [...walk(path.join(ROOT, 'src')), path.join(ROOT, 'shared/storyEngine/bedtimeCatalog.js'), HTML];
   const tokens = new Set(ALWAYS);
   for (const f of files) {
     if (f === OUT) continue;
