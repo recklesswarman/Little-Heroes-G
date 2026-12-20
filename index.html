@@ -29,6 +29,22 @@
     // claims open tabs immediately, so updates arrive without manual cache bumps.
     const APP_BUILD_VERSION = '%VITE_APP_BUILD_VERSION%';
     window.__LITTLE_HEROES_VERSION__ = APP_BUILD_VERSION;
+    window.__LH_PERF_QUEUE__ = window.__LH_PERF_QUEUE__ || [];
+    window.__LH_RECORD_STALL__ = function(category) {
+      if (window.__LH_STALL_RECORDED__) return;
+      var dnt = (navigator && (navigator.doNotTrack || navigator.msDoNotTrack)) || window.doNotTrack;
+      if (dnt === '1' || dnt === 1 || dnt === true || String(dnt || '').toLowerCase() === 'yes') return;
+      window.__LH_STALL_RECORDED__ = true;
+      var payload = {
+        category: String(category || 'unknown'),
+        build_version: APP_BUILD_VERSION
+      };
+      if (window.umami && typeof window.umami.track === 'function') {
+        try { window.umami.track('startup_stall', payload); } catch (e) {}
+      } else {
+        window.__LH_PERF_QUEUE__.push({ name: 'startup_stall', data: payload });
+      }
+    };
 
     // Manual escape hatch ("Clear Cache & Reset" buttons, stale-chunk recovery below).
     // A silent reload with no visible UI change looks identical to "did nothing" on a
@@ -159,6 +175,9 @@
         msgLower.includes('mime type') ||
         msgLower.includes('syntaxerror')
       );
+      const errorCategory = isChunkError
+        ? 'chunk_load_error'
+        : ((isRejection || Boolean(err && 'reason' in err)) ? 'unhandled_rejection' : 'runtime_error');
 
       const appEl = document.getElementById('app');
       const isBootPhase = !window.__lhAppMounted && Boolean(appEl && appEl.innerHTML.includes('Loading your hero headquarters...'));
@@ -232,6 +251,7 @@
                 '</div>';
             }
             currentAppEl.firstElementChild.appendChild(errCard);
+            window.__LH_RECORD_STALL__(errorCategory);
           }
         }, 3500);
       }
@@ -315,6 +335,16 @@
         }
       }, BOOT_STALL_THRESHOLD_MS);
     })();
+  </script>
+  <script>
+    // Standalone stall detector if the loading splash remains visible without a JS error
+    window.__LH_STALL_TIMER__ = setTimeout(function() {
+      if (window.__LH_APP_MOUNTED__) return;
+      const appEl = document.getElementById('app');
+      if (appEl && appEl.innerHTML.includes('Loading your hero headquarters...')) {
+        window.__LH_RECORD_STALL__('splash_timeout');
+      }
+    }, 10000);
   </script>
 </head>
 <body class="bg-background text-on-background font-body select-none min-h-screen antialiased" style="background-color: #0b0f19; color: #f8fafc;">

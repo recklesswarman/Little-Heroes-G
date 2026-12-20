@@ -56,6 +56,7 @@ function wireSyncLifecycleListeners(firestoreSync) {
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden') {
       if (!store.getState().isPreviewMode) {
+        store.flushPendingLocalSave();
         firestoreSync.flushPendingPush();
       }
       return;
@@ -67,6 +68,7 @@ function wireSyncLifecycleListeners(firestoreSync) {
 
   window.addEventListener('pagehide', () => {
     if (!store.getState().isPreviewMode) {
+      store.flushPendingLocalSave();
       firestoreSync.flushPendingPush();
     }
   });
