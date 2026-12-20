@@ -159,30 +159,30 @@ await test('5. Duplicate voice warmup, eager IDB/getVoices, and redundant heroAg
   assert.ok(!voiceServiceSrc.includes('hydrateAudioCacheFromIdb'), 'voiceService.js does not eagerly hydrate removed IndexedDB audio cache');
 });
 
-await test('6. Default hero avatar is a local WebP and initial Dashboard/TopHeader images have sizing & priority hints', async () => {
+await test('6. Default hero avatar is a local asset and initial Dashboard/TopHeader images have sizing & priority hints', async () => {
   const { store, KID_AVATARS } = await import('../src/state/store.js');
   const { safeImageUrl } = await import('../src/utils/safeImageUrl.js');
   const { renderTopHeader } = await import('../src/components/TopHeader.js');
   const { renderDashboardView } = await import('../src/views/DashboardView.js');
 
-  const expectedLocalPath = 'assets/avatars/dragon-explorer.webp';
+  const expectedLocalPath = 'assets/avatars/dragon-explorer.svg';
   const diskPath = path.join(REPO_ROOT, 'public', expectedLocalPath);
   assert.ok(fs.existsSync(diskPath), `local default avatar exists at public/${expectedLocalPath}`);
   const bytes = fs.statSync(diskPath).size;
-  assert.ok(bytes > 500 && bytes < 30 * 1024, `local default avatar WebP is compact (${bytes} bytes)`);
+  assert.ok(bytes > 500 && bytes < 30 * 1024, `local default avatar is compact (${bytes} bytes)`);
 
-  assert.equal(KID_AVATARS[0].url, expectedLocalPath, 'KID_AVATARS[0].url points to local WebP');
+  assert.equal(KID_AVATARS[0].url, expectedLocalPath, 'KID_AVATARS[0].url points to local avatar asset');
   const state = store.getState();
   state.selectedHero.avatar = KID_AVATARS[0].url;
-  assert.equal(safeImageUrl(expectedLocalPath), expectedLocalPath, 'safeImageUrl accepts local WebP avatar path');
+  assert.equal(safeImageUrl(expectedLocalPath), expectedLocalPath, 'safeImageUrl accepts local avatar path');
 
   const legacyExternalUrl = 'https://lh3.googleusercontent.com/aida-public/example-legacy-avatar';
   assert.equal(safeImageUrl(legacyExternalUrl, KID_AVATARS[0].url), legacyExternalUrl, 'safeImageUrl preserves saved legacy external avatar URLs for returning users');
-  assert.equal(safeImageUrl('javascript:alert(1)', KID_AVATARS[0].url), expectedLocalPath, 'safeImageUrl falls back to local WebP for unsafe URLs');
+  assert.equal(safeImageUrl('javascript:alert(1)', KID_AVATARS[0].url), expectedLocalPath, 'safeImageUrl falls back to local avatar for unsafe URLs');
 
   const headerHtml = renderTopHeader();
   assert.ok(headerHtml.includes('width="44" height="44" decoding="async"'), 'TopHeader avatar img has width, height, and decoding="async"');
-  assert.ok(headerHtml.includes(expectedLocalPath), 'TopHeader renders local WebP default avatar');
+  assert.ok(headerHtml.includes(expectedLocalPath), 'TopHeader renders local default avatar');
 
   const starterDashHtml = renderDashboardView();
   assert.ok(starterDashHtml.includes('id="dash-hero-avatar-img"') && starterDashHtml.includes('width="48" height="48" decoding="async" fetchpriority="high"'), 'Starter dashboard hero avatar has width, height, decoding="async", and fetchpriority="high"');

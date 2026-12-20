@@ -48,26 +48,34 @@ export class PiholeError extends Error {
 export function createPiholeClient({ config = getPiholeConfig(), fetchImpl = globalThis.fetch, getPassword = () => readPiholePassword(config) } = {}) {
   let sid = '';
   let sidExpires = 0;
+  let loginPromise = null;
 
   async function login() {
-    const password = await getPassword();
-    if (!password) throw new PiholeError('No Pi-hole password available to the app', 401);
-    const res = await call('POST', '/api/auth', { password }, false);
-    const session = res?.session;
-    if (!session?.valid) throw new PiholeError('Pi-hole refused the app password', 401);
-    sid = session.sid || '';
-    sidExpires = Date.now() + Math.max(30, Number(session.validity) || 300) * 1000 - 15000;
+    if (loginPromise) return loginPromise;
+    loginPromise = (async () => {
+      const password = await getPassword();
+      if (!password) throw new PiholeError('No Pi-hole password available to the app', 401);
+      const res = await call('POST', '/api/auth', { password }, false);
+      const session = res?.session;
+      if (!session?.valid) throw new PiholeError('Pi-hole refused the app password', 401);
+      sid = session.sid || '';
+      sidExpires = Date.now() + Math.max(30, Number(session.validity) || 300) * 1000 - 15000;
+    })().finally(() => {
+      loginPromise = null;
+    });
+    return loginPromise;
   }
 
-  async function call(method, path, body, authed = true, retried = false) {
+  async function call(method, path, body, authed = true, retried = false, explicitSid = '') {
     if (authed && (!sid || Date.now() > sidExpires)) await login();
+    const requestSid = explicitSid || (authed ? sid : '');
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
     let res;
     try {
       const headers = { Accept: 'application/json' };
       if (body !== undefined) headers['Content-Type'] = 'application/json';
-      if (authed && sid) headers['X-FTL-SID'] = sid;
+      if (requestSid) headers['X-FTL-SID'] = requestSid;
       res = await fetchImpl(`${config.url}${path}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), signal: controller.signal });
     } catch (err) {
       throw new PiholeError(err?.name === 'AbortError' ? 'Pi-hole did not answer in time' : 'Could not reach Pi-hole');
@@ -75,7 +83,10 @@ export function createPiholeClient({ config = getPiholeConfig(), fetchImpl = glo
       clearTimeout(timer);
     }
     if (res.status === 401 && authed && !retried) {
-      sid = '';
+      if (sid === requestSid) {
+        sid = '';
+        sidExpires = 0;
+      }
       return call(method, path, body, authed, true);
     }
     const text = await res.text().catch(() => '');
@@ -99,9 +110,14 @@ export function createPiholeClient({ config = getPiholeConfig(), fetchImpl = glo
   const enc = encodeURIComponent;
   return {
     async logout() {
-      if (!sid) return;
-      try { await call('DELETE', '/api/auth'); } catch { /* session ends on its own */ }
+      if (loginPromise) {
+        try { await loginPromise; } catch { /* ignore login failure before logout */ }
+      }
+      const activeSid = sid;
+      if (!activeSid) return;
       sid = '';
+      sidExpires = 0;
+      try { await call('DELETE', '/api/auth', undefined, false, true, activeSid); } catch { /* session ends on its own */ }
     },
     groups: async () => (await call('GET', '/api/groups'))?.groups || [],
     addGroup: (name, comment) => call('POST', '/api/groups', { name, comment, enabled: true }),
