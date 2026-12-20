@@ -151,7 +151,7 @@ check('Guest Preview AppShell preserves single <main id="main-content"> landmark
 check('main.js replaces TopHeader with PreviewBanner and BottomNav with PreviewBottomNav in Guest Preview', () => {
   const mainSrc = fs.readFileSync(path.resolve('src/main.js'), 'utf8');
   assert.ok(
-    mainSrc.includes('isGuestPreview\n      ? `${renderPreviewBanner()}${renderUpdateReadyPrompt()}`\n      : `${renderTopHeader()}${renderUpdateReadyPrompt()}`'),
+    mainSrc.includes('isGuestPreview\n      ? `${previewBannerHtml}${updateReadyPromptHtml}`\n      : `${renderTopHeader()}${updateReadyPromptHtml}`'),
     'main.js swaps headerHtml based on isGuestPreview'
   );
   assert.ok(

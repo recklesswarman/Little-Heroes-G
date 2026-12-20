@@ -20,7 +20,7 @@ import { applyCanvasAccessibility, bindCanvasKeydown } from '../utils/canvasAcce
 import { resolveHeroPersonalization, formatInterestEncouragement } from '../../shared/heroPersonalization.js';
 import { renderToggleGroup, announceStatus } from '../utils/ariaControls.js';
 import { battleMediaController } from '../services/battleMediaController.js';
-import { isGuestPreviewSession } from '../components/PreviewOverlay.js';
+import { isGuestPreviewSession } from '../components/previewableViews.js';
 
 let battleCanvasKeydownCleanup = null;
 

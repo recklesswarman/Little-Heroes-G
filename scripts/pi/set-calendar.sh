@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Connect the family Google Calendar to Little Heroes on the Pi.
-#   bash ~/apps/little-heroes/scripts/pi/set-calendar.sh
+#   bash ~/apps/little-heroes/current/scripts/pi/set-calendar.sh
 # Asks for the calendar's "Secret address in iCal format" (typed text stays hidden), saves it
 # as GOOGLE_CALENDAR_ICS_URL in ~/apps/little-heroes.env, restarts the app and prints what the
 # Fridge Display will show this week.
 set -euo pipefail
-APP_DIR="${APP_DIR:-$HOME/apps/little-heroes}"
+APP_DIR="${APP_DIR:-$HOME/apps/little-heroes/current}"
 ENV_FILE="${ENV_FILE:-$HOME/apps/little-heroes.env}"
 
 echo "Paste the secret iCal address (it starts with https://calendar.google.com/calendar/ical/ and ends in .ics),"

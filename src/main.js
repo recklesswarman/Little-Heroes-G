@@ -8,19 +8,14 @@ import { preloadDeferredCatalogs } from './state/storeCatalogs.js';
 // Layout Components (always-visible shell only; modals & widgets load lazily via modalRegistry)
 import { renderAppShell, attachAppShellListeners, announceRouteChange, focusMainHeading, ensureRouteAnnouncer } from './components/AppShell.js';
 import { renderTopHeader, attachTopHeaderListeners, closeSyncStatusPopover } from './components/TopHeader.js';
-import { renderUpdateReadyPrompt, attachUpdateReadyPromptListeners } from './components/UpdateReadyPrompt.js';
-import { subscribePwaUpdate } from './pwa/pwaUpdateState.js';
-import { renderBottomNav, attachBottomNavListeners } from './components/BottomNav.js';
+import { subscribePwaUpdate, isPwaUpdatePromptVisible } from './pwa/pwaUpdateState.js';
 import {
-  renderPreviewBanner,
-  attachPreviewBannerListeners,
+  renderBottomNav,
+  attachBottomNavListeners,
   renderPreviewBottomNav,
-  attachPreviewBottomNavListeners,
-  renderPreviewSignUpSheet,
-  attachPreviewSignUpSheetListeners,
-  isGuestPreviewSession,
-  isPreviewableView
-} from './components/PreviewOverlay.js';
+  attachPreviewBottomNavListeners
+} from './components/BottomNav.js';
+import { isPreviewableView, isGuestPreviewSession } from './components/previewableViews.js';
 import {
   loadedModal,
   requestModal,
@@ -42,6 +37,7 @@ import { FRIDGE_VIEW_NAMES } from './views/fridgeViewNames.js';
 import { resolveRouteFromLocation, resolveCanonicalView, formatDocumentTitle } from './routing/routeManifest.js';
 import { isFridgeMode } from './services/fridgeModeService.js';
 import { startFamilyCalendarSync } from './services/familyCalendarService.js';
+import { trackViewPageViewLazy, syncOnboardingRouteLazy } from './services/analyticsLazy.js';
 import { reportError, flushQueuedErrors, ignoreExpectedError } from './services/telemetryService.js';
 import { destroyActiveCanvas } from './utils/activeViewCanvasRegistry.js';
 import { isExistingActiveHousehold, usableHouseholdCode } from './utils/householdHeuristics.js';
@@ -57,6 +53,7 @@ import { prefersReducedMotion, applyCalmMotionClass, watchOsReducedMotion } from
 const app = document.getElementById('app');
 
 let lastCanonicalView = null;
+let isHandlingPopState = false;
 
 const DANCE_PARTY_VIEW_NAMES = ['dance_party', 'teamwork-preview', 'teamwork_preview', '/teamwork-preview', '/teamwork_preview'];
 const BATTLE_VIEW_NAMES = ['battle', 'ar_battle', 'dental_battle', 'boost', '/boost'];
@@ -219,6 +216,7 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
   // needs no sign-in on the Pi (it reads /api/fridge/snapshot), so it comes before the
   // auth wall, and it is not rebuilt on every store change.
   if (FRIDGE_VIEW_NAMES.includes(activeView)) {
+    trackViewPageViewLazy('fridge');
     const fridge = loadedView('fridge');
     const fridgeTitle = getViewTitle('fridge');
     if (!fridge) {
@@ -333,6 +331,12 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
   }
 
   if (((!state.isAuthenticated || !state.isHouseholdConfigured) && !isDirectPreview) || state.householdSetupStep === 'handoff') {
+    const onboardingStep = state.householdSetupStep === 'handoff'
+      ? 'handoff'
+      : (((!state.isAuthenticated || !state.isHouseholdConfigured) && state.householdSetupStep === 'ready')
+        ? 'auth'
+        : (state.householdSetupStep || 'auth'));
+    syncOnboardingRouteLazy(onboardingStep, { replace: isHandlingPopState });
     const landingAuth = loadedModal('landing_auth');
     if (!landingAuth) {
       // The sign-in screen is its own file. If it can't be fetched (offline on a device
@@ -502,6 +506,9 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
       break;
   }
 
+  // Emit virtual page view for the active app view (browser URL & title are synced by routeManifest)
+  trackViewPageViewLazy(state.activeView);
+
   // Lazy Modal & Widget Resolution (load each modal chunk only when open or triggered)
   const renderLazyModal = (key, isNeeded, renderFnName) => {
     const mod = loadedModal(key);
@@ -545,7 +552,21 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
   }
   const giftCrateWidgetHtml = giftCrateMod ? giftCrateMod.renderGiftCrateWidget() : '';
   const giftCrateModalHtml = giftCrateMod ? giftCrateMod.renderGiftCrateModal() : '';
-  const previewSignUpSheetHtml = renderPreviewSignUpSheet();
+  const needsPreviewOverlay = Boolean(
+    state.previewSignUpPrompt ||
+    ((!state.isAuthenticated || !state.isHouseholdConfigured) && (state.isPreviewMode || isPreviewableView(activeView)))
+  );
+  const previewOverlayMod = loadedModal('preview_overlay');
+  if (!previewOverlayMod && needsPreviewOverlay) {
+    requestModal('preview_overlay', renderApp);
+  }
+  const previewBannerHtml = previewOverlayMod ? previewOverlayMod.renderPreviewBanner() : '';
+  const previewSignUpSheetHtml = previewOverlayMod ? previewOverlayMod.renderPreviewSignUpSheet() : '';
+  const updateReadyPromptMod = loadedModal('update_ready_prompt');
+  if (!updateReadyPromptMod && isPwaUpdatePromptVisible()) {
+    requestModal('update_ready_prompt', renderApp);
+  }
+  const updateReadyPromptHtml = updateReadyPromptMod ? updateReadyPromptMod.renderUpdateReadyPrompt() : '';
   modalOpenInLastRender =
     feedbackNoticeIsModal ||
     [previewSignUpSheetHtml, rewardModalHtml, parentLockHtml, householdLinkHtml, petSelectionHtml, onboardingWizardHtml,
@@ -565,8 +586,8 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
     pageTitle,
     srOnlyHeading: needsSrOnlyHeading ? true : 'auto',
     headerHtml: isGuestPreview
-      ? `${renderPreviewBanner()}${renderUpdateReadyPrompt()}`
-      : `${renderTopHeader()}${renderUpdateReadyPrompt()}`,
+      ? `${previewBannerHtml}${updateReadyPromptHtml}`
+      : `${renderTopHeader()}${updateReadyPromptHtml}`,
     navHtml: isGuestPreview ? renderPreviewBottomNav() : renderBottomNav(),
     modalsHtml: `
       ${previewSignUpSheetHtml}
@@ -586,14 +607,20 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
   // Attach All Component Listeners (only for loaded modals)
   attachAppShellListeners(app);
   if (isGuestPreview) {
-    attachPreviewBannerListeners();
+    if (previewOverlayMod) {
+      previewOverlayMod.attachPreviewBannerListeners();
+    }
     attachPreviewBottomNavListeners();
   } else {
     attachTopHeaderListeners();
     attachBottomNavListeners();
   }
-  attachUpdateReadyPromptListeners();
-  attachPreviewSignUpSheetListeners();
+  if (updateReadyPromptMod) {
+    updateReadyPromptMod.attachUpdateReadyPromptListeners();
+  }
+  if (previewOverlayMod) {
+    previewOverlayMod.attachPreviewSignUpSheetListeners();
+  }
   loadedModal('reward')?.attachRewardModalListeners();
   loadedModal('feedback_notice')?.attachFeedbackNoticeModalListeners();
   loadedModal('parent_lock')?.attachParentLockListeners();
@@ -885,7 +912,12 @@ window.addEventListener('pagehide', () => {
 // replacing the history entry so Back doesn't revisit a screen that was never shown.
 function syncUrlAndTitleWithView() {
   if (typeof window === 'undefined' || typeof document === 'undefined') return;
-  const activeView = store.getState().activeView;
+  const state = store.getState();
+  const activeView = state.activeView;
+  const isDirectPreview = isPreviewableView(activeView) || DANCE_PARTY_VIEW_NAMES.includes(activeView);
+  if ((!state.isAuthenticated || !state.isHouseholdConfigured) && !FRIDGE_VIEW_NAMES.includes(activeView) && !isDirectPreview) {
+    return;
+  }
   const canonical = resolveCanonicalView(activeView);
   if (resolveRouteFromUrl() !== canonical || document.title !== formatDocumentTitle(canonical)) {
     store._syncBrowserRoute(activeView, { historyMode: 'replace' });
@@ -898,11 +930,27 @@ function resolveRouteFromUrl() {
   return resolveRouteFromLocation(window.location.pathname || '', window.location.hash || '');
 }
 
+function resolveOnboardingStepFromUrl() {
+  if (typeof window === 'undefined') return null;
+  let rawHash = (window.location.hash || '').toLowerCase();
+  try {
+    rawHash = decodeURIComponent(rawHash);
+  } catch {}
+  rawHash = rawHash.replace(/^#+/, '').replace(/^\/+/, '');
+  const hash = rawHash.split('?')[0].split('&')[0].split('#')[0].replace(/\/+$/, '');
+  if (hash === 'onboarding/auth') return 'auth';
+  if (hash === 'onboarding/choice') return 'choice';
+  if (hash === 'onboarding/create') return 'create';
+  if (hash === 'onboarding/join') return 'join';
+  return null;
+}
+
 // A tablet switched to fridge mode (Parent Portal setting) opens straight to the Fridge Display when landing on /.
+const initialOnboardingStep = resolveOnboardingStepFromUrl();
 const initialRoute = (isFridgeMode() && resolveRouteFromUrl() === 'dashboard')
   ? 'fridge'
   : (resolveRouteFromUrl() || (isFridgeMode() ? 'fridge' : null));
-if (initialRoute) {
+if (initialRoute && !initialOnboardingStep) {
   const st = store.getState();
   if ((!st.isAuthenticated || !st.isHouseholdConfigured) && isPreviewableView(initialRoute)) {
     store.enterPreviewMode(initialRoute);
@@ -910,14 +958,31 @@ if (initialRoute) {
   } else {
     store.navigate(initialRoute, { historyMode: 'replace' });
   }
-} else {
+} else if (!initialOnboardingStep) {
   store._syncBrowserRoute(store.getState().activeView, { historyMode: 'replace' });
 }
 
 window.addEventListener('popstate', () => {
-  const route = resolveRouteFromUrl();
-  if (route) {
-    store.navigate(route, { historyMode: 'none' });
+  isHandlingPopState = true;
+  try {
+    const state = store.getState();
+    const onboardingStep = resolveOnboardingStepFromUrl();
+    if (onboardingStep && (!state.isAuthenticated || !state.isHouseholdConfigured)) {
+      const hasParent = Boolean(state.household?.parentUser?.uid);
+      const safeStep = (onboardingStep === 'choice' || onboardingStep === 'create') && !hasParent
+        ? 'auth'
+        : onboardingStep;
+      if (state.householdSetupStep !== safeStep) {
+        store.setHouseholdSetupStep(safeStep);
+      }
+      return;
+    }
+    const route = resolveRouteFromUrl();
+    if (route) {
+      store.navigate(route, { historyMode: 'none' });
+    }
+  } finally {
+    isHandlingPopState = false;
   }
 });
 
