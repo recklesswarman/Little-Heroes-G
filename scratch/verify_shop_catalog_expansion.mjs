@@ -2,7 +2,7 @@ import './setup_mock_env.js';
 import { store } from '../src/state/store.js';
 import { DIGITAL_REWARDS_CATALOG } from '../src/data/digitalRewardsCatalog.js';
 import { PROFILE_THEMES } from '../src/data/profileThemesData.js';
-import { renderShopView } from '../src/views/ShopView.js';
+import { renderShopView, setShopMode, setShopVisibleDigitalCount, resetShopViewState } from '../src/views/ShopView.js';
 
 let passed = 0;
 let failed = 0;
@@ -56,6 +56,7 @@ store.state.heroes = [{ id: 'hero_1', name: 'Test', coins: 0, unlockedThemes: []
 store.state.selectedHero = store.state.heroes[0];
 store.state.activeView = 'shop';
 
+setShopMode('digital');
 store.setIslandSeason('summer');
 document.body.setMockHtml(renderShopView());
 let html = document.body.innerHTML;
@@ -84,11 +85,14 @@ assert(
 );
 
 console.log('\n--- 5. Real Shop render shows the new digital reward items ---');
+setShopMode('digital');
+setShopVisibleDigitalCount(200);
 document.body.setMockHtml(renderShopView());
 html = document.body.innerHTML;
 assert(html.includes('Comet Tail Whip'), 'Shop shows the new weapon item');
 assert(html.includes('Emerald Streak Medal'), 'Shop shows the new badge item');
 assert(html.includes('Glowing Moon Melon'), 'Shop shows the new snack item');
+resetShopViewState();
 
 console.log(`\n=============================================`);
 console.log(`TEST RESULTS: ${passed} PASSED, ${failed} FAILED`);
