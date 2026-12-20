@@ -1,4 +1,5 @@
 import { store } from '../state/store.js';
+import { PARENT_INVITES_ENABLED } from '../config/parentInvites.js';
 import { Sound } from '../audio/sfx.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
@@ -23,6 +24,9 @@ let isHouseholdAuthLoading = false;
 let isCreateHouseholdFormOpen = false;
 let createHouseholdNameDraft = '';
 let createHouseholdError = '';
+let householdVerifyFeedback = '';
+let householdVerifyTone = 'info'; // 'info' | 'success' | 'error'
+let isHouseholdVerifyLoading = false;
 
 export function setHouseholdLinkModalState(next = {}) {
   if (typeof next.isOpen === 'boolean') isHouseholdModalOpen = next.isOpen;
@@ -35,6 +39,9 @@ export function setHouseholdLinkModalState(next = {}) {
   if (typeof next.isCreateFormOpen === 'boolean') isCreateHouseholdFormOpen = next.isCreateFormOpen;
   if (typeof next.createHouseholdName === 'string') createHouseholdNameDraft = next.createHouseholdName;
   if (typeof next.createHouseholdError === 'string') createHouseholdError = next.createHouseholdError;
+  if (typeof next.verifyFeedback === 'string') householdVerifyFeedback = next.verifyFeedback;
+  if (typeof next.verifyTone === 'string') householdVerifyTone = next.verifyTone;
+  if (typeof next.isVerifyLoading === 'boolean') isHouseholdVerifyLoading = next.isVerifyLoading;
 }
 
 export function renderHouseholdLinkModal() {
@@ -47,6 +54,7 @@ export function renderHouseholdLinkModal() {
   const household = state.household;
   const parentUser = household.parentUser && !household.parentUser.isAnonymous ? household.parentUser : null;
   const hasLinkedParentAccount = Boolean(parentUser);
+  const isParentEmailUnverified = Boolean(parentUser?.email && parentUser?.emailVerified === false);
   const linkSession = persistentLink.getSession();
   const isPersistentLinked = persistentLink.isLinked();
   const activeAuthError = householdAuthError || store.getAuthError();
@@ -103,10 +111,60 @@ export function renderHouseholdLinkModal() {
                   </div>
                 </div>
 
-                <button id="auth-signout-btn" class="bg-surface-container-lowest text-error font-headline text-[10px] font-bold px-3 py-1.5 rounded-lg border border-error/30 hover:bg-error/10 active:scale-95 shrink-0">
+                <button id="auth-signout-btn" type="button" class="bg-surface-container-lowest text-error font-headline text-[10px] font-bold px-3 py-1.5 rounded-lg border border-error/30 hover:bg-error/10 active:scale-95 shrink-0">
                   Sign Out
                 </button>
               </div>
+
+              ${isParentEmailUnverified ? `
+                <div
+                  id="household-email-verification-banner"
+                  class="bg-secondary/10 border border-secondary/40 rounded-xl p-3 flex flex-col gap-2 text-left"
+                >
+                  <div class="flex items-start gap-2">
+                    <div aria-hidden="true" class="mt-0.5 shrink-0 text-secondary">
+                      <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" viewBox="0 0 24 24">
+                        <rect height="16" rx="2" width="20" x="2" y="4"></rect>
+                        <path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"></path>
+                      </svg>
+                    </div>
+                    <div class="flex-1 min-w-0">
+                      <span class="font-headline text-[11px] font-black text-inverse-surface block leading-snug">Email verification pending</span>
+                      <p class="text-[10px] text-on-surface-variant font-medium leading-snug mt-0.5">
+                        Verify <strong class="text-inverse-surface break-all">${escapeHtml(parentUser.email)}</strong> to enable account recovery and multi-device lookup.
+                      </p>
+                    </div>
+                  </div>
+                  ${householdVerifyFeedback ? `
+                    <p role="status" data-household-verify-feedback="true" class="text-[10px] font-bold leading-snug ${householdVerifyTone === 'success' ? 'text-emerald-200' : householdVerifyTone === 'error' ? 'text-secondary-fixed' : 'text-on-surface-variant'}">
+                      ${escapeHtml(householdVerifyFeedback)}
+                    </p>
+                  ` : ''}
+                  <div class="grid grid-cols-2 gap-2">
+                    <button
+                      id="household-resend-verification-btn"
+                      type="button"
+                      class="w-full py-2 px-2.5 min-h-[40px] rounded-lg border border-secondary/60 bg-transparent text-secondary font-headline text-[11px] font-black hover:bg-secondary/10 active:scale-95 transition-all cursor-pointer ${isHouseholdVerifyLoading ? 'opacity-60 pointer-events-none' : ''}"
+                      ${isHouseholdVerifyLoading ? 'disabled' : ''}
+                    >
+                      Resend Email
+                    </button>
+                    <button
+                      id="household-check-verification-btn"
+                      type="button"
+                      class="w-full py-2 px-2.5 min-h-[40px] rounded-lg bg-primary text-slate-950 font-headline text-[11px] font-black hover:brightness-110 active:scale-95 transition-all cursor-pointer ${isHouseholdVerifyLoading ? 'opacity-60 pointer-events-none' : ''}"
+                      ${isHouseholdVerifyLoading ? 'disabled' : ''}
+                    >
+                      Check Status
+                    </button>
+                  </div>
+                </div>
+              ` : (householdVerifyFeedback && householdVerifyTone === 'success' ? `
+                <div role="status" class="bg-emerald-500/20 border border-emerald-400/50 rounded-xl p-2.5 text-emerald-200 text-[11px] font-bold flex items-start gap-2">
+                  ${renderIcon('check_circle', { className: 'text-sm text-emerald-300 shrink-0 mt-0.5' })}
+                  <span data-household-verify-feedback="true" class="leading-snug">${escapeHtml(householdVerifyFeedback)}</span>
+                </div>
+              ` : '')}
 
               <!-- Automatic Stay-Signed-In Status Badge -->
               <div class="bg-surface-container-lowest p-2.5 rounded-xl border border-primary/30 flex flex-col gap-1 text-[10px]">
@@ -327,7 +385,7 @@ export function renderHouseholdLinkModal() {
             </div>
           </div>
 
-          <!-- Parent Device Pairing Invite Token Generator -->
+          ${PARENT_INVITES_ENABLED ? `<!-- Parent Device Pairing Invite Token Generator -->
           <div class="w-full bg-surface-container-high p-3 rounded-2xl border border-surface-container-highest flex flex-col gap-2 text-left">
             <div class="flex items-center justify-between gap-2">
               <span class="text-[10px] font-black uppercase text-secondary tracking-wider flex items-center gap-1">
@@ -364,7 +422,7 @@ export function renderHouseholdLinkModal() {
                     ? `<span class="text-[10px] text-primary font-bold">${escapeHtml(activeInviteState.status)}</span>`
                     : `<span class="text-[10px] text-on-surface-variant font-medium">Unlock Parent Portal or sign in with Google to generate a single-use invite token for a new family tablet.</span>`
             }
-          </div>
+          </div>` : ''}
 
           <!-- Join Existing Household Option -->
           <div class="w-full bg-surface-container-lowest p-3 rounded-2xl border border-surface-container-highest flex flex-col gap-2">
@@ -372,8 +430,8 @@ export function renderHouseholdLinkModal() {
             <div class="flex flex-col gap-2">
               <input type="text" id="household-join-input" placeholder="Household Code (e.g. HERO-1234)" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl px-3 py-2 text-xs font-black uppercase tracking-wider text-inverse-surface focus:border-secondary" />
               <div class="flex gap-2">
-                <label for="household-join-invite-input" class="sr-only">Parent Invite Token</label>
-                <input type="text" id="household-join-invite-input" placeholder="Parent Invite Token (new device)" class="flex-1 bg-surface-container-high border border-surface-container-highest rounded-xl px-3 py-2 text-xs font-mono font-bold text-inverse-surface focus:border-secondary" />
+                ${PARENT_INVITES_ENABLED ? `<label for="household-join-invite-input" class="sr-only">Parent Invite Token</label>
+                <input type="text" id="household-join-invite-input" placeholder="Parent Invite Token (new device)" class="flex-1 bg-surface-container-high border border-surface-container-highest rounded-xl px-3 py-2 text-xs font-mono font-bold text-inverse-surface focus:border-secondary" />` : ''}
                 <button id="household-join-btn" class="bg-secondary hover:brightness-110 text-on-secondary font-headline text-xs font-black px-3 py-2 rounded-xl chunky-btn-sm active:scale-95">
                   Join
                 </button>
@@ -471,6 +529,7 @@ export function attachHouseholdLinkModalListeners() {
       createHouseholdError = '';
       householdAuthError = '';
       householdAuthSuccess = '';
+      householdVerifyFeedback = '';
       Sound.click();
       store.notify();
     });
@@ -484,6 +543,7 @@ export function attachHouseholdLinkModalListeners() {
       createHouseholdError = '';
       householdAuthError = '';
       householdAuthSuccess = '';
+      householdVerifyFeedback = '';
       Sound.click();
       store.notify();
     });
@@ -638,7 +698,63 @@ export function attachHouseholdLinkModalListeners() {
   const signOutBtn = document.getElementById('auth-signout-btn');
   if (signOutBtn) {
     signOutBtn.addEventListener('click', () => {
+      householdVerifyFeedback = '';
       firebaseAuth.signOut();
+    });
+  }
+
+  const resendVerifyBtn = document.getElementById('household-resend-verification-btn');
+  if (resendVerifyBtn) {
+    resendVerifyBtn.addEventListener('click', async () => {
+      if (isHouseholdVerifyLoading) return;
+      Sound.click();
+      isHouseholdVerifyLoading = true;
+      householdVerifyFeedback = '';
+      store.notify();
+      try {
+        const res = await firebaseAuth.resendVerificationEmail();
+        if (res?.alreadyVerified) {
+          householdVerifyTone = 'success';
+          householdVerifyFeedback = 'Your email is already verified!';
+        } else {
+          householdVerifyTone = 'success';
+          householdVerifyFeedback = `Verification link resent to ${res?.email || 'your email'}.`;
+        }
+      } catch (err) {
+        householdVerifyTone = 'error';
+        householdVerifyFeedback = err?.message || 'Could not resend verification email right now. Please try again in a minute.';
+      } finally {
+        isHouseholdVerifyLoading = false;
+        store.notify();
+      }
+    });
+  }
+
+  const checkVerifyBtn = document.getElementById('household-check-verification-btn');
+  if (checkVerifyBtn) {
+    checkVerifyBtn.addEventListener('click', async () => {
+      if (isHouseholdVerifyLoading) return;
+      Sound.click();
+      isHouseholdVerifyLoading = true;
+      householdVerifyFeedback = '';
+      store.notify();
+      try {
+        const res = await firebaseAuth.refreshEmailVerification();
+        if (res?.verified) {
+          Sound.fanfare();
+          householdVerifyTone = 'success';
+          householdVerifyFeedback = 'Email verified! Recovery and multi-device lookup are now enabled.';
+        } else {
+          householdVerifyTone = 'info';
+          householdVerifyFeedback = 'Still waiting for verification. Open the link in your inbox, then tap Check Status.';
+        }
+      } catch (err) {
+        householdVerifyTone = 'error';
+        householdVerifyFeedback = err?.message || 'Could not check verification status right now. Please try again.';
+      } finally {
+        isHouseholdVerifyLoading = false;
+        store.notify();
+      }
     });
   }
 

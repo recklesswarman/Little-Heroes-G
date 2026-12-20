@@ -10,12 +10,37 @@
 import { store } from '../state/store.js';
 import { preloadStoryEngineHelpers, storyEngineHelpersReady } from '../state/storeCatalogs.js';
 import { createResumeSyncHandler } from './resumeSyncCoordinator.js';
+import { registerLedgerServices } from './ledgerFacade.js';
 import { reportError } from './telemetryService.js';
+import { markPerformance, measurePerformance, queueRumEvent, queueRumMetric } from '../utils/rumQueue.js';
+import { isOAuthRedirectPending, clearOAuthRedirectPending } from '../utils/oauthRedirectPending.js';
+
+// The "Completing Google Sign-In" screen shows while a redirect sign-in is pending. If the
+// cloud services can't run here (no Firebase, or the chunk failed to load offline), nothing
+// will finish that sign-in, so drop the flag and show the sign-in screen again.
+function releasePendingRedirectSignIn() {
+  if (isOAuthRedirectPending()) {
+    clearOAuthRedirectPending();
+    store.notify();
+  }
+}
 
 let bootstrapPromise = null;
 let cloudServices = null;
 let listenersWired = false;
 let retryWired = false;
+let connectivityListenersWired = false;
+
+function wireConnectivityTelemetry() {
+  if (connectivityListenersWired || typeof window === 'undefined' || typeof window.addEventListener !== 'function') return;
+  connectivityListenersWired = true;
+  window.addEventListener('offline', () => {
+    queueRumEvent('network_offline');
+  });
+  window.addEventListener('online', () => {
+    queueRumEvent('network_online');
+  });
+}
 
 // A bootstrap that failed (offline before the Firebase chunks were ever cached)
 // must not stay failed for the whole session: retry once the device is back online.
@@ -74,7 +99,27 @@ function wireSyncLifecycleListeners(firestoreSync) {
  * the store singleton, and establishes real-time onSnapshot sync for configured households.
  */
 export function bootstrapCloudServices() {
+  wireConnectivityTelemetry();
   if (bootstrapPromise) return bootstrapPromise;
+
+  const bootstrapStartMs = typeof performance !== 'undefined' && typeof performance.now === 'function'
+    ? performance.now()
+    : Date.now();
+  markPerformance('lh:stage2_bootstrap_start');
+
+  const recordBootstrapDuration = (outcome) => {
+    markPerformance('lh:stage2_bootstrap_end');
+    const measured = measurePerformance(
+      'lh:stage2_cloud_bootstrap',
+      'lh:stage2_bootstrap_start',
+      'lh:stage2_bootstrap_end'
+    );
+    const nowMs = typeof performance !== 'undefined' && typeof performance.now === 'function'
+      ? performance.now()
+      : Date.now();
+    const durationMs = measured !== null ? measured : Math.max(0, nowMs - bootstrapStartMs);
+    queueRumMetric('stage2_cloud_bootstrap_ms', durationMs, { outcome });
+  };
 
   bootstrapPromise = (async () => {
     try {
@@ -87,11 +132,24 @@ export function bootstrapCloudServices() {
         throw new Error('story and meal plan helpers did not load');
       }
 
-      const [firebaseCfg, { firestoreSync }, { firebaseAuth }] = await Promise.all([
+      const [
+        firebaseCfg,
+        { firestoreSync },
+        { firebaseAuth },
+        { walletService },
+        { ledgerClient },
+        { attachLedgerBridge }
+      ] = await Promise.all([
         import('../config/firebase.js'),
         import('./firestoreSyncService.js'),
-        import('./firebaseAuthService.js')
+        import('./firebaseAuthService.js'),
+        import('./walletService.js'),
+        import('./ledgerClient.js'),
+        import('./ledgerStoreBridge.js')
       ]);
+
+      // Attach authoritative ledger bridge and wire real wallet/ledger services before sync starts.
+      registerLedgerServices({ walletService, ledgerClient, attachLedgerBridge }, store);
 
       // Connect centralized Firestore Sync Service to Store (firebaseAuthService already
       // connects firebaseAuth & persistentLink on import, and we ensure sync is wired too)
@@ -117,10 +175,18 @@ export function bootstrapCloudServices() {
         state.isAuthReady = true;
         store.notify();
       }
+      if (!firebaseCfg.isFirebaseAvailable) releasePendingRedirectSignIn();
+
+      recordBootstrapDuration(firebaseCfg.isFirebaseAvailable ? 'success' : 'fallback');
+      if (!firebaseCfg.isFirebaseAvailable) {
+        queueRumEvent('cloud_local_first_fallback', { outcome: 'fallback' });
+      }
 
       return cloudServices;
     } catch (err) {
       console.warn('[cloudBootstrap] Cloud services load notice (running local-first):', err?.message || err);
+      recordBootstrapDuration('fallback');
+      queueRumEvent('cloud_local_first_fallback', { outcome: 'fallback' });
       bootstrapPromise = null;
       retryBootstrapWhenOnline();
       const state = store.getState();
@@ -128,6 +194,7 @@ export function bootstrapCloudServices() {
         state.isAuthReady = true;
         store.notify();
       }
+      releasePendingRedirectSignIn();
       return { isFirebaseAvailable: false, firestoreSync: null, firebaseAuth: null };
     }
   })();
