@@ -305,8 +305,8 @@ describe("handleJoinHousehold batching", () => {
     db.stats.reset();
     const res = await dispatchLedgerAction(
       db,
-      { uid: "uid_new_kid", signInProvider: "anonymous" },
-      { action: "joinHousehold", code: CODE, args: { deviceId: "kid_pad", deviceLabel: "Kid Pad" } },
+      ANON_AUTH,
+      { action: "joinHousehold", code: CODE, args: { deviceId: "family_tablet", deviceLabel: "Family Tablet" } },
       { nowMs: BASE_NOW }
     );
     assert.equal(res.joined, true);
