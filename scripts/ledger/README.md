@@ -169,15 +169,15 @@ fields and the PIN.
 Configure the following environment variables on `ledgerReconcileNightly` (matching `server/ntfyService.js`):
 
 - `NTFY_URL`: Base URL of the ntfy server (e.g. `https://ntfy.example.com`). If unset, ntfy delivery is skipped cleanly.
-- `NTFY_TOPIC`: Topic to publish to (default `little-heroes`).
-- `NTFY_TOKEN`: Optional bearer token if the topic requires auth.
+- `NTFY_OPS_TOPIC`: Operator topic to publish to (default `little-heroes-ops`; never defaults to the parent-facing `little-heroes` topic).
+- `NTFY_OPS_TOKEN`: Optional bearer token for the ops topic (falls back to `NTFY_TOKEN` if unset).
 - `NTFY_ENABLED`: Set to `false` to disable ntfy alerts.
 
 Whenever `driftsFound > 0` or `errorsFound > 0`, `ledgerReconcileNightly` sends a POST alert with a 5-second timeout and includes `consecutiveDriftDays` when drift persists across nights. If ntfy is unreachable or times out, it logs a structured `ledger_alert_delivery_error` without aborting the job.
 
 ### 2. Cloud Monitoring Log-Based Alert Policy (Backup)
 
-An independent Cloud Monitoring log-based alert policy is defined in `scripts/ledger/monitoring/ledger-alert-policy.json`. It matches:
+This alert policy is provisioned declaratively via Terraform in `infra/monitoring/log_alerts.tf` (`google_monitoring_alert_policy.ledger_drift_and_mirror_errors`). The standalone policy JSON is also kept in `scripts/ledger/monitoring/ledger-alert-policy.json` for reference. It matches:
 
 ```
 jsonPayload.event="reconcile_drift" OR jsonPayload.event="ledger_reconcile_error" OR jsonPayload.event="ledger_mirror_error"
