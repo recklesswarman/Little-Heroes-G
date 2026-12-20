@@ -1,0 +1,76 @@
+mock_provider "google" {
+  mock_data "google_project" {
+    defaults = {
+      number = "123456789012"
+    }
+  }
+}
+
+variables {
+  project_id             = "little-heroes-quest-8842"
+  billing_account_id     = "012345-6789AB-CDEF01"
+  operator_email         = "ops@example.com"
+  ntfy_ops_webhook_url   = "https://meshlink.tail9d175a.ts.net/little-heroes-ops"
+  ntfy_ops_webhook_token = "tk_ops_test"
+}
+
+run "plan_full_monitoring_and_budget_stack" {
+  command = plan
+
+  assert {
+    condition     = google_monitoring_notification_channel.operator_email.type == "email"
+    error_message = "Operator email notification channel must be configured independently of the Pi."
+  }
+
+  assert {
+    condition     = length(google_monitoring_notification_channel.ntfy_ops_webhook) == 1
+    error_message = "Optional ntfy ops webhook channel should be planned when ntfy_ops_webhook_url is set."
+  }
+
+  assert {
+    condition     = google_monitoring_uptime_check_config.apphosting_healthz.http_check[0].path == "/healthz"
+    error_message = "App Hosting /healthz uptime check must probe /healthz."
+  }
+
+  assert {
+    condition     = google_monitoring_uptime_check_config.apphosting_streams_health.http_check[0].path == "/api/health/streams"
+    error_message = "App Hosting streams uptime check must probe /api/health/streams."
+  }
+
+  assert {
+    condition     = google_monitoring_uptime_check_config.cloudflare_worker_health.http_check[0].path == "/health"
+    error_message = "Cloudflare Worker uptime check must probe /health."
+  }
+
+  assert {
+    condition     = google_monitoring_slo.apphosting_availability.goal == 0.995
+    error_message = "App Hosting availability SLO must default to 99.5%."
+  }
+
+  assert {
+    condition     = google_monitoring_slo.apphosting_latency.goal == 0.95
+    error_message = "App Hosting latency SLO must default to 95%."
+  }
+
+  assert {
+    condition     = google_logging_metric.apphosting_server_errors.name == "little_heroes_apphosting_server_errors"
+    error_message = "Log-based metric for repeated App Hosting server errors must be planned."
+  }
+
+  assert {
+    condition     = length(google_billing_budget.project_budget.threshold_rules) == 4
+    error_message = "Billing budget must include 50%, 80%, 100% current spend thresholds plus 100% forecasted spend."
+  }
+}
+
+run "reject_family_topic_for_ops_webhook" {
+  command = plan
+
+  variables {
+    ntfy_ops_webhook_url = "https://meshlink.tail9d175a.ts.net/little-heroes"
+  }
+
+  expect_failures = [
+    var.ntfy_ops_webhook_url
+  ]
+}
