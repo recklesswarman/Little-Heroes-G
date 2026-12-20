@@ -18,7 +18,7 @@ permissions:
 
 jobs:
   label:
-    if: github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]'
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]' && github.head_ref != 'bot/nightly-security-fix'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

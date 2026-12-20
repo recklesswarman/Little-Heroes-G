@@ -31,6 +31,8 @@ const realModel = (path) => resolvePublicAssetUrl(`models/${path}.glb`);
 const CREDIT_KENNEY = { author: 'Kenney', license: 'CC0', sourceUrl: 'https://kenney.nl' };
 const CREDIT_QUATERNIUS = { author: 'Quaternius', license: 'CC0', sourceUrl: 'https://quaternius.com' };
 
+import { registerCatalog } from '../state/storeCatalogs.js';
+
 export const REWARD_CATEGORIES = {
   WEAPONS: 'Weapons',
   AVATAR_GEAR: 'Avatar Gear',
@@ -1391,3 +1393,11 @@ export function getAllRewardsByCategory(category) {
     return itemCat === norm;
   });
 }
+
+registerCatalog('digitalRewardsCatalog', {
+  REWARD_CATEGORIES,
+  STAT_BOOST_TYPES,
+  DIGITAL_REWARDS_CATALOG,
+  getDigitalRewardById,
+  getAllRewardsByCategory
+});

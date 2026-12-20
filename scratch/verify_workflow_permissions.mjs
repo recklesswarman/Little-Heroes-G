@@ -25,7 +25,7 @@ const permsOf = (block) => {
   if (!m) return null;
   return Object.fromEntries([...m[1].matchAll(/ {6}([\w-]+): (\w+)/g)].map((x) => [x[1], x[2]]));
 };
-const timeoutOf = (block) => Number((block.match(/\n    timeout-minutes: (\d+)/) || [])[1] || 0);
+const timeoutOf = (block) => Number((block.match(/(?:^|\n)    timeout-minutes: (\d+)/) || [])[1] || 0);
 
 const files = readdirSync(dir).filter((f) => /\.ya?ml$/.test(f)).sort();
 
@@ -36,7 +36,13 @@ for (const f of files) {
   check(`${f}: has a workflow-level permissions default`, !!top);
   check(`${f}: workflow-level default is read-only`, !!top && !/: write/.test(top[0]));
 
-  const selfHosted = jobNames(wf).filter((j) => /runs-on:.*self-hosted/.test(jobBlock(wf, j)));
+  const jobs = jobNames(wf);
+  check(`${f}: defines at least one job`, jobs.length > 0);
+  for (const j of jobs) {
+    check(`${f}: job "${j}" declares timeout-minutes`, timeoutOf(jobBlock(wf, j)) > 0);
+  }
+
+  const selfHosted = jobs.filter((j) => /runs-on:.*self-hosted/.test(jobBlock(wf, j)));
   if (selfHosted.length) {
     check(`${f}: self-hosted jobs (${selfHosted.join(', ')}) never run for pull requests`, !/\bpull_request/.test(head));
   }
@@ -132,6 +138,31 @@ for (const [f, writer, writes] of [
     /(?:^|\n)    needs: prepare\n/.test(pub) && /\n    if: needs\.prepare\.outputs\.changed == 'true'\n/.test(pub));
   check(`${f}: artifact names match (${up} -> ${down})`, !!up && up === down);
   check(`${f}: only ${writer} has write access`, jobNames(wf).filter((j) => j !== writer).every((j) => !Object.values(permsOf(jobBlock(wf, j)) || {}).includes('write')));
+}
+
+// AGY Cloud Run service: verify (read-only) -> deploy (read-only token, GCP auth) -> smoke-check (read-only).
+{
+  const wf = read('deploy-agy-service.yml');
+  const verify = jobBlock(wf, 'verify');
+  const deploy = jobBlock(wf, 'deploy');
+  const smoke = jobBlock(wf, 'smoke-check');
+  const vp = permsOf(verify) || {};
+  const dp = permsOf(deploy) || {};
+  const sp = permsOf(smoke) || {};
+  check('deploy-agy-service.yml: verify is read-only and has explicit timeout',
+    JSON.stringify(vp) === JSON.stringify({ contents: 'read' }) && timeoutOf(verify) > 0);
+  check('deploy-agy-service.yml: deploy waits for verify, is read-only, and has explicit timeout',
+    /(?:^|\n)    needs: verify\n/.test(deploy) && JSON.stringify(dp) === JSON.stringify({ contents: 'read' }) && timeoutOf(deploy) > 0);
+  const deployNoComments = deploy.replace(/^\s*#.*$/gm, '');
+  check('deploy-agy-service.yml: deploy authenticates to GCP and pushes digest-pinned image without overwriting env/secrets',
+    deploy.includes('google-github-actions/auth@')
+    && deploy.includes('docker/build-push-action@')
+    && deploy.includes('IMAGE_DIGEST: ${{ steps.build.outputs.digest }}')
+    && !/--(?:set|clear)-(?:env-vars|secrets)\b/.test(deployNoComments));
+  check('deploy-agy-service.yml: smoke-check runs after deploy, is read-only, and has explicit timeout',
+    /(?:^|\n)    needs: deploy\n/.test(smoke) && JSON.stringify(sp) === JSON.stringify({ contents: 'read' }) && timeoutOf(smoke) > 0);
+  check('deploy-agy-service.yml: one deploy at a time',
+    /^concurrency:\n  group: "deploy-agy-service"\n  cancel-in-progress: false/m.test(wf));
 }
 
 if (failed) { console.error(`\n${failed} check(s) failed`); process.exit(1); }
