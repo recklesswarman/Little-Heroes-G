@@ -165,9 +165,9 @@ function renderStarterDashboardView({ hero, starterQuests }) {
       <section data-purpose="compact-hero-greeting" class="w-full rounded-2xl sm:rounded-3xl bg-surface-container border-2 border-surface-container-highest px-4 py-3 sm:px-6 sm:py-4 flex flex-wrap lg:flex-nowrap items-center justify-between gap-3 sm:gap-4 card-shadow min-w-0">
         <!-- Left: Hero Avatar & Level -->
         <div class="order-1 flex items-center gap-3 shrink-0 min-w-0">
-          <div id="dash-hero-avatar-trigger" class="w-11 h-11 sm:w-12 sm:h-12 rounded-xl bg-surface-container-high border-2 border-primary overflow-hidden flex items-center justify-center shadow-inner shrink-0 cursor-pointer hover:scale-105 active:scale-95 transition-transform" title="Tap your hero to giggle or do a backflip!">
+          <button type="button" id="dash-hero-avatar-trigger" class="btn-reset w-11 h-11 sm:w-12 sm:h-12 rounded-xl bg-surface-container-high border-2 border-primary overflow-hidden flex items-center justify-center shadow-inner shrink-0 cursor-pointer hover:scale-105 active:scale-95 transition-transform" title="Tap your hero to giggle or do a backflip!" aria-label="${escapeHtml(buildLabelInName(hero.name, 'Tap to giggle or do a backflip'))}">
             <img id="dash-hero-avatar-img" class="w-full h-full object-cover select-none" width="48" height="48" decoding="async" fetchpriority="high" src="${escapeHtml(avatarUrl)}" alt="${escapeHtml(hero.name)}" />
-          </div>
+          </button>
           <div class="min-w-0">
             <h1 class="font-headline text-base sm:text-lg font-black text-inverse-surface leading-tight truncate">${escapeHtml(hero.name)}</h1>
             <p class="text-xs font-bold text-on-surface-variant truncate">Level ${safeNumber(hero.level, 1) || 1} • ${escapeHtml(hero.title || 'Brave Adventurer')}</p>
@@ -1144,10 +1144,34 @@ export async function requestAiSparkQuests({ loadService = () => import('../serv
   }
 }
 
+export function hasEquippedPetGear(state, hero) {
+  if (!hero) return false;
+  const petId = String(hero.activePetId || '1');
+  const activeEntry = state?.equippedPetGearMap?.[petId] || hero.equippedPetGearMap?.[petId];
+  if (activeEntry && typeof activeEntry === 'object' && Object.values(activeEntry).some(Boolean)) {
+    return true;
+  }
+  if (hero.equippedPetGearMap && typeof hero.equippedPetGearMap === 'object') {
+    return Object.values(hero.equippedPetGearMap).some(
+      (entry) => entry && typeof entry === 'object' && Object.values(entry).some(Boolean)
+    );
+  }
+  return false;
+}
+
 export function attachDashboardListeners() {
   clearSpeakingCardHighlight();
+  const dashState = store.getState();
   const isEasy = store.isEasyMode();
-  const currentHeroId = store.getState().selectedHero?.id;
+  const currentHeroId = dashState.selectedHero?.id;
+
+  // Load petGearStudio on demand after auth settles when the active hero has equipped pet gear
+  // so chore completion multipliers in getActivePetGearBuffs() stay accurate without delaying cold start.
+  if (dashState.isAuthReady && hasEquippedPetGear(dashState, dashState.selectedHero)) {
+    ensureCatalog('petGearStudio').catch((err) => {
+      reportError(err, { service: 'DashboardView', op: 'ensurePetGearStudioCatalog' });
+    });
+  }
 
   if (isEasy && lastSpokenHeroId !== currentHeroId) {
     lastSpokenHeroId = currentHeroId;
@@ -1503,17 +1527,16 @@ export function attachDashboardListeners() {
   // AI Spark Quests Generation, Completion & Voice Listeners (delegated to lazy journeyCoordinator)
   getCatalog('journeyCoordinator')?.attachDashboardAiQuestListeners?.(aiQuestListenerDeps);
 
-  // Chore Photo Proof Modal Triggers
+  // Chore Photo Proof Modal Triggers (routed through shared modalRegistry event bridge)
   const openChorePhotoProof = (item) => {
-    const loadModal = import('../components/ChorePhotoProofModal.js');
-    const loadCss = import.meta.env
-      ? import('../styles/chorePhotoProofModal.css').catch((err) => {
-          reportError(err, { service: 'DashboardView', op: 'loadChorePhotoProofStyles' });
-        })
-      : Promise.resolve();
-    Promise.all([loadModal, loadCss])
-      .then(([{ chorePhotoProofModal }]) => chorePhotoProofModal.open(item))
-      .catch((err) => console.warn('Failed to open chore photo modal:', err));
+    const bridge = { item, handled: false };
+    window.dispatchEvent(new CustomEvent('open-chore-photo-proof', { detail: bridge }));
+    if (!bridge.handled) {
+      // Fallback for isolated view unit tests where main.js has not mounted initLazyModalEventBridges().
+      import('../components/ChorePhotoProofModal.js')
+        .then((m) => m.chorePhotoProofModal.open(item))
+        .catch((err) => console.warn('Failed to load ChorePhotoProofModal:', err));
+    }
   };
 
   document.querySelectorAll('.task-proof-btn').forEach((btn) => {

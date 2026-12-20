@@ -35,6 +35,7 @@ const FOCUSABLE_SELECTOR = [
 
 const INERT_MARKER_ATTR = 'data-modal-a11y-inert';
 const STACK_Z_MARKER_ATTR = 'data-modal-a11y-z';
+const SKIP_INERT_TAGS = new Set(['SCRIPT', 'STYLE', 'LINK', 'NOSCRIPT']);
 
 // Ordered stack of currently open modals: [{ modalId, opener }]
 let modalStack = [];
@@ -352,27 +353,6 @@ function restoreFocusToOpener(opener) {
 }
 
 /**
- * Finds the top-level modal backdrop wrapper that is a direct child of either
- * `#app > div` (for #app-rendered modals) or `document.body` (for imperative modals).
- */
-function findModalShellContainer(dialogEl, appRoot) {
-  if (!dialogEl || typeof document === 'undefined') return null;
-
-  const appShell = appRoot?.firstElementChild || document.getElementById('app')?.firstElementChild;
-  let current = dialogEl;
-  while (current && current.parentElement) {
-    if (appShell && current.parentElement === appShell) {
-      return { container: current, parent: appShell, isBodyMounted: false };
-    }
-    if (current.parentElement === document.body) {
-      return { container: current, parent: document.body, isBodyMounted: true };
-    }
-    current = current.parentElement;
-  }
-  return null;
-}
-
-/**
  * Clears all inert / aria-hidden / stacked z-index markers previously applied
  * by this controller.
  */
@@ -393,52 +373,85 @@ function clearBackgroundInertAndZIndex() {
 }
 
 /**
- * Applies `inert` and `aria-hidden="true"` to background siblings so keyboard
- * navigation and screen reader virtual cursors stay confined to the top modal.
+ * Returns true if a dialog element and all of its ancestors are visible
+ * (not hidden via the `hidden` attribute, `.hidden` class, `display: none`,
+ * or `visibility: hidden`).
+ */
+function isDialogVisible(dialogEl) {
+  if (!dialogEl || dialogEl.nodeType !== 1) return false;
+  let current = dialogEl;
+  while (current && current.nodeType === 1) {
+    if (current.hasAttribute?.('hidden')) return false;
+    if (current.classList?.contains?.('hidden')) return false;
+    if (current.style?.display === 'none' || current.style?.visibility === 'hidden') return false;
+    if (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
+      const style = window.getComputedStyle(current);
+      if (style && (style.display === 'none' || style.visibility === 'hidden')) return false;
+    }
+    current = current.parentElement;
+  }
+  return true;
+}
+
+/**
+ * Applies `inert` and `aria-hidden="true"` to all non-ancestor siblings along
+ * the ancestor chain from the active modal container up to `#app > div` or
+ * `document.body`, isolating both global shell siblings and in-view `<main>`
+ * siblings while keeping live announcer regions and backdrops operational.
  */
 function applyBackgroundInert(topDialogEl, appRoot) {
   clearBackgroundInertAndZIndex();
   if (!topDialogEl || typeof document === 'undefined') return;
 
-  const info = findModalShellContainer(topDialogEl, appRoot);
-  if (!info) return;
-
-  const { container, parent, isBodyMounted } = info;
   const resolvedAppRoot = appRoot || document.getElementById('app');
+  const appShell = resolvedAppRoot?.firstElementChild || null;
 
-  if (isBodyMounted) {
-    // Imperative body-mounted modal (e.g. #chore-photo-modal-root): mark #app
-    // and any other non-modal body siblings inert & aria-hidden.
-    Array.from(document.body.children).forEach((child) => {
-      if (child === container) return;
-      const tag = child.tagName;
-      if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'LINK' || tag === 'NOSCRIPT') return;
+  // If the dialog card sits inside a backdrop wrapper (marked with
+  // `data-modal-backdrop`), start walking from the backdrop wrapper so
+  // clicking the backdrop is never blocked by `inert`.
+  const modalRoot = topDialogEl.closest?.('[data-modal-backdrop]') || topDialogEl;
+
+  let current = modalRoot;
+  let shellContainer = null;
+  let isBodyMounted = false;
+
+  while (current && current.parentElement) {
+    const parent = current.parentElement;
+    Array.from(parent.children).forEach((child) => {
+      if (child === current) return;
+      if (SKIP_INERT_TAGS.has(child.tagName)) return;
       if (LIVE_REGION_IDS.has(child.id)) return;
       child.inert = true;
       child.setAttribute('aria-hidden', 'true');
       child.setAttribute(INERT_MARKER_ATTR, 'true');
     });
-    if (resolvedAppRoot && resolvedAppRoot !== container && !resolvedAppRoot.hasAttribute(INERT_MARKER_ATTR)) {
+
+    if (appShell && parent === appShell) {
+      shellContainer = current;
+      break;
+    }
+    if (parent === document.body) {
+      shellContainer = current;
+      isBodyMounted = true;
+      break;
+    }
+    current = parent;
+  }
+
+  if (isBodyMounted) {
+    if (resolvedAppRoot && resolvedAppRoot !== shellContainer && !resolvedAppRoot.hasAttribute(INERT_MARKER_ATTR)) {
       resolvedAppRoot.inert = true;
       resolvedAppRoot.setAttribute('aria-hidden', 'true');
       resolvedAppRoot.setAttribute(INERT_MARKER_ATTR, 'true');
     }
-  } else {
-    // #app-rendered modal: mark all sibling shell nodes (TopHeader, <main>,
-    // BottomNav, floating widgets, and lower stacked modals) inert & aria-hidden.
-    Array.from(parent.children).forEach((sibling) => {
-      if (sibling === container) return;
-      sibling.inert = true;
-      sibling.setAttribute('aria-hidden', 'true');
-      sibling.setAttribute(INERT_MARKER_ATTR, 'true');
-    });
-
+  } else if (modalStack.length > 1) {
     // When multiple modals are stacked inside #app, ensure the top-most modal
     // paints above lower stacked modals even if rendered earlier in DOM order
     // (e.g., RewardModal rendered above HouseholdLinkModal in main.js).
-    if (modalStack.length > 1) {
-      container.style.zIndex = String(60 + modalStack.length * 10);
-      container.setAttribute(STACK_Z_MARKER_ATTR, 'true');
+    const zTarget = shellContainer && shellContainer.tagName !== 'MAIN' ? shellContainer : modalRoot;
+    if (zTarget && zTarget.style) {
+      zTarget.style.zIndex = String(60 + modalStack.length * 10);
+      zTarget.setAttribute(STACK_Z_MARKER_ATTR, 'true');
     }
   }
 }
@@ -451,7 +464,7 @@ export function syncModalDialogA11y({ appRoot = null, beforeRenderFocus = null, 
   if (typeof document === 'undefined') return;
 
   const resolvedAppRoot = appRoot || document.getElementById('app');
-  const mountedDialogs = Array.from(document.querySelectorAll('[role="dialog"][data-modal-id]'));
+  const mountedDialogs = Array.from(document.querySelectorAll('[role="dialog"][data-modal-id]')).filter(isDialogVisible);
   const mountedById = new Map();
   mountedDialogs.forEach((el) => {
     const id = el.getAttribute('data-modal-id');
@@ -548,7 +561,7 @@ function handleGlobalKeydown(e) {
   if (e.key === 'Tab' && modalStack.length > 0) {
     const topEntry = modalStack[modalStack.length - 1];
     const topDialogEl = document.querySelector(`[role="dialog"][data-modal-id="${escapeAttrValue(topEntry.modalId)}"]`);
-    if (!topDialogEl) return;
+    if (!topDialogEl || !isDialogVisible(topDialogEl)) return;
 
     const focusables = getFocusableElements(topDialogEl);
     if (focusables.length === 0) {

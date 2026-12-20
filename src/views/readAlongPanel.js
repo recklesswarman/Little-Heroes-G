@@ -24,14 +24,44 @@ import { safeConfetti as confetti } from '../utils/safeConfetti.js';
 import { renderIcon } from '../utils/icon.js';
 
 const RECORD_SECONDS = { easy: 6, medium: 8, hard: 10 };
-const WORD_BASE = 'ra-word font-headline font-black rounded-2xl px-3 py-2 border-2 transition-colors active:scale-95';
+const WORD_BASE = 'ra-word inline-flex items-center gap-1.5 font-headline font-black rounded-2xl px-3 py-2 border-2 transition-colors active:scale-95';
 const WORD_CLASS = {
   idle: 'bg-surface-container-high text-inverse-surface border-surface-container-highest',
   correct: 'bg-primary/25 text-primary border-primary',
-  missed: 'bg-secondary/25 text-secondary border-secondary'
+  missed: 'bg-secondary/25 text-secondary border-secondary border-dashed underline decoration-dashed decoration-2 underline-offset-4'
+};
+const WORD_STATE_ICON = {
+  idle: '',
+  correct: renderIcon('check', { className: 'text-base sm:text-lg shrink-0' }),
+  missed: renderIcon('volume_up', { className: 'text-base sm:text-lg shrink-0' })
+};
+const WORD_STATE_SR = {
+  idle: '',
+  correct: ', heard',
+  missed: ', needs practice'
 };
 const PROMPT = 'Tap the big button and read the sentence out loud!';
 const GONE_CHECK_MS = 700;
+
+function renderWordInnerHtml(word, state = 'idle') {
+  const icon = WORD_STATE_ICON[state] || '';
+  const srText = WORD_STATE_SR[state] || '';
+  const textClass = state === 'missed'
+    ? 'ra-word-text underline decoration-dashed decoration-2 underline-offset-4'
+    : 'ra-word-text';
+  return `${icon}<span class="${textClass}">${escapeHtml(word)}</span><span class="sr-only">${srText}</span>`;
+}
+
+function formatRetryStatus(missedWords) {
+  const uniqueMissed = [...new Set((missedWords || []).filter(Boolean))];
+  if (uniqueMissed.length > 0 && uniqueMissed.length <= 4) {
+    return `Nice try! Tap each underlined word with a speaker icon to hear it (${uniqueMissed.join(', ')}), then read it again.`;
+  }
+  if (uniqueMissed.length > 4) {
+    return 'Nice try! Tap each underlined practice word with a speaker icon to hear it, then read it again.';
+  }
+  return 'Nice try! Tap each underlined word with a speaker icon to hear it, then read it again.';
+}
 
 let current = null; // the running controller, so leaving the screen can stop the microphone
 
@@ -41,7 +71,7 @@ export function renderReadAlongPanel(challenge, difficulty = 'medium') {
   return `
     <div id="ra-panel" class="flex flex-col items-center gap-5" data-ra-difficulty="${escapeHtml(difficulty)}">
       <div class="flex flex-wrap items-center justify-center gap-2.5 sm:gap-3 ${size}" id="ra-words">
-        ${words.map((w, i) => `<button type="button" data-ra-idx="${i}" class="${WORD_BASE} ${WORD_CLASS.idle}">${escapeHtml(w)}</button>`).join('')}
+        ${words.map((w, i) => `<button type="button" data-ra-idx="${i}" data-ra-state="idle" class="${WORD_BASE} ${WORD_CLASS.idle}">${renderWordInnerHtml(w, 'idle')}</button>`).join('')}
       </div>
       <p id="ra-status" class="text-sm font-bold text-on-surface-variant min-h-[1.5rem]" role="status" aria-live="polite">${PROMPT}</p>
       <div id="ra-permission-slot" class="w-full max-w-md hidden"></div>
@@ -200,7 +230,17 @@ class ReadAlongController {
 
   draw() {
     if (!this.panel) return;
-    this.wordEls.forEach((el, i) => { el.className = `${WORD_BASE} ${WORD_CLASS[this.wordStates[i]]}`; });
+    this.wordEls.forEach((el, i) => {
+      const state = this.wordStates[i] || 'idle';
+      el.className = `${WORD_BASE} ${WORD_CLASS[state] || WORD_CLASS.idle}`;
+      el.setAttribute('data-ra-state', state);
+      el.innerHTML = renderWordInnerHtml(this.rawWords[i] ?? '', state);
+      if (this.tapMode) {
+        el.setAttribute('aria-pressed', state === 'correct' ? 'true' : 'false');
+      } else {
+        el.removeAttribute('aria-pressed');
+      }
+    });
     this.statusEl.textContent = this.statusText;
     this.recordLabelEl.textContent = this.recordLabel;
     const showPermissionCard = Boolean(this.permissionMode) && !this.passed && !this.tapMode;
@@ -320,7 +360,7 @@ class ReadAlongController {
       missedWords
     });
     this.setStatus(result.heardAnything
-      ? 'Nice try! Tap the orange words to hear them, then read it again.'
+      ? formatRetryStatus(missedWords)
       : "I didn't hear anything. Tap Read it! and try again.");
   }
 

@@ -7,7 +7,9 @@ import { DocumentReference, FieldValue, getFirestore, Timestamp } from "firebase
 import {
   CHAT_SAFETY_SETTINGS, TECHNICAL_REASONS, cleanTopics, describeReplyShape, companionSafetyRule, guardChildMessage, guardCompanionReply, safeCompanionLine,
 } from "./storyEngine/companionGuard";
+import { resolvePetPersona } from "./petPersonas";
 import { errorSummary, extractRequestIdFromHeaders, logInfo, logSecurityEvent, logWarn } from "./logging";
+import { logGeminiUsage, startGeminiTimer } from "./storyEngine/geminiUsage";
 import { sanitizeFocusHabits, sanitizeInterests } from "./heroPersonalization";
 import { normalizeHouseholdCode, validateHeroId } from "./heroValidators";
 
@@ -26,6 +28,7 @@ export interface ChatWithPetData {
   currentHabit?: string;
   petId?: string;
   ageTier?: string;
+  childAge?: number;
   clientHour?: number;
   timezoneOffsetMinutes?: number;
   // The household's topics to avoid (from Story Controls). They can only add to the server's own list.
@@ -41,6 +44,21 @@ const READING_LEVEL_HINTS: Record<string, string> = {
   early: "early reader (use short, encouraging sentences with simple words)",
   independent: "independent reader (use rich, adventurous vocabulary suited for ages 7-9)",
 };
+
+export function resolveAgeTier(ageTier?: unknown, childAge?: unknown): "toddler" | "kid" {
+  if (typeof ageTier === "string") {
+    const normalized = ageTier.trim().toLowerCase();
+    if (normalized === "kid") return "kid";
+    if (normalized === "toddler") return "toddler";
+  }
+  if (childAge !== undefined && childAge !== null && childAge !== "") {
+    const numericAge = Number(childAge);
+    if (Number.isFinite(numericAge)) {
+      return numericAge >= 5 ? "kid" : "toddler";
+    }
+  }
+  return "toddler";
+}
 
 export interface ChatWithPetDeps {
   db?: ReturnType<typeof getFirestore>;
@@ -106,7 +124,8 @@ export async function handleChatWithPet(
     message,
     currentHabit,
     petId,
-    ageTier = "toddler",
+    ageTier,
+    childAge,
     clientHour,
     timezoneOffsetMinutes,
     avoidTopics: clientAvoidTopics,
@@ -186,55 +205,10 @@ export async function handleChatWithPet(
     const childName = (passedChildName && passedChildName.trim())
       || (passedHeroName && passedHeroName.trim())
       || (heroId && heroId !== "hero_1" && heroId !== "hero_demo_1" ? heroId.trim() : "Little Hero");
-    const selectedPet = (petId || "rex").toLowerCase();
 
-    // 1. Multi-Pet Character Persona Engine
-    const PET_PROFILES: Record<string, { name: string; restingPlace: string; soundEffects: string; personality: string; favoriteHabit: string }> = {
-      rex: {
-        name: "Rex the Dino",
-        restingPlace: "dino cave",
-        soundEffects: "*Happy Dino Giggle!*, *Gently Stomps!*, *ROAR!*",
-        personality: "energetic, cheerful, playful green dinosaur buddy",
-        favoriteHabit: "brushing teeth and stomping away sugar bugs"
-      },
-      aqua_drake: {
-        name: "Aqua Drake",
-        restingPlace: "water grotto",
-        soundEffects: "*Splish Splash!*, *Gentle Bubble Pop!*, *Happy Water Swirl!*",
-        personality: "gentle, soothing, oceanic water dragon companion",
-        favoriteHabit: "drinking fresh water and splashing in bath time"
-      },
-      aqua: {
-        name: "Aqua Drake",
-        restingPlace: "water grotto",
-        soundEffects: "*Splish Splash!*, *Gentle Bubble Pop!*, *Happy Water Swirl!*",
-        personality: "gentle, soothing, oceanic water dragon companion",
-        favoriteHabit: "drinking fresh water and splashing in bath time"
-      },
-      bella: {
-        name: "Bella the Bunny",
-        restingPlace: "cozy burrow",
-        soundEffects: "*Hop Hop!*, *Wiggle Nose!*, *Happy Bunny Chirp!*",
-        personality: "bouncy, sweet, tidy bunny companion",
-        favoriteHabit: "cleaning up toys and eating crunchy healthy veggies"
-      },
-      barnaby: {
-        name: "Barnaby the Bear",
-        restingPlace: "warm den",
-        soundEffects: "*Warm Bear Hug!*, *Gentle Grumble!*, *Cozy Snuggle!*",
-        personality: "strong, brave, grounding, cuddly bear companion",
-        favoriteHabit: "being brave and getting good bedtime sleep"
-      },
-      pip: {
-        name: "Pip the Phoenix",
-        restingPlace: "golden nest",
-        soundEffects: "*Flap Flap!*, *Sparkle Chime!*, *Golden Glow!*",
-        personality: "radiant, curious, enthusiastic baby firebird",
-        favoriteHabit: "reading stories, homework, and counting stars"
-      }
-    };
-
-    const pet = PET_PROFILES[selectedPet] || PET_PROFILES.rex;
+    // 1. Multi-Pet Character Persona Engine (canonical 24-pet catalog + legacy aliases)
+    const pet = resolvePetPersona(petId);
+    const canonicalPetId = pet.id;
 
     // 2. Retrieve Parental Controls & Guardrails from Firestore
     let parentRules: {
@@ -317,6 +291,7 @@ export async function handleChatWithPet(
         : Promise.resolve("unchecked" as const);
 
       const historyPromise = chatColl
+        .where("petId", "==", canonicalPetId)
         .orderBy("createdAt", "desc")
         .limit(4)
         .get()
@@ -345,7 +320,8 @@ export async function handleChatWithPet(
     }
 
     // 3. Dynamic Persona System Instruction
-    const isToddler = ageTier === "toddler";
+    const effectiveAgeTier = resolveAgeTier(ageTier, childAge);
+    const isToddler = effectiveAgeTier === "toddler";
     const REX_TODDLER_PROMPT = `
 You are ${pet.name}, a ${pet.personality} talking to a 3-to-4-year-old child named ${childName}.
 RULES FOR TODDLER MODE:
@@ -399,8 +375,9 @@ You are ${pet.name}, a ${pet.personality} talking to ${childName} (ages 5–8).
     // to come back empty or cut off mid-sentence. Thinking is switched off (plain retry if the model rejects
     // that) and the limit leaves room for the 1-2 sentences the persona asks for.
     const baseTokens = isToddler ? 150 : 250;
+    const chatModel = "gemini-3.8-flash";
     const callModel = (withoutThinking: boolean, maxOutputTokens: number) => ai.models.generateContent({
-      model: "gemini-3.8-flash",
+      model: chatModel,
       contents,
       config: {
         systemInstruction: injectedSystemInstruction,
@@ -424,7 +401,7 @@ You are ${pet.name}, a ${pet.personality} talking to ${childName} (ages 5–8).
     };
     type ModelReply = Awaited<ReturnType<typeof generateReply>>;
     // One diagnostic line per attempt: how the reply looked (never its text) and why the model stopped.
-    const logReply = (attempt: string, reply: ModelReply, check: { ok: boolean; reason: string }) => {
+    const logReply = (attempt: string, reply: ModelReply, check: { ok: boolean; reason: string }, latencyMs: number) => {
       logInfo("chat_reply_diagnostics", "Pet companion reply diagnostics", {
         requestId,
         chatReply: {
@@ -440,15 +417,43 @@ You are ${pet.name}, a ${pet.personality} talking to ${childName} (ages 5–8).
           ageTier: isToddler ? "toddler" : "kid",
         },
       });
+      logGeminiUsage({
+        feature: "pet_companion",
+        model: chatModel,
+        response: reply,
+        latencyMs,
+        outcome: check.ok ? "ok" : "guard_rejected",
+        fallbackUsed: !check.ok,
+        extra: {
+          attempt,
+          guardReason: check.reason,
+          ageTier: isToddler ? "toddler" : "kid",
+        },
+      });
     };
 
     // Check the reply before a child sees or hears it. A failed reply is replaced by a kind fixed line and
     // reported (reason code only) so the app can show it in the parent's safety log.
     const safetyEvents: Array<{ kind: string; reason: string }> = [];
+    const firstElapsed = startGeminiTimer();
     let response: ModelReply;
     try {
       response = await generateReply(baseTokens);
-    } catch (modelErr) {
+    } catch (modelErr: any) {
+      logGeminiUsage({
+        feature: "pet_companion",
+        model: chatModel,
+        response: null,
+        latencyMs: firstElapsed(),
+        outcome: "error",
+        fallbackUsed: true,
+        errorCode: modelErr?.status ?? modelErr?.code ?? modelErr?.name ?? "error",
+        extra: {
+          attempt: "first",
+          guardReason: "model_error",
+          ageTier: isToddler ? "toddler" : "kid",
+        },
+      });
       // No reply reached the child: give the reserved turn back so a failed call does not use one up.
       const turnRef = reservedTurnRef as DocumentReference | null;
       if (turnRef) {
@@ -466,18 +471,33 @@ You are ${pet.name}, a ${pet.personality} talking to ${childName} (ages 5–8).
       throw modelErr;
     }
     let checked = guardCompanionReply(response.text, { avoidTopics });
-    logReply("first", response, checked);
+    logReply("first", response, checked, firstElapsed());
     // An empty or cut-off reply is a technical failure: ask the model once more (with more room if it ran out
     // of tokens) before settling for the fixed line.
     if (!checked.ok && TECHNICAL_REASONS.includes(checked.reason)) {
+      const retryElapsed = startGeminiTimer();
       try {
         const ranOut = response.candidates?.[0]?.finishReason === "MAX_TOKENS";
         const again = await generateReply(ranOut ? baseTokens * 2 : baseTokens);
         const recheck = guardCompanionReply(again.text, { avoidTopics });
-        logReply("retry", again, recheck);
+        logReply("retry", again, recheck, retryElapsed());
         response = again;
         checked = recheck;
-      } catch (retryErr) {
+      } catch (retryErr: any) {
+        logGeminiUsage({
+          feature: "pet_companion",
+          model: chatModel,
+          response: null,
+          latencyMs: retryElapsed(),
+          outcome: "error",
+          fallbackUsed: true,
+          errorCode: retryErr?.status ?? retryErr?.code ?? retryErr?.name ?? "error",
+          extra: {
+            attempt: "retry",
+            guardReason: "retry_error",
+            ageTier: isToddler ? "toddler" : "kid",
+          },
+        });
         logWarn("chat_retry_failed", "Chat retry failed; using the fixed line", {
           requestId,
           error: errorSummary(retryErr),
@@ -504,12 +524,13 @@ You are ${pet.name}, a ${pet.personality} talking to ${childName} (ages 5–8).
         batch.set(chatColl.doc(), {
           role: "user",
           text: message,
+          petId: canonicalPetId,
           createdAt: Timestamp.fromMillis(nowMs),
         });
         batch.set(chatColl.doc(), {
           role: "model",
           text: replyText,
-          petId: selectedPet,
+          petId: canonicalPetId,
           petName: pet.name,
           createdAt: Timestamp.fromMillis(nowMs + 1),
         });

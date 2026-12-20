@@ -30,6 +30,7 @@ import {
   SEASONS_DATA
 } from '../data/worldMapData.js';
 import * as dynamicWaypointsMod from '../utils/dynamicWaypoints.js';
+import { modalDialogAttrs, registerModalDismissHandler } from '../utils/modalDialogA11y.js';
 
 registerCatalog('worldMap', {
   WORLD_BIOMES,
@@ -873,11 +874,11 @@ function renderLandmarkModal(landmark, hero) {
   const sparksReward = landmark.rewardSparks || 15;
 
   return `
-    <div id="landmark-modal-backdrop" class="fixed inset-0 bg-black/75 backdrop-blur-md flex items-center justify-center p-4 z-50 animate-fade-in select-none">
-      <div class="bg-[#09141e] border-4 border-surface-container-highest rounded-4xl p-6 sm:p-8 max-w-md w-full shadow-[0_16px_0_0_#050f18] flex flex-col gap-5 text-center relative overflow-hidden">
+    <div id="landmark-modal-backdrop" data-modal-backdrop class="fixed inset-0 bg-black/75 backdrop-blur-md flex items-center justify-center p-4 z-50 animate-fade-in select-none">
+      <div ${modalDialogAttrs('world-landmark', 'landmark-modal-title')} class="bg-[#09141e] border-4 border-surface-container-highest rounded-4xl p-6 sm:p-8 max-w-md w-full shadow-[0_16px_0_0_#050f18] flex flex-col gap-5 text-center relative overflow-hidden">
         
-        <button id="close-landmark-modal-btn" class="absolute top-4 right-4 w-9 h-9 rounded-full bg-surface-container-high text-slate-300 hover:text-white flex items-center justify-center font-black">
-          ✕
+        <button id="close-landmark-modal-btn" type="button" aria-label="Close landmark details" class="absolute top-4 right-4 w-9 h-9 rounded-full bg-surface-container-high text-slate-300 hover:text-white flex items-center justify-center font-black">
+          <span aria-hidden="true">✕</span>
         </button>
 
         <div class="flex flex-col items-center gap-2">
@@ -887,7 +888,7 @@ function renderLandmarkModal(landmark, hero) {
           <span class="text-[10px] font-black uppercase px-2.5 py-0.5 rounded-full bg-[#f39c12] text-black">
             ${archetype.name}
           </span>
-          <h2 class="font-headline text-xl sm:text-2xl font-black text-white leading-tight">
+          <h2 id="landmark-modal-title" class="font-headline text-xl sm:text-2xl font-black text-white leading-tight">
             ${escapeHtml(landmark.name)}
           </h2>
           <p class="text-xs text-slate-300 font-bold px-2">
@@ -951,11 +952,11 @@ function renderWaypointModal(wp, hero, todayStatus = null) {
   const rewardSparks = rewards.sparks;
 
   return `
-    <div id="waypoint-modal-backdrop" class="fixed inset-0 bg-black/75 backdrop-blur-md flex items-center justify-center p-4 z-50 animate-fade-in select-none">
-      <div class="bg-[#09141e] border-4 border-surface-container-highest rounded-4xl p-6 sm:p-8 max-w-md w-full shadow-[0_16px_0_0_#050f18] flex flex-col gap-5 text-center relative overflow-hidden">
+    <div id="waypoint-modal-backdrop" data-modal-backdrop class="fixed inset-0 bg-black/75 backdrop-blur-md flex items-center justify-center p-4 z-50 animate-fade-in select-none">
+      <div ${modalDialogAttrs('world-waypoint', 'waypoint-modal-title')} class="bg-[#09141e] border-4 border-surface-container-highest rounded-4xl p-6 sm:p-8 max-w-md w-full shadow-[0_16px_0_0_#050f18] flex flex-col gap-5 text-center relative overflow-hidden">
         
-        <button id="close-waypoint-modal-btn" class="absolute top-4 right-4 w-9 h-9 rounded-full bg-surface-container-high text-slate-300 hover:text-white flex items-center justify-center font-black">
-          ✕
+        <button id="close-waypoint-modal-btn" type="button" aria-label="Close waypoint details" class="absolute top-4 right-4 w-9 h-9 rounded-full bg-surface-container-high text-slate-300 hover:text-white flex items-center justify-center font-black">
+          <span aria-hidden="true">✕</span>
         </button>
 
         <!-- Icon & Title -->
@@ -968,7 +969,7 @@ function renderWaypointModal(wp, hero, todayStatus = null) {
             <span class="text-xs font-black uppercase text-[#f39c12]">Waypoint Stop ${wp.stepNumber}</span>
             ${renderSourceTag(wp)}
           </div>
-          <h2 class="font-headline text-2xl font-black text-white">${escapeHtml(wp.title)}</h2>
+          <h2 id="waypoint-modal-title" class="font-headline text-2xl font-black text-white">${escapeHtml(wp.title)}</h2>
           <p class="text-xs text-slate-300 font-bold mt-1">${escapeHtml(wp.speechPrompt)}</p>
         </div>
 
@@ -1260,6 +1261,19 @@ export function attachWorldAdventureMapListeners() {
   }
 
   // 4. Modal Handlers (Waypoint & Custom Landmark)
+  registerModalDismissHandler('world-waypoint', () => {
+    if (!selectedModalWaypoint) return false;
+    selectedModalWaypoint = null;
+    store.notify();
+    return true;
+  });
+  registerModalDismissHandler('world-landmark', () => {
+    if (!selectedModalLandmark) return false;
+    selectedModalLandmark = null;
+    store.notify();
+    return true;
+  });
+
   const closeModalBtn = document.getElementById('close-waypoint-modal-btn');
   if (closeModalBtn) {
     closeModalBtn.addEventListener('click', () => {

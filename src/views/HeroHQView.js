@@ -3,6 +3,7 @@ import { Sound } from '../audio/sfx.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { HABIT_COINS } from '../utils/userCopy.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
+import { renderPortraitFrame } from '../utils/portraitFrame.js';
 import { renderInlineModel } from '../utils/inlineModel.js';
 import { speakRex } from '../services/voiceService.js';
 import { ignoreExpectedError } from '../services/telemetryService.js';
@@ -38,6 +39,7 @@ import { HYGIENE_BOSSES, DENTAL_BADGES } from '../data/hygieneBossesData.js';
 import { resolvePublicAssetUrl } from '../utils/assetUrl.js';
 import { setExplicitBossSelection } from './BattleView.js';
 import { renderIcon, renderIconButton } from '../utils/icon.js';
+import { modalDialogAttrs, registerModalDismissHandler } from '../utils/modalDialogA11y.js';
 
 // Local UI state for interactive widgets and modals
 let selectedTrophyForModal = null;
@@ -266,7 +268,7 @@ export function renderHeroHQView() {
           ${featuredTrophies.map((trophy, idx) => {
             if (trophy) {
               return `
-                <button type="button" class="btn-reset no-squish group relative flex flex-col items-center cursor-pointer transition-transform hover:scale-105 rounded-2xl" data-inspect-trophy-id="${escapeHtml(trophy.id)}">
+                <button type="button" class="btn-reset no-squish group relative flex flex-col items-center cursor-pointer transition-transform hover:scale-105 rounded-2xl min-w-[44px] min-h-[44px]" data-inspect-trophy-id="${escapeHtml(trophy.id)}">
                   <!-- Spotlight Beam -->
                   <div class="absolute -top-4 w-10 sm:w-12 h-16 bg-linear-to-b from-yellow-300/20 to-transparent blur-[2px] pointer-events-none rounded-full"></div>
                   <!-- Trophy 3D Icon & Pedestal -->
@@ -274,7 +276,7 @@ export function renderHeroHQView() {
                     ${escapeHtml(trophy.emoji)}
                   </div>
                   <!-- Mini Plaque -->
-                  <div class="mt-1.5 px-1 sm:px-2 py-0.5 rounded-lg bg-black/60 border border-yellow-400/40 text-[8px] sm:text-[10px] font-black text-amber-200 text-center truncate max-w-[65px] sm:max-w-[85px]">
+                  <div class="mt-1.5 px-1.5 sm:px-2 py-0.5 rounded-lg bg-black/60 border border-yellow-400/40 text-[9px] sm:text-[10px] leading-tight font-black text-amber-200 text-center line-clamp-2 break-words w-full max-w-[74px] sm:max-w-[110px]">
                     ${escapeHtml(trophy.title)}
                   </div>
                   <span class="text-[7px] sm:text-[8px] text-white/60 font-bold uppercase tracking-widest mt-0.5">Trophy #${idx + 1}</span>
@@ -295,7 +297,7 @@ export function renderHeroHQView() {
           }).join('')}
 
           <!-- 5th Pedestal: Dedicated Equipped Weapon Spotlight -->
-          <button type="button" id="hq-weapon-spotlight-pedestal" class="btn-reset no-squish group relative flex flex-col items-center cursor-pointer transition-transform hover:scale-105 rounded-2xl" title="Equipped Combat Weapon - Tap to view & switch weapons!">
+          <button type="button" id="hq-weapon-spotlight-pedestal" class="btn-reset no-squish group relative flex flex-col items-center cursor-pointer transition-transform hover:scale-105 rounded-2xl min-w-[44px] min-h-[44px]" title="Equipped Combat Weapon - Tap to view & switch weapons!">
             <!-- Spotlight Beam -->
             <div class="absolute -top-4 w-10 sm:w-12 h-16 bg-linear-to-b from-cyan-400/30 to-transparent blur-[2px] pointer-events-none rounded-full"></div>
             <!-- Weapon 3D Icon & Pedestal -->
@@ -304,9 +306,9 @@ export function renderHeroHQView() {
               <span class="absolute top-0.5 right-0.5 text-[7px] bg-cyan-400 text-slate-950 font-black px-1 rounded-xs shadow-sm">1/1</span>
             </div>
             <!-- Mini Plaque -->
-            <div class="mt-1.5 px-1 sm:px-2 py-0.5 rounded-lg bg-black/80 border border-cyan-400/50 text-[8px] sm:text-[10px] font-black text-cyan-200 text-center truncate max-w-[65px] sm:max-w-[85px] flex items-center gap-0.5 justify-center">
-              ${renderDecorativeIcon('⚔️')}
-              <span class="truncate">${equippedWeapon ? escapeHtml(equippedWeapon.title) : 'Weapon'}</span>
+            <div class="mt-1.5 px-1.5 sm:px-2 py-0.5 rounded-lg bg-black/80 border border-cyan-400/50 text-[9px] sm:text-[10px] leading-tight font-black text-cyan-200 text-center w-full max-w-[74px] sm:max-w-[110px] flex items-center gap-0.5 justify-center">
+              ${renderDecorativeIcon('⚔️', { className: 'shrink-0' })}
+              <span class="line-clamp-2 break-words">${equippedWeapon ? escapeHtml(equippedWeapon.title) : 'Weapon'}</span>
             </div>
             <span class="text-[7px] sm:text-[8px] text-cyan-300 font-bold uppercase tracking-widest mt-0.5">Weapon Slot</span>
             <span class="sr-only">, tap to view and switch weapons</span>
@@ -325,14 +327,10 @@ export function renderHeroHQView() {
         <!-- ================================================================= -->
         <div class="relative z-20 w-full flex-1 flex flex-col items-center justify-center my-auto py-4">
           
-          <!-- Center Floor Rug (Positioned underneath elevated companion stage) -->
-          <button type="button" id="hq-slot-rug" class="btn-reset no-squish absolute w-80 sm:w-96 h-36 sm:h-44 rounded-[60px] bg-linear-to-r from-amber-500/20 via-emerald-500/20 to-cyan-500/20 border-2 border-white/20 shadow-inner flex flex-col items-center justify-end pb-3 transition-all cursor-pointer hover:scale-102 hover:border-amber-300 pointer-events-auto" title="${escapeHtml(rugItem.name)} - Tap to play!">
+          <!-- Center Floor Rug Backdrop (Decorative ellipse beneath elevated companion stage) -->
+          <div aria-hidden="true" class="absolute w-80 sm:w-96 h-36 sm:h-44 rounded-[60px] bg-linear-to-r from-amber-500/20 via-emerald-500/20 to-cyan-500/20 border-2 border-white/20 shadow-inner flex flex-col items-center justify-center pointer-events-none">
             ${rugItem.modelUrl ? renderInlineModel(rugItem, { style: 'width:150px;height:80px;background:transparent;pointer-events:none;', controls: false }) : ''}
-            <span class="text-[10px] font-headline font-black text-white/70 bg-black/40 px-3 py-0.5 rounded-full border border-white/10">
-              ${escapeHtml(rugItem.name)}
-            </span>
-            <span class="sr-only">, tap to play</span>
-          </button>
+          </div>
 
           <!-- Elevated Companion Pet Stage & Flanking 4-Category Gear Spotlights -->
           <div class="relative z-20 flex items-center justify-center gap-3 sm:gap-6 pointer-events-auto">
@@ -351,28 +349,30 @@ export function renderHeroHQView() {
                 <span>${petSpeechText}</span>
               </div>
 
-              <!-- Figurine & Pedestal Glow -->
-              <div class="relative w-32 h-32 sm:w-40 sm:h-40 flex items-center justify-center">
+              <!-- Figurine Medallion & Pedestal Glow -->
+              <div class="relative w-32 h-36 sm:w-40 sm:h-44 flex flex-col items-center justify-center">
                 <!-- Radial Pedestal Beam Aura -->
-                <div class="absolute inset-0 bg-radial ${isNapping ? 'from-indigo-400/35 via-purple-400/15' : isBouncing ? 'from-amber-400/40 via-emerald-400/20' : 'from-emerald-400/30 via-cyan-400/10'} to-transparent rounded-full blur-md animate-pulse"></div>
-                ${isNapping ? '<span class="absolute -top-2 right-1 text-lg animate-bounce pointer-events-none" aria-hidden="true">💤</span>' : ''}
-                ${isBouncing ? '<span class="absolute -top-2 -left-1 text-lg animate-ping pointer-events-none" aria-hidden="true">✨</span><span class="absolute top-2 -right-1 text-base animate-bounce pointer-events-none" aria-hidden="true">⭐</span>' : ''}
+                <div class="absolute inset-0 bg-radial ${isNapping ? 'from-indigo-400/35 via-purple-400/15' : isBouncing ? 'from-amber-400/40 via-emerald-400/20' : 'from-emerald-400/30 via-cyan-400/10'} to-transparent rounded-full blur-md animate-pulse pointer-events-none"></div>
+                ${isNapping ? '<span class="absolute -top-2 right-1 text-lg animate-bounce pointer-events-none z-20" aria-hidden="true">💤</span>' : ''}
+                ${isBouncing ? '<span class="absolute -top-2 -left-1 text-lg animate-ping pointer-events-none z-20" aria-hidden="true">✨</span><span class="absolute top-2 -right-1 text-base animate-bounce pointer-events-none z-20" aria-hidden="true">⭐</span>' : ''}
                 
-                <!-- 2D Chunky Figurine Image -->
-                <img
-                  src="${escapeHtml(safeAssetImageUrl(activePet.avatar || `assets/pets/${activePet.key || 'rex'}.webp`, 'assets/pets/rex.webp'))}"
-                  alt=""
-                  class="w-28 h-28 sm:w-36 sm:h-36 object-contain drop-shadow-[0_12px_24px_rgba(0,0,0,0.7)] ${petFigurineAnimClass} transition-transform group-hover:scale-110"
-                />
+                <!-- Glowing Circular Medallion Portrait -->
+                <div class="relative z-10 ${petFigurineAnimClass} transition-transform group-hover:scale-105">
+                  ${renderPortraitFrame({
+                    src: safeAssetImageUrl(activePet.avatar || `assets/pets/${activePet.key || 'rex'}.webp`, 'assets/pets/rex.webp'),
+                    alt: '',
+                    frameClass: `w-28 h-28 sm:w-36 sm:h-36 border-4 ${isNapping ? 'border-indigo-400 shadow-[0_0_24px_rgba(129,140,248,0.55)]' : isBouncing ? 'border-amber-400 shadow-[0_0_24px_rgba(251,191,36,0.6)]' : 'border-emerald-400 shadow-[0_0_24px_rgba(46,204,113,0.55)]'} ring-2 ring-white/25 bg-surface-container-highest`
+                  })}
+                </div>
 
                 <!-- Pedestal Ring Base -->
-                <div class="absolute -bottom-2 w-28 sm:w-32 h-6 rounded-full bg-surface-container-highest/80 border-t-2 border-emerald-400/60 shadow-[0_0_15px_rgba(46,204,113,0.5)] flex items-center justify-center pointer-events-none">
+                <div class="relative z-0 -mt-3 w-28 sm:w-32 h-6 rounded-full bg-surface-container-highest/80 border-t-2 border-emerald-400/60 shadow-[0_0_15px_rgba(46,204,113,0.5)] flex items-center justify-center pointer-events-none">
                   <div class="w-20 sm:w-24 h-3 rounded-full bg-surface-container-high/60"></div>
                 </div>
               </div>
 
               <!-- Pet Name & Level Pill -->
-              <div class="mt-2 flex items-center gap-1.5 bg-surface-container-lowest/90 border border-white/20 px-3 py-1 rounded-full shadow-md">
+              <div class="mt-1.5 flex items-center gap-1.5 bg-surface-container-lowest/90 border border-white/20 px-3 py-1 rounded-full shadow-md">
                 ${renderDecorativeIcon(activePet.emoji || '🐾', { className: 'text-xs' })}
                 <span class="font-headline text-xs font-black text-white">${escapeHtml(activePet.name)}</span>
                 <span class="text-[10px] font-black px-2 py-0.5 rounded-full ${petLevelData.badgeColor}">
@@ -391,6 +391,14 @@ export function renderHeroHQView() {
               ${renderGearSlotTile(gearSlotDefinitions[3])}
             </div>
           </div>
+
+          <!-- Unobstructed Floor Rug Label Pill (Positioned cleanly below the pedestal & name badge) -->
+          <button type="button" id="hq-slot-rug" class="btn-reset no-squish relative z-20 mt-3 min-h-[44px] px-4 py-2 rounded-full bg-black/55 hover:bg-black/70 border border-white/20 hover:border-amber-300 shadow-md inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer active:scale-95 pointer-events-auto" title="${escapeHtml(rugItem.name)} - Tap to play!">
+            <span class="text-[11px] font-headline font-black text-white/90 tracking-wide">
+              ${escapeHtml(rugItem.name)}
+            </span>
+            <span class="sr-only">, tap to play</span>
+          </button>
         </div>
 
         <!-- Hologram Quest HUD Overlay (If desk is clicked) -->
@@ -643,15 +651,15 @@ function renderRedecorateDrawer(state) {
   const activeCategory = heroHQ.redecorateActiveCategory || 'themes';
 
   return `
-  <div id="hq-redecorate-backdrop" class="fixed inset-0 bg-black/60 backdrop-blur-xs z-50 flex flex-col justify-end animate-fade-in">
-    <div id="hq-redecorate-panel" class="bg-surface-container-high border-t-4 border-primary rounded-t-[36px] p-5 max-w-4xl mx-auto w-full max-h-[85vh] flex flex-col gap-4 shadow-2xl overflow-hidden animate-slide-up">
+  <div id="hq-redecorate-backdrop" data-modal-backdrop class="fixed inset-0 bg-black/60 backdrop-blur-xs z-50 flex flex-col justify-end animate-fade-in">
+    <div id="hq-redecorate-panel" ${modalDialogAttrs('hq-redecorate', 'hq-redecorate-title')} class="bg-surface-container-high border-t-4 border-primary rounded-t-[36px] p-5 max-w-4xl mx-auto w-full max-h-[85vh] flex flex-col gap-4 shadow-2xl overflow-hidden animate-slide-up">
       
       <!-- Drawer Header -->
       <div class="flex items-center justify-between border-b border-surface-container-highest pb-3">
         <div class="flex items-center gap-2">
           <span class="text-2xl">🎨</span>
           <div>
-            <h3 class="font-headline text-lg font-black text-inverse-surface">
+            <h3 id="hq-redecorate-title" class="font-headline text-lg font-black text-inverse-surface">
               Hero HQ Redecorate Studio
             </h3>
             <p class="text-xs text-on-surface-variant font-bold">
@@ -832,8 +840,8 @@ function renderAllTrophiesShowcaseModal(state, equippedWeapon) {
   const isTargetingSlot = targetPinSlot !== null && targetPinSlot >= 0 && targetPinSlot < 4;
 
   return `
-  <div id="hq-all-trophies-modal-backdrop" class="fixed inset-0 bg-black/80 backdrop-blur-md z-50 flex items-center justify-center p-3 sm:p-5 animate-fade-in font-body">
-    <div class="bg-surface-container-high border-4 border-amber-400 rounded-3xl p-4 sm:p-6 max-w-2xl w-full shadow-[0_0_50px_rgba(245,158,11,0.35)] flex flex-col gap-4 animate-scale-up text-on-surface max-h-[90vh] overflow-y-auto">
+  <div id="hq-all-trophies-modal-backdrop" data-modal-backdrop class="fixed inset-0 bg-black/80 backdrop-blur-md z-50 flex items-center justify-center p-3 sm:p-5 animate-fade-in font-body">
+    <div ${modalDialogAttrs('hq-all-trophies', 'hq-all-trophies-title')} class="bg-surface-container-high border-4 border-amber-400 rounded-3xl p-4 sm:p-6 max-w-2xl w-full shadow-[0_0_50px_rgba(245,158,11,0.35)] flex flex-col gap-4 animate-scale-up text-on-surface max-h-[90vh] overflow-y-auto">
       
       <!-- Modal Header -->
       <div class="flex items-center justify-between border-b border-white/10 pb-3">
@@ -842,7 +850,7 @@ function renderAllTrophiesShowcaseModal(state, equippedWeapon) {
             🏆
           </div>
           <div>
-            <h3 class="font-headline text-lg sm:text-xl font-black text-inverse-surface flex items-center gap-2">
+            <h3 id="hq-all-trophies-title" class="font-headline text-lg sm:text-xl font-black text-inverse-surface flex items-center gap-2">
               <span>All Trophies Showcase</span>
               <span class="text-xs bg-amber-400/20 text-amber-300 border border-amber-400/40 px-2 py-0.5 rounded-full font-bold">
                 ${trophies.length} Earned
@@ -1008,8 +1016,8 @@ function renderTrophyModal(trophy, state) {
   const featuredIds = featuredTrophyIds || [];
 
   return `
-  <div id="hq-trophy-modal-backdrop" class="fixed inset-0 bg-black/70 backdrop-blur-md z-50 flex items-center justify-center p-4 animate-fade-in">
-    <div class="bg-surface-container-high border-4 border-amber-400 rounded-3xl p-6 max-w-md w-full shadow-[0_0_40px_rgba(234,179,8,0.4)] flex flex-col items-center gap-4 text-center animate-scale-up">
+  <div id="hq-trophy-modal-backdrop" data-modal-backdrop class="fixed inset-0 bg-black/70 backdrop-blur-md z-50 flex items-center justify-center p-4 animate-fade-in">
+    <div ${modalDialogAttrs('hq-trophy', 'hq-trophy-modal-title')} class="bg-surface-container-high border-4 border-amber-400 rounded-3xl p-6 max-w-md w-full shadow-[0_0_40px_rgba(234,179,8,0.4)] flex flex-col items-center gap-4 text-center animate-scale-up">
       
       <!-- Trophy 3D Icon & Glow -->
       <div class="relative">
@@ -1023,7 +1031,7 @@ function renderTrophyModal(trophy, state) {
         <span class="text-[11px] font-black uppercase tracking-widest text-amber-400 font-headline">
           ${escapeHtml(trophy.category)}
         </span>
-        <h3 class="font-headline text-xl sm:text-2xl font-black text-inverse-surface">
+        <h3 id="hq-trophy-modal-title" class="font-headline text-xl sm:text-2xl font-black text-inverse-surface">
           ${escapeHtml(trophy.title)}
         </h3>
         <span class="text-xs text-on-surface-variant font-bold">
@@ -1098,7 +1106,7 @@ function renderGearSlotTile(slot) {
       </div>
 
       <!-- Mini Plaque Name Pill -->
-      <div class="mt-1 px-1.5 py-0.5 rounded-md bg-black/70 border border-white/10 text-[8px] sm:text-[9px] font-black ${item ? halo.text : 'text-white/60'} text-center truncate max-w-[68px]">
+      <div class="mt-1 px-1.5 py-0.5 rounded-md bg-black/70 border border-white/10 text-[9px] sm:text-[10px] leading-tight font-black ${item ? halo.text : 'text-white/60'} text-center line-clamp-2 break-words max-w-[82px] sm:max-w-[100px]">
         ${item ? escapeHtml(item.name) : `+ ${escapeHtml(slot.label)}`}
       </div>
       <span class="sr-only">, open Sanctuary Wardrobe</span>
@@ -1115,8 +1123,8 @@ function renderWeaponModal(state, equippedWeapon) {
   ];
 
   return `
-  <div id="hq-weapon-modal-backdrop" class="fixed inset-0 bg-black/80 backdrop-blur-md z-50 flex items-center justify-center p-4 animate-fade-in font-body">
-    <div class="bg-surface-container-high border-4 border-cyan-400 rounded-3xl p-5 max-w-lg w-full shadow-[0_0_40px_rgba(6,182,212,0.4)] flex flex-col gap-4 animate-scale-up text-on-surface max-h-[90vh] overflow-y-auto">
+  <div id="hq-weapon-modal-backdrop" data-modal-backdrop class="fixed inset-0 bg-black/80 backdrop-blur-md z-50 flex items-center justify-center p-4 animate-fade-in font-body">
+    <div ${modalDialogAttrs('hq-weapon', 'hq-weapon-modal-title')} class="bg-surface-container-high border-4 border-cyan-400 rounded-3xl p-5 max-w-lg w-full shadow-[0_0_40px_rgba(6,182,212,0.4)] flex flex-col gap-4 animate-scale-up text-on-surface max-h-[90vh] overflow-y-auto">
       
       <!-- Header -->
       <div class="flex items-center justify-between border-b border-white/10 pb-3">
@@ -1125,7 +1133,7 @@ function renderWeaponModal(state, equippedWeapon) {
             ⚔️
           </div>
           <div>
-            <h3 class="font-headline text-lg font-black text-inverse-surface flex items-center gap-1.5">
+            <h3 id="hq-weapon-modal-title" class="font-headline text-lg font-black text-inverse-surface flex items-center gap-1.5">
               <span>Combat Weapon Arsenal</span>
               <span class="text-[10px] bg-cyan-500/20 text-cyan-300 border border-cyan-400/40 px-2 py-0.5 rounded-full uppercase">1 Equipped / Battle</span>
             </h3>
@@ -1274,6 +1282,31 @@ export function attachHeroHQListeners() {
   }
 
   // 4. Close Redecorate Drawer
+  registerModalDismissHandler('hq-redecorate', () => {
+    if (!store.getState()?.heroHQ?.redecorateDrawerOpen) return false;
+    store.setHQRedecorateDrawer(false);
+    return true;
+  });
+  registerModalDismissHandler('hq-all-trophies', () => {
+    if (!isAllTrophiesShowcaseOpen) return false;
+    targetPinSlot = null;
+    isAllTrophiesShowcaseOpen = false;
+    store.notify();
+    return true;
+  });
+  registerModalDismissHandler('hq-trophy', () => {
+    if (!selectedTrophyForModal) return false;
+    selectedTrophyForModal = null;
+    store.notify();
+    return true;
+  });
+  registerModalDismissHandler('hq-weapon', () => {
+    if (!isWeaponModalOpen) return false;
+    isWeaponModalOpen = false;
+    store.notify();
+    return true;
+  });
+
   const closeRedecorateBtn = document.getElementById('hq-close-redecorate-btn');
   if (closeRedecorateBtn) {
     closeRedecorateBtn.addEventListener('click', () => {

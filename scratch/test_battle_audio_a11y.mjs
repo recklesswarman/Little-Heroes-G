@@ -64,6 +64,10 @@ await test('battleHypeAudioService gates playHypeAudio() on Sound.isMuted() and 
   hypeAudio._resetHypeAudio();
   let audioConstructed = 0;
   let pausedCount = 0;
+  const origAudio = globalThis.Audio;
+  const origFetch = globalThis.fetch;
+  const origCreateUrl = URL.createObjectURL;
+  const origRevokeUrl = URL.revokeObjectURL;
   globalThis.Audio = class MockAudio {
     constructor() {
       audioConstructed += 1;
@@ -73,24 +77,41 @@ await test('battleHypeAudioService gates playHypeAudio() on Sound.isMuted() and 
     play() { return Promise.resolve(); }
     pause() { pausedCount += 1; }
   };
-  const fetchImpl = async () => ({
-    headers: { get: () => 'application/json' },
-    json: async () => ({ status: 'ready', id: 'a'.repeat(24) })
+  globalThis.fetch = async () => ({
+    ok: true,
+    status: 200,
+    blob: async () => new Blob([new Uint8Array([82, 73, 70, 70])], { type: 'audio/wav' })
   });
-  await hypeAudio.prepareHypeAudio('Boom!', { fetchImpl });
+  URL.createObjectURL = () => 'blob:hype-a11y-test-1';
+  URL.revokeObjectURL = () => {};
+  try {
+    const fetchImpl = async () => ({
+      headers: { get: () => 'application/json' },
+      json: async () => ({ status: 'ready', id: 'a'.repeat(24) })
+    });
+    await hypeAudio.prepareHypeAudio('Boom!', { fetchImpl });
 
-  // While muted, playHypeAudio must return false and construct no Audio
-  Sound.setMute(true);
-  assert.equal(hypeAudio.playHypeAudio('Boom!'), false);
-  assert.equal(audioConstructed, 0);
+    // While muted, playHypeAudio must return false and construct no Audio
+    Sound.setMute(true);
+    assert.equal(hypeAudio.playHypeAudio('Boom!'), false);
+    assert.equal(audioConstructed, 0);
 
-  // While unmuted, plays audio, and muting via Sound.setMute(true) stops it immediately
-  Sound.setMute(false);
-  assert.equal(hypeAudio.playHypeAudio('Boom!'), true);
-  assert.equal(audioConstructed, 1);
-  Sound.setMute(true);
-  assert.equal(pausedCount, 1, 'sound-mute-changed(true) must pause active hype audio');
-  Sound.setMute(false);
+    // While unmuted, plays audio, and muting via Sound.setMute(true) stops it immediately
+    Sound.setMute(false);
+    assert.equal(hypeAudio.playHypeAudio('Boom!'), true);
+    for (let t = 0; t < 200 && audioConstructed < 1; t++) {
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    assert.equal(audioConstructed, 1);
+    Sound.setMute(true);
+    assert.equal(pausedCount, 1, 'sound-mute-changed(true) must pause active hype audio');
+    Sound.setMute(false);
+  } finally {
+    globalThis.Audio = origAudio;
+    globalThis.fetch = origFetch;
+    URL.createObjectURL = origCreateUrl;
+    URL.revokeObjectURL = origRevokeUrl;
+  }
 });
 
 await test('announcerService gates voice on mute, emits battle-hype-start/end even when muted or without speechSynthesis', async () => {
