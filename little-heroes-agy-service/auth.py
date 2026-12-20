@@ -63,6 +63,43 @@ def _log_security_warning(
         pass
 
 
+def _id_tag(prefix: str, value: Optional[str]) -> Optional[str]:
+    if not value:
+        return None
+    digest = hashlib.sha256(f"little-heroes-log:{value}".encode("utf-8")).hexdigest()[:10]
+    return f"{prefix}{digest}"
+
+
+def _log_security_warning(
+    message: str,
+    *,
+    event: str,
+    status: int,
+    reason: str,
+    uid: Optional[str] = None,
+    household_id: Optional[str] = None,
+    extra: Optional[dict[str, Any]] = None,
+) -> None:
+    payload: dict[str, Any] = {
+        "category": "security",
+        "event": event,
+        "outcome": "denied",
+        "status": status,
+        "reason": reason,
+    }
+    if uid:
+        payload["actorUidTag"] = _id_tag("uid_", uid)
+    if household_id:
+        payload["householdTag"] = _id_tag("hh_", household_id)
+    if extra:
+        payload.update(extra)
+    try:
+        logger.warning(message, extra=payload)
+    except Exception:
+        # Best-effort: logging must never disrupt request handling.
+        pass
+
+
 def _extract_bearer_token(authorization: Optional[str]) -> str:
     if not authorization or not isinstance(authorization, str):
         _log_security_warning(

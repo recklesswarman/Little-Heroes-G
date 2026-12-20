@@ -1,6 +1,7 @@
 import { store, KID_AVATARS } from '../state/store.js';
-import { PETS_DATABASE } from '../data/petsData.js';
+import { PETS_DATABASE, STARTER_COMPANION_IDS, getVisibleStarterPets } from '../data/petsData.js';
 import { Sound } from '../audio/sfx.js';
+import { renderIcon } from '../utils/icon.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
 import { speakRex } from '../services/voiceService.js';
@@ -84,7 +85,8 @@ const wizardDraft = {
   interests: [],
   showCustomInterestInput: false,
   customInterestDraft: '',
-  selectedPetId: String(PETS_DATABASE[0]?.id || '1')
+  selectedPetId: String(PETS_DATABASE[0]?.id || '1'),
+  showAllPets: false
 };
 
 function syncDraftWithHero(hero) {
@@ -113,6 +115,7 @@ function syncDraftWithHero(hero) {
     wizardDraft.showCustomInterestInput = false;
     wizardDraft.customInterestDraft = '';
     wizardDraft.selectedPetId = String(PETS_DATABASE[0]?.id || '1');
+    wizardDraft.showAllPets = false;
   } else if (!wizardDraft.isEditingProfile && !wizardDraft.forcedStepForTest && !steps.includes(wizardDraft.stepId)) {
     wizardDraft.stepId = steps[0] || 'profile';
   }
@@ -134,6 +137,7 @@ export function resetOnboardingWizardDraft() {
   wizardDraft.showCustomInterestInput = false;
   wizardDraft.customInterestDraft = '';
   wizardDraft.selectedPetId = String(PETS_DATABASE[0]?.id || '1');
+  wizardDraft.showAllPets = false;
 }
 
 export function setOnboardingWizardStepForTest(step) {
@@ -422,6 +426,11 @@ function renderStep3StarterCompanion(steps) {
     ? `Choose ${escapeHtml(displayName)}'s First Companion`
     : 'Choose Your First Companion';
   const selectedPet = PETS_DATABASE.find((p) => String(p.id) === String(wizardDraft.selectedPetId)) || PETS_DATABASE[0];
+  const visiblePets = getVisibleStarterPets({
+    expanded: wizardDraft.showAllPets,
+    selectedPetId: wizardDraft.selectedPetId
+  });
+  const remainingPetsCount = Math.max(0, PETS_DATABASE.length - STARTER_COMPANION_IDS.length);
   const hasPreviousStep = steps.indexOf('companion') > 0;
 
   return `
@@ -436,44 +445,49 @@ function renderStep3StarterCompanion(steps) {
       </p>
     </div>
 
-    <div id="onboarding-pets-scroll" class="overflow-y-auto pr-1 flex-1 min-h-0 max-h-[46vh] mb-5">
-      <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3 pb-1">
-        ${PETS_DATABASE.map((pet) => {
+    <div id="onboarding-pets-scroll" class="overflow-y-auto pr-1 flex-1 min-h-0 max-h-[50vh] mb-4">
+      <div id="onboarding-pets-grid" class="grid grid-cols-2 md:grid-cols-3 gap-2.5 sm:gap-3 pb-1" role="group" aria-label="Choose starter companion">
+        ${visiblePets.map((pet) => {
           const isSelected = String(pet.id) === String(wizardDraft.selectedPetId);
           return `
             <button
               type="button"
               data-onboarding-pet-id="${escapeHtml(String(pet.id))}"
               aria-pressed="${isSelected}"
-              class="onboarding-pet-card relative text-left rounded-2xl p-3.5 min-h-[120px] flex flex-col gap-2 transition-all cursor-pointer ${
+              class="onboarding-pet-card relative flex flex-col items-center text-center rounded-2xl p-3 sm:p-3.5 min-h-[124px] transition-all cursor-pointer ${
                 isSelected
                   ? 'border-2 border-emerald-400 bg-emerald-500/12 ring-2 ring-emerald-400/30'
                   : 'border border-slate-700 bg-slate-800/60 hover:border-slate-500'
               }"
             >
-              <div class="flex items-center justify-between gap-2 w-full">
-                <span class="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 whitespace-nowrap shrink-0">
-                  Stage 1
-                </span>
-                ${
-                  isSelected
-                    ? `<span class="w-5 h-5 rounded-full bg-emerald-400 text-slate-950 flex items-center justify-center shrink-0">${renderCheckIcon('w-3 h-3')}</span>`
-                    : `<span class="text-[10px] font-semibold text-amber-300 truncate">${escapeHtml(pet.element)}</span>`
-                }
+              ${
+                isSelected
+                  ? `<span class="absolute top-2 right-2 w-5 h-5 rounded-full bg-emerald-400 text-slate-950 flex items-center justify-center shrink-0">${renderCheckIcon('w-3 h-3')}</span>`
+                  : ''
+              }
+              <div class="w-14 h-14 rounded-xl bg-slate-900/90 border border-slate-700 flex items-center justify-center p-1.5 mb-2 shrink-0 overflow-hidden">
+                <img src="${escapeHtml(pet.avatar)}" alt="${escapeHtml(pet.name)}" class="w-full h-full object-contain" onerror="this.style.display='none'; if(this.nextElementSibling) this.nextElementSibling.style.display='flex';" />
+                <span class="hidden w-full h-full items-center justify-center text-2xl select-none">${escapeHtml(pet.emoji || '🦖')}</span>
               </div>
-              <div class="flex items-center gap-3">
-                <div class="w-14 h-14 rounded-xl bg-slate-900/90 border border-slate-700 flex items-center justify-center p-1.5 shrink-0">
-                  <img src="${escapeHtml(pet.avatar)}" alt="${escapeHtml(pet.name)}" class="w-full h-full object-contain" onerror="this.style.display='none'; if(this.nextElementSibling) this.nextElementSibling.style.display='flex';" />
-                  <span class="hidden w-full h-full items-center justify-center text-2xl select-none">${escapeHtml(pet.emoji || '🦖')}</span>
-                </div>
-                <div class="min-w-0 flex-1">
-                  <div class="text-sm font-bold text-white truncate">${escapeHtml(pet.name)}</div>
-                  <div class="text-[11px] font-semibold text-amber-300/90 truncate">${escapeHtml(pet.title)}</div>
-                </div>
-              </div>
+              <div class="text-xs sm:text-sm font-bold text-white leading-tight">${escapeHtml(pet.name)}</div>
+              <div class="text-[10px] sm:text-[11px] font-medium mt-0.5 leading-tight ${isSelected ? 'text-emerald-300' : 'text-slate-400'}">${escapeHtml(pet.title)}</div>
             </button>
           `;
         }).join('')}
+      </div>
+      <div class="pt-3 pb-1">
+        <button
+          id="onboarding-toggle-all-pets-btn"
+          type="button"
+          aria-expanded="${wizardDraft.showAllPets ? 'true' : 'false'}"
+          class="w-full min-h-[44px] py-2.5 px-4 rounded-xl border border-slate-700/80 bg-slate-800/60 hover:bg-slate-800 text-slate-300 hover:text-white text-xs sm:text-sm font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+        >
+          <span>${wizardDraft.showAllPets
+            ? `Show top ${STARTER_COMPANION_IDS.length} starters`
+            : `See all ${PETS_DATABASE.length} companions (${remainingPetsCount} more)`
+          }</span>
+          ${renderIcon('expand_more', { className: `text-[18px] transition-transform ${wizardDraft.showAllPets ? 'rotate-180' : ''}` })}
+        </button>
       </div>
     </div>
 
@@ -639,6 +653,15 @@ export function attachOnboardingWizardModalListeners() {
       }
     });
   });
+
+  const toggleAllPetsBtn = document.getElementById('onboarding-toggle-all-pets-btn');
+  if (toggleAllPetsBtn) {
+    toggleAllPetsBtn.addEventListener('click', () => {
+      wizardDraft.showAllPets = !wizardDraft.showAllPets;
+      Sound.click();
+      store.notify();
+    });
+  }
 
   const backBtn = document.getElementById('onboarding-back-btn');
   if (backBtn) {
