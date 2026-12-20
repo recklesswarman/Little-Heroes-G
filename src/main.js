@@ -20,14 +20,14 @@ import {
 } from './components/PreviewOverlay.js';
 import {
   loadedModal,
-  loadModal,
   requestModal,
   modalLoadFailed,
   initLazyModalEventBridges,
   attachLiveRexShellListener
 } from './components/modalRegistry.js';
 import { isOnboardingWizardAllowedView } from './components/onboardingWizardViews.js';
-import { stopRex, warmUpVoiceEngine } from './services/voiceService.js';
+import { stopRex } from './services/voiceService.js';
+import { isOAuthRedirectPending } from './utils/oauthRedirectPending.js';
 import { ensureModelViewerIfUsed } from './utils/modelViewerLoader.js';
 import { ensureAndikaIfUsed, ensureAtkinsonHyperlegible } from './utils/readingFontLoader.js';
 import { applyModelTints } from './utils/modelViewerTint.js';
@@ -40,8 +40,6 @@ import { FRIDGE_VIEW_NAMES } from './views/fridgeViewNames.js';
 import { resolveRouteFromLocation, resolveCanonicalView, formatDocumentTitle } from './routing/routeManifest.js';
 import { isFridgeMode } from './services/fridgeModeService.js';
 import { startFamilyCalendarSync } from './services/familyCalendarService.js';
-import { registerServiceWorker } from './pwa/registerServiceWorker.js';
-import { initInstallPromptCapture } from './pwa/installPrompt.js';
 import { reportError, flushQueuedErrors, ignoreExpectedError } from './services/telemetryService.js';
 import { destroyActiveCanvas } from './utils/activeViewCanvasRegistry.js';
 import { isExistingActiveHousehold, usableHouseholdCode } from './utils/householdHeuristics.js';
@@ -283,47 +281,6 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
     }
   }
 
-  // Auth Readiness Gate:
-  // If user is unauthenticated and Firebase Auth is still asynchronously checking cached
-  // Google sessions / redirect results, display a momentary Rex loading splash instead of
-  // prematurely flashing the Google Login landing modal.
-  if ((!state.isAuthenticated || !state.isHouseholdConfigured) && !state.isAuthReady && isCloudAuthExpected) {
-    // Prefetch LandingAuthModal in the background so it renders immediately when isAuthReady flips
-    loadModal('landing_auth').catch((err) => {
-      reportError(err, { service: 'main', op: 'prefetchLandingAuthModal' });
-    });
-    app.innerHTML = renderAppShell({
-      mode: 'standalone',
-      rootClass: 'min-h-screen bg-slate-950 flex flex-col select-none animate-fade-in font-body',
-      mainClass: 'flex-1 flex flex-col items-center justify-center p-6 text-center',
-      showSkipLink: false,
-      pageTitle: 'Little Hero Adventures',
-      srOnlyHeading: false,
-      content: `
-        <div class="relative mb-5">
-          <div class="w-20 h-20 sm:w-24 sm:h-24 rounded-3xl bg-linear-to-br from-primary via-emerald-500 to-teal-400 p-1 shadow-xl shadow-primary/30 flex items-center justify-center animate-bounce">
-            <span class="text-4xl sm:text-5xl" role="img" aria-label="Rex">🦖</span>
-          </div>
-          <span class="absolute -bottom-2 -right-2 bg-amber-400 text-slate-950 font-headline font-black text-[10px] px-2.5 py-0.5 rounded-full border-2 border-slate-900 shadow-sm">
-            CONNECTING
-          </span>
-        </div>
-        <h1 class="font-headline text-xl sm:text-2xl font-black text-white tracking-tight">
-          Opening Little Hero Adventures...
-        </h1>
-        <p class="text-xs sm:text-sm text-slate-400 mt-1 font-bold max-w-xs">
-          Waking up Rex and restoring your family headquarters...
-        </p>
-        <div class="mt-6 w-32 h-1.5 bg-surface-container-highest rounded-full overflow-hidden">
-          <div class="h-full bg-linear-to-r from-primary to-emerald-400 rounded-full animate-pulse w-full"></div>
-        </div>
-      `
-    });
-    attachAppShellListeners(app);
-    finalizeFocus('Little Hero Adventures');
-    return;
-  }
-
   // Strict Auth Wall Gate:
   // If user is unauthenticated OR household has not been configured/joined yet,
   // strictly render the Landing Auth Wall so that NO stranger's data is displayed!
@@ -341,6 +298,37 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
     activeView === '/learn' ||
     DANCE_PARTY_VIEW_NAMES.includes(activeView)
   );
+
+  // Only show a sign-in progress screen when actively returning from an OAuth redirect.
+  if ((!state.isAuthenticated || !state.isHouseholdConfigured) && !isDirectPreview && isOAuthRedirectPending()) {
+    app.innerHTML = renderAppShell({
+      mode: 'standalone',
+      rootClass: 'min-h-screen bg-slate-950 flex flex-col select-none animate-fade-in font-body',
+      mainClass: 'flex-1 flex flex-col items-center justify-center p-6 text-center',
+      showSkipLink: false,
+      pageTitle: 'Little Hero Adventures',
+      srOnlyHeading: false,
+      content: `
+        <div class="relative mb-5">
+          <div class="w-20 h-20 sm:w-24 sm:h-24 rounded-3xl bg-linear-to-br from-primary via-emerald-500 to-teal-400 p-1 shadow-xl shadow-primary/30 flex items-center justify-center animate-bounce">
+            <span class="text-4xl sm:text-5xl" role="img" aria-label="Rex">🦖</span>
+          </div>
+          <span class="absolute -bottom-2 -right-2 bg-amber-400 text-slate-950 font-headline font-black text-[10px] px-2.5 py-0.5 rounded-full border-2 border-slate-900 shadow-sm">
+            SIGNING IN
+          </span>
+        </div>
+        <h1 class="font-headline text-xl sm:text-2xl font-black text-white tracking-tight">
+          Completing Google Sign-In...
+        </h1>
+        <p class="text-xs sm:text-sm text-slate-400 mt-1 font-bold max-w-xs">
+          Linking your family headquarters...
+        </p>
+      `
+    });
+    attachAppShellListeners(app);
+    finalizeFocus('Little Hero Adventures');
+    return;
+  }
 
   if (((!state.isAuthenticated || !state.isHouseholdConfigured) && !isDirectPreview) || state.householdSetupStep === 'handoff') {
     const landingAuth = loadedModal('landing_auth');
@@ -384,6 +372,10 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
     landingAuth.attachLandingAuthModalListeners();
     finalizeFocus('Little Hero Adventures');
     return;
+  }
+
+  if (state.isHouseholdConfigured && state.household?.syncCode) {
+    startFamilyCalendarSync();
   }
 
   let mainContent = '';
@@ -808,22 +800,41 @@ setFallbackEscapeHandler(() => {
 });
 initModalDialogA11y();
 
-let isCloudAuthExpected = true;
-
-// Safety timeout for Stage-2 Auth Readiness Gate: ensures isAuthReady flips within 1200ms
-// even if the deferred cloud bootstrap chunk or network hangs on an unauthenticated cold visit.
-setTimeout(() => {
-  const state = store.getState();
-  if (!state.isAuthReady) {
-    state.isAuthReady = true;
-    store.notify();
-  }
-}, 1200);
-
 // Initial Listeners & Store Subscription
-initInstallPromptCapture();
+import('./pwa/installPrompt.js')
+  .then(({ initInstallPromptCapture }) => initInstallPromptCapture())
+  .catch((err) => ignoreExpectedError('pwa_install_prompt_lazy_load_failed', err));
 flushQueuedErrors();
 initTactileSoundEngine();
+let analyticsModulePromise = null;
+function loadAnalyticsModule() {
+  if (!analyticsModulePromise) {
+    analyticsModulePromise = import('./services/analyticsService.js').catch((err) => {
+      ignoreExpectedError('analytics_module_lazy_load_failed', err);
+      return null;
+    });
+  }
+  return analyticsModulePromise;
+}
+function recordAppMounted() {
+  let appMountMs = 0;
+  if (typeof window !== 'undefined') {
+    window.__LH_APP_MOUNTED__ = true;
+    if (window.__LH_STALL_TIMER__) {
+      clearTimeout(window.__LH_STALL_TIMER__);
+      window.__LH_STALL_TIMER__ = null;
+    }
+    const now = window.performance?.now?.();
+    appMountMs = Number.isFinite(now) ? Math.round(now) : 0;
+  }
+  loadAnalyticsModule().then((mod) => {
+    mod?.markAppMounted?.({ appMountMs });
+  });
+}
+loadAnalyticsModule().then((mod) => {
+  mod?.initAnalytics?.();
+  mod?.initStartupTelemetry?.();
+});
 initLazyModalEventBridges(renderApp);
 store.subscribe(handleStateUpdate);
 subscribePwaUpdate(handleStateUpdate);
@@ -844,10 +855,21 @@ window.addEventListener('online', () => {
 // Non-critical post-paint startup services (deferred out of cold-start entry chunk)
 Promise.all([
   import('./services/rewardAnimationService.js').then(({ initRewardAnimations }) => initRewardAnimations()),
-  import('./services/parentNotifyService.js').then(({ initParentNotifications }) => initParentNotifications()),
-  import('./services/analyticsService.js').then(({ initAnalytics }) => initAnalytics())
+  import('./services/parentNotifyService.js').then(({ initParentNotifications }) => initParentNotifications())
 ]).catch((err) => {
   reportError(err, { service: 'main', op: 'initDeferredServices' });
+});
+
+// Flush any coalesced localStorage write immediately on tab backgrounding/unload,
+// even if Stage-2 cloudBootstrap has not finished loading yet or the device is offline.
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') {
+    store.flushPendingLocalSave();
+  }
+});
+
+window.addEventListener('pagehide', () => {
+  store.flushPendingLocalSave();
 });
 
 // Some flows set store.state.activeView directly (sign-out, household setup, the locked
@@ -937,10 +959,12 @@ if (pendingEntryCss) {
     cancelScheduledRender();
     lastRenderedView = store.getState().activeView;
     renderApp();
+    recordAppMounted();
   });
 } else {
   entryStylesReady = true;
   renderApp();
+  recordAppMounted();
 }
 
 // Deferred catalogs (bosses, gear, furniture, learning games, workouts...) load right after
@@ -956,21 +980,20 @@ scheduleIdle(() => {
 
 // Stage 2: Post-Paint Async Cloud Bootstrap (Firebase Auth + Firestore Real-Time Sync)
 Promise.resolve().then(() => {
-  bootstrapCloudServices().then((cloud) => {
-    if (cloud && cloud.isFirebaseAvailable === false) {
-      isCloudAuthExpected = false;
-    }
-  });
+  bootstrapCloudServices();
 });
 
 // Offline support: vite-plugin-pwa service worker (see vite.config.js).
-registerServiceWorker();
+import('./pwa/registerServiceWorker.js')
+  .then(({ registerServiceWorker }) => registerServiceWorker())
+  .catch((err) => ignoreExpectedError('pwa_sw_register_lazy_load_failed', err));
 
-// Family calendar "get ready" chores (shared/calendarPrep.js), refreshed every 30 minutes.
-startFamilyCalendarSync();
-
-// Initialize client-side voice synthesis so voices are populated and ready instantly.
-warmUpVoiceEngine();
+// Family calendar "get ready" chores (shared/calendarPrep.js), refreshed every 30 minutes
+// once a household is configured with a sync code.
+const startupState = store.getState();
+if (startupState.isHouseholdConfigured && startupState.household?.syncCode) {
+  startFamilyCalendarSync();
+}
 
 // Expose Live Rex Companion Service & Firebase Storage Service on window via lazy proxies
 // so console helpers work without pulling heroAgentService or firebase/storage into cold start.

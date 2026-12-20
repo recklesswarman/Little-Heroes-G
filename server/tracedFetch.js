@@ -5,12 +5,11 @@
 import {
   getTraceContext,
   parseTraceContext,
-  structuredLog,
   truncateErrorBody,
   redactTargetUrl,
   MAX_ERROR_BODY_CHARS
 } from './traceContext.js';
-import { ignoreExpectedError } from './logger.js';
+import { ignoreExpectedError, structuredLog } from './logger.js';
 
 function normalizeHeaders(input) {
   const out = {};

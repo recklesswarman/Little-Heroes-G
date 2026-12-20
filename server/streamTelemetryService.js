@@ -1,15 +1,23 @@
 /**
  * server/streamTelemetryService.js
  *
- * Structured telemetry ingestion (POST /api/telemetry/streams), live stream health
- * reporting (GET /api/health/streams), and optional deduplicated ntfy storm alerts.
+ * Fleet-wide Firestore-backed stream telemetry hub (POST /api/telemetry/streams),
+ * dynamic stream health reporting (GET /api/health/streams), atomic multi-instance
+ * ntfy storm alert cooldown leases, and proactive daily Firestore quota warnings.
  *
- * Privacy guardrail: only allowlisted structural telemetry fields are retained or
- * logged; child names, transcripts, and household secrets are stripped.
+ * Privacy guardrail: only allowlisted structural telemetry fields are retained,
+ * persisted, or logged; child names, transcripts, and household codes are stripped.
  */
 
+import { timingSafeEqual } from 'node:crypto';
+import { DOMAIN_SUBCOLLECTIONS } from '../shared/domainSync.js';
+import { getAdminDb, getAdminAuth } from './adminFirestore.js';
 import { getGeminiLiveStreamStats } from './geminiService.js';
 import { sendNtfy, getNtfyConfig } from './ntfyService.js';
+import { logger as serverLogger } from './logger.js';
+
+export const TELEMETRY_COLLECTION = 'ops_telemetry';
+export const SUMMARY_DOC_ID = 'stream_summary';
 
 export const ALLOWED_TELEMETRY_TYPES = new Set([
   'ws_error',
@@ -17,7 +25,20 @@ export const ALLOWED_TELEMETRY_TYPES = new Set([
   'stream_error',
   'stream_stuck',
   'sync_churn_detected',
-  'stream_recovered'
+  'stream_recovered',
+  'firestore_quota_delta'
+]);
+
+export const ALLOWED_TELEMETRY_STREAMS = new Set([
+  'wallets',
+  'heroes',
+  'household',
+  'approval_requests',
+  'inventory',
+  'members',
+  ...DOMAIN_SUBCOLLECTIONS,
+  'gemini_live_ws',
+  'firestore_quota'
 ]);
 
 const HIGH_SEVERITY_ALERT_TYPES = new Set([
@@ -25,13 +46,30 @@ const HIGH_SEVERITY_ALERT_TYPES = new Set([
   'stream_stuck'
 ]);
 
+const WS_MONOTONIC_FIELDS = [
+  'totalConnections',
+  'totalClosed',
+  'totalHeartbeatTimeouts',
+  'totalPreReadyFailures',
+  'totalUpstreamErrors',
+  'totalMessagesIn',
+  'totalMessagesOut'
+];
+
+const QUOTA_WARNING_THRESHOLDS = [70, 85];
+
 const DEFAULT_MAX_BATCH_SIZE = 20;
 const DEFAULT_MAX_RECENT_EVENTS = 50;
 const DEFAULT_ALERT_COOLDOWN_MS = 5 * 60 * 1000;
-// Anyone can post telemetry and the stream name is theirs to choose, so the per-stream cooldown alone
-// can't stop a flood of pushes: cap the total per cooldown window, and the number of names counted.
+const DEFAULT_QUOTA_ALERT_COOLDOWN_MS = 24 * 60 * 60 * 1000;
+const DEFAULT_FLUSH_INTERVAL_MS = 30 * 1000;
+const DEFAULT_HEALTH_WINDOW_MS = 5 * 60 * 1000;
+const DEFAULT_DEGRADED_CHURN_THRESHOLD = 3;
+const DEFAULT_DEGRADED_STUCK_THRESHOLD = 3;
+const DEFAULT_DAILY_READ_LIMIT = 50_000;
+const DEFAULT_DAILY_WRITE_LIMIT = 20_000;
 const MAX_ALERTS_PER_WINDOW = 5;
-const MAX_TRACKED_STREAMS = 50;
+const MAX_SINGLE_QUOTA_DELTA = 100_000;
 
 function cleanShortString(value, maxLen = 64) {
   if (typeof value !== 'string') return '';
@@ -43,8 +81,60 @@ function cleanNumber(value) {
   return Number.isFinite(num) ? num : undefined;
 }
 
+function cleanNonNegativeInt(value, max = MAX_SINGLE_QUOTA_DELTA) {
+  const num = Number(value);
+  if (!Number.isFinite(num) || num <= 0) return 0;
+  return Math.min(max, Math.floor(num));
+}
+
+function utcDateKey(nowMs) {
+  return new Date(nowMs).toISOString().slice(0, 10);
+}
+
+function minuteBucketKey(nowMs) {
+  return String(Math.floor(nowMs / 60_000));
+}
+
+function safeDocIdPart(value) {
+  return String(value || '')
+    .replace(/[^A-Za-z0-9_-]/g, '_')
+    .slice(0, 96) || 'unknown';
+}
+
 /**
- * Sanitize a single incoming client telemetry event using a strict field allowlist.
+ * Linear-time Bearer token extractor (avoids polynomial regexes).
+ */
+export function readBearerToken(req) {
+  const raw = req?.headers?.authorization;
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  if (trimmed.length < 8) return '';
+  if (trimmed.slice(0, 7).toLowerCase() !== 'bearer ') return '';
+  return trimmed.slice(7).trim();
+}
+
+function tokenMatches(given, expected) {
+  if (!given || !expected) return false;
+  const a = Buffer.from(String(given));
+  const b = Buffer.from(String(expected));
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+function defaultStreamForType(type) {
+  if (typeof type === 'string' && type.startsWith('ws_')) return 'gemini_live_ws';
+  if (type === 'firestore_quota_delta') return 'firestore_quota';
+  return '';
+}
+
+function resolveRawStream(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return '';
+  const type = cleanShortString(raw.type, 40);
+  const explicit = cleanShortString(raw.stream, 48);
+  return explicit || defaultStreamForType(type);
+}
+
+/**
+ * Sanitize a single incoming client telemetry event using a strict field and stream allowlist.
  * Drops any PII/secrets (child names, transcripts, household codes, tokens).
  */
 export function sanitizeStreamTelemetryEvent(raw, nowMs = Date.now()) {
@@ -52,17 +142,26 @@ export function sanitizeStreamTelemetryEvent(raw, nowMs = Date.now()) {
   const type = cleanShortString(raw.type, 40);
   if (!ALLOWED_TELEMETRY_TYPES.has(type)) return null;
 
+  const stream = resolveRawStream(raw);
+  if (!ALLOWED_TELEMETRY_STREAMS.has(stream)) return null;
+
   const severityRaw = cleanShortString(raw.severity, 16).toLowerCase();
   const severity = (severityRaw === 'high' || severityRaw === 'warn' || severityRaw === 'info')
     ? severityRaw
-    : (HIGH_SEVERITY_ALERT_TYPES.has(type) ? 'high' : 'warn');
+    : (HIGH_SEVERITY_ALERT_TYPES.has(type) ? 'high' : (type === 'firestore_quota_delta' ? 'info' : 'warn'));
 
   const out = {
     type,
     severity,
-    stream: cleanShortString(raw.stream || (type.startsWith('ws_') ? 'gemini_live_ws' : 'unknown'), 48) || 'unknown',
+    stream,
     receivedAt: new Date(nowMs).toISOString()
   };
+
+  if (type === 'firestore_quota_delta') {
+    out.reads = cleanNonNegativeInt(raw.reads);
+    out.writes = cleanNonNegativeInt(raw.writes);
+    return out;
+  }
 
   const sessionId = cleanShortString(raw.sessionId, 64);
   if (sessionId) out.sessionId = sessionId;
@@ -98,17 +197,95 @@ export function sanitizeStreamTelemetryEvent(raw, nowMs = Date.now()) {
   return out;
 }
 
+function toPublicAnomaly(event) {
+  const { sessionId: _s, reason: _r, ...publicEvent } = event;
+  return publicEvent;
+}
+
+function parsePositiveInt(value, fallback) {
+  const n = Number(value);
+  return Number.isFinite(n) && n > 0 ? Math.floor(n) : fallback;
+}
+
+function emptyPendingDeltas() {
+  return {
+    totalEvents: 0,
+    alertsSent: 0,
+    alertsSuppressed: 0,
+    byType: {},
+    byStream: {},
+    windowBuckets: {},
+    recentAnomalies: [],
+    quotaByDate: {}
+  };
+}
+
+function createZeroWsCounters() {
+  const out = {};
+  for (const field of WS_MONOTONIC_FIELDS) out[field] = 0;
+  return out;
+}
+
 export function createStreamTelemetryService({
   getWsStats = getGeminiLiveStreamStats,
   sendNtfyImpl = sendNtfy,
   getNtfyConfigImpl = getNtfyConfig,
+  getAdminDbImpl,
+  verifyIdTokenImpl,
+  fieldValueImpl = null,
   env = process.env,
   now = () => Date.now(),
-  logger = console,
+  logger = serverLogger,
+  collectionName = TELEMETRY_COLLECTION,
   maxBatchSize = DEFAULT_MAX_BATCH_SIZE,
   maxRecentEvents = DEFAULT_MAX_RECENT_EVENTS,
-  alertCooldownMs = DEFAULT_ALERT_COOLDOWN_MS
+  alertCooldownMs = DEFAULT_ALERT_COOLDOWN_MS,
+  quotaAlertCooldownMs = DEFAULT_QUOTA_ALERT_COOLDOWN_MS,
+  flushIntervalMs = DEFAULT_FLUSH_INTERVAL_MS,
+  healthWindowMs = DEFAULT_HEALTH_WINDOW_MS,
+  degradedChurnThreshold = parsePositiveInt(env?.STREAM_HEALTH_CHURN_THRESHOLD, DEFAULT_DEGRADED_CHURN_THRESHOLD),
+  degradedStuckThreshold = parsePositiveInt(env?.STREAM_HEALTH_STUCK_THRESHOLD, DEFAULT_DEGRADED_STUCK_THRESHOLD),
+  dailyReadLimit = parsePositiveInt(env?.FIRESTORE_DAILY_READ_LIMIT, DEFAULT_DAILY_READ_LIMIT),
+  dailyWriteLimit = parsePositiveInt(env?.FIRESTORE_DAILY_WRITE_LIMIT, DEFAULT_DAILY_WRITE_LIMIT),
+  autoStartFlushTimer = true
 } = {}) {
+  const resolveDb = async () => {
+    try {
+      return typeof getAdminDbImpl === 'function'
+        ? await getAdminDbImpl(env)
+        : await getAdminDb(env);
+    } catch {
+      return null;
+    }
+  };
+
+  let cachedFieldValue = fieldValueImpl;
+  const resolveFieldValue = async () => {
+    if (cachedFieldValue) return cachedFieldValue;
+    try {
+      const mod = await import('firebase-admin/firestore');
+      cachedFieldValue = mod.FieldValue || null;
+      return cachedFieldValue;
+    } catch {
+      return null;
+    }
+  };
+
+  const verifyBearerIdToken = async (token) => {
+    if (!token) return null;
+    try {
+      if (typeof verifyIdTokenImpl === 'function') {
+        return await verifyIdTokenImpl(token);
+      }
+      const auth = await getAdminAuth(env);
+      if (!auth || typeof auth.verifyIdToken !== 'function') return null;
+      return await auth.verifyIdToken(token);
+    } catch {
+      return null;
+    }
+  };
+
+  // Process-local state (also serves as fallback when Admin Firestore is unavailable)
   let totalEvents = 0;
   let alertsSent = 0;
   let alertsSuppressed = 0;
@@ -122,92 +299,466 @@ export function createStreamTelemetryService({
   };
   const byStream = {};
   const recentAnomalies = [];
+  const localWindowBuckets = {};
+  const localQuotaByDate = {};
   const lastAlertByKey = new Map();
 
-  function maybeForwardStormAlert(event, currentNow) {
-    if (!HIGH_SEVERITY_ALERT_TYPES.has(event.type) || event.severity !== 'high') {
-      return;
+  // Unflushed delta buffer for periodic/immediate Firestore persistence
+  let pending = emptyPendingDeltas();
+  let lastFlushedWs = createZeroWsCounters();
+  let flushTimer = null;
+  let flushInFlight = null;
+
+  function logWarn(event, details = {}) {
+    if (typeof logger?.warn === 'function') {
+      if (logger === serverLogger) {
+        logger.warn(event, { component: 'stream_telemetry', event, ...details });
+      } else {
+        logger.warn(JSON.stringify({
+          ts: new Date(now()).toISOString(),
+          component: 'stream_telemetry',
+          event,
+          ...details
+        }));
+      }
     }
+  }
+
+  function ensureFlushTimer() {
+    if (!autoStartFlushTimer || flushTimer || flushIntervalMs <= 0) return;
+    flushTimer = setInterval(() => {
+      flush().catch((err) => {
+        logWarn('stream_telemetry_flush_failed', {
+          error: String(err?.message || err).slice(0, 300)
+        });
+      });
+    }, flushIntervalMs);
+    if (typeof flushTimer?.unref === 'function') {
+      flushTimer.unref();
+    }
+  }
+
+  function computeWsDeltas(currentWs) {
+    const deltas = {};
+    let hasAny = false;
+    for (const field of WS_MONOTONIC_FIELDS) {
+      const current = Number(currentWs?.[field] || 0);
+      if (!Number.isFinite(current) || current < 0) continue;
+      const prev = lastFlushedWs[field] || 0;
+      const delta = current >= prev ? current - prev : current;
+      if (delta > 0) {
+        deltas[field] = delta;
+        hasAny = true;
+      }
+    }
+    return { deltas, hasAny };
+  }
+
+  function hasPendingDeltas(wsHasDelta) {
+    return (
+      wsHasDelta ||
+      pending.totalEvents > 0 ||
+      pending.alertsSent > 0 ||
+      pending.alertsSuppressed > 0 ||
+      pending.recentAnomalies.length > 0 ||
+      Object.keys(pending.quotaByDate).length > 0
+    );
+  }
+
+  function mergePendingBack(snapshot, wsDeltas) {
+    pending.totalEvents += snapshot.totalEvents;
+    pending.alertsSent += snapshot.alertsSent;
+    pending.alertsSuppressed += snapshot.alertsSuppressed;
+    for (const [k, v] of Object.entries(snapshot.byType)) {
+      pending.byType[k] = (pending.byType[k] || 0) + v;
+    }
+    for (const [k, v] of Object.entries(snapshot.byStream)) {
+      pending.byStream[k] = (pending.byStream[k] || 0) + v;
+    }
+    for (const [bucket, counts] of Object.entries(snapshot.windowBuckets)) {
+      if (!pending.windowBuckets[bucket]) pending.windowBuckets[bucket] = {};
+      for (const [type, count] of Object.entries(counts)) {
+        pending.windowBuckets[bucket][type] = (pending.windowBuckets[bucket][type] || 0) + count;
+      }
+    }
+    if (snapshot.recentAnomalies.length > 0) {
+      pending.recentAnomalies = [...snapshot.recentAnomalies, ...pending.recentAnomalies].slice(-maxRecentEvents);
+    }
+    for (const [date, q] of Object.entries(snapshot.quotaByDate)) {
+      if (!pending.quotaByDate[date]) pending.quotaByDate[date] = { reads: 0, writes: 0 };
+      pending.quotaByDate[date].reads += q.reads;
+      pending.quotaByDate[date].writes += q.writes;
+    }
+    for (const [field, delta] of Object.entries(wsDeltas)) {
+      lastFlushedWs[field] = Math.max(0, (lastFlushedWs[field] || 0) - delta);
+    }
+  }
+
+  async function acquireCooldownLease(dedupeKey, cooldownMs, currentNow, { enforceWindowCap = false } = {}) {
+    const db = await resolveDb();
+    if (db) {
+      const leaseDocId = `cooldown_${safeDocIdPart(dedupeKey)}`;
+      const leaseRef = db.collection(collectionName).doc(leaseDocId);
+      try {
+        const result = await db.runTransaction(async (tx) => {
+          const snap = await tx.get(leaseRef);
+          const data = snap?.exists ? snap.data() : null;
+          const expiresAtMs = Number(data?.expiresAtMs || 0);
+          if (expiresAtMs > currentNow) {
+            return { acquired: false };
+          }
+          tx.set(leaseRef, {
+            key: dedupeKey,
+            acquiredAtMs: currentNow,
+            expiresAtMs: currentNow + cooldownMs,
+            updatedAt: new Date(currentNow).toISOString()
+          }, { merge: true });
+          return { acquired: true };
+        });
+        return Boolean(result?.acquired);
+      } catch (err) {
+        logWarn('cooldown_lease_tx_failed', {
+          key: dedupeKey,
+          error: cleanShortString(err?.message || String(err), 120)
+        });
+        // Fall through to in-memory dedupe on transient transaction error
+      }
+    }
+
+    const lastSent = lastAlertByKey.get(dedupeKey) || 0;
+    if (lastSent > 0 && currentNow - lastSent < cooldownMs) {
+      return false;
+    }
+    if (enforceWindowCap) {
+      for (const [key, at] of lastAlertByKey) {
+        if (currentNow - at >= cooldownMs) lastAlertByKey.delete(key);
+      }
+      if (lastAlertByKey.size >= MAX_ALERTS_PER_WINDOW) {
+        return false;
+      }
+    }
+    lastAlertByKey.set(dedupeKey, currentNow);
+    return true;
+  }
+
+  async function maybeForwardStormAlert(event, currentNow) {
+    if (!HIGH_SEVERITY_ALERT_TYPES.has(event.type) || event.severity !== 'high') {
+      return false;
+    }
+    if (String(env?.STREAM_ALERTS_NTFY ?? 'true').toLowerCase() === 'false') {
+      return false;
+    }
+    const config = getNtfyConfigImpl(env);
+    if (!config?.enabled) return false;
+
+    const dedupeKey = `${event.type}:${event.stream}`;
+    const acquired = await acquireCooldownLease(dedupeKey, alertCooldownMs, currentNow, { enforceWindowCap: true });
+    if (!acquired) {
+      alertsSuppressed += 1;
+      pending.alertsSuppressed += 1;
+      return false;
+    }
+
+    alertsSent += 1;
+    pending.alertsSent += 1;
+
+    const detail = event.type === 'sync_churn_detected'
+      ? `${event.count ?? '?'} snapshots in ${Math.round((event.windowMs || 10_000) / 1000)}s`
+      : `circuit open after ${event.retries ?? '?'} retries (${event.errorCode || 'error'})`;
+
+    try {
+      await sendNtfyImpl('stream_alert', {
+        alertType: event.type,
+        stream: event.stream,
+        detail
+      }, { config });
+      return true;
+    } catch (err) {
+      logWarn('ntfy_forward_failed', {
+        error: cleanShortString(err?.message || String(err), 120)
+      });
+      return false;
+    }
+  }
+
+  async function evaluateQuotaWarnings(dateKey, reads, writes, currentNow) {
     if (String(env?.STREAM_ALERTS_NTFY ?? 'true').toLowerCase() === 'false') {
       return;
     }
     const config = getNtfyConfigImpl(env);
     if (!config?.enabled) return;
 
-    const dedupeKey = `${event.type}:${event.stream}`;
-    const lastSent = lastAlertByKey.get(dedupeKey) || 0;
-    if (lastSent > 0 && currentNow - lastSent < alertCooldownMs) {
-      alertsSuppressed += 1;
-      return;
+    const checks = [
+      { metric: 'reads', used: reads, limit: dailyReadLimit },
+      { metric: 'writes', used: writes, limit: dailyWriteLimit }
+    ];
+
+    for (const { metric, used, limit } of checks) {
+      if (!limit || limit <= 0 || used <= 0) continue;
+      const pct = (used / limit) * 100;
+      // Trigger highest crossed threshold (or each threshold as crossed, deduplicated per threshold/day)
+      for (const threshold of QUOTA_WARNING_THRESHOLDS) {
+        if (pct < threshold) continue;
+        const dedupeKey = `firestore_quota_warning:${metric}:${threshold}:${dateKey}`;
+        const acquired = await acquireCooldownLease(dedupeKey, quotaAlertCooldownMs, currentNow);
+        if (!acquired) {
+          alertsSuppressed += 1;
+          pending.alertsSuppressed += 1;
+          continue;
+        }
+        alertsSent += 1;
+        pending.alertsSent += 1;
+        const roundedPct = Math.round(pct);
+        const title = `${roundedPct}% of daily ${metric} (${used}/${limit}, ${dateKey})`;
+        try {
+          await sendNtfyImpl('firestore_quota_warning', {
+            title,
+            metric,
+            threshold,
+            pct: roundedPct,
+            used,
+            limit,
+            date: dateKey
+          }, { config });
+        } catch (err) {
+          logWarn('ntfy_quota_warning_failed', {
+            error: cleanShortString(err?.message || String(err), 120)
+          });
+        }
+      }
     }
-
-    for (const [key, at] of lastAlertByKey) {
-      if (currentNow - at >= alertCooldownMs) lastAlertByKey.delete(key);
-    }
-    if (lastAlertByKey.size >= MAX_ALERTS_PER_WINDOW) {
-      alertsSuppressed += 1;
-      return;
-    }
-
-    lastAlertByKey.set(dedupeKey, currentNow);
-    alertsSent += 1;
-
-    const detail = event.type === 'sync_churn_detected'
-      ? `${event.count ?? '?'} snapshots in ${Math.round((event.windowMs || 10_000) / 1000)}s`
-      : `circuit open after ${event.retries ?? '?'} retries (${event.errorCode || 'error'})`;
-
-    Promise.resolve(
-      sendNtfyImpl('stream_alert', {
-        alertType: event.type,
-        stream: event.stream,
-        detail
-      }, { config })
-    ).catch((err) => {
-      logger?.warn?.(JSON.stringify({
-        ts: new Date(now()).toISOString(),
-        component: 'stream_telemetry',
-        event: 'ntfy_forward_failed',
-        error: cleanShortString(err?.message || String(err), 120)
-      }));
-    });
   }
 
-  function ingestEvents(rawEvents) {
+  async function flush() {
+    if (flushInFlight) {
+      await flushInFlight;
+    }
+    const run = (async () => {
+      const db = await resolveDb();
+      if (!db) return { flushed: false, persistence: 'memory' };
+      const FieldValue = await resolveFieldValue();
+      if (!FieldValue || typeof FieldValue.increment !== 'function') {
+        return { flushed: false, persistence: 'memory' };
+      }
+
+      const currentNow = now();
+      const currentWs = getWsStats() || {};
+      const { deltas: wsDeltas, hasAny: wsHasDelta } = computeWsDeltas(currentWs);
+      if (!hasPendingDeltas(wsHasDelta)) {
+        return { flushed: false, persistence: 'firestore' };
+      }
+
+      const snapshot = pending;
+      pending = emptyPendingDeltas();
+      for (const [field, delta] of Object.entries(wsDeltas)) {
+        lastFlushedWs[field] = (lastFlushedWs[field] || 0) + delta;
+      }
+
+      try {
+        const writes = [];
+        const hasSummaryDelta =
+          wsHasDelta ||
+          snapshot.totalEvents > 0 ||
+          snapshot.alertsSent > 0 ||
+          snapshot.alertsSuppressed > 0 ||
+          snapshot.recentAnomalies.length > 0;
+
+        if (hasSummaryDelta) {
+          const summaryPayload = {
+            updatedAt: new Date(currentNow).toISOString()
+          };
+          if (snapshot.totalEvents > 0) summaryPayload.totalEvents = FieldValue.increment(snapshot.totalEvents);
+          if (snapshot.alertsSent > 0) summaryPayload.alertsSent = FieldValue.increment(snapshot.alertsSent);
+          if (snapshot.alertsSuppressed > 0) summaryPayload.alertsSuppressed = FieldValue.increment(snapshot.alertsSuppressed);
+
+          if (Object.keys(snapshot.byType).length > 0) {
+            summaryPayload.byType = {};
+            for (const [k, v] of Object.entries(snapshot.byType)) {
+              if (v > 0) summaryPayload.byType[k] = FieldValue.increment(v);
+            }
+          }
+
+          if (Object.keys(snapshot.byStream).length > 0) {
+            summaryPayload.byStream = {};
+            for (const [k, v] of Object.entries(snapshot.byStream)) {
+              if (v > 0) summaryPayload.byStream[k] = FieldValue.increment(v);
+            }
+          }
+
+          if (Object.keys(snapshot.windowBuckets).length > 0) {
+            summaryPayload.windowBuckets = {};
+            for (const [bucket, counts] of Object.entries(snapshot.windowBuckets)) {
+              summaryPayload.windowBuckets[bucket] = {};
+              for (const [type, count] of Object.entries(counts)) {
+                if (count > 0) summaryPayload.windowBuckets[bucket][type] = FieldValue.increment(count);
+              }
+            }
+          }
+
+          if (wsHasDelta) {
+            summaryPayload.websocket = {};
+            for (const [field, delta] of Object.entries(wsDeltas)) {
+              summaryPayload.websocket[field] = FieldValue.increment(delta);
+            }
+          }
+
+          if (snapshot.recentAnomalies.length > 0 && typeof FieldValue.arrayUnion === 'function') {
+            summaryPayload.recentAnomalies = FieldValue.arrayUnion(...snapshot.recentAnomalies);
+          }
+
+          const summaryRef = db.collection(collectionName).doc(SUMMARY_DOC_ID);
+          writes.push(summaryRef.set(summaryPayload, { merge: true }));
+        }
+
+        const quotaUpdates = [];
+        for (const [dateKey, q] of Object.entries(snapshot.quotaByDate)) {
+          if (q.reads <= 0 && q.writes <= 0) continue;
+          const quotaRef = db.collection(collectionName).doc(`daily_quota_${dateKey}`);
+          const quotaPayload = {
+            date: dateKey,
+            updatedAt: new Date(currentNow).toISOString()
+          };
+          if (q.reads > 0) quotaPayload.reads = FieldValue.increment(q.reads);
+          if (q.writes > 0) quotaPayload.writes = FieldValue.increment(q.writes);
+          writes.push(quotaRef.set(quotaPayload, { merge: true }));
+          quotaUpdates.push({ dateKey, quotaRef });
+        }
+
+        await Promise.all(writes);
+
+        // Evaluate fleet-wide quota thresholds after persisting daily quota deltas
+        for (const { dateKey, quotaRef } of quotaUpdates) {
+          try {
+            const snap = await quotaRef.get();
+            const data = snap?.exists ? snap.data() : null;
+            const fleetReads = Number(data?.reads || 0);
+            const fleetWrites = Number(data?.writes || 0);
+            await evaluateQuotaWarnings(dateKey, fleetReads, fleetWrites, currentNow);
+          } catch (err) {
+            logWarn('quota_threshold_read_failed', {
+              error: cleanShortString(err?.message || String(err), 120)
+            });
+          }
+        }
+
+        return { flushed: true, persistence: 'firestore' };
+      } catch (err) {
+        mergePendingBack(snapshot, wsDeltas);
+        logWarn('telemetry_flush_failed', {
+          error: cleanShortString(err?.message || String(err), 120)
+        });
+        return { flushed: false, persistence: 'firestore', error: true };
+      }
+    })();
+
+    flushInFlight = run;
+    try {
+      return await run;
+    } finally {
+      if (flushInFlight === run) flushInFlight = null;
+    }
+  }
+
+  function pruneOldLocalBuckets(currentNow) {
+    const cutoffMin = Math.floor((currentNow - healthWindowMs * 2) / 60_000);
+    for (const key of Object.keys(localWindowBuckets)) {
+      if (Number(key) < cutoffMin) delete localWindowBuckets[key];
+    }
+  }
+
+  async function ingestEvents(rawEvents) {
+    ensureFlushTimer();
     const currentNow = now();
     const capped = rawEvents.slice(0, maxBatchSize);
     const dropped = Math.max(0, rawEvents.length - capped.length);
     const accepted = [];
+    const todayKey = utcDateKey(currentNow);
+    const bucketKey = minuteBucketKey(currentNow);
+    let hasHighSeverity = false;
+    let quotaDeltaSeen = false;
+
+    pruneOldLocalBuckets(currentNow);
 
     for (const raw of capped) {
       const clean = sanitizeStreamTelemetryEvent(raw, currentNow);
       if (!clean) continue;
 
+      accepted.push(clean);
+
+      if (clean.type === 'firestore_quota_delta') {
+        if (clean.reads > 0 || clean.writes > 0) {
+          quotaDeltaSeen = true;
+          if (!localQuotaByDate[todayKey]) localQuotaByDate[todayKey] = { reads: 0, writes: 0 };
+          localQuotaByDate[todayKey].reads += clean.reads;
+          localQuotaByDate[todayKey].writes += clean.writes;
+
+          if (!pending.quotaByDate[todayKey]) pending.quotaByDate[todayKey] = { reads: 0, writes: 0 };
+          pending.quotaByDate[todayKey].reads += clean.reads;
+          pending.quotaByDate[todayKey].writes += clean.writes;
+        }
+        continue;
+      }
+
       totalEvents += 1;
       byType[clean.type] = (byType[clean.type] || 0) + 1;
-      const streamKey = Object.hasOwn(byStream, clean.stream) || Object.keys(byStream).length < MAX_TRACKED_STREAMS
-        ? clean.stream
-        : 'other';
-      byStream[streamKey] = (byStream[streamKey] || 0) + 1;
+      byStream[clean.stream] = (byStream[clean.stream] || 0) + 1;
       recentAnomalies.push(clean);
       if (recentAnomalies.length > maxRecentEvents) {
         recentAnomalies.splice(0, recentAnomalies.length - maxRecentEvents);
       }
-      accepted.push(clean);
 
-      logger?.warn?.(JSON.stringify({
-        ts: clean.receivedAt,
-        component: 'stream_telemetry',
-        event: 'client_stream_anomaly',
-        ...clean
-      }));
+      pending.totalEvents += 1;
+      pending.byType[clean.type] = (pending.byType[clean.type] || 0) + 1;
+      pending.byStream[clean.stream] = (pending.byStream[clean.stream] || 0) + 1;
+      pending.recentAnomalies.push(toPublicAnomaly(clean));
+      if (pending.recentAnomalies.length > maxRecentEvents) {
+        pending.recentAnomalies.splice(0, pending.recentAnomalies.length - maxRecentEvents);
+      }
 
-      maybeForwardStormAlert(clean, currentNow);
+      if (HIGH_SEVERITY_ALERT_TYPES.has(clean.type)) {
+        hasHighSeverity = true;
+        if (!localWindowBuckets[bucketKey]) localWindowBuckets[bucketKey] = {};
+        localWindowBuckets[bucketKey][clean.type] = (localWindowBuckets[bucketKey][clean.type] || 0) + 1;
+
+        if (!pending.windowBuckets[bucketKey]) pending.windowBuckets[bucketKey] = {};
+        pending.windowBuckets[bucketKey][clean.type] = (pending.windowBuckets[bucketKey][clean.type] || 0) + 1;
+      }
+
+      logWarn('client_stream_anomaly', clean);
+      await maybeForwardStormAlert(clean, currentNow);
+    }
+
+    if (quotaDeltaSeen) {
+      const db = await resolveDb();
+      if (!db) {
+        const q = localQuotaByDate[todayKey] || { reads: 0, writes: 0 };
+        await evaluateQuotaWarnings(todayKey, q.reads, q.writes, currentNow);
+      } else {
+        // Flush immediately if local or pending quota delta is large enough to matter for thresholds
+        const localQ = localQuotaByDate[todayKey] || { reads: 0, writes: 0 };
+        const readPct = dailyReadLimit > 0 ? (localQ.reads / dailyReadLimit) * 100 : 0;
+        const writePct = dailyWriteLimit > 0 ? (localQ.writes / dailyWriteLimit) * 100 : 0;
+        if (readPct >= 70 || writePct >= 70 || hasHighSeverity) {
+          await flush();
+        }
+      }
+    } else if (hasHighSeverity) {
+      await flush();
     }
 
     return { accepted: accepted.length, dropped };
   }
 
-  function handleIngest(req, res) {
+  async function handleIngest(req, res) {
+    const token = readBearerToken(req);
+    if (!token) {
+      return res.status(401).json({ ok: false, error: 'Authentication required.' });
+    }
+    const decoded = await verifyBearerIdToken(token);
+    if (!decoded) {
+      return res.status(401).json({ ok: false, error: 'Invalid or expired authentication token.' });
+    }
+
     const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : null;
     if (!body || !Array.isArray(body.events)) {
       return res.status(400).json({ ok: false, error: 'Expected JSON body with an events array.' });
@@ -215,42 +766,231 @@ export function createStreamTelemetryService({
     if (body.events.length === 0) {
       return res.status(200).json({ ok: true, accepted: 0, dropped: 0 });
     }
-    const result = ingestEvents(body.events);
+
+    const capped = body.events.slice(0, maxBatchSize);
+    for (const raw of capped) {
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+        return res.status(400).json({ ok: false, error: 'Invalid telemetry event payload.' });
+      }
+      const stream = resolveRawStream(raw);
+      if (!ALLOWED_TELEMETRY_STREAMS.has(stream)) {
+        return res.status(400).json({ ok: false, error: 'Non-allowlisted stream name.' });
+      }
+    }
+
+    const result = await ingestEvents(body.events);
     return res.status(202).json({ ok: true, ...result });
   }
 
-  function getHealthSnapshot() {
+  function sumWindowBuckets(bucketsMap, currentNow) {
+    const cutoffMin = Math.floor((currentNow - healthWindowMs) / 60_000);
+    let activeChurn = 0;
+    let activeStuck = 0;
+    if (bucketsMap && typeof bucketsMap === 'object') {
+      for (const [bucketKey, counts] of Object.entries(bucketsMap)) {
+        const minuteNum = Number(bucketKey);
+        if (!Number.isFinite(minuteNum) || minuteNum < cutoffMin) continue;
+        if (counts && typeof counts === 'object') {
+          activeChurn += Number(counts.sync_churn_detected || 0);
+          activeStuck += Number(counts.stream_stuck || 0);
+        }
+      }
+    }
     return {
-      ok: true,
-      timestamp: new Date(now()).toISOString(),
-      websocket: getWsStats(),
+      windowMs: healthWindowMs,
+      sync_churn_detected: activeChurn,
+      stream_stuck: activeStuck,
+      totalHighSeverity: activeChurn + activeStuck
+    };
+  }
+
+  async function getHealthSnapshot() {
+    const currentNow = now();
+    const todayKey = utcDateKey(currentNow);
+    const liveWs = getWsStats() || {};
+    const db = await resolveDb();
+
+    let persistence = 'memory';
+    let fleetTotalEvents = totalEvents;
+    let fleetAlertsSent = alertsSent;
+    let fleetAlertsSuppressed = alertsSuppressed;
+    let fleetByType = { ...byType };
+    let fleetByStream = { ...byStream };
+    let fleetRecent = recentAnomalies.slice(-20).map(toPublicAnomaly);
+    let fleetWs = { ...liveWs };
+    let activeWindow = sumWindowBuckets(localWindowBuckets, currentNow);
+    let reads = Number(localQuotaByDate[todayKey]?.reads || 0);
+    let writes = Number(localQuotaByDate[todayKey]?.writes || 0);
+
+    if (db) {
+      try {
+        const [summarySnap, quotaSnap] = await Promise.all([
+          db.collection(collectionName).doc(SUMMARY_DOC_ID).get(),
+          db.collection(collectionName).doc(`daily_quota_${todayKey}`).get()
+        ]);
+        persistence = 'firestore';
+
+        const summaryData = summarySnap?.exists ? summarySnap.data() : {};
+        const quotaData = quotaSnap?.exists ? quotaSnap.data() : {};
+
+        fleetTotalEvents = Number(summaryData?.totalEvents || 0) + pending.totalEvents;
+        fleetAlertsSent = Number(summaryData?.alertsSent || 0) + pending.alertsSent;
+        fleetAlertsSuppressed = Number(summaryData?.alertsSuppressed || 0) + pending.alertsSuppressed;
+
+        fleetByType = {
+          sync_churn_detected: 0,
+          stream_stuck: 0,
+          ws_abnormal_close: 0,
+          ws_error: 0,
+          stream_error: 0,
+          stream_recovered: 0
+        };
+        for (const [k, v] of Object.entries(summaryData?.byType || {})) {
+          fleetByType[k] = (fleetByType[k] || 0) + Number(v || 0);
+        }
+        for (const [k, v] of Object.entries(pending.byType)) {
+          fleetByType[k] = (fleetByType[k] || 0) + Number(v || 0);
+        }
+
+        fleetByStream = {};
+        for (const [k, v] of Object.entries(summaryData?.byStream || {})) {
+          fleetByStream[k] = (fleetByStream[k] || 0) + Number(v || 0);
+        }
+        for (const [k, v] of Object.entries(pending.byStream)) {
+          fleetByStream[k] = (fleetByStream[k] || 0) + Number(v || 0);
+        }
+
+        const mergedBuckets = {};
+        for (const [b, counts] of Object.entries(summaryData?.windowBuckets || {})) {
+          mergedBuckets[b] = { ...(counts || {}) };
+        }
+        for (const [b, counts] of Object.entries(pending.windowBuckets)) {
+          if (!mergedBuckets[b]) mergedBuckets[b] = {};
+          for (const [t, c] of Object.entries(counts || {})) {
+            mergedBuckets[b][t] = Number(mergedBuckets[b][t] || 0) + Number(c || 0);
+          }
+        }
+        activeWindow = sumWindowBuckets(mergedBuckets, currentNow);
+
+        const remoteRecent = Array.isArray(summaryData?.recentAnomalies) ? summaryData.recentAnomalies : [];
+        fleetRecent = [...remoteRecent, ...pending.recentAnomalies]
+          .slice(-20)
+          .map(toPublicAnomaly);
+
+        const { deltas: unflushedWs } = computeWsDeltas(liveWs);
+        fleetWs = {
+          available: liveWs.available,
+          activeConnections: Number(liveWs.activeConnections || 0)
+        };
+        for (const field of WS_MONOTONIC_FIELDS) {
+          fleetWs[field] = Number(summaryData?.websocket?.[field] || 0) + Number(unflushedWs[field] || 0);
+        }
+
+        const pendingQuota = pending.quotaByDate[todayKey] || { reads: 0, writes: 0 };
+        reads = Number(quotaData?.reads || 0) + pendingQuota.reads;
+        writes = Number(quotaData?.writes || 0) + pendingQuota.writes;
+      } catch (err) {
+        logWarn('health_firestore_read_failed', {
+          error: cleanShortString(err?.message || String(err), 120)
+        });
+      }
+    }
+
+    const readPct = dailyReadLimit > 0 ? Math.round((reads / dailyReadLimit) * 1000) / 10 : 0;
+    const writePct = dailyWriteLimit > 0 ? Math.round((writes / dailyWriteLimit) * 1000) / 10 : 0;
+    const maxQuotaPct = Math.max(readPct, writePct);
+    const quotaStatus = maxQuotaPct >= 100
+      ? 'exhausted'
+      : maxQuotaPct >= 85
+        ? 'critical'
+        : maxQuotaPct >= 70
+          ? 'warning'
+          : 'ok';
+
+    const degradedReasons = [];
+    if (fleetWs.available === false) degradedReasons.push('websocket_unavailable');
+    if (activeWindow.sync_churn_detected >= degradedChurnThreshold) degradedReasons.push('active_sync_churn');
+    if (activeWindow.stream_stuck >= degradedStuckThreshold) degradedReasons.push('active_stream_stuck');
+    if (quotaStatus === 'exhausted') degradedReasons.push('firestore_quota_exhausted');
+
+    const ok = degradedReasons.length === 0;
+    const status = ok ? (quotaStatus === 'warning' || quotaStatus === 'critical' ? 'warning' : 'ok') : 'degraded';
+
+    return {
+      ok,
+      status,
+      degradedReasons,
+      persistence,
+      timestamp: new Date(currentNow).toISOString(),
+      websocket: fleetWs,
       anomalies: {
-        total: totalEvents,
-        byType: { ...byType },
-        byStream: { ...byStream },
-        recentCount: recentAnomalies.length,
-        // This endpoint is public: session ids and free-text reasons stay in the server log.
-        recent: recentAnomalies.slice(-20).map(({ sessionId, reason, ...event }) => event)
+        total: fleetTotalEvents,
+        byType: fleetByType,
+        byStream: fleetByStream,
+        activeWindow,
+        recentCount: fleetRecent.length,
+        recent: fleetRecent
       },
       alerts: {
-        sent: alertsSent,
-        suppressed: alertsSuppressed
+        sent: fleetAlertsSent,
+        suppressed: fleetAlertsSuppressed
+      },
+      quota: {
+        date: todayKey,
+        reads,
+        writes,
+        readLimit: dailyReadLimit,
+        writeLimit: dailyWriteLimit,
+        readPct,
+        writePct,
+        status: quotaStatus
       }
     };
   }
 
-  function handleHealth(req, res) {
-    return res.status(200).json(getHealthSnapshot());
+  function isOperatorAuthorized(req) {
+    const expected = String(env?.TELEMETRY_HEALTH_TOKEN || env?.STREAM_HEALTH_TOKEN || '').trim();
+    if (!expected) return false;
+    const given = readBearerToken(req);
+    return tokenMatches(given, expected);
+  }
+
+  async function handleHealth(req, res) {
+    res.setHeader?.('Cache-Control', 'no-store');
+    const snapshot = await getHealthSnapshot();
+    const httpStatus = snapshot.ok ? 200 : 503;
+
+    if (!isOperatorAuthorized(req)) {
+      return res.status(httpStatus).json({
+        ok: snapshot.ok,
+        status: snapshot.status,
+        timestamp: snapshot.timestamp
+      });
+    }
+
+    return res.status(httpStatus).json(snapshot);
+  }
+
+  function stop() {
+    if (flushTimer) {
+      clearInterval(flushTimer);
+      flushTimer = null;
+    }
   }
 
   function reset() {
+    stop();
     totalEvents = 0;
     alertsSent = 0;
     alertsSuppressed = 0;
     for (const key of Object.keys(byType)) byType[key] = 0;
     for (const key of Object.keys(byStream)) delete byStream[key];
     recentAnomalies.length = 0;
+    for (const key of Object.keys(localWindowBuckets)) delete localWindowBuckets[key];
+    for (const key of Object.keys(localQuotaByDate)) delete localQuotaByDate[key];
     lastAlertByKey.clear();
+    pending = emptyPendingDeltas();
+    lastFlushedWs = createZeroWsCounters();
   }
 
   return {
@@ -258,6 +998,8 @@ export function createStreamTelemetryService({
     handleIngest,
     handleHealth,
     getHealthSnapshot,
+    flush,
+    stop,
     reset
   };
 }
