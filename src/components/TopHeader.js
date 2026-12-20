@@ -15,6 +15,9 @@ let syncStatusPopoverOpen = false;
 let syncRetryInFlight = false;
 let syncRetryNotice = '';
 let outsideClickHandler = null;
+let popoverKeydownHandler = null;
+let shouldFocusSyncPopoverOnRender = false;
+let shouldRestoreSyncPillFocusOnRender = false;
 
 /** Short build id for the header badge, e.g. 'v1.0.0-6f8c88f' -> '6f8c88f'. */
 export function getBuildLabel(raw = (typeof window !== 'undefined' ? window.__LITTLE_HEROES_VERSION__ : '')) {
@@ -101,20 +104,25 @@ export function isSyncStatusPopoverOpen() {
   return syncStatusPopoverOpen;
 }
 
-export function setSyncStatusPopoverOpen(open, { notify = true } = {}) {
+export function setSyncStatusPopoverOpen(open, { notify = true, restoreFocus = false } = {}) {
   const next = Boolean(open);
   if (syncStatusPopoverOpen === next) return;
   syncStatusPopoverOpen = next;
-  if (!next) {
+  if (next) {
+    shouldFocusSyncPopoverOnRender = true;
+    shouldRestoreSyncPillFocusOnRender = false;
+  } else {
     syncRetryNotice = '';
+    shouldFocusSyncPopoverOnRender = false;
+    shouldRestoreSyncPillFocusOnRender = Boolean(restoreFocus);
   }
   if (notify && typeof store.notify === 'function') {
     store.notify();
   }
 }
 
-export function closeSyncStatusPopover(options) {
-  setSyncStatusPopoverOpen(false, options);
+export function closeSyncStatusPopover({ notify = true, restoreFocus = true } = {}) {
+  setSyncStatusPopoverOpen(false, { notify, restoreFocus });
 }
 
 function detachOutsideClickListener() {
@@ -122,6 +130,10 @@ function detachOutsideClickListener() {
     document.removeEventListener('click', outsideClickHandler);
   }
   outsideClickHandler = null;
+  if (popoverKeydownHandler && typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+    document.removeEventListener('keydown', popoverKeydownHandler);
+  }
+  popoverKeydownHandler = null;
 }
 
 export const COMPANION_HEADER_MIN_WIDTH = 428;
@@ -164,10 +176,7 @@ export function renderNarrowCompanionStrip(state, isFirstQuest, { narrow = isNar
   `;
 }
 
-export function renderTopHeader({ viewportWidth } = {}) {
-  const narrow = isNarrowCompanionViewport(viewportWidth);
-  const state = store.getState();
-  const hero = state.selectedHero;
+function getHeaderUtilityState() {
   const isMuted = Sound.isMuted();
   // Calm Motion is a per-device setting (src/utils/reducedMotion.js): OS default, toggle overrides.
   const isCalmMotion = prefersReducedMotion();
@@ -177,13 +186,6 @@ export function renderTopHeader({ viewportWidth } = {}) {
     : isCalmMotion
       ? 'Calm Motion is on for this device. Tap to turn animations back on'
       : 'Calm Motion: tap to pause moving decorations on this device';
-  const avatarUrl = safeImageUrl(hero.avatar, KID_AVATARS[0].url);
-  const isFirstQuest = typeof store.isOnboardingFirstQuest === 'function' ? store.isOnboardingFirstQuest() : false;
-  const pointsDisplay = getGoldPointsDisplay(hero);
-  const coinsVal = walletService.isLegacyLedger()
-    ? (Number(hero.coins) || 0)
-    : walletService.balanceOf(hero.id, CURRENCIES.HABIT_TOKENS, null, hero);
-  const coinsDisplay = coinsVal === null ? '…' : coinsVal.toLocaleString();
   const shellStatus = getShellSyncStatus();
 
   if (!shellStatus && syncStatusPopoverOpen) {
@@ -191,6 +193,10 @@ export function renderTopHeader({ viewportWidth } = {}) {
     syncRetryNotice = '';
   }
 
+  return { isMuted, isCalmMotion, motionTitle, shellStatus };
+}
+
+function renderSyncStatusControls(shellStatus, { pillMinHeightClass = 'min-h-[36px]' } = {}) {
   const statusPillHtml = shellStatus
     ? `
         <button
@@ -200,7 +206,7 @@ export function renderTopHeader({ viewportWidth } = {}) {
           aria-expanded="${syncStatusPopoverOpen ? 'true' : 'false'}"
           aria-controls="shell-sync-status-popover"
           title="${escapeHtml(shellStatus.title)}"
-          class="flex items-center gap-1.5 bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/40 text-amber-300 rounded-full px-2 sm:px-3 py-1.5 min-h-[36px] text-[11px] sm:text-xs font-bold whitespace-nowrap transition-colors cursor-pointer shrink-0"
+          class="flex items-center gap-1.5 bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/40 text-amber-300 rounded-full px-2.5 sm:px-3 py-1.5 ${pillMinHeightClass} text-[11px] sm:text-xs font-bold whitespace-nowrap transition-colors cursor-pointer shrink-0"
         >
           ${renderIcon(shellStatus.icon, { className: `text-sm text-amber-400 shrink-0 ${shellStatus.kind === 'reconnecting' ? 'animate-spin' : ''}` })}
           <span class="hidden md:inline">${escapeHtml(shellStatus.pillLabel)}</span>
@@ -214,7 +220,8 @@ export function renderTopHeader({ viewportWidth } = {}) {
       <div
         id="shell-sync-status-popover"
         role="dialog"
-        aria-label="Sync status"
+        aria-labelledby="shell-sync-status-popover-title"
+        tabindex="-1"
         class="fixed top-[72px] sm:top-[80px] md:top-[88px] right-3 sm:right-6 z-50 w-80 max-w-[calc(100vw-1.5rem)] bg-surface-container/95 backdrop-blur-md border border-amber-500/40 rounded-2xl p-4 shadow-2xl shadow-black/60 font-body"
       >
         <div class="flex items-start justify-between gap-2">
@@ -222,7 +229,7 @@ export function renderTopHeader({ viewportWidth } = {}) {
             <span class="w-8 h-8 rounded-xl bg-amber-500/15 border border-amber-500/35 flex items-center justify-center text-amber-400 shrink-0">
               ${renderIcon(shellStatus.icon, { className: 'text-base' })}
             </span>
-            <h2 class="font-headline text-sm font-black text-on-surface leading-tight">${escapeHtml(shellStatus.title)}</h2>
+            <h2 id="shell-sync-status-popover-title" class="font-headline text-sm font-black text-on-surface leading-tight">${escapeHtml(shellStatus.title)}</h2>
           </div>
           <button
             type="button"
@@ -261,6 +268,120 @@ export function renderTopHeader({ viewportWidth } = {}) {
       </div>
     `
     : '';
+
+  return { statusPillHtml, statusPopoverHtml };
+}
+
+export function renderParentTopHeader() {
+  const state = store.getState();
+  const activeView = state.activeView;
+  const isStudioActive = activeView === 'parent_studio';
+  const isPortalActive = !isStudioActive;
+  const householdName = state.household?.name || 'Hero Family';
+  const syncCode = state.household?.syncCode || '';
+  const householdSubtitle = syncCode
+    ? `${householdName} • ${syncCode}`
+    : `${householdName} • Not linked yet`;
+  const titleText = isStudioActive ? '3D Studio' : 'Parent Admin Portal';
+  const badgeIcon = isStudioActive ? 'auto_awesome' : 'shield_person';
+
+  const { isMuted, isCalmMotion, motionTitle, shellStatus } = getHeaderUtilityState();
+  const { statusPillHtml, statusPopoverHtml } = renderSyncStatusControls(shellStatus, {
+    pillMinHeightClass: 'min-h-[44px]'
+  });
+
+  return `
+    <header id="parent-mode-header" class="app-parent-header sticky top-0 z-40 w-full max-w-full bg-surface/95 backdrop-blur-md border-b border-surface-container-highest px-3 sm:px-6 py-2.5 select-none">
+      <div class="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2.5 sm:gap-4 min-w-0">
+        <!-- Left: Parent Mode badge, title, and household subtitle -->
+        <div class="flex items-center gap-3 min-w-0">
+          <div class="w-10 h-10 rounded-full bg-secondary text-on-secondary flex items-center justify-center shadow-sm shrink-0">
+            ${renderIcon(badgeIcon, { className: 'text-xl', filled: true })}
+          </div>
+          <div class="min-w-0">
+            <p id="parent-mode-title" class="font-headline text-base sm:text-lg font-black tracking-tight text-secondary leading-tight truncate">${escapeHtml(titleText)}</p>
+            <p id="parent-mode-household" class="text-xs text-on-surface-variant font-semibold truncate">${escapeHtml(householdSubtitle)}</p>
+          </div>
+        </div>
+
+        <!-- Center: Parent Portal / 3D Studio segmented switcher -->
+        <nav aria-label="Parent Mode Switcher" class="flex items-center p-1 rounded-full bg-surface-container border border-surface-container-highest gap-1 shrink-0">
+          <button
+            id="parent-mode-portal-btn"
+            type="button"
+            ${isPortalActive ? 'aria-current="page"' : ''}
+            class="px-3.5 sm:px-4 py-2 rounded-full font-headline text-xs sm:text-sm font-black transition-colors min-h-[44px] flex items-center justify-center whitespace-nowrap cursor-pointer ${
+              isPortalActive
+                ? 'bg-secondary text-on-secondary shadow-sm'
+                : 'text-on-surface-variant hover:text-on-surface'
+            }"
+          >
+            <span>Parent Portal</span>
+          </button>
+          <button
+            id="parent-mode-studio-btn"
+            type="button"
+            ${isStudioActive ? 'aria-current="page"' : ''}
+            class="px-3.5 sm:px-4 py-2 rounded-full font-headline text-xs sm:text-sm font-black transition-colors min-h-[44px] flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer ${
+              isStudioActive
+                ? 'bg-secondary text-on-secondary shadow-sm'
+                : 'text-on-surface-variant hover:text-on-surface'
+            }"
+          >
+            ${renderIcon('auto_awesome', { className: `text-base ${isStudioActive ? 'text-on-secondary' : 'text-secondary'}`, filled: isStudioActive })}
+            <span>3D Studio</span>
+          </button>
+        </nav>
+
+        <!-- Right: Sync Status, Calm Motion, Sound, and Lock & Exit to Kids -->
+        <div class="flex items-center gap-2 flex-wrap shrink-0">
+          ${statusPillHtml}
+          ${renderToggleButton({
+            id: 'header-motion-btn',
+            pressed: isCalmMotion,
+            title: motionTitle,
+            ariaLabel: 'Calm Motion',
+            className: `bg-surface-container text-on-surface-variant rounded-full w-11 h-11 min-w-[44px] min-h-[44px] border ${isCalmMotion ? 'border-primary/60' : 'border-surface-container-highest'} hover:bg-surface-bright active:scale-95 flex items-center justify-center transition-all shrink-0 cursor-pointer`,
+            content: renderIcon(isCalmMotion ? 'motion_photos_off' : 'animation', { className: `text-lg ${isCalmMotion ? 'text-primary' : 'text-tertiary'}`, filled: true })
+          })}
+          ${renderToggleButton({
+            id: 'header-sound-btn',
+            role: 'switch',
+            checked: !isMuted,
+            title: 'Toggle Sound FX',
+            ariaLabel: 'Toggle Sound',
+            className: 'bg-surface-container text-on-surface-variant rounded-full w-11 h-11 min-w-[44px] min-h-[44px] border border-surface-container-highest hover:bg-surface-bright active:scale-95 flex items-center justify-center transition-all shrink-0 cursor-pointer',
+            content: renderIcon(isMuted ? 'volume_off' : 'volume_up', { className: `text-lg ${isMuted ? 'text-error' : 'text-primary'}`, filled: true })
+          })}
+          <button
+            id="parent-mode-lock-exit-btn"
+            type="button"
+            title="Lock Parent Dashboard and return to Kid Mode"
+            class="px-4 py-2 rounded-full bg-error/20 hover:bg-error/30 text-error border border-error/50 font-headline text-xs sm:text-sm font-black flex items-center gap-2 transition-colors active:scale-95 min-h-[44px] whitespace-nowrap cursor-pointer"
+          >
+            ${renderIcon('lock', { className: 'text-base' })}
+            <span>Lock &amp; Exit to Kids</span>
+          </button>
+        </div>
+      </div>
+    </header>
+    ${statusPopoverHtml}
+  `;
+}
+
+export function renderTopHeader({ viewportWidth } = {}) {
+  const narrow = isNarrowCompanionViewport(viewportWidth);
+  const state = store.getState();
+  const hero = state.selectedHero;
+  const { isMuted, isCalmMotion, motionTitle, shellStatus } = getHeaderUtilityState();
+  const avatarUrl = safeImageUrl(hero.avatar, KID_AVATARS[0].url);
+  const isFirstQuest = typeof store.isOnboardingFirstQuest === 'function' ? store.isOnboardingFirstQuest() : false;
+  const pointsDisplay = getGoldPointsDisplay(hero);
+  const coinsVal = walletService.isLegacyLedger()
+    ? (Number(hero.coins) || 0)
+    : walletService.balanceOf(hero.id, CURRENCIES.HABIT_TOKENS, null, hero);
+  const coinsDisplay = coinsVal === null ? '…' : coinsVal.toLocaleString();
+  const { statusPillHtml, statusPopoverHtml } = renderSyncStatusControls(shellStatus);
 
   const activeNavTarget = getActiveNavTarget(state.activeView);
   const activeHeaderId = activeNavTarget?.region === 'header' ? activeNavTarget.id : null;
@@ -381,48 +502,7 @@ export function renderTopHeader({ viewportWidth } = {}) {
   `;
 }
 
-export function attachTopHeaderListeners() {
-  detachOutsideClickListener();
-  const isGuestPreview = () => isGuestPreviewSession(store.getState());
-
-  const profileBtn = document.getElementById('header-profile-btn');
-  if (profileBtn) {
-    profileBtn.addEventListener('click', () => {
-      if (isGuestPreview()) {
-        Sound.click();
-        store.openPreviewSignUpPrompt('Hero Profiles');
-        return;
-      }
-      store.navigate('profile');
-    });
-  }
-
-  const heroHQBtn = document.getElementById('header-hero-hq-btn');
-  if (heroHQBtn) {
-    heroHQBtn.addEventListener('click', () => {
-      if (isGuestPreview()) {
-        Sound.click();
-        store.openPreviewSignUpPrompt('Hero HQ');
-        return;
-      }
-      Sound.whoosh();
-      store.navigate('hero_hq');
-    });
-  }
-
-  const bedtimeBtn = document.getElementById('header-bedtime-btn');
-  if (bedtimeBtn) {
-    bedtimeBtn.addEventListener('click', () => {
-      if (isGuestPreview()) {
-        Sound.click();
-        store.openPreviewSignUpPrompt('Bedtime Sanctuary');
-        return;
-      }
-      Sound.bloop();
-      store.navigate('bedtime_sanctuary');
-    });
-  }
-
+function attachSharedHeaderUtilityListeners() {
   const statusPillBtn = document.getElementById('header-sync-status-pill');
   if (statusPillBtn) {
     statusPillBtn.addEventListener('click', (e) => {
@@ -482,9 +562,28 @@ export function attachTopHeaderListeners() {
       const popoverEl = document.getElementById('shell-sync-status-popover');
       const pillEl = document.getElementById('header-sync-status-pill');
       if (popoverEl?.contains?.(target) || pillEl?.contains?.(target)) return;
-      closeSyncStatusPopover();
+      closeSyncStatusPopover({ restoreFocus: false });
     };
     document.addEventListener('click', outsideClickHandler);
+
+    popoverKeydownHandler = (event) => {
+      if (event?.key !== 'Escape') return;
+      if (!syncStatusPopoverOpen) return;
+      event.preventDefault?.();
+      closeSyncStatusPopover({ restoreFocus: true });
+    };
+    document.addEventListener('keydown', popoverKeydownHandler);
+
+    if (shouldFocusSyncPopoverOnRender) {
+      shouldFocusSyncPopoverOnRender = false;
+      const focusTarget =
+        document.getElementById('shell-sync-popover-close-btn') ||
+        document.getElementById('shell-sync-status-popover');
+      focusTarget?.focus?.();
+    }
+  } else if (!syncStatusPopoverOpen && shouldRestoreSyncPillFocusOnRender && typeof document !== 'undefined') {
+    shouldRestoreSyncPillFocusOnRender = false;
+    document.getElementById('header-sync-status-pill')?.focus?.();
   }
 
   const motionBtn = document.getElementById('header-motion-btn');
@@ -507,6 +606,82 @@ export function attachTopHeaderListeners() {
       store.saveState();
     });
   }
+}
+
+export function attachParentTopHeaderListeners() {
+  detachOutsideClickListener();
+  attachSharedHeaderUtilityListeners();
+
+  const portalBtn = document.getElementById('parent-mode-portal-btn');
+  if (portalBtn) {
+    portalBtn.addEventListener('click', () => {
+      if (store.getState().activeView === 'parent_portal') return;
+      Sound.click();
+      store.navigate('parent_portal');
+    });
+  }
+
+  const studioBtn = document.getElementById('parent-mode-studio-btn');
+  if (studioBtn) {
+    studioBtn.addEventListener('click', () => {
+      if (store.getState().activeView === 'parent_studio') return;
+      Sound.click();
+      store.navigate('parent_studio');
+    });
+  }
+
+  const lockExitBtn = document.getElementById('parent-mode-lock-exit-btn');
+  if (lockExitBtn) {
+    lockExitBtn.addEventListener('click', () => {
+      Sound.click();
+      store.lockParentSession();
+    });
+  }
+}
+
+export function attachTopHeaderListeners() {
+  detachOutsideClickListener();
+  const isGuestPreview = () => isGuestPreviewSession(store.getState());
+
+  const profileBtn = document.getElementById('header-profile-btn');
+  if (profileBtn) {
+    profileBtn.addEventListener('click', () => {
+      if (isGuestPreview()) {
+        Sound.click();
+        store.openPreviewSignUpPrompt('Hero Profiles');
+        return;
+      }
+      store.navigate('profile');
+    });
+  }
+
+  const heroHQBtn = document.getElementById('header-hero-hq-btn');
+  if (heroHQBtn) {
+    heroHQBtn.addEventListener('click', () => {
+      if (isGuestPreview()) {
+        Sound.click();
+        store.openPreviewSignUpPrompt('Hero HQ');
+        return;
+      }
+      Sound.whoosh();
+      store.navigate('hero_hq');
+    });
+  }
+
+  const bedtimeBtn = document.getElementById('header-bedtime-btn');
+  if (bedtimeBtn) {
+    bedtimeBtn.addEventListener('click', () => {
+      if (isGuestPreview()) {
+        Sound.click();
+        store.openPreviewSignUpPrompt('Bedtime Sanctuary');
+        return;
+      }
+      Sound.bloop();
+      store.navigate('bedtime_sanctuary');
+    });
+  }
+
+  attachSharedHeaderUtilityListeners();
 
   const lockBtn = document.getElementById('header-lock-btn');
   if (lockBtn) {

@@ -22,6 +22,7 @@ import { renderIcon } from '../utils/icon.js';
 export function renderPermissionPrimerCard({
   mode = 'primer',
   id = '',
+  titleId = '',
   title = '',
   description = '',
   steps = [],
@@ -33,6 +34,7 @@ export function renderPermissionPrimerCard({
 } = {}) {
   const isRecovery = mode !== 'primer';
   const safeId = id ? `id="${escapeHtml(id)}"` : '';
+  const safeTitleId = titleId ? `id="${escapeHtml(titleId)}"` : '';
   const safeTitle = escapeHtml(title);
   const safeDescription = description ? escapeHtml(description) : '';
   const safeSteps = Array.isArray(steps) ? steps.filter(Boolean).map((s) => escapeHtml(s)) : [];
@@ -114,7 +116,7 @@ export function renderPermissionPrimerCard({
   return `
     <section ${safeId} data-permission-mode="${escapeHtml(mode)}" class="w-full rounded-2xl bg-slate-800/85 border border-emerald-500/35 ${compact ? 'p-3.5' : 'p-5'} flex flex-col items-center text-center shadow-lg">
       ${renderBadge()}
-      <h2 class="text-white font-headline font-bold ${compact ? 'text-sm mb-1.5' : 'text-base mb-2'} tracking-tight">
+      <h2 ${safeTitleId} class="text-white font-headline font-bold ${compact ? 'text-sm mb-1.5' : 'text-base mb-2'} tracking-tight">
         ${safeTitle}
       </h2>
       ${safeDescription ? `

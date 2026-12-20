@@ -22,6 +22,7 @@ import * as firestoreMod from 'firebase/firestore';
 import { db, isFirebaseAvailable } from '../config/firebase.js';
 import { reportError, ignoreExpectedError } from './telemetryService.js';
 import { streamLifecycleMonitor } from './streamLifecycleMonitor.js';
+import { walletService } from './walletService.js';
 import {
   DOMAIN_SYNC_MODE_FIELD,
   DOMAIN_SYNC_MODE_SPLIT,
@@ -48,12 +49,15 @@ export const LAZY_DOMAIN_SUBCOLLECTIONS = new Set(['bedtime_stories']);
 // ---------------------------------------------------------------------------------------
 // Live sync
 
+export const CORE_BOOT_DOMAINS = Object.freeze(['tasks', 'habits']);
+
 let _code = null;
 let _db = null;
 let _fs = firestoreMod;
 let _retryDelayMs = null;
 let _generation = 0;
 const _unsubs = Object.fromEntries(DOMAIN_SUBCOLLECTIONS.map((d) => [d, null]));
+const _requestedDomains = new Set();
 let _active = false;
 let _getState = null;
 const _seen = Object.fromEntries(DOMAIN_SUBCOLLECTIONS.map((d) => [d, false]));
@@ -64,6 +68,29 @@ let _writing = Promise.resolve();
 
 export function isDomainSyncActive() {
   return _active;
+}
+
+export function isDomainAttached(sub) {
+  return Boolean(_active && _unsubs[sub]);
+}
+
+/** Demand-gate helper: attach a deferred subcollection listener when its view opens. */
+export function ensureDomain(sub) {
+  if (!sub || !(sub in DOMAIN_STATE_KEYS)) return false;
+  _requestedDomains.add(sub);
+  if (!_active || !_db || !_code) return false;
+  if (_unsubs[sub]) return true;
+  _attach(sub, _generation);
+  return Boolean(_unsubs[sub]);
+}
+
+export function ensureDomains(subs = []) {
+  if (!Array.isArray(subs)) return false;
+  let attached = false;
+  for (const sub of subs) {
+    if (ensureDomain(sub)) attached = true;
+  }
+  return attached;
 }
 
 /** fn({ domain, stateKey, items, hasLocalPending }) runs with the merged list when a snapshot arrives. */
@@ -126,10 +153,16 @@ function _attach(sub, gen = _generation) {
  * Start listening to a split household's lists.
  * @param getState  () => the store state, read when a snapshot arrives
  */
-export function start(code, firestoreOverride = null, { getState = null, firestoreApi = null, retryDelayMs = null } = {}) {
+export function start(code, firestoreOverride = null, { getState = null, firestoreApi = null, retryDelayMs = null, domains = null } = {}) {
   const normalized = String(code || '').trim().toUpperCase();
   if (!normalized) return false;
-  if (_active && _code === normalized) return true;
+  if (_active && _code === normalized) {
+    if (Array.isArray(domains)) {
+      for (const sub of domains) ensureDomain(sub);
+    }
+    return true;
+  }
+  const preservedRequested = new Set(_requestedDomains);
   stop();
   const fsApi = firestoreApi || firestoreMod;
   const activeDb = firestoreOverride || (isFirebaseAvailable ? db : null);
@@ -141,10 +174,12 @@ export function start(code, firestoreOverride = null, { getState = null, firesto
   _getState = getState;
   _active = true;
   const gen = ++_generation;
-  for (const sub of DOMAIN_SUBCOLLECTIONS) {
-    if (LAZY_DOMAIN_SUBCOLLECTIONS.has(sub)) continue;
-    _attach(sub, gen);
-  }
+  const defaultSubs = DOMAIN_SUBCOLLECTIONS.filter((sub) => !LAZY_DOMAIN_SUBCOLLECTIONS.has(sub));
+  const initialSubs = Array.isArray(domains)
+    ? Array.from(new Set([...domains, ...preservedRequested])).filter((sub) => sub in DOMAIN_STATE_KEYS)
+    : Array.from(new Set([...defaultSubs, ...preservedRequested])).filter((sub) => sub in DOMAIN_STATE_KEYS);
+  for (const sub of preservedRequested) _requestedDomains.add(sub);
+  for (const sub of initialSubs) _attach(sub, gen);
   return true;
 }
 
@@ -171,6 +206,7 @@ export function stop() {
     _synced[sub] = new Map();
     _syncedSort[sub] = new Map();
   }
+  _requestedDomains.clear();
   _code = null;
   _db = null;
   _fs = firestoreMod;
@@ -238,6 +274,32 @@ export function pushDomains(state, options = {}) {
   return next;
 }
 
+const INVENTORY_VIEWS = new Set([
+  'shop', 'pet_sanctuary', 'pet-sanctuary', 'pet_pen', 'pet-pen',
+  'pet_roster', 'pet_detail', 'pet_bath', 'pet_locker', 'evolution',
+  'hero_hq', 'hero_forge', 'hero-forge', 'profile'
+]);
+const STORY_VIEWS = new Set([
+  'bedtime_sanctuary', 'bedtime-sanctuary', 'bedtime_story', 'bedtime-story',
+  'storybook', 'story_library', 'picture_books'
+]);
+const LOG_VIEWS = new Set([
+  'parent_portal', 'hero_hq', 'hero_forge', 'hero-forge', 'profile'
+]);
+
+export function ensureViewDataListeners(activeView) {
+  if (!activeView) return;
+  if (INVENTORY_VIEWS.has(activeView)) {
+    walletService?.ensureInventory?.();
+  }
+  if (STORY_VIEWS.has(activeView)) {
+    ensureDomain('bedtime_stories');
+  }
+  if (LOG_VIEWS.has(activeView)) {
+    ensureDomain('task_logs');
+  }
+}
+
 export const domainSyncService = {
   DOMAIN_SYNC_MODE_FIELD,
   DOMAIN_SYNC_MODE_SPLIT,
@@ -245,11 +307,15 @@ export const domainSyncService = {
   DOMAIN_SUBCOLLECTIONS,
   DOMAIN_STATE_KEY_SET,
   NON_CURRENCY_SUBCOLLECTIONS,
+  CORE_BOOT_DOMAINS,
   LAZY_DOMAIN_SUBCOLLECTIONS,
   LOG_LIMIT,
   STORY_LIMIT,
   isSplitHousehold,
   isDomainSyncActive,
+  isDomainAttached,
+  ensureDomain,
+  ensureDomains,
   ensureDomainAttached,
   subscribe,
   start,

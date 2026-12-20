@@ -19,12 +19,13 @@ import {
   BIOME_PLACEMENT_PRESETS
 } from '../data/worldMapData.js';
 import { renderIcon, renderIconButton } from '../utils/icon.js';
-import { announceStatus, renderToggleGroup } from '../utils/ariaControls.js';
+import { announceStatus, renderToggleButton, renderToggleGroup } from '../utils/ariaControls.js';
 import {
   renderRadioCardGroup,
   renderFileUploadTrigger,
   bindFileUploadTriggers
 } from '../utils/formFieldHelpers.js';
+import { modalDialogAttrs, registerModalDismissHandler } from '../utils/modalDialogA11y.js';
 
 function flashFeedback(id, text, { error = false, ms = 3500 } = {}) {
   announceStatus(text, { politeness: error ? 'assertive' : 'polite' });
@@ -323,28 +324,23 @@ export function renderParentStudioContent() {
             </div>
 
             <!-- Segmented Category Pill Bar -->
-            <div class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2">
-              ${categoryTabs.map(tab => {
+            ${renderToggleGroup({
+              ariaLabel: 'Reward category',
+              className: 'grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2',
+              items: categoryTabs.map((tab) => {
                 const isSelected = studioActiveCategory === tab.id;
-                return `
-                <button 
-                  type="button"
-                  class="studio-category-pill p-2.5 rounded-2xl font-headline text-xs font-black transition-all active:scale-95 flex flex-col items-center justify-center gap-1 border-2 text-center ${
-                    isSelected 
-                      ? 'bg-linear-to-r from-cyan-500 to-blue-600 text-slate-950 border-white shadow-lg ring-2 ring-cyan-400' 
+                return {
+                  pressed: isSelected,
+                  className: `studio-category-pill p-2.5 rounded-2xl font-headline text-xs font-black transition-all active:scale-95 flex flex-col items-center justify-center gap-1 border-2 text-center ${
+                    isSelected
+                      ? 'bg-linear-to-r from-cyan-500 to-blue-600 text-slate-950 border-white shadow-lg ring-2 ring-cyan-400'
                       : 'bg-surface-container-high hover:bg-surface-bright text-inverse-surface border-surface-container-highest'
-                  }"
-                  data-category="${tab.id}"
-                >
-                  <span class="text-lg">${tab.emoji}</span>
-                  <span class="truncate w-full leading-tight">${tab.label.split(' ')[0]}</span>
-                  <span class="text-[9px] ${isSelected ? 'text-slate-950 font-black' : 'text-on-surface-variant font-bold'}">
-                    ${tab.count} built
-                  </span>
-                </button>
-                `;
-              }).join('')}
-            </div>
+                  }`,
+                  dataAttrs: { 'data-category': tab.id },
+                  content: `<span class="text-lg" aria-hidden="true">${tab.emoji}</span><span class="truncate w-full leading-tight">${tab.label.split(' ')[0]}</span><span class="text-[9px] ${isSelected ? 'text-slate-950 font-black' : 'text-on-surface-variant font-bold'}">${tab.count} built</span>`
+                };
+              })
+            })}
 
             <!-- Curated Sparks Inspiration Bar -->
             <div class="pt-2 border-t border-surface-container-highest flex flex-col sm:flex-row sm:items-center justify-between gap-2">
@@ -352,53 +348,37 @@ export function renderParentStudioContent() {
                 ${renderIcon('flash_on', { className: 'text-sm text-amber-400' })}
                 <span>Quick Sparks (${studioActiveCategory.toUpperCase()}):</span>
               </div>
-              <div class="flex flex-wrap items-center gap-1.5 flex-1 sm:justify-end">
-                ${studioActiveCategory === 'weapon' ?
-                  weaponThemes.map(t => `
-                    <button type="button" class="studio-spark-chip px-2.5 py-1 rounded-xl text-xs font-black transition-all active:scale-95 flex items-center gap-1 border ${studioSelectedTheme === t.key ? 'bg-amber-400 text-slate-950 border-amber-300 shadow-sm' : 'bg-surface-container hover:bg-surface-bright text-inverse-surface border-white/10'}" data-spark="${t.key}" data-category="weapon" title="${t.desc}">
-                      <span>${t.label}</span>
-                    </button>
-                  `).join('')
-                : studioActiveCategory === 'gear' ? 
-                  gearThemes.map(t => `
-                    <button type="button" class="studio-spark-chip px-2.5 py-1 rounded-xl text-xs font-black transition-all active:scale-95 flex items-center gap-1 border ${studioSelectedTheme === t.key ? 'bg-amber-400 text-slate-950 border-amber-300 shadow-sm' : 'bg-surface-container hover:bg-surface-bright text-inverse-surface border-white/10'}" data-spark="${t.key}" data-category="gear" title="${t.desc}">
-                      <span>${t.label}</span>
-                    </button>
-                  `).join('')
-                : studioActiveCategory === 'furniture' ?
-                  furnitureThemes.map(t => `
-                    <button type="button" class="studio-spark-chip px-2.5 py-1 rounded-xl text-xs font-black transition-all active:scale-95 flex items-center gap-1 border ${studioFurnitureType === t.type ? 'bg-amber-400 text-slate-950 border-amber-300 shadow-sm' : 'bg-surface-container hover:bg-surface-bright text-inverse-surface border-white/10'}" data-spark="${t.key}" data-category="furniture" title="${t.desc}">
-                      <span>${t.label}</span>
-                    </button>
-                  `).join('')
-                : studioActiveCategory === 'toy' ?
-                  toyThemes.map(t => `
-                    <button type="button" class="studio-spark-chip px-2.5 py-1 rounded-xl text-xs font-black transition-all active:scale-95 flex items-center gap-1 border ${studioToyType === t.type ? 'bg-amber-400 text-slate-950 border-amber-300 shadow-sm' : 'bg-surface-container hover:bg-surface-bright text-inverse-surface border-white/10'}" data-spark="${t.key}" data-category="toy" title="${t.desc}">
-                      <span>${t.label}</span>
-                    </button>
-                  `).join('')
-                : studioActiveCategory === 'food' ?
-                  foodThemes.map(t => `
-                    <button type="button" class="studio-spark-chip px-2.5 py-1 rounded-xl text-xs font-black transition-all active:scale-95 flex items-center gap-1 border ${studioFoodTheme === t.type ? 'bg-amber-400 text-slate-950 border-amber-300 shadow-sm' : 'bg-surface-container hover:bg-surface-bright text-inverse-surface border-white/10'}" data-spark="${t.key}" data-category="food" title="${t.desc}">
-                      <span>${t.label}</span>
-                    </button>
-                  `).join('')
-                : studioActiveCategory === 'pet' ?
-                  STUDIO_PET_THEMES.map(t => `
-                    <button type="button" class="studio-spark-chip px-2.5 py-1 rounded-xl text-xs font-black transition-all active:scale-95 flex items-center gap-1 border ${studioPetArchetype === t.archetype ? 'bg-amber-400 text-slate-950 border-amber-300 shadow-sm' : 'bg-surface-container hover:bg-surface-bright text-inverse-surface border-white/10'}" data-spark="${t.key}" data-category="pet" title="${escapeHtml(t.desc)}">
-                      <span>${t.label}</span>
-                    </button>
-                  `).join('')
-                : studioActiveCategory === 'world_stash' ?
-                  '<span class="text-[11px] text-on-surface-variant">Configure the stash on the right.</span>'
-                :
-                  bossThemes.map(t => `
-                    <button type="button" class="studio-spark-chip px-2.5 py-1 rounded-xl text-xs font-black transition-all active:scale-95 flex items-center gap-1 border ${studioBossDomain === t.domain ? 'bg-amber-400 text-slate-950 border-amber-300 shadow-sm' : 'bg-surface-container hover:bg-surface-bright text-inverse-surface border-white/10'}" data-spark="${t.key}" data-category="boss" title="${t.desc}">
-                      <span>${t.label}</span>
-                    </button>
-                  `).join('')
-                }
-              </div>
+              ${studioActiveCategory === 'world_stash'
+                ? '<div class="flex flex-wrap items-center gap-1.5 flex-1 sm:justify-end"><span class="text-[11px] text-on-surface-variant">Configure the stash on the right.</span></div>'
+                : (() => {
+                    const sparkConfig = studioActiveCategory === 'weapon'
+                      ? { list: weaponThemes, cat: 'weapon', isActive: (t) => studioSelectedTheme === t.key }
+                      : studioActiveCategory === 'gear'
+                        ? { list: gearThemes, cat: 'gear', isActive: (t) => studioSelectedTheme === t.key }
+                        : studioActiveCategory === 'furniture'
+                          ? { list: furnitureThemes, cat: 'furniture', isActive: (t) => studioFurnitureType === t.type }
+                          : studioActiveCategory === 'toy'
+                            ? { list: toyThemes, cat: 'toy', isActive: (t) => studioToyType === t.type }
+                            : studioActiveCategory === 'food'
+                              ? { list: foodThemes, cat: 'food', isActive: (t) => studioFoodTheme === t.type }
+                              : studioActiveCategory === 'pet'
+                                ? { list: STUDIO_PET_THEMES, cat: 'pet', isActive: (t) => studioPetArchetype === t.archetype }
+                                : { list: bossThemes, cat: 'boss', isActive: (t) => studioBossDomain === t.domain };
+                    return renderToggleGroup({
+                      ariaLabel: 'Quick Sparks presets',
+                      className: 'flex flex-wrap items-center gap-1.5 flex-1 sm:justify-end',
+                      items: sparkConfig.list.map((t) => {
+                        const active = sparkConfig.isActive(t);
+                        return {
+                          pressed: active,
+                          className: `studio-spark-chip px-2.5 py-1 rounded-xl text-xs font-black transition-all active:scale-95 flex items-center gap-1 border ${active ? 'bg-amber-400 text-slate-950 border-amber-300 shadow-sm' : 'bg-surface-container hover:bg-surface-bright text-inverse-surface border-white/10'}`,
+                          dataAttrs: { 'data-spark': t.key, 'data-category': sparkConfig.cat },
+                          title: t.desc,
+                          content: `<span>${escapeHtml(t.label)}</span>`
+                        };
+                      })
+                    });
+                  })()}
             </div>
           </div>
 
@@ -421,17 +401,14 @@ export function renderParentStudioContent() {
               
               <!-- Left Inputs: Voice & Photo -->
               <div class="flex items-center gap-2 shrink-0">
-                ${(typeof window !== 'undefined' && (window.SpeechRecognition || window.webkitSpeechRecognition)) ? `
-                <button 
-                  type="button"
-                  id="studio-voice-mic-btn"
-                  class="px-3 py-2.5 min-h-[44px] rounded-2xl text-xs font-headline font-black flex items-center gap-1.5 bg-slate-800 text-amber-300 border border-amber-400/30 active:scale-95 ${isRecordingVoice ? 'ring-2 ring-amber-400 animate-pulse' : ''}"
-                  title="Say your idea out loud"
-                >
-                  <span>🎙️</span>
-                  <span class="hidden sm:inline">${isRecordingVoice ? 'Listening…' : 'Voice'}</span>
-                </button>
-                ` : ''}
+                ${(typeof window !== 'undefined' && (window.SpeechRecognition || window.webkitSpeechRecognition)) ? renderToggleButton({
+                  id: 'studio-voice-mic-btn',
+                  pressed: isRecordingVoice,
+                  className: `px-3 py-2.5 min-h-[44px] rounded-2xl text-xs font-headline font-black flex items-center gap-1.5 bg-slate-800 text-amber-300 border border-amber-400/30 active:scale-95 ${isRecordingVoice ? 'ring-2 ring-amber-400 animate-pulse' : ''}`,
+                  ariaLabel: isRecordingVoice ? 'Listening, stop voice dictation' : 'Voice dictation',
+                  title: 'Say your idea out loud',
+                  content: `<span aria-hidden="true">🎙️</span><span class="hidden sm:inline">${isRecordingVoice ? 'Listening…' : 'Voice'}</span>`
+                }) : ''}
 
                 ${renderFileUploadTrigger({
                   inputId: 'studio-photo-upload',
@@ -541,60 +518,62 @@ export function renderParentStudioContent() {
                   ${STUDIO_STAGE_LABELS[studioActiveCategory] || 'Studio Stage'}
                 </span>
 
-                <div class="flex items-center gap-1 bg-slate-800/90 p-1 rounded-xl border border-white/10">
-                  <button 
-                    type="button"
-                    id="studio-mode-canvas-btn" 
-                    class="px-2.5 py-1 rounded-lg text-xs font-black transition-all ${studioViewportMode === 'canvas' ? 'bg-amber-400 text-slate-950 shadow-sm' : 'text-slate-300 hover:text-white'}"
-                    title="Switch to Procedural 3D Canvas"
-                  >
-                    Canvas
-                  </button>
-                  <button 
-                    type="button"
-                    id="studio-mode-concept-btn" 
-                    class="px-2.5 py-1 rounded-lg text-xs font-black transition-all ${studioViewportMode === 'concept' ? 'bg-amber-400 text-slate-950 shadow-sm' : 'text-slate-300 hover:text-white'} ${studioGeneratedImage ? '' : 'opacity-40'}"
-                    title="See the AI picture"
-                    ${studioGeneratedImage ? '' : 'disabled aria-disabled="true"'}
-                  >
-                    Art
-                  </button>
-                  <button 
-                    type="button"
-                    id="studio-mode-modelviewer-btn" 
-                    class="px-2.5 py-1 rounded-lg text-xs font-black transition-all ${studioViewportMode === 'modelviewer' ? 'bg-amber-400 text-slate-950 shadow-sm' : 'text-slate-300 hover:text-white'}"
-                    title="Spin a real 3D model"
-                  >
-                    3D GLB
-                  </button>
-                  ${studioActiveSplineUrl ? `
-                  <button 
-                    type="button"
-                    id="studio-mode-spline-btn" 
-                    class="px-2.5 py-1 rounded-lg text-xs font-black transition-all ${studioViewportMode === 'spline' ? 'bg-cyan-400 text-slate-950 shadow-sm' : 'text-slate-300 hover:text-white'}"
-                    title="Switch to Spline 3D Scene"
-                  >
-                    Spline
-                  </button>` : ''}
-                </div>
+                ${renderToggleGroup({
+                  ariaLabel: 'Studio viewport mode',
+                  className: 'flex items-center gap-1 bg-slate-800/90 p-1 rounded-xl border border-white/10',
+                  items: [
+                    {
+                      id: 'studio-mode-canvas-btn',
+                      pressed: studioViewportMode === 'canvas',
+                      className: `px-2.5 py-1 rounded-lg text-xs font-black transition-all ${studioViewportMode === 'canvas' ? 'bg-amber-400 text-slate-950 shadow-sm' : 'text-slate-300 hover:text-white'}`,
+                      title: 'Switch to Procedural 3D Canvas',
+                      content: 'Canvas'
+                    },
+                    {
+                      id: 'studio-mode-concept-btn',
+                      pressed: studioViewportMode === 'concept',
+                      disabled: !studioGeneratedImage,
+                      className: `px-2.5 py-1 rounded-lg text-xs font-black transition-all ${studioViewportMode === 'concept' ? 'bg-amber-400 text-slate-950 shadow-sm' : 'text-slate-300 hover:text-white'} ${studioGeneratedImage ? '' : 'opacity-40'}`,
+                      title: 'See the AI picture',
+                      content: 'Art'
+                    },
+                    {
+                      id: 'studio-mode-modelviewer-btn',
+                      pressed: studioViewportMode === 'modelviewer',
+                      className: `px-2.5 py-1 rounded-lg text-xs font-black transition-all ${studioViewportMode === 'modelviewer' ? 'bg-amber-400 text-slate-950 shadow-sm' : 'text-slate-300 hover:text-white'}`,
+                      title: 'Spin a real 3D model',
+                      content: '3D GLB'
+                    },
+                    ...(studioActiveSplineUrl ? [{
+                      id: 'studio-mode-spline-btn',
+                      pressed: studioViewportMode === 'spline',
+                      className: `px-2.5 py-1 rounded-lg text-xs font-black transition-all ${studioViewportMode === 'spline' ? 'bg-cyan-400 text-slate-950 shadow-sm' : 'text-slate-300 hover:text-white'}`,
+                      title: 'Switch to Spline 3D Scene',
+                      content: 'Spline'
+                    }] : [])
+                  ]
+                })}
               </div>
 
               <!-- Companion Selection (Gear Mode) -->
               ${studioActiveCategory === 'gear' ? `
                 <div class="w-full flex items-center justify-between px-1">
                   <span class="text-[11px] text-slate-300 font-bold">Companion:</span>
-                  <div class="flex items-center gap-1">
-                    ${petModels.map(p => `
-                      <button 
-                        type="button"
-                        class="studio-pet-btn w-7 h-7 rounded-xl text-sm flex items-center justify-center transition-all active:scale-95 border ${String(studioSelectedPetId) === String(p.id) ? 'bg-amber-400 text-slate-950 font-black border-white shadow-md scale-110' : 'bg-slate-800/80 hover:bg-slate-700 text-white border-white/20'}"
-                        data-pet-id="${p.id}"
-                        title="${p.name}"
-                      >
-                        ${p.emoji}
-                      </button>
-                    `).join('')}
-                  </div>
+                  ${renderToggleGroup({
+                    ariaLabel: 'Preview companion pet',
+                    className: 'flex items-center gap-1',
+                    items: petModels.map((p) => {
+                      const isPetActive = String(studioSelectedPetId) === String(p.id);
+                      return {
+                        pressed: isPetActive,
+                        className: `studio-pet-btn w-7 h-7 rounded-xl text-sm flex items-center justify-center transition-all active:scale-95 border ${isPetActive ? 'bg-amber-400 text-slate-950 font-black border-white shadow-md scale-110' : 'bg-slate-800/80 hover:bg-slate-700 text-white border-white/20'}`,
+                        dataAttrs: { 'data-pet-id': p.id },
+                        ariaLabel: `Preview on ${p.name}`,
+                        title: p.name,
+                        content: `<span aria-hidden="true">${p.emoji}</span>`
+                      };
+                    })
+                  })}
                 </div>
               ` : ''}
 
@@ -700,27 +679,24 @@ export function renderParentStudioContent() {
                   </span>
                   <span class="text-[10px] text-slate-400">PBR / GLB</span>
                 </div>
-                <div class="grid grid-cols-2 gap-1.5 max-h-36 overflow-y-auto pr-1">
-                  ${getThreeDAssetsByCategory(studioActiveCategory).map(asset => `
-                    <button 
-                      type="button"
-                      class="studio-3d-asset-card p-1.5 rounded-xl text-left transition-all border ${studioActive3DAssetId === asset.id ? 'bg-cyan-500/20 border-cyan-400 shadow-xs' : 'bg-slate-900/80 border-slate-700 hover:border-slate-500'}"
-                      data-asset-id="${asset.id}"
-                      data-model-url="${escapeHtml(asset.modelUrl || '')}"
-                      data-spline-url="${escapeHtml(asset.splineUrl || '')}"
-                      data-asset-name="${escapeHtml(asset.name)}"
-                    >
-                      <div class="flex items-center gap-1 mb-0.5">
-                        ${asset.thumbnail ? `<img src="${escapeHtml(safeImageUrl(asset.thumbnail))}" alt="" loading="lazy" class="w-7 h-7 object-contain" />` : `<span class="text-base">${asset.emoji}</span>`}
-                        <span class="text-[11px] font-black text-white truncate flex-1">${escapeHtml(asset.name)}</span>
-                      </div>
-                      <div class="flex items-center justify-between text-[9px] text-slate-400">
-                        <span class="text-cyan-300 font-bold">${asset.badge}</span>
-                        <span>⚡ ${asset.defaultMultiplier ? `+${Math.round((asset.defaultMultiplier - 1) * 100)}%` : '3D'}</span>
-                      </div>
-                    </button>
-                  `).join('')}
-                </div>
+                ${renderToggleGroup({
+                  ariaLabel: 'Curated 3D asset models',
+                  className: 'grid grid-cols-2 gap-1.5 max-h-36 overflow-y-auto pr-1',
+                  items: getThreeDAssetsByCategory(studioActiveCategory).map((asset) => {
+                    const isAssetActive = studioActive3DAssetId === asset.id;
+                    return {
+                      pressed: isAssetActive,
+                      className: `studio-3d-asset-card p-1.5 rounded-xl text-left transition-all border ${isAssetActive ? 'bg-cyan-500/20 border-cyan-400 shadow-xs' : 'bg-slate-900/80 border-slate-700 hover:border-slate-500'}`,
+                      dataAttrs: {
+                        'data-asset-id': asset.id,
+                        'data-model-url': asset.modelUrl || '',
+                        'data-spline-url': asset.splineUrl || '',
+                        'data-asset-name': asset.name
+                      },
+                      content: `<div class="flex items-center gap-1 mb-0.5">${asset.thumbnail ? `<img src="${escapeHtml(safeImageUrl(asset.thumbnail))}" alt="" loading="lazy" class="w-7 h-7 object-contain" />` : `<span class="text-base" aria-hidden="true">${asset.emoji}</span>`}<span class="text-[11px] font-black text-white truncate flex-1">${escapeHtml(asset.name)}</span></div><div class="flex items-center justify-between text-[9px] text-slate-400"><span class="text-cyan-300 font-bold">${escapeHtml(asset.badge)}</span><span>⚡ ${asset.defaultMultiplier ? `+${Math.round((asset.defaultMultiplier - 1) * 100)}%` : '3D'}</span></div>`
+                    };
+                  })
+                })}
               </div>
 
               <!-- Spline 3D Presets Dropdown (advanced, closed by default) -->
@@ -765,18 +741,19 @@ export function renderParentStudioContent() {
                 <!-- Target Socket -->
                 <div class="w-full">
                   <span class="text-[10px] font-bold text-cyan-300 uppercase tracking-wider mb-1 block">Socket</span>
-                  <div class="grid grid-cols-4 gap-1">
-                    ${socketPills.map(s => `
-                      <button 
-                        type="button"
-                        class="studio-socket-btn px-1.5 py-1 rounded-xl text-[10px] font-black transition-all active:scale-95 flex items-center justify-center gap-0.5 border ${studioSelectedSocket === s.key ? 'bg-cyan-400 text-slate-950 border-white shadow-sm scale-102' : 'bg-slate-800/80 hover:bg-slate-700 text-slate-200 border-white/20'}"
-                        data-socket="${s.key}"
-                      >
-                        <span>${s.emoji}</span>
-                        <span>${s.label.split(' ')[0]}</span>
-                      </button>
-                    `).join('')}
-                  </div>
+                  ${renderToggleGroup({
+                    ariaLabel: 'Target gear socket',
+                    className: 'grid grid-cols-4 gap-1',
+                    items: socketPills.map((s) => {
+                      const isSocketActive = studioSelectedSocket === s.key;
+                      return {
+                        pressed: isSocketActive,
+                        className: `studio-socket-btn px-1.5 py-1 rounded-xl text-[10px] font-black transition-all active:scale-95 flex items-center justify-center gap-0.5 border ${isSocketActive ? 'bg-cyan-400 text-slate-950 border-white shadow-sm scale-102' : 'bg-slate-800/80 hover:bg-slate-700 text-slate-200 border-white/20'}`,
+                        dataAttrs: { 'data-socket': s.key },
+                        content: `<span aria-hidden="true">${s.emoji}</span><span>${s.label.split(' ')[0]}</span>`
+                      };
+                    })
+                  })}
                 </div>
 
                 <!-- Lighting for 3D models -->
@@ -827,59 +804,62 @@ export function renderParentStudioContent() {
               ` : studioActiveCategory === 'furniture' ? `
                 <!-- Target Room Zone -->
                 <div class="w-full">
-                  <label class="text-[10px] font-bold text-cyan-300 uppercase tracking-wider mb-1 block">Room Zone</label>
-                  <div class="grid grid-cols-2 gap-1.5">
-                    <button type="button" class="studio-zone-btn p-1.5 rounded-xl text-xs font-bold border flex items-center gap-1.5 ${studioFurnitureZone === 'bedroom' ? 'bg-cyan-400 text-slate-950 border-white shadow-sm' : 'bg-slate-800 text-slate-300 border-slate-700'}" data-zone="bedroom">
-                      <span>🛏️</span><span>Bedroom</span>
-                    </button>
-                    <button type="button" class="studio-zone-btn p-1.5 rounded-xl text-xs font-bold border flex items-center gap-1.5 ${studioFurnitureZone === 'command_deck' ? 'bg-cyan-400 text-slate-950 border-white shadow-sm' : 'bg-slate-800 text-slate-300 border-slate-700'}" data-zone="command_deck">
-                      <span>💻</span><span>Command</span>
-                    </button>
-                    <button type="button" class="studio-zone-btn p-1.5 rounded-xl text-xs font-bold border flex items-center gap-1.5 ${studioFurnitureZone === 'lounge' ? 'bg-cyan-400 text-slate-950 border-white shadow-sm' : 'bg-slate-800 text-slate-300 border-slate-700'}" data-zone="lounge">
-                      <span>🛋️</span><span>Lounge</span>
-                    </button>
-                    <button type="button" class="studio-zone-btn p-1.5 rounded-xl text-xs font-bold border flex items-center gap-1.5 ${studioFurnitureZone === 'trophy_hall' ? 'bg-cyan-400 text-slate-950 border-white shadow-sm' : 'bg-slate-800 text-slate-300 border-slate-700'}" data-zone="trophy_hall">
-                      <span>🏆</span><span>Trophy Hall</span>
-                    </button>
-                  </div>
+                  <span class="text-[10px] font-bold text-cyan-300 uppercase tracking-wider mb-1 block">Room Zone</span>
+                  ${renderToggleGroup({
+                    ariaLabel: 'Hero HQ room zone',
+                    className: 'grid grid-cols-2 gap-1.5',
+                    items: [
+                      { key: 'bedroom', emoji: '🛏️', label: 'Bedroom' },
+                      { key: 'command_deck', emoji: '💻', label: 'Command' },
+                      { key: 'lounge', emoji: '🛋️', label: 'Lounge' },
+                      { key: 'trophy_hall', emoji: '🏆', label: 'Trophy Hall' }
+                    ].map((z) => ({
+                      pressed: studioFurnitureZone === z.key,
+                      className: `studio-zone-btn p-1.5 rounded-xl text-xs font-bold border flex items-center gap-1.5 ${studioFurnitureZone === z.key ? 'bg-cyan-400 text-slate-950 border-white shadow-sm' : 'bg-slate-800 text-slate-300 border-slate-700'}`,
+                      dataAttrs: { 'data-zone': z.key },
+                      content: `<span aria-hidden="true">${z.emoji}</span><span>${z.label}</span>`
+                    }))
+                  })}
                 </div>
               ` : studioActiveCategory === 'toy' ? `
                 <!-- Target Stat -->
                 <div class="w-full">
-                  <label class="text-[10px] font-bold text-cyan-300 uppercase tracking-wider mb-1 block">Pet Need Refill</label>
-                  <div class="grid grid-cols-2 gap-1.5">
-                    <button type="button" class="studio-toy-stat-btn p-1.5 rounded-xl text-xs font-bold border flex items-center gap-1.5 ${studioToyStat === 'joy' ? 'bg-cyan-400 text-slate-950 border-white shadow-sm' : 'bg-slate-800 text-slate-300 border-slate-700'}" data-stat="joy">
-                      <span>💖</span><span>Joy</span>
-                    </button>
-                    <button type="button" class="studio-toy-stat-btn p-1.5 rounded-xl text-xs font-bold border flex items-center gap-1.5 ${studioToyStat === 'energy' ? 'bg-cyan-400 text-slate-950 border-white shadow-sm' : 'bg-slate-800 text-slate-300 border-slate-700'}" data-stat="energy">
-                      <span>⚡</span><span>Energy</span>
-                    </button>
-                    <button type="button" class="studio-toy-stat-btn p-1.5 rounded-xl text-xs font-bold border flex items-center gap-1.5 ${studioToyStat === 'hunger' ? 'bg-cyan-400 text-slate-950 border-white shadow-sm' : 'bg-slate-800 text-slate-300 border-slate-700'}" data-stat="hunger">
-                      <span>🍎</span><span>Hunger</span>
-                    </button>
-                    <button type="button" class="studio-toy-stat-btn p-1.5 rounded-xl text-xs font-bold border flex items-center gap-1.5 ${studioToyStat === 'all' ? 'bg-cyan-400 text-slate-950 border-white shadow-sm' : 'bg-slate-800 text-slate-300 border-slate-700'}" data-stat="all">
-                      <span>✨</span><span>All Needs</span>
-                    </button>
-                  </div>
+                  <span class="text-[10px] font-bold text-cyan-300 uppercase tracking-wider mb-1 block">Pet Need Refill</span>
+                  ${renderToggleGroup({
+                    ariaLabel: 'Pet need refill',
+                    className: 'grid grid-cols-2 gap-1.5',
+                    items: [
+                      { key: 'joy', emoji: '💖', label: 'Joy' },
+                      { key: 'energy', emoji: '⚡', label: 'Energy' },
+                      { key: 'hunger', emoji: '🍎', label: 'Hunger' },
+                      { key: 'all', emoji: '✨', label: 'All Needs' }
+                    ].map((s) => ({
+                      pressed: studioToyStat === s.key,
+                      className: `studio-toy-stat-btn p-1.5 rounded-xl text-xs font-bold border flex items-center gap-1.5 ${studioToyStat === s.key ? 'bg-cyan-400 text-slate-950 border-white shadow-sm' : 'bg-slate-800 text-slate-300 border-slate-700'}`,
+                      dataAttrs: { 'data-stat': s.key },
+                      content: `<span aria-hidden="true">${s.emoji}</span><span>${s.label}</span>`
+                    }))
+                  })}
                 </div>
               ` : studioActiveCategory === 'food' ? `
                 <!-- Snack Flavor Theme -->
                 <div class="w-full">
-                  <label class="text-[10px] font-bold text-cyan-300 uppercase tracking-wider mb-1 block">Snack Theme</label>
-                  <div class="grid grid-cols-2 gap-1.5">
-                    <button type="button" class="studio-food-theme-btn p-1.5 rounded-xl text-xs font-bold border flex items-center gap-1.5 ${studioFoodTheme === 'orchard' ? 'bg-cyan-400 text-slate-950 border-white shadow-sm' : 'bg-slate-800 text-slate-300 border-slate-700'}" data-theme="orchard">
-                      <span>🍎</span><span>Orchard</span>
-                    </button>
-                    <button type="button" class="studio-food-theme-btn p-1.5 rounded-xl text-xs font-bold border flex items-center gap-1.5 ${studioFoodTheme === 'cosmic' ? 'bg-cyan-400 text-slate-950 border-white shadow-sm' : 'bg-slate-800 text-slate-300 border-slate-700'}" data-theme="cosmic">
-                      <span>🍓</span><span>Cosmic</span>
-                    </button>
-                    <button type="button" class="studio-food-theme-btn p-1.5 rounded-xl text-xs font-bold border flex items-center gap-1.5 ${studioFoodTheme === 'jungle' ? 'bg-cyan-400 text-slate-950 border-white shadow-sm' : 'bg-slate-800 text-slate-300 border-slate-700'}" data-theme="jungle">
-                      <span>🍯</span><span>Jungle</span>
-                    </button>
-                    <button type="button" class="studio-food-theme-btn p-1.5 rounded-xl text-xs font-bold border flex items-center gap-1.5 ${studioFoodTheme === 'ocean' ? 'bg-cyan-400 text-slate-950 border-white shadow-sm' : 'bg-slate-800 text-slate-300 border-slate-700'}" data-theme="ocean">
-                      <span>🌊</span><span>Ocean</span>
-                    </button>
-                  </div>
+                  <span class="text-[10px] font-bold text-cyan-300 uppercase tracking-wider mb-1 block">Snack Theme</span>
+                  ${renderToggleGroup({
+                    ariaLabel: 'Snack flavor theme',
+                    className: 'grid grid-cols-2 gap-1.5',
+                    items: [
+                      { key: 'orchard', emoji: '🍎', label: 'Orchard' },
+                      { key: 'cosmic', emoji: '🍓', label: 'Cosmic' },
+                      { key: 'jungle', emoji: '🍯', label: 'Jungle' },
+                      { key: 'ocean', emoji: '🌊', label: 'Ocean' }
+                    ].map((f) => ({
+                      pressed: studioFoodTheme === f.key,
+                      className: `studio-food-theme-btn p-1.5 rounded-xl text-xs font-bold border flex items-center gap-1.5 ${studioFoodTheme === f.key ? 'bg-cyan-400 text-slate-950 border-white shadow-sm' : 'bg-slate-800 text-slate-300 border-slate-700'}`,
+                      dataAttrs: { 'data-theme': f.key },
+                      content: `<span aria-hidden="true">${f.emoji}</span><span>${f.label}</span>`
+                    }))
+                  })}
                 </div>
               ` : studioActiveCategory === 'weapon' ? `
                 <div class="w-full p-2.5 bg-slate-800/60 rounded-xl border border-slate-700/60 text-[11px] text-slate-300">
@@ -888,14 +868,17 @@ export function renderParentStudioContent() {
               ` : studioActiveCategory === 'pet' ? `
                 <!-- Companion Archetype -->
                 <div class="w-full">
-                  <label class="text-[10px] font-bold text-cyan-300 uppercase tracking-wider mb-1 block">Companion Archetype</label>
-                  <div class="grid grid-cols-3 gap-1.5">
-                    ${STUDIO_PET_THEMES.map(t => `
-                      <button type="button" class="studio-pet-arch-btn p-1.5 rounded-xl text-[11px] font-bold border flex flex-col items-center gap-0.5 ${studioPetArchetype === t.archetype ? 'bg-cyan-400 text-slate-950 border-white shadow-sm' : 'bg-slate-800 text-slate-300 border-slate-700'}" data-arch="${t.archetype}">
-                        <span>${t.label.split(' ')[0]}</span><span class="truncate w-full text-center">${escapeHtml(t.label.split(' ').slice(1).join(' '))}</span>
-                      </button>
-                    `).join('')}
-                  </div>
+                  <span class="text-[10px] font-bold text-cyan-300 uppercase tracking-wider mb-1 block">Companion Archetype</span>
+                  ${renderToggleGroup({
+                    ariaLabel: 'Companion archetype',
+                    className: 'grid grid-cols-3 gap-1.5',
+                    items: STUDIO_PET_THEMES.map((t) => ({
+                      pressed: studioPetArchetype === t.archetype,
+                      className: `studio-pet-arch-btn p-1.5 rounded-xl text-[11px] font-bold border flex flex-col items-center gap-0.5 ${studioPetArchetype === t.archetype ? 'bg-cyan-400 text-slate-950 border-white shadow-sm' : 'bg-slate-800 text-slate-300 border-slate-700'}`,
+                      dataAttrs: { 'data-arch': t.archetype },
+                      content: `<span aria-hidden="true">${t.label.split(' ')[0]}</span><span class="truncate w-full text-center">${escapeHtml(t.label.split(' ').slice(1).join(' '))}</span>`
+                    }))
+                  })}
                   <label for="studio-pet-synergy-select" class="text-[10px] font-bold text-cyan-300 uppercase tracking-wider mt-2 mb-1 block">Habit Bond Perk</label>
                   <select id="studio-pet-synergy-select" class="w-full bg-slate-900 border border-slate-700 rounded-xl p-2 text-xs font-bold text-amber-300 focus:border-cyan-400">
                     ${STUDIO_PET_SYNERGIES.map(o => `<option value="${o.key}" ${studioPetSynergy === o.key ? 'selected' : ''}>${o.label}</option>`).join('')}
@@ -908,36 +891,56 @@ export function renderParentStudioContent() {
               ` : `
                 <!-- Boss Habit Domain -->
                 <div class="w-full">
-                  <label class="text-[10px] font-bold text-cyan-300 uppercase tracking-wider mb-1 block">Habit Domain</label>
-                  <div class="grid grid-cols-2 gap-1.5">
-                    <button type="button" class="studio-boss-domain-btn p-1.5 rounded-xl text-xs font-bold border flex items-center gap-1.5 ${studioBossDomain === 'dental' ? 'bg-cyan-400 text-slate-950 border-white shadow-sm' : 'bg-slate-800 text-slate-300 border-slate-700'}" data-domain="dental">
-                      <span>🪥</span><span>Dental Care</span>
-                    </button>
-                    <button type="button" class="studio-boss-domain-btn p-1.5 rounded-xl text-xs font-bold border flex items-center gap-1.5 ${studioBossDomain === 'bedtime' ? 'bg-cyan-400 text-slate-950 border-white shadow-sm' : 'bg-slate-800 text-slate-300 border-slate-700'}" data-domain="bedtime">
-                      <span>🌙</span><span>Bedtime</span>
-                    </button>
-                    <button type="button" class="studio-boss-domain-btn p-1.5 rounded-xl text-xs font-bold border flex items-center gap-1.5 ${studioBossDomain === 'screens' ? 'bg-cyan-400 text-slate-950 border-white shadow-sm' : 'bg-slate-800 text-slate-300 border-slate-700'}" data-domain="screens">
-                      <span>📱</span><span>Screens</span>
-                    </button>
-                    <button type="button" class="studio-boss-domain-btn p-1.5 rounded-xl text-xs font-bold border flex items-center gap-1.5 ${studioBossDomain === 'nutrition' ? 'bg-cyan-400 text-slate-950 border-white shadow-sm' : 'bg-slate-800 text-slate-300 border-slate-700'}" data-domain="nutrition">
-                      <span>🥦</span><span>Nutrition</span>
-                    </button>
-                  </div>
+                  <span class="text-[10px] font-bold text-cyan-300 uppercase tracking-wider mb-1 block">Habit Domain</span>
+                  ${renderToggleGroup({
+                    ariaLabel: 'Boss habit domain',
+                    className: 'grid grid-cols-2 gap-1.5',
+                    items: [
+                      { key: 'dental', emoji: '🪥', label: 'Dental Care' },
+                      { key: 'bedtime', emoji: '🌙', label: 'Bedtime' },
+                      { key: 'screens', emoji: '📱', label: 'Screens' },
+                      { key: 'nutrition', emoji: '🥦', label: 'Nutrition' }
+                    ].map((d) => ({
+                      pressed: studioBossDomain === d.key,
+                      className: `studio-boss-domain-btn p-1.5 rounded-xl text-xs font-bold border flex items-center gap-1.5 ${studioBossDomain === d.key ? 'bg-cyan-400 text-slate-950 border-white shadow-sm' : 'bg-slate-800 text-slate-300 border-slate-700'}`,
+                      dataAttrs: { 'data-domain': d.key },
+                      content: `<span aria-hidden="true">${d.emoji}</span><span>${d.label}</span>`
+                    }))
+                  })}
 
                   ${studioBossDomain === 'dental' ? `
                     <div class="mt-2.5 pt-2 border-t border-slate-700/60 flex flex-col gap-2">
                       <div class="flex items-center justify-between text-[10px] font-bold text-cyan-300">
                         <span>Timer:</span>
-                        <div class="flex gap-2">
-                          <button type="button" class="studio-boss-duration-btn touch-target-min px-2.5 py-1 rounded text-[10px] font-black border ${studioBossBattleDuration === 60 ? 'bg-cyan-500 text-slate-950' : 'bg-slate-800 text-slate-300 border-slate-700'}" data-duration="60">60s</button>
-                          <button type="button" class="studio-boss-duration-btn touch-target-min px-2.5 py-1 rounded text-[10px] font-black border ${studioBossBattleDuration === 120 ? 'bg-cyan-500 text-slate-950' : 'bg-slate-800 text-slate-300 border-slate-700'}" data-duration="120">120s</button>
-                          <button type="button" class="studio-boss-duration-btn touch-target-min px-2.5 py-1 rounded text-[10px] font-black border ${studioBossBattleDuration === 180 ? 'bg-cyan-500 text-slate-950' : 'bg-slate-800 text-slate-300 border-slate-700'}" data-duration="180">180s</button>
-                        </div>
+                        ${renderToggleGroup({
+                          ariaLabel: 'Dental battle duration',
+                          className: 'flex gap-2',
+                          items: [60, 120, 180].map((dur) => ({
+                            pressed: studioBossBattleDuration === dur,
+                            className: `studio-boss-duration-btn touch-target-min px-2.5 py-1 rounded text-[10px] font-black border ${studioBossBattleDuration === dur ? 'bg-cyan-500 text-slate-950' : 'bg-slate-800 text-slate-300 border-slate-700'}`,
+                            dataAttrs: { 'data-duration': String(dur) },
+                            content: `${dur}s`
+                          }))
+                        })}
                       </div>
-                      <div class="grid grid-cols-2 gap-2">
-                        <button type="button" class="studio-boss-attack-btn touch-target-min px-2 py-1 rounded text-[10px] font-bold border gap-1 ${studioBossAttackType === 'caramel_bomb' ? 'bg-amber-500 text-slate-950' : 'bg-slate-800 text-slate-300 border-slate-700'}" data-attack="caramel_bomb"><span>🍬</span><span>Caramel</span></button>
-                        <button type="button" class="studio-boss-attack-btn touch-target-min px-2 py-1 rounded text-[10px] font-bold border gap-1 ${studioBossAttackType === 'plaque_slime' ? 'bg-emerald-500 text-slate-950' : 'bg-slate-800 text-slate-300 border-slate-700'}" data-attack="plaque_slime"><span>🦠</span><span>Slime</span></button>
-                      </div>
+                      ${renderToggleGroup({
+                        ariaLabel: 'Boss dental attack type',
+                        className: 'grid grid-cols-2 gap-2',
+                        items: [
+                          {
+                            pressed: studioBossAttackType === 'caramel_bomb',
+                            className: `studio-boss-attack-btn touch-target-min px-2 py-1 rounded text-[10px] font-bold border gap-1 ${studioBossAttackType === 'caramel_bomb' ? 'bg-amber-500 text-slate-950' : 'bg-slate-800 text-slate-300 border-slate-700'}`,
+                            dataAttrs: { 'data-attack': 'caramel_bomb' },
+                            content: '<span aria-hidden="true">🍬</span><span>Caramel</span>'
+                          },
+                          {
+                            pressed: studioBossAttackType === 'plaque_slime',
+                            className: `studio-boss-attack-btn touch-target-min px-2 py-1 rounded text-[10px] font-bold border gap-1 ${studioBossAttackType === 'plaque_slime' ? 'bg-emerald-500 text-slate-950' : 'bg-slate-800 text-slate-300 border-slate-700'}`,
+                            dataAttrs: { 'data-attack': 'plaque_slime' },
+                            content: '<span aria-hidden="true">🦠</span><span>Slime</span>'
+                          }
+                        ]
+                      })}
                     </div>
                   ` : ''}
                 </div>
@@ -1203,24 +1206,36 @@ export function renderParentStudioContent() {
                     </span>
                   </div>
 
-                  <div class="grid grid-cols-2 gap-2 bg-[#09141e] p-1 rounded-xl border border-surface-container-highest">
-                    <button type="button" class="studio-world-mode-btn py-1.5 px-3 rounded-lg text-xs font-black flex items-center justify-center gap-1.5 transition-all cursor-pointer ${studioWorldStashMode === 'landmark' ? 'bg-primary-container text-surface-container-lowest shadow-sm' : 'text-slate-400 hover:text-white'}" data-mode="landmark">
-                      <span>🏰</span><span>3D Landmark</span>
-                    </button>
-                    <button type="button" class="studio-world-mode-btn py-1.5 px-3 rounded-lg text-xs font-black flex items-center justify-center gap-1.5 transition-all cursor-pointer ${studioWorldStashMode === 'mystery_stash' ? 'bg-[#f39c12] text-surface-container-lowest shadow-sm' : 'text-slate-400 hover:text-white'}" data-mode="mystery_stash">
-                      <span>📦</span><span>Streak Crate</span>
-                    </button>
-                  </div>
+                  ${renderToggleGroup({
+                    ariaLabel: '3D island configuration mode',
+                    className: 'grid grid-cols-2 gap-2 bg-[#09141e] p-1 rounded-xl border border-surface-container-highest',
+                    items: [
+                      {
+                        pressed: studioWorldStashMode === 'landmark',
+                        className: `studio-world-mode-btn py-1.5 px-3 rounded-lg text-xs font-black flex items-center justify-center gap-1.5 transition-all cursor-pointer ${studioWorldStashMode === 'landmark' ? 'bg-primary-container text-surface-container-lowest shadow-sm' : 'text-slate-400 hover:text-white'}`,
+                        dataAttrs: { 'data-mode': 'landmark' },
+                        content: '<span aria-hidden="true">🏰</span><span>3D Landmark</span>'
+                      },
+                      {
+                        pressed: studioWorldStashMode === 'mystery_stash',
+                        className: `studio-world-mode-btn py-1.5 px-3 rounded-lg text-xs font-black flex items-center justify-center gap-1.5 transition-all cursor-pointer ${studioWorldStashMode === 'mystery_stash' ? 'bg-[#f39c12] text-surface-container-lowest shadow-sm' : 'text-slate-400 hover:text-white'}`,
+                        dataAttrs: { 'data-mode': 'mystery_stash' },
+                        content: '<span aria-hidden="true">📦</span><span>Streak Crate</span>'
+                      }
+                    ]
+                  })}
 
                   ${studioWorldStashMode === 'landmark' ? `
-                    <div class="grid grid-cols-4 gap-1.5 mt-1">
-                      ${LANDMARK_ARCHETYPES.map(arch => `
-                        <button type="button" class="studio-landmark-arch-btn p-1.5 rounded-xl border flex flex-col items-center gap-0.5 text-[10px] font-black transition-all cursor-pointer ${studioLandmarkArchetype === arch.type ? 'bg-primary-container/20 border-primary-container text-white' : 'bg-surface-container border-surface-container-highest text-slate-400 hover:text-white'}" data-arch="${arch.type}">
-                          <span>${arch.emoji}</span>
-                          <span class="truncate w-full text-center">${arch.name.split(' ')[0]}</span>
-                        </button>
-                      `).join('')}
-                    </div>
+                    ${renderToggleGroup({
+                      ariaLabel: '3D landmark archetype',
+                      className: 'grid grid-cols-4 gap-1.5 mt-1',
+                      items: LANDMARK_ARCHETYPES.map((arch) => ({
+                        pressed: studioLandmarkArchetype === arch.type,
+                        className: `studio-landmark-arch-btn p-1.5 rounded-xl border flex flex-col items-center gap-0.5 text-[10px] font-black transition-all cursor-pointer ${studioLandmarkArchetype === arch.type ? 'bg-primary-container/20 border-primary-container text-white' : 'bg-surface-container border-surface-container-highest text-slate-400 hover:text-white'}`,
+                        dataAttrs: { 'data-arch': arch.type },
+                        content: `<span aria-hidden="true">${arch.emoji}</span><span class="truncate w-full text-center">${escapeHtml(arch.name.split(' ')[0])}</span>`
+                      }))
+                    })}
                     <select id="studio-landmark-preset-select" aria-label="Landmark Island Placement" class="w-full bg-surface-container border border-surface-container-highest rounded-xl p-2 text-xs font-bold text-inverse-surface mt-1 focus:border-cyan-400">
                       ${BIOME_PLACEMENT_PRESETS.map(preset => `
                         <option value="${preset.id}" ${studioLandmarkPreset === preset.id ? 'selected' : ''}>
@@ -1424,13 +1439,13 @@ export function renderParentStudioContent() {
               </p>
               <div id="studio-publish-feedback" role="status" aria-live="polite" class="text-xs font-black text-emerald-500 text-center sm:text-right ${studioPublishFeedback ? '' : 'hidden'}">${escapeHtml(studioPublishFeedback)}</div>
               ${isChildEyePreviewOpen ? `
-                <div id="studio-child-preview-backdrop" class="fixed inset-0 z-[200] bg-black/60 flex items-center justify-center p-4">
-                  <div role="dialog" aria-label="What your child will see" class="w-full max-w-xs rounded-3xl bg-surface p-4 shadow-2xl flex flex-col items-center gap-2 text-center">
+                <div id="studio-child-preview-backdrop" data-modal-backdrop class="fixed inset-0 z-[200] bg-black/60 flex items-center justify-center p-4">
+                  <div ${modalDialogAttrs('studio-child-preview', 'studio-child-preview-title')} class="w-full max-w-xs rounded-3xl bg-surface p-4 shadow-2xl flex flex-col items-center gap-2 text-center">
                     <p class="text-[10px] font-black uppercase tracking-wider text-on-surface-variant">What your child will see</p>
                     <div class="w-32 h-32 rounded-2xl bg-slate-100 flex items-center justify-center overflow-hidden">
                       ${studioGeneratedImage ? `<img src="${escapeHtml(safeImageUrl(studioGeneratedImage))}" alt="" class="w-full h-full object-contain" />` : '<span class="text-5xl">🎁</span>'}
                     </div>
-                    <h4 class="font-headline text-base font-black text-inverse-surface">${escapeHtml(studioItemName || 'New reward')}</h4>
+                    <h4 id="studio-child-preview-title" class="font-headline text-base font-black text-inverse-surface">${escapeHtml(studioItemName || 'New reward')}</h4>
                     <p class="text-xs text-on-surface-variant">${escapeHtml(studioItemDesc || '')}</p>
                     <p class="text-xs font-black text-amber-600">${studioDeliveryMethod === 'hero_shop' ? `🪙 ${Number(studioItemPrice) || 0} coins` : studioDeliveryMethod === 'habit_bounty' ? `🔥 ${Number(studioBountyStreakDays) || 3}-day streak bounty` : '🎁 A surprise gift crate'}</p>
                     <p class="text-[10px] text-on-surface-variant">Made by ${escapeHtml(studioCraftedBy || 'Mom & Dad')}</p>
@@ -1732,54 +1747,14 @@ export function renderParentStudioContent() {
 
 /** Standalone lazy-loaded Parent 3D Studio screen. */
 export function renderParentStudioView() {
-  const state = store.getState();
   return `
-    <div class="max-w-5xl mx-auto px-4 pt-4 pb-32 flex flex-col gap-6 animate-fade-in">
-      <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 border-b-2 border-surface-container-highest pb-4">
-        <div class="flex items-center gap-3">
-          <div class="w-12 h-12 rounded-2xl bg-secondary text-on-secondary flex items-center justify-center text-2xl shadow-md">
-            ${renderIcon('auto_awesome', { filled: true })}
-          </div>
-          <div>
-            <h1 class="font-headline text-2xl sm:text-3xl font-black text-secondary">3D Studio &amp; AI Crafting</h1>
-            <p class="text-xs text-on-surface-variant font-bold">Household: ${escapeHtml(state.household?.name || 'Hero Family')} • Craft custom rewards, gear, pets &amp; worlds</p>
-          </div>
-        </div>
-
-        <div class="flex items-center gap-2 flex-wrap">
-          <button id="studio-back-to-portal-btn" type="button" class="bg-surface-container hover:bg-surface-bright text-inverse-surface border-2 border-surface-container-highest font-headline text-xs font-black px-4 py-2.5 rounded-xl flex items-center gap-1.5 chunky-btn-sm active:scale-95 shadow-xs min-h-[44px]">
-            ${renderIcon('arrow_back', { className: 'text-base' })}
-            <span>Back to Parent Portal</span>
-          </button>
-          <button id="studio-lock-exit-btn" type="button" class="bg-error/20 hover:bg-error/30 text-error border-2 border-error/40 font-headline text-xs font-black px-4 py-2.5 rounded-xl flex items-center gap-1.5 chunky-btn-sm active:scale-95 shadow-xs min-h-[44px]" title="Lock Parent Dashboard and return to Kid Mode">
-            ${renderIcon('lock', { className: 'text-base' })}
-            <span>Lock &amp; Exit to Kids</span>
-          </button>
-        </div>
-      </div>
-
+    <div class="max-w-5xl mx-auto px-4 sm:px-6 pt-5 sm:pt-7 pb-16 flex flex-col gap-6 animate-fade-in">
       ${renderParentStudioContent()}
     </div>
   `;
 }
 
 export function attachParentStudioListeners() {
-  const backBtn = document.getElementById('studio-back-to-portal-btn');
-  if (backBtn) {
-    backBtn.addEventListener('click', () => {
-      Sound.click();
-      store.navigate('parent_portal');
-    });
-  }
-
-  const lockExitBtn = document.getElementById('studio-lock-exit-btn');
-  if (lockExitBtn) {
-    lockExitBtn.addEventListener('click', () => {
-      Sound.click();
-      store.lockParentSession();
-    });
-  }
-
   // MULTI-CATEGORY 3D STUDIO & AI CRAFTING LISTENERS
   const studioCanvasEl = document.getElementById('parent-ai-preview-canvas');
     // 1. Cancel any active animation frame
@@ -3084,6 +3059,11 @@ export function attachParentStudioListeners() {
       store.notify();
     });
     const closeChildPreview = () => { isChildEyePreviewOpen = false; store.notify(); };
+    registerModalDismissHandler('studio-child-preview', () => {
+      if (!isChildEyePreviewOpen) return false;
+      closeChildPreview();
+      return true;
+    });
     document.getElementById('studio-child-preview-close')?.addEventListener('click', closeChildPreview);
     document.getElementById('studio-child-preview-backdrop')?.addEventListener('click', (e) => {
       if (e.target.id === 'studio-child-preview-backdrop') closeChildPreview();
