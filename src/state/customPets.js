@@ -1,11 +1,13 @@
-import { PETS_DATABASE, getPetById } from '../data/petsData.js';
+import { getPetsDatabase, getPetByIdSafe } from './petFallbacks.js';
 
 // Pets a parent makes in the Parent Studio (Store.addCustomAIPet) are kept in
 // their own state.customPets slice. state.pets is always rebuilt from the
 // built-in PETS_DATABASE plus that slice, so the static catalog never has to be
 // saved and custom pets are never dropped when the catalog is restored.
 
-const BUILT_IN_PET_IDS = new Set(PETS_DATABASE.map((p) => String(p.id)));
+function getBuiltInPetIds() {
+  return new Set(getPetsDatabase().map((p) => String(p.id)));
+}
 
 export function isCustomPet(pet) {
   return Boolean(
@@ -14,7 +16,7 @@ export function isCustomPet(pet) {
     pet.isCustom === true &&
     pet.id !== undefined &&
     pet.id !== null &&
-    !BUILT_IN_PET_IDS.has(String(pet.id))
+    !getBuiltInPetIds().has(String(pet.id))
   );
 }
 
@@ -36,7 +38,7 @@ export function mergeCustomPets(...lists) {
 
 /** The full pet list: every built-in pet, then the custom ones. */
 export function buildPetList(customPets) {
-  return [...PETS_DATABASE, ...mergeCustomPets(customPets)];
+  return [...getPetsDatabase(), ...mergeCustomPets(customPets)];
 }
 
 export function findCustomPet(customPets, id) {
@@ -52,11 +54,11 @@ export function findCustomPet(customPets, id) {
 export function isKnownPetId(petList, id) {
   if (id === undefined || id === null || id === '') return false;
   if (findCustomPet(petList, id)) return true;
+  const builtInPets = getPetsDatabase();
   const idStr = String(id).trim();
-  if (BUILT_IN_PET_IDS.has(idStr)) return true;
   const lower = idStr.toLowerCase();
-  return PETS_DATABASE.some(
-    (p) => String(p.id).toLowerCase() === lower || (p.key && p.key.toLowerCase() === lower)
+  return builtInPets.some(
+    (p) => String(p.id) === idStr || String(p.id).toLowerCase() === lower || (p.key && p.key.toLowerCase() === lower)
   );
 }
 
@@ -84,7 +86,7 @@ export function resolvePet(petList, id) {
       if (listMatch) return listMatch;
     }
   }
-  return getPetById(id);
+  return getPetByIdSafe(id);
 }
 
 /**
