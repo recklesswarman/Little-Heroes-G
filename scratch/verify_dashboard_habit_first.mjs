@@ -61,8 +61,8 @@ assert(aiIdx > bonusIdx && mapIdx > bonusIdx, 'AI Spark Quests & Adventure Learn
 console.log('\n--- 2. Duplicates and raw currency bar are removed from DashboardView ---');
 assert(!dashHtml.includes('Hero HQ Playroom'), 'Duplicate Hero HQ Playroom card is removed');
 assert(!dashHtml.includes('dash-to-hero-hq-btn'), 'Duplicate #dash-to-hero-hq-btn is removed');
-assert(!dashHtml.includes('dashboard-evening-sanctuary-banner'), 'Duplicate Evening Wind-Down banner is removed');
-assert(!dashHtml.includes('dashboard-goto-bedtime-btn'), 'Duplicate #dashboard-goto-bedtime-btn is removed');
+const morningDashHtml = renderDashboardView({ now: new Date(2026, 4, 10, 8, 30) });
+assert(!morningDashHtml.includes('dashboard-evening-sanctuary-banner'), 'Evening Wind-Down banner is hidden during daytime (time-gated to evening/bedtime)');
 assert(!dashHtml.includes('Tokens: <strong>'), 'Raw currency bar Tokens readout is removed');
 assert(!/(?<!Gold )Points: <strong>/.test(dashHtml), 'Raw currency bar Points readout is removed');
 assert(dashHtml.includes('Screen Time: <strong>45m</strong>'), 'Screen Time balance remains visible in compact hero strip');

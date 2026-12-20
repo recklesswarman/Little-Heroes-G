@@ -11,7 +11,7 @@ import {
   getFirestore,
   Timestamp,
 } from "firebase-admin/firestore";
-import { errorSummary, extractRequestIdFromHeaders, logError } from "./logging";
+import { errorSummary, extractRequestIdFromHeaders, logError, logSecurityEvent } from "./logging";
 import { logGeminiUsage } from "./storyEngine/geminiUsage";
 import { sanitizeFocusHabits, sanitizeInterests } from "./heroPersonalization";
 import { normalizeHouseholdCode, validateHeroId } from "./heroValidators";
@@ -360,6 +360,12 @@ export async function handleUpdateCompanionSettings(
   nowMs: number = Date.now()
 ): Promise<{ status: "success"; updated: Partial<ParentSettings> }> {
   if (!auth || !auth.uid) {
+    logSecurityEvent({
+      event: "auth_unauthenticated",
+      errorCode: "unauthenticated",
+      functionName: "updateCompanionSettings",
+      reason: "missing_auth",
+    });
     throw new HttpsError("unauthenticated", "Only parents can update settings.");
   }
 
@@ -381,12 +387,28 @@ export async function handleUpdateCompanionSettings(
     COMPANION_AUTH_FIELD_MASK
   );
   if (!householdSnap.exists) {
+    logSecurityEvent({
+      event: "auth_denied",
+      errorCode: "permission-denied",
+      functionName: "updateCompanionSettings",
+      reason: "unknown_household",
+      householdCode,
+      uid: auth.uid,
+    });
     throw new HttpsError("permission-denied", "Unauthorized parent account.");
   }
 
   const householdData = (householdSnap.data() || {}) as Record<string, unknown>;
   const revokedUids = Array.isArray(householdData.revokedUids) ? householdData.revokedUids : [];
   if (revokedUids.includes(auth.uid)) {
+    logSecurityEvent({
+      event: "auth_denied",
+      errorCode: "permission-denied",
+      functionName: "updateCompanionSettings",
+      reason: "revoked_uid",
+      householdCode,
+      uid: auth.uid,
+    });
     throw new HttpsError("permission-denied", "Device has been revoked.");
   }
 
@@ -394,6 +416,14 @@ export async function handleUpdateCompanionSettings(
     isRealParentAccount(auth, householdData) ||
     isActiveParentSessionSnap(sessionSnap, nowMs);
   if (!authorized) {
+    logSecurityEvent({
+      event: "auth_denied",
+      errorCode: "permission-denied",
+      functionName: "updateCompanionSettings",
+      reason: "unauthorized_parent",
+      householdCode,
+      uid: auth.uid,
+    });
     throw new HttpsError("permission-denied", "Unauthorized parent account.");
   }
 
@@ -410,6 +440,14 @@ export async function handleUpdateCompanionSettings(
     heroInHousehold = householdDataContainsHero(legacyHouseholdData, heroId);
   }
   if (!heroInHousehold) {
+    logSecurityEvent({
+      event: "auth_denied",
+      errorCode: "permission-denied",
+      functionName: "updateCompanionSettings",
+      reason: "hero_not_in_household",
+      householdCode,
+      uid: auth.uid,
+    });
     throw new HttpsError("permission-denied", "Hero does not belong to this household.");
   }
 
@@ -489,6 +527,13 @@ export const getParentInsights = onCall({ secrets: ["GEMINI_API_KEY"], cors: tru
   // not the app: refuse it instead of spending the family's Gemini key. The app falls back to
   // its local report when this call fails.
   if (!request.auth) {
+    logSecurityEvent({
+      event: "auth_unauthenticated",
+      errorCode: "unauthenticated",
+      functionName: "getParentInsights",
+      reason: "missing_auth",
+      requestId: extractRequestIdFromHeaders(request.rawRequest?.headers as Record<string, unknown> | undefined),
+    });
     throw new HttpsError("unauthenticated", "Sign in to get parent insights.");
   }
   const raw = (request.data || {}) as ParentInsightsRequest;
