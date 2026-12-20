@@ -162,12 +162,16 @@ service cloud.firestore {
     // Household Domain Validators & Access Control
     // ===============================================================
 
+    function isRealAccount() {
+      return isAuthenticated()
+        && request.auth.token.get('firebase', {}).get('sign_in_provider', 'anonymous') != 'anonymous';
+    }
+
     // Identifies whether the current authenticated user is an authorized parent admin
     // A shared tablet signs in anonymously, so being listed proves nothing there:
     // parent admin rights need a real account (Google, email...).
     function isParent(householdData) {
-      return isAuthenticated()
-        && request.auth.token.get('firebase', {}).get('sign_in_provider', 'anonymous') != 'anonymous'
+      return isRealAccount()
         && (
         ('parentUids' in householdData && householdData.parentUids is list && request.auth.uid in householdData.parentUids) ||
         ('parentEmails' in householdData && householdData.parentEmails is list && request.auth.token.email_verified == true && request.auth.token.email != null && request.auth.token.email in householdData.parentEmails)
@@ -176,9 +180,11 @@ service cloud.firestore {
 
     // Hardened one-time bootstrap:
     // A household created without parentUids can have the first authenticated parent claim ownership,
-    // BUT only if parentEmails is either unset OR matches the claiming user's verified email.
+    // BUT only with a real (non-anonymous) account and only if parentEmails is either unset OR matches
+    // the claiming user's verified email.
     function isBootstrapParentClaim(householdData) {
       return isAuthenticated()
+        && request.auth.token.get('firebase', {}).get('sign_in_provider', 'anonymous') != 'anonymous'
         && (!('parentUids' in householdData) || !(householdData.parentUids is list) || householdData.parentUids.size() == 0)
         && (!('parentEmails' in householdData) || !(householdData.parentEmails is list) || householdData.parentEmails.size() == 0 ||
             (request.auth.token.email_verified == true && request.auth.token.email != null && request.auth.token.email in householdData.parentEmails))
@@ -188,18 +194,12 @@ service cloud.firestore {
         && request.auth.uid in request.resource.data.parentUids;
     }
 
-    // Ensure a revoked device cannot push state updates unless it is explicitly re-joining via joinHousehold()
-    function isNotRevokedDevice(existingData, newData) {
-      let affected = newData.diff(existingData).affectedKeys();
-      let isRejoining = affected.hasOnly(['devices', 'revokedDeviceIds']);
-      let writerRevokedInList = ('revokedDeviceIds' in existingData) && (existingData.revokedDeviceIds is list) &&
-                                ('lastWriterDeviceId' in newData) && (newData.lastWriterDeviceId in existingData.revokedDeviceIds);
-      let writerRevokedInMap = ('devices' in existingData) && (existingData.devices is map) &&
-                               ('lastWriterDeviceId' in newData) && (newData.lastWriterDeviceId in existingData.devices) &&
-                               (existingData.devices[newData.lastWriterDeviceId] is map) &&
-                               ('revoked' in existingData.devices[newData.lastWriterDeviceId]) &&
-                               existingData.devices[newData.lastWriterDeviceId].revoked == true;
-      return isRejoining || (!writerRevokedInList && !writerRevokedInMap);
+    // Server-authoritative membership and revocation enforcement:
+    // Membership in members/{uid} is managed exclusively by Cloud Functions (joinHousehold/revokeDevice).
+    // Clients cannot bypass revocation via lastWriterDeviceId or modify revokedDeviceIds.
+    function isNotRevokedDevice(householdCode, existingData, newData) {
+      return isHouseholdMember(householdCode)
+        && !newData.diff(existingData).affectedKeys().hasAny(['revokedDeviceIds']);
     }
 
     function householdAllowedFields() {
@@ -250,31 +250,27 @@ service cloud.firestore {
         && (!('stateSnapshot' in data) || (data.stateSnapshot is map && data.stateSnapshot.size() <= 200));
     }
 
-    // Secure household creation rules preventing unauthorized administrative pre-claiming
+    // Secure household creation rules requiring a real (non-anonymous) authenticated account
+    // and preventing unauthorized administrative pre-claiming
     function isValidHouseholdCreate() {
       let data = request.resource.data;
-      return isValidHouseholdPayload() && (
-        // Unauthenticated client creation cannot pre-populate administrative parent claims
-        (!isAuthenticated() && (!('parentUids' in data) || data.parentUids.size() == 0) && (!('parentEmails' in data) || data.parentEmails.size() == 0)) ||
-        // Authenticated creation: if parentUids is specified, caller must be in the list
-        (isAuthenticated() && (!('parentUids' in data) || data.parentUids.size() == 0 || request.auth.uid in data.parentUids) &&
-         (!('parentEmails' in data) || data.parentEmails.size() == 0 || (request.auth.token.email_verified == true && request.auth.token.email != null && request.auth.token.email in data.parentEmails)))
-      );
+      return isRealAccount()
+        && isValidHouseholdPayload()
+        && (!('parentUids' in data) || data.parentUids.size() == 0 || request.auth.uid in data.parentUids)
+        && (!('parentEmails' in data) || data.parentEmails.size() == 0 || (request.auth.token.email_verified == true && request.auth.token.email != null && request.auth.token.email in data.parentEmails));
     }
 
-    // Household synchronization update validator for linked family devices (kids & PIN-unlocked parents).
+    // Household synchronization update validator for linked family devices (authenticated members).
     // Supports task/habit completion, Parent Portal PIN approvals/denials, parentSettings edits, and custom item studio edits
-    // while strictly protecting parentUids & parentEmails from unauthorized takeover when already claimed.
-    function isAllowedHouseholdSyncUpdate(existingData, newData) {
+    // while strictly enforcing membership, protecting revokedDeviceIds, and preventing parentUids/parentEmails takeover.
+    function isAllowedHouseholdSyncUpdate(householdCode, existingData, newData) {
       let affected = newData.diff(existingData).affectedKeys();
-      let parentUidsAlreadyClaimed = ('parentUids' in existingData) && (existingData.parentUids is list) && (existingData.parentUids.size() > 0);
       let parentEmailsAlreadyClaimed = ('parentEmails' in existingData) && (existingData.parentEmails is list) && (existingData.parentEmails.size() > 0);
-      return (!affected.hasAny(['parentUids']) || (
-          !parentUidsAlreadyClaimed && isBootstrapParentClaim(existingData)
-        ))
+      return isHouseholdMember(householdCode)
+        && !affected.hasAny(['parentUids', 'revokedDeviceIds'])
         // Protect parentEmails from unauthorized modification or hijacking
         && (!affected.hasAny(['parentEmails']) || (
-          !parentEmailsAlreadyClaimed && isAuthenticated() &&
+          !parentEmailsAlreadyClaimed && isRealAccount() &&
           request.auth.token.email_verified == true &&
           request.auth.token.email != null &&
           ('parentEmails' in newData) && (newData.parentEmails is list) &&
@@ -385,7 +381,7 @@ service cloud.firestore {
 
     function isAllowedAuthoritativeHouseholdUpdate() {
       let affected = request.resource.data.diff(resource.data).affectedKeys();
-      return !affected.hasAny(['ledgerMode', 'strictMemberReads', 'domainSyncMode'])
+      return !affected.hasAny(['ledgerMode', 'strictMemberReads', 'domainSyncMode', 'revokedDeviceIds'])
         && (
           resource.data.get('ledgerMode', 'legacy') == 'legacy' || (
             !affected.hasAny([
@@ -401,30 +397,32 @@ service cloud.firestore {
     }
 
     // --- Households Collection ---
-    // Multi-device family synchronization scoped to explicit household codes
+    // Multi-device family synchronization scoped to authenticated household members
     match /households/{householdCode} {
-      // Allow single document read with valid household code syntax (or members-only once strictMemberReads is enabled in Phase 5).
+      // Require authenticated household membership for all reads.
       // List/collection queries are strictly denied to prevent database crawling/enumeration.
       allow get: if isValidHouseholdCode(householdCode)
-        && (resource == null || resource.data.get('strictMemberReads', false) != true || isHouseholdMember(householdCode));
+        && isHouseholdMember(householdCode);
       allow list: if false;
 
-      // Allow creation of a valid household payload with anti-takeover protections
+      // Allow creation of a valid household payload only by a real (non-anonymous) authenticated account
       allow create: if isValidHouseholdCode(householdCode)
+        && isAuthenticated()
         && isValidHouseholdCreate();
 
       // Updates:
-      // Require valid code, valid payload, and non-revoked device status on ALL updates.
-      // Server-only ledgerMode is never client-writable. In 'migrating' and 'authoritative'
+      // Require valid code, authenticated household membership, valid payload, and non-revoked status on ALL updates.
+      // Server-only ledgerMode/revokedDeviceIds are never client-writable. In 'migrating' and 'authoritative'
       // modes, refuse any write modifying ledger/approval/inventory/hero/HQ keys or reintroducing PIN.
       allow update: if isValidHouseholdCode(householdCode)
+        && isHouseholdMember(householdCode)
         && isAllowedAuthoritativeHouseholdUpdate()
         && isValidHouseholdPayload()
-        && isNotRevokedDevice(resource.data, request.resource.data)
+        && isNotRevokedDevice(householdCode, resource.data, request.resource.data)
         && (
           isParent(resource.data) ||
           isBootstrapParentClaim(resource.data) ||
-          isAllowedHouseholdSyncUpdate(resource.data, request.resource.data)
+          isAllowedHouseholdSyncUpdate(householdCode, resource.data, request.resource.data)
         );
 
       // Prevent accidental or malicious household deletion from client
@@ -459,13 +457,10 @@ service cloud.firestore {
       match /ledger_config/{id}          { allow read: if isHouseholdMember(householdCode); allow write: if false; }
       match /ledger_reports/{id}         { allow read: if isHouseholdMember(householdCode); allow write: if false; }
 
-      // Pi/fridge summary: get-readable with valid household code until Phase 5 strictMemberReads locks reads to members/Admin SDK
+      // Pi/fridge summary: member-only reads (Pi/server uses Admin SDK)
       match /public/{id} {
         allow get: if isValidHouseholdCode(householdCode)
-          && (
-            get(/databases/$(database)/documents/households/$(householdCode)).data.get('strictMemberReads', false) != true
-            || isHouseholdMember(householdCode)
-          );
+          && isHouseholdMember(householdCode);
         allow list, write: if false;
       }
 
