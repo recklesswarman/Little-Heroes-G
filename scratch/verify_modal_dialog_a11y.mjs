@@ -4,6 +4,7 @@ import path from 'node:path';
 import {
   modalDialogAttrs,
   syncModalDialogA11y,
+  getActiveModalStack,
   resetModalDialogA11yForTests
 } from '../src/utils/modalDialogA11y.js';
 
@@ -150,7 +151,362 @@ assert.ok(arcadeSrc.includes("root.setAttribute('data-modal-initial-focus', 'dia
 assert.ok(arcadeSrc.includes("registerModalDismissHandler('arcade'"), 'ArcadeModal must handle Escape');
 assert.ok(controllerSrc.includes("'data-modal-initial-focus') === 'dialog'"), 'Controller must honour data-modal-initial-focus="dialog"');
 
-// 11. Closing a modal whose opener disappeared focuses <main> with preventScroll: true
+// 11. Verify all 18 in-view modals across 7 views use modalDialogAttrs, matching heading IDs, and registerModalDismissHandler
+const inViewModalSpecs = [
+  // ParentPortalView (6 modals across 7 branches)
+  { file: 'src/views/ParentPortalView.js', modalId: 'admin-proof-zoom', titleId: 'admin-proof-zoom-title', expectedCount: 1 },
+  { file: 'src/views/ParentPortalView.js', modalId: 'add-parent', titleId: 'add-parent-modal-title', expectedCount: 2 },
+  { file: 'src/views/ParentPortalView.js', modalId: 'add-kid', titleId: 'add-kid-modal-title', expectedCount: 1 },
+  { file: 'src/views/ParentPortalView.js', modalId: 'edit-kid', titleId: 'edit-kid-modal-title', expectedCount: 1 },
+  { file: 'src/views/ParentPortalView.js', modalId: 'delete-kid', titleId: 'delete-kid-modal-title', expectedCount: 1 },
+  { file: 'src/views/ParentPortalView.js', modalId: 'new-household', titleId: 'new-household-modal-title', expectedCount: 1 },
+  // HeroHQView (4 modals)
+  { file: 'src/views/HeroHQView.js', modalId: 'hq-redecorate', titleId: 'hq-redecorate-title', expectedCount: 1 },
+  { file: 'src/views/HeroHQView.js', modalId: 'hq-all-trophies', titleId: 'hq-all-trophies-title', expectedCount: 1 },
+  { file: 'src/views/HeroHQView.js', modalId: 'hq-trophy', titleId: 'hq-trophy-modal-title', expectedCount: 1 },
+  { file: 'src/views/HeroHQView.js', modalId: 'hq-weapon', titleId: 'hq-weapon-modal-title', expectedCount: 1 },
+  // WorldAdventureMapView (2 modals)
+  { file: 'src/views/WorldAdventureMapView.js', modalId: 'world-landmark', titleId: 'landmark-modal-title', expectedCount: 1 },
+  { file: 'src/views/WorldAdventureMapView.js', modalId: 'world-waypoint', titleId: 'waypoint-modal-title', expectedCount: 1 },
+  // BattleView (3 modals)
+  { file: 'src/views/BattleView.js', modalId: 'battle-preflight', titleId: 'battle-preflight-title', expectedCount: 1, titleAttr: "titleId: 'battle-preflight-title'" },
+  { file: 'src/views/BattleView.js', modalId: 'colosseum-victory', titleId: 'colosseum-victory-title', expectedCount: 1 },
+  { file: 'src/views/BattleView.js', modalId: 'colosseum-defeat', titleId: 'colosseum-defeat-title', expectedCount: 1 },
+  // ShopView (1 modal)
+  { file: 'src/views/ShopView.js', modalId: 'shop-inspect', titleId: 'shop-inspect-modal-title', expectedCount: 1 },
+  // PetSanctuaryView (1 modal/drawer)
+  { file: 'src/views/PetSanctuaryView.js', modalId: 'sanctuary-drawer', titleId: 'sanctuary-drawer-title', expectedCount: 1 },
+  // ParentStudioView (1 modal)
+  { file: 'src/views/ParentStudioView.js', modalId: 'studio-child-preview', titleId: 'studio-child-preview-title', expectedCount: 1 }
+];
+
+for (const spec of inViewModalSpecs) {
+  const src = read(spec.file);
+  const needle = `modalDialogAttrs('${spec.modalId}', '${spec.titleId}')`;
+  const count = src.split(needle).length - 1;
+  assert.equal(
+    count,
+    spec.expectedCount,
+    `${spec.file} must apply ${needle} ${spec.expectedCount} time(s) (found ${count})`
+  );
+  const titleNeedle = spec.titleAttr || `id="${spec.titleId}"`;
+  assert.ok(
+    src.includes(titleNeedle),
+    `${spec.file} must render heading with ${titleNeedle}`
+  );
+  assert.ok(
+    src.includes(`registerModalDismissHandler('${spec.modalId}'`),
+    `${spec.file} must register Escape dismiss handler for ${spec.modalId}`
+  );
+}
+
+// 12. Verify WorldAdventureMapView icon-only close buttons have explicit aria-label
+const worldMapSrc = read('src/views/WorldAdventureMapView.js');
+assert.ok(
+  /<button[^>]*id="close-landmark-modal-btn"[^>]*aria-label="[^"]+"/.test(worldMapSrc),
+  'WorldAdventureMapView #close-landmark-modal-btn must have an explicit aria-label'
+);
+assert.ok(
+  /<button[^>]*id="close-waypoint-modal-btn"[^>]*aria-label="[^"]+"/.test(worldMapSrc),
+  'WorldAdventureMapView #close-waypoint-modal-btn must have an explicit aria-label'
+);
+
+// 13. Verify PetSanctuaryView keeps desktop docked wardrobe as non-modal region
+const sanctuarySrc = read('src/views/PetSanctuaryView.js');
+assert.ok(
+  sanctuarySrc.includes('role="region" aria-labelledby="sanctuary-drawer-title"'),
+  'PetSanctuaryView must render docked desktop wardrobe as a non-modal region'
+);
+
+// 14. Verify InteractiveCelebrationOverlay integrates with modalDialogA11y and preserves Space star-popping
+const celebrationSrc = read('src/components/InteractiveCelebrationOverlay.js');
+assert.ok(celebrationSrc.includes('initModalDialogA11y()'), 'InteractiveCelebrationOverlay must call initModalDialogA11y()');
+assert.ok(celebrationSrc.includes('captureOpenerForExternalModal()'), 'InteractiveCelebrationOverlay must call captureOpenerForExternalModal()');
+assert.ok(
+  celebrationSrc.includes("modalDialogAttrs('interactive-celebration', 'interactive-celebration-title')"),
+  'InteractiveCelebrationOverlay must apply modalDialogAttrs'
+);
+assert.ok(
+  celebrationSrc.includes('id="interactive-celebration-title"'),
+  'InteractiveCelebrationOverlay must render heading with id="interactive-celebration-title"'
+);
+assert.ok(
+  celebrationSrc.includes('data-modal-initial-focus="dialog"'),
+  'InteractiveCelebrationOverlay must use data-modal-initial-focus="dialog" so Space pops stars'
+);
+assert.ok(
+  celebrationSrc.includes("registerModalDismissHandler('interactive-celebration'"),
+  'InteractiveCelebrationOverlay must register Escape dismiss handler'
+);
+assert.ok(
+  celebrationSrc.includes('syncModalDialogA11y({ externalOpener: opener })') &&
+    celebrationSrc.includes('syncModalDialogA11y();'),
+  'InteractiveCelebrationOverlay must call syncModalDialogA11y on open and close'
+);
+
+// 15. Verify TopHeader #shell-sync-status-popover links heading via aria-labelledby, moves focus, handles Escape, and restores focus
+const headerSrc = read('src/components/TopHeader.js');
+assert.ok(
+  headerSrc.includes('aria-labelledby="shell-sync-status-popover-title"') &&
+    headerSrc.includes('id="shell-sync-status-popover-title"'),
+  'TopHeader #shell-sync-status-popover must link its heading via aria-labelledby'
+);
+assert.ok(
+  headerSrc.includes("event?.key !== 'Escape'") && headerSrc.includes('closeSyncStatusPopover({ restoreFocus: true })'),
+  'TopHeader #shell-sync-status-popover must dismiss on Escape and restore focus'
+);
+assert.ok(
+  headerSrc.includes("document.getElementById('header-sync-status-pill')?.focus?.()"),
+  'TopHeader must restore focus to #header-sync-status-pill when sync popover closes'
+);
+
+// 16. Runtime DOM behavior: ancestor-chain inert isolation inside <main> and hidden-dialog filtering
+{
+  const { LIVE_REGION_POLITE_ID, LIVE_REGION_ASSERTIVE_ID } = await import('../src/utils/liveAnnouncer.js');
+
+  class MiniEl {
+    constructor(tagName, attrs = {}) {
+      this.nodeType = 1;
+      this.tagName = tagName.toUpperCase();
+      this.attrs = new Map();
+      this.children = [];
+      this.parentElement = null;
+      this.style = {};
+      this.inert = false;
+      this.focused = false;
+      this.classList = {
+        _set: new Set(),
+        add: (...cls) => cls.forEach((c) => this.classList._set.add(c)),
+        remove: (...cls) => cls.forEach((c) => this.classList._set.delete(c)),
+        contains: (c) => this.classList._set.has(c)
+      };
+      for (const [k, v] of Object.entries(attrs)) {
+        this.setAttribute(k, v);
+      }
+    }
+    get firstElementChild() {
+      return this.children[0] || null;
+    }
+    get id() {
+      return this.attrs.get('id') || '';
+    }
+    set id(val) {
+      this.attrs.set('id', String(val));
+    }
+    setAttribute(name, value) {
+      const str = String(value);
+      this.attrs.set(name, str);
+      if (name === 'class') {
+        this.classList._set = new Set(str.split(/\s+/).filter(Boolean));
+      }
+    }
+    getAttribute(name) {
+      return this.attrs.has(name) ? this.attrs.get(name) : null;
+    }
+    hasAttribute(name) {
+      return this.attrs.has(name);
+    }
+    removeAttribute(name) {
+      this.attrs.delete(name);
+    }
+    appendChild(child) {
+      child.parentElement = this;
+      this.children.push(child);
+      return child;
+    }
+    removeChild(child) {
+      const idx = this.children.indexOf(child);
+      if (idx >= 0) {
+        this.children.splice(idx, 1);
+        child.parentElement = null;
+      }
+    }
+    contains(target) {
+      let cur = target;
+      while (cur) {
+        if (cur === this) return true;
+        cur = cur.parentElement;
+      }
+      return false;
+    }
+    closest(selector) {
+      let cur = this;
+      while (cur && cur.nodeType === 1) {
+        if (matchesSimpleSelector(cur, selector)) return cur;
+        cur = cur.parentElement;
+      }
+      return null;
+    }
+    focus() {
+      this.focused = true;
+      mockDoc.activeElement = this;
+    }
+    querySelectorAll(selector) {
+      const out = [];
+      const walk = (node) => {
+        for (const ch of node.children) {
+          if (matchesSimpleSelector(ch, selector)) out.push(ch);
+          walk(ch);
+        }
+      };
+      walk(this);
+      return out;
+    }
+    querySelector(selector) {
+      return this.querySelectorAll(selector)[0] || null;
+    }
+  }
+
+  function matchesSingleSelector(el, sel) {
+    const s = sel.trim();
+    if (!s) return false;
+    if (s === '[data-modal-backdrop]') return el.hasAttribute('data-modal-backdrop');
+    if (s === '[data-modal-a11y-inert="true"]') return el.getAttribute('data-modal-a11y-inert') === 'true';
+    if (s === '[data-modal-a11y-z="true"]') return el.getAttribute('data-modal-a11y-z') === 'true';
+    if (s === '[role="dialog"][data-modal-id]') return el.getAttribute('role') === 'dialog' && el.hasAttribute('data-modal-id');
+    if (s === '[hidden]') return el.hasAttribute('hidden');
+    if (s === '[inert]') return el.inert || el.hasAttribute('inert');
+    if (s === 'button:not([disabled])') return el.tagName === 'BUTTON' && !el.disabled;
+    if (s === 'main') return el.tagName === 'MAIN';
+    if (s.startsWith('#')) return el.id === s.slice(1);
+    return false;
+  }
+
+  function matchesSimpleSelector(el, selector) {
+    return selector.split(',').some((part) => matchesSingleSelector(el, part));
+  }
+
+  const body = new MiniEl('body');
+  const appRoot = new MiniEl('div', { id: 'app' });
+  const appShell = new MiniEl('div');
+  const skipLink = new MiniEl('a', { 'data-skip-link': '' });
+  const header = new MiniEl('header', { id: 'top-header' });
+  const mainEl = new MiniEl('main', { id: 'main-content' });
+  const srH1 = new MiniEl('h1');
+  const viewRoot = new MiniEl('div', { id: 'shop-view-root' });
+  const pageControls = new MiniEl('div', { id: 'shop-page-controls' });
+  const openerBtn = new MiniEl('button', { id: 'shop-open-inspect-btn' });
+  pageControls.appendChild(openerBtn);
+  const bottomNav = new MiniEl('nav', { id: 'bottom-nav' });
+  const livePolite = new MiniEl('div', { id: LIVE_REGION_POLITE_ID });
+  const liveAssertive = new MiniEl('div', { id: LIVE_REGION_ASSERTIVE_ID });
+  const scriptEl = new MiniEl('script');
+
+  viewRoot.appendChild(pageControls);
+  mainEl.appendChild(srH1);
+  mainEl.appendChild(viewRoot);
+  appShell.appendChild(skipLink);
+  appShell.appendChild(header);
+  appShell.appendChild(mainEl);
+  appShell.appendChild(bottomNav);
+  appRoot.appendChild(appShell);
+  body.appendChild(appRoot);
+  body.appendChild(livePolite);
+  body.appendChild(liveAssertive);
+  body.appendChild(scriptEl);
+
+  const mockDoc = {
+    body,
+    documentElement: body,
+    activeElement: openerBtn,
+    getElementById: (id) => body.querySelector(`#${id}`),
+    querySelector: (sel) => body.querySelector(sel),
+    querySelectorAll: (sel) => body.querySelectorAll(sel),
+    contains: (node) => body.contains(node)
+  };
+
+  const prevDocument = globalThis.document;
+  const prevWindow = globalThis.window;
+  globalThis.document = mockDoc;
+  globalThis.window = {
+    getComputedStyle: (el) => ({
+      display: el.style.display || (el.classList.contains('hidden') ? 'none' : 'block'),
+      visibility: el.style.visibility || 'visible'
+    })
+  };
+
+  try {
+    resetModalDialogA11yForTests();
+
+    // 16a. Hidden dialog (via .hidden class or hidden attribute or display:none) must NOT enter modalStack
+    const hiddenBackdrop = new MiniEl('div', { id: 'battle-preflight-overlay', class: 'hidden', 'data-modal-backdrop': '' });
+    const hiddenDialog = new MiniEl('div', { role: 'dialog', 'aria-modal': 'true', 'data-modal-id': 'battle-preflight', tabindex: '-1' });
+    hiddenBackdrop.appendChild(hiddenDialog);
+    viewRoot.appendChild(hiddenBackdrop);
+
+    syncModalDialogA11y({ appRoot });
+    assert.deepEqual(getActiveModalStack(), [], 'Hidden dialog inside .hidden backdrop must not enter modalStack');
+    assert.equal(pageControls.inert, false, 'Hidden dialog must not inert sibling page controls');
+    viewRoot.removeChild(hiddenBackdrop);
+
+    // 16b. Visible in-view modal inside <main> must inert <main> siblings + shell siblings, keep backdrop & live regions active
+    const modalBackdrop = new MiniEl('div', { id: 'shop-inspect-modal-backdrop', 'data-modal-backdrop': '' });
+    const modalDialog = new MiniEl('div', { role: 'dialog', 'aria-modal': 'true', 'data-modal-id': 'shop-inspect', tabindex: '-1' });
+    const closeBtn = new MiniEl('button', { id: 'shop-close-inspect-btn' });
+    modalDialog.appendChild(closeBtn);
+    modalBackdrop.appendChild(modalDialog);
+    viewRoot.appendChild(modalBackdrop);
+
+    syncModalDialogA11y({ appRoot });
+    assert.deepEqual(getActiveModalStack(), ['shop-inspect'], 'In-view modal must enter modalStack');
+    assert.equal(pageControls.inert, true, 'Sibling controls inside <main> must be marked inert');
+    assert.equal(pageControls.getAttribute('aria-hidden'), 'true', 'Sibling controls inside <main> must have aria-hidden="true"');
+    assert.equal(pageControls.getAttribute('data-modal-a11y-inert'), 'true', 'Sibling controls inside <main> must have data-modal-a11y-inert="true"');
+    assert.equal(srH1.inert, true, 'Other <main> siblings must be marked inert');
+    assert.equal(header.inert, true, 'TopHeader must be marked inert');
+    assert.equal(bottomNav.inert, true, 'BottomNav must be marked inert');
+    assert.equal(skipLink.inert, true, 'Skip link must be marked inert');
+    assert.equal(mainEl.inert, false, 'Ancestor <main> must NOT be marked inert');
+    assert.equal(viewRoot.inert, false, 'Ancestor view root must NOT be marked inert');
+    assert.equal(modalBackdrop.inert, false, 'Modal backdrop wrapper must NOT be marked inert');
+    assert.equal(modalDialog.inert, false, 'Active modal dialog must NOT be marked inert');
+    assert.equal(livePolite.inert, false, 'Live announcer region must stay non-inert');
+    assert.equal(scriptEl.inert, false, 'Script tags must stay non-inert');
+    assert.equal(mockDoc.activeElement, closeBtn, 'Focus must move inside the newly opened in-view modal');
+
+    // 16c. Closing the in-view modal clears every data-modal-a11y-inert marker and restores focus to opener
+    viewRoot.removeChild(modalBackdrop);
+    syncModalDialogA11y({ appRoot });
+    assert.deepEqual(getActiveModalStack(), [], 'Closing in-view modal must empty modalStack');
+    assert.equal(body.querySelectorAll('[data-modal-a11y-inert="true"]').length, 0, 'Closing modal must clear all data-modal-a11y-inert markers');
+    assert.equal(pageControls.inert, false, 'Closing modal must restore page controls interactivity');
+    assert.equal(header.inert, false, 'Closing modal must restore TopHeader interactivity');
+    assert.equal(bottomNav.inert, false, 'Closing modal must restore BottomNav interactivity');
+
+    // 16d. Body-mounted modal (e.g. InteractiveCelebrationOverlay) must inert #app, keep live regions active, and focus dialog when data-modal-initial-focus="dialog"
+    const bodyBackdrop = new MiniEl('div', { id: 'interactive-celebration-container', 'data-modal-backdrop': '' });
+    const bodyDialog = new MiniEl('div', {
+      role: 'dialog',
+      'aria-modal': 'true',
+      'data-modal-id': 'interactive-celebration',
+      'data-modal-initial-focus': 'dialog',
+      tabindex: '-1'
+    });
+    const doneBtn = new MiniEl('button', { id: 'interactive-celebration-close-btn' });
+    bodyDialog.appendChild(doneBtn);
+    bodyBackdrop.appendChild(bodyDialog);
+    body.appendChild(bodyBackdrop);
+
+    syncModalDialogA11y({ appRoot });
+    assert.deepEqual(getActiveModalStack(), ['interactive-celebration'], 'Body-mounted modal must enter modalStack');
+    assert.equal(appRoot.inert, true, 'Body-mounted modal must inert #app');
+    assert.equal(livePolite.inert, false, 'Body-mounted modal must NOT inert polite live region');
+    assert.equal(liveAssertive.inert, false, 'Body-mounted modal must NOT inert assertive live region');
+    assert.equal(scriptEl.inert, false, 'Body-mounted modal must NOT inert script tags');
+    assert.equal(mockDoc.activeElement, bodyDialog, 'data-modal-initial-focus="dialog" must focus the dialog itself');
+
+    body.removeChild(bodyBackdrop);
+    syncModalDialogA11y({ appRoot });
+    assert.equal(appRoot.inert, false, 'Closing body-mounted modal must restore #app');
+    assert.equal(body.querySelectorAll('[data-modal-a11y-inert="true"]').length, 0, 'Closing body-mounted modal must clear all inert markers');
+  } finally {
+    resetModalDialogA11yForTests();
+    globalThis.document = prevDocument;
+    globalThis.window = prevWindow;
+  }
+}
+
+// 17. Closing a modal whose opener disappeared focuses <main> with preventScroll: true
 const origDocument = globalThis.document;
 try {
   const focusCalls = [];
@@ -231,4 +587,4 @@ try {
   }
 }
 
-console.log('✅ All 10 modal components and shared ARIA dialog controller passed static & contract checks!');
+console.log('✅ All 10 global modals, 18 in-view modals, 2 component overlays, ancestor-chain inert isolation, and preventScroll fallback passed!');
