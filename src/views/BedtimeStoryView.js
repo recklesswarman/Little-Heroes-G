@@ -89,7 +89,6 @@ let readingSavedStory = null;
 let currentSavedActIndex = 0;
 let autoAdvanceSeconds = 3;
 let autoAdvanceActive = false;
-let selectedRealmId = 'space';
 let activeBookshelfFilter = 'all'; // 'all' | 'favorites'
 const deselectedAdventureChips = new Set();
 
@@ -316,14 +315,22 @@ export function renderBedtimeStoryView() {
  */
 function renderSanctuaryHub(library, sanctuary, hero, pet, availableMorals) {
   const today = new Date().toDateString();
-  const isPajamasDone = sanctuary.pajamasCompletedDate === today;
+  const todaySnapshot = typeof store.getTodayTaskStatusSnapshot === 'function'
+    ? store.getTodayTaskStatusSnapshot(hero?.id)
+    : null;
+  const isPajamasDone = typeof store.isPajamasCompletedToday === 'function'
+    ? store.isPajamasCompletedToday(hero?.id, { snapshot: todaySnapshot })
+    : sanctuary.pajamasCompletedDate === today;
   const isTeethDone = Boolean(
     hero.dentalHabits?.bedtimeBrushDate === today ||
     store.state.lastBrushedEvening === today ||
-    store.getTaskCompletionsToday('bedtime_brush', hero.id).length > 0 ||
+    (todaySnapshot
+      ? todaySnapshot.getCompletionsToday('bedtime_brush').length > 0
+      : store.getTaskCompletionsToday('bedtime_brush', hero.id).length > 0) ||
     hero.taskForest?.some(t => (t.id === 'teeth' || t.id === 'bedtime_brush' || t.id === 'brush_teeth_pm') && t.completed)
   );
   const narrationMode = sanctuary.narrationMode || 'rex';
+  const selectedRealmId = sanctuary.selectedRealmId || 'space';
   const selectedMoralId = sanctuary.selectedMoralId || (availableMorals[0]?.id || 'brave_dark');
 
   return `
@@ -1461,8 +1468,7 @@ export function setupBedtimeStoryListeners() {
     btn.addEventListener('click', () => {
       const realmId = btn.getAttribute('data-select-realm');
       Sound.chirp();
-      selectedRealmId = realmId;
-      store.notify();
+      store.updateBedtimeSanctuaryState({ selectedRealmId: realmId });
     });
   });
 
@@ -1497,6 +1503,7 @@ export function setupBedtimeStoryListeners() {
   if (wishInput) {
     wishInput.addEventListener('input', (e) => {
       store.getBedtimeSanctuaryState().customBedtimeWish = e.target.value;
+      store._persistBedtimeSessions?.();
     });
   }
 
@@ -1557,11 +1564,12 @@ export function setupBedtimeStoryListeners() {
     const sanctuary = store.getBedtimeSanctuaryState();
     const wish = (document.getElementById('custom-bedtime-wish-input')?.value || sanctuary.customBedtimeWish || '').trim();
     sanctuary.customBedtimeWish = wish;
+    store._persistBedtimeSessions?.();
     const heroId = store.getState().selectedHero?.id;
     const selectedChips = getSelectedAdventureChips(heroId);
 
     await launchStory({
-      realmId: selectedRealmId,
+      realmId: sanctuary.selectedRealmId || 'space',
       moralId: sanctuary.selectedMoralId,
       wish,
       narrationMode: sanctuary.narrationMode,
@@ -1596,7 +1604,7 @@ export function setupBedtimeStoryListeners() {
       const sanctuary = store.getBedtimeSanctuaryState();
       const heroId = store.getState().selectedHero?.id;
       const retryArgs = storyError.retryArgs || {
-        realmId: selectedRealmId,
+        realmId: sanctuary.selectedRealmId || 'space',
         moralId: sanctuary.selectedMoralId,
         wish: (sanctuary.customBedtimeWish || '').trim(),
         narrationMode: sanctuary.narrationMode,
@@ -1632,7 +1640,7 @@ export function setupBedtimeStoryListeners() {
         const rates = [0.94, 0.88, 0.82, 0.76];
         const rate = rates[Math.min(chapterNumber - 1, rates.length - 1)];
         Sound.duckLullaby(true);
-        speakStoryChapter(textToRead, resolveBedtimeNarratorPetId(session.petId), () => {
+        speakStoryChapter(textToRead, resolveBedtimeNarratorPetId(session.petId, session.heroId), () => {
           Sound.duckLullaby(false);
         }, {
           rate,
@@ -1760,7 +1768,7 @@ export function setupBedtimeStoryListeners() {
         const rates = [0.94, 0.88, 0.82, 0.76];
         const rate = rates[Math.min(currentSavedActIndex, rates.length - 1)];
         Sound.duckLullaby(true);
-        speakStoryChapter(textToRead, resolveBedtimeNarratorPetId(readingSavedStory.petId || '1'), () => {
+        speakStoryChapter(textToRead, resolveBedtimeNarratorPetId(readingSavedStory.petId || '1', readingSavedStory.heroId), () => {
           Sound.duckLullaby(false);
         }, {
           rate,
@@ -1865,7 +1873,7 @@ export function setupBedtimeStoryListeners() {
       const nextAct = session.acts[session.actNumber];
       const nextText = nextAct.chapterText || nextAct.text;
       if (nextText) {
-        prefetchCompanionAudio(nextText, resolveBedtimeNarratorPetId(session.petId || 'rex'), {
+        prefetchCompanionAudio(nextText, resolveBedtimeNarratorPetId(session.petId || 'rex', session.heroId), {
           voiceStyle: 'bedtime',
           pipelined: true,
           rate: [0.94, 0.88, 0.82, 0.76][Math.min(session.actNumber, 3)]
