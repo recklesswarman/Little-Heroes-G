@@ -23,7 +23,7 @@
     "prepare": "node scripts/install-git-hooks.mjs"
   },
   "dependencies": {
-    "@dicebear/adventurer": "^9.4.2",
+    "@dicebear/adventurer": "^9.4.3",
     "@dicebear/big-smile": "^9.4.3",
     "@dicebear/bottts": "^9.4.3",
     "@dicebear/core": "^9.4.2",
@@ -36,12 +36,12 @@
     "canvas-confetti": "^1.9.4",
     "cmu-pronouncing-dictionary": "^3.0.0",
     "compression": "^1.8.2",
-    "dotenv": "^18.0.1",
+    "dotenv": "^18.0.10",
     "echarts": "^6.1.0",
     "express": "^5.2.1",
     "express-rate-limit": "^8.7.3",
     "firebase": "^13.4.0",
-    "firebase-admin": "^14.6.0",
+    "firebase-admin": "^14.7.0",
     "lottie-web": "^5.13.0",
     "ws": "^8.23.1"
   },
