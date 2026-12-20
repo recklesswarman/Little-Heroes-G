@@ -99,6 +99,11 @@ updates:
       - dependency-name: "globals"
         update-types:
           - "version-update:semver-major"
+      # typescript-eslint (^8.75.0 / 8.76.0) requires peer typescript >=4.8.4 <6.1.0;
+      # ignore TypeScript 7 major bumps until typescript-eslint supports TypeScript 7.
+      - dependency-name: "typescript"
+        versions:
+          - ">= 7.0.0"
 
   - package-ecosystem: "npm"
     directory: "/functions-ledger"
@@ -145,6 +150,11 @@ updates:
       - dependency-name: "globals"
         update-types:
           - "version-update:semver-major"
+      # typescript-eslint (^8.75.0 / 8.76.0) requires peer typescript >=4.8.4 <6.1.0;
+      # ignore TypeScript 7 major bumps until typescript-eslint supports TypeScript 7.
+      - dependency-name: "typescript"
+        versions:
+          - ">= 7.0.0"
 
   - package-ecosystem: "npm"
     directory: "/cloudflare-worker"
