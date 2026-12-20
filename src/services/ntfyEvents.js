@@ -58,6 +58,7 @@ export const NTFY_EVENTS = {
     message: d => `Your household's sync payload reached ${d.title || 'the size warning threshold'}.`
   },
   firestore_quota_warning: {
+    channel: NTFY_CHANNELS.OPS,
     title: 'Firestore daily quota warning',
     tags: 'warning,chart_with_upwards_trend',
     priority: '4',
