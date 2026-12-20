@@ -1,0 +1,133 @@
+name: Deploy AGY Cloud Run service
+
+# Deploys the Python AGY microservice (little-heroes-agy-service/) to Cloud Run
+# service little-heroes-rex-agy (us-central1, project little-heroes-quest-8842)
+# whenever changes reach main, or on manual workflow_dispatch.
+#
+# Pull requests that touch little-heroes-agy-service/ run the pre-deploy check
+# job without deploying.
+
+on:
+  push:
+    branches: ["main"]
+    paths:
+      - "little-heroes-agy-service/**"
+      - ".github/workflows/deploy-agy-service.yml"
+  pull_request:
+    paths:
+      - "little-heroes-agy-service/**"
+      - ".github/workflows/deploy-agy-service.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: "deploy-agy-service-${{ github.event.pull_request.number || github.ref }}"
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# Read-only default; every job below asks for exactly what it needs.
+permissions:
+  contents: read
+
+jobs:
+  check:
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+          cache-dependency-path: little-heroes-agy-service/requirements.txt
+
+      - name: Compile Python bytecode
+        run: python -m compileall -q little-heroes-agy-service
+
+      - name: Install dependencies
+        run: python -m pip install -r little-heroes-agy-service/requirements.txt
+
+      - name: Verify FastAPI app import and /health route
+        run: |
+          PYTHONPATH=little-heroes-agy-service python -c "from fastapi import FastAPI; from main import app; assert isinstance(app, FastAPI); routes = {r.path for r in app.routes}; assert '/health' in routes, f'/health missing from {sorted(routes)}'"
+
+      - name: Run Python unit tests
+        working-directory: little-heroes-agy-service
+        run: |
+          python -m unittest -v test_health_and_errors.py
+          python -m unittest -v test_trace_middleware.py
+          python -m unittest -v tests/test_persistence_offloading.py
+          python -m unittest -v tests/test_auth_and_security.py
+
+  deploy:
+    needs: check
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        with:
+          credentials_json: "${{ secrets.FIREBASE_SERVICE_ACCOUNT }}"
+
+      - name: Show which service account is deploying
+        run: |
+          echo "Deploying as: $(jq -r '.client_email // "unknown"' "$GOOGLE_APPLICATION_CREDENTIALS")"
+
+      # Omits env_vars and secrets so existing Cloud Run runtime config
+      # (GEMINI_API_KEY, FIREBASE_PROJECT_ID, etc.) is preserved.
+      - name: Deploy little-heroes-rex-agy to Cloud Run
+        id: deploy
+        uses: google-github-actions/deploy-cloudrun@2028e2d7d30a78c6910e0632e48dd561b064884d # v3.0.1
+        with:
+          service: little-heroes-rex-agy
+          region: us-central1
+          project_id: little-heroes-quest-8842
+          source: little-heroes-agy-service
+          flags: "--port=8080"
+
+      # Read-only post-deploy smoke checks (never invoke Gemini or mutate Firestore).
+      - name: Post-deploy smoke checks
+        env:
+          SERVICE_URL: ${{ steps.deploy.outputs.url }}
+        run: |
+          set -euo pipefail
+          BASE_URL="${SERVICE_URL:-https://little-heroes-rex-agy-bnocc5pgdq-uc.a.run.app}"
+          BASE_URL="${BASE_URL%/}"
+          sleep 5
+
+          HEALTH_BODY=$(mktemp)
+          READY_BODY=$(mktemp)
+          CHAT_BODY=$(mktemp)
+          trap 'rm -f "$HEALTH_BODY" "$READY_BODY" "$CHAT_BODY"' EXIT
+
+          HEALTH_CODE=$(curl -sS --max-time 20 --retry 3 --retry-delay 5 --retry-connrefused -o "$HEALTH_BODY" -w '%{http_code}' "${BASE_URL}/health")
+          echo "AGY /health HTTP ${HEALTH_CODE}: $(cat "$HEALTH_BODY")"
+          if [ "$HEALTH_CODE" != "200" ] || ! jq -e '.status == "ok"' "$HEALTH_BODY" >/dev/null 2>&1; then
+            echo "::error::AGY /health smoke check failed (HTTP ${HEALTH_CODE})"
+            exit 1
+          fi
+
+          READY_CODE=$(curl -sS --max-time 20 --retry 3 --retry-delay 5 --retry-connrefused -o "$READY_BODY" -w '%{http_code}' "${BASE_URL}/ready")
+          echo "AGY /ready HTTP ${READY_CODE}: $(cat "$READY_BODY")"
+          if [ "$READY_CODE" != "200" ] || ! jq -e '.checks.gemini.ok == true and .checks.firestore.ok == true' "$READY_BODY" >/dev/null 2>&1; then
+            echo "::error::AGY /ready smoke check failed (HTTP ${READY_CODE})"
+            exit 1
+          fi
+
+          CHAT_CODE=$(curl -sS --max-time 20 --retry 3 --retry-delay 5 --retry-connrefused -o "$CHAT_BODY" -w '%{http_code}' -X POST "${BASE_URL}/api/rex/chat" -H 'Content-Type: application/json' -d '{"message":"ping"}')
+          echo "AGY /api/rex/chat unauthenticated HTTP ${CHAT_CODE}: $(cat "$CHAT_BODY")"
+          if [ "$CHAT_CODE" != "401" ]; then
+            echo "::error::AGY /api/rex/chat auth-rejection smoke check failed (expected HTTP 401, got ${CHAT_CODE})"
+            exit 1
+          fi
+
+          echo "Post-deploy smoke checks passed: /health HTTP 200 (status ok), /ready HTTP 200 (gemini & firestore ok), /api/rex/chat unauthenticated HTTP 401."

@@ -59,6 +59,14 @@ jobs:
           node scratch/verify_worker_contract.mjs
           node scratch/verify_cloudflare_worker_origin.mjs
 
+      - name: Notify failure via ntfy
+        if: failure()
+        uses: ./.github/actions/notify-ntfy
+        with:
+          ntfy_url: ${{ secrets.NTFY_URL }}
+          ntfy_topic: ${{ secrets.NTFY_TOPIC }}
+          ntfy_token: ${{ secrets.NTFY_TOKEN }}
+
   deploy:
     needs: check
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
@@ -119,3 +127,11 @@ jobs:
           code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$W/" -H 'Origin: https://recklesswarman.github.io' -H 'Content-Type: application/json' --data-binary @big.json)
           [ "$code" = "413" ] || { echo "::error::size limit returned $code, expected 413"; exit 1; }
           echo "Live Worker: health ok, origin check 403, size limit 413."
+
+      - name: Notify failure via ntfy
+        if: failure()
+        uses: ./.github/actions/notify-ntfy
+        with:
+          ntfy_url: ${{ secrets.NTFY_URL }}
+          ntfy_topic: ${{ secrets.NTFY_TOPIC }}
+          ntfy_token: ${{ secrets.NTFY_TOKEN }}
