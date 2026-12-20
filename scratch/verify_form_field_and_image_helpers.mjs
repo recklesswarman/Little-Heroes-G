@@ -380,8 +380,8 @@ assert.ok(/<span>\$\{escapeHtml\(p\)\}<\/span>/.test(portalSrc) && /<span>\$\{es
 
   assert.match(
     portalSrc,
-    /<span class="sr-only">\$\{escapeHtml\(t\.title\)\} <\/span>Tokens:/,
-    'ParentPortalView task Tokens label must include task title in sr-only text'
+    /<span class="sr-only">\$\{escapeHtml\(t\.title\)\} <\/span>\$\{COINS\}:/,
+    'ParentPortalView task Coins label must include task title in sr-only text'
   );
   assert.match(
     portalSrc,

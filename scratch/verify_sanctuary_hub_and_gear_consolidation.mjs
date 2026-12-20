@@ -124,6 +124,7 @@ test('equipping gear in Sanctuary updates equippedPetGearMap with string IDs, re
   assert.ok(!hqHtml.includes('hq-gear-modal-backdrop'), 'HeroHQView does not render quick gear modal');
 
   // Reload from localStorage and verify persistence
+  store.flushPendingLocalSave();
   store.loadState();
   const reloadedGear = store.getEquippedPetStudioGear(activePet.id);
   assert.equal(reloadedGear.masks, 'crown_golden_horn', 'equipped mask survives reload');

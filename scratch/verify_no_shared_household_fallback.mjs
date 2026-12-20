@@ -360,7 +360,7 @@ if (existsSync(ledgerLib)) {
   const NOW = Date.parse('2026-12-14T12:00:00.000Z');
   await db.doc(`households/${RETIRED}`).set({ syncCode: RETIRED, parentUids: ['uid_old_parent'], parentEmails: ['old@example.com'], revokedDeviceIds: [] });
   await db.doc(`households/${RETIRED}/members/uid_old_device`).set({ uid: 'uid_old_device', role: 'device', deviceId: 'dev_old' });
-  await db.doc('households/HERO-4321').set({ syncCode: 'HERO-4321', parentUids: [], revokedDeviceIds: [] });
+  await db.doc('households/HERO-4321').set({ syncCode: 'HERO-4321', parentUids: ['uid_new_parent'], revokedDeviceIds: [] });
 
   const newDevice = { uid: 'uid_new_device', signInProvider: 'anonymous' };
   const newParent = { uid: 'uid_new_parent', email: 'old@example.com', emailVerified: true, signInProvider: 'google.com' };
@@ -383,11 +383,13 @@ if (existsSync(ledgerLib)) {
   assert.equal(rejoin.alreadyMember, true, 'existing member docs stay usable');
 
   await expectCode(dispatchLedgerAction(db, newParent, { action: 'addParent', code: RETIRED, args: { email: 'someone@example.com' } }, { nowMs: NOW }), 'failed-precondition', 'invite into retired household');
+  await expectCode(dispatchLedgerAction(db, newParent, { action: 'createInviteToken', code: RETIRED, args: {} }, { nowMs: NOW }), 'failed-precondition', 'invite token for retired household');
   await db.doc(`households/${RETIRED}`).delete();
   await expectCode(dispatchLedgerAction(db, newParent, { action: 'createHousehold', code: RETIRED, args: { name: 'X' } }, { nowMs: NOW }), 'invalid-argument', 'createHousehold with the retired code');
   assert.equal((await db.doc(`households/${RETIRED}`).get()).exists, false, 'retired household not recreated');
 
-  const okLedgerJoin = await dispatchLedgerAction(db, newDevice, { action: 'joinHousehold', code: 'HERO-4321', args: { deviceId: 'dev_new' } }, { nowMs: NOW });
+  const { inviteToken } = await dispatchLedgerAction(db, newParent, { action: 'createInviteToken', code: 'HERO-4321', args: {} }, { nowMs: NOW });
+  const okLedgerJoin = await dispatchLedgerAction(db, newDevice, { action: 'joinHousehold', code: 'HERO-4321', args: { deviceId: 'dev_new', inviteToken } }, { nowMs: NOW });
   assert.equal(okLedgerJoin.joined, true, 'other households still accept new members');
   const created = await dispatchLedgerAction(db, newParent, { action: 'createHousehold', code: 'HERO-ABCD2345', args: { name: 'Fresh' } }, { nowMs: NOW });
   assert.equal(created.created, true, 'creating a fresh household still works');
