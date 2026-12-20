@@ -175,6 +175,8 @@ jobs:
           for wf in $workflows; do gh workflow run "$wf" --ref main; done
 
           failed=""
+          pi_status="skipped"
+          pi_reason=""
           for wf in $workflows; do
             id=""
             for _ in $(seq 1 30); do
@@ -183,10 +185,46 @@ jobs:
               [ -n "$id" ] && break
               sleep 10
             done
-            if [ -z "$id" ]; then echo "::error::$wf did not start"; failed="$failed $wf"; continue; fi
+            if [ -z "$id" ]; then
+              echo "::error::$wf did not start"
+              failed="$failed $wf"
+              if [ "$wf" = "deploy-pi.yml" ]; then
+                pi_status="failure"
+                pi_reason="not-started"
+              fi
+              continue
+            fi
             echo "Watching $wf (run $id)"
-            gh run watch "$id" --exit-status --interval 30 > /dev/null || { echo "::error::$wf failed (run $id)"; failed="$failed $wf"; }
+            if [ "$wf" = "deploy-pi.yml" ]; then
+              watch_rc=0
+              gh run watch "$id" --exit-status --interval 30 > /dev/null || watch_rc=$?
+              run_json=$(gh run view "$id" --json conclusion,jobs)
+              run_conclusion=$(jq -r '.conclusion // ""' <<< "$run_json")
+              deploy_job_conclusion=$(jq -r '[.jobs[] | select(.name == "deploy")] | first | .conclusion // ""' <<< "$run_json")
+
+              if [ "$run_conclusion" = "cancelled" ]; then
+                echo "::warning::deploy-pi.yml (run $id) was cancelled (superseded or stale queue); marking Pi deploy as degraded."
+                pi_status="degraded"
+                pi_reason="cancelled"
+              elif [ "$run_conclusion" = "success" ] && [ "$deploy_job_conclusion" = "skipped" ]; then
+                echo "::warning::deploy-pi.yml (run $id) skipped self-hosted jobs (Pi runner offline); marking Pi deploy as degraded."
+                pi_status="degraded"
+                pi_reason="runner-offline"
+              elif [ "$watch_rc" -eq 0 ] && [ "$run_conclusion" = "success" ]; then
+                pi_status="success"
+              else
+                echo "::error::deploy-pi.yml failed (run $id, conclusion: ${run_conclusion:-unknown}, deploy job: ${deploy_job_conclusion:-unknown})"
+                failed="$failed $wf"
+                pi_status="failure"
+                pi_reason="${run_conclusion:-failure}"
+              fi
+            else
+              gh run watch "$id" --exit-status --interval 30 > /dev/null || { echo "::error::$wf failed (run $id)"; failed="$failed $wf"; }
+            fi
           done
+          if [ "$pi_status" = "degraded" ]; then
+            echo "### Pi Deploy Status: Degraded (${pi_reason})" >> "$GITHUB_STEP_SUMMARY"
+          fi
           [ -z "$failed" ] || { echo "Failed deploys:$failed"; exit 1; }
 
       - name: Wait for the Firebase App Hosting rollout

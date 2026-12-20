@@ -4,21 +4,84 @@
 set -euo pipefail
 BRANCH="${1:-main}"
 APP_DIR="$HOME/apps/little-heroes"
+LOCK_DIR="${XDG_RUNTIME_DIR:-$HOME/.cache}"
+if [ ! -d "$LOCK_DIR" ] || [ ! -w "$LOCK_DIR" ]; then
+  LOCK_DIR="/tmp"
+fi
+LOCK_FILE="${PI_UPDATE_LOCK_FILE:-$LOCK_DIR/little-heroes-update.lock}"
+LOCK_WAIT_SECONDS="${PI_UPDATE_LOCK_WAIT_SECONDS:-300}"
+BUILD_TMP_DIR=""
+BUILD_PREV_DIR=""
+CHILD_PID=""
+
 NTFY="${PI_ALERTS_URL:-http://192.168.1.163:8090/pi-alerts}"
 NTFY_TOKEN_FILE="${PI_ALERTS_TOKEN_FILE:-$HOME/.config/ntfy/pi-scripts-token}"
 NTFY_AUTH="Authorization: Bearer $(cat "$NTFY_TOKEN_FILE" 2>/dev/null || true)"
 notify(){ curl -s -m 10 -H "$NTFY_AUTH" -H "Title: $1" -H "Tags: $2" -d "$3" "$NTFY" >/dev/null || true; }
+
+cleanup() {
+  if [ -n "$BUILD_PREV_DIR" ] && [ -d "$BUILD_PREV_DIR" ] && [ ! -d "$APP_DIR/dist" ]; then
+    mv "$BUILD_PREV_DIR" "$APP_DIR/dist" || true
+  fi
+  if [ -n "$BUILD_TMP_DIR" ]; then
+    rm -rf "$BUILD_TMP_DIR"
+  fi
+  if [ -n "$BUILD_PREV_DIR" ]; then
+    rm -rf "$BUILD_PREV_DIR"
+  fi
+}
+
+on_interrupt() {
+  trap - ERR
+  if [ -n "$CHILD_PID" ]; then
+    kill "$CHILD_PID" 2>/dev/null || true
+    wait "$CHILD_PID" 2>/dev/null || true
+  fi
+  cleanup
+  echo "Little Heroes update interrupted; cleaned up staging build and exiting." >&2
+  exit 130
+}
+
+trap cleanup EXIT
+trap on_interrupt INT TERM
 trap 'notify "Little Heroes update FAILED" warning "Update to $BRANCH failed - see journalctl --user -u little-heroes"' ERR
+
+mkdir -p "$(dirname "$LOCK_FILE")"
+exec 9>"$LOCK_FILE"
+if ! flock -w "$LOCK_WAIT_SECONDS" 9; then
+  echo "Timed out waiting for Little Heroes update lock ($LOCK_FILE) after ${LOCK_WAIT_SECONDS}s" >&2
+  exit 1
+fi
+
 if [ ! -d "$APP_DIR/.git" ]; then
   git clone -q https://github.com/recklesswarman/Little-Heroes-G.git "$APP_DIR"
 fi
 cd "$APP_DIR"
 git fetch -q origin "$BRANCH"
 git checkout -q -B "$BRANCH" "origin/$BRANCH"
-npm ci --no-audit --no-fund --loglevel=error
-# Build with the Pi's settings so VITE_* values (e.g. Umami) are baked in; only VITE_*
-# names ever reach the browser bundle.
-( set -a; [ -f "$HOME/apps/little-heroes.env" ] && . "$HOME/apps/little-heroes.env"; set +a; npm run build --silent >/dev/null )
+npm ci --no-audit --no-fund --loglevel=error &
+CHILD_PID=$!
+wait "$CHILD_PID"
+CHILD_PID=""
+
+# Build into a staging directory with the Pi's settings so VITE_* values (e.g. Umami) are baked in
+# and an interrupted build never leaves a partial dist/ on disk; only VITE_* names ever reach the
+# browser bundle.
+BUILD_TMP_DIR="$APP_DIR/dist.staging.$$"
+BUILD_PREV_DIR="$APP_DIR/dist.prev.$$"
+rm -rf "$BUILD_TMP_DIR" "$BUILD_PREV_DIR"
+( set -a; [ -f "$HOME/apps/little-heroes.env" ] && . "$HOME/apps/little-heroes.env"; set +a; exec npm run build --silent -- --outDir "$BUILD_TMP_DIR" >/dev/null ) &
+CHILD_PID=$!
+wait "$CHILD_PID"
+CHILD_PID=""
+
+if [ -d "$APP_DIR/dist" ]; then
+  mv "$APP_DIR/dist" "$BUILD_PREV_DIR"
+fi
+mv "$BUILD_TMP_DIR" "$APP_DIR/dist"
+rm -rf "$BUILD_PREV_DIR"
+BUILD_TMP_DIR=""
+BUILD_PREV_DIR=""
 # Keep the installed copies of Pi helper scripts in step with the repo.
 mkdir -p "$HOME/bin" "$HOME/.config/systemd/user"
 install -m 0755 scripts/pi/update-little-heroes.sh "$HOME/bin/update-little-heroes.sh"
