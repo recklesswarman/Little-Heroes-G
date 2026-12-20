@@ -105,6 +105,10 @@ try {
 
   await page.evaluate(async () => {
     const { firebaseAuth } = await import('/src/services/firebaseAuthService.js');
+    const { persistentLink } = await import('/src/services/persistentLinkService.js');
+    // Test browsers wire Firestore to unreachable 127.0.0.1:1; stub cloud write so
+    // initNewHousehold does not hang awaiting the offline emulator.
+    persistentLink.syncPersistentLinkToCloud = async () => {};
     firebaseAuth.simulateLocalParentAuth('Alex Parent');
   });
 
