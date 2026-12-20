@@ -27,9 +27,8 @@ import { Sound } from '../audio/sfx.js';
 import { safeConfetti as confetti } from '../utils/safeConfetti.js';
 import { voicePrompts } from '../utils/voicePrompts.js';
 import { launchArcadeGame, closeActiveArcadeGame } from '../arcade/arcadeManager.js';
-import { buildLabelInName } from '../utils/ariaControls.js';
+import { buildLabelInName, renderDecorativeIcon, renderTimingControls, syncTimingControls, announceStatus } from '../utils/ariaControls.js';
 import { renderIcon } from '../utils/icon.js';
-import { renderTimingControls, syncTimingControls, announceStatus } from '../utils/ariaControls.js';
 import { createAdjustableTimer } from '../utils/adjustableTimer.js';
 import { resolveHeroPersonalization, formatInterestEncouragement } from '../../shared/heroPersonalization.js';
 
@@ -76,20 +75,21 @@ const ECHO_MATCH_DIFFICULTY = {
   hard: { pads: 4, startLength: 4, maxLength: 12, stepMs: 380 }
 };
 const COLOR_SWATCHES = [
-  { name: 'Red', hex: '#ef4444' },
-  { name: 'Blue', hex: '#3498db' },
-  { name: 'Yellow', hex: '#f1c40f' },
-  { name: 'Green', hex: '#2ecc71' },
-  { name: 'Cyan', hex: '#00d2d3' },
-  { name: 'Orange', hex: '#f97316' },
-  { name: 'Amber', hex: '#ffb961' }
+  { name: 'Red', hex: '#ef4444', symbol: '●', labelClass: 'bg-slate-950/60 text-white px-2.5 py-0.5 rounded-full' },
+  { name: 'Blue', hex: '#3498db', symbol: '▲', labelClass: 'bg-slate-950/60 text-white px-2.5 py-0.5 rounded-full' },
+  { name: 'Yellow', hex: '#f1c40f', symbol: '★', labelClass: 'text-slate-950' },
+  { name: 'Green', hex: '#2ecc71', symbol: '■', labelClass: 'text-slate-950' },
+  { name: 'Cyan', hex: '#00d2d3', symbol: '◆', labelClass: 'text-slate-950' },
+  { name: 'Orange', hex: '#f97316', symbol: '⬟', labelClass: 'text-slate-950' },
+  { name: 'Amber', hex: '#ffb961', symbol: '⬢', labelClass: 'text-slate-950' }
 ];
 const ECHO_PADS = [
-  { key: 'red', label: 'Red', hex: '#ef4444', tone: 'chirp' },
-  { key: 'blue', label: 'Blue', hex: '#3498db', tone: 'laser' },
-  { key: 'yellow', label: 'Yellow', hex: '#f1c40f', tone: 'coin' },
-  { key: 'green', label: 'Green', hex: '#2ecc71', tone: 'pop' }
+  { key: 'red', number: 1, label: 'Red', hex: '#ef4444', symbol: '●', labelClass: 'bg-slate-950/60 text-white px-3 py-1 rounded-xl', tone: 'chirp' },
+  { key: 'blue', number: 2, label: 'Blue', hex: '#3498db', symbol: '▲', labelClass: 'bg-slate-950/60 text-white px-3 py-1 rounded-xl', tone: 'laser' },
+  { key: 'yellow', number: 3, label: 'Yellow', hex: '#f1c40f', symbol: '★', labelClass: 'text-slate-950', tone: 'coin' },
+  { key: 'green', number: 4, label: 'Green', hex: '#2ecc71', symbol: '■', labelClass: 'text-slate-950', tone: 'pop' }
 ];
+const ECHO_PAD_BASE_CLASSES = 'echo-pad-btn h-24 rounded-2xl border-4 transition-all active:scale-90 flex flex-col items-center justify-center gap-0.5 focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-[#0d1e2b]';
 
 // Helper to reliably get the pet's 3D figurine graphic
 export function getPetDisplayAvatar(pet) {
@@ -969,14 +969,22 @@ function renderColorDashGame(hero) {
         ` : `
           <div class="flex items-center gap-2 bg-surface-container-highest/90 px-4 py-2 rounded-2xl border border-rose-400/40">
             <span class="text-xs font-black text-on-surface-variant">Find:</span>
-            <span class="font-headline text-lg font-black" style="color: ${colorDashTarget.hex};">${colorDashTarget.name.toUpperCase()}</span>
+            <span id="color-dash-target-label" class="font-headline text-lg font-black inline-flex items-center gap-1.5" style="color: ${colorDashTarget.hex};">
+              ${renderDecorativeIcon(colorDashTarget.symbol, { className: 'text-base leading-none' })}
+              <span>${colorDashTarget.name.toUpperCase()}</span>
+            </span>
           </div>
           <div class="bg-surface-container-lowest h-2.5 w-full max-w-xs rounded-full overflow-hidden border border-surface-container-highest">
             <div id="color-dash-timer-bar" class="bg-linear-to-r from-rose-400 to-amber-400 h-full rounded-full transition-all" style="width: ${(colorDashTimeLeft / cfg.roundSeconds) * 100}%;"></div>
           </div>
           <div class="grid grid-cols-3 gap-3 w-full max-w-sm">
             ${colorDashChoices.map((c) => `
-              <button data-color-dash-hex="${c.hex}" class="color-dash-choice-btn h-16 rounded-2xl border-3 border-white/20 shadow-md active:scale-90 transition-transform" style="background-color: ${c.hex};"></button>
+              <button type="button" data-color-dash-hex="${c.hex}" class="color-dash-choice-btn h-16 rounded-2xl border-3 border-white/20 shadow-md active:scale-90 transition-transform flex items-center justify-center px-2 focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-[#0f1b29]" style="background-color: ${c.hex};">
+                <span class="inline-flex items-center justify-center gap-1.5 font-headline text-sm font-black tracking-wide ${c.labelClass}">
+                  ${renderDecorativeIcon(c.symbol, { className: 'text-base leading-none' })}
+                  <span>${c.name}</span>
+                </span>
+              </button>
             `).join('')}
           </div>
         `}
@@ -1020,10 +1028,16 @@ function renderEchoMatchGame(hero) {
           <p class="text-sm text-on-surface-variant">You matched ${echoPlayerIdx} step${echoPlayerIdx === 1 ? '' : 's'}. Try again!</p>
           <button id="start-echo-match-btn" class="bg-primary text-on-primary font-headline text-sm font-black px-8 py-3 rounded-2xl chunky-btn shadow-chunky-sm active:scale-95">TRY AGAIN 🎵</button>
         ` : `
-          <span id="echo-status-label" class="text-xs font-bold text-amber-300 uppercase tracking-wide">${echoIsPlaying ? 'Watch closely...' : 'Your turn!'}</span>
+          <span id="echo-status-label" role="status" aria-live="polite" aria-atomic="true" class="text-xs font-bold text-amber-300 uppercase tracking-wide">${echoIsPlaying ? 'Watch closely...' : 'Your turn!'}</span>
           <div class="grid grid-cols-2 gap-4 w-full max-w-xs">
             ${pads.map((p) => `
-              <button data-echo-pad-key="${p.key}" class="echo-pad-btn h-24 rounded-2xl border-4 transition-all active:scale-90 ${echoActivePad === p.key ? 'scale-105 border-white shadow-[0_0_25px_rgba(255,255,255,0.6)]' : 'border-white/10'}" style="background-color: ${p.hex}${echoActivePad === p.key ? '' : 'cc'};"></button>
+              <button type="button" data-echo-pad-key="${p.key}" class="${ECHO_PAD_BASE_CLASSES} ${echoActivePad === p.key ? 'scale-105 border-white shadow-[0_0_25px_rgba(255,255,255,0.6)]' : 'border-white/10'}" style="background-color: ${p.hex}${echoActivePad === p.key ? '' : 'cc'};">
+                <span class="flex flex-col items-center justify-center leading-tight ${p.labelClass}">
+                  <span class="font-headline text-xs font-black opacity-90">${p.number}</span>
+                  ${renderDecorativeIcon(p.symbol, { className: 'text-lg leading-none my-0.5' })}
+                  <span class="font-headline text-sm font-black tracking-wide">${p.label}</span>
+                </span>
+              </button>
             `).join('')}
           </div>
         `}
@@ -2235,7 +2249,10 @@ function syncEchoMatchUI() {
   if (lenEl) lenEl.textContent = String(echoSequence.length || 0);
 
   const statusEl = document.getElementById('echo-status-label');
-  if (statusEl) statusEl.textContent = echoIsPlaying ? 'Watch closely...' : 'Your turn!';
+  const nextStatusText = echoIsPlaying ? 'Watch closely...' : 'Your turn!';
+  if (statusEl && statusEl.textContent !== nextStatusText) {
+    statusEl.textContent = nextStatusText;
+  }
 
   const padBtns = document.querySelectorAll('.echo-pad-btn');
   if (padBtns) {
@@ -2243,7 +2260,7 @@ function syncEchoMatchUI() {
       const padKey = btn.getAttribute('data-echo-pad-key');
       const padDef = ECHO_PADS.find((p) => p.key === padKey);
       const isActive = echoActivePad === padKey;
-      btn.className = `echo-pad-btn h-24 rounded-2xl border-4 transition-all active:scale-90 ${
+      btn.className = `${ECHO_PAD_BASE_CLASSES} ${
         isActive ? 'scale-105 border-white shadow-[0_0_25px_rgba(255,255,255,0.6)]' : 'border-white/10'
       }`;
       if (padDef) {
@@ -2268,8 +2285,12 @@ function playEchoSequence(hero, token = echoSessionToken) {
       return;
     }
     const padKey = echoSequence[i];
+    const padDef = ECHO_PADS.find((p) => p.key === padKey);
     echoActivePad = padKey;
-    playEchoPadSound(ECHO_PADS.find((p) => p.key === padKey));
+    playEchoPadSound(padDef);
+    if (padDef) {
+      announceStatus(`Step ${i + 1} of ${echoSequence.length}: Pad ${padDef.number}, ${padDef.label}`, { politeness: 'polite' });
+    }
     syncEchoMatchUI();
     setTimeout(() => {
       if (token !== echoSessionToken || arcadeMode !== 'echo_match') return;

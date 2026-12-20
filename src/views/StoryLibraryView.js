@@ -92,11 +92,11 @@ function tierToBookLevel(tier) {
 
 export function resolveAdaptiveReadingLevel(hero) {
   const heroId = hero?.id;
-  if (heroId && store.isHeroAutoAdaptive(heroId)) {
-    const progress = store.getHeroGameProgress(heroId);
-    const persistedReadingTier = progress?.tiers?.reading;
-    if (persistedReadingTier === 'easy' || persistedReadingTier === 'medium' || persistedReadingTier === 'hard') {
-      return tierToBookLevel(persistedReadingTier);
+  if (heroId) {
+    const state = store.getState?.();
+    const inStore = (state?.heroes || []).some((h) => h?.id === heroId) || state?.selectedHero?.id === heroId;
+    if (inStore) {
+      return tierToBookLevel(store.getEffectiveDifficulty(heroId, 'reading'));
     }
   }
   return defaultReadingLevelForHero(hero);

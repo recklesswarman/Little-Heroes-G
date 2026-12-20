@@ -1,4 +1,4 @@
-import { DIGITAL_REWARDS_CATALOG } from '../data/digitalRewardsCatalog.js';
+import { getCatalog, onCatalogRegistered } from './storeCatalogs.js';
 import { PROFILE_THEMES } from '../data/profileThemesData.js';
 import { generate3DIcon } from '../utils/graphicsGenerator.js';
 
@@ -54,13 +54,29 @@ export const DEFAULT_REAL_LIFE_REWARD_IMAGES = new Map(
   DEFAULT_REAL_LIFE_REWARDS.map((item) => [item.id, item.image])
 );
 
-// Snapshot bundled defaults at module load time before any runtime custom items
-// are unshifted into DIGITAL_REWARDS_CATALOG or mutated on state objects.
-const DEFAULT_DIGITAL_GEAR_BY_ID = new Map(
-  (DIGITAL_REWARDS_CATALOG || [])
-    .filter((item) => item && item.id)
-    .map((item) => [item.id, JSON.parse(JSON.stringify(item))])
-);
+// Snapshot bundled defaults the moment digitalRewardsCatalog registers, before
+// runtime custom items are unshifted into DIGITAL_REWARDS_CATALOG or mutated.
+let DEFAULT_DIGITAL_GEAR_BY_ID = null;
+
+function captureDefaultDigitalGear(catalog) {
+  if (DEFAULT_DIGITAL_GEAR_BY_ID || !Array.isArray(catalog)) return;
+  DEFAULT_DIGITAL_GEAR_BY_ID = new Map(
+    catalog
+      .filter((item) => item && item.id)
+      .map((item) => [item.id, JSON.parse(JSON.stringify(item))])
+  );
+}
+
+onCatalogRegistered('digitalRewardsCatalog', (mod) => {
+  captureDefaultDigitalGear(mod?.DIGITAL_REWARDS_CATALOG);
+});
+
+function getDefaultDigitalGearById() {
+  if (!DEFAULT_DIGITAL_GEAR_BY_ID) {
+    captureDefaultDigitalGear(getCatalog('digitalRewardsCatalog')?.DIGITAL_REWARDS_CATALOG);
+  }
+  return DEFAULT_DIGITAL_GEAR_BY_ID;
+}
 
 const DEFAULT_PROFILE_THEMES_BY_ID = new Map(
   (PROFILE_THEMES || [])
@@ -187,11 +203,12 @@ function memoizeCatalogSlimmer(cache, list, computeFn) {
  */
 export function buildSlimDigitalGear(digitalGear) {
   return memoizeCatalogSlimmer(_digitalGearSlimCache, digitalGear, (list) => {
+    const defaultsById = getDefaultDigitalGearById();
     const slim = [];
     for (let i = 0; i < list.length; i++) {
       const item = list[i];
       if (!item || !item.id) continue;
-      const defaultItem = DEFAULT_DIGITAL_GEAR_BY_ID.get(item.id);
+      const defaultItem = defaultsById ? defaultsById.get(item.id) : undefined;
       if (!defaultItem || !isJsonEqual(item, defaultItem)) {
         slim.push(item);
       }

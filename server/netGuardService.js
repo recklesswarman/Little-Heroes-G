@@ -34,6 +34,7 @@ import { isFamilyNetworkRequest, hasValidRelayToken } from './localAiService.js'
 import { getPiRelayConfig } from './piRelayService.js';
 import { isKnownHouseholdCode } from './calendarService.js';
 import { sendNtfy } from './ntfyService.js';
+import { getClientIp, logSecurityEvent, shouldLogSecurityEvent } from './securityLogger.js';
 import { getNetGuardAdminAuth, getNetGuardAdminDb } from './adminFirestore.js';
 import { tracedFetch } from './tracedFetch.js';
 
@@ -76,6 +77,20 @@ function parseExpiresAtMs(expiresAt) {
   return NaN;
 }
 
+function logNetGuardRejection(req, statusCode, reason) {
+  const ip = getClientIp(req);
+  if (!shouldLogSecurityEvent(`netguard|${reason}|${ip}`)) return;
+  logSecurityEvent({
+    service: 'netguard',
+    event: 'netguard_auth_rejected',
+    route: req?.originalUrl || req?.url || '/api/netguard',
+    method: req?.method || 'POST',
+    statusCode,
+    ip,
+    reason
+  });
+}
+
 export async function verifyParentAuthorization({
   req,
   householdCode,
@@ -87,6 +102,7 @@ export async function verifyParentAuthorization({
 } = {}) {
   const code = String(householdCode || '').trim().toUpperCase();
   if (!/^[A-Z0-9_-]{4,32}$/.test(code)) {
+    logNetGuardRejection(req, 403, 'invalid_household_code');
     return { ok: false, status: 403, data: { configured: false, ok: false, authRequired: false, error: 'Unknown household' } };
   }
   const [adminAuth, adminDb] = await Promise.all([
@@ -94,6 +110,7 @@ export async function verifyParentAuthorization({
     Promise.resolve(getAdminDbImpl(env)).catch(() => null)
   ]);
   if (!adminAuth || !adminDb) {
+    logNetGuardRejection(req, 403, 'admin_sdk_unavailable');
     return {
       ok: false,
       status: 403,
@@ -107,6 +124,7 @@ export async function verifyParentAuthorization({
   }
   const token = extractParentIdToken(req, env);
   if (!token) {
+    logNetGuardRejection(req, 401, 'missing_parent_token');
     return {
       ok: false,
       status: 401,
@@ -117,6 +135,7 @@ export async function verifyParentAuthorization({
   try {
     decoded = await adminAuth.verifyIdToken(token);
   } catch {
+    logNetGuardRejection(req, 401, 'invalid_parent_token');
     return {
       ok: false,
       status: 401,
@@ -125,6 +144,7 @@ export async function verifyParentAuthorization({
   }
   const uid = String(decoded?.uid || '').trim();
   if (!uid) {
+    logNetGuardRejection(req, 401, 'empty_token_uid');
     return {
       ok: false,
       status: 401,
@@ -146,6 +166,10 @@ export async function verifyParentAuthorization({
     // A missing household and a non-member get the same answer, so the response does not
     // reveal which household codes exist.
     if (!hSnap.exists || revokedUids.includes(uid) || !memSnap.exists) {
+      const reason = !hSnap.exists
+        ? 'unknown_household'
+        : (revokedUids.includes(uid) ? 'revoked_uid' : 'not_household_member');
+      logNetGuardRejection(req, 403, reason);
       return { ok: false, status: 403, data: { configured: true, ok: false, authRequired: true, error: 'Not authorized for this household' } };
     }
     if (!requireParentSession) {
@@ -159,6 +183,7 @@ export async function verifyParentAuthorization({
         return { ok: true, uid, token, via: 'parent_session' };
       }
     }
+    logNetGuardRejection(req, 403, sessSnap.exists ? 'parent_session_expired' : 'parent_session_required');
     return {
       ok: false,
       status: 403,
@@ -170,6 +195,7 @@ export async function verifyParentAuthorization({
       }
     };
   } catch (err) {
+    logNetGuardRejection(req, 403, 'parent_verification_error');
     logger.warn('Parent verification lookup failed', { event: 'netguard_parent_auth_error', status: 403, error: String(err?.message || err).slice(0, 300) });
     return {
       ok: false,
@@ -549,9 +575,11 @@ export function createNetGuardService({
       return res.json({ configured: false });
     }
     if (!(isFamilyNetworkRequest(req) || hasValidRelayToken(req, env))) {
+      logNetGuardRejection(req, 403, 'off_family_network');
       return res.status(403).json({ configured: false, error: 'Tablet internet controls only work on the family network' });
     }
     if (!isKnownHouseholdCode(body.householdCode, env)) {
+      logNetGuardRejection(req, 403, 'unknown_household');
       return res.status(403).json({ configured: false, error: 'Unknown household' });
     }
     const authCheck = await checkParent(req, body.householdCode, { requireParentSession });

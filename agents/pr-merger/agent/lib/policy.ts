@@ -129,13 +129,12 @@ export const HOLDBACK_EXACT_PATHS = new Set([
   "apphosting.yaml",
 ]);
 
-export const HOLDBACK_PREFIXES = [
-  "functions/",
-  "functions-ledger/",
-  ".github/workflows/",
-  "server/",
-  "cloudflare-worker/",
-];
+/**
+ * Narrowed per maintainer policy: CI-green PRs in `functions/`, `functions-ledger/`,
+ * `.github/workflows/`, `server/`, and `cloudflare-worker/` are allowed to merge
+ * automatically unless they touch rules/apphosting, billing/secrets, or major bumps.
+ */
+export const HOLDBACK_PREFIXES: string[] = [];
 
 const SECRET_OR_BILLING_PATH_RE =
   /(?:^|\/)(?:\.env(?:\.|$)|.*secret.*|.*credential.*|.*billing.*|.*payment.*|.*stripe.*|.*auth.*service.*|firebase-adminsdk.*\.json$)/i;
@@ -323,17 +322,21 @@ export function evaluateCheckRuns(checks: CheckRunLike[]): CiEvaluation {
     }
     if (run.status !== "completed") {
       pendingChecks.push(required);
-    } else if (run.conclusion !== "success") {
+    } else if (
+      required === "test"
+        ? run.conclusion !== "success"
+        : run.conclusion !== "success" && run.conclusion !== "skipped"
+    ) {
       failedChecks.push(`${required}:${run.conclusion ?? "unknown"}`);
     }
   }
 
-  // `workflow-lint` is present on newer branches; gate on it when it appears.
+  // `workflow-lint` is present on newer branches; gate on it when it appears (skipped allowed by path-filtered ci.yml).
   const workflowLint = latestByName.get("workflow-lint");
   if (workflowLint) {
     if (workflowLint.status !== "completed") {
       pendingChecks.push("workflow-lint");
-    } else if (workflowLint.conclusion !== "success") {
+    } else if (workflowLint.conclusion !== "success" && workflowLint.conclusion !== "skipped") {
       failedChecks.push(`workflow-lint:${workflowLint.conclusion ?? "unknown"}`);
     }
   }

@@ -262,8 +262,15 @@ export async function streamChatWithData({
   onComplete = () => {},
   onError = () => {}
 }) {
-  const context = buildGroundedHouseholdContext(selectedKidId);
-  const contextJson = JSON.stringify(context, null, 2);
+  let context;
+  let contextJson;
+  try {
+    context = buildGroundedHouseholdContext(selectedKidId);
+    contextJson = JSON.stringify(context, null, 2);
+  } catch (err) {
+    onError(err);
+    return;
+  }
 
   const systemPrompt = `You are the Little Heroes Pediatric Data & Habit Assistant.
 You have access to the verified household records for the parent below:

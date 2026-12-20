@@ -74,6 +74,10 @@ function clearQuizAdvanceTimeout() {
 }
 
 export function abandonSession() {
+  if (activeCanvasInstance) {
+    activeCanvasInstance.destroy();
+    activeCanvasInstance = null;
+  }
   stopReadAlong();
   clearQuizAdvanceTimeout();
   activeMiniGame = null;
@@ -1026,12 +1030,17 @@ function isWaypointDone(wp, hero, todayStatus = null) {
   // is a shared household-level catalog, not per-kid, so its own r.completed
   // flag must never be read here -- it would mark this waypoint "done" for
   // every kid the moment ANY one of them finished it. getTaskCompletionsToday
-  // is correctly scoped to this specific hero.
-  if (todayStatus) {
-    return todayStatus.getCompletionsToday(wp.choreKey).length > 0;
-  }
+  // and isJourneyWaypointCompletedToday are both scoped to this specific hero.
   const heroId = hero?.id || store.getState().selectedHero?.id;
-  return store.getTaskCompletionsToday(wp.choreKey, heroId).length > 0;
+  if (todayStatus) {
+    if (todayStatus.getCompletionsToday(wp.choreKey).length > 0) return true;
+  } else if (store.getTaskCompletionsToday(wp.choreKey, heroId).length > 0) {
+    return true;
+  }
+  if (typeof store.isJourneyWaypointCompletedToday === 'function' && store.isJourneyWaypointCompletedToday(wp.id, heroId)) {
+    return true;
+  }
+  return false;
 }
 
 export function attachWorldAdventureMapListeners() {
@@ -1065,13 +1074,14 @@ export function attachWorldAdventureMapListeners() {
     selectWorldMapTab(tabEl.getAttribute('data-map-tab'));
   });
 
-  // 2. Initialize 3D Canvas if Island Tab is active
+  // 2. Tear down any previous 3D Canvas before initializing if Island Tab is active
+  if (activeCanvasInstance) {
+    activeCanvasInstance.destroy();
+    activeCanvasInstance = null;
+  }
   if (activeTab === 'island') {
     const canvasElem = document.getElementById('world-adventure-canvas');
     if (canvasElem) {
-      if (activeCanvasInstance) {
-        activeCanvasInstance.destroy();
-      }
       activeCanvasInstance = new WorldAdventureMapCanvas(canvasElem, {
         onWaypointClick: (wp) => {
           selectedModalWaypoint = wp;
@@ -1471,6 +1481,7 @@ export function attachWorldAdventureMapListeners() {
       const targetHeroId = lockedHeroId || sessionSnapshot?.heroId || hero?.id || store.getState().selectedHero?.id || null;
       const challenge = activeAdaptiveSession.getCurrentChallenge();
       const optIdx = parseInt(btn.getAttribute('data-opt-idx'), 10);
+      try { geminiLiveService.reportQuestAnswer?.(optIdx === challenge.answer); } catch {}
 
       if (optIdx === challenge.answer) {
         Sound.correctAnswer();

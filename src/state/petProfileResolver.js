@@ -3,7 +3,7 @@
 // PETS_DATABASE and deriving normalized archetype, skeletal face, 3D dance,
 // voice, and habit synergy profiles across all client surfaces.
 
-import { PET_ARCHETYPES, getPetById } from '../data/petsData.js';
+import { getPetArchetypes, getPetByIdSafe } from './petFallbacks.js';
 import { isCustomPet, findCustomPet } from './customPets.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
 
@@ -107,9 +107,9 @@ export function resolveUnifiedPet(petOrId, customPets = null) {
   const custom = resolveCustomPet(petOrId, customPets);
   if (custom) return custom;
   if (petOrId && typeof petOrId === 'object' && petOrId.id !== undefined) {
-    return getPetById(petOrId.id);
+    return getPetByIdSafe(petOrId.id);
   }
-  return getPetById(petOrId);
+  return getPetByIdSafe(petOrId);
 }
 
 const ARCHETYPE_FACE_DEFAULTS = {
@@ -177,7 +177,8 @@ export function buildCustomPetFaceProfile(customPet) {
   const accentColor = sanitizeHexColor(customPet.accentColor, defaults.crestColor);
   const safeName = sanitizeCustomText(customPet.name, 80) || 'Custom Companion';
   const safeAvatar = sanitizeAvatarUrl(customPet.avatar);
-  const archMeta = PET_ARCHETYPES[archetype] || PET_ARCHETYPES.dino;
+  const archetypes = getPetArchetypes();
+  const archMeta = archetypes[archetype] || archetypes.dino;
 
   return {
     id: String(customPet.id),
@@ -216,7 +217,8 @@ export function buildCustomPet3DProfile(customPet) {
   const accentColor = sanitizeHexColor(customPet.accentColor, defaults.crestColor);
   const safeName = sanitizeCustomText(customPet.name, 80) || 'Custom Companion';
   const safeAvatar = sanitizeAvatarUrl(customPet.avatar);
-  const archMeta = PET_ARCHETYPES[archetype] || PET_ARCHETYPES.dino;
+  const archetypes = getPetArchetypes();
+  const archMeta = archetypes[archetype] || archetypes.dino;
 
   return {
     id: String(customPet.id),

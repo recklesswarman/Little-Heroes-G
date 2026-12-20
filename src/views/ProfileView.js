@@ -6,6 +6,7 @@ import { processProfilePhoto } from '../utils/photoUploader.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
 import { renderIcon, renderIconButton } from '../utils/icon.js';
+import { renderFileUploadTrigger, bindFileUploadTriggers } from '../utils/formFieldHelpers.js';
 import { resolveHeroPersonalization } from '../../shared/heroPersonalization.js';
 
 const DEFAULT_THEME_BG_GRADIENT =
@@ -276,16 +277,16 @@ export function renderProfileView() {
               />
             </div>
 
-            <label
-              for="profile-avatar-file-input"
-              aria-label="Upload custom photo"
-              title="Upload custom photo"
-              class="absolute bottom-0 right-0 w-11 h-11 min-w-[44px] min-h-[44px] rounded-full bg-primary text-on-primary border-2 border-surface-container flex items-center justify-center shadow-lg cursor-pointer hover:brightness-110 active:scale-95 transition-transform"
-            >
-              ${renderIcon('photo_camera', { className: 'text-lg', filled: true })}
-            </label>
-
-            <input type="file" id="profile-avatar-file-input" accept="image/*" class="hidden" />
+            ${renderFileUploadTrigger({
+              inputId: 'profile-avatar-file-input',
+              id: 'profile-avatar-camera-btn',
+              ariaLabel: 'Upload custom photo',
+              title: 'Upload custom photo',
+              className: 'absolute bottom-0 right-0 w-11 h-11 min-w-[44px] min-h-[44px] rounded-full bg-primary text-on-primary border-2 border-surface-container flex items-center justify-center shadow-lg cursor-pointer hover:brightness-110 active:scale-95 transition-transform',
+              contentHtml: renderIcon('photo_camera', { className: 'text-lg', filled: true }),
+              includeInput: true,
+              accept: 'image/*'
+            })}
           </div>
 
           <!-- Hero Info, Metrics & Chunky Kid Action Buttons -->
@@ -330,9 +331,12 @@ export function renderProfileView() {
                   </div>
                 </div>
                 <div class="flex items-center gap-2 shrink-0 self-end sm:self-center">
-                  <label for="profile-avatar-file-input" class="min-h-[44px] min-w-[44px] px-3.5 py-2 rounded-xl bg-surface-container-high hover:bg-surface-bright text-on-surface text-xs font-black inline-flex items-center justify-center cursor-pointer active:scale-95">
-                    Try Again
-                  </label>
+                  ${renderFileUploadTrigger({
+                    inputId: 'profile-avatar-file-input',
+                    id: 'profile-upload-retry-btn',
+                    label: 'Try Again',
+                    className: 'min-h-[44px] min-w-[44px] px-3.5 py-2 rounded-xl bg-surface-container-high hover:bg-surface-bright text-on-surface text-xs font-black inline-flex items-center justify-center cursor-pointer active:scale-95'
+                  })}
                   ${renderIconButton({
                     icon: 'close',
                     label: 'Dismiss photo upload error',
@@ -345,10 +349,12 @@ export function renderProfileView() {
 
             <!-- Three Chunky Avatar Action Buttons -->
             <div class="reflow-row justify-center lg:justify-start gap-3 pt-1">
-              <label for="profile-avatar-file-input" class="inline-flex items-center gap-2 min-h-[48px] min-w-[44px] px-5 rounded-xl bg-surface-container-high hover:bg-surface-bright text-on-surface text-xs sm:text-sm font-black border-2 border-tertiary/50 chunky-btn-sm cursor-pointer transition-all active:scale-95">
-                ${renderIcon('add_a_photo', { className: 'text-base text-tertiary' })}
-                <span>Upload Photo</span>
-              </label>
+              ${renderFileUploadTrigger({
+                inputId: 'profile-avatar-file-input',
+                id: 'profile-upload-photo-btn',
+                className: 'inline-flex items-center gap-2 min-h-[48px] min-w-[44px] px-5 rounded-xl bg-surface-container-high hover:bg-surface-bright text-on-surface text-xs sm:text-sm font-black border-2 border-tertiary/50 chunky-btn-sm cursor-pointer transition-all active:scale-95',
+                contentHtml: `${renderIcon('add_a_photo', { className: 'text-base text-tertiary' })}<span>Upload Photo</span>`
+              })}
 
               <button id="profile-design-hero-btn" type="button" aria-expanded="${designer.open ? 'true' : 'false'}" class="inline-flex items-center gap-2 min-h-[48px] min-w-[44px] px-5 rounded-xl bg-surface-container-high hover:bg-surface-bright text-on-surface text-xs sm:text-sm font-black border-2 border-tertiary/50 chunky-btn-sm transition-all active:scale-95">
                 ${renderIcon('palette', { className: 'text-base text-tertiary' })}
@@ -592,6 +598,7 @@ export function attachProfileListeners() {
   });
 
   // Profile Photo Upload (inline role="alert" error banner instead of window.alert)
+  bindFileUploadTriggers();
   const avatarFileInput = document.getElementById('profile-avatar-file-input');
   if (avatarFileInput) {
     avatarFileInput.addEventListener('change', async (e) => {
