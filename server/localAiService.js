@@ -1,4 +1,5 @@
 import { timingSafeEqual } from 'node:crypto';
+import { logger as defaultLogger } from './logger.js';
 
 // Rex's everyday offline voice on the family Raspberry Pi (/api/local/*).
 //
@@ -111,7 +112,7 @@ function rejectOutsideFamilyNetwork(req, res, env) {
   return true;
 }
 
-async function probe(url, init, fetchImpl, { logger = console, service = 'unknown' } = {}) {
+async function probe(url, init, fetchImpl, { logger = defaultLogger, service = 'unknown' } = {}) {
   if (!url) return false;
   try {
     const res = await fetchWithTimeout(url, init, 2500, fetchImpl);
@@ -134,22 +135,115 @@ async function probe(url, init, fetchImpl, { logger = console, service = 'unknow
   }
 }
 
-/** Builds the Express handlers. `fetchImpl`, `env`, and `logger` are injectable for tests. */
-export function createLocalAiHandlers({ env = process.env, fetchImpl = globalThis.fetch, logger = console } = {}) {
+async function probeVoiceExtras(baseUrl, fetchImpl, { logger = defaultLogger } = {}) {
+  if (!baseUrl) {
+    return { reachable: false, kokoro: false, moonshine: false, health: null };
+  }
+  try {
+    const res = await fetchWithTimeout(`${baseUrl}/health`, { method: 'GET' }, 2500, fetchImpl);
+    if (!res.ok || res.status >= 500) {
+      logger.warn('Local AI health probe failed', {
+        event: 'local_ai_probe_failed',
+        service: 'voice_extras',
+        status: res.status
+      });
+      return { reachable: false, kokoro: false, moonshine: false, health: null };
+    }
+    const data = typeof res.json === 'function' ? await res.json().catch(() => null) : null;
+    const health = data && typeof data === 'object' ? data : null;
+    return {
+      reachable: true,
+      kokoro: Boolean(health?.kokoro),
+      moonshine: Boolean(health?.moonshine),
+      health
+    };
+  } catch (err) {
+    logger.warn('Local AI health probe threw error', {
+      event: 'local_ai_probe_failed',
+      service: 'voice_extras',
+      errorMessage: err instanceof Error ? err.message : String(err)
+    });
+    return { reachable: false, kokoro: false, moonshine: false, health: null };
+  }
+}
+
+function resolveKokoroUrl(env, piperUrl) {
+  const onPi = Boolean(piperUrl || env.KOKORO_URL);
+  const raw = env.KOKORO_URL === 'off' ? '' : trimSlash(env.KOKORO_URL || (onPi ? 'http://127.0.0.1:5010' : ''));
+  return /^https?:\/\//i.test(raw) ? raw : '';
+}
+
+/** Builds the Express handlers. `fetchImpl`, `env`, `logger`, and `getStoryAudioStatus` are injectable for tests. */
+export function createLocalAiHandlers({
+  env = process.env,
+  fetchImpl = globalThis.fetch,
+  logger = defaultLogger,
+  getStoryAudioStatus = null
+} = {}) {
   const cfg = () => getLocalAiConfig(env);
 
   async function handleStatus(req, res) {
-    if (!isAllowedCaller(req, env)) {
-      res.setHeader('Cache-Control', 'no-store');
-      return res.json({ tts: false, stt: false });
-    }
-    const { piperUrl, whisperUrl } = cfg();
-    const [tts, stt] = await Promise.all([
-      probe(piperUrl && `${piperUrl}/voices`, { method: 'GET' }, fetchImpl, { logger, service: 'piper' }),
-      probe(whisperUrl && `${whisperUrl}/`, { method: 'GET' }, fetchImpl, { logger, service: 'whisper' })
-    ]);
     res.setHeader('Cache-Control', 'no-store');
-    res.json({ tts, stt });
+    if (!isAllowedCaller(req, env)) {
+      return res.status(403).json({
+        tts: false,
+        stt: false,
+        error: 'Local Pi services are only available on the family network'
+      });
+    }
+    const { piperUrl, whisperUrl, moonshineUrl } = cfg();
+    const kokoroUrl = resolveKokoroUrl(env, piperUrl);
+    const voiceExtrasUrl = moonshineUrl || kokoroUrl;
+
+    const [tts, stt, extras] = await Promise.all([
+      probe(piperUrl && `${piperUrl}/voices`, { method: 'GET' }, fetchImpl, { logger, service: 'piper' }),
+      probe(whisperUrl && `${whisperUrl}/`, { method: 'GET' }, fetchImpl, { logger, service: 'whisper' }),
+      probeVoiceExtras(voiceExtrasUrl, fetchImpl, { logger })
+    ]);
+
+    const storyAudio = typeof getStoryAudioStatus === 'function'
+      ? getStoryAudioStatus()
+      : {
+          configured: Boolean(kokoroUrl),
+          queueDepth: 0,
+          pendingCount: 0,
+          failedCount: 0,
+          oldestQueuedMs: 0,
+          running: false,
+          recentRenderMs: null
+        };
+
+    const configuredCount = (piperUrl ? 1 : 0) + (whisperUrl ? 1 : 0) + (voiceExtrasUrl ? 1 : 0);
+    const healthyCount = (tts ? 1 : 0) + (stt ? 1 : 0) + ((extras.kokoro || extras.moonshine) ? 1 : 0);
+    const httpStatus = (configuredCount === 0 || healthyCount === 0) ? 503 : 200;
+
+    const voiceExtras = {
+      configured: Boolean(voiceExtrasUrl),
+      reachable: extras.reachable
+    };
+    if (extras.health) {
+      if (typeof extras.health.ffmpeg === 'boolean') voiceExtras.ffmpeg = extras.health.ffmpeg;
+      if (extras.health.modelsLoaded && typeof extras.health.modelsLoaded === 'object') {
+        voiceExtras.modelsLoaded = extras.health.modelsLoaded;
+      }
+      if (Number.isFinite(Number(extras.health.consecutiveErrors))) {
+        voiceExtras.consecutiveErrors = Number(extras.health.consecutiveErrors);
+      }
+      if (extras.health.lockWaitMs !== undefined) {
+        voiceExtras.lockWaitMs = extras.health.lockWaitMs;
+      }
+    }
+
+    return res.status(httpStatus).json({
+      tts,
+      stt,
+      kokoro: extras.kokoro,
+      moonshine: extras.moonshine,
+      piper: { configured: Boolean(piperUrl), ok: tts },
+      whisper: { configured: Boolean(whisperUrl), ok: stt },
+      voiceExtras,
+      storyAudio
+    });
   }
 
   async function handleTts(req, res) {
