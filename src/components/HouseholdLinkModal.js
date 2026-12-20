@@ -6,12 +6,14 @@ import { announceStatus, renderTabList, renderTabPanel, bindTabList } from '../u
 import { firebaseAuth } from '../services/firebaseAuthService.js';
 import { firestoreSync, isQuotaExhaustedGlobal } from '../services/firestoreSyncService.js';
 import { persistentLink } from '../services/persistentLinkService.js';
+import { ledgerClient } from '../services/ledgerClient.js';
 import { renderIcon, renderIconButton } from '../utils/icon.js';
 import { modalDialogAttrs } from '../utils/modalDialogA11y.js';
 import { usableHouseholdCode } from '../utils/householdHeuristics.js';
 import { renderFormField, setFieldError } from '../utils/formFieldHelpers.js';
 
 let isHouseholdModalOpen = false;
+let activeInviteState = null; // { token, expiresAtMs, error, status }
 let householdAuthTab = 'google'; // 'google' | 'email'
 let householdEmailMode = 'signin'; // 'signin' | 'signup' | 'reset'
 let householdAuthError = '';
@@ -120,22 +122,22 @@ export function renderHouseholdLinkModal() {
                 </button>
               </div>
 
-              <!-- Persistent Linking Sliding Window Badge (RFC 6749 Section 6) -->
+              <!-- Automatic Stay-Signed-In Status Badge -->
               <div class="bg-surface-container-lowest p-2.5 rounded-xl border border-primary/30 flex flex-col gap-1 text-[10px]">
                 <div class="flex items-center justify-between text-primary font-black">
                   <span class="flex items-center gap-1">
                     ${renderIcon('verified_user', { className: 'text-xs' })}
-                    Persistent Linking (RFC 6749 §6)
+                    Automatic Stay-Signed-In
                   </span>
-                  <span class="text-on-surface-variant font-mono text-[9px]">Sliding Window</span>
+                  <span class="text-on-surface-variant font-mono text-[9px]">Auto-Renew</span>
                 </div>
                 <p class="text-on-surface-variant text-[9px] font-medium leading-tight">
-                  Account remains linked across transient network drops and periodic refreshes. Active token expiration auto-extends on activity.
+                  This device stays linked across brief Wi-Fi drops and page refreshes, renewing automatically whenever your family uses the app.
                 </p>
                 ${
                   linkSession?.expiresAt
                     ? `<span class="text-[9px] text-on-surface-variant font-bold">
-                         Window Valid Through: <strong class="text-primary">${new Date(linkSession.expiresAt).toLocaleDateString()}</strong>
+                         Stay Signed In Through: <strong class="text-primary">${new Date(linkSession.expiresAt).toLocaleDateString()}</strong>
                        </span>`
                     : ''
                 }
@@ -423,14 +425,57 @@ export function renderHouseholdLinkModal() {
               </div>
             </div>
 
+            <!-- Parent Device Pairing Invite Token Generator -->
+            <div class="w-full bg-surface-container-high p-3 rounded-2xl border border-surface-container-highest flex flex-col gap-2 text-left">
+              <div class="flex items-center justify-between gap-2">
+                <span class="text-[10px] font-black uppercase text-secondary tracking-wider flex items-center gap-1">
+                  ${renderIcon('key', { className: 'text-sm normal-case shrink-0' })}
+                  Pair New Device (15m Invite)
+                </span>
+                <div class="flex items-center gap-1.5 shrink-0">
+                  <button id="household-generate-invite-btn" type="button" class="bg-primary/20 hover:bg-primary/30 text-primary border border-primary/40 font-headline text-[10px] font-black px-2.5 py-1 rounded-lg active:scale-95 transition-all whitespace-nowrap">
+                    Generate Invite
+                  </button>
+                  <button id="household-revoke-invites-btn" type="button" class="bg-error/15 hover:bg-error/25 text-error border border-error/30 font-headline text-[10px] font-black px-2 py-1 rounded-lg active:scale-95 transition-all whitespace-nowrap" title="Invalidate all active invite tokens">
+                    Revoke
+                  </button>
+                </div>
+              </div>
+              ${
+                activeInviteState?.token
+                  ? `
+                <div class="bg-surface-container-lowest p-2.5 rounded-xl border border-primary/40 flex flex-col gap-1.5">
+                  <div class="flex items-center justify-between gap-2">
+                    <code id="household-active-invite-code" class="font-mono text-xs font-black text-primary break-all select-all">${escapeHtml(activeInviteState.token)}</code>
+                    <button id="household-copy-invite-btn" type="button" class="bg-surface-container-highest hover:bg-surface-bright text-inverse-surface font-headline text-[10px] font-black px-2.5 py-1 rounded-lg shrink-0 active:scale-95">
+                      Copy Token
+                    </button>
+                  </div>
+                  <span class="text-[9px] text-on-surface-variant font-bold">
+                    Single-use token · expires at ${new Date(activeInviteState.expiresAtMs).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                  </span>
+                </div>
+              `
+                  : activeInviteState?.error
+                    ? `<span class="text-[10px] text-error font-bold">${escapeHtml(activeInviteState.error)}</span>`
+                    : activeInviteState?.status
+                      ? `<span class="text-[10px] text-primary font-bold">${escapeHtml(activeInviteState.status)}</span>`
+                      : `<span class="text-[10px] text-on-surface-variant font-medium">Unlock Parent Portal or sign in with Google to generate a single-use invite token for a new family tablet.</span>`
+              }
+            </div>
+
             <!-- Join Existing Household Option -->
             <div class="w-full bg-surface-container-lowest p-3 rounded-2xl border border-surface-container-highest flex flex-col gap-2">
               <label for="household-join-input" class="text-[10px] font-black uppercase text-on-surface-variant tracking-wider text-left">Join Another Household</label>
-              <div class="flex gap-2">
-                <input type="text" id="household-join-input" placeholder="e.g. HERO-1234" class="flex-1 bg-surface-container-high border border-surface-container-highest rounded-xl px-3 py-2 text-xs font-black uppercase tracking-wider text-inverse-surface focus:border-secondary" />
-                <button id="household-join-btn" type="button" class="bg-secondary hover:brightness-110 text-on-secondary font-headline text-xs font-black px-3 py-2 rounded-xl chunky-btn-sm active:scale-95">
-                  Join
-                </button>
+              <div class="flex flex-col gap-2">
+                <input type="text" id="household-join-input" placeholder="Household Code (e.g. HERO-1234)" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl px-3 py-2 text-xs font-black uppercase tracking-wider text-inverse-surface focus:border-secondary" />
+                <div class="flex gap-2">
+                  <label for="household-join-invite-input" class="sr-only">Parent Invite Token</label>
+                  <input type="text" id="household-join-invite-input" placeholder="Parent Invite Token (new device)" class="flex-1 bg-surface-container-high border border-surface-container-highest rounded-xl px-3 py-2 text-xs font-mono font-bold text-inverse-surface focus:border-secondary" />
+                  <button id="household-join-btn" type="button" class="bg-secondary hover:brightness-110 text-on-secondary font-headline text-xs font-black px-3 py-2 rounded-xl chunky-btn-sm active:scale-95">
+                    Join
+                  </button>
+                </div>
               </div>
             </div>
           </div>
@@ -685,14 +730,24 @@ export function attachHouseholdLinkModalListeners() {
           ${renderIcon('check_circle', { className: 'text-xs text-primary' })}
           Verified & In Sync!
         `;
-        store.showReward("Verified In Sync!", res.message || "All family devices connected", 0, 0);
+        store.showNotice({
+          title: 'Verified In Sync!',
+          message: res.message || 'All family devices connected',
+          tone: 'success',
+          icon: 'check_circle'
+        });
       } else {
         Sound.hit();
         forceSyncBtn.innerHTML = `
           ${renderIcon('shield', { className: 'text-xs text-amber-400' })}
           Local Mode Active
         `;
-        store.showReward("Local Mode Active", res?.message || res?.error || "All hero progress is saved safely on this device", 0, 0);
+        store.showNotice({
+          title: 'Local Mode Active',
+          message: res?.message || res?.error || 'All hero progress is saved safely on this device',
+          tone: 'warning',
+          icon: 'shield'
+        });
       }
 
       setTimeout(() => {
@@ -784,30 +839,111 @@ export function attachHouseholdLinkModalListeners() {
     });
   }
 
+  const generateInviteBtn = document.getElementById('household-generate-invite-btn');
+  if (generateInviteBtn) {
+    generateInviteBtn.addEventListener('click', async () => {
+      const code = store.getState().household.syncCode;
+      if (!code) return;
+      generateInviteBtn.disabled = true;
+      generateInviteBtn.textContent = 'Generating...';
+      try {
+        const res = await ledgerClient.createInviteToken(code);
+        Sound.fanfare();
+        activeInviteState = {
+          token: res.inviteToken,
+          expiresAtMs: res.expiresAtMs,
+          error: null,
+          status: null
+        };
+      } catch (err) {
+        Sound.hit();
+        activeInviteState = {
+          token: null,
+          expiresAtMs: null,
+          error: err?.message || 'Unlock Parent Portal (PIN) or sign in with Google to generate an invite token.',
+          status: null
+        };
+      } finally {
+        store.notify();
+      }
+    });
+  }
+
+  const revokeInvitesBtn = document.getElementById('household-revoke-invites-btn');
+  if (revokeInvitesBtn) {
+    revokeInvitesBtn.addEventListener('click', async () => {
+      const code = store.getState().household.syncCode;
+      if (!code) return;
+      revokeInvitesBtn.disabled = true;
+      try {
+        await ledgerClient.revokeInviteTokens(code);
+        Sound.click();
+        activeInviteState = {
+          token: null,
+          expiresAtMs: null,
+          error: null,
+          status: 'All active invite tokens have been revoked.'
+        };
+      } catch (err) {
+        Sound.hit();
+        activeInviteState = {
+          token: null,
+          expiresAtMs: null,
+          error: err?.message || 'Could not revoke invite tokens.',
+          status: null
+        };
+      } finally {
+        store.notify();
+      }
+    });
+  }
+
+  const copyInviteBtn = document.getElementById('household-copy-invite-btn');
+  if (copyInviteBtn) {
+    copyInviteBtn.addEventListener('click', () => {
+      const token = activeInviteState?.token || '';
+      if (!token) return;
+      navigator.clipboard?.writeText(token).catch(() => {});
+      Sound.fanfare();
+      copyInviteBtn.textContent = 'Copied!';
+      setTimeout(() => {
+        copyInviteBtn.textContent = 'Copy Token';
+      }, 1500);
+    });
+  }
+
   const joinBtn = document.getElementById('household-join-btn');
   if (joinBtn) {
     joinBtn.addEventListener('click', async () => {
       const input = document.getElementById('household-join-input');
+      const inviteInput = document.getElementById('household-join-invite-input');
       const code = input?.value?.trim().toUpperCase();
+      const inviteToken = inviteInput?.value?.trim() || '';
       if (code) {
         joinBtn.disabled = true;
         joinBtn.textContent = 'Linking...';
-        const res = await firestoreSync.joinHousehold(code);
+        const res = await firestoreSync.joinHousehold(code, inviteToken);
         joinBtn.disabled = false;
         joinBtn.textContent = 'Join';
 
         if (res?.success && !res.isNew) {
           Sound.fanfare();
-          store.showReward(
-            "Household Linked!",
-            `Successfully linked to Household ${code}! Synced all kids and family data.`,
-            0,
-            0
-          );
+          store.showNotice({
+            title: 'Household Linked!',
+            message: `Successfully linked to Household ${code}! Synced all kids and family data.`,
+            tone: 'success',
+            icon: 'check_circle'
+          });
           isHouseholdModalOpen = false;
           store.notify();
         } else {
-          store.showReward("Could Not Link", res?.error || 'Please check the code and try again.', 0, 0);
+          Sound.hit();
+          store.showNotice({
+            title: 'Could Not Link',
+            message: res?.error || 'Please check the code and invite token and try again.',
+            tone: 'error',
+            icon: 'error'
+          });
         }
       }
     });
