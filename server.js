@@ -11,6 +11,7 @@ import { createLocalAiHandlers } from './server/localAiService.js';
 import { createApiCors } from './server/corsPolicy.js';
 import { createPiRelayHandlers, getPiRelayConfig, RELAY_MAX_AUDIO_BYTES } from './server/piRelayService.js';
 import { handleTelemetryErrorRequest, MAX_TELEMETRY_BYTES } from './server/telemetryService.js';
+import { handleRumTelemetryRequest, handleRumHealthRequest, MAX_RUM_BYTES } from './server/rumTelemetryService.js';
 import { createRexRelay } from './server/rexAgyRelay.js';
 import { netGuardService } from './server/netGuardService.js';
 import { mountMealsRoutes } from './server/mealsService.js';
@@ -144,6 +145,37 @@ app.post(
   handleTelemetryErrorRequest
 );
 
+// First-party RUM & Web Vitals beacon (server/rumTelemetryService.js): allowlisted metrics
+// and PWA/boot lifecycle events only, 8 KB cap, per-IP rate limit, structured client_rum logs.
+// Mounted before express.json({ limit: '2mb' }) so payloads over 8 KB receive HTTP 413.
+const rumTelemetryLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  limit: 60,
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: (req) => ipKeyGenerator(getRequestIp(req)),
+  handler: createRateLimitHandler('rumTelemetryLimiter', { getIp: getRequestIp })
+});
+const rumBodyParser = express.text({
+  type: ['application/json', 'text/plain'],
+  limit: MAX_RUM_BYTES
+});
+app.post(
+  '/api/telemetry/rum',
+  rumTelemetryLimiter,
+  rumBodyParser,
+  (err, req, res, next) => {
+    if (!err) return next();
+    const status = err.status || err.statusCode || 400;
+    if (status === 413 || err.type === 'entity.too.large') {
+      return res.status(413).json({ ok: false, error: 'RUM payload exceeds 8 KB limit.' });
+    }
+    return res.status(400).json({ ok: false, error: 'Invalid RUM payload.' });
+  },
+  handleRumTelemetryRequest
+);
+app.get('/api/health/rum', rumTelemetryLimiter, handleRumHealthRequest);
+
 // AI hero agent routes (/api/rex/chat, audio, battle-coach, quest-guide, parent-report,
 // proactive) relay to the AGY Cloud Run service (server/rexAgyRelay.js). Mounted before
 // express.json() so audio uploads pass through as-is; other /api/rex paths fall through.
@@ -164,8 +196,8 @@ app.get('/healthz', (req, res) => {
   res.status(200).send('OK');
 });
 
-// Readiness probe verifying Gemini credentials and configured upstream relays
-app.get('/readyz', createReadinessHandler());
+// Readiness probe verifying critical dependencies and non-critical integrations
+app.get('/readyz', createReadinessHandler({ netGuardService }));
 
 // Stream lifecycle telemetry & live health endpoints (server/streamTelemetryService.js)
 const streamTelemetryLimiter = rateLimit({
@@ -181,7 +213,6 @@ app.get('/api/health/streams', streamTelemetryLimiter, streamTelemetryService.ha
 // Gemini API Endpoints
 app.post('/api/gemini/chat', handleChatRequest);
 app.post('/api/gemini/bedtime-story', handleBedtimeStoryRequest);
-app.post('/api/rex/bedtime-story', handleBedtimeStoryRequest);
 app.post('/api/gemini/picture-check', handlePictureCheckRequest);
 // Rex with Gemini function calling over the kid's app snapshot (server/rexAgentService.js)
 app.post('/api/rex/agent', handleRexAgentRequest);
@@ -342,10 +373,8 @@ app.use(express.static(distPath, {
       res.setHeader('Pragma', 'no-cache');
       res.setHeader('Expires', '0');
     } else if (filePath.endsWith('.html') || filePath.endsWith('.json')) {
-      // HTML and JSON are never cached (CLAUDE.md): a stale index.html would point at removed hashed assets.
-      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
-      res.setHeader('Pragma', 'no-cache');
-      res.setHeader('Expires', '0');
+      // HTML and JSON revalidate on every navigation via ETag (allows 304 and bfcache without serving stale HTML).
+      res.setHeader('Cache-Control', 'public, no-cache');
     }
   }
 }));
@@ -356,13 +385,11 @@ app.use(['/assets', '/images', '/icons', '/audio', '/hazards', '/bosses', '/pets
 });
 
 app.use((req, res) => {
-  res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
-  res.setHeader('Pragma', 'no-cache');
-  res.setHeader('Expires', '0');
+  res.setHeader('Cache-Control', 'public, no-cache');
   res.sendFile(path.join(distPath, 'index.html'));
 });
 
-app.use(createErrorMiddleware());
+app.use(createErrorMiddleware({ logger }));
 
 const server = http.createServer(app);
 server.on('upgrade', (request, socket, head) => {
@@ -386,7 +413,8 @@ registerProcessHandlers({
   onShutdown: () => {
     netGuardService.stop();
     streamTelemetryService.stop();
-  }
+  },
+  logger
 });
 
 server.listen(PORT, '0.0.0.0', () => {

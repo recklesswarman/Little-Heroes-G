@@ -1,10 +1,12 @@
 import { initializeApp, getApps } from "firebase-admin/app";
 import { getFirestore, initializeFirestore, Firestore } from "firebase-admin/firestore";
-import { onCall } from "firebase-functions/v2/https";
+import { onCall, onRequest } from "firebase-functions/v2/https";
 import { dispatchLedgerAction } from "./handler";
+import { createLedgerHealthHandler } from "./health";
 import { extractRequestId } from "./logging";
 import { createMirrorWalletSummaryTrigger } from "./mirrorWalletSummary";
 import { createNightlyReconcileJob } from "./reconcileNightly";
+import { createTestDataCleanupJob } from "./testDataCleanup";
 
 let dbInstance: Firestore | null = null;
 
@@ -47,3 +49,13 @@ export const ledger = onCall(
 
 export const ledgerMirrorWalletSummary = createMirrorWalletSummaryTrigger(getDb);
 export const ledgerReconcileNightly = createNightlyReconcileJob(getDb);
+export const testDataCleanupNightly = createTestDataCleanupJob(getDb);
+export const ledgerHealth = onRequest(
+  {
+    region: "us-central1",
+    minInstances: 0,
+    maxInstances: 10,
+    memory: "256MiB",
+  },
+  createLedgerHealthHandler(getDb)
+);

@@ -9,24 +9,34 @@
 
 let current = null;
 
-export function registerActiveCanvas(instance) {
-  if (current && current !== instance && typeof current.destroy === 'function') {
-    try {
-      current.destroy();
-    } catch (e) {
-      console.warn('Error destroying previous canvas view instance:', e);
-    }
+function invokeCleanup(instance, errorMessage) {
+  if (!instance) return;
+  const cleanup =
+    typeof instance === 'function'
+      ? instance
+      : typeof instance.destroy === 'function'
+        ? () => instance.destroy()
+        : null;
+  if (!cleanup) return;
+  try {
+    cleanup();
+  } catch (e) {
+    console.warn(errorMessage, e);
   }
+}
+
+export function registerActiveCanvas(instance) {
+  const prev = current;
   current = instance || null;
+  if (prev && prev !== instance) {
+    invokeCleanup(prev, 'Error destroying previous canvas view instance:');
+  }
 }
 
 export function destroyActiveCanvas() {
-  if (current && typeof current.destroy === 'function') {
-    try {
-      current.destroy();
-    } catch (e) {
-      console.warn('Error destroying canvas view instance on navigation:', e);
-    }
-  }
+  const prev = current;
   current = null;
+  if (prev) {
+    invokeCleanup(prev, 'Error destroying canvas view instance on navigation:');
+  }
 }
