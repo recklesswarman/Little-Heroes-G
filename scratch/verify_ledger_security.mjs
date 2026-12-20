@@ -27,6 +27,9 @@ const { dispatchLedgerAction, reconcileWalletIncremental } = ledgerRequire('./li
 const { plan } = await import('../shared/ledger/core.js');
 const { heroCumFrom, heroLevelFromCum } = await import('../shared/ledger/curves.js');
 
+// Invites are off by default; this suite covers the enforced behavior.
+process.env.LEDGER_REQUIRE_INVITES = '1';
+
 const PROJECT_ID = 'little-heroes-quest-8842';
 const [HOST, PORT] = (process.env.FIRESTORE_EMULATOR_HOST || '127.0.0.1:8080').split(':');
 const CODE = 'SECURE01';

@@ -127,8 +127,12 @@ const htmlHeaderRule = firebaseJson.hosting.headers.find(h => h.source === '**/*
 testAssert(Boolean(htmlHeaderRule), 'firebase.json contains cache control rule for html/json');
 const htmlCacheValue = htmlHeaderRule.headers.find(h => h.key === 'Cache-Control')?.value || '';
 testAssert(
-  htmlCacheValue.includes('no-cache') && htmlCacheValue.includes('no-store'),
-  'HTML/JSON cache-control headers enforce no-cache, no-store'
+  htmlCacheValue === 'public, no-cache' && !htmlCacheValue.includes('no-store'),
+  'HTML/JSON cache-control headers enforce public, no-cache without no-store'
+);
+testAssert(
+  !htmlHeaderRule.headers.some(h => h.key === 'Pragma' || h.key === 'Expires'),
+  'HTML/JSON headers omit legacy Pragma and Expires'
 );
 const swHeaderRule = firebaseJson.hosting.headers.find(h => h.source === 'sw.js');
 testAssert(Boolean(swHeaderRule), 'firebase.json contains cache control rule for sw.js');

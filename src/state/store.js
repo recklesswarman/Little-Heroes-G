@@ -296,7 +296,9 @@ const cleanTopic = (raw) => {
 };
 
 export const KID_AVATARS = [
-  { id: 'avatar_dragon', label: 'Dragon Explorer', url: 'assets/avatars/dragon-explorer.webp' },
+  // legacyUrls: where this picture used to load from. Kids who picked it before keep that
+  // URL saved on their hero, and still have to count as this avatar (story pictures use it).
+  { id: 'avatar_dragon', label: 'Dragon Explorer', url: 'assets/avatars/dragon-explorer.webp', legacyUrls: ['https://lh3.googleusercontent.com/aida-public/AB6AXuAZfP7_Cwlp4sz41asI8ymuapAKvjmqHtvI4zcMAF_XwUmibj8IheGrS5cA5QD5gmXgVxEkZM9FlWJPRZnct3x6-9SQB7zJKqkEDjJ3m95tAy3zRqS-PbmcQ4kv_9pmIfm2Py4mh3Fw083hkDookz1w4_r50SBA1jc9igDaAPFLYBFgSP2aQBz7Q4jVE-DwhMOyUEHlxDkQk6Gwc2EAFCSKs1c0QuhUOi3tkrk5MXRARKqZcYVzyJe6gA'] },
   { id: 'avatar_cyber', label: 'Cyber Scout', url: 'https://lh3.googleusercontent.com/aida-public/AB6AXuARR2klW8usL-qhZiz0_G-YpTDfniXDjgHoCQ_TULj1qzslQkdWxX4Wq2evyu74EP6D3_HZhuWK7Ur01vaB-ih5z8SIKSqawthIwUeiiFFVbRjUfS_ESM6_-NzIkcPl9lgdpDNEqBDaoiMnhRiHE2oY84NKDgpdDwGB-ns1Pl0rX6OlqQa93LVIUhJuD5us2LFiF8zPaPCw3LYoZuCs5m2Eie-8vAsBx3XfthE2qlYBO4kcHUFrN_gtiA' },
   { id: 'avatar_superpup', label: 'Super Pup', url: 'https://lh3.googleusercontent.com/aida-public/AB6AXuBt3DBwfpcbbvoWYvwpXt_crRM01oD2FlSmnTjRotHTDi6sCpEpo0HGRngqdUbBC_cgHu1T3JOXkMdw4-qLzPcPEslBONYLu1qXkoOJ6btgq7pAJfCm1FvcueHfEMAmidhqBIchTbwNZKOjkPMEDo6oKzVt1PgftBS6r7sVVYel_-bHhlmi-n4oZI1RzBckf3DMsFIgVmoLzSNj29eK9AS8dChk10e_WQuIwzYNt21e4MKdKn02dg4RWg' },
   { id: 'avatar_space', label: 'Knight Adventurer', url: 'https://lh3.googleusercontent.com/aida-public/AB6AXuAUTWERGwaJXM82ZeJ0adcNsuOm_cR4z5CXAleJ2oKcekqKsuaZZD315RkB188DDt6fevx8guS2V20knvs93SzLKjox7deSVry-v8kiyTM-H0Kg5vmB8inoBoKz2SqYnVzUKVk9uulAHGfsUmnIs4VI7GkWcmmfE2gvPnoehqZqjhxHZuHz9Tqs_Omja5bwoX9aPmW8Xf63V9KIQsux3ucTJHZBdI2U8eRyOy7bO0XQMqe2BNGXc3SoWg' },
@@ -306,6 +308,12 @@ export const KID_AVATARS = [
   { id: 'avatar_lion', label: 'Brave Lion Champion', url: 'https://cdn.jsdelivr.net/gh/twitter/twemoji@14.0.2/assets/72x72/1f981.png' },
   { id: 'avatar_falcon', label: 'Soaring Falcon Ranger', url: 'https://cdn.jsdelivr.net/gh/twitter/twemoji@14.0.2/assets/72x72/1f985.png' }
 ];
+
+/** The built-in avatar a saved avatar URL stands for (also matching its old URLs), or null. */
+export function findKidAvatarByUrl(url) {
+  if (!url) return null;
+  return KID_AVATARS.find((a) => a.url === url || (Array.isArray(a.legacyUrls) && a.legacyUrls.includes(url))) || null;
+}
 
 export const STORAGE_KEY = 'little_heroes_adventure_master_v10';
 export const VIEW_STATE_STORAGE_KEY = 'little_heroes_view_state_v1';
@@ -2240,7 +2248,21 @@ class Store {
     return normalized;
   }
 
-  _ensureHeroJourneyFields(hero, legacyState = null) {
+  // Furniture a kid bought out of the old shared HQ, read from its furnitureOwners
+  // map, so a brother or sister keeps what they paid for when the shared HQ moves
+  // to heroes[0] (the old household-wide HQ only ever had one unlocked list).
+  _legacyFurnitureOwnedBy(heroId, legacyHq) {
+    if (!heroId || !legacyHq || typeof legacyHq !== 'object') return [];
+    const owners = (legacyHq.furnitureOwners && typeof legacyHq.furnitureOwners === 'object')
+      ? legacyHq.furnitureOwners
+      : {};
+    const unlocked = new Set(Array.isArray(legacyHq.unlockedFurnitureIds) ? legacyHq.unlockedFurnitureIds : []);
+    return Object.entries(owners)
+      .filter(([itemId, owner]) => itemId && owner === heroId && (unlocked.size === 0 || unlocked.has(itemId)))
+      .map(([itemId]) => itemId);
+  }
+
+  _ensureHeroJourneyFields(hero, legacyState = null, householdState = null) {
     if (!hero || typeof hero !== 'object') return hero;
 
     hero.worldMapProgress = this._normalizeHeroWorldMapProgress(
@@ -2248,12 +2270,19 @@ class Store {
       legacyState?.worldAdventureMap || null
     );
 
+    const hadHeroHQ = Boolean(hero.heroHQ && typeof hero.heroHQ === 'object' && !Array.isArray(hero.heroHQ));
     hero.heroHQ = this._normalizeHeroHQRecord(
       hero.heroHQ,
       legacyState?.heroHQ || null,
       hero.featuredTrophyIds,
       hero.hq || null
     );
+    if (!hadHeroHQ && !legacyState && householdState?.heroHQ) {
+      const owned = this._legacyFurnitureOwnedBy(hero.id, householdState.heroHQ);
+      if (owned.length > 0) {
+        hero.heroHQ.unlockedFurnitureIds = Array.from(new Set([...hero.heroHQ.unlockedFurnitureIds, ...owned]));
+      }
+    }
     if (Array.isArray(hero.featuredTrophyIds) && hero.featuredTrophyIds.length > 0) {
       hero.heroHQ.featuredTrophyIds = [...hero.featuredTrophyIds];
     }
@@ -2561,7 +2590,7 @@ class Store {
     if (Array.isArray(stateObj.heroes)) {
       stateObj.heroes.forEach((h, idx) => {
         this._ensureHeroHygieneFields(h, idx === 0 ? stateObj : null);
-        this._ensureHeroJourneyFields(h, idx === 0 ? stateObj : null);
+        this._ensureHeroJourneyFields(h, idx === 0 ? stateObj : null, stateObj);
       });
     }
     if (stateObj.selectedHero) {
@@ -2569,7 +2598,7 @@ class Store {
         ? stateObj.heroes.findIndex((h) => h && h.id === stateObj.selectedHero.id)
         : -1;
       this._ensureHeroHygieneFields(stateObj.selectedHero, heroIdx <= 0 ? stateObj : null);
-      this._ensureHeroJourneyFields(stateObj.selectedHero, heroIdx <= 0 ? stateObj : null);
+      this._ensureHeroJourneyFields(stateObj.selectedHero, heroIdx <= 0 ? stateObj : null, stateObj);
     }
     this._stripLegacyWorldMapFlags(stateObj);
 
@@ -12734,7 +12763,17 @@ class Store {
         primaryHero.heroHQ = {
           themeId: curHQ.themeId !== 'dino_treehouse' ? curHQ.themeId : migratedHQ.themeId,
           isNightMode: curHQ.isNightMode || migratedHQ.isNightMode,
-          equippedFurniture: { ...migratedHQ.equippedFurniture, ...curHQ.equippedFurniture },
+          // Both sides are normalized with the starter pieces in every slot, so a
+          // slot this device never changed must not hide the cloud's arrangement.
+          equippedFurniture: (() => {
+            const out = { ...migratedHQ.equippedFurniture };
+            Object.entries(curHQ.equippedFurniture || {}).forEach(([slot, itemId]) => {
+              if (itemId && (itemId !== DEFAULT_HERO_HQ_EQUIPPED_FURNITURE[slot] || out[slot] === undefined)) {
+                out[slot] = itemId;
+              }
+            });
+            return out;
+          })(),
           unlockedFurnitureIds: Array.from(new Set([...curHQ.unlockedFurnitureIds, ...migratedHQ.unlockedFurnitureIds])),
           featuredTrophyIds: Array.from(new Set([...(curHQ.featuredTrophyIds || []), ...(migratedHQ.featuredTrophyIds || [])]))
         };
@@ -12806,6 +12845,23 @@ class Store {
         this.state.selectedHero.unlockedArtifacts = cloneJourneyValue(primaryHero.unlockedArtifacts);
         this.state.selectedHero.gameMasteryMap = cloneJourneyValue(primaryHero.gameMasteryMap);
       }
+    }
+    // Brothers and sisters keep the furniture they bought out of the old shared HQ
+    // (recorded in its furnitureOwners map) when the cloud has no HQ of their own yet.
+    if (cloudData.heroHQ && typeof cloudData.heroHQ === 'object' && Array.isArray(this.state.heroes)) {
+      this.state.heroes.forEach((h, idx) => {
+        if (idx === 0 || !h || !h.id) return;
+        const cloudH = incomingHeroes.find((c) => c && c.id === h.id);
+        if (cloudH?.heroHQ || cloudH?.hq) return;
+        const owned = this._legacyFurnitureOwnedBy(h.id, cloudData.heroHQ);
+        if (owned.length === 0) return;
+        this._ensureHeroJourneyFields(h);
+        h.heroHQ.unlockedFurnitureIds = Array.from(new Set([...h.heroHQ.unlockedFurnitureIds, ...owned]));
+        if (this.state.selectedHero?.id === h.id) {
+          this._ensureHeroJourneyFields(this.state.selectedHero);
+          this.state.selectedHero.heroHQ.unlockedFurnitureIds = [...h.heroHQ.unlockedFurnitureIds];
+        }
+      });
     }
     if (cloudData.heroHQ?.furnitureOwners && typeof cloudData.heroHQ.furnitureOwners === 'object') {
       if (!this.state.heroHQ) this.state.heroHQ = cloneJourneyValue(defaultState.heroHQ);
