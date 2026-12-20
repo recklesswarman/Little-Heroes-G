@@ -97,6 +97,18 @@ await test('the Worker deploys from GitHub Actions on main, after a build, unit 
   assert.ok(wf.includes('npx wrangler deploy --dry-run'));
   assert.ok(wf.includes('CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}'));
   assert.ok(wf.includes('tokens/verify'), 'the token secret is checked');
+  const tokenStep = wf.match(/- name: Check the Cloudflare token secret\n\s+if: ([^\n]+)/);
+  assert.ok(tokenStep, 'Check the Cloudflare token secret step has an if condition');
+  const tokenIf = tokenStep[1].trim();
+  assert.ok(tokenIf.includes("github.event_name != 'pull_request'"), 'token check still runs on push and workflow_dispatch');
+  assert.ok(
+    tokenIf.includes("(github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]')"),
+    'token check runs on same-repo pull requests but excludes dependabot[bot]'
+  );
+  const buildStep = wf.match(/- name: Build without deploying\n([\s\S]*?)(?=\n      - name: )/);
+  const unitStep = wf.match(/- name: Worker unit checks\n([\s\S]*?)(?=\n      #|\n      - name: )/);
+  assert.ok(buildStep && !/^\s+if:/m.test(buildStep[1]), 'Build without deploying stays active for all pull requests');
+  assert.ok(unitStep && !/^\s+if:/m.test(unitStep[1]), 'Worker unit checks stay active for all pull requests');
   assert.ok(!/\$\{\{\s*github\.event\.(pull_request\.(title|body|head\.ref)|head_commit|comment)/.test(wf), 'no untrusted text in run steps');
   assert.ok(wf.includes('permissions:\n  contents: read'));
   const lock = JSON.parse(readFileSync('cloudflare-worker/package-lock.json', 'utf8'));

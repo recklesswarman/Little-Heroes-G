@@ -33,11 +33,12 @@ env:
 
 jobs:
   preview:
-    # Runs for same-repo pull requests that carry the label: on new pushes,
-    # on reopen, and when the label itself is added. Any other label change
-    # is ignored so it doesn't redeploy (or cancel) a preview for nothing.
+    # Runs for same-repo non-Dependabot pull requests that carry the label: on
+    # new pushes, on reopen, and when the label itself is added. Any other label
+    # change is ignored so it doesn't redeploy (or cancel) a preview for nothing.
     if: >-
       github.event.pull_request.head.repo.full_name == github.repository &&
+      github.actor != 'dependabot[bot]' &&
       github.event.action != 'closed' &&
       github.event.action != 'unlabeled' &&
       contains(github.event.pull_request.labels.*.name, 'preview') &&
@@ -94,11 +95,13 @@ jobs:
           fi
 
   cleanup:
-    # Deletes this pull request's preview channel when the pull request is
-    # merged or closed, or when the "preview" label is taken off.
+    # Deletes this pull request's preview channel when a labeled pull request is
+    # merged or closed, or when the "preview" label is taken off. Skips
+    # Dependabot events because repository secrets are not available to them.
     if: >-
       github.event.pull_request.head.repo.full_name == github.repository &&
-      (github.event.action == 'closed' ||
+      github.actor != 'dependabot[bot]' &&
+      ((github.event.action == 'closed' && contains(github.event.pull_request.labels.*.name, 'preview')) ||
        (github.event.action == 'unlabeled' && github.event.label.name == 'preview'))
     concurrency:
       group: "pr-preview-${{ github.event.pull_request.number }}"

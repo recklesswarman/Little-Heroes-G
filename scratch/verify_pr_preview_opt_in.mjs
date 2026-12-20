@@ -34,12 +34,15 @@ check('preview skips closed pull requests', previewIf.includes("github.event.act
 check('preview skips label removals', previewIf.includes("github.event.action != 'unlabeled'"));
 check('adding some other label does not redeploy', previewIf.includes("(github.event.action != 'labeled' || github.event.label.name == 'preview')"));
 check('preview still limited to same-repo pull requests', previewIf.includes('github.event.pull_request.head.repo.full_name == github.repository'));
+check('preview skips Dependabot pull requests', previewIf.includes("github.actor != 'dependabot[bot]'"));
 check('preview channels expire after 3 days', /expires:\s*3d\b/.test(preview));
 
 const cleanup = jobBlock('cleanup');
 const cleanupIf = ifOf(cleanup);
 check('cleanup job exists', cleanup.length > 0);
-check('cleanup runs when the pull request closes', cleanupIf.includes("github.event.action == 'closed'"));
+check('cleanup still limited to same-repo pull requests', cleanupIf.includes('github.event.pull_request.head.repo.full_name == github.repository'));
+check('cleanup skips Dependabot pull requests', cleanupIf.includes("github.actor != 'dependabot[bot]'"));
+check('cleanup runs on close only when the "preview" label is present', cleanupIf.includes("(github.event.action == 'closed' && contains(github.event.pull_request.labels.*.name, 'preview'))"));
 check('cleanup runs when the "preview" label is removed', cleanupIf.includes("github.event.action == 'unlabeled' && github.event.label.name == 'preview'"));
 check('cleanup matches this pull request only (trailing dash)', cleanup.includes('"pr${PR_NUMBER}-"'));
 check('cleanup tolerates a missing channel', /nothing to delete[\s\S]*exit 0/.test(cleanup));

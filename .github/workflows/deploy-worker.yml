@@ -59,9 +59,9 @@ jobs:
           node scratch/verify_worker_contract.mjs
           node scratch/verify_cloudflare_worker_origin.mjs
 
-      # Secrets are not given to pull requests from forks, so only same-repository pull requests check the token.
+      # Secrets are not given to pull requests from forks or Dependabot, so only same-repository non-Dependabot pull requests check the token.
       - name: Check the Cloudflare token secret
-        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+        if: github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]')
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
