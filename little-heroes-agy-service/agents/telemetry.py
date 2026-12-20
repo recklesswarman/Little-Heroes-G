@@ -15,22 +15,26 @@ from typing import Any, Callable, Optional
 
 _DEFAULT_LOGGER = logging.getLogger("little_heroes.agy.telemetry")
 
-BUDGET_STOP_REASON_NAMES = frozenset({
-    "MAX_MODEL_CALLS_EXCEEDED",
-    "MAX_TOOL_CALLS_EXCEEDED",
-    "MAX_INPUT_TOKENS_EXCEEDED",
-    "MAX_OUTPUT_TOKENS_EXCEEDED",
-    "MAX_TOTAL_TOKENS_EXCEEDED",
-})
+BUDGET_STOP_REASON_NAMES = frozenset(
+    {
+        "MAX_MODEL_CALLS_EXCEEDED",
+        "MAX_TOOL_CALLS_EXCEEDED",
+        "MAX_INPUT_TOKENS_EXCEEDED",
+        "MAX_OUTPUT_TOKENS_EXCEEDED",
+        "MAX_TOTAL_TOKENS_EXCEEDED",
+    }
+)
 
-WARNING_STOP_REASON_NAMES = BUDGET_STOP_REASON_NAMES | frozenset({
-    "SAFETY",
-    "RECITATION",
-    "BLOCKLIST",
-    "PROHIBITED_CONTENT",
-    "SPII",
-    "MAX_TOKENS",
-})
+WARNING_STOP_REASON_NAMES = BUDGET_STOP_REASON_NAMES | frozenset(
+    {
+        "SAFETY",
+        "RECITATION",
+        "BLOCKLIST",
+        "PROHIBITED_CONTENT",
+        "SPII",
+        "MAX_TOKENS",
+    }
+)
 
 
 def start_timer(clock: Callable[[], float] = time.monotonic) -> Callable[[], int]:
@@ -54,7 +58,9 @@ def start_timer(clock: Callable[[], float] = time.monotonic) -> Callable[[], int
 
 def extract_agy_token_counts(response: Any) -> dict[str, Optional[int]]:
     """Safely extract token counts from an AGY response without raising."""
-    usage = getattr(response, "usage", None) or getattr(response, "usage_metadata", None)
+    usage = getattr(response, "usage", None) or getattr(
+        response, "usage_metadata", None
+    )
     if usage is None:
         return {
             "promptTokenCount": None,
@@ -65,16 +71,32 @@ def extract_agy_token_counts(response: Any) -> dict[str, Optional[int]]:
 
     def _read_int(*keys: str) -> Optional[int]:
         for key in keys:
-            val = usage.get(key) if isinstance(usage, dict) else getattr(usage, key, None)
+            val = (
+                usage.get(key) if isinstance(usage, dict) else getattr(usage, key, None)
+            )
             if isinstance(val, (int, float)) and not isinstance(val, bool):
                 return int(val)
         return None
 
     return {
-        "promptTokenCount": _read_int("prompt_token_count", "promptTokenCount", "input_tokens", "inputTokens"),
-        "candidatesTokenCount": _read_int("candidates_token_count", "candidatesTokenCount", "output_tokens", "outputTokens"),
-        "thoughtsTokenCount": _read_int("thoughts_token_count", "thoughtsTokenCount", "thought_tokens", "thoughtTokens"),
-        "totalTokenCount": _read_int("total_token_count", "totalTokenCount", "total_tokens", "totalTokens"),
+        "promptTokenCount": _read_int(
+            "prompt_token_count", "promptTokenCount", "input_tokens", "inputTokens"
+        ),
+        "candidatesTokenCount": _read_int(
+            "candidates_token_count",
+            "candidatesTokenCount",
+            "output_tokens",
+            "outputTokens",
+        ),
+        "thoughtsTokenCount": _read_int(
+            "thoughts_token_count",
+            "thoughtsTokenCount",
+            "thought_tokens",
+            "thoughtTokens",
+        ),
+        "totalTokenCount": _read_int(
+            "total_token_count", "totalTokenCount", "total_tokens", "totalTokens"
+        ),
     }
 
 
@@ -126,12 +148,18 @@ def log_agy_usage(
     try:
         tokens = extract_agy_token_counts(response)
         stop_reason_str = serialize_stop_reason(getattr(response, "stop_reason", None))
-        is_budget = bool(budget_exceeded) if budget_exceeded is not None else is_budget_stop_reason(
-            getattr(response, "stop_reason", None)
+        is_budget = (
+            bool(budget_exceeded)
+            if budget_exceeded is not None
+            else is_budget_stop_reason(getattr(response, "stop_reason", None))
         )
         is_fallback = bool(fallback_used)
-        stop_suffix = stop_reason_str.upper().rsplit(".", 1)[-1] if stop_reason_str else ""
-        is_warning = is_budget or is_fallback or (stop_suffix in WARNING_STOP_REASON_NAMES)
+        stop_suffix = (
+            stop_reason_str.upper().rsplit(".", 1)[-1] if stop_reason_str else ""
+        )
+        is_warning = (
+            is_budget or is_fallback or (stop_suffix in WARNING_STOP_REASON_NAMES)
+        )
         severity = "WARNING" if is_warning else "INFO"
 
         normalized_latency: Optional[int] = None

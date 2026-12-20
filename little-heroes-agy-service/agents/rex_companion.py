@@ -12,34 +12,31 @@ Features:
   • Budget guardrails (max_model_calls, max_total_tokens) with canned fallback
   • Context compaction at 40K tokens for long sessions
 """
+
 from __future__ import annotations
 
 import asyncio
 from collections import OrderedDict
-import json
 import logging
 import os
-import sys
 import threading
 
-logger = logging.getLogger(__name__)
 from typing import Any, Callable, Optional
 
 from google.antigravity import Agent, LocalAgentConfig, types
 
+from agents.telemetry import (
+    is_budget_stop_reason as _is_budget_stop_reason,
+    log_agy_usage,
+    start_timer as _start_timer,
+)
 from schemas import RexAgentResponse
 from tools import ALL_REX_TOOLS, request_state
 from persistence import (
     firestore_store,
     get_persistence_executor,
-    load_conversation_id,
     load_conversation_id_async,
-    save_conversation_id,
-    save_conversation_id_async,
-    load_rex_memory,
     load_rex_memory_async,
-    save_rex_fact,
-    save_rex_fact_async,
     run_in_persistence_executor,
     validate_hero_id,
     validate_household_id,
@@ -49,11 +46,15 @@ from .battle_coach import subagent_battle_coach
 from .quest_guide import subagent_quest_guide
 from .bedtime_narrator import subagent_bedtime_narrator
 
+logger = logging.getLogger(__name__)
+
 # ── Constants ──────────────────────────────────────────────────────────────────
 AGY_SAVE_DIR_BASE = os.environ.get("AGY_SAVE_DIR", "/tmp/agents")
 REX_PREAMBLE_MAX_FACTS = max(1, int(os.environ.get("REX_PREAMBLE_MAX_FACTS", "30")))
 REX_PREAMBLE_MAX_CHARS = max(64, int(os.environ.get("REX_PREAMBLE_MAX_CHARS", "2000")))
-_ENSURED_DIRS_MAX_SIZE = max(1, int(os.environ.get("REX_ENSURED_DIRS_MAX_SIZE", "1024")))
+_ENSURED_DIRS_MAX_SIZE = max(
+    1, int(os.environ.get("REX_ENSURED_DIRS_MAX_SIZE", "1024"))
+)
 _ensured_dirs_lock = threading.Lock()
 _ensured_dirs_cache: OrderedDict[tuple[str, str], None] = OrderedDict()
 
@@ -99,6 +100,7 @@ FALLBACK_REPLY = RexAgentResponse(
 
 # ── Config factory ────────────────────────────────────────────────────────────
 
+
 def _resolve_agent_dirs(
     hero_id: str,
     household_id: Optional[str] = None,
@@ -108,7 +110,11 @@ def _resolve_agent_dirs(
     hero_id = validate_hero_id(hero_id)
     base_dir = os.path.realpath(AGY_SAVE_DIR_BASE)
     if household_id is not None:
-        scope_parts = ("households", validate_household_id(household_id), hero_id)
+        scope_parts: tuple[str, ...] = (
+            "households",
+            validate_household_id(household_id),
+            hero_id,
+        )
     elif uid is not None:
         scope_parts = ("users", validate_uid(uid), hero_id)
     else:
@@ -155,11 +161,18 @@ def _make_rex_config(
     """Build the LocalAgentConfig for this child's Rex agent."""
     hero_id = validate_hero_id(hero_id)
     if create_dirs:
-        save_dir, app_data_dir = _ensure_agent_dirs(hero_id, household_id=household_id, uid=uid)
+        save_dir, app_data_dir = _ensure_agent_dirs(
+            hero_id, household_id=household_id, uid=uid
+        )
     else:
-        save_dir, app_data_dir = _resolve_agent_dirs(hero_id, household_id=household_id, uid=uid)
+        save_dir, app_data_dir = _resolve_agent_dirs(
+            hero_id, household_id=household_id, uid=uid
+        )
 
-    use_vertex = os.environ.get("USE_VERTEX", "false").lower() in ("true", "1") or not os.environ.get("GEMINI_API_KEY")
+    use_vertex = os.environ.get("USE_VERTEX", "false").lower() in (
+        "true",
+        "1",
+    ) or not os.environ.get("GEMINI_API_KEY")
     model_name = os.environ.get(
         "GEMINI_MODEL",
         "gemini-2.5-flash" if use_vertex else "gemini-3.8-flash",
@@ -167,7 +180,10 @@ def _make_rex_config(
     auth_kwargs = (
         {
             "vertex": True,
-            "project": os.environ.get("GOOGLE_CLOUD_PROJECT", os.environ.get("PROJECT_ID", "little-heroes-quest-8842")),
+            "project": os.environ.get(
+                "GOOGLE_CLOUD_PROJECT",
+                os.environ.get("PROJECT_ID", "little-heroes-quest-8842"),
+            ),
             "location": os.environ.get("GOOGLE_CLOUD_LOCATION", "us-central1"),
         }
         if use_vertex
@@ -180,25 +196,24 @@ def _make_rex_config(
         save_dir=save_dir,
         app_data_dir=app_data_dir,
         conversation_id=conversation_id,  # None = fresh, ID = resume
-
         # ── Identity ────────────────────────────────────────────
         system_instructions=REX_SYSTEM_PROMPT,
-
         # ── App-awareness & memory tools ────────────────────────
         tools=ALL_REX_TOOLS,
-
         # ── Structured JSON output ──────────────────────────────
         response_schema=RexAgentResponse,
-
         # ── Specialist Subagents ────────────────────────────────
-        subagents=[subagent_battle_coach, subagent_quest_guide, subagent_bedtime_narrator],
+        subagents=[
+            subagent_battle_coach,
+            subagent_quest_guide,
+            subagent_bedtime_narrator,
+        ],
         capabilities=types.CapabilitiesConfig(
             enable_subagents=True,
             max_subagent_depth=2,
             allowed_subagents=["battle_coach", "quest_guide", "bedtime_narrator"],
             compaction_threshold=40_000,
         ),
-
         # ── Budget guardrails (keep turns fast and responsive) ───
         budget_config=types.BudgetConfig(
             max_model_calls=4,
@@ -212,6 +227,7 @@ def _make_rex_config(
 
 
 # ── Context preamble ──────────────────────────────────────────────────────────
+
 
 def _format_bounded_memory_facts(rex_memory: dict[str, Any]) -> str:
     """Format remembered facts within configured count and character budgets."""
@@ -251,18 +267,36 @@ def _context_preamble(app_state: dict[str, Any], rex_memory: dict[str, Any]) -> 
     """Compact context block so Rex is personal even before any tool call."""
     hero = (app_state or {}).get("hero", {}) or {}
     raw_name = hero.get("name")
-    remembered_name = rex_memory.get("child_name") or rex_memory.get("kid_name") or rex_memory.get("name")
+    remembered_name = (
+        rex_memory.get("child_name")
+        or rex_memory.get("kid_name")
+        or rex_memory.get("name")
+    )
 
-    if raw_name and str(raw_name).strip().lower() not in ("little hero", "hero", "unknown", "none", ""):
+    if raw_name and str(raw_name).strip().lower() not in (
+        "little hero",
+        "hero",
+        "unknown",
+        "none",
+        "",
+    ):
         effective_name = str(raw_name).strip()
-    elif remembered_name and str(remembered_name).strip().lower() not in ("little hero", "hero", "unknown", "none", ""):
+    elif remembered_name and str(remembered_name).strip().lower() not in (
+        "little hero",
+        "hero",
+        "unknown",
+        "none",
+        "",
+    ):
         effective_name = str(remembered_name).strip()
     else:
         effective_name = "Little Hero"
 
     preamble_parts = []
     if effective_name.lower() == "little hero":
-        preamble_parts.append("CHILD'S PROFILE NAME: Little Hero (default profile name). Address them warmly as 'Little Hero'!")
+        preamble_parts.append(
+            "CHILD'S PROFILE NAME: Little Hero (default profile name). Address them warmly as 'Little Hero'!"
+        )
     else:
         preamble_parts.append(
             f"CHILD'S PROFILE NAME: {effective_name}. "
@@ -277,12 +311,15 @@ def _context_preamble(app_state: dict[str, Any], rex_memory: dict[str, Any]) -> 
     if formatted_facts:
         bits.append("remembered facts: " + formatted_facts)
     preamble_parts.append(f"[Hero Stats — {', '.join(bits)}]")
-    return ("\n".join(preamble_parts) + "\n\n")
+    return "\n".join(preamble_parts) + "\n\n"
 
 
 # ── Background persistence helpers ────────────────────────────────────────────
 
-def _make_future_error_consumer(message: str, event: str) -> Callable[[asyncio.Future], None]:
+
+def _make_future_error_consumer(
+    message: str, event: str
+) -> Callable[[asyncio.Future], None]:
     def _consume_future_exception(fut: asyncio.Future) -> None:
         try:
             exc = fut.exception()
@@ -293,6 +330,7 @@ def _make_future_error_consumer(message: str, event: str) -> Callable[[asyncio.F
                 message,
                 extra={"event": event, "errorType": type(exc).__name__},
             )
+
     return _consume_future_exception
 
 
@@ -322,7 +360,10 @@ def _persist_conversation_id_safe(
     except Exception as exc:  # noqa: BLE001
         logger.warning(
             "Rex could not save conversation id",
-            extra={"event": "rex_conversation_save_error", "errorType": type(exc).__name__},
+            extra={
+                "event": "rex_conversation_save_error",
+                "errorType": type(exc).__name__,
+            },
         )
 
 
@@ -334,9 +375,13 @@ def _persist_child_name_safe(
 ) -> None:
     try:
         if uid is not None:
-            firestore_store.save_rex_fact(hero_id, household_id, "child_name", child_name, uid=uid)
+            firestore_store.save_rex_fact(
+                hero_id, household_id, "child_name", child_name, uid=uid
+            )
         else:
-            firestore_store.save_rex_fact(hero_id, household_id, "child_name", child_name)
+            firestore_store.save_rex_fact(
+                hero_id, household_id, "child_name", child_name
+            )
     except Exception as exc:  # noqa: BLE001
         logger.warning(
             "Rex could not save child name to memory",
@@ -364,6 +409,7 @@ def _submit_background_write(
 
 # ── Public entry point ─────────────────────────────────────────────────────────
 
+
 async def _load_pre_turn_state(
     hero_id: str,
     household_id: Optional[str],
@@ -381,31 +427,50 @@ async def _load_pre_turn_state(
     )
 
     if isinstance(dirs_result, BaseException):
-        if isinstance(dirs_result, (KeyboardInterrupt, SystemExit, asyncio.CancelledError, ValueError)):
+        if isinstance(
+            dirs_result,
+            (KeyboardInterrupt, SystemExit, asyncio.CancelledError, ValueError),
+        ):
             raise dirs_result
         logger.warning(
             "Rex could not prepare agent directories",
-            extra={"event": "rex_dir_setup_error", "prefix": log_prefix, "errorType": type(dirs_result).__name__},
+            extra={
+                "event": "rex_dir_setup_error",
+                "prefix": log_prefix,
+                "errorType": type(dirs_result).__name__,
+            },
         )
         raise dirs_result
 
     if isinstance(conv_result, BaseException):
-        if isinstance(conv_result, (KeyboardInterrupt, SystemExit, asyncio.CancelledError)):
+        if isinstance(
+            conv_result, (KeyboardInterrupt, SystemExit, asyncio.CancelledError)
+        ):
             raise conv_result
         logger.warning(
             "Rex could not load conversation id",
-            extra={"event": "rex_conversation_load_error", "prefix": log_prefix, "errorType": type(conv_result).__name__},
+            extra={
+                "event": "rex_conversation_load_error",
+                "prefix": log_prefix,
+                "errorType": type(conv_result).__name__,
+            },
         )
         conversation_id = None
     else:
         conversation_id = conv_result
 
     if isinstance(mem_result, BaseException):
-        if isinstance(mem_result, (KeyboardInterrupt, SystemExit, asyncio.CancelledError)):
+        if isinstance(
+            mem_result, (KeyboardInterrupt, SystemExit, asyncio.CancelledError)
+        ):
             raise mem_result
         logger.warning(
             "Rex could not load memory",
-            extra={"event": "rex_memory_load_error", "prefix": log_prefix, "errorType": type(mem_result).__name__},
+            extra={
+                "event": "rex_memory_load_error",
+                "prefix": log_prefix,
+                "errorType": type(mem_result).__name__,
+            },
         )
         rex_memory: dict[str, Any] = {}
     else:
@@ -472,15 +537,6 @@ async def chat_with_rex(
         raise
 
 
-from agents.telemetry import (
-    extract_agy_token_counts as _extract_agy_token_counts,
-    is_budget_stop_reason as _is_budget_stop_reason,
-    log_agy_usage,
-    serialize_stop_reason as _serialize_stop_reason,
-    start_timer as _start_timer,
-)
-
-
 def _log_agy_turn_usage(
     response: Any,
     model_name: str,
@@ -540,7 +596,9 @@ async def _run_rex_turn(
             preamble = _context_preamble(app_state, rex_memory)
             full_input = preamble + (message or "")
             elapsed = _start_timer()
-            model_name = getattr(config, "model", None) or os.environ.get("GEMINI_MODEL", "gemini-3.8-flash")
+            model_name = getattr(config, "model", None) or os.environ.get(
+                "GEMINI_MODEL", "gemini-3.8-flash"
+            )
             input_mode = "text"
             try:
                 response = await agent.chat(full_input)
@@ -595,23 +653,45 @@ async def _run_rex_turn(
                 )
                 logger.warning(
                     "Rex budget limit hit",
-                    extra={"event": "rex_budget_limit", "stopReason": str(response.stop_reason)},
+                    extra={
+                        "event": "rex_budget_limit",
+                        "stopReason": str(response.stop_reason),
+                    },
                 )
                 return FALLBACK_REPLY
 
             # Determine effective name for memory retention and response sanitization
             hero_cfg = (app_state or {}).get("hero", {}) or {}
             raw_name = hero_cfg.get("name")
-            remembered_name = rex_memory.get("child_name") or rex_memory.get("kid_name") or rex_memory.get("name")
-            if raw_name and str(raw_name).strip().lower() not in ("little hero", "hero", "unknown", "none", ""):
+            remembered_name = (
+                rex_memory.get("child_name")
+                or rex_memory.get("kid_name")
+                or rex_memory.get("name")
+            )
+            if raw_name and str(raw_name).strip().lower() not in (
+                "little hero",
+                "hero",
+                "unknown",
+                "none",
+                "",
+            ):
                 effective_name = str(raw_name).strip()
-            elif remembered_name and str(remembered_name).strip().lower() not in ("little hero", "hero", "unknown", "none", ""):
+            elif remembered_name and str(remembered_name).strip().lower() not in (
+                "little hero",
+                "hero",
+                "unknown",
+                "none",
+                "",
+            ):
                 effective_name = str(remembered_name).strip()
             else:
                 effective_name = "Little Hero"
 
             # Retain child's profile name in persistent memory if a custom name is used (non-blocking)
-            if effective_name != "Little Hero" and rex_memory.get("child_name") != effective_name:
+            if (
+                effective_name != "Little Hero"
+                and rex_memory.get("child_name") != effective_name
+            ):
                 rex_memory["child_name"] = effective_name
                 _submit_background_write(
                     _persist_child_name_safe,
