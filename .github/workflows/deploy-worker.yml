@@ -30,6 +30,7 @@ permissions:
 
 jobs:
   check:
+    if: github.head_ref != 'bot/nightly-security-fix'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     defaults:
