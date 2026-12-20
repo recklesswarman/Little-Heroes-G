@@ -117,12 +117,12 @@ assert.match(
 );
 assert.match(
   studioSrc,
-  /class="[^"]*\bstudio-boss-duration-btn\b[^"]*\btouch-target-min\b/,
+  /(?:class="|className:\s*[`'"])[^"'`]*\bstudio-boss-duration-btn\b[^"'`]*\btouch-target-min\b/,
   'ParentStudioView.js must apply .touch-target-min to .studio-boss-duration-btn'
 );
 assert.match(
   studioSrc,
-  /class="[^"]*\bstudio-boss-attack-btn\b[^"]*\btouch-target-min\b/,
+  /(?:class="|className:\s*[`'"])[^"'`]*\bstudio-boss-attack-btn\b[^"'`]*\btouch-target-min\b/,
   'ParentStudioView.js must apply .touch-target-min to .studio-boss-attack-btn'
 );
 

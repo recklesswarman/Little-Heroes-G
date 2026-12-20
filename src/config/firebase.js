@@ -1,6 +1,6 @@
 import { initializeApp } from "firebase/app";
 import { getAuth, GoogleAuthProvider, setPersistence, browserLocalPersistence, signInAnonymously, connectAuthEmulator } from "firebase/auth";
-import { getFirestore, connectFirestoreEmulator } from "firebase/firestore";
+import { getFirestore, initializeFirestore, persistentLocalCache, persistentMultipleTabManager, connectFirestoreEmulator } from "firebase/firestore";
 
 // Official Real Firebase Applet Project Configuration for Little Heroes Adventures
 const firebaseConfig = {
@@ -193,8 +193,31 @@ function initializeFirebase() {
       console.warn("Auth persistence notice:", err.message);
     });
 
-    // Connect to the specific Cloud Firestore database instance
-    if (firestoreDatabaseId) {
+    // Connect to the specific Cloud Firestore database instance with multi-tab IndexedDB persistence.
+    // Falls back to memory-only getFirestore when IndexedDB is unavailable (private mode / Node tests).
+    const canUseIndexedDbCache =
+      !isNodeOfflineMode &&
+      typeof window !== 'undefined' &&
+      typeof indexedDB !== 'undefined' &&
+      typeof initializeFirestore === 'function' &&
+      typeof persistentLocalCache === 'function' &&
+      typeof persistentMultipleTabManager === 'function';
+
+    if (canUseIndexedDbCache) {
+      try {
+        const cacheSettings = {
+          localCache: persistentLocalCache({
+            tabManager: persistentMultipleTabManager()
+          })
+        };
+        db = firestoreDatabaseId
+          ? initializeFirestore(app, cacheSettings, firestoreDatabaseId)
+          : initializeFirestore(app, cacheSettings);
+      } catch (persistErr) {
+        console.warn("Firestore persistent cache unavailable, falling back to memory cache:", persistErr?.message || persistErr);
+        db = firestoreDatabaseId ? getFirestore(app, firestoreDatabaseId) : getFirestore(app);
+      }
+    } else if (firestoreDatabaseId) {
       db = getFirestore(app, firestoreDatabaseId);
     } else {
       db = getFirestore(app);

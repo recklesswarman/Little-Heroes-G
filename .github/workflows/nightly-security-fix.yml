@@ -49,52 +49,33 @@ jobs:
         with:
           node-version: 22
 
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+
+      - name: Install pip-audit
+        run: python -m pip install --quiet pip-audit==2.10.1
+
       # GITHUB_TOKEN cannot read the Dependabot alerts API (HTTP 403). Add a fine-grained
       # token with read-only "Dependabot alerts" permission on this repository as the
-      # DEPENDABOT_ALERTS_TOKEN secret to target alerts directly (and cover pip pins).
-      # Without it this step warns and the fixer falls back to `npm audit fix` and `pip-audit`,
-      # which cover the npm lockfiles and Python requirements files.
+      # DEPENDABOT_ALERTS_TOKEN secret to target alerts directly.
+      # Without it this step warns and the fixer falls back to `npm audit fix` (for npm
+      # lockfiles) and `pip-audit` (for Python requirements files).
       - name: Read open Dependabot alerts
-        id: alerts
         env:
           GH_TOKEN: ${{ secrets.DEPENDABOT_ALERTS_TOKEN || github.token }}
         run: |
           set -uo pipefail
           if gh api --paginate "repos/${GITHUB_REPOSITORY}/dependabot/alerts?state=open&per_page=100" > "${RUNNER_TEMP}/alerts.json"; then
             echo "Open alerts: $(jq -s 'add | length' "${RUNNER_TEMP}/alerts.json")"
-            echo "dependabot_available=true" >> "$GITHUB_OUTPUT"
           else
             echo "::warning::Could not read Dependabot alerts (add the DEPENDABOT_ALERTS_TOKEN secret); falling back to npm audit and pip-audit."
             echo "[]" > "${RUNNER_TEMP}/alerts.json"
-            echo "dependabot_available=false" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Set up Python (pip-audit fallback)
-        if: steps.alerts.outputs.dependabot_available != 'true'
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: '3.12'
-
-      - name: Run pip-audit fallback
-        if: steps.alerts.outputs.dependabot_available != 'true'
-        run: |
-          set -uo pipefail
-          python -m pip install --quiet pip-audit
-          echo "{}" > "${RUNNER_TEMP}/pip-audit.json"
-          while IFS= read -r req_file; do
-            [ -n "$req_file" ] && [ -f "$req_file" ] || continue
-            out=$(python -m pip_audit -r "$req_file" --format json 2>"${RUNNER_TEMP}/pip-audit.err" || true)
-            if [ -n "$out" ] && jq -e '.dependencies' >/dev/null 2>&1 <<< "$out"; then
-              jq --arg f "$req_file" --argjson report "$out" '. + {($f): $report}' "${RUNNER_TEMP}/pip-audit.json" > "${RUNNER_TEMP}/pip-audit.tmp"
-              mv "${RUNNER_TEMP}/pip-audit.tmp" "${RUNNER_TEMP}/pip-audit.json"
-            else
-              echo "::warning::pip-audit did not produce a JSON report for ${req_file}"
-              cat "${RUNNER_TEMP}/pip-audit.err" || true
-            fi
-          done < <(node --input-type=module -e 'import { PIP_FILES } from "./.github/scripts/security-remediate.mjs"; for (const f of PIP_FILES) console.log(f);')
-
       - name: Apply non-breaking fixes
-        run: node .github/scripts/security-remediate.mjs "${RUNNER_TEMP}/alerts.json" "${RUNNER_TEMP}/report.md" "${RUNNER_TEMP}/pip-audit.json"
+        run: node .github/scripts/security-remediate.mjs "${RUNNER_TEMP}/alerts.json" "${RUNNER_TEMP}/report.md"
 
       - name: Commit and open / update the PR
         id: commit
@@ -219,6 +200,8 @@ jobs:
           for wf in $workflows; do gh workflow run "$wf" --ref main; done
 
           failed=""
+          pi_status="skipped"
+          pi_reason=""
           for wf in $workflows; do
             id=""
             for _ in $(seq 1 30); do
@@ -227,10 +210,51 @@ jobs:
               [ -n "$id" ] && break
               sleep 10
             done
-            if [ -z "$id" ]; then echo "::error::$wf did not start"; failed="$failed $wf"; continue; fi
+            if [ -z "$id" ]; then
+              echo "::error::$wf did not start"
+              failed="$failed $wf"
+              if [ "$wf" = "deploy-pi.yml" ]; then
+                pi_status="failure"
+                pi_reason="not-started"
+              fi
+              continue
+            fi
             echo "Watching $wf (run $id)"
-            timeout 20m gh run watch "$id" --exit-status --interval 30 > /dev/null || { echo "::error::$wf failed or timed out (run $id)"; failed="$failed $wf"; }
+            if [ "$wf" = "deploy-pi.yml" ]; then
+              watch_rc=0
+              timeout 20m gh run watch "$id" --exit-status --interval 30 > /dev/null || watch_rc=$?
+              run_json=$(gh run view "$id" --json conclusion,jobs)
+              run_conclusion=$(jq -r '.conclusion // ""' <<< "$run_json")
+              deploy_job_conclusion=$(jq -r '[.jobs[] | select(.name == "deploy")] | first | .conclusion // ""' <<< "$run_json")
+
+              if [ "$run_conclusion" = "cancelled" ]; then
+                echo "::warning::deploy-pi.yml (run $id) was cancelled (superseded or stale queue); marking Pi deploy as degraded."
+                pi_status="degraded"
+                pi_reason="cancelled"
+              elif [ "$run_conclusion" = "success" ] && [ "$deploy_job_conclusion" = "skipped" ]; then
+                echo "::warning::deploy-pi.yml (run $id) skipped self-hosted jobs (Pi runner offline); marking Pi deploy as degraded."
+                pi_status="degraded"
+                pi_reason="runner-offline"
+              elif [ "$watch_rc" -eq 0 ] && [ "$run_conclusion" = "success" ]; then
+                pi_status="success"
+              elif [ "$watch_rc" -eq 124 ]; then
+                echo "::error::deploy-pi.yml timed out after 20m (run $id, conclusion: ${run_conclusion:-in_progress}, deploy job: ${deploy_job_conclusion:-unknown})"
+                failed="$failed $wf"
+                pi_status="failure"
+                pi_reason="timed_out"
+              else
+                echo "::error::deploy-pi.yml failed (run $id, conclusion: ${run_conclusion:-unknown}, deploy job: ${deploy_job_conclusion:-unknown})"
+                failed="$failed $wf"
+                pi_status="failure"
+                pi_reason="${run_conclusion:-failure}"
+              fi
+            else
+              timeout 20m gh run watch "$id" --exit-status --interval 30 > /dev/null || { echo "::error::$wf failed or timed out (run $id)"; failed="$failed $wf"; }
+            fi
           done
+          if [ "$pi_status" = "degraded" ]; then
+            echo "### Pi Deploy Status: Degraded (${pi_reason})" >> "$GITHUB_STEP_SUMMARY"
+          fi
           [ -z "$failed" ] || { echo "Failed deploys:$failed"; exit 1; }
 
       - name: Wait for the Firebase App Hosting rollout

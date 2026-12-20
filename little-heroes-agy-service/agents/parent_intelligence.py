@@ -14,6 +14,7 @@ and pet companion interactions to produce:
   • Standout Strengths & Recommended Micro-Challenges for next week
   • Milestone Badges unlocked
 """
+
 from __future__ import annotations
 
 import json
@@ -23,6 +24,8 @@ import re
 
 from typing import Any, Optional
 from pydantic import BaseModel, Field
+
+from agents.telemetry import is_budget_stop_reason, log_agy_usage, start_timer
 
 from google.antigravity import Agent, LocalAgentConfig, types
 from schemas import AgentUnavailableError
@@ -99,24 +102,32 @@ def _sanitize_heroes(heroes: Optional[list[dict[str, Any]]]) -> list[dict[str, A
         reading_level = str(raw.get("readingLevel") or "early").strip().lower()
         if reading_level not in _ALLOWED_READING_LEVELS:
             reading_level = "early"
-        difficulty = str(raw.get("gameDifficulty") or raw.get("difficulty") or "medium").strip().lower()
+        difficulty = (
+            str(raw.get("gameDifficulty") or raw.get("difficulty") or "medium")
+            .strip()
+            .lower()
+        )
         if difficulty not in _ALLOWED_DIFFICULTIES:
             difficulty = "medium"
-        sanitized.append({
-            "name": _sanitize_text(raw.get("name"), 40) or "Little Hero",
-            "level": max(1, _safe_int(raw.get("level"), 1)),
-            "points": _safe_int(raw.get("points"), 0),
-            "coins": _safe_int(raw.get("coins"), 0),
-            "streak": _safe_int(raw.get("streak"), 0),
-            "gameDifficulty": difficulty,
-            "readingLevel": reading_level,
-            "interests": _sanitize_interests(raw.get("interests")),
-            "focusHabits": _sanitize_focus_habits(raw.get("focusHabits")),
-        })
+        sanitized.append(
+            {
+                "name": _sanitize_text(raw.get("name"), 40) or "Little Hero",
+                "level": max(1, _safe_int(raw.get("level"), 1)),
+                "points": _safe_int(raw.get("points"), 0),
+                "coins": _safe_int(raw.get("coins"), 0),
+                "streak": _safe_int(raw.get("streak"), 0),
+                "gameDifficulty": difficulty,
+                "readingLevel": reading_level,
+                "interests": _sanitize_interests(raw.get("interests")),
+                "focusHabits": _sanitize_focus_habits(raw.get("focusHabits")),
+            }
+        )
     return sanitized
 
 
-def _sanitize_metrics_summary(metrics_summary: Optional[dict[str, Any]]) -> dict[str, Any]:
+def _sanitize_metrics_summary(
+    metrics_summary: Optional[dict[str, Any]],
+) -> dict[str, Any]:
     raw = metrics_summary if isinstance(metrics_summary, dict) else {}
     subjects_raw = raw.get("uniqueSubjects")
     unique_subjects: list[str] = []
@@ -210,7 +221,10 @@ async def generate_developmental_report(
     heroes: Optional[list[dict[str, Any]]] = None,
 ) -> DevelopmentalReportResponse:
     """Synthesizes a 4-pillar developmental report via AGY."""
-    use_vertex = os.environ.get("USE_VERTEX", "false").lower() in ("true", "1") or not os.environ.get("GEMINI_API_KEY")
+    use_vertex = os.environ.get("USE_VERTEX", "false").lower() in (
+        "true",
+        "1",
+    ) or not os.environ.get("GEMINI_API_KEY")
     model_name = os.environ.get(
         "GEMINI_MODEL",
         "gemini-2.5-flash" if use_vertex else "gemini-3.8-flash",
@@ -218,7 +232,10 @@ async def generate_developmental_report(
     auth_kwargs = (
         {
             "vertex": True,
-            "project": os.environ.get("GOOGLE_CLOUD_PROJECT", os.environ.get("PROJECT_ID", "little-heroes-quest-8842")),
+            "project": os.environ.get(
+                "GOOGLE_CLOUD_PROJECT",
+                os.environ.get("PROJECT_ID", "little-heroes-quest-8842"),
+            ),
             "location": os.environ.get("GOOGLE_CLOUD_LOCATION", "us-central1"),
         }
         if use_vertex
@@ -256,18 +273,64 @@ Week: {_sanitize_text(week_label, 40) or "This Week"}
 Please synthesize the 4-Pillar Developmental Growth Report for this family, including habit_focus_areas and a non-screen recommended_reward.
 """
 
+    elapsed = start_timer()
+    usage_logged = False
     try:
         async with Agent(config) as agent:
             resp = await agent.chat(prompt)
-            data = await resp.structured_output()
-            if data:
+            latency_ms = elapsed()
+            budget_exceeded = is_budget_stop_reason(getattr(resp, "stop_reason", None))
+            data = await resp.structured_output() if not budget_exceeded else None
+            if data and not budget_exceeded:
+                log_agy_usage(
+                    resp,
+                    feature="parent_intelligence_agy",
+                    model_name=model_name,
+                    latency_ms=latency_ms,
+                    budget_exceeded=False,
+                    fallback_used=False,
+                    outcome="ok",
+                    target_logger=logger,
+                )
+                usage_logged = True
                 return DevelopmentalReportResponse(**data)
-            raise RuntimeError("ParentIntelligence agent returned empty structured output")
+            log_agy_usage(
+                resp,
+                feature="parent_intelligence_agy",
+                model_name=model_name,
+                latency_ms=latency_ms,
+                budget_exceeded=budget_exceeded,
+                fallback_used=True,
+                outcome="budget_exceeded"
+                if budget_exceeded
+                else "empty_structured_output",
+                target_logger=logger,
+            )
+            usage_logged = True
+            raise RuntimeError(
+                "ParentIntelligence agent exceeded token budget"
+                if budget_exceeded
+                else "ParentIntelligence agent returned empty structured output"
+            )
     except AgentUnavailableError:
         raise
     except Exception as exc:
+        if not usage_logged:
+            log_agy_usage(
+                None,
+                feature="parent_intelligence_agy",
+                model_name=model_name,
+                latency_ms=elapsed(),
+                budget_exceeded=False,
+                fallback_used=True,
+                outcome="error",
+                error_code=type(exc).__name__,
+                target_logger=logger,
+            )
         logger.warning(
             "ParentIntelligence agent unavailable",
             extra={"event": "parent_intelligence_unavailable", "error": str(exc)[:300]},
         )
-        raise AgentUnavailableError(f"ParentIntelligence agent unavailable: {exc}") from exc
+        raise AgentUnavailableError(
+            f"ParentIntelligence agent unavailable: {exc}"
+        ) from exc

@@ -24,6 +24,22 @@ import {
   sanitizeAvatarUrl,
   formatAssignedHabitLabel
 } from '../state/petProfileResolver.js';
+import { modalDialogAttrs, registerModalDismissHandler } from '../utils/modalDialogA11y.js';
+
+registerModalDismissHandler('sanctuary-drawer', () => {
+  if (!store.getPetSanctuaryState?.()?.activeDrawer) return false;
+  store.closeSanctuaryDrawer();
+  return true;
+});
+
+function isSanctuaryDesktopDockedWardrobe(drawer) {
+  if (drawer !== 'wardrobe') return false;
+  if (typeof window === 'undefined') return false;
+  if (typeof window.matchMedia === 'function') {
+    return window.matchMedia('(min-width: 1024px)').matches;
+  }
+  return typeof window.innerWidth === 'number' && window.innerWidth >= 1024;
+}
 
 let activeCanvasInstance = null;
 let eggCrackTaps = {}; // { [eggId]: tapCount }
@@ -64,7 +80,16 @@ export function renderPetSanctuaryView() {
   const xpNeeded = petLevelData.xpNeededForNext || 100;
 
   const sanctuaryState = store.getPetSanctuaryState();
-  const bondState = store.getPetBondState(activePet.id);
+  const bondState = store.getPetBondState(activePet.id) || {};
+  const bondLevel = Math.max(1, Math.floor(safeNumber(bondState.level, 1)));
+  const bondXp = Math.max(0, safeNumber(bondState.currentXp, 0));
+  const bondXpNeeded = Math.max(0, safeNumber(bondState.xpNeededForNext, 0));
+  const bondPercent = bondXpNeeded > 0
+    ? Math.max(0, Math.min(100, Math.floor((bondXp / bondXpNeeded) * 100)))
+    : 100;
+  const bondXpLabel = bondXpNeeded > 0
+    ? `${bondXp}/${bondXpNeeded} XP`
+    : 'Max Level';
   const isPearly = store.getPearlyGleamStatus(activePet.id);
   const activeDrawer = sanctuaryState.activeDrawer; // null | 'feed' | 'bath' | 'wardrobe' | 'roster' | 'workout' | 'expedition'
   if (sanctuaryState.wardrobeCategory) {
@@ -150,15 +175,15 @@ export function renderPetSanctuaryView() {
       <div class="sm:hidden px-4 py-2 bg-surface-container-low border-b border-surface-container-highest flex items-center justify-between text-xs">
         <div class="flex items-center gap-1 text-secondary font-black">
           ${renderIcon('favorite', { className: 'text-base' })}
-          <span>Bond Lv.${bondState.level}</span>
+          <span>Bond Lv.${bondLevel}</span>
         </div>
         <div class="flex-1 mx-3 h-3 bg-surface-container-high rounded-full overflow-hidden border border-surface-container-highest">
           <div 
             class="h-full bg-linear-to-r from-secondary to-secondary-fixed rounded-full transition-all"
-            style="width: ${Math.min(100, (bondState.xp % 100))}%"
+            style="width: ${bondPercent}%"
           ></div>
         </div>
-        <span class="text-[10px] font-bold text-on-surface-variant">${bondState.xp % 100}/100 XP</span>
+        <span class="text-[10px] font-bold text-on-surface-variant">${bondXpLabel}</span>
       </div>
 
       <!-- ===================================================================== -->
@@ -378,14 +403,20 @@ function renderActiveDrawer(drawer, activePet, archetype, needs, petLevel, petLe
   if (!drawer) return '';
 
   const isDockedWardrobe = drawer === 'wardrobe';
+  const isModalSheet = !isSanctuaryDesktopDockedWardrobe(drawer);
+  const sheetA11yAttrs = isModalSheet
+    ? modalDialogAttrs('sanctuary-drawer', 'sanctuary-drawer-title')
+    : 'role="region" aria-labelledby="sanctuary-drawer-title"';
 
   return `
+    <div ${isModalSheet ? 'data-modal-backdrop' : ''}>
     <!-- Drawer Overlay Backdrop (hidden on desktop when wardrobe is docked so the 3D pet stays live & interactive) -->
     <div id="drawer-backdrop" class="fixed inset-0 z-40 bg-slate-950/70 backdrop-blur-xs animate-fade-in ${isDockedWardrobe ? 'lg:hidden' : ''}"></div>
 
     <!-- Drawer Content Sheet -->
     <div 
       id="sanctuary-drawer-sheet" 
+      ${sheetA11yAttrs}
       class="${
         isDockedWardrobe
           ? 'fixed bottom-0 left-0 right-0 z-50 max-h-[82vh] bg-surface-container/95 backdrop-blur-md border-t-4 border-surface-container-highest rounded-t-3xl shadow-2xl overflow-y-auto pb-8 animate-slide-up flex flex-col max-w-2xl mx-auto lg:top-[152px] lg:bottom-24 lg:right-5 lg:left-auto lg:w-[380px] lg:max-w-[34vw] lg:max-h-none lg:rounded-3xl lg:border-2 lg:border-surface-container-highest lg:mx-0 lg:pb-4'
@@ -401,7 +432,7 @@ function renderActiveDrawer(drawer, activePet, archetype, needs, petLevel, petLe
             ${drawer === 'feed' ? '🍎' : drawer === 'expedition' ? '🏕️' : drawer === 'workout' ? '💪' : drawer === 'bath' ? '🫧' : drawer === 'wardrobe' ? '🪞' : '🐾'}
           </span>
           <div>
-            <h3 class="font-headline font-black text-base text-on-surface uppercase tracking-wide leading-tight">
+            <h3 id="sanctuary-drawer-title" class="font-headline font-black text-base text-on-surface uppercase tracking-wide leading-tight">
               ${drawer === 'feed' ? 'Snack Shelf' : drawer === 'expedition' ? 'Adventure Expedition' : drawer === 'workout' ? 'Companion Hero Workout' : drawer === 'bath' ? 'Bubble Spa Lagoon' : drawer === 'wardrobe' ? 'Hero Gear Wardrobe' : `${getSanctuaryRosterPets().length} Pet Companion Roster`}
             </h3>
             ${isDockedWardrobe ? `<p class="text-[11px] font-bold text-on-surface-variant">${escapeHtml(activePet.name)} • 4 Slots</p>` : ''}
@@ -428,6 +459,7 @@ function renderActiveDrawer(drawer, activePet, archetype, needs, petLevel, petLe
           renderRosterDrawer(activePet)
         }
       </div>
+    </div>
     </div>
   `;
 }

@@ -16,18 +16,20 @@ import { householdCodesFromEnv } from './householdReader.js';
 import { isFamilyNetworkRequest, hasValidRelayToken } from './localAiService.js';
 import { getPiRelayConfig } from './piRelayService.js';
 import { getMemberCheckAdminAuth, getMemberCheckAdminDb } from './adminFirestore.js';
-import { logger as serviceLogger } from './logger.js';
 import {
   extractBearerToken,
-  normalizeHouseholdCode,
   isVerifiedHouseholdMember,
   logMemberAuthRejection,
+  normalizeHouseholdCode,
   verifyHouseholdMemberRequest
-} from './memberAuth.js';
+} from './householdMemberAuth.js';
+import { logger as serviceLogger } from './logger.js';
 import { weatherService as defaultWeather } from './weatherService.js';
 import { loadSchoolCalendar as defaultSchoolCalendar } from './schoolCalendarService.js';
 import { SCHOOL_GROUPS } from '../shared/schoolCalendar.js';
 import { tracedFetch } from './tracedFetch.js';
+
+export { extractBearerToken, isVerifiedHouseholdMember, normalizeHouseholdCode };
 
 const CACHE_MS = 10 * 60 * 1000;
 const MAX_ICS_BYTES = 3 * 1024 * 1024;
@@ -48,8 +50,6 @@ function sameText(a, b) {
   return x.length === y.length && timingSafeEqual(x, y);
 }
 
-export { extractBearerToken, normalizeHouseholdCode, isVerifiedHouseholdMember };
-
 /** True when `code` is one of HOUSEHOLD_CODES. */
 export function isKnownHouseholdCode(code, env = process.env) {
   const clean = normalizeHouseholdCode(code);
@@ -58,10 +58,7 @@ export function isKnownHouseholdCode(code, env = process.env) {
 }
 
 function logCalendarAuthRejection(req, statusCode, reason) {
-  logMemberAuthRejection(req, statusCode, reason, {
-    eventPrefix: 'calendar_auth',
-    defaultRoute: '/api/calendar/plan'
-  });
+  logMemberAuthRejection(req, statusCode, reason, 'calendar_auth');
 }
 
 /**
@@ -80,8 +77,7 @@ export async function verifyCalendarMemberRequest(
     getAdminDbImpl,
     verifyIdTokenImpl,
     eventPrefix: 'calendar_auth',
-    defaultRoute: '/api/calendar/plan',
-    unavailableError: 'Calendar authorization is unavailable'
+    serviceName: 'Calendar'
   });
 }
 

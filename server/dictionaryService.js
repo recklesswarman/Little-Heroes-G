@@ -11,6 +11,7 @@
 // style entries, keeps definitions short, and caches answers. If the upstream is down the
 // client falls back to just saying the word.
 import { isRateLimited, getRequestIp, ensureGeminiClient } from './geminiService.js';
+import { logGeminiUsage, startGeminiTimer } from '../shared/storyEngine/geminiUsage.js';
 
 const API_BASE = 'https://api.datamuse.com/words';
 const CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -95,16 +96,39 @@ export function cleanKidMeaning(text) {
   return out;
 }
 
-async function geminiMeaning(word) {
-  if (!(process.env.GEMINI_API_KEY || process.env.VITE_GEMINI_API_KEY)) return '';
-  const ai = await ensureGeminiClient();
+export async function geminiMeaning(word, { getClient = ensureGeminiClient, env = process.env } = {}) {
+  if (!(env.GEMINI_API_KEY || env.VITE_GEMINI_API_KEY)) return '';
+  const ai = await getClient();
   if (!ai?.models?.generateContent) return '';
-  const response = await ai.models.generateContent({
-    model: GEMINI_DEFINE_MODEL,
-    contents: `Word: ${word}`,
-    config: { systemInstruction: KID_MEANING_PROMPT, maxOutputTokens: 80, temperature: 0.3 }
-  });
-  return cleanKidMeaning(response?.text);
+  const elapsed = startGeminiTimer();
+  try {
+    const response = await ai.models.generateContent({
+      model: GEMINI_DEFINE_MODEL,
+      contents: `Word: ${word}`,
+      config: { systemInstruction: KID_MEANING_PROMPT, maxOutputTokens: 80, temperature: 0.3 }
+    });
+    const meaning = cleanKidMeaning(response?.text);
+    logGeminiUsage({
+      feature: 'dictionary_define',
+      model: GEMINI_DEFINE_MODEL,
+      response,
+      latencyMs: elapsed(),
+      outcome: meaning ? 'ok' : 'fallback_datamuse',
+      fallbackUsed: !meaning
+    });
+    return meaning;
+  } catch (err) {
+    logGeminiUsage({
+      feature: 'dictionary_define',
+      model: GEMINI_DEFINE_MODEL,
+      response: null,
+      latencyMs: elapsed(),
+      outcome: 'error',
+      fallbackUsed: true,
+      errorCode: err?.status ?? err?.code ?? err?.name ?? 'error'
+    });
+    throw err;
+  }
 }
 
 export async function defineWord(word, { fetchImpl = globalThis.fetch, now = Date.now, generate = geminiMeaning } = {}) {

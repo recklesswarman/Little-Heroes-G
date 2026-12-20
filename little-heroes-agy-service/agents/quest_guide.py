@@ -9,6 +9,7 @@ Roles:
   • Encourages completing real-life chores that unlock magical shrines and toy box rewards
   • Operates autonomously as a subagent under Rex
 """
+
 from __future__ import annotations
 
 from google.antigravity import types

@@ -124,6 +124,8 @@ jobs:
           done
 
           failed=""
+          pi_status="skipped"
+          pi_reason=""
           for wf in $workflows; do
             # Reuse an existing run for MERGE_SHA if the PAT merge already triggered push workflows.
             id=$(gh run list --workflow "$wf" --branch main --limit 20 \
@@ -145,22 +147,58 @@ jobs:
             if [ -z "$id" ]; then
               echo "::error::$wf did not start"
               failed="$failed $wf"
+              if [ "$wf" = "deploy-pi.yml" ]; then
+                pi_status="failure"
+                pi_reason="not-started"
+              fi
               continue
             fi
 
             echo "Watching $wf (run $id)..."
-            gh run watch "$id" --exit-status --interval 30 > /dev/null || {
-              echo "::error::$wf failed (run $id)"
-              failed="$failed $wf"
-            }
+            if [ "$wf" = "deploy-pi.yml" ]; then
+              watch_rc=0
+              gh run watch "$id" --exit-status --interval 30 > /dev/null || watch_rc=$?
+              run_json=$(gh run view "$id" --json conclusion,jobs)
+              run_conclusion=$(jq -r '.conclusion // ""' <<< "$run_json")
+              deploy_job_conclusion=$(jq -r '[.jobs[] | select(.name == "deploy")] | first | .conclusion // ""' <<< "$run_json")
+
+              if [ "$run_conclusion" = "cancelled" ]; then
+                echo "::warning::deploy-pi.yml (run $id) was cancelled (superseded or stale queue); marking Pi deploy as degraded."
+                pi_status="degraded"
+                pi_reason="cancelled"
+              elif [ "$run_conclusion" = "success" ] && [ "$deploy_job_conclusion" = "skipped" ]; then
+                echo "::warning::deploy-pi.yml (run $id) skipped self-hosted jobs (Pi runner offline); marking Pi deploy as degraded."
+                pi_status="degraded"
+                pi_reason="runner-offline"
+              elif [ "$watch_rc" -eq 0 ] && [ "$run_conclusion" = "success" ]; then
+                pi_status="success"
+              else
+                echo "::error::deploy-pi.yml failed (run $id, conclusion: ${run_conclusion:-unknown}, deploy job: ${deploy_job_conclusion:-unknown})"
+                failed="$failed $wf"
+                pi_status="failure"
+                pi_reason="${run_conclusion:-failure}"
+              fi
+            else
+              gh run watch "$id" --exit-status --interval 30 > /dev/null || {
+                echo "::error::$wf failed (run $id)"
+                failed="$failed $wf"
+              }
+            fi
           done
+
+          echo "pi_status=$pi_status" >> "$GITHUB_OUTPUT"
+          echo "pi_reason=$pi_reason" >> "$GITHUB_OUTPUT"
 
           if [ -n "$failed" ]; then
             echo "status=failure" >> "$GITHUB_OUTPUT"
             echo "failed=$failed" >> "$GITHUB_OUTPUT"
             exit 1
           fi
-          echo "status=success" >> "$GITHUB_OUTPUT"
+          if [ "$pi_status" = "degraded" ]; then
+            echo "status=degraded" >> "$GITHUB_OUTPUT"
+          else
+            echo "status=success" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Checkout main for live parity check
         if: inputs.mode == 'full'
@@ -193,6 +231,8 @@ jobs:
           SMOKE: ${{ steps.smoke.outputs.status || 'skipped' }}
           WORKFLOWS: ${{ steps.workflows.outputs.status || 'skipped' }}
           FAILED_WORKFLOWS: ${{ steps.workflows.outputs.failed || '' }}
+          PI_STATUS: ${{ steps.workflows.outputs.pi_status || 'skipped' }}
+          PI_REASON: ${{ steps.workflows.outputs.pi_reason || '' }}
           PARITY: ${{ steps.parity.outputs.status || 'skipped' }}
         run: |
           mkdir -p "${RUNNER_TEMP}/pr-agent"
@@ -204,8 +244,10 @@ jobs:
             --arg smoke "$SMOKE" \
             --arg workflows "$WORKFLOWS" \
             --arg failed_workflows "$FAILED_WORKFLOWS" \
+            --arg pi_status "$PI_STATUS" \
+            --arg pi_reason "$PI_REASON" \
             --arg parity "$PARITY" \
-            '{mode: $mode, merge_sha: $merge_sha, apphosting: $apphosting, smoke: $smoke, workflows: $workflows, failed_workflows: $failed_workflows, parity: $parity}' > "$RESULT_FILE"
+            '{mode: $mode, merge_sha: $merge_sha, apphosting: $apphosting, smoke: $smoke, workflows: $workflows, failed_workflows: $failed_workflows, pi_status: $pi_status, pi_reason: $pi_reason, parity: $parity}' > "$RESULT_FILE"
           {
             echo "### PR Agent Deploy Verification"
             echo '```json'

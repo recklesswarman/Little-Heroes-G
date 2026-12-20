@@ -138,3 +138,21 @@ export function generateHouseholdCode(length = 8) {
   } while (isRetiredSharedHouseholdCode(code));
   return code;
 }
+
+/**
+ * Identifies any active onboarding setup step ('choice', 'create', or 'join').
+ * Used by main.js so local household auto-heal does not clobber an active onboarding screen.
+ */
+export function isActiveOnboardingStep(step) {
+  return step === 'choice' || step === 'create' || step === 'join';
+}
+
+/**
+ * Identifies active onboarding steps that are intentionally accessible without
+ * a non-anonymous parent account. Only 'join' stays open for unlinked/anonymous
+ * sessions; 'choice' and 'create' remain guarded behind a signed-in parent account.
+ */
+export function isActiveUnlinkedOnboardingStep(step) {
+  return step === 'join';
+}
+
