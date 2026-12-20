@@ -32,7 +32,7 @@ for (const [f, c] of Object.entries(stubs)) fs.writeFileSync(path.join(TMP, f), 
 const map = [
   [/config\/firebase\.js$/, 'firebase-config.js'],
   [/^firebase\/firestore$/, 'firestore.js'],
-  [/audio\/sfx\.js$/, 'sound.js'],
+  [/audio\/(?:sfx|soundFacade)\.js$/, 'sound.js'],
   [/^canvas-confetti$/, 'confetti.js'],
   [/services\/voiceService\.js$/, 'voice.js'],
   [/InteractiveCelebrationOverlay\.js$/, 'celebration.js'],
