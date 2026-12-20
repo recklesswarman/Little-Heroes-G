@@ -1,10 +1,12 @@
-google-antigravity
-fastapi
-uvicorn[standard]
-firebase-admin
-python-dotenv
-pydantic>=2.14.4
-httpx
+# Python 3.12. Keep exact `==` pins so CI/Docker builds stay reproducible and the
+# nightly security fix (.github/scripts/security-remediate.mjs) can bump them.
+google-antigravity==0.1.24
+fastapi==0.168.3
+uvicorn[standard]==0.58.0
+firebase-admin==7.8.0
+python-dotenv==1.2.4
+pydantic==2.14.4
+httpx==0.28.1
 
 # Not a direct dependency of this service -- setuptools is pulled in
 # incidentally as Python bootstrap tooling, not used by any app code here.
@@ -12,4 +14,4 @@ httpx
 # MANIFEST.in bypass on macOS that can't trigger in this Linux container,
 # since this service never builds/publishes a package), since the fix is a
 # trivial, non-breaking version bump.
-setuptools>=84.2.1
+setuptools==84.2.1

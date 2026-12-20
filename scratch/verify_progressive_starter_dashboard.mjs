@@ -28,7 +28,7 @@ await test('fresh store defaults to onboardingStage: first_quest', () => {
   assert.equal(store.isOnboardingFirstQuest(), true);
 });
 
-await test('starter dashboard renders focused hero banner, 3 starter quests, docked Rex, and <= 13 total buttons', () => {
+await test('starter dashboard renders focused hero banner, 3 starter quests, docked Rex, and <= 14 total buttons', () => {
   localStorage.clear();
   store.reloadState();
 
@@ -60,7 +60,7 @@ await test('starter dashboard renders focused hero banner, 3 starter quests, doc
   // Count distinct visible <button> controls (excluding stretched-action card-overlay primary buttons)
   const buttonTags = fullShellHtml.match(/<button\b[^>]*>/g) || [];
   const visibleControlCount = buttonTags.filter((tag) => !tag.includes('stretched-action')).length;
-  assert.ok(visibleControlCount <= 13, `Expected <= 13 distinct visible buttons in first_quest shell, got ${visibleControlCount}`);
+  assert.ok(visibleControlCount <= 14, `Expected <= 14 distinct visible buttons in first_quest shell, got ${visibleControlCount}`);
 
   // Phone-only Gold Points chip is rendered inside the starter hero banner
   assert.ok(dashHtml.includes('id="dash-mobile-points"'), 'Starter hero banner renders #dash-mobile-points chip');

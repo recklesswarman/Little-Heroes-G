@@ -14,6 +14,7 @@ Adheres strictly to the Little Heroes Bedtime Guidelines:
   • Strict Zero Pink/Purple rule: only slate, emerald green, starlight cyan, solar orange, warm amber
   • No mid-story question prompts; uninterrupted calm slumber reading
 """
+
 from __future__ import annotations
 
 from google.antigravity import types
