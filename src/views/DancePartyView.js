@@ -18,6 +18,8 @@ import { store } from '../state/store.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
 import { PETS_DATABASE } from '../data/petsData.js';
+import { customPetsForHero } from '../state/customPets.js';
+import { sanitizeAvatarUrl, sanitizeHexColor } from '../state/petProfileResolver.js';
 import { MOVEMENT_ROUTINES, getMovementRoutine } from '../data/movementRoutinesData.js';
 import { movementSynth } from '../audio/movementAudioSynthesizer.js';
 import { Sound } from '../audio/sfx.js';
@@ -847,6 +849,31 @@ function renderTreatCatchGame(hero, activePet, petAvatarUrl, petName) {
 // -------------------------------------------------------------
 // SUB-VIEW 2: HERO MEMORY MATCH GAME
 // -------------------------------------------------------------
+export function renderMemoryMatchCard(card, idx, isFlipped) {
+  const safeName = escapeHtml(card.name || 'Companion');
+  const safeImg = card.img ? sanitizeAvatarUrl(card.img) : '';
+  const safeEmoji = escapeHtml(card.emoji || '🐾');
+  const safeColor = sanitizeHexColor(card.color, '#2ecc71');
+  return `
+    <button data-memory-card-idx="${idx}" class="memory-card-btn h-24 sm:h-28 rounded-2xl border-3 ${
+      isFlipped
+        ? 'bg-surface-container-high border-secondary shadow-lg'
+        : 'bg-surface-container border-surface-container-highest text-2xl text-primary font-black hover:border-primary/50'
+    } flex flex-col items-center justify-center p-1.5 shadow-md active:scale-95 transition-all overflow-hidden">
+      ${isFlipped ? `
+        ${safeImg ? `
+          <img src="${escapeHtml(safeImg)}" alt="${safeName}" class="w-12 h-12 sm:w-14 sm:h-14 object-contain filter drop-shadow-sm animate-fade-in" loading="lazy">
+        ` : `
+          <span class="w-12 h-12 sm:w-14 sm:h-14 rounded-full flex items-center justify-center text-2xl sm:text-3xl shadow-sm animate-fade-in" style="background-color: ${safeColor};" aria-hidden="true">${safeEmoji}</span>
+        `}
+        <span class="text-[10px] font-black text-on-surface truncate mt-1 max-w-[70px]">${safeName}</span>
+      ` : `
+        <span class="text-2xl opacity-70">🐾</span>
+      `}
+    </button>
+  `;
+}
+
 function renderMemoryMatchGame(hero, activePet, petAvatarUrl, petName) {
   return `
     <div class="max-w-2xl mx-auto px-4 pt-4 pb-28 flex flex-col gap-5 animate-fade-in select-none">
@@ -874,20 +901,7 @@ function renderMemoryMatchGame(hero, activePet, petAvatarUrl, petName) {
         <div class="grid grid-cols-4 gap-3 w-full max-w-md my-2">
           ${memoryCards.map((card, idx) => {
             const isFlipped = flippedCardIdxs.includes(idx) || matchedCardIds.includes(card.id);
-            return `
-              <button data-memory-card-idx="${idx}" class="memory-card-btn h-24 sm:h-28 rounded-2xl border-3 ${
-                isFlipped 
-                  ? 'bg-surface-container-high border-secondary shadow-lg' 
-                  : 'bg-surface-container border-surface-container-highest text-2xl text-primary font-black hover:border-primary/50'
-              } flex flex-col items-center justify-center p-1.5 shadow-md active:scale-95 transition-all overflow-hidden">
-                ${isFlipped ? `
-                  <img src="${card.img}" alt="${card.name}" class="w-12 h-12 sm:w-14 sm:h-14 object-contain filter drop-shadow-sm animate-fade-in" loading="lazy">
-                  <span class="text-[10px] font-black text-on-surface truncate mt-1 max-w-[70px]">${card.name}</span>
-                ` : `
-                  <span class="text-2xl opacity-70">🐾</span>
-                `}
-              </button>
-            `;
+            return renderMemoryMatchCard(card, idx, isFlipped);
           }).join('')}
         </div>
 
@@ -1989,18 +2003,35 @@ function startTreatTimer(hero) {
   }, 1000);
 }
 
-function initMemoryGame(hero) {
-  sessionHeroId = hero?.id || store.getState().selectedHero?.id || null;
-  const pairs = MEMORY_DIFFICULTY[getDifficultyTier(hero)].pairs;
+export function getMemoryMatchCards() {
+  return memoryCards;
+}
+
+export function buildMemoryMatchPool(hero) {
+  const activeHero = hero || store.getState().selectedHero || null;
+  const eligibleCustomPets = customPetsForHero(store.getState().customPets, activeHero);
+  return [...PETS_DATABASE, ...eligibleCustomPets];
+}
+
+export function initMemoryGame(hero) {
+  const activeHero = hero || store.getState().selectedHero || null;
+  sessionHeroId = activeHero?.id || null;
+  const pairs = MEMORY_DIFFICULTY[getDifficultyTier(activeHero)].pairs;
   memoryPairsTarget = pairs;
-  const shuffledPets = [...PETS_DATABASE].sort(() => Math.random() - 0.5).slice(0, pairs);
+  const petPool = buildMemoryMatchPool(activeHero);
+  const shuffledPets = [...petPool].sort(() => Math.random() - 0.5).slice(0, pairs);
   const deck = [];
   shuffledPets.forEach((pet) => {
+    const img = pet.isCustom
+      ? sanitizeAvatarUrl(pet.avatar)
+      : safeImageUrl(pet.avatar || `assets/pets/${pet.key || 'rex'}.webp`, `assets/pets/${pet.key || 'rex'}.webp`);
     const cardData = {
       id: pet.id,
       name: pet.name,
-      img: pet.avatar || `assets/pets/${pet.key || 'rex'}.webp`,
-      emoji: pet.emoji || '🐾'
+      img,
+      emoji: pet.emoji || '🐾',
+      color: sanitizeHexColor(pet.color || pet.primaryColor, '#2ecc71'),
+      isCustom: Boolean(pet.isCustom)
     };
     deck.push(cardData);
     deck.push({ ...cardData });
@@ -2009,7 +2040,7 @@ function initMemoryGame(hero) {
   flippedCardIdxs = [];
   matchedCardIds = [];
   memoryWon = false;
-  if (isToddlerHero(hero)) {
+  if (isToddlerHero(activeHero)) {
     voicePrompts.speak('Flip two cards to find a matching pair!');
   }
 }
