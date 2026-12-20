@@ -11,6 +11,7 @@ import { createLocalAiHandlers } from './server/localAiService.js';
 import { createApiCors } from './server/corsPolicy.js';
 import { createPiRelayHandlers, getPiRelayConfig, RELAY_MAX_AUDIO_BYTES } from './server/piRelayService.js';
 import { handleTelemetryErrorRequest, MAX_TELEMETRY_BYTES } from './server/telemetryService.js';
+import { handleRumTelemetryRequest, handleRumHealthRequest, MAX_RUM_BYTES } from './server/rumTelemetryService.js';
 import { createRexRelay } from './server/rexAgyRelay.js';
 import { netGuardService } from './server/netGuardService.js';
 import { mountMealsRoutes } from './server/mealsService.js';
@@ -143,6 +144,38 @@ app.post(
   },
   handleTelemetryErrorRequest
 );
+
+// First-party RUM & Web Vitals beacon (server/rumTelemetryService.js): allowlisted metrics
+// and PWA/boot lifecycle events only, 8 KB cap, per-IP rate limit, structured client_rum logs.
+// Mounted before express.json({ limit: '2mb' }) so payloads over 8 KB receive HTTP 413.
+const rumTelemetryLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  limit: 60,
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: (req) => ipKeyGenerator(getRequestIp(req)),
+  handler: createRateLimitHandler('rumTelemetryLimiter', { getIp: getRequestIp }),
+  validate: { xForwardedForHeader: false }
+});
+const rumBodyParser = express.text({
+  type: ['application/json', 'text/plain'],
+  limit: MAX_RUM_BYTES
+});
+app.post(
+  '/api/telemetry/rum',
+  rumTelemetryLimiter,
+  rumBodyParser,
+  (err, req, res, next) => {
+    if (!err) return next();
+    const status = err.status || err.statusCode || 400;
+    if (status === 413 || err.type === 'entity.too.large') {
+      return res.status(413).json({ ok: false, error: 'RUM payload exceeds 8 KB limit.' });
+    }
+    return res.status(400).json({ ok: false, error: 'Invalid RUM payload.' });
+  },
+  handleRumTelemetryRequest
+);
+app.get('/api/health/rum', rumTelemetryLimiter, handleRumHealthRequest);
 
 // AI hero agent routes (/api/rex/chat, audio, battle-coach, quest-guide, parent-report,
 // proactive) relay to the AGY Cloud Run service (server/rexAgyRelay.js). Mounted before

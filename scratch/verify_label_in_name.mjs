@@ -1,16 +1,24 @@
 // WCAG 2.2 SC 2.5.3 (Label in Name) regression checks across TopHeader,
-// DashboardView, HeroHQView, DancePartyView, GiftCrateModal, LetterSoundsView,
-// PetSanctuaryView, and FridgeDisplayView.
+// DashboardView, BattleView, HeroHQView, DancePartyView, GiftCrateModal,
+// MysterySurpriseModal, LetterSoundsView, PetSanctuaryView, and FridgeDisplayView.
 import './setup_mock_env.js';
 import assert from 'node:assert/strict';
 import { store } from '../src/state/store.js';
 import { LETTER_SOUNDS } from '../shared/phonics.js';
-import { renderDecorativeIcon, buildLabelInName } from '../src/utils/ariaControls.js';
+import { renderDecorativeIcon, buildLabelInName, syncLabelInName } from '../src/utils/ariaControls.js';
 import { renderTopHeader } from '../src/components/TopHeader.js';
 import { renderDashboardView } from '../src/views/DashboardView.js';
+import {
+  renderBattleView,
+  startBattle,
+  activateMintyShield,
+  abandonBattleIfRunning
+} from '../src/views/BattleView.js';
+import { hanaBattle3DService } from '../src/services/hanaBattle3DService.js';
 import { renderHeroHQView, attachHeroHQListeners } from '../src/views/HeroHQView.js';
 import { renderDancePartyView } from '../src/views/DancePartyView.js';
 import { renderGiftCrateWidget, renderGiftCrateModal } from '../src/components/GiftCrateModal.js';
+import { renderMysterySurpriseModal } from '../src/components/MysterySurpriseModal.js';
 import { renderLetterSoundsView } from '../src/views/LetterSoundsView.js';
 import { renderPetSanctuaryView } from '../src/views/PetSanctuaryView.js';
 import { renderFridgeDisplayView } from '../src/views/FridgeDisplayView.js';
@@ -214,9 +222,9 @@ export function auditButtonsLabelInName(
     if (ariaLabel !== null && hasSpokenVisibleText) {
       const normAria = normalizeLabel(ariaLabel);
       const normVisible = normalizeLabel(visibleText);
-      if (!normAria.includes(normVisible)) {
+      if (!normAria.startsWith(normVisible)) {
         violations.push(
-          `${viewName} (${labelRef}): aria-label "${ariaLabel}" does not contain visible text "${visibleText}"`
+          `${viewName} (${labelRef}): aria-label "${ariaLabel}" does not start with visible text "${visibleText}"`
         );
       }
     }
@@ -237,7 +245,7 @@ export function auditButtonsLabelInName(
 
 console.log('\n♿ WCAG 2.2 SC 2.5.3 Label in Name regression checks');
 
-check('ariaControls: renderDecorativeIcon and buildLabelInName follow WCAG 2.2 G208/G211', () => {
+check('ariaControls: renderDecorativeIcon, buildLabelInName, and syncLabelInName follow WCAG 2.2 G208/G211', () => {
   const mat = renderDecorativeIcon({
     icon: 'shield_person',
     material: true,
@@ -256,6 +264,24 @@ check('ariaControls: renderDecorativeIcon and buildLabelInName follow WCAG 2.2 G
   assert.equal(buildLabelInName('LV 1', 'Tap Leo to giggle'), 'LV 1, Tap Leo to giggle');
   assert.equal(buildLabelInName('Parents', ''), 'Parents');
   assert.equal(buildLabelInName('Parents', 'Parents, Admin Portal'), 'Parents, Admin Portal');
+
+  const mockBtn = document.createElement('button');
+  const mockLabel = document.createElement('span');
+  const activeAria = syncLabelInName(mockBtn, '5s', 'Minty Shield active', { labelEl: mockLabel });
+  assert.equal(mockLabel.textContent, '5s');
+  assert.equal(activeAria, '5s, Minty Shield active');
+  assert.equal(mockBtn.getAttribute('aria-label'), '5s, Minty Shield active');
+
+  const idleAria = syncLabelInName(mockBtn, 'SHIELD', 'Minty Shield', { labelEl: mockLabel });
+  assert.equal(mockLabel.textContent, 'SHIELD');
+  assert.equal(idleAria, 'SHIELD, Minty Shield');
+  assert.equal(mockBtn.getAttribute('aria-label'), 'SHIELD, Minty Shield');
+
+  const directBtn = document.createElement('button');
+  const directAria = syncLabelInName(directBtn, 'TAP RAPIDLY!', 'Hatch egg');
+  assert.equal(directBtn.textContent, 'TAP RAPIDLY!');
+  assert.equal(directAria, 'TAP RAPIDLY! Hatch egg');
+  assert.equal(directBtn.getAttribute('aria-label'), 'TAP RAPIDLY! Hatch egg');
 });
 
 check('TopHeader: #header-lock-btn hides settings icon and names the button "Parents"', () => {
@@ -343,10 +369,10 @@ check('HeroHQView: stage buttons, 4 gear slots, and showcase modal buttons pass 
     assert.ok(normalizeLabel(accessibleText).startsWith(normalizeLabel(visibleText)));
   }
 
-  // Also render and audit the All Trophies Showcase modal using a static mock stub (no innerHTML)
+  // Also render and audit the All Trophies Showcase modal (default and slot-targeting states)
   const host = document.createElement('div');
   host.setMockHtml(
-    '<div class="hero-hq-container"><button id="hq-view-all-trophies-btn"></button><button id="hq-close-all-trophies-btn"></button></div>'
+    '<div class="hero-hq-container"><button id="hq-view-all-trophies-btn"></button><button data-pin-slot="0"></button><button id="hq-close-all-trophies-btn"></button></div>'
   );
   try {
     attachHeroHQListeners();
@@ -359,6 +385,36 @@ check('HeroHQView: stage buttons, 4 gear slots, and showcase modal buttons pass 
       'expected HeroHQView showcase modal to render after clicking #hq-view-all-trophies-btn'
     );
     auditButtonsLabelInName(modalHtml, 'HeroHQView (Showcase Modal)');
+
+    // Trigger slot-targeting mode for Spotlight #1 and verify .hq-showcase-direct-pin-btn
+    const pinSlotBtn = document.querySelector('[data-pin-slot="0"]');
+    assert.ok(pinSlotBtn, 'missing mock [data-pin-slot="0"]');
+    pinSlotBtn.click();
+    const targetedModalHtml = renderHeroHQView();
+    const targetedButtons = auditButtonsLabelInName(
+      targetedModalHtml,
+      'HeroHQView (Slot-Targeting Showcase Modal)'
+    );
+    const directPinBtns = targetedButtons.filter((b) =>
+      hasClassToken(b.openTag, 'hq-showcase-direct-pin-btn')
+    );
+    assert.ok(
+      directPinBtns.length > 0,
+      'expected at least one .hq-showcase-direct-pin-btn when targeting a spotlight slot'
+    );
+    for (const pinBtn of directPinBtns) {
+      const pinAria = extractAttr(pinBtn.openTag, 'aria-label');
+      const { visibleText } = inspectButtonFragment(pinBtn.innerHtml);
+      assert.equal(visibleText, 'Pin to #1');
+      assert.ok(
+        pinAria && normalizeLabel(pinAria).startsWith('pin to #1'),
+        `.hq-showcase-direct-pin-btn aria-label "${pinAria}" must start with "Pin to #1"`
+      );
+      assert.ok(
+        pinAria.includes('in Spotlight'),
+        `.hq-showcase-direct-pin-btn aria-label "${pinAria}" should include trailing Spotlight context`
+      );
+    }
   } finally {
     const closeBtn = document.getElementById('hq-close-all-trophies-btn');
     if (closeBtn && typeof closeBtn.click === 'function') closeBtn.click();
@@ -469,7 +525,7 @@ check('LetterSoundsView: all 26 alphabet buttons start accessible name with visi
   }
 });
 
-check('PetSanctuaryView: all 6 pet care toolbar buttons start aria-label with visible text and hide emojis', () => {
+check('PetSanctuaryView: all 6 pet care toolbar buttons and unhatched #magic-egg-pedestal pass SC 2.5.3', () => {
   const html = renderPetSanctuaryView();
   const buttons = auditButtonsLabelInName(html, 'PetSanctuaryView', { checkUnhiddenMaterialIcons: false });
   const expected = [
@@ -495,6 +551,155 @@ check('PetSanctuaryView: all 6 pet care toolbar buttons start aria-label with vi
       normalizeLabel(ariaLabel).startsWith(normalizeLabel(visibleText)),
       `#${spec.id} aria-label "${ariaLabel}" must start with visible text "${visibleText}"`
     );
+  }
+
+  // Unhatched-egg state: verify #magic-egg-pedestal hides decorative emojis and matches visible text
+  const sanctuaryState = store.getPetSanctuaryState();
+  const prevEggs = Array.isArray(sanctuaryState.unhatchedEggs) ? [...sanctuaryState.unhatchedEggs] : [];
+  try {
+    sanctuaryState.unhatchedEggs = [
+      { id: 'egg_label_in_name_test', targetChildProfile: 'all', petId: '2' }
+    ];
+    const eggHtml = renderPetSanctuaryView();
+    const eggButtons = auditButtonsLabelInName(eggHtml, 'PetSanctuaryView (Unhatched Egg)', {
+      checkUnhiddenMaterialIcons: false
+    });
+    const eggBtn = eggButtons.find((b) => extractAttr(b.openTag, 'id') === 'magic-egg-pedestal');
+    assert.ok(eggBtn, 'missing #magic-egg-pedestal in unhatched-egg state');
+    assert.ok(
+      eggBtn.innerHtml.includes('aria-hidden="true"'),
+      '#magic-egg-pedestal decorative egg/spark container must have aria-hidden="true"'
+    );
+    const { visibleText } = inspectButtonFragment(eggBtn.innerHtml);
+    const ariaLabel = extractAttr(eggBtn.openTag, 'aria-label');
+    assert.equal(visibleText, 'Mysterious Magic Egg! Tap to crack & hatch (3 taps left)');
+    assert.ok(
+      ariaLabel && normalizeLabel(ariaLabel).startsWith(normalizeLabel(visibleText)),
+      `#magic-egg-pedestal aria-label "${ariaLabel}" must start with "${visibleText}"`
+    );
+  } finally {
+    sanctuaryState.unhatchedEggs = prevEggs;
+  }
+});
+
+check('BattleView: ready and active shield states keep deflect, blast, and live shield countdown labels in name', () => {
+  const readyHtml = renderBattleView();
+  const readyButtons = auditButtonsLabelInName(readyHtml, 'BattleView (Ready)');
+
+  const deflectBtn = readyButtons.find((b) => extractAttr(b.openTag, 'id') === 'battle-deflect-sweep-btn');
+  assert.ok(deflectBtn, 'missing #battle-deflect-sweep-btn');
+  const deflectVisible = inspectButtonFragment(deflectBtn.innerHtml).visibleText;
+  const deflectAria = extractAttr(deflectBtn.openTag, 'aria-label');
+  assert.equal(deflectVisible, 'DEFLECT & SWEEP');
+  assert.ok(
+    deflectAria && normalizeLabel(deflectAria).startsWith(normalizeLabel(deflectVisible)),
+    `#battle-deflect-sweep-btn aria-label "${deflectAria}" must start with "${deflectVisible}"`
+  );
+
+  const blastBtn = readyButtons.find((b) => extractAttr(b.openTag, 'id') === 'supernova-blast-btn');
+  assert.ok(blastBtn, 'missing #supernova-blast-btn');
+  const blastVisible = inspectButtonFragment(blastBtn.innerHtml).visibleText;
+  const blastAria = extractAttr(blastBtn.openTag, 'aria-label');
+  assert.equal(blastVisible, 'BLAST!');
+  assert.ok(
+    blastAria && normalizeLabel(blastAria).startsWith(normalizeLabel(blastVisible)),
+    `#supernova-blast-btn aria-label "${blastAria}" must start with "${blastVisible}"`
+  );
+
+  const readyShieldBtn = readyButtons.find((b) => extractAttr(b.openTag, 'id') === 'minty-shield-btn');
+  assert.ok(readyShieldBtn, 'missing #minty-shield-btn in ready state');
+  assert.equal(extractAttr(readyShieldBtn.openTag, 'aria-live'), null, '#minty-shield-btn must not set aria-live');
+  assert.ok(
+    readyShieldBtn.innerHtml.includes('aria-hidden="true"') && readyShieldBtn.innerHtml.includes('❄️'),
+    '#minty-shield-btn decorative snowflake must be aria-hidden="true"'
+  );
+  const readyShieldVisible = inspectButtonFragment(readyShieldBtn.innerHtml).visibleText;
+  const readyShieldAria = extractAttr(readyShieldBtn.openTag, 'aria-label');
+  assert.equal(readyShieldVisible, 'SHIELD');
+  assert.ok(
+    readyShieldAria && normalizeLabel(readyShieldAria).startsWith('shield'),
+    `#minty-shield-btn ready aria-label "${readyShieldAria}" must start with "SHIELD"`
+  );
+
+  // Active shield state + live DOM sync via activateMintyShield -> syncCockpitHUD -> syncLabelInName
+  const prevShieldState = hanaBattle3DService.mintyShieldState;
+  const host = document.createElement('div');
+  host.setMockHtml(
+    '<div><button id="minty-shield-btn" aria-label="SHIELD, Minty Shield"><span id="minty-shield-label">SHIELD</span></button><div id="minty-shield-charge-bar"></div></div>'
+  );
+  try {
+    startBattle({ manualMode: true, simulate: true });
+    hanaBattle3DService.mintyShieldState = { active: true, remainingSec: 4, integrity: 3 };
+    const activated = activateMintyShield('button');
+    assert.equal(activated, true, 'expected activateMintyShield to activate in brush phase');
+
+    const liveShieldBtn = document.getElementById('minty-shield-btn');
+    const liveShieldLabel = document.getElementById('minty-shield-label');
+    assert.ok(liveShieldBtn && liveShieldLabel, 'missing live #minty-shield-btn or #minty-shield-label');
+    const liveText = liveShieldLabel.textContent;
+    const liveAria = liveShieldBtn.getAttribute('aria-label');
+    assert.match(liveText, /^\d+s$/, `expected countdown text like "5s", got "${liveText}"`);
+    assert.ok(
+      liveAria && normalizeLabel(liveAria).startsWith(normalizeLabel(liveText)),
+      `live #minty-shield-btn aria-label "${liveAria}" must start with "${liveText}"`
+    );
+    assert.equal(liveShieldBtn.getAttribute('aria-live'), null, 'live #minty-shield-btn must not set aria-live');
+
+    const activeHtml = renderBattleView();
+    const activeButtons = auditButtonsLabelInName(activeHtml, 'BattleView (Active Shield)');
+    const activeShieldBtn = activeButtons.find((b) => extractAttr(b.openTag, 'id') === 'minty-shield-btn');
+    assert.ok(activeShieldBtn, 'missing #minty-shield-btn in active state');
+    assert.equal(extractAttr(activeShieldBtn.openTag, 'aria-live'), null, 'active #minty-shield-btn must not set aria-live');
+    const activeVisible = inspectButtonFragment(activeShieldBtn.innerHtml).visibleText;
+    const activeAria = extractAttr(activeShieldBtn.openTag, 'aria-label');
+    assert.match(activeVisible, /^\d+s$/, `expected active visible countdown text, got "${activeVisible}"`);
+    assert.ok(
+      activeAria && normalizeLabel(activeAria).startsWith(normalizeLabel(activeVisible)),
+      `active #minty-shield-btn aria-label "${activeAria}" must start with "${activeVisible}"`
+    );
+  } finally {
+    abandonBattleIfRunning();
+    hanaBattle3DService.mintyShieldState = prevShieldState;
+    host.setMockHtml('');
+  }
+});
+
+check('MysterySurpriseModal: egg and chest states start #mystery-tap-target aria-label with "TAP RAPIDLY!"', () => {
+  const prevSurprise = store.state.mysterySurprise;
+  try {
+    for (const variant of [
+      { type: 'egg', expectedContext: 'mystery companion egg' },
+      { type: 'chest', expectedContext: 'mystery treasure chest' }
+    ]) {
+      store.state.mysterySurprise = {
+        isOpen: true,
+        type: variant.type,
+        title: variant.type === 'egg' ? 'Sparkle Pup' : 'Star Shield',
+        category: variant.type === 'egg' ? 'Companion' : 'Gear',
+        desc: 'Unlocked reward'
+      };
+      const html = renderMysterySurpriseModal();
+      const buttons = auditButtonsLabelInName(html, `MysterySurpriseModal (${variant.type})`);
+      const tapBtn = buttons.find((b) => extractAttr(b.openTag, 'id') === 'mystery-tap-target');
+      assert.ok(tapBtn, `missing #mystery-tap-target in ${variant.type} state`);
+      assert.ok(
+        tapBtn.innerHtml.includes('<span aria-hidden="true">👆</span>'),
+        `#mystery-tap-target decorative pointer emoji must have aria-hidden="true" (${variant.type})`
+      );
+      const { visibleText } = inspectButtonFragment(tapBtn.innerHtml);
+      const ariaLabel = extractAttr(tapBtn.openTag, 'aria-label');
+      assert.equal(visibleText, 'TAP RAPIDLY!');
+      assert.ok(
+        ariaLabel && normalizeLabel(ariaLabel).startsWith('tap rapidly!'),
+        `#mystery-tap-target aria-label "${ariaLabel}" must start with "TAP RAPIDLY!" (${variant.type})`
+      );
+      assert.ok(
+        ariaLabel.toLowerCase().includes(variant.expectedContext),
+        `#mystery-tap-target aria-label "${ariaLabel}" must include "${variant.expectedContext}"`
+      );
+    }
+  } finally {
+    store.state.mysterySurprise = prevSurprise;
   }
 });
 

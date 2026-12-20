@@ -25,7 +25,7 @@ const permsOf = (block) => {
   if (!m) return null;
   return Object.fromEntries([...m[1].matchAll(/ {6}([\w-]+): (\w+)/g)].map((x) => [x[1], x[2]]));
 };
-const timeoutOf = (block) => Number((block.match(/\n    timeout-minutes: (\d+)/) || [])[1] || 0);
+const timeoutOf = (block) => Number((block.match(/(?:^|\n)    timeout-minutes: (\d+)/) || [])[1] || 0);
 
 const files = readdirSync(dir).filter((f) => /\.ya?ml$/.test(f)).sort();
 
@@ -36,7 +36,13 @@ for (const f of files) {
   check(`${f}: has a workflow-level permissions default`, !!top);
   check(`${f}: workflow-level default is read-only`, !!top && !/: write/.test(top[0]));
 
-  const selfHosted = jobNames(wf).filter((j) => /runs-on:.*self-hosted/.test(jobBlock(wf, j)));
+  const jobs = jobNames(wf);
+  check(`${f}: defines at least one job`, jobs.length > 0);
+  for (const j of jobs) {
+    check(`${f}: job "${j}" declares timeout-minutes`, timeoutOf(jobBlock(wf, j)) > 0);
+  }
+
+  const selfHosted = jobs.filter((j) => /runs-on:.*self-hosted/.test(jobBlock(wf, j)));
   if (selfHosted.length) {
     check(`${f}: self-hosted jobs (${selfHosted.join(', ')}) never run for pull requests`, !/\bpull_request/.test(head));
   }
