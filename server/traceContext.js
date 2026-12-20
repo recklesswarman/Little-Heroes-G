@@ -1,4 +1,4 @@
-// Zero-dependency W3C Trace Context middleware, AsyncLocalStorage store, and structured JSON logger.
+// Zero-dependency W3C Trace Context parser and AsyncLocalStorage store.
 // Uses only Node built-ins (node:async_hooks, node:crypto) to stay within App Hosting's 512 MiB budget.
 import { AsyncLocalStorage } from 'node:async_hooks';
 import crypto from 'node:crypto';
@@ -14,34 +14,6 @@ export const TRACESTATE_RE = /^[\x20-\x7e]{1,512}$/;
 const ZERO_TRACE_ID = '0'.repeat(32);
 const ZERO_SPAN_ID = '0'.repeat(16);
 export const MAX_ERROR_BODY_CHARS = 512;
-
-export const REDACTED_KEY_RE = /^(authorization|cookie|set-cookie|pin|newpin|currentpin|parentpin|password|passcode|token|secret|apikey|api_key|credential|credentials|passkey|assertion|attestation|transcript|usertranscript|user_transcript|audio|audiobytes|audio_bytes|childmessage|child_message|messagetext|message_text|prompt|email|childname|child_name|kidname|kid_name|idtoken|id_token|x-api-key|usermessage|user_message|text|transcripttext|reply|audiobase64|audio_base64|code|householdcode|household_code|synccode|sync_code|householdsynccode)$/i;
-
-export function redactFields(value, depth = 0) {
-  if (value === null || value === undefined) return value;
-  if (depth > 4) return '[Truncated]';
-  if (value instanceof Error) {
-    return {
-      name: value.name || 'Error',
-      message: String(value.message || '').slice(0, 300)
-    };
-  }
-  if (Array.isArray(value)) {
-    return value.slice(0, 20).map((item) => redactFields(item, depth + 1));
-  }
-  if (typeof value === 'object') {
-    const out = {};
-    for (const [key, val] of Object.entries(value)) {
-      if (REDACTED_KEY_RE.test(key)) {
-        out[key] = '[REDACTED]';
-      } else {
-        out[key] = redactFields(val, depth + 1);
-      }
-    }
-    return out;
-  }
-  return value;
-}
 
 function readHeader(headers, name) {
   if (!headers) return '';
@@ -112,6 +84,9 @@ export function parseTraceContext(headers = {}, env = process.env) {
   let traceFlags = '01';
   let traceparent = '';
 
+  const gcpMatch = CLOUD_TRACE_CONTEXT_RE.exec(rawCloudTrace);
+  const cloudTraceContext = gcpMatch && gcpMatch[1].toLowerCase() !== ZERO_TRACE_ID ? rawCloudTrace : null;
+
   const tpMatch = W3C_TRACEPARENT_RE.exec(rawTraceparent);
   if (tpMatch && tpMatch[1] !== ZERO_TRACE_ID && tpMatch[2] !== ZERO_SPAN_ID) {
     traceId = tpMatch[1];
@@ -119,8 +94,7 @@ export function parseTraceContext(headers = {}, env = process.env) {
     traceFlags = tpMatch[3];
     traceparent = rawTraceparent;
   } else {
-    const gcpMatch = CLOUD_TRACE_CONTEXT_RE.exec(rawCloudTrace);
-    if (gcpMatch && gcpMatch[1].toLowerCase() !== ZERO_TRACE_ID) {
+    if (cloudTraceContext && gcpMatch) {
       traceId = gcpMatch[1].toLowerCase();
       if (gcpMatch[2]) {
         try {
@@ -145,7 +119,6 @@ export function parseTraceContext(headers = {}, env = process.env) {
 
   const requestId = isValidRequestId(rawRequestId) ? rawRequestId : generateRequestId();
   const tracestate = isValidTracestate(rawTracestate) ? rawTracestate : '';
-  const cloudTraceContext = CLOUD_TRACE_CONTEXT_RE.test(rawCloudTrace) ? rawCloudTrace : '';
 
   return {
     traceId,
@@ -154,8 +127,8 @@ export function parseTraceContext(headers = {}, env = process.env) {
     traceparent,
     tracestate,
     requestId,
-    gcpTrace: formatGcpTrace(traceId, env),
-    ...(cloudTraceContext ? { cloudTraceContext } : {})
+    cloudTraceContext,
+    gcpTrace: formatGcpTrace(traceId, env)
   };
 }
 
@@ -180,113 +153,4 @@ export function redactTargetUrl(rawUrl) {
   } catch {
     return String(rawUrl || '').split('?')[0].slice(0, 200);
   }
-}
-
-function defaultEmit(severity, line) {
-  const isErr = severity === 'WARNING' || severity === 'ERROR' || severity === 'CRITICAL';
-  const stream = isErr ? process.stderr : process.stdout;
-  if (stream && typeof stream.write === 'function') {
-    stream.write(`${line}\n`);
-  }
-}
-
-export function structuredLog(severity, event, fields = {}, { ctx = null, env = process.env, logger = null, service = '' } = {}) {
-  const active = ctx || getTraceContext();
-  const level = String(severity || 'INFO').toUpperCase();
-  const safeFields = fields && typeof fields === 'object' ? redactFields(fields) : {};
-  const resolvedService = (typeof service === 'string' && service)
-    || (typeof safeFields.service === 'string' && safeFields.service)
-    || env?.K_SERVICE
-    || 'little-heroes-web';
-  const payload = {
-    severity: level,
-    message: typeof safeFields.message === 'string' && safeFields.message ? safeFields.message : String(event || 'log'),
-    service: resolvedService,
-    event,
-    ...(active ? {
-      traceId: active.traceId,
-      spanId: active.spanId,
-      requestId: active.requestId,
-      'logging.googleapis.com/trace': active.gcpTrace || formatGcpTrace(active.traceId, env)
-    } : { requestId: null }),
-    status: safeFields.status !== undefined ? safeFields.status : null,
-    latencyMs: safeFields.latencyMs !== undefined ? safeFields.latencyMs : (safeFields.durationMs !== undefined ? safeFields.durationMs : null),
-    ...safeFields
-  };
-  payload.severity = level;
-  payload.service = resolvedService;
-  payload.event = event;
-  const line = JSON.stringify(payload);
-  if (typeof logger === 'function') {
-    logger(payload, line);
-  } else {
-    defaultEmit(level, line);
-  }
-  return payload;
-}
-
-/**
- * Unified Express middleware: parses/generates W3C trace context, stores it in AsyncLocalStorage,
- * echoes X-Request-Id and traceparent on responses, and emits exactly one structured http_request
- * completion log per request with REDACTED_KEY_RE redaction.
- */
-export function traceMiddleware({ env = process.env, service = '', logger = null, logFn = null, now = () => Date.now() } = {}) {
-  return function w3cTraceMiddleware(req, res, next) {
-    const ctx = parseTraceContext(req.headers, env);
-    req.traceContext = ctx;
-    req.requestId = ctx.requestId;
-    if (typeof res.setHeader === 'function') {
-      res.setHeader('X-Request-Id', ctx.requestId);
-      res.setHeader('traceparent', ctx.traceparent);
-    }
-
-    const startMs = now();
-    const method = req.method || 'GET';
-    const rawUrl = String(req.originalUrl || req.url || req.path || '/');
-    const pathOnly = rawUrl.split('?')[0] || '/';
-    let logged = false;
-
-    const emitCompletion = () => {
-      if (logged) return;
-      logged = true;
-      const durationMs = Math.max(0, now() - startMs);
-      const status = Number(res.statusCode) || 200;
-      const severity = status >= 500 ? 'ERROR' : status >= 400 ? 'WARNING' : 'INFO';
-      const resolvedService = (typeof service === 'string' && service) || env?.K_SERVICE || 'little-heroes-web';
-      const msg = `${method} ${pathOnly} ${status}`;
-      if (typeof logFn === 'function') {
-        traceStorage.run(ctx, () => {
-          logFn(severity, msg, {
-            service: resolvedService,
-            event: 'http_request',
-            requestId: ctx.requestId,
-            traceId: ctx.traceId,
-            spanId: ctx.spanId,
-            status,
-            latencyMs: durationMs,
-            durationMs,
-            method,
-            path: pathOnly,
-            'logging.googleapis.com/trace': ctx.gcpTrace
-          });
-        });
-      } else {
-        structuredLog(severity, 'http_request', {
-          message: msg,
-          method,
-          path: pathOnly,
-          status,
-          latencyMs: durationMs,
-          durationMs
-        }, { ctx, env, logger, service: resolvedService });
-      }
-    };
-
-    if (typeof res.on === 'function') {
-      res.on('finish', emitCompletion);
-      res.on('close', emitCompletion);
-    }
-
-    return traceStorage.run(ctx, () => next());
-  };
 }

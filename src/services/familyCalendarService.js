@@ -110,6 +110,9 @@ export async function refreshFamilyCalendar({
 /** Start the half-hourly refresh (safe to call more than once). */
 export function startFamilyCalendarSync() {
   if (timer || typeof window === 'undefined') return;
+  const state = store.getState();
+  const householdCode = String(state.household?.syncCode || '').trim();
+  if (!state.isHouseholdConfigured || !householdCode) return;
   setTimeout(() => { refreshFamilyCalendar(); }, 4000);
   timer = setInterval(() => { refreshFamilyCalendar(); }, REFRESH_MS);
 }

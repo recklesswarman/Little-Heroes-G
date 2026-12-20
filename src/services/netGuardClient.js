@@ -40,10 +40,8 @@ export async function netGuardRequest(action, payload = {}, {
   if (!code) return { configured: false, error: 'Link this device to your household first (Settings > Household sync).' };
   if (typeof fetchImpl !== 'function') return { configured: false, error: 'No network' };
   const headers = { 'Content-Type': 'application/json' };
-  if (action !== 'bedtime') {
-    const token = await resolveParentIdToken({ authImpl, getIdToken });
-    if (token) headers['X-Parent-Id-Token'] = token;
-  }
+  const token = await resolveParentIdToken({ authImpl, getIdToken });
+  if (token) headers['X-Parent-Id-Token'] = token;
   try {
     const res = await tracedFetch(serverApiUrl('/api/netguard'), {
       method: 'POST',

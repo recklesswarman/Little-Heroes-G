@@ -682,9 +682,100 @@ await test('logs never carry household join codes, child names, emails or chat t
   for (const k of ['email', 'childname', 'householdcode', 'synccode', 'reply', 'audiobase64']) assert.ok(py.includes(k), `python redaction covers ${k}`);
   assert.ok(/payload\.update\(redact_fields\(fields\)\)/.test(readFileSync('little-heroes-agy-service/main.py', 'utf8')), 'log_json redacts its fields');
 
-  const serverJs = readFileSync('server.js', 'utf8');
-  assert.ok(/app\.use\(traceMiddleware\(\)\)/.test(serverJs), 'server.js mounts unified trace + request logging middleware');
-  assert.ok(!/app\.use\('\/api', createRequestLoggerMiddleware\(\)\)/.test(serverJs), 'server.js does not mount duplicate /api request logger middleware');
+  const serverSrc = readFileSync('server.js', 'utf8');
+  assert.ok(/app\.use\(traceMiddleware\(\)\)/.test(serverSrc), 'server.js mounts unified traceMiddleware()');
+  assert.ok(!/app\.use\('\/api',\s*createRequestLoggerMiddleware\(\)\)/.test(serverSrc), 'server.js must not mount a duplicate /api request logger middleware');
+  const loggerSrc = readFileSync('server/logger.js', 'utf8');
+  assert.ok(!/\bnew AsyncLocalStorage\b/.test(loggerSrc), 'server/logger.js must not allocate a duplicate AsyncLocalStorage');
+});
+
+await test('unified traceMiddleware sets headers once, preserves req.traceContext object, emits one http_request log, and redacts structuredLog', async () => {
+  const { traceMiddleware, structuredLog, getRequestId, getTraceContext } = await import('../server/logger.js');
+  const { isValidTraceparent, isValidRequestId } = await import('../server/traceContext.js');
+  const emitted = [];
+  let nowMs = 5000;
+  const mw = traceMiddleware({
+    env: { GOOGLE_CLOUD_PROJECT: 'little-heroes-quest-8842' },
+    logger: (payload) => emitted.push(payload),
+    now: () => nowMs
+  });
+
+  const headerWrites = { 'x-request-id': 0, traceparent: 0 };
+  const req = {
+    method: 'POST',
+    originalUrl: '/api/rex/chat?secret=drop-me',
+    path: '/api/rex/chat',
+    headers: {}
+  };
+  const res = Object.assign(new EventEmitter(), {
+    statusCode: 201,
+    headers: {},
+    setHeader(k, v) {
+      const lower = k.toLowerCase();
+      if (lower in headerWrites) headerWrites[lower]++;
+      this.headers[lower] = v;
+    }
+  });
+
+  let insideCtx = null;
+  let insideReqId = null;
+  await new Promise((resolve) => {
+    mw(req, res, () => {
+      insideCtx = getTraceContext();
+      insideReqId = getRequestId();
+      nowMs += 37;
+      res.emit('finish');
+      // Real HTTP sockets also emit 'close' after 'finish'; completion must still log only once.
+      res.emit('close');
+      resolve();
+    });
+  });
+
+  assert.equal(headerWrites['x-request-id'], 1, 'X-Request-Id header must be set once');
+  assert.equal(headerWrites.traceparent, 1, 'traceparent header must be set once');
+  assert.ok(isValidRequestId(res.headers['x-request-id']));
+  assert.ok(isValidTraceparent(res.headers.traceparent));
+  assert.equal(typeof req.traceContext, 'object');
+  assert.notEqual(req.traceContext, null);
+  assert.equal(typeof req.requestId, 'string');
+  assert.equal(req.requestId, req.traceContext.requestId);
+  assert.equal(insideCtx, req.traceContext);
+  assert.equal(insideReqId, req.requestId);
+
+  assert.equal(emitted.length, 1, 'must emit exactly one http_request log line per request');
+  const entry = emitted[0];
+  assert.equal(entry.severity, 'INFO');
+  assert.equal(entry.service, 'little-heroes-web');
+  assert.equal(entry.event, 'http_request');
+  assert.equal(entry.requestId, req.requestId);
+  assert.equal(entry.traceId, req.traceContext.traceId);
+  assert.equal(entry.status, 201);
+  assert.equal(entry.latencyMs, 37);
+  assert.equal(entry.durationMs, 37);
+  assert.equal(entry.method, 'POST');
+  assert.equal(entry.path, '/api/rex/chat');
+  assert.equal(entry['logging.googleapis.com/trace'], `projects/little-heroes-quest-8842/traces/${req.traceContext.traceId}`);
+
+  // Verify structuredLog (used by server/tracedFetch.js) redacts sensitive fields.
+  const relayLogs = [];
+  structuredLog('ERROR', 'relay_error', {
+    target: 'agy-rex:/chat',
+    status: 502,
+    durationMs: 12,
+    authorization: 'Bearer top-secret-token',
+    pin: '1234',
+    childMessage: 'private kid chat'
+  }, {
+    ctx: req.traceContext,
+    env: { GOOGLE_CLOUD_PROJECT: 'little-heroes-quest-8842' },
+    logger: (payload, line) => relayLogs.push({ payload, line })
+  });
+  assert.equal(relayLogs.length, 1);
+  assert.equal(relayLogs[0].payload.authorization, '[REDACTED]');
+  assert.equal(relayLogs[0].payload.pin, '[REDACTED]');
+  assert.equal(relayLogs[0].payload.childMessage, '[REDACTED]');
+  assert.ok(!relayLogs[0].line.includes('top-secret-token'));
+  assert.ok(!relayLogs[0].line.includes('private kid chat'));
 });
 
 if (failures) {

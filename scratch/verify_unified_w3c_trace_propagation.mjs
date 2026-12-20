@@ -65,8 +65,8 @@ console.log('🧪 Unified zero-dependency W3C trace propagation & logging verifi
 // 1. Consolidated Express trace + request logging middleware
 // ============================================================================
 await test('1. Express traceMiddleware & logger share one AsyncLocalStorage, emit 1 http_request line, and redact secrets', async () => {
-  const { traceMiddleware, traceStorage, REDACTED_KEY_RE, redactFields } = await import('../server/traceContext.js');
-  const { logger, requestContext } = await import('../server/logger.js');
+  const { traceStorage } = await import('../server/traceContext.js');
+  const { traceMiddleware, REDACTED_KEY_RE, redactFields, logger, requestContext } = await import('../server/logger.js');
 
   assert.strictEqual(requestContext, traceStorage, 'server/logger.js requestContext must alias traceStorage');
 

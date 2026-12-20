@@ -7,6 +7,10 @@ import { getApps, initializeApp } from "firebase-admin/app";
 import { Firestore, getFirestore, Timestamp } from "firebase-admin/firestore";
 import { errorSummary, extractRequestIdFromHeaders, logError, logInfo, runCallableWithTrace } from "./logging";
 import { logGeminiUsage } from "./storyEngine/geminiUsage";
+import { sanitizeFocusHabits, sanitizeInterests } from "./heroPersonalization";
+import { normalizeHouseholdCode, validateHeroId } from "./heroValidators";
+
+export { normalizeHouseholdCode, validateHeroId };
 
 if (!getApps().length) {
   initializeApp();
@@ -23,46 +27,7 @@ export interface ParentSettings {
   readingLevel?: "pre_reader" | "early" | "independent";
 }
 
-const FOCUS_HABIT_SLUG_RE = /^[a-z_]{2,32}$/;
 const READING_LEVELS = new Set(["pre_reader", "early", "independent"]);
-
-function sanitizeFocusAreas(list: unknown): string[] | undefined {
-  if (!Array.isArray(list)) return undefined;
-  const seen = new Set<string>();
-  const out: string[] = [];
-  for (const item of list) {
-    if (typeof item !== "string") continue;
-    const slug = item.trim().toLowerCase();
-    if (!FOCUS_HABIT_SLUG_RE.test(slug) || seen.has(slug)) continue;
-    seen.add(slug);
-    out.push(slug);
-    if (out.length >= 6) break;
-  }
-  return out;
-}
-
-function sanitizeInterests(list: unknown): string[] | undefined {
-  if (!Array.isArray(list)) return undefined;
-  const seen = new Set<string>();
-  const out: string[] = [];
-  for (const item of list) {
-    if (typeof item !== "string") continue;
-    const clean = item
-      .replace(/[\r\n\t]+/g, " ")
-      .replace(/[^A-Za-z0-9 &'-]/g, "")
-      .replace(/\s+/g, " ")
-      .trim()
-      .slice(0, 24)
-      .trim();
-    if (!clean) continue;
-    const key = clean.toLowerCase();
-    if (seen.has(key)) continue;
-    seen.add(key);
-    out.push(clean);
-    if (out.length >= 8) break;
-  }
-  return out;
-}
 
 function sanitizeReadingLevel(value: unknown): "pre_reader" | "early" | "independent" | undefined {
   if (typeof value !== "string") return undefined;
@@ -79,8 +44,6 @@ export interface ParentAuthContext {
   signInProvider?: string | null;
 }
 
-const HOUSEHOLD_CODE_RE = /^[A-Za-z0-9_-]{4,32}$/;
-const HERO_ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
 const ALLOWED_TONES = new Set<ParentSettings["tone"]>(["gentle", "energetic", "focused"]);
 const ALLOWED_SETTINGS_KEYS = new Set<keyof ParentSettings>([
   "companionEnabled",
@@ -107,28 +70,6 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   }
   const proto = Object.getPrototypeOf(value);
   return proto === Object.prototype || proto === null;
-}
-
-export function normalizeHouseholdCode(raw: unknown): string {
-  if (typeof raw !== "string") {
-    throw new HttpsError("invalid-argument", "Invalid householdCode.");
-  }
-  const code = raw.trim().toUpperCase();
-  if (!HOUSEHOLD_CODE_RE.test(code)) {
-    throw new HttpsError("invalid-argument", "Invalid householdCode.");
-  }
-  return code;
-}
-
-export function validateHeroId(raw: unknown): string {
-  if (typeof raw !== "string") {
-    throw new HttpsError("invalid-argument", "Invalid heroId.");
-  }
-  const heroId = raw.trim();
-  if (!HERO_ID_RE.test(heroId)) {
-    throw new HttpsError("invalid-argument", "Invalid heroId.");
-  }
-  return heroId;
 }
 
 export function validateCompanionSettings(raw: unknown): Partial<ParentSettings> {
@@ -444,8 +385,34 @@ export const updateCompanionSettings = onCall({ cors: true }, async (request) =>
   });
 });
 
+export interface ParentInsightsMetricsSummary {
+  totalChores?: number;
+  approvedChores?: number;
+  activeDays?: number;
+  readingSessions?: number;
+  brushSessions?: number;
+  morningRoutines?: number;
+  hygieneBattles?: number;
+  totalGames?: number;
+  totalGameStars?: number;
+  uniqueSubjects?: string[];
+  totalMovementMinutes?: number;
+  totalMovementSessions?: number;
+  feverBursts?: number;
+  totalExpeditions?: number;
+  bedtimeStories?: number;
+  pictureBooksOpened?: number;
+  arcadeSessions?: number;
+  pointsEarned?: number;
+  streak?: number;
+  pendingChores?: number;
+  petJoy?: number;
+  petHygiene?: number;
+}
+
 export interface ParentInsightsRequest {
   householdName?: string;
+  weekLabel?: string;
   heroes?: Array<{
     name: string;
     level?: number;
@@ -460,6 +427,7 @@ export interface ParentInsightsRequest {
   }>;
   completedHabitsCount?: number;
   pendingApprovalsCount?: number;
+  metricsSummary?: ParentInsightsMetricsSummary;
 }
 
 export const getParentInsights = onCall({ secrets: ["GEMINI_API_KEY"], cors: true }, async (request) => {
@@ -473,11 +441,61 @@ export const getParentInsights = onCall({ secrets: ["GEMINI_API_KEY"], cors: tru
     const raw = (cleanData || {}) as ParentInsightsRequest;
   const safeNum = (v: unknown, fallback = 0): number => {
     const n = Number(v);
-    return Number.isFinite(n) ? n : fallback;
+    return Number.isFinite(n) ? Math.max(0, n) : fallback;
   };
+  const sanitizeSubjects = (list: unknown): string[] => {
+    if (!Array.isArray(list)) return [];
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const item of list) {
+      if (typeof item !== "string") continue;
+      const clean = item
+        .replace(/[\r\n\t]+/g, " ")
+        .replace(/[^A-Za-z0-9 &'-]/g, "")
+        .replace(/\s+/g, " ")
+        .trim()
+        .slice(0, 32)
+        .trim();
+      if (!clean) continue;
+      const key = clean.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(clean);
+      if (out.length >= 12) break;
+    }
+    return out;
+  };
+  const rawMetrics = isPlainObject(raw.metricsSummary) ? raw.metricsSummary : {};
+  const metricsSummary: Required<ParentInsightsMetricsSummary> = {
+    totalChores: safeNum(rawMetrics.totalChores, safeNum(raw.completedHabitsCount, 0)),
+    approvedChores: safeNum(rawMetrics.approvedChores, 0),
+    activeDays: Math.min(7, safeNum(rawMetrics.activeDays, 0)),
+    readingSessions: safeNum(rawMetrics.readingSessions, 0),
+    brushSessions: safeNum(rawMetrics.brushSessions, 0),
+    morningRoutines: safeNum(rawMetrics.morningRoutines, 0),
+    hygieneBattles: safeNum(rawMetrics.hygieneBattles, 0),
+    totalGames: safeNum(rawMetrics.totalGames, 0),
+    totalGameStars: safeNum(rawMetrics.totalGameStars, 0),
+    uniqueSubjects: sanitizeSubjects(rawMetrics.uniqueSubjects),
+    totalMovementMinutes: safeNum(rawMetrics.totalMovementMinutes, 0),
+    totalMovementSessions: safeNum(rawMetrics.totalMovementSessions, 0),
+    feverBursts: safeNum(rawMetrics.feverBursts, 0),
+    totalExpeditions: safeNum(rawMetrics.totalExpeditions, 0),
+    bedtimeStories: safeNum(rawMetrics.bedtimeStories, 0),
+    pictureBooksOpened: safeNum(rawMetrics.pictureBooksOpened, 0),
+    arcadeSessions: safeNum(rawMetrics.arcadeSessions, 0),
+    pointsEarned: safeNum(rawMetrics.pointsEarned, 0),
+    streak: safeNum(rawMetrics.streak, 0),
+    pendingChores: safeNum(rawMetrics.pendingChores, safeNum(raw.pendingApprovalsCount, 0)),
+    petJoy: safeNum(rawMetrics.petJoy, 0),
+    petHygiene: safeNum(rawMetrics.petHygiene, 0),
+  };
+
   const data: ParentInsightsRequest = {
     ...raw,
     householdName: typeof raw.householdName === "string" ? raw.householdName.slice(0, 100) : undefined,
+    weekLabel: typeof raw.weekLabel === "string" ? raw.weekLabel.replace(/[\r\n\t]+/g, " ").trim().slice(0, 40) : undefined,
+    metricsSummary,
     heroes: Array.isArray(raw.heroes)
       ? raw.heroes.slice(0, 10).map((h) => ({
           name: String(h?.name ?? "Little Hero").trim().slice(0, 40) || "Little Hero",
@@ -489,8 +507,8 @@ export const getParentInsights = onCall({ secrets: ["GEMINI_API_KEY"], cors: tru
             ? String(h?.gameDifficulty || h?.difficulty).toLowerCase()
             : "medium",
           readingLevel: sanitizeReadingLevel(h?.readingLevel) || "early",
-          interests: sanitizeInterests(h?.interests) || [],
-          focusHabits: sanitizeFocusAreas(h?.focusHabits) || [],
+          interests: sanitizeInterests(h?.interests),
+          focusHabits: sanitizeFocusHabits(h?.focusHabits),
         }))
       : undefined,
   };
@@ -499,6 +517,7 @@ export const getParentInsights = onCall({ secrets: ["GEMINI_API_KEY"], cors: tru
   const ai = new GoogleGenAI({ apiKey: apiKey || undefined });
 
   const household = data.householdName || "The Hero Family";
+  const weekLabel = data.weekLabel || "This Week";
   const heroesSummary = data.heroes && data.heroes.length > 0
     ? data.heroes.map((h) => {
         const extras: string[] = [
@@ -511,12 +530,30 @@ export const getParentInsights = onCall({ secrets: ["GEMINI_API_KEY"], cors: tru
       }).join("; ")
     : "Active heroes in household";
 
+  const metricsLines = [
+    `Chores Done: ${metricsSummary.totalChores} (${metricsSummary.approvedChores} approved, ${metricsSummary.pendingChores} pending)`,
+    `Active Days: ${metricsSummary.activeDays}/7`,
+    `Reading Homework Sessions: ${metricsSummary.readingSessions}`,
+    `Brushing Sessions: ${metricsSummary.brushSessions} (Morning Routines: ${metricsSummary.morningRoutines}, Hygiene Battles: ${metricsSummary.hygieneBattles})`,
+    `Workouts & Movement: ${metricsSummary.totalMovementSessions} sessions (${metricsSummary.totalMovementMinutes} mins, ${metricsSummary.feverBursts} fever bursts)`,
+    `Learning Games: ${metricsSummary.totalGames} games (${metricsSummary.totalGameStars} stars${metricsSummary.uniqueSubjects.length > 0 ? `, subjects: ${metricsSummary.uniqueSubjects.join(", ")}` : ""})`,
+    `Bedtime Stories: ${metricsSummary.bedtimeStories} | Picture Books Opened: ${metricsSummary.pictureBooksOpened} | Starlight Arcade Sessions: ${metricsSummary.arcadeSessions}`,
+    `Pet Expeditions: ${metricsSummary.totalExpeditions} | Companion Joy: ${metricsSummary.petJoy}% | Companion Hygiene: ${metricsSummary.petHygiene}%`,
+    `Points Earned (7d): ${metricsSummary.pointsEarned} | Streak: ${metricsSummary.streak} days`,
+  ].join("\n");
+
   const prompt = `You are an expert pediatric psychologist and positive reinforcement parenting advisor in Little Hero Adventures.
 Analyze the following household progress:
 Household: "${household}"
+Week: "${weekLabel}"
 Children Overview: ${heroesSummary}
-Total Completed Habits: ${safeNum(data.completedHabitsCount, 0)}
-Pending Approvals: ${safeNum(data.pendingApprovalsCount, 0)}
+Total Completed Habits: ${safeNum(data.completedHabitsCount, metricsSummary.totalChores)}
+Pending Approvals: ${safeNum(data.pendingApprovalsCount, metricsSummary.pendingChores)}
+
+7-Day Activity Metrics:
+${metricsLines}
+
+Ground every insight strictly in these real 7-day counts and each child's saved interests, reading level, and focus habits. Never invent completed activities when counts are zero.
 
 Generate a concise, uplifting Parent Insight report in valid JSON:
 {
