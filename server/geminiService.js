@@ -1,15 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import {
-  getBedtimeRealm,
-  BEDTIME_MORALS,
-  generateFullBedtimeStory,
-  generateProceduralBedtimeStory
-} from '../src/data/bedtimeStoryData.js';
-import { cleanName } from '../shared/storyEngine/safety.js';
-import { buildRequest, generateBedtimeChapter, generateBedtimeStory } from '../shared/storyEngine/engine.js';
-import { makeGeminiGenerate } from '../shared/storyEngine/gemini.js';
 import { logGeminiUsage } from '../shared/storyEngine/geminiUsage.js';
-import { checkPictureWithGemini } from '../shared/storyEngine/picturePose.js';
+import {
+  offlineBedtimeResponse,
+  createPictureCheckHandler,
+  createBedtimeStoryHandler
+} from '../shared/storyEngine/httpHandlers.js';
 import {
   PET_PERSONAS,
   PET_VOICE_MAP,
@@ -19,7 +14,7 @@ import {
 import { logger } from './logger.js';
 import { isRateLimited, getRequestIp } from './requestRateLimit.js';
 
-export { PET_PERSONAS, PET_VOICE_MAP, isRateLimited, getRequestIp };
+export { PET_PERSONAS, PET_VOICE_MAP, isRateLimited, getRequestIp, offlineBedtimeResponse };
 
 let WebSocketServer = null;
 let GoogleGenAI = null;
@@ -823,187 +818,40 @@ export function attachGeminiLiveWebSocket(httpServer, options = {}) {
 }
 
 /**
- * Handle HTTP POST /api/rex/bedtime-story and /api/gemini/bedtime-story
- * Generates structured 3-chapter bedtime story with plot-coherent sceneDescriptor.
+ * POST /api/gemini/picture-check { image: <data URI> } -> { verdict }.
+ * Delegates to shared/storyEngine/httpHandlers.js with lazy @google/genai loading.
  */
-/**
- * What to send when the story route itself failed: an offline chapter for the child who asked (their
- * name, realm, moral and parent controls), never a canned story for someone else. Last resort is the
- * full offline story with the child's cleaned name.
- */
-export async function offlineBedtimeResponse(rawBody, deps = {}) {
-  const body = rawBody && typeof rawBody === 'object' ? rawBody : {};
-  const heroName = cleanName(body.heroName, 'Little Hero');
-  const petName = cleanName(body.petName, 'Rex');
-  const realm = getBedtimeRealm(body.realmId || 'space');
-  const moral = BEDTIME_MORALS.find(m => m.id === body.moralId) || BEDTIME_MORALS[0];
-  const runChapter = typeof deps?.generateChapter === 'function' ? deps.generateChapter : generateBedtimeChapter;
-  const log = deps?.logger || console;
-  try {
-    const request = buildRequest(body, { realm, moral });
-    const asked = body.actNumber !== undefined ? Number(body.actNumber) - 1 : Number(body.chapterIndex);
-    const idx = Number.isInteger(asked) && asked >= 0 && asked <= 3 ? asked : 0;
-    const out = await runChapter({
-      generate: null,
-      request,
-      chapterIndex: idx,
-      bible: body.storyBible || null,
-      previousSummaries: body.previousChapters,
-      proceduralChapter: (i) => generateProceduralBedtimeStory(realm.id, moral.id, request.heroName, petName, request.customWish, i, request.userChoices)
-    });
-    return {
-      success: true, storyId: `story_${Date.now()}`, theme: moral.id, realm: realm.id, realmId: realm.id, realmName: realm.name,
-      moralId: moral.id, heroName: request.heroName, petName, seed: Date.now(),
-      ...out.chapter, storyBible: out.bible, generationSource: 'procedural', generationIssues: out.issues,
-      ledgerCheck: out.ledgerCheck, researchUsed: out.researchUsed, safetyEvents: out.safetyEvents
-    };
-  } catch (err) {
-    log.warn('Bedtime offline chapter generation failed; falling back to full bedtime story', {
-      event: 'bedtime_story_offline_fallback_error',
-      realmId: realm.id,
-      moralId: moral.id,
-      errorMessage: err instanceof Error ? err.message : String(err)
-    });
-    return generateFullBedtimeStory(realm.id, moral.id, heroName, petName);
-  }
-}
-
-/**
- * POST /api/gemini/picture-check { image: <data URI> } -> { verdict }. A vision model looks at one story picture (are the
- * characters standing in a row facing the viewer? is lettering painted in?). `verdict` is null whenever there is nothing
- * to say (no key, bad picture, model trouble; `reason` is a short code, never message text): the app then simply keeps the picture. No picture is stored or logged.
- */
-export async function handlePictureCheckRequest(req, res) {
-  try {
-    if (isRateLimited(`picture-check:${getRequestIp(req)}`, 90, 60_000)) {
-      return res.status(429).json({ error: 'Too many requests, please slow down.', verdict: null });
-    }
+export const handlePictureCheckRequest = createPictureCheckHandler({
+  getClient: async () => {
     if (!(process.env.GEMINI_API_KEY || process.env.VITE_GEMINI_API_KEY)) {
-      return res.json({ verdict: null, reason: 'no-key' });
+      return null;
     }
     const aiClient = await ensureGeminiClient();
-    if (!aiClient || !aiClient._apiKey) return res.json({ verdict: null, reason: 'no-key' });
-    const result = await checkPictureWithGemini(aiClient, req.body?.image, { model: process.env.GEMINI_PICTURE_MODEL || undefined, logger });
-    return res.json(result);
-  } catch (error) {
-    logger.warn('Picture check error', { event: 'picture_check_error', error: String(error?.message || error).slice(0, 300) });
-    return res.json({ verdict: null, reason: 'error' });
-  }
-}
+    return aiClient && aiClient._apiKey ? aiClient : null;
+  },
+  getModel: () => process.env.GEMINI_PICTURE_MODEL || undefined,
+  getLogger: () => logger,
+  isRateLimited,
+  getRequestIp
+});
 
-export async function handleBedtimeStoryRequest(req, res) {
-  try {
-    if (isRateLimited(`bedtime:${getRequestIp(req)}`, 20, 60_000)) {
-      return res.status(429).json({ error: 'Too many requests, please slow down.' });
-    }
-
-    const body = req.body || {};
-    const {
-      realmId = 'space',
-      moralId = 'brave_dark',
-      chapterIndex,
-      actNumber,
-      userChoices = [],
-      recentTitles = [],
-      recentArchetypes = []
-    } = body;
-
-    const realm = getBedtimeRealm(realmId);
-    const moral = BEDTIME_MORALS.find(m => m.id === moralId) || BEDTIME_MORALS[0];
-    const request = buildRequest(body, { realm, moral });
-    const petName = cleanName(body.petName, 'Rex');
+/**
+ * POST /api/rex/bedtime-story and /api/gemini/bedtime-story.
+ * Generates structured 4-chapter bedtime story chapters with plot-coherent sceneDescriptor
+ * via shared/storyEngine/httpHandlers.js with lazy @google/genai loading and body.apiKey support.
+ */
+export const handleBedtimeStoryRequest = createBedtimeStoryHandler({
+  getClient: async (_req, body) => {
     // getGeminiClient() returns a client even with no API key; without a key there is no model, so skip
     // straight to the offline weaver instead of making calls that can only fail.
-    const hasKey = Boolean(body.apiKey || process.env.GEMINI_API_KEY || process.env.VITE_GEMINI_API_KEY);
-    const aiClient = hasKey ? await ensureGeminiClient(body.apiKey) : null;
-    const generate = aiClient && aiClient._apiKey
-      ? makeGeminiGenerate(aiClient, { model: process.env.GEMINI_STORY_MODEL || undefined, logger })
-      : null;
-
-    const proceduralChapter = (idx) => generateProceduralBedtimeStory(
-      realm.id, moral.id, request.heroName, petName, request.customWish, idx, userChoices
-    );
-
-    const envelope = {
-      success: true,
-      storyId: `story_${Date.now()}`,
-      theme: moral.id,
-      realm: realm.id,
-      realmId: realm.id,
-      realmName: realm.name,
-      moralId: moral.id,
-      heroName: request.heroName,
-      petName,
-      seed: Date.now()
-    };
-
-    const reqIdx = actNumber !== undefined ? Number(actNumber) - 1 : (chapterIndex !== undefined ? Number(chapterIndex) : undefined);
-    const common = {
-      generate,
-      request,
-      recentTitles: Array.isArray(recentTitles) ? recentTitles : [],
-      recentArchetypes: Array.isArray(recentArchetypes) ? recentArchetypes : [],
-      proceduralChapter,
-      logger
-    };
-
-    if (reqIdx !== undefined && Number.isInteger(reqIdx) && reqIdx >= 0 && reqIdx <= 3) {
-      const out = await generateBedtimeChapter({
-        ...common,
-        chapterIndex: reqIdx,
-        bible: body.storyBible || null,
-        previousSummaries: body.previousChapters
-      });
-      if (out.source === 'procedural') {
-        logger.warn('Bedtime chapter used procedural fallback', {
-          event: 'bedtime_chapter_procedural_fallback',
-          reason: generate ? 'generation_fallback' : 'no_api_key',
-          realmId: realm.id,
-          moralId: moral.id,
-          chapterIndex: reqIdx,
-          issues: out.issues
-        });
-      }
-      return res.json({
-        ...envelope,
-        ...out.chapter,
-        storyBible: out.bible,
-        generationSource: out.source,
-        generationIssues: out.issues,
-        ledgerCheck: out.ledgerCheck,
-        researchUsed: out.researchUsed,
-        safetyEvents: out.safetyEvents
-      });
-    }
-
-    const story = await generateBedtimeStory(common);
-    const proceduralChapters = Array.isArray(story.sources)
-      ? story.sources.filter(source => source === 'procedural').length
-      : 0;
-    if (proceduralChapters > 0) {
-      logger.warn('Bedtime full story used procedural fallback', {
-        event: 'bedtime_full_story_procedural_fallback',
-        reason: generate ? 'generation_fallback' : 'no_api_key',
-        realmId: realm.id,
-        moralId: moral.id,
-        proceduralChapters,
-        totalChapters: Array.isArray(story.sources) ? story.sources.length : 0,
-        sources: story.sources
-      });
-    }
-    return res.json({
-      ...envelope,
-      title: story.bible.title,
-      archetypeId: story.bible.archetypeId,
-      storyBible: story.bible,
-      generationSources: story.sources,
-      ledgerCheck: story.ledgerCheck,
-      researchUsed: story.researchUsed,
-      safetyEvents: story.safetyEvents,
-      chapters: story.chapters
-    });
-  } catch (error) {
-    logger.error('Server Bedtime Story error', { event: 'bedtime_story_error', error: String(error?.message || error).slice(0, 300) });
-    return res.json(await offlineBedtimeResponse(req.body));
-  }
-}
+    const hasKey = Boolean(body?.apiKey || process.env.GEMINI_API_KEY || process.env.VITE_GEMINI_API_KEY);
+    if (!hasKey) return null;
+    const aiClient = await ensureGeminiClient(body?.apiKey);
+    return aiClient && aiClient._apiKey ? aiClient : null;
+  },
+  getModel: () => process.env.GEMINI_STORY_MODEL || undefined,
+  getLogger: () => logger,
+  offlineResponse: offlineBedtimeResponse,
+  isRateLimited,
+  getRequestIp
+});

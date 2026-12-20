@@ -187,6 +187,7 @@ class AIVisionChoreService {
 
       console.log('🌐 Syncing ' + queue.length + ' offline chore proofs...');
       const remaining = [];
+      const throttledHeroes = new Set();
 
       let cloudFunctionsService;
       try {
@@ -197,15 +198,24 @@ class AIVisionChoreService {
         return;
       }
       for (const item of queue) {
+        const heroKey = String(item.heroId || item.heroName || '').trim();
+        if (heroKey && throttledHeroes.has(heroKey)) {
+          remaining.push(item);
+          continue;
+        }
+
         try {
           await cloudFunctionsService.verifyChoreSubmission({
             heroId: item.heroId || item.heroName,
             taskId: item.taskId,
             taskTitle: item.taskTitle,
             childAge: item.childAge,
-            evidenceImageBase64: item.photoUrl.split(',')[1] || item.photoUrl
+            evidenceImageBase64: item.photoUrl?.split(',')[1] || item.photoUrl
           });
-        } catch {
+        } catch (err) {
+          if (heroKey && (err?.code === 'resource-exhausted' || err?.code === 'functions/resource-exhausted')) {
+            throttledHeroes.add(heroKey);
+          }
           remaining.push(item);
         }
       }
