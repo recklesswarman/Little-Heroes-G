@@ -8,7 +8,7 @@
  *    and closed modal chunks do NOT appear in the main entry chunk.
  * 3. Deferred Firebase SDKs are split into independently cacheable chunks via manualChunks.
  * 4. Lazy getters (getFirebaseStorage, getFirebaseFunctions), cloudBootstrap, modalRegistry,
- *    1200ms isAuthReady timeout, vite:preloadError recovery, and window proxies remain intact.
+ *    OAuth redirect pending check, vite:preloadError recovery, and window proxies remain intact.
  */
 
 import assert from 'node:assert/strict';
@@ -194,7 +194,7 @@ await test('src/config/firebase.js loads storage and functions lazily via async 
   assert.ok(src.includes('async function getFirebaseFunctions('), 'exports getFirebaseFunctions');
 });
 
-await test('src/main.js preserves two-stage bootstrap, 1200ms auth gate, preload recovery, and lazy window proxies', () => {
+await test('src/main.js preserves two-stage bootstrap, OAuth redirect check, preload recovery, and lazy window proxies', () => {
   const main = readFileSync(path.join(ROOT, 'src/main.js'), 'utf8');
   assert.ok(!/^import [^;]*from '\.\/config\/firebase\.js'/m.test(main), 'no static config/firebase import in main.js');
   assert.ok(!/^import [^;]*from '\.\/services\/firestoreSyncService\.js'/m.test(main), 'no static firestoreSyncService import');
@@ -203,7 +203,7 @@ await test('src/main.js preserves two-stage bootstrap, 1200ms auth gate, preload
   assert.ok(!/^import [^;]*from '\.\/services\/geminiLiveService\.js'/m.test(main), 'no static geminiLiveService import');
   assert.ok(!/^import [^;]*from '\.\/services\/rexCompanionEngine\.js'/m.test(main), 'no static rexCompanionEngine import');
   assert.ok(main.includes('bootstrapCloudServices()'), 'invokes Stage-2 cloud bootstrap');
-  assert.ok(main.includes('1200'), 'preserves 1200ms auth readiness safety timeout');
+  assert.ok(main.includes('isOAuthRedirectPending()'), 'gates sign-in progress strictly on active OAuth redirect');
   assert.ok(main.includes('window.firebaseStorage = new Proxy('), 'exposes lazy window.firebaseStorage proxy');
   assert.ok(main.includes('window.talkToRex = async'), 'exposes lazy window.talkToRex helper');
   assert.ok(main.includes("'vite:preloadError'"), 'preserves Vite preload recovery');

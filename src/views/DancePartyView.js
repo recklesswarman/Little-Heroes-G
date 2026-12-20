@@ -16,8 +16,11 @@ import { renderDance3DViewer, initDance3DViewer, getActiveDance3DInstance } from
 import { registerActiveCanvas } from '../utils/activeViewCanvasRegistry.js';
 import { store } from '../state/store.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
+import { COINS } from '../utils/userCopy.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
 import { PETS_DATABASE } from '../data/petsData.js';
+import { customPetsForHero } from '../state/customPets.js';
+import { sanitizeAvatarUrl, sanitizeHexColor } from '../state/petProfileResolver.js';
 import { MOVEMENT_ROUTINES, getMovementRoutine } from '../data/movementRoutinesData.js';
 import { movementSynth } from '../audio/movementAudioSynthesizer.js';
 import { Sound } from '../audio/sfx.js';
@@ -99,6 +102,7 @@ export function getPetDisplayAvatar(pet) {
 // State Machine for Movement Hub & Mini-Games
 // -------------------------------------------------------------
 let arcadeMode = 'hub'; // 'hub', 'movement_session', 'treat_catch', 'memory_match', 'disco_party', 'color_dash', 'echo_match'
+let openParentTipId = null;
 let sessionHeroId = null;
 let memoryMismatchTimeout = null;
 
@@ -313,22 +317,50 @@ export function renderDancePartyView() {
         </div>
 
         <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-          ${MOVEMENT_ROUTINES.map((routine) => `
-            <div class="tactile-card bg-surface-container rounded-3xl p-5 border-3 ${routine.accentBg} flex flex-col justify-between gap-4 shadow-md hover:scale-[1.01] transition-transform">
+          ${MOVEMENT_ROUTINES.map((routine) => {
+            const isTipOpen = openParentTipId === routine.id;
+            const kidCopy = routine.kidDesc || routine.pediatricDesc;
+            return `
+            <div class="relative tactile-card bg-surface-container rounded-3xl p-5 border-3 ${routine.accentBg} flex flex-col justify-between gap-4 shadow-md hover:scale-[1.01] transition-transform">
               
               <div class="flex items-start gap-4">
                 <div class="w-16 h-16 rounded-2xl flex items-center justify-center text-3xl shadow-inner border-2 border-surface-container-highest shrink-0" style="background-color: ${routine.color}25; color: ${routine.color};">
                   ${renderIcon(routine.icon, { className: 'text-3xl', filled: true })}
                 </div>
-                <div class="flex flex-col">
-                  <div class="flex items-center gap-2">
-                    <span class="text-[10px] font-black uppercase px-2 py-0.5 rounded-md ${routine.color === '#8e44ad' ? 'text-white' : 'text-slate-950'} font-headline" style="background-color: ${routine.color};">${routine.badge}</span>
-                    <span class="text-[10px] font-bold text-on-surface-variant">• ${routineDifficulty.totalSec}s</span>
+                <div class="flex flex-col flex-1 min-w-0">
+                  <div class="flex items-center justify-between gap-2 flex-wrap">
+                    <div class="flex items-center gap-2">
+                      <span class="text-[10px] font-black uppercase px-2 py-0.5 rounded-md ${routine.color === '#8e44ad' ? 'text-white' : 'text-slate-950'} font-headline" style="background-color: ${routine.color};">${routine.badge}</span>
+                      <span class="text-[10px] font-bold text-on-surface-variant">• ${routineDifficulty.totalSec}s</span>
+                    </div>
+                    <button
+                      type="button"
+                      data-parent-tip-toggle="${routine.id}"
+                      aria-expanded="${isTipOpen ? 'true' : 'false'}"
+                      aria-controls="parent-tip-${routine.id}"
+                      class="parent-tip-toggle-btn inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-surface-container-high/90 hover:bg-surface-bright border border-surface-container-highest text-[11px] font-semibold text-on-surface-variant hover:text-inverse-surface transition-colors shrink-0"
+                    >
+                      ${renderIcon('info', { className: 'text-[13px]' })}
+                      <span>Parent tip</span>
+                    </button>
                   </div>
                   <h3 class="font-headline text-lg font-black text-inverse-surface leading-tight mt-1">${routine.title}</h3>
-                  <p class="text-xs text-on-surface-variant mt-1 line-clamp-2">${routine.pediatricDesc}</p>
+                  <p class="text-xs text-on-surface-variant mt-1 leading-relaxed">${escapeHtml(kidCopy)}</p>
                 </div>
               </div>
+
+              ${isTipOpen ? `
+                <div id="parent-tip-${routine.id}" role="region" aria-label="Parent tip for ${escapeHtml(routine.title)}" class="bg-surface-container-high/95 border border-primary/40 rounded-2xl p-3 text-left flex flex-col gap-1 shadow-md animate-fade-in">
+                  <div class="flex items-center justify-between gap-2">
+                    <span class="text-[10px] font-black uppercase tracking-wider text-primary flex items-center gap-1">
+                      ${renderIcon('info', { className: 'text-xs' })}
+                      Parent Tip · ${escapeHtml(routine.pediatricMarker)}
+                    </span>
+                    <button type="button" data-parent-tip-close="${routine.id}" aria-label="Close parent tip" class="text-on-surface-variant hover:text-inverse-surface text-xs font-black px-1.5 py-0.5 rounded-lg">✕</button>
+                  </div>
+                  <p class="text-[11px] text-on-surface-variant leading-relaxed">${escapeHtml(routine.pediatricDesc)}</p>
+                </div>
+              ` : ''}
 
               <!-- Pose Preview Icons -->
               <div class="flex items-center gap-2 bg-surface-container-low/70 px-3 py-2 rounded-2xl border border-surface-container-highest">
@@ -355,7 +387,8 @@ export function renderDancePartyView() {
               </div>
 
             </div>
-          `).join('')}
+          `;
+          }).join('')}
         </div>
       </section>
 
@@ -558,7 +591,7 @@ function renderMovementSession(hero, activePet, petAvatarUrl, petName) {
           <div class="grid grid-cols-3 gap-3">
             <div class="bg-surface-container-high p-3 rounded-2xl border border-surface-container-highest flex flex-col items-center">
               <span class="text-2xl">🪙</span>
-              <span class="font-headline text-base font-black text-secondary mt-1">+40 Tokens</span>
+              <span class="font-headline text-base font-black text-secondary mt-1">+40 ${COINS}</span>
               <span class="text-[10px] text-on-surface-variant">Coins Earned</span>
             </div>
             <div class="bg-surface-container-high p-3 rounded-2xl border border-surface-container-highest flex flex-col items-center">
@@ -847,6 +880,31 @@ function renderTreatCatchGame(hero, activePet, petAvatarUrl, petName) {
 // -------------------------------------------------------------
 // SUB-VIEW 2: HERO MEMORY MATCH GAME
 // -------------------------------------------------------------
+export function renderMemoryMatchCard(card, idx, isFlipped) {
+  const safeName = escapeHtml(card.name || 'Companion');
+  const safeImg = card.img ? sanitizeAvatarUrl(card.img) : '';
+  const safeEmoji = escapeHtml(card.emoji || '🐾');
+  const safeColor = sanitizeHexColor(card.color, '#2ecc71');
+  return `
+    <button data-memory-card-idx="${idx}" class="memory-card-btn h-24 sm:h-28 rounded-2xl border-3 ${
+      isFlipped
+        ? 'bg-surface-container-high border-secondary shadow-lg'
+        : 'bg-surface-container border-surface-container-highest text-2xl text-primary font-black hover:border-primary/50'
+    } flex flex-col items-center justify-center p-1.5 shadow-md active:scale-95 transition-all overflow-hidden">
+      ${isFlipped ? `
+        ${safeImg ? `
+          <img src="${escapeHtml(safeImg)}" alt="${safeName}" class="w-12 h-12 sm:w-14 sm:h-14 object-contain filter drop-shadow-sm animate-fade-in" loading="lazy">
+        ` : `
+          <span class="w-12 h-12 sm:w-14 sm:h-14 rounded-full flex items-center justify-center text-2xl sm:text-3xl shadow-sm animate-fade-in" style="background-color: ${safeColor};" aria-hidden="true">${safeEmoji}</span>
+        `}
+        <span class="text-[10px] font-black text-on-surface truncate mt-1 max-w-[70px]">${safeName}</span>
+      ` : `
+        <span class="text-2xl opacity-70">🐾</span>
+      `}
+    </button>
+  `;
+}
+
 function renderMemoryMatchGame(hero, activePet, petAvatarUrl, petName) {
   return `
     <div class="max-w-2xl mx-auto px-4 pt-4 pb-28 flex flex-col gap-5 animate-fade-in select-none">
@@ -874,20 +932,7 @@ function renderMemoryMatchGame(hero, activePet, petAvatarUrl, petName) {
         <div class="grid grid-cols-4 gap-3 w-full max-w-md my-2">
           ${memoryCards.map((card, idx) => {
             const isFlipped = flippedCardIdxs.includes(idx) || matchedCardIds.includes(card.id);
-            return `
-              <button data-memory-card-idx="${idx}" class="memory-card-btn h-24 sm:h-28 rounded-2xl border-3 ${
-                isFlipped 
-                  ? 'bg-surface-container-high border-secondary shadow-lg' 
-                  : 'bg-surface-container border-surface-container-highest text-2xl text-primary font-black hover:border-primary/50'
-              } flex flex-col items-center justify-center p-1.5 shadow-md active:scale-95 transition-all overflow-hidden">
-                ${isFlipped ? `
-                  <img src="${card.img}" alt="${card.name}" class="w-12 h-12 sm:w-14 sm:h-14 object-contain filter drop-shadow-sm animate-fade-in" loading="lazy">
-                  <span class="text-[10px] font-black text-on-surface truncate mt-1 max-w-[70px]">${card.name}</span>
-                ` : `
-                  <span class="text-2xl opacity-70">🐾</span>
-                `}
-              </button>
-            `;
+            return renderMemoryMatchCard(card, idx, isFlipped);
           }).join('')}
         </div>
 
@@ -1115,9 +1160,27 @@ export function attachDancePartyEvents() {
     backDashBtn.addEventListener('click', () => {
       cleanupMovementSession();
       cleanupTimers();
+      openParentTipId = null;
       store.setView('dashboard');
     });
   }
+
+  // Parent tip disclosure toggles on guided movement cards
+  document.querySelectorAll('[data-parent-tip-toggle]').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const id = btn.getAttribute('data-parent-tip-toggle');
+      openParentTipId = openParentTipId === id ? null : id;
+      store.notify();
+    });
+  });
+  document.querySelectorAll('[data-parent-tip-close]').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      openParentTipId = null;
+      store.notify();
+    });
+  });
 
   // Navigation Back to Movement Hub
   const exitToHubBtn = document.getElementById('game-exit-to-hub-btn');
@@ -1885,6 +1948,7 @@ export function abandonDancePartyIfRunning() {
   cleanupTimers();
   closeActiveArcadeGame();
   arcadeMode = 'hub';
+  openParentTipId = null;
   sessionHeroId = null;
   activeRoutine = null;
   currentPoseIdx = 0;
@@ -1975,32 +2039,51 @@ function startTreatTimer(hero) {
       Sound.fanfare();
       confetti({ particleCount: 80, spread: 70, origin: { y: 0.6 } });
       const coinsWon = Math.max(10, Math.floor(treatScore / 2));
-      store.awardDancePartyRewards(coinsWon, 'treat_catcher', lockedHeroId);
-      const currentPet = store.getActivePet();
-      if (currentPet) {
-        store.addPetTrainingXp(currentPet.id, 25, false, lockedHeroId);
-      }
-      store.saveState();
-      if (isToddlerHero(hero)) {
-        voicePrompts.speak('Great job feeding your pet!');
-      }
-      store.notify();
+      store.batch(() => {
+        store.awardDancePartyRewards(coinsWon, 'treat_catcher', lockedHeroId);
+        const currentPet = store.getActivePet();
+        if (currentPet) {
+          store.addPetTrainingXp(currentPet.id, 25, false, lockedHeroId);
+        }
+        store.saveState();
+        if (isToddlerHero(hero)) {
+          voicePrompts.speak('Great job feeding your pet!');
+        }
+        store.notify();
+      });
     }
   }, 1000);
 }
 
-function initMemoryGame(hero) {
-  sessionHeroId = hero?.id || store.getState().selectedHero?.id || null;
-  const pairs = MEMORY_DIFFICULTY[getDifficultyTier(hero)].pairs;
+export function getMemoryMatchCards() {
+  return memoryCards;
+}
+
+export function buildMemoryMatchPool(hero) {
+  const activeHero = hero || store.getState().selectedHero || null;
+  const eligibleCustomPets = customPetsForHero(store.getState().customPets, activeHero);
+  return [...PETS_DATABASE, ...eligibleCustomPets];
+}
+
+export function initMemoryGame(hero) {
+  const activeHero = hero || store.getState().selectedHero || null;
+  sessionHeroId = activeHero?.id || null;
+  const pairs = MEMORY_DIFFICULTY[getDifficultyTier(activeHero)].pairs;
   memoryPairsTarget = pairs;
-  const shuffledPets = [...PETS_DATABASE].sort(() => Math.random() - 0.5).slice(0, pairs);
+  const petPool = buildMemoryMatchPool(activeHero);
+  const shuffledPets = [...petPool].sort(() => Math.random() - 0.5).slice(0, pairs);
   const deck = [];
   shuffledPets.forEach((pet) => {
+    const img = pet.isCustom
+      ? sanitizeAvatarUrl(pet.avatar)
+      : safeImageUrl(pet.avatar || `assets/pets/${pet.key || 'rex'}.webp`, `assets/pets/${pet.key || 'rex'}.webp`);
     const cardData = {
       id: pet.id,
       name: pet.name,
-      img: pet.avatar || `assets/pets/${pet.key || 'rex'}.webp`,
-      emoji: pet.emoji || '🐾'
+      img,
+      emoji: pet.emoji || '🐾',
+      color: sanitizeHexColor(pet.color || pet.primaryColor, '#2ecc71'),
+      isCustom: Boolean(pet.isCustom)
     };
     deck.push(cardData);
     deck.push({ ...cardData });
@@ -2009,7 +2092,7 @@ function initMemoryGame(hero) {
   flippedCardIdxs = [];
   matchedCardIds = [];
   memoryWon = false;
-  if (isToddlerHero(hero)) {
+  if (isToddlerHero(activeHero)) {
     voicePrompts.speak('Flip two cards to find a matching pair!');
   }
 }
@@ -2037,15 +2120,17 @@ function handleMemoryCardClick(idx, hero) {
         memoryWon = true;
         Sound.fanfare();
         confetti({ particleCount: 80, spread: 70, origin: { y: 0.6 } });
-        store.awardDancePartyRewards(25, 'memory_match', lockedHeroId);
-        const currentPet = store.getActivePet();
-        if (currentPet) {
-          store.addPetTrainingXp(currentPet.id, 25, false, lockedHeroId);
-        }
-        store.saveState();
-        if (isToddlerHero(hero)) {
-          voicePrompts.speak('Wonderful! You found all the pairs!');
-        }
+        store.batch(() => {
+          store.awardDancePartyRewards(25, 'memory_match', lockedHeroId);
+          const currentPet = store.getActivePet();
+          if (currentPet) {
+            store.addPetTrainingXp(currentPet.id, 25, false, lockedHeroId);
+          }
+          store.saveState();
+          if (isToddlerHero(hero)) {
+            voicePrompts.speak('Wonderful! You found all the pairs!');
+          }
+        });
       } else if (isToddlerHero(hero)) {
         voicePrompts.speak('Great match! Keep going!');
       }
@@ -2341,14 +2426,16 @@ function finishDiscoChallenge(hero) {
   discoChallengeWon = true;
   Sound.fanfare();
   confetti({ particleCount: 100, spread: 80, origin: { y: 0.6 } });
-  store.awardDancePartyRewards(30, 'disco_challenge', lockedHeroId);
-  const currentPet = store.getActivePet();
-  if (currentPet) {
-    store.addPetTrainingXp(currentPet.id, 30, false, lockedHeroId);
-  }
-  store.saveState();
-  if (isToddlerHero(hero)) {
-    voicePrompts.speak('Amazing dancing! You did it!');
-  }
-  store.notify();
+  store.batch(() => {
+    store.awardDancePartyRewards(30, 'disco_challenge', lockedHeroId);
+    const currentPet = store.getActivePet();
+    if (currentPet) {
+      store.addPetTrainingXp(currentPet.id, 30, false, lockedHeroId);
+    }
+    store.saveState();
+    if (isToddlerHero(hero)) {
+      voicePrompts.speak('Amazing dancing! You did it!');
+    }
+    store.notify();
+  });
 }
