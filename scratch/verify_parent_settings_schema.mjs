@@ -94,25 +94,31 @@ await check('getCompanionRules reads through the schema', async () => {
   expect(r.tone === 'focused' && r.bedtimeHour === 21 && r.companionEnabled === true && r.maxDailyTurns === 30, JSON.stringify(r));
 });
 
-await check('each section of Safety & Sliders renders its own controls', async () => {
-  const expectBySection = {
-    security: ['parent-setting-pin-input'],
-    kids: ['kid-diff-btn'],
-    rex: ['admin-companion-enabled-toggle', 'admin-rex-autolisten-toggle', 'companion-tone-btn', 'companion-turns-btn', 'companion-focus-tag-btn', 'companion-bedtime-btn', 'admin-restricted-topics-input', 'rex-voice-select-btn', 'admin-test-rex-voice-btn'],
-    routines: ['ar-duration-btn', 'motion-sensitivity-btn', 'admin-battle-video-enabled-toggle', 'battle-video-delay-btn', 'companion-phrases-section'],
-    maintenance: ['admin-settings-clear-pending-btn', 'credits-section']
-  };
+await check('each domain-owned settings panel renders its own controls without third-level tabs', async () => {
   const ctx = { heroes: store.getState().heroes, settings: store.getState().parentSettings };
-  for (const [section, needles] of Object.entries(expectBySection)) {
-    panel.setActiveSettingsSection(section);
-    const html = panel.renderSettingsTab(ctx);
-    expect(html.includes(`data-settings-section-panel="${section}"`), `${section}: panel not marked`);
-    for (const n of needles) expect(html.includes(n), `${section}: ${n} missing`);
-  }
-  panel.setActiveSettingsSection('security');
-  const sec = panel.renderSettingsTab(ctx);
+  const sec = panel.renderSecuritySection(ctx);
+  expect(sec.includes('parent-setting-pin-input'), 'security: parent-setting-pin-input missing');
   expect(!sec.includes('companion-tone-btn'), 'Security section also drew Rex controls');
-  expect(!sec.includes('admin-edit-kid-btn'), 'duplicate kid Edit button is back');
+  expect(!sec.includes('settings-section-tabs'), 'third-level settings-section-tabs must not render');
+
+  const kidControls = (ctx.heroes || []).map((h) => panel.renderKidLearningControls(h)).join('');
+  expect(kidControls.includes('kid-diff-btn'), 'kids: kid-diff-btn missing');
+
+  const rex = panel.renderRexSection(ctx);
+  for (const n of ['admin-companion-enabled-toggle', 'admin-rex-autolisten-toggle', 'companion-tone-btn', 'companion-turns-btn', 'companion-focus-tag-btn', 'companion-bedtime-btn', 'rex-open-story-controls-btn', 'rex-voice-select-btn', 'admin-test-rex-voice-btn', 'companion-phrases-section']) {
+    expect(rex.includes(n), `rex: ${n} missing`);
+  }
+  expect(!rex.includes('admin-restricted-topics-input'), 'rex: duplicate blocked topics input must be removed');
+
+  const routines = panel.renderDentalRoutinesSection(ctx);
+  for (const n of ['ar-duration-btn', 'motion-sensitivity-btn', 'admin-battle-video-enabled-toggle', 'battle-video-delay-btn', 'hygiene-reminder-toggle-btn']) {
+    expect(routines.includes(n), `routines: ${n} missing`);
+  }
+
+  const drawer = panel.renderAppDeviceDrawer({ isOpen: true });
+  for (const n of ['admin-settings-clear-pending-btn', 'parent-reload-latest-btn', 'parent-fridge-mode-btn', 'developer-preview-section', 'parent-simulate-battle-btn', 'credits-section']) {
+    expect(drawer.includes(n), `app-device-drawer: ${n} missing`);
+  }
 });
 
 await check('schema buttons show the saved choice and keep numbers as numbers', async () => {
@@ -144,13 +150,12 @@ await check('Rex rule changes reach the server copy once per burst of taps', asy
 });
 
 await check('every unlock opens the Parent Panel on the Action Inbox', async () => {
-  portal.setActiveAdminTab('settings');
+  portal.setActiveAdminTab('security');
   store.unlockParentSession(Date.now() + 60000);
   const html = portal.renderParentPortalView();
-  expect(/data-admin-tab="approvals"[^>]*aria-selected="true"|aria-selected="true"[^>]*data-admin-tab="approvals"/.test(html)
-    || /admin-tab-btn[^"]*bg-primary[^>]*data-admin-tab="approvals"|data-admin-tab="approvals"[^>]*bg-primary/.test(html)
-    || !html.includes('data-settings-section-panel'), 'panel did not open on the Action Inbox');
-  expect(!html.includes('data-settings-section-panel'), 'settings tab still showing after unlock');
+  expect(/data-admin-tab="approvals"[^>]*aria-current="page"|aria-current="page"[^>]*data-admin-tab="approvals"/.test(html)
+    || !html.includes('id="security-access-section"'), 'panel did not open on the Action Inbox');
+  expect(!html.includes('id="security-access-section"'), 'security tab still showing after unlock');
   store.lockParentSession();
 });
 

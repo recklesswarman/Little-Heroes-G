@@ -32,7 +32,6 @@ async function run() {
   const { resolveBedtimeNarratorPetId } = await import('../src/services/bedtimeStoryService.js');
   const { PETS_DATABASE } = await import('../src/data/petsData.js');
   const { renderParentPortalView, setActiveAdminTab } = await import('../src/views/ParentPortalView.js');
-  const { setActiveSettingsSection } = await import('../src/views/SettingsTabPanel.js');
 
   store.state.selectedHero = { id: 'hero_voice_test', name: 'Test Hero', activePetId: '1', bedtimeHistory: [] };
   store.state.heroes = [store.state.selectedHero];
@@ -67,9 +66,8 @@ async function run() {
     assert.strictEqual(resolveBedtimeNarratorPetId('raptor'), 'raptor');
   });
 
-  check('Parent Portal settings tab renders a selectable voice option for all 24 companion pets plus the default', () => {
-    setActiveAdminTab('settings');
-    setActiveSettingsSection('routines');
+  check('Parent Portal Story Controls tab renders a selectable voice option for all 24 companion pets plus the default', () => {
+    setActiveAdminTab('story');
     const html = renderParentPortalView();
     assert.ok(html.includes('Bedtime Storybook Narrator Voice'), 'Section heading must render');
     const optionCount = (html.match(/data-bedtime-voice-pet-id/g) || []).length;

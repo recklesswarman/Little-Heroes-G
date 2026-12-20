@@ -56,7 +56,17 @@ import {
 } from '../components/HeroPersonalizationPanel.js';
 import { preserveScrollPosition as preserveScrollBarPosition } from '../utils/scrollPreserve.js';
 import { PETS_DATABASE } from '../data/petsData.js';
-import { renderSettingsTab, bindSettingsTab, scheduleRexRulesSync, describeLastSeen } from './SettingsTabPanel.js';
+import {
+  renderSecuritySection,
+  renderRexSection,
+  renderKidLearningControls,
+  renderCommonCoreMasterySection,
+  renderDentalRoutinesSection,
+  renderAppDeviceDrawer,
+  bindSettingsTab,
+  scheduleRexRulesSync,
+  describeLastSeen
+} from './SettingsTabPanel.js';
 import { renderStoryControlsTab, bindStoryControlsTab, storyLooksToRedraw, checkStoryLooks } from './StoryControlsPanel.js';
 
 import { renderMealPlannerTab, bindMealPlannerTab } from './MealPlannerPanel.js';
@@ -164,8 +174,10 @@ const LEGACY_TAB_MAP = {
   pricing: { domain: 'rewards', subTab: 'pricing' },
   safety: { domain: 'safety', subTab: 'screentime' },
   screentime: { domain: 'safety', subTab: 'screentime' },
-  settings: { domain: 'safety', subTab: 'settings' },
+  rex: { domain: 'safety', subTab: 'rex' },
   story: { domain: 'safety', subTab: 'story' },
+  security: { domain: 'safety', subTab: 'security' },
+  settings: { domain: 'safety', subTab: 'security' },
   insights: { domain: 'insights', subTab: 'analytics' },
   analytics: { domain: 'insights', subTab: 'analytics' },
   reports: { domain: 'insights', subTab: 'reports' },
@@ -173,12 +185,16 @@ const LEGACY_TAB_MAP = {
 };
 
 let activeAdminDomain = 'inbox'; // inbox, family, rewards, safety, insights
-let activeAdminTab = 'approvals'; // active sub-tab id (approvals, kids, tasks, meals, rewards, pricing, screentime, settings, story, analytics, reports, or legacy studio)
+let activeAdminTab = 'approvals'; // active sub-tab id (approvals, kids, tasks, meals, rewards, pricing, screentime, rex, story, security, analytics, reports, or legacy studio)
 let isCurrencyPolicyOpen = false;
+let isAppDeviceDrawerOpen = false;
 let editingCompanionPhraseId = null;
 let isHouseholdDevicesExpanded = false;
 let newTaskHeroIds = [];
 let activeTaskFilterHeroId = 'all';
+export function setAppDeviceDrawerOpen(open) {
+  isAppDeviceDrawerOpen = Boolean(open);
+}
 export function setActiveAdminTab(tab) {
   const mapped = LEGACY_TAB_MAP[tab];
   if (mapped) {
@@ -222,6 +238,7 @@ function computeNextTaskHeroSelection(currentIds, clickedHeroId, allHeroIds) {
 if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
   window.addEventListener('parent-panel-unlocked', () => {
     setActiveAdminTab('approvals');
+    isAppDeviceDrawerOpen = false;
     newTaskHeroIds = [];
     activeTaskFilterHeroId = 'all';
   });
@@ -602,8 +619,9 @@ export function renderParentPortalView() {
     ],
     safety: [
       { id: 'screentime', label: 'Screen Time & Bedtime', icon: 'schedule', count: 0 },
-      { id: 'settings', label: 'Safety, Rex & Troubleshooting', icon: 'tune', count: 0 },
-      { id: 'story', label: 'Story Controls', icon: 'auto_stories', count: storyLooksToRedraw(heroes).length }
+      { id: 'rex', label: 'Rex Companion', icon: 'tune', count: 0 },
+      { id: 'story', label: 'Story Controls', icon: 'auto_stories', count: storyLooksToRedraw(heroes).length },
+      { id: 'security', label: 'Security & Access', icon: 'lock', count: 0 }
     ],
     insights: [
       { id: 'analytics', label: 'Analytics & Ledger', icon: 'monitoring', count: 0 },
@@ -632,6 +650,10 @@ export function renderParentPortalView() {
 
         <!-- Header Action Buttons -->
         <div class="flex items-center gap-2.5 flex-wrap">
+          <button id="admin-app-device-btn" type="button" aria-haspopup="dialog" aria-expanded="${isAppDeviceDrawerOpen ? 'true' : 'false'}" class="bg-surface-container hover:bg-surface-bright text-inverse-surface border border-surface-container-highest font-headline text-xs font-black px-3.5 py-2.5 rounded-full flex items-center gap-1.5 active:scale-95 shadow-xs min-h-[44px] transition-colors">
+            ${renderIcon('settings', { className: 'text-base text-on-surface-variant' })}
+            <span>App &amp; Device</span>
+          </button>
           <button id="admin-open-studio-header-btn" type="button" class="bg-surface-container hover:bg-surface-bright text-inverse-surface border border-surface-container-highest font-headline text-xs font-black px-4 py-2.5 rounded-full flex items-center gap-1.5 active:scale-95 shadow-xs min-h-[44px] transition-colors">
             ${renderIcon('auto_awesome', { className: 'text-base text-secondary' })}
             <span>Open 3D Studio</span>
@@ -1662,7 +1684,7 @@ export function renderParentPortalView() {
           </div>
 
           <!-- Kids Grid -->
-          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+          <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
             ${heroes.map(h => {
               const isActiveHero = state.selectedHero.id === h.id;
               const kidDiff = h.gameDifficulty || 'medium';
@@ -1709,6 +1731,9 @@ export function renderParentPortalView() {
                       <span>${escapeHtml(h.points || 0)} Points</span>
                     </div>
                   </div>
+
+                  <!-- Per-Child Learning Difficulty, Auto-Adaptive Mode & Easy Font -->
+                  ${renderKidLearningControls(h)}
 
                   <!-- Bottom: Actions -->
                   <div class="pt-2 border-t border-surface-container-highest flex items-center justify-between gap-2">
@@ -2235,6 +2260,9 @@ export function renderParentPortalView() {
             </div>
           </div>`;
           })()}
+
+          <!-- Dental Routine Settings (Toothbrush Battle, Auto-Timers & Floss/Mouthwash Reminders) -->
+          ${renderDentalRoutinesSection({ heroes, settings })}
         </section>
       `
           : ''
@@ -2574,6 +2602,9 @@ export function renderParentPortalView() {
 
           <!-- Apache ECharts Data Visualizations -->
           ${renderAnalyticsChartsSection(selectedAnalyticsKidId, selectedAnalyticsTimeframe)}
+
+          <!-- 35-Standard Common Core Academic Mastery Breakdown -->
+          ${renderCommonCoreMasterySection({ heroes, selectedKidId: selectedAnalyticsKidId })}
 
           <!-- Embedded AI "Chat with Your Data" Assistant Panel -->
           <div id="parent-data-chat-panel" class="bg-surface-container rounded-3xl p-5 sm:p-6 border-2 border-primary/40 card-shadow flex flex-col gap-4">
@@ -2943,21 +2974,29 @@ export function renderParentPortalView() {
       <!-- TAB: Meal Planner (school breakfast/lunch + family meals, MealPlannerPanel.js) -->
       ${activeAdminTab === 'meals' ? renderMealPlannerTab() : ''}
 
-      <!-- TAB 7: Sliders & Settings -->
+      <!-- TAB: Rex Companion (Voice Persona, Chat Rules, Companion Phrases) -->
       ${
-        activeAdminTab === 'settings'
-          ? renderSettingsTab({ heroes, settings, editingCompanionPhraseId, enrolledPasskeys, enrolledPasskeysLoading, passkeyActionFeedback })
+        activeAdminTab === 'rex'
+          ? renderRexSection({ heroes, settings, editingCompanionPhraseId })
+          : ''
+      }
+
+      <!-- TAB: Security & Access (Passkeys, Parent PIN Gate, Joined Household Devices) -->
+      ${
+        activeAdminTab === 'security'
+          ? renderSecuritySection({ settings, enrolledPasskeys, enrolledPasskeysLoading, passkeyActionFeedback })
           : ''
       }
 
       </div>
 
-      <!-- Modals for Kids & Household Management -->
+      <!-- Modals & Utility Drawers -->
       ${renderAddKidModal()}
       ${renderEditKidModal()}
       ${renderDeleteKidModal()}
       ${renderNewHouseholdModal()}
       ${renderAddParentModal()}
+      ${renderAppDeviceDrawer({ isOpen: isAppDeviceDrawerOpen })}
       ${renderPhotoProofZoomModal()}
 
     </div>
@@ -3541,6 +3580,61 @@ export function attachParentPortalListeners() {
     if (typeof window.forceAppHardRefresh === 'function') window.forceAppHardRefresh();
     else window.location.reload();
   });
+  const appDeviceBtn = document.getElementById('admin-app-device-btn');
+  if (appDeviceBtn) {
+    appDeviceBtn.addEventListener('click', () => {
+      isAppDeviceDrawerOpen = !isAppDeviceDrawerOpen;
+      Sound.click();
+      store.notify();
+      if (isAppDeviceDrawerOpen) {
+        requestAnimationFrame(() => {
+          document.getElementById('close-app-device-drawer-btn')?.focus();
+        });
+      }
+    });
+  }
+  const closeAppDeviceDrawer = () => {
+    if (!isAppDeviceDrawerOpen) return;
+    isAppDeviceDrawerOpen = false;
+    Sound.click();
+    store.notify();
+    requestAnimationFrame(() => {
+      document.getElementById('admin-app-device-btn')?.focus();
+    });
+  };
+  document.getElementById('close-app-device-drawer-btn')?.addEventListener('click', closeAppDeviceDrawer);
+  const appDeviceBackdrop = document.getElementById('app-device-drawer-backdrop');
+  if (appDeviceBackdrop) {
+    appDeviceBackdrop.addEventListener('click', (e) => {
+      if (e.target === appDeviceBackdrop) closeAppDeviceDrawer();
+    });
+    const onDrawerKeydown = (e) => {
+      if (e.key === 'Escape' && isAppDeviceDrawerOpen) {
+        e.preventDefault();
+        document.removeEventListener('keydown', onDrawerKeydown);
+        closeAppDeviceDrawer();
+      } else if (!isAppDeviceDrawerOpen) {
+        document.removeEventListener('keydown', onDrawerKeydown);
+      }
+    };
+    document.addEventListener('keydown', onDrawerKeydown);
+  }
+  const rexOpenStoryControlsBtn = document.getElementById('rex-open-story-controls-btn');
+  if (rexOpenStoryControlsBtn) {
+    rexOpenStoryControlsBtn.addEventListener('click', () => {
+      setActiveAdminTab('story');
+      Sound.click();
+      store.notify();
+      setTimeout(() => {
+        const input = document.getElementById('story-avoid-input');
+        if (input) {
+          input.scrollIntoView?.({ behavior: getScrollBehavior(), block: 'center' });
+          input.focus();
+        }
+      }, 60);
+    });
+  }
+
   const lockExitBtn = document.getElementById('admin-lock-exit-btn');
   if (lockExitBtn) {
     lockExitBtn.addEventListener('click', () => {
@@ -3607,7 +3701,7 @@ export function attachParentPortalListeners() {
     store.getState().household?.syncCode || ledgerClient.getActiveHouseholdCode() || ''
   ).trim().toUpperCase();
 
-  if (activeAdminTab === 'settings' && !walletService.isLegacyLedger() && currentHouseholdCode) {
+  if (activeAdminTab === 'security' && !walletService.isLegacyLedger() && currentHouseholdCode) {
     _refreshEnrolledPasskeys(currentHouseholdCode);
   }
 
@@ -3936,7 +4030,7 @@ export function attachParentPortalListeners() {
   const quickSetupPinBtn = document.getElementById('quick-setup-pin-btn');
   if (quickSetupPinBtn) {
     quickSetupPinBtn.addEventListener('click', () => {
-      setActiveAdminTab('settings');
+      setActiveAdminTab('security');
       Sound.click();
       store.notify();
       setTimeout(() => {
@@ -3973,7 +4067,9 @@ export function attachParentPortalListeners() {
   // Story looks saved before the picture check existed are checked once (the Story Controls tab lists any to redraw).
   checkStoryLooksOnce();
   if (activeAdminTab === 'meals') bindMealPlannerTab();
-  if (activeAdminTab === 'settings') bindSettingsTab({ flashFeedback, savedLabel });
+  if (activeAdminTab === 'rex' || activeAdminTab === 'tasks' || activeAdminTab === 'security') {
+    bindSettingsTab({ flashFeedback, savedLabel });
+  }
   if (activeAdminTab === 'reports') bindWeeklyReportCard();
   if (activeAdminTab === 'screentime') bindTabletInternetCard();
 
@@ -5782,7 +5878,7 @@ export function attachParentPortalListeners() {
     });
   });
 
-  // REX COMPANION PARENTAL CONTROLS LISTENERS (Settings & Screen Time Bedtime Card)
+  // REX COMPANION PARENTAL CONTROLS LISTENERS (Screen Time Bedtime Card)
   if (activeAdminTab === 'screentime') {
     document.querySelectorAll('.companion-bedtime-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -5795,34 +5891,6 @@ export function attachParentPortalListeners() {
       });
     });
   }
-
-  // UNIFIED HOUSEHOLD BLOCKED TOPICS CHIP EDITOR (Safety & Screen Time -> Safety, Rex & Troubleshooting)
-  const addBlockedTopicFromInput = () => {
-    const input = document.getElementById('admin-restricted-topics-input') || document.getElementById('blocked-topics-input');
-    const raw = input?.value || '';
-    const parts = raw.split(',').map((t) => cleanTopic(t)).filter(Boolean);
-    if (!parts.length) return;
-    parts.forEach((topic) => store.addBlockedTopic(topic));
-    if (input) input.value = '';
-    Sound.click();
-    scheduleRexRulesSync();
-  };
-  document.getElementById('blocked-topics-add')?.addEventListener('click', addBlockedTopicFromInput);
-  (document.getElementById('admin-restricted-topics-input') || document.getElementById('blocked-topics-input'))?.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') {
-      e.preventDefault();
-      addBlockedTopicFromInput();
-    }
-  });
-  document.querySelectorAll('[data-remove-blocked-topic]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const topic = btn.getAttribute('data-remove-blocked-topic');
-      if (!topic) return;
-      store.removeBlockedTopic(topic);
-      Sound.click();
-      scheduleRexRulesSync();
-    });
-  });
 
 }
 
