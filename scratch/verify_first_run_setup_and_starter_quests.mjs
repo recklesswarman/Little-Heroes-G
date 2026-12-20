@@ -59,9 +59,9 @@ await test('initNewHousehold sets hasCompletedOnboarding=true, onboardingStage=f
   assert.ok(starterHtml.includes('data-purpose="compact-hero-greeting"'), 'Renders Starter Dashboard view');
   assert.ok(starterHtml.includes('id="dash-mobile-points"'), 'Starter Dashboard renders #dash-mobile-points Gold Points chip');
   assert.ok(starterHtml.includes('Gold Points:'), 'Starter Dashboard displays Gold Points label');
-  assert.ok(starterHtml.includes('+10 Tokens'), 'Hero Hydration Power-Up shows +10 Tokens');
-  assert.ok(starterHtml.includes('+20 Tokens'), 'Tidy Toys & Hero Base shows +20 Tokens');
-  assert.ok(starterHtml.includes('+15 Tokens'), 'Morning Toothbrush Quest shows +15 Tokens');
+  assert.ok(starterHtml.includes('+10 Coins'), 'Hero Hydration Power-Up shows +10 Coins');
+  assert.ok(starterHtml.includes('+20 Coins'), 'Tidy Toys & Hero Base shows +20 Coins');
+  assert.ok(starterHtml.includes('+15 Coins'), 'Morning Toothbrush Quest shows +15 Coins');
 
   // BottomNav has 3 tabs and TopHeader hides Hero HQ during first_quest
   const navHtml = renderBottomNav();
@@ -93,10 +93,10 @@ await test('All four starter habits display exact seeded token values on full da
   // Unlock full dashboard to inspect all 4 starter habits
   store.completeOnboarding({ save: false });
   const fullDashHtml = renderDashboardView();
-  assert.ok(fullDashHtml.includes('+15 Tokens'), 'Full dashboard shows +15 Tokens');
-  assert.ok(fullDashHtml.includes('+20 Tokens'), 'Full dashboard shows +20 Tokens');
-  assert.ok(fullDashHtml.includes('+10 Tokens'), 'Full dashboard shows +10 Tokens');
-  assert.ok(!fullDashHtml.includes('+0 Tokens'), 'Full dashboard never shows +0 Tokens for starter habits');
+  assert.ok(fullDashHtml.includes('+15 Coins'), 'Full dashboard shows +15 Coins');
+  assert.ok(fullDashHtml.includes('+20 Coins'), 'Full dashboard shows +20 Coins');
+  assert.ok(fullDashHtml.includes('+10 Coins'), 'Full dashboard shows +10 Coins');
+  assert.ok(!fullDashHtml.includes('+0 Coins'), 'Full dashboard never shows +0 Coins for starter habits');
 
   // Complete clean_toys (+20) and verify exact base payout + pet gear buff & numeric coinsAwarded in taskCompletionLogs
   const stateBefore = store.getState();

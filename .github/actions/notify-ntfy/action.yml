@@ -1,0 +1,94 @@
+name: Notify failure via ntfy
+description: Posts a formatted GitHub Actions failure alert to the Little Heroes ntfy server via Tailscale Funnel.
+
+inputs:
+  ntfy_url:
+    description: Base URL of the ntfy server (defaults to the Tailscale Funnel endpoint in apphosting.yaml)
+    required: false
+    default: 'https://meshlink.tail9d175a.ts.net'
+  ntfy_topic:
+    description: ntfy topic to publish to (defaults to little-heroes)
+    required: false
+    default: 'little-heroes'
+  ntfy_token:
+    description: Publish token for the ntfy topic (NTFY_TOKEN secret); skips with warning when unset
+    required: false
+    default: ''
+  title:
+    description: Optional custom notification title
+    required: false
+    default: ''
+  message:
+    description: Optional custom notification body
+    required: false
+    default: ''
+  priority:
+    description: ntfy priority (min, low, default, high, urgent)
+    required: false
+    default: 'high'
+  tags:
+    description: Comma-separated ntfy tags/emojis
+    required: false
+    default: 'rotating_light,warning'
+
+runs:
+  using: composite
+  steps:
+    - name: Post ntfy alert
+      shell: bash
+      env:
+        NTFY_URL: ${{ inputs.ntfy_url }}
+        NTFY_TOPIC: ${{ inputs.ntfy_topic }}
+        NTFY_TOKEN: ${{ inputs.ntfy_token }}
+        ALERT_TITLE: ${{ inputs.title }}
+        ALERT_MESSAGE: ${{ inputs.message }}
+        ALERT_PRIORITY: ${{ inputs.priority }}
+        ALERT_TAGS: ${{ inputs.tags }}
+      run: |
+        set -euo pipefail
+
+        if [ -z "${NTFY_TOKEN:-}" ]; then
+          echo "::warning::NTFY_TOKEN is not set (e.g. fork or pull request); skipping ntfy alert."
+          exit 0
+        fi
+
+        TARGET_URL="${NTFY_URL:-https://meshlink.tail9d175a.ts.net}"
+        TARGET_URL="${TARGET_URL%/}"
+        TARGET_TOPIC="${NTFY_TOPIC:-little-heroes}"
+        TARGET_TOPIC="$(printf '%s' "$TARGET_TOPIC" | tr -cd 'A-Za-z0-9_-')"
+        if [ -z "$TARGET_TOPIC" ]; then
+          TARGET_TOPIC="little-heroes"
+        fi
+
+        RUN_URL="${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY:-unknown}/actions/runs/${GITHUB_RUN_ID:-0}"
+        SHORT_SHA="${GITHUB_SHA:-unknown}"
+        SHORT_SHA="${SHORT_SHA:0:7}"
+        WORKFLOW_NAME="${GITHUB_WORKFLOW:-workflow}"
+        JOB_NAME="${GITHUB_JOB:-job}"
+        REF_NAME="${GITHUB_REF_NAME:-unknown}"
+
+        TITLE="${ALERT_TITLE:-CI/CD Failed: ${WORKFLOW_NAME}}"
+        if [ -n "${ALERT_MESSAGE:-}" ]; then
+          BODY="${ALERT_MESSAGE}"
+          case "$BODY" in
+            *"$RUN_URL"*) ;;
+            *) BODY="${BODY}"$'\n'"Run: ${RUN_URL}" ;;
+          esac
+        else
+          BODY="Workflow '${WORKFLOW_NAME}' (job: ${JOB_NAME}) failed on ${REF_NAME} (${SHORT_SHA})."$'\n'"Run: ${RUN_URL}"
+        fi
+
+        ENDPOINT="${TARGET_URL}/${TARGET_TOPIC}"
+        if ! curl -fsS --max-time 15 \
+          -H "Authorization: Bearer ${NTFY_TOKEN}" \
+          -H "Title: ${TITLE}" \
+          -H "Priority: ${ALERT_PRIORITY:-high}" \
+          -H "Tags: ${ALERT_TAGS:-rotating_light,warning}" \
+          -H "Click: ${RUN_URL}" \
+          -d "${BODY}" \
+          "${ENDPOINT}" >/dev/null; then
+          echo "::warning::Failed to deliver ntfy alert to ${ENDPOINT}."
+          exit 0
+        fi
+
+        echo "Delivered ntfy failure alert to ${ENDPOINT}."

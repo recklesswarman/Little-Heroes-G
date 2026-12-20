@@ -11,6 +11,17 @@ import { store } from '../state/store.js';
 import { preloadStoryEngineHelpers, storyEngineHelpersReady } from '../state/storeCatalogs.js';
 import { createResumeSyncHandler } from './resumeSyncCoordinator.js';
 import { reportError } from './telemetryService.js';
+import { isOAuthRedirectPending, clearOAuthRedirectPending } from '../utils/oauthRedirectPending.js';
+
+// The "Completing Google Sign-In" screen shows while a redirect sign-in is pending. If the
+// cloud services can't run here (no Firebase, or the chunk failed to load offline), nothing
+// will finish that sign-in, so drop the flag and show the sign-in screen again.
+function releasePendingRedirectSignIn() {
+  if (isOAuthRedirectPending()) {
+    clearOAuthRedirectPending();
+    store.notify();
+  }
+}
 
 let bootstrapPromise = null;
 let cloudServices = null;
@@ -43,6 +54,7 @@ function wireSyncLifecycleListeners(firestoreSync) {
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden') {
       if (!store.getState().isPreviewMode) {
+        store.flushPendingLocalSave();
         firestoreSync.flushPendingPush();
       }
       return;
@@ -54,6 +66,7 @@ function wireSyncLifecycleListeners(firestoreSync) {
 
   window.addEventListener('pagehide', () => {
     if (!store.getState().isPreviewMode) {
+      store.flushPendingLocalSave();
       firestoreSync.flushPendingPush();
     }
   });
@@ -115,6 +128,7 @@ export function bootstrapCloudServices() {
         state.isAuthReady = true;
         store.notify();
       }
+      if (!firebaseCfg.isFirebaseAvailable) releasePendingRedirectSignIn();
 
       return cloudServices;
     } catch (err) {
@@ -126,6 +140,7 @@ export function bootstrapCloudServices() {
         state.isAuthReady = true;
         store.notify();
       }
+      releasePendingRedirectSignIn();
       return { isFirebaseAvailable: false, firestoreSync: null, firebaseAuth: null };
     }
   })();

@@ -447,8 +447,24 @@ if (typeof window !== 'undefined') {
   if ('speechSynthesis' in window && window.speechSynthesis) {
     try {
       window.speechSynthesis.onvoiceschanged = notifyVoicesChanged;
-      if (typeof window.speechSynthesis.getVoices === 'function') {
-        window.speechSynthesis.getVoices();
+      if (typeof window.requestIdleCallback === 'function') {
+        window.requestIdleCallback(() => {
+          try {
+            if (typeof window.speechSynthesis?.getVoices === 'function') {
+              window.speechSynthesis.getVoices();
+            }
+          } catch (err) { ignoreExpectedError('speechSynthesis voices not ready in this browser', err); }
+        }, { timeout: 5000 });
+      } else {
+        // Safari (iPad/iPhone) has no requestIdleCallback: still ask for the voice list
+        // once shortly after start-up so the first story or Rex line has a voice ready.
+        setTimeout(() => {
+          try {
+            if (typeof window.speechSynthesis?.getVoices === 'function') {
+              window.speechSynthesis.getVoices();
+            }
+          } catch (err) { ignoreExpectedError('speechSynthesis voices not ready in this browser', err); }
+        }, 1500);
       }
     } catch (err) { ignoreExpectedError('speechSynthesis voices not ready in this browser', err); }
   }

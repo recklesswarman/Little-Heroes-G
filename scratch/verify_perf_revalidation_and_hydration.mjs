@@ -57,8 +57,9 @@ function getFreePort() {
 function httpGet(port, urlPath, headers = {}) {
   return new Promise((resolve, reject) => {
     const req = http.get({ host: '127.0.0.1', port, path: urlPath, headers }, (res) => {
-      res.resume();
-      res.on('end', () => resolve({ status: res.statusCode, headers: res.headers }));
+      let bytes = 0;
+      res.on('data', (chunk) => { bytes += chunk.length; });
+      res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, bytes }));
     });
     req.on('error', reject);
   });
@@ -149,30 +150,54 @@ registerHooks({
       // GET /
       const rootRes = await httpGet(port, '/');
       assert.equal(rootRes.status, 200, 'GET / should return 200');
-      assert.equal(rootRes.headers['cache-control'], 'no-cache, no-store, must-revalidate');
+      assert.equal(rootRes.headers['cache-control'], 'public, no-cache');
+      assert.equal(rootRes.headers['pragma'], undefined, 'GET / must not send Pragma header');
+      assert.equal(rootRes.headers['expires'], undefined, 'GET / must not send Expires header');
       const rootEtag = rootRes.headers['etag'];
       assert.ok(rootEtag, 'GET / must include an ETag');
       const root304 = await httpGet(port, '/', { 'If-None-Match': rootEtag });
       assert.equal(root304.status, 304, 'GET / with matching If-None-Match must return 304');
+      assert.equal(root304.bytes, 0, 'GET / 304 response must have 0 transfer bytes');
 
       // GET /manifest.json
       const manifestRes = await httpGet(port, '/manifest.json');
       assert.equal(manifestRes.status, 200, 'GET /manifest.json should return 200');
-      assert.equal(manifestRes.headers['cache-control'], 'no-cache, no-store, must-revalidate');
+      assert.equal(manifestRes.headers['cache-control'], 'public, no-cache');
+      assert.equal(manifestRes.headers['pragma'], undefined, 'GET /manifest.json must not send Pragma header');
+      assert.equal(manifestRes.headers['expires'], undefined, 'GET /manifest.json must not send Expires header');
       const manifestEtag = manifestRes.headers['etag'];
       assert.ok(manifestEtag, 'GET /manifest.json must include an ETag');
       const manifest304 = await httpGet(port, '/manifest.json', { 'If-None-Match': manifestEtag });
       assert.equal(manifest304.status, 304, 'GET /manifest.json with matching If-None-Match must return 304');
+      assert.equal(manifest304.bytes, 0, 'GET /manifest.json 304 response must have 0 transfer bytes');
 
       // GET /sw.js
       const swRes = await httpGet(port, '/sw.js');
       assert.equal(swRes.status, 200, 'GET /sw.js should return 200');
       assert.equal(swRes.headers['cache-control'], 'no-cache, no-store, must-revalidate');
+      assert.equal(swRes.headers['pragma'], 'no-cache');
+      assert.equal(swRes.headers['expires'], '0');
+
+      // GET /assets/<entry>.js
+      const assetFiles = fs.existsSync('dist/assets')
+        ? fs.readdirSync('dist/assets').filter((f) => f.endsWith('.js'))
+        : [];
+      assert.ok(assetFiles.length > 0, 'dist/assets must contain at least one hashed JS bundle');
+      const assetRes = await httpGet(port, `/assets/${assetFiles[0]}`);
+      assert.equal(assetRes.status, 200, `GET /assets/${assetFiles[0]} should return 200`);
+      assert.equal(assetRes.headers['cache-control'], 'public, max-age=31536000, immutable');
 
       // SPA fallback route
-      const spaRes = await httpGet(port, '/deep/spa/route');
+      const spaRes = await httpGet(port, '/quests/daily');
       assert.equal(spaRes.status, 200, 'SPA fallback should return 200');
-      assert.equal(spaRes.headers['cache-control'], 'no-cache, no-store, must-revalidate');
+      assert.equal(spaRes.headers['cache-control'], 'public, no-cache');
+      assert.equal(spaRes.headers['pragma'], undefined, 'SPA fallback must not send Pragma header');
+      assert.equal(spaRes.headers['expires'], undefined, 'SPA fallback must not send Expires header');
+      const spaEtag = spaRes.headers['etag'];
+      assert.ok(spaEtag, 'SPA fallback must include an ETag');
+      const spa304 = await httpGet(port, '/quests/daily', { 'If-None-Match': spaEtag });
+      assert.equal(spa304.status, 304, 'SPA fallback with matching If-None-Match must return 304');
+      assert.equal(spa304.bytes, 0, 'SPA fallback 304 response must have 0 transfer bytes');
     } else {
       console.log('     (dist/ not built yet; skipping live static asset assertions)');
     }
