@@ -113,19 +113,26 @@ async function run() {
       heroes: { hero_1: { coins: 100, points: 20, level: 1 } }
     });
 
-    // Family tablet joins via joinHousehold Cloud Function
+    // Family tablet joins via joinHousehold Cloud Function with a parent-issued invite token
+    const { inviteToken: kidInvite } = await dispatchLedgerAction(
+      adminDb,
+      PARENT_AUTH,
+      { action: 'createInviteToken', code: CODE, args: {} },
+      { nowMs: NOW }
+    );
     await dispatchLedgerAction(
       adminDb,
       KID_AUTH,
       {
         action: 'joinHousehold',
         code: CODE,
-        args: { deviceId: 'dev_kid_tablet', deviceLabel: 'Shared Kid Tablet' }
+        args: { deviceId: 'dev_kid_tablet', deviceLabel: 'Shared Kid Tablet', inviteToken: kidInvite }
       },
       { nowMs: NOW }
     );
 
     // Seed an unclaimed legacy household (no parentUids, no parentEmails, strictMemberReads: false)
+    // with an already-enrolled anonymous member doc so joinHousehold re-joins cleanly.
     await adminDb.doc(`households/${UNCLAIMED_CODE}`).set({
       syncCode: UNCLAIMED_CODE,
       householdName: 'Unclaimed Legacy Family',
@@ -135,6 +142,12 @@ async function run() {
       parentEmails: [],
       revokedDeviceIds: [],
       devices: {}
+    });
+    await adminDb.doc(`households/${UNCLAIMED_CODE}/members/${ANON_MEMBER_AUTH.uid}`).set({
+      uid: ANON_MEMBER_AUTH.uid,
+      role: 'device',
+      deviceId: 'dev_anon_unclaimed',
+      deviceLabel: 'Anon Tablet'
     });
     await dispatchLedgerAction(
       adminDb,
@@ -261,7 +274,13 @@ async function run() {
       'real account create household claiming another uid'
     );
 
-    // Real account who joins UNCLAIMED_CODE CAN bootstrap-claim parentUids
+    // Real account who is a member of UNCLAIMED_CODE CAN bootstrap-claim parentUids
+    await adminDb.doc(`households/${UNCLAIMED_CODE}/members/${PARENT_AUTH.uid}`).set({
+      uid: PARENT_AUTH.uid,
+      role: 'device',
+      deviceId: 'dev_parent_phone',
+      deviceLabel: 'Parent Phone'
+    });
     await dispatchLedgerAction(
       adminDb,
       PARENT_AUTH,

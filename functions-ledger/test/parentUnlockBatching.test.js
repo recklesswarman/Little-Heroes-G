@@ -302,16 +302,38 @@ describe("handleJoinHousehold batching", () => {
     const db = createInstrumentedMockDb();
     await seedHousehold(db);
 
+    // Existing member rejoin reads household + member in 1 tx wave without reading invites.
+    db.stats.reset();
+    const rejoinRes = await dispatchLedgerAction(
+      db,
+      ANON_AUTH,
+      { action: "joinHousehold", code: CODE, args: { deviceId: "family_tablet", deviceLabel: "Family Tablet" } },
+      { nowMs: BASE_NOW }
+    );
+    assert.equal(rejoinRes.joined, true);
+    assert.equal(rejoinRes.alreadyMember, true);
+    assert.equal(db.stats.preTxWaves, 0);
+    assert.equal(db.stats.txWaves, 1);
+    assert.equal(db.stats.readAfterWrite, false);
+
+    // New anonymous device requires a parent-issued inviteToken (1 wave for household+member, 1 wave for invites).
+    const { inviteToken } = await dispatchLedgerAction(
+      db,
+      PARENT_AUTH,
+      { action: "createInviteToken", code: CODE, args: {} },
+      { nowMs: BASE_NOW }
+    );
     db.stats.reset();
     const res = await dispatchLedgerAction(
       db,
       { uid: "uid_new_kid", signInProvider: "anonymous" },
-      { action: "joinHousehold", code: CODE, args: { deviceId: "kid_pad", deviceLabel: "Kid Pad" } },
+      { action: "joinHousehold", code: CODE, args: { deviceId: "kid_pad", deviceLabel: "Kid Pad", inviteToken } },
       { nowMs: BASE_NOW }
     );
     assert.equal(res.joined, true);
+    assert.equal(res.alreadyMember, false);
     assert.equal(db.stats.preTxWaves, 0);
-    assert.equal(db.stats.txWaves, 1);
+    assert.equal(db.stats.txWaves, 2);
     assert.equal(db.stats.readAfterWrite, false);
 
     db.stats.reset();
