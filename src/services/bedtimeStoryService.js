@@ -7,7 +7,7 @@
  * parent prompt customizer, anti-repetition guarantee, and non-blocking bedtime rewards.
  */
 
-import { store, KID_AVATARS } from '../state/store.js';
+import { store, findKidAvatarByUrl } from '../state/store.js';
 import { firebaseAI } from './firebaseAILogicService.js';
 import { getMemberAuthHeaders } from './memberAuthClient.js';
 import { stopCompanionAudio } from './voiceService.js';
@@ -1200,7 +1200,7 @@ class BedtimeStoryService {
   getHeroLook(session) {
     try {
       const hero = (store.state.heroes || []).find(h => h.id === session?.heroId) || store.state.selectedHero || {};
-      const avatar = KID_AVATARS.find(a => a.url === hero.avatar);
+      const avatar = findKidAvatarByUrl(hero.avatar);
       return avatar ? lookForAvatarId(avatar.id) : '';
     } catch {
       return '';

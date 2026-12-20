@@ -347,10 +347,8 @@ app.use(express.static(distPath, {
       res.setHeader('Pragma', 'no-cache');
       res.setHeader('Expires', '0');
     } else if (filePath.endsWith('.html') || filePath.endsWith('.json')) {
-      // HTML and JSON are never cached (CLAUDE.md): a stale index.html would point at removed hashed assets.
-      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
-      res.setHeader('Pragma', 'no-cache');
-      res.setHeader('Expires', '0');
+      // HTML and JSON revalidate on every navigation via ETag (allows 304 and bfcache without serving stale HTML).
+      res.setHeader('Cache-Control', 'public, no-cache');
     }
   }
 }));
@@ -361,9 +359,7 @@ app.use(['/assets', '/images', '/icons', '/audio', '/hazards', '/bosses', '/pets
 });
 
 app.use((req, res) => {
-  res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
-  res.setHeader('Pragma', 'no-cache');
-  res.setHeader('Expires', '0');
+  res.setHeader('Cache-Control', 'public, no-cache');
   res.sendFile(path.join(distPath, 'index.html'));
 });
 
