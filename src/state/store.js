@@ -24,6 +24,7 @@ import {
   sanitizeReadingLevel,
   sanitizeFocusHabits,
   resolveEffectiveFocusHabits,
+  resolveHeroPersonalization,
   FOCUS_HABIT_STARTER_QUEST_MAP,
   matchFocusHabit,
   difficultyToReadingLevel,
@@ -125,8 +126,13 @@ export function hasHouseholdOnboardingProgress(targetState) {
 // Lazy catalog accessors (non-Dashboard catalogs load via view injection or Stage-2 preload)
 const _getAdaptiveMastery = () => getCatalog('adaptiveMastery');
 const _VALID_ADAPTIVE_TIERS = ['easy', 'medium', 'hard'];
+const _TIER_RANK = Object.freeze({ easy: 0, medium: 1, hard: 2 });
 const _VALID_ADAPTIVE_DOMAINS = ['math', 'reading', 'general'];
 const _normalizeAdaptiveTier = (tier) => (_VALID_ADAPTIVE_TIERS.includes(tier) ? tier : null);
+const _normalizeTimestamp = (val) => {
+  const n = Number(val);
+  return Number.isFinite(n) && n > 0 ? Math.trunc(n) : 0;
+};
 const _normalizeAdaptiveDomain = (domain) => {
   if (_VALID_ADAPTIVE_DOMAINS.includes(domain)) return domain;
   const fn = _getAdaptiveMastery()?.getDomainForGame;
@@ -134,13 +140,21 @@ const _normalizeAdaptiveDomain = (domain) => {
 };
 const _fallbackNormalizeHeroProgress = (raw) => {
   const rawTiers = raw?.tiers && typeof raw.tiers === 'object' ? raw.tiers : {};
+  const rawTierStamps = raw?.tierStamps && typeof raw.tierStamps === 'object' ? raw.tierStamps : {};
   return {
     autoAdaptive: raw?.autoAdaptive === undefined ? true : Boolean(raw.autoAdaptive),
+    autoAdaptiveUpdatedAt: _normalizeTimestamp(raw?.autoAdaptiveUpdatedAt),
     tiers: {
       math: _normalizeAdaptiveTier(rawTiers.math),
       reading: _normalizeAdaptiveTier(rawTiers.reading),
       general: _normalizeAdaptiveTier(rawTiers.general)
     },
+    tierStamps: {
+      math: _normalizeTimestamp(rawTierStamps.math),
+      reading: _normalizeTimestamp(rawTierStamps.reading),
+      general: _normalizeTimestamp(rawTierStamps.general)
+    },
+    tiersResetAt: _normalizeTimestamp(raw?.tiersResetAt),
     skills: raw?.skills && typeof raw.skills === 'object' ? { ...raw.skills } : {},
     games: raw?.games && typeof raw.games === 'object' ? { ...raw.games } : {},
     labs: {
@@ -153,6 +167,253 @@ const normalizeHeroProgress = (raw) => {
   const fn = _getAdaptiveMastery()?.normalizeHeroProgress;
   return fn ? fn(raw) : _fallbackNormalizeHeroProgress(raw);
 };
+
+function _hasNonDefaultHeroProgress(progress) {
+  if (!progress || typeof progress !== 'object') return false;
+  const norm = normalizeHeroProgress(progress);
+  return Boolean(
+    norm.tiers.math ||
+    norm.tiers.reading ||
+    norm.tiers.general ||
+    norm.tiersResetAt > 0 ||
+    norm.autoAdaptiveUpdatedAt > 0 ||
+    norm.autoAdaptive === false ||
+    Object.keys(norm.skills).length > 0 ||
+    Object.keys(norm.games).length > 0 ||
+    Object.keys(norm.labs.mathSims).length > 0 ||
+    Object.keys(norm.labs.letters).length > 0
+  );
+}
+
+export function mergeHeroGameProgress(localRaw, remoteRaw) {
+  const local = normalizeHeroProgress(localRaw);
+  const remote = normalizeHeroProgress(remoteRaw);
+  let localRetainedNewer = false;
+
+  const mergedResetAt = Math.max(local.tiersResetAt, remote.tiersResetAt);
+  if (local.tiersResetAt > remote.tiersResetAt) {
+    localRetainedNewer = true;
+  }
+
+  const mergedTiers = { math: null, reading: null, general: null };
+  const mergedTierStamps = { math: 0, reading: 0, general: 0 };
+  for (const domain of _VALID_ADAPTIVE_DOMAINS) {
+    const lTier = local.tiers[domain];
+    const rTier = remote.tiers[domain];
+    const lStamp = local.tierStamps[domain];
+    const rStamp = remote.tierStamps[domain];
+
+    const lInvalidated = lTier !== null && mergedResetAt > 0 && (
+      lStamp > 0 ? lStamp <= mergedResetAt : remote.tiersResetAt > local.tiersResetAt
+    );
+    const rInvalidated = rTier !== null && mergedResetAt > 0 && (
+      rStamp > 0 ? rStamp <= mergedResetAt : local.tiersResetAt > remote.tiersResetAt
+    );
+
+    const effLTier = lInvalidated ? null : lTier;
+    const effLStamp = lInvalidated ? 0 : lStamp;
+    const effRTier = rInvalidated ? null : rTier;
+    const effRStamp = rInvalidated ? 0 : rStamp;
+
+    if (effLTier === null && effRTier === null) {
+      mergedTiers[domain] = null;
+      mergedTierStamps[domain] = 0;
+      if (rTier !== null) localRetainedNewer = true;
+    } else if (effLTier !== null && effRTier === null) {
+      mergedTiers[domain] = effLTier;
+      mergedTierStamps[domain] = effLStamp;
+      localRetainedNewer = true;
+    } else if (effLTier === null && effRTier !== null) {
+      mergedTiers[domain] = effRTier;
+      mergedTierStamps[domain] = effRStamp;
+    } else if (effLStamp > effRStamp) {
+      mergedTiers[domain] = effLTier;
+      mergedTierStamps[domain] = effLStamp;
+      if (effLTier !== rTier || effLStamp !== rStamp) localRetainedNewer = true;
+    } else {
+      mergedTiers[domain] = effRTier;
+      mergedTierStamps[domain] = effRStamp;
+    }
+  }
+
+  let mergedAutoAdaptive = remote.autoAdaptive;
+  let mergedAutoAdaptiveUpdatedAt = remote.autoAdaptiveUpdatedAt;
+  if (local.autoAdaptiveUpdatedAt > remote.autoAdaptiveUpdatedAt) {
+    mergedAutoAdaptive = local.autoAdaptive;
+    mergedAutoAdaptiveUpdatedAt = local.autoAdaptiveUpdatedAt;
+    if (local.autoAdaptive !== remote.autoAdaptive || local.autoAdaptiveUpdatedAt !== remote.autoAdaptiveUpdatedAt) {
+      localRetainedNewer = true;
+    }
+  }
+
+  const mergedSkills = {};
+  const skillKeys = new Set([
+    ...Object.keys(local.skills || {}),
+    ...Object.keys(remote.skills || {})
+  ]);
+  for (const key of skillKeys) {
+    const lRec = local.skills?.[key];
+    const rRec = remote.skills?.[key];
+    if (lRec && !rRec) {
+      mergedSkills[key] = { ...lRec };
+      localRetainedNewer = true;
+    } else if (!lRec && rRec) {
+      mergedSkills[key] = { ...rRec };
+    } else if (lRec && rRec) {
+      const lLp = _normalizeTimestamp(lRec.lp);
+      const rLp = _normalizeTimestamp(rRec.lp);
+      const lA = Math.max(0, Math.trunc(Number(lRec.a) || 0));
+      const rA = Math.max(0, Math.trunc(Number(rRec.a) || 0));
+      const lM = Math.max(0, Math.round(Number(lRec.m) || 0));
+      const rM = Math.max(0, Math.round(Number(rRec.m) || 0));
+
+      let base;
+      if (lLp > rLp && lA >= rA) {
+        base = lRec;
+      } else if (rLp > lLp && rA >= lA) {
+        base = rRec;
+      } else if (lA !== rA) {
+        base = lA > rA ? lRec : rRec;
+      } else if (lLp !== rLp) {
+        base = lLp > rLp ? lRec : rRec;
+      } else {
+        base = lM > rM ? lRec : rRec;
+      }
+      const mergedRec = {
+        ...base,
+        a: Math.max(lA, rA),
+        lp: Math.max(lLp, rLp)
+      };
+      mergedSkills[key] = mergedRec;
+      if (
+        mergedRec.lp > rLp ||
+        mergedRec.a > rA ||
+        (base === lRec && JSON.stringify(mergedRec) !== JSON.stringify(rRec))
+      ) {
+        localRetainedNewer = true;
+      }
+    }
+  }
+
+  const mergedGames = {};
+  const gameKeys = new Set([
+    ...Object.keys(local.games || {}),
+    ...Object.keys(remote.games || {})
+  ]);
+  for (const gameId of gameKeys) {
+    const lGame = local.games?.[gameId];
+    const rGame = remote.games?.[gameId];
+    if (lGame && !rGame) {
+      mergedGames[gameId] = { ...lGame };
+      localRetainedNewer = true;
+    } else if (!lGame && rGame) {
+      mergedGames[gameId] = { ...rGame };
+    } else if (lGame && rGame) {
+      const lStars = Math.max(0, Math.trunc(Number(lGame.stars) || 0));
+      const rStars = Math.max(0, Math.trunc(Number(rGame.stars) || 0));
+      const lCount = Math.max(0, Math.trunc(Number(lGame.completedCount) || 0));
+      const rCount = Math.max(0, Math.trunc(Number(rGame.completedCount) || 0));
+      const lHigh = Math.max(0, Math.trunc(Number(lGame.highScore) || 0));
+      const rHigh = Math.max(0, Math.trunc(Number(rGame.highScore) || 0));
+      const lPlayed = Date.parse(lGame.lastPlayed) || 0;
+      const rPlayed = Date.parse(rGame.lastPlayed) || 0;
+      const newer = lPlayed > rPlayed ? lGame : rGame;
+      const mergedGame = {
+        ...rGame,
+        ...newer,
+        stars: Math.max(lStars, rStars),
+        completedCount: Math.max(lCount, rCount),
+        highScore: Math.max(lHigh, rHigh)
+      };
+      mergedGames[gameId] = mergedGame;
+      if (
+        mergedGame.stars > rStars ||
+        mergedGame.completedCount > rCount ||
+        mergedGame.highScore > rHigh ||
+        lPlayed > rPlayed
+      ) {
+        localRetainedNewer = true;
+      }
+    }
+  }
+
+  const mergedMathSims = {};
+  const simKeys = new Set([
+    ...Object.keys(local.labs?.mathSims || {}),
+    ...Object.keys(remote.labs?.mathSims || {})
+  ]);
+  for (const simId of simKeys) {
+    const lSim = local.labs?.mathSims?.[simId];
+    const rSim = remote.labs?.mathSims?.[simId];
+    if (lSim && !rSim) {
+      mergedMathSims[simId] = typeof lSim === 'object' ? { ...lSim } : lSim;
+      localRetainedNewer = true;
+    } else if (!lSim && rSim) {
+      mergedMathSims[simId] = typeof rSim === 'object' ? { ...rSim } : rSim;
+    } else if (lSim && rSim) {
+      const lCount = Math.max(0, Math.trunc(Number(lSim.count) || 0));
+      const rCount = Math.max(0, Math.trunc(Number(rSim.count) || 0));
+      const lLp = _normalizeTimestamp(lSim.lp);
+      const rLp = _normalizeTimestamp(rSim.lp);
+      const count = Math.max(lCount, rCount);
+      const lp = Math.max(lLp, rLp);
+      mergedMathSims[simId] = { count, lp };
+      if (count > rCount || lp > rLp) {
+        localRetainedNewer = true;
+      }
+    }
+  }
+
+  const mergedLetters = {};
+  const letterKeys = new Set([
+    ...Object.keys(local.labs?.letters || {}),
+    ...Object.keys(remote.labs?.letters || {})
+  ]);
+  for (const letterKey of letterKeys) {
+    const lVal = local.labs?.letters?.[letterKey];
+    const rVal = remote.labs?.letters?.[letterKey];
+    if (lVal !== undefined && rVal === undefined) {
+      mergedLetters[letterKey] = typeof lVal === 'object' && lVal !== null ? { ...lVal } : lVal;
+      localRetainedNewer = true;
+    } else if (lVal === undefined && rVal !== undefined) {
+      mergedLetters[letterKey] = typeof rVal === 'object' && rVal !== null ? { ...rVal } : rVal;
+    } else if (lVal !== undefined && rVal !== undefined) {
+      if ((typeof lVal === 'object' && lVal !== null) || (typeof rVal === 'object' && rVal !== null)) {
+        const lCount = Math.max(0, Math.trunc(Number(typeof lVal === 'object' ? lVal.count : lVal) || 0));
+        const rCount = Math.max(0, Math.trunc(Number(typeof rVal === 'object' ? rVal.count : rVal) || 0));
+        const lLp = _normalizeTimestamp(typeof lVal === 'object' ? lVal.lp : 0);
+        const rLp = _normalizeTimestamp(typeof rVal === 'object' ? rVal.lp : 0);
+        const count = Math.max(lCount, rCount);
+        const lp = Math.max(lLp, rLp);
+        mergedLetters[letterKey] = { count, lp };
+        if (count > rCount || lp > rLp) localRetainedNewer = true;
+      } else {
+        const lCount = Math.max(0, Math.trunc(Number(lVal) || 0));
+        const rCount = Math.max(0, Math.trunc(Number(rVal) || 0));
+        const count = Math.max(lCount, rCount);
+        mergedLetters[letterKey] = count;
+        if (count > rCount) localRetainedNewer = true;
+      }
+    }
+  }
+
+  return {
+    merged: {
+      autoAdaptive: mergedAutoAdaptive,
+      autoAdaptiveUpdatedAt: mergedAutoAdaptiveUpdatedAt,
+      tiers: mergedTiers,
+      tierStamps: mergedTierStamps,
+      tiersResetAt: mergedResetAt,
+      skills: mergedSkills,
+      games: mergedGames,
+      labs: {
+        mathSims: mergedMathSims,
+        letters: mergedLetters
+      }
+    },
+    localRetainedNewer
+  };
+}
 const engineRecordSkillAttempt = (...args) => _getAdaptiveMastery()?.recordSkillAttempt?.(...args) || _fallbackNormalizeHeroProgress(args[0]);
 const engineRecordPracticeExposure = (...args) => _getAdaptiveMastery()?.recordPracticeExposure?.(...args) || _fallbackNormalizeHeroProgress(args[0]);
 const engineRecordGameCompletion = (...args) => _getAdaptiveMastery()?.recordGameCompletion?.(...args) || _fallbackNormalizeHeroProgress(args[0]);
@@ -3757,12 +4018,11 @@ class Store {
 
   // 4. PER-KID DIFFICULTY CONTROLS (Parent Portal)
   setKidDifficulty(kidId, difficultyLevel) {
-    const hero = this.state.heroes.find(h => h.id === kidId);
+    if (!_VALID_ADAPTIVE_TIERS.includes(difficultyLevel)) return;
+    const hero = (this.state.heroes || []).find((h) => h.id === kidId)
+      || (this.state.selectedHero?.id === kidId ? this.state.selectedHero : null);
     if (hero) {
-      hero.gameDifficulty = difficultyLevel;
-      if (this.state.selectedHero?.id === kidId) {
-        this.state.selectedHero.gameDifficulty = difficultyLevel;
-      }
+      this._applyHeroTierUpdate(hero, { gameDifficulty: difficultyLevel }, { forceClearAdaptiveTiers: true, forceSyncPictureBook: true });
       this.logAction(`Parent set ${hero.name}'s learning level to ${difficultyLevel.toUpperCase()}`, `Learning Level: ${difficultyLevel}`);
       Sound.click();
       this.saveState();
@@ -9318,20 +9578,101 @@ class Store {
     return this.getHeroGameProgress(heroId).autoAdaptive !== false;
   }
 
+  _clearHeroAdaptiveTiers(heroId, now = Date.now()) {
+    if (!heroId) return null;
+    if (!this.state.gameProgress || typeof this.state.gameProgress !== 'object') {
+      this.state.gameProgress = {};
+    }
+    const ts = _normalizeTimestamp(now) || Date.now();
+    const current = normalizeHeroProgress(this.state.gameProgress[heroId]);
+    current.tiers = { math: null, reading: null, general: null };
+    current.tierStamps = { math: 0, reading: 0, general: 0 };
+    current.tiersResetAt = Math.max(current.tiersResetAt || 0, ts);
+    this.state.gameProgress[heroId] = current;
+    return current;
+  }
+
+  _syncHeroTierFieldsToSelected(hero) {
+    if (!hero || !this.state.selectedHero || this.state.selectedHero.id !== hero.id) return;
+    if (this.state.selectedHero === hero) return;
+    this.state.selectedHero.gameDifficulty = hero.gameDifficulty;
+    this.state.selectedHero.readingLevel = sanitizeReadingLevel(hero.readingLevel);
+    if (hero.storyProfile) {
+      this.state.selectedHero.storyProfile = { ...normalizeStoryProfile(hero.storyProfile) };
+    }
+    if (hero.pictureBookLibrary) {
+      this.state.selectedHero.pictureBookLibrary = {
+        ...hero.pictureBookLibrary,
+        savedSlugs: [...(hero.pictureBookLibrary.savedSlugs || [])],
+        recentlyOpened: (hero.pictureBookLibrary.recentlyOpened || []).map((item) => ({ ...item }))
+      };
+    }
+  }
+
+  _applyHeroTierUpdate(hero, { gameDifficulty, readingLevel } = {}, { forceClearAdaptiveTiers = false, forceSyncPictureBook = false, now = Date.now() } = {}) {
+    if (!hero) return false;
+    const prevResolved = resolveHeroPersonalization(hero, this.state.parentSettings);
+    const prevDifficulty = _normalizeAdaptiveTier(hero.gameDifficulty) || prevResolved.gameDifficulty || 'medium';
+    const prevReadingLevel = sanitizeReadingLevel(hero.readingLevel, difficultyToReadingLevel(prevDifficulty));
+    const hasDiffUpdate = gameDifficulty !== undefined && _VALID_ADAPTIVE_TIERS.includes(gameDifficulty);
+    const hasReadingUpdate = readingLevel !== undefined;
+    if (!hasDiffUpdate && !hasReadingUpdate) return false;
+
+    const nextDiffCandidate = hasDiffUpdate ? gameDifficulty : prevDifficulty;
+    const nextReadingCandidate = hasReadingUpdate ? sanitizeReadingLevel(readingLevel) : prevReadingLevel;
+    const diffChanged = hasDiffUpdate && nextDiffCandidate !== prevDifficulty;
+    const readingChanged = hasReadingUpdate && nextReadingCandidate !== prevReadingLevel;
+
+    let syncedDiff = nextDiffCandidate;
+    let syncedReading = nextReadingCandidate;
+    if (hasDiffUpdate && !hasReadingUpdate) {
+      syncedReading = difficultyToReadingLevel(syncedDiff);
+    } else if (hasReadingUpdate && !hasDiffUpdate) {
+      syncedDiff = readingLevelToDifficulty(syncedReading);
+    }
+
+    hero.gameDifficulty = syncedDiff;
+    hero.readingLevel = syncedReading;
+
+    const targetAgeBand = readingLevelToAgeBand(syncedReading);
+    const currentProfile = normalizeStoryProfile(hero.storyProfile);
+    if (!hero.storyAgeBandOverride) {
+      hero.storyProfile = normalizeStoryProfile({ ...currentProfile, ageBand: targetAgeBand });
+    }
+
+    const nextBookLevel = readingLevelToBookLevel(syncedReading);
+    if (forceSyncPictureBook || diffChanged || readingChanged || !hero.pictureBookLibrary) {
+      hero.pictureBookLibrary = normalizePictureBookLibrary(
+        { ...(hero.pictureBookLibrary || {}), preferredLevel: String(nextBookLevel), readAlongOnly: nextBookLevel === 1 },
+        hero
+      );
+    }
+
+    this._syncHeroTierFieldsToSelected(hero);
+
+    if (forceClearAdaptiveTiers || diffChanged || readingChanged) {
+      this._clearHeroAdaptiveTiers(hero.id, now);
+    }
+    return true;
+  }
+
   getEffectiveDifficulty(heroId = null, domain = 'general') {
     const hid = heroId || this.state.selectedHero?.id || this.state.heroes?.[0]?.id || 'default';
     const hero = (this.state.heroes || []).find((h) => h.id === hid)
       || (this.state.selectedHero?.id === hid ? this.state.selectedHero : null)
       || this.state.selectedHero
       || {};
-    const staticDiff = _normalizeAdaptiveTier(hero.gameDifficulty) || 'medium';
+    const resolved = resolveHeroPersonalization(hero, this.state.parentSettings);
+    const staticDiff = _normalizeAdaptiveTier(resolved?.gameDifficulty) || 'medium';
     if (!this.isHeroAutoAdaptive(hid)) return staticDiff;
     const domainKey = _normalizeAdaptiveDomain(domain);
     const progress = this.getHeroGameProgress(hid);
-    return _normalizeAdaptiveTier(progress.tiers?.[domainKey]) || staticDiff;
+    const adaptiveTier = _normalizeAdaptiveTier(progress.tiers?.[domainKey]);
+    if (!adaptiveTier) return staticDiff;
+    return _TIER_RANK[adaptiveTier] >= _TIER_RANK[staticDiff] ? adaptiveTier : staticDiff;
   }
 
-  recordDomainTierShift(heroId = null, domain = 'general', tier = null) {
+  recordDomainTierShift(heroId = null, domain = 'general', tier = null, now = Date.now()) {
     const validTier = _normalizeAdaptiveTier(tier);
     if (!validTier) return null;
     const hid = heroId || this.state.selectedHero?.id || this.state.heroes?.[0]?.id || 'default';
@@ -9340,20 +9681,39 @@ class Store {
       this.state.gameProgress = {};
     }
     const domainKey = _normalizeAdaptiveDomain(domain);
+    const ts = _normalizeTimestamp(now) || Date.now();
     const current = normalizeHeroProgress(this.state.gameProgress[hid]);
     current.tiers[domainKey] = validTier;
+    current.tierStamps[domainKey] = ts;
     this.state.gameProgress[hid] = current;
     this.saveState(false);
     return validTier;
   }
 
-  setHeroAutoAdaptive(heroId, enabled) {
+  resetHeroAdaptiveTiers(heroId, { now = Date.now() } = {}) {
+    if (!heroId) return null;
+    const updated = this._clearHeroAdaptiveTiers(heroId, now);
+    const hero = (this.state.heroes || []).find((h) => h.id === heroId);
+    if (hero) {
+      this.logAction(
+        `Parent reset adaptive learning tiers for ${hero.name}`,
+        'Adaptive Tiers Reset'
+      );
+    }
+    Sound.click();
+    this.saveState();
+    return updated;
+  }
+
+  setHeroAutoAdaptive(heroId, enabled, now = Date.now()) {
     if (!heroId) return;
     if (!this.state.gameProgress || typeof this.state.gameProgress !== 'object') {
       this.state.gameProgress = {};
     }
+    const ts = _normalizeTimestamp(now) || Date.now();
     const current = normalizeHeroProgress(this.state.gameProgress[heroId]);
     current.autoAdaptive = Boolean(enabled);
+    current.autoAdaptiveUpdatedAt = ts;
     this.state.gameProgress[heroId] = current;
     const hero = (this.state.heroes || []).find((h) => h.id === heroId);
     if (hero) {
@@ -9463,7 +9823,7 @@ class Store {
     const hero = (this.state.selectedHero?.id === hid ? this.state.selectedHero : null) ||
       (this.state.heroes || []).find((h) => h.id === hid) ||
       this.state.selectedHero || {};
-    const diff = hero.gameDifficulty || 'medium';
+    const diff = _normalizeAdaptiveTier(resolveHeroPersonalization(hero, this.state.parentSettings)?.gameDifficulty) || 'medium';
     const progress = this.getHeroGameProgress(hid);
     const anyHeroHasGame = Object.values(this.state.gameProgress || {}).some(
       (p) => p && p.games && Object.keys(p.games).length > 0
@@ -9536,13 +9896,11 @@ class Store {
   }
 
   setGameDifficulty(difficulty) {
-    if (!['easy', 'medium', 'hard'].includes(difficulty)) return;
-    if (this.state.selectedHero) {
-      this.state.selectedHero.gameDifficulty = difficulty;
-    }
-    if (this.state.heroes) {
-      const hero = this.state.heroes.find(h => h.id === this.state.selectedHero?.id);
-      if (hero) hero.gameDifficulty = difficulty;
+    if (!_VALID_ADAPTIVE_TIERS.includes(difficulty)) return;
+    const targetHero = (this.state.heroes || []).find((h) => h.id === this.state.selectedHero?.id)
+      || this.state.selectedHero;
+    if (targetHero) {
+      this._applyHeroTierUpdate(targetHero, { gameDifficulty: difficulty }, { forceClearAdaptiveTiers: true, forceSyncPictureBook: true });
     }
     Sound.click();
     this.saveState();
@@ -10127,8 +10485,6 @@ class Store {
   editHero(heroId, updatedData) {
     const hero = this.state.heroes.find((h) => h.id === heroId);
     if (!hero) return;
-    const prevDifficulty = hero.gameDifficulty || 'medium';
-    const prevReadingLevel = sanitizeReadingLevel(hero.readingLevel, difficultyToReadingLevel(prevDifficulty));
     if (updatedData.name !== undefined) hero.name = updatedData.name.trim() || hero.name;
     if (updatedData.role !== undefined) hero.role = updatedData.role.trim() || hero.role;
     if (updatedData.avatar !== undefined) hero.avatar = updatedData.avatar;
@@ -10136,37 +10492,10 @@ class Store {
       const d = updatedData.avatarDesign;
       hero.avatarDesign = { style: String(d.style || '').slice(0, 20), seed: String(d.seed || '').slice(0, 40), background: String(d.background || '').slice(0, 6) };
     }
-    const hasDiffUpdate = updatedData.gameDifficulty !== undefined && ['easy', 'medium', 'hard'].includes(updatedData.gameDifficulty);
-    const hasReadingUpdate = updatedData.readingLevel !== undefined;
-    const nextDiffCandidate = hasDiffUpdate ? updatedData.gameDifficulty : prevDifficulty;
-    const nextReadingCandidate = hasReadingUpdate ? sanitizeReadingLevel(updatedData.readingLevel) : prevReadingLevel;
-    const diffChanged = hasDiffUpdate && nextDiffCandidate !== prevDifficulty;
-    const readingChanged = hasReadingUpdate && nextReadingCandidate !== prevReadingLevel;
-
-    if (hasDiffUpdate || hasReadingUpdate) {
-      let syncedDiff = nextDiffCandidate;
-      let syncedReading = nextReadingCandidate;
-      if (hasDiffUpdate && !hasReadingUpdate) {
-        syncedReading = difficultyToReadingLevel(syncedDiff);
-      } else if (hasReadingUpdate && !hasDiffUpdate) {
-        syncedDiff = readingLevelToDifficulty(syncedReading);
-      }
-      hero.gameDifficulty = syncedDiff;
-      hero.readingLevel = syncedReading;
-
-      const targetAgeBand = readingLevelToAgeBand(syncedReading);
-      const currentProfile = normalizeStoryProfile(hero.storyProfile);
-      if (!hero.storyAgeBandOverride) {
-        hero.storyProfile = normalizeStoryProfile({ ...currentProfile, ageBand: targetAgeBand });
-      }
-      const nextBookLevel = readingLevelToBookLevel(syncedReading);
-      if (diffChanged || readingChanged || !hero.pictureBookLibrary) {
-        hero.pictureBookLibrary = normalizePictureBookLibrary(
-          { ...(hero.pictureBookLibrary || {}), preferredLevel: String(nextBookLevel), readAlongOnly: nextBookLevel === 1 },
-          hero
-        );
-      }
-    }
+    this._applyHeroTierUpdate(hero, {
+      gameDifficulty: updatedData.gameDifficulty,
+      readingLevel: updatedData.readingLevel
+    });
     if (updatedData.interests !== undefined) hero.interests = sanitizeInterests(updatedData.interests);
     if (updatedData.focusHabits !== undefined) hero.focusHabits = sanitizeFocusHabits(updatedData.focusHabits);
     if (updatedData.level !== undefined) hero.level = Math.max(1, Number(updatedData.level));
@@ -12988,23 +13317,26 @@ class Store {
         });
     }
     if (cloudData.gameProgress && typeof cloudData.gameProgress === 'object') {
-      const mergedProgress = { ...(this.state.gameProgress || {}) };
+      const localProgressMap = this.state.gameProgress && typeof this.state.gameProgress === 'object'
+        ? this.state.gameProgress
+        : {};
+      const mergedProgress = { ...localProgressMap };
+      for (const [hid, localHeroProg] of Object.entries(localProgressMap)) {
+        if (!(hid in cloudData.gameProgress) && _hasNonDefaultHeroProgress(localHeroProg)) {
+          repairPushNeeded = true;
+        }
+      }
       for (const [hid, remoteHeroProg] of Object.entries(cloudData.gameProgress)) {
         if (!remoteHeroProg || typeof remoteHeroProg !== 'object') continue;
         const localHeroProg = mergedProgress[hid];
         if (!localHeroProg || typeof localHeroProg !== 'object') {
-          mergedProgress[hid] = remoteHeroProg;
+          mergedProgress[hid] = normalizeHeroProgress(remoteHeroProg);
         } else {
-          mergedProgress[hid] = {
-            ...localHeroProg,
-            ...remoteHeroProg,
-            skills: { ...(localHeroProg.skills || {}), ...(remoteHeroProg.skills || {}) },
-            games: { ...(localHeroProg.games || {}), ...(remoteHeroProg.games || {}) },
-            labs: {
-              mathSims: { ...(localHeroProg.labs?.mathSims || {}), ...(remoteHeroProg.labs?.mathSims || {}) },
-              letters: { ...(localHeroProg.labs?.letters || {}), ...(remoteHeroProg.labs?.letters || {}) }
-            }
-          };
+          const { merged, localRetainedNewer } = mergeHeroGameProgress(localHeroProg, remoteHeroProg);
+          mergedProgress[hid] = merged;
+          if (localRetainedNewer) {
+            repairPushNeeded = true;
+          }
         }
       }
       this.state.gameProgress = mergedProgress;

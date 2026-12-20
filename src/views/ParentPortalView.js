@@ -5208,6 +5208,16 @@ export function attachParentPortalListeners() {
     });
   });
 
+  // KID RESET ADAPTIVE TIERS (Settings Tab)
+  document.querySelectorAll('.kid-reset-adaptive-tiers-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const kidId = btn.getAttribute('data-kid-id');
+      if (kidId) {
+        store.resetHeroAdaptiveTiers(kidId);
+      }
+    });
+  });
+
   // KID DIFFICULTY SELECTION (Settings Tab)
   document.querySelectorAll('.kid-diff-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
