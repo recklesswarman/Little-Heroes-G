@@ -17,22 +17,29 @@
   - **Firebase Functions, Firestore & Storage Rules** (`functions/`, `functions-ledger/`, `firestore.rules`, `firestore.indexes.json`, `storage.rules`): deployed via `.github/workflows/firebase-functions-deploy.yml` (`verify` → `deploy`). The `verify` job runs lint, build, unit tests, and the Firestore and Storage security rules emulator suites without Google Cloud credentials; `deploy` (`needs: verify`, `environment: firebase-production`) is gated to `refs/heads/main` (pushes to `main` or `workflow_dispatch` on `main`, so manual dispatches from other branches run `verify` only) and deploys `--only functions,firestore:rules,firestore:indexes,storage` to `little-heroes-quest-8842` with `--non-interactive --force` (needed for functions with a retry policy, such as `ledgerMirrorWalletSummary`; it also deletes deployed functions that are no longer in `functions/` or `functions-ledger/`). Local Storage rules validation/dry-run: `npx firebase-tools deploy --only storage --project little-heroes-quest-8842 --dry-run`.
   - Confirm GitHub Actions deploy workflows finish successfully against the merge commit before concluding the task.
 - **Nightly security fix** (`.github/workflows/nightly-security-fix.yml`, 07:23 UTC + manual dispatch): reads open Dependabot alerts, applies non-breaking fixes with `.github/scripts/security-remediate.mjs` (same-major direct bumps, `npm update` for transitive deps, `npm audit fix` without `--force`, `==` pip pins), pushes `bot/nightly-security-fix`, dispatches `ci.yml` on that branch and waits for it, squash-merges, dispatches the deploy workflows and waits for them plus the App Hosting rollout check. Major upgrades are only listed in the PR body. Run the fixer locally: `gh api --paginate "repos/recklesswarman/Little-Heroes-G/dependabot/alerts?state=open&per_page=100" > alerts.json && node .github/scripts/security-remediate.mjs alerts.json`.
-- **Standalone Python microservice (`little-heroes-agy-service/`, Cloud Run service `little-heroes-rex-agy`)**:
-  verified on pull requests by the `agy-service` job in `.github/workflows/ci.yml`
-  (Python compilation, dependency installation, FastAPI import/route smoke check,
-  Python unit tests, and Docker image build; see `AGENTS.md` for the matching local
-  commands) and automatically deployed to Cloud Run (`us-central1`, project
-  `little-heroes-quest-8842`) via `.github/workflows/deploy-agy-service.yml` on
-  pushes to `main` touching `little-heroes-agy-service/**` (or manually via
-  `workflow_dispatch`; pull requests run the `check` job without deploying). Each
-  deploy preserves existing Cloud Run runtime env vars/secrets and runs read-only
-  post-deploy smoke checks (`/health` HTTP 200, `/ready` HTTP 200 with Gemini and
-  Firestore checks ok, and unauthenticated `POST /api/rex/chat` HTTP 401). Manual
-  deploy fallback if ever needed: `gcloud run deploy`. The client calls `/api/rex/*` on the app's own server
-  (`rexUrl()` in `src/services/serverApi.js`), and `server.js` relays it to Cloud Run
-  server-side (`server/rexAgyRelay.js`, `AGY_REX_SERVICE_URL` to override), so it works
-  on the Pi, App Hosting and both static sites. `VITE_AGY_REX_URL` is for local dev only. Voice narration
-  is handled entirely on the client via the Web Speech API.
+- **Standalone Python microservice (automated Cloud Run CD)**:
+  `little-heroes-agy-service/` (AI companion agents, Cloud Run service
+  `little-heroes-rex-agy` in `us-central1`) is verified on pull requests by the
+  `agy-service` job in `.github/workflows/ci.yml` (Python compilation, dependency
+  installation, FastAPI import/route smoke check, Python unit tests, and Docker
+  image build; see `AGENTS.md` for the matching local commands) and deployed
+  automatically on merges to `main` (or manually via `workflow_dispatch` on `main`)
+  by `.github/workflows/deploy-agy-service.yml` (`verify` → `deploy` → `smoke-check`).
+  The workflow reuses `FIREBASE_SERVICE_ACCOUNT` (requires `roles/artifactregistry.writer`,
+  `roles/run.admin`, and `roles/iam.serviceAccountUser` on the Cloud Run runtime
+  service account), pushes a digest-pinned image to Artifact Registry
+  (`us-central1-docker.pkg.dev/little-heroes-quest-8842/cloud-run-source-deploy/little-heroes-rex-agy`),
+  updates `little-heroes-rex-agy` while preserving existing runtime env vars and
+  mounted secrets, and runs read-only `/health`, `/ready` (Gemini and Firestore
+  checks ok), and unauthenticated `POST /api/rex/chat` auth-rejection smoke checks.
+  `.github/workflows/nightly-security-fix.yml` also dispatches `deploy-agy-service.yml`
+  when `little-heroes-agy-service/` changes. Manual deploy fallback if ever needed:
+  `gcloud run deploy`. The client calls `/api/rex/*` on the app's own server
+  (`rexUrl()` in `src/services/serverApi.js`), and `server.js` relays it to Cloud
+  Run server-side (`server/rexAgyRelay.js`, `AGY_REX_SERVICE_URL` to override), so
+  it works on the Pi, App Hosting and both static sites. `VITE_AGY_REX_URL` is for
+  local dev only. Voice narration is handled entirely on the client via the Web
+  Speech API.
 
 ## Cache Sync, Store Migrations & Multi-Host Base Path
 
@@ -74,7 +81,7 @@
 - `scratch/setup_mock_env.js` provides a mock DOM/`document`/`localStorage` for running view-rendering tests under plain Node.
 - Always run the checks matching `.github/workflows/ci.yml` and `.github/workflows/deploy-worker.yml` (see `AGENTS.md` for full local commands) prior to pushing:
   - Workflows: `npm run lint:workflows` (runs `scripts/verify-workflow-action-pins.mjs` and `actionlint`)
-  - Root: `npm run lint`, `npm test` (including `node scratch/verify_pi_deploy_pinning.mjs` for Pi SHA/checksum pinning), and `npm run build`
+  - Root: `npm run lint`, `npm test` (including `node scratch/verify_pi_atomic_releases.mjs` and `node scratch/verify_pi_deploy_pinning.mjs` for Pi atomic releases, rollback & SHA/checksum pinning), and `npm run build`
   - Functions: `cd functions && npm ci && npm run lint && npm run build && npm test`
   - Ledger functions: `cd functions-ledger && npm ci && npm run lint && npm run build && npm test`
   - Ledger emulator (`ledger-emulator`, requires Java 21): run the Firestore and Storage emulator suites documented in `AGENTS.md`
