@@ -57,7 +57,7 @@ globalThis.document = {
 const { store } = await import('../src/state/store.js');
 const { DIGITAL_REWARDS_CATALOG } = await import('../src/data/digitalRewardsCatalog.js');
 const { escapeHtml } = await import('../src/utils/escapeHtml.js');
-const { renderShopView } = await import('../src/views/ShopView.js');
+const { renderShopView, setShopMode, setShopVisibleDigitalCount, resetShopViewState } = await import('../src/views/ShopView.js');
 
 let totalTests = 0;
 let passedTests = 0;
@@ -338,6 +338,8 @@ testAssert(
   'escapeHtml correctly encodes HTML special characters (<, >, &)'
 );
 
+setShopMode('digital');
+setShopVisibleDigitalCount(200);
 const shopHtml = renderShopView();
 testAssert(
   !shopHtml.includes('<script>alert("xss")</script>'),
@@ -348,6 +350,7 @@ testAssert(
   shopHtml.includes('Glitch Blade'),
   'Shop View safely renders sanitized author badge or item title'
 );
+resetShopViewState();
 
 // =========================================================================
 // 7. Multi-Device Inventory Purge & Tombstones (deletedCustomItemIds)
