@@ -1,5 +1,5 @@
 import { store } from '../state/store.js';
-import { Sound } from '../audio/sfx.js';
+import { Sound } from '../audio/soundFacade.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { modalDialogAttrs } from '../utils/modalDialogA11y.js';
 import { renderIcon } from '../utils/icon.js';
