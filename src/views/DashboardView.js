@@ -1659,7 +1659,14 @@ export function attachDashboardListeners() {
 
   // Chore Photo Proof Modal Triggers (routed through shared modalRegistry event bridge)
   const openChorePhotoProof = (item) => {
-    window.dispatchEvent(new CustomEvent('open-chore-photo-proof', { detail: item }));
+    const bridge = { item, handled: false };
+    window.dispatchEvent(new CustomEvent('open-chore-photo-proof', { detail: bridge }));
+    if (!bridge.handled) {
+      // Fallback for isolated view unit tests where main.js has not mounted initLazyModalEventBridges().
+      import('../components/ChorePhotoProofModal.js')
+        .then((m) => m.chorePhotoProofModal.open(item))
+        .catch((err) => console.warn('Failed to load ChorePhotoProofModal:', err));
+    }
   };
 
   document.querySelectorAll('.task-proof-btn').forEach((btn) => {

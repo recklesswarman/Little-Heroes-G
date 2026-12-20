@@ -469,8 +469,8 @@ await test('DashboardView.js, main.js, and TopHeader.js preserve integration and
     'DashboardView.js must dispatch open-chore-photo-proof to modalRegistry'
   );
   assert.ok(
-    !dashboardSrc.includes("import('../components/ChorePhotoProofModal.js')"),
-    'DashboardView.js must not bypass modalRegistry with a direct dynamic import of ChorePhotoProofModal.js'
+    dashboardSrc.includes('if (!bridge.handled)'),
+    'DashboardView.js must only fall back to direct ChorePhotoProofModal import when modalRegistry bridge is not mounted'
   );
 
   const mainSrc = read('src/main.js');

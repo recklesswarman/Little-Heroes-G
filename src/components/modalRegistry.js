@@ -391,7 +391,13 @@ export function initLazyModalEventBridges(onReady) {
   });
 
   window.addEventListener('open-chore-photo-proof', (ev) => {
-    openChorePhotoProofModal(ev?.detail, registeredOnReady);
+    const detail = ev?.detail;
+    if (detail && typeof detail === 'object' && 'handled' in detail && 'item' in detail) {
+      detail.handled = true;
+      openChorePhotoProofModal(detail.item, registeredOnReady);
+      return;
+    }
+    openChorePhotoProofModal(detail, registeredOnReady);
   });
 }
 
