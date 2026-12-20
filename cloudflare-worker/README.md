@@ -107,3 +107,37 @@ text request (FLUX.1 schnell) and kept on the device (`src/services/characterShe
 picture then sends it in `referenceImages` (with the story's first picture from chapter 2 on, 2 at most), so
 FLUX.2 klein keeps the same face, hair and outfit in every story. That is about one extra picture per kid, and
 another only when the avatar or companion changes or a parent taps "Draw it again" on the Profile.
+
+---
+
+## 🚨 Operator Alerting & Cloudflare Notifications
+
+All Worker operational warnings route **only to the operator channel** (`NTFY_OPS_TOPIC` or operator email) and never to the parent-facing `little-heroes` family topic.
+
+### 1. Daily Image Quota Burn Warnings (70% / 90%)
+
+`dispatchWorkerQuotaAlert` fires when the Durable Object daily counter crosses 70% or 90% of the daily allowance (with a 6-hour cooldown per threshold):
+
+- **Preferred (via App Hosting `/api/notify`, with server-side ops deduplication):**
+  ```bash
+  npx wrangler secret put ALERT_API_URL
+  # Value: https://littleheroes-g1--little-heroes-quest-8842.us-east4.hosted.app/api/notify
+  ```
+- **Direct ntfy ops fallback (when `ALERT_API_URL` is unset):**
+  ```bash
+  npx wrangler secret put NTFY_URL          # e.g. https://meshlink.tail9d175a.ts.net
+  npx wrangler secret put NTFY_OPS_TOPIC    # e.g. little-heroes-ops (never "little-heroes")
+  npx wrangler secret put NTFY_OPS_TOKEN    # publish-only token for NTFY_OPS_TOPIC
+  ```
+
+### 2. Cloudflare Worker 5xx Spike & Error Notifications
+
+Configure a Cloudflare Notification policy in **Cloudflare Dashboard → Notifications → Add**:
+
+1. **Webhook destination (optional, alongside operator email):**
+   - Create a Generic Webhook pointing at your operator ntfy topic (`https://<ntfy-host>/little-heroes-ops`) with the `NTFY_OPS_TOKEN` bearer secret, **and** keep an independent operator email recipient so alerts still arrive if the home Raspberry Pi is offline.
+2. **Workers Error Rate / 5xx Spike alert:**
+   - Select **Workers → Script errors / 5xx status rate** for `little-heroes-free-image-api`.
+   - Trigger when 5xx responses or unhandled exceptions spike (for example, `>= 5` errors in 5 minutes) and route exclusively to the operator email + `NTFY_OPS_TOPIC` webhook.
+3. **External uptime check:**
+   - GCP Cloud Monitoring probes `GET /health` via Terraform IaC in `infra/monitoring/uptime.tf`, alerting the operator email and optional `NTFY_OPS_TOPIC` webhook if the Worker returns non-200 or `status != "ok"`.

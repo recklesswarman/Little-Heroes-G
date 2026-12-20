@@ -107,6 +107,7 @@ global.document = {
 
 const { store, KID_AVATARS } = await import('../src/state/store.js');
 const { firestoreSync, markQuotaExhaustedGlobal } = await import('../src/services/firestoreSyncService.js');
+const { setCallableForTest } = await import('../src/services/ledgerClient.js');
 const { renderLandingAuthModal, attachLandingAuthModalListeners } = await import('../src/components/LandingAuthModal.js');
 
 // Keep writes local-only during tests
@@ -158,6 +159,7 @@ function pass(msg) {
   firestoreSync._ensureAuthReady = async () => ({ uid: 'test_uid' });
   firestoreSync._doc = (_db, col, id) => ({ col, id });
   firestoreSync._updateDoc = async () => {};
+  setCallableForTest(async () => ({ joined: true, alreadyMember: false, role: 'member' }));
   firestoreSync.stopSync = () => { stopSyncCalls++; };
   firestoreSync.startSync = (code, cb) => {
     startSyncCalls++;
@@ -222,6 +224,7 @@ function pass(msg) {
     firestoreSync.startSync = origStartSync;
     firestoreSync.stopSync = origStopSync;
     firestoreSync._joinLookupTimeoutMs = origTimeout;
+    setCallableForTest(null);
   }
 }
 

@@ -60,8 +60,8 @@ assert.ok(
 const kidNoticeHtml = renderFeedbackNoticeModal();
 assert.ok(kidNoticeHtml.includes('id="feedback-notice-backdrop"'), 'Kid view must render FeedbackNoticeModal backdrop');
 assert.ok(kidNoticeHtml.includes('role="dialog"') && kidNoticeHtml.includes('aria-modal="true"'), 'Kid notice must have ARIA dialog attributes');
-assert.ok(kidNoticeHtml.includes('Not Enough Habit Tokens!'), 'Kid notice must display title');
-assert.ok(kidNoticeHtml.includes('You have 30 · Need 75 Habit Tokens'), 'Kid notice must display balance pill');
+assert.ok(kidNoticeHtml.includes('Not Enough Habit Coins!'), 'Kid notice must display title');
+assert.ok(kidNoticeHtml.includes('You have 30 · Need 75 Habit Coins'), 'Kid notice must display balance pill');
 assert.ok(kidNoticeHtml.includes('OK, Got It'), 'Kid notice must render OK, Got It button');
 assert.ok(!kidNoticeHtml.includes('<canvas'), 'FeedbackNoticeModal must NOT render a WebGL canvas');
 assert.ok(!kidNoticeHtml.includes('reward-celebration-canvas'), 'FeedbackNoticeModal must NOT include celebration canvas');

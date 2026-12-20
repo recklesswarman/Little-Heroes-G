@@ -19,14 +19,16 @@ const DIST_SERIAL_GROUP = [
   'scratch/verify_bundle_budget.mjs',
   'scratch/verify_pwa_shell_precache.mjs',
   'scratch/verify_perf_revalidation_and_hydration.mjs',
+  'scratch/verify_page_weight.mjs',
   'scratch/verify_touch_targets.mjs',
 ];
 
-function parseArgs(argv) {
+function parseArgs(argv, env = process.env) {
   const defaultConcurrency = Math.max(1, Math.min(os.availableParallelism(), 4));
   let failFast = false;
   let listOnly = false;
   let concurrency = defaultConcurrency;
+  let cliConcurrencySet = false;
 
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
@@ -42,6 +44,7 @@ function parseArgs(argv) {
         process.exit(1);
       }
       concurrency = parsed;
+      cliConcurrencySet = true;
     } else if (arg === '--concurrency') {
       const raw = argv[i + 1];
       const parsed = Number(raw);
@@ -50,8 +53,18 @@ function parseArgs(argv) {
         process.exit(1);
       }
       concurrency = parsed;
+      cliConcurrencySet = true;
       i += 1;
     }
+  }
+
+  if (!cliConcurrencySet && env.TEST_CONCURRENCY !== undefined && env.TEST_CONCURRENCY !== '') {
+    const parsed = Number(env.TEST_CONCURRENCY);
+    if (!Number.isInteger(parsed) || parsed < 1) {
+      console.error(`Invalid TEST_CONCURRENCY value: "${env.TEST_CONCURRENCY}". Expected a positive integer.`);
+      process.exit(1);
+    }
+    concurrency = parsed;
   }
 
   return { failFast, listOnly, concurrency };
