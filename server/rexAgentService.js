@@ -11,11 +11,11 @@
 //
 // Works wherever server.js runs: the Pi and Firebase App Hosting serve it same-origin, and
 // GitHub Pages / classic Firebase Hosting reach App Hosting via VITE_SERVER_API_BASE.
-import { PET_PERSONAS, ensureGeminiClient, getRequestIp, isRateLimited } from './geminiService.js';
-import { resolvePetCompanion } from '../shared/petCompanions.js';
+import { ensureGeminiClient, getRequestIp, isRateLimited } from './geminiService.js';
+import { resolvePetPersona } from '../shared/petPersonas.js';
 import { sanitizeAvoidTopics } from '../shared/heroContextPayload.js';
 import { sanitizeFocusHabits, sanitizeInterests } from '../shared/heroPersonalization.js';
-import { logGeminiUsage } from '../shared/storyEngine/geminiUsage.js';
+import { logGeminiUsage, startGeminiTimer } from '../shared/storyEngine/geminiUsage.js';
 import { logger } from './logger.js';
 
 export const REX_SCREENS = {
@@ -342,21 +342,38 @@ export async function runRexAgentTurn({ ai, model, systemInstruction, history = 
   const actions = [];
   const toolsUsed = [];
   for (let round = 0; round <= MAX_TOOL_ROUNDS; round += 1) {
-    const response = await ai.models.generateContent({
-      model,
-      contents,
-      config: {
-        systemInstruction,
-        tools: round < MAX_TOOL_ROUNDS ? [{ functionDeclarations: REX_TOOL_DECLARATIONS }] : undefined,
-        temperature: 0.7,
-        maxOutputTokens: 400
-      }
-    });
+    const elapsed = startGeminiTimer();
+    let response;
+    try {
+      response = await ai.models.generateContent({
+        model,
+        contents,
+        config: {
+          systemInstruction,
+          tools: round < MAX_TOOL_ROUNDS ? [{ functionDeclarations: REX_TOOL_DECLARATIONS }] : undefined,
+          temperature: 0.7,
+          maxOutputTokens: 400
+        }
+      });
+    } catch (err) {
+      logGeminiUsage({
+        feature: 'rex_agent',
+        model,
+        response: null,
+        latencyMs: elapsed(),
+        outcome: 'error',
+        errorCode: err?.status ?? err?.code ?? err?.name ?? 'error',
+        extra: { round, toolCalls: 0 }
+      });
+      throw err;
+    }
     const calls = Array.isArray(response?.functionCalls) ? response.functionCalls : [];
     logGeminiUsage({
       feature: 'rex_agent',
       model,
       response,
+      latencyMs: elapsed(),
+      outcome: 'ok',
       extra: { round, toolCalls: calls.length }
     });
     if (!calls.length || round === MAX_TOOL_ROUNDS) {
@@ -390,8 +407,8 @@ export function createRexAgentHandler({ getClient = ensureGeminiClient, env = pr
       const ai = await getClient();
       if (!ai) return res.status(503).json({ error: 'Gemini is not available on this server.' });
 
-      const petId = String(body.petId || 'rex').toLowerCase().trim();
-      const persona = resolvePetCompanion(petId);
+      const persona = resolvePetPersona(body.petId);
+      const petId = persona.id;
       const childName = clip(body.childName || body.heroName, 30) || 'Little Hero';
       const difficulty = clip(body.appState?.hero?.gameDifficulty, 10);
       const ageNote = difficulty === 'easy' ? 'a pre-K child (about 4), so use very simple words' : (difficulty === 'hard' ? 'a 2nd grader (about 7)' : '');

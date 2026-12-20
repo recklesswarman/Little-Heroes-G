@@ -10,6 +10,7 @@ request, which is injected into ToolContext before the agent starts.
 
 Tools also fall back to Firestore for historical data not in the live snapshot.
 """
+
 from __future__ import annotations
 
 import json
@@ -30,7 +31,6 @@ _MONTH_MAP = {
     "jan": 1, "feb": 2, "mar": 3, "apr": 4, "may": 5, "jun": 6,
     "jul": 7, "aug": 8, "sep": 9, "oct": 10, "nov": 11, "dec": 12,
 }
-
 
 def _get_state(ctx: ToolContext) -> dict:
     """Retrieve the app_state snapshot injected before the agent turn."""
@@ -69,8 +69,9 @@ def _normalize_calendar_date(raw: Any) -> Optional[str]:
 
 def _today_str(state: Optional[dict[str, Any]] = None, now_utc: Optional[datetime] = None) -> str:
     """Resolve the child's local calendar date (YYYY-MM-DD) from appState."""
-    st = state if isinstance(state, dict) else {}
-    hero_ctx = st.get("heroContext") if isinstance(st.get("heroContext"), dict) else {}
+    st: dict[str, Any] = state if isinstance(state, dict) else {}
+    raw_hero_ctx = st.get("heroContext")
+    hero_ctx: dict[str, Any] = raw_hero_ctx if isinstance(raw_hero_ctx, dict) else {}
 
     local_date = _normalize_calendar_date(st.get("localDate") or hero_ctx.get("localDate"))
     if local_date:
@@ -91,6 +92,7 @@ def _today_str(state: Optional[dict[str, Any]] = None, now_utc: Optional[datetim
 
 
 # ── Hero Profile ─────────────────────────────────────────────────────────────
+
 
 def get_hero_profile(ctx: ToolContext) -> str:
     """Returns the hero's name, age tier, level, XP, coins, points, and active pet.
@@ -123,6 +125,7 @@ def get_hero_profile(ctx: ToolContext) -> str:
 
 # ── Quest Progress ────────────────────────────────────────────────────────────
 
+
 def get_quest_progress(ctx: ToolContext) -> str:
     """Returns the hero's current waypoint on the Path of Valor, completed quests,
     and the next available quest title and description.
@@ -146,6 +149,7 @@ def get_quest_progress(ctx: ToolContext) -> str:
 
 
 # ── Dental Streaks ───────────────────────────────────────────────────────────
+
 
 def get_dental_streaks(ctx: ToolContext) -> str:
     """Returns morning and evening brush dates, floss history, mouthwash history,
@@ -175,6 +179,7 @@ def get_dental_streaks(ctx: ToolContext) -> str:
 
 # ── Battle History ───────────────────────────────────────────────────────────
 
+
 def get_battle_history(ctx: ToolContext) -> str:
     """Returns the hero's last 5 toothbrush boss battles including boss name,
     average cadence score, outcome, and date.
@@ -189,19 +194,22 @@ def get_battle_history(ctx: ToolContext) -> str:
     recent = sorted(battles, key=lambda b: b.get("timestamp", 0), reverse=True)[:5]
     result = []
     for b in recent:
-        result.append({
-            "bossId": b.get("bossId", "sugar_bandit"),
-            "bossName": b.get("bossName", "Sugar Bandit"),
-            "outcome": b.get("outcome", "victory"),
-            "avgCadence": b.get("avgCadence", 0),
-            "totalScrubHits": b.get("totalScrubHits", 0),
-            "durationSec": b.get("durationSec", 120),
-            "date": b.get("date"),
-        })
+        result.append(
+            {
+                "bossId": b.get("bossId", "sugar_bandit"),
+                "bossName": b.get("bossName", "Sugar Bandit"),
+                "outcome": b.get("outcome", "victory"),
+                "avgCadence": b.get("avgCadence", 0),
+                "totalScrubHits": b.get("totalScrubHits", 0),
+                "durationSec": b.get("durationSec", 120),
+                "date": b.get("date"),
+            }
+        )
     return json.dumps(result)
 
 
 # ── Pet Vitals ───────────────────────────────────────────────────────────────
+
 
 def get_pet_vitals(ctx: ToolContext) -> str:
     """Returns the active pet's current vitals: hunger, hygiene, energy, joy,
@@ -231,6 +239,7 @@ def get_pet_vitals(ctx: ToolContext) -> str:
 
 # ── Dance & Workout History ───────────────────────────────────────────────────
 
+
 def get_dance_history(ctx: ToolContext) -> str:
     """Returns recent dance party and dino workout participation for the hero.
 
@@ -243,11 +252,13 @@ def get_dance_history(ctx: ToolContext) -> str:
     recent = sorted(movement, key=lambda m: m.get("timestamp", 0), reverse=True)[:5]
     result = []
     for m in recent:
-        result.append({
-            "type": m.get("type", "dance_party"),   # 'dance_party' | 'dino_workout'
-            "routineId": m.get("routineId"),
-            "routineTitle": m.get("routineTitle"),
-            "durationMin": m.get("durationMin", 5),
-            "date": m.get("date"),
-        })
+        result.append(
+            {
+                "type": m.get("type", "dance_party"),  # 'dance_party' | 'dino_workout'
+                "routineId": m.get("routineId"),
+                "routineTitle": m.get("routineTitle"),
+                "durationMin": m.get("durationMin", 5),
+                "date": m.get("date"),
+            }
+        )
     return json.dumps({"recentSessions": result, "totalSessions": len(movement)})

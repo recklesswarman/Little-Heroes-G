@@ -100,6 +100,40 @@ function createMockFirestore({
       where(field, operator, value) {
         return makeQuery(collPath, [...filters, { field, operator, value }]);
       },
+      orderBy(field, direction = "asc") {
+        return {
+          limit(n) {
+            return {
+              get() {
+                return scheduleOp({ op: "history", path: collPath, filters, field, direction, limit: n }, () => {
+                  if (failHistory) {
+                    throw new Error("Simulated history query failure");
+                  }
+                  const items = [...(historyStore.get(collPath) || [])].filter((item) =>
+                    filters.every(({ field: f, operator, value }) => {
+                      const lhs = item[f];
+                      if (operator === "==") return lhs === value;
+                      if (operator === ">=") return toMillis(lhs) >= toMillis(value);
+                      return true;
+                    })
+                  );
+                  items.sort((a, b) => {
+                    const diff = toMillis(a[field]) - toMillis(b[field]);
+                    return direction === "desc" ? -diff : diff;
+                  });
+                  const sliced = items.slice(0, n);
+                  return {
+                    docs: sliced.map((item, idx) => ({
+                      id: `h_${idx}`,
+                      data: () => ({ ...item }),
+                    })),
+                  };
+                });
+              },
+            };
+          },
+        };
+      },
       count() {
         return {
           get() {
@@ -358,7 +392,7 @@ test("happy path reads in parallel, reserves the turn atomically alongside the h
   );
 
   assert.equal(res.reply, "*Happy Dino Giggle!* Super brushing, Milo!");
-  assert.equal(res.petName, "Rex the Dino");
+  assert.equal(res.petName, "Rex the T-Rex");
   assert.deepEqual(res.safetyEvents, []);
   assert.equal(ai.calls.length, 1);
 

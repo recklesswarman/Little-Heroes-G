@@ -1,19 +1,21 @@
 import { randomUUID } from 'node:crypto';
-import { logGeminiUsage } from '../shared/storyEngine/geminiUsage.js';
+import { logGeminiUsage, startGeminiTimer } from '../shared/storyEngine/geminiUsage.js';
 import {
   offlineBedtimeResponse,
   createPictureCheckHandler,
   createBedtimeStoryHandler
 } from '../shared/storyEngine/httpHandlers.js';
+import {
+  PET_PERSONAS,
+  PET_VOICE_MAP,
+  resolvePetPersona,
+  resolvePetVoice
+} from '../shared/petPersonas.js';
 import { logger } from './logger.js';
 import { isRateLimited, getRequestIp } from './requestRateLimit.js';
-import {
-  PET_PERSONA_CATALOG,
-  PET_VOICE_CATALOG,
-  resolvePetCompanion
-} from '../shared/petCompanions.js';
 import { sanitizeHeroContextPayload } from '../shared/heroContextSanitizer.js';
-export { isRateLimited, getRequestIp, offlineBedtimeResponse };
+
+export { PET_PERSONAS, PET_VOICE_MAP, isRateLimited, getRequestIp, offlineBedtimeResponse };
 
 let WebSocketServer = null;
 let GoogleGenAI = null;
@@ -36,6 +38,13 @@ function logWsLifecycle(level, payload, logger = console) {
   fn(entry);
 }
 
+function base64ByteLength(b64) {
+  if (typeof b64 !== 'string' || !b64.length) return 0;
+  const len = b64.length;
+  const padding = b64.endsWith('==') ? 2 : (b64.endsWith('=') ? 1 : 0);
+  return Math.max(0, Math.floor((len * 3) / 4) - padding);
+}
+
 const wsStreamStats = {
   activeConnections: 0,
   totalConnections: 0,
@@ -44,7 +53,13 @@ const wsStreamStats = {
   totalPreReadyFailures: 0,
   totalUpstreamErrors: 0,
   totalMessagesIn: 0,
-  totalMessagesOut: 0
+  totalMessagesOut: 0,
+  totalPromptTokens: 0,
+  totalCandidatesTokens: 0,
+  totalTokens: 0,
+  totalAudioInputBytes: 0,
+  totalAudioOutputBytes: 0,
+  totalEstimatedAudioSeconds: 0
 };
 
 export function getGeminiLiveStreamStats() {
@@ -63,6 +78,12 @@ export function resetGeminiLiveStreamStats() {
   wsStreamStats.totalUpstreamErrors = 0;
   wsStreamStats.totalMessagesIn = 0;
   wsStreamStats.totalMessagesOut = 0;
+  wsStreamStats.totalPromptTokens = 0;
+  wsStreamStats.totalCandidatesTokens = 0;
+  wsStreamStats.totalTokens = 0;
+  wsStreamStats.totalAudioInputBytes = 0;
+  wsStreamStats.totalAudioOutputBytes = 0;
+  wsStreamStats.totalEstimatedAudioSeconds = 0;
 }
 
 async function loadWs({ logger = console } = {}) {
@@ -150,10 +171,6 @@ export async function loadDependencies({ importFn = (spec) => import(spec), logg
 // Gemini Live voices a parent can choose for Rex (src/data/rexVoicePersonas.js).
 export const LIVE_REX_VOICES = ['Puck', 'Aoede', 'Charon', 'Fenrir', 'Kore'];
 
-// Canonical 24-pet voice & persona registries imported from shared/petCompanions.js
-// (includes numeric IDs '1'..'24', string keys, and legacy aliases).
-export const PET_VOICE_MAP = { ...PET_VOICE_CATALOG };
-export const PET_PERSONAS = { ...PET_PERSONA_CATALOG };
 
 // Per-IP rate limiting (isRateLimited / getRequestIp) is shared from ./requestRateLimit.js.
 
@@ -215,8 +232,8 @@ export async function handleChatRequest(req, res) {
       return res.status(400).json({ error: 'Message is required.' });
     }
 
-    const normalizedPetId = String(petId || 'rex').toLowerCase().trim();
-    const persona = resolvePetCompanion(normalizedPetId);
+    const persona = resolvePetPersona(petId);
+    const normalizedPetId = persona.id;
 
     // Select model according to guidelines:
     // Fast tasks: 'gemini-3.1-flash-lite'
@@ -246,14 +263,31 @@ export async function handleChatRequest(req, res) {
       history: formattedHistory
     });
 
-    const response = await chat.sendMessage({
-      message: userMessage
-    });
+    const elapsed = startGeminiTimer();
+    let response;
+    try {
+      response = await chat.sendMessage({
+        message: userMessage
+      });
+    } catch (sendErr) {
+      logGeminiUsage({
+        feature: 'express_chat',
+        model,
+        response: null,
+        latencyMs: elapsed(),
+        outcome: 'error',
+        errorCode: sendErr?.status ?? sendErr?.code ?? sendErr?.name ?? 'error',
+        extra: { petId: normalizedPetId, speedMode: String(speedMode || 'smart') }
+      });
+      throw sendErr;
+    }
 
     logGeminiUsage({
       feature: 'express_chat',
       model,
       response,
+      latencyMs: elapsed(),
+      outcome: 'ok',
       extra: { petId: normalizedPetId, speedMode: String(speedMode || 'smart') }
     });
 
@@ -431,13 +465,13 @@ function createLiveWss(WssCtor, options = {}) {
     const connectedAt = Date.now();
     const url = new URL(request.url, `http://${request.headers.host || 'localhost'}`);
     const queryPetId = url.searchParams.get('pet') || 'rex';
-    let normalizedPetId = String(queryPetId).toLowerCase().trim() || 'rex';
+    let persona = resolvePetPersona(queryPetId);
+    let normalizedPetId = persona.id;
     // Rex may use the voice persona the parent picked (allowlisted Gemini voices only).
     const requestedVoice = url.searchParams.get('voice');
-    let persona = resolvePetCompanion(normalizedPetId);
-    let voiceName = ((normalizedPetId === 'rex' || normalizedPetId === '1') && LIVE_REX_VOICES.includes(requestedVoice))
+    let voiceName = (normalizedPetId === '1' && LIVE_REX_VOICES.includes(requestedVoice))
       ? requestedVoice
-      : (PET_VOICE_MAP[normalizedPetId] || persona.voice || 'Puck');
+      : resolvePetVoice(queryPetId);
     const expectsInit = url.searchParams.get('init') === '1';
     const initTimeoutMs = typeof options.initTimeoutMs === 'number' && options.initTimeoutMs >= 0
       ? options.initTimeoutMs
@@ -450,6 +484,11 @@ function createLiveWss(WssCtor, options = {}) {
     let liveFeatures = { affectiveDialog: false, proactiveAudio: false };
     let messagesIn = 0;
     let messagesOut = 0;
+    let promptTokenCount = 0;
+    let candidatesTokenCount = 0;
+    let totalTokenCount = 0;
+    let audioInputBytes = 0;
+    let audioOutputBytes = 0;
     let isHeartbeatAlive = true;
     let heartbeatTimer = null;
     let closedRecorded = false;
@@ -539,6 +578,10 @@ function createLiveWss(WssCtor, options = {}) {
       closeUpstreamSession();
       wsStreamStats.activeConnections = Math.max(0, wsStreamStats.activeConnections - 1);
       wsStreamStats.totalClosed += 1;
+      const estimatedAudioSeconds = Number(((audioInputBytes / 32000) + (audioOutputBytes / 48000)).toFixed(2));
+      wsStreamStats.totalEstimatedAudioSeconds = Number(
+        (wsStreamStats.totalEstimatedAudioSeconds + estimatedAudioSeconds).toFixed(2)
+      );
       logWsLifecycle('log', {
         event: 'ws_close',
         sessionId,
@@ -549,6 +592,12 @@ function createLiveWss(WssCtor, options = {}) {
         durationMs: Date.now() - connectedAt,
         messagesIn,
         messagesOut,
+        promptTokenCount,
+        candidatesTokenCount,
+        totalTokenCount,
+        audioInputBytes,
+        audioOutputBytes,
+        estimatedAudioSeconds,
         activeConnections: wsStreamStats.activeConnections
       }, logger);
     };
@@ -625,13 +674,13 @@ function createLiveWss(WssCtor, options = {}) {
 
       if (initPayload) {
         if (initPayload.petId !== undefined && initPayload.petId !== null && String(initPayload.petId).trim()) {
-          normalizedPetId = String(initPayload.petId).toLowerCase().trim();
+          persona = resolvePetPersona(initPayload.petId);
+          normalizedPetId = persona.id;
         }
-        persona = resolvePetCompanion(normalizedPetId);
         const initVoice = typeof initPayload.voice === 'string' ? initPayload.voice : requestedVoice;
-        voiceName = ((normalizedPetId === 'rex' || normalizedPetId === '1') && LIVE_REX_VOICES.includes(initVoice))
+        voiceName = (normalizedPetId === '1' && LIVE_REX_VOICES.includes(initVoice))
           ? initVoice
-          : (PET_VOICE_MAP[normalizedPetId] || persona.voice || 'Puck');
+          : resolvePetVoice(normalizedPetId);
       }
       const heroContext = initPayload
         ? sanitizeHeroContextPayload(initPayload.heroContext || initPayload)
@@ -653,12 +702,33 @@ function createLiveWss(WssCtor, options = {}) {
 
       const callbacks = {
         onmessage: (message) => {
+          const usageMeta = message?.usageMetadata;
+          if (usageMeta && typeof usageMeta === 'object') {
+            const p = typeof usageMeta.promptTokenCount === 'number' && Number.isFinite(usageMeta.promptTokenCount)
+              ? usageMeta.promptTokenCount
+              : 0;
+            const cRaw = usageMeta.candidatesTokenCount ?? usageMeta.responseTokenCount;
+            const c = typeof cRaw === 'number' && Number.isFinite(cRaw) ? cRaw : 0;
+            const t = typeof usageMeta.totalTokenCount === 'number' && Number.isFinite(usageMeta.totalTokenCount)
+              ? usageMeta.totalTokenCount
+              : (p + c);
+            promptTokenCount += p;
+            candidatesTokenCount += c;
+            totalTokenCount += t;
+            wsStreamStats.totalPromptTokens += p;
+            wsStreamStats.totalCandidatesTokens += c;
+            wsStreamStats.totalTokens += t;
+          }
+
           if (!isSessionAlive || clientWs.readyState !== clientWs.OPEN) return;
 
           const content = message.serverContent;
           if (content?.modelTurn?.parts) {
             for (const part of content.modelTurn.parts) {
               if (part.inlineData?.data) {
+                const outBytes = base64ByteLength(part.inlineData.data);
+                audioOutputBytes += outBytes;
+                wsStreamStats.totalAudioOutputBytes += outBytes;
                 sendToClient({ audio: part.inlineData.data });
               }
               if (part.text) {
@@ -797,6 +867,9 @@ function createLiveWss(WssCtor, options = {}) {
 
           // User microphone PCM (16kHz little-endian base64)
           if (msg.audio) {
+            const inBytes = base64ByteLength(msg.audio);
+            audioInputBytes += inBytes;
+            wsStreamStats.totalAudioInputBytes += inBytes;
             session.sendRealtimeInput({
               audio: {
                 data: msg.audio,

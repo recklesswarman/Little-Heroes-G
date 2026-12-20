@@ -8,7 +8,7 @@ import os
 import sys
 import unittest
 from datetime import datetime, timezone
-from unittest.mock import AsyncMock, patch
+from unittest.mock import patch
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
@@ -192,8 +192,7 @@ class TestCanonicalPetAndContext(unittest.TestCase):
 
         with (
             patch.object(rex_companion, "Agent", FakeAgent),
-            patch.object(rex_companion, "save_conversation_id_async", new=AsyncMock()),
-            patch.object(rex_companion, "save_rex_fact_async", new=AsyncMock()),
+            patch.object(rex_companion, "_submit_background_write"),
         ):
             res = asyncio.run(
                 _run_rex_turn(

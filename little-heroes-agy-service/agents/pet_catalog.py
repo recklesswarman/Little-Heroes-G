@@ -7,7 +7,6 @@ AGY Python microservice. Mirrors src/data/petsData.js and shared/heroPersonaliza
 from __future__ import annotations
 
 import json
-import os
 import re
 from pathlib import Path
 from typing import Any, Optional
@@ -167,10 +166,13 @@ def sanitize_avoid_topics(items: Any) -> list[str]:
 
 def extract_hero_personalization(app_state: Optional[dict[str, Any]]) -> dict[str, Any]:
     """Extract and sanitize hero personalization and parent rules from app_state."""
-    state = app_state if isinstance(app_state, dict) else {}
-    hero_ctx = state.get("heroContext") if isinstance(state.get("heroContext"), dict) else {}
-    hero = state.get("hero") if isinstance(state.get("hero"), dict) else {}
-    parent_rules = state.get("parentRules") if isinstance(state.get("parentRules"), dict) else {}
+    state: dict[str, Any] = app_state if isinstance(app_state, dict) else {}
+    raw_hero_ctx = state.get("heroContext")
+    hero_ctx: dict[str, Any] = raw_hero_ctx if isinstance(raw_hero_ctx, dict) else {}
+    raw_hero = state.get("hero")
+    hero: dict[str, Any] = raw_hero if isinstance(raw_hero, dict) else {}
+    raw_parent_rules = state.get("parentRules")
+    parent_rules: dict[str, Any] = raw_parent_rules if isinstance(raw_parent_rules, dict) else {}
 
     raw_reading = hero_ctx.get("readingLevel") or hero.get("readingLevel")
     raw_diff = hero_ctx.get("gameDifficulty") or hero.get("gameDifficulty")

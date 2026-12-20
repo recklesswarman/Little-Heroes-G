@@ -1,0 +1,126 @@
+name: Pi Deploy Queue Watchdog
+
+# Hosted watchdog that cancels any deploy-pi.yml run stuck in queued status for more than
+# 20 minutes (either at the workflow level or waiting on an offline [self-hosted, pi] runner
+# after preflight) and surfaces a single deduplicated alert issue.
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-pi-watchdog
+  cancel-in-progress: true
+
+jobs:
+  watchdog:
+    if: github.repository == 'recklesswarman/Little-Heroes-G'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      issues: write
+      contents: read
+    steps:
+      - name: Cancel stale queued deploy-pi.yml runs and surface one alert
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          STALE_THRESHOLD_SECONDS: "1200"
+          ALERT_LABEL: pi-deploy-watchdog
+        run: |
+          set -euo pipefail
+          now_epoch=$(date -u +%s)
+          cancelled_lines=""
+          cancelled_count=0
+
+          # 1. Workflow runs stuck in queued status at the workflow level.
+          queued_runs=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/deploy-pi.yml/runs?status=queued&per_page=100" \
+            -q '.workflow_runs[] | "\(.id)\t\(.head_sha)\t\(.updated_at // .created_at)\t\(.html_url)"')
+
+          while IFS=$'\t' read -r run_id head_sha ts run_url; do
+            [ -n "$run_id" ] || continue
+            ts_epoch=$(date -u -d "$ts" +%s)
+            age=$((now_epoch - ts_epoch))
+            if [ "$age" -ge "$STALE_THRESHOLD_SECONDS" ]; then
+              echo "Cancelling stale queued deploy-pi.yml run $run_id (queued ${age}s)"
+              if gh api -X POST "repos/${GITHUB_REPOSITORY}/actions/runs/${run_id}/cancel" >/dev/null; then
+                cancelled_count=$((cancelled_count + 1))
+                cancelled_lines="${cancelled_lines}- Run [\`${run_id}\`](${run_url}) (commit \`${head_sha:0:8}\`, queued for $((age / 60))m)\n"
+              else
+                echo "::warning::Failed to cancel stale queued deploy-pi.yml run $run_id"
+              fi
+            fi
+          done <<< "$queued_runs"
+
+          # 2. Workflow runs where preflight completed but a self-hosted job stayed queued >20m.
+          in_progress_runs=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/deploy-pi.yml/runs?status=in_progress&per_page=50" \
+            -q '.workflow_runs[] | "\(.id)\t\(.head_sha)\t\(.html_url)"')
+
+          while IFS=$'\t' read -r run_id head_sha run_url; do
+            [ -n "$run_id" ] || continue
+            jobs_json=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${run_id}/jobs?per_page=50")
+            active_jobs=$(jq '[.jobs[] | select(.status == "in_progress")] | length' <<< "$jobs_json")
+            if [ "$active_jobs" -gt 0 ]; then
+              continue
+            fi
+            oldest_queued=$(jq -r '[.jobs[] | select(.status == "queued") | .created_at] | sort | first // empty' <<< "$jobs_json")
+            [ -n "$oldest_queued" ] || continue
+            queued_epoch=$(date -u -d "$oldest_queued" +%s)
+            age=$((now_epoch - queued_epoch))
+            if [ "$age" -ge "$STALE_THRESHOLD_SECONDS" ]; then
+              echo "Cancelling deploy-pi.yml run $run_id with stale queued job (${age}s)"
+              if gh api -X POST "repos/${GITHUB_REPOSITORY}/actions/runs/${run_id}/cancel" >/dev/null; then
+                cancelled_count=$((cancelled_count + 1))
+                cancelled_lines="${cancelled_lines}- Run [\`${run_id}\`](${run_url}) (commit \`${head_sha:0:8}\`, job queued for $((age / 60))m)\n"
+              else
+                echo "::warning::Failed to cancel deploy-pi.yml run $run_id"
+              fi
+            fi
+          done <<< "$in_progress_runs"
+
+          open_issue=$(gh issue list --state open --label "$ALERT_LABEL" --limit 1 --json number,url -q '.[0] // empty')
+
+          if [ "$cancelled_count" -gt 0 ]; then
+            echo "::warning::Cancelled ${cancelled_count} stale queued deploy-pi.yml run(s) stuck for >20 minutes."
+            {
+              echo "### Pi Deploy Queue Watchdog"
+              echo "Cancelled ${cancelled_count} stale queued \`deploy-pi.yml\` run(s):"
+              printf '%b' "$cancelled_lines"
+            } >> "$GITHUB_STEP_SUMMARY"
+
+            if [ -z "$open_issue" ]; then
+              gh label create "$ALERT_LABEL" --color D93F0B --description "Alert opened when Pi deploy runs stay queued >20m" --force
+              issue_body=$(printf '%s\n\n%b\n%s\n' \
+                "The hosted Pi deploy queue watchdog cancelled ${cancelled_count} stale \`deploy-pi.yml\` run(s) that stayed queued for more than 20 minutes. The self-hosted \`[self-hosted, pi]\` runner appears offline." \
+                "$cancelled_lines" \
+                "Cloud deploys and parity verification remain unblocked. This issue will close automatically once a subsequent Pi deploy succeeds.")
+              gh issue create \
+                --title "Pi deploy runner appears offline (stale queued runs cancelled)" \
+                --label "$ALERT_LABEL" \
+                --body "$issue_body"
+            else
+              issue_url=$(jq -r '.url' <<< "$open_issue")
+              echo "Alert issue already open (deduplicated): $issue_url"
+            fi
+            exit 0
+          fi
+
+          echo "No stale queued deploy-pi.yml runs found."
+
+          # Auto-close the watchdog alert once the Pi runner recovers and completes a deploy.
+          if [ -n "$open_issue" ]; then
+            latest_run_id=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/deploy-pi.yml/runs?branch=main&status=completed&per_page=1" \
+              -q '.workflow_runs[0].id // empty')
+            if [ -n "$latest_run_id" ]; then
+              latest_deploy_conclusion=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${latest_run_id}/jobs?per_page=50" \
+                -q '[.jobs[] | select(.name == "deploy")] | first | .conclusion // empty')
+              if [ "$latest_deploy_conclusion" = "success" ]; then
+                issue_num=$(jq -r '.number' <<< "$open_issue")
+                gh issue close "$issue_num" --comment "Closing automatically: \`deploy-pi.yml\` run ${latest_run_id} completed the \`deploy\` job successfully."
+              fi
+            fi
+          fi

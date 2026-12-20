@@ -3,6 +3,39 @@
 // Cloud Functions (synced to functions/src/storyEngine), and unit tests.
 // Never logs prompts, child text, image data, or PII.
 
+const WARNING_FINISH_REASONS = new Set([
+  'SAFETY',
+  'RECITATION',
+  'BLOCKLIST',
+  'PROHIBITED_CONTENT',
+  'SPII',
+  'MAX_TOKENS'
+]);
+
+/**
+ * Create a lightweight timer closure returning elapsed milliseconds.
+ * Never throws so callers can safely measure latency across success and error paths.
+ * @param {() => number} [nowFn]
+ * @returns {() => number}
+ */
+export function startGeminiTimer(nowFn = Date.now) {
+  let startedAt = 0;
+  try {
+    startedAt = nowFn();
+  } catch {
+    startedAt = Date.now();
+  }
+  return function elapsedMs() {
+    try {
+      const now = nowFn();
+      const delta = now - startedAt;
+      return typeof delta === 'number' && Number.isFinite(delta) ? Math.max(0, Math.round(delta)) : 0;
+    } catch {
+      return 0;
+    }
+  };
+}
+
 /**
  * Extract numeric token counts and stop metadata from a @google/genai response.
  * @param {any} response
@@ -40,23 +73,56 @@ export function extractGeminiUsage(response) {
  *   feature: string,
  *   model: string,
  *   response: any,
+ *   latencyMs?: number | null,
+ *   outcome?: string | null,
+ *   fallbackUsed?: boolean,
+ *   errorCode?: string | number | null,
  *   extra?: Record<string, string | number | boolean | null | undefined>
  * }} params
  * @returns {Record<string, any> | null}
  */
-export function logGeminiUsage({ feature, model, response, extra } = { feature: 'unknown', model: 'unknown', response: null }) {
+export function logGeminiUsage(
+  { feature, model, response, latencyMs, outcome, fallbackUsed, errorCode, extra } = {
+    feature: 'unknown',
+    model: 'unknown',
+    response: null
+  }
+) {
   try {
     const usage = extractGeminiUsage(response);
+    const normalizedLatency = typeof latencyMs === 'number' && Number.isFinite(latencyMs)
+      ? Math.max(0, Math.round(latencyMs))
+      : null;
+    const extraObj = extra && typeof extra === 'object' ? extra : null;
+    const budgetExceeded = Boolean(extraObj && extraObj.budgetExceeded === true);
+    const isFallback = fallbackUsed === true || Boolean(extraObj && extraObj.fallbackUsed === true);
+    const isWarningFinish = typeof usage.finishReason === 'string'
+      && WARNING_FINISH_REASONS.has(usage.finishReason.toUpperCase());
+    const severity = (Boolean(usage.blockReason) || isWarningFinish || budgetExceeded || isFallback)
+      ? 'WARNING'
+      : 'INFO';
+
+    /** @type {Record<string, any>} */
     const payload = {
-      severity: 'INFO',
+      severity,
       event: 'gemini_usage',
       feature: String(feature || 'unknown'),
       model: String(model || 'unknown'),
-      ...usage
+      ...usage,
+      latencyMs: normalizedLatency
     };
-    if (extra && typeof extra === 'object') {
-      for (const [key, val] of Object.entries(extra)) {
-        if (val === undefined) continue;
+    if (typeof outcome === 'string' && outcome) {
+      payload.outcome = outcome.slice(0, 64);
+    }
+    if (typeof fallbackUsed === 'boolean') {
+      payload.fallbackUsed = fallbackUsed;
+    }
+    if (errorCode !== undefined && errorCode !== null && errorCode !== '') {
+      payload.errorCode = String(errorCode).slice(0, 64);
+    }
+    if (extraObj) {
+      for (const [key, val] of Object.entries(extraObj)) {
+        if (val === undefined || key === 'event' || key === 'severity') continue;
         if (typeof val === 'number' || typeof val === 'boolean' || val === null) {
           payload[key] = val;
         } else if (typeof val === 'string') {
