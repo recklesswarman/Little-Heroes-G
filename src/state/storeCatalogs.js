@@ -26,7 +26,9 @@ const LOADERS = {
   storyControls: () => import('../../shared/storyEngine/controls.js'),
   mealPlan: () => import('../../shared/mealPlan.js'),
   adaptiveMastery: () => import('../services/adaptiveMasteryEngine.js'),
-  journeyCoordinator: () => import('../services/journeyCoordinator.js')
+  journeyCoordinator: () => import('../services/journeyCoordinator.js'),
+  petsData: () => import('../data/petsData.js'),
+  digitalRewardsCatalog: () => import('../data/digitalRewardsCatalog.js')
 };
 
 const NODE_PATHS = {
@@ -45,7 +47,9 @@ const NODE_PATHS = {
   storyControls: '../../shared/storyEngine/controls.js',
   mealPlan: '../../shared/mealPlan.js',
   adaptiveMastery: '../services/adaptiveMasteryEngine.js',
-  journeyCoordinator: '../services/journeyCoordinator.js'
+  journeyCoordinator: '../services/journeyCoordinator.js',
+  petsData: '../data/petsData.js',
+  digitalRewardsCatalog: '../data/digitalRewardsCatalog.js'
 };
 
 const registry = new Map();
@@ -152,4 +156,6 @@ export function preloadDeferredCatalogs() {
 if (typeof import.meta.env === 'undefined' && typeof process !== 'undefined' && process.versions?.node) {
   tryLoadSyncInNode('storyMemory');
   tryLoadSyncInNode('storyControls');
+  tryLoadSyncInNode('petsData');
+  tryLoadSyncInNode('digitalRewardsCatalog');
 }
