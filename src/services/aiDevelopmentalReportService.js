@@ -10,6 +10,7 @@ import {
 import { mapSuggestedHabitToSlug } from '../../shared/heroPersonalizationPresets.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+const REPORT_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 
 /**
  * Service to aggregate multi-kid activity logs, pet care, games, and routines
@@ -66,6 +67,9 @@ class AIDevelopmentalReportService {
     const brushSessions = summaries.reduce((sum, s) => sum + (s.brushSessions || 0), 0);
     const workouts = summaries.reduce((sum, s) => sum + (s.workouts || 0), 0);
     const workoutMinutes = summaries.reduce((sum, s) => sum + (s.workoutMinutes || 0), 0);
+    const bedtimeStories = summaries.reduce((sum, s) => sum + (s.bedtimeStories || 0), 0);
+    const pictureBooksOpened = summaries.reduce((sum, s) => sum + (s.pictureBooksOpened || 0), 0);
+    const arcadeSessions = summaries.reduce((sum, s) => sum + (s.arcadeSessions || 0), 0);
     const pointsEarned = summaries.reduce((sum, s) => sum + (s.pointsEarned || 0), 0);
     const streak = hero
       ? (summaries[0]?.streak || 0)
@@ -92,6 +96,29 @@ class AIDevelopmentalReportService {
     const expeditionLogs = relevantLogs.filter((l) => l.zone === 'Pet Expeditions' || l.category === 'companion_exploration');
     const totalExpeditions = expeditionLogs.length;
 
+    const inWindowMaxTime = (records) => {
+      let maxT = 0;
+      for (const rec of (Array.isArray(records) ? records : [])) {
+        const t = recordTime(rec);
+        if (Number.isFinite(t) && t > startMs && t <= endMs && t > maxT) {
+          maxT = t;
+        }
+      }
+      return maxT;
+    };
+    const relevantWorkouts = (Array.isArray(effectiveState.movementSessionHistory) ? effectiveState.movementSessionHistory : movementSessionHistory)
+      .filter((m) => m && (hero ? m.heroId === hero.id : (heroIdSet.size === 0 || !m.heroId || heroIdSet.has(m.heroId))));
+    const latestActivityAt = Math.max(
+      inWindowMaxTime(relevantLogs),
+      inWindowMaxTime(relevantWorkouts),
+      ...targetHeroes.map((h) => Math.max(
+        inWindowMaxTime(h?.dentalBattleHistory),
+        inWindowMaxTime(h?.bedtimeHistory),
+        inWindowMaxTime(h?.pictureBookLibrary?.recentlyOpened),
+        inWindowMaxTime(h?.arcadeSessionHistory)
+      ))
+    );
+
     return {
       summaries,
       relevantLogs,
@@ -109,10 +136,101 @@ class AIDevelopmentalReportService {
       totalMovementSessions,
       feverBursts,
       totalExpeditions,
+      bedtimeStories,
+      pictureBooksOpened,
+      arcadeSessions,
       pointsEarned,
       streak,
-      pendingChores
+      pendingChores,
+      latestActivityAt
     };
+  }
+
+  /**
+   * Builds the canonical sanitized per-hero personalization list and 7-day metricsSummary
+   * shared identically by POST /api/rex/parent-report and getParentInsights.
+   */
+  buildUnifiedReportPayload({ hero = null, heroes = [], metrics = {}, petStats = {} } = {}) {
+    const targetHeroes = hero ? [hero] : (Array.isArray(heroes) ? heroes : []);
+    const sanitizedHeroes = targetHeroes.filter(Boolean).map((h) => ({
+      name: h.name || 'Little Hero',
+      level: Number.isFinite(Number(h.level)) ? Number(h.level) : 1,
+      points: Number.isFinite(Number(h.points)) ? Number(h.points) : 0,
+      coins: Number.isFinite(Number(h.coins)) ? Number(h.coins) : 0,
+      streak: Number.isFinite(Number(h.streak)) ? Number(h.streak) : 0,
+      gameDifficulty: h.gameDifficulty || 'medium',
+      readingLevel: sanitizeReadingLevel(h.readingLevel),
+      interests: sanitizeInterests(h.interests),
+      focusHabits: sanitizeFocusHabits(h.focusHabits)
+    }));
+
+    const petJoy = Number.isFinite(Number(petStats?.joy)) ? Number(petStats.joy) : null;
+    const petHygiene = Number.isFinite(Number(petStats?.hygiene)) ? Number(petStats.hygiene) : null;
+
+    const metricsSummary = {
+      totalChores: Math.max(0, Number(metrics.totalChores) || 0),
+      approvedChores: Math.max(0, Number(metrics.approvedChores) || 0),
+      activeDays: Math.max(0, Number(metrics.activeDays) || 0),
+      readingSessions: Math.max(0, Number(metrics.readingSessions) || 0),
+      brushSessions: Math.max(0, Number(metrics.brushSessions) || 0),
+      morningRoutines: Math.max(0, Number(metrics.morningRoutines) || 0),
+      hygieneBattles: Math.max(0, Number(metrics.hygieneBattles) || 0),
+      totalGames: Math.max(0, Number(metrics.totalGames) || 0),
+      totalGameStars: Math.max(0, Number(metrics.totalGameStars) || 0),
+      uniqueSubjects: Array.isArray(metrics.uniqueSubjects) ? [...metrics.uniqueSubjects] : [],
+      totalMovementMinutes: Math.max(0, Number(metrics.totalMovementMinutes) || 0),
+      totalMovementSessions: Math.max(0, Number(metrics.totalMovementSessions) || 0),
+      feverBursts: Math.max(0, Number(metrics.feverBursts) || 0),
+      totalExpeditions: Math.max(0, Number(metrics.totalExpeditions) || 0),
+      bedtimeStories: Math.max(0, Number(metrics.bedtimeStories) || 0),
+      pictureBooksOpened: Math.max(0, Number(metrics.pictureBooksOpened) || 0),
+      arcadeSessions: Math.max(0, Number(metrics.arcadeSessions) || 0),
+      pointsEarned: Math.max(0, Number(metrics.pointsEarned) || 0),
+      streak: Math.max(0, Number(metrics.streak) || 0),
+      pendingChores: Math.max(0, Number(metrics.pendingChores) || 0),
+      petJoy: petJoy ?? 0,
+      petHygiene: petHygiene ?? 0
+    };
+
+    return {
+      heroes: sanitizedHeroes,
+      metricsSummary,
+      petJoy,
+      petHygiene
+    };
+  }
+
+  /**
+   * Computes a deterministic fingerprint from 7-day activity counts, latest activity timestamps,
+   * and per-hero Journey Steering personalization so cached reports invalidate automatically.
+   */
+  computeReportFingerprint({ hero = null, heroes = [], metrics = {}, petStats = {} } = {}) {
+    const { heroes: sanitizedHeroes, metricsSummary } = this.buildUnifiedReportPayload({
+      hero,
+      heroes,
+      metrics,
+      petStats
+    });
+    const canonical = {
+      metrics: metricsSummary,
+      latestActivityAt: Number.isFinite(Number(metrics?.latestActivityAt)) ? Number(metrics.latestActivityAt) : 0,
+      heroes: sanitizedHeroes.map((h) => ({
+        name: h.name,
+        level: h.level,
+        streak: h.streak,
+        gameDifficulty: h.gameDifficulty,
+        readingLevel: h.readingLevel,
+        interests: h.interests,
+        focusHabits: h.focusHabits
+      }))
+    };
+    const str = JSON.stringify(canonical);
+    let hash = 2166136261;
+    for (let i = 0; i < str.length; i++) {
+      hash ^= str.charCodeAt(i);
+      hash = Math.imul(hash, 16777619);
+    }
+    return `fp_${(hash >>> 0).toString(16).padStart(8, '0')}_${str.length}`;
   }
 
   /**
@@ -154,7 +272,9 @@ class AIDevelopmentalReportService {
       weekLabel,
       ...metrics,
       petJoy,
-      petHygiene
+      petHygiene,
+      source: 'local',
+      isLocalFallback: true
     });
   }
 
@@ -177,11 +297,6 @@ class AIDevelopmentalReportService {
     const weekKey = this.getWeekKey(weekOffset, now);
     const cacheKey = `${heroId}_${weekKey}`;
 
-    if (!forceRefresh) {
-      const cached = this.getCachedReport(cacheKey);
-      if (cached) return cached;
-    }
-
     const metrics = this.computeWindowMetrics({
       state,
       hero,
@@ -193,16 +308,29 @@ class AIDevelopmentalReportService {
       now
     });
 
+    const targetHeroes = hero ? [hero] : (listHeroes(state || { heroes }).length > 0 ? listHeroes(state || { heroes }) : heroes);
+    const fingerprint = this.computeReportFingerprint({
+      hero,
+      heroes: targetHeroes,
+      metrics,
+      petStats
+    });
+
+    if (!forceRefresh) {
+      const cached = this.getCachedReport(cacheKey, fingerprint, now);
+      if (cached) return cached;
+    }
+
     const report = await this.synthesizeReport({
       hero,
-      heroes: hero ? [hero] : heroes,
+      heroes: targetHeroes,
       metrics,
       petStats,
       weekKey,
       weekLabel: this.getWeekLabel(weekOffset)
     });
 
-    this.cacheReport(cacheKey, report);
+    this.cacheReport(cacheKey, report, { fingerprint, now });
     return report;
   }
 
@@ -221,48 +349,74 @@ class AIDevelopmentalReportService {
     return `${offset} Weeks Ago`;
   }
 
-  getCachedReport(key) {
+  getCachedReport(key, expectedFingerprint = null, now = Date.now()) {
     try {
       const stored = JSON.parse(localStorage.getItem(this.storageKey) || '{}');
-      return stored[key] || null;
+      const entry = stored[key];
+      if (!entry || typeof entry !== 'object') return null;
+
+      // Reject legacy unversioned entries lacking fingerprint/expiration metadata
+      if (!entry.report || typeof entry.report !== 'object') return null;
+      if (entry.report.isLocalFallback === true || entry.report.source === 'local') return null;
+      if (!Number.isFinite(entry.expiresAt) || now >= entry.expiresAt) return null;
+      if (expectedFingerprint && entry.fingerprint !== expectedFingerprint) return null;
+
+      return entry.report;
     } catch {
       return null;
     }
   }
 
-  cacheReport(key, report) {
+  cacheReport(key, report, { fingerprint = null, now = Date.now() } = {}) {
+    if (!report || report.isLocalFallback === true || report.source === 'local') {
+      return false;
+    }
     try {
       const stored = JSON.parse(localStorage.getItem(this.storageKey) || '{}');
-      stored[key] = report;
+      stored[key] = {
+        report,
+        fingerprint: fingerprint || null,
+        cachedAt: now,
+        expiresAt: now + REPORT_CACHE_TTL_MS
+      };
       localStorage.setItem(this.storageKey, JSON.stringify(stored));
+      return true;
     } catch (e) {
       console.warn('Failed to cache developmental report:', e);
+      return false;
+    }
+  }
+
+  clearCachedReports(heroId = null) {
+    try {
+      if (!heroId) {
+        localStorage.removeItem(this.storageKey);
+        return;
+      }
+      const stored = JSON.parse(localStorage.getItem(this.storageKey) || '{}');
+      let changed = false;
+      for (const key of Object.keys(stored)) {
+        if (key.startsWith(`${heroId}_`) || key.startsWith('household_all_')) {
+          delete stored[key];
+          changed = true;
+        }
+      }
+      if (changed) {
+        localStorage.setItem(this.storageKey, JSON.stringify(stored));
+      }
+    } catch (e) {
+      console.warn('Failed to clear cached developmental reports:', e);
     }
   }
 
   async synthesizeReport({ hero, heroes, metrics, petStats, weekKey, weekLabel }) {
     const childName = hero ? hero.name : 'The Little Heroes Household';
     const {
-      totalChores,
-      approvedChores,
-      activeDays,
-      readingSessions,
-      brushSessions,
-      morningRoutines,
-      hygieneBattles,
-      totalGames,
-      totalGameStars,
-      uniqueSubjects,
-      totalMovementMinutes,
-      totalMovementSessions,
-      feverBursts,
-      totalExpeditions,
-      streak,
-      pendingChores
-    } = metrics;
-
-    const petJoy = Number.isFinite(Number(petStats?.joy)) ? Number(petStats.joy) : null;
-    const petHygiene = Number.isFinite(Number(petStats?.hygiene)) ? Number(petStats.hygiene) : null;
+      heroes: sanitizedHeroes,
+      metricsSummary,
+      petJoy,
+      petHygiene
+    } = this.buildUnifiedReportPayload({ hero, heroes, metrics, petStats });
 
     // 1. Try Google Antigravity (AGY) Parent Intelligence Agent
     try {
@@ -288,21 +442,8 @@ class AIDevelopmentalReportService {
         body: JSON.stringify({
           childName,
           weekLabel,
-          metricsSummary: {
-            totalChores,
-            approvedChores,
-            activeDays,
-            readingSessions,
-            brushSessions,
-            morningRoutines,
-            hygieneBattles,
-            totalGames,
-            totalGameStars,
-            totalMovementMinutes,
-            totalMovementSessions,
-            petJoy: petJoy ?? 0,
-            petHygiene: petHygiene ?? 0
-          }
+          heroes: sanitizedHeroes,
+          metricsSummary
         }),
         signal: AbortSignal.timeout(8000)
       });
@@ -320,9 +461,13 @@ class AIDevelopmentalReportService {
             petHygiene,
             executiveSummary: agyReport.executive_summary,
             praisePoints: [agyReport.standout_milestone, agyReport.routine_mastery_pillar?.key_achievement].filter(Boolean),
-            habitFocusAreas: Array.isArray(agyReport.habit_focus_areas) ? agyReport.habit_focus_areas : undefined,
+            habitFocusAreas: Array.isArray(agyReport.habit_focus_areas) && agyReport.habit_focus_areas.length > 0
+              ? agyReport.habit_focus_areas
+              : undefined,
             tips: [agyReport.coach_recommendation_for_next_week, agyReport.hygiene_pillar?.actionable_tip].filter(Boolean),
-            recommendedReward: agyReport.recommended_reward || agyReport.standout_milestone || 'Special Weekend Adventure Pass'
+            recommendedReward: agyReport.recommended_reward || undefined,
+            source: 'agy',
+            isLocalFallback: false
           });
         }
       }
@@ -330,28 +475,20 @@ class AIDevelopmentalReportService {
       console.warn('AGY Parent Intelligence report attempt fell back:', agyErr?.message || agyErr);
     }
 
-    // 2. Try Cloud Function parent insights with complete per-hero personalization payload
+    // 2. Try Cloud Function parent insights with identical personalization & 7-day metrics payload
     try {
-      if (typeof navigator !== 'undefined' && navigator.onLine) {
-        const targetHeroes = hero ? [hero] : (Array.isArray(heroes) ? heroes : []);
+      if (typeof navigator === 'undefined' || navigator.onLine !== false) {
         const cloudData = await cloudFunctionsService.getParentInsights({
           householdName: childName,
-          completedHabitsCount: totalChores,
-          pendingApprovalsCount: pendingChores,
-          heroes: targetHeroes.map((h) => ({
-            name: h.name || 'Little Hero',
-            level: Number.isFinite(Number(h.level)) ? Number(h.level) : 1,
-            points: Number.isFinite(Number(h.points)) ? Number(h.points) : 0,
-            coins: Number.isFinite(Number(h.coins)) ? Number(h.coins) : 0,
-            streak: Number.isFinite(Number(h.streak)) ? Number(h.streak) : 0,
-            gameDifficulty: h.gameDifficulty || 'medium',
-            readingLevel: sanitizeReadingLevel(h.readingLevel),
-            interests: sanitizeInterests(h.interests),
-            focusHabits: sanitizeFocusHabits(h.focusHabits)
-          }))
+          weekLabel,
+          completedHabitsCount: metricsSummary.totalChores,
+          pendingApprovalsCount: metricsSummary.pendingChores,
+          heroes: sanitizedHeroes,
+          metricsSummary
         });
 
         if (cloudData && cloudData.insights) {
+          const isDegraded = Boolean(cloudData.degraded);
           return this.formatFourPillarReport({
             childName,
             heroId: hero?.id || null,
@@ -364,7 +501,9 @@ class AIDevelopmentalReportService {
             praisePoints: cloudData.insights.praiseHighlights,
             habitFocusAreas: cloudData.insights.habitFocusAreas,
             tips: cloudData.insights.parentTips,
-            recommendedReward: cloudData.insights.recommendedReward
+            recommendedReward: cloudData.insights.recommendedReward,
+            source: isDegraded ? 'local' : 'cloud',
+            isLocalFallback: isDegraded
           });
         }
       }
@@ -379,7 +518,9 @@ class AIDevelopmentalReportService {
       weekLabel,
       ...metrics,
       petJoy,
-      petHygiene
+      petHygiene,
+      source: 'local',
+      isLocalFallback: true
     });
   }
 
@@ -411,6 +552,9 @@ class AIDevelopmentalReportService {
     totalMovementSessions = 0,
     feverBursts = 0,
     totalExpeditions = 0,
+    bedtimeStories = 0,
+    pictureBooksOpened = 0,
+    arcadeSessions = 0,
     streak = 0,
     petJoy = null,
     petHygiene = null,
@@ -418,7 +562,9 @@ class AIDevelopmentalReportService {
     praisePoints,
     habitFocusAreas,
     tips,
-    recommendedReward
+    recommendedReward,
+    source = 'local',
+    isLocalFallback = true
   } = {}) {
     const safeTotalChores = Math.max(0, Number(totalChores) || 0);
     const safeApprovedChores = Math.max(0, Number(approvedChores) || 0);
@@ -428,6 +574,9 @@ class AIDevelopmentalReportService {
     const safeMovementMins = Math.max(0, Number(totalMovementMinutes) || 0);
     const safeMovementSessions = Math.max(0, Number(totalMovementSessions) || 0);
     const safeExpeditions = Math.max(0, Number(totalExpeditions) || 0);
+    const safeBedtimeStories = Math.max(0, Number(bedtimeStories) || 0);
+    const safePictureBooksOpened = Math.max(0, Number(pictureBooksOpened) || 0);
+    const safeArcadeSessions = Math.max(0, Number(arcadeSessions) || 0);
     const safeStreak = Math.max(0, Number(streak) || 0);
     const safeGames = Math.max(0, Number(totalGames) || 0);
     const safeGameStars = Math.max(0, Number(totalGameStars) || 0);
@@ -437,7 +586,10 @@ class AIDevelopmentalReportService {
       || safeMovementSessions > 0
       || safeReadingSessions > 0
       || safeGames > 0
-      || safeExpeditions > 0;
+      || safeExpeditions > 0
+      || safeBedtimeStories > 0
+      || safePictureBooksOpened > 0
+      || safeArcadeSessions > 0;
 
     const consistencyScore = safeTotalChores > 0
       ? Math.min(100, Math.round((safeApprovedChores / safeTotalChores) * 100))
@@ -461,12 +613,20 @@ class AIDevelopmentalReportService {
     const petJoyLabel = Number.isFinite(Number(petJoy)) ? `${Math.round(Number(petJoy))}%` : '—';
     const petHygieneLabel = Number.isFinite(Number(petHygiene)) ? `${Math.round(Number(petHygiene))}%` : '—';
 
+    const extraSurfaceBits = [];
+    if (safeBedtimeStories > 0) extraSurfaceBits.push(`${safeBedtimeStories} bedtime ${safeBedtimeStories === 1 ? 'story' : 'stories'}`);
+    if (safePictureBooksOpened > 0) extraSurfaceBits.push(`${safePictureBooksOpened} picture ${safePictureBooksOpened === 1 ? 'book' : 'books'} opened`);
+    if (safeArcadeSessions > 0) extraSurfaceBits.push(`${safeArcadeSessions} Starlight Arcade ${safeArcadeSessions === 1 ? 'session' : 'sessions'}`);
+    const extraSurfaceNote = extraSurfaceBits.length > 0 ? ` Plus ${extraSurfaceBits.join(', ')}.` : '';
+
     return {
       id: 'rep_' + weekKey + '_' + Date.now(),
       heroId,
       weekKey,
       weekLabel,
       childName,
+      source,
+      isLocalFallback: Boolean(isLocalFallback),
       isEmpty: !hasActivity,
       generatedAt: new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
       overallRating: !hasActivity
@@ -484,6 +644,9 @@ class AIDevelopmentalReportService {
         workoutMinutes: safeMovementMins,
         workouts: safeMovementSessions,
         expeditions: safeExpeditions,
+        bedtimeStories: safeBedtimeStories,
+        pictureBooksOpened: safePictureBooksOpened,
+        arcadeSessions: safeArcadeSessions,
         streak: safeStreak,
         petJoy: Number.isFinite(Number(petJoy)) ? Math.round(Number(petJoy)) : null,
         petHygiene: Number.isFinite(Number(petHygiene)) ? Math.round(Number(petHygiene)) : null
@@ -507,11 +670,11 @@ class AIDevelopmentalReportService {
           id: 'pillar_cognitive',
           name: 'Cognitive & Motor',
           icon: 'psychology',
-          score: hasActivity ? Math.min(100, (safeBrushSessions + safeReadingSessions + safeMovementSessions) * 10) : 0,
+          score: hasActivity ? Math.min(100, (safeBrushSessions + safeReadingSessions + safeMovementSessions + safePictureBooksOpened + safeArcadeSessions) * 10) : 0,
           status: !hasActivity ? 'No Logs Yet' : 'Weekly',
           summary: !hasActivity
             ? `No brushing battles, reading chores, or movement sessions recorded for ${childName} this week.`
-            : `${safeBrushSessions} brushing ${safeBrushSessions === 1 ? 'session' : 'sessions'}, ${safeMovementMins} active ${safeMovementMins === 1 ? 'min' : 'mins'}, and ${safeReadingSessions} reading ${safeReadingSessions === 1 ? 'session' : 'sessions'}${safeGames > 0 ? ` (${safeGames} learning challenges, ${safeGameStars} stars in ${uniqueSubjects.join(', ') || 'quests'})` : ''}.`,
+            : `${safeBrushSessions} brushing ${safeBrushSessions === 1 ? 'session' : 'sessions'}, ${safeMovementMins} active ${safeMovementMins === 1 ? 'min' : 'mins'}, and ${safeReadingSessions} reading ${safeReadingSessions === 1 ? 'session' : 'sessions'}${safeGames > 0 ? ` (${safeGames} learning challenges, ${safeGameStars} stars in ${uniqueSubjects.join(', ') || 'quests'})` : ''}.${extraSurfaceNote}`,
           metrics: [
             { label: 'brushing sessions', value: `${safeBrushSessions}` },
             { label: 'active mins', value: `${safeMovementMins}` },

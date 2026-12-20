@@ -79,10 +79,15 @@ await test('localAiService: probe logs structured warnings on HTTP 500 and throw
   });
   const res = mockRes();
   await h.handleStatus({ socket: LAN }, res);
-  assert.deepEqual(res.body, { tts: false, stt: false });
-  assert.equal(warnings.length, 2);
+  assert.equal(res.statusCode, 503);
+  assert.equal(res.body.tts, false);
+  assert.equal(res.body.stt, false);
+  assert.equal(res.body.kokoro, false);
+  assert.equal(res.body.moonshine, false);
+  assert.equal(warnings.length, 3);
   assert.ok(warnings.some(w => w.meta?.event === 'local_ai_probe_failed' && w.meta?.service === 'piper' && w.meta?.status === 503));
   assert.ok(warnings.some(w => w.meta?.event === 'local_ai_probe_failed' && w.meta?.service === 'whisper' && w.meta?.errorMessage === 'ECONNREFUSED'));
+  assert.ok(warnings.some(w => w.meta?.event === 'local_ai_probe_failed' && w.meta?.service === 'voice_extras' && w.meta?.errorMessage === 'ECONNREFUSED'));
 });
 
 await test('localAiService: handleTts logs structured warnings on non-OK and thrown errors without leaking child text', async () => {
