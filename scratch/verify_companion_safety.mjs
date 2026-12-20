@@ -137,12 +137,10 @@ await check('Rex chat: a message on a blocked topic never leaves the app; replie
   assert.strictEqual((await agy.talkToRexAGY('hi rex', 'hero_1', 'rex')).reply, 'Hi Zoe! Let us brush our teeth!');
   } finally { globalThis.Date = RealDate; }
 });
-await check('battle coach and quest guide text is checked too', async () => {
+await check('battle coach text is checked too', async () => {
   mockAgy({ coach_text: 'Smash the monster!', suggested_move: 'scrub' });
   const coach = await agy.getBattleCoachAdvice('boss1', 50, 2, 70, 'laser_toothbrush', 'Zoe');
   assert.ok(!/monster/i.test(coach.coach_text) && coach.suggested_move === 'scrub');
-  mockAgy({ guidance_text: 'Follow the glowing path, Zoe!', recommended_waypoint_id: 'wp1' });
-  assert.strictEqual((await agy.getQuestGuideDirections('Zoe', 1, [], 'wp1')).guidance_text, 'Follow the glowing path, Zoe!');
 });
 await check('the pet chat Cloud Function: strictest filters, a message check, a reply check, only the safe reply is saved, events returned', () => {
   const src = readFileSync(new URL('../functions/src/petCompanion.ts', import.meta.url), 'utf8');

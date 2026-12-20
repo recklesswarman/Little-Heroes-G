@@ -1,10 +1,11 @@
 import { store, KID_AVATARS } from '../state/store.js';
 import { PARENT_INVITES_ENABLED } from '../config/parentInvites.js';
-import { PETS_DATABASE } from '../data/petsData.js';
+import { PETS_DATABASE, STARTER_COMPANION_IDS, getVisibleStarterPets } from '../data/petsData.js';
 import { renderTabList, renderTabPanel, renderToggleGroup, bindTabList } from '../utils/ariaControls.js';
 import { firebaseAuth } from '../services/firebaseAuthService.js';
 import { Sound } from '../audio/sfx.js';
 import { speakRex } from '../services/voiceService.js';
+import { trackEvent } from '../services/analyticsService.js';
 import { renderIcon } from '../utils/icon.js';
 import { modalDialogAttrs } from '../utils/modalDialogA11y.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
@@ -40,8 +41,10 @@ let familyNameDraft = null;
 let draftChildren = [{ name: '', avatar: KID_AVATARS[0].url }];
 let activeChildAvatarIndex = 0;
 let authErrorMessage = '';
+let authErrorCode = '';
 let authSuccessMessage = '';
 let isAuthLoading = false;
+let lastTrackedOnboardingStep = null;
 let activeAuthTab = 'google'; // 'google' | 'email'
 let emailAuthMode = 'signin'; // 'signin' | 'signup' | 'reset'
 let draftEmail = '';
@@ -49,8 +52,12 @@ let joinErrorMessage = '';
 let isJoinLoading = false;
 let joinCodeDraft = '';
 let joinInviteTokenDraft = '';
+let verificationFeedbackMessage = '';
+let verificationFeedbackTone = 'info'; // 'info' | 'success' | 'error'
+let isVerificationActionLoading = false;
 let createWizardStep = 1; // 1: Family & Hero, 2: Tier & Personalization, 3: Companion & Launch
 let createSelectedPetId = String(PETS_DATABASE[0]?.id || '1');
+let createShowAllPets = false;
 let createPersonalizationDraft = createDefaultPersonalizationDraft();
 let handoffCopiedFeedback = false;
 let handoffShareFeedback = '';
@@ -88,15 +95,43 @@ function ensureDraftChildrenValid() {
   }
 }
 
+function getEffectiveOnboardingStep(state) {
+  return (!state.isAuthenticated || !state.isHouseholdConfigured) && state.householdSetupStep === 'ready'
+    ? 'auth'
+    : (state.householdSetupStep || 'auth');
+}
+
+function getIsDeviceRevoked(state) {
+  const myDeviceId = (typeof localStorage !== 'undefined') ? localStorage.getItem('stitch_device_id') : null;
+  return Boolean(
+    state.isDeviceRevoked === true ||
+    (myDeviceId && (
+      state.devices?.[myDeviceId]?.revoked === true ||
+      (Array.isArray(state.revokedDeviceIds) && state.revokedDeviceIds.includes(myDeviceId))
+    ))
+  );
+}
+
+export function resetOnboardingStepTracking() {
+  lastTrackedOnboardingStep = null;
+}
+
 export function setLandingAuthUiState(next = {}) {
   if (typeof next.activeAuthTab === 'string') activeAuthTab = next.activeAuthTab;
   if (typeof next.emailAuthMode === 'string') emailAuthMode = next.emailAuthMode;
   if (typeof next.authErrorMessage === 'string') authErrorMessage = next.authErrorMessage;
+  if (typeof next.authErrorCode === 'string') authErrorCode = next.authErrorCode;
   if (typeof next.authSuccessMessage === 'string') authSuccessMessage = next.authSuccessMessage;
   if (typeof next.draftEmail === 'string') draftEmail = next.draftEmail;
   if (typeof next.isAuthLoading === 'boolean') isAuthLoading = next.isAuthLoading;
+  if (typeof next.verificationFeedbackMessage === 'string') verificationFeedbackMessage = next.verificationFeedbackMessage;
+  if (typeof next.verificationFeedbackTone === 'string') verificationFeedbackTone = next.verificationFeedbackTone;
+  if (typeof next.isVerificationActionLoading === 'boolean') isVerificationActionLoading = next.isVerificationActionLoading;
   if (typeof next.createWizardStep === 'number' && [1, 2, 3].includes(next.createWizardStep)) {
     createWizardStep = next.createWizardStep;
+  }
+  if (typeof next.createShowAllPets === 'boolean') {
+    createShowAllPets = next.createShowAllPets;
   }
 }
 
@@ -110,6 +145,7 @@ function resetOnboardingDrafts() {
   isJoinLoading = false;
   createWizardStep = 1;
   createSelectedPetId = String(PETS_DATABASE[0]?.id || '1');
+  createShowAllPets = false;
   createPersonalizationDraft = createDefaultPersonalizationDraft();
 }
 
@@ -126,6 +162,8 @@ export function renderLandingAuthModal() {
   if (lastDraftOwnerUid && draftOwnerUid !== lastDraftOwnerUid) {
     draftEmail = '';
     resetOnboardingDrafts();
+    verificationFeedbackMessage = '';
+    verificationFeedbackTone = 'info';
   }
   lastDraftOwnerUid = draftOwnerUid;
   const step = (!state.isAuthenticated || !state.isHouseholdConfigured) && state.householdSetupStep === 'ready'
@@ -151,7 +189,7 @@ export function renderLandingAuthModal() {
       <div ${modalDialogAttrs('landing-auth', 'landing-auth-modal-title')} class="${modalCardClass}">
         
         ${step === 'auth' ? renderWelcomeAuthScreen() : ''}
-        ${step === 'choice' ? renderHouseholdChoiceScreen(parentDisplayName) : ''}
+        ${step === 'choice' ? renderHouseholdChoiceScreen(parentDisplayName, parentUser) : ''}
         ${step === 'create' ? renderCreateHouseholdScreen(parentDisplayName) : ''}
         ${step === 'join' ? renderJoinHouseholdScreen() : ''}
         ${step === 'handoff' ? renderHouseholdHandoffScreen() : ''}
@@ -302,7 +340,7 @@ function renderWelcomeAuthScreen() {
               Use Sync Code
             </button>
           </div>
-        ` : ''}
+        ` : renderEmailErrorRecoveryButtons(authErrorCode)}
       </div>
     ` : ''}
 
@@ -504,12 +542,93 @@ function renderWelcomeAuthScreen() {
   `;
 }
 
+function renderEmailErrorRecoveryButtons(errorCode) {
+  const code = String(errorCode || '').toLowerCase();
+
+  if (code === 'auth/email-already-in-use') {
+    return `
+      <div class="flex items-center gap-2 pt-0.5">
+        <button
+          type="button"
+          id="auth-error-signin-instead-btn"
+          class="flex-1 bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-200 border border-emerald-400/40 rounded-xl px-3 min-h-[48px] text-xs font-black transition-colors cursor-pointer"
+        >
+          Sign In Instead
+        </button>
+        <button
+          type="button"
+          id="auth-error-forgot-password-btn"
+          class="flex-1 bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-400/40 rounded-xl px-3 min-h-[48px] text-xs font-black transition-colors cursor-pointer"
+        >
+          Forgot Password
+        </button>
+      </div>
+    `;
+  }
+
+  if (
+    code === 'auth/invalid-credential' ||
+    code === 'auth/invalid-login-credentials' ||
+    code === 'auth/wrong-password' ||
+    code === 'auth/user-not-found'
+  ) {
+    return `
+      <div class="flex items-center gap-2 pt-0.5">
+        <button
+          type="button"
+          id="auth-error-forgot-password-btn"
+          class="flex-1 bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-200 border border-emerald-400/40 rounded-xl px-3 min-h-[48px] text-xs font-black transition-colors cursor-pointer"
+        >
+          Forgot Password
+        </button>
+        <button
+          type="button"
+          id="auth-error-create-account-btn"
+          class="flex-1 bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-400/40 rounded-xl px-3 min-h-[48px] text-xs font-black transition-colors cursor-pointer"
+        >
+          Create Account
+        </button>
+      </div>
+    `;
+  }
+
+  return `
+    <div class="flex items-center gap-2 pt-0.5">
+      <button
+        type="button"
+        id="auth-error-email-retry-btn"
+        class="flex-1 bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-200 border border-emerald-400/40 rounded-xl px-3 min-h-[48px] text-xs font-black transition-colors cursor-pointer"
+      >
+        Try Again
+      </button>
+      <button
+        type="button"
+        id="auth-error-use-code-btn"
+        class="flex-1 bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-400/40 rounded-xl px-3 min-h-[48px] text-xs font-black transition-colors cursor-pointer"
+      >
+        Use Sync Code
+      </button>
+    </div>
+  `;
+}
+
 /**
- * Screen 2: Household Choice Screen (New Google Account)
+ * Screen 2: Household Choice Screen (New Parent Account)
  * 2-Card Choice: Create New Family vs Join Existing Household
  */
-function renderHouseholdChoiceScreen(parentDisplayName) {
+function renderHouseholdChoiceScreen(parentDisplayName, parentUser = null) {
   const safeParentName = escapeHtml(parentDisplayName);
+  const isEmailUnverified = Boolean(
+    parentUser &&
+    !parentUser.isAnonymous &&
+    parentUser.email &&
+    parentUser.emailVerified === false
+  );
+  const feedbackColorClass = verificationFeedbackTone === 'success'
+    ? 'text-emerald-200'
+    : verificationFeedbackTone === 'error'
+      ? 'text-secondary-fixed'
+      : 'text-slate-200';
   return `
     <div class="flex flex-col items-center text-center gap-2">
       <div class="w-14 h-14 rounded-2xl bg-secondary/20 text-secondary border border-secondary/40 flex items-center justify-center text-2xl shadow-xs">
@@ -519,9 +638,65 @@ function renderHouseholdChoiceScreen(parentDisplayName) {
         Welcome, ${safeParentName}!
       </h2>
       <p class="text-xs sm:text-sm text-slate-300 font-bold max-w-sm mx-auto">
-        Your account is verified. How would you like to set up your family devices?
+        ${isEmailUnverified
+          ? 'Your account is created. Verify your email to enable recovery and multi-device lookup.'
+          : 'Your account is verified. How would you like to set up your family devices?'
+        }
       </p>
     </div>
+
+    ${isEmailUnverified ? `
+      <section
+        id="choice-email-verification-banner"
+        aria-labelledby="choice-verification-title"
+        class="bg-secondary/10 border border-secondary/40 rounded-2xl p-4 text-left flex flex-col gap-3"
+      >
+        <div class="flex items-start gap-3">
+          <div aria-hidden="true" class="mt-0.5 shrink-0 text-secondary">
+            <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" viewBox="0 0 24 24">
+              <rect height="16" rx="2" width="20" x="2" y="4"></rect>
+              <path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"></path>
+            </svg>
+          </div>
+          <div class="flex-1 min-w-0">
+            <h3 id="choice-verification-title" class="font-headline text-sm font-black text-white leading-snug">
+              Email verification pending
+            </h3>
+            <p class="mt-1 text-xs leading-relaxed text-slate-300 font-medium">
+              We sent a link to <span class="text-white font-bold break-all">${escapeHtml(parentUser.email)}</span>. Check your inbox or spam folder.
+            </p>
+          </div>
+        </div>
+        ${verificationFeedbackMessage ? `
+          <p role="status" data-choice-verification-feedback="true" class="text-xs font-bold leading-snug ${feedbackColorClass}">
+            ${escapeHtml(verificationFeedbackMessage)}
+          </p>
+        ` : ''}
+        <div class="grid grid-cols-2 gap-2.5">
+          <button
+            id="choice-resend-verification-btn"
+            type="button"
+            class="w-full py-2.5 px-3 min-h-[44px] rounded-xl border border-secondary/60 bg-transparent text-secondary font-headline text-xs font-black hover:bg-secondary/10 active:scale-[0.98] transition-all cursor-pointer ${isVerificationActionLoading ? 'opacity-60 pointer-events-none' : ''}"
+            ${isVerificationActionLoading ? 'disabled' : ''}
+          >
+            Resend Email
+          </button>
+          <button
+            id="choice-check-verification-btn"
+            type="button"
+            class="w-full py-2.5 px-3 min-h-[44px] rounded-xl bg-primary text-slate-950 font-headline text-xs font-black hover:brightness-110 active:scale-[0.98] transition-all shadow-sm cursor-pointer ${isVerificationActionLoading ? 'opacity-60 pointer-events-none' : ''}"
+            ${isVerificationActionLoading ? 'disabled' : ''}
+          >
+            I've Verified
+          </button>
+        </div>
+      </section>
+    ` : (verificationFeedbackMessage && verificationFeedbackTone === 'success' ? `
+      <div role="status" class="bg-emerald-500/20 border border-emerald-400/50 rounded-2xl p-3 text-emerald-200 text-xs font-bold flex items-start gap-2 text-left">
+        ${renderIcon('check_circle', { className: 'text-base text-emerald-300 shrink-0 mt-0.5' })}
+        <span data-choice-verification-feedback="true" class="leading-snug">${escapeHtml(verificationFeedbackMessage)}</span>
+      </div>
+    ` : '')}
 
     <!-- 2 Setup Choices -->
     <div class="grid grid-cols-1 gap-4 pt-2">
@@ -623,6 +798,32 @@ function renderCreateSetupStepper(activeStep) {
   `;
 }
 
+function formatSiblingList(names) {
+  if (names.length === 0) return '';
+  if (names.length === 1) return names[0];
+  if (names.length === 2) return `${names[0]} and ${names[1]}`;
+  return `${names.slice(0, -1).join(', ')}, and ${names[names.length - 1]}`;
+}
+
+function renderSiblingDeferralNotice(childDisplayName) {
+  if (!Array.isArray(draftChildren) || draftChildren.length <= 1) return '';
+  const remainingNames = draftChildren
+    .slice(1)
+    .map((child, idx) => (child?.name || '').trim() || `Child ${idx + 2}`);
+  const siblingSummary = formatSiblingList(remainingNames);
+  return `
+    <div
+      id="landing-sibling-deferral-notice"
+      class="bg-surface-container-low border border-outline-variant/60 rounded-xl px-3.5 py-2.5 flex items-start gap-2.5 text-left"
+    >
+      ${renderIcon('info', { className: 'text-[18px] text-on-surface-variant shrink-0 mt-0.5' })}
+      <p class="text-xs text-on-surface-variant leading-snug">
+        Setting up <span class="font-bold text-on-surface">${escapeHtml(childDisplayName)}</span> first. ${escapeHtml(siblingSummary)} will pick their own tier and companion when you switch profiles.
+      </p>
+    </div>
+  `;
+}
+
 /**
  * Screen 3: Unified 3-Step Family Setup Flow (Supports 1 to 4 child heroes)
  * Step 1: Family & Hero Basics
@@ -638,9 +839,15 @@ function renderCreateHouseholdScreen(parentDisplayName) {
   const canAddMore = draftChildren.length < MAX_SETUP_CHILDREN;
   const childDisplayName = (draftChildren[0]?.name || '').trim() || 'Your Hero';
   const selectedPet = PETS_DATABASE.find((p) => String(p.id) === String(createSelectedPetId)) || PETS_DATABASE[0];
+  const visiblePets = getVisibleStarterPets({
+    expanded: createShowAllPets,
+    selectedPetId: createSelectedPetId
+  });
+  const remainingPetsCount = Math.max(0, PETS_DATABASE.length - STARTER_COMPANION_IDS.length);
   const selectedTierObj = HERO_LEARNING_TIERS.find((t) => t.id === createPersonalizationDraft.gameDifficulty) || HERO_LEARNING_TIERS[1];
   const selectedReadingObj = READING_LEVEL_OPTIONS.find((r) => r.id === createPersonalizationDraft.readingLevel) || READING_LEVEL_OPTIONS[1];
   const activeHabitsCount = sanitizeFocusHabits(createPersonalizationDraft.focusHabits).length;
+  const siblingNoticeHtml = renderSiblingDeferralNotice(childDisplayName);
 
   const topBackId = createWizardStep === 1 ? 'auth-back-to-choice-btn' : 'btn-create-step-back-top';
 
@@ -807,6 +1014,8 @@ function renderCreateHouseholdScreen(parentDisplayName) {
           </p>
         </div>
 
+        ${siblingNoticeHtml}
+
         ${renderHeroPersonalizationPanel({
           idPrefix: 'landing-create',
           gameDifficulty: createPersonalizationDraft.gameDifficulty,
@@ -843,9 +1052,9 @@ function renderCreateHouseholdScreen(parentDisplayName) {
 
     ${createWizardStep === 3 ? `
       <!-- Step 3: Starter Companion & Launch -->
-      <div class="px-5 sm:px-8 py-6 flex flex-col gap-5 max-h-[68vh] overflow-y-auto">
+      <div id="landing-step3-scroll" class="px-4 sm:px-8 py-3.5 sm:py-4 flex flex-col gap-3 sm:gap-3.5 max-h-[72vh] overflow-y-auto">
         <div class="text-center max-w-xl mx-auto">
-          <h2 id="landing-auth-modal-title" class="font-headline text-2xl sm:text-3xl font-black text-on-surface">
+          <h2 id="landing-auth-modal-title" class="font-headline text-[22px] sm:text-3xl font-black text-on-surface leading-snug">
             Choose ${escapeHtml(childDisplayName)}'s First Companion
           </h2>
           <p class="text-xs sm:text-sm text-on-surface-variant font-medium mt-1">
@@ -854,50 +1063,56 @@ function renderCreateHouseholdScreen(parentDisplayName) {
         </div>
 
         <!-- Compact Setup Summary Pill -->
-        <div class="flex flex-wrap items-center justify-center gap-2 p-3 rounded-xl bg-surface-container-low border border-outline-variant/60 text-xs font-bold text-on-surface-variant">
-          <span class="px-2.5 py-1 rounded-lg bg-surface-container-high text-on-surface">${escapeHtml(currentFamilyName)}</span>
-          <span class="px-2.5 py-1 rounded-lg bg-primary-container/15 text-primary border border-primary/30">${escapeHtml(selectedTierObj.label)}</span>
-          <span class="px-2.5 py-1 rounded-lg bg-secondary-container/20 text-secondary border border-secondary/35">Reading: ${escapeHtml(selectedReadingObj.label)}</span>
-          <span class="px-2.5 py-1 rounded-lg bg-tertiary/15 text-tertiary border border-tertiary/35">${activeHabitsCount} focus ${activeHabitsCount === 1 ? 'habit' : 'habits'}</span>
+        <div class="flex flex-wrap items-center justify-center gap-2 p-2.5 sm:p-3 rounded-2xl bg-surface-container-low border border-outline-variant/60 text-[11px] sm:text-xs font-bold text-on-surface-variant">
+          <span class="px-2.5 py-1 rounded-full bg-surface-container-high text-on-surface">${escapeHtml(currentFamilyName)}</span>
+          <span class="px-2.5 py-1 rounded-full bg-primary-container/15 text-primary border border-primary/30">${escapeHtml(selectedTierObj.label)}</span>
+          <span class="px-2.5 py-1 rounded-full bg-secondary-container/20 text-secondary border border-secondary/35">Reading: ${escapeHtml(selectedReadingObj.label)}</span>
+          <span class="px-2.5 py-1 rounded-full bg-tertiary/15 text-tertiary border border-tertiary/35">${activeHabitsCount} focus ${activeHabitsCount === 1 ? 'habit' : 'habits'}</span>
         </div>
 
-        <div id="landing-pets-grid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3" role="group" aria-label="Choose starter companion">
-          ${PETS_DATABASE.map((pet) => {
+        ${siblingNoticeHtml}
+
+        <div id="landing-pets-grid" class="grid grid-cols-2 lg:grid-cols-3 gap-2.5 sm:gap-3" role="group" aria-label="Choose starter companion">
+          ${visiblePets.map((pet) => {
             const isSelected = String(pet.id) === String(createSelectedPetId);
             return `
               <button
                 type="button"
                 data-landing-pet-id="${escapeHtml(String(pet.id))}"
                 aria-pressed="${isSelected ? 'true' : 'false'}"
-                class="landing-pet-card relative text-left rounded-xl p-3.5 min-h-[108px] flex flex-col gap-2 transition-all cursor-pointer ${
+                class="landing-pet-card relative flex flex-col items-center text-center rounded-2xl p-3 sm:p-3.5 min-h-[124px] transition-all cursor-pointer ${
                   isSelected
                     ? 'border-2 border-primary bg-primary-container/15 shadow-[0_0_16px_rgba(16,185,129,0.18)]'
                     : 'border border-outline-variant/70 bg-surface-container-low hover:border-primary/40'
                 }"
               >
-                <div class="flex items-center justify-between gap-2 w-full">
-                  <span class="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-primary-container/20 text-primary border border-primary/30 whitespace-nowrap shrink-0">
-                    Stage 1
-                  </span>
-                  ${isSelected
-                    ? `<span class="w-5 h-5 rounded-full bg-primary-container text-on-primary-container flex items-center justify-center shrink-0">${renderIcon('check', { className: 'text-[14px]' })}</span>`
-                    : `<span class="text-[10px] font-semibold text-tertiary truncate">${escapeHtml(pet.element)}</span>`
-                  }
+                ${isSelected
+                  ? `<span class="absolute top-2 right-2 w-5 h-5 rounded-full bg-primary-container text-on-primary-container flex items-center justify-center shrink-0">${renderIcon('check', { className: 'text-[14px]' })}</span>`
+                  : ''
+                }
+                <div class="w-14 h-14 rounded-xl bg-surface-container-lowest border border-outline-variant/60 flex items-center justify-center p-1 mb-2 shrink-0 overflow-hidden">
+                  <img src="${escapeHtml(pet.avatar)}" alt="${escapeHtml(pet.name)}" class="w-full h-full object-contain" onerror="this.style.display='none'; if(this.nextElementSibling) this.nextElementSibling.style.display='flex';" />
+                  <span class="hidden w-full h-full items-center justify-center text-2xl select-none">${escapeHtml(pet.emoji || '🦖')}</span>
                 </div>
-                <div class="flex items-center gap-3">
-                  <div class="w-12 h-12 rounded-xl bg-surface-container-lowest border border-outline-variant/60 flex items-center justify-center p-1 shrink-0">
-                    <img src="${escapeHtml(pet.avatar)}" alt="${escapeHtml(pet.name)}" class="w-full h-full object-contain" onerror="this.style.display='none'; if(this.nextElementSibling) this.nextElementSibling.style.display='flex';" />
-                    <span class="hidden w-full h-full items-center justify-center text-2xl select-none">${escapeHtml(pet.emoji || '🦖')}</span>
-                  </div>
-                  <div class="min-w-0 flex-1">
-                    <div class="text-sm font-bold text-on-surface truncate">${escapeHtml(pet.name)}</div>
-                    <div class="text-[11px] font-semibold text-tertiary/90 truncate">${escapeHtml(pet.title)}</div>
-                  </div>
-                </div>
+                <div class="text-xs sm:text-sm font-bold text-on-surface leading-tight">${escapeHtml(pet.name)}</div>
+                <div class="text-[10px] sm:text-[11px] font-medium mt-0.5 leading-tight ${isSelected ? 'text-primary' : 'text-on-surface-variant'}">${escapeHtml(pet.title)}</div>
               </button>
             `;
           }).join('')}
         </div>
+
+        <button
+          type="button"
+          id="btn-landing-toggle-all-pets"
+          aria-expanded="${createShowAllPets ? 'true' : 'false'}"
+          class="w-full min-h-[44px] py-2.5 px-4 rounded-xl border border-outline-variant/80 bg-surface-container-low/70 hover:bg-surface-container-high text-on-surface-variant hover:text-on-surface text-xs sm:text-sm font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+        >
+          <span>${createShowAllPets
+            ? `Show top ${STARTER_COMPANION_IDS.length} starters`
+            : `See all ${PETS_DATABASE.length} companions (${remainingPetsCount} more)`
+          }</span>
+          ${renderIcon('expand_more', { className: `text-[18px] transition-transform ${createShowAllPets ? 'rotate-180' : ''}` })}
+        </button>
       </div>
 
       <footer class="flex items-center justify-between px-5 sm:px-8 py-4 bg-surface-container-low/90 border-t border-outline-variant/60">
@@ -1266,6 +1481,18 @@ export function handleLandingAuthEscape() {
  * Attach interactive event listeners for all screens
  */
 export function attachLandingAuthModalListeners() {
+  const state = store.getState();
+  const currentStep = getEffectiveOnboardingStep(state);
+  const isRevoked = getIsDeviceRevoked(state);
+  if (currentStep !== lastTrackedOnboardingStep) {
+    trackEvent('onboarding_step_viewed', {
+      step: currentStep,
+      ...(lastTrackedOnboardingStep ? { previous_step: lastTrackedOnboardingStep } : {}),
+      is_revoked: isRevoked
+    });
+    lastTrackedOnboardingStep = currentStep;
+  }
+
   const activeAuthError = authErrorMessage || store.getAuthError();
   const authErrorMessageEl = document.querySelector('[data-auth-error-message]');
   if (authErrorMessageEl) authErrorMessageEl.textContent = activeAuthError;
@@ -1281,6 +1508,12 @@ export function attachLandingAuthModalListeners() {
   if (resumeBtn) {
     resumeBtn.addEventListener('click', () => {
       Sound.fanfare();
+      trackEvent('onboarding_resume_clicked', {
+        step: 'auth',
+        method: 'resume_local',
+        outcome: 'success'
+      });
+      lastTrackedOnboardingStep = null;
       resetOnboardingDrafts();
       const state = store.getState();
       state.isPreviewMode = false;
@@ -1309,12 +1542,16 @@ export function attachLandingAuthModalListeners() {
   if (enterCodeDirectBtn) {
     enterCodeDirectBtn.addEventListener('click', () => {
       Sound.click();
+      trackEvent('onboarding_setup_choice_selected', {
+        step: 'auth',
+        method: 'sync_code_direct'
+      });
       resetOnboardingDrafts();
       store.setHouseholdSetupStep('join');
     });
   }
 
-  // 2b. Inline error recovery buttons (Try Email / Use Sync Code)
+  // 2b. Inline error recovery buttons (Google & Email tabs)
   const errorTryEmailBtn = document.getElementById('auth-error-try-email-btn');
   if (errorTryEmailBtn) {
     errorTryEmailBtn.addEventListener('click', () => {
@@ -1322,6 +1559,7 @@ export function attachLandingAuthModalListeners() {
       activeAuthTab = 'email';
       emailAuthMode = 'signin';
       authErrorMessage = '';
+      authErrorCode = '';
       authSuccessMessage = '';
       store.clearAuthError();
       store.notify();
@@ -1333,10 +1571,74 @@ export function attachLandingAuthModalListeners() {
     errorUseCodeBtn.addEventListener('click', () => {
       Sound.click();
       authErrorMessage = '';
+      authErrorCode = '';
       authSuccessMessage = '';
       joinErrorMessage = '';
       store.clearAuthError();
       store.setHouseholdSetupStep('join');
+    });
+  }
+
+  const errorSignInInsteadBtn = document.getElementById('auth-error-signin-instead-btn');
+  if (errorSignInInsteadBtn) {
+    errorSignInInsteadBtn.addEventListener('click', () => {
+      Sound.click();
+      const emailInput = document.getElementById('auth-email-input');
+      if (emailInput) draftEmail = emailInput.value.trim();
+      activeAuthTab = 'email';
+      emailAuthMode = 'signin';
+      authErrorMessage = '';
+      authErrorCode = '';
+      authSuccessMessage = '';
+      store.clearAuthError();
+      store.notify();
+    });
+  }
+
+  const errorForgotPasswordBtn = document.getElementById('auth-error-forgot-password-btn');
+  if (errorForgotPasswordBtn) {
+    errorForgotPasswordBtn.addEventListener('click', () => {
+      Sound.click();
+      const emailInput = document.getElementById('auth-email-input');
+      if (emailInput) draftEmail = emailInput.value.trim();
+      activeAuthTab = 'email';
+      emailAuthMode = 'reset';
+      authErrorMessage = '';
+      authErrorCode = '';
+      authSuccessMessage = '';
+      store.clearAuthError();
+      store.notify();
+    });
+  }
+
+  const errorCreateAccountBtn = document.getElementById('auth-error-create-account-btn');
+  if (errorCreateAccountBtn) {
+    errorCreateAccountBtn.addEventListener('click', () => {
+      Sound.click();
+      const emailInput = document.getElementById('auth-email-input');
+      if (emailInput) draftEmail = emailInput.value.trim();
+      activeAuthTab = 'email';
+      emailAuthMode = 'signup';
+      authErrorMessage = '';
+      authErrorCode = '';
+      authSuccessMessage = '';
+      store.clearAuthError();
+      store.notify();
+    });
+  }
+
+  const errorEmailRetryBtn = document.getElementById('auth-error-email-retry-btn');
+  if (errorEmailRetryBtn) {
+    errorEmailRetryBtn.addEventListener('click', () => {
+      Sound.click();
+      const emailInput = document.getElementById('auth-email-input');
+      if (emailInput) draftEmail = emailInput.value.trim();
+      authErrorMessage = '';
+      authErrorCode = '';
+      authSuccessMessage = '';
+      store.clearAuthError();
+      store.notify();
+      document.getElementById('auth-email-input')?.focus?.();
     });
   }
 
@@ -1348,6 +1650,7 @@ export function attachLandingAuthModalListeners() {
       Sound.click();
       activeAuthTab = nextTab;
       authErrorMessage = '';
+      authErrorCode = '';
       authSuccessMessage = '';
       store.clearAuthError();
       store.notify();
@@ -1363,6 +1666,7 @@ export function attachLandingAuthModalListeners() {
       if (emailInput) draftEmail = emailInput.value.trim();
       emailAuthMode = 'signup';
       authErrorMessage = '';
+      authErrorCode = '';
       authSuccessMessage = '';
       store.clearAuthError();
       store.notify();
@@ -1377,6 +1681,7 @@ export function attachLandingAuthModalListeners() {
       if (emailInput) draftEmail = emailInput.value.trim();
       emailAuthMode = 'reset';
       authErrorMessage = '';
+      authErrorCode = '';
       authSuccessMessage = '';
       store.clearAuthError();
       store.notify();
@@ -1391,6 +1696,7 @@ export function attachLandingAuthModalListeners() {
       if (emailInput) draftEmail = emailInput.value.trim();
       emailAuthMode = 'signin';
       authErrorMessage = '';
+      authErrorCode = '';
       authSuccessMessage = '';
       store.clearAuthError();
       store.notify();
@@ -1443,6 +1749,7 @@ export function attachLandingAuthModalListeners() {
       Sound.click();
       isAuthLoading = true;
       authErrorMessage = '';
+      authErrorCode = '';
       authSuccessMessage = '';
       store.clearAuthError();
       store.notify();
@@ -1460,6 +1767,7 @@ export function attachLandingAuthModalListeners() {
       } catch (err) {
         console.warn("Email auth error:", err);
         authErrorMessage = err?.message || 'Could not complete email sign-in. Please try again.';
+        authErrorCode = String(err?.code || '').toLowerCase();
       } finally {
         isAuthLoading = false;
         store.notify();
@@ -1471,6 +1779,10 @@ export function attachLandingAuthModalListeners() {
   const runGoogleSignIn = async () => {
     if (isAuthLoading) return;
     Sound.click();
+    trackEvent('auth_google_signin_started', {
+      step: 'auth',
+      method: 'google'
+    });
     isAuthLoading = true;
     authErrorMessage = '';
     authSuccessMessage = '';
@@ -1481,6 +1793,12 @@ export function attachLandingAuthModalListeners() {
       await firebaseAuth.signInWithGoogle();
     } catch (err) {
       console.warn("Sign-in error:", err);
+      trackEvent('auth_google_signin_error', {
+        step: 'auth',
+        method: 'google',
+        outcome: 'error',
+        error_code: err?.code || 'signin_failed'
+      });
       authErrorMessage = err?.message || 'Google sign-in could not be completed. Please try again.';
     } finally {
       isAuthLoading = false;
@@ -1500,11 +1818,70 @@ export function attachLandingAuthModalListeners() {
     authRetryBtn.addEventListener('click', runGoogleSignIn);
   }
 
-  // 4. Choice Buttons (Create vs Join)
+  // 4. Choice Buttons (Create vs Join) & Email Verification Controls
+  const choiceResendBtn = document.getElementById('choice-resend-verification-btn');
+  if (choiceResendBtn) {
+    choiceResendBtn.addEventListener('click', async () => {
+      if (isVerificationActionLoading) return;
+      Sound.click();
+      isVerificationActionLoading = true;
+      verificationFeedbackMessage = '';
+      store.notify();
+      try {
+        const res = await firebaseAuth.resendVerificationEmail();
+        if (res?.alreadyVerified) {
+          verificationFeedbackTone = 'success';
+          verificationFeedbackMessage = 'Your email is already verified!';
+        } else {
+          verificationFeedbackTone = 'success';
+          verificationFeedbackMessage = `Verification link resent to ${res?.email || 'your email'}. Check your inbox or spam folder.`;
+        }
+      } catch (err) {
+        verificationFeedbackTone = 'error';
+        verificationFeedbackMessage = err?.message || 'Could not resend verification email right now. Please try again in a minute.';
+      } finally {
+        isVerificationActionLoading = false;
+        store.notify();
+      }
+    });
+  }
+
+  const choiceCheckVerifyBtn = document.getElementById('choice-check-verification-btn');
+  if (choiceCheckVerifyBtn) {
+    choiceCheckVerifyBtn.addEventListener('click', async () => {
+      if (isVerificationActionLoading) return;
+      Sound.click();
+      isVerificationActionLoading = true;
+      verificationFeedbackMessage = '';
+      store.notify();
+      try {
+        const res = await firebaseAuth.refreshEmailVerification();
+        if (res?.verified) {
+          Sound.fanfare();
+          verificationFeedbackTone = 'success';
+          verificationFeedbackMessage = 'Email verified! Account recovery and multi-device lookup are now enabled.';
+        } else {
+          verificationFeedbackTone = 'info';
+          verificationFeedbackMessage = 'Not verified yet. Open the verification link in your inbox, then tap I\'ve Verified again.';
+        }
+      } catch (err) {
+        verificationFeedbackTone = 'error';
+        verificationFeedbackMessage = err?.message || 'Could not check verification status right now. Please try again.';
+      } finally {
+        isVerificationActionLoading = false;
+        store.notify();
+      }
+    });
+  }
+
   const choiceCreateBtn = document.getElementById('choice-create-new-btn');
   if (choiceCreateBtn) {
     choiceCreateBtn.addEventListener('click', () => {
       Sound.click();
+      trackEvent('onboarding_setup_choice_selected', {
+        step: 'choice',
+        method: 'create_household'
+      });
       resetOnboardingDrafts();
       store.setHouseholdSetupStep('create');
     });
@@ -1514,6 +1891,10 @@ export function attachLandingAuthModalListeners() {
   if (choiceJoinBtn) {
     choiceJoinBtn.addEventListener('click', () => {
       Sound.click();
+      trackEvent('onboarding_setup_choice_selected', {
+        step: 'choice',
+        method: 'join_household'
+      });
       resetOnboardingDrafts();
       store.setHouseholdSetupStep('join');
     });
@@ -1526,11 +1907,12 @@ export function attachLandingAuthModalListeners() {
       Sound.click();
       resetOnboardingDrafts();
       const parentUser = store.getState().household?.parentUser;
-      if (parentUser && !parentUser.isAnonymous && parentUser.uid) {
-        store.setHouseholdSetupStep('choice');
-      } else {
-        store.setHouseholdSetupStep('auth');
-      }
+      const targetStep = (parentUser && !parentUser.isAnonymous && parentUser.uid) ? 'choice' : 'auth';
+      trackEvent('onboarding_back_clicked', {
+        step: targetStep,
+        previous_step: currentStep
+      });
+      store.setHouseholdSetupStep(targetStep);
     });
   }
 
@@ -1727,6 +2109,15 @@ export function attachLandingAuthModalListeners() {
     });
   });
 
+  const toggleAllPetsBtn = document.getElementById('btn-landing-toggle-all-pets');
+  if (toggleAllPetsBtn) {
+    toggleAllPetsBtn.addEventListener('click', () => {
+      createShowAllPets = !createShowAllPets;
+      Sound.click();
+      store.notify();
+    });
+  }
+
   const launchFamilyBtn = document.getElementById('btn-launch-family');
   if (launchFamilyBtn) {
     launchFamilyBtn.addEventListener('click', async () => {
@@ -1754,6 +2145,11 @@ export function attachLandingAuthModalListeners() {
         });
       }
 
+      trackEvent('onboarding_create_submitted', {
+        step: 'create',
+        method: 'create_household'
+      });
+
       const payload = {
         familyName,
         childName: childrenPayload[0].name,
@@ -1780,6 +2176,7 @@ export function attachLandingAuthModalListeners() {
         handoffShowQuickAdd = false;
 
         await store.initNewHousehold(payload);
+        lastTrackedOnboardingStep = null;
         resetCreateHouseholdDraft();
         Sound.fanfare();
         const namesLabel = childrenPayload.map((c) => c.name).join(' and ');
@@ -1808,6 +2205,11 @@ export function attachLandingAuthModalListeners() {
       return;
     }
 
+    trackEvent('onboarding_join_submitted', {
+      step: 'join',
+      method: 'sync_code'
+    });
+
     Sound.click();
     isJoinLoading = true;
     joinErrorMessage = '';
@@ -1818,6 +2220,7 @@ export function attachLandingAuthModalListeners() {
     try {
       const result = await store.joinExistingHousehold(syncCode, inviteToken);
       if (result?.success) {
+        lastTrackedOnboardingStep = null;
         resetOnboardingDrafts();
         Sound.fanfare();
         store.notify();
