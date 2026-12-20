@@ -297,8 +297,10 @@ pass('Stored HERO-8842 with progress: local-only, heroes kept, cloud HERO-8842 l
 const syncSvcStarts = [];
 const prevSyncService = store.syncService;
 store.setSyncService({ startSync: (c) => syncSvcStarts.push(c), pushStateToCloud: () => {} });
-const newCode = store.createNewHousehold('The Rivera Family');
+const createRes = await store.createNewHousehold('The Rivera Family');
+const newCode = createRes?.syncCode;
 store.setSyncService(prevSyncService);
+assert.equal(createRes?.success, true);
 assert.match(newCode, /^HERO-[A-HJ-NP-Z2-9]{8}$/);
 assert.notEqual(newCode, RETIRED);
 assert.deepEqual(syncSvcStarts, [newCode], 'sync starts only for the new household');

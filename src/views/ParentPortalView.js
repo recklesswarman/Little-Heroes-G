@@ -18,7 +18,9 @@ import {
   renderFormField,
   renderAccessibleImage,
   renderRadioCardGroup,
-  setFieldError
+  setFieldError,
+  renderFileUploadTrigger,
+  bindFileUploadTriggers
 } from '../utils/formFieldHelpers.js';
 import {
   registerPasskey,
@@ -443,9 +445,35 @@ function copyTextToClipboard(text) {
 }
 let deletingKid = null;
 let isNewHouseholdModalOpen = false;
+let isCreatingNewHousehold = false;
+let newHouseholdDraftName = '';
+let newHouseholdError = '';
 let selectedAvatarUrl = KID_AVATARS[0].url;
 let activeParentInsights = null;
 let isLoadingInsights = false;
+let parentInsightsError = null;
+const rewardRateErrors = new Map();
+const rewardRateSaving = new Set();
+
+export function resetParentAnalyticsErrorStateForTest() {
+  activeParentInsights = null;
+  isLoadingInsights = false;
+  parentInsightsError = null;
+  analyticsChatMessages = [];
+  isAssistantStreaming = false;
+  rewardRateErrors.clear();
+  rewardRateSaving.clear();
+}
+
+export function getParentInsightsStateForTest() {
+  return {
+    activeParentInsights,
+    isLoadingInsights,
+    parentInsightsError,
+    analyticsChatMessages: analyticsChatMessages.slice(),
+    isAssistantStreaming
+  };
+}
 let enrolledPasskeys = [];
 let enrolledPasskeysLoadedForCode = null;
 let enrolledPasskeysLoading = false;
@@ -2216,17 +2244,26 @@ export function renderParentPortalView() {
                             }).join('')}
                           </div>`}
 
-                      <div class="flex items-center gap-2 text-[11px] font-black flex-wrap">
-                        <label class="flex items-center gap-1 bg-surface-container-high px-2 py-1 rounded-lg border border-surface-container-highest" title="Habit Coin Reward (Auto-awarded)">
-                          <span class="text-secondary text-xs" aria-hidden="true">🪙</span>
-                          <span class="text-[10px] text-on-surface-variant font-bold"><span class="sr-only">${escapeHtml(t.title)} </span>${COINS}:</span>
-                          <input type="number" min="0" max="500" value="${escapeHtml(t.id === 'toothbrush_adventure_battle' && state.parentSettings?.toothbrushBattleTokens !== undefined ? state.parentSettings.toothbrushBattleTokens : (t.coins || 0))}" data-task-id="${escapeHtml(t.id)}" data-task-zone="${escapeHtml(t.zone || 'Task Forest')}" class="task-tokens-input w-12 bg-transparent text-secondary font-black text-[11px] text-center border-b border-secondary/40 focus:border-secondary" />
-                        </label>
-                        <label class="flex items-center gap-1 bg-surface-container-high px-2 py-1 rounded-lg border border-surface-container-highest" title="Points (Requires Parent Approval)">
-                          <span class="text-tertiary text-xs" aria-hidden="true">⭐</span>
-                          <span class="text-[10px] text-on-surface-variant font-bold"><span class="sr-only">${escapeHtml(t.title)} </span>Points:</span>
-                          <input type="number" min="0" max="500" value="${escapeHtml(t.id === 'toothbrush_adventure_battle' && state.parentSettings?.toothbrushBattlePoints !== undefined ? state.parentSettings.toothbrushBattlePoints : (t.points || 0))}" data-task-id="${escapeHtml(t.id)}" data-task-zone="${escapeHtml(t.zone || 'Task Forest')}" class="task-points-input w-12 bg-transparent text-tertiary font-black text-[11px] text-center border-b border-tertiary/40 focus:border-tertiary" />
-                        </label>
+                      <div class="flex flex-col items-end gap-1">
+                        <div class="flex items-center gap-2 text-[11px] font-black flex-wrap">
+                          <label class="flex items-center gap-1 bg-surface-container-high px-2 py-1 rounded-lg border border-surface-container-highest" title="Habit Coin Reward (Auto-awarded)">
+                            <span class="text-secondary text-xs" aria-hidden="true">🪙</span>
+                            <span class="text-[10px] text-on-surface-variant font-bold"><span class="sr-only">${escapeHtml(t.title)} </span>${COINS}:</span>
+                            <input type="number" min="0" max="500" value="${escapeHtml(t.id === 'toothbrush_adventure_battle' && state.parentSettings?.toothbrushBattleTokens !== undefined ? state.parentSettings.toothbrushBattleTokens : (t.coins || 0))}" data-task-id="${escapeHtml(t.id)}" data-task-zone="${escapeHtml(t.zone || 'Task Forest')}" ${rewardRateSaving.has(t.id) ? 'disabled aria-busy="true"' : ''} class="task-tokens-input w-12 bg-transparent text-secondary font-black text-[11px] text-center border-b border-secondary/40 focus:border-secondary disabled:opacity-60" />
+                          </label>
+                          <label class="flex items-center gap-1 bg-surface-container-high px-2 py-1 rounded-lg border border-surface-container-highest" title="Points (Requires Parent Approval)">
+                            <span class="text-tertiary text-xs" aria-hidden="true">⭐</span>
+                            <span class="text-[10px] text-on-surface-variant font-bold"><span class="sr-only">${escapeHtml(t.title)} </span>Points:</span>
+                            <input type="number" min="0" max="500" value="${escapeHtml(t.id === 'toothbrush_adventure_battle' && state.parentSettings?.toothbrushBattlePoints !== undefined ? state.parentSettings.toothbrushBattlePoints : (t.points || 0))}" data-task-id="${escapeHtml(t.id)}" data-task-zone="${escapeHtml(t.zone || 'Task Forest')}" ${rewardRateSaving.has(t.id) ? 'disabled aria-busy="true"' : ''} class="task-points-input w-12 bg-transparent text-tertiary font-black text-[11px] text-center border-b border-tertiary/40 focus:border-tertiary disabled:opacity-60" />
+                          </label>
+                        </div>
+                        ${
+                          rewardRateSaving.has(t.id)
+                            ? `<p class="task-rate-feedback text-[11px] font-bold text-on-surface-variant" data-task-rate-feedback="${escapeHtml(t.id)}">Saving reward rate…</p>`
+                            : rewardRateErrors.has(t.id)
+                              ? `<p class="task-rate-feedback text-[11px] font-bold text-rose-300" role="alert" data-task-rate-feedback="${escapeHtml(t.id)}">${escapeHtml(rewardRateErrors.get(t.id))}</p>`
+                              : `<p class="task-rate-feedback hidden text-[11px] font-bold" data-task-rate-feedback="${escapeHtml(t.id)}"></p>`
+                        }
                       </div>
                     </div>
                   </div>
@@ -2688,11 +2725,32 @@ export function renderParentPortalView() {
                     <p class="text-[11px] text-on-surface-variant font-bold">Personalized habit coaching based on your family's recent progress</p>
                   </div>
                 </div>
-                <button id="admin-refresh-insights-btn" class="bg-surface-container-high hover:bg-surface-bright text-primary border border-primary/30 font-headline text-xs font-black px-3 py-1.5 rounded-xl chunky-btn-sm active:scale-95 flex items-center gap-1.5 shadow-xs">
+                <button id="admin-refresh-insights-btn" type="button" class="min-h-[44px] bg-surface-container-high hover:bg-surface-bright text-primary border border-primary/30 font-headline text-xs font-black px-3.5 py-2 rounded-xl chunky-btn-sm active:scale-95 flex items-center gap-1.5 shadow-xs cursor-pointer">
                   ${renderIcon('refresh', { className: 'text-sm' })}
                   <span>Refresh Analysis</span>
                 </button>
               </div>
+
+              ${
+                parentInsightsError
+                  ? `
+                <div id="admin-insights-refresh-error" class="rounded-2xl border border-rose-500/35 bg-rose-500/10 px-4 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3" role="alert">
+                  <div class="flex items-start gap-3">
+                    <div class="w-8 h-8 rounded-full bg-rose-500/15 border border-rose-500/30 flex items-center justify-center text-rose-300 shrink-0 mt-0.5">
+                      ${renderIcon('warning', { className: 'text-base' })}
+                    </div>
+                    <div>
+                      <h4 class="text-xs sm:text-sm font-black text-rose-200">Could not refresh AI insights</h4>
+                      <p class="text-xs text-on-surface-variant font-semibold mt-0.5">${escapeHtml(parentInsightsError)}</p>
+                    </div>
+                  </div>
+                  <button id="admin-retry-insights-refresh-btn" type="button" class="min-h-[44px] px-4 py-2 rounded-full bg-primary hover:brightness-110 text-on-primary font-headline text-xs font-black transition-all active:scale-95 shrink-0 self-start sm:self-center cursor-pointer">
+                    Retry Analysis
+                  </button>
+                </div>
+              `
+                  : ''
+              }
 
               <!-- Executive Summary -->
               <div class="bg-surface-container-lowest/80 p-4 rounded-2xl border border-surface-container-highest">
@@ -2794,6 +2852,29 @@ export function renderParentPortalView() {
                   </div>
                 `;
               })() : ''}
+            </div>
+          `
+              : parentInsightsError
+              ? `
+            <div id="admin-insights-error-card" class="bg-surface-container rounded-3xl p-5 sm:p-6 border-2 border-surface-container-highest card-shadow flex flex-col gap-4 animate-fade-in">
+              <div class="flex items-center gap-2.5">
+                ${renderIcon('lightbulb', { className: 'text-secondary text-xl' })}
+                <h3 class="font-headline text-base font-black text-inverse-surface">AI Pediatric Habit Insights</h3>
+              </div>
+              <div id="admin-insights-error-panel" class="rounded-2xl border border-rose-500/35 bg-rose-500/5 px-5 py-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4" role="alert">
+                <div class="flex items-start gap-3.5">
+                  <div class="w-9 h-9 rounded-full bg-rose-500/15 border border-rose-500/30 flex items-center justify-center text-rose-300 shrink-0 mt-0.5">
+                    ${renderIcon('warning', { className: 'text-lg' })}
+                  </div>
+                  <div>
+                    <h4 class="text-sm font-black text-rose-200">AI insights are temporarily unavailable</h4>
+                    <p class="text-xs text-on-surface-variant font-semibold mt-1">${escapeHtml(parentInsightsError)}</p>
+                  </div>
+                </div>
+                <button id="admin-retry-insights-btn" type="button" class="min-h-[44px] px-4 py-2.5 rounded-full bg-primary hover:brightness-110 text-on-primary font-headline text-xs font-black transition-all active:scale-95 shrink-0 self-start sm:self-center cursor-pointer">
+                  Retry Analysis
+                </button>
+              </div>
             </div>
           `
               : `
@@ -3167,11 +3248,13 @@ function renderAddKidModal() {
               <span class="text-xs font-headline font-black text-inverse-surface">Upload Child's Photo</span>
               <span class="text-[10px] text-on-surface-variant font-bold">Upload a photo or pick an avatar below</span>
             </div>
-            <label for="new-kid-photo-input" class="bg-primary text-on-primary font-headline text-xs font-black px-3.5 py-2.5 rounded-xl chunky-btn-sm border-primary-container cursor-pointer hover:brightness-110 active:scale-95 flex items-center gap-1.5 shadow-xs">
-              ${renderIcon('photo_camera', { className: 'text-sm' })}
-              Upload
-            </label>
-            <input type="file" id="new-kid-photo-input" accept="image/*" class="hidden" />
+            ${renderFileUploadTrigger({
+              inputId: 'new-kid-photo-input',
+              className: 'bg-primary text-on-primary font-headline text-xs font-black px-3.5 py-2.5 rounded-xl chunky-btn-sm border-primary-container cursor-pointer hover:brightness-110 active:scale-95 flex items-center gap-1.5 shadow-xs',
+              contentHtml: `${renderIcon('photo_camera', { className: 'text-sm' })}<span>Upload</span>`,
+              includeInput: true,
+              accept: 'image/*'
+            })}
           </div>
 
           <div>
@@ -3281,11 +3364,13 @@ function renderEditKidModal() {
               <span class="text-xs font-headline font-black text-inverse-surface">Custom Profile Photo</span>
               <span class="text-[10px] text-on-surface-variant font-bold">Upload a photo of your child from this device</span>
             </div>
-            <label for="edit-kid-photo-input" class="bg-secondary text-on-secondary font-headline text-xs font-black px-3.5 py-2.5 rounded-xl chunky-btn-sm border-secondary-container cursor-pointer hover:brightness-110 active:scale-95 flex items-center gap-1.5 shadow-xs">
-              ${renderIcon('photo_camera', { className: 'text-sm' })}
-              Upload
-            </label>
-            <input type="file" id="edit-kid-photo-input" accept="image/*" class="hidden" />
+            ${renderFileUploadTrigger({
+              inputId: 'edit-kid-photo-input',
+              className: 'bg-secondary text-on-secondary font-headline text-xs font-black px-3.5 py-2.5 rounded-xl chunky-btn-sm border-secondary-container cursor-pointer hover:brightness-110 active:scale-95 flex items-center gap-1.5 shadow-xs',
+              contentHtml: `${renderIcon('photo_camera', { className: 'text-sm' })}<span>Upload</span>`,
+              includeInput: true,
+              accept: 'image/*'
+            })}
           </div>
 
           <div>
@@ -3478,6 +3563,9 @@ function renderDeleteKidModal() {
 
 function renderNewHouseholdModal() {
   if (!isNewHouseholdModalOpen) return '';
+  const state = store.getState();
+  const draftName = newHouseholdDraftName || state.household?.name || 'The Hero Family';
+  const heroCount = Array.isArray(state.heroes) ? state.heroes.length : 0;
   return `
     <div id="new-household-modal-backdrop" class="fixed inset-0 bg-[#09141e]/90 backdrop-blur-md z-50 flex items-center justify-center p-4 animate-fade-in select-none">
       <div class="bg-surface-container border-4 border-secondary rounded-4xl p-6 max-w-md w-full card-shadow-lg flex flex-col gap-4 animate-scale-up">
@@ -3487,28 +3575,38 @@ function renderNewHouseholdModal() {
             ${renderIcon('add_home', { className: 'text-secondary text-2xl' })}
             <h2 class="font-headline text-xl font-black text-inverse-surface">Create New Household</h2>
           </div>
-          ${renderIconButton({ icon: 'close', label: 'Close New Household Modal', id: 'new-household-close-btn', className: 'text-on-surface-variant hover:text-error text-2xl p-1' })}
+          ${renderIconButton({ icon: 'close', label: 'Close New Household Modal', id: 'new-household-close-btn', className: `text-on-surface-variant hover:text-error text-2xl p-1 ${isCreatingNewHousehold ? 'opacity-50 pointer-events-none' : ''}`, disabled: isCreatingNewHousehold })}
         </div>
 
         <div class="flex flex-col gap-3">
           <p class="text-xs text-on-surface-variant font-bold leading-relaxed">
-            Creating a new household will generate a brand new unique family cloud sync code so you can link all your family's devices cleanly.
+            Creating a new household generates a unique family cloud sync code while keeping your signed-in parent account and ${heroCount} local ${heroCount === 1 ? 'hero' : 'heroes'} intact.
           </p>
+
+          ${newHouseholdError ? `
+            <div id="new-household-error" role="alert" class="bg-rose-500/20 border border-rose-500/50 rounded-xl p-2.5 text-rose-200 text-xs font-bold flex items-start gap-2">
+              ${renderIcon('warning', { className: 'text-base text-rose-300 shrink-0 mt-0.5' })}
+              <span class="leading-snug">${escapeHtml(newHouseholdError)}</span>
+            </div>
+          ` : ''}
 
           ${renderFormField({
             id: 'new-household-name-input',
             label: 'Family Household Name',
             labelClass: 'block text-xs font-black text-on-surface-variant uppercase mb-1',
-            controlHtml: `<input type="text" id="new-household-name-input" placeholder="e.g. The Miller Family" value="The Hero Family" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-4 py-3 text-sm font-bold text-inverse-surface focus:border-secondary" />`
+            controlHtml: `<input type="text" id="new-household-name-input" placeholder="e.g. The Miller Family" value="${escapeHtml(draftName)}" ${isCreatingNewHousehold ? 'disabled' : ''} class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-4 py-3 text-sm font-bold text-inverse-surface focus:border-secondary ${isCreatingNewHousehold ? 'opacity-60' : ''}" />`
           })}
         </div>
 
         <div class="flex gap-2.5 pt-2 border-t border-surface-container-highest">
-          <button id="new-household-cancel-btn" class="flex-1 bg-surface-container-high hover:bg-surface-bright text-inverse-surface font-headline text-xs font-black py-3 rounded-xl border border-surface-container-highest chunky-btn-sm active:scale-95">
+          <button id="new-household-cancel-btn" type="button" ${isCreatingNewHousehold ? 'disabled' : ''} class="flex-1 bg-surface-container-high hover:bg-surface-bright text-inverse-surface font-headline text-xs font-black py-3 rounded-xl border border-surface-container-highest chunky-btn-sm active:scale-95 ${isCreatingNewHousehold ? 'opacity-60 pointer-events-none' : ''}">
             Cancel
           </button>
-          <button id="new-household-submit-btn" class="flex-1 bg-secondary text-on-secondary font-headline text-xs font-black py-3 rounded-xl chunky-btn border-secondary-container shadow-sm hover:brightness-110 active:scale-95">
-            Create Household
+          <button id="new-household-submit-btn" type="button" ${isCreatingNewHousehold ? 'disabled' : ''} class="flex-1 bg-secondary text-on-secondary font-headline text-xs font-black py-3 rounded-xl chunky-btn border-secondary-container shadow-sm hover:brightness-110 active:scale-95 flex items-center justify-center gap-1.5 ${isCreatingNewHousehold ? 'opacity-75 pointer-events-none' : ''}">
+            ${isCreatingNewHousehold
+              ? `${renderIcon('sync', { className: 'text-sm animate-spin' })} Creating &amp; Linking...`
+              : 'Create Household'
+            }
           </button>
         </div>
 
@@ -3739,8 +3837,9 @@ export function attachParentPortalListeners() {
   document.querySelectorAll('.bedtime-voice-select-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
       const petId = btn.getAttribute('data-bedtime-voice-pet-id') || '';
+      const heroId = btn.getAttribute('data-bedtime-voice-hero-id') || store.getState().selectedHero?.id || null;
       Sound.click();
-      store.setBedtimeNarratorPetId(petId || null);
+      store.setBedtimeNarratorPetId(petId || null, heroId);
     });
   });
 
@@ -4479,79 +4578,150 @@ export function attachParentPortalListeners() {
   });
 
   const syncRateToLedger = (id, habit, chore) => {
-    if (walletService.isLegacyLedger()) return;
+    if (walletService.isLegacyLedger()) return Promise.resolve();
+    const calls = [];
     if (id === 'toothbrush_adventure_battle') {
       const ps = store.getState().parentSettings || {};
-      ledgerClient.run('saveRewardRule', {
-        ruleId: 'toothbrush_battle',
-        activityType: 'toothbrush_battle',
-        autoTokens: Number(ps.toothbrushBattleTokens) || 0,
-        pendingGoldPoints: Number(ps.toothbrushBattlePoints) || 0,
-        requiresApproval: true,
-        active: true
-      }).catch((err) => console.warn('[ParentPortal] saveRewardRule error:', err?.message || err));
-      return;
+      calls.push(
+        ledgerClient.run('saveRewardRule', {
+          ruleId: 'toothbrush_battle',
+          activityType: 'toothbrush_battle',
+          autoTokens: Number(ps.toothbrushBattleTokens) || 0,
+          pendingGoldPoints: Number(ps.toothbrushBattlePoints) || 0,
+          requiresApproval: true,
+          active: true
+        })
+      );
+      return Promise.all(calls);
     }
     if (habit) {
-      ledgerClient.run('saveRewardRule', {
-        ruleId: `habit:${habit.id}`,
-        activityType: 'habit',
-        autoTokens: Number(habit.coins) || 0,
-        autoXp: Number(habit.xp) || 0,
-        autoSparks: Number(habit.sparks) || 0,
-        pendingGoldPoints: Number(habit.points) || 0,
-        requiresApproval: true,
-        active: true
-      }).catch((err) => console.warn('[ParentPortal] saveRewardRule error:', err?.message || err));
+      calls.push(
+        ledgerClient.run('saveRewardRule', {
+          ruleId: `habit:${habit.id}`,
+          activityType: 'habit',
+          autoTokens: Number(habit.coins) || 0,
+          autoXp: Number(habit.xp) || 0,
+          autoSparks: Number(habit.sparks) || 0,
+          pendingGoldPoints: Number(habit.points) || 0,
+          requiresApproval: true,
+          active: true
+        })
+      );
     }
     if (chore) {
-      ledgerClient.run('saveRewardRule', {
-        ruleId: `task:${chore.id}`,
-        activityType: 'task',
-        autoTokens: Number(chore.coins) || 0,
-        autoXp: Number(chore.xp) || 0,
-        autoSparks: Number(chore.sparks) || 0,
-        pendingGoldPoints: Number(chore.points) || 0,
-        requiresApproval: true,
-        active: true
-      }).catch((err) => console.warn('[ParentPortal] saveRewardRule error:', err?.message || err));
+      calls.push(
+        ledgerClient.run('saveRewardRule', {
+          ruleId: `task:${chore.id}`,
+          activityType: 'task',
+          autoTokens: Number(chore.coins) || 0,
+          autoXp: Number(chore.xp) || 0,
+          autoSparks: Number(chore.sparks) || 0,
+          pendingGoldPoints: Number(chore.points) || 0,
+          requiresApproval: true,
+          active: true
+        })
+      );
+    }
+    return Promise.all(calls);
+  };
+
+  const setRewardRateFeedbackDom = (taskId, { saving = false, error = null } = {}) => {
+    const feedbackEl = Array.from(document.querySelectorAll('.task-rate-feedback'))
+      .find((el) => el.getAttribute('data-task-rate-feedback') === taskId);
+    if (!feedbackEl) return;
+    if (saving) {
+      feedbackEl.textContent = 'Saving reward rate…';
+      feedbackEl.className = 'task-rate-feedback text-[11px] font-bold text-on-surface-variant';
+      feedbackEl.removeAttribute?.('role');
+    } else if (error) {
+      feedbackEl.textContent = error;
+      feedbackEl.className = 'task-rate-feedback text-[11px] font-bold text-rose-300';
+      feedbackEl.setAttribute?.('role', 'alert');
+    } else {
+      feedbackEl.textContent = '';
+      feedbackEl.className = 'task-rate-feedback hidden text-[11px] font-bold';
+      feedbackEl.removeAttribute?.('role');
     }
   };
 
+  const handleRewardRateChange = (input, field) => (e) => {
+    const id = input.getAttribute('data-task-id');
+    const settingKey = field === 'coins' ? 'toothbrushBattleTokens' : 'toothbrushBattlePoints';
+    const currentState = store.getState();
+    const habit = (currentState.habitIslands || []).find((h) => h.id === id);
+    const chore = (currentState.taskForest || []).find((t) => t.id === id);
+
+    // Snapshot previous values before mutating local state
+    const prevHabitVal = habit ? habit[field] : undefined;
+    const prevChoreVal = chore ? chore[field] : undefined;
+    const prevSettingVal = id === 'toothbrush_adventure_battle'
+      ? currentState.parentSettings?.[settingKey]
+      : undefined;
+    const prevDisplayVal = id === 'toothbrush_adventure_battle' && prevSettingVal !== undefined
+      ? prevSettingVal
+      : (habit ? (habit[field] || 0) : (chore ? (chore[field] || 0) : 0));
+
+    const val = Math.max(0, parseInt(e.target.value, 10) || 0);
+    e.target.value = val;
+
+    if (habit) habit[field] = val;
+    if (chore) chore[field] = val;
+    if (id === 'toothbrush_adventure_battle') {
+      store.updateParentSettings({ [settingKey]: val });
+    } else {
+      store.saveState();
+    }
+
+    if (walletService.isLegacyLedger()) {
+      return;
+    }
+
+    rewardRateErrors.delete(id);
+    rewardRateSaving.add(id);
+    input.disabled = true;
+    input.setAttribute?.('aria-busy', 'true');
+    setRewardRateFeedbackDom(id, { saving: true });
+
+    syncRateToLedger(id, habit, chore)
+      .then(() => {
+        rewardRateSaving.delete(id);
+        rewardRateErrors.delete(id);
+        input.disabled = false;
+        input.removeAttribute?.('aria-busy');
+        setRewardRateFeedbackDom(id);
+      })
+      .catch((err) => {
+        console.warn('[ParentPortal] saveRewardRule error:', err?.message || err);
+        rewardRateSaving.delete(id);
+        const rollbackMessage = 'Could not save this reward rate right now. Restored the previous value.';
+        rewardRateErrors.set(id, rollbackMessage);
+
+        const latestState = store.getState();
+        const latestHabit = (latestState.habitIslands || []).find((h) => h.id === id) || habit;
+        const latestChore = (latestState.taskForest || []).find((t) => t.id === id) || chore;
+        if (latestHabit) latestHabit[field] = prevHabitVal;
+        if (latestChore) latestChore[field] = prevChoreVal;
+        if (id === 'toothbrush_adventure_battle') {
+          store.updateParentSettings({
+            [settingKey]: prevSettingVal !== undefined ? prevSettingVal : prevDisplayVal
+          });
+        } else {
+          store.saveState();
+        }
+
+        input.value = String(prevDisplayVal);
+        input.disabled = false;
+        input.removeAttribute?.('aria-busy');
+        setRewardRateFeedbackDom(id, { error: rollbackMessage });
+      });
+  };
+
   document.querySelectorAll('.task-tokens-input').forEach((input) => {
-    input.addEventListener('change', (e) => {
-      const id = input.getAttribute('data-task-id');
-      const val = Math.max(0, parseInt(e.target.value, 10) || 0);
-      e.target.value = val;
-      const habit = (store.getState().habitIslands || []).find((h) => h.id === id);
-      const chore = (store.getState().taskForest || []).find((t) => t.id === id);
-      if (habit) habit.coins = val;
-      if (chore) chore.coins = val;
-      if (id === 'toothbrush_adventure_battle') {
-        store.updateParentSettings({ toothbrushBattleTokens: val });
-      } else {
-        store.saveState();
-      }
-      syncRateToLedger(id, habit, chore);
-    });
+    input.addEventListener('change', handleRewardRateChange(input, 'coins'));
   });
 
   document.querySelectorAll('.task-points-input').forEach((input) => {
-    input.addEventListener('change', (e) => {
-      const id = input.getAttribute('data-task-id');
-      const val = Math.max(0, parseInt(e.target.value, 10) || 0);
-      e.target.value = val;
-      const habit = (store.getState().habitIslands || []).find((h) => h.id === id);
-      const chore = (store.getState().taskForest || []).find((t) => t.id === id);
-      if (habit) habit.points = val;
-      if (chore) chore.points = val;
-      if (id === 'toothbrush_adventure_battle') {
-        store.updateParentSettings({ toothbrushBattlePoints: val });
-      } else {
-        store.saveState();
-      }
-      syncRateToLedger(id, habit, chore);
-    });
+    input.addEventListener('change', handleRewardRateChange(input, 'points'));
   });
 
   // REWARDS TAB - Create Real-Life Reward
@@ -4675,6 +4845,7 @@ export function attachParentPortalListeners() {
     });
   });
 
+  bindFileUploadTriggers();
   const newKidPhotoInput = document.getElementById('new-kid-photo-input');
   if (newKidPhotoInput) {
     newKidPhotoInput.addEventListener('change', async (e) => {
@@ -4845,6 +5016,7 @@ export function attachParentPortalListeners() {
     });
   });
 
+  bindFileUploadTriggers();
   const editKidPhotoInput = document.getElementById('edit-kid-photo-input');
   if (editKidPhotoInput && editingKid) {
     editKidPhotoInput.addEventListener('change', async (e) => {
@@ -5052,6 +5224,9 @@ export function attachParentPortalListeners() {
   if (openNewHouseholdBtn) {
     openNewHouseholdBtn.addEventListener('click', () => {
       isNewHouseholdModalOpen = true;
+      isCreatingNewHousehold = false;
+      newHouseholdDraftName = store.getState().household?.name || 'The Hero Family';
+      newHouseholdError = '';
       Sound.click();
       store.notify();
     });
@@ -5060,7 +5235,9 @@ export function attachParentPortalListeners() {
   const closeNewHouseholdBtn = document.getElementById('new-household-close-btn');
   if (closeNewHouseholdBtn) {
     closeNewHouseholdBtn.addEventListener('click', () => {
+      if (isCreatingNewHousehold) return;
       isNewHouseholdModalOpen = false;
+      newHouseholdError = '';
       Sound.click();
       store.notify();
     });
@@ -5069,7 +5246,9 @@ export function attachParentPortalListeners() {
   const cancelNewHouseholdBtn = document.getElementById('new-household-cancel-btn');
   if (cancelNewHouseholdBtn) {
     cancelNewHouseholdBtn.addEventListener('click', () => {
+      if (isCreatingNewHousehold) return;
       isNewHouseholdModalOpen = false;
+      newHouseholdError = '';
       Sound.click();
       store.notify();
     });
@@ -5078,8 +5257,9 @@ export function attachParentPortalListeners() {
   const newHouseholdBackdrop = document.getElementById('new-household-modal-backdrop');
   if (newHouseholdBackdrop) {
     newHouseholdBackdrop.addEventListener('click', (e) => {
-      if (e.target === newHouseholdBackdrop) {
+      if (e.target === newHouseholdBackdrop && !isCreatingNewHousehold) {
         isNewHouseholdModalOpen = false;
+        newHouseholdError = '';
         store.notify();
       }
     });
@@ -5087,11 +5267,38 @@ export function attachParentPortalListeners() {
 
   const submitNewHouseholdBtn = document.getElementById('new-household-submit-btn');
   if (submitNewHouseholdBtn) {
-    submitNewHouseholdBtn.addEventListener('click', () => {
-      const name = document.getElementById('new-household-name-input')?.value;
-      store.createNewHousehold(name || 'The Hero Family');
-      isNewHouseholdModalOpen = false;
+    submitNewHouseholdBtn.addEventListener('click', async () => {
+      if (isCreatingNewHousehold) return;
+      const name = (document.getElementById('new-household-name-input')?.value || '').trim() || 'The Hero Family';
+      newHouseholdDraftName = name;
+      isCreatingNewHousehold = true;
+      newHouseholdError = '';
+      Sound.click();
       store.notify();
+
+      try {
+        const res = await store.createNewHousehold(name);
+        if (res?.persistentLinkError) {
+          newHouseholdError = `Household "${res.householdName}" created (${res.syncCode}), but cloud account linking failed: ${res.persistentLinkError}`;
+        } else {
+          isNewHouseholdModalOpen = false;
+          newHouseholdError = '';
+          if (res?.offline) {
+            store.showReward(
+              'Household Created Offline',
+              `"${res.householdName}" (${res.syncCode}) was created locally. Cloud linking will complete when you're back online.`,
+              0,
+              0
+            );
+          }
+        }
+      } catch (err) {
+        console.warn('Failed to create new household:', err);
+        newHouseholdError = err?.message || 'Could not create household right now. Please try again.';
+      } finally {
+        isCreatingNewHousehold = false;
+        store.notify();
+      }
     });
   }
 
@@ -5210,6 +5417,16 @@ export function attachParentPortalListeners() {
     btn.addEventListener('click', () => {
       const kidId = btn.getAttribute('data-kid-id');
       store.setHeroAutoAdaptive(kidId, btn.getAttribute('data-adaptive-enabled') === 'on');
+    });
+  });
+
+  // KID RESET ADAPTIVE TIERS (Settings Tab)
+  document.querySelectorAll('.kid-reset-adaptive-tiers-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const kidId = btn.getAttribute('data-kid-id');
+      if (kidId) {
+        store.resetHeroAdaptiveTiers(kidId);
+      }
     });
   });
 
@@ -5522,6 +5739,7 @@ export function attachParentPortalListeners() {
   const generateInsightsHandler = async () => {
     Sound.chirp();
     isLoadingInsights = true;
+    parentInsightsError = null;
     store.notify();
 
     try {
@@ -5549,17 +5767,18 @@ export function attachParentPortalListeners() {
       const result = await cloudFunctionsService.getParentInsights(payload);
       if (result && result.insights) {
         activeParentInsights = result.insights;
+        parentInsightsError = null;
         Sound.fanfare();
+      } else {
+        parentInsightsError = activeParentInsights
+          ? 'We could not refresh the AI analysis right now. Your previous report is still shown below.'
+          : 'We could not reach Gemini to analyze family habits. No advice was generated.';
       }
     } catch (err) {
       console.warn('Could not generate AI insights:', err);
-      activeParentInsights = {
-        executiveSummary: 'Your little heroes are building strong daily habits and demonstrating great consistency across their routines!',
-        praiseHighlights: ['Consistent daily task participation', 'Great enthusiasm for learning quests'],
-        habitFocusAreas: ['brushing_teeth', 'bedtime_rest'],
-        parentTips: ['Praise effort and consistency rather than perfection', 'Celebrate small milestones together'],
-        recommendedReward: 'Family movie night or special weekend outing'
-      };
+      parentInsightsError = activeParentInsights
+        ? 'We could not refresh the AI analysis right now. Your previous report is still shown below.'
+        : 'We could not reach Gemini to analyze family habits. No advice was generated.';
     } finally {
       isLoadingInsights = false;
       store.notify();
@@ -5574,6 +5793,16 @@ export function attachParentPortalListeners() {
   const refreshInsightsBtn = document.getElementById('admin-refresh-insights-btn');
   if (refreshInsightsBtn) {
     refreshInsightsBtn.addEventListener('click', generateInsightsHandler);
+  }
+
+  const retryInsightsBtn = document.getElementById('admin-retry-insights-btn');
+  if (retryInsightsBtn) {
+    retryInsightsBtn.addEventListener('click', generateInsightsHandler);
+  }
+
+  const retryInsightsRefreshBtn = document.getElementById('admin-retry-insights-refresh-btn');
+  if (retryInsightsRefreshBtn) {
+    retryInsightsRefreshBtn.addEventListener('click', generateInsightsHandler);
   }
 
   document.querySelectorAll('.insights-apply-habit-btn').forEach((btn) => {
@@ -5670,6 +5899,7 @@ export function attachParentPortalListeners() {
       if (streamingContent) streamingContent.innerHTML = '<span class="text-on-surface-variant animate-pulse">Analyzing records...</span>';
       if (chatThread) chatThread.scrollTop = chatThread.scrollHeight;
 
+      let handledTerminalCallback = false;
       try {
         await streamChatWithData({
           userQuery: q,
@@ -5681,6 +5911,7 @@ export function attachParentPortalListeners() {
             }
           },
           onComplete: (fullText) => {
+            handledTerminalCallback = true;
             analyticsChatMessages.push({ role: 'assistant', text: fullText });
             isAssistantStreaming = false;
             if (streamingBubble) streamingBubble.classList.add('hidden');
@@ -5689,6 +5920,7 @@ export function attachParentPortalListeners() {
             store.notify();
           },
           onError: (err) => {
+            handledTerminalCallback = true;
             console.warn('AI Assistant error:', err);
             const errReply = 'I encountered a temporary issue reading the records. Please try again.';
             analyticsChatMessages.push({ role: 'assistant', text: errReply });
@@ -5700,8 +5932,14 @@ export function attachParentPortalListeners() {
           }
         });
       } catch (err) {
+        console.warn('AI Assistant chat error:', err);
+        if (!handledTerminalCallback) {
+          const errReply = 'I encountered a temporary issue reading the records. Please try again.';
+          analyticsChatMessages.push({ role: 'assistant', text: errReply });
+        }
         isAssistantStreaming = false;
         if (streamingBubble) streamingBubble.classList.add('hidden');
+        if (streamingContent) streamingContent.innerHTML = '';
         if (chatSendBtn) chatSendBtn.disabled = false;
         store.notify();
       }

@@ -9,6 +9,7 @@ So the endpoint seeds a registry keyed by conversation_id (known once the
 agent has started) and tools read through ``get`` below, which prefers any
 value the tools wrote to ToolContext during the session.
 """
+
 from __future__ import annotations
 
 import threading

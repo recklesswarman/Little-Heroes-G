@@ -18,7 +18,13 @@ import { sensorPermissionService } from '../services/sensorPermissionService.js'
 import { renderPermissionPrimerCard } from '../components/PermissionPrimerCard.js';
 import { applyCanvasAccessibility, bindCanvasKeydown } from '../utils/canvasAccessibility.js';
 import { resolveHeroPersonalization, formatInterestEncouragement } from '../../shared/heroPersonalization.js';
-import { renderToggleGroup, announceStatus } from '../utils/ariaControls.js';
+import {
+  renderToggleGroup,
+  announceStatus,
+  renderDecorativeIcon,
+  buildLabelInName,
+  syncLabelInName
+} from '../utils/ariaControls.js';
 import { battleMediaController } from '../services/battleMediaController.js';
 
 let battleCanvasKeydownCleanup = null;
@@ -765,7 +771,7 @@ export function renderBattleView() {
             <!-- Row 1: Map Exit Button, Centered Countdown Timer, Audio & Camera Controls -->
             <div class="relative z-45 grid grid-cols-[1fr_auto_1fr] items-center gap-1.5 sm:gap-2">
               <div class="justify-self-start pointer-events-auto flex items-center">
-                <button id="battle-quit-btn" class="min-w-[44px] min-h-[44px] bg-linear-to-b from-amber-400 to-amber-500 hover:brightness-110 text-slate-950 font-black text-xs sm:text-sm px-2.5 sm:px-3.5 py-2 rounded-full border-2 border-amber-200 shadow-[0_3px_0_0_#b45309] flex items-center justify-center gap-1 active:translate-y-0.5 active:shadow-none transition-all shrink-0 cursor-pointer" title="Return to Map" aria-label="Return to Map">
+                <button id="battle-quit-btn" class="min-w-[44px] min-h-[44px] bg-linear-to-b from-amber-400 to-amber-500 hover:brightness-110 text-slate-950 font-black text-xs sm:text-sm px-2.5 sm:px-3.5 py-2 rounded-full border-2 border-amber-200 shadow-[0_3px_0_0_#b45309] flex items-center justify-center gap-1 active:translate-y-0.5 active:shadow-none transition-all shrink-0 cursor-pointer" title="Return to Map" aria-label="${escapeHtml(buildLabelInName('Map', 'Return to Map'))}">
                   ${renderIcon('arrow_back', { className: 'text-lg sm:text-xl font-black' })}
                   <span class="hidden sm:inline">Map</span>
                 </button>
@@ -954,8 +960,8 @@ export function renderBattleView() {
           <div id="supernova-hud" class="${battlePhase === 'brush' ? 'flex' : 'hidden'} w-full max-w-xl items-stretch justify-center gap-2 pointer-events-auto">
               <!-- Left: Minty Foam Blast Button + Horizontal Charge Bar -->
               <div id="blast-hud-left" class="flex-1 min-w-0">
-                <button id="supernova-blast-btn" title="Minty Fresh Blast" aria-label="Minty Fresh Blast" class="w-full min-h-[48px] rounded-2xl px-2.5 py-2 border-2 flex flex-col items-center justify-center gap-1.5 shadow-md transition-all ${(colState.choreSupernovaCharge || 0) >= 40 ? 'bg-linear-to-r from-amber-400 to-emerald-400 text-slate-950 border-cyan-200 shadow-[0_0_16px_rgba(16,185,129,0.7)] animate-pulse cursor-pointer' : 'bg-slate-900/95 text-cyan-300 border-cyan-400/80 cursor-not-allowed'}" ${(colState.choreSupernovaCharge || 0) >= 40 ? '' : 'disabled'}>
-                  <span id="supernova-blast-label" class="text-xs font-black tracking-wide uppercase leading-none">BLAST! 🌟</span>
+                <button id="supernova-blast-btn" title="Minty Fresh Blast" aria-label="${escapeHtml(buildLabelInName('BLAST!', 'Minty Fresh Blast'))}" class="w-full min-h-[48px] rounded-2xl px-2.5 py-2 border-2 flex flex-col items-center justify-center gap-1.5 shadow-md transition-all ${(colState.choreSupernovaCharge || 0) >= 40 ? 'bg-linear-to-r from-amber-400 to-emerald-400 text-slate-950 border-cyan-200 shadow-[0_0_16px_rgba(16,185,129,0.7)] animate-pulse cursor-pointer' : 'bg-slate-900/95 text-cyan-300 border-cyan-400/80 cursor-not-allowed'}" ${(colState.choreSupernovaCharge || 0) >= 40 ? '' : 'disabled'}>
+                  <span id="supernova-blast-label" class="text-xs font-black tracking-wide uppercase leading-none">BLAST! ${renderDecorativeIcon('🌟')}</span>
                   <div class="w-full h-1.5 bg-slate-950 rounded-full overflow-hidden border border-slate-700">
                     <div id="supernova-charge-bar" class="h-full bg-linear-to-r from-cyan-400 to-emerald-400 rounded-full transition-all duration-300" style="width: ${Math.min(100, Math.round(colState.choreSupernovaCharge || 0))}%;"></div>
                   </div>
@@ -969,20 +975,26 @@ export function renderBattleView() {
               </button>
 
               <!-- Docked Single-Pointer Deflect & Sweep Button (WCAG 2.2 SC 2.1.1 & 2.5.7) -->
-              <button id="battle-deflect-sweep-btn" type="button" title="Deflect sugar attacks and sweep Sweet-Tooth sprites (Space or Enter)" aria-label="Deflect and Sweep" class="flex flex-1 min-w-[44px] min-h-[48px] items-center justify-center gap-1.5 bg-[#0d1523]/95 hover:bg-[#142033] text-amber-300 font-black text-xs sm:text-sm tracking-wide px-3 py-2 rounded-2xl border-2 border-amber-400/70 shadow-[0_4px_16px_rgba(245,158,11,0.3)] active:scale-95 transition-all cursor-pointer focus-visible:ring-2 focus-visible:ring-cyan-400">
+              <button id="battle-deflect-sweep-btn" type="button" title="Deflect sugar attacks and sweep Sweet-Tooth sprites (Space or Enter)" aria-label="${escapeHtml(buildLabelInName('DEFLECT & SWEEP', 'Deflect sugar attacks and sweep Sweet-Tooth sprites'))}" class="flex flex-1 min-w-[44px] min-h-[48px] items-center justify-center gap-1.5 bg-[#0d1523]/95 hover:bg-[#142033] text-amber-300 font-black text-xs sm:text-sm tracking-wide px-3 py-2 rounded-2xl border-2 border-amber-400/70 shadow-[0_4px_16px_rgba(245,158,11,0.3)] active:scale-95 transition-all cursor-pointer focus-visible:ring-2 focus-visible:ring-cyan-400">
                 <span aria-hidden="true">🛡️</span>
                 <span>DEFLECT &amp; SWEEP</span>
               </button>
 
               <!-- Right: Minty Shield Button + Horizontal Charge Bar -->
+              ${(() => {
+                const shieldVisibleText = mintyShieldActive ? `${Math.max(1, Math.ceil(mintyShieldRemainingSec))}s` : 'SHIELD';
+                const shieldContext = mintyShieldActive ? 'Minty Shield active' : 'Minty Shield';
+                return `
               <div id="shield-hud-right" class="flex-1 min-w-0">
-                <button id="minty-shield-btn" data-active="${mintyShieldActive ? 'true' : 'false'}" title="Minty Shield" aria-label="Minty Shield" class="w-full min-h-[48px] rounded-2xl px-2.5 py-2 border-2 flex flex-col items-center justify-center gap-1.5 shadow-md transition-all ${mintyShieldActive ? 'bg-linear-to-r from-cyan-300 to-sky-400 text-slate-950 border-white shadow-[0_0_16px_rgba(56,189,248,0.85)] cursor-pointer' : (mintyShieldCharge >= 40 ? 'bg-linear-to-r from-sky-400 to-cyan-400 text-slate-950 border-cyan-200 shadow-lg animate-pulse cursor-pointer' : 'bg-slate-900/95 text-sky-300 border-sky-400/80 cursor-not-allowed')}" ${(mintyShieldCharge >= 40 || mintyShieldActive) ? '' : 'disabled'}>
-                  <span id="minty-shield-label" class="text-xs font-black tracking-wide uppercase leading-none">${mintyShieldActive ? `${Math.ceil(mintyShieldRemainingSec)}s ❄️` : `SHIELD ❄️`}</span>
+                <button id="minty-shield-btn" data-active="${mintyShieldActive ? 'true' : 'false'}" title="Minty Shield" aria-label="${escapeHtml(buildLabelInName(shieldVisibleText, shieldContext))}" class="w-full min-h-[48px] rounded-2xl px-2.5 py-2 border-2 flex flex-col items-center justify-center gap-1.5 shadow-md transition-all ${mintyShieldActive ? 'bg-linear-to-r from-cyan-300 to-sky-400 text-slate-950 border-white shadow-[0_0_16px_rgba(56,189,248,0.85)] cursor-pointer' : (mintyShieldCharge >= 40 ? 'bg-linear-to-r from-sky-400 to-cyan-400 text-slate-950 border-cyan-200 shadow-lg animate-pulse cursor-pointer' : 'bg-slate-900/95 text-sky-300 border-sky-400/80 cursor-not-allowed')}" ${(mintyShieldCharge >= 40 || mintyShieldActive) ? '' : 'disabled'}>
+                  <span class="text-xs font-black tracking-wide uppercase leading-none"><span id="minty-shield-label">${shieldVisibleText}</span> ${renderDecorativeIcon('❄️')}</span>
                   <div class="w-full h-1.5 bg-slate-950 rounded-full overflow-hidden border border-slate-700">
                     <div id="minty-shield-charge-bar" class="h-full bg-sky-400 rounded-full transition-all duration-300" style="width: ${mintyShieldActive ? 100 : Math.min(100, Math.round(mintyShieldCharge))}%;"></div>
                   </div>
                 </button>
               </div>
+                `;
+              })()}
           </div>
 
           <!-- Bottom In-Game 3D Villain Switcher Bar -->
@@ -991,7 +1003,7 @@ export function renderBattleView() {
               const isSelected = v.id === selectedBossId;
               return `
                 <button data-villain-id="${escapeHtml(v.id)}" aria-label="${escapeHtml(v.name)}" title="${escapeHtml(v.name)}" class="villain-switch-btn shrink-0 min-w-[44px] min-h-[44px] flex items-center justify-center gap-1 px-2 sm:px-2.5 py-1 rounded-full text-lg sm:text-base font-black transition-all cursor-pointer ${isSelected ? 'bg-linear-to-r from-amber-400 to-amber-500 text-slate-950 shadow-md ring-2 ring-amber-300 scale-105' : 'bg-slate-800/80 text-slate-300 hover:bg-slate-700'}">
-                  <span>${escapeHtml(v.emoji)}</span>
+                  ${renderDecorativeIcon(v.emoji)}
                   <span class="hidden sm:inline text-xs">${escapeHtml(v.name)}</span>
                 </button>
               `;
@@ -1636,6 +1648,52 @@ function stopStreamTracks(stream) {
   }
 }
 
+// Guards against overlapping recovery attempts if multiple tracks on the same
+// stream end around the same time (e.g. the OS revokes camera+mic together).
+let isRecoveringDeadStream = false;
+// One automatic re-acquisition per battle: a device that keeps dropping (or a
+// browser that hands back a stream whose tracks end at once) must not turn
+// into an endless getUserMedia loop. Reset in startBattle().
+const MAX_BATTLE_STREAM_RECOVERIES = 1;
+let battleStreamRecoveryCount = 0;
+
+// A track's `ended` event only fires when it stops for a reason outside the
+// app's control (device unplugged/reclaimed, OS revokes permission mid-use,
+// hardware fault) -- never as a result of our own `track.stop()` calls during
+// normal teardown (quit/victory/navigate-away) -- so this only reacts to a
+// genuinely unexpected loss of the active camera/mic stream mid-battle.
+// Before this, `startOpticalMotionTracker()` would just silently stop seeing
+// fresh frames with no detection or recovery attempt.
+function handleBattleStreamTrackEnded() {
+  if (isRecoveringDeadStream) return;
+  if (!isBattleRunning || isBattlePaused || isFallbackManualOverride) return;
+  if (battleStreamRecoveryCount >= MAX_BATTLE_STREAM_RECOVERIES) {
+    console.warn('A battle camera/mic track ended again; not retrying sensor recovery this battle.');
+    return;
+  }
+  battleStreamRecoveryCount++;
+  isRecoveringDeadStream = true;
+  console.warn('A battle camera/mic track ended unexpectedly; attempting sensor recovery.');
+  // A stream stays `active` while ANY of its tracks is live, so a dead video
+  // track next to a live audio track would otherwise hit initSensors()'s
+  // "reuse the existing stream" fast path and never re-acquire the camera.
+  if (videoStream && typeof videoStream.getTracks === 'function'
+      && videoStream.getTracks().some((t) => t && t.readyState === 'ended')) {
+    stopStreamTracks(videoStream);
+    videoStream = null;
+  }
+  Promise.resolve(initSensors()).finally(() => {
+    isRecoveringDeadStream = false;
+  });
+}
+
+function wireBattleStreamTrackEndedRecovery(stream) {
+  if (!stream || typeof stream.getTracks !== 'function') return;
+  stream.getTracks().forEach((t) => {
+    t.onended = handleBattleStreamTrackEnded;
+  });
+}
+
 function activateFallbackMode(reason = 'Camera unavailable') {
   isCameraActive = false;
   isCameraMotionDetected = false;
@@ -1711,6 +1769,7 @@ async function initSensors() {
     brushVisionTracker.setMode('vision');
     updateVisionHudState();
     startOpticalMotionTracker();
+    wireBattleStreamTrackEndedRecovery(videoStream);
     if (typeof videoStream.getAudioTracks === 'function' && videoStream.getAudioTracks().length > 0) {
       brushAudioAnalyzer.startListening(handleCadenceUpdate, videoStream).then((ok) => {
         if (!isStaleInit()) {
@@ -1855,6 +1914,7 @@ async function initSensors() {
     hanaBattle3DService.setVideoElement(liveVideo);
     updateVisionHudState();
     startOpticalMotionTracker();
+    wireBattleStreamTrackEndedRecovery(acquiredStream);
 
     const audioTracks = typeof acquiredStream.getAudioTracks === 'function' ? acquiredStream.getAudioTracks() : [];
     if (audioTracks.length > 0) {
@@ -1906,6 +1966,7 @@ async function initSensors() {
     sensorMode = 'audio';
     brushVisionTracker.setMode('audio');
     updateVisionHudState();
+    wireBattleStreamTrackEndedRecovery(audioStream);
     initBattleVoiceRecognition();
   } catch (e) {
     stopStreamTracks(audioStream);
@@ -1962,6 +2023,80 @@ async function flipCamera() {
     stopSensors();
     await initSensors();
   }
+}
+
+// Tab-backgrounding handling: browsers throttle or fully suspend
+// setInterval-driven timers (and can pause camera/mic tracks) in a hidden
+// tab/backgrounded PWA, so the 1 Hz battle loop quietly runs *long* in real
+// time rather than on schedule, and sensors can go dead with no detection.
+// Rather than rearchitect the whole per-tick loop around a wall-clock
+// deadline (touching every zone/mini-challenge/shield tick side effect),
+// this corrects the countdown's drift and re-primes sensors specifically at
+// the foreground/background transition, which is where the problem occurs.
+let wasBattleHiddenAtMs = 0;
+let secondsRemainingWhenHidden = 0;
+let battlePhaseWhenHidden = null;
+let isBattleVisibilityListenerAttached = false;
+
+function handleBattleVisibilityChange() {
+  if (typeof document === 'undefined') return;
+  if (document.hidden) {
+    wasBattleHiddenAtMs = Date.now();
+    secondsRemainingWhenHidden = secondsRemaining;
+    battlePhaseWhenHidden = battlePhase;
+    return;
+  }
+  const hiddenSinceMs = wasBattleHiddenAtMs;
+  wasBattleHiddenAtMs = 0;
+  if (!hiddenSinceMs || !isBattleRunning || isBattlePaused || isConcludingVictory) return;
+
+  const hiddenForMs = Date.now() - hiddenSinceMs;
+  if (hiddenForMs < 2000) return; // negligible; the 1 Hz loop already covers this
+
+  // Hidden-tab timers are throttled, not always frozen: the 1 Hz loop may have
+  // run some (or all) of its ticks while hidden. Only take away the seconds it
+  // missed, measured against where the countdown stood when the tab hid, so
+  // ticks that did run are not subtracted twice. If the phase changed while
+  // hidden (floss -> brush), the snapshot no longer applies.
+  if (battlePhaseWhenHidden !== battlePhase) {
+    if (!isFallbackManualOverride) initSensors();
+    return;
+  }
+  const expectedRemaining = secondsRemainingWhenHidden - Math.floor(hiddenForMs / 1000);
+  if (expectedRemaining >= secondsRemaining) {
+    if (!isFallbackManualOverride) initSensors();
+    return;
+  }
+  secondsRemaining = Math.max(0, expectedRemaining);
+  if (secondsRemaining <= 0) {
+    if (battlePhase === 'floss') {
+      advanceToBrushPhase();
+    } else {
+      concludeVictory();
+      return;
+    }
+  }
+
+  // Camera/mic/voice are commonly suspended by the OS while backgrounded;
+  // re-acquire so the kid isn't silently stuck on auto-assist with no
+  // explanation of why brushing input stopped registering.
+  if (!isFallbackManualOverride) {
+    initSensors();
+  }
+}
+
+function attachBattleVisibilityListener() {
+  if (isBattleVisibilityListenerAttached || typeof document === 'undefined') return;
+  document.addEventListener('visibilitychange', handleBattleVisibilityChange);
+  isBattleVisibilityListenerAttached = true;
+}
+
+function detachBattleVisibilityListener() {
+  if (!isBattleVisibilityListenerAttached || typeof document === 'undefined') return;
+  document.removeEventListener('visibilitychange', handleBattleVisibilityChange);
+  isBattleVisibilityListenerAttached = false;
+  wasBattleHiddenAtMs = 0;
+  battlePhaseWhenHidden = null;
 }
 
 function stopSensors() {
@@ -2049,6 +2184,17 @@ function handleBattleVoiceTranscript(rawText) {
   return false;
 }
 
+// Restart policy for the battle speech recognizer (see rec.onend below). A
+// recognizer that ends almost immediately (offline 'network' error, missing
+// mic 'audio-capture', a browser that refuses continuous mode) would
+// otherwise be recreated in a tight loop, so restarts are delayed, backed off
+// and stop after a few consecutive quick failures.
+const BATTLE_VOICE_RESTART_BASE_MS = 500;
+const BATTLE_VOICE_QUICK_END_MS = 3000;
+const BATTLE_VOICE_MAX_QUICK_RESTARTS = 4;
+let battleVoiceQuickRestartCount = 0;
+let battleVoiceRestartTimer = null;
+
 function initBattleVoiceRecognition() {
   stopBattleVoiceRecognition();
   if (isFallbackManualOverride) return null;
@@ -2064,8 +2210,10 @@ function initBattleVoiceRecognition() {
     rec.continuous = true;
     rec.interimResults = true;
     rec.lang = 'en-US';
+    const startedAtMs = Date.now();
     rec.onresult = (event) => {
       if (!event || !event.results) return;
+      battleVoiceQuickRestartCount = 0;
       const startIdx = typeof event.resultIndex === 'number' ? event.resultIndex : 0;
       for (let i = startIdx; i < event.results.length; i++) {
         const resItem = event.results[i];
@@ -2083,6 +2231,35 @@ function initBattleVoiceRecognition() {
         stopBattleVoiceRecognition();
       }
     };
+    // Chrome stops a `continuous: true` recognizer on its own after a period
+    // of silence (and on some non-fatal errors), with no further events.
+    // Without restarting it here, voice commands ("shield up", "blast") would
+    // silently go dead for the rest of the battle. `battleSpeechRecognizer`
+    // is only reassigned to a different instance (or null) by an intentional
+    // stop/replace, so comparing identity here is enough to skip restarting
+    // one that was deliberately stopped (e.g. on mic denial, above).
+    // Restarting is allowed while paused: transcripts are ignored while
+    // paused, and otherwise voice would stay dead after the battle resumes.
+    rec.onend = () => {
+      if (battleSpeechRecognizer !== rec) return;
+      battleSpeechRecognizer = null;
+      if (!isBattleRunning || isFallbackManualOverride) return;
+      if (Date.now() - startedAtMs < BATTLE_VOICE_QUICK_END_MS) {
+        battleVoiceQuickRestartCount++;
+      } else {
+        battleVoiceQuickRestartCount = 0;
+      }
+      if (battleVoiceQuickRestartCount > BATTLE_VOICE_MAX_QUICK_RESTARTS) {
+        console.warn('Battle voice recognition keeps ending right away; leaving voice commands off for this battle.');
+        return;
+      }
+      const delayMs = BATTLE_VOICE_RESTART_BASE_MS * (2 ** battleVoiceQuickRestartCount);
+      battleVoiceRestartTimer = setTimeout(() => {
+        battleVoiceRestartTimer = null;
+        if (battleSpeechRecognizer || !isBattleRunning || isFallbackManualOverride) return;
+        initBattleVoiceRecognition();
+      }, delayMs);
+    };
     battleSpeechRecognizer = rec;
     rec.start();
     return rec;
@@ -2097,6 +2274,10 @@ function initBattleVoiceRecognition() {
 }
 
 function stopBattleVoiceRecognition() {
+  if (battleVoiceRestartTimer) {
+    clearTimeout(battleVoiceRestartTimer);
+    battleVoiceRestartTimer = null;
+  }
   if (battleSpeechRecognizer) {
     try {
       if (typeof battleSpeechRecognizer.stop === 'function') battleSpeechRecognizer.stop();
@@ -2467,6 +2648,9 @@ export function startBattle({ manualMode = false, simulate = false } = {}) {
   isCompanionSpeakingNow = false;
   lastCompanionSpeechEndMs = 0;
   lastCompanionSpeechText = '';
+  battleStreamRecoveryCount = 0;
+  battleVoiceQuickRestartCount = 0;
+  attachBattleVisibilityListener();
   resetAnnouncerHitCounter();
   updateBattlePreflightOverlay();
 
@@ -3316,21 +3500,17 @@ function syncCockpitHUD() {
     if (shieldBar) shieldBar.style.width = `${isActive ? 100 : shieldCharge}%`;
     if (shieldBtn) {
       shieldBtn.dataset.active = isActive ? 'true' : 'false';
-      const setLabel = (txt) => {
-        if (shieldLabel) shieldLabel.textContent = txt;
-        else shieldBtn.textContent = txt;
-      };
       if (isActive) {
         shieldBtn.disabled = false;
-        setLabel(`${remSec}s ❄️`);
+        syncLabelInName(shieldBtn, `${remSec}s`, 'Minty Shield active', { labelEl: shieldLabel });
         shieldBtn.className = 'w-full min-h-[48px] rounded-2xl px-2.5 py-2 border-2 flex flex-col items-center justify-center gap-1.5 shadow-md transition-all bg-linear-to-r from-cyan-300 to-sky-400 text-slate-950 border-white shadow-[0_0_16px_rgba(56,189,248,0.85)] cursor-pointer';
       } else if (shieldCharge >= 40) {
         shieldBtn.disabled = false;
-        setLabel(`SHIELD ❄️`);
+        syncLabelInName(shieldBtn, 'SHIELD', 'Minty Shield', { labelEl: shieldLabel });
         shieldBtn.className = 'w-full min-h-[48px] rounded-2xl px-2.5 py-2 border-2 flex flex-col items-center justify-center gap-1.5 shadow-md transition-all bg-linear-to-r from-sky-400 to-cyan-400 text-slate-950 border-cyan-200 shadow-lg animate-pulse cursor-pointer';
       } else {
         shieldBtn.disabled = true;
-        setLabel(`SHIELD ❄️`);
+        syncLabelInName(shieldBtn, 'SHIELD', 'Minty Shield', { labelEl: shieldLabel });
         shieldBtn.className = 'w-full min-h-[48px] rounded-2xl px-2.5 py-2 border-2 flex flex-col items-center justify-center gap-1.5 shadow-md transition-all bg-slate-900/95 text-sky-300 border-sky-400/80 cursor-not-allowed';
       }
     }
@@ -3342,6 +3522,7 @@ function syncCockpitHUD() {
 function concludeVictory() {
   isConcludingVictory = true;
   try {
+    detachBattleVisibilityListener();
     battleMediaController.teardown();
     if (battleTimer) {
       clearInterval(battleTimer);
@@ -3446,6 +3627,7 @@ function concludeVictory() {
 // setInterval/rhythm loop orphaned and running behind a different screen.
 function stopBattleSensorsAndTimers() {
   cancelBattleIntro();
+  detachBattleVisibilityListener();
   battleMediaController.teardown();
   if (battleTimer) {
     clearInterval(battleTimer);
