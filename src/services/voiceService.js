@@ -447,8 +447,14 @@ if (typeof window !== 'undefined') {
   if ('speechSynthesis' in window && window.speechSynthesis) {
     try {
       window.speechSynthesis.onvoiceschanged = notifyVoicesChanged;
-      if (typeof window.speechSynthesis.getVoices === 'function') {
-        window.speechSynthesis.getVoices();
+      if (typeof window.requestIdleCallback === 'function') {
+        window.requestIdleCallback(() => {
+          try {
+            if (typeof window.speechSynthesis?.getVoices === 'function') {
+              window.speechSynthesis.getVoices();
+            }
+          } catch (err) { ignoreExpectedError('speechSynthesis voices not ready in this browser', err); }
+        }, { timeout: 5000 });
       }
     } catch (err) { ignoreExpectedError('speechSynthesis voices not ready in this browser', err); }
   }
