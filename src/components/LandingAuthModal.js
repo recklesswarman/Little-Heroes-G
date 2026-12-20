@@ -230,7 +230,7 @@ function renderWelcomeAuthScreen() {
         </div>
         <div class="flex flex-col min-w-0">
           <span class="font-headline text-xs font-black text-white leading-tight">Private & Isolated Family Cloud</span>
-          <span class="text-[11px] text-slate-400 font-medium truncate">No stranger data. Your family habits stay private.</span>
+          <span class="text-[11px] text-slate-400 font-medium leading-snug">No stranger data. Your family habits stay private.</span>
         </div>
       </div>
 
@@ -240,7 +240,7 @@ function renderWelcomeAuthScreen() {
         </div>
         <div class="flex flex-col min-w-0">
           <span class="font-headline text-xs font-black text-white leading-tight">Real-Time Multi-Device Sync</span>
-          <span class="text-[11px] text-slate-400 font-medium truncate">Parents' phones and kids' tablets update together.</span>
+          <span class="text-[11px] text-slate-400 font-medium leading-snug">Parents' phones and kids' tablets update together.</span>
         </div>
       </div>
 
@@ -250,7 +250,7 @@ function renderWelcomeAuthScreen() {
         </div>
         <div class="flex flex-col min-w-0">
           <span class="font-headline text-xs font-black text-white leading-tight">Dentist-Approved Fun</span>
-          <span class="text-[11px] text-slate-400 font-medium truncate">2-minute AR tooth timer, chore bounties & dino workouts.</span>
+          <span class="text-[11px] text-slate-400 font-medium leading-snug">2-minute AR tooth timer, chore bounties & dino workouts.</span>
         </div>
       </div>
     </div>

@@ -267,7 +267,7 @@ function renderStep1HeroName(isEditingProfile) {
           type="text"
           maxlength="32"
           value="${escapeHtml(wizardDraft.name)}"
-          placeholder="e.g. Maya or Leo (defaults to Little Hero)"
+          placeholder="e.g. Maya or Leo"
           autocomplete="off"
           class="w-full min-h-[48px] px-4 py-3 rounded-xl bg-slate-800/80 border-2 border-slate-700 focus:border-emerald-400 text-base font-bold text-white placeholder-muted-accessible transition-colors"
         />

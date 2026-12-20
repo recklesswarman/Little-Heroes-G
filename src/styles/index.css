@@ -13,6 +13,7 @@
 @source '../utils/liveAnnouncer.js';
 @source '../utils/ariaControls.js';
 @source '../utils/rewardGraphics.js';
+@source '../utils/portraitFrame.js';
 
 @theme {
   --focus-ring-color: #54e98a;

@@ -17,6 +17,7 @@ import { registerActiveCanvas } from '../utils/activeViewCanvasRegistry.js';
 import { store } from '../state/store.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
+import { renderPortraitFrame } from '../utils/portraitFrame.js';
 import { PETS_DATABASE } from '../data/petsData.js';
 import { MOVEMENT_ROUTINES, getMovementRoutine } from '../data/movementRoutinesData.js';
 import { movementSynth } from '../audio/movementAudioSynthesizer.js';
@@ -270,9 +271,12 @@ export function renderDancePartyView() {
 
           <!-- Pet Avatar Actor -->
           <button type="button" id="arcade-pet-actor" class="btn-reset relative cursor-pointer group select-none rounded-full" aria-label="${escapeHtml(buildLabelInName('Tap to Warm Up!', petName))}">
-            <div class="w-32 h-32 sm:w-36 sm:h-36 rounded-full bg-linear-to-b from-primary/20 to-surface-container-highest/80 border-4 border-primary p-2 flex items-center justify-center shadow-[0_0_30px_rgba(46,204,113,0.35)] transition-transform group-hover:scale-105 active:scale-95 ${petAnimation}">
-              <img src="${escapeHtml(petAvatarUrl)}" alt="${petName}" class="w-full h-full object-contain drop-shadow-xl" />
-            </div>
+            ${renderPortraitFrame({
+              src: petAvatarUrl,
+              alt: petName,
+              frameClass: `w-32 h-32 sm:w-36 sm:h-36 bg-linear-to-b from-primary/20 to-surface-container-highest/80 border-4 border-primary shadow-[0_0_30px_rgba(46,204,113,0.35)] transition-transform group-hover:scale-105 active:scale-95 ${petAnimation}`,
+              imgClass: 'drop-shadow-xl'
+            })}
 
             ${
               petHearts
@@ -826,9 +830,13 @@ function renderTreatCatchGame(hero, activePet, petAvatarUrl, petName) {
 
         <!-- Pet at Bottom Waiting for Food -->
         <div class="z-10 flex flex-col items-center gap-2">
-          <div id="treat-catcher-pet" class="w-24 h-24 rounded-full bg-surface-container-high border-3 border-primary p-2 flex items-center justify-center shadow-lg transition-transform ${petAnimation}">
-            <img src="${escapeHtml(petAvatarUrl)}" alt="${petName}" class="w-full h-full object-contain drop-shadow-sm" />
-          </div>
+          ${renderPortraitFrame({
+            id: 'treat-catcher-pet',
+            src: petAvatarUrl,
+            alt: petName,
+            frameClass: `w-24 h-24 bg-surface-container-high border-3 border-primary shadow-lg transition-transform ${petAnimation}`,
+            imgClass: 'drop-shadow-sm'
+          })}
         </div>
 
       </div>
@@ -1031,11 +1039,13 @@ function renderDiscoParty(hero, activePet, petAvatarUrl, petName, state) {
             <img src="${escapeHtml(safeImageUrl(hero.avatar))}" alt="${escapeHtml(hero.name)}" class="w-full h-full object-cover" />
           </div>
 
-          <div id="disco-pet-actor" class="w-28 h-28 sm:w-32 sm:h-32 rounded-full bg-tertiary-container/30 border-4 border-tertiary p-2 flex items-center justify-center shadow-2xl ${
-            isDancing ? 'animate-bounce' : 'animate-float'
-          }">
-            <img src="${escapeHtml(petAvatarUrl)}" alt="${petName}" class="w-full h-full object-contain drop-shadow-sm" />
-          </div>
+          ${renderPortraitFrame({
+            id: 'disco-pet-actor',
+            src: petAvatarUrl,
+            alt: petName,
+            frameClass: `w-28 h-28 sm:w-32 sm:h-32 bg-tertiary-container/30 border-4 border-tertiary shadow-2xl ${isDancing ? 'animate-bounce' : 'animate-float'}`,
+            imgClass: 'drop-shadow-sm'
+          })}
         </div>
 
         <!-- Interactive 3D Light-Up Dance Floor Pads -->
