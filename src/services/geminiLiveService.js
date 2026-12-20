@@ -770,6 +770,7 @@ class GeminiLiveService {
 
     const petId = store.getActivePet?.()?.id || 'rex';
     const petName = store.getActivePet?.()?.name || 'Rex the Dino';
+    const childName = store.getState().selectedHero?.name || 'Little Hero';
 
     this.updateStatus('connecting', `${petName} is thinking...`);
     store.setLiveRexState({ lastUserTranscript: promptText }, true);
@@ -807,13 +808,14 @@ class GeminiLiveService {
           const cfRes = await cf.chatWithPet({
             petId,
             petName,
+            childName,
             message: promptText,
             heroId: activeHero.id,
             focusHabits: heroRules.focusAreas,
             interests: Array.isArray(activeHero.interests) ? activeHero.interests : [],
             readingLevel: activeHero.readingLevel || 'early'
           });
-          if (cfRes && cfRes.reply && !cfRes.reply.includes('Offline mode')) {
+          if (cfRes && cfRes.reply && !cfRes.offline && !cfRes.fallback && !cfRes.reply.includes('Offline mode')) {
             store.setLiveRexState({ lastRexTranscript: cfRes.reply }, true);
             speakCompanion(cfRes.reply, petId, () => {
               if (this.isConnected && this.isListening) {

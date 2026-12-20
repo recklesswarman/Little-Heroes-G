@@ -2,7 +2,7 @@ import { store, PET_PRICE_COINS } from '../state/store.js';
 import { PETS_DATABASE } from '../data/petsData.js';
 import { Sound } from '../audio/sfx.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
-import { safeImageUrl } from '../utils/safeImageUrl.js';
+import { renderPortraitFrame } from '../utils/portraitFrame.js';
 import { speakRex } from '../services/voiceService.js';
 import { preserveScrollPosition } from '../utils/scrollPreserve.js';
 import { renderIcon, renderIconButton } from '../utils/icon.js';
@@ -205,12 +205,14 @@ export function renderPetSelectionModal() {
                     </div>
 
                     <!-- Pet Avatar -->
-                    <div class="w-24 h-24 rounded-full bg-surface-container-lowest border-2 ${
-                      isLocked ? 'border-amber-400/40' : 'border-surface-container-highest'
-                    } flex items-center justify-center p-2 shadow-inner group-hover:scale-105 transition-transform relative">
-                      <img class="w-full h-full object-contain drop-shadow-md ${isLocked ? 'grayscale opacity-50' : ''}" src="${escapeHtml(safeImageUrl(pet.avatar, `assets/pets/${safePetKey(pet.key)}.webp`))}" alt="${escapeHtml(pet.name)}" />
-                      ${isLocked ? renderIcon('lock', { className: 'absolute text-3xl text-amber-300 drop-shadow-md pointer-events-none' }) : ''}
-                    </div>
+                    ${renderPortraitFrame({
+                      src: pet.avatar,
+                      fallback: `assets/pets/${safePetKey(pet.key)}.webp`,
+                      alt: pet.name,
+                      frameClass: `w-24 h-24 bg-surface-container-lowest border-2 ${isLocked ? 'border-amber-400/40' : 'border-surface-container-highest'} shadow-inner group-hover:scale-105 transition-transform`,
+                      imgClass: `drop-shadow-md ${isLocked ? 'grayscale opacity-50' : ''}`,
+                      overlayHtml: isLocked ? renderIcon('lock', { className: 'absolute text-3xl text-amber-300 drop-shadow-md pointer-events-none' }) : ''
+                    })}
 
                     <!-- Name & Lore -->
                     <div>
