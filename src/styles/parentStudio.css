@@ -4,3 +4,5 @@
 @reference './theme.css';
 
 @source '../views/ParentStudioView.js';
+@source '../components/PermissionPrimerCard.js';
+@source '../utils/formFieldHelpers.js';

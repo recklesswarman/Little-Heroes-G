@@ -202,8 +202,20 @@ registerHooks({
       console.log('     (dist/ not built yet; skipping live static asset assertions)');
     }
   } finally {
-    child.kill('SIGTERM');
-    fs.rmSync(tmpDir, { recursive: true, force: true });
+    if (child.exitCode === null && child.signalCode === null) {
+      await new Promise((resolve) => {
+        const timer = setTimeout(() => {
+          try { child.kill('SIGKILL'); } catch { /* ignore */ }
+          resolve();
+        }, 2000);
+        child.once('exit', () => {
+          clearTimeout(timer);
+          resolve();
+        });
+        child.kill('SIGTERM');
+      });
+    }
+    fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   }
 });
 

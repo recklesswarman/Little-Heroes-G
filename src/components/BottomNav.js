@@ -1,6 +1,6 @@
 import { store } from '../state/store.js';
-import { Sound } from '../audio/sfx.js';
-import { isGuestPreviewSession } from './PreviewOverlay.js';
+import { Sound } from '../audio/soundFacade.js';
+import { isGuestPreviewSession } from './previewableViews.js';
 import { renderIcon } from '../utils/icon.js';
 import { renderNavItem } from '../utils/ariaControls.js';
 import { shouldHideBottomNav, getActiveNavTarget } from '../routing/routeManifest.js';

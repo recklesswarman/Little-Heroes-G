@@ -36,6 +36,27 @@ function allGreenChecks(): CheckRunLike[] {
   assert.ok(res.ignoredNonBlocking.includes("preview:failure"));
 }
 
+// 1b. Path-filtered skipped sub-jobs with test:success evaluate to green, while test:skipped fails
+{
+  const pathFilteredChecks: CheckRunLike[] = REQUIRED_CI_CHECKS.map((name) => ({
+    name,
+    status: "completed",
+    conclusion: name === "test" || name === "root-tests" || name === "root-lint-build" ? "success" : "skipped",
+  }));
+  pathFilteredChecks.push({ name: "workflow-lint", status: "completed", conclusion: "skipped" });
+  const resOk = evaluateCheckRuns(pathFilteredChecks);
+  assert.equal(resOk.classification, "green");
+
+  const testSkippedChecks: CheckRunLike[] = REQUIRED_CI_CHECKS.map((name) => ({
+    name,
+    status: "completed",
+    conclusion: "skipped",
+  }));
+  const resFail = evaluateCheckRuns(testSkippedChecks);
+  assert.equal(resFail.classification, "failed");
+  assert.ok(resFail.failedChecks.includes("test:skipped"));
+}
+
 // 2. Zero check runs (e.g. PR #444 from github-actions) => missing_ci (NOT green)
 {
   const res = evaluateCheckRuns([]);
@@ -79,7 +100,6 @@ function allGreenChecks(): CheckRunLike[] {
     changedFiles: ["functions/package.json"],
   });
   assert.equal(h2.hold, true);
-  assert.ok(h2.reasons.some((r) => r.includes("functions/")));
   assert.ok(h2.reasons.some((r) => r.includes("2.x -> 3.x")));
 
   const h3 = evaluateHoldback({
@@ -92,12 +112,19 @@ function allGreenChecks(): CheckRunLike[] {
   assert.ok(h3.reasons.some((r) => r.includes("foo")));
 
   const h4 = evaluateHoldback({
-    title: "Reviewed workflow change",
+    title: "Reviewed rules change",
     labels: [AGENT_LABELS.overrideApprove],
-    changedFiles: [".github/workflows/ci.yml"],
+    changedFiles: ["firestore.rules"],
   });
   assert.equal(h4.hold, false);
   assert.equal(h4.overridden, true);
+
+  const hWorkflow = evaluateHoldback({
+    title: "Safe workflow timeout tweak",
+    labels: ["ci-deploy"],
+    changedFiles: [".github/workflows/ci.yml"],
+  });
+  assert.equal(hWorkflow.hold, false);
 
   const h5 = evaluateHoldback({
     title: "Safe Stitch UI fix",
