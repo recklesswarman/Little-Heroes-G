@@ -423,7 +423,11 @@ export async function handleJoinHousehold(
   const nowIso = new Date(nowMs).toISOString();
 
   const txResult = await db.runTransaction(async (tx) => {
-    const [hSnap, existing] = await tx.getAll(hRef, memRef);
+    const snaps = inviteToken
+      ? await tx.getAll(hRef, memRef, invitesRef)
+      : await tx.getAll(hRef, memRef);
+    const [hSnap, existing] = snaps;
+    const invitesSnap = inviteToken ? snaps[2] : null;
     if (!hSnap.exists) {
       throw new HttpsError("not-found", "Household not found");
     }
@@ -526,12 +530,11 @@ export async function handleJoinHousehold(
     }
 
     if (!isVerifiedParent) {
-      if (!inviteToken) {
+      if (!inviteToken || !invitesSnap) {
         throw new HttpsError("permission-denied", "An invite token from a parent is required to join this household");
       }
 
       const providedHashBuf = hashInviteToken(inviteToken);
-      const invitesSnap = await tx.get(invitesRef);
       const tokens = (invitesSnap.exists && invitesSnap.data()?.tokens && typeof invitesSnap.data()?.tokens === "object")
         ? (invitesSnap.data()?.tokens as Record<string, InviteRecord>)
         : {};
