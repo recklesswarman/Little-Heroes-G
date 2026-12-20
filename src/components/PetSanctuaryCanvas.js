@@ -16,25 +16,40 @@
 
 import { store } from '../state/store.js';
 import { getPetArchetype, getPetBondBonus, PETS_DATABASE, getPetById } from '../data/petsData.js';
+import { sanitizeAvatarUrl, sanitizeHexColor } from '../state/petProfileResolver.js';
 import { Sound } from '../audio/sfx.js';
 import { createCanvasAnimationLoop } from '../utils/canvasAnimationLoop.js';
 
-// All 24 pet figurine images in a static memory cache, filled the first time a sanctuary is drawn.
+// All 24 pet figurine images plus custom pet avatars in a static memory cache, filled when a sanctuary is drawn.
 // (It used to run when this module loaded, which downloaded every pet picture on every screen of the app.)
 const PET_SPRITE_CACHE = new Map();
 let petSpritesRequested = false;
 
+function cachePetSprite(src) {
+  if (!src || PET_SPRITE_CACHE.has(src)) return;
+  const img = new Image();
+  img.src = src;
+  PET_SPRITE_CACHE.set(src, img);
+}
+
 export function preloadPetSprites() {
-  if (typeof window === 'undefined' || petSpritesRequested) return;
-  petSpritesRequested = true;
-  PETS_DATABASE.forEach(pet => {
-    const src = pet.avatar || `assets/pets/${pet.key || 'rex'}.webp`;
-    if (!PET_SPRITE_CACHE.has(src)) {
-      const img = new Image();
-      img.src = src;
-      PET_SPRITE_CACHE.set(src, img);
-    }
-  });
+  if (typeof window === 'undefined') return;
+  if (!petSpritesRequested) {
+    petSpritesRequested = true;
+    PETS_DATABASE.forEach((pet) => {
+      const src = sanitizeAvatarUrl(pet.avatar) || `assets/pets/${pet.key || 'rex'}.webp`;
+      cachePetSprite(src);
+    });
+  }
+  const customPets = store.getState?.()?.customPets;
+  if (Array.isArray(customPets)) {
+    customPets.forEach((pet) => {
+      const safeSrc = sanitizeAvatarUrl(pet?.avatar);
+      if (safeSrc) {
+        cachePetSprite(safeSrc);
+      }
+    });
+  }
 }
 
 export class PetSanctuaryCanvas {
@@ -784,15 +799,17 @@ export class PetSanctuaryCanvas {
   }
 
   renderCreatureMesh(ctx, pet, archetype) {
-    const petImgSrc = pet.avatar || `assets/pets/${pet.key || 'rex'}.webp`;
-    let img = PET_SPRITE_CACHE.get(petImgSrc);
-    if (!img) {
+    const petImgSrc = pet?.isCustom
+      ? sanitizeAvatarUrl(pet.avatar)
+      : (sanitizeAvatarUrl(pet?.avatar) || `assets/pets/${pet?.key || 'rex'}.webp`);
+    let img = petImgSrc ? PET_SPRITE_CACHE.get(petImgSrc) : null;
+    if (petImgSrc && !img) {
       img = new Image();
       img.src = petImgSrc;
       PET_SPRITE_CACHE.set(petImgSrc, img);
     }
 
-    if (img.complete && img.naturalWidth > 0) {
+    if (img && img.complete && img.naturalWidth > 0) {
       const imgSize = 160;
       ctx.save();
       // Apply subtle procedural head/torso tilt from touch & workout physics
@@ -805,7 +822,7 @@ export class PetSanctuaryCanvas {
 
     // Modern glowing starlight placeholder if loading on 1st frame (NEVER old procedural body parts!)
     ctx.save();
-    ctx.fillStyle = pet.color || '#2ecc71';
+    ctx.fillStyle = sanitizeHexColor(pet?.color || pet?.primaryColor, '#2ecc71');
     ctx.shadowColor = '#00d2d3';
     ctx.shadowBlur = 15;
     ctx.beginPath();
@@ -814,7 +831,7 @@ export class PetSanctuaryCanvas {
     ctx.fillStyle = '#ffffff';
     ctx.font = '36px sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText(pet.emoji || '🐾', 0, -35);
+    ctx.fillText(pet?.emoji || '🐾', 0, -35);
     ctx.restore();
   }
 

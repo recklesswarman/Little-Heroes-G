@@ -6,6 +6,7 @@ import { createLedgerHealthHandler } from "./health";
 import { extractRequestId } from "./logging";
 import { createMirrorWalletSummaryTrigger } from "./mirrorWalletSummary";
 import { createNightlyReconcileJob } from "./reconcileNightly";
+import { createTestDataCleanupJob } from "./testDataCleanup";
 
 let dbInstance: Firestore | null = null;
 
@@ -48,6 +49,7 @@ export const ledger = onCall(
 
 export const ledgerMirrorWalletSummary = createMirrorWalletSummaryTrigger(getDb);
 export const ledgerReconcileNightly = createNightlyReconcileJob(getDb);
+export const testDataCleanupNightly = createTestDataCleanupJob(getDb);
 export const ledgerHealth = onRequest(
   {
     region: "us-central1",
