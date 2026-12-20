@@ -77,7 +77,7 @@ npm run build
 (cd functions && npm ci && npm run lint && npm run build && npm run test:unit)
 ```
 
-`npm run test:unit` in `functions/` runs `test/updateCompanionSettings.test.mjs`, `test/petCompanion.test.mjs`, `test/verifyChoreSubmission.test.mjs`, and `scratch/verify_subagents_auth_cooldown.mjs` against an in-memory Firestore (requiring a prior `npm run build`); local `npm test` runs `npm run build && npm run test:unit`. Neither needs secrets or an emulator.
+`npm run test:unit` in `functions/` runs `test/updateCompanionSettings.test.mjs`, `test/petCompanion.test.mjs`, `test/verifyChoreSubmission.test.mjs`, `test/securityLogging.test.mjs`, and `scratch/verify_subagents_auth_cooldown.mjs` against an in-memory Firestore (requiring a prior `npm run build`); local `npm test` runs `npm run build && npm run test:unit`. Neither needs secrets or an emulator.
 
 ### 4. Ledger Functions & Firestore Emulator Suite (`ledger-emulator`, requires Java 21)
 The `ledger-emulator` job first installs, lints, builds, and unit-tests `functions-ledger`:
@@ -133,6 +133,22 @@ Pull requests targeting `main` run the `agy-service` job in `.github/workflows/c
    ```bash
    docker buildx build -f little-heroes-agy-service/Dockerfile little-heroes-agy-service
    ```
+
+6. **Automated Cloud Run deployment & post-deploy smoke checks (`.github/workflows/deploy-agy-service.yml`)**:
+   - Triggered on pushes to `main` touching `little-heroes-agy-service/**` or `.github/workflows/deploy-agy-service.yml`, on `workflow_dispatch`, and by `.github/workflows/nightly-security-fix.yml` when `little-heroes-agy-service/` changes.
+   - Runs three serialized jobs (`concurrency.group: deploy-agy-service`, `cancel-in-progress: false`): `verify` (Python compile, FastAPI `/health` import check, 4 `unittest` suites — read-only, before GCP auth) → `deploy` (authenticates via `FIREBASE_SERVICE_ACCOUNT`, builds/pushes `linux/amd64` to `us-central1-docker.pkg.dev/little-heroes-quest-8842/cloud-run-source-deploy/little-heroes-rex-agy`, deploys the immutable `@sha256` digest to `little-heroes-rex-agy` in `us-central1` without overwriting existing env vars or mounted secrets) → `smoke-check` (read-only live verification).
+   - Required GCP IAM roles for `FIREBASE_SERVICE_ACCOUNT`: `roles/artifactregistry.writer` (push container images to Artifact Registry), `roles/run.admin` (deploy new revisions to `little-heroes-rex-agy`), and `roles/iam.serviceAccountUser` on the Cloud Run runtime service account.
+   - Local read-only smoke-check equivalents (never spend Gemini quota or write to Firestore):
+     ```bash
+     # Expect HTTP 200 with {"status":"ok",...}
+     curl -sS https://little-heroes-rex-agy-bnocc5pgdq-uc.a.run.app/health
+
+     # Expect HTTP 401 or 403 (unauthenticated request rejected)
+     curl -sS -o /dev/null -w '%{http_code}\n' -X POST \
+       -H 'Content-Type: application/json' \
+       -d '{"message":"ping"}' \
+       https://little-heroes-rex-agy-bnocc5pgdq-uc.a.run.app/api/rex/chat
+     ```
 
 ### 6. Cloudflare Image Worker (`cloudflare-worker/`, `.github/workflows/deploy-worker.yml`)
 
@@ -192,10 +208,11 @@ node scratch/verify_cloudflare_worker_origin.mjs
 - Self-hosted (Pi) jobs never run for pull requests.
 - Local check (also part of `npm test`): `node scratch/verify_workflow_permissions.mjs`.
 
-## Raspberry Pi Deploy Pinning & Checksums
+## Raspberry Pi Atomic Releases, Rollback & Voice Pinning
 
-- `.github/workflows/deploy-pi.yml` passes `DEPLOY_SHA: ${{ github.sha }}` so the Pi checks out the exact commit SHA in detached HEAD mode, and `scripts/pi/setup-voice-extras.sh` installs pinned Python packages (`scripts/pi/voice-extras/requirements.txt`), a SHA-pinned `useful-moonshine-onnx` commit, and verifies Kokoro model files against `scripts/pi/voice-extras/SHA256SUMS`.
-- Local check (also included in `npm test`): `node scratch/verify_pi_deploy_pinning.mjs`.
+- `.github/workflows/deploy-pi.yml` passes `DEPLOY_SHA: ${{ github.sha }}` and runs `scripts/pi/update-little-heroes.sh` directly from `${{ github.sha }}` via `git show`. Releases are built in isolated `~/apps/little-heroes/releases/<sha>` directories (migrating legacy in-place checkouts to `~/apps/little-heroes/repo` on first run), swapped atomically onto `~/apps/little-heroes/current` via `mv -Tf`, health-checked on `/healthz` with automatic rollback + ntfy alerting on failure, and pruned to the 3 most recent releases.
+- `scripts/pi/setup-voice-extras.sh` installs pinned Python packages (`scripts/pi/voice-extras/requirements.txt`), a SHA-pinned `useful-moonshine-onnx` commit, verifies Kokoro model files against `scripts/pi/voice-extras/SHA256SUMS`, and writes progress/exit status to `~/apps/voice-extras/setup.status` (with ntfy failure alerts from `scripts/pi/install-extras.sh`).
+- Local checks (also part of `npm test`): `node scratch/verify_pi_atomic_releases.mjs` and `node scratch/verify_pi_deploy_pinning.mjs`.
 
 ## Household Codes (no shared default)
 
