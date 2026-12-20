@@ -3745,8 +3745,9 @@ export function attachParentPortalListeners() {
   document.querySelectorAll('.bedtime-voice-select-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
       const petId = btn.getAttribute('data-bedtime-voice-pet-id') || '';
+      const heroId = btn.getAttribute('data-bedtime-voice-hero-id') || store.getState().selectedHero?.id || null;
       Sound.click();
-      store.setBedtimeNarratorPetId(petId || null);
+      store.setBedtimeNarratorPetId(petId || null, heroId);
     });
   });
 

@@ -354,6 +354,21 @@ export function findKidAvatarByUrl(url) {
 
 export const STORAGE_KEY = 'little_heroes_adventure_master_v10';
 export const VIEW_STATE_STORAGE_KEY = 'little_heroes_view_state_v1';
+export const BEDTIME_SESSIONS_STORAGE_KEY = 'little_heroes_bedtime_sessions_v1';
+
+const createDefaultBedtimeSanctuaryState = () => ({
+  currentStep: 1,
+  pajamasCompletedDate: null,
+  selectedMoralId: 'brave_dark',
+  customBedtimeWish: '',
+  selectedRealmId: 'space',
+  narrationMode: 'rex',
+  autoReadMode: true,
+  // Parent-selected companion voice for bedtime narration, overriding
+  // whichever pet the child currently has active. null = match active
+  // companion (default, matches pre-existing behavior).
+  bedtimeVoicePetId: null
+});
 
 export const ALL_24_PET_IDS = Array.from({ length: 24 }, (_, i) => String(i + 1));
 export const DEFAULT_PET_LEVEL_MAP = Object.fromEntries(ALL_24_PET_IDS.map((id) => [id, 1]));
@@ -974,18 +989,7 @@ const defaultState = {
   // Bedtime AI Storybook Adventure & Bookshelf Library
   bedtimeStoryLibrary: [],
   activeBedtimeStory: null,
-  bedtimeSanctuaryState: {
-    currentStep: 1,
-    pajamasCompletedDate: null,
-    selectedMoralId: 'brave_dark',
-    customBedtimeWish: '',
-    narrationMode: 'rex',
-    autoReadMode: true,
-    // Parent-selected companion voice for bedtime narration, overriding
-    // whichever pet the child currently has active. null = match active
-    // companion (default, matches pre-existing behavior).
-    bedtimeVoicePetId: null
-  },
+  bedtimeSanctuaryState: createDefaultBedtimeSanctuaryState(),
 
   // Deleted kid profiles tracked to prevent resurrection across concurrent devices
   deletedHeroIds: [],
@@ -1009,6 +1013,7 @@ class Store {
     this._dirtyDomainSeq = 0;
     this._domainPersistScheduled = false;
     this._domainPersistDirty = false;
+    this._bedtimeSanctuaryByHero = {};
     this._batchDepth = 0;
     this._batchDirty = false;
     this._batchImmediate = false;
@@ -1718,13 +1723,11 @@ class Store {
           parsed.gameMasteryMap = {};
         }
         if (!parsed.bedtimeSanctuaryState) {
-          parsed.bedtimeSanctuaryState = { ...defaultState.bedtimeSanctuaryState };
+          parsed.bedtimeSanctuaryState = createDefaultBedtimeSanctuaryState();
         } else {
-          parsed.bedtimeSanctuaryState = {
-            ...defaultState.bedtimeSanctuaryState,
-            ...parsed.bedtimeSanctuaryState
-          };
+          parsed.bedtimeSanctuaryState = this._normalizeBedtimeSanctuarySession(parsed.bedtimeSanctuaryState);
         }
+        this._loadBedtimeSessions(parsed);
         if (!parsed.bedtimeStoryLibrary || !Array.isArray(parsed.bedtimeStoryLibrary)) {
           parsed.bedtimeStoryLibrary = [];
         }
@@ -2859,6 +2862,59 @@ class Store {
         targetState.selectedAdventureGameId = viewState.selectedAdventureGameId;
       }
     } catch (e) {}
+  }
+
+  _normalizeBedtimeSanctuarySession(raw = null) {
+    const base = createDefaultBedtimeSanctuaryState();
+    if (!raw || typeof raw !== 'object') return base;
+    const merged = { ...base, ...raw };
+    if (merged.autoReadMode === undefined) merged.autoReadMode = true;
+    if (merged.bedtimeVoicePetId === undefined) merged.bedtimeVoicePetId = null;
+    if (!merged.selectedRealmId || typeof merged.selectedRealmId !== 'string') {
+      merged.selectedRealmId = 'space';
+    }
+    return merged;
+  }
+
+  _persistBedtimeSessions() {
+    if (typeof localStorage === 'undefined') return;
+    try {
+      const map = this._bedtimeSanctuaryByHero && typeof this._bedtimeSanctuaryByHero === 'object'
+        ? this._bedtimeSanctuaryByHero
+        : {};
+      localStorage.setItem(BEDTIME_SESSIONS_STORAGE_KEY, JSON.stringify(map));
+    } catch (e) {
+      console.warn('Could not persist local bedtime sessions:', e);
+    }
+  }
+
+  _loadBedtimeSessions(targetState) {
+    this._bedtimeSanctuaryByHero = {};
+    const activeHeroId = targetState?.selectedHero?.id || targetState?.heroes?.[0]?.id || '__default__';
+    if (typeof localStorage !== 'undefined') {
+      try {
+        const raw = localStorage.getItem(BEDTIME_SESSIONS_STORAGE_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+            for (const [hid, session] of Object.entries(parsed)) {
+              if (!hid || !session || typeof session !== 'object') continue;
+              this._bedtimeSanctuaryByHero[hid] = this._normalizeBedtimeSanctuarySession(session);
+            }
+          }
+        }
+      } catch (e) {
+        console.warn('Could not load local bedtime sessions:', e);
+      }
+    }
+    if (!this._bedtimeSanctuaryByHero[activeHeroId]) {
+      this._bedtimeSanctuaryByHero[activeHeroId] = this._normalizeBedtimeSanctuarySession(
+        targetState?.bedtimeSanctuaryState
+      );
+    }
+    if (targetState && typeof targetState === 'object') {
+      targetState.bedtimeSanctuaryState = this._bedtimeSanctuaryByHero[activeHeroId];
+    }
   }
 
   _serializeStateForLocalStorage(stateObj = this.state, { alreadySlimmed = false } = {}) {
@@ -10161,6 +10217,14 @@ class Store {
 
   switchHero(heroId) {
     const previousHeroId = this.state.selectedHero?.id || this.state.selectedKidId || null;
+    if (previousHeroId && this.state.bedtimeSanctuaryState && typeof this.state.bedtimeSanctuaryState === 'object') {
+      if (!this._bedtimeSanctuaryByHero || typeof this._bedtimeSanctuaryByHero !== 'object') {
+        this._bedtimeSanctuaryByHero = {};
+      }
+      this._bedtimeSanctuaryByHero[previousHeroId] = this._normalizeBedtimeSanctuarySession(
+        this.state.bedtimeSanctuaryState
+      );
+    }
     // 1. Sync outgoing selectedHero state back into heroes array first
     this.syncSelectedHeroWithHeroes();
 
@@ -10290,9 +10354,11 @@ class Store {
       this.state.inventory = [...this.state.selectedHero.inventory];
       this.state.equippedPetGear = this.state.selectedHero.equippedPetGear;
 
-      // Restore hero-specific AI Spark Quests, Sanctuary Expedition & Journey/Hygiene Mirrors
+      // Restore hero-specific AI Spark Quests, Sanctuary Expedition, Bedtime Session & Journey/Hygiene Mirrors
       this.state.aiQuests = this.getAiQuests(hero.id);
       this._syncSanctuaryExpeditionForHero(this.state.selectedHero);
+      this.state.bedtimeSanctuaryState = this.getBedtimeSanctuaryState(hero.id);
+      this._persistBedtimeSessions();
       this.syncActiveHeroMirrorsToState();
 
       if (didChangeHero) {
@@ -10886,16 +10952,40 @@ class Store {
   }
 
   // Which companion voice reads bedtime stories ('' / null = the kid's active pet).
-  // A parent setting (parentSettings.bedtimeNarratorPetId); older data kept it in
-  // bedtimeSanctuaryState, which a kid's bedtime routine also saves.
-  getBedtimeNarratorPetId() {
+  // Stored per hero in parentSettings.bedtimeNarratorPetIdByHero[heroId] (per-key stamped),
+  // falling back to legacy household-wide parentSettings.bedtimeNarratorPetId and older
+  // bedtimeSanctuaryState.bedtimeVoicePetId when no per-child entry exists.
+  getBedtimeNarratorPetId(heroId = null) {
+    const targetHeroId = heroId || this.state.selectedHero?.id || null;
     const ps = this.state.parentSettings || {};
-    if (Object.prototype.hasOwnProperty.call(ps, 'bedtimeNarratorPetId')) return ps.bedtimeNarratorPetId || null;
-    return this.state.bedtimeSanctuaryState?.bedtimeVoicePetId || null;
+    const byHero = ps.bedtimeNarratorPetIdByHero;
+    if (
+      targetHeroId &&
+      byHero &&
+      typeof byHero === 'object' &&
+      Object.prototype.hasOwnProperty.call(byHero, targetHeroId)
+    ) {
+      return byHero[targetHeroId] || null;
+    }
+    if (Object.prototype.hasOwnProperty.call(ps, 'bedtimeNarratorPetId')) {
+      return ps.bedtimeNarratorPetId || null;
+    }
+    const sanctuary = targetHeroId
+      ? this.getBedtimeSanctuaryState(targetHeroId)
+      : this.state.bedtimeSanctuaryState;
+    return sanctuary?.bedtimeVoicePetId || null;
   }
 
-  setBedtimeNarratorPetId(petId) {
-    this.updateParentSettings({ bedtimeNarratorPetId: petId ? String(petId) : null });
+  setBedtimeNarratorPetId(petId, heroId = null) {
+    const targetHeroId = heroId || this.state.selectedHero?.id || null;
+    const normalized = petId ? String(petId) : null;
+    if (targetHeroId) {
+      const all = { ...(this.state.parentSettings?.bedtimeNarratorPetIdByHero || {}) };
+      all[targetHeroId] = normalized;
+      this.updateParentSettings({ bedtimeNarratorPetIdByHero: all });
+      return;
+    }
+    this.updateParentSettings({ bedtimeNarratorPetId: normalized });
   }
 
   // Auto-Wake Rex in Easy Mode quests (parentSettings.rexAutoWake; older data: liveRex.autoListenInQuests).
@@ -11855,7 +11945,9 @@ class Store {
         localStorage.setItem(STORAGE_KEY, serialized);
         this._lastKnownStorageRaw = serialized;
         localStorage.removeItem(VIEW_STATE_STORAGE_KEY);
+        localStorage.removeItem(BEDTIME_SESSIONS_STORAGE_KEY);
       }
+      this._bedtimeSanctuaryByHero = {};
     } catch (e) {
       console.warn('Could not save revoked state:', e);
     }
@@ -11955,8 +12047,10 @@ class Store {
       if (typeof localStorage !== 'undefined') {
         localStorage.removeItem(STORAGE_KEY);
         localStorage.removeItem(VIEW_STATE_STORAGE_KEY);
+        localStorage.removeItem(BEDTIME_SESSIONS_STORAGE_KEY);
         this._lastKnownStorageRaw = null;
       }
+      this._bedtimeSanctuaryByHero = {};
     } catch (e) {
       console.warn('Could not remove storage on signout:', e);
     }
@@ -12035,8 +12129,10 @@ class Store {
         // Household fields are merged explicitly in Section 1 below so local-only
         // fields (parentUser) and monotonic onboardingStage are never clobbered.
         'household',
-        // The story being read belongs to this device; older builds still push theirs.
+        // The story being read and bedtime sanctuary draft belong to this device;
+        // older builds still push theirs in stateSnapshot.
         'activeBedtimeStory',
+        'bedtimeSanctuaryState',
         // A live AR Toothbrush Battle is single-device and second-to-second (HP,
         // countdown, victory modal); a wholesale overwrite here would reset or
         // clobber an in-progress battle from a stale/foreign snapshot. The
@@ -15560,43 +15656,92 @@ class Store {
   }
 
   // --- Bedtime AI Storybook Adventure & Bookshelf Library Methods ---
-  getBedtimeSanctuaryState() {
-    if (!this.state.bedtimeSanctuaryState) {
-      this.state.bedtimeSanctuaryState = {
-        currentStep: 1,
-        pajamasCompletedDate: null,
-        selectedMoralId: 'brave_dark',
-        customBedtimeWish: '',
-        narrationMode: 'rex',
-        autoReadMode: true,
-        bedtimeVoicePetId: null
-      };
+  getBedtimeSanctuaryState(heroId = null) {
+    const activeHeroId = this.state?.selectedHero?.id || '__default__';
+    const targetHeroId = heroId || activeHeroId;
+    if (!this._bedtimeSanctuaryByHero || typeof this._bedtimeSanctuaryByHero !== 'object') {
+      this._bedtimeSanctuaryByHero = {};
     }
-    if (this.state.bedtimeSanctuaryState.autoReadMode === undefined) {
-      this.state.bedtimeSanctuaryState.autoReadMode = true;
+    if (!heroId && this.state.bedtimeSanctuaryState === undefined) {
+      this._bedtimeSanctuaryByHero[targetHeroId] = createDefaultBedtimeSanctuaryState();
     }
-    if (this.state.bedtimeSanctuaryState.bedtimeVoicePetId === undefined) {
-      this.state.bedtimeSanctuaryState.bedtimeVoicePetId = null;
+    let session = this._bedtimeSanctuaryByHero[targetHeroId];
+    if (!session || typeof session !== 'object') {
+      session = createDefaultBedtimeSanctuaryState();
+      this._bedtimeSanctuaryByHero[targetHeroId] = session;
+    } else {
+      if (session.autoReadMode === undefined) session.autoReadMode = true;
+      if (session.bedtimeVoicePetId === undefined) session.bedtimeVoicePetId = null;
+      if (!session.selectedRealmId || typeof session.selectedRealmId !== 'string') {
+        session.selectedRealmId = 'space';
+      }
     }
-    return this.state.bedtimeSanctuaryState;
+    if (targetHeroId === activeHeroId) {
+      this.state.bedtimeSanctuaryState = session;
+    }
+    return session;
   }
 
-  updateBedtimeSanctuaryState(partial = {}) {
-    this.state.bedtimeSanctuaryState = {
-      ...this.getBedtimeSanctuaryState(),
+  updateBedtimeSanctuaryState(partial = {}, heroId = null) {
+    const activeHeroId = this.state?.selectedHero?.id || '__default__';
+    const targetHeroId = heroId || activeHeroId;
+    const next = this._normalizeBedtimeSanctuarySession({
+      ...this.getBedtimeSanctuaryState(targetHeroId),
       ...partial
-    };
+    });
+    this._bedtimeSanctuaryByHero[targetHeroId] = next;
+    if (targetHeroId === activeHeroId) {
+      this.state.bedtimeSanctuaryState = next;
+    }
+    this._persistBedtimeSessions();
     this.saveState();
-    return this.state.bedtimeSanctuaryState;
+    return next;
+  }
+
+  isPajamasCompletedToday(heroId = null, nowOrOptions = Date.now()) {
+    const isOptionsObj = nowOrOptions && typeof nowOrOptions === 'object' && !(nowOrOptions instanceof Date);
+    const now = isOptionsObj ? (nowOrOptions.now ?? Date.now()) : nowOrOptions;
+    const snapshot = isOptionsObj ? nowOrOptions.snapshot : null;
+    const targetHeroId = heroId || this.state?.selectedHero?.id || null;
+    const todayKey = this.householdDayKey(now);
+    const todayDateStr = new Date(now).toDateString();
+    const logs = snapshot && typeof snapshot.getCompletionsToday === 'function'
+      ? snapshot.getCompletionsToday(null, true)
+      : (this.state?.taskCompletionLogs || []);
+    const fromSnapshot = Boolean(snapshot && typeof snapshot.getCompletionsToday === 'function');
+    let checkedLatest = false;
+    for (let i = 0; i < logs.length; i++) {
+      const l = logs[i];
+      if (!l || l.taskId !== 'pajamas_tidy') continue;
+      if (!fromSnapshot) {
+        if (targetHeroId && l.heroId !== targetHeroId) continue;
+        if (this.householdDayKey(l.completedAt || l.timestamp) !== todayKey) continue;
+      }
+      if (!checkedLatest) {
+        checkedLatest = true;
+        const isPending = fromSnapshot && typeof snapshot.isPending === 'function'
+          ? snapshot.isPending('pajamas_tidy')
+          : this.isTaskPendingApproval('pajamas_tidy', targetHeroId);
+        if (l.status === 'rejected' && !isPending) {
+          return false;
+        }
+      }
+      if (l.status !== 'rejected') {
+        return true;
+      }
+    }
+    const localSanctuary = this.getBedtimeSanctuaryState(targetHeroId);
+    const localDate = localSanctuary?.pajamasCompletedDate;
+    return Boolean(localDate && (localDate === todayDateStr || localDate === todayKey));
   }
 
   completePajamasTidyStep() {
     const today = new Date().toDateString();
-    const sanctuary = this.getBedtimeSanctuaryState();
+    const hero = this.state.selectedHero;
+    const sanctuary = this.getBedtimeSanctuaryState(hero?.id || null);
     sanctuary.pajamasCompletedDate = today;
     sanctuary.currentStep = 3;
-
-    const hero = this.state.selectedHero;
+    this._persistBedtimeSessions();
     const coinsAwarded = 15;
     const xpAwarded = 10;
     const sparksAwarded = 10;
