@@ -125,9 +125,12 @@ export function renderLandingAuthModal() {
     resetOnboardingDrafts();
   }
   lastDraftOwnerUid = draftOwnerUid;
-  const step = (!state.isAuthenticated || !state.isHouseholdConfigured) && state.householdSetupStep === 'ready'
-    ? 'auth'
-    : (state.householdSetupStep || 'auth');
+  const isPendingHandoff = state.pendingHouseholdHandoff === true || state.householdSetupStep === 'handoff';
+  const step = isPendingHandoff
+    ? 'handoff'
+    : ((!state.isAuthenticated || !state.isHouseholdConfigured) && state.householdSetupStep === 'ready'
+      ? 'auth'
+      : (state.householdSetupStep || 'auth'));
   const parentUser = state.household?.parentUser && !state.household.parentUser.isAnonymous ? state.household.parentUser : null;
   const parentDisplayName = parentUser?.displayName || 'Parent';
   const isWideCreateStep = step === 'create';
@@ -1224,9 +1227,12 @@ async function copyTextToClipboard(text) {
  */
 export function handleLandingAuthEscape() {
   const state = store.getState();
-  const step = (!state.isAuthenticated || !state.isHouseholdConfigured) && state.householdSetupStep === 'ready'
-    ? 'auth'
-    : (state.householdSetupStep || 'auth');
+  const isPendingHandoff = state.pendingHouseholdHandoff === true || state.householdSetupStep === 'handoff';
+  const step = isPendingHandoff
+    ? 'handoff'
+    : ((!state.isAuthenticated || !state.isHouseholdConfigured) && state.householdSetupStep === 'ready'
+      ? 'auth'
+      : (state.householdSetupStep || 'auth'));
   if (step === 'create' || step === 'join') {
     Sound.click();
     resetOnboardingDrafts();
@@ -1266,6 +1272,7 @@ export function attachLandingAuthModalListeners() {
       state.previewSignUpPrompt = null;
       state.isAuthenticated = true;
       state.isHouseholdConfigured = true;
+      state.pendingHouseholdHandoff = false;
       state.householdSetupStep = 'ready';
       // No usable code: resume local-only. Never assign a default household code.
       state.household.syncCode = usableHouseholdCode(state.household.syncCode);
@@ -1884,7 +1891,7 @@ export function attachLandingAuthModalListeners() {
       setTimeout(() => {
         if (handoffCopiedFeedback) {
           handoffCopiedFeedback = false;
-          if (store.getState().householdSetupStep === 'handoff') {
+          if (store.getState().pendingHouseholdHandoff === true || store.getState().householdSetupStep === 'handoff') {
             store.notify();
           }
         }
@@ -1915,7 +1922,7 @@ export function attachLandingAuthModalListeners() {
           store.notify();
           setTimeout(() => {
             handoffShareFeedback = '';
-            if (store.getState().householdSetupStep === 'handoff') store.notify();
+            if (store.getState().pendingHouseholdHandoff === true || store.getState().householdSetupStep === 'handoff') store.notify();
           }, 2000);
           return;
         } catch (err) {
@@ -1928,7 +1935,7 @@ export function attachLandingAuthModalListeners() {
       store.notify();
       setTimeout(() => {
         handoffShareFeedback = '';
-        if (store.getState().householdSetupStep === 'handoff') store.notify();
+        if (store.getState().pendingHouseholdHandoff === true || store.getState().householdSetupStep === 'handoff') store.notify();
       }, 2000);
     });
   }

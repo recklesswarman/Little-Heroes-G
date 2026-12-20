@@ -154,7 +154,7 @@ await test('Requirements 2, 3, 4: Unified 3-step LandingAuthModal -> initNewHous
   assert.ok(['handoff', 'ready'].includes(state.householdSetupStep), 'householdSetupStep transitions to handoff or ready');
   assert.equal(state.activeView, 'dashboard');
   assert.equal(state.selectedKidId, state.selectedHero.id, 'selectedKidId mirrors selectedHero.id after initNewHousehold');
-  assert.equal(Object.keys(state).length, 78, 'Top-level store state schema remains 77 base keys + selectedKidId');
+  assert.equal(Object.keys(state).length, 79, 'Top-level store state schema remains 78 base keys + selectedKidId');
 
   // Tailored habitIslands built from focusHabits
   const islandIds = state.habitIslands.map((h) => h.id);

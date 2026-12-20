@@ -264,7 +264,8 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
 
   // Auto-heal active household devices if valid household signals exist locally AND not revoked
   const isExistingHouseholdDevice = !isRevoked && isExistingActiveHousehold(state);
-  const isInOnboardingFlow = state.householdSetupStep === 'choice' || state.householdSetupStep === 'create' || state.householdSetupStep === 'join';
+  const isPendingHandoff = state.pendingHouseholdHandoff === true || state.householdSetupStep === 'handoff';
+  const isInOnboardingFlow = state.householdSetupStep === 'choice' || state.householdSetupStep === 'create' || state.householdSetupStep === 'join' || isPendingHandoff;
 
   if ((!state.isAuthenticated || !state.isHouseholdConfigured) && isExistingHouseholdDevice && !isInOnboardingFlow) {
     state.isAuthenticated = true;
@@ -276,6 +277,7 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
   } else if (isRevoked) {
     state.isAuthenticated = false;
     state.isHouseholdConfigured = false;
+    state.pendingHouseholdHandoff = false;
     state.householdSetupStep = 'auth';
     state.isDeviceRevoked = true;
     if (state.household) {
@@ -340,7 +342,7 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
     DANCE_PARTY_VIEW_NAMES.includes(activeView)
   );
 
-  if (((!state.isAuthenticated || !state.isHouseholdConfigured) && !isDirectPreview) || state.householdSetupStep === 'handoff') {
+  if (((!state.isAuthenticated || !state.isHouseholdConfigured) && !isDirectPreview) || isPendingHandoff) {
     const landingAuth = loadedModal('landing_auth');
     if (!landingAuth) {
       // The sign-in screen is its own file. If it can't be fetched (offline on a device
