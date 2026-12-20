@@ -569,58 +569,6 @@ async def chat_with_rex(
         raise
 
 
-async def chat_with_rex_audio(
-    audio_bytes: bytes,
-    mime_type: str,
-    hero_id: str,
-    household_id: Optional[str],
-    app_state: dict[str, Any],
-    uid: Optional[str] = None,
-    pet_id: Optional[str] = None,
-) -> RexAgentResponse:
-    """Send child's spoken audio directly to the active pet companion using Google Antigravity SDK multimodal audio."""
-    hero_id = validate_hero_id(hero_id)
-    effective_pet_id = pet_id or ((app_state or {}).get("activePet") or {}).get("id") or "rex"
-    conversation_id, rex_memory = await _load_pre_turn_state(
-        hero_id, household_id, log_prefix="[Rex Audio]", uid=uid
-    )
-
-    try:
-        return await _run_rex_turn(
-            message=None,
-            hero_id=hero_id,
-            household_id=household_id,
-            app_state=app_state,
-            rex_memory=rex_memory,
-            conversation_id=conversation_id,
-            audio_bytes=audio_bytes,
-            mime_type=mime_type,
-            uid=uid,
-            pet_id=effective_pet_id,
-            dirs_ready=True,
-        )
-    except Exception as exc:  # noqa: BLE001
-        if conversation_id is not None:
-            logger.warning(
-                "Rex audio resume turn failed; starting fresh session",
-                extra={"event": "rex_audio_resume_failed", "errorType": type(exc).__name__},
-            )
-            return await _run_rex_turn(
-                message=None,
-                hero_id=hero_id,
-                household_id=household_id,
-                app_state=app_state,
-                rex_memory=rex_memory,
-                conversation_id=None,
-                audio_bytes=audio_bytes,
-                mime_type=mime_type,
-                uid=uid,
-                pet_id=effective_pet_id,
-                dirs_ready=True,
-            )
-        raise
-
-
 def _extract_agy_token_counts(response: Any) -> dict[str, Optional[int]]:
     """Safely extract token counts from an AGY response without raising."""
     usage = getattr(response, "usage", None) or getattr(response, "usage_metadata", None)
@@ -695,8 +643,6 @@ async def _run_rex_turn(
     app_state: dict[str, Any],
     rex_memory: dict[str, Any],
     conversation_id: Optional[str],
-    audio_bytes: Optional[bytes] = None,
-    mime_type: Optional[str] = None,
     uid: Optional[str] = None,
     pet_id: Optional[str] = None,
     *,
@@ -704,7 +650,6 @@ async def _run_rex_turn(
 ) -> RexAgentResponse:
     effective_pet_id = pet_id or ((app_state or {}).get("activePet") or {}).get("id") or "rex"
     pet = resolve_pet_companion(effective_pet_id)
-    age_profile = _age_profile_for_state(app_state)
     if not dirs_ready:
         await run_in_persistence_executor(
             _ensure_agent_dirs, hero_id, household_id=household_id, uid=uid
@@ -732,17 +677,7 @@ async def _run_rex_turn(
         )
         try:
             preamble = _context_preamble(app_state, rex_memory, pet_id=effective_pet_id)
-            if audio_bytes and mime_type:
-                audio_obj = types.Audio(data=audio_bytes, mime_type=mime_type)
-                audio_instruction = (
-                    preamble
-                    + "Listen to the child's spoken audio. "
-                    "First, in 'user_transcript', write exactly what the child said or asked. "
-                    f"Then in 'reply', respond warmly and in character as {pet['name']} ({age_profile['length']}) directly to the child."
-                )
-                full_input = [audio_instruction, audio_obj]
-            else:
-                full_input = preamble + (message or "")
+            full_input = preamble + (message or "")
             response = await agent.chat(full_input)
 
             # Offload conversation_id write only when it changed (non-blocking)
@@ -770,7 +705,7 @@ async def _run_rex_turn(
             _log_agy_turn_usage(
                 response=response,
                 model_name=getattr(config, "model", None) or os.environ.get("GEMINI_MODEL", "gemini-3.8-flash"),
-                input_mode="audio" if (audio_bytes and mime_type) else "text",
+                input_mode="text",
                 budget_exceeded=budget_exceeded,
             )
             if budget_exceeded:

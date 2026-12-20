@@ -13,8 +13,8 @@
  *     'init' frame without placing child names, interests, or parent rules in
  *     request.url; createLiveWss waits for 'init', injects sanitized fields into
  *     systemText, and falls back cleanly for legacy clients after timeout.
- *  4. sendRexAudioAGY enforces admitCompanionTurn (companion off, bedtime, daily
- *     turn cap) without making an HTTP request to /api/rex/audio.
+ *  4. talkToRexAGY enforces admitCompanionTurn (companion off, bedtime, daily
+ *     turn cap) without making an HTTP request to /api/rex/chat.
  */
 
 import './setup_mock_env.js';
@@ -42,7 +42,7 @@ import {
 } from '../server/geminiService.js';
 import { createRexAgentHandler } from '../server/rexAgentService.js';
 import { geminiLiveService } from '../src/services/geminiLiveService.js';
-import { buildAppState, sendRexAudioAGY } from '../src/services/heroAgentService.js';
+import { buildAppState, talkToRexAGY } from '../src/services/heroAgentService.js';
 import { store } from '../src/state/store.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -390,8 +390,8 @@ await test('createLiveWss waits for init payload, resolves pet 12, and injects s
   legacyWs.close(1000, 'done');
 });
 
-// 7. sendRexAudioAGY enforces admitCompanionTurn without HTTP requests
-await test('sendRexAudioAGY blocks turns without HTTP fetch when companion off, during bedtime, or at daily turn cap', async () => {
+// 7. talkToRexAGY enforces admitCompanionTurn without HTTP requests
+await test('talkToRexAGY blocks turns without HTTP fetch when companion off, during bedtime, or at daily turn cap', async () => {
   const prevFetch = globalThis.fetch;
   const RealDate = globalThis.Date;
   let fetchCalls = 0;
@@ -414,7 +414,7 @@ await test('sendRexAudioAGY blocks turns without HTTP fetch when companion off, 
     // Case A: companionEnabled = false
     pinHour(12);
     store.updateParentSettings({ companionEnabled: false, bedtimeHour: 20, maxDailyTurns: 30 });
-    const offRes = await sendRexAudioAGY(new Blob(['abc'], { type: 'audio/webm' }), hero.id, '12');
+    const offRes = await talkToRexAGY('Hi!', hero.id, '12');
     assert.equal(offRes.blockedByRule, 'companion_off');
     assert.equal(offRes.emotion, 'calm');
     assert.equal(offRes.voiceTone, 'gentle');
@@ -423,7 +423,7 @@ await test('sendRexAudioAGY blocks turns without HTTP fetch when companion off, 
     // Case B: bedtime
     pinHour(21);
     store.updateParentSettings({ companionEnabled: true, bedtimeHour: 20, maxDailyTurns: 30 });
-    const bedRes = await sendRexAudioAGY(new Blob(['abc'], { type: 'audio/webm' }), hero.id, '12');
+    const bedRes = await talkToRexAGY('Hi!', hero.id, '12');
     assert.equal(bedRes.blockedByRule, 'bedtime');
     assert.equal(bedRes.emotion, 'calm');
     assert.equal(fetchCalls, 0, 'must not call fetch during bedtime');
@@ -438,7 +438,7 @@ await test('sendRexAudioAGY blocks turns without HTTP fetch when companion off, 
     }
     store.countCompanionTurn(hero.id);
     store.countCompanionTurn(hero.id);
-    const capRes = await sendRexAudioAGY(new Blob(['abc'], { type: 'audio/webm' }), hero.id, '12');
+    const capRes = await talkToRexAGY('Hi!', hero.id, '12');
     assert.equal(capRes.blockedByRule, 'daily_turns');
     assert.equal(capRes.emotion, 'calm');
     assert.equal(fetchCalls, 0, 'must not call fetch when daily turn cap is reached');

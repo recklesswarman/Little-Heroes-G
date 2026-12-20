@@ -4,7 +4,7 @@ import {
   applyPendingUpdate,
   dismissPendingUpdate
 } from '../pwa/pwaUpdateState.js';
-import { Sound } from '../audio/sfx.js';
+import { Sound } from '../audio/soundFacade.js';
 import { renderIcon } from '../utils/icon.js';
 
 export function renderUpdateReadyPrompt() {

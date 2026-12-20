@@ -6,8 +6,6 @@ Little Heroes AGY Microservice — FastAPI entry point.
 Endpoints:
   POST /api/rex/chat          — child speaks to Rex (persistent memory, app-aware, structured response)
   POST /api/rex/battle-coach  — tactical brushing tips & villain counter-moves during boss battles
-  POST /api/rex/quest-guide   — navigates Path of Valor & World Adventure Map waypoints
-  POST /api/rex/bedtime-story — generates soothing 4-chapter bedtime stories
   POST /api/rex/parent-report — synthesizes weekly 4-Pillar Developmental Growth Reports
   POST /api/rex/proactive     — evaluates time-based/event-based proactive nudges
   GET  /health                — Cloud Run health check
@@ -30,7 +28,7 @@ from typing import Any, Optional
 
 import uvicorn
 from dotenv import load_dotenv
-from fastapi import Depends, FastAPI, HTTPException, Request, UploadFile, File, Form
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
@@ -47,18 +45,12 @@ from logging_config import (
 
 from agents import (
     chat_with_rex,
-    chat_with_rex_audio,
     FALLBACK_REPLY,
     get_battle_coach_advice,
     BattleCoachResponse,
-    get_quest_guidance,
-    QuestGuideResponse,
-    generate_bedtime_chapter,
-    BedtimeChapterResponse,
     generate_developmental_report,
     DevelopmentalReportResponse,
 )
-from agents.pet_catalog import resolve_pet_companion
 from auth import authorize_household_access, require_authenticated_uid
 from persistence import shutdown_persistence_executor, validate_hero_id
 from persistence.firestore_store import _ensure_firebase
@@ -70,33 +62,6 @@ logger = logging.getLogger("little_heroes_agy")
 load_dotenv()
 configure_logging()
 logger = logging.getLogger("little_heroes.main")
-
-MAX_AUDIO_UPLOAD_BYTES = 8 * 1024 * 1024
-AUDIO_READ_CHUNK_BYTES = 64 * 1024
-
-
-async def _read_bounded_upload(
-    upload: UploadFile,
-    max_bytes: int = MAX_AUDIO_UPLOAD_BYTES,
-) -> bytes:
-    """Read an UploadFile in fixed-size chunks, aborting with HTTP 413 if it exceeds max_bytes."""
-    chunks: list[bytes] = []
-    total = 0
-    try:
-        while True:
-            chunk = await upload.read(AUDIO_READ_CHUNK_BYTES)
-            if not chunk:
-                break
-            total += len(chunk)
-            if total > max_bytes:
-                raise HTTPException(
-                    status_code=413,
-                    detail="Audio upload exceeds maximum allowed size of 8 MB",
-                )
-            chunks.append(chunk)
-        return b"".join(chunks)
-    finally:
-        await upload.close()
 
 @asynccontextmanager
 async def _lifespan(_app: FastAPI):
@@ -302,25 +267,6 @@ class BattleCoachRequest(BaseModel):
     childName: Optional[str] = None
 
 
-class QuestGuideRequest(BaseModel):
-    heroName: str = "Little Hero"
-    level: int = 1
-    completedWaypoints: list[str] = Field(default_factory=list)
-    currentWaypointId: Optional[str] = None
-
-
-class BedtimeStoryRequest(BaseModel):
-    heroName: str = "Little Hero"
-    petName: str = "Rex"
-    realmName: str = "Dino Star Meadow"
-    moralName: str = "Patience & Deep Breaths"
-    moralGuidance: str = "Taking slow breaths helps our minds feel peaceful"
-    actNumber: int = 1
-    previousChoice: Optional[str] = None
-    customWish: Optional[str] = None
-    pastTitles: list[str] = Field(default_factory=list)
-
-
 class ParentReportHero(BaseModel):
     name: str = "Little Hero"
     level: int = 1
@@ -503,96 +449,6 @@ async def rex_chat(
         )
 
 
-@app.post("/api/rex/audio", response_model=RexChatResponse)
-async def rex_audio(
-    audio: UploadFile = File(...),
-    heroId: Optional[str] = Form(None),
-    childId: Optional[str] = Form(None),
-    heroName: Optional[str] = Form(None),
-    childName: Optional[str] = Form(None),
-    householdId: Optional[str] = Form(None),
-    petId: Optional[str] = Form("rex"),
-    appState: Optional[str] = Form(None),
-    uid: str = Depends(require_authenticated_uid),
-):
-    """Multimodal audio endpoint: streams child's voice directly to Google Antigravity Rex agent."""
-    raw_hero_id = heroId or childId or "hero_guest"
-    try:
-        hero_id = validate_hero_id(raw_hero_id)
-    except ValueError:
-        await audio.close()
-        raise HTTPException(status_code=400, detail="Invalid heroId")
-
-    try:
-        household_id = await run_in_threadpool(authorize_household_access, householdId, uid)
-    except HTTPException:
-        await audio.close()
-        raise
-
-    kid_name = heroName or childName
-    parsed_app_state = {}
-    if appState:
-        try:
-            parsed_app_state = json.loads(appState)
-        except Exception:
-            parsed_app_state = {}
-
-    if kid_name:
-        if "hero" not in parsed_app_state:
-            parsed_app_state["hero"] = {}
-        parsed_app_state["hero"]["name"] = kid_name
-    elif "hero" not in parsed_app_state or not parsed_app_state["hero"].get("name"):
-        if "hero" not in parsed_app_state:
-            parsed_app_state["hero"] = {}
-        parsed_app_state["hero"]["name"] = "Little Hero"
-
-    effective_pet_id = petId or (parsed_app_state.get("activePet") or {}).get("id") or "rex"
-    audio_bytes = await _read_bounded_upload(audio, MAX_AUDIO_UPLOAD_BYTES)
-    mime_type = audio.content_type or "audio/webm"
-
-    try:
-        result = await chat_with_rex_audio(
-            audio_bytes=audio_bytes,
-            mime_type=mime_type,
-            hero_id=hero_id,
-            household_id=household_id,
-            app_state=parsed_app_state,
-            uid=uid,
-            pet_id=effective_pet_id,
-        )
-        return RexChatResponse(
-            reply=result.reply,
-            emotion=result.emotion,
-            voiceTone=result.voice_tone,
-            suggestedAction=result.suggested_action,
-            storyChapter=result.story_chapter,
-            parentNote=result.parent_note,
-            habitAwarded=result.habit_awarded,
-            userTranscript=result.user_transcript,
-        )
-    except HTTPException:
-        raise
-    except Exception as exc:
-        log_json(
-            "ERROR",
-            "rex_audio_error",
-            message="Rex audio unhandled error",
-            status=200,
-            heroId=hero_id,
-            mimeType=mime_type,
-            errorType=type(exc).__name__,
-        )
-        # Keep main's friendly fallback: a brief model outage must not show the child an error.
-        effective_name = kid_name or "Little Hero"
-        pet = resolve_pet_companion(effective_pet_id)
-        return RexChatResponse(
-            reply=f"{pet['shortName']} heard your super voice, {effective_name}! Let's have fun adventures together! {pet.get('emoji', '🦖')}✨",
-            emotion="excited",
-            voiceTone="energetic",
-            userTranscript="[Spoken voice]",
-        )
-
-
 @app.post("/api/rex/battle-coach", response_model=BattleCoachResponse)
 async def battle_coach(
     req: BattleCoachRequest,
@@ -607,39 +463,6 @@ async def battle_coach(
         cadence_score=req.cadenceScore,
         equipped_weapon=req.equippedWeapon,
         hero_name=hero_name,
-    )
-
-
-@app.post("/api/rex/quest-guide", response_model=QuestGuideResponse)
-async def quest_guide(
-    req: QuestGuideRequest,
-    _uid: str = Depends(require_authenticated_uid),
-):
-    """Navigates the child across the World Adventure Map and Path of Valor waypoints."""
-    return await get_quest_guidance(
-        hero_name=req.heroName,
-        level=req.level,
-        completed_waypoints=req.completedWaypoints,
-        current_waypoint_id=req.currentWaypointId,
-    )
-
-
-@app.post("/api/rex/bedtime-story", response_model=BedtimeChapterResponse)
-async def bedtime_story(
-    req: BedtimeStoryRequest,
-    _uid: str = Depends(require_authenticated_uid),
-):
-    """Generates a calming, personalized 4-chapter bedtime story chapter."""
-    return await generate_bedtime_chapter(
-        hero_name=req.heroName,
-        pet_name=req.petName,
-        realm_name=req.realmName,
-        moral_name=req.moralName,
-        moral_guidance=req.moralGuidance,
-        act_number=req.actNumber,
-        previous_choice=req.previousChoice,
-        custom_wish=req.customWish,
-        past_titles=req.pastTitles,
     )
 
 

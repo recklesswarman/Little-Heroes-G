@@ -1,5 +1,5 @@
 """Unit tests for canonical 24-pet resolution, hero context preambles/prompts,
-petId forwarding in /api/rex/chat and /api/rex/audio, and local-date dental streaks.
+petId forwarding in /api/rex/chat, and local-date dental streaks.
 """
 from __future__ import annotations
 
@@ -114,29 +114,18 @@ class TestCanonicalPetAndContext(unittest.TestCase):
         self.assertEqual(clean["tone"], "")
         self.assertNotIn("\n", clean["avoidTopics"][0])
 
-    def test_chat_and_audio_routes_forward_pet_id(self):
+    def test_chat_route_forwards_pet_id(self):
         captured_chat = {}
-        captured_audio = {}
 
         async def fake_chat_with_rex(**kwargs):
             captured_chat.update(kwargs)
             return RexAgentResponse(reply="Splash! Hi Maya!", emotion="happy", voice_tone="gentle")
-
-        async def fake_chat_with_rex_audio(**kwargs):
-            captured_audio.update(kwargs)
-            return RexAgentResponse(
-                reply="Splash! Great brushing!",
-                emotion="proud",
-                voice_tone="gentle",
-                user_transcript="I brushed my teeth",
-            )
 
         main.app.dependency_overrides[main.require_authenticated_uid] = lambda: "uid_test_1"
         try:
             with (
                 patch.object(main, "authorize_household_access", return_value="HOUSE-1"),
                 patch.object(main, "chat_with_rex", side_effect=fake_chat_with_rex),
-                patch.object(main, "chat_with_rex_audio", side_effect=fake_chat_with_rex_audio),
             ):
                 client = TestClient(main.app)
                 chat_res = client.post(
@@ -151,23 +140,10 @@ class TestCanonicalPetAndContext(unittest.TestCase):
                 )
                 self.assertEqual(chat_res.status_code, 200)
                 self.assertEqual(captured_chat.get("pet_id"), "12")
-
-                audio_res = client.post(
-                    "/api/rex/audio",
-                    data={
-                        "heroId": "hero_1",
-                        "heroName": "Maya",
-                        "petId": "16",
-                        "appState": json.dumps({"hero": {"gameDifficulty": "easy"}}),
-                    },
-                    files={"audio": ("voice.webm", b"fake-audio-bytes", "audio/webm")},
-                )
-                self.assertEqual(audio_res.status_code, 200)
-                self.assertEqual(captured_audio.get("pet_id"), "16")
         finally:
             main.app.dependency_overrides.clear()
 
-    def test_audio_turn_instruction_uses_selected_pet_and_age_tier(self):
+    def test_rex_turn_uses_selected_pet_and_personalization_preamble(self):
         captured_input = {}
         captured_config = {}
 
@@ -180,7 +156,6 @@ class TestCanonicalPetAndContext(unittest.TestCase):
                     "reply": "Splash! Awesome brushing, Maya!",
                     "emotion": "proud",
                     "voice_tone": "gentle",
-                    "user_transcript": "I brushed my teeth",
                 }
 
             async def text(self):
@@ -189,7 +164,7 @@ class TestCanonicalPetAndContext(unittest.TestCase):
         class FakeAgent:
             def __init__(self, config):
                 captured_config["system_instructions"] = config.system_instructions
-                self.conversation_id = "conv_audio_12"
+                self.conversation_id = "conv_chat_12"
 
             async def __aenter__(self):
                 return self
@@ -222,24 +197,24 @@ class TestCanonicalPetAndContext(unittest.TestCase):
         ):
             res = asyncio.run(
                 _run_rex_turn(
-                    message=None,
+                    message="I brushed my teeth!",
                     hero_id="hero_1",
                     household_id="HOUSE-1",
                     app_state=app_state,
                     rex_memory={},
                     conversation_id=None,
-                    audio_bytes=b"abc",
-                    mime_type="audio/webm",
                     uid="uid_1",
                     pet_id="12",
                 )
             )
         self.assertEqual(res.reply, "Splash! Awesome brushing, Maya!")
         self.assertIn("Hydra the Sea Serpent", captured_config["system_instructions"])
-        instruction_text = captured_input["full_input"][0]
-        self.assertIn("Hydra the Sea Serpent", instruction_text)
-        self.assertIn("2-3 engaging", instruction_text)
-        self.assertNotIn("as Rex (1-2 short sentences max)", instruction_text)
+        self.assertIn("2-3 engaging", captured_config["system_instructions"])
+        prompt_input = captured_input["full_input"]
+        self.assertIn("Hydra the Sea Serpent", prompt_input)
+        self.assertIn("readingLevel: independent", prompt_input)
+        self.assertIn("avoidTopics: monsters", prompt_input)
+        self.assertIn("I brushed my teeth!", prompt_input)
 
     def test_get_dental_streaks_local_date_and_legacy_date_strings(self):
         # Simulate UTC time already on Dec 19 (02:00Z), while child in UTC-8 (offset +480)
