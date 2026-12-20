@@ -72,7 +72,7 @@ jobs:
         run: cp firebase.preview.json firebase.json
       - name: Deploy preview channel
         id: deploy_preview
-        uses: FirebaseExtended/action-hosting-deploy@500ac625ca2dd40cbd15f7659af953801858032a # v0.11.0
+        uses: FirebaseExtended/action-hosting-deploy@29553fc0f0df023a63adbadd02d89f8e4011932a # v0.12.0
         with:
           repoToken: "${{ secrets.GITHUB_TOKEN }}"
           firebaseServiceAccount: "${{ secrets.FIREBASE_SERVICE_ACCOUNT }}"
@@ -95,16 +95,16 @@ jobs:
           fi
 
   cleanup:
-    # Deletes this pull request's preview channel when the pull request is
+    # Deletes this pull request's preview channel when a labeled pull request is
     # merged or closed, or when the "preview" label is taken off.
     if: >-
       github.head_ref != 'bot/nightly-security-fix' &&
       github.event.pull_request.head.repo.full_name == github.repository &&
-      (github.event.action == 'closed' ||
+      ((github.event.action == 'closed' && contains(github.event.pull_request.labels.*.name, 'preview')) ||
        (github.event.action == 'unlabeled' && github.event.label.name == 'preview'))
     concurrency:
       group: "pr-preview-${{ github.event.pull_request.number }}"
-      cancel-in-progress: true
+      cancel-in-progress: false
     permissions:
       contents: read
     runs-on: ubuntu-latest

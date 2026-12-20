@@ -8,7 +8,8 @@ import {
   shouldShowDockedCompanion,
   COMPANION_DOCK_HIDDEN_VIEWS,
   setLoadedLiveRexModule,
-  getLoadedLiveRexModule
+  getLoadedLiveRexModule,
+  renderDockedCompanionButton
 } from '../src/components/liveRexShell.js';
 import { renderGiftCrateModal, attachGiftCrateListeners } from '../src/components/GiftCrateModal.js';
 
@@ -39,7 +40,8 @@ const savedLiveRexMod = getLoadedLiveRexModule();
 setLoadedLiveRexModule(null);
 
 function checkDockedHeader(label) {
-  const header = renderTopHeader();
+  // Wide viewport (>= 428px): companion docked inside <header>
+  const header = renderTopHeader({ viewportWidth: 428 });
   assert.ok(header.includes('id="live-rex-floating-btn"'), `${label}: TopHeader renders the docked companion button on dashboard`);
   assert.ok(!header.includes('id="live-rex-container"'), `${label}: no fixed live-rex-container`);
   assert.ok(!/class="[^"]*\bfixed\b[^"]*"[^>]*id="live-rex|id="live-rex-floating-btn"[^>]*class="[^"]*\bfixed\b/.test(header), `${label}: docked button is not fixed-positioned`);
@@ -47,12 +49,10 @@ function checkDockedHeader(label) {
   const rexIdx = header.indexOf('id="live-rex-floating-btn"');
   const coinsIdx = header.indexOf('id="header-coins"');
   assert.ok(moonIdx > 0 && rexIdx > moonIdx && coinsIdx > rexIdx, `${label}: companion sits between the Bedtime button and the coins`);
-  // Small phones: the header already holds profile, HQ, Bedtime, coins, sound and parent
-  // buttons (plus #259's Calm Motion toggle), so the companion is only shown from 428px
-  // up (measured with the built CSS), at the header's 44px size.
   const dock = header.match(/<div id="header-companion-dock" class="([^"]*)">/);
-  assert.ok(dock, `${label}: companion wrapped in #header-companion-dock`);
-  assert.ok(/(^|\s)hidden(\s|$)/.test(dock[1]) && dock[1].includes('min-[428px]:flex'), `${label}: hidden below 428px`);
+  assert.ok(dock, `${label}: companion wrapped in #header-companion-dock at >= 428px`);
+  assert.ok(/(^|\s)hidden(\s|$)/.test(dock[1]) && dock[1].includes('min-[428px]:flex'), `${label}: header dock shown from 428px up`);
+  assert.ok(!header.includes('id="narrow-companion-strip"'), `${label}: no duplicate narrow companion strip at >= 428px`);
   // The left group scrolls on its own instead of ever painting over the coins and gear.
   const leftGroup = header.match(/<div id="header-left-group" class="([^"]*)">/);
   assert.ok(leftGroup && leftGroup[1].includes('min-w-0') && leftGroup[1].includes('overflow-x-auto') && leftGroup[1].includes('no-scrollbar'),
@@ -61,16 +61,130 @@ function checkDockedHeader(label) {
   const btnClass = header.match(/id="live-rex-floating-btn"[\s\S]*?class="([^"]*)"/)[1];
   assert.ok(btnClass.includes('w-11 h-11 min-w-[44px] min-h-[44px]'), `${label}: 44x44 tap target like the other header buttons`);
   assert.ok(!/\bmin-[wh]-lg\b/.test(header), `${label}: no container-size min-w-lg/min-h-lg (32rem) classes`);
-  return header;
+
+  // Narrow viewport (< 428px, e.g., 320px / 390px): companion moves to in-flow strip directly under </header>
+  const narrowHeader = renderTopHeader({ viewportWidth: 320 });
+  assert.ok(!narrowHeader.includes('id="header-companion-dock"'), `${label} (320px): header dock omitted below 428px to prevent duplicate IDs`);
+  const stripMatch = narrowHeader.match(/<div id="narrow-companion-strip" class="([^"]*)">/);
+  assert.ok(stripMatch, `${label} (320px): companion rendered in #narrow-companion-strip below <header>`);
+  assert.ok(stripMatch[1].includes('min-[428px]:hidden') && !/\bfixed\b/.test(stripMatch[1]), `${label} (320px): narrow strip is in-flow and hidden at >= 428px`);
+  const headerEndIdx = narrowHeader.indexOf('</header>');
+  const stripIdx = narrowHeader.indexOf('id="narrow-companion-strip"');
+  const narrowRexIdx = narrowHeader.indexOf('id="live-rex-floating-btn"');
+  assert.ok(headerEndIdx > 0 && stripIdx > headerEndIdx && narrowRexIdx > stripIdx, `${label} (320px): narrow companion strip appears directly after </header>`);
+  assert.strictEqual((narrowHeader.match(/id="live-rex-floating-btn"/g) || []).length, 1, `${label} (320px): exactly one #live-rex-floating-btn in DOM`);
+  const narrowBtnClass = narrowHeader.match(/id="live-rex-floating-btn"[\s\S]*?class="([^"]*)"/)[1];
+  assert.ok(narrowBtnClass.includes('w-11 h-11 min-w-[44px] min-h-[44px]'), `${label} (320px): 44x44 tap target preserved in narrow strip`);
+
+  return { header, narrowHeader };
 }
-const placeholderHeader = checkDockedHeader('placeholder');
+function extractDockedButtonDetails(html) {
+  const btnStart = html.indexOf('id="live-rex-floating-btn"');
+  assert.ok(btnStart !== -1, 'expected #live-rex-floating-btn');
+  const btnEnd = html.indexOf('</button>', btnStart);
+  assert.ok(btnEnd !== -1, 'expected closing </button>');
+  const btnHtml = html.slice(btnStart, btnEnd);
+
+  const btnTagEnd = btnHtml.indexOf('>');
+  const btnTag = btnHtml.slice(0, btnTagEnd);
+  const ringsIdx = btnHtml.indexOf('id="live-rex-speaking-rings"');
+  assert.ok(ringsIdx !== -1, 'expected #live-rex-speaking-rings');
+  const ringsTag = btnHtml.slice(ringsIdx, btnHtml.indexOf('>', ringsIdx));
+
+  const badgeIdx = btnHtml.indexOf('id="live-rex-status-badge"');
+  assert.ok(badgeIdx !== -1, 'expected #live-rex-status-badge');
+  const badgeTagEnd = btnHtml.indexOf('>', badgeIdx);
+  const badgeTag = btnHtml.slice(badgeIdx, badgeTagEnd);
+  const badgeClose = btnHtml.indexOf('</div>', badgeTagEnd);
+  const badgeInner = btnHtml.slice(badgeTagEnd + 1, badgeClose).trim();
+
+  const readAttr = (tag, attr) => {
+    const marker = `${attr}="`;
+    const start = tag.indexOf(marker);
+    assert.ok(start !== -1, `expected ${attr} attribute`);
+    const valueStart = start + marker.length;
+    const end = tag.indexOf('"', valueStart);
+    assert.ok(end !== -1, `expected closing quote for ${attr}`);
+    return tag.slice(valueStart, end);
+  };
+
+  return {
+    ariaLabel: readAttr(btnTag, 'aria-label'),
+    title: readAttr(btnTag, 'title'),
+    btnClass: readAttr(btnTag, 'class'),
+    ringsClass: readAttr(ringsTag, 'class'),
+    badgeClass: readAttr(badgeTag, 'class'),
+    badgeInner
+  };
+}
+
+const { header: placeholderHeader, narrowHeader: placeholderNarrowHeader } = checkDockedHeader('placeholder');
 assert.ok(!placeholderHeader.includes('floating-mascot-skeletal-canvas'), 'before LiveRexWidget.js loads, the header shows the light placeholder');
+assert.ok(!placeholderNarrowHeader.includes('floating-mascot-skeletal-canvas'), 'before LiveRexWidget.js loads, the narrow strip shows the light placeholder');
 
 const liveRexModule = await import('../src/components/LiveRexWidget.js');
 setLoadedLiveRexModule(liveRexModule);
-const loadedHeader = checkDockedHeader('loaded');
+const { header: loadedHeader, narrowHeader: loadedNarrowHeader } = checkDockedHeader('loaded');
 assert.ok(loadedHeader.includes('floating-mascot-skeletal-canvas'), 'after it loads, the header shows the skeletal companion face');
-console.log('  ✅ 2. Companion cheer docked in TopHeader (lazy placeholder, then loaded widget), 44px, hidden below 428px, left group scrolls instead of overlapping');
+assert.ok(loadedNarrowHeader.includes('floating-mascot-skeletal-canvas'), 'after it loads, the narrow strip shows the skeletal companion face');
+
+// Parity between placeholder and loaded idle button outputs
+const placeholderBtn = extractDockedButtonDetails(placeholderHeader);
+const loadedBtn = extractDockedButtonDetails(loadedHeader);
+assert.strictEqual(loadedBtn.ariaLabel, placeholderBtn.ariaLabel, 'placeholder and loaded buttons must share identical aria-label');
+assert.strictEqual(loadedBtn.title, placeholderBtn.title, 'placeholder and loaded buttons must share identical title');
+assert.strictEqual(loadedBtn.btnClass, placeholderBtn.btnClass, 'placeholder and loaded buttons must share identical idle button classes');
+assert.strictEqual(loadedBtn.ringsClass, placeholderBtn.ringsClass, 'placeholder and loaded buttons must share identical idle #live-rex-speaking-rings classes');
+assert.strictEqual(loadedBtn.badgeClass, placeholderBtn.badgeClass, 'placeholder and loaded buttons must share identical idle #live-rex-status-badge classes');
+assert.strictEqual(loadedBtn.badgeInner, placeholderBtn.badgeInner, 'placeholder and loaded buttons must share identical idle badge icon markup');
+
+// Speaking-state classes and badge icon when isSpeaking is true
+const speakingBtnHtml = renderDockedCompanionButton({
+  petName: 'Rex the Dino',
+  faceHtml: '<span>face</span>',
+  isSpeaking: true
+});
+const speakingBtn = extractDockedButtonDetails(speakingBtnHtml);
+assert.ok(
+  speakingBtn.btnClass.includes('border-[#00d2d3] ring-2 ring-[#10b981]/60 shadow-[0_0_16px_rgba(0,210,211,0.65)] scale-105'),
+  'speaking button must include active speaking border, ring, shadow, and scale classes'
+);
+assert.ok(!speakingBtn.btnClass.includes('border-[#10b981] '), 'speaking button must not include idle border class');
+assert.ok(speakingBtn.ringsClass.includes('opacity-90 animate-ping'), 'speaking rings must include opacity-90 and animate-ping');
+assert.ok(!speakingBtn.ringsClass.includes('opacity-0'), 'speaking rings must not include opacity-0');
+assert.ok(speakingBtn.badgeClass.includes('bg-[#00d2d3] text-slate-950 animate-bounce'), 'speaking badge must include active cyan bounce classes');
+assert.ok(speakingBtn.badgeInner.includes('volume_up'), 'speaking badge must render volume_up icon');
+
+// Speaking-state parity through renderLiveRexWidget()
+const prevLiveRexState = store.state.liveRex;
+store.state.liveRex = { ...(prevLiveRexState || {}), isSpeaking: true };
+try {
+  const speakingWidget = extractDockedButtonDetails(liveRexModule.renderLiveRexWidget());
+  assert.strictEqual(speakingWidget.btnClass, speakingBtn.btnClass, 'loaded widget speaking classes must match renderDockedCompanionButton');
+  assert.strictEqual(speakingWidget.ringsClass, speakingBtn.ringsClass, 'loaded widget speaking rings must match renderDockedCompanionButton');
+  assert.strictEqual(speakingWidget.badgeClass, speakingBtn.badgeClass, 'loaded widget speaking badge must match renderDockedCompanionButton');
+  assert.strictEqual(speakingWidget.badgeInner, speakingBtn.badgeInner, 'loaded widget speaking badge icon must match renderDockedCompanionButton');
+} finally {
+  store.state.liveRex = prevLiveRexState;
+}
+
+// Fallback and HTML-escaping for petName
+const fallbackBtn = extractDockedButtonDetails(renderDockedCompanionButton({ petName: '', faceHtml: '' }));
+assert.strictEqual(fallbackBtn.ariaLabel, 'Tap Rex the Dino for a hero cheer', 'missing petName falls back to Rex the Dino in aria-label');
+assert.strictEqual(fallbackBtn.title, 'Tap Rex the Dino', 'missing petName falls back to Rex the Dino in title');
+
+const escapedBtn = extractDockedButtonDetails(renderDockedCompanionButton({ petName: 'Rex <"Dino"> & Co', faceHtml: '' }));
+assert.strictEqual(
+  escapedBtn.ariaLabel,
+  'Tap Rex &lt;&quot;Dino&quot;&gt; &amp; Co for a hero cheer',
+  'petName HTML characters must be escaped in aria-label'
+);
+assert.strictEqual(
+  escapedBtn.title,
+  'Tap Rex &lt;&quot;Dino&quot;&gt; &amp; Co',
+  'petName HTML characters must be escaped in title'
+);
+console.log('  ✅ 2. Companion cheer docked in TopHeader (>=428px) and in-flow #narrow-companion-strip (<428px), lazy placeholder -> loaded widget, 44px');
 
 // 3. Hidden on battle and parent_portal views, and on the first-quest dashboard (DashboardView docks it there)
 const hiddenViews = ['parent_portal', 'battle', 'ar_battle', 'dental_battle', 'boost', '/boost'];
@@ -80,12 +194,14 @@ for (const view of hiddenViews) {
   store.state.activeView = view;
   assert.strictEqual(liveRexModule.renderLiveRexWidget(), '', `renderLiveRexWidget() must return empty string on ${view}`);
   assert.ok(!renderTopHeader().includes('id="live-rex-floating-btn"'), `TopHeader must hide companion button on ${view}`);
+  assert.ok(!renderTopHeader({ viewportWidth: 320 }).includes('id="narrow-companion-strip"'), `Narrow companion strip must be hidden on ${view}`);
 }
 store.state.activeView = 'dashboard';
 const origFirstQuest = store.isOnboardingFirstQuest;
 store.isOnboardingFirstQuest = () => true;
 try {
   assert.ok(!renderTopHeader().includes('id="live-rex-floating-btn"'), 'first-quest dashboard: header leaves the companion to DashboardView');
+  assert.ok(!renderTopHeader({ viewportWidth: 320 }).includes('id="narrow-companion-strip"'), 'first-quest dashboard: narrow strip leaves the companion to DashboardView');
 } finally {
   store.isOnboardingFirstQuest = origFirstQuest;
 }

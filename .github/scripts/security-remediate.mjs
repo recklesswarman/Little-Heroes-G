@@ -278,11 +278,11 @@ export function patchPipRequirements(initialText, pipAlerts) {
     }
     if (op === '==' || op === '>=') {
       text = text.replace(re, `${prefix}${op}${patched}${pinnedRest}${cr}`);
-      fixed.push(`${describe(a)} -> ${op}${patched} (deploy of the Cloud Run service is manual)`);
+      fixed.push(`${describe(a)} -> ${op}${patched}`);
     } else {
       const suffix = unpinnedRest && unpinnedRest.trim() ? unpinnedRest : '';
       text = text.replace(re, `${prefix}>=${patched}${suffix}${cr}`);
-      fixed.push(`${describe(a)} -> >=${patched} (deploy of the Cloud Run service is manual)`);
+      fixed.push(`${describe(a)} -> >=${patched}`);
     }
   }
   return { text, fixed, skipped };

@@ -196,7 +196,7 @@ jobs:
   deploy:
     needs: merge
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 90
     permissions:
       actions: write # dispatch and watch the deploy workflows
       checks: read # read the App Hosting rollout check
@@ -209,10 +209,11 @@ jobs:
           CHANGED_FILES: ${{ needs.merge.outputs.changed_files }}
         run: |
           set -euo pipefail
-          # Same set a normal push to main would run (deploy-worker and Functions only when their paths changed).
+          # Same set a normal push to main would run (deploy-worker, Functions, and AGY Cloud Run only when their paths changed).
           workflows="deploy.yml firebase-hosting-deploy.yml deploy-pi.yml"
           case " $CHANGED_FILES" in *" functions/"*|*" functions-ledger/"*) workflows="$workflows firebase-functions-deploy.yml" ;; esac
           case " $CHANGED_FILES" in *" cloudflare-worker/"*) workflows="$workflows deploy-worker.yml" ;; esac
+          case " $CHANGED_FILES" in *" little-heroes-agy-service/"*) workflows="$workflows deploy-agy-service.yml" ;; esac
 
           started=$(date -u +%Y-%m-%dT%H:%M:%SZ)
           for wf in $workflows; do gh workflow run "$wf" --ref main; done

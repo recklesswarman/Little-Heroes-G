@@ -52,7 +52,7 @@ check('ROUTE_MANIFEST covers dashboard and all 15 lazy views in viewRegistry.js'
 });
 
 // 2. Path & shortcut resolution (root + GH Pages + hash fallback)
-check('resolveRouteFromLocation resolves /, all 16 canonical paths, and all 5 legacy shortcuts', () => {
+check('resolveRouteFromLocation resolves /, all 16 canonical paths, and legacy shortcuts', () => {
   assert.equal(resolveRouteFromLocation('/', ''), 'dashboard');
   assert.equal(resolveRouteFromLocation('/index.html', ''), 'dashboard');
   assert.equal(resolveRouteFromLocation('/Little-Heroes-G/', ''), 'dashboard');
@@ -81,6 +81,11 @@ check('resolveRouteFromLocation resolves /, all 16 canonical paths, and all 5 le
   assert.equal(resolveRouteFromLocation('/teamwork-preview', ''), 'dance_party');
   assert.equal(resolveRouteFromLocation('/Little-Heroes-G/', '#teamwork-preview'), 'dance_party');
   assert.equal(resolveRouteFromLocation('/Little-Heroes-G/', '#/approvals'), 'parent_portal');
+  assert.equal(resolveRouteFromLocation('/pet', ''), 'pet_sanctuary');
+  assert.equal(resolveRouteFromLocation('/Little-Heroes-G/pet', ''), 'pet_sanctuary');
+  assert.equal(resolveRouteFromLocation('/Little-Heroes-G/', '#pet'), 'pet_sanctuary');
+  assert.equal(resolveRouteFromLocation('/pet_detail', ''), 'pet_sanctuary');
+  assert.equal(resolveRouteFromLocation('/pet-detail', ''), 'pet_sanctuary');
   assert.equal(resolveRouteFromLocation('/unknown-path-xyz', ''), null);
 });
 

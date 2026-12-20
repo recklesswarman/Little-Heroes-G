@@ -15,6 +15,7 @@ Endpoints:
 from __future__ import annotations
 
 import asyncio
+from contextlib import asynccontextmanager
 import contextvars
 import json
 import logging
@@ -58,7 +59,7 @@ from agents import (
     DevelopmentalReportResponse,
 )
 from auth import authorize_household_access, require_authenticated_uid
-from persistence import validate_hero_id
+from persistence import shutdown_persistence_executor, validate_hero_id
 from persistence.firestore_store import _ensure_firebase
 from schemas import AgentUnavailableError
 from triggers import evaluate_proactive_trigger, ProactiveTriggerResult
@@ -96,10 +97,19 @@ async def _read_bounded_upload(
     finally:
         await upload.close()
 
+@asynccontextmanager
+async def _lifespan(_app: FastAPI):
+    try:
+        yield
+    finally:
+        await asyncio.to_thread(shutdown_persistence_executor, True)
+
+
 app = FastAPI(
     title="Little Heroes AGY Rex Multi-Agent Service",
     description="Persistent AI Companions and Multi-Agent Orchestration powered by Google Antigravity SDK",
     version="2.0.0",
+    lifespan=_lifespan,
 )
 
 # ── Trace Context & Structured JSON Logging ──────────────────────────────────
@@ -310,10 +320,23 @@ class BedtimeStoryRequest(BaseModel):
     pastTitles: list[str] = Field(default_factory=list)
 
 
+class ParentReportHero(BaseModel):
+    name: str = "Little Hero"
+    level: int = 1
+    points: int = 0
+    coins: int = 0
+    streak: int = 0
+    gameDifficulty: str = "medium"
+    readingLevel: str = "early"
+    interests: list[str] = Field(default_factory=list)
+    focusHabits: list[str] = Field(default_factory=list)
+
+
 class ParentReportRequest(BaseModel):
     childName: str = "The Little Heroes Household"
     weekLabel: str = "This Week"
     metricsSummary: dict[str, Any] = Field(default_factory=dict)
+    heroes: list[ParentReportHero] = Field(default_factory=list)
 
 
 class ProactiveCheckinRequest(BaseModel):
@@ -623,6 +646,7 @@ async def parent_report(
         child_name=req.childName,
         week_label=req.weekLabel,
         metrics_summary=req.metricsSummary,
+        heroes=[h.model_dump() for h in req.heroes] if req.heroes else None,
     )
 
 

@@ -93,7 +93,7 @@ export function renderSpaceCard(snapshot) {
       <div class="p-4">
         <h3 class="font-headline text-xl font-black text-indigo-200">🔭 ${escapeHtml(sp.title)}<button type="button" data-fridge-say class="ml-2 align-middle w-10 h-10 rounded-full bg-slate-800 text-xl" aria-label="Rex, read it">🔊</button></h3>
         <p data-fridge-say-text class="mt-1 text-base font-bold text-slate-200">${escapeHtml(sp.fact)}</p>
-        <p class="mt-1 text-xs font-bold text-slate-500">Space picture of the day: ${escapeHtml(sp.credit)} · NASA APOD</p>
+        <p class="mt-1 text-xs font-bold text-muted-accessible">Space picture of the day: ${escapeHtml(sp.credit)} · NASA APOD</p>
       </div>
     </section>`;
 }
@@ -106,7 +106,7 @@ export function renderHistoryCard(snapshot) {
     <section class="bg-slate-900/80 rounded-3xl border-2 border-amber-300/40 p-4" data-fridge-history>
       <h3 class="font-headline text-xl font-black text-amber-200">📜 On this day<button type="button" data-fridge-say class="ml-2 align-middle w-10 h-10 rounded-full bg-slate-800 text-xl" aria-label="Rex, read it">🔊</button></h3>
       <p data-fridge-say-text class="kid-read mt-1 text-lg font-bold text-slate-100">${escapeHtml(h.text)}</p>
-      <p class="mt-1 text-xs font-bold text-slate-500">From ${escapeHtml(h.source || 'Wikipedia')} (CC BY-SA)</p>
+      <p class="mt-1 text-xs font-bold text-muted-accessible">From ${escapeHtml(h.source || 'Wikipedia')} (CC BY-SA)</p>
     </section>`;
 }
 
@@ -182,7 +182,7 @@ function renderEvents(snapshot) {
   if (!snapshot.events.length) {
     return snapshot.calendarConfigured
       ? '<p class="text-lg text-slate-400 font-bold">Nothing on the calendar this week.</p>'
-      : '<p class="text-base text-slate-500 font-bold">Add your Google Calendar on the Pi to see the week here.</p>';
+      : '<p class="text-base text-muted-accessible font-bold">Add your Google Calendar on the Pi to see the week here.</p>';
   }
   return `<ul class="flex flex-col gap-2">${snapshot.events.map((e) => `
     <li class="flex items-center gap-3 rounded-2xl ${e.school ? 'bg-amber-500/15 border-amber-400/60' : 'bg-slate-800/70 border-slate-700'} border px-3 py-2"${e.school ? ' data-fridge-no-school' : ''}>
@@ -210,7 +210,7 @@ export function renderMonthGrid(snapshot) {
   if (!m) {
     return snapshot.calendarConfigured
       ? '<p class="text-lg text-slate-400 font-bold">The month view needs the Pi to update. Try again in a minute.</p>'
-      : '<p class="text-base text-slate-500 font-bold">Add your Google Calendar on the Pi to see the month here.</p>';
+      : '<p class="text-base text-muted-accessible font-bold">Add your Google Calendar on the Pi to see the month here.</p>';
   }
   const byDay = new Map();
   for (const e of m.events) {
@@ -390,7 +390,7 @@ export function renderFridgeBody(snapshot, { now = new Date(), calendarView = ge
       <div class="flex-1 flex flex-col items-center justify-center text-center gap-4 p-6 sm:p-8" data-fridge-unconfigured>
         <div class="text-7xl">🦖</div>
         <h1 class="font-headline text-3xl sm:text-4xl font-black text-white">Fridge Display</h1>
-        <p class="text-base sm:text-xl text-slate-300 font-bold max-w-xl">Waiting for family data. On the Pi, set HOUSEHOLD_CODES in ~/apps/little-heroes.env. On other screens, join this device to your household first.</p>
+        <p class="text-base sm:text-xl text-slate-300 font-bold max-w-xl">Waiting for family data. Link this device with your household sync code from a parent phone or tablet to show your family board here.</p>
       </div>`;
   }
   const night = isNightTime(now, snapshot.bedtimeHour);

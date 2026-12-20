@@ -15,33 +15,171 @@ updates:
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 5
+    groups:
+      dicebear:
+        patterns:
+          - "@dicebear/*"
+      firebase:
+        patterns:
+          - "firebase"
+          - "firebase-admin"
+          - "@firebase/*"
+      build-tooling:
+        patterns:
+          - "vite"
+          - "vite-plugin-*"
+          - "tailwindcss"
+          - "@tailwindcss/*"
+          - "postcss"
+      minor-and-patch:
+        patterns:
+          - "*"
+        exclude-patterns:
+          - "@dicebear/*"
+          - "firebase"
+          - "firebase-admin"
+          - "@firebase/*"
+          - "vite"
+          - "vite-plugin-*"
+          - "tailwindcss"
+          - "@tailwindcss/*"
+          - "postcss"
+        update-types:
+          - "minor"
+          - "patch"
+    ignore:
+      # Sibling @dicebear/* packages in package.json require @dicebear/core ^9.0.0;
+      # ignore major bumps until all five sibling packages support v10 or v11.
+      - dependency-name: "@dicebear/core"
+        update-types:
+          - "version-update:semver-major"
 
   - package-ecosystem: "npm"
     directory: "/functions"
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 5
+    groups:
+      eslint:
+        patterns:
+          - "eslint"
+          - "@eslint/*"
+          - "eslint-plugin-*"
+          - "typescript-eslint"
+          - "@typescript-eslint/*"
+          - "globals"
+      firebase:
+        patterns:
+          - "firebase-admin"
+          - "firebase-functions"
+      minor-and-patch:
+        patterns:
+          - "*"
+        exclude-patterns:
+          - "eslint"
+          - "@eslint/*"
+          - "eslint-plugin-*"
+          - "typescript-eslint"
+          - "@typescript-eslint/*"
+          - "globals"
+          - "firebase-admin"
+          - "firebase-functions"
+        update-types:
+          - "minor"
+          - "patch"
+    ignore:
+      # eslint-plugin-import (^2.31.0) in functions/package.json requires eslint <= 9;
+      # ignore ESLint 10 major bumps until eslint-plugin-import supports ESLint 10 or is replaced.
+      - dependency-name: "eslint"
+        update-types:
+          - "version-update:semver-major"
+      - dependency-name: "@eslint/js"
+        update-types:
+          - "version-update:semver-major"
+      - dependency-name: "globals"
+        update-types:
+          - "version-update:semver-major"
 
   - package-ecosystem: "npm"
     directory: "/functions-ledger"
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 5
+    groups:
+      eslint:
+        patterns:
+          - "eslint"
+          - "@eslint/*"
+          - "eslint-plugin-*"
+          - "typescript-eslint"
+          - "@typescript-eslint/*"
+          - "globals"
+      firebase:
+        patterns:
+          - "firebase-admin"
+          - "firebase-functions"
+      minor-and-patch:
+        patterns:
+          - "*"
+        exclude-patterns:
+          - "eslint"
+          - "@eslint/*"
+          - "eslint-plugin-*"
+          - "typescript-eslint"
+          - "@typescript-eslint/*"
+          - "globals"
+          - "firebase-admin"
+          - "firebase-functions"
+        update-types:
+          - "minor"
+          - "patch"
+    ignore:
+      # eslint-plugin-import (^2.31.0) in functions-ledger/package.json requires eslint <= 9;
+      # ignore ESLint 10 major bumps until eslint-plugin-import supports ESLint 10 or is replaced.
+      - dependency-name: "eslint"
+        update-types:
+          - "version-update:semver-major"
+      - dependency-name: "@eslint/js"
+        update-types:
+          - "version-update:semver-major"
+      - dependency-name: "globals"
+        update-types:
+          - "version-update:semver-major"
 
   - package-ecosystem: "npm"
     directory: "/cloudflare-worker"
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 5
+    groups:
+      wrangler:
+        patterns:
+          - "wrangler"
+      minor-and-patch:
+        patterns:
+          - "*"
+        exclude-patterns:
+          - "wrangler"
+        update-types:
+          - "minor"
+          - "patch"
 
   - package-ecosystem: "pip"
     directory: "/little-heroes-agy-service"
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 5
+    groups:
+      python-dependencies:
+        patterns:
+          - "*"
 
   - package-ecosystem: "pip"
     directory: "/scratch"
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 5
+    groups:
+      python-dependencies:
+        patterns:
+          - "*"
