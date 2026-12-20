@@ -661,6 +661,31 @@ describe("createNightlyReconcileJob ntfy alerting", () => {
     assert.match(msg, /hh_[0-9a-f]{10}\/hero_b \(error\)/);
     assert.match(msg, /Consecutive drift days: 2/);
   });
+
+  it("getLedgerNtfyConfig routes to NTFY_OPS_TOPIC and never defaults to little-heroes", async () => {
+    const { getLedgerNtfyConfig } = await import("../lib/reconcileNightly.js");
+    const defaultCfg = getLedgerNtfyConfig({ NTFY_URL: "https://ntfy.example.com/" });
+    assert.equal(defaultCfg.topic, "little-heroes-ops");
+    assert.equal(defaultCfg.url, "https://ntfy.example.com");
+
+    const familyOnlyCfg = getLedgerNtfyConfig({
+      NTFY_URL: "https://ntfy.example.com",
+      NTFY_TOPIC: "little-heroes",
+      NTFY_TOKEN: "fam-tok"
+    });
+    assert.equal(familyOnlyCfg.topic, "little-heroes-ops");
+    assert.equal(familyOnlyCfg.token, "fam-tok");
+
+    const opsCfg = getLedgerNtfyConfig({
+      NTFY_URL: "https://ntfy.example.com",
+      NTFY_TOPIC: "little-heroes",
+      NTFY_TOKEN: "fam-tok",
+      NTFY_OPS_TOPIC: "platform-ops",
+      NTFY_OPS_TOKEN: "ops-tok"
+    });
+    assert.equal(opsCfg.topic, "platform-ops");
+    assert.equal(opsCfg.token, "ops-tok");
+  });
 });
 
 describe("formatErrorMessage and mirror version guard", () => {

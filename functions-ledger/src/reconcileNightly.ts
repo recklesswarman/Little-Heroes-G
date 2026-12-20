@@ -123,20 +123,31 @@ export function getPreviousDateKey(dateKey: string): string {
 }
 
 /**
- * Read optional ntfy alert configuration from environment variables
- * (NTFY_URL, NTFY_TOPIC, NTFY_TOKEN, NTFY_ENABLED), matching server/ntfyService.js.
+ * Read optional ntfy operator alert configuration from environment variables
+ * (NTFY_URL, NTFY_OPS_TOPIC, NTFY_OPS_TOKEN, NTFY_ENABLED), matching server/ntfyService.js.
+ * Operational ledger alerts never default to the parent-facing "little-heroes" family topic.
  */
 export function getLedgerNtfyConfig(
   env: Record<string, string | undefined> = process.env
 ): LedgerNtfyConfig {
-  const rawTopic = String(env.NTFY_TOPIC || "little-heroes")
-    .replace(/[^A-Za-z0-9_-]/g, "")
-    .slice(0, 64);
+  const sanitize = (raw: string | undefined): string =>
+    String(raw || "")
+      .replace(/[^A-Za-z0-9_-]/g, "")
+      .slice(0, 64);
+  const opsTopic = sanitize(env.NTFY_OPS_TOPIC);
+  const legacyTopic = sanitize(env.NTFY_TOPIC);
+  const resolvedTopic =
+    (opsTopic && opsTopic !== "little-heroes" ? opsTopic : "") ||
+    (legacyTopic && legacyTopic !== "little-heroes" ? legacyTopic : "") ||
+    "little-heroes-ops";
+  let url = String(env.NTFY_URL || "").trim();
+  while (url.endsWith("/")) url = url.slice(0, -1);
+  const token = String(env.NTFY_OPS_TOKEN || env.NTFY_TOKEN || "").trim();
   return {
     enabled: String(env.NTFY_ENABLED ?? "true").toLowerCase() !== "false",
-    url: String(env.NTFY_URL || "").trim().replace(/\/+$/, ""),
-    topic: rawTopic || "little-heroes",
-    token: env.NTFY_TOKEN ? String(env.NTFY_TOKEN).trim() : ""
+    url,
+    topic: resolvedTopic,
+    token
   };
 }
 
