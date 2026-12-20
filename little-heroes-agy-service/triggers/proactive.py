@@ -12,11 +12,12 @@ Called by:
   • Periodic Cloud Scheduler jobs hitting /api/rex/proactive
   • App foreground check on client launch
 """
+
 from __future__ import annotations
 
 import logging
 import os
-from typing import Any, Optional
+from typing import Optional
 from pydantic import BaseModel, Field
 
 from google.antigravity import Agent, LocalAgentConfig, types
@@ -26,11 +27,22 @@ logger = logging.getLogger(__name__)
 
 
 class ProactiveTriggerResult(BaseModel):
-    should_notify: bool = Field(description="Whether a notification/dialog should be presented.")
-    trigger_type: str = Field(description="'bedtime_checkin' | 'morning_streak' | 'weekly_recap'")
-    rex_message: RexAgentResponse = Field(description="Structured Rex message to deliver.")
-    degraded: bool = Field(default=False, description="Whether a static fallback message was used instead of AI output.")
-    fallback_reason: Optional[str] = Field(default=None, description="Short reason code when degraded is True.")
+    should_notify: bool = Field(
+        description="Whether a notification/dialog should be presented."
+    )
+    trigger_type: str = Field(
+        description="'bedtime_checkin' | 'morning_streak' | 'weekly_recap'"
+    )
+    rex_message: RexAgentResponse = Field(
+        description="Structured Rex message to deliver."
+    )
+    degraded: bool = Field(
+        default=False,
+        description="Whether a static fallback message was used instead of AI output.",
+    )
+    fallback_reason: Optional[str] = Field(
+        default=None, description="Short reason code when degraded is True."
+    )
 
 
 PROACTIVE_SYSTEM_PROMPT = """\
@@ -51,11 +63,14 @@ async def evaluate_proactive_trigger(
     brushed_evening_today: bool,
     brushed_morning_today: bool,
     completed_quests_count: int = 0,
-    bosses_defeated_count: int = 0
+    bosses_defeated_count: int = 0,
 ) -> ProactiveTriggerResult:
     """Evaluates whether to trigger a proactive nudge and generates the Rex response."""
-    
-    use_vertex = os.environ.get("USE_VERTEX", "false").lower() in ("true", "1") or not os.environ.get("GEMINI_API_KEY")
+
+    use_vertex = os.environ.get("USE_VERTEX", "false").lower() in (
+        "true",
+        "1",
+    ) or not os.environ.get("GEMINI_API_KEY")
     model_name = os.environ.get(
         "GEMINI_MODEL",
         "gemini-2.5-flash" if use_vertex else "gemini-3.8-flash",
@@ -63,7 +78,10 @@ async def evaluate_proactive_trigger(
     auth_kwargs = (
         {
             "vertex": True,
-            "project": os.environ.get("GOOGLE_CLOUD_PROJECT", os.environ.get("PROJECT_ID", "little-heroes-quest-8842")),
+            "project": os.environ.get(
+                "GOOGLE_CLOUD_PROJECT",
+                os.environ.get("PROJECT_ID", "little-heroes-quest-8842"),
+            ),
             "location": os.environ.get("GOOGLE_CLOUD_LOCATION", "us-central1"),
         }
         if use_vertex
@@ -80,8 +98,8 @@ async def evaluate_proactive_trigger(
                 rex_message=RexAgentResponse(
                     reply=f"Sleep tight, {hero_name}! Your teeth are gleaming bright! 🌙⭐",
                     emotion="sleepy",
-                    voice_tone="whisper"
-                )
+                    voice_tone="whisper",
+                ),
             )
 
         # Evening brush pending
@@ -101,7 +119,9 @@ async def evaluate_proactive_trigger(
                 if data:
                     res = RexAgentResponse(**data)
                     res.suggested_action = "launch:battle"
-                    return ProactiveTriggerResult(should_notify=True, trigger_type=trigger_type, rex_message=res)
+                    return ProactiveTriggerResult(
+                        should_notify=True, trigger_type=trigger_type, rex_message=res
+                    )
                 logger.warning(
                     "Proactive trigger returned empty structured output; using fallback (trigger_type=%s, model_name=%s)",
                     trigger_type,
@@ -135,7 +155,7 @@ async def evaluate_proactive_trigger(
                 reply=f"Rawr! Time for our evening brush battle, {hero_name}! Let's protect our pearly whites before bedtime! 🪥🌙",
                 emotion="curious",
                 voice_tone="energetic",
-                suggested_action="launch:battle"
+                suggested_action="launch:battle",
             ),
             degraded=True,
             fallback_reason=fallback_reason,
@@ -159,7 +179,9 @@ async def evaluate_proactive_trigger(
                 if data:
                     res = RexAgentResponse(**data)
                     res.suggested_action = "navigate:quest_map"
-                    return ProactiveTriggerResult(should_notify=True, trigger_type=trigger_type, rex_message=res)
+                    return ProactiveTriggerResult(
+                        should_notify=True, trigger_type=trigger_type, rex_message=res
+                    )
                 logger.warning(
                     "Proactive trigger returned empty structured output; using fallback (trigger_type=%s, model_name=%s)",
                     trigger_type,
@@ -193,7 +215,7 @@ async def evaluate_proactive_trigger(
                 reply=f"Good morning Little Hero! You're on an awesome {streak}-day streak! Let's conquer today's adventure! 🦖☀️",
                 emotion="excited",
                 voice_tone="energetic",
-                suggested_action="navigate:quest_map"
+                suggested_action="navigate:quest_map",
             ),
             degraded=True,
             fallback_reason=fallback_reason,
@@ -208,6 +230,6 @@ async def evaluate_proactive_trigger(
                 reply=f"What an epic week, {hero_name}! You completed {completed_quests_count} quests and protected the kingdom! Rex is so proud of you! 🏆✨",
                 emotion="proud",
                 voice_tone="energetic",
-                suggested_action="navigate:hero_hq"
-            )
+                suggested_action="navigate:hero_hq",
+            ),
         )

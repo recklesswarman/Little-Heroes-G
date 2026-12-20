@@ -2213,6 +2213,10 @@ class Store {
       try {
         if (typeof localStorage !== 'undefined') {
           localStorage.setItem(STORAGE_KEY, this._serializeStateForLocalStorage(targetState));
+          if (targetState === this.state) {
+            this._domainPersistDirty = false;
+            this._clearPendingPersistTimers();
+          }
         }
       } catch (e) {
         console.warn('Could not persist promoted onboardingStage to localStorage:', e);
@@ -3237,6 +3241,7 @@ class Store {
   _performLocalSaveFlush() {
     this.stampHeroFieldChanges();
     this.stampParentSettingsChanges();
+    this._clearPendingPersistTimers();
     this._domainPersistDirty = false;
     const slimmed = slimCatalogsForPersistence(this.state);
     if (typeof localStorage !== 'undefined') {
@@ -3260,16 +3265,7 @@ class Store {
       return true;
     }
     if (this._domainPersistDirty) {
-      this._domainPersistDirty = false;
-      try {
-        if (typeof localStorage !== 'undefined') {
-          const serialized = this._serializeStateForLocalStorage(this.state);
-          localStorage.setItem(STORAGE_KEY, serialized);
-          this._lastKnownStorageRaw = serialized;
-        }
-      } catch (e) {
-        console.warn('Could not save synced list to localStorage:', e);
-      }
+      this.flushPendingPersist();
       return true;
     }
     return false;
@@ -3348,28 +3344,75 @@ class Store {
     if (!skipNotify) this.notify();
   }
 
-  _scheduleDomainListPersist() {
-    this._domainPersistDirty = true;
-    if (this._domainPersistScheduled) return;
-    this._domainPersistScheduled = true;
-    const flush = () => {
-      this._domainPersistScheduled = false;
-      if (!this._domainPersistDirty) return;
-      this._domainPersistDirty = false;
-      try {
-        if (typeof localStorage !== 'undefined') {
-          const serialized = this._serializeStateForLocalStorage(this.state);
-          localStorage.setItem(STORAGE_KEY, serialized);
-          this._lastKnownStorageRaw = serialized;
+  _clearPendingPersistTimers() {
+    if (this._domainPersistTimer) {
+      clearTimeout(this._domainPersistTimer);
+      this._domainPersistTimer = null;
+    }
+    if (this._domainPersistIdleId != null && typeof cancelIdleCallback === 'function') {
+      cancelIdleCallback(this._domainPersistIdleId);
+      this._domainPersistIdleId = null;
+    }
+    this._domainPersistScheduled = false;
+  }
+
+  _ensurePersistFlushListeners() {
+    if (this._persistLifecycleWired) return;
+    this._persistLifecycleWired = true;
+    if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'hidden') {
+          this.flushPendingPersist();
         }
-      } catch (e) {
-        console.warn('Could not save synced list to localStorage:', e);
+      });
+    }
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      window.addEventListener('pagehide', () => {
+        this.flushPendingPersist();
+      });
+    }
+  }
+
+  flushPendingPersist() {
+    this._clearPendingPersistTimers();
+    if (!this._domainPersistDirty) return false;
+    this._domainPersistDirty = false;
+    try {
+      if (typeof localStorage !== 'undefined') {
+        const serialized = this._serializeStateForLocalStorage(this.state);
+        localStorage.setItem(STORAGE_KEY, serialized);
+        this._lastKnownStorageRaw = serialized;
+        return true;
       }
-    };
-    if (typeof queueMicrotask === 'function') {
-      queueMicrotask(flush);
-    } else {
-      flush();
+    } catch (e) {
+      console.warn('Could not save synced list to localStorage:', e);
+    }
+    return false;
+  }
+
+  _scheduleDomainListPersist(delayMs = 750) {
+    this._ensurePersistFlushListeners();
+    this._domainPersistDirty = true;
+    this._clearPendingPersistTimers();
+    this._domainPersistScheduled = true;
+    const waitMs = typeof delayMs === 'number' && delayMs >= 0 ? delayMs : 750;
+    this._domainPersistTimer = setTimeout(() => {
+      this._domainPersistTimer = null;
+      if (!this._domainPersistDirty) {
+        this._domainPersistScheduled = false;
+        return;
+      }
+      if (typeof requestIdleCallback === 'function') {
+        this._domainPersistIdleId = requestIdleCallback(() => {
+          this._domainPersistIdleId = null;
+          this.flushPendingPersist();
+        }, { timeout: 250 });
+      } else {
+        this.flushPendingPersist();
+      }
+    }, waitMs);
+    if (typeof this._domainPersistTimer?.unref === 'function') {
+      this._domainPersistTimer.unref();
     }
   }
 
@@ -3417,8 +3460,10 @@ class Store {
   applyDomainList(stateKey, items) {
     if (!stateKey || !Array.isArray(items)) return;
     this.state[stateKey] = items;
-    this.reconcileOnboardingStage();
-    this._scheduleDomainListPersist();
+    const promotedOnboarding = this.reconcileOnboardingStage({ persist: true });
+    if (!promotedOnboarding) {
+      this._scheduleDomainListPersist();
+    }
     this.notify();
   }
 
@@ -11059,25 +11104,21 @@ class Store {
     Sound.hit();
   }
 
-  // Create a brand new household
-  createNewHousehold(familyName = 'The Hero Family') {
-    const newSyncCode = generateHouseholdCode();
-    this.state.household = {
-      syncCode: newSyncCode,
-      name: familyName.trim() || 'The Hero Family',
-      linkedDevices: 1,
-      lastSync: 'Created Just Now'
-    };
+  // Create a brand new household while preserving existing local heroes and signed-in parent identity
+  async createNewHousehold(familyName = 'The Hero Family') {
+    const resolvedName = (typeof familyName === 'string' ? familyName.trim() : '') || 'The Hero Family';
+    const activeParentUser = this.state.household?.parentUser || null;
     this.state.pendingApprovals = [];
-    this.saveState(true);
-    Sound.fanfare();
+    this.state.isHouseholdConfigured = true;
+    this.state.householdSetupStep = 'ready';
 
-    // Connect to new Firestore household document
-    if (this.syncService) {
-      this.syncService.startSync(newSyncCode);
-    }
-
-    return newSyncCode;
+    return this._provisionHousehold({
+      familyName: resolvedName,
+      parentUser: activeParentUser,
+      allowFallbackOwnerRecord: false,
+      playFanfare: true,
+      lastSyncLabel: 'Created Just Now'
+    });
   }
 
   // Remove test kids and reset to clean state
@@ -11745,6 +11786,19 @@ class Store {
     this.pendingJoinRecovery = null;
   }
 
+  /**
+   * Shared async household provisioning flow used by both onboarding (`initNewHousehold`)
+   * and settings / Household Cloud Sync (`createNewHousehold`).
+   * Preserves parent ownership, bootstraps authoritative ledger mode when online with a
+   * verified parent account and a single hero (falling back to legacy mode when offline,
+   * unauthenticated, or migrating multiple local heroes), updates persistent linking, and
+   * starts cloud sync.
+   */
+  async _provisionHousehold(options = {}) {
+    const { provisionHousehold } = await import('./householdProvisioner.js');
+    return provisionHousehold(this, options);
+  }
+
   isGuestPreviewActive() {
     return Boolean(
       this.state?.isPreviewMode === true &&
@@ -11920,23 +11974,6 @@ class Store {
     petId,
     hasCompletedOnboarding
   }) {
-    const randomCode = generateHouseholdCode(8);
-    const user = parentUser || this.state.household?.parentUser;
-
-    const ownerRecord = user ? {
-      uid: user.uid,
-      email: user.email || '',
-      displayName: user.displayName || 'Parent Admin',
-      role: 'owner',
-      addedAt: new Date().toISOString()
-    } : {
-      uid: 'parent_' + Date.now(),
-      email: '',
-      displayName: 'Parent Admin',
-      role: 'owner',
-      addedAt: new Date().toISOString()
-    };
-
     const rawChildren = Array.isArray(children) && children.length > 0
       ? children.slice(0, 4)
       : [{ name: childName || 'Little Hero', avatar: avatar || KID_AVATARS[0].url }];
@@ -12008,19 +12045,6 @@ class Store {
     });
 
     const primaryChildName = createdHeroes[0]?.name || 'Hero';
-    const isVerifiedOwnerEmail = Boolean(ownerRecord.email && user?.emailVerified === true);
-
-    this.state.household = {
-      syncCode: randomCode,
-      name: (familyName || `The ${primaryChildName} Family`).trim(),
-      linkedDevices: 1,
-      lastSync: 'Cloud Connected',
-      parents: [ownerRecord],
-      parentUids: [ownerRecord.uid],
-      parentEmails: isVerifiedOwnerEmail ? [ownerRecord.email] : [],
-      parentUser: user || ownerRecord,
-      onboardingStage: 'first_quest'
-    };
 
     this.state.selectedHero = createdHeroes[0];
     this.state.selectedKidId = createdHeroes[0].id;
@@ -12050,100 +12074,14 @@ class Store {
       this.state.parentSettings.biometricsEnabled = false;
     }
 
-    // Bootstrap new households directly in authoritative ledger mode when online and signed in
-    // with a real parent account. In a ledger household only the ledger Function can change who
-    // the parents are, and it only accepts a real account: a household created from an anonymous
-    // (guest / family tablet) sign-in would have no parent who could ever manage it, and a later
-    // Google sign-in gets a new uid. Those households start in legacy mode, as before.
-    // If offline or Cloud Functions / Auth cannot be reached, fall back to legacy mode
-    // so onboarding is never blocked.
-    let activeCode = randomCode;
-    let authoritativeCreated = false;
-    const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
-    const hasRealParentAccount = Boolean(
-      user && user.uid && user.isAnonymous !== true && !String(user.uid).startsWith('parent_')
-    );
-    if (!isOffline && hasRealParentAccount) {
-      let timeZone = 'America/New_York';
-      try {
-        timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || timeZone;
-      } catch { /* ignore */ }
-      const deviceId = this.syncService?.getDeviceId
-        ? this.syncService.getDeviceId()
-        : (typeof localStorage !== 'undefined' ? localStorage.getItem('stitch_device_id') : null) || 'client';
-      const deviceLabel = this.syncService?.getDeviceName
-        ? this.syncService.getDeviceName()
-        : 'Parent Device';
-      const starterHero = createdHeroes[0];
-      const firstHeroPayload = {
-        id: starterHero.id,
-        name: starterHero.name,
-        role: starterHero.title,
-        avatar: starterHero.avatar,
-        points: starterHero.points,
-        coins: starterHero.coins,
-        level: starterHero.level
-      };
-
-      for (let attempt = 0; attempt < 3; attempt++) {
-        try {
-          const createRes = await ledgerClient.run(
-            'createHousehold',
-            {
-              name: this.state.household.name,
-              timeZone,
-              deviceId,
-              deviceLabel,
-              firstHero: firstHeroPayload
-            },
-            { code: activeCode, queueOnNetworkError: false, silent: true }
-          );
-          if (createRes && createRes.created) {
-            authoritativeCreated = true;
-            break;
-          }
-          break;
-        } catch (err) {
-          const errCode = String(err?.code || '').replace(/^functions\//, '');
-          if (errCode === 'already-exists' && attempt < 2) {
-            // Same strength as the first code: the household code is what devices join with.
-            activeCode = generateHouseholdCode(8);
-            continue;
-          }
-          console.warn('[store] createHousehold unavailable; falling back to legacy mode:', err?.code || err?.message || err);
-          break;
-        }
-      }
-    }
-
-    this.state.household.syncCode = activeCode;
-    if (authoritativeCreated) {
-      ledgerClient.setActiveHouseholdCode(activeCode);
-      walletService.setLedgerMode('authoritative');
-    } else {
-      walletService.setLedgerMode('legacy');
-    }
-
-    // Establish persistent linking
-    if (this.persistentLinkService && user) {
-      try {
-        await this.persistentLinkService.establishPersistentLink({
-          userId: user.uid,
-          email: user.email,
-          displayName: user.displayName,
-          householdCode: activeCode
-        });
-      } catch (err) {
-        console.warn('Could not establish persistent link:', err);
-      }
-    }
-
-    this.saveState();
-
-    if (this.syncService) {
-      this.syncService.startSync(activeCode);
-      this.syncService.pushStateToCloud(true);
-    }
+    const result = await this._provisionHousehold({
+      familyName: (familyName || `The ${primaryChildName} Family`).trim(),
+      parentUser,
+      allowFallbackOwnerRecord: true,
+      playFanfare: false,
+      lastSyncLabel: 'Cloud Connected',
+      onboardingStage: 'first_quest'
+    });
 
     trackEventLazy('onboarding_completed', {
       step: 'ready',
@@ -12154,13 +12092,7 @@ class Store {
     });
     trackViewPageViewLazy('dashboard');
 
-    this.notify();
-    return {
-      success: true,
-      syncCode: activeCode,
-      householdName: this.state.household.name,
-      ledgerMode: authoritativeCreated ? 'authoritative' : 'legacy'
-    };
+    return result;
   }
 
   /**
@@ -14031,20 +13963,17 @@ class Store {
     // Unconditionally reconcile catalogs & per-kid hygiene fields/mirrors after cloud merge
     this.reconcileCatalogsAndHeroFields(this.state);
 
-    // Monotonically reconcile onboardingStage from local state, incoming cloud stage, and hydrated progress
-    this.reconcileOnboardingStage({ incomingStage: incomingOnboardingStage });
-
-    // Persist to actual localStorage key
-    this._localSavePending = false;
-    this._domainPersistDirty = false;
-    try {
-      if (typeof localStorage !== 'undefined') {
-        const serialized = this._serializeStateForLocalStorage(this.state);
-        localStorage.setItem(STORAGE_KEY, serialized);
-        this._lastKnownStorageRaw = serialized;
-      }
-    } catch (e) {
-      console.warn('Could not save hydrated state to localStorage:', e);
+    // Monotonically reconcile onboardingStage from local state, incoming cloud stage, and hydrated progress.
+    // Persist immediately only on the one-time first_quest -> completed transition or if a local save was
+    // already pending; otherwise debounce cloud hydration writes.
+    const promotedOnboarding = this.reconcileOnboardingStage({ incomingStage: incomingOnboardingStage, persist: true });
+    if (promotedOnboarding) {
+      this._localSavePending = false;
+    } else if (this._localSavePending) {
+      this.flushPendingLocalSave();
+    } else {
+      // Persist hydrated cloud state via debounced idle write (flushes immediately on visibilitychange/pagehide)
+      this._scheduleDomainListPersist();
     }
 
     // The cloud copy was stale somewhere -- a hero field older than ours, or a

@@ -10,6 +10,7 @@ import { createRateLimitHandler } from './server/securityLogger.js';
 import { createLocalAiHandlers } from './server/localAiService.js';
 import { createApiCors } from './server/corsPolicy.js';
 import { createPiRelayHandlers, getPiRelayConfig, RELAY_MAX_AUDIO_BYTES } from './server/piRelayService.js';
+import { createRequireHouseholdMemberMiddleware } from './server/householdMemberAuth.js';
 import { handleTelemetryErrorRequest, MAX_TELEMETRY_BYTES } from './server/telemetryService.js';
 import { handleRumTelemetryRequest, handleRumHealthRequest, MAX_RUM_BYTES } from './server/rumTelemetryService.js';
 import { createRexRelay } from './server/rexAgyRelay.js';
@@ -261,15 +262,19 @@ const rawAudio = (limit) => express.raw({ type: ['audio/*', 'video/webm', 'appli
 
 if (getPiRelayConfig()) {
   const relay = createPiRelayHandlers({ logger });
-  app.get('/api/voice/status', voiceLimiter, relay.handleVoiceStatus);
-  app.post('/api/voice/stt', voiceLimiter, rawAudio(RELAY_MAX_AUDIO_BYTES), relay.handleVoiceStt);
-  app.post('/api/voice/tts', voiceLimiter, relay.handleVoiceTts);
-  app.get('/api/local/status', voiceLimiter, relay.handleLocalStatus);
-  app.post('/api/local/tts', voiceLimiter, relay.handleLocalTts);
-  app.post('/api/local/stt', voiceLimiter, rawAudio(RELAY_MAX_AUDIO_BYTES), relay.handleLocalStt);
-  app.post('/api/local/stt-fast', voiceLimiter, rawAudio(RELAY_MAX_AUDIO_BYTES), relay.handleLocalSttFast);
-  app.post('/api/local/story-audio', voiceLimiter, relay.handleStoryAudio);
-  app.get('/api/local/story-audio/:id.wav', voiceLimiter, relay.handleStoryAudioFile);
+  const requirePiRelayAuth = createRequireHouseholdMemberMiddleware({
+    eventPrefix: 'pi_relay_auth',
+    serviceName: 'Pi voice relay'
+  });
+  app.get('/api/voice/status', voiceLimiter, requirePiRelayAuth, relay.handleVoiceStatus);
+  app.post('/api/voice/stt', voiceLimiter, requirePiRelayAuth, rawAudio(RELAY_MAX_AUDIO_BYTES), relay.handleVoiceStt);
+  app.post('/api/voice/tts', voiceLimiter, requirePiRelayAuth, relay.handleVoiceTts);
+  app.get('/api/local/status', voiceLimiter, requirePiRelayAuth, relay.handleLocalStatus);
+  app.post('/api/local/tts', voiceLimiter, requirePiRelayAuth, relay.handleLocalTts);
+  app.post('/api/local/stt', voiceLimiter, requirePiRelayAuth, rawAudio(RELAY_MAX_AUDIO_BYTES), relay.handleLocalStt);
+  app.post('/api/local/stt-fast', voiceLimiter, requirePiRelayAuth, rawAudio(RELAY_MAX_AUDIO_BYTES), relay.handleLocalSttFast);
+  app.post('/api/local/story-audio', voiceLimiter, requirePiRelayAuth, relay.handleStoryAudio);
+  app.get('/api/local/story-audio/:id.wav', voiceLimiter, requirePiRelayAuth, relay.handleStoryAudioFile);
 } else {
   // Voice lab page (server/voiceLabService.js)
   app.get('/api/voice/status', voiceLimiter, handleVoiceStatusRequest);

@@ -32,7 +32,7 @@ The pre-commit hook intentionally stays fast by running only staged lint/syntax/
 
 ## Local CI Verification Commands
 
-Pull requests targeting `main` run `.github/workflows/ci.yml`, which executes `workflow-lint`, `root-tests`, `root-lint-build`, `functions`, `functions-ledger`, `ledger-emulator`, and `agy-service` in parallel and aggregates all of them (including `ledger-emulator`) under the required `test` status check, so a failure in any one of them blocks the merge.
+Pull requests and Merge Queue entries (`merge_group`) targeting `main` run `.github/workflows/ci.yml`, which executes `workflow-lint`, `root-tests`, `root-lint-build`, `functions`, `functions-ledger`, `ledger-emulator`, and `agy-service` in parallel and aggregates all of them (including `ledger-emulator`) under the required `test` status check (with both `test` and `ledger-emulator` gating Merge Queue completion), so a failure in any one of them blocks the merge.
 
 Run the equivalent checks locally from the repository root before opening or updating a pull request:
 
@@ -111,22 +111,30 @@ Pull requests targeting `main` run the `agy-service` job in `.github/workflows/c
    python -m compileall -q little-heroes-agy-service
    ```
 
-2. **Install Python dependencies** (ideally inside a Python 3.12 virtual environment):
+2. **Install Python runtime and dev dependencies** (ideally inside a Python 3.12 virtual environment):
    ```bash
-   python -m pip install -r little-heroes-agy-service/requirements.txt
+   python -m pip install -r little-heroes-agy-service/requirements.txt pytest
+   python -m pip install -r little-heroes-agy-service/requirements-dev.txt
    ```
 
-3. **Run FastAPI import and `/health` route smoke check** (runs without `GOOGLE_APPLICATION_CREDENTIALS`, Firestore connectivity, or API keys):
+3. **Run Ruff lint, Ruff format check, and mypy type check**:
+   ```bash
+   ruff check --config little-heroes-agy-service/pyproject.toml little-heroes-agy-service
+   ruff format --config little-heroes-agy-service/pyproject.toml --check little-heroes-agy-service
+   mypy --config-file little-heroes-agy-service/pyproject.toml little-heroes-agy-service
+   ```
+
+4. **Run FastAPI import and `/health` route smoke check** (runs without `GOOGLE_APPLICATION_CREDENTIALS`, Firestore connectivity, or API keys):
    ```bash
    PYTHONPATH=little-heroes-agy-service python -c "from fastapi import FastAPI; from main import app; assert isinstance(app, FastAPI); routes = {r.path for r in app.routes}; assert '/health' in routes, f'/health missing from {sorted(routes)}'"
    ```
 
-4. **Run Python unit tests** (each file in a separate Python process for clean module isolation):
+5. **Run Python unit tests** (each file in a separate Python process for clean module isolation):
    ```bash
-   (cd little-heroes-agy-service && python -m unittest -v test_health_and_errors.py && python -m unittest -v test_trace_middleware.py && python -m unittest -v tests/test_persistence_offloading.py && python -m unittest -v tests/test_auth_and_security.py)
+   (cd little-heroes-agy-service && python -m unittest -v test_health_and_errors.py && python -m unittest -v test_trace_middleware.py && python -m unittest -v tests/test_persistence_offloading.py && python -m unittest -v tests/test_auth_and_security.py && pytest -v tests/test_main.py)
    ```
 
-5. **Build the Docker image** (validates `little-heroes-agy-service/Dockerfile` without pushing):
+6. **Build the Docker image** (validates `little-heroes-agy-service/Dockerfile` without pushing):
    ```bash
    docker build -f little-heroes-agy-service/Dockerfile little-heroes-agy-service
    ```
@@ -135,7 +143,7 @@ Pull requests targeting `main` run the `agy-service` job in `.github/workflows/c
    docker buildx build -f little-heroes-agy-service/Dockerfile little-heroes-agy-service
    ```
 
-6. **Automated Cloud Run deployment & post-deploy smoke checks (`.github/workflows/deploy-agy-service.yml`)**:
+7. **Automated Cloud Run deployment & post-deploy smoke checks (`.github/workflows/deploy-agy-service.yml`)**:
    - Triggered on pushes to `main` touching `little-heroes-agy-service/**` or `.github/workflows/deploy-agy-service.yml`, on `workflow_dispatch`, and by `.github/workflows/nightly-security-fix.yml` when `little-heroes-agy-service/` changes.
    - Runs three serialized jobs (`concurrency.group: deploy-agy-service`, `cancel-in-progress: false`): `verify` (Python compile, FastAPI `/health` import check, 4 `unittest` suites — read-only, before GCP auth) → `deploy` (authenticates via `FIREBASE_SERVICE_ACCOUNT`, builds/pushes `linux/amd64` to `us-central1-docker.pkg.dev/little-heroes-quest-8842/cloud-run-source-deploy/little-heroes-rex-agy`, deploys the immutable `@sha256` digest to `little-heroes-rex-agy` in `us-central1` without overwriting existing env vars or mounted secrets) → `smoke-check` (read-only live verification).
    - Required GCP IAM roles for `FIREBASE_SERVICE_ACCOUNT`: `roles/artifactregistry.writer` (push container images to Artifact Registry), `roles/run.admin` (deploy new revisions to `little-heroes-rex-agy`), and `roles/iam.serviceAccountUser` on the Cloud Run runtime service account.
