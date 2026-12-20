@@ -8,24 +8,48 @@ const { handleUpdateCompanionSettings } = require("../lib/parentPortal.js");
 
 /**
  * Lightweight in-memory Firestore double supporting nested collection/doc paths,
- * get(), and set(data, { merge }).
+ * get(), getAll(...refs, { fieldMask }), and set(data, { merge }).
  */
-function createMockFirestore(initialDocs = {}) {
+function projectDocData(data, fieldMask) {
+  if (!Array.isArray(fieldMask)) {
+    return { ...data };
+  }
+  const projected = {};
+  for (const field of fieldMask) {
+    if (Object.prototype.hasOwnProperty.call(data, field)) {
+      projected[field] = data[field];
+    }
+  }
+  return projected;
+}
+
+function createMockFirestore(initialDocs = {}, { includeGetAll = true } = {}) {
   const store = new Map();
   for (const [docPath, value] of Object.entries(initialDocs)) {
     store.set(docPath, { ...value });
+  }
+  const getCalls = [];
+  const getAllCalls = [];
+  let projectedPayloadBytes = 0;
+
+  function makeSnap(docPath, fieldMask) {
+    const exists = store.has(docPath);
+    const data = exists ? projectDocData(store.get(docPath), fieldMask) : undefined;
+    if (exists) {
+      projectedPayloadBytes += JSON.stringify(data).length;
+    }
+    return {
+      exists,
+      data: () => data,
+    };
   }
 
   function docRef(docPath) {
     return {
       path: docPath,
       async get() {
-        const exists = store.has(docPath);
-        const data = exists ? { ...store.get(docPath) } : undefined;
-        return {
-          exists,
-          data: () => data,
-        };
+        getCalls.push(docPath);
+        return makeSnap(docPath);
       },
       async set(data, options = {}) {
         const prev = options.merge && store.has(docPath) ? store.get(docPath) : {};
@@ -45,10 +69,37 @@ function createMockFirestore(initialDocs = {}) {
     };
   }
 
-  return {
+  const db = {
     store,
+    getCalls,
+    getAllCalls,
+    getProjectedPayloadBytes: () => projectedPayloadBytes,
+    resetMetrics() {
+      getCalls.length = 0;
+      getAllCalls.length = 0;
+      projectedPayloadBytes = 0;
+    },
     collection: (name) => collectionRef(name),
   };
+
+  if (includeGetAll) {
+    db.getAll = async (...args) => {
+      let fieldMask;
+      let refs = args;
+      const last = args[args.length - 1];
+      if (last && typeof last === "object" && !("path" in last)) {
+        fieldMask = last.fieldMask;
+        refs = args.slice(0, -1);
+      }
+      getAllCalls.push({
+        paths: refs.map((ref) => ref.path),
+        fieldMask: Array.isArray(fieldMask) ? [...fieldMask] : undefined,
+      });
+      return refs.map((ref) => makeSnap(ref.path, fieldMask));
+    };
+  }
+
+  return db;
 }
 
 async function assertHttpsError(promise, expectedCode) {
@@ -345,4 +396,127 @@ test("allows shared anonymous tablet with active parent_sessions doc for hero in
     tone: "focused",
     maxDailyTurns: 20,
   });
+});
+
+test("uses a single projected db.getAll batch on the modern subcollection path with zero unprojected household reads", async () => {
+  const largeHistory = Array.from({ length: 120 }, (_, i) => ({
+    id: `hist_${i}`,
+    title: `Completed chore number ${i}`,
+    notes: "Lots of historical payload data that should never be fetched during auth",
+  }));
+  const db = createMockFirestore({
+    "households/FAM-1234": {
+      parentUids: ["google_parent_uid"],
+      parentEmails: ["parent@example.com"],
+      // Deliberately omit revokedUids to verify snap.exists is preserved
+      history: largeHistory,
+      rewards: Array.from({ length: 50 }, (_, i) => ({ id: `r_${i}`, name: `Reward ${i}` })),
+    },
+    "households/FAM-1234/heroes/hero_subdoc_3": {
+      id: "hero_subdoc_3",
+      name: "Sam",
+    },
+  });
+
+  const fullHouseholdBytes = JSON.stringify(db.store.get("households/FAM-1234")).length;
+  const res = await handleUpdateCompanionSettings(
+    db,
+    { uid: "google_parent_uid", signInProvider: "google.com" },
+    {
+      householdCode: "FAM-1234",
+      heroId: "hero_subdoc_3",
+      settings: { tone: "gentle", maxDailyTurns: 25 },
+    },
+    NOW_MS
+  );
+
+  assert.equal(res.status, "success");
+  assert.deepEqual(db.getCalls, [], "must not call unprojected docRef.get() when db.getAll is available");
+  assert.equal(db.getAllCalls.length, 1, "modern subcollection path completes auth in 1 batch round-trip");
+  assert.deepEqual(db.getAllCalls[0].paths, [
+    "households/FAM-1234",
+    "households/FAM-1234/parent_sessions/google_parent_uid",
+    "households/FAM-1234/heroes/hero_subdoc_3",
+  ]);
+  assert.deepEqual(db.getAllCalls[0].fieldMask, [
+    "revokedUids",
+    "parentUids",
+    "parentEmails",
+    "expiresAt",
+  ]);
+  assert.ok(
+    db.getProjectedPayloadBytes() < fullHouseholdBytes / 10,
+    `expected projected payload (${db.getProjectedPayloadBytes()}B) to be much smaller than full household (${fullHouseholdBytes}B)`
+  );
+});
+
+test("legacy hero roster fallback projects only heroes and heroesMap with zero unprojected household reads", async () => {
+  const db = makeSeededDb();
+  const res = await handleUpdateCompanionSettings(
+    db,
+    { uid: "google_parent_uid", signInProvider: "google.com" },
+    {
+      householdCode: "FAM-1234",
+      heroId: "hero_array_1",
+      settings: { tone: "energetic", maxDailyTurns: 15 },
+    },
+    NOW_MS
+  );
+
+  assert.equal(res.status, "success");
+  assert.deepEqual(db.getCalls, [], "must not issue unprojected householdRef.get()");
+  assert.equal(db.getAllCalls.length, 2, "initial auth batch + legacy hero roster projection");
+  assert.deepEqual(db.getAllCalls[0].fieldMask, [
+    "revokedUids",
+    "parentUids",
+    "parentEmails",
+    "expiresAt",
+  ]);
+  assert.deepEqual(db.getAllCalls[1], {
+    paths: ["households/FAM-1234"],
+    fieldMask: ["heroes", "heroesMap"],
+  });
+});
+
+test("preserves snap.exists when expiresAt is absent and falls back safely when db.getAll is omitted", async () => {
+  const dbWithMissingExpiresAt = createMockFirestore({
+    "households/FAM-1234": {
+      parentUids: ["google_parent_uid"],
+    },
+    "households/FAM-1234/parent_sessions/anon_no_exp": {
+      uid: "anon_no_exp",
+    },
+    "households/FAM-1234/heroes/hero_subdoc_3": {
+      id: "hero_subdoc_3",
+    },
+  });
+  await assertHttpsError(
+    handleUpdateCompanionSettings(
+      dbWithMissingExpiresAt,
+      { uid: "anon_no_exp", signInProvider: "anonymous" },
+      { householdCode: "FAM-1234", heroId: "hero_subdoc_3", settings: VALID_SETTINGS },
+      NOW_MS
+    ),
+    "permission-denied"
+  );
+
+  const fallbackDb = createMockFirestore(
+    {
+      "households/FAM-1234": {
+        parentUids: ["google_parent_uid"],
+      },
+      "households/FAM-1234/heroes/hero_subdoc_3": {
+        id: "hero_subdoc_3",
+      },
+    },
+    { includeGetAll: false }
+  );
+  const res = await handleUpdateCompanionSettings(
+    fallbackDb,
+    { uid: "google_parent_uid", signInProvider: "google.com" },
+    { householdCode: "FAM-1234", heroId: "hero_subdoc_3", settings: { tone: "gentle" } },
+    NOW_MS
+  );
+  assert.equal(res.status, "success");
+  assert.equal(fallbackDb.getCalls.length, 3);
 });

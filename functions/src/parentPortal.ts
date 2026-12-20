@@ -4,7 +4,13 @@ import { onCall, HttpsError } from "firebase-functions/v2/https";
 import * as logger from "firebase-functions/logger";
 import { GoogleGenAI, Type } from "@google/genai";
 import { getApps, initializeApp } from "firebase-admin/app";
-import { Firestore, getFirestore, Timestamp } from "firebase-admin/firestore";
+import {
+  DocumentReference,
+  DocumentSnapshot,
+  Firestore,
+  getFirestore,
+  Timestamp,
+} from "firebase-admin/firestore";
 import { errorSummary, extractRequestIdFromHeaders, logError } from "./logging";
 import { logGeminiUsage } from "./storyEngine/geminiUsage";
 
@@ -306,18 +312,24 @@ export function isRealParentAccount(
   return false;
 }
 
-export async function hasActiveParentSession(
+const COMPANION_AUTH_FIELD_MASK = ["revokedUids", "parentUids", "parentEmails", "expiresAt"];
+const LEGACY_HERO_ROSTER_FIELD_MASK = ["heroes", "heroesMap"];
+
+async function getProjectedDocs(
   db: Firestore,
-  householdCode: string,
-  uid: string,
+  refs: DocumentReference[],
+  fieldMask: string[]
+): Promise<DocumentSnapshot[]> {
+  if (typeof db.getAll === "function") {
+    return db.getAll(...refs, { fieldMask });
+  }
+  return Promise.all(refs.map((ref) => ref.get()));
+}
+
+function isActiveParentSessionSnap(
+  sessSnap: DocumentSnapshot,
   nowMs: number = Date.now()
-): Promise<boolean> {
-  const sessSnap = await db
-    .collection("households")
-    .doc(householdCode)
-    .collection("parent_sessions")
-    .doc(uid)
-    .get();
+): boolean {
   if (!sessSnap.exists) {
     return false;
   }
@@ -335,12 +347,25 @@ export async function hasActiveParentSession(
   return Number.isFinite(expMs) && expMs > nowMs;
 }
 
-export async function householdContainsHero(
+export async function hasActiveParentSession(
   db: Firestore,
   householdCode: string,
+  uid: string,
+  nowMs: number = Date.now()
+): Promise<boolean> {
+  const sessRef = db
+    .collection("households")
+    .doc(householdCode)
+    .collection("parent_sessions")
+    .doc(uid);
+  const [sessSnap] = await getProjectedDocs(db, [sessRef], ["expiresAt"]);
+  return isActiveParentSessionSnap(sessSnap, nowMs);
+}
+
+function householdDataContainsHero(
   householdData: Record<string, unknown>,
   heroId: string
-): Promise<boolean> {
+): boolean {
   if (Array.isArray(householdData.heroes)) {
     const foundInArray = householdData.heroes.some(
       (entry) =>
@@ -362,6 +387,19 @@ export async function householdContainsHero(
     Object.prototype.hasOwnProperty.call(heroesMap, heroId) &&
     (heroesMap as Record<string, unknown>)[heroId] != null
   ) {
+    return true;
+  }
+
+  return false;
+}
+
+export async function householdContainsHero(
+  db: Firestore,
+  householdCode: string,
+  householdData: Record<string, unknown>,
+  heroId: string
+): Promise<boolean> {
+  if (householdDataContainsHero(householdData, heroId)) {
     return true;
   }
 
@@ -393,7 +431,14 @@ export async function handleUpdateCompanionSettings(
   const validatedSettings = validateCompanionSettings(rawData.settings);
 
   const householdRef = db.collection("households").doc(householdCode);
-  const householdSnap = await householdRef.get();
+  const sessionRef = householdRef.collection("parent_sessions").doc(auth.uid);
+  const heroSubdocRef = householdRef.collection("heroes").doc(heroId);
+
+  const [householdSnap, sessionSnap, heroSubdocSnap] = await getProjectedDocs(
+    db,
+    [householdRef, sessionRef, heroSubdocRef],
+    COMPANION_AUTH_FIELD_MASK
+  );
   if (!householdSnap.exists) {
     throw new HttpsError("permission-denied", "Unauthorized parent account.");
   }
@@ -406,12 +451,23 @@ export async function handleUpdateCompanionSettings(
 
   const authorized =
     isRealParentAccount(auth, householdData) ||
-    (await hasActiveParentSession(db, householdCode, auth.uid, nowMs));
+    isActiveParentSessionSnap(sessionSnap, nowMs);
   if (!authorized) {
     throw new HttpsError("permission-denied", "Unauthorized parent account.");
   }
 
-  const heroInHousehold = await householdContainsHero(db, householdCode, householdData, heroId);
+  let heroInHousehold = heroSubdocSnap.exists;
+  if (!heroInHousehold) {
+    const [legacyHouseholdSnap] = await getProjectedDocs(
+      db,
+      [householdRef],
+      LEGACY_HERO_ROSTER_FIELD_MASK
+    );
+    const legacyHouseholdData = (
+      legacyHouseholdSnap.exists ? legacyHouseholdSnap.data() || {} : {}
+    ) as Record<string, unknown>;
+    heroInHousehold = householdDataContainsHero(legacyHouseholdData, heroId);
+  }
   if (!heroInHousehold) {
     throw new HttpsError("permission-denied", "Hero does not belong to this household.");
   }

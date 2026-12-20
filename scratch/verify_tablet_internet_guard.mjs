@@ -66,7 +66,18 @@ function fakePihole() {
   };
 }
 
-function makeMockAdmin({ tokens = {}, households = {} } = {}) {
+function projectMockFields(data, fieldMask) {
+  if (!Array.isArray(fieldMask)) return { ...data };
+  const out = {};
+  for (const field of fieldMask) {
+    if (Object.prototype.hasOwnProperty.call(data, field)) {
+      out[field] = data[field];
+    }
+  }
+  return out;
+}
+
+function makeMockAdmin({ tokens = {}, households = {}, includeGetAll = true } = {}) {
   const getAdminAuthImpl = async () => ({
     verifyIdToken: async (token) => {
       if (!Object.prototype.hasOwnProperty.call(tokens, token)) {
@@ -75,26 +86,86 @@ function makeMockAdmin({ tokens = {}, households = {} } = {}) {
       return tokens[token];
     }
   });
-  const docSnap = (data) => ({ exists: data !== undefined && data !== null, data: () => data });
-  const getAdminDbImpl = async () => ({
+  const getCalls = [];
+  const getAllCalls = [];
+  let projectedPayloadBytes = 0;
+
+  const resolveDoc = (docPath) => {
+    const parts = docPath.split('/');
+    if (parts[0] === 'households' && parts.length === 2) {
+      return households[parts[1]]?.doc;
+    }
+    if (parts[0] === 'households' && parts.length === 4) {
+      return households[parts[1]]?.[parts[2]]?.[parts[3]];
+    }
+    throw new Error(`Unexpected path ${docPath}`);
+  };
+  const docSnap = (data, fieldMask) => {
+    const exists = data !== undefined && data !== null;
+    if (!exists) return { exists: false, data: () => undefined };
+    const projected = projectMockFields(data, fieldMask);
+    projectedPayloadBytes += JSON.stringify(projected).length;
+    return { exists: true, data: () => projected };
+  };
+
+  const dbObj = {
     collection: (col) => {
       if (col !== 'households') throw new Error(`Unexpected collection ${col}`);
       return {
         doc: (code) => {
           const h = households[code];
+          const hPath = `households/${code}`;
           return {
-            get: async () => docSnap(h?.doc),
+            path: hPath,
+            get: async () => {
+              getCalls.push(hPath);
+              return docSnap(h?.doc);
+            },
             collection: (sub) => ({
-              doc: (uid) => ({
-                get: async () => docSnap(h?.[sub]?.[uid])
-              })
+              doc: (uid) => {
+                const subPath = `households/${code}/${sub}/${uid}`;
+                return {
+                  path: subPath,
+                  get: async () => {
+                    getCalls.push(subPath);
+                    return docSnap(h?.[sub]?.[uid]);
+                  }
+                };
+              }
             })
           };
         }
       };
     }
-  });
-  return { getAdminAuthImpl, getAdminDbImpl };
+  };
+
+  if (includeGetAll) {
+    dbObj.getAll = async (...args) => {
+      let fieldMask;
+      let refs = args;
+      const last = args[args.length - 1];
+      if (last && typeof last === 'object' && !('path' in last)) {
+        fieldMask = last.fieldMask;
+        refs = args.slice(0, -1);
+      }
+      getAllCalls.push({
+        paths: refs.map((r) => r.path),
+        fieldMask: Array.isArray(fieldMask) ? [...fieldMask] : undefined
+      });
+      return refs.map((r) => docSnap(resolveDoc(r.path), fieldMask));
+    };
+  }
+
+  const getAdminDbImpl = async () => dbObj;
+  return {
+    getAdminAuthImpl,
+    getAdminDbImpl,
+    dbMetrics: {
+      getCalls,
+      getAllCalls,
+      getProjectedPayloadBytes: () => projectedPayloadBytes
+    }
+  };
 }
 
 function makeService({ nowRef, pihole = fakePihole(), env = {}, notes = [], getAdminAuthImpl = undefined, getAdminDbImpl = undefined } = {}) {
@@ -775,6 +846,88 @@ await test('wired into server.js, the dev server, the Parent Portal, bedtime and
   assert.ok(read('src/views/BedtimeStoryView.js').includes('noteBedtimeStarted('));
   assert.ok(read('scripts/pi/install-extras.sh').includes('setup-netguard.sh'));
   assert.ok(read('scripts/pi/setup-netguard.sh').includes('usermod -aG pihole'));
+});
+
+await test('verifyParentAuthorization batches into 1 db.getAll with fieldMask [revokedUids, expiresAt], preserves snap.exists when fields are absent, and falls back when db.getAll is missing', async () => {
+  const nowRef = { t: at('16:00') };
+  const bloatedHouseholdDoc = {
+    parentUids: ['parent_1'],
+    // Deliberately omit revokedUids to ensure snap.exists stays true
+    heroes: Array.from({ length: 100 }, (_, i) => ({ id: `hero_${i}`, history: 'z'.repeat(80) }))
+  };
+  const admin = makeMockAdmin({
+    tokens: {
+      'tok-ok': { uid: 'parent_1', firebase: { sign_in_provider: 'anonymous' } },
+      'tok-missing-exp': { uid: 'parent_no_exp', firebase: { sign_in_provider: 'anonymous' } }
+    },
+    households: {
+      HERO42: {
+        doc: bloatedHouseholdDoc,
+        members: {
+          parent_1: { uid: 'parent_1', role: 'device' },
+          parent_no_exp: { uid: 'parent_no_exp', role: 'device' }
+        },
+        parent_sessions: {
+          parent_1: { uid: 'parent_1', expiresAt: { toMillis: () => at('16:20') } },
+          // Deliberately omit expiresAt to verify snap.exists stays true -> "Parent session expired"
+          parent_no_exp: { uid: 'parent_no_exp' }
+        }
+      }
+    }
+  });
+  const { service } = makeService({ nowRef, ...admin });
+
+  const okRes = fakeRes();
+  await service.handleRequest({
+    ...lanReq({ householdCode: 'HERO42', action: 'status', includeDevices: true }),
+    headers: { 'x-parent-id-token': 'tok-ok' }
+  }, okRes);
+  assert.equal(okRes.statusCode, 200);
+  assert.deepEqual(admin.dbMetrics.getCalls, [], 'must not call unprojected docRef.get() when db.getAll exists');
+  assert.equal(admin.dbMetrics.getAllCalls.length, 1);
+  assert.deepEqual(admin.dbMetrics.getAllCalls[0], {
+    paths: [
+      'households/HERO42',
+      'households/HERO42/members/parent_1',
+      'households/HERO42/parent_sessions/parent_1'
+    ],
+    fieldMask: ['revokedUids', 'expiresAt']
+  });
+  const fullBytes = JSON.stringify(bloatedHouseholdDoc).length;
+  assert.ok(
+    admin.dbMetrics.getProjectedPayloadBytes() < fullBytes / 20,
+    `expected projected payload (${admin.dbMetrics.getProjectedPayloadBytes()}B) << full household (${fullBytes}B)`
+  );
+
+  // Missing expiresAt still preserves sessSnap.exists === true -> expired message (not "required")
+  const expRes = fakeRes();
+  await service.handleRequest({
+    ...lanReq({ householdCode: 'HERO42', action: 'status', includeDevices: true }),
+    headers: { 'x-parent-id-token': 'tok-missing-exp' }
+  }, expRes);
+  assert.equal(expRes.statusCode, 403);
+  assert.equal(expRes.body.error, 'Parent session expired. Please re-enter your PIN.');
+
+  // Fallback when injected test double omits db.getAll
+  const fallbackAdmin = makeMockAdmin({
+    tokens: { 'tok-ok': { uid: 'parent_1', firebase: { sign_in_provider: 'anonymous' } } },
+    households: {
+      HERO42: {
+        doc: { parentUids: ['parent_1'] },
+        members: { parent_1: { uid: 'parent_1', role: 'device' } },
+        parent_sessions: { parent_1: { uid: 'parent_1', expiresAt: { toMillis: () => at('16:20') } } }
+      }
+    },
+    includeGetAll: false
+  });
+  const { service: fallbackSvc } = makeService({ nowRef, ...fallbackAdmin });
+  const fbRes = fakeRes();
+  await fallbackSvc.handleRequest({
+    ...lanReq({ householdCode: 'HERO42', action: 'status', includeDevices: true }),
+    headers: { 'x-parent-id-token': 'tok-ok' }
+  }, fbRes);
+  assert.equal(fbRes.statusCode, 200);
+  assert.equal(fallbackAdmin.dbMetrics.getCalls.length, 3);
 });
 
 if (failures) {

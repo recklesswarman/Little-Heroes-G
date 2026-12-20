@@ -11,7 +11,14 @@ import { onCall, HttpsError } from "firebase-functions/v2/https";
 import * as logger from "firebase-functions/logger";
 import { GoogleGenAI, Type } from "@google/genai";
 import { getApps, initializeApp } from "firebase-admin/app";
-import { FieldValue, Firestore, Timestamp, getFirestore } from "firebase-admin/firestore";
+import {
+  DocumentReference,
+  DocumentSnapshot,
+  FieldValue,
+  Firestore,
+  Timestamp,
+  getFirestore
+} from "firebase-admin/firestore";
 import { logError, logWarn } from "./logging";
 import { logGeminiUsage } from "./storyEngine/geminiUsage";
 import { buildFallbackMicroQuests, isToddlerProfile } from "./fallbackMicroQuests";
@@ -171,34 +178,42 @@ function requireAuth(auth: SubagentAuthContext | undefined | null): SubagentAuth
   return auth;
 }
 
-async function resolveCandidateHouseholdCode(
+const SUBAGENT_HOUSEHOLD_AUTH_FIELDS = ["parentUids", "parentEmails", "heroes", "heroesMap"];
+
+async function getProjectedDocs(
   db: Firestore,
-  uid: string,
-  explicitCode: string | null
-): Promise<string | null> {
-  if (explicitCode) return explicitCode;
-  const linkSnap = await db.collection("user_households").doc(uid).get();
-  if (!linkSnap.exists) return null;
-  return normalizeOptionalHouseholdCode(linkSnap.data()?.householdCode);
+  refs: DocumentReference[],
+  fieldMask: string[]
+): Promise<DocumentSnapshot[]> {
+  if (typeof db.getAll === "function") {
+    return db.getAll(...refs, { fieldMask });
+  }
+  return Promise.all(refs.map((ref) => ref.get()));
+}
+
+async function fetchProjectedHouseholdData(
+  db: Firestore,
+  householdCode: string
+): Promise<Record<string, any> | null> {
+  const hRef = db.collection("households").doc(householdCode);
+  const [householdSnap] = await getProjectedDocs(db, [hRef], SUBAGENT_HOUSEHOLD_AUTH_FIELDS);
+  return householdSnap.exists ? (householdSnap.data() || {}) : null;
 }
 
 async function isAuthorizedHouseholdMember(
   db: Firestore,
   householdCode: string,
-  auth: SubagentAuthContext
+  auth: SubagentAuthContext,
+  preloadedMemberSnap?: DocumentSnapshot
 ): Promise<{ authorized: boolean; householdData: Record<string, any> | null }> {
   const hRef = db.collection("households").doc(householdCode);
-  const [memberSnap, householdSnap] = await Promise.all([
-    hRef.collection("members").doc(auth.uid).get(),
-    hRef.get()
-  ]);
-
-  const householdData = householdSnap.exists ? (householdSnap.data() || {}) : null;
+  const memberSnap = preloadedMemberSnap ?? await hRef.collection("members").doc(auth.uid).get();
 
   if (memberSnap.exists) {
-    return { authorized: true, householdData };
+    return { authorized: true, householdData: null };
   }
 
+  const householdData = await fetchProjectedHouseholdData(db, householdCode);
   if (!householdData) {
     return { authorized: false, householdData: null };
   }
@@ -222,9 +237,10 @@ async function householdContainsHero(
   db: Firestore,
   householdCode: string,
   heroId: string,
-  householdData: Record<string, any> | null
+  householdData: Record<string, any> | null,
+  preloadedSubHeroSnap?: DocumentSnapshot
 ): Promise<boolean> {
-  const subHeroSnap = await db
+  const subHeroSnap = preloadedSubHeroSnap ?? await db
     .collection("households")
     .doc(householdCode)
     .collection("heroes")
@@ -234,16 +250,17 @@ async function householdContainsHero(
     return true;
   }
 
-  if (householdData) {
-    if (Array.isArray(householdData.heroes)) {
-      if (householdData.heroes.some((h: any) => h && typeof h === "object" && h.id === heroId)) {
+  const resolvedHouseholdData = householdData ?? await fetchProjectedHouseholdData(db, householdCode);
+  if (resolvedHouseholdData) {
+    if (Array.isArray(resolvedHouseholdData.heroes)) {
+      if (resolvedHouseholdData.heroes.some((h: any) => h && typeof h === "object" && h.id === heroId)) {
         return true;
       }
     }
     if (
-      householdData.heroesMap &&
-      typeof householdData.heroesMap === "object" &&
-      Object.prototype.hasOwnProperty.call(householdData.heroesMap, heroId)
+      resolvedHouseholdData.heroesMap &&
+      typeof resolvedHouseholdData.heroesMap === "object" &&
+      Object.prototype.hasOwnProperty.call(resolvedHouseholdData.heroesMap, heroId)
     ) {
       return true;
     }
@@ -284,7 +301,26 @@ async function authorizeHeroAccess(
   }
 
   const explicitCode = normalizeOptionalHouseholdCode(rawHouseholdCode);
-  const heroSnap = await db.collection("heroes").doc(heroId).get();
+  const heroRef = db.collection("heroes").doc(heroId);
+
+  let heroSnap: DocumentSnapshot;
+  let preloadedLinkSnap: DocumentSnapshot | undefined;
+  let preloadedMemberSnap: DocumentSnapshot | undefined;
+  let preloadedSubHeroSnap: DocumentSnapshot | undefined;
+
+  if (explicitCode) {
+    const hRef = db.collection("households").doc(explicitCode);
+    [heroSnap, preloadedMemberSnap, preloadedSubHeroSnap] = await Promise.all([
+      heroRef.get(),
+      hRef.collection("members").doc(auth.uid).get(),
+      hRef.collection("heroes").doc(heroId).get()
+    ]);
+  } else {
+    [heroSnap, preloadedLinkSnap] = await Promise.all([
+      heroRef.get(),
+      db.collection("user_households").doc(auth.uid).get()
+    ]);
+  }
 
   if (heroSnap.exists) {
     const heroData = heroSnap.data() || {};
@@ -309,7 +345,12 @@ async function authorizeHeroAccess(
       }
 
       if (docHouseholdCode) {
-        const { authorized } = await isAuthorizedHouseholdMember(db, docHouseholdCode, auth);
+        const { authorized } = await isAuthorizedHouseholdMember(
+          db,
+          docHouseholdCode,
+          auth,
+          docHouseholdCode === explicitCode ? preloadedMemberSnap : undefined
+        );
         if (authorized) {
           return { authorizedHouseholdCode: docHouseholdCode };
         }
@@ -321,17 +362,39 @@ async function authorizeHeroAccess(
 
   // Legacy hero doc without owner/household metadata, or brand-new hero doc:
   // require verified household membership AND hero presence in that household.
-  const candidateCode = await resolveCandidateHouseholdCode(db, auth.uid, explicitCode);
+  const candidateCode = explicitCode
+    ?? (preloadedLinkSnap?.exists ? normalizeOptionalHouseholdCode(preloadedLinkSnap.data()?.householdCode) : null);
   if (!candidateCode) {
     throw new HttpsError("permission-denied", "Caller is not authorized for this hero.");
   }
 
-  const { authorized, householdData } = await isAuthorizedHouseholdMember(db, candidateCode, auth);
+  let memberSnap = preloadedMemberSnap;
+  let subHeroSnap = preloadedSubHeroSnap;
+  if (!memberSnap || !subHeroSnap) {
+    const hRef = db.collection("households").doc(candidateCode);
+    [memberSnap, subHeroSnap] = await Promise.all([
+      hRef.collection("members").doc(auth.uid).get(),
+      hRef.collection("heroes").doc(heroId).get()
+    ]);
+  }
+
+  const { authorized, householdData } = await isAuthorizedHouseholdMember(
+    db,
+    candidateCode,
+    auth,
+    memberSnap
+  );
   if (!authorized) {
     throw new HttpsError("permission-denied", "Caller is not a member of this household.");
   }
 
-  const hasHero = await householdContainsHero(db, candidateCode, heroId, householdData);
+  const hasHero = await householdContainsHero(
+    db,
+    candidateCode,
+    heroId,
+    householdData,
+    subHeroSnap
+  );
   if (!hasHero) {
     throw new HttpsError("permission-denied", "Hero does not belong to caller's household.");
   }

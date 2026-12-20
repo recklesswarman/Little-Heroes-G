@@ -132,11 +132,11 @@ export async function verifyParentAuthorization({
   }
   try {
     const hRef = adminDb.collection('households').doc(code);
-    const [hSnap, memSnap, sessSnap] = await Promise.all([
-      hRef.get(),
-      hRef.collection('members').doc(uid).get(),
-      hRef.collection('parent_sessions').doc(uid).get()
-    ]);
+    const memRef = hRef.collection('members').doc(uid);
+    const sessRef = hRef.collection('parent_sessions').doc(uid);
+    const [hSnap, memSnap, sessSnap] = typeof adminDb.getAll === 'function'
+      ? await adminDb.getAll(hRef, memRef, sessRef, { fieldMask: ['revokedUids', 'expiresAt'] })
+      : await Promise.all([hRef.get(), memRef.get(), sessRef.get()]);
     const hData = hSnap.exists ? (hSnap.data() || {}) : {};
     const revokedUids = Array.isArray(hData.revokedUids) ? hData.revokedUids : [];
     // A missing household and a non-member get the same answer, so the response does not

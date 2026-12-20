@@ -50,9 +50,50 @@ async function expectHttpsError(promise, expectedCode, label) {
 // ---------------------------------------------------------------------------
 // Minimal in-memory Firestore mock (used when FIRESTORE_EMULATOR_HOST is unset)
 // ---------------------------------------------------------------------------
-function createInMemoryFirestore(FieldValue) {
+function createInMemoryFirestore(FieldValue, { includeGetAll = true } = {}) {
   const store = new Map();
   let autoId = 0;
+  const getCalls = [];
+  const getAllCalls = [];
+  let projectedPayloadBytes = 0;
+  let roundTrips = 0;
+  let roundTripScheduled = false;
+
+  function recordRoundTrip() {
+    if (!roundTripScheduled) {
+      roundTripScheduled = true;
+      roundTrips += 1;
+      queueMicrotask(() => {
+        roundTripScheduled = false;
+      });
+    }
+  }
+
+  function projectData(raw, fieldMask) {
+    if (!Array.isArray(fieldMask)) {
+      return { ...raw };
+    }
+    const out = {};
+    for (const field of fieldMask) {
+      if (Object.prototype.hasOwnProperty.call(raw, field)) {
+        out[field] = raw[field];
+      }
+    }
+    return out;
+  }
+
+  function makeSnap(docPath, fieldMask) {
+    const has = store.has(docPath);
+    const val = has ? projectData(store.get(docPath), fieldMask) : undefined;
+    if (has) {
+      projectedPayloadBytes += JSON.stringify(val).length;
+    }
+    return {
+      exists: has,
+      id: docPath.split('/').pop(),
+      data: () => (has ? { ...val } : undefined)
+    };
+  }
 
   const isDeleteSentinel = (v) =>
     v && typeof v === 'object' && v.constructor?.name === 'DeleteTransform';
@@ -81,13 +122,9 @@ function createInMemoryFirestore(FieldValue) {
         return makeCollectionRef(`${docPath}/${subName}`);
       },
       async get() {
-        const has = store.has(docPath);
-        const val = has ? { ...store.get(docPath) } : undefined;
-        return {
-          exists: has,
-          id: docPath.split('/').pop(),
-          data: () => (has ? { ...val } : undefined)
-        };
+        recordRoundTrip();
+        getCalls.push(docPath);
+        return makeSnap(docPath);
       },
       async set(data, opts = {}) {
         const prev = opts.merge && store.has(docPath) ? store.get(docPath) : {};
@@ -113,6 +150,7 @@ function createInMemoryFirestore(FieldValue) {
         return makeDocRef(`${collPath}/${docId}`);
       },
       async get() {
+        recordRoundTrip();
         const prefix = `${collPath}/`;
         const docs = [];
         for (const [k, v] of store.entries()) {
@@ -125,8 +163,21 @@ function createInMemoryFirestore(FieldValue) {
     };
   }
 
-  return {
+  const dbObj = {
     _store: store,
+    _metrics: {
+      getCalls,
+      getAllCalls,
+      getRoundTrips: () => roundTrips,
+      getProjectedPayloadBytes: () => projectedPayloadBytes,
+      reset() {
+        getCalls.length = 0;
+        getAllCalls.length = 0;
+        projectedPayloadBytes = 0;
+        roundTrips = 0;
+        roundTripScheduled = false;
+      }
+    },
     collection(name) {
       return makeCollectionRef(name);
     },
@@ -158,6 +209,26 @@ function createInMemoryFirestore(FieldValue) {
       store.clear();
     }
   };
+
+  if (includeGetAll) {
+    dbObj.getAll = async (...args) => {
+      recordRoundTrip();
+      let fieldMask;
+      let refs = args;
+      const last = args[args.length - 1];
+      if (last && typeof last === 'object' && !('path' in last)) {
+        fieldMask = last.fieldMask;
+        refs = args.slice(0, -1);
+      }
+      getAllCalls.push({
+        paths: refs.map((ref) => ref.path),
+        fieldMask: Array.isArray(fieldMask) ? [...fieldMask] : undefined
+      });
+      return refs.map((ref) => makeSnap(ref.path, fieldMask));
+    };
+  }
+
+  return dbObj;
 }
 
 // ---------------------------------------------------------------------------
@@ -669,6 +740,116 @@ try {
     );
     assert.equal(ai.calls.length, MICRO_QUEST_DAILY_LIMIT, 'no extra Gemini call after daily quota exhausted');
   });
+
+  if (!usingEmulator) {
+    await check('authorizeHeroAccess parallelizes reads and skips households/{code} on modern subcollection path', async () => {
+      const perfDb = createInMemoryFirestore(FieldValue);
+      const bloatedHistory = Array.from({ length: 120 }, (_, i) => ({
+        id: `h_${i}`,
+        notes: 'Large unrelated household history payload'
+      }));
+      await perfDb.collection('households').doc('PERF1234').set({
+        syncCode: 'PERF1234',
+        parentUids: ['perf_parent'],
+        history: bloatedHistory
+      });
+      await perfDb.collection('households').doc('PERF1234').collection('members').doc('perf_kid').set({
+        uid: 'perf_kid',
+        role: 'device'
+      });
+      await perfDb.collection('households').doc('PERF1234').collection('heroes').doc('hero_modern_1').set({
+        id: 'hero_modern_1',
+        name: 'Nova'
+      });
+      await perfDb.collection('user_households').doc('perf_kid').set({
+        userId: 'perf_kid',
+        householdCode: 'PERF1234'
+      });
+
+      // Case 1: explicit householdCode -> 1 auth round-trip + 1 cooldown tx read = 2 total RTs, 0 household reads
+      perfDb._metrics.reset();
+      const ai1 = createSpyAi();
+      const resExplicit = await handleGenerateDailyMicroQuests(
+        perfDb,
+        { uid: 'perf_kid' },
+        { heroId: 'hero_modern_1', householdCode: 'PERF1234' },
+        { ai: ai1, nowMs: () => T0 + 900_000 }
+      );
+      assert.equal(resExplicit.success, true);
+      assert.equal(
+        perfDb._metrics.getCalls.includes('households/PERF1234'),
+        false,
+        'explicit code modern path must not read households/{code}'
+      );
+      assert.equal(perfDb._metrics.getAllCalls.length, 0, 'explicit code modern path needs no household fallback');
+      // 1 parallel auth RT (hero + member + subHero) + 1 quota tx RT
+      assert.ok(
+        perfDb._metrics.getRoundTrips() <= 2,
+        `expected <= 2 total RTs (1 auth + 1 quota) for explicitCode, got ${perfDb._metrics.getRoundTrips()}`
+      );
+
+      // Case 2: implicit householdCode (via user_households) -> 2 auth RTs + 1 quota tx RT = 3 total RTs, 0 household reads
+      perfDb._metrics.reset();
+      const ai2 = createSpyAi();
+      const resImplicit = await handleGenerateDailyMicroQuests(
+        perfDb,
+        { uid: 'perf_kid' },
+        { heroId: 'hero_modern_1' },
+        { ai: ai2, nowMs: () => T0 + 960_000 }
+      );
+      assert.equal(resImplicit.success, true);
+      assert.equal(
+        perfDb._metrics.getCalls.includes('households/PERF1234'),
+        false,
+        'implicit code modern path must not read households/{code}'
+      );
+      assert.equal(perfDb._metrics.getAllCalls.length, 0, 'implicit code modern path needs no household fallback');
+      assert.ok(
+        perfDb._metrics.getRoundTrips() <= 3,
+        `expected <= 3 total RTs (2 auth + 1 quota) for implicit code, got ${perfDb._metrics.getRoundTrips()}`
+      );
+    });
+
+    await check('authorizeHeroAccess legacy fallback projects only auth/roster fields via db.getAll with smaller payload', async () => {
+      const legacyDb = createInMemoryFirestore(FieldValue);
+      const bloatedHistory = Array.from({ length: 120 }, (_, i) => ({
+        id: `h_${i}`,
+        notes: 'Large unrelated household history payload'
+      }));
+      await legacyDb.collection('households').doc('LEG1234').set({
+        syncCode: 'LEG1234',
+        parentUids: ['legacy_parent'],
+        parentEmails: ['mom@example.com'],
+        heroes: [{ id: 'hero_leg_1', name: 'Leo' }],
+        history: bloatedHistory
+      });
+      const fullHouseholdBytes = JSON.stringify(legacyDb._store.get('households/LEG1234')).length;
+
+      legacyDb._metrics.reset();
+      const ai = createSpyAi();
+      const res = await handleGenerateDailyMicroQuests(
+        legacyDb,
+        { uid: 'legacy_parent' },
+        { heroId: 'hero_leg_1', householdCode: 'LEG1234' },
+        { ai, nowMs: () => T0 + 1_020_000 }
+      );
+      assert.equal(res.success, true);
+      assert.equal(
+        legacyDb._metrics.getCalls.includes('households/LEG1234'),
+        false,
+        'legacy fallback must never call unprojected households/{code}.get()'
+      );
+      assert.equal(legacyDb._metrics.getAllCalls.length, 1, 'legacy fallback reads projected household doc once');
+      assert.deepEqual(legacyDb._metrics.getAllCalls[0], {
+        paths: ['households/LEG1234'],
+        fieldMask: ['parentUids', 'parentEmails', 'heroes', 'heroesMap']
+      });
+      assert.ok(
+        legacyDb._metrics.getProjectedPayloadBytes() < fullHouseholdBytes / 5,
+        `expected projected payload (${legacyDb._metrics.getProjectedPayloadBytes()}B) << full household (${fullHouseholdBytes}B)`
+      );
+    });
+  }
 } finally {
   if (adminApp) {
     await deleteApp(adminApp);
