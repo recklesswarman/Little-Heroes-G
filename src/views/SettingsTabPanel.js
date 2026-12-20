@@ -13,6 +13,7 @@ import { PETS_DATABASE, PET_ARCHETYPES } from '../data/petsData.js';
 import { customPetsForHero } from '../state/customPets.js';
 import { normalizePetArchetype, sanitizeAvatarUrl } from '../state/petProfileResolver.js';
 import { GRADE_LEVEL_GAMES, getStandardsForGame } from '../data/gradeLevelSkillsData.js';
+import { resolveHeroPersonalization } from '../../shared/heroPersonalization.js';
 import { REX_VOICE_PERSONAS, getRexVoicePersona } from '../data/rexVoicePersonas.js';
 import {
   SETTINGS_SECTIONS, getSettingSchema, settingsInSection, parseOptionValue
@@ -354,9 +355,20 @@ export function renderSecuritySection({ settings = {}, enrolledPasskeys = [], en
  * Per-child learning controls (Auto-Adaptive Mode, manual difficulty tier, Easy Font)
  * rendered directly on each child's card in Family & Habits -> Kids & Household.
  */
-export function renderKidLearningControls(h) {
-  const currentDiff = h?.gameDifficulty || 'medium';
+export function renderKidLearningControls(h, settings = store.getState()?.parentSettings) {
+  const currentDiff = resolveHeroPersonalization(h, settings).gameDifficulty || 'medium';
   const autoAdaptive = store.isHeroAutoAdaptive(h?.id);
+  const mathTier = store.getEffectiveDifficulty(h?.id, 'math');
+  const readingTier = store.getEffectiveDifficulty(h?.id, 'reading');
+  const generalTier = store.getEffectiveDifficulty(h?.id, 'general');
+  const tierPillClass = (tier) => (
+    tier === 'easy'
+      ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40'
+      : tier === 'hard'
+        ? 'bg-cyan-500/15 text-cyan-300 border-cyan-400/40'
+        : 'bg-amber-500/15 text-amber-300 border-amber-400/40'
+  );
+  const tierLabel = (tier) => (tier === 'easy' ? 'Easy' : tier === 'hard' ? 'Hard' : 'Medium');
   return `
                   <div class="flex flex-col gap-2.5 pt-2 border-t border-surface-container-highest" data-kid-learning-controls="${escapeHtml(h?.id)}">
                     <!-- Auto-Adaptive Mode Toggle -->
@@ -386,6 +398,25 @@ export function renderKidLearningControls(h) {
                         ${autoAdaptive ? 'Auto-Adaptive On' : 'Enable Adaptive'}
                       </button>
                     </div>
+
+                    ${autoAdaptive ? `
+                    <!-- Active Domain Tiers Summary & Reset -->
+                    <div class="flex flex-wrap items-center justify-between gap-2 bg-[#0b121e] rounded-xl px-3 py-2.5 border border-slate-800" data-kid-active-tiers="${escapeHtml(h?.id)}">
+                      <div class="flex flex-wrap items-center gap-1.5">
+                        <span class="text-[10px] font-extrabold uppercase tracking-wider text-slate-400 mr-1">Active Tiers:</span>
+                        <span data-domain-tier="math" class="text-[10px] font-black px-2 py-0.5 rounded-full border ${tierPillClass(mathTier)}">Math: ${tierLabel(mathTier)}</span>
+                        <span data-domain-tier="reading" class="text-[10px] font-black px-2 py-0.5 rounded-full border ${tierPillClass(readingTier)}">Reading: ${tierLabel(readingTier)}</span>
+                        <span data-domain-tier="general" class="text-[10px] font-black px-2 py-0.5 rounded-full border ${tierPillClass(generalTier)}">General: ${tierLabel(generalTier)}</span>
+                      </div>
+                      <button
+                        type="button"
+                        data-kid-id="${escapeHtml(h?.id)}"
+                        class="kid-reset-adaptive-tiers-btn shrink-0 px-2.5 py-1.5 rounded-lg font-headline text-[10px] font-black bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 hover:border-cyan-400/50 transition-all active:scale-95 cursor-pointer"
+                      >
+                        Reset adaptive tiers
+                      </button>
+                    </div>
+                    ` : ''}
 
                     <!-- 3 Manual Tier Floor Toggle Buttons for this Child -->
                     ${renderToggleGroup({
@@ -870,6 +901,28 @@ export function renderDentalRoutinesSection({ heroes = [], settings = {} } = {})
  * Bedtime AI Storybook Narrator Voice picker, rendered inside Safety & Screen Time -> Story Controls.
  */
 export function renderBedtimeNarratorSection() {
+  const state = store.getState();
+  const selectedHero = store.getSelectedHero?.() || state.selectedHero;
+  const targetHeroId = selectedHero?.id || '';
+  const targetHeroName = selectedHero?.name || '';
+  const selectedVoicePetId = store.getBedtimeNarratorPetId(targetHeroId || null) || '';
+  const eligibleCustomPets = customPetsForHero(state.customPets, selectedHero);
+  const options = [
+    { id: '', emoji: '🔄', name: 'Match Active Companion', desc: 'Default' },
+    ...PETS_DATABASE.map(p => ({ id: p.id, emoji: p.emoji || '🦖', name: p.shortName || p.name, desc: p.archetype || '' })),
+    ...eligibleCustomPets.map(p => {
+      const arch = normalizePetArchetype(p);
+      const archMeta = PET_ARCHETYPES[arch] || PET_ARCHETYPES.dino;
+      return {
+        id: String(p.id),
+        emoji: p.emoji || archMeta.emoji,
+        avatar: sanitizeAvatarUrl(p.avatar),
+        name: p.shortName || p.name,
+        desc: arch,
+        isCustom: true
+      };
+    })
+  ];
   return `
           <!-- Bedtime AI Storybook Narrator Voice -->
           <div id="bedtime-narrator-voice-card" class="bg-surface-container rounded-3xl p-6 border-2 border-primary/30 card-shadow flex flex-col gap-5">
@@ -878,36 +931,16 @@ export function renderBedtimeNarratorSection() {
                 📖
               </div>
               <div>
-                <h3 class="font-headline text-base sm:text-lg font-black text-inverse-surface">Bedtime Storybook Narrator Voice</h3>
-                <p class="text-xs text-on-surface-variant font-bold">Choose which companion voice reads bedtime stories aloud, regardless of which pet the child has active.</p>
+                <h3 class="font-headline text-base sm:text-lg font-black text-inverse-surface">Bedtime Storybook Narrator Voice${targetHeroName ? ` — ${escapeHtml(targetHeroName)}` : ''}</h3>
+                <p class="text-xs text-on-surface-variant font-bold">Choose which companion voice reads ${targetHeroName ? `${escapeHtml(targetHeroName)}'s` : 'bedtime'} stories aloud, regardless of which pet they currently have active.</p>
               </div>
             </div>
 
             <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5">
-              ${(() => {
-                const state = store.getState();
-                const selectedVoicePetId = store.getBedtimeNarratorPetId() || '';
-                const eligibleCustomPets = customPetsForHero(state.customPets, store.getSelectedHero?.() || state.selectedHero);
-                const options = [
-                  { id: '', emoji: '🔄', name: 'Match Active Companion', desc: 'Default' },
-                  ...PETS_DATABASE.map(p => ({ id: p.id, emoji: p.emoji || '🦖', name: p.shortName || p.name, desc: p.archetype || '' })),
-                  ...eligibleCustomPets.map(p => {
-                    const arch = normalizePetArchetype(p);
-                    const archMeta = PET_ARCHETYPES[arch] || PET_ARCHETYPES.dino;
-                    return {
-                      id: String(p.id),
-                      emoji: p.emoji || archMeta.emoji,
-                      avatar: sanitizeAvatarUrl(p.avatar),
-                      name: p.shortName || p.name,
-                      desc: arch,
-                      isCustom: true
-                    };
-                  })
-                ];
-                return options.map(opt => {
-                  const isSelected = selectedVoicePetId === opt.id;
-                  return `
-                    <button type="button" data-bedtime-voice-pet-id="${escapeHtml(opt.id)}" class="bedtime-voice-select-btn rounded-2xl p-3 flex flex-col items-center justify-center gap-1 border-2 transition-all active:scale-95 ${
+              ${options.map(opt => {
+                const isSelected = selectedVoicePetId === opt.id;
+                return `
+                    <button type="button" data-bedtime-voice-pet-id="${escapeHtml(opt.id)}" data-bedtime-voice-hero-id="${escapeHtml(targetHeroId)}" class="bedtime-voice-select-btn rounded-2xl p-3 flex flex-col items-center justify-center gap-1 border-2 transition-all active:scale-95 ${
                       isSelected ? 'bg-primary text-on-primary border-primary-container shadow-xs font-black' : 'bg-surface-container-high hover:bg-surface-bright text-inverse-surface border-surface-container-highest'
                     }">
                       ${opt.isCustom && opt.avatar
@@ -918,8 +951,7 @@ export function renderBedtimeNarratorSection() {
                       <span class="text-[9px] text-center leading-tight capitalize ${isSelected ? 'text-on-primary/90' : 'text-on-surface-variant'}">${escapeHtml(opt.desc)}</span>
                     </button>
                   `;
-                }).join('');
-              })()}
+              }).join('')}
             </div>
           </div>
   `;
