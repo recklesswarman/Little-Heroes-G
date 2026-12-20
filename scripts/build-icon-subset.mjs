@@ -10,8 +10,9 @@
 //   node scripts/build-icon-subset.mjs --check  exit 1 if index.html is missing the placeholder token
 import { readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const CODEPOINTS = path.join(ROOT, 'scripts/data/material-symbols-outlined.codepoints');
 const OUT = path.join(ROOT, 'src/data/materialIconSubset.js');
 const HTML = path.join(ROOT, 'index.html');
@@ -132,7 +133,7 @@ export function build({ check = false } = {}) {
   return { stale: false, names, href: fontHref(names), check };
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(new URL(import.meta.url).pathname)) {
+if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url))) {
   const check = process.argv.includes('--check');
   const { names } = build({ check });
   console.log(`${names.length} icons scanned (injected automatically at Vite dev/build time)`);
