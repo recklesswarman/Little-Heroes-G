@@ -5,7 +5,7 @@ import { store, STORAGE_KEY } from '../src/state/store.js';
 import { renderPetSanctuaryView, attachPetSanctuaryListeners } from '../src/views/PetSanctuaryView.js';
 import { renderHeroHQView, attachHeroHQListeners } from '../src/views/HeroHQView.js';
 import { renderProfileView, attachProfileListeners } from '../src/views/ProfileView.js';
-import { renderShopView } from '../src/views/ShopView.js';
+import { renderShopView, setShopMode, resetShopViewState } from '../src/views/ShopView.js';
 import { LAZY_VIEW_KEYS } from '../src/views/viewRegistry.js';
 
 let passed = 0;
@@ -206,10 +206,12 @@ test('ProfileView renders only unlocked themes + Shop Themes link with zero buy 
   assert.ok(profileHtml2.includes(`data-equip-theme-id="${secondTheme.id}"`), 'ProfileView shows Equip button for unlocked theme');
   assert.ok(!profileHtml2.includes('profile-buy-theme-btn'), 'ProfileView still hides locked purchase cards');
 
-  // ShopView remains the sole place to purchase locked themes
+  // ShopView remains the sole place to purchase locked themes (in Digital Gear mode)
+  setShopMode('digital');
   const shopHtml = renderShopView();
   assert.ok(shopHtml.includes('Kids Profile Themes'), 'ShopView retains Profile Themes section');
   assert.ok(shopHtml.includes('shop-theme-btn'), 'ShopView retains theme unlock/purchase buttons');
+  resetShopViewState();
 });
 
 console.log(`\n=============================================`);

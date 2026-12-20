@@ -52,7 +52,7 @@ if (typeof global.document === 'undefined') {
 import fs from 'fs';
 import path from 'path';
 import { store } from '../src/state/store.js';
-import { renderShopView } from '../src/views/ShopView.js';
+import { renderShopView, setShopMode, resetShopViewState } from '../src/views/ShopView.js';
 import { DIGITAL_REWARDS_CATALOG } from '../src/data/digitalRewardsCatalog.js';
 import {
   getRewardAssetUrl,
@@ -124,16 +124,20 @@ catalog.forEach((item) => {
 // --------------------------------------------------------------------------
 console.log('\n--- Suite 2: Rendered Shop View Output Audit ---');
 store.init();
+resetShopViewState();
+const realLifeShopHtml = renderShopView();
+setShopMode('digital');
 const shopHtml = renderShopView();
 
-assert(!shopHtml.includes('src="undefined"'), 'Zero src="undefined" in rendered Shop View HTML');
-assert(!shopHtml.includes('alt="undefined"'), 'Zero alt="undefined" in rendered Shop View HTML');
-assert(!shopHtml.includes('src="null"'), 'Zero src="null" in rendered Shop View HTML');
-assert(!shopHtml.includes('alt="null"'), 'Zero alt="null" in rendered Shop View HTML');
-assert(!shopHtml.includes('[object Object]'), 'Zero [object Object] in rendered Shop View HTML');
-assert(shopHtml.includes('The Hero Shop'), 'Shop View renders header title "The Hero Shop"');
-assert(shopHtml.includes('Habit Tokens'), 'Shop View displays Habit Tokens counter');
-assert(shopHtml.includes('Gold Points'), 'Shop View displays Gold Points counter');
+assert(!realLifeShopHtml.includes('src="undefined"') && !shopHtml.includes('src="undefined"'), 'Zero src="undefined" in rendered Shop View HTML');
+assert(!realLifeShopHtml.includes('alt="undefined"') && !shopHtml.includes('alt="undefined"'), 'Zero alt="undefined" in rendered Shop View HTML');
+assert(!realLifeShopHtml.includes('src="null"') && !shopHtml.includes('src="null"'), 'Zero src="null" in rendered Shop View HTML');
+assert(!realLifeShopHtml.includes('alt="null"') && !shopHtml.includes('alt="null"'), 'Zero alt="null" in rendered Shop View HTML');
+assert(!realLifeShopHtml.includes('[object Object]') && !shopHtml.includes('[object Object]'), 'Zero [object Object] in rendered Shop View HTML');
+assert(realLifeShopHtml.includes('The Hero Shop'), 'Shop View renders header title "The Hero Shop"');
+assert(realLifeShopHtml.includes('Gold Points'), 'Real-Life mode displays Gold Points counter');
+assert(shopHtml.includes('Habit Tokens'), 'Digital Gear mode displays Habit Tokens counter');
+assert(shopHtml.includes('Pet Sparks'), 'Digital Gear mode displays Pet Sparks counter');
 
 // Test renderRewardImage fallback behavior with empty/null/undefined item
 const fallbackImgHtml = renderRewardImage({ id: 'non_existent_fake_item', title: 'Mystery Relic' });
@@ -142,27 +146,21 @@ assert(!fallbackImgHtml.includes('undefined'), 'Fallback image contains zero "un
 assert(fallbackImgHtml.includes('onerror="if(this.src'), 'Fallback image contains safe onerror handler');
 
 // --------------------------------------------------------------------------
-// SUITE 3: Granular Category Filtering Verification (12 Tabs)
+// SUITE 3: Grouped Digital Category Filtering Verification (5 Filter Chips)
 // --------------------------------------------------------------------------
-console.log('\n--- Suite 3: Granular Category Filtering Verification (12 Tabs) ---');
+console.log('\n--- Suite 3: Grouped Digital Category Filtering Verification (5 Filter Chips) ---');
 const expectedTabs = [
   'all',
-  'weapons',
-  'avatar_gear',
-  'pet_gear',
-  'accessories',
-  'badges',
-  'trophies',
-  'stickers',
-  'loot',
+  'battle_gear',
+  'hero_pet',
   'snacks',
-  'themes',
-  'real_life'
+  'style_trophies'
 ];
 
 expectedTabs.forEach((tabId) => {
   assert(shopHtml.includes(`data-cat="${tabId}"`), `Shop View renders category filter pill button for "${tabId}"`);
 });
+resetShopViewState();
 
 // Check that every catalog category is represented
 const categoriesInCatalog = new Set(catalog.map((i) => i.category));
