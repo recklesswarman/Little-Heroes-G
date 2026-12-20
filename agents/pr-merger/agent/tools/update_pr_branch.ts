@@ -52,7 +52,7 @@ export default defineTool({
 
     const { run, jobs } = await waitForWorkflowRun("pr-agent-update.yml", dispatchedAt, {
       branch: "main",
-      timeoutMs: 12 * 60 * 1000,
+      timeoutMs: 180_000,
       pollMs: 15_000,
     });
 

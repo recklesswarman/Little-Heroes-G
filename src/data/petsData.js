@@ -31,6 +31,32 @@ export const PET_ARCHETYPES = {
   mech: { id: 'mech', name: 'Tech Mechs', emoji: '🤖', badgeBg: 'bg-teal-500/20 text-teal-300 border-teal-500/40', count: 2 }
 };
 
+// Curated 6 starter companions spanning all 5 archetypes (dino, mystic, beast, aquatic, mech)
+export const STARTER_COMPANION_IDS = Object.freeze(['1', '9', '17', '24', '16', '13']);
+
+export function getVisibleStarterPets({ expanded = false, selectedPetId = null } = {}) {
+  const starterIdSet = new Set(STARTER_COMPANION_IDS);
+  const byId = new Map(PETS_DATABASE.map((pet) => [String(pet.id), pet]));
+  const curated = STARTER_COMPANION_IDS.map((id) => byId.get(id)).filter(Boolean);
+
+  if (expanded) {
+    const remaining = PETS_DATABASE.filter((pet) => !starterIdSet.has(String(pet.id)));
+    return [...curated, ...remaining];
+  }
+
+  const normalizedSelectedId = selectedPetId !== null && selectedPetId !== undefined
+    ? String(selectedPetId)
+    : null;
+  if (normalizedSelectedId && !starterIdSet.has(normalizedSelectedId)) {
+    const selectedPet = byId.get(normalizedSelectedId);
+    if (selectedPet) {
+      return [...curated, selectedPet];
+    }
+  }
+
+  return curated;
+}
+
 export const PETS_DATABASE = [
   // 1. Rex the T-Rex (Prehistoric Dino)
   {

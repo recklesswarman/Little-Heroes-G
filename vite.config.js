@@ -190,10 +190,16 @@ async function setupFamilyApiMiddleware(server) {
   let fridge = null;
   let netGuard = null;
   let telemetry = null;
+  let rumTelemetry = null;
   try {
     telemetry = await import('./server/telemetryService.js');
   } catch (err) {
     console.warn('Telemetry middleware notice:', err.message);
+  }
+  try {
+    rumTelemetry = await import('./server/rumTelemetryService.js');
+  } catch (err) {
+    console.warn('RUM telemetry middleware notice:', err.message);
   }
   try {
     netGuard = await import('./server/netGuardService.js');
@@ -283,6 +289,15 @@ async function setupFamilyApiMiddleware(server) {
         shim(res);
         req.body = await readRawBody(req, telemetry.MAX_TELEMETRY_BYTES);
         return telemetry.handleTelemetryErrorRequest(req, res);
+      }
+      if (rumTelemetry && url === '/api/telemetry/rum' && req.method === 'POST') {
+        shim(res);
+        req.body = await readRawBody(req, rumTelemetry.MAX_RUM_BYTES);
+        return rumTelemetry.handleRumTelemetryRequest(req, res);
+      }
+      if (rumTelemetry && url === '/api/health/rum' && req.method === 'GET') {
+        shim(res);
+        return rumTelemetry.handleRumHealthRequest(req, res);
       }
       if (rexAgent && url === '/api/rex/agent' && req.method === 'POST') {
         shim(res);
