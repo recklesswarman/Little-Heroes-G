@@ -15,7 +15,7 @@ import { store, STORAGE_KEY } from "../state/store.js";
 import { Sound } from "../audio/sfx.js";
 import { persistentLink, isPermissionDeniedError } from "./persistentLinkService.js";
 import { firestoreSync } from "./firestoreSyncService.js";
-import { isExistingActiveHousehold, hasLocalHouseholdProgress, usableHouseholdCode } from "../utils/householdHeuristics.js";
+import { isExistingActiveHousehold, hasLocalHouseholdProgress, usableHouseholdCode, isActiveUnlinkedOnboardingStep } from "../utils/householdHeuristics.js";
 import { trackEvent } from "./analyticsService.js";
 import {
   OAUTH_REDIRECT_PENDING_KEY,
@@ -227,6 +227,7 @@ class FirebaseAuthService {
     const isStale = () => authGeneration !== this._authGeneration;
     this.currentUser = user;
     const state = store.getState();
+    const wasAuthReady = state.isAuthReady;
     state.isAuthReady = true;
 
     // REVOCATION BARRIER: If device is revoked, prohibit auto-healing into active household
@@ -457,6 +458,7 @@ class FirebaseAuthService {
         state.isHouseholdConfigured = true;
         state.householdSetupStep = 'ready';
         state.household.lastSync = "This device only";
+        store.notify();
       } else if (hasConfiguredHousehold) {
         const resolvedCode = activeHouseholdCode;
         console.log('🛡️ Active household device retained');
@@ -474,17 +476,34 @@ class FirebaseAuthService {
           }).catch((err) => reportError(err, { service: 'firebaseAuthService', op: 'establishPersistentLink.retained' }));
         }
         firestoreSync.startSync(resolvedCode);
+        store.notify();
       } else {
-        if (state.household?.parentUser) {
+        const hadParentUser = Boolean(state.household?.parentUser);
+        if (hadParentUser) {
           delete state.household.parentUser;
         }
+        const preserveStep = isActiveUnlinkedOnboardingStep(state.householdSetupStep);
+        const stateChanged =
+          !wasAuthReady ||
+          hadParentUser ||
+          Boolean(state.household.syncCode) ||
+          state.isAuthenticated !== false ||
+          state.isHouseholdConfigured !== false ||
+          (!preserveStep && state.householdSetupStep !== 'auth') ||
+          state.household.lastSync !== "Not connected";
+
         state.isAuthenticated = false;
         state.isHouseholdConfigured = false;
-        state.householdSetupStep = 'auth';
+        if (!preserveStep) {
+          state.householdSetupStep = 'auth';
+        }
         state.household.syncCode = '';
         state.household.lastSync = "Not connected";
+
+        if (!preserveStep || stateChanged) {
+          store.notify();
+        }
       }
-      store.notify();
     }
   }
 
