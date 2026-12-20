@@ -21,6 +21,13 @@ assert(colBefore.hasAwardedVictory === true, 'hasAwardedVictory set immediately 
 assert(colBefore.isVictoryModalOpen === true, 'isVictoryModalOpen set immediately after completeToothbrushBattle');
 assert(Boolean(reward?.coins), 'A reward payload was returned');
 
+// Local saves are coalesced onto a microtask (see _scheduleLocalSave in
+// store.js) rather than written synchronously. A real page reload can only
+// happen after that microtask has drained -- JS never yields to navigation
+// mid-synchronous-call -- so flush it explicitly here to model that, rather
+// than racing the microtask the way calling loadState() back-to-back would.
+store.flushPendingLocalSave();
+
 // Simulate a page reload: re-derive state the same way the Store constructor
 // does (this.state = this.loadState()), reading back whatever saveState()
 // persisted to localStorage during completeToothbrushBattle().
