@@ -36,7 +36,9 @@ const LOADERS = {
   pet_locker: () => withModalStyles(() => import('./PetLockerModal.js'), () => import('../styles/petLockerModal.css')),
   mystery_surprise: () => withModalStyles(() => import('./MysterySurpriseModal.js'), () => import('../styles/mysterySurpriseModal.css')),
   live_rex: () => withModalStyles(() => import('./LiveRexWidget.js'), () => import('../styles/liveRexWidget.css')),
-  gift_crate: () => withModalStyles(() => import('./GiftCrateModal.js'), () => import('../styles/giftCrateModal.css'))
+  gift_crate: () => withModalStyles(() => import('./GiftCrateModal.js'), () => import('../styles/giftCrateModal.css')),
+  preview_overlay: () => import('./PreviewOverlay.js'),
+  update_ready_prompt: () => import('./UpdateReadyPrompt.js')
 };
 
 export const LAZY_MODAL_KEYS = Object.freeze(Object.keys(LOADERS));
