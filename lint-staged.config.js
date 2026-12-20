@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 
@@ -25,6 +26,18 @@ function requireSubpackageModules(pkgDir) {
   return null;
 }
 
+function requirePython3() {
+  const probe = spawnSync('python3', ['--version'], { stdio: 'ignore' });
+  if (probe.error || probe.status !== 0) {
+    const message =
+      'ERROR: python3 is not installed or not on PATH. ' +
+      'Install Python 3.12 (see AGENTS.md) and ensure python3 is on PATH ' +
+      'before committing Python files.';
+    return `node -e "console.error('${message}'); process.exit(1);"`;
+  }
+  return null;
+}
+
 export default {
   '*.{js,mjs,cjs}': (stagedFiles) => {
     const rootFiles = stagedFiles.filter((file) => {
@@ -33,15 +46,34 @@ export default {
     });
     return rootFiles.map((file) => `node --check ${quoteArg(file)}`);
   },
+  '.github/workflows/*.{yml,yaml}': () => [
+    'node scripts/verify-workflow-action-pins.mjs',
+  ],
+  '*.py': (stagedFiles) => {
+    const pyFiles = stagedFiles.filter((file) => {
+      const rel = path.relative(process.cwd(), file).replace(/\\/g, '/');
+      return !rel.startsWith('.agents/');
+    });
+    if (pyFiles.length === 0) return [];
+    const missing = requirePython3();
+    if (missing) return [missing];
+    return pyFiles.map((file) => `python3 -m py_compile ${quoteArg(file)}`);
+  },
   'functions/**/*.{js,ts}': () => {
     const missing = requireSubpackageModules('functions');
     if (missing) return [missing];
-    return ['npm --prefix functions run lint'];
+    return [
+      'npm --prefix functions run lint',
+      'npm --prefix functions run typecheck',
+    ];
   },
   'functions-ledger/**/*.{js,ts}': () => {
     const missing = requireSubpackageModules('functions-ledger');
     if (missing) return [missing];
-    return ['npm --prefix functions-ledger run lint'];
+    return [
+      'npm --prefix functions-ledger run lint',
+      'npm --prefix functions-ledger run typecheck',
+    ];
   },
   'cloudflare-worker/**/*': () => [
     'node scratch/verify_worker_hardening.mjs',
