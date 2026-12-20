@@ -1265,11 +1265,15 @@ export function attachPetSanctuaryListeners() {
         expeditionInterval = null;
       }
       Sound.fanfare();
-      store.claimExpeditionRewards();
-      const activePet = store.getActivePet();
-      store.addPetTrainingXp(activePet.id, 50);
-      store.showReward('Expedition Complete! 🏆', `${activePet?.name || 'Your companion'} brought back 100 Coins 🪙 and 50 Pet Training XP ⚡!`, 100, 0, null, 'explore');
-      store.closeSanctuaryDrawer();
+      store.batch(() => {
+        store.claimExpeditionRewards();
+        const activePet = store.getActivePet();
+        if (activePet) {
+          store.addPetTrainingXp(activePet.id, 50);
+        }
+        store.showReward('Expedition Complete! 🏆', `${activePet?.name || 'Your companion'} brought back 100 Coins 🪙 and 50 Pet Training XP ⚡!`, 100, 0, null, 'explore');
+        store.closeSanctuaryDrawer();
+      });
     });
   }
 
