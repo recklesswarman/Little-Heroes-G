@@ -81,7 +81,7 @@
 - `scratch/setup_mock_env.js` provides a mock DOM/`document`/`localStorage` for running view-rendering tests under plain Node.
 - Always run the checks matching `.github/workflows/ci.yml` and `.github/workflows/deploy-worker.yml` (see `AGENTS.md` for full local commands) prior to pushing:
   - Workflows: `npm run lint:workflows` (runs `scripts/verify-workflow-action-pins.mjs` and `actionlint`)
-  - Root: `npm run lint`, `npm test` (including `node scratch/verify_pi_deploy_pinning.mjs` for Pi SHA/checksum pinning), and `npm run build`
+  - Root: `npm run lint`, `npm test` (including `node scratch/verify_pi_atomic_releases.mjs` and `node scratch/verify_pi_deploy_pinning.mjs` for Pi atomic releases, rollback & SHA/checksum pinning), and `npm run build`
   - Functions: `cd functions && npm ci && npm run lint && npm run build && npm test`
   - Ledger functions: `cd functions-ledger && npm ci && npm run lint && npm run build && npm test`
   - Ledger emulator (`ledger-emulator`, requires Java 21): run the Firestore and Storage emulator suites documented in `AGENTS.md`
