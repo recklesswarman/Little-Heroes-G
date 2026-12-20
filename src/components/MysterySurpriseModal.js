@@ -6,6 +6,7 @@ import { escapeHtml } from '../utils/escapeHtml.js';
 import { renderRewardImage } from '../utils/rewardGraphics.js';
 import { renderIcon } from '../utils/icon.js';
 import { modalDialogAttrs } from '../utils/modalDialogA11y.js';
+import { buildLabelInName } from '../utils/ariaControls.js';
 
 let currentTaps = 0;
 let isRevealed = false;
@@ -106,7 +107,7 @@ export function renderMysterySurpriseModal() {
             </div>
 
             <!-- Big Clickable Egg / Chest Object -->
-            <button type="button" id="mystery-tap-target" class="btn-reset relative w-48 h-48 sm:w-56 sm:h-56 flex items-center justify-center cursor-pointer group active:scale-95 transition-transform duration-100 rounded-3xl focus-visible:ring-4 ${isEgg ? 'focus-visible:ring-primary' : 'focus-visible:ring-secondary'}" aria-label="${isEgg ? 'Tap to hatch mystery companion egg' : 'Tap to crack mystery treasure chest'}, ${remainingTaps} tap${remainingTaps === 1 ? '' : 's'} remaining">
+            <button type="button" id="mystery-tap-target" class="btn-reset relative w-48 h-48 sm:w-56 sm:h-56 flex items-center justify-center cursor-pointer group active:scale-95 transition-transform duration-100 rounded-3xl focus-visible:ring-4 ${isEgg ? 'focus-visible:ring-primary' : 'focus-visible:ring-secondary'}" aria-label="${escapeHtml(buildLabelInName('TAP RAPIDLY!', `${isEgg ? 'Tap to hatch mystery companion egg' : 'Tap to crack mystery treasure chest'}, ${remainingTaps} tap${remainingTaps === 1 ? '' : 's'} remaining`))}">
               
               <!-- Radiant Aura Rings -->
               <div class="absolute inset-0 rounded-full ${
@@ -152,7 +153,7 @@ export function renderMysterySurpriseModal() {
               <div class="absolute -bottom-3 bg-inverse-surface text-inverse-on-surface font-headline text-[10px] sm:text-xs font-black uppercase px-3 py-1 rounded-full border-2 ${
                 isEgg ? 'border-primary text-primary' : 'border-secondary text-secondary'
               } shadow-lg pointer-events-none flex items-center gap-1 animate-bounce">
-                <span>👆</span> TAP RAPIDLY!
+                <span aria-hidden="true">👆</span> TAP RAPIDLY!
               </div>
 
             </button>
