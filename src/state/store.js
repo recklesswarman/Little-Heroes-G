@@ -11224,22 +11224,40 @@ class Store {
     const tierConfigured = Boolean(gameDifficulty !== undefined || isUnifiedSetupComplete);
 
     const heroPalette = ['#2ecc71', '#38bdf8', '#f59e0b', '#a855f7'];
-    const createdHeroes = normalizedChildren.slice(0, 4).map((child, idx) =>
-      this._buildStarterHero({
+    const createdHeroes = normalizedChildren.slice(0, 4).map((child, idx) => {
+      if (idx === 0) {
+        return this._buildStarterHero({
+          id: `hero_${idx + 1}`,
+          name: child.name,
+          avatar: child.avatar,
+          color: heroPalette[idx % heroPalette.length],
+          gameDifficulty: child.gameDifficulty || safeDifficulty,
+          readingLevel: safeReadingLevel,
+          focusHabits: safeFocusHabits,
+          interests: safeInterests,
+          petId: safePetId,
+          hasCompletedOnboarding: isUnifiedSetupComplete,
+          onboardingProfileConfigured: true,
+          onboardingTierConfigured: tierConfigured
+        });
+      }
+
+      // Siblings (idx > 0): defer tier, habits, interests, and companion choice to first profile switch
+      return this._buildStarterHero({
         id: `hero_${idx + 1}`,
         name: child.name,
         avatar: child.avatar,
         color: heroPalette[idx % heroPalette.length],
-        gameDifficulty: child.gameDifficulty || safeDifficulty,
-        readingLevel: safeReadingLevel,
-        focusHabits: safeFocusHabits,
-        interests: safeInterests,
-        petId: safePetId,
-        hasCompletedOnboarding: isUnifiedSetupComplete,
+        gameDifficulty: 'medium',
+        readingLevel: undefined,
+        focusHabits: [],
+        interests: [],
+        petId: null,
+        hasCompletedOnboarding: false,
         onboardingProfileConfigured: true,
-        onboardingTierConfigured: tierConfigured
-      })
-    );
+        onboardingTierConfigured: false
+      });
+    });
 
     const primaryChildName = createdHeroes[0]?.name || 'Hero';
 
