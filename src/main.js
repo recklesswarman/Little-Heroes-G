@@ -7,7 +7,13 @@ import { preloadDeferredCatalogs } from './state/storeCatalogs.js';
 
 // Layout Components (always-visible shell only; modals & widgets load lazily via modalRegistry)
 import { renderAppShell, attachAppShellListeners, announceRouteChange, focusMainHeading, ensureRouteAnnouncer } from './components/AppShell.js';
-import { renderTopHeader, attachTopHeaderListeners, closeSyncStatusPopover } from './components/TopHeader.js';
+import {
+  renderTopHeader,
+  attachTopHeaderListeners,
+  renderParentTopHeader,
+  attachParentTopHeaderListeners,
+  closeSyncStatusPopover
+} from './components/TopHeader.js';
 import { subscribePwaUpdate, isPwaUpdatePromptVisible } from './pwa/pwaUpdateState.js';
 import { renderBottomNav, attachBottomNavListeners } from './components/BottomNav.js';
 import { isPreviewableView } from './components/previewableViews.js';
@@ -607,8 +613,8 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
     content: mainContent,
     pageTitle,
     srOnlyHeading: needsSrOnlyHeading ? true : 'auto',
-    headerHtml: `${previewBannerHtml}${renderTopHeader()}${updateReadyPromptHtml}`,
-    navHtml: renderBottomNav(),
+    headerHtml: `${previewBannerHtml}${isParentView ? renderParentTopHeader() : renderTopHeader()}${updateReadyPromptHtml}`,
+    navHtml: isParentView ? '' : renderBottomNav(),
     modalsHtml: `
       ${previewSignUpSheetHtml}
       ${rewardModalHtml}
@@ -629,11 +635,15 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
   if (previewOverlayMod) {
     previewOverlayMod.attachPreviewBannerListeners();
   }
-  attachTopHeaderListeners();
+  if (isParentView) {
+    attachParentTopHeaderListeners();
+  } else {
+    attachTopHeaderListeners();
+  }
   if (updateReadyPromptMod) {
     updateReadyPromptMod.attachUpdateReadyPromptListeners();
   }
-  attachBottomNavListeners();
+  if (!isParentView) attachBottomNavListeners();
   if (previewOverlayMod) {
     previewOverlayMod.attachPreviewSignUpSheetListeners();
   }

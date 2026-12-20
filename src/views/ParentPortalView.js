@@ -645,33 +645,7 @@ export function renderParentPortalView() {
   const setupStepCount = (!isPinConfigured ? 1 : 0) + (heroes.length <= 1 ? 1 : 0) + 1;
 
   return `
-    <div class="max-w-6xl mx-auto px-4 pt-4 pb-32 flex flex-col gap-6 animate-fade-in">
-      
-      <!-- Top Title & Navigation -->
-      <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 border-b-2 border-surface-container-highest pb-3 w-full min-w-0">
-        <div class="flex items-center gap-3 w-full min-w-0 sm:flex-1">
-          <div class="w-12 h-12 rounded-full bg-secondary text-on-secondary flex items-center justify-center text-2xl shadow-md shrink-0">
-            ${renderIcon('shield_person', { filled: true })}
-          </div>
-          <div class="min-w-0 flex-1 reflow-shrink">
-            <h1 class="font-headline text-2xl sm:text-3xl font-black text-secondary leading-tight break-words">Parent Admin Portal</h1>
-            <p class="text-xs text-on-surface-variant font-bold truncate">Household: ${escapeHtml(state.household.name)} • Code: ${escapeHtml(state.household.syncCode || 'not linked yet')}</p>
-          </div>
-        </div>
-
-        <!-- Header Action Buttons -->
-        <div class="flex items-center gap-2.5 flex-wrap">
-          <button id="admin-open-studio-header-btn" type="button" class="bg-surface-container hover:bg-surface-bright text-inverse-surface border border-surface-container-highest font-headline text-xs font-black px-4 py-2.5 rounded-full flex items-center gap-1.5 active:scale-95 shadow-xs min-h-[44px] transition-colors">
-            ${renderIcon('auto_awesome', { className: 'text-base text-secondary' })}
-            <span>Open 3D Studio</span>
-          </button>
-          <button id="admin-lock-exit-btn" type="button" class="bg-error/20 hover:bg-error/30 text-error border-2 border-error/40 font-headline text-xs font-black px-5 py-2.5 rounded-full flex items-center gap-1.5 chunky-btn-sm active:scale-95 shadow-xs min-h-[44px]" title="Lock Parent Dashboard and return to Kid Mode">
-            ${renderIcon('lock', { className: 'text-base' })}
-            <span>Lock &amp; Exit to Kids</span>
-          </button>
-        </div>
-      </div>
-
+    <div class="max-w-6xl mx-auto px-4 sm:px-6 pt-5 sm:pt-7 pb-16 flex flex-col gap-6 animate-fade-in">
       <!-- Five-Domain Navigation Bar (fits on one row at 1280px desktop without horizontal scrolling) -->
       <nav id="admin-tab-bar" aria-label="Parent Portal Sections" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
         ${domains
@@ -3640,13 +3614,6 @@ export function attachParentPortalListeners() {
     if (typeof window.forceAppHardRefresh === 'function') window.forceAppHardRefresh();
     else window.location.reload();
   });
-  const lockExitBtn = document.getElementById('admin-lock-exit-btn');
-  if (lockExitBtn) {
-    lockExitBtn.addEventListener('click', () => {
-      Sound.click();
-      store.lockParentSession();
-    });
-  }
 
   // Security & Biometric gate toggle settings
   document.querySelectorAll('.lock-option-toggle-btn').forEach((btn) => {
@@ -3964,14 +3931,6 @@ export function attachParentPortalListeners() {
       const fallback = setTimeout(openLive, 8000);
       speakCompanion(`Rex voice check with my ${persona.label} voice! Can you hear me?`, 'rex', openLive)
         .catch(openLive);
-    });
-  }
-
-  const openStudioFromHeader = document.getElementById('admin-open-studio-header-btn');
-  if (openStudioFromHeader) {
-    openStudioFromHeader.addEventListener('click', () => {
-      Sound.click();
-      store.navigate('parent_studio');
     });
   }
 
