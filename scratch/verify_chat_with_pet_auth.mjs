@@ -67,7 +67,7 @@ async function loadPetCompanionModule() {
     .replace(/import\s+\{[\s\S]*?\}\s+from\s+["']\.\/storyEngine\/companionGuard["'];?/g,
       'const { CHAT_SAFETY_SETTINGS, TECHNICAL_REASONS, cleanTopics, describeReplyShape, companionSafetyRule, guardChildMessage, guardCompanionReply, safeCompanionLine } = __deps.companionGuard;')
     .replace(/import\s+\{[\s\S]*?\}\s+from\s+["']\.\/logging["'];?/g,
-      'const { errorSummary, extractRequestIdFromHeaders, logInfo, logWarn } = __deps.logging;')
+      'const { errorSummary, extractRequestIdFromHeaders, logInfo, logSecurityEvent, logWarn } = __deps.logging;')
     .replace(/import\s+\{[\s\S]*?\}\s+from\s+["']\.\/heroPersonalization["'];?/g,
       'const { sanitizeFocusHabits, sanitizeInterests } = __deps.heroPersonalization;')
     .replace(/import\s+\{[\s\S]*?\}\s+from\s+["']\.\/heroValidators["'];?/g,
@@ -127,6 +127,7 @@ async function loadPetCompanionModule() {
         errorSummary: (err) => (err instanceof Error ? { name: err.name, message: err.message } : { message: String(err) }),
         extractRequestIdFromHeaders: (headers) => headers?.['x-request-id'] || 'test-request-id',
         logInfo: () => {},
+        logSecurityEvent: () => {},
         logWarn: () => {},
       },
     },
