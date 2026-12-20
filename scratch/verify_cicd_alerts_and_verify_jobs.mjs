@@ -162,7 +162,7 @@ await check('firebase-functions-deploy.yml has verify job probing /api/gemini/he
   const voiceApi = readFileSync('functions/src/voiceApi.ts', 'utf8');
   assert.match(voiceApi, /app\.get\(\["\/health",\s*"\/api\/gemini\/health"\]/);
   const wf = readFileSync('.github/workflows/firebase-functions-deploy.yml', 'utf8');
-  assert.match(wf, /^\s{2}verify:\n\s{4}needs:\s*deploy\b/m);
+  assert.match(wf, /^\s{2}verify-post-deploy:\n\s{4}needs:\s*deploy\b/m);
   assert.ok(wf.includes('/api/gemini/health'));
   assert.ok(wf.includes('cloudfunctions.net/ledger'));
   assert.ok(wf.includes('UNAUTHENTICATED'));
