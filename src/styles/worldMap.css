@@ -6,6 +6,7 @@
 @source '../views/WorldAdventureMapView.js';
 @source '../views/readAlongPanel.js';
 @source '../components/InteractiveCelebrationOverlay.js';
+@source '../components/PermissionPrimerCard.js';
 @source '../components/PetSkeletalFaceViewer.js';
 @source '../components/LiveRexWidget.js';
 @source '../utils/formFieldHelpers.js';
