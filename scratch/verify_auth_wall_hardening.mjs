@@ -4,6 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { store, KID_AVATARS } from '../src/state/store.js';
 import { firestoreSync } from '../src/services/firestoreSyncService.js';
+import { setCallableForTest } from '../src/services/ledgerClient.js';
 import { firebaseAuth } from '../src/services/firebaseAuthService.js';
 import { renderLandingAuthModal, attachLandingAuthModalListeners } from '../src/components/LandingAuthModal.js';
 import { Sound } from '../src/audio/sfx.js';
@@ -71,6 +72,7 @@ assert(store.state.household.syncCode === initResult.syncCode, 'store.state.hous
 
 console.log('\n--- 3. firestoreSync.joinHousehold requireExisting checks (NOT_FOUND, TIMEOUT, existing 13-char & legacy 9-char) ---');
 const origFetchDoc = firestoreSync._fetchHouseholdDoc;
+setCallableForTest(async () => ({ joined: true, alreadyMember: false, role: 'member' }));
 // joinHousehold clears this device's revocation flag with updateDoc after the lookup. Under Node
 // Firestore points at an unreachable emulator (never the live project), where that write would
 // wait forever, so record it instead.
@@ -155,6 +157,7 @@ assert(store.state.householdSetupStep === 'join', 'store.joinExistingHousehold k
 assert(store.state.household.syncCode === '', 'store.joinExistingHousehold does not overwrite syncCode on failure');
 
 firestoreSync._fetchHouseholdDoc = origFetchDoc;
+setCallableForTest(null);
 firestoreSync._updateDoc = origUpdateDoc;
 if (store.persistentLinkService && origEstablishLink) store.persistentLinkService.establishPersistentLink = origEstablishLink;
 firestoreSync.startSync = origStartSync;
