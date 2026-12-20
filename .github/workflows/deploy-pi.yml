@@ -21,9 +21,27 @@ jobs:
     timeout-minutes: 30
     env:
       XDG_RUNTIME_DIR: /run/user/1000
+      DEPLOY_SHA: ${{ github.sha }}
     steps:
       - name: Pull, build and restart Little Heroes on the Pi
-        run: ~/bin/update-little-heroes.sh main
+        env:
+          SKIP_INSTALL_EXTRAS: "1"
+        run: |
+          set -euo pipefail
+          if [ -x "$HOME/bin/update-little-heroes.sh" ] && grep -q 'DEPLOY_SHA' "$HOME/bin/update-little-heroes.sh"; then
+            "$HOME/bin/update-little-heroes.sh" "$DEPLOY_SHA"
+          else
+            APP_DIR="$HOME/apps/little-heroes"
+            if [ ! -d "$APP_DIR/.git" ]; then
+              git clone -q https://github.com/recklesswarman/Little-Heroes-G.git "$APP_DIR"
+            fi
+            git -C "$APP_DIR" fetch -q origin "$DEPLOY_SHA"
+            TMP_UPDATE="$(mktemp)"
+            trap 'rm -f "$TMP_UPDATE"' EXIT
+            git -C "$APP_DIR" show "${DEPLOY_SHA}:scripts/pi/update-little-heroes.sh" > "$TMP_UPDATE"
+            chmod 0755 "$TMP_UPDATE"
+            bash "$TMP_UPDATE" "$DEPLOY_SHA"
+          fi
       - name: Install the Fridge Display shortcut and Pi extras
         run: bash ~/apps/little-heroes/scripts/pi/install-extras.sh
 
@@ -42,7 +60,9 @@ jobs:
         if: always()
         run: |
           rm -rf screen-checks && mkdir -p screen-checks
-          [ -d ~/apps/screen-checks/pictures ] && cp -r ~/apps/screen-checks/pictures/. screen-checks/ || true
+          if [ -d ~/apps/screen-checks/pictures ]; then
+            cp -R ~/apps/screen-checks/pictures/. screen-checks/ || true
+          fi
           echo "count=$(find screen-checks -name '*.png' | wc -l)" >> "$GITHUB_OUTPUT"
         id: pictures
       - name: Upload before/after pictures
@@ -52,3 +72,35 @@ jobs:
           name: screen-checks
           path: screen-checks
           retention-days: 14
+
+  alert-deploy-failure:
+    needs: deploy
+    if: failure() && github.repository == 'recklesswarman/Little-Heroes-G'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Notify Pi deploy failure via ntfy
+        uses: ./.github/actions/notify-ntfy
+        with:
+          ntfy_url: ${{ secrets.NTFY_URL }}
+          ntfy_topic: ${{ secrets.NTFY_TOPIC }}
+          ntfy_token: ${{ secrets.NTFY_TOKEN }}
+          title: "Pi deploy failed"
+
+  alert-screens-failure:
+    needs: screens
+    if: failure() && github.repository == 'recklesswarman/Little-Heroes-G'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Notify Pi screen check failure via ntfy
+        uses: ./.github/actions/notify-ntfy
+        with:
+          ntfy_url: ${{ secrets.NTFY_URL }}
+          ntfy_topic: ${{ secrets.NTFY_TOPIC }}
+          ntfy_token: ${{ secrets.NTFY_TOKEN }}
+          title: "Pi screen checks failed"

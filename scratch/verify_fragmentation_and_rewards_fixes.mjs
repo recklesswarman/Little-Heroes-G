@@ -95,16 +95,18 @@ console.log('  ✅ PASS: index.html has a build-stamped APP_BUILD_VERSION and ch
 
 const viteCfg = fs.readFileSync('vite.config.js', 'utf8');
 assert(viteCfg.includes('VitePWA(') && viteCfg.includes('cleanupOutdatedCaches: true'), 'vite-plugin-pwa must clean outdated caches');
-assert(viteCfg.includes('clientsClaim: true'), 'generated service worker must claim clients immediately');
-console.log('  ✅ PASS: vite-plugin-pwa purges old caches and claims clients');
+assert(viteCfg.includes("registerType: 'prompt'") && !viteCfg.includes('clientsClaim: true') && !viteCfg.includes('skipWaiting: true'), 'generated service worker must use prompted updates without immediate takeover');
+console.log('  ✅ PASS: vite-plugin-pwa purges old caches and uses prompted updates');
 
 // Test 3: Routing in main.js
 console.log('\n--- Test 3: URL Routing & /teamwork-preview in main.js ---');
 const mainJs = fs.readFileSync('src/main.js', 'utf8');
-assert(mainJs.includes("'/teamwork-preview'"), 'src/main.js must handle /teamwork-preview');
-assert(mainJs.includes("'teamwork-preview'"), 'src/main.js must handle teamwork-preview');
-assert(mainJs.includes("'teamwork_preview'"), 'src/main.js must handle teamwork_preview');
-assert(mainJs.includes("'/little-heroes-g'"), 'src/main.js must handle /little-heroes-g subpath');
+const manifestJs = fs.readFileSync('src/routing/routeManifest.js', 'utf8');
+const routingSrc = `${mainJs}\n${manifestJs}`;
+assert(routingSrc.includes("'/teamwork-preview'"), 'routing must handle /teamwork-preview');
+assert(routingSrc.includes("'teamwork-preview'"), 'routing must handle teamwork-preview');
+assert(routingSrc.includes("'teamwork_preview'"), 'routing must handle teamwork_preview');
+assert(routingSrc.includes("'/little-heroes-g'"), 'routing must handle /little-heroes-g subpath');
 assert(mainJs.includes('isDirectPreview'), 'src/main.js must allow preview routes to bypass auth gate');
 assert(mainJs.includes('_renderAppInternal'), 'src/main.js must wrap renderApp in error boundary');
 console.log('  ✅ PASS: src/main.js handles subpaths, preview auth bypass, and error boundaries');

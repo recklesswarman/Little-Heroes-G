@@ -6,8 +6,63 @@ import { escapeHtml } from '../utils/escapeHtml.js';
 import { Sound } from '../audio/sfx.js';
 import { serverApiUrl, getServerApiBase } from '../services/serverApi.js';
 import { PHET_SIMS, PHET_CREDIT, phetSimUrl } from '../../shared/phetSims.js';
+import { MATH_SIM_STANDARDS, rankMathSims, createEmptyHeroProgress } from '../services/adaptiveMasteryEngine.js';
 
-const lab = { open: '', localIds: [], checked: false };
+export const MATH_LAB_LOAD_TIMEOUT_MS = 10000;
+
+const lab = {
+  open: '',
+  localIds: [],
+  checked: false,
+  loadState: 'idle', // 'idle' | 'loading' | 'loaded' | 'error'
+  heroId: null,
+  retryToken: 0,
+  loadTimer: null
+};
+
+function clearLoadTimer() {
+  if (lab.loadTimer) {
+    clearTimeout(lab.loadTimer);
+    lab.loadTimer = null;
+  }
+}
+
+export function abandonSession() {
+  clearLoadTimer();
+  lab.open = '';
+  lab.loadState = 'idle';
+  lab.heroId = null;
+}
+
+export function resetSession(_reason = 'reset') {
+  abandonSession();
+}
+
+function isBrowserOfflineForSim(simId) {
+  if (lab.localIds.includes(simId)) return false;
+  return typeof navigator !== 'undefined' && navigator.onLine === false;
+}
+
+function startSimLoad(simId, heroId) {
+  clearLoadTimer();
+  lab.open = simId;
+  lab.heroId = heroId || null;
+  lab.retryToken += 1;
+  lab.loadState = isBrowserOfflineForSim(simId) ? 'error' : 'loading';
+}
+
+function renderRexSilhouetteSvg(className = 'w-12 h-12 text-[#34d399]') {
+  return `
+    <svg aria-hidden="true" class="${className}" fill="currentColor" viewBox="0 0 64 64">
+      <path d="M44 12c-5.5 0-10 4.5-10 10v4h-6c-6.6 0-12 5.4-12 12v8h-4c-2.2 0-4 1.8-4 4s1.8 4 4 4h10v-6h6v6h8v-6h6v6h6v-8c0-3.3-1.3-6.3-3.5-8.5C47.8 34.8 50 31.1 50 27v-5c0-5.5-4.5-10-10-10zm-2 9c-1.1 0-2-.9-2-2s.9-2 2-2 2 .9 2 2-.9 2-2 2z"></path>
+    </svg>`;
+}
+
+if (typeof store.onHeroSwitch === 'function') {
+  store.onHeroSwitch(() => {
+    resetSession('hero_switch');
+  });
+}
 
 async function checkLocalSims() {
   if (lab.checked) return;
@@ -24,63 +79,185 @@ async function checkLocalSims() {
   }
 }
 
-/** Kindergarten sims first for a younger kid, the rest after. */
-export function orderedSims(hero) {
-  const young = hero?.gameDifficulty === 'easy';
-  return young ? [...PHET_SIMS].sort((a, b) => Number(b.grade.startsWith('K')) - Number(a.grade.startsWith('K'))) : PHET_SIMS;
+/**
+ * Ranks PhET simulations by lowest or due standard mastery when Auto-Adaptive is enabled,
+ * falling back to static grade ordering when Auto-Adaptive is off.
+ */
+export function orderedSims(hero, options = {}) {
+  const hasId = Boolean(hero && hero.id);
+  const autoAdaptive = options.autoAdaptive !== undefined
+    ? Boolean(options.autoAdaptive)
+    : (hasId ? store.isHeroAutoAdaptive(hero.id) : true);
+  const fallbackDifficulty = hero?.gameDifficulty === 'easy' ? 'easy' : (hero?.gameDifficulty || 'medium');
+  const effectiveDifficulty = options.effectiveDifficulty
+    || (hasId ? store.getEffectiveDifficulty(hero.id, 'math') : fallbackDifficulty);
+  const progress = options.progress
+    || (hasId ? store.getHeroGameProgress(hero.id) : createEmptyHeroProgress());
+  return rankMathSims(PHET_SIMS, progress, effectiveDifficulty, {
+    autoAdaptive,
+    now: options.now
+  });
 }
 
 export function renderMathLabView() {
   const hero = store.getState().selectedHero || {};
+  const activeHeroId = hero?.id || null;
+  if (lab.heroId && activeHeroId && lab.heroId !== activeHeroId) {
+    abandonSession();
+  }
+  const autoAdaptive = store.isHeroAutoAdaptive(hero?.id);
+  const mathTier = store.getEffectiveDifficulty(hero?.id, 'math');
   const sim = PHET_SIMS.find((s) => s.id === lab.open);
   const url = sim ? phetSimUrl(sim.id, { localIds: lab.localIds, base: getServerApiBase() }) : '';
+  const sims = orderedSims(hero);
+  const heroName = hero?.name || 'Hero';
+  const loadState = sim ? (lab.loadState === 'idle' ? 'loading' : lab.loadState) : 'idle';
   return `
-    <div class="p-4 sm:p-6 flex flex-col gap-4" data-math-lab>
-      <div class="flex items-center justify-between gap-3">
-        <div>
-          <h1 class="font-headline text-2xl sm:text-3xl font-black text-white">🧪 Math Lab</h1>
-          <p class="text-sm font-bold text-slate-300">Play with numbers, then race in Rex's Number Dash!</p>
+    <div class="p-4 sm:p-6 flex flex-col gap-4 max-w-[1240px] mx-auto w-full" data-math-lab>
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div class="flex items-center gap-3">
+          <span aria-hidden="true" class="text-2xl sm:text-3xl">🧪</span>
+          <div>
+            <div class="flex flex-wrap items-center gap-2">
+              <h1 class="font-headline text-2xl sm:text-3xl font-black text-white tracking-tight">Math Lab</h1>
+              <span data-math-lab-tier class="text-[10px] font-black uppercase px-2.5 py-0.5 rounded-full border bg-amber-500/15 text-amber-300 border-amber-400/40">
+                MATH TIER: ${escapeHtml(mathTier.toUpperCase())}
+              </span>
+            </div>
+            <p class="text-xs sm:text-sm font-bold text-slate-300">Play with numbers, then race in Rex's Number Dash!</p>
+          </div>
         </div>
-        <button type="button" id="math-lab-back-btn" class="px-4 py-2 rounded-2xl bg-surface-container text-on-surface-variant font-black text-xs min-h-[44px] active:scale-95">${sim ? '← All games' : '← Home'}</button>
+        <div class="flex items-center gap-2.5">
+          <div class="inline-flex items-center gap-2 bg-[#16202e] border border-slate-700/80 rounded-full px-3.5 py-2 text-xs font-semibold text-slate-200" data-math-lab-hero-pill>
+            <span aria-hidden="true" class="w-2.5 h-2.5 rounded-full bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.7)]"></span>
+            <span>Playing as ${escapeHtml(heroName)}</span>
+          </div>
+          <button type="button" id="math-lab-back-btn" class="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#16202e] hover:bg-[#1c283a] border border-slate-700/80 text-slate-200 font-semibold text-xs min-h-[44px] active:scale-95 transition-colors cursor-pointer">${sim ? '← All games' : '← Home'}</button>
+        </div>
       </div>
       ${sim ? `
-      <div class="rounded-3xl overflow-hidden border-3 border-[#34d399]/60 bg-black" style="height:min(75vh,720px)">
-        <iframe src="${escapeHtml(url)}" title="${escapeHtml(sim.title)}" class="w-full h-full" allow="fullscreen" referrerpolicy="no-referrer" data-math-lab-frame></iframe>
-      </div>` : `
+      <section class="relative rounded-2xl sm:rounded-3xl overflow-hidden border-2 border-[#34d399] bg-[#0b1f3a] shadow-2xl flex items-center justify-center" style="height:min(75vh,720px);min-height:420px" data-math-lab-stage data-load-state="${loadState}">
+        ${loadState === 'error' ? `
+        <div class="w-full max-w-lg mx-4 bg-[#0f294a]/95 border border-[#00d2ff]/30 rounded-3xl p-8 md:p-10 flex flex-col items-center text-center shadow-xl" role="alert" aria-live="polite" data-math-lab-error>
+          <div class="w-20 h-20 rounded-2xl bg-[#34d399]/15 border border-[#34d399]/40 flex items-center justify-center mb-6">
+            ${renderRexSilhouetteSvg('w-12 h-12 text-[#34d399]')}
+          </div>
+          <h2 class="font-headline text-2xl md:text-3xl font-extrabold text-white tracking-tight mb-3">${escapeHtml(sim.title)} couldn't load</h2>
+          <p class="text-sm md:text-base text-slate-300 max-w-md mb-8 leading-relaxed">Check the internet connection or jump into an offline math race.</p>
+          <div class="flex flex-col sm:flex-row items-center justify-center gap-4 w-full">
+            <button type="button" id="math-lab-retry-btn" data-math-lab-retry class="w-full sm:w-auto px-7 py-3.5 rounded-full bg-[#34d399] hover:bg-[#6ee7b7] text-slate-950 font-bold text-sm min-h-[44px] transition-colors shadow-lg shadow-[#34d399]/20 active:scale-95 cursor-pointer">Try again</button>
+            <button type="button" id="math-lab-dash-btn" data-math-lab-dash class="w-full sm:w-auto px-7 py-3.5 rounded-full bg-transparent hover:bg-[#00d2ff]/10 border-2 border-[#00d2ff] text-[#38bdf8] font-bold text-sm min-h-[44px] transition-colors active:scale-95 cursor-pointer">Race in Number Dash</button>
+          </div>
+        </div>` : `
+        <iframe src="${escapeHtml(url)}" title="${escapeHtml(sim.title)}" class="w-full h-full transition-opacity duration-200 ${loadState === 'loaded' ? 'opacity-100' : 'opacity-0'}" allow="fullscreen" referrerpolicy="no-referrer" data-math-lab-frame data-retry-token="${lab.retryToken}"></iframe>
+        ${loadState === 'loading' ? `
+        <div class="absolute inset-0 flex flex-col items-center justify-center gap-4 p-6 text-center bg-[#0b1f3a]" role="status" aria-live="polite" aria-busy="true" data-math-lab-loading>
+          <div class="w-16 h-16 rounded-2xl bg-[#34d399]/15 border border-[#34d399]/40 flex items-center justify-center animate-bounce">
+            ${renderRexSilhouetteSvg('w-10 h-10 text-[#34d399]')}
+          </div>
+          <p class="font-headline text-lg font-extrabold text-white">Opening ${escapeHtml(sim.title)}…</p>
+          <p class="text-xs font-semibold text-slate-300">Getting the number lab ready for ${escapeHtml(heroName)}.</p>
+          <div class="w-36 h-1.5 rounded-full bg-slate-800 overflow-hidden">
+            <div class="h-full w-full bg-linear-to-r from-[#00d2ff] to-[#34d399] animate-pulse"></div>
+          </div>
+        </div>` : ''}`}
+      </section>` : `
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-        ${orderedSims(hero).map((s) => `
-        <button type="button" data-math-lab-sim="${s.id}" class="rounded-3xl p-4 bg-[#0f2334] border-2 border-[#34d399]/50 text-left flex items-center gap-3 min-h-[84px] active:scale-[0.98] transition-transform">
+        ${sims.map((s) => `
+        <button type="button" data-math-lab-sim="${s.id}" ${s._recommended ? 'data-math-lab-recommended="true"' : ''} class="rounded-3xl p-4 bg-[#0f2334] border-2 ${s._recommended ? 'border-[#34d399] shadow-[0_0_20px_-6px_rgba(52,211,153,0.45)]' : 'border-[#34d399]/40'} text-left flex items-center gap-3 min-h-[84px] active:scale-[0.98] transition-transform cursor-pointer">
           <span class="text-4xl" aria-hidden="true">${s.emoji}</span>
-          <span class="flex-1">
-            <span class="kid-read block font-headline text-lg font-black text-white">${escapeHtml(s.title)}</span>
-            <span class="block text-xs font-bold text-slate-300">${escapeHtml(s.blurb)}</span>
+          <span class="flex-1 min-w-0">
+            <span class="flex flex-wrap items-center gap-2">
+              <span class="kid-read font-headline text-lg font-black text-white">${escapeHtml(s.title)}</span>
+              ${s._recommended && autoAdaptive ? `<span class="text-[10px] font-black uppercase text-[#052e16] bg-[#34d399] px-2 py-0.5 rounded-full">Recommended</span>` : ''}
+              ${s._isDue && autoAdaptive ? `<span class="text-[10px] font-black uppercase text-amber-300 bg-amber-500/15 border border-amber-400/40 px-2 py-0.5 rounded-full">Due Review</span>` : ''}
+            </span>
+            <span class="block text-xs font-bold text-slate-300 mt-0.5">${escapeHtml(s.blurb)}</span>
+            ${s._focusStandard ? `<span class="block text-[10px] font-bold text-cyan-300 mt-1">Focus: ${escapeHtml(s._focusStandard)}</span>` : ''}
           </span>
-          <span class="text-[10px] font-black text-[#34d399] bg-[#34d399]/15 px-2 py-0.5 rounded-full">${escapeHtml(s.grade)}</span>
+          <span class="text-[10px] font-black text-[#34d399] bg-[#34d399]/15 px-2 py-0.5 rounded-full shrink-0">${escapeHtml(s.grade)}</span>
         </button>`).join('')}
       </div>
-      <button type="button" id="math-lab-dash-btn" class="self-start px-4 py-3 rounded-2xl bg-[#34d399] text-slate-950 font-black text-sm min-h-[48px] active:scale-95">⚡ Race in Number Dash</button>`}
+      <button type="button" id="math-lab-dash-btn" data-math-lab-dash class="self-start px-4 py-3 rounded-2xl bg-[#34d399] text-slate-950 font-black text-sm min-h-[48px] active:scale-95 cursor-pointer">⚡ Race in Number Dash</button>`}
       <p class="text-[10px] font-bold text-slate-400">Games: ${escapeHtml(PHET_CREDIT)}.${lab.localIds.length ? ' Playing from the family computer.' : ''}</p>
     </div>`;
 }
 
 export function attachMathLabListeners() {
   checkLocalSims();
+  const hero = store.getState().selectedHero || {};
+
   document.getElementById('math-lab-back-btn')?.addEventListener('click', () => {
     Sound.click();
     if (lab.open) {
-      lab.open = '';
+      abandonSession();
       store.notify();
     } else {
       store.navigate('dashboard');
     }
   });
+
   document.querySelectorAll('[data-math-lab-sim]').forEach((btn) => btn.addEventListener('click', () => {
     Sound.bloop();
-    lab.open = btn.getAttribute('data-math-lab-sim');
+    const simId = btn.getAttribute('data-math-lab-sim');
+    startSimLoad(simId, hero?.id || null);
+    store.recordPracticeExposure({
+      skillKeys: MATH_SIM_STANDARDS[simId] || ['K.CC.B.5'],
+      kind: 'math_sim',
+      itemId: simId
+    });
     store.notify();
   }));
+
+  document.getElementById('math-lab-retry-btn')?.addEventListener('click', () => {
+    if (!lab.open) return;
+    Sound.click();
+    startSimLoad(lab.open, hero?.id || null);
+    store.notify();
+  });
+
   document.getElementById('math-lab-dash-btn')?.addEventListener('click', () => {
     Sound.bloop();
+    abandonSession();
     store.navigate('world_map', { gameId: 'rex_number_dash' });
   });
+
+  if (lab.open && lab.loadState === 'loading') {
+    const frame = document.querySelector('[data-math-lab-frame]');
+    const currentSimId = lab.open;
+    const currentToken = lab.retryToken;
+    const isCurrentLoad = () => lab.open === currentSimId && lab.retryToken === currentToken && lab.loadState === 'loading';
+
+    clearLoadTimer();
+    lab.loadTimer = setTimeout(() => {
+      lab.loadTimer = null;
+      if (!isCurrentLoad()) return;
+      lab.loadState = 'error';
+      store.notify();
+    }, MATH_LAB_LOAD_TIMEOUT_MS);
+
+    if (frame) {
+      frame.addEventListener('load', () => {
+        if (!isCurrentLoad()) return;
+        clearLoadTimer();
+        lab.loadState = 'loaded';
+        frame.classList?.remove?.('opacity-0');
+        frame.classList?.add?.('opacity-100');
+        const loadingEl = document.querySelector('[data-math-lab-loading]');
+        if (loadingEl && typeof loadingEl.remove === 'function') {
+          loadingEl.remove();
+        }
+        const stageEl = document.querySelector('[data-math-lab-stage]');
+        if (stageEl && typeof stageEl.setAttribute === 'function') {
+          stageEl.setAttribute('data-load-state', 'loaded');
+        }
+      });
+      frame.addEventListener('error', () => {
+        if (!isCurrentLoad()) return;
+        clearLoadTimer();
+        lab.loadState = 'error';
+        store.notify();
+      });
+    }
+  }
 }

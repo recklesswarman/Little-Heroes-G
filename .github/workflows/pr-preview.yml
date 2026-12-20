@@ -1,0 +1,136 @@
+name: PR Preview Deploy
+
+# Opt-in, auto-expiring preview links for pull requests.
+#
+# A pull request gets a Firebase Hosting preview channel (on the SAME
+# project/site used by firebase-hosting-deploy.yml) only when it carries the
+# "preview" label. Firebase allows at most 50 preview channels per site, and
+# the bot opens far more pull requests than that, so previewing every pull
+# request ran out of channels and failed with "channel quota reached".
+#
+# - Add the "preview" label to a pull request: its preview is built and
+#   deployed, and redeployed on every new push while the label stays on.
+# - Remove the label, or merge/close the pull request: its preview channel
+#   is deleted straight away, freeing the slot.
+# - Channels also expire on their own after 3 days.
+#
+# This build is the REAL app (vite build), served at the preview URL's own
+# root, and deployed with firebase.preview.json swapped in for firebase.json --
+# that alternate config drops the production "/" -> App Hosting redirect
+# (which would otherwise just bounce every preview straight to the live site)
+# but keeps the same SPA rewrite / cache headers / API rewrites as production.
+# firebase.json itself is never modified; the swap only happens inside this
+# ephemeral checkout.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled, closed]
+
+permissions:
+  contents: read
+
+env:
+  FIREBASE_PROJECT: little-heroes-quest-8842
+
+jobs:
+  preview:
+    # Runs for same-repo pull requests that carry the label: on new pushes,
+    # on reopen, and when the label itself is added. Any other label change
+    # is ignored so it doesn't redeploy (or cancel) a preview for nothing.
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.action != 'closed' &&
+      github.event.action != 'unlabeled' &&
+      contains(github.event.pull_request.labels.*.name, 'preview') &&
+      (github.event.action != 'labeled' || github.event.label.name == 'preview')
+    concurrency:
+      group: "pr-preview-${{ github.event.pull_request.number }}"
+      cancel-in-progress: true
+    permissions:
+      checks: write
+      contents: read
+      pull-requests: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: "npm"
+      - name: Install dependencies
+        run: npm ci
+      - name: Lint
+        run: npm run lint
+      - name: Build app (served at preview URL root, not the GitHub Pages base path)
+        env:
+          VITE_BASE_PATH: "/"
+        run: npm run build
+      - name: Use preview hosting config (drops the prod redirect-to-canonical rule)
+        run: cp firebase.preview.json firebase.json
+      - name: Deploy preview channel
+        id: deploy_preview
+        uses: FirebaseExtended/action-hosting-deploy@29553fc0f0df023a63adbadd02d89f8e4011932a # v0.12.0
+        with:
+          repoToken: "${{ secrets.GITHUB_TOKEN }}"
+          firebaseServiceAccount: "${{ secrets.FIREBASE_SERVICE_ACCOUNT }}"
+          projectId: little-heroes-quest-8842
+          expires: 3d
+      - name: Verify preview URL returns HTTP 200
+        env:
+          PREVIEW_URL: ${{ steps.deploy_preview.outputs.details_url }}
+        run: |
+          if [ -z "$PREVIEW_URL" ]; then
+            echo "::error::Preview channel URL output (details_url) is empty."
+            exit 1
+          fi
+          sleep 5
+          STATUS_CODE=$(curl -sS -L --max-time 20 --retry 3 --retry-delay 5 --retry-connrefused -o /dev/null -w '%{http_code}' "$PREVIEW_URL")
+          echo "Preview URL ${PREVIEW_URL} returned HTTP ${STATUS_CODE}"
+          if [ "$STATUS_CODE" != "200" ]; then
+            echo "::error::Preview URL check failed (expected HTTP 200, got ${STATUS_CODE})"
+            exit 1
+          fi
+
+  cleanup:
+    # Deletes this pull request's preview channel when a labeled pull request is
+    # merged or closed, or when the "preview" label is taken off.
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      ((github.event.action == 'closed' && contains(github.event.pull_request.labels.*.name, 'preview')) ||
+       (github.event.action == 'unlabeled' && github.event.label.name == 'preview'))
+    concurrency:
+      group: "pr-preview-${{ github.event.pull_request.number }}"
+      cancel-in-progress: false
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Authenticate to Google Cloud
+        id: auth
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        with:
+          credentials_json: "${{ secrets.FIREBASE_SERVICE_ACCOUNT }}"
+          token_format: access_token
+      - name: Delete this pull request's preview channel
+        env:
+          ACCESS_TOKEN: ${{ steps.auth.outputs.access_token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          api="https://firebasehosting.googleapis.com/v1beta1/sites/${FIREBASE_PROJECT}/channels"
+          # Channel ids look like "pr<number>-<branch>"; the trailing dash
+          # keeps pr21 from matching pr215.
+          channels=$(curl -fsS -H "Authorization: Bearer ${ACCESS_TOKEN}" "${api}?pageSize=100" \
+            | jq -r --arg prefix "pr${PR_NUMBER}-" '.channels[]?.name | select((split("/") | last) | startswith($prefix))')
+          if [ -z "${channels}" ]; then
+            echo "No preview channel for pull request #${PR_NUMBER}; nothing to delete."
+            exit 0
+          fi
+          for name in ${channels}; do
+            echo "Deleting preview channel ${name##*/}"
+            curl -fsS -X DELETE -H "Authorization: Bearer ${ACCESS_TOKEN}" \
+              "https://firebasehosting.googleapis.com/v1beta1/${name}" > /dev/null
+          done

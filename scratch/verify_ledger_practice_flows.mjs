@@ -10,6 +10,7 @@
  *
  * Run inside `firebase emulators:exec --only firestore`.
  */
+import './_require_firestore_emulator.mjs'; // must stay first: refuses to run outside the emulator
 import './setup_mock_env.js';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
@@ -76,6 +77,8 @@ async function run() {
   const messages = [];
   const realShow = store.showReward.bind(store);
   store.showReward = (title, msg, ...rest) => { messages.push(`${title}: ${msg}`); try { return realShow(title, msg, ...rest); } catch { return undefined; } };
+  const realShowNotice = store.showNotice.bind(store);
+  store.showNotice = (opts = {}) => { messages.push(`${opts.title || ''}: ${opts.message || ''}`); try { return realShowNotice(opts); } catch { return undefined; } };
 
   const wallet = async () => (await hRef.collection('wallets').doc('hero_k').get()).data();
   const sync = async () => {

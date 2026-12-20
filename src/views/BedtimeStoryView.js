@@ -12,17 +12,20 @@ import { Sound } from '../audio/sfx.js';
 import { wrapTappableWords, attachWordHelper } from '../services/wordHelperService.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
-import { renderToggleButton } from '../utils/ariaControls.js';
+import { renderToggleButton, renderToggleGroup, renderTimingControls, syncTimingControls, announceStatus } from '../utils/ariaControls.js';
 import { renderFormField } from '../utils/formFieldHelpers.js';
 
-import { BEDTIME_REALMS, BEDTIME_MORALS, CONSTELLATION_STICKERS, getBedtimeRealm } from '../data/bedtimeStoryData.js';
+import { BEDTIME_REALMS, BEDTIME_MORALS, CONSTELLATION_STICKERS, getBedtimeRealm, generateFallbackSvg } from '../data/bedtimeStoryData.js';
 import { bedtimeStoryService, resolveBedtimeNarratorPetId, buildTodayAdventureChips } from '../services/bedtimeStoryService.js';
+import { domainSyncService } from '../services/domainSyncService.js';
 import { bedtimeIllustrationService } from '../services/bedtimeIllustrationService.js';
 import { noteBedtimeStarted } from '../services/netGuardClient.js';
 import { stopCompanionAudio, prefetchCompanionAudio, unlockVoiceAudio } from '../services/voiceService.js';
 import { speakStoryChapter, stopStoryAudio, prepareStoryAudio, matchSpokenWord } from '../services/storyAudioService.js';
 import { checkCharacterSheet, getSheetCheck, sheetRefreshAdvice, dismissSheetAdvice, ensureCharacterSheet } from '../services/characterSheetService.js';
 import { heroSheetLook, storyPetName } from '../services/storySheetLook.js';
+import { renderIcon, renderIconButton } from '../utils/icon.js';
+import { getScrollBehavior } from '../utils/reducedMotion.js';
 
 // The "story look needs a redraw" banner on the hub (its Draw button's state).
 const sheetRefresh = { drawing: false, failed: false };
@@ -80,6 +83,8 @@ function renderStoryBlocks(act) {
 let activeViewMode = 'sanctuary'; // 'sanctuary' | 'story' | 'bookshelf'
 let isMicListening = false;
 let isGeneratingScene = false;
+let storyError = null;
+let storyRequestGeneration = 0;
 let readingSavedStory = null;
 let currentSavedActIndex = 0;
 let autoAdvanceSeconds = 3;
@@ -87,6 +92,48 @@ let autoAdvanceActive = false;
 let selectedRealmId = 'space';
 let activeBookshelfFilter = 'all'; // 'all' | 'favorites'
 const deselectedAdventureChips = new Set();
+
+function resetBedtimeViewState() {
+  storyRequestGeneration++;
+  isGeneratingScene = false;
+  storyError = null;
+  autoAdvanceActive = false;
+  readingSavedStory = null;
+}
+
+if (typeof store.onHeroSwitch === 'function') {
+  store.onHeroSwitch(() => {
+    resetBedtimeViewState();
+    activeViewMode = 'sanctuary';
+    isMicListening = false;
+    currentSavedActIndex = 0;
+  });
+}
+
+function renderStoryRecoveryBanner(error) {
+  if (!error) return '';
+  const message = escapeHtml(error.message || 'Rex paused while painting the next page. Try again or return to the Sanctuary.');
+  return `
+      <section id="story-error-banner" role="alert" class="bg-[#0f2334] rounded-2xl border-2 border-[#ffb961]/50 px-4 py-3.5 sm:px-5 sm:py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 shadow-lg animate-fade-in">
+        <div class="flex items-center gap-3 min-w-0">
+          <div class="w-10 h-10 rounded-xl bg-[#ffb961]/15 border border-[#ffb961]/30 flex items-center justify-center text-[#ffb961] shrink-0" aria-hidden="true">
+            ${renderIcon('lightbulb', { className: 'text-xl' })}
+          </div>
+          <p class="font-body text-xs sm:text-sm text-slate-100 font-semibold leading-relaxed">
+            ${message}
+          </p>
+        </div>
+        <div class="flex items-center gap-2.5 shrink-0">
+          <button type="button" id="story-error-retry-btn" class="px-4 py-2.5 min-h-[44px] rounded-xl bg-[#ffb961] hover:bg-[#ffc982] text-black font-headline font-black text-xs sm:text-sm active:scale-95 transition-all cursor-pointer">
+            Try Again
+          </button>
+          <button type="button" id="story-error-back-btn" class="px-4 py-2.5 min-h-[44px] rounded-xl bg-[#09141e] hover:bg-[#1a3850] text-slate-100 border border-surface-container-highest font-headline font-black text-xs sm:text-sm active:scale-95 transition-all cursor-pointer">
+            Back to Sanctuary
+          </button>
+        </div>
+      </section>
+  `;
+}
 
 function adventureChipStateKey(heroId, chipId) {
   const dayKey = typeof store.householdDayKey === 'function' ? store.householdDayKey() : '';
@@ -98,6 +145,38 @@ function getSelectedAdventureChips(heroId) {
   return chips.filter(chip => !deselectedAdventureChips.has(adventureChipStateKey(heroId, chip.id)));
 }
 
+// Story sessions and saved stories come back from the cloud-synced household
+// document, so chapter numbers can arrive as strings or junk. Coerce them to
+// finite numbers before they reach text or array indexes.
+function safeNumber(value, fallback = 0) {
+  const n = Number(value);
+  return Number.isFinite(n) ? n : fallback;
+}
+
+/**
+ * Render a chapter's fallback art without ever injecting the stored svgArt string.
+ * A safe image URL (such as a data:image/svg+xml URL) is shown as an image element. Inline SVG
+ * markup, which is what the story engine stores, is redrawn here from the trusted local
+ * generator for the story's realm and chapter, so the tap-to-chime stars keep working.
+ */
+function renderSafeSvgFallback(svgArt, altText, placeholderHtml = '', { realmId, chapterNumber } = {}) {
+  const safeSvgSrc = safeImageUrl(svgArt);
+  if (safeSvgSrc) {
+    return `<img src="${escapeHtml(safeSvgSrc)}" alt="${escapeHtml(altText || 'Bedtime Illustration')}" class="w-full h-full object-contain select-none pointer-events-none" />`;
+  }
+  if (typeof svgArt === 'string' && svgArt.trim()) {
+    return generateFallbackSvg(realmId, Math.max(1, Math.floor(safeNumber(chapterNumber, 1))), '');
+  }
+  return placeholderHtml;
+}
+
+/** A saved story's chapter list, or [] when synced data holds something other than an array. */
+function savedStoryChapters(story) {
+  if (Array.isArray(story?.acts)) return story.acts;
+  if (Array.isArray(story?.chapters)) return story.chapters;
+  return [];
+}
+
 /**
  * Helper to render Kid Hero Avatar with active Pet Companion badge overlay
  * Safely guards against image URL vs emoji strings, preventing raw token spillage
@@ -107,8 +186,10 @@ function renderHeroWithPetBadge(hero, pet) {
   const heroName = escapeHtml(hero?.name || 'Hero');
   
   const petAvatar = pet?.avatar || pet?.image || `assets/pets/${pet?.key || 'rex'}.webp`;
-  const petEmoji = escapeHtml(pet?.emoji || '🦖');
+  const rawPetEmoji = pet?.emoji || '🦖';
+  const petEmoji = escapeHtml(rawPetEmoji);
   const isPetImg = typeof petAvatar === 'string' && (petAvatar.startsWith('http') || petAvatar.startsWith('data:') || petAvatar.startsWith('assets/') || petAvatar.includes('/'));
+  const safePetAvatar = isPetImg ? safeImageUrl(petAvatar) : '';
 
   return `
     <div class="relative w-14 h-14 sm:w-18 sm:h-18 shrink-0">
@@ -123,8 +204,8 @@ function renderHeroWithPetBadge(hero, pet) {
       </div>
       <!-- Active Pet Companion Badge Overlay -->
       <div class="absolute -bottom-1 -right-1 sm:bottom-0 sm:right-0 w-7 h-7 sm:w-8 sm:h-8 rounded-xl bg-[#09141e] border-2 border-[#ffb961] p-0.5 flex items-center justify-center shadow-lg overflow-hidden" title="${escapeHtml(pet?.name || 'Companion')}">
-        ${isPetImg 
-          ? `<img src="${escapeHtml(safeImageUrl(petAvatar))}" alt="${escapeHtml(pet?.name || 'Companion')}" class="w-full h-full object-contain select-none pointer-events-none" onerror="this.onerror=null; this.parentElement.innerHTML='<span class=\\'text-xs sm:text-sm select-none\\'>${petEmoji}</span>';" />`
+        ${safePetAvatar
+          ? `<img src="${escapeHtml(safePetAvatar)}" alt="${escapeHtml(pet?.name || 'Companion')}" data-pet-badge-img="true" data-pet-fallback-emoji="${petEmoji}" class="w-full h-full object-contain select-none pointer-events-none" />`
           : `<span class="text-xs sm:text-sm select-none">${petEmoji}</span>`
         }
       </div>
@@ -136,8 +217,9 @@ export function renderBedtimeStoryView() {
   const hero = store.getState().selectedHero;
   const petId = String(hero.activePetId || '1');
   const pet = (store.getState().pets || []).find(p => String(p.id) === petId) || { name: 'Rex the Dino', avatar: '🦖' };
-  const library = store.getBedtimeStoryLibrary();
-  const session = bedtimeStoryService.getActiveSession();
+  const library = store.getBedtimeStoryLibrary(hero?.id);
+  const rawSession = bedtimeStoryService.getActiveSession();
+  const session = rawSession && (!rawSession.heroId || !hero?.id || rawSession.heroId === hero.id) ? rawSession : null;
   const mapState = store.getWorldAdventureMapState();
   const isLullabyOn = Boolean(mapState.bedtimeLullabyActive);
   const sanctuary = store.getBedtimeSanctuaryState();
@@ -156,9 +238,7 @@ export function renderBedtimeStoryView() {
       <!-- TOP NIGHT-MODE HEADER -->
       <header class="relative z-10 bg-[#09141e]/90 backdrop-blur-md border-b-2 border-surface-container-highest px-3 py-2.5 sm:px-6 sm:py-3 flex items-center justify-between gap-2">
         <div class="flex items-center gap-2 sm:gap-3 min-w-0">
-          <button id="bedtime-back-btn" class="w-9 h-9 sm:w-10 sm:h-10 rounded-2xl bg-[#0f2334] hover:bg-[#1a3850] text-slate-300 hover:text-white flex items-center justify-center border border-surface-container-highest active:scale-95 transition-all shrink-0" title="Back">
-            <span class="material-symbols-outlined text-lg sm:text-xl">arrow_back</span>
-          </button>
+          ${renderIconButton({ icon: 'arrow_back', label: 'Back', id: 'bedtime-back-btn', className: 'w-9 h-9 sm:w-10 sm:h-10 rounded-2xl bg-[#0f2334] hover:bg-[#1a3850] text-slate-300 hover:text-white flex items-center justify-center border border-surface-container-highest active:scale-95 transition-all shrink-0', title: 'Back', iconClass: 'text-lg sm:text-xl' })}
           <div class="flex items-center gap-1.5 sm:gap-2 min-w-0">
             <span class="text-xl sm:text-2xl shrink-0">🌙</span>
             <div class="min-w-0">
@@ -168,7 +248,7 @@ export function renderBedtimeStoryView() {
               <p class="text-[10px] sm:text-[11px] font-bold text-slate-300 flex items-center gap-1 sm:gap-1.5 truncate">
                 <span class="w-1.5 h-1.5 sm:w-2 sm:h-2 rounded-full bg-[#00d2d3] animate-pulse shrink-0"></span>
                 <span class="truncate max-w-[110px] sm:max-w-none">Companion: ${escapeHtml(pet.name)}</span>
-                <span class="text-slate-500 hidden xs:inline">•</span>
+                <span class="text-muted-accessible hidden xs:inline">•</span>
                 <span class="text-[#ffb961] hidden xs:inline">Sanctuary</span>
               </p>
             </div>
@@ -185,7 +265,7 @@ export function renderBedtimeStoryView() {
               isLullabyOn ? 'bg-[#00d2d3]/20 text-[#00d2d3] border-[#00d2d3]/40 animate-pulse' : 'bg-[#0f2334] text-slate-400'
             }`,
             content: `
-            <span class="material-symbols-outlined text-sm">music_note</span>
+            ${renderIcon('music_note', { className: 'text-sm' })}
             <span class="hidden md:inline">${isLullabyOn ? 'Lullaby Playing' : 'Play Lullaby'}</span>
           `
           })}
@@ -199,7 +279,7 @@ export function renderBedtimeStoryView() {
               activeViewMode === 'bookshelf' ? 'bg-[#ffb961] text-black' : 'bg-[#0f2334] text-[#ffb961] hover:bg-[#1a3850]'
             } border border-surface-container-highest text-xs font-black flex items-center gap-1.5 active:scale-95 transition-all shrink-0`,
             content: `
-            <span class="material-symbols-outlined text-sm">auto_stories</span>
+            ${renderIcon('auto_stories', { className: 'text-sm' })}
             <span class="hidden sm:inline">Bookshelf (${library.length})</span>
             <span class="sm:hidden font-black">${library.length}</span>
           `
@@ -208,7 +288,7 @@ export function renderBedtimeStoryView() {
       </header>
 
       <!-- MAIN CONTENT VIEW ROUTING (Optimized for Phones & Tablets: pb-32 to clear fixed bottom navigation) -->
-      <main class="relative z-10 flex-1 max-w-5xl w-full mx-auto px-3 sm:px-6 py-4 sm:py-6 pb-32 sm:pb-36 flex flex-col justify-start">
+      <section aria-label="Bedtime Story Content" class="relative z-10 flex-1 max-w-5xl w-full mx-auto px-3 sm:px-6 py-4 sm:py-6 pb-32 sm:pb-36 flex flex-col justify-start">
         ${activeViewMode === 'sanctuary' ? renderSanctuaryHub(library, sanctuary, hero, pet, availableMorals) : ''}
         ${activeViewMode === 'story' ? renderStoryStage(session, pet, hero) : ''}
         ${activeViewMode === 'bookshelf' ? renderBookshelfLibrary(library) : ''}
@@ -221,10 +301,10 @@ export function renderBedtimeStoryView() {
           </span>
           <button id="footer-goto-map-btn" class="text-[#00d2d3] hover:underline flex items-center gap-1 text-[11px] font-black cursor-pointer active:scale-95 transition-all">
             <span>World Map</span>
-            <span class="material-symbols-outlined text-sm">arrow_forward</span>
+            ${renderIcon('arrow_forward', { className: 'text-sm' })}
           </button>
         </div>
-      </main>
+      </section>
 
     </div>
   `;
@@ -240,9 +320,7 @@ function renderSanctuaryHub(library, sanctuary, hero, pet, availableMorals) {
   const isTeethDone = Boolean(
     hero.dentalHabits?.bedtimeBrushDate === today ||
     store.state.lastBrushedEvening === today ||
-    store.getTaskCompletionsToday('brush_teeth_pm', hero.id).length > 0 ||
     store.getTaskCompletionsToday('bedtime_brush', hero.id).length > 0 ||
-    store.getTaskCompletionsToday('wp_night_teeth', hero.id).length > 0 ||
     hero.taskForest?.some(t => (t.id === 'teeth' || t.id === 'bedtime_brush' || t.id === 'brush_teeth_pm') && t.completed)
   );
   const narrationMode = sanctuary.narrationMode || 'rex';
@@ -274,13 +352,13 @@ function renderSanctuaryHub(library, sanctuary, hero, pet, availableMorals) {
         <div class="flex flex-col sm:flex-row gap-2 w-full sm:w-auto shrink-0">
         <!-- Picture Book Library (StoryWeaver, CC BY 4.0) -->
         <button id="hub-open-picture-books-btn" class="w-full sm:w-auto px-4 py-2.5 rounded-2xl bg-surface-container-lowest hover:bg-[#0c1f2d] border border-surface-container-highest text-[#00d2d3] font-headline font-black text-xs flex items-center justify-center gap-2 active:scale-95 transition-all shrink-0 min-h-[44px]">
-          <span class="material-symbols-outlined text-base">local_library</span>
+          ${renderIcon('local_library', { className: 'text-base' })}
           <span>Picture Books</span>
         </button>
 
         <!-- Bookshelf Preview Pill -->
         <button id="hub-open-bookshelf-btn" class="w-full sm:w-auto px-4 py-2.5 rounded-2xl bg-surface-container-lowest hover:bg-[#0c1f2d] border border-surface-container-highest text-[#ffb961] font-headline font-black text-xs flex items-center justify-center gap-2 active:scale-95 transition-all shrink-0 min-h-[44px]">
-          <span class="material-symbols-outlined text-base">auto_stories</span>
+          ${renderIcon('auto_stories', { className: 'text-base' })}
           <span>Bookshelf (${library.length} Stories)</span>
         </button>
         </div>
@@ -307,14 +385,14 @@ function renderSanctuaryHub(library, sanctuary, hero, pet, availableMorals) {
           <div>
             <div class="flex items-center gap-1.5">
               <h3 class="font-headline font-black text-sm text-white">Evening Toothbrush</h3>
-              <span class="material-symbols-outlined text-xs text-[#ffb961]">swords</span>
+              ${renderIcon('swords', { className: 'text-xs text-[#ffb961]' })}
             </div>
             <p class="text-[11px] text-slate-300 mt-0.5 font-medium">Sugar Fortress Night Showdown (2-Min Routine)</p>
           </div>
           <button id="step-launch-toothbrush-btn" class="w-full py-2.5 sm:py-2 min-h-[44px] rounded-xl ${
             isTeethDone ? 'bg-[#0f2334] text-slate-300 hover:text-white' : 'bg-linear-to-r from-amber-500 to-red-500 text-white font-black shadow-[0_4px_0_0_#78350f]'
           } font-headline text-xs flex items-center justify-center gap-1.5 active:scale-95 transition-all cursor-pointer">
-            <span class="material-symbols-outlined text-sm">${isTeethDone ? 'check_circle' : 'swords'}</span>
+            ${renderIcon(isTeethDone ? 'check_circle' : 'swords', { className: 'text-sm' })}
             <span>${isTeethDone ? 'Brushed Clean ✨' : 'Start 2-Min Routine'}</span>
           </button>
         </div>
@@ -336,7 +414,7 @@ function renderSanctuaryHub(library, sanctuary, hero, pet, availableMorals) {
           <button id="step-complete-pajamas-btn" class="w-full py-2.5 sm:py-2 min-h-[44px] rounded-xl ${
             isPajamasDone ? 'bg-[#0f2334] text-slate-300' : 'bg-[#00d2d3] text-black font-black'
           } font-headline text-xs flex items-center justify-center gap-1 active:scale-95 transition-all">
-            <span class="material-symbols-outlined text-sm">${isPajamasDone ? 'verified' : 'touch_app'}</span>
+            ${renderIcon(isPajamasDone ? 'verified' : 'touch_app', { className: 'text-sm' })}
             <span>${isPajamasDone ? 'Pajamas On (+15 🪙)' : 'Tidy & Put on Pajamas (+15 🪙)'}</span>
           </button>
         </div>
@@ -377,20 +455,28 @@ function renderSanctuaryHub(library, sanctuary, hero, pet, availableMorals) {
           </div>
 
           <!-- Dual Narration Toggle -->
-          <div class="flex items-center gap-1.5 bg-surface-container-lowest p-1.5 rounded-2xl border border-surface-container-highest self-start sm:self-auto flex-wrap">
-            <button id="toggle-narration-rex" class="px-3 py-1.5 rounded-xl text-xs font-headline font-black flex items-center gap-1.5 transition-all min-h-[36px] ${
-              narrationMode === 'rex' ? 'bg-[#00d2d3] text-black' : 'text-slate-400 hover:text-white'
-            }">
-              <span>🦖</span>
-              <span>Rex Narrates</span>
-            </button>
-            <button id="toggle-narration-parent" class="px-3 py-1.5 rounded-xl text-xs font-headline font-black flex items-center gap-1.5 transition-all min-h-[36px] ${
-              narrationMode === 'parent' ? 'bg-[#ffb961] text-black' : 'text-slate-400 hover:text-white'
-            }">
-              <span>📖</span>
-              <span>Parent Read Aloud</span>
-            </button>
-          </div>
+          ${renderToggleGroup({
+            ariaLabel: 'Story narration mode',
+            className: 'flex items-center gap-1.5 bg-surface-container-lowest p-1.5 rounded-2xl border border-surface-container-highest self-start sm:self-auto flex-wrap',
+            items: [
+              {
+                id: 'toggle-narration-rex',
+                pressed: narrationMode === 'rex',
+                className: `px-3 py-1.5 rounded-xl text-xs font-headline font-black flex items-center gap-1.5 transition-all min-h-[36px] ${
+                  narrationMode === 'rex' ? 'bg-[#00d2d3] text-black' : 'text-slate-400 hover:text-white'
+                }`,
+                content: '<span>🦖</span><span>Rex Narrates</span>'
+              },
+              {
+                id: 'toggle-narration-parent',
+                pressed: narrationMode === 'parent',
+                className: `px-3 py-1.5 rounded-xl text-xs font-headline font-black flex items-center gap-1.5 transition-all min-h-[36px] ${
+                  narrationMode === 'parent' ? 'bg-[#ffb961] text-black' : 'text-slate-400 hover:text-white'
+                }`,
+                content: '<span>📖</span><span>Parent Read Aloud</span>'
+              }
+            ]
+          })}
         </div>
 
         <!-- 1. REALM SELECTION (4 CANONICAL REALMS - 2x2 on Mobile, 4x1 on Desktop) -->
@@ -398,20 +484,23 @@ function renderSanctuaryHub(library, sanctuary, hero, pet, availableMorals) {
           <label class="block text-xs font-headline font-black uppercase text-slate-300 tracking-wider mb-2.5">
             1. Select Fantasy Realm:
           </label>
-          <div class="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3">
-            ${BEDTIME_REALMS.map((realm) => {
+          ${renderToggleGroup({
+            ariaLabel: 'Fantasy realm',
+            className: 'grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3',
+            items: BEDTIME_REALMS.map((realm) => {
               const isSelected = realm.id === selectedRealmId;
-              return `
-                <button data-select-realm="${realm.id}" class="group text-left p-3 sm:p-4 rounded-2xl border-2 transition-all cursor-pointer relative overflow-hidden ${
+              return {
+                pressed: isSelected,
+                dataAttrs: { 'data-select-realm': realm.id },
+                className: `group text-left p-3 sm:p-4 rounded-2xl border-2 transition-all cursor-pointer relative overflow-hidden ${
                   isSelected
                     ? 'border-[#00d2d3] bg-[#0c2233] shadow-[0_0_20px_rgba(0,210,211,0.25)]'
                     : 'border-surface-container-highest bg-[#07131d] hover:border-slate-500'
-                }">
+                }`,
+                content: `
                   <div class="flex items-center justify-between mb-2">
                     <span class="text-2xl">${realm.emoji}</span>
-                    <span class="material-symbols-outlined text-sm ${isSelected ? 'text-[#00d2d3]' : 'text-slate-500'}">
-                      ${isSelected ? 'radio_button_checked' : 'radio_button_unchecked'}
-                    </span>
+                    ${renderIcon(isSelected ? 'radio_button_checked' : 'radio_button_unchecked', { className: `text-sm ${isSelected ? 'text-[#00d2d3]' : 'text-muted-accessible'}` })}
                   </div>
                   <h4 class="font-headline font-black text-xs sm:text-sm text-white group-hover:text-[#00d2d3] transition-colors truncate">
                     ${realm.name}
@@ -419,10 +508,10 @@ function renderSanctuaryHub(library, sanctuary, hero, pet, availableMorals) {
                   <p class="text-[10px] sm:text-[11px] text-slate-400 mt-0.5 line-clamp-2">
                     ${realm.subtitle}
                   </p>
-                </button>
-              `;
-            }).join('')}
-          </div>
+                `
+              };
+            })
+          })}
         </div>
 
         <!-- 2. 30-DAY NON-REPEATING MORAL WHEEL -->
@@ -432,24 +521,27 @@ function renderSanctuaryHub(library, sanctuary, hero, pet, availableMorals) {
               2. Today's Bedtime Moral & Growth Lesson:
             </label>
             <span class="text-[10px] sm:text-[11px] font-bold text-primary-container flex items-center gap-1">
-              <span class="material-symbols-outlined text-xs">lock_clock</span>
+              ${renderIcon('lock_clock', { className: 'text-xs' })}
               <span>30-Day Anti-Repetition Active</span>
             </span>
           </div>
-          <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2 sm:gap-2.5">
-            ${availableMorals.map((moral) => {
+          ${renderToggleGroup({
+            ariaLabel: "Today's bedtime moral",
+            className: 'grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2 sm:gap-2.5',
+            items: availableMorals.map((moral) => {
               const isChosen = moral.id === selectedMoralId;
-              return `
-                <button data-select-moral="${moral.id}" class="p-2.5 sm:p-3 rounded-2xl border-2 text-left transition-all cursor-pointer ${
+              return {
+                pressed: isChosen,
+                dataAttrs: { 'data-select-moral': moral.id },
+                className: `p-2.5 sm:p-3 rounded-2xl border-2 text-left transition-all cursor-pointer ${
                   isChosen
                     ? 'border-[#ffb961] bg-[#1a2318] shadow-md'
                     : 'border-surface-container-highest bg-[#07131d] hover:border-slate-500'
-                }">
+                }`,
+                content: `
                   <div class="flex items-center justify-between mb-1.5">
                     <span class="text-xl">${moral.emoji}</span>
-                    <span class="material-symbols-outlined text-xs ${isChosen ? 'text-[#ffb961]' : 'text-slate-600'}">
-                      ${isChosen ? 'check_circle' : 'circle'}
-                    </span>
+                    ${renderIcon(isChosen ? 'check_circle' : 'circle', { className: `text-xs ${isChosen ? 'text-[#ffb961]' : 'text-muted-accessible'}` })}
                   </div>
                   <h5 class="font-headline font-black text-xs text-white leading-tight truncate">
                     ${moral.name}
@@ -457,10 +549,10 @@ function renderSanctuaryHub(library, sanctuary, hero, pet, availableMorals) {
                   <p class="text-[10px] text-slate-400 line-clamp-2 mt-1">
                     ${moral.tagline}
                   </p>
-                </button>
-              `;
-            }).join('')}
-          </div>
+                `
+              };
+            })
+          })}
         </div>
 
         <!-- 3. FROM TODAY'S ADVENTURES (SELECTABLE STORY CHIPS) -->
@@ -522,15 +614,15 @@ function renderSanctuaryHub(library, sanctuary, hero, pet, availableMorals) {
               maxlength="90"
               placeholder="e.g. Mention their cozy blue blanket, a fun trip to the park, or a gentle goodnight..." 
               value="${escapeHtml(sanctuary.customBedtimeWish || '')}"
-              class="w-full px-4 py-3 min-h-[48px] rounded-2xl bg-surface-container-lowest border-2 border-surface-container-highest text-sm text-white placeholder-slate-500 focus:outline-hidden focus:border-[#00d2d3] transition-all"
+              class="w-full px-4 py-3 min-h-[48px] rounded-2xl bg-surface-container-lowest border-2 border-surface-container-highest text-sm text-white placeholder-muted-accessible focus:border-[#00d2d3] transition-all"
             />
-            <span class="absolute right-3.5 top-3.5 text-xs text-slate-500">✨</span>
+            <span class="absolute right-3.5 top-3.5 text-xs text-muted-accessible">✨</span>
           </div>`
         })}
 
         <!-- LAUNCH BUTTON -->
         <button id="start-custom-story-btn" class="w-full py-3.5 sm:py-4 min-h-[52px] rounded-2xl bg-linear-to-r from-[#00d2d3] via-primary-container to-[#ffb961] text-surface-container-lowest font-headline font-black text-sm sm:text-base tracking-wide shadow-[0_6px_0_0_#050f18] active:translate-y-1 active:shadow-none transition-all flex items-center justify-center gap-2 cursor-pointer">
-          <span class="material-symbols-outlined text-2xl">auto_stories</span>
+          ${renderIcon('auto_stories', { className: 'text-2xl' })}
           <span>LAUNCH 4-CHAPTER BEDTIME STORY (~4–5 MINS)</span>
         </button>
       </div>
@@ -539,26 +631,238 @@ function renderSanctuaryHub(library, sanctuary, hero, pet, availableMorals) {
   `;
 }
 
+function renderStageIllustrationHtml(imageUrl, title) {
+  const safeUrl = safeImageUrl(imageUrl, '');
+  if (!safeUrl) return '';
+  return `
+          <!-- 3D Pixar / Claymation AI Illustration with Ken Burns Subtle Motion -->
+          <div class="relative w-full h-full min-h-[220px] sm:min-h-[340px] md:min-h-[400px] flex items-center justify-center overflow-hidden rounded-3xl group bg-[#050f18] select-none">
+            <img 
+              id="active-chapter-illustration-img"
+              src="${escapeHtml(safeUrl)}" 
+              alt="${escapeHtml(title || 'Bedtime Illustration')}" 
+              class="w-full h-full object-cover transition-transform duration-1000 ease-out group-hover:scale-105 pointer-events-none" 
+            />
+            <div class="absolute inset-0 bg-radial-[circle_at_center,_transparent_50%,_#09141e_100%] opacity-60 pointer-events-none"></div>
+            <div class="absolute bottom-2.5 left-2.5 sm:bottom-3 sm:left-3 bg-[#09141e]/85 backdrop-blur-xs px-2 sm:px-2.5 py-0.5 sm:py-1 rounded-full text-[9px] sm:text-[10px] font-bold text-[#00d2d3] border border-[#00d2d3]/40 flex items-center gap-1 shadow-md pointer-events-none">
+              <span>🎨</span>
+              <span>3D Pixar AI Art</span>
+            </div>
+          </div>
+        `;
+}
+
+function renderDualSceneTogglePillHtml(currentAct, safeImageUrlB) {
+  return `
+          <div id="dual-scene-toggle-pill" class="absolute bottom-2.5 sm:bottom-3 left-1/2 -translate-x-1/2 flex items-center gap-2 bg-[#09141e]/90 backdrop-blur-xs px-2 py-1.5 rounded-2xl border border-surface-container-highest shadow-lg z-10 max-w-[calc(100%-1rem)]">
+            <button type="button" id="toggle-scene-a-btn" data-scene="scene_a" class="touch-target-kid relative z-10 px-3 py-1.5 rounded-xl text-[10px] sm:text-xs font-black transition-all inline-flex items-center justify-center gap-1 whitespace-nowrap cursor-pointer ${
+              (currentAct?.activeScene !== 'scene_b')
+                ? 'bg-[#00d2d3] text-black shadow-sm'
+                : 'text-slate-400 hover:text-white'
+            }">
+              <span>🌄</span>
+              <span>Scene 1: Journey</span>
+            </button>
+            <button type="button" id="toggle-scene-b-btn" data-scene="scene_b" class="touch-target-kid relative z-10 px-3 py-1.5 rounded-xl text-[10px] sm:text-xs font-black transition-all inline-flex items-center justify-center gap-1 whitespace-nowrap cursor-pointer ${
+              (currentAct?.activeScene === 'scene_b')
+                ? 'bg-[#ffb961] text-black shadow-sm'
+                : 'text-slate-400 hover:text-white'
+            }">
+              <span>✨</span>
+              <span>Scene 2: Climax</span>
+              ${!safeImageUrlB ? '<span class="text-[9px] opacity-70 animate-pulse">(...)</span>' : ''}
+            </button>
+          </div>
+        `;
+}
+
+function updateScenePillStyles(activeScene) {
+  const btnA = document.getElementById('toggle-scene-a-btn');
+  const btnB = document.getElementById('toggle-scene-b-btn');
+  if (activeScene === 'scene_b') {
+    btnA?.classList.remove('bg-[#00d2d3]', 'text-black', 'shadow-sm');
+    btnA?.classList.add('text-slate-400');
+    btnB?.classList.remove('text-slate-400');
+    btnB?.classList.add('bg-[#ffb961]', 'text-black', 'shadow-sm');
+  } else {
+    btnB?.classList.remove('bg-[#ffb961]', 'text-black', 'shadow-sm');
+    btnB?.classList.add('text-slate-400');
+    btnA?.classList.remove('text-slate-400');
+    btnA?.classList.add('bg-[#00d2d3]', 'text-black', 'shadow-sm');
+  }
+}
+
+function attachDualSceneToggleListeners() {
+  const btnA = document.getElementById('toggle-scene-a-btn');
+  if (btnA && btnA.dataset?.sceneBound !== '1') {
+    if (btnA.dataset) btnA.dataset.sceneBound = '1';
+    btnA.addEventListener('click', (e) => {
+      e.stopPropagation();
+      Sound.tap();
+      const session = bedtimeStoryService.getActiveSession();
+      if (session && session.acts) {
+        const currentAct = session.acts[session.actNumber - 1];
+        if (currentAct) {
+          currentAct.activeScene = 'scene_a';
+          const img = document.getElementById('active-chapter-illustration-img');
+          if (img && currentAct.imageUrl) {
+            img.src = safeImageUrl(currentAct.imageUrl, '');
+          }
+          updateScenePillStyles('scene_a');
+        }
+      }
+    });
+  }
+
+  const btnB = document.getElementById('toggle-scene-b-btn');
+  if (btnB && btnB.dataset?.sceneBound !== '1') {
+    if (btnB.dataset) btnB.dataset.sceneBound = '1';
+    btnB.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      Sound.tap();
+      const session = bedtimeStoryService.getActiveSession();
+      if (session && session.acts) {
+        const currentAct = session.acts[session.actNumber - 1];
+        if (currentAct) {
+          currentAct.activeScene = 'scene_b';
+          const img = document.getElementById('active-chapter-illustration-img');
+          const safeSceneBUrl = safeImageUrl(currentAct.imageUrlB);
+          if (safeSceneBUrl) {
+            if (img) img.src = safeSceneBUrl;
+            updateScenePillStyles('scene_b');
+          } else {
+            const liveBtnB = document.getElementById('toggle-scene-b-btn');
+            if (liveBtnB) liveBtnB.classList.add('animate-pulse');
+            try {
+              const res = await bedtimeIllustrationService.generateChapterIllustration({
+                sessionId: session.id,
+                chapterIndex: session.actNumber - 1,
+                chapterNumber: session.actNumber,
+                chapterTitle: currentAct.title,
+                chapterText: currentAct.chapterText || currentAct.text,
+                realmId: session.realmId,
+                realmName: getBedtimeRealm(session.realmId)?.name || 'Starlight Woods',
+                heroName: session.heroName,
+                petName: session.petName,
+                petArchetype: session?.childContext?.activePet?.archetype || 'dino',
+                magicItem: session?.childContext?.gearAndChoices?.magicItem || 'Starlight Lantern',
+                sceneType: 'scene_b',
+                referenceImageUrls: bedtimeStoryService.storyReferenceImages(session, session.actNumber),
+                ...bedtimeStoryService.scenePlanArgs(currentAct, 'scene_b')
+              });
+              if (res && res.imageUrl && bedtimeStoryService.getActiveSession()?.id === session.id) {
+                currentAct.imageUrlB = res.imageUrl;
+                const currentImg = document.getElementById('active-chapter-illustration-img');
+                if (currentImg && currentAct.activeScene === 'scene_b') {
+                  currentImg.src = safeImageUrl(res.imageUrl, '');
+                }
+              }
+            } catch (err) {
+              console.warn('Scene B on-demand fetch note:', err);
+            } finally {
+              const latestBtnB = document.getElementById('toggle-scene-b-btn');
+              if (latestBtnB) {
+                latestBtnB.classList.remove('animate-pulse');
+                latestBtnB.innerHTML = '<span>✨</span><span>Scene 2: Climax</span>';
+              }
+              updateScenePillStyles(currentAct.activeScene || 'scene_b');
+            }
+          }
+        }
+      }
+    });
+  }
+}
+
+function hydrateStageIllustration(currentAct, rawImageUrl) {
+  const safeUrl = safeImageUrl(rawImageUrl, '');
+  if (!safeUrl) return false;
+  const existingImg = document.getElementById('active-chapter-illustration-img');
+  if (existingImg) {
+    existingImg.src = safeUrl;
+  } else {
+    const visualSlot = document.getElementById('story-stage-visual-slot');
+    if (visualSlot) {
+      visualSlot.innerHTML = renderStageIllustrationHtml(safeUrl, currentAct?.title);
+    }
+  }
+  const pillSlot = document.getElementById('story-stage-pill-slot');
+  if (pillSlot && !document.getElementById('dual-scene-toggle-pill')) {
+    pillSlot.innerHTML = renderDualSceneTogglePillHtml(currentAct, safeImageUrl(currentAct?.imageUrlB));
+    attachDualSceneToggleListeners();
+  }
+  return true;
+}
+
 /**
  * Screen 2: 4-Chapter Interactive Storybook Cinema
  */
 function renderStoryStage(session, pet, hero) {
-  if (!session) return '';
-  const currentActNumber = session.actNumber || 1;
+  if (session && session.heroId && hero?.id && session.heroId !== hero.id) {
+    return '';
+  }
+  if (!session) {
+    if (isGeneratingScene) {
+      const petName = escapeHtml(pet?.name || 'Rex');
+      return `
+        <div id="story-launch-loading-card" role="status" class="bg-[#09141e] border-2 border-surface-container-highest rounded-3xl p-8 sm:p-12 flex flex-col items-center justify-center text-center gap-4 min-h-[320px] shadow-xl animate-fade-in">
+          <div class="w-14 h-14 rounded-full border-4 border-[#00d2d3] border-t-transparent animate-spin" aria-hidden="true"></div>
+          <div class="space-y-1.5 max-w-md">
+            <h2 class="font-headline font-black text-base sm:text-lg text-white">
+              ${petName} is opening tonight’s storybook...
+            </h2>
+            <p class="text-xs sm:text-sm text-slate-300 font-semibold leading-relaxed">
+              Gathering starlight and painting Chapter 1. Take one slow, cozy breath while the page unfolds.
+            </p>
+          </div>
+        </div>
+      `;
+    }
+    if (storyError) {
+      return `
+        <div class="flex flex-col gap-4 animate-fade-in text-left">
+          ${renderStoryRecoveryBanner(storyError)}
+        </div>
+      `;
+    }
+    return `
+      <div class="bg-[#09141e] border-2 border-surface-container-highest rounded-3xl p-8 text-center flex flex-col items-center gap-3 animate-fade-in">
+        ${renderIcon('bedtime', { className: 'text-3xl text-[#00d2d3]' })}
+        <p class="font-body text-sm text-slate-200 font-semibold">No bedtime chapter is open right now.</p>
+        <button type="button" id="story-error-back-btn" class="px-4 py-2.5 min-h-[44px] rounded-xl bg-[#0f2334] hover:bg-[#1a3850] text-slate-100 border border-surface-container-highest font-headline font-black text-xs sm:text-sm active:scale-95 transition-all cursor-pointer">
+          Back to Sanctuary
+        </button>
+      </div>
+    `;
+  }
+  const currentActNumber = Math.max(1, Math.floor(safeNumber(session.actNumber, 1)));
   const currentAct = (session.acts && session.acts[currentActNumber - 1]) || (session.acts && session.acts[0]) || {};
   const totalActs = 4; // Canonical 4-chapter narrative arc
   const isLastAct = currentActNumber >= totalActs || Boolean(session.completed);
   const isParentMode = session.narrationMode === 'parent';
+  const showAutoAdvancePill = Boolean(autoAdvanceActive && !isParentMode);
   const sanctuary = store.getBedtimeSanctuaryState();
   const isAutoRead = sanctuary.autoReadMode !== false;
+  const autoAdvanceState = bedtimeStoryService.getAutoAdvanceState ? bedtimeStoryService.getAutoAdvanceState() : null;
+  const timerMode = store.getTimerMode?.() || store.getParentSetting?.('timerMode') || 'standard';
+  const isAutoAdvanceOff = timerMode === 'off' || autoAdvanceState?.disabled;
+  const displayAutoAdvanceSec = autoAdvanceState?.active
+    ? autoAdvanceState.remainingSeconds
+    : autoAdvanceSeconds;
+  const isAutoAdvancePaused = Boolean(autoAdvanceState?.paused);
+  const safeImageUrlA = safeImageUrl(currentAct.imageUrl);
+  const safeImageUrlB = safeImageUrl(currentAct.imageUrlB);
+  const activeIllustrationUrl = (currentAct.activeScene === 'scene_b' && safeImageUrlB)
+    ? safeImageUrlB
+    : (safeImageUrlA || safeImageUrlB);
 
   return `
     <div class="flex flex-col gap-4 animate-fade-in text-left">
       
       <!-- CHAPTER PROGRESS HEADER (Responsive) -->
-      <div class="flex items-center justify-between bg-[#09141e] px-3.5 py-2 sm:px-4 sm:py-2.5 rounded-2xl border border-surface-container-highest gap-2">
+      <div class="flex flex-wrap items-center justify-between bg-[#09141e] px-3.5 py-2 sm:px-4 sm:py-2.5 rounded-2xl border border-surface-container-highest gap-2">
         <div class="flex items-center gap-2 min-w-0">
-          <span class="text-xl shrink-0">${session.realmEmoji || '📖'}</span>
+          <span class="text-xl shrink-0">${escapeHtml(session.realmEmoji || '📖')}</span>
           <div class="min-w-0">
             <h3 class="font-headline font-black text-xs text-white truncate">
               ${escapeHtml(session.realmName || '')} • Chapter ${currentActNumber} of ${totalActs}
@@ -570,17 +874,23 @@ function renderStoryStage(session, pet, hero) {
         </div>
 
         <!-- Progress Dots & Auto-Read / Auto-Advance Badge -->
-        <div class="flex items-center gap-2 shrink-0">
+        <div class="flex flex-wrap items-center gap-2">
           <!-- Hands-Free Auto-Read Mode Toggle Button -->
-          <button id="toggle-autoread-btn" class="px-2.5 py-1 sm:px-3 sm:py-1.5 rounded-xl border text-[10px] sm:text-xs font-black flex items-center gap-1.5 transition-all cursor-pointer ${
-            isAutoRead
-              ? 'bg-[#00d2d3]/20 text-[#00d2d3] border-[#00d2d3]/60 shadow-[0_0_10px_rgba(0,210,211,0.25)]'
-              : 'bg-[#0f2334] text-slate-400 border-surface-container-highest hover:text-white'
-          }" title="Toggle Hands-Free Auto-Read All 4 Chapters">
-            <span class="material-symbols-outlined text-xs sm:text-sm">auto_mode</span>
+          ${renderToggleButton({
+            id: 'toggle-autoread-btn',
+            pressed: isAutoRead,
+            title: 'Toggle Hands-Free Auto-Read All 4 Chapters',
+            className: `px-2.5 py-1 sm:px-3 sm:py-1.5 min-h-[44px] rounded-xl border text-[10px] sm:text-xs font-black flex items-center gap-1.5 transition-all cursor-pointer ${
+              isAutoRead
+                ? 'bg-[#00d2d3]/20 text-[#00d2d3] border-[#00d2d3]/60 shadow-[0_0_10px_rgba(0,210,211,0.25)]'
+                : 'bg-[#0f2334] text-slate-400 border-surface-container-highest hover:text-white'
+            }`,
+            content: `
+            ${renderIcon('auto_mode', { className: 'text-xs sm:text-sm' })}
             <span class="hidden xs:inline">${isAutoRead ? 'Auto-Read: ON' : 'Auto-Read: OFF'}</span>
             <span class="xs:hidden">${isAutoRead ? 'Auto: ON' : 'Auto: OFF'}</span>
-          </button>
+          `
+          })}
 
           <div class="flex items-center gap-1 sm:gap-1.5">
             ${Array.from({ length: totalActs }, (_, i) => i + 1).map(step => `
@@ -594,12 +904,30 @@ function renderStoryStage(session, pet, hero) {
             `).join('')}
           </div>
 
-          <!-- Sleep Auto-Advance Indicator -->
-          <div id="autoadvance-pill" class="px-2 py-1 rounded-xl bg-surface-container-lowest border border-surface-container-highest text-[10px] font-black text-[#ffb961] flex items-center gap-1">
-            <span class="material-symbols-outlined text-xs animate-spin">timelapse</span>
-            <span id="autoadvance-text" class="hidden xs:inline">Auto-Advance (${autoAdvanceSeconds}s)</span>
-            <span class="xs:hidden">${autoAdvanceSeconds}s</span>
-          </div>
+          <!-- Sleep Auto-Advance Indicator & Inline Timing Controls -->
+          ${!isAutoAdvanceOff ? `
+            <div id="autoadvance-pill" style="display: ${showAutoAdvancePill ? 'flex' : 'none'};" class="${showAutoAdvancePill ? 'flex' : 'hidden'} px-2.5 py-1.5 rounded-xl bg-surface-container-lowest border border-surface-container-highest text-[10px] sm:text-xs font-black text-[#ffb961] flex-wrap items-center gap-1.5">
+              ${renderIcon('timelapse', { id: 'autoadvance-spin-icon', className: `text-xs ${isAutoAdvancePaused ? '' : 'animate-spin'}` })}
+              <span id="autoadvance-text" class="hidden xs:inline">${isAutoAdvancePaused ? `Paused (${displayAutoAdvanceSec}s)` : `Auto-Advance (${displayAutoAdvanceSec}s)`}</span>
+              <span id="autoadvance-text-short" class="xs:hidden">${isAutoAdvancePaused ? `Paused ${displayAutoAdvanceSec}s` : `${displayAutoAdvanceSec}s`}</span>
+              ${renderTimingControls({
+                id: 'bedtime-autoadvance-controls',
+                className: 'flex items-center gap-1.5',
+                ariaLabel: 'Bedtime story auto-advance timer controls',
+                paused: isAutoAdvancePaused,
+                pauseId: 'bedtime-autoadvance-pause-btn',
+                pauseLabel: 'Pause',
+                resumeLabel: 'Resume',
+                extendId: 'bedtime-autoadvance-extend-btn',
+                extendLabel: '+30s',
+                extendDisabled: autoAdvanceState ? !autoAdvanceState.canExtend && autoAdvanceState.active : false,
+                statusId: 'bedtime-autoadvance-status',
+                pauseClassName: 'min-h-[44px] min-w-[44px] px-2.5 py-1.5 rounded-xl bg-[#0f2334] hover:bg-[#1a3850] text-white border border-tertiary/70 text-[11px] font-headline font-black flex items-center justify-center gap-1 active:scale-95 transition-all focus-visible:ring-2 focus-visible:ring-tertiary cursor-pointer',
+                extendClassName: 'min-h-[44px] min-w-[44px] px-2.5 py-1.5 rounded-xl bg-[#0f2334] hover:bg-[#1a3850] text-white border border-tertiary/70 text-[11px] font-headline font-black flex items-center justify-center gap-1 active:scale-95 transition-all disabled:opacity-45 disabled:cursor-not-allowed focus-visible:ring-2 focus-visible:ring-tertiary cursor-pointer',
+                iconClassName: 'text-tertiary text-sm shrink-0'
+              })}
+            </div>
+          ` : ''}
         </div>
       </div>
 
@@ -607,7 +935,7 @@ function renderStoryStage(session, pet, hero) {
       ${isAutoRead ? `
         <div class="bg-[#0e2634]/90 border border-[#00d2d3]/40 px-3 py-1.5 rounded-xl flex items-center justify-between text-[11px] font-bold text-[#00d2d3] animate-fade-in">
           <span class="flex items-center gap-1.5">
-            <span class="material-symbols-outlined text-xs">headphones</span>
+            ${renderIcon('headphones', { className: 'text-xs' })}
             <span>Hands-Free Auto-Read Mode: Relax and listen as all 4 chapters unfold seamlessly.</span>
           </span>
           <span class="text-[10px] text-[#ffb961] font-mono">Auto-Play</span>
@@ -620,49 +948,18 @@ function renderStoryStage(session, pet, hero) {
           <span class="sr-only">Tap stars or scenery for gentle lullaby chimes</span>
         </button>
         
-        ${(currentAct.imageUrl || currentAct.imageUrlB) ? `
-          <!-- 3D Pixar / Claymation AI Illustration with Ken Burns Subtle Motion -->
-          <div class="relative w-full h-full min-h-[220px] sm:min-h-[340px] md:min-h-[400px] flex items-center justify-center overflow-hidden rounded-3xl group bg-[#050f18] select-none">
-            <img 
-              id="active-chapter-illustration-img"
-              src="${(currentAct.activeScene === 'scene_b' && currentAct.imageUrlB) ? currentAct.imageUrlB : (currentAct.imageUrl || currentAct.imageUrlB)}" 
-              alt="${escapeHtml(currentAct.title || 'Bedtime Illustration')}" 
-              class="w-full h-full object-cover transition-transform duration-1000 ease-out group-hover:scale-105 pointer-events-none" 
-            />
-            <div class="absolute inset-0 bg-radial-[circle_at_center,_transparent_50%,_#09141e_100%] opacity-60 pointer-events-none"></div>
-            <div class="absolute bottom-2.5 left-2.5 sm:bottom-3 sm:left-3 bg-[#09141e]/85 backdrop-blur-xs px-2 sm:px-2.5 py-0.5 sm:py-1 rounded-full text-[9px] sm:text-[10px] font-bold text-[#00d2d3] border border-[#00d2d3]/40 flex items-center gap-1 shadow-md pointer-events-none">
-              <span>🎨</span>
-              <span>3D Pixar AI Art</span>
-            </div>
-          </div>
-        ` : `
+        <div id="story-stage-visual-slot" class="w-full h-full flex items-center justify-center">
+        ${activeIllustrationUrl ? renderStageIllustrationHtml(activeIllustrationUrl, currentAct.title) : `
           <div class="w-full h-full flex items-center justify-center select-none pointer-events-auto">
-            ${currentAct.svgArt || '<div class="text-slate-500">Starlight scene loading...</div>'}
+            ${renderSafeSvgFallback(currentAct.svgArt, currentAct.title || 'Bedtime Illustration', '<div class="text-muted-accessible">Starlight scene loading...</div>', { realmId: session.realmId, chapterNumber: currentActNumber })}
           </div>
         `}
+        </div>
 
         <!-- Dual Scene Toggle: Scene 1 (Journey) vs Scene 2 (Climax) -->
-        ${(currentAct.imageUrl || currentAct.imageUrlB) ? `
-          <div id="dual-scene-toggle-pill" class="absolute bottom-2.5 sm:bottom-3 left-1/2 -translate-x-1/2 flex items-center gap-1 bg-[#09141e]/90 backdrop-blur-xs px-1.5 py-1 rounded-2xl border border-surface-container-highest shadow-lg z-10">
-            <button type="button" id="toggle-scene-a-btn" data-scene="scene_a" class="relative z-10 px-2.5 py-0.5 sm:py-1 rounded-xl text-[10px] sm:text-xs font-black transition-all flex items-center gap-1 cursor-pointer ${
-              (currentAct.activeScene !== 'scene_b')
-                ? 'bg-[#00d2d3] text-black shadow-sm'
-                : 'text-slate-400 hover:text-white'
-            }">
-              <span>🌄</span>
-              <span>Scene 1: Journey</span>
-            </button>
-            <button type="button" id="toggle-scene-b-btn" data-scene="scene_b" class="relative z-10 px-2.5 py-0.5 sm:py-1 rounded-xl text-[10px] sm:text-xs font-black transition-all flex items-center gap-1 cursor-pointer ${
-              (currentAct.activeScene === 'scene_b')
-                ? 'bg-[#ffb961] text-black shadow-sm'
-                : 'text-slate-400 hover:text-white'
-            }">
-              <span>✨</span>
-              <span>Scene 2: Climax</span>
-              ${!currentAct.imageUrlB ? '<span class="text-[9px] opacity-70 animate-pulse">(...)</span>' : ''}
-            </button>
-          </div>
-        ` : ''}
+        <div id="story-stage-pill-slot" class="contents">
+        ${activeIllustrationUrl ? renderDualSceneTogglePillHtml(currentAct, safeImageUrlB) : ''}
+        </div>
 
         <!-- Tap-To-Chime Hint Overlay -->
         <div class="absolute top-2.5 left-2.5 sm:top-3 sm:left-3 bg-[#09141e]/85 backdrop-blur-xs px-2 sm:px-2.5 py-0.5 sm:py-1 rounded-full text-[9px] sm:text-[10px] font-bold text-[#00d2d3] border border-[#00d2d3]/30 pointer-events-none flex items-center gap-1">
@@ -672,7 +969,7 @@ function renderStoryStage(session, pet, hero) {
 
         <!-- Narration Mode Watermark -->
         <div class="absolute top-2.5 right-2.5 sm:top-3 sm:right-3 bg-[#09141e]/85 backdrop-blur-xs px-2 sm:px-2.5 py-0.5 sm:py-1 rounded-full text-[9px] sm:text-[10px] font-bold text-[#ffb961] border border-[#ffb961]/30 pointer-events-none flex items-center gap-1">
-          <span>${isParentMode ? '📖 Parent Mode' : `🦖 ${pet?.name || 'Rex'} Narrating`}</span>
+          <span>${isParentMode ? '📖 Parent Mode' : `🦖 ${escapeHtml(pet?.name || 'Rex')} Narrating`}</span>
         </div>
 
         ${isGeneratingScene ? `
@@ -686,6 +983,8 @@ function renderStoryStage(session, pet, hero) {
 
       </div>
 
+      ${storyError ? renderStoryRecoveryBanner(storyError) : ''}
+
       <!-- STORY NARRATIVE & CONTROLS CARD -->
       <div class="bg-[#09141e] border-2 border-surface-container-highest rounded-3xl p-4 sm:p-6 text-left flex flex-col gap-3.5 sm:gap-4">
         
@@ -695,7 +994,7 @@ function renderStoryStage(session, pet, hero) {
               ${escapeHtml(currentAct.title || `Chapter ${currentActNumber}`)}
             </span>
             <button id="story-replay-voice-btn" class="text-xs text-slate-400 hover:text-white flex items-center gap-1 min-h-[36px] px-2 py-1 rounded-lg hover:bg-[#0f2334] transition-all cursor-pointer" title="Read Aloud Again">
-              <span class="material-symbols-outlined text-sm">volume_up</span>
+              ${renderIcon('volume_up', { className: 'text-sm' })}
               <span>Replay Voice</span>
             </button>
           </div>
@@ -707,7 +1006,7 @@ function renderStoryStage(session, pet, hero) {
         ${!isLastAct ? `
           <div class="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 pt-2">
             <div class="flex items-center gap-2 text-xs text-slate-400">
-              <span class="material-symbols-outlined text-sm text-[#00d2d3] animate-pulse">bedtime</span>
+              ${renderIcon('bedtime', { className: 'text-sm text-[#00d2d3] animate-pulse' })}
               <span>Gentle Slumber Pacing • Page advances after chapter narration</span>
             </div>
             
@@ -721,15 +1020,15 @@ function renderStoryStage(session, pet, hero) {
           <div class="bg-linear-to-r from-[#081c15] via-[#0b241c] to-[#0f2334] p-4 sm:p-5 rounded-2xl border-2 border-primary-container/40 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 text-left">
             <div class="flex items-center gap-3">
               <div class="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl bg-surface-container-lowest border-2 border-[#ffb961] flex items-center justify-center text-2xl sm:text-3xl shadow-[0_0_15px_rgba(255,185,97,0.4)] shrink-0 animate-bounce">
-                ${session.constellationStickerEmoji || '✨'}
+                ${escapeHtml(session.constellationStickerEmoji || '✨')}
               </div>
               <div>
                 <span class="text-[10px] font-black uppercase text-primary-container flex items-center gap-1">
-                  <span class="material-symbols-outlined text-xs">verified</span>
+                  ${renderIcon('verified', { className: 'text-xs' })}
                   <span>Bedtime Slumber Complete!</span>
                 </span>
                 <h4 class="font-headline font-black text-xs sm:text-sm text-white">
-                  Earned ${session.constellationStickerName || 'Starlight Star'}! +30 Tokens 🪙 +20 XP ⭐
+                  Earned ${escapeHtml(session.constellationStickerName || 'Starlight Star')}! +30 Coins 🪙 +20 XP ⭐
                 </h4>
                 <p class="text-[10px] sm:text-[11px] text-slate-400 mt-0.5">
                   Ambient lullaby looping... Sweet dreams under the stars.
@@ -739,7 +1038,7 @@ function renderStoryStage(session, pet, hero) {
 
             <div class="flex items-center gap-2 w-full sm:w-auto">
               <button id="story-save-bookshelf-btn" class="flex-1 sm:flex-none px-4 py-3 min-h-[44px] rounded-xl bg-[#ffb961] text-black font-headline font-black text-xs flex items-center justify-center gap-1.5 active:scale-95 transition-all shadow-md cursor-pointer">
-                <span class="material-symbols-outlined text-sm">bookmark</span>
+                ${renderIcon('bookmark', { className: 'text-sm' })}
                 <span>Save to Bookshelf</span>
               </button>
               <button id="story-finish-return-btn" class="flex-1 sm:flex-none px-4 py-3 min-h-[44px] rounded-xl bg-[#0f2334] hover:bg-[#1a3850] text-slate-200 border border-surface-container-highest font-headline font-black text-xs flex items-center justify-center gap-1.5 active:scale-95 transition-all cursor-pointer">
@@ -760,13 +1059,14 @@ function renderStoryStage(session, pet, hero) {
  */
 function renderBookshelfLibrary(library) {
   if (readingSavedStory) {
-    const chapters = readingSavedStory.acts || readingSavedStory.chapters || [];
+    const chapters = savedStoryChapters(readingSavedStory);
     const act = chapters[currentSavedActIndex] || chapters[0] || {};
+    const safeSavedActImageUrl = safeImageUrl(act.imageUrl);
     return `
       <div class="flex flex-col gap-5 animate-fade-in text-left">
         <div class="flex items-center justify-between bg-[#09141e] p-3 rounded-2xl border border-surface-container-highest">
           <button id="close-reading-saved-btn" class="text-xs text-[#00d2d3] font-black flex items-center gap-1">
-            <span class="material-symbols-outlined text-sm">arrow_back</span>
+            ${renderIcon('arrow_back', { className: 'text-sm' })}
             <span>Back to Bookshelf</span>
           </button>
           <span class="font-headline font-black text-xs text-white truncate max-w-xs">
@@ -783,33 +1083,39 @@ function renderBookshelfLibrary(library) {
         </div>
 
         <div class="relative bg-surface-container-lowest rounded-3xl sm:rounded-4xl border-4 border-surface-container-highest shadow-[0_16px_0_0_#030910] min-h-[300px] overflow-hidden flex items-center justify-center">
-          ${act.imageUrl ? `
+          ${safeSavedActImageUrl ? `
             <div class="relative w-full h-full min-h-[300px] max-h-[50vh] flex items-center justify-center bg-[#050f18] group">
-              <img src="${escapeHtml(safeImageUrl(act.imageUrl))}" alt="${escapeHtml(act.title || 'Saved Story Chapter')}" class="w-full h-full object-cover select-none" />
+              <img src="${escapeHtml(safeSavedActImageUrl)}" alt="${escapeHtml(act.title || 'Saved Story Chapter')}" class="w-full h-full object-cover select-none" />
               <div class="absolute inset-0 bg-radial-[circle_at_center,_transparent_50%,_#09141e_100%] opacity-50 pointer-events-none"></div>
               <div class="absolute bottom-3 left-3 bg-[#09141e]/85 backdrop-blur-xs px-2.5 py-1 rounded-full text-[10px] font-bold text-[#00d2d3] border border-[#00d2d3]/40 flex items-center gap-1 shadow-md">
                 <span>🎨</span><span>3D AI Storybook Art</span>
               </div>
             </div>
-          ` : (act.svgArt || '')}
+          ` : renderSafeSvgFallback(act.svgArt, act.title || 'Saved Story Chapter', '<div class="text-muted-accessible">Starlight scene loading...</div>', { realmId: readingSavedStory.realmId, chapterNumber: currentSavedActIndex + 1 })}
         </div>
 
         <div class="bg-[#09141e] border-2 border-surface-container-highest rounded-3xl p-5 text-left flex flex-col gap-3">
           <div class="flex items-center justify-between">
             <h3 class="font-headline font-black text-base text-white">${escapeHtml(act.title || `Chapter ${currentSavedActIndex + 1}`)}</h3>
-            <button data-toggle-fav="${readingSavedStory.id}" class="text-sm ${readingSavedStory.isFavorite ? 'text-[#ffb961]' : 'text-slate-500'}">
-              ${readingSavedStory.isFavorite ? '★ Favorited' : '☆ Favorite'}
-            </button>
+            ${renderToggleButton({
+              pressed: Boolean(readingSavedStory.isFavorite),
+              dataAttrs: { 'data-toggle-fav': readingSavedStory.id },
+              ariaLabel: readingSavedStory.isFavorite
+                ? `Remove ${readingSavedStory.title || 'story'} from favorites`
+                : `Add ${readingSavedStory.title || 'story'} to favorites`,
+              className: `text-sm ${readingSavedStory.isFavorite ? 'text-[#ffb961]' : 'text-muted-accessible'}`,
+              content: readingSavedStory.isFavorite ? '★ Favorited' : '☆ Favorite'
+            })}
           </div>
-          <p class="font-body text-base text-slate-200 leading-relaxed" data-story-words>${wrapTappableWords(act.text || '')}</p>
+          <div data-story-words>${renderStoryBlocks(act)}</div>
           ${act.childChoice ? `
             <div class="bg-[#0f2334] px-3 py-1.5 rounded-xl border border-[#00d2d3]/30 text-xs text-[#ffb961] font-bold">
-              ★ Hero Choice: "${act.childChoice}"
+              ★ Hero Choice: "${escapeHtml(act.childChoice)}"
             </div>
           ` : ''}
           <div class="flex items-center gap-2 pt-2">
             <button id="saved-act-read-aloud-btn" class="px-4 py-2 rounded-xl bg-[#00d2d3] text-black font-headline font-black text-xs flex items-center gap-1.5 active:scale-95">
-              <span class="material-symbols-outlined text-sm">volume_up</span>
+              ${renderIcon('volume_up', { className: 'text-sm' })}
               <span>Rex Read Aloud</span>
             </button>
           </div>
@@ -832,21 +1138,31 @@ function renderBookshelfLibrary(library) {
         
         <div class="flex items-center gap-2">
           <!-- Filter Tabs -->
-          <div class="bg-[#09141e] p-1 rounded-xl border border-surface-container-highest flex items-center gap-1">
-            <button id="filter-bookshelf-all" class="px-3 py-1 rounded-lg text-xs font-bold ${
-              activeBookshelfFilter === 'all' ? 'bg-[#00d2d3] text-black' : 'text-slate-400'
-            }">
-              All (${library.length})
-            </button>
-            <button id="filter-bookshelf-favs" class="px-3 py-1 rounded-lg text-xs font-bold ${
-              activeBookshelfFilter === 'favorites' ? 'bg-[#ffb961] text-black' : 'text-slate-400'
-            }">
-              Favorites ⭐
-            </button>
-          </div>
+          ${renderToggleGroup({
+            ariaLabel: 'Filter bedtime bookshelf',
+            className: 'bg-[#09141e] p-1 rounded-xl border border-surface-container-highest flex items-center gap-1',
+            items: [
+              {
+                id: 'filter-bookshelf-all',
+                pressed: activeBookshelfFilter === 'all',
+                className: `px-3 py-1 rounded-lg text-xs font-bold ${
+                  activeBookshelfFilter === 'all' ? 'bg-[#00d2d3] text-black' : 'text-slate-400'
+                }`,
+                content: `All (${library.length})`
+              },
+              {
+                id: 'filter-bookshelf-favs',
+                pressed: activeBookshelfFilter === 'favorites',
+                className: `px-3 py-1 rounded-lg text-xs font-bold ${
+                  activeBookshelfFilter === 'favorites' ? 'bg-[#ffb961] text-black' : 'text-slate-400'
+                }`,
+                content: 'Favorites ⭐'
+              }
+            ]
+          })}
 
           <button id="bookshelf-new-adventure-btn" class="px-3.5 py-1.5 rounded-xl bg-primary-container text-black font-headline font-black text-xs flex items-center gap-1.5 active:scale-95 shadow-sm">
-            <span class="material-symbols-outlined text-sm">add</span>
+            ${renderIcon('add', { className: 'text-sm' })}
             <span>New Story</span>
           </button>
         </div>
@@ -868,12 +1184,14 @@ function renderBookshelfLibrary(library) {
           ${filteredLibrary.map((story) => {
             const formattedDate = new Date(story.savedAt || story.createdAt || Date.now()).toLocaleDateString();
             const sticker = CONSTELLATION_STICKERS.find(s => s.id === story.constellationStickerId);
+            const safeCoverImageUrl = safeImageUrl(story.acts?.[0]?.imageUrl) || safeImageUrl(story.imageUrl);
+            const escapedStoryId = escapeHtml(story.id);
             return `
               <div class="bg-[#09141e] rounded-3xl p-4 border-2 border-surface-container-highest shadow-md hover:border-[#00d2d3]/50 transition-all flex flex-col justify-between gap-3 relative">
                 <div>
-                  ${(story.acts?.[0]?.imageUrl || story.imageUrl) ? `
+                  ${safeCoverImageUrl ? `
                     <div class="w-full h-32 rounded-2xl overflow-hidden mb-3 border border-surface-container-highest relative bg-[#050f18]">
-                      <img src="${story.acts?.[0]?.imageUrl || story.imageUrl}" alt="${escapeHtml(story.title)}" class="w-full h-full object-cover select-none" loading="lazy" />
+                      <img src="${escapeHtml(safeCoverImageUrl)}" alt="${escapeHtml(story.title)}" class="w-full h-full object-cover select-none" loading="lazy" />
                       <div class="absolute top-2 right-2 bg-[#09141e]/85 backdrop-blur-xs px-2 py-0.5 rounded-full text-[9px] font-bold text-[#00d2d3] border border-[#00d2d3]/30">
                         🎨 3D AI Art
                       </div>
@@ -881,12 +1199,18 @@ function renderBookshelfLibrary(library) {
                   ` : ''}
                   <div class="flex items-center justify-between text-xs text-slate-400 font-bold mb-2">
                     <span class="flex items-center gap-1">
-                      <span>${story.realmEmoji || '📖'}</span>
+                      <span>${escapeHtml(story.realmEmoji || '📖')}</span>
                       <span>${escapeHtml(story.realmName || 'Adventure')}</span>
                     </span>
-                    <button data-toggle-fav="${story.id}" class="text-base ${story.isFavorite ? 'text-[#ffb961]' : 'text-slate-600 hover:text-slate-400'}">
-                      ${story.isFavorite ? '★' : '☆'}
-                    </button>
+                    ${renderToggleButton({
+                      pressed: Boolean(story.isFavorite),
+                      dataAttrs: { 'data-toggle-fav': story.id },
+                      ariaLabel: story.isFavorite
+                        ? `Remove ${story.title || 'story'} from favorites`
+                        : `Add ${story.title || 'story'} to favorites`,
+                      className: `text-base ${story.isFavorite ? 'text-[#ffb961]' : 'text-muted-accessible hover:text-white'}`,
+                      content: `<span aria-hidden="true">${story.isFavorite ? '★' : '☆'}</span>`
+                    })}
                   </div>
 
                   <h3 class="font-headline font-black text-sm text-white leading-tight">
@@ -908,8 +1232,8 @@ function renderBookshelfLibrary(library) {
 
                 <div class="flex items-center justify-between gap-2 pt-2 border-t border-surface-container-highest/60 text-xs text-slate-400">
                   <span>${formattedDate}</span>
-                  <button data-open-saved-story="${story.id}" class="px-3.5 py-1.5 rounded-xl bg-[#1b3d58] hover:bg-[#255073] text-[#00d2d3] font-headline font-black text-xs flex items-center gap-1 active:scale-95 transition-all">
-                    <span class="material-symbols-outlined text-sm">menu_book</span>
+                  <button data-open-saved-story="${escapedStoryId}" class="px-3.5 py-1.5 rounded-xl bg-[#1b3d58] hover:bg-[#255073] text-[#00d2d3] font-headline font-black text-xs flex items-center gap-1 active:scale-95 transition-all">
+                    ${renderIcon('menu_book', { className: 'text-sm' })}
                     <span>Read</span>
                   </button>
                 </div>
@@ -926,10 +1250,33 @@ function renderBookshelfLibrary(library) {
  * Event Handlers Wiring
  */
 export function setupBedtimeStoryListeners() {
+  domainSyncService.ensureDomainAttached('bedtime_stories');
   // Opening the Bedtime Sanctuary in the evening starts bedtime on this kid's tablet: the Pi's
   // Pi-hole turns its internet off (the app keeps working) until morning. Once per evening.
   noteBedtimeStarted(store.getState().selectedHero?.id);
   bindSheetRefreshBanner();
+  // Safe DOM error fallback for pet companion badge images (uses textContent, never inline onerror)
+  document.querySelectorAll('[data-pet-badge-img]').forEach((img) => {
+    const handleError = () => {
+      img.removeEventListener('error', handleError);
+      const parent = img.parentElement;
+      if (!parent) return;
+      const fallbackSpan = document.createElement('span');
+      fallbackSpan.className = 'text-xs sm:text-sm select-none';
+      fallbackSpan.textContent = img.dataset?.petFallbackEmoji || img.getAttribute('data-pet-fallback-emoji') || '🦖';
+      if (typeof parent.replaceChild === 'function') {
+        parent.replaceChild(fallbackSpan, img);
+      } else {
+        parent.textContent = '';
+        parent.appendChild(fallbackSpan);
+      }
+    };
+    if (img.complete && img.naturalWidth === 0) {
+      handleError();
+      return;
+    }
+    img.addEventListener('error', handleError, { once: true });
+  });
   // Tap any word in the story to hear it and see a short meaning.
   attachWordHelper(document.getElementById('main-content') || document.body);
   // Navigation / Back
@@ -938,9 +1285,9 @@ export function setupBedtimeStoryListeners() {
     stopCompanionAudio();
     stopStoryAudio();
     bedtimeStoryService.cancelAutoAdvance();
+    resetBedtimeViewState();
     if (activeViewMode === 'story' || activeViewMode === 'bookshelf') {
       activeViewMode = 'sanctuary';
-      readingSavedStory = null;
       store.notify();
     } else {
       store.navigate('dashboard');
@@ -953,6 +1300,7 @@ export function setupBedtimeStoryListeners() {
     stopCompanionAudio();
     stopStoryAudio();
     bedtimeStoryService.cancelAutoAdvance();
+    resetBedtimeViewState();
     store.navigate('world_map');
   });
 
@@ -1014,94 +1362,11 @@ export function setupBedtimeStoryListeners() {
   // Routine Step 3: Scroll down to Tonight's Story Customizer
   document.getElementById('step-goto-customizer-btn')?.addEventListener('click', () => {
     Sound.tap();
-    document.getElementById('storybook-customizer-anchor')?.scrollIntoView({ behavior: 'smooth' });
+    document.getElementById('storybook-customizer-anchor')?.scrollIntoView({ behavior: getScrollBehavior() });
   });
 
   // Dual-Scene Toggle Buttons (Scene 1: Journey vs Scene 2: Climax)
-  const updateScenePillStyles = (activeScene) => {
-    const btnA = document.getElementById('toggle-scene-a-btn');
-    const btnB = document.getElementById('toggle-scene-b-btn');
-    if (activeScene === 'scene_b') {
-      btnA?.classList.remove('bg-[#00d2d3]', 'text-black', 'shadow-sm');
-      btnA?.classList.add('text-slate-400');
-      btnB?.classList.remove('text-slate-400');
-      btnB?.classList.add('bg-[#ffb961]', 'text-black', 'shadow-sm');
-    } else {
-      btnB?.classList.remove('bg-[#ffb961]', 'text-black', 'shadow-sm');
-      btnB?.classList.add('text-slate-400');
-      btnA?.classList.remove('text-slate-400');
-      btnA?.classList.add('bg-[#00d2d3]', 'text-black', 'shadow-sm');
-    }
-  };
-
-  document.getElementById('toggle-scene-a-btn')?.addEventListener('click', (e) => {
-    e.stopPropagation();
-    Sound.tap();
-    const session = bedtimeStoryService.getActiveSession();
-    if (session && session.acts) {
-      const currentAct = session.acts[session.actNumber - 1];
-      if (currentAct) {
-        currentAct.activeScene = 'scene_a';
-        const img = document.getElementById('active-chapter-illustration-img');
-        if (img && currentAct.imageUrl) {
-          img.src = safeImageUrl(currentAct.imageUrl, '');
-        }
-        updateScenePillStyles('scene_a');
-      }
-    }
-  });
-
-  document.getElementById('toggle-scene-b-btn')?.addEventListener('click', async (e) => {
-    e.stopPropagation();
-    Sound.tap();
-    const session = bedtimeStoryService.getActiveSession();
-    if (session && session.acts) {
-      const currentAct = session.acts[session.actNumber - 1];
-      if (currentAct) {
-        currentAct.activeScene = 'scene_b';
-        const img = document.getElementById('active-chapter-illustration-img');
-        if (currentAct.imageUrlB) {
-          if (img) img.src = safeImageUrl(currentAct.imageUrlB, '');
-          updateScenePillStyles('scene_b');
-        } else {
-          const btnB = document.getElementById('toggle-scene-b-btn');
-          if (btnB) btnB.classList.add('animate-pulse');
-          try {
-            const res = await bedtimeIllustrationService.generateChapterIllustration({
-              sessionId: session.id,
-              chapterIndex: session.actNumber - 1,
-              chapterNumber: session.actNumber,
-              chapterTitle: currentAct.title,
-              chapterText: currentAct.chapterText || currentAct.text,
-              realmId: session.realmId,
-              realmName: getBedtimeRealm(session.realmId)?.name || 'Starlight Woods',
-              heroName: session.heroName,
-              petName: session.petName,
-              petArchetype: session?.childContext?.activePet?.archetype || 'dino',
-              magicItem: session?.childContext?.gearAndChoices?.magicItem || 'Starlight Lantern',
-              sceneType: 'scene_b',
-              referenceImageUrls: bedtimeStoryService.storyReferenceImages(session, session.actNumber),
-              ...bedtimeStoryService.scenePlanArgs(currentAct, 'scene_b')
-            });
-            if (res && res.imageUrl) {
-              currentAct.imageUrlB = res.imageUrl;
-              if (img && currentAct.activeScene === 'scene_b') {
-                img.src = safeImageUrl(res.imageUrl, '');
-              }
-            }
-          } catch (err) {
-            console.warn('Scene B on-demand fetch note:', err);
-          } finally {
-            if (btnB) {
-              btnB.classList.remove('animate-pulse');
-              btnB.innerHTML = '<span>✨</span><span>Scene 2: Climax</span>';
-            }
-            updateScenePillStyles(currentAct.activeScene || 'scene_b');
-          }
-        }
-      }
-    }
-  });
+  attachDualSceneToggleListeners();
 
   // Kokoro voice: light up each word as it is read (storyAudioService 'bedtime-story-word').
   if (typeof window !== 'undefined' && !window._bedtimeStoryWordListenerAttached) {
@@ -1122,21 +1387,33 @@ export function setupBedtimeStoryListeners() {
 
   if (typeof window !== 'undefined' && !window._bedtimeStorySceneBListenerAttached) {
     window._bedtimeStorySceneBListenerAttached = true;
+
+    window.addEventListener('bedtime-story-scene-a-loaded', (e) => {
+      const session = bedtimeStoryService.getActiveSession();
+      const detail = e.detail || {};
+      if (!session || !session.acts || !session.id || !detail.sessionId || detail.sessionId !== session.id) return;
+      const currentAct = session.acts[session.actNumber - 1];
+      if (!currentAct || currentAct.chapterNumber !== detail.actNumber) return;
+      if (currentAct.activeScene === 'scene_b' && safeImageUrl(currentAct.imageUrlB)) return;
+      const safeUrl = safeImageUrl(detail.imageUrl || currentAct.imageUrl, '');
+      if (!safeUrl) return;
+      hydrateStageIllustration(currentAct, safeUrl);
+      updateScenePillStyles(currentAct.activeScene || 'scene_a');
+    });
+
     window.addEventListener('bedtime-story-scene-b-loaded', (e) => {
       const session = bedtimeStoryService.getActiveSession();
-      if (session && session.acts) {
-        const currentAct = session.acts[session.actNumber - 1];
-        if (currentAct && currentAct.chapterNumber === e.detail?.actNumber) {
-          const btnB = document.getElementById('toggle-scene-b-btn');
-          if (btnB) {
-            btnB.innerHTML = '<span>✨</span><span>Scene 2: Climax</span>';
-          }
-          if (currentAct.activeScene === 'scene_b') {
-            const img = document.getElementById('active-chapter-illustration-img');
-            if (img && e.detail?.imageUrlB) {
-              img.src = safeImageUrl(e.detail.imageUrlB, '');
-            }
-          }
+      const detail = e.detail || {};
+      if (!session || !session.acts || !session.id || !detail.sessionId || detail.sessionId !== session.id) return;
+      const currentAct = session.acts[session.actNumber - 1];
+      if (currentAct && currentAct.chapterNumber === detail.actNumber) {
+        const btnB = document.getElementById('toggle-scene-b-btn');
+        if (btnB) {
+          btnB.innerHTML = '<span>✨</span><span>Scene 2: Climax</span>';
+        }
+        if (currentAct.activeScene === 'scene_b' && detail.imageUrlB) {
+          hydrateStageIllustration(currentAct, detail.imageUrlB);
+          updateScenePillStyles('scene_b');
         }
       }
     });
@@ -1144,16 +1421,25 @@ export function setupBedtimeStoryListeners() {
     // Narration reached the middle of the chapter: fade to the second illustration.
     window.addEventListener('bedtime-story-scene-switch', (e) => {
       const session = bedtimeStoryService.getActiveSession();
-      const currentAct = session?.acts?.[session.actNumber - 1];
-      if (!currentAct || currentAct.chapterNumber !== e.detail?.actNumber || !currentAct.imageUrlB) return;
+      const detail = e.detail || {};
+      if (!session || !session.acts || !session.id || !detail.sessionId || detail.sessionId !== session.id) return;
+      const currentAct = session.acts[session.actNumber - 1];
+      const safeUrlB = safeImageUrl(currentAct?.imageUrlB, '');
+      if (!currentAct || currentAct.chapterNumber !== detail.actNumber || !safeUrlB) return;
       const img = document.getElementById('active-chapter-illustration-img');
       if (img) {
         img.style.transition = 'opacity 500ms ease';
         img.style.opacity = '0';
+        const expectedSessionId = session.id;
+        const expectedActNumber = detail.actNumber;
         setTimeout(() => {
+          const latestSession = bedtimeStoryService.getActiveSession();
+          if (!latestSession || latestSession.id !== expectedSessionId || latestSession.actNumber !== expectedActNumber) return;
           img.src = safeImageUrl(currentAct.imageUrlB, '');
           img.style.opacity = '1';
         }, 450);
+      } else {
+        hydrateStageIllustration(currentAct, safeUrlB);
       }
       updateScenePillStyles('scene_b');
     });
@@ -1214,6 +1500,56 @@ export function setupBedtimeStoryListeners() {
     });
   }
 
+  const launchStory = async ({ realmId, moralId, wish, narrationMode, selectedChips }) => {
+    const reqGen = ++storyRequestGeneration;
+    bedtimeStoryService.clearSession();
+    storyError = null;
+    autoAdvanceActive = false;
+    activeViewMode = 'story';
+    isGeneratingScene = true;
+    store.notify();
+
+    try {
+      await bedtimeStoryService.startStory(realmId, moralId, wish, narrationMode, { selectedChips });
+    } catch (err) {
+      console.warn('Bedtime story launch failed:', err);
+      if (reqGen === storyRequestGeneration) {
+        storyError = {
+          action: 'start',
+          message: 'Rex paused while opening tonight’s storybook. Try again or return to the Sanctuary.',
+          retryArgs: { realmId, moralId, wish, narrationMode, selectedChips }
+        };
+      }
+    } finally {
+      isGeneratingScene = false;
+      store.notify();
+    }
+  };
+
+  const advanceCurrentStory = async () => {
+    const reqGen = ++storyRequestGeneration;
+    storyError = null;
+    bedtimeStoryService.cancelAutoAdvance();
+    autoAdvanceActive = false;
+    isGeneratingScene = true;
+    store.notify();
+
+    try {
+      await bedtimeStoryService.advanceStory();
+    } catch (err) {
+      console.warn('Bedtime story page turn failed:', err);
+      if (reqGen === storyRequestGeneration) {
+        storyError = {
+          action: 'advance',
+          message: 'Rex paused while painting the next page. Try again or return to the Sanctuary.'
+        };
+      }
+    } finally {
+      isGeneratingScene = false;
+      store.notify();
+    }
+  };
+
   // Launch Custom Bedtime Story Button
   document.getElementById('start-custom-story-btn')?.addEventListener('click', async () => {
     unlockVoiceAudio();
@@ -1224,13 +1560,13 @@ export function setupBedtimeStoryListeners() {
     const heroId = store.getState().selectedHero?.id;
     const selectedChips = getSelectedAdventureChips(heroId);
 
-    activeViewMode = 'story';
-    isGeneratingScene = true;
-    store.notify();
-
-    await bedtimeStoryService.startStory(selectedRealmId, sanctuary.selectedMoralId, wish, sanctuary.narrationMode, { selectedChips });
-    isGeneratingScene = false;
-    store.notify();
+    await launchStory({
+      realmId: selectedRealmId,
+      moralId: sanctuary.selectedMoralId,
+      wish,
+      narrationMode: sanctuary.narrationMode,
+      selectedChips
+    });
   });
 
   // Interactive Illustration Tap -> Chime SFX (via stretched primary-action button)
@@ -1249,12 +1585,36 @@ export function setupBedtimeStoryListeners() {
   document.getElementById('story-manual-turn-page-btn')?.addEventListener('click', async () => {
     unlockVoiceAudio();
     Sound.whoosh();
-    bedtimeStoryService.cancelAutoAdvance();
-    isGeneratingScene = true;
-    store.notify();
+    await advanceCurrentStory();
+  });
 
-    await bedtimeStoryService.advanceStory();
-    isGeneratingScene = false;
+  // Inline Recovery Banner Actions
+  document.getElementById('story-error-retry-btn')?.addEventListener('click', async () => {
+    unlockVoiceAudio();
+    Sound.tap();
+    if (storyError?.action === 'start') {
+      const sanctuary = store.getBedtimeSanctuaryState();
+      const heroId = store.getState().selectedHero?.id;
+      const retryArgs = storyError.retryArgs || {
+        realmId: selectedRealmId,
+        moralId: sanctuary.selectedMoralId,
+        wish: (sanctuary.customBedtimeWish || '').trim(),
+        narrationMode: sanctuary.narrationMode,
+        selectedChips: getSelectedAdventureChips(heroId)
+      };
+      await launchStory(retryArgs);
+    } else {
+      await advanceCurrentStory();
+    }
+  });
+
+  document.getElementById('story-error-back-btn')?.addEventListener('click', () => {
+    Sound.bloop();
+    stopCompanionAudio();
+    stopStoryAudio();
+    bedtimeStoryService.cancelAutoAdvance();
+    resetBedtimeViewState();
+    activeViewMode = 'sanctuary';
     store.notify();
   });
 
@@ -1312,6 +1672,7 @@ export function setupBedtimeStoryListeners() {
     stopStoryAudio();
     bedtimeStoryService.cancelAutoAdvance();
     completeBedtimeStoryRoutine();
+    resetBedtimeViewState();
     activeViewMode = 'sanctuary';
     store.notify();
   });
@@ -1351,7 +1712,8 @@ export function setupBedtimeStoryListeners() {
   document.querySelectorAll('[data-open-saved-story]').forEach(btn => {
     btn.addEventListener('click', () => {
       const storyId = btn.getAttribute('data-open-saved-story');
-      const library = store.getBedtimeStoryLibrary();
+      const hero = store.getState().selectedHero;
+      const library = store.getBedtimeStoryLibrary(hero?.id);
       const story = library.find(s => s.id === storyId);
       if (story) {
         Sound.bloop();
@@ -1379,7 +1741,7 @@ export function setupBedtimeStoryListeners() {
   });
 
   document.getElementById('saved-story-next-act')?.addEventListener('click', () => {
-    const chapters = readingSavedStory?.acts || readingSavedStory?.chapters || [];
+    const chapters = savedStoryChapters(readingSavedStory);
     if (readingSavedStory && currentSavedActIndex < chapters.length - 1) {
       Sound.tap();
       currentSavedActIndex++;
@@ -1390,7 +1752,7 @@ export function setupBedtimeStoryListeners() {
   document.getElementById('saved-act-read-aloud-btn')?.addEventListener('click', () => {
     unlockVoiceAudio();
     if (readingSavedStory) {
-      const chapters = readingSavedStory.acts || readingSavedStory.chapters || [];
+      const chapters = savedStoryChapters(readingSavedStory);
       const act = chapters[currentSavedActIndex];
       const textToRead = act?.text || act?.chapterText || '';
       if (textToRead) {
@@ -1411,17 +1773,85 @@ export function setupBedtimeStoryListeners() {
     }
   });
 
+  // Wire inline Auto-Advance Pause/Resume and +30s Extend controls
+  const bedtimePauseBtn = document.getElementById('bedtime-autoadvance-pause-btn');
+  if (bedtimePauseBtn) {
+    bedtimePauseBtn.addEventListener('click', () => {
+      Sound.click();
+      bedtimeStoryService.togglePauseAutoAdvance();
+    });
+  }
+
+  const bedtimeExtendBtn = document.getElementById('bedtime-autoadvance-extend-btn');
+  if (bedtimeExtendBtn) {
+    bedtimeExtendBtn.addEventListener('click', () => {
+      Sound.click();
+      bedtimeStoryService.extendAutoAdvance(30);
+    });
+  }
+
   // Listen for AutoAdvance tick custom events to update UI
   if (typeof window !== 'undefined' && !window._bedtimeStoryAutoAdvanceListenerAttached) {
     window._bedtimeStoryAutoAdvanceListenerAttached = true;
     window.addEventListener('bedtime-story-autoadvance-tick', (e) => {
+      const detail = e?.detail;
+      if (!detail) return;
+      const session = bedtimeStoryService.getActiveSession();
+      const isParentMode = session?.narrationMode === 'parent';
+      const nextActive = Boolean(detail.active) && !isParentMode && !detail.disabled;
+      autoAdvanceActive = nextActive;
+      if (typeof detail.secondsRemaining === 'number' && Number.isFinite(detail.secondsRemaining)) {
+        autoAdvanceSeconds = Math.max(0, detail.secondsRemaining);
+      }
       const pill = document.getElementById('autoadvance-pill');
       const text = document.getElementById('autoadvance-text');
-      if (pill && text && e.detail) {
-        if (e.detail.active) {
+      const shortText = document.getElementById('autoadvance-text-short');
+      const spinIcon = document.getElementById('autoadvance-spin-icon');
+      const pauseBtn = document.getElementById('bedtime-autoadvance-pause-btn');
+      const extendBtn = document.getElementById('bedtime-autoadvance-extend-btn');
+      const statusEl = document.getElementById('bedtime-autoadvance-status');
+
+      if (pill) {
+        if (nextActive) {
+          pill.classList.remove('hidden');
+          pill.classList.add('flex');
           pill.style.display = 'flex';
-          text.textContent = `Auto-Advance (${e.detail.secondsRemaining}s)`;
+          const secs = Math.max(0, Number(detail.secondsRemaining ?? autoAdvanceSeconds ?? 0));
+          if (text) {
+            text.textContent = detail.paused ? `Paused (${secs}s)` : `Auto-Advance (${secs}s)`;
+          }
+          if (shortText) {
+            shortText.textContent = detail.paused ? `Paused ${secs}s` : `${secs}s`;
+          }
+          if (spinIcon && spinIcon.classList) {
+            spinIcon.classList.toggle('animate-spin', !detail.paused);
+          }
+
+          let statusMessage = null;
+          if (detail.event === 'pause') {
+            statusMessage = 'Story auto-advance paused.';
+          } else if (detail.event === 'resume') {
+            statusMessage = `Story auto-advance resumed. ${secs} seconds remaining.`;
+          } else if (detail.event === 'extend') {
+            statusMessage = `Added 30 seconds to story auto-advance. ${secs} seconds remaining.`;
+          } else if (detail.event === 'warn') {
+            statusMessage = `${secs} seconds left before next chapter.`;
+          }
+
+          syncTimingControls({
+            pauseBtn,
+            extendBtn,
+            statusEl,
+            paused: Boolean(detail.paused),
+            canExtend: detail.canExtend !== false,
+            statusMessage
+          });
+          if (statusMessage) {
+            announceStatus(statusMessage, { politeness: 'polite' });
+          }
         } else {
+          pill.classList.remove('flex');
+          pill.classList.add('hidden');
           pill.style.display = 'none';
         }
       }

@@ -72,10 +72,10 @@ const modalTmp = fs.mkdtempSync(path.join(os.tmpdir(), 'parent-lock-modal-'));
 const modalStubs = {
   'store.js': `export const store = globalThis.__MOCK_STORE__;`,
   'sfx.js': `export const Sound = new Proxy({}, { get: () => () => {} });`,
-  'passkeyClient.js': `export const isPlatformPasskeyAvailable = async () => Boolean(globalThis.__PASSKEY_AVAILABLE__); export const authenticateWithPasskey = async () => ({ unlocked: false });`,
-  'ledgerClient.js': `export const ledgerClient = { getActiveHouseholdCode: () => '', run: async () => ({ unlocked: false }) };`,
-  'walletService.js': `export const isLegacyLedger = () => true;`,
-  'voiceService.js': `export const speakRex = () => {};`,
+  'passkeyClient.js': `export const isPlatformPasskeyAvailable = async () => Boolean(globalThis.__PASSKEY_AVAILABLE__); export const authenticateWithPasskey = async () => ({ unlocked: false }); export const getCurrentRpId = () => 'localhost'; export const listPasskeys = async () => (globalThis.__PASSKEY_AVAILABLE__ ? [{ id: 'cred-1', label: 'Device', rpId: 'localhost' }] : []); export const fetchPasskeys = async () => (globalThis.__PASSKEY_AVAILABLE__ ? { passkeys: [{ id: 'cred-1', label: 'Device', rpId: 'localhost' }], householdPasskeyCount: 1 } : { passkeys: [], householdPasskeyCount: 0 });`,
+  'ledgerClient.js': `export const ledgerClient = { getActiveHouseholdCode: () => String(globalThis.__HOUSEHOLD_CODE__ || ''), run: async (action, args, opts) => (typeof globalThis.__LEDGER_RUN__ === 'function' ? globalThis.__LEDGER_RUN__(action, args, opts) : { unlocked: false }) };`,
+  'walletService.js': `export const isLegacyLedger = () => Boolean(globalThis.__LEGACY_LEDGER__);`,
+  'voiceService.js': `export const speakRex = (msg) => { if (Array.isArray(globalThis.__SPOKEN__)) globalThis.__SPOKEN__.push(msg); };`,
   'entry.js': `export * from '${ROOT}/src/components/ParentLockModal.js';`
 };
 for (const [f, c] of Object.entries(modalStubs)) fs.writeFileSync(path.join(modalTmp, f), c);
@@ -107,15 +107,35 @@ await esbuild.build({
 });
 const modalBundle = fs.readFileSync(path.join(modalTmp, 'modal.js'), 'utf8');
 
-function createModalHarness({ parentSettings = {}, passkeyAvailable = false, savedPin = '4821' } = {}) {
+function createModalHarness({
+  parentSettings = {},
+  passkeyAvailable = false,
+  legacyLedger = !passkeyAvailable,
+  householdCode = '',
+  ledgerRun = null,
+  savedPin = '4821'
+} = {}) {
   const listeners = new Map();
   const elements = new Map();
+  const spoken = [];
+  let unlocked = false;
+  let unlockedExpiresAtMs = null;
   const mockStore = {
-    state: { activeView: 'dashboard', parentSettings: { ...parentSettings } },
+    state: {
+      activeView: 'dashboard',
+      household: householdCode ? { syncCode: householdCode } : {},
+      parentSettings: { ...parentSettings }
+    },
     getState() { return this.state; },
-    isParentUnlocked: () => false,
+    isParentUnlocked: () => unlocked,
     verifyParentPin: (p) => String(p).trim() === savedPin,
-    unlockParentSession: () => {},
+    updateParentSettings(patch) {
+      this.state.parentSettings = { ...this.state.parentSettings, ...patch };
+    },
+    unlockParentSession(expiresAtMs = null) {
+      unlocked = true;
+      unlockedExpiresAtMs = expiresAtMs;
+    },
     saveState: () => {},
     notify: () => {}
   };
@@ -126,6 +146,10 @@ function createModalHarness({ parentSettings = {}, passkeyAvailable = false, sav
     clearTimeout,
     __MOCK_STORE__: mockStore,
     __PASSKEY_AVAILABLE__: passkeyAvailable,
+    __LEGACY_LEDGER__: legacyLedger,
+    __HOUSEHOLD_CODE__: householdCode,
+    __LEDGER_RUN__: ledgerRun,
+    __SPOKEN__: spoken,
     addEventListener(type, fn) {
       if (!listeners.has(type)) listeners.set(type, []);
       listeners.get(type).push(fn);
@@ -143,7 +167,14 @@ function createModalHarness({ parentSettings = {}, passkeyAvailable = false, sav
   vm.createContext(ctx);
   vm.runInContext(modalBundle, ctx);
   ctx.LockModal.initParentLockModal();
-  return { mod: ctx.LockModal, ctx, mockStore, elements };
+  return {
+    mod: ctx.LockModal,
+    ctx,
+    mockStore,
+    elements,
+    spoken,
+    getUnlocked: () => ({ unlocked, expiresAtMs: unlockedExpiresAtMs })
+  };
 }
 
 await check('ParentLockModal hides PIN tab and panel when pinLockEnabled is false and passkey is available', async () => {
@@ -214,6 +245,110 @@ await check('ParentLockModal keeps recovery guidance visible beneath wrong-PIN e
   expect(/id="parent-pin-error-msg"/.test(html) && /Incorrect PIN/.test(html), 'expected incorrect PIN error message');
   expect(/id="parent-pin-recovery-help"/.test(html), 'recovery help box must remain visible after incorrect PIN');
   expect(!/parent-pin-fallback-notice/.test(html), 'fallback notice should not appear when biometrics is intentionally disabled');
+});
+
+await check('Authoritative household with no passkeys and server pinConfigured=false opens Parent Portal Setup directly and unlocks on save', async () => {
+  const calls = [];
+  const { mod, ctx, mockStore, elements, spoken, getUnlocked } = createModalHarness({
+    parentSettings: { biometricsEnabled: false, pinLockEnabled: true, pinConfigured: false },
+    passkeyAvailable: false,
+    legacyLedger: false,
+    householdCode: 'HERO-NEW12345',
+    ledgerRun: async (action, args, opts) => {
+      calls.push({ action, args, opts });
+      if (action === 'getParentPinStatus') return { pinConfigured: false };
+      if (action === 'setParentPin') return { updated: true };
+      if (action === 'verifyParentPin') return { unlocked: true, expiresAtMs: 1900000000000 };
+      return {};
+    }
+  });
+  await ctx.dispatchEvent('open-parent-modal');
+
+  expect(calls.length === 1 && calls[0].action === 'getParentPinStatus', `expected only getParentPinStatus on open, got ${JSON.stringify(calls)}`);
+  expect(calls[0].opts?.silent === true && calls[0].opts?.queueOnNetworkError === false, 'status check should be silent and non-queued');
+  expect(!calls.some((c) => c.action === 'verifyParentPin'), 'must not call verifyParentPin on first-time open');
+
+  const html = mod.renderParentLockModal();
+  expect(/Parent Portal Setup/.test(html), 'expected Parent Portal Setup header');
+  expect(/First-Time Setup: Create Parent PIN/i.test(html), 'expected first-time setup pill');
+  expect(/Create a Parent PIN/.test(html), 'expected Create a Parent PIN heading');
+  expect(/id="parent-pin-setup-input"/.test(html) && /id="parent-pin-confirm-input"/.test(html), 'expected New PIN and Confirm PIN inputs');
+  expect(/Save PIN & Unlock/.test(html), 'expected Save PIN & Unlock button');
+  expect(!/parent-pin-use-default-btn/.test(html) && !/1234/.test(html), 'must not disclose default PIN 1234 in authoritative first-time setup');
+  expect(!/parent-pin-recovery-help/.test(html), 'must not render Forgot PIN recovery box during setup');
+  expect(spoken.length === 1 && /setup|create a parent pin/i.test(spoken[0]), `expected setup voice copy, got ${JSON.stringify(spoken)}`);
+
+  // Submit matching 4-8 digit PIN and confirm it saves via setParentPin, marks pinConfigured=true, and unlocks.
+  let setupSubmit = null;
+  elements.set('parent-pin-setup-input', { value: '5678', addEventListener: () => {} });
+  elements.set('parent-pin-confirm-input', { value: '5678', addEventListener: () => {} });
+  elements.set('parent-pin-setup-submit', { addEventListener: (ev, fn) => { if (ev === 'click') setupSubmit = fn; } });
+  mod.attachParentLockListeners();
+  expect(typeof setupSubmit === 'function', 'setup submit handler should attach');
+  await setupSubmit();
+
+  expect(calls.some((c) => c.action === 'setParentPin' && c.args?.newPin === '5678'), 'expected setParentPin call with newPin');
+  expect(mockStore.getState().parentSettings.pinConfigured === true, 'expected local parentSettings.pinConfigured to sync to true');
+  expect(getUnlocked().unlocked === true && getUnlocked().expiresAtMs === 1900000000000, 'expected Parent Portal to unlock after saving PIN');
+});
+
+await check('Authoritative household with server pinConfigured=true syncs local flag and shows Enter Parent PIN', async () => {
+  const calls = [];
+  const { mod, ctx, mockStore, spoken } = createModalHarness({
+    parentSettings: { biometricsEnabled: false, pinLockEnabled: true, pinConfigured: false },
+    passkeyAvailable: false,
+    legacyLedger: false,
+    householdCode: 'HERO-LINKED01',
+    ledgerRun: async (action) => {
+      calls.push(action);
+      if (action === 'getParentPinStatus') return { pinConfigured: true };
+      return {};
+    }
+  });
+  await ctx.dispatchEvent('open-parent-modal');
+
+  expect(calls.length === 1 && calls[0] === 'getParentPinStatus', `expected getParentPinStatus call, got ${JSON.stringify(calls)}`);
+  expect(mockStore.getState().parentSettings.pinConfigured === true, 'expected local pinConfigured to sync to true from server');
+
+  const html = mod.renderParentLockModal();
+  expect(/Enter Parent PIN/.test(html) && /id="parent-pin-input"/.test(html), 'expected Enter Parent PIN form');
+  expect(!/id="parent-pin-setup-input"/.test(html), 'must not show setup form when server already has a PIN');
+  expect(spoken.length === 1 && /enter the parent pin/i.test(spoken[0]), `expected Enter-PIN voice copy, got ${JSON.stringify(spoken)}`);
+});
+
+await check('Authoritative household falls back to Enter Parent PIN on status network error and preserves isPinNotConfiguredError backup', async () => {
+  const { mod, ctx, elements } = createModalHarness({
+    parentSettings: { biometricsEnabled: false, pinLockEnabled: true, pinConfigured: false },
+    passkeyAvailable: false,
+    legacyLedger: false,
+    householdCode: 'HERO-OFFLINE1',
+    ledgerRun: async (action) => {
+      if (action === 'getParentPinStatus') {
+        const err = new Error('unavailable');
+        err.code = 'unavailable';
+        throw err;
+      }
+      if (action === 'verifyParentPin') {
+        const err = new Error('Parent PIN is not configured');
+        err.code = 'functions/failed-precondition';
+        throw err;
+      }
+      return {};
+    }
+  });
+  await ctx.dispatchEvent('open-parent-modal');
+
+  const initialHtml = mod.renderParentLockModal();
+  expect(/Enter Parent PIN/.test(initialHtml) && /id="parent-pin-input"/.test(initialHtml), 'expected safe Enter Parent PIN fallback on network error');
+
+  let submitClick = null;
+  elements.set('parent-pin-input', { value: '1234', addEventListener: () => {} });
+  elements.set('parent-pin-submit', { addEventListener: (ev, fn) => { if (ev === 'click') submitClick = fn; } });
+  mod.attachParentLockListeners();
+  await submitClick();
+
+  const fallbackHtml = mod.renderParentLockModal();
+  expect(/Create a Parent PIN/.test(fallbackHtml) && /id="parent-pin-setup-input"/.test(fallbackHtml), 'expected isPinNotConfiguredError backup to switch to PIN setup');
 });
 
 fs.rmSync(modalTmp, { recursive: true, force: true });

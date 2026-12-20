@@ -3,11 +3,15 @@
 import { onCall, HttpsError } from "firebase-functions/v2/https";
 import { GoogleGenAI } from "@google/genai";
 import { getApps, initializeApp } from "firebase-admin/app";
-import { FieldValue, getFirestore, Timestamp } from "firebase-admin/firestore";
+import { DocumentReference, FieldValue, getFirestore, Timestamp } from "firebase-admin/firestore";
 import {
   CHAT_SAFETY_SETTINGS, TECHNICAL_REASONS, cleanTopics, describeReplyShape, companionSafetyRule, guardChildMessage, guardCompanionReply, safeCompanionLine,
 } from "./storyEngine/companionGuard";
 import { errorSummary, extractRequestIdFromHeaders, logInfo, logWarn } from "./logging";
+import { sanitizeFocusHabits, sanitizeInterests } from "./heroPersonalization";
+import { normalizeHouseholdCode, validateHeroId } from "./heroValidators";
+
+export { normalizeHouseholdCode, validateHeroId };
 
 if (!getApps().length) {
   initializeApp();
@@ -32,81 +36,15 @@ export interface ChatWithPetData {
   readingLevel?: string;
 }
 
-const FOCUS_HABIT_SLUG_RE = /^[a-z_]{2,32}$/;
 const READING_LEVEL_HINTS: Record<string, string> = {
   pre_reader: "pre-reader (use very simple spoken words and playful sounds)",
   early: "early reader (use short, encouraging sentences with simple words)",
   independent: "independent reader (use rich, adventurous vocabulary suited for ages 7-9)",
 };
 
-function sanitizeFocusSlugs(list: unknown): string[] {
-  if (!Array.isArray(list)) return [];
-  const seen = new Set<string>();
-  const out: string[] = [];
-  for (const item of list) {
-    if (typeof item !== "string") continue;
-    const slug = item.trim().toLowerCase();
-    if (!FOCUS_HABIT_SLUG_RE.test(slug) || seen.has(slug)) continue;
-    seen.add(slug);
-    out.push(slug);
-    if (out.length >= 6) break;
-  }
-  return out;
-}
-
-function sanitizeInterestTags(list: unknown): string[] {
-  if (!Array.isArray(list)) return [];
-  const seen = new Set<string>();
-  const out: string[] = [];
-  for (const item of list) {
-    if (typeof item !== "string") continue;
-    const clean = item
-      .replace(/[\r\n\t]+/g, " ")
-      .replace(/[^A-Za-z0-9 &'-]/g, "")
-      .replace(/\s+/g, " ")
-      .trim()
-      .slice(0, 24)
-      .trim();
-    if (!clean) continue;
-    const key = clean.toLowerCase();
-    if (seen.has(key)) continue;
-    seen.add(key);
-    out.push(clean);
-    if (out.length >= 8) break;
-  }
-  return out;
-}
-
 export interface ChatWithPetDeps {
   db?: ReturnType<typeof getFirestore>;
   createAI?: () => { models: { generateContent: (...args: any[]) => Promise<any> } };
-}
-
-const HOUSEHOLD_CODE_PATTERN = /^[A-Za-z0-9_-]{4,32}$/;
-
-export function normalizeHouseholdCode(raw: unknown): string {
-  const code = String(raw || "").trim().toUpperCase();
-  if (!HOUSEHOLD_CODE_PATTERN.test(code)) {
-    throw new HttpsError("invalid-argument", "Invalid household code.");
-  }
-  return code;
-}
-
-export function validateHeroId(raw: unknown): string {
-  if (typeof raw !== "string") {
-    throw new HttpsError("invalid-argument", "Invalid heroId.");
-  }
-  const heroId = raw.trim();
-  if (
-    !heroId ||
-    heroId.length > 128 ||
-    heroId === "." ||
-    heroId.includes("/") ||
-    heroId.includes("..")
-  ) {
-    throw new HttpsError("invalid-argument", "Invalid heroId.");
-  }
-  return heroId;
 }
 
 function heroListContains(list: unknown, heroId: string): boolean {
@@ -120,6 +58,15 @@ function heroListContains(list: unknown, heroId: string): boolean {
 function heroMapContains(map: unknown, heroId: string): boolean {
   if (!map || typeof map !== "object" || Array.isArray(map)) return false;
   return Object.prototype.hasOwnProperty.call(map, heroId) && Boolean((map as Record<string, unknown>)[heroId]);
+}
+
+// The day the daily chat-turn limit counts, on the server's clock (Cloud Functions run in UTC),
+// the same day the limit used before. Never the client's hour or offset: those could move a child
+// into a fresh day.
+export function dailyTurnsDayKey(nowMs: number): string {
+  const d = new Date(nowMs);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
 function householdHasHero(householdData: Record<string, unknown> | undefined, heroId: string): boolean {
@@ -168,28 +115,44 @@ export async function handleChatWithPet(
   }
 
   const householdCode = normalizeHouseholdCode(rawHouseholdCode);
-  const heroId = validateHeroId(rawHeroId);
+  const heroId = validateHeroId(rawHeroId, { allowDefaultSentinel: true });
 
   const db = deps.db || getFirestore();
   const householdRef = db.collection("households").doc(householdCode);
 
-  const memberSnap = await householdRef.collection("members").doc(uid).get();
+  const isTrackedHero = Boolean(heroId && heroId !== "Little Hero");
+  let settingsErr: unknown = null;
+  const settingsPromise = isTrackedHero
+    ? db
+        .collection("heroes")
+        .doc(heroId)
+        .collection("settings")
+        .doc("aiCompanion")
+        .get()
+        .catch((err) => {
+          settingsErr = err;
+          return null;
+        })
+    : Promise.resolve(null);
+
+  const [memberSnap, householdHeroSnap, settingsDoc] = await Promise.all([
+    householdRef.collection("members").doc(uid).get(),
+    householdRef.collection("heroes").doc(heroId).get(),
+    settingsPromise,
+  ]);
   if (!memberSnap.exists) {
     throw new HttpsError("permission-denied", "Caller is not a household member.");
   }
 
-  const householdHeroSnap = await householdRef.collection("heroes").doc(heroId).get();
   let ownsHero = householdHeroSnap.exists;
   if (!ownsHero) {
-    const householdSnap = await householdRef.get();
+    const [householdSnap, legacyHeroSnap] = await Promise.all([
+      householdRef.get(),
+      db.collection("heroes").doc(heroId).get(),
+    ]);
     const householdData = householdSnap.exists ? (householdSnap.data() as Record<string, unknown>) : undefined;
-    ownsHero = householdHasHero(householdData, heroId);
-  }
-  if (!ownsHero) {
-    const legacyHeroSnap = await db.collection("heroes").doc(heroId).get();
-    if (legacyHeroSnap.exists && legacyHeroSnap.data()?.parentUid === uid) {
-      ownsHero = true;
-    }
+    ownsHero = householdHasHero(householdData, heroId) ||
+      Boolean(legacyHeroSnap.exists && legacyHeroSnap.data()?.parentUid === uid);
   }
   if (!ownsHero) {
     throw new HttpsError("permission-denied", "Hero does not belong to this household.");
@@ -267,18 +230,13 @@ export async function handleChatWithPet(
       tone: "energetic"
     };
 
-    try {
-      if (heroId && heroId !== "Little Hero") {
-        const settingsDoc = await db.collection("heroes").doc(heroId).collection("settings").doc("aiCompanion").get();
-        if (settingsDoc.exists) {
-          parentRules = { ...parentRules, ...(settingsDoc.data() as any) };
-        }
-      }
-    } catch (parentErr) {
+    if (settingsErr) {
       logWarn("parent_rules_lookup_error", "Parent rules retrieval notice", {
         requestId,
-        error: errorSummary(parentErr),
+        error: errorSummary(settingsErr),
       });
+    } else if (settingsDoc?.exists) {
+      parentRules = { ...parentRules, ...(settingsDoc.data() as any) };
     }
 
     // GUARDRAIL A: Master Companion Switch
@@ -304,30 +262,61 @@ export async function handleChatWithPet(
       };
     }
 
-    // GUARDRAIL D: Daily Screen-Time Chat Turns Limit
-    if (heroId && heroId !== "Little Hero" && (parentRules.maxDailyTurns ?? 30) < 999) {
-      try {
-        const startOfDay = new Date();
-        startOfDay.setHours(0, 0, 0, 0);
-        const todayTurnsSnap = await db
-          .collection("heroes")
-          .doc(heroId)
-          .collection("chatHistory")
-          .where("createdAt", ">=", Timestamp.fromDate(startOfDay))
-          .get();
+    let reservedTurnRef: DocumentReference | null = null;
 
-        const userTurnsToday = todayTurnsSnap.docs.filter((d) => d.data().role === "user").length;
-        if (userTurnsToday >= (parentRules.maxDailyTurns ?? 30)) {
-          return {
-            reply: "*Happy wave!* We had so much fun chatting today! Let's rest our screens now and go play in the real world, Little Hero!"
-          };
-        }
-      } catch (turnsErr) {
-        logWarn("chat_turns_lookup_error", "Turns lookup notice", {
-          requestId,
-          error: errorSummary(turnsErr),
+    // GUARDRAIL D & Conversational Memory: reserve today's chat turn and fetch recent history in parallel.
+    // The turn is reserved in a transaction on heroes/{heroId}/dailyUsage/{day} (server-only, like all
+    // of heroes/**), so concurrent calls cannot all slip under the limit: each one reads and bumps the
+    // counter atomically. If the model call then fails, the turn is given back.
+    const contents: Array<{ role: "user" | "model"; parts: Array<{ text: string }> }> = [];
+    if (isTrackedHero) {
+      const chatColl = db.collection("heroes").doc(heroId).collection("chatHistory");
+      const configuredTurns = Number(parentRules.maxDailyTurns ?? 30);
+      const maxDailyTurns = Number.isFinite(configuredTurns) ? configuredTurns : 30;
+      const usageRef = db.collection("heroes").doc(heroId).collection("dailyUsage").doc(dailyTurnsDayKey(Date.now()));
+
+      const dailyTurnsPromise: Promise<"capped" | "reserved" | "unchecked"> = maxDailyTurns < 999
+        ? Promise.resolve().then(() => db.runTransaction(async (tx) => {
+            const usageSnap = await tx.get(usageRef);
+            const used = usageSnap.exists ? Number(usageSnap.data()?.userTurns) || 0 : 0;
+            if (used >= maxDailyTurns) return "capped" as const;
+            tx.set(usageRef, { userTurns: used + 1, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+            return "reserved" as const;
+          })).catch((turnsErr) => {
+            logWarn("chat_turns_lookup_error", "Turns lookup notice", {
+              requestId,
+              error: errorSummary(turnsErr),
+            });
+            return "unchecked" as const;
+          })
+        : Promise.resolve("unchecked" as const);
+
+      const historyPromise = chatColl
+        .orderBy("createdAt", "desc")
+        .limit(4)
+        .get()
+        .then((historySnap) =>
+          historySnap.docs.reverse().map((doc) => ({
+            role: doc.data().role as "user" | "model",
+            parts: [{ text: (doc.data().text || "") as string }],
+          }))
+        )
+        .catch((histErr) => {
+          logWarn("chat_history_lookup_error", "Chat history lookup notice", {
+            requestId,
+            error: errorSummary(histErr),
+          });
+          return [] as Array<{ role: "user" | "model"; parts: Array<{ text: string }> }>;
         });
+
+      const [turnStatus, historyTurns] = await Promise.all([dailyTurnsPromise, historyPromise]);
+      if (turnStatus === "reserved") reservedTurnRef = usageRef;
+      if (turnStatus === "capped") {
+        return {
+          reply: "*Happy wave!* We had so much fun chatting today! Let's rest our screens now and go play in the real world, Little Hero!"
+        };
       }
+      contents.push(...historyTurns);
     }
 
     // 3. Dynamic Persona System Instruction
@@ -350,7 +339,7 @@ You are ${pet.name}, a ${pet.personality} talking to ${childName} (ages 5–8).
 
     let injectedSystemInstruction = (isToddler ? REX_TODDLER_PROMPT : REX_KID_PROMPT) +
       `\n${companionSafetyRule({ avoidTopics })}`;
-    const resolvedFocusHabits = sanitizeFocusSlugs(
+    const resolvedFocusHabits = sanitizeFocusHabits(
       Array.isArray(clientFocusHabits) && clientFocusHabits.length > 0
         ? clientFocusHabits
         : parentRules.focusAreas
@@ -358,7 +347,7 @@ You are ${pet.name}, a ${pet.personality} talking to ${childName} (ages 5–8).
     if (resolvedFocusHabits.length > 0) {
       injectedSystemInstruction += `\nPRIORITY FOCUS HABITS: ${resolvedFocusHabits.map((f) => f.replace(/_/g, " ")).join(", ")}.`;
     }
-    const resolvedInterests = sanitizeInterestTags(
+    const resolvedInterests = sanitizeInterests(
       Array.isArray(parentRules.interests) && parentRules.interests.length > 0
         ? parentRules.interests
         : clientInterests
@@ -371,32 +360,7 @@ You are ${pet.name}, a ${pet.personality} talking to ${childName} (ages 5–8).
       injectedSystemInstruction += `\nREADING LEVEL: ${READING_LEVEL_HINTS[rawReadingLevel]}.`;
     }
 
-    // 4. Conversational Memory: Fetch recent chat history
-    const contents: Array<{ role: "user" | "model"; parts: Array<{ text: string }> }> = [];
-    try {
-      if (heroId && heroId !== "Little Hero") {
-        const historySnap = await db
-          .collection("heroes")
-          .doc(heroId)
-          .collection("chatHistory")
-          .orderBy("createdAt", "desc")
-          .limit(4)
-          .get();
-
-        const historyTurns = historySnap.docs.reverse().map((doc) => ({
-          role: doc.data().role as "user" | "model",
-          parts: [{ text: (doc.data().text || "") as string }],
-        }));
-        contents.push(...historyTurns);
-      }
-    } catch (histErr) {
-      logWarn("chat_history_lookup_error", "Chat history lookup notice", {
-        requestId,
-        error: errorSummary(histErr),
-      });
-    }
-
-    // Contextual prompt injection if a specific habit quest is active
+    // 4. Contextual prompt injection if a specific habit quest is active
     const promptContext = currentHabit
       ? `[Active Quest: ${currentHabit}] Child says: "${message}"`
       : message;
@@ -456,7 +420,26 @@ You are ${pet.name}, a ${pet.personality} talking to ${childName} (ages 5–8).
     // Check the reply before a child sees or hears it. A failed reply is replaced by a kind fixed line and
     // reported (reason code only) so the app can show it in the parent's safety log.
     const safetyEvents: Array<{ kind: string; reason: string }> = [];
-    let response = await generateReply(baseTokens);
+    let response: ModelReply;
+    try {
+      response = await generateReply(baseTokens);
+    } catch (modelErr) {
+      // No reply reached the child: give the reserved turn back so a failed call does not use one up.
+      const turnRef = reservedTurnRef as DocumentReference | null;
+      if (turnRef) {
+        await db.runTransaction(async (tx) => {
+          const usageSnap = await tx.get(turnRef);
+          const used = usageSnap.exists ? Number(usageSnap.data()?.userTurns) || 0 : 0;
+          if (used > 0) tx.set(turnRef, { userTurns: used - 1, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+        }).catch((refundErr) => {
+          logWarn("chat_turn_refund_error", "Could not give back the reserved chat turn", {
+            requestId,
+            error: errorSummary(refundErr),
+          });
+        });
+      }
+      throw modelErr;
+    }
     let checked = guardCompanionReply(response.text, { avoidTopics });
     logReply("first", response, checked);
     // An empty or cut-off reply is a technical failure: ask the model once more (with more room if it ran out
@@ -487,22 +470,25 @@ You are ${pet.name}, a ${pet.personality} talking to ${childName} (ages 5–8).
       }
     }
 
-    // 6. Save conversation turn to Firestore asynchronously
+    // 6. Save conversation turn to Firestore in a single batch with monotonic timestamps
     try {
-      if (heroId && heroId !== "Little Hero") {
+      if (isTrackedHero) {
         const chatColl = db.collection("heroes").doc(heroId).collection("chatHistory");
-        await chatColl.add({
+        const nowMs = Date.now();
+        const batch = db.batch();
+        batch.set(chatColl.doc(), {
           role: "user",
           text: message,
-          createdAt: FieldValue.serverTimestamp(),
+          createdAt: Timestamp.fromMillis(nowMs),
         });
-        await chatColl.add({
+        batch.set(chatColl.doc(), {
           role: "model",
           text: replyText,
           petId: selectedPet,
           petName: pet.name,
-          createdAt: FieldValue.serverTimestamp(),
+          createdAt: Timestamp.fromMillis(nowMs + 1),
         });
+        await batch.commit();
       }
     } catch (saveErr) {
       logWarn("chat_history_save_error", "Could not save chat history to Firestore", {

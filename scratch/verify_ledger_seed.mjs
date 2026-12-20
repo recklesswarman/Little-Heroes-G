@@ -8,6 +8,7 @@
  *
  * Run inside `firebase emulators:exec --only firestore`.
  */
+import './_require_firestore_emulator.mjs'; // must stay first: refuses to run outside the emulator
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { buildLedgerSeed, seedHousehold, waypointRewards } from '../scripts/ledger/seed_ledger.mjs';
@@ -71,7 +72,8 @@ async function run() {
     firstHero: { id: 'hero_a', name: 'Hero A', coins: 1000, points: 200, level: 1 }
   });
   await hRef.update({ stateSnapshot: LEGACY_STATE });
-  await call(TABLET, 'joinHousehold', { deviceId: 'tablet_1', deviceLabel: 'Family Tablet' });
+  const { inviteToken: tabletInvite } = await call(PARENT, 'createInviteToken', {});
+  await call(TABLET, 'joinHousehold', { deviceId: 'tablet_1', deviceLabel: 'Family Tablet', inviteToken: tabletInvite });
 
   const dry = await seedHousehold(db, CODE, { nowMs: NOW });
   assert.equal(dry.apply, false);

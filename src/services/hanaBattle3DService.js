@@ -22,6 +22,7 @@
 import { Sound } from '../audio/sfx.js';
 import { HYGIENE_BOSSES, SUGAR_ATTACK_HAZARDS } from '../data/hygieneBossesData.js';
 import { resolvePublicAssetUrl } from '../utils/assetUrl.js';
+import { reportError, ignoreExpectedError } from './telemetryService.js';
 
 class HanaBattle3DService {
   constructor() {
@@ -71,7 +72,6 @@ class HanaBattle3DService {
     // Equipped Weapon Synergy & Stat Multiplier
     this.equippedWeapon = null;
     this.weaponMultiplier = 1.0;
-    this.hudTopInset = 0;
 
     // Warrior Teeth Army in 3D Arena (Arched Front Line Defense - Elevated from bottom)
     this.warriorTeeth = [
@@ -144,7 +144,6 @@ class HanaBattle3DService {
     // Initialization guard
     this.isInitialized = false;
     this.showCanvasHud = false;
-    this.showDentalArchHud = true;
     this.minBossHpFloor = 1;
     this.sensorMode = 'vision';
     this.movementSpeed = 0;
@@ -347,9 +346,7 @@ class HanaBattle3DService {
           if (h.image) this.loadImage(h.image);
         });
       }
-    } catch (e) {
-      // Non-blocking asset preload
-    }
+    } catch (e) { ignoreExpectedError('optional hazard image preload failed', e); }
 
     this.hasLaserEquipped = Boolean(options.hasLaserEquipped || this.equippedWeapon);
     this.dpr = Math.min((typeof window !== 'undefined' && window.devicePixelRatio) || 1, 2);
@@ -437,7 +434,7 @@ class HanaBattle3DService {
         this.canvas.parentElement.replaceChild(newCanvas, this.canvas);
         this.canvas = newCanvas;
         this.ctx = typeof this.canvas.getContext === 'function' ? this.canvas.getContext('2d') : null;
-      } catch (e) {}
+      } catch (e) { reportError(e, { service: 'hanaBattle3DService', op: 'replaceCanvas', severity: 'warning' }); }
     }
 
     if (this.ctx) {
@@ -732,7 +729,7 @@ class HanaBattle3DService {
           this.splineApp.setVariable('ActiveQuadrant', qNum);
           this.splineApp.setVariable('LaserEquipped', Boolean(this.hasLaserEquipped || this.equippedWeapon));
         }
-      } catch (e) {}
+      } catch (e) { ignoreExpectedError('Spline scene lacks these optional variables', e); }
     }
   }
 
@@ -1379,12 +1376,9 @@ class HanaBattle3DService {
     // 3. Pearly Floating Tooth Platform
     this.renderFloatingToothPlatform(ctx, w, h);
 
-    // 4 & 5. Optional Canvas Mirror & Compact Corner Dental Arch Mini-HUD
+    // 4. Optional Canvas Mirror
     if (this.showCanvasHud) {
       this.renderFloatingHeroMirror(ctx, w, h);
-    }
-    if (this.showCanvasHud || this.showDentalArchHud) {
-      this.render3DMouthHologram(ctx, w, h);
     }
 
     // Q5 Final 10s Sparkle Finale ambiance (Explorer Palette)
@@ -1662,89 +1656,6 @@ class HanaBattle3DService {
     ctx.font = 'bold 9px sans-serif';
     ctx.textAlign = 'center';
     ctx.fillText('MAGIC MIRROR', 0, mirrorH * 0.5 + 13);
-
-    ctx.restore();
-  }
-
-  /**
-   * Store the bottom Y-offset (in CSS px) of the top HUD stack so canvas
-   * corner widgets (Smile Map) never collide with the responsive header.
-   */
-  setHudTopInset(px) {
-    const val = Number(px);
-    if (Number.isFinite(val) && val >= 0) {
-      this.hudTopInset = val;
-    }
-  }
-
-  /**
-   * Compact Corner Dental Arch Mini-HUD (Explorer Palette — zero purple/pink)
-   */
-  render3DMouthHologram(ctx, w, h) {
-    const hudW = Math.min(104, Math.max(88, w * 0.23));
-    const hudH = Math.max(76, hudW * 0.86);
-    const hx = w - hudW * 0.5 - 12;
-    const safeTop = Math.max(this.hudTopInset || 156, h * 0.20);
-    const hy = safeTop + hudH * 0.5;
-
-    ctx.save();
-    ctx.translate(hx, hy);
-
-    ctx.fillStyle = 'rgba(9, 20, 30, 0.90)';
-    ctx.strokeStyle = 'rgba(0, 210, 255, 0.70)';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.roundRect(-hudW * 0.5, -hudH * 0.5, hudW, hudH, 14);
-    ctx.fill();
-    ctx.stroke();
-
-    ctx.fillStyle = '#00d2ff';
-    ctx.font = 'bold 10px sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('SMILE MAP', 0, -hudH * 0.5 + 13);
-
-    const scale = hudW * 0.0082;
-    this.dentalTeeth.forEach(tooth => {
-      const tx = tooth.x * scale;
-      const ty = tooth.y * scale + 1;
-      const isDone = tooth.cleanPct >= 100;
-      const isActive = this.activeQuadrant === tooth.id;
-
-      if (isActive) {
-        ctx.strokeStyle = '#00d2ff';
-        ctx.lineWidth = 1.8;
-        ctx.beginPath();
-        ctx.arc(tx, ty, 6.2 + Math.sin(this.clock * 8) * 1.3, 0, Math.PI * 2);
-        ctx.stroke();
-      }
-
-      ctx.beginPath();
-      ctx.arc(tx, ty, 4, 0, Math.PI * 2);
-
-      if (isDone) {
-        ctx.fillStyle = '#10b981';
-        ctx.shadowColor = '#00d2ff';
-        ctx.shadowBlur = 7;
-      } else if (isActive) {
-        ctx.fillStyle = '#fef08a';
-        ctx.shadowColor = '#00d2ff';
-        ctx.shadowBlur = 5;
-      } else {
-        const dirtyRatio = 1 - (tooth.cleanPct / 100);
-        ctx.fillStyle = dirtyRatio > 0.5 ? '#d97706' : '#f1c40f';
-        ctx.shadowBlur = 0;
-      }
-      ctx.fill();
-      ctx.shadowBlur = 0;
-    });
-
-    const qUpper = (this.activeQuadrant || 'q1').toUpperCase();
-    ctx.fillStyle = '#2ecc71';
-    ctx.font = 'bold 10px sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(`ZONE ${qUpper}`, 0, hudH * 0.5 - 11);
 
     ctx.restore();
   }
@@ -3799,7 +3710,7 @@ class HanaBattle3DService {
       window.removeEventListener('resize', this.handleResize);
     }
     if (this.splineApp && typeof this.splineApp.dispose === 'function') {
-      try { this.splineApp.dispose(); } catch (e) {}
+      try { this.splineApp.dispose(); } catch (e) { ignoreExpectedError('Spline app already disposed', e); }
       this.splineApp = null;
     }
     this.resetBattleState();

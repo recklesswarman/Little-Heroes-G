@@ -107,6 +107,7 @@ global.document = {
 
 const { store, KID_AVATARS } = await import('../src/state/store.js');
 const { firestoreSync, markQuotaExhaustedGlobal } = await import('../src/services/firestoreSyncService.js');
+const { setCallableForTest } = await import('../src/services/ledgerClient.js');
 const { renderLandingAuthModal, attachLandingAuthModalListeners } = await import('../src/components/LandingAuthModal.js');
 
 // Keep writes local-only during tests
@@ -158,6 +159,7 @@ function pass(msg) {
   firestoreSync._ensureAuthReady = async () => ({ uid: 'test_uid' });
   firestoreSync._doc = (_db, col, id) => ({ col, id });
   firestoreSync._updateDoc = async () => {};
+  setCallableForTest(async () => ({ joined: true, alreadyMember: false, role: 'member' }));
   firestoreSync.stopSync = () => { stopSyncCalls++; };
   firestoreSync.startSync = (code, cb) => {
     startSyncCalls++;
@@ -209,11 +211,11 @@ function pass(msg) {
     pass('firestoreSync.joinHousehold() accepts verified 13-character HERO-ABCD2345 code');
 
     // 2d. Legacy 4-digit code still succeeds when doc exists
-    const okLegacy = await firestoreSync.joinHousehold('HERO-8842');
+    const okLegacy = await firestoreSync.joinHousehold('HERO-4321');
     assert.strictEqual(okLegacy.success, true, 'Existing legacy 4-digit household must still succeed');
     assert.strictEqual(okLegacy.isNew, false, 'Legacy household must report isNew: false');
-    assert.strictEqual(state.household.syncCode, 'HERO-8842', 'syncCode must update to legacy code');
-    pass('firestoreSync.joinHousehold() preserves compatibility with legacy 4-digit HERO-8842 codes');
+    assert.strictEqual(state.household.syncCode, 'HERO-4321', 'syncCode must update to legacy code');
+    pass('firestoreSync.joinHousehold() preserves compatibility with legacy 4-digit codes (e.g. HERO-4321)');
   } finally {
     firestoreSync._getDoc = origGetDoc;
     firestoreSync._doc = origDoc;
@@ -222,6 +224,7 @@ function pass(msg) {
     firestoreSync.startSync = origStartSync;
     firestoreSync.stopSync = origStopSync;
     firestoreSync._joinLookupTimeoutMs = origTimeout;
+    setCallableForTest(null);
   }
 }
 

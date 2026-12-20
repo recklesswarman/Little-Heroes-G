@@ -3,6 +3,7 @@
 import './setup_mock_env.js';
 import assert from 'node:assert/strict';
 import { readFileSync, existsSync, statSync, readdirSync } from 'node:fs';
+import { gzipSync } from 'node:zlib';
 
 let failures = 0;
 async function test(name, fn) {
@@ -68,13 +69,19 @@ await test('the sanctuary preloads pet pictures when it is first drawn, not when
   } finally { globalThis.Image = RealImage; }
 });
 
-await test('the icon font is downloaded with only the icons the app uses, and the list is up to date', async () => {
-  const { build, scanIconNames } = await import('../scripts/build-icon-subset.mjs');
-  const { stale, names } = build({ check: true });
-  assert.equal(stale, false, 'run `node scripts/build-icon-subset.mjs` after adding an icon');
-  assert.ok(names.length > 100 && names.length < 300, `${names.length} icons`);
-  const html = readFileSync('index.html', 'utf8');
-  const link = html.match(/href="(https:\/\/fonts\.googleapis\.com\/css2\?family=Material\+Symbols\+Outlined[^"]*)"/)[1];
+await test('the icon font is subsetted at build time with only the icons the app uses', async () => {
+  const { scanIconNames, fontHref, ICON_FONT_HREF_PLACEHOLDER } = await import('../scripts/build-icon-subset.mjs');
+  const { materialIconSubsetPlugin } = await import('../vite.config.js');
+  const names = scanIconNames();
+  assert.ok(names.length > 100 && names.length < 400, `${names.length} icons`);
+  const rawHtml = readFileSync('index.html', 'utf8');
+  assert.equal(rawHtml.split(ICON_FONT_HREF_PLACEHOLDER).length - 1, 1, 'index.html uses static placeholder in Material Symbols stylesheet link');
+  assert.ok(!rawHtml.includes('icon_names='), 'index.html does not commit a hardcoded icon_names list');
+  const plugin = materialIconSubsetPlugin();
+  const transformedHtml = plugin.transformIndexHtml(rawHtml);
+  assert.ok(!transformedHtml.includes(ICON_FONT_HREF_PLACEHOLDER), 'Vite HTML transform replaces all icon font placeholders');
+  const link = transformedHtml.match(/href="(https:\/\/fonts\.googleapis\.com\/css2\?family=Material\+Symbols\+Outlined[^"]*)"/)[1];
+  assert.equal(link, fontHref(names), 'transformed HTML uses exact fontHref(scanIconNames())');
   assert.ok(link.includes('icon_names=') && link.includes('opsz,wght,FILL,GRAD@24,600,0..1,0'), link.slice(0, 120));
   assert.ok(link.includes('&display=swap'), 'icon font uses display=swap instead of display=block');
   assert.ok(!link.includes('&display=block'), 'icon font does not use display=block');
@@ -82,11 +89,19 @@ await test('the icon font is downloaded with only the icons the app uses, and th
   assert.deepEqual(listed, [...listed].sort(), 'Google needs the names sorted');
   for (const must of ['home', 'pets', 'auto_stories', 'shield', 'stars', 'volume_up', 'rocket_launch']) assert.ok(listed.includes(must), must);
   for (const excluded of ['function', 'http', 'input', '2d']) assert.ok(!listed.includes(excluded), `non-icon token "${excluded}" should be excluded`);
-  assert.deepEqual(scanIconNames(), names);
+  const injectedModule = plugin.load('src/data/materialIconSubset.js');
+  assert.ok(typeof injectedModule === 'string' && injectedModule.includes('export const MATERIAL_ICON_NAMES'), 'Vite plugin injects browser-safe materialIconSubset module');
+  assert.ok(!injectedModule.includes('build-icon-subset.mjs'), 'injected browser module has no Node script imports');
+  if (existsSync('dist/index.html')) {
+    const distHtml = readFileSync('dist/index.html', 'utf8');
+    assert.ok(!distHtml.includes(ICON_FONT_HREF_PLACEHOLDER), 'dist/index.html has no unreplaced icon placeholder');
+    assert.ok(distHtml.includes(fontHref(names)), 'dist/index.html contains the subsetted Material Symbols URL');
+  }
 });
 
-await test('Google Fonts links in index.html are non-blocking and optional reading fonts load on demand', () => {
-  const html = readFileSync('index.html', 'utf8');
+await test('Google Fonts links in index.html are non-blocking and optional reading fonts load on demand', async () => {
+  const { materialIconSubsetPlugin } = await import('../vite.config.js');
+  const html = materialIconSubsetPlugin().transformIndexHtml(readFileSync('index.html', 'utf8'));
   const headWithoutNoscript = html.replace(/<noscript>[\s\S]*?<\/noscript>/g, '');
   const fontLinks = [...headWithoutNoscript.matchAll(/<link\b[^>]*href="https:\/\/fonts\.googleapis\.com\/css2[^"]*"[^>]*>/g)].map((m) => m[0]);
   assert.equal(fontLinks.length, 2, 'two Google Fonts stylesheet links in <head>');
@@ -94,10 +109,36 @@ await test('Google Fonts links in index.html are non-blocking and optional readi
     assert.ok(tag.includes('media="print"'), `non-blocking media="print": ${tag.slice(0, 120)}`);
     assert.ok(tag.includes("onload=\"this.media='all'\""), `non-blocking onload handler: ${tag.slice(0, 120)}`);
   }
-  assert.match(html, /<noscript>[\s\S]*fonts\.googleapis\.com\/css2\?family=Plus\+Jakarta\+Sans[\s\S]*fonts\.googleapis\.com\/css2\?family=Material\+Symbols\+Outlined[\s\S]*<\/noscript>/, 'noscript fallback links present');
+  const noscriptMatch = html.match(/<noscript>[\s\S]*?<\/noscript>/);
+  assert.ok(noscriptMatch, 'noscript fallback block present');
+  assert.match(noscriptMatch[0], /fonts\.googleapis\.com\/css2\?family=Plus\+Jakarta\+Sans/, 'noscript keeps text font fallback');
+  assert.ok(!noscriptMatch[0].includes('Material+Symbols+Outlined'), 'noscript does not duplicate Material Symbols Outlined URL');
+  const iconFontUrls = [...html.matchAll(/fonts\.googleapis\.com\/css2\?family=Material\+Symbols\+Outlined/g)];
+  assert.equal(iconFontUrls.length, 1, 'index.html contains only one Material Symbols Outlined URL');
+  assert.match(html, /<link\b[^>]*rel="icon"[^>]*href="favicon-32\.png"/, 'page favicon uses lightweight favicon-32.png');
+  assert.match(html, /<link\b[^>]*rel="apple-touch-icon"[^>]*href="icon-192\.png"/, 'apple-touch-icon uses icon-192.png');
   assert.ok(!html.includes('Atkinson+Hyperlegible'), 'Atkinson Hyperlegible is deferred until reading-font-mode is enabled');
   const mainJs = readFileSync('src/main.js', 'utf8');
   assert.ok(!/^import [^;]*@fontsource\/andika/m.test(mainJs), 'no static @fontsource/andika imports in src/main.js');
+});
+
+await test('PWA icons and favicon are valid compressed PNGs within size budgets', () => {
+  const PNG_SIG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  const specs = [
+    { path: 'public/favicon-32.png', width: 32, height: 32, maxBytes: 4 * 1024 },
+    { path: 'public/icon-192.png', width: 192, height: 192, maxBytes: 25 * 1024 },
+    { path: 'public/icon-512.png', width: 512, height: 512, maxBytes: 80 * 1024 }
+  ];
+  for (const spec of specs) {
+    assert.ok(existsSync(spec.path), `${spec.path} exists`);
+    const buf = readFileSync(spec.path);
+    assert.ok(buf.subarray(0, 8).equals(PNG_SIG), `${spec.path} has valid PNG signature`);
+    const width = buf.readUInt32BE(16);
+    const height = buf.readUInt32BE(20);
+    assert.equal(width, spec.width, `${spec.path} width is ${spec.width}`);
+    assert.equal(height, spec.height, `${spec.path} height is ${spec.height}`);
+    assert.ok(buf.length <= spec.maxBytes, `${spec.path} is ${buf.length} bytes (budget <= ${spec.maxBytes})`);
+  }
 });
 
 await test('an icon name from the AI (or saved data) that is not in the font falls back to a real icon', async () => {
@@ -144,6 +185,31 @@ await test('chart options need no ECharts code (plain gradients), so they can be
   const echarts = await mod.loadEcharts();
   assert.equal(typeof echarts.init, 'function', 'the library still loads');
   assert.equal(await mod.loadEcharts(), echarts, 'once');
+});
+
+await test('entry CSS is scoped to startup files and loads without blocking render in dist/index.html', () => {
+  const indexCss = readFileSync('src/styles/index.css', 'utf8');
+  assert.ok(!/@source\s+['"]\.\.\/['"]\s*;/.test(indexCss), "src/styles/index.css must not scan all of src/ via @source '../'");
+  assert.ok(!/will-change:\s*transform/.test(indexCss), 'src/styles/index.css must not set global will-change: transform');
+  const viteCfg = readFileSync('vite.config.js', 'utf8');
+  assert.ok(viteCfg.includes('transformIndexHtml') && viteCfg.includes("order: 'post'"), 'vite.config.js configures post transformIndexHtml for non-blocking entry CSS');
+
+  if (existsSync('dist/index.html') && existsSync('dist/assets')) {
+    const cssFiles = readdirSync('dist/assets').filter((f) => /^index-[A-Za-z0-9_-]+\.css$/.test(f));
+    assert.ok(cssFiles.length >= 1, 'dist/assets/index-*.css exists');
+    const cssBuf = readFileSync(`dist/assets/${cssFiles[0]}`);
+    const gzKb = gzipSync(cssBuf).length / 1024;
+    assert.ok(gzKb <= 20, `dist/assets/${cssFiles[0]} is ${gzKb.toFixed(2)} kB gzip (budget <= 20 kB)`);
+
+    const distHtml = readFileSync('dist/index.html', 'utf8');
+    const withoutNoscript = distHtml.replace(/<noscript>[\s\S]*?<\/noscript>/g, '');
+    const entryLinks = [...withoutNoscript.matchAll(/<link\b[^>]*rel="stylesheet"[^>]*href="[^"]*assets\/index-[^"]+\.css"[^>]*>/g)].map((m) => m[0]);
+    assert.equal(entryLinks.length, 1, 'dist/index.html has one entry CSS link outside <noscript>');
+    assert.ok(entryLinks[0].includes('media="print"'), 'entry CSS link uses media="print"');
+    assert.ok(entryLinks[0].includes("onload=\"this.media='all'\""), 'entry CSS link swaps media on load');
+    assert.match(withoutNoscript, /<link\b[^>]*rel="preload"[^>]*as="style"[^>]*href="[^"]*assets\/index-[^"]+\.css"[^>]*>/, 'entry CSS has preload hint');
+    assert.match(distHtml, /<noscript>\s*<link\b[^>]*rel="stylesheet"[^>]*href="[^"]*assets\/index-[^"]+\.css"[^>]*>\s*<\/noscript>/, 'entry CSS has <noscript> fallback');
+  }
 });
 
 if (failures) { console.error(`\n❌ ${failures} page weight check(s) failed`); process.exit(1); }

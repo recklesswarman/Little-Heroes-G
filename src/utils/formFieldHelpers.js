@@ -1,9 +1,86 @@
 import { escapeHtml } from './escapeHtml.js';
 import { safeImageUrl } from './safeImageUrl.js';
 
+function normalizeTokenList(value) {
+  if (Array.isArray(value)) {
+    return value.flatMap((v) => String(v ?? '').trim().split(/\s+/)).filter(Boolean);
+  }
+  return String(value ?? '').trim().split(/\s+/).filter(Boolean);
+}
+
+function mergeTokenList(existing, additions) {
+  const result = [];
+  for (const token of [...normalizeTokenList(existing), ...normalizeTokenList(additions)]) {
+    if (token && !result.includes(token)) {
+      result.push(token);
+    }
+  }
+  return result;
+}
+
+function injectControlAriaAttrs(controlHtml, safeId, { isInvalid, describedByIds, isRequired }) {
+  const html = String(controlHtml ?? '');
+  if (!html || (!isInvalid && !describedByIds.length && !isRequired)) {
+    return html;
+  }
+
+  const doubleQuoteToken = `id="${safeId}"`;
+  const singleQuoteToken = `id='${safeId}'`;
+  let idIndex = html.indexOf(doubleQuoteToken);
+  if (idIndex === -1) {
+    idIndex = html.indexOf(singleQuoteToken);
+  }
+  if (idIndex === -1) {
+    return html;
+  }
+
+  const tagStart = html.lastIndexOf('<', idIndex);
+  const tagEnd = html.indexOf('>', idIndex);
+  if (tagStart === -1 || tagEnd === -1) {
+    return html;
+  }
+
+  const rawTag = html.slice(tagStart, tagEnd + 1);
+  const isSelfClosing = rawTag.endsWith('/>');
+  let tagBody = (isSelfClosing ? rawTag.slice(0, -2) : rawTag.slice(0, -1)).trimEnd();
+
+  if (describedByIds.length) {
+    const descDouble = 'aria-describedby="';
+    const descSingle = "aria-describedby='";
+    let descIdx = tagBody.indexOf(descDouble);
+    let quote = '"';
+    if (descIdx === -1) {
+      descIdx = tagBody.indexOf(descSingle);
+      quote = "'";
+    }
+    if (descIdx !== -1) {
+      const valStart = descIdx + 'aria-describedby='.length + 1;
+      const valEnd = tagBody.indexOf(quote, valStart);
+      if (valEnd !== -1) {
+        const merged = mergeTokenList(tagBody.slice(valStart, valEnd), describedByIds);
+        tagBody = `${tagBody.slice(0, valStart)}${escapeHtml(merged.join(' '))}${tagBody.slice(valEnd)}`;
+      }
+    } else {
+      tagBody += ` aria-describedby="${escapeHtml(describedByIds.join(' '))}"`;
+    }
+  }
+
+  if (isInvalid && !tagBody.includes('aria-invalid=')) {
+    tagBody += ' aria-invalid="true"';
+  }
+
+  if (isRequired && !tagBody.includes('aria-required=')) {
+    tagBody += ' aria-required="true"';
+  }
+
+  const updatedTag = isSelfClosing ? `${tagBody} />` : `${tagBody}>`;
+  return `${html.slice(0, tagStart)}${updatedTag}${html.slice(tagEnd + 1)}`;
+}
+
 /**
  * Renders an accessible form field with an explicit <label for="..."> association
- * (WCAG 2.2 SC 4.1.2 / Technique H44). Escapes label, id, and class attributes via escapeHtml.
+ * (WCAG 2.2 SC 4.1.2 / Technique H44) and optional ARIA validation/description links
+ * (WCAG 2.2 SC 1.3.1 ARIA1 & SC 3.3.1 ARIA21). Escapes label, id, and class attributes via escapeHtml.
  *
  * @param {object} options
  * @param {string} options.id - Required non-empty id matching the control's id attribute.
@@ -12,6 +89,11 @@ import { safeImageUrl } from './safeImageUrl.js';
  * @param {string} [options.labelClass=''] - Optional CSS classes for the <label>.
  * @param {string|null|false} [options.wrapperClass] - Optional wrapper <div> classes; pass null or false to omit the wrapper <div>.
  * @param {boolean} [options.srOnlyLabel=false] - When true, visually hides the label with Tailwind's sr-only class.
+ * @param {boolean} [options.invalid=false] - When true, injects aria-invalid="true" on the control matching id.
+ * @param {string} [options.errorId=''] - Optional id of the error message element to link via aria-describedby when invalid.
+ * @param {string} [options.errorMessage=''] - Optional inline error text; when non-empty, marks field invalid and renders an alert <p>.
+ * @param {string|string[]} [options.describedBy=''] - Optional static hint/description element id(s) to include in aria-describedby.
+ * @param {boolean} [options.required=false] - When true, injects aria-required="true" on the control matching id.
  * @returns {string}
  */
 export function renderFormField({
@@ -20,7 +102,12 @@ export function renderFormField({
   controlHtml = '',
   labelClass = '',
   wrapperClass,
-  srOnlyLabel = false
+  srOnlyLabel = false,
+  invalid = false,
+  errorId = '',
+  errorMessage = '',
+  describedBy = '',
+  required = false
 } = {}) {
   const trimmedId = String(id ?? '').trim();
   const trimmedLabel = String(label ?? '').trim();
@@ -47,8 +134,28 @@ export function renderFormField({
     }
   }
 
+  const trimmedErrorMessage = String(errorMessage ?? '').trim();
+  const isInvalid = Boolean(invalid) || Boolean(trimmedErrorMessage);
+  const trimmedErrorId = String(errorId ?? '').trim();
+  const resolvedErrorId = trimmedErrorId || (trimmedErrorMessage ? `${trimmedId}-error` : '');
+
+  const describedByIds = mergeTokenList(
+    describedBy,
+    isInvalid && resolvedErrorId ? [resolvedErrorId] : []
+  );
+
+  const enhancedControlHtml = injectControlAriaAttrs(controlHtml, safeId, {
+    isInvalid,
+    describedByIds,
+    isRequired: Boolean(required)
+  });
+
+  const inlineErrorHtml = trimmedErrorMessage
+    ? `<p id="${escapeHtml(resolvedErrorId)}" role="alert" class="text-xs text-error font-bold mt-1">${escapeHtml(trimmedErrorMessage)}</p>`
+    : '';
+
   const labelClassAttr = labelClasses.length ? ` class="${escapeHtml(labelClasses.join(' '))}"` : '';
-  const fieldHtml = `<label for="${safeId}"${labelClassAttr}>${safeLabel}</label>${controlHtml}`;
+  const fieldHtml = `<label for="${safeId}"${labelClassAttr}>${safeLabel}</label>${enhancedControlHtml}${inlineErrorHtml}`;
 
   if (wrapperClass === null || wrapperClass === false) {
     return fieldHtml;
@@ -59,6 +166,132 @@ export function renderFormField({
     return `<div class="${escapeHtml(trimmedWrapper)}">${fieldHtml}</div>`;
   }
   return `<div>${fieldHtml}</div>`;
+}
+
+/**
+ * Renders a keyboard-accessible radio card group wrapped in <fieldset> and <legend>
+ * (WCAG 2.2 SC 1.3.1 / Technique H71 and SC 2.1.1 / Technique G202).
+ * Each option uses a <label class="radio-card ..."> wrapping a visually hidden
+ * <input type="radio" class="sr-only peer ..." /> so Tab and Arrow keys work natively.
+ *
+ * @param {object} options
+ * @param {string} options.name - Required non-empty radio group name attribute.
+ * @param {string} options.legend - Required non-empty legend text describing the group.
+ * @param {string} [options.legendPrefixHtml=''] - Optional decorative HTML placed before legend text inside <legend>.
+ * @param {string} [options.legendClass=''] - Optional CSS classes for <legend>.
+ * @param {string} [options.fieldsetClass=''] - Optional CSS classes for <fieldset>.
+ * @param {string} [options.groupClass='grid grid-cols-3 gap-2'] - Optional CSS classes for the option grid wrapper.
+ * @param {string} [options.selectedValue=''] - Value of the currently checked option.
+ * @param {Array<object>} [options.options=[]] - Radio options ({ value, label, contentHtml, checked, labelClass, inputClass, id }).
+ * @returns {string}
+ */
+export function renderRadioCardGroup({
+  name,
+  legend,
+  legendPrefixHtml = '',
+  legendClass = '',
+  fieldsetClass = '',
+  groupClass = 'grid grid-cols-3 gap-2',
+  selectedValue = '',
+  options = []
+} = {}) {
+  const trimmedName = String(name ?? '').trim();
+  const trimmedLegend = String(legend ?? '').trim();
+  if (!trimmedName) {
+    throw new Error('renderRadioCardGroup requires a non-empty name');
+  }
+  if (!trimmedLegend) {
+    throw new Error('renderRadioCardGroup requires a non-empty legend');
+  }
+
+  const safeName = escapeHtml(trimmedName);
+  const safeLegend = escapeHtml(trimmedLegend);
+  const trimmedFieldsetClass = String(fieldsetClass ?? '').trim();
+  const trimmedLegendClass = String(legendClass ?? '').trim();
+  const trimmedGroupClass = String(groupClass ?? '').trim();
+
+  const fieldsetClassAttr = trimmedFieldsetClass ? ` class="${escapeHtml(trimmedFieldsetClass)}"` : '';
+  const legendClassAttr = trimmedLegendClass ? ` class="${escapeHtml(trimmedLegendClass)}"` : '';
+  const groupClassAttr = trimmedGroupClass ? ` class="${escapeHtml(trimmedGroupClass)}"` : '';
+
+  const legendInner = legendPrefixHtml
+    ? `<span class="flex items-center gap-1.5">${legendPrefixHtml}<span>${safeLegend}</span></span>`
+    : safeLegend;
+
+  const itemsHtml = (Array.isArray(options) ? options : []).map((opt) => {
+    const optValue = String(opt?.value ?? '');
+    const isChecked = typeof opt?.checked === 'boolean'
+      ? opt.checked
+      : (String(selectedValue ?? '') !== '' && optValue === String(selectedValue));
+
+    const labelClasses = mergeTokenList('radio-card', opt?.labelClass || '');
+    const inputClasses = mergeTokenList('sr-only peer', opt?.inputClass || '');
+    const idAttr = opt?.id ? ` id="${escapeHtml(String(opt.id).trim())}"` : '';
+    const checkedAttr = isChecked ? ' checked' : '';
+    const innerHtml = opt?.contentHtml != null
+      ? String(opt.contentHtml)
+      : escapeHtml(String(opt?.label ?? optValue));
+
+    return `<label class="${escapeHtml(labelClasses.join(' '))}"><input type="radio"${idAttr} name="${safeName}" value="${escapeHtml(optValue)}" class="${escapeHtml(inputClasses.join(' '))}"${checkedAttr} />${innerHtml}</label>`;
+  }).join('');
+
+  return `<fieldset${fieldsetClassAttr}><legend${legendClassAttr}>${legendInner}</legend><div${groupClassAttr}>${itemsHtml}</div></fieldset>`;
+}
+
+/**
+ * Atomically updates imperative validation state on a form control and its linked error element.
+ * Sets/removes aria-invalid, merges/detaches errorEl.id in aria-describedby (preserving static hint IDs),
+ * toggles border-error on the input, and shows/hides the error element with message text.
+ *
+ * @param {HTMLElement|null|undefined} inputEl
+ * @param {HTMLElement|null|undefined} errorEl
+ * @param {string} [message=''] - Non-empty error message to show, or empty string to clear the error.
+ */
+export function setFieldError(inputEl, errorEl, message = '') {
+  const trimmedMessage = String(message ?? '').trim();
+  const hasError = Boolean(trimmedMessage);
+  const errorId = errorEl?.id ? String(errorEl.id).trim() : '';
+
+  if (inputEl) {
+    const currentDescribedBy = typeof inputEl.getAttribute === 'function'
+      ? (inputEl.getAttribute('aria-describedby') || '')
+      : '';
+    const tokens = normalizeTokenList(currentDescribedBy);
+
+    if (hasError) {
+      if (typeof inputEl.setAttribute === 'function') {
+        inputEl.setAttribute('aria-invalid', 'true');
+        if (errorId) {
+          const nextTokens = mergeTokenList(tokens, [errorId]);
+          inputEl.setAttribute('aria-describedby', nextTokens.join(' '));
+        }
+      }
+      inputEl.classList?.add?.('border-error');
+    } else {
+      if (typeof inputEl.removeAttribute === 'function') {
+        inputEl.removeAttribute('aria-invalid');
+      }
+      if (errorId) {
+        const remaining = tokens.filter((t) => t !== errorId);
+        if (remaining.length) {
+          inputEl.setAttribute?.('aria-describedby', remaining.join(' '));
+        } else {
+          inputEl.removeAttribute?.('aria-describedby');
+        }
+      }
+      inputEl.classList?.remove?.('border-error');
+    }
+  }
+
+  if (errorEl) {
+    if (hasError) {
+      errorEl.textContent = trimmedMessage;
+      errorEl.classList?.remove?.('hidden');
+    } else {
+      errorEl.textContent = '';
+      errorEl.classList?.add?.('hidden');
+    }
+  }
 }
 
 /**

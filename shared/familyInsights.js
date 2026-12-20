@@ -11,16 +11,16 @@
 //    Picture Book Library is NOT a reading session (Dj's rule), so any log that looks like
 //    a picture book is skipped even if it carries a reading task id.
 
-export const READING_TASK_IDS = ['homework', 'homework_reading', 'wp_homework', 'reading'];
+import { getTaskAliasGroup } from './ledger/ids.js';
+import { BUNDLED_SCHOOL_CALENDAR, schoolDayInfo } from './schoolCalendar.js';
+
+export const READING_TASK_IDS = getTaskAliasGroup('homework');
 export const BRUSH_TASK_IDS = [
-  'morning_brush', 'brush_teeth_am', 'wp_morning_teeth', 'brush_teeth', 'teeth_am',
-  'bedtime_brush', 'brush_teeth_pm', 'wp_night_teeth', 'sugar_fortress_night_showdown',
-  'toothbrush_adventure_battle', 'teeth_pm'
+  ...getTaskAliasGroup('morning_brush'),
+  ...getTaskAliasGroup('bedtime_brush')
 ];
 export const DEFAULT_TIME_ZONE = 'America/New_York';
 const DAY_MS = 24 * 60 * 60 * 1000;
-
-import { BUNDLED_SCHOOL_CALENDAR, schoolDayInfo } from './schoolCalendar.js';
 
 const arr = (v) => (Array.isArray(v) ? v : []);
 const num = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0);
@@ -34,7 +34,8 @@ function cleanText(value, max = 60) {
 export function recordTime(rec) {
   if (!rec || typeof rec !== 'object') return NaN;
   if (Number.isFinite(rec.timestamp) && rec.timestamp > 1e11) return rec.timestamp;
-  for (const key of ['completedAt', 'dateIso', 'approvedAt', 'timestamp', 'date']) {
+  if (Number.isFinite(rec.openedAt) && rec.openedAt > 1e11) return rec.openedAt;
+  for (const key of ['completedAt', 'dateIso', 'approvedAt', 'openedAt', 'timestamp', 'date']) {
     const v = rec[key];
     if (typeof v === 'string' && v) {
       const t = Date.parse(v);
@@ -44,15 +45,47 @@ export function recordTime(rec) {
   return NaN;
 }
 
+const DAY_KEY_FORMATTERS = new Map();
+const DAY_KEY_FORMATTER_CACHE_LIMIT = 64;
+
+function getDayKeyFormatter(timeZone) {
+  const key = typeof timeZone === 'string' ? timeZone : String(timeZone);
+  if (DAY_KEY_FORMATTERS.has(key)) {
+    return DAY_KEY_FORMATTERS.get(key);
+  }
+  let formatter = null;
+  try {
+    formatter = new Intl.DateTimeFormat('en-CA', {
+      timeZone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit'
+    });
+  } catch {
+    formatter = null;
+  }
+  if (DAY_KEY_FORMATTERS.size >= DAY_KEY_FORMATTER_CACHE_LIMIT) {
+    const oldestKey = DAY_KEY_FORMATTERS.keys().next().value;
+    DAY_KEY_FORMATTERS.delete(oldestKey);
+  }
+  DAY_KEY_FORMATTERS.set(key, formatter);
+  return formatter;
+}
+
 /** YYYY-MM-DD for a time in the given time zone. */
 export function dayKey(ms, timeZone = DEFAULT_TIME_ZONE) {
-  try {
-    const parts = new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date(ms));
-    const get = (t) => parts.find((p) => p.type === t)?.value;
-    return `${get('year')}-${get('month')}-${get('day')}`;
-  } catch {
-    return new Date(ms).toISOString().slice(0, 10);
+  const d = new Date(ms);
+  const formatter = getDayKeyFormatter(timeZone);
+  if (formatter) {
+    try {
+      const parts = formatter.formatToParts(d);
+      const get = (t) => parts.find((p) => p.type === t)?.value;
+      return `${get('year')}-${get('month')}-${get('day')}`;
+    } catch {
+      // Fall through to ISO fallback (e.g., Invalid Date)
+    }
   }
+  return d.toISOString().slice(0, 10);
 }
 
 export function isPictureBookLog(log) {
@@ -114,6 +147,9 @@ export function summarizeHeroWeek(state = {}, hero = {}, { now = Date.now(), day
   const brushSessions = Math.max(brushLogs, battles.length);
   const workouts = arr(state.movementSessionHistory).filter((m) => m && m.heroId === hero.id && inRange(m));
   const workoutMinutes = workouts.reduce((sum, m) => sum + num(m.durationMinutes), 0);
+  const bedtimeStories = arr(hero.bedtimeHistory).filter(inRange).length;
+  const pictureBooksOpened = arr(hero.pictureBookLibrary?.recentlyOpened).filter(inRange).length;
+  const arcadeSessions = arr(hero.arcadeSessionHistory).filter(inRange).length;
 
   const pending = arr(state.pendingApprovals).filter((r) => r && r.kidId === hero.id && (r.status || 'pending') === 'pending');
   const topChores = [...choreTitles.entries()].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([title, count]) => ({ title, count }));
@@ -127,6 +163,9 @@ export function summarizeHeroWeek(state = {}, hero = {}, { now = Date.now(), day
     brushSessions,
     workouts: workouts.length,
     workoutMinutes,
+    bedtimeStories,
+    pictureBooksOpened,
+    arcadeSessions,
     pointsEarned,
     pointsBalance: num(hero.points),
     coinsBalance: num(hero.coins),
@@ -145,6 +184,9 @@ function plural(n, word, many = `${word}s`) {
 export function formatHeroWeek(s) {
   const lines = [`${s.name}: ${plural(s.choresDone, 'chore')} on ${plural(s.activeDays, 'day')}`];
   lines.push(`  Reading sessions: ${s.readingSessions}  |  Brushing: ${s.brushSessions}  |  Workouts: ${s.workouts}${s.workoutMinutes ? ` (${s.workoutMinutes} min)` : ''}`);
+  if (s.bedtimeStories || s.pictureBooksOpened || s.arcadeSessions) {
+    lines.push(`  Bedtime stories: ${s.bedtimeStories || 0}  |  Picture books: ${s.pictureBooksOpened || 0}  |  Arcade: ${s.arcadeSessions || 0}`);
+  }
   lines.push(`  Points earned: ${s.pointsEarned} (balance ${s.pointsBalance})${s.streak > 1 ? `  |  Streak: ${s.streak} days` : ''}`);
   if (s.topChores.length) lines.push(`  Most done: ${s.topChores.map((c) => `${c.title} x${c.count}`).join(', ')}`);
   if (s.pendingChores || s.pendingRewards.length) {

@@ -13,7 +13,7 @@
 //                        Set to "off" to disable the relay (routes answer 503).
 //
 // /api/rex/bedtime-story is not relayed: server.js answers it with Gemini directly.
-import { getRequestId, getTraceContext as getLoggerTraceContext } from './logger.js';
+import { getRequestId, getTraceContext } from './logger.js';
 import { tracedFetch } from './tracedFetch.js';
 
 export const DEFAULT_AGY_REX_SERVICE_URL = 'https://little-heroes-rex-agy-bnocc5pgdq-uc.a.run.app';
@@ -31,6 +31,7 @@ const ROUTES = Object.freeze({
 });
 
 const FORWARDED_TYPES = /^(application\/json|multipart\/form-data)/i;
+const BEARER_AUTH_HEADER = /^Bearer\s+\S+$/i;
 
 export function getRexRelayConfig(env = process.env) {
   const raw = String(env.AGY_REX_SERVICE_URL ?? '').trim();
@@ -54,7 +55,12 @@ export function createRexRelay({ env = process.env, fetchImpl = globalThis.fetch
     if (!cfg) return res.status(503).json({ error: 'AI hero agent relay is turned off' });
 
     let body;
+    let authHeader = '';
     if (req.method === 'POST') {
+      authHeader = String(req.headers?.authorization || req.headers?.Authorization || '').trim();
+      if (!BEARER_AUTH_HEADER.test(authHeader)) {
+        return res.status(401).json({ error: 'Authentication required' });
+      }
       const type = String(req.headers?.['content-type'] || '');
       if (!FORWARDED_TYPES.test(type)) return res.status(415).json({ error: 'Unsupported content type' });
       try {
@@ -64,12 +70,12 @@ export function createRexRelay({ env = process.env, fetchImpl = globalThis.fetch
       }
     }
 
-    const requestId = req.requestId || req.headers?.['x-request-id'] || getRequestId();
-    const rawCloudTrace = req.headers?.['x-cloud-trace-context']
-      || (typeof req.traceContext === 'string' ? req.traceContext : null)
-      || getLoggerTraceContext();
+    const activeCtx = req.traceContext || getTraceContext();
+    const requestId = req.requestId || activeCtx?.requestId || req.headers?.['x-request-id'] || getRequestId();
+    const rawCloudTrace = activeCtx?.cloudTraceContext || req.headers?.['x-cloud-trace-context'] || null;
     const upstreamHeaders = {};
     if (body) upstreamHeaders['Content-Type'] = req.headers['content-type'];
+    if (authHeader) upstreamHeaders.Authorization = authHeader;
     if (requestId) upstreamHeaders['X-Request-Id'] = String(requestId);
     if (rawCloudTrace) upstreamHeaders['X-Cloud-Trace-Context'] = String(rawCloudTrace);
 

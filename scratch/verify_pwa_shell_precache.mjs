@@ -26,24 +26,31 @@ await test('vite.config.js restricts precaching to the initial app shell and low
   assert.ok(!cfg.includes("'**/*.{js,css,html,ico}'"), 'broad wildcard glob must be removed');
   assert.ok(!cfg.includes("'lottie/*.json'"), 'lottie files must not be precached');
   assert.ok(!cfg.includes("'assets/andika-*.woff2'"), 'deferred reading fonts must not be precached');
+  assert.ok(!cfg.includes("'icon-*.png'"), 'icon-512.png must not be precached via icon-*.png glob');
   for (const needle of [
     "'index.html'",
     "'manifest.json'",
-    "'icon-*.png'",
+    "'favicon-32.png'",
+    "'icon-192.png'",
     "'assets/index-*.{js,css}'",
     "'assets/serverApi-*.js'",
     "'assets/workbox-window*.js'",
     "'voice-lab.html'",
     "'404.html'",
-    'maximumFileSizeToCacheInBytes: 2.5 * 1024 * 1024',
-    "registerType: 'autoUpdate'",
+    'maximumFileSizeToCacheInBytes: bundleBudgets.maxPrecacheFileBytes',
+    "registerType: 'prompt'",
     'cleanupOutdatedCaches: true',
-    'clientsClaim: true',
-    'skipWaiting: true',
     'navigateFallbackDenylist: [/^\\/api\\//, /\\/voice-lab\\.html$/]'
   ]) {
     assert.ok(cfg.includes(needle), `vite.config.js missing ${needle}`);
   }
+  const budgets = JSON.parse(fs.readFileSync('bundle-budgets.json', 'utf8'));
+  assert.ok(
+    budgets.maxPrecacheFileBytes > 0 && budgets.maxPrecacheFileBytes <= 2.5 * 1024 * 1024,
+    `bundle-budgets.json maxPrecacheFileBytes (${budgets.maxPrecacheFileBytes}) must be <= 2.5 MiB`
+  );
+  assert.ok(!cfg.includes('clientsClaim: true'), 'clientsClaim: true must be removed for prompted updates');
+  assert.ok(!cfg.includes('skipWaiting: true'), 'skipWaiting: true must be removed for prompted updates');
 });
 
 await test('vite.config.js defines runtime caching rules for lazy JS/CSS chunks, Lottie JSON, and optional fonts', () => {
@@ -93,6 +100,7 @@ await test('dist/sw.js (when built) precaches <= 10 shell entries with zero lazy
     /heroAvatarMaker/i,
     /lottie/i,
     /\.woff2$/i,
+    /icon-512\.png/i,
     /voice-lab\.html/i,
     /404\.html/i
   ];

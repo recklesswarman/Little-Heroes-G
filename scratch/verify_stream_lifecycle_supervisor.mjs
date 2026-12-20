@@ -411,19 +411,27 @@ await test('0.7s snapshot burst triggers sync_churn_detected within 15s and incr
     getWsStats: () => ({ available: true, activeConnections: 2, totalConnections: 5 }),
     sendNtfyImpl: async (kind, data) => { ntfyCalls.push({ kind, data }); return { sent: true, status: 200 }; },
     getNtfyConfigImpl: () => ({ enabled: true, url: 'http://127.0.0.1:8090', topic: 'little-heroes', token: '' }),
+    getAdminDbImpl: async () => null,
+    verifyIdTokenImpl: async (tok) => (tok === 'valid-id-token' ? { uid: 'test-user' } : null),
+    env: { TELEMETRY_HEALTH_TOKEN: 'op-secret' },
     now: () => virtualNow,
     logger: serverLogger,
-    alertCooldownMs: 60_000
+    alertCooldownMs: 60_000,
+    autoStartFlushTimer: false
   });
 
   const monitor = createStreamLifecycleMonitor({
     now: () => virtualNow,
     autoBindBrowserEvents: false,
+    getAuthToken: async () => 'valid-id-token',
     config: { flushDebounceMs: 60_000 },
     fetchImpl: async (_url, init) => {
-      const req = { body: JSON.parse(init.body) };
+      const req = {
+        headers: { authorization: init?.headers?.Authorization || '' },
+        body: JSON.parse(init.body)
+      };
       const res = mockRes();
-      telemetrySvc.handleIngest(req, res);
+      await telemetrySvc.handleIngest(req, res);
       return {
         ok: res.statusCode >= 200 && res.statusCode < 300,
         status: res.statusCode,
@@ -456,9 +464,9 @@ await test('0.7s snapshot burst triggers sync_churn_detected within 15s and incr
   assert.equal(flushResult.degraded, false);
   assert.ok(flushResult.sent >= 1);
 
-  // Check GET /api/health/streams
+  // Check GET /api/health/streams (operator token gets full diagnostics)
   const healthRes = mockRes();
-  telemetrySvc.handleHealth({}, healthRes);
+  await telemetrySvc.handleHealth({ headers: { authorization: 'Bearer op-secret' } }, healthRes);
   assert.equal(healthRes.statusCode, 200);
   assert.equal(healthRes.body.websocket.activeConnections, 2);
   assert.equal(healthRes.body.anomalies.byType.sync_churn_detected, 1);
@@ -468,41 +476,69 @@ await test('0.7s snapshot burst triggers sync_churn_detected within 15s and incr
 
   // Second churn event within cooldown must be deduplicated
   const dupRes = mockRes();
-  telemetrySvc.handleIngest({ body: { events: [{ type: 'sync_churn_detected', severity: 'high', stream: 'household', count: 14, windowMs: 10000 }] } }, dupRes);
+  await telemetrySvc.handleIngest({
+    headers: { authorization: 'Bearer valid-id-token' },
+    body: { events: [{ type: 'sync_churn_detected', severity: 'high', stream: 'household', count: 14, windowMs: 10000 }] }
+  }, dupRes);
   assert.equal(ntfyCalls.length, 1, 'second storm alert within cooldown must be suppressed');
-  assert.equal(telemetrySvc.getHealthSnapshot().alerts.suppressed, 1);
+  assert.equal((await telemetrySvc.getHealthSnapshot()).alerts.suppressed, 1);
 
   // After cooldown expires, alert forwards again
   virtualNow += 61_000;
-  telemetrySvc.handleIngest({ body: { events: [{ type: 'sync_churn_detected', severity: 'high', stream: 'household', count: 14, windowMs: 10000 }] } }, mockRes());
+  await telemetrySvc.handleIngest({
+    headers: { authorization: 'Bearer valid-id-token' },
+    body: { events: [{ type: 'sync_churn_detected', severity: 'high', stream: 'household', count: 14, windowMs: 10000 }] }
+  }, mockRes());
   assert.equal(ntfyCalls.length, 2, 'alert forwards again after cooldown');
 
   handle.stop();
   monitor.destroy();
+  telemetrySvc.stop();
 });
 
-await test('telemetry with made-up stream names cannot flood ntfy, grow without bound, or show private fields publicly', () => {
+await test('telemetry rejects non-allowlisted stream names, caps alerts per window, and hides private fields', async () => {
   let sent = 0;
   let clock = 1_000_000;
   const svc = createStreamTelemetryService({
-    getWsStats: () => ({}),
+    getWsStats: () => ({ available: true }),
     sendNtfyImpl: async () => { sent += 1; },
     getNtfyConfigImpl: () => ({ enabled: true }),
+    getAdminDbImpl: async () => null,
+    verifyIdTokenImpl: async (tok) => (tok === 'valid-id-token' ? { uid: 'u1' } : null),
     now: () => clock,
-    logger: { warn() {} }
+    logger: { warn() {} },
+    autoStartFlushTimer: false
   });
-  const post = (batch) => svc.handleIngest({
-    body: { events: Array.from({ length: 20 }, (_, i) => ({ type: 'stream_stuck', stream: `fake-${batch}-${i}`, sessionId: 'secret-session', reason: 'free text' })) }
-  }, mockRes());
-  for (let batch = 0; batch < 10; batch += 1) post(batch);
+
+  // Made-up stream name is rejected with HTTP 400 and does not increment counters or send alerts
+  const badRes = mockRes();
+  await svc.handleIngest({
+    headers: { authorization: 'Bearer valid-id-token' },
+    body: { events: [{ type: 'stream_stuck', stream: 'fake-made-up-stream', sessionId: 'secret-session', reason: 'free text' }] }
+  }, badRes);
+  assert.equal(badRes.statusCode, 400, 'non-allowlisted stream must return 400');
+  assert.equal(sent, 0, 'rejected stream must not trigger ntfy');
+  assert.equal((await svc.getHealthSnapshot()).anomalies.total, 0, 'rejected stream must not increment counters');
+
+  // Allowlisted streams still enforce per-window alert cap and strip sessionId/reason from health
+  const allowlisted = ['wallets', 'heroes', 'household', 'approval_requests', 'inventory', 'members', 'tasks', 'habits'];
+  const goodRes = mockRes();
+  await svc.handleIngest({
+    headers: { authorization: 'Bearer valid-id-token' },
+    body: { events: allowlisted.map((stream) => ({ type: 'stream_stuck', stream, sessionId: 'secret-session', reason: 'free text' })) }
+  }, goodRes);
+  assert.equal(goodRes.statusCode, 202);
   assert.equal(sent, 5, 'pushes are capped per cooldown window');
-  const health = svc.getHealthSnapshot();
-  assert.ok(Object.keys(health.anomalies.byStream).length <= 51);
-  assert.equal(health.anomalies.total, 200);
-  assert.ok(!/secret-session|free text/.test(JSON.stringify(health)), 'session ids and reasons are not public');
+  const health = await svc.getHealthSnapshot();
+  assert.equal(health.anomalies.total, allowlisted.length);
+  assert.ok(!/secret-session|free text/.test(JSON.stringify(health)), 'session ids and reasons are not exposed in health');
   clock += 5 * 60 * 1000;
-  post(99);
+  await svc.handleIngest({
+    headers: { authorization: 'Bearer valid-id-token' },
+    body: { events: allowlisted.map((stream) => ({ type: 'stream_stuck', stream })) }
+  }, mockRes());
   assert.equal(sent, 10, 'real alerts go out again after the cooldown');
+  svc.stop();
 });
 
 // -----------------------------------------------------------------------------
@@ -515,7 +551,7 @@ await test('telemetry strips PII/secrets, caps batch size at 20, and degrades gr
     sessionId: 'abc-123',
     childName: 'Nova',
     transcript: 'secret bedtime talk',
-    householdCode: 'HERO-8842',
+    householdCode: 'HERO-4321',
     pin: '1234',
     token: 'secret-token'
   });
@@ -530,16 +566,23 @@ await test('telemetry strips PII/secrets, caps batch size at 20, and degrades gr
   // Batch cap at 20
   const svc = createStreamTelemetryService({
     getNtfyConfigImpl: () => ({ enabled: false }),
-    logger: makeCapturingLogger()
+    getAdminDbImpl: async () => null,
+    verifyIdTokenImpl: async (tok) => (tok === 'valid-id-token' ? { uid: 'u1' } : null),
+    logger: makeCapturingLogger(),
+    autoStartFlushTimer: false
   });
   const bigBatch = Array.from({ length: 30 }, () => ({ type: 'ws_error', stream: 'gemini_live_ws' }));
   const res = mockRes();
-  svc.handleIngest({ body: { events: bigBatch } }, res);
+  await svc.handleIngest({
+    headers: { authorization: 'Bearer valid-id-token' },
+    body: { events: bigBatch }
+  }, res);
   assert.equal(res.statusCode, 202);
   assert.equal(res.body.accepted, 20);
   assert.equal(res.body.dropped, 10);
+  svc.stop();
 
-  // Static host degradation (returns HTML instead of JSON)
+  // Static host degradation (returns HTML instead of JSON) preserves pendingQueue
   const staticMonitor = createStreamLifecycleMonitor({
     autoBindBrowserEvents: false,
     config: { flushDebounceMs: 60_000 },
@@ -553,6 +596,7 @@ await test('telemetry strips PII/secrets, caps batch size at 20, and degrades gr
   const flush = await staticMonitor.flushTelemetry();
   assert.equal(flush.degraded, true, 'HTML response must trigger graceful static-host degradation');
   assert.equal(staticMonitor.getDiagnostics().length, 1, 'local ring buffer stays active on static host');
+  assert.equal(staticMonitor.getPendingQueue().length, 1, 'unsent anomaly remains queued after HTML response');
   staticMonitor.destroy();
 });
 

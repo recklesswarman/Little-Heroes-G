@@ -2,11 +2,18 @@ import { store } from '../state/store.js';
 import { Sound } from '../audio/sfx.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
+import { announceStatus, renderTabList, renderTabPanel, bindTabList } from '../utils/ariaControls.js';
 import { firebaseAuth } from '../services/firebaseAuthService.js';
 import { firestoreSync, isQuotaExhaustedGlobal } from '../services/firestoreSyncService.js';
 import { persistentLink } from '../services/persistentLinkService.js';
+import { ledgerClient } from '../services/ledgerClient.js';
+import { renderIcon, renderIconButton } from '../utils/icon.js';
+import { modalDialogAttrs } from '../utils/modalDialogA11y.js';
+import { usableHouseholdCode } from '../utils/householdHeuristics.js';
+import { renderFormField, setFieldError } from '../utils/formFieldHelpers.js';
 
 let isHouseholdModalOpen = false;
+let activeInviteState = null; // { token, expiresAtMs, error, status }
 let householdAuthTab = 'google'; // 'google' | 'email'
 let householdEmailMode = 'signin'; // 'signin' | 'signup' | 'reset'
 let householdAuthError = '';
@@ -44,17 +51,15 @@ export function renderHouseholdLinkModal() {
 
   return `
     <div id="household-modal-backdrop" class="fixed inset-0 bg-background/85 backdrop-blur-md z-50 flex items-center justify-center p-4 overflow-y-auto animate-fade-in select-none">
-      <div class="bg-surface-container border-4 border-primary rounded-3xl p-5 sm:p-6 max-w-md w-full max-h-[90vh] overflow-y-auto card-shadow-lg flex flex-col gap-4 relative my-auto">
+      <div ${modalDialogAttrs('household-link', 'household-link-modal-title')} class="bg-surface-container border-4 border-primary rounded-3xl p-5 sm:p-6 max-w-md w-full max-h-[90vh] overflow-y-auto card-shadow-lg flex flex-col gap-4 relative my-auto">
         
         <!-- Header -->
         <div class="flex justify-between items-center border-b-2 border-surface-container-highest pb-3">
           <div class="flex items-center gap-2">
-            <span class="material-symbols-outlined text-primary text-2xl" style="font-variation-settings: 'FILL' 1;">sync</span>
-            <h2 class="font-headline text-xl font-black text-inverse-surface">Household Cloud Sync</h2>
+            ${renderIcon('sync', { className: 'text-primary text-2xl', filled: true })}
+            <h2 id="household-link-modal-title" class="font-headline text-xl font-black text-inverse-surface">Household Cloud Sync</h2>
           </div>
-          <button id="household-modal-close" class="text-on-surface-variant hover:text-error text-2xl p-1">
-            <span class="material-symbols-outlined">close</span>
-          </button>
+          ${renderIconButton({ icon: 'close', label: 'Close Household Cloud Sync', id: 'household-modal-close', className: 'text-on-surface-variant hover:text-error text-2xl p-1' })}
         </div>
 
         <!-- Parent Account Status / Firebase Auth Section -->
@@ -97,22 +102,22 @@ export function renderHouseholdLinkModal() {
                 </button>
               </div>
 
-              <!-- Persistent Linking Sliding Window Badge (RFC 6749 Section 6) -->
+              <!-- Automatic Stay-Signed-In Status Badge -->
               <div class="bg-surface-container-lowest p-2.5 rounded-xl border border-primary/30 flex flex-col gap-1 text-[10px]">
                 <div class="flex items-center justify-between text-primary font-black">
                   <span class="flex items-center gap-1">
-                    <span class="material-symbols-outlined text-xs">verified_user</span>
-                    Persistent Linking (RFC 6749 §6)
+                    ${renderIcon('verified_user', { className: 'text-xs' })}
+                    Automatic Stay-Signed-In
                   </span>
-                  <span class="text-on-surface-variant font-mono text-[9px]">Sliding Window</span>
+                  <span class="text-on-surface-variant font-mono text-[9px]">Auto-Renew</span>
                 </div>
                 <p class="text-on-surface-variant text-[9px] font-medium leading-tight">
-                  Account remains linked across transient network drops and periodic refreshes. Active token expiration auto-extends on activity.
+                  This device stays linked across brief Wi-Fi drops and page refreshes, renewing automatically whenever your family uses the app.
                 </p>
                 ${
                   linkSession?.expiresAt
                     ? `<span class="text-[9px] text-on-surface-variant font-bold">
-                         Window Valid Through: <strong class="text-primary">${new Date(linkSession.expiresAt).toLocaleDateString()}</strong>
+                         Stay Signed In Through: <strong class="text-primary">${new Date(linkSession.expiresAt).toLocaleDateString()}</strong>
                        </span>`
                     : ''
                 }
@@ -126,46 +131,49 @@ export function renderHouseholdLinkModal() {
               </p>
 
               ${activeAuthError ? `
-                <div role="alert" class="bg-rose-500/20 border border-rose-500/50 rounded-xl p-2.5 text-rose-200 text-xs font-bold flex items-start gap-2">
-                  <span class="material-symbols-outlined text-base text-rose-300 shrink-0 mt-0.5">warning</span>
+                <div id="household-auth-error" role="alert" class="bg-rose-500/20 border border-rose-500/50 rounded-xl p-2.5 text-rose-200 text-xs font-bold flex items-start gap-2">
+                  ${renderIcon('warning', { className: 'text-base text-rose-300 shrink-0 mt-0.5' })}
                   <span data-household-auth-error="true" class="leading-snug"></span>
                 </div>
               ` : ''}
 
               ${householdAuthSuccess ? `
                 <div role="status" class="bg-emerald-500/20 border border-emerald-400/50 rounded-xl p-2.5 text-emerald-200 text-xs font-bold flex items-start gap-2">
-                  <span class="material-symbols-outlined text-base text-emerald-300 shrink-0 mt-0.5">check_circle</span>
+                  ${renderIcon('check_circle', { className: 'text-base text-emerald-300 shrink-0 mt-0.5' })}
                   <span data-household-auth-success="true" class="leading-snug"></span>
                 </div>
               ` : ''}
 
               <!-- Segmented Google | Email Switcher -->
-              <div
-                role="tablist"
-                aria-label="Household parent sign-in method"
-                class="w-full bg-surface-container-lowest border border-surface-container-highest rounded-full p-1 grid grid-cols-2 gap-1"
-              >
-                <button
-                  id="household-tab-google"
-                  type="button"
-                  role="tab"
-                  aria-selected="${householdAuthTab === 'google' ? 'true' : 'false'}"
-                  class="min-h-[48px] rounded-full text-xs font-headline transition-all cursor-pointer ${householdAuthTab === 'google' ? 'bg-primary text-slate-950 font-black shadow-sm' : 'text-on-surface-variant hover:text-white font-bold'}"
-                >
-                  Google
-                </button>
-                <button
-                  id="household-tab-email"
-                  type="button"
-                  role="tab"
-                  aria-selected="${householdAuthTab === 'email' ? 'true' : 'false'}"
-                  class="min-h-[48px] rounded-full text-xs font-headline transition-all cursor-pointer ${householdAuthTab === 'email' ? 'bg-primary text-slate-950 font-black shadow-sm' : 'text-on-surface-variant hover:text-white font-bold'}"
-                >
-                  Email
-                </button>
-              </div>
+              ${renderTabList({
+                id: 'household-auth-tablist',
+                ariaLabel: 'Household parent sign-in method',
+                className: 'w-full bg-surface-container-lowest border border-surface-container-highest rounded-full p-1 grid grid-cols-2 gap-1',
+                items: [
+                  {
+                    id: 'household-tab-google',
+                    controls: 'household-tabpanel-google',
+                    selected: householdAuthTab === 'google',
+                    dataAttrs: { 'data-household-auth-tab': 'google' },
+                    className: `min-h-[48px] rounded-full text-xs font-headline transition-all cursor-pointer ${householdAuthTab === 'google' ? 'bg-primary text-slate-950 font-black shadow-sm' : 'text-on-surface-variant hover:text-white font-bold'}`,
+                    content: 'Google'
+                  },
+                  {
+                    id: 'household-tab-email',
+                    controls: 'household-tabpanel-email',
+                    selected: householdAuthTab === 'email',
+                    dataAttrs: { 'data-household-auth-tab': 'email' },
+                    className: `min-h-[48px] rounded-full text-xs font-headline transition-all cursor-pointer ${householdAuthTab === 'email' ? 'bg-primary text-slate-950 font-black shadow-sm' : 'text-on-surface-variant hover:text-white font-bold'}`,
+                    content: 'Email'
+                  }
+                ]
+              })}
 
-              ${householdAuthTab === 'google' ? `
+              ${renderTabPanel({
+                id: `household-tabpanel-${householdAuthTab}`,
+                labelledBy: `household-tab-${householdAuthTab}`,
+                className: 'w-full',
+                content: householdAuthTab === 'google' ? `
                 <!-- Google Sign In Button -->
                 <button
                   id="auth-google-signin-btn"
@@ -190,28 +198,44 @@ export function renderHouseholdLinkModal() {
                     </p>
                   ` : ''}
                   <div>
-                    <label for="household-email-input" class="sr-only">Parent email address</label>
-                    <input
+                    ${renderFormField({
+                      id: 'household-email-input',
+                      label: 'Parent email address',
+                      srOnlyLabel: true,
+                      wrapperClass: null,
+                      invalid: Boolean(activeAuthError),
+                      errorId: 'household-auth-error',
+                      required: true,
+                      controlHtml: `<input
                       id="household-email-input"
                       type="email"
                       autocomplete="email"
                       value="${escapeHtml(householdDraftEmail)}"
                       placeholder="Parent email address"
                       required
-                      class="w-full bg-surface-container-lowest border border-surface-container-highest focus:border-primary rounded-xl px-3.5 py-2.5 min-h-[48px] text-xs font-bold text-inverse-surface placeholder-on-surface-variant focus:outline-hidden"
-                    />
+                      class="w-full bg-surface-container-lowest border ${activeAuthError ? 'border-error' : 'border-surface-container-highest focus:border-primary'} rounded-xl px-3.5 py-2.5 min-h-[48px] text-xs font-bold text-inverse-surface placeholder-on-surface-variant"
+                    />`
+                    })}
                   </div>
                   ${householdEmailMode !== 'reset' ? `
                     <div class="relative">
-                      <label for="household-password-input" class="sr-only">Password</label>
-                      <input
+                      ${renderFormField({
+                        id: 'household-password-input',
+                        label: 'Password',
+                        srOnlyLabel: true,
+                        wrapperClass: null,
+                        invalid: Boolean(activeAuthError),
+                        errorId: 'household-auth-error',
+                        required: true,
+                        controlHtml: `<input
                         id="household-password-input"
                         type="password"
                         autocomplete="${householdEmailMode === 'signup' ? 'new-password' : 'current-password'}"
                         placeholder="${householdEmailMode === 'signup' ? 'Create password (8+ characters)' : 'Password'}"
                         required
-                        class="w-full bg-surface-container-lowest border border-surface-container-highest focus:border-primary rounded-xl pl-3.5 pr-12 py-2.5 min-h-[48px] text-xs font-bold text-inverse-surface placeholder-on-surface-variant focus:outline-hidden"
-                      />
+                        class="w-full bg-surface-container-lowest border ${activeAuthError ? 'border-error' : 'border-surface-container-highest focus:border-primary'} rounded-xl pl-3.5 pr-12 py-2.5 min-h-[48px] text-xs font-bold text-inverse-surface placeholder-on-surface-variant"
+                      />`
+                      })}
                       <button
                         id="household-toggle-password-btn"
                         type="button"
@@ -251,7 +275,8 @@ export function renderHouseholdLinkModal() {
                     `}
                   </div>
                 </form>
-              `}
+              `
+              })}
             </div>
           `
           }
@@ -261,13 +286,18 @@ export function renderHouseholdLinkModal() {
         <div class="flex flex-col items-center text-center gap-3 py-1">
           <div class="w-full bg-surface-container-lowest p-3.5 rounded-2xl border-2 border-primary/40 flex flex-col items-center gap-1 shadow-inner">
             <span class="text-[10px] font-black uppercase text-secondary tracking-widest">${escapeHtml(household.name)} Sync Code</span>
-            <span class="font-headline text-2xl font-black text-primary tracking-widest">${escapeHtml(household.syncCode)}</span>
-            <span class="text-[10px] text-on-surface-variant font-bold">Use on other family tablets or phones to sync this household</span>
+            ${usableHouseholdCode(household.syncCode) ? `
+              <span class="font-headline text-2xl font-black text-primary tracking-widest">${escapeHtml(usableHouseholdCode(household.syncCode))}</span>
+              <span class="text-[10px] text-on-surface-variant font-bold">Use on other family tablets or phones to sync this household</span>
+            ` : `
+              <span class="font-headline text-lg font-black text-amber-300 tracking-wide">Not linked yet</span>
+              <span class="text-[10px] text-on-surface-variant font-bold">Heroes are saved on this device only. Create a household or join one with your family's code to sync.</span>
+            `}
           </div>
 
           ${isQuotaExhaustedGlobal() ? `
             <div class="w-full bg-amber-500/15 border border-amber-500/40 rounded-xl p-2.5 text-[11px] text-amber-200 flex items-start gap-2">
-              <span class="material-symbols-outlined text-sm text-amber-400 shrink-0 mt-0.5">shield</span>
+              ${renderIcon('shield', { className: 'text-sm text-amber-400 shrink-0 mt-0.5' })}
               <span><strong>Local Mode Active:</strong> Cloud daily free write limit reached. All hero progress, coins, chores, and pets are safely preserved on this device.</span>
             </div>
           ` : ''}
@@ -275,13 +305,13 @@ export function renderHouseholdLinkModal() {
           <!-- Connected Devices Status & Manual Sync Trigger -->
           <div class="w-full bg-surface-container-high p-3 rounded-xl border border-surface-container-highest flex items-center justify-between text-xs font-bold">
             <span class="text-on-surface-variant flex items-center gap-1.5">
-              <span class="material-symbols-outlined text-sm text-primary">devices</span>
-              ${household.linkedDevices || 1} Family Devices
+              ${renderIcon('devices', { className: 'text-sm text-primary' })}
+              ${Number(household.linkedDevices) || 1} Family Devices
             </span>
             
             <div class="flex items-center gap-2">
               <button id="household-force-sync-btn" class="bg-surface-container-lowest hover:bg-surface-bright text-secondary border border-secondary/30 font-headline text-[10px] font-black px-2.5 py-1 rounded-lg flex items-center gap-1 active:scale-95 transition-all shadow-xs">
-                <span class="material-symbols-outlined text-xs">refresh</span>
+                ${renderIcon('refresh', { className: 'text-xs' })}
                 Sync Now
               </button>
               <span class="${isQuotaExhaustedGlobal() ? 'text-amber-400' : 'text-primary'} flex items-center gap-1 text-[11px]">
@@ -291,14 +321,57 @@ export function renderHouseholdLinkModal() {
             </div>
           </div>
 
+          <!-- Parent Device Pairing Invite Token Generator -->
+          <div class="w-full bg-surface-container-high p-3 rounded-2xl border border-surface-container-highest flex flex-col gap-2 text-left">
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-[10px] font-black uppercase text-secondary tracking-wider flex items-center gap-1">
+                ${renderIcon('key', { className: 'text-sm normal-case shrink-0' })}
+                Pair New Device (15m Invite)
+              </span>
+              <div class="flex items-center gap-1.5 shrink-0">
+                <button id="household-generate-invite-btn" class="bg-primary/20 hover:bg-primary/30 text-primary border border-primary/40 font-headline text-[10px] font-black px-2.5 py-1 rounded-lg active:scale-95 transition-all whitespace-nowrap">
+                  Generate Invite
+                </button>
+                <button id="household-revoke-invites-btn" class="bg-error/15 hover:bg-error/25 text-error border border-error/30 font-headline text-[10px] font-black px-2 py-1 rounded-lg active:scale-95 transition-all whitespace-nowrap" title="Invalidate all active invite tokens">
+                  Revoke
+                </button>
+              </div>
+            </div>
+            ${
+              activeInviteState?.token
+                ? `
+              <div class="bg-surface-container-lowest p-2.5 rounded-xl border border-primary/40 flex flex-col gap-1.5">
+                <div class="flex items-center justify-between gap-2">
+                  <code id="household-active-invite-code" class="font-mono text-xs font-black text-primary break-all select-all">${escapeHtml(activeInviteState.token)}</code>
+                  <button id="household-copy-invite-btn" class="bg-surface-container-highest hover:bg-surface-bright text-inverse-surface font-headline text-[10px] font-black px-2.5 py-1 rounded-lg shrink-0 active:scale-95">
+                    Copy Token
+                  </button>
+                </div>
+                <span class="text-[9px] text-on-surface-variant font-bold">
+                  Single-use token · expires at ${new Date(activeInviteState.expiresAtMs).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                </span>
+              </div>
+            `
+                : activeInviteState?.error
+                  ? `<span class="text-[10px] text-error font-bold">${escapeHtml(activeInviteState.error)}</span>`
+                  : activeInviteState?.status
+                    ? `<span class="text-[10px] text-primary font-bold">${escapeHtml(activeInviteState.status)}</span>`
+                    : `<span class="text-[10px] text-on-surface-variant font-medium">Unlock Parent Portal or sign in with Google to generate a single-use invite token for a new family tablet.</span>`
+            }
+          </div>
+
           <!-- Join Existing Household Option -->
           <div class="w-full bg-surface-container-lowest p-3 rounded-2xl border border-surface-container-highest flex flex-col gap-2">
             <label for="household-join-input" class="text-[10px] font-black uppercase text-on-surface-variant tracking-wider text-left">Join Another Household</label>
-            <div class="flex gap-2">
-              <input type="text" id="household-join-input" placeholder="e.g. HERO-1234" class="flex-1 bg-surface-container-high border border-surface-container-highest rounded-xl px-3 py-2 text-xs font-black uppercase tracking-wider text-inverse-surface focus:border-secondary focus:outline-hidden" />
-              <button id="household-join-btn" class="bg-secondary hover:brightness-110 text-on-secondary font-headline text-xs font-black px-3 py-2 rounded-xl chunky-btn-sm active:scale-95">
-                Join
-              </button>
+            <div class="flex flex-col gap-2">
+              <input type="text" id="household-join-input" placeholder="Household Code (e.g. HERO-1234)" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl px-3 py-2 text-xs font-black uppercase tracking-wider text-inverse-surface focus:border-secondary" />
+              <div class="flex gap-2">
+                <label for="household-join-invite-input" class="sr-only">Parent Invite Token</label>
+                <input type="text" id="household-join-invite-input" placeholder="Parent Invite Token (new device)" class="flex-1 bg-surface-container-high border border-surface-container-highest rounded-xl px-3 py-2 text-xs font-mono font-bold text-inverse-surface focus:border-secondary" />
+                <button id="household-join-btn" class="bg-secondary hover:brightness-110 text-on-secondary font-headline text-xs font-black px-3 py-2 rounded-xl chunky-btn-sm active:scale-95">
+                  Join
+                </button>
+              </div>
             </div>
           </div>
         </div>
@@ -306,7 +379,7 @@ export function renderHouseholdLinkModal() {
         <!-- Action Buttons -->
         <div class="flex gap-2">
           <button id="household-create-fresh-btn" class="bg-surface-container-highest hover:bg-surface-bright text-secondary font-headline text-xs font-black py-3 px-3 rounded-xl border border-surface-container-highest chunky-btn-sm flex items-center gap-1" title="Generate a brand new household and code">
-            <span class="material-symbols-outlined text-sm">add_home</span>
+            ${renderIcon('add_home', { className: 'text-sm' })}
             New
           </button>
           <button id="household-copy-btn" class="flex-1 bg-surface-container-highest hover:bg-surface-bright text-inverse-surface font-headline text-xs font-black py-3 rounded-xl border border-surface-container-low chunky-btn-sm">
@@ -322,11 +395,22 @@ export function renderHouseholdLinkModal() {
   `;
 }
 
+export function closeHouseholdModal() {
+  if (!isHouseholdModalOpen) return false;
+  isHouseholdModalOpen = false;
+  store.notify();
+  return true;
+}
+
 export function initHouseholdModal() {
   window.addEventListener('open-household-modal', () => {
     if (!store.isParentUnlocked()) return;
     isHouseholdModalOpen = true;
     store.notify();
+  });
+
+  window.addEventListener('close-household-modal', () => {
+    closeHouseholdModal();
   });
 }
 
@@ -360,31 +444,18 @@ export function attachHouseholdLinkModalListeners() {
     });
   }
 
-  const tabGoogleBtn = document.getElementById('household-tab-google');
-  if (tabGoogleBtn) {
-    tabGoogleBtn.addEventListener('click', () => {
-      if (householdAuthTab === 'google') return;
+  bindTabList('household-auth-tablist', {
+    onSelect: (tabEl) => {
+      const nextTab = tabEl.getAttribute('data-household-auth-tab');
+      if (!nextTab || householdAuthTab === nextTab) return;
       Sound.click();
-      householdAuthTab = 'google';
+      householdAuthTab = nextTab;
       householdAuthError = '';
       householdAuthSuccess = '';
       store.clearAuthError();
       store.notify();
-    });
-  }
-
-  const tabEmailBtn = document.getElementById('household-tab-email');
-  if (tabEmailBtn) {
-    tabEmailBtn.addEventListener('click', () => {
-      if (householdAuthTab === 'email') return;
-      Sound.click();
-      householdAuthTab = 'email';
-      householdAuthError = '';
-      householdAuthSuccess = '';
-      store.clearAuthError();
-      store.notify();
-    });
-  }
+    }
+  });
 
   const modeSignUpBtn = document.getElementById('household-mode-signup-btn');
   if (modeSignUpBtn) {
@@ -442,6 +513,20 @@ export function attachHouseholdLinkModalListeners() {
       if (eyeClosed) eyeClosed.classList.toggle('hidden', !isHidden);
     });
   }
+
+  const householdEmailInputEl = document.getElementById('household-email-input');
+  const householdPasswordInputEl = document.getElementById('household-password-input');
+  const clearHouseholdAuthFieldError = () => {
+    if (householdAuthError || store.getAuthError() || householdEmailInputEl?.getAttribute?.('aria-invalid') === 'true' || householdPasswordInputEl?.getAttribute?.('aria-invalid') === 'true') {
+      householdAuthError = '';
+      store.clearAuthError();
+      const bannerEl = document.getElementById('household-auth-error');
+      setFieldError(householdEmailInputEl, bannerEl, '');
+      setFieldError(householdPasswordInputEl, bannerEl, '');
+    }
+  };
+  householdEmailInputEl?.addEventListener('input', clearHouseholdAuthFieldError);
+  householdPasswordInputEl?.addEventListener('input', clearHouseholdAuthFieldError);
 
   const emailForm = document.getElementById('household-email-form');
   if (emailForm) {
@@ -517,31 +602,41 @@ export function attachHouseholdLinkModalListeners() {
     forceSyncBtn.addEventListener('click', async () => {
       forceSyncBtn.disabled = true;
       forceSyncBtn.innerHTML = `
-        <span class="material-symbols-outlined text-xs animate-spin">sync</span>
+        ${renderIcon('sync', { className: 'text-xs animate-spin' })}
         Verifying...
       `;
-      const res = await firestoreSync.syncNow();
+      const res = await firestoreSync.syncNow({ force: true });
       forceSyncBtn.disabled = false;
 
       if (res && res.verified) {
         Sound.fanfare();
         forceSyncBtn.innerHTML = `
-          <span class="material-symbols-outlined text-xs text-primary">check_circle</span>
+          ${renderIcon('check_circle', { className: 'text-xs text-primary' })}
           Verified & In Sync!
         `;
-        store.showReward("Verified In Sync!", res.message || "All family devices connected", 0, 0);
+        store.showNotice({
+          title: 'Verified In Sync!',
+          message: res.message || 'All family devices connected',
+          tone: 'success',
+          icon: 'check_circle'
+        });
       } else {
         Sound.hit();
         forceSyncBtn.innerHTML = `
-          <span class="material-symbols-outlined text-xs text-amber-400">shield</span>
+          ${renderIcon('shield', { className: 'text-xs text-amber-400' })}
           Local Mode Active
         `;
-        store.showReward("Local Mode Active", res?.message || res?.error || "All hero progress is saved safely on this device", 0, 0);
+        store.showNotice({
+          title: 'Local Mode Active',
+          message: res?.message || res?.error || 'All hero progress is saved safely on this device',
+          tone: 'warning',
+          icon: 'shield'
+        });
       }
 
       setTimeout(() => {
         forceSyncBtn.innerHTML = `
-          <span class="material-symbols-outlined text-xs">refresh</span>
+          ${renderIcon('refresh', { className: 'text-xs' })}
           Sync Now
         `;
       }, 3000);
@@ -551,10 +646,16 @@ export function attachHouseholdLinkModalListeners() {
   const copyBtn = document.getElementById('household-copy-btn');
   if (copyBtn) {
     copyBtn.addEventListener('click', () => {
-      const code = store.getState().household.syncCode || 'HERO-8842';
+      const code = usableHouseholdCode(store.getState().household.syncCode);
+      if (!code) {
+        Sound.hit();
+        announceStatus('This device has no household code yet. Create a household or join one first.', { politeness: 'polite' });
+        return;
+      }
       navigator.clipboard?.writeText(code).catch(() => {});
       Sound.fanfare();
       copyBtn.textContent = 'Copied!';
+      announceStatus('Household code copied', { politeness: 'polite' });
       setTimeout(() => {
         copyBtn.textContent = 'Copy Code';
       }, 1500);
@@ -572,30 +673,111 @@ export function attachHouseholdLinkModalListeners() {
     });
   }
 
+  const generateInviteBtn = document.getElementById('household-generate-invite-btn');
+  if (generateInviteBtn) {
+    generateInviteBtn.addEventListener('click', async () => {
+      const code = store.getState().household.syncCode;
+      if (!code) return;
+      generateInviteBtn.disabled = true;
+      generateInviteBtn.textContent = 'Generating...';
+      try {
+        const res = await ledgerClient.createInviteToken(code);
+        Sound.fanfare();
+        activeInviteState = {
+          token: res.inviteToken,
+          expiresAtMs: res.expiresAtMs,
+          error: null,
+          status: null
+        };
+      } catch (err) {
+        Sound.hit();
+        activeInviteState = {
+          token: null,
+          expiresAtMs: null,
+          error: err?.message || 'Unlock Parent Portal (PIN) or sign in with Google to generate an invite token.',
+          status: null
+        };
+      } finally {
+        store.notify();
+      }
+    });
+  }
+
+  const revokeInvitesBtn = document.getElementById('household-revoke-invites-btn');
+  if (revokeInvitesBtn) {
+    revokeInvitesBtn.addEventListener('click', async () => {
+      const code = store.getState().household.syncCode;
+      if (!code) return;
+      revokeInvitesBtn.disabled = true;
+      try {
+        await ledgerClient.revokeInviteTokens(code);
+        Sound.click();
+        activeInviteState = {
+          token: null,
+          expiresAtMs: null,
+          error: null,
+          status: 'All active invite tokens have been revoked.'
+        };
+      } catch (err) {
+        Sound.hit();
+        activeInviteState = {
+          token: null,
+          expiresAtMs: null,
+          error: err?.message || 'Could not revoke invite tokens.',
+          status: null
+        };
+      } finally {
+        store.notify();
+      }
+    });
+  }
+
+  const copyInviteBtn = document.getElementById('household-copy-invite-btn');
+  if (copyInviteBtn) {
+    copyInviteBtn.addEventListener('click', () => {
+      const token = activeInviteState?.token || '';
+      if (!token) return;
+      navigator.clipboard?.writeText(token).catch(() => {});
+      Sound.fanfare();
+      copyInviteBtn.textContent = 'Copied!';
+      setTimeout(() => {
+        copyInviteBtn.textContent = 'Copy Token';
+      }, 1500);
+    });
+  }
+
   const joinBtn = document.getElementById('household-join-btn');
   if (joinBtn) {
     joinBtn.addEventListener('click', async () => {
       const input = document.getElementById('household-join-input');
+      const inviteInput = document.getElementById('household-join-invite-input');
       const code = input?.value?.trim().toUpperCase();
+      const inviteToken = inviteInput?.value?.trim() || '';
       if (code) {
         joinBtn.disabled = true;
         joinBtn.textContent = 'Linking...';
-        const res = await firestoreSync.joinHousehold(code);
+        const res = await firestoreSync.joinHousehold(code, inviteToken);
         joinBtn.disabled = false;
         joinBtn.textContent = 'Join';
 
         if (res?.success && !res.isNew) {
           Sound.fanfare();
-          store.showReward(
-            "Household Linked!",
-            `Successfully linked to Household ${code}! Synced all kids and family data.`,
-            0,
-            0
-          );
+          store.showNotice({
+            title: 'Household Linked!',
+            message: `Successfully linked to Household ${code}! Synced all kids and family data.`,
+            tone: 'success',
+            icon: 'check_circle'
+          });
           isHouseholdModalOpen = false;
           store.notify();
         } else {
-          store.showReward("Could Not Link", res?.error || 'Please check the code and try again.', 0, 0);
+          Sound.hit();
+          store.showNotice({
+            title: 'Could Not Link',
+            message: res?.error || 'Please check the code and invite token and try again.',
+            tone: 'error',
+            icon: 'error'
+          });
         }
       }
     });

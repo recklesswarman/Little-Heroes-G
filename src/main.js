@@ -2,159 +2,66 @@ import './styles/index.css';
 import { store } from './state/store.js';
 import { captureFieldDrafts, restoreFieldDrafts } from './utils/fieldDrafts.js';
 import { initTactileSoundEngine } from './audio/sfx.js';
-import { firestoreSync } from './services/firestoreSyncService.js';
+import { bootstrapCloudServices } from './services/cloudBootstrap.js';
+import { preloadDeferredCatalogs } from './state/storeCatalogs.js';
 
-// Connect centralized Firestore Sync Service to Store
-store.setSyncService(firestoreSync);
-import { firebaseAuth } from './services/firebaseAuthService.js';
-import { firebaseStorageService } from './services/firebaseStorageService.js';
-import { isFirebaseAvailable } from './config/firebase.js';
-
-// Layout Components
-import { renderLandingAuthModal, attachLandingAuthModalListeners } from './components/LandingAuthModal.js';
-import { renderTopHeader, attachTopHeaderListeners } from './components/TopHeader.js';
+// Layout Components (always-visible shell only; modals & widgets load lazily via modalRegistry)
+import { renderAppShell, attachAppShellListeners, announceRouteChange, focusMainHeading, ensureRouteAnnouncer } from './components/AppShell.js';
+import { renderTopHeader, attachTopHeaderListeners, closeSyncStatusPopover } from './components/TopHeader.js';
+import { renderUpdateReadyPrompt, attachUpdateReadyPromptListeners } from './components/UpdateReadyPrompt.js';
+import { subscribePwaUpdate } from './pwa/pwaUpdateState.js';
 import { renderBottomNav, attachBottomNavListeners } from './components/BottomNav.js';
-import { renderRewardModal, attachRewardModalListeners } from './components/RewardModal.js';
-import { renderParentLockModal, initParentLockModal, attachParentLockListeners } from './components/ParentLockModal.js';
-import { renderHouseholdLinkModal, initHouseholdModal, attachHouseholdLinkModalListeners } from './components/HouseholdLinkModal.js';
-import { renderPetSelectionModal, attachPetSelectionModalListeners } from './components/PetSelectionModal.js';
-import { renderOnboardingWizardModal, attachOnboardingWizardModalListeners } from './components/OnboardingWizardModal.js';
-import { renderPetLockerModal, attachPetLockerModalListeners } from './components/PetLockerModal.js';
-import { renderMysterySurpriseModal, attachMysterySurpriseModalListeners } from './components/MysterySurpriseModal.js';
-import { renderHygieneReminderModal, attachHygieneReminderModalListeners } from './components/HygieneReminderModal.js';
-import { renderLiveRexWidget, attachLiveRexWidgetListeners } from './components/LiveRexWidget.js';
-import { geminiLiveService } from './services/geminiLiveService.js';
-import { rexEngine } from './services/rexCompanionEngine.js';
-import { stopRex, warmUpVoiceEngine } from './services/voiceService.js';
+import {
+  renderPreviewBanner,
+  attachPreviewBannerListeners,
+  renderPreviewSignUpSheet,
+  attachPreviewSignUpSheetListeners,
+  isPreviewableView
+} from './components/PreviewOverlay.js';
+import {
+  loadedModal,
+  requestModal,
+  modalLoadFailed,
+  initLazyModalEventBridges,
+  attachLiveRexShellListener
+} from './components/modalRegistry.js';
+import { isOnboardingWizardAllowedView } from './components/onboardingWizardViews.js';
+import { stopRex } from './services/voiceService.js';
+import { isOAuthRedirectPending } from './utils/oauthRedirectPending.js';
 import { ensureModelViewerIfUsed } from './utils/modelViewerLoader.js';
 import { ensureAndikaIfUsed, ensureAtkinsonHyperlegible } from './utils/readingFontLoader.js';
 import { applyModelTints } from './utils/modelViewerTint.js';
-import { renderGiftCrateWidget, renderGiftCrateModal, attachGiftCrateListeners } from './components/GiftCrateModal.js';
 
 // Views
 import { renderDashboardView, attachDashboardListeners } from './views/DashboardView.js';
 // Every other screen loads on first use (see views/viewRegistry.js).
-import { loadedView, loadView, viewLoadFailed, renderViewLoading } from './views/viewRegistry.js';
+import { loadedView, loadView, viewLoadFailed, renderViewLoading, getViewTitle, abandonViewSession } from './views/viewRegistry.js';
 import { FRIDGE_VIEW_NAMES } from './views/fridgeViewNames.js';
+import { resolveRouteFromLocation, resolveCanonicalView, formatDocumentTitle } from './routing/routeManifest.js';
 import { isFridgeMode } from './services/fridgeModeService.js';
 import { startFamilyCalendarSync } from './services/familyCalendarService.js';
-import { registerServiceWorker } from './pwa/registerServiceWorker.js';
-import { initRewardAnimations } from './services/rewardAnimationService.js';
-import { initParentNotifications } from './services/parentNotifyService.js';
-import { initAnalytics } from './services/analyticsService.js';
+import { reportError, flushQueuedErrors, ignoreExpectedError } from './services/telemetryService.js';
 import { destroyActiveCanvas } from './utils/activeViewCanvasRegistry.js';
-import { isExistingActiveHousehold } from './utils/householdHeuristics.js';
+import { isExistingActiveHousehold, usableHouseholdCode } from './utils/householdHeuristics.js';
+import {
+  initModalDialogA11y,
+  captureFocusBeforeRender,
+  syncModalDialogA11y,
+  registerModalDismissHandler,
+  setFallbackEscapeHandler
+} from './utils/modalDialogA11y.js';
+import { prefersReducedMotion, applyCalmMotionClass, watchOsReducedMotion } from './utils/reducedMotion.js';
 
 const app = document.getElementById('app');
 
-let lastActiveViewForBattleCleanup = null;
-let lastActiveViewForDancePartyCleanup = null;
-let lastActiveViewForDinoWorkoutCleanup = null;
-let lastActiveViewForPetSanctuaryCleanup = null;
+let lastCanonicalView = null;
 
-// 'pet_sanctuary' is reached under several aliases (see the view switch below) --
-// keep this list in sync with that case so the leave-check doesn't false-positive.
-const PET_SANCTUARY_VIEW_NAMES = ['pet_sanctuary', 'pet-sanctuary', 'pet_pen', 'pet-pen', 'evolution'];
 const DANCE_PARTY_VIEW_NAMES = ['dance_party', 'teamwork-preview', 'teamwork_preview', '/teamwork-preview', '/teamwork_preview'];
 const BATTLE_VIEW_NAMES = ['battle', 'ar_battle', 'dental_battle', 'boost', '/boost'];
 
-// Every view/modal is a full app.innerHTML replace with no DOM diffing, so a
-// re-render triggered by anything unrelated to the field the user is
-// actively editing (a remote household sync, a background timer, another
-// button elsewhere on the same screen) would otherwise destroy and recreate
-// the focused <input>/<textarea> from its static template value, silently
-// discarding whatever the user had just typed and dropping focus. Capture
-// the in-progress edit before the replace and restore it into the freshly
-// rendered element (by id) afterward so typing survives any re-render that
-// happens to land mid-edit.
-function escapeAttrSelectorValue(value) {
-  const str = String(value);
-  if (typeof CSS !== 'undefined' && typeof CSS.escape === 'function') {
-    return CSS.escape(str);
-  }
-  return str.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
-}
-
-function buildDeterministicControlSelector(el) {
-  const attrs = el.attributes ? Array.from(el.attributes) : [];
-  const dataAttrs = attrs
-    .filter((a) => a.name.startsWith('data-') && a.name !== 'data-aria-tab-keyboard-bound')
-    .sort((a, b) => a.name.localeCompare(b.name));
-  if (dataAttrs.length === 0) return null;
-  const tag = (el.tagName || '').toLowerCase();
-  const attrParts = dataAttrs
-    .map((a) => `[${a.name}="${escapeAttrSelectorValue(a.value)}"]`)
-    .join('');
-  return `${tag}${attrParts}`;
-}
-
-function isAriaControlElement(el) {
-  if (!el || typeof el.getAttribute !== 'function') return false;
-  const role = el.getAttribute('role');
-  if (role === 'tab' || role === 'switch') return true;
-  if (el.hasAttribute('aria-pressed') || el.hasAttribute('aria-current')) return true;
-  if (el.hasAttribute('data-nav-id')) return true;
-  return false;
-}
-
-function captureFocusedFieldState() {
-  const el = document.activeElement;
-  if (!el || !app.contains(el)) return null;
-  const tag = el.tagName;
-  if (tag === 'INPUT' || tag === 'TEXTAREA') {
-    if (!el.id) return null;
-    return {
-      kind: 'field',
-      id: el.id,
-      value: el.value,
-      selectionStart: el.selectionStart,
-      selectionEnd: el.selectionEnd
-    };
-  }
-  if (isAriaControlElement(el)) {
-    if (el.id) {
-      return { kind: 'control', id: el.id };
-    }
-    const selector = buildDeterministicControlSelector(el);
-    if (selector) {
-      return { kind: 'control', selector };
-    }
-  }
-  return null;
-}
-
-function restoreFocusedFieldState(saved) {
-  if (!saved) return;
-  if (saved.kind === 'control') {
-    let target = null;
-    if (saved.id) {
-      target = document.getElementById(saved.id);
-    } else if (saved.selector) {
-      try {
-        target = app.querySelector(saved.selector);
-      } catch {
-        target = null;
-      }
-    }
-    if (!target || target.disabled) return;
-    try {
-      target.focus({ preventScroll: true });
-    } catch {
-      target.focus();
-    }
-    return;
-  }
-
-  const el = document.getElementById(saved.id);
-  if (!el || (el.tagName !== 'INPUT' && el.tagName !== 'TEXTAREA')) return;
-  el.value = saved.value;
-  try {
-    el.setSelectionRange(saved.selectionStart, saved.selectionEnd);
-  } catch {
-    // Some input types (e.g. number, email) don't support selection ranges
-  }
-  el.focus();
-}
+// Focus capture and restoration across full app.innerHTML replacements (in-progress
+// <input>/<textarea> edits, ARIA tab/switch/pressed controls, and active modal dialog
+// controls/openers) is coordinated by src/utils/modalDialogA11y.js.
 
 // Fetches a screen's script, then renders again (whatever screen is current by then). A failed
 // fetch renders the retry card from renderViewLoading().
@@ -165,13 +72,20 @@ function requestView(key) {
   loadView(key)
     .then(
       () => {
-        try { sessionStorage.removeItem('lh_preload_reload'); } catch {}
+        try { sessionStorage.removeItem('lh_preload_reload'); } catch (err) { ignoreExpectedError('session_storage_clear', err); }
       },
-      (err) => console.warn(`Couldn't load the ${key} screen:`, err)
+      (err) => {
+        console.warn(`Couldn't load the ${key} screen:`, err);
+        reportError(err, { service: 'main', op: `loadView:${key}` });
+      }
     )
     .finally(() => {
       viewsAwaitingRender.delete(key);
-      renderApp();
+      // Only a screen the user navigated to (not one opened by the first page load) moves
+      // focus and is announced when its file arrives -- or when it fails, so the retry card is.
+      const focusRoute = routeFocusAwaitingView === key;
+      if (focusRoute) routeFocusAwaitingView = null;
+      renderApp({ isViewChange: focusRoute });
     });
 }
 
@@ -180,14 +94,15 @@ if (app) {
     const retry = e.target?.closest?.('[data-view-retry]');
     if (!retry) return;
     const key = retry.getAttribute('data-view-retry');
-    loadView(key).catch(() => {}); // clears the failure, so the render below waits for it
+    loadView(key).catch((err) => reportError(err, { service: 'main', op: `retryView:${key}` })); // clears the failure, so the render below waits for it
     renderApp();
   });
 }
 
 // After a new release, a tab still running the old build can ask for a screen file that no
-// longer exists. Vite reports that here; reload once to pick up the new build.
+// longer exists. Vite reports that here; reload once to pick up the new build (never offline).
 window.addEventListener('vite:preloadError', (event) => {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
   try {
     if (sessionStorage.getItem('lh_preload_reload') === '1') return;
     sessionStorage.setItem('lh_preload_reload', '1');
@@ -198,16 +113,52 @@ window.addEventListener('vite:preloadError', (event) => {
   window.location.reload();
 });
 
-function renderApp() {
+// Route focus & announcements are owned here (AppShell); the URL and document.title are owned
+// by the route manifest + store._syncBrowserRoute (syncUrlAndTitleWithView below).
+let pendingRouteFocusTitle = null;
+// A lazy screen the user navigated to that was still loading: focus/announce once it renders.
+let routeFocusAwaitingView = null;
+// Whether the last full render included an open modal (they render '' while closed).
+let modalOpenInLastRender = false;
+
+function isModalOpen() {
+  if (modalOpenInLastRender) return true;
+  // Dialogs that mount themselves on <body> (arcade games, chore photo proof, onboarding).
   try {
-    _renderAppInternal();
+    return Boolean(document.querySelector('#arcade-modal-root, [aria-modal="true"]'));
+  } catch {
+    return false;
+  }
+}
+
+function focusMainContentAndAnnounce(pageTitle) {
+  announceRouteChange(pageTitle);
+  // An open dialog (e.g. the Parent Portal PIN lock Back/Forward reopens) keeps focus.
+  if (isModalOpen()) return;
+  focusMainHeading(document);
+}
+
+function renderApp(options = {}) {
+  try {
+    _renderAppInternal(options);
+    if (typeof window !== 'undefined') {
+      window.__lhAppMounted = true;
+    }
+    syncUrlAndTitleWithView();
   } catch (renderErr) {
     console.error('Fatal renderApp error:', renderErr);
+    reportError(renderErr, { service: 'main', op: 'renderApp', fatal: true, severity: 'fatal' });
     if (app) {
-      app.innerHTML = `
-        <div class="min-h-screen bg-slate-950 flex flex-col items-center justify-center p-6 text-center select-none font-body text-white">
-          <div class="text-5xl mb-4">🦖</div>
-          <h2 class="text-xl font-black mb-2">Rex Needs a Quick Breath!</h2>
+      app.innerHTML = renderAppShell({
+        mode: 'standalone',
+        rootClass: 'min-h-screen bg-slate-950 flex flex-col font-body text-white select-none',
+        mainClass: 'flex-1 flex flex-col items-center justify-center p-6 text-center',
+        showSkipLink: false,
+        pageTitle: 'Rex Needs a Quick Breath!',
+        srOnlyHeading: false,
+        content: `
+          <div class="text-5xl mb-4" aria-hidden="true">🦖</div>
+          <h1 class="text-xl font-black mb-2">Rex Needs a Quick Breath!</h1>
           <p class="text-sm text-slate-400 mb-4 max-w-sm">Something stumbled while loading this screen. Tap below to reload.</p>
           <div class="flex gap-3">
             <button onclick="window.location.reload()" class="bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black px-4 py-2 rounded-xl text-sm cursor-pointer">
@@ -217,21 +168,42 @@ function renderApp() {
               Clear Cache & Reset
             </button>
           </div>
-        </div>
-      `;
+        `
+      });
     }
   }
 }
 
-function _renderAppInternal() {
+function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = {}) {
   // Capture once per render, before any of the branches below replace
   // app.innerHTML -- there are three separate replacement points (the auth
   // splash, the landing/auth wall, and the main app shell) and any of them
   // can fire while the user is mid-edit on a text field (e.g. typing a
   // household join code on the landing screen while Firebase auth state
   // resolves in the background).
-  const savedFocusedField = captureFocusedFieldState();
+  const beforeRenderFocus = captureFocusBeforeRender(app);
   const savedFieldDrafts = captureFieldDrafts(app);
+
+  modalOpenInLastRender = false;
+
+  const finalizeFocus = (pageTitle, loadingKey = null) => {
+    syncModalDialogA11y({ appRoot: app, beforeRenderFocus });
+    const savedFocusedField = beforeRenderFocus?.isTextInput ? beforeRenderFocus : null;
+    if (savedFocusedField) {
+      return;
+    }
+    if (isViewChange) {
+      routeFocusAwaitingView = null;
+      if (loadingKey) {
+        // Wait for the screen itself; requestView() renders again when it arrives.
+        routeFocusAwaitingView = loadingKey;
+      } else if (deferRouteFocus) {
+        pendingRouteFocusTitle = pageTitle;
+      } else {
+        focusMainContentAndAnnounce(pageTitle);
+      }
+    }
+  };
 
   // Stop any canvas-backed view's requestAnimationFrame loop from the
   // previous render before tearing down/rebuilding app.innerHTML below --
@@ -246,56 +218,37 @@ function _renderAppInternal() {
   // auth wall, and it is not rebuilt on every store change.
   if (FRIDGE_VIEW_NAMES.includes(activeView)) {
     const fridge = loadedView('fridge');
+    const fridgeTitle = getViewTitle('fridge');
     if (!fridge) {
-      app.innerHTML = renderViewLoading('fridge');
+      app.innerHTML = renderAppShell({
+        mode: 'standalone',
+        content: renderViewLoading('fridge'),
+        pageTitle: fridgeTitle,
+        srOnlyHeading: true,
+        showSkipLink: false
+      });
+      attachAppShellListeners(app);
       requestView('fridge');
+      finalizeFocus(fridgeTitle, viewLoadFailed('fridge') ? null : 'fridge');
     } else if (!document.getElementById('fridge-display-root')) {
       app.innerHTML = fridge.renderFridgeDisplayView();
+      attachAppShellListeners(app);
       fridge.attachFridgeDisplayListeners();
+      finalizeFocus(fridgeTitle);
     }
     return;
   }
   loadedView('fridge')?.stopFridgeDisplay();
 
-  // The AR Toothbrush Battle keeps its countdown timer, rhythm music and
-  // camera/mic sensors running in module-level state that isn't tied to the
-  // Battle view's DOM (see BattleView.js's stopBattleSensorsAndTimers). If the
-  // player navigates away without tapping Quit, none of that stops on its
-  // own -- the timer keeps ticking and the music keeps playing behind
-  // whatever screen they're now on. Catch that the instant we're about to
-  // render a different view.
-  const wasOnBattleView = BATTLE_VIEW_NAMES.includes(lastActiveViewForBattleCleanup);
-  const isLeavingBattleView = wasOnBattleView && !BATTLE_VIEW_NAMES.includes(activeView);
-  if (isLeavingBattleView) {
-    loadedView('battle')?.abandonBattleIfRunning();
+  // Centralized leave-view cleanup: whenever the canonical view changes,
+  // tear down timers, microphones, speech audio, and active mini-games for the
+  // outgoing screen (covers world_map, dance_party, math_lab, letter_sounds,
+  // battle, dino_workout, pet_sanctuary, and hero_hq).
+  const canonicalActiveView = resolveCanonicalView(activeView);
+  if (lastCanonicalView && lastCanonicalView !== canonicalActiveView) {
+    abandonViewSession(lastCanonicalView);
   }
-  lastActiveViewForBattleCleanup = activeView;
-
-  // Same problem as the Battle view above, for the other views that run
-  // their own setInterval timers (and in Dance Party's case, music/sound)
-  // outside the destroyActiveCanvas() registry: left running, they either
-  // waste CPU behind the new screen or -- for the expedition timer -- fire
-  // a surprise store.notify() (full app re-render) while the player is
-  // somewhere else entirely.
-  const wasOnDancePartyView = DANCE_PARTY_VIEW_NAMES.includes(lastActiveViewForDancePartyCleanup);
-  const isLeavingDancePartyView = wasOnDancePartyView && !DANCE_PARTY_VIEW_NAMES.includes(activeView);
-  if (isLeavingDancePartyView) {
-    loadedView('dance_party')?.abandonDancePartyIfRunning();
-  }
-  lastActiveViewForDancePartyCleanup = activeView;
-
-  const isLeavingDinoWorkoutView = lastActiveViewForDinoWorkoutCleanup === 'dino_workout' && activeView !== 'dino_workout';
-  if (isLeavingDinoWorkoutView) {
-    loadedView('dino_workout')?.abandonDinoWorkoutIfRunning();
-  }
-  lastActiveViewForDinoWorkoutCleanup = activeView;
-
-  const wasOnPetSanctuaryView = PET_SANCTUARY_VIEW_NAMES.includes(lastActiveViewForPetSanctuaryCleanup);
-  const isLeavingPetSanctuaryView = wasOnPetSanctuaryView && !PET_SANCTUARY_VIEW_NAMES.includes(activeView);
-  if (isLeavingPetSanctuaryView) {
-    loadedView('pet_sanctuary')?.abandonPetSanctuaryExpeditionIfRunning();
-  }
-  lastActiveViewForPetSanctuaryCleanup = activeView;
+  lastCanonicalView = canonicalActiveView;
 
   // Check if this device has been revoked by a household parent
   const myDeviceId = (typeof localStorage !== 'undefined') ? localStorage.getItem('stitch_device_id') : null;
@@ -315,9 +268,9 @@ function _renderAppInternal() {
     state.isAuthenticated = true;
     state.isHouseholdConfigured = true;
     state.householdSetupStep = 'ready';
-    if (!state.household.syncCode || state.household.syncCode.trim().length < 4) {
-      state.household.syncCode = (state.household?.syncCode || '').trim().toUpperCase() || 'HERO-8842';
-    }
+    // No usable code (none, or the retired shared one): run local-only with the
+    // device's own heroes. Never assign a default household code.
+    state.household.syncCode = usableHouseholdCode(state.household.syncCode);
   } else if (isRevoked) {
     state.isAuthenticated = false;
     state.isHouseholdConfigured = false;
@@ -326,36 +279,6 @@ function _renderAppInternal() {
     if (state.household) {
       state.household.syncCode = '';
     }
-  }
-
-  // Auth Readiness Gate:
-  // If user is unauthenticated and Firebase Auth is still asynchronously checking cached
-  // Google sessions / redirect results, display a momentary Rex loading splash instead of
-  // prematurely flashing the Google Login landing modal.
-  if ((!state.isAuthenticated || !state.isHouseholdConfigured) && !state.isAuthReady && isFirebaseAvailable) {
-    app.innerHTML = `
-      <div class="min-h-screen bg-slate-950 flex flex-col items-center justify-center p-6 text-center select-none animate-fade-in font-body">
-        <div class="relative mb-5">
-          <div class="w-20 h-20 sm:w-24 sm:h-24 rounded-3xl bg-linear-to-br from-primary via-emerald-500 to-teal-400 p-1 shadow-xl shadow-primary/30 flex items-center justify-center animate-bounce">
-            <span class="text-4xl sm:text-5xl" role="img" aria-label="Rex">🦖</span>
-          </div>
-          <span class="absolute -bottom-2 -right-2 bg-amber-400 text-slate-950 font-headline font-black text-[10px] px-2.5 py-0.5 rounded-full border-2 border-slate-900 shadow-sm">
-            CONNECTING
-          </span>
-        </div>
-        <h2 class="font-headline text-xl sm:text-2xl font-black text-white tracking-tight">
-          Opening Little Hero Adventures...
-        </h2>
-        <p class="text-xs sm:text-sm text-slate-400 mt-1 font-bold max-w-xs">
-          Waking up Rex and restoring your family headquarters...
-        </p>
-        <div class="mt-6 w-32 h-1.5 bg-surface-container-highest rounded-full overflow-hidden">
-          <div class="h-full bg-linear-to-r from-primary to-emerald-400 rounded-full animate-pulse w-full"></div>
-        </div>
-      </div>
-    `;
-    restoreFocusedFieldState(savedFocusedField);
-    return;
   }
 
   // Strict Auth Wall Gate:
@@ -369,28 +292,102 @@ function _renderAppInternal() {
     activeView === 'boost' ||
     activeView === '/boost' ||
     activeView === 'adventures_map' ||
+    (activeView === 'quest_map' && state.isPreviewMode) ||
+    activeView === 'world_map' ||
     activeView === 'learn' ||
     activeView === '/learn' ||
     DANCE_PARTY_VIEW_NAMES.includes(activeView)
   );
 
-  if ((!state.isAuthenticated || !state.isHouseholdConfigured) && !isDirectPreview) {
-    app.innerHTML = `
-      <div class="min-h-screen bg-background text-on-surface flex flex-col font-body selection:bg-primary selection:text-on-primary">
-        ${renderLandingAuthModal()}
-      </div>
-    `;
-    attachLandingAuthModalListeners();
-    restoreFocusedFieldState(savedFocusedField);
+  // Only show a sign-in progress screen when actively returning from an OAuth redirect.
+  if ((!state.isAuthenticated || !state.isHouseholdConfigured) && !isDirectPreview && isOAuthRedirectPending()) {
+    app.innerHTML = renderAppShell({
+      mode: 'standalone',
+      rootClass: 'min-h-screen bg-slate-950 flex flex-col select-none animate-fade-in font-body',
+      mainClass: 'flex-1 flex flex-col items-center justify-center p-6 text-center',
+      showSkipLink: false,
+      pageTitle: 'Little Hero Adventures',
+      srOnlyHeading: false,
+      content: `
+        <div class="relative mb-5">
+          <div class="w-20 h-20 sm:w-24 sm:h-24 rounded-3xl bg-linear-to-br from-primary via-emerald-500 to-teal-400 p-1 shadow-xl shadow-primary/30 flex items-center justify-center animate-bounce">
+            <span class="text-4xl sm:text-5xl" role="img" aria-label="Rex">🦖</span>
+          </div>
+          <span class="absolute -bottom-2 -right-2 bg-amber-400 text-slate-950 font-headline font-black text-[10px] px-2.5 py-0.5 rounded-full border-2 border-slate-900 shadow-sm">
+            SIGNING IN
+          </span>
+        </div>
+        <h1 class="font-headline text-xl sm:text-2xl font-black text-white tracking-tight">
+          Completing Google Sign-In...
+        </h1>
+        <p class="text-xs sm:text-sm text-slate-400 mt-1 font-bold max-w-xs">
+          Linking your family headquarters...
+        </p>
+      `
+    });
+    attachAppShellListeners(app);
+    finalizeFocus('Little Hero Adventures');
     return;
+  }
+
+  if (((!state.isAuthenticated || !state.isHouseholdConfigured) && !isDirectPreview) || state.householdSetupStep === 'handoff') {
+    const landingAuth = loadedModal('landing_auth');
+    if (!landingAuth) {
+      // The sign-in screen is its own file. If it can't be fetched (offline on a device
+      // that never loaded it), say so instead of spinning forever.
+      const landingFailed = modalLoadFailed('landing_auth');
+      const landingLoadingTitle = landingFailed ? "Can't open sign-in right now" : 'Little Hero Adventures';
+      app.innerHTML = renderAppShell({
+        mode: 'standalone',
+        rootClass: 'min-h-screen bg-slate-950 flex flex-col select-none animate-fade-in font-body',
+        mainClass: 'flex-1 flex flex-col items-center justify-center p-6 text-center',
+        showSkipLink: false,
+        pageTitle: landingLoadingTitle,
+        srOnlyHeading: false,
+        content: `
+          <div class="text-5xl mb-3 ${landingFailed ? '' : 'animate-bounce'}" role="img" aria-label="Rex">🦖</div>
+          <h1 class="font-headline text-xl font-black text-white tracking-tight">${landingFailed ? "Can't open sign-in right now" : 'Opening Little Hero Adventures...'}</h1>
+          ${landingFailed ? `
+            <p class="text-sm text-slate-300 mt-2 max-w-xs">Check the internet connection. Sign-in opens by itself when the connection is back.</p>
+            <button id="landing-retry-btn" type="button" class="mt-4 min-h-[44px] px-5 py-2 rounded-xl bg-primary text-on-primary font-headline font-black text-sm">Try again</button>
+          ` : ''}
+        `
+      });
+      attachAppShellListeners(app);
+      document.getElementById('landing-retry-btn')?.addEventListener('click', () => {
+        window.location.reload();
+      });
+      requestModal('landing_auth', renderApp);
+      finalizeFocus(landingLoadingTitle);
+      return;
+    }
+    app.innerHTML = renderAppShell({
+      mode: 'standalone',
+      content: landingAuth.renderLandingAuthModal(),
+      pageTitle: 'Little Hero Adventures',
+      srOnlyHeading: 'auto',
+      showSkipLink: false
+    });
+    attachAppShellListeners(app);
+    landingAuth.attachLandingAuthModalListeners();
+    finalizeFocus('Little Hero Adventures');
+    return;
+  }
+
+  if (state.isHouseholdConfigured && state.household?.syncCode) {
+    startFamilyCalendarSync();
   }
 
   let mainContent = '';
   let attachViewListeners = () => {};
+  let isLoadingView = false;
+  let loadingViewKey = null;
   // A screen that isn't loaded yet shows a loading card and renders again when it arrives.
   const lazyView = (key, renderName, attachName) => {
     const mod = loadedView(key);
     if (mod) return { mainContent: mod[renderName](), attachViewListeners: mod[attachName] };
+    isLoadingView = true;
+    if (!viewLoadFailed(key)) loadingViewKey = key;
     requestView(key);
     return { mainContent: renderViewLoading(key), attachViewListeners: () => {} };
   };
@@ -418,12 +415,10 @@ function _renderAppInternal() {
       ({ mainContent, attachViewListeners } = lazyView('dino_workout', 'renderDinoWorkoutView', 'attachDinoWorkoutListeners'));
       break;
     case 'pet_roster':
+    case 'pet_detail':
       store.state.activeView = 'pet_sanctuary';
       store.getPetSanctuaryState().activeDrawer = 'roster';
       ({ mainContent, attachViewListeners } = lazyView('pet_sanctuary', 'renderPetSanctuaryView', 'attachPetSanctuaryListeners'));
-      break;
-    case 'pet_detail':
-      ({ mainContent, attachViewListeners } = lazyView('pet_detail', 'renderPetDetailView', 'attachPetDetailListeners'));
       break;
     case 'pet_bath':
       store.state.activeView = 'pet_sanctuary';
@@ -472,6 +467,15 @@ function _renderAppInternal() {
         ({ mainContent, attachViewListeners } = lazyView('parent_portal', 'renderParentPortalView', 'attachParentPortalListeners'));
       }
       break;
+    case 'parent_studio':
+      if (!store.isParentUnlocked()) {
+        store.state.activeView = 'dashboard';
+        mainContent = renderDashboardView();
+        attachViewListeners = attachDashboardListeners;
+      } else {
+        ({ mainContent, attachViewListeners } = lazyView('parent_studio', 'renderParentStudioView', 'attachParentStudioListeners'));
+      }
+      break;
     case 'bedtime_sanctuary':
     case 'bedtime-sanctuary':
     case 'bedtime_story':
@@ -496,44 +500,108 @@ function _renderAppInternal() {
       break;
   }
 
-  // Render Full Application Shell
-  app.innerHTML = `
-    <div class="min-h-screen bg-background text-on-surface flex flex-col font-body selection:bg-primary selection:text-on-primary">
-      ${renderTopHeader()}
-      <main class="flex-1 w-full max-w-7xl mx-auto">
-        ${mainContent}
-      </main>
-      ${renderBottomNav()}
-      ${renderRewardModal()}
-      ${renderParentLockModal()}
-      ${renderHouseholdLinkModal()}
-      ${renderPetSelectionModal()}
-      ${isDirectPreview ? '' : renderOnboardingWizardModal()}
-      ${renderPetLockerModal()}
-      ${renderMysterySurpriseModal()}
-      ${renderHygieneReminderModal()}
-      ${renderLiveRexWidget()}
-      ${renderGiftCrateWidget()}
-      ${renderGiftCrateModal()}
-    </div>
-  `;
+  // Lazy Modal & Widget Resolution (load each modal chunk only when open or triggered)
+  const renderLazyModal = (key, isNeeded, renderFnName) => {
+    const mod = loadedModal(key);
+    if (mod) return mod[renderFnName]();
+    if (isNeeded) requestModal(key, renderApp);
+    return '';
+  };
 
-  // Attach All Component Listeners
+  const currentHeroId = state.selectedHero?.id || 'hero_1';
+  const hasPendingGiftCrate =
+    activeView !== 'parent_portal' &&
+    typeof store.getGiftCratesForHero === 'function' &&
+    store.getGiftCratesForHero(currentHeroId).length > 0;
+  const needsGiftCrate = hasPendingGiftCrate || Boolean(state.activeUnboxingCrateId);
+
+  const isParentView = activeView === 'parent_portal' || activeView === 'parent_studio';
+  const rewardModalHtml = renderLazyModal('reward', Boolean(state.rewardModal) && !isParentView, 'renderRewardModal');
+  const feedbackNoticeHtml = renderLazyModal('feedback_notice', Boolean(state.feedbackNotice), 'renderFeedbackNoticeModal');
+  const feedbackNoticeIsModal = !isParentView && typeof feedbackNoticeHtml === 'string' && feedbackNoticeHtml.trim() !== '';
+  const parentLockHtml = loadedModal('parent_lock')?.renderParentLockModal() || '';
+  const householdLinkHtml = loadedModal('household_link')?.renderHouseholdLinkModal() || '';
+  const petSelectionHtml = renderLazyModal('pet_selection', Boolean(state.petSelectionModal?.isOpen), 'renderPetSelectionModal');
+  const canShowOnboardingWizard = !isDirectPreview && isOnboardingWizardAllowedView(activeView);
+  const needsOnboardingWizard = canShowOnboardingWizard && Boolean(state.selectedHero) && state.selectedHero.hasCompletedOnboarding !== true;
+  const onboardingWizardHtml = canShowOnboardingWizard
+    ? renderLazyModal('onboarding_wizard', needsOnboardingWizard, 'renderOnboardingWizardModal')
+    : '';
+  const petLockerHtml = renderLazyModal('pet_locker', Boolean(state.petLockerModal?.isOpen), 'renderPetLockerModal');
+  const mysterySurpriseHtml = renderLazyModal('mystery_surprise', Boolean(state.mysterySurprise?.isOpen), 'renderMysterySurpriseModal');
+
+  // The companion cheer button is docked in TopHeader (or the first-quest dashboard);
+  // LiveRexWidget.js stays lazy: a light placeholder shows until it loads.
+  const liveRexMod = loadedModal('live_rex');
+  if (!liveRexMod && state.liveRex?.isOpen) {
+    requestModal('live_rex', renderApp);
+  }
+
+  const giftCrateMod = loadedModal('gift_crate');
+  if (!giftCrateMod && needsGiftCrate) {
+    requestModal('gift_crate', renderApp);
+  }
+  const giftCrateWidgetHtml = giftCrateMod ? giftCrateMod.renderGiftCrateWidget() : '';
+  const giftCrateModalHtml = giftCrateMod ? giftCrateMod.renderGiftCrateModal() : '';
+  const previewSignUpSheetHtml = renderPreviewSignUpSheet();
+  modalOpenInLastRender =
+    feedbackNoticeIsModal ||
+    [previewSignUpSheetHtml, rewardModalHtml, parentLockHtml, householdLinkHtml, petSelectionHtml, onboardingWizardHtml,
+      petLockerHtml, mysterySurpriseHtml, giftCrateModalHtml]
+      .some((html) => typeof html === 'string' && html.trim() !== '') ||
+    Boolean(state.liveRex?.isOpen);
+
+  const resolvedView = store.getState().activeView;
+  const pageTitle = getViewTitle(resolvedView);
+  const needsSrOnlyHeading = isLoadingView || BATTLE_VIEW_NAMES.includes(resolvedView);
+
+  // Render Full Application Shell
+  app.innerHTML = renderAppShell({
+    mode: 'standard',
+    content: mainContent,
+    pageTitle,
+    srOnlyHeading: needsSrOnlyHeading ? true : 'auto',
+    headerHtml: `${renderPreviewBanner()}${renderTopHeader()}${renderUpdateReadyPrompt()}`,
+    navHtml: renderBottomNav(),
+    modalsHtml: `
+      ${previewSignUpSheetHtml}
+      ${rewardModalHtml}
+      ${feedbackNoticeHtml}
+      ${parentLockHtml}
+      ${householdLinkHtml}
+      ${petSelectionHtml}
+      ${onboardingWizardHtml}
+      ${petLockerHtml}
+      ${mysterySurpriseHtml}
+      ${giftCrateWidgetHtml}
+      ${giftCrateModalHtml}
+    `
+  });
+
+  // Attach All Component Listeners (only for loaded modals)
+  attachAppShellListeners(app);
+  attachPreviewBannerListeners();
   attachTopHeaderListeners();
+  attachUpdateReadyPromptListeners();
   attachBottomNavListeners();
-  attachRewardModalListeners();
-  attachParentLockListeners();
-  attachHouseholdLinkModalListeners();
-  attachPetSelectionModalListeners();
-  if (!isDirectPreview) attachOnboardingWizardModalListeners();
-  attachPetLockerModalListeners();
-  attachMysterySurpriseModalListeners();
-  attachHygieneReminderModalListeners();
-  attachLiveRexWidgetListeners();
-  attachGiftCrateListeners();
+  attachPreviewSignUpSheetListeners();
+  loadedModal('reward')?.attachRewardModalListeners();
+  loadedModal('feedback_notice')?.attachFeedbackNoticeModalListeners();
+  loadedModal('parent_lock')?.attachParentLockListeners();
+  loadedModal('household_link')?.attachHouseholdLinkModalListeners();
+  loadedModal('pet_selection')?.attachPetSelectionModalListeners();
+  if (canShowOnboardingWizard) loadedModal('onboarding_wizard')?.attachOnboardingWizardModalListeners();
+  loadedModal('pet_locker')?.attachPetLockerModalListeners();
+  loadedModal('mystery_surprise')?.attachMysterySurpriseModalListeners();
+  if (liveRexMod) {
+    liveRexMod.attachLiveRexWidgetListeners();
+  } else {
+    attachLiveRexShellListener(renderApp);
+  }
+  loadedModal('gift_crate')?.attachGiftCrateListeners();
   attachViewListeners();
   restoreFieldDrafts(savedFieldDrafts);
-  restoreFocusedFieldState(savedFocusedField);
+  finalizeFocus(pageTitle, loadingViewKey);
   ensureModelViewerIfUsed(app);
   ensureAndikaIfUsed(app);
   applyModelTints(app);
@@ -562,6 +630,7 @@ function applyReadingFontMode() {
 
 function flushStateUpdate() {
   applyReadingFontMode();
+  applyCalmMotionClass();
   const currentView = store.getState().activeView;
   const isViewChange = lastRenderedView !== null && lastRenderedView !== currentView;
   lastRenderedView = currentView;
@@ -571,7 +640,7 @@ function flushStateUpdate() {
   if (
     isViewChange &&
     typeof document.startViewTransition === 'function' &&
-    !window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    !prefersReducedMotion()
   ) {
     // If a previous view transition is still in progress, skip it safely
     if (activeTransition && typeof activeTransition.skipTransition === 'function') {
@@ -583,13 +652,27 @@ function flushStateUpdate() {
     }
 
     try {
+      pendingRouteFocusTitle = null;
       const transition = document.startViewTransition(() => {
-        renderApp();
+        renderApp({ isViewChange: true, deferRouteFocus: true });
       });
       activeTransition = transition;
 
+      const flushDeferredRouteFocus = () => {
+        if (pendingRouteFocusTitle) {
+          const titleToAnnounce = pendingRouteFocusTitle;
+          pendingRouteFocusTitle = null;
+          focusMainContentAndAnnounce(titleToAnnounce);
+        }
+      };
+
       // Handle transition promises to catch "Transition was skipped" rejections gracefully
       if (transition) {
+        if (transition.updateCallbackDone) {
+          transition.updateCallbackDone.then(flushDeferredRouteFocus, flushDeferredRouteFocus);
+        } else {
+          flushDeferredRouteFocus();
+        }
         if (transition.ready) {
           transition.ready.catch(() => {
             // Handled: Transition was skipped or aborted
@@ -613,10 +696,13 @@ function flushStateUpdate() {
     }
   }
 
-  renderApp();
+  renderApp({ isViewChange });
 }
 
+let entryStylesReady = true;
+
 function handleStateUpdate() {
+  if (!entryStylesReady) return;
   if (typeof requestAnimationFrame !== 'function') {
     flushStateUpdate();
     return;
@@ -630,156 +716,305 @@ function handleStateUpdate() {
   });
 }
 
-// Global Keyboard Escape handler for modals (Modern Web Baseline)
-window.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape') {
-    store.closeReward();
+// Unified ARIA modal dialog keyboard & Escape stack controller
+registerModalDismissHandler('preview-signup', () => {
+  store.closePreviewSignUpPrompt();
+  return true;
+});
+registerModalDismissHandler('landing-auth', () => {
+  const mod = loadedModal('landing_auth');
+  return mod?.handleLandingAuthEscape ? mod.handleLandingAuthEscape() : false;
+});
+registerModalDismissHandler('reward', () => {
+  const mod = loadedModal('reward');
+  if (mod?.dismissRewardModal) return mod.dismissRewardModal();
+  store.closeReward();
+  return true;
+});
+registerModalDismissHandler('feedback-notice', () => {
+  const mod = loadedModal('feedback_notice');
+  if (mod?.dismissFeedbackNoticeModal) return mod.dismissFeedbackNoticeModal();
+  store.closeNotice();
+  return true;
+});
+registerModalDismissHandler('parent-lock', () => {
+  const mod = loadedModal('parent_lock');
+  if (mod?.closeParentModal) {
+    mod.closeParentModal();
+  } else {
     window.dispatchEvent(new CustomEvent('close-parent-lock'));
-    window.dispatchEvent(new CustomEvent('close-household-modal'));
-    if (store.getState().liveRex?.isOpen) {
-      store.toggleLiveRexModal(false);
+  }
+  return true;
+});
+registerModalDismissHandler('household-link', () => {
+  const mod = loadedModal('household_link');
+  if (mod?.closeHouseholdModal) return mod.closeHouseholdModal();
+  window.dispatchEvent(new CustomEvent('close-household-modal'));
+  return true;
+});
+registerModalDismissHandler('pet-selection', () => {
+  const modal = store.getState().petSelectionModal;
+  if (!modal || !modal.isOpen || modal.type === 'starter') {
+    return false;
+  }
+  store.closePetSelectionModal();
+  return true;
+});
+registerModalDismissHandler('pet-locker', () => {
+  store.closePetLockerModal();
+  return true;
+});
+registerModalDismissHandler('mystery-surprise', () => {
+  store.closeMysterySurprise();
+  return true;
+});
+registerModalDismissHandler('gift-crate', () => {
+  if (typeof window.closeGiftCrateModal === 'function') {
+    window.closeGiftCrateModal();
+  } else {
+    store.state.activeUnboxingCrateId = null;
+    store.notify();
+  }
+  return true;
+});
+setFallbackEscapeHandler(() => {
+  closeSyncStatusPopover();
+  if (store.getState().liveRex?.isOpen) {
+    store.toggleLiveRexModal(false);
+    stopRex();
+    // Only load/stop Live Rex audio engines if the Live Rex widget was active
+    Promise.all([
+      import('./services/geminiLiveService.js'),
+      import('./services/rexCompanionEngine.js')
+    ]).then(([{ geminiLiveService }, { rexEngine }]) => {
       if (geminiLiveService.isActive) {
         geminiLiveService.disconnect();
       }
       rexEngine.stop();
-      stopRex();
-    }
+    }).catch(() => {});
   }
 });
+initModalDialogA11y();
 
 // Initial Listeners & Store Subscription
+import('./pwa/installPrompt.js')
+  .then(({ initInstallPromptCapture }) => initInstallPromptCapture())
+  .catch((err) => ignoreExpectedError('pwa_install_prompt_lazy_load_failed', err));
+flushQueuedErrors();
 initTactileSoundEngine();
-initRewardAnimations();
-initParentNotifications();
-initAnalytics();
-initParentLockModal();
-initHouseholdModal();
-store.subscribe(handleStateUpdate);
-applyReadingFontMode();
-
-// Start Real-Time Live Multi-Device Sync on App Launch ONLY if household is configured
-const activeHouseholdCode = store.getState().household.syncCode;
-if (store.getState().isHouseholdConfigured && activeHouseholdCode) {
-  firestoreSync.startSync(activeHouseholdCode);
+let analyticsModulePromise = null;
+function loadAnalyticsModule() {
+  if (!analyticsModulePromise) {
+    analyticsModulePromise = import('./services/analyticsService.js').catch((err) => {
+      ignoreExpectedError('analytics_module_lazy_load_failed', err);
+      return null;
+    });
+  }
+  return analyticsModulePromise;
 }
+function recordAppMounted() {
+  let appMountMs = 0;
+  if (typeof window !== 'undefined') {
+    window.__LH_APP_MOUNTED__ = true;
+    if (window.__LH_STALL_TIMER__) {
+      clearTimeout(window.__LH_STALL_TIMER__);
+      window.__LH_STALL_TIMER__ = null;
+    }
+    const now = window.performance?.now?.();
+    appMountMs = Number.isFinite(now) ? Math.round(now) : 0;
+  }
+  loadAnalyticsModule().then((mod) => {
+    mod?.markAppMounted?.({ appMountMs });
+  });
+}
+loadAnalyticsModule().then((mod) => {
+  mod?.initAnalytics?.();
+  mod?.initStartupTelemetry?.();
+});
+initLazyModalEventBridges(renderApp);
+store.subscribe(handleStateUpdate);
+subscribePwaUpdate(handleStateUpdate);
+applyReadingFontMode();
+// Calm Motion is per device: the OS setting by default, the header toggle overrides it.
+applyCalmMotionClass();
+watchOsReducedMotion(() => store.notify());
 
-// Auto-resync when returning to the tab, gaining window focus, or coming online,
-// and flush any pending debounced cloud writes before tab backgrounding or unload.
+// Immediately notify the shell when browser connectivity changes so the header sync pill updates right away.
+window.addEventListener('offline', () => {
+  store.notify();
+});
+
+window.addEventListener('online', () => {
+  store.notify();
+});
+
+// Non-critical post-paint startup services (deferred out of cold-start entry chunk)
+Promise.all([
+  import('./services/rewardAnimationService.js').then(({ initRewardAnimations }) => initRewardAnimations()),
+  import('./services/parentNotifyService.js').then(({ initParentNotifications }) => initParentNotifications())
+]).catch(() => {});
+
+// Flush any coalesced localStorage write immediately on tab backgrounding/unload,
+// even if Stage-2 cloudBootstrap has not finished loading yet or the device is offline.
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden') {
-    firestoreSync.flushPendingPush();
-    return;
-  }
-  if (document.visibilityState === 'visible' && store.getState().isHouseholdConfigured) {
-    firestoreSync.syncNow().catch(() => {});
+    store.flushPendingLocalSave();
   }
 });
 
 window.addEventListener('pagehide', () => {
-  firestoreSync.flushPendingPush();
+  store.flushPendingLocalSave();
 });
 
-window.addEventListener('focus', () => {
-  if (store.getState().isHouseholdConfigured) {
-    firestoreSync.syncNow().catch(() => {});
+// Some flows set store.state.activeView directly (sign-out, household setup, the locked
+// portal fallback in the render switch) instead of calling store.navigate(). After each
+// render, bring the address bar and document.title back in line with the screen shown,
+// replacing the history entry so Back doesn't revisit a screen that was never shown.
+function syncUrlAndTitleWithView() {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return;
+  const activeView = store.getState().activeView;
+  const canonical = resolveCanonicalView(activeView);
+  if (resolveRouteFromUrl() !== canonical || document.title !== formatDocumentTitle(canonical)) {
+    store._syncBrowserRoute(activeView, { historyMode: 'replace' });
   }
-});
-
-window.addEventListener('online', () => {
-  const code = store.getState().household.syncCode;
-  if (store.getState().isHouseholdConfigured && code) {
-    firestoreSync.startSync(code);
-    firestoreSync.syncNow().catch(() => {});
-  }
-});
-
-// Route Resolver for /learn, /boost, and /teamwork-preview shortcuts
-function resolveRouteFromUrl() {
-  if (typeof window === 'undefined') return null;
-
-  // 1. Path normalization: decode percent-encoding, strip repo base, normalize slashes
-  let rawPath = (window.location.pathname || '').toLowerCase();
-  try {
-    rawPath = decodeURIComponent(rawPath);
-  } catch (e) {}
-
-  if (rawPath.startsWith('/little-heroes-g')) {
-    rawPath = rawPath.slice('/little-heroes-g'.length);
-  }
-  let path = rawPath.replace(/\/+/g, '/').replace(/\/+$/, '');
-  if (!path.startsWith('/')) {
-    path = '/' + path;
-  }
-
-  // 2. Hash normalization: decode percent-encoding, strip leading '#/' and query strings/anchors
-  let rawHash = (window.location.hash || '').toLowerCase();
-  try {
-    rawHash = decodeURIComponent(rawHash);
-  } catch (e) {}
-
-  rawHash = rawHash.replace(/^#+/, '').replace(/^\/+/, '');
-  const hash = rawHash.split('?')[0].split('&')[0].split('#')[0].replace(/\/+$/, '');
-
-  if (path === '/fridge' || hash === 'fridge' || hash === 'fridge-display' || hash === 'kiosk') {
-    return 'fridge';
-  }
-  // Parent alert deep link (ntfy "Open Action Inbox"): the parent PIN opens the portal on its Action Inbox.
-  if (path === '/approvals' || hash === 'approvals' || hash === 'parent-approvals') {
-    return 'parent_portal';
-  }
-  if (path === '/learn' || path === 'learn' || hash === 'learn') {
-    return 'adventures_map';
-  }
-  if (path === '/boost' || path === 'boost' || hash === 'boost') {
-    return 'battle';
-  }
-  if (
-    path === '/teamwork-preview' ||
-    path === 'teamwork-preview' ||
-    path === '/teamwork_preview' ||
-    path === 'teamwork_preview' ||
-    hash === 'teamwork-preview' ||
-    hash === 'teamwork_preview'
-  ) {
-    return 'dance_party';
-  }
-  return null;
 }
 
-// A tablet switched to fridge mode (header 🧊 button) opens straight to the Fridge Display.
-const initialRoute = resolveRouteFromUrl() || (isFridgeMode() ? 'fridge' : null);
-if (initialRoute && store.getState().activeView !== initialRoute) {
-  store.navigate(initialRoute);
+// Centralized Route Resolver for all 16 canonical paths and legacy shortcuts
+function resolveRouteFromUrl() {
+  if (typeof window === 'undefined') return null;
+  return resolveRouteFromLocation(window.location.pathname || '', window.location.hash || '');
+}
+
+// A tablet switched to fridge mode (Parent Portal setting) opens straight to the Fridge Display when landing on /.
+const initialRoute = (isFridgeMode() && resolveRouteFromUrl() === 'dashboard')
+  ? 'fridge'
+  : (resolveRouteFromUrl() || (isFridgeMode() ? 'fridge' : null));
+if (initialRoute) {
+  const st = store.getState();
+  if ((!st.isAuthenticated || !st.isHouseholdConfigured) && isPreviewableView(initialRoute)) {
+    store.enterPreviewMode(initialRoute);
+    store._syncBrowserRoute(store.getState().activeView, { historyMode: 'replace' });
+  } else {
+    store.navigate(initialRoute, { historyMode: 'replace' });
+  }
+} else {
+  store._syncBrowserRoute(store.getState().activeView, { historyMode: 'replace' });
 }
 
 window.addEventListener('popstate', () => {
   const route = resolveRouteFromUrl();
-  if (route && store.getState().activeView !== route) {
-    store.navigate(route);
+  if (route) {
+    store.navigate(route, { historyMode: 'none' });
   }
 });
 
-// Initial Render
+function getPendingEntryStylesheet() {
+  if (typeof document === 'undefined' || typeof document.querySelector !== 'function') return null;
+  const link = document.querySelector('link[data-lh-entry-css], link[rel="stylesheet"][href*="assets/index-"][href$=".css"]');
+  if (!link || link.media !== 'print') return null;
+  if (link.sheet) {
+    link.media = 'all';
+    return null;
+  }
+  return link;
+}
+
+function waitForEntryStylesheet(link, timeoutMs = 2500) {
+  return new Promise((resolve) => {
+    let settled = false;
+    const done = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      link.removeEventListener('load', done);
+      link.removeEventListener('error', done);
+      if (link.media === 'print') link.media = 'all';
+      resolve();
+    };
+    const timer = setTimeout(done, timeoutMs);
+    link.addEventListener('load', done, { once: true });
+    link.addEventListener('error', done, { once: true });
+    if (link.media !== 'print' || link.sheet) done();
+  });
+}
+
+// Stage 1: Initial Shell / Dashboard Render (from localStorage, before cloud SDKs download)
+// The shared live regions (polite + assertive, src/utils/liveAnnouncer.js) go in first, so
+// they are already in the page when the first announcement is written (screen readers ignore
+// text put into a region inserted at the same moment).
+ensureRouteAnnouncer();
+lastRenderedView = store.getState().activeView;
 cancelScheduledRender();
-renderApp();
+const pendingEntryCss = getPendingEntryStylesheet();
+if (pendingEntryCss) {
+  entryStylesReady = false;
+  waitForEntryStylesheet(pendingEntryCss).then(() => {
+    entryStylesReady = true;
+    cancelScheduledRender();
+    lastRenderedView = store.getState().activeView;
+    renderApp();
+    recordAppMounted();
+  });
+} else {
+  entryStylesReady = true;
+  renderApp();
+  recordAppMounted();
+}
 
-// Offline support: vite-plugin-pwa service worker (see vite.config.js).
-registerServiceWorker();
-
-// Family calendar "get ready" chores (shared/calendarPrep.js), refreshed every 30 minutes.
-startFamilyCalendarSync();
-
-// Initialize client-side voice synthesis so voices are populated and ready instantly.
-warmUpVoiceEngine();
-
-// Expose Live Rex Companion Service & Firebase Storage Service on window for convenient console testing
-import('./services/heroAgentService.js').then(({ talkToRex, playRexVoice }) => {
-  window.talkToRex = talkToRex;
-  window.playRexVoice = playRexVoice;
-  console.log('🦖 Rex the Dino Agent Service active! Test anytime in console: await talkToRex("Hello Rex!")');
+// Deferred catalogs (bosses, gear, furniture, learning games, workouts...) load right after
+// the first paint: Dashboard actions use them too, so they can't wait for their screens.
+const scheduleIdle = typeof window !== 'undefined' && typeof window.requestIdleCallback === 'function'
+  ? (fn) => window.requestIdleCallback(fn, { timeout: 2000 })
+  : (fn) => setTimeout(fn, 0);
+scheduleIdle(() => {
+  preloadDeferredCatalogs().catch(() => {});
 });
 
+// Stage 2: Post-Paint Async Cloud Bootstrap (Firebase Auth + Firestore Real-Time Sync)
+Promise.resolve().then(() => {
+  bootstrapCloudServices();
+});
+
+// Offline support: vite-plugin-pwa service worker (see vite.config.js).
+import('./pwa/registerServiceWorker.js')
+  .then(({ registerServiceWorker }) => registerServiceWorker())
+  .catch((err) => ignoreExpectedError('pwa_sw_register_lazy_load_failed', err));
+
+// Family calendar "get ready" chores (shared/calendarPrep.js), refreshed every 30 minutes
+// once a household is configured with a sync code.
+const startupState = store.getState();
+if (startupState.isHouseholdConfigured && startupState.household?.syncCode) {
+  startFamilyCalendarSync();
+}
+
+// Expose Live Rex Companion Service & Firebase Storage Service on window via lazy proxies
+// so console helpers work without pulling heroAgentService or firebase/storage into cold start.
 if (typeof window !== 'undefined') {
-  window.firebaseStorage = firebaseStorageService;
+  window.talkToRex = async (...args) => {
+    const { talkToRex } = await import('./services/heroAgentService.js');
+    return talkToRex(...args);
+  };
+  window.playRexVoice = async (...args) => {
+    const { playRexVoice } = await import('./services/heroAgentService.js');
+    return playRexVoice(...args);
+  };
+
+  let storageServiceCache = null;
+  window.firebaseStorage = new Proxy({}, {
+    get(_target, prop) {
+      if (storageServiceCache) {
+        const val = storageServiceCache[prop];
+        return typeof val === 'function' ? val.bind(storageServiceCache) : val;
+      }
+      if (prop === 'then') return undefined;
+      return async (...args) => {
+        const { firebaseStorageService } = await import('./services/firebaseStorageService.js');
+        storageServiceCache = firebaseStorageService;
+        const fn = firebaseStorageService[prop];
+        if (typeof fn === 'function') return fn.apply(firebaseStorageService, args);
+        return fn;
+      };
+    }
+  });
 }
 

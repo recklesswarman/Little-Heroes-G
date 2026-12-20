@@ -1,24 +1,17 @@
-import { getApp } from "firebase/app";
-import { getFunctions, httpsCallable } from "firebase/functions";
-import { auth, ensureAuthReady, functions as existingFunctions } from "../config/firebase.js";
-import { signInAnonymously } from "firebase/auth";
 import { speakCompanion } from "./voiceService.js";
 import { store } from "../state/store.js";
-import { PATH_OF_VALOR_WAYPOINTS } from "../data/worldMapData.js";
+import { registerCatalog } from "../state/storeCatalogs.js";
+import * as worldMapMod from "../data/worldMapData.js";
+import * as dynamicWaypointsMod from "../utils/dynamicWaypoints.js";
 import { getPetById, PETS_DATABASE } from "../data/petsData.js";
+
+// Register the whole module: the store also reads SECRET_SHRINES from this catalog.
+registerCatalog("worldMap", worldMapMod);
+registerCatalog("dynamicWaypoints", dynamicWaypointsMod);
 import { askRexAgent, applyRexActions } from './rexAgentClient.js';
 import { rexUrl } from "./serverApi.js";
 import { guardOutgoingMessage, guardRexData, guardReplyText, guardTextField, householdAvoidTopics, logServerSafetyEvents, admitCompanionTurn } from './companionSafety.js';
-
-// Initialize functions using centralized configuration with explicit us-central1 region
-let functions = existingFunctions;
-if (!functions) {
-  try {
-    functions = getFunctions(getApp(), "us-central1");
-  } catch {
-    functions = getFunctions();
-  }
-}
+import { ignoreExpectedError } from './telemetryService.js';
 
 // ── AGY Rex microservice URL ──────────────────────────────────────────────────
 // In development, VITE_AGY_REX_URL can point at a local uvicorn server (python main.py).
@@ -26,6 +19,28 @@ if (!functions) {
 // VITE_SERVER_API_BASE on GitHub Pages / web.app), which relays to the AGY Cloud Run
 // service server-side (server/rexAgyRelay.js).
 const AGY_REX_URL = import.meta.env?.VITE_AGY_REX_URL || '';
+
+/**
+ * Returns request headers with the current Firebase user's ID token attached
+ * as `Authorization: Bearer <token>` when available.
+ */
+async function getRexAuthHeaders(extraHeaders = {}) {
+  const headers = { ...extraHeaders };
+  try {
+    if (auth && !auth.currentUser && typeof auth.authStateReady === 'function') {
+      await auth.authStateReady();
+    }
+    if (auth?.currentUser && typeof auth.currentUser.getIdToken === 'function') {
+      const token = await auth.currentUser.getIdToken();
+      if (token) {
+        headers.Authorization = `Bearer ${token}`;
+      }
+    }
+  } catch (err) {
+    console.warn("[heroAgentService] Could not obtain Firebase ID token:", err?.message || err);
+  }
+  return headers;
+}
 
 /**
  * Builds the app-state snapshot the AGY Rex service needs to be app-aware.
@@ -63,7 +78,7 @@ export function buildAppState(heroId) {
 
   // Quest progress snapshot derived from live per-hero daily task completions
   // (the same per-child waypoints the World Adventure Map shows today)
-  const waypoints = store.getDynamicWaypoints?.(hero) || PATH_OF_VALOR_WAYPOINTS;
+  const waypoints = store.getDynamicWaypoints?.(hero) || worldMapMod.PATH_OF_VALOR_WAYPOINTS;
   const completedQuestIds = waypoints
     .filter(wp => (store.getTaskCompletionsToday?.(wp.choreId || wp.choreKey, effectiveHeroId) || []).length > 0)
     .map(wp => wp.id);
@@ -143,7 +158,8 @@ export async function talkToRexAGY(message, heroId = null, petId = null) {
   const effectiveHeroId = heroId || currentHero.id || store.getSelectedKidId?.() || "hero_1";
   const activePet = store.getActivePet?.();
   const effectivePetId = petId || activePet?.id || "rex";
-  const householdId = state.household?.id || null;
+  // Households are keyed by their sync code (households/{code}); the service checks membership.
+  const householdId = state.household?.id || String(state.household?.syncCode || "").trim().toUpperCase() || null;
   const householdCode = String(state.household?.syncCode || "").trim().toUpperCase();
   const appState = buildAppState(effectiveHeroId);
   const heroName = appState.hero.name || "Little Hero";
@@ -172,9 +188,10 @@ export async function talkToRexAGY(message, heroId = null, petId = null) {
   const agyEndpoint = rexUrl('/api/rex/chat');
 
   try {
+    const headers = await getRexAuthHeaders({ 'Content-Type': 'application/json' });
     const res = await fetch(agyEndpoint, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       body: JSON.stringify({
         message,
         heroId: effectiveHeroId,
@@ -215,13 +232,24 @@ export async function talkToRexAGY(message, heroId = null, petId = null) {
     if (!householdCode) {
       throw new Error("No active household code for chatWithPet");
     }
-    const user = (await ensureAuthReady?.()) || auth?.currentUser || null;
-    if (!user && auth) {
-      try { await signInAnonymously(auth); } catch {}
+    const [fb, { httpsCallable }] = await Promise.all([
+      import("../config/firebase.js"),
+      import("firebase/functions")
+    ]);
+    const user = (await fb.ensureAuthReady?.()) || fb.auth?.currentUser || null;
+    if (!user && fb.auth) {
+      try {
+        const { signInAnonymously } = await import("firebase/auth");
+        await signInAnonymously(fb.auth);
+      } catch (err) {
+        ignoreExpectedError('anonymous sign-in failed; the auth check below throws a clear error', err);
+      }
     }
-    if (auth && !auth.currentUser) {
+    if (fb.auth && !fb.auth.currentUser) {
       throw new Error("Firebase auth required for chatWithPet");
     }
+    const functions = await fb.getFirebaseFunctions("us-central1");
+    if (!functions) throw new Error("Firebase Functions unavailable");
     const isToddler = store.isEasyMode?.() ?? true;
     const chatWithPetFn = httpsCallable(functions, "chatWithPet");
     const now = new Date();
@@ -264,7 +292,8 @@ export async function sendRexAudioAGY(audioBlob, heroId = null, petId = null) {
   const effectiveHeroId = heroId || currentHero.id || store.getSelectedKidId?.() || "hero_1";
   const activePet = store.getActivePet?.();
   const effectivePetId = petId || activePet?.id || "rex";
-  const householdId = state.household?.id || null;
+  // Households are keyed by their sync code (households/{code}); the service checks membership.
+  const householdId = state.household?.id || String(state.household?.syncCode || "").trim().toUpperCase() || null;
   const appState = buildAppState(effectiveHeroId);
   const heroName = appState.hero.name || "Little Hero";
   const safetyCtx = { petName: activePet?.shortName || activePet?.name || 'Rex', childName: heroName, heroId: effectiveHeroId };
@@ -282,8 +311,10 @@ export async function sendRexAudioAGY(audioBlob, heroId = null, petId = null) {
     formData.append('petId', effectivePetId);
     formData.append('appState', JSON.stringify(appState));
 
+    const headers = await getRexAuthHeaders();
     const res = await fetch(agyAudioEndpoint, {
       method: 'POST',
+      headers,
       body: formData,
       signal: AbortSignal.timeout(15000), // 15s timeout
     });
@@ -348,9 +379,10 @@ export async function getBattleCoachAdvice(bossId, bossHpPercent, currentQuadran
   if (!isLocalStaticPreview) {
     const endpoint = rexUrl('/api/rex/battle-coach');
     try {
+      const headers = await getRexAuthHeaders({ 'Content-Type': 'application/json' });
       const res = await fetch(endpoint, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify({
           bossId,
           bossHpPercent,
@@ -386,9 +418,10 @@ export async function getQuestGuideDirections(heroName = null, level = 1, comple
   const effectiveHeroName = heroName || currentHero.name || "Little Hero";
   const endpoint = rexUrl('/api/rex/quest-guide');
   try {
+    const headers = await getRexAuthHeaders({ 'Content-Type': 'application/json' });
     const res = await fetch(endpoint, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       body: JSON.stringify({
         heroName: effectiveHeroName,
         childName: effectiveHeroName,
@@ -418,9 +451,10 @@ export async function getQuestGuideDirections(heroName = null, level = 1, comple
 export async function generateBedtimeChapterAGY(params) {
   const endpoint = rexUrl('/api/rex/bedtime-story');
   try {
+    const headers = await getRexAuthHeaders({ 'Content-Type': 'application/json' });
     const res = await fetch(endpoint, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       body: JSON.stringify(params),
       signal: AbortSignal.timeout(10000)
     });
@@ -447,9 +481,10 @@ export async function checkProactiveTriggerAGY(params) {
   }
   const endpoint = rexUrl('/api/rex/proactive');
   try {
+    const headers = await getRexAuthHeaders({ 'Content-Type': 'application/json' });
     const res = await fetch(endpoint, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       body: JSON.stringify(params),
       signal: AbortSignal.timeout(6000)
     });

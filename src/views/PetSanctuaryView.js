@@ -9,13 +9,20 @@
 
 import { store, PET_PRICE_COINS } from '../state/store.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
-import { PETS_DATABASE, getPetArchetype, getPetBondBonus, getPetById, getPetLevelData, calculatePetStatBonus, getDailyRotatingPetCoach, DINO_WORKOUTS } from '../data/petsData.js';
+import { safeImageUrl } from '../utils/safeImageUrl.js';
+import { PETS_DATABASE, getPetArchetype, normalizePetArchetype, getPetBondBonus, getPetById, getPetLevelData, calculatePetStatBonus, getDailyRotatingPetCoach, DINO_WORKOUTS } from '../data/petsData.js';
 import { PET_GEAR_CATALOG, getGearHaloStyle, normalizeGearSlot, getGearItem, calculateActiveGearBuffs } from '../data/petGearStudioData.js';
 import { PetSanctuaryCanvas } from '../components/PetSanctuaryCanvas.js';
 import { Sound } from '../audio/sfx.js';
 import { registerActiveCanvas } from '../utils/activeViewCanvasRegistry.js';
 import { preserveScrollPosition } from '../utils/scrollPreserve.js';
-import { customPetsForHero } from '../state/customPets.js';
+import { renderIcon } from '../utils/icon.js';
+import { safeConfetti } from '../utils/safeConfetti.js';
+import { customPetsForHero, isCustomPet } from '../state/customPets.js';
+import {
+  sanitizeAvatarUrl,
+  formatAssignedHabitLabel
+} from '../state/petProfileResolver.js';
 
 let activeCanvasInstance = null;
 let eggCrackTaps = {}; // { [eggId]: tapCount }
@@ -23,6 +30,26 @@ let expeditionInterval = null;
 let selectedRosterFilter = 'all';
 let selectedWardrobeCategory = 'masks';
 let isCareToolbarOpen = false; // Collapsible FAB state on mobile / side rail
+
+const SAFE_PET_KEY_RE = /^[a-z0-9_-]+$/i;
+function safePetKey(key) {
+  const trimmed = typeof key === 'string' ? key.trim() : '';
+  return SAFE_PET_KEY_RE.test(trimmed) ? trimmed : 'rex';
+}
+
+// Pet XP, needs and streak counters live in the cloud-synced household
+// document, so they can arrive as strings. Coerce them to finite numbers
+// before they reach text or a style attribute.
+function safeNumber(value, fallback = 0) {
+  const n = Number(value);
+  return Number.isFinite(n) ? n : fallback;
+}
+
+const VALID_WARDROBE_CATEGORIES = new Set(['masks', 'capes', 'armor', 'boots']);
+function safeWardrobeCategory(cat) {
+  const normalized = typeof cat === 'string' ? cat.trim() : '';
+  return VALID_WARDROBE_CATEGORIES.has(normalized) ? normalized : 'masks';
+}
 
 export function renderPetSanctuaryView() {
   const state = store.getState();
@@ -32,7 +59,7 @@ export function renderPetSanctuaryView() {
   const petLevel = store.getPetLevel(activePet.id);
   const petLevelData = getPetLevelData(petLevel);
   const petStatBonus = calculatePetStatBonus(activePet, petLevel);
-  const petXp = store.getPetXp(activePet.id);
+  const petXp = safeNumber(store.getPetXp(activePet.id));
   const xpNeeded = petLevelData.xpNeededForNext || 100;
 
   const sanctuaryState = store.getPetSanctuaryState();
@@ -40,7 +67,7 @@ export function renderPetSanctuaryView() {
   const isPearly = store.getPearlyGleamStatus(activePet.id);
   const activeDrawer = sanctuaryState.activeDrawer; // null | 'feed' | 'bath' | 'wardrobe' | 'roster' | 'workout' | 'expedition'
   if (sanctuaryState.wardrobeCategory) {
-    selectedWardrobeCategory = sanctuaryState.wardrobeCategory;
+    selectedWardrobeCategory = safeWardrobeCategory(sanctuaryState.wardrobeCategory);
     delete sanctuaryState.wardrobeCategory;
   }
   const unhatchedEggs = (sanctuaryState.unhatchedEggs || []).filter(
@@ -50,10 +77,18 @@ export function renderPetSanctuaryView() {
   // Active Pet Needs (gentle real-time decay applied on top of the last
   // tended values -- never mutates stored progress, just softens the
   // display the longer a pet goes unvisited)
-  const needs = store.getPetNeedsWithDecay(activePet.id);
+  const rawNeeds = store.getPetNeedsWithDecay(activePet.id) || {};
+  const needs = {
+    hunger: safeNumber(rawNeeds.hunger, 75),
+    hygiene: safeNumber(rawNeeds.hygiene, 80),
+    joy: safeNumber(rawNeeds.joy, 85),
+    energy: safeNumber(rawNeeds.energy, 90)
+  };
 
   // Unified 4-slot Hero Gear for this pet (string IDs via store.equippedPetGearMap)
   const equippedGear = store.getEquippedPetStudioGear(activePet.id);
+  const activePetFallbackAvatar = `assets/pets/${safePetKey(activePet.key)}.webp`;
+  const activePetAvatar = safeImageUrl(activePet.avatar, activePetFallbackAvatar);
 
   return `
     <div class="min-h-screen bg-surface-container-lowest text-on-background flex flex-col font-body select-none pb-24 sm:pb-28 animate-fade-in relative overflow-x-hidden">
@@ -70,21 +105,21 @@ export function renderPetSanctuaryView() {
             class="w-11 h-11 rounded-2xl bg-surface hover:bg-surface-bright text-on-surface flex items-center justify-center border-2 border-surface-container-highest active:scale-95 transition-all shadow-xs"
             aria-label="Back to Hero HQ"
           >
-            <span class="material-symbols-outlined text-xl">arrow_back</span>
+            ${renderIcon('arrow_back', { className: 'text-xl' })}
           </button>
 
           <div class="flex items-center gap-2">
             <div class="w-11 h-11 rounded-2xl bg-surface-container-high border-2 border-primary/50 flex items-center justify-center overflow-hidden shadow-inner p-1">
-              <img src="${activePet.avatar || `assets/pets/${activePet.key || 'rex'}.webp`}" alt="${escapeHtml(activePet.name)}" class="w-full h-full object-contain">
+              <img src="${escapeHtml(activePetAvatar)}" alt="${escapeHtml(activePet.name)}" class="w-full h-full object-contain">
             </div>
             <div class="flex flex-col">
               <div class="flex items-center gap-1.5">
-                <span class="font-headline font-black text-sm text-on-surface">${escapeHtml(activePet.name)}</span>
+                <h1 class="font-headline font-black text-sm text-on-surface">${escapeHtml(activePet.name)}</h1>
                 <span class="px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-primary/20 text-primary border border-primary/40">
                   ${archetype.name}
                 </span>
               </div>
-              <span class="text-[11px] font-bold text-secondary">Level ${petLevel}: ${petLevelData.title} • ${petStatBonus.label}</span>
+              <span class="text-[11px] font-bold text-secondary">Level ${petLevel}: ${petLevelData.title} • ${escapeHtml(petStatBonus.label)}</span>
             </div>
           </div>
         </div>
@@ -92,7 +127,7 @@ export function renderPetSanctuaryView() {
         <!-- Center: Pet Training XP Meter (Level 1-25) -->
         <div class="hidden sm:flex items-center gap-3 bg-surface-container-lowest/80 px-4 py-1.5 rounded-2xl border border-surface-container-highest shadow-inner">
           <div class="flex items-center gap-1.5 text-cyan-300">
-            <span class="material-symbols-outlined text-xl animate-pulse text-cyan-400">bolt</span>
+            ${renderIcon('bolt', { className: 'text-xl animate-pulse text-cyan-400' })}
             <span class="font-headline font-black text-sm">XP Lvl.${petLevel}</span>
           </div>
           <div class="w-28 h-3.5 bg-surface-container-high rounded-full overflow-hidden p-0.5 border border-surface-container-highest flex">
@@ -113,7 +148,7 @@ export function renderPetSanctuaryView() {
       <!-- ===================================================================== -->
       <div class="sm:hidden px-4 py-2 bg-surface-container-low border-b border-surface-container-highest flex items-center justify-between text-xs">
         <div class="flex items-center gap-1 text-secondary font-black">
-          <span class="material-symbols-outlined text-base">favorite</span>
+          ${renderIcon('favorite', { className: 'text-base' })}
           <span>Bond Lv.${bondState.level}</span>
         </div>
         <div class="flex-1 mx-3 h-3 bg-surface-container-high rounded-full overflow-hidden border border-surface-container-highest">
@@ -128,7 +163,7 @@ export function renderPetSanctuaryView() {
       <!-- ===================================================================== -->
       <!-- MAIN 3D LIVING SANCTUARY HABITAT STAGE                                -->
       <!-- ===================================================================== -->
-      <main class="flex-1 relative flex flex-col items-center justify-center min-h-[380px] sm:min-h-[460px] overflow-hidden transition-all duration-300 ${
+      <section aria-label="Pet Sanctuary Stage" class="flex-1 relative flex flex-col items-center justify-center min-h-[380px] sm:min-h-[460px] overflow-hidden transition-all duration-300 ${
         activeDrawer === 'wardrobe' ? 'lg:pr-[400px]' : ''
       }">
         
@@ -144,15 +179,15 @@ export function renderPetSanctuaryView() {
         <div class="absolute top-4 left-4 z-10 flex flex-col gap-2 pointer-events-none">
           ${isPearly ? `
             <div class="pointer-events-auto px-3 py-1.5 rounded-xl bg-surface-container/90 backdrop-blur-md border-2 border-primary text-primary-fixed font-black text-xs flex items-center gap-1.5 shadow-lg animate-bounce">
-              <span class="material-symbols-outlined text-sm text-primary">hotel_class</span>
+              ${renderIcon('hotel_class', { className: 'text-sm text-primary' })}
               <span>Pearly Gleam ✨ Active!</span>
             </div>
           ` : ''}
 
           <!-- Habit Synergy Tag -->
           <div class="pointer-events-auto px-3 py-1 rounded-xl bg-surface-container/80 backdrop-blur-md border border-surface-container-highest text-on-surface text-[11px] font-bold flex items-center gap-1.5 shadow-sm">
-            <span class="material-symbols-outlined text-xs text-secondary">verified</span>
-            <span>${activePet.perk || archetype.habitBonus || 'Bravery Boost: +10% Quest XP'}</span>
+            ${renderIcon('verified', { className: 'text-xs text-secondary' })}
+            <span>${escapeHtml(activePet.perk || archetype.habitBonus || 'Bravery Boost: +10% Quest XP')}</span>
           </div>
         </div>
 
@@ -165,7 +200,7 @@ export function renderPetSanctuaryView() {
             title="Whistle to Pet!"
             aria-label="Whistle"
           >
-            <span class="material-symbols-outlined text-xl">sports</span>
+            ${renderIcon('sports', { className: 'text-xl' })}
           </button>
 
           <!-- Belly Tickle Flip -->
@@ -175,7 +210,7 @@ export function renderPetSanctuaryView() {
             title="Tickle Belly Flip!"
             aria-label="Tickle"
           >
-            <span class="material-symbols-outlined text-xl">sentiment_very_satisfied</span>
+            ${renderIcon('sentiment_very_satisfied', { className: 'text-xl' })}
           </button>
         </div>
 
@@ -191,7 +226,7 @@ export function renderPetSanctuaryView() {
               type="button"
               id="magic-egg-pedestal" 
               class="btn-reset absolute z-20 bottom-8 px-6 py-4 rounded-3xl bg-surface-container/95 backdrop-blur-lg border-2 border-tertiary shadow-2xl flex flex-col items-center gap-2 animate-bounce cursor-pointer active:scale-95 transition-all max-w-xs"
-              data-egg-id="${egg.id}"
+              data-egg-id="${escapeHtml(egg.id)}"
               aria-label="Crack mysterious magic egg, ${remaining} tap${remaining === 1 ? '' : 's'} left"
             >
               <div class="relative w-16 h-20 flex items-center justify-center">
@@ -210,10 +245,10 @@ export function renderPetSanctuaryView() {
 
         <!-- 3D Turntable Touch Prompt -->
         <div class="absolute bottom-2 left-1/2 -translate-x-1/2 z-10 pointer-events-none text-[10px] font-black tracking-wider uppercase text-on-surface-variant/60 bg-surface-container-lowest/60 px-3 py-1 rounded-full border border-surface-container-highest/40 flex items-center gap-1">
-          <span class="material-symbols-outlined text-xs">sync</span>
+          ${renderIcon('sync', { className: 'text-xs' })}
           <span>Drag 360° to Orbit • Tap Head to Pet</span>
         </div>
-      </main>
+      </section>
 
       <!-- ===================================================================== -->
       <!-- VERTICAL FLOATING SIDE TOOLBAR (LEFT SIDE RAIL + MOBILE COLLAPSIBLE FAB) -->
@@ -364,7 +399,7 @@ function renderActiveDrawer(drawer, activePet, archetype, needs, petLevel, petLe
           </span>
           <div>
             <h3 class="font-headline font-black text-base text-on-surface uppercase tracking-wide leading-tight">
-              ${drawer === 'feed' ? 'Snack Shelf' : drawer === 'expedition' ? 'Adventure Expedition' : drawer === 'workout' ? 'Companion Hero Workout' : drawer === 'bath' ? 'Bubble Spa Lagoon' : drawer === 'wardrobe' ? 'Hero Gear Wardrobe' : '24 Pet Companion Roster'}
+              ${drawer === 'feed' ? 'Snack Shelf' : drawer === 'expedition' ? 'Adventure Expedition' : drawer === 'workout' ? 'Companion Hero Workout' : drawer === 'bath' ? 'Bubble Spa Lagoon' : drawer === 'wardrobe' ? 'Hero Gear Wardrobe' : `${getSanctuaryRosterPets().length} Pet Companion Roster`}
             </h3>
             ${isDockedWardrobe ? `<p class="text-[11px] font-bold text-on-surface-variant">${escapeHtml(activePet.name)} • 4 Slots</p>` : ''}
           </div>
@@ -375,7 +410,7 @@ function renderActiveDrawer(drawer, activePet, archetype, needs, petLevel, petLe
           class="w-11 h-11 rounded-xl bg-surface-container-high hover:bg-surface-bright text-on-surface flex items-center justify-center border border-surface-container-highest active:scale-95 transition-all"
           aria-label="Close drawer"
         >
-          <span class="material-symbols-outlined text-base">close</span>
+          ${renderIcon('close', { className: 'text-base' })}
         </button>
       </div>
 
@@ -430,7 +465,7 @@ function renderFeedDrawer(pet, needs) {
             const stock = store.getTreatStock(treat.id);
             const isFree = treat.costCoins <= 0;
             const outOfStock = !isFree && stock <= 0;
-            const maxServings = treat.maxServings || treat.quantityPerPurchase || 3;
+            const maxServings = safeNumber(treat.maxServings || treat.quantityPerPurchase, 3) || 3;
             const servingsLabel = (treat.usageType === 'multi_use' || treat.quantityPerPurchase > 1)
               ? `${stock}/${maxServings} Servings`
               : `${stock} left`;
@@ -440,14 +475,14 @@ function renderFeedDrawer(pet, needs) {
             return `
             <button
               class="${outOfStock ? 'buy-treat-pack-btn' : 'feed-treat-btn'} flex flex-col items-center text-center p-3.5 rounded-2xl ${outOfStock ? 'bg-amber-950/40 border-amber-500/40 hover:bg-amber-950/60' : 'bg-surface-container-high hover:bg-surface-bright border-surface-container-highest'} border-2 active:scale-95 transition-all shadow-sm group"
-              data-treat-id="${treat.id}"
+              data-treat-id="${escapeHtml(treat.id)}"
             >
-              <span class="text-3xl sm:text-4xl group-hover:scale-110 transition-transform ${outOfStock ? 'grayscale opacity-60' : ''}">${outOfStock ? '🔒' : treat.emoji}</span>
-              <span class="font-headline font-black text-xs text-on-surface mt-2">${treat.name}</span>
+              <span class="text-3xl sm:text-4xl group-hover:scale-110 transition-transform ${outOfStock ? 'grayscale opacity-60' : ''}">${outOfStock ? '🔒' : escapeHtml(treat.emoji)}</span>
+              <span class="font-headline font-black text-xs text-on-surface mt-2">${escapeHtml(treat.name)}</span>
               ${
                 outOfStock
-                  ? `<span class="text-[10px] font-black text-amber-400 mt-0.5">🪙 Buy Pack: ${treat.costCoins}</span>`
-                  : `<span class="text-[10px] font-bold text-secondary mt-0.5">+${treat.hungerFill || treat.hunger || 25} Hunger</span>
+                  ? `<span class="text-[10px] font-black text-amber-400 mt-0.5">🪙 Buy Pack: ${escapeHtml(treat.costCoins)}</span>`
+                  : `<span class="text-[10px] font-bold text-secondary mt-0.5">+${escapeHtml(treat.hungerFill || treat.hunger || 25)} Hunger</span>
                      <span class="text-[10px] font-black text-primary">${isFree ? 'Always Free' : servingsLabel}</span>`
               }
               ${authorBadge}
@@ -470,7 +505,7 @@ function renderBathDrawer(pet, needs) {
       <div class="bg-surface-container-lowest p-4 rounded-2xl border border-surface-container-highest">
         <div class="flex items-center justify-between text-xs font-black text-on-surface mb-1.5">
           <span class="flex items-center gap-1 text-tertiary">
-            <span class="material-symbols-outlined text-sm">soap</span>
+            ${renderIcon('soap', { className: 'text-sm' })}
             <span>Cleanliness Level</span>
           </span>
           <span class="text-tertiary font-black">${needs.hygiene}%</span>
@@ -509,7 +544,7 @@ function renderWardrobeDrawer(pet, equippedGear) {
     { id: 'boots', name: 'Boots', icon: 'footprint', legacyKey: 'feet' }
   ];
 
-  const activeCategory = selectedWardrobeCategory || 'masks';
+  const activeCategory = safeWardrobeCategory(selectedWardrobeCategory);
   const availableItems = PET_GEAR_CATALOG[activeCategory] || [];
   const buffs = calculateActiveGearBuffs(equippedGear);
 
@@ -529,12 +564,12 @@ function renderWardrobeDrawer(pet, equippedGear) {
             } transition-all min-h-[92px]">
               <div class="flex items-center justify-between gap-1">
                 <span class="text-[10px] font-black uppercase tracking-wider text-on-surface-variant flex items-center gap-1">
-                  <span class="material-symbols-outlined text-xs">${cat.icon}</span>
+                  ${renderIcon(cat.icon, { className: 'text-xs' })}
                   <span>${cat.name}</span>
                 </span>
                 ${hasItem ? `
                   <span class="px-1.5 py-0.5 rounded-md text-[9px] font-black uppercase ${halo.text} bg-slate-950 border ${halo.border}">
-                    L${itemData.level || 1}
+                    L${escapeHtml(itemData.level || 1)}
                   </span>
                 ` : ''}
               </div>
@@ -544,9 +579,9 @@ function renderWardrobeDrawer(pet, equippedGear) {
                   hasItem ? `${halo.bg} border ${halo.border}` : 'bg-surface-container border border-surface-container-highest/60'
                 }">
                   ${hasItem ? `
-                    <span class="material-symbols-outlined text-lg ${halo.text}">${itemData.icon || cat.icon}</span>
+                    ${renderIcon(itemData.icon || cat.icon, { className: `text-lg ${halo.text}` })}
                   ` : `
-                    <span class="material-symbols-outlined text-lg text-on-surface-variant/40">add</span>
+                    ${renderIcon('add', { className: 'text-lg text-on-surface-variant/40' })}
                   `}
                 </div>
                 <div class="flex flex-col min-w-0">
@@ -554,7 +589,7 @@ function renderWardrobeDrawer(pet, equippedGear) {
                     ${hasItem ? escapeHtml(itemData.name || 'Equipped') : '+ Add'}
                   </span>
                   ${hasItem && itemData.statBonusLabel ? `
-                    <span class="text-[9px] font-bold text-emerald-400 truncate">${itemData.statBonusLabel}</span>
+                    <span class="text-[9px] font-bold text-emerald-400 truncate">${escapeHtml(itemData.statBonusLabel)}</span>
                   ` : ''}
                 </div>
               </div>
@@ -582,11 +617,11 @@ function renderWardrobeDrawer(pet, equippedGear) {
       <!-- Active Gear Buffs Banner -->
       ${buffs.activeBuffLabels.length > 0 ? `
         <div class="p-3 rounded-2xl bg-surface-container-lowest border border-primary/40 flex items-center gap-2">
-          <span class="material-symbols-outlined text-primary text-base">hotel_class</span>
+          ${renderIcon('hotel_class', { className: 'text-primary text-base' })}
           <span class="text-xs font-black text-on-surface">Active Set Bonus:</span>
           <div class="flex flex-wrap gap-1.5">
             ${buffs.activeBuffLabels.map(l => `
-              <span class="px-2 py-0.5 rounded-lg bg-primary/20 text-primary-fixed border border-primary/40 text-[10px] font-black">${l}</span>
+              <span class="px-2 py-0.5 rounded-lg bg-primary/20 text-primary-fixed border border-primary/40 text-[10px] font-black">${escapeHtml(l)}</span>
             `).join('')}
           </div>
         </div>
@@ -604,7 +639,7 @@ function renderWardrobeDrawer(pet, equippedGear) {
               }"
               data-category="${cat.id}"
             >
-              <span class="material-symbols-outlined text-sm">${cat.icon}</span>
+              ${renderIcon(cat.icon, { className: 'text-sm' })}
               <span>${cat.name}</span>
             </button>
           `).join('')}
@@ -625,25 +660,25 @@ function renderWardrobeDrawer(pet, equippedGear) {
               }">
                 <div class="flex items-center gap-3 min-w-0">
                   <div class="w-12 h-12 rounded-2xl shrink-0 flex items-center justify-center ${halo.bg} border-2 ${halo.border} ${halo.haloShadow}">
-                    <span class="material-symbols-outlined text-xl ${halo.text}">${!isOwned ? 'lock' : (item.icon || 'shield')}</span>
+                    ${renderIcon(!isOwned ? 'lock' : (item.icon || 'shield'), { className: `text-xl ${halo.text}` })}
                   </div>
                   <div class="flex flex-col min-w-0">
                     <div class="flex items-center gap-1.5">
                       <span class="font-headline font-black text-xs text-on-surface truncate">${escapeHtml(item.name)}</span>
                       <span class="px-1.5 py-0.2 rounded-md text-[9px] font-black uppercase ${halo.text} bg-slate-950 border ${halo.border}">
-                        ${item.levelLabel || `Lv.${item.level}`}
+                        ${escapeHtml(item.levelLabel || `Lv.${item.level}`)}
                       </span>
                     </div>
                     <span class="text-[10px] text-on-surface-variant truncate">${escapeHtml(item.desc)}</span>
-                    <span class="text-[10px] font-black text-emerald-400 mt-0.5">${item.statBonusLabel}</span>
+                    <span class="text-[10px] font-black text-emerald-400 mt-0.5">${escapeHtml(item.statBonusLabel)}</span>
                   </div>
                 </div>
 
                 ${!isOwned ? `
                   <button
                     class="buy-wardrobe-gear-btn px-3 py-2 rounded-xl font-headline font-black text-xs shrink-0 active:scale-95 transition-all bg-amber-500 text-slate-950 border-b-2 border-amber-700 hover:brightness-110 shadow-xs"
-                    data-category="${activeCategory}"
-                    data-gear-id="${item.id}"
+                    data-category="${escapeHtml(activeCategory)}"
+                    data-gear-id="${escapeHtml(item.id)}"
                   >
                     🪙 ${price}
                   </button>
@@ -654,8 +689,8 @@ function renderWardrobeDrawer(pet, equippedGear) {
                         ? 'bg-rose-500/20 text-rose-300 border border-rose-500/40 hover:bg-rose-500/30'
                         : 'bg-primary text-slate-950 border-b-2 border-[#1b7a43] hover:bg-emerald-400 shadow-xs'
                     }"
-                    data-category="${activeCategory}"
-                    data-gear-id="${item.id}"
+                    data-category="${escapeHtml(activeCategory)}"
+                    data-gear-id="${escapeHtml(item.id)}"
                   >
                     ${isEquipped ? 'UNEQUIP' : 'EQUIP'}
                   </button>
@@ -753,7 +788,7 @@ function renderWorkoutDrawer(pet) {
           id="start-coach-workout-btn"
           class="w-full sm:w-auto px-5 py-3 rounded-2xl bg-linear-to-r from-amber-400 via-emerald-400 to-cyan-400 hover:opacity-95 text-slate-950 font-headline font-black text-xs uppercase tracking-wider border-b-4 border-amber-600 active:translate-y-1 active:border-b-0 transition-all shadow-lg shrink-0 flex items-center justify-center gap-1.5"
         >
-          <span class="material-symbols-outlined text-base">play_arrow</span>
+          ${renderIcon('play_arrow', { className: 'text-base' })}
           <span>START FEATURED</span>
         </button>
       </div>
@@ -762,8 +797,8 @@ function renderWorkoutDrawer(pet) {
       <div class="p-3.5 rounded-2xl bg-surface-container-lowest border border-surface-container-highest shadow-inner flex flex-col gap-2">
         <div class="flex items-center justify-between">
           <div class="flex items-center gap-2">
-            <span class="material-symbols-outlined text-amber-400 text-base">local_fire_department</span>
-            <span class="font-headline font-black text-xs text-on-surface">7-Day Workout Streak: <span class="text-amber-400">${streakData.currentStreak || 0} Days</span></span>
+            ${renderIcon('local_fire_department', { className: 'text-amber-400 text-base' })}
+            <span class="font-headline font-black text-xs text-on-surface">7-Day Workout Streak: <span class="text-amber-400">${safeNumber(streakData.currentStreak)} Days</span></span>
           </div>
           <span class="text-[10px] font-bold text-on-surface-variant">Stamp daily to keep active!</span>
         </div>
@@ -780,9 +815,7 @@ function renderWorkoutDrawer(pet) {
                     : 'bg-surface-container border border-surface-container-highest/60 text-on-surface-variant/40'
               }">
                 <span class="text-[9px] font-black uppercase tracking-wider">${name}</span>
-                <span class="material-symbols-outlined text-base mt-0.5">
-                  ${isStamped ? 'verified' : isToday ? 'fitness_center' : 'circle'}
-                </span>
+                ${renderIcon(isStamped ? 'verified' : isToday ? 'fitness_center' : 'circle', { className: 'text-base mt-0.5' })}
               </div>
             `;
           }).join('')}
@@ -840,7 +873,7 @@ function renderWorkoutDrawer(pet) {
                   </p>
                   <div class="mt-2 pt-2 border-t border-surface-container-highest/60 flex items-center justify-between text-[10px] font-bold">
                     <span class="text-amber-300 flex items-center gap-1">
-                      <span class="material-symbols-outlined text-xs">speed</span>
+                      ${renderIcon('speed', { className: 'text-xs' })}
                       <span>${w.targetMuscles}</span>
                     </span>
                     <span class="text-emerald-400 font-black">+15 Sparks</span>
@@ -851,7 +884,7 @@ function renderWorkoutDrawer(pet) {
                   class="workout-card-select-btn w-full py-2.5 px-3 rounded-xl bg-surface-container-high hover:bg-primary hover:text-slate-950 text-on-surface font-headline font-black text-xs uppercase tracking-wider border border-surface-container-highest active:scale-95 transition-all flex items-center justify-center gap-1.5 shadow-sm"
                   data-workout-id="${w.id}"
                 >
-                  <span class="material-symbols-outlined text-base">directions_run</span>
+                  ${renderIcon('directions_run', { className: 'text-base' })}
                   <span>TRAIN WITH ${w.coachName.toUpperCase()}</span>
                 </button>
               </div>
@@ -864,37 +897,53 @@ function renderWorkoutDrawer(pet) {
   `;
 }
 
+function getSanctuaryRosterPets() {
+  const rosterState = store.getState();
+  const allPets = typeof store.getAllPets === 'function' ? store.getAllPets() : (rosterState.pets || PETS_DATABASE);
+  const builtInPets = allPets.filter((p) => !isCustomPet(p));
+  const studioPets = customPetsForHero(allPets, rosterState.selectedHero);
+  return [...builtInPets, ...studioPets];
+}
+
 // -----------------------------------------------------------------------------
-// DRAWER 4: 24 PET COMPANIONS ROSTER DRAWER (ALL 24 FIGURINES & ARCHETYPES)
+// DRAWER 4: PET COMPANIONS ROSTER DRAWER (BUILT-IN & PARENT-CRAFTED COMPANIONS)
 // -----------------------------------------------------------------------------
 function renderRosterDrawer(activePet) {
   const rosterState = store.getState();
   const heroCoins = Number(rosterState.selectedHero?.coins || 0);
-  // Parent Studio pets for this kid sit after the built-in figurines.
-  const studioPets = customPetsForHero(rosterState.customPets, rosterState.selectedHero);
-  const filter = selectedRosterFilter === 'studio' && studioPets.length === 0 ? 'all' : (selectedRosterFilter || 'all');
+  const rosterPets = getSanctuaryRosterPets();
+  const studioPets = rosterPets.filter((p) => isCustomPet(p));
+  const filter = selectedRosterFilter === 'custom' && studioPets.length === 0 ? 'all' : (selectedRosterFilter || 'all');
+
+  const countByArchetype = { dino: 0, mystic: 0, beast: 0, aquatic: 0, mech: 0 };
+  rosterPets.forEach((p) => {
+    const key = normalizePetArchetype(p.archetype);
+    if (countByArchetype[key] !== undefined) {
+      countByArchetype[key] += 1;
+    }
+  });
 
   const filterTabs = [
-    { id: 'all', label: `All (${PETS_DATABASE.length + studioPets.length})`, icon: 'apps' },
-    { id: 'dino', label: 'Dinos (8)', icon: 'cruelty_free' },
-    { id: 'mystic', label: 'Mystics (5)', icon: 'auto_awesome' },
-    { id: 'beast', label: 'Beasts (6)', icon: 'pets' },
-    { id: 'aquatic', label: 'Aquatic (3)', icon: 'water' },
-    { id: 'mech', label: 'Mechs (2)', icon: 'smart_toy' },
-    ...(studioPets.length ? [{ id: 'studio', label: `Studio (${studioPets.length})`, icon: 'palette' }] : [])
+    { id: 'all', label: `All (${rosterPets.length})`, icon: 'apps' },
+    ...(studioPets.length ? [{ id: 'custom', label: `Custom (${studioPets.length})`, icon: 'palette' }] : []),
+    { id: 'dino', label: `Dinos (${countByArchetype.dino})`, icon: 'cruelty_free' },
+    { id: 'mystic', label: `Mystics (${countByArchetype.mystic})`, icon: 'auto_awesome' },
+    { id: 'beast', label: `Beasts (${countByArchetype.beast})`, icon: 'pets' },
+    { id: 'aquatic', label: `Aquatic (${countByArchetype.aquatic})`, icon: 'water' },
+    { id: 'mech', label: `Mechs (${countByArchetype.mech})`, icon: 'smart_toy' }
   ];
 
   const filteredPets = filter === 'all'
-    ? [...PETS_DATABASE, ...studioPets]
-    : filter === 'studio'
+    ? rosterPets
+    : filter === 'custom'
       ? studioPets
-      : PETS_DATABASE.filter(p => (p.archetype || 'dino') === filter);
+      : rosterPets.filter((p) => normalizePetArchetype(p.archetype) === filter);
 
   return `
     <div class="flex flex-col gap-4">
       <div class="flex items-center justify-between gap-2 flex-wrap">
         <div>
-          <h4 class="font-headline font-black text-sm text-on-surface">${PETS_DATABASE.length + studioPets.length} Companion Heroes</h4>
+          <h4 class="font-headline font-black text-sm text-on-surface">${rosterPets.length} Companion Heroes</h4>
           <p class="text-[11px] text-on-surface-variant font-bold">Tactile 3D toy figurines • Level 1-25 mastery</p>
         </div>
         <div class="flex items-center gap-2">
@@ -919,7 +968,7 @@ function renderRosterDrawer(activePet) {
             }"
             data-filter="${tab.id}"
           >
-            <span class="material-symbols-outlined text-sm">${tab.icon}</span>
+            ${renderIcon(tab.icon, { className: 'text-sm' })}
             <span>${tab.label}</span>
           </button>
         `).join('')}
@@ -934,7 +983,13 @@ function renderRosterDrawer(activePet) {
           const level = store.getPetLevel(pet.id);
           const levelData = getPetLevelData(level);
           const statBonus = calculatePetStatBonus(pet, level);
-          const petImg = pet.avatar || `assets/pets/${pet.key || 'rex'}.webp`;
+          const petKey = safePetKey(pet.key);
+          const petFallbackImg = `assets/pets/${petKey}.webp`;
+          const safeCustomAvatar = pet.isCustom ? sanitizeAvatarUrl(pet.avatar) : '';
+          const petImg = pet.isCustom
+            ? (safeCustomAvatar || petFallbackImg)
+            : safeImageUrl(pet.avatar, petFallbackImg);
+          const assignedHabitLabel = pet.isCustom && pet.assignedHabit ? formatAssignedHabitLabel(pet.assignedHabit) : '';
 
           return `
             <div 
@@ -953,51 +1008,63 @@ function renderRosterDrawer(activePet) {
                   <img 
                     src="${escapeHtml(petImg)}"
                     alt="${escapeHtml(pet.name)}"
-                    class="w-full h-full object-contain filter drop-shadow-sm hover:scale-105 transition-transform ${!isOwned ? 'grayscale opacity-60' : ''}"
+                    class="roster-pet-img w-full h-full object-contain filter drop-shadow-sm hover:scale-105 transition-transform ${!isOwned ? 'grayscale opacity-60' : ''}"
                     loading="lazy"
-                    onerror="this.onerror=null; this.src='assets/pets/${pet.key || 'rex'}.png';"
+                    data-fallback-key="${escapeHtml(petKey)}"
                   >
-                  ${!isOwned ? `<span class="material-symbols-outlined absolute text-2xl text-amber-300/95 drop-shadow-md pointer-events-none">lock</span>` : ''}
+                  ${!isOwned ? renderIcon('lock', { className: 'absolute text-2xl text-amber-300/95 drop-shadow-md pointer-events-none' }) : ''}
                 </div>
-                <div class="flex flex-col min-w-0">
-                  <div class="flex items-center gap-1.5">
-                    <span class="font-headline font-black text-sm text-on-surface truncate">${escapeHtml(pet.name)}</span>
-                    <span class="px-1.5 py-0.2 rounded-md text-[9px] font-black uppercase tracking-wider bg-secondary/20 text-secondary border border-secondary/40">
+                <div class="flex flex-col min-w-0 flex-1">
+                  <span class="font-headline font-black text-sm text-on-surface leading-tight break-words">${escapeHtml(pet.name)}</span>
+                  <div class="flex items-center gap-1 flex-wrap mt-1">
+                    <span class="px-1.5 py-0.5 rounded-md text-[9px] font-black uppercase tracking-wider bg-secondary/20 text-secondary border border-secondary/40">
                       ${archetype.name}
                     </span>
+                    ${pet.isCustom ? `
+                      <span class="px-1.5 py-0.5 rounded-md text-[9px] font-black uppercase tracking-wider bg-amber-500/20 text-cyan-200 border border-amber-400/50">
+                        Parent Crafted
+                      </span>
+                    ` : ''}
                   </div>
-                  <span class="text-[11px] font-bold text-cyan-300 mt-0.5">Lvl ${level}: ${levelData.title}</span>
-                  <span class="text-[10px] font-black text-emerald-400 mt-0.5">${statBonus.label}</span>
+                  <span class="text-[11px] font-bold text-cyan-300 mt-1">Lvl ${level}: ${levelData.title}</span>
+                  ${assignedHabitLabel ? `
+                    <span class="text-[10px] font-black text-amber-300 mt-0.5 inline-flex items-center gap-1">
+                      ${renderIcon('auto_awesome', { className: 'text-[12px]' })}
+                      <span>${escapeHtml(assignedHabitLabel)} · +25% Coins</span>
+                    </span>
+                  ` : `
+                    <span class="text-[10px] font-black text-emerald-400 mt-0.5">${escapeHtml(statBonus.label)}</span>
+                  `}
                 </div>
               </div>
 
               <div class="mt-3 pt-2.5 border-t border-surface-container-highest/60 flex items-center justify-between gap-2">
                 <span class="text-[10px] text-on-surface-variant font-medium truncate max-w-[130px]">
-                  ${pet.workoutName || 'Hero Stomp'}
+                  ${escapeHtml(pet.workoutName || 'Hero Stomp')}
                 </span>
                 ${isActive ? `
                   <span class="px-3 py-1 rounded-xl bg-primary text-slate-950 font-black text-[11px] uppercase tracking-wider flex items-center gap-1 shadow-xs">
-                    <span class="material-symbols-outlined text-xs">check_circle</span>
+                    ${renderIcon('check_circle', { className: 'text-xs' })}
                     <span>ACTIVE</span>
                   </span>
                 ` : isOwned ? `
                   <button 
                     class="switch-pet-btn px-3 py-1 rounded-xl bg-surface-container hover:bg-primary hover:text-slate-950 text-on-surface font-black text-[11px] uppercase tracking-wider border border-surface-container-highest active:scale-95 transition-all"
-                    data-pet-id="${pet.id}"
+                    data-pet-id="${escapeHtml(pet.id)}"
                   >
                     SELECT
                   </button>
                 ` : pet.isCustom ? `
                   <span class="px-3 py-1 rounded-xl bg-secondary/20 text-secondary border border-secondary/40 font-black text-[11px] uppercase tracking-wider inline-flex items-center gap-1 shrink-0">
-                    <span class="material-symbols-outlined text-xs">egg</span>
+                    ${renderIcon('egg', { className: 'text-xs' })}
                     <span>In a magic egg</span>
                   </span>
                 ` : `
                   <button 
                     class="unlock-sanctuary-pet-btn px-3 py-1 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-[11px] uppercase tracking-wider border-b-2 border-amber-700 active:scale-95 transition-all inline-flex items-center gap-1 shadow-xs shrink-0"
-                    data-pet-id="${pet.id}"
+                    data-pet-id="${escapeHtml(pet.id)}"
                   >
-                    <span class="material-symbols-outlined text-xs">lock_open</span>
+                    ${renderIcon('lock_open', { className: 'text-xs' })}
                     <span>UNLOCK ${PET_PRICE_COINS} 🪙</span>
                   </button>
                 `}
@@ -1195,11 +1262,15 @@ export function attachPetSanctuaryListeners() {
         expeditionInterval = null;
       }
       Sound.fanfare();
-      store.claimExpeditionRewards();
-      const activePet = store.getActivePet();
-      store.addPetTrainingXp(activePet.id, 50);
-      store.showReward('Expedition Complete! 🏆', `${activePet?.name || 'Your companion'} brought back 100 Coins 🪙 and 50 Pet Training XP ⚡!`, 100, 0, null, 'explore');
-      store.closeSanctuaryDrawer();
+      store.batch(() => {
+        store.claimExpeditionRewards();
+        const activePet = store.getActivePet();
+        if (activePet) {
+          store.addPetTrainingXp(activePet.id, 50);
+        }
+        store.showReward('Expedition Complete! 🏆', `${activePet?.name || 'Your companion'} brought back 100 Coins 🪙 and 50 Pet Training XP ⚡!`, 100, 0, null, 'explore');
+        store.closeSanctuaryDrawer();
+      });
     });
   }
 
@@ -1244,7 +1315,7 @@ export function attachPetSanctuaryListeners() {
   document.querySelectorAll('.wardrobe-category-tab').forEach(btn => {
     btn.addEventListener('click', () => {
       Sound.bloop();
-      selectedWardrobeCategory = btn.getAttribute('data-category') || 'masks';
+      selectedWardrobeCategory = safeWardrobeCategory(btn.getAttribute('data-category'));
       store.notify();
     });
   });
@@ -1284,6 +1355,17 @@ export function attachPetSanctuaryListeners() {
         Sound.bloop();
         store.equipPetStudioGear(activePet.id, cat, null);
       }
+    });
+  });
+
+  // Roster Pet Image Fallback (replaces inline onerror handler)
+  document.querySelectorAll('.roster-pet-img').forEach(img => {
+    let fallbackApplied = false;
+    img.addEventListener('error', () => {
+      if (fallbackApplied) return;
+      const key = safePetKey(img.getAttribute('data-fallback-key'));
+      fallbackApplied = true;
+      img.src = `assets/pets/${key}.png`; // onerror fallback
     });
   });
 
@@ -1363,9 +1445,7 @@ export function attachPetSanctuaryListeners() {
       } else {
         // Hatch!
         Sound.fanfare();
-        if (typeof window !== 'undefined' && typeof window.confetti === 'function') {
-          window.confetti({ particleCount: 100, spread: 90, origin: { y: 0.5 } });
-        }
+        safeConfetti({ particleCount: 100, spread: 90, origin: { y: 0.5 } });
         delete eggCrackTaps[eggId];
         store.hatchMagicEgg(eggId);
       }

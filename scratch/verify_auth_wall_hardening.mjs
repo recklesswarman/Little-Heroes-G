@@ -4,6 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { store, KID_AVATARS } from '../src/state/store.js';
 import { firestoreSync } from '../src/services/firestoreSyncService.js';
+import { setCallableForTest } from '../src/services/ledgerClient.js';
 import { firebaseAuth } from '../src/services/firebaseAuthService.js';
 import { renderLandingAuthModal, attachLandingAuthModalListeners } from '../src/components/LandingAuthModal.js';
 import { Sound } from '../src/audio/sfx.js';
@@ -47,8 +48,8 @@ assert(joinHtml.includes('id="input-join-code"'), 'Join screen renders #input-jo
 assert(joinHtml.includes('maxlength="20"'), '#input-join-code allows up to 20 characters (no 12-char truncation)');
 assert(!joinHtml.includes('maxlength="12"'), '#input-join-code no longer enforces maxlength="12"');
 assert(joinHtml.includes('HERO-8K4M9P2X') && joinHtml.includes('HERO-1234'), 'Join helper copy shows both 13-char and legacy 9-char examples');
-// HERO-8842 is the app's fallback household code: never advertise it on the public sign-in screen.
-assert(!joinHtml.includes('HERO-8842'), 'Join helper copy does not advertise the real fallback code HERO-8842');
+// HERO-8842 is the retired shared household code: never advertise it on the public sign-in screen.
+assert(!joinHtml.includes('HERO-8842'), 'Join helper copy does not advertise the retired shared code HERO-8842');
 assert(!joinHtml.includes('rose-') && !joinHtml.includes('pink-') && !joinHtml.includes('purple-'), 'Join screen uses no rose, pink, or purple accents');
 
 console.log('\n--- 2. initNewHousehold generates 13-character HERO-XXXXXXXX codes ---');
@@ -71,6 +72,19 @@ assert(store.state.household.syncCode === initResult.syncCode, 'store.state.hous
 
 console.log('\n--- 3. firestoreSync.joinHousehold requireExisting checks (NOT_FOUND, TIMEOUT, existing 13-char & legacy 9-char) ---');
 const origFetchDoc = firestoreSync._fetchHouseholdDoc;
+setCallableForTest(async () => ({ joined: true, alreadyMember: false, role: 'member' }));
+// joinHousehold clears this device's revocation flag with updateDoc after the lookup. Under Node
+// Firestore points at an unreachable emulator (never the live project), where that write would
+// wait forever, so record it instead.
+const origUpdateDoc = firestoreSync._updateDoc;
+const revocationWrites = [];
+firestoreSync._updateDoc = async (ref, data) => { revocationWrites.push({ ref, data }); };
+// A successful join also links the signed-in parent's session (a Firestore write); record it too.
+const origEstablishLink = store.persistentLinkService?.establishPersistentLink;
+const linkCalls = [];
+if (store.persistentLinkService) {
+  store.persistentLinkService.establishPersistentLink = async (args) => { linkCalls.push(args); return { success: true }; };
+}
 
 // Reset to unconfigured stranger state
 store.state.isAuthenticated = false;
@@ -109,6 +123,8 @@ firestoreSync.startSync = (code, cb) => {
 const valid13Res = await store.joinExistingHousehold('  hero-8k4m9p2x  ');
 assert(valid13Res.success === true, '13-character whitespace-padded code connects to matching household');
 assert(store.state.household.syncCode === 'HERO-8K4M9P2X', 'Normalized 13-char code is saved in store');
+assert(!store.persistentLinkService || linkCalls.some((c) => c.householdCode === 'HERO-8K4M9P2X'), 'Join links the parent session to the joined household');
+assert(revocationWrites.some((w) => w.ref?.path === 'households/HERO-8K4M9P2X'), 'Join clears this device\'s revocation on the joined household doc');
 assert(store.state.isHouseholdConfigured === true && store.state.isAuthenticated === true, 'Valid join configures household and authenticates device');
 
 // 3d. Legacy 9-char code -> backward-compatible success
@@ -117,15 +133,15 @@ store.state.isHouseholdConfigured = false;
 store.state.householdSetupStep = 'join';
 store.state.household.syncCode = '';
 firestoreSync._fetchHouseholdDoc = async (code) => ({
-  exists: () => code === 'HERO-8842',
+  exists: () => code === 'HERO-4321',
   data: () => ({ householdName: 'The Legacy Family' })
 });
 firestoreSync.startSync = (code, cb) => {
   cb({ exists: () => true, data: () => ({ householdName: 'The Legacy Family' }) });
 };
-const validLegacyRes = await store.joinExistingHousehold('hero-8842');
+const validLegacyRes = await store.joinExistingHousehold('hero-4321');
 assert(validLegacyRes.success === true, 'Legacy 9-character HERO-XXXX code remains supported');
-assert(store.state.household.syncCode === 'HERO-8842', 'Legacy 9-character code is preserved');
+assert(store.state.household.syncCode === 'HERO-4321', 'Legacy 9-character code is preserved');
 
 // 3e. store.joinExistingHousehold blocks ghost household on NOT_FOUND
 store.state.isAuthenticated = false;
@@ -141,6 +157,9 @@ assert(store.state.householdSetupStep === 'join', 'store.joinExistingHousehold k
 assert(store.state.household.syncCode === '', 'store.joinExistingHousehold does not overwrite syncCode on failure');
 
 firestoreSync._fetchHouseholdDoc = origFetchDoc;
+setCallableForTest(null);
+firestoreSync._updateDoc = origUpdateDoc;
+if (store.persistentLinkService && origEstablishLink) store.persistentLinkService.establishPersistentLink = origEstablishLink;
 firestoreSync.startSync = origStartSync;
 firestoreSync.pushStateToCloud = origPushState;
 

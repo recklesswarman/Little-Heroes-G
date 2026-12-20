@@ -13,6 +13,7 @@
  * 7. Runs cleanupPreCutoverSnapshot and verifies snapshot deletion.
  */
 
+import './_require_firestore_emulator.mjs'; // must stay first: refuses to run outside the emulator
 import fs from 'node:fs';
 import path from 'node:path';
 import assert from 'node:assert/strict';
@@ -108,7 +109,8 @@ async function run() {
 
     // Join both parent and kid devices prior to cutover (S1)
     await dispatchLedgerAction(adminDb, PARENT_AUTH, { action: 'joinHousehold', code: CODE, args: { deviceId: 'dev_mom', deviceLabel: 'Mom Phone' } });
-    await dispatchLedgerAction(adminDb, KID_AUTH, { action: 'joinHousehold', code: CODE, args: { deviceId: 'dev_ipad', deviceLabel: 'Kids iPad' } });
+    const { inviteToken: kidInvite } = await dispatchLedgerAction(adminDb, PARENT_AUTH, { action: 'createInviteToken', code: CODE, args: {} });
+    await dispatchLedgerAction(adminDb, KID_AUTH, { action: 'joinHousehold', code: CODE, args: { deviceId: 'dev_ipad', deviceLabel: 'Kids iPad', inviteToken: kidInvite } });
 
     // 2. Dry-run report
     const dryReport = await backfillHousehold(adminDb, CODE, { mode: 'dry-run' });

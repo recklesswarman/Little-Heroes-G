@@ -13,7 +13,7 @@
  * 6. summarizeHeroWeek and aiDevelopmentalReportService include completed Dino Workouts per hero.
  * 7. store.getMovementStats() isolates active-play minutes per hero in multi-child households.
  * 8. hero.workoutStreakData uses local YYYY-MM-DD dates matching Date.getDay() even in late-evening US timezones.
- * 9. store.getState() keeps the exact 78 top-level keys.
+ * 9. store.getState() keeps the exact 77 top-level keys.
  */
 
 import './setup_mock_env.js';
@@ -70,8 +70,8 @@ async function main() {
 
   const initialStateKeyCount = Object.keys(store.getState()).length;
   assert(
-    initialStateKeyCount === 78,
-    `store.getState() preserves exact 78 top-level keys (found ${initialStateKeyCount})`
+    initialStateKeyCount === 77,
+    `store.getState() preserves exact 77 top-level keys (found ${initialStateKeyCount})`
   );
 
   const toddler = makeHero('hero_toddler', 'Leo', 'easy');
@@ -153,8 +153,8 @@ async function main() {
   assert(
     overriddenHtml.includes('4-Min Circuit') &&
     overriddenHtml.includes('START 4-MIN CIRCUIT') &&
-    overriddenHtml.includes('+10 Sparks') &&
-    overriddenHtml.includes('+40 Coins') &&
+    overriddenHtml.includes('+80 Sparks') &&
+    overriddenHtml.includes('+320 Coins') &&
     titan.gameDifficulty === 'hard',
     'Clicking 30s Toddler Hop pill in Circuit idle updates labels and rewards without mutating hero.gameDifficulty'
   );
@@ -360,7 +360,7 @@ async function main() {
   // -------------------------------------------------------------------------
   // 6. Array length caps (100 movementSessionHistory, 200 taskCompletionLogs)
   // -------------------------------------------------------------------------
-  console.log('\n--- 6. History array caps & 78-key Firestore schema check ---');
+  console.log('\n--- 6. History array caps & 76-key Firestore schema check ---');
   store.state.movementSessionHistory = Array.from({ length: 100 }, (_, i) => ({
     id: `m_${i}`, heroId: toddler.id, durationMinutes: 1, timestamp: Date.now()
   }));

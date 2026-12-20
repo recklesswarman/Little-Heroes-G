@@ -6,10 +6,11 @@ import http from 'http';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { getRequestIp } from './server/requestRateLimit.js';
+import { createRateLimitHandler } from './server/securityLogger.js';
 import { createLocalAiHandlers } from './server/localAiService.js';
 import { createApiCors } from './server/corsPolicy.js';
-import { traceMiddleware } from './server/traceContext.js';
 import { createPiRelayHandlers, getPiRelayConfig, RELAY_MAX_AUDIO_BYTES } from './server/piRelayService.js';
+import { handleTelemetryErrorRequest, MAX_TELEMETRY_BYTES } from './server/telemetryService.js';
 import { createRexRelay } from './server/rexAgyRelay.js';
 import { netGuardService } from './server/netGuardService.js';
 import { mountMealsRoutes } from './server/mealsService.js';
@@ -17,7 +18,7 @@ import { mountPhet } from './server/phetService.js';
 import { createStoryAudioService } from './server/storyAudioService.js';
 import { handleVoiceSttRequest, handleVoiceTtsRequest, handleVoiceStatusRequest, MAX_AUDIO_BYTES } from './server/voiceLabService.js';
 import { createReadinessHandler, createErrorMiddleware, registerProcessHandlers } from './server/serverHealth.js';
-import { logger, createRequestLoggerMiddleware } from './server/logger.js';
+import { logger, traceMiddleware } from './server/logger.js';
 
 const lazyModule = (modulePath) => {
   let promise = null;
@@ -67,14 +68,24 @@ const handleRexAgentRequest = lazyHandler('./server/rexAgentService.js', 'handle
 const handleWeeklyReportRequest = lazyHandler('./server/weeklyReportService.js', 'handleWeeklyReportRequest');
 const handleFridgeSnapshot = lazyHandler('./server/fridgeService.js', 'handleFridgeSnapshot');
 const calendarService = {
-  handlePlanRequest: lazyMethod('./server/calendarService.js', 'calendarService', 'handlePlanRequest')
+  handlePlanRequest: lazyMethod('./server/calendarService.js', 'calendarService', 'handlePlanRequest'),
+  handleLocalRelayRequest: lazyMethod('./server/calendarService.js', 'calendarService', 'handleLocalRelayRequest')
 };
 const fridgeExtrasService = {
   handleExtrasRequest: lazyMethod('./server/fridgeExtrasService.js', 'fridgeExtrasService', 'handleExtrasRequest')
 };
+const loadStreamTelemetryService = lazyModule('./server/streamTelemetryService.js');
 const streamTelemetryService = {
   handleIngest: lazyMethod('./server/streamTelemetryService.js', 'streamTelemetryService', 'handleIngest'),
-  handleHealth: lazyMethod('./server/streamTelemetryService.js', 'streamTelemetryService', 'handleHealth')
+  handleHealth: lazyMethod('./server/streamTelemetryService.js', 'streamTelemetryService', 'handleHealth'),
+  stop: () => {
+    loadStreamTelemetryService()
+      .then((mod) => {
+        mod.streamTelemetryService.stop();
+        return mod.streamTelemetryService.flush();
+      })
+      .catch(() => {});
+  }
 };
 
 const __filename = fileURLToPath(import.meta.url);
@@ -86,21 +97,52 @@ const PORT = process.env.PORT || 3000;
 // gzip/brotli for text responses: the app script (about 5.5 MB) goes over the wire as about 1.5 MB. The default
 // filter skips responses that are already compressed (images, audio) and anything a client asks not to compress.
 app.use(compression());
-// W3C Trace Context + X-Request-Id middleware (AsyncLocalStorage) mounted before CORS, /api/rex, and express.json().
+// Unified W3C Trace Context + X-Request-Id + JSON completion logging middleware (AsyncLocalStorage)
+// mounted once before CORS, /api/rex, and express.json().
 app.use(traceMiddleware());
-// One JSON completion line per API request (path only, never the query string or body).
-app.use('/api', createRequestLoggerMiddleware());
 const staticRequestLimiter = rateLimit({
   windowMs: 60 * 1000,
   limit: 600,
   standardHeaders: true,
   legacyHeaders: false,
   keyGenerator: (req) => ipKeyGenerator(getRequestIp(req)),
+  handler: createRateLimitHandler('staticRequestLimiter', { getIp: getRequestIp }),
   validate: { xForwardedForHeader: false }
 });
 
 // Cross-origin access for the family's static sites only (see server/corsPolicy.js).
 app.use('/api', createApiCors());
+
+// First-party client error telemetry beacon (server/telemetryService.js): allowlisted fields
+// only, 8 KB cap, per-network rate limit, logged to this server's structured log and nowhere
+// else. Mounted before express.json({ limit: '2mb' }) so payloads over 8 KB get 413.
+const telemetryLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  limit: 30,
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: (req) => ipKeyGenerator(getRequestIp(req)),
+  handler: createRateLimitHandler('telemetryLimiter', { getIp: getRequestIp }),
+  validate: { xForwardedForHeader: false }
+});
+const telemetryBodyParser = express.text({
+  type: ['application/json', 'text/plain'],
+  limit: MAX_TELEMETRY_BYTES
+});
+app.post(
+  '/api/telemetry/errors',
+  telemetryLimiter,
+  telemetryBodyParser,
+  (err, req, res, next) => {
+    if (!err) return next();
+    const status = err.status || err.statusCode || 400;
+    if (status === 413 || err.type === 'entity.too.large') {
+      return res.status(413).json({ ok: false, error: 'Telemetry payload exceeds 8 KB limit.' });
+    }
+    return res.status(400).json({ ok: false, error: 'Invalid telemetry payload.' });
+  },
+  handleTelemetryErrorRequest
+);
 
 // AI hero agent routes (/api/rex/chat, audio, battle-coach, quest-guide, parent-report,
 // proactive) relay to the AGY Cloud Run service (server/rexAgyRelay.js). Mounted before
@@ -111,6 +153,7 @@ const rexLimiter = rateLimit({
   standardHeaders: true,
   legacyHeaders: false,
   keyGenerator: (req) => ipKeyGenerator(getRequestIp(req)),
+  handler: createRateLimitHandler('rexLimiter', { getIp: getRequestIp }),
   validate: { xForwardedForHeader: false }
 });
 app.use('/api/rex', rexLimiter, createRexRelay());
@@ -179,12 +222,13 @@ const voiceLimiter = rateLimit({
   standardHeaders: true,
   legacyHeaders: false,
   keyGenerator: (req) => ipKeyGenerator(getRequestIp(req)),
+  handler: createRateLimitHandler('voiceLimiter', { getIp: getRequestIp }),
   validate: { xForwardedForHeader: false }
 });
 const rawAudio = (limit) => express.raw({ type: ['audio/*', 'video/webm', 'application/octet-stream'], limit });
 
 if (getPiRelayConfig()) {
-  const relay = createPiRelayHandlers();
+  const relay = createPiRelayHandlers({ logger });
   app.get('/api/voice/status', voiceLimiter, relay.handleVoiceStatus);
   app.post('/api/voice/stt', voiceLimiter, rawAudio(RELAY_MAX_AUDIO_BYTES), relay.handleVoiceStt);
   app.post('/api/voice/tts', voiceLimiter, relay.handleVoiceTts);
@@ -199,14 +243,14 @@ if (getPiRelayConfig()) {
   app.get('/api/voice/status', voiceLimiter, handleVoiceStatusRequest);
   app.post('/api/voice/stt', voiceLimiter, express.raw({ type: ['audio/wav', 'audio/x-wav', 'application/octet-stream'], limit: MAX_AUDIO_BYTES }), handleVoiceSttRequest);
   app.post('/api/voice/tts', voiceLimiter, handleVoiceTtsRequest);
+  // Kokoro bedtime story audio, read ahead of time on the Pi (server/storyAudioService.js)
+  const storyAudio = createStoryAudioService({ logger });
   // Rex's everyday voice (server/localAiService.js): family network, or the relay token from App Hosting
-  const localAi = createLocalAiHandlers();
+  const localAi = createLocalAiHandlers({ logger, getStoryAudioStatus: () => storyAudio.getStatus() });
   app.get('/api/local/status', voiceLimiter, localAi.handleStatus);
   app.post('/api/local/tts', voiceLimiter, localAi.handleTts);
   app.post('/api/local/stt', voiceLimiter, rawAudio(localAi.STT_MAX_BYTES), localAi.handleStt);
   app.post('/api/local/stt-fast', voiceLimiter, rawAudio(localAi.STT_MAX_BYTES), localAi.handleSttFast);
-  // Kokoro bedtime story audio, read ahead of time on the Pi (server/storyAudioService.js)
-  const storyAudio = createStoryAudioService();
   app.post('/api/local/story-audio', voiceLimiter, storyAudio.handleRequest);
   app.get('/api/local/story-audio/:id.wav', voiceLimiter, storyAudio.handleAudio);
 }
@@ -215,7 +259,7 @@ if (getPiRelayConfig()) {
 // it reads GOOGLE_CALENDAR_ICS_URL; elsewhere it relays to the Pi. /api/local/calendar is the
 // Pi end of that relay (same Tailscale Funnel path as Rex's voice).
 app.post('/api/calendar/plan', voiceLimiter, calendarService.handlePlanRequest);
-app.post('/api/local/calendar', voiceLimiter, calendarService.handlePlanRequest);
+app.post('/api/local/calendar', voiceLimiter, calendarService.handleLocalRelayRequest);
 // Fridge Display data for the Pi's kiosk screen (server/fridgeService.js, family network only)
 app.get('/api/fridge/snapshot', voiceLimiter, handleFridgeSnapshot);
 // Space picture, On this day fact and sunset for the fridge (public data, any device)
@@ -342,7 +386,10 @@ server.on('upgrade', (request, socket, head) => {
 
 registerProcessHandlers({
   server,
-  onShutdown: () => netGuardService.stop()
+  onShutdown: () => {
+    netGuardService.stop();
+    streamTelemetryService.stop();
+  }
 });
 
 server.listen(PORT, '0.0.0.0', () => {

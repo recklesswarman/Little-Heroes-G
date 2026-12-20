@@ -3,24 +3,85 @@ name: Deploy Redirect to GitHub Pages
 on:
   push:
     branches: ["main"]
+    paths:
+      - "redirect/**"
+      - ".github/workflows/deploy.yml"
   workflow_dispatch:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 concurrency:
   group: "pages"
   cancel-in-progress: false
 
 jobs:
+  build:
+    permissions:
+      contents: read
+      # actions/configure-pages reads the Pages site settings through the API.
+      pages: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Verify redirect bundle
+        run: test -f redirect/index.html && test -f redirect/404.html && test -f redirect/sw.js
+      - name: Setup Pages
+        uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
+      - name: Upload artifact
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: './redirect'
+      - name: Notify failure via ntfy
+        if: failure()
+        uses: ./.github/actions/notify-ntfy
+        with:
+          ntfy_url: ${{ secrets.NTFY_URL }}
+          ntfy_topic: ${{ secrets.NTFY_TOPIC }}
+          ntfy_token: ${{ secrets.NTFY_TOKEN }}
+
   deploy:
+    needs: build
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
+    permissions:
+      pages: write
+      id-token: write
     runs-on: ubuntu-latest
+    # deploy-pages itself waits up to 10 minutes for the deployment, so leave headroom.
     timeout-minutes: 15
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+
+  alert-deploy-failure:
+    needs: deploy
+    if: failure()
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Notify failure via ntfy
+        uses: ./.github/actions/notify-ntfy
+        with:
+          ntfy_url: ${{ secrets.NTFY_URL }}
+          ntfy_topic: ${{ secrets.NTFY_TOPIC }}
+          ntfy_token: ${{ secrets.NTFY_TOKEN }}
+
+  # Check the live sites AFTER deploying (never before: a broken live site must not block the deploy that repairs it).
+  verify:
+    needs: deploy
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -28,24 +89,32 @@ jobs:
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
-      - name: Verify redirect bundle
-        run: test -f redirect/index.html && test -f redirect/404.html && test -f redirect/sw.js
-      - name: Setup Pages
-        uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
-      - name: Upload artifact
-        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
-        with:
-          path: './redirect'
-      - name: Deploy to GitHub Pages
-        id: deployment
-        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
       # Check the live sites AFTER deploying (never before: a broken live site must not block the deploy that repairs it).
-      # Shown as a warning when something is off; it does not fail the deployment.
+      # Strict: the step fails if Pages (or the App Hosting site it redirects to) is still wrong after the script's
+      # retries (up to PARITY_LIVE_DEADLINE_SECONDS, kept inside this job's timeout-minutes). It checks content, not
+      # which commit is live, so a newer push that is already live still counts as success.
       - name: Verify the live sites
-        if: steps.deployment.outcome == 'success'
-        continue-on-error: true
         env:
           PARITY_LIVE: '1'
+          PARITY_LIVE_HOSTS: 'pages,app-hosting'
+          PARITY_LIVE_DEADLINE_SECONDS: '300'
         run: |
           sleep 45
           node scratch/verify_multi_host_parity.mjs
+
+  alert-verify-failure:
+    needs: verify
+    if: failure()
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Notify failure via ntfy
+        uses: ./.github/actions/notify-ntfy
+        with:
+          ntfy_url: ${{ secrets.NTFY_URL }}
+          ntfy_topic: ${{ secrets.NTFY_TOPIC }}
+          ntfy_token: ${{ secrets.NTFY_TOKEN }}

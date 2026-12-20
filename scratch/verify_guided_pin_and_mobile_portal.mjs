@@ -1,4 +1,4 @@
-// Regression test: Guided first-time PIN setup, labeled Parents header button,
+// Regression test: Guided first-time PIN setup, Parents gear header button,
 // grouped mobile Parent Portal navigation, Quick Family Setup, and Kids tab layout.
 import './setup_mock_env.js';
 import assert from 'node:assert/strict';
@@ -22,14 +22,14 @@ async function check(name, fn) {
 
 console.log('🛡️ --- Verifying Guided PIN Setup & Mobile Portal Navigation --- 🛡️');
 
-await check('TopHeader #header-lock-btn renders visible Parents label with >=44px height', () => {
+await check('TopHeader #header-lock-btn is an icon-only gear named "Parents" with a >=44px target', () => {
   const html = renderTopHeader();
   const idx = html.indexOf('id="header-lock-btn"');
   assert.ok(idx > 0, '#header-lock-btn should be rendered');
   const snippet = html.slice(idx, html.indexOf('</button>', idx));
-  assert.ok(snippet.includes('shield_person'), 'shield_person icon should remain present');
-  assert.ok(snippet.includes('Parents'), 'visible Parents label should be rendered');
-  assert.ok(snippet.includes('min-h-[44px]'), '#header-lock-btn should enforce >=44px height');
+  assert.ok(/>\s*settings\s*</.test(snippet), 'settings (gear) icon should be rendered');
+  assert.ok(snippet.includes('aria-label="Parents"'), 'gear button should be named "Parents" for screen readers');
+  assert.ok(snippet.includes('min-w-[44px]') && snippet.includes('min-h-[44px]'), '#header-lock-btn should enforce a >=44x44px target');
 });
 
 await check('ParentLockModal shows first-time PIN setup with 1234 disclosure when pinConfigured is false, and hides 1234 once configured', async () => {
@@ -69,16 +69,16 @@ await check('ParentLockModal shows first-time PIN setup with 1234 disclosure whe
   }
 });
 
-await check('ParentPortalView renders 4 navigation groups, compact currency strip, and Quick Family Setup', () => {
+await check('ParentPortalView renders 5 top-level domains, compact currency info toggle, and Quick Family Setup', () => {
   store.state.pendingApprovals = [];
   store.updateParentSettings({ pinConfigured: false });
   setActiveAdminTab('approvals');
   const html = renderParentPortalView();
 
-  assert.ok(html.includes('id="admin-currency-rules-toggle"'), 'compact currency rules toggle should be rendered');
-  assert.ok(html.includes('aria-expanded="false"'), 'currency rules bar should start collapsed');
-  for (const label of ['Home & Inbox', 'Family & Kids', 'Chores & Rewards', 'Controls & AI']) {
-    assert.ok(html.includes(label), `group "${label}" should be rendered`);
+  assert.ok(html.includes('id="inbox-currency-info-toggle"'), 'compact currency info toggle should be rendered');
+  assert.ok(html.includes('aria-expanded="false"'), 'currency info panel should start collapsed');
+  for (const label of ['Inbox', 'Family & Habits', 'Rewards & Shop', 'Safety & Screen Time', 'Insights']) {
+    assert.ok(html.includes(label), `domain "${label}" should be rendered`);
   }
   assert.ok(html.includes('id="quick-family-setup-card"'), 'Quick Family Setup card should show when inbox is empty and setup is incomplete');
   assert.ok(html.includes('id="quick-setup-pin-btn"'), 'Set Parent PIN button should be rendered');
@@ -94,7 +94,7 @@ await check('All 12 existing Parent Portal tab IDs remain functional via setActi
   for (const tab of allTabs) {
     setActiveAdminTab(tab);
     const html = renderParentPortalView();
-    assert.ok(html.includes(`data-admin-tab="${tab}"`), `active group should render sub-pill for tab "${tab}"`);
+    assert.ok(html.includes(`id="admin-tabpanel-${tab}"`), `tab "${tab}" should render its tabpanel`);
   }
 });
 

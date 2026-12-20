@@ -13,7 +13,6 @@ import { PETS_DATABASE } from '../src/data/petsData.js';
 import { resolvePet } from '../src/state/customPets.js';
 import { storyPetFor } from '../src/services/storySheetLook.js';
 import { buildChildStoryContext } from '../src/services/bedtimeStoryService.js';
-import { renderPetDetailView } from '../src/views/PetDetailView.js';
 import { renderPetLockerModal } from '../src/components/PetLockerModal.js';
 import { renderPetSanctuaryView } from '../src/views/PetSanctuaryView.js';
 import { renderPetSelectionModal } from '../src/components/PetSelectionModal.js';
@@ -67,12 +66,6 @@ check('the active custom pet survives a reload instead of turning into Rex', () 
   assert.equal(store.getActivePet().name, PET_NAME);
 });
 
-check('pet detail view shows the custom pet', () => {
-  store.getState().selectedPetDetailId = PET_ID;
-  const html = renderPetDetailView();
-  assert.ok(html.includes(PET_NAME), 'detail view does not name the custom pet');
-});
-
 check('pet locker shows the custom pet', () => {
   store.getState().petLockerModal = { isOpen: true, petId: PET_ID };
   const html = renderPetLockerModal();
@@ -109,7 +102,7 @@ check('sanctuary roster lists the kid\'s custom pets', () => {
   assert.ok(html.includes(EGG_PET_NAME), 'custom pet waiting in an egg missing from roster');
   assert.ok(!html.includes(OTHER_KID_PET_NAME), 'another kid\'s custom pet shown in this roster');
   assert.ok(html.includes(`All (${PETS_DATABASE.length + 2})`), 'All tab count does not include custom pets');
-  assert.ok(html.includes('Studio (2)'), 'no Studio filter tab');
+  assert.ok(html.includes('Custom (2)'), 'no Custom filter tab');
   assert.ok(html.includes('In a magic egg'), 'unhatched custom pet should not offer a coin unlock');
   assert.ok(!new RegExp(`unlock-sanctuary-pet-btn[^>]*data-pet-id="${EGG_PET_ID}"`).test(html), 'coin unlock button offered for a custom pet');
   store.getPetSanctuaryState().activeDrawer = null;

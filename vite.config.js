@@ -1,9 +1,41 @@
 import 'dotenv/config';
 import { execSync } from 'child_process';
 import { readFileSync } from 'fs';
+import path from 'path';
 import { fileURLToPath } from 'url';
 import { defineConfig } from 'vite';
 import { VitePWA } from 'vite-plugin-pwa';
+import { scanIconNames, moduleText, transformIconSubsetHtml } from './scripts/build-icon-subset.mjs';
+
+const MATERIAL_ICON_SUBSET_FILE = path.resolve(fileURLToPath(new URL('./src/data/materialIconSubset.js', import.meta.url)));
+const SRC_DIR = path.resolve(fileURLToPath(new URL('./src', import.meta.url)));
+
+// Generates the Material Symbols icon subset at dev/build time so contributors never
+// hand-regenerate index.html or src/data/materialIconSubset.js.
+export function materialIconSubsetPlugin() {
+  return {
+    name: 'material-icon-subset-plugin',
+    transformIndexHtml(html) {
+      return transformIconSubsetHtml(html, scanIconNames());
+    },
+    load(id) {
+      const cleanId = id.split('?')[0];
+      if (path.resolve(cleanId) === MATERIAL_ICON_SUBSET_FILE) {
+        return moduleText(scanIconNames());
+      }
+      return null;
+    },
+    handleHotUpdate({ file, server }) {
+      const resolved = path.resolve(file);
+      if (resolved.startsWith(SRC_DIR + path.sep) && resolved !== MATERIAL_ICON_SUBSET_FILE) {
+        const mod = server.moduleGraph.getModuleById(MATERIAL_ICON_SUBSET_FILE);
+        if (mod) {
+          server.moduleGraph.invalidateModule(mod);
+        }
+      }
+    }
+  };
+}
 
 // Build version is now generated automatically (package version + git commit),
 // replacing the hand-bumped APP_BUILD_VERSION / CACHE_NAME pair. index.html reads
@@ -23,6 +55,10 @@ function computeBuildVersion() {
   return `v${pkgVersion}-${sha || Date.now().toString(36)}`;
 }
 process.env.VITE_APP_BUILD_VERSION = computeBuildVersion();
+
+const bundleBudgets = JSON.parse(
+  readFileSync(new URL('./bundle-budgets.json', import.meta.url), 'utf8')
+);
 
 async function setupGeminiMiddleware(server) {
   let geminiService = null;
@@ -153,6 +189,12 @@ async function setupFamilyApiMiddleware(server) {
   let calendar = null;
   let fridge = null;
   let netGuard = null;
+  let telemetry = null;
+  try {
+    telemetry = await import('./server/telemetryService.js');
+  } catch (err) {
+    console.warn('Telemetry middleware notice:', err.message);
+  }
   try {
     netGuard = await import('./server/netGuardService.js');
   } catch (err) {
@@ -237,6 +279,11 @@ async function setupFamilyApiMiddleware(server) {
         req.body = raw.length ? JSON.parse(raw.toString('utf8')) : {};
         return await ntfy.handleNotifyRequest(req, res);
       }
+      if (telemetry && url === '/api/telemetry/errors' && req.method === 'POST') {
+        shim(res);
+        req.body = await readRawBody(req, telemetry.MAX_TELEMETRY_BYTES);
+        return telemetry.handleTelemetryErrorRequest(req, res);
+      }
       if (rexAgent && url === '/api/rex/agent' && req.method === 'POST') {
         shim(res);
         const raw = await readRawBody(req, 256 * 1024);
@@ -253,7 +300,9 @@ async function setupFamilyApiMiddleware(server) {
         shim(res);
         const raw = await readRawBody(req, 32 * 1024);
         req.body = raw.length ? JSON.parse(raw.toString('utf8')) : {};
-        return await calendar.calendarService.handlePlanRequest(req, res);
+        return url === '/api/local/calendar'
+          ? await calendar.calendarService.handleLocalRelayRequest(req, res)
+          : await calendar.calendarService.handlePlanRequest(req, res);
       }
       if (netGuard && (url === '/api/netguard' || url === '/api/local/netguard') && req.method === 'POST') {
         shim(res);
@@ -308,11 +357,11 @@ function geminiServerPlugin() {
 // precached with content hashes; lazy view chunks, optional self-hosted fonts,
 // Lottie animations, and large public/ media (3D models, audio, images, ~45 MB)
 // are runtime-cached on first use so the first install stays small. Old
-// precaches are removed on activate (cleanupOutdatedCaches) and the new worker
-// takes over open tabs at once (skipWaiting + clientsClaim).
+// precaches are removed on activate (cleanupOutdatedCaches), and new builds
+// wait in the background until the family confirms via the prompted update card.
 function pwaPlugin() {
   return VitePWA({
-    registerType: 'autoUpdate',
+    registerType: 'prompt',
     injectRegister: false, // registered from src/pwa/registerServiceWorker.js
     filename: 'sw.js',
     manifest: false, // keep the hand-written public/manifest.json
@@ -320,18 +369,18 @@ function pwaPlugin() {
       globPatterns: [
         'index.html',
         'manifest.json',
-        'icon-*.png',
+        'favicon-32.png',
+        'icon-192.png',
         'assets/index-*.{js,css}',
         'assets/serverApi-*.js',
+        'assets/stream-telemetry-*.js',
         'assets/workbox-window*.js'
       ],
       globIgnores: ['**/node_modules/**', 'assets/3d/**', 'voice-lab.html', '404.html'],
-      maximumFileSizeToCacheInBytes: 2.5 * 1024 * 1024,
+      maximumFileSizeToCacheInBytes: bundleBudgets.maxPrecacheFileBytes,
       navigateFallback: 'index.html',
       navigateFallbackDenylist: [/^\/api\//, /\/voice-lab\.html$/],
       cleanupOutdatedCaches: true,
-      clientsClaim: true,
-      skipWaiting: true,
       runtimeCaching: [
         {
           // Content-hashed lazy JS/CSS chunks emitted by Vite under assets/ --
@@ -420,13 +469,38 @@ function pwaPlugin() {
   });
 }
 
+function nonBlockingEntryCssPlugin() {
+  return {
+    name: 'non-blocking-entry-css',
+    transformIndexHtml: {
+      order: 'post',
+      handler(html) {
+        return html.replace(
+          /<link\b([^>]*)\brel="stylesheet"([^>]*)\bhref="([^"]*assets\/index-[^"]+\.css)"([^>]*)>/gi,
+          (match, pre, mid, href, post) => {
+            if (/\bmedia="print"/i.test(match)) return match;
+            const hasCrossorigin = /\bcrossorigin\b/i.test(`${pre}${mid}${post}`);
+            const co = hasCrossorigin ? ' crossorigin' : '';
+            return [
+              `<link rel="preload" as="style"${co} href="${href}" />`,
+              `<link rel="stylesheet"${co} href="${href}" media="print" onload="this.media='all'" data-lh-entry-css="1" />`,
+              `<noscript><link rel="stylesheet"${co} href="${href}" /></noscript>`
+            ].join('\n  ');
+          }
+        );
+      }
+    }
+  };
+}
+
 const isGitHubActions = process.env.GITHUB_ACTIONS === 'true';
 const base = process.env.VITE_BASE_PATH || (process.env.TARGET_HOST === 'firebase' ? '/' : (isGitHubActions ? '/Little-Heroes-G/' : '/'));
 
 export default defineConfig({
-  plugins: [geminiServerPlugin(), pwaPlugin()],
+  plugins: [materialIconSubsetPlugin(), geminiServerPlugin(), pwaPlugin(), nonBlockingEntryCssPlugin()],
   base,
   build: {
+    chunkSizeWarningLimit: Math.ceil(bundleBudgets.maxChunkBytes / 1000),
     // Keep AudioWorklet modules as standalone hashed files under dist/assets/
     // rather than data: URIs so audioWorklet.addModule() works under CSP/Safari
     // and Workbox precaches them cleanly.
@@ -435,6 +509,48 @@ export default defineConfig({
       input: {
         index: fileURLToPath(new URL('./index.html', import.meta.url)),
         voiceLab: fileURLToPath(new URL('./voice-lab.html', import.meta.url))
+      },
+      output: {
+        manualChunks(id) {
+          if (id.includes('/src/services/streamLifecycleMonitor.js')) {
+            return 'stream-telemetry';
+          }
+          if (id.includes('/src/services/serverApi.js')) {
+            return 'serverApi';
+          }
+          if (id.includes('node_modules')) {
+            if (
+              id.includes('@firebase/firestore') ||
+              id.includes('/firebase/firestore/') ||
+              id.includes('@firebase/webchannel-wrapper') ||
+              id.includes('/re2js/')
+            ) {
+              return 'firebase-firestore';
+            }
+            if (id.includes('@firebase/auth') || id.includes('/firebase/auth/')) {
+              return 'firebase-auth';
+            }
+            if (id.includes('@firebase/storage') || id.includes('/firebase/storage/')) {
+              return 'firebase-storage';
+            }
+            if (id.includes('@firebase/functions') || id.includes('/firebase/functions/')) {
+              return 'firebase-functions';
+            }
+            if (id.includes('@firebase/ai') || id.includes('/firebase/ai/')) {
+              return 'firebase-ai';
+            }
+            if (
+              id.includes('@firebase/app') ||
+              id.includes('/firebase/app/') ||
+              id.includes('@firebase/util') ||
+              id.includes('@firebase/component') ||
+              id.includes('@firebase/logger')
+            ) {
+              return 'firebase-core';
+            }
+          }
+          return undefined;
+        }
       }
     }
   },

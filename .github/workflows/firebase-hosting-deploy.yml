@@ -3,7 +3,13 @@ name: Deploy Redirect to Firebase Hosting
 on:
   push:
     branches: ["main"]
+    paths:
+      - "redirect/**"
+      - ".github/workflows/firebase-hosting-deploy.yml"
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 concurrency:
   group: "firebase-hosting"
@@ -12,13 +18,13 @@ concurrency:
 jobs:
   deploy:
     permissions:
-      checks: write
       contents: read
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # action-hosting-deploy runs firebase-tools with the runner's Node, so pin it here as before.
       - name: Set up Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -30,18 +36,60 @@ jobs:
           test -f dist/index.html && test -f dist/404.html && test -f dist/sw.js
       - name: Deploy to Firebase Hosting
         id: firebase_deploy
-        uses: FirebaseExtended/action-hosting-deploy@500ac625ca2dd40cbd15f7659af953801858032a # v0.11.0
+        uses: FirebaseExtended/action-hosting-deploy@29553fc0f0df023a63adbadd02d89f8e4011932a # v0.12.0
         with:
           repoToken: "${{ secrets.GITHUB_TOKEN }}"
           firebaseServiceAccount: "${{ secrets.FIREBASE_SERVICE_ACCOUNT }}"
           projectId: little-heroes-quest-8842
           channelId: live
+      - name: Notify failure via ntfy
+        if: failure()
+        uses: ./.github/actions/notify-ntfy
+        with:
+          ntfy_url: ${{ secrets.NTFY_URL }}
+          ntfy_topic: ${{ secrets.NTFY_TOPIC }}
+          ntfy_token: ${{ secrets.NTFY_TOKEN }}
+
+  # Check the live sites AFTER deploying (never before: a broken live site must not block the deploy that repairs it).
+  verify:
+    needs: deploy
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
       # Check the live sites AFTER deploying (never before: a broken live site must not block the deploy that repairs it).
+      # Strict: the step fails if the classic site, its /api/rex rewrite or the App Hosting site it redirects to is
+      # still wrong after the script's retries (up to PARITY_LIVE_DEADLINE_SECONDS, kept inside this job's
+      # timeout-minutes). It checks content, not which commit is live, so a newer live push still counts as success.
       - name: Verify the live sites
-        if: steps.firebase_deploy.outcome == 'success'
-        continue-on-error: true
         env:
           PARITY_LIVE: '1'
+          PARITY_LIVE_HOSTS: 'classic,rex,app-hosting'
+          PARITY_LIVE_DEADLINE_SECONDS: '300'
         run: |
           sleep 30
           node scratch/verify_multi_host_parity.mjs
+
+  alert-verify-failure:
+    needs: verify
+    if: failure()
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Notify failure via ntfy
+        uses: ./.github/actions/notify-ntfy
+        with:
+          ntfy_url: ${{ secrets.NTFY_URL }}
+          ntfy_topic: ${{ secrets.NTFY_TOPIC }}
+          ntfy_token: ${{ secrets.NTFY_TOKEN }}

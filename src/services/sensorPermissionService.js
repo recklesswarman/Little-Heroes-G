@@ -6,6 +6,8 @@
  * sensor requests across Toothbrush Battle and Chore Photo Proof.
  */
 
+import { ignoreExpectedError } from './telemetryService.js';
+
 const STORAGE_KEY = 'little_heroes_sensor_grants_v1';
 
 const memoryStates = {
@@ -35,8 +37,8 @@ function writeStoredGrant(kind, value) {
       delete current[kind];
     }
     localStorage.setItem(STORAGE_KEY, JSON.stringify(current));
-  } catch {
-    // Ignore storage quota or private-mode errors
+  } catch (err) {
+    ignoreExpectedError('sensor_permission_write_storage', err);
   }
 }
 
@@ -60,8 +62,11 @@ export function hasPermissionsApi() {
 
 export function getBrowserUnlockSteps(sensorLabel = 'Camera') {
   const label = sensorLabel || 'Camera';
+  const isMic = label.toLowerCase().includes('mic');
   return [
-    'Tap the camera or lock icon in your browser bar',
+    isMic
+      ? 'Tap the microphone or lock icon in your browser bar'
+      : 'Tap the camera or lock icon in your browser bar',
     `Set ${label} to Allow, then tap Try Again`
   ];
 }
@@ -190,9 +195,10 @@ async function queryPermission(kind = 'camera') {
         }
         return state;
       }
-    } catch {
+    } catch (err) {
       // Safari / Firefox may throw TypeError for 'camera' or 'microphone' descriptors;
       // fall through to safe cached fallback below.
+      ignoreExpectedError('sensor_permission_query_fallback', err);
     }
   }
 
@@ -243,8 +249,8 @@ function resetCache() {
     if (typeof localStorage !== 'undefined' && localStorage) {
       localStorage.removeItem(STORAGE_KEY);
     }
-  } catch {
-    // Ignore
+  } catch (err) {
+    ignoreExpectedError('sensor_permission_reset_storage', err);
   }
 }
 
@@ -310,6 +316,63 @@ async function requestCamera(
   }
 }
 
+/**
+ * Explicit user-gesture microphone request helper.
+ * Mirrors requestCamera: performs a single getUserMedia call, updates shared
+ * microphone grant/denial state, and returns a structured result without
+ * throwing raw browser errors.
+ */
+async function requestMicrophone(
+  constraints = { audio: true },
+  sensorLabel = 'Microphone'
+) {
+  if (!isMediaDevicesSupported()) {
+    const classification = getSensorErrorCopy('unsupported', sensorLabel);
+    memoryStates.microphone = 'unsupported';
+    return {
+      stream: null,
+      error: { name: 'Unsupported', message: 'Microphone API unavailable' },
+      classification
+    };
+  }
+
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia(constraints);
+    recordGrant('microphone');
+    if (constraints?.video) {
+      recordGrant('camera');
+    }
+    return { stream, error: null, classification: null };
+  } catch (err) {
+    const classification = classifySensorError(err, sensorLabel);
+    if (classification.kind === 'denied') {
+      if (constraints?.video && constraints?.audio) {
+        let cameraState = null;
+        let micState = null;
+        if (hasPermissionsApi()) {
+          try { cameraState = (await navigator.permissions.query({ name: 'camera' }))?.state || null; } catch { cameraState = null; }
+          try { micState = (await navigator.permissions.query({ name: 'microphone' }))?.state || null; } catch { micState = null; }
+        }
+        if (cameraState === 'granted' && micState !== 'granted') {
+          recordGrant('camera');
+          recordDenial('microphone');
+        } else if (micState === 'granted' && cameraState !== 'granted') {
+          recordGrant('microphone');
+          recordDenial('camera');
+        } else {
+          recordDenial('camera');
+          recordDenial('microphone');
+        }
+      } else if (constraints?.video && !constraints?.audio) {
+        recordDenial('camera');
+      } else {
+        recordDenial('microphone');
+      }
+    }
+    return { stream: null, error: err, classification };
+  }
+}
+
 export const sensorPermissionService = {
   isMediaDevicesSupported,
   hasPermissionsApi,
@@ -322,5 +385,6 @@ export const sensorPermissionService = {
   classifySensorError,
   getSensorErrorCopy,
   getBrowserUnlockSteps,
-  requestCamera
+  requestCamera,
+  requestMicrophone
 };
