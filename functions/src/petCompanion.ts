@@ -8,6 +8,7 @@ import {
   CHAT_SAFETY_SETTINGS, TECHNICAL_REASONS, cleanTopics, describeReplyShape, companionSafetyRule, guardChildMessage, guardCompanionReply, safeCompanionLine,
 } from "./storyEngine/companionGuard";
 import { errorSummary, extractRequestIdFromHeaders, logInfo, logSecurityEvent, logWarn, runCallableWithTrace } from "./logging";
+import { logGeminiUsage, startGeminiTimer } from "./storyEngine/geminiUsage";
 import { sanitizeFocusHabits, sanitizeInterests } from "./heroPersonalization";
 import { normalizeHouseholdCode, validateHeroId } from "./heroValidators";
 
@@ -399,8 +400,9 @@ You are ${pet.name}, a ${pet.personality} talking to ${childName} (ages 5–8).
     // to come back empty or cut off mid-sentence. Thinking is switched off (plain retry if the model rejects
     // that) and the limit leaves room for the 1-2 sentences the persona asks for.
     const baseTokens = isToddler ? 150 : 250;
+    const chatModel = "gemini-3.8-flash";
     const callModel = (withoutThinking: boolean, maxOutputTokens: number) => ai.models.generateContent({
-      model: "gemini-3.8-flash",
+      model: chatModel,
       contents,
       config: {
         systemInstruction: injectedSystemInstruction,
@@ -424,7 +426,7 @@ You are ${pet.name}, a ${pet.personality} talking to ${childName} (ages 5–8).
     };
     type ModelReply = Awaited<ReturnType<typeof generateReply>>;
     // One diagnostic line per attempt: how the reply looked (never its text) and why the model stopped.
-    const logReply = (attempt: string, reply: ModelReply, check: { ok: boolean; reason: string }) => {
+    const logReply = (attempt: string, reply: ModelReply, check: { ok: boolean; reason: string }, latencyMs: number) => {
       logInfo("chat_reply_diagnostics", "Pet companion reply diagnostics", {
         requestId,
         chatReply: {
@@ -440,15 +442,43 @@ You are ${pet.name}, a ${pet.personality} talking to ${childName} (ages 5–8).
           ageTier: isToddler ? "toddler" : "kid",
         },
       });
+      logGeminiUsage({
+        feature: "pet_companion",
+        model: chatModel,
+        response: reply,
+        latencyMs,
+        outcome: check.ok ? "ok" : "guard_rejected",
+        fallbackUsed: !check.ok,
+        extra: {
+          attempt,
+          guardReason: check.reason,
+          ageTier: isToddler ? "toddler" : "kid",
+        },
+      });
     };
 
     // Check the reply before a child sees or hears it. A failed reply is replaced by a kind fixed line and
     // reported (reason code only) so the app can show it in the parent's safety log.
     const safetyEvents: Array<{ kind: string; reason: string }> = [];
+    const firstElapsed = startGeminiTimer();
     let response: ModelReply;
     try {
       response = await generateReply(baseTokens);
-    } catch (modelErr) {
+    } catch (modelErr: any) {
+      logGeminiUsage({
+        feature: "pet_companion",
+        model: chatModel,
+        response: null,
+        latencyMs: firstElapsed(),
+        outcome: "error",
+        fallbackUsed: true,
+        errorCode: modelErr?.status ?? modelErr?.code ?? modelErr?.name ?? "error",
+        extra: {
+          attempt: "first",
+          guardReason: "model_error",
+          ageTier: isToddler ? "toddler" : "kid",
+        },
+      });
       // No reply reached the child: give the reserved turn back so a failed call does not use one up.
       const turnRef = reservedTurnRef as DocumentReference | null;
       if (turnRef) {
@@ -466,18 +496,33 @@ You are ${pet.name}, a ${pet.personality} talking to ${childName} (ages 5–8).
       throw modelErr;
     }
     let checked = guardCompanionReply(response.text, { avoidTopics });
-    logReply("first", response, checked);
+    logReply("first", response, checked, firstElapsed());
     // An empty or cut-off reply is a technical failure: ask the model once more (with more room if it ran out
     // of tokens) before settling for the fixed line.
     if (!checked.ok && TECHNICAL_REASONS.includes(checked.reason)) {
+      const retryElapsed = startGeminiTimer();
       try {
         const ranOut = response.candidates?.[0]?.finishReason === "MAX_TOKENS";
         const again = await generateReply(ranOut ? baseTokens * 2 : baseTokens);
         const recheck = guardCompanionReply(again.text, { avoidTopics });
-        logReply("retry", again, recheck);
+        logReply("retry", again, recheck, retryElapsed());
         response = again;
         checked = recheck;
-      } catch (retryErr) {
+      } catch (retryErr: any) {
+        logGeminiUsage({
+          feature: "pet_companion",
+          model: chatModel,
+          response: null,
+          latencyMs: retryElapsed(),
+          outcome: "error",
+          fallbackUsed: true,
+          errorCode: retryErr?.status ?? retryErr?.code ?? retryErr?.name ?? "error",
+          extra: {
+            attempt: "retry",
+            guardReason: "retry_error",
+            ageTier: isToddler ? "toddler" : "kid",
+          },
+        });
         logWarn("chat_retry_failed", "Chat retry failed; using the fixed line", {
           requestId,
           error: errorSummary(retryErr),

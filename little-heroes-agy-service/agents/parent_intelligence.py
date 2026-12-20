@@ -24,6 +24,8 @@ import re
 from typing import Any, Optional
 from pydantic import BaseModel, Field
 
+from agents.telemetry import is_budget_stop_reason, log_agy_usage, start_timer
+
 from google.antigravity import Agent, LocalAgentConfig, types
 from schemas import AgentUnavailableError
 
@@ -256,16 +258,58 @@ Week: {_sanitize_text(week_label, 40) or "This Week"}
 Please synthesize the 4-Pillar Developmental Growth Report for this family, including habit_focus_areas and a non-screen recommended_reward.
 """
 
+    elapsed = start_timer()
+    usage_logged = False
     try:
         async with Agent(config) as agent:
             resp = await agent.chat(prompt)
-            data = await resp.structured_output()
-            if data:
+            latency_ms = elapsed()
+            budget_exceeded = is_budget_stop_reason(getattr(resp, "stop_reason", None))
+            data = await resp.structured_output() if not budget_exceeded else None
+            if data and not budget_exceeded:
+                log_agy_usage(
+                    resp,
+                    feature="parent_intelligence_agy",
+                    model_name=model_name,
+                    latency_ms=latency_ms,
+                    budget_exceeded=False,
+                    fallback_used=False,
+                    outcome="ok",
+                    target_logger=logger,
+                )
+                usage_logged = True
                 return DevelopmentalReportResponse(**data)
-            raise RuntimeError("ParentIntelligence agent returned empty structured output")
+            log_agy_usage(
+                resp,
+                feature="parent_intelligence_agy",
+                model_name=model_name,
+                latency_ms=latency_ms,
+                budget_exceeded=budget_exceeded,
+                fallback_used=True,
+                outcome="budget_exceeded" if budget_exceeded else "empty_structured_output",
+                target_logger=logger,
+            )
+            usage_logged = True
+            raise RuntimeError(
+                "ParentIntelligence agent exceeded token budget"
+                if budget_exceeded
+                else "ParentIntelligence agent returned empty structured output"
+            )
     except AgentUnavailableError:
         raise
     except Exception as exc:
+        if not usage_logged:
+            log_agy_usage(
+                None,
+                feature="parent_intelligence_agy",
+                model_name=model_name,
+                latency_ms=elapsed(),
+                budget_exceeded=False,
+                fallback_used=True,
+                outcome="error",
+                error_code=type(exc).__name__,
+                target_logger=logger,
+            )
         logger.warning(
             "ParentIntelligence agent unavailable",
             extra={"event": "parent_intelligence_unavailable", "error": str(exc)[:300]},

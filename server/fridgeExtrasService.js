@@ -9,6 +9,7 @@
 import { apodUrl, parseApod, onThisDayUrl, pickOnThisDay, ON_THIS_DAY_PROMPT, cleanKidFact, plainKidFact, sunUrl, parseSun } from '../shared/fridgeExtras.js';
 import { dayKey, DEFAULT_TIME_ZONE } from '../shared/familyInsights.js';
 import { ensureGeminiClient } from './geminiService.js';
+import { logGeminiUsage, startGeminiTimer } from '../shared/storyEngine/geminiUsage.js';
 import { weatherPlaceFromEnv } from './weatherService.js';
 import { logger } from './logger.js';
 import { tracedFetch } from './tracedFetch.js';
@@ -26,17 +27,40 @@ async function getJson(fetchImpl, url, timeoutMs = 10000, target = '') {
   return res.json();
 }
 
-async function geminiKidFact(events) {
-  if (!(process.env.GEMINI_API_KEY || process.env.VITE_GEMINI_API_KEY)) return null;
-  const ai = await ensureGeminiClient();
+export async function geminiKidFact(events, { getClient = ensureGeminiClient, env = process.env } = {}) {
+  if (!(env.GEMINI_API_KEY || env.VITE_GEMINI_API_KEY)) return null;
+  const ai = await getClient();
   if (!ai?.models?.generateContent || !events.length) return null;
   const list = events.map((e) => `${e.year}: ${e.text}`).join('\n');
-  const response = await ai.models.generateContent({
-    model: FACT_MODEL,
-    contents: list,
-    config: { systemInstruction: ON_THIS_DAY_PROMPT, maxOutputTokens: 80, temperature: 0.4 }
-  });
-  return cleanKidFact(response?.text);
+  const elapsed = startGeminiTimer();
+  try {
+    const response = await ai.models.generateContent({
+      model: FACT_MODEL,
+      contents: list,
+      config: { systemInstruction: ON_THIS_DAY_PROMPT, maxOutputTokens: 80, temperature: 0.4 }
+    });
+    const fact = cleanKidFact(response?.text);
+    logGeminiUsage({
+      feature: 'fridge_extras',
+      model: FACT_MODEL,
+      response,
+      latencyMs: elapsed(),
+      outcome: fact ? 'ok' : 'fallback_plain',
+      fallbackUsed: !fact
+    });
+    return fact;
+  } catch (err) {
+    logGeminiUsage({
+      feature: 'fridge_extras',
+      model: FACT_MODEL,
+      response: null,
+      latencyMs: elapsed(),
+      outcome: 'error',
+      fallbackUsed: true,
+      errorCode: err?.status ?? err?.code ?? err?.name ?? 'error'
+    });
+    throw err;
+  }
 }
 
 export function createFridgeExtrasService({ env = process.env, fetchImpl = globalThis.fetch, now = () => Date.now(), kidFact = geminiKidFact } = {}) {

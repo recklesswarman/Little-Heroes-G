@@ -32,6 +32,7 @@ async function loadPetCompanionModule() {
   const stripped = stripTypeScriptTypes(rawTs, { mode: 'transform' });
 
   const companionGuard = await import(new URL('../shared/storyEngine/companionGuard.js', import.meta.url));
+  const geminiUsage = await import(new URL('../shared/storyEngine/geminiUsage.js', import.meta.url));
   const heroPersonalization = await import(new URL('../shared/heroPersonalization.js', import.meta.url));
 
   const validatorsSrcPath = path.join(ROOT, 'functions', 'src', 'heroValidators.ts');
@@ -68,6 +69,8 @@ async function loadPetCompanionModule() {
       'const { CHAT_SAFETY_SETTINGS, TECHNICAL_REASONS, cleanTopics, describeReplyShape, companionSafetyRule, guardChildMessage, guardCompanionReply, safeCompanionLine } = __deps.companionGuard;')
     .replace(/import\s+\{[\s\S]*?\}\s+from\s+["']\.\/logging["'];?/g,
       'const { errorSummary, extractRequestIdFromHeaders, logInfo, logSecurityEvent, logWarn } = __deps.logging;')
+    .replace(/import\s+\{[\s\S]*?\}\s+from\s+["']\.\/storyEngine\/geminiUsage["'];?/g,
+      'const { logGeminiUsage, startGeminiTimer } = __deps.geminiUsage;')
     .replace(/import\s+\{[\s\S]*?\}\s+from\s+["']\.\/heroPersonalization["'];?/g,
       'const { sanitizeFocusHabits, sanitizeInterests } = __deps.heroPersonalization;')
     .replace(/import\s+\{[\s\S]*?\}\s+from\s+["']\.\/heroValidators["'];?/g,
@@ -121,6 +124,7 @@ async function loadPetCompanionModule() {
         },
       },
       companionGuard,
+      geminiUsage,
       heroPersonalization,
       heroValidators,
       logging: {

@@ -1,0 +1,381 @@
+"""Unit tests for unified Python AGY structured telemetry across all five agents."""
+
+from __future__ import annotations
+
+import asyncio
+import enum
+import importlib
+import importlib.util
+import io
+import json
+import logging
+import os
+import sys
+import types
+import unittest
+
+SERVICE_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+if SERVICE_ROOT not in sys.path:
+    sys.path.insert(0, SERVICE_ROOT)
+
+from logging_config import CloudLoggingJsonFormatter
+
+_telemetry_spec = importlib.util.spec_from_file_location(
+    "agents_telemetry_standalone",
+    os.path.join(SERVICE_ROOT, "agents", "telemetry.py"),
+)
+_telemetry_mod = importlib.util.module_from_spec(_telemetry_spec)
+assert _telemetry_spec and _telemetry_spec.loader
+_telemetry_spec.loader.exec_module(_telemetry_mod)
+extract_agy_token_counts = _telemetry_mod.extract_agy_token_counts
+is_budget_stop_reason = _telemetry_mod.is_budget_stop_reason
+log_agy_usage = _telemetry_mod.log_agy_usage
+start_timer = _telemetry_mod.start_timer
+
+
+class _StopReason(enum.Enum):
+    END_TURN = "END_TURN"
+    MAX_MODEL_CALLS_EXCEEDED = "MAX_MODEL_CALLS_EXCEEDED"
+    MAX_TOOL_CALLS_EXCEEDED = "MAX_TOOL_CALLS_EXCEEDED"
+    MAX_INPUT_TOKENS_EXCEEDED = "MAX_INPUT_TOKENS_EXCEEDED"
+    MAX_OUTPUT_TOKENS_EXCEEDED = "MAX_OUTPUT_TOKENS_EXCEEDED"
+    MAX_TOTAL_TOKENS_EXCEEDED = "MAX_TOTAL_TOKENS_EXCEEDED"
+
+
+class _FakeUsage:
+    def __init__(self, p: int, c: int, t: int, tot: int):
+        self.prompt_token_count = p
+        self.candidates_token_count = c
+        self.thoughts_token_count = t
+        self.total_token_count = tot
+
+
+class _FakeResponse:
+    def __init__(self, stop_reason, usage, structured=None, text_val=""):
+        self.stop_reason = stop_reason
+        self.usage = usage
+        self._structured = structured
+        self._text_val = text_val
+
+    async def structured_output(self):
+        return self._structured
+
+    async def text(self):
+        return self._text_val
+
+
+class TestAgyTelemetryHelper(unittest.TestCase):
+    def test_start_timer_and_extract_counts(self):
+        ticks = iter([10.0, 10.125])
+        elapsed = start_timer(clock=lambda: next(ticks))
+        self.assertEqual(elapsed(), 125)
+
+        usage = extract_agy_token_counts(_FakeResponse(_StopReason.END_TURN, _FakeUsage(10, 20, 5, 35)))
+        self.assertEqual(usage["promptTokenCount"], 10)
+        self.assertEqual(usage["candidatesTokenCount"], 20)
+        self.assertEqual(usage["thoughtsTokenCount"], 5)
+        self.assertEqual(usage["totalTokenCount"], 35)
+
+        self.assertTrue(is_budget_stop_reason(_StopReason.MAX_TOTAL_TOKENS_EXCEEDED))
+        self.assertFalse(is_budget_stop_reason(_StopReason.END_TURN))
+
+    def test_log_agy_usage_severity_elevation(self):
+        stream = io.StringIO()
+        handler = logging.StreamHandler(stream)
+        handler.setFormatter(CloudLoggingJsonFormatter())
+        test_logger = logging.getLogger("little_heroes.test_telemetry_helper")
+        test_logger.handlers = [handler]
+        test_logger.setLevel(logging.INFO)
+        test_logger.propagate = False
+
+        # Normal turn -> INFO
+        log_agy_usage(
+            _FakeResponse(_StopReason.END_TURN, _FakeUsage(50, 15, 0, 65)),
+            feature="battle_coach_agy",
+            model_name="gemini-3.8-flash",
+            latency_ms=42.4,
+            budget_exceeded=False,
+            fallback_used=False,
+            outcome="ok",
+            target_logger=test_logger,
+        )
+        # Fallback turn -> WARNING
+        log_agy_usage(
+            _FakeResponse(_StopReason.END_TURN, _FakeUsage(50, 0, 0, 50)),
+            feature="battle_coach_agy",
+            model_name="gemini-3.8-flash",
+            latency_ms=33,
+            budget_exceeded=False,
+            fallback_used=True,
+            outcome="empty_structured_output",
+            target_logger=test_logger,
+        )
+        # Budget breach -> WARNING
+        log_agy_usage(
+            _FakeResponse(_StopReason.MAX_TOTAL_TOKENS_EXCEEDED, _FakeUsage(900, 100, 0, 1000)),
+            feature="quest_guide_agy",
+            model_name="gemini-3.8-flash",
+            latency_ms=88,
+            budget_exceeded=True,
+            fallback_used=True,
+            outcome="budget_exceeded",
+            target_logger=test_logger,
+        )
+
+        lines = [json.loads(line) for line in stream.getvalue().splitlines() if line.strip()]
+        self.assertEqual(len(lines), 3)
+        self.assertEqual(lines[0]["severity"], "INFO")
+        self.assertEqual(lines[0]["event"], "gemini_usage")
+        self.assertEqual(lines[0]["latencyMs"], 42)
+        self.assertEqual(lines[0]["fallbackUsed"], False)
+
+        self.assertEqual(lines[1]["severity"], "WARNING")
+        self.assertEqual(lines[1]["fallbackUsed"], True)
+        self.assertEqual(lines[1]["outcome"], "empty_structured_output")
+
+        self.assertEqual(lines[2]["severity"], "WARNING")
+        self.assertEqual(lines[2]["budgetExceeded"], True)
+        self.assertEqual(lines[2]["stopReason"], "MAX_TOTAL_TOKENS_EXCEEDED")
+
+
+class TestAllFivePythonAgyAgentsTelemetry(unittest.TestCase):
+    def setUp(self):
+        self._saved_modules = {k: sys.modules.get(k) for k in (
+            "google",
+            "google.antigravity",
+            "agents.battle_coach",
+            "agents.bedtime_narrator",
+            "agents.parent_intelligence",
+            "agents.quest_guide",
+            "agents.rex_companion",
+            "persistence",
+            "tools",
+            "schemas",
+        )}
+        self._responses: list[Any] = []
+        self._stream = io.StringIO()
+        self._handler = logging.StreamHandler(self._stream)
+        self._handler.setFormatter(CloudLoggingJsonFormatter())
+
+        responses_ref = self._responses
+
+        class _FakeAgent:
+            def __init__(self, cfg):
+                self.conversation_id = "conv_test"
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                return False
+
+            async def chat(self, prompt):
+                nxt = responses_ref.pop(0)
+                if isinstance(nxt, Exception):
+                    raise nxt
+                return nxt
+
+        class _FakeConfig:
+            def __init__(self, **kw):
+                self.model = kw.get("model", "gemini-3.8-flash")
+
+        class _FakeTypes:
+            StopReason = _StopReason
+            AgentBehavior = types.SimpleNamespace(AUTONOMOUS="AUTONOMOUS")
+
+            def __getattr__(self, name):
+                return lambda *a, **kw: kw
+
+        google_mod = types.ModuleType("google")
+        agy_mod = types.ModuleType("google.antigravity")
+        agy_mod.Agent = _FakeAgent
+        agy_mod.LocalAgentConfig = _FakeConfig
+        agy_mod.types = _FakeTypes()
+        google_mod.antigravity = agy_mod
+        sys.modules["google"] = google_mod
+        sys.modules["google.antigravity"] = agy_mod
+
+        tools_mod = types.ModuleType("tools")
+        tools_mod.ALL_REX_TOOLS = []
+        tools_mod.get_dental_streaks = lambda *a, **k: {}
+        tools_mod.get_battle_history = lambda *a, **k: []
+        tools_mod.request_state = types.SimpleNamespace(seed=lambda *a, **k: None, clear=lambda *a, **k: None)
+        sys.modules["tools"] = tools_mod
+
+        async def _noop_async(*a, **k):
+            return None
+
+        async def _empty_dict_async(*a, **k):
+            return {}
+
+        async def _run_exec(fn, *a, **k):
+            return fn(*a, **k)
+
+        pers = types.ModuleType("persistence")
+        pers.load_conversation_id = lambda *a, **k: None
+        pers.load_conversation_id_async = _noop_async
+        pers.save_conversation_id = lambda *a, **k: None
+        pers.save_conversation_id_async = _noop_async
+        pers.load_rex_memory = lambda *a, **k: {}
+        pers.load_rex_memory_async = _empty_dict_async
+        pers.save_rex_fact = lambda *a, **k: None
+        pers.save_rex_fact_async = _noop_async
+        pers.run_in_persistence_executor = _run_exec
+        pers.get_persistence_executor = lambda: None
+        pers.firestore_store = types.SimpleNamespace(
+            save_conversation_id=pers.save_conversation_id,
+            save_rex_fact=pers.save_rex_fact,
+        )
+        pers.validate_hero_id = lambda h: h
+        pers.validate_household_id = lambda h: h
+        pers.validate_uid = lambda u: u
+        sys.modules["persistence"] = pers
+
+        class _AgentUnavailableError(Exception):
+            pass
+
+        class _FakeRexResp:
+            def __init__(self, reply="", emotion="excited", voice_tone="energetic", parent_note=None, **kw):
+                self.reply = reply
+                self.emotion = emotion
+                self.voice_tone = voice_tone
+                self.parent_note = parent_note
+
+            def model_copy(self):
+                return _FakeRexResp(self.reply, self.emotion, self.voice_tone, self.parent_note)
+
+        schemas_mod = types.ModuleType("schemas")
+        schemas_mod.AgentUnavailableError = _AgentUnavailableError
+        schemas_mod.RexAgentResponse = _FakeRexResp
+        sys.modules["schemas"] = schemas_mod
+
+        for mod_name in (
+            "agents.battle_coach",
+            "agents.bedtime_narrator",
+            "agents.parent_intelligence",
+            "agents.quest_guide",
+            "agents.rex_companion",
+        ):
+            sys.modules.pop(mod_name, None)
+
+    def tearDown(self):
+        for mod_name, orig in self._saved_modules.items():
+            if orig is None:
+                sys.modules.pop(mod_name, None)
+            else:
+                sys.modules[mod_name] = orig
+
+    def _attach_logger(self, mod):
+        mod.logger.handlers = [self._handler]
+        mod.logger.setLevel(logging.INFO)
+        mod.logger.propagate = False
+
+    def _usage_events(self):
+        return [
+            json.loads(line)
+            for line in self._stream.getvalue().splitlines()
+            if line.strip() and json.loads(line).get("event") == "gemini_usage"
+        ]
+
+    def test_battle_coach_normal_and_empty_fallback(self):
+        bc = importlib.import_module("agents.battle_coach")
+        self._attach_logger(bc)
+
+        self._responses.extend([
+            _FakeResponse(
+                _StopReason.END_TURN,
+                _FakeUsage(80, 30, 0, 110),
+                structured={
+                    "coach_text": "Brush top left!",
+                    "suggested_move": "scrub",
+                    "target_quadrant": 1,
+                    "urgency": "normal",
+                },
+            ),
+            _FakeResponse(_StopReason.END_TURN, _FakeUsage(85, 0, 0, 85), structured=None),
+        ])
+
+        asyncio.run(bc.get_battle_coach_advice("sugar_king", 50, 1, 0.9, hero_name="SecretChildName"))
+        asyncio.run(bc.get_battle_coach_advice("sugar_king", 50, 1, 0.9, hero_name="SecretChildName"))
+
+        events = self._usage_events()
+        self.assertEqual(len(events), 2)
+        self.assertEqual(events[0]["feature"], "battle_coach_agy")
+        self.assertEqual(events[0]["severity"], "INFO")
+        self.assertEqual(events[0]["fallbackUsed"], False)
+        self.assertIsInstance(events[0]["latencyMs"], int)
+        self.assertEqual(events[1]["severity"], "WARNING")
+        self.assertEqual(events[1]["fallbackUsed"], True)
+        self.assertEqual(events[1]["outcome"], "empty_structured_output")
+        self.assertNotIn("SecretChildName", self._stream.getvalue())
+
+    def test_parent_intelligence_normal_and_empty_fallback(self):
+        pi = importlib.import_module("agents.parent_intelligence")
+        self._attach_logger(pi)
+
+        pillar = {
+            "title": "Pillar",
+            "score": 90,
+            "status": "Thriving",
+            "key_achievement": "Great work",
+            "actionable_tip": "Keep going",
+        }
+        self._responses.extend([
+            _FakeResponse(
+                _StopReason.END_TURN,
+                _FakeUsage(300, 250, 0, 550),
+                structured={
+                    "child_or_household_name": "SecretFamily",
+                    "week_label": "This Week",
+                    "executive_summary": "Great week!",
+                    "routine_mastery_pillar": pillar,
+                    "cognitive_pillar": pillar,
+                    "hygiene_pillar": pillar,
+                    "emotional_pillar": pillar,
+                    "standout_milestone": "Completed morning routine all week",
+                    "coach_recommendation_for_next_week": "Keep reading 10 minutes before bed",
+                    "habit_focus_areas": ["reading"],
+                    "recommended_reward": "Family park picnic",
+                },
+            ),
+            _FakeResponse(_StopReason.END_TURN, _FakeUsage(310, 0, 0, 310), structured=None),
+        ])
+
+        asyncio.run(pi.generate_developmental_report("SecretFamily", "This Week", {"tasks": 5}))
+        with self.assertRaises(pi.AgentUnavailableError):
+            asyncio.run(pi.generate_developmental_report("SecretFamily", "This Week", {"tasks": 5}))
+
+        events = self._usage_events()
+        self.assertEqual(len(events), 2)
+        self.assertEqual(events[0]["feature"], "parent_intelligence_agy")
+        self.assertEqual(events[0]["severity"], "INFO")
+        self.assertEqual(events[1]["severity"], "WARNING")
+        self.assertEqual(events[1]["fallbackUsed"], True)
+        self.assertNotIn("SecretFamily", self._stream.getvalue())
+
+    def test_rex_companion_empty_structured_output_fallback(self):
+        # Stub sibling subagent modules so rex_companion imports cleanly
+        for name in ("agents.battle_coach", "agents.quest_guide", "agents.bedtime_narrator"):
+            m = types.ModuleType(name)
+            setattr(m, "subagent_" + name.split(".")[-1], object())
+            sys.modules[name] = m
+        rc = importlib.import_module("agents.rex_companion")
+        self._attach_logger(rc)
+
+        self._responses.append(
+            _FakeResponse(_StopReason.END_TURN, _FakeUsage(120, 15, 0, 135), structured=None, text_val="Rawr!")
+        )
+        asyncio.run(rc._run_rex_turn("My private child question", "hero_1", "HH1", {}, {}, None))
+
+        events = self._usage_events()
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0]["feature"], "rex_companion_agy")
+        self.assertEqual(events[0]["severity"], "WARNING")
+        self.assertEqual(events[0]["fallbackUsed"], True)
+        self.assertEqual(events[0]["outcome"], "empty_structured_output")
+        self.assertIsInstance(events[0]["latencyMs"], int)
+        self.assertNotIn("My private child question", self._stream.getvalue())
+
+
+if __name__ == "__main__":
+    unittest.main()
