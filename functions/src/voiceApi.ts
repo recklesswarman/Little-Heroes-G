@@ -4,7 +4,7 @@
 // and the plain Firebase Hosting site (.web.app/.firebaseapp.com) serve
 // static files only, so a relative fetch('/api/gemini/bedtime-story') from
 // those origins has nothing to answer it. firebase.json's hosting.rewrites
-// routes "/api/rex/bedtime-story" and "/api/gemini/bedtime-story" here
+// routes "/api/gemini/bedtime-story" here
 // instead. Everything else -- /api/gemini/chat (already has its own
 // client-side fallback to the chatWithPet callable below), the
 // WebSocket-only /api/gemini/live Rex companion (can't be proxied through a
@@ -89,7 +89,7 @@ app.post("/api/gemini/picture-check", async (req: Request, res: Response) => {
   await handlePictureCheck(req, res);
 });
 
-app.post(["/api/rex/bedtime-story", "/api/gemini/bedtime-story"], async (req: Request, res: Response) => {
+app.post("/api/gemini/bedtime-story", async (req: Request, res: Response) => {
   await handleBedtimeStory(req, res);
 });
 

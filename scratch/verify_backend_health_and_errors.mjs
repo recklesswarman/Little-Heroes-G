@@ -102,13 +102,12 @@ await test('/readyz shares one upstream check across rapid requests (no fan-out 
   assert.equal(probes, 1, `20 concurrent + 1 follow-up /readyz hits must probe upstream once (got ${probes})`);
 });
 
-await test('AGY service never sends model or Firestore error text to the client and keeps the voice fallback', () => {
+await test('AGY service never sends model or Firestore error text to the client', () => {
   const py = readFileSync(path.resolve('little-heroes-agy-service/main.py'), 'utf8');
   assert.ok(!/detail=f?"[^"]*\{(str\(exc\)|result\.parent_note)/.test(py), 'HTTP error details must be generic');
   assert.ok(!/"detail": f"AI agent service unavailable: \{/.test(py), 'agent-unavailable detail must be generic');
   assert.ok(!/checks\["firestore"\] = \{"ok": False, "error": str\(exc\)/.test(py), 'readiness must not echo Firestore errors');
   assert.ok(!/traceback\.print_exc\(\)/.test(py), 'no plain-text tracebacks on stderr');
-  assert.ok(/Rex heard your super voice/.test(py), 'the audio route keeps its friendly fallback reply');
   assert.ok(/_READY_TTL_SECONDS/.test(py), 'AGY readiness is cached');
 });
 

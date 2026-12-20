@@ -865,7 +865,7 @@ class BedtimeStoryService {
         return '';
       });
 
-    // 1. Try Server Route /api/gemini/bedtime-story or /api/rex/bedtime-story
+    // 1. Try Server Route /api/gemini/bedtime-story
     try {
       this.isGenerating = true;
       const baseUrl = typeof window !== 'undefined' && window.location?.origin
