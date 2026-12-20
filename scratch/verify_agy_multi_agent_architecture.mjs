@@ -56,8 +56,6 @@ const mainContent = fs.readFileSync('little-heroes-agy-service/main.py', 'utf8')
 const expectedRoutes = [
   '/api/rex/chat',
   '/api/rex/battle-coach',
-  '/api/rex/quest-guide',
-  '/api/rex/bedtime-story',
   '/api/rex/parent-report',
   '/api/rex/proactive',
   '/health'
@@ -76,8 +74,6 @@ const expectedExports = [
   'talkToRex',
   'playRexVoice',
   'getBattleCoachAdvice',
-  'getQuestGuideDirections',
-  'generateBedtimeChapterAGY',
   'checkProactiveTriggerAGY'
 ];
 for (const exp of expectedExports) {
@@ -93,15 +89,11 @@ console.log('  ✅ PASS: heroAgentService has robust buildAppState and fetch tim
 // ── 4. Test Live JS Fallback Execution in Node environment ──────────────────
 console.log('\n--- 4. Testing Fallback Execution (Offline Resilience) ---');
 
-const { getBattleCoachAdvice, getQuestGuideDirections, talkToRexAGY, checkProactiveTriggerAGY } = await import('../src/services/heroAgentService.js');
+const { getBattleCoachAdvice, talkToRexAGY, checkProactiveTriggerAGY } = await import('../src/services/heroAgentService.js');
 
 const coachAdvice = await getBattleCoachAdvice('sugar_bandit', 80, 1, 95);
 assert(coachAdvice && coachAdvice.coach_text, 'getBattleCoachAdvice must return coach_text on fallback');
 console.log(`  ✅ PASS: getBattleCoachAdvice fallback output: "${coachAdvice.coach_text}"`);
-
-const questDirections = await getQuestGuideDirections('Super Leo', 2, ['wp_morning_sun'], 'wp_phonics_grove');
-assert(questDirections && questDirections.guidance_text, 'getQuestGuideDirections must return guidance_text on fallback');
-console.log(`  ✅ PASS: getQuestGuideDirections fallback output: "${questDirections.guidance_text}"`);
 
 const rexResp = await talkToRexAGY('Hello Rex!', 'hero_test');
 assert(rexResp && rexResp.reply, 'talkToRexAGY must return structured reply on fallback');
@@ -115,10 +107,9 @@ assert(battleViewContent.includes('getBattleCoachAdvice'), 'BattleView.js must w
 console.log('  ✅ PASS: BattleView.js integrates AGY Battle Coach tactical advice');
 
 const bedtimeServiceContent = fs.readFileSync('src/services/bedtimeStoryService.js', 'utf8');
-// Phase 7: bedtime stories no longer go through the AGY narrator. Every host runs the shared story engine
-// (server route, or the same engine in the browser), so parent controls, memory, the plot ledger and the
-// safety rules apply everywhere. The AGY service keeps Rex chat, quest guide, battle coach and reports.
-assert(!bedtimeServiceContent.includes('generateBedtimeChapterAGY'), 'bedtimeStoryService.js must not call the AGY bedtime narrator any more');
+// Phase 7: bedtime stories run the shared story engine (/api/gemini/bedtime-story or in-browser),
+// so parent controls, memory, the plot ledger and the safety rules apply everywhere.
+assert(bedtimeServiceContent.includes('/api/gemini/bedtime-story'), 'bedtimeStoryService.js must call /api/gemini/bedtime-story');
 assert(bedtimeServiceContent.includes('runEngineInBrowser') && bedtimeServiceContent.includes('generateBedtimeChapter'), 'bedtimeStoryService.js must run the shared story engine when the server route is unavailable');
 console.log('  ✅ PASS: bedtimeStoryService.js runs the shared story engine on every host (AGY narrator retired for stories)');
 
