@@ -77,7 +77,7 @@ export async function transcribeWithWhisper(wavBuffer, { config = getVoiceLabCon
   const resp = await withTimeout(60_000, signal => tracedFetch(
     `${config.whisperUrl}/inference`,
     { method: 'POST', body: form, signal },
-    { fetchImpl, target: 'whisper:/inference' }
+    { fetchImpl, target: 'whisper:/inference', logErrorBody: false }
   ));
   if (!resp.ok) {
     const err = new Error(`whisper.cpp responded ${resp.status}`);
@@ -102,7 +102,7 @@ export async function synthesizeWithPiper(text, { config = getVoiceLabConfig(), 
     if (config.piperMode === 'get') {
       const u = new URL(`${config.piperUrl}${config.piperPath}`);
       u.searchParams.set('text', clean);
-      return tracedFetch(u.toString(), { signal }, { fetchImpl, target: 'piper:tts' });
+      return tracedFetch(u.toString(), { signal }, { fetchImpl, target: 'piper:tts', logErrorBody: false });
     }
     const body = { text: clean };
     if (config.piperVoice) body.voice = config.piperVoice;
@@ -111,7 +111,7 @@ export async function synthesizeWithPiper(text, { config = getVoiceLabConfig(), 
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
       signal
-    }, { fetchImpl, target: 'piper:tts' });
+    }, { fetchImpl, target: 'piper:tts', logErrorBody: false });
   });
   if (!resp.ok) {
     const err = new Error(`Piper responded ${resp.status}`);

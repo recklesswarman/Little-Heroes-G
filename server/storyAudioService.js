@@ -182,7 +182,7 @@ export function createStoryAudioService({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ text, voice, speed: 0.9 })
       },
-      { fetchImpl, timeoutMs: RENDER_TIMEOUT_MS, target: 'kokoro:/kokoro' }
+      { fetchImpl, timeoutMs: RENDER_TIMEOUT_MS, target: 'kokoro:/kokoro', logErrorBody: false }
     );
     if (!res.ok) throw new Error(`Kokoro returned ${res.status}`);
     const data = await res.json();

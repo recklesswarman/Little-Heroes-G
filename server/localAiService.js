@@ -42,7 +42,7 @@ async function fetchWithTimeout(url, init = {}, timeoutMs = UPSTREAM_TIMEOUT_MS,
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const res = await tracedFetch(url, { ...init, signal: controller.signal }, { fetchImpl });
+    const res = await tracedFetch(url, { ...init, signal: controller.signal }, { fetchImpl, logErrorBody: false });
     if (!read) return res;
     return { res, data: res.ok ? await read(res) : null };
   } finally {

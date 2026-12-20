@@ -433,6 +433,36 @@ await test('6. Cloudflare Worker forwards traceparent & X-Request-Id to DailyIma
   assert.equal(doErrLog.spanId, spanId);
 });
 
+// ============================================================================
+// 7. Private relays never log upstream error bodies (Firestore echoes the household path, TTS echoes text)
+// ============================================================================
+await test('7. tracedFetch logErrorBody:false keeps household codes and story text out of relay_error logs', async () => {
+  const { tracedFetch } = await import('../server/tracedFetch.js');
+  const secretBody = JSON.stringify({ error: { message: 'Document households/SECRETCODE42 was not found', input: 'Once upon a time Mia' } });
+  const notFound = async () => new Response(secretBody, { status: 404 });
+  const { lines } = await captureOutput(() => tracedFetch('https://firestore.example/households/SECRETCODE42', {}, {
+    fetchImpl: notFound, target: 'firestore:household-read', logErrorBody: false
+  }));
+  const joined = lines.join('\n');
+  assert.ok(lines.some((l) => l.includes('relay_error')), 'relay_error must still be logged');
+  assert.ok(!joined.includes('SECRETCODE42') && !joined.includes('Mia'), 'error body must not be logged');
+  for (const line of lines.filter((l) => l.startsWith('{'))) JSON.parse(line);
+
+  const thrower = async () => { throw new Error('connect failed for households/SECRETCODE42'); };
+  const { lines: errLines } = await captureOutput(async () => {
+    await assert.rejects(tracedFetch('https://x.example/', {}, { fetchImpl: thrower, target: 'firestore:household-read', logErrorBody: false }));
+  });
+  assert.ok(!errLines.join('\n').includes('SECRETCODE42'), 'thrown error message must not be logged');
+
+  for (const mod of ['householdReader', 'storyAudioService', 'voiceLabService', 'localAiService']) {
+    const src = readFileSync(new URL(`../server/${mod}.js`, import.meta.url), 'utf8');
+    const calls = src.match(/tracedFetch\(/g) || [];
+    const opted = src.match(/logErrorBody: false/g) || [];
+    if (mod !== 'voiceLabService') assert.equal(opted.length, calls.length, `${mod}: every tracedFetch call must set logErrorBody: false`);
+    else assert.ok(opted.length >= 3, 'voiceLabService whisper and piper calls must set logErrorBody: false');
+  }
+});
+
 if (failed > 0) {
   console.error(`\n❌ ${failed} unified W3C trace propagation test(s) failed`);
   process.exit(1);

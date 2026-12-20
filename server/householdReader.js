@@ -174,14 +174,14 @@ async function fetchHouseholdRest(code, { config = readFirebaseConfig(), fetchIm
   if (!/^[A-Z0-9_-]{4,32}$/.test(clean)) throw new Error(`Invalid household code "${code}"`);
   const base = `https://firestore.googleapis.com/v1/projects/${config.projectId}/databases/${encodeURIComponent(config.databaseId)}/documents/households/${clean}`;
   const keyQ = config.apiKey ? `?key=${config.apiKey}` : '';
-  const res = await tracedFetch(`${base}${keyQ}`, {}, { fetchImpl, timeoutMs: 15000, target: 'firestore:household-read' });
+  const res = await tracedFetch(`${base}${keyQ}`, {}, { fetchImpl, timeoutMs: 15000, target: 'firestore:household-read', logErrorBody: false });
   if (!res.ok) throw new Error(`Firestore returned ${res.status} for household ${clean}`);
   const state = householdStateFromDoc(await res.json());
 
   // Phase 4: In authoritative mode, read balances from public/walletSummary (falls back to legacy fields if absent)
   if (includeWalletSummary !== false && state.ledgerMode === 'authoritative') {
     try {
-      const sumRes = await tracedFetch(`${base}/public/walletSummary${keyQ}`, {}, { fetchImpl, timeoutMs: 10000, target: 'firestore:household-wallet-summary' });
+      const sumRes = await tracedFetch(`${base}/public/walletSummary${keyQ}`, {}, { fetchImpl, timeoutMs: 10000, target: 'firestore:household-wallet-summary', logErrorBody: false });
       if (sumRes.ok) {
         const summaryData = decodeFields((await sumRes.json())?.fields || {});
         return mergeWalletSummaryIntoState(state, summaryData);
@@ -245,7 +245,7 @@ async function updateHouseholdFieldRest(code, fieldPath, update, { extra = {}, c
   const base = householdDocUrl(code, config);
   const key = config.apiKey ? `key=${encodeURIComponent(config.apiKey)}` : '';
   for (let i = 0; i < attempts; i++) {
-    const res = await tracedFetch(`${base}${key ? `?${key}` : ''}`, {}, { fetchImpl, timeoutMs: 15000, target: 'firestore:household-read' });
+    const res = await tracedFetch(`${base}${key ? `?${key}` : ''}`, {}, { fetchImpl, timeoutMs: 15000, target: 'firestore:household-read', logErrorBody: false });
     if (!res.ok) throw new Error(`Firestore returned ${res.status} reading the household`);
     const doc = await res.json();
     const state = householdStateFromDoc(doc);
@@ -262,7 +262,7 @@ async function updateHouseholdFieldRest(code, fieldPath, update, { extra = {}, c
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body)
-    }, { fetchImpl, timeoutMs: 15000, target: 'firestore:household-update' });
+    }, { fetchImpl, timeoutMs: 15000, target: 'firestore:household-update', logErrorBody: false });
     if (put.ok) return next;
     // 400 FAILED_PRECONDITION / 409 ABORTED: someone else wrote first. Read again.
     if (put.status === 400 || put.status === 409) {
