@@ -2,6 +2,8 @@
 // Fully complies with DESIGN.md and Adventurous Explorer guidelines:
 // Zero pink/purple palette, Level 1-25 progression, 5 archetypes, chunky 3D toy figurines.
 
+import { registerCatalog } from '../state/storeCatalogs.js';
+
 export function makePetSvg(emoji, bgGradient, glowColor) {
   const cleanGlow = (glowColor || '#2ecc71').replace('#', '');
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="100%" height="100%">
@@ -28,6 +30,32 @@ export const PET_ARCHETYPES = {
   aquatic: { id: 'aquatic', name: 'Aquatic Guardians', emoji: '🦈', badgeBg: 'bg-blue-500/20 text-blue-400 border-blue-500/40', count: 3 },
   mech: { id: 'mech', name: 'Tech Mechs', emoji: '🤖', badgeBg: 'bg-teal-500/20 text-teal-300 border-teal-500/40', count: 2 }
 };
+
+// Curated 6 starter companions spanning all 5 archetypes (dino, mystic, beast, aquatic, mech)
+export const STARTER_COMPANION_IDS = Object.freeze(['1', '9', '17', '24', '16', '13']);
+
+export function getVisibleStarterPets({ expanded = false, selectedPetId = null } = {}) {
+  const starterIdSet = new Set(STARTER_COMPANION_IDS);
+  const byId = new Map(PETS_DATABASE.map((pet) => [String(pet.id), pet]));
+  const curated = STARTER_COMPANION_IDS.map((id) => byId.get(id)).filter(Boolean);
+
+  if (expanded) {
+    const remaining = PETS_DATABASE.filter((pet) => !starterIdSet.has(String(pet.id)));
+    return [...curated, ...remaining];
+  }
+
+  const normalizedSelectedId = selectedPetId !== null && selectedPetId !== undefined
+    ? String(selectedPetId)
+    : null;
+  if (normalizedSelectedId && !starterIdSet.has(normalizedSelectedId)) {
+    const selectedPet = byId.get(normalizedSelectedId);
+    if (selectedPet) {
+      return [...curated, selectedPet];
+    }
+  }
+
+  return curated;
+}
 
 export const PETS_DATABASE = [
   // 1. Rex the T-Rex (Prehistoric Dino)
@@ -777,8 +805,11 @@ export const SANCTUARY_TREATS = [
 ];
 
 export function normalizePetArchetype(archetype) {
-  const raw = String(archetype || 'dino').toLowerCase().trim();
+  const rawVal = (archetype && typeof archetype === 'object') ? archetype.archetype : archetype;
+  const raw = String(rawVal || 'dino').toLowerCase().trim();
   if (raw === 'dragon' || raw === 'mystics') return 'mystic';
+  if (raw === 'robot') return 'mech';
+  if (raw === 'dinosaur') return 'dino';
   return PET_ARCHETYPES[raw] ? raw : 'dino';
 }
 
@@ -835,7 +866,11 @@ export function getPetLevelData(level = 1) {
 export function calculatePetStatBonus(pet, level = 1) {
   if (!pet) return { bonusPercent: 0, label: '+0%' };
   const lvlData = getPetLevelData(level);
-  const base = pet.baseBonusPercent || 15;
+  const rawBase = pet.baseBonusPercent;
+  const parsedBase = rawBase === null || rawBase === undefined || rawBase === '' || typeof rawBase === 'boolean'
+    ? NaN
+    : Number(rawBase);
+  const base = Number.isFinite(parsedBase) ? parsedBase : 15;
   const totalPercent = base + lvlData.bonusPercent;
   return {
     bonusPercent: totalPercent,
@@ -1141,5 +1176,22 @@ export function getWorkoutById(workoutId) {
   return DINO_WORKOUTS.find(w => w.id === normalized || normalized.includes(w.id)) || 
          (normalized === 'diplodocus_balance' ? DINO_WORKOUTS[6] : DINO_WORKOUTS[0]);
 }
+
+registerCatalog('petsData', {
+  makePetSvg,
+  PET_ARCHETYPES,
+  PETS_DATABASE,
+  PET_EMOJIS,
+  SANCTUARY_TREATS,
+  normalizePetArchetype,
+  getPetArchetype,
+  getPetLevelData,
+  calculatePetStatBonus,
+  getPetBondBonus,
+  getPetById,
+  getDailyRotatingPetCoach,
+  DINO_WORKOUTS,
+  getWorkoutById
+});
 
 

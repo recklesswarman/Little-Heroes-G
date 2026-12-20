@@ -2,6 +2,8 @@ import { store, KID_AVATARS, UNLIMITED_COMPANION_TURNS, MAX_COMPANION_PHRASES } 
 import { Sound } from '../audio/sfx.js';
 import { processProfilePhoto } from '../utils/photoUploader.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
+import { HABIT_COINS, COINS } from '../utils/userCopy.js';
+import { getScrollBehavior } from '../utils/reducedMotion.js';
 import {
   renderTabList,
   renderToggleButton,
@@ -12,7 +14,14 @@ import {
 import { getBuildLabel } from '../components/TopHeader.js';
 import { setFridgeMode } from '../services/fridgeModeService.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
-import { renderFormField, renderAccessibleImage } from '../utils/formFieldHelpers.js';
+import {
+  renderFormField,
+  renderAccessibleImage,
+  renderRadioCardGroup,
+  setFieldError,
+  renderFileUploadTrigger,
+  bindFileUploadTriggers
+} from '../utils/formFieldHelpers.js';
 import {
   registerPasskey,
   removePasskey,
@@ -23,40 +32,32 @@ import {
 } from '../services/passkeyClient.js';
 import { ledgerClient } from '../services/ledgerClient.js';
 import { walletService } from '../services/walletService.js';
-import { getTaskVisualSvg } from '../utils/taskVisuals.js';
 import { firestoreSync, getDeviceFriendlyName, getDeviceIcon } from '../services/firestoreSyncService.js';
 import { cloudFunctionsService } from '../services/cloudFunctionsService.js';
 import { aiDevelopmentalReportService } from '../services/aiDevelopmentalReportService.js';
 import {
-  HERO_FOCUS_HABIT_OPTIONS,
-  READING_LEVEL_OPTIONS,
   MAX_HERO_INTERESTS,
   MAX_HERO_INTEREST_LENGTH,
   MAX_HERO_FOCUS_HABITS,
+  mapDifficultyToReadingLevel,
   sanitizeInterests,
   sanitizeInterestTag,
   sanitizeReadingLevel,
   sanitizeFocusHabits,
-  mapSuggestedHabitToSlug,
-  formatFocusHabitLabel,
   resolveEffectiveFocusHabits
 } from '../../shared/heroPersonalization.js';
-import { PetSkeletalBodyCanvas, RUNWAY_POSES } from '../services/petSkeletalBodyService.js';
-import { firebaseAI, SPLINE_3D_PRESETS } from '../services/firebaseAILogicService.js';
-import { applyModelTints, tintModelViewer, modelViewerLightingAttrs, LIGHTING_PRESETS } from '../utils/modelViewerTint.js';
-import { celebrateItem } from '../services/rewardCelebration.js';
-import { isGeneratedPicture, persistStudioImage, toThumbnail } from '../services/studioArtService.js';
-import { COLOR_DYES, formatStatBonusName } from '../data/petGearStudioData.js';
-import { THREE_D_ASSETS, getThreeDAssetsByCategory, getThreeDAssetById, matchBestThreeDAsset } from '../data/threeDAssetCatalog.js';
-import { resolvePublicAssetUrl } from '../utils/assetUrl.js';
-import { registerActiveCanvas } from '../utils/activeViewCanvasRegistry.js';
-import { preserveScrollPosition as preserveScrollBarPosition } from '../utils/scrollPreserve.js';
 import {
-  LANDMARK_ARCHETYPES,
-  BIOME_PLACEMENT_PRESETS,
-  WORLD_BIOMES,
-  SEASONS_DATA
-} from '../data/worldMapData.js';
+  HERO_FOCUS_HABIT_OPTIONS,
+  READING_LEVEL_OPTIONS,
+  DEFAULT_STARTER_FOCUS_HABITS,
+  mapSuggestedHabitToSlug,
+  formatFocusHabitLabel
+} from '../../shared/heroPersonalizationPresets.js';
+import {
+  renderHeroPersonalizationPanel,
+  attachHeroPersonalizationPanelListeners
+} from '../components/HeroPersonalizationPanel.js';
+import { preserveScrollPosition as preserveScrollBarPosition } from '../utils/scrollPreserve.js';
 import { PETS_DATABASE } from '../data/petsData.js';
 import { renderSettingsTab, bindSettingsTab, scheduleRexRulesSync, describeLastSeen } from './SettingsTabPanel.js';
 import { renderStoryControlsTab, bindStoryControlsTab, storyLooksToRedraw, checkStoryLooks } from './StoryControlsPanel.js';
@@ -75,6 +76,76 @@ import {
   streamChatWithData,
   parseHabitDeepLinks
 } from '../services/aiDataAssistantService.js';
+import { AVOID_MAX, cleanTopic } from '../../shared/storyEngine/controls.js';
+import { renderIcon, renderIconButton } from '../utils/icon.js';
+import { createAdjustableTimer } from '../utils/adjustableTimer.js';
+import {
+  getCharacterSheet,
+  getSavedSheetInfo,
+  ensureCharacterSheet,
+  checkCharacterSheet,
+  getSheetCheck,
+  sheetRefreshAdvice
+} from '../services/characterSheetService.js';
+import { storyPetFor, heroSheetLook, storyPetName } from '../services/storySheetLook.js';
+
+// Per-hero AI Story Look (character sheet) UI state inside the PIN-gated Parent Portal.
+const parentStorySheetState = new Map();
+function getParentStorySheetState(heroId) {
+  const key = String(heroId || '');
+  if (!parentStorySheetState.has(key)) {
+    parentStorySheetState.set(key, { drawing: false, failed: false, checking: false, checkFailed: false });
+  }
+  return parentStorySheetState.get(key);
+}
+
+function parentSheetCheckStatus(hero, look) {
+  const advice = sheetRefreshAdvice(look, { petName: storyPetName(hero) });
+  if (advice) return `Checked: ${advice.reasons.join(', and ')}. Tap "Draw it again" to fix it.`;
+  return getSheetCheck(look)?.ok ? 'Checked: this look is good. Every bedtime story picture uses it.' : '';
+}
+
+export function renderParentStorySheet(hero) {
+  if (!hero) return '';
+  const st = getParentStorySheetState(hero.id);
+  const look = heroSheetLook(hero, storyPetFor(hero));
+  const image = getCharacterSheet(look);
+  const old = !image && getSavedSheetInfo(hero?.id);
+  let status;
+  if (st.drawing) status = 'Drawing story look… this takes a few seconds.';
+  else if (st.failed) status = 'The picture maker is busy. Try again in a minute.';
+  else if (st.checking) status = 'Checking this look… a few seconds.';
+  else if (st.checkFailed) status = "The check couldn't run right now. Try again in a minute.";
+  else if (image) status = parentSheetCheckStatus(hero, look) || 'Every bedtime story picture uses this look, so your hero looks the same in every story.';
+  else if (old) status = 'Hero or companion changed, so the next story draws a new look.';
+  else status = 'The first bedtime story draws this look, or tap the button to draw it now.';
+
+  return `
+    <div class="flex flex-col gap-2.5 pt-2 border-t border-surface-container-highest" data-story-sheet data-story-sheet-hero="${escapeHtml(hero.id)}">
+      <div class="flex items-center justify-between gap-2">
+        <h4 class="text-xs font-black text-inverse-surface">📖 AI Story Look</h4>
+        <span class="text-[10px] font-bold text-tertiary">Parent QA</span>
+      </div>
+      <div class="rounded-2xl bg-surface-container-low border border-tertiary/35 p-3 flex flex-col sm:flex-row items-center gap-3">
+        <div class="w-full sm:w-28 aspect-[4/3] rounded-xl bg-surface-container-high border border-tertiary/40 overflow-hidden flex items-center justify-center shrink-0">
+          ${image
+            ? `<img src="${escapeHtml(safeImageUrl(image, ''))}" alt="Story look for ${escapeHtml(hero.name || 'Hero')}" class="w-full h-full object-cover" data-story-sheet-img />`
+            : '<span class="text-3xl" aria-hidden="true">🖍️</span>'}
+        </div>
+        <div class="flex flex-col gap-2 text-left flex-1 min-w-0 w-full">
+          <p class="text-[11px] font-bold text-on-surface-variant leading-snug" data-story-sheet-status>${escapeHtml(status)}</p>
+          <div class="flex flex-wrap items-center gap-2">
+            <button type="button" data-story-sheet-draw data-story-sheet-hero-id="${escapeHtml(hero.id)}" ${st.drawing ? 'disabled' : ''}
+              class="px-3.5 py-2 rounded-xl bg-tertiary text-on-tertiary font-black text-xs min-h-[44px] active:scale-95 disabled:opacity-60">
+              ${image ? '🔄 Draw it again' : '🖍️ Draw my story look'}</button>
+            ${image ? `<button type="button" data-story-sheet-check data-story-sheet-hero-id="${escapeHtml(hero.id)}" ${st.drawing || st.checking ? 'disabled' : ''}
+              class="px-3.5 py-2 rounded-xl bg-surface-container-high text-on-surface border border-tertiary/40 font-black text-xs min-h-[44px] active:scale-95 disabled:opacity-60">
+              🔍 Check this look</button>` : ''}
+          </div>
+        </div>
+      </div>
+    </div>`;
+}
 
 // The Portal re-renders on every change; the story-look checks only need starting once per app session (each sheet is checked once, ever).
 let storyLooksChecked = false;
@@ -84,53 +155,118 @@ function checkStoryLooksOnce() {
   checkStoryLooks().catch(() => {});
 }
 
-let activeAdminTab = 'approvals'; // approvals, screentime, reports, kids, tasks, rewards, pricing, studio, analytics, story, meals, settings
+// Five top-level Parent Portal domains and legacy tab compatibility map.
+const LEGACY_TAB_MAP = {
+  approvals: { domain: 'inbox', subTab: 'approvals' },
+  inbox: { domain: 'inbox', subTab: 'approvals' },
+  family: { domain: 'family', subTab: 'kids' },
+  kids: { domain: 'family', subTab: 'kids' },
+  tasks: { domain: 'family', subTab: 'tasks' },
+  meals: { domain: 'family', subTab: 'meals' },
+  rewards: { domain: 'rewards', subTab: 'rewards' },
+  pricing: { domain: 'rewards', subTab: 'pricing' },
+  safety: { domain: 'safety', subTab: 'screentime' },
+  screentime: { domain: 'safety', subTab: 'screentime' },
+  settings: { domain: 'safety', subTab: 'settings' },
+  story: { domain: 'safety', subTab: 'story' },
+  insights: { domain: 'insights', subTab: 'analytics' },
+  analytics: { domain: 'insights', subTab: 'analytics' },
+  reports: { domain: 'insights', subTab: 'reports' },
+  studio: { domain: 'rewards', subTab: 'studio' }
+};
+
+let activeAdminDomain = 'inbox'; // inbox, family, rewards, safety, insights
+let activeAdminTab = 'approvals'; // active sub-tab id (approvals, kids, tasks, meals, rewards, pricing, screentime, settings, story, analytics, reports, or legacy studio)
+let isCurrencyPolicyOpen = false;
 let editingCompanionPhraseId = null;
-let isCurrencyRulesExpanded = false;
 let isHouseholdDevicesExpanded = false;
+let newTaskHeroIds = [];
+let activeTaskFilterHeroId = 'all';
 export function setActiveAdminTab(tab) {
-  activeAdminTab = tab;
+  const mapped = LEGACY_TAB_MAP[tab];
+  if (mapped) {
+    activeAdminDomain = mapped.domain;
+    activeAdminTab = mapped.subTab;
+  } else {
+    activeAdminDomain = 'inbox';
+    activeAdminTab = 'approvals';
+  }
+}
+
+function formatTaskHeroLabel(hero) {
+  const name = String(hero?.name || 'Hero').trim() || 'Hero';
+  const ageNum = Number(hero?.age);
+  return Number.isFinite(ageNum) && ageNum > 0 ? `${name} (${ageNum})` : name;
+}
+
+function isCalendarSyncedTask(task) {
+  return Boolean(task && (task.calendarShowOn || task.fromCalendar || String(task.id || '').startsWith('cal_')));
+}
+
+function computeNextTaskHeroSelection(currentIds, clickedHeroId, allHeroIds) {
+  if (clickedHeroId === 'all') return [];
+  const validSet = new Set(allHeroIds);
+  const current = (Array.isArray(currentIds) ? currentIds : []).filter((id) => validSet.has(id));
+  const isAll = current.length === 0 || (allHeroIds.length > 0 && current.length >= allHeroIds.length);
+  if (isAll) {
+    if (allHeroIds.length <= 1) return [];
+    return validSet.has(clickedHeroId) ? [clickedHeroId] : [];
+  }
+  if (current.includes(clickedHeroId)) {
+    const next = current.filter((id) => id !== clickedHeroId);
+    return next.length === 0 ? [] : next;
+  }
+  if (!validSet.has(clickedHeroId)) return current;
+  const next = [...current, clickedHeroId];
+  return allHeroIds.length > 0 && next.length >= allHeroIds.length ? [] : next;
 }
 
 // Every unlock of the Parent Panel opens on the Action Inbox.
 if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
-  window.addEventListener('parent-panel-unlocked', () => { activeAdminTab = 'approvals'; });
+  window.addEventListener('parent-panel-unlocked', () => {
+    setActiveAdminTab('approvals');
+    newTaskHeroIds = [];
+    activeTaskFilterHeroId = 'all';
+  });
 }
 
-const ADMIN_NAV_GROUPS = [
-  { id: 'home', label: 'Home & Inbox', icon: 'home', tabIds: ['approvals', 'screentime'] },
-  { id: 'family', label: 'Family & Kids', icon: 'groups', tabIds: ['kids', 'meals', 'reports'] },
-  { id: 'chores', label: 'Chores & Rewards', icon: 'check_circle', tabIds: ['tasks', 'rewards', 'pricing', 'studio'] },
-  { id: 'controls', label: 'Controls & AI', icon: 'tune', tabIds: ['settings', 'story', 'analytics'] }
-];
-
-function getActiveAdminGroupId(tabId) {
-  const found = ADMIN_NAV_GROUPS.find((g) => g.tabIds.includes(tabId));
-  return found ? found.id : 'home';
+// Resolve ParentStudioView synchronously ONLY in Node.js unit tests that call legacy setActiveAdminTab('studio')
+// or setStudioCategoryForTest(). Never statically imported so opening Parent Portal does not download 3D Studio.
+function getLoadedStudioModule() {
+  try {
+    const nodeMod = globalThis.process?.getBuiltinModule?.('node:module');
+    if (nodeMod && typeof nodeMod.createRequire === 'function') {
+      return nodeMod.createRequire(import.meta.url)('./ParentStudioView.js');
+    }
+  } catch { /* browser environment: studio loads lazily via viewRegistry */ }
+  return null;
 }
 
-// Confirmation text that never claims the cloud has a change it didn't get.
-/**
- * Delivery fields shared by every Studio item type whose store publish method
- * supports delivery (weapon, gear, furniture): how the item reaches the kid,
- * which kid, and the habit streak that unlocks a bounty.
- */
-/** Test hook: jump the Studio to a category without clicking. */
+function renderLegacyStudioCompat() {
+  const mod = getLoadedStudioModule();
+  if (mod && typeof mod.renderParentStudioContent === 'function') {
+    return mod.renderParentStudioContent();
+  }
+  return '';
+}
+
+/** Test hook: jump the Studio to a category without clicking (delegates to lazy ParentStudioView). */
 export function setStudioCategoryForTest(category) {
-  studioActiveCategory = category;
+  const mod = getLoadedStudioModule();
+  if (mod && typeof mod.setStudioCategoryForTest === 'function') {
+    mod.setStudioCategoryForTest(category);
+  }
 }
 
 export function studioDeliveryFields() {
-  const deliveryMethod = ['instant_gift', 'hero_shop', 'habit_bounty'].includes(studioDeliveryMethod)
-    ? studioDeliveryMethod
-    : 'instant_gift';
+  const mod = getLoadedStudioModule();
+  if (mod && typeof mod.studioDeliveryFields === 'function') {
+    return mod.studioDeliveryFields();
+  }
   return {
-    deliveryMethod,
-    targetChildProfile: studioTargetChildProfile || 'all',
-    bountyRequirement: {
-      habitId: studioBountyHabitId || 'brush_teeth',
-      targetStreakDays: Number(studioBountyStreakDays) || 3
-    }
+    deliveryMethod: 'instant_gift',
+    targetChildProfile: 'all',
+    bountyRequirement: { habitId: 'brush_teeth', targetStreakDays: 3 }
   };
 }
 
@@ -145,18 +281,142 @@ export function savedLabel() {
 }
 
 // Show a short confirmation in an element looked up after any re-render.
-function flashFeedback(id, text, { error = false, ms = 3500 } = {}) {
+// Pauses auto-hide on focus or hover, respects household timerMode, and offers a manual Dismiss button.
+export function flashFeedback(id, text, { error = false, ms = 3500 } = {}) {
   announceStatus(text, { politeness: error ? 'assertive' : 'polite' });
   const el = document.getElementById(id);
   if (!el) return;
-  el.textContent = text;
+
+  if (typeof el._flashCleanup === 'function') {
+    el._flashCleanup();
+  }
+  clearTimeout(el._flashTimer);
+  el._flashTimer = null;
+
+  const timerMode = store.getTimerMode?.() || store.getParentSetting?.('timerMode') || 'standard';
+  let isHovered = false;
+  let isFocused = false;
+  let timer = null;
+
+  const dismiss = () => {
+    if (typeof el._flashCleanup === 'function') {
+      el._flashCleanup();
+    }
+    if (el.isConnected !== false && el.classList) {
+      el.classList.add('hidden');
+    }
+  };
+
+  if (typeof document !== 'undefined' && typeof document.createElement === 'function' && typeof el.appendChild === 'function') {
+    el.textContent = '';
+    const msgSpan = document.createElement('span');
+    msgSpan.textContent = text;
+    el.appendChild(msgSpan);
+
+    const dismissBtn = document.createElement('button');
+    dismissBtn.type = 'button';
+    dismissBtn.setAttribute('data-flash-dismiss', '1');
+    dismissBtn.setAttribute('aria-label', 'Dismiss message');
+    dismissBtn.className = 'ml-2 inline-flex items-center justify-center min-h-[44px] min-w-[44px] px-2.5 py-1 rounded-xl border border-current/30 text-xs font-headline font-black hover:bg-white/10 focus-visible:ring-2 focus-visible:ring-tertiary cursor-pointer';
+    dismissBtn.textContent = 'Dismiss';
+    dismissBtn.addEventListener('click', (e) => {
+      e?.preventDefault?.();
+      e?.stopPropagation?.();
+      dismiss();
+    });
+    el.appendChild(dismissBtn);
+  } else {
+    el.textContent = text;
+  }
+
   el.classList.remove('hidden', 'text-primary', 'text-error');
   el.classList.add(error ? 'text-error' : 'text-primary');
-  clearTimeout(el._flashTimer);
-  el._flashTimer = setTimeout(() => { if (el.isConnected) el.classList.add('hidden'); }, ms);
+
+  const onMouseEnter = () => {
+    isHovered = true;
+    timer?.pause();
+  };
+  const onMouseLeave = () => {
+    isHovered = false;
+    if (!isFocused) timer?.resume();
+  };
+  const onFocusIn = () => {
+    isFocused = true;
+    timer?.pause();
+  };
+  const onFocusOut = () => {
+    isFocused = false;
+    if (!isHovered) timer?.resume();
+  };
+
+  if (typeof el.addEventListener === 'function') {
+    el.addEventListener('mouseenter', onMouseEnter);
+    el.addEventListener('mouseleave', onMouseLeave);
+    el.addEventListener('focusin', onFocusIn);
+    el.addEventListener('focusout', onFocusOut);
+  }
+
+  timer = createAdjustableTimer({
+    durationMs: ms,
+    timerMode,
+    warnAtMs: 0,
+    tickMs: Math.min(1000, Math.max(100, ms)),
+    onExpire: () => {
+      if (el.isConnected !== false) {
+        dismiss();
+      }
+    }
+  });
+  timer.start();
+  el._flashTimer = timer;
+  el._flashCleanup = () => {
+    if (timer) {
+      timer.cancel();
+      timer = null;
+    }
+    el._flashTimer = null;
+    if (typeof el.removeEventListener === 'function') {
+      el.removeEventListener('mouseenter', onMouseEnter);
+      el.removeEventListener('mouseleave', onMouseLeave);
+      el.removeEventListener('focusin', onFocusIn);
+      el.removeEventListener('focusout', onFocusOut);
+    }
+    el._flashCleanup = null;
+  };
 }
 
 let isAddKidModalOpen = false;
+let addKidNameDraft = '';
+let addKidRoleDraft = 'Dragon Explorer';
+let addKidCoinsDraft = '50';
+let addKidPointsDraft = '0';
+let addKidPersonalizationDraft = createDefaultAddKidPersonalizationDraft();
+
+function createDefaultAddKidPersonalizationDraft() {
+  return {
+    gameDifficulty: 'medium',
+    readingLevel: mapDifficultyToReadingLevel('medium'),
+    readingLevelCustomized: false,
+    focusHabits: [...DEFAULT_STARTER_FOCUS_HABITS],
+    interests: [],
+    showCustomInterestInput: false,
+    customInterestDraft: ''
+  };
+}
+
+function resetAddKidDrafts() {
+  addKidNameDraft = '';
+  addKidRoleDraft = 'Dragon Explorer';
+  addKidCoinsDraft = '50';
+  addKidPointsDraft = '0';
+  selectedAvatarUrl = KID_AVATARS[0].url;
+  addKidPersonalizationDraft = createDefaultAddKidPersonalizationDraft();
+}
+
+export function openAddKidModalForTest() {
+  isAddKidModalOpen = true;
+  resetAddKidDrafts();
+}
 let isAddParentModalOpen = false;
 let addParentSubmitting = false;
 let addParentError = '';
@@ -188,6 +448,29 @@ let isNewHouseholdModalOpen = false;
 let selectedAvatarUrl = KID_AVATARS[0].url;
 let activeParentInsights = null;
 let isLoadingInsights = false;
+let parentInsightsError = null;
+const rewardRateErrors = new Map();
+const rewardRateSaving = new Set();
+
+export function resetParentAnalyticsErrorStateForTest() {
+  activeParentInsights = null;
+  isLoadingInsights = false;
+  parentInsightsError = null;
+  analyticsChatMessages = [];
+  isAssistantStreaming = false;
+  rewardRateErrors.clear();
+  rewardRateSaving.clear();
+}
+
+export function getParentInsightsStateForTest() {
+  return {
+    activeParentInsights,
+    isLoadingInsights,
+    parentInsightsError,
+    analyticsChatMessages: analyticsChatMessages.slice(),
+    isAssistantStreaming
+  };
+}
 let enrolledPasskeys = [];
 let enrolledPasskeysLoadedForCode = null;
 let enrolledPasskeysLoading = false;
@@ -223,125 +506,6 @@ async function _refreshEnrolledPasskeys(householdCode, { force = false } = {}) {
   }
 }
 
-// The six companion archetypes the Studio can craft (module scope: the render and the click handlers both use it).
-const STUDIO_PET_THEMES = [
-  { key: 'dino', label: '🦖 Emerald Rex', archetype: 'dino', color: '#2ecc71', desc: 'Armored plates & tough habit resilience' },
-  { key: 'dragon', label: '🔥 Ember Drake', archetype: 'dragon', color: '#f39c12', desc: 'Miniature wings & +25% expedition fuel' },
-  { key: 'beast', label: '🐻 Barnaby Pup', archetype: 'beast', color: '#ffb961', desc: 'Super soft ears & high treat joy' },
-  { key: 'aquatic', label: '🌊 Hydro Turtle', archetype: 'aquatic', color: '#00d2d3', desc: 'Glowing shell & long Pearly Gleam' },
-  { key: 'robot', label: '🤖 Byte Bot', archetype: 'robot', color: '#48dbfb', desc: 'LED visor & +30% Colosseum assist' },
-  { key: 'mystic', label: '✨ Stella Fawn', archetype: 'mystic', color: '#2ecc71', desc: 'Starlight horns & +1 daily spark' }
-];
-const STUDIO_PET_SYNERGIES = [
-  { key: 'dental', label: '🪥 Brush Teeth' },
-  { key: 'bedtime', label: '🌙 Bedtime' },
-  { key: 'chores', label: '🧹 Chores' },
-  { key: 'nutrition', label: '🥦 Healthy Eating' },
-  { key: 'reading', label: '📚 Reading' }
-];
-const STUDIO_WEAPON_SPARKS = {
-  plasma_saber: { archetype: 'laser_sword', color: '#06b6d4', name: 'Star-Plasma Saber', desc: 'Glowing plasma blade with +30% attack power', percent: 30, price: 200 },
-  hydro_blaster: { archetype: 'blaster', color: '#3b82f6', name: 'Hydro-Bubble Blaster', desc: 'High-pressure water pulse that blasts plaque', percent: 25, price: 175 },
-  phoenix_wand: { archetype: 'laser_sword', color: '#f97316', name: 'Phoenix Ember Wand', desc: 'Fiery sparks that burn away sugar barriers', percent: 30, price: 225 },
-  sonic_cleanser: { archetype: 'shield_blaster', color: '#10b981', name: 'Sonic Tooth Cannon', desc: 'Ultrasonic soundwaves for maximum enamel defense', percent: 35, price: 250 },
-  starlight_hammer: { archetype: 'hammer', color: '#fbbf24', name: 'Starlight Titan Hammer', desc: 'Heavy starlight mallet delivering critical smashes', percent: 40, price: 275 }
-};
-const STUDIO_STAGE_LABELS = {
-  weapon: 'Battle Arena', gear: 'Companion Catwalk', furniture: 'HQ Stage', toy: 'Playstage',
-  food: 'Kitchen Stage', boss: 'AR Colosseum', pet: 'Egg Nest', world_stash: 'Island Map'
-};
-
-// Multi-Category 3D Studio & AI Crafting State
-let studioActiveCategory = 'gear'; // 'gear', 'furniture', 'toy', 'boss'
-let studioViewportMode = 'canvas'; // 'canvas', 'spline'
-let studioActiveSplineUrl = '';
-let studioSelectedPetId = '1';
-let studioSelectedSocket = 'head';
-let studioSelectedTheme = 'cyber';
-let studioSelectedDye = '#06b6d4';
-let studioItemName = 'Cyber Sentinel Visor';
-let studioItemDesc = 'High-tech neon holographic HUD visor glowing with electric power!';
-let studioItemArchetype = 'visor';
-let studioItemAura = 'electric';
-let studioStatType = 'damage_boost';
-let studioStatPercent = 25;
-let studioItemPrice = 150;
-let studioPetVoiceLine = 'Zap! Ready for hyper-speed hero adventures!';
-let studioCraftedBy = 'Mom & Dad';
-
-// Furniture State
-let studioFurnitureType = 'bed';
-let studioFurnitureZone = 'bedroom';
-let studioFurnitureComfort = 25;
-
-// Toy State
-let studioToyType = 'trampoline';
-let studioToyStat = 'joy';
-let studioToyAmount = 30;
-
-// Food State
-let studioFoodTheme = 'orchard';
-let studioFoodHungerFill = 35;
-let studioFoodEnergyFill = 20;
-let studioFoodJoyBoost = 20;
-let studioFoodQuantity = 3;
-
-// 3D Pet Companion State
-let studioPetArchetype = 'dragon'; // 'dino', 'dragon', 'beast', 'aquatic', 'robot', 'mystic'
-let studioPetSynergy = 'dental';
-let studioPetCheer = 'Whoosh! Sparkling clean smiles power up my flames!';
-let studioPetSleep = 'Curling my tail into a warm sleep ball...';
-
-// AR Boss State
-let studioBossDomain = 'dental';
-let studioBossHp = 250;
-let studioBossCoins = 60;
-let studioBossBattleDuration = 120; // 60s Toddler, 120s Standard, 180s Master
-let studioBossAttackType = 'caramel_bomb'; // 'caramel_bomb', 'plaque_slime', 'acid_shard', 'sticky_taffy'
-let studioBossFocusQuadrant = 'all'; // 'all', 'upper', 'lower'
-let studioBossTaunt = 'You cannot defeat the Plaque Monster!';
-let studioBossRally = 'Heroes, brush thoroughly to break its shield!';
-
-let isStudioGenerating = false;
-let studioPromptText = ''; // the AI prompt box (kept separate from the item name)
-let studioGenStatus = 'idle'; // 'idle' | 'writing' | 'painting'
-let studioGenerateError = '';
-let studioGeneratedImage = null; // raster picture from the AI (shrunk and saved on Publish)
-let studioArtHistory = []; // earlier versions of the picture, for Undo after Change it / Remove background
-let studioArtHasAlpha = false; // the picture has a see-through background (keep it see-through when saving)
-let studioEditText = '';
-let studioArtBusy = ''; // '' | 'edit' | 'cutout'
-let studioArtMessage = '';
-let studioImageFeatures = null; // null = not asked yet, [] = Worker too old, else e.g. ['edit','cutout']
-let studioIsPublishing = false;
-let studioPublishFeedback = ''; // shown under the Publish button after a successful publish
-let studioModelChosen = false; // a real 3D model was picked on purpose (carousel, search or mesh), not just the preview sample
-let studioModelSource = '';
-let studioModelCredit = null;
-let studioLighting = 'studio'; // 'studio' | 'sunny' | 'cozy' | 'forest'
-let studioModelTint = ''; // hex picked with the dye swatches for a real 3D model
-let studioConceptFlash = false;
-let studioActiveModelUrl = resolvePublicAssetUrl('models/kenney/space/rover.glb'); // bundled preview sample, works offline
-let studioActiveAnimations = null; // { idle, walk, cheer } of the picked model, when it is animated
-let studioActive3DAssetId = 'gear_cyber_visor';
-let studioDeliveryMethod = 'instant_gift'; // 'instant_gift', 'hero_shop', 'habit_bounty'
-let studioTargetChildProfile = 'all';
-let studioBountyHabitId = 'brush_teeth';
-let studioBountyStreakDays = 3;
-let isRecordingVoice = false;
-let studioUploadedImageBase64 = null;
-let isChildEyePreviewOpen = false;
-let studioSpeechRecognition = null;
-
-// World Stash & 3D Landmark Studio State
-let studioWorldStashMode = 'landmark'; // 'landmark', 'mystery_stash'
-let studioLandmarkArchetype = 'fort'; // 'fort', 'lighthouse', 'observatory', 'fossil_dig', 'launchpad', 'crystal_tree', 'hearth_cabin'
-let studioLandmarkPreset = 'meadow_hillside'; // Preset from BIOME_PLACEMENT_PRESETS
-let studioLandmarkCoins = 40;
-let studioLandmarkSparks = 15;
-
-let activeStudioCanvasInstance = null;
-let activeStudioAnimFrame = null;
 
 
 // Screen Time & Privileges Bank State
@@ -447,130 +611,117 @@ export function renderParentPortalView() {
   const logs = state.taskLedgerLogs;
   const completionLogs = state.taskCompletionLogs || [];
 
-  const tabs = [
-    { id: 'approvals', label: 'Action Inbox', icon: 'inbox', count: pending.length },
-    { id: 'screentime', label: 'Screen Time Bank', icon: 'schedule', count: 0 },
-    { id: 'reports', label: 'AI Growth Reports', icon: 'psychology', count: 0 },
-    { id: 'kids', label: 'Kids & Household', icon: 'diversity_1', count: heroes.length },
-    { id: 'tasks', label: 'Tasks & Routines', icon: 'checklist', count: 0 },
-    { id: 'rewards', label: 'Real-Life Rewards', icon: 'card_giftcard', count: 0 },
-    { id: 'pricing', label: 'Pricing Editor', icon: 'payments', count: 0 },
-    { id: 'studio', label: '3D Studio & AI Crafting', icon: 'auto_awesome', count: 0 },
-    { id: 'analytics', label: 'Analytics & Ledger', icon: 'monitoring', count: 0 },
-    { id: 'story', label: 'Story Controls', icon: 'auto_stories', count: storyLooksToRedraw(heroes).length },
-    { id: 'meals', label: 'Meal Planner', icon: 'restaurant', count: 0 },
-    { id: 'settings', label: 'Safety & Sliders', icon: 'tune', count: 0 }
+  const storyRedrawCount = storyLooksToRedraw(heroes).length;
+  const domains = [
+    { id: 'inbox', defaultSubTab: 'approvals', label: 'Inbox', icon: 'inbox', count: pending.length },
+    { id: 'family', defaultSubTab: 'kids', label: 'Family & Habits', icon: 'diversity_1', count: heroes.length },
+    { id: 'rewards', defaultSubTab: 'rewards', label: 'Rewards & Shop', icon: 'card_giftcard', count: 0 },
+    { id: 'safety', defaultSubTab: 'screentime', label: 'Safety & Screen Time', icon: 'shield', count: storyRedrawCount },
+    { id: 'insights', defaultSubTab: 'analytics', label: 'Insights', icon: 'monitoring', count: 0 }
   ];
 
-  const tabsById = Object.fromEntries(tabs.map((t) => [t.id, t]));
-  const activeGroupId = getActiveAdminGroupId(activeAdminTab);
-  const activeGroup = ADMIN_NAV_GROUPS.find((g) => g.id === activeGroupId) || ADMIN_NAV_GROUPS[0];
-  const activeGroupTabs = activeGroup.tabIds.map((id) => tabsById[id]).filter(Boolean);
+  const domainSubTabs = {
+    family: [
+      { id: 'kids', label: 'Kids & Household', icon: 'diversity_1', count: heroes.length },
+      { id: 'tasks', label: 'Tasks & Routines', icon: 'checklist', count: 0 },
+      { id: 'meals', label: 'Meal Planner', icon: 'restaurant', count: 0 }
+    ],
+    safety: [
+      { id: 'screentime', label: 'Screen Time & Bedtime', icon: 'schedule', count: 0 },
+      { id: 'settings', label: 'Safety, Rex & Troubleshooting', icon: 'tune', count: 0 },
+      { id: 'story', label: 'Story Controls', icon: 'auto_stories', count: storyLooksToRedraw(heroes).length }
+    ],
+    insights: [
+      { id: 'analytics', label: 'Analytics & Ledger', icon: 'monitoring', count: 0 },
+      { id: 'reports', label: 'AI Growth Reports', icon: 'psychology', count: 0 }
+    ]
+  };
+  const currentSubTabs = domainSubTabs[activeAdminDomain] || [];
   const isPinConfigured = Boolean(settings?.pinConfigured);
   const showQuickSetup = pending.length === 0 && (!isPinConfigured || heroes.length <= 1);
   const setupStepCount = (!isPinConfigured ? 1 : 0) + (heroes.length <= 1 ? 1 : 0) + 1;
 
   return `
-    <div class="max-w-5xl mx-auto px-4 pt-4 pb-32 flex flex-col gap-4 animate-fade-in">
+    <div class="max-w-6xl mx-auto px-4 pt-4 pb-32 flex flex-col gap-6 animate-fade-in">
       
       <!-- Top Title & Navigation -->
-      <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 border-b-2 border-surface-container-highest pb-3">
-        <div class="flex items-center gap-3">
-          <div class="w-12 h-12 rounded-2xl bg-secondary text-on-secondary flex items-center justify-center text-2xl shadow-md shrink-0">
-            <span class="material-symbols-outlined" style="font-variation-settings: 'FILL' 1;">shield_person</span>
+      <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 border-b-2 border-surface-container-highest pb-3 w-full min-w-0">
+        <div class="flex items-center gap-3 w-full min-w-0 sm:flex-1">
+          <div class="w-12 h-12 rounded-full bg-secondary text-on-secondary flex items-center justify-center text-2xl shadow-md shrink-0">
+            ${renderIcon('shield_person', { filled: true })}
           </div>
-          <div class="min-w-0">
-            <h1 class="font-headline text-2xl sm:text-3xl font-black text-secondary leading-tight">Parent Admin Portal</h1>
+          <div class="min-w-0 flex-1 reflow-shrink">
+            <h1 class="font-headline text-2xl sm:text-3xl font-black text-secondary leading-tight break-words">Parent Admin Portal</h1>
             <p class="text-xs text-on-surface-variant font-bold truncate">Household: ${escapeHtml(state.household.name)} • Code: ${escapeHtml(state.household.syncCode || 'not linked yet')}</p>
           </div>
         </div>
 
-        <!-- Lock & Return to Kids Button -->
-        <div class="flex items-center gap-2">
-          <button id="admin-lock-exit-btn" class="bg-error/20 hover:bg-error/30 text-error border-2 border-error/40 font-headline text-xs font-black px-4 py-2 rounded-xl flex items-center gap-1.5 chunky-btn-sm active:scale-95 shadow-xs min-h-[44px]" title="Lock Parent Dashboard and return to Kid Mode">
-            <span class="material-symbols-outlined text-base">lock</span>
-            <span>Lock & Exit to Kids</span>
+        <!-- Header Action Buttons -->
+        <div class="flex items-center gap-2.5 flex-wrap">
+          <button id="admin-open-studio-header-btn" type="button" class="bg-surface-container hover:bg-surface-bright text-inverse-surface border border-surface-container-highest font-headline text-xs font-black px-4 py-2.5 rounded-full flex items-center gap-1.5 active:scale-95 shadow-xs min-h-[44px] transition-colors">
+            ${renderIcon('auto_awesome', { className: 'text-base text-secondary' })}
+            <span>Open 3D Studio</span>
+          </button>
+          <button id="admin-lock-exit-btn" type="button" class="bg-error/20 hover:bg-error/30 text-error border-2 border-error/40 font-headline text-xs font-black px-5 py-2.5 rounded-full flex items-center gap-1.5 chunky-btn-sm active:scale-95 shadow-xs min-h-[44px]" title="Lock Parent Dashboard and return to Kid Mode">
+            ${renderIcon('lock', { className: 'text-base' })}
+            <span>Lock &amp; Exit to Kids</span>
           </button>
         </div>
       </div>
 
-      <!-- Compact Expandable Currency & Approval Rules Bar -->
-      <div class="bg-surface-container/70 border border-secondary-container/60 rounded-2xl overflow-hidden text-xs">
-        <button id="admin-currency-rules-toggle" type="button" aria-expanded="${isCurrencyRulesExpanded ? 'true' : 'false'}" class="w-full px-3.5 py-2.5 min-h-[44px] flex items-center justify-between gap-2 text-left hover:bg-surface-bright/40 transition-colors">
-          <span class="font-headline font-black text-secondary flex items-center gap-2 min-w-0">
-            <span class="material-symbols-outlined text-base shrink-0">account_balance_wallet</span>
-            <span class="truncate">Currency &amp; Approval Rules</span>
-          </span>
-          <span class="flex items-center gap-2 shrink-0">
-            ${pending.length > 0 ? `<span class="bg-secondary/15 text-secondary px-2 py-0.5 rounded-lg font-black text-[10px] border border-secondary/30">${pending.length} Pending</span>` : ''}
-            <span class="material-symbols-outlined text-base text-on-surface-variant transition-transform duration-200 ${isCurrencyRulesExpanded ? 'rotate-180' : ''}">expand_more</span>
-          </span>
-        </button>
-        ${
-          isCurrencyRulesExpanded
-            ? `
-          <div class="px-3.5 pb-3 pt-1 border-t border-surface-container-highest/60 text-on-surface-variant font-medium space-y-1">
-            <p><strong class="text-inverse-surface">Tokens (🪙):</strong> Auto-issued immediately to kids for digital gear.</p>
-            <p><strong class="text-inverse-surface">Points (⭐):</strong> Placed in this Action Inbox and <em>ONLY</em> credited upon parent approval (${pending.length} pending).</p>
-          </div>
-        `
-            : ''
-        }
-      </div>
-
-      <!-- Grouped Admin Navigation (2x2 mobile grid + wrapping ARIA tablist sub-section pills) -->
-      <div class="flex flex-col gap-2.5 w-full">
-        <div role="group" aria-label="Parent Portal categories" class="grid grid-cols-2 sm:grid-cols-4 gap-2 w-full">
-          ${ADMIN_NAV_GROUPS.map((group) => {
-            const isGroupActive = group.id === activeGroupId;
-            const groupBadge = group.tabIds.reduce((sum, id) => {
-              if (id === 'kids') return sum;
-              return sum + (tabsById[id]?.count || 0);
-            }, 0);
+      <!-- Five-Domain Navigation Bar (fits on one row at 1280px desktop without horizontal scrolling) -->
+      <nav id="admin-tab-bar" aria-label="Parent Portal Sections" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+        ${domains
+          .map((domain) => {
+            const isDomainActive = activeAdminDomain === domain.id && activeAdminTab !== 'studio';
             return `
-              <button data-admin-group="${group.id}" type="button" aria-pressed="${isGroupActive ? 'true' : 'false'}" class="admin-group-btn min-h-[44px] px-3 py-2.5 rounded-2xl font-headline text-xs font-black flex items-center justify-center gap-1.5 transition-all active:scale-95 min-w-0 ${
-                isGroupActive
-                  ? 'bg-secondary text-on-secondary chunky-btn-sm border-secondary-container shadow-xs'
-                  : 'bg-surface-container hover:bg-surface-bright text-on-surface-variant border border-surface-container-highest'
-              }">
-                <span class="material-symbols-outlined text-base shrink-0">${group.icon}</span>
-                <span class="truncate">${group.label}</span>
-                ${groupBadge > 0 ? `<span class="bg-error text-on-error text-[10px] font-black px-1.5 py-0.2 rounded-full shrink-0">${groupBadge}</span>` : ''}
-              </button>
-            `;
-          }).join('')}
-        </div>
-
-        ${renderTabList({
-          id: 'admin-tab-bar',
-          ariaLabel: 'Parent Portal sections',
-          className: 'flex flex-wrap items-center gap-2 w-full',
-          items: activeGroupTabs.map((tab) => {
-            const isTabActive = activeAdminTab === tab.id;
-            const pillLabel = tab.id === 'approvals' ? `${tab.label} (${pending.length})` : tab.label;
-            return {
-              id: `admin-tab-${tab.id}`,
-              controls: `admin-tabpanel-${tab.id}`,
-              selected: isTabActive,
-              dataAttrs: { 'data-admin-tab': tab.id },
-              className: `admin-tab-btn flex-1 sm:flex-none min-w-[130px] px-3.5 py-2 rounded-full font-headline text-xs font-black flex items-center justify-center gap-1.5 transition-all min-h-[40px] ${
-                isTabActive
-                  ? 'bg-secondary/15 text-secondary border-2 border-secondary/60 shadow-xs'
-                  : 'bg-surface-container hover:bg-surface-bright text-on-surface-variant border border-surface-container-highest'
-              }`,
-              content: `
-                <span class="material-symbols-outlined text-sm shrink-0">${tab.icon}</span>
-                <span class="truncate">${pillLabel}</span>
-                ${tab.id !== 'approvals' && tab.count > 0 ? `<span class="bg-error text-on-error text-[10px] font-black px-1.5 py-0.2 rounded-full shrink-0">${tab.count}</span>` : ''}
-              `
-            };
+            <button id="admin-domain-${domain.id}" type="button" data-admin-domain="${domain.id}" data-admin-tab="${domain.defaultSubTab}" ${isDomainActive ? 'aria-current="page"' : ''} class="admin-tab-btn px-4 py-2.5 rounded-full font-headline text-xs font-black flex items-center justify-center gap-2 whitespace-nowrap transition-all min-h-[44px] ${
+              isDomainActive
+                ? 'bg-secondary text-on-secondary chunky-btn-sm border-secondary-container shadow-sm'
+                : 'bg-surface-container hover:bg-surface-bright text-on-surface-variant border border-surface-container-highest'
+            }">
+              ${renderIcon(domain.icon, { className: 'text-base shrink-0' })}
+              <span>${domain.label}</span>
+              ${domain.count > 0 ? `<span class="bg-error text-on-error text-[10px] font-black px-1.5 py-0.2 rounded-full">${domain.count}</span>` : ''}
+            </button>
+          `;
           })
-        })}
-      </div>
+          .join('')}
+      </nav>
 
-      <div id="admin-tabpanel-${escapeHtml(activeAdminTab)}" role="tabpanel" aria-labelledby="admin-tab-${escapeHtml(activeAdminTab)}">
+      <!-- Inline Sub-Navigation Pills for Multi-Panel Domains -->
+      ${
+        currentSubTabs.length > 0 && activeAdminTab !== 'studio'
+          ? renderTabList({
+              id: 'admin-subtab-bar',
+              ariaLabel: 'Section sub-navigation',
+              className: 'flex flex-wrap items-center gap-2 -mt-2',
+              items: currentSubTabs.map((sub) => {
+                const isSubActive = activeAdminTab === sub.id;
+                return {
+                  id: `admin-tab-${sub.id}`,
+                  controls: `admin-tabpanel-${sub.id}`,
+                  selected: isSubActive,
+                  dataAttrs: { 'data-admin-subtab': sub.id },
+                  className: `admin-subtab-btn px-3.5 py-2 rounded-xl font-headline text-xs font-black flex items-center gap-1.5 transition-all min-h-[40px] ${
+                    isSubActive
+                      ? 'bg-secondary/20 text-secondary border-2 border-secondary/50 shadow-xs'
+                      : 'bg-surface-container-high/60 hover:bg-surface-bright text-on-surface-variant border border-surface-container-highest'
+                  }`,
+                  content: `
+                    ${renderIcon(sub.icon, { className: 'text-sm' })}
+                    <span>${sub.label}</span>
+                    ${sub.count > 0 ? `<span class="bg-error text-on-error text-[10px] font-black px-1.5 py-0.2 rounded-full">${sub.count}</span>` : ''}
+                  `
+                };
+              })
+            })
+          : ''
+      }
 
-      <!-- TAB 1: Approval Queue & Action Inbox -->
+      <div id="admin-tabpanel-${escapeHtml(activeAdminTab)}" role="tabpanel" aria-labelledby="${currentSubTabs.length > 0 && activeAdminTab !== 'studio' ? `admin-tab-${escapeHtml(activeAdminTab)}` : `admin-domain-${escapeHtml(activeAdminDomain)}`}">
+
+      <!-- DOMAIN 1: Inbox (Pending Sign-off Requests) -->
       ${
         activeAdminTab === 'approvals'
           ? `
@@ -623,52 +774,70 @@ export function renderParentPortalView() {
               : ''
           }
 
-          ${
-            pending.length === 0
-              ? `
-            <div class="bg-surface-container rounded-2xl px-4 py-3 border border-surface-container-highest flex items-center justify-between gap-3">
-              <div class="flex items-center gap-2.5 min-w-0">
-                <span class="w-7 h-7 rounded-full bg-primary/20 text-primary flex items-center justify-center shrink-0">
-                  <span class="material-symbols-outlined text-lg">check_circle</span>
-                </span>
-                <div class="min-w-0">
-                  <h3 class="font-headline text-xs sm:text-sm font-black text-inverse-surface truncate">Inbox is Clear!</h3>
-                  <p class="text-[11px] text-on-surface-variant truncate">All completed chores and rewards are verified.</p>
-                </div>
-              </div>
-              <span class="text-[11px] font-bold text-on-surface-variant shrink-0">0 pending</span>
-            </div>
-            <div class="flex justify-end">
-              <button id="admin-clear-all-pending-empty-btn" class="bg-surface-container-high hover:bg-error/20 text-error font-headline text-[11px] font-black px-3 py-2 rounded-xl border border-error/30 active:scale-95 flex items-center gap-1.5 min-h-[40px]">
-                <span class="material-symbols-outlined text-sm">cleaning_services</span>
-                <span>Clear All Pending Button Notifications</span>
-              </button>
-            </div>
-          `
-              : `
           <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
             <div>
               <h2 class="font-headline text-lg font-black text-inverse-surface flex items-center gap-2">
-                <span class="material-symbols-outlined text-secondary">inbox</span>
+                ${renderIcon('inbox', { className: 'text-secondary' })}
                 Pending Sign-off Requests (${pending.length})
               </h2>
-              <span class="text-xs font-bold text-on-surface-variant">Review task submissions & rewards</span>
+              <span class="text-xs font-bold text-on-surface-variant">Review task submissions &amp; rewards</span>
             </div>
 
-            <!-- Quick Action Toolbar -->
-            <div class="flex items-center gap-2 w-full sm:w-auto flex-wrap">
-              <button id="admin-approve-all-btn" class="flex-1 sm:flex-none bg-primary text-on-primary font-headline text-xs font-black px-4 py-2.5 rounded-xl border border-primary-container chunky-btn-sm active:scale-95 shadow-xs flex items-center gap-1.5 hover:brightness-110 min-h-[44px]">
-                <span class="material-symbols-outlined text-base">done_all</span>
-                <span>Approve All (${pending.length})</span>
-              </button>
+            <!-- Inbox Toolbar: Approve All + Collapsible Currency Policy Tip -->
+            <div class="flex items-center gap-3 w-full sm:w-auto flex-wrap">
+              ${
+                pending.length > 0
+                  ? `
+                <button id="admin-approve-all-btn" type="button" class="flex-1 sm:flex-none bg-primary text-on-primary font-headline text-xs font-black px-4 py-2.5 rounded-xl border border-primary-container chunky-btn-sm active:scale-95 shadow-xs flex items-center gap-1.5 hover:brightness-110 min-h-[44px]">
+                  ${renderIcon('done_all', { className: 'text-base' })}
+                  <span>Approve All (${pending.length})</span>
+                </button>
+              `
+                  : ''
+              }
 
-              <button id="admin-clear-all-pending-btn" class="flex-1 sm:flex-none bg-surface-container-high hover:bg-error/20 text-error font-headline text-xs font-black px-4 py-2.5 rounded-xl border border-error/30 chunky-btn-sm active:scale-95 shadow-xs flex items-center gap-1.5 min-h-[44px]" title="Clear all pending parent approval notifications off buttons">
-                <span class="material-symbols-outlined text-base">cleaning_services</span>
-                <span>Clear All Pending Button Notifications</span>
+              <button id="inbox-currency-info-toggle" type="button" aria-expanded="${isCurrencyPolicyOpen ? 'true' : 'false'}" aria-controls="inbox-currency-info-panel" class="inline-flex items-center gap-1.5 text-xs font-bold text-on-surface-variant hover:text-secondary transition-colors py-2 min-h-[44px]">
+                ${renderIcon('info', { className: 'text-base' })}
+                <span>How ${COINS} &amp; Points work</span>
               </button>
             </div>
           </div>
 
+          <!-- Collapsible Currency Policy Tip (Inbox domain only) -->
+          ${
+            isCurrencyPolicyOpen
+              ? `
+            <div id="inbox-currency-info-panel" class="bg-surface-container/70 border border-secondary-container/50 rounded-2xl p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs animate-fade-in">
+              <div class="flex flex-col gap-1">
+                <span class="font-headline font-black text-secondary flex items-center gap-1">
+                  ${renderIcon('account_balance_wallet', { className: 'text-sm' })}
+                  Verified Currency &amp; Parent Approval System
+                </span>
+                <span class="text-on-surface-variant font-medium">
+                  <strong>${COINS} (🪙):</strong> Auto-issued immediately to kids for digital gear.<br/>
+                  <strong>Points (⭐):</strong> Placed in this Inbox and <em>ONLY</em> credited upon parent approval.
+                </span>
+              </div>
+              <span class="bg-secondary/15 text-secondary px-3 py-1.5 rounded-xl font-black text-[11px] border border-secondary/30 shrink-0">
+                ${pending.length} Pending Approval(s)
+              </span>
+            </div>
+          `
+              : ''
+          }
+
+          ${
+            pending.length === 0
+              ? `
+            <div class="bg-surface-container rounded-3xl px-6 py-16 text-center border-2 border-surface-container-highest card-shadow flex flex-col items-center justify-center gap-3">
+              <div class="w-10 h-10 rounded-full bg-primary flex items-center justify-center shadow-md">
+                ${renderIcon('check', { className: 'text-2xl text-on-primary' })}
+              </div>
+              <h3 class="font-headline text-lg font-black text-inverse-surface">Inbox is Clear!</h3>
+              <p class="text-xs text-on-surface-variant max-w-md">All completed chores have been verified and rewards signed off.</p>
+            </div>
+          `
+              : `
             <div class="grid grid-cols-1 gap-4">
               ${pending
                 .map((req) => {
@@ -682,7 +851,7 @@ export function renderParentPortalView() {
                   <div class="bg-surface-container rounded-3xl p-5 border-2 ${isTaskPointApproval ? 'border-tertiary-container/80' : 'border-secondary-container/80'} card-shadow flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
                     <div class="flex items-start gap-3.5 flex-1">
                       <div class="w-14 h-14 rounded-2xl ${isTaskPointApproval ? 'bg-tertiary-container/20 text-tertiary border-2 border-tertiary-container' : 'bg-secondary-container/20 text-secondary border-2 border-secondary-container'} flex items-center justify-center text-2xl shrink-0 mt-0.5">
-                        <span class="material-symbols-outlined">${isTaskPointApproval ? 'stars' : 'card_giftcard'}</span>
+                        ${renderIcon(isTaskPointApproval ? 'stars' : 'card_giftcard')}
                       </div>
                       <div class="flex flex-col flex-1">
                         <div class="flex items-center gap-2 flex-wrap">
@@ -693,7 +862,7 @@ export function renderParentPortalView() {
                           </span>
                           ${req.hasPhotoProof || req.photoUrl ? `
                             <span class="text-[9px] font-black px-2 py-0.2 rounded-md bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 flex items-center gap-1">
-                              <span class="material-symbols-outlined text-[11px]">photo_camera</span> Photo Proof
+                              ${renderIcon('photo_camera', { className: 'text-[11px]' })} Photo Proof
                             </span>
                           ` : ''}
                         </div>
@@ -702,7 +871,7 @@ export function renderParentPortalView() {
                         <div class="text-xs font-bold mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
                           ${
                             isTaskPointApproval
-                              ? `<span class="text-tertiary">⭐ Pending Approval: <strong>+${escapeHtml(pointsAmount)} Gold Points</strong></span> &nbsp;•&nbsp; <span class="text-amber-300 font-bold">+${escapeHtml(tokensAmount)} Tokens 🪙</span> &nbsp;•&nbsp; <span class="text-emerald-300 font-bold">+${escapeHtml(xpAmount)} XP</span> &nbsp;•&nbsp; <span class="text-sky-300 font-bold">+${escapeHtml(sparksAmount)} Sparks ⚡</span>`
+                              ? `<span class="text-tertiary">⭐ Pending Approval: <strong>+${escapeHtml(pointsAmount)} Gold Points</strong></span> &nbsp;•&nbsp; <span class="text-amber-300 font-bold">+${escapeHtml(tokensAmount)} ${COINS} 🪙</span> &nbsp;•&nbsp; <span class="text-emerald-300 font-bold">+${escapeHtml(xpAmount)} XP</span> &nbsp;•&nbsp; <span class="text-sky-300 font-bold">+${escapeHtml(sparksAmount)} Sparks ⚡</span>`
                               : `<span class="text-error">🎁 Redemption Cost: <strong>-${escapeHtml(req.costPoints)} Gold Points ⭐</strong></span>`
                           }
                         </div>
@@ -715,7 +884,7 @@ export function renderParentPortalView() {
                           <button type="button" class="btn-reset relative w-24 h-18 sm:w-28 sm:h-20 rounded-xl overflow-hidden border-2 border-primary/50 cursor-pointer hover:scale-105 active:scale-95 transition-transform shrink-0 shadow-xs admin-proof-thumb" data-full-img="${escapeHtml(safeImageUrl(req.photoUrl))}" title="Click to view full photo proof" aria-label="View full photo proof for ${escapeHtml(req.taskTitle || req.title || 'chore submission')}">
                             <img src="${escapeHtml(safeImageUrl(req.photoUrl))}" alt="Proof Thumbnail" class="w-full h-full object-cover" />
                             <div class="absolute inset-0 bg-black/25 hover:bg-transparent flex items-center justify-center transition-colors">
-                              <span class="material-symbols-outlined text-white text-base drop-shadow-sm">zoom_in</span>
+                              ${renderIcon('zoom_in', { className: 'text-white text-base drop-shadow-sm' })}
                             </div>
                           </button>
 
@@ -724,11 +893,11 @@ export function renderParentPortalView() {
                               ${
                                 req.aiConfidence
                                   ? `<span class="inline-flex items-center gap-1 bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 text-[10px] font-black px-2.5 py-0.5 rounded-full shadow-xs">
-                                      <span class="material-symbols-outlined text-xs">auto_awesome</span>
+                                      ${renderIcon('auto_awesome', { className: 'text-xs' })}
                                       ✨ AI Check: ${escapeHtml(req.aiConfidence)}% Confidence
                                     </span>`
                                   : `<span class="inline-flex items-center gap-1 bg-amber-500/20 text-amber-300 border border-amber-500/40 text-[10px] font-black px-2.5 py-0.5 rounded-full shadow-xs">
-                                      <span class="material-symbols-outlined text-xs">visibility</span>
+                                      ${renderIcon('visibility', { className: 'text-xs' })}
                                       👀 Manual Review Needed
                                     </span>`
                               }
@@ -780,7 +949,7 @@ export function renderParentPortalView() {
           <div class="bg-surface-container rounded-3xl p-5 sm:p-6 border-2 border-sky-500/40 card-shadow flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
             <div class="flex items-center gap-3.5">
               <div class="w-12 h-12 rounded-2xl bg-sky-500/20 text-sky-400 border border-sky-500/30 flex items-center justify-center text-2xl shadow-sm shrink-0">
-                <span class="material-symbols-outlined" style="font-variation-settings: 'FILL' 1;">schedule</span>
+                ${renderIcon('schedule', { filled: true })}
               </div>
               <div>
                 <h2 class="font-headline text-lg sm:text-xl font-black text-inverse-surface">Screen Time & Privileges Bank</h2>
@@ -790,7 +959,7 @@ export function renderParentPortalView() {
 
             <!-- Currency Exchange Rule Badge -->
             <div class="bg-sky-500/10 text-sky-300 border border-sky-500/30 px-3.5 py-1.5 rounded-xl text-xs font-black flex items-center gap-1.5 self-stretch sm:self-auto justify-center">
-              <span class="material-symbols-outlined text-sm">currency_exchange</span>
+              ${renderIcon('currency_exchange', { className: 'text-sm' })}
               <span>Rate guide: 1 Habit Point ⭐ = ${escapeHtml((selectedScreenTimeKidId === 'all' ? heroes[0] : heroes.find((h) => h.id === selectedScreenTimeKidId))?.screenTimeRate ?? 2)} min (grant minutes below)</span>
             </div>
           </div>
@@ -862,7 +1031,7 @@ export function renderParentPortalView() {
                         ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40 flex items-center gap-1'
                         : 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 flex items-center gap-1'
                     }">
-                      <span class="material-symbols-outlined text-xs">${isPaused ? 'pause_circle' : 'check_circle'}</span>
+                      ${renderIcon(isPaused ? 'pause_circle' : 'check_circle', { className: 'text-xs' })}
                       ${isPaused ? 'Locked / Paused' : 'Bank Active'}
                     </span>
                   </div>
@@ -899,11 +1068,11 @@ export function renderParentPortalView() {
                   <!-- Curfew & Conversion Rate Details -->
                   <div class="flex items-center justify-between text-xs font-bold text-on-surface-variant bg-surface-container-high/50 px-3.5 py-2 rounded-xl border border-surface-container-highest">
                     <span class="flex items-center gap-1">
-                      <span class="material-symbols-outlined text-sm text-amber-400">bedtime</span>
+                      ${renderIcon('bedtime', { className: 'text-sm text-amber-400' })}
                       Bedtime Curfew: <strong class="text-inverse-surface">${escapeHtml(curfew)}</strong>
                     </span>
                     <span class="flex items-center gap-1">
-                      <span class="material-symbols-outlined text-sm text-tertiary">star</span>
+                      ${renderIcon('star', { className: 'text-sm text-tertiary' })}
                       Rate: <strong class="text-inverse-surface">1 pt = ${escapeHtml(rate)} min</strong>
                     </span>
                   </div>
@@ -911,10 +1080,10 @@ export function renderParentPortalView() {
                   <!-- Quick 1-Tap Parental Actions -->
                   <div class="grid grid-cols-3 gap-2 pt-1 border-t border-surface-container-highest">
                     <button data-screentime-bonus="${escapeHtml(h.id)}" class="admin-screentime-bonus-btn bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 font-headline text-xs font-black py-2 rounded-xl border border-emerald-500/40 active:scale-95 flex items-center justify-center gap-1 shadow-xs" title="Add 15 bonus minutes">
-                      <span class="material-symbols-outlined text-sm">add_circle</span> +15m Bonus
+                      ${renderIcon('add_circle', { className: 'text-sm' })} +15m Bonus
                     </button>
                     <button data-screentime-deduct="${escapeHtml(h.id)}" class="admin-screentime-deduct-btn bg-error/15 hover:bg-error/25 text-error font-headline text-xs font-black py-2 rounded-xl border border-error/30 active:scale-95 flex items-center justify-center gap-1 shadow-xs" title="Deduct 15 minutes">
-                      <span class="material-symbols-outlined text-sm">remove_circle</span> -15m
+                      ${renderIcon('remove_circle', { className: 'text-sm' })} -15m
                     </button>
                     ${renderToggleButton({
                       pressed: Boolean(isPaused),
@@ -924,7 +1093,7 @@ export function renderParentPortalView() {
                       className: `admin-screentime-toggle-btn ${
                         isPaused ? 'bg-sky-500/20 text-sky-300 border-sky-500/40' : 'bg-amber-500/20 text-amber-300 border-amber-500/40'
                       } font-headline text-xs font-black py-2 rounded-xl border active:scale-95 flex items-center justify-center gap-1 shadow-xs`,
-                      content: `<span class="material-symbols-outlined text-sm">${isPaused ? 'play_arrow' : 'lock'}</span> ${isPaused ? 'Resume' : 'Pause'}`
+                      content: `${renderIcon(isPaused ? 'play_arrow' : 'lock', { className: 'text-sm' })} ${isPaused ? 'Resume' : 'Pause'}`
                     })}
                   </div>
                 </div>
@@ -955,18 +1124,18 @@ export function renderParentPortalView() {
           <div class="bg-surface-container rounded-3xl p-5 sm:p-6 border-2 border-secondary-container card-shadow flex flex-col gap-4">
             <div class="flex items-center justify-between border-b border-surface-container-highest pb-3">
               <div class="flex items-center gap-2">
-                <span class="material-symbols-outlined text-secondary text-2xl">tune</span>
+                ${renderIcon('tune', { className: 'text-secondary text-2xl' })}
                 <h3 class="font-headline text-base font-black text-inverse-surface">Screen Time Governance Settings</h3>
               </div>
               <span class="text-xs font-bold text-on-surface-variant">Applies to: ${selectedScreenTimeKidId === 'all' ? 'All Kids' : escapeHtml(heroes.find(h => h.id === selectedScreenTimeKidId)?.name || 'Selected Kid')}</span>
             </div>
             ${kidsDiffer ? `<p class="text-[11px] font-bold text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded-xl px-3 py-2">Kids have different settings. Showing ${escapeHtml(policyKid.name || 'the first kid')}'s. Saving applies these values to all kids.</p>` : ''}
 
-            <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <!-- Conversion Rate -->
               <div class="flex flex-col gap-1.5">
                 <label for="screentime-rate-select" class="text-xs font-black text-inverse-surface flex items-center gap-1">
-                  <span class="material-symbols-outlined text-sm text-tertiary">star</span>
+                  ${renderIcon('star', { className: 'text-sm text-tertiary' })}
                   Conversion Rate (Minutes per Point)
                 </label>
                 <select data-keep-draft="st-${escapeHtml(String(selectedScreenTimeKidId))}" id="screentime-rate-select" class="bg-surface-container-lowest border-2 border-surface-container-highest rounded-xl px-3 py-2.5 text-xs font-bold text-inverse-surface focus:border-primary">
@@ -977,32 +1146,69 @@ export function renderParentPortalView() {
               <!-- Daily Maximum Cap -->
               <div class="flex flex-col gap-1.5">
                 <label for="screentime-cap-select" class="text-xs font-black text-inverse-surface flex items-center gap-1">
-                  <span class="material-symbols-outlined text-sm text-sky-400">timer</span>
+                  ${renderIcon('timer', { className: 'text-sm text-sky-400' })}
                   Daily Maximum Cap
                 </label>
                 <select data-keep-draft="st-${escapeHtml(String(selectedScreenTimeKidId))}" id="screentime-cap-select" class="bg-surface-container-lowest border-2 border-surface-container-highest rounded-xl px-3 py-2.5 text-xs font-bold text-inverse-surface focus:border-primary">
                   ${capOptions.map((c) => `<option value="${c}" ${Number(pCap) === c ? 'selected' : ''}>${c === 0 ? 'No screen time (0 min)' : `${c} Minutes / Day${c === 60 ? ' (Recommended)' : ''}`}</option>`).join('')}
                 </select>
               </div>
+            </div>
 
-              <!-- Bedtime Curfew -->
-              <div class="flex flex-col gap-1.5">
-                <label for="screentime-curfew-input" class="text-xs font-black text-inverse-surface flex items-center gap-1">
-                  <span class="material-symbols-outlined text-sm text-amber-400">bedtime</span>
-                  Bedtime Curfew Lock
-                </label>
-                <input type="time" data-keep-draft="st-${escapeHtml(String(selectedScreenTimeKidId))}" id="screentime-curfew-input" value="${escapeHtml(pCurfew || '20:00')}" ${pCurfew === '' ? 'disabled' : ''} class="bg-surface-container-lowest border-2 border-surface-container-highest rounded-xl px-3 py-2 text-xs font-bold text-inverse-surface focus:border-primary ${pCurfew === '' ? 'opacity-50' : ''}" />
-                <label class="flex items-center gap-1.5 text-[11px] font-bold text-on-surface-variant cursor-pointer">
-                  <input type="checkbox" data-keep-draft="st-${escapeHtml(String(selectedScreenTimeKidId))}" id="screentime-curfew-off" ${pCurfew === '' ? 'checked' : ''} class="accent-amber-400" />
-                  No curfew
-                </label>
+            <!-- Co-Located Bedtime Schedule Card (Bedtime Curfew Lock + Rex Bedtime Hour) -->
+            <div id="bedtime-schedule-card" class="bg-surface-container-high rounded-2xl p-4 sm:p-5 border-2 border-amber-500/30 flex flex-col gap-4">
+              <div class="flex items-center gap-2 border-b border-surface-container-highest pb-2.5">
+                ${renderIcon('bedtime', { className: 'text-amber-400 text-xl' })}
+                <div>
+                  <h4 class="font-headline text-sm font-black text-inverse-surface">Bedtime Schedule</h4>
+                  <p class="text-[11px] text-on-surface-variant font-medium">Configure screen curfew lock and Rex companion bedtime together in one place.</p>
+                </div>
+              </div>
+
+              <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <!-- Bedtime Curfew Lock -->
+                <div class="flex flex-col gap-1.5 bg-surface-container rounded-xl p-3.5 border border-surface-container-highest">
+                  <label for="screentime-curfew-input" class="text-xs font-black text-inverse-surface flex items-center gap-1">
+                    ${renderIcon('bedtime', { className: 'text-sm text-amber-400' })}
+                    Bedtime Curfew Lock
+                  </label>
+                  <input type="time" data-keep-draft="st-${escapeHtml(String(selectedScreenTimeKidId))}" id="screentime-curfew-input" value="${escapeHtml(pCurfew || '20:00')}" ${pCurfew === '' ? 'disabled' : ''} class="bg-surface-container-lowest border-2 border-surface-container-highest rounded-xl px-3 py-2 text-xs font-bold text-inverse-surface focus:border-primary ${pCurfew === '' ? 'opacity-50' : ''}" />
+                  <label class="flex items-center gap-1.5 text-[11px] font-bold text-on-surface-variant cursor-pointer">
+                    <input type="checkbox" data-keep-draft="st-${escapeHtml(String(selectedScreenTimeKidId))}" id="screentime-curfew-off" ${pCurfew === '' ? 'checked' : ''} class="accent-amber-400" />
+                    No curfew
+                  </label>
+                </div>
+
+                <!-- Rex Bedtime Hour -->
+                <div class="flex flex-col gap-1.5 bg-surface-container rounded-xl p-3.5 border border-surface-container-highest">
+                  <label class="text-xs font-black text-inverse-surface flex items-center justify-between">
+                    <span>🌙 Rex Bedtime Hour</span>
+                    <span class="text-[10px] font-bold text-secondary">${settings.bedtimeHour || 20}:00 (${(settings.bedtimeHour || 20) > 12 ? (settings.bedtimeHour || 20) - 12 + ' PM' : (settings.bedtimeHour || 20) + ' AM'})</span>
+                  </label>
+                  <div class="grid grid-cols-4 gap-2">
+                    ${[19, 20, 21, 22].map((hour) => {
+                      const isSelected = (settings.bedtimeHour ?? 20) === hour;
+                      const label = hour === 19 ? '7 PM' : hour === 20 ? '8 PM' : hour === 21 ? '9 PM' : '10 PM';
+                      return `
+                      <button type="button" data-companion-bedtime="${hour}" class="companion-bedtime-btn py-2 px-1 rounded-xl text-xs font-headline font-black transition-all border ${
+                        isSelected
+                          ? 'bg-secondary text-on-secondary border-secondary-container shadow-xs'
+                          : 'bg-surface-container-high hover:bg-surface-bright text-on-surface-variant border-surface-container-highest'
+                      }">
+                        ${label}
+                      </button>
+                    `;
+                    }).join('')}
+                  </div>
+                  <span class="text-[10px] text-on-surface-variant">After this hour, Rex rests in his cave until morning.</span>
+                </div>
               </div>
             </div>
 
             <!-- Gentle Rex Bedtime/Curfew Message -->
             <div class="flex flex-col gap-1.5">
               <label for="screentime-lockout-msg" class="text-xs font-black text-inverse-surface flex items-center gap-1">
-                <span class="material-symbols-outlined text-sm text-primary">chat_bubble</span>
+                ${renderIcon('chat_bubble', { className: 'text-sm text-primary' })}
                 Rex Gentle Curfew & Pause Message (Shown to Child)
               </label>
               <input type="text" data-keep-draft="st-${escapeHtml(String(selectedScreenTimeKidId))}" id="screentime-lockout-msg" maxlength="160" value="${escapeHtml(pMsg)}" class="bg-surface-container-lowest border-2 border-surface-container-highest rounded-xl px-3.5 py-2.5 text-xs font-bold text-inverse-surface focus:border-primary" />
@@ -1011,7 +1217,7 @@ export function renderParentPortalView() {
             <div class="flex items-center justify-end gap-3 pt-2">
               <span id="screentime-save-feedback" class="text-[11px] font-bold text-primary hidden"></span>
               <button id="screentime-save-settings-btn" class="bg-secondary text-on-secondary font-headline text-xs font-black px-6 py-2.5 rounded-xl chunky-btn-sm active:scale-95 shadow-xs flex items-center gap-1.5 hover:brightness-110">
-                <span class="material-symbols-outlined text-sm">save</span>
+                ${renderIcon('save', { className: 'text-sm' })}
                 <span>Save Screen Time Policy</span>
               </button>
             </div>
@@ -1034,12 +1240,12 @@ export function renderParentPortalView() {
           <div class="bg-surface-container rounded-3xl p-5 sm:p-6 border-2 border-primary/40 card-shadow flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
             <div class="flex items-center gap-3.5">
               <div class="w-12 h-12 rounded-2xl bg-primary/20 text-primary border border-primary/30 flex items-center justify-center text-2xl shadow-sm shrink-0">
-                <span class="material-symbols-outlined" style="font-variation-settings: 'FILL' 1;">psychology</span>
+                ${renderIcon('psychology', { filled: true })}
               </div>
               <div>
                 <div class="flex items-center gap-2">
                   <h2 class="font-headline text-lg sm:text-xl font-black text-inverse-surface">Weekly AI Developmental Summaries</h2>
-                  <span class="bg-primary/20 text-primary text-[10px] font-black uppercase px-2 py-0.5 rounded-full border border-primary/40">Gemini 2.5 Flash</span>
+                  <span class="bg-primary/20 text-primary text-[10px] font-black uppercase px-2 py-0.5 rounded-full border border-primary/40">Smart Summary</span>
                 </div>
                 <p class="text-xs text-on-surface-variant font-bold">Holistic 4-pillar evaluation: Independence, Cognitive Milestones, Emotional Wellness & Parenting Advice</p>
               </div>
@@ -1047,11 +1253,11 @@ export function renderParentPortalView() {
 
             <div class="flex items-center gap-2 w-full sm:w-auto">
               <button id="report-regenerate-btn" class="flex-1 sm:flex-none bg-primary text-on-primary font-headline text-xs font-black px-4 py-2.5 rounded-xl chunky-btn-sm border border-primary-container shadow-xs flex items-center justify-center gap-1.5 hover:brightness-110 active:scale-95">
-                <span class="material-symbols-outlined text-sm ${isLoadingReport ? 'animate-spin' : ''}">refresh</span>
+                ${renderIcon('refresh', { className: `text-sm ${isLoadingReport ? 'animate-spin' : ''}` })}
                 <span>${isLoadingReport ? 'Analyzing...' : 'Regenerate Analysis'}</span>
               </button>
               <button id="report-print-btn" class="bg-surface-container hover:bg-surface-bright text-on-surface-variant font-headline text-xs font-black px-3.5 py-2.5 rounded-xl border border-surface-container-highest active:scale-95 flex items-center gap-1" title="Export or print report">
-                <span class="material-symbols-outlined text-sm">print</span>
+                ${renderIcon('print', { className: 'text-sm' })}
                 <span>Print / Export</span>
               </button>
             </div>
@@ -1155,14 +1361,14 @@ export function renderParentPortalView() {
                       ? 'bg-surface-container-low border-surface-container-highest text-on-surface-variant'
                       : 'bg-primary/10 border-primary/40 text-primary'
                   }">
-                    <span class="material-symbols-outlined text-sm">${report.isEmpty ? 'hourglass_empty' : 'verified'}</span>
+                    ${renderIcon(report.isEmpty ? 'hourglass_empty' : 'verified', { className: 'text-sm' })}
                     <span>${report.isEmpty ? 'No Activity Yet' : `${report.consistencyScore}% Consistency`}</span>
                   </span>
                 </div>
 
                 ${report.isEmpty ? `
                   <div id="report-empty-state" class="bg-surface-container-low border border-dashed border-surface-container-highest rounded-2xl p-4 flex items-start gap-3">
-                    <span class="material-symbols-outlined text-on-surface-variant text-xl shrink-0">info</span>
+                    ${renderIcon('info', { className: 'text-on-surface-variant text-xl shrink-0' })}
                     <div class="text-xs text-on-surface-variant font-semibold leading-relaxed">
                       <span class="font-black text-inverse-surface block mb-0.5">Quiet week so far for ${escapeHtml(report.childName)}</span>
                       Zero routines, brushing battles, reading sessions, or workouts were logged in this 7-day window. All counts below reflect real logs — use the Journey Steering panel to pick focus habits and adventure interests for next week.
@@ -1191,7 +1397,7 @@ export function renderParentPortalView() {
                         <div class="flex items-center justify-between gap-2">
                           <div class="flex items-center gap-2.5 min-w-0">
                             <div class="w-9 h-9 rounded-xl border flex items-center justify-center shrink-0 ${iconWrapClass}">
-                              <span class="material-symbols-outlined text-lg">${pillar.icon}</span>
+                              ${renderIcon(pillar.icon, { className: 'text-lg' })}
                             </div>
                             <h4 class="font-headline text-sm font-black text-inverse-surface truncate">${escapeHtml(pillar.name)}</h4>
                           </div>
@@ -1258,7 +1464,7 @@ export function renderParentPortalView() {
                   <div class="bg-surface-container border border-secondary/40 rounded-2xl px-5 py-4 flex flex-wrap items-center justify-between gap-3 card-shadow">
                     <div class="flex items-center gap-3.5 min-w-0">
                       <div class="w-10 h-10 rounded-xl bg-secondary/15 border border-secondary/30 flex items-center justify-center shrink-0">
-                        <span class="material-symbols-outlined text-secondary text-xl">camping</span>
+                        ${renderIcon('camping', { className: 'text-secondary text-xl' })}
                       </div>
                       <div class="min-w-0">
                         <p class="text-[10px] font-black uppercase tracking-wider text-secondary">Recommended Reward</p>
@@ -1276,7 +1482,7 @@ export function renderParentPortalView() {
                           : 'bg-secondary text-on-secondary hover:brightness-110 active:scale-95 chunky-btn-sm'
                       }"
                     >
-                      <span class="material-symbols-outlined text-base">${rewardAlreadyAdded ? 'check_circle' : 'add_shopping_cart'}</span>
+                      ${renderIcon(rewardAlreadyAdded ? 'check_circle' : 'add_shopping_cart', { className: 'text-base' })}
                       <span>${rewardAlreadyAdded ? 'Added to Hero Shop' : 'Add to Hero Shop'}</span>
                     </button>
                   </div>
@@ -1290,7 +1496,7 @@ export function renderParentPortalView() {
                     <div class="flex flex-col gap-3">
                       <div class="flex items-center gap-2.5">
                         <div class="w-10 h-10 rounded-xl bg-primary/15 border border-primary/30 flex items-center justify-center text-primary">
-                          <span class="material-symbols-outlined">tune</span>
+                          ${renderIcon('tune')}
                         </div>
                         <div>
                           <h3 class="font-headline text-base font-black text-inverse-surface">Steer a Child's Journey</h3>
@@ -1403,13 +1609,13 @@ export function renderParentPortalView() {
                         <h4 class="text-xs font-black text-inverse-surface">Adventure Interests</h4>
                         <span class="text-[10px] font-bold text-on-surface-variant">${draft.interests.length}/${MAX_HERO_INTERESTS}</span>
                       </div>
-                      <div class="flex flex-wrap gap-2" id="steering-interests-container">
+                      <div class="flex flex-wrap gap-3" id="steering-interests-container">
                         ${draft.interests.length === 0
                           ? `<span class="text-[11px] text-on-surface-variant italic">No interests added yet (e.g. Dinosaurs, Space, Soccer)</span>`
                           : draft.interests.map((tag) => `
-                            <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-surface-container-low border border-surface-container-highest text-xs font-bold text-inverse-surface">
+                            <span class="inline-flex items-center gap-1.5 pl-3 pr-1.5 py-1 rounded-full bg-surface-container-low border border-surface-container-highest text-xs font-bold text-inverse-surface">
                               <span>${escapeHtml(tag)}</span>
-                              <button type="button" class="steering-remove-interest-btn text-on-surface-variant hover:text-error leading-none" data-interest="${escapeHtml(tag)}" aria-label="Remove ${escapeHtml(tag)}">×</button>
+                              <button type="button" class="steering-remove-interest-btn touch-target-min touch-target-expand text-on-surface-variant hover:text-error leading-none rounded-full cursor-pointer" data-interest="${escapeHtml(tag)}" aria-label="Remove ${escapeHtml(tag)}">×</button>
                             </span>
                           `).join('')}
                       </div>
@@ -1432,6 +1638,9 @@ export function renderParentPortalView() {
                       </div>
                     </div>
 
+                    <!-- 5. AI Story Look (Parent-gated character sheet & QA check) -->
+                    ${renderParentStorySheet(reportHero)}
+
                     <!-- Save & Sync CTA -->
                     <div class="flex flex-col gap-1.5 pt-1">
                       <button
@@ -1440,7 +1649,7 @@ export function renderParentPortalView() {
                         data-hero-id="${escapeHtml(reportHero.id)}"
                         class="w-full py-2.5 px-4 rounded-xl bg-primary text-on-primary font-headline text-xs font-black hover:brightness-110 active:scale-95 transition-all chunky-btn-sm flex items-center justify-center gap-1.5"
                       >
-                        <span class="material-symbols-outlined text-base">sync</span>
+                        ${renderIcon('sync', { className: 'text-base' })}
                         <span>Save &amp; Sync ${escapeHtml(reportHero.name)}'s Journey</span>
                       </button>
                       <span id="steering-save-feedback" class="text-[11px] font-bold text-primary text-center min-h-4">${escapeHtml(steeringSaveFeedback)}</span>
@@ -1466,14 +1675,14 @@ export function renderParentPortalView() {
           <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
             <div>
               <h2 class="font-headline text-lg font-black text-inverse-surface flex items-center gap-2">
-                <span class="material-symbols-outlined text-primary">diversity_1</span>
+                ${renderIcon('diversity_1', { className: 'text-primary' })}
                 Children & Adventurer Profiles (${heroes.length})
               </h2>
               <p class="text-xs text-on-surface-variant font-bold">Manage each child's name, role, avatar, learning difficulty, and reward balances.</p>
             </div>
 
             <button id="admin-open-add-kid-btn" class="bg-primary text-on-primary font-headline text-xs font-black px-4 py-2.5 min-h-[44px] rounded-xl chunky-btn border-primary-container flex items-center gap-1.5 active:scale-95 hover:brightness-110 shadow-sm">
-              <span class="material-symbols-outlined text-base">person_add</span>
+              ${renderIcon('person_add', { className: 'text-base' })}
               Add New Kid
             </button>
           </div>
@@ -1518,11 +1727,11 @@ export function renderParentPortalView() {
                   <!-- Middle: Coins & Points Stats -->
                   <div class="bg-surface-container-high rounded-2xl p-3 flex items-center justify-between border border-surface-container-highest text-xs font-black">
                     <div class="flex items-center gap-1.5 text-secondary">
-                      <span class="material-symbols-outlined text-base" style="font-variation-settings: 'FILL' 1;">monetization_on</span>
-                      <span>${escapeHtml((Number(h.coins) || 0).toLocaleString())} Tokens</span>
+                      ${renderIcon('monetization_on', { className: 'text-base', filled: true })}
+                      <span>${escapeHtml((Number(h.coins) || 0).toLocaleString())} ${COINS}</span>
                     </div>
                     <div class="flex items-center gap-1.5 text-tertiary">
-                      <span class="material-symbols-outlined text-base">star</span>
+                      ${renderIcon('star', { className: 'text-base' })}
                       <span>${escapeHtml(h.points || 0)} Points</span>
                     </div>
                   </div>
@@ -1531,7 +1740,7 @@ export function renderParentPortalView() {
                   <div class="pt-2 border-t border-surface-container-highest flex items-center justify-between gap-2">
                     ${isActiveHero ? `
                       <span class="text-primary text-xs font-black flex items-center gap-1">
-                        <span class="material-symbols-outlined text-sm">check_circle</span> Currently Playing
+                        ${renderIcon('check_circle', { className: 'text-sm' })} Currently Playing
                       </span>
                     ` : `
                       <button data-switch-hero-id="${escapeHtml(h.id)}" class="admin-switch-hero-btn bg-surface-container-highest hover:bg-surface-bright text-inverse-surface font-headline text-[11px] font-black px-3 py-1.5 rounded-xl chunky-btn-sm active:scale-95">
@@ -1541,12 +1750,10 @@ export function renderParentPortalView() {
 
                     <div class="flex items-center gap-1">
                       <button data-kid-id="${escapeHtml(h.id)}" class="admin-edit-kid-btn bg-surface-container-high hover:bg-surface-bright text-secondary font-headline text-xs font-black px-3 py-1.5 rounded-xl border border-surface-container-highest flex items-center gap-1 active:scale-95" title="Edit Kid Profile">
-                        <span class="material-symbols-outlined text-sm">edit</span>
+                        ${renderIcon('edit', { className: 'text-sm' })}
                         Edit
                       </button>
-                      <button data-kid-id="${escapeHtml(h.id)}" class="admin-delete-kid-btn bg-surface-container-high hover:bg-error/20 text-error font-headline text-xs font-black px-2.5 py-1.5 rounded-xl border border-surface-container-highest flex items-center gap-1 active:scale-95" title="Delete Kid Profile">
-                        <span class="material-symbols-outlined text-sm">delete</span>
-                      </button>
+                      ${renderIconButton({ icon: 'delete', label: `Delete kid profile: ${h.name || 'Hero'}`, className: 'admin-delete-kid-btn bg-surface-container-high hover:bg-error/20 text-error font-headline text-xs font-black px-2.5 py-1.5 rounded-xl border border-surface-container-highest flex items-center gap-1 active:scale-95', title: 'Delete Kid Profile', attrs: { 'data-kid-id': h.id }, iconClass: 'text-sm' })}
                     </div>
                   </div>
 
@@ -1561,17 +1768,17 @@ export function renderParentPortalView() {
               <button id="admin-household-devices-toggle" type="button" aria-expanded="${isHouseholdDevicesExpanded ? 'true' : 'false'}" class="flex-1 min-w-0 min-h-[44px] flex items-center justify-between gap-3 text-left hover:bg-surface-bright/40 rounded-2xl px-1.5 py-1 transition-colors">
                 <div class="flex items-center gap-3 min-w-0">
                   <div class="w-9 h-9 rounded-xl bg-secondary/20 text-secondary border border-secondary/40 flex items-center justify-center shrink-0">
-                    <span class="material-symbols-outlined text-lg" style="font-variation-settings: 'FILL' 1;">home</span>
+                    ${renderIcon('home', { className: 'text-lg', filled: true })}
                   </div>
                   <div class="min-w-0">
                     <h3 class="font-headline text-sm sm:text-base font-black text-inverse-surface truncate">Household &amp; Devices</h3>
                     <p class="text-[11px] text-on-surface-variant font-bold truncate">${escapeHtml(state.household.name)} • Code ${escapeHtml(state.household.syncCode)} • ${(state.household.parents || []).length} Admin(s) • ${Object.values(state.devices || {}).filter(d => d && !d.revoked).length || 1} Device(s)</p>
                   </div>
                 </div>
-                <span class="material-symbols-outlined text-xl text-on-surface-variant transition-transform duration-200 shrink-0 ${isHouseholdDevicesExpanded ? 'rotate-180' : ''}">expand_more</span>
+                ${renderIcon('expand_more', { className: `text-xl text-on-surface-variant transition-transform duration-200 shrink-0 ${isHouseholdDevicesExpanded ? 'rotate-180' : ''}` })}
               </button>
               <button id="admin-link-household-btn" type="button" class="shrink-0 min-h-[44px] bg-surface-container-high hover:bg-surface-bright text-inverse-surface font-headline text-xs font-black px-3 py-2 rounded-xl border border-surface-container-highest flex items-center gap-1.5 active:scale-95 transition-colors">
-                <span class="material-symbols-outlined text-sm">devices</span>
+                ${renderIcon('devices', { className: 'text-sm' })}
                 <span>Device Link</span>
               </button>
             </div>
@@ -1584,7 +1791,7 @@ export function renderParentPortalView() {
               <div class="bg-surface-container rounded-3xl p-5 sm:p-6 border-2 border-secondary-container card-shadow flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
                 <div class="flex items-center gap-3.5">
                   <div class="w-12 h-12 rounded-2xl bg-secondary text-on-secondary flex items-center justify-center text-2xl shadow-sm shrink-0">
-                    <span class="material-symbols-outlined" style="font-variation-settings: 'FILL' 1;">home</span>
+                    ${renderIcon('home', { filled: true })}
                   </div>
                   <div>
                     <div class="flex items-center gap-2 flex-wrap">
@@ -1613,19 +1820,19 @@ export function renderParentPortalView() {
 
                 <div class="flex flex-wrap items-center gap-2 w-full sm:w-auto">
                   <button id="admin-create-household-btn" class="bg-secondary text-on-secondary font-headline text-xs font-black px-4 py-2.5 rounded-xl chunky-btn-sm border-secondary-container flex items-center gap-1.5 active:scale-95 hover:brightness-110 shadow-xs">
-                    <span class="material-symbols-outlined text-sm">add_home</span>
+                    ${renderIcon('add_home', { className: 'text-sm' })}
                     Create New Household
                   </button>
                   <button id="admin-sync-now-btn" class="bg-primary/20 hover:bg-primary/30 text-primary border border-primary/40 font-headline text-xs font-black px-3.5 py-2.5 rounded-xl flex items-center gap-1.5 active:scale-95 transition-all shadow-xs" title="Perform a real-time data pull to verify device data is synced across all family devices">
-                    <span class="material-symbols-outlined text-sm">sync</span>
+                    ${renderIcon('sync', { className: 'text-sm' })}
                     Sync Now
                   </button>
                   <button id="admin-remove-test-data-btn" class="bg-surface-container-high hover:bg-error/20 hover:text-error text-on-surface-variant font-headline text-xs font-black px-3.5 py-2.5 rounded-xl border border-surface-container-highest flex items-center gap-1.5 active:scale-95 transition-colors" title="Remove all default test kids and start with fresh family">
-                    <span class="material-symbols-outlined text-sm">mop</span>
+                    ${renderIcon('mop', { className: 'text-sm' })}
                     Remove Test Kids
                   </button>
                   <button id="admin-signout-household-btn" class="bg-error/20 hover:bg-error/30 text-error border border-error/40 font-headline text-xs font-black px-3.5 py-2.5 rounded-xl flex items-center gap-1.5 active:scale-95 transition-all shadow-xs" title="Disconnect device from household and return to Google sign-in">
-                    <span class="material-symbols-outlined text-sm">logout</span>
+                    ${renderIcon('logout', { className: 'text-sm' })}
                     Sign Out / Switch Family
                   </button>
                 </div>
@@ -1636,7 +1843,7 @@ export function renderParentPortalView() {
                 <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 border-b border-surface-container-highest pb-3">
                   <div class="flex items-center gap-3">
                     <div class="w-10 h-10 rounded-2xl bg-secondary/20 text-secondary border border-secondary/40 flex items-center justify-center text-xl shadow-xs shrink-0">
-                      <span class="material-symbols-outlined" style="font-variation-settings: 'FILL' 1;">shield_person</span>
+                      ${renderIcon('shield_person', { filled: true })}
                     </div>
                     <div>
                       <div class="flex items-center gap-2">
@@ -1648,7 +1855,7 @@ export function renderParentPortalView() {
                   </div>
 
                   <button id="admin-add-parent-btn" class="bg-secondary text-on-secondary font-headline text-xs font-black px-4 py-2.5 rounded-xl chunky-btn-sm border-secondary-container flex items-center gap-1.5 active:scale-95 hover:brightness-110 shadow-xs">
-                    <span class="material-symbols-outlined text-sm">person_add</span>
+                    ${renderIcon('person_add', { className: 'text-sm' })}
                     Add Parent User
                   </button>
                 </div>
@@ -1656,7 +1863,7 @@ export function renderParentPortalView() {
                 ${lastAuthorizedParent ? `
                   <div id="coparent-authorized-banner" class="bg-emerald-500/10 border border-emerald-500/30 rounded-xl px-4 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     <div class="flex items-center gap-2.5 text-xs text-emerald-200 font-medium">
-                      <span class="material-symbols-outlined text-emerald-400 text-lg shrink-0" style="font-variation-settings: 'FILL' 1;">check_circle</span>
+                      ${renderIcon('check_circle', { className: 'text-emerald-400 text-lg shrink-0', filled: true })}
                       <span>Co-parent authorized: <strong class="font-bold text-white">${escapeHtml(lastAuthorizedParent.email)}</strong> can sign in with Google to join automatically.</span>
                     </div>
                     <button id="coparent-banner-copy-code-btn" type="button" data-sync-code="${escapeHtml(state.household.syncCode || lastAuthorizedParent.syncCode || '')}" class="shrink-0 bg-surface-container-high hover:bg-surface-bright border border-surface-container-highest text-inverse-surface rounded-full px-3.5 py-1.5 text-[11px] font-mono font-bold transition-colors active:scale-95">
@@ -1695,9 +1902,7 @@ export function renderParentPortalView() {
                         </div>
 
                         ${canRemove ? `
-                          <button data-remove-parent="${escapeHtml(p.uid || p.email || '')}" data-remove-parent-uid="${escapeHtml(p.uid || '')}" data-remove-parent-email="${emailText}" class="remove-parent-btn text-on-surface-variant hover:text-error p-2 rounded-lg active:scale-95 transition-colors shrink-0" title="Remove parent administrator access" aria-label="Remove ${displayName}'s access">
-                            <span class="material-symbols-outlined text-base">delete</span>
-                          </button>
+                          ${renderIconButton({ icon: 'delete', label: `Remove ${p.displayName || 'Parent Admin'}'s access`, className: 'remove-parent-btn text-on-surface-variant hover:text-error p-2 rounded-lg active:scale-95 transition-colors shrink-0', title: 'Remove parent administrator access', attrs: { 'data-remove-parent': p.uid || p.email || '', 'data-remove-parent-uid': p.uid || '', 'data-remove-parent-email': p.email || 'Admin' }, iconClass: 'text-base' })}
                         ` : ''}
                       </div>
                     `;
@@ -1710,7 +1915,7 @@ export function renderParentPortalView() {
                 <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 border-b border-surface-container-highest pb-3">
                   <div class="flex items-center gap-3">
                     <div class="w-10 h-10 rounded-2xl bg-primary/20 text-primary border border-primary/40 flex items-center justify-center text-xl shadow-xs shrink-0">
-                      <span class="material-symbols-outlined" style="font-variation-settings: 'FILL' 1;">devices</span>
+                      ${renderIcon('devices', { filled: true })}
                     </div>
                     <div>
                       <div class="flex items-center gap-2">
@@ -1761,7 +1966,7 @@ export function renderParentPortalView() {
                           <div class="flex items-start justify-between gap-2 min-w-0">
                             <div class="flex items-center gap-3 min-w-0">
                               <div class="w-10 h-10 rounded-xl ${isThisDevice ? 'bg-primary text-slate-950' : 'bg-surface-container-highest text-on-surface'} flex items-center justify-center text-xl shrink-0 shadow-xs">
-                                <span class="material-symbols-outlined">${escapeHtml(devIcon)}</span>
+                                ${renderIcon(devIcon)}
                               </div>
                               <div class="flex flex-col min-w-0">
                                 <div class="flex items-center gap-1.5 flex-wrap">
@@ -1788,7 +1993,7 @@ export function renderParentPortalView() {
                                   class="revoke-device-btn bg-error/15 hover:bg-error/25 text-error border border-error/30 font-headline text-[11px] font-black px-2.5 py-1.5 rounded-lg active:scale-95 transition-all flex items-center gap-1"
                                   title="Log this device out of the household"
                                 >
-                                  <span class="material-symbols-outlined text-xs">logout</span>
+                                  ${renderIcon('logout', { className: 'text-xs' })}
                                   ${isThisDevice ? 'Log Out This Device' : 'Log Out'}
                                 </button>
                               ` : `
@@ -1798,7 +2003,7 @@ export function renderParentPortalView() {
                                   class="remove-device-btn text-[10px] text-on-surface-variant hover:text-error font-bold flex items-center gap-1 border border-surface-container-highest px-2 py-1 rounded-lg hover:bg-surface-container-highest transition-all"
                                   title="Remove this device from the list"
                                 >
-                                  <span class="material-symbols-outlined text-xs">delete</span>
+                                  ${renderIcon('delete', { className: 'text-xs' })}
                                   Remove
                                 </button>
                               `}
@@ -1829,7 +2034,7 @@ export function renderParentPortalView() {
           <div class="flex justify-between items-center">
             <div>
               <h2 class="font-headline text-lg font-black text-inverse-surface flex items-center gap-2">
-                <span class="material-symbols-outlined text-primary">add_task</span>
+                ${renderIcon('add_task', { className: 'text-primary' })}
                 Task & Routines Manager
               </h2>
               <p class="text-xs text-on-surface-variant">Create and assign new chores, routines, and daily habits for your kids.</p>
@@ -1839,7 +2044,7 @@ export function renderParentPortalView() {
           <!-- Create New Task Form Card -->
           <div class="bg-surface-container rounded-3xl p-6 border-2 border-primary-container card-shadow flex flex-col gap-4">
             <h3 class="font-headline text-base font-black text-primary flex items-center gap-2">
-              <span class="material-symbols-outlined">playlist_add</span>
+              ${renderIcon('playlist_add')}
               Add New Task or Habit
             </h3>
 
@@ -1878,7 +2083,7 @@ export function renderParentPortalView() {
 
               ${renderFormField({
                 id: 'new-task-tokens',
-                label: 'Tokens (🪙 Auto-Issued)',
+                label: `${COINS} (🪙 Auto-Issued)`,
                 labelClass: 'text-[10px] uppercase font-black text-on-surface-variant',
                 controlHtml: `<input id="new-task-tokens" type="number" value="25" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-3 text-xs font-bold text-secondary focus:border-secondary" />`
               })}
@@ -1914,68 +2119,188 @@ export function renderParentPortalView() {
               })}
             </div>
 
-            <button id="admin-create-task-btn" class="bg-primary text-on-primary font-headline text-xs font-black py-3.5 rounded-xl chunky-btn border-primary-container self-end px-8 mt-2 active:scale-95 hover:brightness-110">
-              + Add Task to Kid Dashboard
-            </button>
+            ${(() => {
+              const validHeroIds = heroes.map((h) => h.id).filter(Boolean);
+              const validHeroIdSet = new Set(validHeroIds);
+              const activeFormHeroIds = newTaskHeroIds.filter((id) => validHeroIdSet.has(id));
+              const formAllKids = activeFormHeroIds.length === 0 || (validHeroIds.length > 0 && activeFormHeroIds.length >= validHeroIds.length);
+              const activeChipClass = 'bg-primary text-on-primary border border-primary shadow-xs';
+              const inactiveChipClass = 'bg-surface-container-high border border-surface-container-highest text-on-surface-variant hover:text-inverse-surface hover:border-primary/40';
+              return `
+              <div class="pt-4 border-t border-surface-container-highest/60 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div class="flex flex-wrap items-center gap-2.5">
+                  <span class="text-[11px] uppercase font-black text-on-surface-variant tracking-wide">Assign to Kids:</span>
+                  <div id="new-task-hero-chips" role="group" aria-label="Assign new task to kids" class="flex flex-wrap items-center gap-2">
+                    <button type="button" data-new-task-hero-id="all" aria-pressed="${formAllKids ? 'true' : 'false'}" class="new-task-hero-chip min-h-[40px] px-3.5 py-2 rounded-full text-xs font-headline font-black inline-flex items-center gap-1.5 transition-colors cursor-pointer ${formAllKids ? activeChipClass : inactiveChipClass}">
+                      ${formAllKids ? renderIcon('check', { className: 'text-base' }) : ''}
+                      <span>All Kids</span>
+                    </button>
+                    ${heroes.map((h) => {
+                      const isSelected = !formAllKids && activeFormHeroIds.includes(h.id);
+                      const label = formatTaskHeroLabel(h);
+                      return `
+                      <button type="button" data-new-task-hero-id="${escapeHtml(h.id)}" aria-pressed="${isSelected ? 'true' : 'false'}" class="new-task-hero-chip min-h-[40px] px-3.5 py-2 rounded-full text-xs font-headline font-black inline-flex items-center gap-1.5 transition-colors cursor-pointer ${isSelected ? activeChipClass : inactiveChipClass}">
+                        ${isSelected ? renderIcon('check', { className: 'text-base' }) : ''}
+                        <span>${escapeHtml(label)}</span>
+                      </button>`;
+                    }).join('')}
+                  </div>
+                </div>
+
+                <button id="admin-create-task-btn" type="button" class="bg-primary text-on-primary font-headline text-xs font-black py-3.5 min-h-[44px] rounded-xl chunky-btn border-primary-container px-8 shrink-0 active:scale-95 hover:brightness-110">
+                  + Add Task to Kid Dashboard
+                </button>
+              </div>`;
+            })()}
           </div>
 
           <!-- Existing Active Tasks & Chores -->
+          ${(() => {
+            const validHeroIds = heroes.map((h) => h.id).filter(Boolean);
+            const validHeroIdSet = new Set(validHeroIds);
+            const heroById = new Map(heroes.map((h) => [h.id, h]));
+            const effectiveFilterHeroId = activeTaskFilterHeroId !== 'all' && validHeroIdSet.has(activeTaskFilterHeroId)
+              ? activeTaskFilterHeroId
+              : 'all';
+            const allActiveTasks = [...habitIslands, ...taskForest];
+            const visibleActiveTasks = effectiveFilterHeroId === 'all'
+              ? allActiveTasks
+              : allActiveTasks.filter((t) => !Array.isArray(t.heroIds) || t.heroIds.length === 0 || t.heroIds.includes(effectiveFilterHeroId));
+            const activePillClass = 'bg-primary text-on-primary shadow-xs';
+            const inactivePillClass = 'text-on-surface-variant hover:text-inverse-surface hover:bg-surface-container-high';
+            const activeCardChipClass = 'bg-primary text-on-primary border border-primary';
+            const inactiveCardChipClass = 'bg-surface-container-high border border-surface-container-highest text-on-surface-variant hover:text-inverse-surface hover:border-primary/40';
+            const countLabel = effectiveFilterHeroId === 'all'
+              ? `${allActiveTasks.length}`
+              : `${visibleActiveTasks.length} of ${allActiveTasks.length}`;
+
+            return `
           <div class="flex flex-col gap-3">
-            <h3 class="font-headline text-sm font-black text-inverse-surface">Currently Active Tasks (${habitIslands.length + taskForest.length})</h3>
-            
-            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-              ${[...habitIslands, ...taskForest]
-                .map((t) => {
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <h3 class="font-headline text-sm font-black text-inverse-surface">Currently Active Tasks (${countLabel})</h3>
+
+              <div id="admin-task-filter-bar" role="group" aria-label="Filter active tasks by child" class="inline-flex flex-wrap items-center gap-1.5 bg-surface-container-low p-1 rounded-full border border-surface-container-highest self-start sm:self-auto">
+                <button type="button" data-task-filter-hero="all" aria-pressed="${effectiveFilterHeroId === 'all' ? 'true' : 'false'}" class="admin-task-filter-pill min-h-[40px] px-4 py-1.5 rounded-full text-xs font-headline font-black transition-colors cursor-pointer ${effectiveFilterHeroId === 'all' ? activePillClass : inactivePillClass}">
+                  All Kids
+                </button>
+                ${heroes.map((h) => {
+                  const isActiveFilter = effectiveFilterHeroId === h.id;
                   return `
-                  <div class="bg-surface-container rounded-2xl p-4 border border-surface-container-highest flex items-center justify-between card-shadow">
-                    <div class="flex items-center gap-3.5">
-                      <div class="flex items-center justify-center w-12 h-12 rounded-xl bg-slate-800 text-emerald-400 border border-slate-700/50 shadow-inner shrink-0">
-                        <span class="material-symbols-outlined text-2xl select-none" style="font-variation-settings: 'FILL' 1;">
-                          ${escapeHtml(t.icon || 'star')}
-                        </span>
-                      </div>
-                      <div class="flex flex-col">
-                        <span class="text-xs font-black text-inverse-surface">${escapeHtml(t.title)}</span>
-                        <span class="text-[10px] text-on-surface-variant font-bold">${escapeHtml(t.zone)} • ${escapeHtml(t.timeWindow || 'All Day')}</span>
-                        ${t.calendarShowOn ? '' : `<button type="button" data-school-days-task-id="${escapeHtml(t.id)}" data-school-days-zone="${escapeHtml(t.zone || 'Task Forest')}" data-school-days-on="${t.schoolDaysOnly ? '1' : '0'}" class="admin-school-days-btn mt-1 self-start text-[10px] font-black px-2 py-0.5 rounded-lg border ${t.schoolDaysOnly ? 'bg-primary/20 border-primary text-primary' : 'border-surface-container-highest text-on-surface-variant'}" title="Rest this chore on weekends and no-school days">🏫 ${t.schoolDaysOnly ? 'School days only' : 'Every day'}</button>`}
-                        <div class="flex items-center gap-2 text-[11px] font-black mt-1.5 flex-wrap">
-                          <label class="flex items-center gap-1 bg-surface-container-high px-2 py-0.5 rounded-lg border border-surface-container-highest" title="Habit Token Reward (Auto-awarded)">
-                            <span class="text-secondary text-xs">🪙</span>
-                            <span class="text-[10px] text-on-surface-variant font-bold">Tokens:</span>
-                            <input type="number" min="0" max="500" value="${escapeHtml(t.id === 'toothbrush_adventure_battle' && state.parentSettings?.toothbrushBattleTokens !== undefined ? state.parentSettings.toothbrushBattleTokens : (t.coins || 0))}" data-task-id="${escapeHtml(t.id)}" data-task-zone="${escapeHtml(t.zone)}" class="task-tokens-input w-12 bg-transparent text-secondary font-black text-[11px] text-center border-b border-secondary/40 focus:border-secondary" />
-                          </label>
-                          <label class="flex items-center gap-1 bg-surface-container-high px-2 py-0.5 rounded-lg border border-surface-container-highest" title="Points (Requires Parent Approval)">
-                            <span class="text-tertiary text-xs">⭐</span>
-                            <span class="text-[10px] text-on-surface-variant font-bold">Points:</span>
-                            <input type="number" min="0" max="500" value="${escapeHtml(t.id === 'toothbrush_adventure_battle' && state.parentSettings?.toothbrushBattlePoints !== undefined ? state.parentSettings.toothbrushBattlePoints : (t.points || 0))}" data-task-id="${escapeHtml(t.id)}" data-task-zone="${escapeHtml(t.zone)}" class="task-points-input w-12 bg-transparent text-tertiary font-black text-[11px] text-center border-b border-tertiary/40 focus:border-tertiary" />
-                          </label>
+                  <button type="button" data-task-filter-hero="${escapeHtml(h.id)}" aria-pressed="${isActiveFilter ? 'true' : 'false'}" class="admin-task-filter-pill min-h-[40px] px-4 py-1.5 rounded-full text-xs font-headline font-black transition-colors cursor-pointer ${isActiveFilter ? activePillClass : inactivePillClass}">
+                    ${escapeHtml(formatTaskHeroLabel(h))}
+                  </button>`;
+                }).join('')}
+              </div>
+            </div>
+            
+            <div id="admin-active-tasks-grid" class="grid grid-cols-1 md:grid-cols-2 gap-4">
+              ${visibleActiveTasks
+                .map((t) => {
+                  const isCalendarTask = isCalendarSyncedTask(t);
+                  const assignedIds = Array.isArray(t.heroIds) ? t.heroIds.filter((id) => validHeroIdSet.has(id)) : [];
+                  const isAllKids = assignedIds.length === 0 || (validHeroIds.length > 0 && assignedIds.length >= validHeroIds.length);
+                  const calendarHeroLabel = assignedIds.length > 0
+                    ? assignedIds.map((id) => formatTaskHeroLabel(heroById.get(id))).join(', ')
+                    : 'All Kids';
+
+                  return `
+                  <div class="admin-task-card bg-surface-container rounded-2xl p-4 border border-surface-container-highest flex flex-col justify-between gap-3 card-shadow" data-task-card-id="${escapeHtml(t.id)}">
+                    <div class="flex items-start justify-between gap-3">
+                      <div class="flex items-start gap-3.5 min-w-0">
+                        <div class="flex items-center justify-center w-12 h-12 rounded-xl bg-slate-800 text-emerald-400 border border-slate-700/50 shadow-inner shrink-0">
+                          ${renderIcon(t.icon || 'star', { className: 'text-2xl select-none', filled: true })}
+                        </div>
+                        <div class="flex flex-col min-w-0">
+                          <span class="text-xs font-black text-inverse-surface">${escapeHtml(t.title)}</span>
+                          <span class="text-[10px] text-on-surface-variant font-bold">${escapeHtml(t.zone || 'Task Forest')} • ${escapeHtml(t.timeWindow || 'All Day')}</span>
+                          ${isCalendarTask ? '' : `<button type="button" data-school-days-task-id="${escapeHtml(t.id)}" data-school-days-zone="${escapeHtml(t.zone || 'Task Forest')}" data-school-days-on="${t.schoolDaysOnly ? '1' : '0'}" class="admin-school-days-btn touch-target-min mt-1.5 self-start text-[10px] font-black px-2.5 py-1 rounded-lg border gap-1 ${t.schoolDaysOnly ? 'bg-primary/20 border-primary text-primary' : 'border-surface-container-highest text-on-surface-variant'}" title="Rest this chore on weekends and no-school days">🏫 ${t.schoolDaysOnly ? 'School days only' : 'Every day'}</button>`}
                         </div>
                       </div>
+
+                      ${renderIconButton({ icon: 'delete', label: `Delete task: ${t.title || t.id}`, className: 'admin-delete-task-btn text-on-surface-variant hover:text-error p-2 rounded-xl border border-transparent hover:border-error/30 transition-colors shrink-0', attrs: { 'data-delete-task-id': t.id, 'data-delete-task-zone': t.zone || 'Task Forest' }, iconClass: 'text-lg' })}
                     </div>
 
-                    <button data-delete-task-id="${escapeHtml(t.id)}" data-delete-task-zone="${escapeHtml(t.zone)}" class="admin-delete-task-btn text-on-surface-variant hover:text-error p-2 rounded-xl border border-transparent hover:border-error/30 transition-colors">
-                      <span class="material-symbols-outlined text-lg">delete</span>
-                    </button>
+                    <div class="pt-3 border-t border-surface-container-highest/60 flex flex-wrap items-center justify-between gap-2.5">
+                      ${isCalendarTask
+                        ? `<span class="admin-calendar-hero-badge inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] rounded-full bg-tertiary/15 border border-tertiary/30 text-tertiary text-[11px] font-headline font-black" title="Assigned automatically by Calendar Sync">
+                            ${renderIcon('calendar_month', { className: 'text-sm' })}
+                            <span>Calendar Sync: ${escapeHtml(calendarHeroLabel)}</span>
+                          </span>`
+                        : `<div role="group" aria-label="Assign ${escapeHtml(t.title)} to kids" class="flex flex-wrap items-center gap-1.5">
+                            <button type="button" data-task-assign-id="${escapeHtml(t.id)}" data-task-assign-zone="${escapeHtml(t.zone || 'Task Forest')}" data-task-hero-id="all" aria-pressed="${isAllKids ? 'true' : 'false'}" class="admin-task-hero-chip min-h-[36px] px-3 py-1.5 rounded-full text-[11px] font-headline font-black inline-flex items-center gap-1 transition-colors cursor-pointer ${isAllKids ? activeCardChipClass : inactiveCardChipClass}">
+                              ${isAllKids ? renderIcon('check', { className: 'text-sm' }) : ''}
+                              <span>All Kids</span>
+                            </button>
+                            ${heroes.map((h) => {
+                              const isAssigned = !isAllKids && assignedIds.includes(h.id);
+                              return `
+                              <button type="button" data-task-assign-id="${escapeHtml(t.id)}" data-task-assign-zone="${escapeHtml(t.zone || 'Task Forest')}" data-task-hero-id="${escapeHtml(h.id)}" aria-pressed="${isAssigned ? 'true' : 'false'}" class="admin-task-hero-chip min-h-[36px] px-3 py-1.5 rounded-full text-[11px] font-headline font-black inline-flex items-center gap-1 transition-colors cursor-pointer ${isAssigned ? activeCardChipClass : inactiveCardChipClass}">
+                                ${isAssigned ? renderIcon('check', { className: 'text-sm' }) : ''}
+                                <span>${escapeHtml(formatTaskHeroLabel(h))}</span>
+                              </button>`;
+                            }).join('')}
+                          </div>`}
+
+                      <div class="flex flex-col items-end gap-1">
+                        <div class="flex items-center gap-2 text-[11px] font-black flex-wrap">
+                          <label class="flex items-center gap-1 bg-surface-container-high px-2 py-1 rounded-lg border border-surface-container-highest" title="Habit Coin Reward (Auto-awarded)">
+                            <span class="text-secondary text-xs" aria-hidden="true">🪙</span>
+                            <span class="text-[10px] text-on-surface-variant font-bold"><span class="sr-only">${escapeHtml(t.title)} </span>${COINS}:</span>
+                            <input type="number" min="0" max="500" value="${escapeHtml(t.id === 'toothbrush_adventure_battle' && state.parentSettings?.toothbrushBattleTokens !== undefined ? state.parentSettings.toothbrushBattleTokens : (t.coins || 0))}" data-task-id="${escapeHtml(t.id)}" data-task-zone="${escapeHtml(t.zone || 'Task Forest')}" ${rewardRateSaving.has(t.id) ? 'disabled aria-busy="true"' : ''} class="task-tokens-input w-12 bg-transparent text-secondary font-black text-[11px] text-center border-b border-secondary/40 focus:border-secondary disabled:opacity-60" />
+                          </label>
+                          <label class="flex items-center gap-1 bg-surface-container-high px-2 py-1 rounded-lg border border-surface-container-highest" title="Points (Requires Parent Approval)">
+                            <span class="text-tertiary text-xs" aria-hidden="true">⭐</span>
+                            <span class="text-[10px] text-on-surface-variant font-bold"><span class="sr-only">${escapeHtml(t.title)} </span>Points:</span>
+                            <input type="number" min="0" max="500" value="${escapeHtml(t.id === 'toothbrush_adventure_battle' && state.parentSettings?.toothbrushBattlePoints !== undefined ? state.parentSettings.toothbrushBattlePoints : (t.points || 0))}" data-task-id="${escapeHtml(t.id)}" data-task-zone="${escapeHtml(t.zone || 'Task Forest')}" ${rewardRateSaving.has(t.id) ? 'disabled aria-busy="true"' : ''} class="task-points-input w-12 bg-transparent text-tertiary font-black text-[11px] text-center border-b border-tertiary/40 focus:border-tertiary disabled:opacity-60" />
+                          </label>
+                        </div>
+                        ${
+                          rewardRateSaving.has(t.id)
+                            ? `<p class="task-rate-feedback text-[11px] font-bold text-on-surface-variant" data-task-rate-feedback="${escapeHtml(t.id)}">Saving reward rate…</p>`
+                            : rewardRateErrors.has(t.id)
+                              ? `<p class="task-rate-feedback text-[11px] font-bold text-rose-300" role="alert" data-task-rate-feedback="${escapeHtml(t.id)}">${escapeHtml(rewardRateErrors.get(t.id))}</p>`
+                              : `<p class="task-rate-feedback hidden text-[11px] font-bold" data-task-rate-feedback="${escapeHtml(t.id)}"></p>`
+                        }
+                      </div>
+                    </div>
                   </div>
                 `;
                 })
                 .join('')}
             </div>
-          </div>
+          </div>`;
+          })()}
         </section>
       `
           : ''
       }
 
-      <!-- TAB 3: Real-Life Rewards Manager (With Working Add-To-Shop) -->
+      <!-- DOMAIN 3: Rewards & Shop (Merged Real-Life Rewards + Shop Pricing Editor + 3D Studio Launch Card) -->
       ${
-        activeAdminTab === 'rewards'
+        activeAdminDomain === 'rewards' && activeAdminTab !== 'studio'
           ? `
         <section class="flex flex-col gap-6 animate-fade-in">
+          <!-- Prominent Open 3D Studio Launch Card -->
+          <div id="rewards-studio-launch-card" class="bg-surface-container rounded-3xl p-5 sm:p-6 border-2 border-secondary-container/70 card-shadow flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+            <div class="flex items-center gap-4">
+              <div class="w-12 h-12 rounded-2xl bg-secondary/20 text-secondary border border-secondary/40 flex items-center justify-center text-2xl shrink-0">
+                ${renderIcon('auto_awesome', { filled: true })}
+              </div>
+              <div>
+                <h2 class="font-headline text-base sm:text-lg font-black text-inverse-surface">3D Studio &amp; AI Crafting</h2>
+                <p class="text-xs text-on-surface-variant font-medium">Craft custom 3D gear, weapons, HQ furniture, pet companions, snacks, and secret map stashes in a dedicated creative workspace.</p>
+              </div>
+            </div>
+            <button id="admin-open-studio-card-btn" type="button" class="bg-secondary text-on-secondary font-headline text-xs font-black px-5 py-3 rounded-xl chunky-btn-sm active:scale-95 shadow-sm flex items-center gap-2 shrink-0 hover:brightness-110 min-h-[44px]">
+              ${renderIcon('auto_awesome', { className: 'text-base' })}
+              <span>Open 3D Studio</span>
+            </button>
+          </div>
+
           <div class="flex justify-between items-center">
             <div>
               <h2 class="font-headline text-lg font-black text-inverse-surface flex items-center gap-2">
-                <span class="material-symbols-outlined text-tertiary">card_giftcard</span>
+                ${renderIcon('card_giftcard', { className: 'text-tertiary' })}
                 Real-Life Reward Privileges
               </h2>
               <p class="text-xs text-on-surface-variant">Create tangible real-world privileges that require Points (⭐) and your sign-off to redeem.</p>
@@ -1985,7 +2310,7 @@ export function renderParentPortalView() {
           <!-- Create Custom Real-Life Reward Card -->
           <div class="bg-surface-container rounded-3xl p-6 border-2 border-tertiary-container card-shadow flex flex-col gap-4">
             <h3 class="font-headline text-base font-black text-tertiary flex items-center gap-2">
-              <span class="material-symbols-outlined">add_circle</span>
+              ${renderIcon('add_circle')}
               Add New Real-Life Privilege to Shop
             </h3>
 
@@ -2056,7 +2381,7 @@ export function renderParentPortalView() {
                   <div class="bg-surface-container rounded-2xl p-4 border border-surface-container-highest flex items-center justify-between card-shadow">
                     <div class="flex items-center gap-3.5">
                       <div class="w-12 h-12 rounded-xl bg-surface-container-high text-tertiary flex items-center justify-center text-2xl overflow-hidden p-1 border border-surface-container-highest">
-                        ${r.image ? renderAccessibleImage({ src: r.image, decorative: true, className: 'w-full h-full object-contain' }) : `<span class="material-symbols-outlined">${escapeHtml(r.icon)}</span>`}
+                        ${r.image ? renderAccessibleImage({ src: r.image, decorative: true, className: 'w-full h-full object-contain' }) : renderIcon(r.icon)}
                       </div>
                       <div class="flex flex-col">
                         <span class="text-xs font-black text-inverse-surface">${escapeHtml(r.title)}</span>
@@ -2065,9 +2390,7 @@ export function renderParentPortalView() {
                       </div>
                     </div>
 
-                    <button data-delete-reward-id="${escapeHtml(r.id)}" class="admin-delete-reward-btn text-on-surface-variant hover:text-error p-2 rounded-xl border border-transparent hover:border-error/30 transition-colors">
-                      <span class="material-symbols-outlined text-lg">delete</span>
-                    </button>
+                    ${renderIconButton({ icon: 'delete', label: `Delete reward: ${r.title || r.id}`, className: 'admin-delete-reward-btn text-on-surface-variant hover:text-error p-2 rounded-xl border border-transparent hover:border-error/30 transition-colors', attrs: { 'data-delete-reward-id': r.id }, iconClass: 'text-lg' })}
                   </div>
                 `;
                 })
@@ -2079,18 +2402,18 @@ export function renderParentPortalView() {
           : ''
       }
 
-      <!-- TAB 4: Shop Pricing & Cost Editor for ALL Items -->
+      <!-- Shop Pricing & Cost Editor (merged inside Rewards & Shop domain) -->
       ${
-        activeAdminTab === 'pricing'
+        activeAdminDomain === 'rewards' && activeAdminTab !== 'studio'
           ? `
-        <section class="flex flex-col gap-6 animate-fade-in">
+        <section class="flex flex-col gap-6 animate-fade-in pt-4 border-t-2 border-surface-container-highest">
           <div class="flex justify-between items-center">
             <div>
               <h2 class="font-headline text-lg font-black text-inverse-surface flex items-center gap-2">
-                <span class="material-symbols-outlined text-secondary">payments</span>
+                ${renderIcon('payments', { className: 'text-secondary' })}
                 Shop Pricing & Cost Editor
               </h2>
-              <p class="text-xs text-on-surface-variant">Adjust prices for every Real-Life reward (Points ⭐) and Digital Goodie (Tokens 🪙).</p>
+              <p class="text-xs text-on-surface-variant">Adjust prices for every Real-Life reward (Points ⭐) and Digital Goodie (${COINS} 🪙).</p>
             </div>
             
             <button id="admin-save-pricing-btn" class="bg-primary text-on-primary font-headline text-xs font-black px-6 py-3 rounded-xl chunky-btn border-primary-container shadow-md active:scale-95 hover:brightness-110">
@@ -2101,7 +2424,7 @@ export function renderParentPortalView() {
           <!-- Section 1: Real-Life Rewards Pricing (Points ⭐) -->
           <div class="bg-surface-container rounded-3xl p-5 border-2 border-tertiary-container/60 card-shadow flex flex-col gap-4">
             <h3 class="font-headline text-sm font-black text-tertiary flex items-center gap-2">
-              <span class="material-symbols-outlined">star</span>
+              ${renderIcon('star')}
               Real-Life Privileges Pricing (Cost in Gold Points ⭐)
             </h3>
 
@@ -2129,7 +2452,7 @@ export function renderParentPortalView() {
             <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2">
               <div>
                 <h3 class="font-headline text-sm font-black text-secondary flex items-center gap-2">
-                  <span class="material-symbols-outlined">monetization_on</span>
+                  ${renderIcon('monetization_on')}
                   Digital Goodies & Gear (Pricing & Stat Bonus Multipliers)
                 </h3>
                 <p class="text-[11px] text-on-surface-variant font-bold">Configure token prices and stat bonus percentages for each digital gear item.</p>
@@ -2158,7 +2481,7 @@ export function renderParentPortalView() {
                     <!-- Price Input -->
                     ${renderFormField({
                       id: `pricing-digital-${g.id}`,
-                      label: 'Price (🪙 Tokens)',
+                      label: `Price (🪙 ${COINS})`,
                       labelClass: 'text-[9px] font-black uppercase text-on-surface-variant',
                       wrapperClass: 'flex flex-col gap-1',
                       controlHtml: `<div class="flex items-center gap-1">
@@ -2209,8 +2532,8 @@ export function renderParentPortalView() {
           <!-- Section 3: Profile Themes Pricing (Tokens 🪙) -->
           <div class="bg-surface-container rounded-3xl p-5 border-2 border-primary/40 card-shadow flex flex-col gap-4">
             <h3 class="font-headline text-sm font-black text-primary flex items-center gap-2">
-              <span class="material-symbols-outlined">palette</span>
-              Kids Profile Themes Pricing (Cost in Habit Tokens 🪙)
+              ${renderIcon('palette')}
+              Kids Profile Themes Pricing (Cost in ${HABIT_COINS} 🪙)
             </h3>
 
             <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
@@ -2219,11 +2542,11 @@ export function renderParentPortalView() {
                   (t) => `
                 <div class="bg-surface-container-high rounded-xl p-3 border border-surface-container-highest flex items-center justify-between gap-3">
                   <div class="flex items-center gap-2 truncate">
-                    <span class="material-symbols-outlined text-sm" style="color: ${escapeHtml(safeHexColor(t.primaryColor, '#06b6d4'))}">${escapeHtml(t.badgeIcon)}</span>
+                    ${renderIcon(t.badgeIcon, { className: 'text-sm', style: `color: ${safeHexColor(t.primaryColor, '#06b6d4')}` })}
                     <span class="text-xs font-bold text-inverse-surface truncate">${escapeHtml(t.name)}</span>
                   </div>
                   <div class="flex items-center gap-1 shrink-0">
-                    <input type="number" data-pricing-theme-id="${escapeHtml(t.id)}" aria-label="${escapeHtml(t.name)} price in Habit Tokens" value="${escapeHtml(t.costCoins)}" class="w-20 bg-surface-container-lowest border border-primary/40 rounded-lg p-1.5 text-xs font-black text-secondary text-center" />
+                    <input type="number" data-pricing-theme-id="${escapeHtml(t.id)}" aria-label="${escapeHtml(t.name)} price in ${HABIT_COINS}" value="${escapeHtml(t.costCoins)}" class="w-20 bg-surface-container-lowest border border-primary/40 rounded-lg p-1.5 text-xs font-black text-secondary text-center" />
                     <span class="text-xs text-secondary font-bold">🪙</span>
                   </div>
                 </div>
@@ -2238,1565 +2561,8 @@ export function renderParentPortalView() {
       }
 
       <!-- TAB 5: Multi-Category 3D Studio & AI Crafting Engine -->
-      ${
-        activeAdminTab === 'studio'
-          ? (() => {
-              const publishedCustomWeapons = store.getParentCustomWeapons ? store.getParentCustomWeapons() : [];
-              const publishedCustomGear = store.getParentCustomGear ? store.getParentCustomGear() : [];
-              const publishedCustomFurniture = store.getParentCustomFurniture ? store.getParentCustomFurniture() : [];
-              const publishedCustomToys = store.getParentCustomToys ? store.getParentCustomToys() : [];
-              const publishedCustomBosses = store.getParentCustomBosses ? store.getParentCustomBosses() : [];
-              const publishedCustomPets = store.getPetSanctuaryState ? (store.getPetSanctuaryState().unhatchedEggs || []) : [];
-              const publishedCustomFood = store.getParentCustomFood ? store.getParentCustomFood() : [];
-
-              const categoryTabs = [
-                { id: 'weapon', label: 'Combat Battle Weapons', emoji: '⚔️', count: publishedCustomWeapons.length, desc: 'Laser Sabers, Blasters & Shields' },
-                { id: 'gear', label: 'Pet Wearable Gear', emoji: '🛡️', count: publishedCustomGear.length, desc: 'Costumes, capes, boots & visors' },
-                { id: 'furniture', label: 'Hero HQ Furniture', emoji: '🛋️', count: publishedCustomFurniture.length, desc: 'Beds, desks, lounges & rugs' },
-                { id: 'toy', label: 'Pet Pen Toys', emoji: '🎾', count: publishedCustomToys.length, desc: 'Trampolines, balls & puzzles' },
-                { id: 'boss', label: 'AR Quest Bosses', emoji: '👾', count: publishedCustomBosses.length, desc: 'Hygiene, dental & bedtime villains' },
-                { id: 'pet', label: '3D Pet Companions', emoji: '🐾', count: publishedCustomPets.length, desc: '6 Archetypes, Habit Bond Perks & Magic Eggs' },
-                { id: 'food', label: 'Pet Snacks & Food', emoji: '🍎', count: publishedCustomFood.length, desc: 'Limited-use consumable treats' },
-                { id: 'world_stash', label: '3D Map Secret Stashes', emoji: '🗺️', count: (store.getWorldAdventureMapState().parentHiddenChests || []).length, desc: 'Hidden Mystery Crates, Landmarks & Bedtime Switch' }
-              ];
-
-              const weaponThemes = [
-                { key: 'plasma_saber', label: '⚔️ Star-Plasma Saber', color: '#06b6d4', desc: 'Glowing plasma blade with +30% attack power' },
-                { key: 'hydro_blaster', label: '🔫 Hydro-Bubble Blaster', color: '#3b82f6', desc: 'High-pressure water pulse that blasts plaque' },
-                { key: 'phoenix_wand', label: '🪄 Phoenix Ember Wand', color: '#f97316', desc: 'Fiery sparks that burn away sugar barriers' },
-                { key: 'sonic_cleanser', label: '⚡ Sonic Tooth Cannon', color: '#10b981', desc: 'Ultrasonic soundwaves for maximum enamel defense' },
-                { key: 'starlight_hammer', label: '🔨 Starlight Titan Hammer', color: '#fbbf24', desc: 'Heavy starlight mallet delivering critical smashes' }
-              ];
-
-              const petModels = [
-                { id: 1, name: 'Rex', emoji: '🦖' },
-                { id: 2, name: 'Aqua', emoji: '🌊' },
-                { id: 3, name: 'Bella', emoji: '🐰' },
-                { id: 4, name: 'Barnaby', emoji: '🐻' },
-                { id: 5, name: 'Pip', emoji: '🦅' }
-              ];
-
-              const gearThemes = [
-                { key: 'cyber', label: '⚡ Cyber Neon', color: '#06b6d4', desc: 'Holographic visors & electric energy' },
-                { key: 'fire', label: '🔥 Dragon Fire', color: '#f97316', desc: 'Molten embers & phoenix tiaras' },
-                { key: 'rainbow', label: '🦄 Rainbow Sparkle', color: '#ec4899', desc: 'Starlight bands & magical confetti' },
-                { key: 'space', label: '🚀 Deep Space', color: '#3b82f6', desc: 'Jetpack thrusters & cosmic cloaks' },
-                { key: 'royal', label: '👑 Royal Fantasy', color: '#fbbf24', desc: 'Regal golden crowns & armor' },
-                { key: 'ocean', label: '🌊 Ocean Glider', color: '#10b981', desc: 'Aero wings & hydro power harnesses' }
-              ];
-
-              const furnitureThemes = [
-                { key: 'cozy_bed', label: '🛏️ Cozy Starlight Bed', type: 'bed', zone: 'bedroom', comfort: 30, desc: 'Super soft leaf canopy dream bed' },
-                { key: 'gamer_desk', label: '🎮 Holo Gaming Station', type: 'desk', zone: 'command_deck', comfort: 25, desc: 'Neon RGB desk with mission hologram' },
-                { key: 'throne_lounge', label: '👑 Royal Pet Throne', type: 'petLounge', zone: 'lounge', comfort: 35, desc: 'Velvet beanbag couch for royal pets' },
-                { key: 'hero_rug', label: '🌈 Rainbow Portal Rug', type: 'rug', zone: 'lounge', comfort: 20, desc: 'Vibrant woven floor portal' },
-                { key: 'trophy_stand', label: '🏆 Champion Trophy Pedestal', type: 'decor', zone: 'trophy_hall', comfort: 20, desc: 'Golden pedestal displaying heroic deeds' }
-              ];
-
-              const toyThemes = [
-                { key: 'trampoline', label: '🎪 Anti-Gravity Trampoline', type: 'trampoline', stat: 'joy', amount: 35, desc: 'Super bouncy spring mat' },
-                { key: 'ball_launcher', label: '🚀 Turbo Ball Cannon', type: 'ball', stat: 'energy', amount: 30, desc: 'Launches glowing tennis balls' },
-                { key: 'laser_mouse', label: '✨ Starlight Laser Pointer', type: 'laser', stat: 'joy', amount: 25, desc: 'Dancing laser beam that pets chase' },
-                { key: 'treat_puzzle', label: '🧩 Magic Treat Puzzle Box', type: 'puzzle', stat: 'hunger', amount: 40, desc: 'Brain game dispensing healthy snacks' },
-                { key: 'agility_ramp', label: '⚡ Agility Loop Obstacle', type: 'agility', stat: 'all', amount: 25, desc: 'Fun obstacle course for speed practice' }
-              ];
-
-              const foodThemes = [
-                { key: 'orchard', label: '🍎 Orchard Harvest', type: 'orchard', desc: 'Sun-ripened fruit basket' },
-                { key: 'cosmic', label: '🍓 Cosmic Stardust Berries', type: 'cosmic', desc: 'Sparkling stardust berries' },
-                { key: 'jungle', label: '🍯 Jungle Honeycomb Feast', type: 'jungle', desc: 'Sweet wild honeycomb cluster' },
-                { key: 'ocean', label: '🌊 Tidepool Kelp Crunch', type: 'ocean', desc: 'Crispy sea-kissed kelp snacks' }
-              ];
-
-              const bossThemes = [
-                { key: 'sugar_monster', label: '🍬 Plaque Sugar King', domain: 'dental', hp: 280, coins: 65, desc: 'Villain made of sticky sugar cubes' },
-                { key: 'bedtime_gremlin', label: '⏰ Bedtime Delay Gremlin', domain: 'bedtime', hp: 240, coins: 50, desc: 'Tries to keep kids up past bedtime' },
-                { key: 'screen_slime', label: '📱 Screen Slime Fiend', domain: 'screens', hp: 320, coins: 75, desc: 'Zombie screen fiend that hypnotizes' },
-                { key: 'veggie_dodger', label: '🥦 Brocc-O-Hater Ghoul', domain: 'nutrition', hp: 200, coins: 45, desc: 'Sneaks sweets to replace crunchy veggies' }
-              ];
-
-              const socketPills = [
-                { key: 'head', label: 'Headgear', emoji: '👑' },
-                { key: 'back', label: 'Cape / Back', emoji: '🦸' },
-                { key: 'chest', label: 'Armor Plate', emoji: '🛡️' },
-                { key: 'feet', label: 'Hero Boots', emoji: '⚡' }
-              ];
-
-              const presetsForCategory = SPLINE_3D_PRESETS[studioActiveCategory] || [];
-
-              return `
-<section class="flex flex-col gap-5 animate-fade-in font-body">
-          
-          <!-- Top Studio Header Banner -->
-          <div class="bg-linear-to-r from-slate-900 via-cyan-950/50 to-slate-900 rounded-3xl p-5 border-2 border-cyan-400/40 shadow-xl flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 text-white">
-            <div class="flex items-center gap-3.5">
-              <div class="w-13 h-13 sm:w-14 sm:h-14 rounded-2xl bg-linear-to-br from-cyan-400 to-blue-600 text-slate-950 flex items-center justify-center text-3xl shadow-lg border-2 border-white/20 shrink-0">
-                ✨
-              </div>
-              <div>
-                <div class="flex flex-wrap items-center gap-2">
-                  <h2 class="font-headline text-lg sm:text-2xl font-black text-cyan-300">
-                    Parent AI Rewards & Prop Studio
-                  </h2>
-                  <span class="px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase bg-cyan-400/20 text-cyan-300 border border-cyan-400/40">
-                    3D Hybrid Engine
-                  </span>
-                </div>
-                <p class="text-xs text-slate-300 mt-0.5">
-                  Craft custom weapons, pet gear, treats, HQ furniture & AR quest bosses with Gemini AI!
-                </p>
-              </div>
-            </div>
-
-            <!-- Published Summary Badge -->
-            <div class="flex items-center gap-2 self-end sm:self-auto bg-slate-800/90 px-3.5 py-1.5 rounded-2xl border border-cyan-400/30 shadow-sm">
-              <span class="material-symbols-outlined text-cyan-400 text-sm">inventory_2</span>
-              <span class="text-xs font-headline font-black text-cyan-200">
-                ${publishedCustomWeapons.length + publishedCustomGear.length + publishedCustomFurniture.length + publishedCustomToys.length + publishedCustomBosses.length + publishedCustomFood.length} Published
-              </span>
-            </div>
-          </div>
-
-          <!-- STEP 1: Choose Reward Category -->
-          <div class="bg-surface-container/90 rounded-3xl p-4 border border-surface-container-highest shadow-xs flex flex-col gap-3">
-            <div class="flex items-center justify-between">
-              <div class="flex items-center gap-2">
-                <span class="w-6 h-6 rounded-full bg-cyan-500/20 text-cyan-400 text-xs font-black flex items-center justify-center border border-cyan-400/40">1</span>
-                <span class="font-headline text-xs font-black uppercase tracking-wider text-inverse-surface">
-                  Choose Category to Craft
-                </span>
-              </div>
-              <span class="text-[11px] text-on-surface-variant font-medium">Active: <b class="text-cyan-400 uppercase">${studioActiveCategory}</b></span>
-            </div>
-
-            <!-- Segmented Category Pill Bar -->
-            <div class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2">
-              ${categoryTabs.map(tab => {
-                const isSelected = studioActiveCategory === tab.id;
-                return `
-                <button 
-                  type="button"
-                  class="studio-category-pill p-2.5 rounded-2xl font-headline text-xs font-black transition-all active:scale-95 flex flex-col items-center justify-center gap-1 border-2 text-center ${
-                    isSelected 
-                      ? 'bg-linear-to-r from-cyan-500 to-blue-600 text-slate-950 border-white shadow-lg ring-2 ring-cyan-400' 
-                      : 'bg-surface-container-high hover:bg-surface-bright text-inverse-surface border-surface-container-highest'
-                  }"
-                  data-category="${tab.id}"
-                >
-                  <span class="text-lg">${tab.emoji}</span>
-                  <span class="truncate w-full leading-tight">${tab.label.split(' ')[0]}</span>
-                  <span class="text-[9px] ${isSelected ? 'text-slate-950 font-black' : 'text-on-surface-variant font-bold'}">
-                    ${tab.count} built
-                  </span>
-                </button>
-                `;
-              }).join('')}
-            </div>
-
-            <!-- Curated Sparks Inspiration Bar -->
-            <div class="pt-2 border-t border-surface-container-highest flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-              <div class="flex items-center gap-1.5 text-[11px] font-black text-amber-300">
-                <span class="material-symbols-outlined text-sm text-amber-400">flash_on</span>
-                <span>Quick Sparks (${studioActiveCategory.toUpperCase()}):</span>
-              </div>
-              <div class="flex flex-wrap items-center gap-1.5 flex-1 sm:justify-end">
-                ${studioActiveCategory === 'weapon' ?
-                  weaponThemes.map(t => `
-                    <button type="button" class="studio-spark-chip px-2.5 py-1 rounded-xl text-xs font-black transition-all active:scale-95 flex items-center gap-1 border ${studioSelectedTheme === t.key ? 'bg-amber-400 text-slate-950 border-amber-300 shadow-sm' : 'bg-surface-container hover:bg-surface-bright text-inverse-surface border-white/10'}" data-spark="${t.key}" data-category="weapon" title="${t.desc}">
-                      <span>${t.label}</span>
-                    </button>
-                  `).join('')
-                : studioActiveCategory === 'gear' ? 
-                  gearThemes.map(t => `
-                    <button type="button" class="studio-spark-chip px-2.5 py-1 rounded-xl text-xs font-black transition-all active:scale-95 flex items-center gap-1 border ${studioSelectedTheme === t.key ? 'bg-amber-400 text-slate-950 border-amber-300 shadow-sm' : 'bg-surface-container hover:bg-surface-bright text-inverse-surface border-white/10'}" data-spark="${t.key}" data-category="gear" title="${t.desc}">
-                      <span>${t.label}</span>
-                    </button>
-                  `).join('')
-                : studioActiveCategory === 'furniture' ?
-                  furnitureThemes.map(t => `
-                    <button type="button" class="studio-spark-chip px-2.5 py-1 rounded-xl text-xs font-black transition-all active:scale-95 flex items-center gap-1 border ${studioFurnitureType === t.type ? 'bg-amber-400 text-slate-950 border-amber-300 shadow-sm' : 'bg-surface-container hover:bg-surface-bright text-inverse-surface border-white/10'}" data-spark="${t.key}" data-category="furniture" title="${t.desc}">
-                      <span>${t.label}</span>
-                    </button>
-                  `).join('')
-                : studioActiveCategory === 'toy' ?
-                  toyThemes.map(t => `
-                    <button type="button" class="studio-spark-chip px-2.5 py-1 rounded-xl text-xs font-black transition-all active:scale-95 flex items-center gap-1 border ${studioToyType === t.type ? 'bg-amber-400 text-slate-950 border-amber-300 shadow-sm' : 'bg-surface-container hover:bg-surface-bright text-inverse-surface border-white/10'}" data-spark="${t.key}" data-category="toy" title="${t.desc}">
-                      <span>${t.label}</span>
-                    </button>
-                  `).join('')
-                : studioActiveCategory === 'food' ?
-                  foodThemes.map(t => `
-                    <button type="button" class="studio-spark-chip px-2.5 py-1 rounded-xl text-xs font-black transition-all active:scale-95 flex items-center gap-1 border ${studioFoodTheme === t.type ? 'bg-amber-400 text-slate-950 border-amber-300 shadow-sm' : 'bg-surface-container hover:bg-surface-bright text-inverse-surface border-white/10'}" data-spark="${t.key}" data-category="food" title="${t.desc}">
-                      <span>${t.label}</span>
-                    </button>
-                  `).join('')
-                : studioActiveCategory === 'pet' ?
-                  STUDIO_PET_THEMES.map(t => `
-                    <button type="button" class="studio-spark-chip px-2.5 py-1 rounded-xl text-xs font-black transition-all active:scale-95 flex items-center gap-1 border ${studioPetArchetype === t.archetype ? 'bg-amber-400 text-slate-950 border-amber-300 shadow-sm' : 'bg-surface-container hover:bg-surface-bright text-inverse-surface border-white/10'}" data-spark="${t.key}" data-category="pet" title="${escapeHtml(t.desc)}">
-                      <span>${t.label}</span>
-                    </button>
-                  `).join('')
-                : studioActiveCategory === 'world_stash' ?
-                  '<span class="text-[11px] text-on-surface-variant">Configure the stash on the right.</span>'
-                :
-                  bossThemes.map(t => `
-                    <button type="button" class="studio-spark-chip px-2.5 py-1 rounded-xl text-xs font-black transition-all active:scale-95 flex items-center gap-1 border ${studioBossDomain === t.domain ? 'bg-amber-400 text-slate-950 border-amber-300 shadow-sm' : 'bg-surface-container hover:bg-surface-bright text-inverse-surface border-white/10'}" data-spark="${t.key}" data-category="boss" title="${t.desc}">
-                      <span>${t.label}</span>
-                    </button>
-                  `).join('')
-                }
-              </div>
-            </div>
-          </div>
-
-          <!-- STEP 2: AI Prompt & Concept Generator -->
-          <div class="bg-surface-container/90 rounded-3xl p-4 sm:p-5 border border-surface-container-highest shadow-xs flex flex-col gap-3">
-            <div class="flex items-center justify-between">
-              <div class="flex items-center gap-2">
-                <span class="w-6 h-6 rounded-full bg-cyan-500/20 text-cyan-400 text-xs font-black flex items-center justify-center border border-cyan-400/40">2</span>
-                <span class="font-headline text-xs font-black uppercase tracking-wider text-inverse-surface">
-                  Describe Concept or Prompt Gemini AI
-                </span>
-              </div>
-              <span class="text-[10px] text-cyan-400 font-bold bg-cyan-500/10 px-2 py-0.5 rounded-full border border-cyan-400/30">
-                Gemini 2.5 Flash Lite
-              </span>
-            </div>
-
-            <!-- Integrated Input Bar -->
-            <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
-              
-              <!-- Left Inputs: Voice & Photo -->
-              <div class="flex items-center gap-2 shrink-0">
-                ${(typeof window !== 'undefined' && (window.SpeechRecognition || window.webkitSpeechRecognition)) ? `
-                <button 
-                  type="button"
-                  id="studio-voice-mic-btn"
-                  class="px-3 py-2.5 min-h-[44px] rounded-2xl text-xs font-headline font-black flex items-center gap-1.5 bg-slate-800 text-amber-300 border border-amber-400/30 active:scale-95 ${isRecordingVoice ? 'ring-2 ring-amber-400 animate-pulse' : ''}"
-                  title="Say your idea out loud"
-                >
-                  <span>🎙️</span>
-                  <span class="hidden sm:inline">${isRecordingVoice ? 'Listening…' : 'Voice'}</span>
-                </button>
-                ` : ''}
-
-                <label class="px-3 py-2.5 min-h-[44px] rounded-2xl text-xs font-headline font-black bg-slate-800 text-cyan-300 border border-cyan-400/30 flex items-center gap-1.5 cursor-pointer active:scale-95" title="Turn a photo or a child's drawing into a prop">
-                  <span>📷</span>
-                  <span class="hidden sm:inline">Photo</span>
-                  <input type="file" id="studio-photo-upload" accept="image/*" class="hidden" />
-                </label>
-
-                ${studioUploadedImageBase64 ? `
-                  <div class="flex items-center gap-1.5">
-                    <img src="${escapeHtml(safeImageUrl(studioUploadedImageBase64))}" class="w-8 h-8 rounded-xl object-cover border border-cyan-400 shadow-sm" alt="Drawing Preview" />
-                    <button 
-                      type="button"
-                      id="studio-vision-generate-btn"
-                      class="px-2.5 py-1.5 rounded-xl text-[10px] font-black bg-linear-to-r from-cyan-500 to-blue-500 text-slate-950 shadow-sm active:scale-95 ${studioGenStatus !== 'idle' ? 'opacity-60 cursor-wait' : ''}"
-                      title="Redraw this picture as a polished prop"
-                    >
-                      Turn 3D
-                    </button>
-                  </div>
-                ` : ''}
-              </div>
-
-              <!-- Center: Text Prompt -->
-              <input 
-                id="studio-ai-prompt" 
-                type="text" 
-                aria-label="Describe the custom item to generate with AI"
-                value="${escapeHtml(studioPromptText)}"
-                placeholder="${studioActiveCategory === 'weapon' ? 'e.g. Star-Plasma Saber or Hydro Blaster...' : studioActiveCategory === 'gear' ? 'e.g. Phoenix Flame Tiara or Cyber Jetpack...' : studioActiveCategory === 'furniture' ? 'e.g. Starlight Canopy Bed or Holo Gaming Desk...' : studioActiveCategory === 'toy' ? 'e.g. Super Trampoline or Laser Mouse...' : studioActiveCategory === 'food' ? 'e.g. Starberry Bites or Jungle Honeycomb...' : 'e.g. Sugar Plaque Overlord or Bedtime Gremlin...'}"
-                class="flex-1 bg-surface-container-high border border-surface-container-highest rounded-2xl px-4 py-2.5 text-xs font-bold text-inverse-surface focus:border-cyan-400 shadow-inner"
-              />
-
-              <!-- Right: AI Generate Button -->
-              <button 
-                type="button"
-                id="studio-gear-ai-btn" 
-                data-studio-ai-btn="true"
-                class="bg-linear-to-r from-cyan-500 via-blue-600 to-emerald-500 text-slate-950 font-headline text-xs font-black px-5 py-2.5 min-h-[44px] rounded-2xl shadow-lg hover:brightness-110 active:scale-95 flex items-center justify-center gap-1.5 shrink-0 border border-white/20 ${
-                  studioGenStatus !== 'idle' ? 'opacity-70 cursor-wait' : ''
-                }"
-                ${studioGenStatus !== 'idle' ? 'disabled aria-busy="true"' : ''}
-              >
-                <span class="material-symbols-outlined text-base ${studioGenStatus !== 'idle' ? 'animate-spin' : ''}">${studioGenStatus !== 'idle' ? 'progress_activity' : 'auto_awesome'}</span>
-                <span>${studioGenStatus === 'writing' ? 'Writing the idea…' : studioGenStatus === 'painting' ? 'Painting the picture…' : '✨ Generate with AI'}</span>
-              </button>
-
-            </div>
-            ${studioGenerateError ? `
-              <div role="alert" class="flex items-center justify-between gap-2 text-xs font-bold text-error bg-error/10 border border-error/30 rounded-xl px-3 py-2">
-                <span>${escapeHtml(studioGenerateError)}</span>
-                <button type="button" id="studio-generate-retry-btn" class="px-2.5 py-1 rounded-lg bg-error/20 text-error font-black active:scale-95">Try again</button>
-              </div>
-            ` : ''}
-          </div>
-
-          <!-- STEP 3: Studio Stage & Customization (2-Column Split) -->
-          <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-            
-            <!-- Left Column: 3D Stage & Visualizer (5 cols) -->
-            <div class="lg:col-span-5 bg-linear-to-b from-slate-900/95 via-slate-950 to-slate-900/95 rounded-3xl p-4 sm:p-5 border-2 border-cyan-400/40 shadow-2xl flex flex-col items-center gap-3.5 text-white">
-              
-              <!-- Viewport Switcher -->
-              <div class="w-full flex items-center justify-between border-b border-cyan-400/20 pb-2.5">
-                <span class="text-xs font-headline font-black text-cyan-300 uppercase tracking-wider">
-                  ${STUDIO_STAGE_LABELS[studioActiveCategory] || 'Studio Stage'}
-                </span>
-
-                <div class="flex items-center gap-1 bg-slate-800/90 p-1 rounded-xl border border-white/10">
-                  <button 
-                    type="button"
-                    id="studio-mode-canvas-btn" 
-                    class="px-2.5 py-1 rounded-lg text-xs font-black transition-all ${studioViewportMode === 'canvas' ? 'bg-amber-400 text-slate-950 shadow-sm' : 'text-slate-300 hover:text-white'}"
-                    title="Switch to Procedural 3D Canvas"
-                  >
-                    Canvas
-                  </button>
-                  <button 
-                    type="button"
-                    id="studio-mode-concept-btn" 
-                    class="px-2.5 py-1 rounded-lg text-xs font-black transition-all ${studioViewportMode === 'concept' ? 'bg-amber-400 text-slate-950 shadow-sm' : 'text-slate-300 hover:text-white'} ${studioGeneratedImage ? '' : 'opacity-40'}"
-                    title="See the AI picture"
-                    ${studioGeneratedImage ? '' : 'disabled aria-disabled="true"'}
-                  >
-                    Art
-                  </button>
-                  <button 
-                    type="button"
-                    id="studio-mode-modelviewer-btn" 
-                    class="px-2.5 py-1 rounded-lg text-xs font-black transition-all ${studioViewportMode === 'modelviewer' ? 'bg-amber-400 text-slate-950 shadow-sm' : 'text-slate-300 hover:text-white'}"
-                    title="Spin a real 3D model"
-                  >
-                    3D GLB
-                  </button>
-                  ${studioActiveSplineUrl ? `
-                  <button 
-                    type="button"
-                    id="studio-mode-spline-btn" 
-                    class="px-2.5 py-1 rounded-lg text-xs font-black transition-all ${studioViewportMode === 'spline' ? 'bg-cyan-400 text-slate-950 shadow-sm' : 'text-slate-300 hover:text-white'}"
-                    title="Switch to Spline 3D Scene"
-                  >
-                    Spline
-                  </button>` : ''}
-                </div>
-              </div>
-
-              <!-- Companion Selection (Gear Mode) -->
-              ${studioActiveCategory === 'gear' ? `
-                <div class="w-full flex items-center justify-between px-1">
-                  <span class="text-[11px] text-slate-300 font-bold">Companion:</span>
-                  <div class="flex items-center gap-1">
-                    ${petModels.map(p => `
-                      <button 
-                        type="button"
-                        class="studio-pet-btn w-7 h-7 rounded-xl text-sm flex items-center justify-center transition-all active:scale-95 border ${String(studioSelectedPetId) === String(p.id) ? 'bg-amber-400 text-slate-950 font-black border-white shadow-md scale-110' : 'bg-slate-800/80 hover:bg-slate-700 text-white border-white/20'}"
-                        data-pet-id="${p.id}"
-                        title="${p.name}"
-                      >
-                        ${p.emoji}
-                      </button>
-                    `).join('')}
-                  </div>
-                </div>
-              ` : ''}
-
-              <!-- 3D Viewport Frame -->
-              <div class="relative w-full max-w-[300px] aspect-square rounded-3xl overflow-hidden bg-radial from-slate-900 via-cyan-950/30 to-black border-2 border-cyan-400/30 shadow-2xl flex items-center justify-center group">
-                <div class="absolute inset-0 bg-[radial-gradient(circle_at_center,rgba(6,182,212,0.15)_0%,rgba(15,23,42,0.1)_50%,transparent_75%)] pointer-events-none"></div>
-
-                <!-- 1. Procedural 3D Canvas -->
-                <canvas 
-                  id="parent-ai-preview-canvas" 
-                  width="300" 
-                  height="300" 
-                  class="relative z-10 w-full h-full object-contain cursor-grab active:cursor-grabbing touch-none ${studioViewportMode === 'canvas' ? 'block' : 'hidden'}"
-                  aria-label="Parent Multi-Category 3D Live Stage"
-                ></canvas>
-
-                <!-- 1b. The AI picture (what the kid sees on the Shop card and in the gift crate) -->
-                <div id="parent-ai-concept-container" class="relative z-10 w-full h-full flex items-center justify-center ${studioViewportMode === 'concept' && studioGeneratedImage ? 'block' : 'hidden'}">
-                  ${studioGeneratedImage ? `<img src="${escapeHtml(safeImageUrl(studioGeneratedImage))}" alt="${escapeHtml(studioItemName || 'AI picture')}" class="w-full h-full object-contain bg-slate-100/90 rounded-2xl" />` : ''}
-                  ${studioGeneratedImage ? `
-                    <button type="button" id="studio-reroll-art-btn" class="absolute bottom-2 right-2 px-2.5 py-1.5 rounded-xl bg-amber-400 text-slate-950 text-[11px] font-black shadow-lg active:scale-95 ${studioGenStatus !== 'idle' ? 'opacity-60 cursor-wait' : ''}" ${studioGenStatus !== 'idle' ? 'disabled' : ''}>🎨 New picture</button>
-                  ` : ''}
-                </div>
-
-                <!-- 2. Google <model-viewer> 3D GLB -->
-                <div 
-                  id="parent-ai-model-viewer-container"
-                  class="relative z-10 w-full h-full flex items-center justify-center ${studioViewportMode === 'modelviewer' ? 'block' : 'hidden'}"
-                >
-                  <model-viewer
-                    id="parent-ai-model-viewer"
-                    src="${escapeHtml(safeImageUrl(studioActiveModelUrl))}"
-                    alt="${escapeHtml(studioItemName || '3D Model')}"
-                    ${studioActiveAnimations && /^[A-Za-z0-9_ -]{1,40}$/.test(studioActiveAnimations.idle || '') ? `autoplay animation-name="${escapeHtml(studioActiveAnimations.idle)}"` : ''}
-                    ${studioGeneratedImage ? `poster="${escapeHtml(safeImageUrl(studioGeneratedImage))}"` : ''}
-                    loading="lazy"
-                    auto-rotate
-                    camera-controls
-                    shadow-intensity="1.2"
-                    ${modelViewerLightingAttrs(studioLighting)}
-                    ${studioModelChosen && /^#[0-9a-f]{6}$/i.test(studioModelTint) ? `data-tint="${studioModelTint}"` : ''}
-                    ar
-                    ar-modes="webxr scene-viewer quick-look"
-                    style="width: 100%; height: 100%; background: transparent;"
-                  >
-                    <button slot="ar-button" class="absolute bottom-3 right-3 px-3 py-1.5 rounded-xl bg-amber-400 text-slate-950 font-bold text-xs flex items-center gap-1 shadow-lg hover:scale-105 transition-all">
-                      📱 AR View
-                    </button>
-                  </model-viewer>
-                </div>
-
-                <!-- 3. Spline 3D Scene View -->
-                <div 
-                  id="parent-ai-spline-container" 
-                  class="relative z-10 w-full h-full flex flex-col items-center justify-center p-2 text-center ${studioViewportMode === 'spline' ? 'block' : 'hidden'}"
-                >
-                  ${studioActiveSplineUrl ? `
-                    <canvas id="parent-ai-spline-canvas" class="w-full h-full rounded-2xl" aria-label="Spline 3D scene"></canvas>
-                  ` : `
-                    <div class="flex flex-col items-center justify-center gap-2 text-center p-3">
-                      <div class="w-12 h-12 rounded-2xl bg-cyan-500/20 text-cyan-300 flex items-center justify-center text-2xl border border-cyan-400/40 animate-pulse">
-                        🎨
-                      </div>
-                      <h4 class="font-headline text-xs font-black text-cyan-300">Spline 3D Scene Viewer</h4>
-                      <p class="text-[10px] text-slate-300 max-w-[200px]">
-                        Select a curated preset below to view the 3D scene!
-                      </p>
-                    </div>
-                  `}
-                </div>
-
-                <!-- Stage Floor Reflection -->
-                <div class="absolute bottom-3 left-1/2 -translate-x-1/2 w-36 h-2 rounded-full bg-linear-to-r from-transparent via-cyan-400/40 to-transparent blur-xs pointer-events-none"></div>
-              </div>
-
-              ${studioGeneratedImage && Array.isArray(studioImageFeatures) && (studioImageFeatures.includes('edit') || studioImageFeatures.includes('cutout')) ? `
-              <!-- Change it / Remove background (only when the image Worker supports them) -->
-              <div id="studio-art-tools" class="w-full p-2.5 bg-slate-800/80 rounded-2xl border border-amber-400/30 flex flex-col gap-1.5">
-                <label for="studio-edit-art-input" class="text-[11px] font-bold text-amber-300">✏️ Change the picture</label>
-                ${studioImageFeatures.includes('edit') ? `
-                  <div class="flex gap-1.5">
-                    <input id="studio-edit-art-input" type="text" maxlength="200" value="${escapeHtml(studioEditText)}" placeholder="make it blue, add stars, bigger handle…" class="flex-1 min-w-0 px-2.5 py-1.5 rounded-xl bg-slate-900 border border-slate-600 text-xs text-white" ${studioArtBusy ? 'disabled' : ''} />
-                    <button type="button" id="studio-edit-art-btn" class="px-3 py-1.5 rounded-xl bg-amber-400 text-slate-950 text-xs font-black active:scale-95 ${studioArtBusy ? 'opacity-60 cursor-wait' : ''}" ${studioArtBusy ? 'disabled' : ''}>${studioArtBusy === 'edit' ? 'Changing…' : 'Change it'}</button>
-                  </div>
-                  <div class="flex flex-wrap gap-1">
-                    ${['Make it blue', 'Add stars', 'Make it shinier', 'Make it bigger'].map(c => `<button type="button" class="studio-edit-chip px-2 py-0.5 rounded-lg bg-slate-700 text-[10px] font-bold text-slate-200 active:scale-95" data-chip="${escapeHtml(c)}" ${studioArtBusy ? 'disabled' : ''}>${escapeHtml(c)}</button>`).join('')}
-                  </div>
-                ` : ''}
-                <div class="flex gap-1.5">
-                  ${studioImageFeatures.includes('cutout') ? `<button type="button" id="studio-cutout-art-btn" class="px-2.5 py-1 rounded-xl bg-cyan-500/20 border border-cyan-400/40 text-cyan-200 text-[11px] font-black active:scale-95 ${studioArtBusy ? 'opacity-60 cursor-wait' : ''}" ${studioArtBusy || studioArtHasAlpha ? 'disabled' : ''}>${studioArtBusy === 'cutout' ? 'Cutting…' : '✂️ Remove background'}</button>` : ''}
-                  ${studioArtHistory.length ? '<button type="button" id="studio-undo-art-btn" class="px-2.5 py-1 rounded-xl bg-slate-700 text-slate-100 text-[11px] font-black active:scale-95">↩ Undo</button>' : ''}
-                </div>
-                ${studioArtMessage ? `<p class="text-[10px] text-amber-200" role="status">${escapeHtml(studioArtMessage)}</p>` : ''}
-              </div>
-              ` : ''}
-
-              <!-- Curated 3D Asset Carousel -->
-              <div class="w-full p-2.5 bg-slate-800/80 rounded-2xl border border-cyan-400/30 flex flex-col gap-1.5">
-                <div class="flex items-center justify-between text-[11px] font-bold text-cyan-300">
-                  <span class="flex items-center gap-1">
-                    <span class="material-symbols-outlined text-xs">view_in_ar</span>
-                    <span>3D Asset Models</span>
-                  </span>
-                  <span class="text-[10px] text-slate-400">PBR / GLB</span>
-                </div>
-                <div class="grid grid-cols-2 gap-1.5 max-h-36 overflow-y-auto pr-1">
-                  ${getThreeDAssetsByCategory(studioActiveCategory).map(asset => `
-                    <button 
-                      type="button"
-                      class="studio-3d-asset-card p-1.5 rounded-xl text-left transition-all border ${studioActive3DAssetId === asset.id ? 'bg-cyan-500/20 border-cyan-400 shadow-xs' : 'bg-slate-900/80 border-slate-700 hover:border-slate-500'}"
-                      data-asset-id="${asset.id}"
-                      data-model-url="${escapeHtml(asset.modelUrl || '')}"
-                      data-spline-url="${escapeHtml(asset.splineUrl || '')}"
-                      data-asset-name="${escapeHtml(asset.name)}"
-                    >
-                      <div class="flex items-center gap-1 mb-0.5">
-                        ${asset.thumbnail ? `<img src="${escapeHtml(safeImageUrl(asset.thumbnail))}" alt="" loading="lazy" class="w-7 h-7 object-contain" />` : `<span class="text-base">${asset.emoji}</span>`}
-                        <span class="text-[11px] font-black text-white truncate flex-1">${escapeHtml(asset.name)}</span>
-                      </div>
-                      <div class="flex items-center justify-between text-[9px] text-slate-400">
-                        <span class="text-cyan-300 font-bold">${asset.badge}</span>
-                        <span>⚡ ${asset.defaultMultiplier ? `+${Math.round((asset.defaultMultiplier - 1) * 100)}%` : '3D'}</span>
-                      </div>
-                    </button>
-                  `).join('')}
-                </div>
-              </div>
-
-              <!-- Spline 3D Presets Dropdown (advanced, closed by default) -->
-              <details class="w-full" ${studioActiveSplineUrl ? 'open' : ''}>
-              <summary class="cursor-pointer text-[11px] font-black text-cyan-300 px-1 py-1 select-none">Advanced 3D options (Spline)</summary>
-              <div class="w-full p-2.5 bg-slate-800/80 rounded-2xl border border-cyan-400/30 flex flex-col gap-1.5">
-                <div class="flex items-center justify-between text-[11px] font-bold text-cyan-300">
-                  <label for="studio-spline-preset-select">Spline 3D Presets</label>
-                  <span class="text-[10px] text-slate-400">High-Res</span>
-                </div>
-                <select id="studio-spline-preset-select" class="w-full bg-slate-900 border border-slate-700 rounded-xl p-2 text-xs font-bold text-amber-300 focus:border-cyan-400">
-                  <option value="">Choose Spline 3D Preset...</option>
-                  ${presetsForCategory.map(p => `
-                    <option value="${escapeHtml(p.splineUrl)}" ${studioActiveSplineUrl === p.splineUrl ? 'selected' : ''}>
-                      ${escapeHtml(p.name)}
-                    </option>
-                  `).join('')}
-                </select>
-                <div class="flex gap-1.5 mt-0.5">
-                  <input 
-                    id="studio-spline-url-input" 
-                    type="url" 
-                    aria-label="Custom Spline 3D scene URL"
-                    value="${escapeHtml(studioActiveSplineUrl)}" 
-                    placeholder="Custom Spline URL..." 
-                    class="flex-1 bg-slate-900 border border-slate-700 rounded-xl px-2 py-1 text-[11px] text-white focus:border-cyan-400"
-                  />
-                  <button 
-                    type="button"
-                    id="studio-spline-load-btn" 
-                    class="bg-cyan-500 hover:bg-cyan-400 text-slate-950 text-xs font-black px-2.5 py-1 rounded-xl transition-all active:scale-95 shadow-sm shrink-0"
-                  >
-                    Load
-                  </button>
-                </div>
-                <p id="studio-spline-url-input-msg" class="text-[10px] font-bold text-error"></p>
-              </div>
-              </details>
-
-              <!-- Category Stage Modifiers -->
-              ${studioActiveCategory === 'gear' ? `
-                <!-- Target Socket -->
-                <div class="w-full">
-                  <span class="text-[10px] font-bold text-cyan-300 uppercase tracking-wider mb-1 block">Socket</span>
-                  <div class="grid grid-cols-4 gap-1">
-                    ${socketPills.map(s => `
-                      <button 
-                        type="button"
-                        class="studio-socket-btn px-1.5 py-1 rounded-xl text-[10px] font-black transition-all active:scale-95 flex items-center justify-center gap-0.5 border ${studioSelectedSocket === s.key ? 'bg-cyan-400 text-slate-950 border-white shadow-sm scale-102' : 'bg-slate-800/80 hover:bg-slate-700 text-slate-200 border-white/20'}"
-                        data-socket="${s.key}"
-                      >
-                        <span>${s.emoji}</span>
-                        <span>${s.label.split(' ')[0]}</span>
-                      </button>
-                    `).join('')}
-                  </div>
-                </div>
-
-                <!-- Lighting for 3D models -->
-                <div class="w-full p-2 bg-slate-800/60 rounded-xl border border-slate-700/60 flex items-center justify-between gap-2">
-                  <span class="text-[10px] font-bold text-cyan-300 uppercase">Lighting:</span>
-                  <div class="flex items-center gap-1">
-                    ${Object.entries(LIGHTING_PRESETS).map(([key, p]) => `
-                      <button type="button" class="studio-lighting-btn px-2 py-1 min-h-[32px] rounded-lg text-[10px] font-black border ${studioLighting === key ? 'bg-amber-400 text-slate-950 border-amber-300' : 'bg-slate-900 text-slate-300 border-slate-700'}" data-lighting="${key}">${p.label}</button>
-                    `).join('')}
-                  </div>
-                </div>
-
-                <!-- Superhero Dye Swatch -->
-                <div class="w-full p-2 bg-slate-800/60 rounded-xl border border-slate-700/60 flex items-center justify-between">
-                  <span class="text-[10px] font-bold text-cyan-300 uppercase">Dye Color:</span>
-                  <div class="flex flex-wrap items-center gap-1">
-                    ${COLOR_DYES.map(dye => {
-                      const isDyeActive = studioSelectedDye === dye.hex;
-                      return `
-                      <button 
-                        type="button"
-                        class="studio-dye-btn w-5 h-5 rounded-full border transition-transform hover:scale-115 active:scale-95 shadow-sm flex items-center justify-center ${isDyeActive ? 'border-white ring-2 ring-cyan-400 scale-110' : 'border-white/30'}"
-                        style="background-color: ${dye.hex};"
-                        data-hex="${dye.hex}"
-                        title="${dye.name}"
-                      >
-                        ${isDyeActive ? '<span class="text-white text-[8px] font-black">✓</span>' : ''}
-                      </button>
-                      `;
-                    }).join('')}
-                  </div>
-                </div>
-
-                <!-- Poses -->
-                <div class="w-full">
-                  <span class="text-[10px] font-bold text-cyan-300 uppercase tracking-wider mb-1 block">Poses</span>
-                  <div class="grid grid-cols-3 gap-1">
-                    <button type="button" class="studio-pose-btn p-1 rounded-lg bg-slate-800 hover:bg-cyan-500/20 border border-slate-700 text-[10px] font-bold text-slate-200 transition-all active:scale-95 flex items-center justify-center gap-1" data-pose="hero_landing"><span>🦸</span><span>Landing</span></button>
-                    <button type="button" class="studio-pose-btn p-1 rounded-lg bg-slate-800 hover:bg-cyan-500/20 border border-slate-700 text-[10px] font-bold text-slate-200 transition-all active:scale-95 flex items-center justify-center gap-1" data-pose="wing_flare"><span>✨</span><span>Flare</span></button>
-                    <button type="button" class="studio-pose-btn p-1 rounded-lg bg-slate-800 hover:bg-cyan-500/20 border border-slate-700 text-[10px] font-bold text-slate-200 transition-all active:scale-95 flex items-center justify-center gap-1" data-pose="spin_360"><span>🔄</span><span>Spin</span></button>
-                  </div>
-                </div>
-              ` : studioActiveCategory === 'furniture' ? `
-                <!-- Target Room Zone -->
-                <div class="w-full">
-                  <label class="text-[10px] font-bold text-cyan-300 uppercase tracking-wider mb-1 block">Room Zone</label>
-                  <div class="grid grid-cols-2 gap-1.5">
-                    <button type="button" class="studio-zone-btn p-1.5 rounded-xl text-xs font-bold border flex items-center gap-1.5 ${studioFurnitureZone === 'bedroom' ? 'bg-cyan-400 text-slate-950 border-white shadow-sm' : 'bg-slate-800 text-slate-300 border-slate-700'}" data-zone="bedroom">
-                      <span>🛏️</span><span>Bedroom</span>
-                    </button>
-                    <button type="button" class="studio-zone-btn p-1.5 rounded-xl text-xs font-bold border flex items-center gap-1.5 ${studioFurnitureZone === 'command_deck' ? 'bg-cyan-400 text-slate-950 border-white shadow-sm' : 'bg-slate-800 text-slate-300 border-slate-700'}" data-zone="command_deck">
-                      <span>💻</span><span>Command</span>
-                    </button>
-                    <button type="button" class="studio-zone-btn p-1.5 rounded-xl text-xs font-bold border flex items-center gap-1.5 ${studioFurnitureZone === 'lounge' ? 'bg-cyan-400 text-slate-950 border-white shadow-sm' : 'bg-slate-800 text-slate-300 border-slate-700'}" data-zone="lounge">
-                      <span>🛋️</span><span>Lounge</span>
-                    </button>
-                    <button type="button" class="studio-zone-btn p-1.5 rounded-xl text-xs font-bold border flex items-center gap-1.5 ${studioFurnitureZone === 'trophy_hall' ? 'bg-cyan-400 text-slate-950 border-white shadow-sm' : 'bg-slate-800 text-slate-300 border-slate-700'}" data-zone="trophy_hall">
-                      <span>🏆</span><span>Trophy Hall</span>
-                    </button>
-                  </div>
-                </div>
-              ` : studioActiveCategory === 'toy' ? `
-                <!-- Target Stat -->
-                <div class="w-full">
-                  <label class="text-[10px] font-bold text-cyan-300 uppercase tracking-wider mb-1 block">Pet Need Refill</label>
-                  <div class="grid grid-cols-2 gap-1.5">
-                    <button type="button" class="studio-toy-stat-btn p-1.5 rounded-xl text-xs font-bold border flex items-center gap-1.5 ${studioToyStat === 'joy' ? 'bg-cyan-400 text-slate-950 border-white shadow-sm' : 'bg-slate-800 text-slate-300 border-slate-700'}" data-stat="joy">
-                      <span>💖</span><span>Joy</span>
-                    </button>
-                    <button type="button" class="studio-toy-stat-btn p-1.5 rounded-xl text-xs font-bold border flex items-center gap-1.5 ${studioToyStat === 'energy' ? 'bg-cyan-400 text-slate-950 border-white shadow-sm' : 'bg-slate-800 text-slate-300 border-slate-700'}" data-stat="energy">
-                      <span>⚡</span><span>Energy</span>
-                    </button>
-                    <button type="button" class="studio-toy-stat-btn p-1.5 rounded-xl text-xs font-bold border flex items-center gap-1.5 ${studioToyStat === 'hunger' ? 'bg-cyan-400 text-slate-950 border-white shadow-sm' : 'bg-slate-800 text-slate-300 border-slate-700'}" data-stat="hunger">
-                      <span>🍎</span><span>Hunger</span>
-                    </button>
-                    <button type="button" class="studio-toy-stat-btn p-1.5 rounded-xl text-xs font-bold border flex items-center gap-1.5 ${studioToyStat === 'all' ? 'bg-cyan-400 text-slate-950 border-white shadow-sm' : 'bg-slate-800 text-slate-300 border-slate-700'}" data-stat="all">
-                      <span>✨</span><span>All Needs</span>
-                    </button>
-                  </div>
-                </div>
-              ` : studioActiveCategory === 'food' ? `
-                <!-- Snack Flavor Theme -->
-                <div class="w-full">
-                  <label class="text-[10px] font-bold text-cyan-300 uppercase tracking-wider mb-1 block">Snack Theme</label>
-                  <div class="grid grid-cols-2 gap-1.5">
-                    <button type="button" class="studio-food-theme-btn p-1.5 rounded-xl text-xs font-bold border flex items-center gap-1.5 ${studioFoodTheme === 'orchard' ? 'bg-cyan-400 text-slate-950 border-white shadow-sm' : 'bg-slate-800 text-slate-300 border-slate-700'}" data-theme="orchard">
-                      <span>🍎</span><span>Orchard</span>
-                    </button>
-                    <button type="button" class="studio-food-theme-btn p-1.5 rounded-xl text-xs font-bold border flex items-center gap-1.5 ${studioFoodTheme === 'cosmic' ? 'bg-cyan-400 text-slate-950 border-white shadow-sm' : 'bg-slate-800 text-slate-300 border-slate-700'}" data-theme="cosmic">
-                      <span>🍓</span><span>Cosmic</span>
-                    </button>
-                    <button type="button" class="studio-food-theme-btn p-1.5 rounded-xl text-xs font-bold border flex items-center gap-1.5 ${studioFoodTheme === 'jungle' ? 'bg-cyan-400 text-slate-950 border-white shadow-sm' : 'bg-slate-800 text-slate-300 border-slate-700'}" data-theme="jungle">
-                      <span>🍯</span><span>Jungle</span>
-                    </button>
-                    <button type="button" class="studio-food-theme-btn p-1.5 rounded-xl text-xs font-bold border flex items-center gap-1.5 ${studioFoodTheme === 'ocean' ? 'bg-cyan-400 text-slate-950 border-white shadow-sm' : 'bg-slate-800 text-slate-300 border-slate-700'}" data-theme="ocean">
-                      <span>🌊</span><span>Ocean</span>
-                    </button>
-                  </div>
-                </div>
-              ` : studioActiveCategory === 'weapon' ? `
-                <div class="w-full p-2.5 bg-slate-800/60 rounded-xl border border-slate-700/60 text-[11px] text-slate-300">
-                  ⚔️ Pick the weapon type and its battle power on the right. The picture above is what the hero sees in the Shop and the gift crate.
-                </div>
-              ` : studioActiveCategory === 'pet' ? `
-                <!-- Companion Archetype -->
-                <div class="w-full">
-                  <label class="text-[10px] font-bold text-cyan-300 uppercase tracking-wider mb-1 block">Companion Archetype</label>
-                  <div class="grid grid-cols-3 gap-1.5">
-                    ${STUDIO_PET_THEMES.map(t => `
-                      <button type="button" class="studio-pet-arch-btn p-1.5 rounded-xl text-[11px] font-bold border flex flex-col items-center gap-0.5 ${studioPetArchetype === t.archetype ? 'bg-cyan-400 text-slate-950 border-white shadow-sm' : 'bg-slate-800 text-slate-300 border-slate-700'}" data-arch="${t.archetype}">
-                        <span>${t.label.split(' ')[0]}</span><span class="truncate w-full text-center">${escapeHtml(t.label.split(' ').slice(1).join(' '))}</span>
-                      </button>
-                    `).join('')}
-                  </div>
-                  ${renderFormField({
-                    id: 'studio-pet-synergy-select',
-                    label: 'Habit Bond Perk',
-                    labelClass: 'text-[10px] font-bold text-cyan-300 uppercase tracking-wider mt-2 mb-1 block',
-                    wrapperClass: null,
-                    controlHtml: `<select id="studio-pet-synergy-select" class="w-full bg-slate-900 border border-slate-700 rounded-xl p-2 text-xs font-bold text-amber-300 focus:border-cyan-400">
-                    ${STUDIO_PET_SYNERGIES.map(o => `<option value="${o.key}" ${studioPetSynergy === o.key ? 'selected' : ''}>${o.label}</option>`).join('')}
-                  </select>`
-                  })}
-                </div>
-              ` : studioActiveCategory === 'world_stash' ? `
-                <div class="w-full p-2.5 bg-slate-800/60 rounded-xl border border-slate-700/60 text-[11px] text-slate-300">
-                  🗺️ Configure the landmark or streak crate on the right. It appears on the World Adventure Map.
-                </div>
-              ` : `
-                <!-- Boss Habit Domain -->
-                <div class="w-full">
-                  <label class="text-[10px] font-bold text-cyan-300 uppercase tracking-wider mb-1 block">Habit Domain</label>
-                  <div class="grid grid-cols-2 gap-1.5">
-                    <button type="button" class="studio-boss-domain-btn p-1.5 rounded-xl text-xs font-bold border flex items-center gap-1.5 ${studioBossDomain === 'dental' ? 'bg-cyan-400 text-slate-950 border-white shadow-sm' : 'bg-slate-800 text-slate-300 border-slate-700'}" data-domain="dental">
-                      <span>🪥</span><span>Dental Care</span>
-                    </button>
-                    <button type="button" class="studio-boss-domain-btn p-1.5 rounded-xl text-xs font-bold border flex items-center gap-1.5 ${studioBossDomain === 'bedtime' ? 'bg-cyan-400 text-slate-950 border-white shadow-sm' : 'bg-slate-800 text-slate-300 border-slate-700'}" data-domain="bedtime">
-                      <span>🌙</span><span>Bedtime</span>
-                    </button>
-                    <button type="button" class="studio-boss-domain-btn p-1.5 rounded-xl text-xs font-bold border flex items-center gap-1.5 ${studioBossDomain === 'screens' ? 'bg-cyan-400 text-slate-950 border-white shadow-sm' : 'bg-slate-800 text-slate-300 border-slate-700'}" data-domain="screens">
-                      <span>📱</span><span>Screens</span>
-                    </button>
-                    <button type="button" class="studio-boss-domain-btn p-1.5 rounded-xl text-xs font-bold border flex items-center gap-1.5 ${studioBossDomain === 'nutrition' ? 'bg-cyan-400 text-slate-950 border-white shadow-sm' : 'bg-slate-800 text-slate-300 border-slate-700'}" data-domain="nutrition">
-                      <span>🥦</span><span>Nutrition</span>
-                    </button>
-                  </div>
-
-                  ${studioBossDomain === 'dental' ? `
-                    <div class="mt-2.5 pt-2 border-t border-slate-700/60 flex flex-col gap-2">
-                      <div class="flex items-center justify-between text-[10px] font-bold text-cyan-300">
-                        <span>Timer:</span>
-                        <div class="flex gap-1">
-                          <button type="button" class="studio-boss-duration-btn px-2 py-0.5 rounded text-[10px] font-black border ${studioBossBattleDuration === 60 ? 'bg-cyan-500 text-slate-950' : 'bg-slate-800 text-slate-300 border-slate-700'}" data-duration="60">60s</button>
-                          <button type="button" class="studio-boss-duration-btn px-2 py-0.5 rounded text-[10px] font-black border ${studioBossBattleDuration === 120 ? 'bg-cyan-500 text-slate-950' : 'bg-slate-800 text-slate-300 border-slate-700'}" data-duration="120">120s</button>
-                          <button type="button" class="studio-boss-duration-btn px-2 py-0.5 rounded text-[10px] font-black border ${studioBossBattleDuration === 180 ? 'bg-cyan-500 text-slate-950' : 'bg-slate-800 text-slate-300 border-slate-700'}" data-duration="180">180s</button>
-                        </div>
-                      </div>
-                      <div class="grid grid-cols-2 gap-1">
-                        <button type="button" class="studio-boss-attack-btn p-1 rounded text-[10px] font-bold border flex items-center gap-1 ${studioBossAttackType === 'caramel_bomb' ? 'bg-amber-500 text-slate-950' : 'bg-slate-800 text-slate-300 border-slate-700'}" data-attack="caramel_bomb"><span>🍬</span><span>Caramel</span></button>
-                        <button type="button" class="studio-boss-attack-btn p-1 rounded text-[10px] font-bold border flex items-center gap-1 ${studioBossAttackType === 'plaque_slime' ? 'bg-emerald-500 text-slate-950' : 'bg-slate-800 text-slate-300 border-slate-700'}" data-attack="plaque_slime"><span>🦠</span><span>Slime</span></button>
-                      </div>
-                    </div>
-                  ` : ''}
-                </div>
-              `}
-
-            </div>
-
-            <!-- Right Column: Reward Settings & Publishing (7 cols) -->
-            <div class="lg:col-span-7 bg-surface-container/90 rounded-3xl p-5 border-2 border-surface-container-highest shadow-xs flex flex-col gap-4">
-              
-              <!-- Item Details Header -->
-              <div class="flex items-center justify-between border-b border-surface-container-highest pb-2.5">
-                <span class="font-headline text-xs font-black uppercase tracking-wider text-inverse-surface flex items-center gap-1.5">
-                  <span class="material-symbols-outlined text-sm text-cyan-500">settings</span>
-                  <span>Reward Specifications & Economy</span>
-                </span>
-                <span class="text-xs font-black text-amber-400 flex items-center gap-1">
-                  <span>🪙</span>
-                  <span id="studio-item-price-label">${escapeHtml(studioItemPrice)} Tokens</span>
-                </span>
-              </div>
-
-              <!-- Name & Archetype in 2 Columns -->
-              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                ${renderFormField({
-                  id: 'studio-item-name',
-                  label: 'Item Name',
-                  labelClass: 'text-[10px] font-black uppercase text-on-surface-variant block mb-1',
-                  controlHtml: `<input 
-                    id="studio-item-name" 
-                    type="text" 
-                    maxlength="60"
-                    value="${escapeHtml(studioItemName)}"
-                    class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-2.5 text-xs font-bold text-inverse-surface focus:border-cyan-400" 
-                  />`
-                })}
-
-                ${studioActiveCategory === 'weapon' ? renderFormField({
-                  id: 'studio-weapon-archetype',
-                  label: 'Archetype / Slot',
-                  labelClass: 'text-[10px] font-black uppercase text-on-surface-variant block mb-1',
-                  controlHtml: `<select id="studio-weapon-archetype" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-2.5 text-xs font-bold text-inverse-surface focus:border-cyan-400">
-                      <option value="laser_sword" ${studioItemArchetype === 'laser_sword' ? 'selected' : ''}>⚡ Star-Plasma Saber (Energy Blade)</option>
-                      <option value="blaster" ${studioItemArchetype === 'blaster' ? 'selected' : ''}>🔫 Turbo Hydro Blaster (Plaque Dissolver)</option>
-                      <option value="hammer" ${studioItemArchetype === 'hammer' ? 'selected' : ''}>🔨 Meteor Shockwave Hammer (Smasher)</option>
-                      <option value="shield_blaster" ${studioItemArchetype === 'shield_blaster' ? 'selected' : ''}>🛡️ Aegis Spark Cannon (Counter-Beam)</option>
-                    </select>`
-                }) : studioActiveCategory === 'gear' ? renderFormField({
-                  id: 'studio-gear-archetype',
-                  label: 'Archetype / Slot',
-                  labelClass: 'text-[10px] font-black uppercase text-on-surface-variant block mb-1',
-                  controlHtml: `<select id="studio-gear-archetype" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-2.5 text-xs font-bold text-inverse-surface focus:border-cyan-400">
-                      ${studioSelectedSocket === 'head' ? `
-                        <option value="visor" ${studioItemArchetype === 'visor' ? 'selected' : ''}>Cyber HUD Visor (Glow Bar)</option>
-                        <option value="crown" ${studioItemArchetype === 'crown' ? 'selected' : ''}>Golden Horn Crown (Spikes)</option>
-                        <option value="cowl" ${studioItemArchetype === 'cowl' ? 'selected' : ''}>Hero Cowl (Aerodynamic Mask)</option>
-                        <option value="goggles" ${studioItemArchetype === 'goggles' ? 'selected' : ''}>Sky-Captain Goggles (Brass Lenses)</option>
-                        <option value="tiara" ${studioItemArchetype === 'tiara' ? 'selected' : ''}>Phoenix Fire Tiara (Solar Crest)</option>
-                      ` : studioSelectedSocket === 'back' ? `
-                        <option value="wings" ${studioItemArchetype === 'wings' ? 'selected' : ''}>Meteor Glider Wings (Thrusters)</option>
-                        <option value="jetpack" ${studioItemArchetype === 'jetpack' ? 'selected' : ''}>Twin Turbo Jetpack (Exhaust Flares)</option>
-                        <option value="cape" ${studioItemArchetype === 'cape' ? 'selected' : ''}>Fluttering Hero Cape (Spring Cloth)</option>
-                        <option value="cloak" ${studioItemArchetype === 'cloak' ? 'selected' : ''}>Moonlight Star Cloak (Silky Cloth)</option>
-                      ` : studioSelectedSocket === 'chest' ? `
-                        <option value="collar" ${studioItemArchetype === 'collar' ? 'selected' : ''}>Titan Spiked Collar (Studded Band)</option>
-                        <option value="crest_plate" ${studioItemArchetype === 'crest_plate' ? 'selected' : ''}>Golden Crest Plate (Hero Star)</option>
-                        <option value="harness" ${studioItemArchetype === 'harness' ? 'selected' : ''}>Power Gem Harness (Prism Core)</option>
-                      ` : `
-                        <option value="speed_boots" ${studioItemArchetype === 'speed_boots' ? 'selected' : ''}>Neon Speed Boots (Winglet Tabs)</option>
-                        <option value="starlight_bands" ${studioItemArchetype === 'starlight_bands' ? 'selected' : ''}>Starlight Ankle Bands (Glow Rings)</option>
-                        <option value="lava_greaves" ${studioItemArchetype === 'lava_greaves' ? 'selected' : ''}>Lava Stomp Greaves (Molten Cracks)</option>
-                      `}
-                    </select>`
-                }) : studioActiveCategory === 'furniture' ? renderFormField({
-                  id: 'studio-furniture-type-select',
-                  label: 'Archetype / Slot',
-                  labelClass: 'text-[10px] font-black uppercase text-on-surface-variant block mb-1',
-                  controlHtml: `<select id="studio-furniture-type-select" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-2.5 text-xs font-bold text-inverse-surface focus:border-cyan-400">
-                      <option value="bed" ${studioFurnitureType === 'bed' ? 'selected' : ''}>🛏️ Hero Sleeping Bed</option>
-                      <option value="desk" ${studioFurnitureType === 'desk' ? 'selected' : ''}>💻 Mission Study Desk</option>
-                      <option value="petLounge" ${studioFurnitureType === 'petLounge' ? 'selected' : ''}>🛋️ Pet Lounge / Beanbag</option>
-                      <option value="decor" ${studioFurnitureType === 'decor' ? 'selected' : ''}>🏆 Floor Decor / Trophy Stand</option>
-                      <option value="rug" ${studioFurnitureType === 'rug' ? 'selected' : ''}>🌈 Room Adventure Rug</option>
-                    </select>`
-                }) : studioActiveCategory === 'toy' ? renderFormField({
-                  id: 'studio-toy-type-select',
-                  label: 'Archetype / Slot',
-                  labelClass: 'text-[10px] font-black uppercase text-on-surface-variant block mb-1',
-                  controlHtml: `<select id="studio-toy-type-select" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-2.5 text-xs font-bold text-inverse-surface focus:border-cyan-400">
-                      <option value="trampoline" ${studioToyType === 'trampoline' ? 'selected' : ''}>🎪 Anti-Gravity Trampoline</option>
-                      <option value="ball" ${studioToyType === 'ball' ? 'selected' : ''}>🚀 Turbo Ball Launcher</option>
-                      <option value="laser" ${studioToyType === 'laser' ? 'selected' : ''}>✨ Starlight Laser Pointer</option>
-                      <option value="puzzle" ${studioToyType === 'puzzle' ? 'selected' : ''}>🧩 Treat Puzzle Box</option>
-                    </select>`
-                }) : studioActiveCategory === 'food' ? renderFormField({
-                  id: 'studio-food-theme-select',
-                  label: 'Archetype / Slot',
-                  labelClass: 'text-[10px] font-black uppercase text-on-surface-variant block mb-1',
-                  controlHtml: `<select id="studio-food-theme-select" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-2.5 text-xs font-bold text-inverse-surface focus:border-cyan-400">
-                      <option value="orchard" ${studioFoodTheme === 'orchard' ? 'selected' : ''}>🍎 Orchard Harvest</option>
-                      <option value="cosmic" ${studioFoodTheme === 'cosmic' ? 'selected' : ''}>🍓 Cosmic Stardust Berries</option>
-                      <option value="jungle" ${studioFoodTheme === 'jungle' ? 'selected' : ''}>🍯 Jungle Honeycomb Feast</option>
-                      <option value="ocean" ${studioFoodTheme === 'ocean' ? 'selected' : ''}>🌊 Tidepool Kelp Crunch</option>
-                    </select>`
-                }) : studioActiveCategory === 'pet' ? renderFormField({
-                  id: 'studio-pet-archetype-select',
-                  label: 'Archetype / Slot',
-                  labelClass: 'text-[10px] font-black uppercase text-on-surface-variant block mb-1',
-                  controlHtml: `<select id="studio-pet-archetype-select" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-2.5 text-xs font-bold text-inverse-surface focus:border-cyan-400">
-                      ${STUDIO_PET_THEMES.map(t => `<option value="${t.archetype}" ${studioPetArchetype === t.archetype ? 'selected' : ''}>${t.label}</option>`).join('')}
-                    </select>`
-                }) : studioActiveCategory === 'world_stash' ? `
-                  <div>
-                    <span class="text-[10px] font-black uppercase text-on-surface-variant block mb-1">Archetype / Slot</span>
-                    <div class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-2.5 text-xs font-bold text-on-surface-variant">
-                      Set the stash type in the island panel below.
-                    </div>
-                  </div>
-                ` : renderFormField({
-                  id: 'studio-boss-domain-select',
-                  label: 'Archetype / Slot',
-                  labelClass: 'text-[10px] font-black uppercase text-on-surface-variant block mb-1',
-                  controlHtml: `<select id="studio-boss-domain-select" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-2.5 text-xs font-bold text-inverse-surface focus:border-cyan-400">
-                      <option value="dental" ${studioBossDomain === 'dental' ? 'selected' : ''}>🪥 Dental & Tooth Brushing</option>
-                      <option value="bedtime" ${studioBossDomain === 'bedtime' ? 'selected' : ''}>🌙 Sleep & Bedtime Routine</option>
-                      <option value="screens" ${studioBossDomain === 'screens' ? 'selected' : ''}>📱 Screen Time Management</option>
-                      <option value="nutrition" ${studioBossDomain === 'nutrition' ? 'selected' : ''}>🥦 Healthy Eating & Veggies</option>
-                    </select>`
-                })}
-              </div>
-
-              <!-- Price & Aura in 2 Columns -->
-              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-surface-container-high/60 p-3 rounded-2xl border border-surface-container-highest">
-                <div>
-                  <div class="flex items-center justify-between mb-1">
-                    <label for="studio-gear-price" class="text-[10px] font-black uppercase text-on-surface-variant">Price in Tokens</label>
-                    <span class="text-xs font-black text-amber-400">🪙 ${escapeHtml(studioItemPrice)}</span>
-                  </div>
-                  <input 
-                    id="studio-gear-price" 
-                    type="range" 
-                    min="25" 
-                    max="500" 
-                    step="25" 
-                    value="${escapeHtml(studioItemPrice)}"
-                    class="w-full accent-amber-400" 
-                  />
-                </div>
-
-                ${renderFormField({
-                  id: 'studio-item-aura',
-                  label: 'Visual Aura',
-                  labelClass: 'text-[10px] font-black uppercase text-on-surface-variant block mb-1',
-                  controlHtml: `<select id="studio-item-aura" class="w-full bg-surface-container border border-surface-container-highest rounded-xl p-2 text-xs font-bold text-inverse-surface focus:border-cyan-400">
-                    <option value="none" ${studioItemAura === 'none' ? 'selected' : ''}>None (Metallic)</option>
-                    <option value="electric" ${studioItemAura === 'electric' ? 'selected' : ''}>⚡ Electric Spark (Cyan)</option>
-                    <option value="fire" ${studioItemAura === 'fire' ? 'selected' : ''}>🔥 Blazing Fire (Orange)</option>
-                    <option value="stardust" ${studioItemAura === 'stardust' ? 'selected' : ''}>✨ Stardust Sparkles (Gold)</option>
-                    <option value="cosmic" ${studioItemAura === 'cosmic' ? 'selected' : ''}>🌟 Cosmic Aurora (Cyan)</option>
-                    <option value="wind" ${studioItemAura === 'wind' ? 'selected' : ''}>🌬️ Wind Swirl (Teal)</option>
-                  </select>`
-                })}
-              </div>
-
-              <!-- Gameplay Buffs / Stat Multipliers Card -->
-              ${(studioActiveCategory === 'gear' || studioActiveCategory === 'weapon') ? `
-                <div class="p-3.5 bg-surface-container-high/60 rounded-2xl border border-surface-container-highest flex flex-col gap-2.5">
-                  <div class="flex items-center justify-between">
-                    <span class="text-xs font-headline font-black text-cyan-400 uppercase tracking-wider flex items-center gap-1">
-                      <span class="material-symbols-outlined text-sm">trending_up</span>
-                      <span>${studioActiveCategory === 'weapon' ? 'Battle Attack Power' : 'Gameplay Stat Buff'}</span>
-                    </span>
-                    <span id="studio-stat-badge" class="px-2 py-0.5 rounded-full text-xs font-black bg-cyan-400/20 text-cyan-300 border border-cyan-400/40">
-                      +${escapeHtml(studioStatPercent)}% ${formatStatBonusName(studioStatType)}
-                    </span>
-                  </div>
-
-                  <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div>
-                      <select id="studio-gear-stat-type" aria-label="Gameplay stat buff type" class="w-full bg-surface-container border border-surface-container-highest rounded-xl p-2 text-xs font-bold text-inverse-surface focus:border-cyan-400">
-                        <option value="damage_boost" ${studioStatType === 'damage_boost' ? 'selected' : ''}>⚔️ +Boss Battle Damage</option>
-                        ${studioActiveCategory === 'gear' ? `
-                          <option value="coin_boost" ${studioStatType === 'coin_boost' ? 'selected' : ''}>🪙 +Habit Tokens</option>
-                          <option value="xp_boost" ${studioStatType === 'xp_boost' ? 'selected' : ''}>✨ +Adventure XP</option>
-                          <option value="speed_boost" ${studioStatType === 'speed_boost' ? 'selected' : ''}>⚡ +Hero Speed</option>
-                          <option value="defense_boost" ${studioStatType === 'defense_boost' ? 'selected' : ''}>🛡️ +Defense Vitality</option>
-                        ` : ''}
-                      </select>
-                    </div>
-
-                    <div>
-                      <div class="flex items-center justify-between mb-0.5">
-                        <label for="studio-gear-stat-percent" class="text-[10px] font-black uppercase text-on-surface-variant">Bonus Power</label>
-                        <span id="studio-stat-percent-label" class="text-xs font-black text-cyan-400">+${escapeHtml(studioStatPercent)}%</span>
-                      </div>
-                      <input 
-                        id="studio-gear-stat-percent" 
-                        type="range" 
-                        min="10" 
-                        max="50" 
-                        step="5" 
-                        value="${escapeHtml(studioStatPercent)}"
-                        class="w-full accent-cyan-400" 
-                      />
-                    </div>
-                  </div>
-                </div>
-              ` : studioActiveCategory === 'furniture' ? `
-                <div class="p-3.5 bg-surface-container-high/60 rounded-2xl border border-surface-container-highest flex flex-col gap-2">
-                  <div class="flex items-center justify-between">
-                    <label for="studio-furniture-comfort-slider" class="text-xs font-headline font-black text-cyan-400 uppercase tracking-wider">HQ Comfort Level</label>
-                    <span id="studio-comfort-badge" class="px-2 py-0.5 rounded-full text-xs font-black bg-cyan-400/20 text-cyan-300 border border-cyan-400/40">
-                      +${escapeHtml(studioFurnitureComfort)} Comfort XP
-                    </span>
-                  </div>
-                  <div class="flex items-center gap-3">
-                    <input 
-                      id="studio-furniture-comfort-slider" 
-                      type="range" 
-                      min="10" 
-                      max="50" 
-                      step="5" 
-                      value="${escapeHtml(studioFurnitureComfort)}"
-                      class="flex-1 accent-cyan-400" 
-                    />
-                    <span id="studio-comfort-val" class="text-xs font-black text-cyan-400 w-24 text-right">+${escapeHtml(studioFurnitureComfort)} Comfort</span>
-                  </div>
-                </div>
-              ` : studioActiveCategory === 'toy' ? `
-                <div class="p-3.5 bg-surface-container-high/60 rounded-2xl border border-surface-container-highest flex flex-col gap-2">
-                  <div class="flex items-center justify-between">
-                    <label for="studio-toy-amount-slider" class="text-xs font-headline font-black text-cyan-400 uppercase tracking-wider">Play Session Refill</label>
-                    <span id="studio-toy-badge" class="px-2 py-0.5 rounded-full text-xs font-black bg-cyan-400/20 text-cyan-300 border border-cyan-400/40">
-                      +${escapeHtml(studioToyAmount)} ${escapeHtml(String(studioToyStat).toUpperCase())}
-                    </span>
-                  </div>
-                  <div class="flex items-center gap-3">
-                    <input
-                      id="studio-toy-amount-slider"
-                      type="range"
-                      min="10"
-                      max="50"
-                      step="5"
-                      value="${escapeHtml(studioToyAmount)}"
-                      class="flex-1 accent-cyan-400"
-                    />
-                    <span id="studio-toy-amount-val" class="text-xs font-black text-cyan-400 w-24 text-right">+${escapeHtml(studioToyAmount)} Pts</span>
-                  </div>
-                </div>
-              ` : studioActiveCategory === 'food' ? `
-                <div class="p-3.5 bg-surface-container-high/60 rounded-2xl border border-surface-container-highest flex flex-col gap-2.5">
-                  <div class="flex items-center justify-between">
-                    <span class="text-xs font-headline font-black text-cyan-400 uppercase tracking-wider">Treat Nutrition & Servings</span>
-                    <span id="studio-food-badge" class="px-2 py-0.5 rounded-full text-xs font-black bg-emerald-400/20 text-emerald-300 border border-emerald-400/40">
-                      🍗${escapeHtml(studioFoodHungerFill)} ⚡${escapeHtml(studioFoodEnergyFill)} 💖${escapeHtml(studioFoodJoyBoost)}
-                    </span>
-                  </div>
-
-                  <div class="grid grid-cols-3 gap-2">
-                    ${renderFormField({
-                      id: 'studio-food-hunger-slider',
-                      label: 'Hunger',
-                      labelClass: 'text-[9px] font-black uppercase text-on-surface-variant block',
-                      controlHtml: `<input id="studio-food-hunger-slider" type="range" min="10" max="60" step="5" value="${escapeHtml(studioFoodHungerFill)}" class="w-full accent-cyan-400 mt-1" />`
-                    })}
-                    ${renderFormField({
-                      id: 'studio-food-energy-slider',
-                      label: 'Energy',
-                      labelClass: 'text-[9px] font-black uppercase text-on-surface-variant block',
-                      controlHtml: `<input id="studio-food-energy-slider" type="range" min="0" max="50" step="5" value="${escapeHtml(studioFoodEnergyFill)}" class="w-full accent-cyan-400 mt-1" />`
-                    })}
-                    ${renderFormField({
-                      id: 'studio-food-joy-slider',
-                      label: 'Joy',
-                      labelClass: 'text-[9px] font-black uppercase text-on-surface-variant block',
-                      controlHtml: `<input id="studio-food-joy-slider" type="range" min="0" max="50" step="5" value="${escapeHtml(studioFoodJoyBoost)}" class="w-full accent-cyan-400 mt-1" />`
-                    })}
-                  </div>
-
-                  <div class="flex items-center justify-between pt-1 border-t border-surface-container-highest">
-                    <label for="studio-food-quantity-slider" class="text-[10px] font-black uppercase text-on-surface-variant">Servings per Purchase:</label>
-                    <div class="flex items-center gap-2">
-                      <input id="studio-food-quantity-slider" type="range" min="1" max="10" step="1" value="${escapeHtml(studioFoodQuantity)}" class="w-28 accent-cyan-400" />
-                      <span id="studio-food-quantity-val" class="text-xs font-black text-cyan-400">${escapeHtml(studioFoodQuantity)}x</span>
-                    </div>
-                  </div>
-                </div>
-              ` : studioActiveCategory === 'world_stash' ? `
-                <div class="p-3.5 bg-surface-container-high/60 rounded-2xl border border-surface-container-highest flex flex-col gap-2.5">
-                  <div class="flex items-center justify-between">
-                    <span class="text-xs font-headline font-black text-cyan-400 uppercase tracking-wider">3D Island Configuration</span>
-                    <span class="px-2 py-0.5 rounded-full text-xs font-black bg-emerald-400/20 text-emerald-300 border border-emerald-400/40">
-                      ${studioWorldStashMode === 'landmark' ? '3D Landmark' : 'Mystery Stash'}
-                    </span>
-                  </div>
-
-                  <div class="grid grid-cols-2 gap-2 bg-[#09141e] p-1 rounded-xl border border-surface-container-highest">
-                    <button type="button" class="studio-world-mode-btn py-1.5 px-3 rounded-lg text-xs font-black flex items-center justify-center gap-1.5 transition-all cursor-pointer ${studioWorldStashMode === 'landmark' ? 'bg-primary-container text-surface-container-lowest shadow-sm' : 'text-slate-400 hover:text-white'}" data-mode="landmark">
-                      <span>🏰</span><span>3D Landmark</span>
-                    </button>
-                    <button type="button" class="studio-world-mode-btn py-1.5 px-3 rounded-lg text-xs font-black flex items-center justify-center gap-1.5 transition-all cursor-pointer ${studioWorldStashMode === 'mystery_stash' ? 'bg-[#f39c12] text-surface-container-lowest shadow-sm' : 'text-slate-400 hover:text-white'}" data-mode="mystery_stash">
-                      <span>📦</span><span>Streak Crate</span>
-                    </button>
-                  </div>
-
-                  ${studioWorldStashMode === 'landmark' ? `
-                    <div class="grid grid-cols-4 gap-1.5 mt-1">
-                      ${LANDMARK_ARCHETYPES.map(arch => `
-                        <button type="button" class="studio-landmark-arch-btn p-1.5 rounded-xl border flex flex-col items-center gap-0.5 text-[10px] font-black transition-all cursor-pointer ${studioLandmarkArchetype === arch.type ? 'bg-primary-container/20 border-primary-container text-white' : 'bg-surface-container border-surface-container-highest text-slate-400 hover:text-white'}" data-arch="${arch.type}">
-                          <span>${arch.emoji}</span>
-                          <span class="truncate w-full text-center">${arch.name.split(' ')[0]}</span>
-                        </button>
-                      `).join('')}
-                    </div>
-                    <select id="studio-landmark-preset-select" aria-label="Landmark biome placement" class="w-full bg-surface-container border border-surface-container-highest rounded-xl p-2 text-xs font-bold text-inverse-surface mt-1 focus:border-cyan-400">
-                      ${BIOME_PLACEMENT_PRESETS.map(preset => `
-                        <option value="${preset.id}" ${studioLandmarkPreset === preset.id ? 'selected' : ''}>
-                          ${preset.name} (${preset.biomeId.replace('_', ' ')})
-                        </option>
-                      `).join('')}
-                    </select>
-                    <div class="grid grid-cols-2 gap-2 mt-1">
-                      <div>
-                        <div class="flex items-center justify-between text-[10px] font-black uppercase text-on-surface-variant">
-                          <label for="studio-landmark-coins-slider">Tokens</label>
-                          <span id="studio-landmark-coins-val" class="text-cyan-400">🪙 ${escapeHtml(studioLandmarkCoins)}</span>
-                        </div>
-                        <input id="studio-landmark-coins-slider" type="range" min="15" max="100" step="5" value="${escapeHtml(studioLandmarkCoins)}" class="w-full accent-cyan-400 mt-1" />
-                      </div>
-                      <div>
-                        <div class="flex items-center justify-between text-[10px] font-black uppercase text-on-surface-variant">
-                          <label for="studio-landmark-sparks-slider">Sparks</label>
-                          <span id="studio-landmark-sparks-val" class="text-cyan-400">⚡ ${escapeHtml(studioLandmarkSparks)}</span>
-                        </div>
-                        <input id="studio-landmark-sparks-slider" type="range" min="5" max="50" step="5" value="${escapeHtml(studioLandmarkSparks)}" class="w-full accent-cyan-400 mt-1" />
-                      </div>
-                    </div>
-                  ` : `
-                    <div class="flex items-center justify-between text-xs font-bold text-amber-400">
-                      <label for="studio-stash-streak-slider">Habit Streak Required:</label>
-                      <span id="studio-stash-streak-val">🔥 ${escapeHtml(studioBountyStreakDays)}-Day Streak</span>
-                    </div>
-                    <input id="studio-stash-streak-slider" type="range" min="1" max="14" step="1" value="${escapeHtml(studioBountyStreakDays)}" class="w-full accent-amber-400" />
-                    <select id="studio-stash-biome-select" aria-label="Streak crate biome" class="w-full bg-surface-container border border-surface-container-highest rounded-xl p-2 text-xs font-bold text-inverse-surface focus:border-cyan-400">
-                      <option value="whispering_meadows">Whispering Meadows (Morning)</option>
-                      <option value="sunken_lagoon">Sunken Lagoon (Afternoon)</option>
-                      <option value="molten_volcano">Molten Volcano (Evening)</option>
-                      <option value="crystal_summit">Crystal Summit (Bedtime)</option>
-                    </select>
-                    <input id="studio-stash-coins-slider" aria-label="Streak crate token reward" type="range" min="50" max="300" step="25" value="${escapeHtml(studioItemPrice || 100)}" class="w-full accent-cyan-400" />
-                  `}
-                </div>
-              ` : studioActiveCategory === 'pet' ? `
-                <div class="p-3.5 bg-surface-container-high/60 rounded-2xl border border-surface-container-highest flex flex-col gap-2">
-                  <div class="flex items-center justify-between">
-                    <span class="text-xs font-headline font-black text-cyan-400 uppercase tracking-wider">Magic Egg Companion</span>
-                    <span class="px-2 py-0.5 rounded-full text-xs font-black bg-cyan-400/20 text-cyan-300 border border-cyan-400/40">🥚 3 taps to hatch</span>
-                  </div>
-                  <p class="text-[11px] text-on-surface-variant">The companion arrives as a Magic Egg in the Pet Sanctuary. It bonds with the chosen habit.</p>
-                  ${renderFormField({
-                    id: 'studio-pet-sleep-input',
-                    label: 'Sleepy voice line',
-                    labelClass: 'text-[10px] font-black uppercase text-on-surface-variant block',
-                    wrapperClass: null,
-                    controlHtml: `<input id="studio-pet-sleep-input" type="text" maxlength="160" value="${escapeHtml(studioPetSleep)}" class="w-full bg-surface-container border border-surface-container-highest rounded-xl p-2 text-xs font-bold text-inverse-surface focus:border-cyan-400" />`
-                  })}
-                </div>
-              ` : `
-                <div class="p-3.5 bg-surface-container-high/60 rounded-2xl border border-surface-container-highest flex flex-col gap-2">
-                  <div class="flex items-center justify-between">
-                    <span class="text-xs font-headline font-black text-cyan-400 uppercase tracking-wider">Quest Battle Boss</span>
-                    <span id="studio-boss-badge" class="px-2 py-0.5 rounded-full text-xs font-black bg-cyan-400/20 text-cyan-300 border border-cyan-400/40">
-                      HP: ${escapeHtml(studioBossHp)} • Reward: ${escapeHtml(studioBossCoins)} 🪙
-                    </span>
-                  </div>
-                  <div class="grid grid-cols-2 gap-3">
-                    ${renderFormField({
-                      id: 'studio-boss-hp-slider',
-                      label: 'Health (HP)',
-                      labelClass: 'text-[9px] font-black uppercase text-on-surface-variant block mb-1',
-                      controlHtml: `<input id="studio-boss-hp-slider" type="range" min="100" max="500" step="25" value="${escapeHtml(studioBossHp)}" class="w-full accent-cyan-400" />`
-                    })}
-                    ${renderFormField({
-                      id: 'studio-boss-coins-slider',
-                      label: 'Token Bounty',
-                      labelClass: 'text-[9px] font-black uppercase text-on-surface-variant block mb-1',
-                      controlHtml: `<input id="studio-boss-coins-slider" type="range" min="20" max="120" step="10" value="${escapeHtml(studioBossCoins)}" class="w-full accent-cyan-400" />`
-                    })}
-                  </div>
-                </div>
-              `}
-
-              <!-- Lore & Voice Line -->
-              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                ${renderFormField({
-                  id: 'studio-item-desc',
-                  label: 'Lore / Description',
-                  labelClass: 'text-[10px] font-black uppercase text-on-surface-variant block mb-1',
-                  controlHtml: `<input 
-                    id="studio-item-desc" 
-                    type="text" 
-                    maxlength="160"
-                    value="${escapeHtml(studioItemDesc)}"
-                    placeholder="e.g. Forged from starlight for extra courage!"
-                    class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-2.5 text-xs font-bold text-inverse-surface focus:border-cyan-400" 
-                  />`
-                })}
-
-                <div>
-                  <label for="studio-item-voiceline" class="text-[10px] font-black uppercase text-on-surface-variant block mb-1 flex items-center gap-1">
-                    <span class="material-symbols-outlined text-xs text-cyan-400">record_voice_over</span>
-                    <span>${studioActiveCategory === 'boss' ? 'Boss Taunt Rally' : 'Rex Voice Line'}</span>
-                  </label>
-                  <input 
-                    id="studio-item-voiceline" 
-                    type="text" 
-                    maxlength="160"
-                    value="${escapeHtml(studioActiveCategory === 'boss' ? studioBossTaunt : studioPetVoiceLine)}"
-                    placeholder="e.g. Woohoo! Super hero power!"
-                    class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-2.5 text-xs font-bold text-cyan-300 focus:border-cyan-400" 
-                  />
-                </div>
-
-                <div>
-                  <label for="studio-crafted-by-input" class="text-[10px] font-black uppercase text-on-surface-variant block mb-1 flex items-center gap-1">
-                    <span class="material-symbols-outlined text-xs text-amber-400">palette</span>
-                    <span>Crafted By (Author Signature Badge)</span>
-                  </label>
-                  <input 
-                    id="studio-crafted-by-input" 
-                    type="text" 
-                    value="${escapeHtml(studioCraftedBy || 'Mom & Dad')}"
-                    placeholder="e.g. Mom, Dad, Grandma, Coach..."
-                    class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-2.5 text-xs font-bold text-amber-300 focus:border-amber-400" 
-                  />
-                </div>
-              </div>
-
-              <!-- Delivery Channel & Child Target (Clean Card) -->
-              <div class="bg-slate-800/80 p-3.5 rounded-2xl border border-cyan-400/30 flex flex-col gap-2.5 text-white">
-                <div class="flex items-center justify-between">
-                  <span class="text-xs font-headline font-black uppercase text-cyan-300 flex items-center gap-1.5">
-                    <span class="material-symbols-outlined text-sm">local_shipping</span>
-                    <span>Delivery Option & Child Profile</span>
-                  </span>
-                </div>
-
-                <div class="grid grid-cols-3 gap-2">
-                  <label class="flex flex-col items-center gap-0.5 p-2 rounded-xl border cursor-pointer text-center transition-all ${studioDeliveryMethod === 'instant_gift' ? 'bg-cyan-500/20 border-cyan-400 text-cyan-300 font-bold' : 'bg-slate-900/60 border-slate-700 text-slate-400'}">
-                    <input type="radio" name="studio-delivery-method" value="instant_gift" ${studioDeliveryMethod === 'instant_gift' ? 'checked' : ''} class="hidden studio-delivery-radio" />
-                    <span class="text-lg">🎁</span>
-                    <span class="text-[10px] font-black">Gift Crate</span>
-                  </label>
-
-                  <label class="flex flex-col items-center gap-0.5 p-2 rounded-xl border cursor-pointer text-center transition-all ${studioDeliveryMethod === 'hero_shop' ? 'bg-cyan-500/20 border-cyan-400 text-cyan-300 font-bold' : 'bg-slate-900/60 border-slate-700 text-slate-400'}">
-                    <input type="radio" name="studio-delivery-method" value="hero_shop" ${studioDeliveryMethod === 'hero_shop' ? 'checked' : ''} class="hidden studio-delivery-radio" />
-                    <span class="text-lg">🪙</span>
-                    <span class="text-[10px] font-black">Hero Shop</span>
-                  </label>
-
-                  <label class="flex flex-col items-center gap-0.5 p-2 rounded-xl border cursor-pointer text-center transition-all ${studioDeliveryMethod === 'habit_bounty' ? 'bg-cyan-500/20 border-cyan-400 text-cyan-300 font-bold' : 'bg-slate-900/60 border-slate-700 text-slate-400'}">
-                    <input type="radio" name="studio-delivery-method" value="habit_bounty" ${studioDeliveryMethod === 'habit_bounty' ? 'checked' : ''} class="hidden studio-delivery-radio" />
-                    <span class="text-lg">🎯</span>
-                    <span class="text-[10px] font-black">Habit Goal</span>
-                  </label>
-                </div>
-
-                ${renderFormField({
-                  id: 'studio-target-child-select',
-                  label: 'Target Hero:',
-                  labelClass: 'text-xs text-slate-300 font-bold',
-                  wrapperClass: 'flex items-center gap-2',
-                  controlHtml: `<select id="studio-target-child-select" class="flex-1 bg-slate-900 border border-slate-700 rounded-xl p-1.5 text-xs font-bold text-cyan-300">
-                    <option value="all">🌟 All Children in Household</option>
-                    ${(store.getState().heroes || []).map(h => `
-                      <option value="${escapeHtml(h.id)}" ${studioTargetChildProfile === h.id ? 'selected' : ''}>🦸 ${escapeHtml(h.name)}</option>
-                    `).join('')}
-                  </select>`
-                })}
-
-                ${studioDeliveryMethod === 'habit_bounty' ? `
-                  <div class="flex flex-col gap-2 pt-2 border-t border-slate-700">
-                    ${renderFormField({
-                      id: 'studio-bounty-habit-select',
-                      label: 'Habit:',
-                      wrapperClass: 'flex items-center justify-between text-xs text-slate-300 font-bold',
-                      controlHtml: `<select id="studio-bounty-habit-select" class="bg-slate-900 border border-slate-700 rounded-xl p-1.5 text-xs text-cyan-300 font-bold">
-                        <option value="brush_teeth" ${studioBountyHabitId === 'brush_teeth' ? 'selected' : ''}>🪥 Brush Teeth</option>
-                        <option value="drink_water" ${studioBountyHabitId === 'drink_water' ? 'selected' : ''}>💧 Drink Water</option>
-                        <option value="tidy_toys" ${studioBountyHabitId === 'tidy_toys' ? 'selected' : ''}>🧸 Tidy Up Toys</option>
-                        <option value="eat_healthy_snack" ${studioBountyHabitId === 'eat_healthy_snack' ? 'selected' : ''}>🍎 Healthy Snack</option>
-                        <option value="make_bed" ${studioBountyHabitId === 'make_bed' ? 'selected' : ''}>🛏️ Make Bed</option>
-                        <option value="any" ${studioBountyHabitId === 'any' ? 'selected' : ''}>⭐ Any Habit</option>
-                      </select>`
-                    })}
-                    <div class="flex items-center justify-between text-xs text-slate-300 font-bold">
-                      <label for="studio-bounty-streak-slider">Streak:</label>
-                      <span id="studio-bounty-streak-val" class="text-cyan-300 font-black">${escapeHtml(studioBountyStreakDays)} Days</span>
-                    </div>
-                    <input type="range" id="studio-bounty-streak-slider" min="1" max="7" value="${escapeHtml(studioBountyStreakDays)}" class="w-full accent-cyan-400" />
-                  </div>
-                ` : ''}
-              </div>
-
-              <!-- Publish Action Bar -->
-              <div class="pt-2 flex flex-col sm:flex-row items-center justify-between gap-3 border-t border-surface-container-highest">
-                <button 
-                  type="button" 
-                  id="studio-test-as-child-btn"
-                  class="w-full sm:w-auto py-2.5 px-4 min-h-[44px] rounded-2xl bg-surface-container-high border border-surface-container-highest text-inverse-surface font-headline text-xs font-black shadow-sm flex items-center justify-center gap-1.5 active:scale-95"
-                  title="See it the way your child will"
-                >
-                  <span>👀</span>
-                  <span>Test as Child</span>
-                </button>
-
-                <button 
-                  type="button" 
-                  id="studio-gear-publish-btn" 
-                  data-studio-publish="true"
-                  class="w-full sm:w-auto bg-linear-to-r from-cyan-500 via-blue-600 to-emerald-500 text-slate-950 font-headline text-xs sm:text-sm font-black py-3 px-6 min-h-[44px] rounded-2xl shadow-xl hover:brightness-110 active:scale-95 transition-all flex items-center justify-center gap-2 border-2 border-white/30"
-                >
-                  <span class="text-base">🚀</span>
-                  <span>${studioIsPublishing ? 'Saving…' : 'Publish Reward Live'}</span>
-                </button>
-              </div>
-              <p class="text-[11px] font-bold text-on-surface-variant text-center sm:text-right">
-                ${studioDeliveryMethod === 'hero_shop' ? 'Goes to the Shop for ' : studioDeliveryMethod === 'habit_bounty' ? `Unlocks after a ${Number(studioBountyStreakDays) || 3}-day streak for ` : 'Arrives as a gift crate for '}${escapeHtml(studioTargetChildProfile === 'all' ? 'all kids' : ((heroes.find(h => String(h.id) === String(studioTargetChildProfile)) || {}).name || 'one kid'))}.
-              </p>
-              <div id="studio-publish-feedback" role="status" aria-live="polite" class="text-xs font-black text-emerald-500 text-center sm:text-right ${studioPublishFeedback ? '' : 'hidden'}">${escapeHtml(studioPublishFeedback)}</div>
-              ${isChildEyePreviewOpen ? `
-                <div id="studio-child-preview-backdrop" class="fixed inset-0 z-[200] bg-black/60 flex items-center justify-center p-4">
-                  <div role="dialog" aria-label="What your child will see" class="w-full max-w-xs rounded-3xl bg-surface p-4 shadow-2xl flex flex-col items-center gap-2 text-center">
-                    <p class="text-[10px] font-black uppercase tracking-wider text-on-surface-variant">What your child will see</p>
-                    <div class="w-32 h-32 rounded-2xl bg-slate-100 flex items-center justify-center overflow-hidden">
-                      ${studioGeneratedImage ? `<img src="${escapeHtml(safeImageUrl(studioGeneratedImage))}" alt="" class="w-full h-full object-contain" />` : '<span class="text-5xl">🎁</span>'}
-                    </div>
-                    <h4 class="font-headline text-base font-black text-inverse-surface">${escapeHtml(studioItemName || 'New reward')}</h4>
-                    <p class="text-xs text-on-surface-variant">${escapeHtml(studioItemDesc || '')}</p>
-                    <p class="text-xs font-black text-amber-600">${studioDeliveryMethod === 'hero_shop' ? `🪙 ${Number(studioItemPrice) || 0} coins` : studioDeliveryMethod === 'habit_bounty' ? `🔥 ${Number(studioBountyStreakDays) || 3}-day streak bounty` : '🎁 A surprise gift crate'}</p>
-                    <p class="text-[10px] text-on-surface-variant">Made by ${escapeHtml(studioCraftedBy || 'Mom & Dad')}</p>
-                    <button type="button" id="studio-child-preview-close" class="mt-1 w-full py-2 rounded-2xl bg-secondary text-on-secondary text-xs font-black active:scale-95">Close</button>
-                  </div>
-                </div>
-              ` : ''}
-
-            </div>
-
-          </div>
-
-
-          <!-- Published Custom Creations Galleries -->
-          <div class="bg-surface-container rounded-3xl p-6 border border-surface-container-highest shadow-xs flex flex-col gap-6">
-            <div class="flex items-center justify-between border-b border-surface-container-highest pb-3">
-              <div>
-                <h3 class="font-headline text-base sm:text-lg font-black text-inverse-surface flex items-center gap-2">
-                  <span class="material-symbols-outlined text-amber-500">verified</span>
-                  <span>Published Parent Creations Collection</span>
-                </h3>
-                <p class="text-xs text-on-surface-variant">All custom gear, furniture, toys and bosses crafted in the studio.</p>
-              </div>
-            </div>
-
-            <!-- 0. Custom Battle Weapons Section -->
-            <div class="flex flex-col gap-3">
-              <h4 class="text-xs font-black text-secondary uppercase tracking-wider flex items-center gap-1.5">
-                <span>⚔️</span><span>Published Custom Battle Weapons (${publishedCustomWeapons.length})</span>
-              </h4>
-              ${publishedCustomWeapons.length === 0 ? `
-                <p class="text-xs text-on-surface-variant italic">No custom battle weapons published yet.</p>
-              ` : `
-                <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                  ${publishedCustomWeapons.map(item => `
-                    <div class="p-3.5 rounded-2xl bg-surface-container-high border-2 border-cyan-400/40 shadow-md flex flex-col justify-between gap-2.5">
-                      <div class="flex items-start gap-3">
-                        <div class="w-10 h-10 rounded-xl bg-cyan-950/80 border border-cyan-400/40 flex items-center justify-center text-xl shadow-sm shrink-0">
-                          ${item.image ? renderAccessibleImage({ src: item.image, decorative: true, className: 'w-8 h-8 object-contain' }) : `<span class="material-symbols-outlined text-cyan-300">swords</span>`}
-                        </div>
-                        <div class="min-w-0 flex-1">
-                          <div class="flex items-center gap-1.5 flex-wrap">
-                            <span class="px-2 py-0.2 rounded-full text-[9px] font-black uppercase bg-cyan-400/20 text-cyan-300 border border-cyan-400/30">⚔️ Weapon</span>
-                            <span class="text-[9px] font-black uppercase text-secondary">🪙 ${escapeHtml(item.costCoins)} Tokens</span>
-                          </div>
-                          <h5 class="font-headline text-xs font-black text-inverse-surface truncate mt-0.5">${escapeHtml(item.name || item.title)}</h5>
-                          <span class="text-[10px] text-amber-300 font-bold block truncate">⭐ Crafted by ${escapeHtml(item.craftedBy || 'Mom & Dad')}</span>
-                        </div>
-                      </div>
-                      <div class="flex items-center justify-between pt-1.5 border-t border-surface-container-highest">
-                        <span class="text-[10px] font-black text-emerald-400">${escapeHtml(item.statBonusLabel || `+${item.statBonusPercent || 30}% Damage`)}</span>
-                        <button class="delete-custom-weapon-btn text-error hover:bg-error/15 p-1 rounded-lg" data-weapon-id="${escapeHtml(item.id)}" title="Delete Weapon">
-                          <span class="material-symbols-outlined text-sm">delete</span>
-                        </button>
-                      </div>
-                    </div>
-                  `).join('')}
-                </div>
-              `}
-            </div>
-
-            <!-- 1. Custom Gear Section -->
-            <div class="flex flex-col gap-3">
-              <h4 class="text-xs font-black text-secondary uppercase tracking-wider flex items-center gap-1.5">
-                <span>🛡️</span><span>Published Custom Pet Gear (${publishedCustomGear.length})</span>
-              </h4>
-              ${publishedCustomGear.length === 0 ? `
-                <p class="text-xs text-on-surface-variant italic">No custom pet gear published yet.</p>
-              ` : `
-                <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                  ${publishedCustomGear.map(item => `
-                    <div class="p-3.5 rounded-2xl bg-surface-container-high border-2 border-amber-400/30 shadow-md flex flex-col justify-between gap-2.5">
-                      <div class="flex items-start gap-3">
-                        <div class="w-10 h-10 rounded-xl flex items-center justify-center text-xl shadow-sm shrink-0" style="background-color: ${escapeHtml(safeHexColor(item.primaryColor, '#06b6d4'))};">
-                          ${item.image ? renderAccessibleImage({ src: item.image, decorative: true, className: 'w-8 h-8 object-contain' }) : `<span class="material-symbols-outlined text-white">${escapeHtml(item.icon || 'shield')}</span>`}
-                        </div>
-                        <div class="min-w-0 flex-1">
-                          <div class="flex items-center gap-1.5">
-                            <span class="px-2 py-0.2 rounded-full text-[9px] font-black uppercase bg-amber-400/20 text-amber-400 border border-amber-400/30">${escapeHtml(item.socket)}</span>
-                            <span class="text-[9px] font-black uppercase text-secondary">🪙 ${escapeHtml(item.costCoins)} Tokens</span>
-                          </div>
-                          <h5 class="font-headline text-xs font-black text-inverse-surface truncate mt-0.5">${escapeHtml(item.name)}</h5>
-                        </div>
-                      </div>
-                      <div class="flex items-center justify-between pt-1.5 border-t border-surface-container-highest">
-                        <span class="text-[10px] font-black text-amber-400">${escapeHtml(item.statBonusLabel || `+${item.statBonusPercent}% Boost`)}</span>
-                        <button class="delete-custom-gear-btn text-error hover:bg-error/15 p-1 rounded-lg" data-gear-id="${escapeHtml(item.id)}" title="Delete Gear">
-                          <span class="material-symbols-outlined text-sm">delete</span>
-                        </button>
-                      </div>
-                    </div>
-                  `).join('')}
-                </div>
-              `}
-            </div>
-
-            <!-- 2. Custom HQ Furniture Section -->
-            <div class="flex flex-col gap-3 pt-3 border-t border-surface-container-highest">
-              <h4 class="text-xs font-black text-secondary uppercase tracking-wider flex items-center gap-1.5">
-                <span>🛋️</span><span>Published HQ Furniture (${publishedCustomFurniture.length})</span>
-              </h4>
-              ${publishedCustomFurniture.length === 0 ? `
-                <p class="text-xs text-on-surface-variant italic">No custom HQ furniture published yet.</p>
-              ` : `
-                <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                  ${publishedCustomFurniture.map(item => `
-                    <div class="p-3.5 rounded-2xl bg-surface-container-high border-2 border-emerald-400/30 shadow-md flex flex-col justify-between gap-2.5">
-                      <div class="flex items-start gap-3">
-                        <div class="w-10 h-10 rounded-xl bg-emerald-500/20 text-emerald-300 border border-emerald-400/40 flex items-center justify-center text-xl shadow-sm shrink-0">
-                          ${escapeHtml(item.icon || '🛋️')}
-                        </div>
-                        <div class="min-w-0 flex-1">
-                          <div class="flex items-center gap-1.5">
-                            <span class="px-2 py-0.2 rounded-full text-[9px] font-black uppercase bg-emerald-400/20 text-emerald-300 border border-emerald-400/30">${escapeHtml(item.slot || 'Furniture')}</span>
-                            <span class="text-[9px] font-black uppercase text-secondary">🪙 ${escapeHtml(item.costCoins || 100)}</span>
-                          </div>
-                          <h5 class="font-headline text-xs font-black text-inverse-surface truncate mt-0.5">${escapeHtml(item.name)}</h5>
-                        </div>
-                      </div>
-                      <div class="flex items-center justify-between pt-1.5 border-t border-surface-container-highest">
-                        <span class="text-[10px] font-black text-emerald-300">+${escapeHtml(item.comfort || 25)} Comfort XP</span>
-                        <button class="delete-custom-furniture-btn text-error hover:bg-error/15 p-1 rounded-lg" data-furniture-id="${escapeHtml(item.id)}" title="Delete Furniture">
-                          <span class="material-symbols-outlined text-sm">delete</span>
-                        </button>
-                      </div>
-                    </div>
-                  `).join('')}
-                </div>
-              `}
-            </div>
-
-            <!-- 3. Custom Pet Pen Toys Section -->
-            <div class="flex flex-col gap-3 pt-3 border-t border-surface-container-highest">
-              <h4 class="text-xs font-black text-secondary uppercase tracking-wider flex items-center gap-1.5">
-                <span>🎾</span><span>Published Pet Pen Toys (${publishedCustomToys.length})</span>
-              </h4>
-              ${publishedCustomToys.length === 0 ? `
-                <p class="text-xs text-on-surface-variant italic">No custom toys published yet.</p>
-              ` : `
-                <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                  ${publishedCustomToys.map(item => `
-                    <div class="p-3.5 rounded-2xl bg-surface-container-high border-2 border-purple-400/30 shadow-md flex flex-col justify-between gap-2.5">
-                      <div class="flex items-start gap-3">
-                        <div class="w-10 h-10 rounded-xl bg-purple-500/20 text-purple-300 border border-purple-400/40 flex items-center justify-center text-xl shadow-sm shrink-0">
-                          ${escapeHtml(item.emoji || '🎪')}
-                        </div>
-                        <div class="min-w-0 flex-1">
-                          <div class="flex items-center gap-1.5">
-                            <span class="px-2 py-0.2 rounded-full text-[9px] font-black uppercase bg-purple-400/20 text-purple-300 border border-purple-400/30">${escapeHtml(item.toyType || 'Toy')}</span>
-                            <span class="text-[9px] font-black uppercase text-secondary">🪙 ${escapeHtml(item.costCoins || 50)}</span>
-                          </div>
-                          <h5 class="font-headline text-xs font-black text-inverse-surface truncate mt-0.5">${escapeHtml(item.name)}</h5>
-                        </div>
-                      </div>
-                      <div class="flex items-center justify-between pt-1.5 border-t border-surface-container-highest">
-                        <span class="text-[10px] font-black text-purple-300">+${Number(item.statRefillAmount) || 30} ${escapeHtml(item.statRefillTarget || 'Joy')}</span>
-                        <button class="delete-custom-toy-btn text-error hover:bg-error/15 p-1 rounded-lg" data-toy-id="${escapeHtml(item.id)}" title="Delete Toy">
-                          <span class="material-symbols-outlined text-sm">delete</span>
-                        </button>
-                      </div>
-                    </div>
-                  `).join('')}
-                </div>
-              `}
-            </div>
-
-            <!-- 4. Custom AR Quest Bosses Section -->
-            <div class="flex flex-col gap-3 pt-3 border-t border-surface-container-highest">
-              <h4 class="text-xs font-black text-secondary uppercase tracking-wider flex items-center gap-1.5">
-                <span>👾</span><span>Published AR Quest Bosses (${publishedCustomBosses.length})</span>
-              </h4>
-              ${publishedCustomBosses.length === 0 ? `
-                <p class="text-xs text-on-surface-variant italic">No custom quest bosses published yet.</p>
-              ` : `
-                <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                  ${publishedCustomBosses.map(item => `
-                    <div class="p-3.5 rounded-2xl bg-surface-container-high border-2 border-rose-400/30 shadow-md flex flex-col justify-between gap-2.5">
-                      <div class="flex items-start gap-3">
-                        <div class="w-10 h-10 rounded-xl bg-rose-500/20 text-rose-300 border border-rose-400/40 flex items-center justify-center text-xl shadow-sm shrink-0">
-                          ${escapeHtml(item.emoji || '👾')}
-                        </div>
-                        <div class="min-w-0 flex-1">
-                          <div class="flex items-center gap-1.5">
-                            <span class="px-2 py-0.2 rounded-full text-[9px] font-black uppercase bg-rose-400/20 text-rose-300 border border-rose-400/30">${escapeHtml(item.domain || 'Villain')}</span>
-                            <span class="text-[9px] font-black uppercase text-secondary">HP ${escapeHtml(item.maxHp || 250)}</span>
-                          </div>
-                          <h5 class="font-headline text-xs font-black text-inverse-surface truncate mt-0.5">${escapeHtml(item.name)}</h5>
-                        </div>
-                      </div>
-                      <div class="flex items-center justify-between pt-1.5 border-t border-surface-container-highest">
-                        <span class="text-[10px] font-black text-rose-300">Reward: ${escapeHtml(item.rewardCoins || 50)} 🪙</span>
-                        <div class="flex items-center gap-1.5">
-                          <button class="test-custom-boss-btn bg-primary text-on-primary px-2.5 py-1 rounded-xl text-[10px] font-black flex items-center gap-1 hover:brightness-110 active:scale-95 shadow-xs" data-boss-id="${escapeHtml(item.id)}" title="Test in Toothbrush Battle">
-                            <span class="material-symbols-outlined text-xs">swords</span> Battle
-                          </button>
-                          <button class="delete-custom-boss-btn text-error hover:bg-error/15 p-1 rounded-lg" data-boss-id="${escapeHtml(item.id)}" title="Delete Boss">
-                            <span class="material-symbols-outlined text-sm">delete</span>
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-                  `).join('')}
-                </div>
-              `}
-            </div>
-
-            <!-- 5. Custom Pet Snacks & Food Section -->
-            <div class="flex flex-col gap-3 pt-3 border-t border-surface-container-highest">
-              <h4 class="text-xs font-black text-secondary uppercase tracking-wider flex items-center gap-1.5">
-                <span>🍎</span><span>Published Pet Snacks & Food (${publishedCustomFood.length})</span>
-              </h4>
-              ${publishedCustomFood.length === 0 ? `
-                <p class="text-xs text-on-surface-variant italic">No custom pet food published yet.</p>
-              ` : `
-                <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                  ${publishedCustomFood.map(item => `
-                    <div class="p-3.5 rounded-2xl bg-surface-container-high border-2 border-lime-400/30 shadow-md flex flex-col justify-between gap-2.5">
-                      <div class="flex items-start gap-3">
-                        <div class="w-10 h-10 rounded-xl bg-lime-500/20 text-lime-300 border border-lime-400/40 flex items-center justify-center text-xl shadow-sm shrink-0">
-                          ${escapeHtml(item.emoji || '🍎')}
-                        </div>
-                        <div class="min-w-0 flex-1">
-                          <div class="flex items-center gap-1.5">
-                            <span class="px-2 py-0.2 rounded-full text-[9px] font-black uppercase bg-lime-400/20 text-lime-300 border border-lime-400/30">Snack</span>
-                            <span class="text-[9px] font-black uppercase text-secondary">🪙 ${escapeHtml(item.costCoins || 20)} • x${escapeHtml(item.quantityPerPurchase || 3)}</span>
-                          </div>
-                          <h5 class="font-headline text-xs font-black text-inverse-surface truncate mt-0.5">${escapeHtml(item.name)}</h5>
-                        </div>
-                      </div>
-                      <div class="flex items-center justify-between pt-1.5 border-t border-surface-container-highest">
-                        <span class="text-[10px] font-black text-lime-300">🍗${escapeHtml(item.hungerFill || 35)} ⚡${escapeHtml(item.energyFill || 20)} 💖${escapeHtml(item.joyBoost || 20)}</span>
-                        <button class="delete-custom-food-btn text-error hover:bg-error/15 p-1 rounded-lg" data-food-id="${escapeHtml(item.id)}" title="Delete Food">
-                          <span class="material-symbols-outlined text-sm">delete</span>
-                        </button>
-                      </div>
-                    </div>
-                  `).join('')}
-                </div>
-              `}
-            </div>
-
-            <!-- 6. Published 3D Map Stashes & Landmarks Section -->
-            <div class="flex flex-col gap-3 pt-3 border-t border-surface-container-highest">
-              <h4 class="text-xs font-black text-secondary uppercase tracking-wider flex items-center justify-between">
-                <span class="flex items-center gap-1.5">
-                  <span>🗺️</span>
-                  <span>Published 3D Map Stashes & Landmarks (${(store.getWorldAdventureMapState().parentHiddenChests || []).length + (store.getWorldAdventureMapState().customLandmarks || []).length})</span>
-                </span>
-              </h4>
-              ${((store.getWorldAdventureMapState().parentHiddenChests || []).length === 0 && (store.getWorldAdventureMapState().customLandmarks || []).length === 0) ? `
-                <p class="text-xs text-on-surface-variant italic">No secret stashes or landmarks published to the 3D map yet.</p>
-              ` : `
-                <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                  <!-- Parent Hidden Chests -->
-                  ${(store.getWorldAdventureMapState().parentHiddenChests || []).map(chest => `
-                    <div class="p-3.5 rounded-2xl bg-surface-container-high border-2 border-amber-400/30 shadow-md flex flex-col justify-between gap-2.5">
-                      <div class="flex items-start gap-3">
-                        <div class="w-10 h-10 rounded-xl bg-amber-500/20 text-amber-300 border border-amber-400/40 flex items-center justify-center text-xl shadow-sm shrink-0">
-                          📦
-                        </div>
-                        <div class="min-w-0 flex-1">
-                          <div class="flex items-center gap-1.5">
-                            <span class="px-2 py-0.2 rounded-full text-[9px] font-black uppercase bg-amber-400/20 text-amber-300 border border-amber-400/30">Mystery Stash</span>
-                            <span class="text-[9px] font-black uppercase text-secondary">🔥 ${escapeHtml(chest.requiredStreak)}-Day Streak</span>
-                          </div>
-                          <h5 class="font-headline text-xs font-black text-inverse-surface truncate mt-0.5">${escapeHtml(chest.title)}</h5>
-                          <p class="text-[10px] text-slate-400 truncate">${escapeHtml(chest.description)}</p>
-                        </div>
-                      </div>
-                      <div class="flex items-center justify-between pt-1.5 border-t border-surface-container-highest">
-                        <span class="text-[10px] font-black text-amber-400">🪙 +${escapeHtml(chest.rewardCoins)} • ⚡ +${escapeHtml(chest.rewardSparks)}</span>
-                        <button class="delete-parent-chest-btn text-error hover:bg-error/15 p-1 rounded-lg" data-chest-id="${escapeHtml(chest.id)}" title="Delete Stash">
-                          <span class="material-symbols-outlined text-sm">delete</span>
-                        </button>
-                      </div>
-                    </div>
-                  `).join('')}
-
-                  <!-- Custom 3D Landmarks -->
-                  ${(store.getWorldAdventureMapState().customLandmarks || []).map(landmark => {
-                    const arch = LANDMARK_ARCHETYPES.find(a => a.type === landmark.type) || { emoji: '🏰', name: 'Landmark' };
-                    return `
-                      <div class="p-3.5 rounded-2xl bg-surface-container-high border-2 border-emerald-400/30 shadow-md flex flex-col justify-between gap-2.5">
-                        <div class="flex items-start gap-3">
-                          <div class="w-10 h-10 rounded-xl bg-emerald-500/20 text-emerald-300 border border-emerald-400/40 flex items-center justify-center text-xl shadow-sm shrink-0">
-                            ${arch.emoji}
-                          </div>
-                          <div class="min-w-0 flex-1">
-                            <div class="flex items-center gap-1.5">
-                              <span class="px-2 py-0.2 rounded-full text-[9px] font-black uppercase bg-emerald-400/20 text-emerald-300 border border-emerald-400/30">3D Landmark</span>
-                              <span class="text-[9px] font-black uppercase text-secondary">${arch.name.split(' ')[0]}</span>
-                            </div>
-                            <h5 class="font-headline text-xs font-black text-inverse-surface truncate mt-0.5">${escapeHtml(landmark.name)}</h5>
-                            <p class="text-[10px] text-slate-400 truncate">${escapeHtml(landmark.description)}</p>
-                          </div>
-                        </div>
-                        <div class="flex items-center justify-between pt-1.5 border-t border-surface-container-highest">
-                          <span class="text-[10px] font-black text-emerald-400">🪙 +${escapeHtml(landmark.rewardCoins)} • ⚡ +${escapeHtml(landmark.rewardSparks)}</span>
-                          <button class="delete-custom-landmark-btn text-error hover:bg-error/15 p-1 rounded-lg" data-landmark-id="${escapeHtml(landmark.id)}" title="Delete Landmark">
-                            <span class="material-symbols-outlined text-sm">delete</span>
-                          </button>
-                        </div>
-                      </div>
-                    `;
-                  }).join('')}
-                </div>
-              `}
-            </div>
-
-          </div>
-
-        </section>
-              `;
-            })()
-          : ''
-      }
+      <!-- Legacy test-compat studio view (loaded lazily only if explicitly requested via setActiveAdminTab) -->
+      ${activeAdminTab === 'studio' ? renderLegacyStudioCompat() : ''}
 
       <!-- TAB 6: Analytics & Ledger -->
       ${
@@ -3805,7 +2571,7 @@ export function renderParentPortalView() {
         <section class="flex flex-col gap-6 animate-fade-in">
           <div class="flex items-center justify-between">
             <h2 class="font-headline text-lg font-black text-inverse-surface flex items-center gap-2">
-              <span class="material-symbols-outlined text-secondary">monitoring</span>
+              ${renderIcon('monitoring', { className: 'text-secondary' })}
               Parent & Developmental Analytics Dashboard
             </h2>
           </div>
@@ -3827,7 +2593,7 @@ export function renderParentPortalView() {
                       <span class="text-tertiary">${escapeHtml(h.points)}</span>
                     </div>
                     <div class="flex flex-col">
-                      <span class="text-[9px] text-on-surface-variant uppercase">Tokens 🪙</span>
+                      <span class="text-[9px] text-on-surface-variant uppercase">${COINS} 🪙</span>
                       <span class="text-secondary">${escapeHtml(h.coins)}</span>
                     </div>
                     <div class="flex flex-col">
@@ -3849,12 +2615,12 @@ export function renderParentPortalView() {
             <div class="flex items-center justify-between border-b border-surface-container-highest pb-3">
               <div class="flex items-center gap-3">
                 <div class="w-10 h-10 rounded-2xl bg-primary/20 text-primary flex items-center justify-center text-xl shadow-inner">
-                  <span class="material-symbols-outlined text-2xl" style="font-variation-settings: 'FILL' 1;">psychology</span>
+                  ${renderIcon('psychology', { className: 'text-2xl', filled: true })}
                 </div>
                 <div>
                   <h3 class="font-headline text-base font-black text-inverse-surface flex items-center gap-2">
                     <span>"Chat with Your Data" Assistant</span>
-                    <span class="text-[10px] font-black uppercase px-2 py-0.5 rounded-full bg-primary/20 text-primary border border-primary/30">Gemini Grounded</span>
+                    <span class="text-[10px] font-black uppercase px-2 py-0.5 rounded-full bg-primary/20 text-primary border border-primary/30">Household Data</span>
                   </h3>
                   <p class="text-xs text-on-surface-variant font-bold">Ask questions grounded in verified routine logs, streaks, and screen time balance for ${
                     selectedAnalyticsKidId === 'all' ? 'all children' : escapeHtml(heroes.find(h => h.id === selectedAnalyticsKidId)?.name || 'this child')
@@ -3886,7 +2652,7 @@ export function renderParentPortalView() {
             <div id="analytics-chat-thread" class="min-h-48 max-h-80 overflow-y-auto p-4 rounded-2xl bg-surface-container-lowest/80 border border-surface-container-highest flex flex-col gap-3">
               ${analyticsChatMessages.length === 0 ? `
                 <div class="text-center py-6 flex flex-col items-center gap-2 text-on-surface-variant text-xs">
-                  <span class="material-symbols-outlined text-3xl text-primary/60">forum</span>
+                  ${renderIcon('forum', { className: 'text-3xl text-primary/60' })}
                   <p class="font-bold">Ask anything about daily habit logs, streak milestones, or media time balance.</p>
                   <p class="text-[11px] opacity-80">Click any suggestion chip above or type your question below.</p>
                 </div>
@@ -3922,14 +2688,14 @@ export function renderParentPortalView() {
                 aria-label="Ask AI Data Assistant"
                 autocomplete="off"
                 placeholder="Ask about routines, screen balance, streaks, or pending chores..."
-                class="flex-1 bg-surface-container-high border border-surface-container-highest focus:border-primary focus:ring-1 focus:ring-primary rounded-2xl px-4 py-3 text-xs sm:text-sm text-on-surface placeholder:text-on-surface-variant/60 font-semibold transition-all"
+                class="flex-1 bg-surface-container-high border border-surface-container-highest focus:border-primary focus:ring-1 focus:ring-primary rounded-2xl px-4 py-3 text-xs sm:text-sm text-on-surface placeholder-muted-accessible font-semibold transition-all"
               />
               <button
                 type="submit"
                 id="analytics-chat-send-btn"
                 class="bg-primary hover:brightness-110 text-on-primary font-headline text-xs font-black px-4 sm:px-5 py-3 rounded-2xl chunky-btn shadow-md active:scale-95 flex items-center gap-1.5 shrink-0 transition-all cursor-pointer"
               >
-                <span class="material-symbols-outlined text-base">send</span>
+                ${renderIcon('send', { className: 'text-base' })}
                 <span class="hidden sm:inline">Ask AI</span>
               </button>
             </form>
@@ -3941,7 +2707,7 @@ export function renderParentPortalView() {
               ? `
             <div class="bg-surface-container rounded-3xl p-6 border-2 border-primary/40 card-shadow flex flex-col items-center justify-center gap-3 text-center py-10 animate-pulse">
               <div class="w-10 h-10 rounded-full border-4 border-primary border-t-transparent animate-spin"></div>
-              <span class="font-headline text-sm font-black text-primary">Gemini is analyzing family habits and sibling consistency...</span>
+              <span class="font-headline text-sm font-black text-primary">Analyzing family habits and sibling consistency...</span>
               <span class="text-xs text-on-surface-variant font-medium">Generating positive reinforcement and pediatric advice</span>
             </div>
           `
@@ -3953,14 +2719,35 @@ export function renderParentPortalView() {
                   <span class="text-2xl">✨</span>
                   <div>
                     <h3 class="font-headline text-base font-black text-inverse-surface">AI Pediatric Habit Insights & Coaching</h3>
-                    <p class="text-[11px] text-on-surface-variant font-bold">Personalized psychological feedback powered by Gemini 3.7 Flash</p>
+                    <p class="text-[11px] text-on-surface-variant font-bold">Personalized habit coaching based on your family's recent progress</p>
                   </div>
                 </div>
-                <button id="admin-refresh-insights-btn" class="bg-surface-container-high hover:bg-surface-bright text-primary border border-primary/30 font-headline text-xs font-black px-3 py-1.5 rounded-xl chunky-btn-sm active:scale-95 flex items-center gap-1.5 shadow-xs">
-                  <span class="material-symbols-outlined text-sm">refresh</span>
+                <button id="admin-refresh-insights-btn" type="button" class="min-h-[44px] bg-surface-container-high hover:bg-surface-bright text-primary border border-primary/30 font-headline text-xs font-black px-3.5 py-2 rounded-xl chunky-btn-sm active:scale-95 flex items-center gap-1.5 shadow-xs cursor-pointer">
+                  ${renderIcon('refresh', { className: 'text-sm' })}
                   <span>Refresh Analysis</span>
                 </button>
               </div>
+
+              ${
+                parentInsightsError
+                  ? `
+                <div id="admin-insights-refresh-error" class="rounded-2xl border border-rose-500/35 bg-rose-500/10 px-4 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3" role="alert">
+                  <div class="flex items-start gap-3">
+                    <div class="w-8 h-8 rounded-full bg-rose-500/15 border border-rose-500/30 flex items-center justify-center text-rose-300 shrink-0 mt-0.5">
+                      ${renderIcon('warning', { className: 'text-base' })}
+                    </div>
+                    <div>
+                      <h4 class="text-xs sm:text-sm font-black text-rose-200">Could not refresh AI insights</h4>
+                      <p class="text-xs text-on-surface-variant font-semibold mt-0.5">${escapeHtml(parentInsightsError)}</p>
+                    </div>
+                  </div>
+                  <button id="admin-retry-insights-refresh-btn" type="button" class="min-h-[44px] px-4 py-2 rounded-full bg-primary hover:brightness-110 text-on-primary font-headline text-xs font-black transition-all active:scale-95 shrink-0 self-start sm:self-center cursor-pointer">
+                    Retry Analysis
+                  </button>
+                </div>
+              `
+                  : ''
+              }
 
               <!-- Executive Summary -->
               <div class="bg-surface-container-lowest/80 p-4 rounded-2xl border border-surface-container-highest">
@@ -3972,7 +2759,7 @@ export function renderParentPortalView() {
                 <!-- Praise Highlights -->
                 <div class="bg-surface-container-lowest/80 p-4 rounded-2xl border border-emerald-500/30 flex flex-col gap-2">
                   <span class="text-[10px] font-black uppercase text-emerald-400 tracking-wider flex items-center gap-1">
-                    <span class="material-symbols-outlined text-xs">emoji_events</span>
+                    ${renderIcon('emoji_events', { className: 'text-xs' })}
                     <span>Praise & Celebrate</span>
                   </span>
                   <ul class="flex flex-col gap-1.5 text-xs font-semibold text-inverse-surface">
@@ -3983,7 +2770,7 @@ export function renderParentPortalView() {
                 <!-- Parent Coaching Tips -->
                 <div class="bg-surface-container-lowest/80 p-4 rounded-2xl border border-sky-500/30 flex flex-col gap-2">
                   <span class="text-[10px] font-black uppercase text-sky-400 tracking-wider flex items-center gap-1">
-                    <span class="material-symbols-outlined text-xs">lightbulb</span>
+                    ${renderIcon('lightbulb', { className: 'text-xs' })}
                     <span>Pediatric Advice</span>
                   </span>
                   <ul class="flex flex-col gap-1.5 text-xs font-semibold text-inverse-surface">
@@ -4002,7 +2789,7 @@ export function renderParentPortalView() {
                   <div class="bg-surface-container-lowest/80 p-4 rounded-2xl border border-primary/30 flex flex-col gap-2.5">
                     <div class="flex items-center justify-between gap-2">
                       <span class="text-[10px] font-black uppercase text-primary tracking-wider flex items-center gap-1">
-                        <span class="material-symbols-outlined text-xs">target</span>
+                        ${renderIcon('target', { className: 'text-xs' })}
                         <span>Recommended Focus Habits</span>
                       </span>
                       ${targetInsightsHero ? `<span class="text-[10px] font-bold text-on-surface-variant">Applies to ${escapeHtml(targetInsightsHero.name)}</span>` : ''}
@@ -4056,7 +2843,7 @@ export function renderParentPortalView() {
                       data-reward-title="${escapeHtml(activeParentInsights.recommendedReward)}"
                       ${insightsRewardAdded ? 'disabled' : ''}
                     >
-                      <span class="material-symbols-outlined text-sm">${insightsRewardAdded ? 'check_circle' : 'add_shopping_cart'}</span>
+                      ${renderIcon(insightsRewardAdded ? 'check_circle' : 'add_shopping_cart', { className: 'text-sm' })}
                       <span>${insightsRewardAdded ? 'Added to Hero Shop' : 'Add to Hero Shop'}</span>
                     </button>
                   </div>
@@ -4064,11 +2851,34 @@ export function renderParentPortalView() {
               })() : ''}
             </div>
           `
+              : parentInsightsError
+              ? `
+            <div id="admin-insights-error-card" class="bg-surface-container rounded-3xl p-5 sm:p-6 border-2 border-surface-container-highest card-shadow flex flex-col gap-4 animate-fade-in">
+              <div class="flex items-center gap-2.5">
+                ${renderIcon('lightbulb', { className: 'text-secondary text-xl' })}
+                <h3 class="font-headline text-base font-black text-inverse-surface">AI Pediatric Habit Insights</h3>
+              </div>
+              <div id="admin-insights-error-panel" class="rounded-2xl border border-rose-500/35 bg-rose-500/5 px-5 py-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4" role="alert">
+                <div class="flex items-start gap-3.5">
+                  <div class="w-9 h-9 rounded-full bg-rose-500/15 border border-rose-500/30 flex items-center justify-center text-rose-300 shrink-0 mt-0.5">
+                    ${renderIcon('warning', { className: 'text-lg' })}
+                  </div>
+                  <div>
+                    <h4 class="text-sm font-black text-rose-200">AI insights are temporarily unavailable</h4>
+                    <p class="text-xs text-on-surface-variant font-semibold mt-1">${escapeHtml(parentInsightsError)}</p>
+                  </div>
+                </div>
+                <button id="admin-retry-insights-btn" type="button" class="min-h-[44px] px-4 py-2.5 rounded-full bg-primary hover:brightness-110 text-on-primary font-headline text-xs font-black transition-all active:scale-95 shrink-0 self-start sm:self-center cursor-pointer">
+                  Retry Analysis
+                </button>
+              </div>
+            </div>
+          `
               : `
             <div class="bg-linear-to-r from-primary/10 via-surface-container to-secondary/10 rounded-3xl p-6 border-2 border-primary/30 card-shadow flex flex-col sm:flex-row items-center justify-between gap-4">
               <div class="flex items-center gap-3.5">
                 <div class="w-12 h-12 rounded-2xl bg-primary/20 text-primary flex items-center justify-center text-2xl shadow-inner">
-                  <span class="material-symbols-outlined text-3xl">psychology</span>
+                  ${renderIcon('psychology', { className: 'text-3xl' })}
                 </div>
                 <div>
                   <h3 class="font-headline text-base font-black text-inverse-surface">AI Pediatric Habit Insights</h3>
@@ -4076,7 +2886,7 @@ export function renderParentPortalView() {
                 </div>
               </div>
               <button id="admin-generate-insights-btn" class="w-full sm:w-auto bg-primary text-on-primary font-headline text-xs font-black px-5 py-3 rounded-2xl chunky-btn shadow-md hover:brightness-110 active:scale-95 flex items-center justify-center gap-2 whitespace-nowrap">
-                <span class="material-symbols-outlined text-base">auto_awesome</span>
+                ${renderIcon('auto_awesome', { className: 'text-base' })}
                 <span>Generate AI Insights</span>
               </button>
             </div>
@@ -4124,7 +2934,7 @@ export function renderParentPortalView() {
             <div class="flex items-center justify-between">
               <div>
                 <h3 class="font-headline text-sm font-black text-inverse-surface flex items-center gap-2">
-                  <span class="material-symbols-outlined text-primary text-base">history</span>
+                  ${renderIcon('history', { className: 'text-primary text-base' })}
                   Routine & Task Completion Audit Log (${
                     completionLogs.filter((l) => selectedAnalyticsKidId === 'all' || !l.heroId || l.heroId === selectedAnalyticsKidId).length
                   })
@@ -4153,7 +2963,7 @@ export function renderParentPortalView() {
                         <th class="py-2">Hero</th>
                         <th class="py-2">Routine / Chore</th>
                         <th class="py-2">Zone</th>
-                        <th class="py-2">Tokens 🪙</th>
+                        <th class="py-2">${COINS} 🪙</th>
                         <th class="py-2">Points ⭐ Status</th>
                         <th class="py-2 text-right">Signed Off</th>
                       </tr>
@@ -4240,12 +3050,10 @@ function renderPhotoProofZoomModal() {
       <div class="bg-surface-container border-4 border-primary rounded-4xl max-w-xl w-full card-shadow-lg flex flex-col overflow-hidden animate-scale-up">
         <div class="bg-linear-to-r from-primary to-emerald-600 p-4 text-white flex items-center justify-between">
           <div class="flex items-center gap-2.5">
-            <span class="material-symbols-outlined text-xl">photo_camera</span>
+            ${renderIcon('photo_camera', { className: 'text-xl' })}
             <h3 class="font-headline text-base font-black">Chore Proof Verification Photo</h3>
           </div>
-          <button id="admin-proof-zoom-close-btn" class="w-8 h-8 rounded-full bg-black/20 hover:bg-black/40 text-white flex items-center justify-center">
-            <span class="material-symbols-outlined text-lg">close</span>
-          </button>
+          ${renderIconButton({ icon: 'close', label: 'Close Photo Preview', id: 'admin-proof-zoom-close-btn', className: 'w-8 h-8 rounded-full bg-black/20 hover:bg-black/40 text-white flex items-center justify-center', iconClass: 'text-lg' })}
         </div>
 
         <div class="p-4 bg-black flex items-center justify-center min-h-[300px]">
@@ -4278,12 +3086,10 @@ function renderAddParentModal() {
         <div class="bg-surface-container border-4 border-emerald-500/70 rounded-4xl p-6 max-w-md w-full card-shadow-lg flex flex-col gap-4">
           <div class="flex justify-between items-center border-b-2 border-surface-container-highest pb-3">
             <div class="flex items-center gap-2">
-              <span class="material-symbols-outlined text-emerald-400 text-2xl" style="font-variation-settings: 'FILL' 1;">check_circle</span>
+              ${renderIcon('check_circle', { className: 'text-emerald-400 text-2xl', filled: true })}
               <h2 class="font-headline text-xl font-black text-inverse-surface">Co-Parent Authorized!</h2>
             </div>
-            <button id="add-parent-modal-close-btn" class="text-on-surface-variant hover:text-error text-2xl p-1">
-              <span class="material-symbols-outlined">close</span>
-            </button>
+            ${renderIconButton({ icon: 'close', label: 'Close Add Parent modal', id: 'add-parent-modal-close-btn', className: 'text-on-surface-variant hover:text-error text-2xl p-1' })}
           </div>
 
           <div class="bg-emerald-500/10 border border-emerald-500/30 rounded-2xl p-4 text-xs text-emerald-100 leading-relaxed">
@@ -4295,7 +3101,7 @@ function renderAddParentModal() {
             <div class="flex items-center justify-between gap-2">
               <span class="font-mono text-lg font-black text-secondary tracking-wider">${codeText}</span>
               <button id="add-parent-copy-code-btn" type="button" data-sync-code="${codeText}" class="bg-secondary text-on-secondary font-headline text-xs font-black px-3.5 py-2 rounded-xl chunky-btn-sm active:scale-95 hover:brightness-110 flex items-center gap-1.5">
-                <span class="material-symbols-outlined text-sm">content_copy</span>
+                ${renderIcon('content_copy', { className: 'text-sm' })}
                 <span>Copy Code</span>
               </button>
             </div>
@@ -4307,7 +3113,7 @@ function renderAddParentModal() {
               ${escapeHtml(signInInstructions)}
             </div>
             <button id="add-parent-copy-instructions-btn" type="button" data-instructions="${escapeHtml(signInInstructions)}" class="w-full bg-surface-container-high hover:bg-surface-bright text-inverse-surface font-headline text-xs font-black py-2.5 rounded-xl border border-surface-container-highest flex items-center justify-center gap-1.5 active:scale-95">
-              <span class="material-symbols-outlined text-sm">content_copy</span>
+              ${renderIcon('content_copy', { className: 'text-sm' })}
               <span>Copy Sign-In Instructions</span>
             </button>
           </div>
@@ -4328,12 +3134,10 @@ function renderAddParentModal() {
         
         <div class="flex justify-between items-center border-b-2 border-surface-container-highest pb-3">
           <div class="flex items-center gap-2">
-            <span class="material-symbols-outlined text-secondary text-2xl">person_add</span>
+            ${renderIcon('person_add', { className: 'text-secondary text-2xl' })}
             <h2 class="font-headline text-xl font-black text-inverse-surface">Add Parent Administrator</h2>
           </div>
-          <button id="add-parent-modal-close-btn" class="text-on-surface-variant hover:text-error text-2xl p-1">
-            <span class="material-symbols-outlined">close</span>
-          </button>
+          ${renderIconButton({ icon: 'close', label: 'Close Add Parent Modal', id: 'add-parent-modal-close-btn', className: 'text-on-surface-variant hover:text-error text-2xl p-1' })}
         </div>
 
         ${addParentError ? `
@@ -4349,9 +3153,13 @@ function renderAddParentModal() {
               label: 'Parent Email Address *',
               labelClass: 'block text-xs font-black text-on-surface-variant uppercase mb-1',
               wrapperClass: null,
-              controlHtml: `<input type="email" id="new-parent-email" placeholder="e.g. parent@family.com" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-4 py-3 text-sm font-bold text-inverse-surface focus:border-secondary" />`
+              invalid: Boolean(addParentError),
+              errorId: 'add-parent-error',
+              describedBy: 'new-parent-email-hint',
+              required: true,
+              controlHtml: `<input type="email" id="new-parent-email" placeholder="e.g. parent@family.com" class="w-full bg-surface-container-high border-2 ${addParentError ? 'border-error' : 'border-surface-container-highest focus:border-secondary'} rounded-xl px-4 py-3 text-sm font-bold text-inverse-surface" />`
             })}
-            <span class="text-[10px] text-on-surface-variant font-medium mt-1 block">Used for automatic Google Sign-In discovery and adult authorization permissions</span>
+            <span id="new-parent-email-hint" class="text-[10px] text-on-surface-variant font-medium mt-1 block">Used for automatic Google Sign-In discovery and adult authorization permissions</span>
           </div>
 
           ${renderFormField({
@@ -4390,32 +3198,37 @@ function renderAddKidModal() {
   if (!isAddKidModalOpen) return '';
   return `
     <div id="add-kid-modal-backdrop" class="fixed inset-0 bg-[#09141e]/85 backdrop-blur-md z-50 flex items-center justify-center p-4 animate-fade-in select-none">
-      <div class="bg-surface-container border-4 border-primary rounded-4xl p-6 max-w-lg w-full card-shadow-lg flex flex-col gap-4 max-h-[90vh] overflow-y-auto">
+      <div class="bg-surface-container border-4 border-primary rounded-4xl p-6 max-w-2xl w-full card-shadow-lg flex flex-col gap-4 max-h-[90vh] overflow-y-auto">
         
         <div class="flex justify-between items-center border-b-2 border-surface-container-highest pb-3">
           <div class="flex items-center gap-2">
-            <span class="material-symbols-outlined text-primary text-2xl">person_add</span>
+            ${renderIcon('person_add', { className: 'text-primary text-2xl' })}
             <h2 class="font-headline text-xl font-black text-inverse-surface">Add New Adventurer</h2>
           </div>
-          <button id="add-kid-modal-close-btn" class="text-on-surface-variant hover:text-error text-2xl p-1">
-            <span class="material-symbols-outlined">close</span>
-          </button>
+          ${renderIconButton({ icon: 'close', label: 'Close Add New Adventurer modal', id: 'add-kid-modal-close-btn', className: 'text-on-surface-variant hover:text-error text-2xl p-1' })}
         </div>
 
         <div class="flex flex-col gap-4">
-          ${renderFormField({
-            id: 'new-kid-name',
-            label: "Child's Name",
-            labelClass: 'block text-xs font-black text-on-surface-variant uppercase mb-1',
-            controlHtml: `<input type="text" id="new-kid-name" placeholder="e.g. Liam, Leo, Noah" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-4 py-3 text-sm font-bold text-inverse-surface focus:border-primary" />`
-          })}
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              ${renderFormField({
+                id: 'new-kid-name',
+                label: "Child's Name",
+                labelClass: 'block text-xs font-black text-on-surface-variant uppercase mb-1',
+                wrapperClass: null,
+                required: true,
+                controlHtml: `<input type="text" id="new-kid-name" value="${escapeHtml(addKidNameDraft)}" placeholder="e.g. Liam, Leo, Noah" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-4 py-3 text-sm font-bold text-inverse-surface focus:border-primary" />`
+              })}
+              <p id="new-kid-name-error" role="alert" class="text-xs text-error font-bold mt-1 hidden"></p>
+            </div>
 
-          ${renderFormField({
-            id: 'new-kid-role',
-            label: 'Adventurer Title / Role',
-            labelClass: 'block text-xs font-black text-on-surface-variant uppercase mb-1',
-            controlHtml: `<input type="text" id="new-kid-role" placeholder="e.g. Dragon Explorer, Cyber Knight" value="Dragon Explorer" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-4 py-3 text-sm font-bold text-inverse-surface focus:border-primary" />`
-          })}
+            ${renderFormField({
+              id: 'new-kid-role',
+              label: 'Adventurer Title / Role',
+              labelClass: 'block text-xs font-black text-on-surface-variant uppercase mb-1',
+              controlHtml: `<input type="text" id="new-kid-role" placeholder="e.g. Dragon Explorer, Cyber Knight" value="${escapeHtml(addKidRoleDraft)}" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-4 py-3 text-sm font-bold text-inverse-surface focus:border-primary" />`
+            })}
+          </div>
 
           <!-- Photo Upload Option -->
           <div class="flex items-center gap-3 p-3 bg-surface-container-high rounded-2xl border-2 border-surface-container-highest">
@@ -4432,16 +3245,18 @@ function renderAddKidModal() {
               <span class="text-xs font-headline font-black text-inverse-surface">Upload Child's Photo</span>
               <span class="text-[10px] text-on-surface-variant font-bold">Upload a photo or pick an avatar below</span>
             </div>
-            <label for="new-kid-photo-input" class="bg-primary text-on-primary font-headline text-xs font-black px-3.5 py-2.5 rounded-xl chunky-btn-sm border-primary-container cursor-pointer hover:brightness-110 active:scale-95 flex items-center gap-1.5 shadow-xs">
-              <span class="material-symbols-outlined text-sm">photo_camera</span>
-              Upload
-            </label>
-            <input type="file" id="new-kid-photo-input" accept="image/*" class="hidden" />
+            ${renderFileUploadTrigger({
+              inputId: 'new-kid-photo-input',
+              className: 'bg-primary text-on-primary font-headline text-xs font-black px-3.5 py-2.5 rounded-xl chunky-btn-sm border-primary-container cursor-pointer hover:brightness-110 active:scale-95 flex items-center gap-1.5 shadow-xs',
+              contentHtml: `${renderIcon('photo_camera', { className: 'text-sm' })}<span>Upload</span>`,
+              includeInput: true,
+              accept: 'image/*'
+            })}
           </div>
 
           <div>
-            <label class="block text-xs font-black text-on-surface-variant uppercase mb-1">Or Select 3D Preset Avatar</label>
-            <div class="grid grid-cols-4 gap-2.5">
+            <span class="block text-xs font-black text-on-surface-variant uppercase mb-1">Or Select 3D Preset Avatar</span>
+            <div class="grid grid-cols-4 sm:grid-cols-5 gap-2.5">
               ${KID_AVATARS.map((av) => `
                 <button type="button" data-avatar-id="${escapeHtml(av.id)}" data-avatar-url="${escapeHtml(safeImageUrl(av.url))}" class="new-kid-avatar-choice rounded-2xl p-1.5 border-3 transition-all flex flex-col items-center gap-1 ${selectedAvatarUrl === av.url ? 'border-primary bg-primary/20 scale-102 ring-2 ring-primary' : 'border-surface-container-highest bg-surface-container-high hover:border-primary/50'}">
                   ${renderAccessibleImage({
@@ -4456,48 +3271,43 @@ function renderAddKidModal() {
             <input type="hidden" id="new-kid-avatar-val" value="${escapeHtml(safeImageUrl(selectedAvatarUrl, KID_AVATARS[0].url))}" />
           </div>
 
-          <div>
-            <label class="block text-xs font-black text-on-surface-variant uppercase mb-1">Learning Difficulty Level (Quest Map Games)</label>
-            <div class="grid grid-cols-3 gap-2">
-              <label class="flex flex-col items-center justify-center p-2.5 rounded-xl border-2 border-surface-container-highest bg-surface-container-high cursor-pointer text-center new-diff-choice-label hover:border-primary/60">
-                <input type="radio" name="new-kid-diff" value="easy" class="hidden" />
-                <span class="text-xs font-black text-primary">🟢 Easy</span>
-                <span class="text-[9px] text-on-surface-variant font-bold">Age 3–4 (Voice)</span>
-              </label>
-              <label class="flex flex-col items-center justify-center p-2.5 rounded-xl border-2 border-secondary bg-secondary/15 cursor-pointer text-center new-diff-choice-label">
-                <input type="radio" name="new-kid-diff" value="medium" class="hidden" checked />
-                <span class="text-xs font-black text-secondary">🟡 Medium</span>
-                <span class="text-[9px] text-on-surface-variant font-bold">Age 5–6 (Reading)</span>
-              </label>
-              <label class="flex flex-col items-center justify-center p-2.5 rounded-xl border-2 border-surface-container-highest bg-surface-container-high cursor-pointer text-center new-diff-choice-label hover:border-error/60">
-                <input type="radio" name="new-kid-diff" value="hard" class="hidden" />
-                <span class="text-xs font-black text-error">🔵 Hard</span>
-                <span class="text-[9px] text-on-surface-variant font-bold">Age 7–9 (Math)</span>
-              </label>
-            </div>
+          <!-- Shared Hero Personalization Panel (Tier, Reading Level, Focus Habits, Interests) -->
+          <div class="p-4 rounded-2xl bg-surface-container-low/60 border border-outline-variant/60">
+            ${renderHeroPersonalizationPanel({
+              idPrefix: 'add-kid',
+              gameDifficulty: addKidPersonalizationDraft.gameDifficulty,
+              readingLevel: addKidPersonalizationDraft.readingLevel,
+              readingLevelCustomized: addKidPersonalizationDraft.readingLevelCustomized,
+              focusHabits: addKidPersonalizationDraft.focusHabits,
+              interests: addKidPersonalizationDraft.interests,
+              showCustomInterestInput: addKidPersonalizationDraft.showCustomInterestInput,
+              customInterestDraft: addKidPersonalizationDraft.customInterestDraft,
+              showStarterQuestsPreview: false,
+              layout: 'stacked'
+            })}
           </div>
 
           <div class="grid grid-cols-2 gap-3">
             ${renderFormField({
               id: 'new-kid-coins',
-              label: 'Starting Tokens 🪙',
+              label: `Starting ${COINS} 🪙`,
               labelClass: 'block text-xs font-black text-on-surface-variant uppercase mb-1',
-              controlHtml: `<input type="number" id="new-kid-coins" value="50" min="0" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-4 py-2.5 text-sm font-bold text-secondary focus:border-secondary" />`
+              controlHtml: `<input type="number" id="new-kid-coins" value="${escapeHtml(addKidCoinsDraft)}" min="0" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-4 py-2.5 text-sm font-bold text-secondary focus:border-secondary" />`
             })}
             ${renderFormField({
               id: 'new-kid-points',
               label: 'Starting Points ⭐',
               labelClass: 'block text-xs font-black text-on-surface-variant uppercase mb-1',
-              controlHtml: `<input type="number" id="new-kid-points" value="0" min="0" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-4 py-2.5 text-sm font-bold text-tertiary focus:border-tertiary" />`
+              controlHtml: `<input type="number" id="new-kid-points" value="${escapeHtml(addKidPointsDraft)}" min="0" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-4 py-2.5 text-sm font-bold text-tertiary focus:border-tertiary" />`
             })}
           </div>
         </div>
 
         <div class="flex gap-2.5 pt-3 border-t border-surface-container-highest">
-          <button id="add-kid-cancel-btn" class="flex-1 bg-surface-container-high hover:bg-surface-bright text-inverse-surface font-headline text-xs font-black py-3 rounded-xl border border-surface-container-highest chunky-btn-sm active:scale-95">
+          <button type="button" id="add-kid-cancel-btn" class="flex-1 bg-surface-container-high hover:bg-surface-bright text-inverse-surface font-headline text-xs font-black py-3 rounded-xl border border-surface-container-highest chunky-btn-sm active:scale-95">
             Cancel
           </button>
-          <button id="add-kid-submit-btn" class="flex-1 bg-primary text-on-primary font-headline text-xs font-black py-3 rounded-xl chunky-btn border-primary-container shadow-sm hover:brightness-110 active:scale-95">
+          <button type="button" id="add-kid-submit-btn" class="flex-1 bg-primary text-on-primary font-headline text-xs font-black py-3 rounded-xl chunky-btn border-primary-container shadow-sm hover:brightness-110 active:scale-95">
             Create Adventurer
           </button>
         </div>
@@ -4515,12 +3325,10 @@ function renderEditKidModal() {
         
         <div class="flex justify-between items-center border-b-2 border-surface-container-highest pb-3">
           <div class="flex items-center gap-2">
-            <span class="material-symbols-outlined text-secondary text-2xl">edit</span>
+            ${renderIcon('edit', { className: 'text-secondary text-2xl' })}
             <h2 class="font-headline text-xl font-black text-inverse-surface">Edit ${escapeHtml(editingKid.name)}</h2>
           </div>
-          <button id="edit-kid-modal-close-btn" class="text-on-surface-variant hover:text-error text-2xl p-1">
-            <span class="material-symbols-outlined">close</span>
-          </button>
+          ${renderIconButton({ icon: 'close', label: 'Close Edit Kid Modal', id: 'edit-kid-modal-close-btn', className: 'text-on-surface-variant hover:text-error text-2xl p-1' })}
         </div>
 
         <div class="flex flex-col gap-4">
@@ -4553,11 +3361,13 @@ function renderEditKidModal() {
               <span class="text-xs font-headline font-black text-inverse-surface">Custom Profile Photo</span>
               <span class="text-[10px] text-on-surface-variant font-bold">Upload a photo of your child from this device</span>
             </div>
-            <label for="edit-kid-photo-input" class="bg-secondary text-on-secondary font-headline text-xs font-black px-3.5 py-2.5 rounded-xl chunky-btn-sm border-secondary-container cursor-pointer hover:brightness-110 active:scale-95 flex items-center gap-1.5 shadow-xs">
-              <span class="material-symbols-outlined text-sm">photo_camera</span>
-              Upload
-            </label>
-            <input type="file" id="edit-kid-photo-input" accept="image/*" class="hidden" />
+            ${renderFileUploadTrigger({
+              inputId: 'edit-kid-photo-input',
+              className: 'bg-secondary text-on-secondary font-headline text-xs font-black px-3.5 py-2.5 rounded-xl chunky-btn-sm border-secondary-container cursor-pointer hover:brightness-110 active:scale-95 flex items-center gap-1.5 shadow-xs',
+              contentHtml: `${renderIcon('photo_camera', { className: 'text-sm' })}<span>Upload</span>`,
+              includeInput: true,
+              accept: 'image/*'
+            })}
           </div>
 
           <div>
@@ -4577,26 +3387,33 @@ function renderEditKidModal() {
             <input type="hidden" id="edit-kid-avatar-val" value="${escapeHtml(safeImageUrl(editingKid.avatar, KID_AVATARS[0].url))}" />
           </div>
 
-          <div>
-            <label class="block text-xs font-black text-on-surface-variant uppercase mb-1">Learning Difficulty Level</label>
-            <div class="grid grid-cols-3 gap-2">
-              <label class="flex flex-col items-center justify-center p-2.5 rounded-xl border-2 cursor-pointer text-center edit-diff-choice-label ${editingKid.gameDifficulty === 'easy' ? 'border-primary bg-primary/20 text-primary' : 'border-surface-container-highest bg-surface-container-high text-on-surface-variant'}">
-                <input type="radio" name="edit-kid-diff" value="easy" class="hidden" ${editingKid.gameDifficulty === 'easy' ? 'checked' : ''} />
-                <span class="text-xs font-black">🟢 Easy</span>
-                <span class="text-[9px] font-bold">Age 3–4 (Voice)</span>
-              </label>
-              <label class="flex flex-col items-center justify-center p-2.5 rounded-xl border-2 cursor-pointer text-center edit-diff-choice-label ${editingKid.gameDifficulty === 'medium' ? 'border-secondary bg-secondary/20 text-secondary' : 'border-surface-container-highest bg-surface-container-high text-on-surface-variant'}">
-                <input type="radio" name="edit-kid-diff" value="medium" class="hidden" ${editingKid.gameDifficulty === 'medium' ? 'checked' : ''} />
-                <span class="text-xs font-black">🟡 Medium</span>
-                <span class="text-[9px] font-bold">Age 5–6 (Reading)</span>
-              </label>
-              <label class="flex flex-col items-center justify-center p-2.5 rounded-xl border-2 cursor-pointer text-center edit-diff-choice-label ${editingKid.gameDifficulty === 'hard' ? 'border-error bg-error/20 text-error' : 'border-surface-container-highest bg-surface-container-high text-on-surface-variant'}">
-                <input type="radio" name="edit-kid-diff" value="hard" class="hidden" ${editingKid.gameDifficulty === 'hard' ? 'checked' : ''} />
-                <span class="text-xs font-black">🔵 Hard</span>
-                <span class="text-[9px] font-bold">Age 7–9 (Math)</span>
-              </label>
-            </div>
-          </div>
+          ${renderRadioCardGroup({
+            name: 'edit-kid-diff',
+            legend: 'Learning Difficulty Level',
+            legendClass: 'block text-xs font-black text-on-surface-variant uppercase mb-1',
+            groupClass: 'grid grid-cols-3 gap-2',
+            selectedValue: editingKid.gameDifficulty || 'medium',
+            options: [
+              {
+                value: 'easy',
+                checked: editingKid.gameDifficulty === 'easy',
+                labelClass: `flex flex-col items-center justify-center p-2.5 rounded-xl border-2 cursor-pointer text-center edit-diff-choice-label ${editingKid.gameDifficulty === 'easy' ? 'border-primary bg-primary/20 text-primary' : 'border-surface-container-highest bg-surface-container-high text-on-surface-variant'}`,
+                contentHtml: `<span class="text-xs font-black">🟢 Easy</span><span class="text-[9px] font-bold">Age 3–4 (Voice)</span>`
+              },
+              {
+                value: 'medium',
+                checked: editingKid.gameDifficulty === 'medium',
+                labelClass: `flex flex-col items-center justify-center p-2.5 rounded-xl border-2 cursor-pointer text-center edit-diff-choice-label ${editingKid.gameDifficulty === 'medium' ? 'border-secondary bg-secondary/20 text-secondary' : 'border-surface-container-highest bg-surface-container-high text-on-surface-variant'}`,
+                contentHtml: `<span class="text-xs font-black">🟡 Medium</span><span class="text-[9px] font-bold">Age 5–6 (Reading)</span>`
+              },
+              {
+                value: 'hard',
+                checked: editingKid.gameDifficulty === 'hard',
+                labelClass: `flex flex-col items-center justify-center p-2.5 rounded-xl border-2 cursor-pointer text-center edit-diff-choice-label ${editingKid.gameDifficulty === 'hard' ? 'border-error bg-error/20 text-error' : 'border-surface-container-highest bg-surface-container-high text-on-surface-variant'}`,
+                contentHtml: `<span class="text-xs font-black">🔵 Hard</span><span class="text-[9px] font-bold">Age 7–9 (Math)</span>`
+              }
+            ]
+          })}
 
           <div class="grid grid-cols-3 gap-3">
             ${renderFormField({
@@ -4607,7 +3424,7 @@ function renderEditKidModal() {
             })}
             ${renderFormField({
               id: 'edit-kid-coins',
-              label: 'Tokens 🪙',
+              label: `${COINS} 🪙`,
               labelClass: 'block text-xs font-black text-on-surface-variant uppercase mb-1',
               controlHtml: `<input type="number" id="edit-kid-coins" value="${escapeHtml(editingKid.coins || 0)}" min="0" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-3 py-2 text-sm font-bold text-secondary focus:border-secondary" />`
             })}
@@ -4620,22 +3437,25 @@ function renderEditKidModal() {
           </div>
 
           <!-- Per-Child Reading Level -->
-          <div>
-            <label class="block text-xs font-black text-on-surface-variant uppercase mb-1">Reading Level</label>
-            <div class="grid grid-cols-3 gap-2">
-              ${READING_LEVEL_OPTIONS.map((lvl) => {
-                const currentReading = sanitizeReadingLevel(editingKid.readingLevel);
+          ${(() => {
+            const currentReading = sanitizeReadingLevel(editingKid.readingLevel);
+            return renderRadioCardGroup({
+              name: 'edit-kid-reading',
+              legend: 'Reading Level',
+              legendClass: 'block text-xs font-black text-on-surface-variant uppercase mb-1',
+              groupClass: 'grid grid-cols-3 gap-2',
+              selectedValue: currentReading,
+              options: READING_LEVEL_OPTIONS.map((lvl) => {
                 const checked = currentReading === lvl.id;
-                return `
-                  <label class="flex flex-col items-center justify-center p-2.5 rounded-xl border-2 cursor-pointer text-center edit-reading-choice-label ${checked ? 'border-primary bg-primary/20 text-primary' : 'border-surface-container-highest bg-surface-container-high text-on-surface-variant'}">
-                    <input type="radio" name="edit-kid-reading" value="${lvl.id}" class="hidden" ${checked ? 'checked' : ''} />
-                    <span class="text-xs font-black">${lvl.label}</span>
-                    <span class="text-[9px] font-bold">${lvl.shortDesc}</span>
-                  </label>
-                `;
-              }).join('')}
-            </div>
-          </div>
+                return {
+                  value: lvl.id,
+                  checked,
+                  labelClass: `flex flex-col items-center justify-center p-2.5 rounded-xl border-2 cursor-pointer text-center edit-reading-choice-label ${checked ? 'border-primary bg-primary/20 text-primary' : 'border-surface-container-highest bg-surface-container-high text-on-surface-variant'}`,
+                  contentHtml: `<span class="text-xs font-black">${escapeHtml(lvl.label)}</span><span class="text-[9px] font-bold">${escapeHtml(lvl.shortDesc)}</span>`
+                };
+              })
+            });
+          })()}
 
           <!-- Per-Child Focus Habits (Rex Coaching) -->
           <div>
@@ -4669,11 +3489,11 @@ function renderEditKidModal() {
               <label for="edit-kid-add-interest-input" class="block text-xs font-black text-on-surface-variant uppercase">Adventure Interests</label>
               <span class="text-[10px] font-bold text-on-surface-variant">Max ${MAX_HERO_INTERESTS} tags (${MAX_HERO_INTEREST_LENGTH} chars)</span>
             </div>
-            <div class="flex flex-wrap gap-1.5 mb-2" id="edit-kid-interests-container">
+            <div class="flex flex-wrap gap-3 mb-2" id="edit-kid-interests-container">
               ${sanitizeInterests(editingKid.interests).map((tag) => `
-                <span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-surface-container-high border border-surface-container-highest text-xs font-bold text-inverse-surface">
+                <span class="inline-flex items-center gap-1 pl-2.5 pr-1 py-1 rounded-full bg-surface-container-high border border-surface-container-highest text-xs font-bold text-inverse-surface">
                   <span>${escapeHtml(tag)}</span>
-                  <button type="button" class="edit-kid-remove-interest-btn text-on-surface-variant hover:text-error leading-none" data-interest="${escapeHtml(tag)}" aria-label="Remove ${escapeHtml(tag)}">×</button>
+                  <button type="button" class="edit-kid-remove-interest-btn touch-target-min touch-target-expand text-on-surface-variant hover:text-error leading-none rounded-full cursor-pointer" data-interest="${escapeHtml(tag)}" aria-label="Remove ${escapeHtml(tag)}">×</button>
                 </span>
               `).join('')}
             </div>
@@ -4688,6 +3508,9 @@ function renderEditKidModal() {
               <button type="button" id="edit-kid-add-interest-btn" class="px-3.5 py-2 rounded-xl bg-surface-container-high hover:bg-surface-bright border border-surface-container-highest text-xs font-black text-inverse-surface">Add</button>
             </div>
           </div>
+
+          <!-- Per-Child AI Story Look (Character Sheet & QA Check) -->
+          ${renderParentStorySheet(editingKid)}
         </div>
 
         <div class="flex gap-2.5 pt-3 border-t border-surface-container-highest">
@@ -4711,7 +3534,7 @@ function renderDeleteKidModal() {
       <div class="bg-surface-container border-4 border-error rounded-4xl p-6 max-w-md w-full card-shadow-lg flex flex-col items-center text-center gap-4 animate-scale-up">
         
         <div class="w-16 h-16 rounded-3xl bg-error/20 text-error flex items-center justify-center text-3xl border-2 border-error/40 shadow-sm">
-          <span class="material-symbols-outlined text-4xl">delete_forever</span>
+          ${renderIcon('delete_forever', { className: 'text-4xl' })}
         </div>
 
         <div>
@@ -4743,12 +3566,10 @@ function renderNewHouseholdModal() {
         
         <div class="flex justify-between items-center border-b-2 border-surface-container-highest pb-3">
           <div class="flex items-center gap-2">
-            <span class="material-symbols-outlined text-secondary text-2xl">add_home</span>
+            ${renderIcon('add_home', { className: 'text-secondary text-2xl' })}
             <h2 class="font-headline text-xl font-black text-inverse-surface">Create New Household</h2>
           </div>
-          <button id="new-household-close-btn" class="text-on-surface-variant hover:text-error text-2xl p-1">
-            <span class="material-symbols-outlined">close</span>
-          </button>
+          ${renderIconButton({ icon: 'close', label: 'Close New Household Modal', id: 'new-household-close-btn', className: 'text-on-surface-variant hover:text-error text-2xl p-1' })}
         </div>
 
         <div class="flex flex-col gap-3">
@@ -4799,7 +3620,7 @@ export function attachParentPortalListeners() {
     // itself -- without this, the button looks unresponsive on a slow tablet connection.
     const btn = e.currentTarget;
     btn.disabled = true;
-    btn.innerHTML = '<span class="material-symbols-outlined text-base animate-spin">progress_activity</span> Reloading…';
+    btn.innerHTML = `${renderIcon('progress_activity', { className: 'text-base animate-spin' })} Reloading…`;
     if (typeof window.forceAppHardRefresh === 'function') window.forceAppHardRefresh();
     else window.location.reload();
   });
@@ -4837,20 +3658,25 @@ export function attachParentPortalListeners() {
         Sound.hit();
         const errMsg = res.error || 'Could not update PIN.';
         const errEl = document.getElementById('pin-save-error');
-        if (errEl) {
-          errEl.textContent = errMsg;
-          errEl.classList.remove('hidden');
-        }
+        setFieldError(settingPinInput, errEl, errMsg);
         announceStatus(errMsg, { politeness: 'assertive' });
         return;
       }
       Sound.fanfare();
       const input = document.getElementById('parent-setting-pin-input');
-      if (input) input.value = '';
+      if (input) {
+        input.value = '';
+        setFieldError(input, document.getElementById('pin-save-error'), '');
+      }
       // Saving may have re-rendered the panel: flashFeedback looks the element up again.
       flashFeedback('pin-save-feedback', `✓ PIN ${savedLabel()}`);
     };
     savePinBtn.addEventListener('click', submitPin);
+    settingPinInput.addEventListener('input', () => {
+      if (settingPinInput.getAttribute?.('aria-invalid') === 'true') {
+        setFieldError(settingPinInput, document.getElementById('pin-save-error'), '');
+      }
+    });
     settingPinInput.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') {
         e.preventDefault();
@@ -4995,8 +3821,9 @@ export function attachParentPortalListeners() {
   document.querySelectorAll('.bedtime-voice-select-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
       const petId = btn.getAttribute('data-bedtime-voice-pet-id') || '';
+      const heroId = btn.getAttribute('data-bedtime-voice-hero-id') || store.getState().selectedHero?.id || null;
       Sound.click();
-      store.setBedtimeNarratorPetId(petId || null);
+      store.setBedtimeNarratorPetId(petId || null, heroId);
     });
   });
 
@@ -5024,10 +3851,10 @@ export function attachParentPortalListeners() {
     const btn = e.currentTarget;
     const phrases = (store.getCompanionPhrases?.() || []).map((p) => p.text).filter(Boolean);
     if (btn) {
-      btn.innerHTML = '<span class="material-symbols-outlined text-sm animate-spin">sync</span><span>Caching...</span>';
+      btn.innerHTML = `${renderIcon('sync', { className: 'text-sm animate-spin' })}<span>Caching...</span>`;
     }
     const show = (icon, label) => {
-      if (btn && btn.isConnected) btn.innerHTML = `<span class="material-symbols-outlined text-sm">${icon}</span><span>${escapeHtml(label)}</span>`;
+      if (btn && btn.isConnected) btn.innerHTML = `${renderIcon(icon, { className: 'text-sm' })}<span>${escapeHtml(label)}</span>`;
     };
     // Report what actually happened instead of a fixed "done" timer.
     prewarmPhrasesAudio(phrases, store.getActivePet?.()?.id || 'rex')
@@ -5100,7 +3927,7 @@ export function attachParentPortalListeners() {
       Sound.click();
       if (editingCompanionPhraseId === id) editingCompanionPhraseId = null;
       if (!store.deleteCompanionPhrase(id)) store.notify(); // nothing deleted (last phrase): put the button back
-    }, { armedHtml: '<span class="material-symbols-outlined text-sm text-red-400">check</span>', armedTitle: 'Tap again to delete' });
+    }, { armedHtml: renderIcon('check', { className: 'text-sm text-red-400' }), armedTitle: 'Tap again to delete' });
   });
 
 
@@ -5124,14 +3951,45 @@ export function attachParentPortalListeners() {
     });
   }
 
-  const currencyRulesToggle = document.getElementById('admin-currency-rules-toggle');
-  if (currencyRulesToggle) {
-    currencyRulesToggle.addEventListener('click', () => {
-      isCurrencyRulesExpanded = !isCurrencyRulesExpanded;
+  const openStudioFromHeader = document.getElementById('admin-open-studio-header-btn');
+  if (openStudioFromHeader) {
+    openStudioFromHeader.addEventListener('click', () => {
+      Sound.click();
+      store.navigate('parent_studio');
+    });
+  }
+
+  const openStudioFromCard = document.getElementById('admin-open-studio-card-btn');
+  if (openStudioFromCard) {
+    openStudioFromCard.addEventListener('click', () => {
+      Sound.click();
+      store.navigate('parent_studio');
+    });
+  }
+
+  const currencyInfoToggle = document.getElementById('inbox-currency-info-toggle');
+  if (currencyInfoToggle) {
+    currencyInfoToggle.addEventListener('click', () => {
+      isCurrencyPolicyOpen = !isCurrencyPolicyOpen;
       Sound.click();
       store.notify();
     });
   }
+
+  document.querySelectorAll('.admin-tab-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const domain = btn.getAttribute('data-admin-domain');
+      const tab = btn.getAttribute('data-admin-tab');
+      if (domain) {
+        activeAdminDomain = domain;
+        activeAdminTab = tab || (LEGACY_TAB_MAP[domain]?.subTab || 'approvals');
+      } else if (tab) {
+        setActiveAdminTab(tab);
+      }
+      Sound.click();
+      store.notify();
+    });
+  });
 
   const householdDevicesToggle = document.getElementById('admin-household-devices-toggle');
   if (householdDevicesToggle) {
@@ -5142,47 +4000,33 @@ export function attachParentPortalListeners() {
     });
   }
 
-  document.querySelectorAll('.admin-group-btn').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const groupId = btn.getAttribute('data-admin-group');
-      const group = ADMIN_NAV_GROUPS.find((g) => g.id === groupId);
-      if (group) {
-        if (!group.tabIds.includes(activeAdminTab)) {
-          activeAdminTab = group.tabIds[0];
-        }
-        Sound.click();
-        store.notify();
-      }
-    });
-  });
-
-  const selectAdminTab = (tabId) => {
-    if (!tabId) return;
-    activeAdminTab = tabId;
+  const selectSubTab = (subTab) => {
+    if (!subTab) return;
+    setActiveAdminTab(subTab);
     Sound.click();
     store.notify();
   };
 
-  document.querySelectorAll('.admin-tab-btn').forEach((btn) => {
+  document.querySelectorAll('.admin-subtab-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
-      selectAdminTab(btn.getAttribute('data-admin-tab'));
+      selectSubTab(btn.getAttribute('data-admin-subtab'));
     });
   });
 
-  attachTabListKeyboard('admin-tab-bar', (tabEl) => {
-    selectAdminTab(tabEl.getAttribute('data-admin-tab'));
+  attachTabListKeyboard('admin-subtab-bar', (tabEl) => {
+    selectSubTab(tabEl.getAttribute('data-admin-subtab'));
   });
 
   const quickSetupPinBtn = document.getElementById('quick-setup-pin-btn');
   if (quickSetupPinBtn) {
     quickSetupPinBtn.addEventListener('click', () => {
-      activeAdminTab = 'settings';
+      setActiveAdminTab('settings');
       Sound.click();
       store.notify();
       setTimeout(() => {
         const input = document.getElementById('parent-setting-pin-input');
         if (input) {
-          input.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+          input.scrollIntoView?.({ behavior: getScrollBehavior(), block: 'center' });
           input.focus();
         }
       }, 60);
@@ -5192,9 +4036,9 @@ export function attachParentPortalListeners() {
   const quickSetupAddKidBtn = document.getElementById('quick-setup-add-kid-btn');
   if (quickSetupAddKidBtn) {
     quickSetupAddKidBtn.addEventListener('click', () => {
-      activeAdminTab = 'kids';
+      setActiveAdminTab('kids');
       isAddKidModalOpen = true;
-      selectedAvatarUrl = KID_AVATARS[0].url;
+      resetAddKidDrafts();
       Sound.click();
       store.notify();
     });
@@ -5203,13 +4047,11 @@ export function attachParentPortalListeners() {
   const quickSetupRoutinesBtn = document.getElementById('quick-setup-routines-btn');
   if (quickSetupRoutinesBtn) {
     quickSetupRoutinesBtn.addEventListener('click', () => {
-      activeAdminTab = 'tasks';
+      setActiveAdminTab('tasks');
       Sound.click();
       store.notify();
     });
   }
-
-  preserveScrollBarPosition('admin-tab-bar');
 
   if (activeAdminTab === 'story') bindStoryControlsTab();
   // Story looks saved before the picture check existed are checked once (the Story Controls tab lists any to redraw).
@@ -5219,13 +4061,7 @@ export function attachParentPortalListeners() {
   if (activeAdminTab === 'reports') bindWeeklyReportCard();
   if (activeAdminTab === 'screentime') bindTabletInternetCard();
 
-  // APPROVALS TAB
-  const clearAllPendingBtn = document.getElementById('admin-clear-all-pending-btn');
-  if (clearAllPendingBtn) attachTwoTapConfirm(clearAllPendingBtn, () => store.clearAllPendingApprovals());
-
-  const clearAllPendingEmptyBtn = document.getElementById('admin-clear-all-pending-empty-btn');
-  if (clearAllPendingEmptyBtn) attachTwoTapConfirm(clearAllPendingEmptyBtn, () => store.clearAllPendingApprovals());
-
+  // Safety & Screen Time -> Troubleshooting (single Clear Pending recovery button)
   const settingsClearPendingBtn = document.getElementById('admin-settings-clear-pending-btn');
   if (settingsClearPendingBtn) attachTwoTapConfirm(settingsClearPendingBtn, () => store.clearAllPendingApprovals());
 
@@ -5443,6 +4279,8 @@ export function attachParentPortalListeners() {
       draft.hasExplicitFocusHabits = true;
       store.editHero(reportHero.id, { focusHabits: nextHabits });
       store.updateHeroProfile(reportHero.id, { focusHabits: nextHabits });
+      aiDevelopmentalReportService.clearCachedReports(reportHero.id);
+      currentDevelopmentalReport = null;
       await syncHeroCompanionRules(reportHero.id);
       steeringSaveFeedback = `✓ Applied ${formatFocusHabitLabel(slug)} for ${reportHero.name}`;
       announceStatus(steeringSaveFeedback, { politeness: 'polite' });
@@ -5557,6 +4395,8 @@ export function attachParentPortalListeners() {
       };
       store.editHero(reportHero.id, patch);
       store.updateHeroProfile(reportHero.id, patch);
+      aiDevelopmentalReportService.clearCachedReports(reportHero.id);
+      currentDevelopmentalReport = null;
       const syncRes = await syncHeroCompanionRules(reportHero.id);
       steeringSaveFeedback = syncRes?.status === 'success'
         ? `✓ Synced ${reportHero.name}'s Journey`
@@ -5566,6 +4406,48 @@ export function attachParentPortalListeners() {
     });
   }
 
+  // AI Story Look (Parent-gated character sheet generator & vision QA check)
+  document.querySelectorAll('[data-story-sheet-draw]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const heroId = btn.getAttribute('data-story-sheet-hero-id');
+      const state = store.getState();
+      const hero = (state.heroes || []).find((h) => h.id === heroId) || state.selectedHero;
+      if (!hero) return;
+      const st = getParentStorySheetState(hero.id);
+      if (st.drawing) return;
+      Sound.click();
+      const look = heroSheetLook(hero, storyPetFor(hero));
+      st.drawing = true;
+      st.failed = false;
+      st.checkFailed = false;
+      store.notify();
+      const image = await ensureCharacterSheet(look, { redraw: Boolean(getCharacterSheet(look)) });
+      st.drawing = false;
+      st.failed = !image;
+      if (image) Sound.fanfare();
+      store.notify();
+    });
+  });
+
+  document.querySelectorAll('[data-story-sheet-check]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const heroId = btn.getAttribute('data-story-sheet-hero-id');
+      const state = store.getState();
+      const hero = (state.heroes || []).find((h) => h.id === heroId) || state.selectedHero;
+      if (!hero) return;
+      const st = getParentStorySheetState(hero.id);
+      if (st.checking || st.drawing) return;
+      Sound.click();
+      st.checking = true;
+      st.checkFailed = false;
+      store.notify();
+      const check = await checkCharacterSheet(heroSheetLook(hero, storyPetFor(hero)), { force: true });
+      st.checking = false;
+      st.checkFailed = !check;
+      store.notify();
+    });
+  });
+
   // 4-PILLAR AI DEVELOPMENTAL REPORTS: Print / Export
   const reportPrintBtn = document.getElementById('report-print-btn');
   if (reportPrintBtn) {
@@ -5574,6 +4456,38 @@ export function attachParentPortalListeners() {
       window.print();
     });
   }
+
+  // TASKS TAB - Form "Assign to Kids" Chips (in-place DOM update to preserve typed draft fields)
+  const syncNewTaskHeroChipUI = () => {
+    const heroesNow = store.getState().heroes || [];
+    const validIds = heroesNow.map((h) => h.id).filter(Boolean);
+    const validSet = new Set(validIds);
+    const selected = newTaskHeroIds.filter((id) => validSet.has(id));
+    const isAll = selected.length === 0 || (validIds.length > 0 && selected.length >= validIds.length);
+    const baseClass = 'new-task-hero-chip min-h-[40px] px-3.5 py-2 rounded-full text-xs font-headline font-black inline-flex items-center gap-1.5 transition-colors cursor-pointer';
+    const activeClass = `${baseClass} bg-primary text-on-primary border border-primary shadow-xs`;
+    const inactiveClass = `${baseClass} bg-surface-container-high border border-surface-container-highest text-on-surface-variant hover:text-inverse-surface hover:border-primary/40`;
+    const heroById = new Map(heroesNow.map((h) => [h.id, h]));
+
+    document.querySelectorAll('.new-task-hero-chip').forEach((chip) => {
+      const chipId = chip.getAttribute('data-new-task-hero-id');
+      const pressed = chipId === 'all' ? isAll : (!isAll && selected.includes(chipId));
+      const label = chipId === 'all' ? 'All Kids' : formatTaskHeroLabel(heroById.get(chipId));
+      chip.setAttribute('aria-pressed', pressed ? 'true' : 'false');
+      chip.className = pressed ? activeClass : inactiveClass;
+      chip.innerHTML = `${pressed ? renderIcon('check', { className: 'text-base' }) : ''}<span>${escapeHtml(label)}</span>`;
+    });
+  };
+
+  document.querySelectorAll('.new-task-hero-chip').forEach((chip) => {
+    chip.addEventListener('click', () => {
+      Sound.click();
+      const clickedId = chip.getAttribute('data-new-task-hero-id');
+      const allHeroIds = (store.getState().heroes || []).map((h) => h.id).filter(Boolean);
+      newTaskHeroIds = computeNextTaskHeroSelection(newTaskHeroIds, clickedId, allHeroIds);
+      syncNewTaskHeroChipUI();
+    });
+  });
 
   // TASKS TAB - Create Task
   const createTaskBtn = document.getElementById('admin-create-task-btn');
@@ -5589,6 +4503,8 @@ export function attachParentPortalListeners() {
       const schoolDaysOnly = document.getElementById('new-task-school-days')?.checked === true;
 
       if (title && title.trim()) {
+        const selectedHeroIds = newTaskHeroIds.length > 0 ? [...newTaskHeroIds] : undefined;
+        newTaskHeroIds = [];
         store.addNewTask({
           title: title.trim(),
           zone: zone || 'Task Forest',
@@ -5597,11 +4513,38 @@ export function attachParentPortalListeners() {
           points: points || 10,
           desc: desc || '',
           icon: icon || 'checklist',
-          schoolDaysOnly
+          schoolDaysOnly,
+          heroIds: selectedHeroIds
         });
       }
     });
   }
+
+  // TASKS TAB - Child Filter Bar
+  document.querySelectorAll('.admin-task-filter-pill').forEach((pill) => {
+    pill.addEventListener('click', () => {
+      Sound.click();
+      activeTaskFilterHeroId = pill.getAttribute('data-task-filter-hero') || 'all';
+      store.notify();
+    });
+  });
+
+  // TASKS TAB - Inline Task Card Assignment Chips
+  document.querySelectorAll('.admin-task-hero-chip').forEach((chip) => {
+    chip.addEventListener('click', () => {
+      Sound.click();
+      const taskId = chip.getAttribute('data-task-assign-id');
+      const zone = chip.getAttribute('data-task-assign-zone') || 'Task Forest';
+      const clickedHeroId = chip.getAttribute('data-task-hero-id');
+      const currentState = store.getState();
+      const allHeroIds = (currentState.heroes || []).map((h) => h.id).filter(Boolean);
+      const list = zone === 'Habit Islands' ? currentState.habitIslands : currentState.taskForest;
+      const task = (Array.isArray(list) ? list : []).find((t) => t && t.id === taskId);
+      if (!task) return;
+      const nextHeroIds = computeNextTaskHeroSelection(task.heroIds || [], clickedHeroId, allHeroIds);
+      store.setTaskHeroIds(taskId, zone, nextHeroIds);
+    });
+  });
 
   document.querySelectorAll('.admin-school-days-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -5619,79 +4562,150 @@ export function attachParentPortalListeners() {
   });
 
   const syncRateToLedger = (id, habit, chore) => {
-    if (walletService.isLegacyLedger()) return;
+    if (walletService.isLegacyLedger()) return Promise.resolve();
+    const calls = [];
     if (id === 'toothbrush_adventure_battle') {
       const ps = store.getState().parentSettings || {};
-      ledgerClient.run('saveRewardRule', {
-        ruleId: 'toothbrush_battle',
-        activityType: 'toothbrush_battle',
-        autoTokens: Number(ps.toothbrushBattleTokens) || 0,
-        pendingGoldPoints: Number(ps.toothbrushBattlePoints) || 0,
-        requiresApproval: true,
-        active: true
-      }).catch((err) => console.warn('[ParentPortal] saveRewardRule error:', err?.message || err));
-      return;
+      calls.push(
+        ledgerClient.run('saveRewardRule', {
+          ruleId: 'toothbrush_battle',
+          activityType: 'toothbrush_battle',
+          autoTokens: Number(ps.toothbrushBattleTokens) || 0,
+          pendingGoldPoints: Number(ps.toothbrushBattlePoints) || 0,
+          requiresApproval: true,
+          active: true
+        })
+      );
+      return Promise.all(calls);
     }
     if (habit) {
-      ledgerClient.run('saveRewardRule', {
-        ruleId: `habit:${habit.id}`,
-        activityType: 'habit',
-        autoTokens: Number(habit.coins) || 0,
-        autoXp: Number(habit.xp) || 0,
-        autoSparks: Number(habit.sparks) || 0,
-        pendingGoldPoints: Number(habit.points) || 0,
-        requiresApproval: true,
-        active: true
-      }).catch((err) => console.warn('[ParentPortal] saveRewardRule error:', err?.message || err));
+      calls.push(
+        ledgerClient.run('saveRewardRule', {
+          ruleId: `habit:${habit.id}`,
+          activityType: 'habit',
+          autoTokens: Number(habit.coins) || 0,
+          autoXp: Number(habit.xp) || 0,
+          autoSparks: Number(habit.sparks) || 0,
+          pendingGoldPoints: Number(habit.points) || 0,
+          requiresApproval: true,
+          active: true
+        })
+      );
     }
     if (chore) {
-      ledgerClient.run('saveRewardRule', {
-        ruleId: `task:${chore.id}`,
-        activityType: 'task',
-        autoTokens: Number(chore.coins) || 0,
-        autoXp: Number(chore.xp) || 0,
-        autoSparks: Number(chore.sparks) || 0,
-        pendingGoldPoints: Number(chore.points) || 0,
-        requiresApproval: true,
-        active: true
-      }).catch((err) => console.warn('[ParentPortal] saveRewardRule error:', err?.message || err));
+      calls.push(
+        ledgerClient.run('saveRewardRule', {
+          ruleId: `task:${chore.id}`,
+          activityType: 'task',
+          autoTokens: Number(chore.coins) || 0,
+          autoXp: Number(chore.xp) || 0,
+          autoSparks: Number(chore.sparks) || 0,
+          pendingGoldPoints: Number(chore.points) || 0,
+          requiresApproval: true,
+          active: true
+        })
+      );
+    }
+    return Promise.all(calls);
+  };
+
+  const setRewardRateFeedbackDom = (taskId, { saving = false, error = null } = {}) => {
+    const feedbackEl = Array.from(document.querySelectorAll('.task-rate-feedback'))
+      .find((el) => el.getAttribute('data-task-rate-feedback') === taskId);
+    if (!feedbackEl) return;
+    if (saving) {
+      feedbackEl.textContent = 'Saving reward rate…';
+      feedbackEl.className = 'task-rate-feedback text-[11px] font-bold text-on-surface-variant';
+      feedbackEl.removeAttribute?.('role');
+    } else if (error) {
+      feedbackEl.textContent = error;
+      feedbackEl.className = 'task-rate-feedback text-[11px] font-bold text-rose-300';
+      feedbackEl.setAttribute?.('role', 'alert');
+    } else {
+      feedbackEl.textContent = '';
+      feedbackEl.className = 'task-rate-feedback hidden text-[11px] font-bold';
+      feedbackEl.removeAttribute?.('role');
     }
   };
 
+  const handleRewardRateChange = (input, field) => (e) => {
+    const id = input.getAttribute('data-task-id');
+    const settingKey = field === 'coins' ? 'toothbrushBattleTokens' : 'toothbrushBattlePoints';
+    const currentState = store.getState();
+    const habit = (currentState.habitIslands || []).find((h) => h.id === id);
+    const chore = (currentState.taskForest || []).find((t) => t.id === id);
+
+    // Snapshot previous values before mutating local state
+    const prevHabitVal = habit ? habit[field] : undefined;
+    const prevChoreVal = chore ? chore[field] : undefined;
+    const prevSettingVal = id === 'toothbrush_adventure_battle'
+      ? currentState.parentSettings?.[settingKey]
+      : undefined;
+    const prevDisplayVal = id === 'toothbrush_adventure_battle' && prevSettingVal !== undefined
+      ? prevSettingVal
+      : (habit ? (habit[field] || 0) : (chore ? (chore[field] || 0) : 0));
+
+    const val = Math.max(0, parseInt(e.target.value, 10) || 0);
+    e.target.value = val;
+
+    if (habit) habit[field] = val;
+    if (chore) chore[field] = val;
+    if (id === 'toothbrush_adventure_battle') {
+      store.updateParentSettings({ [settingKey]: val });
+    } else {
+      store.saveState();
+    }
+
+    if (walletService.isLegacyLedger()) {
+      return;
+    }
+
+    rewardRateErrors.delete(id);
+    rewardRateSaving.add(id);
+    input.disabled = true;
+    input.setAttribute?.('aria-busy', 'true');
+    setRewardRateFeedbackDom(id, { saving: true });
+
+    syncRateToLedger(id, habit, chore)
+      .then(() => {
+        rewardRateSaving.delete(id);
+        rewardRateErrors.delete(id);
+        input.disabled = false;
+        input.removeAttribute?.('aria-busy');
+        setRewardRateFeedbackDom(id);
+      })
+      .catch((err) => {
+        console.warn('[ParentPortal] saveRewardRule error:', err?.message || err);
+        rewardRateSaving.delete(id);
+        const rollbackMessage = 'Could not save this reward rate right now. Restored the previous value.';
+        rewardRateErrors.set(id, rollbackMessage);
+
+        const latestState = store.getState();
+        const latestHabit = (latestState.habitIslands || []).find((h) => h.id === id) || habit;
+        const latestChore = (latestState.taskForest || []).find((t) => t.id === id) || chore;
+        if (latestHabit) latestHabit[field] = prevHabitVal;
+        if (latestChore) latestChore[field] = prevChoreVal;
+        if (id === 'toothbrush_adventure_battle') {
+          store.updateParentSettings({
+            [settingKey]: prevSettingVal !== undefined ? prevSettingVal : prevDisplayVal
+          });
+        } else {
+          store.saveState();
+        }
+
+        input.value = String(prevDisplayVal);
+        input.disabled = false;
+        input.removeAttribute?.('aria-busy');
+        setRewardRateFeedbackDom(id, { error: rollbackMessage });
+      });
+  };
+
   document.querySelectorAll('.task-tokens-input').forEach((input) => {
-    input.addEventListener('change', (e) => {
-      const id = input.getAttribute('data-task-id');
-      const val = Math.max(0, parseInt(e.target.value, 10) || 0);
-      e.target.value = val;
-      const habit = (store.getState().habitIslands || []).find((h) => h.id === id);
-      const chore = (store.getState().taskForest || []).find((t) => t.id === id);
-      if (habit) habit.coins = val;
-      if (chore) chore.coins = val;
-      if (id === 'toothbrush_adventure_battle') {
-        store.updateParentSettings({ toothbrushBattleTokens: val });
-      } else {
-        store.saveState();
-      }
-      syncRateToLedger(id, habit, chore);
-    });
+    input.addEventListener('change', handleRewardRateChange(input, 'coins'));
   });
 
   document.querySelectorAll('.task-points-input').forEach((input) => {
-    input.addEventListener('change', (e) => {
-      const id = input.getAttribute('data-task-id');
-      const val = Math.max(0, parseInt(e.target.value, 10) || 0);
-      e.target.value = val;
-      const habit = (store.getState().habitIslands || []).find((h) => h.id === id);
-      const chore = (store.getState().taskForest || []).find((t) => t.id === id);
-      if (habit) habit.points = val;
-      if (chore) chore.points = val;
-      if (id === 'toothbrush_adventure_battle') {
-        store.updateParentSettings({ toothbrushBattlePoints: val });
-      } else {
-        store.saveState();
-      }
-      syncRateToLedger(id, habit, chore);
-    });
+    input.addEventListener('change', handleRewardRateChange(input, 'points'));
   });
 
   // REWARDS TAB - Create Real-Life Reward
@@ -5764,7 +4778,7 @@ export function attachParentPortalListeners() {
   if (openAddKidBtn) {
     openAddKidBtn.addEventListener('click', () => {
       isAddKidModalOpen = true;
-      selectedAvatarUrl = KID_AVATARS[0].url;
+      resetAddKidDrafts();
       Sound.click();
       store.notify();
     });
@@ -5815,6 +4829,7 @@ export function attachParentPortalListeners() {
     });
   });
 
+  bindFileUploadTriggers();
   const newKidPhotoInput = document.getElementById('new-kid-photo-input');
   if (newKidPhotoInput) {
     newKidPhotoInput.addEventListener('change', async (e) => {
@@ -5838,53 +4853,90 @@ export function attachParentPortalListeners() {
     });
   }
 
-  document.querySelectorAll('.new-diff-choice-label').forEach((label) => {
-    label.addEventListener('click', () => {
-      document.querySelectorAll('.new-diff-choice-label').forEach((l) => {
-        l.classList.remove('border-primary', 'bg-primary/15', 'border-secondary', 'bg-secondary/15', 'border-error', 'bg-error/15');
-        l.classList.add('border-surface-container-highest', 'bg-surface-container-high');
-      });
-      const input = label.querySelector('input');
-      if (input) {
-        input.checked = true;
-        if (input.value === 'easy') label.classList.add('border-primary', 'bg-primary/15');
-        else if (input.value === 'hard') label.classList.add('border-error', 'bg-error/15');
-        else label.classList.add('border-secondary', 'bg-secondary/15');
+  const newKidNameInput = document.getElementById('new-kid-name');
+  if (newKidNameInput) {
+    newKidNameInput.addEventListener('input', (e) => {
+      addKidNameDraft = e.target.value;
+      if (newKidNameInput.getAttribute?.('aria-invalid') === 'true') {
+        setFieldError(newKidNameInput, document.getElementById('new-kid-name-error'), '');
       }
-      Sound.click();
     });
-  });
+  }
+
+  const newKidRoleInput = document.getElementById('new-kid-role');
+  if (newKidRoleInput) {
+    newKidRoleInput.addEventListener('input', (e) => {
+      addKidRoleDraft = e.target.value;
+    });
+  }
+
+  const newKidCoinsInput = document.getElementById('new-kid-coins');
+  if (newKidCoinsInput) {
+    newKidCoinsInput.addEventListener('input', (e) => {
+      addKidCoinsDraft = e.target.value;
+    });
+  }
+
+  const newKidPointsInput = document.getElementById('new-kid-points');
+  if (newKidPointsInput) {
+    newKidPointsInput.addEventListener('input', (e) => {
+      addKidPointsDraft = e.target.value;
+    });
+  }
+
+  if (isAddKidModalOpen) {
+    attachHeroPersonalizationPanelListeners({
+      idPrefix: 'add-kid',
+      draft: addKidPersonalizationDraft,
+      onChange: () => store.notify()
+    });
+  }
 
   const submitAddKidBtn = document.getElementById('add-kid-submit-btn');
   if (submitAddKidBtn) {
     submitAddKidBtn.addEventListener('click', () => {
-      const name = document.getElementById('new-kid-name')?.value;
-      const role = document.getElementById('new-kid-role')?.value;
+      const name = document.getElementById('new-kid-name')?.value ?? addKidNameDraft;
+      const role = document.getElementById('new-kid-role')?.value ?? addKidRoleDraft;
       const avatar = safeImageUrl(document.getElementById('new-kid-avatar-val')?.value || selectedAvatarUrl, KID_AVATARS[0].url);
-      const diffInput = document.querySelector('input[name="new-kid-diff"]:checked');
-      const diff = diffInput ? diffInput.value : 'medium';
-      const coins = parseInt(document.getElementById('new-kid-coins')?.value || '50', 10);
-      const points = parseInt(document.getElementById('new-kid-points')?.value || '0', 10);
+      const diff = addKidPersonalizationDraft.gameDifficulty || 'medium';
+      const readingLevel = sanitizeReadingLevel(
+        addKidPersonalizationDraft.readingLevel,
+        mapDifficultyToReadingLevel(diff)
+      );
+      const focusHabits = sanitizeFocusHabits(addKidPersonalizationDraft.focusHabits);
+      const interests = sanitizeInterests(addKidPersonalizationDraft.interests);
+      const coins = parseInt(document.getElementById('new-kid-coins')?.value || addKidCoinsDraft || '50', 10);
+      const points = parseInt(document.getElementById('new-kid-points')?.value || addKidPointsDraft || '0', 10);
 
       if (!name || !name.trim()) {
         const input = document.getElementById('new-kid-name');
+        const errEl = document.getElementById('new-kid-name-error');
+        setFieldError(input, errEl, "Please enter your child's name.");
         if (input) {
-          input.classList.add('border-error');
           input.focus();
         }
         return;
       }
+
+      setFieldError(document.getElementById('new-kid-name'), document.getElementById('new-kid-name-error'), '');
 
       store.addHero({
         name: name.trim(),
         role: role ? role.trim() : 'Dragon Explorer',
         avatar,
         gameDifficulty: diff,
+        readingLevel,
+        focusHabits,
+        interests,
+        hasCompletedOnboarding: true,
         coins,
-        points
+        points,
+        onboardingStage: 'first_quest',
+        switchToHero: false
       });
 
       isAddKidModalOpen = false;
+      resetAddKidDrafts();
       store.notify();
     });
   }
@@ -5948,6 +5000,7 @@ export function attachParentPortalListeners() {
     });
   });
 
+  bindFileUploadTriggers();
   const editKidPhotoInput = document.getElementById('edit-kid-photo-input');
   if (editKidPhotoInput && editingKid) {
     editKidPhotoInput.addEventListener('change', async (e) => {
@@ -5971,15 +5024,15 @@ export function attachParentPortalListeners() {
     });
   }
 
-  document.querySelectorAll('.edit-diff-choice-label').forEach((label) => {
-    label.addEventListener('click', () => {
+  document.querySelectorAll('input[name="edit-kid-diff"]').forEach((input) => {
+    input.addEventListener('change', () => {
+      if (!input.checked) return;
       document.querySelectorAll('.edit-diff-choice-label').forEach((l) => {
         l.classList.remove('border-primary', 'bg-primary/20', 'text-primary', 'border-secondary', 'bg-secondary/20', 'text-secondary', 'border-error', 'bg-error/20', 'text-error');
         l.classList.add('border-surface-container-highest', 'bg-surface-container-high', 'text-on-surface-variant');
       });
-      const input = label.querySelector('input');
-      if (input) {
-        input.checked = true;
+      const label = input.closest?.('.edit-diff-choice-label') || input.parentElement;
+      if (label?.classList) {
         if (input.value === 'easy') label.classList.add('border-primary', 'bg-primary/20', 'text-primary');
         else if (input.value === 'hard') label.classList.add('border-error', 'bg-error/20', 'text-error');
         else label.classList.add('border-secondary', 'bg-secondary/20', 'text-secondary');
@@ -5989,16 +5042,16 @@ export function attachParentPortalListeners() {
     });
   });
 
-  document.querySelectorAll('.edit-reading-choice-label').forEach((label) => {
-    label.addEventListener('click', () => {
+  document.querySelectorAll('input[name="edit-kid-reading"]').forEach((input) => {
+    input.addEventListener('change', () => {
+      if (!input.checked) return;
       document.querySelectorAll('.edit-reading-choice-label').forEach((l) => {
         l.classList.remove('border-primary', 'bg-primary/20', 'text-primary');
         l.classList.add('border-surface-container-highest', 'bg-surface-container-high', 'text-on-surface-variant');
       });
-      const input = label.querySelector('input');
-      if (input) {
-        input.checked = true;
-        if (editingKid) editingKid.readingLevel = sanitizeReadingLevel(input.value);
+      const label = input.closest?.('.edit-reading-choice-label') || input.parentElement;
+      if (editingKid) editingKid.readingLevel = sanitizeReadingLevel(input.value);
+      if (label?.classList) {
         label.classList.add('border-primary', 'bg-primary/20', 'text-primary');
         label.classList.remove('border-surface-container-highest', 'bg-surface-container-high', 'text-on-surface-variant');
       }
@@ -6204,23 +5257,23 @@ export function attachParentPortalListeners() {
     syncNowBtn.addEventListener('click', async () => {
       syncNowBtn.disabled = true;
       syncNowBtn.innerHTML = `
-        <span class="material-symbols-outlined text-sm animate-spin">sync</span>
+        ${renderIcon('sync', { className: 'text-sm animate-spin' })}
         Verifying...
       `;
-      const res = await firestoreSync.syncNow();
+      const res = await firestoreSync.syncNow({ force: true });
       syncNowBtn.disabled = false;
 
       if (res && res.verified) {
         Sound.fanfare();
         syncNowBtn.innerHTML = `
-          <span class="material-symbols-outlined text-sm text-primary">check_circle</span>
+          ${renderIcon('check_circle', { className: 'text-sm text-primary' })}
           Verified In Sync!
         `;
         alert(`✅ Cloud Sync Verified!\n\nHousehold: ${res.householdName} (${res.code})\nKids Synced: ${res.kids?.join(', ') || res.kidCount + ' kid(s)'}\nConnected Devices: ${res.deviceCount}\n\nAll devices in this household are verified in real time.`);
       } else {
         Sound.hit();
         syncNowBtn.innerHTML = `
-          <span class="material-symbols-outlined text-sm text-error">error</span>
+          ${renderIcon('error', { className: 'text-sm text-error' })}
           Sync Error
         `;
         alert(`Cloud Sync Note: ${res?.error || 'Local mode active.'}`);
@@ -6228,7 +5281,7 @@ export function attachParentPortalListeners() {
 
       setTimeout(() => {
         syncNowBtn.innerHTML = `
-          <span class="material-symbols-outlined text-sm">sync</span>
+          ${renderIcon('sync', { className: 'text-sm' })}
           Sync Now
         `;
       }, 3000);
@@ -6316,6 +5369,16 @@ export function attachParentPortalListeners() {
     });
   });
 
+  // KID RESET ADAPTIVE TIERS (Settings Tab)
+  document.querySelectorAll('.kid-reset-adaptive-tiers-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const kidId = btn.getAttribute('data-kid-id');
+      if (kidId) {
+        store.resetHeroAdaptiveTiers(kidId);
+      }
+    });
+  });
+
   // KID DIFFICULTY SELECTION (Settings Tab)
   document.querySelectorAll('.kid-diff-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -6335,1598 +5398,6 @@ export function attachParentPortalListeners() {
       const isActive = store.isHygieneReminderActive(kidId, type);
       store.setHygieneReminder(kidId, type, !isActive);
       Sound.click();
-    });
-  });
-
-  // MULTI-CATEGORY 3D STUDIO & AI CRAFTING LISTENERS
-  const studioCanvasEl = document.getElementById('parent-ai-preview-canvas');
-  if (activeAdminTab === 'studio') {
-    // 1. Cancel any active animation frame
-    if (activeStudioAnimFrame) {
-      cancelAnimationFrame(activeStudioAnimFrame);
-      activeStudioAnimFrame = null;
-    }
-
-    // 2. Destroy prior skeletal canvas instance if present
-    if (activeStudioCanvasInstance) {
-      try {
-        activeStudioCanvasInstance.destroy();
-      } catch (e) {}
-      activeStudioCanvasInstance = null;
-    }
-
-    // 3. Initialize Stage View based on active category
-    if (studioCanvasEl && studioViewportMode === 'canvas') {
-      if (studioActiveCategory === 'gear') {
-        try {
-          const equipped = store.getEquippedPetStudioGear(studioSelectedPetId);
-          const dyes = store.getCustomGearDyes(studioSelectedPetId);
-          equipped[studioSelectedSocket] = studioItemArchetype || (studioSelectedSocket === 'head' ? 'visor_cyber_tech' : studioSelectedSocket === 'back' ? 'wings_meteor' : studioSelectedSocket === 'chest' ? 'harness_power_gem' : 'boots_speed_neon');
-          dyes[studioSelectedSocket] = studioSelectedDye;
-
-          activeStudioCanvasInstance = new PetSkeletalBodyCanvas(studioCanvasEl, {
-            petId: studioSelectedPetId,
-            equippedGear: equipped,
-            gearColors: dyes,
-            pose: RUNWAY_POSES.HERO_LANDING
-          });
-          activeStudioCanvasInstance.setWind(2.0, -2.5);
-          registerActiveCanvas(activeStudioCanvasInstance);
-        } catch (err) {
-          console.warn('Parent studio canvas initialization fallback:', err);
-        }
-      } else {
-        // High-performance procedural isometric 3D canvas stage for Furniture, Toy, and Boss
-        const ctx = studioCanvasEl.getContext('2d');
-        if (ctx) {
-          let animAngle = 0;
-          const drawIsometricStage = () => {
-            animAngle += 0.025;
-            const w = studioCanvasEl.width;
-            const h = studioCanvasEl.height;
-            ctx.clearRect(0, 0, w, h);
-
-            // Ambient background glow
-            const grad = ctx.createRadialGradient(w/2, h/2, 20, w/2, h/2, 160);
-            grad.addColorStop(0, studioActiveCategory === 'furniture' ? 'rgba(16,185,129,0.25)' : studioActiveCategory === 'toy' ? 'rgba(6,182,212,0.25)' : studioActiveCategory === 'food' ? 'rgba(132,204,22,0.25)' : 'rgba(239,68,68,0.3)');
-            grad.addColorStop(1, 'rgba(0,0,0,0)');
-            ctx.fillStyle = grad;
-            ctx.fillRect(0, 0, w, h);
-
-            // Isometric Ground Pedestal
-            const cx = w / 2;
-            const cy = h * 0.72;
-            ctx.save();
-            ctx.translate(cx, cy);
-
-            // Outer ring
-            ctx.beginPath();
-            ctx.ellipse(0, 0, 110, 45, 0, 0, Math.PI * 2);
-            ctx.fillStyle = '#0f172a';
-            ctx.fill();
-            ctx.lineWidth = 3;
-            ctx.strokeStyle = studioActiveCategory === 'furniture' ? '#10b981' : studioActiveCategory === 'toy' ? '#06b6d4' : studioActiveCategory === 'food' ? '#84cc16' : '#ef4444';
-            ctx.stroke();
-
-            // Inner ring
-            ctx.beginPath();
-            ctx.ellipse(0, 0, 85, 32, 0, 0, Math.PI * 2);
-            ctx.fillStyle = '#1e293b';
-            ctx.fill();
-            ctx.lineWidth = 1.5;
-            ctx.strokeStyle = '#fbbf24';
-            ctx.stroke();
-            ctx.restore();
-
-            // Animated Object Floating Above Pedestal
-            const floatY = cy - 60 + Math.sin(animAngle) * 10;
-            ctx.save();
-            ctx.translate(cx, floatY);
-
-            if (studioActiveCategory === 'furniture') {
-              // 3D Isometric Furniture Model
-              ctx.fillStyle = '#334155';
-              ctx.beginPath();
-              ctx.moveTo(0, -25);
-              ctx.lineTo(45, 0);
-              ctx.lineTo(0, 25);
-              ctx.lineTo(-45, 0);
-              ctx.closePath();
-              ctx.fillStyle = studioSelectedDye || '#10b981';
-              ctx.fill();
-              ctx.strokeStyle = '#ffffff';
-              ctx.lineWidth = 2;
-              ctx.stroke();
-
-              // Icon/Emoji badge
-              ctx.font = '42px sans-serif';
-              ctx.textAlign = 'center';
-              ctx.textBaseline = 'middle';
-              ctx.fillText(studioFurnitureType === 'bed' ? '🛏️' : studioFurnitureType === 'desk' ? '💻' : studioFurnitureType === 'petLounge' ? '🛋️' : studioFurnitureType === 'rug' ? '🌈' : '🏆', 0, -10);
-            } else if (studioActiveCategory === 'toy') {
-              // 3D Bouncing Toy Model with Springs
-              const bounceY = Math.abs(Math.sin(animAngle * 1.5)) * 12;
-              ctx.font = '48px sans-serif';
-              ctx.textAlign = 'center';
-              ctx.textBaseline = 'middle';
-              ctx.fillText(studioToyType === 'trampoline' ? '🎪' : studioToyType === 'ball' ? '🚀' : studioToyType === 'laser' ? '✨' : studioToyType === 'puzzle' ? '🧩' : '⚡', 0, -15 - bounceY);
-
-              // Spring coils below toy
-              ctx.strokeStyle = '#fbbf24';
-              ctx.lineWidth = 3;
-              ctx.beginPath();
-              ctx.arc(0, 15, 20 + bounceY * 0.5, 0, Math.PI);
-              ctx.stroke();
-            } else if (studioActiveCategory === 'food') {
-              // 3D Floating Snack Icon
-              const bobY = Math.sin(animAngle * 1.2) * 8;
-              ctx.font = '48px sans-serif';
-              ctx.textAlign = 'center';
-              ctx.textBaseline = 'middle';
-              ctx.fillText(studioFoodTheme === 'orchard' ? '🍎' : studioFoodTheme === 'cosmic' ? '🍓' : studioFoodTheme === 'jungle' ? '🍯' : '🌊', 0, -15 - bobY);
-
-              ctx.strokeStyle = '#84cc16';
-              ctx.lineWidth = 2;
-              ctx.beginPath();
-              ctx.ellipse(0, 20, 30, 8, 0, 0, Math.PI * 2);
-              ctx.stroke();
-            } else {
-              // 3D AR Villain with Pulsing Corona & Horns
-              ctx.font = '54px sans-serif';
-              ctx.textAlign = 'center';
-              ctx.textBaseline = 'middle';
-              ctx.fillText(studioBossDomain === 'dental' ? '👾' : studioBossDomain === 'bedtime' ? '⏰' : studioBossDomain === 'screens' ? '📱' : '🥦', 0, -15);
-
-              // Menacing Villain Health Bar Preview
-              ctx.fillStyle = 'rgba(0,0,0,0.8)';
-              ctx.fillRect(-50, 25, 100, 10);
-              ctx.fillStyle = '#ef4444';
-              ctx.fillRect(-48, 27, 96, 6);
-              ctx.strokeStyle = '#fbbf24';
-              ctx.lineWidth = 1;
-              ctx.strokeRect(-50, 25, 100, 10);
-            }
-
-            ctx.restore();
-
-            activeStudioAnimFrame = requestAnimationFrame(drawIsometricStage);
-          };
-
-          drawIsometricStage();
-          registerActiveCanvas({
-            destroy: () => {
-              if (activeStudioAnimFrame) {
-                cancelAnimationFrame(activeStudioAnimFrame);
-                activeStudioAnimFrame = null;
-              }
-            }
-          });
-        }
-      }
-    }
-
-    // Helper to refresh live preview on canvas
-    const refreshStudioCanvas = () => {
-      if (activeStudioCanvasInstance && studioActiveCategory === 'gear') {
-        activeStudioCanvasInstance.setGear(studioSelectedSocket, studioItemArchetype);
-        activeStudioCanvasInstance.setGearColor(studioSelectedSocket, studioSelectedDye);
-      }
-    };
-
-    // 4. Category Switching Pills
-    document.querySelectorAll('.studio-category-pill').forEach(btn => {
-      btn.addEventListener('click', () => {
-        const cat = btn.getAttribute('data-category');
-        if (!cat || cat === studioActiveCategory) return;
-        studioActiveCategory = cat;
-
-        // Auto-configure category defaults
-        if (cat === 'gear') {
-          studioItemName = 'Cyber Sentinel Visor';
-          studioItemDesc = 'High-tech neon holographic HUD visor glowing with electric power!';
-          studioItemPrice = 150;
-          studioPetVoiceLine = 'Zap! Ready for hyper-speed hero adventures!';
-          studioActiveSplineUrl = '';
-        } else if (cat === 'furniture') {
-          studioItemName = 'Cozy Starlight Leaf Bed';
-          studioItemDesc = 'Soft canopy bed designed for deep superhero sleep and sweet dreams!';
-          studioItemPrice = 175;
-          studioPetVoiceLine = 'Zzz... This cozy bed is the best spot in the whole Hero HQ!';
-          studioFurnitureType = 'bed';
-          studioFurnitureZone = 'bedroom';
-          studioFurnitureComfort = 30;
-          studioActiveSplineUrl = '';
-        } else if (cat === 'toy') {
-          studioItemName = 'Anti-Gravity Trampoline';
-          studioItemDesc = 'High-rebound trampoline mat that lets pets do backflips in the air!';
-          studioItemPrice = 100;
-          studioPetVoiceLine = 'WHEEEEE! Look how high I can bounce! Super flip!';
-          studioToyType = 'trampoline';
-          studioToyStat = 'joy';
-          studioToyAmount = 35;
-          studioActiveSplineUrl = '';
-        } else if (cat === 'food') {
-          studioItemName = 'Golden Orchard Fruit Basket';
-          studioItemDesc = 'Sun-ripened fruit picked fresh from the Sanctuary orchard trees!';
-          studioItemPrice = 20;
-          studioPetVoiceLine = 'Yum yum! Best snack ever!';
-          studioFoodTheme = 'orchard';
-          studioFoodHungerFill = 35;
-          studioFoodEnergyFill = 20;
-          studioFoodJoyBoost = 20;
-          studioFoodQuantity = 3;
-          studioActiveSplineUrl = '';
-        } else if (cat === 'pet') {
-          const t = STUDIO_PET_THEMES[0];
-          studioPetArchetype = t.archetype;
-          studioItemName = t.label.split(' ').slice(1).join(' ');
-          studioItemDesc = t.desc;
-          studioSelectedDye = t.color;
-          studioPetVoiceLine = 'Ready for adventures and chores!';
-          studioItemPrice = 250;
-          studioActiveSplineUrl = '';
-        } else if (cat === 'weapon') {
-          const w = STUDIO_WEAPON_SPARKS.plasma_saber;
-          studioSelectedTheme = 'plasma_saber';
-          studioItemArchetype = w.archetype;
-          studioSelectedDye = w.color;
-          studioItemName = w.name;
-          studioItemDesc = w.desc;
-          studioStatType = 'damage_boost';
-          studioStatPercent = w.percent;
-          studioItemPrice = w.price;
-          studioPetVoiceLine = 'Power up! Time to zap those plaque bugs!';
-          studioActiveSplineUrl = '';
-        } else if (cat === 'world_stash') {
-          studioItemName = 'Hidden Treasure Crate';
-          studioItemDesc = 'A secret stash waiting on the Adventure Map!';
-          studioItemPrice = 100;
-          studioActiveSplineUrl = '';
-        } else if (cat === 'boss') {
-          studioItemName = 'Lord Plaque The Sticky';
-          studioItemDesc = 'Sneaky tooth-decay overlord lurking in deep enamel crevices!';
-          studioItemPrice = 60;
-          studioBossTaunt = 'No toothbrush can breach my sticky sugar shield!';
-          studioBossRally = 'Heroes, brush in high-speed circles to break the shield!';
-          studioBossDomain = 'dental';
-          studioBossHp = 300;
-          studioBossCoins = 60;
-          studioActiveSplineUrl = '';
-        }
-
-        Sound.click();
-        store.notify();
-      });
-    });
-
-    // Spline runtime (only when the parent chose Spline and a link is set)
-    const splineCanvas = document.getElementById('parent-ai-spline-canvas');
-    if (splineCanvas && studioViewportMode === 'spline' && studioActiveSplineUrl) {
-      const wantedUrl = studioActiveSplineUrl;
-      import('@splinetool/runtime').then(async ({ Application }) => {
-        if (studioActiveSplineUrl !== wantedUrl || !document.body.contains(splineCanvas)) return;
-        const app = new Application(splineCanvas);
-        await app.load(wantedUrl);
-      }).catch(() => {
-        const box = document.getElementById('parent-ai-spline-container');
-        if (box) box.innerHTML = '<p class="text-[11px] font-bold text-amber-300 p-3">This Spline scene would not load. Try another link.</p>';
-      });
-    }
-
-    // 5. Dual Viewport Toggle (Canvas vs Spline)
-    const canvasModeBtn = document.getElementById('studio-mode-canvas-btn');
-    if (canvasModeBtn) {
-      canvasModeBtn.addEventListener('click', () => {
-        studioViewportMode = 'canvas';
-        Sound.click();
-        store.notify();
-      });
-    }
-
-    const splineModeBtn = document.getElementById('studio-mode-spline-btn');
-    if (splineModeBtn) {
-      splineModeBtn.addEventListener('click', () => {
-        studioViewportMode = 'spline';
-        Sound.sparkle();
-        store.notify();
-      });
-    }
-
-    // 6. Spline Presets Dropdown
-    const splinePresetSelect = document.getElementById('studio-spline-preset-select');
-    if (splinePresetSelect) {
-      splinePresetSelect.addEventListener('change', (e) => {
-        const url = e.target.value;
-        if (url) {
-          studioActiveSplineUrl = url;
-          studioViewportMode = 'spline';
-          Sound.sparkle();
-          store.notify();
-        }
-      });
-    }
-
-    // 7. Custom Spline URL Load Button
-    const splineLoadBtn = document.getElementById('studio-spline-load-btn');
-    if (splineLoadBtn) {
-      splineLoadBtn.addEventListener('click', () => {
-        const input = document.getElementById('studio-spline-url-input');
-        const typed = input ? input.value.trim() : '';
-        if (!typed) return;
-        if (!/^https:\/\/prod\.spline\.design\/[A-Za-z0-9_-]+\/scene\.splinecode$/.test(typed)) {
-          flashFeedback('studio-spline-url-input-msg', 'Paste a Spline link that looks like https://prod.spline.design/.../scene.splinecode', { error: true, ms: 5000 });
-          return;
-        }
-        studioActiveSplineUrl = typed;
-        studioViewportMode = 'spline';
-        Sound.sparkle();
-        store.notify();
-      });
-    }
-
-    // 8. Quick Sparks Theme Chips
-    document.querySelectorAll('.studio-spark-chip').forEach(btn => {
-      btn.addEventListener('click', () => {
-        const sparkKey = btn.getAttribute('data-spark');
-        const cat = btn.getAttribute('data-category');
-        if (!sparkKey) return;
-
-        if (cat === 'gear') {
-          studioSelectedTheme = sparkKey;
-          if (sparkKey === 'cyber') {
-            studioSelectedSocket = 'head';
-            studioItemArchetype = 'visor';
-            studioSelectedDye = '#06b6d4';
-            studioItemAura = 'electric';
-            studioStatType = 'damage_boost';
-            studioStatPercent = 25;
-            studioItemPrice = 150;
-            studioItemName = 'Cyber Sentinel Visor';
-            studioItemDesc = 'High-tech neon holographic HUD visor glowing with electric power!';
-            studioPetVoiceLine = 'Zap! Ready for hyper-speed hero adventures!';
-          } else if (sparkKey === 'fire') {
-            studioSelectedSocket = 'head';
-            studioItemArchetype = 'tiara';
-            studioSelectedDye = '#f97316';
-            studioItemAura = 'fire';
-            studioStatType = 'damage_boost';
-            studioStatPercent = 30;
-            studioItemPrice = 200;
-            studioItemName = 'Phoenix Fire Tiara';
-            studioItemDesc = 'Flaming solar crest radiating blazing hero courage!';
-            studioPetVoiceLine = 'Roar! Feel the blazing fire energy!';
-          } else if (sparkKey === 'rainbow') {
-            studioSelectedSocket = 'feet';
-            studioItemArchetype = 'starlight_bands';
-            studioSelectedDye = '#ec4899';
-            studioItemAura = 'stardust';
-            studioStatType = 'coin_boost';
-            studioStatPercent = 25;
-            studioItemPrice = 150;
-            studioItemName = 'Starlight Sparkle Bands';
-            studioItemDesc = 'Magical prism bands bursting with colorful confetti bursts!';
-            studioPetVoiceLine = 'Sparkle sparkle! Every step is magical!';
-          } else if (sparkKey === 'space') {
-            studioSelectedSocket = 'back';
-            studioItemArchetype = 'jetpack';
-            studioSelectedDye = '#3b82f6';
-            studioItemAura = 'cosmic';
-            studioStatType = 'speed_boost';
-            studioStatPercent = 30;
-            studioItemPrice = 250;
-            studioItemName = 'Cosmic Turbo Thrusters';
-            studioItemDesc = 'High-velocity ion thrusters designed for deep space orbits!';
-            studioPetVoiceLine = 'Blast off! To infinity and beyond!';
-          } else if (sparkKey === 'royal') {
-            studioSelectedSocket = 'head';
-            studioItemArchetype = 'crown';
-            studioSelectedDye = '#fbbf24';
-            studioItemAura = 'stardust';
-            studioStatType = 'coin_boost';
-            studioStatPercent = 30;
-            studioItemPrice = 200;
-            studioItemName = 'Regal Sun King Crown';
-            studioItemDesc = 'Polished golden crown with sovereign stardust crests!';
-            studioPetVoiceLine = 'Bow before my regal superhero greatness!';
-          } else if (sparkKey === 'ocean') {
-            studioSelectedSocket = 'back';
-            studioItemArchetype = 'wings';
-            studioSelectedDye = '#10b981';
-            studioItemAura = 'wind';
-            studioStatType = 'speed_boost';
-            studioStatPercent = 25;
-            studioItemPrice = 175;
-            studioItemName = 'Ocean Glider Wings';
-            studioItemDesc = 'Hydro-aerodynamic wings built to glide through tidal storms!';
-            studioPetVoiceLine = 'Splash! Gliding through the sky like an ocean wave!';
-          }
-        } else if (cat === 'furniture') {
-          if (sparkKey === 'cozy_bed') {
-            studioFurnitureType = 'bed';
-            studioFurnitureZone = 'bedroom';
-            studioFurnitureComfort = 30;
-            studioItemName = 'Cozy Starlight Bed';
-            studioItemDesc = 'Ultra-plush leaf canopy bed with soothing ambient starlight glow!';
-            studioPetVoiceLine = 'Zzz... Sweet superhero dreams engaged!';
-          } else if (sparkKey === 'gamer_desk') {
-            studioFurnitureType = 'desk';
-            studioFurnitureZone = 'command_deck';
-            studioFurnitureComfort = 25;
-            studioItemName = 'Holo Mission Battle Station';
-            studioItemDesc = 'RGB battle station with 3D hologram projector of routine tasks!';
-            studioPetVoiceLine = 'Mission table online! All systems operational!';
-          } else if (sparkKey === 'throne_lounge') {
-            studioFurnitureType = 'petLounge';
-            studioFurnitureZone = 'lounge';
-            studioFurnitureComfort = 35;
-            studioItemName = 'Royal Velvet Pet Throne';
-            studioItemDesc = 'Regal cushioned lounge where brave companions rest between quests!';
-            studioPetVoiceLine = 'A throne fit for the champion of bedtime routines!';
-          } else if (sparkKey === 'hero_rug') {
-            studioFurnitureType = 'rug';
-            studioFurnitureZone = 'lounge';
-            studioFurnitureComfort = 20;
-            studioItemName = 'Rainbow Starlight Rug';
-            studioItemDesc = 'Braided starlight rug that tickles paws with every step!';
-            studioPetVoiceLine = 'So soft! Like walking on a cozy cloud!';
-          } else if (sparkKey === 'trophy_stand') {
-            studioFurnitureType = 'decor';
-            studioFurnitureZone = 'trophy_hall';
-            studioFurnitureComfort = 20;
-            studioItemName = 'Golden Champion Pedestal';
-            studioItemDesc = 'Polished marble stand celebrating consistency and hygiene triumphs!';
-            studioPetVoiceLine = 'Look at our gleaming badges! We did it!';
-          }
-        } else if (cat === 'toy') {
-          if (sparkKey === 'trampoline') {
-            studioToyType = 'trampoline';
-            studioToyStat = 'joy';
-            studioToyAmount = 35;
-            studioItemName = 'Super Boing Trampoline';
-            studioItemDesc = 'Anti-gravity bouncy pad designed for thrilling sky flips!';
-            studioPetVoiceLine = 'BOING! Look how high I jumped! Super acrobatic flip!';
-          } else if (sparkKey === 'ball_launcher') {
-            studioToyType = 'ball';
-            studioToyStat = 'energy';
-            studioToyAmount = 30;
-            studioItemName = 'Turbo Glow-Ball Launcher';
-            studioItemDesc = 'High-velocity cannon firing bouncy starlight tennis balls!';
-            studioPetVoiceLine = 'FETCH! Going at lightning speed!';
-          } else if (sparkKey === 'laser_mouse') {
-            studioToyType = 'laser';
-            studioToyStat = 'joy';
-            studioToyAmount = 25;
-            studioItemName = 'Starlight Laser Mouse';
-            studioItemDesc = 'Holographic darting stardust mouse that darts across the pen!';
-            studioPetVoiceLine = 'I am gonna catch that red dot! Almost got it!';
-          } else if (sparkKey === 'treat_puzzle') {
-            studioToyType = 'puzzle';
-            studioToyStat = 'hunger';
-            studioToyAmount = 40;
-            studioItemName = 'Enigma Treat Puzzle Box';
-            studioItemDesc = 'Interactive slide-and-solve toy dispensing healthy fruit treats!';
-            studioPetVoiceLine = 'Solved it! Delicious healthy snack unlocked!';
-          } else if (sparkKey === 'agility_ramp') {
-            studioToyType = 'agility';
-            studioToyStat = 'all';
-            studioToyAmount = 25;
-            studioItemName = 'Sonic Agility Obstacle Ramp';
-            studioItemDesc = 'Looping speed track testing reflexes, coordination and agility!';
-            studioPetVoiceLine = 'Speed record broken! Hero stamina recharged!';
-          }
-        } else if (cat === 'food') {
-          studioFoodTheme = sparkKey;
-          if (sparkKey === 'orchard') {
-            studioItemName = 'Golden Orchard Fruit Basket';
-            studioItemDesc = 'Sun-ripened fruit picked fresh from the Sanctuary orchard trees!';
-            studioFoodHungerFill = 35;
-            studioFoodEnergyFill = 15;
-            studioFoodJoyBoost = 20;
-            studioItemPrice = 20;
-            studioPetVoiceLine = 'Yum yum! Best snack ever!';
-          } else if (sparkKey === 'cosmic') {
-            studioItemName = 'Starlight Cosmic Berries';
-            studioItemDesc = 'Sparkling stardust berries bursting with joyful energy!';
-            studioFoodHungerFill = 25;
-            studioFoodEnergyFill = 35;
-            studioFoodJoyBoost = 25;
-            studioItemPrice = 25;
-            studioPetVoiceLine = 'Sparkly and delicious! My favorite treat!';
-          } else if (sparkKey === 'jungle') {
-            studioItemName = 'Jungle Honeycomb Feast';
-            studioItemDesc = 'Sweet wild honeycomb cluster gathered from the tallest trees!';
-            studioFoodHungerFill = 40;
-            studioFoodEnergyFill = 30;
-            studioFoodJoyBoost = 10;
-            studioItemPrice = 25;
-            studioPetVoiceLine = 'So sweet and sticky! I want more!';
-          } else if (sparkKey === 'ocean') {
-            studioItemName = 'Tidepool Kelp Crunch';
-            studioItemDesc = 'Crispy sea-kissed kelp snacks bursting with ocean minerals!';
-            studioFoodHungerFill = 30;
-            studioFoodEnergyFill = 20;
-            studioFoodJoyBoost = 15;
-            studioItemPrice = 20;
-            studioPetVoiceLine = 'Crunchy and salty, straight from the sea!';
-          }
-        } else if (cat === 'pet') {
-          const t = STUDIO_PET_THEMES.find(x => x.key === sparkKey);
-          if (t) {
-            studioPetArchetype = t.archetype;
-            studioItemName = t.label.split(' ').slice(1).join(' ');
-            studioItemDesc = t.desc;
-            studioSelectedDye = t.color;
-          }
-        } else if (cat === 'weapon') {
-          const w = STUDIO_WEAPON_SPARKS[sparkKey];
-          if (w) {
-            studioSelectedTheme = sparkKey;
-            studioItemArchetype = w.archetype;
-            studioSelectedDye = w.color;
-            studioItemName = w.name;
-            studioItemDesc = w.desc;
-            studioStatPercent = w.percent;
-            studioItemPrice = w.price;
-          }
-        } else if (cat === 'boss') {
-          if (sparkKey === 'sugar_monster') {
-            studioBossDomain = 'dental';
-            studioBossHp = 300;
-            studioBossCoins = 65;
-            studioItemName = 'Sticky Sugar King';
-            studioItemDesc = 'Sweet-toothed villain spreading sticky acid plaque across teeth!';
-            studioBossTaunt = 'Your toothbrush cannot break my sugary shield!';
-            studioBossRally = 'Heroes, brush thoroughly in circular strokes to dissolve the sugar!';
-          } else if (sparkKey === 'bedtime_gremlin') {
-            studioBossDomain = 'bedtime';
-            studioBossHp = 250;
-            studioBossCoins = 50;
-            studioItemName = 'Clock-Changer Gremlin';
-            studioItemDesc = 'Mischievous imp who sneaks into clocks to delay bedtime!';
-            studioBossTaunt = 'Just 5 more minutes! You will never get to sleep!';
-            studioBossRally = 'Tuck in and power down! A well-rested hero is invincible!';
-          } else if (sparkKey === 'screen_slime') {
-            studioBossDomain = 'screens';
-            studioBossHp = 350;
-            studioBossCoins = 80;
-            studioItemName = 'Zombie Screen Glitch';
-            studioItemDesc = 'Static-infused goblin that locks eyes onto glowing screens!';
-            studioBossTaunt = 'Keep staring at the screen forever!';
-            studioBossRally = 'Close the screen, stretch out, and break the digital trance!';
-          } else if (sparkKey === 'veggie_dodger') {
-            studioBossDomain = 'nutrition';
-            studioBossHp = 220;
-            studioBossCoins = 45;
-            studioItemName = 'Brocc-O-Hater Ghoul';
-            studioItemDesc = 'Grumpy shadow-sm that whispers excuses to skip nutritious vegetables!';
-            studioBossTaunt = 'Green veggies are boring! Eat junk food!';
-            studioBossRally = 'Crunch down on vitamins to unleash unstoppable superhero energy!';
-          }
-        }
-
-        Sound.bloop();
-        store.notify();
-      });
-    });
-
-    // 9. Companion Pet Switcher (Gear)
-    document.querySelectorAll('.studio-pet-btn').forEach(btn => {
-      btn.addEventListener('click', () => {
-        const pId = btn.getAttribute('data-pet-id');
-        if (!pId || pId === studioSelectedPetId) return;
-        studioSelectedPetId = pId;
-        Sound.click();
-        store.notify();
-      });
-    });
-
-    // 10. Target Socket Selector (Gear)
-    document.querySelectorAll('.studio-socket-btn').forEach(btn => {
-      btn.addEventListener('click', () => {
-        const socket = btn.getAttribute('data-socket');
-        if (!socket || socket === studioSelectedSocket) return;
-        studioSelectedSocket = socket;
-        if (socket === 'head') studioItemArchetype = 'visor';
-        else if (socket === 'back') studioItemArchetype = 'wings';
-        else if (socket === 'chest') studioItemArchetype = 'harness';
-        else if (socket === 'feet') studioItemArchetype = 'speed_boots';
-        Sound.click();
-        store.notify();
-      });
-    });
-
-    // 11. Color Dye Swatches (Gear)
-    document.querySelectorAll('.studio-dye-btn').forEach(btn => {
-      btn.addEventListener('click', () => {
-        const hex = btn.getAttribute('data-hex');
-        if (!hex) return;
-        studioSelectedDye = hex;
-        Sound.sparkle();
-        if (studioModelChosen) {
-          studioModelTint = hex;
-          tintModelViewer(document.getElementById('parent-ai-model-viewer'), hex);
-        }
-        if (activeStudioCanvasInstance && studioActiveCategory === 'gear') {
-          activeStudioCanvasInstance.setGearColor(studioSelectedSocket, hex);
-        }
-        document.querySelectorAll('.studio-dye-btn').forEach(b => {
-          b.classList.remove('border-white', 'ring-2', 'ring-amber-400', 'scale-110');
-          b.classList.add('border-white/30');
-          b.innerHTML = '';
-        });
-        btn.classList.remove('border-white/30');
-        btn.classList.add('border-white', 'ring-2', 'ring-amber-400', 'scale-110');
-        btn.innerHTML = '<span class="text-white text-[10px] font-black drop-shadow-sm">✓</span>';
-      });
-    });
-
-    // 12. Catwalk Poses (Gear)
-    document.querySelectorAll('.studio-pose-btn').forEach(btn => {
-      btn.addEventListener('click', () => {
-        const pose = btn.getAttribute('data-pose');
-        if (!pose || !activeStudioCanvasInstance) return;
-        activeStudioCanvasInstance.setPose(pose);
-        Sound.click();
-      });
-    });
-
-    // 13. Room Zone Buttons (Furniture)
-    document.querySelectorAll('.studio-zone-btn').forEach(btn => {
-      btn.addEventListener('click', () => {
-        const zone = btn.getAttribute('data-zone');
-        if (zone) {
-          studioFurnitureZone = zone;
-          Sound.click();
-          store.notify();
-        }
-      });
-    });
-
-    // 14. Toy Stat Buttons (Toys)
-    document.querySelectorAll('.studio-toy-stat-btn').forEach(btn => {
-      btn.addEventListener('click', () => {
-        const stat = btn.getAttribute('data-stat');
-        if (stat) {
-          studioToyStat = stat;
-          Sound.click();
-          store.notify();
-        }
-      });
-    });
-
-    // 15. Boss Domain Buttons (Bosses)
-    document.querySelectorAll('.studio-boss-domain-btn').forEach(btn => {
-      btn.addEventListener('click', () => {
-        const dom = btn.getAttribute('data-domain');
-        if (dom) {
-          studioBossDomain = dom;
-          Sound.click();
-          store.notify();
-        }
-      });
-    });
-
-    // Boss Dental Battle Controls Listeners
-    document.querySelectorAll('.studio-boss-duration-btn').forEach(btn => {
-      btn.addEventListener('click', () => {
-        const dur = parseInt(btn.getAttribute('data-duration'), 10);
-        if (dur) {
-          studioBossBattleDuration = dur;
-          Sound.click();
-          store.notify();
-        }
-      });
-    });
-
-    document.querySelectorAll('.studio-boss-attack-btn').forEach(btn => {
-      btn.addEventListener('click', () => {
-        const atk = btn.getAttribute('data-attack');
-        if (atk) {
-          studioBossAttackType = atk;
-          Sound.click();
-          store.notify();
-        }
-      });
-    });
-
-    // 16. Sliders & Input Syncs
-    const archetypeSelect = document.getElementById('studio-gear-archetype');
-    if (archetypeSelect) {
-      archetypeSelect.addEventListener('change', (e) => {
-        studioItemArchetype = e.target.value;
-        refreshStudioCanvas();
-      });
-    }
-
-    const furnitureTypeSelect = document.getElementById('studio-furniture-type-select');
-    if (furnitureTypeSelect) {
-      furnitureTypeSelect.addEventListener('change', (e) => {
-        studioFurnitureType = e.target.value;
-      });
-    }
-
-    const toyTypeSelect = document.getElementById('studio-toy-type-select');
-    if (toyTypeSelect) {
-      toyTypeSelect.addEventListener('change', (e) => {
-        studioToyType = e.target.value;
-      });
-    }
-
-    const bossDomainSelect = document.getElementById('studio-boss-domain-select');
-    if (bossDomainSelect) {
-      bossDomainSelect.addEventListener('change', (e) => {
-        studioBossDomain = e.target.value;
-      });
-    }
-
-    // Typed text is kept in module state so a re-render never wipes it (no notify while typing).
-    document.getElementById('studio-ai-prompt')?.addEventListener('input', (e) => {
-      studioPromptText = e.target.value;
-    });
-    document.getElementById('studio-item-name')?.addEventListener('input', (e) => {
-      studioItemName = e.target.value;
-    });
-    document.getElementById('studio-item-desc')?.addEventListener('input', (e) => {
-      studioItemDesc = e.target.value;
-    });
-    document.getElementById('studio-item-voiceline')?.addEventListener('input', (e) => {
-      if (studioActiveCategory === 'boss') studioBossTaunt = e.target.value;
-      else studioPetVoiceLine = e.target.value;
-    });
-
-    // Pet companion controls
-    document.querySelectorAll('.studio-pet-arch-btn').forEach(btn => {
-      btn.addEventListener('click', () => {
-        const arch = btn.getAttribute('data-arch');
-        const t = STUDIO_PET_THEMES.find(x => x.archetype === arch);
-        if (!t) return;
-        studioPetArchetype = t.archetype;
-        studioSelectedDye = t.color;
-        Sound.click();
-        store.notify();
-      });
-    });
-    document.getElementById('studio-pet-archetype-select')?.addEventListener('change', (e) => {
-      const t = STUDIO_PET_THEMES.find(x => x.archetype === e.target.value);
-      if (!t) return;
-      studioPetArchetype = t.archetype;
-      studioSelectedDye = t.color;
-      store.notify();
-    });
-    document.getElementById('studio-pet-synergy-select')?.addEventListener('change', (e) => {
-      studioPetSynergy = e.target.value;
-    });
-    document.getElementById('studio-pet-sleep-input')?.addEventListener('input', (e) => {
-      studioPetSleep = e.target.value;
-    });
-    const foodThemeSelect = document.getElementById('studio-food-theme-select');
-    if (foodThemeSelect) {
-      foodThemeSelect.addEventListener('change', (e) => {
-        studioFoodTheme = e.target.value;
-      });
-    }
-
-    document.querySelectorAll('.studio-food-theme-btn').forEach(btn => {
-      btn.addEventListener('click', () => {
-        const theme = btn.getAttribute('data-theme');
-        if (theme) {
-          studioFoodTheme = theme;
-          Sound.click();
-          store.notify();
-        }
-      });
-    });
-
-    const auraSelect = document.getElementById('studio-item-aura');
-    if (auraSelect) {
-      auraSelect.addEventListener('change', (e) => {
-        studioItemAura = e.target.value;
-      });
-    }
-
-    const priceSlider = document.getElementById('studio-gear-price') || document.getElementById('studio-item-price');
-    if (priceSlider) {
-      priceSlider.addEventListener('input', (e) => {
-        studioItemPrice = parseInt(e.target.value, 10) || 100;
-        const priceLabel = document.getElementById('studio-item-price-label');
-        if (priceLabel) priceLabel.textContent = `🪙 ${studioItemPrice} Tokens`;
-      });
-    }
-
-    const statTypeSelect = document.getElementById('studio-gear-stat-type');
-    if (statTypeSelect) {
-      statTypeSelect.addEventListener('change', (e) => {
-        studioStatType = e.target.value;
-        const badge = document.getElementById('studio-stat-badge');
-        if (badge) badge.textContent = `+${studioStatPercent}% ${formatStatBonusName(studioStatType)}`;
-      });
-    }
-
-    const statPercentSlider = document.getElementById('studio-gear-stat-percent');
-    if (statPercentSlider) {
-      statPercentSlider.addEventListener('input', (e) => {
-        studioStatPercent = parseInt(e.target.value, 10) || 25;
-        const percentLabel = document.getElementById('studio-stat-percent-label');
-        if (percentLabel) percentLabel.textContent = `+${studioStatPercent}%`;
-        const badge = document.getElementById('studio-stat-badge');
-        if (badge) badge.textContent = `+${studioStatPercent}% ${formatStatBonusName(studioStatType)}`;
-      });
-    }
-
-    const comfortSlider = document.getElementById('studio-furniture-comfort-slider');
-    if (comfortSlider) {
-      comfortSlider.addEventListener('input', (e) => {
-        studioFurnitureComfort = parseInt(e.target.value, 10) || 25;
-        const val = document.getElementById('studio-comfort-val');
-        if (val) val.textContent = `+${studioFurnitureComfort} Comfort`;
-        const badge = document.getElementById('studio-comfort-badge');
-        if (badge) badge.textContent = `+${studioFurnitureComfort} Comfort XP`;
-      });
-    }
-
-    const toyAmountSlider = document.getElementById('studio-toy-amount-slider');
-    if (toyAmountSlider) {
-      toyAmountSlider.addEventListener('input', (e) => {
-        studioToyAmount = parseInt(e.target.value, 10) || 30;
-        const val = document.getElementById('studio-toy-amount-val');
-        if (val) val.textContent = `+${studioToyAmount} Points`;
-        const badge = document.getElementById('studio-toy-badge');
-        if (badge) badge.textContent = `+${studioToyAmount} ${studioToyStat.toUpperCase()}`;
-      });
-    }
-
-    const bossHpSlider = document.getElementById('studio-boss-hp-slider');
-    const bossCoinsSlider = document.getElementById('studio-boss-coins-slider');
-    const updateBossBadge = () => {
-      const badge = document.getElementById('studio-boss-badge');
-      if (badge) badge.textContent = `HP: ${studioBossHp} • Reward: ${studioBossCoins} 🪙`;
-    };
-    if (bossHpSlider) {
-      bossHpSlider.addEventListener('input', (e) => {
-        studioBossHp = parseInt(e.target.value, 10) || 250;
-        updateBossBadge();
-      });
-    }
-    if (bossCoinsSlider) {
-      bossCoinsSlider.addEventListener('input', (e) => {
-        studioBossCoins = parseInt(e.target.value, 10) || 50;
-        updateBossBadge();
-      });
-    }
-
-    const foodHungerSlider = document.getElementById('studio-food-hunger-slider');
-    const foodEnergySlider = document.getElementById('studio-food-energy-slider');
-    const foodJoySlider = document.getElementById('studio-food-joy-slider');
-    const updateFoodBadge = () => {
-      const badge = document.getElementById('studio-food-badge');
-      if (badge) badge.textContent = `🍗${studioFoodHungerFill} ⚡${studioFoodEnergyFill} 💖${studioFoodJoyBoost}`;
-    };
-    if (foodHungerSlider) {
-      foodHungerSlider.addEventListener('input', (e) => {
-        studioFoodHungerFill = parseInt(e.target.value, 10) || 35;
-        updateFoodBadge();
-      });
-    }
-    if (foodEnergySlider) {
-      foodEnergySlider.addEventListener('input', (e) => {
-        studioFoodEnergyFill = parseInt(e.target.value, 10) || 20;
-        updateFoodBadge();
-      });
-    }
-    if (foodJoySlider) {
-      foodJoySlider.addEventListener('input', (e) => {
-        studioFoodJoyBoost = parseInt(e.target.value, 10) || 20;
-        updateFoodBadge();
-      });
-    }
-    const foodQuantitySlider = document.getElementById('studio-food-quantity-slider');
-    if (foodQuantitySlider) {
-      foodQuantitySlider.addEventListener('input', (e) => {
-        studioFoodQuantity = parseInt(e.target.value, 10) || 3;
-        const val = document.getElementById('studio-food-quantity-val');
-        if (val) val.textContent = `${studioFoodQuantity}x`;
-      });
-    }
-
-    // World Stash & 3D Landmark Form Controls
-    document.querySelectorAll('.studio-world-mode-btn').forEach(btn => {
-      btn.addEventListener('click', (e) => {
-        e.preventDefault();
-        studioWorldStashMode = btn.getAttribute('data-mode') || 'landmark';
-        Sound.tap();
-        store.notify();
-      });
-    });
-
-    document.querySelectorAll('.studio-landmark-arch-btn').forEach(btn => {
-      btn.addEventListener('click', (e) => {
-        e.preventDefault();
-        studioLandmarkArchetype = btn.getAttribute('data-arch') || 'fort';
-        const arch = LANDMARK_ARCHETYPES.find(a => a.type === studioLandmarkArchetype);
-        if (arch) {
-          studioItemName = arch.name;
-          studioItemDesc = arch.description;
-        }
-        Sound.tap();
-        store.notify();
-      });
-    });
-
-    const landmarkPresetSelect = document.getElementById('studio-landmark-preset-select');
-    if (landmarkPresetSelect) {
-      landmarkPresetSelect.addEventListener('change', (e) => {
-        studioLandmarkPreset = e.target.value;
-      });
-    }
-
-    const landmarkCoinsSlider = document.getElementById('studio-landmark-coins-slider');
-    if (landmarkCoinsSlider) {
-      landmarkCoinsSlider.addEventListener('input', (e) => {
-        studioLandmarkCoins = parseInt(e.target.value, 10) || 40;
-        const val = document.getElementById('studio-landmark-coins-val');
-        if (val) val.textContent = `🪙 ${studioLandmarkCoins}`;
-      });
-    }
-
-    const landmarkSparksSlider = document.getElementById('studio-landmark-sparks-slider');
-    if (landmarkSparksSlider) {
-      landmarkSparksSlider.addEventListener('input', (e) => {
-        studioLandmarkSparks = parseInt(e.target.value, 10) || 15;
-        const val = document.getElementById('studio-landmark-sparks-val');
-        if (val) val.textContent = `⚡ ${studioLandmarkSparks}`;
-      });
-    }
-
-    // Delivery, targeting and bounty controls (rendered in the Publish panel)
-    document.querySelectorAll('.studio-delivery-radio').forEach((r) => {
-      r.addEventListener('change', () => {
-        if (!r.checked) return;
-        studioDeliveryMethod = r.value;
-        Sound.click();
-        store.notify();
-      });
-    });
-    document.getElementById('studio-target-child-select')?.addEventListener('change', (e) => {
-      studioTargetChildProfile = e.target.value || 'all';
-    });
-    document.getElementById('studio-bounty-habit-select')?.addEventListener('change', (e) => {
-      studioBountyHabitId = e.target.value || 'brush_teeth';
-    });
-    document.getElementById('studio-bounty-streak-slider')?.addEventListener('input', (e) => {
-      studioBountyStreakDays = parseInt(e.target.value, 10) || 3;
-      const val = document.getElementById('studio-bounty-streak-val');
-      if (val) val.textContent = `${studioBountyStreakDays} Days`;
-    });
-    document.getElementById('studio-weapon-archetype')?.addEventListener('change', (e) => {
-      studioItemArchetype = e.target.value;
-      refreshStudioCanvas();
-    });
-
-    const stashStreakSlider = document.getElementById('studio-stash-streak-slider');
-    if (stashStreakSlider) {
-      stashStreakSlider.addEventListener('input', (e) => {
-        studioBountyStreakDays = parseInt(e.target.value, 10) || 3;
-        const val = document.getElementById('studio-stash-streak-val');
-        if (val) val.textContent = `🔥 ${studioBountyStreakDays}-Day Streak`;
-      });
-    }
-
-    // 17. AI generation (text idea, photo or re-roll). One run at a time, always ends with a visible result or error.
-    async function runStudioGeneration({ fromPhoto = false } = {}) {
-      if (studioGenStatus !== 'idle') return;
-      studioGenerateError = '';
-      studioPublishFeedback = '';
-      studioGenStatus = 'writing';
-      isStudioGenerating = true;
-      Sound.sparkle();
-      store.notify();
-
-      const category = studioActiveCategory;
-      const typed = (studioPromptText || '').trim();
-      const opts = {
-        category,
-        promptText: typed || studioItemName || studioSelectedTheme,
-        theme: category === 'food' ? studioFoodTheme : category === 'weapon' ? studioItemArchetype : studioSelectedTheme,
-        archetype: category === 'pet' ? studioPetArchetype : undefined,
-        habitSynergy: studioPetSynergy,
-        socket: studioSelectedSocket,
-        petId: studioSelectedPetId,
-        furnitureType: studioFurnitureType,
-        toyType: studioToyType,
-        domain: studioBossDomain,
-        defaultPrice: studioItemPrice,
-        deliveryMethod: studioDeliveryMethod,
-        onPhase: (phase) => {
-          if (studioGenStatus !== 'idle' && studioGenStatus !== phase) {
-            studioGenStatus = phase;
-            store.notify();
-          }
-        }
-      };
-      if (fromPhoto && studioUploadedImageBase64) {
-        opts.fileOrBase64 = studioUploadedImageBase64;
-        opts.mimeType = (/^data:([^;]+);/.exec(studioUploadedImageBase64) || [])[1] || 'image/jpeg';
-        opts.referenceImages = [studioUploadedImageBase64];
-      }
-
-      try {
-        const work = fromPhoto && studioUploadedImageBase64
-          ? firebaseAI.generate3DContentFromImage(opts)
-          : firebaseAI.generate3DContent(opts);
-        const generated = await Promise.race([
-          work,
-          new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 50000))
-        ]);
-        if (!generated) throw new Error('empty');
-        mergeStudioGenerated(generated, category);
-        studioGeneratedImage = isGeneratedPicture(generated.image) ? generated.image : null;
-        studioArtHistory = [];
-        studioArtHasAlpha = false;
-        studioArtMessage = '';
-        if (studioGeneratedImage) studioViewportMode = 'concept';
-        if (studioGeneratedImage && studioImageFeatures === null) {
-          firebaseAI.getImageFeatures().then((f) => { studioImageFeatures = f; store.notify(); }).catch(() => {});
-        }
-        Sound.fanfare();
-      } catch (err) {
-        console.warn('AI generation failed:', err);
-        studioGenerateError = err?.message === 'timeout'
-          ? 'That took too long. Please try again.'
-          : 'The AI could not finish that one. Please try again.';
-      } finally {
-        isStudioGenerating = false;
-        studioGenStatus = 'idle';
-        store.notify();
-      }
-    }
-
-    function mergeStudioGenerated(generated, category) {
-      studioItemName = generated.name || studioItemName;
-      studioItemDesc = generated.desc || studioItemDesc;
-      studioItemPrice = generated.costCoins || generated.rewardCoins || studioItemPrice;
-      if (category === 'gear') {
-        studioSelectedSocket = generated.socket || studioSelectedSocket;
-        studioItemArchetype = generated.meshArchetype || studioItemArchetype;
-        studioSelectedDye = generated.primaryColor || studioSelectedDye;
-        studioItemAura = generated.aura || studioItemAura;
-        studioStatType = generated.statBonusType || studioStatType;
-        studioStatPercent = generated.statBonusPercent || studioStatPercent;
-        studioPetVoiceLine = generated.petVoiceLine || studioPetVoiceLine;
-      } else if (category === 'weapon') {
-        studioStatPercent = generated.statBonusPercent || studioStatPercent;
-        studioPetVoiceLine = generated.petVoiceLine || studioPetVoiceLine;
-      } else if (category === 'furniture') {
-        studioFurnitureType = generated.slot || studioFurnitureType;
-        studioFurnitureComfort = generated.comfort || studioFurnitureComfort;
-        studioPetVoiceLine = generated.petVoiceLine || studioPetVoiceLine;
-      } else if (category === 'toy') {
-        studioToyType = generated.toyType || studioToyType;
-        studioToyStat = generated.statRefillType || generated.statRefillTarget || studioToyStat;
-        studioToyAmount = generated.statRefillAmount || studioToyAmount;
-        studioPetVoiceLine = generated.cheerVoiceLine || studioPetVoiceLine;
-      } else if (category === 'food') {
-        studioFoodHungerFill = generated.hungerFill || studioFoodHungerFill;
-        studioFoodEnergyFill = generated.energyFill || studioFoodEnergyFill;
-        studioFoodJoyBoost = generated.joyBoost || studioFoodJoyBoost;
-        studioFoodQuantity = generated.quantityPerPurchase || studioFoodQuantity;
-      } else if (category === 'pet') {
-        studioPetArchetype = generated.archetype || studioPetArchetype;
-        studioSelectedDye = generated.color || studioSelectedDye;
-        studioPetVoiceLine = generated.cheerVoiceLine || studioPetVoiceLine;
-        studioPetSleep = generated.sleepVoiceLine || studioPetSleep;
-      } else if (category === 'boss') {
-        studioBossHp = generated.maxHp || studioBossHp;
-        studioBossCoins = generated.rewardCoins || studioBossCoins;
-        studioBossTaunt = generated.taunt || studioBossTaunt;
-        studioBossRally = generated.rallyCall || studioBossRally;
-      }
-    }
-
-    const studioAiBtn = document.getElementById('studio-gear-ai-btn') || document.getElementById('studio-ai-btn');
-    studioAiBtn?.addEventListener('click', () => runStudioGeneration());
-    document.getElementById('studio-generate-retry-btn')?.addEventListener('click', () => runStudioGeneration());
-    // Change it / Remove background / Undo (a failure never replaces the picture the child already has).
-    async function runStudioArtTool(kind, text) {
-      if (studioArtBusy || !studioGeneratedImage) return;
-      const before = studioGeneratedImage;
-      studioArtBusy = kind;
-      studioArtMessage = '';
-      Sound.sparkle();
-      store.notify();
-      try {
-        if (kind === 'edit') {
-          const out = await firebaseAI.editPicture({ image: before, instruction: text, quality: 'high' });
-          if (out && isGeneratedPicture(out)) {
-            studioArtHistory.push({ image: before, alpha: studioArtHasAlpha });
-            studioGeneratedImage = out;
-            studioArtHasAlpha = false;
-            studioEditText = '';
-            studioArtMessage = 'Changed! Not right? Tap Undo.';
-          } else {
-            studioArtMessage = 'The picture could not be changed just now. Your picture is still here. Try again in a moment.';
-          }
-        } else {
-          const res = await firebaseAI.cutoutPicture(before);
-          if (res && res.cutout && isGeneratedPicture(res.image)) {
-            studioArtHistory.push({ image: before, alpha: studioArtHasAlpha });
-            studioGeneratedImage = res.image;
-            studioArtHasAlpha = true;
-            studioArtMessage = 'Background removed.';
-          } else {
-            studioArtMessage = 'The background could not be removed just now. Your picture is unchanged.';
-          }
-        }
-      } catch (err) {
-        console.warn('Studio picture tool failed:', err);
-        studioArtMessage = 'That did not work. Your picture is unchanged.';
-      } finally {
-        studioArtBusy = '';
-        store.notify();
-      }
-    }
-    document.getElementById('studio-edit-art-input')?.addEventListener('input', (e) => { studioEditText = e.target.value; });
-    document.getElementById('studio-edit-art-input')?.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') { e.preventDefault(); if ((studioEditText || '').trim()) runStudioArtTool('edit', studioEditText.trim()); }
-    });
-    document.getElementById('studio-edit-art-btn')?.addEventListener('click', () => {
-      const text = (document.getElementById('studio-edit-art-input')?.value || studioEditText || '').trim();
-      studioEditText = text;
-      if (text) runStudioArtTool('edit', text);
-    });
-    document.querySelectorAll('.studio-edit-chip').forEach(chip => {
-      chip.addEventListener('click', () => runStudioArtTool('edit', chip.getAttribute('data-chip') || ''));
-    });
-    document.getElementById('studio-cutout-art-btn')?.addEventListener('click', () => runStudioArtTool('cutout'));
-    document.getElementById('studio-undo-art-btn')?.addEventListener('click', () => {
-      const prev = studioArtHistory.pop();
-      if (!prev) return;
-      studioGeneratedImage = prev.image;
-      studioArtHasAlpha = !!prev.alpha;
-      studioArtMessage = '';
-      Sound.click();
-      store.notify();
-    });
-
-    document.getElementById('studio-reroll-art-btn')?.addEventListener('click', () => runStudioGeneration({ fromPhoto: !!studioUploadedImageBase64 }));
-    document.getElementById('studio-vision-generate-btn')?.addEventListener('click', () => runStudioGeneration({ fromPhoto: true }));
-
-    // Photo or a child's drawing -> small reference picture (kept out of the household document).
-    document.getElementById('studio-photo-upload')?.addEventListener('change', async (e) => {
-      const file = e.target.files && e.target.files[0];
-      if (!file) return;
-      const small = await toThumbnail(file, { size: 512, type: 'image/jpeg', quality: 0.85 });
-      if (!small) {
-        studioGenerateError = 'That picture could not be opened. Try a different photo.';
-      } else {
-        studioUploadedImageBase64 = small;
-        studioGenerateError = '';
-        Sound.click();
-      }
-      store.notify();
-    });
-
-    // Say the idea out loud (button only exists when the browser supports it).
-    document.getElementById('studio-voice-mic-btn')?.addEventListener('click', () => {
-      const Rec = window.SpeechRecognition || window.webkitSpeechRecognition;
-      if (!Rec) return;
-      if (isRecordingVoice && studioSpeechRecognition) {
-        try { studioSpeechRecognition.stop(); } catch { /* ignore */ }
-        return;
-      }
-      const rec = new Rec();
-      studioSpeechRecognition = rec;
-      rec.lang = 'en-US';
-      rec.interimResults = false;
-      rec.maxAlternatives = 1;
-      rec.onresult = (ev) => {
-        const text = ev.results?.[0]?.[0]?.transcript;
-        if (text) studioPromptText = text.trim().slice(0, 200);
-      };
-      rec.onend = () => { isRecordingVoice = false; studioSpeechRecognition = null; store.notify(); };
-      rec.onerror = () => { isRecordingVoice = false; studioSpeechRecognition = null; store.notify(); };
-      isRecordingVoice = true;
-      try { rec.start(); } catch { isRecordingVoice = false; }
-      store.notify();
-    });
-
-    document.querySelectorAll('.studio-lighting-btn').forEach(btn => {
-      btn.addEventListener('click', () => {
-        const key = btn.getAttribute('data-lighting');
-        if (!LIGHTING_PRESETS[key]) return;
-        studioLighting = key;
-        Sound.click();
-        store.notify();
-      });
-    });
-    applyModelTints(document);
-
-    // Test as Child preview card
-    document.getElementById('studio-test-as-child-btn')?.addEventListener('click', () => {
-      isChildEyePreviewOpen = true;
-      Sound.click();
-      store.notify();
-    });
-    const closeChildPreview = () => { isChildEyePreviewOpen = false; store.notify(); };
-    document.getElementById('studio-child-preview-close')?.addEventListener('click', closeChildPreview);
-    document.getElementById('studio-child-preview-backdrop')?.addEventListener('click', (e) => {
-      if (e.target.id === 'studio-child-preview-backdrop') closeChildPreview();
-    });
-
-    // Viewport layers: Art (the AI picture), 3D model (GLB), Spline.
-    document.getElementById('studio-mode-concept-btn')?.addEventListener('click', () => {
-      if (!studioGeneratedImage) return;
-      studioViewportMode = 'concept';
-      Sound.click();
-      store.notify();
-    });
-    document.getElementById('studio-mode-modelviewer-btn')?.addEventListener('click', () => {
-      studioViewportMode = 'modelviewer';
-      Sound.click();
-      store.notify();
-    });
-
-    // Picking a 3D model from the carousel is a deliberate choice, so it will be saved with the item.
-    document.querySelectorAll('.studio-3d-asset-card').forEach(card => {
-      card.addEventListener('click', () => {
-        const url = card.getAttribute('data-model-url');
-        studioActive3DAssetId = card.getAttribute('data-asset-id') || studioActive3DAssetId;
-        if (url) {
-          const picked = getThreeDAssetById(studioActive3DAssetId);
-          studioActiveModelUrl = url;
-          studioModelCredit = picked?.credit || null;
-          studioActiveAnimations = picked?.animations || null;
-          studioModelChosen = true;
-          studioModelSource = 'catalog';
-          studioViewportMode = 'modelviewer';
-        }
-        Sound.click();
-        store.notify();
-      });
-    });
-
-    // 18. Unified Publish Live Button
-    const publishBtn = document.getElementById('studio-gear-publish-btn') || document.getElementById('studio-publish-btn');
-    if (publishBtn) {
-      publishBtn.addEventListener('click', async () => {
-        if (studioIsPublishing) return;
-        const nameVal = document.getElementById('studio-item-name')?.value || studioItemName;
-        const descVal = document.getElementById('studio-item-desc')?.value || studioItemDesc;
-        const voiceVal = document.getElementById('studio-item-voiceline')?.value || studioPetVoiceLine;
-        const craftedByVal = document.getElementById('studio-crafted-by-input')?.value?.trim() || studioCraftedBy || 'Mom & Dad';
-        const category = studioActiveCategory;
-
-        // Shrink the AI picture (and keep only a link when Cloud Storage is on) so the household document stays small.
-        let publishedImage = '';
-        if (studioGeneratedImage && category !== 'world_stash') {
-          studioIsPublishing = true;
-          publishBtn.disabled = true;
-          publishBtn.setAttribute('aria-busy', 'true');
-          try {
-            publishedImage = await persistStudioImage(studioGeneratedImage, {
-              itemId: `${category}_${Date.now()}`,
-              householdCode: store.getState().household?.syncCode,
-              keepAlpha: studioArtHasAlpha
-            });
-          } catch (err) {
-            console.warn('Studio picture save skipped:', err);
-          } finally {
-            studioIsPublishing = false;
-          }
-        }
-        const pictureFields = publishedImage ? { image: publishedImage } : {};
-        // Only a model the parent picked on purpose is saved; the preview sample never ships.
-        const modelFields = studioModelChosen && studioActiveModelUrl
-          ? { modelUrl: studioActiveModelUrl, modelSource: studioModelSource || undefined, credit: studioModelCredit || undefined, ...(studioActiveAnimations ? { animations: studioActiveAnimations } : {}), lighting: studioLighting, ...(studioModelTint ? { modelTint: studioModelTint } : {}) }
-          : {};
-        let publishedName = '';
-
-        if (category === 'weapon') {
-          const weaponToPublish = {
-            id: `parent_weapon_${Date.now()}`,
-            name: nameVal.trim() || 'Hero Battle Saber',
-            title: nameVal.trim() || 'Hero Battle Saber',
-            desc: descVal.trim() || 'Legendary combat weapon handcrafted for toothbrush battles!',
-            category: 'Weapons',
-            archetype: studioItemArchetype || 'laser_sword',
-            statBonusType: studioStatType || 'damage_boost',
-            statBonusPercent: studioStatPercent || 30,
-            statBonusLabel: `+${studioStatPercent || 30}% Boss Attack Power`,
-            costCoins: studioItemPrice || 200,
-            craftedBy: craftedByVal,
-            ...studioDeliveryFields(),
-            voiceLine: voiceVal.trim() || 'Enamel power surge! Ready to vanquish sugar bandits!',
-            splineUrl: studioActiveSplineUrl || undefined,
-            ...pictureFields,
-            ...modelFields,
-            icon: 'swords',
-            isCustomAI: true,
-            isParentCrafted: true
-          };
-          store.publishCustomAIWeapon(weaponToPublish);
-          publishedName = weaponToPublish.name;
-        } else if (studioActiveCategory === 'gear') {
-          const gearToPublish = {
-            id: `parent_gear_${Date.now()}`,
-            name: nameVal.trim() || 'Hero Pet Gear',
-            title: nameVal.trim() || 'Hero Pet Gear',
-            desc: descVal.trim() || 'Legendary 3D superhero gear handcrafted by parent!',
-            socket: studioSelectedSocket,
-            meshArchetype: studioItemArchetype,
-            defaultColor: studioSelectedDye,
-            primaryColor: studioSelectedDye,
-            secondaryColor: '#fbbf24',
-            aura: studioItemAura,
-            statBonusType: studioStatType,
-            statBonusPercent: studioStatPercent,
-            statBonusLabel: `+${studioStatPercent}% ${formatStatBonusName(studioStatType)}`,
-            costCoins: studioItemPrice,
-            craftedBy: craftedByVal,
-            petVoiceLine: voiceVal.trim(),
-            splineUrl: studioActiveSplineUrl || undefined,
-            ...studioDeliveryFields(),
-            category: 'Pet Gear',
-            ...pictureFields,
-            ...modelFields,
-            icon: studioSelectedSocket === 'head' ? 'crown' : studioSelectedSocket === 'back' ? 'shield' : studioSelectedSocket === 'chest' ? 'security' : 'sprint'
-          };
-          store.publishCustomAIGear(gearToPublish);
-          publishedName = gearToPublish.name;
-        } else if (studioActiveCategory === 'furniture') {
-          const furnitureToPublish = {
-            id: `parent_furniture_${Date.now()}`,
-            name: nameVal.trim() || 'Hero HQ Furniture',
-            slot: studioFurnitureType,
-            themeId: 'custom',
-            zone: studioFurnitureZone,
-            comfort: studioFurnitureComfort,
-            costCoins: studioItemPrice,
-            craftedBy: craftedByVal,
-            desc: descVal.trim() || 'Custom Hero HQ furniture handcrafted by parent!',
-            petVoiceLine: voiceVal.trim(),
-            splineUrl: studioActiveSplineUrl || undefined,
-            icon: studioFurnitureType === 'bed' ? '🛏️' : studioFurnitureType === 'desk' ? '💻' : studioFurnitureType === 'petLounge' ? '🛋️' : studioFurnitureType === 'rug' ? '🌈' : '🏆',
-            ...studioDeliveryFields(),
-            ...pictureFields,
-            ...modelFields,
-            isCustom: true
-          };
-          store.publishCustomAIFurniture(furnitureToPublish);
-          publishedName = furnitureToPublish.name;
-        } else if (studioActiveCategory === 'toy') {
-          const toyToPublish = {
-            id: `parent_toy_${Date.now()}`,
-            name: nameVal.trim() || 'Pet Pen Toy',
-            toyType: studioToyType,
-            statRefillType: studioToyStat,
-            statRefillTarget: studioToyStat,
-            statRefillAmount: studioToyAmount,
-            costCoins: studioItemPrice,
-            craftedBy: craftedByVal,
-            desc: descVal.trim() || 'Interactive pet toy handcrafted by parent!',
-            cheerVoiceLine: voiceVal.trim(),
-            splineUrl: studioActiveSplineUrl || undefined,
-            emoji: studioToyType === 'trampoline' ? '🎪' : studioToyType === 'ball' ? '🚀' : studioToyType === 'laser' ? '✨' : studioToyType === 'puzzle' ? '🧩' : '⚡',
-            ...studioDeliveryFields(),
-            ...pictureFields,
-            ...modelFields,
-            isCustom: true
-          };
-          store.publishCustomAIToy(toyToPublish);
-          publishedName = toyToPublish.name;
-        } else if (studioActiveCategory === 'food') {
-          const foodToPublish = {
-            id: `parent_food_${Date.now()}`,
-            name: nameVal.trim() || 'Hero Pet Snack',
-            title: nameVal.trim() || 'Hero Pet Snack',
-            desc: descVal.trim() || 'Custom pet snack handcrafted by parent!',
-            emoji: studioFoodTheme === 'orchard' ? '🍎' : studioFoodTheme === 'cosmic' ? '🍓' : studioFoodTheme === 'jungle' ? '🍯' : '🌊',
-            hungerFill: studioFoodHungerFill,
-            energyFill: studioFoodEnergyFill,
-            joyBoost: studioFoodJoyBoost,
-            quantityPerPurchase: studioFoodQuantity,
-            costCoins: studioItemPrice,
-            craftedBy: craftedByVal,
-            ...studioDeliveryFields(),
-            ...pictureFields,
-            isCustom: true
-          };
-          store.publishCustomAIFood(foodToPublish);
-          publishedName = foodToPublish.name;
-        } else if (category === 'pet') {
-          const delivery = studioDeliveryFields();
-          const cheer = voiceVal.trim() || 'Woohoo! Great job on your chores!';
-          const petToPublish = {
-            id: `parent_pet_${Date.now()}`,
-            name: nameVal.trim() || 'Hero Companion',
-            archetype: studioPetArchetype || 'dragon',
-            primaryColor: studioSelectedDye || '#2ecc71',
-            accentColor: '#f39c12',
-            backstory: descVal.trim() || 'A loyal 3D companion crafted with love by a parent!',
-            assignedHabit: studioPetSynergy === 'dental' ? 'brush_teeth' : (studioPetSynergy || 'brush_teeth'),
-            customVoiceLines: [cheer, studioPetSleep || 'Zzz... peaceful dreams, little hero...'],
-            splineUrl: studioActiveSplineUrl || undefined,
-            targetChildProfile: delivery.targetChildProfile,
-            craftedBy: craftedByVal,
-            ...(publishedImage ? { avatar: publishedImage } : {}),
-            ...(modelFields.modelUrl ? { modelUrl: modelFields.modelUrl } : {})
-          };
-          store.addCustomAIPet(petToPublish, delivery.deliveryMethod === 'instant_gift' ? 'instant' : 'magic_egg');
-          publishedName = petToPublish.name;
-        } else if (studioActiveCategory === 'boss') {
-          const bossToPublish = {
-            id: `parent_boss_${Date.now()}`,
-            name: nameVal.trim() || 'Custom Quest Boss',
-            domain: studioBossDomain,
-            maxHp: studioBossHp,
-            currentHp: studioBossHp,
-            rewardCoins: studioBossCoins,
-            desc: descVal.trim() || 'Custom quest boss created by parent for habit battles!',
-            taunt: voiceVal.trim() || studioBossTaunt,
-            rallyCall: studioBossRally,
-            splineUrl: studioActiveSplineUrl || undefined,
-            battleDurationSec: studioBossBattleDuration || 120,
-            attackType: studioBossAttackType || 'caramel_bomb',
-            focusQuadrant: studioBossFocusQuadrant || 'all',
-            emoji: studioBossDomain === 'dental' ? '👾' : studioBossDomain === 'bedtime' ? '⏰' : studioBossDomain === 'screens' ? '📱' : '🥦',
-            gradient: studioBossDomain === 'dental' ? 'from-purple-900 to-indigo-950' : studioBossDomain === 'bedtime' ? 'from-blue-900 to-slate-950' : studioBossDomain === 'screens' ? 'from-emerald-900 to-slate-950' : 'from-rose-900 to-amber-950',
-            accentBorder: 'border-purple-500',
-            craftedBy: craftedByVal,
-            ...pictureFields,
-            ...modelFields,
-            isCustom: true
-          };
-          store.publishCustomAIBoss(bossToPublish);
-          publishedName = bossToPublish.name;
-        } else if (studioActiveCategory === 'world_stash') {
-          if (studioWorldStashMode === 'landmark') {
-            const preset = BIOME_PLACEMENT_PRESETS.find(p => p.id === studioLandmarkPreset) || BIOME_PLACEMENT_PRESETS[0];
-            const arch = LANDMARK_ARCHETYPES.find(a => a.type === studioLandmarkArchetype) || LANDMARK_ARCHETYPES[0];
-            const landmarkToPublish = {
-              id: `landmark_parent_${Date.now()}`,
-              name: nameVal.trim() || arch.name,
-              description: descVal.trim() || arch.description,
-              type: studioLandmarkArchetype,
-              biomeId: preset.biomeId,
-              icon: arch.icon,
-              color: arch.color,
-              coordinates: { ...preset.coordinates },
-              rewardCoins: studioLandmarkCoins || 40,
-              rewardSparks: studioLandmarkSparks || 15,
-              voiceLine: voiceVal.trim() || 'Welcome to our secret hero landmark!'
-            };
-            store.addCustomWorldLandmark(landmarkToPublish);
-            store.showReward('3D Landmark Placed on Island!', `Created ${landmarkToPublish.name} in ${preset.name}!`, 0, 0);
-          } else {
-            const biomeSelect = document.getElementById('studio-stash-biome-select')?.value || 'whispering_meadows';
-            const coinsVal = Number(document.getElementById('studio-stash-coins-slider')?.value) || studioItemPrice || 100;
-            const streakVal = Number(document.getElementById('studio-stash-streak-slider')?.value) || studioBountyStreakDays || 3;
-            const stashToPublish = {
-              id: `chest_parent_${Date.now()}`,
-              title: nameVal.trim() || 'Parent Mystery Stash',
-              description: descVal.trim() || `Keep your ${streakVal}-day streak alive to unlock this secret treasure!`,
-              rewardCoins: coinsVal,
-              rewardSparks: 50,
-              requiredStreak: streakVal,
-              biomeId: biomeSelect,
-              coordinates: { x: (Math.random() - 0.5) * 36, y: 2, z: (Math.random() - 0.5) * 36 }
-            };
-            store.placeParentWorldChest(stashToPublish);
-            store.showReward('Secret Stash Placed on 3D Map!', `Hidden with a ${stashToPublish.requiredStreak}-day streak requirement!`, 0, 0);
-          }
-        }
-
-        if (publishedName) {
-          const how = studioDeliveryMethod === 'hero_shop' ? 'now in the Shop'
-            : studioDeliveryMethod === 'habit_bounty' ? 'set as a habit bounty'
-            : 'sent as a gift crate';
-          studioPublishFeedback = `✓ ${publishedName} is ${how}. ${savedLabel()}`;
-          celebrateItem({ category, modelTint: studioModelTint }, { event: 'publish' });
-        }
-        studioGeneratedImage = null;
-        studioArtHistory = [];
-        studioArtHasAlpha = false;
-        studioEditText = '';
-        studioArtMessage = '';
-        studioModelChosen = false;
-        studioModelSource = '';
-        studioModelCredit = null;
-        studioModelTint = '';
-        if (studioViewportMode === 'concept') studioViewportMode = 'canvas';
-        store.notify();
-      });
-    }
-  }
-
-  // 19. Delete Handlers across all custom categories
-  document.querySelectorAll('.delete-custom-weapon-btn').forEach(btn => {
-    btn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const weaponId = btn.getAttribute('data-weapon-id');
-      if (weaponId) store.deleteCustomAIWeapon(weaponId);
-    });
-  });
-
-  const craftedByInput = document.getElementById('studio-crafted-by-input');
-  if (craftedByInput) {
-    craftedByInput.addEventListener('input', (e) => {
-      studioCraftedBy = e.target.value;
-    });
-  }
-
-  document.querySelectorAll('.delete-custom-gear-btn').forEach(btn => {
-    btn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const gearId = btn.getAttribute('data-gear-id');
-      if (gearId) store.deleteCustomAIGear(gearId);
-    });
-  });
-
-  document.querySelectorAll('.delete-custom-furniture-btn').forEach(btn => {
-    btn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const fId = btn.getAttribute('data-furniture-id');
-      if (fId) store.deleteCustomAIFurniture(fId);
-    });
-  });
-
-  document.querySelectorAll('.delete-custom-toy-btn').forEach(btn => {
-    btn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const toyId = btn.getAttribute('data-toy-id');
-      if (toyId) store.deleteCustomAIToy(toyId);
-    });
-  });
-
-  document.querySelectorAll('.delete-custom-food-btn').forEach(btn => {
-    btn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const foodId = btn.getAttribute('data-food-id');
-      if (foodId) store.deleteCustomAIFood(foodId);
-    });
-  });
-
-  document.querySelectorAll('.delete-custom-boss-btn').forEach(btn => {
-    btn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const bossId = btn.getAttribute('data-boss-id');
-      if (bossId) store.deleteCustomAIBoss(bossId);
-    });
-  });
-
-  document.querySelectorAll('.test-custom-boss-btn').forEach(btn => {
-    btn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const bossId = btn.getAttribute('data-boss-id');
-      if (bossId) {
-        if (store.setSelectedBossId) store.setSelectedBossId(bossId);
-        Sound.tap();
-        store.navigate('ar_battle');
-      }
-    });
-  });
-
-  document.querySelectorAll('.delete-parent-chest-btn').forEach(btn => {
-    btn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const chestId = btn.getAttribute('data-chest-id');
-      if (chestId) {
-        const mapState = store.getWorldAdventureMapState();
-        mapState.parentHiddenChests = (mapState.parentHiddenChests || []).filter(c => c.id !== chestId);
-        Sound.bloop();
-        store.saveState();
-        store.notify();
-      }
-    });
-  });
-
-  document.querySelectorAll('.delete-custom-landmark-btn').forEach(btn => {
-    btn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const landmarkId = btn.getAttribute('data-landmark-id');
-      if (landmarkId) {
-        Sound.bloop();
-        store.removeCustomWorldLandmark(landmarkId);
-      }
     });
   });
 
@@ -8032,6 +5503,16 @@ export function attachParentPortalListeners() {
         }, 2000);
       }
       announceStatus('Instructions copied', { politeness: 'polite' });
+    });
+  }
+
+  const newParentEmailInput = document.getElementById('new-parent-email');
+  if (newParentEmailInput) {
+    newParentEmailInput.addEventListener('input', () => {
+      if (addParentError || newParentEmailInput.getAttribute?.('aria-invalid') === 'true') {
+        addParentError = '';
+        setFieldError(newParentEmailInput, document.getElementById('add-parent-error'), '');
+      }
     });
   }
 
@@ -8207,6 +5688,7 @@ export function attachParentPortalListeners() {
   const generateInsightsHandler = async () => {
     Sound.chirp();
     isLoadingInsights = true;
+    parentInsightsError = null;
     store.notify();
 
     try {
@@ -8234,17 +5716,18 @@ export function attachParentPortalListeners() {
       const result = await cloudFunctionsService.getParentInsights(payload);
       if (result && result.insights) {
         activeParentInsights = result.insights;
+        parentInsightsError = null;
         Sound.fanfare();
+      } else {
+        parentInsightsError = activeParentInsights
+          ? 'We could not refresh the AI analysis right now. Your previous report is still shown below.'
+          : 'We could not reach Gemini to analyze family habits. No advice was generated.';
       }
     } catch (err) {
       console.warn('Could not generate AI insights:', err);
-      activeParentInsights = {
-        executiveSummary: 'Your little heroes are building strong daily habits and demonstrating great consistency across their routines!',
-        praiseHighlights: ['Consistent daily task participation', 'Great enthusiasm for learning quests'],
-        habitFocusAreas: ['brushing_teeth', 'bedtime_rest'],
-        parentTips: ['Praise effort and consistency rather than perfection', 'Celebrate small milestones together'],
-        recommendedReward: 'Family movie night or special weekend outing'
-      };
+      parentInsightsError = activeParentInsights
+        ? 'We could not refresh the AI analysis right now. Your previous report is still shown below.'
+        : 'We could not reach Gemini to analyze family habits. No advice was generated.';
     } finally {
       isLoadingInsights = false;
       store.notify();
@@ -8259,6 +5742,16 @@ export function attachParentPortalListeners() {
   const refreshInsightsBtn = document.getElementById('admin-refresh-insights-btn');
   if (refreshInsightsBtn) {
     refreshInsightsBtn.addEventListener('click', generateInsightsHandler);
+  }
+
+  const retryInsightsBtn = document.getElementById('admin-retry-insights-btn');
+  if (retryInsightsBtn) {
+    retryInsightsBtn.addEventListener('click', generateInsightsHandler);
+  }
+
+  const retryInsightsRefreshBtn = document.getElementById('admin-retry-insights-refresh-btn');
+  if (retryInsightsRefreshBtn) {
+    retryInsightsRefreshBtn.addEventListener('click', generateInsightsHandler);
   }
 
   document.querySelectorAll('.insights-apply-habit-btn').forEach((btn) => {
@@ -8355,6 +5848,7 @@ export function attachParentPortalListeners() {
       if (streamingContent) streamingContent.innerHTML = '<span class="text-on-surface-variant animate-pulse">Analyzing records...</span>';
       if (chatThread) chatThread.scrollTop = chatThread.scrollHeight;
 
+      let handledTerminalCallback = false;
       try {
         await streamChatWithData({
           userQuery: q,
@@ -8366,6 +5860,7 @@ export function attachParentPortalListeners() {
             }
           },
           onComplete: (fullText) => {
+            handledTerminalCallback = true;
             analyticsChatMessages.push({ role: 'assistant', text: fullText });
             isAssistantStreaming = false;
             if (streamingBubble) streamingBubble.classList.add('hidden');
@@ -8374,6 +5869,7 @@ export function attachParentPortalListeners() {
             store.notify();
           },
           onError: (err) => {
+            handledTerminalCallback = true;
             console.warn('AI Assistant error:', err);
             const errReply = 'I encountered a temporary issue reading the records. Please try again.';
             analyticsChatMessages.push({ role: 'assistant', text: errReply });
@@ -8385,8 +5881,14 @@ export function attachParentPortalListeners() {
           }
         });
       } catch (err) {
+        console.warn('AI Assistant chat error:', err);
+        if (!handledTerminalCallback) {
+          const errReply = 'I encountered a temporary issue reading the records. Please try again.';
+          analyticsChatMessages.push({ role: 'assistant', text: errReply });
+        }
         isAssistantStreaming = false;
         if (streamingBubble) streamingBubble.classList.add('hidden');
+        if (streamingContent) streamingContent.innerHTML = '';
         if (chatSendBtn) chatSendBtn.disabled = false;
         store.notify();
       }
@@ -8432,7 +5934,7 @@ export function attachParentPortalListeners() {
         setTimeout(() => {
           const target = document.querySelector(`[data-approve-id="${id}"]`)?.closest('.card-shadow') || document.querySelector(`[data-approve-id="${id}"]`);
           if (target) {
-            target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            target.scrollIntoView({ behavior: getScrollBehavior(), block: 'center' });
             target.classList.add('ring-4', 'ring-primary', 'bg-primary/20', 'animate-pulse');
             setTimeout(() => target.classList.remove('ring-4', 'ring-primary', 'bg-primary/20', 'animate-pulse'), 3000);
           }
@@ -8443,17 +5945,17 @@ export function attachParentPortalListeners() {
       if (type === 'habit' || type === 'task') {
         const inTable = document.querySelector(`[data-log-task-id="${id}"]`) || document.querySelector(`[data-log-id="${id}"]`);
         if (inTable) {
-          inTable.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          inTable.scrollIntoView({ behavior: getScrollBehavior(), block: 'center' });
           inTable.classList.add('ring-4', 'ring-primary', 'bg-primary/20', 'animate-pulse');
           setTimeout(() => inTable.classList.remove('ring-4', 'ring-primary', 'bg-primary/20', 'animate-pulse'), 3000);
           return;
         }
-        activeAdminTab = 'tasks';
+        setActiveAdminTab('tasks');
         store.notify();
         setTimeout(() => {
           const target = document.querySelector(`[data-task-id="${id}"]`) || document.getElementById(`task-card-${id}`);
           if (target) {
-            target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            target.scrollIntoView({ behavior: getScrollBehavior(), block: 'center' });
             target.classList.add('ring-4', 'ring-primary', 'bg-primary/20', 'animate-pulse');
             setTimeout(() => target.classList.remove('ring-4', 'ring-primary', 'bg-primary/20', 'animate-pulse'), 3000);
           }
@@ -8464,7 +5966,7 @@ export function attachParentPortalListeners() {
       if (type === 'log') {
         const inTable = document.getElementById(`log-row-${id}`) || document.querySelector(`[data-log-id="${id}"]`);
         if (inTable) {
-          inTable.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          inTable.scrollIntoView({ behavior: getScrollBehavior(), block: 'center' });
           inTable.classList.add('ring-4', 'ring-primary', 'bg-primary/20', 'animate-pulse');
           setTimeout(() => inTable.classList.remove('ring-4', 'ring-primary', 'bg-primary/20', 'animate-pulse'), 3000);
         }
@@ -8472,29 +5974,55 @@ export function attachParentPortalListeners() {
     });
   });
 
-  // REX COMPANION PARENTAL CONTROLS LISTENERS (Settings Tab)
-
-  // Restricted Topics save like every other Rex rule: on Enter or when the box
-  // loses focus, then reach the server copy of the rules on their own.
-  const restrictedTopicsInput = document.getElementById('admin-restricted-topics-input');
-  if (restrictedTopicsInput) {
-    restrictedTopicsInput.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') { e.preventDefault(); restrictedTopicsInput.blur(); }
-    });
-    restrictedTopicsInput.addEventListener('change', () => {
-      if (saveRestrictedTopics(restrictedTopicsInput.value)) {
-        Sound.click();
-        scheduleRexRulesSync();
-      }
+  // REX COMPANION PARENTAL CONTROLS LISTENERS (Settings & Screen Time Bedtime Card)
+  if (activeAdminTab === 'screentime') {
+    document.querySelectorAll('.companion-bedtime-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const hour = parseInt(btn.getAttribute('data-companion-bedtime'), 10);
+        if (!isNaN(hour)) {
+          Sound.click();
+          store.updateParentSettings({ bedtimeHour: hour });
+          scheduleRexRulesSync();
+        }
+      });
     });
   }
+
+  // UNIFIED HOUSEHOLD BLOCKED TOPICS CHIP EDITOR (Safety & Screen Time -> Safety, Rex & Troubleshooting)
+  const addBlockedTopicFromInput = () => {
+    const input = document.getElementById('admin-restricted-topics-input') || document.getElementById('blocked-topics-input');
+    const raw = input?.value || '';
+    const parts = raw.split(',').map((t) => cleanTopic(t)).filter(Boolean);
+    if (!parts.length) return;
+    parts.forEach((topic) => store.addBlockedTopic(topic));
+    if (input) input.value = '';
+    Sound.click();
+    scheduleRexRulesSync();
+  };
+  document.getElementById('blocked-topics-add')?.addEventListener('click', addBlockedTopicFromInput);
+  (document.getElementById('admin-restricted-topics-input') || document.getElementById('blocked-topics-input'))?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      addBlockedTopicFromInput();
+    }
+  });
+  document.querySelectorAll('[data-remove-blocked-topic]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const topic = btn.getAttribute('data-remove-blocked-topic');
+      if (!topic) return;
+      store.removeBlockedTopic(topic);
+      Sound.click();
+      scheduleRexRulesSync();
+    });
+  });
 
 }
 
 /**
  * Two-tap confirmation for destructive buttons (no browser dialogs). The
  * first tap arms the button and changes its label; a second tap within
- * `windowMs` runs the action. The button disarms itself after the window.
+ * the household-scaled window runs the action. Supports inline Cancel,
+ * Escape to disarm, Extended (10x), and Off (stays armed until confirmed/canceled).
  */
 export function attachTwoTapConfirm(btn, action, { windowMs = 4000, armedLabel = 'Tap again to confirm', armedHtml = null, armedTitle = null } = {}) {
   if (!btn) return;
@@ -8505,17 +6033,89 @@ export function attachTwoTapConfirm(btn, action, { windowMs = 4000, armedLabel =
   const originalHtml = armedHtml ? btn.innerHTML : null;
   const originalTitle = btn.getAttribute ? btn.getAttribute('title') : null;
   let timer = null;
+  let cancelBtn = null;
+  let escapeHandler = null;
+
   const setArmedView = (armed) => {
     if (labelEl) labelEl.textContent = armed ? armedLabel : originalLabel;
     else btn.innerHTML = armed ? armedHtml : originalHtml;
     if (armedTitle && btn.setAttribute) btn.setAttribute('title', armed ? armedTitle : (originalTitle || ''));
   };
-  const disarm = () => {
-    if (timer) clearTimeout(timer);
-    timer = null;
+
+  const removeCancelControl = () => {
+    if (cancelBtn) {
+      const cancelParent = cancelBtn.parentNode || cancelBtn.parentElement;
+      if (typeof cancelBtn.remove === 'function') {
+        cancelBtn.remove();
+      } else if (cancelParent && typeof cancelParent.removeChild === 'function') {
+        cancelParent.removeChild(cancelBtn);
+      }
+      cancelBtn = null;
+    }
+    if (escapeHandler) {
+      if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+        document.removeEventListener('keydown', escapeHandler);
+      }
+      if (typeof btn.removeEventListener === 'function') {
+        btn.removeEventListener('keydown', escapeHandler);
+      }
+      escapeHandler = null;
+    }
+  };
+
+  const disarm = ({ canceled = false } = {}) => {
+    if (timer) {
+      timer.cancel();
+      timer = null;
+    }
+    removeCancelControl();
     delete btn.dataset.confirmArmed;
     setArmedView(false);
+    if (canceled) {
+      announceStatus('Confirmation canceled.', { politeness: 'polite' });
+      if (typeof btn.focus === 'function') btn.focus();
+    }
   };
+
+  const mountCancelControl = () => {
+    removeCancelControl();
+    escapeHandler = (e) => {
+      if (e && e.key === 'Escape' && btn.dataset.confirmArmed === '1') {
+        if (typeof e.preventDefault === 'function') e.preventDefault();
+        if (typeof e.stopPropagation === 'function') e.stopPropagation();
+        disarm({ canceled: true });
+      }
+    };
+    if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+      document.addEventListener('keydown', escapeHandler);
+    }
+    if (typeof btn.addEventListener === 'function') {
+      btn.addEventListener('keydown', escapeHandler);
+    }
+
+    const parent = btn.parentNode || btn.parentElement;
+    if (typeof document !== 'undefined' && typeof document.createElement === 'function' && parent) {
+      cancelBtn = document.createElement('button');
+      cancelBtn.type = 'button';
+      cancelBtn.setAttribute('data-confirm-cancel', '1');
+      cancelBtn.setAttribute('aria-label', 'Cancel confirmation');
+      cancelBtn.className = 'inline-flex items-center justify-center min-h-[44px] min-w-[44px] px-3 py-1.5 rounded-xl bg-surface-container-highest hover:bg-surface-bright text-on-surface border border-outline-variant font-headline text-xs font-black focus-visible:ring-2 focus-visible:ring-tertiary cursor-pointer';
+      cancelBtn.textContent = 'Cancel';
+      cancelBtn.addEventListener('click', (e) => {
+        if (typeof e.preventDefault === 'function') e.preventDefault();
+        if (typeof e.stopPropagation === 'function') e.stopPropagation();
+        disarm({ canceled: true });
+      });
+      if (typeof btn.insertAdjacentElement === 'function') {
+        btn.insertAdjacentElement('afterend', cancelBtn);
+      } else if (typeof parent.insertBefore === 'function') {
+        parent.insertBefore(cancelBtn, btn.nextSibling || null);
+      } else if (typeof parent.appendChild === 'function') {
+        parent.appendChild(cancelBtn);
+      }
+    }
+  };
+
   btn.addEventListener('click', () => {
     if (btn.dataset.confirmArmed === '1') {
       disarm();
@@ -8524,26 +6124,27 @@ export function attachTwoTapConfirm(btn, action, { windowMs = 4000, armedLabel =
     }
     btn.dataset.confirmArmed = '1';
     setArmedView(true);
-    timer = setTimeout(disarm, windowMs);
+    mountCancelControl();
+    announceStatus('Action armed. Activate again to confirm, or press Cancel or Escape.', { politeness: 'polite' });
+
+    const timerMode = store.getTimerMode?.() || store.getParentSetting?.('timerMode') || 'standard';
+    timer = createAdjustableTimer({
+      durationMs: windowMs,
+      timerMode,
+      warnAtMs: 0,
+      onExpire: () => disarm()
+    });
+    timer.start();
   });
 }
 
-// Comma-separated topics -> unique, lower-case list (at most 30). Saves only
-// when the list changed, unless force is set. Returns true when it saved.
+// Comma-separated topics -> unique, lower-case list (at most 30).
 export function parseRestrictedTopics(raw) {
   return Array.from(new Set(String(raw || '')
     .split(',')
     .map((t) => t.trim().toLowerCase())
     .filter(Boolean)))
     .slice(0, 30);
-}
-
-function saveRestrictedTopics(raw, { force = false } = {}) {
-  const topics = parseRestrictedTopics(raw);
-  const current = store.getState().parentSettings?.restrictedTopics || [];
-  if (!force && JSON.stringify(topics) === JSON.stringify(current)) return false;
-  store.updateParentSettings({ restrictedTopics: topics });
-  return true;
 }
 
 // Kept importable from here for older tests.

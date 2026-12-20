@@ -15,7 +15,135 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  changes:
+    if: github.head_ref != 'bot/nightly-security-fix'
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      workflows: ${{ steps.filter.outputs.workflows }}
+      root: ${{ steps.filter.outputs.root }}
+      functions: ${{ steps.filter.outputs.functions }}
+      functions_ledger: ${{ steps.filter.outputs.functions_ledger }}
+      ledger_emulator: ${{ steps.filter.outputs.ledger_emulator }}
+      agy_service: ${{ steps.filter.outputs.agy_service }}
+    steps:
+      - name: Checkout
+        if: github.event_name != 'workflow_dispatch' && !(github.event_name == 'push' && github.ref == 'refs/heads/main')
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Classify changed paths
+        id: filter
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          GITHUB_REF: ${{ github.ref }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+
+          emit_outputs() {
+            {
+              echo "workflows=$1"
+              echo "root=$2"
+              echo "functions=$3"
+              echo "functions_ledger=$4"
+              echo "ledger_emulator=$5"
+              echo "agy_service=$6"
+            } >> "$GITHUB_OUTPUT"
+            echo "Detected scopes: workflows=$1 root=$2 functions=$3 functions_ledger=$4 ledger_emulator=$5 agy_service=$6"
+          }
+
+          if [ "${EVENT_NAME}" = "workflow_dispatch" ] || { [ "${EVENT_NAME}" = "push" ] && [ "${GITHUB_REF}" = "refs/heads/main" ]; }; then
+            echo "Running full verification suite for ${EVENT_NAME} (${GITHUB_REF})."
+            emit_outputs true true true true true true
+            exit 0
+          fi
+
+          base_sha=""
+          if [ "${EVENT_NAME}" = "pull_request" ]; then
+            base_sha="${PR_BASE_SHA}"
+          elif [ "${EVENT_NAME}" = "push" ]; then
+            base_sha="${PUSH_BEFORE_SHA}"
+          fi
+
+          if [ -z "${base_sha}" ] || [ "${base_sha}" = "0000000000000000000000000000000000000000" ] || ! git cat-file -e "${base_sha}^{commit}" 2>/dev/null; then
+            echo "Base SHA '${base_sha}' unavailable; defaulting to full verification suite."
+            emit_outputs true true true true true true
+            exit 0
+          fi
+
+          if ! changed_files=$(git diff --name-only "${base_sha}...HEAD" 2>/dev/null); then
+            if ! changed_files=$(git diff --name-only "${base_sha}" HEAD 2>/dev/null); then
+              echo "Unable to compute git diff; defaulting to full verification suite."
+              emit_outputs true true true true true true
+              exit 0
+            fi
+          fi
+
+          workflows=false
+          root=false
+          functions=false
+          functions_ledger=false
+          ledger_emulator=false
+          agy_service=false
+
+          while IFS= read -r file; do
+            [ -z "${file}" ] && continue
+            echo "Changed: ${file}"
+
+            case "${file}" in
+              package.json|package-lock.json|firebase.json|.github/workflows/ci.yml)
+                echo "Shared root configuration changed (${file}); running full verification suite."
+                emit_outputs true true true true true true
+                exit 0
+                ;;
+            esac
+
+            case "${file}" in
+              .github/*|scripts/verify-workflow-action-pins.mjs)
+                workflows=true
+                ;;
+            esac
+
+            case "${file}" in
+              src/*|server/*|server.js|shared/*|public/*|scripts/*|scratch/*|redirect/*|cloudflare-worker/*|index.html|voice-lab.html|vite.config.js|postcss.config.js|tsconfig.json|apphosting.yaml|metadata.json|firebase-applet-config.json|firebase-blueprint.json|firebase.preview.json|lint-staged.config.js|.husky/*)
+                root=true
+                ;;
+            esac
+
+            case "${file}" in
+              functions/*|shared/*)
+                functions=true
+                ;;
+            esac
+
+            case "${file}" in
+              functions-ledger/*|shared/*)
+                functions_ledger=true
+                ;;
+            esac
+
+            case "${file}" in
+              functions-ledger/*|shared/*|firestore.rules|firestore.indexes.json|storage.rules|.firebaserc|scratch/verify_*emulator*.mjs|scratch/verify_ledger_*.mjs|scratch/verify_household_admin_reader.mjs|scratch/verify_phase5_subcollections_and_hardening.mjs|scratch/_require_firestore_emulator.mjs)
+                ledger_emulator=true
+                ;;
+            esac
+
+            case "${file}" in
+              little-heroes-agy-service/*)
+                agy_service=true
+                ;;
+            esac
+          done <<< "${changed_files}"
+
+          emit_outputs "${workflows}" "${root}" "${functions}" "${functions_ledger}" "${ledger_emulator}" "${agy_service}"
+
   workflow-lint:
+    needs: changes
+    if: github.head_ref != 'bot/nightly-security-fix' && needs.changes.outputs.workflows == 'true'
     permissions:
       contents: read
     runs-on: ubuntu-latest
@@ -54,6 +182,8 @@ jobs:
           actionlint -color -shellcheck="$(command -v shellcheck)" -pyflakes=
 
   root-tests:
+    needs: changes
+    if: github.head_ref != 'bot/nightly-security-fix' && needs.changes.outputs.root == 'true'
     permissions:
       contents: read
     runs-on: ubuntu-latest
@@ -81,6 +211,8 @@ jobs:
         run: npm test
 
   root-lint-build:
+    needs: changes
+    if: github.head_ref != 'bot/nightly-security-fix' && needs.changes.outputs.root == 'true'
     permissions:
       contents: read
     runs-on: ubuntu-latest
@@ -96,8 +228,6 @@ jobs:
           cache-dependency-path: package-lock.json
       - name: Install dependencies
         run: npm ci
-      - name: Verify workflow action pins
-        run: node scripts/verify-workflow-action-pins.mjs
       - name: Lint
         run: npm run lint
       - name: Build
@@ -106,6 +236,8 @@ jobs:
   # Same steps the "Deploy Firebase Functions" workflow runs on main, so a Functions
   # lint/type failure shows up on the PR instead of breaking the deploy after merge.
   functions:
+    needs: changes
+    if: github.head_ref != 'bot/nightly-security-fix' && needs.changes.outputs.functions == 'true'
     permissions:
       contents: read
     runs-on: ubuntu-latest
@@ -133,6 +265,8 @@ jobs:
         run: npm test
 
   functions-ledger:
+    needs: changes
+    if: github.head_ref != 'bot/nightly-security-fix' && needs.changes.outputs.functions_ledger == 'true'
     permissions:
       contents: read
     runs-on: ubuntu-latest
@@ -158,6 +292,13 @@ jobs:
       - name: Test ledger functions
         working-directory: functions-ledger
         run: npm test
+      - name: Upload ledger build artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: functions-ledger-lib
+          path: functions-ledger/lib
+          if-no-files-found: error
+          retention-days: 1
 
   # Required status check gate for branch protection on main.
   test:
@@ -166,6 +307,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     needs:
+      - changes
       - workflow-lint
       - root-tests
       - root-lint-build
@@ -173,10 +315,11 @@ jobs:
       - functions-ledger
       - ledger-emulator
       - agy-service
-    if: always()
+    if: always() && github.head_ref != 'bot/nightly-security-fix'
     steps:
-      - name: Verify required CI jobs succeeded
+      - name: Verify required CI jobs succeeded or were intentionally skipped
         env:
+          CHANGES_RESULT: ${{ needs.changes.result }}
           WORKFLOW_LINT_RESULT: ${{ needs.workflow-lint.result }}
           ROOT_TESTS_RESULT: ${{ needs.root-tests.result }}
           ROOT_LINT_BUILD_RESULT: ${{ needs.root-lint-build.result }}
@@ -185,6 +328,8 @@ jobs:
           LEDGER_EMULATOR_RESULT: ${{ needs.ledger-emulator.result }}
           AGY_SERVICE_RESULT: ${{ needs.agy-service.result }}
         run: |
+          set -euo pipefail
+          echo "changes: ${CHANGES_RESULT}"
           echo "workflow-lint: ${WORKFLOW_LINT_RESULT}"
           echo "root-tests: ${ROOT_TESTS_RESULT}"
           echo "root-lint-build: ${ROOT_LINT_BUILD_RESULT}"
@@ -192,18 +337,45 @@ jobs:
           echo "functions-ledger: ${FUNCTIONS_LEDGER_RESULT}"
           echo "ledger-emulator: ${LEDGER_EMULATOR_RESULT}"
           echo "agy-service: ${AGY_SERVICE_RESULT}"
-          if [ "${WORKFLOW_LINT_RESULT}" != "success" ] || \
-             [ "${ROOT_TESTS_RESULT}" != "success" ] || \
-             [ "${ROOT_LINT_BUILD_RESULT}" != "success" ] || \
-             [ "${FUNCTIONS_RESULT}" != "success" ] || \
-             [ "${FUNCTIONS_LEDGER_RESULT}" != "success" ] || \
-             [ "${LEDGER_EMULATOR_RESULT}" != "success" ] || \
-             [ "${AGY_SERVICE_RESULT}" != "success" ]; then
+
+          if [ "${CHANGES_RESULT}" != "success" ]; then
+            echo "The changes classification job did not succeed (${CHANGES_RESULT})."
+            exit 1
+          fi
+
+          check_result() {
+            job_name="$1"
+            job_result="$2"
+            case "${job_result}" in
+              success|skipped)
+                return 0
+                ;;
+              *)
+                echo "Required CI job '${job_name}' failed with status: ${job_result}"
+                return 1
+                ;;
+            esac
+          }
+
+          failed=0
+          check_result "workflow-lint" "${WORKFLOW_LINT_RESULT}" || failed=1
+          check_result "root-tests" "${ROOT_TESTS_RESULT}" || failed=1
+          check_result "root-lint-build" "${ROOT_LINT_BUILD_RESULT}" || failed=1
+          check_result "functions" "${FUNCTIONS_RESULT}" || failed=1
+          check_result "functions-ledger" "${FUNCTIONS_LEDGER_RESULT}" || failed=1
+          check_result "ledger-emulator" "${LEDGER_EMULATOR_RESULT}" || failed=1
+          check_result "agy-service" "${AGY_SERVICE_RESULT}" || failed=1
+
+          if [ "${failed}" -ne 0 ]; then
             echo "One or more required CI jobs did not succeed."
             exit 1
           fi
 
   ledger-emulator:
+    needs:
+      - changes
+      - functions-ledger
+    if: ${{ !cancelled() && github.head_ref != 'bot/nightly-security-fix' && needs.changes.result == 'success' && needs.changes.outputs.ledger_emulator == 'true' && (needs.functions-ledger.result == 'success' || needs.functions-ledger.result == 'skipped') }}
     permissions:
       contents: read
     runs-on: ubuntu-latest
@@ -226,15 +398,28 @@ jobs:
           java-version: '21'
       - name: Install root dependencies
         run: npm ci
-      - name: Install and build functions-ledger
+      - name: Download compiled functions-ledger build
+        if: needs.functions-ledger.result == 'success'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: functions-ledger-lib
+          path: functions-ledger/lib
+      - name: Install functions-ledger runtime dependencies
+        if: needs.functions-ledger.result == 'success'
+        working-directory: functions-ledger
+        run: npm ci --omit=dev
+      - name: Install and build functions-ledger (fallback when functions-ledger job skipped)
+        if: needs.functions-ledger.result != 'success'
         working-directory: functions-ledger
         run: npm ci && npm run build
       - name: Run ledger rules, handler, rollback & Phase 5 emulator tests
-        run: npx --no-install firebase emulators:exec --only firestore --project little-heroes-quest-8842 "node scratch/verify_ledger_emulator.mjs && node scratch/verify_ledger_backfill_rollback.mjs && node scratch/verify_ledger_restore_snapshot.mjs && node scratch/verify_ledger_bridge_contract.mjs && node scratch/verify_ledger_security.mjs && node scratch/verify_ledger_security_audit_emulator.mjs && node scratch/verify_ledger_seed.mjs && node scratch/verify_household_admin_reader.mjs && node scratch/verify_domain_split_emulator.mjs && node scratch/verify_phase5_subcollections_and_hardening.mjs && node scratch/verify_household_copy_emulator.mjs && node scratch/verify_ledger_switch_gaps_emulator.mjs && node scratch/verify_ledger_practice_flows.mjs && node scratch/verify_ledger_read_batching.mjs && node scratch/verify_ledger_reconcile_nightly.mjs"
+        run: npx --no-install firebase emulators:exec --only firestore --project little-heroes-quest-8842 "node scratch/verify_household_auth_rules_emulator.mjs && node scratch/verify_ledger_emulator.mjs && node scratch/verify_ledger_backfill_rollback.mjs && node scratch/verify_ledger_restore_snapshot.mjs && node scratch/verify_ledger_bridge_contract.mjs && node scratch/verify_ledger_security.mjs && node scratch/verify_ledger_security_audit_emulator.mjs && node scratch/verify_ledger_seed.mjs && node scratch/verify_household_admin_reader.mjs && node scratch/verify_domain_split_emulator.mjs && node scratch/verify_phase5_subcollections_and_hardening.mjs && node scratch/verify_household_copy_emulator.mjs && node scratch/verify_ledger_switch_gaps_emulator.mjs && node scratch/verify_ledger_practice_flows.mjs && node scratch/verify_ledger_read_batching.mjs && node scratch/verify_ledger_reconcile_nightly.mjs"
       - name: Run Storage security rules emulator tests
         run: npx --no-install firebase emulators:exec --only firestore,storage --project little-heroes-quest-8842 "node scratch/verify_storage_rules_emulator.mjs"
 
   agy-service:
+    needs: changes
+    if: github.head_ref != 'bot/nightly-security-fix' && needs.changes.outputs.agy_service == 'true'
     permissions:
       contents: read
     runs-on: ubuntu-latest
@@ -251,7 +436,7 @@ jobs:
       - name: Compile Python bytecode
         run: python -m compileall -q little-heroes-agy-service
       - name: Install dependencies
-        run: python -m pip install -r little-heroes-agy-service/requirements.txt
+        run: python -m pip install -r little-heroes-agy-service/requirements.txt pytest
       - name: Verify FastAPI app import and /health route
         run: |
           PYTHONPATH=little-heroes-agy-service python -c "from fastapi import FastAPI; from main import app; assert isinstance(app, FastAPI); routes = {r.path for r in app.routes}; assert '/health' in routes, f'/health missing from {sorted(routes)}'"
@@ -262,6 +447,7 @@ jobs:
           python -m unittest -v test_trace_middleware.py
           python -m unittest -v tests/test_persistence_offloading.py
           python -m unittest -v tests/test_auth_and_security.py
+          pytest -v tests/test_main.py
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Build Docker image

@@ -11,9 +11,12 @@ import { store } from '../state/store.js';
 import { Sound } from '../audio/sfx.js';
 import { celebrateItem } from '../services/rewardCelebration.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
+import { formatItemCategory } from '../utils/userCopy.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
+import { safeSplineEmbedUrl } from '../utils/safeSplineUrl.js';
 import { realModelUrl } from '../utils/itemModel.js';
 import { speakCompanion } from '../services/voiceService.js';
+import { buildLabelInName } from '../utils/ariaControls.js';
 import { modalDialogAttrs } from '../utils/modalDialogA11y.js';
 
 const ALLOWED_GIFT_CRATE_CATEGORIES = new Set(['gear', 'furniture', 'toy', 'boss']);
@@ -26,7 +29,7 @@ function normalizeGiftCrateCategory(rawCategory) {
 
 export function renderGiftCrateWidget() {
   const state = store.getState();
-  if (state.activeView === 'parent_portal') return ''; // the parent's screen never shows a kid's surprise
+  if (state.activeView === 'parent_portal' || state.activeView === 'parent_studio') return ''; // the parent's screen never shows a kid's surprise
   const currentHeroId = state.selectedHero?.id || 'hero_1';
   const crates = store.getGiftCratesForHero(currentHeroId);
 
@@ -34,24 +37,25 @@ export function renderGiftCrateWidget() {
 
   const activeCrate = crates[0];
   const item = activeCrate.item || {};
+  const displayItemName = item.name || 'New Hero Creation!';
 
   return `
     <button type="button" id="floating-gift-crate-banner" 
       class="btn-reset fixed bottom-20 left-4 sm:bottom-24 sm:left-6 z-50 animate-bounce cursor-pointer group"
-      aria-label="Open surprise gift: ${escapeHtml(item.name) || 'New Hero Creation'}"
+      aria-label="${escapeHtml(buildLabelInName(`Surprise Gift! ${displayItemName}`, 'Open'))}"
       data-gift-crate-action="open"
       data-crate-id="${escapeHtml(activeCrate.id)}">
       <div class="bg-linear-to-r from-amber-500 via-yellow-400 to-orange-500 p-1 rounded-2xl shadow-2xl shadow-amber-500/50 flex items-center gap-3 pr-4 pl-3 py-2 border-2 border-white/80 hover:scale-105 transition-transform">
-        <div class="w-12 h-12 bg-white/20 rounded-xl flex items-center justify-center text-3xl animate-pulse">
+        <div class="w-12 h-12 bg-white/20 rounded-xl flex items-center justify-center text-3xl animate-pulse" aria-hidden="true">
           🎁
         </div>
         <div class="text-left">
           <div class="text-[10px] uppercase font-black tracking-wider text-amber-950 flex items-center gap-1">
-            <span class="inline-block w-2 h-2 rounded-full bg-red-600 animate-ping"></span>
+            <span class="inline-block w-2 h-2 rounded-full bg-red-600 animate-ping" aria-hidden="true"></span>
             Surprise Gift!
           </div>
           <div class="text-xs font-bold text-amber-950 truncate max-w-[130px]">
-            ${escapeHtml(item.name) || 'New Hero Creation!'}
+            ${escapeHtml(displayItemName)}
           </div>
         </div>
       </div>
@@ -68,9 +72,11 @@ export function renderGiftCrateModal() {
   if (!crate) return '';
   const currentHeroId = state.selectedHero?.id || 'hero_1';
   const forThisKid = !crate.targetChildProfile || crate.targetChildProfile === 'all' || crate.targetChildProfile === currentHeroId;
-  if (state.activeView === 'parent_portal' || !forThisKid) return '';
+  if (state.activeView === 'parent_portal' || state.activeView === 'parent_studio' || !forThisKid) return '';
 
   const item = crate.item || {};
+  const splineEmbedUrl = safeSplineEmbedUrl(item.splineUrl);
+  const iframeTitle = item.name ? `${item.name} 3D Preview` : '3D Gift Preview';
   const isOpened = store.isGiftCrateOpenFor(crate, currentHeroId);
   const safeCategory = normalizeGiftCrateCategory(item.category || crate.category);
   const safeRefillTarget = typeof item.statRefillTarget === 'string' && item.statRefillTarget.trim()
@@ -98,13 +104,12 @@ export function renderGiftCrateModal() {
         <div class="absolute -top-24 -left-24 w-72 h-72 bg-amber-500/20 rounded-full blur-3xl pointer-events-none"></div>
         <div class="absolute -bottom-24 -right-24 w-72 h-72 bg-purple-500/20 rounded-full blur-3xl pointer-events-none"></div>
 
-        <!-- Close button if opened -->
-        ${isOpened ? `
-          <button id="gift-crate-close-btn" type="button" data-gift-crate-action="close" aria-label="Close Gift Crate"
-            class="absolute top-4 right-4 w-11 h-11 min-w-[44px] min-h-[44px] rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center text-lg active:scale-95 transition-colors" title="Close Gift Crate">
-            <span aria-hidden="true">✕</span>
-          </button>
-        ` : ''}
+        <!-- Close button (always visible for both unopened and opened crates) -->
+        <button id="gift-crate-close-btn" type="button" data-gift-crate-action="close"
+          aria-label="Close gift crate"
+          class="absolute top-4 right-4 z-10 w-11 h-11 min-w-[44px] min-h-[44px] rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center text-lg active:scale-95 transition-colors cursor-pointer" title="Close Gift Crate">
+          <span aria-hidden="true">✕</span>
+        </button>
 
         <!-- Header -->
         <div class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-linear-to-r ${categoryColor} text-white text-xs font-bold uppercase tracking-wider mb-3 shadow-lg">
@@ -114,9 +119,9 @@ export function renderGiftCrateModal() {
         ${!isOpened ? `
           <!-- UNOPENED CRATE STATE -->
           <div class="py-6 flex flex-col items-center">
-            <button type="button" class="btn-reset relative cursor-pointer group" aria-label="Tap to open surprise gift box" data-gift-crate-action="unbox" data-crate-id="${escapeHtml(crate.id)}">
+            <button type="button" class="btn-reset relative cursor-pointer group" aria-label="${escapeHtml(buildLabelInName('TAP ME!', 'Open surprise gift box'))}" data-gift-crate-action="unbox" data-crate-id="${escapeHtml(crate.id)}">
               <!-- Golden Chest -->
-              <div class="w-40 h-40 bg-linear-to-tr from-amber-600 via-yellow-400 to-amber-500 rounded-3xl border-4 border-yellow-200 shadow-2xl flex items-center justify-center text-7xl shadow-amber-500/50 transform group-hover:scale-105 group-hover:rotate-1 transition-all duration-300 animate-pulse">
+              <div class="w-40 h-40 bg-linear-to-tr from-amber-600 via-yellow-400 to-amber-500 rounded-3xl border-4 border-yellow-200 shadow-2xl flex items-center justify-center text-7xl shadow-amber-500/50 transform group-hover:scale-105 group-hover:rotate-1 transition-all duration-300 animate-pulse" aria-hidden="true">
                 🎁
               </div>
               <div class="absolute -top-2 -right-2 badge-accent-alert text-xs font-black px-2 py-0.5 rounded-full shadow-md animate-bounce">
@@ -158,8 +163,8 @@ export function renderGiftCrateModal() {
                     📱 View in Room
                   </button>
                 </model-viewer>
-              ` : item.splineUrl ? `
-                <iframe src="${escapeHtml(safeImageUrl(item.splineUrl))}" frameborder="0" width="100%" height="100%" class="rounded-xl"></iframe>
+              ` : splineEmbedUrl ? `
+                <iframe src="${escapeHtml(splineEmbedUrl)}" title="${escapeHtml(iframeTitle)}" sandbox="allow-scripts" referrerpolicy="no-referrer" frameborder="0" width="100%" height="100%" class="rounded-xl"></iframe>
               ` : `
                 ${safeImageUrl(item.image || '')
                   ? `<img src="${escapeHtml(safeImageUrl(item.image))}" alt="${escapeHtml(item.name || '')}" class="max-h-full max-w-full object-contain animate-bounce" />`
@@ -218,7 +223,7 @@ export function renderGiftCrateModal() {
               data-gift-crate-action="claim"
               data-crate-category="${escapeHtml(safeCategory)}"
               class="w-full py-3.5 px-6 min-h-[50px] rounded-2xl bg-linear-to-r from-emerald-400 to-green-500 text-slate-950 font-black text-sm shadow-xl shadow-green-500/20 hover:scale-[1.02] active:scale-95 transition-all flex items-center justify-center gap-2">
-              <span>🚀 Use My New 3D ${escapeHtml(safeCategory.toUpperCase())}!</span>
+              <span>🚀 Use My New ${escapeHtml(formatItemCategory(safeCategory))}!</span>
             </button>
           </div>
         `}
@@ -247,6 +252,18 @@ export function attachGiftCrateListeners() {
     store.state.activeUnboxingCrateId = null;
     store.notify();
   };
+
+  if (typeof document !== 'undefined') {
+    const backdrop = document.getElementById('gift-crate-modal-backdrop');
+    if (backdrop && !backdrop._giftCrateBound) {
+      backdrop._giftCrateBound = true;
+      backdrop.addEventListener('click', (e) => {
+        if (e.target === backdrop) {
+          window.closeGiftCrateModal?.();
+        }
+      });
+    }
+  }
 
   window.unboxGiftCrate = (crateId) => {
     const crate = (store.state.pendingGiftCrates || []).find(c => c.id === crateId);

@@ -1,8 +1,28 @@
 // Registers the vite-plugin-pwa (Workbox) service worker that replaced the
-// hand-maintained public/sw.js. `registerType: 'autoUpdate'` in vite.config.js
-// means a new deploy installs in the background, takes over with skipWaiting +
-// clientsClaim, and the page reloads itself once onto the new build.
+// hand-maintained public/sw.js. `registerType: 'prompt'` in vite.config.js
+// means a new deploy installs in the background and waits until the user
+// confirms via the non-blocking "Update ready" prompt before activating.
 import { registerSW } from 'virtual:pwa-register';
+import {
+  setPwaUpdateHandler,
+  notifyUpdateReady,
+  getPwaUpdateState,
+  isPwaUpdatePromptVisible,
+  subscribePwaUpdate,
+  applyPendingUpdate,
+  dismissPendingUpdate
+} from './pwaUpdateState.js';
+import { reportError } from '../services/telemetryService.js';
+import { queueRumEvent } from '../utils/rumQueue.js';
+
+export {
+  getPwaUpdateState,
+  isPwaUpdatePromptVisible,
+  subscribePwaUpdate,
+  notifyUpdateReady,
+  applyPendingUpdate,
+  dismissPendingUpdate
+};
 
 // Caches made by the old hand-written worker were named "little-heroes-<version>".
 // Workbox only cleans up its own precaches, so remove the legacy ones once.
@@ -17,6 +37,18 @@ async function deleteLegacyCaches() {
 }
 
 let registrationScheduled = false;
+let installListenersWired = false;
+
+function wireInstallLifecycleTelemetry() {
+  if (installListenersWired || typeof window === 'undefined' || typeof window.addEventListener !== 'function') return;
+  installListenersWired = true;
+  window.addEventListener('beforeinstallprompt', () => {
+    queueRumEvent('pwa_install_prompt');
+  });
+  window.addEventListener('appinstalled', () => {
+    queueRumEvent('pwa_installed', { outcome: 'success' });
+  });
+}
 
 function scheduleOnIdle(fn) {
   if (typeof window.requestIdleCallback === 'function') {
@@ -27,27 +59,49 @@ function scheduleOnIdle(fn) {
 }
 
 export function registerServiceWorker() {
-  if (typeof window === 'undefined' || !('serviceWorker' in navigator)) return;
+  if (typeof window === 'undefined') return;
+  wireInstallLifecycleTelemetry();
+  if (!('serviceWorker' in navigator)) return;
   if (registrationScheduled) return;
   registrationScheduled = true;
 
   const start = () => {
     deleteLegacyCaches();
-    registerSW({
+    let updateSW = null;
+    updateSW = registerSW({
       immediate: true,
+      onNeedRefresh() {
+        console.log('[PWA] New version ready; waiting for user confirmation.');
+        queueRumEvent('sw_update_found');
+        notifyUpdateReady(updateSW);
+      },
       onOfflineReady() {
         console.log('[PWA] Ready to work offline.');
+        queueRumEvent('sw_offline_ready', { outcome: 'success' });
       },
       onRegisteredSW(swUrl, registration) {
         // Check for a fresh build every hour while the app stays open on a tablet.
         if (registration) {
-          setInterval(() => registration.update().catch(() => {}), 60 * 60 * 1000);
+          if (typeof registration.addEventListener === 'function') {
+            registration.addEventListener('updatefound', () => {
+              queueRumEvent('sw_update_found');
+            });
+          }
+          setInterval(
+            () => {
+              queueRumEvent('sw_update_check');
+              registration.update().catch((err) => reportError(err, { service: 'pwa', op: 'serviceWorker.update' }));
+            },
+            60 * 60 * 1000
+          );
         }
       },
       onRegisterError(err) {
         console.warn('[PWA] Service Worker registration skipped:', err);
+        reportError(err, { service: 'pwa', op: 'serviceWorker.register', severity: 'warning' });
       }
     });
+    setPwaUpdateHandler(updateSW);
   };
 
   if (typeof document !== 'undefined' && document.readyState === 'complete') {

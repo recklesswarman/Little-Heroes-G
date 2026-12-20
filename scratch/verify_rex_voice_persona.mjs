@@ -33,6 +33,7 @@ await check('server Gemini Live allowlist matches the client persona list', asyn
 await check('setRexVoicePersona saves a valid persona and stamps it', async () => {
   const D = makeDevice(makeFS(1), { sync: false });
   D.store.setRexVoicePersona('Charon');
+  D.store.flushPendingLocalSave();
   const ps = D.store.getState().parentSettings;
   expect(ps.rexVoice === 'Charon' && Number(ps.fieldStamps?.rexVoice) > 0, `rexVoice=${ps.rexVoice}`);
   D.store.setRexVoicePersona('<script>');

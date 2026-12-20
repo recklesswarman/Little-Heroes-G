@@ -16,7 +16,14 @@ import { PetSanctuaryCanvas } from '../components/PetSanctuaryCanvas.js';
 import { Sound } from '../audio/sfx.js';
 import { registerActiveCanvas } from '../utils/activeViewCanvasRegistry.js';
 import { preserveScrollPosition } from '../utils/scrollPreserve.js';
+import { renderIcon } from '../utils/icon.js';
+import { buildLabelInName } from '../utils/ariaControls.js';
+import { safeConfetti } from '../utils/safeConfetti.js';
 import { customPetsForHero, isCustomPet } from '../state/customPets.js';
+import {
+  sanitizeAvatarUrl,
+  formatAssignedHabitLabel
+} from '../state/petProfileResolver.js';
 
 let activeCanvasInstance = null;
 let eggCrackTaps = {}; // { [eggId]: tapCount }
@@ -99,7 +106,7 @@ export function renderPetSanctuaryView() {
             class="w-11 h-11 rounded-2xl bg-surface hover:bg-surface-bright text-on-surface flex items-center justify-center border-2 border-surface-container-highest active:scale-95 transition-all shadow-xs"
             aria-label="Back to Hero HQ"
           >
-            <span class="material-symbols-outlined text-xl">arrow_back</span>
+            ${renderIcon('arrow_back', { className: 'text-xl' })}
           </button>
 
           <div class="flex items-center gap-2">
@@ -121,7 +128,7 @@ export function renderPetSanctuaryView() {
         <!-- Center: Pet Training XP Meter (Level 1-25) -->
         <div class="hidden sm:flex items-center gap-3 bg-surface-container-lowest/80 px-4 py-1.5 rounded-2xl border border-surface-container-highest shadow-inner">
           <div class="flex items-center gap-1.5 text-cyan-300">
-            <span class="material-symbols-outlined text-xl animate-pulse text-cyan-400">bolt</span>
+            ${renderIcon('bolt', { className: 'text-xl animate-pulse text-cyan-400' })}
             <span class="font-headline font-black text-sm">XP Lvl.${petLevel}</span>
           </div>
           <div class="w-28 h-3.5 bg-surface-container-high rounded-full overflow-hidden p-0.5 border border-surface-container-highest flex">
@@ -142,7 +149,7 @@ export function renderPetSanctuaryView() {
       <!-- ===================================================================== -->
       <div class="sm:hidden px-4 py-2 bg-surface-container-low border-b border-surface-container-highest flex items-center justify-between text-xs">
         <div class="flex items-center gap-1 text-secondary font-black">
-          <span class="material-symbols-outlined text-base">favorite</span>
+          ${renderIcon('favorite', { className: 'text-base' })}
           <span>Bond Lv.${bondState.level}</span>
         </div>
         <div class="flex-1 mx-3 h-3 bg-surface-container-high rounded-full overflow-hidden border border-surface-container-highest">
@@ -173,14 +180,14 @@ export function renderPetSanctuaryView() {
         <div class="absolute top-4 left-4 z-10 flex flex-col gap-2 pointer-events-none">
           ${isPearly ? `
             <div class="pointer-events-auto px-3 py-1.5 rounded-xl bg-surface-container/90 backdrop-blur-md border-2 border-primary text-primary-fixed font-black text-xs flex items-center gap-1.5 shadow-lg animate-bounce">
-              <span class="material-symbols-outlined text-sm text-primary">hotel_class</span>
+              ${renderIcon('hotel_class', { className: 'text-sm text-primary' })}
               <span>Pearly Gleam ✨ Active!</span>
             </div>
           ` : ''}
 
           <!-- Habit Synergy Tag -->
           <div class="pointer-events-auto px-3 py-1 rounded-xl bg-surface-container/80 backdrop-blur-md border border-surface-container-highest text-on-surface text-[11px] font-bold flex items-center gap-1.5 shadow-sm">
-            <span class="material-symbols-outlined text-xs text-secondary">verified</span>
+            ${renderIcon('verified', { className: 'text-xs text-secondary' })}
             <span>${escapeHtml(activePet.perk || archetype.habitBonus || 'Bravery Boost: +10% Quest XP')}</span>
           </div>
         </div>
@@ -194,7 +201,7 @@ export function renderPetSanctuaryView() {
             title="Whistle to Pet!"
             aria-label="Whistle"
           >
-            <span class="material-symbols-outlined text-xl">sports</span>
+            ${renderIcon('sports', { className: 'text-xl' })}
           </button>
 
           <!-- Belly Tickle Flip -->
@@ -204,7 +211,7 @@ export function renderPetSanctuaryView() {
             title="Tickle Belly Flip!"
             aria-label="Tickle"
           >
-            <span class="material-symbols-outlined text-xl">sentiment_very_satisfied</span>
+            ${renderIcon('sentiment_very_satisfied', { className: 'text-xl' })}
           </button>
         </div>
 
@@ -215,15 +222,17 @@ export function renderPetSanctuaryView() {
           const egg = unhatchedEggs[0];
           const eggTaps = eggCrackTaps[egg.id] || 0;
           const remaining = 3 - eggTaps;
+          const tapsLeftLabel = `${remaining} tap${remaining === 1 ? '' : 's'} left`;
+          const eggVisibleLabel = `Mysterious Magic Egg! Tap to crack & hatch (${tapsLeftLabel})`;
           return `
             <button 
               type="button"
               id="magic-egg-pedestal" 
               class="btn-reset absolute z-20 bottom-8 px-6 py-4 rounded-3xl bg-surface-container/95 backdrop-blur-lg border-2 border-tertiary shadow-2xl flex flex-col items-center gap-2 animate-bounce cursor-pointer active:scale-95 transition-all max-w-xs"
               data-egg-id="${escapeHtml(egg.id)}"
-              aria-label="Crack mysterious magic egg, ${remaining} tap${remaining === 1 ? '' : 's'} left"
+              aria-label="${escapeHtml(buildLabelInName(eggVisibleLabel))}"
             >
-              <div class="relative w-16 h-20 flex items-center justify-center">
+              <div class="relative w-16 h-20 flex items-center justify-center" aria-hidden="true">
                 <span class="text-5xl filter drop-shadow-[0_0_12px_#00d2d3] ${eggTaps > 0 ? 'animate-pulse' : ''}">🥚</span>
                 <span class="absolute inset-0 flex items-center justify-center text-xs font-black text-slate-950">
                   ${eggTaps === 1 ? '⚡' : eggTaps === 2 ? '✨⚡' : ''}
@@ -231,7 +240,7 @@ export function renderPetSanctuaryView() {
               </div>
               <div class="text-center">
                 <span class="font-headline font-black text-sm text-tertiary-fixed block">Mysterious Magic Egg!</span>
-                <span class="text-[11px] font-bold text-on-surface-variant block">Tap to crack & hatch (${remaining} taps left)</span>
+                <span class="text-[11px] font-bold text-on-surface-variant block">Tap to crack &amp; hatch (${tapsLeftLabel})</span>
               </div>
             </button>
           `;
@@ -239,7 +248,7 @@ export function renderPetSanctuaryView() {
 
         <!-- 3D Turntable Touch Prompt -->
         <div class="absolute bottom-2 left-1/2 -translate-x-1/2 z-10 pointer-events-none text-[10px] font-black tracking-wider uppercase text-on-surface-variant/60 bg-surface-container-lowest/60 px-3 py-1 rounded-full border border-surface-container-highest/40 flex items-center gap-1">
-          <span class="material-symbols-outlined text-xs">sync</span>
+          ${renderIcon('sync', { className: 'text-xs' })}
           <span>Drag 360° to Orbit • Tap Head to Pet</span>
         </div>
       </section>
@@ -404,7 +413,7 @@ function renderActiveDrawer(drawer, activePet, archetype, needs, petLevel, petLe
           class="w-11 h-11 rounded-xl bg-surface-container-high hover:bg-surface-bright text-on-surface flex items-center justify-center border border-surface-container-highest active:scale-95 transition-all"
           aria-label="Close drawer"
         >
-          <span class="material-symbols-outlined text-base">close</span>
+          ${renderIcon('close', { className: 'text-base' })}
         </button>
       </div>
 
@@ -499,7 +508,7 @@ function renderBathDrawer(pet, needs) {
       <div class="bg-surface-container-lowest p-4 rounded-2xl border border-surface-container-highest">
         <div class="flex items-center justify-between text-xs font-black text-on-surface mb-1.5">
           <span class="flex items-center gap-1 text-tertiary">
-            <span class="material-symbols-outlined text-sm">soap</span>
+            ${renderIcon('soap', { className: 'text-sm' })}
             <span>Cleanliness Level</span>
           </span>
           <span class="text-tertiary font-black">${needs.hygiene}%</span>
@@ -558,7 +567,7 @@ function renderWardrobeDrawer(pet, equippedGear) {
             } transition-all min-h-[92px]">
               <div class="flex items-center justify-between gap-1">
                 <span class="text-[10px] font-black uppercase tracking-wider text-on-surface-variant flex items-center gap-1">
-                  <span class="material-symbols-outlined text-xs">${cat.icon}</span>
+                  ${renderIcon(cat.icon, { className: 'text-xs' })}
                   <span>${cat.name}</span>
                 </span>
                 ${hasItem ? `
@@ -573,9 +582,9 @@ function renderWardrobeDrawer(pet, equippedGear) {
                   hasItem ? `${halo.bg} border ${halo.border}` : 'bg-surface-container border border-surface-container-highest/60'
                 }">
                   ${hasItem ? `
-                    <span class="material-symbols-outlined text-lg ${halo.text}">${escapeHtml(itemData.icon || cat.icon)}</span>
+                    ${renderIcon(itemData.icon || cat.icon, { className: `text-lg ${halo.text}` })}
                   ` : `
-                    <span class="material-symbols-outlined text-lg text-on-surface-variant/40">add</span>
+                    ${renderIcon('add', { className: 'text-lg text-on-surface-variant/40' })}
                   `}
                 </div>
                 <div class="flex flex-col min-w-0">
@@ -611,7 +620,7 @@ function renderWardrobeDrawer(pet, equippedGear) {
       <!-- Active Gear Buffs Banner -->
       ${buffs.activeBuffLabels.length > 0 ? `
         <div class="p-3 rounded-2xl bg-surface-container-lowest border border-primary/40 flex items-center gap-2">
-          <span class="material-symbols-outlined text-primary text-base">hotel_class</span>
+          ${renderIcon('hotel_class', { className: 'text-primary text-base' })}
           <span class="text-xs font-black text-on-surface">Active Set Bonus:</span>
           <div class="flex flex-wrap gap-1.5">
             ${buffs.activeBuffLabels.map(l => `
@@ -633,7 +642,7 @@ function renderWardrobeDrawer(pet, equippedGear) {
               }"
               data-category="${cat.id}"
             >
-              <span class="material-symbols-outlined text-sm">${cat.icon}</span>
+              ${renderIcon(cat.icon, { className: 'text-sm' })}
               <span>${cat.name}</span>
             </button>
           `).join('')}
@@ -654,7 +663,7 @@ function renderWardrobeDrawer(pet, equippedGear) {
               }">
                 <div class="flex items-center gap-3 min-w-0">
                   <div class="w-12 h-12 rounded-2xl shrink-0 flex items-center justify-center ${halo.bg} border-2 ${halo.border} ${halo.haloShadow}">
-                    <span class="material-symbols-outlined text-xl ${halo.text}">${!isOwned ? 'lock' : escapeHtml(item.icon || 'shield')}</span>
+                    ${renderIcon(!isOwned ? 'lock' : (item.icon || 'shield'), { className: `text-xl ${halo.text}` })}
                   </div>
                   <div class="flex flex-col min-w-0">
                     <div class="flex items-center gap-1.5">
@@ -782,7 +791,7 @@ function renderWorkoutDrawer(pet) {
           id="start-coach-workout-btn"
           class="w-full sm:w-auto px-5 py-3 rounded-2xl bg-linear-to-r from-amber-400 via-emerald-400 to-cyan-400 hover:opacity-95 text-slate-950 font-headline font-black text-xs uppercase tracking-wider border-b-4 border-amber-600 active:translate-y-1 active:border-b-0 transition-all shadow-lg shrink-0 flex items-center justify-center gap-1.5"
         >
-          <span class="material-symbols-outlined text-base">play_arrow</span>
+          ${renderIcon('play_arrow', { className: 'text-base' })}
           <span>START FEATURED</span>
         </button>
       </div>
@@ -791,7 +800,7 @@ function renderWorkoutDrawer(pet) {
       <div class="p-3.5 rounded-2xl bg-surface-container-lowest border border-surface-container-highest shadow-inner flex flex-col gap-2">
         <div class="flex items-center justify-between">
           <div class="flex items-center gap-2">
-            <span class="material-symbols-outlined text-amber-400 text-base">local_fire_department</span>
+            ${renderIcon('local_fire_department', { className: 'text-amber-400 text-base' })}
             <span class="font-headline font-black text-xs text-on-surface">7-Day Workout Streak: <span class="text-amber-400">${safeNumber(streakData.currentStreak)} Days</span></span>
           </div>
           <span class="text-[10px] font-bold text-on-surface-variant">Stamp daily to keep active!</span>
@@ -809,9 +818,7 @@ function renderWorkoutDrawer(pet) {
                     : 'bg-surface-container border border-surface-container-highest/60 text-on-surface-variant/40'
               }">
                 <span class="text-[9px] font-black uppercase tracking-wider">${name}</span>
-                <span class="material-symbols-outlined text-base mt-0.5">
-                  ${isStamped ? 'verified' : isToday ? 'fitness_center' : 'circle'}
-                </span>
+                ${renderIcon(isStamped ? 'verified' : isToday ? 'fitness_center' : 'circle', { className: 'text-base mt-0.5' })}
               </div>
             `;
           }).join('')}
@@ -869,7 +876,7 @@ function renderWorkoutDrawer(pet) {
                   </p>
                   <div class="mt-2 pt-2 border-t border-surface-container-highest/60 flex items-center justify-between text-[10px] font-bold">
                     <span class="text-amber-300 flex items-center gap-1">
-                      <span class="material-symbols-outlined text-xs">speed</span>
+                      ${renderIcon('speed', { className: 'text-xs' })}
                       <span>${w.targetMuscles}</span>
                     </span>
                     <span class="text-emerald-400 font-black">+15 Sparks</span>
@@ -880,7 +887,7 @@ function renderWorkoutDrawer(pet) {
                   class="workout-card-select-btn w-full py-2.5 px-3 rounded-xl bg-surface-container-high hover:bg-primary hover:text-slate-950 text-on-surface font-headline font-black text-xs uppercase tracking-wider border border-surface-container-highest active:scale-95 transition-all flex items-center justify-center gap-1.5 shadow-sm"
                   data-workout-id="${w.id}"
                 >
-                  <span class="material-symbols-outlined text-base">directions_run</span>
+                  ${renderIcon('directions_run', { className: 'text-base' })}
                   <span>TRAIN WITH ${w.coachName.toUpperCase()}</span>
                 </button>
               </div>
@@ -964,7 +971,7 @@ function renderRosterDrawer(activePet) {
             }"
             data-filter="${tab.id}"
           >
-            <span class="material-symbols-outlined text-sm">${tab.icon}</span>
+            ${renderIcon(tab.icon, { className: 'text-sm' })}
             <span>${tab.label}</span>
           </button>
         `).join('')}
@@ -981,7 +988,11 @@ function renderRosterDrawer(activePet) {
           const statBonus = calculatePetStatBonus(pet, level);
           const petKey = safePetKey(pet.key);
           const petFallbackImg = `assets/pets/${petKey}.webp`;
-          const petImg = safeImageUrl(pet.avatar, petFallbackImg);
+          const safeCustomAvatar = pet.isCustom ? sanitizeAvatarUrl(pet.avatar) : '';
+          const petImg = pet.isCustom
+            ? (safeCustomAvatar || petFallbackImg)
+            : safeImageUrl(pet.avatar, petFallbackImg);
+          const assignedHabitLabel = pet.isCustom && pet.assignedHabit ? formatAssignedHabitLabel(pet.assignedHabit) : '';
 
           return `
             <div 
@@ -1004,7 +1015,7 @@ function renderRosterDrawer(activePet) {
                     loading="lazy"
                     data-fallback-key="${escapeHtml(petKey)}"
                   >
-                  ${!isOwned ? `<span class="material-symbols-outlined absolute text-2xl text-amber-300/95 drop-shadow-md pointer-events-none">lock</span>` : ''}
+                  ${!isOwned ? renderIcon('lock', { className: 'absolute text-2xl text-amber-300/95 drop-shadow-md pointer-events-none' }) : ''}
                 </div>
                 <div class="flex flex-col min-w-0 flex-1">
                   <span class="font-headline font-black text-sm text-on-surface leading-tight break-words">${escapeHtml(pet.name)}</span>
@@ -1019,7 +1030,14 @@ function renderRosterDrawer(activePet) {
                     ` : ''}
                   </div>
                   <span class="text-[11px] font-bold text-cyan-300 mt-1">Lvl ${level}: ${levelData.title}</span>
-                  <span class="text-[10px] font-black text-emerald-400 mt-0.5">${escapeHtml(statBonus.label)}</span>
+                  ${assignedHabitLabel ? `
+                    <span class="text-[10px] font-black text-amber-300 mt-0.5 inline-flex items-center gap-1">
+                      ${renderIcon('auto_awesome', { className: 'text-[12px]' })}
+                      <span>${escapeHtml(assignedHabitLabel)} · +25% Coins</span>
+                    </span>
+                  ` : `
+                    <span class="text-[10px] font-black text-emerald-400 mt-0.5">${escapeHtml(statBonus.label)}</span>
+                  `}
                 </div>
               </div>
 
@@ -1029,7 +1047,7 @@ function renderRosterDrawer(activePet) {
                 </span>
                 ${isActive ? `
                   <span class="px-3 py-1 rounded-xl bg-primary text-slate-950 font-black text-[11px] uppercase tracking-wider flex items-center gap-1 shadow-xs">
-                    <span class="material-symbols-outlined text-xs">check_circle</span>
+                    ${renderIcon('check_circle', { className: 'text-xs' })}
                     <span>ACTIVE</span>
                   </span>
                 ` : isOwned ? `
@@ -1041,7 +1059,7 @@ function renderRosterDrawer(activePet) {
                   </button>
                 ` : pet.isCustom ? `
                   <span class="px-3 py-1 rounded-xl bg-secondary/20 text-secondary border border-secondary/40 font-black text-[11px] uppercase tracking-wider inline-flex items-center gap-1 shrink-0">
-                    <span class="material-symbols-outlined text-xs">egg</span>
+                    ${renderIcon('egg', { className: 'text-xs' })}
                     <span>In a magic egg</span>
                   </span>
                 ` : `
@@ -1049,7 +1067,7 @@ function renderRosterDrawer(activePet) {
                     class="unlock-sanctuary-pet-btn px-3 py-1 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-[11px] uppercase tracking-wider border-b-2 border-amber-700 active:scale-95 transition-all inline-flex items-center gap-1 shadow-xs shrink-0"
                     data-pet-id="${escapeHtml(pet.id)}"
                   >
-                    <span class="material-symbols-outlined text-xs">lock_open</span>
+                    ${renderIcon('lock_open', { className: 'text-xs' })}
                     <span>UNLOCK ${PET_PRICE_COINS} 🪙</span>
                   </button>
                 `}
@@ -1247,11 +1265,15 @@ export function attachPetSanctuaryListeners() {
         expeditionInterval = null;
       }
       Sound.fanfare();
-      store.claimExpeditionRewards();
-      const activePet = store.getActivePet();
-      store.addPetTrainingXp(activePet.id, 50);
-      store.showReward('Expedition Complete! 🏆', `${activePet?.name || 'Your companion'} brought back 100 Coins 🪙 and 50 Pet Training XP ⚡!`, 100, 0, null, 'explore');
-      store.closeSanctuaryDrawer();
+      store.batch(() => {
+        store.claimExpeditionRewards();
+        const activePet = store.getActivePet();
+        if (activePet) {
+          store.addPetTrainingXp(activePet.id, 50);
+        }
+        store.showReward('Expedition Complete! 🏆', `${activePet?.name || 'Your companion'} brought back 100 Coins 🪙 and 50 Pet Training XP ⚡!`, 100, 0, null, 'explore');
+        store.closeSanctuaryDrawer();
+      });
     });
   }
 
@@ -1426,9 +1448,7 @@ export function attachPetSanctuaryListeners() {
       } else {
         // Hatch!
         Sound.fanfare();
-        if (typeof window !== 'undefined' && typeof window.confetti === 'function') {
-          window.confetti({ particleCount: 100, spread: 90, origin: { y: 0.5 } });
-        }
+        safeConfetti({ particleCount: 100, spread: 90, origin: { y: 0.5 } });
         delete eggCrackTaps[eggId];
         store.hatchMagicEgg(eggId);
       }

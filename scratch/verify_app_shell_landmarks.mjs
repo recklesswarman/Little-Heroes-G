@@ -61,6 +61,7 @@ await test('AppShell standard mode renders skip link first, single <main>, <head
   assert.ok(skipIdx > 0 && skipIdx < headerIdx, 'skip link must appear before <header>');
   assert.ok(headerIdx < mainIdx, '<header> must appear before <main>');
   assert.match(html, /<a\b[^>]*href="#main-content"[^>]*data-skip-link[^>]*>Skip to main content<\/a>/);
+  assert.match(html, /<main\b[^>]*class="[^"]*\bscroll-mt-20\b[^"]*"/i, 'standard shell <main> must include scroll-mt-20 for sticky header clearance');
   assert.ok(countTag(html, 'nav') >= 1, 'BottomNav preserves its <nav> landmark');
 });
 
@@ -96,8 +97,7 @@ await test('AppShell escapes pageTitle in sr-only <h1> and supports auto/explici
 
 await test('attachAppShellListeners intercepts skip-link click without changing location.hash', () => {
   let defaultPrevented = false;
-  let mainFocused = false;
-  let mainScrolled = false;
+  const callOrder = [];
 
   const skipEl = {
     dataset: {},
@@ -106,8 +106,8 @@ await test('attachAppShellListeners intercepts skip-link click without changing 
   };
   const mainEl = {
     id: 'main-content',
-    focus() { mainFocused = true; },
-    scrollIntoView() { mainScrolled = true; }
+    focus(opts) { callOrder.push(['focus', opts]); },
+    scrollIntoView(opts) { callOrder.push(['scrollIntoView', opts]); }
   };
   const mockRoot = {
     querySelector(sel) {
@@ -125,9 +125,31 @@ await test('attachAppShellListeners intercepts skip-link click without changing 
     assert.equal(typeof skipEl.handlers.click, 'function', 'click handler bound');
     skipEl.handlers.click({ preventDefault() { defaultPrevented = true; } });
     assert.equal(defaultPrevented, true, 'preventDefault() called');
-    assert.equal(mainFocused, true, '#main-content focused');
-    assert.equal(mainScrolled, true, '#main-content scrolled into view');
+    assert.deepEqual(
+      callOrder,
+      [
+        ['focus', { preventScroll: true }],
+        ['scrollIntoView', { block: 'start' }]
+      ],
+      '#main-content focused with preventScroll: true before scrollIntoView({ block: "start" })'
+    );
     assert.equal(window.location.hash, '#/dashboard', 'location.hash untouched');
+
+    // Verify fallback to plain focus() when focus options are rejected
+    callOrder.length = 0;
+    mainEl.focus = (opts) => {
+      if (opts !== undefined) throw new TypeError('focus options unsupported');
+      callOrder.push(['focus-fallback']);
+    };
+    skipEl.handlers.click({ preventDefault() {} });
+    assert.deepEqual(
+      callOrder,
+      [
+        ['focus-fallback'],
+        ['scrollIntoView', { block: 'start' }]
+      ],
+      'falls back to plain main.focus() before scrollIntoView when options throw'
+    );
   } finally {
     document.getElementById = origGetById;
     window.location.hash = origHash;
@@ -341,7 +363,6 @@ await test('All standard views satisfy mainCount=1 and h1Count=1 when wrapped in
   const viewRenderers = [
     ['world_map', 'renderWorldAdventureMapView'],
     ['dino_workout', 'renderDinoWorkoutView'],
-    ['pet_detail', 'renderPetDetailView'],
     ['shop', 'renderShopView'],
     ['dance_party', 'renderDancePartyView'],
     ['profile', 'renderProfileView'],

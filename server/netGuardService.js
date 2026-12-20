@@ -9,10 +9,11 @@
 // On App Hosting (and so GitHub Pages / Firebase Hosting, which call it): requests are relayed to
 //   the Pi over the same Tailscale Funnel path and token Rex's voice uses (PI_RELAY_URL / _TOKEN).
 //
-// Every request needs one of the family's household codes (HOUSEHOLD_CODES on the Pi), and the Pi
-// also needs the family network or the relay token. Every privileged action (all but "bedtime" and
-// a device-free "status") also needs the caller's Firebase ID token and an unexpired, PIN-unlocked
-// parent_sessions/{uid} document, checked with the Admin SDK on App Hosting and again on the Pi.
+// Every request needs one of the family's household codes (HOUSEHOLD_CODES on the Pi), the
+// caller's Firebase ID token, and verified household membership (checked with the Admin SDK on
+// App Hosting and again on the Pi). The Pi also needs the family network or the relay token.
+// Every action except "bedtime" (including all "status" calls) also needs an unexpired,
+// PIN-unlocked parent_sessions/{uid} document.
 //   NETGUARD=off          turn the whole feature off on this server
 //   NETGUARD_ADMIN_AUTH=1 let that check use Application Default Credentials (App Hosting) without
 //                         switching the household reads to the Admin SDK (the Pi's key file is enough)
@@ -33,6 +34,7 @@ import { isFamilyNetworkRequest, hasValidRelayToken } from './localAiService.js'
 import { getPiRelayConfig } from './piRelayService.js';
 import { isKnownHouseholdCode } from './calendarService.js';
 import { sendNtfy } from './ntfyService.js';
+import { getClientIp, logSecurityEvent, shouldLogSecurityEvent } from './securityLogger.js';
 import { getNetGuardAdminAuth, getNetGuardAdminDb } from './adminFirestore.js';
 import { tracedFetch } from './tracedFetch.js';
 
@@ -45,7 +47,6 @@ const ACTIONS = new Set(['status', 'save', 'off', 'on', 'extend', 'auto', 'bedti
 export function requiresParentAuth(body) {
   if (!body || typeof body !== 'object') return true;
   if (body.action === 'bedtime') return false;
-  if (body.action === 'status') return body.includeDevices === true;
   return true;
 }
 
@@ -76,9 +77,24 @@ function parseExpiresAtMs(expiresAt) {
   return NaN;
 }
 
+function logNetGuardRejection(req, statusCode, reason) {
+  const ip = getClientIp(req);
+  if (!shouldLogSecurityEvent(`netguard|${reason}|${ip}`)) return;
+  logSecurityEvent({
+    service: 'netguard',
+    event: 'netguard_auth_rejected',
+    route: req?.originalUrl || req?.url || '/api/netguard',
+    method: req?.method || 'POST',
+    statusCode,
+    ip,
+    reason
+  });
+}
+
 export async function verifyParentAuthorization({
   req,
   householdCode,
+  requireParentSession = true,
   env = process.env,
   now = () => Date.now(),
   getAdminAuthImpl = getNetGuardAdminAuth,
@@ -86,6 +102,7 @@ export async function verifyParentAuthorization({
 } = {}) {
   const code = String(householdCode || '').trim().toUpperCase();
   if (!/^[A-Z0-9_-]{4,32}$/.test(code)) {
+    logNetGuardRejection(req, 403, 'invalid_household_code');
     return { ok: false, status: 403, data: { configured: false, ok: false, authRequired: false, error: 'Unknown household' } };
   }
   const [adminAuth, adminDb] = await Promise.all([
@@ -93,6 +110,7 @@ export async function verifyParentAuthorization({
     Promise.resolve(getAdminDbImpl(env)).catch(() => null)
   ]);
   if (!adminAuth || !adminDb) {
+    logNetGuardRejection(req, 403, 'admin_sdk_unavailable');
     return {
       ok: false,
       status: 403,
@@ -106,6 +124,7 @@ export async function verifyParentAuthorization({
   }
   const token = extractParentIdToken(req, env);
   if (!token) {
+    logNetGuardRejection(req, 401, 'missing_parent_token');
     return {
       ok: false,
       status: 401,
@@ -116,6 +135,7 @@ export async function verifyParentAuthorization({
   try {
     decoded = await adminAuth.verifyIdToken(token);
   } catch {
+    logNetGuardRejection(req, 401, 'invalid_parent_token');
     return {
       ok: false,
       status: 401,
@@ -124,6 +144,7 @@ export async function verifyParentAuthorization({
   }
   const uid = String(decoded?.uid || '').trim();
   if (!uid) {
+    logNetGuardRejection(req, 401, 'empty_token_uid');
     return {
       ok: false,
       status: 401,
@@ -132,26 +153,37 @@ export async function verifyParentAuthorization({
   }
   try {
     const hRef = adminDb.collection('households').doc(code);
-    const [hSnap, memSnap, sessSnap] = await Promise.all([
+    const reads = [
       hRef.get(),
-      hRef.collection('members').doc(uid).get(),
-      hRef.collection('parent_sessions').doc(uid).get()
-    ]);
+      hRef.collection('members').doc(uid).get()
+    ];
+    if (requireParentSession) {
+      reads.push(hRef.collection('parent_sessions').doc(uid).get());
+    }
+    const [hSnap, memSnap, sessSnap] = await Promise.all(reads);
     const hData = hSnap.exists ? (hSnap.data() || {}) : {};
     const revokedUids = Array.isArray(hData.revokedUids) ? hData.revokedUids : [];
     // A missing household and a non-member get the same answer, so the response does not
     // reveal which household codes exist.
     if (!hSnap.exists || revokedUids.includes(uid) || !memSnap.exists) {
+      const reason = !hSnap.exists
+        ? 'unknown_household'
+        : (revokedUids.includes(uid) ? 'revoked_uid' : 'not_household_member');
+      logNetGuardRejection(req, 403, reason);
       return { ok: false, status: 403, data: { configured: true, ok: false, authRequired: true, error: 'Not authorized for this household' } };
+    }
+    if (!requireParentSession) {
+      return { ok: true, uid, token, via: 'household_member' };
     }
     // Every privileged action needs the PIN-unlocked parent session, signed-in parent
     // account or not (a signed-in account alone is not enough).
-    if (sessSnap.exists) {
+    if (sessSnap?.exists) {
       const expMs = parseExpiresAtMs(sessSnap.data()?.expiresAt);
       if (Number.isFinite(expMs) && expMs > now()) {
         return { ok: true, uid, token, via: 'parent_session' };
       }
     }
+    logNetGuardRejection(req, 403, sessSnap.exists ? 'parent_session_expired' : 'parent_session_required');
     return {
       ok: false,
       status: 403,
@@ -159,10 +191,11 @@ export async function verifyParentAuthorization({
         configured: true,
         ok: false,
         authRequired: true,
-        error: sessSnap.exists ? 'Parent session expired. Please re-enter your PIN.' : 'Parent session required. Please unlock the Parent Portal.'
+        error: sessSnap?.exists ? 'Parent session expired. Please re-enter your PIN.' : 'Parent session required. Please unlock the Parent Portal.'
       }
     };
   } catch (err) {
+    logNetGuardRejection(req, 403, 'parent_verification_error');
     logger.warn('Parent verification lookup failed', { event: 'netguard_parent_auth_error', status: 403, error: String(err?.message || err).slice(0, 300) });
     return {
       ok: false,
@@ -216,9 +249,10 @@ export function createNetGuardService({
 } = {}) {
   const config = getNetGuardConfig(env);
   const api = pihole || (config.local ? createPiholeClient({ config: getPiholeConfig(env), fetchImpl }) : null);
-  const checkParent = verifyParent || ((req, householdCode) => verifyParentAuthorization({
+  const checkParent = verifyParent || ((req, householdCode, options = {}) => verifyParentAuthorization({
     req,
     householdCode,
+    requireParentSession: options.requireParentSession !== false,
     env,
     now,
     getAdminAuthImpl,
@@ -530,29 +564,26 @@ export function createNetGuardService({
       tablets: raw.tablets
     };
     if (config.off) return res.json({ configured: false });
-    const needsParent = requiresParentAuth(body);
+    const requireParentSession = requiresParentAuth(body);
     if (!config.local) {
       if (!getPiRelayConfig(env)) return res.json({ configured: false });
-      let parentToken = '';
-      if (needsParent) {
-        const authCheck = await checkParent(req, body.householdCode);
-        if (!authCheck.ok) return res.status(authCheck.status).json(authCheck.data);
-        parentToken = authCheck.token || extractParentIdToken(req, env);
-      }
+      const authCheck = await checkParent(req, body.householdCode, { requireParentSession });
+      if (!authCheck.ok) return res.status(authCheck.status).json(authCheck.data);
+      const parentToken = authCheck.token || extractParentIdToken(req, env);
       const relayed = await relayToPi(body, parentToken);
       if (relayed) return res.status(relayed.status).json(relayed.data);
       return res.json({ configured: false });
     }
     if (!(isFamilyNetworkRequest(req) || hasValidRelayToken(req, env))) {
+      logNetGuardRejection(req, 403, 'off_family_network');
       return res.status(403).json({ configured: false, error: 'Tablet internet controls only work on the family network' });
     }
     if (!isKnownHouseholdCode(body.householdCode, env)) {
+      logNetGuardRejection(req, 403, 'unknown_household');
       return res.status(403).json({ configured: false, error: 'Unknown household' });
     }
-    if (needsParent) {
-      const authCheck = await checkParent(req, body.householdCode);
-      if (!authCheck.ok) return res.status(authCheck.status).json(authCheck.data);
-    }
+    const authCheck = await checkParent(req, body.householdCode, { requireParentSession });
+    if (!authCheck.ok) return res.status(authCheck.status).json(authCheck.data);
     try {
       if (action === 'status') return res.json(await serial(() => status({ includeDevices: body.includeDevices })));
       const out = await serial(() => act(body));

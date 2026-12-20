@@ -3,6 +3,7 @@
 import { serverApiUrl } from './serverApi.js';
 import { store } from '../state/store.js';
 import { auth, ensureAuthReady } from '../config/firebase.js';
+import { reportError, ignoreExpectedError } from './telemetryService.js';
 
 function householdCode(state) {
   return String(state?.household?.syncCode || '').trim().toUpperCase();
@@ -22,8 +23,9 @@ async function resolveParentIdToken({ authImpl = auth, getIdToken = null } = {})
       const token = await user.getIdToken();
       return typeof token === 'string' ? token.trim() : '';
     }
-  } catch {
+  } catch (err) {
     // Fall through; the server will reject privileged actions if a token is required.
+    ignoreExpectedError('netguard_parent_id_token', err);
   }
   return '';
 }
@@ -38,10 +40,8 @@ export async function netGuardRequest(action, payload = {}, {
   if (!code) return { configured: false, error: 'Link this device to your household first (Settings > Household sync).' };
   if (typeof fetchImpl !== 'function') return { configured: false, error: 'No network' };
   const headers = { 'Content-Type': 'application/json' };
-  if (action !== 'bedtime') {
-    const token = await resolveParentIdToken({ authImpl, getIdToken });
-    if (token) headers['X-Parent-Id-Token'] = token;
-  }
+  const token = await resolveParentIdToken({ authImpl, getIdToken });
+  if (token) headers['X-Parent-Id-Token'] = token;
   try {
     const res = await fetchImpl(serverApiUrl('/api/netguard'), {
       method: 'POST',
@@ -89,9 +89,10 @@ export function noteBedtimeStarted(heroId, { nowMs = Date.now(), storage = globa
   try {
     if (storage?.getItem(key) === todayKey(nowMs)) return false;
     storage?.setItem(key, todayKey(nowMs));
-  } catch {
+  } catch (err) {
     // Private mode: just send it.
+    ignoreExpectedError('netguard_private_storage', err);
   }
-  Promise.resolve(request('bedtime', { heroId: String(heroId) })).catch(() => {});
+  Promise.resolve(request('bedtime', { heroId: String(heroId) })).catch((err) => reportError(err, { service: 'netGuardClient', op: 'noteBedtimeStarted', severity: 'warning' }));
   return true;
 }

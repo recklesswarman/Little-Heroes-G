@@ -12,7 +12,8 @@
  */
 
 import { ensureCatalog } from '../state/storeCatalogs.js';
-import { resolveRouteEntry, APP_TITLE_SUFFIX } from '../routing/routeManifest.js';
+import { store } from '../state/store.js';
+import { resolveRouteEntry, resolveCanonicalView, APP_TITLE_SUFFIX } from '../routing/routeManifest.js';
 
 // CSS that only one screen uses ships with that screen's chunk: the loader waits for the
 // stylesheet too, so the first render is already styled (no unstyled flash). A stylesheet that
@@ -24,20 +25,20 @@ function withViewStyles(loadScreen, loadStyles) {
 }
 
 const LOADERS = {
-  world_map: () => import('./WorldAdventureMapView.js'),
-  pet_sanctuary: () => import('./PetSanctuaryView.js'),
-  dino_workout: () => import('./DinoWorkoutView.js'),
-  pet_detail: () => import('./PetDetailView.js'),
-  shop: () => import('./ShopView.js'),
-  battle: () => import('./BattleView.js'),
-  dance_party: () => import('./DancePartyView.js'),
-  profile: () => import('./ProfileView.js'),
-  hero_hq: () => import('./HeroHQView.js'),
-  parent_portal: () => import('./ParentPortalView.js'),
+  world_map: () => withViewStyles(() => import('./WorldAdventureMapView.js'), () => import('../styles/worldMap.css')),
+  pet_sanctuary: () => withViewStyles(() => import('./PetSanctuaryView.js'), () => import('../styles/petSanctuary.css')),
+  dino_workout: () => withViewStyles(() => import('./DinoWorkoutView.js'), () => import('../styles/dinoWorkout.css')),
+  shop: () => withViewStyles(() => import('./ShopView.js'), () => import('../styles/shop.css')),
+  battle: () => withViewStyles(() => import('./BattleView.js'), () => import('../styles/battle.css')),
+  dance_party: () => withViewStyles(() => import('./DancePartyView.js'), () => import('../styles/danceParty.css')),
+  profile: () => withViewStyles(() => import('./ProfileView.js'), () => import('../styles/profile.css')),
+  hero_hq: () => withViewStyles(() => import('./HeroHQView.js'), () => import('../styles/heroHQ.css')),
+  parent_portal: () => withViewStyles(() => import('./ParentPortalView.js'), () => import('../styles/parentPortal.css')),
+  parent_studio: () => withViewStyles(() => import('./ParentStudioView.js'), () => import('../styles/parentStudio.css')),
   bedtime_story: () => withViewStyles(() => import('./BedtimeStoryView.js'), () => import('../styles/bedtimeStory.css')),
-  letter_sounds: () => import('./LetterSoundsView.js'),
-  math_lab: () => import('./MathLabView.js'),
-  story_library: () => import('./StoryLibraryView.js'),
+  letter_sounds: () => withViewStyles(() => import('./LetterSoundsView.js'), () => import('../styles/letterSounds.css')),
+  math_lab: () => withViewStyles(() => import('./MathLabView.js'), () => import('../styles/mathLab.css')),
+  story_library: () => withViewStyles(() => import('./StoryLibraryView.js'), () => import('../styles/storyLibrary.css')),
   fridge: () => withViewStyles(() => import('./FridgeDisplayView.js'), () => import('../styles/fridgeDisplay.css'))
 };
 
@@ -45,17 +46,21 @@ export const LAZY_VIEW_KEYS = Object.freeze(Object.keys(LOADERS));
 
 // Non-Dashboard catalogs registered into storeCatalogs before each lazy screen renders.
 const VIEW_CATALOGS = {
-  world_map: ['worldMap', 'dynamicWaypoints', 'learningGames', 'adaptiveMastery'],
-  pet_sanctuary: ['petGearStudio', 'petExpeditions', 'penToys'],
-  pet_locker: ['petGearStudio'],
-  shop: ['threeDAssets', 'petGearStudio', 'heroHQ'],
-  battle: ['hygieneBosses', 'petGearStudio'],
-  dance_party: ['movementRoutines'],
-  hero_hq: ['heroHQ', 'petGearStudio', 'hygieneBosses'],
-  parent_portal: ['petGearStudio', 'threeDAssets', 'worldMap', 'dynamicWaypoints', 'heroHQ', 'hygieneBosses', 'storyMemory', 'storyControls', 'mealPlan', 'adaptiveMastery'],
-  bedtime_story: ['bedtimeStory', 'storyMemory', 'storyControls'],
+  world_map: ['worldMap', 'dynamicWaypoints', 'learningGames', 'adaptiveMastery', 'petsData'],
+  pet_sanctuary: ['petsData', 'petGearStudio', 'petExpeditions', 'penToys'],
+  pet_locker: ['petsData', 'petGearStudio'],
+  dino_workout: ['petsData'],
+  shop: ['digitalRewardsCatalog', 'petsData', 'threeDAssets', 'petGearStudio', 'heroHQ'],
+  battle: ['digitalRewardsCatalog', 'petsData', 'hygieneBosses', 'petGearStudio'],
+  dance_party: ['petsData', 'movementRoutines'],
+  profile: ['petsData', 'digitalRewardsCatalog'],
+  hero_hq: ['digitalRewardsCatalog', 'petsData', 'heroHQ', 'petGearStudio', 'hygieneBosses'],
+  parent_portal: ['petsData', 'digitalRewardsCatalog', 'petGearStudio', 'threeDAssets', 'worldMap', 'dynamicWaypoints', 'heroHQ', 'hygieneBosses', 'storyMemory', 'storyControls', 'mealPlan', 'adaptiveMastery'],
+  parent_studio: ['petsData', 'digitalRewardsCatalog', 'petGearStudio', 'threeDAssets', 'worldMap', 'dynamicWaypoints', 'heroHQ', 'hygieneBosses'],
+  bedtime_story: ['petsData', 'bedtimeStory', 'storyMemory', 'storyControls'],
   letter_sounds: ['adaptiveMastery'],
   math_lab: ['adaptiveMastery'],
+  story_library: ['adaptiveMastery'],
   fridge: ['mealPlan']
 };
 
@@ -63,10 +68,71 @@ const loaded = new Map();
 const pending = new Map();
 const failed = new Map();
 
+const LEGACY_ABANDON_FN = Object.freeze({
+  battle: 'abandonBattleIfRunning',
+  dance_party: 'abandonDancePartyIfRunning',
+  dino_workout: 'abandonDinoWorkoutIfRunning',
+  pet_sanctuary: 'abandonPetSanctuaryExpeditionIfRunning',
+  hero_hq: 'teardownHeroHQView'
+});
+
 /** The screen's module if it has been loaded, otherwise null. */
 export function loadedView(key) {
   return loaded.get(key) || null;
 }
+
+/**
+ * Tears down transient session state (timers, audio, microphones, active mini-games)
+ * for a single loaded view when the user navigates away from it.
+ */
+export function abandonViewSession(viewKey) {
+  if (!viewKey) return false;
+  const canonicalKey = loaded.has(viewKey) ? viewKey : resolveCanonicalView(viewKey);
+  const mod = loaded.get(canonicalKey);
+  if (!mod) return false;
+  try {
+    if (typeof mod.abandonSession === 'function') {
+      mod.abandonSession();
+      return true;
+    }
+    const legacyFn = LEGACY_ABANDON_FN[canonicalKey];
+    if (legacyFn && typeof mod[legacyFn] === 'function') {
+      mod[legacyFn]();
+      return true;
+    }
+  } catch (err) {
+    console.warn(`Failed to abandon session for view "${canonicalKey}":`, err);
+  }
+  return false;
+}
+
+/**
+ * Resets transient per-hero session state across all currently loaded views
+ * (for example, immediately when switching siblings via store.switchHero).
+ */
+export function resetAllViewSessions(reason = 'hero_switch') {
+  for (const [key, mod] of loaded.entries()) {
+    if (!mod) continue;
+    try {
+      if (typeof mod.resetSession === 'function') {
+        mod.resetSession(reason);
+      } else if (typeof mod.abandonSession === 'function') {
+        mod.abandonSession();
+      } else {
+        const legacyFn = LEGACY_ABANDON_FN[key];
+        if (legacyFn && typeof mod[legacyFn] === 'function') {
+          mod[legacyFn]();
+        }
+      }
+    } catch (err) {
+      console.warn(`Failed to reset session for view "${key}" (${reason}):`, err);
+    }
+  }
+}
+
+store.onHeroSwitch(({ reason } = {}) => {
+  resetAllViewSessions(reason || 'hero_switch');
+});
 
 /** True when the last attempt to load the screen failed (and no retry has started since). */
 export function viewLoadFailed(key) {
@@ -107,13 +173,13 @@ const LOADING_LABELS = {
   world_map: 'the Adventure Map',
   pet_sanctuary: 'the Pet Sanctuary',
   dino_workout: 'Dino Workout',
-  pet_detail: 'your pet',
   shop: 'the Shop',
   battle: 'the Brushing Battle',
   dance_party: 'the Dance Party',
   profile: 'your profile',
   hero_hq: 'Hero HQ',
   parent_portal: 'the Parent Portal',
+  parent_studio: 'the 3D Studio',
   bedtime_story: 'Story Time',
   letter_sounds: 'Letter Sounds',
   math_lab: 'the Math Lab',

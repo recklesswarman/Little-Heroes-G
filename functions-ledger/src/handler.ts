@@ -7,9 +7,12 @@ import {
   requireLedgerAccess,
   requireParentSession,
   handleJoinHousehold,
+  handleCreateInviteToken,
+  handleRevokeInviteTokens,
   handleAddParent,
   handleRemoveParent,
   handleRevokeDevice,
+  handleGetParentPinStatus,
   handleVerifyParentPin,
   handleSetParentPin,
   isRetiredSharedHouseholdCode,
@@ -399,7 +402,7 @@ const LEDGER_MONEY_ACTIONS = new Set([
 ]);
 
 const LEDGER_AUTH_ACTIONS = new Set([
-  "joinHousehold", "addParent", "removeParent", "revokeDevice", "verifyParentPin", "setParentPin",
+  "joinHousehold", "addParent", "removeParent", "revokeDevice", "getParentPinStatus", "verifyParentPin", "setParentPin",
   "passkeyRegisterBegin", "passkeyRegisterFinish", "passkeyAuthBegin", "passkeyAuthFinish", "removePasskey"
 ]);
 
@@ -560,6 +563,12 @@ async function dispatchLedgerActionInner(
   if (action === "joinHousehold") {
     return handleJoinHousehold(db, code, auth, args, nowMs);
   }
+  if (action === "createInviteToken") {
+    return handleCreateInviteToken(db, code, auth, args, nowMs);
+  }
+  if (action === "revokeInviteTokens") {
+    return handleRevokeInviteTokens(db, code, auth, nowMs);
+  }
   if (action === "addParent") {
     return handleAddParent(db, code, auth, args, nowMs);
   }
@@ -568,6 +577,9 @@ async function dispatchLedgerActionInner(
   }
   if (action === "revokeDevice") {
     return handleRevokeDevice(db, code, auth, args, nowMs);
+  }
+  if (action === "getParentPinStatus") {
+    return handleGetParentPinStatus(db, code, auth);
   }
   if (action === "verifyParentPin") {
     return handleVerifyParentPin(db, code, auth, args, nowMs);
@@ -598,6 +610,14 @@ async function dispatchLedgerActionInner(
   if (action === "createHousehold") {
     // A retired shared code is never a new household's code (it already exists anyway).
     if (isRetiredSharedHouseholdCode(code)) {
+      logSecurityEvent(code, auth, {
+        event: "retired_household_code",
+        outcome: "denied",
+        severity: "WARNING",
+        deviceId,
+        nowMs,
+        details: { action: "createHousehold", reason: "retired_shared_household_code" }
+      });
       throw new HttpsError("invalid-argument", RETIRED_SHARED_HOUSEHOLD_MESSAGE);
     }
     const name = String(args.name || "The Hero Family").trim().slice(0, 100);

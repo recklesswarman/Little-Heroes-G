@@ -4,7 +4,7 @@
 runConfig:
   cpu: 1
   memoryMiB: 512
-  minInstances: 0
+  minInstances: 1
   maxInstances: 10
   concurrency: 80
 
@@ -47,6 +47,17 @@ env:
     secret: NTFY_TOKEN
     availability:
       - RUNTIME
+  # Dedicated operator alerts topic (Firestore, Storage, AI quota, stream alerts).
+  # Kept separate from NTFY_TOPIC so parents never see infrastructure warnings.
+  # Optional separate token: firebase apphosting:secrets:set NTFY_OPS_TOKEN
+  - variable: NTFY_OPS_TOPIC
+    value: little-heroes-ops
+    availability:
+      - RUNTIME
+  # - variable: NTFY_OPS_TOKEN
+  #   secret: NTFY_OPS_TOKEN
+  #   availability:
+  #     - RUNTIME
   # Cookie-free Umami page views on the family Pi (tracker + /api/send only, via Funnel)
   - variable: VITE_UMAMI_HOST
     value: https://meshlink.tail9d175a.ts.net/umami
@@ -66,9 +77,10 @@ env:
     secret: PI_RELAY_TOKEN
     availability:
       - RUNTIME
-  # NetGuard (tablet internet) parent-session check: lets only that check use the Admin SDK
-  # with App Hosting's built-in credentials (Application Default Credentials). Household reads
-  # keep their REST path. No secret or IAM change needed.
+  # NetGuard (tablet internet) parent-session check and the family calendar's household
+  # membership check (POST /api/calendar/plan): lets only those checks use the Admin SDK with
+  # App Hosting's built-in credentials (Application Default Credentials). Household reads keep
+  # their REST path. No secret or IAM change needed.
   - variable: NETGUARD_ADMIN_AUTH
     value: "1"
     availability:

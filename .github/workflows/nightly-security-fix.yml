@@ -30,6 +30,7 @@ env:
 jobs:
   remediate:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: write # push the fix branch
       pull-requests: write # open / update the PR
@@ -51,22 +52,49 @@ jobs:
       # GITHUB_TOKEN cannot read the Dependabot alerts API (HTTP 403). Add a fine-grained
       # token with read-only "Dependabot alerts" permission on this repository as the
       # DEPENDABOT_ALERTS_TOKEN secret to target alerts directly (and cover pip pins).
-      # Without it this step warns and the fixer falls back to `npm audit fix`, which uses
-      # the same GitHub Advisory Database for the npm lockfiles.
+      # Without it this step warns and the fixer falls back to `npm audit fix` and `pip-audit`,
+      # which cover the npm lockfiles and Python requirements files.
       - name: Read open Dependabot alerts
+        id: alerts
         env:
           GH_TOKEN: ${{ secrets.DEPENDABOT_ALERTS_TOKEN || github.token }}
         run: |
           set -uo pipefail
           if gh api --paginate "repos/${GITHUB_REPOSITORY}/dependabot/alerts?state=open&per_page=100" > "${RUNNER_TEMP}/alerts.json"; then
             echo "Open alerts: $(jq -s 'add | length' "${RUNNER_TEMP}/alerts.json")"
+            echo "dependabot_available=true" >> "$GITHUB_OUTPUT"
           else
-            echo "::warning::Could not read Dependabot alerts (add the DEPENDABOT_ALERTS_TOKEN secret); falling back to npm audit only."
+            echo "::warning::Could not read Dependabot alerts (add the DEPENDABOT_ALERTS_TOKEN secret); falling back to npm audit and pip-audit."
             echo "[]" > "${RUNNER_TEMP}/alerts.json"
+            echo "dependabot_available=false" >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Set up Python (pip-audit fallback)
+        if: steps.alerts.outputs.dependabot_available != 'true'
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+
+      - name: Run pip-audit fallback
+        if: steps.alerts.outputs.dependabot_available != 'true'
+        run: |
+          set -uo pipefail
+          python -m pip install --quiet pip-audit
+          echo "{}" > "${RUNNER_TEMP}/pip-audit.json"
+          while IFS= read -r req_file; do
+            [ -n "$req_file" ] && [ -f "$req_file" ] || continue
+            out=$(python -m pip_audit -r "$req_file" --format json 2>"${RUNNER_TEMP}/pip-audit.err" || true)
+            if [ -n "$out" ] && jq -e '.dependencies' >/dev/null 2>&1 <<< "$out"; then
+              jq --arg f "$req_file" --argjson report "$out" '. + {($f): $report}' "${RUNNER_TEMP}/pip-audit.json" > "${RUNNER_TEMP}/pip-audit.tmp"
+              mv "${RUNNER_TEMP}/pip-audit.tmp" "${RUNNER_TEMP}/pip-audit.json"
+            else
+              echo "::warning::pip-audit did not produce a JSON report for ${req_file}"
+              cat "${RUNNER_TEMP}/pip-audit.err" || true
+            fi
+          done < <(node --input-type=module -e 'import { PIP_FILES } from "./.github/scripts/security-remediate.mjs"; for (const f of PIP_FILES) console.log(f);')
+
       - name: Apply non-breaking fixes
-        run: node .github/scripts/security-remediate.mjs "${RUNNER_TEMP}/alerts.json" "${RUNNER_TEMP}/report.md"
+        run: node .github/scripts/security-remediate.mjs "${RUNNER_TEMP}/alerts.json" "${RUNNER_TEMP}/report.md" "${RUNNER_TEMP}/pip-audit.json"
 
       - name: Commit and open / update the PR
         id: commit
@@ -99,6 +127,7 @@ jobs:
     needs: remediate
     if: needs.remediate.outputs.changed == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 35
     permissions:
       actions: write # dispatch and watch ci.yml
       contents: read
@@ -122,13 +151,15 @@ jobs:
           done
           [ -n "$id" ] || { echo "::error::CI did not start"; exit 1; }
           echo "Watching CI run $id"
-          gh run watch "$id" --exit-status --interval 30 > /dev/null
+          timeout 28m gh run watch "$id" --exit-status --interval 30 > /dev/null
 
   merge:
     needs: [remediate, ci]
     if: needs.remediate.outputs.changed == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
+      actions: write # cancel any pending pull_request runs before merging
       contents: write
       pull-requests: write
     outputs:
@@ -143,10 +174,21 @@ jobs:
           HEAD_SHA: ${{ needs.remediate.outputs.head_sha }}
         run: |
           set -euo pipefail
-          files=$(gh pr view "$FIX_BRANCH" --json files -q '[.files[].path] | join(" ")')
+          pr_number=$(gh pr list --head "$FIX_BRANCH" --state open --json number -q '.[0].number')
+          [ -n "$pr_number" ] || { echo "::error::No open PR found for $FIX_BRANCH"; exit 1; }
+          files=$(gh pr view "$pr_number" --json files -q '[.files[].path] | join(" ")')
+          # Cancel any queued or in-progress pull_request runs for HEAD_SHA before merging.
+          pending_runs=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs?head_sha=${HEAD_SHA}&event=pull_request&per_page=100" \
+            -q '.workflow_runs[] | select(.status == "queued" or .status == "in_progress" or .status == "waiting" or .status == "pending") | .id' || true)
+          while IFS= read -r run_id; do
+            [ -n "$run_id" ] || continue
+            echo "Cancelling pull_request run $run_id"
+            gh run cancel "$run_id" || true
+          done <<< "$pending_runs"
           # --match-head-commit: refuse to merge anything other than the commit CI just tested.
-          gh pr merge "$FIX_BRANCH" --squash --delete-branch --match-head-commit "$HEAD_SHA"
-          merge_sha=$(gh pr view "$FIX_BRANCH" --json mergeCommit -q .mergeCommit.oid)
+          # Keep bot/nightly-security-fix as a rolling branch (omit --delete-branch).
+          gh pr merge "$pr_number" --squash --match-head-commit "$HEAD_SHA"
+          merge_sha=$(gh pr view "$pr_number" --json mergeCommit -q .mergeCommit.oid)
           echo "Merged as $merge_sha"
           echo "merge_sha=$merge_sha" >> "$GITHUB_OUTPUT"
           echo "changed_files=$files" >> "$GITHUB_OUTPUT"
@@ -154,6 +196,7 @@ jobs:
   deploy:
     needs: merge
     runs-on: ubuntu-latest
+    timeout-minutes: 90
     permissions:
       actions: write # dispatch and watch the deploy workflows
       checks: read # read the App Hosting rollout check
@@ -166,10 +209,11 @@ jobs:
           CHANGED_FILES: ${{ needs.merge.outputs.changed_files }}
         run: |
           set -euo pipefail
-          # Same set a normal push to main would run (deploy-worker and Functions only when their paths changed).
+          # Same set a normal push to main would run (deploy-worker, Functions, and AGY Cloud Run only when their paths changed).
           workflows="deploy.yml firebase-hosting-deploy.yml deploy-pi.yml"
           case " $CHANGED_FILES" in *" functions/"*|*" functions-ledger/"*) workflows="$workflows firebase-functions-deploy.yml" ;; esac
           case " $CHANGED_FILES" in *" cloudflare-worker/"*) workflows="$workflows deploy-worker.yml" ;; esac
+          case " $CHANGED_FILES" in *" little-heroes-agy-service/"*) workflows="$workflows deploy-agy-service.yml" ;; esac
 
           started=$(date -u +%Y-%m-%dT%H:%M:%SZ)
           for wf in $workflows; do gh workflow run "$wf" --ref main; done
@@ -185,7 +229,7 @@ jobs:
             done
             if [ -z "$id" ]; then echo "::error::$wf did not start"; failed="$failed $wf"; continue; fi
             echo "Watching $wf (run $id)"
-            gh run watch "$id" --exit-status --interval 30 > /dev/null || { echo "::error::$wf failed (run $id)"; failed="$failed $wf"; }
+            timeout 20m gh run watch "$id" --exit-status --interval 30 > /dev/null || { echo "::error::$wf failed or timed out (run $id)"; failed="$failed $wf"; }
           done
           [ -z "$failed" ] || { echo "Failed deploys:$failed"; exit 1; }
 
@@ -213,6 +257,7 @@ jobs:
     needs: [remediate, ci, merge, deploy]
     if: failure() && needs.remediate.outputs.changed == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     permissions:
       pull-requests: write
     steps:

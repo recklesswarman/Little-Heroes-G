@@ -1,6 +1,6 @@
 """
 Tests for little-heroes-agy-service health/readiness probes, global error handling,
-and 503 propagation across rex_audio, specialist agents, and proactive triggers.
+and 503 propagation across specialist agents and proactive triggers.
 """
 from __future__ import annotations
 
@@ -147,38 +147,30 @@ class TestAgyHealthAndErrors(unittest.TestCase):
             self.assertEqual(res.json()["checks"]["firestore"]["error"], "timeout")
 
     def test_global_exception_handler_returns_500_json_for_unguarded_routes(self):
-        with patch.object(agy_main, "get_quest_guidance", new=AsyncMock(side_effect=ValueError("unexpected bug"))):
-            res = self.client.post("/api/rex/quest-guide", json={"heroName": "Leo", "level": 2})
+        with patch.object(agy_main, "get_battle_coach_advice", new=AsyncMock(side_effect=ValueError("unexpected bug"))):
+            res = self.client.post("/api/rex/battle-coach", json={"bossId": "sugar_bandit", "heroName": "Leo"})
             self.assertEqual(res.status_code, 500)
             body = res.json()
             self.assertEqual(body["error"], "Internal server error")
 
-    def test_rex_audio_returns_fallback_on_failure(self):
-        with patch.object(agy_main, "chat_with_rex_audio", new=AsyncMock(side_effect=RuntimeError("model down"))):
-            res = self.client.post(
-                "/api/rex/audio",
-                files={"audio": ("voice.webm", b"fake-audio-bytes", "audio/webm")},
-                data={"heroName": "Leo"},
-            )
-            self.assertEqual(res.status_code, 200)
-            body = res.json()
-            self.assertIn("Rex heard your super voice, Leo", body["reply"])
-            self.assertEqual(body["userTranscript"], "[Spoken voice]")
-
     def test_specialist_agents_return_friendly_fallbacks_and_proactive_reports_degraded_on_error(self):
-        # All 4 specialist agents use the stubbed Agent which raises RuntimeError ->
+        # Kid-facing specialist agents use the stubbed Agent which raises RuntimeError ->
         # friendly HTTP 200 fallbacks so a brief model outage never shows the child an error.
         cases = [
             ("/api/rex/battle-coach", {"bossId": "sugar_bandit", "heroName": "Leo"}, "coach_text"),
-            ("/api/rex/quest-guide", {"heroName": "Leo", "level": 2}, "guidance_text"),
-            ("/api/rex/bedtime-story", {"heroName": "Leo", "actNumber": 1}, "title"),
-            ("/api/rex/parent-report", {"childName": "Leo", "weekLabel": "This Week"}, "executive_summary"),
         ]
         for path, payload, expected_key in cases:
             with self.subTest(path=path):
                 res = self.client.post(path, json=payload)
                 self.assertEqual(res.status_code, 200, f"Expected 200 fallback for {path}, got {res.status_code}: {res.text}")
                 self.assertIn(expected_key, res.json())
+
+        # Parent developmental reports fail closed with HTTP 503 (AgentUnavailableError)
+        # instead of returning hardcoded synthetic fallback scores.
+        with self.subTest(path="/api/rex/parent-report"):
+            res = self.client.post("/api/rex/parent-report", json={"childName": "Leo", "weekLabel": "This Week"})
+            self.assertEqual(res.status_code, 503, f"Expected 503 for /api/rex/parent-report, got {res.status_code}: {res.text}")
+            self.assertEqual(res.json()["detail"], "AI agent service unavailable")
 
         # Explicit AgentUnavailableError is still mapped to HTTP 503 by the global handler.
         with patch.object(

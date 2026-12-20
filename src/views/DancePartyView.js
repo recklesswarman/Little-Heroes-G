@@ -16,14 +16,20 @@ import { renderDance3DViewer, initDance3DViewer, getActiveDance3DInstance } from
 import { registerActiveCanvas } from '../utils/activeViewCanvasRegistry.js';
 import { store } from '../state/store.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
+import { COINS } from '../utils/userCopy.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
 import { PETS_DATABASE } from '../data/petsData.js';
+import { customPetsForHero } from '../state/customPets.js';
+import { sanitizeAvatarUrl, sanitizeHexColor } from '../state/petProfileResolver.js';
 import { MOVEMENT_ROUTINES, getMovementRoutine } from '../data/movementRoutinesData.js';
 import { movementSynth } from '../audio/movementAudioSynthesizer.js';
 import { Sound } from '../audio/sfx.js';
-import confetti from 'canvas-confetti';
+import { safeConfetti as confetti } from '../utils/safeConfetti.js';
 import { voicePrompts } from '../utils/voicePrompts.js';
 import { launchArcadeGame, closeActiveArcadeGame } from '../arcade/arcadeManager.js';
+import { buildLabelInName, renderDecorativeIcon, renderTimingControls, syncTimingControls, announceStatus } from '../utils/ariaControls.js';
+import { renderIcon } from '../utils/icon.js';
+import { createAdjustableTimer } from '../utils/adjustableTimer.js';
 import { resolveHeroPersonalization, formatInterestEncouragement } from '../../shared/heroPersonalization.js';
 
 // -------------------------------------------------------------
@@ -70,20 +76,21 @@ const ECHO_MATCH_DIFFICULTY = {
   hard: { pads: 4, startLength: 4, maxLength: 12, stepMs: 380 }
 };
 const COLOR_SWATCHES = [
-  { name: 'Red', hex: '#ef4444' },
-  { name: 'Blue', hex: '#3498db' },
-  { name: 'Yellow', hex: '#f1c40f' },
-  { name: 'Green', hex: '#2ecc71' },
-  { name: 'Cyan', hex: '#00d2d3' },
-  { name: 'Orange', hex: '#f97316' },
-  { name: 'Amber', hex: '#ffb961' }
+  { name: 'Red', hex: '#ef4444', symbol: '●', labelClass: 'bg-slate-950/60 text-white px-2.5 py-0.5 rounded-full' },
+  { name: 'Blue', hex: '#3498db', symbol: '▲', labelClass: 'bg-slate-950/60 text-white px-2.5 py-0.5 rounded-full' },
+  { name: 'Yellow', hex: '#f1c40f', symbol: '★', labelClass: 'text-slate-950' },
+  { name: 'Green', hex: '#2ecc71', symbol: '■', labelClass: 'text-slate-950' },
+  { name: 'Cyan', hex: '#00d2d3', symbol: '◆', labelClass: 'text-slate-950' },
+  { name: 'Orange', hex: '#f97316', symbol: '⬟', labelClass: 'text-slate-950' },
+  { name: 'Amber', hex: '#ffb961', symbol: '⬢', labelClass: 'text-slate-950' }
 ];
 const ECHO_PADS = [
-  { key: 'red', label: 'Red', hex: '#ef4444', tone: 'chirp' },
-  { key: 'blue', label: 'Blue', hex: '#3498db', tone: 'laser' },
-  { key: 'yellow', label: 'Yellow', hex: '#f1c40f', tone: 'coin' },
-  { key: 'green', label: 'Green', hex: '#2ecc71', tone: 'pop' }
+  { key: 'red', number: 1, label: 'Red', hex: '#ef4444', symbol: '●', labelClass: 'bg-slate-950/60 text-white px-3 py-1 rounded-xl', tone: 'chirp' },
+  { key: 'blue', number: 2, label: 'Blue', hex: '#3498db', symbol: '▲', labelClass: 'bg-slate-950/60 text-white px-3 py-1 rounded-xl', tone: 'laser' },
+  { key: 'yellow', number: 3, label: 'Yellow', hex: '#f1c40f', symbol: '★', labelClass: 'text-slate-950', tone: 'coin' },
+  { key: 'green', number: 4, label: 'Green', hex: '#2ecc71', symbol: '■', labelClass: 'text-slate-950', tone: 'pop' }
 ];
+const ECHO_PAD_BASE_CLASSES = 'echo-pad-btn h-24 rounded-2xl border-4 transition-all active:scale-90 flex flex-col items-center justify-center gap-0.5 focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-[#0d1e2b]';
 
 // Helper to reliably get the pet's 3D figurine graphic
 export function getPetDisplayAvatar(pet) {
@@ -95,6 +102,9 @@ export function getPetDisplayAvatar(pet) {
 // State Machine for Movement Hub & Mini-Games
 // -------------------------------------------------------------
 let arcadeMode = 'hub'; // 'hub', 'movement_session', 'treat_catch', 'memory_match', 'disco_party', 'color_dash', 'echo_match'
+let openParentTipId = null;
+let sessionHeroId = null;
+let memoryMismatchTimeout = null;
 
 // 1. Movement Routine Session State
 let activeRoutine = null;
@@ -109,6 +119,7 @@ let feverBurstsCount = 0;
 let isFeverActive = false;
 let feverTimeout = null;
 let isFreezeActive = false;
+let isRoutinePaused = false;
 let routineCompleted = false;
 let routineRewards = null;
 let isMusicMuted = false;
@@ -204,41 +215,43 @@ export function renderDancePartyView() {
     <div class="max-w-4xl mx-auto px-4 pt-4 pb-28 flex flex-col gap-6 animate-fade-in select-none">
       
       <!-- Top Navigation Header -->
-      <div class="flex items-center justify-between">
-        <button id="arcade-back-dash-btn" class="bg-surface-container hover:bg-surface-bright text-on-surface-variant font-headline text-xs font-black px-3.5 py-2.5 min-h-[44px] rounded-2xl border-2 border-surface-container-highest flex items-center gap-1.5 chunky-btn-sm active:scale-95">
-          <span class="material-symbols-outlined text-base">arrow_back</span> Quests
+      <div class="reflow-toolbar gap-2.5">
+        <button id="arcade-back-dash-btn" class="order-1 bg-surface-container hover:bg-surface-bright text-on-surface-variant font-headline text-xs font-black px-3.5 py-2.5 min-h-[44px] min-w-[44px] rounded-2xl border-2 border-surface-container-highest flex items-center gap-1.5 chunky-btn-sm active:scale-95 shrink-0">
+          ${renderIcon('arrow_back', { className: 'text-base' })} Quests
         </button>
 
-        <div class="flex items-center gap-2">
-          <div class="bg-surface-container-high px-4 py-1.5 rounded-full border-2 border-primary-container text-xs font-black text-primary flex items-center gap-1.5 shadow-xs">
-            <span class="material-symbols-outlined text-base animate-pulse">fitness_center</span>
-            <span>HERO MOVEMENT & DANCE</span>
+        <div class="order-3 sm:order-2 w-full sm:w-auto flex items-center justify-center min-w-0">
+          <div class="w-full sm:w-auto justify-center bg-surface-container-high px-4 py-2 sm:py-1.5 rounded-full border-2 border-primary-container text-xs font-black text-primary flex items-center gap-1.5 shadow-xs min-w-0">
+            ${renderIcon('fitness_center', { className: 'text-base animate-pulse shrink-0' })}
+            <span class="truncate">HERO MOVEMENT &amp; DANCE</span>
           </div>
         </div>
 
-        <div class="flex items-center gap-2 bg-surface-container-high px-3.5 py-1.5 rounded-full border-2 border-secondary-container shadow-xs">
-          <span class="material-symbols-outlined text-secondary text-base animate-coin" style="font-variation-settings: 'FILL' 1;">monetization_on</span>
+        <div class="order-2 sm:order-3 flex items-center gap-2 bg-surface-container-high px-3.5 py-1.5 min-h-[44px] rounded-full border-2 border-secondary-container shadow-xs shrink-0">
+          ${renderIcon('monetization_on', { className: 'text-secondary text-base animate-coin', filled: true })}
           <span class="font-headline text-xs font-black text-secondary">${(hero.coins || 0).toLocaleString()} 🪙</span>
         </div>
       </div>
 
       <!-- PET DANCE PARTNER SPOTLIGHT -->
-      <section class="relative bg-linear-to-b from-[#152233] via-[#0f1b29] to-[#07111b] rounded-3xl p-5 sm:p-6 border-3 border-secondary/40 card-shadow flex flex-col items-center gap-5 overflow-hidden">
+      <section class="relative bg-linear-to-b from-[#152233] via-[#0f1b29] to-[#07111b] rounded-3xl p-4 sm:p-6 border-3 border-secondary/40 card-shadow flex flex-col items-center gap-5 w-full min-w-0">
         
-        <!-- Glowing Background -->
-        <div class="absolute inset-0 bg-linear-to-t from-primary/10 via-transparent to-secondary/15 pointer-events-none"></div>
-        <div class="absolute -top-12 left-1/2 -translate-x-1/2 w-64 h-32 bg-primary/20 blur-3xl pointer-events-none"></div>
+        <!-- Glowing Background (isolated inside its own overflow-hidden wrapper) -->
+        <div class="absolute inset-0 overflow-hidden rounded-3xl pointer-events-none" aria-hidden="true">
+          <div class="absolute inset-0 bg-linear-to-t from-primary/10 via-transparent to-secondary/15"></div>
+          <div class="absolute -top-12 left-1/2 -translate-x-1/2 w-64 h-32 bg-primary/20 blur-3xl"></div>
+        </div>
 
         <!-- Header Badges -->
-        <div class="w-full flex justify-between items-center z-10">
-          <div class="flex items-center gap-2 bg-surface-container-highest/80 backdrop-blur-md px-3 py-1 rounded-full text-xs font-black text-primary border border-primary/30">
-            <span class="material-symbols-outlined text-sm">pets</span>
-            <span>${petName}</span>
-            <span class="text-secondary text-[10px] uppercase font-bold">• Dance Duo</span>
+        <div class="reflow-toolbar gap-2 z-10">
+          <div class="flex items-center gap-1.5 bg-surface-container-highest/80 backdrop-blur-md px-3 py-1 rounded-full text-xs font-black text-primary border border-primary/30 min-w-0 max-w-full">
+            ${renderIcon('pets', { className: 'text-sm shrink-0' })}
+            <span class="truncate">${petName}</span>
+            <span class="text-secondary text-[10px] uppercase font-bold shrink-0">• Dance Duo</span>
           </div>
 
-          <div class="flex items-center gap-1.5 bg-surface-container-highest/80 backdrop-blur-md px-3 py-1 rounded-full text-xs font-bold text-amber-400 border border-amber-500/30">
-            <span class="material-symbols-outlined text-sm text-amber-400" style="font-variation-settings: 'FILL' 1;">bolt</span>
+          <div class="flex items-center gap-1.5 bg-surface-container-highest/80 backdrop-blur-md px-3 py-1 rounded-full text-xs font-bold text-amber-400 border border-amber-500/30 shrink-0">
+            ${renderIcon('bolt', { className: 'text-sm text-amber-400 shrink-0', filled: true })}
             <span class="font-black text-on-surface">Active Play: ${movementStats.totalMinutes} Mins</span>
           </div>
         </div>
@@ -253,22 +266,22 @@ export function renderDancePartyView() {
             const interestCheer = formatInterestEncouragement(hero, 'dance', state.parentSettings);
             return interestCheer ? `
               <div data-interest-encouragement="dance" class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-teal-500/15 border border-teal-400/35 text-teal-200 text-[11px] font-bold text-center">
-                <span class="material-symbols-outlined text-xs">auto_awesome</span>
+                ${renderIcon('auto_awesome', { className: 'text-xs' })}
                 <span>${escapeHtml(interestCheer)}</span>
               </div>
             ` : '';
           })()}
 
           <!-- Pet Avatar Actor -->
-          <button type="button" id="arcade-pet-actor" class="btn-reset relative cursor-pointer group select-none rounded-full" aria-label="Tap ${petName} to warm up">
+          <button type="button" id="arcade-pet-actor" class="btn-reset relative cursor-pointer group select-none rounded-full" aria-label="${escapeHtml(buildLabelInName('Tap to Warm Up!', petName))}">
             <div class="w-32 h-32 sm:w-36 sm:h-36 rounded-full bg-linear-to-b from-primary/20 to-surface-container-highest/80 border-4 border-primary p-2 flex items-center justify-center shadow-[0_0_30px_rgba(46,204,113,0.35)] transition-transform group-hover:scale-105 active:scale-95 ${petAnimation}">
               <img src="${escapeHtml(petAvatarUrl)}" alt="${petName}" class="w-full h-full object-contain drop-shadow-xl" />
             </div>
 
             ${
               petHearts
-                ? `<div class="absolute -top-4 -right-2 text-2xl animate-bounce">💖</div>
-                   <div class="absolute -top-2 -left-2 text-xl animate-pulse">✨</div>`
+                ? `<div class="absolute -top-4 -right-2 text-2xl animate-bounce" aria-hidden="true">💖</div>
+                   <div class="absolute -top-2 -left-2 text-xl animate-pulse" aria-hidden="true">✨</div>`
                 : ''
             }
 
@@ -297,29 +310,57 @@ export function renderDancePartyView() {
       <section class="flex flex-col gap-4">
         <div class="flex justify-between items-center px-1">
           <div class="flex items-center gap-2">
-            <span class="material-symbols-outlined text-secondary text-2xl" style="font-variation-settings: 'FILL' 1;">directions_run</span>
+            ${renderIcon('directions_run', { className: 'text-secondary text-2xl', filled: true })}
             <h2 class="font-headline text-xl font-black text-inverse-surface">Guided Movement Quests</h2>
           </div>
           <span class="text-xs font-bold text-secondary">+20 Training XP ⚡ per Routine</span>
         </div>
 
         <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-          ${MOVEMENT_ROUTINES.map((routine) => `
-            <div class="tactile-card bg-surface-container rounded-3xl p-5 border-3 ${routine.accentBg} flex flex-col justify-between gap-4 shadow-md hover:scale-[1.01] transition-transform">
+          ${MOVEMENT_ROUTINES.map((routine) => {
+            const isTipOpen = openParentTipId === routine.id;
+            const kidCopy = routine.kidDesc || routine.pediatricDesc;
+            return `
+            <div class="relative tactile-card bg-surface-container rounded-3xl p-5 border-3 ${routine.accentBg} flex flex-col justify-between gap-4 shadow-md hover:scale-[1.01] transition-transform">
               
               <div class="flex items-start gap-4">
                 <div class="w-16 h-16 rounded-2xl flex items-center justify-center text-3xl shadow-inner border-2 border-surface-container-highest shrink-0" style="background-color: ${routine.color}25; color: ${routine.color};">
-                  <span class="material-symbols-outlined text-3xl" style="font-variation-settings: 'FILL' 1;">${routine.icon}</span>
+                  ${renderIcon(routine.icon, { className: 'text-3xl', filled: true })}
                 </div>
-                <div class="flex flex-col">
-                  <div class="flex items-center gap-2">
-                    <span class="text-[10px] font-black uppercase px-2 py-0.5 rounded-md ${routine.color === '#8e44ad' ? 'text-white' : 'text-slate-950'} font-headline" style="background-color: ${routine.color};">${routine.badge}</span>
-                    <span class="text-[10px] font-bold text-on-surface-variant">• ${routineDifficulty.totalSec}s</span>
+                <div class="flex flex-col flex-1 min-w-0">
+                  <div class="flex items-center justify-between gap-2 flex-wrap">
+                    <div class="flex items-center gap-2">
+                      <span class="text-[10px] font-black uppercase px-2 py-0.5 rounded-md ${routine.color === '#8e44ad' ? 'text-white' : 'text-slate-950'} font-headline" style="background-color: ${routine.color};">${routine.badge}</span>
+                      <span class="text-[10px] font-bold text-on-surface-variant">• ${routineDifficulty.totalSec}s</span>
+                    </div>
+                    <button
+                      type="button"
+                      data-parent-tip-toggle="${routine.id}"
+                      aria-expanded="${isTipOpen ? 'true' : 'false'}"
+                      aria-controls="parent-tip-${routine.id}"
+                      class="parent-tip-toggle-btn inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-surface-container-high/90 hover:bg-surface-bright border border-surface-container-highest text-[11px] font-semibold text-on-surface-variant hover:text-inverse-surface transition-colors shrink-0"
+                    >
+                      ${renderIcon('info', { className: 'text-[13px]' })}
+                      <span>Parent tip</span>
+                    </button>
                   </div>
                   <h3 class="font-headline text-lg font-black text-inverse-surface leading-tight mt-1">${routine.title}</h3>
-                  <p class="text-xs text-on-surface-variant mt-1 line-clamp-2">${routine.pediatricDesc}</p>
+                  <p class="text-xs text-on-surface-variant mt-1 leading-relaxed">${escapeHtml(kidCopy)}</p>
                 </div>
               </div>
+
+              ${isTipOpen ? `
+                <div id="parent-tip-${routine.id}" role="region" aria-label="Parent tip for ${escapeHtml(routine.title)}" class="bg-surface-container-high/95 border border-primary/40 rounded-2xl p-3 text-left flex flex-col gap-1 shadow-md animate-fade-in">
+                  <div class="flex items-center justify-between gap-2">
+                    <span class="text-[10px] font-black uppercase tracking-wider text-primary flex items-center gap-1">
+                      ${renderIcon('info', { className: 'text-xs' })}
+                      Parent Tip · ${escapeHtml(routine.pediatricMarker)}
+                    </span>
+                    <button type="button" data-parent-tip-close="${routine.id}" aria-label="Close parent tip" class="text-on-surface-variant hover:text-inverse-surface text-xs font-black px-1.5 py-0.5 rounded-lg">✕</button>
+                  </div>
+                  <p class="text-[11px] text-on-surface-variant leading-relaxed">${escapeHtml(routine.pediatricDesc)}</p>
+                </div>
+              ` : ''}
 
               <!-- Pose Preview Icons -->
               <div class="flex items-center gap-2 bg-surface-container-low/70 px-3 py-2 rounded-2xl border border-surface-container-highest">
@@ -346,7 +387,8 @@ export function renderDancePartyView() {
               </div>
 
             </div>
-          `).join('')}
+          `;
+          }).join('')}
         </div>
       </section>
 
@@ -354,7 +396,7 @@ export function renderDancePartyView() {
       <section class="flex flex-col gap-3 pt-2">
         <div class="flex justify-between items-center px-1">
           <div class="flex items-center gap-2">
-            <span class="material-symbols-outlined text-secondary text-2xl" style="font-variation-settings: 'FILL' 1;">stars</span>
+            ${renderIcon('stars', { className: 'text-secondary text-2xl', filled: true })}
             <h2 class="font-headline text-lg font-black text-inverse-surface">New Starlight Arcade</h2>
           </div>
           <span class="text-xs font-bold text-amber-400">Playground Inspired • 60 FPS</span>
@@ -436,7 +478,7 @@ export function renderDancePartyView() {
       <section class="flex flex-col gap-3 pt-2">
         <div class="flex justify-between items-center px-1">
           <div class="flex items-center gap-2">
-            <span class="material-symbols-outlined text-primary text-2xl" style="font-variation-settings: 'FILL' 1;">sports_esports</span>
+            ${renderIcon('sports_esports', { className: 'text-primary text-2xl', filled: true })}
             <h2 class="font-headline text-lg font-black text-inverse-surface">Original Classics</h2>
           </div>
           <span class="text-xs font-bold text-on-surface-variant">Quick Fun & Training XP</span>
@@ -549,7 +591,7 @@ function renderMovementSession(hero, activePet, petAvatarUrl, petName) {
           <div class="grid grid-cols-3 gap-3">
             <div class="bg-surface-container-high p-3 rounded-2xl border border-surface-container-highest flex flex-col items-center">
               <span class="text-2xl">🪙</span>
-              <span class="font-headline text-base font-black text-secondary mt-1">+40 Tokens</span>
+              <span class="font-headline text-base font-black text-secondary mt-1">+40 ${COINS}</span>
               <span class="text-[10px] text-on-surface-variant">Coins Earned</span>
             </div>
             <div class="bg-surface-container-high p-3 rounded-2xl border border-surface-container-highest flex flex-col items-center">
@@ -582,9 +624,9 @@ function renderMovementSession(hero, activePet, petAvatarUrl, petName) {
     <div class="max-w-3xl mx-auto px-4 pt-4 pb-28 flex flex-col gap-5 animate-fade-in select-none">
       
       <!-- Top Session Bar -->
-      <div class="flex items-center justify-between">
-        <button id="movement-exit-to-hub-btn" class="bg-surface-container hover:bg-surface-bright text-on-surface-variant font-headline text-xs font-black px-3.5 py-2.5 min-h-[44px] rounded-2xl border-2 border-surface-container-highest flex items-center gap-1.5 chunky-btn-sm active:scale-95">
-          <span class="material-symbols-outlined text-base">arrow_back</span> Hub
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <button type="button" id="movement-exit-to-hub-btn" class="bg-surface-container hover:bg-surface-bright text-on-surface-variant font-headline text-xs font-black px-3.5 py-2.5 min-h-[44px] rounded-2xl border-2 border-surface-container-highest flex items-center gap-1.5 chunky-btn-sm active:scale-95">
+          ${renderIcon('arrow_back', { className: 'text-base' })} Hub
         </button>
 
         <div class="flex items-center gap-2">
@@ -593,17 +635,34 @@ function renderMovementSession(hero, activePet, petAvatarUrl, petName) {
           </span>
         </div>
 
-        <div class="flex items-center gap-2">
+        <div class="flex flex-wrap items-center gap-2">
+          <!-- Pause / Resume Routine Control (matches DinoWorkoutView #btn-pause-resume) -->
+          ${renderTimingControls({
+            id: 'dance-routine-timing-controls',
+            className: 'flex items-center',
+            ariaLabel: 'Dance routine timer controls',
+            paused: isRoutinePaused,
+            pauseId: 'btn-pause-resume',
+            pauseIconId: 'pause-resume-icon',
+            pauseLabelId: 'pause-resume-text',
+            pauseLabel: 'Pause',
+            resumeLabel: 'Resume',
+            showExtend: false,
+            statusId: 'dance-routine-timer-status',
+            pauseClassName: 'min-h-[44px] min-w-[44px] px-3.5 py-2 rounded-2xl bg-surface-container-high hover:bg-surface-bright text-on-surface font-headline font-black text-xs uppercase tracking-wider border-2 border-tertiary flex items-center justify-center gap-1.5 shadow-sm active:scale-95 transition-all focus-visible:ring-2 focus-visible:ring-tertiary cursor-pointer',
+            iconClassName: 'text-tertiary text-base shrink-0'
+          })}
+
           <!-- Audio Mute Toggle -->
-          <button id="movement-toggle-audio-btn" class="bg-surface-container hover:bg-surface-bright px-3 py-2 min-h-[44px] rounded-xl border border-surface-container-highest text-xs font-black flex items-center gap-1">
-            <span class="material-symbols-outlined text-sm">${isMusicMuted ? 'volume_off' : 'volume_up'}</span>
+          <button type="button" id="movement-toggle-audio-btn" class="bg-surface-container hover:bg-surface-bright px-3 py-2 min-h-[44px] rounded-xl border border-surface-container-highest text-xs font-black flex items-center gap-1">
+            ${renderIcon(isMusicMuted ? 'volume_off' : 'volume_up', { className: 'text-sm' })}
             <span>${isMusicMuted ? 'Muted' : 'Music ON'}</span>
           </button>
 
           <!-- Countdown Timer -->
-          <div class="bg-surface-container-high px-3.5 py-1.5 rounded-full border-2 border-primary text-xs font-black text-primary flex items-center gap-1">
-            <span class="material-symbols-outlined text-sm">timer</span>
-            <span id="movement-total-timer-val">${totalRoutineTimeLeft}s</span>
+          <div class="bg-surface-container-high px-3.5 py-1.5 min-h-[44px] rounded-full border-2 border-primary text-xs font-black text-primary flex items-center gap-1">
+            ${renderIcon('timer', { className: 'text-sm' })}
+            <span id="movement-total-timer-val">${isRoutinePaused ? `Paused (${totalRoutineTimeLeft}s)` : `${totalRoutineTimeLeft}s`}</span>
           </div>
         </div>
       </div>
@@ -640,7 +699,7 @@ function renderMovementSession(hero, activePet, petAvatarUrl, petName) {
           </div>
 
           <div class="flex items-center gap-1.5 bg-surface-container-highest/90 backdrop-blur-md px-3 py-1 rounded-full text-xs font-bold text-amber-400 border border-amber-400/30">
-            <span class="material-symbols-outlined text-sm" style="font-variation-settings: 'FILL' 1;">bolt</span>
+            ${renderIcon('bolt', { className: 'text-sm', filled: true })}
             <span id="movement-groove-combo-val">Groove Combo: ${grooveCombo}%</span>
           </div>
         </div>
@@ -682,6 +741,7 @@ function renderMovementSession(hero, activePet, petAvatarUrl, petName) {
             ${renderDance3DViewer({
               canvasId: 'dance-coach-3d-canvas',
               petId: activePet?.id || 'rex',
+              pet: activePet,
               stage: 1,
               width: 220,
               height: 220,
@@ -697,7 +757,7 @@ function renderMovementSession(hero, activePet, petAvatarUrl, petName) {
         <div class="w-full max-w-md z-10 flex flex-col gap-1.5">
           <div class="flex justify-between items-center text-xs font-black px-1">
             <span class="text-secondary flex items-center gap-1">
-              <span class="material-symbols-outlined text-sm">electric_bolt</span> Groove Energy
+              ${renderIcon('electric_bolt', { className: 'text-sm' })} Groove Energy
             </span>
             <span id="movement-groove-status" class="${isFeverActive ? 'text-amber-400 font-extrabold animate-pulse' : 'text-on-surface-variant'}">
               ${isFeverActive ? '🔥 FEVER BURST ACTIVE! +10 SPARKS!' : `${grooveCombo}% / 100%`}
@@ -745,7 +805,7 @@ function renderMovementSession(hero, activePet, petAvatarUrl, petName) {
         </div>
 
         <button id="movement-next-pose-btn" class="bg-surface-container-high hover:bg-surface-bright text-primary font-headline text-xs font-black px-4 py-2.5 rounded-xl border border-primary/40 chunky-btn-sm active:scale-95 flex items-center gap-1">
-          <span>Next</span> <span class="material-symbols-outlined text-sm">skip_next</span>
+          <span>Next</span> ${renderIcon('skip_next', { className: 'text-sm' })}
         </button>
       </div>
 
@@ -763,17 +823,17 @@ function renderTreatCatchGame(hero, activePet, petAvatarUrl, petName) {
       <!-- Top Bar -->
       <div class="flex items-center justify-between">
         <button id="game-exit-to-hub-btn" class="bg-surface-container hover:bg-surface-bright text-on-surface-variant font-headline text-xs font-black px-3.5 py-2.5 rounded-2xl border-2 border-surface-container-highest flex items-center gap-1.5 chunky-btn-sm active:scale-95">
-          <span class="material-symbols-outlined text-base">arrow_back</span> Movement Hub
+          ${renderIcon('arrow_back', { className: 'text-base' })} Movement Hub
         </button>
 
         <div class="flex items-center gap-3">
           <div class="bg-surface-container-high px-4 py-1.5 rounded-full border-2 border-secondary text-xs font-black text-secondary flex items-center gap-1">
-            <span class="material-symbols-outlined text-sm">timer</span>
+            ${renderIcon('timer', { className: 'text-sm' })}
             <span>Time: <strong id="treat-timer-val" class="text-base">${treatTimeLeft}s</strong></span>
           </div>
 
           <div class="bg-surface-container-high px-4 py-1.5 rounded-full border-2 border-primary text-xs font-black text-primary flex items-center gap-1">
-            <span class="material-symbols-outlined text-sm">star</span>
+            ${renderIcon('star', { className: 'text-sm' })}
             <span>Score: <strong id="treat-score-val" class="text-base">${treatScore}</strong></span>
           </div>
         </div>
@@ -820,6 +880,31 @@ function renderTreatCatchGame(hero, activePet, petAvatarUrl, petName) {
 // -------------------------------------------------------------
 // SUB-VIEW 2: HERO MEMORY MATCH GAME
 // -------------------------------------------------------------
+export function renderMemoryMatchCard(card, idx, isFlipped) {
+  const safeName = escapeHtml(card.name || 'Companion');
+  const safeImg = card.img ? sanitizeAvatarUrl(card.img) : '';
+  const safeEmoji = escapeHtml(card.emoji || '🐾');
+  const safeColor = sanitizeHexColor(card.color, '#2ecc71');
+  return `
+    <button data-memory-card-idx="${idx}" class="memory-card-btn h-24 sm:h-28 rounded-2xl border-3 ${
+      isFlipped
+        ? 'bg-surface-container-high border-secondary shadow-lg'
+        : 'bg-surface-container border-surface-container-highest text-2xl text-primary font-black hover:border-primary/50'
+    } flex flex-col items-center justify-center p-1.5 shadow-md active:scale-95 transition-all overflow-hidden">
+      ${isFlipped ? `
+        ${safeImg ? `
+          <img src="${escapeHtml(safeImg)}" alt="${safeName}" class="w-12 h-12 sm:w-14 sm:h-14 object-contain filter drop-shadow-sm animate-fade-in" loading="lazy">
+        ` : `
+          <span class="w-12 h-12 sm:w-14 sm:h-14 rounded-full flex items-center justify-center text-2xl sm:text-3xl shadow-sm animate-fade-in" style="background-color: ${safeColor};" aria-hidden="true">${safeEmoji}</span>
+        `}
+        <span class="text-[10px] font-black text-on-surface truncate mt-1 max-w-[70px]">${safeName}</span>
+      ` : `
+        <span class="text-2xl opacity-70">🐾</span>
+      `}
+    </button>
+  `;
+}
+
 function renderMemoryMatchGame(hero, activePet, petAvatarUrl, petName) {
   return `
     <div class="max-w-2xl mx-auto px-4 pt-4 pb-28 flex flex-col gap-5 animate-fade-in select-none">
@@ -827,7 +912,7 @@ function renderMemoryMatchGame(hero, activePet, petAvatarUrl, petName) {
       <!-- Top Bar -->
       <div class="flex items-center justify-between">
         <button id="game-exit-to-hub-btn" class="bg-surface-container hover:bg-surface-bright text-on-surface-variant font-headline text-xs font-black px-3.5 py-2.5 rounded-2xl border-2 border-surface-container-highest flex items-center gap-1.5 chunky-btn-sm active:scale-95">
-          <span class="material-symbols-outlined text-base">arrow_back</span> Movement Hub
+          ${renderIcon('arrow_back', { className: 'text-base' })} Movement Hub
         </button>
 
         <h1 class="font-headline text-lg font-black text-inverse-surface">Memory Match</h1>
@@ -847,20 +932,7 @@ function renderMemoryMatchGame(hero, activePet, petAvatarUrl, petName) {
         <div class="grid grid-cols-4 gap-3 w-full max-w-md my-2">
           ${memoryCards.map((card, idx) => {
             const isFlipped = flippedCardIdxs.includes(idx) || matchedCardIds.includes(card.id);
-            return `
-              <button data-memory-card-idx="${idx}" class="memory-card-btn h-24 sm:h-28 rounded-2xl border-3 ${
-                isFlipped 
-                  ? 'bg-surface-container-high border-secondary shadow-lg' 
-                  : 'bg-surface-container border-surface-container-highest text-2xl text-primary font-black hover:border-primary/50'
-              } flex flex-col items-center justify-center p-1.5 shadow-md active:scale-95 transition-all overflow-hidden">
-                ${isFlipped ? `
-                  <img src="${card.img}" alt="${card.name}" class="w-12 h-12 sm:w-14 sm:h-14 object-contain filter drop-shadow-sm animate-fade-in" loading="lazy">
-                  <span class="text-[10px] font-black text-on-surface truncate mt-1 max-w-[70px]">${card.name}</span>
-                ` : `
-                  <span class="text-2xl opacity-70">🐾</span>
-                `}
-              </button>
-            `;
+            return renderMemoryMatchCard(card, idx, isFlipped);
           }).join('')}
         </div>
 
@@ -879,11 +951,11 @@ function renderColorDashGame(hero, activePet, petAvatarUrl, petName) {
     <div class="max-w-2xl mx-auto px-4 pt-4 pb-28 flex flex-col gap-5 animate-fade-in select-none">
       <div class="flex items-center justify-between">
         <button id="game-exit-to-hub-btn" class="bg-surface-container hover:bg-surface-bright text-on-surface-variant font-headline text-xs font-black px-3.5 py-2.5 rounded-2xl border-2 border-surface-container-highest flex items-center gap-1.5 chunky-btn-sm active:scale-95">
-          <span class="material-symbols-outlined text-base">arrow_back</span> Movement Hub
+          ${renderIcon('arrow_back', { className: 'text-base' })} Movement Hub
         </button>
         <h1 class="font-headline text-lg font-black text-inverse-surface">Color Dash</h1>
         <div class="bg-surface-container-high px-3 py-1.5 rounded-full border-2 border-primary text-xs font-black text-primary flex items-center gap-1">
-          <span class="material-symbols-outlined text-sm">star</span> ${colorDashScore}/${cfg.rounds}
+          ${renderIcon('star', { className: 'text-sm' })} ${colorDashScore}/${cfg.rounds}
         </div>
       </div>
 
@@ -901,14 +973,22 @@ function renderColorDashGame(hero, activePet, petAvatarUrl, petName) {
         ` : `
           <div class="flex items-center gap-2 bg-surface-container-highest/90 px-4 py-2 rounded-2xl border border-rose-400/40">
             <span class="text-xs font-black text-on-surface-variant">Find:</span>
-            <span class="font-headline text-lg font-black" style="color: ${colorDashTarget.hex};">${colorDashTarget.name.toUpperCase()}</span>
+            <span id="color-dash-target-label" class="font-headline text-lg font-black inline-flex items-center gap-1.5" style="color: ${colorDashTarget.hex};">
+              ${renderDecorativeIcon(colorDashTarget.symbol, { className: 'text-base leading-none' })}
+              <span>${colorDashTarget.name.toUpperCase()}</span>
+            </span>
           </div>
           <div class="bg-surface-container-lowest h-2.5 w-full max-w-xs rounded-full overflow-hidden border border-surface-container-highest">
             <div id="color-dash-timer-bar" class="bg-linear-to-r from-rose-400 to-amber-400 h-full rounded-full transition-all" style="width: ${(colorDashTimeLeft / cfg.roundSeconds) * 100}%;"></div>
           </div>
           <div class="grid grid-cols-3 gap-3 w-full max-w-sm">
             ${colorDashChoices.map((c) => `
-              <button data-color-dash-hex="${c.hex}" class="color-dash-choice-btn h-16 rounded-2xl border-3 border-white/20 shadow-md active:scale-90 transition-transform" style="background-color: ${c.hex};"></button>
+              <button type="button" data-color-dash-hex="${c.hex}" class="color-dash-choice-btn h-16 rounded-2xl border-3 border-white/20 shadow-md active:scale-90 transition-transform flex items-center justify-center px-2 focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-[#0f1b29]" style="background-color: ${c.hex};">
+                <span class="inline-flex items-center justify-center gap-1.5 font-headline text-sm font-black tracking-wide ${c.labelClass}">
+                  ${renderDecorativeIcon(c.symbol, { className: 'text-base leading-none' })}
+                  <span>${c.name}</span>
+                </span>
+              </button>
             `).join('')}
           </div>
         `}
@@ -927,11 +1007,11 @@ function renderEchoMatchGame(hero, activePet, petAvatarUrl, petName) {
     <div class="max-w-2xl mx-auto px-4 pt-4 pb-28 flex flex-col gap-5 animate-fade-in select-none">
       <div class="flex items-center justify-between">
         <button id="game-exit-to-hub-btn" class="bg-surface-container hover:bg-surface-bright text-on-surface-variant font-headline text-xs font-black px-3.5 py-2.5 rounded-2xl border-2 border-surface-container-highest flex items-center gap-1.5 chunky-btn-sm active:scale-95">
-          <span class="material-symbols-outlined text-base">arrow_back</span> Movement Hub
+          ${renderIcon('arrow_back', { className: 'text-base' })} Movement Hub
         </button>
         <h1 class="font-headline text-lg font-black text-inverse-surface">Echo Match</h1>
         <div class="bg-surface-container-high px-3 py-1.5 rounded-full border-2 border-amber-400 text-xs font-black text-amber-300 flex items-center gap-1">
-          <span class="material-symbols-outlined text-sm">graphic_eq</span> <span id="echo-sequence-len">${echoSequence.length || 0}</span>
+          ${renderIcon('graphic_eq', { className: 'text-sm' })} <span id="echo-sequence-len">${echoSequence.length || 0}</span>
         </div>
       </div>
 
@@ -952,10 +1032,16 @@ function renderEchoMatchGame(hero, activePet, petAvatarUrl, petName) {
           <p class="text-sm text-on-surface-variant">You matched ${echoPlayerIdx} step${echoPlayerIdx === 1 ? '' : 's'}. Try again!</p>
           <button id="start-echo-match-btn" class="bg-primary text-on-primary font-headline text-sm font-black px-8 py-3 rounded-2xl chunky-btn shadow-chunky-sm active:scale-95">TRY AGAIN 🎵</button>
         ` : `
-          <span id="echo-status-label" class="text-xs font-bold text-amber-300 uppercase tracking-wide">${echoIsPlaying ? 'Watch closely...' : 'Your turn!'}</span>
+          <span id="echo-status-label" role="status" aria-live="polite" aria-atomic="true" class="text-xs font-bold text-amber-300 uppercase tracking-wide">${echoIsPlaying ? 'Watch closely...' : 'Your turn!'}</span>
           <div class="grid grid-cols-2 gap-4 w-full max-w-xs">
             ${pads.map((p) => `
-              <button data-echo-pad-key="${p.key}" class="echo-pad-btn h-24 rounded-2xl border-4 transition-all active:scale-90 ${echoActivePad === p.key ? 'scale-105 border-white shadow-[0_0_25px_rgba(255,255,255,0.6)]' : 'border-white/10'}" style="background-color: ${p.hex}${echoActivePad === p.key ? '' : 'cc'};"></button>
+              <button type="button" data-echo-pad-key="${p.key}" class="${ECHO_PAD_BASE_CLASSES} ${echoActivePad === p.key ? 'scale-105 border-white shadow-[0_0_25px_rgba(255,255,255,0.6)]' : 'border-white/10'}" style="background-color: ${p.hex}${echoActivePad === p.key ? '' : 'cc'};">
+                <span class="flex flex-col items-center justify-center leading-tight ${p.labelClass}">
+                  <span class="font-headline text-xs font-black opacity-90">${p.number}</span>
+                  ${renderDecorativeIcon(p.symbol, { className: 'text-lg leading-none my-0.5' })}
+                  <span class="font-headline text-sm font-black tracking-wide">${p.label}</span>
+                </span>
+              </button>
             `).join('')}
           </div>
         `}
@@ -974,11 +1060,11 @@ function renderDiscoParty(hero, activePet, petAvatarUrl, petName, state) {
       <!-- Top Navigation -->
       <div class="flex items-center justify-between">
         <button id="game-exit-to-hub-btn" class="bg-surface-container hover:bg-surface-bright text-on-surface-variant font-headline text-xs font-black px-3.5 py-2 rounded-2xl border-2 border-surface-container-highest flex items-center gap-1.5 chunky-btn-sm active:scale-95">
-          <span class="material-symbols-outlined text-base">arrow_back</span> Movement Hub
+          ${renderIcon('arrow_back', { className: 'text-base' })} Movement Hub
         </button>
         <h1 class="font-headline text-xl font-black text-secondary text-shadow">Pet Disco Rhythm Groove</h1>
         <div class="bg-surface-container-high px-3 py-1 rounded-full text-xs font-black text-secondary border border-secondary-container/40 flex items-center gap-1">
-          <span class="material-symbols-outlined text-sm">music_note</span> Synth Mode
+          ${renderIcon('music_note', { className: 'text-sm' })} Synth Mode
         </div>
       </div>
 
@@ -989,10 +1075,10 @@ function renderDiscoParty(hero, activePet, petAvatarUrl, petName, state) {
 
         <div class="w-full flex justify-between items-center z-10">
           <span class="bg-surface-container-highest/80 backdrop-blur-md px-3 py-1 rounded-full text-xs font-black text-primary flex items-center gap-1">
-            <span class="material-symbols-outlined text-sm">speaker</span> Party Beat
+            ${renderIcon('speaker', { className: 'text-sm' })} Party Beat
           </span>
           <span class="bg-surface-container-highest/80 backdrop-blur-md px-3 py-1 rounded-full text-xs font-black text-secondary flex items-center gap-1">
-            <span class="material-symbols-outlined text-sm">celebration</span> Streak: ${hero.streak || 1} Days
+            ${renderIcon('celebration', { className: 'text-sm' })} Streak: ${hero.streak || 1} Days
           </span>
         </div>
 
@@ -1051,7 +1137,7 @@ function renderDiscoParty(hero, activePet, petAvatarUrl, petName, state) {
         <button id="disco-toggle-music-btn" class="w-full sm:w-1/2 ${
           isDancing ? 'bg-error text-on-error border-error-container' : 'bg-primary text-on-primary border-primary-container'
         } font-headline text-xs font-black py-3 rounded-2xl chunky-btn shadow-chunky-sm active:scale-95 flex items-center justify-center gap-2">
-          <span class="material-symbols-outlined text-base">${isDancing ? 'pause' : 'play_arrow'}</span>
+          ${renderIcon(isDancing ? 'pause' : 'play_arrow', { className: 'text-base' })}
           <span>${isDancing ? 'PAUSE DISCO BEAT' : 'START PARTY MUSIC!'}</span>
         </button>
 
@@ -1072,8 +1158,10 @@ export function attachDancePartyEvents() {
   if (arcadeMode === 'movement_session') {
     // See src/utils/activeViewCanvasRegistry.js (registerActiveCanvas) for why this is needed --
     // Dance3DViewer.js alone never stops this canvas's RAF loop on navigate-away.
+    const activePet = store.getActivePet();
     const danceCoachController = initDance3DViewer('dance-coach-3d-canvas', {
-      petId: store.getActivePet()?.id || 'rex',
+      pet: activePet,
+      petId: activePet?.id || 'rex',
       stage: 1,
       currentMove: getMoveForPose(activeRoutine?.poses?.[currentPoseIdx]),
       bpm: activeRoutine?.bpm || 118
@@ -1086,9 +1174,27 @@ export function attachDancePartyEvents() {
     backDashBtn.addEventListener('click', () => {
       cleanupMovementSession();
       cleanupTimers();
+      openParentTipId = null;
       store.setView('dashboard');
     });
   }
+
+  // Parent tip disclosure toggles on guided movement cards
+  document.querySelectorAll('[data-parent-tip-toggle]').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const id = btn.getAttribute('data-parent-tip-toggle');
+      openParentTipId = openParentTipId === id ? null : id;
+      store.notify();
+    });
+  });
+  document.querySelectorAll('[data-parent-tip-close]').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      openParentTipId = null;
+      store.notify();
+    });
+  });
 
   // Navigation Back to Movement Hub
   const exitToHubBtn = document.getElementById('game-exit-to-hub-btn');
@@ -1172,6 +1278,13 @@ export function attachDancePartyEvents() {
   });
 
   // --- MOVEMENT SESSION INTERACTIONS ---
+  const pauseResumeBtn = document.getElementById('btn-pause-resume');
+  if (pauseResumeBtn) {
+    pauseResumeBtn.addEventListener('click', () => {
+      toggleMovementRoutinePause();
+    });
+  }
+
   const toggleAudioBtn = document.getElementById('movement-toggle-audio-btn');
   if (toggleAudioBtn) {
     toggleAudioBtn.addEventListener('click', () => {
@@ -1198,6 +1311,9 @@ export function attachDancePartyEvents() {
     freezeResumeBtn.addEventListener('click', () => {
       isFreezeActive = false;
       movementSynth.unfreezeMusic();
+      if (!isRoutinePaused) {
+        routineTimer?.resume();
+      }
       if (typeof Sound.shieldShatter === 'function') Sound.shieldShatter();
       const danceCoach = getActiveDance3DInstance('dance-coach-3d-canvas');
       if (danceCoach) danceCoach.triggerFreeze(false);
@@ -1251,6 +1367,7 @@ export function attachDancePartyEvents() {
   if (launchDiscoBtn) {
     launchDiscoBtn.addEventListener('click', () => {
       cleanupMovementSession();
+      sessionHeroId = hero?.id || store.getState().selectedHero?.id || null;
       arcadeMode = 'disco_party';
       Sound.click();
       store.notify();
@@ -1261,6 +1378,7 @@ export function attachDancePartyEvents() {
   if (launchColorDashBtn) {
     launchColorDashBtn.addEventListener('click', () => {
       cleanupMovementSession();
+      sessionHeroId = hero?.id || store.getState().selectedHero?.id || null;
       arcadeMode = 'color_dash';
       colorDashActive = false;
       colorDashWon = false;
@@ -1275,6 +1393,7 @@ export function attachDancePartyEvents() {
   if (launchEchoMatchBtn) {
     launchEchoMatchBtn.addEventListener('click', () => {
       cleanupMovementSession();
+      sessionHeroId = hero?.id || store.getState().selectedHero?.id || null;
       arcadeMode = 'echo_match';
       echoActive = false;
       echoWon = false;
@@ -1503,9 +1622,47 @@ export const attachDancePartyListeners = attachDancePartyEvents;
 // -------------------------------------------------------------
 // MOVEMENT ROUTINE ENGINE CONTROLS
 // -------------------------------------------------------------
+function toggleMovementRoutinePause() {
+  if (!activeRoutine || routineCompleted) return;
+  isRoutinePaused = !isRoutinePaused;
+
+  const statusMessage = isRoutinePaused
+    ? 'Dance routine paused.'
+    : `Dance routine resumed. ${totalRoutineTimeLeft} seconds remaining.`;
+
+  if (isRoutinePaused) {
+    routineTimer?.pause();
+    movementSynth.pauseMusic();
+  } else {
+    if (!isFreezeActive) {
+      routineTimer?.resume();
+      if (!isMusicMuted) {
+        movementSynth.resumeMusic();
+      }
+    }
+  }
+
+  const timerValEl = document.getElementById('movement-total-timer-val');
+  if (timerValEl) {
+    timerValEl.textContent = isRoutinePaused ? `Paused (${totalRoutineTimeLeft}s)` : `${totalRoutineTimeLeft}s`;
+  }
+
+  syncTimingControls({
+    pauseBtn: document.getElementById('btn-pause-resume'),
+    statusEl: document.getElementById('dance-routine-timer-status'),
+    paused: isRoutinePaused,
+    pauseLabel: 'Pause',
+    resumeLabel: 'Resume',
+    statusMessage
+  });
+  announceStatus(statusMessage, { politeness: 'polite' });
+  Sound.click();
+}
+
 function startMovementRoutine(routineId) {
   cleanupMovementSession();
   const hero = store.getState().selectedHero;
+  sessionHeroId = hero?.id || null;
   const routineScale = MOVEMENT_ROUTINE_DIFFICULTY[getDifficultyTier(hero)] || MOVEMENT_ROUTINE_DIFFICULTY.medium;
   activeRoutine = getMovementRoutine(routineId);
   currentPoseIdx = 0;
@@ -1516,6 +1673,7 @@ function startMovementRoutine(routineId) {
   feverBurstsCount = 0;
   isFeverActive = false;
   isFreezeActive = false;
+  isRoutinePaused = false;
   routineCompleted = false;
   routineRewards = null;
   arcadeMode = 'movement_session';
@@ -1525,6 +1683,7 @@ function startMovementRoutine(routineId) {
 
   // Sync 3D Dance Coach
   setTimeout(() => {
+    if (!activeRoutine || arcadeMode !== 'movement_session') return;
     const danceCoach = getActiveDance3DInstance('dance-coach-3d-canvas');
     if (danceCoach) {
       danceCoach.setBpm(activeRoutine.bpm || 112);
@@ -1543,33 +1702,43 @@ function startMovementRoutine(routineId) {
     voicePrompts.speak(firstPose.coachSpeech);
   }
 
-  // Master Timer Loop
-  routineTimer = setInterval(() => {
-    if (isFreezeActive) return; // Freeze pauses the timers
+  // Master Timer Loop wired through createAdjustableTimer
+  const householdTimerMode = store.getTimerMode?.() || store.getParentSetting?.('timerMode') || 'standard';
+  const routineTimerMode = householdTimerMode === 'off' ? 'off' : 'standard';
+  let lastTickSeconds = activeRoutineTotalSec;
 
-    if (totalRoutineTimeLeft > 0) {
-      totalRoutineTimeLeft--;
+  routineTimer = createAdjustableTimer({
+    durationMs: activeRoutineTotalSec * 1000,
+    timerMode: routineTimerMode,
+    warnAtMs: 0,
+    onTick: (remainingSeconds) => {
+      if (isFreezeActive || isRoutinePaused) return;
+      const elapsedSec = Math.max(0, lastTickSeconds - remainingSeconds);
+      if (elapsedSec <= 0) return;
+      lastTickSeconds = remainingSeconds;
+
+      totalRoutineTimeLeft = remainingSeconds;
       const el = document.getElementById('movement-total-timer-val');
       if (el) el.textContent = `${totalRoutineTimeLeft}s`;
-    }
 
-    if (poseTimeLeft > 1) {
-      poseTimeLeft--;
-      const poseVal = document.getElementById('pose-timer-val');
-      if (poseVal) poseVal.textContent = `Pose Timer: ${poseTimeLeft}s`;
-      const poseBar = document.getElementById('pose-timer-bar');
-      const curPose = activeRoutine?.poses?.[currentPoseIdx];
-      if (poseBar && curPose) {
-        poseBar.style.width = `${Math.max(5, (poseTimeLeft / (activePoseDurationSec || curPose.duration || 20)) * 100)}%`;
+      if (poseTimeLeft > elapsedSec) {
+        poseTimeLeft -= elapsedSec;
+        const poseVal = document.getElementById('pose-timer-val');
+        if (poseVal) poseVal.textContent = `Pose Timer: ${poseTimeLeft}s`;
+        const poseBar = document.getElementById('pose-timer-bar');
+        const curPose = activeRoutine?.poses?.[currentPoseIdx];
+        if (poseBar && curPose) {
+          poseBar.style.width = `${Math.max(5, (poseTimeLeft / (activePoseDurationSec || curPose.duration || 20)) * 100)}%`;
+        }
+      } else {
+        advanceNextPose();
       }
-    } else {
-      advanceNextPose();
-    }
-
-    if (totalRoutineTimeLeft <= 0) {
+    },
+    onExpire: () => {
       finishMovementRoutine();
     }
-  }, 1000);
+  });
+  routineTimer.start();
 
   Sound.click();
   store.notify();
@@ -1588,6 +1757,7 @@ function advanceNextPose() {
     const danceCoach = getActiveDance3DInstance('dance-coach-3d-canvas');
     if (nextP.actionType === 'freeze' || nextP.id.includes('freeze')) {
       isFreezeActive = true;
+      routineTimer?.pause();
       movementSynth.freezeMusic();
       if (typeof Sound.recordScratch === 'function') Sound.recordScratch();
       if (danceCoach) danceCoach.triggerFreeze(true);
@@ -1710,8 +1880,11 @@ function triggerFeverBurst() {
 }
 
 function finishMovementRoutine() {
-  if (routineCompleted) return;
+  if (routineCompleted || !activeRoutine) return;
+  const lockedHeroId = sessionHeroId || store.getState().selectedHero?.id || null;
   cleanupMovementSession();
+  const activeHeroId = store.getState().selectedHero?.id || null;
+  if (lockedHeroId && activeHeroId && activeHeroId !== lockedHeroId) return;
   routineCompleted = true;
 
   const durationMinutes = Math.max(1, Math.round((activeRoutineTotalSec || activeRoutine.durationSec || 90) / 60));
@@ -1722,16 +1895,23 @@ function finishMovementRoutine() {
     activeRoutine.id,
     durationMinutes,
     posesCompleted,
-    Math.max(1, feverBurstsCount)
+    Math.max(1, feverBurstsCount),
+    lockedHeroId
   );
 
-  voicePrompts.speak(`Incredible job, Little Hero! You mastered ${activeRoutine.title}!`);
+  if (routineRewards) {
+    voicePrompts.speak(`Incredible job, Little Hero! You mastered ${activeRoutine.title}!`);
+  }
   store.notify();
 }
 
 function cleanupMovementSession() {
   if (routineTimer) {
-    clearInterval(routineTimer);
+    if (typeof routineTimer.cancel === 'function') {
+      routineTimer.cancel();
+    } else {
+      clearInterval(routineTimer);
+    }
     routineTimer = null;
   }
   if (feverTimeout) {
@@ -1741,6 +1921,7 @@ function cleanupMovementSession() {
   movementSynth.stopMusic();
   voicePrompts.stop();
   isFreezeActive = false;
+  isRoutinePaused = false;
   isFeverActive = false;
 }
 
@@ -1751,6 +1932,10 @@ function cleanupTimers() {
   echoSessionToken++;
   echoActivePad = null;
   echoIsPlaying = false;
+  if (memoryMismatchTimeout) {
+    clearTimeout(memoryMismatchTimeout);
+    memoryMismatchTimeout = null;
+  }
   if (treatTimer) {
     clearInterval(treatTimer);
     treatTimer = null;
@@ -1769,14 +1954,50 @@ function cleanupTimers() {
   }
 }
 
-// Exported for main.js to call when the player navigates away from this view
-// without tapping a quit/finish button -- otherwise the movement-routine
-// timer/music or the treat-catch/color-dash/disco-challenge timers keep
-// running behind whatever screen they're now on.
+// Exported for viewRegistry / main.js to call when the player navigates away
+// or switches siblings -- stops all timers, audio, and ArcadeModal, and resets
+// arcadeMode back to 'hub' with all routine and sub-game flags cleared.
 export function abandonDancePartyIfRunning() {
   cleanupMovementSession();
   cleanupTimers();
   closeActiveArcadeGame();
+  arcadeMode = 'hub';
+  openParentTipId = null;
+  sessionHeroId = null;
+  activeRoutine = null;
+  currentPoseIdx = 0;
+  grooveCombo = 0;
+  feverBurstsCount = 0;
+  routineCompleted = false;
+  routineRewards = null;
+  treatGameActive = false;
+  treatScore = 0;
+  treatItems = [];
+  memoryCards = [];
+  flippedCardIdxs = [];
+  matchedCardIds = [];
+  memoryWon = false;
+  discoChallengeActive = false;
+  discoChallengeTarget = null;
+  discoChallengeHits = 0;
+  discoChallengeWon = false;
+  colorDashActive = false;
+  colorDashTarget = null;
+  colorDashChoices = [];
+  colorDashRound = 0;
+  colorDashScore = 0;
+  colorDashWon = false;
+  echoSequence = [];
+  echoPlayerIdx = 0;
+  echoActive = false;
+  echoLost = false;
+  echoWon = false;
+}
+
+export const abandonSession = abandonDancePartyIfRunning;
+
+export function resetSession(_reason = 'reset') {
+  abandonDancePartyIfRunning();
 }
 
 function generateTreatItems(bubbleCount = 5) {
@@ -1803,6 +2024,7 @@ function generateTreatItems(bubbleCount = 5) {
 
 function startTreatCatchGame(hero) {
   const cfg = TREAT_DIFFICULTY[getDifficultyTier(hero)];
+  sessionHeroId = hero?.id || store.getState().selectedHero?.id || null;
   treatScore = 0;
   treatTimeLeft = cfg.duration;
   treatPointsPerPop = cfg.pointsPerPop;
@@ -1815,6 +2037,7 @@ function startTreatCatchGame(hero) {
 }
 
 function startTreatTimer(hero) {
+  const lockedHeroId = sessionHeroId || hero?.id || store.getState().selectedHero?.id || null;
   if (treatTimer) clearInterval(treatTimer);
   treatTimer = setInterval(() => {
     if (treatTimeLeft > 1) {
@@ -1825,34 +2048,56 @@ function startTreatTimer(hero) {
       clearInterval(treatTimer);
       treatTimer = null;
       treatGameActive = false;
+      const activeHeroId = store.getState().selectedHero?.id || null;
+      if (lockedHeroId && activeHeroId && activeHeroId !== lockedHeroId) return;
       Sound.fanfare();
       confetti({ particleCount: 80, spread: 70, origin: { y: 0.6 } });
       const coinsWon = Math.max(10, Math.floor(treatScore / 2));
-      store.awardDancePartyRewards(coinsWon, 'treat_catcher');
-      const currentPet = store.getActivePet();
-      if (currentPet) {
-        store.addPetTrainingXp(currentPet.id, 25);
-      }
-      store.saveState();
-      if (isToddlerHero(hero)) {
-        voicePrompts.speak('Great job feeding your pet!');
-      }
-      store.notify();
+      store.batch(() => {
+        store.awardDancePartyRewards(coinsWon, 'treat_catcher', lockedHeroId);
+        const currentPet = store.getActivePet();
+        if (currentPet) {
+          store.addPetTrainingXp(currentPet.id, 25, false, lockedHeroId);
+        }
+        store.saveState();
+        if (isToddlerHero(hero)) {
+          voicePrompts.speak('Great job feeding your pet!');
+        }
+        store.notify();
+      });
     }
   }, 1000);
 }
 
-function initMemoryGame(hero) {
-  const pairs = MEMORY_DIFFICULTY[getDifficultyTier(hero)].pairs;
+export function getMemoryMatchCards() {
+  return memoryCards;
+}
+
+export function buildMemoryMatchPool(hero) {
+  const activeHero = hero || store.getState().selectedHero || null;
+  const eligibleCustomPets = customPetsForHero(store.getState().customPets, activeHero);
+  return [...PETS_DATABASE, ...eligibleCustomPets];
+}
+
+export function initMemoryGame(hero) {
+  const activeHero = hero || store.getState().selectedHero || null;
+  sessionHeroId = activeHero?.id || null;
+  const pairs = MEMORY_DIFFICULTY[getDifficultyTier(activeHero)].pairs;
   memoryPairsTarget = pairs;
-  const shuffledPets = [...PETS_DATABASE].sort(() => Math.random() - 0.5).slice(0, pairs);
+  const petPool = buildMemoryMatchPool(activeHero);
+  const shuffledPets = [...petPool].sort(() => Math.random() - 0.5).slice(0, pairs);
   const deck = [];
   shuffledPets.forEach((pet) => {
+    const img = pet.isCustom
+      ? sanitizeAvatarUrl(pet.avatar)
+      : safeImageUrl(pet.avatar || `assets/pets/${pet.key || 'rex'}.webp`, `assets/pets/${pet.key || 'rex'}.webp`);
     const cardData = {
       id: pet.id,
       name: pet.name,
-      img: pet.avatar || `assets/pets/${pet.key || 'rex'}.webp`,
-      emoji: pet.emoji || '🐾'
+      img,
+      emoji: pet.emoji || '🐾',
+      color: sanitizeHexColor(pet.color || pet.primaryColor, '#2ecc71'),
+      isCustom: Boolean(pet.isCustom)
     };
     deck.push(cardData);
     deck.push({ ...cardData });
@@ -1861,7 +2106,7 @@ function initMemoryGame(hero) {
   flippedCardIdxs = [];
   matchedCardIds = [];
   memoryWon = false;
-  if (isToddlerHero(hero)) {
+  if (isToddlerHero(activeHero)) {
     voicePrompts.speak('Flip two cards to find a matching pair!');
   }
 }
@@ -1883,23 +2128,31 @@ function handleMemoryCardClick(idx, hero) {
       matchedCardIds.push(card1.id);
       flippedCardIdxs = [];
       if (matchedCardIds.length === memoryPairsTarget) {
+        const lockedHeroId = sessionHeroId || hero?.id || store.getState().selectedHero?.id || null;
+        const activeHeroId = store.getState().selectedHero?.id || null;
+        if (lockedHeroId && activeHeroId && activeHeroId !== lockedHeroId) return;
         memoryWon = true;
         Sound.fanfare();
         confetti({ particleCount: 80, spread: 70, origin: { y: 0.6 } });
-        store.awardDancePartyRewards(25, 'memory_match');
-        const currentPet = store.getActivePet();
-        if (currentPet) {
-          store.addPetTrainingXp(currentPet.id, 25);
-        }
-        store.saveState();
-        if (isToddlerHero(hero)) {
-          voicePrompts.speak('Wonderful! You found all the pairs!');
-        }
+        store.batch(() => {
+          store.awardDancePartyRewards(25, 'memory_match', lockedHeroId);
+          const currentPet = store.getActivePet();
+          if (currentPet) {
+            store.addPetTrainingXp(currentPet.id, 25, false, lockedHeroId);
+          }
+          store.saveState();
+          if (isToddlerHero(hero)) {
+            voicePrompts.speak('Wonderful! You found all the pairs!');
+          }
+        });
       } else if (isToddlerHero(hero)) {
         voicePrompts.speak('Great match! Keep going!');
       }
     } else {
-      setTimeout(() => {
+      if (memoryMismatchTimeout) clearTimeout(memoryMismatchTimeout);
+      memoryMismatchTimeout = setTimeout(() => {
+        memoryMismatchTimeout = null;
+        if (arcadeMode !== 'memory_match') return;
         flippedCardIdxs = [];
         store.notify();
       }, 900);
@@ -1923,6 +2176,7 @@ function generateColorDashRound(hero) {
 }
 
 function startColorDashGame(hero) {
+  sessionHeroId = hero?.id || store.getState().selectedHero?.id || null;
   const cfg = COLOR_DASH_DIFFICULTY[getDifficultyTier(hero)];
   if (colorDashTimer) clearInterval(colorDashTimer);
   colorDashActive = true;
@@ -1967,15 +2221,18 @@ function finishColorDashGame(hero) {
     clearInterval(colorDashTimer);
     colorDashTimer = null;
   }
+  const lockedHeroId = sessionHeroId || hero?.id || store.getState().selectedHero?.id || null;
+  const activeHeroId = store.getState().selectedHero?.id || null;
   colorDashActive = false;
+  if (lockedHeroId && activeHeroId && activeHeroId !== lockedHeroId) return;
   colorDashWon = true;
   Sound.fanfare();
   confetti({ particleCount: 90, spread: 75, origin: { y: 0.6 } });
   const coinsWon = 15 + colorDashScore * 5;
-  store.awardDancePartyRewards(coinsWon, 'color_dash');
+  store.awardDancePartyRewards(coinsWon, 'color_dash', lockedHeroId);
   const currentPet = store.getActivePet();
   if (currentPet) {
-    store.addPetTrainingXp(currentPet.id, 20 + colorDashScore * 2);
+    store.addPetTrainingXp(currentPet.id, 20 + colorDashScore * 2, false, lockedHeroId);
   }
   store.saveState();
   if (isToddlerHero(hero)) {
@@ -2000,7 +2257,10 @@ function syncEchoMatchUI() {
   if (lenEl) lenEl.textContent = String(echoSequence.length || 0);
 
   const statusEl = document.getElementById('echo-status-label');
-  if (statusEl) statusEl.textContent = echoIsPlaying ? 'Watch closely...' : 'Your turn!';
+  const nextStatusText = echoIsPlaying ? 'Watch closely...' : 'Your turn!';
+  if (statusEl && statusEl.textContent !== nextStatusText) {
+    statusEl.textContent = nextStatusText;
+  }
 
   const padBtns = document.querySelectorAll('.echo-pad-btn');
   if (padBtns) {
@@ -2008,7 +2268,7 @@ function syncEchoMatchUI() {
       const padKey = btn.getAttribute('data-echo-pad-key');
       const padDef = ECHO_PADS.find((p) => p.key === padKey);
       const isActive = echoActivePad === padKey;
-      btn.className = `echo-pad-btn h-24 rounded-2xl border-4 transition-all active:scale-90 ${
+      btn.className = `${ECHO_PAD_BASE_CLASSES} ${
         isActive ? 'scale-105 border-white shadow-[0_0_25px_rgba(255,255,255,0.6)]' : 'border-white/10'
       }`;
       if (padDef) {
@@ -2033,8 +2293,12 @@ function playEchoSequence(hero, token = echoSessionToken) {
       return;
     }
     const padKey = echoSequence[i];
+    const padDef = ECHO_PADS.find((p) => p.key === padKey);
     echoActivePad = padKey;
-    playEchoPadSound(ECHO_PADS.find((p) => p.key === padKey));
+    playEchoPadSound(padDef);
+    if (padDef) {
+      announceStatus(`Step ${i + 1} of ${echoSequence.length}: Pad ${padDef.number}, ${padDef.label}`, { politeness: 'polite' });
+    }
     syncEchoMatchUI();
     setTimeout(() => {
       if (token !== echoSessionToken || arcadeMode !== 'echo_match') return;
@@ -2048,6 +2312,7 @@ function playEchoSequence(hero, token = echoSessionToken) {
 }
 
 function startEchoMatchGame(hero) {
+  sessionHeroId = hero?.id || store.getState().selectedHero?.id || null;
   const cfg = ECHO_MATCH_DIFFICULTY[getDifficultyTier(hero)];
   const token = ++echoSessionToken;
   echoActive = true;
@@ -2110,15 +2375,18 @@ function finishEchoMatchGame(hero, won) {
   echoActive = false;
   echoIsPlaying = false;
   echoActivePad = null;
+  const lockedHeroId = sessionHeroId || hero?.id || store.getState().selectedHero?.id || null;
+  const activeHeroId = store.getState().selectedHero?.id || null;
+  if (lockedHeroId && activeHeroId && activeHeroId !== lockedHeroId) return;
   if (won) {
     echoWon = true;
     Sound.fanfare();
     confetti({ particleCount: 100, spread: 80, origin: { y: 0.6 } });
     const coinsWon = 20 + echoSequence.length * 3;
-    store.awardDancePartyRewards(coinsWon, 'echo_match');
+    store.awardDancePartyRewards(coinsWon, 'echo_match', lockedHeroId);
     const currentPet = store.getActivePet();
     if (currentPet) {
-      store.addPetTrainingXp(currentPet.id, 25);
+      store.addPetTrainingXp(currentPet.id, 25, false, lockedHeroId);
     }
     store.saveState();
     if (isToddlerHero(hero)) {
@@ -2138,6 +2406,7 @@ function finishEchoMatchGame(hero, won) {
 // DISCO BEAT MATCH CHALLENGE HELPERS
 // -------------------------------------------------------------
 function startDiscoChallenge(hero) {
+  sessionHeroId = hero?.id || store.getState().selectedHero?.id || null;
   const cfg = DISCO_DIFFICULTY[getDifficultyTier(hero)];
   if (discoChallengeTimer) clearInterval(discoChallengeTimer);
   discoChallengeActive = true;
@@ -2171,18 +2440,23 @@ function finishDiscoChallenge(hero) {
     clearInterval(discoChallengeTimer);
     discoChallengeTimer = null;
   }
+  const lockedHeroId = sessionHeroId || hero?.id || store.getState().selectedHero?.id || null;
+  const activeHeroId = store.getState().selectedHero?.id || null;
   discoChallengeActive = false;
+  if (lockedHeroId && activeHeroId && activeHeroId !== lockedHeroId) return;
   discoChallengeWon = true;
   Sound.fanfare();
   confetti({ particleCount: 100, spread: 80, origin: { y: 0.6 } });
-  store.awardDancePartyRewards(30, 'disco_challenge');
-  const currentPet = store.getActivePet();
-  if (currentPet) {
-    store.addPetTrainingXp(currentPet.id, 30);
-  }
-  store.saveState();
-  if (isToddlerHero(hero)) {
-    voicePrompts.speak('Amazing dancing! You did it!');
-  }
-  store.notify();
+  store.batch(() => {
+    store.awardDancePartyRewards(30, 'disco_challenge', lockedHeroId);
+    const currentPet = store.getActivePet();
+    if (currentPet) {
+      store.addPetTrainingXp(currentPet.id, 30, false, lockedHeroId);
+    }
+    store.saveState();
+    if (isToddlerHero(hero)) {
+      voicePrompts.speak('Amazing dancing! You did it!');
+    }
+    store.notify();
+  });
 }

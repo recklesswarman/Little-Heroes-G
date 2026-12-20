@@ -122,6 +122,36 @@ export const PARENT_SETTINGS_SCHEMA = Object.freeze([
       { value: 'high', label: 'High' }
     ],
     ui: { className: 'motion-sensitivity-btn', dataAttr: 'data-motion-sensitivity', columns: 3, tone: 'primary' }
+  },
+  {
+    key: 'timerMode', section: 'routines', type: 'choice', default: 'standard',
+    label: 'Auto-Timers & Countdowns',
+    hint: 'Choose how long reward popups, bedtime auto-advance, and confirmation prompts wait. Extended gives 10× more time; Off disables auto-timers.',
+    options: [
+      { value: 'standard', label: 'Standard', desc: 'Default pace' },
+      { value: 'extended', label: 'Extended (10×)', desc: '10× more time' },
+      { value: 'off', label: 'Off', desc: 'No auto-timers' }
+    ],
+    ui: { className: 'timer-mode-btn', dataAttr: 'data-timer-mode', columns: 3, tone: 'primary' }
+  },
+  {
+    key: 'battleVideoEnabled', section: 'routines', type: 'toggle', default: true,
+    label: 'Brushing Song Video (YouTube PiP)',
+    hint: 'Shows a kid brushing song video before and during battle. YouTube embeds may show external ads; turn this off to play only the equipped battle track.',
+    ui: { id: 'admin-battle-video-enabled-toggle', on: '✓ On', off: 'Off' }
+  },
+  {
+    key: 'battleVideoIntroDelaySec', section: 'routines', type: 'choice', default: 0,
+    range: { min: 0, max: 30 },
+    label: 'Song Intro Delay',
+    hint: 'How long the brushing song plays before the battle timer starts. Choose 0s to start right away.',
+    options: [
+      { value: 0, label: '0s (Default)' },
+      { value: 5, label: '5s' },
+      { value: 10, label: '10s' },
+      { value: 15, label: '15s' }
+    ],
+    ui: { className: 'battle-video-delay-btn', dataAttr: 'data-battle-video-delay', columns: 4, tone: 'primary' }
   }
 ]);
 
@@ -129,7 +159,7 @@ export const PARENT_SETTINGS_SCHEMA = Object.freeze([
 export const OTHER_PARENT_SETTING_KEYS = Object.freeze([
   'pin', 'pinLockEnabled', 'toothbrushBattlePoints', 'toothbrushBattleTokens',
   'storyControls', 'storySafetyLog', 'companionPhrases', 'restrictedTopics',
-  'hygieneReminderDates', 'bedtimeNarratorPetId', 'fieldStamps'
+  'hygieneReminderDates', 'bedtimeNarratorPetId', 'bedtimeNarratorPetIdByHero', 'fieldStamps'
 ]);
 
 const BY_KEY = new Map(PARENT_SETTINGS_SCHEMA.map((e) => [e.key, e]));

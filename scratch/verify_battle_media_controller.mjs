@@ -131,8 +131,8 @@ test('Opening battle without ?battleVideoDelay starts immediately (DEFAULT_BATTL
   window.location.href = prevHref;
 });
 
-// 2. PiP styling: z-30, w-28 h-20 on mobile, 44x44px toggle button with Explorer palette
-test('PiP root uses z-30, w-28 h-20 and toggle button meets 44x44px Explorer palette', () => {
+// 2. PiP styling: z-30, w-28 h-20 on mobile, 44x44px HUD toggle controls with Explorer palette
+test('PiP root uses z-30, w-28 h-20 and HUD toggle button meets 44x44px Explorer palette', () => {
   resetSpies();
   battleMediaController.mountPip();
   const root = document.getElementById('battle-video-pip-root');
@@ -140,9 +140,13 @@ test('PiP root uses z-30, w-28 h-20 and toggle button meets 44x44px Explorer pal
   assert.ok(root.className.includes('z-30'), 'PiP root uses z-30 (below z-40 modals)');
   assert.ok(!root.className.includes('z-45'), 'PiP root does not use z-45');
   assert.ok(root.className.includes('w-28') && root.className.includes('h-20'), 'PiP root is enlarged to w-28 h-20 on mobile');
-  assert.ok(root.innerHTML.includes('min-w-[44px]') && root.innerHTML.includes('min-h-[44px]'), 'PiP toggle meets 44x44px touch target');
-  assert.ok(root.innerHTML.includes('bg-slate-900') && root.innerHTML.includes('border-cyan-400') && root.innerHTML.includes('text-amber-300'), 'PiP toggle uses Explorer palette (dark slate, cyan border, warm amber icon)');
-  assert.ok(!root.innerHTML.includes('pink') && !root.innerHTML.includes('purple'), 'PiP uses no pink or purple');
+  assert.ok(!root.innerHTML.includes('pink') && !root.innerHTML.includes('purple'), 'PiP root uses no pink or purple');
+  const battleHtml = renderBattleView();
+  const pipControlsMatch = battleHtml.match(/id="battle-video-pip-controls"[\s\S]*?<\/div>/);
+  assert.ok(pipControlsMatch, '#battle-video-pip-controls rendered in BattleView HUD');
+  assert.ok(pipControlsMatch[0].includes('min-w-[44px]') && pipControlsMatch[0].includes('min-h-[44px]'), 'PiP controls meet 44x44px touch target');
+  assert.ok(pipControlsMatch[0].includes('bg-slate-900') && pipControlsMatch[0].includes('border-cyan-400'), 'PiP controls use Explorer palette (dark slate, cyan border)');
+  assert.ok(!pipControlsMatch[0].includes('pink') && !pipControlsMatch[0].includes('purple'), 'PiP controls use no pink or purple');
   battleMediaController.teardown();
 });
 

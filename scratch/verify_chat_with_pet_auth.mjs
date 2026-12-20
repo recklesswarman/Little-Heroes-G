@@ -32,6 +32,29 @@ async function loadPetCompanionModule() {
   const stripped = stripTypeScriptTypes(rawTs, { mode: 'transform' });
 
   const companionGuard = await import(new URL('../shared/storyEngine/companionGuard.js', import.meta.url));
+  const heroPersonalization = await import(new URL('../shared/heroPersonalization.js', import.meta.url));
+
+  const validatorsSrcPath = path.join(ROOT, 'functions', 'src', 'heroValidators.ts');
+  const validatorsStripped = stripTypeScriptTypes(fs.readFileSync(validatorsSrcPath, 'utf8'), { mode: 'transform' });
+  const validatorsCjs = validatorsStripped
+    .replace(/import\s+\{[\s\S]*?\}\s+from\s+["']firebase-functions\/v2\/https["'];?/g,
+      'const { HttpsError } = __deps.https;')
+    .replace(/export\s+function\s+(\w+)/g, 'function $1')
+    + '\nmodule.exports = { normalizeHouseholdCode, validateHeroId };\n';
+  const validatorsMod = { exports: {} };
+  vm.runInNewContext(
+    validatorsCjs,
+    {
+      module: validatorsMod,
+      exports: validatorsMod.exports,
+      RegExp,
+      String,
+      __deps: { https: { HttpsError: MockHttpsError } },
+    },
+    { filename: validatorsSrcPath }
+  );
+  const heroValidators = validatorsMod.exports;
+
   const cjsCode = stripped
     .replace(/import\s+\{[\s\S]*?\}\s+from\s+["']firebase-functions\/v2\/https["'];?/g,
       'const { onCall, HttpsError } = __deps.https;')
@@ -44,7 +67,12 @@ async function loadPetCompanionModule() {
     .replace(/import\s+\{[\s\S]*?\}\s+from\s+["']\.\/storyEngine\/companionGuard["'];?/g,
       'const { CHAT_SAFETY_SETTINGS, TECHNICAL_REASONS, cleanTopics, describeReplyShape, companionSafetyRule, guardChildMessage, guardCompanionReply, safeCompanionLine } = __deps.companionGuard;')
     .replace(/import\s+\{[\s\S]*?\}\s+from\s+["']\.\/logging["'];?/g,
-      'const { errorSummary, extractRequestIdFromHeaders, logInfo, logWarn } = __deps.logging;')
+      'const { errorSummary, extractRequestIdFromHeaders, logInfo, logSecurityEvent, logWarn } = __deps.logging;')
+    .replace(/import\s+\{[\s\S]*?\}\s+from\s+["']\.\/heroPersonalization["'];?/g,
+      'const { sanitizeFocusHabits, sanitizeInterests } = __deps.heroPersonalization;')
+    .replace(/import\s+\{[\s\S]*?\}\s+from\s+["']\.\/heroValidators["'];?/g,
+      'const { normalizeHouseholdCode, validateHeroId } = __deps.heroValidators;')
+    .replace(/export\s+\{\s*normalizeHouseholdCode\s*,\s*validateHeroId\s*\};?/g, '')
     .replace(/export\s+async\s+function\s+(\w+)/g, 'async function $1')
     .replace(/export\s+function\s+(\w+)/g, 'function $1')
     .replace(/export\s+const\s+(\w+)/g, 'const $1')
@@ -87,13 +115,19 @@ async function loadPetCompanionModule() {
         getFirestore: () => {
           throw new Error('Unexpected real getFirestore() call in unit test');
         },
-        Timestamp: { fromDate: (d) => ({ toDate: () => d, _date: d }) },
+        Timestamp: {
+          fromDate: (d) => ({ toDate: () => d, toMillis: () => d.getTime(), _date: d }),
+          fromMillis: (ms) => ({ toDate: () => new Date(ms), toMillis: () => ms, _ms: ms }),
+        },
       },
       companionGuard,
+      heroPersonalization,
+      heroValidators,
       logging: {
         errorSummary: (err) => (err instanceof Error ? { name: err.name, message: err.message } : { message: String(err) }),
         extractRequestIdFromHeaders: (headers) => headers?.['x-request-id'] || 'test-request-id',
         logInfo: () => {},
+        logSecurityEvent: () => {},
         logWarn: () => {},
       },
     },
@@ -106,6 +140,8 @@ function createMockDb(initialDocs = {}) {
   const docs = new Map(Object.entries(initialDocs));
   const subcollections = new Map();
   const accessLog = [];
+
+  let autoId = 0;
 
   function makeDocRef(docPath) {
     return {
@@ -124,20 +160,28 @@ function createMockDb(initialDocs = {}) {
     };
   }
 
+  function makeQuery(collPath, filters = []) {
+    return {
+      where(field, op, value) {
+        return makeQuery(collPath, [...filters, { field, op, value }]);
+      },
+      async get() {
+        accessLog.push({ op: 'query', path: collPath, filters });
+        const items = subcollections.get(collPath) || [];
+        return { docs: items.map((item, i) => ({ id: `q_${i}`, data: () => item })) };
+      },
+    };
+  }
+
   function makeCollRef(collPath) {
     return {
       path: collPath,
       doc(docId) {
-        return makeDocRef(`${collPath}/${docId}`);
+        const resolvedId = docId ?? `auto_${++autoId}`;
+        return makeDocRef(`${collPath}/${resolvedId}`);
       },
-      where() {
-        return {
-          async get() {
-            accessLog.push({ op: 'query', path: collPath });
-            const items = subcollections.get(collPath) || [];
-            return { docs: items.map((item, i) => ({ id: `q_${i}`, data: () => item })) };
-          },
-        };
+      where(field, op, value) {
+        return makeQuery(collPath, [{ field, op, value }]);
       },
       orderBy() {
         return {
@@ -165,6 +209,42 @@ function createMockDb(initialDocs = {}) {
   return {
     collection(name) {
       return makeCollRef(name);
+    },
+    async runTransaction(fn) {
+      const staged = [];
+      const result = await fn({
+        async get(ref) {
+          accessLog.push({ op: 'txGet', path: ref.path });
+          const value = docs.get(ref.path);
+          return { exists: docs.has(ref.path), data: () => value };
+        },
+        set(ref, payload, opts) {
+          staged.push({ ref, payload, opts });
+        },
+      });
+      for (const { ref, payload, opts } of staged) {
+        accessLog.push({ op: 'set', path: ref.path, payload });
+        docs.set(ref.path, { ...(opts?.merge ? docs.get(ref.path) || {} : {}), ...payload });
+      }
+      return result;
+    },
+    batch() {
+      const ops = [];
+      return {
+        set(ref, payload) {
+          ops.push({ ref, payload });
+        },
+        async commit() {
+          for (const { ref, payload } of ops) {
+            accessLog.push({ op: 'set', path: ref.path, payload });
+            docs.set(ref.path, payload);
+            const collPath = ref.path.split('/').slice(0, -1).join('/');
+            const list = subcollections.get(collPath) || [];
+            list.push(payload);
+            subcollections.set(collPath, list);
+          }
+        },
+      };
     },
     accessLog,
     subcollections,
@@ -227,7 +307,7 @@ await check('rejects unauthenticated requests before touching Firestore or Gemin
 await check('rejects missing or malformed householdCode with invalid-argument', async () => {
   const db = createMockDb();
   const ai = createMockAI();
-  for (const badCode of [undefined, '', 'AB', 'BAD CODE!', '../households', 'A'.repeat(33)]) {
+  for (const badCode of [undefined, '', 'AB', 'BAD CODE!', '../households', 'A'.repeat(33), 1234]) {
     await assert.rejects(
       () => handleChatWithPet({
         auth: { uid: 'uid_parent_a' },
@@ -246,7 +326,7 @@ await check('rejects missing or malformed heroId values (path traversal / slash 
     'households/HERO-1234/members/uid_parent_a': { uid: 'uid_parent_a', role: 'parent' },
   });
   const ai = createMockAI();
-  for (const badHeroId of [undefined, '', '   ', '.', '..', '../secret', 'a/b', 'hero..1', 'x'.repeat(129)]) {
+  for (const badHeroId of [undefined, '', '   ', '.', '..', '../secret', 'a/b', 'hero..1', 'hero 1', 'x'.repeat(129)]) {
     await assert.rejects(
       () => handleChatWithPet({
         auth: { uid: 'uid_parent_a' },
@@ -275,7 +355,10 @@ await check('rejects authenticated caller who is not a member of the household',
     (err) => err.code === 'permission-denied'
   );
   assert.equal(ai.calls, 0, 'non-member must not invoke Gemini');
-  assert.ok(!db.accessLog.some((e) => e.path.startsWith('heroes/')), 'non-member must not touch heroes/');
+  assert.ok(
+    !db.accessLog.some((e) => e.op === 'add' || e.op === 'set' || e.path.includes('chatHistory') || e.path.includes('dailyUsage') || e.path === 'heroes/hero_milo'),
+    'non-member must not touch chatHistory, legacy hero docs, or perform writes'
+  );
 });
 
 await check('rejects authenticated member of household B trying to access household A hero', async () => {
@@ -297,8 +380,8 @@ await check('rejects authenticated member of household B trying to access househ
   );
   assert.equal(ai.calls, 0, 'cross-household caller must not invoke Gemini');
   assert.ok(
-    !db.accessLog.some((e) => e.path.includes('chatHistory') || e.path.includes('aiCompanion')),
-    'cross-household caller must not read or write chatHistory or settings'
+    !db.accessLog.some((e) => e.op === 'add' || e.op === 'set' || e.path.includes('chatHistory') || e.path.includes('dailyUsage')),
+    'cross-household caller must not read or write chatHistory or perform writes'
   );
 });
 

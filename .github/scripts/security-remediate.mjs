@@ -7,13 +7,16 @@
 //     the same major as the declared range;
 //   * transitive npm dependencies are refreshed with `npm update <pkg>` inside the
 //     existing ranges, then `npm audit fix` (never --force) picks up anything else;
-//   * pinned pip requirements (`name==x.y.z`) move to the first patched version when the
-//     major version is unchanged.
+//   * pip requirements (`name==x.y.z`, `name>=x.y.z`, or unpinned `name`) move to the
+//     first patched version (preserving extras and inline comments) when the major
+//     version is unchanged.
 // Everything runs with --package-lock-only --ignore-scripts, so no install scripts run.
 // Anything it cannot fix safely is listed in the summary for a human.
 //
 // Writes a Markdown report to $GITHUB_STEP_SUMMARY (when set) and to argv[3]
-// (default: security-fix-report.md), used as the pull request body.
+// (default: security-fix-report.md), used as the pull request body. Optional argv[4]
+// accepts a JSON map of `pip-audit --format json` reports (`{ "<file>": <report> }`)
+// used as a fallback when Dependabot alerts are unavailable.
 //
 // Run locally:  gh api --paginate "repos/OWNER/REPO/dependabot/alerts?state=open&per_page=100" > alerts.json
 //               node .github/scripts/security-remediate.mjs alerts.json
@@ -24,7 +27,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const NPM_DIRS = ['.', 'functions', 'functions-ledger', 'cloudflare-worker'];
-const PIP_FILES = ['little-heroes-agy-service/requirements.txt', 'scratch/requirements-test.txt'];
+export const PIP_FILES = ['little-heroes-agy-service/requirements.txt', 'scratch/requirements-test.txt'];
 const NPM_FLAGS = ['--package-lock-only', '--ignore-scripts', '--no-audit', '--no-fund'];
 
 export function loadAlerts(path) {
@@ -121,7 +124,8 @@ export function dependentsOf(lock, name, nodes = []) {
 
 function describe(a) {
   const adv = a.security_advisory || {};
-  return `#${a.number} ${a.dependency.package.name} (${adv.severity || '?'}) ${adv.ghsa_id || ''} in \`${a.dependency.manifest_path}\``;
+  const id = typeof a.number === 'number' ? `#${a.number}` : `[${a.number || 'audit'}]`;
+  return `${id} ${a.dependency.package.name} (${adv.severity || '?'}) ${adv.ghsa_id || ''} in \`${a.dependency.manifest_path}\``;
 }
 
 // Sorts attempted fixes into fixed / left for a human by what npm audit reports after them.
@@ -162,6 +166,128 @@ function major(version) {
   return m ? Number(m[1]) : NaN;
 }
 
+function parseVersionParts(version) {
+  const m = String(version || '').match(/\d+(?:\.\d+)*/);
+  return m ? m[0].split('.').map(Number) : [];
+}
+
+export function compareVersions(a, b) {
+  const pa = parseVersionParts(a);
+  const pb = parseVersionParts(b);
+  const len = Math.max(pa.length, pb.length);
+  for (let i = 0; i < len; i++) {
+    const da = pa[i] || 0;
+    const db = pb[i] || 0;
+    if (da !== db) return da < db ? -1 : 1;
+  }
+  return 0;
+}
+
+// Converts a `pip-audit --format json` report for `manifestPath` into the same alert shape
+// that Dependabot returns, so the pip remediation loop handles both identically.
+export function parsePipAudit(report, manifestPath) {
+  const parsed = typeof report === 'string' ? (() => {
+    try { return JSON.parse(report); } catch { return null; }
+  })() : report;
+  if (!parsed || !Array.isArray(parsed.dependencies)) return [];
+  const alerts = [];
+  for (const dep of parsed.dependencies) {
+    if (!dep?.name || !Array.isArray(dep.vulns)) continue;
+    const curMaj = dep.version ? major(dep.version) : NaN;
+    for (const vuln of dep.vulns) {
+      if (!vuln) continue;
+      const fixes = Array.isArray(vuln.fix_versions) ? vuln.fix_versions.filter(Boolean) : [];
+      const sortedFixes = [...fixes].sort(compareVersions);
+      // Prefer the lowest same-major fix when available; otherwise pick the lowest fix so
+      // major upgrades are still reported in "Left for a human".
+      const sameMajor = Number.isNaN(curMaj) ? sortedFixes[0] : sortedFixes.find((v) => major(v) === curMaj);
+      const patched = sameMajor || sortedFixes[0] || null;
+      const ghsa = (vuln.aliases || []).find((x) => /^GHSA-/i.test(String(x))) || vuln.id || '';
+      alerts.push({
+        number: vuln.id || 'pip-audit',
+        state: 'open',
+        source: 'pip-audit',
+        dependency: {
+          package: { name: dep.name, ecosystem: 'pip' },
+          manifest_path: manifestPath,
+        },
+        security_advisory: {
+          ghsa_id: String(ghsa),
+          severity: 'unknown',
+        },
+        security_vulnerability: {
+          current_version: dep.version || undefined,
+          first_patched_version: patched ? { identifier: String(patched) } : null,
+        },
+      });
+    }
+  }
+  return alerts;
+}
+
+export function loadPipAuditAlerts(path) {
+  if (!path || !existsSync(path)) return [];
+  const text = readFileSync(path, 'utf8').trim();
+  if (!text) return [];
+  try {
+    const reports = JSON.parse(text);
+    if (!reports || typeof reports !== 'object') return [];
+    const alerts = [];
+    for (const [manifestPath, report] of Object.entries(reports)) {
+      alerts.push(...parsePipAudit(report, manifestPath));
+    }
+    return alerts;
+  } catch {
+    return [];
+  }
+}
+
+// Applies non-breaking pip fixes to a requirements.txt string.
+// Supports `==`, `>=`, and unpinned package lines while preserving extras (e.g. `uvicorn[standard]`)
+// and inline comments. Skips major-version upgrades and never downgrades an already-satisfied pin.
+export function patchPipRequirements(initialText, pipAlerts) {
+  let text = initialText;
+  const fixed = [];
+  const skipped = [];
+  for (const a of pipAlerts) {
+    const name = a.dependency.package.name;
+    const patched = a.security_vulnerability?.first_patched_version?.identifier;
+    if (!patched || Number.isNaN(major(patched))) {
+      skipped.push(`${describe(a)}: no patched version published yet`);
+      continue;
+    }
+    const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/[-_.]/g, '[-_.]');
+    // Match `pkg[extras]==ver...`, `pkg[extras]>=ver...`, or unpinned `pkg[extras]` (with optional markers/comments).
+    const re = new RegExp(
+      `^([ \\t]*${escaped}(?:\\[[^\\]]*\\])?)(?:[ \\t]*(==|>=)[ \\t]*([^\\s,;#]+)([^\\r\\n]*)|([ \\t]*(?:;[^#\\r\\n]*)?(?:#[^\\r\\n]*)?))(\\r?)$`,
+      'im',
+    );
+    const m = text.match(re);
+    if (!m) {
+      skipped.push(`${describe(a)}: not a supported pin (\`==\`, \`>=\`, or unpinned) in manifest; needs a human`);
+      continue;
+    }
+    const [, prefix, op, currentVer, pinnedRest, unpinnedRest, cr] = m;
+    const baselineVer = currentVer || a.security_vulnerability?.current_version;
+    if (baselineVer && major(baselineVer) !== major(patched)) {
+      skipped.push(`${describe(a)}: fix ${patched} is a major upgrade from ${baselineVer}; needs a human`);
+      continue;
+    }
+    if (currentVer && compareVersions(currentVer, patched) >= 0) {
+      continue;
+    }
+    if (op === '==' || op === '>=') {
+      text = text.replace(re, `${prefix}${op}${patched}${pinnedRest}${cr}`);
+      fixed.push(`${describe(a)} -> ${op}${patched}`);
+    } else {
+      const suffix = unpinnedRest && unpinnedRest.trim() ? unpinnedRest : '';
+      text = text.replace(re, `${prefix}>=${patched}${suffix}${cr}`);
+      fixed.push(`${describe(a)} -> >=${patched}`);
+    }
+  }
+  return { text, fixed, skipped };
+}
+
 function lockPath(dir) {
   return dir === '.' ? 'package-lock.json' : `${dir}/package-lock.json`;
 }
@@ -176,8 +302,10 @@ export function unhandledAlerts(alerts, handledManifests) {
   return alerts.filter((a) => !handledManifests.has(a.dependency?.manifest_path));
 }
 
-export function main(alertsPath, reportPath) {
-  const alerts = loadAlerts(alertsPath);
+export function main(alertsPath, reportPath, pipAuditPath) {
+  const dependabotAlerts = loadAlerts(alertsPath);
+  const pipAuditAlerts = loadPipAuditAlerts(pipAuditPath);
+  const alerts = [...dependabotAlerts, ...pipAuditAlerts];
   const fixed = [];
   const skipped = [];
   const commandErrors = [];
@@ -248,25 +376,12 @@ export function main(alertsPath, reportPath) {
   for (const file of PIP_FILES) {
     if (!existsSync(file)) continue;
     handled.add(file);
-    let text = readFileSync(file, 'utf8');
-    for (const a of alerts.filter((x) => x.dependency.package.ecosystem === 'pip' && x.dependency.manifest_path === file)) {
-      const name = a.dependency.package.name;
-      const patched = a.security_vulnerability?.first_patched_version?.identifier;
-      const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/[-_.]/g, '[-_.]');
-      const re = new RegExp(`^(${escaped}(?:\\[[^\\]]*\\])?)==([^\\s;#]+)`, 'im');
-      const m = text.match(re);
-      if (!patched || !m) {
-        skipped.push(`${describe(a)}: not a simple \`==\` pin or no patched version; needs a human`);
-        continue;
-      }
-      if (major(m[2]) !== major(patched)) {
-        skipped.push(`${describe(a)}: fix ${patched} is a major upgrade from ${m[2]}; needs a human`);
-        continue;
-      }
-      text = text.replace(re, `$1==${patched}`);
-      fixed.push(`${describe(a)} -> ${patched} (deploy of the Cloud Run service is manual)`);
-    }
-    writeFileSync(file, text);
+    const original = readFileSync(file, 'utf8');
+    const pipAlerts = alerts.filter((x) => x.dependency.package.ecosystem === 'pip' && x.dependency.manifest_path === file);
+    const result = patchPipRequirements(original, pipAlerts);
+    fixed.push(...result.fixed);
+    skipped.push(...result.skipped);
+    if (result.text !== original) writeFileSync(file, result.text);
   }
 
   for (const a of unhandledAlerts(alerts, handled)) {
@@ -274,10 +389,16 @@ export function main(alertsPath, reportPath) {
   }
 
   const list = (items) => (items.length ? items.map((i) => `- ${i}`).join('\n') : '- none');
-  const report = [
+  const reportLines = [
     '## Nightly security fix',
     '',
-    `Open Dependabot alerts read: **${alerts.length}**`,
+    `Open Dependabot alerts read: **${dependabotAlerts.length}**`,
+  ];
+  if (pipAuditAlerts.length) {
+    reportLines.push(`Fallback pip-audit advisories read: **${pipAuditAlerts.length}**`);
+  }
+  const report = [
+    ...reportLines,
     '',
     '### Fixed (non-breaking)',
     list(fixed),
@@ -301,5 +422,5 @@ export function main(alertsPath, reportPath) {
 
 // Run only when executed directly, so tests can import the decision helpers.
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  main(process.argv[2], process.argv[3] || 'security-fix-report.md');
+  main(process.argv[2], process.argv[3] || 'security-fix-report.md', process.argv[4]);
 }

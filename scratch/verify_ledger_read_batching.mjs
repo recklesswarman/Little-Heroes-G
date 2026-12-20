@@ -24,6 +24,7 @@ const ledgerRequire = createRequire(new URL('../functions-ledger/package.json', 
 const { initializeApp, deleteApp } = ledgerRequire('firebase-admin/app');
 const { getFirestore } = ledgerRequire('firebase-admin/firestore');
 const { dispatchLedgerAction } = ledgerRequire('./lib/handler.js');
+const { requireLedgerAccess } = ledgerRequire('./lib/auth.js');
 
 const PROJECT_ID = 'little-heroes-quest-8842';
 const HOST_PORT = (process.env.FIRESTORE_EMULATOR_HOST || '127.0.0.1:8080').split(':');
@@ -45,21 +46,68 @@ function sleep(ms) {
  * - Also verifies no transaction read occurs after a transaction write.
  * - Optional simulatedRttMs injects per-RPC delay to model REST transport RTT.
  */
+function buildLargeHouseholdPayload() {
+  return {
+    heroes: Array.from({ length: 4 }, (_, i) => ({
+      id: `hero_${i + 1}`,
+      name: `Hero ${i + 1}`,
+      avatar: 'astronaut',
+      bio: 'A'.repeat(2048),
+      badges: Array.from({ length: 20 }, (__, b) => `badge_${b}`)
+    })),
+    selectedHero: 'hero_1',
+    digitalGear: Object.fromEntries(Array.from({ length: 30 }, (_, i) => [`gear_${i}`, { owned: true, desc: 'G'.repeat(512) }])),
+    pets: Array.from({ length: 12 }, (_, i) => ({ id: `pet_${i}`, name: `Pet ${i}`, traits: 'P'.repeat(512) })),
+    profileThemes: Array.from({ length: 10 }, (_, i) => ({ id: `theme_${i}`, css: 'T'.repeat(512) })),
+    realLifeRewards: Array.from({ length: 20 }, (_, i) => ({ id: `rew_${i}`, title: `Reward ${i}`, notes: 'R'.repeat(256) })),
+    heroHQ: { rooms: Array.from({ length: 6 }, (_, i) => ({ id: `room_${i}`, layout: 'H'.repeat(1024) })) },
+    savedHeroCards: Array.from({ length: 10 }, (_, i) => ({ id: `card_${i}`, payload: 'C'.repeat(1024) })),
+    taskCompletionLogs: Array.from({ length: 50 }, (_, i) => ({ id: `tcl_${i}`, ts: '2026-12-01T00:00:00.000Z', note: 'L'.repeat(256) })),
+    taskLedgerLogs: Array.from({ length: 50 }, (_, i) => ({ id: `tll_${i}`, ts: '2026-12-01T00:00:00.000Z', note: 'X'.repeat(256) })),
+    resolvedApprovals: Array.from({ length: 40 }, (_, i) => ({ id: `ra_${i}`, summary: 'S'.repeat(256) })),
+    pendingApprovals: Array.from({ length: 10 }, (_, i) => ({ id: `pa_${i}`, summary: 'Q'.repeat(256) })),
+    inventory: Object.fromEntries(Array.from({ length: 30 }, (_, i) => [`inv_${i}`, { qty: i + 1, meta: 'I'.repeat(256) }])),
+    expeditionHistory: Array.from({ length: 25 }, (_, i) => ({ id: `exp_${i}`, log: 'E'.repeat(512) }))
+  };
+}
+
 function createInstrumentedDb(rawDb, { simulatedRttMs = 0 } = {}) {
   const stats = {
     preTxWaves: 0,
     txWaves: 0,
     preTxCalls: 0,
     txCalls: 0,
+    readPaths: [],
+    preTxWritePaths: [],
+    txWritePaths: [],
     readAfterWrite: false,
+    householdSnapReads: 0,
+    householdSnapBytes: 0,
+    householdSnapKeys: [],
     reset() {
       this.preTxWaves = 0;
       this.txWaves = 0;
       this.preTxCalls = 0;
       this.txCalls = 0;
+      this.readPaths = [];
+      this.preTxWritePaths = [];
+      this.txWritePaths = [];
       this.readAfterWrite = false;
+      this.householdSnapReads = 0;
+      this.householdSnapBytes = 0;
+      this.householdSnapKeys = [];
     }
   };
+
+  function recordHouseholdSnapshot(snap) {
+    const p = String(snap?.ref?.path || '');
+    if (/^households\/[^/]+$/.test(p)) {
+      const data = snap.data() || {};
+      stats.householdSnapReads += 1;
+      stats.householdSnapBytes += Buffer.byteLength(JSON.stringify(data), 'utf8');
+      stats.householdSnapKeys.push(Object.keys(data).sort());
+    }
+  }
 
   let preTxInFlight = 0;
 
@@ -85,7 +133,20 @@ function createInstrumentedDb(rawDb, { simulatedRttMs = 0 } = {}) {
     const proxy = new Proxy(target, {
       get(obj, prop, receiver) {
         if (prop === 'get') {
-          return (...args) => trackPreTxRead(() => obj.get(...args));
+          return (...args) => {
+            if (typeof obj.path === 'string') stats.readPaths.push(obj.path);
+            return trackPreTxRead(async () => {
+              const snap = await obj.get(...args);
+              recordHouseholdSnapshot(snap);
+              return snap;
+            });
+          };
+        }
+        if (prop === 'set' || prop === 'create' || prop === 'update' || prop === 'delete') {
+          return (...args) => {
+            if (typeof obj.path === 'string') stats.preTxWritePaths.push(obj.path);
+            return obj[prop](...args);
+          };
         }
         if (prop === 'collection' || prop === 'doc' || prop === 'where' || prop === 'orderBy' || prop === 'limit') {
           return (...args) => wrapRefOrQuery(obj[prop](...args));
@@ -118,15 +179,29 @@ function createInstrumentedDb(rawDb, { simulatedRttMs = 0 } = {}) {
     return new Proxy(tx, {
       get(obj, prop) {
         if (prop === 'get') {
-          return (refOrQuery) => trackTxRead(() => obj.get(unwrap(refOrQuery)));
+          return (refOrQuery) => {
+            const raw = unwrap(refOrQuery);
+            if (raw && typeof raw.path === 'string') stats.readPaths.push(raw.path);
+            return trackTxRead(() => obj.get(raw));
+          };
         }
         if (prop === 'getAll') {
-          return (...refs) => trackTxRead(() => obj.getAll(...refs.map(unwrap)));
+          return (...refs) => {
+            const rawRefs = refs.map(unwrap);
+            for (const r of rawRefs) {
+              if (r && typeof r.path === 'string') stats.readPaths.push(r.path);
+            }
+            return trackTxRead(() => obj.getAll(...rawRefs));
+          };
         }
         if (prop === 'create' || prop === 'set' || prop === 'update' || prop === 'delete') {
           return (...args) => {
             sawWrite = true;
-            return obj[prop](...args.map(unwrap));
+            const rawArgs = args.map(unwrap);
+            if (rawArgs[0] && typeof rawArgs[0].path === 'string') {
+              stats.txWritePaths.push(rawArgs[0].path);
+            }
+            return obj[prop](...rawArgs);
           };
         }
         const value = Reflect.get(obj, prop, obj);
@@ -138,7 +213,17 @@ function createInstrumentedDb(rawDb, { simulatedRttMs = 0 } = {}) {
   const wrappedDb = new Proxy(rawDb, {
     get(obj, prop) {
       if (prop === 'getAll') {
-        return (...refs) => trackPreTxRead(() => obj.getAll(...refs.map(unwrap)));
+        return (...refs) => {
+          const rawRefs = refs.map(unwrap);
+          for (const r of rawRefs) {
+            if (r && typeof r.path === 'string') stats.readPaths.push(r.path);
+          }
+          return trackPreTxRead(async () => {
+            const snaps = await obj.getAll(...rawRefs);
+            for (const snap of snaps) recordHouseholdSnapshot(snap);
+            return snaps;
+          });
+        };
       }
       if (prop === 'collection' || prop === 'doc') {
         return (...args) => wrapRefOrQuery(obj[prop](...args));
@@ -197,9 +282,9 @@ async function run() {
   const { db, stats } = createInstrumentedDb(rawDb);
   const recorded = [];
 
-  async function measure(label, expected, auth, action, args, nowMs = BASE_NOW) {
+  async function measure(label, expected, auth, action, args, nowMs = BASE_NOW, opts = {}) {
     stats.reset();
-    const res = await dispatchLedgerAction(db, auth, { action, code: CODE, args }, { nowMs });
+    const res = await dispatchLedgerAction(db, auth, { action, code: CODE, args }, { nowMs, ...opts });
     const total = stats.preTxWaves + stats.txWaves;
     recorded.push({ label, action, preTxWaves: stats.preTxWaves, txWaves: stats.txWaves, totalWaves: total, readAfterWrite: stats.readAfterWrite });
     if (!BASELINE_MODE) {
@@ -225,10 +310,15 @@ async function run() {
         firstHero: { id: 'hero_1', name: 'Hero One', coins: 500, points: 200, level: 1 }
       }
     }, { nowMs: BASE_NOW });
+    const kidInvite = await dispatchLedgerAction(rawDb, PARENT_AUTH, {
+      action: 'createInviteToken',
+      code: CODE,
+      args: {}
+    }, { nowMs: BASE_NOW });
     await dispatchLedgerAction(rawDb, KID_AUTH, {
       action: 'joinHousehold',
       code: CODE,
-      args: { deviceId: 'kid_tablet', deviceLabel: 'Kid Tablet' }
+      args: { deviceId: 'kid_tablet', deviceLabel: 'Kid Tablet', inviteToken: kidInvite.inviteToken }
     }, { nowMs: BASE_NOW });
     await dispatchLedgerAction(rawDb, PARENT_AUTH, {
       action: 'setParentPin',
@@ -240,6 +330,37 @@ async function run() {
       code: CODE,
       args: { pin: '2468' }
     }, { nowMs: BASE_NOW });
+
+    // Seed realistic large top-level household state fields (matching firestoreSyncService.js)
+    await rawDb.collection('households').doc(CODE).set(buildLargeHouseholdPayload(), { merge: true });
+
+    // Verify requireLedgerAccess projection (both requireParent branches), preTxWaves === 1,
+    // and intact memData + expiresAt.
+    {
+      stats.reset();
+      const kidMemData = await requireLedgerAccess(db, CODE, KID_AUTH, { requireParent: false, nowMs: BASE_NOW });
+      assert.equal(stats.preTxWaves, 1, 'requireLedgerAccess(requireParent=false) must run in 1 pre-tx wave');
+      assert.equal(kidMemData.uid, KID_AUTH.uid, 'requireLedgerAccess(requireParent=false) must preserve memData.uid');
+      assert.equal(kidMemData.deviceId, 'kid_tablet', 'requireLedgerAccess(requireParent=false) must preserve memData.deviceId');
+      assert.equal(kidMemData.deviceLabel, 'Kid Tablet', 'requireLedgerAccess(requireParent=false) must preserve memData.deviceLabel');
+      if (!BASELINE_MODE) {
+        assert.equal(stats.householdSnapReads, 1, 'requireLedgerAccess(requireParent=false) must read household once');
+        assert.deepEqual(stats.householdSnapKeys[0], ['ledgerMode'], 'requireLedgerAccess(requireParent=false) must project only ledgerMode');
+      }
+
+      stats.reset();
+      const parentMemData = await requireLedgerAccess(db, CODE, PARENT_AUTH, { requireParent: true, nowMs: BASE_NOW });
+      assert.equal(stats.preTxWaves, 1, 'requireLedgerAccess(requireParent=true) must run in 1 pre-tx wave');
+      assert.equal(parentMemData.uid, PARENT_AUTH.uid, 'requireLedgerAccess(requireParent=true) must preserve memData.uid');
+      assert.equal(parentMemData.role, 'parent', 'requireLedgerAccess(requireParent=true) must preserve memData.role');
+      const sessSnap = await rawDb.doc(`households/${CODE}/parent_sessions/${PARENT_AUTH.uid}`).get();
+      assert.ok(sessSnap.data()?.expiresAt, 'parent session expiresAt must remain intact');
+      if (!BASELINE_MODE) {
+        assert.equal(stats.householdSnapReads, 1, 'requireLedgerAccess(requireParent=true) must read household once');
+        assert.deepEqual(stats.householdSnapKeys[0], ['ledgerMode'], 'requireLedgerAccess(requireParent=true) must project only ledgerMode');
+      }
+      console.log(`  📦 requireLedgerAccess household snapshot bytes: ${stats.householdSnapBytes} B (keys: ${JSON.stringify(stats.householdSnapKeys[0])})`);
+    }
 
     // Non-money parent action: upsertCatalog should use 1 pre-tx read wave via requireParentSession
     await measure(
@@ -642,6 +763,207 @@ async function run() {
       'expired parent session rejected'
     );
 
+    // --- Parent unlock & joinHousehold batching regressions ---
+    // 1. joinHousehold: 0 pre-tx + 1 tx = 1 wave
+    await measure(
+      'joinHousehold (existing member)',
+      { preTx: 0, tx: 1, total: 1, isMoney: false },
+      KID_AUTH,
+      'joinHousehold',
+      { deviceId: 'kid_tablet', deviceLabel: 'Kid Tablet' },
+      BASE_NOW
+    );
+
+    // 2. verifyParentPin (anonymous): 0 pre-tx + 1 tx = 1 wave, zero households/{code} reads, session written in tx
+    const anonPinRes = await measure(
+      'verifyParentPin (anonymous)',
+      { preTx: 0, tx: 1, total: 1, isMoney: false },
+      KID_AUTH,
+      'verifyParentPin',
+      { pin: '2468' },
+      BASE_NOW + 1000
+    );
+    assert.equal(anonPinRes.unlocked, true);
+    if (!BASELINE_MODE) {
+      assert.equal(stats.readPaths.includes(`households/${CODE}`), false, 'anonymous verifyParentPin must not read household doc');
+      assert.equal(stats.txWritePaths.includes(`households/${CODE}/parent_sessions/${KID_AUTH.uid}`), true, 'verifyParentPin must write parent_sessions inside tx');
+      assert.equal(stats.preTxWritePaths.includes(`households/${CODE}/parent_sessions/${KID_AUTH.uid}`), false, 'verifyParentPin must not write parent_sessions outside tx');
+    }
+
+    // 3. setParentPin (anonymous with active session): 1 pre-tx + 0 tx = 1 wave, zero household reads, single member read
+    await measure(
+      'setParentPin (anonymous)',
+      { preTx: 1, tx: 0, total: 1, isMoney: false },
+      KID_AUTH,
+      'setParentPin',
+      { newPin: '3579' },
+      BASE_NOW + 2000
+    );
+    if (!BASELINE_MODE) {
+      assert.equal(stats.readPaths.includes(`households/${CODE}`), false, 'anonymous setParentPin must not read household doc');
+      assert.equal(
+        stats.readPaths.filter((p) => p === `households/${CODE}/members/${KID_AUTH.uid}`).length,
+        1,
+        'setParentPin must read members/{uid} only once'
+      );
+    }
+
+    // 4. setParentPin (Google parent): 1 pre-tx + 0 tx = 1 wave, single member read
+    await measure(
+      'setParentPin (google parent)',
+      { preTx: 1, tx: 0, total: 1, isMoney: false },
+      PARENT_AUTH,
+      'setParentPin',
+      { newPin: '2468' },
+      BASE_NOW + 3000
+    );
+    if (!BASELINE_MODE) {
+      assert.equal(
+        stats.readPaths.filter((p) => p === `households/${CODE}/members/${PARENT_AUTH.uid}`).length,
+        1,
+        'google parent setParentPin must read members/{uid} only once'
+      );
+    }
+
+    // 5. verifyParentPin error precedence & lockout + Google parent bypass
+    await expectError(
+      dispatchLedgerAction(db, OUTSIDER_AUTH, { action: 'verifyParentPin', code: CODE, args: { pin: 'abc' } }, { nowMs: BASE_NOW + 3100 }),
+      'permission-denied',
+      /not a household member/,
+      'verifyParentPin: non-member with invalid PIN gets permission-denied before invalid-argument'
+    );
+    for (let i = 0; i < 5; i++) {
+      await expectError(
+        dispatchLedgerAction(db, KID_AUTH, { action: 'verifyParentPin', code: CODE, args: { pin: '0000' } }, { nowMs: BASE_NOW + 3200 + i * 10 }),
+        i === 4 ? 'resource-exhausted' : 'permission-denied',
+        null,
+        `verifyParentPin wrong attempt #${i + 1}`
+      );
+    }
+    await expectError(
+      dispatchLedgerAction(db, KID_AUTH, { action: 'verifyParentPin', code: CODE, args: { pin: '2468' } }, { nowMs: BASE_NOW + 3300 }),
+      'resource-exhausted',
+      /temporarily locked/,
+      'verifyParentPin: anonymous locked out'
+    );
+    const parentBypassRes = await measure(
+      'verifyParentPin (google parent bypass)',
+      { preTx: 0, tx: 1, total: 1, isMoney: false },
+      PARENT_AUTH,
+      'verifyParentPin',
+      { pin: '2468' },
+      BASE_NOW + 3400
+    );
+    assert.equal(parentBypassRes.unlocked, true);
+
+    // 6. passkeyAuthFinish: 0 pre-tx + 2 tx = 2 waves, session written in counter tx, locked preserves challenge, clone abort writes no session
+    const { Timestamp } = ledgerRequire('firebase-admin/firestore');
+    await rawDb.doc(`households/${CODE}/private/passkeys`).set({
+      credentials: {
+        cred_batch_1: {
+          id: 'cred_batch_1',
+          publicKey: Buffer.from('pk_batch').toString('base64url'),
+          counter: 10,
+          label: 'Parent Phone',
+          rpId: 'localhost',
+          createdAt: new Date(BASE_NOW).toISOString(),
+          ownerUid: PARENT_AUTH.uid
+        }
+      },
+      failedAttempts: 0,
+      lockedUntil: null
+    });
+    await rawDb.doc(`households/${CODE}/passkey_challenges/${PARENT_AUTH.uid}`).set({
+      challenge: 'batch_chal_1',
+      kind: 'authenticate',
+      rpId: 'localhost',
+      expiresAt: Timestamp.fromMillis(BASE_NOW + 10 * 60 * 1000)
+    });
+
+    await expectError(
+      dispatchLedgerAction(db, OUTSIDER_AUTH, { action: 'passkeyAuthFinish', code: CODE, args: {} }, { nowMs: BASE_NOW + 3500 }),
+      'permission-denied',
+      /not a household member/,
+      'passkeyAuthFinish: non-member with invalid args gets permission-denied before invalid-argument'
+    );
+
+    const pkRes = await measure(
+      'passkeyAuthFinish',
+      { preTx: 0, tx: 2, total: 2, isMoney: false },
+      PARENT_AUTH,
+      'passkeyAuthFinish',
+      { rpId: 'localhost', origin: 'http://localhost', response: { id: 'cred_batch_1', response: {} } },
+      BASE_NOW + 3600,
+      { verifyPasskeyAuth: async () => ({ verified: true, authenticationInfo: { newCounter: 11 } }) }
+    );
+    assert.equal(pkRes.unlocked, true);
+    if (!BASELINE_MODE) {
+      assert.equal(stats.txWritePaths.includes(`households/${CODE}/parent_sessions/${PARENT_AUTH.uid}`), true, 'passkeyAuthFinish must write parent_sessions inside counter tx');
+      assert.equal(stats.preTxWritePaths.includes(`households/${CODE}/parent_sessions/${PARENT_AUTH.uid}`), false, 'passkeyAuthFinish must not write parent_sessions outside tx');
+    }
+
+    // Locked passkey must not consume pending challenge
+    await rawDb.doc(`households/${CODE}/private/passkeys`).update({
+      lockedUntil: Timestamp.fromMillis(BASE_NOW + 20 * 60 * 1000)
+    });
+    await rawDb.doc(`households/${CODE}/passkey_challenges/${PARENT_AUTH.uid}`).set({
+      challenge: 'batch_chal_locked',
+      kind: 'authenticate',
+      rpId: 'localhost',
+      expiresAt: Timestamp.fromMillis(BASE_NOW + 10 * 60 * 1000)
+    });
+    await expectError(
+      dispatchLedgerAction(
+        db,
+        PARENT_AUTH,
+        { action: 'passkeyAuthFinish', code: CODE, args: { rpId: 'localhost', origin: 'http://localhost', response: { id: 'cred_batch_1', response: {} } } },
+        { nowMs: BASE_NOW + 3700 }
+      ),
+      'resource-exhausted',
+      /temporarily locked/,
+      'passkeyAuthFinish: locked account rejected'
+    );
+    assert.equal(
+      (await rawDb.doc(`households/${CODE}/passkey_challenges/${PARENT_AUTH.uid}`).get()).exists,
+      true,
+      'passkeyAuthFinish: locked account must not consume pending challenge'
+    );
+
+    // Clone counter abort inside counter tx must not issue parent session
+    await rawDb.doc(`households/${CODE}/private/passkeys`).update({ lockedUntil: null });
+    await rawDb.doc(`households/${CODE}/parent_sessions/${PARENT_AUTH.uid}`).delete();
+    await expectError(
+      dispatchLedgerAction(
+        db,
+        PARENT_AUTH,
+        { action: 'passkeyAuthFinish', code: CODE, args: { rpId: 'localhost', origin: 'http://localhost', response: { id: 'cred_batch_1', response: {} } } },
+        {
+          nowMs: BASE_NOW + 3800,
+          verifyPasskeyAuth: async () => {
+            await rawDb.doc(`households/${CODE}/private/passkeys`).update({
+              'credentials.cred_batch_1.counter': 50
+            });
+            return { verified: true, authenticationInfo: { newCounter: 12 } };
+          }
+        }
+      ),
+      'permission-denied',
+      /possible clone/,
+      'passkeyAuthFinish: concurrent clone counter rejected'
+    );
+    assert.equal(
+      (await rawDb.doc(`households/${CODE}/parent_sessions/${PARENT_AUTH.uid}`).get()).exists,
+      false,
+      'passkeyAuthFinish: aborted clone tx must not write parent_sessions'
+    );
+
+    // Restore parent session for optional benchmark section
+    await dispatchLedgerAction(rawDb, PARENT_AUTH, {
+      action: 'verifyParentPin',
+      code: CODE,
+      args: { pin: '2468' }
+    }, { nowMs: BASE_NOW });
+
     // Print wave summary table
     console.log('\n📊 Read Round-Trip Wave Counts:');
     console.table(recorded.map((r) => ({
@@ -656,16 +978,19 @@ async function run() {
     if (BENCHMARK_MODE) {
       const RTT_MS = 25;
       const benchResults = [];
+      const memBeforeMb = process.memoryUsage().rss / (1024 * 1024);
 
       async function benchAction(name, { prepare, runAction, cleanup }, iterations = 3) {
         const realTimes = [];
         const simTimes = [];
+        let hhBytes = 0;
         for (let i = 0; i < iterations; i++) {
           const ctxReal = prepare ? await prepare(`real_${i}`) : undefined;
-          const { db: realDb } = createInstrumentedDb(rawDb, { simulatedRttMs: 0 });
+          const { db: realDb, stats: realStats } = createInstrumentedDb(rawDb, { simulatedRttMs: 0 });
           const t0 = performance.now();
           await runAction(realDb, `real_${i}`, ctxReal);
           realTimes.push(performance.now() - t0);
+          hhBytes = realStats.householdSnapBytes;
           if (cleanup) await cleanup(`real_${i}`, ctxReal);
 
           const ctxSim = prepare ? await prepare(`sim_${i}`) : undefined;
@@ -678,6 +1003,7 @@ async function run() {
         const avg = (arr) => Number((arr.reduce((a, b) => a + b, 0) / arr.length).toFixed(1));
         benchResults.push({
           Action: name,
+          HouseholdSnapBytes: hhBytes,
           EmulatorAvgMs: avg(realTimes),
           SimulatedRest25msRttAvgMs: avg(simTimes)
         });
@@ -785,8 +1111,30 @@ async function run() {
         }
       });
 
+      await benchAction('verifyParentPin (anonymous)', {
+        runAction: async (targetDb) => {
+          await dispatchLedgerAction(targetDb, KID_AUTH, {
+            action: 'verifyParentPin',
+            code: CODE,
+            args: { pin: '2468' }
+          }, { nowMs: BASE_NOW });
+        }
+      });
+
+      await benchAction('setParentPin (google parent)', {
+        runAction: async (targetDb) => {
+          await dispatchLedgerAction(targetDb, PARENT_AUTH, {
+            action: 'setParentPin',
+            code: CODE,
+            args: { newPin: '2468' }
+          }, { nowMs: BASE_NOW });
+        }
+      });
+
+      const memAfterMb = process.memoryUsage().rss / (1024 * 1024);
       console.log('\n⏱️  Latency Benchmark (avg over 3 runs):');
       console.table(benchResults);
+      console.log(`   Process RSS delta (benchmark): ${memBeforeMb.toFixed(1)}MiB -> ${memAfterMb.toFixed(1)}MiB (delta ${(memAfterMb - memBeforeMb).toFixed(1)}MiB)`);
     }
 
     console.log('✅ Ledger read-batching verification completed.');

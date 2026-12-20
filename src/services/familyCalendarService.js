@@ -5,12 +5,52 @@
 // Every host can ask: the Pi answers directly and App Hosting relays to it. The request carries
 // the household code so only the family's own devices get answers.
 import { store } from '../state/store.js';
-import { serverApiUrl } from './serverApi.js';
+import { getServerApiBase, serverApiUrl } from './serverApi.js';
+import { usableHouseholdCode } from '../utils/householdHeuristics.js';
 
 const REFRESH_MS = 30 * 60 * 1000;
 let lastPlan = null;
 let timer = null;
 let inFlight = null;
+
+function isPrivateOrLocalHostname(hostname) {
+  const host = String(hostname || '').trim().toLowerCase().replace(/^\[|\]$/g, '');
+  if (!host) return false;
+  if (host === 'localhost' || host === '127.0.0.1' || host === '::1' || host.endsWith('.local')) return true;
+  if (host.startsWith('10.') || host.startsWith('192.168.')) return true;
+  const parts = host.split('.');
+  if (parts.length === 4 && parts.every((p) => /^\d{1,3}$/.test(p))) {
+    const a = Number(parts[0]);
+    const b = Number(parts[1]);
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true;
+    if (a === 169 && b === 254) return true;
+  }
+  return false;
+}
+
+export function isLocalCalendarOrigin({ apiBase = getServerApiBase(), locationObj = typeof window !== 'undefined' ? window.location : null } = {}) {
+  if (apiBase) return false;
+  return isPrivateOrLocalHostname(locationObj?.hostname);
+}
+
+async function getCalendarAuthToken(authImpl) {
+  try {
+    let resolvedAuth = authImpl;
+    if (resolvedAuth === undefined) {
+      ({ auth: resolvedAuth } = await import('../config/firebase.js'));
+    }
+    if (resolvedAuth && !resolvedAuth.currentUser && typeof resolvedAuth.authStateReady === 'function') {
+      await resolvedAuth.authStateReady();
+    }
+    if (resolvedAuth?.currentUser && typeof resolvedAuth.currentUser.getIdToken === 'function') {
+      return String(await resolvedAuth.currentUser.getIdToken() || '').trim();
+    }
+  } catch {
+    return '';
+  }
+  return '';
+}
 
 function heroesForRequest(state) {
   return (state.heroes || [])
@@ -23,16 +63,30 @@ export function getLastCalendarPlan() {
 }
 
 /** Fetch the plan and apply it. Resolves to the plan, or null when there is no calendar. */
-export async function refreshFamilyCalendar({ fetchImpl = globalThis.fetch } = {}) {
+export async function refreshFamilyCalendar({
+  fetchImpl = globalThis.fetch,
+  authImpl,
+  apiBase = getServerApiBase(),
+  locationObj = typeof window !== 'undefined' ? window.location : null
+} = {}) {
   if (inFlight) return inFlight;
   const state = store.getState();
-  const householdCode = String(state.household?.syncCode || '').trim().toUpperCase();
+  // No usable code (none, malformed or a retired shared code): no calendar request.
+  const householdCode = usableHouseholdCode(state.household?.syncCode);
   if (!householdCode || typeof fetchImpl !== 'function') return null;
   inFlight = (async () => {
     try {
+      const token = await getCalendarAuthToken(authImpl);
+      if (!token && !isLocalCalendarOrigin({ apiBase, locationObj })) {
+        return null;
+      }
+      const headers = { 'Content-Type': 'application/json' };
+      if (token) {
+        headers.Authorization = `Bearer ${token}`;
+      }
       const res = await fetchImpl(serverApiUrl('/api/calendar/plan'), {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify({ householdCode, heroes: heroesForRequest(state), days: 7, month: true })
       });
       if (!res.ok) return null;
@@ -56,6 +110,11 @@ export async function refreshFamilyCalendar({ fetchImpl = globalThis.fetch } = {
 /** Start the half-hourly refresh (safe to call more than once). */
 export function startFamilyCalendarSync() {
   if (timer || typeof window === 'undefined') return;
+  const state = store.getState();
+  // Same rule as refreshFamilyCalendar(): a device without a usable code (none, or the
+  // retired shared one) stays local-only, so no calendar polling either.
+  const householdCode = usableHouseholdCode(state.household?.syncCode);
+  if (!state.isHouseholdConfigured || !householdCode) return;
   setTimeout(() => { refreshFamilyCalendar(); }, 4000);
   timer = setInterval(() => { refreshFamilyCalendar(); }, REFRESH_MS);
 }

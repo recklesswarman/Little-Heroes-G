@@ -16,6 +16,7 @@
 
 import { serverApiUrl } from './serverApi.js';
 import { DOMAIN_SUBCOLLECTIONS } from '../../shared/domainSync.js';
+import { ignoreExpectedError } from './telemetryService.js';
 
 export const WATCHED_CHURN_STREAMS = Object.freeze([
   'wallets',
@@ -37,6 +38,7 @@ export const DEFAULT_SUPERVISOR_CONFIG = Object.freeze({
   maxBatchSize: 20,
   maxDiagnostics: 100,
   flushDebounceMs: 2000,
+  flushBackoffBaseMs: 2000,
   backendCooldownMs: 60_000
 });
 
@@ -46,7 +48,8 @@ const ALLOWED_CLIENT_EVENT_TYPES = new Set([
   'stream_error',
   'stream_stuck',
   'sync_churn_detected',
-  'stream_recovered'
+  'stream_recovered',
+  'firestore_quota_delta'
 ]);
 
 function cleanShort(value, maxLen = 64) {
@@ -85,14 +88,22 @@ export function sanitizeClientTelemetryEvent(raw, nowMs = Date.now()) {
   const severityRaw = cleanShort(raw.severity, 16).toLowerCase();
   const severity = (severityRaw === 'high' || severityRaw === 'warn' || severityRaw === 'info')
     ? severityRaw
-    : (type === 'sync_churn_detected' || type === 'stream_stuck' ? 'high' : 'warn');
+    : (type === 'sync_churn_detected' || type === 'stream_stuck' ? 'high' : (type === 'firestore_quota_delta' ? 'info' : 'warn'));
 
   const out = {
     type,
     severity,
-    stream: cleanShort(raw.stream || (type.startsWith('ws_') ? 'gemini_live_ws' : 'unknown'), 48) || 'unknown',
+    stream: cleanShort(raw.stream || (type.startsWith('ws_') ? 'gemini_live_ws' : (type === 'firestore_quota_delta' ? 'firestore_quota' : 'unknown')), 48) || 'unknown',
     ts: new Date(nowMs).toISOString()
   };
+
+  if (type === 'firestore_quota_delta') {
+    const reads = typeof raw.reads === 'number' && Number.isFinite(raw.reads) && raw.reads > 0 ? Math.floor(raw.reads) : 0;
+    const writes = typeof raw.writes === 'number' && Number.isFinite(raw.writes) && raw.writes > 0 ? Math.floor(raw.writes) : 0;
+    out.reads = reads;
+    out.writes = writes;
+    return out;
+  }
 
   const sessionId = cleanShort(raw.sessionId, 64);
   if (sessionId) out.sessionId = sessionId;
@@ -121,6 +132,7 @@ export function createStreamLifecycleMonitor({
   random = () => Math.random(),
   fetchImpl = (...args) => (typeof globalThis.fetch === 'function' ? globalThis.fetch(...args) : Promise.reject(new Error('fetch unavailable'))),
   endpointUrl = () => serverApiUrl('/api/telemetry/streams'),
+  getAuthToken = null,
   config = {},
   autoBindBrowserEvents = true
 } = {}) {
@@ -133,9 +145,15 @@ export function createStreamLifecycleMonitor({
   let flushTimer = null;
   let flushing = false;
   let backendUnavailableUntil = 0;
+  let consecutiveFlushFailures = 0;
+  let authTokenProvider = typeof getAuthToken === 'function' ? getAuthToken : null;
   let browserEventsBound = false;
   let onlineListener = null;
   let visibilityListener = null;
+
+  function setAuthTokenProvider(provider) {
+    authTokenProvider = typeof provider === 'function' ? provider : null;
+  }
 
   function recordDiagnostic(event) {
     diagnostics.push(event);
@@ -144,16 +162,35 @@ export function createStreamLifecycleMonitor({
     }
   }
 
-  function scheduleFlush() {
+  function trimPendingQueue() {
+    const maxQueued = cfg.maxBatchSize * 3;
+    while (pendingQueue.length > maxQueued) {
+      // Drop oldest non-high-severity event first so critical storms survive queue pressure
+      const lowIdx = pendingQueue.findIndex((item) => item?.severity !== 'high');
+      if (lowIdx !== -1) {
+        pendingQueue.splice(lowIdx, 1);
+      } else {
+        pendingQueue.shift();
+      }
+    }
+  }
+
+  function scheduleFlush(delayOverrideMs) {
     if (flushTimer || pendingQueue.length === 0) return;
-    if (pendingQueue.length >= cfg.maxBatchSize) {
-      flushTelemetry().catch(() => {});
+    const currentNow = now();
+    const waitUntilReady = Math.max(0, backendUnavailableUntil - currentNow);
+    const delayMs = typeof delayOverrideMs === 'number' && delayOverrideMs >= 0
+      ? Math.max(delayOverrideMs, waitUntilReady)
+      : (waitUntilReady > 0 ? waitUntilReady : cfg.flushDebounceMs);
+
+    if (delayMs === 0 && pendingQueue.length >= cfg.maxBatchSize) {
+      flushTelemetry().catch((err) => ignoreExpectedError('stream_telemetry_flush_batch', err));
       return;
     }
     flushTimer = setTimeout(() => {
       flushTimer = null;
-      flushTelemetry().catch(() => {});
-    }, cfg.flushDebounceMs);
+      flushTelemetry().catch((err) => ignoreExpectedError('stream_telemetry_flush_timer', err));
+    }, delayMs);
     if (typeof flushTimer?.unref === 'function') {
       flushTimer.unref();
     }
@@ -165,13 +202,38 @@ export function createStreamLifecycleMonitor({
     recordDiagnostic(clean);
     if (enqueue) {
       pendingQueue.push(clean);
-      // Cap local queue so offline/static clients never grow unbounded
-      const maxQueued = cfg.maxBatchSize * 3;
-      if (pendingQueue.length > maxQueued) {
-        pendingQueue.splice(0, pendingQueue.length - maxQueued);
-      }
+      trimPendingQueue();
       scheduleFlush();
     }
+    return clean;
+  }
+
+  function recordQuotaDelta({ reads = 0, writes = 0 } = {}) {
+    const safeReads = typeof reads === 'number' && Number.isFinite(reads) && reads > 0 ? Math.floor(reads) : 0;
+    const safeWrites = typeof writes === 'number' && Number.isFinite(writes) && writes > 0 ? Math.floor(writes) : 0;
+    if (safeReads === 0 && safeWrites === 0) return null;
+
+    // Coalesce into an existing queued quota delta so frequent reads/writes don't crowd out anomalies
+    const existing = pendingQueue.find((item) => item?.type === 'firestore_quota_delta');
+    if (existing) {
+      existing.reads = (existing.reads || 0) + safeReads;
+      existing.writes = (existing.writes || 0) + safeWrites;
+      existing.ts = new Date(now()).toISOString();
+      scheduleFlush();
+      return existing;
+    }
+
+    const clean = sanitizeClientTelemetryEvent({
+      type: 'firestore_quota_delta',
+      severity: 'info',
+      stream: 'firestore_quota',
+      reads: safeReads,
+      writes: safeWrites
+    }, now());
+    if (!clean) return null;
+    pendingQueue.push(clean);
+    trimPendingQueue();
+    scheduleFlush();
     return clean;
   }
 
@@ -183,39 +245,84 @@ export function createStreamLifecycleMonitor({
     });
   }
 
+  function computeFlushBackoffMs(failures) {
+    const base = Math.max(50, Number(cfg.flushBackoffBaseMs) || 2000);
+    const cap = Math.max(base, Number(cfg.backendCooldownMs) || 60_000);
+    return Math.min(cap, base * Math.pow(2, Math.max(0, failures - 1)));
+  }
+
+  async function resolveAuthHeader() {
+    if (typeof authTokenProvider !== 'function') return null;
+    try {
+      const token = await authTokenProvider();
+      if (typeof token === 'string' && token.trim()) {
+        return `Bearer ${token.trim()}`;
+      }
+    } catch (err) {
+      ignoreExpectedError('stream_telemetry_auth_header_unavailable', err);
+    }
+    return null;
+  }
+
   async function flushTelemetry() {
     if (flushing || pendingQueue.length === 0) {
       return { sent: 0, degraded: false };
     }
     const currentNow = now();
     if (currentNow < backendUnavailableUntil) {
-      return { sent: 0, degraded: true };
+      scheduleFlush(backendUnavailableUntil - currentNow);
+      return { sent: 0, degraded: true, queued: pendingQueue.length };
     }
 
     flushing = true;
-    const batch = pendingQueue.splice(0, cfg.maxBatchSize);
+    // Peek instead of splicing so failed batches remain queued and are never dropped
+    const batch = pendingQueue.slice(0, cfg.maxBatchSize);
     try {
       const url = typeof endpointUrl === 'function' ? endpointUrl() : String(endpointUrl);
+      const headers = { 'Content-Type': 'application/json' };
+      const authHeader = await resolveAuthHeader();
+      if (authHeader) {
+        headers.Authorization = authHeader;
+      }
+
       const res = await fetchImpl(url, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify({ events: batch }),
         keepalive: true
       });
       const contentType = res?.headers?.get?.('content-type') || '';
       if (!res?.ok || (contentType && !contentType.includes('json'))) {
-        // Static host fallback (e.g. HTML 200 or 404/405) or server error: degrade gracefully
-        backendUnavailableUntil = now() + cfg.backendCooldownMs;
-        return { sent: 0, degraded: true, status: res?.status || 0 };
+        // Static host fallback (e.g. HTML 200 or 404/405) or transient server error:
+        // keep batch in pendingQueue and retry after capped exponential backoff
+        consecutiveFlushFailures += 1;
+        const backoffMs = computeFlushBackoffMs(consecutiveFlushFailures);
+        backendUnavailableUntil = now() + backoffMs;
+        trimPendingQueue();
+        return { sent: 0, degraded: true, status: res?.status || 0, queued: pendingQueue.length, backoffMs };
       }
+
+      // Remove only the exact items that were successfully delivered
+      const sentSet = new Set(batch);
+      for (let i = pendingQueue.length - 1; i >= 0; i -= 1) {
+        if (sentSet.has(pendingQueue[i])) {
+          pendingQueue.splice(i, 1);
+        }
+      }
+      consecutiveFlushFailures = 0;
+      backendUnavailableUntil = 0;
       return { sent: batch.length, degraded: false, status: res.status };
     } catch {
-      backendUnavailableUntil = now() + cfg.backendCooldownMs;
-      return { sent: 0, degraded: true };
+      consecutiveFlushFailures += 1;
+      const backoffMs = computeFlushBackoffMs(consecutiveFlushFailures);
+      backendUnavailableUntil = now() + backoffMs;
+      trimPendingQueue();
+      return { sent: 0, degraded: true, queued: pendingQueue.length, backoffMs };
     } finally {
       flushing = false;
-      if (pendingQueue.length > 0 && now() >= backendUnavailableUntil) {
-        scheduleFlush();
+      if (pendingQueue.length > 0) {
+        const waitMs = Math.max(0, backendUnavailableUntil - now());
+        scheduleFlush(waitMs > 0 ? waitMs : cfg.flushDebounceMs);
       }
     }
   }
@@ -226,6 +333,10 @@ export function createStreamLifecycleMonitor({
     browserEventsBound = true;
     onlineListener = () => {
       recoverDegradedStreams('online');
+      backendUnavailableUntil = 0;
+      if (pendingQueue.length > 0) {
+        flushTelemetry().catch((err) => ignoreExpectedError('stream_telemetry_flush_online', err));
+      }
     };
     visibilityListener = () => {
       if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
@@ -302,7 +413,7 @@ export function createStreamLifecycleMonitor({
 
     const detachCurrent = () => {
       if (typeof unsub === 'function') {
-        try { unsub(); } catch { /* ignore */ }
+        try { unsub(); } catch (err) { ignoreExpectedError('stream_supervisor_unsub', err); }
       }
       unsub = null;
     };
@@ -324,7 +435,7 @@ export function createStreamLifecycleMonitor({
         syncStateMap();
         try {
           onStateChange?.(nextStatus, detail);
-        } catch { /* ignore */ }
+        } catch (err) { ignoreExpectedError('stream_supervisor_state_callback', err); }
       } else {
         syncStateMap();
       }
@@ -388,7 +499,7 @@ export function createStreamLifecycleMonitor({
 
         try {
           onError?.(err);
-        } catch { /* ignore */ }
+        } catch (cbErr) { ignoreExpectedError('stream_supervisor_error_callback', cbErr); }
 
         if (consecutiveErrors <= maxRetries) {
           setStatus('reconnecting', { err, errorCode, attempt: consecutiveErrors });
@@ -407,7 +518,7 @@ export function createStreamLifecycleMonitor({
             typeof beforeReconnect === 'function'
           ) {
             clearRetry();
-            reconnectNow({ resetCircuit: false, trigger: 'permission_denied_immediate' }).catch(() => {});
+            reconnectNow({ resetCircuit: false, trigger: 'permission_denied_immediate' }).catch((reconnectErr) => ignoreExpectedError('stream_supervisor_immediate_reconnect', reconnectErr));
           } else {
             const delayMs = computeBackoffMs(consecutiveErrors, baseDelayMs, maxDelayMs);
             clearRetry();
@@ -451,8 +562,9 @@ export function createStreamLifecycleMonitor({
         reconnectingInFlight = true;
         try {
           await beforeReconnect();
-        } catch {
+        } catch (err) {
           // Proceed to attach attempt; if still unauthorized, handleErr tracks retries
+          ignoreExpectedError('stream_supervisor_before_reconnect', err);
         } finally {
           reconnectingInFlight = false;
         }
@@ -519,6 +631,7 @@ export function createStreamLifecycleMonitor({
     diagnostics.length = 0;
     pendingQueue.length = 0;
     backendUnavailableUntil = 0;
+    consecutiveFlushFailures = 0;
     flushing = false;
   }
 
@@ -539,6 +652,8 @@ export function createStreamLifecycleMonitor({
     superviseSnapshot,
     recordEvent,
     recordWsEvent,
+    recordQuotaDelta,
+    setAuthTokenProvider,
     flushTelemetry,
     recoverDegradedStreams,
     getDiagnostics,

@@ -134,6 +134,13 @@ export function buildStableSelector(el) {
 
   const name = el.getAttribute?.('name');
   if (name) {
+    const type = el.getAttribute?.('type')?.toLowerCase();
+    if (tag === 'input' && (type === 'radio' || type === 'checkbox')) {
+      const value = el.getAttribute?.('value');
+      if (value != null && value !== '') {
+        return `${tag}[type="${escapeAttrValue(type)}"][name="${escapeAttrValue(name)}"][value="${escapeAttrValue(value)}"]`;
+      }
+    }
     return `${tag}[name="${escapeAttrValue(name)}"]`;
   }
 
@@ -146,6 +153,10 @@ function isAriaControlElement(el) {
   if (role === 'tab' || role === 'switch') return true;
   if (el.hasAttribute('aria-pressed') || el.hasAttribute('aria-current')) return true;
   if (el.hasAttribute('data-nav-id')) return true;
+  if (el.tagName === 'INPUT') {
+    const type = (el.getAttribute('type') || '').toLowerCase();
+    if (type === 'radio' || type === 'checkbox') return true;
+  }
   return false;
 }
 
@@ -160,7 +171,11 @@ function describeFocusTarget(el) {
 
   const modalEl = el.closest?.('[role="dialog"][data-modal-id]') || null;
   const tag = el.tagName;
-  const isTextInput = tag === 'INPUT' || tag === 'TEXTAREA';
+  const inputType = tag === 'INPUT' ? (el.getAttribute?.('type') || 'text').toLowerCase() : '';
+  const isTextInput =
+    tag === 'TEXTAREA' ||
+    (tag === 'INPUT' &&
+      !['radio', 'checkbox', 'button', 'submit', 'reset', 'file', 'range', 'color', 'image', 'hidden'].includes(inputType));
   const isAriaControl = isAriaControlElement(el);
 
   const descriptor = {
@@ -330,7 +345,7 @@ function restoreFocusToOpener(opener) {
     if (!mainEl.hasAttribute('tabindex')) {
       mainEl.setAttribute('tabindex', '-1');
     }
-    focusElement(mainEl);
+    focusElement(mainEl, null, { preventScroll: true });
   }
 }
 

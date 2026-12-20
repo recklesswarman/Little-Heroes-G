@@ -25,7 +25,7 @@ const permsOf = (block) => {
   if (!m) return null;
   return Object.fromEntries([...m[1].matchAll(/ {6}([\w-]+): (\w+)/g)].map((x) => [x[1], x[2]]));
 };
-const timeoutOf = (block) => Number((block.match(/\n    timeout-minutes: (\d+)/) || [])[1] || 0);
+const timeoutOf = (block) => Number((block.match(/(?:^|\n)    timeout-minutes: (\d+)/) || [])[1] || 0);
 
 const files = readdirSync(dir).filter((f) => /\.ya?ml$/.test(f)).sort();
 
@@ -36,7 +36,13 @@ for (const f of files) {
   check(`${f}: has a workflow-level permissions default`, !!top);
   check(`${f}: workflow-level default is read-only`, !!top && !/: write/.test(top[0]));
 
-  const selfHosted = jobNames(wf).filter((j) => /runs-on:.*self-hosted/.test(jobBlock(wf, j)));
+  const jobs = jobNames(wf);
+  check(`${f}: defines at least one job`, jobs.length > 0);
+  for (const j of jobs) {
+    check(`${f}: job "${j}" declares timeout-minutes`, timeoutOf(jobBlock(wf, j)) > 0);
+  }
+
+  const selfHosted = jobs.filter((j) => /runs-on:.*self-hosted/.test(jobBlock(wf, j)));
   if (selfHosted.length) {
     check(`${f}: self-hosted jobs (${selfHosted.join(', ')}) never run for pull requests`, !/\bpull_request/.test(head));
   }
@@ -82,6 +88,39 @@ for (const f of files) {
   check('firebase-hosting-deploy.yml: one deploy at a time', /^concurrency:\n  group: "firebase-hosting"\n  cancel-in-progress: false/m.test(wf));
 }
 
+// Firebase Functions, Firestore & Storage rules: verify (read-only, no GCP auth) -> deploy (main-only, firebase-production).
+{
+  const wf = read('firebase-functions-deploy.yml');
+  const head = wf.slice(0, wf.indexOf('\njobs:'));
+  const verify = jobBlock(wf, 'verify');
+  const deploy = jobBlock(wf, 'deploy');
+  const vp = permsOf(verify) || {};
+  const dp = permsOf(deploy) || {};
+  check('firebase-functions-deploy.yml: on.push.paths includes the workflow file itself',
+    head.includes('".github/workflows/firebase-functions-deploy.yml"') || head.includes("'.github/workflows/firebase-functions-deploy.yml'"));
+  check('firebase-functions-deploy.yml: concurrency is scoped per ref without canceling in-progress runs',
+    /^concurrency:\n  group: "firebase-functions-\$\{\{ github\.ref \}\}"\n  cancel-in-progress: false/m.test(wf));
+  check('firebase-functions-deploy.yml: verify job exists, is read-only, and has >= 20m timeout',
+    !!verify && !Object.values(vp).includes('write') && timeoutOf(verify) >= 20);
+  check('firebase-functions-deploy.yml: verify runs Firestore and Storage emulator suites',
+    verify.includes('actions/setup-java@') &&
+    verify.includes('firebase emulators:exec --only firestore --project little-heroes-quest-8842') &&
+    verify.includes('scratch/verify_ledger_emulator.mjs') &&
+    verify.includes('scratch/verify_ledger_reconcile_nightly.mjs') &&
+    verify.includes('firebase emulators:exec --only firestore,storage --project little-heroes-quest-8842') &&
+    verify.includes('scratch/verify_storage_rules_emulator.mjs'));
+  check('firebase-functions-deploy.yml: verify never authenticates to Google Cloud or reads FIREBASE_SERVICE_ACCOUNT',
+    !verify.includes('google-github-actions/auth') && !verify.includes('FIREBASE_SERVICE_ACCOUNT'));
+  check('firebase-functions-deploy.yml: deploy waits for verify, is read-only, and has >= 20m timeout',
+    !!deploy && /(?:^|\n)    needs: verify\n/.test(deploy) && !Object.values(dp).includes('write') && timeoutOf(deploy) >= 20);
+  check('firebase-functions-deploy.yml: deploy is gated to refs/heads/main on push or workflow_dispatch',
+    /(?:^|\n)    if: github\.ref == 'refs\/heads\/main' && \(github\.event_name == 'push' \|\| github\.event_name == 'workflow_dispatch'\)\n/.test(deploy));
+  check('firebase-functions-deploy.yml: deploy uses the firebase-production environment',
+    /(?:^|\n)    environment: firebase-production\n/.test(deploy));
+  check('firebase-functions-deploy.yml: deploy deploys all Firebase targets with --non-interactive --force',
+    deploy.includes('firebase deploy --only functions,firestore:rules,firestore:indexes,storage --project little-heroes-quest-8842 --non-interactive --force'));
+}
+
 // Split prepare (read-only) -> publish (write) jobs hand files over through a named artifact.
 for (const [f, writer, writes] of [
   ['refresh-story-seeds.yml', 'open-pr', { contents: 'write', 'pull-requests': 'write' }],
@@ -99,6 +138,31 @@ for (const [f, writer, writes] of [
     /(?:^|\n)    needs: prepare\n/.test(pub) && /\n    if: needs\.prepare\.outputs\.changed == 'true'\n/.test(pub));
   check(`${f}: artifact names match (${up} -> ${down})`, !!up && up === down);
   check(`${f}: only ${writer} has write access`, jobNames(wf).filter((j) => j !== writer).every((j) => !Object.values(permsOf(jobBlock(wf, j)) || {}).includes('write')));
+}
+
+// AGY Cloud Run service: verify (read-only) -> deploy (read-only token, GCP auth) -> smoke-check (read-only).
+{
+  const wf = read('deploy-agy-service.yml');
+  const verify = jobBlock(wf, 'verify');
+  const deploy = jobBlock(wf, 'deploy');
+  const smoke = jobBlock(wf, 'smoke-check');
+  const vp = permsOf(verify) || {};
+  const dp = permsOf(deploy) || {};
+  const sp = permsOf(smoke) || {};
+  check('deploy-agy-service.yml: verify is read-only and has explicit timeout',
+    JSON.stringify(vp) === JSON.stringify({ contents: 'read' }) && timeoutOf(verify) > 0);
+  check('deploy-agy-service.yml: deploy waits for verify, is read-only, and has explicit timeout',
+    /(?:^|\n)    needs: verify\n/.test(deploy) && JSON.stringify(dp) === JSON.stringify({ contents: 'read' }) && timeoutOf(deploy) > 0);
+  const deployNoComments = deploy.replace(/^\s*#.*$/gm, '');
+  check('deploy-agy-service.yml: deploy authenticates to GCP and pushes digest-pinned image without overwriting env/secrets',
+    deploy.includes('google-github-actions/auth@')
+    && deploy.includes('docker/build-push-action@')
+    && deploy.includes('IMAGE_DIGEST: ${{ steps.build.outputs.digest }}')
+    && !/--(?:set|clear)-(?:env-vars|secrets)\b/.test(deployNoComments));
+  check('deploy-agy-service.yml: smoke-check runs after deploy, is read-only, and has explicit timeout',
+    /(?:^|\n)    needs: deploy\n/.test(smoke) && JSON.stringify(sp) === JSON.stringify({ contents: 'read' }) && timeoutOf(smoke) > 0);
+  check('deploy-agy-service.yml: one deploy at a time',
+    /^concurrency:\n  group: "deploy-agy-service"\n  cancel-in-progress: false/m.test(wf));
 }
 
 if (failed) { console.error(`\n${failed} check(s) failed`); process.exit(1); }

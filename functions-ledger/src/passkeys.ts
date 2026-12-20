@@ -15,10 +15,11 @@ import {
   AuthContext,
   LOCKOUT_DURATION_MS,
   MAX_FAILED_ATTEMPTS,
+  assertMemberSnapshot,
+  buildParentSession,
   householdRef,
   requireMember,
-  requireParentSession,
-  issueParentSession
+  requireParentSession
 } from "./auth";
 import { markSecurityAudited, recordSecurityEvent, SecuritySeverity } from "./securityAudit";
 
@@ -337,15 +338,54 @@ export async function handlePasskeyAuthFinish(
   nowMs: number = Date.now(),
   verifyImpl = verifyAuthenticationResponse
 ) {
-  await requireMember(db, code, auth);
-  const { rpId, expectedOrigin } = getRpParams(args);
-  const response = args.response as AuthenticationResponseJSON;
-  if (!response || !response.id) {
-    throw new HttpsError("invalid-argument", "WebAuthn authentication response is required");
-  }
-
+  const hRef = householdRef(db, code);
+  const memRef = hRef.collection("members").doc(auth.uid);
   const passkeysRef = passkeysDocRef(db, code);
+  const chalRef = hRef.collection("passkey_challenges").doc(auth.uid);
+  const sessRef = hRef.collection("parent_sessions").doc(auth.uid);
   const actorDeviceId = String(args.deviceId || "").trim() || null;
+
+  // Batch membership check, passkeys lookup, and single-use challenge consumption into one transaction.
+  const preflight = await db.runTransaction(async (tx) => {
+    const [memSnap, passkeysSnap, chalSnap] = await tx.getAll(memRef, passkeysRef, chalRef);
+    // Preserve error precedence: non-members get permission-denied before invalid-argument.
+    assertMemberSnapshot(memSnap);
+
+    const { rpId, expectedOrigin } = getRpParams(args);
+    const response = args.response as AuthenticationResponseJSON;
+    if (!response || !response.id) {
+      throw new HttpsError("invalid-argument", "WebAuthn authentication response is required");
+    }
+
+    const passkeysData = passkeysSnap.data() || {};
+    const lockedUntilMs = passkeysData.lockedUntil instanceof Timestamp
+      ? passkeysData.lockedUntil.toMillis()
+      : 0;
+    if (lockedUntilMs > nowMs) {
+      // Do not consume a pending challenge while locked.
+      return { status: "locked" as const, rpId, expectedOrigin, response };
+    }
+
+    const chalData = chalSnap.exists ? (chalSnap.data() || {}) : null;
+    if (chalSnap.exists) {
+      tx.delete(chalRef);
+    }
+    return { status: "ready" as const, rpId, expectedOrigin, response, passkeysData, chalData };
+  });
+
+  const { rpId, expectedOrigin, response } = preflight;
+
+  if (preflight.status === "locked") {
+    await recordSecurityEvent(db, code, auth, {
+      event: "passkey_auth",
+      outcome: "locked",
+      severity: "WARNING",
+      deviceId: actorDeviceId,
+      nowMs,
+      details: { rpId, credentialId: response.id }
+    });
+    throw new HttpsError("resource-exhausted", "Passkey unlock is temporarily locked");
+  }
 
   const recordPasskeyFailure = async (
     reason: string,
@@ -386,25 +426,7 @@ export async function handlePasskeyAuthFinish(
     return failState;
   };
 
-  const passkeysSnap = await passkeysRef.get();
-  const passkeysData = passkeysSnap.data() || {};
-  const lockedUntilMs = passkeysData.lockedUntil instanceof Timestamp
-    ? passkeysData.lockedUntil.toMillis()
-    : 0;
-  if (lockedUntilMs > nowMs) {
-    await recordSecurityEvent(db, code, auth, {
-      event: "passkey_auth",
-      outcome: "locked",
-      severity: "WARNING",
-      deviceId: actorDeviceId,
-      nowMs,
-      details: { rpId, credentialId: response.id }
-    });
-    throw new HttpsError("resource-exhausted", "Passkey unlock is temporarily locked");
-  }
-
-  // Single-use and bound to this user: the caller's own challenge, read and deleted atomically.
-  const chalData = await consumeChallenge(db, code, auth.uid);
+  const { passkeysData, chalData } = preflight;
   if (!chalData) {
     await recordPasskeyFailure("no_pending_challenge");
     throw new HttpsError("failed-precondition", "No pending authentication challenge");
@@ -463,7 +485,8 @@ export async function handlePasskeyAuthFinish(
   // A passkey from before owners were recorded gets its owner from the user handle it signs with.
   const handleOwner = stored.ownerUid ? "" : ownerUidFromUserHandle(code, response.response?.userHandle);
 
-  await db.runTransaction(async (tx) => {
+  let cloneRaceCurrentCounter: number | null = null;
+  const session = await db.runTransaction(async (tx) => {
     const snap = await tx.get(passkeysRef);
     const creds: Record<string, StoredCredential> = snap.data()?.credentials || {};
     const current = creds[stored.id];
@@ -471,7 +494,8 @@ export async function handlePasskeyAuthFinish(
       // Another sign-in with this credential landed since we read it: never move the counter back.
       const currentCounter = Number(current.counter) || 0;
       if ((newCounter > 0 || currentCounter > 0) && newCounter <= currentCounter) {
-        throw new HttpsError("permission-denied", "Passkey counter did not increase (possible clone)");
+        cloneRaceCurrentCounter = currentCounter;
+        return null;
       }
       creds[stored.id] = {
         ...current,
@@ -480,9 +504,19 @@ export async function handlePasskeyAuthFinish(
       };
     }
     tx.set(passkeysRef, { credentials: creds, failedAttempts: 0, lockedUntil: null }, { merge: true });
+    const { doc: sessionDoc, result: sessionResult } = buildParentSession(auth.uid, nowMs);
+    tx.set(sessRef, sessionDoc);
+    return sessionResult;
   });
 
-  const session = await issueParentSession(db, code, auth.uid, nowMs);
+  if (cloneRaceCurrentCounter !== null || !session) {
+    await recordPasskeyFailure(
+      "clone_counter_race",
+      { credentialId: stored.id, storedCounter: cloneRaceCurrentCounter ?? stored.counter, newCounter },
+      { event: "passkey_clone_detected", outcome: "clone_detected", severity: "ERROR" }
+    );
+    throw markSecurityAudited(new HttpsError("permission-denied", "Passkey counter did not increase (possible clone)"));
+  }
   await recordSecurityEvent(db, code, auth, {
     event: "passkey_auth",
     outcome: "ok",

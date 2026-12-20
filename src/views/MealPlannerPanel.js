@@ -12,6 +12,7 @@ import { escapeHtml } from '../utils/escapeHtml.js';
 import { buildMealDays, MEAL_TYPES, MEAL_LABELS, MEAL_EMOJI } from '../../shared/mealPlan.js';
 import { addDays, schoolSlugFrom, EXTRA_GROUP_LABELS } from '../../shared/schoolMenu.js';
 import { loadSchoolMenu, localDayKey, weekStart } from '../services/schoolMenuService.js';
+import { renderIcon } from '../utils/icon.js';
 
 let weekOffset = 0;
 const schoolCache = new Map(); // `${slug}|${from}` -> { menu, at } (menu null = could not load)
@@ -50,7 +51,7 @@ function renderMeal(type, meal) {
         ${e.notes ? `<span class="block text-[11px] font-medium text-on-surface-variant">${escapeHtml(e.notes)}</span>` : ''}
         ${e.recipeUrl ? `<a class="block text-[11px] text-secondary underline" href="${escapeHtml(e.recipeUrl)}" target="_blank" rel="noopener noreferrer">Recipe</a>` : ''}</span>
       <button type="button" data-meal-delete="${escapeHtml(e.id)}" class="w-9 h-9 rounded-full hover:bg-error/15 text-error flex items-center justify-center" aria-label="Remove ${escapeHtml(e.title)}">
-        <span class="material-symbols-outlined text-base">delete</span></button>
+        ${renderIcon('delete', { className: 'text-base' })}</button>
     </div>`).join('');
   const school = meal.school?.main?.length
     ? `<div class="text-sm"><span class="text-[10px] font-black uppercase text-on-surface-variant">School:</span> ${meal.school.main.map((m) => `${escapeHtml(m.emoji)} ${escapeHtml(m.name)}`).join(' <span class="text-on-surface-variant">or</span> ')}</div>${renderExtras(meal.school.extras)}`
@@ -86,9 +87,9 @@ export function renderMealPlannerTab() {
           <p class="text-xs text-on-surface-variant font-medium" id="meal-school-status">${status}</p>
         </div>
         <div class="flex items-center gap-2">
-          <button type="button" data-meal-week="-1" class="bg-surface rounded-xl border-2 border-secondary-container w-11 h-11 flex items-center justify-center" aria-label="Previous week"><span class="material-symbols-outlined">chevron_left</span></button>
+          <button type="button" data-meal-week="-1" class="bg-surface rounded-xl border-2 border-secondary-container w-11 h-11 flex items-center justify-center" aria-label="Previous week">${renderIcon('chevron_left')}</button>
           <span class="text-sm font-black min-w-[9rem] text-center">Week of ${escapeHtml(new Date(`${from}T00:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' }))}</span>
-          <button type="button" data-meal-week="1" class="bg-surface rounded-xl border-2 border-secondary-container w-11 h-11 flex items-center justify-center" aria-label="Next week"><span class="material-symbols-outlined">chevron_right</span></button>
+          <button type="button" data-meal-week="1" class="bg-surface rounded-xl border-2 border-secondary-container w-11 h-11 flex items-center justify-center" aria-label="Next week">${renderIcon('chevron_right')}</button>
           ${weekOffset ? '<button type="button" data-meal-week="0" class="text-xs font-black text-secondary px-3 min-h-[44px]">This week</button>' : ''}
         </div>
       </div>
@@ -136,7 +137,11 @@ export function renderMealPlannerTab() {
 
     <div class="bg-surface-container rounded-3xl p-6 border-2 border-secondary-container card-shadow flex flex-col gap-2">
       <h2 class="font-headline text-lg font-black text-secondary">Connect a recipe or meal app</h2>
-      <p class="text-xs text-on-surface-variant">Another app can read and change this planner through the Meal Planner API at <code>/api/meals/v1</code> on the Pi (or App Hosting). It needs the API token saved on the server as <code>MEALS_API_TOKEN</code>. Meals it adds show up here and on the fridge, marked with the app's name.</p>
+      <p class="text-xs text-on-surface-variant">Connect another recipe or meal app to view and update this family planner. Meals added by a connected app show up here and on the Fridge Display, labeled with the app's name.</p>
+      <details class="text-xs text-on-surface-variant mt-1">
+        <summary class="cursor-pointer font-bold text-inverse-surface">Developer integration details</summary>
+        <p class="mt-2">Self-hosted setups can connect external recipe apps using the server's Meal Planner API and the meal sync token configured on your home server (see the project's environment example file for setup details).</p>
+      </details>
     </div>
   </section>`;
 }

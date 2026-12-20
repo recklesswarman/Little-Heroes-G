@@ -1,12 +1,16 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { modalDialogAttrs } from '../src/utils/modalDialogA11y.js';
+import {
+  modalDialogAttrs,
+  syncModalDialogA11y,
+  resetModalDialogA11yForTests
+} from '../src/utils/modalDialogA11y.js';
 
 const root = process.cwd();
 const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8');
 
-console.log('🧪 Verifying shared ARIA dialog controller and all 10 modal components...');
+console.log('🧪 Verifying shared ARIA dialog controller and all 9 modal components...');
 
 // 1. Verify modalDialogAttrs output
 const attrs = modalDialogAttrs('test-modal', 'test-title');
@@ -16,16 +20,16 @@ assert.ok(attrs.includes('aria-labelledby="test-title"'), 'modalDialogAttrs must
 assert.ok(attrs.includes('data-modal-id="test-modal"'), 'modalDialogAttrs must include data-modal-id');
 assert.ok(attrs.includes('tabindex="-1"'), 'modalDialogAttrs must include tabindex="-1"');
 
-// 2. Verify all 10 modal components use modalDialogAttrs and have matching heading IDs
+// 2. Verify all 9 modal components use modalDialogAttrs and have matching heading IDs
 const modalSpecs = [
   { file: 'src/components/LandingAuthModal.js', modalId: 'landing-auth', titleId: 'landing-auth-modal-title' },
   { file: 'src/components/RewardModal.js', modalId: 'reward', titleId: 'reward-modal-title' },
+  { file: 'src/components/FeedbackNoticeModal.js', modalId: 'feedback-notice', titleId: 'feedback-notice-title' },
   { file: 'src/components/ParentLockModal.js', modalId: 'parent-lock', titleId: 'parent-lock-modal-title' },
   { file: 'src/components/HouseholdLinkModal.js', modalId: 'household-link', titleId: 'household-link-modal-title' },
   { file: 'src/components/PetSelectionModal.js', modalId: 'pet-selection', titleId: 'pet-selection-modal-title' },
   { file: 'src/components/PetLockerModal.js', modalId: 'pet-locker', titleId: 'pet-locker-modal-title' },
   { file: 'src/components/MysterySurpriseModal.js', modalId: 'mystery-surprise', titleId: 'mystery-surprise-modal-title' },
-  { file: 'src/components/HygieneReminderModal.js', modalId: 'hygiene-reminder', titleId: 'hygiene-reminder-modal-title' },
   { file: 'src/components/GiftCrateModal.js', modalId: 'gift-crate', titleId: 'gift-crate-modal-title' },
   { file: 'src/components/ChorePhotoProofModal.js', modalId: 'chore-photo-proof', titleId: 'chore-photo-modal-title' }
 ];
@@ -54,8 +58,13 @@ const closeButtonChecks = [
 
 for (const check of closeButtonChecks) {
   const src = read(check.file);
-  const regex = new RegExp(`<button[^>]*id="${check.id}"[^>]*aria-label="[^"]+"`, 's');
-  assert.ok(regex.test(src), `${check.file}: #${check.id} must have a non-empty aria-label`);
+  const rawButtonRegex = new RegExp(`<button[^>]*id="${check.id}"[^>]*aria-label="[^"]+"`, 's');
+  const iconButtonCall = src.match(new RegExp(`renderIconButton\\(\\{[^}]*id:\\s*['"]${check.id}['"][^}]*\\}\\)`, 's'));
+  const hasIconButtonLabel = Boolean(iconButtonCall && /label:\s*['"][^'"]+['"]/.test(iconButtonCall[0]));
+  assert.ok(
+    rawButtonRegex.test(src) || hasIconButtonLabel,
+    `${check.file}: #${check.id} must have a non-empty aria-label`
+  );
 }
 
 // 4. Verify MysterySurpriseModal uses native <button type="button" id="mystery-tap-target">
@@ -105,12 +114,12 @@ assert.ok(mainSrc.includes('initModalDialogA11y()'), 'main.js must initialize mo
 for (const id of [
   'landing-auth',
   'reward',
+  'feedback-notice',
   'parent-lock',
   'household-link',
   'pet-selection',
   'pet-locker',
   'mystery-surprise',
-  'hygiene-reminder',
   'gift-crate'
 ]) {
   assert.ok(
@@ -140,5 +149,86 @@ assert.ok(arcadeSrc.includes("root.setAttribute('data-modal-id', 'arcade')"), 'A
 assert.ok(arcadeSrc.includes("root.setAttribute('data-modal-initial-focus', 'dialog')"), 'ArcadeModal must take initial focus on the dialog itself');
 assert.ok(arcadeSrc.includes("registerModalDismissHandler('arcade'"), 'ArcadeModal must handle Escape');
 assert.ok(controllerSrc.includes("'data-modal-initial-focus') === 'dialog'"), 'Controller must honour data-modal-initial-focus="dialog"');
+
+// 11. Closing a modal whose opener disappeared focuses <main> with preventScroll: true
+const origDocument = globalThis.document;
+try {
+  const focusCalls = [];
+  let dialogOpen = true;
+  let openerConnected = true;
+
+  const makeEl = (tag, attrs = {}) => {
+    const attrMap = new Map(Object.entries(attrs));
+    return {
+      nodeType: 1,
+      tagName: tag.toUpperCase(),
+      style: {},
+      children: [],
+      getAttribute(k) { return attrMap.has(k) ? attrMap.get(k) : null; },
+      setAttribute(k, v) { attrMap.set(k, String(v)); },
+      hasAttribute(k) { return attrMap.has(k); },
+      removeAttribute(k) { attrMap.delete(k); },
+      contains(target) { return target === this; },
+      querySelectorAll() { return []; },
+      focus(opts) {
+        focusCalls.push({ tag, opts });
+        globalThis.document.activeElement = this;
+      }
+    };
+  };
+
+  const mainEl = makeEl('main', { id: 'main-content' });
+  const openerEl = makeEl('button', { id: 'onboarding-opener' });
+  const dialogEl = makeEl('div', { role: 'dialog', 'data-modal-id': 'onboarding-wizard' });
+  const appRoot = makeEl('div', { id: 'app' });
+
+  globalThis.document = {
+    body: makeEl('body'),
+    documentElement: makeEl('html'),
+    activeElement: openerEl,
+    getElementById(id) { return id === 'app' ? appRoot : null; },
+    contains(target) {
+      if (target === openerEl) return openerConnected;
+      return target === mainEl || target === dialogEl || target === appRoot;
+    },
+    querySelector(sel) {
+      if (sel === 'main') return mainEl;
+      if (sel === '#onboarding-opener') return openerConnected ? openerEl : null;
+      return null;
+    },
+    querySelectorAll(sel) {
+      if (sel === '[role="dialog"][data-modal-id]') return dialogOpen ? [dialogEl] : [];
+      return [];
+    }
+  };
+
+  resetModalDialogA11yForTests();
+  // Open modal with opener descriptor
+  syncModalDialogA11y({
+    appRoot,
+    beforeRenderFocus: { element: openerEl, selector: '#onboarding-opener', modalId: null }
+  });
+  focusCalls.length = 0;
+
+  // Simulate onboarding completion where opener disappears and modal closes
+  openerConnected = false;
+  dialogOpen = false;
+  syncModalDialogA11y({ appRoot });
+
+  assert.equal(mainEl.getAttribute('tabindex'), '-1', 'fallback <main> gets tabindex="-1" when missing');
+  assert.equal(globalThis.document.activeElement, mainEl, 'focus moves to <main> when opener disappears');
+  assert.deepEqual(
+    focusCalls,
+    [{ tag: 'main', opts: { preventScroll: true } }],
+    'restoreFocusToOpener must focus <main> with { preventScroll: true }'
+  );
+  resetModalDialogA11yForTests();
+} finally {
+  if (origDocument === undefined) {
+    delete globalThis.document;
+  } else {
+    globalThis.document = origDocument;
+  }
+}
 
 console.log('✅ All 10 modal components and shared ARIA dialog controller passed static & contract checks!');
