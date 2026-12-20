@@ -4,6 +4,7 @@ auth.py
 Shared FastAPI authentication and household authorization helpers for the
 Little Heroes AGY microservice.
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -13,8 +14,6 @@ from typing import Any, Optional
 from fastapi import Header, HTTPException
 from firebase_admin import auth as firebase_auth
 
-logger = logging.getLogger(__name__)
-
 from persistence import (
     ensure_firebase,
     validate_household_id,
@@ -22,11 +21,15 @@ from persistence import (
     verify_household_membership,
 )
 
+logger = logging.getLogger(__name__)
+
 
 def _id_tag(prefix: str, value: Optional[str]) -> Optional[str]:
     if not value:
         return None
-    digest = hashlib.sha256(f"little-heroes-log:{value}".encode("utf-8")).hexdigest()[:10]
+    digest = hashlib.sha256(f"little-heroes-log:{value}".encode("utf-8")).hexdigest()[
+        :10
+    ]
     return f"{prefix}{digest}"
 
 
@@ -99,9 +102,14 @@ def require_authenticated_uid(
     except Exception as exc:
         logger.error(
             "Firebase Admin could not start, so tokens cannot be checked",
-            extra={"event": "auth_firebase_unavailable", "errorType": type(exc).__name__},
+            extra={
+                "event": "auth_firebase_unavailable",
+                "errorType": type(exc).__name__,
+            },
         )
-        raise HTTPException(status_code=503, detail="Authentication is temporarily unavailable")
+        raise HTTPException(
+            status_code=503, detail="Authentication is temporarily unavailable"
+        )
     try:
         decoded = firebase_auth.verify_id_token(token)
     except HTTPException:
@@ -153,9 +161,14 @@ def authorize_household_access(household_id: Optional[str], uid: str) -> Optiona
     except Exception as exc:
         logger.warning(
             "Household membership check failed",
-            extra={"event": "auth_household_membership_check_failed", "errorType": type(exc).__name__},
+            extra={
+                "event": "auth_household_membership_check_failed",
+                "errorType": type(exc).__name__,
+            },
         )
-        raise HTTPException(status_code=503, detail="Unable to verify household membership")
+        raise HTTPException(
+            status_code=503, detail="Unable to verify household membership"
+        )
 
     if not is_member:
         _log_security_warning(

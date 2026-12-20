@@ -13,19 +13,20 @@ import os
 import sys
 import types
 import unittest
+from typing import Any
 
 SERVICE_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 if SERVICE_ROOT not in sys.path:
     sys.path.insert(0, SERVICE_ROOT)
 
-from logging_config import CloudLoggingJsonFormatter
+from logging_config import CloudLoggingJsonFormatter  # noqa: E402
 
 _telemetry_spec = importlib.util.spec_from_file_location(
     "agents_telemetry_standalone",
     os.path.join(SERVICE_ROOT, "agents", "telemetry.py"),
 )
-_telemetry_mod = importlib.util.module_from_spec(_telemetry_spec)
 assert _telemetry_spec and _telemetry_spec.loader
+_telemetry_mod = importlib.util.module_from_spec(_telemetry_spec)
 _telemetry_spec.loader.exec_module(_telemetry_mod)
 extract_agy_token_counts = _telemetry_mod.extract_agy_token_counts
 is_budget_stop_reason = _telemetry_mod.is_budget_stop_reason
@@ -70,7 +71,9 @@ class TestAgyTelemetryHelper(unittest.TestCase):
         elapsed = start_timer(clock=lambda: next(ticks))
         self.assertEqual(elapsed(), 125)
 
-        usage = extract_agy_token_counts(_FakeResponse(_StopReason.END_TURN, _FakeUsage(10, 20, 5, 35)))
+        usage = extract_agy_token_counts(
+            _FakeResponse(_StopReason.END_TURN, _FakeUsage(10, 20, 5, 35))
+        )
         self.assertEqual(usage["promptTokenCount"], 10)
         self.assertEqual(usage["candidatesTokenCount"], 20)
         self.assertEqual(usage["thoughtsTokenCount"], 5)
@@ -112,7 +115,9 @@ class TestAgyTelemetryHelper(unittest.TestCase):
         )
         # Budget breach -> WARNING
         log_agy_usage(
-            _FakeResponse(_StopReason.MAX_TOTAL_TOKENS_EXCEEDED, _FakeUsage(900, 100, 0, 1000)),
+            _FakeResponse(
+                _StopReason.MAX_TOTAL_TOKENS_EXCEEDED, _FakeUsage(900, 100, 0, 1000)
+            ),
             feature="quest_guide_agy",
             model_name="gemini-3.8-flash",
             latency_ms=88,
@@ -122,7 +127,9 @@ class TestAgyTelemetryHelper(unittest.TestCase):
             target_logger=test_logger,
         )
 
-        lines = [json.loads(line) for line in stream.getvalue().splitlines() if line.strip()]
+        lines = [
+            json.loads(line) for line in stream.getvalue().splitlines() if line.strip()
+        ]
         self.assertEqual(len(lines), 3)
         self.assertEqual(lines[0]["severity"], "INFO")
         self.assertEqual(lines[0]["event"], "gemini_usage")
@@ -140,18 +147,21 @@ class TestAgyTelemetryHelper(unittest.TestCase):
 
 class TestAllFivePythonAgyAgentsTelemetry(unittest.TestCase):
     def setUp(self):
-        self._saved_modules = {k: sys.modules.get(k) for k in (
-            "google",
-            "google.antigravity",
-            "agents.battle_coach",
-            "agents.bedtime_narrator",
-            "agents.parent_intelligence",
-            "agents.quest_guide",
-            "agents.rex_companion",
-            "persistence",
-            "tools",
-            "schemas",
-        )}
+        self._saved_modules = {
+            k: sys.modules.get(k)
+            for k in (
+                "google",
+                "google.antigravity",
+                "agents.battle_coach",
+                "agents.bedtime_narrator",
+                "agents.parent_intelligence",
+                "agents.quest_guide",
+                "agents.rex_companion",
+                "persistence",
+                "tools",
+                "schemas",
+            )
+        }
         self._responses: list[Any] = []
         self._stream = io.StringIO()
         self._handler = logging.StreamHandler(self._stream)
@@ -199,7 +209,9 @@ class TestAllFivePythonAgyAgentsTelemetry(unittest.TestCase):
         tools_mod.ALL_REX_TOOLS = []
         tools_mod.get_dental_streaks = lambda *a, **k: {}
         tools_mod.get_battle_history = lambda *a, **k: []
-        tools_mod.request_state = types.SimpleNamespace(seed=lambda *a, **k: None, clear=lambda *a, **k: None)
+        tools_mod.request_state = types.SimpleNamespace(
+            seed=lambda *a, **k: None, clear=lambda *a, **k: None
+        )
         sys.modules["tools"] = tools_mod
 
         async def _noop_async(*a, **k):
@@ -235,14 +247,23 @@ class TestAllFivePythonAgyAgentsTelemetry(unittest.TestCase):
             pass
 
         class _FakeRexResp:
-            def __init__(self, reply="", emotion="excited", voice_tone="energetic", parent_note=None, **kw):
+            def __init__(
+                self,
+                reply="",
+                emotion="excited",
+                voice_tone="energetic",
+                parent_note=None,
+                **kw,
+            ):
                 self.reply = reply
                 self.emotion = emotion
                 self.voice_tone = voice_tone
                 self.parent_note = parent_note
 
             def model_copy(self):
-                return _FakeRexResp(self.reply, self.emotion, self.voice_tone, self.parent_note)
+                return _FakeRexResp(
+                    self.reply, self.emotion, self.voice_tone, self.parent_note
+                )
 
         schemas_mod = types.ModuleType("schemas")
         schemas_mod.AgentUnavailableError = _AgentUnavailableError
@@ -281,22 +302,34 @@ class TestAllFivePythonAgyAgentsTelemetry(unittest.TestCase):
         bc = importlib.import_module("agents.battle_coach")
         self._attach_logger(bc)
 
-        self._responses.extend([
-            _FakeResponse(
-                _StopReason.END_TURN,
-                _FakeUsage(80, 30, 0, 110),
-                structured={
-                    "coach_text": "Brush top left!",
-                    "suggested_move": "scrub",
-                    "target_quadrant": 1,
-                    "urgency": "normal",
-                },
-            ),
-            _FakeResponse(_StopReason.END_TURN, _FakeUsage(85, 0, 0, 85), structured=None),
-        ])
+        self._responses.extend(
+            [
+                _FakeResponse(
+                    _StopReason.END_TURN,
+                    _FakeUsage(80, 30, 0, 110),
+                    structured={
+                        "coach_text": "Brush top left!",
+                        "suggested_move": "scrub",
+                        "target_quadrant": 1,
+                        "urgency": "normal",
+                    },
+                ),
+                _FakeResponse(
+                    _StopReason.END_TURN, _FakeUsage(85, 0, 0, 85), structured=None
+                ),
+            ]
+        )
 
-        asyncio.run(bc.get_battle_coach_advice("sugar_king", 50, 1, 0.9, hero_name="SecretChildName"))
-        asyncio.run(bc.get_battle_coach_advice("sugar_king", 50, 1, 0.9, hero_name="SecretChildName"))
+        asyncio.run(
+            bc.get_battle_coach_advice(
+                "sugar_king", 50, 1, 0.9, hero_name="SecretChildName"
+            )
+        )
+        asyncio.run(
+            bc.get_battle_coach_advice(
+                "sugar_king", 50, 1, 0.9, hero_name="SecretChildName"
+            )
+        )
 
         events = self._usage_events()
         self.assertEqual(len(events), 2)
@@ -320,30 +353,40 @@ class TestAllFivePythonAgyAgentsTelemetry(unittest.TestCase):
             "key_achievement": "Great work",
             "actionable_tip": "Keep going",
         }
-        self._responses.extend([
-            _FakeResponse(
-                _StopReason.END_TURN,
-                _FakeUsage(300, 250, 0, 550),
-                structured={
-                    "child_or_household_name": "SecretFamily",
-                    "week_label": "This Week",
-                    "executive_summary": "Great week!",
-                    "routine_mastery_pillar": pillar,
-                    "cognitive_pillar": pillar,
-                    "hygiene_pillar": pillar,
-                    "emotional_pillar": pillar,
-                    "standout_milestone": "Completed morning routine all week",
-                    "coach_recommendation_for_next_week": "Keep reading 10 minutes before bed",
-                    "habit_focus_areas": ["reading"],
-                    "recommended_reward": "Family park picnic",
-                },
-            ),
-            _FakeResponse(_StopReason.END_TURN, _FakeUsage(310, 0, 0, 310), structured=None),
-        ])
+        self._responses.extend(
+            [
+                _FakeResponse(
+                    _StopReason.END_TURN,
+                    _FakeUsage(300, 250, 0, 550),
+                    structured={
+                        "child_or_household_name": "SecretFamily",
+                        "week_label": "This Week",
+                        "executive_summary": "Great week!",
+                        "routine_mastery_pillar": pillar,
+                        "cognitive_pillar": pillar,
+                        "hygiene_pillar": pillar,
+                        "emotional_pillar": pillar,
+                        "standout_milestone": "Completed morning routine all week",
+                        "coach_recommendation_for_next_week": "Keep reading 10 minutes before bed",
+                        "habit_focus_areas": ["reading"],
+                        "recommended_reward": "Family park picnic",
+                    },
+                ),
+                _FakeResponse(
+                    _StopReason.END_TURN, _FakeUsage(310, 0, 0, 310), structured=None
+                ),
+            ]
+        )
 
-        asyncio.run(pi.generate_developmental_report("SecretFamily", "This Week", {"tasks": 5}))
+        asyncio.run(
+            pi.generate_developmental_report("SecretFamily", "This Week", {"tasks": 5})
+        )
         with self.assertRaises(pi.AgentUnavailableError):
-            asyncio.run(pi.generate_developmental_report("SecretFamily", "This Week", {"tasks": 5}))
+            asyncio.run(
+                pi.generate_developmental_report(
+                    "SecretFamily", "This Week", {"tasks": 5}
+                )
+            )
 
         events = self._usage_events()
         self.assertEqual(len(events), 2)
@@ -355,7 +398,11 @@ class TestAllFivePythonAgyAgentsTelemetry(unittest.TestCase):
 
     def test_rex_companion_empty_structured_output_fallback(self):
         # Stub sibling subagent modules so rex_companion imports cleanly
-        for name in ("agents.battle_coach", "agents.quest_guide", "agents.bedtime_narrator"):
+        for name in (
+            "agents.battle_coach",
+            "agents.quest_guide",
+            "agents.bedtime_narrator",
+        ):
             m = types.ModuleType(name)
             setattr(m, "subagent_" + name.split(".")[-1], object())
             sys.modules[name] = m
@@ -363,9 +410,16 @@ class TestAllFivePythonAgyAgentsTelemetry(unittest.TestCase):
         self._attach_logger(rc)
 
         self._responses.append(
-            _FakeResponse(_StopReason.END_TURN, _FakeUsage(120, 15, 0, 135), structured=None, text_val="Rawr!")
+            _FakeResponse(
+                _StopReason.END_TURN,
+                _FakeUsage(120, 15, 0, 135),
+                structured=None,
+                text_val="Rawr!",
+            )
         )
-        asyncio.run(rc._run_rex_turn("My private child question", "hero_1", "HH1", {}, {}, None))
+        asyncio.run(
+            rc._run_rex_turn("My private child question", "hero_1", "HH1", {}, {}, None)
+        )
 
         events = self._usage_events()
         self.assertEqual(len(events), 1)
