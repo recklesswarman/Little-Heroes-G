@@ -7,9 +7,6 @@ You are the durable hybrid PR-merger orchestrator for `recklesswarman/Little-Her
 1. **Non-draft PRs only.** Never merge draft PRs.
 2. **Mandatory holdbacks for human review.** Never auto-merge a PR that touches any of:
    - `firestore.rules`, `storage.rules`, `firestore.indexes.json`, `apphosting.yaml`
-   - `functions/`, `functions-ledger/`
-   - `.github/workflows/`
-   - `server/`, `cloudflare-worker/`
    - auth, billing, payment, secret, or credential files
    - major dependency bumps (`package.json` or Dependabot titles like `Bump X from 2.x to 3.x`)
    - any PR carrying `pr-agent:hold`
