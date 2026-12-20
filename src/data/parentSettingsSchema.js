@@ -159,7 +159,7 @@ export const PARENT_SETTINGS_SCHEMA = Object.freeze([
 export const OTHER_PARENT_SETTING_KEYS = Object.freeze([
   'pin', 'pinLockEnabled', 'toothbrushBattlePoints', 'toothbrushBattleTokens',
   'storyControls', 'storySafetyLog', 'companionPhrases', 'restrictedTopics',
-  'hygieneReminderDates', 'bedtimeNarratorPetId', 'fieldStamps'
+  'hygieneReminderDates', 'bedtimeNarratorPetId', 'bedtimeNarratorPetIdByHero', 'fieldStamps'
 ]);
 
 const BY_KEY = new Map(PARENT_SETTINGS_SCHEMA.map((e) => [e.key, e]));
