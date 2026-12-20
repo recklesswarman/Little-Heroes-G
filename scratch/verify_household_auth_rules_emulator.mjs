@@ -113,19 +113,26 @@ async function run() {
       heroes: { hero_1: { coins: 100, points: 20, level: 1 } }
     });
 
-    // Family tablet joins via joinHousehold Cloud Function
+    // Family tablet joins via joinHousehold Cloud Function using a parent-issued invite token
+    const { inviteToken: kidInvite } = await dispatchLedgerAction(
+      adminDb,
+      PARENT_AUTH,
+      { action: 'createInviteToken', code: CODE, args: {} },
+      { nowMs: NOW }
+    );
     await dispatchLedgerAction(
       adminDb,
       KID_AUTH,
       {
         action: 'joinHousehold',
         code: CODE,
-        args: { deviceId: 'dev_kid_tablet', deviceLabel: 'Shared Kid Tablet' }
+        args: { deviceId: 'dev_kid_tablet', deviceLabel: 'Shared Kid Tablet', inviteToken: kidInvite }
       },
       { nowMs: NOW }
     );
 
     // Seed an unclaimed legacy household (no parentUids, no parentEmails, strictMemberReads: false)
+    // and its pre-existing anonymous member doc directly via adminDb to test Firestore rules.
     await adminDb.doc(`households/${UNCLAIMED_CODE}`).set({
       syncCode: UNCLAIMED_CODE,
       householdName: 'Unclaimed Legacy Family',
@@ -136,16 +143,12 @@ async function run() {
       revokedDeviceIds: [],
       devices: {}
     });
-    await dispatchLedgerAction(
-      adminDb,
-      ANON_MEMBER_AUTH,
-      {
-        action: 'joinHousehold',
-        code: UNCLAIMED_CODE,
-        args: { deviceId: 'dev_anon_unclaimed', deviceLabel: 'Anon Tablet' }
-      },
-      { nowMs: NOW }
-    );
+    await adminDb.doc(`households/${UNCLAIMED_CODE}/members/${ANON_MEMBER_AUTH.uid}`).set({
+      uid: ANON_MEMBER_AUTH.uid,
+      role: 'device',
+      deviceId: 'dev_anon_unclaimed',
+      deviceLabel: 'Anon Tablet'
+    });
 
     const unauthDb = testEnv.unauthenticatedContext().firestore();
     const outsiderDb = testEnv.authenticatedContext(OUTSIDER_AUTH.uid, {
@@ -261,17 +264,13 @@ async function run() {
       'real account create household claiming another uid'
     );
 
-    // Real account who joins UNCLAIMED_CODE CAN bootstrap-claim parentUids
-    await dispatchLedgerAction(
-      adminDb,
-      PARENT_AUTH,
-      {
-        action: 'joinHousehold',
-        code: UNCLAIMED_CODE,
-        args: { deviceId: 'dev_parent_phone', deviceLabel: 'Parent Phone' }
-      },
-      { nowMs: NOW }
-    );
+    // Real account who is a member of UNCLAIMED_CODE CAN bootstrap-claim parentUids
+    await adminDb.doc(`households/${UNCLAIMED_CODE}/members/${PARENT_AUTH.uid}`).set({
+      uid: PARENT_AUTH.uid,
+      role: 'device',
+      deviceId: 'dev_parent_phone',
+      deviceLabel: 'Parent Phone'
+    });
     await assertSucceeds(
       updateDoc(doc(parentDb, 'households', UNCLAIMED_CODE), {
         parentUids: [PARENT_AUTH.uid]
