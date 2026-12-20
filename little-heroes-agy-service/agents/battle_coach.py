@@ -9,18 +9,16 @@ Roles:
   • Tactical voice prompt guidance ("Blast with foam cannon!", "Raise bubble shield!", "Aim for quadrant 2!")
   • Operates autonomously as a subagent under Rex or as a standalone battle coaching endpoint
 """
+
 from __future__ import annotations
 
-import json
 import logging
 import os
 
-logger = logging.getLogger(__name__)
-from typing import Any, Optional
+from typing import Optional
 from pydantic import BaseModel, Field
 
 from google.antigravity import Agent, LocalAgentConfig, types
-from schemas import AgentUnavailableError
 from tools import get_dental_streaks, get_battle_history
 
 logger = logging.getLogger("little_heroes_agy.battle_coach")
@@ -32,15 +30,15 @@ class BattleCoachResponse(BaseModel):
     )
     suggested_move: str = Field(
         default="scrub",
-        description="Tactical recommendation: 'scrub' | 'foam_blast' | 'bubble_shield' | 'switch_quadrant'"
+        description="Tactical recommendation: 'scrub' | 'foam_blast' | 'bubble_shield' | 'switch_quadrant'",
     )
     target_quadrant: Optional[int] = Field(
         default=None,
-        description="Target dental quadrant (1=Upper Right, 2=Upper Left, 3=Lower Right, 4=Lower Left)"
+        description="Target dental quadrant (1=Upper Right, 2=Upper Left, 3=Lower Right, 4=Lower Left)",
     )
     urgency: str = Field(
         default="normal",
-        description="'low' | 'normal' | 'critical' (when hazards fall rapidly)"
+        description="'low' | 'normal' | 'critical' (when hazards fall rapidly)",
     )
 
 
@@ -79,10 +77,13 @@ async def get_battle_coach_advice(
     current_quadrant: int,
     cadence_score: float,
     equipped_weapon: str = "laser_toothbrush",
-    hero_name: str = "Little Hero"
+    hero_name: str = "Little Hero",
 ) -> BattleCoachResponse:
     """Standalone helper to generate dynamic battle coaching."""
-    use_vertex = os.environ.get("USE_VERTEX", "false").lower() in ("true", "1") or not os.environ.get("GEMINI_API_KEY")
+    use_vertex = os.environ.get("USE_VERTEX", "false").lower() in (
+        "true",
+        "1",
+    ) or not os.environ.get("GEMINI_API_KEY")
     model_name = os.environ.get(
         "GEMINI_MODEL",
         "gemini-2.5-flash" if use_vertex else "gemini-3.8-flash",
@@ -90,7 +91,10 @@ async def get_battle_coach_advice(
     auth_kwargs = (
         {
             "vertex": True,
-            "project": os.environ.get("GOOGLE_CLOUD_PROJECT", os.environ.get("PROJECT_ID", "little-heroes-quest-8842")),
+            "project": os.environ.get(
+                "GOOGLE_CLOUD_PROJECT",
+                os.environ.get("PROJECT_ID", "little-heroes-quest-8842"),
+            ),
             "location": os.environ.get("GOOGLE_CLOUD_LOCATION", "us-central1"),
         }
         if use_vertex
@@ -134,5 +138,5 @@ async def get_battle_coach_advice(
         coach_text=f"ENAMEL POWER SURGE! Keep those circles moving, {hero_name}!",
         suggested_move="scrub",
         target_quadrant=current_quadrant,
-        urgency="normal"
+        urgency="normal",
     )
