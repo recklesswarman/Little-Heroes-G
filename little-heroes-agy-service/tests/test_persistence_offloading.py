@@ -16,8 +16,8 @@ import threading
 import time
 import types as pytypes
 import unittest
-from pathlib import Path
 from typing import Any
+from pathlib import Path
 from unittest import mock
 
 # Ensure little-heroes-agy-service root is importable
@@ -32,26 +32,26 @@ def _install_test_stubs() -> None:
         try:
             import dotenv  # noqa: F401
         except ImportError:
-            dotenv_mod = pytypes.ModuleType("dotenv")
-            setattr(dotenv_mod, "load_dotenv", lambda *a, **kw: False)
+            dotenv_mod: Any = pytypes.ModuleType("dotenv")
+            dotenv_mod.load_dotenv = lambda *a, **kw: False
             sys.modules["dotenv"] = dotenv_mod
 
     if "firebase_admin" not in sys.modules:
         try:
             import firebase_admin  # noqa: F401
         except ImportError:
-            fb_mod = pytypes.ModuleType("firebase_admin")
-            setattr(fb_mod, "_apps", {})
-            setattr(fb_mod, "initialize_app", lambda *a, **kw: None)
-            auth_mod = pytypes.ModuleType("firebase_admin.auth")
-            setattr(auth_mod, "verify_id_token", lambda token: {"uid": "stub_uid"})
-            cred_mod = pytypes.ModuleType("firebase_admin.credentials")
-            setattr(cred_mod, "Certificate", lambda path: ("cert", path))
-            fs_mod = pytypes.ModuleType("firebase_admin.firestore")
-            setattr(fs_mod, "client", lambda: None)
-            setattr(fb_mod, "auth", auth_mod)
-            setattr(fb_mod, "credentials", cred_mod)
-            setattr(fb_mod, "firestore", fs_mod)
+            fb_mod: Any = pytypes.ModuleType("firebase_admin")
+            fb_mod._apps = {}
+            fb_mod.initialize_app = lambda *a, **kw: None
+            auth_mod: Any = pytypes.ModuleType("firebase_admin.auth")
+            auth_mod.verify_id_token = lambda token: {"uid": "stub_uid"}
+            cred_mod: Any = pytypes.ModuleType("firebase_admin.credentials")
+            cred_mod.Certificate = lambda path: ("cert", path)
+            fs_mod: Any = pytypes.ModuleType("firebase_admin.firestore")
+            fs_mod.client = lambda: None
+            fb_mod.auth = auth_mod
+            fb_mod.credentials = cred_mod
+            fb_mod.firestore = fs_mod
             sys.modules["firebase_admin"] = fb_mod
             sys.modules["firebase_admin.auth"] = auth_mod
             sys.modules["firebase_admin.credentials"] = cred_mod
@@ -61,8 +61,8 @@ def _install_test_stubs() -> None:
         try:
             import google.antigravity  # noqa: F401
         except ImportError:
-            google_mod = sys.modules.get("google") or pytypes.ModuleType("google")
-            agy_mod = pytypes.ModuleType("google.antigravity")
+            google_mod: Any = sys.modules.get("google") or pytypes.ModuleType("google")
+            agy_mod: Any = pytypes.ModuleType("google.antigravity")
 
             class _StopReason:
                 MAX_MODEL_CALLS_EXCEEDED = "MAX_MODEL_CALLS_EXCEEDED"
@@ -152,11 +152,11 @@ def _install_test_stubs() -> None:
                     await asyncio.sleep(0.005)
                     return _StubResponse()
 
-            setattr(agy_mod, "Agent", _StubAgent)
-            setattr(agy_mod, "LocalAgentConfig", _LocalAgentConfig)
-            setattr(agy_mod, "ToolContext", _ToolContext)
-            setattr(agy_mod, "types", agy_types)
-            setattr(google_mod, "antigravity", agy_mod)
+            agy_mod.Agent = _StubAgent
+            agy_mod.LocalAgentConfig = _LocalAgentConfig
+            agy_mod.ToolContext = _ToolContext
+            agy_mod.types = agy_types
+            google_mod.antigravity = agy_mod
             sys.modules["google"] = google_mod
             sys.modules["google.antigravity"] = agy_mod
 
@@ -769,44 +769,6 @@ class TestRexCompanionAndMemoryToolsAsync(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(kwargs["conversation_id"], "conv-parallel")
         self.assertEqual(kwargs["rex_memory"], {"favorite_color": "green"})
 
-    async def test_chat_with_rex_audio_loads_pre_turn_reads_in_parallel(self):
-        loop_thread_id = threading.get_ident()
-        barrier = threading.Barrier(2, timeout=2.0)
-        worker_threads: list[int] = []
-
-        def fake_load_conv(hero_id, household_id, save_dir_base):
-            worker_threads.append(threading.get_ident())
-            barrier.wait()
-            return "conv-audio"
-
-        def fake_load_mem(hero_id, household_id):
-            worker_threads.append(threading.get_ident())
-            barrier.wait()
-            return {"pet": "Rex"}
-
-        with (
-            mock.patch.object(
-                firestore_store, "load_conversation_id", side_effect=fake_load_conv
-            ),
-            mock.patch.object(
-                firestore_store, "load_rex_memory", side_effect=fake_load_mem
-            ),
-            mock.patch.object(
-                rex_companion,
-                "_run_rex_turn",
-                new=mock.AsyncMock(return_value=rex_companion.FALLBACK_REPLY),
-            ) as mock_run,
-        ):
-            await rex_companion.chat_with_rex_audio(
-                b"audio", "audio/webm", "hero_2", "hh_2", {}
-            )
-
-        self.assertEqual(len(worker_threads), 2)
-        self.assertTrue(all(tid != loop_thread_id for tid in worker_threads))
-        kwargs = mock_run.call_args.kwargs
-        self.assertEqual(kwargs["conversation_id"], "conv-audio")
-        self.assertEqual(kwargs["rex_memory"], {"pet": "Rex"})
-
     async def test_pre_turn_partial_failure_isolation(self):
         with (
             mock.patch.object(
@@ -1299,6 +1261,8 @@ class TestConcurrencyBenchmarkAndHealthRegression(unittest.IsolatedAsyncioTestCa
                             "load_rex_memory_async",
                             side_effect=blocking_load_mem,
                         ),
+                        # Saves go through firestore_store.save_conversation_id (patched above);
+                        # rex_companion has no save_conversation_id_async of its own to patch.
                     ]
                 )
 

@@ -183,7 +183,6 @@ app.get('/api/health/streams', streamTelemetryLimiter, streamTelemetryService.ha
 // Gemini API Endpoints
 app.post('/api/gemini/chat', handleChatRequest);
 app.post('/api/gemini/bedtime-story', handleBedtimeStoryRequest);
-app.post('/api/rex/bedtime-story', handleBedtimeStoryRequest);
 app.post('/api/gemini/picture-check', handlePictureCheckRequest);
 // Rex with Gemini function calling over the kid's app snapshot (server/rexAgentService.js)
 app.post('/api/rex/agent', handleRexAgentRequest);

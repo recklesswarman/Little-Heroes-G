@@ -98,6 +98,8 @@ npx --no-install firebase emulators:exec --only firestore,storage --project litt
 
 Every test that uses `firebase-admin` or `@firebase/rules-unit-testing` imports `scratch/_require_firestore_emulator.mjs` as its **first** import. It stops the test unless `FIRESTORE_EMULATOR_HOST` points at a local emulator (`emulators:exec` sets it). Without it, a machine with Google Cloud application-default credentials would let these tests write into the live `little-heroes-quest-8842` project. Always run them through `emulators:exec` as above, and add the same first import to any new emulator test; `scratch/verify_emulator_guard.mjs` (part of `npm test`) fails if one is missing.
 
+A browser on `localhost`/`127.0.0.1`, or one driven by automation (`navigator.webdriver`), is wired offline the same way, so local previews and browser tests never create accounts or households in the live project; start the dev server with `VITE_USE_PRODUCTION_FIREBASE=1` to sign in for real. Any test that must sign up should use an `@example.com` address: the nightly `testDataCleanupNightly` function (`functions-ledger/src/testDataCleanup.ts`) deletes households whose every email is a reserved test address after a day idle, and anonymous accounts in no household after a week idle.
+
 The Firebase **web** SDK (`firebase/*`, used through `src/config/firebase.js`) ignores `FIRESTORE_EMULATOR_HOST`, so a Node test that imports `src/config/firebase.js` (directly or through any service or `src/state/store.js`) would sign in anonymously and write households to the live project. Under Node, `src/config/firebase.js` therefore wires Auth, Firestore, Storage and Functions to emulators on an unreachable local port (`127.0.0.1:1`) and keeps Firebase AI Logic (which has no emulator) off: the SDK objects exist, so tests that stub SDK calls keep working, but every real call (anonymous sign-in, a household write, a callable such as `createHousehold`) fails locally and nothing reaches Google. An unstubbed Firestore write waits forever offline, so stub it in the test rather than letting it hang. This is the default for any Node process (including `node scratch/x.mjs` run by hand), and `scratch/run_all_tests.js` also sets `LITTLE_HEROES_OFFLINE_TESTS=1` for every test, which always wins. Browsers have no Node `process`, so the deployed app is unaffected. Write tests against the offline fallbacks (or stub the service), never against the live project. The only exceptions are hand-run live tools (`scratch/test_live_firestore.js`, `scratch/test_db_comparison.js`): they import `scratch/_require_live_firebase_opt_in.mjs` first, refuse to run unless you set `LITTLE_HEROES_LIVE_FIREBASE=1` on purpose, and are automatically excluded by `scratch/run_all_tests.js`. `scratch/verify_no_live_firebase_in_tests.mjs` (part of `npm test`) checks this and runs representative tests with all outbound network blocked; it fails if any of them signs in, writes, creates a household, or otherwise reaches Google/Firebase.
 
 ### 6. AGY Python Microservice (`agy-service`, `little-heroes-agy-service/`)
@@ -111,7 +113,7 @@ Pull requests targeting `main` run the `agy-service` job in `.github/workflows/c
 
 2. **Install Python runtime and dev dependencies** (ideally inside a Python 3.12 virtual environment):
    ```bash
-   python -m pip install -r little-heroes-agy-service/requirements.txt
+   python -m pip install -r little-heroes-agy-service/requirements.txt pytest
    python -m pip install -r little-heroes-agy-service/requirements-dev.txt
    ```
 
@@ -129,7 +131,7 @@ Pull requests targeting `main` run the `agy-service` job in `.github/workflows/c
 
 5. **Run Python unit tests** (each file in a separate Python process for clean module isolation):
    ```bash
-   (cd little-heroes-agy-service && python -m unittest -v test_health_and_errors.py && python -m unittest -v test_trace_middleware.py && python -m unittest -v tests/test_persistence_offloading.py && python -m unittest -v tests/test_auth_and_security.py)
+   (cd little-heroes-agy-service && python -m unittest -v test_health_and_errors.py && python -m unittest -v test_trace_middleware.py && python -m unittest -v tests/test_persistence_offloading.py && python -m unittest -v tests/test_auth_and_security.py && pytest -v tests/test_main.py)
    ```
 
 6. **Build the Docker image** (validates `little-heroes-agy-service/Dockerfile` without pushing):
@@ -207,6 +209,7 @@ node scratch/verify_cloudflare_worker_origin.mjs
 ## Household Codes (no shared default)
 
 - A device with no household code has **no household**: it never gets a default code and never joins, syncs to or links to one. With local heroes/progress it runs local-only (`syncCode` is `''`); otherwise it shows the sign-in wall, or the create-or-join choice for a signed-in parent. It reaches the cloud only after the parent creates a household (fresh `HERO-XXXXXXXX` from `generateHouseholdCode()`) or joins one by code.
+- Parent invites for new devices are built but off: a device joins with the household code alone. To require a parent-issued invite, deploy the ledger Function with `LEDGER_REQUIRE_INVITES=1` (`functions-ledger/src/auth.ts`) and set `PARENT_INVITES_ENABLED` to `true` in `src/config/parentInvites.js`, which shows the invite boxes. Removed devices are refused either way.
 - `HERO-8842` was once that shared default and put unrelated families in one household. It is listed in `RETIRED_SHARED_HOUSEHOLD_CODES` (`src/utils/householdHeuristics.js`, and the ledger's copy in `functions-ledger/src/auth.ts`). A stored copy counts as no household (`usableHouseholdCode()` returns `''`); the ledger refuses new members, invites and creation for it, while existing member docs stay.
 - Never write `|| 'HERO-…'` or similar literal fallbacks for a household code. `scratch/verify_no_shared_household_fallback.mjs` fails on them.
 
