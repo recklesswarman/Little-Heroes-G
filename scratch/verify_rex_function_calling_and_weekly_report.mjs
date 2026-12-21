@@ -164,12 +164,13 @@ await test('function-calling loop embeds snapshot in round-0: data turns take 1 
 });
 
 await test('HTTP handler: 503 without a key, JSON reply with actions when configured', async () => {
-  const noKey = createRexAgentHandler({ env: {}, getClient: () => null });
+  const verifyMember = async () => ({ ok: true, uid: 'test-rex-uid', householdCode: 'TEST1234' });
+  const noKey = createRexAgentHandler({ env: {}, getClient: () => null, verifyMember });
   const r1 = mockRes();
   await noKey({ body: { message: 'hi' }, headers: {}, socket: {} }, r1);
   assert.equal(r1.code, 503);
   const ai = { models: { generateContent: async () => ({ text: 'You have 60 points!' }) } };
-  const h = createRexAgentHandler({ env: { GEMINI_API_KEY: 'x' }, getClient: () => ai });
+  const h = createRexAgentHandler({ env: { GEMINI_API_KEY: 'x' }, getClient: () => ai, verifyMember });
   const r2 = mockRes();
   await h({ body: { message: 'how many points', childName: 'Mia', agentContext: buildRexAgentContext(state, state.heroes[0]) }, headers: { 'x-forwarded-for': '10.0.0.9' }, socket: {} }, r2);
   assert.equal(r2.code, 200);

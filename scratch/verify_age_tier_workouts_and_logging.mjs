@@ -70,8 +70,8 @@ async function main() {
 
   const initialStateKeyCount = Object.keys(store.getState()).length;
   assert(
-    initialStateKeyCount === 77,
-    `store.getState() preserves exact 77 top-level keys (found ${initialStateKeyCount})`
+    initialStateKeyCount === 78,
+    `store.getState() preserves exact 78 top-level keys (found ${initialStateKeyCount})`
   );
 
   const toddler = makeHero('hero_toddler', 'Leo', 'easy');

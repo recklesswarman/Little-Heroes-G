@@ -82,7 +82,8 @@ export function createPiholeClient({ config = getPiholeConfig(), fetchImpl = glo
         { fetchImpl, timeoutMs: TIMEOUT_MS, target: `pihole:${String(path).split('?')[0]}` }
       );
     } catch (err) {
-      throw new PiholeError(err?.name === 'AbortError' ? 'Pi-hole did not answer in time' : 'Could not reach Pi-hole');
+      const timedOut = err?.name === 'AbortError' || err?.name === 'TimeoutError';
+      throw new PiholeError(timedOut ? 'Pi-hole did not answer in time' : 'Could not reach Pi-hole');
     }
     if (res.status === 401 && authed && !retried) {
       if (sid === requestSid) {

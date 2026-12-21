@@ -5,8 +5,8 @@ name: PR Agent - Verify Live Deploy
 #                 runs an HTTP smoke check on the canonical app URL.
 #   - mode=full:  performs the batch check AND waits for (or dispatches if missing)
 #                 deploy.yml, firebase-hosting-deploy.yml, deploy-pi.yml, conditional
-#                 firebase-functions-deploy.yml / deploy-worker.yml, then runs
-#                 PARITY_LIVE=1 node scratch/verify_multi_host_parity.mjs.
+#                 firebase-functions-deploy.yml / deploy-worker.yml / deploy-agy-service.yml,
+#                 then runs PARITY_LIVE=1 node scratch/verify_multi_host_parity.mjs.
 #
 # All inputs are passed through environment variables to prevent shell injection.
 
@@ -119,6 +119,9 @@ jobs:
                 ;;
               cloudflare-worker/*|.github/workflows/deploy-worker.yml)
                 case " $workflows " in *" deploy-worker.yml "*) ;; *) workflows="$workflows deploy-worker.yml" ;; esac
+                ;;
+              little-heroes-agy-service/*|.github/workflows/deploy-agy-service.yml)
+                case " $workflows " in *" deploy-agy-service.yml "*) ;; *) workflows="$workflows deploy-agy-service.yml" ;; esac
                 ;;
             esac
           done
