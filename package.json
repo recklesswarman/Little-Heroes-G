@@ -18,7 +18,7 @@
     "check:budgets": "node scripts/check-bundle-budgets.mjs",
     "verify:bundle-budget": "node scripts/verify_entry_bundle_budget.mjs",
     "start": "node server.js",
-    "lint": "eslint src server shared server.js && node scripts/check_silent_catches.mjs && node scripts/check_reduced_motion.mjs && node scripts/check_tailwind_sources.mjs && node scripts/check_file_inputs.mjs",
+    "lint": "eslint src server shared server.js && node scripts/check_silent_catches.mjs && node scripts/check_reduced_motion.mjs && node scripts/check_tailwind_sources.mjs && node scripts/check_file_inputs.mjs && node scratch/verify_user_copy_hygiene.mjs",
     "lint:worker": "eslint cloudflare-worker/worker.js",
     "lint:workflows": "node scripts/verify-workflow-action-pins.mjs && actionlint -pyflakes=",
     "preview": "vite preview --host 0.0.0.0 --port 3000",
@@ -60,9 +60,9 @@
     "globals": "^17.15.0",
     "husky": "^9.1.7",
     "lint-staged": "^17.7.0",
-    "postcss": "^8.5.34",
+    "postcss": "^8.5.35",
     "tailwindcss": "^4.3.5",
-    "vite": "^6.2.0",
-    "vite-plugin-pwa": "^1.3.0"
+    "vite": "^8.4.4",
+    "vite-plugin-pwa": "^2.0.0"
   }
 }

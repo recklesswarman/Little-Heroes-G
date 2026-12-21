@@ -3636,7 +3636,7 @@ class Store {
           shop: 'Reward Shop',
           profile: 'Hero Profile',
           hero_hq: 'Hero HQ',
-          bedtime_sanctuary: 'Bedtime Sanctuary',
+          bedtime_sanctuary: 'Bedtime Stories',
           parent_portal: 'Parent Portal'
         };
         this.openPreviewSignUpPrompt(featureLabels[targetView] || 'Full Family HQ');

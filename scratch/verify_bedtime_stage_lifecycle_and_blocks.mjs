@@ -330,7 +330,7 @@ const structuredStory = store.saveBedtimeStory({
   ]
 });
 
-document.getElementById('view-bookshelf-tab-btn').click();
+document.getElementById('bedtime-tab-saved').click();
 mountView();
 const openBtn = document.querySelector(`[data-open-saved-story="${structuredStory.id}"]`);
 assert.ok(openBtn, 'Saved story Read button should exist in Bookshelf');

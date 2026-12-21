@@ -18,7 +18,7 @@ import { renderTabList, attachTabListKeyboard, announceStatus } from '../utils/a
 import { mathVisualSvg } from '../../shared/mathVisuals.js';
 import { Sound } from '../audio/sfx.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
-import { HABIT_COINS, COINS } from '../utils/userCopy.js';
+import { HABIT_COINS, COINS, getCompanionCopy } from '../utils/userCopy.js';
 import { renderAccessibleImage } from '../utils/formFieldHelpers.js';
 import {
   WORLD_BIOMES,
@@ -205,7 +205,7 @@ export function renderWorldAdventureMapView() {
               ${renderIcon('lightbulb', { className: 'text-xl' })}
             </div>
             <div class="min-w-0">
-              <span class="block text-[10px] font-extrabold uppercase tracking-wider text-amber-300">Rex's Hint — Try Again!</span>
+              <span class="block text-[10px] font-extrabold uppercase tracking-wider text-amber-300">${getCompanionCopy(store.getActivePet?.()).possessiveHtml} Hint — Try Again!</span>
               <p class="text-sm font-bold text-slate-100 mt-0.5">${escapeHtml(activeHint)}</p>
             </div>
           </div>` : ''}
@@ -773,10 +773,10 @@ function renderIslandSandboxTab(hero, activePet, mapState, timeOfDay) {
             <span>${isLullabyActive ? 'Lullaby Playing' : 'Play Lullaby'}</span>
           </button>
 
-          <!-- Bedtime Storybook Button -->
-          <button id="island-open-storybook-btn" class="px-3 py-1.5 rounded-xl font-headline text-xs font-black flex items-center gap-1.5 chunky-btn-sm transition-all bg-[#00d2d3]/20 text-[#00d2d3] border border-[#00d2d3]/40 hover:bg-[#00d2d3]/30 active:scale-95 cursor-pointer" title="Bedtime AI Storybook">
+          <!-- Bedtime Stories Button -->
+          <button id="island-open-storybook-btn" class="px-3 py-1.5 rounded-xl font-headline text-xs font-black flex items-center gap-1.5 chunky-btn-sm transition-all bg-[#00d2d3]/20 text-[#00d2d3] border border-[#00d2d3]/40 hover:bg-[#00d2d3]/30 active:scale-95 cursor-pointer" title="Bedtime Stories">
             <span>📖</span>
-            <span class="hidden sm:inline">Storybook</span>
+            <span class="hidden sm:inline">Bedtime Stories</span>
           </button>
 
           <!-- Recenter Camera -->
@@ -1007,7 +1007,7 @@ function renderWaypointModal(wp, hero, todayStatus = null) {
           ` : wp.id === 'wp_bedtime' ? `
             <button id="modal-open-bedtime-story-btn" class="w-full py-4 rounded-2xl bg-linear-to-r from-[#00d2d3] to-[#0284c7] text-surface-container-lowest font-headline text-base font-black tracking-wide shadow-[0_6px_0_0_#05253b] active:translate-y-1 active:shadow-none flex items-center justify-center gap-2 cursor-pointer">
               <span class="text-xl">📖</span>
-              <span>READ BEDTIME AI STORYBOOK</span>
+              <span>OPEN BEDTIME STORIES</span>
             </button>
             <button id="modal-complete-chore-btn" class="w-full py-3 rounded-2xl bg-[#0f2334] text-slate-300 hover:text-white border border-surface-container-highest font-headline text-xs font-black tracking-wide flex items-center justify-center gap-2 cursor-pointer">
               ${renderIcon(needsRedo ? 'restart_alt' : 'check_circle', { className: 'text-base' })}
@@ -1546,7 +1546,8 @@ export function attachWorldAdventureMapListeners() {
         store.recordSkillAttempt({ skillKey: miss.skillKey, firstTryCorrect: false, missedCount: 1, heroId: targetHeroId });
         btn.classList.add('border-amber-400', 'text-amber-300', 'animate-shake');
         if (miss?.hint) {
-          announceStatus(`Rex's hint: ${miss.hint}`, { politeness: 'polite' });
+          const companion = getCompanionCopy(store.getActivePet?.());
+          announceStatus(`${companion.possessive} hint: ${miss.hint}`, { politeness: 'polite' });
         }
         store.notify();
       }

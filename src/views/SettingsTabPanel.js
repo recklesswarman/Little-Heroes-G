@@ -1,8 +1,10 @@
-// The Parent Panel's "Safety & Sliders" tab (renderSettingsTab). Its
-// listeners still live in ParentPortalView.attachParentPortalListeners.
+// Domain-owned Parent Portal settings panels (Security & Access, Rex Companion,
+// Kid Learning Controls, Common Core Mastery, Dental Routines, Bedtime Narrator,
+// and the App & Device utility drawer). Listeners live in ParentPortalView.js
+// and bindSettingsTab().
 import { store, KID_AVATARS, MAX_COMPANION_PHRASES } from '../state/store.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
-import { renderToggleButton, renderToggleGroup, renderTabList, renderTabPanel, bindTabList } from '../utils/ariaControls.js';
+import { renderToggleButton, renderToggleGroup } from '../utils/ariaControls.js';
 import { getBuildLabel } from '../components/TopHeader.js';
 import { renderAccessibleImage } from '../utils/formFieldHelpers.js';
 import { isPasskeySupported, getCurrentRpId } from '../services/passkeyClient.js';
@@ -14,83 +16,15 @@ import { GRADE_LEVEL_GAMES, getStandardsForGame } from '../data/gradeLevelSkills
 import { resolveHeroPersonalization } from '../../shared/heroPersonalization.js';
 import { REX_VOICE_PERSONAS, getRexVoicePersona } from '../data/rexVoicePersonas.js';
 import {
-  SETTINGS_SECTIONS, DEFAULT_SETTINGS_SECTION, getSettingSchema, settingsInSection, parseOptionValue
+  SETTINGS_SECTIONS, getSettingSchema, settingsInSection, parseOptionValue
 } from '../data/parentSettingsSchema.js';
 import { cloudFunctionsService } from '../services/cloudFunctionsService.js';
 import { Sound } from '../audio/sfx.js';
 import { renderIcon, renderIconButton } from '../utils/icon.js';
+import { renderAsyncErrorBanner } from '../utils/parentPortalAsyncHelpers.js';
 
-// Which section of the tab is showing. Kept while the app is open, not synced.
-let activeSettingsSection = DEFAULT_SETTINGS_SECTION;
 // The long Companion Phrases card starts closed and stays as the parent left it.
 let phrasesSectionOpen = false;
-
-export function getActiveSettingsSection() {
-  return activeSettingsSection;
-}
-
-export function setActiveSettingsSection(id) {
-  if (SETTINGS_SECTIONS.some((s) => s.id === id)) activeSettingsSection = id;
-}
-
-const SECTION_RENDERERS = {
-  security: renderSecuritySection,
-  kids: renderKidsSection,
-  rex: renderRexSection,
-  routines: renderRoutinesSection,
-  maintenance: renderMaintenanceSection
-};
-
-/**
- * The Parent Panel's "Safety & Sliders" tab: a pill bar of sections and the
- * chosen section. Simple settings are drawn from src/data/parentSettingsSchema.js.
- * @param {{ heroes: object[], settings: object, editingCompanionPhraseId: string|null }} ctx
- */
-export function renderSettingsTab({
-  heroes = [],
-  settings = {},
-  editingCompanionPhraseId = null,
-  enrolledPasskeys = [],
-  enrolledPasskeysLoading = false,
-  passkeyActionFeedback = null
-} = {}) {
-  const section = SECTION_RENDERERS[activeSettingsSection] ? activeSettingsSection : DEFAULT_SETTINGS_SECTION;
-  const ctx = {
-    heroes,
-    settings: settings || {},
-    editingCompanionPhraseId,
-    phrasesOpen: phrasesSectionOpen || Boolean(editingCompanionPhraseId),
-    enrolledPasskeys: Array.isArray(enrolledPasskeys) ? enrolledPasskeys : [],
-    enrolledPasskeysLoading: Boolean(enrolledPasskeysLoading),
-    passkeyActionFeedback: passkeyActionFeedback || null
-  };
-  return `
-        <section class="flex flex-col gap-6 animate-fade-in">
-          ${renderTabList({
-            id: 'settings-section-tabs',
-            ariaLabel: 'Safety & Sliders sections',
-            className: 'flex gap-2 overflow-x-auto pb-1',
-            items: SETTINGS_SECTIONS.map((s) => ({
-              id: `settings-section-tab-${s.id}`,
-              controls: 'settings-section-panel',
-              selected: s.id === section,
-              dataAttrs: { 'data-settings-section': s.id },
-              className: `settings-section-btn shrink-0 px-4 py-2 rounded-2xl font-headline text-xs font-black flex items-center gap-1.5 min-h-[40px] transition-all ${
-                s.id === section ? 'bg-primary text-on-primary shadow-xs' : 'bg-surface-container text-on-surface-variant hover:bg-surface-bright'
-              }`,
-              content: `${renderIcon(s.icon, { className: 'text-sm' })}${escapeHtml(s.label)}`
-            }))
-          })}
-          ${renderTabPanel({
-            id: 'settings-section-panel',
-            labelledBy: `settings-section-tab-${section}`,
-            dataAttrs: { 'data-settings-section-panel': section },
-            className: 'flex flex-col gap-6',
-            content: SECTION_RENDERERS[section](ctx)
-          })}
-        </section>
-  `;
-}
 
 const TONE_CLASSES = {
   primary: ['bg-primary text-on-primary border-primary-container shadow-xs', 'bg-surface-container hover:bg-surface-bright text-on-surface-variant border-surface-container-highest'],
@@ -196,12 +130,18 @@ function _passkeyDeviceIcon(label) {
   return 'fingerprint';
 }
 
-function renderSecuritySection({ settings, enrolledPasskeys = [], enrolledPasskeysLoading = false, passkeyActionFeedback = null }) {
+export function renderSecuritySection({
+  settings = {},
+  enrolledPasskeys = [],
+  enrolledPasskeysLoading = false,
+  enrolledPasskeysError = '',
+  passkeyActionFeedback = null
+} = {}) {
   const isLegacy = walletService.isLegacyLedger();
   const passkeySupported = isPasskeySupported();
   const canEnrollPasskey = !isLegacy && passkeySupported;
   const currentRpId = getCurrentRpId();
-  const enrolledForCurrentRp = enrolledPasskeys.filter(
+  const enrolledForCurrentRp = (Array.isArray(enrolledPasskeys) ? enrolledPasskeys : []).filter(
     (pk) => String(pk.rpId || '').toLowerCase() === currentRpId
   );
   const hasEnrolledForCurrentRp = enrolledForCurrentRp.length > 0;
@@ -223,6 +163,7 @@ function renderSecuritySection({ settings, enrolledPasskeys = [], enrolledPasske
     ? (passkeyActionFeedback.isError ? 'text-[10px] font-bold text-error text-center' : 'text-[10px] font-black text-primary text-center')
     : 'text-[10px] font-bold text-on-surface-variant text-center';
   return `
+        <section id="security-access-section" class="flex flex-col gap-6 animate-fade-in">
           <!-- Parental Security & Biometric Locking Settings -->
           <div class="bg-surface-container rounded-3xl p-6 border-2 border-secondary-container card-shadow flex flex-col gap-5">
             <div class="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 pb-4 border-b border-surface-container-highest">
@@ -304,28 +245,58 @@ function renderSecuritySection({ settings, enrolledPasskeys = [], enrolledPasske
                       <div class="text-[11px] font-black uppercase tracking-wider text-on-surface-variant">Enrolled Passkeys</div>
                       <div id="enrolled-passkeys-list" class="flex flex-col gap-2">
                         ${
-                          enrolledPasskeysLoading && enrolledPasskeys.length === 0
-                            ? `<div class="text-xs text-on-surface-variant bg-surface-container rounded-xl border border-surface-container-highest px-3.5 py-2.5">Checking enrolled passkeys…</div>`
-                            : enrolledPasskeys.length === 0
-                              ? `<div class="text-xs text-on-surface-variant bg-surface-container rounded-xl border border-surface-container-highest px-3.5 py-2.5">No passkeys enrolled yet. Add this device below to unlock with fingerprint or Face ID.</div>`
-                              : enrolledPasskeys.map((pk) => {
-                                  const dateText = _formatPasskeyDate(pk.createdAt);
-                                  const metaLine = [pk.rpId, dateText].filter(Boolean).join(' · ');
-                                  return `
-                                    <div class="passkey-row flex items-center justify-between gap-3 bg-surface-container rounded-xl border border-surface-container-highest px-3.5 py-2.5">
-                                      <div class="flex items-center gap-2.5 min-w-0">
-                                        ${renderIcon(_passkeyDeviceIcon(pk.label), { className: 'text-primary text-lg shrink-0' })}
-                                        <div class="min-w-0">
-                                          <div class="text-xs font-black text-inverse-surface truncate">${escapeHtml(pk.label || 'Parent Device')}</div>
-                                          <div class="text-[10px] text-on-surface-variant truncate">${escapeHtml(metaLine)}</div>
+                          enrolledPasskeysError
+                            ? `${renderAsyncErrorBanner({
+                                id: 'enrolled-passkeys-error',
+                                title: 'Could not load enrolled passkeys',
+                                message: enrolledPasskeysError,
+                                retryButtonId: 'retry-enrolled-passkeys-btn',
+                                retryLabel: enrolledPasskeysLoading ? 'Retrying...' : 'Retry',
+                                retryDisabled: enrolledPasskeysLoading
+                              })}${
+                                enrolledPasskeys.length > 0
+                                  ? enrolledPasskeys.map((pk) => {
+                                      const dateText = _formatPasskeyDate(pk.createdAt);
+                                      const metaLine = [pk.rpId, dateText].filter(Boolean).join(' · ');
+                                      return `
+                                        <div class="passkey-row flex items-center justify-between gap-3 bg-surface-container rounded-xl border border-surface-container-highest px-3.5 py-2.5">
+                                          <div class="flex items-center gap-2.5 min-w-0">
+                                            ${renderIcon(_passkeyDeviceIcon(pk.label), { className: 'text-primary text-lg shrink-0' })}
+                                            <div class="min-w-0">
+                                              <div class="text-xs font-black text-inverse-surface truncate">${escapeHtml(pk.label || 'Parent Device')}</div>
+                                              <div class="text-[10px] text-on-surface-variant truncate">${escapeHtml(metaLine)}</div>
+                                            </div>
+                                          </div>
+                                          <button type="button" data-passkey-id="${escapeHtml(pk.id)}" class="remove-passkey-btn shrink-0 px-3 py-1 rounded-full border border-error/40 text-error hover:bg-error/10 text-[10px] font-black transition-colors active:scale-95">
+                                            Remove
+                                          </button>
                                         </div>
+                                      `;
+                                    }).join('')
+                                  : ''
+                              }`
+                            : enrolledPasskeysLoading && enrolledPasskeys.length === 0
+                              ? `<div class="text-xs text-on-surface-variant bg-surface-container rounded-xl border border-surface-container-highest px-3.5 py-2.5">Checking enrolled passkeys…</div>`
+                              : enrolledPasskeys.length === 0
+                                ? `<div class="text-xs text-on-surface-variant bg-surface-container rounded-xl border border-surface-container-highest px-3.5 py-2.5">No passkeys enrolled yet. Add this device below to unlock with fingerprint or Face ID.</div>`
+                                : enrolledPasskeys.map((pk) => {
+                                    const dateText = _formatPasskeyDate(pk.createdAt);
+                                    const metaLine = [pk.rpId, dateText].filter(Boolean).join(' · ');
+                                    return `
+                                      <div class="passkey-row flex items-center justify-between gap-3 bg-surface-container rounded-xl border border-surface-container-highest px-3.5 py-2.5">
+                                        <div class="flex items-center gap-2.5 min-w-0">
+                                          ${renderIcon(_passkeyDeviceIcon(pk.label), { className: 'text-primary text-lg shrink-0' })}
+                                          <div class="min-w-0">
+                                            <div class="text-xs font-black text-inverse-surface truncate">${escapeHtml(pk.label || 'Parent Device')}</div>
+                                            <div class="text-[10px] text-on-surface-variant truncate">${escapeHtml(metaLine)}</div>
+                                          </div>
+                                        </div>
+                                        <button type="button" data-passkey-id="${escapeHtml(pk.id)}" class="remove-passkey-btn shrink-0 px-3 py-1 rounded-full border border-error/40 text-error hover:bg-error/10 text-[10px] font-black transition-colors active:scale-95">
+                                          Remove
+                                        </button>
                                       </div>
-                                      <button type="button" data-passkey-id="${escapeHtml(pk.id)}" class="remove-passkey-btn shrink-0 px-3 py-1 rounded-full border border-error/40 text-error hover:bg-error/10 text-[10px] font-black transition-colors active:scale-95">
-                                        Remove
-                                      </button>
-                                    </div>
-                                  `;
-                                }).join('')
+                                    `;
+                                  }).join('')
                         }
                       </div>
                     </div>
@@ -416,109 +387,52 @@ function renderSecuritySection({ settings, enrolledPasskeys = [], enrolledPasske
               `;
             })()}
           </div>
+        </section>
   `;
 }
 
-function renderKidsSection({ heroes, settings }) {
+/**
+ * Per-child learning controls (Auto-Adaptive Mode, manual difficulty tier, Easy Font)
+ * rendered directly on each child's card in Family & Habits -> Kids & Household.
+ */
+export function renderKidLearningControls(h, settings = store.getState()?.parentSettings) {
+  const currentDiff = resolveHeroPersonalization(h, settings).gameDifficulty || 'medium';
+  const autoAdaptive = store.isHeroAutoAdaptive(h?.id);
+  const mathTier = store.getEffectiveDifficulty(h?.id, 'math');
+  const readingTier = store.getEffectiveDifficulty(h?.id, 'reading');
+  const generalTier = store.getEffectiveDifficulty(h?.id, 'general');
+  const tierPillClass = (tier) => (
+    tier === 'easy'
+      ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40'
+      : tier === 'hard'
+        ? 'bg-cyan-500/15 text-cyan-300 border-cyan-400/40'
+        : 'bg-amber-500/15 text-amber-300 border-amber-400/40'
+  );
+  const tierLabel = (tier) => (tier === 'easy' ? 'Easy' : tier === 'hard' ? 'Hard' : 'Medium');
   return `
-          <!-- Mini Games Difficulty Configuration Individually for Each Kid -->
-          <div class="bg-surface-container rounded-3xl p-6 border-2 border-secondary-container card-shadow flex flex-col gap-5">
-            <div class="flex items-center gap-3">
-              <div class="w-12 h-12 rounded-2xl bg-secondary text-on-secondary flex items-center justify-center text-2xl shadow-sm">
-                ${renderIcon('psychology', { filled: true })}
-              </div>
-              <div>
-                <h3 class="font-headline text-base sm:text-lg font-black text-inverse-surface">Mini Games Difficulty Levels (Configured Per Kid)</h3>
-                <p class="text-xs text-on-surface-variant font-bold">Select individual learning levels for each child across all 6 Quest Map mini-games.</p>
-              </div>
-            </div>
-
-            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-              ${heroes.map((h) => {
-                const currentDiff = resolveHeroPersonalization(h, settings).gameDifficulty || 'medium';
-                const autoAdaptive = store.isHeroAutoAdaptive(h.id);
-                const mathTier = store.getEffectiveDifficulty(h.id, 'math');
-                const readingTier = store.getEffectiveDifficulty(h.id, 'reading');
-                const generalTier = store.getEffectiveDifficulty(h.id, 'general');
-                const tierPillClass = (tier) => (
-                  tier === 'easy'
-                    ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40'
-                    : tier === 'hard'
-                      ? 'bg-cyan-500/15 text-cyan-300 border-cyan-400/40'
-                      : 'bg-amber-500/15 text-amber-300 border-amber-400/40'
-                );
-                const tierLabel = (tier) => (tier === 'easy' ? 'Easy' : tier === 'hard' ? 'Hard' : 'Medium');
-                const breakdown = store.getStandardsBreakdownForHero(h.id);
-                const tierStandardCount = [...new Set(
-                  GRADE_LEVEL_GAMES.flatMap((g) => getStandardsForGame(g, currentDiff))
-                )].length;
-                const renderStandardRow = (std) => {
-                  const barColor = std.mastery >= 80 ? 'bg-emerald-400' : std.mastery >= 60 ? 'bg-cyan-400' : std.attempts > 0 ? 'bg-amber-400' : 'bg-slate-600';
-                  const pctColor = std.mastery >= 80 ? 'text-emerald-400' : std.mastery >= 60 ? 'text-cyan-400' : std.attempts > 0 ? 'text-amber-400' : 'text-slate-400';
-                  return `
-                    <div class="flex flex-col gap-1 py-1.5 border-b border-slate-800/70 last:border-b-0" data-standard-code="${escapeHtml(std.code)}">
-                      <div class="flex items-center justify-between gap-2 text-[11px]">
-                        <div class="min-w-0 flex items-center gap-1.5">
-                          <span class="font-mono font-extrabold text-cyan-300 shrink-0">${escapeHtml(std.code)}</span>
-                          <span class="text-slate-300 truncate" title="${escapeHtml(std.description)}">${escapeHtml(std.description)}</span>
-                        </div>
-                        <div class="flex items-center gap-1.5 shrink-0">
-                          ${std.isDue ? `<span class="text-[9px] font-extrabold uppercase px-1.5 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-400/30">Due</span>` : ''}
-                          <span class="font-extrabold ${pctColor}">${std.mastery}%</span>
-                        </div>
-                      </div>
-                      <div class="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden">
-                        <div class="h-full ${barColor} rounded-full" style="width: ${std.mastery}%;"></div>
-                      </div>
-                    </div>
-                  `;
-                };
-                return `
-                  <div class="bg-[#121c2e] rounded-2xl p-4 border-2 border-slate-800 flex flex-col gap-3">
-                    <div class="flex items-center justify-between gap-2">
-                      <div class="flex items-center gap-2.5">
-                        ${renderAccessibleImage({
-                          src: h.avatar,
-                          fallbackSrc: KID_AVATARS[0].url,
-                          decorative: true,
-                          className: 'w-10 h-10 rounded-full border-2 border-emerald-400 object-cover'
-                        })}
-                        <div class="flex flex-col">
-                          <span class="font-headline text-sm font-black text-white">${escapeHtml(h.name)}</span>
-                          <span class="text-[10px] text-slate-400 font-bold">${escapeHtml(h.role)}</span>
-                        </div>
-                      </div>
-                      <span class="text-[10px] font-black uppercase px-2.5 py-1 rounded-full ${
-                        currentDiff === 'easy' ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/40' :
-                        currentDiff === 'hard' ? 'bg-cyan-500/15 text-cyan-300 border border-cyan-400/40' :
-                        'bg-amber-500/15 text-amber-300 border border-amber-400/40'
-                      }">
-                        ${currentDiff === 'easy' ? '🟢 Easy (Pre-K & K)' : currentDiff === 'hard' ? '🔵 Hard (2nd Grade)' : '🟡 Medium (Kindergarten Stretch)'}
-                      </span>
-                    </div>
-
+                  <div class="flex flex-col gap-2.5 pt-2 border-t border-surface-container-highest" data-kid-learning-controls="${escapeHtml(h?.id)}">
                     <!-- Auto-Adaptive Mode Toggle -->
-                    <div class="flex items-center justify-between gap-3 bg-[#0b121e] rounded-xl p-3 border border-slate-800">
+                    <div class="flex items-center justify-between gap-2.5 bg-surface-container-high rounded-xl p-2.5 border border-surface-container-highest">
                       <div class="min-w-0">
                         <div class="flex items-center gap-1.5">
-                          <span class="font-headline text-xs font-black text-white">Auto-Adaptive Mode</span>
-                          <span class="text-[9px] font-extrabold uppercase px-2 py-0.5 rounded-full ${autoAdaptive ? 'bg-cyan-500/15 text-cyan-300 border border-cyan-400/40' : 'bg-slate-800 text-slate-400 border border-slate-700'}">
+                          <span class="font-headline text-xs font-black text-inverse-surface">Auto-Adaptive Mode</span>
+                          <span class="text-[9px] font-extrabold uppercase px-2 py-0.5 rounded-full ${autoAdaptive ? 'bg-cyan-500/15 text-cyan-300 border border-cyan-400/40' : 'bg-surface-container-lowest text-on-surface-variant border border-surface-container-highest'}">
                             ${autoAdaptive ? 'ON' : 'MANUAL'}
                           </span>
                         </div>
-                        <p class="text-[10px] text-slate-400 font-semibold mt-0.5">
-                          ${autoAdaptive ? 'Promotes stretch challenges after 3 first-try wins & reviews weak skills.' : 'Stays strictly on the manual tier floor below.'}
+                        <p class="text-[10px] text-on-surface-variant font-semibold mt-0.5">
+                          ${autoAdaptive ? 'Promotes stretch challenges after 3 first-try wins &amp; reviews weak skills.' : 'Stays strictly on the manual tier floor below.'}
                         </p>
                       </div>
                       <button
                         type="button"
-                        data-kid-id="${escapeHtml(h.id)}"
+                        data-kid-id="${escapeHtml(h?.id)}"
                         data-adaptive-enabled="${autoAdaptive ? 'off' : 'on'}"
                         aria-pressed="${autoAdaptive ? 'true' : 'false'}"
                         class="kid-adaptive-toggle-btn shrink-0 px-3 py-1.5 rounded-xl font-headline text-[11px] font-black border-2 transition-all active:scale-95 cursor-pointer ${
                           autoAdaptive
                             ? 'bg-emerald-500 text-slate-950 border-emerald-400'
-                            : 'bg-slate-800 text-slate-200 border-slate-700 hover:border-cyan-400/50'
+                            : 'bg-surface-container text-inverse-surface border-surface-container-highest hover:border-cyan-400/50'
                         }"
                       >
                         ${autoAdaptive ? 'Auto-Adaptive On' : 'Enable Adaptive'}
@@ -527,7 +441,7 @@ function renderKidsSection({ heroes, settings }) {
 
                     ${autoAdaptive ? `
                     <!-- Active Domain Tiers Summary & Reset -->
-                    <div class="flex flex-wrap items-center justify-between gap-2 bg-[#0b121e] rounded-xl px-3 py-2.5 border border-slate-800" data-kid-active-tiers="${escapeHtml(h.id)}">
+                    <div class="flex flex-wrap items-center justify-between gap-2 bg-[#0b121e] rounded-xl px-3 py-2.5 border border-slate-800" data-kid-active-tiers="${escapeHtml(h?.id)}">
                       <div class="flex flex-wrap items-center gap-1.5">
                         <span class="text-[10px] font-extrabold uppercase tracking-wider text-slate-400 mr-1">Active Tiers:</span>
                         <span data-domain-tier="math" class="text-[10px] font-black px-2 py-0.5 rounded-full border ${tierPillClass(mathTier)}">Math: ${tierLabel(mathTier)}</span>
@@ -536,7 +450,7 @@ function renderKidsSection({ heroes, settings }) {
                       </div>
                       <button
                         type="button"
-                        data-kid-id="${escapeHtml(h.id)}"
+                        data-kid-id="${escapeHtml(h?.id)}"
                         class="kid-reset-adaptive-tiers-btn shrink-0 px-2.5 py-1.5 rounded-lg font-headline text-[10px] font-black bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 hover:border-cyan-400/50 transition-all active:scale-95 cursor-pointer"
                       >
                         Reset adaptive tiers
@@ -546,47 +460,128 @@ function renderKidsSection({ heroes, settings }) {
 
                     <!-- 3 Manual Tier Floor Toggle Buttons for this Child -->
                     ${renderToggleGroup({
-                      ariaLabel: `Difficulty level for ${h.name}`,
+                      ariaLabel: `Difficulty level for ${h?.name || 'Hero'}`,
                       className: 'grid grid-cols-3 gap-2 text-center',
                       items: [
                         {
                           pressed: currentDiff === 'easy',
-                          dataAttrs: { 'data-kid-id': h.id, 'data-diff-level': 'easy' },
-                          className: `kid-diff-btn rounded-xl p-2.5 flex flex-col items-center justify-center gap-1 border-2 transition-all ${
-                            currentDiff === 'easy' ? 'bg-emerald-500 text-slate-950 border-emerald-400 shadow-xs font-black' : 'bg-[#0b121e] hover:bg-slate-800 text-slate-300 border-slate-700'
+                          dataAttrs: { 'data-kid-id': h?.id, 'data-diff-level': 'easy' },
+                          className: `kid-diff-btn rounded-xl p-2 flex flex-col items-center justify-center gap-0.5 border-2 transition-all ${
+                            currentDiff === 'easy' ? 'bg-emerald-500 text-slate-950 border-emerald-400 shadow-xs font-black' : 'bg-surface-container-high hover:bg-surface-bright text-on-surface-variant border-surface-container-highest'
                           }`,
                           content: `
                         <span class="text-xs font-headline font-black">Easy</span>
-                        <span class="text-[9px] leading-tight ${currentDiff === 'easy' ? 'text-slate-900' : 'text-slate-400'}">Pre-K & K · Voice Prompts</span>
+                        <span class="text-[9px] leading-tight ${currentDiff === 'easy' ? 'text-slate-900' : 'text-on-surface-variant'}">Pre-K &amp; K</span>
                       `
                         },
                         {
                           pressed: currentDiff === 'medium',
-                          dataAttrs: { 'data-kid-id': h.id, 'data-diff-level': 'medium' },
-                          className: `kid-diff-btn rounded-xl p-2.5 flex flex-col items-center justify-center gap-1 border-2 transition-all ${
-                            currentDiff === 'medium' ? 'bg-amber-400 text-slate-950 border-amber-300 shadow-xs font-black' : 'bg-[#0b121e] hover:bg-slate-800 text-slate-300 border-slate-700'
+                          dataAttrs: { 'data-kid-id': h?.id, 'data-diff-level': 'medium' },
+                          className: `kid-diff-btn rounded-xl p-2 flex flex-col items-center justify-center gap-0.5 border-2 transition-all ${
+                            currentDiff === 'medium' ? 'bg-amber-400 text-slate-950 border-amber-300 shadow-xs font-black' : 'bg-surface-container-high hover:bg-surface-bright text-on-surface-variant border-surface-container-highest'
                           }`,
                           content: `
                         <span class="text-xs font-headline font-black">Medium</span>
-                        <span class="text-[9px] leading-tight ${currentDiff === 'medium' ? 'text-slate-900' : 'text-slate-400'}">Kindergarten Stretch</span>
+                        <span class="text-[9px] leading-tight ${currentDiff === 'medium' ? 'text-slate-900' : 'text-on-surface-variant'}">Kindergarten</span>
                       `
                         },
                         {
                           pressed: currentDiff === 'hard',
-                          dataAttrs: { 'data-kid-id': h.id, 'data-diff-level': 'hard' },
-                          className: `kid-diff-btn rounded-xl p-2.5 flex flex-col items-center justify-center gap-1 border-2 transition-all ${
-                            currentDiff === 'hard' ? 'bg-cyan-400 text-slate-950 border-cyan-300 shadow-xs font-black' : 'bg-[#0b121e] hover:bg-slate-800 text-slate-300 border-slate-700'
+                          dataAttrs: { 'data-kid-id': h?.id, 'data-diff-level': 'hard' },
+                          className: `kid-diff-btn rounded-xl p-2 flex flex-col items-center justify-center gap-0.5 border-2 transition-all ${
+                            currentDiff === 'hard' ? 'bg-cyan-400 text-slate-950 border-cyan-300 shadow-xs font-black' : 'bg-surface-container-high hover:bg-surface-bright text-on-surface-variant border-surface-container-highest'
                           }`,
                           content: `
                         <span class="text-xs font-headline font-black">Hard</span>
-                        <span class="text-[9px] leading-tight ${currentDiff === 'hard' ? 'text-slate-900' : 'text-slate-400'}">2nd Grade · Advanced</span>
+                        <span class="text-[9px] leading-tight ${currentDiff === 'hard' ? 'text-slate-900' : 'text-on-surface-variant'}">2nd Grade</span>
                       `
                         }
                       ]
                     })}
 
-                    <!-- Per-Standard Common Core Mastery Breakdown (All 35 Standards, Reading & Math) -->
-                    <details class="bg-[#0b121e] rounded-xl border border-slate-800 p-3" data-kid-standards-breakdown="${escapeHtml(h.id)}">
+                    <div class="flex items-center justify-between gap-2">
+                      <p class="text-[10px] text-on-surface-variant italic">
+                        ${currentDiff === 'easy' ? '✨ Toddler voice narration.' : currentDiff === 'hard' ? '🧠 Advanced math &amp; logic.' : '📚 Phonics &amp; counting.'}
+                      </p>
+                      <button type="button" data-kid-id="${escapeHtml(h?.id)}" data-reading-font="${h?.readingFont ? 'off' : 'on'}" class="kid-reading-font-btn ${h?.readingFont ? 'bg-primary text-on-primary border-primary-container' : 'bg-surface-container-high hover:bg-surface-bright text-primary border-surface-container-highest'} font-headline text-[10px] font-black px-2.5 py-1 rounded-lg border flex items-center gap-1 active:scale-95" title="Easy-reading font (Atkinson Hyperlegible)" aria-pressed="${h?.readingFont ? 'true' : 'false'}">
+                        ${renderIcon('format_size', { className: 'text-xs' })} ${h?.readingFont ? 'Easy Font On' : 'Easy Font'}
+                      </button>
+                    </div>
+                  </div>
+  `;
+}
+
+/**
+ * 35-standard Common Core Mastery Breakdown per child, rendered under Insights.
+ */
+export function renderCommonCoreMasterySection({ heroes = [], selectedKidId = 'all' } = {}) {
+  const visibleHeroes = (heroes || []).filter((h) => selectedKidId === 'all' || h?.id === selectedKidId);
+  const renderStandardRow = (std) => {
+    const barColor = std.mastery >= 80 ? 'bg-emerald-400' : std.mastery >= 60 ? 'bg-cyan-400' : std.attempts > 0 ? 'bg-amber-400' : 'bg-slate-600';
+    const pctColor = std.mastery >= 80 ? 'text-emerald-400' : std.mastery >= 60 ? 'text-cyan-400' : std.attempts > 0 ? 'text-amber-400' : 'text-slate-400';
+    return `
+      <div class="flex flex-col gap-1 py-1.5 border-b border-slate-800/70 last:border-b-0" data-standard-code="${escapeHtml(std.code)}">
+        <div class="flex items-center justify-between gap-2 text-[11px]">
+          <div class="min-w-0 flex items-center gap-1.5">
+            <span class="font-mono font-extrabold text-cyan-300 shrink-0">${escapeHtml(std.code)}</span>
+            <span class="text-slate-300 truncate" title="${escapeHtml(std.description)}">${escapeHtml(std.description)}</span>
+          </div>
+          <div class="flex items-center gap-1.5 shrink-0">
+            ${std.isDue ? `<span class="text-[9px] font-extrabold uppercase px-1.5 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-400/30">Due</span>` : ''}
+            <span class="font-extrabold ${pctColor}">${std.mastery}%</span>
+          </div>
+        </div>
+        <div class="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden">
+          <div class="h-full ${barColor} rounded-full" style="width: ${std.mastery}%;"></div>
+        </div>
+      </div>
+    `;
+  };
+  return `
+          <!-- Common Core Academic Mastery Breakdown (All 35 Standards, Reading & Math) -->
+          <div id="insights-common-core-mastery" class="bg-surface-container rounded-3xl p-6 border-2 border-secondary-container card-shadow flex flex-col gap-5">
+            <div class="flex items-center gap-3">
+              <div class="w-12 h-12 rounded-2xl bg-secondary text-on-secondary flex items-center justify-center text-2xl shadow-sm shrink-0">
+                ${renderIcon('psychology', { filled: true })}
+              </div>
+              <div>
+                <h3 class="font-headline text-base sm:text-lg font-black text-inverse-surface">Common Core Mastery Breakdown</h3>
+                <p class="text-xs text-on-surface-variant font-bold">Track all 35 Reading Foundations and Math &amp; Operations standards across Quest Map mini-games.</p>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+              ${visibleHeroes.map((h) => {
+                const currentDiff = h?.gameDifficulty || 'medium';
+                const breakdown = store.getStandardsBreakdownForHero(h?.id);
+                const tierStandardCount = [...new Set(
+                  GRADE_LEVEL_GAMES.flatMap((g) => getStandardsForGame(g, currentDiff))
+                )].length;
+                return `
+                  <div class="bg-[#121c2e] rounded-2xl p-4 border-2 border-slate-800 flex flex-col gap-3">
+                    <div class="flex items-center justify-between gap-2">
+                      <div class="flex items-center gap-2.5">
+                        ${renderAccessibleImage({
+                          src: h?.avatar,
+                          fallbackSrc: KID_AVATARS[0].url,
+                          decorative: true,
+                          className: 'w-10 h-10 rounded-full border-2 border-emerald-400 object-cover'
+                        })}
+                        <div class="flex flex-col">
+                          <span class="font-headline text-sm font-black text-white">${escapeHtml(h?.name)}</span>
+                          <span class="text-[10px] text-slate-400 font-bold">${escapeHtml(h?.role)}</span>
+                        </div>
+                      </div>
+                      <span class="text-[10px] font-black uppercase px-2.5 py-1 rounded-full ${
+                        currentDiff === 'easy' ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/40' :
+                        currentDiff === 'hard' ? 'bg-cyan-500/15 text-cyan-300 border border-cyan-400/40' :
+                        'bg-amber-500/15 text-amber-300 border border-amber-400/40'
+                      }">
+                        ${currentDiff === 'easy' ? '🟢 Easy' : currentDiff === 'hard' ? '🔵 Hard' : '🟡 Medium'}
+                      </span>
+                    </div>
+
+                    <details class="bg-[#0b121e] rounded-xl border border-slate-800 p-3" data-kid-standards-breakdown="${escapeHtml(h?.id)}">
                       <summary class="cursor-pointer list-none flex items-center justify-between gap-2 text-xs font-headline font-black text-white">
                         <span class="flex items-center gap-1.5">
                           ${renderIcon('monitoring', { className: 'text-base text-emerald-400' })}
@@ -609,17 +604,6 @@ function renderKidsSection({ heroes, settings }) {
                         </div>
                       </div>
                     </details>
-
-                    <div class="flex items-center justify-between pt-2 border-t border-slate-800">
-                      <p class="text-[10px] text-slate-400 italic">
-                        ${currentDiff === 'easy' ? '✨ Realistic toddler voice narration.' : currentDiff === 'hard' ? '🧠 Advanced math & logic.' : '📚 Phonics & counting.'}
-                      </p>
-                      <div class="flex items-center gap-1">
-                        <button data-kid-id="${escapeHtml(h.id)}" data-reading-font="${h.readingFont ? 'off' : 'on'}" class="kid-reading-font-btn ${h.readingFont ? 'bg-primary text-on-primary border-primary-container' : 'bg-surface-container hover:bg-surface-bright text-primary border-surface-container-highest'} font-headline text-[10px] font-black px-2.5 py-1 rounded-lg border flex items-center gap-1 active:scale-95" title="Easy-reading font (Atkinson Hyperlegible)" aria-pressed="${h.readingFont ? 'true' : 'false'}">
-                          ${renderIcon('format_size', { className: 'text-xs' })} ${h.readingFont ? 'Easy Font On' : 'Easy Font'}
-                        </button>
-                      </div>
-                    </div>
                   </div>
                 `;
               }).join('')}
@@ -628,8 +612,10 @@ function renderKidsSection({ heroes, settings }) {
   `;
 }
 
-function renderRexSection({ heroes, settings }) {
+export function renderRexSection({ heroes = [], settings = {}, editingCompanionPhraseId = null } = {}) {
+  const phrasesOpen = phrasesSectionOpen || Boolean(editingCompanionPhraseId);
   return `
+        <section id="rex-companion-section" class="flex flex-col gap-6 animate-fade-in">
           <!-- Rex AI Companion Voice Persona -->
           <div class="bg-surface-container rounded-3xl p-6 border-2 border-primary/30 card-shadow flex flex-col gap-5">
             <div class="flex items-center gap-3">
@@ -690,28 +676,16 @@ function renderRexSection({ heroes, settings }) {
               <div class="pt-2 border-t border-surface-container-highest">${renderSettingControl('maxDailyTurns', settings)}</div>
               <div class="pt-2 border-t border-surface-container-highest">${renderSettingControl('focusAreas', settings)}</div>
 
-              <!-- 5. Unified Household Blocked Topics (Rex & Stories) -->
-              <div class="flex flex-col gap-2 pt-2 border-t border-surface-container-highest">
-                <label for="admin-restricted-topics-input" class="text-xs font-black text-inverse-surface">🚫 Household Blocked Topics (Rex &amp; Stories)</label>
-                <span class="text-[10px] text-on-surface-variant">Shared with Story Controls — topics here are kept out of both Rex chats and bedtime stories.</span>
-                <div id="blocked-topics-chips" class="flex flex-wrap gap-2">
-                  ${(store.getUnifiedBlockedTopics?.() || settings.restrictedTopics || []).map((topic) => `
-                    <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-error/15 text-error border border-error/30 text-xs font-bold">
-                      <span>${escapeHtml(topic)}</span>
-                      <button type="button" data-remove-blocked-topic="${escapeHtml(topic)}" aria-label="Remove blocked topic ${escapeHtml(topic)}" class="w-5 h-5 rounded-full hover:bg-error/20 flex items-center justify-center font-black">&times;</button>
-                    </span>
-                  `).join('')}
-                </div>
-                <div class="flex gap-2">
-                  <input
-                    type="text"
-                    id="admin-restricted-topics-input"
-                    data-keep-draft="rex-topics"
-                    maxlength="30"
-                    placeholder="e.g. scary monsters, spiders"
-                    class="flex-1 bg-surface-container-lowest border-2 border-surface-container-highest rounded-xl px-3.5 py-2.5 text-xs text-inverse-surface focus:border-secondary font-medium min-h-[44px]"
-                  />
-                  <button id="blocked-topics-add" type="button" class="bg-secondary text-on-secondary font-headline text-xs font-black px-4 rounded-xl min-h-[44px] active:scale-95">Add</button>
+              <!-- 5. Link to single Household Blocked Topics editor in Story Controls -->
+              <div id="rex-blocked-topics-callout" class="pt-2 border-t border-surface-container-highest">
+                <div class="rounded-xl bg-surface-container border border-surface-container-highest px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+                  <div class="flex items-center gap-2.5 text-xs text-on-surface-variant font-bold">
+                    ${renderIcon('info', { className: 'text-base text-secondary shrink-0' })}
+                    <span>Household Blocked Topics are managed in Story Controls</span>
+                  </div>
+                  <button id="rex-open-story-controls-btn" type="button" class="px-3.5 py-2 min-h-[36px] rounded-xl bg-surface-container-high hover:bg-surface-bright border border-surface-container-highest hover:border-secondary/60 text-inverse-surface hover:text-secondary font-headline text-xs font-black transition-all active:scale-95">
+                    Open Story Controls
+                  </button>
                 </div>
               </div>
             </div>
@@ -725,153 +699,6 @@ function renderRexSection({ heroes, settings }) {
               </button>
             </div>
           </div>
-  `;
-}
-
-function renderRoutinesSection({ heroes, settings, editingCompanionPhraseId, phrasesOpen }) {
-  return `
-          <!-- Toothbrush AR Battle Duration Slider -->
-          <div class="bg-surface-container rounded-3xl p-6 border-2 border-surface-container-highest card-shadow flex flex-col gap-5">
-            <div class="flex flex-col gap-1">
-              <h3 class="font-headline text-base font-black text-inverse-surface">Toothbrush Battle Length</h3>
-              <p class="text-xs text-on-surface-variant font-medium">The default for every boss. A boss you craft in the Studio keeps the length you picked for it.</p>
-            </div>
-
-            ${renderSettingControl('arBattleDuration', settings, { hideLabel: true })}
-
-            <div class="pt-3 border-t border-surface-container-highest">
-              ${renderSettingControl('motionSensitivity', settings)}
-            </div>
-
-            <div class="pt-3 border-t border-surface-container-highest">
-              ${renderSettingControl('timerMode', settings)}
-            </div>
-
-            <div class="pt-3 border-t border-surface-container-highest flex flex-col gap-4">
-              ${renderSettingControl('battleVideoEnabled', settings)}
-              ${renderSettingControl('battleVideoIntroDelaySec', settings)}
-            </div>
-          </div>
-
-          <!-- Floss & Mouthwash Daily Reminders (Per Kid) -->
-          <div class="bg-surface-container rounded-3xl p-6 border-2 border-surface-container-highest card-shadow flex flex-col gap-5">
-            <div class="flex items-center gap-3">
-              <div class="w-12 h-12 rounded-2xl bg-primary/20 text-primary border border-primary/40 flex items-center justify-center text-2xl shadow-xs">
-                ${renderIcon('health_and_safety', { filled: true })}
-              </div>
-              <div>
-                <h3 class="font-headline text-base sm:text-lg font-black text-inverse-surface">Floss & Mouthwash Reminders</h3>
-                <p class="text-xs text-on-surface-variant font-bold">Pick which kids need a reminder today. Floss reminders show before the Toothbrush Battle starts; mouthwash reminders show right after it's won.</p>
-              </div>
-            </div>
-
-            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-              ${heroes.map((h) => {
-                const flossOn = store.isHygieneReminderActive(h.id, 'floss');
-                const mouthwashOn = store.isHygieneReminderActive(h.id, 'mouthwash');
-                return `
-                  <div class="bg-surface-container-high rounded-2xl p-4 border-2 border-surface-container-highest flex flex-col gap-3">
-                    <div class="flex items-center gap-2.5">
-                      ${renderAccessibleImage({
-                        src: h.avatar,
-                        fallbackSrc: KID_AVATARS[0].url,
-                        decorative: true,
-                        className: 'w-10 h-10 rounded-full border-2 border-primary object-cover'
-                      })}
-                      <div class="flex flex-col">
-                        <span class="font-headline text-sm font-black text-inverse-surface">${escapeHtml(h.name)}</span>
-                        <span class="text-[10px] text-on-surface-variant font-bold">Today's Reminders</span>
-                      </div>
-                    </div>
-
-                    <div class="grid grid-cols-2 gap-2">
-                      ${renderToggleButton({
-                        pressed: Boolean(flossOn),
-                        dataAttrs: { 'data-kid-id': h.id, 'data-reminder-type': 'floss' },
-                        ariaLabel: `Floss reminder for ${h.name}`,
-                        className: `hygiene-reminder-toggle-btn rounded-xl p-2.5 flex flex-col items-center justify-center gap-1 border-2 transition-all ${
-                          flossOn ? 'bg-primary text-on-primary border-primary-container shadow-xs font-black' : 'bg-surface-container hover:bg-surface-bright text-on-surface-variant border-surface-container-highest'
-                        }`,
-                        content: `
-                        ${renderIcon('health_and_safety', { className: 'text-lg', filled: true })}
-                        <span class="text-[11px] font-headline font-black">Floss${flossOn ? ' ✓' : ''}</span>
-                      `
-                      })}
-
-                      ${renderToggleButton({
-                        pressed: Boolean(mouthwashOn),
-                        dataAttrs: { 'data-kid-id': h.id, 'data-reminder-type': 'mouthwash' },
-                        ariaLabel: `Mouthwash reminder for ${h.name}`,
-                        className: `hygiene-reminder-toggle-btn rounded-xl p-2.5 flex flex-col items-center justify-center gap-1 border-2 transition-all ${
-                          mouthwashOn ? 'bg-secondary text-on-secondary border-secondary-container shadow-xs font-black' : 'bg-surface-container hover:bg-surface-bright text-on-surface-variant border-surface-container-highest'
-                        }`,
-                        content: `
-                        ${renderIcon('water_drop', { className: 'text-lg', filled: true })}
-                        <span class="text-[11px] font-headline font-black">Mouthwash${mouthwashOn ? ' ✓' : ''}</span>
-                      `
-                      })}
-                    </div>
-                  </div>
-                `;
-              }).join('')}
-            </div>
-          </div>
-
-          <!-- Bedtime AI Storybook Narrator Voice -->
-          ${(() => {
-            const state = store.getState();
-            const selectedHero = store.getSelectedHero?.() || state.selectedHero;
-            const targetHeroId = selectedHero?.id || '';
-            const targetHeroName = selectedHero?.name || '';
-            const selectedVoicePetId = store.getBedtimeNarratorPetId(targetHeroId || null) || '';
-            const eligibleCustomPets = customPetsForHero(state.customPets, selectedHero);
-            const options = [
-              { id: '', emoji: '🔄', name: 'Match Active Companion', desc: 'Default' },
-              ...PETS_DATABASE.map(p => ({ id: p.id, emoji: p.emoji || '🦖', name: p.shortName || p.name, desc: p.archetype || '' })),
-              ...eligibleCustomPets.map(p => {
-                const arch = normalizePetArchetype(p);
-                const archMeta = PET_ARCHETYPES[arch] || PET_ARCHETYPES.dino;
-                return {
-                  id: String(p.id),
-                  emoji: p.emoji || archMeta.emoji,
-                  avatar: sanitizeAvatarUrl(p.avatar),
-                  name: p.shortName || p.name,
-                  desc: arch,
-                  isCustom: true
-                };
-              })
-            ];
-            return `
-          <div class="bg-surface-container rounded-3xl p-6 border-2 border-primary/30 card-shadow flex flex-col gap-5">
-            <div class="flex items-center gap-3">
-              <div class="w-12 h-12 rounded-2xl bg-primary/20 text-primary border border-primary/40 flex items-center justify-center text-2xl shadow-xs">
-                📖
-              </div>
-              <div>
-                <h3 class="font-headline text-base sm:text-lg font-black text-inverse-surface">Bedtime Storybook Narrator Voice${targetHeroName ? ` — ${escapeHtml(targetHeroName)}` : ''}</h3>
-                <p class="text-xs text-on-surface-variant font-bold">Choose which companion voice reads ${targetHeroName ? `${escapeHtml(targetHeroName)}'s` : 'bedtime'} stories aloud, regardless of which pet they currently have active.</p>
-              </div>
-            </div>
-
-            <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5">
-              ${options.map(opt => {
-                const isSelected = selectedVoicePetId === opt.id;
-                return `
-                  <button data-bedtime-voice-pet-id="${escapeHtml(opt.id)}" data-bedtime-voice-hero-id="${escapeHtml(targetHeroId)}" class="bedtime-voice-select-btn rounded-2xl p-3 flex flex-col items-center justify-center gap-1 border-2 transition-all active:scale-95 ${
-                    isSelected ? 'bg-primary text-on-primary border-primary-container shadow-xs font-black' : 'bg-surface-container-high hover:bg-surface-bright text-inverse-surface border-surface-container-highest'
-                  }">
-                    ${opt.isCustom && opt.avatar
-                      ? `<img src="${escapeHtml(opt.avatar)}" alt="${escapeHtml(opt.name)}" class="w-8 h-8 rounded-full object-cover border border-cyan-400/50" />`
-                      : `<span class="text-2xl">${escapeHtml(opt.emoji)}</span>`
-                    }
-                    <span class="font-headline text-[11px] font-black text-center leading-tight">${escapeHtml(opt.name)}</span>
-                    <span class="text-[9px] text-center leading-tight capitalize ${isSelected ? 'text-on-primary/90' : 'text-on-surface-variant'}">${escapeHtml(opt.desc)}</span>
-                  </button>
-                `;
-              }).join('')}
-            </div>
-          </div>`;
-          })()}
 
           <details id="companion-phrases-section" class="group" ${phrasesOpen ? 'open' : ''}>
             <summary class="cursor-pointer select-none font-headline text-sm font-black text-inverse-surface flex items-center gap-2 bg-surface-container rounded-3xl p-4 border-2 border-surface-container-highest card-shadow">
@@ -1010,33 +837,208 @@ function renderRoutinesSection({ heroes, settings, editingCompanionPhraseId, phr
           })()}
             </div>
           </details>
+        </section>
   `;
 }
 
-function renderMaintenanceSection() {
+/**
+ * Dental routine settings (Toothbrush Battle Length, Camera Brushing Sensitivity,
+ * Auto-Timers, Brushing Song Video, Song Intro Delay, and Floss & Mouthwash Reminders)
+ * rendered inside Family & Habits -> Tasks & Routines.
+ */
+export function renderDentalRoutinesSection({ heroes = [], settings = {} } = {}) {
   return `
-          <!-- Task & Button Diagnostics & Clearing Stuck Approvals -->
-          <div class="bg-surface-container rounded-3xl p-6 border-2 border-secondary-container card-shadow flex flex-col gap-4">
+          <!-- Toothbrush AR Battle Duration Slider -->
+          <div id="dental-routines-settings" class="bg-surface-container rounded-3xl p-6 border-2 border-surface-container-highest card-shadow flex flex-col gap-5">
+            <div class="flex flex-col gap-1">
+              <h3 class="font-headline text-base font-black text-inverse-surface">Toothbrush Battle Length</h3>
+              <p class="text-xs text-on-surface-variant font-medium">The default for every boss. A boss you craft in the Studio keeps the length you picked for it.</p>
+            </div>
+
+            ${renderSettingControl('arBattleDuration', settings, { hideLabel: true })}
+
+            <div class="pt-3 border-t border-surface-container-highest">
+              ${renderSettingControl('motionSensitivity', settings)}
+            </div>
+
+            <div class="pt-3 border-t border-surface-container-highest">
+              ${renderSettingControl('timerMode', settings)}
+            </div>
+
+            <div class="pt-3 border-t border-surface-container-highest flex flex-col gap-4">
+              ${renderSettingControl('battleVideoEnabled', settings)}
+              ${renderSettingControl('battleVideoIntroDelaySec', settings)}
+            </div>
+          </div>
+
+          <!-- Floss & Mouthwash Daily Reminders (Per Kid) -->
+          <div class="bg-surface-container rounded-3xl p-6 border-2 border-surface-container-highest card-shadow flex flex-col gap-5">
             <div class="flex items-center gap-3">
-              <div class="w-12 h-12 rounded-2xl bg-secondary text-on-secondary flex items-center justify-center text-2xl shadow-sm">
-                ${renderIcon('cleaning_services', { filled: true })}
+              <div class="w-12 h-12 rounded-2xl bg-primary/20 text-primary border border-primary/40 flex items-center justify-center text-2xl shadow-xs">
+                ${renderIcon('health_and_safety', { filled: true })}
               </div>
               <div>
-                <h3 class="font-headline text-base sm:text-lg font-black text-inverse-surface">Task & Habit Button Reset Controls</h3>
-                <p class="text-xs text-on-surface-variant font-bold">Clear all pending parent approval notifications off buttons if they ever get stuck showing.</p>
+                <h3 class="font-headline text-base sm:text-lg font-black text-inverse-surface">Floss & Mouthwash Reminders</h3>
+                <p class="text-xs text-on-surface-variant font-bold">Pick which kids need a reminder today. Floss reminders show before the Toothbrush Battle starts; mouthwash reminders show right after it's won.</p>
               </div>
             </div>
 
-            <div class="bg-surface-container-high rounded-2xl p-4 border border-surface-container-highest flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
-              <div>
-                <h4 class="font-headline text-sm font-black text-inverse-surface">Clear Stuck Pending Approvals</h4>
-                <p class="text-xs text-on-surface-variant font-medium">Instantly clears all pending approval badges off buttons and returns all habits and chores to ready status across all child accounts.</p>
-              </div>
-              <button id="admin-settings-clear-pending-btn" class="bg-error text-on-error font-headline text-xs font-black px-4 py-3 rounded-xl chunky-btn-sm active:scale-95 whitespace-nowrap shadow-xs flex items-center gap-1.5 hover:brightness-110">
-                ${renderIcon('mop', { className: 'text-base' })}
-                <span>Clear All Pending Approvals</span>
-              </button>
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+              ${heroes.map((h) => {
+                const flossOn = store.isHygieneReminderActive(h.id, 'floss');
+                const mouthwashOn = store.isHygieneReminderActive(h.id, 'mouthwash');
+                return `
+                  <div class="bg-surface-container-high rounded-2xl p-4 border-2 border-surface-container-highest flex flex-col gap-3">
+                    <div class="flex items-center gap-2.5">
+                      ${renderAccessibleImage({
+                        src: h.avatar,
+                        fallbackSrc: KID_AVATARS[0].url,
+                        decorative: true,
+                        className: 'w-10 h-10 rounded-full border-2 border-primary object-cover'
+                      })}
+                      <div class="flex flex-col">
+                        <span class="font-headline text-sm font-black text-inverse-surface">${escapeHtml(h.name)}</span>
+                        <span class="text-[10px] text-on-surface-variant font-bold">Today's Reminders</span>
+                      </div>
+                    </div>
+
+                    <div class="grid grid-cols-2 gap-2">
+                      ${renderToggleButton({
+                        pressed: Boolean(flossOn),
+                        dataAttrs: { 'data-kid-id': h.id, 'data-reminder-type': 'floss' },
+                        ariaLabel: `Floss reminder for ${h.name}`,
+                        className: `hygiene-reminder-toggle-btn rounded-xl p-2.5 flex flex-col items-center justify-center gap-1 border-2 transition-all ${
+                          flossOn ? 'bg-primary text-on-primary border-primary-container shadow-xs font-black' : 'bg-surface-container hover:bg-surface-bright text-on-surface-variant border-surface-container-highest'
+                        }`,
+                        content: `
+                        ${renderIcon('health_and_safety', { className: 'text-lg', filled: true })}
+                        <span class="text-[11px] font-headline font-black">Floss${flossOn ? ' ✓' : ''}</span>
+                      `
+                      })}
+
+                      ${renderToggleButton({
+                        pressed: Boolean(mouthwashOn),
+                        dataAttrs: { 'data-kid-id': h.id, 'data-reminder-type': 'mouthwash' },
+                        ariaLabel: `Mouthwash reminder for ${h.name}`,
+                        className: `hygiene-reminder-toggle-btn rounded-xl p-2.5 flex flex-col items-center justify-center gap-1 border-2 transition-all ${
+                          mouthwashOn ? 'bg-secondary text-on-secondary border-secondary-container shadow-xs font-black' : 'bg-surface-container hover:bg-surface-bright text-on-surface-variant border-surface-container-highest'
+                        }`,
+                        content: `
+                        ${renderIcon('water_drop', { className: 'text-lg', filled: true })}
+                        <span class="text-[11px] font-headline font-black">Mouthwash${mouthwashOn ? ' ✓' : ''}</span>
+                      `
+                      })}
+                    </div>
+                  </div>
+                `;
+              }).join('')}
             </div>
+          </div>
+  `;
+}
+
+/**
+ * Bedtime AI Storybook Narrator Voice picker, rendered inside Safety & Screen Time -> Story Controls.
+ */
+export function renderBedtimeNarratorSection() {
+  const state = store.getState();
+  const selectedHero = store.getSelectedHero?.() || state.selectedHero;
+  const targetHeroId = selectedHero?.id || '';
+  const targetHeroName = selectedHero?.name || '';
+  const selectedVoicePetId = store.getBedtimeNarratorPetId(targetHeroId || null) || '';
+  const eligibleCustomPets = customPetsForHero(state.customPets, selectedHero);
+  const options = [
+    { id: '', emoji: '🔄', name: 'Match Active Companion', desc: 'Default' },
+    ...PETS_DATABASE.map(p => ({ id: p.id, emoji: p.emoji || '🦖', name: p.shortName || p.name, desc: p.archetype || '' })),
+    ...eligibleCustomPets.map(p => {
+      const arch = normalizePetArchetype(p);
+      const archMeta = PET_ARCHETYPES[arch] || PET_ARCHETYPES.dino;
+      return {
+        id: String(p.id),
+        emoji: p.emoji || archMeta.emoji,
+        avatar: sanitizeAvatarUrl(p.avatar),
+        name: p.shortName || p.name,
+        desc: arch,
+        isCustom: true
+      };
+    })
+  ];
+  return `
+          <!-- Bedtime AI Storybook Narrator Voice -->
+          <div id="bedtime-narrator-voice-card" class="bg-surface-container rounded-3xl p-6 border-2 border-primary/30 card-shadow flex flex-col gap-5">
+            <div class="flex items-center gap-3">
+              <div class="w-12 h-12 rounded-2xl bg-primary/20 text-primary border border-primary/40 flex items-center justify-center text-2xl shadow-xs">
+                📖
+              </div>
+              <div>
+                <h3 class="font-headline text-base sm:text-lg font-black text-inverse-surface">Bedtime Storybook Narrator Voice${targetHeroName ? ` — ${escapeHtml(targetHeroName)}` : ''}</h3>
+                <p class="text-xs text-on-surface-variant font-bold">Choose which companion voice reads ${targetHeroName ? `${escapeHtml(targetHeroName)}'s` : 'bedtime'} stories aloud, regardless of which pet they currently have active.</p>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5">
+              ${options.map(opt => {
+                const isSelected = selectedVoicePetId === opt.id;
+                return `
+                    <button type="button" data-bedtime-voice-pet-id="${escapeHtml(opt.id)}" data-bedtime-voice-hero-id="${escapeHtml(targetHeroId)}" class="bedtime-voice-select-btn rounded-2xl p-3 flex flex-col items-center justify-center gap-1 border-2 transition-all active:scale-95 ${
+                      isSelected ? 'bg-primary text-on-primary border-primary-container shadow-xs font-black' : 'bg-surface-container-high hover:bg-surface-bright text-inverse-surface border-surface-container-highest'
+                    }">
+                      ${opt.isCustom && opt.avatar
+                        ? `<img src="${escapeHtml(opt.avatar)}" alt="${escapeHtml(opt.name)}" class="w-8 h-8 rounded-full object-cover border border-cyan-400/50" />`
+                        : `<span class="text-2xl">${escapeHtml(opt.emoji)}</span>`
+                      }
+                      <span class="font-headline text-[11px] font-black text-center leading-tight">${escapeHtml(opt.name)}</span>
+                      <span class="text-[9px] text-center leading-tight capitalize ${isSelected ? 'text-on-primary/90' : 'text-on-surface-variant'}">${escapeHtml(opt.desc)}</span>
+                    </button>
+                  `;
+              }).join('')}
+            </div>
+          </div>
+  `;
+}
+
+/**
+ * Header "App & Device" utility drawer containing maintenance, kiosk mode,
+ * clean reload, collapsed Developer Preview (Simulate Battle), and Credits.
+ */
+export function renderAppDeviceDrawer({ isOpen = false } = {}) {
+  if (!isOpen) return '';
+  return `
+    <div id="app-device-drawer-backdrop" class="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-xs flex justify-end animate-fade-in">
+      <div id="app-device-drawer" role="dialog" aria-modal="true" aria-labelledby="app-device-drawer-title" class="w-full max-w-lg h-full bg-surface border-l-2 border-surface-container-highest shadow-2xl flex flex-col overflow-hidden">
+        <div class="px-5 py-4 border-b border-surface-container-highest flex items-center justify-between gap-3 bg-surface-container">
+          <div class="flex items-center gap-2.5 min-w-0">
+            <div class="w-9 h-9 rounded-xl bg-surface-container-high text-secondary border border-surface-container-highest flex items-center justify-center shrink-0">
+              ${renderIcon('settings', { className: 'text-lg' })}
+            </div>
+            <div class="min-w-0">
+              <h2 id="app-device-drawer-title" class="font-headline text-base font-black text-inverse-surface truncate">App &amp; Device</h2>
+              <p class="text-[11px] text-on-surface-variant font-bold truncate">Display mode, reload diagnostics, resets &amp; credits</p>
+            </div>
+          </div>
+          ${renderIconButton({
+            id: 'close-app-device-drawer-btn',
+            icon: 'close',
+            label: 'Close App & Device drawer',
+            className: 'w-10 h-10 rounded-full bg-surface-container-high hover:bg-surface-bright text-on-surface-variant border border-surface-container-highest flex items-center justify-center active:scale-95 transition-colors'
+          })}
+        </div>
+
+        <div class="flex-1 overflow-y-auto p-5 flex flex-col gap-4">
+          <!-- Fridge Display mode (per-device kiosk board) -->
+          <div class="bg-surface-container rounded-3xl p-4 sm:p-5 border-2 border-surface-container-highest card-shadow flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div class="flex items-center gap-3 min-w-0">
+              <div class="w-10 h-10 rounded-2xl bg-surface-container-high text-cyan-300 flex items-center justify-center shrink-0">
+                ${renderIcon('kitchen', { filled: true })}
+              </div>
+              <div class="min-w-0">
+                <h3 class="font-headline text-sm font-black text-inverse-surface">Fridge Display</h3>
+                <p class="text-[11px] text-on-surface-variant font-bold">Turn this device into the family Fridge Display board. Saved on this device only.</p>
+              </div>
+            </div>
+            <button id="parent-fridge-mode-btn" type="button" class="shrink-0 bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-300 border border-cyan-400/40 font-headline text-xs font-black px-4 py-2.5 min-h-[44px] rounded-2xl chunky-btn-sm flex items-center justify-center gap-1.5 active:scale-95">
+              ${renderIcon('kitchen', { className: 'text-base', filled: true })} Turn on Fridge Mode
+            </button>
           </div>
 
           <!-- App build + clean reload diagnostics -->
@@ -1055,37 +1057,45 @@ function renderMaintenanceSection() {
             </button>
           </div>
 
-          <!-- Fridge Display mode (per-device kiosk board) -->
-          <div class="bg-surface-container rounded-3xl p-4 sm:p-5 border-2 border-surface-container-highest card-shadow flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div class="flex items-center gap-3 min-w-0">
-              <div class="w-10 h-10 rounded-2xl bg-surface-container-high text-cyan-300 flex items-center justify-center shrink-0">
-                ${renderIcon('kitchen', { filled: true })}
+          <!-- Task & Button Diagnostics & Clearing Stuck Approvals -->
+          <div class="bg-surface-container rounded-3xl p-5 border-2 border-secondary-container card-shadow flex flex-col gap-3.5">
+            <div class="flex items-center gap-3">
+              <div class="w-10 h-10 rounded-2xl bg-secondary text-on-secondary flex items-center justify-center text-xl shadow-sm shrink-0">
+                ${renderIcon('cleaning_services', { filled: true })}
               </div>
-              <div class="min-w-0">
-                <h3 class="font-headline text-sm font-black text-inverse-surface">Fridge Display</h3>
-                <p class="text-[11px] text-on-surface-variant font-bold">Turn this device into the family Fridge Display board. Saved on this device only.</p>
+              <div>
+                <h3 class="font-headline text-sm font-black text-inverse-surface">Task &amp; Habit Button Reset Controls</h3>
+                <p class="text-[11px] text-on-surface-variant font-bold">Clear all pending parent approval notifications off buttons if they ever get stuck showing.</p>
               </div>
             </div>
-            <button id="parent-fridge-mode-btn" type="button" class="shrink-0 bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-300 border border-cyan-400/40 font-headline text-xs font-black px-4 py-2.5 rounded-2xl chunky-btn-sm flex items-center justify-center gap-1.5 active:scale-95">
-              ${renderIcon('kitchen', { className: 'text-base', filled: true })} Turn on Fridge Mode
-            </button>
+
+            <div class="bg-surface-container-high rounded-2xl p-3.5 border border-surface-container-highest flex flex-col gap-3">
+              <div>
+                <h4 class="font-headline text-xs font-black text-inverse-surface">Clear Stuck Pending Approvals</h4>
+                <p class="text-[11px] text-on-surface-variant font-medium">Instantly clears all pending approval badges off buttons and returns all habits and chores to ready status across all child accounts.</p>
+              </div>
+              <button id="admin-settings-clear-pending-btn" type="button" class="self-start bg-error text-on-error font-headline text-xs font-black px-4 py-2.5 min-h-[44px] rounded-xl chunky-btn-sm active:scale-95 whitespace-nowrap shadow-xs flex items-center gap-1.5 hover:brightness-110">
+                ${renderIcon('mop', { className: 'text-base' })}
+                <span>Clear All Pending Approvals</span>
+              </button>
+            </div>
           </div>
 
-          <!-- Simulate Battle Preview (hands-free auto-play, sound on, no toothbrush/camera needed) -->
-          <div class="bg-surface-container rounded-3xl p-4 sm:p-5 border-2 border-surface-container-highest card-shadow flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div class="flex items-center gap-3 min-w-0">
-              <div class="w-10 h-10 rounded-2xl bg-surface-container-high text-fuchsia-300 flex items-center justify-center shrink-0">
-                ${renderIcon('smart_toy', { filled: true })}
-              </div>
-              <div class="min-w-0">
+          <!-- Collapsed Developer Preview disclosure for Simulate Battle -->
+          <details id="developer-preview-section" class="bg-surface-container rounded-3xl p-4 sm:p-5 border-2 border-surface-container-highest card-shadow">
+            <summary class="cursor-pointer font-headline text-sm font-black text-inverse-surface select-none flex items-center gap-2">
+              ${renderIcon('smart_toy', { className: 'text-fuchsia-300', filled: true })} Developer Preview
+            </summary>
+            <div class="mt-3 pt-3 border-t border-surface-container-highest flex flex-col gap-3">
+              <div>
                 <h3 class="font-headline text-sm font-black text-inverse-surface">Simulate Battle</h3>
                 <p class="text-[11px] text-on-surface-variant font-bold">Watch a full boss battle auto-play, sound on -- no toothbrush or camera needed. A quick way to preview in-progress changes.</p>
               </div>
+              <button id="parent-simulate-battle-btn" type="button" class="self-start bg-fuchsia-500/20 hover:bg-fuchsia-500/30 text-fuchsia-300 border border-fuchsia-400/40 font-headline text-xs font-black px-4 py-2.5 min-h-[44px] rounded-2xl chunky-btn-sm flex items-center justify-center gap-1.5 active:scale-95">
+                ${renderIcon('play_circle', { className: 'text-base', filled: true })} Simulate Battle
+              </button>
             </div>
-            <button id="parent-simulate-battle-btn" type="button" class="shrink-0 bg-fuchsia-500/20 hover:bg-fuchsia-500/30 text-fuchsia-300 border border-fuchsia-400/40 font-headline text-xs font-black px-4 py-2.5 rounded-2xl chunky-btn-sm flex items-center justify-center gap-1.5 active:scale-95">
-              ${renderIcon('play_circle', { className: 'text-base', filled: true })} Simulate Battle
-            </button>
-          </div>
+          </details>
 
           <!-- Credits for third-party art, models and sounds used in the Studio and Shop -->
           <details id="credits-section" class="bg-surface-container rounded-3xl p-4 sm:p-5 border-2 border-surface-container-highest card-shadow">
@@ -1101,6 +1111,9 @@ function renderMaintenanceSection() {
               <li>3D models you pick in the Studio show their own credit line on the item</li>
             </ul>
           </details>
+        </div>
+      </div>
+    </div>
   `;
 }
 
@@ -1149,23 +1162,13 @@ function saveSchemaSetting(entry, value) {
 }
 
 /**
- * Binds the tab's section pills and every schema control.
- * @param {{ flashFeedback?: Function, savedLabel?: Function, onSectionChange?: Function }} helpers
+ * Binds every schema control currently rendered in the active Parent Portal tab
+ * and remembers the Companion Phrases disclosure state.
+ * @param {{ flashFeedback?: Function, savedLabel?: Function }} helpers
  */
-export function bindSettingsTab({ flashFeedback = null, savedLabel = null, onSectionChange = null } = {}) {
+export function bindSettingsTab({ flashFeedback = null, savedLabel = null } = {}) {
   if (flashFeedback) feedbackFn = flashFeedback;
   if (savedLabel) savedLabelFn = savedLabel;
-
-  bindTabList('settings-section-tabs', {
-    tabSelector: '[data-settings-section]',
-    onSelect: (btn) => {
-      const id = btn.getAttribute('data-settings-section');
-      if (!id || id === activeSettingsSection) return;
-      Sound.click();
-      setActiveSettingsSection(id);
-      if (onSectionChange) onSectionChange(id); else store.notify();
-    }
-  });
 
   const phrases = document.getElementById('companion-phrases-section');
   if (phrases) phrases.addEventListener('toggle', () => { phrasesSectionOpen = phrases.open; });

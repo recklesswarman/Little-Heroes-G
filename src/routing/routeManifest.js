@@ -107,7 +107,7 @@ export const ROUTE_MANIFEST = Object.freeze([
   Object.freeze({
     id: 'bedtime_story',
     path: '/bedtime',
-    title: 'Bedtime Sanctuary',
+    title: 'Bedtime Stories',
     aliases: Object.freeze(['bedtime_story', 'bedtime-story', 'bedtime_sanctuary', 'bedtime-sanctuary', 'storybook']),
     hideBottomNav: false,
     activeNav: Object.freeze({ region: 'header', id: 'header-bedtime-btn' })

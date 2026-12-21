@@ -1370,7 +1370,7 @@ console.log('\n--- 15. BedtimeStoryView escapes synced fields, validates image U
   // Switch to Bookshelf mode
   document.body.innerHTML = renderBedtimeStoryView();
   setupBedtimeStoryListeners();
-  document.getElementById('view-bookshelf-tab-btn').click();
+  document.getElementById('bedtime-tab-saved').click();
   const bookshelfHtml = renderBedtimeStoryView();
   assert(!bookshelfHtml.includes('data-xss-canary="1'), 'Bookshelf escapes story.id attribute values');
   assert(!bookshelfHtml.includes('data-img-canary="1'), 'Bookshelf rejects attribute-breaking cover imageUrl');
@@ -1402,7 +1402,7 @@ console.log('\n--- 15. BedtimeStoryView escapes synced fields, validates image U
   // 15d. Story stage escaping (realmEmoji, pet.name, sticker emoji/name, imageUrl, svgArt)
   document.body.innerHTML = renderBedtimeStoryView();
   setupBedtimeStoryListeners();
-  document.getElementById('view-bookshelf-tab-btn').click(); // back to sanctuary
+  document.getElementById('bedtime-tab-routine').click(); // back to routine tab
   const stickerEmojiCanary = '<i data-sticker-emoji="1">S</i>';
   const stickerNameCanary = '<u data-sticker-name="1">Star</u>';
   bedtimeStoryService.startStory = async () => {

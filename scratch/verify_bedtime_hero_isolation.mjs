@@ -45,7 +45,6 @@ async function run() {
   } = await import('../src/services/bedtimeStoryService.js');
   const { renderBedtimeStoryView } = await import('../src/views/BedtimeStoryView.js');
   const { renderParentPortalView, setActiveAdminTab, attachParentPortalListeners } = await import('../src/views/ParentPortalView.js');
-  const { setActiveSettingsSection } = await import('../src/views/SettingsTabPanel.js');
   const { OTHER_PARENT_SETTING_KEYS } = await import('../src/data/parentSettingsSchema.js');
 
   // Set up two distinct siblings
@@ -260,10 +259,9 @@ async function run() {
     assert.strictEqual(resolveBedtimeNarratorPetId('raptor', heroA.id), 'stego');
     assert.strictEqual(resolveBedtimeNarratorPetId('raptor', heroB.id), 'stego');
 
-    // Setting Sibling A via SettingsTabPanel updates only Sibling A
+    // Setting Sibling A via Story Controls updates only Sibling A
     store.switchHero(heroA.id);
-    setActiveAdminTab('settings');
-    setActiveSettingsSection('routines');
+    setActiveAdminTab('story');
     const html = renderParentPortalView();
     assert.ok(html.includes(`data-bedtime-voice-hero-id="${heroA.id}"`), 'SettingsTabPanel must tag buttons with selected heroId');
     document.body.setMockHtml(html);

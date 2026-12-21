@@ -119,8 +119,9 @@ await test('uncaught error in createBedtimeStoryHandler returns offline story (H
       actNumber: 2,
       userChoices: ['Glowing Pine Cone']
     },
-    headers: { 'x-forwarded-for': '10.200.0.1' },
-    socket: { remoteAddress: '127.0.0.1' }
+    ip: '10.200.0.1',
+    headers: {},
+    socket: { remoteAddress: '10.200.0.1' }
   };
   const res = mockRes();
   await handler(req, res);
@@ -150,8 +151,9 @@ await test('picture-check error path returns { verdict: null, reason: "error" } 
   });
   const req = {
     body: { image: 'data:image/png;base64,AAAA' },
-    headers: { 'x-forwarded-for': '10.200.0.2' },
-    socket: { remoteAddress: '127.0.0.1' }
+    ip: '10.200.0.2',
+    headers: {},
+    socket: { remoteAddress: '10.200.0.2' }
   };
   const res = mockRes();
   await handler(req, res);
@@ -166,12 +168,24 @@ await test('picture-check error path returns { verdict: null, reason: "error" } 
 // to the synced functions/src/storyEngine/httpHandlers.js if functions hasn't been compiled yet.
 const compiledVoiceApiPath = path.resolve('functions/lib/voiceApi.js');
 let fnServer = null;
+let loadedVoiceApiApp = null;
+let prevFnTrustProxy;
 let callFnBedtime;
 let callFnPictureCheck;
 
 if (existsSync(compiledVoiceApiPath)) {
   const require = createRequire(import.meta.url);
-  const { voiceApiApp } = require(compiledVoiceApiPath);
+  const { createVoiceApiApp } = require(compiledVoiceApiPath);
+  const voiceApiApp = createVoiceApiApp({
+    env: { ...process.env, TRUST_PROXY_HOPS: '1' },
+    verifyMember: async (req) => ({
+      ok: true,
+      uid: `fn-user-${req.headers['x-forwarded-for'] || 'default'}`,
+      householdCode: 'TEST-1234'
+    })
+  });
+  loadedVoiceApiApp = voiceApiApp;
+  prevFnTrustProxy = voiceApiApp.get('trust proxy');
   fnServer = await listenApp(voiceApiApp);
   callFnBedtime = async (body, ip) => {
     const r = await fetch(`${fnServer.baseUrl}/api/gemini/bedtime-story`, {
@@ -194,30 +208,38 @@ if (existsSync(compiledVoiceApiPath)) {
   const fnBedtime = synced.createBedtimeStoryHandler({ getClient: async () => null });
   const fnPic = synced.createPictureCheckHandler({ getClient: async () => null });
   callFnBedtime = async (body, ip) => {
-    const req = { body, headers: { 'x-forwarded-for': ip }, socket: { remoteAddress: '127.0.0.1' } };
+    const req = { body, ip, headers: {}, socket: { remoteAddress: ip } };
     const res = mockRes();
-    await fnBedtime(req, res);
+    await fnBedtime(req, res, {
+      verifyMember: async () => ({ ok: true, uid: `fn-user-${ip}`, householdCode: 'TEST-1234' })
+    });
     return { status: res.statusCode, body: res.body };
   };
   callFnPictureCheck = async (body, ip) => {
-    const req = { body, headers: { 'x-forwarded-for': ip }, socket: { remoteAddress: '127.0.0.1' } };
+    const req = { body, ip, headers: {}, socket: { remoteAddress: ip } };
     const res = mockRes();
-    await fnPic(req, res);
+    await fnPic(req, res, {
+      verifyMember: async () => ({ ok: true, uid: `fn-user-${ip}`, householdCode: 'TEST-1234' })
+    });
     return { status: res.statusCode, body: res.body };
   };
 }
 
 async function callExpressBedtime(body, ip) {
-  const req = { body, headers: { 'x-forwarded-for': ip }, socket: { remoteAddress: '127.0.0.1' } };
+  const req = { body, ip, headers: {}, socket: { remoteAddress: ip } };
   const res = mockRes();
-  await handleBedtimeStoryRequest(req, res);
+  await handleBedtimeStoryRequest(req, res, {
+    verifyMember: async () => ({ ok: true, uid: `exp-user-${ip}`, householdCode: 'TEST-1234' })
+  });
   return { status: res.statusCode, body: res.body };
 }
 
 async function callExpressPictureCheck(body, ip) {
-  const req = { body, headers: { 'x-forwarded-for': ip }, socket: { remoteAddress: '127.0.0.1' } };
+  const req = { body, ip, headers: {}, socket: { remoteAddress: ip } };
   const res = mockRes();
-  await handlePictureCheckRequest(req, res);
+  await handlePictureCheckRequest(req, res, {
+    verifyMember: async () => ({ ok: true, uid: `exp-user-${ip}`, householdCode: 'TEST-1234' })
+  });
   return { status: res.statusCode, body: res.body };
 }
 
@@ -360,6 +382,7 @@ try {
     assert.ok(out.chapterText.includes('Starlight Compass'));
   });
 } finally {
+  if (loadedVoiceApiApp) loadedVoiceApiApp.set('trust proxy', prevFnTrustProxy);
   if (fnServer) await fnServer.close();
   if (prevGeminiKey !== undefined) process.env.GEMINI_API_KEY = prevGeminiKey;
   if (prevViteKey !== undefined) process.env.VITE_GEMINI_API_KEY = prevViteKey;

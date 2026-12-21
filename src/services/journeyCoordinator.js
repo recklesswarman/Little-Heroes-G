@@ -97,7 +97,7 @@ export const JOURNEY_PHASES = [
     id: 'bedtime',
     index: 3,
     stepNumber: 4,
-    label: 'Bedtime Sanctuary',
+    label: 'Bedtime Stories',
     shortLabel: 'Bedtime',
     biomeId: 'crystal_summit',
     hoursLabel: '8 PM – 5 AM',
@@ -963,7 +963,7 @@ export function getDailyJourneySnapshot(storeOrState, options = {}) {
       kind: 'bedtime',
       title: 'Starlight Bedtime Storybook',
       description: `Wind down with ${activePet?.shortName || 'Rex'} and celebrate today's adventures in tonight's story.`,
-      ctaLabel: 'Open Bedtime Sanctuary',
+      ctaLabel: 'Open Bedtime Stories',
       rewardCoins: 25,
       mapStopDelta: 0,
       actionType: 'navigate',
@@ -1164,20 +1164,20 @@ export function renderDashboardJourneyMarkup(journey, hero) {
               <span class="px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider bg-[#00d2d3]/20 text-[#00d2d3] border border-[#00d2d3]/40">
                 Evening Wind-Down
               </span>
-              <span class="text-xs text-amber-300 font-bold">✨ Bedtime Sanctuary</span>
+              <span class="text-xs text-amber-300 font-bold">✨ Bedtime Stories</span>
             </div>
             <h3 class="font-headline text-sm font-black text-white mt-0.5">
               Ready for bedtime, ${escapeHtml(hero.name)}?
             </h3>
             <p class="text-[11px] text-slate-300">
-              Brush teeth, put on cozy pajamas, and embark on tonight's 4-chapter AI storybook!
+              Brush teeth, put on cozy pajamas, and enjoy tonight's 4-chapter bedtime story!
             </p>
           </div>
         </div>
 
         <button id="dashboard-goto-bedtime-btn" class="w-full sm:w-auto px-4 py-2.5 min-w-[44px] min-h-[44px] rounded-xl bg-linear-to-r from-[#00d2d3] to-primary-container text-surface-container-lowest font-headline font-black text-xs flex items-center justify-center gap-1.5 shadow-sm active:scale-95 transition-all shrink-0 cursor-pointer">
           ${renderIcon('auto_stories', { className: 'text-sm' })}
-          <span>Open Bedtime Sanctuary 🌙</span>
+          <span>Open Bedtime Stories 🌙</span>
         </button>
       </div>
       ` : ''}
@@ -1294,8 +1294,8 @@ export function renderDashboardAiSparkQuestsSection({
         <button id="dashboard-goto-bedtime-btn" class="w-full min-h-[56px] rounded-2xl p-4 flex items-center gap-3 bg-linear-to-r from-[#091e2b] to-[#0f2d40] border-2 border-[#00d2d3]/45 text-left active:scale-[0.99] transition-transform card-shadow cursor-pointer">
           <span class="w-12 h-12 rounded-2xl bg-slate-950 text-[#00d2d3] border-2 border-[#00d2d3] flex items-center justify-center text-2xl shrink-0">🌙</span>
           <span class="flex-1 min-w-0">
-            <span class="block font-headline text-sm font-black text-white">Bedtime Sanctuary</span>
-            <span class="block text-[11px] text-slate-300">Open tonight's 4-chapter AI storybook anytime</span>
+            <span class="block font-headline text-sm font-black text-white">Bedtime Stories</span>
+            <span class="block text-[11px] text-slate-300">Open tonight's 4-chapter bedtime story anytime</span>
           </span>
           ${renderIcon('auto_stories', { className: 'text-cyan-300' })}
         </button>` : ''}

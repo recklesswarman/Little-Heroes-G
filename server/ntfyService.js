@@ -9,7 +9,18 @@
 //   NTFY_OPS_TOPIC  operator alerts topic   (default little-heroes-ops; never falls back to NTFY_TOPIC)
 //   NTFY_OPS_TOKEN  optional access token for the ops topic (falls back to NTFY_TOKEN if unset)
 //   NTFY_ENABLED    set to "false" to turn alerts off
-import { isRateLimited, getRequestIp } from './requestRateLimit.js';
+//   NTFY_OPS_INGEST_TOKEN  optional server-to-server Bearer token (>=16 chars) that may publish
+//                   ops kinds only (e.g. the Cloudflare Worker's ALERT_API_URL quota alert).
+// Every other caller needs a Firebase ID token for a verified household member.
+import { timingSafeEqual } from 'node:crypto';
+import { isRateLimited, getVerifiedRateLimitKey } from './requestRateLimit.js';
+import { getMemberCheckAdminAuth, getMemberCheckAdminDb } from './adminFirestore.js';
+import {
+  extractBearerToken,
+  extractHouseholdCode,
+  logMemberAuthRejection,
+  verifyHouseholdMemberRequest
+} from './householdMemberAuth.js';
 import {
   DEFAULT_FAMILY_TOPIC,
   DEFAULT_OPS_TOPIC,
@@ -17,6 +28,7 @@ import {
   NTFY_EVENT_KINDS,
   buildNtfyRequest as buildSharedNtfyRequest,
   getNtfyEventChannel,
+  isOpsNtfyEvent,
   resolveNtfyTarget,
   sanitizeNtfyTopic
 } from '../src/services/ntfyEvents.js';
@@ -172,18 +184,85 @@ export async function sendNtfy(
   }
 }
 
-export async function handleNotifyRequest(req, res) {
-  const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
-  if (typeof body.kind !== 'string' || !NTFY_EVENT_KINDS.includes(body.kind)) {
-    return res.status(400).json({ ok: false, error: 'Unknown notification kind.' });
-  }
-  if (isRateLimited(`ntfy:${getRequestIp(req)}`, 20, 60_000)) {
-    return res.status(429).json({ ok: false, error: 'Too many notifications.' });
-  }
-  try {
-    const result = await sendNtfy(body.kind, body);
-    return res.status(200).json({ ok: true, ...result });
-  } catch {
-    return res.status(502).json({ ok: false, error: 'ntfy is unreachable.' });
-  }
+const MIN_OPS_INGEST_TOKEN_LEN = 16;
+
+function hasValidOpsIngestToken(token, env = process.env) {
+  const expected = String(env?.NTFY_OPS_INGEST_TOKEN || '').trim();
+  if (!token || expected.length < MIN_OPS_INGEST_TOKEN_LEN) return false;
+  const a = Buffer.from(String(token));
+  const b = Buffer.from(expected);
+  return a.length === b.length && timingSafeEqual(a, b);
 }
+
+export function createNotifyHandler({
+  env = process.env,
+  send = sendNtfy,
+  getAdminAuthImpl = getMemberCheckAdminAuth,
+  getAdminDbImpl = getMemberCheckAdminDb,
+  verifyIdTokenImpl = null,
+  authorizeMember = null,
+  rateLimitImpl = isRateLimited
+} = {}) {
+  return async function handleNotifyRequest(req, res) {
+    res.setHeader?.('Cache-Control', 'no-store');
+    const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
+
+    let authResult;
+    if (typeof authorizeMember === 'function') {
+      authResult = await authorizeMember(req, extractHouseholdCode(req));
+    } else {
+      const token = extractBearerToken(req);
+      if (!token) {
+        logMemberAuthRejection(req, 401, 'missing_token', 'ntfy_auth');
+        return res.status(401).json({ ok: false, error: 'Authentication required' });
+      }
+      if (hasValidOpsIngestToken(token, env)) {
+        authResult = { ok: true, uid: 'operator:ingest', opsOnly: true };
+      } else {
+        authResult = await verifyHouseholdMemberRequest(req, extractHouseholdCode(req), {
+          env,
+          getAdminAuthImpl,
+          getAdminDbImpl,
+          verifyIdTokenImpl,
+          eventPrefix: 'ntfy_auth',
+          serviceName: 'Notifications'
+        });
+      }
+    }
+
+    if (!authResult?.ok) {
+      return res.status(authResult?.status || 401).json({
+        ok: false,
+        error: authResult?.error || 'Authentication required'
+      });
+    }
+
+    if (typeof body.kind !== 'string' || !NTFY_EVENT_KINDS.includes(body.kind)) {
+      return res.status(400).json({ ok: false, error: 'Unknown notification kind.' });
+    }
+
+    // Ops kinds stay open to verified household members: devices raise the whitelisted
+    // firestore_quota_cooldown / firestore_size_warning / firebase_storage_fallback alerts
+    // (sendThrottledOpsAlert), the message text is built server-side, and sendNtfy
+    // deduplicates ops alerts per kind. The server-side ingest token is ops-only.
+    const isOps = isOpsNtfyEvent(body.kind);
+    if (authResult.opsOnly && !isOps) {
+      logMemberAuthRejection(req, 403, 'ops_token_family_kind_forbidden', 'ntfy_auth');
+      return res.status(403).json({ ok: false, error: 'Operator ingest token may only publish operational alerts.' });
+    }
+
+    const rateKey = getVerifiedRateLimitKey('ntfy', { uid: authResult.uid, req });
+    if (rateLimitImpl(rateKey, 20, 60_000)) {
+      return res.status(429).json({ ok: false, error: 'Too many notifications.' });
+    }
+
+    try {
+      const result = await send(body.kind, body);
+      return res.status(200).json({ ok: true, ...result });
+    } catch {
+      return res.status(502).json({ ok: false, error: 'ntfy is unreachable.' });
+    }
+  };
+}
+
+export const handleNotifyRequest = createNotifyHandler();
