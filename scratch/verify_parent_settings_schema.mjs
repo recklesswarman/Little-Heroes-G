@@ -48,12 +48,12 @@ await check('getParentSetting falls back to the one default for missing or bad v
   expect(store.getParentSetting('bedtimeHour') === 20, 'bedtime default');
   expect(store.getParentSetting('maxDailyTurns') === 30, 'turns default');
   expect(store.getParentSetting('battleVideoEnabled') === true, 'battleVideoEnabled default');
-  expect(store.getParentSetting('battleVideoIntroDelaySec') === 0, 'battleVideoIntroDelaySec default');
+  expect(store.getParentSetting('battleVideoIntroDelaySec') === 15, 'battleVideoIntroDelaySec default');
   expect(JSON.stringify(store.getParentSetting('focusAreas')) === '["brushing_teeth","cleaning_toys"]', 'focus default');
   ps.tone = 'grumpy';
   expect(store.getParentSetting('tone') === 'energetic', 'bad tone not replaced by the default');
   ps.battleVideoIntroDelaySec = 99;
-  expect(store.getParentSetting('battleVideoIntroDelaySec') === 0, 'out-of-range battleVideoIntroDelaySec not replaced by default');
+  expect(store.getParentSetting('battleVideoIntroDelaySec') === 15, 'out-of-range battleVideoIntroDelaySec not replaced by default');
   ps.focusAreas = ['drinking_water', 'retired_tag'];
   expect(JSON.stringify(store.getParentSetting('focusAreas')) === '["drinking_water"]', 'unknown tags not dropped');
   ps.companionEnabled = 'yes'; // older "anything but false is on"
