@@ -226,11 +226,13 @@ await test('/readyz returns 503 when Rex relay fails or Pi relay times out', asy
         return Promise.resolve({ ok: false, status: 503 });
       }
       return new Promise((_, reject) => {
+        const keepAlive = setInterval(() => {}, 50);
         init.signal.addEventListener('abort', () => {
+          clearInterval(keepAlive);
           const e = new Error('Aborted');
           e.name = 'AbortError';
           reject(e);
-        });
+        }, { once: true });
       });
     }
   });
