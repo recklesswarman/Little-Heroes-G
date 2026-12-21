@@ -8,9 +8,11 @@ import { renderFormField } from '../utils/formFieldHelpers.js';
 import { netGuardRequest } from '../services/netGuardClient.js';
 import { formatTime, REASON_TEXT, MAX_TABLETS, DEFAULT_MORNING } from '../../shared/netGuard.js';
 import { renderIcon } from '../utils/icon.js';
+import { renderAsyncErrorBanner, createRetryableCache } from '../utils/parentPortalAsyncHelpers.js';
 
 const STALE_MS = 30 * 1000;
-let view = { loading: false, loadedAt: 0, data: null, busy: '', message: '', error: '' };
+const statusCache = createRetryableCache({ staleMs: STALE_MS, retryMs: STALE_MS });
+let view = { loading: false, loadedAt: 0, data: null, busy: '', message: '', error: false, confirmRemoveAll: false };
 
 function heroes() {
   return store.getState?.().heroes || [];
@@ -141,7 +143,14 @@ export function renderTabletInternetCard() {
   if (!data) {
     body = `<p class="text-xs text-on-surface-variant font-bold">${view.loading ? 'Checking your Family Internet Filter...' : ''}</p>`;
   } else if (!data.configured) {
-    body = `<p class="text-xs text-amber-400 font-bold">${escapeHtml(data.error || 'This needs the Family Internet Filter on your home network. Is your home hub online?')}</p>`;
+    body = renderAsyncErrorBanner({
+      id: 'netguard-status-error',
+      title: 'Family Internet Filter unavailable',
+      message: data.error || 'This needs the Family Internet Filter on your home network. Is your home hub online?',
+      retryButtonId: 'netguard-retry-btn',
+      retryLabel: view.loading ? 'Checking...' : 'Retry',
+      retryDisabled: view.loading
+    });
   } else {
     const dnsIp = typeof data.dnsServerIp === 'string' ? data.dnsServerIp.trim() : '';
     const dnsStepHtml = dnsIp
@@ -154,7 +163,7 @@ export function renderTabletInternetCard() {
       ${settingsForm(data.settings || {})}
       <div class="flex justify-end"><button id="netguard-save-btn" class="bg-secondary text-on-secondary font-headline text-xs font-black px-5 py-2.5 rounded-xl chunky-btn-sm active:scale-95 ${view.busy ? 'opacity-60' : ''}" ${view.busy ? 'disabled' : ''}>Save tablet settings</button></div>
       ${addTabletForm(data)}
-      <details class="text-xs text-on-surface-variant font-bold">
+      <details class="text-xs text-on-surface-variant font-bold"${view.confirmRemoveAll ? ' open' : ''}>
         <summary class="cursor-pointer text-inverse-surface">Set up a tablet (once, on each tablet)</summary>
         <ol class="list-decimal ml-5 mt-2 flex flex-col gap-1">
           <li>Settings › Network &amp; internet › Private DNS: <strong>Off</strong>.</li>
@@ -163,7 +172,19 @@ export function renderTabletInternetCard() {
           <li>Open the Little Heroes app on the tablet, tap "Refresh devices" here and add it.</li>
         </ol>
         <p class="mt-2">Apps that are already playing can keep going for a few minutes after the internet goes off. Phone data or another Wi-Fi gets around this, so it only works on home Wi-Fi.</p>
-        <button id="netguard-remove-all-btn" class="mt-2 text-red-300 font-headline text-[11px] font-black">Remove all tablet rules from the Family Internet Filter</button>
+        ${
+          view.confirmRemoveAll
+            ? `<div id="netguard-remove-all-confirm-panel" class="mt-3 rounded-2xl border border-rose-500/35 bg-rose-500/10 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3" role="alert">
+                <div class="text-xs text-rose-200 font-bold">
+                  Remove all tablet rules from the Family Internet Filter? Kids' tablets will no longer be filtered or paused at bedtime.
+                </div>
+                <div class="flex flex-wrap items-center gap-2 shrink-0">
+                  <button id="netguard-remove-all-confirm-btn" type="button" class="min-h-[44px] px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-headline text-xs font-black active:scale-95 cursor-pointer ${view.busy ? 'opacity-60 cursor-not-allowed' : ''}" ${view.busy ? 'disabled' : ''}>Yes, remove all rules</button>
+                  <button id="netguard-remove-all-cancel-btn" type="button" class="min-h-[44px] px-4 py-2 rounded-xl bg-surface-container-high hover:bg-surface-bright text-inverse-surface border border-surface-container-highest font-headline text-xs font-black active:scale-95 cursor-pointer">Cancel</button>
+                </div>
+              </div>`
+            : `<button id="netguard-remove-all-btn" type="button" class="mt-2 min-h-[44px] px-3 py-2 rounded-xl border border-red-400/30 hover:bg-red-500/10 text-red-300 font-headline text-[11px] font-black cursor-pointer">Remove all tablet rules from the Family Internet Filter</button>`
+        }
       </details>`;
   }
   return `
@@ -173,7 +194,7 @@ export function renderTabletInternetCard() {
         <p class="text-xs text-on-surface-variant font-bold">Managed by your Family Internet Filter. YouTube Restricted Mode and SafeSearch stay on all day. Internet turns off when the Bedtime Sanctuary opens in the evening, or at the Bedtime Curfew at the latest. The Little Heroes app keeps working.</p>
       </div>
       ${body}
-      ${view.message ? `<p class="text-xs font-bold ${view.error ? 'text-red-400' : 'text-emerald-400'}" role="status">${escapeHtml(view.message)}</p>` : ''}
+      ${view.message ? `<p id="netguard-action-message" class="text-xs font-bold ${view.error ? 'text-red-400' : 'text-emerald-400'}" role="${view.error ? 'alert' : 'status'}">${escapeHtml(view.message)}</p>` : ''}
     </div>`;
 }
 
@@ -210,9 +231,17 @@ function handleParentAuthExpired(data) {
 async function run(action, payload, { busy = 'all', message = '' } = {}) {
   view.busy = busy;
   view.message = '';
+  view.error = false;
+  view.confirmRemoveAll = false;
   store.notify?.();
-  const data = await netGuardRequest(action, payload);
-  view.busy = '';
+  let data;
+  try {
+    data = await netGuardRequest(action, payload);
+  } catch (err) {
+    data = { ok: false, error: err?.message || 'Could not reach the Family Internet Filter.' };
+  } finally {
+    view.busy = '';
+  }
   if (handleParentAuthExpired(data)) {
     store.notify?.();
     return data;
@@ -220,26 +249,46 @@ async function run(action, payload, { busy = 'all', message = '' } = {}) {
   if (data && (data.configured !== undefined || data.tablets)) {
     const devices = data.devices || view.data?.devices;
     view.data = { ...data, devices };
-    view.loadedAt = Date.now();
+    if (data.configured !== false && !data.error) {
+      const entry = statusCache.recordSuccess('status', view.data);
+      view.loadedAt = entry.loadedAt;
+    }
   }
   view.error = Boolean(data?.error || data?.ok === false);
-  view.message = view.error ? '' : message;
+  view.message = view.error
+    ? (typeof data?.error === 'string' && data.error.trim()
+        ? data.error.trim()
+        : 'Could not update tablet internet settings. Please try again.')
+    : message;
   store.notify?.();
   return data;
 }
 
 async function load(force = false) {
-  if (view.loading || (!force && Date.now() - view.loadedAt < STALE_MS)) return;
+  if (view.loading || !statusCache.shouldFetch('status', { force })) return;
   view.loading = true;
+  statusCache.begin('status');
   store.notify?.();
-  const data = await netGuardRequest('status', { includeDevices: true });
-  view.loading = false;
+  let data;
+  try {
+    data = await netGuardRequest('status', { includeDevices: true });
+  } catch (err) {
+    data = { configured: false, error: err?.message || 'The family Pi did not answer' };
+  } finally {
+    view.loading = false;
+    statusCache.end('status');
+  }
   if (handleParentAuthExpired(data)) {
     store.notify?.();
     return;
   }
   view.data = data;
-  view.loadedAt = Date.now();
+  if (data?.configured) {
+    const entry = statusCache.recordSuccess('status', data);
+    view.loadedAt = entry.loadedAt;
+  } else {
+    statusCache.recordFailure('status', data?.error || 'Family Internet Filter unavailable');
+  }
   store.notify?.();
   // Keep each tablet's bedtime in step with its kid's Bedtime Curfew.
   if (data?.configured && (data.tablets || []).some((t) => t.offAt !== curfewFor(t.heroId))) {
@@ -273,6 +322,7 @@ export function bindTabletInternetCard() {
   document.getElementById('netguard-save-btn')?.addEventListener('click', () => {
     run('save', { settings: currentSettings(), tablets: currentTablets() }, { message: 'Saved. The Family Internet Filter is updated.' });
   });
+  document.getElementById('netguard-retry-btn')?.addEventListener('click', () => load(true));
   document.getElementById('netguard-refresh-btn')?.addEventListener('click', () => load(true));
   document.getElementById('netguard-add-btn')?.addEventListener('click', () => {
     const typed = document.getElementById('netguard-add-client')?.value.trim();
@@ -290,6 +340,15 @@ export function bindTabletInternetCard() {
     run('save', { settings: currentSettings(), tablets: [...currentTablets(), tablet] }, { message: `${name} added. YouTube Restricted Mode and SafeSearch are on for it now.` });
   });
   document.getElementById('netguard-remove-all-btn')?.addEventListener('click', () => {
+    view.confirmRemoveAll = true;
+    store.notify?.();
+  });
+  document.getElementById('netguard-remove-all-cancel-btn')?.addEventListener('click', () => {
+    view.confirmRemoveAll = false;
+    store.notify?.();
+  });
+  document.getElementById('netguard-remove-all-confirm-btn')?.addEventListener('click', () => {
+    view.confirmRemoveAll = false;
     run('remove-all', {}, { message: 'All tablet rules were removed from the Family Internet Filter.' });
   });
 }
@@ -305,6 +364,18 @@ export function _handleParentAuthExpiredForTests(data) {
 }
 
 /** Tests only. */
+export function _getTabletInternetViewForTest() {
+  return { ...view };
+}
+
+/** Tests only. */
 export function _resetTabletInternetCard(data = null) {
-  view = { loading: false, loadedAt: data ? Date.now() : 0, data, busy: '', message: '', error: '' };
+  statusCache.clearAll();
+  let loadedAt = 0;
+  if (data?.configured) {
+    loadedAt = statusCache.recordSuccess('status', data).loadedAt;
+  } else if (data) {
+    statusCache.recordFailure('status', data.error || 'Family Internet Filter unavailable');
+  }
+  view = { loading: false, loadedAt, data, busy: '', message: '', error: false, confirmRemoveAll: false };
 }
