@@ -1,13 +1,15 @@
 #!/usr/bin/env node
-// Static lint check (run by `npm run lint`, so CI runs it) over src/services/ that flags:
+// Static lint check (run by `npm run lint`, so CI runs it) over all production
+// JS, MJS, and TS paths (src/, server/, server.js, cloudflare-worker/,
+// functions-ledger/src/, functions/src/) that flags:
 //  - empty `catch` blocks, including comment-only ones,
 //  - silent `.catch(() => {})` / `.catch(function() {})` calls,
 //  - `ignoreExpectedError(...)` calls whose reason is not a specific string literal
 //    (a variable, a template, or a generic "<module>_fallback" label says nothing about
 //    WHY the failure is expected, which would make the rule a rename instead of a review).
-// Use `reportError(err, { service, op })` for real failures or
-// `ignoreExpectedError('why this failure is expected', err)` from
-// src/services/telemetryService.js for benign browser fallbacks.
+// Use `reportError(err, { service, op })` (client), `logger.warn(...)` (server),
+// `logEvent('warn', ...)` (worker) for real failures, or
+// `ignoreExpectedError('why this failure is expected', err)` for benign expected fallbacks.
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -15,7 +17,19 @@ import { fileURLToPath } from 'node:url';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-const defaultServicesDir = path.resolve(__dirname, '../src/services');
+const repoRoot = path.resolve(__dirname, '..');
+
+export const DEFAULT_SCAN_TARGETS = Object.freeze([
+  path.resolve(repoRoot, 'src'),
+  path.resolve(repoRoot, 'server'),
+  path.resolve(repoRoot, 'server.js'),
+  path.resolve(repoRoot, 'cloudflare-worker'),
+  path.resolve(repoRoot, 'functions-ledger/src'),
+  path.resolve(repoRoot, 'functions/src')
+]);
+
+const SCANNED_EXT_RE = /\.(?:m?js|ts)$/;
+const IGNORED_DIRS = new Set(['node_modules', 'dist', 'lib', '.wrangler']);
 
 const IGNORE_CALL_RE = /\bignoreExpectedError\s*\(\s*('(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*"|[^,)]*)/g;
 const GENERIC_REASON_RE = /^[A-Za-z0-9]+_fallback$/i;
@@ -102,23 +116,41 @@ function stripCommentsPreservingLines(source) {
   return out.join('');
 }
 
-function walkJsFiles(dir) {
+function walkSourceFiles(targetPath) {
   const results = [];
-  if (!fs.existsSync(dir)) return results;
-  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-    const full = path.join(dir, entry.name);
+  if (!fs.existsSync(targetPath)) return results;
+  const stat = fs.statSync(targetPath);
+  if (stat.isFile()) {
+    if (SCANNED_EXT_RE.test(targetPath)) results.push(targetPath);
+    return results;
+  }
+  if (!stat.isDirectory()) return results;
+  for (const entry of fs.readdirSync(targetPath, { withFileTypes: true })) {
     if (entry.isDirectory()) {
-      results.push(...walkJsFiles(full));
-    } else if (entry.isFile() && (entry.name.endsWith('.js') || entry.name.endsWith('.mjs'))) {
-      results.push(full);
+      if (IGNORED_DIRS.has(entry.name)) continue;
+      results.push(...walkSourceFiles(path.join(targetPath, entry.name)));
+    } else if (entry.isFile() && SCANNED_EXT_RE.test(entry.name)) {
+      results.push(path.join(targetPath, entry.name));
     }
   }
   return results.sort();
 }
 
-export function scanSilentCatches(targetDir = defaultServicesDir) {
+export function scanSilentCatches(targets = DEFAULT_SCAN_TARGETS) {
+  const targetList = Array.isArray(targets) ? targets : [targets];
   const violations = [];
-  const files = walkJsFiles(targetDir);
+  const seen = new Set();
+  const files = [];
+  for (const target of targetList) {
+    for (const filePath of walkSourceFiles(target)) {
+      const resolved = path.resolve(filePath);
+      if (seen.has(resolved)) continue;
+      seen.add(resolved);
+      files.push(resolved);
+    }
+  }
+  files.sort();
+
   for (const filePath of files) {
     const source = fs.readFileSync(filePath, 'utf8');
     const stripped = stripCommentsPreservingLines(source);
@@ -149,15 +181,17 @@ export function scanSilentCatches(targetDir = defaultServicesDir) {
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === __filename) {
-  const targetDir = process.argv[2] ? path.resolve(process.argv[2]) : defaultServicesDir;
-  const violations = scanSilentCatches(targetDir);
+  const cliArgs = process.argv.slice(2);
+  const targets = cliArgs.length > 0 ? cliArgs.map((arg) => path.resolve(arg)) : DEFAULT_SCAN_TARGETS;
+  const targetLabel = targets.map((t) => path.relative(process.cwd(), t) || '.').join(', ');
+  const violations = scanSilentCatches(targets);
   if (violations.length > 0) {
-    console.error(`❌ Found ${violations.length} silent catch violation(s) in ${path.relative(process.cwd(), targetDir)}:`);
+    console.error(`❌ Found ${violations.length} silent catch violation(s) in ${targetLabel}:`);
     for (const v of violations) {
       console.error(`  - ${v.file}:${v.line}: ${v.snippet}`);
     }
-    console.error('\nReplace silent catches with reportError(err, { service, op }) or ignoreExpectedError(\'why this failure is expected\', err) from src/services/telemetryService.js.');
+    console.error('\nReplace silent catches with reportError(err, { service, op }) (client), logger.warn(...) (server), logEvent("warn", ...) (worker), or ignoreExpectedError(\'why this failure is expected\', err).');
     process.exit(1);
   }
-  console.log(`✅ Zero silent catches found in ${path.relative(process.cwd(), targetDir)}.`);
+  console.log(`✅ Zero silent catches found in ${targetLabel}.`);
 }

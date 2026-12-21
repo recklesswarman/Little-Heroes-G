@@ -2,6 +2,7 @@ import { Sound } from '../audio/sfx.js';
 import { walletService } from '../services/walletService.js';
 import { ledgerClient } from '../services/ledgerClient.js';
 import { generateHouseholdCode } from '../utils/householdHeuristics.js';
+import { ignoreExpectedError } from '../services/telemetryService.js';
 
 /**
  * Shared async household provisioning helper used by both onboarding (`initNewHousehold`)
@@ -78,7 +79,9 @@ export async function provisionHousehold(store, {
     let timeZone = 'America/New_York';
     try {
       timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || timeZone;
-    } catch { /* ignore */ }
+    } catch (err) {
+      ignoreExpectedError('Intl timezone lookup unavailable; using America/New_York default', err);
+    }
     const deviceId = store.syncService?.getDeviceId
       ? store.syncService.getDeviceId()
       : (typeof localStorage !== 'undefined' ? localStorage.getItem('stitch_device_id') : null) || 'client';
