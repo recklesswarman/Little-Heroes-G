@@ -9,7 +9,7 @@ import { computeMd5 } from '../src/utils/md5.js';
 import { extractSceneMoment, buildDetailedPrompt } from '../shared/storyEngine/scenes.js';
 import { DEFAULT_HERO_LOOK_DETAILED } from '../shared/storyEngine/avatarLook.js';
 import { isRateLimited, getRequestIp } from './geminiService.js';
-import { logger as defaultLogger } from './logger.js';
+import { logger as defaultLogger, ignoreExpectedError } from './logger.js';
 import { tracedFetch } from './tracedFetch.js';
 
 // Each picture spends the family's Cloudflare/Gemini allowance, so cap callers per IP
@@ -66,8 +66,8 @@ function recordImageOutcome(logTarget, { outcome, provider, latencyMs, fallbackU
     } else {
       defaultLogger.info('Image generation outcome', fields);
     }
-  } catch {
-    // Telemetry must never disrupt image responses.
+  } catch (err) {
+    ignoreExpectedError('best-effort image outcome telemetry must not disrupt responses', err);
   }
 }
 
@@ -244,8 +244,8 @@ export function createStoryIllustrationHandler({ fetchImpl = null, env = process
               });
             }
           }
-        } catch {
-          // Error and timeout details are logged by tracedFetch; fall through to SVG storybook fallback.
+        } catch (err) {
+          ignoreExpectedError('tracedFetch already logged image generation error; falling back to SVG', err);
         }
       }
 

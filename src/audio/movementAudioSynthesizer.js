@@ -3,6 +3,8 @@
 // Zero external mp3 dependencies - 100% offline & instantaneous
 // -------------------------------------------------------------
 
+import { ignoreExpectedError } from '../services/telemetryService.js';
+
 class MovementAudioSynthesizer {
   constructor() {
     this.audioCtx = null;
@@ -208,7 +210,9 @@ class MovementAudioSynthesizer {
       gain.connect(this.masterGain);
       osc.start(startTime);
       osc.stop(startTime + duration);
-    } catch { /* ignore */ }
+    } catch (e) {
+      ignoreExpectedError('Web Audio movement synth skipped when AudioContext unavailable', e);
+    }
   }
 
   _playSynthBass(freq, startTime, duration) {
@@ -233,7 +237,9 @@ class MovementAudioSynthesizer {
 
       osc.start(startTime);
       osc.stop(startTime + duration);
-    } catch { /* ignore */ }
+    } catch (e) {
+      ignoreExpectedError('Web Audio movement synth skipped when AudioContext unavailable', e);
+    }
   }
 
   _playMarimba(freq, startTime) {
@@ -250,7 +256,9 @@ class MovementAudioSynthesizer {
       gain.connect(this.masterGain);
       osc.start(startTime);
       osc.stop(startTime + 0.35);
-    } catch { /* ignore */ }
+    } catch (e) {
+      ignoreExpectedError('Web Audio kick oscillator skipped when AudioContext unavailable', e);
+    }
   }
 
   _playKick(startTime) {
@@ -268,7 +276,9 @@ class MovementAudioSynthesizer {
       gain.connect(this.masterGain);
       osc.start(startTime);
       osc.stop(startTime + 0.15);
-    } catch { /* ignore */ }
+    } catch (e) {
+      ignoreExpectedError('Web Audio percussion oscillator skipped when AudioContext unavailable', e);
+    }
   }
 
   _playSnare(startTime) {
@@ -295,7 +305,9 @@ class MovementAudioSynthesizer {
       gain.connect(this.masterGain);
 
       noise.start(startTime);
-    } catch { /* ignore */ }
+    } catch (e) {
+      ignoreExpectedError('Web Audio movement synth skipped when AudioContext unavailable', e);
+    }
   }
 
   _playHiHat(startTime, duration = 0.05) {
@@ -321,7 +333,9 @@ class MovementAudioSynthesizer {
       filter.connect(gain);
       gain.connect(this.masterGain);
       noise.start(startTime);
-    } catch { /* ignore */ }
+    } catch (e) {
+      ignoreExpectedError('Web Audio hi-hat noise skipped when AudioContext unavailable', e);
+    }
   }
 
   _playWoodblock(startTime) {

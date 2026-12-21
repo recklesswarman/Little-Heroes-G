@@ -272,7 +272,7 @@ await test('Terraform monitoring IaC defines uptime checks, SLOs, log alerts, bi
     assert.ok(fs.existsSync(path.join(tfDir, file)), `missing ${file}`);
   }
   const uptimeTf = fs.readFileSync(path.join(tfDir, 'uptime.tf'), 'utf8');
-  assert.ok(uptimeTf.includes('"/healthz"'), 'uptime check for /healthz');
+  assert.ok(uptimeTf.includes('"/api/health/live"'), 'uptime check for App Hosting liveness /api/health/live');
   assert.ok(uptimeTf.includes('"/api/health/streams"'), 'uptime check for /api/health/streams');
   assert.ok(uptimeTf.includes('"/health"'), 'uptime check for Cloudflare Worker /health');
 

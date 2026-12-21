@@ -808,7 +808,7 @@ function ensureViewDataListeners(activeView) {
   if (!activeView || activeView === 'dashboard') return;
   import('./services/domainSyncService.js')
     .then(({ ensureViewDataListeners: ensure }) => ensure?.(activeView))
-    .catch(() => {});
+    .catch((err) => reportError(err, { service: 'main', op: 'ensureViewDataListeners' }));
 }
 
 const BOOT_COALESCE_DELAY_MS = 200;
@@ -849,7 +849,9 @@ function applyReadingFontMode() {
     const on = Boolean(store.getState().selectedHero?.readingFont);
     document.documentElement?.classList?.toggle('reading-font-mode', on);
     if (on) ensureAtkinsonHyperlegible();
-  } catch { /* ignore */ }
+  } catch (err) {
+    ignoreExpectedError('documentElement or reading font toggle unavailable in non-DOM env', err);
+  }
 }
 
 function flushStateUpdate() {
@@ -870,8 +872,8 @@ function flushStateUpdate() {
     if (activeTransition && typeof activeTransition.skipTransition === 'function') {
       try {
         activeTransition.skipTransition();
-      } catch {
-        // Ignore skip errors
+      } catch (err) {
+        ignoreExpectedError('view transition already finished or skipped', err);
       }
     }
 
@@ -898,14 +900,14 @@ function flushStateUpdate() {
           flushDeferredRouteFocus();
         }
         if (transition.ready) {
-          transition.ready.catch(() => {
-            // Handled: Transition was skipped or aborted
+          transition.ready.catch((err) => {
+            ignoreExpectedError('view transition ready rejected when skipped or aborted', err);
           });
         }
         if (transition.finished) {
           transition.finished
-            .catch(() => {
-              // Handled: Transition was skipped or superseded by a newer transition
+            .catch((err) => {
+              ignoreExpectedError('view transition finished rejected when superseded', err);
             })
             .finally(() => {
               if (activeTransition === transition) {
@@ -915,8 +917,8 @@ function flushStateUpdate() {
         }
       }
       return;
-    } catch {
-      // Fallback to direct render if startViewTransition throws
+    } catch (err) {
+      ignoreExpectedError('startViewTransition unsupported or aborted; using direct render', err);
     }
   }
 
@@ -1060,7 +1062,9 @@ setFallbackEscapeHandler(() => {
         geminiLiveService.disconnect();
       }
       rexEngine.stop();
-    }).catch(() => {});
+    }).catch((err) => {
+      reportError(err, { service: 'main', op: 'visibilityStopLiveSession' });
+    });
   }
 });
 initModalDialogA11y();
@@ -1122,7 +1126,9 @@ Promise.all([
   import('./services/rewardAnimationService.js').then(({ initRewardAnimations }) => initRewardAnimations()),
   import('./services/parentNotifyService.js').then(({ initParentNotifications }) => initParentNotifications()),
   import('./services/rumService.js').then(({ initRum }) => initRum())
-]).catch(() => {});
+]).catch((err) => {
+  reportError(err, { service: 'main', op: 'initDeferredServices' });
+});
 
 // Flush any coalesced localStorage write immediately on tab backgrounding/unload,
 // even if Stage-2 cloudBootstrap has not finished loading yet or the device is offline.
@@ -1165,7 +1171,9 @@ function resolveOnboardingStepFromUrl() {
   let rawHash = (window.location.hash || '').toLowerCase();
   try {
     rawHash = decodeURIComponent(rawHash);
-  } catch { /* ignore */ }
+  } catch (err) {
+    ignoreExpectedError('malformed URI component in location hash', err);
+  }
   rawHash = rawHash.replace(/^#+/, '').replace(/^\/+/, '');
   const hash = rawHash.split('?')[0].split('&')[0].split('#')[0].replace(/\/+$/, '');
   if (hash === 'onboarding/auth') return 'auth';

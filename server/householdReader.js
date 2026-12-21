@@ -8,6 +8,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { getAdminDb } from './adminFirestore.js';
+import { logger } from './logger.js';
 import { dayKey, DEFAULT_TIME_ZONE } from '../shared/familyInsights.js';
 import { tracedFetch } from './tracedFetch.js';
 
@@ -56,7 +57,14 @@ export function startOfLocalDayMs(ms, timeZone = DEFAULT_TIME_ZONE) {
     if (Number.isFinite(asUtc)) {
       return utcMidnight - (asUtc - utcMidnight);
     }
-  } catch { /* ignore */ }
+  } catch (err) {
+    logger.warn('Failed to resolve timezone offset; falling back to UTC midnight', {
+      event: 'household_reader_tz_fallback',
+      service: 'householdReader',
+      op: 'dayStartMs',
+      error: err
+    });
+  }
   return utcMidnight;
 }
 
@@ -66,7 +74,14 @@ export function readFirebaseConfig(env = process.env) {
   let file = {};
   try {
     file = JSON.parse(readFileSync(path.join(here, '../firebase-applet-config.json'), 'utf8'));
-  } catch { /* ignore */ }
+  } catch (err) {
+    logger.warn('Failed to read firebase-applet-config.json; using env/defaults', {
+      event: 'household_reader_config_fallback',
+      service: 'householdReader',
+      op: 'readFirebaseConfig',
+      error: err
+    });
+  }
   return {
     projectId: env.VITE_FIREBASE_PROJECT_ID || file.projectId || 'little-heroes-quest-8842',
     apiKey: env.VITE_FIREBASE_API_KEY || file.apiKey || '',
@@ -186,8 +201,13 @@ async function fetchHouseholdRest(code, { config = readFirebaseConfig(), fetchIm
         const summaryData = decodeFields((await sumRes.json())?.fields || {});
         return mergeWalletSummaryIntoState(state, summaryData);
       }
-    } catch {
-      // Non-fatal fallback to household doc fields
+    } catch (err) {
+      logger.warn('Failed to fetch authoritative walletSummary; falling back to household doc fields', {
+        event: 'household_reader_wallet_summary_failed',
+        service: 'householdReader',
+        op: 'fetchWalletSummary',
+        error: err
+      });
     }
   }
   return state;

@@ -16,6 +16,7 @@ import {
   ledgerClientFacade as ledgerClient,
   attachLedgerBridge
 } from '../services/ledgerFacade.js';
+import { reportError, ignoreExpectedError } from '../services/telemetryService.js';
 import { CURRENCIES } from '../../shared/ledger/currencies.js';
 import { activityTxnId, getTaskAliasGroup } from '../../shared/ledger/ids.js';
 import { mergeCustomPets, buildPetList, findCustomPet, resolvePet, isKnownPetId } from './customPets.js';
@@ -120,7 +121,9 @@ function recordJourneyCompletion(storeInstance, event) {
         storeInstance.notify();
       }
     })
-    .catch(() => {});
+    .catch((err) => {
+      reportError(err, { service: 'store', op: 'recordJourneyCompletion' });
+    });
   return null;
 }
 
@@ -500,7 +503,9 @@ function triggerInteractiveCelebration(...args) {
       _celebrationOverlayMod = mod;
       mod.triggerInteractiveCelebration(...args);
     })
-    .catch(() => {});
+    .catch((err) => {
+      reportError(err, { service: 'store', op: 'loadCelebrationOverlay' });
+    });
 }
 function closeInteractiveCelebration() {
   _celebrationOverlayMod?.closeInteractiveCelebration();
@@ -1295,7 +1300,9 @@ class Store {
     if (typeof localStorage !== 'undefined') {
       try {
         localStorage.removeItem('gemini_api_key');
-      } catch { /* ignore */ }
+      } catch (err) {
+        ignoreExpectedError('localStorage unavailable in private mode when clearing legacy key', err);
+      }
     }
     this.state = this.loadState();
     if (this.state?.liveRex?.geminiApiKey) {
@@ -1912,8 +1919,8 @@ class Store {
               persistentCode = usableHouseholdCode(session?.householdCode) || null;
             }
           }
-        } catch {
-          // Ignore parse error
+        } catch (err) {
+          reportError(err, { service: 'store', op: 'parsePersistentLinkSession' });
         }
 
         // A stored retired shared code means "no household": drop it so nothing
@@ -2668,7 +2675,9 @@ class Store {
             configurable: true
           });
         }
-      } catch { /* ignore */ }
+      } catch (err) {
+        ignoreExpectedError('hero mirror property skipped on frozen or non-configurable state object', err);
+      }
     });
     HERO_MIRROR_NON_ENUMERABLE_KEYS.forEach((prop) => {
       try {
@@ -2712,8 +2721,8 @@ class Store {
             }
           });
         }
-      } catch {
-        // Safe fallback if stateObj is frozen
+      } catch (err) {
+        ignoreExpectedError('hero non-enumerable mirror skipped on frozen state object', err);
       }
     });
   }
@@ -3129,7 +3138,9 @@ class Store {
         activeView: this.state?.activeView || 'dashboard',
         selectedAdventureGameId: this.state?.selectedAdventureGameId ?? null
       }));
-    } catch { /* ignore */ }
+    } catch (e) {
+      ignoreExpectedError('localStorage unavailable in private mode when persisting view state', e);
+    }
   }
 
   _applyPersistedViewState(targetState) {
@@ -3145,7 +3156,9 @@ class Store {
       if ('selectedAdventureGameId' in viewState) {
         targetState.selectedAdventureGameId = viewState.selectedAdventureGameId;
       }
-    } catch { /* ignore */ }
+    } catch (e) {
+      ignoreExpectedError('localStorage unavailable or malformed persisted view state', e);
+    }
   }
 
   _normalizeBedtimeSanctuarySession(raw = null) {
@@ -3551,7 +3564,9 @@ class Store {
           window.history.pushState({ view: canonicalView }, '', targetUrl);
         }
       }
-    } catch { /* ignore */ }
+    } catch (err) {
+      ignoreExpectedError('history.pushState blocked in opaque origin or sandboxed frame', err);
+    }
   }
 
   navigate(viewName, params = {}) {
@@ -3892,7 +3907,9 @@ class Store {
       Sound.sparkle();
       try {
         confetti({ particleCount: 90, spread: 80, origin: { y: 0.6 } });
-      } catch { /* ignore */ }
+      } catch (e) {
+        ignoreExpectedError('pet level-up confetti skipped when canvas unavailable', e);
+      }
 
       const lvlData = getPetLevelData(currentLvl);
       this.showReward(
@@ -3998,7 +4015,9 @@ class Store {
     Sound.fanfare();
     try {
       confetti({ particleCount: 50, spread: 60, origin: { y: 0.6 } });
-    } catch { /* ignore */ }
+    } catch (err) {
+      ignoreExpectedError('pet unlock confetti skipped when canvas unavailable', err);
+    }
 
     this.saveState();
     return true;
@@ -5098,7 +5117,9 @@ class Store {
         colors: ['#2ecc71', '#ffb961', '#3498db', '#f1c40f']
       });
       triggerInteractiveCelebration(45);
-    } catch { /* ignore */ }
+    } catch (err) {
+      ignoreExpectedError('task completion confetti skipped when canvas unavailable', err);
+    }
 
     // ⭐ Points are queued for Parent Approval
     this.enqueuePendingApproval({
@@ -5276,7 +5297,9 @@ class Store {
         colors: ['#2ecc71', '#54e98a', '#f1c40f']
       });
       triggerInteractiveCelebration(45);
-    } catch { /* ignore */ }
+    } catch (err) {
+      ignoreExpectedError('habit completion confetti skipped when canvas unavailable', err);
+    }
 
     // ⭐ Points are queued for Parent Approval
     this.enqueuePendingApproval({
@@ -5456,8 +5479,8 @@ class Store {
       status: 'pending'
     });
 
-    try { Sound.coin(); } catch { /* ignore */ }
-    try { Sound.fanfare(); } catch { /* ignore */ }
+    try { Sound.coin(); } catch (err) { ignoreExpectedError('onboarding coin sound skipped when AudioContext unavailable', err); }
+    try { Sound.fanfare(); } catch (err) { ignoreExpectedError('onboarding fanfare sound skipped when AudioContext unavailable', err); }
     this.completeOnboarding({ save: false });
     this.saveState();
 
@@ -6791,7 +6814,9 @@ class Store {
         colors: ['#3498db', '#f1c40f', '#2ecc71', '#9b59b6']
       });
       triggerInteractiveCelebration(40);
-    } catch { /* ignore */ }
+    } catch (err) {
+      ignoreExpectedError('quest completion confetti skipped when canvas unavailable', err);
+    }
 
     this.enqueuePendingApproval({
       id: approvalReqId,
@@ -7593,7 +7618,7 @@ class Store {
     );
 
     Sound.fanfare();
-    try { confetti({ particleCount: 75, spread: 80, origin: { y: 0.6 } }); } catch { /* ignore */ }
+    try { confetti({ particleCount: 75, spread: 80, origin: { y: 0.6 } }); } catch (err) { ignoreExpectedError('weapon publish confetti skipped when canvas unavailable', err); }
     this.showReward(
       `⚔️ 3D Battle Weapon Published!`,
       `"${weapon.name}" is now live via ${deliveryMethod === 'instant_gift' ? 'Surprise Gift Delivery 🎁' : deliveryMethod === 'habit_bounty' ? 'Habit Bounty 🎯' : 'Hero Shop 🪙'}!\n⭐ Crafted by: ${craftedBy}\n⚡ Bonus: ${weapon.statBonusLabel}\n⚔️ Combat ready!`,
@@ -7747,7 +7772,7 @@ class Store {
     );
 
     Sound.fanfare();
-    try { confetti({ particleCount: 75, spread: 80, origin: { y: 0.6 } }); } catch { /* ignore */ }
+    try { confetti({ particleCount: 75, spread: 80, origin: { y: 0.6 } }); } catch (err) { ignoreExpectedError('gear publish confetti skipped when canvas unavailable', err); }
     this.showReward(
       `✨ 3D ${gear.category === 'Weapons' ? 'Weapon' : 'Pet Gear'} Published!`,
       `"${gear.name}" is now live via ${deliveryMethod === 'instant_gift' ? 'Surprise Gift Delivery 🎁' : deliveryMethod === 'habit_bounty' ? 'Habit Bounty 🎯' : 'Hero Shop 🪙'}!\n⭐ Crafted by: ${craftedBy}\n⚡ Bonus: ${gear.statBonusLabel}\n⚔️ Combat ready!`,
@@ -8093,7 +8118,7 @@ class Store {
     );
 
     Sound.fanfare();
-    try { confetti({ particleCount: 60, spread: 70, origin: { y: 0.6 } }); } catch { /* ignore */ }
+    try { confetti({ particleCount: 60, spread: 70, origin: { y: 0.6 } }); } catch (err) { ignoreExpectedError('snack publish confetti skipped when canvas unavailable', err); }
     this.showReward(
       '🍎 Pet Snack Published!',
       `"${food.name}" is now in the Rewards Shop!\n⭐ Crafted by: ${craftedBy}\n🪙 ${food.costCoins} coins for ${food.quantityPerPurchase}x uses\n🐾 Feed it to companions in the Pet Sanctuary!`,
@@ -8651,7 +8676,9 @@ class Store {
       Sound.fanfare();
       try {
         confetti({ particleCount: 50, spread: 60, origin: { y: 0.6 } });
-      } catch { /* ignore */ }
+      } catch (err) {
+        ignoreExpectedError('badge unlock confetti skipped when canvas unavailable', err);
+      }
       this.notify();
     }
   }
@@ -9012,10 +9039,12 @@ class Store {
       hero.consumables[item.id] = existing;
 
       Sound.fanfare();
-      try { confetti({ particleCount: 40, spread: 50 }); } catch { /* ignore */ }
+      try { confetti({ particleCount: 40, spread: 50 }); } catch (err) { ignoreExpectedError('consumable purchase confetti skipped when canvas unavailable', err); }
       try {
         speakCompanion(item.voiceLine || item.defaultVoiceLine || `Yum! You got ${servingsToAdd}x ${item.title || item.name} to feed your pet companions!`);
-      } catch { /* ignore */ }
+      } catch (err) {
+        reportError(err, { service: 'store', op: 'speakCompanionReward' });
+      }
 
       this.syncSelectedHeroWithHeroes();
       this.saveState(false, true);
@@ -9038,7 +9067,9 @@ class Store {
         Sound.sparkle();
         try {
           speakCompanion(`Equipped the ${item.title || item.name}! Ready to slash away sugar bugs!`);
-        } catch { /* ignore */ }
+        } catch (err) {
+          reportError(err, { service: 'store', op: 'speakCompanionReward' });
+        }
         this.saveState(false, true);
         this.showReward(
           'Weapon Equipped! ⚔️',
@@ -9061,10 +9092,12 @@ class Store {
 
       this.addXP(30);
       Sound.fanfare();
-      try { confetti({ particleCount: 60, spread: 70 }); } catch { /* ignore */ }
+      try { confetti({ particleCount: 60, spread: 70 }); } catch (err) { ignoreExpectedError('weapon unlock confetti skipped when canvas unavailable', err); }
       try {
         speakCompanion(item.voiceLine || item.defaultVoiceLine || `Awesome! You unlocked the ${item.title || item.name}!`);
-      } catch { /* ignore */ }
+      } catch (err) {
+        reportError(err, { service: 'store', op: 'speakCompanionReward' });
+      }
 
       this.logAction(`${hero.name} unlocked ${item.title || item.name}`, `Cost: ${coinCost} Tokens 🪙`);
       this.syncSelectedHeroWithHeroes();
@@ -9094,7 +9127,9 @@ class Store {
         Sound.sparkle();
         try {
           speakCompanion(`Minty Shield Upgrade active: ${item.title || item.name}! (+${item.shieldDurationBonusSec || 2}s Shield Duration)`);
-        } catch { /* ignore */ }
+        } catch (err) {
+          reportError(err, { service: 'store', op: 'speakCompanionReward' });
+        }
         this.saveState(false, true);
         this.showReward(
           'Minty Shield Upgrade Ready! ❄️',
@@ -9120,10 +9155,12 @@ class Store {
 
       this.addXP(25);
       Sound.fanfare();
-      try { confetti({ particleCount: 60, spread: 70 }); } catch { /* ignore */ }
+      try { confetti({ particleCount: 60, spread: 70 }); } catch (err) { ignoreExpectedError('shield unlock confetti skipped when canvas unavailable', err); }
       try {
         speakCompanion(item.voiceLine || `Roar! You unlocked ${item.title || item.name}!`);
-      } catch { /* ignore */ }
+      } catch (err) {
+        reportError(err, { service: 'store', op: 'speakCompanionReward' });
+      }
 
       this.logAction(
         `${hero.name} unlocked ${item.title || item.name}`,
@@ -9158,7 +9195,9 @@ class Store {
         Sound.sparkle();
         try {
           speakCompanion(`Battle music set to ${item.title || item.name}! Let's brush to the beat!`);
-        } catch { /* ignore */ }
+        } catch (err) {
+          reportError(err, { service: 'store', op: 'speakCompanionReward' });
+        }
         this.saveState(false, true);
         this.showReward(
           'Battle Music Equipped! 🎵',
@@ -9184,10 +9223,12 @@ class Store {
 
       this.addXP(15);
       Sound.fanfare();
-      try { confetti({ particleCount: 40, spread: 60 }); } catch { /* ignore */ }
+      try { confetti({ particleCount: 40, spread: 60 }); } catch (err) { ignoreExpectedError('music unlock confetti skipped when canvas unavailable', err); }
       try {
         speakCompanion(item.voiceLine || `Sweet new beat unlocked! ${item.title || item.name} is ready to rock your next battle!`);
-      } catch { /* ignore */ }
+      } catch (err) {
+        reportError(err, { service: 'store', op: 'speakCompanionReward' });
+      }
 
       this.logAction(`${hero.name} unlocked ${item.title || item.name}`, `Cost: ${coinCost} Tokens 🪙`);
       this.syncSelectedHeroWithHeroes();
@@ -9214,7 +9255,9 @@ class Store {
       Sound.sparkle();
       try {
         speakCompanion(`Equipped the ${item.title || item.name}! Looking heroic!`);
-      } catch { /* ignore */ }
+      } catch (err) {
+        reportError(err, { service: 'store', op: 'speakCompanionReward' });
+      }
 
       this.syncSelectedHeroWithHeroes();
       this.saveState(false, true);
@@ -9252,7 +9295,9 @@ class Store {
     Sound.coin();
     try {
       speakCompanion(item.voiceLine || `Roar! You unlocked ${item.title || item.name}!`);
-    } catch { /* ignore */ }
+    } catch (err) {
+      reportError(err, { service: 'store', op: 'speakCompanionReward' });
+    }
 
     this.logAction(`${hero.name} bought ${item.title || item.name}`, `Cost: ${coinCost} Tokens 🪙`);
     this.syncSelectedHeroWithHeroes();
@@ -9346,12 +9391,16 @@ class Store {
     Sound.snackMunch();
     try {
       confetti({ particleCount: 30, spread: 45, origin: { y: 0.6 } });
-    } catch { /* ignore */ }
+    } catch (err) {
+      ignoreExpectedError('pet snack confetti skipped when canvas unavailable', err);
+    }
 
     const voiceMsg = item?.voiceLine || item?.defaultVoiceLine || `Munch munch! ${activePet.name} loved the ${item?.title || item?.name || 'snack'}! Super tasty!`;
     try {
       speakCompanion(voiceMsg);
-    } catch { /* ignore */ }
+    } catch (err) {
+      reportError(err, { service: 'store', op: 'speakCompanionReward' });
+    }
 
     this.showReward(
       'Yum! Snack Time! 🍎',
@@ -9385,7 +9434,9 @@ class Store {
     Sound.sparkle();
     try {
       speakCompanion(`Equipped the ${weapon.title || weapon.name}! ${weapon.statBonusLabel || 'Ready for battle!'}`);
-    } catch { /* ignore */ }
+    } catch (err) {
+      reportError(err, { service: 'store', op: 'speakCompanionReward' });
+    }
     this.saveState();
     return { success: true, weaponId: weapon.id };
   }
@@ -9959,11 +10010,17 @@ class Store {
     try {
       const petId = activePet ? activePet.id : 'rex';
       if (isNewHighScore) {
-        speakCompanion("New High Score! You're an arcade superstar!", petId).catch(() => {});
+        speakCompanion("New High Score! You're an arcade superstar!", petId).catch((err) => {
+          reportError(err, { service: 'store', op: 'speakArcadeScore' });
+        });
       } else if (options.cleared || score > 0) {
-        speakCompanion("Awesome job, Little Hero! That was so much fun!", petId).catch(() => {});
+        speakCompanion("Awesome job, Little Hero! That was so much fun!", petId).catch((err) => {
+          reportError(err, { service: 'store', op: 'speakArcadeScore' });
+        });
       }
-    } catch { /* ignore */ }
+    } catch (e) {
+      reportError(e, { service: 'store', op: 'speakArcadeScore' });
+    }
 
     return {
       success: true,
@@ -11209,8 +11266,8 @@ class Store {
     if (typeof window === 'undefined' || typeof window.dispatchEvent !== 'function' || typeof CustomEvent === 'undefined') return;
     try {
       window.dispatchEvent(new CustomEvent('lh:celebrate', { detail: { kind } }));
-    } catch {
-      // Never let a celebration break a reward flow.
+    } catch (err) {
+      ignoreExpectedError('CustomEvent lh:celebrate dispatch skipped in non-browser environment', err);
     }
   }
 
@@ -11221,8 +11278,8 @@ class Store {
     if (typeof window === 'undefined' || typeof window.dispatchEvent !== 'function' || typeof CustomEvent === 'undefined') return;
     try {
       window.dispatchEvent(new CustomEvent('lh:parent-notify', { detail: { kind, kidName: data.kidName || '', title: data.title || '' } }));
-    } catch {
-      // Alerts are best-effort; never block the kid's flow.
+    } catch (err) {
+      ignoreExpectedError('CustomEvent lh:parent-notify dispatch skipped in non-browser environment', err);
     }
   }
 
@@ -11493,7 +11550,7 @@ class Store {
     // Each unlock opens on the Action Inbox (approving tasks and habits is
     // what parents do most); ParentPortalView listens for this.
     if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
-      try { window.dispatchEvent(new CustomEvent('parent-panel-unlocked')); } catch { /* no CustomEvent: nothing to reset */ }
+      try { window.dispatchEvent(new CustomEvent('parent-panel-unlocked')); } catch (err) { ignoreExpectedError('CustomEvent parent-panel-unlocked skipped without CustomEvent support', err); }
     }
     this.navigate('parent_portal');
   }
@@ -12234,7 +12291,9 @@ class Store {
     }
 
     if (this.authService && this.authService.signOut) {
-      this.authService.signOut().catch(() => {});
+      this.authService.signOut().catch((err) => {
+        reportError(err, { service: 'store', op: 'authSignOut' });
+      });
     }
 
     if (this.state.household) {
@@ -12350,7 +12409,9 @@ class Store {
     this.state.activeView = 'dashboard';
 
     if (this.authService && this.authService.signOut) {
-      await this.authService.signOut().catch(() => {});
+      await this.authService.signOut().catch((err) => {
+        reportError(err, { service: 'store', op: 'authSignOut' });
+      });
     }
 
     this._localSavePending = false;
@@ -14123,7 +14184,9 @@ class Store {
         spread: 80,
         origin: { y: 0.6 }
       });
-    } catch { /* ignore */ }
+    } catch (e) {
+      ignoreExpectedError('reward claim confetti skipped when canvas unavailable', e);
+    }
 
     this.showReward(
       `Unlocked: ${item.name}!`,
@@ -16805,7 +16868,9 @@ class Store {
         window.dispatchEvent(new CustomEvent('companion-phrases-updated', {
           detail: { phrases: [cleaned], petId: this.getActivePet?.()?.id || 'rex' }
         }));
-      } catch { /* ignore */ }
+      } catch (err) {
+        ignoreExpectedError('CustomEvent companion-phrases-updated skipped in non-browser environment', err);
+      }
     }
     return newPhrase;
   }
@@ -16832,7 +16897,9 @@ class Store {
         window.dispatchEvent(new CustomEvent('companion-phrases-updated', {
           detail: { phrases: [cleaned], petId: this.getActivePet?.()?.id || 'rex' }
         }));
-      } catch { /* ignore */ }
+      } catch (err) {
+        ignoreExpectedError('CustomEvent companion-phrases-updated skipped in non-browser environment', err);
+      }
     }
     return true;
   }
@@ -16862,7 +16929,9 @@ class Store {
             petId: this.getActivePet?.()?.id || 'rex'
           }
         }));
-      } catch { /* ignore */ }
+      } catch (err) {
+        ignoreExpectedError('CustomEvent companion-phrases-updated skipped in non-browser environment', err);
+      }
     }
     return this.state.parentSettings.companionPhrases;
   }

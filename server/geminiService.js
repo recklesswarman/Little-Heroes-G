@@ -11,7 +11,7 @@ import {
   resolvePetPersona,
   resolvePetVoice
 } from '../shared/petPersonas.js';
-import { logger } from './logger.js';
+import { logger, ignoreExpectedError } from './logger.js';
 import { isRateLimited, getRequestIp } from './requestRateLimit.js';
 
 export { PET_PERSONAS, PET_VOICE_MAP, isRateLimited, getRequestIp, offlineBedtimeResponse };
@@ -494,7 +494,9 @@ function createLiveWss(WssCtor, options = {}) {
       if (session) {
         try {
           session.close();
-        } catch { /* ignore */ }
+        } catch (err) {
+          ignoreExpectedError('upstream Gemini Live session already closed', err);
+        }
         session = null;
       }
     };
@@ -736,7 +738,7 @@ function createLiveWss(WssCtor, options = {}) {
       });
 
       if (!isSessionAlive || clientWs.readyState !== clientWs.OPEN) {
-        try { live.session?.close?.(); } catch { /* ignore */ }
+        try { live.session?.close?.(); } catch (err) { ignoreExpectedError('abandoned Gemini Live session already closed', err); }
         return;
       }
 

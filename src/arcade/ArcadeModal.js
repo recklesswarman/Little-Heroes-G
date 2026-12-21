@@ -14,6 +14,7 @@ import { store } from '../state/store.js';
 import { HABIT_COINS } from '../utils/userCopy.js';
 import { Sound } from '../audio/sfx.js';
 import { speakCompanion, stopCompanionAudio } from '../services/voiceService.js';
+import { reportError, ignoreExpectedError } from '../services/telemetryService.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { safeConfetti as confetti } from '../utils/safeConfetti.js';
 import {
@@ -144,7 +145,9 @@ export class ArcadeModal {
     this.stopScreenTimeTracking();
     try {
       if (typeof stopCompanionAudio === 'function') stopCompanionAudio();
-    } catch { /* ignore */ }
+    } catch (e) {
+      ignoreExpectedError('companion audio already stopped when closing arcade', e);
+    }
     if (this.gameInstance) {
       this.gameInstance.destroy();
       this.gameInstance = null;
@@ -427,8 +430,12 @@ export class ArcadeModal {
         if (this.isMuted || Sound.isMuted()) return;
         try {
           const petId = this.activePet ? this.activePet.id : 'rex';
-          speakCompanion(phrase, petId).catch(() => {});
-        } catch { /* ignore */ }
+          speakCompanion(phrase, petId).catch((err) => {
+            reportError(err, { service: 'ArcadeModal', op: 'voiceCheer' });
+          });
+        } catch (e) {
+          reportError(e, { service: 'ArcadeModal', op: 'voiceCheer' });
+        }
       }
     };
 
@@ -633,7 +640,9 @@ export class ArcadeModal {
         origin: { y: 0.5 },
         colors: ['#10b981', '#00d2d3', '#f59e0b', '#ffb961', '#ffffff']
       });
-    } catch { /* ignore */ }
+    } catch (e) {
+      ignoreExpectedError('arcade celebration confetti skipped when canvas unavailable', e);
+    }
 
     this.renderGameOverOverlay(finalScore, result, stats);
   }

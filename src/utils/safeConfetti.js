@@ -1,3 +1,4 @@
+import { ignoreExpectedError } from '../services/telemetryService.js';
 import { prefersReducedMotion } from './reducedMotion.js';
 
 let _confettiFn = null;
@@ -23,7 +24,9 @@ export function safeConfetti(options) {
   if (typeof _confettiFn === 'function') {
     try {
       _confettiFn(mergedOptions);
-    } catch { /* ignore */ }
+    } catch (err) {
+      ignoreExpectedError('confetti canvas animation unavailable in restricted browser context', err);
+    }
     return;
   }
   if (!_confettiPromise) {
@@ -39,6 +42,8 @@ export function safeConfetti(options) {
       if (typeof fn === 'function' && typeof document !== 'undefined' && document.body && !prefersReducedMotion()) {
         fn(mergedOptions);
       }
-    } catch { /* ignore */ }
+    } catch (err) {
+      ignoreExpectedError('async confetti canvas animation unavailable in restricted browser context', err);
+    }
   });
 }

@@ -205,6 +205,17 @@ export const logger = {
 };
 
 /**
+ * Marks a caught backend error as an intentional, expected best-effort fallback
+ * (e.g. already-closed socket destroy, best-effort logger guard, plain-text body parse).
+ * scripts/check_silent_catches.mjs enforces a specific string-literal reason.
+ * Never throws.
+ */
+export function ignoreExpectedError(reason, error) {
+  void reason;
+  void error;
+}
+
+/**
  * Unified Express middleware: parses/generates W3C trace context, stores it in traceStorage
  * (AsyncLocalStorage), attaches req.traceContext (object) and req.requestId (string), echoes
  * X-Request-Id and traceparent once, and emits one structured http_request completion log.

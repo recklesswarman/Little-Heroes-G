@@ -12,6 +12,7 @@ import {
 } from '../utils/ariaControls.js';
 import { modalDialogAttrs, registerModalDismissHandler } from '../utils/modalDialogA11y.js';
 import { setFridgeMode } from '../services/fridgeModeService.js';
+import { reportError, ignoreExpectedError } from '../services/telemetryService.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
 import {
   renderFormField,
@@ -150,7 +151,9 @@ let storyLooksChecked = false;
 function checkStoryLooksOnce() {
   if (storyLooksChecked) return;
   storyLooksChecked = true;
-  checkStoryLooks().catch(() => {});
+  checkStoryLooks().catch((err) => {
+    reportError(err, { service: 'ParentPortalView', op: 'checkStoryLooks' });
+  });
 }
 
 // Five top-level Parent Portal domains and legacy tab compatibility map.
@@ -236,7 +239,7 @@ function getLoadedStudioModule() {
     if (nodeMod && typeof nodeMod.createRequire === 'function') {
       return nodeMod.createRequire(import.meta.url)('./ParentStudioView.js');
     }
-  } catch { /* browser environment: studio loads lazily via viewRegistry */ }
+  } catch (err) { ignoreExpectedError('browser environment loads ParentStudioView lazily via viewRegistry', err); }
   return null;
 }
 
@@ -3831,7 +3834,9 @@ export function attachParentPortalListeners() {
       e.stopPropagation();
       // Listening to a voice doesn't pick it: only tapping the voice card saves.
       const persona = getRexVoicePersona(btn.getAttribute('data-rex-voice-preview'));
-      previewRexPersona(persona, `Rawr! Hi, I'm Rex! This is my ${persona.label} voice!`).catch(() => {});
+      previewRexPersona(persona, `Rawr! Hi, I'm Rex! This is my ${persona.label} voice!`).catch((err) => {
+        reportError(err, { service: 'ParentPortalView', op: 'previewRexPersona' });
+      });
     });
   });
 

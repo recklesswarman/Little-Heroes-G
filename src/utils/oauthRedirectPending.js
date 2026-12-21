@@ -1,3 +1,5 @@
+import { ignoreExpectedError } from '../services/telemetryService.js';
+
 export const OAUTH_REDIRECT_PENDING_KEY = 'lh_oauth_redirect_pending';
 const OAUTH_REDIRECT_TTL_MS = 5 * 60 * 1000;
 
@@ -12,7 +14,8 @@ export function isOAuthRedirectPending() {
       return false;
     }
     return true;
-  } catch {
+  } catch (err) {
+    ignoreExpectedError('sessionStorage unavailable while checking OAuth redirect state', err);
     return false;
   }
 }
@@ -22,7 +25,9 @@ export function setOAuthRedirectPending() {
     if (typeof sessionStorage !== 'undefined') {
       sessionStorage.setItem(OAUTH_REDIRECT_PENDING_KEY, String(Date.now()));
     }
-  } catch { /* ignore */ }
+  } catch (err) {
+    ignoreExpectedError('sessionStorage unavailable while recording OAuth redirect state', err);
+  }
 }
 
 export function clearOAuthRedirectPending() {
@@ -30,5 +35,7 @@ export function clearOAuthRedirectPending() {
     if (typeof sessionStorage !== 'undefined') {
       sessionStorage.removeItem(OAUTH_REDIRECT_PENDING_KEY);
     }
-  } catch { /* ignore */ }
+  } catch (err) {
+    ignoreExpectedError('sessionStorage unavailable while clearing OAuth redirect state', err);
+  }
 }

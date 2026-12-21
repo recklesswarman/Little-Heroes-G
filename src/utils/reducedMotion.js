@@ -12,6 +12,8 @@
 //                                it switches off the pre-JS `@media (prefers-reduced-motion)` copy
 //                                of those rules.
 
+import { reportError } from '../services/telemetryService.js';
+
 export const CALM_MOTION_STORAGE_KEY = 'lh_calm_motion';
 const REDUCE_QUERY = '(prefers-reduced-motion: reduce)';
 const calmMotionListeners = new Set();
@@ -21,8 +23,9 @@ function notifyCalmMotionListeners() {
   for (const listener of [...calmMotionListeners]) {
     try {
       listener(reduced);
-    } catch {
+    } catch (err) {
       // Isolate subscriber errors so all listeners still receive updates.
+      reportError(err, { service: 'reducedMotion', op: 'notifyCalmMotionListeners' });
     }
   }
 }
