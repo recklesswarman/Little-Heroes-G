@@ -111,7 +111,7 @@ assert.strictEqual(state.selectedHero.onboardingStage, 'completed', 'Unlocking s
 assert.strictEqual(state.heroes[0].onboardingStage, 'completed', 'heroes[0] onboardingStage synced to completed');
 assert.strictEqual(store.isOnboardingFirstQuest(), false, 'Store exits starter dashboard mode once unlocked');
 const dashHtml = renderDashboardView();
-assert.ok(dashHtml.includes('Rex Spoken Voice Guide Active (Age 3-4)'), 'DashboardView must show Rex Spoken Voice Guide Active (Age 3-4) in Easy Mode');
+assert.ok(dashHtml.includes('Raptor Spoken Voice Guide Active (Age 3-4)'), 'DashboardView must show active companion Spoken Voice Guide Active (Age 3-4) in Easy Mode');
 assert.ok(dashHtml.includes('id="dashboard-goto-letters-btn"'), 'DashboardView must show #dashboard-goto-letters-btn in Easy Mode');
 console.log('  ✅ PASS: Requirements 4 & 5 — Wizard hands off to starter dashboard; unlocking enables Easy Mode full dashboard');
 

@@ -14,9 +14,13 @@ import {
   COINS,
   GOLD_POINTS,
   PET_SPARKS,
+  DEFAULT_COMPANION_NAME,
+  DEFAULT_COMPANION_EMOJI,
   formatCoins,
   formatWeekLabel,
-  formatItemCategory
+  formatItemCategory,
+  formatCompanionPossessive,
+  getCompanionCopy
 } from '../src/utils/userCopy.js';
 import { MOVEMENT_ROUTINES } from '../src/data/movementRoutinesData.js';
 
@@ -68,6 +72,62 @@ test('formatItemCategory converts internal slugs into kid-friendly labels', () =
   assert.equal(formatItemCategory('boss'), 'Quest Boss');
   assert.equal(formatItemCategory('hat_pack'), 'Hat Pack');
   assert.equal(formatItemCategory(''), 'Reward');
+});
+
+test('getCompanionCopy normalizes catalog pets, possessive grammar, custom pets, and fallbacks', () => {
+  const rex = getCompanionCopy({ id: '1', name: 'Rex the T-Rex', shortName: 'Rex', emoji: '🦖' });
+  assert.deepEqual(rex, {
+    shortName: 'Rex',
+    fullName: 'Rex the T-Rex',
+    emoji: '🦖',
+    possessive: "Rex's",
+    shortNameHtml: 'Rex',
+    fullNameHtml: 'Rex the T-Rex',
+    emojiHtml: '🦖',
+    possessiveHtml: "Rex's"
+  });
+
+  const sparky = getCompanionCopy({ id: '9', name: 'Sparky the Dragon', shortName: 'Sparky', emoji: '🐉' });
+  assert.equal(sparky.shortName, 'Sparky');
+  assert.equal(sparky.fullName, 'Sparky the Dragon');
+  assert.equal(sparky.emoji, '🐉');
+  assert.equal(sparky.possessive, "Sparky's");
+  assert.equal(sparky.possessiveHtml, "Sparky's");
+
+  // Possessive grammar for names ending in "s"
+  const cosmos = getCompanionCopy({ id: '12', name: 'Cosmos the Star Dragon', shortName: 'Cosmos', emoji: '🌌' });
+  assert.equal(cosmos.possessive, "Cosmos'");
+  assert.equal(cosmos.possessiveHtml, "Cosmos'");
+  assert.equal(formatCompanionPossessive('Atlas'), "Atlas'");
+  assert.equal(formatCompanionPossessive('Bess'), "Bess'");
+
+  // Catalog-style name without explicit shortName derives shortName cleanly
+  const derived = getCompanionCopy({ name: 'Pebble the Triceratops', emoji: '🦕' });
+  assert.equal(derived.shortName, 'Pebble');
+  assert.equal(derived.fullName, 'Pebble the Triceratops');
+
+  // Parent Studio custom pet with HTML-special characters escapes *Html fields while keeping plain fields unescaped
+  const custom = getCompanionCopy({
+    id: 'custom_1',
+    name: '<script>alert("hi")</script> & \'Bud\'',
+    emoji: '<🦖>'
+  });
+  assert.equal(custom.shortName, '<script>alert("hi")</script> & \'Bud\'');
+  assert.equal(custom.shortNameHtml, '&lt;script&gt;alert(&quot;hi&quot;)&lt;/script&gt; &amp; &#39;Bud&#39;');
+  assert.equal(custom.fullNameHtml, '&lt;script&gt;alert(&quot;hi&quot;)&lt;/script&gt; &amp; &#39;Bud&#39;');
+  assert.equal(custom.emojiHtml, '&lt;🦖&gt;');
+  assert.equal(custom.possessiveHtml, '&lt;script&gt;alert(&quot;hi&quot;)&lt;/script&gt; &amp; &#39;Bud&#39;\'s');
+  assert.ok(!custom.shortNameHtml.includes('<script>'), 'HTML output must escape script tags');
+
+  // Null / undefined / empty fallback
+  for (const empty of [null, undefined, {}, { name: '   ', emoji: '' }]) {
+    const fallback = getCompanionCopy(empty);
+    assert.equal(fallback.shortName, DEFAULT_COMPANION_NAME);
+    assert.equal(fallback.fullName, DEFAULT_COMPANION_NAME);
+    assert.equal(fallback.emoji, DEFAULT_COMPANION_EMOJI);
+    assert.equal(fallback.possessive, "Your companion's");
+    assert.equal(fallback.shortNameHtml, DEFAULT_COMPANION_NAME);
+  }
 });
 
 test('movement routines provide playful kidDesc while preserving pediatricDesc for parents', () => {
@@ -144,6 +204,87 @@ test('zero banned internal terms or competing currency labels in src/views/, src
     violations,
     [],
     `Found ${violations.length} copy-hygiene violation(s):\n  - ${violations.join('\n  - ')}`
+  );
+});
+
+// Intentional brand, parent voice-engine, pre-onboarding, wall-display, and
+// non-kid-copy fallback files that are explicitly permitted to mention "Rex".
+const HARDCODED_REX_ALLOWLIST = new Set([
+  // Intentional brand & parent voice-engine settings
+  'src/views/SettingsTabPanel.js',
+  'src/views/ParentPortalView.js',
+  'src/views/ParentStudioView.js',
+  'src/views/StoryControlsPanel.js',
+  'src/components/LandingAuthModal.js',
+  'src/components/OnboardingWizardModal.js',
+  'src/components/LiveRexWidget.js',
+  'src/components/liveRexShell.js',
+  'src/components/modalRegistry.js',
+  // Pet catalog selection preview & default object fallbacks
+  'src/components/PetSelectionModal.js',
+  'src/components/PetSanctuaryCanvas.js',
+  'src/components/TopHeader.js',
+  'src/arcade/BaseArcadeGame.js',
+  // Shared household wall display & remaining non-migrated screens
+  'src/views/FridgeDisplayView.js',
+  'src/views/BattleView.js',
+  'src/arcade/ArcadeModal.js'
+]);
+
+const HARDCODED_REX_REGEX = /\bRex(?:'s)?\b/;
+
+export function findHardcodedRexViolations(source, relPath) {
+  const normalizedPath = String(relPath || '').replace(/\\/g, '/');
+  if (HARDCODED_REX_ALLOWLIST.has(normalizedPath)) return [];
+  const stripped = stripCommentsPreserveLines(source);
+  const lines = stripped.split('\n');
+  const violations = [];
+  lines.forEach((line, idx) => {
+    const match = HARDCODED_REX_REGEX.exec(line);
+    if (match) {
+      violations.push(`${normalizedPath}:${idx + 1} [Hardcoded Rex companion copy] matched "${match[0]}"`);
+    }
+  });
+  return violations;
+}
+
+test('hardcoded Rex lint guard catches injected Rex copy in non-allowlisted views and permits allowlisted files', () => {
+  const injected = findHardcodedRexViolations(
+    'export function render() { return `<button>Feed Rex (3)</button>`; }',
+    'src/views/ShopView.js'
+  );
+  assert.equal(injected.length, 1, 'expected hardcoded Rex in ShopView.js to be flagged');
+  assert.ok(injected[0].includes('src/views/ShopView.js:1'), 'expected accurate file and line citation');
+
+  const allowed = findHardcodedRexViolations(
+    'export function render() { return `<h3>Rex AI Companion Voice Persona</h3>`; }',
+    'src/views/SettingsTabPanel.js'
+  );
+  assert.deepEqual(allowed, [], 'expected allowlisted SettingsTabPanel.js to pass');
+
+  const commentOnly = findHardcodedRexViolations(
+    '// Rex comment only\n/* Rex block comment */\n<!-- Rex HTML comment -->\nconst x = 1;',
+    'src/views/ShopView.js'
+  );
+  assert.deepEqual(commentOnly, [], 'expected comments mentioning Rex to be ignored');
+});
+
+test('zero hardcoded Rex companion copy in non-allowlisted kid-facing UI modules', () => {
+  const dirs = ['src/views', 'src/components', 'src/arcade'].map((d) => path.join(repoRoot, d));
+  const files = dirs.flatMap(listJsFiles);
+  assert.ok(files.length > 0, 'expected UI source files to scan');
+
+  const violations = [];
+  for (const file of files) {
+    const raw = fs.readFileSync(file, 'utf8');
+    const relPath = path.relative(repoRoot, file);
+    violations.push(...findHardcodedRexViolations(raw, relPath));
+  }
+
+  assert.deepEqual(
+    violations,
+    [],
+    `Found ${violations.length} hardcoded Rex companion copy violation(s):\n  - ${violations.join('\n  - ')}`
   );
 });
 
