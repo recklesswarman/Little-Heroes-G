@@ -30,6 +30,28 @@ To run these checks manually before committing: `node scripts/verify-workflow-ac
 
 The pre-commit hook intentionally stays fast by running only staged lint/syntax/typecheck/unit checks. Run the full verification commands below before pushing or opening a PR.
 
+## Local Lint Commands
+
+All root and Cloudflare Worker linting is configured in the shared ESLint flat config at `eslint.config.js` and fails with a non-zero exit code on any static error.
+
+- **Root app (`src/`, `server/`, `shared/`, `server.js`)** — matches `.github/workflows/ci.yml`:
+  ```bash
+  npm run lint
+  ```
+- **Cloudflare Worker (`cloudflare-worker/worker.js`)** — matches `.github/workflows/deploy-worker.yml`:
+  ```bash
+  cd cloudflare-worker && npm run lint
+  ```
+  (Or equivalently from the repository root: `npm run lint:worker`.)
+- **Firebase Functions (`functions/`)** — matches `.github/workflows/ci.yml`:
+  ```bash
+  cd functions && npm run lint
+  ```
+- **Firebase Ledger Functions (`functions-ledger/`)** — matches `.github/workflows/ci.yml`:
+  ```bash
+  cd functions-ledger && npm run lint
+  ```
+
 ## Local CI Verification Commands
 
 Pull requests and Merge Queue entries (`merge_group`) targeting `main` run `.github/workflows/ci.yml`, which executes `workflow-lint`, `root-tests`, `root-lint-build`, `functions`, `ledger-emulator`, and `agy-service` in parallel and aggregates all of them (including `ledger-emulator`) under the required `test` status check (with both `test` and `ledger-emulator` gating Merge Queue completion), so a failure in any one of them blocks the merge.
@@ -70,7 +92,7 @@ npm ci
 npm run lint
 npm run build
 ```
-`npm run lint` runs `node --check src/main.js` and `node scripts/check_silent_catches.mjs`, which fails on empty `catch` blocks (comment-only included), `.catch(() => {})`, and `ignoreExpectedError(...)` calls without a specific string-literal reason across `src/`, `server/`, `server.js`, `cloudflare-worker/`, `functions-ledger/src/`, and `functions/src/`. Report real failures with `reportError(err, { service, op })` (client), `logger.warn(...)` (server), or `logEvent('warn', ...)` (worker), and mark benign expected fallbacks with `ignoreExpectedError('why this failure is expected', err)`.
+`npm run lint` runs `eslint src server shared server.js` and `node scripts/check_silent_catches.mjs`, which fails on empty `catch` blocks (comment-only included), `.catch(() => {})`, and `ignoreExpectedError(...)` calls without a specific string-literal reason across `src/`, `server/`, `server.js`, `cloudflare-worker/`, `functions-ledger/src/`, and `functions/src/`. Report real failures with `reportError(err, { service, op })` (client), `logger.warn(...)` (server), or `logEvent('warn', ...)` (worker), and mark benign expected fallbacks with `ignoreExpectedError('why this failure is expected', err)`.
 
 ### 3. Firebase Functions (`functions`)
 ```bash

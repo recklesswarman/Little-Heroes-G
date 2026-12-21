@@ -135,7 +135,7 @@ class FirebaseStorageService {
       if (typeof onProgress === 'function') {
         const uploadTask = uploadBytesResumable(storageRef, fileOrBlob, mergedMetadata);
 
-        return new Promise((resolve, reject) => {
+        return new Promise((resolve) => {
           uploadTask.on(
             'state_changed',
             (snapshot) => {

@@ -20,7 +20,7 @@ const DEFAULT_MAX_TRACKED_RELEASES = 20;
 
 function parseRawBody(body) {
   if (body == null || Array.isArray(body)) return { errorStatus: 400 };
-  let text = null;
+  let text;
   if (Buffer.isBuffer(body)) {
     if (body.byteLength > MAX_RUM_BYTES) return { errorStatus: 413 };
     text = body.toString('utf8');

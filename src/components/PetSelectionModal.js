@@ -2,7 +2,6 @@ import { store, PET_PRICE_COINS } from '../state/store.js';
 import { PETS_DATABASE } from '../data/petsData.js';
 import { Sound } from '../audio/sfx.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
-import { safeImageUrl } from '../utils/safeImageUrl.js';
 import { renderPortraitFrame } from '../utils/portraitFrame.js';
 import { speakRex } from '../services/voiceService.js';
 import { preserveScrollPosition } from '../utils/scrollPreserve.js';

@@ -137,7 +137,7 @@ export async function verifyHouseholdMemberRequest(
     verifyFn = (idToken) => adminAuth.verifyIdToken(idToken);
   }
 
-  let decoded = null;
+  let decoded;
   try {
     decoded = await verifyFn(token);
   } catch (err) {

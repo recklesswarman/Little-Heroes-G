@@ -504,7 +504,7 @@ class HanaBattle3DService {
         this.imageCache['.' + src] = img;
       }
       return img;
-    } catch (e) {
+    } catch {
       return null;
     }
   }
@@ -3647,7 +3647,7 @@ class HanaBattle3DService {
   /**
    * F5. Render Sweet Tooth Sprites & Sugary Residue Trails
    */
-  renderSweetToothSprites(ctx, w, h, dt) {
+  renderSweetToothSprites(ctx, w, h) {
     if (this.isVictory || !Array.isArray(this.sweetToothSprites) || this.sweetToothSprites.length === 0) return;
     const bx = w * 0.5;
     const by = h * 0.40;

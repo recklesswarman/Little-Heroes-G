@@ -16,7 +16,7 @@ const LOG_LEVEL_BY_SEVERITY = { fatal: 'critical', error: 'error', warning: 'war
 
 function parseRawBody(body) {
   if (body == null || Array.isArray(body)) return { errorStatus: 400 };
-  let text = null;
+  let text;
   if (Buffer.isBuffer(body)) {
     if (body.byteLength > MAX_TELEMETRY_BYTES) return { errorStatus: 413 };
     text = body.toString('utf8');

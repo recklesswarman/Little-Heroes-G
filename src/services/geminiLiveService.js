@@ -518,7 +518,7 @@ class GeminiLiveService {
     } catch (err) {
       this.stopMicrophone();
       console.error('Microphone capture error:', err);
-      throw new Error('Microphone permission required for Live Voice.');
+      throw new Error('Microphone permission required for Live Voice.', { cause: err });
     }
   }
 
@@ -784,7 +784,7 @@ class GeminiLiveService {
   }
 
   // Quick Chat interaction using server-side Gemini 3.7 Flash / 3.1 Flash Lite proxy
-  async askRexChat(promptText, speedMode = 'smart') {
+  async askRexChat(promptText) {
     if (!promptText || !promptText.trim()) return;
 
     const petId = store.getActivePet?.()?.id || 'rex';

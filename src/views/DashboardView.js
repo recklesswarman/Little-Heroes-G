@@ -3,7 +3,6 @@ import { getCatalog, ensureCatalog } from '../state/storeCatalogs.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { COINS } from '../utils/userCopy.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
-import { getTaskVisualSvg } from '../utils/taskVisuals.js';
 import { speakRex } from '../services/voiceFacade.js';
 import { Sound } from '../audio/soundFacade.js';
 import { safeConfetti as confetti } from '../utils/safeConfetti.js';

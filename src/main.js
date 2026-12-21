@@ -523,8 +523,8 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
     startFamilyCalendarSync();
   }
 
-  let mainContent = '';
-  let attachViewListeners = () => {};
+  let mainContent;
+  let attachViewListeners;
   ensureViewDataListeners(activeView);
   let isLoadingView = false;
   let loadingViewKey = null;

@@ -1,8 +1,7 @@
 import { doc, getDoc, setDoc, onSnapshot, updateDoc, deleteField, arrayRemove } from "firebase/firestore";
 import { db, isFirebaseAvailable, ensureAuthReady } from "../config/firebase.js";
 import { auth } from "../config/firebase.js";
-import { store, STORAGE_KEY, HERO_STAMPED_FIELDS } from "../state/store.js";
-import { DIGITAL_REWARDS_CATALOG } from "../data/digitalRewardsCatalog.js";
+import { store, HERO_STAMPED_FIELDS } from "../state/store.js";
 import {
   buildSlimDigitalGear,
   buildSlimProfileThemes,
@@ -76,7 +75,9 @@ const PROTECTED_NESTED_MAP_KEYS = new Set(['pin', 'parentUids', 'parentEmails', 
 
 function normalizeHeroForBaseline(hero) {
   if (!isPlainObject(hero)) return hero;
-  const { updatedAt: _omitUpdatedAt, lastUpdated: _omitLastUpdated, ...rest } = hero;
+  const rest = { ...hero };
+  delete rest.updatedAt;
+  delete rest.lastUpdated;
   return rest;
 }
 
@@ -403,7 +404,7 @@ class FirestoreSyncService {
           if (event?.origin && typeof window !== 'undefined' && window.location?.origin && event.origin !== window.location.origin) return;
           this.handleBroadcastMessage(event.data);
         };
-      } catch (e) {
+      } catch {
         this.broadcastChannel = null;
       }
     }
@@ -1644,7 +1645,8 @@ class FirestoreSyncService {
               if (Array.isArray(sanitized.savedHeroCards)) {
                 sanitized.savedHeroCards = sanitized.savedHeroCards.map((c) => {
                   if (c && typeof c === 'object' && typeof c.imageData === 'string' && c.imageData.startsWith('data:')) {
-                    const { imageData: _omit, ...rest } = c;
+                    const rest = { ...c };
+                    delete rest.imageData;
                     return rest;
                   }
                   return c;

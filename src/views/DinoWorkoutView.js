@@ -26,7 +26,6 @@ import { store } from '../state/store.js';
 import { resolveHeroPersonalization, formatInterestEncouragement } from '../../shared/heroPersonalization.js';
 import { getPetById, getWorkoutById, getDailyRotatingPetCoach, DINO_WORKOUTS } from '../data/petsData.js';
 import { WorkoutHero3DStage } from '../components/WorkoutHero3DStage.js';
-import { WorkoutHeroDuoCanvas } from '../components/WorkoutHeroDuoCanvas.js';
 import { speakCompanion, stopRex, prewarmWorkoutAudio } from '../services/voiceService.js';
 import { reportError } from '../services/telemetryService.js';
 import { safeConfetti as confetti } from '../utils/safeConfetti.js';
@@ -366,7 +365,7 @@ export function renderDinoWorkoutView() {
                   src="${coachPet.avatar || `assets/pets/${coachPet.key || 'rex'}.webp`}" 
                   alt="${workout.coachName}" 
                   class="w-full h-full object-contain filter drop-shadow-sm"
-                  onerror="this.onerror=null; this.outerHTML='<span class=\"text-2xl\">${workout.visualDemo || '🦖'}</span>';"
+                  onerror="this.onerror=null; this.outerHTML='<span class=&quot;text-2xl&quot;>${workout.visualDemo || '🦖'}</span>';"
                 >
               </div>
               <div class="flex flex-col text-left min-w-0">
@@ -590,8 +589,6 @@ export function attachDinoWorkoutListeners() {
 
   const workout = getWorkoutById(activeWorkoutId);
   const coachPet = getPetById(workout.coachId) || store.getActivePet();
-  const dailyCoach = getDailyRotatingPetCoach();
-  const isDailyFeatured = dailyCoach.id === workout.coachId;
 
   // 1. MOUNT SIDE-BY-SIDE 3D DUO STAGE (With automatic 2D Canvas Fallback)
   const stageContainer = document.getElementById('workout-canvas-container');

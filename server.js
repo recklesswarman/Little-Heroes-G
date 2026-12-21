@@ -361,7 +361,7 @@ try {
       APP_REDIRECT_ORIGIN = parsed.origin;
     }
   }
-} catch (_) {
+} catch {
   APP_REDIRECT_ORIGIN = '';
 }
 if (APP_REDIRECT_ORIGIN) {
@@ -414,7 +414,7 @@ app.use(createErrorMiddleware({ logger }));
 
 const server = http.createServer(app);
 server.on('upgrade', (request, socket, head) => {
-  let pathname = '';
+  let pathname;
   try {
     pathname = new URL(request.url, `http://${request.headers.host || 'localhost'}`).pathname;
   } catch {

@@ -23,7 +23,6 @@ let canvas = null;
 let ctx = null;
 let isOverlayActive = false;
 let poppedStarsCount = 0;
-let lastPointerPos = null;
 let resizeHandler = null;
 let keydownCleanup = null;
 
@@ -90,8 +89,8 @@ class InteractiveParticle {
 
   drawStar(context, cx, cy, spikes, outerRadius, innerRadius, color) {
     let rot = (Math.PI / 2) * 3;
-    let x = cx;
-    let y = cy;
+    let x;
+    let y;
     const step = Math.PI / spikes;
 
     context.beginPath();
@@ -423,7 +422,6 @@ function attachParticleInteractionListeners() {
   // Pointer Down = Direct Pop
   canvas.addEventListener('pointerdown', (e) => {
     e.preventDefault();
-    lastPointerPos = { x: e.clientX, y: e.clientY };
     handlePointer(e.clientX, e.clientY, false);
   });
 
@@ -432,7 +430,6 @@ function attachParticleInteractionListeners() {
     if (e.buttons > 0 || e.pointerType === 'touch') {
       e.preventDefault();
       handlePointer(e.clientX, e.clientY, true);
-      lastPointerPos = { x: e.clientX, y: e.clientY };
     }
   });
 

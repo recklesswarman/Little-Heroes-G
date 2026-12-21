@@ -79,7 +79,7 @@ export function initDance3DViewer(canvasId, options = {}) {
     activeDanceInstances.delete(canvasId);
   }
 
-  let controller = null;
+  let controller;
   try {
     controller = new Dance3DInteractiveCanvas(canvas, {
       pet: options.pet || null,

@@ -29,7 +29,6 @@ import {
   createAvatarRig,
   createCoachRig,
   createRingGeometry,
-  createBoxGeometry,
   STITCH_COLORS,
   hexToRgb,
   mat4Create,
@@ -225,7 +224,7 @@ export class WorkoutHero3DStage {
     }
   }
 
-  initFallback(reason = '') {
+  initFallback() {
     if (this.isFallback && this.fallbackCanvas) {
       return;
     }
@@ -562,8 +561,6 @@ export class WorkoutHero3DStage {
   }
 
   renderFloorPedestals() {
-    const gl = this.gl;
-
     // Coach floor pedestal (Centered at X = -0.40)
     this.drawRingMesh(this.floorArenaGeom, -0.40, 0, 0, 1.0, hexToRgb(STITCH_COLORS.ELECTRIC_CYAN), 0.45);
     this.drawRingMesh(this.floorInnerRingGeom, -0.40, 0, 0, 1.0, hexToRgb(STITCH_COLORS.SOLAR_AMBER), 0.35);
@@ -619,7 +616,6 @@ export class WorkoutHero3DStage {
 
       // Compute mesh model matrix = bone.worldMatrix * localOffsetMatrix
       const off = renderMesh.transformOffset;
-      const rot = renderMesh.rotationOffset;
       const scl = renderMesh.scaleOffset;
 
       mat4Identity(localOffsetMatrix);

@@ -38,13 +38,11 @@ import {
   readingLevelToAgeBand,
   ageBandToReadingLevel,
   readingLevelToBookLevel,
-  difficultyToAgeBand,
   ageBandToDifficulty
 } from '../../shared/heroPersonalization.js';
 import {
   getPetsDatabase,
   getPetByIdSafe as getPetById,
-  getPetArchetypeSafe as getPetArchetype,
   getPetBondBonusSafe as getPetBondBonus,
   getSanctuaryTreats,
   makePetSvgFallback as makePetSvg,
@@ -63,11 +61,10 @@ import { speakCompanion } from '../services/voiceFacade.js';
 import {
   isExistingActiveHousehold,
   usableHouseholdCode,
-  isRetiredSharedHouseholdCode,
-  generateHouseholdCode
+  isRetiredSharedHouseholdCode
 } from '../utils/householdHeuristics.js';
 import { generateId } from '../utils/idGenerator.js';
-import { secureRandomHex, secureRandomInteger } from '../utils/secureRandom.js';
+import { secureRandomHex } from '../utils/secureRandom.js';
 import { dayKey } from '../../shared/familyInsights.js';
 
 const HOUSEHOLD_DAY_FORMATTERS = new Map();
@@ -5630,7 +5627,7 @@ class Store {
   }
 
   getBrushStreakMultiplier(heroOrId = null) {
-    let hero = null;
+    let hero;
     if (heroOrId && typeof heroOrId === 'object') {
       hero = heroOrId;
     } else {
@@ -11516,7 +11513,7 @@ class Store {
     }
   }
 
-  setLiveRexApiKey(_key) {
+  setLiveRexApiKey() {
     if (typeof localStorage !== 'undefined') {
       localStorage.removeItem('gemini_api_key');
     }
@@ -13853,7 +13850,7 @@ class Store {
       this.resetParentSettingsBaseline();
     }
     if (cloudData.profileThemes && Array.isArray(cloudData.profileThemes)) {
-      const SAFE_THEME_CLASS_RE = /^[a-zA-Z0-9_\-\/\[\]#:\s]+$/;
+      const SAFE_THEME_CLASS_RE = /^[a-zA-Z0-9_\-/[\]#:\s]+$/;
       const SAFE_HEX_COLOR_RE = /^#(?:[0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
       this.state.profileThemes = cloudData.profileThemes
         .filter((theme) => theme && typeof theme === 'object' && !Array.isArray(theme) && typeof theme.id === 'string' && theme.id.trim().length > 0)
@@ -15400,7 +15397,7 @@ class Store {
     return streakData;
   }
 
-  syncHabitPetCare(habitId, type = 'habit', petId = null, awardSparks = true, skipSave = false) {
+  syncHabitPetCare(habitId, type, petId = null, awardSparks = true, skipSave = false) {
     const activePet = this.getActivePet();
     const pId = String(petId || activePet?.id || '2');
     const sanct = this.getPetSanctuaryState();
