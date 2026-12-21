@@ -194,7 +194,7 @@ await test('server WebSocket assigns UUID sessionId, logs pre-ready upstream eve
   const closeLog = logger.logs.find((l) => l.data?.event === 'ws_close');
   assert.ok(closeLog, 'ws_close must be logged');
   assert.equal(closeLog.data.sessionId, readyMsg.sessionId);
-  assert.equal(closeLog.data.code, 1000);
+  assert.equal(closeLog.data.closeCode, 1000);
   assert.equal(typeof closeLog.data.durationMs, 'number');
   assert.equal(getGeminiLiveStreamStats().activeConnections, 0);
 });
@@ -226,7 +226,7 @@ await test('server WebSocket heartbeat terminates unresponsive client and logs w
   assert.equal(clientWs.terminated, true, 'unresponsive client must be terminated');
   const hbLog = logger.logs.find((l) => l.data?.event === 'ws_heartbeat_timeout');
   assert.ok(hbLog, 'ws_heartbeat_timeout must be logged');
-  assert.equal(hbLog.data.code, 1006);
+  assert.equal(hbLog.data.closeCode, 1006);
   assert.equal(getGeminiLiveStreamStats().totalHeartbeatTimeouts, 1);
   assert.equal(getGeminiLiveStreamStats().activeConnections, 0);
 });
@@ -555,7 +555,7 @@ await test('telemetry strips PII/secrets, caps batch size at 20, and degrades gr
     pin: '1234',
     token: 'secret-token'
   });
-  assert.equal(sanitized.code, 1006);
+  assert.equal(sanitized.closeCode, 1006);
   assert.equal(sanitized.sessionId, 'abc-123');
   assert.equal('childName' in sanitized, false);
   assert.equal('transcript' in sanitized, false);

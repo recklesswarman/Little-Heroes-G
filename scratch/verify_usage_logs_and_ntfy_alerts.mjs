@@ -38,11 +38,23 @@ function captureConsole(fn) {
   const warns = [];
   const origLog = console.log;
   const origWarn = console.warn;
+  const origStdoutWrite = process.stdout.write.bind(process.stdout);
   console.log = (...args) => logs.push(args.map(String).join(' '));
   console.warn = (...args) => warns.push(args.map(String).join(' '));
+  process.stdout.write = (chunk, encoding, cb) => {
+    const str = typeof chunk === 'string' ? chunk : chunk.toString('utf8');
+    for (const line of str.split('\n')) {
+      const trimmed = line.trim();
+      if (trimmed) logs.push(trimmed);
+    }
+    if (typeof encoding === 'function') encoding();
+    else if (typeof cb === 'function') cb();
+    return true;
+  };
   const restore = () => {
     console.log = origLog;
     console.warn = origWarn;
+    process.stdout.write = origStdoutWrite;
   };
   return Promise.resolve()
     .then(fn)

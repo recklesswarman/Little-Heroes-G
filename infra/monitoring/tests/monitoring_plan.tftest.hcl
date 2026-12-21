@@ -28,8 +28,8 @@ run "plan_full_monitoring_and_budget_stack" {
   }
 
   assert {
-    condition     = google_monitoring_uptime_check_config.apphosting_healthz.http_check[0].path == "/healthz"
-    error_message = "App Hosting /healthz uptime check must probe /healthz."
+    condition     = google_monitoring_uptime_check_config.apphosting_healthz.http_check[0].path == "/api/health/live"
+    error_message = "App Hosting liveness uptime check must probe /api/health/live (Cloud Run intercepts /healthz)."
   }
 
   assert {

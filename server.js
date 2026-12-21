@@ -201,10 +201,15 @@ app.use('/api/rex', rexLimiter, createRexRelay());
 
 app.use(express.json({ limit: '2mb' }));
 
-// Health check endpoint for Cloud Run / App Hosting (fast liveness probe)
-app.get('/healthz', (req, res) => {
-  res.status(200).send('OK');
-});
+// Fast liveness probe. Cloud Run (and so App Hosting) answers /healthz itself with
+// a 404 before the request reaches this app, so external checks of the hosted site
+// use /api/health/live; /healthz stays for the Pi and local runs.
+const sendLivenessOk = (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  res.status(200).type('text/plain').send('OK');
+};
+app.get('/healthz', sendLivenessOk);
+app.get('/api/health/live', sendLivenessOk);
 
 // Readiness probe verifying critical dependencies and non-critical integrations
 app.get('/readyz', createReadinessHandler({ netGuardService }));

@@ -3,7 +3,7 @@
 // server (/api/meals/school), and keeps the last good copy in localStorage for 3 hours so the
 // screens work offline and don't hammer MealViewer.
 import { parseMealViewer, sanitizeSchoolMenu, mealViewerUrl, addDays, isSchoolSlug, DEFAULT_SCHOOL } from '../../shared/schoolMenu.js';
-import { serverApiUrl } from './serverApi.js';
+import { serverApiUrl, tracedFetch } from './serverApi.js';
 import { ignoreExpectedError } from './telemetryService.js';
 
 const TTL_MS = 3 * 60 * 60 * 1000;
@@ -52,7 +52,7 @@ export async function loadSchoolMenu({ slug = DEFAULT_SCHOOL.slug, from, days = 
     }
   } catch (err) { ignoreExpectedError('MealViewer unavailable; try the next menu source', err); }
   try {
-    const res = await fetchImpl(serverApiUrl(`/api/meals/school?school=${encodeURIComponent(school)}&from=${from}&days=${days}`), { cache: 'no-store' });
+    const res = await tracedFetch(serverApiUrl(`/api/meals/school?school=${encodeURIComponent(school)}&from=${from}&days=${days}`), { cache: 'no-store' }, fetchImpl);
     if (res.ok) {
       const body = sanitizeSchoolMenu(await res.json());
       writeCache(key, body);

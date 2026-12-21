@@ -86,7 +86,10 @@ export async function tracedFetch(url, init = {}, options = {}) {
     logger = null,
     traceContext = null,
     now = () => Date.now(),
-    maxErrorChars = MAX_ERROR_BODY_CHARS
+    maxErrorChars = MAX_ERROR_BODY_CHARS,
+    // Set false when the upstream may echo private input back in its error body
+    // (Firestore echoes the household document path, TTS/LLM servers echo the text).
+    logErrorBody = true
   } = options;
   const fetchFn = fetchImpl || globalThis.fetch;
 
@@ -135,7 +138,9 @@ export async function tracedFetch(url, init = {}, options = {}) {
         durationMs
       }, { ctx, env, logger });
     } else {
-      const { errorBody, details } = await readErrorSnippet(res, maxErrorChars);
+      const { errorBody, details } = logErrorBody
+        ? await readErrorSnippet(res, maxErrorChars)
+        : { errorBody: '', details: '' };
       structuredLog(status >= 500 ? 'ERROR' : 'WARNING', 'relay_error', {
         target: targetLabel,
         method,
@@ -156,7 +161,7 @@ export async function tracedFetch(url, init = {}, options = {}) {
       status: timedOut ? 504 : 0,
       timedOut,
       durationMs,
-      errorBody: truncateErrorBody(err?.message || String(err), maxErrorChars)
+      errorBody: logErrorBody ? truncateErrorBody(err?.message || String(err), maxErrorChars) : (err?.name || 'Error')
     }, { ctx, env, logger });
     throw err;
   } finally {
