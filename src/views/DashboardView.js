@@ -109,7 +109,7 @@ function renderStarterDashboardView({ hero, starterQuests }) {
   const avatarUrl = safeImageUrl(hero.avatar, KID_AVATARS[0].url);
 
   return `
-    <div class="max-w-5xl mx-auto px-3 sm:px-6 pt-3 sm:pt-6 pb-24 flex flex-col gap-4 sm:gap-6 animate-fade-in w-full max-w-full min-w-0 overflow-x-hidden">
+    <div class="max-w-5xl mx-auto px-3 sm:px-6 pt-3 sm:pt-6 pb-safe-24 flex flex-col gap-4 sm:gap-6 animate-fade-in w-full max-w-full min-w-0 overflow-x-hidden">
       <!-- COMPACT HERO BANNER & PLAIN-LANGUAGE CURRENCY GUIDE -->
       <section data-purpose="compact-hero-greeting" class="w-full rounded-2xl sm:rounded-3xl bg-surface-container border-2 border-surface-container-highest px-4 py-3 sm:px-6 sm:py-4 flex flex-wrap lg:flex-nowrap items-center justify-between gap-3 sm:gap-4 card-shadow min-w-0">
         <!-- Left: Hero Avatar & Level -->
@@ -841,7 +841,7 @@ export function renderDashboardView() {
   const weeklyChallengeTitle = `${activeWeeklyChallenge?.title || 'Weekly Challenge'}: ${activeWeeklyChallenge?.description || 'Complete toothbrush boss battles this week!'}`;
 
   return `
-    <div class="max-w-5xl mx-auto px-3 sm:px-4 pt-3 sm:pt-4 pb-28 flex flex-col gap-3 sm:gap-4 animate-fade-in w-full max-w-full min-w-0 overflow-x-hidden">
+    <div class="max-w-5xl mx-auto px-3 sm:px-4 pt-3 sm:pt-4 pb-safe-28 flex flex-col gap-3 sm:gap-4 animate-fade-in w-full max-w-full min-w-0 overflow-x-hidden">
 
       <!-- SLIM HERO SUMMARY STRIP -->
       <section data-purpose="hero-profile-card" class="bg-surface-container rounded-2xl px-3.5 py-2.5 sm:px-4 sm:py-3 border-2 border-surface-bright card-shadow flex flex-col gap-2.5 relative overflow-hidden w-full max-w-full min-w-0">
