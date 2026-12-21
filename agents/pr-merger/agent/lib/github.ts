@@ -3,6 +3,7 @@
  * Avoids bundling heavy SDKs to keep the eve serverless bundle small and cold starts fast.
  */
 
+import { inflateRawSync } from "node:zlib";
 import { REPO_DEFAULT, type CheckRunLike } from "./policy.js";
 
 export interface RepoRef {
@@ -252,5 +253,181 @@ export async function ensureLabelExists(name: string, color: string, description
     }).catch(() => {
       // Ignore race if label was created concurrently.
     });
+  }
+}
+
+export type PrUpdateResultStatus =
+  | "updated"
+  | "patched"
+  | "ci_dispatched"
+  | "conflict"
+  | "patch_failed"
+  | "sha_mismatch"
+  | "workflow_permission_denied"
+  | "push_failed"
+  | (string & {});
+
+export interface PrUpdateResultPayload {
+  status: PrUpdateResultStatus;
+  mode?: string;
+  head_sha?: string;
+  pushed?: boolean;
+  message?: string;
+  conflicts?: string[];
+}
+
+export function parsePrUpdateResult(raw: string): PrUpdateResultPayload | null {
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return null;
+    }
+    const obj = parsed as Record<string, unknown>;
+    if (typeof obj.status !== "string" || obj.status.trim().length === 0) {
+      return null;
+    }
+    const result: PrUpdateResultPayload = {
+      status: obj.status.trim(),
+    };
+    if (typeof obj.mode === "string") result.mode = obj.mode;
+    if (typeof obj.head_sha === "string") result.head_sha = obj.head_sha;
+    if (typeof obj.pushed === "boolean") result.pushed = obj.pushed;
+    if (typeof obj.message === "string") result.message = obj.message;
+    if (Array.isArray(obj.conflicts) && obj.conflicts.every((c) => typeof c === "string")) {
+      result.conflicts = obj.conflicts;
+    }
+    return result;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Extracts a single UTF-8 text file from a ZIP buffer using the ZIP Central Directory.
+ * Supports both stored (method 0) and raw deflate (method 8) entries, including
+ * streaming/data-descriptor archives produced by `actions/upload-artifact`.
+ */
+export function extractFileFromZip(zipBuffer: Buffer, fileName: string): string | null {
+  if (zipBuffer.length < 22) return null;
+
+  // Locate End of Central Directory (EOCD) record signature 0x06054b50.
+  const minOffset = Math.max(0, zipBuffer.length - 65557);
+  let eocdOffset = -1;
+  for (let i = zipBuffer.length - 22; i >= minOffset; i--) {
+    if (zipBuffer.readUInt32LE(i) === 0x06054b50) {
+      eocdOffset = i;
+      break;
+    }
+  }
+  if (eocdOffset === -1) return null;
+
+  const cdSize = zipBuffer.readUInt32LE(eocdOffset + 12);
+  const cdOffset = zipBuffer.readUInt32LE(eocdOffset + 16);
+  const cdEnd = cdOffset + cdSize;
+  if (cdOffset > zipBuffer.length || cdEnd > zipBuffer.length) return null;
+
+  let pos = cdOffset;
+  while (pos + 46 <= cdEnd) {
+    if (zipBuffer.readUInt32LE(pos) !== 0x02014b50) break;
+    const compressionMethod = zipBuffer.readUInt16LE(pos + 10);
+    const compressedSize = zipBuffer.readUInt32LE(pos + 20);
+    const nameLen = zipBuffer.readUInt16LE(pos + 28);
+    const extraLen = zipBuffer.readUInt16LE(pos + 30);
+    const commentLen = zipBuffer.readUInt16LE(pos + 32);
+    const localHeaderOffset = zipBuffer.readUInt32LE(pos + 42);
+    if (pos + 46 + nameLen > cdEnd) break;
+
+    const entryName = zipBuffer.subarray(pos + 46, pos + 46 + nameLen).toString("utf8");
+    pos += 46 + nameLen + extraLen + commentLen;
+
+    if (entryName !== fileName && !entryName.endsWith(`/${fileName}`)) {
+      continue;
+    }
+
+    if (localHeaderOffset + 30 > zipBuffer.length) return null;
+    if (zipBuffer.readUInt32LE(localHeaderOffset) !== 0x04034b50) return null;
+    const lhNameLen = zipBuffer.readUInt16LE(localHeaderOffset + 26);
+    const lhExtraLen = zipBuffer.readUInt16LE(localHeaderOffset + 28);
+    const dataStart = localHeaderOffset + 30 + lhNameLen + lhExtraLen;
+    const dataEnd = dataStart + compressedSize;
+    if (dataEnd > zipBuffer.length) return null;
+
+    const compressedData = zipBuffer.subarray(dataStart, dataEnd);
+    try {
+      if (compressionMethod === 0) {
+        return compressedData.toString("utf8");
+      }
+      if (compressionMethod === 8) {
+        return inflateRawSync(compressedData).toString("utf8");
+      }
+    } catch {
+      return null;
+    }
+    return null;
+  }
+
+  return null;
+}
+
+interface GithubWorkflowArtifact {
+  id: number;
+  name: string;
+  expired: boolean;
+  created_at: string;
+}
+
+export async function fetchPrUpdateResult(
+  runId: number,
+  prNumber: number,
+): Promise<PrUpdateResultPayload | null> {
+  const { owner, repo } = getRepoRef();
+  const artifactName = `pr-agent-update-${prNumber}`;
+
+  try {
+    const res = await githubRequest<{ artifacts: GithubWorkflowArtifact[] }>(
+      `/repos/${owner}/${repo}/actions/runs/${runId}/artifacts?per_page=30`,
+    );
+    const artifact = res.artifacts
+      .filter((a) => !a.expired && a.name === artifactName)
+      .sort((a, b) => a.created_at.localeCompare(b.created_at))
+      .at(-1);
+    if (!artifact) return null;
+
+    const token = getToken();
+    const initialRes = await fetch(
+      `https://api.github.com/repos/${owner}/${repo}/actions/artifacts/${artifact.id}/zip`,
+      {
+        headers: {
+          Authorization: `Bearer ${token}`,
+          Accept: "application/vnd.github+json",
+          "X-GitHub-Api-Version": "2022-11-28",
+          "User-Agent": "little-heroes-pr-merger-eve",
+        },
+        redirect: "manual",
+      },
+    );
+
+    let zipRes = initialRes;
+    if (
+      initialRes.status === 301 ||
+      initialRes.status === 302 ||
+      initialRes.status === 303 ||
+      initialRes.status === 307 ||
+      initialRes.status === 308
+    ) {
+      const location = initialRes.headers.get("location");
+      if (!location) return null;
+      // Do not forward the GitHub Bearer token to the pre-signed blob storage URL.
+      zipRes = await fetch(location);
+    }
+
+    if (!zipRes.ok) return null;
+
+    const zipBuffer = Buffer.from(await zipRes.arrayBuffer());
+    const rawJson = extractFileFromZip(zipBuffer, "result.json");
+    if (!rawJson) return null;
+    return parsePrUpdateResult(rawJson);
+  } catch {
+    return null;
   }
 }

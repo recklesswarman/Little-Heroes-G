@@ -72,11 +72,22 @@ jobs:
         working-directory: little-heroes-agy-service
         run: python run_tests.py
 
+      - name: Notify failure via ntfy
+        if: failure()
+        uses: ./.github/actions/notify-ntfy
+        with:
+          ntfy_url: ${{ secrets.NTFY_URL }}
+          ntfy_topic: ${{ secrets.NTFY_TOPIC }}
+          ntfy_token: ${{ secrets.NTFY_TOKEN }}
+
   deploy:
     needs: verify
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    environment: firebase-production
     permissions:
       contents: read
+      id-token: write
+      attestations: write
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -114,6 +125,12 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE_REPO }}
+          subject-digest: ${{ steps.build.outputs.digest }}
+
       # Preserves existing Cloud Run runtime env vars and mounted secrets by omitting --set-env-vars/--set-secrets.
       - name: Deploy digest-pinned image to Cloud Run
         env:
@@ -132,6 +149,14 @@ jobs:
             --image "$IMAGE_REF" \
             --quiet
 
+      - name: Notify failure via ntfy
+        if: failure()
+        uses: ./.github/actions/notify-ntfy
+        with:
+          ntfy_url: ${{ secrets.NTFY_URL }}
+          ntfy_topic: ${{ secrets.NTFY_TOPIC }}
+          ntfy_token: ${{ secrets.NTFY_TOKEN }}
+
   smoke-check:
     needs: deploy
     permissions:
@@ -139,6 +164,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
       # Read-only post-deploy smoke checks (never spend Gemini AI quota or write to Firestore).
       - name: Verify live /health, /ready, and auth rejection
         run: |
@@ -172,3 +200,11 @@ jobs:
           fi
 
           echo "Post-deploy smoke checks passed: AGY /health HTTP 200 (status ok), /ready HTTP 200 (gemini & firestore ok), /api/rex/chat unauthenticated HTTP ${CHAT_CODE}."
+
+      - name: Notify failure via ntfy
+        if: failure()
+        uses: ./.github/actions/notify-ntfy
+        with:
+          ntfy_url: ${{ secrets.NTFY_URL }}
+          ntfy_topic: ${{ secrets.NTFY_TOPIC }}
+          ntfy_token: ${{ secrets.NTFY_TOKEN }}

@@ -117,10 +117,8 @@ export function createCalendarService({
     inFlightUrl = icsUrl;
     // Start the body after a tick, so even a fetch that throws at once finds `p` set when `finally` runs.
     const p = Promise.resolve().then(async () => {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
       try {
-        const res = await fetchImpl(icsUrl, { signal: controller.signal, headers: { Accept: 'text/calendar' } });
+        const res = await fetchImpl(icsUrl, { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS), headers: { Accept: 'text/calendar' } });
         if (!res.ok) throw new Error(`calendar returned ${res.status}`);
         const text = await res.text();
         if (text.length > MAX_ICS_BYTES) throw new Error('calendar is too big');
@@ -132,7 +130,6 @@ export function createCalendarService({
         if (cache.events && now() - cache.at < 6 * CACHE_MS) return cache.events;
         throw err;
       } finally {
-        clearTimeout(timer);
         if (inFlight === p) {
           inFlight = null;
           inFlightUrl = '';

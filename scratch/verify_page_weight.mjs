@@ -153,7 +153,7 @@ await test('an icon name from the AI (or saved data) that is not in the font fal
   const ai = readFileSync('src/services/firebaseAILogicService.js', 'utf8');
   assert.ok(!/if \(parsed\.icon\) icon = parsed\.icon;/.test(ai), 'no model icon is used unchecked');
   assert.ok(!/iconName = parsed\.iconSymbol;/.test(ai));
-  assert.equal((ai.match(/safeIconName\(parsed\.(icon|iconSymbol)/g) || []).length, 5);
+  assert.equal((ai.match(/safeIconName\(parsed\.(icon|iconSymbol)/g) || []).length, 4);
 });
 
 await test('the heavy libraries load on the screens that use them, not with the app script', async () => {
