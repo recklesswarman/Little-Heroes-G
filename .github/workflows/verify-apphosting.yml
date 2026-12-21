@@ -1,8 +1,8 @@
 name: Verify App Hosting deployment
 
 on:
-  push:
-    branches: ["main"]
+  check_run:
+    types: [completed]
   workflow_dispatch:
 
 permissions:
@@ -14,11 +14,33 @@ concurrency:
 
 jobs:
   verify:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'check_run' &&
+       github.event.check_run.app.slug == 'firebase-app-hosting' &&
+       github.event.check_run.check_suite.head_branch == 'main' &&
+       github.event.check_run.conclusion != 'cancelled' &&
+       github.event.check_run.conclusion != 'skipped')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event_name == 'check_run' && github.event.check_run.head_sha || github.sha }}
+
+      - name: Verify Firebase App Hosting rollout succeeded
+        if: github.event_name == 'check_run'
+        env:
+          CHECK_RUN_CONCLUSION: ${{ github.event.check_run.conclusion }}
+          CHECK_RUN_HTML_URL: ${{ github.event.check_run.html_url }}
+        run: |
+          set -euo pipefail
+          if [ "${CHECK_RUN_CONCLUSION:-}" != "success" ]; then
+            echo "::error::Firebase App Hosting check-run completed with conclusion '${CHECK_RUN_CONCLUSION:-unknown}' (${CHECK_RUN_HTML_URL:-no URL})."
+            exit 1
+          fi
+          echo "Firebase App Hosting check-run completed with conclusion 'success'."
 
       - name: Set up Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
