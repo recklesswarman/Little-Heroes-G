@@ -1,7 +1,7 @@
 import { store, KID_AVATARS } from '../state/store.js';
 import { ensureCatalog } from '../state/storeCatalogs.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
-import { COINS } from '../utils/userCopy.js';
+import { COINS, getCompanionCopy } from '../utils/userCopy.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
 import { speakRex } from '../services/voiceFacade.js';
 import { Sound } from '../audio/soundFacade.js';
@@ -222,7 +222,7 @@ const proactiveCheckinCache = new Map(); // heroId -> { status: 'pending' | 'rea
 const DASHBOARD_QUEST_TABS = new Set(['habits', 'chores', 'spark']);
 let activeQuestTab = 'habits';
 
-export const AI_QUESTS_ERROR_MESSAGE = "Rex couldn't fetch new quests. Check your connection and try again.";
+export const AI_QUESTS_ERROR_MESSAGE = `${getCompanionCopy(null).shortName} couldn't fetch new quests. Check your connection and try again.`;
 
 export function getActiveDashboardQuestTab() {
   return activeQuestTab;
@@ -250,20 +250,21 @@ function hasReadyProactiveCheckin(cached) {
   return Boolean(cached?.status === 'ready' && cached.result?.should_notify && cached.result?.rex_message?.reply);
 }
 
-function renderProactiveCheckinContent(cached) {
+function renderProactiveCheckinContent(cached, activePet = store.getActivePet?.()) {
   if (!hasReadyProactiveCheckin(cached)) {
     return '';
   }
 
+  const companion = getCompanionCopy(activePet);
   return `
     <div class="px-3.5 py-2.5 bg-linear-to-r from-emerald-500/20 via-surface-container-high to-emerald-500/10 border-2 border-emerald-400/50 rounded-2xl flex items-center justify-between gap-3 shadow-md card-shadow">
       <div class="flex items-center gap-3 min-w-0">
         <div class="w-10 h-10 rounded-full bg-emerald-500/15 border border-emerald-400/40 flex items-center justify-center shrink-0 text-xl">
-          🦖
+          ${companion.emojiHtml}
         </div>
         <div class="min-w-0">
           <span class="text-[10px] font-black uppercase tracking-wider text-emerald-400 flex items-center gap-1">
-            <span>Rex Proactive Check-In</span>
+            <span>${companion.shortNameHtml} Proactive Check-In</span>
             ${renderIcon('auto_awesome', { className: 'text-[12px]' })}
           </span>
           <p class="text-xs sm:text-sm font-bold text-inverse-surface line-clamp-2 leading-snug mt-0.5">${escapeHtml(cached.result.rex_message.reply)}</p>
@@ -298,6 +299,7 @@ export function renderDashboardView() {
     ? store.getTodayTaskStatusSnapshot(hero?.id)
     : null;
   const activePet = store.getActivePet();
+  const companion = getCompanionCopy(activePet);
   const pendingCount = state.pendingApprovals.filter(r => r.kidId === hero.id).length;
   const isEasyMode = store.isEasyMode();
 
@@ -339,7 +341,7 @@ export function renderDashboardView() {
             ${renderIcon('bedtime', { className: 'text-xs' })}
           </span>
           <p class="text-xs font-bold text-inverse-surface leading-snug line-clamp-2">
-            ${escapeHtml(hero.screenTimeLockMessage || 'Rex says: Great job today! Time to play outside or get cozy for bedtime! 🦖🌙')}
+            ${escapeHtml(hero.screenTimeLockMessage || `${companion.shortName} says: Great job today! Time to play outside or get cozy for bedtime! ${companion.emoji}🌙`)}
           </p>
         </div>
       </div>
@@ -401,14 +403,14 @@ export function renderDashboardView() {
           </div>
           <div class="min-w-0 flex-1">
             <span class="font-headline font-black text-primary flex items-center gap-1 flex-wrap">
-              Rex Spoken Voice Guide Active (Age 3-4)
+              ${companion.shortNameHtml} Spoken Voice Guide Active (Age 3-4)
               <span class="bg-primary/20 text-primary text-[8px] font-black uppercase px-2 py-0.5 rounded-full">Easy Mode</span>
             </span>
-            <span class="text-[11px] text-on-surface-variant font-bold block leading-snug">Tap any card to hear Rex. Tap the green Done check or Battle to finish!</span>
+            <span class="text-[11px] text-on-surface-variant font-bold block leading-snug">Tap any card to hear ${companion.shortNameHtml}. Tap the green Done check or Battle to finish!</span>
           </div>
         </div>
-        <button id="dash-voice-welcome-btn" class="w-full sm:w-auto bg-linear-to-r from-primary to-emerald-500 text-on-primary font-headline text-xs font-black px-4 py-2 min-h-[44px] rounded-xl chunky-btn flex items-center justify-center gap-1.5 hover:brightness-110 active:scale-95 shadow-sm shrink-0 animate-pulse border-2 border-primary-container" title="Listen to Rex's daily guidance">
-          ${renderIcon('record_voice_over', { className: 'text-base animate-bounce' })} Hear Rex!
+        <button id="dash-voice-welcome-btn" class="w-full sm:w-auto bg-linear-to-r from-primary to-emerald-500 text-on-primary font-headline text-xs font-black px-4 py-2 min-h-[44px] rounded-xl chunky-btn flex items-center justify-center gap-1.5 hover:brightness-110 active:scale-95 shadow-sm shrink-0 animate-pulse border-2 border-primary-container" title="Listen to ${companion.possessiveHtml} daily guidance">
+          ${renderIcon('record_voice_over', { className: 'text-base animate-bounce' })} Hear ${companion.shortNameHtml}!
         </button>
       </div>
     `);
@@ -416,7 +418,7 @@ export function renderDashboardView() {
 
   const currentTab = DASHBOARD_QUEST_TABS.has(activeQuestTab) ? activeQuestTab : 'habits';
   const cachedProactive = proactiveCheckinCache.get(hero?.id || 'default');
-  const proactiveBannerHtml = renderProactiveCheckinContent(cachedProactive);
+  const proactiveBannerHtml = renderProactiveCheckinContent(cachedProactive, activePet);
   const showProactiveBanner = Boolean(proactiveBannerHtml);
 
   const habitCardsHtml = orderedHabitIslands
@@ -484,14 +486,14 @@ export function renderDashboardView() {
             <div class="flex items-center justify-center w-11 h-11 sm:w-12 sm:h-12 rounded-xl bg-slate-800 text-amber-400 border border-slate-700/50 shadow-inner">
               ${renderIcon(h.icon || 'star', { className: 'text-2xl select-none', filled: true })}
             </div>
-            <span class="quest-speaker-badge absolute -bottom-1 -right-1 w-5 h-5 rounded-full bg-emerald-500 border-2 border-surface-container flex items-center justify-center text-[#062419] shadow-xs overflow-hidden" aria-hidden="true" title="Tap card to hear Rex">
+            <span class="quest-speaker-badge absolute -bottom-1 -right-1 w-5 h-5 rounded-full bg-emerald-500 border-2 border-surface-container flex items-center justify-center text-[#062419] shadow-xs overflow-hidden" aria-hidden="true" title="Tap card to hear ${companion.shortNameHtml}">
               ${renderIcon('volume_up', { className: 'font-black leading-none select-none', style: 'font-size: 12px; line-height: 1;', filled: true })}
             </span>
           </div>
           <div class="flex flex-col min-w-0 flex-1">
             <div class="flex items-center gap-2 min-w-0">
               <h3 class="font-headline text-sm sm:text-base font-bold text-inverse-surface leading-snug truncate min-w-0">
-                <button type="button" data-habit-card-id="${escapedHabitId}" data-is-ar="${isToothbrushHabit ? 'true' : 'false'}" aria-label="${escapeHtml(h.title)}, hear Rex explain" title="Tap card to hear Rex" class="stretched-action btn-reset habit-card-primary-btn w-full truncate text-left">${escapeHtml(h.title)}</button>
+                <button type="button" data-habit-card-id="${escapedHabitId}" data-is-ar="${isToothbrushHabit ? 'true' : 'false'}" aria-label="${escapeHtml(h.title)}, hear ${companion.shortNameHtml} explain" title="Tap card to hear ${companion.shortNameHtml}" class="stretched-action btn-reset habit-card-primary-btn w-full truncate text-left">${escapeHtml(h.title)}</button>
               </h3>
               ${renderFocusBadge(matchedFocus)}
               <span class="quest-speaking-pill hidden items-center gap-1 bg-emerald-500/20 border border-emerald-400/50 text-emerald-300 text-[10px] font-black px-2 py-0.5 rounded-full shrink-0 whitespace-nowrap" aria-hidden="true">
@@ -500,13 +502,13 @@ export function renderDashboardView() {
                   <span class="w-0.5 h-2.5 bg-emerald-400 rounded-full animate-pulse"></span>
                   <span class="w-0.5 h-1 bg-emerald-400 rounded-full animate-pulse"></span>
                 </span>
-                <span>Rex is speaking...</span>
+                <span>${companion.shortNameHtml} is speaking...</span>
               </span>
             </div>
             <p class="text-xs text-on-surface-variant line-clamp-1 mt-0.5">${escapeHtml(h.desc)}</p>
             ${isNeedsRedo ? `
               <p class="text-[11px] text-amber-300 font-bold mt-1 flex items-center gap-1">
-                ${renderIcon('restart_alt', { className: 'text-xs' })} Rex says: Let's do a quick redo and earn those rewards!
+                ${renderIcon('restart_alt', { className: 'text-xs' })} ${companion.shortNameHtml} says: Let's do a quick redo and earn those rewards!
               </p>
             ` : ''}
 
@@ -614,7 +616,7 @@ export function renderDashboardView() {
             <div class="flex items-center justify-center w-11 h-11 sm:w-12 sm:h-12 rounded-xl bg-slate-800 text-emerald-400 border border-slate-700/50 shadow-inner">
               ${renderIcon(t.icon || 'star', { className: 'text-2xl select-none', filled: true })}
             </div>
-            <span class="quest-speaker-badge absolute -bottom-1 -right-1 w-5 h-5 rounded-full bg-emerald-500 border-2 border-surface-container flex items-center justify-center text-[#062419] shadow-xs overflow-hidden" aria-hidden="true" title="Tap card to hear Rex">
+            <span class="quest-speaker-badge absolute -bottom-1 -right-1 w-5 h-5 rounded-full bg-emerald-500 border-2 border-surface-container flex items-center justify-center text-[#062419] shadow-xs overflow-hidden" aria-hidden="true" title="Tap card to hear ${companion.shortNameHtml}">
               ${renderIcon('volume_up', { className: 'font-black leading-none select-none', style: 'font-size: 12px; line-height: 1;', filled: true })}
             </span>
           </div>
@@ -626,7 +628,7 @@ export function renderDashboardView() {
             </div>
             <div class="flex items-center gap-2 min-w-0 mt-0.5">
               <h3 class="font-headline text-sm sm:text-base font-bold text-inverse-surface leading-snug truncate min-w-0">
-                <button type="button" data-task-card-id="${escapedTaskId}" data-is-ar="${t.isAR ? 'true' : 'false'}" aria-label="${escapeHtml(t.title)}, hear Rex explain" title="Tap card to hear Rex" class="stretched-action btn-reset task-card-primary-btn w-full truncate text-left">${escapeHtml(t.title)}</button>
+                <button type="button" data-task-card-id="${escapedTaskId}" data-is-ar="${t.isAR ? 'true' : 'false'}" aria-label="${escapeHtml(t.title)}, hear ${companion.shortNameHtml} explain" title="Tap card to hear ${companion.shortNameHtml}" class="stretched-action btn-reset task-card-primary-btn w-full truncate text-left">${escapeHtml(t.title)}</button>
               </h3>
               <span class="quest-speaking-pill hidden items-center gap-1 bg-emerald-500/20 border border-emerald-400/50 text-emerald-300 text-[10px] font-black px-2 py-0.5 rounded-full shrink-0 whitespace-nowrap" aria-hidden="true">
                 <span aria-hidden="true" class="flex items-end gap-0.5 h-2.5">
@@ -634,12 +636,12 @@ export function renderDashboardView() {
                   <span class="w-0.5 h-2.5 bg-emerald-400 rounded-full animate-pulse"></span>
                   <span class="w-0.5 h-1 bg-emerald-400 rounded-full animate-pulse"></span>
                 </span>
-                <span>Rex is speaking...</span>
+                <span>${companion.shortNameHtml} is speaking...</span>
               </span>
             </div>
             ${isNeedsRedo ? `
               <p class="text-[11px] text-amber-300 font-bold mt-1 flex items-center gap-1">
-                ${renderIcon('restart_alt', { className: 'text-xs' })} Rex says: Let's do a quick redo and earn those rewards!
+                ${renderIcon('restart_alt', { className: 'text-xs' })} ${companion.shortNameHtml} says: Let's do a quick redo and earn those rewards!
               </p>
             ` : ''}
 
@@ -692,10 +694,10 @@ export function renderDashboardView() {
   const recoveryBannerHtml = isAiError ? `
     <div id="dash-ai-quests-error-banner" class="bg-surface-container/90 border-2 border-dashed border-amber-500/60 rounded-3xl px-5 py-7 flex flex-col items-center text-center shadow-lg gap-1 w-full max-w-full min-w-0">
       <div class="w-14 h-14 rounded-2xl bg-amber-500/15 border border-amber-400/35 flex items-center justify-center text-3xl mb-2">
-        🦕
+        ${companion.emojiHtml}
       </div>
       <h4 class="font-headline text-base font-extrabold text-inverse-surface tracking-tight">
-        Rex couldn't fetch new quests
+        ${companion.shortNameHtml} couldn't fetch new quests
       </h4>
       <p class="text-xs text-on-surface-variant font-medium mt-1 mb-4 max-w-xs">
         Check your connection and try again.
@@ -712,9 +714,9 @@ export function renderDashboardView() {
         <div class="flex items-center flex-wrap gap-2 min-w-0">
           ${renderIcon('auto_awesome', { className: 'text-tertiary text-xl shrink-0', filled: true })}
           <h2 class="font-headline text-base sm:text-lg font-black text-inverse-surface">Spark Quests</h2>
-          <span class="bg-tertiary/20 text-tertiary text-[9px] font-black uppercase px-2 py-0.5 rounded-full border border-tertiary/40 whitespace-nowrap">Rex's Quest Ideas</span>
+          <span class="bg-tertiary/20 text-tertiary text-[9px] font-black uppercase px-2 py-0.5 rounded-full border border-tertiary/40 whitespace-nowrap">${companion.possessiveHtml} Quest Ideas</span>
         </div>
-        <button id="dash-generate-ai-quests-btn" type="button" ${isGeneratingAi ? 'disabled' : ''} class="bg-linear-to-r from-tertiary to-amber-500 text-slate-900 font-headline text-xs font-black px-3.5 py-2 min-w-[44px] min-h-[44px] rounded-xl chunky-btn-sm border border-tertiary shadow-xs hover:brightness-110 active:scale-95 flex items-center gap-1.5 transition-transform shrink-0 max-w-full ${isGeneratingAi ? 'opacity-75 cursor-wait' : ''}" title="Get fun daily quest ideas from Rex tailored to your hero">
+        <button id="dash-generate-ai-quests-btn" type="button" ${isGeneratingAi ? 'disabled' : ''} class="bg-linear-to-r from-tertiary to-amber-500 text-slate-900 font-headline text-xs font-black px-3.5 py-2 min-w-[44px] min-h-[44px] rounded-xl chunky-btn-sm border border-tertiary shadow-xs hover:brightness-110 active:scale-95 flex items-center gap-1.5 transition-transform shrink-0 max-w-full ${isGeneratingAi ? 'opacity-75 cursor-wait' : ''}" title="Get fun daily quest ideas from ${companion.shortNameHtml} tailored to your hero">
           ${renderIcon('auto_awesome', { id: 'ai-quest-btn-icon', className: `text-sm ${isGeneratingAi ? 'animate-spin' : ''}` })}
           <span id="ai-quest-btn-text">${isGeneratingAi ? 'Sparking...' : 'Generate Quests'}</span>
         </button>
@@ -727,8 +729,8 @@ export function renderDashboardView() {
           <div class="w-12 h-12 rounded-2xl bg-tertiary/20 text-tertiary flex items-center justify-center text-2xl">
             ${renderIcon(isGeneratingAi ? 'progress_activity' : 'psychology', { className: `text-2xl ${isGeneratingAi ? 'animate-spin' : ''}`, filled: true })}
           </div>
-          <h4 class="font-headline text-sm font-black text-inverse-surface">${isGeneratingAi ? 'Rex is crafting new Spark Quests...' : 'No Spark Quests Generated Yet'}</h4>
-          <p class="text-xs text-on-surface-variant max-w-md">${isGeneratingAi ? 'Hang tight! Rex is picking fun mini-missions for you.' : 'Tap "Generate Quests" above for Rex\'s Quest Ideas tailored to your hero\'s age and daily habits!'}</p>
+          <h4 class="font-headline text-sm font-black text-inverse-surface">${isGeneratingAi ? `${companion.shortNameHtml} is crafting new Spark Quests...` : 'No Spark Quests Generated Yet'}</h4>
+          <p class="text-xs text-on-surface-variant max-w-md">${isGeneratingAi ? `Hang tight! ${companion.shortNameHtml} is picking fun mini-missions for you.` : `Tap "Generate Quests" above for ${companion.possessiveHtml} Quest Ideas tailored to your hero's age and daily habits!`}</p>
         </div>
       `) : `
         <div class="grid grid-cols-1 md:grid-cols-2 gap-3 w-full min-w-0">
@@ -776,7 +778,7 @@ export function renderDashboardView() {
                     <div class="flex items-center justify-center w-11 h-11 sm:w-12 sm:h-12 rounded-xl bg-slate-800 text-tertiary border border-slate-700/50 shadow-inner">
                       ${renderIcon(q.icon || 'auto_awesome', { className: 'text-2xl select-none', filled: true })}
                     </div>
-                    <span class="quest-speaker-badge absolute -bottom-1 -right-1 w-5 h-5 rounded-full bg-emerald-500 border-2 border-surface-container flex items-center justify-center text-[#062419] shadow-xs overflow-hidden" aria-hidden="true" title="Tap card to hear Rex">
+                    <span class="quest-speaker-badge absolute -bottom-1 -right-1 w-5 h-5 rounded-full bg-emerald-500 border-2 border-surface-container flex items-center justify-center text-[#062419] shadow-xs overflow-hidden" aria-hidden="true" title="Tap card to hear ${companion.shortNameHtml}">
                       ${renderIcon('volume_up', { className: 'font-black leading-none select-none', style: 'font-size: 12px; line-height: 1;', filled: true })}
                     </span>
                   </div>
@@ -787,7 +789,7 @@ export function renderDashboardView() {
                     </div>
                     <div class="flex items-center gap-2 min-w-0 mt-0.5">
                       <h3 class="font-headline text-sm sm:text-base font-bold text-inverse-surface leading-snug truncate min-w-0">
-                        <button type="button" data-ai-quest-card-id="${escapedQuestId}" aria-label="${escapeHtml(q.title)}, hear Rex explain" title="Tap card to hear Rex" class="stretched-action btn-reset ai-quest-card-primary-btn w-full truncate text-left">${escapeHtml(q.title)}</button>
+                        <button type="button" data-ai-quest-card-id="${escapedQuestId}" aria-label="${escapeHtml(q.title)}, hear ${companion.shortNameHtml} explain" title="Tap card to hear ${companion.shortNameHtml}" class="stretched-action btn-reset ai-quest-card-primary-btn w-full truncate text-left">${escapeHtml(q.title)}</button>
                       </h3>
                       <span class="quest-speaking-pill hidden items-center gap-1 bg-emerald-500/20 border border-emerald-400/50 text-emerald-300 text-[10px] font-black px-2 py-0.5 rounded-full shrink-0 whitespace-nowrap" aria-hidden="true">
                         <span aria-hidden="true" class="flex items-end gap-0.5 h-2.5">
@@ -795,7 +797,7 @@ export function renderDashboardView() {
                           <span class="w-0.5 h-2.5 bg-emerald-400 rounded-full animate-pulse"></span>
                           <span class="w-0.5 h-1 bg-emerald-400 rounded-full animate-pulse"></span>
                         </span>
-                        <span>Rex is speaking...</span>
+                        <span>${companion.shortNameHtml} is speaking...</span>
                       </span>
                     </div>
                     <p class="text-xs text-on-surface-variant line-clamp-1 mt-0.5">${escapeHtml(q.description)}</p>
@@ -1207,7 +1209,8 @@ export function attachDashboardListeners() {
   if (voiceWelcomeBtn) {
     voiceWelcomeBtn.addEventListener('click', () => {
       Sound.chirp();
-      speakRex("Hi Little Hero! I am Rex the Dino! Tap any quest card to hear me guide you, then tap the green Done check or Battle to finish!");
+      const companion = getCompanionCopy(store.getActivePet?.());
+      speakRex(`Hi Little Hero! I am ${companion.fullName}! Tap any quest card to hear me guide you, then tap the green Done check or Battle to finish!`);
     });
   }
 
@@ -1313,7 +1316,7 @@ export function attachDashboardListeners() {
           }
         })
         .catch((err) => {
-          console.warn('Rex proactive check-in failed:', err?.message || err);
+          console.warn('Companion proactive check-in failed:', err?.message || err);
           const nextEntry = { status: 'none', result: null };
           proactiveCheckinCache.set(proactiveHeroKey, nextEntry);
           const activeHeroKey = store.getState().selectedHero?.id || 'default';

@@ -396,6 +396,10 @@ class FirestoreSyncService {
       return '';
     });
 
+    streamLifecycleMonitor.setHouseholdCodeProvider(() => (
+      usableHouseholdCode(this.currentCode || store.getState().household?.syncCode)
+    ));
+
     // Same-origin multi-tab real-time instant sync
     this.broadcastChannel = null;
     if (typeof BroadcastChannel !== 'undefined') {
