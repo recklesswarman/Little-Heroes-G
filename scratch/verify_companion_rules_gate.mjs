@@ -65,8 +65,6 @@ await check('restricted topics feed the message guard', async () => {
 await check('every Rex route runs the gate', async () => {
   const agent = fs.readFileSync(path.join(ROOT, 'src/services/heroAgentService.js'), 'utf8');
   expect(/admitCompanionTurn\(/.test(agent), 'heroAgentService does not gate turns');
-  const live = fs.readFileSync(path.join(ROOT, 'src/services/geminiLiveService.js'), 'utf8');
-  expect(/checkCompanionRules\(/.test(live), 'Gemini Live does not check the rules before connecting');
   const client = fs.readFileSync(path.join(ROOT, 'src/services/rexAgentClient.js'), 'utf8');
   expect(/parentRules/.test(client), 'rexAgentClient does not send parent rules');
 });

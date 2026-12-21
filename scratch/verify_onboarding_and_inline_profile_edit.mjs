@@ -65,8 +65,8 @@ assert.deepStrictEqual(state.heroes[0].unlockedPetIds, [], 'Fresh heroes[0] must
 assert.strictEqual(state.heroes[0].activePetId, null, 'Fresh heroes[0] must start with activePetId=null');
 assert.strictEqual(state.heroes[0].hasCompletedOnboarding, false, 'Fresh heroes[0] must start with hasCompletedOnboarding=false');
 assert.strictEqual(state.heroes[0].onboardingStage, 'first_quest', 'Fresh heroes[0] must start with onboardingStage=first_quest');
-assert.strictEqual(Object.keys(state).length, 77, 'Store state must preserve exact 77 schema keys');
-console.log('  ✅ PASS: Requirement 1 — Fresh defaultState hero defaults & 77-key schema preserved');
+assert.strictEqual(Object.keys(state).length, 78, 'Store state must preserve exact 78 schema keys');
+console.log('  ✅ PASS: Requirement 1 — Fresh defaultState hero defaults & 78-key schema preserved');
 
 // 2. OnboardingWizardModal renders on fresh load, suppressed in Parent Portal
 resetOnboardingWizardDraft();
@@ -112,7 +112,7 @@ assert.strictEqual(state.heroes[0].onboardingStage, 'completed', 'heroes[0] onbo
 assert.strictEqual(store.isOnboardingFirstQuest(), false, 'Store exits starter dashboard mode once unlocked');
 const dashHtml = renderDashboardView();
 assert.ok(dashHtml.includes('Raptor Spoken Voice Guide Active (Age 3-4)'), 'DashboardView must show active companion Spoken Voice Guide Active (Age 3-4) in Easy Mode');
-assert.ok(dashHtml.includes('id="dashboard-goto-letters-btn"'), 'DashboardView must show #dashboard-goto-letters-btn in Easy Mode');
+assert.ok(dashHtml.includes('id="dashboard-quest-tabs"') && !dashHtml.includes('id="dashboard-goto-letters-btn"'), 'DashboardView renders segmented quest tabs without duplicate Letter Sounds shortcut');
 console.log('  ✅ PASS: Requirements 4 & 5 — Wizard hands off to starter dashboard; unlocking enables Easy Mode full dashboard');
 
 // Persistence across reload
@@ -355,7 +355,7 @@ KID_AVATARS.forEach((av) => {
   assert.ok(step1Html.includes(`aria-label="${av.label}"`), `Step 1 must render preset avatar: ${av.label}`);
 });
 assert.ok(step1Html.includes('aria-pressed="true"'), 'Active avatar is marked aria-pressed="true"');
-assert.strictEqual(Object.keys(store.getState()).length, 77, 'Store state still preserves exact 77 top-level keys');
+assert.strictEqual(Object.keys(store.getState()).length, 78, 'Store state still preserves exact 78 top-level keys');
 console.log('  ✅ PASS: Acceptance Criterion 6 — Step 1 renders all 9 preset avatars with active selection');
 
 console.log('\n🎉 ALL ONBOARDING & INLINE PROFILE EDITING TESTS PASSED!\n');

@@ -86,7 +86,7 @@ export async function askRexAgent({ message, hero, petId = 'rex', childName, app
         agentContext,
         parentRules
       }),
-      signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(timeoutMs) : undefined
+      signal: AbortSignal.timeout(timeoutMs)
     }, fetchImpl);
     if (!res.ok) return null;
     const type = res.headers?.get?.('content-type') || '';

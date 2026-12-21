@@ -20,7 +20,6 @@ import { Sound } from '../audio/sfx.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { HABIT_COINS, COINS, getCompanionCopy } from '../utils/userCopy.js';
 import { renderAccessibleImage } from '../utils/formFieldHelpers.js';
-import { ignoreExpectedError } from '../services/telemetryService.js';
 import {
   WORLD_BIOMES,
   PATH_OF_VALOR_WAYPOINTS,
@@ -53,7 +52,6 @@ import {
 import { PHET_SIMS } from '../../shared/phetSims.js';
 import { defaultReadingLevelForHero } from '../../shared/storyweaver/library.js';
 import { STANDARD_DESCRIPTIONS } from '../data/gradeLevelSkillsData.js';
-import { geminiLiveService } from '../services/geminiLiveService.js';
 import { voicePrompts } from '../utils/voicePrompts.js';
 import { safeConfetti as confetti } from '../utils/safeConfetti.js';
 import { renderReadAlongPanel, attachReadAlongPanel, stopReadAlong } from './readAlongPanel.js';
@@ -1497,7 +1495,6 @@ export function attachWorldAdventureMapListeners() {
       const targetHeroId = lockedHeroId || sessionSnapshot?.heroId || hero?.id || store.getState().selectedHero?.id || null;
       const challenge = activeAdaptiveSession.getCurrentChallenge();
       const optIdx = parseInt(btn.getAttribute('data-opt-idx'), 10);
-      try { geminiLiveService.reportQuestAnswer?.(optIdx === challenge.answer); } catch (err) { ignoreExpectedError('optional live voice quest answer hook', err); }
 
       if (optIdx === challenge.answer) {
         Sound.correctAnswer();

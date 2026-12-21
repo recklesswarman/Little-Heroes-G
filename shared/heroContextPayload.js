@@ -16,6 +16,7 @@ export const COMPANION_TONES = ['energetic', 'gentle', 'focused'];
 export function sanitizeChildName(raw, fallback = 'Little Hero') {
   if (typeof raw !== 'string') return fallback;
   const clean = raw
+    // eslint-disable-next-line no-control-regex
     .replace(/[\u0000-\u001f\u007f]/g, ' ')
     .replace(/[^A-Za-z0-9 '\-.]/g, '')
     .replace(/\s+/g, ' ')
@@ -37,8 +38,9 @@ export function sanitizeAvoidTopics(list) {
   for (const item of list) {
     if (typeof item !== 'string') continue;
     const clean = item
+      // eslint-disable-next-line no-control-regex
       .replace(/[\u0000-\u001f\u007f]/g, ' ')
-      .replace(/[^A-Za-z0-9 &'\-]/g, '')
+      .replace(/[^A-Za-z0-9 &'-]/g, '')
       .replace(/\s+/g, ' ')
       .trim()
       .slice(0, MAX_AVOID_TOPIC_LENGTH)
