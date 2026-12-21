@@ -152,7 +152,7 @@ check('store.navigate() updates document.title and pushes/replaces history witho
     assert.equal(pushCalls.at(-1).url, '/hero-hq');
 
     store.navigate('bedtime_sanctuary');
-    assert.equal(document.title, `Bedtime Sanctuary - ${APP_TITLE_SUFFIX}`);
+    assert.equal(document.title, `Bedtime Stories - ${APP_TITLE_SUFFIX}`);
     assert.equal(pushCalls.at(-1).url, '/bedtime');
 
     const pushCountBeforePopstate = pushCalls.length;

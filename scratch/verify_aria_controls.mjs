@@ -286,7 +286,9 @@ check('BedtimeStoryView exposes aria-pressed across sanctuary, bookshelf, and fa
 
   const html = renderBedtimeStoryView();
   assert.match(html, /id="toggle-story-lullaby-btn"[^>]*aria-pressed="(true|false)"/);
-  assert.match(html, /id="view-bookshelf-tab-btn"[^>]*aria-pressed="(true|false)"/);
+  assert.match(html, /id="bedtime-view-tabs" role="tablist"/);
+  assert.match(html, /id="bedtime-tab-routine"[^>]*aria-selected="true"/);
+  assert.match(html, /id="bedtime-tab-saved"[^>]*aria-selected="false"/);
   assert.match(html, /role="group" aria-label="Story narration mode"/);
   assert.match(html, /id="toggle-narration-rex"[^>]*aria-pressed="(true|false)"/);
   assert.match(html, /id="toggle-narration-parent"[^>]*aria-pressed="(true|false)"/);
@@ -295,12 +297,13 @@ check('BedtimeStoryView exposes aria-pressed across sanctuary, bookshelf, and fa
   assert.match(html, /role="group" aria-label="Today&#39;s bedtime moral"/);
   assert.match(html, /data-select-moral="[^"]+" aria-pressed="(true|false)"/);
 
-  // Switch to bookshelf mode via listener click and verify filters + icon-only favorite aria-label
+  // Switch to Saved Stories tab via listener click and verify filters + icon-only favorite aria-label
   const host = document.createElement('div');
   host.innerHTML = html;
   setupBedtimeStoryListeners();
-  document.getElementById('view-bookshelf-tab-btn').click();
+  document.getElementById('bedtime-tab-saved').click();
   const bookshelfHtml = renderBedtimeStoryView();
+  assert.match(bookshelfHtml, /id="bedtime-tab-saved"[^>]*aria-selected="true"/);
   assert.match(bookshelfHtml, /role="group" aria-label="Filter bedtime bookshelf"/);
   assert.match(bookshelfHtml, /id="filter-bookshelf-all"[^>]*aria-pressed="true"/);
   assert.match(bookshelfHtml, /id="filter-bookshelf-favs"[^>]*aria-pressed="false"/);
@@ -315,10 +318,10 @@ check('BedtimeStoryView exposes aria-pressed across sanctuary, bookshelf, and fa
   const readerHtml = renderBedtimeStoryView();
   assert.match(readerHtml, /aria-label="Add Starlight Dragon Rescue to favorites"[^>]*data-toggle-fav="story-aria-1" aria-pressed="false"/);
 
-  // Return to sanctuary mode so later tests see default state
+  // Return to routine tab so later tests see default state
   host.innerHTML = readerHtml;
   setupBedtimeStoryListeners();
-  document.getElementById('view-bookshelf-tab-btn').click();
+  document.getElementById('bedtime-tab-routine').click();
   host.innerHTML = '';
 });
 

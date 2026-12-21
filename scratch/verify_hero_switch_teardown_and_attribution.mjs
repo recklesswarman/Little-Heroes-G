@@ -272,9 +272,9 @@ store.state.gameProgress = {};
   mainEl.setMockHtml(renderBedtimeStoryView());
   setupBedtimeStoryListeners();
 
-  // Switch to bookshelf mode on Hero B
-  const bookshelfBtn = document.getElementById('view-bookshelf-tab-btn');
-  assert.ok(bookshelfBtn, 'Bookshelf tab button must exist');
+  // Switch to Saved Stories tab on Hero B
+  const bookshelfBtn = document.getElementById('bedtime-tab-saved');
+  assert.ok(bookshelfBtn, 'Saved Stories tab button must exist');
   bookshelfBtn.click();
   const mayaBookshelfHtml = renderBedtimeStoryView();
   assert.ok(mayaBookshelfHtml.includes('Maya Coral Lagoon'), 'Hero B bookshelf must show Hero B stories');

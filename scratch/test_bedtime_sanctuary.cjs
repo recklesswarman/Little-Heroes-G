@@ -279,17 +279,17 @@ async function runAll() {
 
   console.log('\n--- 9. View HTML Rendering ---');
 
-  await it('renderBedtimeStoryView renders Sanctuary Hub with 3 steps, 4 realms, and Bookshelf button', () => {
+  await it('renderBedtimeStoryView renders Bedtime Stories hub with 3 steps, 4 realms, and Saved Stories tab', () => {
     const html = renderBedtimeStoryView();
-    assert(html.includes('Bedtime AI Storybook'), 'Must render Bedtime AI Storybook header');
+    assert(html.includes('Bedtime Stories'), 'Must render Bedtime Stories header');
     assert(html.includes('Evening Toothbrush'), 'Must render Step 1 Toothbrush');
     assert(html.includes('Pajamas & Tidy Up'), 'Must render Step 2 Pajamas');
-    assert(html.includes('Bedtime AI Storybook'), 'Must render Step 3 Storybook');
+    assert(html.includes("Tonight's Story"), "Must render Step 3 Tonight's Story");
     assert(html.includes('Cosmic Starlight Space'), 'Must render Space realm card');
     assert(html.includes('Dinosaur Fossil Jungle'), 'Must render Dino Jungle realm card');
     assert(html.includes('Treasure Island Pirate Lagoon'), 'Must render Pirate Lagoon realm card');
     assert(html.includes('Enchanted Knight Citadel'), 'Must render Knight Citadel realm card');
-    assert(html.includes('Bookshelf'), 'Must render Bookshelf button');
+    assert(html.includes('Saved Stories'), 'Must render Saved Stories tab');
     assert(html.includes('30-Day Anti-Repetition Active'), 'Must render 30-day anti-repetition badge');
     assert(html.includes('Parent Read Aloud'), 'Must render Parent Read Aloud mode button');
     assert(html.includes('Rex Narrates'), 'Must render Rex Narrates button');
