@@ -4,7 +4,8 @@
 import { store } from '../state/store.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { buildWeeklyReport } from '../../shared/familyInsights.js';
-import { serverApiUrl } from '../services/serverApi.js';
+import { getHouseholdAuthHeaders, serverApiUrl, tracedFetch } from '../services/serverApi.js';
+import { usableHouseholdCode } from '../utils/householdHeuristics.js';
 import { renderIcon } from '../utils/icon.js';
 
 let status = { state: 'idle', text: '' };
@@ -52,13 +53,29 @@ export function renderWeeklyReportCard() {
     </div>`;
 }
 
-export async function sendWeeklyReportNow({ fetchImpl = globalThis.fetch, state = store.getState?.() || {} } = {}) {
+export async function sendWeeklyReportNow({
+  fetchImpl = globalThis.fetch,
+  state = store.getState?.() || {},
+  authImpl,
+  householdCode,
+  storage
+} = {}) {
   const report = buildWeeklyReport(state);
-  const res = await fetchImpl(serverApiUrl('/api/report/weekly'), {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ heroes: report.heroes })
+  const explicitCode = usableHouseholdCode(householdCode !== undefined ? householdCode : state?.household?.syncCode);
+  const authHeaders = await getHouseholdAuthHeaders({
+    authImpl,
+    householdCode: explicitCode || undefined,
+    storage
   });
+  const effectiveCode = authHeaders['X-Household-Code'] || '';
+  const body = effectiveCode
+    ? { heroes: report.heroes, householdCode: effectiveCode }
+    : { heroes: report.heroes };
+  const res = await tracedFetch(serverApiUrl('/api/report/weekly'), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...authHeaders },
+    body: JSON.stringify(body)
+  }, fetchImpl);
   const type = res.headers?.get?.('content-type') || '';
   const data = type.includes('json') ? await res.json().catch(() => null) : null;
   return { ok: Boolean(res.ok && data?.ok && data?.sent), data };

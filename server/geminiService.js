@@ -12,13 +12,13 @@ import {
   resolvePetVoice
 } from '../shared/petPersonas.js';
 import { logger, ignoreExpectedError } from './logger.js';
-import { isRateLimited, getRequestIp } from './requestRateLimit.js';
+import { isRateLimited, getRequestIp, getUpgradeRequestIp } from './requestRateLimit.js';
 import { getAllowedOrigins } from './corsPolicy.js';
 import { extractHouseholdCode, verifyHouseholdMemberRequest } from './householdMemberAuth.js';
 import { getClientIp, logSecurityEvent, shouldLogSecurityEvent } from './securityLogger.js';
 import { sanitizeHeroContextPayload } from '../shared/heroContextSanitizer.js';
 
-export { PET_PERSONAS, PET_VOICE_MAP, isRateLimited, getRequestIp, offlineBedtimeResponse };
+export { PET_PERSONAS, PET_VOICE_MAP, isRateLimited, getRequestIp, getUpgradeRequestIp, offlineBedtimeResponse };
 
 export const LIVE_WS_SUBPROTOCOL = 'little-heroes-live';
 const LIVE_WS_TICKET_PREFIX = 'ticket.';
@@ -157,6 +157,15 @@ async function authorizeLiveUpgrade(request, socket, options = {}) {
   if (!isAllowedWebSocketOrigin(request, env)) {
     logWsSecurityRejection(request, 403, 'disallowed_origin');
     writeWsRejection(socket, 403, 'Forbidden');
+    return null;
+  }
+
+  // Per-client cap before any token or ticket work, keyed by the trusted client IP
+  // (getUpgradeRequestIp honours only the configured proxy hops, never a spoofed
+  // leftmost X-Forwarded-For), so unauthenticated floods can't drive Admin SDK lookups.
+  const ip = getUpgradeRequestIp(request, { trustProxyHops: options?.trustProxyHops });
+  if (isRateLimited(`live-ip:${ip}`, 30, 60_000)) {
+    writeWsRejection(socket, 429, 'Too Many Requests');
     return null;
   }
 

@@ -3636,7 +3636,7 @@ class Store {
           shop: 'Reward Shop',
           profile: 'Hero Profile',
           hero_hq: 'Hero HQ',
-          bedtime_sanctuary: 'Bedtime Sanctuary',
+          bedtime_sanctuary: 'Bedtime Stories',
           dino_workout: 'Dino Workout',
           parent_portal: 'Parent Portal'
         };

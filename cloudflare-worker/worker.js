@@ -414,16 +414,21 @@ export async function dispatchWorkerQuotaAlert(env, usage, { fetchImpl = globalT
     const summary = `${usage.count}/${usage.limit} daily images (${usage.warningThreshold}%)`;
     const alertApiUrl = typeof env.ALERT_API_URL === "string" ? env.ALERT_API_URL.trim() : "";
     if (alertApiUrl && /^https:\/\//i.test(alertApiUrl)) {
+      // /api/notify requires auth: ALERT_API_TOKEN must match the server's NTFY_OPS_INGEST_TOKEN.
+      const apiHeaders = { "Content-Type": "application/json" };
+      const alertApiToken = typeof env.ALERT_API_TOKEN === "string" ? env.ALERT_API_TOKEN.trim() : "";
+      if (alertApiToken) apiHeaders.Authorization = `Bearer ${alertApiToken}`;
       const resp = await fetchImpl(alertApiUrl, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: apiHeaders,
         body: JSON.stringify({
           kind: "ai_quota_warning",
           kidName: "Cloudflare Worker",
           title: summary
         })
       });
-      return Boolean(resp && resp.ok);
+      if (resp && resp.ok) return true;
+      // Rejected or failed (e.g. missing/invalid ALERT_API_TOKEN): fall through to direct ntfy ops.
     }
     let ntfyUrl = typeof env.NTFY_URL === "string" ? env.NTFY_URL.trim() : "";
     while (ntfyUrl.endsWith("/")) {

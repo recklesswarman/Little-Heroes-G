@@ -136,7 +136,7 @@ await test('main.js routes story_library and bedtime hub links to it', () => {
   const main = fs.readFileSync('src/main.js', 'utf8');
   assert.ok(main.includes("case 'story_library':") && main.includes("lazyView('story_library', 'renderStoryLibraryView'"));
   const bedtime = fs.readFileSync('src/views/BedtimeStoryView.js', 'utf8');
-  assert.ok(bedtime.includes('hub-open-picture-books-btn') && bedtime.includes("store.navigate('story_library')"));
+  assert.ok(bedtime.includes('bookshelf-open-picture-books-btn') && bedtime.includes("store.navigate('story_library')"));
 });
 
 console.log('\n--- Lottie reward animations ---');
@@ -466,6 +466,12 @@ await test('sendNtfy posts to ntfy, honors NTFY_ENABLED=false, handler rejects u
   let code = 0;
   const res = { status(c) { code = c; return this; }, json() {} };
   await ntfy.handleNotifyRequest({ body: { kind: ['task_submitted'] }, headers: {}, socket: {} }, res);
+  assert.equal(code, 401);
+  code = 0;
+  const authed = ntfy.createNotifyHandler({
+    authorizeMember: async () => ({ ok: true, uid: 'member-uid', householdCode: 'TEST1234' })
+  });
+  await authed({ body: { kind: ['task_submitted'] }, headers: {}, socket: {} }, res);
   assert.equal(code, 400);
 });
 

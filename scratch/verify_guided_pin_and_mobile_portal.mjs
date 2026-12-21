@@ -89,13 +89,15 @@ await check('ParentPortalView renders 5 top-level domains, compact currency info
 await check('All 12 existing Parent Portal tab IDs remain functional via setActiveAdminTab', () => {
   const allTabs = [
     'approvals', 'screentime', 'reports', 'kids', 'tasks', 'rewards',
-    'pricing', 'studio', 'analytics', 'story', 'meals', 'settings'
+    'pricing', 'studio', 'analytics', 'story', 'meals', 'rex', 'security'
   ];
   for (const tab of allTabs) {
     setActiveAdminTab(tab);
     const html = renderParentPortalView();
     assert.ok(html.includes(`id="admin-tabpanel-${tab}"`), `tab "${tab}" should render its tabpanel`);
   }
+  setActiveAdminTab('settings');
+  assert.ok(renderParentPortalView().includes('id="admin-tabpanel-security"'), 'legacy "settings" alias should route to security tabpanel');
 });
 
 await check('Kids tab puts Children & Adventurer Profiles and Add New Kid above collapsed Household & Devices accordion', () => {

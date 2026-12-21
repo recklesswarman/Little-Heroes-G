@@ -5,7 +5,7 @@ import { ipKeyGenerator, rateLimit } from 'express-rate-limit';
 import http from 'http';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { getRequestIp } from './server/requestRateLimit.js';
+import { getRequestIp, resolveTrustProxyHops } from './server/requestRateLimit.js';
 import { createRateLimitHandler } from './server/securityLogger.js';
 import { createLocalAiHandlers } from './server/localAiService.js';
 import { createApiCors } from './server/corsPolicy.js';
@@ -62,6 +62,7 @@ const handleChatRequest = lazyHandler('./server/geminiService.js', 'handleChatRe
 const handleBedtimeStoryRequest = lazyHandler('./server/geminiService.js', 'handleBedtimeStoryRequest');
 const handlePictureCheckRequest = lazyHandler('./server/geminiService.js', 'handlePictureCheckRequest');
 const handleLiveTicketRequest = lazyHandler('./server/geminiService.js', 'handleLiveTicketRequest');
+const requireImageAuth = lazyHandler('./server/imageGenService.js', 'requireImageAuth');
 const handleStoryIllustrationRequest = lazyHandler('./server/imageGenService.js', 'handleStoryIllustrationRequest');
 const handleDictionaryRequest = lazyHandler('./server/dictionaryService.js', 'handleDictionaryRequest');
 const handlePhonicsRequest = lazyHandler('./server/phonicsService.js', 'handlePhonicsRequest');
@@ -102,6 +103,8 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const app = express();
+const trustProxyHops = resolveTrustProxyHops();
+app.set('trust proxy', trustProxyHops > 0 ? trustProxyHops : false);
 const PORT = process.env.PORT || 3000;
 
 // gzip/brotli for text responses: the app script (about 5.5 MB) goes over the wire as about 1.5 MB. The default
@@ -116,8 +119,7 @@ const staticRequestLimiter = rateLimit({
   standardHeaders: true,
   legacyHeaders: false,
   keyGenerator: (req) => ipKeyGenerator(getRequestIp(req)),
-  handler: createRateLimitHandler('staticRequestLimiter', { getIp: getRequestIp }),
-  validate: { xForwardedForHeader: false }
+  handler: createRateLimitHandler('staticRequestLimiter', { getIp: getRequestIp })
 });
 
 // Cross-origin access for the family's static sites only (see server/corsPolicy.js).
@@ -132,8 +134,7 @@ const telemetryLimiter = rateLimit({
   standardHeaders: true,
   legacyHeaders: false,
   keyGenerator: (req) => ipKeyGenerator(getRequestIp(req)),
-  handler: createRateLimitHandler('telemetryLimiter', { getIp: getRequestIp }),
-  validate: { xForwardedForHeader: false }
+  handler: createRateLimitHandler('telemetryLimiter', { getIp: getRequestIp })
 });
 const telemetryBodyParser = express.text({
   type: ['application/json', 'text/plain'],
@@ -163,8 +164,7 @@ const rumTelemetryLimiter = rateLimit({
   standardHeaders: true,
   legacyHeaders: false,
   keyGenerator: (req) => ipKeyGenerator(getRequestIp(req)),
-  handler: createRateLimitHandler('rumTelemetryLimiter', { getIp: getRequestIp }),
-  validate: { xForwardedForHeader: false }
+  handler: createRateLimitHandler('rumTelemetryLimiter', { getIp: getRequestIp })
 });
 const rumBodyParser = express.text({
   type: ['application/json', 'text/plain'],
@@ -195,8 +195,7 @@ const rexLimiter = rateLimit({
   standardHeaders: true,
   legacyHeaders: false,
   keyGenerator: (req) => ipKeyGenerator(getRequestIp(req)),
-  handler: createRateLimitHandler('rexLimiter', { getIp: getRequestIp }),
-  validate: { xForwardedForHeader: false }
+  handler: createRateLimitHandler('rexLimiter', { getIp: getRequestIp })
 });
 app.use('/api/rex', rexLimiter, createRexRelay());
 
@@ -221,8 +220,7 @@ const streamTelemetryLimiter = rateLimit({
   limit: 30,
   standardHeaders: true,
   legacyHeaders: false,
-  keyGenerator: (req) => ipKeyGenerator(getRequestIp(req)),
-  validate: { xForwardedForHeader: false }
+  keyGenerator: (req) => ipKeyGenerator(getRequestIp(req))
 });
 app.post('/api/telemetry/streams', streamTelemetryLimiter, streamTelemetryService.handleIngest);
 app.get('/api/health/streams', streamTelemetryLimiter, streamTelemetryService.handleHealth);
@@ -238,12 +236,11 @@ app.post('/api/rex/agent', handleRexAgentRequest);
 // Voice narration is handled on the client via the Web Speech API in src/services/voiceService.js.
 
 // Bedtime storybook illustration endpoint (Cloudflare Workers AI free image generator)
-app.post('/api/story/illustration', handleStoryIllustrationRequest);
-// Parent Studio AI image generation endpoint (same handler as story illustrations). It has no
-// server-side parent check: the Studio sends pictures straight to the free Cloudflare Worker,
-// which bedtime stories also use, so a check here couldn't lock it. Dj chose (2026-11-30) to
-// keep the Studio behind the Parent Portal PIN screen only.
-app.post('/api/ai/image', handleStoryIllustrationRequest);
+app.post('/api/story/illustration', requireImageAuth, handleStoryIllustrationRequest);
+// Parent Studio AI image generation endpoint (same handler as story illustrations). Requires
+// a verified Firebase ID token via requireImageAuth so unauthenticated callers cannot exhaust
+// Cloudflare Workers AI quota; Parent Studio itself stays behind the Parent Portal PIN screen.
+app.post('/api/ai/image', requireImageAuth, handleStoryIllustrationRequest);
 
 // StoryWeaver picture-book search proxy (CC BY 4.0 books, attribution kept in the view)
 app.get('/api/storyweaver/books', handleStoryWeaverBooksRequest);
@@ -269,8 +266,7 @@ const voiceLimiter = rateLimit({
   standardHeaders: true,
   legacyHeaders: false,
   keyGenerator: (req) => ipKeyGenerator(getRequestIp(req)),
-  handler: createRateLimitHandler('voiceLimiter', { getIp: getRequestIp }),
-  validate: { xForwardedForHeader: false }
+  handler: createRateLimitHandler('voiceLimiter', { getIp: getRequestIp })
 });
 const rawAudio = (limit) => express.raw({ type: ['audio/*', 'video/webm', 'application/octet-stream'], limit });
 
@@ -424,7 +420,7 @@ server.on('upgrade', (request, socket, head) => {
   }
   if (pathname !== '/api/gemini/live' && pathname !== '/live') return;
   loadGeminiService()
-    .then((mod) => mod.handleGeminiLiveUpgrade(request, socket, head))
+    .then((mod) => mod.handleGeminiLiveUpgrade(request, socket, head, { trustProxyHops }))
     .catch((err) => {
       logger.warn('Gemini Live upgrade error', { event: 'gemini_live_upgrade_error', error: String(err?.message || err).slice(0, 300) });
       try { socket.destroy(); } catch (destroyErr) { ignoreExpectedError('upgrade socket may already be destroyed', destroyErr); }

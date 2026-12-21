@@ -13,7 +13,7 @@ import {
 } from '../src/utils/ariaControls.js';
 import { getSettingSchema, validateSettingsPatch } from '../src/data/parentSettingsSchema.js';
 import { store } from '../src/state/store.js';
-import { renderSettingsTab, setActiveSettingsSection } from '../src/views/SettingsTabPanel.js';
+import { renderDentalRoutinesSection } from '../src/views/SettingsTabPanel.js';
 import { renderRewardModal, attachRewardModalListeners, dismissRewardModal } from '../src/components/RewardModal.js';
 import { triggerInteractiveCelebration, closeInteractiveCelebration } from '../src/components/InteractiveCelebrationOverlay.js';
 import { bedtimeStoryService } from '../src/services/bedtimeStoryService.js';
@@ -187,8 +187,7 @@ check('timerMode setting is in parentSettingsSchema, store, and SettingsTabPanel
   store.updateParentSettings({ timerMode: 'extended' });
   assert.equal(store.getTimerMode(), 'extended');
 
-  setActiveSettingsSection('routines');
-  const html = renderSettingsTab({ heroes: [], settings: store.getState().parentSettings });
+  const html = renderDentalRoutinesSection({ heroes: [], settings: store.getState().parentSettings });
   assert.ok(html.includes('data-setting-key="timerMode"'));
   assert.ok(html.includes('data-timer-mode="standard"'));
   assert.ok(html.includes('data-timer-mode="extended"'));

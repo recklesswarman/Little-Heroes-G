@@ -32,7 +32,6 @@ import { renderPetSkeletalFaceViewer } from '../src/components/PetSkeletalFaceVi
 import { renderLiveRexWidget } from '../src/components/LiveRexWidget.js';
 import { renderDance3DViewer } from '../src/components/Dance3DViewer.js';
 import { renderParentPortalView, setActiveAdminTab } from '../src/views/ParentPortalView.js';
-import { setActiveSettingsSection } from '../src/views/SettingsTabPanel.js';
 import { renderPetSanctuaryView } from '../src/views/PetSanctuaryView.js';
 
 let passed = 0;
@@ -235,14 +234,13 @@ check('7. pickRandomCompanionPhrase blends customVoiceLines into taps and bedtim
   }
 });
 
-check('8. SettingsTabPanel Bedtime Storybook Narrator Voice picker lists eligible custom pets', () => {
-  setActiveAdminTab('settings');
-  setActiveSettingsSection('routines');
+check('8. Story Controls Bedtime Storybook Narrator Voice picker lists eligible custom pets', () => {
+  setActiveAdminTab('story');
   const html = renderParentPortalView();
   assert.ok(html.includes(`data-bedtime-voice-pet-id="${AQUA_CUSTOM_ID}"`), 'Aquatic custom pet missing from bedtime narrator picker');
   assert.ok(html.includes('Starlight Fin'), 'Custom pet name missing from bedtime narrator picker');
   assert.ok(html.includes(`data-bedtime-voice-pet-id="${ROBOT_CUSTOM_ID}"`), 'Robot custom pet missing from bedtime narrator picker');
-  assert.ok(!html.includes('javascript:alert(1)'), 'Unsafe avatar URL must not appear in SettingsTabPanel');
+  assert.ok(!html.includes('javascript:alert(1)'), 'Unsafe avatar URL must not appear in Story Controls');
 });
 
 check('9. PetSanctuaryView normalizes custom pet archetypes and updates tab counts accurately', () => {

@@ -11,7 +11,6 @@ import { renderWorldAdventureMapView, attachWorldAdventureMapListeners } from '.
 import { renderMathLabView, attachMathLabListeners } from '../src/views/MathLabView.js';
 import { renderLetterSoundsView, attachLetterSoundsListeners } from '../src/views/LetterSoundsView.js';
 import { renderParentPortalView, attachParentPortalListeners, setActiveAdminTab } from '../src/views/ParentPortalView.js';
-import { setActiveSettingsSection } from '../src/views/SettingsTabPanel.js';
 
 let passed = 0;
 let failed = 0;
@@ -185,34 +184,36 @@ console.log('\n--- 4. MathLabView & LetterSoundsView log practice exposure ---')
   assert((betaProg2.skills['RF.K.1.d']?.m || 0) > 0, 'LetterSoundsView updates RF.K.1.d exposure');
 }
 
-console.log('\n--- 5. ParentPortalView: Auto-Adaptive toggle & all 35 Common Core standards ---');
+console.log('\n--- 5. ParentPortalView: Auto-Adaptive toggle in Kids & Household & all 35 Common Core standards in Insights ---');
 {
   store.state.activeView = 'parent_portal';
-  setActiveAdminTab('settings');
-  setActiveSettingsSection('kids');
-  const portalHtml = renderParentPortalView();
-  assert(portalHtml.includes('Auto-Adaptive Mode'), 'ParentPortalView renders Auto-Adaptive Mode section');
-  assert(portalHtml.includes('kid-adaptive-toggle-btn'), 'ParentPortalView renders per-child Auto-Adaptive toggle button');
-  assert(portalHtml.includes('Reading Foundations'), 'ParentPortalView groups standards under Reading Foundations');
-  assert(portalHtml.includes('Math &amp; Operations'), 'ParentPortalView groups standards under Math & Operations');
-
-  let missingStd = null;
-  for (const code of Object.keys(STANDARD_DESCRIPTIONS)) {
-    if (!portalHtml.includes(`data-standard-code="${code}"`)) {
-      missingStd = code;
-      break;
-    }
-  }
-  assert(!missingStd, `ParentPortalView displays all 35 Common Core standards${missingStd ? ` (missing ${missingStd})` : ''}`);
+  setActiveAdminTab('kids');
+  const kidsHtml = renderParentPortalView();
+  assert(kidsHtml.includes('Auto-Adaptive Mode'), 'Kids & Household renders Auto-Adaptive Mode section');
+  assert(kidsHtml.includes('kid-adaptive-toggle-btn'), 'Kids & Household renders per-child Auto-Adaptive toggle button');
 
   // Toggle Auto-Adaptive off and back on via DOM click
-  document.body.setMockHtml(portalHtml);
+  document.body.setMockHtml(kidsHtml);
   attachParentPortalListeners();
   const toggleBtn = document.querySelector('.kid-adaptive-toggle-btn[data-kid-id="kid_alpha"]');
   assert(Boolean(toggleBtn), 'Found Auto-Adaptive toggle button for kid_alpha');
   const beforeAdaptive = store.isHeroAutoAdaptive('kid_alpha');
   toggleBtn.click();
   assert(store.isHeroAutoAdaptive('kid_alpha') === !beforeAdaptive, 'Clicking Auto-Adaptive toggle flips per-child state');
+
+  setActiveAdminTab('analytics');
+  const insightsHtml = renderParentPortalView();
+  assert(insightsHtml.includes('Reading Foundations'), 'Insights groups standards under Reading Foundations');
+  assert(insightsHtml.includes('Math &amp; Operations'), 'Insights groups standards under Math & Operations');
+
+  let missingStd = null;
+  for (const code of Object.keys(STANDARD_DESCRIPTIONS)) {
+    if (!insightsHtml.includes(`data-standard-code="${code}"`)) {
+      missingStd = code;
+      break;
+    }
+  }
+  assert(!missingStd, `Insights displays all 35 Common Core standards${missingStd ? ` (missing ${missingStd})` : ''}`);
 }
 
 console.log('\n--- 6. WorldAdventureMapView: renders Reading Rocket stop and uses real-score playAdventureGame ---');

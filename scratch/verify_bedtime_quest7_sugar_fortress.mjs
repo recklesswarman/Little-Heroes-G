@@ -43,10 +43,10 @@ document.body.setMockHtml(html);
 setupBedtimeStoryListeners();
 
 const stepLaunchBtn = document.getElementById('step-launch-toothbrush-btn');
-assert(stepLaunchBtn !== null, 'Found #step-launch-toothbrush-btn in Bedtime Sanctuary Hub');
+assert(stepLaunchBtn !== null, 'Found #step-launch-toothbrush-btn in Bedtime Stories Hub');
 assert(html.includes('Evening Toothbrush'), 'HTML contains "Evening Toothbrush" title');
-assert(html.includes('Sugar Fortress Night Showdown'), 'HTML contains "Sugar Fortress Night Showdown" subtitle');
-assert(html.includes('Map Quest 7') || html.includes('Quest 7 • Step 1'), 'HTML contains Quest 7 connection badge');
+assert(html.includes('2-Minute Evening Brush'), 'HTML contains "2-Minute Evening Brush" subtitle');
+assert(html.includes('Step 1') && !html.includes('Map Quest 7') && !html.includes('Sugar Fortress Night Showdown'), 'HTML contains calm Step 1 badge without battle jargon');
 
 // 4. Testing Clicking Start 2-Min Routine from Bedtime Hub
 console.log('\n--- 4. Testing Start 2-Min Routine Click Handler ---');
