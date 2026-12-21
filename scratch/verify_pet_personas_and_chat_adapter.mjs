@@ -99,6 +99,7 @@ await check('server/rexAgentService.js resolves all 24 numeric pet IDs to their 
     let capturedSystem = '';
     const handler = createRexAgentHandler({
       env: { GEMINI_API_KEY: 'test-key' },
+      verifyMember: async () => ({ ok: true, uid: `test-pet-uid-${pet.id}`, householdCode: 'TEST-1234' }),
       getClient: () => ({
         models: {
           generateContent: async (req) => {
