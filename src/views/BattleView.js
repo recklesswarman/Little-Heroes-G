@@ -87,9 +87,11 @@ let isConcludingVictory = false;
 let currentSugarHazard = null;
 
 // ================= Battle Launch Timing =================
-// Start the toothbrush battle (timers/sensors/scoring) immediately by default.
-// Append ?battleVideoDelay=<seconds> to the URL to defer launch for testing.
-const DEFAULT_BATTLE_VIDEO_INTRO_DELAY_SEC = 0;
+// Let the brushing song play for 15s before the toothbrush battle (timers/
+// sensors/scoring) starts, continuing to play through the battle. Append
+// ?battleVideoDelay=<seconds> to the URL to override (0 for tests/previews
+// that need the battle timer running synchronously).
+const DEFAULT_BATTLE_VIDEO_INTRO_DELAY_SEC = 15;
 let battleIntroPending = false;
 let battleIntroTimeoutId = null;
 let activeHypeCaptionLine = '';
@@ -542,9 +544,10 @@ function cancelBattleIntro() {
 }
 
 // Called from the production UI flow (preflight callbacks, retry/rematch
-// buttons) in place of startBattle() directly. Starts immediately by default
-// (DEFAULT_BATTLE_VIDEO_INTRO_DELAY_SEC = 0) while supporting parent-configured
-// battleVideoIntroDelaySec and ?battleVideoDelay=<sec> overrides. Re-entrant
+// buttons) in place of startBattle() directly. Plays the song intro for 15s
+// by default (DEFAULT_BATTLE_VIDEO_INTRO_DELAY_SEC = 15) before the battle
+// timer starts, while supporting parent-configured battleVideoIntroDelaySec
+// and ?battleVideoDelay=<sec> overrides. Re-entrant
 // calls while an intro is already pending are no-ops -- only the first call per
 // launch starts the clock.
 function scheduleBattleLaunch(opts = {}) {
