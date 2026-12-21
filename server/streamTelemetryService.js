@@ -327,7 +327,11 @@ export function createStreamTelemetryService({
   function ensureFlushTimer() {
     if (!autoStartFlushTimer || flushTimer || flushIntervalMs <= 0) return;
     flushTimer = setInterval(() => {
-      flush().catch(() => {});
+      flush().catch((err) => {
+        logWarn('stream_telemetry_flush_failed', {
+          error: String(err?.message || err).slice(0, 300)
+        });
+      });
     }, flushIntervalMs);
     if (typeof flushTimer?.unref === 'function') {
       flushTimer.unref();

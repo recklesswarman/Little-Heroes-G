@@ -5,6 +5,8 @@
  * manual "Add to Home Screen" guidance.
  */
 
+import { ignoreExpectedError, reportError } from '../services/telemetryService.js';
+
 let deferredPrompt = null;
 let isInstalled = false;
 let initialized = false;
@@ -15,8 +17,8 @@ function notifyListeners() {
   listeners.forEach((fn) => {
     try {
       fn(snapshot);
-    } catch {
-      // Ignore subscriber errors
+    } catch (err) {
+      reportError(err, { service: 'installPrompt', op: 'notifyListener' });
     }
   });
 }
@@ -27,8 +29,8 @@ export function isRunningStandalone() {
     if (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) {
       return true;
     }
-  } catch {
-    // Ignore matchMedia errors in mock environments
+  } catch (err) {
+    ignoreExpectedError('matchMedia unavailable or unsupported in mock environment', err);
   }
   return Boolean(typeof navigator !== 'undefined' && navigator.standalone === true);
 }

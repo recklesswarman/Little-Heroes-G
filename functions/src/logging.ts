@@ -341,6 +341,7 @@ export function logSecurityEvent(input: SecurityEventInput): void {
     }
   } catch {
     // Best-effort: logging failures must never block or alter responses.
+    return;
   }
 }
 
