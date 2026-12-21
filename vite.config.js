@@ -516,10 +516,6 @@ export default defineConfig({
   base,
   build: {
     chunkSizeWarningLimit: Math.ceil(bundleBudgets.maxChunkBytes / 1000),
-    // Keep AudioWorklet modules as standalone hashed files under dist/assets/
-    // rather than data: URIs so audioWorklet.addModule() works under CSP/Safari
-    // and Workbox precaches them cleanly.
-    assetsInlineLimit: (filePath) => (filePath.endsWith('liveCaptureProcessor.js') ? false : undefined),
     rollupOptions: {
       input: {
         index: fileURLToPath(new URL('./index.html', import.meta.url)),

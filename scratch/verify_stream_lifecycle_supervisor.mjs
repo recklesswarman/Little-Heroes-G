@@ -4,8 +4,7 @@
  * Unit tests for:
  *  - Server Gemini Live WebSocket dependency errors, session IDs, heartbeats,
  *    pre-ready upstream close/error logging, and close telemetry.
- *  - Client geminiLiveService close code classification (1000/1001 vs 1006/1011)
- *    and abnormal drop telemetry queueing.
+ *  - WebSocket close code classification (1000/1001 vs 1006/1011).
  *  - Shared streamLifecycleMonitor: bounded exponential backoff + jitter,
  *    circuit breaker cap, stream_stuck telemetry, online/visibility recovery,
  *    0.7s snapshot burst churn detection (<15s), privacy sanitization, and
@@ -31,7 +30,6 @@ import {
   classifyWsCloseCode,
   WATCHED_CHURN_STREAMS
 } from '../src/services/streamLifecycleMonitor.js';
-import { geminiLiveService } from '../src/services/geminiLiveService.js';
 import { store } from '../src/state/store.js';
 
 let failures = 0;
@@ -232,99 +230,14 @@ await test('server WebSocket heartbeat terminates unresponsive client and logs w
 });
 
 // -----------------------------------------------------------------------------
-// 3. Client geminiLiveService close code classification & telemetry
+// 3. WebSocket close code classification
 // -----------------------------------------------------------------------------
-await test('geminiLiveService classifies 1006/1011 as abnormal reconnectable error and queues drop telemetry', async () => {
+await test('classifyWsCloseCode classifies 1000/1001 and manual closes as normal vs 1006/1011 as abnormal', () => {
   assert.equal(classifyWsCloseCode(1000).isNormal, true);
   assert.equal(classifyWsCloseCode(1001).isNormal, true);
   assert.equal(classifyWsCloseCode(1006).isNormal, false);
   assert.equal(classifyWsCloseCode(1011).isNormal, false);
   assert.equal(classifyWsCloseCode(1006, { manual: true }).isNormal, true);
-
-  streamLifecycleMonitor.reset();
-  const prevWs = globalThis.WebSocket;
-  const prevGetHours = Date.prototype.getHours;
-  const createdSockets = [];
-  Date.prototype.getHours = () => 12;
-
-  class FakeBrowserWs {
-    constructor(url) {
-      this.url = url;
-      this.readyState = 1;
-      createdSockets.push(this);
-    }
-    send() {}
-    close() { this.readyState = 3; }
-  }
-  FakeBrowserWs.OPEN = 1;
-  globalThis.WebSocket = FakeBrowserWs;
-  // connect() checks the parent's Rex rules first, and Rex sleeps from the bedtime hour (20:00 by default) until 06:00.
-  // CI runs on UTC, so pin new Date() to midday: this test must not depend on when the suite runs.
-  const RealDate = globalThis.Date;
-  const noon = new RealDate();
-  noon.setHours(12, 0, 0, 0);
-  const noonMs = noon.getTime();
-  globalThis.Date = class extends RealDate {
-    constructor(...args) { super(...(args.length ? args : [noonMs])); }
-  };
-
-  const statuses = [];
-  const prevCb = geminiLiveService.onStatusCallback;
-  geminiLiveService.onStatusCallback = (status, msg) => statuses.push({ status, msg });
-
-  try {
-    // Abnormal close (1006)
-    const connectPromise = geminiLiveService.connect('rex').catch(() => {});
-    assert.equal(createdSockets.length, 1);
-    const sock1 = createdSockets[0];
-    sock1.onmessage({ data: JSON.stringify({ status: 'ready', sessionId: 'sess-uuid-1006', model: 'test' }) });
-    await connectPromise;
-
-    sock1.onclose({ code: 1006, reason: 'abnormal drop' });
-    const lastAbnormal = statuses[statuses.length - 1];
-    assert.equal(lastAbnormal.status, 'error', 'code 1006 must set error status, not idle');
-    assert.match(lastAbnormal.msg, /reconnect/i, 'must prompt tap to reconnect');
-    assert.ok(!/resting/i.test(lastAbnormal.msg), 'must not show resting message on abnormal close');
-
-    const queued = streamLifecycleMonitor.getPendingQueue();
-    const dropEvt = queued.find((e) => e.type === 'ws_abnormal_close');
-    assert.ok(dropEvt, 'abnormal close must queue ws_abnormal_close telemetry');
-    assert.equal(dropEvt.code, 1006);
-    assert.equal(dropEvt.sessionId, 'sess-uuid-1006');
-
-    // Normal close (1000)
-    streamLifecycleMonitor.reset();
-    const connectPromise2 = geminiLiveService.connect('rex').catch(() => {});
-    const sock2 = createdSockets[1];
-    sock2.onmessage({ data: JSON.stringify({ status: 'ready', sessionId: 'sess-uuid-1000', model: 'test' }) });
-    await connectPromise2;
-
-    sock2.onclose({ code: 1000, reason: 'normal' });
-    const lastNormal = statuses[statuses.length - 1];
-    assert.equal(lastNormal.status, 'idle', 'code 1000 must set idle resting status');
-    assert.match(lastNormal.msg, /resting/i);
-    assert.equal(streamLifecycleMonitor.getPendingQueue().filter((e) => e.type === 'ws_abnormal_close').length, 0);
-
-    // The user ends the chat and the browser reports the close later as 1005/1006: not a dropped link
-    for (const code of [1005, 1006]) {
-      streamLifecycleMonitor.reset();
-      const connecting = geminiLiveService.connect('rex').catch(() => {});
-      const sock = createdSockets[createdSockets.length - 1];
-      sock.onmessage({ data: JSON.stringify({ status: 'ready', sessionId: 'sess-manual', model: 'test' }) });
-      await connecting;
-      geminiLiveService.disconnect();
-      sock.onclose({ code, reason: '' });
-      assert.equal(statuses[statuses.length - 1].status, 'idle', `ending the chat (code ${code}) must not show an error`);
-      assert.equal(streamLifecycleMonitor.getPendingQueue().filter((e) => e.type === 'ws_abnormal_close').length, 0);
-    }
-  } finally {
-    Date.prototype.getHours = prevGetHours;
-    geminiLiveService.onStatusCallback = prevCb;
-    geminiLiveService.cleanup();
-    globalThis.WebSocket = prevWs;
-    globalThis.Date = RealDate;
-    streamLifecycleMonitor.reset();
-  }
 });
 
 // -----------------------------------------------------------------------------

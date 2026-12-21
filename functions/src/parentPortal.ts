@@ -1,5 +1,6 @@
 // Parent Portal Insights & Controls Cloud Function powered by Google Gemini SDK (@google/genai)
 
+import crypto from "node:crypto";
 import { onCall, HttpsError } from "firebase-functions/v2/https";
 import * as logger from "firebase-functions/logger";
 import { GoogleGenAI, Type } from "@google/genai";
@@ -7,6 +8,7 @@ import { getApps, initializeApp } from "firebase-admin/app";
 import {
   DocumentReference,
   DocumentSnapshot,
+  FieldValue,
   Firestore,
   getFirestore,
   Timestamp,
@@ -461,20 +463,276 @@ export async function handleUpdateCompanionSettings(
   return { status: "success", updated: validatedSettings };
 }
 
+export const PARENT_INSIGHTS_COOLDOWN_MS = 30_000;
+export const PARENT_INSIGHTS_UID_DAILY_LIMIT = 20;
+export const PARENT_INSIGHTS_HOUSEHOLD_DAILY_LIMIT = 30;
+
+export interface ParentInsightsDeps {
+  ai?: GoogleGenAI;
+  nowMs?: () => number;
+  requestId?: string;
+}
+
+function toMillis(val: unknown): number | null {
+  if (val == null) return null;
+  if (typeof val === "number" && Number.isFinite(val)) return val;
+  if (val instanceof Date) return val.getTime();
+  if (val instanceof Timestamp) return val.toMillis();
+  if (typeof (val as { toMillis?: unknown }).toMillis === "function") {
+    const ms = (val as { toMillis: () => number }).toMillis();
+    return Number.isFinite(ms) ? ms : null;
+  }
+  return null;
+}
+
+function extractParentAuthContext(
+  requestAuth:
+    | {
+        uid: string;
+        token?: {
+          email?: unknown;
+          email_verified?: unknown;
+          firebase?: { sign_in_provider?: unknown };
+        };
+      }
+    | null
+    | undefined
+): ParentAuthContext | null {
+  if (!requestAuth) return null;
+  return {
+    uid: requestAuth.uid,
+    email: typeof requestAuth.token?.email === "string" ? requestAuth.token.email : null,
+    emailVerified: requestAuth.token?.email_verified === true,
+    signInProvider:
+      typeof requestAuth.token?.firebase?.sign_in_provider === "string"
+        ? requestAuth.token.firebase.sign_in_provider
+        : null,
+  };
+}
+
+interface RateLimitSnapshotState {
+  previousTimestamp: unknown;
+  previousDayKey: string | null;
+  previousDailyCount: number;
+}
+
+interface ParentInsightsReservation {
+  token: string;
+  uidState: RateLimitSnapshotState;
+  householdState: RateLimitSnapshotState;
+}
+
+async function reserveParentInsightsQuota(
+  db: Firestore,
+  uid: string,
+  householdCode: string,
+  nowMs: number,
+  requestId?: string
+): Promise<ParentInsightsReservation> {
+  const uidLimitRef = db.collection("parent_insights_rate_limits").doc(`uid_${uid}`);
+  const householdLimitRef = db
+    .collection("parent_insights_rate_limits")
+    .doc(`household_${householdCode}`);
+  const token = crypto.randomUUID();
+  const nowTs = Timestamp.fromMillis(nowMs);
+  const dayKey = new Date(nowMs).toISOString().slice(0, 10);
+
+  let uidState: RateLimitSnapshotState = {
+    previousTimestamp: null,
+    previousDayKey: null,
+    previousDailyCount: 0,
+  };
+  let householdState: RateLimitSnapshotState = {
+    previousTimestamp: null,
+    previousDayKey: null,
+    previousDailyCount: 0,
+  };
+
+  await db.runTransaction(async (t) => {
+    const [uidSnap, householdSnap] = await Promise.all([
+      t.get(uidLimitRef),
+      t.get(householdLimitRef),
+    ]);
+
+    const uidData = uidSnap.exists ? (uidSnap.data() || {}) : {};
+    const householdData = householdSnap.exists ? (householdSnap.data() || {}) : {};
+
+    const uidLastMs = toMillis(uidData.lastRequestAt);
+    if (uidLastMs !== null && nowMs - uidLastMs < PARENT_INSIGHTS_COOLDOWN_MS) {
+      logSecurityEvent({
+        event: "rate_limited",
+        errorCode: "resource-exhausted",
+        functionName: "getParentInsights",
+        reason: "uid_cooldown",
+        householdCode,
+        uid,
+        requestId,
+      });
+      throw new HttpsError(
+        "resource-exhausted",
+        "Please wait a moment before generating new parent insights."
+      );
+    }
+
+    const householdLastMs = toMillis(householdData.lastRequestAt);
+    if (householdLastMs !== null && nowMs - householdLastMs < PARENT_INSIGHTS_COOLDOWN_MS) {
+      logSecurityEvent({
+        event: "rate_limited",
+        errorCode: "resource-exhausted",
+        functionName: "getParentInsights",
+        reason: "household_cooldown",
+        householdCode,
+        uid,
+        requestId,
+      });
+      throw new HttpsError(
+        "resource-exhausted",
+        "Please wait a moment before generating new parent insights."
+      );
+    }
+
+    const uidStoredDayKey = typeof uidData.dayKey === "string" ? uidData.dayKey : null;
+    const uidStoredCount =
+      typeof uidData.dailyCount === "number" && Number.isFinite(uidData.dailyCount)
+        ? uidData.dailyCount
+        : 0;
+    const uidCurrentDayCount = uidStoredDayKey === dayKey ? uidStoredCount : 0;
+
+    if (uidCurrentDayCount >= PARENT_INSIGHTS_UID_DAILY_LIMIT) {
+      logSecurityEvent({
+        event: "rate_limited",
+        errorCode: "resource-exhausted",
+        functionName: "getParentInsights",
+        reason: "uid_daily_limit",
+        householdCode,
+        uid,
+        requestId,
+      });
+      throw new HttpsError(
+        "resource-exhausted",
+        "Daily parent insights limit reached. Please try again tomorrow."
+      );
+    }
+
+    const householdStoredDayKey =
+      typeof householdData.dayKey === "string" ? householdData.dayKey : null;
+    const householdStoredCount =
+      typeof householdData.dailyCount === "number" && Number.isFinite(householdData.dailyCount)
+        ? householdData.dailyCount
+        : 0;
+    const householdCurrentDayCount =
+      householdStoredDayKey === dayKey ? householdStoredCount : 0;
+
+    if (householdCurrentDayCount >= PARENT_INSIGHTS_HOUSEHOLD_DAILY_LIMIT) {
+      logSecurityEvent({
+        event: "rate_limited",
+        errorCode: "resource-exhausted",
+        functionName: "getParentInsights",
+        reason: "household_daily_limit",
+        householdCode,
+        uid,
+        requestId,
+      });
+      throw new HttpsError(
+        "resource-exhausted",
+        "Daily household parent insights limit reached. Please try again tomorrow."
+      );
+    }
+
+    uidState = {
+      previousTimestamp: uidData.lastRequestAt ?? null,
+      previousDayKey: uidStoredDayKey,
+      previousDailyCount: uidStoredCount,
+    };
+    householdState = {
+      previousTimestamp: householdData.lastRequestAt ?? null,
+      previousDayKey: householdStoredDayKey,
+      previousDailyCount: householdStoredCount,
+    };
+
+    t.set(
+      uidLimitRef,
+      {
+        uid,
+        lastRequestAt: nowTs,
+        dayKey,
+        dailyCount: uidCurrentDayCount + 1,
+        pendingReservationToken: token,
+        updatedAt: nowTs,
+      },
+      { merge: true }
+    );
+
+    t.set(
+      householdLimitRef,
+      {
+        householdCode,
+        lastRequestAt: nowTs,
+        dayKey,
+        dailyCount: householdCurrentDayCount + 1,
+        pendingReservationToken: token,
+        updatedAt: nowTs,
+      },
+      { merge: true }
+    );
+  });
+
+  return { token, uidState, householdState };
+}
+
+async function releaseParentInsightsReservation(
+  db: Firestore,
+  uid: string,
+  householdCode: string,
+  reservation: ParentInsightsReservation
+): Promise<void> {
+  const uidLimitRef = db.collection("parent_insights_rate_limits").doc(`uid_${uid}`);
+  const householdLimitRef = db
+    .collection("parent_insights_rate_limits")
+    .doc(`household_${householdCode}`);
+
+  try {
+    await db.runTransaction(async (t) => {
+      const [uidSnap, householdSnap] = await Promise.all([
+        t.get(uidLimitRef),
+        t.get(householdLimitRef),
+      ]);
+
+      if (uidSnap.exists && uidSnap.data()?.pendingReservationToken === reservation.token) {
+        t.update(uidLimitRef, {
+          lastRequestAt: reservation.uidState.previousTimestamp ?? FieldValue.delete(),
+          dayKey: reservation.uidState.previousDayKey ?? FieldValue.delete(),
+          dailyCount: reservation.uidState.previousDailyCount,
+          pendingReservationToken: FieldValue.delete(),
+        });
+      }
+
+      if (
+        householdSnap.exists &&
+        householdSnap.data()?.pendingReservationToken === reservation.token
+      ) {
+        t.update(householdLimitRef, {
+          lastRequestAt: reservation.householdState.previousTimestamp ?? FieldValue.delete(),
+          dayKey: reservation.householdState.previousDayKey ?? FieldValue.delete(),
+          dailyCount: reservation.householdState.previousDailyCount,
+          pendingReservationToken: FieldValue.delete(),
+        });
+      }
+    });
+  } catch (releaseErr) {
+    logWarn(
+      "parent_insights_reservation_release_failed",
+      "Failed to release parent insights quota reservation",
+      {
+        errorMessage: releaseErr instanceof Error ? releaseErr.message : String(releaseErr),
+      }
+    );
+  }
+}
+
 export const updateCompanionSettings = onCall({ cors: true }, async (request) => {
   return runCallableWithTrace(request, async (_traceCtx, cleanData) => {
-    const auth: ParentAuthContext | null = request.auth
-      ? {
-          uid: request.auth.uid,
-          email: typeof request.auth.token?.email === "string" ? request.auth.token.email : null,
-          emailVerified: request.auth.token?.email_verified === true,
-          signInProvider:
-            typeof request.auth.token?.firebase?.sign_in_provider === "string"
-              ? request.auth.token.firebase.sign_in_provider
-              : null,
-        }
-      : null;
-
+    const auth = extractParentAuthContext(request.auth);
     return handleUpdateCompanionSettings(getFirestore(), auth, cleanData);
   });
 });
@@ -505,6 +763,7 @@ export interface ParentInsightsMetricsSummary {
 }
 
 export interface ParentInsightsRequest {
+  householdCode?: string;
   householdName?: string;
   weekLabel?: string;
   heroes?: Array<{
@@ -524,22 +783,92 @@ export interface ParentInsightsRequest {
   metricsSummary?: ParentInsightsMetricsSummary;
 }
 
-export const getParentInsights = onCall({ secrets: ["GEMINI_API_KEY"], cors: true }, async (request) => {
-  return runCallableWithTrace(request, async (traceCtx, cleanData) => {
-    // Every app device signs in (anonymously at least) before calling, so an unsigned caller is
-    // not the app: refuse it instead of spending the family's Gemini key. The app falls back to
-    // its local report when this call fails.
-    if (!request.auth) {
-      logSecurityEvent({
-        event: "auth_unauthenticated",
-        errorCode: "unauthenticated",
-        functionName: "getParentInsights",
-        reason: "missing_auth",
-        requestId: traceCtx.requestId,
-      });
-      throw new HttpsError("unauthenticated", "Sign in to get parent insights.");
-    }
-    const raw = (cleanData || {}) as ParentInsightsRequest;
+export async function handleGetParentInsights(
+  db: Firestore,
+  auth: ParentAuthContext | null | undefined,
+  rawData: unknown,
+  deps: ParentInsightsDeps = {}
+) {
+  if (!auth || !auth.uid) {
+    logSecurityEvent({
+      event: "auth_unauthenticated",
+      errorCode: "unauthenticated",
+      functionName: "getParentInsights",
+      reason: "missing_auth",
+      requestId: deps.requestId,
+    });
+    throw new HttpsError("unauthenticated", "Sign in to get parent insights.");
+  }
+
+  if (!isPlainObject(rawData)) {
+    throw new HttpsError("invalid-argument", "Invalid request payload.");
+  }
+
+  const householdCode = normalizeHouseholdCode(rawData.householdCode);
+  const nowMs = (deps.nowMs || Date.now)();
+
+  const householdRef = db.collection("households").doc(householdCode);
+  const sessionRef = householdRef.collection("parent_sessions").doc(auth.uid);
+
+  const [householdSnap, sessionSnap] = await getProjectedDocs(
+    db,
+    [householdRef, sessionRef],
+    COMPANION_AUTH_FIELD_MASK
+  );
+
+  if (!householdSnap.exists) {
+    logSecurityEvent({
+      event: "auth_denied",
+      errorCode: "permission-denied",
+      functionName: "getParentInsights",
+      reason: "unknown_household",
+      householdCode,
+      uid: auth.uid,
+      requestId: deps.requestId,
+    });
+    throw new HttpsError("permission-denied", "Unauthorized parent account.");
+  }
+
+  const householdData = (householdSnap.data() || {}) as Record<string, unknown>;
+  const revokedUids = Array.isArray(householdData.revokedUids) ? householdData.revokedUids : [];
+  if (revokedUids.includes(auth.uid)) {
+    logSecurityEvent({
+      event: "auth_denied",
+      errorCode: "permission-denied",
+      functionName: "getParentInsights",
+      reason: "revoked_uid",
+      householdCode,
+      uid: auth.uid,
+      requestId: deps.requestId,
+    });
+    throw new HttpsError("permission-denied", "Device has been revoked.");
+  }
+
+  const authorized =
+    isRealParentAccount(auth, householdData) ||
+    isActiveParentSessionSnap(sessionSnap, nowMs);
+  if (!authorized) {
+    logSecurityEvent({
+      event: "auth_denied",
+      errorCode: "permission-denied",
+      functionName: "getParentInsights",
+      reason: "unauthorized_parent",
+      householdCode,
+      uid: auth.uid,
+      requestId: deps.requestId,
+    });
+    throw new HttpsError("permission-denied", "Unauthorized parent account.");
+  }
+
+  const reservation = await reserveParentInsightsQuota(
+    db,
+    auth.uid,
+    householdCode,
+    nowMs,
+    deps.requestId
+  );
+
+  const raw = rawData as ParentInsightsRequest;
   const safeNum = (v: unknown, fallback = 0): number => {
     const n = Number(v);
     return Number.isFinite(n) ? Math.max(0, n) : fallback;
@@ -615,7 +944,7 @@ export const getParentInsights = onCall({ secrets: ["GEMINI_API_KEY"], cors: tru
   };
 
   const apiKey = process.env.GEMINI_API_KEY || process.env.VITE_GEMINI_API_KEY;
-  const ai = new GoogleGenAI({ apiKey: apiKey || undefined });
+  const ai = deps.ai || new GoogleGenAI({ apiKey: apiKey || undefined });
 
   const household = data.householdName || "The Hero Family";
   const weekLabel = data.weekLabel || "This Week";
@@ -714,6 +1043,7 @@ Generate a concise, uplifting Parent Insight report in valid JSON:
         }
       });
     } catch (callErr: any) {
+      await releaseParentInsightsReservation(db, auth.uid, householdCode, reservation);
       logGeminiUsage({
         feature: "parent_insights",
         model: "gemini-3.8-flash",
@@ -764,14 +1094,25 @@ Generate a concise, uplifting Parent Insight report in valid JSON:
       generatedAt: new Date().toISOString()
     };
   } catch (error: any) {
-    const requestId = extractRequestIdFromHeaders(request.rawRequest?.headers as Record<string, unknown> | undefined);
+    if (error instanceof HttpsError) {
+      throw error;
+    }
     logError("parent_insights_error", "Error in getParentInsights", {
-      requestId,
+      requestId: deps.requestId,
       status: 500,
       error: errorSummary(error),
       errorMessage: error instanceof Error ? error.message : String(error),
     });
     throw new HttpsError("internal", error.message || "Failed to generate parent insights.");
   }
+}
+
+export const getParentInsights = onCall({ secrets: ["GEMINI_API_KEY"], cors: true }, async (request) => {
+  return runCallableWithTrace(request, async (traceCtx, cleanData) => {
+    const auth = extractParentAuthContext(request.auth);
+    const requestId =
+      traceCtx.requestId ||
+      extractRequestIdFromHeaders(request.rawRequest?.headers as Record<string, unknown> | undefined);
+    return handleGetParentInsights(getFirestore(), auth, cleanData, { requestId });
   });
 });

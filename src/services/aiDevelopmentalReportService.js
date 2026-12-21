@@ -321,13 +321,18 @@ class AIDevelopmentalReportService {
       if (cached) return cached;
     }
 
+    const householdCode = typeof state?.household?.syncCode === 'string' && state.household.syncCode.trim()
+      ? state.household.syncCode.trim().toUpperCase()
+      : undefined;
+
     const report = await this.synthesizeReport({
       hero,
       heroes: targetHeroes,
       metrics,
       petStats,
       weekKey,
-      weekLabel: this.getWeekLabel(weekOffset)
+      weekLabel: this.getWeekLabel(weekOffset),
+      householdCode
     });
 
     this.cacheReport(cacheKey, report, { fingerprint, now });
@@ -409,7 +414,7 @@ class AIDevelopmentalReportService {
     }
   }
 
-  async synthesizeReport({ hero, heroes, metrics, petStats, weekKey, weekLabel }) {
+  async synthesizeReport({ hero, heroes, metrics, petStats, weekKey, weekLabel, householdCode }) {
     const childName = hero ? hero.name : 'The Little Heroes Household';
     const {
       heroes: sanitizedHeroes,
@@ -479,6 +484,7 @@ class AIDevelopmentalReportService {
     try {
       if (typeof navigator === 'undefined' || navigator.onLine !== false) {
         const cloudData = await cloudFunctionsService.getParentInsights({
+          ...(householdCode ? { householdCode } : {}),
           householdName: childName,
           weekLabel,
           completedHabitsCount: metricsSummary.totalChores,

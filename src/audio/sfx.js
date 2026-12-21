@@ -2082,54 +2082,6 @@ export const Sound = {
     } catch (e) { ignoreExpectedError('Web Audio procedural sound skipped when AudioContext unavailable', e); }
   },
 
-  // 34. CAMERA SHUTTER (Mechanical dual click + quick flash charge tone)
-  cameraShutter() {
-    if (isMuted) return;
-    const ctx = getAudioContext();
-    if (!ctx) return;
-    try {
-      const now = ctx.currentTime;
-      // First click
-      const osc1 = ctx.createOscillator();
-      const gain1 = ctx.createGain();
-      osc1.type = 'triangle';
-      osc1.frequency.setValueAtTime(1400, now);
-      osc1.frequency.exponentialRampToValueAtTime(120, now + 0.035);
-      gain1.gain.setValueAtTime(0.35, now);
-      gain1.gain.exponentialRampToValueAtTime(0.001, now + 0.04);
-      osc1.connect(gain1);
-      gain1.connect(ctx.destination);
-      osc1.start(now);
-      osc1.stop(now + 0.045);
-
-      // Second mechanical latch click (60ms later)
-      const osc2 = ctx.createOscillator();
-      const gain2 = ctx.createGain();
-      osc2.type = 'sine';
-      osc2.frequency.setValueAtTime(900, now + 0.06);
-      osc2.frequency.exponentialRampToValueAtTime(80, now + 0.11);
-      gain2.gain.setValueAtTime(0.25, now + 0.06);
-      gain2.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
-      osc2.connect(gain2);
-      gain2.connect(ctx.destination);
-      osc2.start(now + 0.06);
-      osc2.stop(now + 0.13);
-
-      // High sparkle flash tone
-      const flashOsc = ctx.createOscillator();
-      const flashGain = ctx.createGain();
-      flashOsc.type = 'sine';
-      flashOsc.frequency.setValueAtTime(2400, now + 0.02);
-      flashOsc.frequency.exponentialRampToValueAtTime(3200, now + 0.18);
-      flashGain.gain.setValueAtTime(0.12, now + 0.02);
-      flashGain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
-      flashOsc.connect(flashGain);
-      flashGain.connect(ctx.destination);
-      flashOsc.start(now + 0.02);
-      flashOsc.stop(now + 0.23);
-    } catch (e) { ignoreExpectedError('Web Audio procedural sound skipped when AudioContext unavailable', e); }
-  },
-
   // 35. CROWD CHEER (Catwalk audience celebration, clapping resonance & whoops)
   crowdCheer() {
     if (isMuted) return;
