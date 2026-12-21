@@ -10,6 +10,7 @@
 //                       all this needs.
 import { readFile } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
+import { tracedFetch } from './tracedFetch.js';
 
 const TIMEOUT_MS = 8000;
 
@@ -69,18 +70,18 @@ export function createPiholeClient({ config = getPiholeConfig(), fetchImpl = glo
   async function call(method, path, body, authed = true, retried = false, explicitSid = '') {
     if (authed && (!sid || Date.now() > sidExpires)) await login();
     const requestSid = explicitSid || (authed ? sid : '');
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
     let res;
     try {
       const headers = { Accept: 'application/json' };
       if (body !== undefined) headers['Content-Type'] = 'application/json';
       if (requestSid) headers['X-FTL-SID'] = requestSid;
-      res = await fetchImpl(`${config.url}${path}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), signal: controller.signal });
+      res = await tracedFetch(
+        `${config.url}${path}`,
+        { method, headers, body: body === undefined ? undefined : JSON.stringify(body) },
+        { fetchImpl, timeoutMs: TIMEOUT_MS, target: `pihole:${String(path).split('?')[0]}` }
+      );
     } catch (err) {
       throw new PiholeError(err?.name === 'AbortError' ? 'Pi-hole did not answer in time' : 'Could not reach Pi-hole');
-    } finally {
-      clearTimeout(timer);
     }
     if (res.status === 401 && authed && !retried) {
       if (sid === requestSid) {

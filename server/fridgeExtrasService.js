@@ -9,29 +9,58 @@
 import { apodUrl, parseApod, onThisDayUrl, pickOnThisDay, ON_THIS_DAY_PROMPT, cleanKidFact, plainKidFact, sunUrl, parseSun } from '../shared/fridgeExtras.js';
 import { dayKey, DEFAULT_TIME_ZONE } from '../shared/familyInsights.js';
 import { ensureGeminiClient } from './geminiService.js';
+import { logGeminiUsage, startGeminiTimer } from '../shared/storyEngine/geminiUsage.js';
 import { weatherPlaceFromEnv } from './weatherService.js';
 import { logger } from './logger.js';
+import { tracedFetch } from './tracedFetch.js';
 
 const FAIL_RETRY_MS = 30 * 60 * 1000;
 const FACT_MODEL = 'gemini-3.1-flash-lite';
 
-async function getJson(fetchImpl, url, timeoutMs = 10000) {
-  const res = await fetchImpl(url, { headers: { Accept: 'application/json', 'User-Agent': 'little-heroes-family-fridge' }, signal: AbortSignal.timeout(timeoutMs) });
+async function getJson(fetchImpl, url, timeoutMs = 10000, target = '') {
+  const res = await tracedFetch(
+    url,
+    { headers: { Accept: 'application/json', 'User-Agent': 'little-heroes-family-fridge' } },
+    { fetchImpl, timeoutMs, target }
+  );
   if (!res.ok) throw new Error(`${new URL(url).hostname} returned ${res.status}`);
   return res.json();
 }
 
-async function geminiKidFact(events) {
-  if (!(process.env.GEMINI_API_KEY || process.env.VITE_GEMINI_API_KEY)) return null;
-  const ai = await ensureGeminiClient();
+export async function geminiKidFact(events, { getClient = ensureGeminiClient, env = process.env } = {}) {
+  if (!(env.GEMINI_API_KEY || env.VITE_GEMINI_API_KEY)) return null;
+  const ai = await getClient();
   if (!ai?.models?.generateContent || !events.length) return null;
   const list = events.map((e) => `${e.year}: ${e.text}`).join('\n');
-  const response = await ai.models.generateContent({
-    model: FACT_MODEL,
-    contents: list,
-    config: { systemInstruction: ON_THIS_DAY_PROMPT, maxOutputTokens: 80, temperature: 0.4 }
-  });
-  return cleanKidFact(response?.text);
+  const elapsed = startGeminiTimer();
+  try {
+    const response = await ai.models.generateContent({
+      model: FACT_MODEL,
+      contents: list,
+      config: { systemInstruction: ON_THIS_DAY_PROMPT, maxOutputTokens: 80, temperature: 0.4 }
+    });
+    const fact = cleanKidFact(response?.text);
+    logGeminiUsage({
+      feature: 'fridge_extras',
+      model: FACT_MODEL,
+      response,
+      latencyMs: elapsed(),
+      outcome: fact ? 'ok' : 'fallback_plain',
+      fallbackUsed: !fact
+    });
+    return fact;
+  } catch (err) {
+    logGeminiUsage({
+      feature: 'fridge_extras',
+      model: FACT_MODEL,
+      response: null,
+      latencyMs: elapsed(),
+      outcome: 'error',
+      fallbackUsed: true,
+      errorCode: err?.status ?? err?.code ?? err?.name ?? 'error'
+    });
+    throw err;
+  }
 }
 
 export function createFridgeExtrasService({ env = process.env, fetchImpl = globalThis.fetch, now = () => Date.now(), kidFact = geminiKidFact } = {}) {
@@ -69,9 +98,9 @@ export function createFridgeExtrasService({ env = process.env, fetchImpl = globa
     const today = dayKey(now(), timeZone);
     const [, mm, dd] = today.split('-');
     const [space, history, sun] = await Promise.all([
-      daily('space', today, async () => parseApod(await getJson(fetchImpl, apodUrl(env.NASA_API_KEY || 'DEMO_KEY')))),
+      daily('space', today, async () => parseApod(await getJson(fetchImpl, apodUrl(env.NASA_API_KEY || 'DEMO_KEY'), 10000, 'nasa:apod'))),
       daily('history', today, async () => {
-        const events = pickOnThisDay(await getJson(fetchImpl, onThisDayUrl(mm, dd)));
+        const events = pickOnThisDay(await getJson(fetchImpl, onThisDayUrl(mm, dd), 10000, 'wikipedia:onthisday'));
         let fact;
         try { fact = cleanKidFact(await kidFact(events)); } catch { fact = null; }
         const pick = events[0];
@@ -80,7 +109,7 @@ export function createFridgeExtrasService({ env = process.env, fetchImpl = globa
       }),
       daily('sun', today, async () => {
         const { lat, lon } = weatherPlaceFromEnv(env);
-        return parseSun(await getJson(fetchImpl, sunUrl(lat, lon, today, timeZone)));
+        return parseSun(await getJson(fetchImpl, sunUrl(lat, lon, today, timeZone), 10000, 'sunrise-sunset:sun'));
       })
     ]);
     return { space, history, sun };

@@ -61,6 +61,7 @@ jobs:
           python -m unittest -v test_trace_middleware.py
           python -m unittest -v tests/test_persistence_offloading.py
           python -m unittest -v tests/test_auth_and_security.py
+          python -m unittest -v tests/test_telemetry.py
 
   deploy:
     needs: verify

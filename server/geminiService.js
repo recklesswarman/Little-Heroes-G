@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { logGeminiUsage } from '../shared/storyEngine/geminiUsage.js';
+import { logGeminiUsage, startGeminiTimer } from '../shared/storyEngine/geminiUsage.js';
 import {
   offlineBedtimeResponse,
   createPictureCheckHandler,
@@ -31,14 +31,30 @@ function sanitizeWsLogText(value, max = 160) {
   return stripped.replace(/\s+/g, ' ').trim().slice(0, max);
 }
 
-function logWsLifecycle(level, payload, logger = console) {
-  const entry = JSON.stringify({
-    ts: new Date().toISOString(),
+function logWsLifecycle(level, payload, logTarget = logger) {
+  const canonicalLevel = level === 'log' ? 'info' : level;
+  const fields = {
     component: 'gemini_live_ws',
     ...payload
+  };
+  if (logTarget === logger || typeof logTarget?.child === 'function') {
+    const fn = logTarget[canonicalLevel] || logTarget.info;
+    fn(payload?.event || 'gemini_live_ws', fields);
+    return;
+  }
+  const entry = JSON.stringify({
+    ts: new Date().toISOString(),
+    ...fields
   });
-  const fn = logger?.[level] || console[level] || console.log;
+  const fn = logTarget?.[level] || logTarget?.[canonicalLevel] || logger.info;
   fn(entry);
+}
+
+function base64ByteLength(b64) {
+  if (typeof b64 !== 'string' || !b64.length) return 0;
+  const len = b64.length;
+  const padding = b64.endsWith('==') ? 2 : (b64.endsWith('=') ? 1 : 0);
+  return Math.max(0, Math.floor((len * 3) / 4) - padding);
 }
 
 const wsStreamStats = {
@@ -49,7 +65,13 @@ const wsStreamStats = {
   totalPreReadyFailures: 0,
   totalUpstreamErrors: 0,
   totalMessagesIn: 0,
-  totalMessagesOut: 0
+  totalMessagesOut: 0,
+  totalPromptTokens: 0,
+  totalCandidatesTokens: 0,
+  totalTokens: 0,
+  totalAudioInputBytes: 0,
+  totalAudioOutputBytes: 0,
+  totalEstimatedAudioSeconds: 0
 };
 
 export function getGeminiLiveStreamStats() {
@@ -68,9 +90,15 @@ export function resetGeminiLiveStreamStats() {
   wsStreamStats.totalUpstreamErrors = 0;
   wsStreamStats.totalMessagesIn = 0;
   wsStreamStats.totalMessagesOut = 0;
+  wsStreamStats.totalPromptTokens = 0;
+  wsStreamStats.totalCandidatesTokens = 0;
+  wsStreamStats.totalTokens = 0;
+  wsStreamStats.totalAudioInputBytes = 0;
+  wsStreamStats.totalAudioOutputBytes = 0;
+  wsStreamStats.totalEstimatedAudioSeconds = 0;
 }
 
-async function loadWs({ logger = console } = {}) {
+async function loadWs({ logger: logTarget = logger } = {}) {
   if (WebSocketServer) return WebSocketServer;
   if (!wsLoadPromise) {
     wsLoadPromise = import('ws')
@@ -80,7 +108,7 @@ async function loadWs({ logger = console } = {}) {
           logWsLifecycle('error', {
             event: 'ws_dependency_load_failed',
             error: 'ws module loaded without WebSocketServer export'
-          }, logger);
+          }, logTarget);
         }
         return WebSocketServer;
       })
@@ -90,7 +118,7 @@ async function loadWs({ logger = console } = {}) {
         logWsLifecycle('error', {
           event: 'ws_dependency_load_failed',
           error: sanitizeWsLogText(err?.message || err)
-        }, logger);
+        }, logTarget);
         return null;
       });
   }
@@ -246,15 +274,33 @@ export async function handleChatRequest(req, res) {
       history: formattedHistory
     });
 
-    const response = await chat.sendMessage({
-      message: userMessage
-    });
+    const elapsed = startGeminiTimer();
+    let response;
+    try {
+      response = await chat.sendMessage({
+        message: userMessage
+      });
+    } catch (sendErr) {
+      logGeminiUsage({
+        feature: 'express_chat',
+        model,
+        response: null,
+        latencyMs: elapsed(),
+        outcome: 'error',
+        errorCode: sendErr?.status ?? sendErr?.code ?? sendErr?.name ?? 'error',
+        extra: { petId: normalizedPetId, speedMode: String(speedMode || 'smart') }
+      });
+      throw sendErr;
+    }
 
     logGeminiUsage({
       feature: 'express_chat',
       model,
       response,
-      extra: { petId: normalizedPetId, speedMode: String(speedMode || 'smart') }
+      latencyMs: elapsed(),
+      outcome: 'ok',
+      extra: { petId: normalizedPetId, speedMode: String(speedMode || 'smart') },
+      logFn: (payload) => logger[payload.severity === 'WARNING' ? 'warn' : 'info']('Gemini API usage', payload)
     });
 
     const replyText = response.text || '';
@@ -381,7 +427,7 @@ export async function connectRexLive(ai, { voiceName, systemText, callbacks, env
 let liveWss = null;
 
 function createLiveWss(WssCtor, options = {}) {
-  const logger = options.logger || console;
+  const logTarget = options.logger || logger;
   const heartbeatIntervalMs = typeof options.heartbeatIntervalMs === 'number' && options.heartbeatIntervalMs > 0
     ? options.heartbeatIntervalMs
     : 30_000;
@@ -409,6 +455,11 @@ function createLiveWss(WssCtor, options = {}) {
     let liveFeatures = { affectiveDialog: false, proactiveAudio: false };
     let messagesIn = 0;
     let messagesOut = 0;
+    let promptTokenCount = 0;
+    let candidatesTokenCount = 0;
+    let totalTokenCount = 0;
+    let audioInputBytes = 0;
+    let audioOutputBytes = 0;
     let isHeartbeatAlive = true;
     let heartbeatTimer = null;
     let closedRecorded = false;
@@ -422,7 +473,7 @@ function createLiveWss(WssCtor, options = {}) {
       petId: normalizedPetId,
       voice: voiceName,
       activeConnections: wsStreamStats.activeConnections
-    }, logger);
+    }, logTarget);
 
     const sendToClient = (payload) => {
       if (clientWs.readyState !== clientWs.OPEN) return false;
@@ -456,18 +507,28 @@ function createLiveWss(WssCtor, options = {}) {
       closeUpstreamSession();
       wsStreamStats.activeConnections = Math.max(0, wsStreamStats.activeConnections - 1);
       wsStreamStats.totalClosed += 1;
+      const estimatedAudioSeconds = Number(((audioInputBytes / 32000) + (audioOutputBytes / 48000)).toFixed(2));
+      wsStreamStats.totalEstimatedAudioSeconds = Number(
+        (wsStreamStats.totalEstimatedAudioSeconds + estimatedAudioSeconds).toFixed(2)
+      );
       logWsLifecycle('log', {
         event: 'ws_close',
         sessionId,
         petId: normalizedPetId,
         model: liveModel || null,
-        code: typeof code === 'number' ? code : null,
+        closeCode: typeof code === 'number' ? code : null,
         reason: sanitizeWsLogText(reason),
         durationMs: Date.now() - connectedAt,
         messagesIn,
         messagesOut,
+        promptTokenCount,
+        candidatesTokenCount,
+        totalTokenCount,
+        audioInputBytes,
+        audioOutputBytes,
+        estimatedAudioSeconds,
         activeConnections: wsStreamStats.activeConnections
-      }, logger);
+      }, logTarget);
     };
 
     clientWs.on('pong', () => {
@@ -484,7 +545,7 @@ function createLiveWss(WssCtor, options = {}) {
         sessionId,
         petId: normalizedPetId,
         error: sanitizeWsLogText(err?.message || err)
-      }, logger);
+      }, logTarget);
       isSessionAlive = false;
       stopHeartbeat();
       closeUpstreamSession();
@@ -501,12 +562,12 @@ function createLiveWss(WssCtor, options = {}) {
           event: 'ws_heartbeat_timeout',
           sessionId,
           petId: normalizedPetId,
-          code: 1006,
+          closeCode: 1006,
           reason: 'heartbeat_timeout',
           durationMs: Date.now() - connectedAt,
           messagesIn,
           messagesOut
-        }, logger);
+        }, logTarget);
         stopHeartbeat();
         closeUpstreamSession();
         if (typeof clientWs.terminate === 'function') {
@@ -527,7 +588,7 @@ function createLiveWss(WssCtor, options = {}) {
           sessionId,
           petId: normalizedPetId,
           error: sanitizeWsLogText(pingErr?.message || pingErr)
-        }, logger);
+        }, logTarget);
       }
     }, heartbeatIntervalMs);
     if (typeof heartbeatTimer?.unref === 'function') {
@@ -543,7 +604,7 @@ function createLiveWss(WssCtor, options = {}) {
           petId: normalizedPetId,
           setupLatencyMs: Date.now() - connectedAt,
           error: 'Gemini service not initialized on server'
-        }, logger);
+        }, logTarget);
         wsStreamStats.totalPreReadyFailures += 1;
         clientWs.close(1011, 'Gemini service not initialized on server');
         return;
@@ -551,12 +612,33 @@ function createLiveWss(WssCtor, options = {}) {
 
       const callbacks = {
         onmessage: (message) => {
+          const usageMeta = message?.usageMetadata;
+          if (usageMeta && typeof usageMeta === 'object') {
+            const p = typeof usageMeta.promptTokenCount === 'number' && Number.isFinite(usageMeta.promptTokenCount)
+              ? usageMeta.promptTokenCount
+              : 0;
+            const cRaw = usageMeta.candidatesTokenCount ?? usageMeta.responseTokenCount;
+            const c = typeof cRaw === 'number' && Number.isFinite(cRaw) ? cRaw : 0;
+            const t = typeof usageMeta.totalTokenCount === 'number' && Number.isFinite(usageMeta.totalTokenCount)
+              ? usageMeta.totalTokenCount
+              : (p + c);
+            promptTokenCount += p;
+            candidatesTokenCount += c;
+            totalTokenCount += t;
+            wsStreamStats.totalPromptTokens += p;
+            wsStreamStats.totalCandidatesTokens += c;
+            wsStreamStats.totalTokens += t;
+          }
+
           if (!isSessionAlive || clientWs.readyState !== clientWs.OPEN) return;
 
           const content = message.serverContent;
           if (content?.modelTurn?.parts) {
             for (const part of content.modelTurn.parts) {
               if (part.inlineData?.data) {
+                const outBytes = base64ByteLength(part.inlineData.data);
+                audioOutputBytes += outBytes;
+                wsStreamStats.totalAudioOutputBytes += outBytes;
                 sendToClient({ audio: part.inlineData.data });
               }
               if (part.text) {
@@ -590,10 +672,10 @@ function createLiveWss(WssCtor, options = {}) {
             sessionId,
             petId: normalizedPetId,
             model: liveModel || null,
-            code: evt?.code ?? null,
+            closeCode: evt?.code ?? null,
             reason: sanitizeWsLogText(evt?.reason),
             durationMs: Date.now() - connectedAt
-          }, logger);
+          }, logTarget);
           if (clientWs.readyState === clientWs.OPEN) {
             sendToClient({ status: 'closed' });
             clientWs.close(1000, 'Upstream session closed');
@@ -607,7 +689,7 @@ function createLiveWss(WssCtor, options = {}) {
             petId: normalizedPetId,
             model: liveModel || null,
             error: sanitizeWsLogText(err?.message || err)
-          }, logger);
+          }, logTarget);
           if (clientWs.readyState === clientWs.OPEN) {
             sendToClient({ error: err?.message || 'Live session error' });
           }
@@ -627,10 +709,10 @@ function createLiveWss(WssCtor, options = {}) {
                 event: 'ws_pre_ready_upstream_close',
                 sessionId,
                 petId: normalizedPetId,
-                code: evt?.code ?? null,
+                closeCode: evt?.code ?? null,
                 reason: sanitizeWsLogText(evt?.reason),
                 setupLatencyMs: Date.now() - connectedAt
-              }, logger);
+              }, logTarget);
               return;
             }
             callbacks.onclose(...args);
@@ -645,7 +727,7 @@ function createLiveWss(WssCtor, options = {}) {
                 petId: normalizedPetId,
                 error: sanitizeWsLogText(err?.message || err),
                 setupLatencyMs: Date.now() - connectedAt
-              }, logger);
+              }, logTarget);
               return;
             }
             callbacks.onerror(...args);
@@ -671,7 +753,7 @@ function createLiveWss(WssCtor, options = {}) {
         setupLatencyMs: Date.now() - connectedAt,
         proactive: liveFeatures.proactiveAudio,
         affective: liveFeatures.affectiveDialog
-      }, logger);
+      }, logTarget);
 
       // Send initial handshake success to client
       sendToClient({
@@ -694,6 +776,9 @@ function createLiveWss(WssCtor, options = {}) {
 
           // User microphone PCM (16kHz little-endian base64)
           if (msg.audio) {
+            const inBytes = base64ByteLength(msg.audio);
+            audioInputBytes += inBytes;
+            wsStreamStats.totalAudioInputBytes += inBytes;
             session.sendRealtimeInput({
               audio: {
                 data: msg.audio,
@@ -714,7 +799,7 @@ function createLiveWss(WssCtor, options = {}) {
                   event: 'ws_quiet_context_failed',
                   sessionId,
                   error: sanitizeWsLogText(ctxErr?.message || ctxErr)
-                }, logger);
+                }, logTarget);
               }
             }
           } else if (msg.text) {
@@ -736,7 +821,7 @@ function createLiveWss(WssCtor, options = {}) {
             event: 'ws_client_message_error',
             sessionId,
             error: sanitizeWsLogText(msgErr?.message || msgErr)
-          }, logger);
+          }, logTarget);
         }
       });
 
@@ -748,7 +833,7 @@ function createLiveWss(WssCtor, options = {}) {
         petId: normalizedPetId,
         setupLatencyMs: Date.now() - connectedAt,
         error: sanitizeWsLogText(connectError?.message || connectError)
-      }, logger);
+      }, logTarget);
       if (clientWs.readyState === clientWs.OPEN) {
         sendToClient({
           error: connectError?.message || 'Could not connect to Gemini Live session'
@@ -770,13 +855,13 @@ export async function handleGeminiLiveUpgrade(request, socket, head, options = {
     socket.destroy();
     return;
   }
-  const logger = options.logger || console;
-  const WssCtor = await loadWs({ logger });
+  const logTarget = options.logger || logger;
+  const WssCtor = await loadWs({ logger: logTarget });
   if (!WssCtor) {
     logWsLifecycle('error', {
       event: 'ws_server_unavailable',
       error: 'WebSocketServer is null; Gemini Live WebSocket bridge cannot attach'
-    }, logger);
+    }, logTarget);
     socket.write('HTTP/1.1 503 Service Unavailable\r\n\r\n');
     socket.destroy();
     return;
@@ -791,13 +876,13 @@ export async function handleGeminiLiveUpgrade(request, socket, head, options = {
 
 export function attachGeminiLiveWebSocket(httpServer, options = {}) {
   const WsServerClass = options.WebSocketServer !== undefined ? options.WebSocketServer : WebSocketServer;
-  const logger = options.logger || console;
+  const logTarget = options.logger || logger;
 
   if (!WsServerClass) {
     logWsLifecycle('error', {
       event: 'ws_server_unavailable',
       error: 'WebSocketServer is null; Gemini Live WebSocket bridge cannot attach'
-    }, logger);
+    }, logTarget);
     return null;
   }
 

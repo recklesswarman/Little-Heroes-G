@@ -9,6 +9,7 @@
 import { getRequestIp, isRateLimited } from './geminiService.js';
 import { getNtfyConfig } from './ntfyService.js';
 import { formatHeroWeek, DEFAULT_TIME_ZONE } from '../shared/familyInsights.js';
+import { tracedFetch } from './tracedFetch.js';
 
 function clip(value, max) {
   return typeof value === 'string' ? value.replace(/\p{Cc}/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, max) : '';
@@ -62,14 +63,12 @@ export async function sendReportToNtfy(report, { config = getNtfyConfig(), fetch
     'Content-Type': 'text/plain; charset=utf-8'
   };
   if (config.token) headers.Authorization = `Bearer ${config.token}`;
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 8000);
-  try {
-    const resp = await fetchImpl(`${config.url}/${config.topic}`, { method: 'POST', headers, body: String(report.message || ''), signal: controller.signal });
-    return { sent: resp.ok, status: resp.status };
-  } finally {
-    clearTimeout(timer);
-  }
+  const resp = await tracedFetch(
+    `${config.url}/${config.topic}`,
+    { method: 'POST', headers, body: String(report.message || '') },
+    { fetchImpl, timeoutMs: 8000, target: 'ntfy:weekly-report' }
+  );
+  return { sent: resp.ok, status: resp.status };
 }
 
 export function createWeeklyReportHandler({ send = sendReportToNtfy } = {}) {

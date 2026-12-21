@@ -11,6 +11,7 @@
  */
 
 import { walletService } from './walletService.js';
+import { createCallableTracePayload } from './serverApi.js';
 import { reportError, ignoreExpectedError } from './telemetryService.js';
 import { usableHouseholdCode } from '../utils/householdHeuristics.js';
 
@@ -135,8 +136,11 @@ function _isNetworkError(err) {
 }
 
 async function _invokeCallable(payload) {
+  const tracedPayload = payload && typeof payload === 'object'
+    ? { ...payload, _trace: payload._trace || createCallableTracePayload() }
+    : payload;
   if (_callableOverride) {
-    return await _callableOverride(payload);
+    return await _callableOverride(tracedPayload);
   }
   let fb;
   let functionsMod;
@@ -157,7 +161,7 @@ async function _invokeCallable(payload) {
   }
   await fb.ensureAuthReady();
   const fn = functionsMod.httpsCallable(fnInstance, 'ledger');
-  const res = await fn(payload);
+  const res = await fn(tracedPayload);
   return res?.data;
 }
 

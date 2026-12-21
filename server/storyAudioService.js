@@ -18,6 +18,7 @@
 // newest 300 kept. Hosted servers relay these routes to the Pi (server/piRelayService.js).
 import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
+import { tracedFetch } from './tracedFetch.js';
 import os from 'node:os';
 import { logger } from './logger.js';
 import path from 'node:path';
@@ -175,31 +176,28 @@ export function createStoryAudioService({
 
   async function render(id, text, voice) {
     const { kokoroUrl, dir } = cfg();
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), RENDER_TIMEOUT_MS);
-    try {
-      const res = await fetchImpl(`${kokoroUrl}/kokoro`, {
+    const res = await tracedFetch(
+      `${kokoroUrl}/kokoro`,
+      {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text, voice, speed: 0.9 }),
-        signal: controller.signal
-      });
-      if (!res.ok) throw new Error(`Kokoro returned ${res.status}`);
-      const data = await res.json();
-      const wav = Buffer.from(String(data?.wav || ''), 'base64');
-      if (wav.length < 1000 || wav.toString('ascii', 0, 4) !== 'RIFF') throw new Error('Kokoro sent no audio');
-      await fsImpl.mkdir(dir, { recursive: true });
-      const f = files(id);
-      await Promise.all([
-        fsImpl.writeFile(`${f.json}.tmp`, JSON.stringify({ words: cleanWordTimings(data.words), duration: Number(data.duration) || 0, createdAt: now() })),
-        fsImpl.writeFile(`${f.wav}.tmp`, wav)
-      ]);
-      await fsImpl.rename(`${f.json}.tmp`, f.json);
-      await fsImpl.rename(`${f.wav}.tmp`, f.wav);
-      await prune();
-    } finally {
-      clearTimeout(timer);
-    }
+        body: JSON.stringify({ text, voice, speed: 0.9 })
+      },
+      { fetchImpl, timeoutMs: RENDER_TIMEOUT_MS, target: 'kokoro:/kokoro', logErrorBody: false }
+    );
+    if (!res.ok) throw new Error(`Kokoro returned ${res.status}`);
+    const data = await res.json();
+    const wav = Buffer.from(String(data?.wav || ''), 'base64');
+    if (wav.length < 1000 || wav.toString('ascii', 0, 4) !== 'RIFF') throw new Error('Kokoro sent no audio');
+    await fsImpl.mkdir(dir, { recursive: true });
+    const f = files(id);
+    await Promise.all([
+      fsImpl.writeFile(`${f.json}.tmp`, JSON.stringify({ words: cleanWordTimings(data.words), duration: Number(data.duration) || 0, createdAt: now() })),
+      fsImpl.writeFile(`${f.wav}.tmp`, wav)
+    ]);
+    await fsImpl.rename(`${f.json}.tmp`, f.json);
+    await fsImpl.rename(`${f.wav}.tmp`, f.wav);
+    await prune();
   }
 
   async function drain() {

@@ -4,7 +4,7 @@
 import { store } from '../state/store.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { Sound } from '../audio/sfx.js';
-import { serverApiUrl, getServerApiBase } from '../services/serverApi.js';
+import { serverApiUrl, getServerApiBase, tracedFetch } from '../services/serverApi.js';
 import { PHET_SIMS, PHET_CREDIT, phetSimUrl } from '../../shared/phetSims.js';
 import { MATH_SIM_STANDARDS, rankMathSims, createEmptyHeroProgress } from '../services/adaptiveMasteryEngine.js';
 
@@ -68,7 +68,7 @@ async function checkLocalSims() {
   if (lab.checked) return;
   lab.checked = true;
   try {
-    const res = await fetch(serverApiUrl('/api/phet/sims'), { signal: AbortSignal.timeout(4000) });
+    const res = await tracedFetch(serverApiUrl('/api/phet/sims'), { signal: AbortSignal.timeout(4000) });
     const type = res.headers?.get?.('content-type') || '';
     if (!res.ok || !type.includes('json')) return;
     const data = await res.json();
