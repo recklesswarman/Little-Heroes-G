@@ -1449,27 +1449,16 @@ function renderHouseholdHandoffScreen() {
 }
 
 async function copyTextToClipboard(text) {
+  if (!text) return false;
   if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
     try {
       await navigator.clipboard.writeText(text);
       return true;
     } catch (err) {
-      ignoreExpectedError('clipboard writeText failed; falling back to execCommand copy', err);
+      ignoreExpectedError('clipboard writeText failed; sync code remains visible for manual copy', err);
     }
   }
-  try {
-    const textarea = document.createElement('textarea');
-    textarea.value = text;
-    textarea.style.position = 'fixed';
-    textarea.style.opacity = '0';
-    document.body.appendChild(textarea);
-    textarea.select();
-    const ok = typeof document.execCommand === 'function' ? document.execCommand('copy') : false;
-    document.body.removeChild(textarea);
-    return ok;
-  } catch {
-    return false;
-  }
+  return false;
 }
 
 /**
