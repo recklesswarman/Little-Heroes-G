@@ -35,6 +35,7 @@ export function createApiCors({ env = process.env } = {}) {
     const netguardApi = path === '/netguard' || path.startsWith('/netguard/');
     const rexApi = path.startsWith('/rex');
     const calendarApi = path.startsWith('/calendar');
+    const imageApi = path === '/story/illustration' || path === '/ai/image';
     const geminiApi = path.startsWith('/gemini');
     const localVoiceApi = path === '/local' || path.startsWith('/local/') || path === '/voice' || path.startsWith('/voice/');
     const notifyApi = path === '/notify' || path.startsWith('/notify/')
@@ -49,9 +50,11 @@ export function createApiCors({ env = process.env } = {}) {
         'Access-Control-Allow-Headers',
         (localVoiceApi || mealsApi || rexApi || calendarApi || geminiApi || streamTelemetryApi || notifyApi)
           ? 'Content-Type, Authorization, X-Household-Code, traceparent, tracestate, X-Request-Id'
-          : (netguardApi
-            ? 'Content-Type, Authorization, X-Parent-Id-Token, traceparent, tracestate, X-Request-Id'
-            : 'Content-Type, traceparent, tracestate, X-Request-Id')
+          : (imageApi
+            ? 'Content-Type, Authorization, traceparent, tracestate, X-Request-Id'
+            : (netguardApi
+              ? 'Content-Type, Authorization, X-Parent-Id-Token, traceparent, tracestate, X-Request-Id'
+              : 'Content-Type, traceparent, tracestate, X-Request-Id'))
       );
       res.setHeader('Access-Control-Expose-Headers', 'X-Request-Id, traceparent');
       res.setHeader('Access-Control-Max-Age', '600');

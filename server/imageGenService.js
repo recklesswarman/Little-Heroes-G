@@ -8,13 +8,163 @@ import crypto from 'node:crypto';
 import { computeMd5 } from '../src/utils/md5.js';
 import { extractSceneMoment, buildDetailedPrompt } from '../shared/storyEngine/scenes.js';
 import { DEFAULT_HERO_LOOK_DETAILED } from '../shared/storyEngine/avatarLook.js';
-import { isRateLimited, getRequestIp } from './geminiService.js';
+import { getMemberCheckAdminAuth } from './adminFirestore.js';
+import { extractBearerToken } from './householdMemberAuth.js';
+import { isRateLimited } from './geminiService.js';
 import { logger as defaultLogger, ignoreExpectedError } from './logger.js';
+import { getClientIp, logSecurityEvent, shouldLogSecurityEvent } from './securityLogger.js';
 import { tracedFetch } from './tracedFetch.js';
 
-// Each picture spends the family's Cloudflare/Gemini allowance, so cap callers per IP
+// Each picture spends the family's Cloudflare/Gemini allowance, so cap callers per user/IP
 // (a story night is ~2 pictures per chapter plus a character sheet).
 const ILLUSTRATION_LIMIT_PER_MIN = 30;
+const MAX_SVG_FIELD_LEN = 64;
+
+export function getTrustedSocketIp(req) {
+  const remote = req?.socket?.remoteAddress || req?.connection?.remoteAddress || req?.ip || 'unknown';
+  return String(remote).trim() || 'unknown';
+}
+
+function isLocalPrivateAddress(rawIp) {
+  const ip = String(rawIp || '').trim().toLowerCase().replace(/^::ffff:/, '');
+  if (!ip) return false;
+  if (ip === '127.0.0.1' || ip === '::1') return true;
+  if (ip.startsWith('10.') || ip.startsWith('192.168.')) return true;
+  if (/^172\.(1[6-9]|2\d|3[0-1])\./.test(ip)) return true;
+  if (ip.startsWith('fc') || ip.startsWith('fd') || ip.startsWith('fe80:')) return true;
+  return false;
+}
+
+function isLocalAuthBypassAllowed(req, env = process.env) {
+  const flag = String(env?.ALLOW_UNAUTHENTICATED_LOCAL_IMAGE_PROXY || '').trim().toLowerCase();
+  if (flag !== '1' && flag !== 'true' && flag !== 'yes') return false;
+  // Never allow bypass on hosted Cloud Run / Firebase App Hosting deployments.
+  if (String(env?.K_SERVICE || '').trim()) return false;
+  // A request relayed by a local reverse proxy or tunnel (e.g. cloudflared on the Pi) arrives
+  // from 127.0.0.1 but came from the internet: never treat proxied requests as local.
+  const headers = req?.headers || {};
+  if (headers['x-forwarded-for'] || headers['cf-connecting-ip'] || headers['forwarded'] || headers['x-real-ip']) {
+    return false;
+  }
+  return isLocalPrivateAddress(getTrustedSocketIp(req));
+}
+
+function logImageAuthRejection(req, statusCode, reason) {
+  const ip = getClientIp(req);
+  if (!shouldLogSecurityEvent(`image_proxy_auth|${reason}|${ip}`)) return;
+  logSecurityEvent({
+    service: 'image-gen-service',
+    event: 'image_proxy_auth_rejected',
+    route: req?.originalUrl || req?.url || req?.path || '/api/story/illustration',
+    method: req?.method || 'POST',
+    statusCode,
+    ip,
+    reason
+  });
+}
+
+function getImageRateLimitKey(req, uid) {
+  const cleanUid = typeof uid === 'string' ? uid.trim() : '';
+  if (cleanUid) return `illustration:uid:${cleanUid}`;
+  return `illustration:ip:${getTrustedSocketIp(req)}`;
+}
+
+/**
+ * Verifies a Firebase ID token from `Authorization: Bearer <token>` for the image proxy routes.
+ * Fails closed with 401 (missing/invalid token) or 503 (Admin Auth unavailable), with an
+ * explicit local-only dev/Pi bypass flag (`ALLOW_UNAUTHENTICATED_LOCAL_IMAGE_PROXY=1`).
+ */
+export async function verifyImageProxyAuth(
+  req,
+  {
+    env = process.env,
+    getAdminAuthImpl = getMemberCheckAdminAuth,
+    verifyIdTokenImpl = null,
+    logger = null
+  } = {}
+) {
+  if (req?.imageAuth && typeof req.imageAuth === 'object') {
+    const preVerifiedUid = typeof req.imageAuth.uid === 'string' ? req.imageAuth.uid.trim() : '';
+    if (preVerifiedUid) return { ok: true, uid: preVerifiedUid };
+    if (req.imageAuth.localBypass === true && isLocalAuthBypassAllowed(req, env)) {
+      return { ok: true, uid: '', localBypass: true };
+    }
+  }
+
+  const token = extractBearerToken(req);
+  if (!token) {
+    if (isLocalAuthBypassAllowed(req, env)) {
+      return { ok: true, uid: '', localBypass: true };
+    }
+    logImageAuthRejection(req, 401, 'missing_token');
+    return { ok: false, status: 401, error: 'Authentication required' };
+  }
+
+  let verifyFn = verifyIdTokenImpl;
+  if (typeof verifyFn !== 'function') {
+    const adminAuth = await getAdminAuthImpl(env);
+    if (!adminAuth || typeof adminAuth.verifyIdToken !== 'function') {
+      const activeLogger = logger || defaultLogger;
+      if (typeof activeLogger?.warn === 'function') {
+        activeLogger.warn('Image proxy auth unavailable: Admin Auth not configured', {
+          event: 'image_proxy_auth_unavailable',
+          status: 503
+        });
+      }
+      return { ok: false, status: 503, error: 'Image proxy authentication is unavailable' };
+    }
+    verifyFn = (idToken) => adminAuth.verifyIdToken(idToken);
+  }
+
+  let decoded;
+  try {
+    decoded = await verifyFn(token);
+  } catch (err) {
+    logImageAuthRejection(req, 401, String(err?.code || 'invalid_token').slice(0, 60));
+    return { ok: false, status: 401, error: 'Invalid or expired authentication token' };
+  }
+
+  const uid = String(decoded?.uid || '').trim();
+  if (!uid) {
+    logImageAuthRejection(req, 401, 'empty_token_uid');
+    return { ok: false, status: 401, error: 'Invalid authentication token' };
+  }
+
+  return { ok: true, uid };
+}
+
+/**
+ * Express middleware that requires a verified Firebase ID token before reaching
+ * POST /api/story/illustration or POST /api/ai/image.
+ */
+export function createRequireImageAuthMiddleware({
+  env = process.env,
+  getAdminAuthImpl = getMemberCheckAdminAuth,
+  verifyIdTokenImpl = null,
+  logger = null
+} = {}) {
+  return async function requireImageAuthMiddleware(req, res, next) {
+    const authResult = await verifyImageProxyAuth(req, {
+      env,
+      getAdminAuthImpl,
+      verifyIdTokenImpl,
+      logger
+    });
+    if (!authResult.ok) {
+      if (typeof res?.setHeader === 'function') {
+        res.setHeader('Cache-Control', 'no-store');
+      }
+      return res.status(authResult.status).json({
+        success: false,
+        error: authResult.error
+      });
+    }
+    req.imageAuth = { uid: authResult.uid, localBypass: Boolean(authResult.localBypass) };
+    return next();
+  };
+}
+
+export const requireImageAuth = createRequireImageAuthMiddleware();
 
 // FLUX.1 schnell reads long prompts; the Worker keeps its own fallback chain, so this is the model asked for first.
 const DEFAULT_IMAGE_MODEL = '@cf/black-forest-labs/flux-1-schnell';
@@ -101,11 +251,33 @@ export function buildBedtimeIllustrationPrompt(params = {}) {
 }
 
 /**
- * Factory for POST /api/story/illustration (supports fetchImpl/env/logger injection in tests).
+ * Factory for POST /api/story/illustration and POST /api/ai/image
+ * (supports fetchImpl/env/logger/auth injection in tests).
  */
-export function createStoryIllustrationHandler({ fetchImpl = null, env = process.env, logger = null } = {}) {
+export function createStoryIllustrationHandler({
+  fetchImpl = null,
+  env = process.env,
+  logger = null,
+  getAdminAuthImpl = getMemberCheckAdminAuth,
+  verifyIdTokenImpl = null
+} = {}) {
   return async function handleStoryIllustration(req, res) {
-    if (isRateLimited(`illustration:${getRequestIp(req)}`, ILLUSTRATION_LIMIT_PER_MIN, 60_000)) {
+    const authResult = await verifyImageProxyAuth(req, {
+      env,
+      getAdminAuthImpl,
+      verifyIdTokenImpl,
+      logger
+    });
+    if (!authResult.ok) {
+      if (typeof res?.setHeader === 'function') {
+        res.setHeader('Cache-Control', 'no-store');
+      }
+      return res.status(authResult.status).json({
+        success: false,
+        error: authResult.error
+      });
+    }
+    if (isRateLimited(getImageRateLimitKey(req, authResult.uid), ILLUSTRATION_LIMIT_PER_MIN, 60_000)) {
       return res.status(429).json({ success: false, error: 'Too many pictures right now, try again in a minute.' });
     }
     const startedAt = Date.now();
@@ -297,10 +469,30 @@ export function createStoryIllustrationHandler({ fetchImpl = null, env = process
  */
 export const handleStoryIllustrationRequest = createStoryIllustrationHandler();
 
+function escapeXml(value) {
+  if (value === null || value === undefined) return '';
+  return String(value)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function sanitizeSvgText(value, fallback, maxLen = MAX_SVG_FIELD_LEN) {
+  if (value === null || value === undefined) return escapeXml(fallback);
+  const cleaned = String(value)
+    .slice(0, maxLen * 4)
+    .replace(/\p{Cc}/gu, ' ')
+    .trim();
+  if (!cleaned) return escapeXml(fallback);
+  return escapeXml(cleaned.slice(0, maxLen));
+}
+
 /**
  * High-resolution Storybook fallback illustration in Explorer Palette
  */
-function generateStorybookSvgDataUri({ realmId, realmName, chapterNumber, heroName, petName }) {
+export function generateStorybookSvgDataUri({ realmId, realmName, chapterNumber, heroName, petName } = {}) {
   const bgColors = {
     space: ['#07131d', '#00253d', '#00d2d3'],
     woods: ['#09141e', '#0b2b1a', '#2ecc71'],
@@ -308,7 +500,15 @@ function generateStorybookSvgDataUri({ realmId, realmName, chapterNumber, heroNa
     dino:  ['#09141e', '#23180c', '#f39c12']
   };
 
-  const colors = bgColors[realmId] || bgColors.space;
+  const safeRealmId = typeof realmId === 'string' && Object.prototype.hasOwnProperty.call(bgColors, realmId)
+    ? realmId
+    : 'space';
+  const colors = bgColors[safeRealmId];
+
+  const safeHeroName = sanitizeSvgText(heroName, 'Little Hero');
+  const safePetName = sanitizeSvgText(petName, 'Rex');
+  const safeChapterNumber = sanitizeSvgText(chapterNumber, '1');
+  const safeRealmName = sanitizeSvgText(realmName, 'Fantasy Realm');
 
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 500" width="100%" height="100%">
     <defs>
@@ -358,10 +558,10 @@ function generateStorybookSvgDataUri({ realmId, realmName, chapterNumber, heroNa
     <!-- Chapter Header Plaque -->
     <rect x="250" y="420" width="300" height="48" rx="24" fill="#0f2334" stroke="${colors[2]}" stroke-width="2" opacity="0.9" />
     <text x="400" y="445" font-family="system-ui, sans-serif" font-weight="900" font-size="14" fill="#ffffff" text-anchor="middle">
-      ${heroName} &amp; ${petName} • Chapter ${chapterNumber}
+      ${safeHeroName} &amp; ${safePetName} • Chapter ${safeChapterNumber}
     </text>
     <text x="400" y="460" font-family="system-ui, sans-serif" font-weight="600" font-size="10" fill="${colors[2]}" text-anchor="middle">
-      ${realmName}
+      ${safeRealmName}
     </text>
   </svg>`;
 
