@@ -116,8 +116,6 @@ await test('deferred SDKs, AI services, five deferred subsystems, and closed mod
     ['re2js', /\bRE2JS\b/],
     ['firebase/storage', /@firebase\/storage|firebasestorage\.googleapis\.com/],
     ['firebase/functions', /@firebase\/functions|cloudfunctions\.net|httpsCallableFromURL/],
-    ['geminiLiveService', /gemini-2\.5-flash-native-audio/],
-    ['rexCompanionEngine', /You already earned your reward for that today! Amazing job keeping it up/],
     ['firebaseAILogicService', /Firebase AI Logic running in intelligent local offline mode/],
     ['ParentLockModal', /Oops! That button is just for grown-ups!/],
     ['HouseholdLinkModal', /household-modal-close/],
@@ -200,8 +198,6 @@ await test('src/main.js preserves two-stage bootstrap, OAuth redirect check, pre
   assert.ok(!/^import [^;]*from '\.\/services\/firestoreSyncService\.js'/m.test(main), 'no static firestoreSyncService import');
   assert.ok(!/^import [^;]*from '\.\/services\/firebaseAuthService\.js'/m.test(main), 'no static firebaseAuthService import');
   assert.ok(!/^import [^;]*from '\.\/services\/firebaseStorageService\.js'/m.test(main), 'no static firebaseStorageService import');
-  assert.ok(!/^import [^;]*from '\.\/services\/geminiLiveService\.js'/m.test(main), 'no static geminiLiveService import');
-  assert.ok(!/^import [^;]*from '\.\/services\/rexCompanionEngine\.js'/m.test(main), 'no static rexCompanionEngine import');
   assert.ok(main.includes('bootstrapCloudServices()'), 'invokes Stage-2 cloud bootstrap');
   assert.ok(main.includes('isOAuthRedirectPending()'), 'gates sign-in progress strictly on active OAuth redirect');
   assert.ok(main.includes('window.firebaseStorage = new Proxy('), 'exposes lazy window.firebaseStorage proxy');

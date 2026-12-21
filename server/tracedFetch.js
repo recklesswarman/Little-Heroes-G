@@ -103,19 +103,10 @@ export async function tracedFetch(url, init = {}, options = {}) {
   const targetLabel = target || redactTargetUrl(url);
   const startMs = now();
 
-  let controller = null;
-  let timer = null;
-  let bodyPending = false;
   let signal = init.signal;
-
   if (timeoutMs > 0) {
-    controller = new AbortController();
-    timer = setTimeout(() => controller.abort(), timeoutMs);
-    if (init.signal && typeof AbortSignal.any === 'function') {
-      signal = AbortSignal.any([init.signal, controller.signal]);
-    } else if (!init.signal) {
-      signal = controller.signal;
-    }
+    const timeoutSignal = AbortSignal.timeout(timeoutMs);
+    signal = init.signal ? AbortSignal.any([init.signal, timeoutSignal]) : timeoutSignal;
   }
 
   try {
@@ -128,9 +119,6 @@ export async function tracedFetch(url, init = {}, options = {}) {
     const status = Number(res?.status) || 0;
 
     if (isResponseOk(res)) {
-      // fetch resolves at the headers; the caller still has the body to read, so the timeout stays armed
-      // (a relay that stalls mid-body must not hang the request). Aborting after the body is read does nothing.
-      bodyPending = true;
       structuredLog('INFO', 'relay_request', {
         target: targetLabel,
         method,
@@ -164,8 +152,5 @@ export async function tracedFetch(url, init = {}, options = {}) {
       errorBody: logErrorBody ? truncateErrorBody(err?.message || String(err), maxErrorChars) : (err?.name || 'Error')
     }, { ctx, env, logger });
     throw err;
-  } finally {
-    if (timer && !bodyPending) clearTimeout(timer);
-    else timer?.unref?.();
   }
 }

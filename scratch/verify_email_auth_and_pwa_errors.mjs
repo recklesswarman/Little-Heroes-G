@@ -55,8 +55,8 @@ global.document = {
 const { store } = await import('../src/state/store.js');
 const { firebaseAuth, isStandalonePWA, mapAuthError } = await import('../src/services/firebaseAuthService.js');
 const { persistentLink, isPermissionDeniedError } = await import('../src/services/persistentLinkService.js');
-const { renderLandingAuthModal, setLandingAuthUiState } = await import('../src/components/LandingAuthModal.js');
-const { renderHouseholdLinkModal, setHouseholdLinkModalState } = await import('../src/components/HouseholdLinkModal.js');
+const { renderLandingAuthModal, setLandingAuthUiState, attachLandingAuthModalListeners } = await import('../src/components/LandingAuthModal.js');
+const { renderHouseholdLinkModal, setHouseholdLinkModalState, attachHouseholdLinkModalListeners } = await import('../src/components/HouseholdLinkModal.js');
 const { markQuotaExhaustedGlobal, buildCloudStateSnapshot, firestoreSync } = await import('../src/services/firestoreSyncService.js');
 const { ledgerClient } = await import('../src/services/ledgerClient.js');
 
@@ -446,6 +446,260 @@ assert(householdEmailHtml.includes('id="household-tab-email"'), 'HouseholdLinkMo
 assert(householdEmailHtml.includes('id="household-email-input"'), 'HouseholdLinkModal renders email input');
 assert(householdEmailHtml.includes('id="household-password-input"'), 'HouseholdLinkModal renders password input');
 pass('LandingAuthModal and HouseholdLinkModal render segmented Google/Email auth, password reset, and inline feedback');
+
+// 8c. Shared parentAuthPanel listener behavior across both LandingAuthModal and HouseholdLinkModal:
+// mode switching, in-place password visibility toggle, input error clearing via setFieldError,
+// and unified password reset feedback + duplicate submit guard.
+{
+  function createMockEl({ id = '', type = '', value = '', attrs = {}, classes = [], children = {} } = {}) {
+    const attrMap = new Map(Object.entries(attrs));
+    const classSet = new Set(classes);
+    const listeners = new Map();
+    return {
+      id,
+      type,
+      value,
+      textContent: '',
+      classList: {
+        add: (...cls) => cls.forEach((c) => classSet.add(c)),
+        remove: (...cls) => cls.forEach((c) => classSet.delete(c)),
+        toggle: (cls, force) => {
+          if (typeof force === 'boolean') {
+            if (force) classSet.add(cls);
+            else classSet.delete(cls);
+            return force;
+          }
+          if (classSet.has(cls)) {
+            classSet.delete(cls);
+            return false;
+          }
+          classSet.add(cls);
+          return true;
+        },
+        contains: (cls) => classSet.has(cls)
+      },
+      getAttribute: (name) => (attrMap.has(name) ? attrMap.get(name) : null),
+      setAttribute: (name, val) => attrMap.set(name, String(val)),
+      removeAttribute: (name) => attrMap.delete(name),
+      querySelector: (selector) => children[selector] || null,
+      addEventListener: (eventName, handler) => {
+        if (!listeners.has(eventName)) listeners.set(eventName, []);
+        listeners.get(eventName).push(handler);
+      },
+      async trigger(eventName, eventObj = {}) {
+        const handlers = listeners.get(eventName) || [];
+        for (const fn of handlers) {
+          await fn({ preventDefault: () => {}, ...eventObj });
+        }
+      }
+    };
+  }
+
+  const origDocument = global.document;
+  const origSendPasswordReset = firebaseAuth.sendPasswordReset.bind(firebaseAuth);
+  try {
+    const modalSpecs = [
+      {
+        name: 'LandingAuthModal',
+        render: renderLandingAuthModal,
+        attach: attachLandingAuthModalListeners,
+        setState: (opts) => {
+          store.state.isAuthenticated = false;
+          store.state.isHouseholdConfigured = false;
+          store.state.householdSetupStep = 'auth';
+          setLandingAuthUiState({
+            activeAuthTab: 'email',
+            emailAuthMode: opts.emailMode ?? 'signin',
+            draftEmail: opts.draftEmail ?? '',
+            authErrorMessage: opts.authError ?? '',
+            authErrorCode: '',
+            authSuccessMessage: opts.authSuccess ?? '',
+            isAuthLoading: opts.isLoading ?? false
+          });
+        },
+        ids: {
+          emailForm: 'auth-email-form',
+          emailInput: 'auth-email-input',
+          passwordInput: 'auth-password-input',
+          toggleBtn: 'auth-toggle-password-btn',
+          modeSignUp: 'auth-mode-signup-btn',
+          modeReset: 'auth-mode-reset-btn',
+          modeSignIn: 'auth-mode-signin-btn',
+          errorBanner: 'auth-error-banner'
+        },
+        eyeOpenSelector: '[data-password-eye-open]',
+        eyeClosedSelector: '[data-password-eye-closed]',
+        successSelector: '[data-auth-success-message]',
+        errorSelector: '[data-auth-error-message]'
+      },
+      {
+        name: 'HouseholdLinkModal',
+        render: renderHouseholdLinkModal,
+        attach: attachHouseholdLinkModalListeners,
+        setState: (opts) => {
+          store.isParentSessionUnlocked = true;
+          delete store.state.household.parentUser;
+          setHouseholdLinkModalState({
+            isOpen: true,
+            authTab: 'email',
+            emailMode: opts.emailMode ?? 'signin',
+            draftEmail: opts.draftEmail ?? '',
+            authError: opts.authError ?? '',
+            authSuccess: opts.authSuccess ?? '',
+            isLoading: opts.isLoading ?? false
+          });
+        },
+        ids: {
+          emailForm: 'household-email-form',
+          emailInput: 'household-email-input',
+          passwordInput: 'household-password-input',
+          toggleBtn: 'household-toggle-password-btn',
+          modeSignUp: 'household-mode-signup-btn',
+          modeReset: 'household-mode-reset-btn',
+          modeSignIn: 'household-mode-signin-btn',
+          errorBanner: 'household-auth-error'
+        },
+        eyeOpenSelector: '[data-household-eye-open]',
+        eyeClosedSelector: '[data-household-eye-closed]',
+        successSelector: '[data-household-auth-success]',
+        errorSelector: '[data-household-auth-error]'
+      }
+    ];
+
+    for (const spec of modalSpecs) {
+      let byId = {};
+      let bySelector = {};
+      global.document = {
+        getElementById: (id) => byId[id] || null,
+        querySelector: (sel) => bySelector[sel] || null,
+        querySelectorAll: () => [],
+        addEventListener: () => {},
+        visibilityState: 'visible'
+      };
+
+      // Mode switching: signin -> signup -> signin -> reset, preserving draft email and clearing errors
+      store.setAuthError('Stale error');
+      spec.setState({ emailMode: 'signin', authError: 'Invalid credentials' });
+      spec.render();
+      const emailInputEl = createMockEl({
+        id: spec.ids.emailInput,
+        type: 'email',
+        value: '  parent@hero.org  ',
+        attrs: { 'aria-invalid': 'true', 'aria-describedby': spec.ids.errorBanner },
+        classes: ['border-error']
+      });
+      const passwordInputEl = createMockEl({
+        id: spec.ids.passwordInput,
+        type: 'password',
+        value: 'MySecret123',
+        attrs: { 'aria-invalid': 'true', 'aria-describedby': spec.ids.errorBanner },
+        classes: ['border-error']
+      });
+      const eyeOpenEl = createMockEl();
+      const eyeClosedEl = createMockEl({ classes: ['hidden'] });
+      const toggleBtnEl = createMockEl({
+        id: spec.ids.toggleBtn,
+        attrs: { 'aria-label': 'Show password' },
+        children: {
+          [spec.eyeOpenSelector]: eyeOpenEl,
+          [spec.eyeClosedSelector]: eyeClosedEl
+        }
+      });
+      const errorBannerEl = createMockEl({ id: spec.ids.errorBanner });
+      const modeSignUpEl = createMockEl({ id: spec.ids.modeSignUp });
+      const modeResetEl = createMockEl({ id: spec.ids.modeReset });
+      const modeSignInEl = createMockEl({ id: spec.ids.modeSignIn });
+      const emailFormEl = createMockEl({ id: spec.ids.emailForm });
+      const successMsgEl = createMockEl();
+      const errorMsgEl = createMockEl();
+
+      byId = {
+        [spec.ids.emailInput]: emailInputEl,
+        [spec.ids.passwordInput]: passwordInputEl,
+        [spec.ids.toggleBtn]: toggleBtnEl,
+        [spec.ids.errorBanner]: errorBannerEl,
+        [spec.ids.modeSignUp]: modeSignUpEl,
+        [spec.ids.modeReset]: modeResetEl,
+        [spec.ids.modeSignIn]: modeSignInEl,
+        [spec.ids.emailForm]: emailFormEl
+      };
+      bySelector = {
+        [spec.successSelector]: successMsgEl,
+        [spec.errorSelector]: errorMsgEl
+      };
+
+      spec.attach();
+
+      // 1) Password visibility toggle works in-place without clearing typed password
+      await toggleBtnEl.trigger('click');
+      assert.strictEqual(passwordInputEl.type, 'text', `${spec.name}: first click reveals password`);
+      assert.strictEqual(passwordInputEl.value, 'MySecret123', `${spec.name}: revealing password preserves typed input`);
+      assert.strictEqual(toggleBtnEl.getAttribute('aria-label'), 'Hide password', `${spec.name}: aria-label switches to Hide password`);
+      assert.strictEqual(eyeOpenEl.classList.contains('hidden'), true, `${spec.name}: open-eye SVG hidden when password shown`);
+      assert.strictEqual(eyeClosedEl.classList.contains('hidden'), false, `${spec.name}: closed-eye SVG visible when password shown`);
+
+      await toggleBtnEl.trigger('click');
+      assert.strictEqual(passwordInputEl.type, 'password', `${spec.name}: second click hides password`);
+      assert.strictEqual(toggleBtnEl.getAttribute('aria-label'), 'Show password', `${spec.name}: aria-label switches back to Show password`);
+      assert.strictEqual(eyeOpenEl.classList.contains('hidden'), false, `${spec.name}: open-eye SVG visible when password hidden`);
+      assert.strictEqual(eyeClosedEl.classList.contains('hidden'), true, `${spec.name}: closed-eye SVG hidden when password hidden`);
+
+      // 2) Typing in email input clears field errors via setFieldError and store.clearAuthError()
+      await emailInputEl.trigger('input');
+      assert.strictEqual(store.getAuthError(), '', `${spec.name}: typing clears store auth error`);
+      assert.strictEqual(emailInputEl.getAttribute('aria-invalid'), null, `${spec.name}: typing clears email aria-invalid`);
+      assert.strictEqual(passwordInputEl.getAttribute('aria-invalid'), null, `${spec.name}: typing clears password aria-invalid`);
+      assert.strictEqual(emailInputEl.classList.contains('border-error'), false, `${spec.name}: typing removes border-error from email`);
+      assert.strictEqual(errorBannerEl.classList.contains('hidden'), true, `${spec.name}: typing hides error banner`);
+
+      // 3) Mode switching: signin -> signup -> signin -> reset preserves trimmed draft email
+      await modeSignUpEl.trigger('click');
+      const signupHtml = spec.render();
+      assert(signupHtml.includes(`id="${spec.ids.modeSignIn}"`), `${spec.name}: signup mode renders sign-in mode toggle`);
+      assert(signupHtml.includes('value="parent@hero.org"'), `${spec.name}: signup mode preserves trimmed draft email`);
+
+      await modeSignInEl.trigger('click');
+      const backToSignInHtml = spec.render();
+      assert(backToSignInHtml.includes(`id="${spec.ids.modeReset}"`), `${spec.name}: signin mode renders reset button`);
+
+      await modeResetEl.trigger('click');
+      const resetHtml = spec.render();
+      assert(!resetHtml.includes(`id="${spec.ids.passwordInput}"`), `${spec.name}: reset mode hides password input`);
+      assert(resetHtml.includes('Send Reset Link'), `${spec.name}: reset mode renders Send Reset Link button`);
+
+      // 4) Reset submit sends password reset, shows unified inbox + spam-folder guidance, switches to signin,
+      // and guards against duplicate submits while loading
+      let resetCalls = 0;
+      let resolveReset;
+      firebaseAuth.sendPasswordReset = async (email) => {
+        resetCalls += 1;
+        assert.strictEqual(email, 'parent@hero.org', `${spec.name}: sendPasswordReset receives trimmed email`);
+        await new Promise((resolve) => { resolveReset = resolve; });
+        return { sent: true };
+      };
+
+      const firstSubmitPromise = emailFormEl.trigger('submit');
+      const duplicateSubmitPromise = emailFormEl.trigger('submit');
+      resolveReset();
+      await Promise.all([firstSubmitPromise, duplicateSubmitPromise]);
+      assert.strictEqual(resetCalls, 1, `${spec.name}: duplicate submit while loading is ignored`);
+
+      // Re-attach to populate success textContent from modal state
+      spec.attach();
+      assert(
+        successMsgEl.textContent.includes('Check your inbox and spam folder'),
+        `${spec.name}: reset feedback includes inbox and spam folder guidance (got "${successMsgEl.textContent}")`
+      );
+      const afterResetHtml = spec.render();
+      assert(afterResetHtml.includes(`id="${spec.ids.passwordInput}"`), `${spec.name}: successful reset switches back to signin mode`);
+    }
+  } finally {
+    firebaseAuth.sendPasswordReset = origSendPasswordReset;
+    global.document = origDocument;
+    setHouseholdLinkModalState({ isOpen: false, authTab: 'google', emailMode: 'signin', authError: '', authSuccess: '' });
+  }
+  pass('Shared parentAuthPanel listeners handle mode switching, password toggle, input error clearing, and reset feedback on both modals');
+}
 
 // 9. persistentLinkService surfaces permission-denied instead of masking as transient offline
 assert.strictEqual(isPermissionDeniedError({ code: 'permission-denied', message: 'Missing or insufficient permissions.' }), true);
