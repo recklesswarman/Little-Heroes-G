@@ -143,6 +143,7 @@ const baseDb = createMockDb({
   },
   members: {
     'FAM12345/kid-uid': { role: 'device' },
+    'FAM12345/anon-pin-parent-uid': { role: 'device' },
     'FAM12345/parent-uid': { role: 'parent' },
     'FAM12345/expired-parent-uid': { role: 'parent' },
     'FAM12345/operator-uid': { role: 'parent' },
@@ -151,17 +152,19 @@ const baseDb = createMockDb({
   },
   parentSessions: {
     'FAM12345/parent-uid': { expiresAt: NOW + 10 * 60 * 1000 },
+    'FAM12345/anon-pin-parent-uid': { expiresAt: NOW + 10 * 60 * 1000 },
     'FAM12345/expired-parent-uid': { expiresAt: NOW - 1000 }
   }
 });
 
 const tokenMap = {
-  'tok-kid': { uid: 'kid-uid' },
-  'tok-parent': { uid: 'parent-uid' },
-  'tok-expired-parent': { uid: 'expired-parent-uid' },
-  'tok-outsider': { uid: 'outsider-uid' },
-  'tok-revoked': { uid: 'revoked-uid' },
-  'tok-operator-claim': { uid: 'operator-uid', operator: true }
+  'tok-kid': { uid: 'kid-uid', firebase: { sign_in_provider: 'anonymous' } },
+  'tok-anon-pin-parent': { uid: 'anon-pin-parent-uid', firebase: { sign_in_provider: 'anonymous' } },
+  'tok-parent': { uid: 'parent-uid', email: 'parent@example.com', email_verified: true, firebase: { sign_in_provider: 'google.com' } },
+  'tok-expired-parent': { uid: 'expired-parent-uid', firebase: { sign_in_provider: 'google.com' } },
+  'tok-outsider': { uid: 'outsider-uid', firebase: { sign_in_provider: 'anonymous' } },
+  'tok-revoked': { uid: 'revoked-uid', firebase: { sign_in_provider: 'google.com' } },
+  'tok-operator-claim': { uid: 'operator-uid', operator: true, firebase: { sign_in_provider: 'google.com' } }
 };
 
 async function verifyToken(token) {
@@ -228,18 +231,20 @@ await test('POST /api/notify allows verified household members for family events
     env: { NTFY_OPS_INGEST_TOKEN: OPS_TOKEN }
   });
   await withServer(app, async (baseUrl) => {
-    // Verified household member -> family alert allowed (200)
-    const famRes = await fetch(`${baseUrl}/api/notify`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: 'Bearer tok-kid',
-        'X-Household-Code': 'FAM12345'
-      },
-      body: JSON.stringify({ kind: 'task_submitted', kidName: 'Mia', title: 'Make bed' })
-    });
-    assert.equal(famRes.status, 200);
-    assert.equal(ntfyCalls.length, 1);
+    // Verified anonymous kid device (role: 'device') -> family alerts allowed (200)
+    for (const familyKind of ['task_submitted', 'reward_requested', 'boss_defeated']) {
+      const famRes = await fetch(`${baseUrl}/api/notify`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: 'Bearer tok-kid',
+          'X-Household-Code': 'FAM12345'
+        },
+        body: JSON.stringify({ kind: familyKind, kidName: 'Mia', title: 'Make bed' })
+      });
+      assert.equal(famRes.status, 200, `anonymous kid device must be allowed to send ${familyKind}`);
+    }
+    assert.equal(ntfyCalls.length, 3);
 
     // Standard household member -> ops alert rejected (403)
     const opsBlocked = await fetch(`${baseUrl}/api/notify`, {
@@ -252,7 +257,7 @@ await test('POST /api/notify allows verified household members for family events
       body: JSON.stringify({ kind: 'ai_quota_warning', kidName: 'Worker', title: '90/100' })
     });
     assert.equal(opsBlocked.status, 403);
-    assert.equal(ntfyCalls.length, 1);
+    assert.equal(ntfyCalls.length, 3);
 
     // Operator custom claim -> ops alert allowed (200)
     const opsClaimRes = await fetch(`${baseUrl}/api/notify`, {
@@ -265,7 +270,7 @@ await test('POST /api/notify allows verified household members for family events
       body: JSON.stringify({ kind: 'firestore_quota_warning', kidName: 'Sync', title: '80%' })
     });
     assert.equal(opsClaimRes.status, 200);
-    assert.equal(ntfyCalls.length, 2);
+    assert.equal(ntfyCalls.length, 4);
 
     // Server-side operator ingest token -> ops alert allowed (200), family alert blocked (403)
     const opsTokRes = await fetch(`${baseUrl}/api/notify`, {
@@ -277,7 +282,7 @@ await test('POST /api/notify allows verified household members for family events
       body: JSON.stringify({ kind: 'ai_quota_warning', kidName: 'Worker', title: '90/100' })
     });
     assert.equal(opsTokRes.status, 200);
-    assert.equal(ntfyCalls.length, 3);
+    assert.equal(ntfyCalls.length, 5);
 
     const opsTokFamBlocked = await fetch(`${baseUrl}/api/notify`, {
       method: 'POST',
@@ -288,7 +293,7 @@ await test('POST /api/notify allows verified household members for family events
       body: JSON.stringify({ kind: 'task_submitted', kidName: 'Mia', title: 'Bed' })
     });
     assert.equal(opsTokFamBlocked.status, 403);
-    assert.equal(ntfyCalls.length, 3);
+    assert.equal(ntfyCalls.length, 5);
   });
 });
 
@@ -341,7 +346,7 @@ await test('POST /api/report/weekly requires verified household membership AND a
     assert.equal(outsiderRes.status, 403);
     assert.equal(reportCalls.length, 0);
 
-    // Active parent session -> 200
+    // Active parent session (signed-in parent account) -> 200
     const okRes = await fetch(`${baseUrl}/api/report/weekly`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: 'Bearer tok-parent' },
@@ -349,6 +354,15 @@ await test('POST /api/report/weekly requires verified household membership AND a
     });
     assert.equal(okRes.status, 200);
     assert.equal(reportCalls.length, 1);
+
+    // Active PIN-unlocked parent session on an anonymous device -> 200
+    const anonPinRes = await fetch(`${baseUrl}/api/report/weekly`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer tok-anon-pin-parent' },
+      body: sampleBody
+    });
+    assert.equal(anonPinRes.status, 200);
+    assert.equal(reportCalls.length, 2);
   });
 });
 
@@ -460,10 +474,12 @@ await test('CORS allows Authorization and X-Household-Code on /notify and /repor
   }
 });
 
-await test('client sendParentAlert and sendWeeklyReportNow attach Firebase ID token and household code', async () => {
-  const mockAuth = {
+await test('client sendParentAlert and sendWeeklyReportNow attach Firebase ID token (including anonymous kid sessions) and household code', async () => {
+  const mockAnonAuth = {
     currentUser: {
-      getIdToken: async () => 'client-firebase-token'
+      uid: 'kid-uid',
+      isAnonymous: true,
+      getIdToken: async () => 'client-anon-firebase-token'
     }
   };
   const notifyRequests = [];
@@ -474,14 +490,21 @@ await test('client sendParentAlert and sendWeeklyReportNow attach Firebase ID to
 
   const sentVia = await sendParentAlert(
     { kind: 'task_submitted', kidName: 'Mia', title: 'Make bed' },
-    { fetchImpl: notifyFetch, authImpl: mockAuth, householdCode: 'FAM12345', directConfig: null }
+    { fetchImpl: notifyFetch, authImpl: mockAnonAuth, householdCode: 'FAM12345', directConfig: null }
   );
   assert.equal(sentVia, 'server');
   assert.equal(notifyRequests.length, 1);
-  assert.equal(notifyRequests[0].init.headers.Authorization, 'Bearer client-firebase-token');
+  assert.equal(notifyRequests[0].init.headers.Authorization, 'Bearer client-anon-firebase-token');
   assert.equal(notifyRequests[0].init.headers['X-Household-Code'], 'FAM12345');
   assert.equal(JSON.parse(notifyRequests[0].init.body).householdCode, 'FAM12345');
 
+  const mockParentAuth = {
+    currentUser: {
+      uid: 'parent-uid',
+      isAnonymous: false,
+      getIdToken: async () => 'client-firebase-token'
+    }
+  };
   const reportRequests = [];
   const reportFetch = async (url, init) => {
     reportRequests.push({ url, init });
@@ -489,7 +512,7 @@ await test('client sendParentAlert and sendWeeklyReportNow attach Firebase ID to
   };
   const reportRes = await sendWeeklyReportNow({
     fetchImpl: reportFetch,
-    authImpl: mockAuth,
+    authImpl: mockParentAuth,
     state: { household: { syncCode: 'FAM12345' }, heroes: [{ id: 'k1', name: 'Mia', points: 20 }] }
   });
   assert.equal(reportRes.ok, true);
