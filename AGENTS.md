@@ -99,7 +99,7 @@ npm run build
 (cd functions && npm ci && npm run lint && npm run build && npm run test:unit)
 ```
 
-`npm run test:unit` in `functions/` runs `test/updateCompanionSettings.test.mjs`, `test/petCompanion.test.mjs`, `test/verifyChoreSubmission.test.mjs`, `test/securityLogging.test.mjs`, `test/voiceApiRateLimit.test.mjs`, and `scratch/verify_subagents_auth_cooldown.mjs` against an in-memory Firestore (requiring a prior `npm run build`); local `npm test` runs `npm run build && npm run test:unit`. Neither needs secrets or an emulator.
+`npm run test:unit` in `functions/` runs `test/updateCompanionSettings.test.mjs`, `test/getParentInsights.test.mjs`, `test/petCompanion.test.mjs`, `test/verifyChoreSubmission.test.mjs`, `test/securityLogging.test.mjs`, `test/voiceApiRateLimit.test.mjs`, and `scratch/verify_subagents_auth_cooldown.mjs` against an in-memory Firestore (requiring a prior `npm run build`); local `npm test` runs `npm run build && npm run test:unit`. Neither needs secrets or an emulator.
 
 ### 4. Ledger Functions & Firestore Emulator Suite (`ledger-emulator`, requires Java 21)
 The `ledger-emulator` job first installs, lints, builds, and unit-tests `functions-ledger`:
@@ -109,7 +109,7 @@ The `ledger-emulator` job first installs, lints, builds, and unit-tests `functio
 
 It then runs the Firestore emulator suite using the `firebase-tools` version pinned in the root `devDependencies` (run `npm ci` at the root first); `--no-install` stops npx from fetching a different, unpinned copy.
 ```bash
-npx --no-install firebase emulators:exec --only firestore --project little-heroes-quest-8842 "node scratch/verify_household_auth_rules_emulator.mjs && node scratch/verify_ledger_emulator.mjs && node scratch/verify_ledger_backfill_rollback.mjs && node scratch/verify_ledger_restore_snapshot.mjs && node scratch/verify_ledger_bridge_contract.mjs && node scratch/verify_ledger_security.mjs && node scratch/verify_ledger_security_audit_emulator.mjs && node scratch/verify_ledger_seed.mjs && node scratch/verify_household_admin_reader.mjs && node scratch/verify_domain_split_emulator.mjs && node scratch/verify_phase5_subcollections_and_hardening.mjs && node scratch/verify_household_copy_emulator.mjs && node scratch/verify_ledger_switch_gaps_emulator.mjs && node scratch/verify_ledger_practice_flows.mjs && node scratch/verify_ledger_read_batching.mjs && node scratch/verify_ledger_reconcile_nightly.mjs"
+npx --no-install firebase emulators:exec --only firestore --project little-heroes-quest-8842 "node scripts/run-firestore-emulator-tests.mjs"
 ```
 
 The same job then checks the Storage security rules (`storage.rules`) against the Firestore and Storage emulators:
@@ -212,7 +212,7 @@ node scratch/verify_cloudflare_worker_origin.mjs
 ## Firebase Functions Deploy Checks
 
 - `.github/workflows/firebase-functions-deploy.yml` splits verification and deployment into two read-only-token jobs (`verify` → `deploy`) and includes itself in `on.push.paths`, with concurrency scoped to `firebase-functions-${{ github.ref }}` (`cancel-in-progress: false`):
-  - **`verify`** runs lint, build, and unit tests (`npm run test:unit` in `functions/`, `npm test` in `functions-ledger/`), plus Java 21 setup and the full Firestore rules/ledger emulator suite (15 scripts) and Storage rules emulator suite (`scratch/verify_storage_rules_emulator.mjs`), **without** accessing `FIREBASE_SERVICE_ACCOUNT` or authenticating to Google Cloud. A failing unit or emulator check stops the workflow before deployment.
+  - **`verify`** runs lint, build, and unit tests (`npm run test:unit` in `functions/`, `npm test` in `functions-ledger/`), plus Java 21 setup and the full 16-script shared Firestore rules/ledger emulator suite (`scripts/run-firestore-emulator-tests.mjs`) and Storage rules emulator suite (`scratch/verify_storage_rules_emulator.mjs`), **without** accessing `FIREBASE_SERVICE_ACCOUNT` or authenticating to Google Cloud. A failing unit or emulator check stops the workflow before deployment.
   - **`deploy`** (`needs: verify`, `environment: firebase-production`) is gated to `github.ref == 'refs/heads/main'` on `push` or `workflow_dispatch`. Manual dispatches from non-`main` branches run `verify` only and skip `deploy`, so production is never mutated from a feature branch.
 - After the deploy it runs read-only smoke checks and fails the workflow if either is wrong: `GET https://us-central1-little-heroes-quest-8842.cloudfunctions.net/api/health` must return HTTP 200 with `"status": "ok"`, and an unauthenticated `POST` to the `ledger` callable must be rejected with HTTP 401 or 403. Neither spends Gemini quota or writes to Firestore.
 - Local equivalent: `curl -sS https://us-central1-little-heroes-quest-8842.cloudfunctions.net/api/health` and `curl -sS -X POST -H 'Content-Type: application/json' -d '{"data":{}}' https://us-central1-little-heroes-quest-8842.cloudfunctions.net/ledger`.

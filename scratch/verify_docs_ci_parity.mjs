@@ -1,14 +1,16 @@
-// Static parity guard: ensure AGENTS.md and CLAUDE.md stay aligned with
-// .github/workflows/ci.yml and functions/package.json so local verification
-// commands do not drift from CI.
+// Static parity guard: ensure AGENTS.md, CLAUDE.md, and deploy workflows stay
+// aligned with .github/workflows/ci.yml, scripts/run-firestore-emulator-tests.mjs,
+// and functions/package.json so local verification commands do not drift from CI.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { FIRESTORE_EMULATOR_SCRIPTS } from '../scripts/run-firestore-emulator-tests.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 const ciYml = fs.readFileSync(path.join(ROOT, '.github/workflows/ci.yml'), 'utf8');
+const functionsDeployYml = fs.readFileSync(path.join(ROOT, '.github/workflows/firebase-functions-deploy.yml'), 'utf8');
 const functionsPkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'functions/package.json'), 'utf8'));
 const agentsMd = fs.readFileSync(path.join(ROOT, 'AGENTS.md'), 'utf8');
 const claudeMd = fs.readFileSync(path.join(ROOT, 'CLAUDE.md'), 'utf8');
@@ -24,10 +26,10 @@ function escapeRegExp(str) {
   return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-function extractYamlJobBlock(yamlText, jobName) {
+function extractYamlJobBlock(yamlText, jobName, fileLabel = '.github/workflows/ci.yml') {
   const lines = yamlText.split(/\r?\n/);
   const startIdx = lines.findIndex((line) => line === `  ${jobName}:`);
-  assert.ok(startIdx !== -1, `Could not find job '${jobName}' in .github/workflows/ci.yml`);
+  assert.ok(startIdx !== -1, `Could not find job '${jobName}' in ${fileLabel}`);
   let endIdx = lines.length;
   for (let i = startIdx + 1; i < lines.length; i++) {
     if (/^  [A-Za-z0-9_-]+:\s*$/.test(lines[i])) {
@@ -77,22 +79,64 @@ function extractMarkdownBullets(sectionText) {
 
 console.log('🧪 Docs vs CI parity guard');
 
-// 1. Every scratch/verify_*.mjs script in the CI ledger-emulator job (Firestore + Storage) appears in AGENTS.md.
-const ledgerEmulatorJob = extractYamlJobBlock(ciYml, 'ledger-emulator');
-const emulatorScripts = [...new Set(ledgerEmulatorJob.match(/\bscratch\/verify_[A-Za-z0-9_]+\.mjs\b/g) || [])];
-check(emulatorScripts.length >= 16, `parsed ${emulatorScripts.length} ledger-emulator scripts from .github/workflows/ci.yml`);
+// 1. Shared Firestore emulator runner covers every guarded Firestore script in scratch/,
+//    and ci.yml, firebase-functions-deploy.yml, and AGENTS.md all reference it + the Storage rules script.
+const SHARED_RUNNER = 'scripts/run-firestore-emulator-tests.mjs';
+const STORAGE_SCRIPT = 'scratch/verify_storage_rules_emulator.mjs';
+const GUARD_IMPORT_RE = /^\s*import\s+['"]\.\/_require_firestore_emulator\.mjs['"]/m;
+
+const guardedFirestoreScripts = fs
+  .readdirSync(path.join(ROOT, 'scratch'), { withFileTypes: true })
+  .filter((entry) => entry.isFile() && entry.name.endsWith('.mjs'))
+  .map((entry) => `scratch/${entry.name}`)
+  .filter((relPath) => relPath !== STORAGE_SCRIPT && GUARD_IMPORT_RE.test(fs.readFileSync(path.join(ROOT, relPath), 'utf8')))
+  .sort();
+
 check(
-  emulatorScripts.includes('scratch/verify_storage_rules_emulator.mjs'),
-  'ledger-emulator parser includes Storage rules script (verify_storage_rules_emulator.mjs)'
+  FIRESTORE_EMULATOR_SCRIPTS.length >= 16,
+  `scripts/run-firestore-emulator-tests.mjs lists ${FIRESTORE_EMULATOR_SCRIPTS.length} Firestore emulator scripts`
+);
+check(
+  new Set(FIRESTORE_EMULATOR_SCRIPTS).size === FIRESTORE_EMULATOR_SCRIPTS.length,
+  'scripts/run-firestore-emulator-tests.mjs has no duplicate script entries'
 );
 
-const missingEmulatorScripts = emulatorScripts.filter((script) => {
-  const pattern = new RegExp(`node\\s+${escapeRegExp(script)}\\b`);
-  return !pattern.test(agentsMd);
-});
+const missingOnDisk = FIRESTORE_EMULATOR_SCRIPTS.filter((script) => !fs.existsSync(path.join(ROOT, script)));
 check(
-  missingEmulatorScripts.length === 0,
-  `AGENTS.md documents all ${emulatorScripts.length} ledger-emulator scripts${missingEmulatorScripts.length ? ` (missing: ${missingEmulatorScripts.join(', ')})` : ''}`
+  missingOnDisk.length === 0,
+  `all scripts in ${SHARED_RUNNER} exist on disk${missingOnDisk.length ? ` (missing: ${missingOnDisk.join(', ')})` : ''}`
+);
+
+const missingFromRunner = guardedFirestoreScripts.filter((script) => !FIRESTORE_EMULATOR_SCRIPTS.includes(script));
+check(
+  missingFromRunner.length === 0,
+  `${SHARED_RUNNER} includes all ${guardedFirestoreScripts.length} guarded Firestore scripts in scratch/${missingFromRunner.length ? ` (missing: ${missingFromRunner.join(', ')})` : ''}`
+);
+
+const runnerPattern = new RegExp(`node\\s+${escapeRegExp(SHARED_RUNNER)}\\b`);
+const storagePattern = new RegExp(`node\\s+${escapeRegExp(STORAGE_SCRIPT)}\\b`);
+
+const changesJob = extractYamlJobBlock(ciYml, 'changes', '.github/workflows/ci.yml');
+check(
+  changesJob.includes(SHARED_RUNNER),
+  `.github/workflows/ci.yml changes job includes ${SHARED_RUNNER} in ledger_emulator path filter`
+);
+
+const ledgerEmulatorJob = extractYamlJobBlock(ciYml, 'ledger-emulator', '.github/workflows/ci.yml');
+check(
+  runnerPattern.test(ledgerEmulatorJob) && storagePattern.test(ledgerEmulatorJob),
+  `.github/workflows/ci.yml ledger-emulator runs ${SHARED_RUNNER} and ${STORAGE_SCRIPT}`
+);
+
+const deployVerifyJob = extractYamlJobBlock(functionsDeployYml, 'verify', '.github/workflows/firebase-functions-deploy.yml');
+check(
+  runnerPattern.test(deployVerifyJob) && storagePattern.test(deployVerifyJob),
+  `.github/workflows/firebase-functions-deploy.yml verify runs ${SHARED_RUNNER} and ${STORAGE_SCRIPT}`
+);
+
+check(
+  runnerPattern.test(agentsMd) && storagePattern.test(agentsMd),
+  `AGENTS.md documents ${SHARED_RUNNER} and ${STORAGE_SCRIPT}`
 );
 
 // 2. AGENTS.md Prerequisites installs pinned Python test dependencies from scratch/requirements-test.txt.

@@ -248,10 +248,13 @@ class CloudFunctionsService {
   /**
    * Fetch AI-generated parent insights for the household.
    * @param {Object} params
+   * @param {string} [params.householdCode]
    * @param {string} [params.householdName]
+   * @param {string} [params.weekLabel]
    * @param {Array} [params.heroes]
    * @param {number} [params.completedHabitsCount]
    * @param {number} [params.pendingApprovalsCount]
+   * @param {Object} [params.metricsSummary]
    * @returns {Promise<{household: string, insights: Object, generatedAt: string}>}
    */
   async getParentInsights(params) {
@@ -261,7 +264,13 @@ class CloudFunctionsService {
     }
 
     try {
-      const result = await callable({ ...(params && typeof params === "object" ? params : {}), _trace: createCallableTracePayload() });
+      await this.ensureAuthReady?.();
+      const resolvedHouseholdCode = params?.householdCode || getActiveHouseholdCode();
+      const result = await callable({
+        ...(params && typeof params === "object" ? params : {}),
+        ...(resolvedHouseholdCode ? { householdCode: resolvedHouseholdCode } : {}),
+        _trace: createCallableTracePayload()
+      });
       return result.data;
     } catch (err) {
       console.warn("Cloud function getParentInsights error:", err);
