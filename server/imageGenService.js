@@ -40,6 +40,12 @@ function isLocalAuthBypassAllowed(req, env = process.env) {
   if (flag !== '1' && flag !== 'true' && flag !== 'yes') return false;
   // Never allow bypass on hosted Cloud Run / Firebase App Hosting deployments.
   if (String(env?.K_SERVICE || '').trim()) return false;
+  // A request relayed by a local reverse proxy or tunnel (e.g. cloudflared on the Pi) arrives
+  // from 127.0.0.1 but came from the internet: never treat proxied requests as local.
+  const headers = req?.headers || {};
+  if (headers['x-forwarded-for'] || headers['cf-connecting-ip'] || headers['forwarded'] || headers['x-real-ip']) {
+    return false;
+  }
   return isLocalPrivateAddress(getTrustedSocketIp(req));
 }
 

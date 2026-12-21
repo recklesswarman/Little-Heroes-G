@@ -196,6 +196,13 @@ await test('explicit ALLOW_UNAUTHENTICATED_LOCAL_IMAGE_PROXY=1 works on local lo
   const resHosted = makeRes();
   await hostedHandler({ headers: {}, socket: { remoteAddress: '127.0.0.1' }, body: { sessionId: 'hosted-1', prompt: 'moon' } }, resHosted);
   assert.equal(resHosted.statusCode, 401);
+
+  // Tunnelled/proxied request (cloudflared on the Pi arrives from loopback) with flag -> rejected with 401
+  for (const fwd of [{ 'cf-connecting-ip': '198.51.100.7' }, { 'x-forwarded-for': '198.51.100.7' }]) {
+    const resProxied = makeRes();
+    await localHandler({ headers: fwd, socket: { remoteAddress: '127.0.0.1' }, body: { sessionId: 'proxied-1', prompt: 'moon' } }, resProxied);
+    assert.equal(resProxied.statusCode, 401);
+  }
 });
 
 await test('rate limiting is keyed by verified Firebase UID and cannot be bypassed by rotating X-Forwarded-For', async () => {
