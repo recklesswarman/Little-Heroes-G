@@ -218,28 +218,13 @@ console.log('\n--- 5. Story Library derives default reading level from persisted
   assert(storyHtml.includes('data-level="3" aria-pressed="true"'), 'Level 3 chip is active when no manual filter is set');
 }
 
-console.log('\n--- 6. Dashboard renders Next Learning Quest card & launches directly into realm ---');
+console.log('\n--- 6. Adaptive recommendation engine stays active while DashboardView omits duplicate Next Learning Quest launcher ---');
 {
   const expectedRec = store.getRecommendedQuestForHero('kid_tier_test').recommended;
+  assert(Boolean(expectedRec && expectedRec.gameId), 'store.getRecommendedQuestForHero still computes a recommended quest');
   const dashHtml = renderDashboardView();
-  assert(dashHtml.includes('data-purpose="dashboard-next-learning-quest"'), 'DashboardView renders compact Next Learning Quest card');
-  assert(
-    dashHtml.includes(expectedRec.title) || dashHtml.includes(expectedRec.title.replace(/'/g, '&#39;')),
-    `Dashboard card displays recommended quest title (${expectedRec.title})`
-  );
-  assert(dashHtml.includes('id="dash-next-quest-play-btn"'), 'Dashboard card renders one-tap Play button');
-
-  document.body.setMockHtml(dashHtml);
-  attachDashboardListeners();
-  let navigated = null;
-  const origNav = store.navigate.bind(store);
-  store.navigate = (view, params) => { navigated = { view, params }; };
-  document.getElementById('dash-next-quest-play-btn').click();
-  store.navigate = origNav;
-  assert(
-    navigated && navigated.view === 'world_map' && navigated.params?.gameId === expectedRec.gameId,
-    `Clicking Dashboard Play launches directly into ${expectedRec.gameId}`
-  );
+  assert(!dashHtml.includes('data-purpose="dashboard-next-learning-quest"'), 'DashboardView omits duplicate Next Learning Quest card');
+  assert(!dashHtml.includes('id="dash-next-quest-play-btn"'), 'DashboardView omits duplicate #dash-next-quest-play-btn');
 }
 
 console.log('\n--- 7. World Adventure Map displays persisted tier badge & Matched Practice Labs row ---');

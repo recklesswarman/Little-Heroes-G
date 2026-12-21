@@ -170,7 +170,8 @@ await test('Letter Sounds screen shows 26 cards, Explorer Palette, practiced cou
   assert.ok(!/#a78bfa/i.test(letterViewSrc), 'no forbidden purple #a78bfa in LetterSoundsView.js');
   const main = fs.readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
   assert.ok(main.includes("case 'letters':") && main.includes('renderLetterSoundsView'));
-  assert.ok(fs.readFileSync(new URL('../src/views/DashboardView.js', import.meta.url), 'utf8').includes('dashboard-goto-letters-btn'));
+  const routeManifest = fs.readFileSync(new URL('../src/routing/routeManifest.js', import.meta.url), 'utf8');
+  assert.ok(routeManifest.includes("id: 'letter_sounds'") && routeManifest.includes("path: '/letters'"));
 });
 await test('Andika is self-hosted and used for reading text', () => {
   const main = fs.readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
