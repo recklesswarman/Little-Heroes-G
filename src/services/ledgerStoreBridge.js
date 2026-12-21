@@ -245,6 +245,11 @@ function _wrapShadow(store, methodName, serverHandler, { always = false } = {}) 
   };
 }
 
+function _remotePhotoUrl(raw) {
+  const url = String(raw || '').trim();
+  return /^https:\/\//i.test(url) && url.length < 2048 ? url : '';
+}
+
 function _sendPetSparks(store, shadow, heroId, pid, amt) {
   const actKey = String(pid || 'pet');
   const actCycle = String(_nextNonce('sparks'));
@@ -581,7 +586,10 @@ export function attachLedgerBridge(store) {
       petId,
       photoProof: {
         hasPhotoProof: true,
-        photoUrl: String(photoUrl || ''),
+        // Only forward a stored (https) photo URL. The offline fallback passes the raw
+        // base64 data: URL, which the server discards anyway and which would bloat the
+        // callable payload and the persistent localStorage outbox on network retries.
+        photoUrl: _remotePhotoUrl(photoUrl),
         aiConfidence: Number(aiConfidence) || 0,
         aiFeedback: String(aiFeedback || ''),
         badgeEarned: String(badgeEarned || '')

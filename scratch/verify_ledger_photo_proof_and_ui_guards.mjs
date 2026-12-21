@@ -172,6 +172,23 @@ async function run() {
   assert.equal(calls[0].args.observedTokens, 10, 'observedTokens excludes +5 photo bonus so server does not double-count');
   console.log('  ✅ Authoritative submitChoreWithPhoto routes through recordActivity and preserves optimistic state');
 
+  // 4b. Offline fallback passes the raw base64 data: URL; it must not be forwarded to the
+  // ledger callable (server discards it, and it would bloat the persistent outbox).
+  const dataUrlTask = { ...openTask, id: 'task_data_url', title: 'Data URL Task', completed: false };
+  store.state.taskForest.push(dataUrlTask);
+  store.submitChoreWithPhoto({
+    task: dataUrlTask,
+    photoUrl: 'data:image/jpeg;base64,' + 'A'.repeat(4096),
+    aiConfidence: 0,
+    aiFeedback: 'Offline'
+  });
+  await store.__lastLedgerOp?.catch?.(() => {});
+  assert.equal(calls.length, 2, 'data URL submission sent one recordActivity call');
+  assert.equal(calls[1].args.photoProof.hasPhotoProof, true);
+  assert.equal(calls[1].args.photoProof.photoUrl, '', 'base64 data: photo URL is not forwarded to the ledger callable');
+  store.state.taskForest = store.state.taskForest.filter((t) => t.id !== 'task_data_url');
+  console.log('  ✅ Offline data: photo URLs stay on-device and are not sent to the ledger');
+
   // 5. Legacy mode still works locally without calling ledgerClient
   walletService.setLedgerMode('legacy');
   const callsBeforeLegacy = calls.length;
