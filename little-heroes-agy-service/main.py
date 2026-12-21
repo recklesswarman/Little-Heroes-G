@@ -204,7 +204,6 @@ def _extract_client_ip(request: Request) -> str:
     return "unknown"
 
 
-@app.middleware("http")
 async def rate_limit_middleware(request: Request, call_next):
     if request.method == "OPTIONS" or request.url.path in _RATE_LIMIT_EXEMPT_PATHS:
         return await call_next(request)
@@ -271,7 +270,7 @@ async def trace_middleware(request: Request, call_next):
     trace_token = trace_var.set(ctx["gcpTrace"])
     start = time.perf_counter()
     try:
-        response = await call_next(request)
+        response = await rate_limit_middleware(request, call_next)
         duration_ms = max(0, round((time.perf_counter() - start) * 1000))
         response.headers["X-Request-Id"] = ctx["requestId"]
         response.headers["traceparent"] = ctx["traceparent"]

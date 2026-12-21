@@ -122,7 +122,7 @@ await test('the browser asks the server and fails open on every kind of trouble'
   assert.equal(await checkPicturePose(img('p'), { ...opts, fetchImpl: async () => reply({ standingFacingViewer: 'yes' }) }), null, 'a malformed verdict');
   assert.equal(await checkPicturePose('https://x/y.png', { ...opts, fetchImpl: ok }), null, 'not a data picture');
   const t0 = Date.now();
-  assert.equal(await checkPicturePose(img('p'), { ...opts, timeoutMs: 50, fetchImpl: (u, init) => new Promise((resolve, reject) => init.signal.addEventListener('abort', () => reject(new Error('aborted')))) }), null, 'slow answer');
+  assert.equal(await checkPicturePose(img('p'), { ...opts, timeoutMs: 50, fetchImpl: (u, init) => new Promise((resolve, reject) => { const keepAlive = setInterval(() => {}, 50); init.signal.addEventListener('abort', () => { clearInterval(keepAlive); reject(new Error('aborted')); }, { once: true }); }) }), null, 'slow answer');
   assert.ok(Date.now() - t0 < 1500);
 });
 

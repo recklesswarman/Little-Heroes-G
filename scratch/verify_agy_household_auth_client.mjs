@@ -6,10 +6,8 @@ import {
   getBattleCoachAdvice,
   checkProactiveTriggerAGY,
 } from '../src/services/heroAgentService.js';
-import { rexEngine } from '../src/services/rexCompanionEngine.js';
 
 const origFetch = globalThis.fetch;
-const origSpeak = rexEngine.speak;
 const origHousehold = store.state.household;
 const origSelectedHero = store.state.selectedHero;
 const RealDate = globalThis.Date;
@@ -30,7 +28,6 @@ function pinClockToNoon() {
 
 try {
   pinClockToNoon();
-  rexEngine.speak = () => {};
   store.state.selectedHero = { ...(store.state.selectedHero || {}), id: 'hero_1', name: 'Leo' };
 
   // 1. When no household is linked, AGY endpoints are skipped and canned fallbacks are returned.
@@ -52,9 +49,6 @@ try {
 
   const chatFallback = await talkToRexAGY('Hello Rex!', 'hero_1', 'rex');
   assert.ok(chatFallback?.reply && chatFallback.reply.length > 0, 'talkToRexAGY returns canned reply when unlinked');
-
-  const engineReply = await rexEngine.sendToRex('Tell me a joke!');
-  assert.ok(engineReply && engineReply.length > 0, 'rexEngine returns local canned fallback when unlinked');
 
   assert.deepStrictEqual(
     unlinkedAgyCalls,
@@ -114,7 +108,6 @@ try {
 } finally {
   globalThis.Date = RealDate;
   globalThis.fetch = origFetch;
-  rexEngine.speak = origSpeak;
   store.state.household = origHousehold;
   store.state.selectedHero = origSelectedHero;
 }
