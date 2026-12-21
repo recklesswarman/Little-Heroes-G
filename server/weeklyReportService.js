@@ -81,10 +81,16 @@ export function createWeeklyReportHandler({
   getAdminDbImpl = getMemberCheckAdminDb,
   verifyIdTokenImpl = null,
   authorizeParent = null,
-  rateLimitImpl = isRateLimited
+  rateLimitImpl = isRateLimited,
+  ipRateLimitImpl = isRateLimited
 } = {}) {
   return async function handleWeeklyReportRequest(req, res) {
     res.setHeader?.('Cache-Control', 'no-store');
+    // Per-client-IP limit (req.ip, Express `trust proxy` aware) ahead of the token and Firestore
+    // membership lookups, so unauthenticated floods cannot drive Admin SDK work.
+    if (ipRateLimitImpl(getVerifiedRateLimitKey('weekly-report', { req }), 3, 60_000)) {
+      return res.status(429).json({ ok: false, error: 'Too many reports, try again in a minute.' });
+    }
     const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
     const rawCode = extractHouseholdCode(req);
     const authResult = typeof authorizeParent === 'function'

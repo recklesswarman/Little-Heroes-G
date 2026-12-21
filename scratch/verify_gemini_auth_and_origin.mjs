@@ -315,13 +315,15 @@ await test('server/corsPolicy.js allows Authorization and X-Household-Code on /g
   assert.equal(badRes.headers['access-control-allow-origin'], undefined);
 });
 
-await test('server/requestRateLimit.js ignores spoofed X-Forwarded-For unless TRUST_PROXY is enabled (and then uses rightmost hop)', () => {
+await test('server/requestRateLimit.js ignores spoofed X-Forwarded-For and uses req.ip from the configured trusted proxy hops', () => {
   const req = {
     headers: { 'x-forwarded-for': '203.0.113.9, 198.51.100.7' },
     socket: { remoteAddress: '10.0.0.5' }
   };
-  assert.equal(getRequestIp(req, {}), '10.0.0.5');
-  assert.equal(getRequestIp(req, { TRUST_PROXY: '1' }), '198.51.100.7');
+  // No Express req.ip (trust proxy off): the TCP peer, never a header value.
+  assert.equal(getRequestIp(req), '10.0.0.5');
+  // Express sets req.ip from X-Forwarded-For only through TRUST_PROXY_HOPS trusted hops.
+  assert.equal(getRequestIp({ ...req, ip: '198.51.100.7' }), '198.51.100.7');
 });
 
 await test('functions/src/voiceApi.ts retired shared household codes match src/utils/householdHeuristics.js', async () => {

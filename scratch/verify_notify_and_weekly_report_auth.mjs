@@ -79,7 +79,8 @@ function buildTestHarness({
   verifyIdTokenImpl,
   env = {},
   now = () => NOW,
-  rateLimitImpl
+  rateLimitImpl,
+  ipRateLimitImpl = () => false
 } = {}) {
   const ntfyCalls = [];
   const reportCalls = [];
@@ -103,6 +104,7 @@ function buildTestHarness({
     getAdminDbImpl: async () => db,
     verifyIdTokenImpl,
     rateLimitImpl,
+    ipRateLimitImpl,
     send: async (report) => {
       reportCalls.push(report);
       return { sent: true, status: 200 };
@@ -436,6 +438,28 @@ await test('rate limits key on verified Firebase UID (ignoring spoofed X-Forward
       assert.equal(res.status, i < 3 ? 200 : 429, `request #${i + 1} expected ${i < 3 ? 200 : 429}`);
     }
     assert.ok(seenNotifyKeys.every((k) => k === 'weekly-report:uid:parent-uid'));
+  });
+});
+
+await test('POST /api/report/weekly applies the per-IP limit before any token or membership lookup', async () => {
+  let verifyCalls = 0;
+  const ipKeys = [];
+  const { app, reportCalls } = buildTestHarness({
+    db: baseDb,
+    verifyIdTokenImpl: async (token) => { verifyCalls += 1; return verifyToken(token); },
+    ipRateLimitImpl: (key) => { ipKeys.push(key); return true; }
+  });
+  await withServer(app, async (baseUrl) => {
+    const res = await fetch(`${baseUrl}/api/report/weekly`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer tok-parent', 'X-Household-Code': 'FAM12345' },
+      body: JSON.stringify({ heroes: [{ name: 'Mia', choresDone: 1 }] })
+    });
+    assert.equal(res.status, 429);
+    assert.equal(verifyCalls, 0, 'rate-limited requests must not reach token verification');
+    assert.equal(reportCalls.length, 0);
+    assert.equal(ipKeys.length, 1);
+    assert.match(ipKeys[0], /^weekly-report:ip:/);
   });
 });
 

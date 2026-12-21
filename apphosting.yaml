@@ -91,6 +91,16 @@ env:
     value: "1"
     availability:
       - RUNTIME
+  # Client IP for rate limits (server/requestRateLimit.js, app.set('trust proxy')). App Hosting
+  # puts Google's external Application Load Balancer (with Cloud CDN) in front of Cloud Run, and
+  # the load balancer appends "<client-ip>,<load-balancer-ip>" to X-Forwarded-For, so the real
+  # client is the second entry from the right. With only 1 hop every visitor would share the load
+  # balancer's address (one rate-limit bucket for the whole family); anything left of those two
+  # entries is client-supplied and never trusted.
+  - variable: TRUST_PROXY_HOPS
+    value: "2"
+    availability:
+      - RUNTIME
   # Cloudflare Workers AI free image generator for Bedtime AI Storybook
   - variable: CLOUDFLARE_IMAGE_API_URL
     value: https://little-heroes-free-image-api.recklesswarman.workers.dev

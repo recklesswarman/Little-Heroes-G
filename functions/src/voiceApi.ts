@@ -24,7 +24,14 @@ import { getFirestore } from "firebase-admin/firestore";
 import express, { NextFunction, Request, Response } from "express";
 import { ipKeyGenerator, rateLimit } from "express-rate-limit";
 import { createBedtimeStoryHandler, createPictureCheckHandler } from "./storyEngine/httpHandlers";
-import { getRequestIp } from "./storyEngine/requestRateLimit";
+import {
+  RATE_LIMIT_MAX_KEYS,
+  resolveTrustProxyHops,
+  isRateLimited,
+  getRequestIp,
+  getRateLimitStoreSize,
+  resetRateLimitStoreForTest,
+} from "./storyEngine/requestRateLimit";
 import { createRequestLoggingMiddleware, createStoryLogger, logError, logWarn } from "./logging";
 
 const DEFAULT_ALLOWED_ORIGINS = [
@@ -181,7 +188,14 @@ async function verifyVoiceApiMemberRequest(req: Request, deps: VoiceApiDeps = {}
   }
 }
 
-export { getRequestIp };
+export {
+  RATE_LIMIT_MAX_KEYS,
+  resolveTrustProxyHops,
+  isRateLimited,
+  getRequestIp,
+  getRateLimitStoreSize,
+  resetRateLimitStoreForTest,
+};
 function errorMessage(error: unknown, fallback: string): string {
   return error instanceof Error ? error.message : fallback;
 }
@@ -283,7 +297,11 @@ async function checkVoiceApiReadiness(timeoutMs = voiceHealthTimeoutMs): Promise
 
 export function createVoiceApiApp(deps: VoiceApiDeps = {}) {
   const app = express();
+  // req.ip (and so every rate-limit key) comes from X-Forwarded-For only through the
+  // configured number of trusted proxy hops (TRUST_PROXY_HOPS; 1 on Cloud Functions).
   const env = deps.env || process.env;
+  const trustProxyHops = resolveTrustProxyHops(env);
+  app.set("trust proxy", trustProxyHops > 0 ? trustProxyHops : false);
   const allowedOrigins = getAllowedOrigins(env);
 
   app.use(createRequestLoggingMiddleware());
@@ -325,9 +343,8 @@ export function createVoiceApiApp(deps: VoiceApiDeps = {}) {
     limit: 90,
     standardHeaders: true,
     legacyHeaders: false,
-    keyGenerator: (req) => ipKeyGenerator(getRequestIp(req, env)),
+    keyGenerator: (req) => ipKeyGenerator(getRequestIp(req)),
     message: { error: "Too many requests, please slow down.", verdict: null },
-    validate: { xForwardedForHeader: false },
   });
 
   const bedtimeStoryLimiter = rateLimit({
@@ -335,9 +352,8 @@ export function createVoiceApiApp(deps: VoiceApiDeps = {}) {
     limit: 20,
     standardHeaders: true,
     legacyHeaders: false,
-    keyGenerator: (req) => ipKeyGenerator(getRequestIp(req, env)),
+    keyGenerator: (req) => ipKeyGenerator(getRequestIp(req)),
     message: { error: "Too many requests, please slow down." },
-    validate: { xForwardedForHeader: false },
   });
 
   const handlePictureCheck = createPictureCheckHandler({
@@ -345,7 +361,7 @@ export function createVoiceApiApp(deps: VoiceApiDeps = {}) {
     getModel: () => process.env.GEMINI_PICTURE_MODEL || undefined,
     getLogger: getRequestLogger,
     verifyMember: (req: Request) => verifyVoiceApiMemberRequest(req, deps),
-    getRequestIp: (req: Request) => getRequestIp(req, env),
+    getRequestIp: (req: Request) => getRequestIp(req),
   });
 
   const handleBedtimeStory = createBedtimeStoryHandler({
@@ -353,7 +369,7 @@ export function createVoiceApiApp(deps: VoiceApiDeps = {}) {
     getModel: () => process.env.GEMINI_STORY_MODEL || undefined,
     getLogger: getRequestLogger,
     verifyMember: (req: Request) => verifyVoiceApiMemberRequest(req, deps),
-    getRequestIp: (req: Request) => getRequestIp(req, env),
+    getRequestIp: (req: Request) => getRequestIp(req),
   });
 
   app.post("/api/gemini/picture-check", pictureCheckLimiter, async (req: Request, res: Response) => {
