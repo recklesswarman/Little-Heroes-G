@@ -292,6 +292,7 @@ export function createVoiceApiApp(deps: VoiceApiDeps = {}) {
       res.setHeader("Access-Control-Allow-Origin", origin);
       res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
       res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Household-Code, X-Requested-With, traceparent, tracestate, X-Request-Id");
+      res.setHeader("Access-Control-Expose-Headers", "X-Request-Id, traceparent");
       res.setHeader("Access-Control-Max-Age", "600");
     }
     if (req.method === "OPTIONS") {

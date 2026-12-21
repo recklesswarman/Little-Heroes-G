@@ -5,7 +5,7 @@
  * Fails open everywhere: no route (static host, 404, HTML page), an error, a slow answer or an unreadable reply all
  * mean "keep the picture".
  */
-import { serverApiUrl } from './serverApi.js';
+import { serverApiUrl, tracedFetch } from './serverApi.js';
 import { getMemberAuthHeaders } from './memberAuthClient.js';
 import { parsePoseVerdict, shouldRedrawForPose, redrawLine, petColourMismatch, sheetRejected, POSE_RETRY_LINE, POSE_CHECK_PROMPT, splitPictureDataUri } from '../../shared/storyEngine/picturePose.js';
 
@@ -23,12 +23,12 @@ export async function checkPicturePose(imageUrl, { fetchImpl = globalThis.fetch,
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const { headers, householdCode } = await getMemberAuthHeaders({ 'Content-Type': 'application/json' });
-    const res = await fetchImpl(url, {
+    const res = await tracedFetch(url, {
       method: 'POST',
       headers,
       body: JSON.stringify({ image: imageUrl, ...(householdCode ? { householdCode } : {}) }),
       signal: controller.signal
-    });
+    }, fetchImpl);
     if (!res || !res.ok) return null;
     const type = res.headers?.get?.('content-type') || '';
     if (type && !type.includes('json')) return null;

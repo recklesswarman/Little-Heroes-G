@@ -32,7 +32,7 @@ import { lookForAvatarId } from '../../shared/storyEngine/avatarLook.js';
 import { reportError, ignoreExpectedError } from './telemetryService.js';
 import { sheetLook, sheetPromptFields, getCharacterReference, waitForCharacterSheet } from './characterSheetService.js';
 import { scenePromptFromPlan } from '../../shared/storyEngine/scenes.js';
-import { getServerApiBase } from './serverApi.js';
+import { getServerApiBase, tracedFetch } from './serverApi.js';
 import { getDailyStoryHighlights } from './journeyCoordinator.js';
 import { domainSyncService } from './domainSyncService.js';
 import { resolveHeroPersonalization } from '../../shared/heroPersonalization.js';
@@ -884,7 +884,7 @@ class BedtimeStoryService {
         );
         const storyBody = this.buildStoryRequestBody(session, actNumber, previousChoice, { realm, moral, pastTitles, recentArchetypes });
         if (householdCode) storyBody.householdCode = householdCode;
-        const res = await fetch(`${baseUrl}/api/gemini/bedtime-story`, {
+        const res = await tracedFetch(`${baseUrl}/api/gemini/bedtime-story`, {
           method: 'POST',
           headers,
           body: JSON.stringify(storyBody)
@@ -1293,7 +1293,7 @@ class BedtimeStoryService {
           { 'Content-Type': 'application/json' },
           { householdCode: store.getState?.()?.household?.syncCode }
         );
-        const res = await fetch(`${baseUrl}/api/gemini/bedtime-story`, {
+        const res = await tracedFetch(`${baseUrl}/api/gemini/bedtime-story`, {
           method: 'POST',
           headers,
           body: JSON.stringify({

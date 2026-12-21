@@ -14,7 +14,7 @@
 import { store } from '../state/store.js';
 import { firebaseAI } from './firebaseAILogicService.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
-import { serverApiUrl } from './serverApi.js';
+import { serverApiUrl, tracedFetch } from './serverApi.js';
 import { getMemberAuthHeaders } from './memberAuthClient.js';
 import { ignoreExpectedError } from './telemetryService.js';
 import { renderIcon } from '../utils/icon.js';
@@ -317,7 +317,7 @@ INSTRUCTIONS:
         { 'Content-Type': 'application/json' },
         { householdCode: store.getState?.()?.household?.syncCode }
       );
-      const response = await fetch(serverApiUrl('/api/gemini/chat'), {
+      const response = await tracedFetch(serverApiUrl('/api/gemini/chat'), {
         method: 'POST',
         headers,
         body: JSON.stringify({

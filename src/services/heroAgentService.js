@@ -10,7 +10,7 @@ import { getPetById, PETS_DATABASE } from "../data/petsData.js";
 registerCatalog("worldMap", worldMapMod);
 registerCatalog("dynamicWaypoints", dynamicWaypointsMod);
 import { askRexAgent, applyRexActions } from './rexAgentClient.js';
-import { rexUrl } from "./serverApi.js";
+import { rexUrl, tracedFetch } from "./serverApi.js";
 import { cloudFunctionsService } from "./cloudFunctionsService.js";
 import { guardOutgoingMessage, guardRexData, guardReplyText, guardTextField, admitCompanionTurn } from './companionSafety.js';
 import { ignoreExpectedError } from './telemetryService.js';
@@ -192,7 +192,7 @@ export async function talkToRexAGY(message, heroId = null, petId = null) {
 
   try {
     const headers = await getRexAuthHeaders({ 'Content-Type': 'application/json' });
-    const res = await fetch(agyEndpoint, {
+    const res = await tracedFetch(agyEndpoint, {
       method: 'POST',
       headers,
       body: JSON.stringify({
@@ -299,7 +299,7 @@ export async function getBattleCoachAdvice(bossId, bossHpPercent, currentQuadran
     const endpoint = rexUrl('/api/rex/battle-coach');
     try {
       const headers = await getRexAuthHeaders({ 'Content-Type': 'application/json' });
-      const res = await fetch(endpoint, {
+      const res = await tracedFetch(endpoint, {
         method: 'POST',
         headers,
         body: JSON.stringify({
@@ -343,7 +343,7 @@ export async function checkProactiveTriggerAGY(params) {
   const endpoint = rexUrl('/api/rex/proactive');
   try {
     const headers = await getRexAuthHeaders({ 'Content-Type': 'application/json' });
-    const res = await fetch(endpoint, {
+    const res = await tracedFetch(endpoint, {
       method: 'POST',
       headers,
       body: JSON.stringify(params),
