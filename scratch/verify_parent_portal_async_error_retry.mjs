@@ -463,7 +463,13 @@ async function run() {
       if (!succeed) {
         throw new Error('School menu network failure');
       }
-      if (String(url).includes('api.mealviewer.com')) {
+      let parsedUrl;
+      try {
+        parsedUrl = new URL(String(url), 'http://localhost');
+      } catch {
+        return { ok: false, status: 503 };
+      }
+      if (parsedUrl.protocol === 'https:' && parsedUrl.hostname === 'api.mealviewer.com') {
         return {
           ok: true,
           status: 200,
