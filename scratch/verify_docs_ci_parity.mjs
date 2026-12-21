@@ -106,8 +106,11 @@ check(
   'AGENTS.md Prerequisites does not install unpinned numpy directly'
 );
 
-// 3. AGENTS.md lists every test file executed by functions/package.json scripts.test.
-const functionsTestScript = String(functionsPkg?.scripts?.test || '');
+// 3. AGENTS.md lists every test file executed by functions/package.json scripts.test / scripts['test:unit'].
+const functionsTestScript = [
+  functionsPkg?.scripts?.['test:unit'] || '',
+  functionsPkg?.scripts?.test || '',
+].join(' ');
 const rawFunctionsTestFiles = functionsTestScript.match(/(?:\.\.\/)?(?:test|scratch)\/[A-Za-z0-9_.-]+\.(?:mjs|js|cjs)\b/g) || [];
 const functionsTestFiles = [...new Set(rawFunctionsTestFiles.map((f) => f.replace(/^\.\.\//, '')))];
 check(functionsTestFiles.length >= 3, `parsed ${functionsTestFiles.length} test files from functions/package.json`);
