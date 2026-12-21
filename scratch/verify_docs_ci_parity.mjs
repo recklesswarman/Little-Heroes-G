@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 const ciYml = fs.readFileSync(path.join(ROOT, '.github/workflows/ci.yml'), 'utf8');
+const deployAgyYml = fs.readFileSync(path.join(ROOT, '.github/workflows/deploy-agy-service.yml'), 'utf8');
 const functionsPkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'functions/package.json'), 'utf8'));
 const agentsMd = fs.readFileSync(path.join(ROOT, 'AGENTS.md'), 'utf8');
 const claudeMd = fs.readFileSync(path.join(ROOT, 'CLAUDE.md'), 'utf8');
@@ -24,10 +25,10 @@ function escapeRegExp(str) {
   return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-function extractYamlJobBlock(yamlText, jobName) {
+function extractYamlJobBlock(yamlText, jobName, sourceLabel = '.github/workflows/ci.yml') {
   const lines = yamlText.split(/\r?\n/);
   const startIdx = lines.findIndex((line) => line === `  ${jobName}:`);
-  assert.ok(startIdx !== -1, `Could not find job '${jobName}' in .github/workflows/ci.yml`);
+  assert.ok(startIdx !== -1, `Could not find job '${jobName}' in ${sourceLabel}`);
   let endIdx = lines.length;
   for (let i = startIdx + 1; i < lines.length; i++) {
     if (/^  [A-Za-z0-9_-]+:\s*$/.test(lines[i])) {
@@ -140,5 +141,55 @@ for (const suite of ['ledger-emulator', 'agy-service', 'cloudflare-worker']) {
     `CLAUDE.md Testing & Verification references ${suite}`
   );
 }
+
+// 5. AGY Python service parity across ci.yml, deploy-agy-service.yml, and AGENTS.md.
+const agyRunnerPath = path.join(ROOT, 'little-heroes-agy-service/run_tests.py');
+check(fs.existsSync(agyRunnerPath), 'little-heroes-agy-service/run_tests.py exists');
+
+const ciAgyJob = extractYamlJobBlock(ciYml, 'agy-service', '.github/workflows/ci.yml');
+const deployAgyVerifyJob = extractYamlJobBlock(
+  deployAgyYml,
+  'verify',
+  '.github/workflows/deploy-agy-service.yml'
+);
+const agentsAgySection = extractMarkdownSection(
+  agentsMd,
+  '### 5. AGY Python Microservice (`agy-service`, `little-heroes-agy-service/`)'
+);
+
+const agyRunnerPattern = /\bpython3?\s+run_tests\.py\b/;
+check(
+  agyRunnerPattern.test(ciAgyJob),
+  '.github/workflows/ci.yml agy-service job invokes python run_tests.py'
+);
+check(
+  agyRunnerPattern.test(deployAgyVerifyJob),
+  '.github/workflows/deploy-agy-service.yml verify job invokes python run_tests.py'
+);
+check(
+  agyRunnerPattern.test(agentsAgySection),
+  'AGENTS.md AGY section documents python run_tests.py'
+);
+
+check(
+  /pip\s+install\s+-r\s+little-heroes-agy-service\/requirements\.txt\s+pytest\b/.test(deployAgyVerifyJob),
+  '.github/workflows/deploy-agy-service.yml verify job installs pytest alongside requirements.txt'
+);
+check(
+  /pip\s+install\s+-r\s+little-heroes-agy-service\/requirements-dev\.txt\b/.test(deployAgyVerifyJob),
+  '.github/workflows/deploy-agy-service.yml verify job installs requirements-dev.txt'
+);
+check(
+  /\bruff\s+check\b/.test(deployAgyVerifyJob),
+  '.github/workflows/deploy-agy-service.yml verify job runs ruff check'
+);
+check(
+  /\bruff\s+format\b[^\n]*--check\b/.test(deployAgyVerifyJob),
+  '.github/workflows/deploy-agy-service.yml verify job runs ruff format --check'
+);
+check(
+  /\bmypy\b/.test(deployAgyVerifyJob),
+  '.github/workflows/deploy-agy-service.yml verify job runs mypy'
+);
 
 console.log(`\nTEST RESULTS: ${passed} PASSED, 0 FAILED`);
