@@ -11870,6 +11870,28 @@ class Store {
     }
   }
 
+  setPendingJoinRecovery({ code = '', error = '' } = {}) {
+    const cleanCode = String(code || '').trim().toUpperCase();
+    const cleanError = String(error || '').trim();
+    this.pendingJoinRecovery = (cleanCode || cleanError)
+      ? { code: cleanCode, error: cleanError }
+      : null;
+  }
+
+  getPendingJoinRecovery() {
+    return this.pendingJoinRecovery ? { ...this.pendingJoinRecovery } : null;
+  }
+
+  consumePendingJoinRecovery() {
+    const current = this.pendingJoinRecovery ? { ...this.pendingJoinRecovery } : null;
+    this.pendingJoinRecovery = null;
+    return current;
+  }
+
+  clearPendingJoinRecovery() {
+    this.pendingJoinRecovery = null;
+  }
+
   /**
    * Shared async household provisioning flow used by both onboarding (`initNewHousehold`)
    * and settings / Household Cloud Sync (`createNewHousehold`).
@@ -12221,6 +12243,11 @@ class Store {
       };
     }
 
+    const myDeviceId = this.syncService?.getDeviceId ? this.syncService.getDeviceId() : (typeof localStorage !== 'undefined' ? localStorage.getItem('stitch_device_id') : null);
+    const deviceLabel = this.syncService?.getDeviceName ? this.syncService.getDeviceName() : 'Hero Device';
+
+    // firestoreSync.joinHousehold awaits ledgerClient.joinHouseholdWithInvite before fetching
+    // households/{code} so strictMemberReads succeeds on first attempt.
     const joinRes = await this.syncService.joinHousehold(cleanCode, { requireExisting: true, inviteToken });
     if (!joinRes || joinRes.success !== true || joinRes.isNew === true) {
       trackEventLazy('onboarding_join_failed', {
@@ -12237,11 +12264,14 @@ class Store {
       };
     }
 
+    if (!joinRes.ledgerJoined) {
+      await ledgerClient.joinHouseholdOnStart(cleanCode, myDeviceId || '', deviceLabel, inviteToken);
+    }
+
     this.lastRejoinedTimestamp = Date.now();
     this.state.household.syncCode = cleanCode;
     this.state.isDeviceRevoked = false;
 
-    const myDeviceId = this.syncService?.getDeviceId ? this.syncService.getDeviceId() : (typeof localStorage !== 'undefined' ? localStorage.getItem('stitch_device_id') : null);
     if (myDeviceId) {
       if (this.state.devices && this.state.devices[myDeviceId]) {
         this.state.devices[myDeviceId].revoked = false;
@@ -12251,16 +12281,9 @@ class Store {
       }
     }
 
+    this.clearPendingJoinRecovery();
     this.state.isPreviewMode = false;
     this.state.previewSignUpPrompt = null;
-
-    // Reconcile server-side household membership and co-parent role immediately on manual code entry
-    const deviceLabel = this.syncService?.getDeviceName ? this.syncService.getDeviceName() : 'Hero Device';
-    Promise.resolve()
-      .then(() => ledgerClient.joinHouseholdOnStart(cleanCode, myDeviceId || '', deviceLabel))
-      .catch((err) => {
-        console.warn('Could not reconcile ledger membership on join:', err?.message || err);
-      });
     this.state.isAuthenticated = true;
     this.state.isHouseholdConfigured = true;
     this.state.householdSetupStep = 'ready';
