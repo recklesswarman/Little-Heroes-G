@@ -1,7 +1,7 @@
 import { store } from '../state/store.js';
 import { Sound } from '../audio/sfx.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
-import { HABIT_COINS } from '../utils/userCopy.js';
+import { HABIT_COINS, getCompanionCopy } from '../utils/userCopy.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
 import { renderPortraitFrame } from '../utils/portraitFrame.js';
 import { renderInlineModel } from '../utils/inlineModel.js';
@@ -135,7 +135,7 @@ export function renderHeroHQView() {
 
   const currentTheme = getHQTheme(heroHQ.themeId);
   const isNight = Boolean(heroHQ.isNightMode);
-  const activePet = store.getActivePet ? store.getActivePet() : { id: '1', key: 'rex', name: 'Rex the T-Rex', shortName: 'Rex', avatar: 'assets/pets/rex.webp', emoji: '🦖' };
+  const activePet = (store.getActivePet ? store.getActivePet() : null) || { id: '1', key: 'rex', avatar: 'assets/pets/rex.webp', emoji: '🐾' };
   const petLevel = store.getPetLevel ? store.getPetLevel(activePet.id) : 1;
   const petLevelData = getPetLevelData(petLevel);
   const petStatBonus = calculatePetStatBonus(activePet, petLevel);
@@ -1041,14 +1041,14 @@ function renderTrophyModal(trophy, state) {
         ${escapeHtml(trophy.lore)}
       </p>
 
-      <!-- Rex Spoken Voice Praise Box -->
+      <!-- Companion Spoken Voice Praise Box -->
       <div class="w-full bg-emerald-950/40 border border-emerald-400/40 p-3 rounded-2xl flex flex-col gap-2 text-left">
         <div class="flex items-center justify-between">
           <span class="text-xs font-headline font-black text-emerald-300 flex items-center gap-1.5">
-            <span>🦖</span> Rex Companion Praise
+            <span>${getCompanionCopy(store.getActivePet?.()).emojiHtml}</span> ${getCompanionCopy(store.getActivePet?.()).shortNameHtml} Companion Praise
           </span>
           <button id="hq-speak-trophy-btn" class="btn-accent-primary text-xs font-black px-2.5 py-1 rounded-xl flex items-center gap-1 chunky-btn-sm" data-praise="${escapeHtml(trophy.rexPraise)}">
-            ${renderIcon('volume_up', { className: 'text-sm' })} Hear Rex!
+            ${renderIcon('volume_up', { className: 'text-sm' })} Hear ${getCompanionCopy(store.getActivePet?.()).shortNameHtml}!
           </button>
         </div>
         <p class="text-xs text-emerald-100 italic">
@@ -1188,7 +1188,7 @@ function renderWeaponModal(state, equippedWeapon) {
                 <div class="flex items-center justify-between pt-2 border-t border-white/10">
                   <button type="button" class="hq-weapon-voice-preview-btn touch-target-min px-2 py-1 rounded-lg text-[10px] font-bold text-cyan-300 hover:text-cyan-200 gap-1" data-weapon-id="${escapeHtml(weapon.id)}">
                     ${renderIcon('volume_up', { className: 'text-xs' })}
-                    <span>Rex Voice</span>
+                    <span>${getCompanionCopy(store.getActivePet?.()).shortNameHtml} Voice</span>
                   </button>
                   ${isEquipped ? `
                     <span class="text-xs font-black text-emerald-400 flex items-center gap-1">

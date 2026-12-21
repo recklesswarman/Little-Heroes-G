@@ -2,7 +2,7 @@ import { secureRandomInteger } from '../utils/secureRandom.js';
 import { app, isFirebaseAvailable, isNodeOfflineMode } from '../config/firebase.js';
 import { generate3DIcon } from '../utils/graphicsGenerator.js';
 import { THREE_D_ASSETS, getThreeDAssetsByCategory, matchBestThreeDAsset } from '../data/threeDAssetCatalog.js';
-import { serverApiUrl, tracedFetch } from './serverApi.js';
+import { getBearerAuthHeaders, serverApiUrl, tracedFetch } from './serverApi.js';
 import { safeIconName } from '../data/materialIconSubset.js';
 import { reportError } from './telemetryService.js';
 
@@ -171,9 +171,10 @@ class FirebaseAILogicService {
 
     // 2. Through the app's own server (the Pi, whose origin the Worker does not allow, and any blocked origin).
     try {
+      const authHeaders = await getBearerAuthHeaders();
       const res = await tracedFetch(serverApiUrl('/api/story/illustration'), {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...authHeaders },
         body: JSON.stringify({
           // A fresh session per picture so the server never answers a re-roll from its cache.
           sessionId: `studio-${usedSeed}`,
@@ -209,73 +210,6 @@ class FirebaseAILogicService {
       seed
     });
     return image || generate3DIcon(icon, colorTheme, (label || '').slice(0, 12));
-  }
-
-  async generateRewardItem(promptText, typeCategory = 'gear', defaultPrice = 150) {
-    let title = promptText;
-    let description = `A powerful custom ${typeCategory} crafted to help little heroes on their daily quests.`;
-    let costCoins = parseInt(defaultPrice) || 150;
-    let iconName = typeCategory === 'weapon' ? 'colorize' : typeCategory === 'badge' ? 'military_tech' : typeCategory === 'snack' ? 'nutrition' : typeCategory === 'theme' ? 'palette' : 'shield';
-    let colorTheme = typeCategory === 'weapon' ? 'blue' : typeCategory === 'badge' ? 'yellow' : typeCategory === 'snack' ? 'orange' : typeCategory === 'theme' ? 'teal' : 'green';
-
-    // If Firebase AI Logic Gemini is active, use generative AI for dynamic lore & enhancement
-    if (this.isAiReady && this.model) {
-      try {
-        const aiPrompt = `You are a whimsical reward designer for a kids (ages 3-9) chore and habit adventure app called "Little Heroes".
-The parent provided this idea: "${promptText}".
-Target category: "${typeCategory}".
-Return ONLY a valid JSON object with these exact keys (no markdown code blocks, just raw JSON):
-{
-  "title": "A short, catchy, epic name (max 4 words)",
-  "description": "Fun, encouraging description for a young child (max 1 sentence)",
-  "suggestedPrice": 250,
-  "themeColor": "green" or "blue" or "yellow" or "orange" or "teal" (NO pink or purple),
-  "iconSymbol": "shield" or "swords" or "rocket_launch" or "stars" or "military_tech" or "nutrition" or "electric_bolt" or "palette" or "sports_martial_arts"
-}`;
-
-        const result = await this.model.generateContent(aiPrompt);
-        const text = result.response.text().replace(/```json/g, '').replace(/```/g, '').trim();
-        const parsed = JSON.parse(text);
-        if (parsed.title) title = parsed.title;
-        if (parsed.description) description = parsed.description;
-        if (parsed.suggestedPrice) costCoins = parsed.suggestedPrice;
-        if (parsed.themeColor) colorTheme = parsed.themeColor;
-        if (parsed.iconSymbol) iconName = safeIconName(parsed.iconSymbol, iconName);
-      } catch (err) {
-        console.warn("AI Logic generation fallback:", err.message);
-      }
-    }
-
-    // Generate artwork via the free in-house Cloudflare image generator, falling back to the procedural icon
-    const graphicDataUrl = await this.resolveItemGraphic({
-      iconPrompt: buildIconPrompt(typeCategory, title, description),
-      icon: iconName,
-      colorTheme,
-      label: title
-    });
-
-    const categoryName = typeCategory === 'gear'
-      ? 'Avatar Gear' 
-      : typeCategory === 'weapon' 
-      ? 'Weapons' 
-      : typeCategory === 'badge' 
-      ? 'Badges' 
-      : typeCategory === 'snack' 
-      ? 'Snacks' 
-      : 'Profile Themes';
-
-    return {
-      id: 'ai_' + Date.now(),
-      title,
-      name: title,
-      desc: description,
-      category: categoryName,
-      costCoins,
-      image: graphicDataUrl,
-      isNew: true,
-      colorTheme,
-      iconSymbol: iconName
-    };
   }
 
   /**
@@ -1203,11 +1137,6 @@ function buildIconPrompt(category, name, desc, extra = '') {
   return `Single ${category} prop for a kids' game: ${name}. ${desc} ${extra} Centered, whole object in frame, isometric three-quarter view, chunky rounded toy shapes, soft 3D clay render, soft studio light, plain light-grey background, no people, no text, no watermark, bright friendly colours (strictly no pink or purple).`
     .replace(/\s+/g, ' ')
     .trim();
-}
-
-/** Exported so the Studio's "new picture" and photo flows build the same prompt the generators use. */
-export function buildStudioPropPrompt(category, name, desc, extra = '') {
-  return buildIconPrompt(category, name, desc, extra);
 }
 
 function getThemeColorName(hex) {

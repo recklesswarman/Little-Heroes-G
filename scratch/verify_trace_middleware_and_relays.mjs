@@ -263,6 +263,7 @@ await test('imageGenService propagates trace headers, logs Worker HTTP 502 detai
     method: 'POST',
     path: '/api/story/illustration',
     headers: { traceparent: VALID_TP, 'x-request-id': VALID_REQ_ID },
+    imageAuth: { uid: 'trace-test-user-1' },
     socket: { remoteAddress: '10.0.0.1' },
     body: { sessionId: 'trace-img-502', chapterText: 'A starlight adventure', prompt: 'cozy dino in starlight' }
   };
@@ -290,6 +291,7 @@ await test('imageGenService propagates trace headers, logs Worker HTTP 502 detai
     method: 'POST',
     path: '/api/story/illustration',
     headers: { traceparent: VALID_TP, 'x-request-id': VALID_REQ_ID },
+    imageAuth: { uid: 'trace-test-user-2' },
     socket: { remoteAddress: '10.0.0.2' },
     body: { sessionId: 'trace-img-timeout', chapterText: 'Another chapter', prompt: 'sleepy moon' }
   };

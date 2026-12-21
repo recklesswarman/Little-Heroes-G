@@ -321,13 +321,22 @@ class AIDevelopmentalReportService {
       if (cached) return cached;
     }
 
+    const householdCode = typeof state?.household?.syncCode === 'string' && state.household.syncCode.trim()
+      ? state.household.syncCode.trim().toUpperCase()
+      : undefined;
+    const householdId = String(state?.household?.id || '').trim() ||
+      householdCode ||
+      null;
+
     const report = await this.synthesizeReport({
       hero,
       heroes: targetHeroes,
       metrics,
       petStats,
       weekKey,
-      weekLabel: this.getWeekLabel(weekOffset)
+      weekLabel: this.getWeekLabel(weekOffset),
+      householdId,
+      householdCode
     });
 
     this.cacheReport(cacheKey, report, { fingerprint, now });
@@ -409,7 +418,7 @@ class AIDevelopmentalReportService {
     }
   }
 
-  async synthesizeReport({ hero, heroes, metrics, petStats, weekKey, weekLabel }) {
+  async synthesizeReport({ hero, heroes, metrics, petStats, weekKey, weekLabel, householdId = null, householdCode }) {
     const childName = hero ? hero.name : 'The Little Heroes Household';
     const {
       heroes: sanitizedHeroes,
@@ -417,6 +426,7 @@ class AIDevelopmentalReportService {
       petJoy,
       petHygiene
     } = this.buildUnifiedReportPayload({ hero, heroes, metrics, petStats });
+    const activeHouseholdId = String(householdId || householdCode || '').trim() || null;
 
     // 1. Try Google Antigravity (AGY) Parent Intelligence Agent
     try {
@@ -436,15 +446,18 @@ class AIDevelopmentalReportService {
         console.warn('Could not obtain Firebase ID token for parent report:', tokenErr?.message || tokenErr);
       }
 
+      const agyPayload = {
+        childName,
+        weekLabel,
+        heroes: sanitizedHeroes,
+        metricsSummary,
+        ...(activeHouseholdId ? { householdId: activeHouseholdId } : {})
+      };
+
       const res = await tracedFetch(agyEndpoint, {
         method: 'POST',
         headers,
-        body: JSON.stringify({
-          childName,
-          weekLabel,
-          heroes: sanitizedHeroes,
-          metricsSummary
-        }),
+        body: JSON.stringify(agyPayload),
         signal: AbortSignal.timeout(8000)
       });
 
@@ -479,6 +492,7 @@ class AIDevelopmentalReportService {
     try {
       if (typeof navigator === 'undefined' || navigator.onLine !== false) {
         const cloudData = await cloudFunctionsService.getParentInsights({
+          ...(householdCode ? { householdCode } : {}),
           householdName: childName,
           weekLabel,
           completedHabitsCount: metricsSummary.totalChores,

@@ -33,6 +33,7 @@ client = TestClient(main.app)
 @pytest.fixture(autouse=True)
 def _stub_auth(monkeypatch):
     """Stub Firebase ID token and household membership checks for offline route tests."""
+    main.rate_limiter.reset()
     main.app.dependency_overrides[main.require_authenticated_uid] = lambda: (
         "test_uid_123"
     )
@@ -45,6 +46,7 @@ def _stub_auth(monkeypatch):
         yield
     finally:
         main.app.dependency_overrides.pop(main.require_authenticated_uid, None)
+        main.rate_limiter.reset()
 
 
 def test_health_endpoints():
@@ -210,9 +212,124 @@ def test_proactive_checkin_endpoint(monkeypatch):
             "heroName": "Leo",
             "streak": 5,
             "brushedEveningToday": False,
+            "householdId": "hh_test",
         },
     )
     assert res.status_code == 200
     body = res.json()
     assert body["should_notify"] is True
     assert body["trigger_type"] == "bedtime_checkin"
+
+
+def test_linked_anonymous_kid_device_succeeds(monkeypatch):
+    import auth as agy_auth
+
+    main.app.dependency_overrides.pop(main.require_authenticated_uid, None)
+    monkeypatch.setattr(agy_auth, "ensure_firebase", lambda: None)
+    monkeypatch.setattr(
+        agy_auth.firebase_auth,
+        "verify_id_token",
+        lambda token: {
+            "uid": "anon_kid_device_uid",
+            "firebase": {"sign_in_provider": "anonymous"},
+        },
+    )
+    stub = AsyncMock(
+        return_value=BattleCoachResponse(
+            coach_text="Scrub those molars!",
+            suggested_move="foam_blast",
+            target_quadrant=1,
+            urgency="normal",
+        )
+    )
+    monkeypatch.setattr(main, "get_battle_coach_advice", stub)
+
+    res = client.post(
+        "/api/rex/battle-coach",
+        headers={"Authorization": "Bearer anon-kid-id-token"},
+        json={"bossId": "sugar_bandit_king", "householdId": "hh_test"},
+    )
+    assert res.status_code == 200
+    stub.assert_awaited_once()
+
+
+def test_unlinked_anonymous_token_rejected_without_membership(monkeypatch):
+    import auth as agy_auth
+
+    main.app.dependency_overrides.pop(main.require_authenticated_uid, None)
+    monkeypatch.setattr(agy_auth, "ensure_firebase", lambda: None)
+    monkeypatch.setattr(
+        agy_auth.firebase_auth,
+        "verify_id_token",
+        lambda token: {
+            "uid": "anon_canary_uid_12345",
+            "firebase": {"sign_in_provider": "anonymous"},
+        },
+    )
+    monkeypatch.setattr(
+        main, "authorize_household_access", agy_auth.authorize_household_access
+    )
+    monkeypatch.setattr(agy_auth, "verify_household_membership", lambda hh, uid: False)
+    stub = AsyncMock()
+    monkeypatch.setattr(main, "get_battle_coach_advice", stub)
+
+    res_missing = client.post(
+        "/api/rex/battle-coach",
+        headers={"Authorization": "Bearer anon-canary-id-token"},
+        json={"bossId": "sugar_bandit_king"},
+    )
+    assert res_missing.status_code == 400
+
+    res_non_member = client.post(
+        "/api/rex/battle-coach",
+        headers={"Authorization": "Bearer anon-canary-id-token"},
+        json={"bossId": "sugar_bandit_king", "householdId": "FAM_1234"},
+    )
+    assert res_non_member.status_code == 403
+    stub.assert_not_awaited()
+
+
+def test_missing_household_id_rejected_with_400(monkeypatch):
+    import auth as agy_auth
+
+    monkeypatch.setattr(
+        main, "authorize_household_access", agy_auth.authorize_household_access
+    )
+    stub = AsyncMock()
+    monkeypatch.setattr(main, "get_battle_coach_advice", stub)
+
+    res = client.post(
+        "/api/rex/battle-coach",
+        json={"bossId": "sugar_bandit_king"},
+    )
+    assert res.status_code == 400
+    stub.assert_not_awaited()
+
+
+def test_battle_coach_burst_returns_429(monkeypatch):
+    from rate_limit import SlidingWindowRateLimiter
+
+    stub = AsyncMock(
+        return_value=BattleCoachResponse(
+            coach_text="Scrub those molars!",
+            suggested_move="foam_blast",
+            target_quadrant=1,
+            urgency="normal",
+        )
+    )
+    monkeypatch.setattr(main, "get_battle_coach_advice", stub)
+    monkeypatch.setattr(
+        main,
+        "rate_limiter",
+        SlidingWindowRateLimiter(max_requests=4, window_seconds=60.0, max_keys=32),
+    )
+
+    codes = [
+        client.post(
+            "/api/rex/battle-coach",
+            json={"bossId": "sugar_bandit_king", "householdId": "hh_test"},
+        ).status_code
+        for _ in range(6)
+    ]
+    assert codes == [200, 200, 200, 200, 429, 429]
+    assert stub.await_count == 4

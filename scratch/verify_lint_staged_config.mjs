@@ -3,11 +3,13 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import {
+  chmodSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
   symlinkSync,
+  writeFileSync,
 } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -17,6 +19,13 @@ import config from '../lint-staged.config.js';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const configUrl = pathToFileURL(path.join(repoRoot, 'lint-staged.config.js')).href;
+
+function makeStubBin(dir, name) {
+  const binPath = path.join(dir, name);
+  writeFileSync(binPath, '#!/bin/sh\nexit 0\n', 'utf8');
+  chmodSync(binPath, 0o755);
+  return binPath;
+}
 
 let failed = 0;
 async function check(desc, fn) {
@@ -31,11 +40,14 @@ async function check(desc, fn) {
 
 console.log('lint-staged.config.js');
 
-await check('defines all six expected staged-file patterns', () => {
+await check('defines all nine expected staged-file patterns', () => {
   const keys = Object.keys(config);
   for (const expected of [
     '*.{js,mjs,cjs}',
+    'src/styles/**/*.css',
+    '{index,voice-lab}.html',
     '.github/workflows/*.{yml,yaml}',
+    '.github/actions/**/*.{yml,yaml}',
     '*.py',
     'functions/**/*.{js,ts}',
     'functions-ledger/**/*.{js,ts}',
@@ -45,7 +57,7 @@ await check('defines all six expected staged-file patterns', () => {
   }
 });
 
-await check('root JS rule checks root files and excludes subpackages and .agents/', () => {
+await check('root JS rule checks root files with all 4 static lint scripts and excludes subpackages and .agents/', () => {
   const rule = config['*.{js,mjs,cjs}'];
   const staged = [
     path.join(repoRoot, 'src/main.js'),
@@ -60,26 +72,66 @@ await check('root JS rule checks root files and excludes subpackages and .agents
   assert.deepEqual(cmds, [
     `node --check ${JSON.stringify(path.join(repoRoot, 'src/main.js'))}`,
     `node --check ${JSON.stringify(path.join(repoRoot, 'scripts/verify-workflow-action-pins.mjs'))}`,
+    'node scripts/check_silent_catches.mjs',
+    'node scripts/check_reduced_motion.mjs',
+    'node scripts/check_tailwind_sources.mjs',
+    'node scripts/check_file_inputs.mjs',
   ]);
 });
 
-await check('workflow rule runs verify-workflow-action-pins.mjs', () => {
-  const rule = config['.github/workflows/*.{yml,yaml}'];
-  const cmds = rule([path.join(repoRoot, '.github/workflows/ci.yml')]);
-  assert.deepEqual(cmds, ['node scripts/verify-workflow-action-pins.mjs']);
+await check('root JS rule returns empty list when only subpackage or .agents/ JS files are staged', () => {
+  const rule = config['*.{js,mjs,cjs}'];
+  const cmds = rule([
+    path.join(repoRoot, 'functions/src/index.js'),
+    path.join(repoRoot, '.agents/skills/example.js'),
+  ]);
+  assert.deepEqual(cmds, []);
 });
 
-await check('Python rule excludes .agents/ and compiles each first-party staged .py file', () => {
+await check('root CSS rule runs check_tailwind_sources.mjs', () => {
+  const rule = config['src/styles/**/*.css'];
+  const cmds = rule([path.join(repoRoot, 'src/styles/index.css')]);
+  assert.deepEqual(cmds, ['node scripts/check_tailwind_sources.mjs']);
+});
+
+await check('root HTML rule runs check_file_inputs.mjs only for root index.html and voice-lab.html', () => {
+  const rule = config['{index,voice-lab}.html'];
+  assert.deepEqual(rule([path.join(repoRoot, 'index.html')]), [
+    'node scripts/check_file_inputs.mjs',
+  ]);
+  assert.deepEqual(rule([path.join(repoRoot, 'voice-lab.html')]), [
+    'node scripts/check_file_inputs.mjs',
+  ]);
+  assert.deepEqual(
+    rule([
+      path.join(repoRoot, 'redirect/index.html'),
+      path.join(repoRoot, '.agents/skills/index.html'),
+    ]),
+    []
+  );
+});
+
+await check('workflow and composite action rules run verify-workflow-action-pins.mjs', () => {
+  const workflowCmds = config['.github/workflows/*.{yml,yaml}']([
+    path.join(repoRoot, '.github/workflows/ci.yml'),
+  ]);
+  assert.deepEqual(workflowCmds, ['node scripts/verify-workflow-action-pins.mjs']);
+
+  const actionCmds = config['.github/actions/**/*.{yml,yaml}']([
+    path.join(repoRoot, '.github/actions/notify-ntfy/action.yml'),
+  ]);
+  assert.deepEqual(actionCmds, ['node scripts/verify-workflow-action-pins.mjs']);
+});
+
+await check('Python rule excludes .agents/ and compiles non-AGY first-party staged .py files', () => {
   const rule = config['*.py'];
   const staged = [
-    path.join(repoRoot, 'little-heroes-agy-service/main.py'),
     path.join(repoRoot, 'scripts/pi/voice-extras/voice_extras.py'),
     path.join(repoRoot, 'scratch/fixtures/check_voice_extras.py'),
     path.join(repoRoot, '.agents/skills/helper.py'),
   ];
   const cmds = rule(staged);
   assert.deepEqual(cmds, [
-    `python3 -m py_compile ${JSON.stringify(path.join(repoRoot, 'little-heroes-agy-service/main.py'))}`,
     `python3 -m py_compile ${JSON.stringify(path.join(repoRoot, 'scripts/pi/voice-extras/voice_extras.py'))}`,
     `python3 -m py_compile ${JSON.stringify(path.join(repoRoot, 'scratch/fixtures/check_voice_extras.py'))}`,
   ]);
@@ -89,6 +141,73 @@ await check('Python rule returns empty list when only .agents/ Python files are 
   const rule = config['*.py'];
   const cmds = rule([path.join(repoRoot, '.agents/skills/helper.py')]);
   assert.deepEqual(cmds, []);
+});
+
+await check('Python rule runs py_compile, ruff check, ruff format --check, and mypy for AGY files when tools are on PATH', () => {
+  const tmpBin = mkdtempSync(path.join(os.tmpdir(), 'lh-agy-tools-present-'));
+  try {
+    symlinkSync(process.execPath, path.join(tmpBin, 'node'));
+    makeStubBin(tmpBin, 'python3');
+    makeStubBin(tmpBin, 'ruff');
+    makeStubBin(tmpBin, 'mypy');
+
+    const agyFile = path.join(repoRoot, 'little-heroes-agy-service/main.py');
+    const evalScript = [
+      `const { default: cfg } = await import(${JSON.stringify(configUrl)});`,
+      `const cmds = cfg['*.py']([${JSON.stringify(agyFile)}]);`,
+      'console.log(JSON.stringify(cmds));',
+    ].join('\n');
+
+    const res = spawnSync(process.execPath, ['--input-type=module', '-e', evalScript], {
+      cwd: repoRoot,
+      env: { ...process.env, PATH: tmpBin },
+      encoding: 'utf8',
+    });
+    assert.equal(res.status, 0, `probe script failed: ${res.stderr}`);
+    assert.equal(res.stderr.trim(), '', 'should not warn when ruff and mypy are present');
+    const cmds = JSON.parse(res.stdout.trim());
+    assert.deepEqual(cmds, [
+      `python3 -m py_compile ${JSON.stringify(agyFile)}`,
+      'ruff check --config little-heroes-agy-service/pyproject.toml little-heroes-agy-service',
+      'ruff format --config little-heroes-agy-service/pyproject.toml --check little-heroes-agy-service',
+      'mypy --config-file little-heroes-agy-service/pyproject.toml little-heroes-agy-service',
+    ]);
+  } finally {
+    rmSync(tmpBin, { recursive: true, force: true });
+  }
+});
+
+await check('Python rule warns with requirements-dev.txt install command and still runs py_compile when ruff/mypy are missing', () => {
+  const tmpBin = mkdtempSync(path.join(os.tmpdir(), 'lh-agy-tools-missing-'));
+  try {
+    symlinkSync(process.execPath, path.join(tmpBin, 'node'));
+    makeStubBin(tmpBin, 'python3');
+
+    const agyFile = path.join(repoRoot, 'little-heroes-agy-service/main.py');
+    const evalScript = [
+      `const { default: cfg } = await import(${JSON.stringify(configUrl)});`,
+      `const cmds = cfg['*.py']([${JSON.stringify(agyFile)}]);`,
+      'console.log(JSON.stringify(cmds));',
+    ].join('\n');
+
+    const res = spawnSync(process.execPath, ['--input-type=module', '-e', evalScript], {
+      cwd: repoRoot,
+      env: { ...process.env, PATH: tmpBin },
+      encoding: 'utf8',
+    });
+    assert.equal(res.status, 0, `probe script failed: ${res.stderr}`);
+    const cmds = JSON.parse(res.stdout.trim());
+    assert.deepEqual(cmds, [`python3 -m py_compile ${JSON.stringify(agyFile)}`]);
+    assert.match(
+      res.stderr,
+      /python -m pip install -r little-heroes-agy-service\/requirements-dev\.txt/,
+      'stderr must include requirements-dev.txt install command'
+    );
+    assert.match(res.stderr, /ruff/i, 'stderr must mention ruff');
+    assert.match(res.stderr, /mypy/i, 'stderr must mention mypy');
+  } finally {
+    rmSync(tmpBin, { recursive: true, force: true });
+  }
 });
 
 await check('Python rule fails closed when python3 is missing from PATH', () => {
@@ -132,7 +251,7 @@ await check('Python rule fails closed when python3 is missing from PATH', () => 
   }
 });
 
-await check('Functions rules run lint and typecheck when node_modules exist', () => {
+await check('Functions rules run lint, typecheck, and check_silent_catches.mjs for src/ edits when node_modules exist', () => {
   const tmpRepo = mkdtempSync(path.join(os.tmpdir(), 'lh-funcs-present-'));
   try {
     mkdirSync(path.join(tmpRepo, 'functions', 'node_modules'), { recursive: true });
@@ -141,8 +260,10 @@ await check('Functions rules run lint and typecheck when node_modules exist', ()
     const evalScript = [
       `const { default: cfg } = await import(${JSON.stringify(configUrl)});`,
       `console.log(JSON.stringify({`,
-      `  functions: cfg['functions/**/*.{js,ts}'](['functions/src/index.ts']),`,
-      `  ledger: cfg['functions-ledger/**/*.{js,ts}'](['functions-ledger/src/index.ts']),`,
+      `  functionsSrc: cfg['functions/**/*.{js,ts}'](['functions/src/index.ts']),`,
+      `  functionsTest: cfg['functions/**/*.{js,ts}'](['functions/test/sample.test.js']),`,
+      `  ledgerSrc: cfg['functions-ledger/**/*.{js,ts}'](['functions-ledger/src/index.ts']),`,
+      `  ledgerTest: cfg['functions-ledger/**/*.{js,ts}'](['functions-ledger/test/sample.test.js']),`,
       `}));`,
     ].join('\n');
 
@@ -153,11 +274,21 @@ await check('Functions rules run lint and typecheck when node_modules exist', ()
     );
     assert.equal(res.status, 0, `eval failed: ${res.stderr}`);
     const parsed = JSON.parse(res.stdout.trim());
-    assert.deepEqual(parsed.functions, [
+    assert.deepEqual(parsed.functionsSrc, [
+      'npm --prefix functions run lint',
+      'npm --prefix functions run typecheck',
+      'node scripts/check_silent_catches.mjs',
+    ]);
+    assert.deepEqual(parsed.functionsTest, [
       'npm --prefix functions run lint',
       'npm --prefix functions run typecheck',
     ]);
-    assert.deepEqual(parsed.ledger, [
+    assert.deepEqual(parsed.ledgerSrc, [
+      'npm --prefix functions-ledger run lint',
+      'npm --prefix functions-ledger run typecheck',
+      'node scripts/check_silent_catches.mjs',
+    ]);
+    assert.deepEqual(parsed.ledgerTest, [
       'npm --prefix functions-ledger run lint',
       'npm --prefix functions-ledger run typecheck',
     ]);
@@ -203,12 +334,13 @@ await check('Functions rules fail closed when subpackage node_modules are missin
   }
 });
 
-await check('cloudflare-worker rule retains all three verification scripts', () => {
+await check('cloudflare-worker rule retains all three verification scripts plus check_silent_catches.mjs', () => {
   const cmds = config['cloudflare-worker/**/*'](['cloudflare-worker/src/index.js']);
   assert.deepEqual(cmds, [
     'node scratch/verify_worker_hardening.mjs',
     'node scratch/verify_worker_contract.mjs',
     'node scratch/verify_cloudflare_worker_origin.mjs',
+    'node scripts/check_silent_catches.mjs',
   ]);
 });
 
@@ -223,17 +355,26 @@ await check('functions/package.json and functions-ledger/package.json define typ
   }
 });
 
-await check('AGENTS.md and CLAUDE.md document workflow, Python, and TypeScript pre-commit checks', () => {
+await check('AGENTS.md and CLAUDE.md document all 4 root lint scripts, composite actions, Python, and TypeScript pre-commit checks', () => {
   const agents = readFileSync(path.join(repoRoot, 'AGENTS.md'), 'utf8');
   const claude = readFileSync(path.join(repoRoot, 'CLAUDE.md'), 'utf8');
 
-  assert.match(agents, /verify-workflow-action-pins\.mjs/);
-  assert.match(agents, /python3 -m py_compile/);
+  for (const doc of [agents, claude]) {
+    assert.match(doc, /check_silent_catches\.mjs/);
+    assert.match(doc, /check_reduced_motion\.mjs/);
+    assert.match(doc, /check_tailwind_sources\.mjs/);
+    assert.match(doc, /check_file_inputs\.mjs/);
+    assert.match(doc, /verify-workflow-action-pins\.mjs/);
+    assert.match(doc, /\.github\/actions\/\*\*\/\*\.\{yml,yaml\}/);
+    assert.match(doc, /python3 -m py_compile/);
+    assert.match(doc, /ruff check/);
+    assert.match(doc, /ruff format --check/);
+    assert.match(doc, /mypy/);
+    assert.match(doc, /requirements-dev\.txt/);
+  }
+
   assert.match(agents, /npm --prefix functions run typecheck/);
   assert.match(agents, /npm --prefix functions-ledger run typecheck/);
-
-  assert.match(claude, /verify-workflow-action-pins\.mjs/);
-  assert.match(claude, /python3 -m py_compile/);
   assert.match(claude, /tsc --noEmit/);
 });
 

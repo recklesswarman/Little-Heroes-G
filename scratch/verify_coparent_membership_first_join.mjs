@@ -401,6 +401,27 @@ async function testAuthAutoDiscoveryFailureRecoveryAndRetry() {
       }
     }
 
+    // 3a-bis. A device already paired and ready on this same household is NOT demoted to the
+    // Join screen by a transient boot-time join failure (existing family devices keep working).
+    {
+      const readyState = store.getState();
+      readyState.isAuthenticated = true;
+      readyState.isHouseholdConfigured = true;
+      readyState.householdSetupStep = 'ready';
+      readyState.household.syncCode = targetCode;
+      readyState.isDeviceRevoked = false;
+      store.clearPendingJoinRecovery();
+      ledgerClient.setCallableForTest(async () => ({ joined: true, role: 'parent' }));
+      firestoreSync.joinHousehold = async () => ({ success: false, code: 'TIMEOUT', error: 'Timed out while verifying household sync code.' });
+
+      await firebaseAuth.handleAuthUser(coParentUser);
+
+      assert.equal(readyState.isHouseholdConfigured, true, 'Already-ready device must stay configured on a transient join timeout');
+      assert.equal(readyState.householdSetupStep, 'ready', 'Already-ready device must stay ready on a transient join timeout');
+      assert.equal(readyState.household.syncCode, targetCode, 'Already-ready device keeps its household code');
+      assert.equal(store.getPendingJoinRecovery(), null, 'No join recovery prompt for an already-ready device');
+    }
+
     // 3b. Clicking Retry on the pre-filled Join screen recovers and connects
     const state = store.getState();
     let retryCodeReceived = '';
@@ -558,6 +579,24 @@ async function testParentPortalOnlineLegacyAndOfflineFallbackUI() {
     assert.ok(offlineHtml.includes('Join Existing Household'), 'Offline fallback must guide manual sync-code entry');
     assert.equal(offlineHtml.includes('join automatically'), false, 'Offline fallback must NOT promise automatic Google join');
     assert.equal(offlineHtml.includes('Continue with Google'), false, 'Offline fallback must NOT promise Continue with Google auto-join');
+
+    // 4c. Online legacy household whose server addParent is refused (e.g. anonymous/PIN-only parent)
+    // keeps the pre-existing local co-parent behaviour instead of failing.
+    ledgerCalls.length = 0;
+    ledgerClient.setCallableForTest(async (payload) => {
+      ledgerCalls.push(payload);
+      const err = new Error('Only a parent can manage parents');
+      err.code = 'functions/permission-denied';
+      throw err;
+    });
+    const refusedHtml = await runInviteFlow({ email: 'refused-partner@legacy.org', online: true });
+    assert.equal(ledgerCalls.some((c) => c.action === 'addParent'), true, 'Online legacy household still tries the server first');
+    assert.ok(refusedHtml.includes('Co-Parent Saved Locally'), 'Legacy server refusal must fall back to the local co-parent list');
+    assert.equal(refusedHtml.includes('Continue with Google'), false, 'Legacy local fallback must NOT promise automatic Google join');
+    assert.ok(
+      (store.getState().household.parents || []).some((p) => String(p?.email || '').toLowerCase() === 'refused-partner@legacy.org'),
+      'Legacy fallback must add the co-parent locally'
+    );
   } finally {
     ledgerClient._resetForTest();
     document.getElementById = origGetById;

@@ -15,6 +15,7 @@ import {
 import { checkCharacterSheet, getSheetCheck, sheetRefreshAdvice, ensureCharacterSheet } from '../services/characterSheetService.js';
 import { heroSheetLook, storyPetName } from '../services/storySheetLook.js';
 import { renderIcon } from '../utils/icon.js';
+import { renderBedtimeNarratorSection, scheduleRexRulesSync } from './SettingsTabPanel.js';
 
 const AGE_LABELS = { '3-4': 'Ages 3-4 (very simple)', '5-6': 'Ages 5-6 (simple)', '7-8': 'Ages 7-8 (richer)' };
 const TONE_LABELS = { calm: 'Calm and sleepy', cozy: 'Cozy and warm', silly: 'Gently silly', adventurous: 'Gentle adventure' };
@@ -132,6 +133,8 @@ export function renderStoryControlsTab() {
       ${heroes.length ? heroes.map(renderChild).join('') : '<p class="text-sm text-on-surface-variant">Add a child first.</p>'}
     </div>
 
+    ${renderBedtimeNarratorSection()}
+
     <div class="bg-surface-container rounded-3xl p-6 border-2 border-secondary-container card-shadow flex flex-col gap-5">
       <h2 class="font-headline text-xl font-black text-secondary">Story Controls: whole household</h2>
 
@@ -213,6 +216,7 @@ export function bindStoryControlsTab(root = document) {
     if (!topic) return;
     store.addBlockedTopic(topic);
     Sound.click();
+    scheduleRexRulesSync();
     refresh();
   };
   q('#story-avoid-add')?.addEventListener('click', addTopic);
@@ -220,6 +224,7 @@ export function bindStoryControlsTab(root = document) {
   root.querySelectorAll('[data-story-remove-topic]').forEach((btn) => btn.addEventListener('click', () => {
     const t = btn.getAttribute('data-story-remove-topic');
     store.removeBlockedTopic(t);
+    scheduleRexRulesSync();
     refresh();
   }));
 

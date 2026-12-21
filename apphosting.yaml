@@ -58,6 +58,12 @@ env:
   #   secret: NTFY_OPS_TOKEN
   #   availability:
   #     - RUNTIME
+  # Optional server-to-server token that lets the Cloudflare Worker (ALERT_API_TOKEN) publish
+  # ops alerts through /api/notify: firebase apphosting:secrets:set NTFY_OPS_INGEST_TOKEN
+  # - variable: NTFY_OPS_INGEST_TOKEN
+  #   secret: NTFY_OPS_INGEST_TOKEN
+  #   availability:
+  #     - RUNTIME
   # Cookie-free Umami page views on the family Pi (tracker + /api/send only, via Funnel)
   - variable: VITE_UMAMI_HOST
     value: https://meshlink.tail9d175a.ts.net/umami
@@ -83,6 +89,16 @@ env:
   # their REST path. No secret or IAM change needed.
   - variable: NETGUARD_ADMIN_AUTH
     value: "1"
+    availability:
+      - RUNTIME
+  # Client IP for rate limits (server/requestRateLimit.js, app.set('trust proxy')). App Hosting
+  # puts Google's external Application Load Balancer (with Cloud CDN) in front of Cloud Run, and
+  # the load balancer appends "<client-ip>,<load-balancer-ip>" to X-Forwarded-For, so the real
+  # client is the second entry from the right. With only 1 hop every visitor would share the load
+  # balancer's address (one rate-limit bucket for the whole family); anything left of those two
+  # entries is client-supplied and never trusted.
+  - variable: TRUST_PROXY_HOPS
+    value: "2"
     availability:
       - RUNTIME
   # Cloudflare Workers AI free image generator for Bedtime AI Storybook

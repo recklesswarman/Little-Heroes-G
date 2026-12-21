@@ -23,6 +23,10 @@ import {
   bindFileUploadTriggers
 } from '../utils/formFieldHelpers.js';
 import {
+  renderAsyncErrorBanner,
+  createRetryableCache
+} from '../utils/parentPortalAsyncHelpers.js';
+import {
   registerPasskey,
   removePasskey,
   listPasskeys,
@@ -58,7 +62,17 @@ import {
   attachHeroPersonalizationPanelListeners
 } from '../components/HeroPersonalizationPanel.js';
 import { preserveScrollPosition as preserveScrollBarPosition } from '../utils/scrollPreserve.js';
-import { renderSettingsTab, bindSettingsTab, scheduleRexRulesSync, describeLastSeen } from './SettingsTabPanel.js';
+import {
+  renderSecuritySection,
+  renderRexSection,
+  renderKidLearningControls,
+  renderCommonCoreMasterySection,
+  renderDentalRoutinesSection,
+  renderAppDeviceDrawer,
+  bindSettingsTab,
+  scheduleRexRulesSync,
+  describeLastSeen
+} from './SettingsTabPanel.js';
 import { renderStoryControlsTab, bindStoryControlsTab, storyLooksToRedraw, checkStoryLooks } from './StoryControlsPanel.js';
 
 import { renderMealPlannerTab, bindMealPlannerTab } from './MealPlannerPanel.js';
@@ -75,7 +89,6 @@ import {
   streamChatWithData,
   parseHabitDeepLinks
 } from '../services/aiDataAssistantService.js';
-import { cleanTopic } from '../../shared/storyEngine/controls.js';
 import { renderIcon, renderIconButton } from '../utils/icon.js';
 import { createAdjustableTimer } from '../utils/adjustableTimer.js';
 import {
@@ -168,8 +181,10 @@ const LEGACY_TAB_MAP = {
   pricing: { domain: 'rewards', subTab: 'pricing' },
   safety: { domain: 'safety', subTab: 'screentime' },
   screentime: { domain: 'safety', subTab: 'screentime' },
-  settings: { domain: 'safety', subTab: 'settings' },
+  rex: { domain: 'safety', subTab: 'rex' },
   story: { domain: 'safety', subTab: 'story' },
+  security: { domain: 'safety', subTab: 'security' },
+  settings: { domain: 'safety', subTab: 'security' },
   insights: { domain: 'insights', subTab: 'analytics' },
   analytics: { domain: 'insights', subTab: 'analytics' },
   reports: { domain: 'insights', subTab: 'reports' },
@@ -177,12 +192,16 @@ const LEGACY_TAB_MAP = {
 };
 
 let activeAdminDomain = 'inbox'; // inbox, family, rewards, safety, insights
-let activeAdminTab = 'approvals'; // active sub-tab id (approvals, kids, tasks, meals, rewards, pricing, screentime, settings, story, analytics, reports, or legacy studio)
+let activeAdminTab = 'approvals'; // active sub-tab id (approvals, kids, tasks, meals, rewards, pricing, screentime, rex, story, security, analytics, reports, or legacy studio)
 let isCurrencyPolicyOpen = false;
+let isAppDeviceDrawerOpen = false;
 let editingCompanionPhraseId = null;
 let isHouseholdDevicesExpanded = false;
 let newTaskHeroIds = [];
 let activeTaskFilterHeroId = 'all';
+export function setAppDeviceDrawerOpen(open) {
+  isAppDeviceDrawerOpen = Boolean(open);
+}
 export function setActiveAdminTab(tab) {
   const mapped = LEGACY_TAB_MAP[tab];
   if (mapped) {
@@ -226,6 +245,7 @@ function computeNextTaskHeroSelection(currentIds, clickedHeroId, allHeroIds) {
 if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
   window.addEventListener('parent-panel-unlocked', () => {
     setActiveAdminTab('approvals');
+    isAppDeviceDrawerOpen = false;
     newTaskHeroIds = [];
     activeTaskFilterHeroId = 'all';
   });
@@ -428,6 +448,8 @@ let lastAuthorizedParent = null;
 let editingKid = null;
 let editKidPhotoError = '';
 let syncNowStatus = 'idle'; // 'idle' | 'verifying' | 'verified' | 'error'
+let syncNowError = '';
+let syncNowSuccessMessage = '';
 let syncNowResetTimer = null;
 
 function isParentActive(parent, household) {
@@ -483,13 +505,53 @@ export function getParentInsightsStateForTest() {
 let enrolledPasskeys = [];
 let enrolledPasskeysLoadedForCode = null;
 let enrolledPasskeysLoading = false;
+let enrolledPasskeysError = '';
 let passkeyActionFeedback = null; // { text: string, isError: boolean } | null
+const PASSKEY_RETRY_MS = 30 * 1000;
+const passkeyFetchCache = createRetryableCache({ staleMs: Infinity, retryMs: PASSKEY_RETRY_MS });
 
-export function setEnrolledPasskeysForTest(list, code = null) {
+export function setEnrolledPasskeysForTest(list, code = null, { error = '' } = {}) {
   enrolledPasskeys = Array.isArray(list) ? list.map((item) => ({ ...item })) : [];
   enrolledPasskeysLoadedForCode = code;
   enrolledPasskeysLoading = false;
+  enrolledPasskeysError = String(error || '');
   passkeyActionFeedback = null;
+  passkeyFetchCache.clearAll();
+  if (code && !enrolledPasskeysError) {
+    passkeyFetchCache.recordSuccess(String(code).trim().toUpperCase(), enrolledPasskeys);
+  }
+}
+
+export function getEnrolledPasskeysStateForTest() {
+  return {
+    enrolledPasskeys: enrolledPasskeys.slice(),
+    enrolledPasskeysLoadedForCode,
+    enrolledPasskeysLoading,
+    enrolledPasskeysError
+  };
+}
+
+export function resetParentPortalAsyncStateForTest() {
+  if (syncNowResetTimer) {
+    clearTimeout(syncNowResetTimer);
+    syncNowResetTimer = null;
+  }
+  syncNowStatus = 'idle';
+  syncNowError = '';
+  syncNowSuccessMessage = '';
+  reportRegenerationError = '';
+  isLoadingReport = false;
+  currentDevelopmentalReport = null;
+  enrolledPasskeys = [];
+  enrolledPasskeysLoadedForCode = null;
+  enrolledPasskeysLoading = false;
+  enrolledPasskeysError = '';
+  passkeyActionFeedback = null;
+  passkeyFetchCache.clearAll();
+}
+
+export function setDevelopmentalReportForTest(report) {
+  currentDevelopmentalReport = report || null;
 }
 
 async function _refreshEnrolledPasskeys(householdCode, { force = false } = {}) {
@@ -498,18 +560,29 @@ async function _refreshEnrolledPasskeys(householdCode, { force = false } = {}) {
     enrolledPasskeys = [];
     enrolledPasskeysLoadedForCode = null;
     enrolledPasskeysLoading = false;
+    enrolledPasskeysError = '';
+    passkeyFetchCache.clearAll();
     return;
   }
-  if (!force && (enrolledPasskeysLoading || enrolledPasskeysLoadedForCode === code)) return;
+  if (!force && (enrolledPasskeysLoading || enrolledPasskeysLoadedForCode === code || !passkeyFetchCache.shouldFetch(code, { force: false }))) return;
   enrolledPasskeysLoading = true;
+  enrolledPasskeysError = '';
+  passkeyFetchCache.begin(code);
   try {
     const items = await listPasskeys({ code });
     enrolledPasskeys = Array.isArray(items) ? items : [];
     enrolledPasskeysLoadedForCode = code;
-  } catch {
-    // Keep existing list on transient error; inline actions report their own errors
-    enrolledPasskeysLoadedForCode = code;
+    enrolledPasskeysError = '';
+    passkeyFetchCache.recordSuccess(code, enrolledPasskeys);
+  } catch (err) {
+    if (enrolledPasskeysLoadedForCode === code) {
+      enrolledPasskeysLoadedForCode = null;
+    }
+    enrolledPasskeysError = err?.message || 'Could not load enrolled passkeys. Check your connection and try again.';
+    passkeyFetchCache.recordFailure(code, enrolledPasskeysError);
+    reportError(err, { service: 'ParentPortalView', op: 'refreshEnrolledPasskeys' });
   } finally {
+    passkeyFetchCache.end(code);
     enrolledPasskeysLoading = false;
     store.notify();
   }
@@ -525,6 +598,7 @@ let selectedReportKidId = 'all';
 let selectedReportWeekOffset = 0;
 let currentDevelopmentalReport = null;
 let isLoadingReport = false;
+let reportRegenerationError = '';
 let zoomedProofPhotoUrl = null;
 let steeringDraftHeroId = null;
 let steeringDraft = null;
@@ -533,6 +607,7 @@ let steeringSaveFeedback = '';
 export function setSelectedReportKidIdForTest(kidId) {
   selectedReportKidId = kidId || 'all';
   currentDevelopmentalReport = null;
+  reportRegenerationError = '';
   steeringDraftHeroId = null;
   steeringDraft = null;
 }
@@ -540,6 +615,7 @@ export function setSelectedReportKidIdForTest(kidId) {
 export function setSelectedReportWeekOffsetForTest(offset) {
   selectedReportWeekOffset = Number(offset) || 0;
   currentDevelopmentalReport = null;
+  reportRegenerationError = '';
 }
 
 function getOrInitSteeringDraft(hero, parentSettings) {
@@ -637,8 +713,9 @@ export function renderParentPortalView() {
     ],
     safety: [
       { id: 'screentime', label: 'Screen Time & Bedtime', icon: 'schedule', count: 0 },
-      { id: 'settings', label: 'Safety, Rex & Troubleshooting', icon: 'tune', count: 0 },
-      { id: 'story', label: 'Story Controls', icon: 'auto_stories', count: storyLooksToRedraw(heroes).length }
+      { id: 'rex', label: 'Rex Companion', icon: 'tune', count: 0 },
+      { id: 'story', label: 'Story Controls', icon: 'auto_stories', count: storyLooksToRedraw(heroes).length },
+      { id: 'security', label: 'Security & Access', icon: 'lock', count: 0 }
     ],
     insights: [
       { id: 'analytics', label: 'Analytics & Ledger', icon: 'monitoring', count: 0 },
@@ -652,6 +729,13 @@ export function renderParentPortalView() {
 
   return `
     <div class="max-w-6xl mx-auto px-4 sm:px-6 pt-5 sm:pt-7 pb-16 flex flex-col gap-6 animate-fade-in">
+      <!-- Utility Action Row (App & Device drawer trigger) -->
+      <div class="flex items-center justify-end -mb-2">
+        <button id="admin-app-device-btn" type="button" aria-haspopup="dialog" aria-expanded="${isAppDeviceDrawerOpen ? 'true' : 'false'}" class="bg-surface-container hover:bg-surface-bright text-inverse-surface border border-surface-container-highest font-headline text-xs font-black px-3.5 py-2.5 rounded-full flex items-center gap-1.5 active:scale-95 shadow-xs min-h-[44px] transition-colors">
+          ${renderIcon('settings', { className: 'text-base text-on-surface-variant' })}
+          <span>App &amp; Device</span>
+        </button>
+      </div>
       <!-- Five-Domain Navigation Bar (fits on one row at 1280px desktop without horizontal scrolling) -->
       <nav id="admin-tab-bar" aria-label="Parent Portal Sections" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
         ${domains
@@ -1235,7 +1319,7 @@ export function renderParentPortalView() {
             </div>
 
             <div class="flex items-center gap-2 w-full sm:w-auto">
-              <button id="report-regenerate-btn" class="flex-1 sm:flex-none bg-primary text-on-primary font-headline text-xs font-black px-4 py-2.5 rounded-xl chunky-btn-sm border border-primary-container shadow-xs flex items-center justify-center gap-1.5 hover:brightness-110 active:scale-95">
+              <button id="report-regenerate-btn" type="button" ${isLoadingReport ? 'disabled' : ''} class="flex-1 sm:flex-none bg-primary text-on-primary font-headline text-xs font-black px-4 py-2.5 rounded-xl chunky-btn-sm border border-primary-container shadow-xs flex items-center justify-center gap-1.5 hover:brightness-110 active:scale-95 ${isLoadingReport ? 'opacity-60 cursor-not-allowed' : ''}">
                 ${renderIcon('refresh', { className: `text-sm ${isLoadingReport ? 'animate-spin' : ''}` })}
                 <span>${isLoadingReport ? 'Analyzing...' : 'Regenerate Analysis'}</span>
               </button>
@@ -1245,6 +1329,19 @@ export function renderParentPortalView() {
               </button>
             </div>
           </div>
+
+          ${
+            reportRegenerationError
+              ? renderAsyncErrorBanner({
+                  id: 'report-regenerate-error',
+                  title: 'Could not regenerate weekly report',
+                  message: reportRegenerationError,
+                  retryButtonId: 'report-regenerate-retry-btn',
+                  retryLabel: isLoadingReport ? 'Analyzing...' : 'Retry Analysis',
+                  retryDisabled: isLoadingReport
+                })
+              : ''
+          }
 
           <!-- Controls: Kid Selector & Week Selector -->
           <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
@@ -1671,7 +1768,7 @@ export function renderParentPortalView() {
           </div>
 
           <!-- Kids Grid -->
-          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+          <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
             ${heroes.map(h => {
               const isActiveHero = state.selectedHero.id === h.id;
               const kidDiff = h.gameDifficulty || 'medium';
@@ -1718,6 +1815,9 @@ export function renderParentPortalView() {
                       <span>${escapeHtml(h.points || 0)} Points</span>
                     </div>
                   </div>
+
+                  <!-- Per-Child Learning Difficulty, Auto-Adaptive Mode & Easy Font -->
+                  ${renderKidLearningControls(h)}
 
                   <!-- Bottom: Actions -->
                   <div class="pt-2 border-t border-surface-container-highest flex items-center justify-between gap-2">
@@ -1827,6 +1927,24 @@ export function renderParentPortalView() {
                   </div>
                 </div>
               </div>
+
+              ${
+                syncNowError
+                  ? renderAsyncErrorBanner({
+                      id: 'admin-sync-now-error',
+                      title: 'Cloud sync could not be verified',
+                      message: syncNowError,
+                      retryButtonId: 'admin-sync-now-retry-btn',
+                      retryLabel: syncNowStatus === 'verifying' ? 'Verifying...' : 'Retry Sync',
+                      retryDisabled: syncNowStatus === 'verifying'
+                    })
+                  : syncNowStatus === 'verified' && syncNowSuccessMessage
+                    ? `<div id="admin-sync-now-status" class="rounded-2xl border border-emerald-500/35 bg-emerald-500/10 px-4 py-3 text-xs font-bold text-emerald-200 flex items-center gap-2.5" role="status">
+                        ${renderIcon('check_circle', { className: 'text-base text-emerald-300 shrink-0' })}
+                        <span>${escapeHtml(syncNowSuccessMessage)}</span>
+                      </div>`
+                    : ''
+              }
 
               <!-- Parent Administrators & Access Control Card -->
               <div class="bg-surface-container rounded-3xl p-5 sm:p-6 border-2 border-secondary-container card-shadow flex flex-col gap-4">
@@ -2268,6 +2386,9 @@ export function renderParentPortalView() {
             </div>
           </div>`;
           })()}
+
+          <!-- Dental Routine Settings (Toothbrush Battle, Auto-Timers & Floss/Mouthwash Reminders) -->
+          ${renderDentalRoutinesSection({ heroes, settings })}
         </section>
       `
           : ''
@@ -2607,6 +2728,9 @@ export function renderParentPortalView() {
 
           <!-- Apache ECharts Data Visualizations -->
           ${renderAnalyticsChartsSection(selectedAnalyticsKidId, selectedAnalyticsTimeframe)}
+
+          <!-- 35-Standard Common Core Academic Mastery Breakdown -->
+          ${renderCommonCoreMasterySection({ heroes, selectedKidId: selectedAnalyticsKidId })}
 
           <!-- Embedded AI "Chat with Your Data" Assistant Panel -->
           <div id="parent-data-chat-panel" class="bg-surface-container rounded-3xl p-5 sm:p-6 border-2 border-primary/40 card-shadow flex flex-col gap-4">
@@ -3020,21 +3144,29 @@ export function renderParentPortalView() {
       <!-- TAB: Meal Planner (school breakfast/lunch + family meals, MealPlannerPanel.js) -->
       ${activeAdminTab === 'meals' ? renderMealPlannerTab() : ''}
 
-      <!-- TAB 7: Sliders & Settings -->
+      <!-- TAB: Rex Companion (Voice Persona, Chat Rules, Companion Phrases) -->
       ${
-        activeAdminTab === 'settings'
-          ? renderSettingsTab({ heroes, settings, editingCompanionPhraseId, enrolledPasskeys, enrolledPasskeysLoading, passkeyActionFeedback })
+        activeAdminTab === 'rex'
+          ? renderRexSection({ heroes, settings, editingCompanionPhraseId })
+          : ''
+      }
+
+      <!-- TAB: Security & Access (Passkeys, Parent PIN Gate, Joined Household Devices) -->
+      ${
+        activeAdminTab === 'security'
+          ? renderSecuritySection({ settings, enrolledPasskeys, enrolledPasskeysLoading, enrolledPasskeysError, passkeyActionFeedback })
           : ''
       }
 
       </div>
 
-      <!-- Modals for Kids & Household Management -->
+      <!-- Modals & Utility Drawers -->
       ${renderAddKidModal()}
       ${renderEditKidModal()}
       ${renderDeleteKidModal()}
       ${renderNewHouseholdModal()}
       ${renderAddParentModal()}
+      ${renderAppDeviceDrawer({ isOpen: isAppDeviceDrawerOpen })}
       ${renderPhotoProofZoomModal()}
 
     </div>
@@ -3728,6 +3860,60 @@ export function attachParentPortalListeners() {
     if (typeof window.forceAppHardRefresh === 'function') window.forceAppHardRefresh();
     else window.location.reload();
   });
+  const appDeviceBtn = document.getElementById('admin-app-device-btn');
+  if (appDeviceBtn) {
+    appDeviceBtn.addEventListener('click', () => {
+      isAppDeviceDrawerOpen = !isAppDeviceDrawerOpen;
+      Sound.click();
+      store.notify();
+      if (isAppDeviceDrawerOpen) {
+        requestAnimationFrame(() => {
+          document.getElementById('close-app-device-drawer-btn')?.focus();
+        });
+      }
+    });
+  }
+  const closeAppDeviceDrawer = () => {
+    if (!isAppDeviceDrawerOpen) return;
+    isAppDeviceDrawerOpen = false;
+    Sound.click();
+    store.notify();
+    requestAnimationFrame(() => {
+      document.getElementById('admin-app-device-btn')?.focus();
+    });
+  };
+  document.getElementById('close-app-device-drawer-btn')?.addEventListener('click', closeAppDeviceDrawer);
+  const appDeviceBackdrop = document.getElementById('app-device-drawer-backdrop');
+  if (appDeviceBackdrop) {
+    appDeviceBackdrop.addEventListener('click', (e) => {
+      if (e.target === appDeviceBackdrop) closeAppDeviceDrawer();
+    });
+    const onDrawerKeydown = (e) => {
+      if (e.key === 'Escape' && isAppDeviceDrawerOpen) {
+        e.preventDefault();
+        document.removeEventListener('keydown', onDrawerKeydown);
+        closeAppDeviceDrawer();
+      } else if (!isAppDeviceDrawerOpen) {
+        document.removeEventListener('keydown', onDrawerKeydown);
+      }
+    };
+    document.addEventListener('keydown', onDrawerKeydown);
+  }
+  const rexOpenStoryControlsBtn = document.getElementById('rex-open-story-controls-btn');
+  if (rexOpenStoryControlsBtn) {
+    rexOpenStoryControlsBtn.addEventListener('click', () => {
+      setActiveAdminTab('story');
+      Sound.click();
+      store.notify();
+      setTimeout(() => {
+        const input = document.getElementById('story-avoid-input');
+        if (input) {
+          input.scrollIntoView?.({ behavior: getScrollBehavior(), block: 'center' });
+          input.focus();
+        }
+      }, 60);
+    });
+  }
 
   // Security & Biometric gate toggle settings
   document.querySelectorAll('.lock-option-toggle-btn').forEach((btn) => {
@@ -3787,8 +3973,17 @@ export function attachParentPortalListeners() {
     store.getState().household?.syncCode || ledgerClient.getActiveHouseholdCode() || ''
   ).trim().toUpperCase();
 
-  if (activeAdminTab === 'settings' && !walletService.isLegacyLedger() && currentHouseholdCode) {
+  if (activeAdminTab === 'security' && !walletService.isLegacyLedger() && currentHouseholdCode) {
     _refreshEnrolledPasskeys(currentHouseholdCode);
+  }
+
+  const retryPasskeysBtn = document.getElementById('retry-enrolled-passkeys-btn');
+  if (retryPasskeysBtn) {
+    retryPasskeysBtn.addEventListener('click', () => {
+      if (!currentHouseholdCode || enrolledPasskeysLoading) return;
+      Sound.click();
+      _refreshEnrolledPasskeys(currentHouseholdCode, { force: true });
+    });
   }
 
   if (testBioBtn) {
@@ -4111,7 +4306,7 @@ export function attachParentPortalListeners() {
   const quickSetupPinBtn = document.getElementById('quick-setup-pin-btn');
   if (quickSetupPinBtn) {
     quickSetupPinBtn.addEventListener('click', () => {
-      setActiveAdminTab('settings');
+      setActiveAdminTab('security');
       Sound.click();
       store.notify();
       setTimeout(() => {
@@ -4148,7 +4343,9 @@ export function attachParentPortalListeners() {
   // Story looks saved before the picture check existed are checked once (the Story Controls tab lists any to redraw).
   checkStoryLooksOnce();
   if (activeAdminTab === 'meals') bindMealPlannerTab();
-  if (activeAdminTab === 'settings') bindSettingsTab({ flashFeedback, savedLabel });
+  if (activeAdminTab === 'rex' || activeAdminTab === 'tasks' || activeAdminTab === 'security') {
+    bindSettingsTab({ flashFeedback, savedLabel });
+  }
   if (activeAdminTab === 'reports') bindWeeklyReportCard();
   if (activeAdminTab === 'screentime') bindTabletInternetCard();
 
@@ -4289,6 +4486,7 @@ export function attachParentPortalListeners() {
     pill.addEventListener('click', () => {
       selectedReportKidId = pill.getAttribute('data-report-kid');
       currentDevelopmentalReport = null;
+      reportRegenerationError = '';
       steeringDraftHeroId = null;
       steeringDraft = null;
       steeringSaveFeedback = '';
@@ -4304,44 +4502,55 @@ export function attachParentPortalListeners() {
     reportWeekSelect.addEventListener('change', (e) => {
       selectedReportWeekOffset = Number(e.target.value);
       currentDevelopmentalReport = null;
+      reportRegenerationError = '';
       Sound.click();
       store.notify();
     });
   }
 
   // 4-PILLAR AI DEVELOPMENTAL REPORTS: Regenerate with Gemini
+  const triggerReportRegeneration = async () => {
+    if (isLoadingReport) return;
+    isLoadingReport = true;
+    reportRegenerationError = '';
+    Sound.click();
+    store.notify();
+
+    try {
+      const state = store.getState();
+      const hero = selectedReportKidId === 'all' ? null : state.heroes.find(h => h.id === selectedReportKidId);
+      const reportPetId = String(hero?.activePetId || '1');
+      const report = await aiDevelopmentalReportService.getWeeklyReport({
+        state,
+        hero,
+        heroes: state.heroes,
+        completionLogs: state.taskCompletionLogs || [],
+        movementSessionHistory: state.movementSessionHistory || [],
+        pendingApprovals: state.pendingApprovals || [],
+        petStats: hero?.petStatsMap?.[reportPetId] || state.petStatsMap?.[reportPetId] || {},
+        weekOffset: selectedReportWeekOffset,
+        forceRefresh: true
+      });
+      currentDevelopmentalReport = report;
+      reportRegenerationError = '';
+      Sound.fanfare();
+    } catch (err) {
+      reportRegenerationError = err?.message || 'Could not regenerate the weekly report right now. Please try again.';
+      reportError(err, { service: 'ParentPortalView', op: 'regenerateWeeklyReport' });
+      Sound.hit();
+    } finally {
+      isLoadingReport = false;
+      store.notify();
+    }
+  };
+
   const reportRegenerateBtn = document.getElementById('report-regenerate-btn');
   if (reportRegenerateBtn) {
-    reportRegenerateBtn.addEventListener('click', async () => {
-      if (isLoadingReport) return;
-      isLoadingReport = true;
-      Sound.click();
-      store.notify();
-
-      try {
-        const state = store.getState();
-        const hero = selectedReportKidId === 'all' ? null : state.heroes.find(h => h.id === selectedReportKidId);
-        const reportPetId = String(hero?.activePetId || '1');
-        const report = await aiDevelopmentalReportService.getWeeklyReport({
-          state,
-          hero,
-          heroes: state.heroes,
-          completionLogs: state.taskCompletionLogs || [],
-          movementSessionHistory: state.movementSessionHistory || [],
-          pendingApprovals: state.pendingApprovals || [],
-          petStats: hero?.petStatsMap?.[reportPetId] || state.petStatsMap?.[reportPetId] || {},
-          weekOffset: selectedReportWeekOffset,
-          forceRefresh: true
-        });
-        currentDevelopmentalReport = report;
-        Sound.fanfare();
-      } catch (err) {
-        console.warn('Failed to regenerate report:', err);
-      } finally {
-        isLoadingReport = false;
-        store.notify();
-      }
-    });
+    reportRegenerateBtn.addEventListener('click', triggerReportRegeneration);
+  }
+  const reportRegenerateRetryBtn = document.getElementById('report-regenerate-retry-btn');
+  if (reportRegenerateRetryBtn) {
+    reportRegenerateRetryBtn.addEventListener('click', triggerReportRegeneration);
   }
 
   // 4-PILLAR AI DEVELOPMENTAL REPORTS: One-tap Add Recommended Reward to Hero Shop
@@ -5429,51 +5638,88 @@ export function attachParentPortalListeners() {
 
   // SYNC NOW (REAL-TIME DATA PULL & VERIFICATION)
   const syncNowBtn = document.getElementById('admin-sync-now-btn');
-  if (syncNowBtn) {
-    syncNowBtn.addEventListener('click', async () => {
-      if (syncNowResetTimer) {
-        clearTimeout(syncNowResetTimer);
-        syncNowResetTimer = null;
-      }
-      syncNowStatus = 'verifying';
-      syncNowBtn.disabled = true;
-      syncNowBtn.innerHTML = `
+  const syncNowRetryBtn = document.getElementById('admin-sync-now-retry-btn');
+  const runCloudSyncNow = async () => {
+    if (syncNowStatus === 'verifying') return;
+    if (syncNowResetTimer) {
+      clearTimeout(syncNowResetTimer);
+      syncNowResetTimer = null;
+    }
+    syncNowStatus = 'verifying';
+    syncNowError = '';
+    syncNowSuccessMessage = '';
+    const activeBtn = document.getElementById('admin-sync-now-btn') || syncNowBtn;
+    if (activeBtn) {
+      activeBtn.disabled = true;
+      activeBtn.innerHTML = `
         ${renderIcon('sync', { className: 'text-sm animate-spin' })}
         <span>Verifying...</span>
       `;
+    }
+    try {
       const res = await firestoreSync.syncNow({ force: true });
 
       if (res && res.verified) {
         syncNowStatus = 'verified';
+        syncNowError = '';
         Sound.fanfare();
         const householdLabel = res.code ? `${res.householdName || 'Household'} (${res.code})` : (res.householdName || 'Household');
         const kidCount = Array.isArray(res.kids) ? res.kids.length : Number(res.kidCount || 0);
         const kidsSummary = `${kidCount} ${kidCount === 1 ? 'kid' : 'kids'} synced`;
         const deviceCount = Number(res.deviceCount || 1);
         const deviceSummary = `${deviceCount} ${deviceCount === 1 ? 'device' : 'devices'} connected.`;
-        store.showNotice({
+        syncNowSuccessMessage = `${householdLabel} · ${kidsSummary} · ${deviceSummary}`;
+        store.showNotice?.({
           title: 'Cloud Sync Verified!',
-          message: `${householdLabel} · ${kidsSummary} · ${deviceSummary}`,
+          message: syncNowSuccessMessage,
           tone: 'success',
           icon: 'check_circle'
         });
+        syncNowResetTimer = setTimeout(() => {
+          syncNowStatus = 'idle';
+          syncNowResetTimer = null;
+          store.notify();
+        }, 3000);
       } else {
         syncNowStatus = 'error';
+        syncNowError = res?.error || res?.message || 'Local mode active.';
         Sound.hit();
-        store.showNotice({
+        store.showNotice?.({
           title: 'Cloud Sync Note',
-          message: res?.error || 'Local mode active.',
+          message: syncNowError,
           tone: 'warning',
           icon: 'shield'
         });
       }
-
-      syncNowResetTimer = setTimeout(() => {
-        syncNowStatus = 'idle';
-        syncNowResetTimer = null;
-        store.notify();
-      }, 3000);
-    });
+    } catch (err) {
+      syncNowStatus = 'error';
+      syncNowError = err?.message || 'Could not verify cloud sync right now. Please try again.';
+      reportError(err, { service: 'ParentPortalView', op: 'syncNow' });
+      Sound.hit();
+    } finally {
+      const btnAfter = document.getElementById('admin-sync-now-btn') || syncNowBtn;
+      if (btnAfter) {
+        btnAfter.disabled = false;
+        if (syncNowStatus === 'verified') {
+          btnAfter.innerHTML = `
+            ${renderIcon('check_circle', { className: 'text-sm text-primary' })}
+            <span>Verified In Sync!</span>
+          `;
+        } else {
+          btnAfter.innerHTML = `
+            ${renderIcon('sync', { className: 'text-sm' })}
+            <span>Sync Now</span>
+          `;
+        }
+      }
+      store.notify();
+    }
+  };
+  if (syncNowBtn) {
+    syncNowBtn.addEventListener('click', runCloudSyncNow);
+  }
+  if (syncNowRetryBtn) {
+    syncNowRetryBtn.addEventListener('click', runCloudSyncNow);
   }
 
   // LINK / DEVICE SYNC
@@ -5796,6 +6042,14 @@ export function attachParentPortalListeners() {
         store.notify();
       } catch (err) {
         const code = String(err?.code || '').toLowerCase();
+        if (!isAuthoritative) {
+          // Legacy households kept a local-only co-parent list before server discovery existed
+          // (anonymous/PIN-only parents are not Google parents server-side). Keep that working:
+          // fall back to the local list and the manual sync-code handoff instead of failing.
+          console.warn('[ParentPortal] server addParent unavailable for legacy household; saving locally:', code || 'unknown');
+          finishLocalFallback();
+          return;
+        }
         Sound.hit();
         addParentSubmitting = false;
         addParentError = (code === 'unavailable' || code === 'functions/unavailable')
@@ -5901,7 +6155,11 @@ export function attachParentPortalListeners() {
       const targetHeroes = selectedAnalyticsKidId === 'all'
         ? (state.heroes || [])
         : (state.heroes || []).filter((h) => h.id === selectedAnalyticsKidId);
+      const householdCode = typeof state.household?.syncCode === 'string' && state.household.syncCode.trim()
+        ? state.household.syncCode.trim().toUpperCase()
+        : undefined;
       const payload = {
+        ...(householdCode ? { householdCode } : {}),
         householdName: state.household?.name || 'The Hero Family',
         heroes: targetHeroes.map((h) => ({
           name: h.name,
@@ -6179,7 +6437,7 @@ export function attachParentPortalListeners() {
     });
   });
 
-  // REX COMPANION PARENTAL CONTROLS LISTENERS (Settings & Screen Time Bedtime Card)
+  // REX COMPANION PARENTAL CONTROLS LISTENERS (Screen Time Bedtime Card)
   if (activeAdminTab === 'screentime') {
     document.querySelectorAll('.companion-bedtime-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -6192,34 +6450,6 @@ export function attachParentPortalListeners() {
       });
     });
   }
-
-  // UNIFIED HOUSEHOLD BLOCKED TOPICS CHIP EDITOR (Safety & Screen Time -> Safety, Rex & Troubleshooting)
-  const addBlockedTopicFromInput = () => {
-    const input = document.getElementById('admin-restricted-topics-input') || document.getElementById('blocked-topics-input');
-    const raw = input?.value || '';
-    const parts = raw.split(',').map((t) => cleanTopic(t)).filter(Boolean);
-    if (!parts.length) return;
-    parts.forEach((topic) => store.addBlockedTopic(topic));
-    if (input) input.value = '';
-    Sound.click();
-    scheduleRexRulesSync();
-  };
-  document.getElementById('blocked-topics-add')?.addEventListener('click', addBlockedTopicFromInput);
-  (document.getElementById('admin-restricted-topics-input') || document.getElementById('blocked-topics-input'))?.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') {
-      e.preventDefault();
-      addBlockedTopicFromInput();
-    }
-  });
-  document.querySelectorAll('[data-remove-blocked-topic]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const topic = btn.getAttribute('data-remove-blocked-topic');
-      if (!topic) return;
-      store.removeBlockedTopic(topic);
-      Sound.click();
-      scheduleRexRulesSync();
-    });
-  });
 
 }
 

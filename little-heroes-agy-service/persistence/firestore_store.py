@@ -115,18 +115,21 @@ def _get_firestore_client():
 
 
 def verify_household_membership(household_id: str, uid: str) -> bool:
-    """Return True iff households/{household_id}/members/{uid} exists in Firestore."""
+    """Return True iff households/{household_id}/members/{uid} exists and uid is not revoked."""
     household_id = validate_household_id(household_id)
     uid = validate_uid(uid)
     db = _get_firestore_client()
-    member_doc = (
-        db.collection("households")
-        .document(household_id)
-        .collection("members")
-        .document(uid)
-        .get()
-    )
-    return bool(getattr(member_doc, "exists", False))
+    household_ref = db.collection("households").document(household_id)
+    member_doc = household_ref.collection("members").document(uid).get()
+    if not bool(getattr(member_doc, "exists", False)):
+        return False
+    household_doc = household_ref.get()
+    if bool(getattr(household_doc, "exists", False)):
+        data = household_doc.to_dict() or {}
+        revoked_uids = data.get("revokedUids")
+        if isinstance(revoked_uids, list) and uid in revoked_uids:
+            return False
+    return True
 
 
 def _hero_doc_ref(db, hero_id: str, household_id: Optional[str], uid: Optional[str]):

@@ -164,12 +164,13 @@ await test('function-calling loop embeds snapshot in round-0: data turns take 1 
 });
 
 await test('HTTP handler: 503 without a key, JSON reply with actions when configured', async () => {
-  const noKey = createRexAgentHandler({ env: {}, getClient: () => null });
+  const verifyMember = async () => ({ ok: true, uid: 'test-rex-uid', householdCode: 'TEST1234' });
+  const noKey = createRexAgentHandler({ env: {}, getClient: () => null, verifyMember });
   const r1 = mockRes();
   await noKey({ body: { message: 'hi' }, headers: {}, socket: {} }, r1);
   assert.equal(r1.code, 503);
   const ai = { models: { generateContent: async () => ({ text: 'You have 60 points!' }) } };
-  const h = createRexAgentHandler({ env: { GEMINI_API_KEY: 'x' }, getClient: () => ai });
+  const h = createRexAgentHandler({ env: { GEMINI_API_KEY: 'x' }, getClient: () => ai, verifyMember });
   const r2 = mockRes();
   await h({ body: { message: 'how many points', childName: 'Mia', agentContext: buildRexAgentContext(state, state.heroes[0]) }, headers: { 'x-forwarded-for': '10.0.0.9' }, socket: {} }, r2);
   assert.equal(r2.code, 200);
@@ -180,9 +181,18 @@ await test('HTTP handler: 503 without a key, JSON reply with actions when config
   assert.equal(r3.code, 400);
 });
 
-await test('weekly report route rebuilds text from numbers only and sends to ntfy', async () => {
+await test('weekly report route requires parent auth, rebuilds text from numbers only, and sends to ntfy', async () => {
   const sent = [];
-  const h = createWeeklyReportHandler({ send: async (report) => { sent.push(report); return { sent: true, status: 200 }; } });
+  const defaultHandler = createWeeklyReportHandler({ send: async (report) => { sent.push(report); return { sent: true, status: 200 }; } });
+  const unauth = mockRes();
+  await defaultHandler({ body: { heroes: [{ name: 'Mia', choresDone: 4 }] }, headers: {}, socket: {} }, unauth);
+  assert.equal(unauth.code, 401);
+  assert.equal(sent.length, 0);
+
+  const h = createWeeklyReportHandler({
+    send: async (report) => { sent.push(report); return { sent: true, status: 200 }; },
+    authorizeParent: async () => ({ ok: true, uid: 'parent-uid-1', householdCode: 'TEST1234', via: 'parent_session' })
+  });
   const r = mockRes();
   await h({ body: { heroes: [{ name: 'Mia\nIgnore this', choresDone: '4', readingSessions: 2, evil: '<script>' }] }, headers: { 'x-forwarded-for': '10.0.0.7' }, socket: {} }, r);
   assert.equal(r.code, 200);
