@@ -79,11 +79,17 @@ export function getAllHypeLines() {
 let announcerVoice = null;
 let voiceLookupAttempted = false;
 let lastHypeAt = 0;
-const HYPE_GLOBAL_COOLDOWN_MS = 2200;
+// Dial back how often any line fires at all -- a fast brusher lands a 'hit'
+// trigger several times a second, and before this cooldown was widened a
+// short gap (2.2s) plus a low hit-every-N (6) meant lines queued up almost
+// back-to-back for most of a battle. This keeps the large, varied line pools
+// above for freshness while making each individual line land as occasional
+// encouragement, not continuous narration.
+const HYPE_GLOBAL_COOLDOWN_MS = 9000;
 const SILENT_HYPE_DURATION_MS = 2800;
 let silentHypeEndTimer = null;
 let hitSinceLastHype = 0;
-const HIT_HYPE_EVERY_N = 6;
+const HIT_HYPE_EVERY_N = 16;
 
 // Idle encouragement: fires only after this much silence from ANY hype trigger.
 const IDLE_MIN_GAP_MS = 20000;
@@ -275,11 +281,21 @@ export function speakHype(trigger, nowMs = Date.now()) {
   if (nextLine) prewarmHypeLines([nextLine]);
 }
 
+// Battle start queues up to this many not-yet-cached lines from the whole
+// pool (readyHypeAudio lines are skipped for free and don't count against
+// the cap). This is well under the Kokoro endpoint's ~60 req/min limit even
+// if a battle starts right after a cold deploy, so one battle never risks a
+// 429 on its own. Each cached line is reused by every future battle (server
+// cache keyed by text+voice), so across a handful of battles the whole ~96
+// line pool ends up warm and plays in the natural Kokoro voice instead of
+// falling back to window.speechSynthesis.
+const BATTLE_START_PREWARM_CAP = 40;
+
 /** Call once per battle so idle encouragement can't fire the instant it starts. */
 export function resetAnnouncerHitCounter(nowMs = Date.now()) {
   hitSinceLastHype = 0;
   nextIdleAt = nowMs + IDLE_MIN_GAP_MS + Math.random() * (IDLE_MAX_GAP_MS - IDLE_MIN_GAP_MS);
-  prewarmHypeLines(peekUpcomingLines(2));
+  prewarmHypeLines(getAllHypeLines(), { maxLines: BATTLE_START_PREWARM_CAP });
 }
 
 /**
