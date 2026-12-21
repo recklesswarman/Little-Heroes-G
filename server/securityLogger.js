@@ -1,6 +1,7 @@
 // Unified structured JSON security logger for the Express server boundary.
 // Never logs raw PINs, bearer tokens, secrets, or full request bodies.
 import { createHash } from 'node:crypto';
+import { ignoreExpectedError } from './logger.js';
 
 const SENSITIVE_KEY_PATTERN = /(^|[_-])(pin|newpin|pinhash|pinsalt|token|secret|password|authorization|cookie|signature|apikey|api_key|hash|salt)($|[_-])/i;
 const MAX_STRING_LEN = 160;
@@ -113,8 +114,8 @@ export function logSecurityEvent(
 
   try {
     writer(JSON.stringify(entry));
-  } catch {
-    // Best-effort: logging must never disrupt request handling.
+  } catch (err) {
+    ignoreExpectedError('best-effort security log writer must never disrupt request handling', err);
   }
   return entry;
 }

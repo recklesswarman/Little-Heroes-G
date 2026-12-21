@@ -108,7 +108,7 @@ await test('screen-only CSS loads with its screen chunk (styled on first render)
     assert.ok(readFileSync(`src/styles/${css}.css`, 'utf8').includes(selector), `${selector} lives in ${css}.css`);
     assert.ok(!shellCss.includes(selector), `${selector} is no longer in the app shell CSS`);
   }
-  assert.ok(registry.includes('loadStyles().catch(() => {})'), 'a stylesheet that fails to load never blocks the screen');
+  assert.match(registry, /loadStyles\(\)\.catch\(/, 'a stylesheet that fails to load never blocks the screen');
 });
 
 await test('the fridge route names live outside the fridge screen (still re-exported for old imports)', async () => {

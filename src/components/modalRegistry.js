@@ -17,7 +17,12 @@ export { renderLiveRexShellPlaceholder };
 // never blocks the modal. Plain Node tests have !import.meta.env and skip raw .css imports.
 function withModalStyles(loadModalMod, loadStyles) {
   if (!import.meta.env) return loadModalMod();
-  return Promise.all([loadModalMod(), loadStyles().catch(() => {})]).then(([mod]) => mod);
+  return Promise.all([
+    loadModalMod(),
+    loadStyles().catch((err) => {
+      reportError(err, { service: 'modalRegistry', op: 'loadModalStyles' });
+    })
+  ]).then(([mod]) => mod);
 }
 
 const LOADERS = {

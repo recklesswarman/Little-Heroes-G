@@ -17,6 +17,7 @@ import { renderIcon } from '../utils/icon.js';
 import { announceStatus, buildLabelInName, renderDecorativeIcon } from '../utils/ariaControls.js';
 import { renderDockedCompanion } from '../components/liveRexShell.js';
 import { getGoldPointsDisplay } from '../components/TopHeader.js';
+import { reportError } from '../services/telemetryService.js';
 
 function renderDashboardNextLearningQuest(hero) {
   if (!hero) return '';
@@ -1167,7 +1168,9 @@ export function attachDashboardListeners() {
   // Load petGearStudio on demand after auth settles when the active hero has equipped pet gear
   // so chore completion multipliers in getActivePetGearBuffs() stay accurate without delaying cold start.
   if (dashState.isAuthReady && hasEquippedPetGear(dashState, dashState.selectedHero)) {
-    ensureCatalog('petGearStudio').catch(() => {});
+    ensureCatalog('petGearStudio').catch((err) => {
+      reportError(err, { service: 'DashboardView', op: 'ensurePetGearStudioCatalog' });
+    });
   }
 
   if (isEasy && lastSpokenHeroId !== currentHeroId) {
@@ -1222,7 +1225,9 @@ export function attachDashboardListeners() {
           return dashboardExploreMoreOpen;
         }
       }))
-      .catch(() => {});
+      .catch((err) => {
+        reportError(err, { service: 'dashboard', op: 'hydrateJourneyCoordinator' });
+      });
   }
 
   // ── Compact Next Learning Quest Card (lazy-hydrate catalogs on first load if needed) ─
@@ -1254,7 +1259,7 @@ export function attachDashboardListeners() {
           bindDashboardNextQuestBtn();
         }
       })
-      .catch(() => {});
+      .catch((err) => reportError(err, { service: 'DashboardView', op: 'loadNextLearningQuest' }));
   }
 
   // ── Proactive AGY Companion Check-In Nudge (session-cached per hero, deferred) ─
