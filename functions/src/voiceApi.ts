@@ -296,9 +296,9 @@ export function createVoiceApiApp(deps: VoiceApiDeps = {}) {
   const app = express();
   // req.ip (and so every rate-limit key) comes from X-Forwarded-For only through the
   // configured number of trusted proxy hops (TRUST_PROXY_HOPS; 1 on Cloud Functions).
+  const env = deps.env || process.env;
   const trustProxyHops = resolveTrustProxyHops(env);
   app.set("trust proxy", trustProxyHops > 0 ? trustProxyHops : false);
-  const env = deps.env || process.env;
   const allowedOrigins = getAllowedOrigins(env);
 
   app.use(createRequestLoggingMiddleware());
