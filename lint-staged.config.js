@@ -10,8 +10,27 @@ const SUBPACKAGE_PREFIXES = [
   '.agents/',
 ];
 
+const ROOT_HTML_FILES = new Set(['index.html', 'voice-lab.html']);
+const AGY_SERVICE_PREFIX = 'little-heroes-agy-service/';
+const AGY_PYPROJECT = 'little-heroes-agy-service/pyproject.toml';
+const AGY_DEV_INSTALL_CMD =
+  'python -m pip install -r little-heroes-agy-service/requirements-dev.txt';
+
 function quoteArg(arg) {
   return JSON.stringify(arg);
+}
+
+function toRepoRelative(file) {
+  return path.relative(process.cwd(), file).replace(/\\/g, '/');
+}
+
+function hasPrefix(stagedFiles, prefix) {
+  return stagedFiles.some((file) => toRepoRelative(file).startsWith(prefix));
+}
+
+function hasBinary(command) {
+  const probe = spawnSync(command, ['--version'], { stdio: 'ignore' });
+  return !probe.error && probe.status === 0;
 }
 
 function requireSubpackageModules(pkgDir) {
@@ -27,8 +46,7 @@ function requireSubpackageModules(pkgDir) {
 }
 
 function requirePython3() {
-  const probe = spawnSync('python3', ['--version'], { stdio: 'ignore' });
-  if (probe.error || probe.status !== 0) {
+  if (!hasBinary('python3')) {
     const message =
       'ERROR: python3 is not installed or not on PATH. ' +
       'Install Python 3.12 (see AGENTS.md) and ensure python3 is on PATH ' +
@@ -41,43 +59,101 @@ function requirePython3() {
 export default {
   '*.{js,mjs,cjs}': (stagedFiles) => {
     const rootFiles = stagedFiles.filter((file) => {
-      const rel = path.relative(process.cwd(), file).replace(/\\/g, '/');
+      const rel = toRepoRelative(file);
       return !SUBPACKAGE_PREFIXES.some((prefix) => rel.startsWith(prefix));
     });
-    return rootFiles.map((file) => `node --check ${quoteArg(file)}`);
+    if (rootFiles.length === 0) return [];
+    return [
+      ...rootFiles.map((file) => `node --check ${quoteArg(file)}`),
+      'node scripts/check_silent_catches.mjs',
+      'node scripts/check_reduced_motion.mjs',
+      'node scripts/check_tailwind_sources.mjs',
+      'node scripts/check_file_inputs.mjs',
+    ];
+  },
+  'src/styles/**/*.css': () => ['node scripts/check_tailwind_sources.mjs'],
+  '{index,voice-lab}.html': (stagedFiles) => {
+    const rootHtml = stagedFiles.filter((file) =>
+      ROOT_HTML_FILES.has(toRepoRelative(file))
+    );
+    if (rootHtml.length === 0) return [];
+    return ['node scripts/check_file_inputs.mjs'];
   },
   '.github/workflows/*.{yml,yaml}': () => [
     'node scripts/verify-workflow-action-pins.mjs',
   ],
+  '.github/actions/**/*.{yml,yaml}': () => [
+    'node scripts/verify-workflow-action-pins.mjs',
+  ],
   '*.py': (stagedFiles) => {
     const pyFiles = stagedFiles.filter((file) => {
-      const rel = path.relative(process.cwd(), file).replace(/\\/g, '/');
+      const rel = toRepoRelative(file);
       return !rel.startsWith('.agents/');
     });
     if (pyFiles.length === 0) return [];
     const missing = requirePython3();
     if (missing) return [missing];
-    return pyFiles.map((file) => `python3 -m py_compile ${quoteArg(file)}`);
+
+    const cmds = pyFiles.map((file) => `python3 -m py_compile ${quoteArg(file)}`);
+
+    const hasAgyFiles = hasPrefix(pyFiles, AGY_SERVICE_PREFIX);
+    if (!hasAgyFiles) return cmds;
+
+    const missingTools = [];
+    if (hasBinary('ruff')) {
+      cmds.push(
+        `ruff check --config ${AGY_PYPROJECT} little-heroes-agy-service`,
+        `ruff format --config ${AGY_PYPROJECT} --check little-heroes-agy-service`
+      );
+    } else {
+      missingTools.push('ruff');
+    }
+
+    if (hasBinary('mypy')) {
+      cmds.push(
+        `mypy --config-file ${AGY_PYPROJECT} little-heroes-agy-service`
+      );
+    } else {
+      missingTools.push('mypy');
+    }
+
+    if (missingTools.length > 0) {
+      console.warn(
+        `WARNING: ${missingTools.join(' and ')} not found on PATH; skipping AGY Python ${missingTools.join('/')} check(s) (py_compile still enforced). ` +
+          `Install locally with: ${AGY_DEV_INSTALL_CMD}`
+      );
+    }
+
+    return cmds;
   },
-  'functions/**/*.{js,ts}': () => {
+  'functions/**/*.{js,ts}': (stagedFiles = []) => {
     const missing = requireSubpackageModules('functions');
     if (missing) return [missing];
-    return [
+    const cmds = [
       'npm --prefix functions run lint',
       'npm --prefix functions run typecheck',
     ];
+    if (hasPrefix(stagedFiles, 'functions/src/')) {
+      cmds.push('node scripts/check_silent_catches.mjs');
+    }
+    return cmds;
   },
-  'functions-ledger/**/*.{js,ts}': () => {
+  'functions-ledger/**/*.{js,ts}': (stagedFiles = []) => {
     const missing = requireSubpackageModules('functions-ledger');
     if (missing) return [missing];
-    return [
+    const cmds = [
       'npm --prefix functions-ledger run lint',
       'npm --prefix functions-ledger run typecheck',
     ];
+    if (hasPrefix(stagedFiles, 'functions-ledger/src/')) {
+      cmds.push('node scripts/check_silent_catches.mjs');
+    }
+    return cmds;
   },
   'cloudflare-worker/**/*': () => [
     'node scratch/verify_worker_hardening.mjs',
     'node scratch/verify_worker_contract.mjs',
     'node scratch/verify_cloudflare_worker_origin.mjs',
+    'node scripts/check_silent_catches.mjs',
   ],
 };
