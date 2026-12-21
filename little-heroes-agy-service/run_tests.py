@@ -36,24 +36,31 @@ def discover_test_files(service_dir: Path = SERVICE_DIR) -> list[Path]:
     return sorted(discovered, key=lambda p: p.as_posix())
 
 
+def _write_line(message: str, *, error: bool = False, flush: bool = False) -> None:
+    stream = sys.stderr if error else sys.stdout
+    stream.write(f"{message}\n")
+    if flush:
+        stream.flush()
+
+
 def run_test_suite(service_dir: Path = SERVICE_DIR) -> int:
     """Discover and execute every AGY test module in an isolated pytest subprocess."""
     test_files = discover_test_files(service_dir)
     if not test_files:
-        print(
+        _write_line(
             f"ERROR: No test_*.py files discovered in {service_dir} or {service_dir / 'tests'}.",
-            file=sys.stderr,
+            error=True,
         )
         return 1
 
-    print(f"Discovered {len(test_files)} AGY test modules:")
+    _write_line(f"Discovered {len(test_files)} AGY test modules:")
     for rel_path in test_files:
-        print(f"  - {rel_path.as_posix()}")
+        _write_line(f"  - {rel_path.as_posix()}")
 
     failed: list[str] = []
     for rel_path in test_files:
         rel_str = rel_path.as_posix()
-        print(f"\n=== Running {rel_str} ===", flush=True)
+        _write_line(f"\n=== Running {rel_str} ===", flush=True)
         result = subprocess.run(
             [sys.executable, "-m", "pytest", "-v", rel_str],
             cwd=service_dir,
@@ -63,9 +70,9 @@ def run_test_suite(service_dir: Path = SERVICE_DIR) -> int:
             failed.append(rel_str)
 
     passed_count = len(test_files) - len(failed)
-    print(f"\nAGY test summary: {passed_count}/{len(test_files)} modules passed.")
+    _write_line(f"\nAGY test summary: {passed_count}/{len(test_files)} modules passed.")
     if failed:
-        print(f"Failed modules: {', '.join(failed)}", file=sys.stderr)
+        _write_line(f"Failed modules: {', '.join(failed)}", error=True)
         return 1
     return 0
 
