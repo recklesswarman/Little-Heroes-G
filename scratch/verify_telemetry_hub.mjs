@@ -20,11 +20,15 @@
 
 import './setup_mock_env.js';
 import assert from 'node:assert/strict';
+import express from 'express';
+import http from 'node:http';
 import {
   createStreamTelemetryService,
   ALLOWED_TELEMETRY_STREAMS,
+  MAX_SINGLE_QUOTA_DELTA,
   TELEMETRY_COLLECTION
 } from '../server/streamTelemetryService.js';
+import { createApiCors } from '../server/corsPolicy.js';
 import { buildNtfyRequest, NTFY_EVENT_KINDS } from '../src/services/ntfyEvents.js';
 import { buildNtfyRequest as serverBuildNtfyRequest } from '../server/ntfyService.js';
 import { createStreamLifecycleMonitor, streamLifecycleMonitor } from '../src/services/streamLifecycleMonitor.js';
@@ -89,6 +93,13 @@ function createFakeFirestore() {
     const key = `${col}/${id}`;
     return {
       key,
+      collection(subCol) {
+        return {
+          doc(subId) {
+            return makeDocRef(`${key}/${subCol}`, subId);
+          }
+        };
+      },
       async get() {
         const val = store.get(key);
         return {
@@ -138,6 +149,19 @@ function createFakeFirestore() {
   return { db, FieldValue: FakeFieldValue };
 }
 
+async function seedHouseholdMember(db, householdCode, uid, { revoked = false } = {}) {
+  await db.collection('households').doc(householdCode).set(
+    revoked ? { revokedUids: [uid] } : { revokedUids: [] },
+    { merge: true }
+  );
+  await db.collection('households').doc(householdCode).collection('members').doc(uid).set({
+    uid,
+    role: 'member'
+  });
+}
+
+const TEST_HOUSEHOLD = 'HERO-TEST1234';
+
 console.log('🧪 Running Firestore Telemetry Hub, Dynamic Health & Budget Tests...\n');
 
 // -----------------------------------------------------------------------------
@@ -145,6 +169,7 @@ console.log('🧪 Running Firestore Telemetry Hub, Dynamic Health & Budget Tests
 // -----------------------------------------------------------------------------
 await test('two concurrent instances and a restarted instance share ops_telemetry counts, WS deltas, and atomic cooldown leases', async () => {
   const { db, FieldValue } = createFakeFirestore();
+  await seedHouseholdMember(db, TEST_HOUSEHOLD, 'u1');
   let virtualNow = Date.UTC(2026, 11, 12, 18, 0, 0);
   const ntfyCalls = [];
   const wsA = { available: true, activeConnections: 1, totalConnections: 4, totalClosed: 3, totalMessagesIn: 10, totalMessagesOut: 12 };
@@ -172,11 +197,11 @@ await test('two concurrent instances and a restarted instance share ops_telemetr
   const resB = mockRes();
   await Promise.all([
     instanceA.handleIngest({
-      headers: { authorization: 'Bearer valid-token' },
+      headers: { authorization: 'Bearer valid-token', 'x-household-code': TEST_HOUSEHOLD },
       body: { events: [{ type: 'sync_churn_detected', severity: 'high', stream: 'household', count: 12, windowMs: 10000 }] }
     }, resA),
     instanceB.handleIngest({
-      headers: { authorization: 'Bearer valid-token' },
+      headers: { authorization: 'Bearer valid-token', 'x-household-code': TEST_HOUSEHOLD },
       body: { events: [{ type: 'sync_churn_detected', severity: 'high', stream: 'household', count: 14, windowMs: 10000 }] }
     }, resB)
   ]);
@@ -205,7 +230,7 @@ await test('two concurrent instances and a restarted instance share ops_telemetr
 
   // Another event on restarted instance C within cooldown is still suppressed
   await instanceC.handleIngest({
-    headers: { authorization: 'Bearer valid-token' },
+    headers: { authorization: 'Bearer valid-token', 'x-household-code': TEST_HOUSEHOLD },
     body: { events: [{ type: 'sync_churn_detected', severity: 'high', stream: 'household', count: 15, windowMs: 10000 }] }
   }, mockRes());
   assert.equal(ntfyCalls.length, 1, 'restarted instance respects persisted cooldown lease');
@@ -221,6 +246,7 @@ await test('two concurrent instances and a restarted instance share ops_telemetr
 // -----------------------------------------------------------------------------
 await test('GET /api/health/streams returns 503 on WS unavailable or active storm, recovers after window, and gates diagnostics', async () => {
   const { db, FieldValue } = createFakeFirestore();
+  await seedHouseholdMember(db, TEST_HOUSEHOLD, 'u1');
   let virtualNow = Date.UTC(2026, 11, 12, 19, 0, 0);
   let wsAvailable = true;
 
@@ -273,7 +299,7 @@ await test('GET /api/health/streams returns 503 on WS unavailable or active stor
 
   // Trigger active storm exceeding degradedChurnThreshold (2)
   await svc.handleIngest({
-    headers: { authorization: 'Bearer tok' },
+    headers: { authorization: 'Bearer tok', 'x-household-code': TEST_HOUSEHOLD },
     body: {
       events: [
         { type: 'sync_churn_detected', severity: 'high', stream: 'wallets', count: 12, windowMs: 10000 },
@@ -303,14 +329,17 @@ await test('GET /api/health/streams returns 503 on WS unavailable or active stor
 // -----------------------------------------------------------------------------
 // 3. POST /api/telemetry/streams auth (401) and stream allowlist (400)
 // -----------------------------------------------------------------------------
-await test('POST /api/telemetry/streams enforces Firebase ID token auth (401) and stream allowlist (400)', async () => {
+await test('POST /api/telemetry/streams enforces Firebase ID token auth (401), household membership (403), and stream allowlist (400)', async () => {
+  const { db, FieldValue } = createFakeFirestore();
+  await seedHouseholdMember(db, TEST_HOUSEHOLD, 'uid-123');
   let ntfySent = 0;
   const svc = createStreamTelemetryService({
     getWsStats: () => ({ available: true }),
     sendNtfyImpl: async () => { ntfySent += 1; },
     getNtfyConfigImpl: () => ({ enabled: true }),
-    getAdminDbImpl: async () => null,
+    getAdminDbImpl: async () => db,
     verifyIdTokenImpl: async (tok) => (tok === 'good-firebase-id-token' ? { uid: 'uid-123' } : null),
+    fieldValueImpl: FieldValue,
     logger: { warn() {} },
     autoStartFlushTimer: false
   });
@@ -318,7 +347,7 @@ await test('POST /api/telemetry/streams enforces Firebase ID token auth (401) an
   // Missing Authorization header -> 401
   const noAuthRes = mockRes();
   await svc.handleIngest({
-    headers: {},
+    headers: { 'x-household-code': TEST_HOUSEHOLD },
     body: { events: [{ type: 'stream_stuck', stream: 'household' }] }
   }, noAuthRes);
   assert.equal(noAuthRes.statusCode, 401);
@@ -327,7 +356,7 @@ await test('POST /api/telemetry/streams enforces Firebase ID token auth (401) an
   // Invalid token -> 401
   const badAuthRes = mockRes();
   await svc.handleIngest({
-    headers: { authorization: 'Bearer forged-token' },
+    headers: { authorization: 'Bearer forged-token', 'x-household-code': TEST_HOUSEHOLD },
     body: { events: [{ type: 'stream_stuck', stream: 'household' }] }
   }, badAuthRes);
   assert.equal(badAuthRes.statusCode, 401);
@@ -336,7 +365,7 @@ await test('POST /api/telemetry/streams enforces Firebase ID token auth (401) an
   // Valid token + non-allowlisted stream -> 400, zero mutations
   const badStreamRes = mockRes();
   await svc.handleIngest({
-    headers: { authorization: 'Bearer good-firebase-id-token' },
+    headers: { authorization: 'Bearer good-firebase-id-token', 'x-household-code': TEST_HOUSEHOLD },
     body: {
       events: [
         { type: 'stream_stuck', stream: 'household' },
@@ -364,11 +393,13 @@ await test('client flushTelemetry preserves batches on fetch error & HTML respon
   let mode = 'network_error';
   const delivered = [];
   const seenAuthHeaders = [];
+  const seenHouseholdHeaders = [];
 
   const monitor = createStreamLifecycleMonitor({
     now: () => virtualNow,
     autoBindBrowserEvents: false,
     getAuthToken: async () => 'client-id-token-xyz',
+    getHouseholdCode: () => TEST_HOUSEHOLD,
     config: {
       maxBatchSize: 2,
       flushDebounceMs: 60_000,
@@ -377,6 +408,7 @@ await test('client flushTelemetry preserves batches on fetch error & HTML respon
     },
     fetchImpl: async (_url, init) => {
       seenAuthHeaders.push(init?.headers?.Authorization || '');
+      seenHouseholdHeaders.push(init?.headers?.['X-Household-Code'] || '');
       if (mode === 'network_error') {
         throw new Error('offline');
       }
@@ -398,6 +430,7 @@ await test('client flushTelemetry preserves batches on fetch error & HTML respon
   assert.equal(r1.backoffMs, 1000);
   assert.equal(monitor.getPendingQueue().length, 2, 'events must remain in pendingQueue after network error');
   assert.equal(seenAuthHeaders[0], 'Bearer client-id-token-xyz', 'Authorization header must be sent');
+  assert.equal(seenHouseholdHeaders[0], TEST_HOUSEHOLD, 'X-Household-Code header must be sent');
 
   // Attempt 2 before backoff expires -> skipped cleanly
   const rSkip = await monitor.flushTelemetry();
@@ -445,6 +478,7 @@ await test('read/write quota deltas aggregate per UTC day and emit one deduplica
   assert.ok(!sampleNtfy.init.body.includes('HERO-SECRET'), 'quota warning must never include household codes or names');
 
   const { db, FieldValue } = createFakeFirestore();
+  await seedHouseholdMember(db, TEST_HOUSEHOLD, 'u1');
   let virtualNow = Date.UTC(2026, 11, 12, 14, 0, 0);
   const ntfyCalls = [];
 
@@ -465,7 +499,7 @@ await test('read/write quota deltas aggregate per UTC day and emit one deduplica
 
   // Submit 600 writes (60%) -> no alert yet
   await svc.handleIngest({
-    headers: { authorization: 'Bearer tok' },
+    headers: { authorization: 'Bearer tok', 'x-household-code': TEST_HOUSEHOLD },
     body: { events: [{ type: 'firestore_quota_delta', stream: 'firestore_quota', reads: 100, writes: 600 }] }
   }, mockRes());
   await svc.flush();
@@ -473,7 +507,7 @@ await test('read/write quota deltas aggregate per UTC day and emit one deduplica
 
   // Submit 120 more writes (72% total) -> triggers one 70% warning
   await svc.handleIngest({
-    headers: { authorization: 'Bearer tok' },
+    headers: { authorization: 'Bearer tok', 'x-household-code': TEST_HOUSEHOLD },
     body: { events: [{ type: 'firestore_quota_delta', stream: 'firestore_quota', reads: 50, writes: 120 }] }
   }, mockRes());
   await svc.flush();
@@ -484,7 +518,7 @@ await test('read/write quota deltas aggregate per UTC day and emit one deduplica
 
   // Submit 30 more writes (75% total) -> still deduplicated, no second 70% alert
   await svc.handleIngest({
-    headers: { authorization: 'Bearer tok' },
+    headers: { authorization: 'Bearer tok', 'x-household-code': TEST_HOUSEHOLD },
     body: { events: [{ type: 'firestore_quota_delta', stream: 'firestore_quota', reads: 0, writes: 30 }] }
   }, mockRes());
   await svc.flush();
@@ -492,7 +526,7 @@ await test('read/write quota deltas aggregate per UTC day and emit one deduplica
 
   // Submit 150 more writes (90% total) -> triggers one 85% warning
   await svc.handleIngest({
-    headers: { authorization: 'Bearer tok' },
+    headers: { authorization: 'Bearer tok', 'x-household-code': TEST_HOUSEHOLD },
     body: { events: [{ type: 'firestore_quota_delta', stream: 'firestore_quota', reads: 0, writes: 150 }] }
   }, mockRes());
   await svc.flush();
@@ -523,15 +557,40 @@ await test('read/write quota deltas aggregate per UTC day and emit one deduplica
 });
 
 // -----------------------------------------------------------------------------
-// 6. Clean in-memory fallback when getAdminDb returns null
+// 6. Clean in-memory persistence fallback (App Hosting NETGUARD_ADMIN_AUTH=1) & fail-closed 503
 // -----------------------------------------------------------------------------
-await test('falls back cleanly to in-memory state when getAdminDb returns null', async () => {
+await test('fails closed with 503 when Admin Firestore is unavailable, and falls back to in-memory persistence when membership DB is configured separately', async () => {
   const ntfyCalls = [];
+  const unavailableSvc = createStreamTelemetryService({
+    getWsStats: () => ({ available: true, activeConnections: 1 }),
+    sendNtfyImpl: async (kind, data) => { ntfyCalls.push({ kind, data }); return { sent: true, status: 200 }; },
+    getNtfyConfigImpl: () => ({ enabled: true, url: 'http://127.0.0.1:8090', topic: 'little-heroes', token: '' }),
+    getAdminDbImpl: async () => null,
+    verifyIdTokenImpl: async () => ({ uid: 'u1', firebase: { sign_in_provider: 'anonymous' } }),
+    dailyReadLimit: 100,
+    dailyWriteLimit: 100,
+    logger: { warn() {} },
+    autoStartFlushTimer: false
+  });
+
+  const failClosedRes = mockRes();
+  await unavailableSvc.handleIngest({
+    headers: { authorization: 'Bearer tok', 'x-household-code': TEST_HOUSEHOLD },
+    body: { events: [{ type: 'firestore_quota_delta', stream: 'firestore_quota', reads: 75, writes: 0 }] }
+  }, failClosedRes);
+  assert.equal(failClosedRes.statusCode, 503, 'handleIngest must fail closed with 503 when Admin Firestore is unavailable');
+  assert.equal(ntfyCalls.length, 0, 'fail-closed 503 must not trigger alerts');
+  unavailableSvc.stop();
+
+  // When persistence DB is null (e.g. App Hosting REST reader) but membership DB is available (NETGUARD_ADMIN_AUTH=1)
+  const { db: memberDb } = createFakeFirestore();
+  await seedHouseholdMember(memberDb, TEST_HOUSEHOLD, 'u1');
   const svc = createStreamTelemetryService({
     getWsStats: () => ({ available: true, activeConnections: 1 }),
     sendNtfyImpl: async (kind, data) => { ntfyCalls.push({ kind, data }); return { sent: true, status: 200 }; },
     getNtfyConfigImpl: () => ({ enabled: true, url: 'http://127.0.0.1:8090', topic: 'little-heroes', token: '' }),
     getAdminDbImpl: async () => null,
+    getMemberCheckAdminDbImpl: async () => memberDb,
     verifyIdTokenImpl: async () => ({ uid: 'u1' }),
     dailyReadLimit: 100,
     dailyWriteLimit: 100,
@@ -539,10 +598,12 @@ await test('falls back cleanly to in-memory state when getAdminDb returns null',
     autoStartFlushTimer: false
   });
 
+  const okRes = mockRes();
   await svc.handleIngest({
-    headers: { authorization: 'Bearer tok' },
+    headers: { authorization: 'Bearer tok', 'x-household-code': TEST_HOUSEHOLD },
     body: { events: [{ type: 'firestore_quota_delta', stream: 'firestore_quota', reads: 75, writes: 0 }] }
-  }, mockRes());
+  }, okRes);
+  assert.equal(okRes.statusCode, 202);
 
   const flushRes = await svc.flush();
   assert.equal(flushRes.persistence, 'memory');
@@ -554,6 +615,269 @@ await test('falls back cleanly to in-memory state when getAdminDb returns null',
   assert.equal(health.quota.reads, 75);
   assert.equal(health.quota.status, 'warning');
   svc.stop();
+});
+
+// -----------------------------------------------------------------------------
+// 7. Household membership authorization: reject anonymous unassociated callers,
+//    revoked members, and retired shared codes; allow joined anonymous tablets
+// -----------------------------------------------------------------------------
+await test('Express POST /api/telemetry/streams rejects unassociated anonymous callers (403) with zero writes/alerts while allowing joined anonymous tablets (202)', async () => {
+  const { db, FieldValue } = createFakeFirestore();
+  await seedHouseholdMember(db, TEST_HOUSEHOLD, 'anon-joined-tablet');
+  await seedHouseholdMember(db, TEST_HOUSEHOLD, 'revoked-device', { revoked: true });
+  await seedHouseholdMember(db, 'HERO-8842', 'retired-code-user');
+
+  const ntfyCalls = [];
+  const svc = createStreamTelemetryService({
+    getWsStats: () => ({ available: true, activeConnections: 1 }),
+    sendNtfyImpl: async (kind, data) => { ntfyCalls.push({ kind, data }); return { sent: true, status: 200 }; },
+    getNtfyConfigImpl: () => ({ enabled: true, url: 'http://127.0.0.1:8090', topic: 'little-heroes', token: '' }),
+    getAdminDbImpl: async () => db,
+    verifyIdTokenImpl: async (tok) => {
+      if (tok === 'anon-canary-token') return { uid: 'anon-canary-user', firebase: { sign_in_provider: 'anonymous' } };
+      if (tok === 'joined-tablet-token') return { uid: 'anon-joined-tablet', firebase: { sign_in_provider: 'anonymous' } };
+      if (tok === 'revoked-token') return { uid: 'revoked-device', firebase: { sign_in_provider: 'anonymous' } };
+      if (tok === 'retired-token') return { uid: 'retired-code-user', firebase: { sign_in_provider: 'anonymous' } };
+      return null;
+    },
+    fieldValueImpl: FieldValue,
+    logger: { warn() {} },
+    autoStartFlushTimer: false
+  });
+
+  const app = express();
+  app.use(express.json());
+  app.post('/api/telemetry/streams', svc.handleIngest);
+  app.get('/api/health/streams', svc.handleHealth);
+
+  const server = http.createServer(app);
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  const baseUrl = `http://127.0.0.1:${port}`;
+
+  try {
+    const stormBody = JSON.stringify({
+      events: [
+        { type: 'sync_churn_detected', stream: 'household' },
+        { type: 'sync_churn_detected', stream: 'household' },
+        { type: 'sync_churn_detected', stream: 'household' }
+      ]
+    });
+
+    // 1. Unassociated anonymous token with no household code -> 403
+    const rNoCode = await fetch(`${baseUrl}/api/telemetry/streams`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer anon-canary-token' },
+      body: stormBody
+    });
+    assert.equal(rNoCode.status, 403, 'unassociated anonymous token without household code must get 403');
+
+    // 2. Unassociated anonymous token guessing a real household code -> 403
+    const rOutsider = await fetch(`${baseUrl}/api/telemetry/streams`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: 'Bearer anon-canary-token',
+        'X-Household-Code': TEST_HOUSEHOLD
+      },
+      body: stormBody
+    });
+    assert.equal(rOutsider.status, 403, 'non-member anonymous token must get 403');
+
+    // 3. Revoked household member -> 403
+    const rRevoked = await fetch(`${baseUrl}/api/telemetry/streams`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: 'Bearer revoked-token',
+        'X-Household-Code': TEST_HOUSEHOLD
+      },
+      body: stormBody
+    });
+    assert.equal(rRevoked.status, 403, 'revoked member must get 403');
+
+    // 4. Retired shared code HERO-8842 -> 403
+    const rRetired = await fetch(`${baseUrl}/api/telemetry/streams`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: 'Bearer retired-token',
+        'X-Household-Code': 'HERO-8842'
+      },
+      body: stormBody
+    });
+    assert.equal(rRetired.status, 403, 'retired shared household code must get 403');
+
+    // Zero Firestore ops_telemetry writes, zero ntfy alerts, GET /api/health/streams stays 200
+    assert.equal(db._dump().has(`${TELEMETRY_COLLECTION}/stream_summary`), false, 'rejected callers must not write ops_telemetry');
+    assert.equal(ntfyCalls.length, 0, 'rejected callers must not trigger ntfy alerts');
+    const healthBefore = await fetch(`${baseUrl}/api/health/streams`);
+    assert.equal(healthBefore.status, 200, 'GET /api/health/streams must remain HTTP 200 after rejected calls');
+
+    // 5. Verified joined anonymous tablet -> 202
+    const rJoined = await fetch(`${baseUrl}/api/telemetry/streams`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: 'Bearer joined-tablet-token',
+        'X-Household-Code': TEST_HOUSEHOLD
+      },
+      body: JSON.stringify({
+        events: [{ type: 'ws_error', stream: 'gemini_live_ws', errorCode: 'timeout' }]
+      })
+    });
+    assert.equal(rJoined.status, 202, 'verified joined anonymous tablet must receive HTTP 202');
+    const joinedBody = await rJoined.json();
+    assert.equal(joinedBody.ok, true);
+    assert.equal(joinedBody.accepted, 1);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    svc.stop();
+  }
+});
+
+// -----------------------------------------------------------------------------
+// 8. Per-UID rate limit (429), lowered MAX_SINGLE_QUOTA_DELTA, and per-UID quota/storm caps
+// -----------------------------------------------------------------------------
+await test('enforces per-UID request rate limit (429), lowered MAX_SINGLE_QUOTA_DELTA, and per-UID quota/storm caps', async () => {
+  assert.ok(MAX_SINGLE_QUOTA_DELTA <= 2_000, `MAX_SINGLE_QUOTA_DELTA must be realistic (got ${MAX_SINGLE_QUOTA_DELTA})`);
+  const { db, FieldValue } = createFakeFirestore();
+  await seedHouseholdMember(db, TEST_HOUSEHOLD, 'u-noisy');
+  let virtualNow = Date.UTC(2026, 11, 12, 20, 0, 0);
+
+  const svc = createStreamTelemetryService({
+    getWsStats: () => ({ available: true }),
+    sendNtfyImpl: async () => ({ sent: true, status: 200 }),
+    getNtfyConfigImpl: () => ({ enabled: false }),
+    getAdminDbImpl: async () => db,
+    verifyIdTokenImpl: async () => ({ uid: 'u-noisy' }),
+    fieldValueImpl: FieldValue,
+    now: () => virtualNow,
+    logger: { warn() {} },
+    maxRequestsPerUidPerWindow: 3,
+    maxQuotaReadsPerUidPerWindow: 1_500,
+    maxQuotaWritesPerUidPerWindow: 500,
+    maxHighSeverityPerUidPerWindow: 2,
+    autoStartFlushTimer: false
+  });
+
+  // 1. Single forged 100,000-read event is clamped to MAX_SINGLE_QUOTA_DELTA (1000) and per-UID write cap (500)
+  const r1 = mockRes();
+  await svc.handleIngest({
+    headers: { authorization: 'Bearer tok', 'x-household-code': TEST_HOUSEHOLD },
+    body: { events: [{ type: 'firestore_quota_delta', stream: 'firestore_quota', reads: 100_000, writes: 100_000 }] }
+  }, r1);
+  assert.equal(r1.statusCode, 202);
+  let health = await svc.getHealthSnapshot();
+  assert.equal(health.quota.reads, MAX_SINGLE_QUOTA_DELTA, 'single quota read delta clamped to MAX_SINGLE_QUOTA_DELTA');
+  assert.equal(health.quota.writes, 500, 'single quota write delta clamped to per-UID window cap');
+
+  // 2. Second request from same UID only gets remaining 500 reads (1500 - 1000) and 0 writes
+  const r2 = mockRes();
+  await svc.handleIngest({
+    headers: { authorization: 'Bearer tok', 'x-household-code': TEST_HOUSEHOLD },
+    body: { events: [{ type: 'firestore_quota_delta', stream: 'firestore_quota', reads: 1_000, writes: 500 }] }
+  }, r2);
+  assert.equal(r2.statusCode, 202);
+  health = await svc.getHealthSnapshot();
+  assert.equal(health.quota.reads, 1_500, 'per-UID rolling read cap enforced');
+  assert.equal(health.quota.writes, 500, 'per-UID rolling write cap enforced');
+
+  // 3. Third request with 4 high-severity storm events only accepts 2 (per-UID high-severity cap)
+  const r3 = mockRes();
+  await svc.handleIngest({
+    headers: { authorization: 'Bearer tok', 'x-household-code': TEST_HOUSEHOLD },
+    body: {
+      events: [
+        { type: 'sync_churn_detected', stream: 'household' },
+        { type: 'sync_churn_detected', stream: 'household' },
+        { type: 'sync_churn_detected', stream: 'household' },
+        { type: 'sync_churn_detected', stream: 'household' }
+      ]
+    }
+  }, r3);
+  assert.equal(r3.statusCode, 202);
+  assert.equal(r3.body.accepted, 2);
+  assert.equal(r3.body.dropped, 2);
+
+  // 4. Fourth request within same minute triggers HTTP 429
+  const r4 = mockRes();
+  await svc.handleIngest({
+    headers: { authorization: 'Bearer tok', 'x-household-code': TEST_HOUSEHOLD },
+    body: { events: [{ type: 'ws_error', stream: 'gemini_live_ws' }] }
+  }, r4);
+  assert.equal(r4.statusCode, 429, 'exceeding per-UID request rate limit must return 429');
+
+  // 5. After rate window elapses, requests are accepted again
+  virtualNow += 61_000;
+  const r5 = mockRes();
+  await svc.handleIngest({
+    headers: { authorization: 'Bearer tok', 'x-household-code': TEST_HOUSEHOLD },
+    body: { events: [{ type: 'ws_error', stream: 'gemini_live_ws' }] }
+  }, r5);
+  assert.equal(r5.statusCode, 202);
+  svc.stop();
+});
+
+// -----------------------------------------------------------------------------
+// 9. Client skips flushing before joining a household & CORS allows X-Household-Code
+// -----------------------------------------------------------------------------
+await test('client streamLifecycleMonitor skips flushing without a joined household and CORS allows X-Household-Code on /telemetry/streams', async () => {
+  let activeCode = '';
+  let fetchCount = 0;
+  let lastHeaders = null;
+
+  const monitor = createStreamLifecycleMonitor({
+    autoBindBrowserEvents: false,
+    getAuthToken: async () => 'client-token',
+    getHouseholdCode: () => activeCode,
+    config: { flushDebounceMs: 60_000 },
+    fetchImpl: async (_url, init) => {
+      fetchCount += 1;
+      lastHeaders = init?.headers || {};
+      return { ok: true, status: 202, headers: { get: () => 'application/json' }, json: async () => ({ ok: true }) };
+    }
+  });
+
+  monitor.recordEvent({ type: 'ws_error', stream: 'gemini_live_ws' });
+  const skipRes = await monitor.flushTelemetry();
+  assert.equal(skipRes.sent, 0);
+  assert.equal(skipRes.degraded, false);
+  assert.equal(skipRes.skipped, 'no_household');
+  assert.equal(fetchCount, 0, 'must not call fetch before a household is joined');
+
+  // Retired shared code counts as no household
+  activeCode = 'HERO-8842';
+  const retiredRes = await monitor.flushTelemetry();
+  assert.equal(retiredRes.skipped, 'no_household');
+  assert.equal(fetchCount, 0, 'must not call fetch for retired shared household code');
+
+  // Joining a valid household enables flushing with X-Household-Code header
+  activeCode = 'hero-join9999';
+  const okRes = await monitor.flushTelemetry();
+  assert.equal(okRes.sent, 1);
+  assert.equal(okRes.degraded, false);
+  assert.equal(fetchCount, 1);
+  assert.equal(lastHeaders['X-Household-Code'], 'HERO-JOIN9999');
+  assert.equal(lastHeaders.Authorization, 'Bearer client-token');
+  monitor.destroy();
+
+  // Verify CORS preflight on /telemetry/streams allows Authorization and X-Household-Code
+  const cors = createApiCors();
+  const corsRes = mockRes();
+  corsRes.end = () => corsRes;
+  cors(
+    {
+      method: 'OPTIONS',
+      path: '/telemetry/streams',
+      headers: { origin: 'https://recklesswarman.github.io' }
+    },
+    corsRes,
+    () => {}
+  );
+  assert.equal(corsRes.statusCode, 204);
+  assert.ok(corsRes.headers['access-control-allow-headers'].includes('Authorization'), 'CORS must allow Authorization on /telemetry/streams');
+  assert.ok(corsRes.headers['access-control-allow-headers'].includes('X-Household-Code'), 'CORS must allow X-Household-Code on /telemetry/streams');
 });
 
 if (failures > 0) {
