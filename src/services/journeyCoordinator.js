@@ -16,7 +16,7 @@
 import { PETS_DATABASE } from '../data/petsData.js';
 import { getCatalog } from '../state/storeCatalogs.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
-import { COINS, formatWeekLabel } from '../utils/userCopy.js';
+import { COINS, formatWeekLabel, getCompanionCopy } from '../utils/userCopy.js';
 import { renderIcon } from '../utils/icon.js';
 import { resolveQuestCardStatus, renderDashboardQuestCard } from '../components/dashboardQuestCard.js';
 
@@ -1276,6 +1276,7 @@ export function renderDashboardAiSparkQuestsSection({
   );
   const isGeneratingAi = aiStatus === 'loading';
   const isAiError = aiStatus === 'error';
+  const companion = getCompanionCopy(store?.getActivePet?.());
   return `
         ${!isEveningOrBedtime ? `
         <button id="dashboard-goto-bedtime-btn" class="w-full min-h-[56px] rounded-2xl p-4 flex items-center gap-3 bg-linear-to-r from-[#091e2b] to-[#0f2d40] border-2 border-[#00d2d3]/45 text-left active:scale-[0.99] transition-transform card-shadow cursor-pointer">
@@ -1354,6 +1355,7 @@ export function renderDashboardAiSparkQuestsSection({
                 showPhotoProof: false,
                 isPending,
                 isNeedsRedo: false,
+                companionNameHtml: companion.shortNameHtml,
                 status
               });
             }).join('')}

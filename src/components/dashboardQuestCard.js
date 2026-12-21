@@ -1,5 +1,5 @@
 import { escapeHtml } from '../utils/escapeHtml.js';
-import { COINS } from '../utils/userCopy.js';
+import { COINS, DEFAULT_COMPANION_NAME } from '../utils/userCopy.js';
 import { renderIcon } from '../utils/icon.js';
 import { buildLabelInName } from '../utils/ariaControls.js';
 
@@ -97,10 +97,12 @@ export function renderDashboardQuestCard({
   isPending = false,
   hasPendingPhoto = false,
   isNeedsRedo = false,
+  companionNameHtml = DEFAULT_COMPANION_NAME,
   status
 }) {
   const escapedId = escapeHtml(id);
   const escapedTitle = escapeHtml(title);
+  const safeCompanionNameHtml = companionNameHtml || escapeHtml(DEFAULT_COMPANION_NAME);
   const safeCoins = Number.isFinite(Number(coins)) ? Number(coins) : 0;
   const safePoints = Number.isFinite(Number(points)) ? Number(points) : 0;
   const isArAttrHtml = includeIsArAttr ? ` data-is-ar="${isAR ? 'true' : 'false'}"` : '';
@@ -142,7 +144,7 @@ export function renderDashboardQuestCard({
           <div class="flex items-center justify-center w-11 h-11 sm:w-12 sm:h-12 rounded-xl bg-slate-800 ${iconColorClass} border border-slate-700/50 shadow-inner">
             ${renderIcon(icon, { className: 'text-2xl select-none', filled: true })}
           </div>
-          <span class="quest-speaker-badge absolute -bottom-1 -right-1 w-5 h-5 rounded-full bg-emerald-500 border-2 border-surface-container flex items-center justify-center text-[#062419] shadow-xs overflow-hidden" aria-hidden="true" title="Tap card to hear Rex">
+          <span class="quest-speaker-badge absolute -bottom-1 -right-1 w-5 h-5 rounded-full bg-emerald-500 border-2 border-surface-container flex items-center justify-center text-[#062419] shadow-xs overflow-hidden" aria-hidden="true" title="Tap card to hear ${safeCompanionNameHtml}">
             ${renderIcon('volume_up', { className: 'font-black leading-none select-none', style: 'font-size: 12px; line-height: 1;', filled: true })}
           </span>
         </div>
@@ -150,7 +152,7 @@ export function renderDashboardQuestCard({
           ${headerPillsHtml}
           <div class="flex items-center gap-2 min-w-0${titleRowSpacing}">
             <h3 class="font-headline text-sm sm:text-base font-bold text-inverse-surface leading-snug truncate min-w-0">
-              <button type="button" ${cardIdAttr}="${escapedId}"${isArAttrHtml} aria-label="${escapedTitle}, hear Rex explain" title="Tap card to hear Rex" class="stretched-action btn-reset ${primaryBtnClass} w-full truncate text-left">${escapedTitle}</button>
+              <button type="button" ${cardIdAttr}="${escapedId}"${isArAttrHtml} aria-label="${escapedTitle}, hear ${safeCompanionNameHtml} explain" title="Tap card to hear ${safeCompanionNameHtml}" class="stretched-action btn-reset ${primaryBtnClass} w-full truncate text-left">${escapedTitle}</button>
             </h3>
             ${titleInlineBadgeHtml}
             <span class="quest-speaking-pill hidden items-center gap-1 bg-emerald-500/20 border border-emerald-400/50 text-emerald-300 text-[10px] font-black px-2 py-0.5 rounded-full shrink-0 whitespace-nowrap" aria-hidden="true">
@@ -159,13 +161,13 @@ export function renderDashboardQuestCard({
                 <span class="w-0.5 h-2.5 bg-emerald-400 rounded-full animate-pulse"></span>
                 <span class="w-0.5 h-1 bg-emerald-400 rounded-full animate-pulse"></span>
               </span>
-              <span>Rex is speaking...</span>
+              <span>${safeCompanionNameHtml} is speaking...</span>
             </span>
           </div>
           ${description !== undefined ? `<p class="text-xs text-on-surface-variant line-clamp-1 mt-0.5">${escapeHtml(description)}</p>` : ''}
           ${isNeedsRedo ? `
             <p class="text-[11px] text-amber-300 font-bold mt-1 flex items-center gap-1">
-              ${renderIcon('restart_alt', { className: 'text-xs' })} Rex says: Let's do a quick redo and earn those rewards!
+              ${renderIcon('restart_alt', { className: 'text-xs' })} ${safeCompanionNameHtml} says: Let's do a quick redo and earn those rewards!
             </p>
           ` : ''}
 

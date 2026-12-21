@@ -4,6 +4,7 @@ import { aiVisionChoreService } from '../services/aiVisionChoreService.js';
 import { ignoreExpectedError } from '../services/telemetryService.js';
 import { safeConfetti as confetti } from '../utils/safeConfetti.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
+import { getCompanionCopy } from '../utils/userCopy.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
 import { processPhotoFitWithinBounds } from '../utils/photoUploader.js';
 import { renderIcon, renderIconButton } from '../utils/icon.js';
@@ -210,12 +211,13 @@ class ChorePhotoProofModal {
     panelContainer.classList.remove('hidden');
 
     if (mode === 'primer') {
+      const companion = getCompanionCopy(store.getActivePet?.());
       panelContainer.innerHTML = renderPermissionPrimerCard({
         id: 'chore-permission-card',
         mode: 'primer',
         badgeIcon: 'photo_camera',
         title: 'Turn On Camera for Chore Proof?',
-        description: 'Rex will cheer on your finished chore for +5 bonus coins, or you can pick a photo from your library.',
+        description: `${companion.shortName} will cheer on your finished chore for +5 bonus coins, or you can pick a photo from your library.`,
         primaryAction: {
           id: 'chore-enable-camera-btn',
           label: 'Turn On Camera',
@@ -465,10 +467,12 @@ class ChorePhotoProofModal {
     const state = store.getState();
     const hero = state.selectedHero;
 
+    const companion = getCompanionCopy(store.getActivePet?.());
+
     // Show AI loading state
     const submitBtn = document.getElementById('chore-submit-proof-btn');
     if (submitBtn) {
-      submitBtn.innerHTML = `${renderIcon('sync', { className: 'animate-spin text-lg' })} Rex is Checking...`;
+      submitBtn.innerHTML = `${renderIcon('sync', { className: 'animate-spin text-lg' })} ${companion.shortNameHtml} is Checking...`;
       submitBtn.classList.add('pointer-events-none');
     }
 
@@ -516,7 +520,7 @@ class ChorePhotoProofModal {
         photoUrl: this.photoDataUrl,
         aiConfidence: 0,
         aiFeedback: 'AI verification unavailable -- please review this photo manually.',
-        kidFeedback: 'Great job snapping proof! Rex is super happy! 🦖⭐',
+        kidFeedback: `Great job snapping proof! ${companion.shortName} is super happy! ${companion.emoji}⭐`,
         badgeEarned: undefined
       });
       if (fallbackResult?.alreadyDone || fallbackResult?.success === false) {
@@ -531,6 +535,7 @@ class ChorePhotoProofModal {
     let existing = document.getElementById('chore-photo-modal-root');
     if (existing) existing.remove();
 
+    const companion = getCompanionCopy(store.getActivePet?.());
     const root = document.createElement('div');
     root.id = 'chore-photo-modal-root';
     root.className = 'fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/90 backdrop-blur-md animate-fade-in';
@@ -571,7 +576,7 @@ class ChorePhotoProofModal {
               <!-- Rex Cheering Camera Overlay Frame -->
               <div class="absolute inset-0 pointer-events-none border-4 border-dashed border-emerald-400/50 rounded-2xl flex flex-col justify-between p-3">
                 <div class="flex justify-between items-center text-xs font-black text-emerald-300 bg-slate-900/90 px-2.5 py-1 rounded-full w-max shadow-sm">
-                  <span>🦖 Rex: Point camera at your chore!</span>
+                  <span>${companion.emojiHtml} ${companion.shortNameHtml}: Point camera at your chore!</span>
                 </div>
                 <div class="self-end bg-amber-400 text-slate-900 text-[10px] font-black px-2 py-0.5 rounded-full shadow-sm">
                   Proof = +5 Extra Coins 🪙
@@ -632,7 +637,7 @@ class ChorePhotoProofModal {
         <!-- Footer Encouragement -->
         <div class="border-t border-slate-800 bg-slate-900/50 px-4 py-3 flex items-center justify-between gap-2 text-[11px] font-semibold">
           <span class="flex items-center gap-1.5 text-slate-300">
-            <span class="text-amber-400">✨</span> Rex and Mom/Dad will see your photo!
+            <span class="text-amber-400">✨</span> ${companion.shortNameHtml} and Mom/Dad will see your photo!
           </span>
           <span class="text-amber-400 font-bold text-right shrink-0">Optional bonus quest</span>
         </div>

@@ -168,10 +168,17 @@ await check('firebase-functions-deploy.yml has verify-live job probing /api/gemi
   assert.ok(wf.includes('UNAUTHENTICATED'));
 });
 
-await check('verify-apphosting.yml triggers on main push & workflow_dispatch, polls /api/health/live (Cloud Run intercepts /healthz), and runs PARITY_LIVE=1', () => {
+await check('verify-apphosting.yml triggers on firebase-app-hosting check_run completion on main & workflow_dispatch, checks conclusion, polls /api/health/live, and runs PARITY_LIVE=1', () => {
   const wf = readFileSync('.github/workflows/verify-apphosting.yml', 'utf8');
-  assert.match(wf, /push:\n\s+branches:\s*\["main"\]/);
+  assert.match(wf, /check_run:\n\s+types:\s*\[completed\]/);
+  assert.doesNotMatch(wf, /^\s*push:/m, 'does not trigger immediately on push before rollout finishes');
   assert.ok(wf.includes('workflow_dispatch:'));
+  assert.ok(wf.includes("github.event.check_run.app.slug == 'firebase-app-hosting'"), 'filters to firebase-app-hosting app');
+  assert.ok(wf.includes("github.event.check_run.check_suite.head_branch == 'main'"), 'filters to main branch');
+  assert.ok(wf.includes("github.event.check_run.conclusion != 'cancelled'"), 'skips cancelled rollouts');
+  assert.ok(wf.includes("github.event.check_run.conclusion != 'skipped'"), 'skips skipped rollouts');
+  assert.ok(wf.includes('CHECK_RUN_CONCLUSION: ${{ github.event.check_run.conclusion }}'), 'passes check_run conclusion via env');
+  assert.ok(wf.includes('github.event.check_run.head_sha'), 'checks out deployed check_run head_sha');
   const healthzMatch = wf.match(/^\s*HEALTHZ_URL:\s*(\S+)\s*$/m);
   assert.ok(healthzMatch, 'HEALTHZ_URL env var is configured');
   assert.equal(

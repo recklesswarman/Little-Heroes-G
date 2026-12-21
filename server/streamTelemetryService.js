@@ -11,7 +11,8 @@
 
 import { timingSafeEqual } from 'node:crypto';
 import { DOMAIN_SUBCOLLECTIONS } from '../shared/domainSync.js';
-import { getAdminDb, getAdminAuth } from './adminFirestore.js';
+import { getAdminDb, getMemberCheckAdminAuth, getMemberCheckAdminDb } from './adminFirestore.js';
+import { extractHouseholdCode, verifyHouseholdMemberRequest } from './householdMemberAuth.js';
 import { getGeminiLiveStreamStats } from './geminiService.js';
 import { sendNtfy, getNtfyConfig } from './ntfyService.js';
 import { logger as serverLogger } from './logger.js';
@@ -69,7 +70,13 @@ const DEFAULT_DEGRADED_STUCK_THRESHOLD = 3;
 const DEFAULT_DAILY_READ_LIMIT = 50_000;
 const DEFAULT_DAILY_WRITE_LIMIT = 20_000;
 const MAX_ALERTS_PER_WINDOW = 5;
-const MAX_SINGLE_QUOTA_DELTA = 100_000;
+export const MAX_SINGLE_QUOTA_DELTA = 1_000;
+const DEFAULT_UID_RATE_WINDOW_MS = 60 * 1000;
+const DEFAULT_MAX_REQUESTS_PER_UID_PER_WINDOW = 20;
+const DEFAULT_MAX_QUOTA_READS_PER_UID_PER_WINDOW = 2_000;
+const DEFAULT_MAX_QUOTA_WRITES_PER_UID_PER_WINDOW = 1_000;
+const DEFAULT_MAX_HIGH_SEVERITY_PER_UID_PER_WINDOW = 10;
+const MAX_TRACKED_UIDS = 1_000;
 
 function cleanShortString(value, maxLen = 64) {
   if (typeof value !== 'string') return '';
@@ -237,7 +244,10 @@ export function createStreamTelemetryService({
   sendNtfyImpl = sendNtfy,
   getNtfyConfigImpl = getNtfyConfig,
   getAdminDbImpl,
-  verifyIdTokenImpl,
+  getAdminAuthImpl = getMemberCheckAdminAuth,
+  getMemberCheckAdminDbImpl = null,
+  verifyIdTokenImpl = null,
+  authorizeMember = null,
   fieldValueImpl = null,
   env = process.env,
   now = () => Date.now(),
@@ -253,6 +263,11 @@ export function createStreamTelemetryService({
   degradedStuckThreshold = parsePositiveInt(env?.STREAM_HEALTH_STUCK_THRESHOLD, DEFAULT_DEGRADED_STUCK_THRESHOLD),
   dailyReadLimit = parsePositiveInt(env?.FIRESTORE_DAILY_READ_LIMIT, DEFAULT_DAILY_READ_LIMIT),
   dailyWriteLimit = parsePositiveInt(env?.FIRESTORE_DAILY_WRITE_LIMIT, DEFAULT_DAILY_WRITE_LIMIT),
+  uidRateWindowMs = DEFAULT_UID_RATE_WINDOW_MS,
+  maxRequestsPerUidPerWindow = DEFAULT_MAX_REQUESTS_PER_UID_PER_WINDOW,
+  maxQuotaReadsPerUidPerWindow = DEFAULT_MAX_QUOTA_READS_PER_UID_PER_WINDOW,
+  maxQuotaWritesPerUidPerWindow = DEFAULT_MAX_QUOTA_WRITES_PER_UID_PER_WINDOW,
+  maxHighSeverityPerUidPerWindow = DEFAULT_MAX_HIGH_SEVERITY_PER_UID_PER_WINDOW,
   autoStartFlushTimer = true
 } = {}) {
   const resolveDb = async () => {
@@ -264,6 +279,10 @@ export function createStreamTelemetryService({
       return null;
     }
   };
+
+  const resolveMemberCheckDb = typeof getMemberCheckAdminDbImpl === 'function'
+    ? getMemberCheckAdminDbImpl
+    : (typeof getAdminDbImpl === 'function' ? getAdminDbImpl : getMemberCheckAdminDb);
 
   let cachedFieldValue = fieldValueImpl;
   const resolveFieldValue = async () => {
@@ -277,19 +296,92 @@ export function createStreamTelemetryService({
     }
   };
 
-  const verifyBearerIdToken = async (token) => {
-    if (!token) return null;
-    try {
-      if (typeof verifyIdTokenImpl === 'function') {
-        return await verifyIdTokenImpl(token);
-      }
-      const auth = await getAdminAuth(env);
-      if (!auth || typeof auth.verifyIdToken !== 'function') return null;
-      return await auth.verifyIdToken(token);
-    } catch {
-      return null;
+  async function checkMember(req, rawHouseholdCode) {
+    if (typeof authorizeMember === 'function') {
+      return authorizeMember(req, rawHouseholdCode);
     }
-  };
+    return verifyHouseholdMemberRequest(req, rawHouseholdCode, {
+      env,
+      getAdminAuthImpl,
+      getAdminDbImpl: resolveMemberCheckDb,
+      verifyIdTokenImpl,
+      eventPrefix: 'stream_telemetry_auth',
+      serviceName: 'Stream telemetry'
+    });
+  }
+
+  // Per-UID rolling window state (in-memory only; never persisted or exposed)
+  const uidWindows = new Map();
+
+  function getOrCreateUidWindow(uid, currentNow) {
+    if (uidWindows.size >= MAX_TRACKED_UIDS && !uidWindows.has(uid)) {
+      const cutoff = currentNow - Math.max(uidRateWindowMs, healthWindowMs);
+      for (const [key, entry] of uidWindows) {
+        if (entry.lastSeenAt < cutoff) uidWindows.delete(key);
+      }
+      if (uidWindows.size >= MAX_TRACKED_UIDS) {
+        const oldestKey = uidWindows.keys().next().value;
+        if (oldestKey !== undefined) uidWindows.delete(oldestKey);
+      }
+    }
+    let entry = uidWindows.get(uid);
+    if (!entry) {
+      entry = {
+        rateWindowStart: currentNow,
+        requests: 0,
+        quotaReads: 0,
+        quotaWrites: 0,
+        stormWindowStart: currentNow,
+        highSeverityCount: 0,
+        lastSeenAt: currentNow
+      };
+      uidWindows.set(uid, entry);
+    }
+    if (currentNow - entry.rateWindowStart >= uidRateWindowMs) {
+      entry.rateWindowStart = currentNow;
+      entry.requests = 0;
+      entry.quotaReads = 0;
+      entry.quotaWrites = 0;
+    }
+    if (currentNow - entry.stormWindowStart >= healthWindowMs) {
+      entry.stormWindowStart = currentNow;
+      entry.highSeverityCount = 0;
+    }
+    entry.lastSeenAt = currentNow;
+    return entry;
+  }
+
+  function consumeUidRequestSlot(uid, currentNow) {
+    if (!uid || maxRequestsPerUidPerWindow <= 0) return true;
+    const entry = getOrCreateUidWindow(uid, currentNow);
+    if (entry.requests >= maxRequestsPerUidPerWindow) {
+      return false;
+    }
+    entry.requests += 1;
+    return true;
+  }
+
+  function clampUidQuotaDelta(uid, reads, writes, currentNow) {
+    if (!uid) return { reads, writes };
+    const entry = getOrCreateUidWindow(uid, currentNow);
+    const remainingReads = Math.max(0, maxQuotaReadsPerUidPerWindow - entry.quotaReads);
+    const remainingWrites = Math.max(0, maxQuotaWritesPerUidPerWindow - entry.quotaWrites);
+    const allowedReads = Math.min(reads, remainingReads);
+    const allowedWrites = Math.min(writes, remainingWrites);
+    entry.quotaReads += allowedReads;
+    entry.quotaWrites += allowedWrites;
+    return { reads: allowedReads, writes: allowedWrites };
+  }
+
+  function consumeUidHighSeveritySlot(uid, currentNow) {
+    if (!uid || maxHighSeverityPerUidPerWindow <= 0) return true;
+    const entry = getOrCreateUidWindow(uid, currentNow);
+    if (entry.highSeverityCount >= maxHighSeverityPerUidPerWindow) {
+      return false;
+    }
+    entry.highSeverityCount += 1;
+    return true;
+  }
 
   // Process-local state (also serves as fallback when Admin Firestore is unavailable)
   let totalEvents = 0;
@@ -672,11 +764,11 @@ export function createStreamTelemetryService({
     }
   }
 
-  async function ingestEvents(rawEvents) {
+  async function ingestEvents(rawEvents, { uid = '' } = {}) {
     ensureFlushTimer();
     const currentNow = now();
     const capped = rawEvents.slice(0, maxBatchSize);
-    const dropped = Math.max(0, rawEvents.length - capped.length);
+    let dropped = Math.max(0, rawEvents.length - capped.length);
     const accepted = [];
     const todayKey = utcDateKey(currentNow);
     const bucketKey = minuteBucketKey(currentNow);
@@ -689,9 +781,15 @@ export function createStreamTelemetryService({
       const clean = sanitizeStreamTelemetryEvent(raw, currentNow);
       if (!clean) continue;
 
-      accepted.push(clean);
-
       if (clean.type === 'firestore_quota_delta') {
+        const clamped = clampUidQuotaDelta(uid, clean.reads, clean.writes, currentNow);
+        if (clamped.reads === 0 && clamped.writes === 0 && (clean.reads > 0 || clean.writes > 0)) {
+          dropped += 1;
+          continue;
+        }
+        clean.reads = clamped.reads;
+        clean.writes = clamped.writes;
+        accepted.push(clean);
         if (clean.reads > 0 || clean.writes > 0) {
           quotaDeltaSeen = true;
           if (!localQuotaByDate[todayKey]) localQuotaByDate[todayKey] = { reads: 0, writes: 0 };
@@ -704,6 +802,13 @@ export function createStreamTelemetryService({
         }
         continue;
       }
+
+      if (HIGH_SEVERITY_ALERT_TYPES.has(clean.type) && !consumeUidHighSeveritySlot(uid, currentNow)) {
+        dropped += 1;
+        continue;
+      }
+
+      accepted.push(clean);
 
       totalEvents += 1;
       byType[clean.type] = (byType[clean.type] || 0) + 1;
@@ -756,13 +861,20 @@ export function createStreamTelemetryService({
   }
 
   async function handleIngest(req, res) {
-    const token = readBearerToken(req);
-    if (!token) {
-      return res.status(401).json({ ok: false, error: 'Authentication required.' });
+    const rawHouseholdCode = extractHouseholdCode(req);
+    const authResult = await checkMember(req, rawHouseholdCode);
+    if (!authResult?.ok) {
+      res.setHeader?.('Cache-Control', 'no-store');
+      return res.status(authResult?.status || 403).json({
+        ok: false,
+        error: authResult?.error || 'Authorization required.'
+      });
     }
-    const decoded = await verifyBearerIdToken(token);
-    if (!decoded) {
-      return res.status(401).json({ ok: false, error: 'Invalid or expired authentication token.' });
+
+    const uid = String(authResult.uid || '').trim();
+    if (!consumeUidRequestSlot(uid, now())) {
+      res.setHeader?.('Cache-Control', 'no-store');
+      return res.status(429).json({ ok: false, error: 'Too many telemetry requests.' });
     }
 
     const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : null;
@@ -784,7 +896,7 @@ export function createStreamTelemetryService({
       }
     }
 
-    const result = await ingestEvents(body.events);
+    const result = await ingestEvents(body.events, { uid });
     return res.status(202).json({ ok: true, ...result });
   }
 
@@ -995,6 +1107,7 @@ export function createStreamTelemetryService({
     for (const key of Object.keys(localWindowBuckets)) delete localWindowBuckets[key];
     for (const key of Object.keys(localQuotaByDate)) delete localQuotaByDate[key];
     lastAlertByKey.clear();
+    uidWindows.clear();
     pending = emptyPendingDeltas();
     lastFlushedWs = createZeroWsCounters();
   }

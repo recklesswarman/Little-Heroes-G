@@ -50,7 +50,6 @@ export const onSnapshot = (ref, cb) => globalThis.__FS__.listen(ref.path, cb);`,
   'photouploader.js': `export const processProfilePhoto = async () => ''; export const processPhotoFitWithinBounds = async () => '';`,
   'heroagentservice.js': `export const checkProactiveTriggerAGY = async () => {};`,
   'photomodal.js': `export const chorePhotoProofModal = { open: () => {} };`,
-  'geminilive.js': `export const geminiLiveService = {};`,
   'liverex.js': `export const renderRexAvatarSvg = () => '';`,
   'voiceprompts.js': `export const voicePrompts = {};`,
   'entry.js': `
@@ -95,7 +94,6 @@ const map = [
   [/utils\/photoUploader\.js$/, 'photouploader.js'],
   [/services\/heroAgentService\.js$/, 'heroagentservice.js'],
   [/ChorePhotoProofModal\.js$/, 'photomodal.js'],
-  [/services\/geminiLiveService\.js$/, 'geminilive.js'],
   [/components\/LiveRexWidget\.js$/, 'liverex.js'],
   [/utils\/voicePrompts\.js$/, 'voiceprompts.js']
 ];
