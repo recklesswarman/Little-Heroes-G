@@ -4589,12 +4589,16 @@ class Store {
     return approval;
   }
 
-  isTaskPendingApproval(taskId, heroId = null) {
+  getPendingTaskApproval(taskId, heroId = null) {
     const kidId = heroId || this.state.selectedHero?.id;
     const targetIds = this.getTaskAliasGroup(taskId);
-    return (this.state.pendingApprovals || []).some(
-      (r) => targetIds.includes(r.taskId) && (!kidId || r.kidId === kidId) && r.status === 'pending'
-    );
+    return (this.state.pendingApprovals || []).find(
+      (r) => r && targetIds.includes(r.taskId) && (!kidId || r.kidId === kidId || r.heroId === kidId) && r.status === 'pending'
+    ) || null;
+  }
+
+  isTaskPendingApproval(taskId, heroId = null) {
+    return Boolean(this.getPendingTaskApproval(taskId, heroId));
   }
 
   getTaskCompletions(taskId, heroId = null, includeRejected = false) {
@@ -4657,18 +4661,22 @@ class Store {
     const kidId = heroId || this.state.selectedHero?.id;
     const todayStr = this.householdDayKey(now);
     const canonicalKey = (id) => (id ? (this.getTaskAliasGroup(id)[0] || id) : '');
-    const customPending = this.isTaskPendingApproval !== Store.prototype.isTaskPendingApproval;
+    const customPendingApproval = this.getPendingTaskApproval !== Store.prototype.getPendingTaskApproval;
+    const customPending = this.isTaskPendingApproval !== Store.prototype.isTaskPendingApproval || customPendingApproval;
     const customNeedsRedo = this.isTaskNeedsRedo !== Store.prototype.isTaskNeedsRedo;
     const customCompletions = this.getTaskCompletionsToday !== Store.prototype.getTaskCompletionsToday;
 
-    const pendingKeys = new Set();
+    const pendingByKey = new Map();
     if (!customPending || !customNeedsRedo || !customCompletions) {
       const approvals = this.state.pendingApprovals || [];
       for (let i = 0; i < approvals.length; i++) {
         const r = approvals[i];
         if (!r || r.status !== 'pending' || !r.taskId) continue;
-        if (kidId && r.kidId !== kidId) continue;
-        pendingKeys.add(canonicalKey(r.taskId));
+        if (kidId && r.kidId !== kidId && r.heroId !== kidId) continue;
+        const key = canonicalKey(r.taskId);
+        if (key && !pendingByKey.has(key)) {
+          pendingByKey.set(key, r);
+        }
       }
     }
 
@@ -4731,11 +4739,18 @@ class Store {
       }
     }
 
+    const getPendingApproval = customPendingApproval
+      ? (taskId) => this.getPendingTaskApproval(taskId, kidId)
+      : (taskId) => {
+          if (!taskId) return null;
+          return pendingByKey.get(canonicalKey(taskId)) || null;
+        };
+
     const isPending = customPending
       ? (taskId) => this.isTaskPendingApproval(taskId, kidId)
       : (taskId) => {
           if (!taskId) return false;
-          return pendingKeys.has(canonicalKey(taskId));
+          return pendingByKey.has(canonicalKey(taskId));
         };
 
     const isNeedsRedo = customNeedsRedo
@@ -4743,7 +4758,7 @@ class Store {
       : (taskId) => {
           if (!taskId) return false;
           const key = canonicalKey(taskId);
-          return latestStatusByKey.get(key) === 'rejected' && !pendingKeys.has(key);
+          return latestStatusByKey.get(key) === 'rejected' && !pendingByKey.has(key);
         };
 
     const getCompletionsToday = customCompletions
@@ -4753,7 +4768,7 @@ class Store {
             return (includeRejected ? allTodayLogs : nonRejectedTodayLogs).slice();
           }
           const key = canonicalKey(taskId);
-          if (!includeRejected && latestStatusByKey.get(key) === 'rejected' && !pendingKeys.has(key)) {
+          if (!includeRejected && latestStatusByKey.get(key) === 'rejected' && !pendingByKey.has(key)) {
             return [];
           }
           const list = includeRejected ? allLogsByKey.get(key) : nonRejectedLogsByKey.get(key);
@@ -4763,6 +4778,7 @@ class Store {
     return {
       heroId: kidId,
       todayStr,
+      getPendingApproval,
       isPending,
       isNeedsRedo,
       getCompletionsToday
