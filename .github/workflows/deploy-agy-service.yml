@@ -42,13 +42,27 @@ jobs:
         with:
           python-version: '3.12'
           cache: 'pip'
-          cache-dependency-path: little-heroes-agy-service/requirements.txt
+          cache-dependency-path: |
+            little-heroes-agy-service/requirements.txt
+            little-heroes-agy-service/requirements-dev.txt
 
       - name: Compile Python bytecode
         run: python -m compileall -q little-heroes-agy-service
 
       - name: Install dependencies
-        run: python -m pip install -r little-heroes-agy-service/requirements.txt
+        run: python -m pip install -r little-heroes-agy-service/requirements.txt pytest
+
+      - name: Install dev dependencies
+        run: python -m pip install -r little-heroes-agy-service/requirements-dev.txt
+
+      - name: Lint with Ruff
+        run: ruff check --config little-heroes-agy-service/pyproject.toml little-heroes-agy-service
+
+      - name: Check formatting with Ruff
+        run: ruff format --config little-heroes-agy-service/pyproject.toml --check little-heroes-agy-service
+
+      - name: Type-check with mypy
+        run: mypy --config-file little-heroes-agy-service/pyproject.toml little-heroes-agy-service
 
       - name: Verify FastAPI app import and /health route
         run: |
@@ -56,12 +70,7 @@ jobs:
 
       - name: Run Python unit tests
         working-directory: little-heroes-agy-service
-        run: |
-          python -m unittest -v test_health_and_errors.py
-          python -m unittest -v test_trace_middleware.py
-          python -m unittest -v tests/test_persistence_offloading.py
-          python -m unittest -v tests/test_auth_and_security.py
-          python -m unittest -v tests/test_telemetry.py
+        run: python run_tests.py
 
       - name: Notify failure via ntfy
         if: failure()

@@ -181,7 +181,7 @@ async function run() {
       realmId: 'starlight_cove',
       moralId: 'trying_new_things',
       customWish: 'Emma swam across the pool'
-    }), res);
+    }), res, { verifyMember: async () => ({ ok: true, uid: 'm1-story-uid', householdCode: 'TEST1234' }) });
 
     check('handleBedtimeStoryRequest returns valid chapter payload with sceneDescriptor', () => {
       assert.strictEqual(res.body.success, true);

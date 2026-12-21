@@ -144,7 +144,8 @@ await test('/api/rex/agent resolves all 24 built-in pet IDs to distinct personas
     };
     const handler = createRexAgentHandler({
       getClient: async () => fakeAi,
-      env: { GEMINI_API_KEY: 'test-key' }
+      env: { GEMINI_API_KEY: 'test-key' },
+      verifyMember: async () => ({ ok: true, uid: `test-pet-${id}`, householdCode: 'TEST-1234' })
     });
     const res = mockRes();
     await handler(
