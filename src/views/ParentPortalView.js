@@ -5796,6 +5796,14 @@ export function attachParentPortalListeners() {
         store.notify();
       } catch (err) {
         const code = String(err?.code || '').toLowerCase();
+        if (!isAuthoritative) {
+          // Legacy households kept a local-only co-parent list before server discovery existed
+          // (anonymous/PIN-only parents are not Google parents server-side). Keep that working:
+          // fall back to the local list and the manual sync-code handoff instead of failing.
+          console.warn('[ParentPortal] server addParent unavailable for legacy household; saving locally:', code || 'unknown');
+          finishLocalFallback();
+          return;
+        }
         Sound.hit();
         addParentSubmitting = false;
         addParentError = (code === 'unavailable' || code === 'functions/unavailable')
