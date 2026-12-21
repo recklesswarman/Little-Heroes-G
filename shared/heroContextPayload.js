@@ -13,10 +13,16 @@ export const MAX_AVOID_TOPICS = 20;
 export const MAX_AVOID_TOPIC_LENGTH = 40;
 export const COMPANION_TONES = ['energetic', 'gentle', 'focused'];
 
+function replaceControlCharsWithSpace(raw) {
+  return Array.from(raw, (ch) => {
+    const code = ch.charCodeAt(0);
+    return (code <= 0x1f || code === 0x7f) ? ' ' : ch;
+  }).join('');
+}
+
 export function sanitizeChildName(raw, fallback = 'Little Hero') {
   if (typeof raw !== 'string') return fallback;
-  const clean = raw
-    .replace(/[\u0000-\u001f\u007f]/g, ' ')
+  const clean = replaceControlCharsWithSpace(raw)
     .replace(/[^A-Za-z0-9 '\-.]/g, '')
     .replace(/\s+/g, ' ')
     .trim()
@@ -36,9 +42,8 @@ export function sanitizeAvoidTopics(list) {
   const out = [];
   for (const item of list) {
     if (typeof item !== 'string') continue;
-    const clean = item
-      .replace(/[\u0000-\u001f\u007f]/g, ' ')
-      .replace(/[^A-Za-z0-9 &'\-]/g, '')
+    const clean = replaceControlCharsWithSpace(item)
+      .replace(/[^A-Za-z0-9 &'-]/g, '')
       .replace(/\s+/g, ' ')
       .trim()
       .slice(0, MAX_AVOID_TOPIC_LENGTH)
