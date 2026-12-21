@@ -614,9 +614,13 @@ describe("createNightlyReconcileJob ntfy alerting", () => {
     const spyLogger = createSpyLogger();
     const hangingFetch = (_url, init) =>
       new Promise((_resolve, reject) => {
+        // Real fetch holds an active socket handle; keep the event loop alive while simulating a hung request
+        // because Node's native AbortSignal.timeout() timer is unref'd.
+        const keepAlive = setInterval(() => {}, 50);
         init.signal.addEventListener("abort", () => {
+          clearInterval(keepAlive);
           reject(new Error("The operation was aborted"));
-        });
+        }, { once: true });
       });
 
     const result = await sendLedgerReconcileAlert(

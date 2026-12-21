@@ -18,14 +18,12 @@ const CHECK_TIMEOUT_MS = 9000;
  */
 export async function checkPicturePose(imageUrl, { fetchImpl = globalThis.fetch, url = serverApiUrl('/api/gemini/picture-check'), timeoutMs = CHECK_TIMEOUT_MS } = {}) {
   if (!splitPictureDataUri(imageUrl) || typeof fetchImpl !== 'function') return null;
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const res = await tracedFetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ image: imageUrl }),
-      signal: controller.signal
+      signal: AbortSignal.timeout(timeoutMs)
     }, fetchImpl);
     if (!res || !res.ok) return null;
     const type = res.headers?.get?.('content-type') || '';
@@ -35,8 +33,6 @@ export async function checkPicturePose(imageUrl, { fetchImpl = globalThis.fetch,
     return parsePoseVerdict(JSON.stringify(data?.verdict ?? null));
   } catch {
     return null;
-  } finally {
-    clearTimeout(timer);
   }
 }
 

@@ -512,7 +512,7 @@ await test('tracedFetch timeout also covers a response body that stalls after th
       res.text().then(() => 'finished', (err) => err.name),
       new Promise((resolve) => setTimeout(() => resolve('still hanging'), 1000))
     ]);
-    assert.equal(outcome, 'AbortError');
+    assert.equal(outcome, 'TimeoutError');
   } finally {
     clearInterval(alive);
   }
