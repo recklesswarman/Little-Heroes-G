@@ -7,6 +7,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
+import { rateLimit } from 'express-rate-limit';
 import {
   clearImageGenCache,
   createRequireImageAuthMiddleware,
@@ -77,8 +78,15 @@ await test('unauthenticated POST to /api/story/illustration and /api/ai/image re
 
   const app = express();
   app.use(express.json());
-  app.post('/api/story/illustration', requireAuth, handler);
-  app.post('/api/ai/image', requireAuth, handler);
+  const limiter = rateLimit({
+    windowMs: 60 * 1000,
+    limit: 120,
+    standardHeaders: true,
+    legacyHeaders: false,
+    validate: { xForwardedForHeader: false }
+  });
+  app.post('/api/story/illustration', limiter, requireAuth, handler);
+  app.post('/api/ai/image', limiter, requireAuth, handler);
 
   await withServer(app, async (baseUrl) => {
     for (const route of ['/api/story/illustration', '/api/ai/image']) {
@@ -262,16 +270,17 @@ await test('fallback SVG escapes XML special characters across all interpolated 
   assert.ok(decoded.includes('Woods &gt; &quot;Sky&quot; &amp; &#39;Stars&#39;'));
   assert.ok(decoded.includes('stop-color="#07131d"'), 'prototype realmId must fall back to space colors');
 
-  // 2) Non-string / null coercion and length bounding
+  // 2) Non-string / null coercion, control-character stripping, and length bounding
   const uriCoerced = generateStorybookSvgDataUri({
     realmId: null,
     heroName: null,
     petName: 12345,
     chapterNumber: undefined,
-    realmName: 'A'.repeat(500)
+    realmName: `Star\x00\x07\x1f\x7f${'A'.repeat(500)}`
   });
   const decodedCoerced = Buffer.from(uriCoerced.slice('data:image/svg+xml;base64,'.length), 'base64').toString('utf8');
   assert.ok(decodedCoerced.includes('Little Hero &amp; 12345 • Chapter 1'));
+  assert.ok(decodedCoerced.includes('Star    AAAA'), 'control characters must be normalized to spaces');
   assert.ok(!decodedCoerced.includes('A'.repeat(100)), 'overlong realmName must be bounded');
 
   // 3) End-to-end Express fallback when Worker fails
@@ -280,8 +289,16 @@ await test('fallback SVG escapes XML special characters across all interpolated 
   const env = { CLOUDFLARE_IMAGE_API_URL: 'https://worker.example' };
   const app = express();
   app.use(express.json());
+  const limiter = rateLimit({
+    windowMs: 60 * 1000,
+    limit: 120,
+    standardHeaders: true,
+    legacyHeaders: false,
+    validate: { xForwardedForHeader: false }
+  });
   app.post(
     '/api/story/illustration',
+    limiter,
     createRequireImageAuthMiddleware({ env, verifyIdTokenImpl }),
     createStoryIllustrationHandler({
       env,

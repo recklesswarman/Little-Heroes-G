@@ -475,13 +475,10 @@ function escapeXml(value) {
 
 function sanitizeSvgText(value, fallback, maxLen = MAX_SVG_FIELD_LEN) {
   if (value === null || value === undefined) return escapeXml(fallback);
-  const raw = String(value);
-  let normalized = '';
-  for (let i = 0; i < raw.length; i++) {
-    const code = raw.charCodeAt(i);
-    normalized += (code < 0x20 || code === 0x7f) ? ' ' : raw[i];
-  }
-  const cleaned = normalized.trim();
+  const cleaned = String(value)
+    .slice(0, maxLen * 4)
+    .replace(/\p{Cc}/gu, ' ')
+    .trim();
   if (!cleaned) return escapeXml(fallback);
   return escapeXml(cleaned.slice(0, maxLen));
 }
