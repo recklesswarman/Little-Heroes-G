@@ -14,7 +14,7 @@ import { escapeHtml } from '../utils/escapeHtml.js';
 import { announceStatus, initLiveRegions, LIVE_REGION_POLITE_ID } from '../utils/liveAnnouncer.js';
 
 const SKIP_LINK_CLASSES =
-  'sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-[300] ' +
+  'sr-only focus:not-sr-only focus:fixed focus:top-safe-2 focus:left-safe-2 focus:z-[300] ' +
   'focus:px-4 focus:py-2.5 focus:rounded-xl focus:bg-primary focus:text-on-primary ' +
   'focus:font-headline focus:font-black focus:text-sm focus:shadow-xl ' +
   'focus:ring-4 focus:ring-white/80';
@@ -23,7 +23,7 @@ const DEFAULT_ROOT_CLASS =
   'min-h-screen w-full min-w-0 max-w-full bg-background text-on-surface flex flex-col font-body ' +
   'selection:bg-primary selection:text-on-primary';
 
-const DEFAULT_STANDARD_MAIN_CLASS = 'flex-1 w-full min-w-0 max-w-7xl mx-auto scroll-mt-20';
+const DEFAULT_STANDARD_MAIN_CLASS = 'flex-1 w-full min-w-0 max-w-7xl mx-auto scroll-mt-20 scroll-mt-safe-20 pb-safe';
 const DEFAULT_STANDALONE_MAIN_CLASS = 'flex-1 flex flex-col min-h-0 w-full min-w-0 max-w-full';
 
 function hasPrimaryHeading(html) {

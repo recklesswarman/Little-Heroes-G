@@ -218,7 +218,7 @@ export function renderDinoWorkoutView() {
   const isSessionLocked = isWorkoutSessionLocked();
 
   return `
-    <div class="p-3 sm:p-6 min-h-screen flex flex-col bg-surface-container-lowest text-on-background select-none font-body pb-28">
+    <div class="px-3 pt-3 sm:px-6 sm:pt-6 min-h-screen flex flex-col bg-surface-container-lowest text-on-background select-none font-body pb-safe-28">
       
       <!-- Top Bar: Navigation, Mode Selector & Quick Toggles -->
       <div class="flex flex-col sm:flex-row items-center justify-between gap-3 mb-3 max-w-3xl mx-auto w-full">

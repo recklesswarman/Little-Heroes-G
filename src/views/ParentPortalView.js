@@ -2406,13 +2406,13 @@ export function renderParentPortalView() {
                 ${renderIcon('auto_awesome', { filled: true })}
               </div>
               <div>
-                <h2 class="font-headline text-base sm:text-lg font-black text-inverse-surface">3D Studio &amp; AI Crafting</h2>
-                <p class="text-xs text-on-surface-variant font-medium">Craft custom 3D gear, weapons, HQ furniture, pet companions, snacks, and secret map stashes in a dedicated creative workspace.</p>
+                <h2 class="font-headline text-base sm:text-lg font-black text-inverse-surface">Reward Studio &amp; AI Crafting</h2>
+                <p class="text-xs text-on-surface-variant font-medium">Craft custom gear, weapons, HQ furniture, pet eggs, snacks, quest bosses, and map stashes in a dedicated creative workspace.</p>
               </div>
             </div>
             <button id="admin-open-studio-card-btn" type="button" class="bg-secondary text-on-secondary font-headline text-xs font-black px-5 py-3 rounded-xl chunky-btn-sm active:scale-95 shadow-sm flex items-center gap-2 shrink-0 hover:brightness-110 min-h-[44px]">
               ${renderIcon('auto_awesome', { className: 'text-base' })}
-              <span>Open 3D Studio</span>
+              <span>Open Reward Studio</span>
             </button>
           </div>
 

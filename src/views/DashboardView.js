@@ -109,7 +109,7 @@ function renderStarterDashboardView({ hero, starterQuests }) {
   const avatarUrl = safeImageUrl(hero.avatar, KID_AVATARS[0].url);
 
   return `
-    <div class="max-w-5xl mx-auto px-3 sm:px-6 pt-3 sm:pt-6 pb-24 flex flex-col gap-4 sm:gap-6 animate-fade-in w-full max-w-full min-w-0 overflow-x-hidden">
+    <div class="max-w-5xl mx-auto px-3 sm:px-6 pt-3 sm:pt-6 pb-safe-24 flex flex-col gap-4 sm:gap-6 animate-fade-in w-full max-w-full min-w-0 overflow-x-hidden">
       <!-- COMPACT HERO BANNER & PLAIN-LANGUAGE CURRENCY GUIDE -->
       <section data-purpose="compact-hero-greeting" class="w-full rounded-2xl sm:rounded-3xl bg-surface-container border-2 border-surface-container-highest px-4 py-3 sm:px-6 sm:py-4 flex flex-wrap lg:flex-nowrap items-center justify-between gap-3 sm:gap-4 card-shadow min-w-0">
         <!-- Left: Hero Avatar & Level -->
@@ -841,7 +841,7 @@ export function renderDashboardView() {
   const weeklyChallengeTitle = `${activeWeeklyChallenge?.title || 'Weekly Challenge'}: ${activeWeeklyChallenge?.description || 'Complete toothbrush boss battles this week!'}`;
 
   return `
-    <div class="max-w-5xl mx-auto px-3 sm:px-4 pt-3 sm:pt-4 pb-28 flex flex-col gap-3 sm:gap-4 animate-fade-in w-full max-w-full min-w-0 overflow-x-hidden">
+    <div class="max-w-5xl mx-auto px-3 sm:px-4 pt-3 sm:pt-4 pb-safe-28 flex flex-col gap-3 sm:gap-4 animate-fade-in w-full max-w-full min-w-0 overflow-x-hidden">
 
       <!-- SLIM HERO SUMMARY STRIP -->
       <section data-purpose="hero-profile-card" class="bg-surface-container rounded-2xl px-3.5 py-2.5 sm:px-4 sm:py-3 border-2 border-surface-bright card-shadow flex flex-col gap-2.5 relative overflow-hidden w-full max-w-full min-w-0">
@@ -1111,7 +1111,10 @@ export function buildProactiveCheckinPayload(state = store.getState(), now = new
  * announcer (the banner itself is not a live region), and a hero who is no longer
  * selected is not spoken to.
  */
-export async function requestAiSparkQuests({ loadService = () => import('../services/cloudFunctionsService.js') } = {}) {
+export async function requestAiSparkQuests({
+  loadService = () => import('../services/cloudFunctionsService.js'),
+  loadCatalog = ensureCatalog
+} = {}) {
   const hero = store.getState().selectedHero;
   const heroKey = hero?.id || 'hero_1';
   if (aiQuestGenState.status === 'loading' && aiQuestGenState.heroId === heroKey) return;
@@ -1122,14 +1125,29 @@ export async function requestAiSparkQuests({ loadService = () => import('../serv
   aiQuestGenState = { status: 'loading', heroId: heroKey, requestId };
   store.notify();
 
+  const isLatest = () => aiQuestGenState.requestId === requestId;
+  const stillSelected = () => (store.getState().selectedHero?.id || 'hero_1') === heroKey;
+
   // Build repaired hero-filtered payload with real age, pet archetype, focus areas, learning gaps, and time phase
-  const jcMod = await ensureCatalog('journeyCoordinator');
+  let jcMod = null;
+  try {
+    jcMod = await loadCatalog('journeyCoordinator');
+  } catch (err) {
+    console.warn('Failed to load journeyCoordinator for AI quests:', err);
+    reportError(err, { service: 'DashboardView', op: 'requestAiSparkQuests:loadJourneyCoordinator' });
+  }
+  if (!jcMod || typeof jcMod.buildAiMicroQuestPayload !== 'function') {
+    if (!jcMod) console.warn('Failed to load journeyCoordinator for AI quests: catalog returned null');
+    if (!isLatest()) return;
+    aiQuestGenState = { status: 'error', heroId: heroKey, requestId };
+    store.notify();
+    if (stillSelected()) announceStatus(AI_QUESTS_ERROR_MESSAGE, { politeness: 'assertive' });
+    return;
+  }
   const payload = jcMod.buildAiMicroQuestPayload(store, {
     heroId: hero?.id
   });
 
-  const isLatest = () => aiQuestGenState.requestId === requestId;
-  const stillSelected = () => (store.getState().selectedHero?.id || 'hero_1') === heroKey;
   let quests = null;
   let source = 'cloud';
   try {

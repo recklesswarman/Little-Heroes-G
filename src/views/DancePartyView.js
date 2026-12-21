@@ -587,7 +587,7 @@ export function renderDancePartyView() {
   `;
 
   return `
-    <div class="max-w-4xl mx-auto px-4 pt-3 pb-28 flex flex-col gap-4 animate-fade-in select-none">
+    <div class="max-w-4xl mx-auto px-4 pt-3 pb-safe-28 flex flex-col gap-4 animate-fade-in select-none">
 
       <!-- Top Navigation Header -->
       <div class="reflow-toolbar gap-2.5">
