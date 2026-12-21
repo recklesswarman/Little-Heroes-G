@@ -104,11 +104,8 @@ for (const f of files) {
     !!verify && !Object.values(vp).includes('write') && timeoutOf(verify) >= 20);
   check('firebase-functions-deploy.yml: verify runs Firestore and Storage emulator suites',
     verify.includes('actions/setup-java@') &&
-    verify.includes('firebase emulators:exec --only firestore --project little-heroes-quest-8842') &&
-    verify.includes('scratch/verify_ledger_emulator.mjs') &&
-    verify.includes('scratch/verify_ledger_reconcile_nightly.mjs') &&
-    verify.includes('firebase emulators:exec --only firestore,storage --project little-heroes-quest-8842') &&
-    verify.includes('scratch/verify_storage_rules_emulator.mjs'));
+    verify.includes('firebase emulators:exec --only firestore --project little-heroes-quest-8842 "node scripts/run-firestore-emulator-tests.mjs"') &&
+    verify.includes('firebase emulators:exec --only firestore,storage --project little-heroes-quest-8842 "node scratch/verify_storage_rules_emulator.mjs"'));
   check('firebase-functions-deploy.yml: verify never authenticates to Google Cloud or reads FIREBASE_SERVICE_ACCOUNT',
     !verify.includes('google-github-actions/auth') && !verify.includes('FIREBASE_SERVICE_ACCOUNT'));
   check('firebase-functions-deploy.yml: deploy waits for verify, is read-only, and has >= 20m timeout',
