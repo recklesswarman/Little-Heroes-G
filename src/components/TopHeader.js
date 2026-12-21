@@ -429,8 +429,8 @@ export function renderTopHeader({ viewportWidth } = {}) {
             : ''
         }
 
-        <!-- Bedtime Sanctuary Quick Shortcut -->
-        <button id="header-bedtime-btn" type="button" title="Bedtime Wind-Down Sanctuary & AI Storybook" aria-label="Bedtime Sanctuary"${isBedtimeActive ? ' aria-current="page"' : ''} class="flex items-center justify-center gap-1 rounded-2xl px-2 py-1.5 sm:px-3 sm:py-2 border-2 chunky-btn-sm transition-all active:scale-95 min-w-[44px] min-h-[44px] shrink-0 ${
+        <!-- Bedtime Stories Quick Shortcut -->
+        <button id="header-bedtime-btn" type="button" title="Bedtime Stories" aria-label="Bedtime Stories"${isBedtimeActive ? ' aria-current="page"' : ''} class="flex items-center justify-center gap-1 rounded-2xl px-2 py-1.5 sm:px-3 sm:py-2 border-2 chunky-btn-sm transition-all active:scale-95 min-w-[44px] min-h-[44px] shrink-0 ${
           isBedtimeActive
             ? 'bg-[#ffb961]/20 text-[#ffb961] border-[#ffb961] ring-2 ring-[#ffb961]/80 ring-offset-1 ring-offset-surface'
             : 'bg-surface-container hover:bg-surface-bright text-[#ffb961] border-[#ffb961]/45'
@@ -668,7 +668,7 @@ export function attachTopHeaderListeners() {
     bedtimeBtn.addEventListener('click', () => {
       if (isGuestPreview()) {
         Sound.click();
-        store.openPreviewSignUpPrompt('Bedtime Sanctuary');
+        store.openPreviewSignUpPrompt('Bedtime Stories');
         return;
       }
       Sound.bloop();

@@ -115,8 +115,8 @@ assert(savedStory && savedStory.id, 'Saved story must be created');
 store.state.activeView = 'bedtime_story';
 mountBedtimeView();
 
-// Enter bookshelf tab
-document.getElementById('view-bookshelf-tab-btn').click();
+// Enter Saved Stories tab
+document.getElementById('bedtime-tab-saved').click();
 mountBedtimeView();
 const openSavedBtn = document.querySelector(`[data-open-saved-story="${savedStory.id}"]`);
 assert(openSavedBtn, 'Saved story Read button must render in bookshelf mode');
@@ -139,8 +139,8 @@ assert.strictEqual(notifyCalls, 1, 'Bookshelf back click must call store.notify(
 mountBedtimeView();
 assert(mainEl.innerHTML.includes('Evening Toothbrush'), 'Should return to Sanctuary Hub from bookshelf');
 
-// Re-enter bookshelf and confirm readingSavedStory was cleared (not stuck on saved story reader)
-document.getElementById('view-bookshelf-tab-btn').click();
+// Re-enter Saved Stories tab and confirm readingSavedStory was cleared (not stuck on saved story reader)
+document.getElementById('bedtime-tab-saved').click();
 mountBedtimeView();
 assert.strictEqual(
   document.getElementById('close-reading-saved-btn'),

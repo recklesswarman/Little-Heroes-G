@@ -315,13 +315,13 @@ async function main() {
   assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('data-select-moral')), secondMoralId);
   await page.screenshot({ path: '/tmp/aria-bedtime.png', fullPage: false });
 
-  // Bookshelf filters & icon-only favorite toggle
-  const shelfBefore = await page.locator('#view-bookshelf-tab-btn').getAttribute('aria-pressed');
+  // Saved Stories tab filters & icon-only favorite toggle
+  const shelfBefore = await page.locator('#bedtime-tab-saved').getAttribute('aria-selected');
   assert.equal(shelfBefore, 'false');
-  await page.click('#view-bookshelf-tab-btn');
+  await page.click('#bedtime-tab-saved');
   await page.waitForTimeout(200);
-  assert.equal(await page.locator('#view-bookshelf-tab-btn').getAttribute('aria-pressed'), 'true');
-  assert.equal(await page.evaluate(() => document.activeElement?.id), 'view-bookshelf-tab-btn');
+  assert.equal(await page.locator('#bedtime-tab-saved').getAttribute('aria-selected'), 'true');
+  assert.equal(await page.evaluate(() => document.activeElement?.id), 'bedtime-tab-saved');
 
   assert.equal(await page.locator('#filter-bookshelf-all').getAttribute('aria-pressed'), 'true');
   assert.equal(await page.locator('#filter-bookshelf-favs').getAttribute('aria-pressed'), 'false');

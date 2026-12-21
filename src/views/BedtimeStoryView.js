@@ -12,7 +12,7 @@ import { Sound } from '../audio/sfx.js';
 import { wrapTappableWords, attachWordHelper } from '../services/wordHelperService.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
-import { renderToggleButton, renderToggleGroup, renderTimingControls, syncTimingControls, announceStatus } from '../utils/ariaControls.js';
+import { renderToggleButton, renderToggleGroup, renderTabList, renderTabPanel, bindTabList, renderTimingControls, syncTimingControls, announceStatus } from '../utils/ariaControls.js';
 import { renderFormField } from '../utils/formFieldHelpers.js';
 
 import { BEDTIME_REALMS, CONSTELLATION_STICKERS, getBedtimeRealm, generateFallbackSvg } from '../data/bedtimeStoryData.js';
@@ -110,7 +110,7 @@ if (typeof store.onHeroSwitch === 'function') {
 
 function renderStoryRecoveryBanner(error) {
   if (!error) return '';
-  const message = escapeHtml(error.message || 'Rex paused while painting the next page. Try again or return to the Sanctuary.');
+  const message = escapeHtml(error.message || 'Rex paused while painting the next page. Try again or return to Bedtime Stories.');
   return `
       <section id="story-error-banner" role="alert" class="bg-[#0f2334] rounded-2xl border-2 border-[#ffb961]/50 px-4 py-3.5 sm:px-5 sm:py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 shadow-lg animate-fade-in">
         <div class="flex items-center gap-3 min-w-0">
@@ -126,7 +126,7 @@ function renderStoryRecoveryBanner(error) {
             Try Again
           </button>
           <button type="button" id="story-error-back-btn" class="px-4 py-2.5 min-h-[44px] rounded-xl bg-[#09141e] hover:bg-[#1a3850] text-slate-100 border border-surface-container-highest font-headline font-black text-xs sm:text-sm active:scale-95 transition-all cursor-pointer">
-            Back to Sanctuary
+            Back to Bedtime
           </button>
         </div>
       </section>
@@ -236,18 +236,18 @@ export function renderBedtimeStoryView() {
       <!-- TOP NIGHT-MODE HEADER -->
       <header class="relative z-10 bg-[#09141e]/90 backdrop-blur-md border-b-2 border-surface-container-highest px-3 py-2.5 sm:px-6 sm:py-3 flex items-center justify-between gap-2">
         <div class="flex items-center gap-2 sm:gap-3 min-w-0">
-          ${renderIconButton({ icon: 'arrow_back', label: 'Back', id: 'bedtime-back-btn', className: 'w-9 h-9 sm:w-10 sm:h-10 rounded-2xl bg-[#0f2334] hover:bg-[#1a3850] text-slate-300 hover:text-white flex items-center justify-center border border-surface-container-highest active:scale-95 transition-all shrink-0', title: 'Back', iconClass: 'text-lg sm:text-xl' })}
-          <div class="flex items-center gap-1.5 sm:gap-2 min-w-0">
-            <span class="text-xl sm:text-2xl shrink-0">🌙</span>
+          ${renderIconButton({ icon: 'arrow_back', label: 'Back', id: 'bedtime-back-btn', className: 'w-11 h-11 rounded-2xl bg-[#0f2334] hover:bg-[#1a3850] text-slate-300 hover:text-white flex items-center justify-center border border-surface-container-highest active:scale-95 transition-all shrink-0', title: 'Back', iconClass: 'text-lg sm:text-xl' })}
+          <div class="flex items-center gap-2 sm:gap-2.5 min-w-0">
+            <div class="w-10 h-10 rounded-xl bg-[#00d2d3]/15 border border-[#00d2d3]/30 flex items-center justify-center text-[#00d2d3] shrink-0" aria-hidden="true">
+              ${renderIcon('bedtime', { className: 'text-xl', filled: true })}
+            </div>
             <div class="min-w-0">
-              <h1 class="font-headline font-black text-xs sm:text-base text-white tracking-wide truncate">
-                Bedtime AI Storybook
+              <h1 class="font-headline font-black text-sm sm:text-base text-white tracking-wide truncate">
+                Bedtime Stories
               </h1>
-              <p class="text-[10px] sm:text-[11px] font-bold text-slate-300 flex items-center gap-1 sm:gap-1.5 truncate">
+              <p class="text-[11px] font-bold text-slate-300 flex items-center gap-1.5 truncate">
                 <span class="w-1.5 h-1.5 sm:w-2 sm:h-2 rounded-full bg-[#00d2d3] animate-pulse shrink-0"></span>
-                <span class="truncate max-w-[110px] sm:max-w-none">Companion: ${escapeHtml(pet.name)}</span>
-                <span class="text-muted-accessible hidden xs:inline">•</span>
-                <span class="text-[#ffb961] hidden xs:inline">Sanctuary</span>
+                <span class="truncate">Companion: ${escapeHtml(pet.name)}</span>
               </p>
             </div>
           </div>
@@ -259,45 +259,73 @@ export function renderBedtimeStoryView() {
             id: 'toggle-story-lullaby-btn',
             pressed: Boolean(isLullabyOn),
             ariaLabel: isLullabyOn ? 'Lullaby Playing' : 'Play Lullaby',
-            className: `px-2.5 py-1.5 sm:px-3 sm:py-1.5 rounded-xl border border-surface-container-highest text-xs font-black flex items-center gap-1.5 transition-all shrink-0 ${
-              isLullabyOn ? 'bg-[#00d2d3]/20 text-[#00d2d3] border-[#00d2d3]/40 animate-pulse' : 'bg-[#0f2334] text-slate-400'
+            className: `px-3.5 sm:px-4 py-2 min-h-[44px] rounded-full border text-xs font-black flex items-center gap-1.5 transition-all active:scale-95 shrink-0 cursor-pointer ${
+              isLullabyOn ? 'bg-[#00d2d3]/20 text-[#00d2d3] border-[#00d2d3]/50 animate-pulse' : 'bg-[#0f2334] text-slate-200 border-surface-container-highest hover:bg-[#1a3850]'
             }`,
             content: `
-            ${renderIcon('music_note', { className: 'text-sm' })}
-            <span class="hidden md:inline">${isLullabyOn ? 'Lullaby Playing' : 'Play Lullaby'}</span>
-          `
-          })}
-
-          <!-- Bookshelf Tab Button -->
-          ${renderToggleButton({
-            id: 'view-bookshelf-tab-btn',
-            pressed: activeViewMode === 'bookshelf',
-            ariaLabel: `Bookshelf (${library.length})`,
-            className: `px-2.5 py-1.5 sm:px-3 sm:py-1.5 rounded-xl ${
-              activeViewMode === 'bookshelf' ? 'bg-[#ffb961] text-black' : 'bg-[#0f2334] text-[#ffb961] hover:bg-[#1a3850]'
-            } border border-surface-container-highest text-xs font-black flex items-center gap-1.5 active:scale-95 transition-all shrink-0`,
-            content: `
-            ${renderIcon('auto_stories', { className: 'text-sm' })}
-            <span class="hidden sm:inline">Bookshelf (${library.length})</span>
-            <span class="sm:hidden font-black">${library.length}</span>
+            ${renderIcon('music_note', { className: 'text-base text-[#00d2d3]' })}
+            <span class="hidden sm:inline">${isLullabyOn ? 'Lullaby Playing' : 'Play Lullaby'}</span>
           `
           })}
         </div>
       </header>
 
       <!-- MAIN CONTENT VIEW ROUTING (Optimized for Phones & Tablets: pb-32 to clear fixed bottom navigation) -->
-      <section aria-label="Bedtime Story Content" class="relative z-10 flex-1 max-w-5xl w-full mx-auto px-3 sm:px-6 py-4 sm:py-6 pb-32 sm:pb-36 flex flex-col justify-start">
-        ${activeViewMode === 'sanctuary' ? renderSanctuaryHub(library, sanctuary, hero, pet, availableMorals) : ''}
+      <section aria-label="Bedtime Stories Content" class="relative z-10 flex-1 max-w-5xl w-full mx-auto px-3 sm:px-6 py-4 sm:py-6 pb-32 sm:pb-36 flex flex-col justify-start">
+        ${activeViewMode !== 'story' ? `
+        <div class="flex justify-center mb-5 sm:mb-6">
+          ${renderTabList({
+            id: 'bedtime-view-tabs',
+            ariaLabel: 'Bedtime Stories sections',
+            className: 'inline-flex p-1.5 rounded-full bg-[#09141e] border-2 border-surface-container-highest shadow-md gap-1',
+            items: [
+              {
+                id: 'bedtime-tab-routine',
+                selected: activeViewMode === 'sanctuary',
+                controls: 'bedtime-tabpanel-routine',
+                dataAttrs: { 'data-bedtime-tab': 'routine' },
+                className: `px-4 sm:px-6 py-2 min-h-[44px] rounded-full font-headline font-black text-xs sm:text-sm transition-all active:scale-95 cursor-pointer flex items-center justify-center ${
+                  activeViewMode === 'sanctuary'
+                    ? 'bg-[#00d2d3] text-[#050f18] shadow-[0_0_20px_-4px_rgba(0,210,211,0.4)]'
+                    : 'text-slate-300 hover:text-white'
+                }`,
+                content: "Tonight's Routine"
+              },
+              {
+                id: 'bedtime-tab-saved',
+                selected: activeViewMode === 'bookshelf',
+                controls: 'bedtime-tabpanel-saved',
+                dataAttrs: { 'data-bedtime-tab': 'saved' },
+                className: `px-4 sm:px-6 py-2 min-h-[44px] rounded-full font-headline font-black text-xs sm:text-sm transition-all active:scale-95 cursor-pointer flex items-center justify-center ${
+                  activeViewMode === 'bookshelf'
+                    ? 'bg-[#00d2d3] text-[#050f18] shadow-[0_0_20px_-4px_rgba(0,210,211,0.4)]'
+                    : 'text-slate-300 hover:text-white'
+                }`,
+                content: `Saved Stories (${library.length})`
+              }
+            ]
+          })}
+        </div>
+        ` : ''}
+        ${activeViewMode === 'sanctuary' ? renderTabPanel({
+          id: 'bedtime-tabpanel-routine',
+          labelledBy: 'bedtime-tab-routine',
+          content: renderSanctuaryHub(library, sanctuary, hero, pet, availableMorals)
+        }) : ''}
         ${activeViewMode === 'story' ? renderStoryStage(session, pet, hero) : ''}
-        ${activeViewMode === 'bookshelf' ? renderBookshelfLibrary(library) : ''}
+        ${activeViewMode === 'bookshelf' ? renderTabPanel({
+          id: 'bedtime-tabpanel-saved',
+          labelledBy: 'bedtime-tab-saved',
+          content: renderBookshelfLibrary(library)
+        }) : ''}
         
         <!-- IN-FLOW GENTLE NIGHT BANNER -->
         <div class="mt-6 mb-2 text-center text-xs text-slate-400 font-bold flex items-center justify-between px-2">
           <span class="flex items-center gap-1.5 text-[11px]">
             <span class="text-[#ffb961]">✨</span>
-            <span>Hero Bedtime Routine • Slumber Sanctuary</span>
+            <span>Hero Bedtime Routine • Bedtime Stories</span>
           </span>
-          <button id="footer-goto-map-btn" class="text-[#00d2d3] hover:underline flex items-center gap-1 text-[11px] font-black cursor-pointer active:scale-95 transition-all">
+          <button id="footer-goto-map-btn" class="text-[#00d2d3] hover:underline flex items-center gap-1 text-[11px] font-black cursor-pointer active:scale-95 transition-all min-h-[44px] px-2">
             <span>World Map</span>
             ${renderIcon('arrow_forward', { className: 'text-sm' })}
           </button>
@@ -336,37 +364,23 @@ function renderSanctuaryHub(library, sanctuary, hero, pet, availableMorals) {
     <div class="flex flex-col gap-6 animate-fade-in text-left">
       
       <!-- HERO WELCOME BANNER (With Kid Avatar + Companion Badge, Never Raw Tokens) -->
-      <div class="relative bg-linear-to-r from-[#091e2b] via-[#0f2d40] to-[#091e2b] border-2 border-[#00d2d3]/30 rounded-3xl p-4 sm:p-6 shadow-xl flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-        <div class="flex items-start sm:items-center gap-3.5 sm:gap-4 text-left w-full sm:w-auto min-w-0">
+      <div class="relative bg-linear-to-r from-[#091e2b] via-[#0f2d40] to-[#091e2b] border-2 border-[#00d2d3]/30 rounded-3xl p-4 sm:p-6 shadow-xl flex items-center gap-4">
+        <div class="flex items-start sm:items-center gap-3.5 sm:gap-5 text-left w-full min-w-0">
           ${renderHeroWithPetBadge(hero, pet)}
           <div class="min-w-0 flex-1">
             <div class="flex items-center gap-2 flex-wrap">
               <span class="px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-[#00d2d3]/20 text-[#00d2d3] border border-[#00d2d3]/40">
                 Evening Wind-Down
               </span>
-              <span class="text-[11px] sm:text-xs text-slate-300 font-bold">• 4-5 Min Adventure</span>
+              <span class="text-[11px] sm:text-xs text-slate-300 font-bold">• 4-5 Min Story</span>
             </div>
             <h2 class="font-headline font-black text-xl sm:text-2xl text-white mt-1 wrap-break-word">
               Good evening, ${escapeHtml(hero.name)}!
             </h2>
-            <p class="text-xs text-slate-300 max-w-md mt-0.5 leading-relaxed">
-              ${escapeHtml(pet.name)} is ready for bed! Complete your evening routine steps to embark on tonight's non-repeating bedtime story!
+            <p class="text-xs sm:text-sm text-slate-300 max-w-xl mt-0.5 leading-relaxed">
+              ${escapeHtml(pet.name)} is ready for bed! Complete your evening steps to start tonight's calming story.
             </p>
           </div>
-        </div>
-
-        <div class="flex flex-col sm:flex-row gap-2 w-full sm:w-auto shrink-0">
-        <!-- Picture Book Library (StoryWeaver, CC BY 4.0) -->
-        <button id="hub-open-picture-books-btn" class="w-full sm:w-auto px-4 py-2.5 rounded-2xl bg-surface-container-lowest hover:bg-[#0c1f2d] border border-surface-container-highest text-[#00d2d3] font-headline font-black text-xs flex items-center justify-center gap-2 active:scale-95 transition-all shrink-0 min-h-[44px]">
-          ${renderIcon('local_library', { className: 'text-base' })}
-          <span>Picture Books</span>
-        </button>
-
-        <!-- Bookshelf Preview Pill -->
-        <button id="hub-open-bookshelf-btn" class="w-full sm:w-auto px-4 py-2.5 rounded-2xl bg-surface-container-lowest hover:bg-[#0c1f2d] border border-surface-container-highest text-[#ffb961] font-headline font-black text-xs flex items-center justify-center gap-2 active:scale-95 transition-all shrink-0 min-h-[44px]">
-          ${renderIcon('auto_stories', { className: 'text-base' })}
-          <span>Bookshelf (${library.length} Stories)</span>
-        </button>
         </div>
       </div>
 
@@ -375,31 +389,27 @@ function renderSanctuaryHub(library, sanctuary, hero, pet, availableMorals) {
       <!-- 3-STEP EVENING WIND-DOWN PROGRESSION (Responsive: stacks neatly on phone, 3-cols on tablet) -->
       <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
         
-        <!-- STEP 1: BRUSH TEETH (Connected to Quest 7: Sugar Fortress Night Showdown) -->
+        <!-- STEP 1: EVENING TOOTHBRUSH (Launches 2-Minute Brushing Routine) -->
         <div class="bg-[#09141e] border-2 ${isTeethDone ? 'border-primary-container/40 bg-[#081c15]' : 'border-[#ffb961]/40 shadow-[0_0_15px_rgba(255,185,97,0.12)]'} rounded-2xl p-3.5 sm:p-4 flex flex-col justify-between gap-3">
           <div class="flex items-start justify-between">
-            <div class="w-10 h-10 rounded-xl bg-[#0f2334] flex items-center justify-center text-xl shadow-inner border border-surface-container-highest">🪥</div>
-            <div class="flex flex-col items-end">
-              <span class="px-2 py-0.5 rounded-full text-[10px] font-black uppercase ${
-                isTeethDone ? 'bg-primary-container/20 text-primary-container border border-primary-container/30' : 'bg-[#ffb961]/20 text-[#ffb961] border border-[#ffb961]/30'
-              }">
-                ${isTeethDone ? 'Completed ✨' : 'Quest 7 • Step 1'}
-              </span>
-              <span class="text-[9px] font-extrabold text-[#ffb961] mt-0.5 uppercase tracking-wider">Map Quest 7</span>
+            <div class="w-10 h-10 rounded-xl bg-[#ffb961]/15 flex items-center justify-center text-[#ffb961] shadow-inner border border-[#ffb961]/30">
+              ${renderIcon('dentistry', { className: 'text-xl' })}
             </div>
+            <span class="px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase ${
+              isTeethDone ? 'bg-primary-container/20 text-primary-container border border-primary-container/30' : 'bg-[#ffb961]/20 text-[#ffb961] border border-[#ffb961]/30'
+            }">
+              ${isTeethDone ? 'Completed ✨' : 'Step 1'}
+            </span>
           </div>
           <div>
-            <div class="flex items-center gap-1.5">
-              <h3 class="font-headline font-black text-sm text-white">Evening Toothbrush</h3>
-              ${renderIcon('swords', { className: 'text-xs text-[#ffb961]' })}
-            </div>
-            <p class="text-[11px] text-slate-300 mt-0.5 font-medium">Sugar Fortress Night Showdown (2-Min Routine)</p>
+            <h3 class="font-headline font-black text-sm text-white">Evening Toothbrush</h3>
+            <p class="text-[11px] text-slate-300 mt-0.5 font-medium">2-Minute Evening Brush</p>
           </div>
           <button id="step-launch-toothbrush-btn" class="w-full py-2.5 sm:py-2 min-h-[44px] rounded-xl ${
-            isTeethDone ? 'bg-[#0f2334] text-slate-300 hover:text-white' : 'bg-linear-to-r from-amber-500 to-red-500 text-white font-black shadow-[0_4px_0_0_#78350f]'
+            isTeethDone ? 'bg-[#0f2334] text-slate-300 hover:text-white' : 'bg-[#ffb961] hover:bg-[#ffc982] text-black font-black shadow-sm'
           } font-headline text-xs flex items-center justify-center gap-1.5 active:scale-95 transition-all cursor-pointer">
-            ${renderIcon(isTeethDone ? 'check_circle' : 'swords', { className: 'text-sm' })}
-            <span>${isTeethDone ? 'Brushed Clean ✨' : 'Start 2-Min Routine'}</span>
+            ${renderIcon(isTeethDone ? 'check_circle' : 'auto_awesome', { className: 'text-sm' })}
+            <span>${isTeethDone ? 'Brushed Clean ✨' : 'Start 2-Min Brush'}</span>
           </button>
         </div>
 
@@ -425,7 +435,7 @@ function renderSanctuaryHub(library, sanctuary, hero, pet, availableMorals) {
           </button>
         </div>
 
-        <!-- STEP 3: BEDTIME AI STORYBOOK -->
+        <!-- STEP 3: TONIGHT'S STORY -->
         <div class="bg-[#09141e] border-2 border-[#ffb961]/40 rounded-2xl p-3.5 sm:p-4 flex flex-col justify-between gap-3">
           <div class="flex items-start justify-between">
             <div class="w-10 h-10 rounded-xl bg-[#0f2334] flex items-center justify-center text-xl">📖</div>
@@ -434,8 +444,8 @@ function renderSanctuaryHub(library, sanctuary, hero, pet, availableMorals) {
             </span>
           </div>
           <div>
-            <h3 class="font-headline font-black text-sm text-white">Bedtime AI Storybook</h3>
-            <p class="text-[11px] text-slate-300 mt-0.5">4-Chapter calming adventure with ${escapeHtml(pet.name)}</p>
+            <h3 class="font-headline font-black text-sm text-white">Tonight's Story</h3>
+            <p class="text-[11px] text-slate-300 mt-0.5">4-Chapter calming story with ${escapeHtml(pet.name)}</p>
           </div>
           <button id="step-goto-customizer-btn" class="w-full py-2.5 sm:py-2 min-h-[44px] rounded-xl bg-[#ffb961] text-black font-headline font-black text-xs flex items-center justify-center gap-1 active:scale-95 transition-all cursor-pointer">
             <span>Choose Story Below ⬇️</span>
@@ -652,7 +662,7 @@ function renderStageIllustrationHtml(imageUrl, title) {
             <div class="absolute inset-0 bg-radial-[circle_at_center,_transparent_50%,_#09141e_100%] opacity-60 pointer-events-none"></div>
             <div class="absolute bottom-2.5 left-2.5 sm:bottom-3 sm:left-3 bg-[#09141e]/85 backdrop-blur-xs px-2 sm:px-2.5 py-0.5 sm:py-1 rounded-full text-[9px] sm:text-[10px] font-bold text-[#00d2d3] border border-[#00d2d3]/40 flex items-center gap-1 shadow-md pointer-events-none">
               <span>🎨</span>
-              <span>3D Pixar AI Art</span>
+              <span>3D Storybook Art</span>
             </div>
           </div>
         `;
@@ -836,7 +846,7 @@ function renderStoryStage(session, pet, hero) {
         ${renderIcon('bedtime', { className: 'text-3xl text-[#00d2d3]' })}
         <p class="font-body text-sm text-slate-200 font-semibold">No bedtime chapter is open right now.</p>
         <button type="button" id="story-error-back-btn" class="px-4 py-2.5 min-h-[44px] rounded-xl bg-[#0f2334] hover:bg-[#1a3850] text-slate-100 border border-surface-container-highest font-headline font-black text-xs sm:text-sm active:scale-95 transition-all cursor-pointer">
-          Back to Sanctuary
+          Back to Bedtime
         </button>
       </div>
     `;
@@ -1094,7 +1104,7 @@ function renderBookshelfLibrary(library) {
               <img src="${escapeHtml(safeSavedActImageUrl)}" alt="${escapeHtml(act.title || 'Saved Story Chapter')}" class="w-full h-full object-cover select-none" />
               <div class="absolute inset-0 bg-radial-[circle_at_center,_transparent_50%,_#09141e_100%] opacity-50 pointer-events-none"></div>
               <div class="absolute bottom-3 left-3 bg-[#09141e]/85 backdrop-blur-xs px-2.5 py-1 rounded-full text-[10px] font-bold text-[#00d2d3] border border-[#00d2d3]/40 flex items-center gap-1 shadow-md">
-                <span>🎨</span><span>3D AI Storybook Art</span>
+                <span>🎨</span><span>3D Storybook Art</span>
               </div>
             </div>
           ` : renderSafeSvgFallback(act.svgArt, act.title || 'Saved Story Chapter', '<div class="text-muted-accessible">Starlight scene loading...</div>', { realmId: readingSavedStory.realmId, chapterNumber: currentSavedActIndex + 1 })}
@@ -1136,40 +1146,55 @@ function renderBookshelfLibrary(library) {
 
   return `
     <div class="flex flex-col gap-6 animate-fade-in text-left">
-      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div>
-          <h2 class="font-headline font-black text-xl text-white">Bedtime Bookshelf Album</h2>
-          <p class="text-xs text-slate-400 font-semibold">Replay completed adventures with Rex or Parent Read Aloud!</p>
-        </div>
-        
-        <div class="flex items-center gap-2">
-          <!-- Filter Tabs -->
-          ${renderToggleGroup({
-            ariaLabel: 'Filter bedtime bookshelf',
-            className: 'bg-[#09141e] p-1 rounded-xl border border-surface-container-highest flex items-center gap-1',
-            items: [
-              {
-                id: 'filter-bookshelf-all',
-                pressed: activeBookshelfFilter === 'all',
-                className: `px-3 py-1 rounded-lg text-xs font-bold ${
-                  activeBookshelfFilter === 'all' ? 'bg-[#00d2d3] text-black' : 'text-slate-400'
-                }`,
-                content: `All (${library.length})`
-              },
-              {
-                id: 'filter-bookshelf-favs',
-                pressed: activeBookshelfFilter === 'favorites',
-                className: `px-3 py-1 rounded-lg text-xs font-bold ${
-                  activeBookshelfFilter === 'favorites' ? 'bg-[#ffb961] text-black' : 'text-slate-400'
-                }`,
-                content: 'Favorites ⭐'
-              }
-            ]
-          })}
+      <div class="flex flex-col gap-3">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h2 class="font-headline font-black text-xl text-white">Saved Stories Album</h2>
+            <p class="text-xs text-slate-400 font-semibold">Replay completed bedtime stories with Rex or Parent Read Aloud!</p>
+          </div>
+          
+          <div class="flex flex-wrap items-center gap-2">
+            <!-- Filter Tabs -->
+            ${renderToggleGroup({
+              ariaLabel: 'Filter bedtime bookshelf',
+              className: 'bg-[#09141e] p-1 rounded-xl border border-surface-container-highest flex items-center gap-1',
+              items: [
+                {
+                  id: 'filter-bookshelf-all',
+                  pressed: activeBookshelfFilter === 'all',
+                  className: `px-3 py-1.5 min-h-[44px] rounded-lg text-xs font-bold ${
+                    activeBookshelfFilter === 'all' ? 'bg-[#00d2d3] text-black' : 'text-slate-400'
+                  }`,
+                  content: `All (${library.length})`
+                },
+                {
+                  id: 'filter-bookshelf-favs',
+                  pressed: activeBookshelfFilter === 'favorites',
+                  className: `px-3 py-1.5 min-h-[44px] rounded-lg text-xs font-bold ${
+                    activeBookshelfFilter === 'favorites' ? 'bg-[#ffb961] text-black' : 'text-slate-400'
+                  }`,
+                  content: 'Favorites ⭐'
+                }
+              ]
+            })}
 
-          <button id="bookshelf-new-adventure-btn" class="px-3.5 py-1.5 rounded-xl bg-primary-container text-black font-headline font-black text-xs flex items-center gap-1.5 active:scale-95 shadow-sm">
-            ${renderIcon('add', { className: 'text-sm' })}
-            <span>New Story</span>
+            <button id="bookshelf-new-adventure-btn" type="button" class="px-3.5 py-2 min-h-[44px] rounded-xl bg-primary-container text-black font-headline font-black text-xs flex items-center gap-1.5 active:scale-95 shadow-sm cursor-pointer">
+              ${renderIcon('add', { className: 'text-sm' })}
+              <span>New Story</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Secondary Action: StoryWeaver Picture Books -->
+        <div class="bg-[#09141e] border border-surface-container-highest rounded-2xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div class="min-w-0">
+            <p class="font-headline font-black text-xs sm:text-sm text-white">Looking for free illustrated picture books?</p>
+            <p class="text-[11px] text-slate-400 font-semibold">Browse the Picture Book Library. Books open on StoryWeaver in a new tab.</p>
+          </div>
+          <button id="bookshelf-open-picture-books-btn" type="button" class="w-full sm:w-auto px-4 py-2.5 min-h-[44px] rounded-xl bg-[#0f2334] hover:bg-[#1a3850] border border-[#00d2d3]/40 text-[#00d2d3] font-headline font-black text-xs flex items-center justify-center gap-2 active:scale-95 transition-all shrink-0 cursor-pointer">
+            ${renderIcon('local_library', { className: 'text-base' })}
+            <span>More Picture Books on StoryWeaver</span>
+            ${renderIcon('open_in_new', { className: 'text-sm' })}
           </button>
         </div>
       </div>
@@ -1199,7 +1224,7 @@ function renderBookshelfLibrary(library) {
                     <div class="w-full h-32 rounded-2xl overflow-hidden mb-3 border border-surface-container-highest relative bg-[#050f18]">
                       <img src="${escapeHtml(safeCoverImageUrl)}" alt="${escapeHtml(story.title)}" class="w-full h-full object-cover select-none" loading="lazy" />
                       <div class="absolute top-2 right-2 bg-[#09141e]/85 backdrop-blur-xs px-2 py-0.5 rounded-full text-[9px] font-bold text-[#00d2d3] border border-[#00d2d3]/30">
-                        🎨 3D AI Art
+                        🎨 3D Art
                       </div>
                     </div>
                   ` : ''}
@@ -1316,26 +1341,25 @@ export function setupBedtimeStoryListeners() {
     store.toggleBedtimeLullaby();
   });
 
-  // View Bookshelf Tab
-  document.getElementById('view-bookshelf-tab-btn')?.addEventListener('click', () => {
-    Sound.bloop();
-    activeViewMode = activeViewMode === 'bookshelf' ? 'sanctuary' : 'bookshelf';
-    readingSavedStory = null;
-    store.notify();
+  // Segmented Two-Tab Bar: Tonight's Routine <-> Saved Stories
+  bindTabList('bedtime-view-tabs', {
+    onSelect: (tabEl) => {
+      const targetTab = tabEl?.getAttribute?.('data-bedtime-tab');
+      const targetMode = targetTab === 'saved' ? 'bookshelf' : targetTab === 'routine' ? 'sanctuary' : null;
+      if (!targetMode || targetMode === activeViewMode) return;
+      Sound.bloop();
+      activeViewMode = targetMode;
+      readingSavedStory = null;
+      store.notify();
+    }
   });
 
-  document.getElementById('hub-open-picture-books-btn')?.addEventListener('click', () => {
+  // Secondary action inside Saved Stories header: open StoryWeaver Picture Book Library
+  document.getElementById('bookshelf-open-picture-books-btn')?.addEventListener('click', () => {
     Sound.bloop();
     stopCompanionAudio();
     stopStoryAudio();
     store.navigate('story_library');
-  });
-
-  document.getElementById('hub-open-bookshelf-btn')?.addEventListener('click', () => {
-    Sound.bloop();
-    activeViewMode = 'bookshelf';
-    readingSavedStory = null;
-    store.notify();
   });
 
   document.getElementById('bookshelf-new-adventure-btn')?.addEventListener('click', () => {
@@ -1522,7 +1546,7 @@ export function setupBedtimeStoryListeners() {
       if (reqGen === storyRequestGeneration) {
         storyError = {
           action: 'start',
-          message: 'Rex paused while opening tonight’s storybook. Try again or return to the Sanctuary.',
+          message: 'Rex paused while opening tonight’s storybook. Try again or return to Bedtime Stories.',
           retryArgs: { realmId, moralId, wish, narrationMode, selectedChips }
         };
       }
@@ -1547,7 +1571,7 @@ export function setupBedtimeStoryListeners() {
       if (reqGen === storyRequestGeneration) {
         storyError = {
           action: 'advance',
-          message: 'Rex paused while painting the next page. Try again or return to the Sanctuary.'
+          message: 'Rex paused while painting the next page. Try again or return to Bedtime Stories.'
         };
       }
     } finally {
