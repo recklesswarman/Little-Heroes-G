@@ -103,13 +103,21 @@ attachPreviewBannerListeners();
 const bannerHtml = document.body.innerHTML;
 check(bannerHtml.includes('Guest Preview'), 'Preview banner renders Guest Preview badge');
 check(bannerHtml.includes('preview-create-account-btn'), 'Preview banner renders Create Family Account button');
+check(bannerHtml.includes('header-motion-btn'), 'Preview banner renders Calm Motion toggle');
+check(bannerHtml.includes('header-sound-btn'), 'Preview banner renders Sound toggle');
 
 // ---------------------------------------------------------------------------
-// 3. BottomNav in Preview Mode: switch preview routes & inline sign-up sheet
+// 3. BottomNav in Preview Mode: 3-tab preview switcher with zero locked tabs
 // ---------------------------------------------------------------------------
-console.log('\n--- 3. BottomNav Preview Switching & Inline Sign-Up Sheet ---');
+console.log('\n--- 3. BottomNav Preview Switching & Zero Locked Tabs ---');
 document.body.setMockHtml(renderBottomNav());
 attachBottomNavListeners();
+const previewNavHtml = document.body.innerHTML;
+
+check(!previewNavHtml.includes('data-preview-gated="true"'), 'Preview BottomNav renders zero locked tabs');
+check(!previewNavHtml.includes('data-nav-id="dashboard"'), 'Preview BottomNav hides gated Quests tab');
+check(!previewNavHtml.includes('data-nav-id="pet_sanctuary"'), 'Preview BottomNav hides gated Sanctuary tab');
+check(!previewNavHtml.includes('data-nav-id="shop"'), 'Preview BottomNav hides gated Shop tab');
 
 // Tap Arcade (dance_party) -> switches cleanly without clearing preview
 const arcadeBtn = document.querySelector('[data-nav-id="dance_party"]');
@@ -120,51 +128,43 @@ check(
   'Tapping Arcade in preview navigates to dance_party while preserving preview mode'
 );
 
-// Tap Map (quest_map) -> switches cleanly to adventures_map
+// Tap Toothbrush Battle (battle) -> switches cleanly to battle while preserving preview
+document.body.setMockHtml(renderBottomNav());
+attachBottomNavListeners();
+const battleBtn = document.querySelector('[data-nav-id="battle"]');
+check(Boolean(battleBtn), 'BottomNav renders Toothbrush Battle tab');
+battleBtn.click();
+check(
+  store.state.activeView === 'battle' && store.state.isPreviewMode === true,
+  'Tapping Toothbrush Battle in preview navigates to battle while preserving preview mode'
+);
+
+// Tap Adventures (quest_map) -> switches cleanly to adventures_map
+store.enterPreviewMode('dance_party');
 document.body.setMockHtml(renderBottomNav());
 attachBottomNavListeners();
 const mapBtn = document.querySelector('[data-nav-id="quest_map"]');
+check(Boolean(mapBtn), 'BottomNav renders Adventures tab');
 mapBtn.click();
 check(
   store.state.activeView === 'adventures_map' && store.state.isPreviewMode === true,
-  'Tapping Map in preview navigates to adventures_map while preserving preview mode'
+  'Tapping Adventures in preview navigates to adventures_map while preserving preview mode'
 );
 
-// Tap Quests (dashboard), Sanctuary (pet_sanctuary), Shop (shop) -> inline sign-up sheet
-for (const [tabId, expectedLabel] of [
-  ['dashboard', 'Quests'],
-  ['pet_sanctuary', 'Sanctuary'],
-  ['shop', 'Shop']
-]) {
-  document.body.setMockHtml(renderBottomNav());
-  attachBottomNavListeners();
-  const gatedBtn = document.querySelector(`[data-nav-id="${tabId}"]`);
-  check(Boolean(gatedBtn), `BottomNav renders gated tab ${tabId}`);
-  gatedBtn.click();
-  check(
-    store.state.isPreviewMode === true && store.state.activeView === 'adventures_map',
-    `Tapping ${expectedLabel} keeps visitor in preview mode on adventures_map without ejecting`
-  );
-  check(
-    store.state.previewSignUpPrompt?.feature === expectedLabel,
-    `Tapping ${expectedLabel} opens inline sign-up prompt for ${expectedLabel}`
-  );
-
-  document.body.setMockHtml(renderPreviewSignUpSheet());
-  attachPreviewSignUpSheetListeners();
-  check(
-    document.body.innerHTML.includes(`Unlock ${expectedLabel}`),
-    `Inline sign-up sheet displays Unlock ${expectedLabel}`
-  );
-
-  // Dismiss sheet keeps preview intact
-  const dismissBtn = document.getElementById('preview-signup-dismiss-btn');
-  dismissBtn.click();
-  check(
-    store.state.previewSignUpPrompt === null && store.state.isPreviewMode === true,
-    `Dismissing sign-up sheet for ${expectedLabel} preserves guest preview context`
-  );
-}
+// Direct inline sign-up sheet still renders & dismisses cleanly when opened programmatically
+store.openPreviewSignUpPrompt('Parent Portal');
+document.body.setMockHtml(renderPreviewSignUpSheet());
+attachPreviewSignUpSheetListeners();
+check(
+  document.body.innerHTML.includes('Unlock Parent Portal'),
+  'Inline sign-up sheet displays requested feature title'
+);
+const dismissBtn = document.getElementById('preview-signup-dismiss-btn');
+dismissBtn.click();
+check(
+  store.state.previewSignUpPrompt === null && store.state.isPreviewMode === true,
+  'Dismissing sign-up sheet preserves guest preview context'
+);
 
 // ---------------------------------------------------------------------------
 // 4. Multi-Child Household Creation (1 to 4 children) -> `handoff` step
