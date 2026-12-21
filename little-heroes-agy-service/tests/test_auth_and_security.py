@@ -362,6 +362,8 @@ class _FakeFirestoreDB:
 class AgyAuthAndSecurityTests(unittest.TestCase):
     def setUp(self):
         agy_main.rate_limiter.reset()
+        agy_auth.clear_membership_cache()
+        self.addCleanup(agy_auth.clear_membership_cache)
         self.client = _make_client()
         self.db = _FakeFirestoreDB(
             {
@@ -921,6 +923,27 @@ class AgyAuthAndSecurityTests(unittest.TestCase):
                 "Retired shared household code must be rejected before Firestore lookup",
             )
             m_battle.assert_not_called()
+
+    def test_confirmed_membership_is_cached_briefly_and_denials_are_not(self):
+        member_path = ("households", "FAM_1234", "members", "uid_alice")
+        agy_auth.authorize_household_access("FAM_1234", "uid_alice")
+        agy_auth.authorize_household_access("FAM_1234", "uid_alice")
+        self.assertEqual(
+            self.db.reads.count(member_path),
+            1,
+            "A confirmed membership should not be re-read on every request",
+        )
+        bob_path = ("households", "FAM_1234", "members", "uid_bob")
+        for _ in range(2):
+            with self.assertRaises(agy_auth.HTTPException) as ctx:
+                agy_auth.authorize_household_access("FAM_1234", "uid_bob")
+            self.assertEqual(ctx.exception.status_code, 403)
+        self.assertEqual(
+            self.db.reads.count(bob_path), 2, "Denials must never be cached"
+        )
+        agy_auth.clear_membership_cache()
+        agy_auth.authorize_household_access("FAM_1234", "uid_alice")
+        self.assertEqual(self.db.reads.count(member_path), 2)
 
     def test_revoked_household_member_rejected_with_403(self):
         self.db.store[("households", "FAM_1234")] = {

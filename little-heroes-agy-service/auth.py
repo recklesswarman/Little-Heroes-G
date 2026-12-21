@@ -10,6 +10,10 @@ from __future__ import annotations
 import contextvars
 import hashlib
 import logging
+import os
+import threading
+import time
+from collections import OrderedDict
 from typing import Any, Optional
 
 from fastapi import Header, HTTPException
@@ -200,6 +204,61 @@ def require_authenticated_uid(
     return validated_uid
 
 
+def _env_non_negative_float(name: str, default: float) -> float:
+    try:
+        value = float(os.environ.get(name, "").strip() or default)
+    except ValueError:
+        return default
+    return value if value >= 0 else default
+
+
+# Short-lived, bounded cache of POSITIVE membership results so a chatty device
+# does not pay two Firestore reads on every Rex request. Denials are never
+# cached, and entries expire quickly so a revoked device loses access within
+# the TTL. Set AGY_MEMBERSHIP_CACHE_TTL_SECONDS=0 to disable.
+_MEMBERSHIP_CACHE_TTL_SECONDS = _env_non_negative_float(
+    "AGY_MEMBERSHIP_CACHE_TTL_SECONDS", 60.0
+)
+_MEMBERSHIP_CACHE_MAX_ENTRIES = int(
+    _env_non_negative_float("AGY_MEMBERSHIP_CACHE_MAX_ENTRIES", 2048)
+)
+_membership_cache: OrderedDict[tuple[str, str], float] = OrderedDict()
+_membership_cache_lock = threading.Lock()
+
+
+def _membership_cached(household_id: str, uid: str) -> bool:
+    if _MEMBERSHIP_CACHE_TTL_SECONDS <= 0:
+        return False
+    key = (household_id, uid)
+    now = time.monotonic()
+    with _membership_cache_lock:
+        expires = _membership_cache.get(key)
+        if expires is None:
+            return False
+        if expires <= now:
+            _membership_cache.pop(key, None)
+            return False
+        _membership_cache.move_to_end(key)
+        return True
+
+
+def _remember_membership(household_id: str, uid: str) -> None:
+    if _MEMBERSHIP_CACHE_TTL_SECONDS <= 0 or _MEMBERSHIP_CACHE_MAX_ENTRIES <= 0:
+        return
+    key = (household_id, uid)
+    with _membership_cache_lock:
+        _membership_cache[key] = time.monotonic() + _MEMBERSHIP_CACHE_TTL_SECONDS
+        _membership_cache.move_to_end(key)
+        while len(_membership_cache) > _MEMBERSHIP_CACHE_MAX_ENTRIES:
+            _membership_cache.popitem(last=False)
+
+
+def clear_membership_cache() -> None:
+    """Drop all cached membership results (used by tests)."""
+    with _membership_cache_lock:
+        _membership_cache.clear()
+
+
 def authorize_household_access(household_id: Optional[str], uid: str) -> str:
     """Require householdId, validate format, reject retired codes, and verify caller membership."""
     if household_id is None:
@@ -230,6 +289,9 @@ def authorize_household_access(household_id: Optional[str], uid: str) -> str:
             detail="Forbidden: this shared household code is retired",
         )
 
+    if _membership_cached(validated, uid):
+        return validated
+
     try:
         is_member = verify_household_membership(validated, uid)
     except ValueError:
@@ -259,4 +321,5 @@ def authorize_household_access(household_id: Optional[str], uid: str) -> str:
             status_code=403,
             detail="Forbidden: caller is not a member of this household",
         )
+    _remember_membership(validated, uid)
     return validated
