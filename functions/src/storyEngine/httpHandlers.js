@@ -122,14 +122,29 @@ export function createPictureCheckHandler(adapters = {}) {
     getClient,
     getModel,
     getLogger,
+    verifyMember,
     isRateLimited = defaultIsRateLimited,
     getRequestIp = defaultGetRequestIp
   } = adapters;
 
-  return async function handlePictureCheckRequest(req, res) {
+  return async function handlePictureCheckRequest(req, res, options = {}) {
     const log = typeof getLogger === 'function' ? getLogger(req) : null;
+    const memberVerifier = typeof options?.verifyMember === 'function' ? options.verifyMember : verifyMember;
+    let rateLimitSubject;
+    if (typeof memberVerifier === 'function') {
+      const auth = await memberVerifier(req, options);
+      if (!auth?.ok || !auth?.uid) {
+        return res.status(auth?.status || 401).json({
+          error: auth?.error || 'Authentication required',
+          verdict: null
+        });
+      }
+      rateLimitSubject = auth.uid;
+    } else {
+      rateLimitSubject = getRequestIp(req);
+    }
     try {
-      if (isRateLimited(`picture-check:${getRequestIp(req)}`, 90, 60_000)) {
+      if (isRateLimited(`picture-check:${rateLimitSubject}`, 90, 60_000)) {
         return res.status(429).json({ error: 'Too many requests, please slow down.', verdict: null });
       }
       const aiClient = typeof getClient === 'function' ? await getClient(req) : null;
@@ -158,15 +173,29 @@ export function createBedtimeStoryHandler(adapters = {}) {
     getClient,
     getModel,
     getLogger,
+    verifyMember,
     offlineResponse = offlineBedtimeResponse,
     isRateLimited = defaultIsRateLimited,
     getRequestIp = defaultGetRequestIp
   } = adapters;
 
-  return async function handleBedtimeStoryRequest(req, res) {
+  return async function handleBedtimeStoryRequest(req, res, options = {}) {
     const log = typeof getLogger === 'function' ? getLogger(req) : null;
+    const memberVerifier = typeof options?.verifyMember === 'function' ? options.verifyMember : verifyMember;
+    let rateLimitSubject;
+    if (typeof memberVerifier === 'function') {
+      const auth = await memberVerifier(req, options);
+      if (!auth?.ok || !auth?.uid) {
+        return res.status(auth?.status || 401).json({
+          error: auth?.error || 'Authentication required'
+        });
+      }
+      rateLimitSubject = auth.uid;
+    } else {
+      rateLimitSubject = getRequestIp(req);
+    }
     try {
-      if (isRateLimited(`bedtime:${getRequestIp(req)}`, 20, 60_000)) {
+      if (isRateLimited(`bedtime:${rateLimitSubject}`, 20, 60_000)) {
         return res.status(429).json({ error: 'Too many requests, please slow down.' });
       }
 

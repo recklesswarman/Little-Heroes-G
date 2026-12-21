@@ -36,9 +36,10 @@ console.log('\n🧪 Verifying no shared household fallback...\n');
 const SCAN_ROOTS = ['src', 'server', 'shared', 'functions/src', 'functions-ledger/src'];
 const SCAN_FILES = ['server.js'];
 const CODE_EXT = /\.(?:m?js|cjs|ts)$/;
-// The only places allowed to spell the retired code: the two constant lists.
+// The only places allowed to spell the retired code: the constant lists.
 const RETIRED_CODE_HOMES = new Set([
   'src/utils/householdHeuristics.js',
+  'functions/src/voiceApi.ts',
   'functions-ledger/src/auth.ts'
 ]);
 

@@ -108,11 +108,18 @@ jobs:
             echo "base_ref=$base_ref"
           } >> "$GITHUB_OUTPUT"
 
+      # GITHUB_TOKEN cannot hold the `workflows` permission, so pushes that include
+      # `.github/workflows/` edits (for example after merging or rebasing `main`) are
+      # rejected by GitHub. Add a repository-scoped token with `contents: write` and
+      # `workflows: write` permissions as the PR_AGENT_PUSH_TOKEN secret to allow
+      # pushing workflow updates. Without it, checkout falls back to `github.token`
+      # and push rejections are recorded as `workflow_permission_denied` in result.json.
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           ref: ${{ steps.meta.outputs.head_ref }}
+          token: ${{ secrets.PR_AGENT_PUSH_TOKEN || github.token }}
           persist-credentials: true
 
       - name: Execute branch update
@@ -132,6 +139,50 @@ jobs:
           RESULT_FILE="${RUNNER_TEMP}/pr-agent/result.json"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          push_branch() {
+            local push_output=""
+            local push_status=0
+            local err_status=""
+            local single_line_msg=""
+
+            if push_output=$(git push --force-with-lease="refs/heads/${HEAD_REF}:${EXPECTED_HEAD_SHA}" origin "HEAD:refs/heads/${HEAD_REF}" 2>&1); then
+              if [ -n "$push_output" ]; then
+                printf '%s\n' "$push_output"
+              fi
+              return 0
+            else
+              push_status=$?
+            fi
+
+            if [ -z "$push_output" ]; then
+              push_output="git push exited with status ${push_status}"
+            fi
+            printf '%s\n' "$push_output" >&2
+
+            if grep -Fq "without 'workflows' permission" <<< "$push_output"; then
+              err_status="workflow_permission_denied"
+            else
+              err_status="push_failed"
+            fi
+
+            jq -n \
+              --arg status "$err_status" \
+              --arg mode "$MODE" \
+              --arg head_sha "$current_sha" \
+              --arg message "$push_output" \
+              '{status: $status, mode: $mode, head_sha: $head_sha, pushed: false, message: $message}' > "$RESULT_FILE"
+            echo "new_head_sha=$current_sha" >> "$GITHUB_OUTPUT"
+            echo "status=$err_status" >> "$GITHUB_OUTPUT"
+
+            single_line_msg=$(printf '%s' "$push_output" | tr '\r\n' '  ' | sed 's/  */ /g; s/^ //; s/ $//')
+            if [ "$err_status" = "workflow_permission_denied" ]; then
+              echo "::warning::Push rejected ($err_status, exit $push_status): $single_line_msg"
+            else
+              echo "::error::Push failed ($err_status, exit $push_status): $single_line_msg"
+            fi
+            return 1
+          }
 
           git fetch origin main "$HEAD_REF"
           current_sha=$(git rev-parse HEAD)
@@ -159,7 +210,9 @@ jobs:
             if git rebase origin/main; then
               new_sha=$(git rev-parse HEAD)
               if [ "$new_sha" != "$current_sha" ]; then
-                git push --force-with-lease="refs/heads/${HEAD_REF}:${EXPECTED_HEAD_SHA}" origin "HEAD:refs/heads/${HEAD_REF}"
+                if ! push_branch; then
+                  exit 0
+                fi
                 pushed=true
               else
                 pushed=false
@@ -191,7 +244,9 @@ jobs:
             if git merge --no-edit origin/main; then
               new_sha=$(git rev-parse HEAD)
               if [ "$new_sha" != "$current_sha" ]; then
-                git push --force-with-lease="refs/heads/${HEAD_REF}:${EXPECTED_HEAD_SHA}" origin "HEAD:refs/heads/${HEAD_REF}"
+                if ! push_branch; then
+                  exit 0
+                fi
                 pushed=true
               else
                 pushed=false
@@ -234,7 +289,9 @@ jobs:
               git apply --index "$PATCH_FILE"
               git commit -m "$COMMIT_MESSAGE"
               new_sha=$(git rev-parse HEAD)
-              git push --force-with-lease="refs/heads/${HEAD_REF}:${EXPECTED_HEAD_SHA}" origin "HEAD:refs/heads/${HEAD_REF}"
+              if ! push_branch; then
+                exit 0
+              fi
               jq -n \
                 --arg status "patched" \
                 --arg mode "$MODE" \

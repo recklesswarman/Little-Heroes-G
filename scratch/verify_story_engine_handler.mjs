@@ -21,7 +21,9 @@ async function call(body) {
     status(code) { status = code; return this; },
     json(data) { payload = data; return this; }
   };
-  await handleBedtimeStoryRequest(req, res);
+  await handleBedtimeStoryRequest(req, res, {
+    verifyMember: async () => ({ ok: true, uid: `story-handler-uid-${ipCounter}`, householdCode: 'TEST1234' })
+  });
   return { status, payload };
 }
 

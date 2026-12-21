@@ -5901,7 +5901,11 @@ export function attachParentPortalListeners() {
       const targetHeroes = selectedAnalyticsKidId === 'all'
         ? (state.heroes || [])
         : (state.heroes || []).filter((h) => h.id === selectedAnalyticsKidId);
+      const householdCode = typeof state.household?.syncCode === 'string' && state.household.syncCode.trim()
+        ? state.household.syncCode.trim().toUpperCase()
+        : undefined;
       const payload = {
+        ...(householdCode ? { householdCode } : {}),
         householdName: state.household?.name || 'The Hero Family',
         heroes: targetHeroes.map((h) => ({
           name: h.name,
