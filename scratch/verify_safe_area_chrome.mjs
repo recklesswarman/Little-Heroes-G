@@ -167,7 +167,9 @@ check('Edge-anchored sheets and all six primary scrollable views use safe-area u
   assert.ok(dinoWorkoutSrc.includes('pb-safe-28'), 'DinoWorkoutView should use pb-safe-28');
 
   const dancePartySrc = fs.readFileSync(new URL('../src/views/DancePartyView.js', import.meta.url), 'utf8');
-  assert.ok(dancePartySrc.includes('max-w-4xl mx-auto px-4 pt-4 pb-safe-28'), 'DancePartyView should use pb-safe-28');
+  // The Arcade hub (Games | Move) outer container; its top padding is a layout choice, the safe-area bottom padding is required.
+  assert.ok(/max-w-4xl mx-auto px-4 pt-\d+ pb-safe-28/.test(dancePartySrc), 'DancePartyView arcade hub should use pb-safe-28');
+  assert.ok(!/max-w-4xl mx-auto px-4 pt-\d+ pb-28/.test(dancePartySrc), 'DancePartyView arcade hub must not fall back to plain pb-28');
 });
 
 console.log(`\n=============================================`);
