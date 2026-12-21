@@ -2,6 +2,7 @@
  * Canonical user-facing copy and display formatters for Little Heroes.
  * Keeps currency terminology and labels consistent across kid and parent screens.
  */
+import { escapeHtml } from './escapeHtml.js';
 
 export const HABIT_COINS = 'Habit Coins';
 export const COINS = 'Coins';
@@ -84,4 +85,69 @@ export function formatItemCategory(category) {
   return key
     .replace(/[_-]+/g, ' ')
     .replace(/\b\w/g, (ch) => ch.toUpperCase());
+}
+
+export const DEFAULT_COMPANION_NAME = 'Your companion';
+export const DEFAULT_COMPANION_EMOJI = '🐾';
+
+/**
+ * Formats a companion name in possessive form, handling names ending in "s"
+ * (for example, "Cosmos'" instead of "Cosmos's").
+ * @param {string} name
+ * @returns {string}
+ */
+export function formatCompanionPossessive(name) {
+  const clean = String(name || '').trim() || DEFAULT_COMPANION_NAME;
+  return /s$/i.test(clean) ? `${clean}'` : `${clean}'s`;
+}
+
+/**
+ * Normalizes an active companion pet object into plain and HTML-escaped copy fields.
+ * Plain variants are intended for TTS, textContent, and ARIA live announcements;
+ * *Html variants are safely escaped for template-literal innerHTML interpolation.
+ * @param {object | null | undefined} pet
+ * @returns {{
+ *   shortName: string,
+ *   fullName: string,
+ *   emoji: string,
+ *   possessive: string,
+ *   shortNameHtml: string,
+ *   fullNameHtml: string,
+ *   emojiHtml: string,
+ *   possessiveHtml: string
+ * }}
+ */
+export function getCompanionCopy(pet = null) {
+  const rawFull = typeof pet?.name === 'string' ? pet.name.trim() : '';
+  const rawShort = typeof pet?.shortName === 'string' ? pet.shortName.trim() : '';
+
+  const fullName = rawFull || rawShort || DEFAULT_COMPANION_NAME;
+  let shortName = rawShort;
+  if (!shortName && rawFull) {
+    const titleMatch = /^(.+?)\s+the\s+/i.exec(rawFull);
+    shortName = titleMatch ? titleMatch[1].trim() : rawFull;
+  }
+  if (!shortName) {
+    shortName = DEFAULT_COMPANION_NAME;
+  }
+
+  const rawEmoji = typeof pet?.emoji === 'string' ? pet.emoji.trim() : '';
+  const emoji = rawEmoji || DEFAULT_COMPANION_EMOJI;
+  const possessive = formatCompanionPossessive(shortName);
+
+  const shortNameHtml = escapeHtml(shortName);
+  const fullNameHtml = escapeHtml(fullName);
+  const emojiHtml = escapeHtml(emoji);
+  const possessiveHtml = /s$/i.test(shortName) ? `${shortNameHtml}'` : `${shortNameHtml}'s`;
+
+  return {
+    shortName,
+    fullName,
+    emoji,
+    possessive,
+    shortNameHtml,
+    fullNameHtml,
+    emojiHtml,
+    possessiveHtml
+  };
 }
