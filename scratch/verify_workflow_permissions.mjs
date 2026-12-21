@@ -104,11 +104,8 @@ for (const f of files) {
     !!verify && !Object.values(vp).includes('write') && timeoutOf(verify) >= 20);
   check('firebase-functions-deploy.yml: verify runs Firestore and Storage emulator suites',
     verify.includes('actions/setup-java@') &&
-    verify.includes('firebase emulators:exec --only firestore --project little-heroes-quest-8842') &&
-    verify.includes('scratch/verify_ledger_emulator.mjs') &&
-    verify.includes('scratch/verify_ledger_reconcile_nightly.mjs') &&
-    verify.includes('firebase emulators:exec --only firestore,storage --project little-heroes-quest-8842') &&
-    verify.includes('scratch/verify_storage_rules_emulator.mjs'));
+    verify.includes('firebase emulators:exec --only firestore --project little-heroes-quest-8842 "node scripts/run-firestore-emulator-tests.mjs"') &&
+    verify.includes('firebase emulators:exec --only firestore,storage --project little-heroes-quest-8842 "node scratch/verify_storage_rules_emulator.mjs"'));
   check('firebase-functions-deploy.yml: verify never authenticates to Google Cloud or reads FIREBASE_SERVICE_ACCOUNT',
     !verify.includes('google-github-actions/auth') && !verify.includes('FIREBASE_SERVICE_ACCOUNT'));
   check('firebase-functions-deploy.yml: deploy waits for verify, is read-only, and has >= 20m timeout',
@@ -140,7 +137,7 @@ for (const [f, writer, writes] of [
   check(`${f}: only ${writer} has write access`, jobNames(wf).filter((j) => j !== writer).every((j) => !Object.values(permsOf(jobBlock(wf, j)) || {}).includes('write')));
 }
 
-// AGY Cloud Run service: verify (read-only) -> deploy (read-only token, GCP auth) -> smoke-check (read-only).
+// AGY Cloud Run service: verify (read-only) -> deploy (firebase-production, OIDC + attestations) -> smoke-check (read-only).
 {
   const wf = read('deploy-agy-service.yml');
   const verify = jobBlock(wf, 'verify');
@@ -149,20 +146,42 @@ for (const [f, writer, writes] of [
   const vp = permsOf(verify) || {};
   const dp = permsOf(deploy) || {};
   const sp = permsOf(smoke) || {};
-  check('deploy-agy-service.yml: verify is read-only and has explicit timeout',
-    JSON.stringify(vp) === JSON.stringify({ contents: 'read' }) && timeoutOf(verify) > 0);
-  check('deploy-agy-service.yml: deploy waits for verify, is read-only, and has explicit timeout',
-    /(?:^|\n)    needs: verify\n/.test(deploy) && JSON.stringify(dp) === JSON.stringify({ contents: 'read' }) && timeoutOf(deploy) > 0);
+  const hasNtfyFailureAlert = (block) =>
+    /if: failure\(\)\n\s+uses: \.\/\.github\/actions\/notify-ntfy\n\s+with:\n\s+ntfy_url: \$\{\{ secrets\.NTFY_URL \}\}\n\s+ntfy_topic: \$\{\{ secrets\.NTFY_TOPIC \}\}\n\s+ntfy_token: \$\{\{ secrets\.NTFY_TOKEN \}\}/.test(block);
+  check('deploy-agy-service.yml: verify is read-only, alerts via notify-ntfy on failure, and has explicit timeout',
+    JSON.stringify(vp) === JSON.stringify({ contents: 'read' }) && hasNtfyFailureAlert(verify) && timeoutOf(verify) > 0);
+  check('deploy-agy-service.yml: deploy waits for verify, gates on firebase-production, grants id-token/attestations write only, and has explicit timeout',
+    /(?:^|\n)    needs: verify\n/.test(deploy)
+    && /(?:^|\n)    environment: firebase-production\n/.test(deploy)
+    && JSON.stringify(dp) === JSON.stringify({ contents: 'read', 'id-token': 'write', attestations: 'write' })
+    && timeoutOf(deploy) > 0);
   const deployNoComments = deploy.replace(/^\s*#.*$/gm, '');
-  check('deploy-agy-service.yml: deploy authenticates to GCP and pushes digest-pinned image without overwriting env/secrets',
+  check('deploy-agy-service.yml: deploy authenticates to GCP, attests build provenance, pushes digest-pinned image without overwriting env/secrets, and alerts via notify-ntfy on failure',
     deploy.includes('google-github-actions/auth@')
     && deploy.includes('docker/build-push-action@')
+    && deploy.includes('actions/attest-build-provenance@')
+    && deploy.includes('subject-name: ${{ env.IMAGE_REPO }}')
+    && deploy.includes('subject-digest: ${{ steps.build.outputs.digest }}')
     && deploy.includes('IMAGE_DIGEST: ${{ steps.build.outputs.digest }}')
-    && !/--(?:set|clear)-(?:env-vars|secrets)\b/.test(deployNoComments));
-  check('deploy-agy-service.yml: smoke-check runs after deploy, is read-only, and has explicit timeout',
-    /(?:^|\n)    needs: deploy\n/.test(smoke) && JSON.stringify(sp) === JSON.stringify({ contents: 'read' }) && timeoutOf(smoke) > 0);
+    && !/--(?:set|clear)-(?:env-vars|secrets)\b/.test(deployNoComments)
+    && hasNtfyFailureAlert(deploy));
+  check('deploy-agy-service.yml: smoke-check runs after deploy, checks out repo, is read-only, alerts via notify-ntfy on failure, and has explicit timeout',
+    /(?:^|\n)    needs: deploy\n/.test(smoke)
+    && smoke.includes('actions/checkout@')
+    && JSON.stringify(sp) === JSON.stringify({ contents: 'read' })
+    && hasNtfyFailureAlert(smoke)
+    && timeoutOf(smoke) > 0);
   check('deploy-agy-service.yml: one deploy at a time',
     /^concurrency:\n  group: "deploy-agy-service"\n  cancel-in-progress: false/m.test(wf));
+
+  const prAgentVerify = read('pr-agent-verify-deploy.yml');
+  check('pr-agent-verify-deploy.yml: mode=full appends deploy-agy-service.yml for AGY paths',
+    prAgentVerify.includes('little-heroes-agy-service/*|.github/workflows/deploy-agy-service.yml')
+    && prAgentVerify.includes('workflows="$workflows deploy-agy-service.yml"'));
+
+  const agyDockerfile = readFileSync(path.join(root, 'little-heroes-agy-service/Dockerfile'), 'utf8').replace(/\r\n/g, '\n');
+  check('little-heroes-agy-service/Dockerfile: pins python:3.12-slim to an immutable @sha256: digest',
+    /^FROM python:3\.12-slim@sha256:[0-9a-f]{64}\n/.test(agyDockerfile));
 }
 
 if (failed) { console.error(`\n${failed} check(s) failed`); process.exit(1); }

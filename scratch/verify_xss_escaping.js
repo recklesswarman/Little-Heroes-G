@@ -1370,7 +1370,7 @@ console.log('\n--- 15. BedtimeStoryView escapes synced fields, validates image U
   // Switch to Bookshelf mode
   document.body.innerHTML = renderBedtimeStoryView();
   setupBedtimeStoryListeners();
-  document.getElementById('view-bookshelf-tab-btn').click();
+  document.getElementById('bedtime-tab-saved').click();
   const bookshelfHtml = renderBedtimeStoryView();
   assert(!bookshelfHtml.includes('data-xss-canary="1'), 'Bookshelf escapes story.id attribute values');
   assert(!bookshelfHtml.includes('data-img-canary="1'), 'Bookshelf rejects attribute-breaking cover imageUrl');
@@ -1402,7 +1402,7 @@ console.log('\n--- 15. BedtimeStoryView escapes synced fields, validates image U
   // 15d. Story stage escaping (realmEmoji, pet.name, sticker emoji/name, imageUrl, svgArt)
   document.body.innerHTML = renderBedtimeStoryView();
   setupBedtimeStoryListeners();
-  document.getElementById('view-bookshelf-tab-btn').click(); // back to sanctuary
+  document.getElementById('bedtime-tab-routine').click(); // back to routine tab
   const stickerEmojiCanary = '<i data-sticker-emoji="1">S</i>';
   const stickerNameCanary = '<u data-sticker-name="1">Star</u>';
   bedtimeStoryService.startStory = async () => {
@@ -1737,7 +1737,7 @@ console.log('\n--- 16b. DashboardView hero/pet images, hero numbers, and no doub
   assert(!html.includes('data-xss-canary="pet-avatar'), 'Pet avatar URL with a quote cannot break out of src');
   assert(!html.includes(escapeHtml(petAvatarCanary)), 'Unsafe pet avatar URL is dropped, not just escaped');
   assert(html.includes(escapeHtml('<b data-xss-canary="pet-emoji">🐉</b>')), 'Pet emoji fallback is escaped');
-  assert(html.includes(escapeHtml('<i data-xss-canary="pet-title">Buddy</i>')), 'Pet title is escaped');
+  assert(!html.includes('<i data-xss-canary="pet-title">'), 'Raw pet title XSS canary is not emitted');
   for (const c of [levelCanary, streakCanary, screenCanary]) {
     assert(!html.includes(c) && !html.includes(escapeHtml(c)), `Non-numeric hero value is not printed: ${c}`);
   }

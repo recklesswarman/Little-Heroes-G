@@ -120,7 +120,7 @@ await check('the server route: the two scenes of a chapter are separate pictures
   const realFetch = globalThis.fetch;
   const sent = [];
   globalThis.fetch = async (url, init) => { sent.push(JSON.parse(init.body)); return { ok: true, headers: { get: () => 'application/json' }, json: async () => ({ dataUri: `data:image/jpeg;base64,${b64(jpeg())}` }) }; };
-  const run = async (extra) => { let out; await handleStoryIllustrationRequest({ body: { sessionId: 's1', chapterIndex: 0, chapterText: 'The child and the dino walked along the glowing hill. They found a lantern under the silver bridge.', realmName: 'Starlight Woods', heroName: 'Ada', petName: 'Rex', format: 'base64', ...extra } }, { json: (o) => { out = o; return o; }, status: () => ({ json: (o) => { out = o; } }) }); return out; };
+  const run = async (extra) => { let out; await handleStoryIllustrationRequest({ imageAuth: { uid: 'verify-image-worker-user' }, body: { sessionId: 's1', chapterIndex: 0, chapterText: 'The child and the dino walked along the glowing hill. They found a lantern under the silver bridge.', realmName: 'Starlight Woods', heroName: 'Ada', petName: 'Rex', format: 'base64', ...extra } }, { json: (o) => { out = o; return o; }, status: () => ({ json: (o) => { out = o; } }) }); return out; };
   try {
     const a = await run({ sceneType: 'scene_a' });
     const b = await run({ sceneType: 'scene_b' });

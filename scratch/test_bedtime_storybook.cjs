@@ -144,12 +144,12 @@ async function runTests() {
     // 6. View HTML Rendering
     console.log('\n--- 6. HTML View Rendering ---');
     const viewHtml = renderBedtimeStoryView();
-    assert(viewHtml.includes('Bedtime AI Storybook'), 'Renders Bedtime AI Storybook header');
+    assert(viewHtml.includes('Bedtime Stories'), 'Renders Bedtime Stories header');
     assert(viewHtml.includes('Cosmic Starlight Space'), 'Renders Space realm card');
     assert(viewHtml.includes('Dinosaur Fossil Jungle'), 'Renders Dino Jungle realm card');
     assert(viewHtml.includes('Treasure Island Pirate Lagoon'), 'Renders Pirate Lagoon realm card');
     assert(viewHtml.includes('Enchanted Knight Citadel'), 'Renders Knight Citadel realm card');
-    assert(viewHtml.includes('Bookshelf'), 'Renders Bookshelf button');
+    assert(viewHtml.includes('Saved Stories'), 'Renders Saved Stories tab');
 
   } catch (err) {
     console.error('Unexpected error in test execution:', err);

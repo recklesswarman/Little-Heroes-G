@@ -3,6 +3,7 @@
 // whose easy level asks the same letter sounds. Data: shared/phonics.js (works offline).
 import { store } from '../state/store.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
+import { getCompanionCopy } from '../utils/userCopy.js';
 import { renderIcon } from '../utils/icon.js';
 import { speakCompanion, stopCompanionAudio } from '../services/voiceService.js';
 import { Sound } from '../audio/sfx.js';
@@ -75,9 +76,9 @@ export function renderLetterSoundsView() {
               READING TIER: ${escapeHtml(readingTier.toUpperCase())}
             </span>
           </div>
-          <p class="text-sm font-bold text-slate-300 mt-0.5">Tap a letter, ${escapeHtml(hero.name || 'hero')}! Rex will say its sound.</p>
+          <p class="text-sm font-bold text-slate-300 mt-0.5">Tap a letter, ${escapeHtml(hero.name || 'hero')}! ${getCompanionCopy(store.getActivePet?.()).shortNameHtml} will say its sound.</p>
         </div>
-        <button type="button" data-letters-quiz class="min-h-[44px] px-5 py-2.5 rounded-xl bg-linear-to-r from-[#00d2ff] to-[#2ecc71] text-slate-950 font-headline font-black text-sm shrink-0 shadow-lg border-b-4 border-[#00677f]/50 active:scale-95 transition-transform cursor-pointer">Quiz me! 🦖</button>
+        <button type="button" data-letters-quiz class="min-h-[44px] px-5 py-2.5 rounded-xl bg-linear-to-r from-[#00d2ff] to-[#2ecc71] text-slate-950 font-headline font-black text-sm shrink-0 shadow-lg border-b-4 border-[#00677f]/50 active:scale-95 transition-transform cursor-pointer">Quiz me! ${getCompanionCopy(store.getActivePet?.()).emojiHtml}</button>
       </div>
       ${phonicsNeedsFocus ? `
       <div data-phonics-focus-banner class="rounded-2xl bg-[#0f2334] border-2 ${rf1Due || rf3Due ? 'border-amber-400/60' : 'border-cyan-400/50'} px-4 py-3 flex flex-wrap items-center justify-between gap-3">

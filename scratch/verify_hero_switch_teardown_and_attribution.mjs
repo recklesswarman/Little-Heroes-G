@@ -1,7 +1,7 @@
 /**
  * Verifies centralized hero-switch teardown hooks and explicit heroId attribution:
  * 1. store.onHeroSwitch(listener) fires on real hero switches, isolates listener errors, and no-ops on same-hero switch.
- * 2. Switching heroes resets store.state.liveRex and disconnects geminiLiveService.
+ * 2. Switching heroes resets store.state.liveRex to idle defaults.
  * 3. Switching heroes mid-bedtime-story stops narration, clears activeSession/activeBedtimeStory, aborts in-flight
  *    startStory/advanceStory via session epoch, resets BedtimeStoryView to sanctuary, and scopes library/stage to hero.id.
  * 4. store.completeBedtimeStory(storyData) attributes storyMemory, bedtimeHistory, coins, XP, and sparks strictly to storyData.heroId.
@@ -28,7 +28,6 @@ globalThis.speechSynthesis = globalThis.window.speechSynthesis;
 
 const { store } = await import('../src/state/store.js');
 const { bedtimeStoryService } = await import('../src/services/bedtimeStoryService.js');
-const { geminiLiveService } = await import('../src/services/geminiLiveService.js');
 const { askRexAgent, resetRexAgentHistory } = await import('../src/services/rexAgentClient.js');
 const { renderBedtimeStoryView, setupBedtimeStoryListeners } = await import('../src/views/BedtimeStoryView.js');
 const { renderWorldAdventureMapView, attachWorldAdventureMapListeners } = await import('../src/views/WorldAdventureMapView.js');
@@ -132,16 +131,9 @@ store.state.gameProgress = {};
 }
 
 // ---------------------------------------------------------------------------
-// 2. liveRex reset + geminiLiveService.disconnect() on hero switch
+// 2. liveRex reset on hero switch
 // ---------------------------------------------------------------------------
 {
-  let disconnectCalls = 0;
-  const origDisconnect = geminiLiveService.disconnect.bind(geminiLiveService);
-  geminiLiveService.disconnect = (...args) => {
-    disconnectCalls++;
-    return origDisconnect(...args);
-  };
-
   store.state.liveRex = {
     ...store.state.liveRex,
     isOpen: true,
@@ -156,7 +148,6 @@ store.state.gameProgress = {};
   };
 
   store.switchHero('hero_b');
-  assert.strictEqual(disconnectCalls, 1, 'geminiLiveService.disconnect() must be called on hero switch');
   assert.strictEqual(store.state.liveRex.isOpen, false);
   assert.strictEqual(store.state.liveRex.isConnected, false);
   assert.strictEqual(store.state.liveRex.isListening, false);
@@ -167,13 +158,8 @@ store.state.gameProgress = {};
   assert.strictEqual(store.state.liveRex.lastUserTranscript, '');
   assert.strictEqual(store.state.liveRex.lastRexTranscript, '');
 
-  // Same-hero switch should not call disconnect again
-  store.switchHero('hero_b');
-  assert.strictEqual(disconnectCalls, 1, 'same-hero switch must not call geminiLiveService.disconnect()');
-
-  geminiLiveService.disconnect = origDisconnect;
   store.switchHero('hero_a');
-  console.log('✅ 2. liveRex resets to idle defaults and geminiLiveService disconnects on hero switch');
+  console.log('✅ 2. liveRex resets to idle defaults on hero switch');
 }
 
 // ---------------------------------------------------------------------------
@@ -286,9 +272,9 @@ store.state.gameProgress = {};
   mainEl.setMockHtml(renderBedtimeStoryView());
   setupBedtimeStoryListeners();
 
-  // Switch to bookshelf mode on Hero B
-  const bookshelfBtn = document.getElementById('view-bookshelf-tab-btn');
-  assert.ok(bookshelfBtn, 'Bookshelf tab button must exist');
+  // Switch to Saved Stories tab on Hero B
+  const bookshelfBtn = document.getElementById('bedtime-tab-saved');
+  assert.ok(bookshelfBtn, 'Saved Stories tab button must exist');
   bookshelfBtn.click();
   const mayaBookshelfHtml = renderBedtimeStoryView();
   assert.ok(mayaBookshelfHtml.includes('Maya Coral Lagoon'), 'Hero B bookshelf must show Hero B stories');

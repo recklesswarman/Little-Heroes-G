@@ -18,7 +18,7 @@ import { geminiMeaning } from '../server/dictionaryService.js';
 import { attachGeminiLiveWebSocket, getGeminiLiveStreamStats, resetGeminiLiveStreamStats } from '../server/geminiService.js';
 import { createStoryIllustrationHandler, getImageGenStats, resetImageGenStats, clearImageGenCache } from '../server/imageGenService.js';
 import { buildNtfyRequest, NTFY_EVENT_KINDS } from '../src/services/ntfyEvents.js';
-import { handleNotifyRequest } from '../server/ntfyService.js';
+import { createNotifyHandler, handleNotifyRequest } from '../server/ntfyService.js';
 import { sendThrottledOpsAlert, resetOpsAlertCooldowns } from '../src/services/parentNotifyService.js';
 import worker, { DailyImageCounter, recordDailyImageUsage, dispatchWorkerQuotaAlert } from '../cloudflare-worker/worker.js';
 
@@ -181,9 +181,7 @@ await test('server/geminiService.js and functions/src/{subagents,parentPortal,pe
   const petCompanion = readFileSync('functions/src/petCompanion.ts', 'utf8');
   assert.ok(expressChat.includes("feature: 'express_chat'"), 'express_chat usage log wired');
   assert.ok(expressChat.includes('startGeminiTimer'), 'express_chat records latencyMs');
-  assert.ok(subagents.includes('feature: "subagent_moderation"'), 'subagent_moderation wired');
-  assert.ok(subagents.includes('feature: "subagent_habit_verification"'), 'subagent_habit_verification wired');
-  assert.ok(subagents.includes('feature: "subagent_reward_progression"'), 'subagent_reward_progression wired');
+  assert.ok(subagents.includes('feature: "subagent_chore_verification"'), 'subagent_chore_verification wired');
   assert.ok(subagents.includes('feature: "subagent_micro_quests"'), 'subagent_micro_quests wired');
   assert.ok(subagents.includes('startGeminiTimer'), 'subagents record latencyMs');
   assert.ok(parentPortal.includes('feature: "parent_insights"'), 'parent_insights wired');
@@ -455,6 +453,7 @@ await test('imageGenService emits image_generation_outcome for worker_success, c
   const reqBase = {
     ip: '127.0.0.99',
     headers: {},
+    imageAuth: { uid: 'usage-log-test-user' },
     body: {
       sessionId: 'sess_img_1',
       chapterNumber: 1,
@@ -978,10 +977,22 @@ await test('NTFY_EVENTS stays closed to arbitrary text and enforces >= 15-minute
   }
   assert.equal(buildNtfyRequest('arbitrary_custom_text', { title: 'spam' }, { url: 'https://ntfy.test', topic: 'ops' }), null);
 
-  // Server /api/notify rejects unknown kinds
+  // Server /api/notify rejects unauthenticated callers (401) and unknown kinds for authenticated callers (400)
   let statusCode = 0;
   let bodyOut = null;
   await handleNotifyRequest(
+    { body: { kind: 'not_whitelisted', title: 'hi' }, headers: {} },
+    { status: (c) => ({ json: (b) => { statusCode = c; bodyOut = b; } }) }
+  );
+  assert.equal(statusCode, 401);
+  assert.equal(bodyOut.ok, false);
+
+  statusCode = 0;
+  bodyOut = null;
+  const authedNotify = createNotifyHandler({
+    authorizeMember: async () => ({ ok: true, uid: 'member-uid', householdCode: 'TEST1234' })
+  });
+  await authedNotify(
     { body: { kind: 'not_whitelisted', title: 'hi' }, headers: {} },
     { status: (c) => ({ json: (b) => { statusCode = c; bodyOut = b; } }) }
   );

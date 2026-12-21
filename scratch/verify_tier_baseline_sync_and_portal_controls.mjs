@@ -18,7 +18,7 @@ import {
   __resetStoryLibraryStateForTests
 } from '../src/views/StoryLibraryView.js';
 import { renderDashboardView } from '../src/views/DashboardView.js';
-import { renderSettingsTab, setActiveSettingsSection } from '../src/views/SettingsTabPanel.js';
+import { renderKidLearningControls } from '../src/views/SettingsTabPanel.js';
 import { attachParentPortalListeners } from '../src/views/ParentPortalView.js';
 
 let passed = 0;
@@ -60,9 +60,9 @@ function seedHero(overrides = {}) {
 
 console.log('\n=== Verifying Unified Tier Baseline, Timestamped Sync Merge & Portal Controls ===\n');
 
-// 1. Store key count invariant (77 top-level keys)
-test('store.getState() preserves the exact 77 top-level keys invariant', () => {
-  assert.equal(Object.keys(store.getState()).length, 77);
+// 1. Store key count invariant (78 top-level keys)
+test('store.getState() preserves the exact 78 top-level keys invariant', () => {
+  assert.equal(Object.keys(store.getState()).length, 78);
 });
 
 // 2. Hero progress schema backward compatibility
@@ -348,8 +348,7 @@ test('Parent Portal Settings renders active domain tiers when Auto-Adaptive is o
   store.recordDomainTierShift('kid_sync_1', 'math', 'hard', 6000);
   store.recordDomainTierShift('kid_sync_1', 'reading', 'medium', 6000);
 
-  setActiveSettingsSection('kids');
-  const htmlOn = renderSettingsTab({ heroes: store.state.heroes, settings: store.state.parentSettings });
+  const htmlOn = renderKidLearningControls(store.state.heroes[0], store.state.parentSettings);
   assert.ok(htmlOn.includes('data-kid-active-tiers="kid_sync_1"'), 'Renders active tiers summary row');
   assert.ok(htmlOn.includes('Math: Hard'), 'Shows Math: Hard');
   assert.ok(htmlOn.includes('Reading: Medium'), 'Shows Reading: Medium');
@@ -370,13 +369,13 @@ test('Parent Portal Settings renders active domain tiers when Auto-Adaptive is o
   assert.equal(store.getEffectiveDifficulty('kid_sync_1', 'math'), 'easy');
   assert.equal(store.getEffectiveDifficulty('kid_sync_1', 'reading'), 'easy');
 
-  const htmlAfterReset = renderSettingsTab({ heroes: store.state.heroes, settings: store.state.parentSettings });
+  const htmlAfterReset = renderKidLearningControls(store.state.heroes[0], store.state.parentSettings);
   assert.ok(htmlAfterReset.includes('Math: Easy'), 'Re-rendered Settings shows Math: Easy after reset');
   assert.ok(htmlAfterReset.includes('Reading: Easy'), 'Re-rendered Settings shows Reading: Easy after reset');
 
   // Turning off Auto-Adaptive hides active adaptive tiers row
   store.setHeroAutoAdaptive('kid_sync_1', false);
-  const htmlOff = renderSettingsTab({ heroes: store.state.heroes, settings: store.state.parentSettings });
+  const htmlOff = renderKidLearningControls(store.state.heroes[0], store.state.parentSettings);
   assert.ok(!htmlOff.includes('data-kid-active-tiers="kid_sync_1"'), 'Hides active tiers row when Auto-Adaptive is off');
 });
 

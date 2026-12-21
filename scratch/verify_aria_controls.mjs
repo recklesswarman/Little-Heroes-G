@@ -18,12 +18,6 @@ import { renderHeroHQView } from '../src/views/HeroHQView.js';
 import { renderWorldAdventureMapView } from '../src/views/WorldAdventureMapView.js';
 import { renderBedtimeStoryView, setupBedtimeStoryListeners } from '../src/views/BedtimeStoryView.js';
 import { renderParentPortalView, setActiveAdminTab } from '../src/views/ParentPortalView.js';
-import {
-  renderSettingsTab,
-  bindSettingsTab,
-  getActiveSettingsSection,
-  setActiveSettingsSection
-} from '../src/views/SettingsTabPanel.js';
 import { renderLandingAuthModal, attachLandingAuthModalListeners } from '../src/components/LandingAuthModal.js';
 import {
   renderHouseholdLinkModal,
@@ -292,7 +286,9 @@ check('BedtimeStoryView exposes aria-pressed across sanctuary, bookshelf, and fa
 
   const html = renderBedtimeStoryView();
   assert.match(html, /id="toggle-story-lullaby-btn"[^>]*aria-pressed="(true|false)"/);
-  assert.match(html, /id="view-bookshelf-tab-btn"[^>]*aria-pressed="(true|false)"/);
+  assert.match(html, /id="bedtime-view-tabs" role="tablist"/);
+  assert.match(html, /id="bedtime-tab-routine"[^>]*aria-selected="true"/);
+  assert.match(html, /id="bedtime-tab-saved"[^>]*aria-selected="false"/);
   assert.match(html, /role="group" aria-label="Story narration mode"/);
   assert.match(html, /id="toggle-narration-rex"[^>]*aria-pressed="(true|false)"/);
   assert.match(html, /id="toggle-narration-parent"[^>]*aria-pressed="(true|false)"/);
@@ -301,12 +297,13 @@ check('BedtimeStoryView exposes aria-pressed across sanctuary, bookshelf, and fa
   assert.match(html, /role="group" aria-label="Today&#39;s bedtime moral"/);
   assert.match(html, /data-select-moral="[^"]+" aria-pressed="(true|false)"/);
 
-  // Switch to bookshelf mode via listener click and verify filters + icon-only favorite aria-label
+  // Switch to Saved Stories tab via listener click and verify filters + icon-only favorite aria-label
   const host = document.createElement('div');
   host.innerHTML = html;
   setupBedtimeStoryListeners();
-  document.getElementById('view-bookshelf-tab-btn').click();
+  document.getElementById('bedtime-tab-saved').click();
   const bookshelfHtml = renderBedtimeStoryView();
+  assert.match(bookshelfHtml, /id="bedtime-tab-saved"[^>]*aria-selected="true"/);
   assert.match(bookshelfHtml, /role="group" aria-label="Filter bedtime bookshelf"/);
   assert.match(bookshelfHtml, /id="filter-bookshelf-all"[^>]*aria-pressed="true"/);
   assert.match(bookshelfHtml, /id="filter-bookshelf-favs"[^>]*aria-pressed="false"/);
@@ -321,10 +318,10 @@ check('BedtimeStoryView exposes aria-pressed across sanctuary, bookshelf, and fa
   const readerHtml = renderBedtimeStoryView();
   assert.match(readerHtml, /aria-label="Add Starlight Dragon Rescue to favorites"[^>]*data-toggle-fav="story-aria-1" aria-pressed="false"/);
 
-  // Return to sanctuary mode so later tests see default state
+  // Return to routine tab so later tests see default state
   host.innerHTML = readerHtml;
   setupBedtimeStoryListeners();
-  document.getElementById('view-bookshelf-tab-btn').click();
+  document.getElementById('bedtime-tab-routine').click();
   host.innerHTML = '';
 });
 
@@ -337,7 +334,7 @@ check('ParentPortalView exposes 5 domain navigation items, role="tablist" sub-na
   assert.equal(domainBtns.length, 5);
   assert.match(inboxHtml, /id="admin-tabpanel-approvals" role="tabpanel" aria-labelledby="admin-domain-inbox"/);
 
-  for (const [subTab, expectedSubCount] of [['kids', 3], ['screentime', 3], ['analytics', 2]]) {
+  for (const [subTab, expectedSubCount] of [['kids', 3], ['screentime', 4], ['analytics', 2]]) {
     setActiveAdminTab(subTab);
     const html = renderParentPortalView();
     assert.match(html, /id="admin-subtab-bar" role="tablist"/);
@@ -427,17 +424,30 @@ check('HouseholdLinkModal Google/Email tablist exposes ARIA tab/tabpanel wiring 
   host.innerHTML = '';
 });
 
-check('SettingsTabPanel #settings-section-tabs cycles all 5 sections via ArrowRight, ArrowLeft, Home, and End', () => {
-  setActiveSettingsSection('security');
-  const sectionOrder = ['security', 'kids', 'rex', 'routines', 'maintenance'];
+check('ParentPortalView Safety & Screen Time #admin-subtab-bar cycles all 4 sibling tabs via ArrowRight, ArrowLeft, Home, and End with no third-level pill bar', () => {
+  store.state.activeView = 'parent_portal';
+  store.state.isParentUnlocked = true;
+  let currentTab = 'screentime';
+  setActiveAdminTab(currentTab);
+  const tabOrder = ['screentime', 'rex', 'story', 'security'];
   const host = document.createElement('div');
 
   const mountAndPress = (key) => {
-    host.innerHTML = renderSettingsTab({ heroes: store.state.heroes, settings: store.state.settings });
+    const html = renderParentPortalView();
+    assert.ok(!html.includes('id="settings-section-tabs"'), 'Third-level #settings-section-tabs pill bar must not render');
+    host.innerHTML = html;
     let changed = null;
-    bindSettingsTab({ onSectionChange: (id) => { changed = id; } });
-    const tablist = document.getElementById('settings-section-tabs');
-    const activeTab = document.getElementById(`settings-section-tab-${getActiveSettingsSection()}`);
+    bindTabList('admin-subtab-bar', {
+      tabSelector: '.admin-subtab-btn',
+      onSelect: (el) => {
+        const id = el.getAttribute('data-admin-subtab');
+        currentTab = id;
+        setActiveAdminTab(id);
+        changed = id;
+      }
+    });
+    const tablist = document.getElementById('admin-subtab-bar');
+    const activeTab = document.getElementById(`admin-tab-${currentTab}`);
     let prevented = false;
     tablist.dispatchEvent({
       type: 'keydown',
@@ -449,22 +459,23 @@ check('SettingsTabPanel #settings-section-tabs cycles all 5 sections via ArrowRi
     return changed;
   };
 
-  for (let i = 1; i < sectionOrder.length; i++) {
-    assert.equal(mountAndPress('ArrowRight'), sectionOrder[i]);
-    assert.equal(getActiveSettingsSection(), sectionOrder[i]);
+  for (let i = 1; i < tabOrder.length; i++) {
+    assert.equal(mountAndPress('ArrowRight'), tabOrder[i]);
+    assert.equal(currentTab, tabOrder[i]);
   }
-  // Wrap around from maintenance -> security
-  assert.equal(mountAndPress('ArrowRight'), 'security');
-  // Wrap backward from security -> maintenance
-  assert.equal(mountAndPress('ArrowLeft'), 'maintenance');
-  // Home -> security
-  assert.equal(mountAndPress('Home'), 'security');
-  // End -> maintenance
-  assert.equal(mountAndPress('End'), 'maintenance');
+  // Wrap around from security -> screentime
+  assert.equal(mountAndPress('ArrowRight'), 'screentime');
+  // Wrap backward from screentime -> security
+  assert.equal(mountAndPress('ArrowLeft'), 'security');
+  // Home -> screentime
+  assert.equal(mountAndPress('Home'), 'screentime');
+  // End -> security
+  assert.equal(mountAndPress('End'), 'security');
 
-  const finalHtml = renderSettingsTab({ heroes: store.state.heroes, settings: store.state.settings });
-  assert.match(finalHtml, /id="settings-section-panel" role="tabpanel" aria-labelledby="settings-section-tab-maintenance"/);
-  setActiveSettingsSection('security');
+  const finalHtml = renderParentPortalView();
+  assert.match(finalHtml, /id="admin-tabpanel-security" role="tabpanel" aria-labelledby="admin-tab-security"/);
+  assert.ok(!finalHtml.includes('id="settings-section-tabs"'));
+  setActiveAdminTab('screentime');
   host.innerHTML = '';
 });
 

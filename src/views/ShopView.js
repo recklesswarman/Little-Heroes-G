@@ -4,7 +4,7 @@ import { Sound } from '../audio/sfx.js';
 import { preserveScrollPosition } from '../utils/scrollPreserve.js';
 import { renderToggleGroup, renderTabList, renderTabPanel, bindTabList } from '../utils/ariaControls.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
-import { HABIT_COINS, COINS } from '../utils/userCopy.js';
+import { HABIT_COINS, COINS, getCompanionCopy } from '../utils/userCopy.js';
 import { resolvePublicAssetUrl } from '../utils/assetUrl.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
 import { renderItemVisual } from '../utils/itemVisual.js';
@@ -636,7 +636,7 @@ export function renderShopView() {
                             <div class="flex items-center gap-1.5">
                               <button type="button" data-feed-snack-id="${escapeHtml(item.id)}" class="shop-feed-snack-btn relative z-10 min-h-[44px] bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-headline text-xs font-black px-3.5 py-2 rounded-xl border border-emerald-300 chunky-btn-sm active:scale-95 shadow-sm flex items-center gap-1">
                                 <span>🍽️</span>
-                                <span>Feed Rex (${servingsCount})</span>
+                                <span>Feed ${getCompanionCopy(store.getActivePet?.()).shortNameHtml} (${servingsCount})</span>
                               </button>
                               ${canAfford ? `
                                 <button type="button" data-buy-gear-id="${escapeHtml(item.id)}" data-cost-sparks="${itemSparks}" class="buy-gear-btn relative z-10 min-h-[44px] bg-surface-container-high hover:bg-surface-bright text-secondary font-headline text-xs font-black px-2.5 py-2 rounded-xl border border-secondary/40" title="Buy More Servings" aria-label="Buy more servings of ${escapeHtml(item.title || item.name)}">
@@ -846,6 +846,7 @@ export function renderShopView() {
 }
 
 function renderShopItemInspectModal(item, hero, state) {
+  const companion = getCompanionCopy(store.getActivePet?.());
   const heroInventory = Array.isArray(hero?.inventory) ? hero.inventory : (state.inventory || []);
   const isWeapon = item.category === 'Weapons' || item.subCategory === 'weapon' || item.subcategory === 'weapon';
   const isFood = item.category === 'Snacks' || item.subCategory === 'food' || item.usageType === 'single_use' || item.usageType === 'multi_use';
@@ -918,7 +919,7 @@ function renderShopItemInspectModal(item, hero, state) {
       <div class="w-full bg-slate-900/80 border border-cyan-400/40 p-3 rounded-2xl flex flex-col gap-1 text-left">
         <div class="flex items-center justify-between">
           <span class="text-xs font-headline font-black text-cyan-300 flex items-center gap-1">
-            <span>🦖</span> Rex Voice Companion
+            <span>${companion.emojiHtml}</span> ${companion.shortNameHtml} Voice Companion
           </span>
           <button id="shop-replay-voice-btn" type="button" class="touch-target-min px-2 py-1 rounded-lg text-[10px] font-bold text-amber-300 hover:text-amber-200 gap-1">
             ${renderIcon('volume_up', { className: 'text-xs' })} Speak
@@ -965,7 +966,7 @@ function renderShopItemInspectModal(item, hero, state) {
           ` : isFood ? `
             ${servingsCount > 0 ? `
               <button data-feed-snack-id="${escapeHtml(item.id)}" class="shop-feed-snack-btn min-h-[44px] bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-headline text-xs font-black px-5 py-2.5 rounded-xl border border-emerald-300 shadow-sm chunky-btn-sm active:scale-95 flex items-center gap-1">
-                <span>🍽️</span> Feed Rex (${servingsCount})
+                <span>🍽️</span> Feed ${companion.shortNameHtml} (${servingsCount})
               </button>
             ` : canAfford ? `
               <button data-buy-gear-id="${escapeHtml(item.id)}" data-cost-sparks="${itemSparks}" class="buy-gear-btn min-h-[44px] bg-secondary text-on-secondary font-headline text-xs font-black px-5 py-2.5 rounded-xl chunky-btn border-secondary-container shadow-sm hover:brightness-110 active:scale-95">
@@ -1161,7 +1162,8 @@ export function attachShopListeners() {
         speakRex(`Awesome! You equipped the ${item.title || item.name}! Super hero power!`);
       } else if (item && canAfford) {
         if (item.category === 'Snacks') {
-          speakRex(item.voiceLine || "Delicious pet snacks have arrived! Feed them to Rex!");
+          const companion = getCompanionCopy(store.getActivePet?.());
+          speakRex(item.voiceLine || `Delicious pet snacks have arrived! Feed them to ${companion.shortName}!`);
         } else if (item.category === 'Weapons') {
           speakRex(item.voiceLine || `Awesome! You got the ${item.title || item.name}! Ready for battle!`);
         } else {

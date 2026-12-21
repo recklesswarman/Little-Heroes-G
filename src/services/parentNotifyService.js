@@ -10,7 +10,7 @@
 //    The message text comes from the same whitelist as the server (ntfyEvents.js).
 // Turn off on a build with VITE_PARENT_NOTIFY=false.
 import { buildNtfyRequest, isOpsNtfyEvent, NTFY_EVENT_KINDS } from './ntfyEvents.js';
-import { serverApiUrl, tracedFetch } from './serverApi.js';
+import { getHouseholdAuthHeaders, serverApiUrl, tracedFetch } from './serverApi.js';
 import { reportError, ignoreExpectedError } from './telemetryService.js';
 
 function readEnv(name) {
@@ -31,12 +31,15 @@ export function getDirectNtfyConfig(env = null) {
   return appUrl === undefined ? { url, token, topic } : { url, token, topic, appUrl };
 }
 
-async function postViaAppServer(payload, fetchImpl) {
+async function postViaAppServer(payload, fetchImpl, authOptions = {}) {
   try {
+    const authHeaders = await getHouseholdAuthHeaders(authOptions);
+    const householdCode = authHeaders['X-Household-Code'] || '';
+    const bodyPayload = householdCode ? { ...payload, householdCode } : payload;
     const res = await tracedFetch(serverApiUrl('/api/notify'), {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
+      headers: { 'Content-Type': 'application/json', ...authHeaders },
+      body: JSON.stringify(bodyPayload),
       keepalive: true
     }, fetchImpl);
     if (!res.ok) return false;
@@ -105,11 +108,20 @@ export function resetOpsAlertCooldowns() {
 }
 
 /** Sends one alert. Resolves 'server', 'direct' or false. Ops alerts never fall back to the direct family topic. */
-export async function sendParentAlert(detail = {}, { fetchImpl = globalThis.fetch, directConfig = getDirectNtfyConfig() } = {}) {
+export async function sendParentAlert(
+  detail = {},
+  {
+    fetchImpl = globalThis.fetch,
+    directConfig = getDirectNtfyConfig(),
+    authImpl,
+    householdCode,
+    storage
+  } = {}
+) {
   if (typeof fetchImpl !== 'function') return false;
   if (!NTFY_EVENT_KINDS.includes(detail.kind)) return false;
   const payload = { kind: detail.kind, kidName: detail.kidName || '', title: detail.title || '' };
-  if (await postViaAppServer(payload, fetchImpl)) return 'server';
+  if (await postViaAppServer(payload, fetchImpl, { authImpl, householdCode, storage })) return 'server';
   if (isOpsNtfyEvent(detail.kind)) return false;
   if (directConfig && await postDirectToNtfy(payload, directConfig, fetchImpl)) return 'direct';
   return false;

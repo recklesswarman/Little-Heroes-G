@@ -378,7 +378,7 @@ await test('throttled security logs emit pi_relay_auth_rejected with hashed IP a
     const db = createMockDb({ households: { TEST1234: {} } });
     for (let i = 0; i < 4; i++) {
       const r = await verifyHouseholdMemberRequest(
-        { method: 'POST', originalUrl: '/api/local/tts', headers: { 'x-forwarded-for': '198.51.100.7', authorization: 'Bearer super-secret-id-token' } },
+        { method: 'POST', originalUrl: '/api/local/tts', ip: '198.51.100.7', socket: { remoteAddress: '198.51.100.7' }, headers: { authorization: 'Bearer super-secret-id-token' } },
         'TEST1234',
         {
           getAdminDbImpl: async () => db,

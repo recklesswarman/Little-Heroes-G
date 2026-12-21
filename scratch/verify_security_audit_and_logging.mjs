@@ -207,16 +207,17 @@ await check('geminiService isRateLimited emits structured 429 JSON log for route
 });
 
 await check('geminiService handleChatRequest logs structured 429 when chat rate limit is exceeded', async () => {
-  const ip = '198.51.100.201';
-  // Exhaust 30 hits for chat:<ip>
+  const uid = 'rate-limit-chat-uid';
+  // Exhaust 30 hits for chat:<uid>
   for (let i = 0; i < 30; i++) {
-    isRateLimited(`chat:${ip}`, 30, 60_000);
+    isRateLimited(`chat:${uid}`, 30, 60_000);
   }
   const res = makeMockRes();
   const logs = await captureStderr(async () => {
     await handleChatRequest(
-      { headers: { 'x-forwarded-for': ip }, body: { message: 'hello' } },
-      res
+      { headers: {}, body: { message: 'hello' } },
+      res,
+      { verifyMember: async () => ({ ok: true, uid, householdCode: 'TEST1234' }) }
     );
   });
   assert.equal(res.statusCode, 429);
@@ -228,9 +229,9 @@ await check('geminiService handleChatRequest logs structured 429 when chat rate 
 });
 
 await check('geminiService handleGeminiLiveUpgrade logs structured 429 on rate-limited upgrade', async () => {
-  const ip = '198.51.100.202';
+  const uid = 'rate-limit-live-uid';
   for (let i = 0; i < 10; i++) {
-    isRateLimited(`live:${ip}`, 10, 60_000);
+    isRateLimited(`live:${uid}`, 10, 60_000);
   }
 
   let written = '';
@@ -242,9 +243,10 @@ await check('geminiService handleGeminiLiveUpgrade logs structured 429 on rate-l
 
   const logs = await captureStderr(async () => {
     await handleGeminiLiveUpgrade(
-      { url: '/api/gemini/live?pet=rex', headers: { host: 'localhost:3000', 'x-forwarded-for': ip } },
+      { url: '/api/gemini/live?pet=rex', headers: { host: 'localhost:3000' } },
       fakeSocket,
-      Buffer.alloc(0)
+      Buffer.alloc(0),
+      { verifyMember: async () => ({ ok: true, uid, householdCode: 'TEST1234' }) }
     );
   });
   assert.ok(written.startsWith('HTTP/1.1 429 Too Many Requests'));
@@ -288,9 +290,9 @@ await check('a flood of rejected requests logs once per caller per window, and I
   const emitted = [];
   const handler = createRateLimitHandler('floodLimiter', { writer: (line) => emitted.push(line) });
   for (let i = 0; i < 50; i++) {
-    handler({ method: 'GET', originalUrl: '/x', headers: { 'x-forwarded-for': '198.51.100.9' } }, makeMockRes(), () => {}, { statusCode: 429 });
+    handler({ method: 'GET', originalUrl: '/x', ip: '198.51.100.9', headers: {} }, makeMockRes(), () => {}, { statusCode: 429 });
   }
-  handler({ method: 'GET', originalUrl: '/x', headers: { 'x-forwarded-for': '192.0.2.77' } }, makeMockRes(), () => {}, { statusCode: 429 });
+  handler({ method: 'GET', originalUrl: '/x', ip: '192.0.2.77', headers: {} }, makeMockRes(), () => {}, { statusCode: 429 });
   assert.equal(emitted.length, 2, `expected 2 log lines, got ${emitted.length}`);
   // A single address can't be recovered from the hash by trying every IPv4 address.
   assert.equal(hashIp('203.0.113.42'), hashIp('203.0.113.7'));
