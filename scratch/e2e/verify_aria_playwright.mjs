@@ -402,14 +402,16 @@ async function main() {
   assert.equal(await adminTabBar.locator('.admin-tab-btn').count(), 5, 'Expected 5 Parent Portal domain buttons');
   assert.equal(await adminTabBar.locator('.admin-tab-btn[aria-current="page"]').count(), 1);
 
-  // Switch to Safety & Controls domain (#admin-domain-safety) -> #admin-subtab-bar (screentime, settings, story)
+  // Switch to Safety & Screen Time domain (#admin-domain-safety) -> #admin-subtab-bar (screentime, rex, story, security)
   await page.click('#admin-domain-safety');
   await page.waitForSelector('#admin-subtab-bar', { timeout: 10000 });
   const adminSubTabBar = page.locator('#admin-subtab-bar');
   assert.equal(await adminSubTabBar.getAttribute('role'), 'tablist');
+  assert.equal(await adminSubTabBar.locator('[role="tab"]').count(), 4, 'Expected 4 Safety & Screen Time sibling sub-tabs');
   assert.equal(await adminSubTabBar.locator('[role="tab"][aria-selected="true"][tabindex="0"]').count(), 1);
   assert.equal(await page.locator('#admin-tab-screentime').getAttribute('aria-selected'), 'true');
   assert.equal(await page.locator('#admin-tabpanel-screentime[role="tabpanel"]').getAttribute('aria-labelledby'), 'admin-tab-screentime');
+  assert.equal(await page.locator('#settings-section-tabs').count(), 0, 'Third-level #settings-section-tabs pill bar must be removed');
 
   // Check .admin-screentime-toggle-btn
   const stToggle = page.locator('.admin-screentime-toggle-btn').first();
@@ -419,37 +421,28 @@ async function main() {
   await page.waitForTimeout(200);
   assert.notEqual(await page.locator('.admin-screentime-toggle-btn').first().getAttribute('aria-pressed'), stBefore);
 
-  // Keyboard ArrowRight on #admin-subtab-bar -> Settings tab (#settings-section-tabs)
+  // Cycle all 4 Safety & Screen Time sibling sub-tabs via ArrowRight, ArrowLeft, Home, End with wrapping and focus retention
   await page.locator('#admin-tab-screentime').focus();
-  await page.keyboard.press('ArrowRight');
-  await page.waitForSelector('#settings-section-tabs', { timeout: 10000 });
-  assert.equal(await page.evaluate(() => document.activeElement?.id), 'admin-tab-settings', 'ArrowRight must focus settings sub-tab across re-render');
-  assert.equal(await page.locator('#admin-tab-settings').getAttribute('aria-selected'), 'true');
-  assert.equal(await page.locator('#admin-tabpanel-settings[role="tabpanel"]').getAttribute('aria-labelledby'), 'admin-tab-settings');
-  assert.equal(await page.locator('#settings-section-tabs').getAttribute('role'), 'tablist');
-  assert.equal(await page.locator('#settings-section-tabs [role="tab"]').count(), 5, 'Expected 5 SettingsTabPanel section tabs');
-
-  // Cycle all 5 sections via ArrowRight, ArrowLeft, Home, End with wrapping and focus retention
-  await page.locator('#settings-section-tab-security').focus();
-  const expectedOrder = ['kids', 'rex', 'routines', 'maintenance', 'security'];
+  const expectedOrder = ['rex', 'story', 'security', 'screentime'];
   for (const nextId of expectedOrder) {
     await page.keyboard.press('ArrowRight');
     await page.waitForTimeout(200);
-    assert.equal(await page.evaluate(() => document.activeElement?.id), `settings-section-tab-${nextId}`, `ArrowRight must focus ${nextId}`);
-    assert.equal(await page.locator(`#settings-section-tab-${nextId}`).getAttribute('aria-selected'), 'true');
-    assert.equal(await page.locator('#settings-section-panel[role="tabpanel"]').getAttribute('aria-labelledby'), `settings-section-tab-${nextId}`);
+    assert.equal(await page.evaluate(() => document.activeElement?.id), `admin-tab-${nextId}`, `ArrowRight must focus admin-tab-${nextId}`);
+    assert.equal(await page.locator(`#admin-tab-${nextId}`).getAttribute('aria-selected'), 'true');
+    assert.equal(await page.locator(`#admin-tabpanel-${nextId}[role="tabpanel"]`).getAttribute('aria-labelledby'), `admin-tab-${nextId}`);
+    assert.equal(await page.locator('#settings-section-tabs').count(), 0, 'Third-level #settings-section-tabs must remain absent');
   }
   await page.keyboard.press('ArrowLeft');
   await page.waitForTimeout(200);
-  assert.equal(await page.evaluate(() => document.activeElement?.id), 'settings-section-tab-maintenance', 'ArrowLeft must wrap to maintenance');
+  assert.equal(await page.evaluate(() => document.activeElement?.id), 'admin-tab-security', 'ArrowLeft must wrap to security');
   await page.keyboard.press('Home');
   await page.waitForTimeout(200);
-  assert.equal(await page.evaluate(() => document.activeElement?.id), 'settings-section-tab-security', 'Home must jump to security');
+  assert.equal(await page.evaluate(() => document.activeElement?.id), 'admin-tab-screentime', 'Home must jump to screentime');
   await page.keyboard.press('End');
   await page.waitForTimeout(200);
-  assert.equal(await page.evaluate(() => document.activeElement?.id), 'settings-section-tab-maintenance', 'End must jump to maintenance');
+  assert.equal(await page.evaluate(() => document.activeElement?.id), 'admin-tab-security', 'End must jump to security');
   await page.screenshot({ path: '/tmp/aria-settings-tabs.png', fullPage: false });
-  console.log('  ✅ SettingsTabPanel 5-section keyboard navigation verified');
+  console.log('  ✅ Safety & Screen Time 4-subtab keyboard navigation verified');
 
   // Open lazy-loaded ParentStudioView via #admin-open-studio-header-btn (.studio-lighting-btn & .studio-dye-btn)
   await page.click('#admin-open-studio-header-btn');

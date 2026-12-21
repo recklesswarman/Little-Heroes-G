@@ -4,9 +4,8 @@ import './setup_mock_env.js';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { store } from '../src/state/store.js';
-import { renderParentPortalView, setActiveAdminTab } from '../src/views/ParentPortalView.js';
+import { renderParentPortalView, setActiveAdminTab, setAppDeviceDrawerOpen } from '../src/views/ParentPortalView.js';
 import { renderParentTopHeader } from '../src/components/TopHeader.js';
-import { setActiveSettingsSection } from '../src/views/SettingsTabPanel.js';
 import { renderStoryControlsTab } from '../src/views/StoryControlsPanel.js';
 import { LAZY_VIEW_KEYS, loadView } from '../src/views/viewRegistry.js';
 
@@ -39,6 +38,7 @@ await test('renders exactly 5 domain tabs in #admin-tab-bar without horizontal s
   for (const label of ['Inbox', 'Family & Habits', 'Rewards & Shop', 'Safety & Screen Time', 'Insights']) {
     assert.ok(navHtml.includes(label), `contains domain label: ${label}`);
   }
+  assert.ok(html.includes('id="admin-app-device-btn"'), 'header has App & Device button');
   assert.ok(!html.includes('id="admin-open-studio-header-btn"'), 'duplicate in-page Open 3D Studio button removed');
   assert.ok(!html.includes('id="admin-lock-exit-btn"'), 'duplicate in-page Lock & Exit button removed');
   store.state.activeView = 'parent_portal';
@@ -52,7 +52,7 @@ await test('currency policy explainer is Inbox-only and hidden in all other doma
   assert.ok(inboxHtml.includes('id="inbox-currency-info-toggle"'), 'Inbox shows compact How Tokens & Points work toggle');
   assert.ok(!inboxHtml.includes('Verified Currency &amp; Parent Approval System'), 'Currency policy starts collapsed');
 
-  for (const tab of ['kids', 'tasks', 'meals', 'rewards', 'pricing', 'screentime', 'settings', 'story', 'analytics', 'reports']) {
+  for (const tab of ['kids', 'tasks', 'meals', 'rewards', 'pricing', 'screentime', 'rex', 'story', 'security', 'analytics', 'reports']) {
     setActiveAdminTab(tab);
     const html = renderParentPortalView();
     assert.ok(!html.includes('inbox-currency-info-toggle'), `${tab} hides currency policy toggle`);
@@ -60,21 +60,22 @@ await test('currency policy explainer is Inbox-only and hidden in all other doma
   }
 });
 
-await test('only one Clear Pending button exists in the entire portal (Safety & Screen Time Troubleshooting)', () => {
+await test('only one Clear Pending button exists in the entire portal (App & Device header drawer)', () => {
   const portalSrc = fs.readFileSync('src/views/ParentPortalView.js', 'utf8');
   assert.ok(!portalSrc.includes('admin-clear-all-pending-btn'), 'toolbar Clear Pending button removed');
   assert.ok(!portalSrc.includes('admin-clear-all-pending-empty-btn'), 'empty-state Clear Pending button removed');
 
   setActiveAdminTab('approvals');
+  setAppDeviceDrawerOpen(false);
   const inboxHtml = renderParentPortalView();
   assert.ok(!inboxHtml.includes('Clear All Pending'), 'Inbox has no Clear Pending buttons');
 
-  setActiveAdminTab('settings');
-  setActiveSettingsSection('maintenance');
-  const settingsHtml = renderParentPortalView();
-  const matches = settingsHtml.match(/id="admin-settings-clear-pending-btn"/g) || [];
-  assert.equal(matches.length, 1, 'exactly one Clear Pending recovery button in Troubleshooting');
-  setActiveSettingsSection('security');
+  setAppDeviceDrawerOpen(true);
+  const drawerHtml = renderParentPortalView();
+  const matches = drawerHtml.match(/id="admin-settings-clear-pending-btn"/g) || [];
+  assert.equal(matches.length, 1, 'exactly one Clear Pending recovery button in App & Device drawer');
+  assert.ok(drawerHtml.includes('id="developer-preview-section"'), 'collapsed Developer Preview disclosure exists in App & Device drawer');
+  setAppDeviceDrawerOpen(false);
 });
 
 await test('Bedtime Curfew Lock and Rex Bedtime Hour are co-located in one Bedtime Schedule card', () => {
@@ -99,7 +100,7 @@ await test('Rewards & Shop merges Real-Life Rewards, Shop Pricing Editor, and Op
   }
 });
 
-await test('unified blocked topics update both Rex restrictedTopics and Story Controls avoidTopics immediately', () => {
+await test('unified blocked topics appear only in Story Controls while Rex Companion links to Story Controls', () => {
   store.setUnifiedBlockedTopics([]);
   assert.deepEqual(store.getStoryControls().avoidTopics, []);
   assert.deepEqual(store.getCompanionRules().restrictedTopics, []);
@@ -108,13 +109,15 @@ await test('unified blocked topics update both Rex restrictedTopics and Story Co
   assert.deepEqual(store.getStoryControls().avoidTopics, ['spooky clowns']);
   assert.deepEqual(store.getCompanionRules().restrictedTopics, ['spooky clowns']);
 
-  setActiveAdminTab('settings');
-  setActiveSettingsSection('rex');
-  const settingsHtml = renderParentPortalView();
-  assert.ok(settingsHtml.includes('id="blocked-topics-chips"') && settingsHtml.includes('spooky clowns'), 'Safety tab renders unified blocked topic chip');
-  setActiveSettingsSection('security');
+  setActiveAdminTab('rex');
+  const rexHtml = renderParentPortalView();
+  assert.ok(!rexHtml.includes('id="blocked-topics-chips"'), 'Rex Companion does not duplicate blocked topics editor');
+  assert.ok(!rexHtml.includes('id="admin-restricted-topics-input"'), 'Rex Companion does not render duplicate blocked topics input');
+  assert.ok(rexHtml.includes('id="rex-open-story-controls-btn"'), 'Rex Companion links directly to Story Controls');
+  assert.ok(!rexHtml.includes('id="settings-section-tabs"'), 'No third-level settings-section-tabs bar');
+
   const storyHtml = renderStoryControlsTab();
-  assert.ok(storyHtml.includes('id="story-avoid-chips"') && storyHtml.includes('spooky clowns'), 'Story Controls renders the same unified blocked topic chip');
+  assert.ok(storyHtml.includes('id="story-avoid-chips"') && storyHtml.includes('spooky clowns'), 'Story Controls renders the single unified blocked topic chip');
 
   store.removeBlockedTopic('spooky clowns');
   assert.deepEqual(store.getStoryControls().avoidTopics, []);
@@ -152,6 +155,18 @@ await test('inline sub-navigation pills render inside multi-panel domains', () =
   const familyHtml = renderParentPortalView();
   assert.ok(familyHtml.includes('id="admin-subtab-bar"'), 'Family & Habits shows inline sub-navigation');
   assert.ok(familyHtml.includes('data-admin-subtab="tasks"') && familyHtml.includes('data-admin-subtab="meals"'));
+
+  setActiveAdminTab('screentime');
+  const safetyHtml = renderParentPortalView();
+  assert.ok(safetyHtml.includes('id="admin-subtab-bar"'), 'Safety & Screen Time shows inline sub-navigation');
+  assert.ok(
+    safetyHtml.includes('data-admin-subtab="screentime"')
+      && safetyHtml.includes('data-admin-subtab="rex"')
+      && safetyHtml.includes('data-admin-subtab="story"')
+      && safetyHtml.includes('data-admin-subtab="security"'),
+    'Safety & Screen Time shows all 4 sibling sub-tabs'
+  );
+  assert.ok(!safetyHtml.includes('id="settings-section-tabs"'), 'No third-level settings-section-tabs bar');
 
   setActiveAdminTab('analytics');
   const insightsHtml = renderParentPortalView();
