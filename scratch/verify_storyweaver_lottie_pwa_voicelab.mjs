@@ -466,6 +466,12 @@ await test('sendNtfy posts to ntfy, honors NTFY_ENABLED=false, handler rejects u
   let code = 0;
   const res = { status(c) { code = c; return this; }, json() {} };
   await ntfy.handleNotifyRequest({ body: { kind: ['task_submitted'] }, headers: {}, socket: {} }, res);
+  assert.equal(code, 401);
+  code = 0;
+  const authed = ntfy.createNotifyHandler({
+    authorizeMember: async () => ({ ok: true, uid: 'member-uid', householdCode: 'TEST1234' })
+  });
+  await authed({ body: { kind: ['task_submitted'] }, headers: {}, socket: {} }, res);
   assert.equal(code, 400);
 });
 

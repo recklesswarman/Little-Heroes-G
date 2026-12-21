@@ -88,3 +88,13 @@ export function getUpgradeRequestIp(request, { trustProxyHops = resolveTrustProx
   }
   return request?.socket?.remoteAddress || 'unknown';
 }
+
+/**
+ * Rate-limit key for an authenticated route: the verified Firebase uid when known, otherwise the
+ * client IP from getRequestIp (Express `trust proxy` aware `req.ip`).
+ */
+export function getVerifiedRateLimitKey(prefix, { uid = '', req = null } = {}) {
+  const cleanUid = String(uid || '').trim();
+  const identity = cleanUid ? `uid:${cleanUid}` : `ip:${getRequestIp(req)}`;
+  return `${prefix}:${identity}`;
+}

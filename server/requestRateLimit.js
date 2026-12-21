@@ -7,7 +7,8 @@ import {
   getRateLimitStoreSize,
   resetRateLimitStoreForTest,
   getRequestIp,
-  getUpgradeRequestIp
+  getUpgradeRequestIp,
+  getVerifiedRateLimitKey
 } from '../shared/storyEngine/requestRateLimit.js';
 import { logSecurityEvent, shouldLogSecurityEvent } from './securityLogger.js';
 
@@ -17,7 +18,8 @@ export {
   getRateLimitStoreSize,
   resetRateLimitStoreForTest,
   getRequestIp,
-  getUpgradeRequestIp
+  getUpgradeRequestIp,
+  getVerifiedRateLimitKey
 };
 
 export function isRateLimited(key, maxHits, windowMs, now = Date.now()) {

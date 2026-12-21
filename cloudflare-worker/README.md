@@ -122,6 +122,10 @@ All Worker operational warnings route **only to the operator channel** (`NTFY_OP
   ```bash
   npx wrangler secret put ALERT_API_URL
   # Value: https://littleheroes-g1--little-heroes-quest-8842.us-east4.hosted.app/api/notify
+  npx wrangler secret put ALERT_API_TOKEN
+  # Value: the same random string (16+ chars) set as NTFY_OPS_INGEST_TOKEN on the App Hosting server.
+  # /api/notify rejects unauthenticated callers; that token may publish ops alerts only.
+  # If the call is rejected or fails, the Worker falls back to the direct ntfy ops settings below.
   ```
 - **Direct ntfy ops fallback (when `ALERT_API_URL` is unset):**
   ```bash

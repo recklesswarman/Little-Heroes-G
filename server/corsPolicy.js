@@ -38,6 +38,8 @@ export function createApiCors({ env = process.env } = {}) {
     const imageApi = path === '/story/illustration' || path === '/ai/image';
     const geminiApi = path.startsWith('/gemini');
     const localVoiceApi = path === '/local' || path.startsWith('/local/') || path === '/voice' || path.startsWith('/voice/');
+    const notifyApi = path === '/notify' || path.startsWith('/notify/')
+      || path === '/report/weekly' || path.startsWith('/report/weekly/');
     const streamTelemetryApi = path === '/telemetry/streams' || path === '/health/streams';
     const ok = Boolean(origin) && (allowed.has(origin) || (mealsApi && mealsOrigins.has(origin)));
     res.setHeader('Vary', 'Origin');
@@ -46,7 +48,7 @@ export function createApiCors({ env = process.env } = {}) {
       res.setHeader('Access-Control-Allow-Methods', mealsApi ? 'GET, POST, PUT, PATCH, DELETE, OPTIONS' : 'GET, POST, OPTIONS');
       res.setHeader(
         'Access-Control-Allow-Headers',
-        (localVoiceApi || mealsApi || rexApi || calendarApi || geminiApi || streamTelemetryApi)
+        (localVoiceApi || mealsApi || rexApi || calendarApi || geminiApi || streamTelemetryApi || notifyApi)
           ? 'Content-Type, Authorization, X-Household-Code, traceparent, tracestate, X-Request-Id'
           : (imageApi
             ? 'Content-Type, Authorization, traceparent, tracestate, X-Request-Id'
