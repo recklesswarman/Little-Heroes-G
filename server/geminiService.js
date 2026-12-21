@@ -14,7 +14,7 @@ import {
 import { logger, ignoreExpectedError } from './logger.js';
 import { isRateLimited, getRequestIp } from './requestRateLimit.js';
 import { getAllowedOrigins } from './corsPolicy.js';
-import { extractHouseholdCode, verifyHouseholdMemberRequest } from './memberAuth.js';
+import { extractHouseholdCode, verifyHouseholdMemberRequest } from './householdMemberAuth.js';
 import { getClientIp, logSecurityEvent, shouldLogSecurityEvent } from './securityLogger.js';
 
 export { PET_PERSONAS, PET_VOICE_MAP, isRateLimited, getRequestIp, offlineBedtimeResponse };
@@ -120,8 +120,7 @@ async function verifyGeminiMember(req, options = {}) {
   return verifyHouseholdMemberRequest(req, extractHouseholdCode(req), {
     env: options?.env || process.env,
     eventPrefix: 'gemini_auth',
-    defaultRoute: req?.originalUrl || req?.url || '/api/gemini',
-    unavailableError: 'Gemini authorization is unavailable',
+    serviceName: 'Gemini',
     ...(options?.authOptions || {})
   });
 }
@@ -129,10 +128,14 @@ async function verifyGeminiMember(req, options = {}) {
 function writeWsRejection(socket, statusCode, statusText) {
   try {
     socket.write(`HTTP/1.1 ${statusCode} ${statusText}\r\nConnection: close\r\n\r\n`);
-  } catch {}
+  } catch (err) {
+    ignoreExpectedError('upgrade socket may already be closed before the rejection is written', err);
+  }
   try {
     socket.destroy();
-  } catch {}
+  } catch (err) {
+    ignoreExpectedError('upgrade socket may already be destroyed', err);
+  }
 }
 
 function logWsSecurityRejection(request, statusCode, reason) {

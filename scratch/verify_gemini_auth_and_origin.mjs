@@ -13,7 +13,7 @@ import {
   verifyHouseholdMemberRequest,
   extractBearerToken,
   normalizeHouseholdCode
-} from '../server/memberAuth.js';
+} from '../server/householdMemberAuth.js';
 import {
   handleChatRequest,
   handleBedtimeStoryRequest,
@@ -324,6 +324,14 @@ await test('server/requestRateLimit.js ignores spoofed X-Forwarded-For unless TR
   assert.equal(getRequestIp(req, { TRUST_PROXY: '1' }), '198.51.100.7');
 });
 
+await test('functions/src/voiceApi.ts retired shared household codes match src/utils/householdHeuristics.js', async () => {
+  const { RETIRED_SHARED_HOUSEHOLD_CODES } = await import('../src/utils/householdHeuristics.js');
+  const src = readFileSync(path.resolve('functions/src/voiceApi.ts'), 'utf8');
+  const m = src.match(/RETIRED_SHARED_HOUSEHOLD_CODES: readonly string\[\] = Object\.freeze\((\[[^\]]*\])\)/);
+  assert.ok(m, 'voiceApi.ts must declare RETIRED_SHARED_HOUSEHOLD_CODES');
+  assert.deepEqual(JSON.parse(m[1]), [...RETIRED_SHARED_HOUSEHOLD_CODES]);
+});
+
 await test('functions/src/voiceApi.ts enforces exact-origin CORS allowlist and Firebase member auth', async () => {
   const compiledPath = path.resolve('functions/lib/voiceApi.js');
   if (!existsSync(compiledPath)) {
@@ -390,6 +398,14 @@ await test('functions/src/voiceApi.ts enforces exact-origin CORS allowlist and F
       body: JSON.stringify({ householdCode: 'FAM12345' })
     });
     assert.equal(outsiderRes.status, 403);
+
+    // A retired shared household code proves nothing, even for a token that is valid
+    const retiredRes = await fetch(`${baseUrl}/api/gemini/picture-check`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer valid-fn-member' },
+      body: JSON.stringify({ householdCode: 'hero-8842' })
+    });
+    assert.equal(retiredRes.status, 403, 'voiceApi must reject retired shared household codes');
 
     // Verified member succeeds (no-key returns 200 { verdict: null, reason: 'no-key' })
     const memberRes = await fetch(`${baseUrl}/api/gemini/picture-check`, {

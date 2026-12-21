@@ -12,7 +12,7 @@
 // Works wherever server.js runs: the Pi and Firebase App Hosting serve it same-origin, and
 // GitHub Pages / classic Firebase Hosting reach App Hosting via VITE_SERVER_API_BASE.
 import { ensureGeminiClient, isRateLimited } from './geminiService.js';
-import { extractHouseholdCode, verifyHouseholdMemberRequest } from './memberAuth.js';
+import { extractHouseholdCode, verifyHouseholdMemberRequest } from './householdMemberAuth.js';
 import { resolvePetPersona } from '../shared/petPersonas.js';
 import { sanitizeFocusHabits, sanitizeInterests } from '../shared/heroPersonalization.js';
 import { logGeminiUsage, startGeminiTimer } from '../shared/storyEngine/geminiUsage.js';
@@ -396,8 +396,7 @@ export function createRexAgentHandler({ getClient = ensureGeminiClient, env = pr
       : await verifyHouseholdMemberRequest(req, extractHouseholdCode(req), {
         env,
         eventPrefix: 'rex_agent_auth',
-        defaultRoute: '/api/rex/agent',
-        unavailableError: 'Rex agent authorization is unavailable'
+        serviceName: 'Rex agent'
       });
     if (!auth?.ok) {
       return res.status(auth?.status || 401).json({ error: auth?.error || 'Authentication required' });
