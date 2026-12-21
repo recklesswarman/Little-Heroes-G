@@ -6,7 +6,8 @@ import {
   getActiveTimePhase,
   getDailyJourneySnapshot,
   buildAiMicroQuestPayload,
-  generateOfflineMicroQuests
+  generateOfflineMicroQuests,
+  renderDashboardJourneyMarkup
 } from '../src/services/journeyCoordinator.js';
 import { cloudFunctionsService } from '../src/services/cloudFunctionsService.js';
 import { buildChildStoryContext } from '../src/services/bedtimeStoryService.js';
@@ -91,18 +92,23 @@ await test('1. getActiveTimePhase aligns all 4 local-time phases with WORLD_BIOM
   assert.equal(bedtime.biome.id, 'crystal_summit');
 });
 
-await test('2. DashboardView renders Today\'s Adventure Arc above the fold and gates Evening Wind-Down by phase', () => {
-  const morningHtml = renderDashboardView({ now: new Date(2026, 4, 10, 8, 30) });
-  assert.ok(morningHtml.includes('id="dash-adventure-arc-card"'), 'Adventure Arc card rendered');
-  assert.ok(morningHtml.includes("Today's Adventure Arc"), 'Adventure Arc heading rendered');
-  assert.ok(morningHtml.includes('id="dash-adventure-arc-cta-btn"'), 'Primary next-step CTA rendered');
-  assert.ok(!morningHtml.includes('id="dashboard-evening-sanctuary-banner"'), 'Evening Wind-Down banner hidden in morning');
-  assert.ok(morningHtml.includes('id="dash-explore-more-toggle"'), 'Collapsible Explore More toggle rendered');
-  assert.ok(morningHtml.includes('id="dashboard-goto-bedtime-btn"'), 'Manual Bedtime Sanctuary access available in Explore More');
-  assert.ok(!morningHtml.includes('#a78bfa') && !morningHtml.includes('#2a1d4a') && !morningHtml.includes('pink-') && !morningHtml.includes('purple-'), 'Strict Explorer Palette: zero pink/purple in DashboardView');
+await test('2. journeyCoordinator renders Today\'s Adventure Arc and gates Evening Wind-Down by phase while DashboardView stays streamlined on the Explorer Palette', () => {
+  const morningSnap = getDailyJourneySnapshot(store, { heroId: heroA.id, now: new Date(2026, 4, 10, 8, 30) });
+  const morningJourneyHtml = renderDashboardJourneyMarkup(morningSnap, heroA);
+  assert.ok(morningJourneyHtml.includes('id="dash-adventure-arc-card"'), 'Adventure Arc card rendered');
+  assert.ok(morningJourneyHtml.includes("Today's Adventure Arc"), 'Adventure Arc heading rendered');
+  assert.ok(morningJourneyHtml.includes('id="dash-adventure-arc-cta-btn"'), 'Primary next-step CTA rendered');
+  assert.ok(!morningJourneyHtml.includes('id="dashboard-evening-sanctuary-banner"'), 'Evening Wind-Down banner hidden in morning');
+  assert.ok(!morningJourneyHtml.includes('#a78bfa') && !morningJourneyHtml.includes('#2a1d4a') && !morningJourneyHtml.includes('pink-') && !morningJourneyHtml.includes('purple-'), 'Strict Explorer Palette: zero pink/purple in journeyCoordinator markup');
 
-  const eveningHtml = renderDashboardView({ now: new Date(2026, 4, 10, 18, 30) });
-  assert.ok(eveningHtml.includes('id="dashboard-evening-sanctuary-banner"'), 'Evening Wind-Down banner surfaces automatically in evening');
+  const eveningSnap = getDailyJourneySnapshot(store, { heroId: heroA.id, now: new Date(2026, 4, 10, 18, 30) });
+  const eveningJourneyHtml = renderDashboardJourneyMarkup(eveningSnap, heroA);
+  assert.ok(eveningJourneyHtml.includes('id="dashboard-evening-sanctuary-banner"'), 'Evening Wind-Down banner surfaces automatically in evening');
+
+  const dashHtml = renderDashboardView({ now: new Date(2026, 4, 10, 8, 30) });
+  assert.ok(dashHtml.includes('id="dashboard-quest-tabs"'), 'Streamlined DashboardView renders segmented quest tabs');
+  assert.ok(!dashHtml.includes('id="dashboard-evening-sanctuary-banner"'), 'Streamlined DashboardView omits duplicate Evening Wind-Down banner');
+  assert.ok(!dashHtml.includes('#a78bfa') && !dashHtml.includes('#2a1d4a') && !dashHtml.includes('pink-') && !dashHtml.includes('purple-'), 'Strict Explorer Palette: zero pink/purple in DashboardView');
 });
 
 await test('3. buildAiMicroQuestPayload filters logs by hero.id and sends real age, heroName/childName, petArchetype, focusAreas, learningGaps, and timePhase', () => {

@@ -97,7 +97,7 @@ await test('tapping "Explore all activities" persists onboardingStage: completed
   const fullHeaderHtml = renderTopHeader();
   const fullNavHtml = renderBottomNav();
 
-  assert.ok(fullDashHtml.includes('Habit Islands') && fullDashHtml.includes('Task Forest') && fullDashHtml.includes('AI Spark Quests'));
+  assert.ok(fullDashHtml.includes('id="dashboard-quest-tabs"') && fullDashHtml.includes('Habits') && fullDashHtml.includes('Chores') && fullDashHtml.includes('Spark'));
   assert.ok(fullDashHtml.includes("Rex's Quest Ideas"), 'Family-friendly copy replaces Subagent Powered');
   assert.ok(!fullDashHtml.includes('Subagent Powered'));
   assert.ok(!fullDashHtml.includes('companion subagent'));

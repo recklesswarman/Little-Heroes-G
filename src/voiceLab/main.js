@@ -2,6 +2,7 @@
 // Server side lives in server/voiceLabService.js (env: WHISPER_CPP_URL, PIPER_URL, PIPER_MODE, PIPER_VOICE).
 import { encodeWav, resampleMono, toMono } from './wav.js';
 import { serverApiUrl, getVoiceAuthHeaders, tracedFetch } from '../services/serverApi.js';
+import { getMemberAuthHeaders } from '../services/memberAuthClient.js';
 import { getScrollBehavior } from '../utils/reducedMotion.js';
 
 const $ = id => document.getElementById(id);
@@ -102,10 +103,18 @@ async function transcribe(wavBlob) {
 }
 
 async function askRex(message) {
+  const { headers, householdCode } = await getMemberAuthHeaders({ 'Content-Type': 'application/json' });
   const r = await tracedFetch(serverApiUrl('/api/gemini/chat'), {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ message, history: history.slice(-8), petId: 'rex', speedMode: 'fast', childName: 'Little Hero' })
+    headers,
+    body: JSON.stringify({
+      message,
+      history: history.slice(-8),
+      petId: 'rex',
+      speedMode: 'fast',
+      childName: 'Little Hero',
+      ...(householdCode ? { householdCode } : {})
+    })
   });
   const json = await r.json().catch(() => ({}));
   if (!r.ok || !json.reply) throw new Error(json.error || `Rex chat failed (${r.status})`);

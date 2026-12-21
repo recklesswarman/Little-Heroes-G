@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /**
- * Verifies that every remote `uses:` statement across `.github/workflows/*.yml`
- * (and `*.yaml`) is pinned to a full 40-character hexadecimal Git commit SHA
- * (or a `sha256:` digest for `docker://` references).
+ * Verifies that every remote `uses:` statement across `.github/workflows/*.{yml,yaml}`
+ * and `.github/actions/**\/*.{yml,yaml}` is pinned to a full 40-character hexadecimal
+ * Git commit SHA (or a `sha256:` digest for `docker://` references).
  *
  * Offline, zero-dependency Node script intended to run both locally and in CI.
  */
@@ -13,8 +13,9 @@ import { fileURLToPath } from 'node:url';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-const repoRoot = path.resolve(__dirname, '..');
-const workflowsDir = path.join(repoRoot, '.github', 'workflows');
+const defaultRepoRoot = path.resolve(__dirname, '..');
+const defaultWorkflowsDir = path.join(defaultRepoRoot, '.github', 'workflows');
+const defaultActionsDir = path.join(defaultRepoRoot, '.github', 'actions');
 
 const REMOTE_ACTION_SHA_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+(?:\/[^\s@]+)?@[0-9a-f]{40}$/;
 const DOCKER_DIGEST_RE = /^docker:\/\/[^\s@]+@sha256:[0-9a-f]{64}$/;
@@ -39,7 +40,7 @@ function parseUsesScalar(raw) {
   return withoutComment.trim();
 }
 
-function scanWorkflowFile(filePath) {
+export function scanWorkflowFile(filePath) {
   const content = fs.readFileSync(filePath, 'utf8');
   const lines = content.split(/\r?\n/);
 
@@ -120,28 +121,52 @@ function scanWorkflowFile(filePath) {
   return { pinnedCount, unpinned };
 }
 
-function main() {
-  if (!fs.existsSync(workflowsDir)) {
-    console.error(`Workflows directory not found: ${workflowsDir}`);
-    process.exit(1);
+export function collectYamlFiles(dir, { recursive = false } = {}) {
+  if (!fs.existsSync(dir)) {
+    return [];
   }
 
-  const files = fs
-    .readdirSync(workflowsDir)
-    .filter((name) => name.endsWith('.yml') || name.endsWith('.yaml'))
-    .sort();
+  const results = [];
+  const entries = fs.readdirSync(dir, { withFileTypes: true });
+  for (const entry of entries) {
+    const fullPath = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      if (recursive) {
+        results.push(...collectYamlFiles(fullPath, { recursive: true }));
+      }
+      continue;
+    }
+    if (entry.isFile() && (entry.name.endsWith('.yml') || entry.name.endsWith('.yaml'))) {
+      results.push(fullPath);
+    }
+  }
+
+  return results.sort();
+}
+
+export function verifyActionPins({
+  repoRoot = defaultRepoRoot,
+  workflowsDir = defaultWorkflowsDir,
+  actionsDir = defaultActionsDir,
+} = {}) {
+  if (!fs.existsSync(workflowsDir)) {
+    throw new Error(`Workflows directory not found: ${workflowsDir}`);
+  }
+
+  const workflowFiles = collectYamlFiles(workflowsDir, { recursive: false });
+  const actionFiles = collectYamlFiles(actionsDir, { recursive: true });
+  const files = [...workflowFiles, ...actionFiles];
 
   let totalPinned = 0;
-  let workflowsWithUses = 0;
+  let filesWithUses = 0;
   const failures = [];
 
-  for (const name of files) {
-    const fullPath = path.join(workflowsDir, name);
-    const relPath = path.relative(repoRoot, fullPath);
+  for (const fullPath of files) {
+    const relPath = path.relative(repoRoot, fullPath).replace(/\\/g, '/');
     const { pinnedCount, unpinned } = scanWorkflowFile(fullPath);
 
     if (pinnedCount > 0 || unpinned.length > 0) {
-      workflowsWithUses += 1;
+      filesWithUses += 1;
     }
     totalPinned += pinnedCount;
 
@@ -150,9 +175,30 @@ function main() {
     }
   }
 
+  return {
+    files,
+    workflowFiles,
+    actionFiles,
+    totalPinned,
+    filesWithUses,
+    failures,
+  };
+}
+
+function main() {
+  let result;
+  try {
+    result = verifyActionPins();
+  } catch (err) {
+    console.error(err?.message || String(err));
+    process.exit(1);
+  }
+
+  const { files, workflowFiles, actionFiles, totalPinned, filesWithUses, failures } = result;
+
   if (failures.length > 0) {
     console.error(
-      `Found ${failures.length} unpinned uses: reference(s) across ${files.length} workflow files:`
+      `Found ${failures.length} unpinned uses: reference(s) across ${files.length} workflow/action files:`
     );
     for (const f of failures) {
       console.error(`  ${f.relPath}:${f.lineNumber} -> ${f.value} (${f.reason})`);
@@ -161,8 +207,10 @@ function main() {
   }
 
   console.log(
-    `OK: ${totalPinned} pinned uses: statements across ${workflowsWithUses} workflows (${files.length} workflow files scanned), 0 unpinned references.`
+    `OK: ${totalPinned} pinned uses: statements across ${filesWithUses} files (${workflowFiles.length} workflow files and ${actionFiles.length} composite action files scanned), 0 unpinned references.`
   );
 }
 
-main();
+if (process.argv[1] && path.resolve(process.argv[1]) === __filename) {
+  main();
+}

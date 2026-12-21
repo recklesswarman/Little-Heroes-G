@@ -41,16 +41,6 @@ export function getVoiceLabConfig(env = process.env) {
   };
 }
 
-async function withTimeout(ms, fn) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), ms);
-  try {
-    return await fn(controller.signal);
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
 function looksLikeWav(buf) {
   // Request bodies are untrusted: only a real Buffer (never an array or string) can pass.
   if (typeof buf === 'string' || Array.isArray(buf) || !Buffer.isBuffer(buf)) return false;
@@ -75,11 +65,11 @@ export async function transcribeWithWhisper(wavBuffer, { config = getVoiceLabCon
   form.append('temperature', '0.0');
   if (config.whisperLanguage) form.append('language', config.whisperLanguage);
 
-  const resp = await withTimeout(60_000, signal => tracedFetch(
+  const resp = await tracedFetch(
     `${config.whisperUrl}/inference`,
-    { method: 'POST', body: form, signal },
+    { method: 'POST', body: form, signal: AbortSignal.timeout(60_000) },
     { fetchImpl, target: 'whisper:/inference', logErrorBody: false }
-  ));
+  );
   if (!resp.ok) {
     const err = new Error(`whisper.cpp responded ${resp.status}`);
     err.status = 502;
@@ -99,21 +89,22 @@ export async function synthesizeWithPiper(text, { config = getVoiceLabConfig(), 
     err.status = 400;
     throw err;
   }
-  const resp = await withTimeout(60_000, signal => {
-    if (config.piperMode === 'get') {
-      const u = new URL(`${config.piperUrl}${config.piperPath}`);
-      u.searchParams.set('text', clean);
-      return tracedFetch(u.toString(), { signal }, { fetchImpl, target: 'piper:tts', logErrorBody: false });
-    }
+  const signal = AbortSignal.timeout(60_000);
+  let resp;
+  if (config.piperMode === 'get') {
+    const u = new URL(`${config.piperUrl}${config.piperPath}`);
+    u.searchParams.set('text', clean);
+    resp = await tracedFetch(u.toString(), { signal }, { fetchImpl, target: 'piper:tts', logErrorBody: false });
+  } else {
     const body = { text: clean };
     if (config.piperVoice) body.voice = config.piperVoice;
-    return tracedFetch(`${config.piperUrl}${config.piperPath}`, {
+    resp = await tracedFetch(`${config.piperUrl}${config.piperPath}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
       signal
     }, { fetchImpl, target: 'piper:tts', logErrorBody: false });
-  });
+  }
   if (!resp.ok) {
     const err = new Error(`Piper responded ${resp.status}`);
     err.status = 502;
@@ -126,7 +117,7 @@ export async function synthesizeWithPiper(text, { config = getVoiceLabConfig(), 
 export async function checkVoiceLabStatus({ config = getVoiceLabConfig(), fetchImpl = globalThis.fetch } = {}) {
   const ping = async (url, target) => {
     try {
-      const r = await withTimeout(2500, signal => tracedFetch(url, { signal }, { fetchImpl, target }));
+      const r = await tracedFetch(url, { signal: AbortSignal.timeout(2500) }, { fetchImpl, target });
       const reachable = typeof r.ok === 'boolean'
         ? r.ok
         : (Number.isFinite(r.status) && r.status >= 200 && r.status < 400);
@@ -146,7 +137,7 @@ export async function checkVoiceLabStatus({ config = getVoiceLabConfig(), fetchI
 }
 
 function sendError(res, err) {
-  const status = err?.status || (err?.name === 'AbortError' ? 504 : 502);
+  const status = err?.status || (err?.name === 'AbortError' || err?.name === 'TimeoutError' ? 504 : 502);
   return res.status(status).json({ ok: false, error: String(err?.message || err) });
 }
 

@@ -6,6 +6,7 @@
  * mean "keep the picture".
  */
 import { serverApiUrl, tracedFetch } from './serverApi.js';
+import { getMemberAuthHeaders } from './memberAuthClient.js';
 import { parsePoseVerdict, shouldRedrawForPose, redrawLine, petColourMismatch, sheetRejected, POSE_RETRY_LINE, POSE_CHECK_PROMPT, splitPictureDataUri } from '../../shared/storyEngine/picturePose.js';
 
 export { parsePoseVerdict, shouldRedrawForPose, redrawLine, petColourMismatch, sheetRejected, POSE_RETRY_LINE, POSE_CHECK_PROMPT };
@@ -18,14 +19,13 @@ const CHECK_TIMEOUT_MS = 9000;
  */
 export async function checkPicturePose(imageUrl, { fetchImpl = globalThis.fetch, url = serverApiUrl('/api/gemini/picture-check'), timeoutMs = CHECK_TIMEOUT_MS } = {}) {
   if (!splitPictureDataUri(imageUrl) || typeof fetchImpl !== 'function') return null;
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
+    const { headers, householdCode } = await getMemberAuthHeaders({ 'Content-Type': 'application/json' });
     const res = await tracedFetch(url, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ image: imageUrl }),
-      signal: controller.signal
+      headers,
+      body: JSON.stringify({ image: imageUrl, ...(householdCode ? { householdCode } : {}) }),
+      signal: AbortSignal.timeout(timeoutMs)
     }, fetchImpl);
     if (!res || !res.ok) return null;
     const type = res.headers?.get?.('content-type') || '';
@@ -35,8 +35,6 @@ export async function checkPicturePose(imageUrl, { fetchImpl = globalThis.fetch,
     return parsePoseVerdict(JSON.stringify(data?.verdict ?? null));
   } catch {
     return null;
-  } finally {
-    clearTimeout(timer);
   }
 }
 

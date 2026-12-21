@@ -18,9 +18,8 @@ import { renderTabList, attachTabListKeyboard, announceStatus } from '../utils/a
 import { mathVisualSvg } from '../../shared/mathVisuals.js';
 import { Sound } from '../audio/sfx.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
-import { HABIT_COINS, COINS } from '../utils/userCopy.js';
+import { HABIT_COINS, COINS, getCompanionCopy } from '../utils/userCopy.js';
 import { renderAccessibleImage } from '../utils/formFieldHelpers.js';
-import { ignoreExpectedError } from '../services/telemetryService.js';
 import {
   WORLD_BIOMES,
   PATH_OF_VALOR_WAYPOINTS,
@@ -53,7 +52,6 @@ import {
 import { PHET_SIMS } from '../../shared/phetSims.js';
 import { defaultReadingLevelForHero } from '../../shared/storyweaver/library.js';
 import { STANDARD_DESCRIPTIONS } from '../data/gradeLevelSkillsData.js';
-import { geminiLiveService } from '../services/geminiLiveService.js';
 import { voicePrompts } from '../utils/voicePrompts.js';
 import { safeConfetti as confetti } from '../utils/safeConfetti.js';
 import { renderReadAlongPanel, attachReadAlongPanel, stopReadAlong } from './readAlongPanel.js';
@@ -207,7 +205,7 @@ export function renderWorldAdventureMapView() {
               ${renderIcon('lightbulb', { className: 'text-xl' })}
             </div>
             <div class="min-w-0">
-              <span class="block text-[10px] font-extrabold uppercase tracking-wider text-amber-300">Rex's Hint — Try Again!</span>
+              <span class="block text-[10px] font-extrabold uppercase tracking-wider text-amber-300">${getCompanionCopy(store.getActivePet?.()).possessiveHtml} Hint — Try Again!</span>
               <p class="text-sm font-bold text-slate-100 mt-0.5">${escapeHtml(activeHint)}</p>
             </div>
           </div>` : ''}
@@ -1497,7 +1495,6 @@ export function attachWorldAdventureMapListeners() {
       const targetHeroId = lockedHeroId || sessionSnapshot?.heroId || hero?.id || store.getState().selectedHero?.id || null;
       const challenge = activeAdaptiveSession.getCurrentChallenge();
       const optIdx = parseInt(btn.getAttribute('data-opt-idx'), 10);
-      try { geminiLiveService.reportQuestAnswer?.(optIdx === challenge.answer); } catch (err) { ignoreExpectedError('optional live voice quest answer hook', err); }
 
       if (optIdx === challenge.answer) {
         Sound.correctAnswer();
@@ -1549,7 +1546,8 @@ export function attachWorldAdventureMapListeners() {
         store.recordSkillAttempt({ skillKey: miss.skillKey, firstTryCorrect: false, missedCount: 1, heroId: targetHeroId });
         btn.classList.add('border-amber-400', 'text-amber-300', 'animate-shake');
         if (miss?.hint) {
-          announceStatus(`Rex's hint: ${miss.hint}`, { politeness: 'polite' });
+          const companion = getCompanionCopy(store.getActivePet?.());
+          announceStatus(`${companion.possessive} hint: ${miss.hint}`, { politeness: 'polite' });
         }
         store.notify();
       }
