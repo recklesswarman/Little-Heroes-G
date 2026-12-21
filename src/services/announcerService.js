@@ -115,7 +115,7 @@ function getAnnouncerVoice() {
     if (voices && voices.length) {
       announcerVoice = selectPreferredVoice(voices, 'daniel');
     }
-  } catch (e) {
+  } catch {
     announcerVoice = null;
   }
   return announcerVoice;

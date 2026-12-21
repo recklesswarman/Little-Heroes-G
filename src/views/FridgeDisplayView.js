@@ -290,7 +290,7 @@ export function renderMeals(snapshot, view = getMealView()) {
   const meals = snapshot.meals;
   if (!meals) return '';
   const today = snapshot.today;
-  let body = '';
+  let body;
   if (view === 'week') {
     body = meals.days.length
       ? `<div class="flex flex-col gap-2">${meals.days.map((d) => `

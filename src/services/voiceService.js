@@ -151,10 +151,9 @@ let currentSyllableInterval = null;
 let currentKeepAliveInterval = null;
 let currentUtteranceWatchdog = null;
 let currentSentenceChainTimer = null;
-let activeUtterance = null;
+const activeUtterances = new Set();
 let hasUserInteracted = false;
 let pendingUnlockSpeech = null;
-let audioContextUnlocked = false;
 let sharedAudioContext = null;
 let voicesColdStartTimedOut = false;
 let voicesChangedWaiters = [];
@@ -188,7 +187,7 @@ export function cleanDialogueText(text) {
     // Strip HTML/XML tags so speech synthesizers do not pronounce markup aloud
     .replace(/<[^>]*>/g, ' ')
     // 1. Strip unicode emoji glyphs so TTS synthesizers do not read symbol names
-    .replace(/[\p{Extended_Pictographic}\uFE0F\u200D\u{1F3FB}-\u{1F3FF}]/gu, '')
+    .replace(/(?:\p{Extended_Pictographic}|\uFE0F|\u200D|[\u{1F3FB}-\u{1F3FF}])/gu, '')
     // 2. Strip bracketed stage cues like [smiles], [stage cue]
     .replace(/\[[^\]]*(?:\]|$)/g, (m) => (m.endsWith(']') ? ' ' : m))
     // 3. Preserve markdown bold words (**word** -> word)
@@ -324,13 +323,7 @@ function ensureSharedAudioContextReady() {
       }
     }
     if (sharedAudioContext && sharedAudioContext.state === 'suspended') {
-      sharedAudioContext.resume().then(() => {
-        if (sharedAudioContext && sharedAudioContext.state === 'running') {
-          audioContextUnlocked = true;
-        }
-      }).catch((err) => ignoreExpectedError('AudioContext resume blocked until a user gesture', err));
-    } else if (sharedAudioContext && sharedAudioContext.state === 'running') {
-      audioContextUnlocked = true;
+      sharedAudioContext.resume().catch((err) => ignoreExpectedError('AudioContext resume blocked until a user gesture', err));
     }
   } catch (err) { ignoreExpectedError('AudioContext resume blocked until a user gesture', err); }
   return sharedAudioContext;
@@ -533,7 +526,7 @@ export const stopRex = () => {
       synth.cancel();
     } catch (err) { ignoreExpectedError('speechSynthesis.cancel on an idle synth', err); }
   }
-  activeUtterance = null;
+  activeUtterances.clear();
   store.setLiveRexState({ isSpeaking: false, status: 'idle' }, true);
   dispatchSpeechEvent('companion-speech-end');
 };
@@ -842,7 +835,8 @@ function speakWithSpeechSynthesis(text, petId = 'rex', onEnded = null, options =
     utterance.volume = volume;
 
     // Retain module-level reference to prevent Chromium garbage collection bug
-    activeUtterance = utterance;
+    activeUtterances.clear();
+    activeUtterances.add(utterance);
 
     store.setLiveRexState({ isSpeaking: true, status: 'speaking' }, true);
     if (!options.isContinuationChunk) {
@@ -926,7 +920,7 @@ function speakWithSpeechSynthesis(text, petId = 'rex', onEnded = null, options =
 
       clearUtteranceTimers();
       pendingUnlockSpeech = null;
-      activeUtterance = null;
+      activeUtterances.delete(utterance);
 
       if (options.isIntermediateChunk) {
         if (typeof onEnded === 'function') onEnded();
@@ -967,7 +961,7 @@ function speakWithSpeechSynthesis(text, petId = 'rex', onEnded = null, options =
     utterance.onerror = (e) => {
       if (e && (e.error === 'canceled' || e.error === 'interrupted')) {
         clearUtteranceTimers();
-        activeUtterance = null;
+        activeUtterances.delete(utterance);
         finished = true;
         return;
       }

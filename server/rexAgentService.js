@@ -13,6 +13,7 @@
 // GitHub Pages / classic Firebase Hosting reach App Hosting via VITE_SERVER_API_BASE.
 import { ensureGeminiClient, getRequestIp, isRateLimited } from './geminiService.js';
 import { resolvePetPersona } from '../shared/petPersonas.js';
+import { sanitizeAvoidTopics } from '../shared/heroContextPayload.js';
 import { sanitizeFocusHabits, sanitizeInterests } from '../shared/heroPersonalization.js';
 import { logGeminiUsage, startGeminiTimer } from '../shared/storyEngine/geminiUsage.js';
 import { logger } from './logger.js';
@@ -65,7 +66,7 @@ export const REX_TOOL_DECLARATIONS = [
 ];
 
 function clip(value, max) {
-  return typeof value === 'string' ? value.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, max) : '';
+  return typeof value === 'string' ? value.replace(/\p{Cc}/gu, ' ').trim().slice(0, max) : '';
 }
 
 /** Keep only the fields the tools use, with size caps (the body is untrusted). */
@@ -327,6 +328,10 @@ export function parentRulesPromptSuffix(rules) {
   const readingKey = typeof rules.readingLevel === 'string' ? rules.readingLevel.trim().toLowerCase() : '';
   if (Object.prototype.hasOwnProperty.call(READING_LEVEL_NOTES, readingKey)) {
     lines.push(`READING LEVEL: ${READING_LEVEL_NOTES[readingKey]}.`);
+  }
+  const avoidTopics = sanitizeAvoidTopics(rules.avoidTopics ?? rules.restrictedTopics);
+  if (avoidTopics.length) {
+    lines.push(`TOPICS TO AVOID (set by the parent — never discuss these; redirect kindly): ${avoidTopics.join(', ')}.`);
   }
   return lines.length ? `\n\n${lines.join('\n')}` : '';
 }

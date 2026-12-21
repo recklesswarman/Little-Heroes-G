@@ -14,8 +14,13 @@ import {
   closeSyncStatusPopover
 } from './components/TopHeader.js';
 import { subscribePwaUpdate, isPwaUpdatePromptVisible } from './pwa/pwaUpdateState.js';
-import { renderBottomNav, attachBottomNavListeners } from './components/BottomNav.js';
-import { isPreviewableView } from './components/previewableViews.js';
+import {
+  renderBottomNav,
+  attachBottomNavListeners,
+  renderPreviewBottomNav,
+  attachPreviewBottomNavListeners
+} from './components/BottomNav.js';
+import { isPreviewableView, isGuestPreviewSession } from './components/previewableViews.js';
 import {
   loadedModal,
   requestModal,
@@ -523,8 +528,8 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
     startFamilyCalendarSync();
   }
 
-  let mainContent = '';
-  let attachViewListeners = () => {};
+  let mainContent;
+  let attachViewListeners;
   ensureViewDataListeners(activeView);
   let isLoadingView = false;
   let loadingViewKey = null;
@@ -734,6 +739,7 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
     Boolean(state.liveRex?.isOpen);
 
   const resolvedView = store.getState().activeView;
+  const isGuestPreview = isGuestPreviewSession(store.getState());
   const pageTitle = getViewTitle(resolvedView);
   const needsSrOnlyHeading = isLoadingView || BATTLE_VIEW_NAMES.includes(resolvedView);
 
@@ -743,8 +749,10 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
     content: mainContent,
     pageTitle,
     srOnlyHeading: needsSrOnlyHeading ? true : 'auto',
-    headerHtml: `${previewBannerHtml}${isParentView ? renderParentTopHeader() : renderTopHeader()}${updateReadyPromptHtml}`,
-    navHtml: isParentView ? '' : renderBottomNav(),
+    headerHtml: isGuestPreview
+      ? `${previewBannerHtml}${updateReadyPromptHtml}`
+      : `${isParentView ? renderParentTopHeader() : renderTopHeader()}${updateReadyPromptHtml}`,
+    navHtml: isGuestPreview ? renderPreviewBottomNav() : (isParentView ? '' : renderBottomNav()),
     modalsHtml: `
       ${previewSignUpSheetHtml}
       ${rewardModalHtml}
@@ -763,18 +771,20 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
 
   // Attach All Component Listeners (only for loaded modals)
   attachAppShellListeners(app);
-  if (previewOverlayMod) {
-    previewOverlayMod.attachPreviewBannerListeners();
-  }
-  if (isParentView) {
+  if (isGuestPreview) {
+    if (previewOverlayMod) {
+      previewOverlayMod.attachPreviewBannerListeners();
+    }
+    attachPreviewBottomNavListeners();
+  } else if (isParentView) {
     attachParentTopHeaderListeners();
   } else {
     attachTopHeaderListeners();
+    attachBottomNavListeners();
   }
   if (updateReadyPromptMod) {
     updateReadyPromptMod.attachUpdateReadyPromptListeners();
   }
-  if (!isParentView) attachBottomNavListeners();
   if (previewOverlayMod) {
     previewOverlayMod.attachPreviewSignUpSheetListeners();
   }

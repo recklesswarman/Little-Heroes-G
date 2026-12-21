@@ -5,13 +5,13 @@ export function parseJsonLoose(text) {
   const stripped = text.replace(/```json/gi, '').replace(/```/g, '').trim();
   try {
     return JSON.parse(stripped);
-  } catch (e) {
+  } catch {
     const start = stripped.indexOf('{');
     const end = stripped.lastIndexOf('}');
     if (start === -1 || end <= start) return null;
     try {
       return JSON.parse(stripped.slice(start, end + 1));
-    } catch (e2) {
+    } catch {
       return null;
     }
   }

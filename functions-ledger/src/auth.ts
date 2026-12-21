@@ -583,7 +583,7 @@ export async function handleJoinHousehold(
       };
 
       tx.set(invitesRef, {
-        ...(invitesSnap.data() || {}),
+        ...(invitesSnap?.data() || {}),
         tokens: updatedTokens,
         updatedAt: nowTs
       });
@@ -661,7 +661,26 @@ export async function handleAddParent(
     });
     throw new HttpsError("failed-precondition", RETIRED_SHARED_HOUSEHOLD_MESSAGE);
   }
-  await requireRealParentSession(db, code, auth, nowMs);
+  if (!isRealAccount(auth)) {
+    throw new HttpsError("permission-denied", "Sign in with a parent account to manage parents");
+  }
+
+  const hRef = householdRef(db, code);
+  const hPreSnap = await hRef.get();
+  if (!hPreSnap.exists) {
+    throw new HttpsError("not-found", "Household not found");
+  }
+  const hPreData = hPreSnap.data() || {};
+  const ledgerMode = String(hPreData.ledgerMode || "legacy");
+  if (ledgerMode === "legacy") {
+    const revokedUids: string[] = Array.isArray(hPreData.revokedUids) ? hPreData.revokedUids : [];
+    const allowedLegacyParent = !revokedUids.includes(auth.uid) && (await isGoogleParent(db, code, auth));
+    if (!allowedLegacyParent) {
+      throw new HttpsError("permission-denied", "Only a parent can manage parents");
+    }
+  } else {
+    await requireRealParentSession(db, code, auth, nowMs);
+  }
 
   const rawEmail = String(args.email || "").trim().toLowerCase();
   if (!rawEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rawEmail) || rawEmail.length > 254) {
@@ -671,7 +690,6 @@ export async function handleAddParent(
   // The owner is whoever created the household; an invite never makes another owner.
   const role = "admin";
   const nowIso = new Date(nowMs).toISOString();
-  const hRef = householdRef(db, code);
   const emailLinkRef = db.collection("user_households").doc(sanitizeEmailKey(rawEmail));
 
   const result = await db.runTransaction(async (tx) => {
@@ -686,8 +704,12 @@ export async function handleAddParent(
     const existingUids: string[] = Array.isArray(hData.parentUids) ? [...hData.parentUids] : [];
 
     // If a legacy/new household has no parents array yet, seed the calling parent so count stays accurate.
-    if (existingParents.length === 0 && existingUids.includes(auth.uid)) {
-      const callerEmail = (auth.email || "").trim().toLowerCase();
+    const callerEmail = (auth.email || "").trim().toLowerCase();
+    const callerMatchesExisting = existingUids.includes(auth.uid) || (
+      auth.emailVerified === true && callerEmail.length > 0 &&
+      existingEmails.some((e) => String(e || "").trim().toLowerCase() === callerEmail)
+    );
+    if (existingParents.length === 0 && callerMatchesExisting) {
       existingParents.push({
         uid: auth.uid,
         email: callerEmail,

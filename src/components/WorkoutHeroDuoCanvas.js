@@ -24,7 +24,6 @@
  * 6. Zero pink/purple palette (Electric Cyan, Emerald Green, Solar Amber, Midnight Slate)
  */
 
-import { store } from '../state/store.js';
 import { PETS_DATABASE } from '../data/petsData.js';
 import { resolveUnifiedPet, sanitizeHexColor } from '../state/petProfileResolver.js';
 import { createPetSpriteCache } from '../utils/petCanvasRendering.js';
