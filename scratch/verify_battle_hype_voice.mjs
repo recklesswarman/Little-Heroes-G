@@ -297,6 +297,45 @@ await test('prewarmHypeLines deduplicates, skips ready clips, caps at 18 per cal
   }
 });
 
+await test('stale pre-reset prepare() cannot poison post-reset cache or abort subsequent prewarm', async () => {
+  hypeAudio._resetHypeAudio();
+  const origFetch = globalThis.fetch;
+  let releaseStale;
+  try {
+    const stalePromise = hypeAudio.prepareHypeAudio('Nice hit!', {
+      fetchImpl: async () => {
+        await new Promise((r) => { releaseStale = r; });
+        return { status: 503, headers: { get: () => 'text/plain' }, text: async () => 'offline' };
+      }
+    });
+    for (let t = 0; t < 200 && typeof releaseStale !== 'function'; t++) {
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    assert.equal(typeof releaseStale, 'function', 'stale request is in flight');
+
+    hypeAudio._resetHypeAudio();
+    releaseStale();
+    await stalePromise;
+
+    const requested = [];
+    globalThis.fetch = async (_url, init) => {
+      requested.push(JSON.parse(init.body).text);
+      return {
+        status: 200,
+        headers: { get: () => 'application/json' },
+        json: async () => ({ status: 'ready', id: '7'.repeat(24) })
+      };
+    };
+    hypeAudio.prewarmHypeLines(['Nice hit!', 'Boom!']);
+    await hypeAudio._waitForPrewarmForTest();
+    assert.deepEqual(requested, ['Nice hit!', 'Boom!']);
+    assert.equal(hypeAudio.readyHypeAudio('Nice hit!')?.id, '7'.repeat(24));
+  } finally {
+    globalThis.fetch = origFetch;
+    hypeAudio._resetHypeAudio();
+  }
+});
+
 await test('prepare() does not cache HTTP 429 and retries cleanly once rate limit clears', async () => {
   hypeAudio._resetHypeAudio();
   let calls = 0;
