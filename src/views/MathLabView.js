@@ -3,6 +3,7 @@
 // devices open them from phet.colorado.edu.
 import { store } from '../state/store.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
+import { getCompanionCopy } from '../utils/userCopy.js';
 import { Sound } from '../audio/sfx.js';
 import { serverApiUrl, getServerApiBase, tracedFetch } from '../services/serverApi.js';
 import { ignoreExpectedError } from '../services/telemetryService.js';
@@ -125,7 +126,7 @@ export function renderMathLabView() {
                 MATH TIER: ${escapeHtml(mathTier.toUpperCase())}
               </span>
             </div>
-            <p class="text-xs sm:text-sm font-bold text-slate-300">Play with numbers, then race in Rex's Number Dash!</p>
+            <p class="text-xs sm:text-sm font-bold text-slate-300">Play with numbers, then race in ${getCompanionCopy(store.getActivePet?.()).possessiveHtml} Number Dash!</p>
           </div>
         </div>
         <div class="flex items-center gap-2.5">

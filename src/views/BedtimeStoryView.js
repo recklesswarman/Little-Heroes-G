@@ -8,9 +8,11 @@
  */
 
 import { store, KID_AVATARS } from '../state/store.js';
+import { resolveUnifiedPet } from '../state/petProfileResolver.js';
 import { Sound } from '../audio/sfx.js';
 import { wrapTappableWords, attachWordHelper } from '../services/wordHelperService.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
+import { getCompanionCopy } from '../utils/userCopy.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
 import { renderToggleButton, renderToggleGroup, renderTimingControls, syncTimingControls, announceStatus } from '../utils/ariaControls.js';
 import { renderFormField } from '../utils/formFieldHelpers.js';
@@ -108,9 +110,23 @@ if (typeof store.onHeroSwitch === 'function') {
   });
 }
 
-function renderStoryRecoveryBanner(error) {
+function resolveActiveStoryPet(hero = null) {
+  const state = typeof store.getState === 'function' ? store.getState() : {};
+  const targetHero = hero || state?.selectedHero;
+  const petId = String(targetHero?.activePetId || '1');
+  const activeFromStore = typeof store.getActivePet === 'function' ? store.getActivePet() : null;
+  const fromStatePets = (state?.pets || []).find((p) => String(p.id) === petId);
+  if (activeFromStore && String(activeFromStore.id) === petId) {
+    return fromStatePets ? { ...activeFromStore, ...fromStatePets } : activeFromStore;
+  }
+  if (fromStatePets) return fromStatePets;
+  return resolveUnifiedPet(petId, state?.customPets) || activeFromStore || null;
+}
+
+function renderStoryRecoveryBanner(error, pet = null) {
   if (!error) return '';
-  const message = escapeHtml(error.message || 'Rex paused while painting the next page. Try again or return to the Sanctuary.');
+  const companion = getCompanionCopy(pet || resolveActiveStoryPet());
+  const message = escapeHtml(error.message || `${companion.shortName} paused while painting the next page. Try again or return to the Sanctuary.`);
   return `
       <section id="story-error-banner" role="alert" class="bg-[#0f2334] rounded-2xl border-2 border-[#ffb961]/50 px-4 py-3.5 sm:px-5 sm:py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 shadow-lg animate-fade-in">
         <div class="flex items-center gap-3 min-w-0">
@@ -213,8 +229,8 @@ function renderHeroWithPetBadge(hero, pet) {
 
 export function renderBedtimeStoryView() {
   const hero = store.getState().selectedHero;
-  const petId = String(hero.activePetId || '1');
-  const pet = (store.getState().pets || []).find(p => String(p.id) === petId) || { name: 'Rex the Dino', avatar: '🦖' };
+  const pet = resolveActiveStoryPet(hero);
+  const companion = getCompanionCopy(pet);
   const library = store.getBedtimeStoryLibrary(hero?.id);
   const rawSession = bedtimeStoryService.getActiveSession();
   const session = rawSession && (!rawSession.heroId || !hero?.id || rawSession.heroId === hero.id) ? rawSession : null;
@@ -245,7 +261,7 @@ export function renderBedtimeStoryView() {
               </h1>
               <p class="text-[10px] sm:text-[11px] font-bold text-slate-300 flex items-center gap-1 sm:gap-1.5 truncate">
                 <span class="w-1.5 h-1.5 sm:w-2 sm:h-2 rounded-full bg-[#00d2d3] animate-pulse shrink-0"></span>
-                <span class="truncate max-w-[110px] sm:max-w-none">Companion: ${escapeHtml(pet.name)}</span>
+                <span class="truncate max-w-[110px] sm:max-w-none">Companion: ${companion.fullNameHtml}</span>
                 <span class="text-muted-accessible hidden xs:inline">•</span>
                 <span class="text-[#ffb961] hidden xs:inline">Sanctuary</span>
               </p>
@@ -289,7 +305,7 @@ export function renderBedtimeStoryView() {
       <section aria-label="Bedtime Story Content" class="relative z-10 flex-1 max-w-5xl w-full mx-auto px-3 sm:px-6 py-4 sm:py-6 pb-32 sm:pb-36 flex flex-col justify-start">
         ${activeViewMode === 'sanctuary' ? renderSanctuaryHub(library, sanctuary, hero, pet, availableMorals) : ''}
         ${activeViewMode === 'story' ? renderStoryStage(session, pet, hero) : ''}
-        ${activeViewMode === 'bookshelf' ? renderBookshelfLibrary(library) : ''}
+        ${activeViewMode === 'bookshelf' ? renderBookshelfLibrary(library, pet) : ''}
         
         <!-- IN-FLOW GENTLE NIGHT BANNER -->
         <div class="mt-6 mb-2 text-center text-xs text-slate-400 font-bold flex items-center justify-between px-2">
@@ -471,7 +487,7 @@ function renderSanctuaryHub(library, sanctuary, hero, pet, availableMorals) {
                 className: `px-3 py-1.5 rounded-xl text-xs font-headline font-black flex items-center gap-1.5 transition-all min-h-[36px] ${
                   narrationMode === 'rex' ? 'bg-[#00d2d3] text-black' : 'text-slate-400 hover:text-white'
                 }`,
-                content: '<span>🦖</span><span>Rex Narrates</span>'
+                content: `<span>${getCompanionCopy(pet).emojiHtml}</span><span>${getCompanionCopy(pet).shortNameHtml} Narrates</span>`
               },
               {
                 id: 'toggle-narration-parent',
@@ -809,7 +825,7 @@ function renderStoryStage(session, pet, hero) {
   }
   if (!session) {
     if (isGeneratingScene) {
-      const petName = escapeHtml(pet?.name || 'Rex');
+      const petName = getCompanionCopy(pet).fullNameHtml;
       return `
         <div id="story-launch-loading-card" role="status" class="bg-[#09141e] border-2 border-surface-container-highest rounded-3xl p-8 sm:p-12 flex flex-col items-center justify-center text-center gap-4 min-h-[320px] shadow-xl animate-fade-in">
           <div class="w-14 h-14 rounded-full border-4 border-[#00d2d3] border-t-transparent animate-spin" aria-hidden="true"></div>
@@ -975,21 +991,21 @@ function renderStoryStage(session, pet, hero) {
 
         <!-- Narration Mode Watermark -->
         <div class="absolute top-2.5 right-2.5 sm:top-3 sm:right-3 bg-[#09141e]/85 backdrop-blur-xs px-2 sm:px-2.5 py-0.5 sm:py-1 rounded-full text-[9px] sm:text-[10px] font-bold text-[#ffb961] border border-[#ffb961]/30 pointer-events-none flex items-center gap-1">
-          <span>${isParentMode ? '📖 Parent Mode' : `🦖 ${escapeHtml(pet?.name || 'Rex')} Narrating`}</span>
+          <span>${isParentMode ? '📖 Parent Mode' : `${getCompanionCopy(pet).emojiHtml} ${getCompanionCopy(pet).fullNameHtml} Narrating`}</span>
         </div>
 
         ${isGeneratingScene ? `
           <div class="absolute inset-0 bg-surface-container-lowest/85 backdrop-blur-xs flex flex-col items-center justify-center gap-3 z-20">
             <div class="w-12 h-12 rounded-full border-4 border-[#00d2d3] border-t-transparent animate-spin"></div>
             <p class="font-headline font-black text-sm text-[#00d2d3] animate-pulse">
-              Rex is whispering Chapter ${currentActNumber}...
+              ${getCompanionCopy(pet).shortNameHtml} is whispering Chapter ${currentActNumber}...
             </p>
           </div>
         ` : ''}
 
       </div>
 
-      ${storyError ? renderStoryRecoveryBanner(storyError) : ''}
+      ${storyError ? renderStoryRecoveryBanner(storyError, pet) : ''}
 
       <!-- STORY NARRATIVE & CONTROLS CARD -->
       <div class="bg-[#09141e] border-2 border-surface-container-highest rounded-3xl p-4 sm:p-6 text-left flex flex-col gap-3.5 sm:gap-4">
@@ -1122,7 +1138,7 @@ function renderBookshelfLibrary(library) {
           <div class="flex items-center gap-2 pt-2">
             <button id="saved-act-read-aloud-btn" class="px-4 py-2 rounded-xl bg-[#00d2d3] text-black font-headline font-black text-xs flex items-center gap-1.5 active:scale-95">
               ${renderIcon('volume_up', { className: 'text-sm' })}
-              <span>Rex Read Aloud</span>
+              <span>${getCompanionCopy(resolveActiveStoryPet()).shortNameHtml} Read Aloud</span>
             </button>
           </div>
         </div>
@@ -1139,7 +1155,7 @@ function renderBookshelfLibrary(library) {
       <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h2 class="font-headline font-black text-xl text-white">Bedtime Bookshelf Album</h2>
-          <p class="text-xs text-slate-400 font-semibold">Replay completed adventures with Rex or Parent Read Aloud!</p>
+          <p class="text-xs text-slate-400 font-semibold">Replay completed adventures with ${getCompanionCopy(resolveActiveStoryPet()).shortNameHtml} or Parent Read Aloud!</p>
         </div>
         
         <div class="flex items-center gap-2">
@@ -1520,9 +1536,10 @@ export function setupBedtimeStoryListeners() {
     } catch (err) {
       console.warn('Bedtime story launch failed:', err);
       if (reqGen === storyRequestGeneration) {
+        const companion = getCompanionCopy(resolveActiveStoryPet());
         storyError = {
           action: 'start',
-          message: 'Rex paused while opening tonight’s storybook. Try again or return to the Sanctuary.',
+          message: `${companion.shortName} paused while opening tonight’s storybook. Try again or return to the Sanctuary.`,
           retryArgs: { realmId, moralId, wish, narrationMode, selectedChips }
         };
       }
@@ -1545,9 +1562,10 @@ export function setupBedtimeStoryListeners() {
     } catch (err) {
       console.warn('Bedtime story page turn failed:', err);
       if (reqGen === storyRequestGeneration) {
+        const companion = getCompanionCopy(resolveActiveStoryPet());
         storyError = {
           action: 'advance',
-          message: 'Rex paused while painting the next page. Try again or return to the Sanctuary.'
+          message: `${companion.shortName} paused while painting the next page. Try again or return to the Sanctuary.`
         };
       }
     } finally {
