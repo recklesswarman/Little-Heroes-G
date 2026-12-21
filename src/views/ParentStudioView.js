@@ -19,7 +19,7 @@ import {
   BIOME_PLACEMENT_PRESETS
 } from '../data/worldMapData.js';
 import { renderIcon, renderIconButton } from '../utils/icon.js';
-import { announceStatus, renderToggleButton, renderToggleGroup } from '../utils/ariaControls.js';
+import { announceStatus, buildLabelInName, renderToggleButton, renderToggleGroup } from '../utils/ariaControls.js';
 import { reportError, ignoreExpectedError } from '../services/telemetryService.js';
 import {
   renderRadioCardGroup,
@@ -103,8 +103,31 @@ const STUDIO_WEAPON_SPARKS = {
 };
 const STUDIO_STAGE_LABELS = {
   weapon: 'Battle Arena', gear: 'Companion Catwalk', furniture: 'HQ Stage', toy: 'Playstage',
-  food: 'Kitchen Stage', boss: 'AR Colosseum', pet: 'Egg Nest', world_stash: 'Island Map'
+  food: 'Kitchen Stage', boss: 'Quest Arena', pet: 'Egg Nest', world_stash: 'Island Map'
 };
+const STUDIO_WORKFLOW_GROUPS = [
+  {
+    id: 'items',
+    label: 'Hero & Pet Items',
+    defaultCategory: 'gear',
+    categories: ['weapon', 'gear', 'furniture', 'toy', 'food']
+  },
+  {
+    id: 'quests',
+    label: 'Quest Adventures',
+    defaultCategory: 'boss',
+    categories: ['boss']
+  },
+  {
+    id: 'island',
+    label: 'Island & Companions',
+    defaultCategory: 'pet',
+    categories: ['pet', 'world_stash']
+  }
+];
+function getWorkflowForCategory(categoryId) {
+  return STUDIO_WORKFLOW_GROUPS.find((group) => group.categories.includes(categoryId)) || STUDIO_WORKFLOW_GROUPS[0];
+}
 
 // Multi-Category 3D Studio & AI Crafting State
 let studioActiveCategory = 'gear'; // 'gear', 'furniture', 'toy', 'boss'
@@ -207,19 +230,34 @@ export function renderParentStudioContent() {
               const publishedCustomFurniture = store.getParentCustomFurniture ? store.getParentCustomFurniture() : [];
               const publishedCustomToys = store.getParentCustomToys ? store.getParentCustomToys() : [];
               const publishedCustomBosses = store.getParentCustomBosses ? store.getParentCustomBosses() : [];
-              const publishedCustomPets = store.getPetSanctuaryState ? (store.getPetSanctuaryState().unhatchedEggs || []) : [];
+              const unhatchedPetEggs = store.getPetSanctuaryState ? (store.getPetSanctuaryState().unhatchedEggs || []) : [];
+              const customPetsList = Array.isArray(state.customPets) ? state.customPets : [];
+              const publishedPetIds = new Set([
+                ...unhatchedPetEggs.map((e) => e?.petId || e?.id).filter(Boolean),
+                ...customPetsList.map((p) => p?.id).filter(Boolean)
+              ]);
+              const publishedCustomPetsCount = Math.max(unhatchedPetEggs.length, publishedPetIds.size);
               const publishedCustomFood = store.getParentCustomFood ? store.getParentCustomFood() : [];
+              const worldMapState = store.getWorldAdventureMapState ? store.getWorldAdventureMapState() : {};
+              const publishedMapStashesCount =
+                (worldMapState.parentHiddenChests || []).length +
+                (worldMapState.customLandmarks || []).length;
 
               const categoryTabs = [
-                { id: 'weapon', label: 'Combat Battle Weapons', emoji: '⚔️', count: publishedCustomWeapons.length, desc: 'Laser Sabers, Blasters & Shields' },
-                { id: 'gear', label: 'Pet Wearable Gear', emoji: '🛡️', count: publishedCustomGear.length, desc: 'Costumes, capes, boots & visors' },
-                { id: 'furniture', label: 'Hero HQ Furniture', emoji: '🛋️', count: publishedCustomFurniture.length, desc: 'Beds, desks, lounges & rugs' },
-                { id: 'toy', label: 'Pet Pen Toys', emoji: '🎾', count: publishedCustomToys.length, desc: 'Trampolines, balls & puzzles' },
-                { id: 'boss', label: 'AR Quest Bosses', emoji: '👾', count: publishedCustomBosses.length, desc: 'Hygiene, dental & bedtime villains' },
-                { id: 'pet', label: '3D Pet Companions', emoji: '🐾', count: publishedCustomPets.length, desc: '6 Archetypes, Habit Bond Perks & Magic Eggs' },
-                { id: 'food', label: 'Pet Snacks & Food', emoji: '🍎', count: publishedCustomFood.length, desc: 'Limited-use consumable treats' },
-                { id: 'world_stash', label: '3D Map Secret Stashes', emoji: '🗺️', count: (store.getWorldAdventureMapState().parentHiddenChests || []).length, desc: 'Hidden Mystery Crates, Landmarks & Bedtime Switch' }
+                { id: 'weapon', shortLabel: 'Weapons', label: 'Combat Battle Weapons', emoji: '⚔️', count: publishedCustomWeapons.length, desc: 'Laser sabers, blasters & shields' },
+                { id: 'gear', shortLabel: 'Pet Gear', label: 'Pet Wearable Gear', emoji: '🛡️', count: publishedCustomGear.length, desc: 'Costumes, capes, boots & visors' },
+                { id: 'furniture', shortLabel: 'HQ Furniture', label: 'Hero HQ Furniture', emoji: '🛋️', count: publishedCustomFurniture.length, desc: 'Beds, desks, lounges & rugs' },
+                { id: 'toy', shortLabel: 'Pet Toys', label: 'Pet Pen Toys', emoji: '🎾', count: publishedCustomToys.length, desc: 'Trampolines, balls & puzzles' },
+                { id: 'food', shortLabel: 'Pet Snacks', label: 'Pet Snacks & Food', emoji: '🍎', count: publishedCustomFood.length, desc: 'Limited-use consumable treats' },
+                { id: 'boss', shortLabel: 'Quest Bosses', label: 'Quest Bosses', emoji: '👾', count: publishedCustomBosses.length, desc: 'Hygiene, dental & bedtime villains' },
+                { id: 'pet', shortLabel: 'Pet Eggs', label: 'Pet Companions', emoji: '🐾', count: publishedCustomPetsCount, desc: 'Hatchable pet eggs & habit bond perks' },
+                { id: 'world_stash', shortLabel: 'Map Stashes', label: 'Island Map Stashes', emoji: '🗺️', count: publishedMapStashesCount, desc: 'Island landmarks & streak reward crates' }
               ];
+              const categoryById = Object.fromEntries(categoryTabs.map((tab) => [tab.id, tab]));
+              const activeCategoryTab = categoryById[studioActiveCategory] || categoryById.gear;
+              const activeWorkflowGroup = getWorkflowForCategory(activeCategoryTab.id);
+              const visibleCategoryTabs = activeWorkflowGroup.categories.map((id) => categoryById[id]).filter(Boolean);
+              const totalPublishedCount = categoryTabs.reduce((sum, tab) => sum + tab.count, 0);
 
               const weaponThemes = [
                 { key: 'plasma_saber', label: '⚔️ Star-Plasma Saber', color: '#06b6d4', desc: 'Glowing plasma blade with +30% attack power' },
@@ -276,11 +314,11 @@ export function renderParentStudioContent() {
                 { key: 'veggie_dodger', label: '🥦 Brocc-O-Hater Ghoul', domain: 'nutrition', hp: 200, coins: 45, desc: 'Sneaks sweets to replace crunchy veggies' }
               ];
 
-              const socketPills = [
-                { key: 'head', label: 'Headgear', emoji: '👑' },
-                { key: 'back', label: 'Cape / Back', emoji: '🦸' },
-                { key: 'chest', label: 'Armor Plate', emoji: '🛡️' },
-                { key: 'feet', label: 'Hero Boots', emoji: '⚡' }
+              const wearSlotPills = [
+                { key: 'head', label: 'Head', emoji: '👑' },
+                { key: 'back', label: 'Cape', emoji: '🦸' },
+                { key: 'chest', label: 'Chest', emoji: '🛡️' },
+                { key: 'feet', label: 'Boots', emoji: '⚡' }
               ];
 
               const presetsForCategory = SPLINE_3D_PRESETS[studioActiveCategory] || [];
@@ -297,14 +335,14 @@ export function renderParentStudioContent() {
               <div>
                 <div class="flex flex-wrap items-center gap-2">
                   <h2 class="font-headline text-lg sm:text-2xl font-black text-cyan-300">
-                    Parent AI Rewards & Prop Studio
+                    Parent Reward Studio
                   </h2>
                   <span class="px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase bg-cyan-400/20 text-cyan-300 border border-cyan-400/40">
-                    3D Hybrid Engine
+                    Sparkle Studio
                   </span>
                 </div>
                 <p class="text-xs text-slate-300 mt-0.5">
-                  Craft custom weapons, pet gear, treats, HQ furniture & AR quest bosses with AI Studio!
+                  Craft custom items, quests, and surprises for your kids!
                 </p>
               </div>
             </div>
@@ -312,48 +350,72 @@ export function renderParentStudioContent() {
             <!-- Published Summary Badge -->
             <div class="flex items-center gap-2 self-end sm:self-auto bg-slate-800/90 px-3.5 py-1.5 rounded-2xl border border-cyan-400/30 shadow-sm">
               ${renderIcon('inventory_2', { className: 'text-cyan-400 text-sm' })}
-              <span class="text-xs font-headline font-black text-cyan-200">
-                ${publishedCustomWeapons.length + publishedCustomGear.length + publishedCustomFurniture.length + publishedCustomToys.length + publishedCustomBosses.length + publishedCustomFood.length} Published
+              <span id="studio-published-count" class="text-xs font-headline font-black text-cyan-200">
+                ${totalPublishedCount} Published
               </span>
             </div>
           </div>
 
-          <!-- STEP 1: Choose Reward Category -->
+          <!-- STEP 1: Choose What to Make -->
           <div class="bg-surface-container/90 rounded-3xl p-4 border border-surface-container-highest shadow-xs flex flex-col gap-3">
-            <div class="flex items-center justify-between">
-              <div class="flex items-center gap-2">
+            <div class="flex flex-col md:flex-row md:items-center justify-between gap-3">
+              <div class="flex items-center gap-2 flex-wrap">
                 <span class="w-6 h-6 rounded-full bg-cyan-500/20 text-cyan-400 text-xs font-black flex items-center justify-center border border-cyan-400/40">1</span>
                 <span class="font-headline text-xs font-black uppercase tracking-wider text-inverse-surface">
-                  Choose Category to Craft
+                  Choose What to Make
                 </span>
+                <span class="text-[11px] text-on-surface-variant font-medium">Active: <b id="studio-active-category-label" class="text-cyan-400">${escapeHtml(activeCategoryTab.shortLabel)}</b></span>
               </div>
-              <span class="text-[11px] text-on-surface-variant font-medium">Active: <b class="text-cyan-400 uppercase">${studioActiveCategory}</b></span>
+
+              <!-- Top-Level Workflow Group Switcher -->
+              ${renderToggleGroup({
+                id: 'studio-workflow-tabs',
+                ariaLabel: 'Studio workflow',
+                className: 'inline-flex flex-wrap items-center gap-1 bg-surface-container-lowest p-1 rounded-2xl border border-surface-container-highest self-start',
+                items: STUDIO_WORKFLOW_GROUPS.map((group) => {
+                  const isGroupActive = activeWorkflowGroup.id === group.id;
+                  return {
+                    pressed: isGroupActive,
+                    className: `studio-workflow-tab px-3.5 py-2 min-h-[44px] rounded-xl font-headline text-xs font-black transition-all active:scale-95 cursor-pointer ${
+                      isGroupActive
+                        ? 'bg-secondary-container text-on-secondary-container shadow-sm'
+                        : 'text-on-surface-variant hover:text-inverse-surface'
+                    }`,
+                    dataAttrs: { 'data-workflow': group.id },
+                    content: escapeHtml(group.label)
+                  };
+                })
+              })}
             </div>
 
-            <!-- Segmented Category Pill Bar -->
+            <!-- Secondary Subtype Pill Bar -->
             ${renderToggleGroup({
+              id: 'studio-category-pills',
               ariaLabel: 'Reward category',
-              className: 'grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2',
-              items: categoryTabs.map((tab) => {
+              className: 'flex flex-wrap items-center gap-2',
+              items: visibleCategoryTabs.map((tab) => {
                 const isSelected = studioActiveCategory === tab.id;
                 return {
                   pressed: isSelected,
-                  className: `studio-category-pill p-2.5 rounded-2xl font-headline text-xs font-black transition-all active:scale-95 flex flex-col items-center justify-center gap-1 border-2 text-center ${
+                  className: `studio-category-pill px-4 py-2 min-h-[44px] rounded-full font-headline text-xs font-black transition-all active:scale-95 inline-flex items-center gap-1.5 border-2 cursor-pointer ${
                     isSelected
                       ? 'bg-linear-to-r from-cyan-500 to-blue-600 text-slate-950 border-white shadow-lg ring-2 ring-cyan-400'
                       : 'bg-surface-container-high hover:bg-surface-bright text-inverse-surface border-surface-container-highest'
                   }`,
                   dataAttrs: { 'data-category': tab.id },
-                  content: `<span class="text-lg" aria-hidden="true">${tab.emoji}</span><span class="truncate w-full leading-tight">${tab.label.split(' ')[0]}</span><span class="text-[9px] ${isSelected ? 'text-slate-950 font-black' : 'text-on-surface-variant font-bold'}">${tab.count} built</span>`
+                  title: `${tab.shortLabel}: ${tab.desc}`,
+                  ariaLabel: buildLabelInName(`${tab.shortLabel} (${tab.count})`, tab.desc),
+                  content: `<span class="text-base" aria-hidden="true">${tab.emoji}</span><span>${escapeHtml(tab.shortLabel)}</span><span class="text-[11px] ${isSelected ? 'text-slate-950 font-black' : 'text-on-surface-variant font-bold'}">(${tab.count})</span>`
                 };
               })
             })}
+            <p id="studio-active-category-desc" class="text-[11px] text-on-surface-variant font-medium">${escapeHtml(activeCategoryTab.desc)}</p>
 
             <!-- Curated Sparks Inspiration Bar -->
             <div class="pt-2 border-t border-surface-container-highest flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <div class="flex items-center gap-1.5 text-[11px] font-black text-amber-300">
                 ${renderIcon('flash_on', { className: 'text-sm text-amber-400' })}
-                <span>Quick Sparks (${studioActiveCategory.toUpperCase()}):</span>
+                <span>Quick Sparks (${escapeHtml(activeCategoryTab.shortLabel)}):</span>
               </div>
               ${studioActiveCategory === 'world_stash'
                 ? '<div class="flex flex-wrap items-center gap-1.5 flex-1 sm:justify-end"><span class="text-[11px] text-on-surface-variant">Configure the stash on the right.</span></div>'
@@ -527,37 +589,23 @@ export function renderParentStudioContent() {
 
                 ${renderToggleGroup({
                   ariaLabel: 'Studio viewport mode',
-                  className: 'flex items-center gap-1 bg-slate-800/90 p-1 rounded-xl border border-white/10',
+                  className: 'flex items-center gap-1 bg-slate-800/90 p-1 rounded-full border border-white/10',
                   items: [
                     {
                       id: 'studio-mode-canvas-btn',
-                      pressed: studioViewportMode === 'canvas',
-                      className: `px-2.5 py-1 rounded-lg text-xs font-black transition-all ${studioViewportMode === 'canvas' ? 'bg-amber-400 text-slate-950 shadow-sm' : 'text-slate-300 hover:text-white'}`,
-                      title: 'Switch to Procedural 3D Canvas',
-                      content: 'Canvas'
+                      pressed: studioViewportMode !== 'concept',
+                      className: `px-3.5 py-2 min-h-[44px] rounded-full text-xs font-black transition-all cursor-pointer ${studioViewportMode !== 'concept' ? 'bg-secondary-container text-on-secondary-container shadow-sm' : 'text-slate-300 hover:text-white'}`,
+                      title: 'View interactive live preview',
+                      content: 'Live Preview'
                     },
                     {
                       id: 'studio-mode-concept-btn',
-                      pressed: studioViewportMode === 'concept',
+                      pressed: studioViewportMode === 'concept' && Boolean(studioGeneratedImage),
                       disabled: !studioGeneratedImage,
-                      className: `px-2.5 py-1 rounded-lg text-xs font-black transition-all ${studioViewportMode === 'concept' ? 'bg-amber-400 text-slate-950 shadow-sm' : 'text-slate-300 hover:text-white'} ${studioGeneratedImage ? '' : 'opacity-40'}`,
-                      title: 'See the AI picture',
-                      content: 'Art'
-                    },
-                    {
-                      id: 'studio-mode-modelviewer-btn',
-                      pressed: studioViewportMode === 'modelviewer',
-                      className: `px-2.5 py-1 rounded-lg text-xs font-black transition-all ${studioViewportMode === 'modelviewer' ? 'bg-amber-400 text-slate-950 shadow-sm' : 'text-slate-300 hover:text-white'}`,
-                      title: 'Spin a real 3D model',
-                      content: '3D GLB'
-                    },
-                    ...(studioActiveSplineUrl ? [{
-                      id: 'studio-mode-spline-btn',
-                      pressed: studioViewportMode === 'spline',
-                      className: `px-2.5 py-1 rounded-lg text-xs font-black transition-all ${studioViewportMode === 'spline' ? 'bg-cyan-400 text-slate-950 shadow-sm' : 'text-slate-300 hover:text-white'}`,
-                      title: 'Switch to Spline 3D Scene',
-                      content: 'Spline'
-                    }] : [])
+                      className: `px-3.5 py-2 min-h-[44px] rounded-full text-xs font-black transition-all ${studioGeneratedImage ? 'cursor-pointer' : 'opacity-40'} ${studioViewportMode === 'concept' && studioGeneratedImage ? 'bg-secondary-container text-on-secondary-container shadow-sm' : 'text-slate-300 hover:text-white'}`,
+                      title: studioGeneratedImage ? 'See the AI picture' : 'Generate with AI first to view the AI picture',
+                      content: 'AI Picture'
+                    }
                   ]
                 })}
               </div>
@@ -588,7 +636,7 @@ export function renderParentStudioContent() {
               <div class="relative w-full max-w-[300px] aspect-square rounded-3xl overflow-hidden bg-radial from-slate-900 via-cyan-950/30 to-black border-2 border-cyan-400/30 shadow-2xl flex items-center justify-center group">
                 <div class="absolute inset-0 bg-[radial-gradient(circle_at_center,rgba(6,182,212,0.15)_0%,rgba(15,23,42,0.1)_50%,transparent_75%)] pointer-events-none"></div>
 
-                <!-- 1. Procedural 3D Canvas -->
+                <!-- 1. Live Preview Canvas -->
                 <canvas 
                   id="parent-ai-preview-canvas" 
                   width="300" 
@@ -605,7 +653,7 @@ export function renderParentStudioContent() {
                   ` : ''}
                 </div>
 
-                <!-- 2. Google <model-viewer> 3D GLB -->
+                <!-- 2. Interactive 3D Model Viewer -->
                 <div 
                   id="parent-ai-model-viewer-container"
                   class="relative z-10 w-full h-full flex items-center justify-center ${studioViewportMode === 'modelviewer' ? 'block' : 'hidden'}"
@@ -632,25 +680,32 @@ export function renderParentStudioContent() {
                   </model-viewer>
                 </div>
 
-                <!-- 3. Spline 3D Scene View -->
+                <!-- 3. Custom 3D Scene View -->
                 <div 
                   id="parent-ai-spline-container" 
                   class="relative z-10 w-full h-full flex flex-col items-center justify-center p-2 text-center ${studioViewportMode === 'spline' ? 'block' : 'hidden'}"
                 >
                   ${studioActiveSplineUrl ? `
-                    <canvas id="parent-ai-spline-canvas" class="w-full h-full rounded-2xl" aria-label="Spline 3D scene"></canvas>
+                    <canvas id="parent-ai-spline-canvas" class="w-full h-full rounded-2xl" aria-label="Custom 3D scene"></canvas>
                   ` : `
                     <div class="flex flex-col items-center justify-center gap-2 text-center p-3">
                       <div class="w-12 h-12 rounded-2xl bg-cyan-500/20 text-cyan-300 flex items-center justify-center text-2xl border border-cyan-400/40 animate-pulse">
                         🎨
                       </div>
-                      <h4 class="font-headline text-xs font-black text-cyan-300">Spline 3D Scene Viewer</h4>
+                      <h4 class="font-headline text-xs font-black text-cyan-300">Custom 3D Scene Preview</h4>
                       <p class="text-[10px] text-slate-300 max-w-[200px]">
-                        Select a curated preset below to view the 3D scene!
+                        Choose a 3D scene preset below to preview it here!
                       </p>
                     </div>
                   `}
                 </div>
+
+                ${studioViewportMode !== 'concept' ? `
+                  <div class="absolute bottom-3 left-3 z-20 px-2.5 py-1 rounded-full bg-slate-900/90 border border-cyan-400/30 text-cyan-300 text-[10px] font-black flex items-center gap-1.5 pointer-events-none">
+                    <span class="w-1.5 h-1.5 rounded-full bg-cyan-400"></span>
+                    <span>${studioViewportMode === 'modelviewer' ? '3D Interactive Spin' : studioViewportMode === 'spline' ? 'Custom 3D Scene' : '3D Interactive'}</span>
+                  </div>
+                ` : ''}
 
                 <!-- Stage Floor Reflection -->
                 <div class="absolute bottom-3 left-1/2 -translate-x-1/2 w-36 h-2 rounded-full bg-linear-to-r from-transparent via-cyan-400/40 to-transparent blur-xs pointer-events-none"></div>
@@ -677,23 +732,23 @@ export function renderParentStudioContent() {
               </div>
               ` : ''}
 
-              <!-- Curated 3D Asset Carousel -->
+              <!-- Ready-Made 3D Models Carousel -->
               <div class="w-full p-2.5 bg-slate-800/80 rounded-2xl border border-cyan-400/30 flex flex-col gap-1.5">
                 <div class="flex items-center justify-between text-[11px] font-bold text-cyan-300">
                   <span class="flex items-center gap-1">
                     ${renderIcon('view_in_ar', { className: 'text-xs' })}
-                    <span>3D Asset Models</span>
+                    <span>Ready-Made 3D Models</span>
                   </span>
-                  <span class="text-[10px] text-slate-400">PBR / GLB</span>
+                  <span class="text-[10px] text-slate-400">Tap to spin</span>
                 </div>
                 ${renderToggleGroup({
-                  ariaLabel: 'Curated 3D asset models',
+                  ariaLabel: 'Ready-Made 3D Models',
                   className: 'grid grid-cols-2 gap-1.5 max-h-36 overflow-y-auto pr-1',
                   items: getThreeDAssetsByCategory(studioActiveCategory).map((asset) => {
                     const isAssetActive = studioActive3DAssetId === asset.id;
                     return {
                       pressed: isAssetActive,
-                      className: `studio-3d-asset-card p-1.5 rounded-xl text-left transition-all border ${isAssetActive ? 'bg-cyan-500/20 border-cyan-400 shadow-xs' : 'bg-slate-900/80 border-slate-700 hover:border-slate-500'}`,
+                      className: `studio-3d-asset-card p-1.5 min-h-[44px] rounded-xl text-left transition-all border ${isAssetActive ? 'bg-cyan-500/20 border-cyan-400 shadow-xs' : 'bg-slate-900/80 border-slate-700 hover:border-slate-500'}`,
                       dataAttrs: {
                         'data-asset-id': asset.id,
                         'data-model-url': asset.modelUrl || '',
@@ -706,58 +761,21 @@ export function renderParentStudioContent() {
                 })}
               </div>
 
-              <!-- Spline 3D Presets Dropdown (advanced, closed by default) -->
-              <details class="w-full" ${studioActiveSplineUrl ? 'open' : ''}>
-              <summary class="cursor-pointer text-[11px] font-black text-cyan-300 px-1 py-1 select-none">Advanced 3D options (Spline)</summary>
-              <div class="w-full p-2.5 bg-slate-800/80 rounded-2xl border border-cyan-400/30 flex flex-col gap-1.5">
-                <div class="flex items-center justify-between text-[11px] font-bold text-cyan-300">
-                  <label for="studio-spline-preset-select">Spline 3D Presets</label>
-                  <span class="text-[10px] text-slate-400">High-Res</span>
-                </div>
-                <select id="studio-spline-preset-select" class="w-full bg-slate-900 border border-slate-700 rounded-xl p-2 text-xs font-bold text-amber-300 focus:border-cyan-400">
-                  <option value="">Choose Spline 3D Preset...</option>
-                  ${presetsForCategory.map(p => `
-                    <option value="${escapeHtml(p.splineUrl)}" ${studioActiveSplineUrl === p.splineUrl ? 'selected' : ''}>
-                      ${escapeHtml(p.name)}
-                    </option>
-                  `).join('')}
-                </select>
-                <div class="flex gap-1.5 mt-0.5">
-                  <input 
-                    id="studio-spline-url-input" 
-                    type="url" 
-                    aria-label="Custom Spline 3D scene URL"
-                    value="${escapeHtml(studioActiveSplineUrl)}" 
-                    placeholder="Custom Spline URL..." 
-                    class="flex-1 bg-slate-900 border border-slate-700 rounded-xl px-2 py-1 text-[11px] text-white focus:border-cyan-400"
-                  />
-                  <button 
-                    type="button"
-                    id="studio-spline-load-btn" 
-                    class="bg-cyan-500 hover:bg-cyan-400 text-slate-950 text-xs font-black px-2.5 py-1 rounded-xl transition-all active:scale-95 shadow-sm shrink-0"
-                  >
-                    Load
-                  </button>
-                </div>
-                <p id="studio-spline-url-input-msg" class="text-[10px] font-bold text-error"></p>
-              </div>
-              </details>
-
               <!-- Category Stage Modifiers -->
               ${studioActiveCategory === 'gear' ? `
-                <!-- Target Socket -->
+                <!-- Wear Slot -->
                 <div class="w-full">
-                  <span class="text-[10px] font-bold text-cyan-300 uppercase tracking-wider mb-1 block">Socket</span>
+                  <span class="text-[10px] font-bold text-cyan-300 uppercase tracking-wider mb-1 block">Wear Slot</span>
                   ${renderToggleGroup({
-                    ariaLabel: 'Target gear socket',
-                    className: 'grid grid-cols-4 gap-1',
-                    items: socketPills.map((s) => {
-                      const isSocketActive = studioSelectedSocket === s.key;
+                    ariaLabel: 'Wear slot',
+                    className: 'grid grid-cols-4 gap-1.5',
+                    items: wearSlotPills.map((s) => {
+                      const isSlotActive = studioSelectedSocket === s.key;
                       return {
-                        pressed: isSocketActive,
-                        className: `studio-socket-btn px-1.5 py-1 rounded-xl text-[10px] font-black transition-all active:scale-95 flex items-center justify-center gap-0.5 border ${isSocketActive ? 'bg-cyan-400 text-slate-950 border-white shadow-sm scale-102' : 'bg-slate-800/80 hover:bg-slate-700 text-slate-200 border-white/20'}`,
+                        pressed: isSlotActive,
+                        className: `studio-socket-btn px-2 py-2 min-h-[44px] rounded-full text-[11px] font-black transition-all active:scale-95 flex items-center justify-center gap-1 border cursor-pointer ${isSlotActive ? 'bg-cyan-400 text-slate-950 border-white shadow-sm' : 'bg-slate-800/80 hover:bg-slate-700 text-slate-200 border-white/20'}`,
                         dataAttrs: { 'data-socket': s.key },
-                        content: `<span aria-hidden="true">${s.emoji}</span><span>${s.label.split(' ')[0]}</span>`
+                        content: `<span aria-hidden="true">${s.emoji}</span><span>${s.label}</span>`
                       };
                     })
                   })}
@@ -873,15 +891,15 @@ export function renderParentStudioContent() {
                   ⚔️ Pick the weapon type and its battle power on the right. The picture above is what the hero sees in the Shop and the gift crate.
                 </div>
               ` : studioActiveCategory === 'pet' ? `
-                <!-- Companion Archetype -->
+                <!-- Pet Style -->
                 <div class="w-full">
-                  <span class="text-[10px] font-bold text-cyan-300 uppercase tracking-wider mb-1 block">Companion Archetype</span>
+                  <span class="text-[10px] font-bold text-cyan-300 uppercase tracking-wider mb-1 block">Pet Style</span>
                   ${renderToggleGroup({
-                    ariaLabel: 'Companion archetype',
+                    ariaLabel: 'Pet style',
                     className: 'grid grid-cols-3 gap-1.5',
                     items: STUDIO_PET_THEMES.map((t) => ({
                       pressed: studioPetArchetype === t.archetype,
-                      className: `studio-pet-arch-btn p-1.5 rounded-xl text-[11px] font-bold border flex flex-col items-center gap-0.5 ${studioPetArchetype === t.archetype ? 'bg-cyan-400 text-slate-950 border-white shadow-sm' : 'bg-slate-800 text-slate-300 border-slate-700'}`,
+                      className: `studio-pet-arch-btn p-1.5 min-h-[44px] rounded-xl text-[11px] font-bold border flex flex-col items-center justify-center gap-0.5 ${studioPetArchetype === t.archetype ? 'bg-cyan-400 text-slate-950 border-white shadow-sm' : 'bg-slate-800 text-slate-300 border-slate-700'}`,
                       dataAttrs: { 'data-arch': t.archetype },
                       content: `<span aria-hidden="true">${t.label.split(' ')[0]}</span><span class="truncate w-full text-center">${escapeHtml(t.label.split(' ').slice(1).join(' '))}</span>`
                     }))
@@ -953,6 +971,54 @@ export function renderParentStudioContent() {
                 </div>
               `}
 
+              <!-- Custom 3D Scene Disclosure (collapsed by default) -->
+              <details id="studio-custom-3d-disclosure" class="w-full pt-1 border-t border-slate-800" ${studioActiveSplineUrl ? 'open' : ''}>
+                <summary class="cursor-pointer text-xs font-bold text-slate-300 hover:text-cyan-300 px-1 py-2 min-h-[44px] flex items-center gap-1.5 select-none">
+                  <span>Custom 3D Scene</span>
+                </summary>
+                <div class="w-full p-2.5 bg-slate-800/80 rounded-2xl border border-cyan-400/30 flex flex-col gap-2 mt-1">
+                  <div class="flex items-center justify-between text-[11px] font-bold text-cyan-300">
+                    <label for="studio-spline-preset-select">3D Scene Presets</label>
+                    <span class="text-[10px] text-slate-400">Optional</span>
+                  </div>
+                  <select id="studio-spline-preset-select" class="w-full bg-slate-900 border border-slate-700 rounded-xl p-2 text-xs font-bold text-amber-300 focus:border-cyan-400">
+                    <option value="">Choose a 3D scene preset...</option>
+                    ${presetsForCategory.map(p => `
+                      <option value="${escapeHtml(p.splineUrl)}" ${studioActiveSplineUrl === p.splineUrl ? 'selected' : ''}>
+                        ${escapeHtml(p.name)}
+                      </option>
+                    `).join('')}
+                  </select>
+                  <div class="flex gap-1.5 mt-0.5">
+                    <input 
+                      id="studio-spline-url-input" 
+                      type="url" 
+                      aria-label="Custom 3D scene URL"
+                      value="${escapeHtml(studioActiveSplineUrl)}" 
+                      placeholder="Paste a custom 3D scene URL..." 
+                      class="flex-1 bg-slate-900 border border-slate-700 rounded-xl px-2.5 py-2 text-[11px] text-white focus:border-cyan-400"
+                    />
+                    <button 
+                      type="button"
+                      id="studio-spline-load-btn" 
+                      class="bg-cyan-500 hover:bg-cyan-400 text-slate-950 text-xs font-black px-3 py-2 min-h-[44px] rounded-xl transition-all active:scale-95 shadow-sm shrink-0"
+                    >
+                      Load
+                    </button>
+                    ${studioActiveSplineUrl ? `
+                      <button
+                        type="button"
+                        id="studio-spline-clear-btn"
+                        class="bg-slate-700 hover:bg-slate-600 text-slate-200 text-xs font-black px-3 py-2 min-h-[44px] rounded-xl transition-all active:scale-95 shrink-0"
+                      >
+                        Clear
+                      </button>
+                    ` : ''}
+                  </div>
+                  <p id="studio-spline-url-input-msg" class="text-[10px] font-bold text-error"></p>
+                </div>
+              </details>
+
             </div>
 
             <!-- Right Column: Reward Settings & Publishing (7 cols) -->
@@ -962,7 +1028,7 @@ export function renderParentStudioContent() {
               <div class="flex items-center justify-between border-b border-surface-container-highest pb-2.5">
                 <span class="font-headline text-xs font-black uppercase tracking-wider text-inverse-surface flex items-center gap-1.5">
                   ${renderIcon('settings', { className: 'text-sm text-cyan-500' })}
-                  <span>Reward Specifications & Economy</span>
+                  <span>Reward Settings</span>
                 </span>
                 <span class="text-xs font-black text-amber-400 flex items-center gap-1">
                   <span>🪙</span>
@@ -970,7 +1036,7 @@ export function renderParentStudioContent() {
                 </span>
               </div>
 
-              <!-- Name & Archetype in 2 Columns -->
+              <!-- Name & Item Style in 2 Columns -->
               <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label for="studio-item-name" class="text-[10px] font-black uppercase text-on-surface-variant block mb-1">Item Name</label>
@@ -984,16 +1050,16 @@ export function renderParentStudioContent() {
                 </div>
 
                 <div>
-                  <span class="text-[10px] font-black uppercase text-on-surface-variant block mb-1">Archetype / Slot</span>
+                  <span class="text-[10px] font-black uppercase text-on-surface-variant block mb-1">${studioActiveCategory === 'pet' ? 'Pet Style' : 'Item Style'}</span>
                   ${studioActiveCategory === 'weapon' ? `
-                    <select id="studio-weapon-archetype" aria-label="Weapon Archetype" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-2.5 text-xs font-bold text-inverse-surface focus:border-cyan-400">
+                    <select id="studio-weapon-archetype" aria-label="Weapon style" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-2.5 text-xs font-bold text-inverse-surface focus:border-cyan-400">
                       <option value="laser_sword" ${studioItemArchetype === 'laser_sword' ? 'selected' : ''}>⚡ Star-Plasma Saber (Energy Blade)</option>
                       <option value="blaster" ${studioItemArchetype === 'blaster' ? 'selected' : ''}>🔫 Turbo Hydro Blaster (Plaque Dissolver)</option>
                       <option value="hammer" ${studioItemArchetype === 'hammer' ? 'selected' : ''}>🔨 Meteor Shockwave Hammer (Smasher)</option>
                       <option value="shield_blaster" ${studioItemArchetype === 'shield_blaster' ? 'selected' : ''}>🛡️ Aegis Spark Cannon (Counter-Beam)</option>
                     </select>
                   ` : studioActiveCategory === 'gear' ? `
-                    <select id="studio-gear-archetype" aria-label="Gear Archetype" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-2.5 text-xs font-bold text-inverse-surface focus:border-cyan-400">
+                    <select id="studio-gear-archetype" aria-label="Item style" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-2.5 text-xs font-bold text-inverse-surface focus:border-cyan-400">
                       ${studioSelectedSocket === 'head' ? `
                         <option value="visor" ${studioItemArchetype === 'visor' ? 'selected' : ''}>Cyber HUD Visor (Glow Bar)</option>
                         <option value="crown" ${studioItemArchetype === 'crown' ? 'selected' : ''}>Golden Horn Crown (Spikes)</option>
@@ -1038,7 +1104,7 @@ export function renderParentStudioContent() {
                       <option value="ocean" ${studioFoodTheme === 'ocean' ? 'selected' : ''}>🌊 Tidepool Kelp Crunch</option>
                     </select>
                   ` : studioActiveCategory === 'pet' ? `
-                    <select id="studio-pet-archetype-select" aria-label="Pet Archetype" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-2.5 text-xs font-bold text-inverse-surface focus:border-cyan-400">
+                    <select id="studio-pet-archetype-select" aria-label="Pet style" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-2.5 text-xs font-bold text-inverse-surface focus:border-cyan-400">
                       ${STUDIO_PET_THEMES.map(t => `<option value="${t.archetype}" ${studioPetArchetype === t.archetype ? 'selected' : ''}>${t.label}</option>`).join('')}
                     </select>
                   ` : studioActiveCategory === 'world_stash' ? `
@@ -1234,7 +1300,7 @@ export function renderParentStudioContent() {
 
                   ${studioWorldStashMode === 'landmark' ? `
                     ${renderToggleGroup({
-                      ariaLabel: '3D landmark archetype',
+                      ariaLabel: 'Landmark style',
                       className: 'grid grid-cols-4 gap-1.5 mt-1',
                       items: LANDMARK_ARCHETYPES.map((arch) => ({
                         pressed: studioLandmarkArchetype === arch.type,
@@ -1938,93 +2004,109 @@ export function attachParentStudioListeners() {
       }
     };
 
-    // 4. Category Switching Pills
-    document.querySelectorAll('.studio-category-pill').forEach(btn => {
+    // 4. Workflow Group & Category Switching Pills
+    const selectStudioCategory = (cat) => {
+      if (!cat || cat === studioActiveCategory) return;
+      studioActiveCategory = cat;
+
+      // Auto-configure category defaults
+      if (cat === 'gear') {
+        studioItemName = 'Cyber Sentinel Visor';
+        studioItemDesc = 'High-tech neon holographic HUD visor glowing with electric power!';
+        studioItemPrice = 150;
+        studioPetVoiceLine = 'Zap! Ready for hyper-speed hero adventures!';
+        studioActiveSplineUrl = '';
+      } else if (cat === 'furniture') {
+        studioItemName = 'Cozy Starlight Leaf Bed';
+        studioItemDesc = 'Soft canopy bed designed for deep superhero sleep and sweet dreams!';
+        studioItemPrice = 175;
+        studioPetVoiceLine = 'Zzz... This cozy bed is the best spot in the whole Hero HQ!';
+        studioFurnitureType = 'bed';
+        studioFurnitureZone = 'bedroom';
+        studioFurnitureComfort = 30;
+        studioActiveSplineUrl = '';
+      } else if (cat === 'toy') {
+        studioItemName = 'Anti-Gravity Trampoline';
+        studioItemDesc = 'High-rebound trampoline mat that lets pets do backflips in the air!';
+        studioItemPrice = 100;
+        studioPetVoiceLine = 'WHEEEEE! Look how high I can bounce! Super flip!';
+        studioToyType = 'trampoline';
+        studioToyStat = 'joy';
+        studioToyAmount = 35;
+        studioActiveSplineUrl = '';
+      } else if (cat === 'food') {
+        studioItemName = 'Golden Orchard Fruit Basket';
+        studioItemDesc = 'Sun-ripened fruit picked fresh from the Sanctuary orchard trees!';
+        studioItemPrice = 20;
+        studioPetVoiceLine = 'Yum yum! Best snack ever!';
+        studioFoodTheme = 'orchard';
+        studioFoodHungerFill = 35;
+        studioFoodEnergyFill = 20;
+        studioFoodJoyBoost = 20;
+        studioFoodQuantity = 3;
+        studioActiveSplineUrl = '';
+      } else if (cat === 'pet') {
+        const t = STUDIO_PET_THEMES[0];
+        studioPetArchetype = t.archetype;
+        studioItemName = t.label.split(' ').slice(1).join(' ');
+        studioItemDesc = t.desc;
+        studioSelectedDye = t.color;
+        studioPetVoiceLine = 'Ready for adventures and chores!';
+        studioItemPrice = 250;
+        studioActiveSplineUrl = '';
+      } else if (cat === 'weapon') {
+        const w = STUDIO_WEAPON_SPARKS.plasma_saber;
+        studioSelectedTheme = 'plasma_saber';
+        studioItemArchetype = w.archetype;
+        studioSelectedDye = w.color;
+        studioItemName = w.name;
+        studioItemDesc = w.desc;
+        studioStatType = 'damage_boost';
+        studioStatPercent = w.percent;
+        studioItemPrice = w.price;
+        studioPetVoiceLine = 'Power up! Time to zap those plaque bugs!';
+        studioActiveSplineUrl = '';
+      } else if (cat === 'world_stash') {
+        studioItemName = 'Hidden Treasure Crate';
+        studioItemDesc = 'A secret stash waiting on the Adventure Map!';
+        studioItemPrice = 100;
+        studioActiveSplineUrl = '';
+      } else if (cat === 'boss') {
+        studioItemName = 'Lord Plaque The Sticky';
+        studioItemDesc = 'Sneaky tooth-decay overlord lurking in deep enamel crevices!';
+        studioItemPrice = 60;
+        studioBossTaunt = 'No toothbrush can breach my sticky sugar shield!';
+        studioBossRally = 'Heroes, brush in high-speed circles to break the shield!';
+        studioBossDomain = 'dental';
+        studioBossHp = 300;
+        studioBossCoins = 60;
+        studioActiveSplineUrl = '';
+      }
+
+      if (studioViewportMode === 'spline') {
+        studioViewportMode = studioModelChosen ? 'modelviewer' : 'canvas';
+      }
+      Sound.click();
+      store.notify();
+    };
+
+    document.querySelectorAll('.studio-workflow-tab').forEach(btn => {
       btn.addEventListener('click', () => {
-        const cat = btn.getAttribute('data-category');
-        if (!cat || cat === studioActiveCategory) return;
-        studioActiveCategory = cat;
-
-        // Auto-configure category defaults
-        if (cat === 'gear') {
-          studioItemName = 'Cyber Sentinel Visor';
-          studioItemDesc = 'High-tech neon holographic HUD visor glowing with electric power!';
-          studioItemPrice = 150;
-          studioPetVoiceLine = 'Zap! Ready for hyper-speed hero adventures!';
-          studioActiveSplineUrl = '';
-        } else if (cat === 'furniture') {
-          studioItemName = 'Cozy Starlight Leaf Bed';
-          studioItemDesc = 'Soft canopy bed designed for deep superhero sleep and sweet dreams!';
-          studioItemPrice = 175;
-          studioPetVoiceLine = 'Zzz... This cozy bed is the best spot in the whole Hero HQ!';
-          studioFurnitureType = 'bed';
-          studioFurnitureZone = 'bedroom';
-          studioFurnitureComfort = 30;
-          studioActiveSplineUrl = '';
-        } else if (cat === 'toy') {
-          studioItemName = 'Anti-Gravity Trampoline';
-          studioItemDesc = 'High-rebound trampoline mat that lets pets do backflips in the air!';
-          studioItemPrice = 100;
-          studioPetVoiceLine = 'WHEEEEE! Look how high I can bounce! Super flip!';
-          studioToyType = 'trampoline';
-          studioToyStat = 'joy';
-          studioToyAmount = 35;
-          studioActiveSplineUrl = '';
-        } else if (cat === 'food') {
-          studioItemName = 'Golden Orchard Fruit Basket';
-          studioItemDesc = 'Sun-ripened fruit picked fresh from the Sanctuary orchard trees!';
-          studioItemPrice = 20;
-          studioPetVoiceLine = 'Yum yum! Best snack ever!';
-          studioFoodTheme = 'orchard';
-          studioFoodHungerFill = 35;
-          studioFoodEnergyFill = 20;
-          studioFoodJoyBoost = 20;
-          studioFoodQuantity = 3;
-          studioActiveSplineUrl = '';
-        } else if (cat === 'pet') {
-          const t = STUDIO_PET_THEMES[0];
-          studioPetArchetype = t.archetype;
-          studioItemName = t.label.split(' ').slice(1).join(' ');
-          studioItemDesc = t.desc;
-          studioSelectedDye = t.color;
-          studioPetVoiceLine = 'Ready for adventures and chores!';
-          studioItemPrice = 250;
-          studioActiveSplineUrl = '';
-        } else if (cat === 'weapon') {
-          const w = STUDIO_WEAPON_SPARKS.plasma_saber;
-          studioSelectedTheme = 'plasma_saber';
-          studioItemArchetype = w.archetype;
-          studioSelectedDye = w.color;
-          studioItemName = w.name;
-          studioItemDesc = w.desc;
-          studioStatType = 'damage_boost';
-          studioStatPercent = w.percent;
-          studioItemPrice = w.price;
-          studioPetVoiceLine = 'Power up! Time to zap those plaque bugs!';
-          studioActiveSplineUrl = '';
-        } else if (cat === 'world_stash') {
-          studioItemName = 'Hidden Treasure Crate';
-          studioItemDesc = 'A secret stash waiting on the Adventure Map!';
-          studioItemPrice = 100;
-          studioActiveSplineUrl = '';
-        } else if (cat === 'boss') {
-          studioItemName = 'Lord Plaque The Sticky';
-          studioItemDesc = 'Sneaky tooth-decay overlord lurking in deep enamel crevices!';
-          studioItemPrice = 60;
-          studioBossTaunt = 'No toothbrush can breach my sticky sugar shield!';
-          studioBossRally = 'Heroes, brush in high-speed circles to break the shield!';
-          studioBossDomain = 'dental';
-          studioBossHp = 300;
-          studioBossCoins = 60;
-          studioActiveSplineUrl = '';
-        }
-
-        Sound.click();
-        store.notify();
+        const wfId = btn.getAttribute('data-workflow');
+        const group = STUDIO_WORKFLOW_GROUPS.find(g => g.id === wfId);
+        if (!group || group.categories.includes(studioActiveCategory)) return;
+        selectStudioCategory(group.defaultCategory);
       });
     });
 
-    // Spline runtime (only when the parent chose Spline and a link is set)
+    document.querySelectorAll('.studio-category-pill').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const cat = btn.getAttribute('data-category');
+        selectStudioCategory(cat);
+      });
+    });
+
+    // Custom 3D Scene runtime (only when a custom 3D scene URL is set)
     const splineCanvas = document.getElementById('parent-ai-spline-canvas');
     if (splineCanvas && studioViewportMode === 'spline' && studioActiveSplineUrl) {
       const wantedUrl = studioActiveSplineUrl;
@@ -2034,30 +2116,25 @@ export function attachParentStudioListeners() {
         await app.load(wantedUrl);
       }).catch(() => {
         const box = document.getElementById('parent-ai-spline-container');
-        if (box) box.innerHTML = '<p class="text-[11px] font-bold text-amber-300 p-3">This Spline scene would not load. Try another link.</p>';
+        if (box) box.innerHTML = '<p class="text-[11px] font-bold text-amber-300 p-3">This custom 3D scene would not load. Try another link.</p>';
       });
     }
 
-    // 5. Dual Viewport Toggle (Canvas vs Spline)
+    // 5. Simplified Two-Mode Viewport Toggle (Live Preview vs AI Picture)
     const canvasModeBtn = document.getElementById('studio-mode-canvas-btn');
     if (canvasModeBtn) {
       canvasModeBtn.addEventListener('click', () => {
-        studioViewportMode = 'canvas';
+        studioViewportMode = studioActiveSplineUrl
+          ? 'spline'
+          : studioModelChosen
+            ? 'modelviewer'
+            : 'canvas';
         Sound.click();
         store.notify();
       });
     }
 
-    const splineModeBtn = document.getElementById('studio-mode-spline-btn');
-    if (splineModeBtn) {
-      splineModeBtn.addEventListener('click', () => {
-        studioViewportMode = 'spline';
-        Sound.sparkle();
-        store.notify();
-      });
-    }
-
-    // 6. Spline Presets Dropdown
+    // 6. Custom 3D Scene Presets Dropdown
     const splinePresetSelect = document.getElementById('studio-spline-preset-select');
     if (splinePresetSelect) {
       splinePresetSelect.addEventListener('change', (e) => {
@@ -2071,7 +2148,7 @@ export function attachParentStudioListeners() {
       });
     }
 
-    // 7. Custom Spline URL Load Button
+    // 7. Custom 3D Scene URL Load & Clear Buttons
     const splineLoadBtn = document.getElementById('studio-spline-load-btn');
     if (splineLoadBtn) {
       splineLoadBtn.addEventListener('click', () => {
@@ -2079,12 +2156,22 @@ export function attachParentStudioListeners() {
         const typed = input ? input.value.trim() : '';
         if (!typed) return;
         if (!/^https:\/\/prod\.spline\.design\/[A-Za-z0-9_-]+\/scene\.splinecode$/.test(typed)) {
-          flashFeedback('studio-spline-url-input-msg', 'Paste a Spline link that looks like https://prod.spline.design/.../scene.splinecode', { error: true, ms: 5000 });
+          flashFeedback('studio-spline-url-input-msg', 'Paste a scene link that looks like https://prod.spline.design/.../scene.splinecode', { error: true, ms: 5000 });
           return;
         }
         studioActiveSplineUrl = typed;
         studioViewportMode = 'spline';
         Sound.sparkle();
+        store.notify();
+      });
+    }
+
+    const splineClearBtn = document.getElementById('studio-spline-clear-btn');
+    if (splineClearBtn) {
+      splineClearBtn.addEventListener('click', () => {
+        studioActiveSplineUrl = '';
+        studioViewportMode = studioModelChosen ? 'modelviewer' : 'canvas';
+        Sound.click();
         store.notify();
       });
     }
@@ -3078,15 +3165,10 @@ export function attachParentStudioListeners() {
       if (e.target.id === 'studio-child-preview-backdrop') closeChildPreview();
     });
 
-    // Viewport layers: Art (the AI picture), 3D model (GLB), Spline.
+    // Viewport layer: AI Picture
     document.getElementById('studio-mode-concept-btn')?.addEventListener('click', () => {
       if (!studioGeneratedImage) return;
       studioViewportMode = 'concept';
-      Sound.click();
-      store.notify();
-    });
-    document.getElementById('studio-mode-modelviewer-btn')?.addEventListener('click', () => {
-      studioViewportMode = 'modelviewer';
       Sound.click();
       store.notify();
     });

@@ -99,7 +99,7 @@ export const ROUTE_MANIFEST = Object.freeze([
   Object.freeze({
     id: 'parent_studio',
     path: '/parent-studio',
-    title: '3D Studio',
+    title: 'Reward Studio',
     aliases: Object.freeze(['parent_studio', 'parent-studio']),
     hideBottomNav: true,
     activeNav: null

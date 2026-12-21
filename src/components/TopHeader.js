@@ -282,7 +282,7 @@ export function renderParentTopHeader() {
   const householdSubtitle = syncCode
     ? `${householdName} • ${syncCode}`
     : `${householdName} • Not linked yet`;
-  const titleText = isStudioActive ? '3D Studio' : 'Parent Admin Portal';
+  const titleText = isStudioActive ? 'Reward Studio' : 'Parent Admin Portal';
   const badgeIcon = isStudioActive ? 'auto_awesome' : 'shield_person';
 
   const { isMuted, isCalmMotion, motionTitle, shellStatus } = getHeaderUtilityState();
@@ -304,7 +304,7 @@ export function renderParentTopHeader() {
           </div>
         </div>
 
-        <!-- Center: Parent Portal / 3D Studio segmented switcher -->
+        <!-- Center: Parent Portal / Reward Studio segmented switcher -->
         <nav aria-label="Parent Mode Switcher" class="flex items-center p-1 rounded-full bg-surface-container border border-surface-container-highest gap-1 shrink-0">
           <button
             id="parent-mode-portal-btn"
@@ -329,7 +329,7 @@ export function renderParentTopHeader() {
             }"
           >
             ${renderIcon('auto_awesome', { className: `text-base ${isStudioActive ? 'text-on-secondary' : 'text-secondary'}`, filled: isStudioActive })}
-            <span>3D Studio</span>
+            <span>Reward Studio</span>
           </button>
         </nav>
 
