@@ -13,11 +13,11 @@ import { buildMealDays, MEAL_TYPES, MEAL_LABELS, MEAL_EMOJI } from '../../shared
 import { addDays, schoolSlugFrom, EXTRA_GROUP_LABELS } from '../../shared/schoolMenu.js';
 import { loadSchoolMenu, localDayKey, weekStart } from '../services/schoolMenuService.js';
 import { renderIcon } from '../utils/icon.js';
+import { renderAsyncErrorBanner, createRetryableCache } from '../utils/parentPortalAsyncHelpers.js';
 
 let weekOffset = 0;
-const schoolCache = new Map(); // `${slug}|${from}` -> { menu, at } (menu null = could not load)
-const loading = new Set();
 const RETRY_MS = 5 * 60 * 1000;
+const schoolCache = createRetryableCache({ staleMs: Infinity, retryMs: RETRY_MS });
 
 function currentWeek() {
   return addDays(weekStart(localDayKey()), weekOffset * 7);
@@ -70,13 +70,20 @@ export function renderMealPlannerTab() {
   const plan = store.getMealPlan();
   const s = plan.settings;
   const from = currentWeek();
-  const cached = schoolCache.get(`${s.schoolSlug}|${from}`);
-  const school = cached?.menu || null;
+  const cacheKey = `${s.schoolSlug}|${from}`;
+  const cached = schoolCache.get(cacheKey);
+  const school = cached?.value || null;
+  const isSchoolMenuLoading = schoolCache.isLoading(cacheKey);
+  const schoolMenuFailed = Boolean(s.showSchoolMenu && cached && !school && cached.failedAt > 0);
   const days = buildMealDays({ plan, school, from, days: 7 });
   const dayOptions = [0, 1, 2, 3, 4, 5, 6].map((i) => addDays(from, i));
   const status = !s.showSchoolMenu
     ? 'School menu is turned off.'
-    : cached ? (school ? `School menu from ${escapeHtml(school.school || s.schoolName)}.` : 'Could not load the school menu. Showing your own meals only.') : 'Loading the school menu…';
+    : school
+      ? `School menu from ${escapeHtml(school.school || s.schoolName)}.`
+      : schoolMenuFailed
+        ? 'Could not load the school menu. Showing your own meals only.'
+        : 'Loading the school menu…';
 
   return `
   <section id="meal-planner-tab" class="flex flex-col gap-6 animate-fade-in">
@@ -93,6 +100,19 @@ export function renderMealPlannerTab() {
           ${weekOffset ? '<button type="button" data-meal-week="0" class="text-xs font-black text-secondary px-3 min-h-[44px]">This week</button>' : ''}
         </div>
       </div>
+
+      ${
+        schoolMenuFailed
+          ? renderAsyncErrorBanner({
+              id: 'meal-school-error',
+              title: 'Could not load the school menu',
+              message: 'Showing your own meals only. Check your connection and try again.',
+              retryButtonId: 'meal-school-retry-btn',
+              retryLabel: isSchoolMenuLoading ? 'Retrying...' : 'Retry School Menu',
+              retryDisabled: isSchoolMenuLoading
+            })
+          : ''
+      }
 
       <form id="meal-add-form" class="grid grid-cols-1 sm:grid-cols-6 gap-2 bg-surface rounded-2xl border-2 border-secondary-container/60 p-3">
         <select id="meal-add-date" class="sm:col-span-2 bg-surface rounded-xl border-2 border-secondary-container px-3 py-2 text-sm font-bold min-h-[44px]" aria-label="Day">
@@ -146,17 +166,22 @@ export function renderMealPlannerTab() {
   </section>`;
 }
 
-async function fetchWeek(slug, from) {
+async function fetchWeek(slug, from, { force = false } = {}) {
   const key = `${slug}|${from}`;
-  if (loading.has(key)) return;
-  const hit = schoolCache.get(key);
-  if (hit && (hit.menu || Date.now() - hit.at < RETRY_MS)) return;
-  loading.add(key);
+  if (!schoolCache.shouldFetch(key, { force })) return;
+  schoolCache.begin(key);
+  if (force && document.getElementById('meal-planner-tab')) store.notify();
   try {
-    const menu = await loadSchoolMenu({ slug, from, days: 7 });
-    schoolCache.set(key, { menu, at: Date.now() });
+    const menu = await loadSchoolMenu({ slug, from, days: 7, force });
+    if (menu) {
+      schoolCache.recordSuccess(key, menu);
+    } else {
+      schoolCache.recordFailure(key, 'Could not load the school menu. Showing your own meals only.');
+    }
+  } catch (err) {
+    schoolCache.recordFailure(key, err?.message || 'Could not load the school menu. Showing your own meals only.');
   } finally {
-    loading.delete(key);
+    schoolCache.end(key);
   }
   if (document.getElementById('meal-planner-tab')) store.notify();
 }
@@ -169,6 +194,11 @@ export function bindMealPlannerTab(root = document) {
   const refresh = () => store.notify();
   const s = store.getMealPlan().settings;
   if (s.showSchoolMenu) fetchWeek(s.schoolSlug, currentWeek());
+
+  q('#meal-school-retry-btn')?.addEventListener('click', () => {
+    Sound.click();
+    fetchWeek(s.schoolSlug, currentWeek(), { force: true });
+  });
 
   root.querySelectorAll('[data-meal-week]').forEach((btn) => btn.addEventListener('click', () => {
     const v = Number(btn.getAttribute('data-meal-week'));
@@ -223,7 +253,16 @@ export function bindMealPlannerTab(root = document) {
 
 /** Test hook */
 export function _setSchoolMenuForTest(slug, from, menu) {
-  schoolCache.set(`${slug}|${from}`, { menu, at: Date.now() });
+  const key = `${slug}|${from}`;
+  if (menu) {
+    schoolCache.recordSuccess(key, menu);
+  } else {
+    schoolCache.recordFailure(key, 'Could not load the school menu. Showing your own meals only.');
+  }
+}
+export function _resetMealPlannerCacheForTest() {
+  schoolCache.clearAll();
+  weekOffset = 0;
 }
 export function _currentWeekForTest() {
   return currentWeek();
