@@ -602,7 +602,7 @@ export function renderParentStudioContent() {
                       id: 'studio-mode-concept-btn',
                       pressed: studioViewportMode === 'concept' && Boolean(studioGeneratedImage),
                       disabled: !studioGeneratedImage,
-                      className: `px-3.5 py-2 min-h-[44px] rounded-full text-xs font-black transition-all cursor-pointer ${studioViewportMode === 'concept' && studioGeneratedImage ? 'bg-secondary-container text-on-secondary-container shadow-sm' : 'text-slate-300 hover:text-white'} ${studioGeneratedImage ? '' : 'opacity-40 cursor-not-allowed'}`,
+                      className: `px-3.5 py-2 min-h-[44px] rounded-full text-xs font-black transition-all ${studioGeneratedImage ? 'cursor-pointer' : 'opacity-40'} ${studioViewportMode === 'concept' && studioGeneratedImage ? 'bg-secondary-container text-on-secondary-container shadow-sm' : 'text-slate-300 hover:text-white'}`,
                       title: studioGeneratedImage ? 'See the AI picture' : 'Generate with AI first to view the AI picture',
                       content: 'AI Picture'
                     }
