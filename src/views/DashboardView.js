@@ -1111,7 +1111,10 @@ export function buildProactiveCheckinPayload(state = store.getState(), now = new
  * announcer (the banner itself is not a live region), and a hero who is no longer
  * selected is not spoken to.
  */
-export async function requestAiSparkQuests({ loadService = () => import('../services/cloudFunctionsService.js') } = {}) {
+export async function requestAiSparkQuests({
+  loadService = () => import('../services/cloudFunctionsService.js'),
+  loadCatalog = ensureCatalog
+} = {}) {
   const hero = store.getState().selectedHero;
   const heroKey = hero?.id || 'hero_1';
   if (aiQuestGenState.status === 'loading' && aiQuestGenState.heroId === heroKey) return;
@@ -1122,14 +1125,29 @@ export async function requestAiSparkQuests({ loadService = () => import('../serv
   aiQuestGenState = { status: 'loading', heroId: heroKey, requestId };
   store.notify();
 
+  const isLatest = () => aiQuestGenState.requestId === requestId;
+  const stillSelected = () => (store.getState().selectedHero?.id || 'hero_1') === heroKey;
+
   // Build repaired hero-filtered payload with real age, pet archetype, focus areas, learning gaps, and time phase
-  const jcMod = await ensureCatalog('journeyCoordinator');
+  let jcMod = null;
+  try {
+    jcMod = await loadCatalog('journeyCoordinator');
+  } catch (err) {
+    console.warn('Failed to load journeyCoordinator for AI quests:', err);
+    reportError(err, { service: 'DashboardView', op: 'requestAiSparkQuests:loadJourneyCoordinator' });
+  }
+  if (!jcMod || typeof jcMod.buildAiMicroQuestPayload !== 'function') {
+    if (!jcMod) console.warn('Failed to load journeyCoordinator for AI quests: catalog returned null');
+    if (!isLatest()) return;
+    aiQuestGenState = { status: 'error', heroId: heroKey, requestId };
+    store.notify();
+    if (stillSelected()) announceStatus(AI_QUESTS_ERROR_MESSAGE, { politeness: 'assertive' });
+    return;
+  }
   const payload = jcMod.buildAiMicroQuestPayload(store, {
     heroId: hero?.id
   });
 
-  const isLatest = () => aiQuestGenState.requestId === requestId;
-  const stillSelected = () => (store.getState().selectedHero?.id || 'hero_1') === heroKey;
   let quests = null;
   let source = 'cloud';
   try {
