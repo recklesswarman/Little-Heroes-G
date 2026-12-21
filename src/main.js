@@ -1063,18 +1063,6 @@ setFallbackEscapeHandler(() => {
   if (store.getState().liveRex?.isOpen) {
     store.toggleLiveRexModal(false);
     stopRex();
-    // Only load/stop Live Rex audio engines if the Live Rex widget was active
-    Promise.all([
-      import('./services/geminiLiveService.js'),
-      import('./services/rexCompanionEngine.js')
-    ]).then(([{ geminiLiveService }, { rexEngine }]) => {
-      if (geminiLiveService.isActive) {
-        geminiLiveService.disconnect();
-      }
-      rexEngine.stop();
-    }).catch((err) => {
-      reportError(err, { service: 'main', op: 'visibilityStopLiveSession' });
-    });
   }
 });
 initModalDialogA11y();
