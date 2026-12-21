@@ -19,7 +19,7 @@ import { triggerInteractiveCelebration, closeInteractiveCelebration } from '../s
 import { bedtimeStoryService } from '../src/services/bedtimeStoryService.js';
 import { renderBedtimeStoryView, setupBedtimeStoryListeners } from '../src/views/BedtimeStoryView.js';
 import { flashFeedback, attachTwoTapConfirm } from '../src/views/ParentPortalView.js';
-import { renderDancePartyView, attachDancePartyEvents, abandonDancePartyIfRunning } from '../src/views/DancePartyView.js';
+import { renderDancePartyView, attachDancePartyEvents, abandonDancePartyIfRunning, setArcadeSegment } from '../src/views/DancePartyView.js';
 import { movementSynth } from '../src/audio/movementAudioSynthesizer.js';
 
 let passed = 0;
@@ -424,6 +424,7 @@ check('ParentPortalView attachTwoTapConfirm supports 10x extended (40s), off mod
 check('DancePartyView #btn-pause-resume pauses and resumes routineTimer and movementSynth cleanly', () => {
   withFakeIntervals(({ intervals, tickAll }) => {
     store.updateParentSettings({ timerMode: 'standard' });
+    setArcadeSegment('move');
     document.body.setMockHtml(renderDancePartyView());
     attachDancePartyEvents();
 

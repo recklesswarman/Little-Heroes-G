@@ -325,7 +325,7 @@ async function runViewportSuite(browser, baseUrl, vp) {
   await assertNoHorizontalOverflow(page, `${vp.name} Dance Party`);
   await assertNarrowCompanionVisibleAndInFlow(page, `${vp.name} Dance Party`);
   await assertBoxInViewport(page, '#arcade-back-dash-btn', `${vp.name} Dance Party Back`);
-  await assertBoxInViewport(page, 'text=HERO MOVEMENT & DANCE', `${vp.name} Dance Party Title Pill`, { minWidth: 0, minHeight: 0 });
+  await assertBoxInViewport(page, 'text=ARCADE GAMES', `${vp.name} Dance Party Title Pill`, { minWidth: 0, minHeight: 0 });
   // Coin badge sits inside the top .reflow-toolbar next to #arcade-back-dash-btn
   const coinBadge = page.locator('main .reflow-toolbar').first().locator('div').last();
   const coinBox = await coinBadge.boundingBox();

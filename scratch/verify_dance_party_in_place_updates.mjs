@@ -3,7 +3,8 @@ import { store } from '../src/state/store.js';
 import {
   renderDancePartyView,
   attachDancePartyEvents,
-  abandonDancePartyIfRunning
+  abandonDancePartyIfRunning,
+  setArcadeSegment
 } from '../src/views/DancePartyView.js';
 import { getActiveDance3DInstance } from '../src/components/Dance3DViewer.js';
 import { LIVE_REGION_POLITE_ID, initLiveRegions } from '../src/utils/ariaControls.js';
@@ -106,6 +107,7 @@ function renderAndAttach() {
 // 1. MOVEMENT SESSION: RHYTHM PADS & FEVER BURST
 // ===========================================================================
 console.log('\n--- 1. Movement Session: Rhythm Pads & Fever Burst in-place updates ---');
+setArcadeSegment('move');
 renderAndAttach();
 const launchRoutineBtn = document.querySelector('.launch-routine-btn');
 assert(!!launchRoutineBtn, 'Movement Hub renders a .launch-routine-btn');

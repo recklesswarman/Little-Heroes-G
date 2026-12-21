@@ -2,7 +2,7 @@ import './setup_mock_env.js';
 import { store } from '../src/state/store.js';
 import { renderDinoWorkoutView, attachDinoWorkoutListeners, abandonDinoWorkoutIfRunning } from '../src/views/DinoWorkoutView.js';
 import { renderPetSanctuaryView, attachPetSanctuaryListeners, abandonPetSanctuaryExpeditionIfRunning } from '../src/views/PetSanctuaryView.js';
-import { renderDancePartyView, attachDancePartyEvents, abandonDancePartyIfRunning } from '../src/views/DancePartyView.js';
+import { renderDancePartyView, attachDancePartyEvents, abandonDancePartyIfRunning, setArcadeSegment } from '../src/views/DancePartyView.js';
 
 let passed = 0, failed = 0;
 function assert(cond, msg) {
@@ -70,6 +70,7 @@ try { abandonPetSanctuaryExpeditionIfRunning(); } catch (e) { threwSanctuary = t
 assert(!threwSanctuary, 'abandonPetSanctuaryExpeditionIfRunning() is idempotent when called again with no expedition drawer open');
 
 console.log('\n--- 5. Dance Party: launching a movement routine creates a running routineTimer ---');
+setArcadeSegment('move');
 document.body.setMockHtml(renderDancePartyView());
 activeIntervals.clear();
 attachDancePartyEvents();

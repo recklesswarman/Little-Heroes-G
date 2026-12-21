@@ -55,7 +55,7 @@ const { buildBiblePrompt } = await import('../shared/storyEngine/bible.js');
 const { renderStoryLibraryView, visibleBooks, matchesHeroInterests } = await import('../src/views/StoryLibraryView.js');
 const { buildDynamicWaypoints } = await import('../src/utils/dynamicWaypoints.js');
 const { renderWorldAdventureMapView } = await import('../src/views/WorldAdventureMapView.js');
-const { renderDancePartyView } = await import('../src/views/DancePartyView.js');
+const { renderDancePartyView, setArcadeSegment } = await import('../src/views/DancePartyView.js');
 const { renderDinoWorkoutView } = await import('../src/views/DinoWorkoutView.js');
 const { renderBattleView } = await import('../src/views/BattleView.js');
 
@@ -292,7 +292,9 @@ test('Dynamic waypoints boost and badge hero focusHabits and WorldAdventureMapVi
 
 // 8. Movement & Battle views interest encouragement
 test('DancePartyView, DinoWorkoutView, and BattleView render interest encouragement callouts', () => {
+  setArcadeSegment('move');
   const danceHtml = renderDancePartyView();
+  setArcadeSegment('games');
   assert.ok(danceHtml.includes('data-interest-encouragement="dance"'), 'DancePartyView renders interest encouragement');
   assert.ok(danceHtml.includes('Dinosaurs'), 'DancePartyView encouragement mentions hero interest');
 

@@ -16,7 +16,7 @@ import {
 } from '../src/views/BattleView.js';
 import { hanaBattle3DService } from '../src/services/hanaBattle3DService.js';
 import { renderHeroHQView, attachHeroHQListeners } from '../src/views/HeroHQView.js';
-import { renderDancePartyView } from '../src/views/DancePartyView.js';
+import { renderDancePartyView, setArcadeSegment } from '../src/views/DancePartyView.js';
 import { renderGiftCrateWidget, renderGiftCrateModal } from '../src/components/GiftCrateModal.js';
 import { renderMysterySurpriseModal } from '../src/components/MysterySurpriseModal.js';
 import { renderLetterSoundsView } from '../src/views/LetterSoundsView.js';
@@ -423,17 +423,22 @@ check('HeroHQView: stage buttons, 4 gear slots, and showcase modal buttons pass 
 });
 
 check('DancePartyView: #arcade-pet-actor starts aria-label with "Tap to Warm Up!" and passes button audit', () => {
-  const html = renderDancePartyView();
-  const buttons = auditButtonsLabelInName(html, 'DancePartyView', { checkUnhiddenMaterialIcons: false });
-  const petActor = buttons.find((b) => extractAttr(b.openTag, 'id') === 'arcade-pet-actor');
-  assert.ok(petActor, 'missing #arcade-pet-actor');
-  const ariaLabel = extractAttr(petActor.openTag, 'aria-label');
-  const { visibleText } = inspectButtonFragment(petActor.innerHtml);
-  assert.equal(visibleText, 'Tap to Warm Up!');
-  assert.ok(
-    ariaLabel && normalizeLabel(ariaLabel).startsWith(normalizeLabel(visibleText)),
-    `#arcade-pet-actor aria-label "${ariaLabel}" must start with "${visibleText}"`
-  );
+  setArcadeSegment('move');
+  try {
+    const html = renderDancePartyView();
+    const buttons = auditButtonsLabelInName(html, 'DancePartyView', { checkUnhiddenMaterialIcons: false });
+    const petActor = buttons.find((b) => extractAttr(b.openTag, 'id') === 'arcade-pet-actor');
+    assert.ok(petActor, 'missing #arcade-pet-actor');
+    const ariaLabel = extractAttr(petActor.openTag, 'aria-label');
+    const { visibleText } = inspectButtonFragment(petActor.innerHtml);
+    assert.equal(visibleText, 'Tap to Warm Up!');
+    assert.ok(
+      ariaLabel && normalizeLabel(ariaLabel).startsWith(normalizeLabel(visibleText)),
+      `#arcade-pet-actor aria-label "${ariaLabel}" must start with "${visibleText}"`
+    );
+  } finally {
+    setArcadeSegment('games');
+  }
 });
 
 check('GiftCrateModal: floating banner and unopened crate button start aria-label with exact visible text', () => {

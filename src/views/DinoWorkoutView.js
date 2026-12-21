@@ -1250,6 +1250,22 @@ function resetWorkoutState() {
   lastAnnouncedPhase = '';
 }
 
+function resolveWorkoutExitTarget() {
+  const returnView = typeof store.getDinoWorkoutReturnView === 'function'
+    ? store.getDinoWorkoutReturnView()
+    : 'pet_sanctuary';
+  if (typeof store.clearDinoWorkoutReturnView === 'function') {
+    store.clearDinoWorkoutReturnView();
+  }
+  if (returnView === 'dance_party') {
+    return { view: 'dance_party', params: { arcadeSegment: 'move' } };
+  }
+  if (returnView === 'dashboard' || returnView === 'world_map' || returnView === 'quest_map') {
+    return { view: returnView, params: {} };
+  }
+  return { view: 'pet_sanctuary', params: {} };
+}
+
 function teardownAndExit() {
   resetWorkoutState();
   initializedForHeroKey = null;
@@ -1259,7 +1275,8 @@ function teardownAndExit() {
     activeDuoCanvas.destroy();
     activeDuoCanvas = null;
   }
-  store.navigate('pet_sanctuary');
+  const { view, params } = resolveWorkoutExitTarget();
+  store.navigate(view, params);
 }
 
 export function abandonDinoWorkoutIfRunning() {

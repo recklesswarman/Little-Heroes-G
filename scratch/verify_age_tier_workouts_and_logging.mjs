@@ -25,7 +25,7 @@ import {
   scaleCadenceTimestamp,
   getDurationTierForDifficulty
 } from '../src/views/DinoWorkoutView.js';
-import { renderDancePartyView, attachDancePartyListeners } from '../src/views/DancePartyView.js';
+import { renderDancePartyView, attachDancePartyListeners, setArcadeSegment } from '../src/views/DancePartyView.js';
 import { WorkoutHeroDuoCanvas } from '../src/components/WorkoutHeroDuoCanvas.js';
 import { createAvatarRig } from '../src/services/avatarSkeletalRig.js';
 import { applyWorkoutKinematics } from '../src/services/workoutKinematicsEngine.js';
@@ -226,6 +226,7 @@ async function main() {
   // 3. DancePartyView duration scaling & per-hero Active Play badge
   // -------------------------------------------------------------------------
   console.log('\n--- 3. DancePartyView routine duration scaling ---');
+  setArcadeSegment('move');
   store.state.selectedHero = toddler;
   const danceEasyHtml = renderDancePartyView();
   assert(danceEasyHtml.includes('• 60s'), 'DancePartyView shows 60s duration badge for easy hero');
@@ -313,6 +314,7 @@ async function main() {
   );
 
   // Verify DancePartyView Active Play badge reflects only active hero
+  setArcadeSegment('move');
   store.state.selectedHero = toddler;
   const toddlerBadgeHtml = renderDancePartyView();
   store.state.selectedHero = titan;
