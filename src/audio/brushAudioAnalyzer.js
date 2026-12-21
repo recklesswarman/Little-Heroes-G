@@ -4,6 +4,7 @@
 // 100% Client-side & Private - Zero audio is stored or transmitted
 // -------------------------------------------------------------
 
+import { ignoreExpectedError } from '../services/telemetryService.js';
 import { sensorPermissionService } from '../services/sensorPermissionService.js';
 
 class BrushAudioAnalyzer {
@@ -148,7 +149,7 @@ class BrushAudioAnalyzer {
       this.filter = null;
     }
     if (this.audioCtx && this.audioCtx.state !== 'closed') {
-      try { this.audioCtx.close(); } catch (e) {}
+      try { this.audioCtx.close(); } catch (e) { ignoreExpectedError('brush analyzer AudioContext already closed', e); }
       this.audioCtx = null;
     }
     this.cadenceScore = 0;

@@ -15,7 +15,7 @@ Hybrid durable agent built with [eve](https://eve.dev/docs) that reviews open pu
 
 See `agent/lib/policy.ts` (enforced deterministically in code, including inside `merge_pr`):
 - **Holdbacks (labeled `pr-agent:hold`, never auto-merged unless `pr-agent:override-approve` is added)**: `firestore.rules`, `storage.rules`, `firestore.indexes.json`, `apphosting.yaml`, `functions/`, `functions-ledger/`, `.github/workflows/`, `server/`, `cloudflare-worker/`, auth/billing/secret paths, and major dependency bumps.
-- **CI Gate**: Requires `root-tests`, `root-lint-build`, `functions`, `functions-ledger`, `ledger-emulator`, `agy-service`, `test` (plus `workflow-lint` when present) and CodeQL `actions` / `javascript-typescript` / `python`. Ignores `Analyze (swift):CANCELLED` and opt-in `preview` / `Deploy Preview` failures. Zero check runs (`missing_ci`) dispatches `ci.yml` instead of treating the PR as green.
+- **CI Gate**: Requires `root-tests`, `root-lint-build`, `functions`, `ledger-emulator`, `agy-service`, `test` (plus `workflow-lint` and legacy `functions-ledger` when present) and CodeQL `actions` / `javascript-typescript` / `python`. Ignores `Analyze (swift):CANCELLED` and opt-in `preview` / `Deploy Preview` failures. Zero check runs (`missing_ci`) dispatches `ci.yml` instead of treating the PR as green.
 
 ## Setup & Deployment (Vercel)
 

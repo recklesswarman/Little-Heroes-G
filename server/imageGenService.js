@@ -9,6 +9,7 @@ import { computeMd5 } from '../src/utils/md5.js';
 import { extractSceneMoment, buildDetailedPrompt } from '../shared/storyEngine/scenes.js';
 import { DEFAULT_HERO_LOOK_DETAILED } from '../shared/storyEngine/avatarLook.js';
 import { isRateLimited, getRequestIp } from './geminiService.js';
+import { logger as defaultLogger, ignoreExpectedError } from './logger.js';
 import { tracedFetch } from './tracedFetch.js';
 
 // Each picture spends the family's Cloudflare/Gemini allowance, so cap callers per IP
@@ -20,6 +21,55 @@ const DEFAULT_IMAGE_MODEL = '@cf/black-forest-labs/flux-1-schnell';
 
 const imageCache = new Map();
 const MAX_CACHE_SIZE = 50;
+
+const imageGenStats = {
+  cache_hit: 0,
+  worker_success: 0,
+  svg_fallback: 0,
+  error: 0
+};
+
+export function getImageGenStats() {
+  return { ...imageGenStats };
+}
+
+export function resetImageGenStats() {
+  imageGenStats.cache_hit = 0;
+  imageGenStats.worker_success = 0;
+  imageGenStats.svg_fallback = 0;
+  imageGenStats.error = 0;
+}
+
+export function clearImageGenCache() {
+  imageCache.clear();
+}
+
+function recordImageOutcome(logTarget, { outcome, provider, latencyMs, fallbackUsed, hasReferenceImages = false }) {
+  try {
+    if (Object.prototype.hasOwnProperty.call(imageGenStats, outcome)) {
+      imageGenStats[outcome] += 1;
+    }
+    const fields = {
+      event: 'image_generation_outcome',
+      outcome,
+      provider,
+      latencyMs: typeof latencyMs === 'number' && Number.isFinite(latencyMs) ? Math.max(0, Math.round(latencyMs)) : 0,
+      fallbackUsed: Boolean(fallbackUsed),
+      hasReferenceImages: Boolean(hasReferenceImages)
+    };
+    const active = logTarget || defaultLogger;
+    if (fallbackUsed) {
+      if (typeof active?.warn === 'function') active.warn('Image generation outcome', fields);
+      else defaultLogger.warn('Image generation outcome', fields);
+    } else if (typeof active?.info === 'function') {
+      active.info('Image generation outcome', fields);
+    } else {
+      defaultLogger.info('Image generation outcome', fields);
+    }
+  } catch (err) {
+    ignoreExpectedError('best-effort image outcome telemetry must not disrupt responses', err);
+  }
+}
 
 /**
  * Builds a prompt for 3D Pixar / Claymation bedtime story illustrations
@@ -58,6 +108,7 @@ export function createStoryIllustrationHandler({ fetchImpl = null, env = process
     if (isRateLimited(`illustration:${getRequestIp(req)}`, ILLUSTRATION_LIMIT_PER_MIN, 60_000)) {
       return res.status(429).json({ success: false, error: 'Too many pictures right now, try again in a minute.' });
     }
+    const startedAt = Date.now();
     try {
       const {
         sessionId = '',
@@ -71,7 +122,6 @@ export function createStoryIllustrationHandler({ fetchImpl = null, env = process
         petName = 'Rex',
         petArchetype = 'dino',
         magicItem = 'Starlight Lantern',
-        format = 'base64',
         seed: reqSeed,
         negative_prompt: reqNegPrompt,
         prompt: customPrompt,
@@ -102,6 +152,13 @@ export function createStoryIllustrationHandler({ fetchImpl = null, env = process
 
       // Check in-memory cache
       if (imageCache.has(cacheKey)) {
+        recordImageOutcome(logger, {
+          outcome: 'cache_hit',
+          provider: 'in-memory-cache',
+          latencyMs: Date.now() - startedAt,
+          fallbackUsed: false,
+          hasReferenceImages: referenceImages.length > 0
+        });
         return res.json({
           success: true,
           imageUrl: imageCache.get(cacheKey),
@@ -170,6 +227,13 @@ export function createStoryIllustrationHandler({ fetchImpl = null, env = process
               }
               imageCache.set(cacheKey, dataUri);
 
+              recordImageOutcome(logger, {
+                outcome: 'worker_success',
+                provider: 'cloudflare-workers-ai',
+                latencyMs: Date.now() - startedAt,
+                fallbackUsed: false,
+                hasReferenceImages: referenceImages.length > 0
+              });
               return res.json({
                 success: true,
                 imageUrl: dataUri,
@@ -180,8 +244,8 @@ export function createStoryIllustrationHandler({ fetchImpl = null, env = process
               });
             }
           }
-        } catch {
-          // Error and timeout details are logged by tracedFetch; fall through to SVG storybook fallback.
+        } catch (err) {
+          ignoreExpectedError('tracedFetch already logged image generation error; falling back to SVG', err);
         }
       }
 
@@ -195,6 +259,13 @@ export function createStoryIllustrationHandler({ fetchImpl = null, env = process
         chapterTitle
       });
 
+      recordImageOutcome(logger, {
+        outcome: 'svg_fallback',
+        provider: 'storybook-procedural-fallback',
+        latencyMs: Date.now() - startedAt,
+        fallbackUsed: true,
+        hasReferenceImages: referenceImages.length > 0
+      });
       return res.json({
         success: true,
         imageUrl: fallbackDataUri,
@@ -207,6 +278,12 @@ export function createStoryIllustrationHandler({ fetchImpl = null, env = process
       });
 
     } catch (err) {
+      recordImageOutcome(logger, {
+        outcome: 'error',
+        provider: 'storybook-image-service',
+        latencyMs: Date.now() - startedAt,
+        fallbackUsed: true
+      });
       return res.status(500).json({
         success: false,
         error: err.message
@@ -223,7 +300,7 @@ export const handleStoryIllustrationRequest = createStoryIllustrationHandler();
 /**
  * High-resolution Storybook fallback illustration in Explorer Palette
  */
-function generateStorybookSvgDataUri({ realmId, realmName, chapterNumber, heroName, petName, chapterTitle }) {
+function generateStorybookSvgDataUri({ realmId, realmName, chapterNumber, heroName, petName }) {
   const bgColors = {
     space: ['#07131d', '#00253d', '#00d2d3'],
     woods: ['#09141e', '#0b2b1a', '#2ecc71'],

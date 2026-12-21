@@ -30,9 +30,31 @@ To run these checks manually before committing: `node scripts/verify-workflow-ac
 
 The pre-commit hook intentionally stays fast by running only staged lint/syntax/typecheck/unit checks. Run the full verification commands below before pushing or opening a PR.
 
+## Local Lint Commands
+
+All root and Cloudflare Worker linting is configured in the shared ESLint flat config at `eslint.config.js` and fails with a non-zero exit code on any static error.
+
+- **Root app (`src/`, `server/`, `shared/`, `server.js`)** — matches `.github/workflows/ci.yml`:
+  ```bash
+  npm run lint
+  ```
+- **Cloudflare Worker (`cloudflare-worker/worker.js`)** — matches `.github/workflows/deploy-worker.yml`:
+  ```bash
+  cd cloudflare-worker && npm run lint
+  ```
+  (Or equivalently from the repository root: `npm run lint:worker`.)
+- **Firebase Functions (`functions/`)** — matches `.github/workflows/ci.yml`:
+  ```bash
+  cd functions && npm run lint
+  ```
+- **Firebase Ledger Functions (`functions-ledger/`)** — matches `.github/workflows/ci.yml`:
+  ```bash
+  cd functions-ledger && npm run lint
+  ```
+
 ## Local CI Verification Commands
 
-Pull requests and Merge Queue entries (`merge_group`) targeting `main` run `.github/workflows/ci.yml`, which executes `workflow-lint`, `root-tests`, `root-lint-build`, `functions`, `functions-ledger`, `ledger-emulator`, and `agy-service` in parallel and aggregates all of them (including `ledger-emulator`) under the required `test` status check (with both `test` and `ledger-emulator` gating Merge Queue completion), so a failure in any one of them blocks the merge.
+Pull requests and Merge Queue entries (`merge_group`) targeting `main` run `.github/workflows/ci.yml`, which executes `workflow-lint`, `root-tests`, `root-lint-build`, `functions`, `ledger-emulator`, and `agy-service` in parallel and aggregates all of them (including `ledger-emulator`) under the required `test` status check (with both `test` and `ledger-emulator` gating Merge Queue completion), so a failure in any one of them blocks the merge.
 
 Run the equivalent checks locally from the repository root before opening or updating a pull request:
 
@@ -67,26 +89,25 @@ Runs `node scripts/verify-workflow-action-pins.mjs` and `actionlint` (with `.git
 ### 2. Root Lint & Build (`root-lint-build`)
 ```bash
 npm ci
-node scripts/verify-workflow-action-pins.mjs
 npm run lint
 npm run build
 ```
-`npm run lint` runs `node --check src/main.js` and `node scripts/check_silent_catches.mjs`, which fails on empty `catch` blocks (comment-only included), `.catch(() => {})`, and `ignoreExpectedError(...)` calls without a specific string-literal reason anywhere in `src/services/`. Report real failures with `reportError(err, { service, op })` and mark benign browser fallbacks with `ignoreExpectedError('why this failure is expected', err)` (both from `src/services/telemetryService.js`; reports go only to this app's own `POST /api/telemetry/errors`, which logs an allowlisted, free-text-free record defined in `src/utils/telemetrySchema.js`).
+`npm run lint` runs `eslint src server shared server.js` and `node scripts/check_silent_catches.mjs`, which fails on empty `catch` blocks (comment-only included), `.catch(() => {})`, and `ignoreExpectedError(...)` calls without a specific string-literal reason across `src/`, `server/`, `server.js`, `cloudflare-worker/`, `functions-ledger/src/`, and `functions/src/`. Report real failures with `reportError(err, { service, op })` (client), `logger.warn(...)` (server), or `logEvent('warn', ...)` (worker), and mark benign expected fallbacks with `ignoreExpectedError('why this failure is expected', err)`.
 
 ### 3. Firebase Functions (`functions`)
 ```bash
-(cd functions && npm ci && npm run lint && npm run build && npm test)
+(cd functions && npm ci && npm run lint && npm run build && npm run test:unit)
 ```
 
-`npm test` in `functions/` runs `test/updateCompanionSettings.test.mjs`, `test/petCompanion.test.mjs`, `test/verifyChoreSubmission.test.mjs`, `test/securityLogging.test.mjs`, and `scratch/verify_subagents_auth_cooldown.mjs` against an in-memory Firestore; it needs no secrets or emulator.
+`npm run test:unit` in `functions/` runs `test/updateCompanionSettings.test.mjs`, `test/petCompanion.test.mjs`, `test/verifyChoreSubmission.test.mjs`, `test/securityLogging.test.mjs`, and `scratch/verify_subagents_auth_cooldown.mjs` against an in-memory Firestore (requiring a prior `npm run build`); local `npm test` runs `npm run build && npm run test:unit`. Neither needs secrets or an emulator.
 
-### 4. Firebase Ledger Functions (`functions-ledger`)
+### 4. Ledger Functions & Firestore Emulator Suite (`ledger-emulator`, requires Java 21)
+The `ledger-emulator` job first installs, lints, builds, and unit-tests `functions-ledger`:
 ```bash
 (cd functions-ledger && npm ci && npm run lint && npm run build && npm test)
 ```
 
-### 5. Ledger Firestore Emulator Suite (`ledger-emulator`, requires Java 21)
-Uses the `firebase-tools` version pinned in the root `devDependencies` (run `npm ci` at the root first); `--no-install` stops npx from fetching a different, unpinned copy.
+It then runs the Firestore emulator suite using the `firebase-tools` version pinned in the root `devDependencies` (run `npm ci` at the root first); `--no-install` stops npx from fetching a different, unpinned copy.
 ```bash
 npx --no-install firebase emulators:exec --only firestore --project little-heroes-quest-8842 "node scratch/verify_household_auth_rules_emulator.mjs && node scratch/verify_ledger_emulator.mjs && node scratch/verify_ledger_backfill_rollback.mjs && node scratch/verify_ledger_restore_snapshot.mjs && node scratch/verify_ledger_bridge_contract.mjs && node scratch/verify_ledger_security.mjs && node scratch/verify_ledger_security_audit_emulator.mjs && node scratch/verify_ledger_seed.mjs && node scratch/verify_household_admin_reader.mjs && node scratch/verify_domain_split_emulator.mjs && node scratch/verify_phase5_subcollections_and_hardening.mjs && node scratch/verify_household_copy_emulator.mjs && node scratch/verify_ledger_switch_gaps_emulator.mjs && node scratch/verify_ledger_practice_flows.mjs && node scratch/verify_ledger_read_batching.mjs && node scratch/verify_ledger_reconcile_nightly.mjs"
 ```
@@ -102,9 +123,9 @@ A browser on `localhost`/`127.0.0.1`, or one driven by automation (`navigator.we
 
 The Firebase **web** SDK (`firebase/*`, used through `src/config/firebase.js`) ignores `FIRESTORE_EMULATOR_HOST`, so a Node test that imports `src/config/firebase.js` (directly or through any service or `src/state/store.js`) would sign in anonymously and write households to the live project. Under Node, `src/config/firebase.js` therefore wires Auth, Firestore, Storage and Functions to emulators on an unreachable local port (`127.0.0.1:1`) and keeps Firebase AI Logic (which has no emulator) off: the SDK objects exist, so tests that stub SDK calls keep working, but every real call (anonymous sign-in, a household write, a callable such as `createHousehold`) fails locally and nothing reaches Google. An unstubbed Firestore write waits forever offline, so stub it in the test rather than letting it hang. This is the default for any Node process (including `node scratch/x.mjs` run by hand), and `scratch/run_all_tests.js` also sets `LITTLE_HEROES_OFFLINE_TESTS=1` for every test, which always wins. Browsers have no Node `process`, so the deployed app is unaffected. Write tests against the offline fallbacks (or stub the service), never against the live project. The only exceptions are hand-run live tools (`scratch/test_live_firestore.js`, `scratch/test_db_comparison.js`): they import `scratch/_require_live_firebase_opt_in.mjs` first, refuse to run unless you set `LITTLE_HEROES_LIVE_FIREBASE=1` on purpose, and are automatically excluded by `scratch/run_all_tests.js`. `scratch/verify_no_live_firebase_in_tests.mjs` (part of `npm test`) checks this and runs representative tests with all outbound network blocked; it fails if any of them signs in, writes, creates a household, or otherwise reaches Google/Firebase.
 
-### 6. AGY Python Microservice (`agy-service`, `little-heroes-agy-service/`)
+### 5. AGY Python Microservice (`agy-service`, `little-heroes-agy-service/`)
 
-Pull requests targeting `main` run the `agy-service` job in `.github/workflows/ci.yml` on Python 3.12. Run these exact commands from the repository root to reproduce the CI checks locally before pushing:
+Pull requests targeting `main` run the `agy-service` job in `.github/workflows/ci.yml` on Python 3.12. Keep every package entry in `little-heroes-agy-service/requirements.txt` pinned to an exact `==` version compatible with Python 3.12 (preserving extras such as `uvicorn[standard]==...`) so local, CI, and Docker builds stay reproducible and `.github/scripts/security-remediate.mjs` can patch non-breaking vulnerabilities automatically (via Dependabot alerts or its `pip-audit` fallback). Run these exact commands from the repository root to reproduce the CI and remediation checks locally before pushing:
 
 1. **Compile Python bytecode** (catches syntax errors across all Python files):
    ```bash
@@ -131,7 +152,7 @@ Pull requests targeting `main` run the `agy-service` job in `.github/workflows/c
 
 5. **Run Python unit tests** (each file in a separate Python process for clean module isolation):
    ```bash
-   (cd little-heroes-agy-service && python -m unittest -v test_health_and_errors.py && python -m unittest -v test_trace_middleware.py && python -m unittest -v tests/test_persistence_offloading.py && python -m unittest -v tests/test_auth_and_security.py && pytest -v tests/test_main.py)
+   (cd little-heroes-agy-service && python -m unittest -v test_health_and_errors.py && python -m unittest -v test_trace_middleware.py && python -m unittest -v tests/test_persistence_offloading.py && python -m unittest -v tests/test_auth_and_security.py && python -m unittest -v tests/test_telemetry.py && pytest -v tests/test_main.py)
    ```
 
 6. **Build the Docker image** (validates `little-heroes-agy-service/Dockerfile` without pushing):
@@ -159,7 +180,12 @@ Pull requests targeting `main` run the `agy-service` job in `.github/workflows/c
        https://little-heroes-rex-agy-bnocc5pgdq-uc.a.run.app/api/rex/chat
      ```
 
-### 7. Cloudflare Image Worker (`cloudflare-worker/`, `.github/workflows/deploy-worker.yml`)
+8. **Verify nightly security remediation logic** (offline unit tests for npm audit, Python `==`/`>=` pinning, and `pip-audit` fallback parsing; also part of `npm test`):
+   ```bash
+   node scratch/verify_security_remediate_audit.mjs
+   ```
+
+### 6. Cloudflare Image Worker (`cloudflare-worker/`, `.github/workflows/deploy-worker.yml`)
 
 When modifying the Cloudflare image Worker (`cloudflare-worker/`), also run:
 ```bash
@@ -186,7 +212,7 @@ node scratch/verify_cloudflare_worker_origin.mjs
 ## Firebase Functions Deploy Checks
 
 - `.github/workflows/firebase-functions-deploy.yml` splits verification and deployment into two read-only-token jobs (`verify` → `deploy`) and includes itself in `on.push.paths`, with concurrency scoped to `firebase-functions-${{ github.ref }}` (`cancel-in-progress: false`):
-  - **`verify`** runs lint, build, and `npm test` for both `functions/` and `functions-ledger/`, plus Java 21 setup and the full Firestore rules/ledger emulator suite (15 scripts) and Storage rules emulator suite (`scratch/verify_storage_rules_emulator.mjs`), **without** accessing `FIREBASE_SERVICE_ACCOUNT` or authenticating to Google Cloud. A failing unit or emulator check stops the workflow before deployment.
+  - **`verify`** runs lint, build, and unit tests (`npm run test:unit` in `functions/`, `npm test` in `functions-ledger/`), plus Java 21 setup and the full Firestore rules/ledger emulator suite (15 scripts) and Storage rules emulator suite (`scratch/verify_storage_rules_emulator.mjs`), **without** accessing `FIREBASE_SERVICE_ACCOUNT` or authenticating to Google Cloud. A failing unit or emulator check stops the workflow before deployment.
   - **`deploy`** (`needs: verify`, `environment: firebase-production`) is gated to `github.ref == 'refs/heads/main'` on `push` or `workflow_dispatch`. Manual dispatches from non-`main` branches run `verify` only and skip `deploy`, so production is never mutated from a feature branch.
 - After the deploy it runs read-only smoke checks and fails the workflow if either is wrong: `GET https://us-central1-little-heroes-quest-8842.cloudfunctions.net/api/health` must return HTTP 200 with `"status": "ok"`, and an unauthenticated `POST` to the `ledger` callable must be rejected with HTTP 401 or 403. Neither spends Gemini quota or writes to Firestore.
 - Local equivalent: `curl -sS https://us-central1-little-heroes-quest-8842.cloudfunctions.net/api/health` and `curl -sS -X POST -H 'Content-Type: application/json' -d '{"data":{}}' https://us-central1-little-heroes-quest-8842.cloudfunctions.net/ledger`.

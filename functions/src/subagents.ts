@@ -11,9 +11,16 @@ import { onCall, HttpsError } from "firebase-functions/v2/https";
 import * as logger from "firebase-functions/logger";
 import { GoogleGenAI, Type } from "@google/genai";
 import { getApps, initializeApp } from "firebase-admin/app";
-import { FieldValue, Firestore, Timestamp, getFirestore } from "firebase-admin/firestore";
-import { logError, logSecurityEvent, logWarn } from "./logging";
-import { logGeminiUsage } from "./storyEngine/geminiUsage";
+import {
+  DocumentReference,
+  DocumentSnapshot,
+  FieldValue,
+  Firestore,
+  Timestamp,
+  getFirestore
+} from "firebase-admin/firestore";
+import { logError, logInfo, logSecurityEvent, logWarn, runCallableWithTrace } from "./logging";
+import { logGeminiUsage, startGeminiTimer } from "./storyEngine/geminiUsage";
 import { guardCompanionReply } from "./storyEngine/companionGuard";
 import { buildFallbackMicroQuests, isToddlerProfile } from "./fallbackMicroQuests";
 
@@ -183,34 +190,42 @@ function requireAuth(auth: SubagentAuthContext | undefined | null): SubagentAuth
   return auth;
 }
 
-async function resolveCandidateHouseholdCode(
+const SUBAGENT_HOUSEHOLD_AUTH_FIELDS = ["parentUids", "parentEmails", "heroes", "heroesMap"];
+
+async function getProjectedDocs(
   db: Firestore,
-  uid: string,
-  explicitCode: string | null
-): Promise<string | null> {
-  if (explicitCode) return explicitCode;
-  const linkSnap = await db.collection("user_households").doc(uid).get();
-  if (!linkSnap.exists) return null;
-  return normalizeOptionalHouseholdCode(linkSnap.data()?.householdCode);
+  refs: DocumentReference[],
+  fieldMask: string[]
+): Promise<DocumentSnapshot[]> {
+  if (typeof db.getAll === "function") {
+    return db.getAll(...refs, { fieldMask });
+  }
+  return Promise.all(refs.map((ref) => ref.get()));
+}
+
+async function fetchProjectedHouseholdData(
+  db: Firestore,
+  householdCode: string
+): Promise<Record<string, any> | null> {
+  const hRef = db.collection("households").doc(householdCode);
+  const [householdSnap] = await getProjectedDocs(db, [hRef], SUBAGENT_HOUSEHOLD_AUTH_FIELDS);
+  return householdSnap.exists ? (householdSnap.data() || {}) : null;
 }
 
 async function isAuthorizedHouseholdMember(
   db: Firestore,
   householdCode: string,
-  auth: SubagentAuthContext
+  auth: SubagentAuthContext,
+  preloadedMemberSnap?: DocumentSnapshot
 ): Promise<{ authorized: boolean; householdData: Record<string, any> | null }> {
   const hRef = db.collection("households").doc(householdCode);
-  const [memberSnap, householdSnap] = await Promise.all([
-    hRef.collection("members").doc(auth.uid).get(),
-    hRef.get()
-  ]);
-
-  const householdData = householdSnap.exists ? (householdSnap.data() || {}) : null;
+  const memberSnap = preloadedMemberSnap ?? await hRef.collection("members").doc(auth.uid).get();
 
   if (memberSnap.exists) {
-    return { authorized: true, householdData };
+    return { authorized: true, householdData: null };
   }
 
+  const householdData = await fetchProjectedHouseholdData(db, householdCode);
   if (!householdData) {
     return { authorized: false, householdData: null };
   }
@@ -234,9 +249,10 @@ async function householdContainsHero(
   db: Firestore,
   householdCode: string,
   heroId: string,
-  householdData: Record<string, any> | null
+  householdData: Record<string, any> | null,
+  preloadedSubHeroSnap?: DocumentSnapshot
 ): Promise<boolean> {
-  const subHeroSnap = await db
+  const subHeroSnap = preloadedSubHeroSnap ?? await db
     .collection("households")
     .doc(householdCode)
     .collection("heroes")
@@ -246,16 +262,17 @@ async function householdContainsHero(
     return true;
   }
 
-  if (householdData) {
-    if (Array.isArray(householdData.heroes)) {
-      if (householdData.heroes.some((h: any) => h && typeof h === "object" && h.id === heroId)) {
+  const resolvedHouseholdData = householdData ?? await fetchProjectedHouseholdData(db, householdCode);
+  if (resolvedHouseholdData) {
+    if (Array.isArray(resolvedHouseholdData.heroes)) {
+      if (resolvedHouseholdData.heroes.some((h: any) => h && typeof h === "object" && h.id === heroId)) {
         return true;
       }
     }
     if (
-      householdData.heroesMap &&
-      typeof householdData.heroesMap === "object" &&
-      Object.prototype.hasOwnProperty.call(householdData.heroesMap, heroId)
+      resolvedHouseholdData.heroesMap &&
+      typeof resolvedHouseholdData.heroesMap === "object" &&
+      Object.prototype.hasOwnProperty.call(resolvedHouseholdData.heroesMap, heroId)
     ) {
       return true;
     }
@@ -296,7 +313,26 @@ async function authorizeHeroAccess(
   }
 
   const explicitCode = normalizeOptionalHouseholdCode(rawHouseholdCode);
-  const heroSnap = await db.collection("heroes").doc(heroId).get();
+  const heroRef = db.collection("heroes").doc(heroId);
+
+  let heroSnap: DocumentSnapshot;
+  let preloadedLinkSnap: DocumentSnapshot | undefined;
+  let preloadedMemberSnap: DocumentSnapshot | undefined;
+  let preloadedSubHeroSnap: DocumentSnapshot | undefined;
+
+  if (explicitCode) {
+    const hRef = db.collection("households").doc(explicitCode);
+    [heroSnap, preloadedMemberSnap, preloadedSubHeroSnap] = await Promise.all([
+      heroRef.get(),
+      hRef.collection("members").doc(auth.uid).get(),
+      hRef.collection("heroes").doc(heroId).get()
+    ]);
+  } else {
+    [heroSnap, preloadedLinkSnap] = await Promise.all([
+      heroRef.get(),
+      db.collection("user_households").doc(auth.uid).get()
+    ]);
+  }
 
   if (heroSnap.exists) {
     const heroData = heroSnap.data() || {};
@@ -321,7 +357,12 @@ async function authorizeHeroAccess(
       }
 
       if (docHouseholdCode) {
-        const { authorized } = await isAuthorizedHouseholdMember(db, docHouseholdCode, auth);
+        const { authorized } = await isAuthorizedHouseholdMember(
+          db,
+          docHouseholdCode,
+          auth,
+          docHouseholdCode === explicitCode ? preloadedMemberSnap : undefined
+        );
         if (authorized) {
           return { authorizedHouseholdCode: docHouseholdCode };
         }
@@ -341,7 +382,8 @@ async function authorizeHeroAccess(
 
   // Legacy hero doc without owner/household metadata, or brand-new hero doc:
   // require verified household membership AND hero presence in that household.
-  const candidateCode = await resolveCandidateHouseholdCode(db, auth.uid, explicitCode);
+  const candidateCode = explicitCode
+    ?? (preloadedLinkSnap?.exists ? normalizeOptionalHouseholdCode(preloadedLinkSnap.data()?.householdCode) : null);
   if (!candidateCode) {
     logSecurityEvent({
       event: "auth_denied",
@@ -354,7 +396,22 @@ async function authorizeHeroAccess(
     throw new HttpsError("permission-denied", "Caller is not authorized for this hero.");
   }
 
-  const { authorized, householdData } = await isAuthorizedHouseholdMember(db, candidateCode, auth);
+  let memberSnap = preloadedMemberSnap;
+  let subHeroSnap = preloadedSubHeroSnap;
+  if (!memberSnap || !subHeroSnap) {
+    const hRef = db.collection("households").doc(candidateCode);
+    [memberSnap, subHeroSnap] = await Promise.all([
+      hRef.collection("members").doc(auth.uid).get(),
+      hRef.collection("heroes").doc(heroId).get()
+    ]);
+  }
+
+  const { authorized, householdData } = await isAuthorizedHouseholdMember(
+    db,
+    candidateCode,
+    auth,
+    memberSnap
+  );
   if (!authorized) {
     logSecurityEvent({
       event: "auth_denied",
@@ -367,7 +424,13 @@ async function authorizeHeroAccess(
     throw new HttpsError("permission-denied", "Caller is not a member of this household.");
   }
 
-  const hasHero = await householdContainsHero(db, candidateCode, heroId, householdData);
+  const hasHero = await householdContainsHero(
+    db,
+    candidateCode,
+    heroId,
+    householdData,
+    subHeroSnap
+  );
   if (!hasHero) {
     logSecurityEvent({
       event: "auth_denied",
@@ -408,28 +471,48 @@ export async function moderateSubmission(
       });
     }
 
-    const res = await ai.models.generateContent({
-      model: "gemini-3.8-flash",
-      contents,
-      config: {
-        systemInstruction: "You are the Little Heroes Safety Guardian subagent. Ensure content is 100% wholesome, safe, and family-friendly for toddlers and young children.",
-        responseMimeType: "application/json",
-        responseSchema: {
-          type: Type.OBJECT,
-          properties: {
-            isSafe: { type: Type.BOOLEAN },
-            feedback: { type: Type.STRING }
+    const elapsed = startGeminiTimer();
+    let res;
+    try {
+      res = await ai.models.generateContent({
+        model: "gemini-3.8-flash",
+        contents,
+        config: {
+          systemInstruction: "You are the Little Heroes Safety Guardian subagent. Ensure content is 100% wholesome, safe, and family-friendly for toddlers and young children.",
+          responseMimeType: "application/json",
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              isSafe: { type: Type.BOOLEAN },
+              feedback: { type: Type.STRING }
+            },
+            required: ["isSafe", "feedback"]
           },
-          required: ["isSafe", "feedback"]
-        },
-        maxOutputTokens: 80
-      }
-    });
+          maxOutputTokens: 80
+        }
+      });
+    } catch (callErr: any) {
+      logGeminiUsage({
+        feature: "subagent_moderation",
+        model: "gemini-3.8-flash",
+        response: null,
+        latencyMs: elapsed(),
+        outcome: "error",
+        fallbackUsed: true,
+        errorCode: callErr?.status ?? callErr?.code ?? callErr?.name ?? "error",
+        extra: { hasPhoto: Boolean(photo) }
+      });
+      throw callErr;
+    }
     logGeminiUsage({
       feature: "subagent_moderation",
       model: "gemini-3.8-flash",
       response: res,
-      extra: { hasPhoto: Boolean(photo) }
+      latencyMs: elapsed(),
+      outcome: res.text ? "ok" : "empty_response",
+      fallbackUsed: !res.text,
+      extra: { hasPhoto: Boolean(photo) },
+      logFn: (payload) => (payload.severity === "WARNING" ? logWarn : logInfo)("gemini_usage", "Gemini API usage", payload)
     });
 
     if (res.text) {
@@ -496,29 +579,49 @@ export async function evaluateHabitProof(
       });
     }
 
-    const res = await ai.models.generateContent({
-      model: "gemini-3.8-flash",
-      contents,
-      config: {
-        systemInstruction: "You are the Little Heroes Habit Verification Subagent. Assess honesty and effort with warm positive reinforcement.",
-        responseMimeType: "application/json",
-        responseSchema: {
-          type: Type.OBJECT,
-          properties: {
-            verified: { type: Type.BOOLEAN },
-            confidenceScore: { type: Type.INTEGER, description: "Between 50 and 99" },
-            reasoning: { type: Type.STRING }
+    const elapsed = startGeminiTimer();
+    let res;
+    try {
+      res = await ai.models.generateContent({
+        model: "gemini-3.8-flash",
+        contents,
+        config: {
+          systemInstruction: "You are the Little Heroes Habit Verification Subagent. Assess honesty and effort with warm positive reinforcement.",
+          responseMimeType: "application/json",
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              verified: { type: Type.BOOLEAN },
+              confidenceScore: { type: Type.INTEGER, description: "Between 50 and 99" },
+              reasoning: { type: Type.STRING }
+            },
+            required: ["verified", "confidenceScore", "reasoning"]
           },
-          required: ["verified", "confidenceScore", "reasoning"]
-        },
-        maxOutputTokens: 100
-      }
-    });
+          maxOutputTokens: 100
+        }
+      });
+    } catch (callErr: any) {
+      logGeminiUsage({
+        feature: "subagent_habit_verification",
+        model: "gemini-3.8-flash",
+        response: null,
+        latencyMs: elapsed(),
+        outcome: "error",
+        fallbackUsed: true,
+        errorCode: callErr?.status ?? callErr?.code ?? callErr?.name ?? "error",
+        extra: { hasPhoto: Boolean(photo) }
+      });
+      throw callErr;
+    }
     logGeminiUsage({
       feature: "subagent_habit_verification",
       model: "gemini-3.8-flash",
       response: res,
-      extra: { hasPhoto: Boolean(photo) }
+      latencyMs: elapsed(),
+      outcome: res.text ? "ok" : "empty_response",
+      fallbackUsed: !res.text,
+      extra: { hasPhoto: Boolean(photo) },
+      logFn: (payload) => (payload.severity === "WARNING" ? logWarn : logInfo)("gemini_usage", "Gemini API usage", payload)
     });
 
     if (res.text) {
@@ -566,30 +669,50 @@ export async function calculateRewardsAndProgression(
 
   try {
     const prompt = `Calculate fair gamified rewards for completing daily habit "${title}" by "${hero}". Companion pet: "${petId}". Return structured JSON with fair XP (15-50), coins (10-25), pet reaction, and parent recommendation.`;
-    const res = await ai.models.generateContent({
-      model: "gemini-3.8-flash",
-      contents: prompt,
-      config: {
-        systemInstruction: "You are the Little Heroes Progression & Reward Subagent. Calculate positive reinforcement currency and companion cheers.",
-        responseMimeType: "application/json",
-        responseSchema: {
-          type: Type.OBJECT,
-          properties: {
-            xpEarned: { type: Type.INTEGER },
-            coinsEarned: { type: Type.INTEGER },
-            petReaction: { type: Type.STRING },
-            parentRecommendation: { type: Type.STRING }
+    const elapsed = startGeminiTimer();
+    let res;
+    try {
+      res = await ai.models.generateContent({
+        model: "gemini-3.8-flash",
+        contents: prompt,
+        config: {
+          systemInstruction: "You are the Little Heroes Progression & Reward Subagent. Calculate positive reinforcement currency and companion cheers.",
+          responseMimeType: "application/json",
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              xpEarned: { type: Type.INTEGER },
+              coinsEarned: { type: Type.INTEGER },
+              petReaction: { type: Type.STRING },
+              parentRecommendation: { type: Type.STRING }
+            },
+            required: ["xpEarned", "coinsEarned", "petReaction", "parentRecommendation"]
           },
-          required: ["xpEarned", "coinsEarned", "petReaction", "parentRecommendation"]
-        },
-        maxOutputTokens: 120
-      }
-    });
+          maxOutputTokens: 120
+        }
+      });
+    } catch (callErr: any) {
+      logGeminiUsage({
+        feature: "subagent_reward_progression",
+        model: "gemini-3.8-flash",
+        response: null,
+        latencyMs: elapsed(),
+        outcome: "error",
+        fallbackUsed: true,
+        errorCode: callErr?.status ?? callErr?.code ?? callErr?.name ?? "error",
+        extra: { petId }
+      });
+      throw callErr;
+    }
     logGeminiUsage({
       feature: "subagent_reward_progression",
       model: "gemini-3.8-flash",
       response: res,
-      extra: { petId }
+      latencyMs: elapsed(),
+      outcome: res.text ? "ok" : "empty_response",
+      fallbackUsed: !res.text,
+      extra: { petId },
+      logFn: (payload) => (payload.severity === "WARNING" ? logWarn : logInfo)("gemini_usage", "Gemini API usage", payload)
     });
 
     if (res.text) {
@@ -717,45 +840,64 @@ Task: "${title}". Child "${hero}" reports: "${notes}". Companion pet: "${petId}"
       });
     }
 
-    const res = await ai.models.generateContent({
-      model: "gemini-3.8-flash",
-      contents,
-      config: {
-        systemInstruction: "You are the Little Heroes Safety Guardian, Habit Verification, and Progression & Reward coordinator. First ensure content is 100% wholesome, safe, and family-friendly for toddlers and young children. Then assess honesty and effort with warm positive reinforcement and calculate fair currency and companion cheers.",
-        responseMimeType: "application/json",
-        responseSchema: {
-          type: Type.OBJECT,
-          properties: {
-            isSafe: { type: Type.BOOLEAN },
-            feedback: { type: Type.STRING },
-            verified: { type: Type.BOOLEAN },
-            confidenceScore: { type: Type.INTEGER, description: "Between 50 and 99" },
-            reasoning: { type: Type.STRING },
-            xpEarned: { type: Type.INTEGER },
-            coinsEarned: { type: Type.INTEGER },
-            petReaction: { type: Type.STRING },
-            parentRecommendation: { type: Type.STRING }
+    const elapsed = startGeminiTimer();
+    let res;
+    try {
+      res = await ai.models.generateContent({
+        model: "gemini-3.8-flash",
+        contents,
+        config: {
+          systemInstruction: "You are the Little Heroes Safety Guardian, Habit Verification, and Progression & Reward coordinator. First ensure content is 100% wholesome, safe, and family-friendly for toddlers and young children. Then assess honesty and effort with warm positive reinforcement and calculate fair currency and companion cheers.",
+          responseMimeType: "application/json",
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              isSafe: { type: Type.BOOLEAN },
+              feedback: { type: Type.STRING },
+              verified: { type: Type.BOOLEAN },
+              confidenceScore: { type: Type.INTEGER, description: "Between 50 and 99" },
+              reasoning: { type: Type.STRING },
+              xpEarned: { type: Type.INTEGER },
+              coinsEarned: { type: Type.INTEGER },
+              petReaction: { type: Type.STRING },
+              parentRecommendation: { type: Type.STRING }
+            },
+            required: [
+              "isSafe",
+              "feedback",
+              "verified",
+              "confidenceScore",
+              "reasoning",
+              "xpEarned",
+              "coinsEarned",
+              "petReaction",
+              "parentRecommendation"
+            ]
           },
-          required: [
-            "isSafe",
-            "feedback",
-            "verified",
-            "confidenceScore",
-            "reasoning",
-            "xpEarned",
-            "coinsEarned",
-            "petReaction",
-            "parentRecommendation"
-          ]
-        },
-        // Room for all nine fields: a truncated JSON reply fails closed to manual review.
-        maxOutputTokens: 512
-      }
-    });
+          // Room for all nine fields: a truncated JSON reply fails closed to manual review.
+          maxOutputTokens: 512
+        }
+      });
+    } catch (callErr: any) {
+      logGeminiUsage({
+        feature: "subagent_chore_verification",
+        model: "gemini-3.8-flash",
+        response: null,
+        latencyMs: elapsed(),
+        outcome: "error",
+        fallbackUsed: true,
+        errorCode: callErr?.status ?? callErr?.code ?? callErr?.name ?? "error",
+        extra: { hasPhoto, petId }
+      });
+      throw callErr;
+    }
     logGeminiUsage({
       feature: "subagent_chore_verification",
       model: "gemini-3.8-flash",
       response: res,
+      latencyMs: elapsed(),
+      outcome: res.text ? "ok" : "empty_response",
+      fallbackUsed: !res.text,
       extra: { hasPhoto, petId }
     });
 
@@ -1118,10 +1260,10 @@ export async function handleVerifyChoreSubmission(
 
 export const verifyChoreSubmission = onCall(
   { secrets: ["GEMINI_API_KEY"], cors: true },
-  async (request) => {
+  async (request) => runCallableWithTrace(request, async (_traceCtx, cleanData) => {
     const db = getFirestore();
-    return handleVerifyChoreSubmission(db, request.auth as SubagentAuthContext | undefined, request.data);
-  }
+    return handleVerifyChoreSubmission(db, request.auth as SubagentAuthContext | undefined, cleanData);
+  })
 );
 
 // -------------------------------------------------------------------------
@@ -1220,10 +1362,10 @@ async function releaseMicroQuestReservation(
 
 export const generateDailyMicroQuests = onCall(
   { secrets: ["GEMINI_API_KEY"], cors: true },
-  async (request) => {
+  async (request) => runCallableWithTrace(request, async (_traceCtx, cleanData) => {
     const db = getFirestore();
-    return handleGenerateDailyMicroQuests(db, request.auth as SubagentAuthContext | undefined, request.data);
-  }
+    return handleGenerateDailyMicroQuests(db, request.auth as SubagentAuthContext | undefined, cleanData);
+  })
 );
 
 export async function handleGenerateDailyMicroQuests(
@@ -1287,51 +1429,71 @@ Tailor the tasks to be fun, actionable, and age-appropriate for the "${timePhase
   const ai = deps.ai || new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
 
   try {
-    const result = await ai.models.generateContent({
-      model: "gemini-3.7-flash",
-      contents: prompt,
-      config: {
-        systemInstruction: "You are the Little Heroes Autonomous Quest Architect. Generate creative, engaging micro-adventures with valid Material Symbols icon ligatures. Never repeat habits already completed today.",
-        responseMimeType: "application/json",
-        responseSchema: {
-          type: Type.ARRAY,
-          items: {
-            type: Type.OBJECT,
-            properties: {
-              id: { type: Type.STRING },
-              title: { type: Type.STRING },
-              description: { type: Type.STRING },
-              category: { type: Type.STRING, description: "morning | afternoon | evening | bedtime | active | learning" },
-              timeWindow: { type: Type.STRING },
-              targetAction: { type: Type.STRING },
-              coinReward: { type: Type.INTEGER },
-              pointReward: { type: Type.INTEGER },
-              xpReward: { type: Type.INTEGER },
-              petCheer: { type: Type.STRING },
-              icon: { type: Type.STRING, description: "Material symbol ligature name e.g. dentistry, toys, menu_book, local_drink, bed" }
-            },
-            required: [
-              "id",
-              "title",
-              "description",
-              "category",
-              "targetAction",
-              "coinReward",
-              "pointReward",
-              "xpReward",
-              "petCheer",
-              "icon"
-            ]
-          }
-        },
-        maxOutputTokens: 600
-      }
-    });
+    const elapsed = startGeminiTimer();
+    let result;
+    try {
+      result = await ai.models.generateContent({
+        model: "gemini-3.7-flash",
+        contents: prompt,
+        config: {
+          systemInstruction: "You are the Little Heroes Autonomous Quest Architect. Generate creative, engaging micro-adventures with valid Material Symbols icon ligatures. Never repeat habits already completed today.",
+          responseMimeType: "application/json",
+          responseSchema: {
+            type: Type.ARRAY,
+            items: {
+              type: Type.OBJECT,
+              properties: {
+                id: { type: Type.STRING },
+                title: { type: Type.STRING },
+                description: { type: Type.STRING },
+                category: { type: Type.STRING, description: "morning | afternoon | evening | bedtime | active | learning" },
+                timeWindow: { type: Type.STRING },
+                targetAction: { type: Type.STRING },
+                coinReward: { type: Type.INTEGER },
+                pointReward: { type: Type.INTEGER },
+                xpReward: { type: Type.INTEGER },
+                petCheer: { type: Type.STRING },
+                icon: { type: Type.STRING, description: "Material symbol ligature name e.g. dentistry, toys, menu_book, local_drink, bed" }
+              },
+              required: [
+                "id",
+                "title",
+                "description",
+                "category",
+                "targetAction",
+                "coinReward",
+                "pointReward",
+                "xpReward",
+                "petCheer",
+                "icon"
+              ]
+            }
+          },
+          maxOutputTokens: 600
+        }
+      });
+    } catch (callErr: any) {
+      logGeminiUsage({
+        feature: "subagent_micro_quests",
+        model: "gemini-3.7-flash",
+        response: null,
+        latencyMs: elapsed(),
+        outcome: "error",
+        fallbackUsed: true,
+        errorCode: callErr?.status ?? callErr?.code ?? callErr?.name ?? "error",
+        extra: { ageTier: isToddler ? "toddler" : "kid" }
+      });
+      throw callErr;
+    }
     logGeminiUsage({
       feature: "subagent_micro_quests",
       model: "gemini-3.7-flash",
       response: result,
-      extra: { ageTier: isToddler ? "toddler" : "kid" }
+      latencyMs: elapsed(),
+      outcome: result.text ? "ok" : "empty_response",
+      fallbackUsed: !result.text,
+      extra: { ageTier: isToddler ? "toddler" : "kid" },
+      logFn: (payload) => (payload.severity === "WARNING" ? logWarn : logInfo)("gemini_usage", "Gemini API usage", payload)
     });
 
     let quests: Record<string, unknown>[] = [];
@@ -1348,7 +1510,6 @@ Tailor the tasks to be fun, actionable, and age-appropriate for the "${timePhase
         petId: pet
       });
     }
-
     return {
       success: true,
       source: "cloud",

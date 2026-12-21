@@ -6,7 +6,7 @@ import {
   getAdminDb,
   getNetGuardAdminDb
 } from './adminFirestore.js';
-import { logger as defaultLogger } from './logger.js';
+import { logger as defaultLogger, ignoreExpectedError } from './logger.js';
 
 export const DEFAULT_READINESS_TIMEOUT_MS = 2500;
 export const DEFAULT_DRAIN_TIMEOUT_MS = 5000;
@@ -38,7 +38,7 @@ async function runWithTimeout(promise, timeoutMs) {
     }, timeoutMs);
   });
   // Prevent late rejections after timeout from becoming unhandled rejections.
-  promise.catch(() => {});
+  promise.catch((err) => ignoreExpectedError('late readiness probe rejection after timeout', err));
   try {
     return await Promise.race([promise, timeoutPromise]);
   } finally {

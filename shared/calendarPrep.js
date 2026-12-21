@@ -44,7 +44,7 @@ function cleanTitle(value) {
   return String(value || '')
     .replace(/\\([,;\\])/g, '$1')
     .replace(/\\n/gi, ' ')
-    .replace(/[\u0000-\u001f\u007f]/g, ' ')
+    .replace(/\p{Cc}/gu, ' ')
     .replace(/\s+/g, ' ')
     .trim()
     .slice(0, MAX_TITLE);

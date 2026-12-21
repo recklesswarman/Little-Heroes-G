@@ -1,7 +1,7 @@
 // Rex Voice Lab: mic -> whisper.cpp -> Rex (Gemini chat) -> Piper.
 // Server side lives in server/voiceLabService.js (env: WHISPER_CPP_URL, PIPER_URL, PIPER_MODE, PIPER_VOICE).
 import { encodeWav, resampleMono, toMono } from './wav.js';
-import { serverApiUrl, getVoiceAuthHeaders } from '../services/serverApi.js';
+import { serverApiUrl, getVoiceAuthHeaders, tracedFetch } from '../services/serverApi.js';
 import { getScrollBehavior } from '../utils/reducedMotion.js';
 
 const $ = id => document.getElementById(id);
@@ -32,7 +32,7 @@ async function checkStatus() {
   setDot('piper-dot', null);
   try {
     const authHeaders = await getVoiceAuthHeaders();
-    const r = await fetch(serverApiUrl('/api/voice/status'), { headers: authHeaders });
+    const r = await tracedFetch(serverApiUrl('/api/voice/status'), { headers: authHeaders });
     if (!r.ok) {
       setDot('whisper-dot', false);
       setDot('piper-dot', false);
@@ -95,14 +95,14 @@ async function blobToWav(blob) {
 
 async function transcribe(wavBlob) {
   const authHeaders = await getVoiceAuthHeaders();
-  const r = await fetch(serverApiUrl('/api/voice/stt'), { method: 'POST', headers: { 'Content-Type': 'audio/wav', ...authHeaders }, body: wavBlob });
+  const r = await tracedFetch(serverApiUrl('/api/voice/stt'), { method: 'POST', headers: { 'Content-Type': 'audio/wav', ...authHeaders }, body: wavBlob });
   const json = await r.json().catch(() => ({}));
   if (!r.ok || !json.ok) throw new Error(json.error || `Speech-to-text failed (${r.status})`);
   return json.text || '';
 }
 
 async function askRex(message) {
-  const r = await fetch(serverApiUrl('/api/gemini/chat'), {
+  const r = await tracedFetch(serverApiUrl('/api/gemini/chat'), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ message, history: history.slice(-8), petId: 'rex', speedMode: 'fast', childName: 'Little Hero' })
@@ -114,7 +114,7 @@ async function askRex(message) {
 
 async function speak(text) {
   const authHeaders = await getVoiceAuthHeaders();
-  const r = await fetch(serverApiUrl('/api/voice/tts'), { method: 'POST', headers: { 'Content-Type': 'application/json', ...authHeaders }, body: JSON.stringify({ text }) });
+  const r = await tracedFetch(serverApiUrl('/api/voice/tts'), { method: 'POST', headers: { 'Content-Type': 'application/json', ...authHeaders }, body: JSON.stringify({ text }) });
   if (!r.ok) {
     const json = await r.json().catch(() => ({}));
     throw new Error(json.error || `Piper failed (${r.status})`);

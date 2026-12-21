@@ -1,4 +1,4 @@
-import { rexUrl } from './serverApi.js';
+import { rexUrl, tracedFetch } from './serverApi.js';
 import { cloudFunctionsService } from './cloudFunctionsService.js';
 import { auth } from '../config/firebase.js';
 import { summarizeHeroWeek, listHeroes, isCountedLog, recordTime } from '../../shared/familyInsights.js';
@@ -436,7 +436,7 @@ class AIDevelopmentalReportService {
         console.warn('Could not obtain Firebase ID token for parent report:', tokenErr?.message || tokenErr);
       }
 
-      const res = await fetch(agyEndpoint, {
+      const res = await tracedFetch(agyEndpoint, {
         method: 'POST',
         headers,
         body: JSON.stringify({
@@ -543,14 +543,12 @@ class AIDevelopmentalReportService {
     activeDays = 0,
     readingSessions = 0,
     brushSessions = 0,
-    morningRoutines = 0,
     hygieneBattles = 0,
     totalGames = 0,
     totalGameStars = 0,
     uniqueSubjects = [],
     totalMovementMinutes = 0,
     totalMovementSessions = 0,
-    feverBursts = 0,
     totalExpeditions = 0,
     bedtimeStories = 0,
     pictureBooksOpened = 0,

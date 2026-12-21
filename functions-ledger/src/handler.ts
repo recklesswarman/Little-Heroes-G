@@ -1002,6 +1002,10 @@ async function dispatchLedgerActionInner(
           return Math.min(maxBuff, Math.max(fromArgs, fromObserved));
         };
 
+        const photoProof = args.photoProof && typeof args.photoProof === "object"
+          ? args.photoProof
+          : null;
+
         return core.plan("recordActivity", {
           wallet: wSnap.data(),
           rule,
@@ -1015,6 +1019,7 @@ async function dispatchLedgerActionInner(
           title: String(args.title || rawActivityId),
           existingLock: ctx.lockSnap.exists ? ctx.lockSnap.data() : null,
           lockTaskId: brushSlot,
+          photoProof,
           curves,
           txnId,
           now: nowIso,

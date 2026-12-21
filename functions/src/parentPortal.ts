@@ -4,9 +4,15 @@ import { onCall, HttpsError } from "firebase-functions/v2/https";
 import * as logger from "firebase-functions/logger";
 import { GoogleGenAI, Type } from "@google/genai";
 import { getApps, initializeApp } from "firebase-admin/app";
-import { Firestore, getFirestore, Timestamp } from "firebase-admin/firestore";
-import { errorSummary, extractRequestIdFromHeaders, logError, logSecurityEvent } from "./logging";
-import { logGeminiUsage } from "./storyEngine/geminiUsage";
+import {
+  DocumentReference,
+  DocumentSnapshot,
+  Firestore,
+  getFirestore,
+  Timestamp,
+} from "firebase-admin/firestore";
+import { errorSummary, extractRequestIdFromHeaders, logError, logInfo, logSecurityEvent, logWarn, runCallableWithTrace } from "./logging";
+import { logGeminiUsage, startGeminiTimer } from "./storyEngine/geminiUsage";
 import { sanitizeFocusHabits, sanitizeInterests } from "./heroPersonalization";
 import { normalizeHouseholdCode, validateHeroId } from "./heroValidators";
 
@@ -247,18 +253,24 @@ export function isRealParentAccount(
   return false;
 }
 
-export async function hasActiveParentSession(
+const COMPANION_AUTH_FIELD_MASK = ["revokedUids", "parentUids", "parentEmails", "expiresAt"];
+const LEGACY_HERO_ROSTER_FIELD_MASK = ["heroes", "heroesMap"];
+
+async function getProjectedDocs(
   db: Firestore,
-  householdCode: string,
-  uid: string,
+  refs: DocumentReference[],
+  fieldMask: string[]
+): Promise<DocumentSnapshot[]> {
+  if (typeof db.getAll === "function") {
+    return db.getAll(...refs, { fieldMask });
+  }
+  return Promise.all(refs.map((ref) => ref.get()));
+}
+
+function isActiveParentSessionSnap(
+  sessSnap: DocumentSnapshot,
   nowMs: number = Date.now()
-): Promise<boolean> {
-  const sessSnap = await db
-    .collection("households")
-    .doc(householdCode)
-    .collection("parent_sessions")
-    .doc(uid)
-    .get();
+): boolean {
   if (!sessSnap.exists) {
     return false;
   }
@@ -276,12 +288,25 @@ export async function hasActiveParentSession(
   return Number.isFinite(expMs) && expMs > nowMs;
 }
 
-export async function householdContainsHero(
+export async function hasActiveParentSession(
   db: Firestore,
   householdCode: string,
+  uid: string,
+  nowMs: number = Date.now()
+): Promise<boolean> {
+  const sessRef = db
+    .collection("households")
+    .doc(householdCode)
+    .collection("parent_sessions")
+    .doc(uid);
+  const [sessSnap] = await getProjectedDocs(db, [sessRef], ["expiresAt"]);
+  return isActiveParentSessionSnap(sessSnap, nowMs);
+}
+
+function householdDataContainsHero(
   householdData: Record<string, unknown>,
   heroId: string
-): Promise<boolean> {
+): boolean {
   if (Array.isArray(householdData.heroes)) {
     const foundInArray = householdData.heroes.some(
       (entry) =>
@@ -303,6 +328,19 @@ export async function householdContainsHero(
     Object.prototype.hasOwnProperty.call(heroesMap, heroId) &&
     (heroesMap as Record<string, unknown>)[heroId] != null
   ) {
+    return true;
+  }
+
+  return false;
+}
+
+export async function householdContainsHero(
+  db: Firestore,
+  householdCode: string,
+  householdData: Record<string, unknown>,
+  heroId: string
+): Promise<boolean> {
+  if (householdDataContainsHero(householdData, heroId)) {
     return true;
   }
 
@@ -340,7 +378,14 @@ export async function handleUpdateCompanionSettings(
   const validatedSettings = validateCompanionSettings(rawData.settings);
 
   const householdRef = db.collection("households").doc(householdCode);
-  const householdSnap = await householdRef.get();
+  const sessionRef = householdRef.collection("parent_sessions").doc(auth.uid);
+  const heroSubdocRef = householdRef.collection("heroes").doc(heroId);
+
+  const [householdSnap, sessionSnap, heroSubdocSnap] = await getProjectedDocs(
+    db,
+    [householdRef, sessionRef, heroSubdocRef],
+    COMPANION_AUTH_FIELD_MASK
+  );
   if (!householdSnap.exists) {
     logSecurityEvent({
       event: "auth_denied",
@@ -369,7 +414,7 @@ export async function handleUpdateCompanionSettings(
 
   const authorized =
     isRealParentAccount(auth, householdData) ||
-    (await hasActiveParentSession(db, householdCode, auth.uid, nowMs));
+    isActiveParentSessionSnap(sessionSnap, nowMs);
   if (!authorized) {
     logSecurityEvent({
       event: "auth_denied",
@@ -382,7 +427,18 @@ export async function handleUpdateCompanionSettings(
     throw new HttpsError("permission-denied", "Unauthorized parent account.");
   }
 
-  const heroInHousehold = await householdContainsHero(db, householdCode, householdData, heroId);
+  let heroInHousehold = heroSubdocSnap.exists;
+  if (!heroInHousehold) {
+    const [legacyHouseholdSnap] = await getProjectedDocs(
+      db,
+      [householdRef],
+      LEGACY_HERO_ROSTER_FIELD_MASK
+    );
+    const legacyHouseholdData = (
+      legacyHouseholdSnap.exists ? legacyHouseholdSnap.data() || {} : {}
+    ) as Record<string, unknown>;
+    heroInHousehold = householdDataContainsHero(legacyHouseholdData, heroId);
+  }
   if (!heroInHousehold) {
     logSecurityEvent({
       event: "auth_denied",
@@ -406,19 +462,21 @@ export async function handleUpdateCompanionSettings(
 }
 
 export const updateCompanionSettings = onCall({ cors: true }, async (request) => {
-  const auth: ParentAuthContext | null = request.auth
-    ? {
-        uid: request.auth.uid,
-        email: typeof request.auth.token?.email === "string" ? request.auth.token.email : null,
-        emailVerified: request.auth.token?.email_verified === true,
-        signInProvider:
-          typeof request.auth.token?.firebase?.sign_in_provider === "string"
-            ? request.auth.token.firebase.sign_in_provider
-            : null,
-      }
-    : null;
+  return runCallableWithTrace(request, async (_traceCtx, cleanData) => {
+    const auth: ParentAuthContext | null = request.auth
+      ? {
+          uid: request.auth.uid,
+          email: typeof request.auth.token?.email === "string" ? request.auth.token.email : null,
+          emailVerified: request.auth.token?.email_verified === true,
+          signInProvider:
+            typeof request.auth.token?.firebase?.sign_in_provider === "string"
+              ? request.auth.token.firebase.sign_in_provider
+              : null,
+        }
+      : null;
 
-  return handleUpdateCompanionSettings(getFirestore(), auth, request.data);
+    return handleUpdateCompanionSettings(getFirestore(), auth, cleanData);
+  });
 });
 
 export interface ParentInsightsMetricsSummary {
@@ -467,20 +525,21 @@ export interface ParentInsightsRequest {
 }
 
 export const getParentInsights = onCall({ secrets: ["GEMINI_API_KEY"], cors: true }, async (request) => {
-  // Every app device signs in (anonymously at least) before calling, so an unsigned caller is
-  // not the app: refuse it instead of spending the family's Gemini key. The app falls back to
-  // its local report when this call fails.
-  if (!request.auth) {
-    logSecurityEvent({
-      event: "auth_unauthenticated",
-      errorCode: "unauthenticated",
-      functionName: "getParentInsights",
-      reason: "missing_auth",
-      requestId: extractRequestIdFromHeaders(request.rawRequest?.headers as Record<string, unknown> | undefined),
-    });
-    throw new HttpsError("unauthenticated", "Sign in to get parent insights.");
-  }
-  const raw = (request.data || {}) as ParentInsightsRequest;
+  return runCallableWithTrace(request, async (traceCtx, cleanData) => {
+    // Every app device signs in (anonymously at least) before calling, so an unsigned caller is
+    // not the app: refuse it instead of spending the family's Gemini key. The app falls back to
+    // its local report when this call fails.
+    if (!request.auth) {
+      logSecurityEvent({
+        event: "auth_unauthenticated",
+        errorCode: "unauthenticated",
+        functionName: "getParentInsights",
+        reason: "missing_auth",
+        requestId: traceCtx.requestId,
+      });
+      throw new HttpsError("unauthenticated", "Sign in to get parent insights.");
+    }
+    const raw = (cleanData || {}) as ParentInsightsRequest;
   const safeNum = (v: unknown, fallback = 0): number => {
     const n = Number(v);
     return Number.isFinite(n) ? Math.max(0, n) : fallback;
@@ -607,55 +666,74 @@ Generate a concise, uplifting Parent Insight report in valid JSON:
 }`;
 
   try {
-    const response = await ai.models.generateContent({
-      model: "gemini-3.8-flash",
-      contents: prompt,
-      config: {
-        systemInstruction: "You are an expert pediatric psychologist and positive parenting guide. Provide encouraging, constructive, actionable family habit insights in strict structured JSON.",
-        responseMimeType: "application/json",
-        responseSchema: {
-          type: Type.OBJECT,
-          properties: {
-            executiveSummary: {
-              type: Type.STRING,
-              description: "Brief overview of family momentum and positive reinforcement"
+    const elapsed = startGeminiTimer();
+    let response;
+    try {
+      response = await ai.models.generateContent({
+        model: "gemini-3.8-flash",
+        contents: prompt,
+        config: {
+          systemInstruction: "You are an expert pediatric psychologist and positive parenting guide. Provide encouraging, constructive, actionable family habit insights in strict structured JSON.",
+          responseMimeType: "application/json",
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              executiveSummary: {
+                type: Type.STRING,
+                description: "Brief overview of family momentum and positive reinforcement"
+              },
+              praiseHighlights: {
+                type: Type.ARRAY,
+                items: { type: Type.STRING },
+                description: "Specific milestones or earnest efforts to praise the children for"
+              },
+              habitFocusAreas: {
+                type: Type.ARRAY,
+                items: { type: Type.STRING },
+                description: "Gentle suggestions for habits or routines to focus on next"
+              },
+              parentTips: {
+                type: Type.ARRAY,
+                items: { type: Type.STRING },
+                description: "Actionable positive parenting tips tailored to the family"
+              },
+              recommendedReward: {
+                type: Type.STRING,
+                description: "Real-world non-screen bonding activity or family reward"
+              }
             },
-            praiseHighlights: {
-              type: Type.ARRAY,
-              items: { type: Type.STRING },
-              description: "Specific milestones or earnest efforts to praise the children for"
-            },
-            habitFocusAreas: {
-              type: Type.ARRAY,
-              items: { type: Type.STRING },
-              description: "Gentle suggestions for habits or routines to focus on next"
-            },
-            parentTips: {
-              type: Type.ARRAY,
-              items: { type: Type.STRING },
-              description: "Actionable positive parenting tips tailored to the family"
-            },
-            recommendedReward: {
-              type: Type.STRING,
-              description: "Real-world non-screen bonding activity or family reward"
-            }
+            required: [
+              "executiveSummary",
+              "praiseHighlights",
+              "habitFocusAreas",
+              "parentTips",
+              "recommendedReward"
+            ]
           },
-          required: [
-            "executiveSummary",
-            "praiseHighlights",
-            "habitFocusAreas",
-            "parentTips",
-            "recommendedReward"
-          ]
-        },
-        maxOutputTokens: 500
-      }
-    });
+          maxOutputTokens: 500
+        }
+      });
+    } catch (callErr: any) {
+      logGeminiUsage({
+        feature: "parent_insights",
+        model: "gemini-3.8-flash",
+        response: null,
+        latencyMs: elapsed(),
+        outcome: "error",
+        fallbackUsed: true,
+        errorCode: callErr?.status ?? callErr?.code ?? callErr?.name ?? "error",
+        extra: { heroCount: Array.isArray(data.heroes) ? data.heroes.length : 0 }
+      });
+      throw callErr;
+    }
     logGeminiUsage({
       feature: "parent_insights",
       model: "gemini-3.8-flash",
       response,
-      extra: { heroCount: Array.isArray(data.heroes) ? data.heroes.length : 0 }
+      latencyMs: elapsed(),
+      outcome: "ok",
+      extra: { heroCount: Array.isArray(data.heroes) ? data.heroes.length : 0 },
+      logFn: (payload) => (payload.severity === "WARNING" ? logWarn : logInfo)("gemini_usage", "Gemini API usage", payload)
     });
 
     let insights: any = null;
@@ -695,4 +773,5 @@ Generate a concise, uplifting Parent Insight report in valid JSON:
     });
     throw new HttpsError("internal", error.message || "Failed to generate parent insights.");
   }
+  });
 });

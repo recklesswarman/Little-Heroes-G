@@ -4,7 +4,6 @@
  * from the Cloudflare Workers AI free image generation API.
  */
 
-import { store } from '../state/store.js';
 import { computeMd5 } from '../utils/md5.js';
 import {
   extractSceneFocalNarrative as sharedExtract,
@@ -13,6 +12,7 @@ import {
 } from '../../shared/storyEngine/scenes.js';
 import { DEFAULT_HERO_LOOK_DETAILED } from '../../shared/storyEngine/avatarLook.js';
 import { checkPicturePose, shouldRedrawForPose, redrawLine, petColourMismatch, poseCheckEnabled } from './picturePoseCheck.js';
+import { tracedFetch } from './serverApi.js';
 import { ignoreExpectedError } from './telemetryService.js';
 
 const clientIllustrationCache = new Map();
@@ -241,7 +241,6 @@ export class BedtimeIllustrationService {
   generateFallbackIllustration(params = {}) {
     const {
       chapterNumber = 1,
-      chapterTitle = '',
       realmName = 'Starlight Realm',
       heroName = 'Hero',
       petName = 'Companion'
@@ -366,7 +365,7 @@ export class BedtimeIllustrationService {
             try {
               const cleanUrl = this.apiUrl.endsWith('/') ? this.apiUrl : `${this.apiUrl}/`;
 
-              const directRes = await fetch(cleanUrl, {
+              const directRes = await tracedFetch(cleanUrl, {
                 method: 'POST',
                 headers: {
                   'Content-Type': 'application/json'
@@ -399,8 +398,8 @@ export class BedtimeIllustrationService {
                       binary += String.fromCharCode.apply(null, bytes.subarray(i, Math.min(i + 8192, len)));
                     }
                     imageUrl = `data:${contentType || 'image/jpeg'};base64,${btoa(binary)}`;
-                  } else if (typeof Buffer !== 'undefined') {
-                    imageUrl = `data:${contentType || 'image/jpeg'};base64,${Buffer.from(arrayBuffer).toString('base64')}`;
+                  } else if (typeof globalThis.Buffer !== 'undefined') {
+                    imageUrl = `data:${contentType || 'image/jpeg'};base64,${globalThis.Buffer.from(arrayBuffer).toString('base64')}`;
                   }
                 }
               }
@@ -413,7 +412,7 @@ export class BedtimeIllustrationService {
           if (!imageUrl) {
             try {
               const baseUrl = typeof window !== 'undefined' && window.location?.origin ? '' : '';
-              const proxyRes = await fetch(`${baseUrl}/api/story/illustration`, {
+              const proxyRes = await tracedFetch(`${baseUrl}/api/story/illustration`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ ...payload, prompt: promptText, seed: seedValue }),

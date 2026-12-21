@@ -2,6 +2,8 @@
 // - Andika (self-hosted via @fontsource/andika): loaded only when a view renders
 //   beginning-reader elements (.kid-read, .ra-word, .lh-tap-word, [data-word-phonics]).
 // - Atkinson Hyperlegible (Google Fonts): injected once when a kid enables reading-font-mode.
+import { ignoreExpectedError } from '../services/telemetryService.js';
+
 export const ANDIKA_SELECTOR = '.kid-read, .ra-word, .lh-tap-word, [data-word-phonics]';
 export const ATKINSON_FONT_LINK_ID = 'lh-atkinson-hyperlegible-font';
 export const ATKINSON_FONT_HREF =
@@ -38,7 +40,9 @@ export function ensureAndikaIfUsed(root = document) {
     if (root && root.querySelector && root.querySelector(ANDIKA_SELECTOR)) {
       return ensureAndikaFonts();
     }
-  } catch { /* ignore */ }
+  } catch (err) {
+    ignoreExpectedError('querySelector for reading font unavailable in mock root', err);
+  }
   return Promise.resolve(false);
 }
 

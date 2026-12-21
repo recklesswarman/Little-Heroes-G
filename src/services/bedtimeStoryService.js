@@ -13,7 +13,6 @@ import { stopCompanionAudio } from './voiceService.js';
 import { speakStoryChapter, stopStoryAudio, prepareStoryAudio } from './storyAudioService.js';
 import { Sound } from '../audio/sfx.js';
 import {
-  BEDTIME_REALMS,
   BEDTIME_MORALS,
   CONSTELLATION_STICKERS,
   getBedtimeRealm,
@@ -31,7 +30,7 @@ import { lookForAvatarId } from '../../shared/storyEngine/avatarLook.js';
 import { reportError, ignoreExpectedError } from './telemetryService.js';
 import { sheetLook, sheetPromptFields, getCharacterReference, waitForCharacterSheet } from './characterSheetService.js';
 import { scenePromptFromPlan } from '../../shared/storyEngine/scenes.js';
-import { getServerApiBase } from './serverApi.js';
+import { getServerApiBase, tracedFetch } from './serverApi.js';
 import { getDailyStoryHighlights } from './journeyCoordinator.js';
 import { domainSyncService } from './domainSyncService.js';
 import { resolveHeroPersonalization } from '../../shared/heroPersonalization.js';
@@ -851,7 +850,6 @@ class BedtimeStoryService {
     const moral = BEDTIME_MORALS.find(m => m.id === session.moralId) || BEDTIME_MORALS[0];
     const heroName = session.heroName;
     const petName = session.petName;
-    const petId = session.petId || 'rex';
     const customWish = session.customWish || '';
 
     // Collect past titles and archetypes for strict anti-repetition (scoped to this child)
@@ -874,10 +872,10 @@ class BedtimeStoryService {
       this.isGenerating = true;
       const baseUrl = typeof window !== 'undefined' && window.location?.origin
         ? getServerApiBase()
-        : (process.env.TEST_SERVER_URL || '');
+        : (globalThis.process?.env?.TEST_SERVER_URL || '');
 
       if (baseUrl !== '' || (typeof window !== 'undefined' && window.location?.origin)) {
-        const res = await fetch(`${baseUrl}/api/gemini/bedtime-story`, {
+        const res = await tracedFetch(`${baseUrl}/api/gemini/bedtime-story`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(this.buildStoryRequestBody(session, actNumber, previousChoice, { realm, moral, pastTitles, recentArchetypes }))
@@ -1055,7 +1053,7 @@ class BedtimeStoryService {
    * later picture, which is why chapters kept coming out in the same place.
    */
   storyReferenceImages(session) {
-    let sheet = '';
+    let sheet;
     try { sheet = session?.heroId ? getCharacterReference(this.sheetLookFor(session)) : ''; } catch { sheet = ''; }
     return [sheet].filter(Boolean);
   }
@@ -1280,9 +1278,9 @@ class BedtimeStoryService {
     const moral = BEDTIME_MORALS.find(m => m.id === options.moralId) || BEDTIME_MORALS[0];
 
     try {
-      const baseUrl = typeof window !== 'undefined' && window.location?.origin ? getServerApiBase() : (process.env.TEST_SERVER_URL || '');
+      const baseUrl = typeof window !== 'undefined' && window.location?.origin ? getServerApiBase() : (globalThis.process?.env?.TEST_SERVER_URL || '');
       if (baseUrl !== '' || (typeof window !== 'undefined' && window.location?.origin)) {
-        const res = await fetch(`${baseUrl}/api/gemini/bedtime-story`, {
+        const res = await tracedFetch(`${baseUrl}/api/gemini/bedtime-story`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({

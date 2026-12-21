@@ -2,11 +2,11 @@
 // Kid Learning Controls, Common Core Mastery, Dental Routines, Bedtime Narrator,
 // and the App & Device utility drawer). Listeners live in ParentPortalView.js
 // and bindSettingsTab().
-import { store, KID_AVATARS, UNLIMITED_COMPANION_TURNS, MAX_COMPANION_PHRASES } from '../state/store.js';
+import { store, KID_AVATARS, MAX_COMPANION_PHRASES } from '../state/store.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { renderToggleButton, renderToggleGroup } from '../utils/ariaControls.js';
 import { getBuildLabel } from '../components/TopHeader.js';
-import { renderFormField, renderAccessibleImage } from '../utils/formFieldHelpers.js';
+import { renderAccessibleImage } from '../utils/formFieldHelpers.js';
 import { isPasskeySupported, getCurrentRpId } from '../services/passkeyClient.js';
 import { walletService } from '../services/walletService.js';
 import { PETS_DATABASE, PET_ARCHETYPES } from '../data/petsData.js';
@@ -40,7 +40,7 @@ function currentValue(entry) {
  * Draws one schema setting: a switch, a button group or a set of tags.
  * Buttons keep their existing classes and data-* attributes.
  */
-export function renderSettingControl(key, settings = {}, { hideLabel = false } = {}) {
+export function renderSettingControl(key, settings, { hideLabel = false } = {}) {
   const entry = getSettingSchema(key);
   if (!entry) return '';
   const value = currentValue(entry);

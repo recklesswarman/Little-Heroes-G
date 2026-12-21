@@ -20,6 +20,7 @@ import {
 } from '../data/worldMapData.js';
 import { renderIcon, renderIconButton } from '../utils/icon.js';
 import { announceStatus, renderToggleButton, renderToggleGroup } from '../utils/ariaControls.js';
+import { reportError, ignoreExpectedError } from '../services/telemetryService.js';
 import {
   renderRadioCardGroup,
   renderFileUploadTrigger,
@@ -36,6 +37,16 @@ function flashFeedback(id, text, { error = false, ms = 3500 } = {}) {
   el.classList.add(error ? 'text-error' : 'text-primary');
   clearTimeout(el._flashTimer);
   el._flashTimer = setTimeout(() => { if (el.isConnected) el.classList.add('hidden'); }, ms);
+}
+
+function savedLabel() {
+  const health = store.getSyncHealth ? store.getSyncHealth() : { mode: 'local' };
+  if (health.mode === 'ok' || health.mode === 'local') return 'Saved';
+  if (health.mode === 'paused') return 'Saved on this device only. Cloud sync is paused (quota).';
+  const code = health.lastErrorCode || health.error;
+  return code
+    ? `Saved on this device only. Cloud sync is failing (${code}).`
+    : 'Saved on this device only. Cloud sync is failing.';
 }
 
 const SAFE_HEX_COLOR_RE = /^#[0-9a-fA-F]{3,8}$/;
@@ -133,7 +144,6 @@ let studioFoodQuantity = 3;
 // 3D Pet Companion State
 let studioPetArchetype = 'dragon'; // 'dino', 'dragon', 'beast', 'aquatic', 'robot', 'mystic'
 let studioPetSynergy = 'dental';
-let studioPetCheer = 'Whoosh! Sparkling clean smiles power up my flames!';
 let studioPetSleep = 'Curling my tail into a warm sleep ball...';
 
 // AR Boss State
@@ -146,7 +156,6 @@ let studioBossFocusQuadrant = 'all'; // 'all', 'upper', 'lower'
 let studioBossTaunt = 'You cannot defeat the Plaque Monster!';
 let studioBossRally = 'Heroes, brush thoroughly to break its shield!';
 
-let isStudioGenerating = false;
 let studioPromptText = ''; // the AI prompt box (kept separate from the item name)
 let studioGenStatus = 'idle'; // 'idle' | 'writing' | 'painting'
 let studioGenerateError = '';
@@ -164,7 +173,6 @@ let studioModelSource = '';
 let studioModelCredit = null;
 let studioLighting = 'studio'; // 'studio' | 'sunny' | 'cozy' | 'forest'
 let studioModelTint = ''; // hex picked with the dye swatches for a real 3D model
-let studioConceptFlash = false;
 let studioActiveModelUrl = resolvePublicAssetUrl('models/kenney/space/rover.glb'); // bundled preview sample, works offline
 let studioActiveAnimations = null; // { idle, walk, cheer } of the picked model, when it is animated
 let studioActive3DAssetId = 'gear_cyber_visor';
@@ -194,7 +202,6 @@ let activeStudioAnimFrame = null;
 export function renderParentStudioContent() {
   const state = store.getState();
   const heroes = state.heroes || [];
-  const settings = state.parentSettings || {};
               const publishedCustomWeapons = store.getParentCustomWeapons ? store.getParentCustomWeapons() : [];
               const publishedCustomGear = store.getParentCustomGear ? store.getParentCustomGear() : [];
               const publishedCustomFurniture = store.getParentCustomFurniture ? store.getParentCustomFurniture() : [];
@@ -1767,7 +1774,9 @@ export function attachParentStudioListeners() {
     if (activeStudioCanvasInstance) {
       try {
         activeStudioCanvasInstance.destroy();
-      } catch (e) {}
+      } catch (e) {
+        ignoreExpectedError('prior studio skeletal canvas already destroyed', e);
+      }
       activeStudioCanvasInstance = null;
     }
 
@@ -2746,7 +2755,6 @@ export function attachParentStudioListeners() {
       studioGenerateError = '';
       studioPublishFeedback = '';
       studioGenStatus = 'writing';
-      isStudioGenerating = true;
       Sound.sparkle();
       store.notify();
 
@@ -2794,7 +2802,9 @@ export function attachParentStudioListeners() {
         studioArtMessage = '';
         if (studioGeneratedImage) studioViewportMode = 'concept';
         if (studioGeneratedImage && studioImageFeatures === null) {
-          firebaseAI.getImageFeatures().then((f) => { studioImageFeatures = f; store.notify(); }).catch(() => {});
+          firebaseAI.getImageFeatures().then((f) => { studioImageFeatures = f; store.notify(); }).catch((err) => {
+            reportError(err, { service: 'ParentStudioView', op: 'getImageFeatures' });
+          });
         }
         Sound.fanfare();
       } catch (err) {
@@ -2803,7 +2813,6 @@ export function attachParentStudioListeners() {
           ? 'That took too long. Please try again.'
           : 'The AI could not finish that one. Please try again.';
       } finally {
-        isStudioGenerating = false;
         studioGenStatus = 'idle';
         store.notify();
       }
@@ -2999,7 +3008,7 @@ export function attachParentStudioListeners() {
       const Rec = window.SpeechRecognition || window.webkitSpeechRecognition;
       if (!Rec) return;
       if (isRecordingVoice && studioSpeechRecognition) {
-        try { studioSpeechRecognition.stop(); } catch { /* ignore */ }
+        try { studioSpeechRecognition.stop(); } catch (err) { ignoreExpectedError('studio speech recognition already stopped', err); }
         return;
       }
       sensorPermissionService.queryPermission('microphone').then((permState) => {

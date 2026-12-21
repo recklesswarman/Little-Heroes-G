@@ -81,7 +81,8 @@ const client = createKokoroAudioClient({ pollMs: 10000, pollForMs: 360000 });
 export function prepareStoryAudio(rawText, options = {}) {
   const opts = typeof options === 'string' ? { petId: options } : (options || {});
   const voice = resolveStoryVoice(opts);
-  const { petId: _petId, ...rest } = opts;
+  const rest = { ...opts };
+  delete rest.petId;
   return client.prepare(rawText, { ...rest, voice });
 }
 

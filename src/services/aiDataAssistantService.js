@@ -14,7 +14,7 @@
 import { store } from '../state/store.js';
 import { firebaseAI } from './firebaseAILogicService.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
-import { serverApiUrl } from './serverApi.js';
+import { serverApiUrl, tracedFetch } from './serverApi.js';
 import { ignoreExpectedError } from './telemetryService.js';
 import { renderIcon } from '../utils/icon.js';
 
@@ -119,7 +119,7 @@ export function parseHabitDeepLinks(text) {
   }
 
   // Match [Label](type:id) where type is habit, log, approval, nav, or task
-  const linkRegex = /\[([^\]]+)\]\((habit|log|approval|nav|task):([^\)]+)\)/g;
+  const linkRegex = /\[([^\]]+)\]\((habit|log|approval|nav|task):([^)]+)\)/g;
   const buttons = [];
   const withPlaceholders = raw.replace(linkRegex, (match, label, type, id) => {
     let icon = 'open_in_new';
@@ -200,7 +200,6 @@ function generateHeuristicResponse(userQuery, context) {
         response += `• **${h.name}**: ${h.screenTimeMinutes}m banked, ${h.screenTimeUsedToday}m used today (Cap: ${h.dailyMaxScreenTime}m). Net: ${net >= 0 ? '+' : ''}${net}m.\n`;
       });
     } else {
-      const net = (primaryHero.points * primaryHero.screenTimeRate) - primaryHero.screenTimeUsedToday;
       response += `• **${primaryHero.name}** currently has **${primaryHero.screenTimeMinutes} minutes** in the ${screenBankLink}.\n`;
       response += `• Screen time used today: **${primaryHero.screenTimeUsedToday}m** of the **${primaryHero.dailyMaxScreenTime}m daily cap**.\n`;
       response += `• Current conversion: 1 Point ⭐ earns **${primaryHero.screenTimeRate} minutes** of screen time.\n`;
@@ -312,7 +311,7 @@ INSTRUCTIONS:
   // Tier 2: Backend /api/gemini/chat endpoint if reachable
   if (typeof fetch !== 'undefined') {
     try {
-      const response = await fetch(serverApiUrl('/api/gemini/chat'), {
+      const response = await tracedFetch(serverApiUrl('/api/gemini/chat'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

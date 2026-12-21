@@ -33,7 +33,7 @@ export function serverApiUrl(path) {
  * server.js relays to the AGY Cloud Run service (server/rexAgyRelay.js).
  */
 export function rexUrl(path) {
-  let agy = '';
+  let agy;
   try {
     agy = String(import.meta.env?.VITE_AGY_REX_URL ?? '').trim().replace(/\/+$/, '');
   } catch {
@@ -83,6 +83,34 @@ export function tracedHeaders(extra = {}) {
   if (!keys.includes('x-request-id')) out['X-Request-Id'] = createRequestId();
   if (!keys.includes('traceparent')) out.traceparent = createTraceparent();
   return out;
+}
+
+/**
+ * Fetch wrapper that attaches fresh W3C traceparent and X-Request-Id headers
+ * (preserving any caller-supplied headers, including Headers instances).
+ */
+export function tracedFetch(url, init = {}, fetchImpl = globalThis.fetch) {
+  const rawHeaders = init?.headers;
+  let extra = {};
+  if (rawHeaders && typeof rawHeaders.forEach === 'function') {
+    rawHeaders.forEach((v, k) => { extra[k] = v; });
+  } else if (rawHeaders && typeof rawHeaders === 'object') {
+    extra = rawHeaders;
+  }
+  return fetchImpl(url, {
+    ...init,
+    headers: tracedHeaders(extra)
+  });
+}
+
+/**
+ * Generates a compact _trace metadata object for Firebase httpsCallable payloads.
+ */
+export function createCallableTracePayload() {
+  return {
+    requestId: createRequestId(),
+    traceparent: createTraceparent()
+  };
 }
 
 const STATE_STORAGE_KEY = 'little_heroes_adventure_master_v10';
