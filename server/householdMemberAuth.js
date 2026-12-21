@@ -221,13 +221,15 @@ export async function verifyHouseholdMemberRequest(
       logMemberAuthRejection(req, 403, access.reason, eventPrefix);
       return { ok: false, status: 403, error: access.error };
     }
-    return {
+    const result = {
       ok: true,
       uid,
-      householdCode,
-      via: access.via,
-      isOperator: decoded?.operator === true
+      householdCode
     };
+    if (decoded?.operator === true) {
+      result.isOperator = true;
+    }
+    return result;
   } catch (err) {
     serviceLogger.warn(`${serviceName} household membership lookup failed`, {
       event: `${eventPrefix}_membership_lookup_error`,
