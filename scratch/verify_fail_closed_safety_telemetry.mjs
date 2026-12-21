@@ -339,6 +339,9 @@ if (fs.existsSync(subagentsLib) && fs.existsSync(parentPortalLib)) {
           if (coll === 'heroes' && id === 'hero-1') {
             return mockDocSnap(true, { parentUid: 'parent-1', xp: 0, coins: 0, streak: 0 });
           }
+          if (coll === 'households' && id === 'FAM-1234') {
+            return mockDocSnap(true, { parentUids: ['parent-1'] });
+          }
           return mockDocSnap(false, undefined);
         }
       });
@@ -502,8 +505,8 @@ if (fs.existsSync(subagentsLib) && fs.existsSync(parentPortalLib)) {
     nextGenerateContent = async () => ({ text: 'not-valid-json-response' });
 
     const degradedRes = await parentPortalMod.getParentInsights.run({
-      auth: { uid: 'parent-1' },
-      data: { householdName: 'The Heroes' }
+      auth: { uid: 'parent-1', token: { firebase: { sign_in_provider: 'google.com' } } },
+      data: { householdCode: 'FAM-1234', householdName: 'The Heroes' }
     });
     assert.equal(degradedRes.degraded, true);
     assert.ok(degradedRes.insights.executiveSummary);
@@ -524,8 +527,8 @@ if (fs.existsSync(subagentsLib) && fs.existsSync(parentPortalLib)) {
       })
     });
     const okRes = await parentPortalMod.getParentInsights.run({
-      auth: { uid: 'parent-1' },
-      data: { householdName: 'The Heroes' }
+      auth: { uid: 'parent-1', token: { firebase: { sign_in_provider: 'google.com' } } },
+      data: { householdCode: 'FAM-1234', householdName: 'The Heroes' }
     });
     assert.equal(okRes.degraded, undefined);
     assert.equal(okRes.insights.executiveSummary, 'Awesome week!');
