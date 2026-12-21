@@ -210,7 +210,7 @@ export function renderDancePartyView() {
   const routineDifficulty = MOVEMENT_ROUTINE_DIFFICULTY[getDifficultyTier(hero)] || MOVEMENT_ROUTINE_DIFFICULTY.medium;
 
   return `
-    <div class="max-w-4xl mx-auto px-4 pt-4 pb-28 flex flex-col gap-6 animate-fade-in select-none">
+    <div class="max-w-4xl mx-auto px-4 pt-4 pb-safe-28 flex flex-col gap-6 animate-fade-in select-none">
       
       <!-- Top Navigation Header -->
       <div class="reflow-toolbar gap-2.5">

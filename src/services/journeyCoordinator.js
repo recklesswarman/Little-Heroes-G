@@ -19,6 +19,7 @@ import { escapeHtml } from '../utils/escapeHtml.js';
 import { COINS, formatWeekLabel, getCompanionCopy } from '../utils/userCopy.js';
 import { renderIcon } from '../utils/icon.js';
 import { resolveQuestCardStatus, renderDashboardQuestCard } from '../components/dashboardQuestCard.js';
+import { getCurrentWeeklyChallenge } from '../data/weeklyChallengesData.js';
 
 const WORLD_BIOMES_FALLBACK = [
   { id: 'whispering_meadows', name: 'Whispering Meadows', subtitle: 'Morning Trailhead & Orchard', timePhase: 'morning' },
@@ -96,7 +97,7 @@ export const JOURNEY_PHASES = [
     id: 'bedtime',
     index: 3,
     stepNumber: 4,
-    label: 'Bedtime Sanctuary',
+    label: 'Bedtime Stories',
     shortLabel: 'Bedtime',
     biomeId: 'crystal_summit',
     hoursLabel: '8 PM – 5 AM',
@@ -962,7 +963,7 @@ export function getDailyJourneySnapshot(storeOrState, options = {}) {
       kind: 'bedtime',
       title: 'Starlight Bedtime Storybook',
       description: `Wind down with ${activePet?.shortName || 'Rex'} and celebrate today's adventures in tonight's story.`,
-      ctaLabel: 'Open Bedtime Sanctuary',
+      ctaLabel: 'Open Bedtime Stories',
       rewardCoins: 25,
       mapStopDelta: 0,
       actionType: 'navigate',
@@ -1163,20 +1164,20 @@ export function renderDashboardJourneyMarkup(journey, hero) {
               <span class="px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider bg-[#00d2d3]/20 text-[#00d2d3] border border-[#00d2d3]/40">
                 Evening Wind-Down
               </span>
-              <span class="text-xs text-amber-300 font-bold">✨ Bedtime Sanctuary</span>
+              <span class="text-xs text-amber-300 font-bold">✨ Bedtime Stories</span>
             </div>
             <h3 class="font-headline text-sm font-black text-white mt-0.5">
               Ready for bedtime, ${escapeHtml(hero.name)}?
             </h3>
             <p class="text-[11px] text-slate-300">
-              Brush teeth, put on cozy pajamas, and embark on tonight's 4-chapter AI storybook!
+              Brush teeth, put on cozy pajamas, and enjoy tonight's 4-chapter bedtime story!
             </p>
           </div>
         </div>
 
         <button id="dashboard-goto-bedtime-btn" class="w-full sm:w-auto px-4 py-2.5 min-w-[44px] min-h-[44px] rounded-xl bg-linear-to-r from-[#00d2d3] to-primary-container text-surface-container-lowest font-headline font-black text-xs flex items-center justify-center gap-1.5 shadow-sm active:scale-95 transition-all shrink-0 cursor-pointer">
           ${renderIcon('auto_stories', { className: 'text-sm' })}
-          <span>Open Bedtime Sanctuary 🌙</span>
+          <span>Open Bedtime Stories 🌙</span>
         </button>
       </div>
       ` : ''}
@@ -1195,6 +1196,8 @@ export function attachDashboardJourneyListeners({
   onToggleExploreMore
 }) {
   document.querySelectorAll('.dash-phase-step-btn').forEach((btn) => {
+    if (btn.dataset?.bound === '1') return;
+    if (btn.dataset) btn.dataset.bound = '1';
     btn.addEventListener('click', () => {
       const clickedPhase = btn.getAttribute('data-phase-step');
       Sound.tap();
@@ -1204,8 +1207,8 @@ export function attachDashboardJourneyListeners({
   });
 
   const exploreMoreToggle = document.getElementById('dash-explore-more-toggle');
-  if (exploreMoreToggle && !exploreMoreToggle.dataset.bound && typeof onToggleExploreMore === 'function') {
-    exploreMoreToggle.dataset.bound = '1';
+  if (exploreMoreToggle && exploreMoreToggle.dataset?.bound !== '1' && typeof onToggleExploreMore === 'function') {
+    if (exploreMoreToggle.dataset) exploreMoreToggle.dataset.bound = '1';
     exploreMoreToggle.addEventListener('click', () => {
       Sound.tap();
       const open = onToggleExploreMore();
@@ -1223,7 +1226,8 @@ export function attachDashboardJourneyListeners({
   }
 
   const arcCtaBtn = document.getElementById('dash-adventure-arc-cta-btn');
-  if (arcCtaBtn) {
+  if (arcCtaBtn && arcCtaBtn.dataset?.bound !== '1') {
+    if (arcCtaBtn.dataset) arcCtaBtn.dataset.bound = '1';
     arcCtaBtn.addEventListener('click', () => {
       const actionType = arcCtaBtn.getAttribute('data-arc-action-type');
       const actionTarget = arcCtaBtn.getAttribute('data-arc-action-target');
@@ -1248,6 +1252,15 @@ export function attachDashboardJourneyListeners({
       } else {
         store.navigate('world_map');
       }
+    });
+  }
+
+  const gotoBedtimeBtn = document.getElementById('dashboard-goto-bedtime-btn');
+  if (gotoBedtimeBtn && gotoBedtimeBtn.dataset?.bound !== '1') {
+    if (gotoBedtimeBtn.dataset) gotoBedtimeBtn.dataset.bound = '1';
+    gotoBedtimeBtn.addEventListener('click', () => {
+      Sound.bloop();
+      store.navigate('bedtime_sanctuary');
     });
   }
 }
@@ -1282,8 +1295,8 @@ export function renderDashboardAiSparkQuestsSection({
         <button id="dashboard-goto-bedtime-btn" class="w-full min-h-[56px] rounded-2xl p-4 flex items-center gap-3 bg-linear-to-r from-[#091e2b] to-[#0f2d40] border-2 border-[#00d2d3]/45 text-left active:scale-[0.99] transition-transform card-shadow cursor-pointer">
           <span class="w-12 h-12 rounded-2xl bg-slate-950 text-[#00d2d3] border-2 border-[#00d2d3] flex items-center justify-center text-2xl shrink-0">🌙</span>
           <span class="flex-1 min-w-0">
-            <span class="block font-headline text-sm font-black text-white">Bedtime Sanctuary</span>
-            <span class="block text-[11px] text-slate-300">Open tonight's 4-chapter AI storybook anytime</span>
+            <span class="block font-headline text-sm font-black text-white">Bedtime Stories</span>
+            <span class="block text-[11px] text-slate-300">Open tonight's 4-chapter bedtime story anytime</span>
           </span>
           ${renderIcon('auto_stories', { className: 'text-cyan-300' })}
         </button>` : ''}
@@ -1543,39 +1556,50 @@ export function hydrateDashboardJourneySlots({
     phaseOverride: dashboardPhasePreview
   });
 
+  const shouldHydrateSlot = (slot) => {
+    if (!slot) return false;
+    const state = slot.getAttribute?.('data-slot-state');
+    return state === 'loading' || state === 'error';
+  };
+
   const journeySlot = document.getElementById('dash-journey-slot');
-  if (journeySlot && !journeySlot.innerHTML.trim()) {
-    journeySlot.innerHTML = renderDashboardJourneyMarkup(snap, activeHero);
-    attachDashboardJourneyListeners({
-      store,
-      Sound,
-      speakRex,
-      launchToothbrushBattle,
-      onTogglePhasePreview,
-      onToggleExploreMore
-    });
+  if (shouldHydrateSlot(journeySlot)) {
+    const journeyHtml = renderDashboardJourneyMarkup(snap, activeHero);
+    journeySlot.innerHTML = journeyHtml;
+    journeySlot.setAttribute('data-slot-state', journeyHtml && journeyHtml.trim() ? 'ready' : 'empty');
   }
 
   const bonusStreaksSlot = document.getElementById('dash-bonus-streaks-slot');
-  if (bonusStreaksSlot && !bonusStreaksSlot.innerHTML.trim()) {
-    const dailyBrushStreakCount = store.getBrushStreak(activeHero.id);
-    const brushStreakMultiplier = store.getBrushStreakMultiplier(activeHero.id);
-    const activeWeeklyChallengeInfo = store.getActiveWeeklyChallenge();
+  if (shouldHydrateSlot(bonusStreaksSlot)) {
+    const dashState = store.getState();
+    const dailyBrushStreakCount = typeof store.getBrushStreak === 'function'
+      ? store.getBrushStreak(activeHero.id)
+      : (activeHero?.brushStreakData?.count ?? activeHero?.brushStreak ?? dashState?.brushStreak ?? 0);
+    const brushStreakMultiplier = typeof store.getBrushStreakMultiplier === 'function'
+      ? store.getBrushStreakMultiplier(activeHero)
+      : 1.0;
+    const activeWeeklyChallengeInfo = typeof store.getActiveWeeklyChallenge === 'function'
+      ? store.getActiveWeeklyChallenge()
+      : getCurrentWeeklyChallenge();
     const activeWeeklyChallenge = activeWeeklyChallengeInfo?.challenge;
-    const weeklyChallengeState = store.getHeroWeeklyChallengeState(activeHero.id);
-    bonusStreaksSlot.innerHTML = renderDashboardBonusStreaksHtml({
+    const weeklyChallengeState = typeof store.getWeeklyChallengeState === 'function'
+      ? store.getWeeklyChallengeState(activeHero.id)
+      : { progress: 0, target: activeWeeklyChallenge?.targetCount || 3, completed: false };
+    const bonusHtml = renderDashboardBonusStreaksHtml({
       dailyBrushStreakCount,
       brushStreakMultiplier,
       activeWeeklyChallengeInfo,
       activeWeeklyChallenge,
       weeklyChallengeState
     });
+    bonusStreaksSlot.innerHTML = bonusHtml;
+    bonusStreaksSlot.setAttribute('data-slot-state', bonusHtml && bonusHtml.trim() ? 'ready' : 'empty');
   }
 
   const aiSlot = document.getElementById('dash-ai-quests-slot');
-  if (aiSlot && !aiSlot.innerHTML.trim()) {
+  if (shouldHydrateSlot(aiSlot)) {
     const quests = store.getAiQuests(activeHero.id);
-    aiSlot.innerHTML = renderDashboardAiSparkQuestsSection({
+    const aiHtml = renderDashboardAiSparkQuestsSection({
       store,
       hero: activeHero,
       aiQuests: quests,
@@ -1583,7 +1607,18 @@ export function hydrateDashboardJourneySlots({
       hasOfflineAiQuests: quests.some((q) => q && q.source === 'offline'),
       isEveningOrBedtime: snap.isEveningOrBedtime
     });
+    aiSlot.innerHTML = aiHtml;
+    aiSlot.setAttribute('data-slot-state', aiHtml && aiHtml.trim() ? 'ready' : 'empty');
   }
+
+  attachDashboardJourneyListeners({
+    store,
+    Sound,
+    speakRex,
+    launchToothbrushBattle,
+    onTogglePhasePreview,
+    onToggleExploreMore
+  });
 
   attachDashboardAiQuestListeners({
     store,

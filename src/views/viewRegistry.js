@@ -185,7 +185,7 @@ const LOADING_LABELS = {
   profile: 'your profile',
   hero_hq: 'Hero HQ',
   parent_portal: 'the Parent Portal',
-  parent_studio: 'the 3D Studio',
+  parent_studio: 'the Reward Studio',
   bedtime_story: 'Story Time',
   letter_sounds: 'Letter Sounds',
   math_lab: 'the Math Lab',

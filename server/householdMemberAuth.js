@@ -48,6 +48,13 @@ export function extractHouseholdCode(req) {
   return '';
 }
 
+function parseExpiresAtMs(expiresAt) {
+  if (typeof expiresAt?.toMillis === 'function') return expiresAt.toMillis();
+  if (typeof expiresAt === 'number') return expiresAt;
+  if (typeof expiresAt === 'string' && expiresAt.trim()) return Date.parse(expiresAt);
+  return NaN;
+}
+
 /**
  * True when `uid` is a member of `householdCode`, using the same source as firestore.rules
  * (isHouseholdMember) and the NetGuard parent check: the household exists, the uid is not in
@@ -71,6 +78,58 @@ export async function isVerifiedHouseholdMember(db, householdCode, uid) {
   return !(Array.isArray(revokedUids) && revokedUids.includes(cleanUid));
 }
 
+/**
+ * Verifies household membership and, when `requireParentSession` is true, also checks that
+ * `households/{code}/parent_sessions/{uid}` exists and has not expired (matching NetGuard).
+ */
+export async function checkHouseholdMemberAccess(
+  db,
+  householdCode,
+  uid,
+  { requireParentSession = false, now = () => Date.now() } = {}
+) {
+  const cleanCode = normalizeHouseholdCode(householdCode);
+  const cleanUid = String(uid || '').trim();
+  if (!db || !cleanCode || !cleanUid) {
+    return { ok: false, reason: 'not_household_member', error: 'Not a member of this household' };
+  }
+
+  const householdRef = db.collection('households').doc(cleanCode);
+  const memberRef = householdRef.collection('members').doc(cleanUid);
+  const refs = requireParentSession
+    ? [householdRef, memberRef, householdRef.collection('parent_sessions').doc(cleanUid)]
+    : [householdRef, memberRef];
+  const fieldMask = requireParentSession
+    ? ['revokedUids', 'expiresAt']
+    : ['revokedUids'];
+  const [householdSnap, memberSnap, sessSnap] = typeof db.getAll === 'function'
+    ? await db.getAll(...refs, { fieldMask })
+    : await Promise.all(refs.map((ref) => ref.get()));
+
+  const revokedUids = householdSnap?.exists ? householdSnap.data()?.revokedUids : null;
+  if (!householdSnap?.exists || !memberSnap?.exists || (Array.isArray(revokedUids) && revokedUids.includes(cleanUid))) {
+    return { ok: false, reason: 'not_household_member', error: 'Not a member of this household' };
+  }
+
+  if (requireParentSession) {
+    if (sessSnap?.exists) {
+      const expMs = parseExpiresAtMs(sessSnap.data()?.expiresAt);
+      if (Number.isFinite(expMs) && expMs > now()) {
+        return { ok: true, via: 'parent_session' };
+      }
+    }
+    return {
+      ok: false,
+      reason: sessSnap?.exists ? 'parent_session_expired' : 'parent_session_required',
+      error: sessSnap?.exists
+        ? 'Parent session expired. Please re-enter your PIN.'
+        : 'Parent session required. Please unlock the Parent Portal.'
+    };
+  }
+
+  return { ok: true, via: 'household_member' };
+}
+
 // Rejections go to the structured security log with a hashed caller network, throttled to one
 // line per caller and reason each minute, so a flood of bad tokens cannot flood the logs.
 export function logMemberAuthRejection(req, statusCode, reason, eventPrefix = 'household_auth') {
@@ -88,14 +147,17 @@ export function logMemberAuthRejection(req, statusCode, reason, eventPrefix = 'h
 
 /**
  * Verifies the caller's Firebase ID token and confirms membership in `rawHouseholdCode`.
+ * When `requireParentSession` is true, also requires an unexpired `parent_sessions/{uid}` doc.
  * Fails closed: 401 for missing/invalid/expired token, 503 when Admin SDK is unavailable,
- * and 403 when the household code is invalid or the user is not a member.
+ * and 403 when the household code is invalid, the user is not a member, or parent session is missing/expired.
  */
 export async function verifyHouseholdMemberRequest(
   req,
   rawHouseholdCode,
   {
     env = process.env,
+    now = () => Date.now(),
+    requireParentSession = false,
     getAdminAuthImpl = getMemberCheckAdminAuth,
     getAdminDbImpl = getMemberCheckAdminDb,
     verifyIdTokenImpl = null,
@@ -152,14 +214,22 @@ export async function verifyHouseholdMemberRequest(
   }
 
   try {
-    const member = await isVerifiedHouseholdMember(db, householdCode, uid);
-    if (!member) {
+    const access = await checkHouseholdMemberAccess(db, householdCode, uid, { requireParentSession, now });
+    if (!access.ok) {
       // A missing household and a non-member get the same answer, so the response does not
       // reveal which household codes exist.
-      logMemberAuthRejection(req, 403, 'not_household_member', eventPrefix);
-      return { ok: false, status: 403, error: 'Not a member of this household' };
+      logMemberAuthRejection(req, 403, access.reason, eventPrefix);
+      return { ok: false, status: 403, error: access.error };
     }
-    return { ok: true, uid, householdCode };
+    const result = {
+      ok: true,
+      uid,
+      householdCode
+    };
+    if (decoded?.operator === true) {
+      result.isOperator = true;
+    }
+    return result;
   } catch (err) {
     serviceLogger.warn(`${serviceName} household membership lookup failed`, {
       event: `${eventPrefix}_membership_lookup_error`,

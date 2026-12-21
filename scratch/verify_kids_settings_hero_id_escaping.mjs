@@ -5,8 +5,9 @@ import assert from 'node:assert/strict';
 import { store } from '../src/state/store.js';
 import { escapeHtml } from '../src/utils/escapeHtml.js';
 import {
-  renderSettingsTab,
-  setActiveSettingsSection
+  renderKidLearningControls,
+  renderCommonCoreMasterySection,
+  renderDentalRoutinesSection
 } from '../src/views/SettingsTabPanel.js';
 
 let passed = 0;
@@ -37,11 +38,12 @@ store.hydrateFromCloud({
   ]
 });
 
-setActiveSettingsSection('kids');
-const kidsHtml = renderSettingsTab({
-  heroes: store.state.heroes,
-  settings: store.state.settings || {}
-});
+const kidsHtml =
+  store.state.heroes.map((h) => renderKidLearningControls(h)).join('') +
+  renderCommonCoreMasterySection({
+    heroes: store.state.heroes,
+    selectedKidId: canaryHeroId
+  });
 
 const rawPattern = `" data-canary="${canaryToken}"`;
 const escapedPattern = `&quot; data-canary=&quot;${canaryToken}`;
@@ -60,8 +62,7 @@ check(
 );
 
 // 2. Routines section continues to escape data-kid-id via renderToggleButton
-setActiveSettingsSection('routines');
-const routinesHtml = renderSettingsTab({
+const routinesHtml = renderDentalRoutinesSection({
   heroes: store.state.heroes,
   settings: store.state.settings || {}
 });
@@ -71,14 +72,14 @@ check(routinesUnescaped === 0, `Routines section has 0 unescaped attribute break
 check(routinesEscaped >= 2, `Routines section escapes data-kid-id on hygiene toggles (got ${routinesEscaped})`);
 
 // 3. Edge cases: standard UUID/alphanumeric IDs stay identical, null/undefined render empty
-setActiveSettingsSection('kids');
-const edgeHtml = renderSettingsTab({
-  heroes: [
-    { id: 'hero-uuid-1234', name: 'Sam', role: 'Scout', avatar: '', gameDifficulty: 'easy', readingFont: true },
-    { id: undefined, name: 'NoId', role: 'Helper', avatar: '', gameDifficulty: 'hard', readingFont: false }
-  ],
-  settings: store.state.settings || {}
-});
+const edgeHeroes = [
+  { id: 'hero-uuid-1234', name: 'Sam', role: 'Scout', avatar: '', gameDifficulty: 'easy', readingFont: true },
+  { id: undefined, name: 'NoId', role: 'Helper', avatar: '', gameDifficulty: 'hard', readingFont: false }
+];
+const edgeHtml =
+  edgeHeroes.map((h) => renderKidLearningControls(h)).join('') +
+  renderCommonCoreMasterySection({ heroes: [edgeHeroes[0]], selectedKidId: edgeHeroes[0].id }) +
+  renderCommonCoreMasterySection({ heroes: [edgeHeroes[1]], selectedKidId: edgeHeroes[1].id });
 check(
   edgeHtml.includes('data-kid-id="hero-uuid-1234"') &&
     edgeHtml.includes('data-kid-standards-breakdown="hero-uuid-1234"'),

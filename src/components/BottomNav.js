@@ -44,7 +44,7 @@ export function renderPreviewBottomNav() {
   const activeView = state.activeView;
 
   return `
-    <nav id="guest-preview-nav" aria-label="Guest preview navigation" class="fixed bottom-0 left-0 right-0 z-40 bg-[#111927]/95 backdrop-blur-lg border-t border-slate-800 shadow-[0_-8px_20px_rgba(0,0,0,0.5)] px-2 sm:px-4 py-1.5 select-none">
+    <nav id="guest-preview-nav" aria-label="Guest preview navigation" class="fixed bottom-0 left-0 right-0 z-40 bg-[#111927]/95 backdrop-blur-lg border-t border-slate-800 shadow-[0_-8px_20px_rgba(0,0,0,0.5)] pt-1.5 pb-safe-nav px-safe-2 sm:px-safe-4 select-none">
       <div class="max-w-md mx-auto grid grid-cols-3 gap-1.5 sm:gap-2 items-center">
         ${PREVIEW_NAV_ITEMS.map((item) => {
           const isActive = item.isActive(activeView);
@@ -118,7 +118,7 @@ export function renderBottomNav() {
     : allNavItems;
 
   return `
-    <nav aria-label="Primary navigation" class="bg-surface-container/95 backdrop-blur-lg fixed bottom-0 left-0 right-0 border-t-4 border-surface-container-highest shadow-[0_-8px_20px_rgba(0,0,0,0.5)] z-40 px-2 py-1.5 select-none">
+    <nav aria-label="Primary navigation" class="bg-surface-container/95 backdrop-blur-lg fixed bottom-0 left-0 right-0 border-t-4 border-surface-container-highest shadow-[0_-8px_20px_rgba(0,0,0,0.5)] z-40 pt-1.5 pb-safe-nav px-safe-2 select-none">
       <div class="${isFirstQuest ? 'max-w-md mx-auto grid grid-cols-3 gap-2' : 'max-w-xl mx-auto grid grid-cols-5 gap-1'} items-center">
         ${navItems
           .map((item) => {

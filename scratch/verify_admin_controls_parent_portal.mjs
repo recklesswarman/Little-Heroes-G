@@ -6,8 +6,7 @@ import fs from 'node:fs';
 import { store } from '../src/state/store.js';
 import { renderTopHeader, getBuildLabel } from '../src/components/TopHeader.js';
 import { initHouseholdModal, renderHouseholdLinkModal } from '../src/components/HouseholdLinkModal.js';
-import { renderParentPortalView, setActiveAdminTab } from '../src/views/ParentPortalView.js';
-import { setActiveSettingsSection } from '../src/views/SettingsTabPanel.js';
+import { renderParentPortalView, setActiveAdminTab, setAppDeviceDrawerOpen } from '../src/views/ParentPortalView.js';
 
 let failures = 0;
 function test(name, fn) {
@@ -54,13 +53,13 @@ test('TopHeader.js keeps #header-lock-btn locking the session and removes admin 
   assert.match(src, /lockBtn\.addEventListener\('click'[\s\S]*store\.lockParentSession\(\)[\s\S]*open-parent-modal/);
 });
 
-test('ParentPortalView settings tab includes Fridge Display, Reload Latest, and retains Device Link', () => {
+test('ParentPortalView App & Device drawer includes Fridge Display, Reload Latest, and Kids tab retains Device Link', () => {
   store.unlockParentSession();
-  setActiveAdminTab('settings');
-  setActiveSettingsSection('maintenance'); // fridge and reload live under Maintenance
+  setAppDeviceDrawerOpen(true);
   const html = renderParentPortalView();
-  assert.ok(html.includes('id="parent-fridge-mode-btn"'), 'ParentPortalView settings must render Fridge Display button');
-  assert.ok(html.includes('id="parent-reload-latest-btn"'), 'ParentPortalView settings must render Reload Latest button');
+  assert.ok(html.includes('id="parent-fridge-mode-btn"'), 'ParentPortalView App & Device drawer must render Fridge Display button');
+  assert.ok(html.includes('id="parent-reload-latest-btn"'), 'ParentPortalView App & Device drawer must render Reload Latest button');
+  setAppDeviceDrawerOpen(false);
   setActiveAdminTab('kids');
   const kidsHtml = renderParentPortalView();
   assert.ok(kidsHtml.includes('id="admin-link-household-btn"'), 'ParentPortalView must retain Device Link button');

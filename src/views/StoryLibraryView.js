@@ -303,8 +303,10 @@ function renderBookCard(book, isSaved, isInterestMatch = false) {
           ${book.publisher ? `Published by ${escapeHtml(book.publisher)} on ` : 'From '}<a href="${href}" target="_blank" rel="noopener noreferrer" class="underline text-[#00d2d3]">StoryWeaver</a>.
           <a href="${STORYWEAVER_LICENSE.url}" target="_blank" rel="noopener noreferrer license" class="underline">${STORYWEAVER_LICENSE.name}</a>
         </p>
-        <a href="${href}" target="_blank" rel="noopener noreferrer" class="story-library-read-link mt-1 w-full py-2 min-h-[40px] rounded-xl bg-linear-to-r from-[#00d2d3] to-primary-container text-surface-container-lowest font-headline font-black text-xs flex items-center justify-center gap-1.5 active:scale-95 transition-all" data-slug="${escapeHtml(book.slug)}">
-          ${renderIcon('menu_book', { className: 'text-base' })} Read this book
+        <a href="${href}" target="_blank" rel="noopener noreferrer" class="story-library-read-link mt-1 w-full py-2 min-h-[44px] rounded-xl bg-linear-to-r from-[#00d2d3] to-primary-container text-surface-container-lowest font-headline font-black text-xs flex items-center justify-center gap-1.5 active:scale-95 transition-all" data-slug="${escapeHtml(book.slug)}" aria-label="Read ${escapeHtml(book.title)} on StoryWeaver (opens in a new tab)">
+          ${renderIcon('menu_book', { className: 'text-base' })}
+          <span>Read on StoryWeaver</span>
+          ${renderIcon('open_in_new', { className: 'text-sm' })}
         </a>
       </div>
     </article>
@@ -357,7 +359,7 @@ export function renderStoryLibraryView() {
   const shelfHtml = renderHeroShelf(heroName, prefs, bookBySlug);
 
   return `
-    <div class="min-h-screen bg-[#050f18] px-3 py-3 sm:px-6 sm:py-5 flex flex-col gap-4 pb-28">
+    <div class="min-h-screen bg-[#050f18] px-3 pt-3 sm:px-6 sm:pt-5 flex flex-col gap-4 pb-safe-28">
       <header class="flex items-center gap-3">
         ${renderIconButton({ icon: 'arrow_back', label: 'Back', id: 'story-library-back-btn', className: 'w-10 h-10 rounded-2xl bg-[#0f2334] text-slate-300 flex items-center justify-center border border-surface-container-highest active:scale-95 transition-all shrink-0', title: 'Back' })}
         <div class="min-w-0">

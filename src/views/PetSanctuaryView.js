@@ -116,7 +116,7 @@ export function renderPetSanctuaryView() {
   const activePetAvatar = safeImageUrl(activePet.avatar, activePetFallbackAvatar);
 
   return `
-    <div class="min-h-screen bg-surface-container-lowest text-on-background flex flex-col font-body select-none pb-24 sm:pb-28 animate-fade-in relative overflow-x-hidden">
+    <div class="min-h-screen bg-surface-container-lowest text-on-background flex flex-col font-body select-none pb-safe-24 sm:pb-safe-28 animate-fade-in relative overflow-x-hidden">
       
       <!-- ===================================================================== -->
       <!-- TOP NAVIGATION & STATUS HUD                                           -->
@@ -418,8 +418,8 @@ function renderActiveDrawer(drawer, activePet, archetype, needs, petLevel, petLe
       ${sheetA11yAttrs}
       class="${
         isDockedWardrobe
-          ? 'fixed bottom-0 left-0 right-0 z-50 max-h-[82vh] bg-surface-container/95 backdrop-blur-md border-t-4 border-surface-container-highest rounded-t-3xl shadow-2xl overflow-y-auto pb-8 animate-slide-up flex flex-col max-w-2xl mx-auto lg:top-[152px] lg:bottom-24 lg:right-5 lg:left-auto lg:w-[380px] lg:max-w-[34vw] lg:max-h-none lg:rounded-3xl lg:border-2 lg:border-surface-container-highest lg:mx-0 lg:pb-4'
-          : 'fixed bottom-0 left-0 right-0 z-50 max-h-[82vh] bg-surface-container border-t-4 border-surface-container-highest rounded-t-3xl shadow-2xl overflow-y-auto pb-8 animate-slide-up flex flex-col max-w-2xl mx-auto'
+          ? 'fixed bottom-0 left-0 right-0 z-50 max-h-[82vh] bg-surface-container/95 backdrop-blur-md border-t-4 border-surface-container-highest rounded-t-3xl shadow-2xl overflow-y-auto pb-safe-8 px-safe animate-slide-up flex flex-col max-w-2xl mx-auto lg:top-[152px] lg:bottom-24 lg:right-5 lg:left-auto lg:w-[380px] lg:max-w-[34vw] lg:max-h-none lg:rounded-3xl lg:border-2 lg:border-surface-container-highest lg:mx-0 lg:px-0 lg:pb-4'
+          : 'fixed bottom-0 left-0 right-0 z-50 max-h-[82vh] bg-surface-container border-t-4 border-surface-container-highest rounded-t-3xl shadow-2xl overflow-y-auto pb-safe-8 px-safe animate-slide-up flex flex-col max-w-2xl mx-auto'
       }"
     >
       <!-- Top Grip Handle & Close Button -->

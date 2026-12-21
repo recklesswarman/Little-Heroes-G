@@ -51,9 +51,16 @@ from agents import (
     generate_developmental_report,
     DevelopmentalReportResponse,
 )
-from auth import authorize_household_access, require_authenticated_uid
+from auth import (
+    _VERIFIED_TOKEN_CLAIMS,
+    _id_tag,
+    authorize_household_access,
+    require_authenticated_uid,
+    verify_bearer_token_optional,
+)
 from persistence import shutdown_persistence_executor, validate_hero_id
 from persistence.firestore_store import _ensure_firebase
+from rate_limit import SlidingWindowRateLimiter
 from schemas import AgentUnavailableError
 from triggers import evaluate_proactive_trigger, ProactiveTriggerResult
 
@@ -177,6 +184,84 @@ def log_json(severity: str, event: str, **fields: Any) -> dict[str, Any]:
     return payload
 
 
+_RATE_LIMIT_EXEMPT_PATHS = frozenset(
+    {"/health", "/api/rex/health", "/ready", "/api/rex/ready"}
+)
+rate_limiter = SlidingWindowRateLimiter.from_env()
+
+
+def _extract_client_ip(request: Request) -> str:
+    xff = (request.headers.get("x-forwarded-for") or "").strip()
+    if xff:
+        # Cloud Run / Google Frontend appends the real client IP; use the
+        # rightmost non-empty entry so callers cannot bypass limits by
+        # prepending arbitrary spoofed IPs.
+        parts = [p.strip() for p in xff.split(",") if p.strip()]
+        if parts:
+            return parts[-1]
+    if request.client and request.client.host:
+        return request.client.host
+    return "unknown"
+
+
+async def rate_limit_middleware(request: Request, call_next):
+    if request.method == "OPTIONS" or request.url.path in _RATE_LIMIT_EXEMPT_PATHS:
+        return await call_next(request)
+
+    authorization = request.headers.get("authorization")
+    token: Optional[str] = None
+    decoded: Optional[dict[str, Any]] = None
+    uid: Optional[str] = None
+    if authorization:
+        token, decoded, uid = await run_in_threadpool(
+            verify_bearer_token_optional, authorization
+        )
+
+    claims_token = (
+        _VERIFIED_TOKEN_CLAIMS.set((token, decoded))
+        if token is not None and decoded is not None
+        else None
+    )
+    try:
+        if uid:
+            limit_key = f"uid:{uid}"
+            key_type = "uid"
+            key_tag = _id_tag("uid_", uid)
+        else:
+            client_ip = _extract_client_ip(request)
+            limit_key = f"ip:{client_ip}"
+            key_type = "ip"
+            key_tag = _id_tag("ip_", client_ip)
+
+        allowed, retry_after = rate_limiter.check(limit_key)
+        if not allowed:
+            log_json(
+                "WARNING",
+                "rate_limit_exceeded",
+                message="Rate limit exceeded",
+                category="security",
+                outcome="denied",
+                reason="rate_limit_exceeded",
+                method=request.method,
+                path=request.url.path,
+                status=429,
+                rateLimitKeyType=key_type,
+                rateLimitKeyTag=key_tag,
+                retryAfterSeconds=retry_after,
+            )
+            return JSONResponse(
+                status_code=429,
+                content={
+                    "detail": "Too many requests. Please slow down and try again shortly."
+                },
+                headers={"Retry-After": str(retry_after)},
+            )
+        return await call_next(request)
+    finally:
+        if claims_token is not None:
+            _VERIFIED_TOKEN_CLAIMS.reset(claims_token)
+
+
 @app.middleware("http")
 async def trace_middleware(request: Request, call_next):
     ctx = parse_trace_context(request.headers)
@@ -185,7 +270,7 @@ async def trace_middleware(request: Request, call_next):
     trace_token = trace_var.set(ctx["gcpTrace"])
     start = time.perf_counter()
     try:
-        response = await call_next(request)
+        response = await rate_limit_middleware(request, call_next)
         duration_ms = max(0, round((time.perf_counter() - start) * 1000))
         response.headers["X-Request-Id"] = ctx["requestId"]
         response.headers["traceparent"] = ctx["traceparent"]
@@ -284,6 +369,9 @@ class BattleCoachRequest(BaseModel):
     equippedWeapon: str = "laser_toothbrush"
     heroName: Optional[str] = "Little Hero"
     childName: Optional[str] = None
+    householdId: Optional[str] = Field(
+        None, description="Firestore household doc ID (required)."
+    )
 
 
 class ParentReportHero(BaseModel):
@@ -303,6 +391,9 @@ class ParentReportRequest(BaseModel):
     weekLabel: str = "This Week"
     metricsSummary: dict[str, Any] = Field(default_factory=dict)
     heroes: list[ParentReportHero] = Field(default_factory=list)
+    householdId: Optional[str] = Field(
+        None, description="Firestore household doc ID (required)."
+    )
 
 
 class ProactiveCheckinRequest(BaseModel):
@@ -316,6 +407,9 @@ class ProactiveCheckinRequest(BaseModel):
     brushedMorningToday: bool = False
     completedQuestsCount: int = 0
     bossesDefeatedCount: int = 0
+    householdId: Optional[str] = Field(
+        None, description="Firestore household doc ID (required)."
+    )
 
 
 # ── Global Exception Handlers ────────────────────────────────────────────────
@@ -516,9 +610,10 @@ async def rex_chat(
 @app.post("/api/rex/battle-coach", response_model=BattleCoachResponse)
 async def battle_coach(
     req: BattleCoachRequest,
-    _uid: str = Depends(require_authenticated_uid),
+    uid: str = Depends(require_authenticated_uid),
 ):
     """Tactical toothbrushing advice and villain counter-moves during boss combat."""
+    await run_in_threadpool(authorize_household_access, req.householdId, uid)
     hero_name = req.heroName or req.childName or "Little Hero"
     return await get_battle_coach_advice(
         boss_id=req.bossId,
@@ -533,9 +628,10 @@ async def battle_coach(
 @app.post("/api/rex/parent-report", response_model=DevelopmentalReportResponse)
 async def parent_report(
     req: ParentReportRequest,
-    _uid: str = Depends(require_authenticated_uid),
+    uid: str = Depends(require_authenticated_uid),
 ):
     """Synthesizes a 4-Pillar Developmental Growth Report for the family."""
+    await run_in_threadpool(authorize_household_access, req.householdId, uid)
     return await generate_developmental_report(
         child_name=req.childName,
         week_label=req.weekLabel,
@@ -547,9 +643,10 @@ async def parent_report(
 @app.post("/api/rex/proactive", response_model=ProactiveTriggerResult)
 async def proactive_checkin(
     req: ProactiveCheckinRequest,
-    _uid: str = Depends(require_authenticated_uid),
+    uid: str = Depends(require_authenticated_uid),
 ):
     """Evaluates bedtime, morning streak, or weekly recap triggers."""
+    await run_in_threadpool(authorize_household_access, req.householdId, uid)
     return await evaluate_proactive_trigger(
         trigger_type=req.triggerType,
         hero_name=req.heroName,

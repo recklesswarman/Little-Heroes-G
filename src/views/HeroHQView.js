@@ -183,7 +183,7 @@ export function renderHeroHQView() {
   const totalTrophies = trophies.length;
 
   return `
-  <div class="hero-hq-container max-w-5xl mx-auto px-3 pt-3 pb-28 flex flex-col gap-4 animate-fade-in select-none relative font-body">
+  <div class="hero-hq-container max-w-5xl mx-auto px-3 pt-3 pb-safe-28 flex flex-col gap-4 animate-fade-in select-none relative font-body">
 
     <!-- Top Action & Navigation Bar -->
     <div class="flex flex-wrap items-center justify-between gap-3 bg-surface-container/90 backdrop-blur-md px-4 py-3 rounded-3xl border-2 border-surface-container-highest shadow-md z-30">
@@ -650,7 +650,7 @@ function renderRedecorateDrawer(state) {
 
   return `
   <div id="hq-redecorate-backdrop" data-modal-backdrop class="fixed inset-0 bg-black/60 backdrop-blur-xs z-50 flex flex-col justify-end animate-fade-in">
-    <div id="hq-redecorate-panel" ${modalDialogAttrs('hq-redecorate', 'hq-redecorate-title')} class="bg-surface-container-high border-t-4 border-primary rounded-t-[36px] p-5 max-w-4xl mx-auto w-full max-h-[85vh] flex flex-col gap-4 shadow-2xl overflow-hidden animate-slide-up">
+    <div id="hq-redecorate-panel" ${modalDialogAttrs('hq-redecorate', 'hq-redecorate-title')} class="bg-surface-container-high border-t-4 border-primary rounded-t-[36px] pt-5 pb-safe-5 px-safe-5 max-w-4xl mx-auto w-full max-h-[85vh] flex flex-col gap-4 shadow-2xl overflow-hidden animate-slide-up">
       
       <!-- Drawer Header -->
       <div class="flex items-center justify-between border-b border-surface-container-highest pb-3">

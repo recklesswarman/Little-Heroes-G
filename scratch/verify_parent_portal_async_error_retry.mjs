@@ -18,7 +18,6 @@ import { firestoreSync } from '../src/services/firestoreSyncService.js';
 import { aiDevelopmentalReportService } from '../src/services/aiDevelopmentalReportService.js';
 import { ledgerClient } from '../src/services/ledgerClient.js';
 import { walletService } from '../src/services/walletService.js';
-import { setActiveSettingsSection } from '../src/views/SettingsTabPanel.js';
 import {
   renderParentPortalView,
   attachParentPortalListeners,
@@ -274,8 +273,7 @@ async function run() {
   // 4. Enrolled passkeys failure skips enrolledPasskeysLoadedForCode, shows error banner + Retry
   await test('Passkey listPasskeys rejection skips loaded-code cache, renders error banner instead of empty state, and retries on click', async () => {
     resetParentPortalAsyncStateForTest();
-    setActiveAdminTab('settings');
-    setActiveSettingsSection('security');
+    setActiveAdminTab('security');
 
     walletService.isLegacyLedger = () => false;
     // Enable passkey support in mock env

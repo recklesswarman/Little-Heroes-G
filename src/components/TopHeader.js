@@ -282,7 +282,7 @@ export function renderParentTopHeader() {
   const householdSubtitle = syncCode
     ? `${householdName} • ${syncCode}`
     : `${householdName} • Not linked yet`;
-  const titleText = isStudioActive ? '3D Studio' : 'Parent Admin Portal';
+  const titleText = isStudioActive ? 'Reward Studio' : 'Parent Admin Portal';
   const badgeIcon = isStudioActive ? 'auto_awesome' : 'shield_person';
 
   const { isMuted, isCalmMotion, motionTitle, shellStatus } = getHeaderUtilityState();
@@ -291,7 +291,7 @@ export function renderParentTopHeader() {
   });
 
   return `
-    <header id="parent-mode-header" class="app-parent-header sticky top-0 z-40 w-full max-w-full bg-surface/95 backdrop-blur-md border-b border-surface-container-highest px-3 sm:px-6 py-2.5 select-none">
+    <header id="parent-mode-header" class="app-parent-header sticky top-0 z-40 w-full max-w-full bg-surface/95 backdrop-blur-md border-b border-surface-container-highest px-safe-3 sm:px-safe-6 pt-safe-parent pb-2.5 select-none">
       <div class="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2.5 sm:gap-4 min-w-0">
         <!-- Left: Parent Mode badge, title, and household subtitle -->
         <div class="flex items-center gap-3 min-w-0">
@@ -304,7 +304,7 @@ export function renderParentTopHeader() {
           </div>
         </div>
 
-        <!-- Center: Parent Portal / 3D Studio segmented switcher -->
+        <!-- Center: Parent Portal / Reward Studio segmented switcher -->
         <nav aria-label="Parent Mode Switcher" class="flex items-center p-1 rounded-full bg-surface-container border border-surface-container-highest gap-1 shrink-0">
           <button
             id="parent-mode-portal-btn"
@@ -329,7 +329,7 @@ export function renderParentTopHeader() {
             }"
           >
             ${renderIcon('auto_awesome', { className: `text-base ${isStudioActive ? 'text-on-secondary' : 'text-secondary'}`, filled: isStudioActive })}
-            <span>3D Studio</span>
+            <span>Reward Studio</span>
           </button>
         </nav>
 
@@ -391,7 +391,7 @@ export function renderTopHeader({ viewportWidth } = {}) {
   const isParentPortalActive = activeHeaderId === 'header-lock-btn';
 
   return `
-    <header class="app-top-header bg-surface/95 backdrop-blur-md font-headline docked sticky top-0 border-b-4 border-surface-container-highest shadow-chunky-sm flex justify-between items-center gap-1 sm:gap-2 px-1.5 sm:px-4 md:px-8 h-16 sm:h-18 md:h-20 w-full z-40 max-w-full select-none overflow-hidden">
+    <header class="app-top-header bg-surface/95 backdrop-blur-md font-headline docked sticky top-0 border-b-4 border-surface-container-highest shadow-chunky-sm flex justify-between items-center gap-1 sm:gap-2 px-safe-tight sm:px-safe-4 md:px-safe-8 pt-safe min-h-safe-16 sm:min-h-safe-18 md:min-h-safe-20 w-full z-40 max-w-full select-none overflow-hidden">
       <!-- Left: Hero Avatar, Compact Hero HQ, Bedtime Sanctuary and the docked companion.
            The right group (coins, Calm Motion, sound, parent gear) never shrinks; this group is
            its own horizontal scroller, so on the narrowest phones with a big coin total it
@@ -434,8 +434,8 @@ export function renderTopHeader({ viewportWidth } = {}) {
             : ''
         }
 
-        <!-- Bedtime Sanctuary Quick Shortcut -->
-        <button id="header-bedtime-btn" type="button" title="Bedtime Wind-Down Sanctuary & AI Storybook" aria-label="Bedtime Sanctuary"${isBedtimeActive ? ' aria-current="page"' : ''} class="flex items-center justify-center gap-1 rounded-2xl px-2 py-1.5 sm:px-3 sm:py-2 border-2 chunky-btn-sm transition-all active:scale-95 min-w-[44px] min-h-[44px] shrink-0 ${
+        <!-- Bedtime Stories Quick Shortcut -->
+        <button id="header-bedtime-btn" type="button" title="Bedtime Stories" aria-label="Bedtime Stories"${isBedtimeActive ? ' aria-current="page"' : ''} class="flex items-center justify-center gap-1 rounded-2xl px-2 py-1.5 sm:px-3 sm:py-2 border-2 chunky-btn-sm transition-all active:scale-95 min-w-[44px] min-h-[44px] shrink-0 ${
           isBedtimeActive
             ? 'bg-[#ffb961]/20 text-[#ffb961] border-[#ffb961] ring-2 ring-[#ffb961]/80 ring-offset-1 ring-offset-surface'
             : 'bg-surface-container hover:bg-surface-bright text-[#ffb961] border-[#ffb961]/45'
@@ -673,7 +673,7 @@ export function attachTopHeaderListeners() {
     bedtimeBtn.addEventListener('click', () => {
       if (isGuestPreview()) {
         Sound.click();
-        store.openPreviewSignUpPrompt('Bedtime Sanctuary');
+        store.openPreviewSignUpPrompt('Bedtime Stories');
         return;
       }
       Sound.bloop();

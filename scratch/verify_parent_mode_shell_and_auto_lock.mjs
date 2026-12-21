@@ -84,11 +84,11 @@ await check('renderParentTopHeader omits all kid controls and renders parent ide
     assert.ok(tag.includes('min-h-[44px]'), `button must enforce min-h-[44px]: ${tag}`);
   }
 
-  // Switching to parent_studio flips aria-current="page" to 3D Studio
+  // Switching to parent_studio flips aria-current="page" to Reward Studio
   store.state.activeView = 'parent_studio';
   const studioHeader = renderParentTopHeader();
-  assert.ok(studioHeader.includes('3D Studio'), 'shows 3D Studio title');
-  assert.match(studioHeader, /id="parent-mode-studio-btn"[^>]*aria-current="page"/, '3D Studio active in switcher');
+  assert.ok(studioHeader.includes('Reward Studio'), 'shows Reward Studio title');
+  assert.match(studioHeader, /id="parent-mode-studio-btn"[^>]*aria-current="page"/, 'Reward Studio active in switcher');
   assert.doesNotMatch(studioHeader, /id="parent-mode-portal-btn"[^>]*aria-current="page"/, 'Parent Portal inactive on studio');
 });
 

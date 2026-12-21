@@ -361,10 +361,16 @@ class _FakeFirestoreDB:
 
 class AgyAuthAndSecurityTests(unittest.TestCase):
     def setUp(self):
+        agy_main.rate_limiter.reset()
+        agy_auth.clear_membership_cache()
+        self.addCleanup(agy_auth.clear_membership_cache)
         self.client = _make_client()
         self.db = _FakeFirestoreDB(
             {
                 ("households", "FAM_1234", "members", "uid_alice"): {"role": "parent"},
+                ("households", "FAM_1234", "members", "uid_anon_kid"): {
+                    "role": "device"
+                },
                 (
                     "households",
                     "FAM_1234",
@@ -381,8 +387,22 @@ class AgyAuthAndSecurityTests(unittest.TestCase):
         firestore_store._firestore_client = None
 
         self.valid_tokens = {
-            "valid-alice-token": {"uid": "uid_alice"},
-            "valid-bob-token": {"uid": "uid_bob"},
+            "valid-alice-token": {
+                "uid": "uid_alice",
+                "firebase": {"sign_in_provider": "google.com"},
+            },
+            "valid-bob-token": {
+                "uid": "uid_bob",
+                "firebase": {"sign_in_provider": "password"},
+            },
+            "anon-canary-token": {
+                "uid": "anon_canary_uid_12345",
+                "firebase": {"sign_in_provider": "anonymous"},
+            },
+            "anon-kid-member-token": {
+                "uid": "uid_anon_kid",
+                "firebase": {"sign_in_provider": "anonymous"},
+            },
         }
 
         def fake_verify(token: str):
@@ -698,13 +718,17 @@ class AgyAuthAndSecurityTests(unittest.TestCase):
         ):
             self.assertEqual(
                 self.client.post(
-                    "/api/rex/battle-coach", headers=headers, json={"bossId": "plaque"}
+                    "/api/rex/battle-coach",
+                    headers=headers,
+                    json={"bossId": "plaque", "householdId": "FAM_1234"},
                 ).status_code,
                 200,
             )
             self.assertEqual(
                 self.client.post(
-                    "/api/rex/parent-report", headers=headers, json={"childName": "Leo"}
+                    "/api/rex/parent-report",
+                    headers=headers,
+                    json={"childName": "Leo", "householdId": "FAM_1234"},
                 ).status_code,
                 200,
             )
@@ -712,10 +736,365 @@ class AgyAuthAndSecurityTests(unittest.TestCase):
                 self.client.post(
                     "/api/rex/proactive",
                     headers=headers,
-                    json={"triggerType": "bedtime_checkin"},
+                    json={"triggerType": "bedtime_checkin", "householdId": "FAM_1234"},
                 ).status_code,
                 200,
             )
+
+    def test_anonymous_household_member_succeeds_on_all_ai_routes(self):
+        """Kids' devices sign in anonymously and join via household code."""
+        headers = {"Authorization": "Bearer anon-kid-member-token"}
+        with (
+            patch.object(
+                agy_main,
+                "chat_with_rex",
+                new_callable=AsyncMock,
+                return_value=RexAgentResponse(
+                    reply="Rawr Leo!", emotion="excited", voice_tone="energetic"
+                ),
+            ),
+            patch.object(
+                agy_main,
+                "get_battle_coach_advice",
+                new_callable=AsyncMock,
+                return_value=BattleCoachResponse(
+                    coach_text="Scrub!",
+                    suggested_move="scrub",
+                    target_quadrant=1,
+                    urgency="normal",
+                ),
+            ),
+            patch.object(
+                agy_main,
+                "generate_developmental_report",
+                new_callable=AsyncMock,
+                return_value=DevelopmentalReportResponse(
+                    child_or_household_name="Leo",
+                    week_label="This Week",
+                    executive_summary="Great week",
+                    routine_mastery_pillar=PillarScore(
+                        title="Routine",
+                        score=92,
+                        status="Thriving",
+                        key_achievement="Bedtime",
+                        actionable_tip="Nice job",
+                    ),
+                    cognitive_pillar=PillarScore(
+                        title="Cognitive",
+                        score=85,
+                        status="Thriving",
+                        key_achievement="Read",
+                        actionable_tip="More books",
+                    ),
+                    hygiene_pillar=PillarScore(
+                        title="Hygiene",
+                        score=90,
+                        status="Thriving",
+                        key_achievement="Brushed",
+                        actionable_tip="Keep going",
+                    ),
+                    emotional_pillar=PillarScore(
+                        title="Emotional",
+                        score=88,
+                        status="Thriving",
+                        key_achievement="Kindness",
+                        actionable_tip="Keep caring",
+                    ),
+                    standout_milestone="7-day streak",
+                    coach_recommendation_for_next_week="Celebrate",
+                ),
+            ),
+            patch.object(
+                agy_main,
+                "evaluate_proactive_trigger",
+                new_callable=AsyncMock,
+                return_value=ProactiveTriggerResult(
+                    should_notify=True,
+                    trigger_type="bedtime_checkin",
+                    rex_message=RexAgentResponse(
+                        reply="Time to brush!",
+                        emotion="excited",
+                        voice_tone="energetic",
+                    ),
+                ),
+            ),
+        ):
+            routes = [
+                (
+                    "/api/rex/chat",
+                    {"message": "hi", "heroId": "hero_1", "householdId": "FAM_1234"},
+                ),
+                (
+                    "/api/rex/battle-coach",
+                    {"bossId": "plaque", "householdId": "FAM_1234"},
+                ),
+                (
+                    "/api/rex/parent-report",
+                    {"childName": "Leo", "householdId": "FAM_1234"},
+                ),
+                (
+                    "/api/rex/proactive",
+                    {"triggerType": "bedtime_checkin", "householdId": "FAM_1234"},
+                ),
+            ]
+            for path, payload in routes:
+                res = self.client.post(path, headers=headers, json=payload)
+                self.assertEqual(
+                    res.status_code,
+                    200,
+                    f"{path} must allow anonymous kids' devices that are verified household members",
+                )
+
+    def test_unlinked_anonymous_caller_rejected_on_all_ai_routes(self):
+        """Unlinked anonymous tokens are blocked by missing/non-member household checks."""
+        headers = {"Authorization": "Bearer anon-canary-token"}
+        missing_hh_routes = [
+            ("/api/rex/chat", {"message": "hi", "heroId": "hero_1"}),
+            ("/api/rex/battle-coach", {"bossId": "plaque_monster"}),
+            ("/api/rex/parent-report", {"childName": "Leo"}),
+            ("/api/rex/proactive", {"triggerType": "bedtime_checkin"}),
+        ]
+        foreign_hh_routes = [
+            (
+                "/api/rex/chat",
+                {"message": "hi", "heroId": "hero_1", "householdId": "FAM_1234"},
+            ),
+            (
+                "/api/rex/battle-coach",
+                {"bossId": "plaque_monster", "householdId": "FAM_1234"},
+            ),
+            (
+                "/api/rex/parent-report",
+                {"childName": "Leo", "householdId": "FAM_1234"},
+            ),
+            (
+                "/api/rex/proactive",
+                {"triggerType": "bedtime_checkin", "householdId": "FAM_1234"},
+            ),
+        ]
+        with (
+            patch.object(agy_main, "chat_with_rex", new_callable=AsyncMock) as m_chat,
+            patch.object(
+                agy_main, "get_battle_coach_advice", new_callable=AsyncMock
+            ) as m_battle,
+            patch.object(
+                agy_main, "generate_developmental_report", new_callable=AsyncMock
+            ) as m_report,
+            patch.object(
+                agy_main, "evaluate_proactive_trigger", new_callable=AsyncMock
+            ) as m_proactive,
+        ):
+            for path, payload in missing_hh_routes:
+                res = self.client.post(path, headers=headers, json=payload)
+                self.assertEqual(
+                    res.status_code,
+                    400,
+                    f"{path} must reject unlinked anonymous caller without householdId with 400",
+                )
+            self.assertEqual(
+                self.db.reads,
+                [],
+                "Missing householdId must be rejected before any Firestore lookup",
+            )
+            for path, payload in foreign_hh_routes:
+                res = self.client.post(path, headers=headers, json=payload)
+                self.assertEqual(
+                    res.status_code,
+                    403,
+                    f"{path} must reject unlinked anonymous non-member with 403",
+                )
+            for mock_fn in (m_chat, m_battle, m_report, m_proactive):
+                mock_fn.assert_not_called()
+
+    def test_retired_shared_household_code_rejected_with_403(self):
+        headers = {"Authorization": "Bearer anon-kid-member-token"}
+        with patch.object(
+            agy_main, "get_battle_coach_advice", new_callable=AsyncMock
+        ) as m_battle:
+            res = self.client.post(
+                "/api/rex/battle-coach",
+                headers=headers,
+                json={"bossId": "plaque_monster", "householdId": "HERO-8842"},
+            )
+            self.assertEqual(res.status_code, 403)
+            self.assertEqual(
+                self.db.reads,
+                [],
+                "Retired shared household code must be rejected before Firestore lookup",
+            )
+            m_battle.assert_not_called()
+
+    def test_confirmed_membership_is_cached_briefly_and_denials_are_not(self):
+        member_path = ("households", "FAM_1234", "members", "uid_alice")
+        agy_auth.authorize_household_access("FAM_1234", "uid_alice")
+        agy_auth.authorize_household_access("FAM_1234", "uid_alice")
+        self.assertEqual(
+            self.db.reads.count(member_path),
+            1,
+            "A confirmed membership should not be re-read on every request",
+        )
+        bob_path = ("households", "FAM_1234", "members", "uid_bob")
+        for _ in range(2):
+            with self.assertRaises(agy_auth.HTTPException) as ctx:
+                agy_auth.authorize_household_access("FAM_1234", "uid_bob")
+            self.assertEqual(ctx.exception.status_code, 403)
+        self.assertEqual(
+            self.db.reads.count(bob_path), 2, "Denials must never be cached"
+        )
+        agy_auth.clear_membership_cache()
+        agy_auth.authorize_household_access("FAM_1234", "uid_alice")
+        self.assertEqual(self.db.reads.count(member_path), 2)
+
+    def test_revoked_household_member_rejected_with_403(self):
+        self.db.store[("households", "FAM_1234")] = {
+            "revokedUids": ["uid_anon_kid"],
+        }
+        headers = {"Authorization": "Bearer anon-kid-member-token"}
+        with patch.object(
+            agy_main, "get_battle_coach_advice", new_callable=AsyncMock
+        ) as m_battle:
+            res = self.client.post(
+                "/api/rex/battle-coach",
+                headers=headers,
+                json={"bossId": "plaque_monster", "householdId": "FAM_1234"},
+            )
+            self.assertEqual(res.status_code, 403)
+            m_battle.assert_not_called()
+
+    def test_missing_household_id_returns_400_on_all_ai_routes(self):
+        headers = {"Authorization": "Bearer valid-alice-token"}
+        routes = [
+            ("/api/rex/chat", {"message": "hi", "heroId": "hero_1"}),
+            ("/api/rex/battle-coach", {"bossId": "plaque_monster"}),
+            ("/api/rex/parent-report", {"childName": "Leo"}),
+            ("/api/rex/proactive", {"triggerType": "bedtime_checkin"}),
+        ]
+        with (
+            patch.object(agy_main, "chat_with_rex", new_callable=AsyncMock) as m_chat,
+            patch.object(
+                agy_main, "get_battle_coach_advice", new_callable=AsyncMock
+            ) as m_battle,
+            patch.object(
+                agy_main, "generate_developmental_report", new_callable=AsyncMock
+            ) as m_report,
+            patch.object(
+                agy_main, "evaluate_proactive_trigger", new_callable=AsyncMock
+            ) as m_proactive,
+        ):
+            for path, payload in routes:
+                res = self.client.post(path, headers=headers, json=payload)
+                self.assertEqual(
+                    res.status_code,
+                    400,
+                    f"{path} missing householdId must return 400",
+                )
+            self.assertEqual(
+                self.db.reads,
+                [],
+                "Missing householdId must be rejected before Firestore lookup",
+            )
+            for mock_fn in (m_chat, m_battle, m_report, m_proactive):
+                mock_fn.assert_not_called()
+
+    def test_non_member_returns_403_on_all_four_ai_routes(self):
+        headers = {"Authorization": "Bearer valid-bob-token"}
+        routes = [
+            (
+                "/api/rex/chat",
+                {"message": "hi", "heroId": "hero_1", "householdId": "FAM_1234"},
+            ),
+            (
+                "/api/rex/battle-coach",
+                {"bossId": "plaque_monster", "householdId": "FAM_1234"},
+            ),
+            (
+                "/api/rex/parent-report",
+                {"childName": "Leo", "householdId": "FAM_1234"},
+            ),
+            (
+                "/api/rex/proactive",
+                {"triggerType": "bedtime_checkin", "householdId": "FAM_1234"},
+            ),
+        ]
+        with (
+            patch.object(agy_main, "chat_with_rex", new_callable=AsyncMock) as m_chat,
+            patch.object(
+                agy_main, "get_battle_coach_advice", new_callable=AsyncMock
+            ) as m_battle,
+            patch.object(
+                agy_main, "generate_developmental_report", new_callable=AsyncMock
+            ) as m_report,
+            patch.object(
+                agy_main, "evaluate_proactive_trigger", new_callable=AsyncMock
+            ) as m_proactive,
+        ):
+            for path, payload in routes:
+                res = self.client.post(path, headers=headers, json=payload)
+                self.assertEqual(
+                    res.status_code,
+                    403,
+                    f"{path} must reject non-member with 403",
+                )
+            for mock_fn in (m_chat, m_battle, m_report, m_proactive):
+                mock_fn.assert_not_called()
+
+    def test_rate_limiter_returns_429_on_burst_and_exempts_health_probes(self):
+        from rate_limit import SlidingWindowRateLimiter
+
+        tight_limiter = SlidingWindowRateLimiter(
+            max_requests=3, window_seconds=60.0, max_keys=16
+        )
+        headers = {"Authorization": "Bearer valid-alice-token"}
+        with (
+            patch.object(agy_main, "rate_limiter", tight_limiter),
+            patch.object(
+                agy_main,
+                "get_battle_coach_advice",
+                new_callable=AsyncMock,
+                return_value=BattleCoachResponse(
+                    coach_text="Scrub!",
+                    suggested_move="scrub",
+                    target_quadrant=1,
+                    urgency="normal",
+                ),
+            ) as m_battle,
+        ):
+            statuses = [
+                self.client.post(
+                    "/api/rex/battle-coach",
+                    headers=headers,
+                    json={"bossId": "plaque", "householdId": "FAM_1234"},
+                ).status_code
+                for _ in range(5)
+            ]
+            self.assertEqual(statuses, [200, 200, 200, 429, 429])
+            self.assertEqual(m_battle.await_count, 3)
+
+            # Health probes remain exempt even when caller is rate-limited
+            for health_path in ("/health", "/api/rex/health"):
+                self.assertEqual(
+                    self.client.get(health_path, headers=headers).status_code, 200
+                )
+
+            # A different verified UID gets its own bucket (not blocked by alice)
+            res_bob = self.client.post(
+                "/api/rex/battle-coach",
+                headers={"Authorization": "Bearer valid-bob-token"},
+                json={"bossId": "plaque", "householdId": "FAM_1234"},
+            )
+            self.assertEqual(res_bob.status_code, 403)
+
+    def test_rate_limiter_enforces_bounded_memory_under_high_cardinality(self):
+        from rate_limit import SlidingWindowRateLimiter
+
+        limiter = SlidingWindowRateLimiter(
+            max_requests=5, window_seconds=60.0, max_keys=10
+        )
+        for idx in range(50):
+            allowed, retry = limiter.check(f"ip:198.51.100.{idx}")
+            self.assertTrue(allowed)
+            self.assertEqual(retry, 0)
+            self.assertLessEqual(len(limiter), 10)
 
     def test_local_storage_paths_reject_traversal(self):
         with tempfile.TemporaryDirectory() as tmpdir:
