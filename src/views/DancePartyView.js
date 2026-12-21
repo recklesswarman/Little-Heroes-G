@@ -28,7 +28,7 @@ import { Sound } from '../audio/sfx.js';
 import { safeConfetti as confetti } from '../utils/safeConfetti.js';
 import { voicePrompts } from '../utils/voicePrompts.js';
 import { launchArcadeGame, closeActiveArcadeGame } from '../arcade/arcadeManager.js';
-import { buildLabelInName, renderDecorativeIcon, renderTimingControls, syncTimingControls, announceStatus } from '../utils/ariaControls.js';
+import { buildLabelInName, renderDecorativeIcon, renderTabList, renderTabPanel, attachTabListKeyboard, renderTimingControls, syncTimingControls, announceStatus } from '../utils/ariaControls.js';
 import { renderIcon } from '../utils/icon.js';
 import { createAdjustableTimer } from '../utils/adjustableTimer.js';
 import { resolveHeroPersonalization, formatInterestEncouragement } from '../../shared/heroPersonalization.js';
@@ -102,7 +102,16 @@ export function getPetDisplayAvatar(pet) {
 // State Machine for Movement Hub & Mini-Games
 // -------------------------------------------------------------
 let arcadeMode = 'hub'; // 'hub', 'movement_session', 'treat_catch', 'memory_match', 'disco_party', 'color_dash', 'echo_match'
+let activeArcadeSegment = 'games'; // 'games' | 'move'
 let openParentTipId = null;
+
+export function getArcadeSegment() {
+  return activeArcadeSegment;
+}
+
+export function setArcadeSegment(segment) {
+  activeArcadeSegment = segment === 'move' ? 'move' : 'games';
+}
 let sessionHeroId = null;
 let memoryMismatchTimeout = null;
 
@@ -177,6 +186,13 @@ let petHearts = false;
 // MAIN VIEW ENTRYPOINT
 // -------------------------------------------------------------
 export function renderDancePartyView() {
+  const pendingSegment = typeof store.consumePendingArcadeSegment === 'function'
+    ? store.consumePendingArcadeSegment()
+    : null;
+  if (pendingSegment === 'move' || pendingSegment === 'games') {
+    activeArcadeSegment = pendingSegment;
+  }
+
   const state = store.getState();
   const hero = state.selectedHero;
   const activePet = store.getActivePet();
@@ -204,35 +220,180 @@ export function renderDancePartyView() {
     return renderEchoMatchGame(hero, activePet, petAvatarUrl, petName);
   }
 
-  // MAIN HERO MOVEMENT HUB
+  // MAIN ARCADE HUB (Games | Move segmented switcher)
   const movementStats = store.getMovementStats ? store.getMovementStats() : { totalMinutes: 0, totalSessions: 0 };
   const routineDifficulty = MOVEMENT_ROUTINE_DIFFICULTY[getDifficultyTier(hero)] || MOVEMENT_ROUTINE_DIFFICULTY.medium;
+  const isGamesSegment = activeArcadeSegment !== 'move';
+  const isMoveSegment = !isGamesSegment;
 
-  return `
-    <div class="max-w-4xl mx-auto px-4 pt-4 pb-28 flex flex-col gap-6 animate-fade-in select-none">
-      
-      <!-- Top Navigation Header -->
-      <div class="reflow-toolbar gap-2.5">
-        <button id="arcade-back-dash-btn" class="order-1 bg-surface-container hover:bg-surface-bright text-on-surface-variant font-headline text-xs font-black px-3.5 py-2.5 min-h-[44px] min-w-[44px] rounded-2xl border-2 border-surface-container-highest flex items-center gap-1.5 chunky-btn-sm active:scale-95 shrink-0">
-          ${renderIcon('arrow_back', { className: 'text-base' })} Quests
-        </button>
+  const gamesPanelContent = `
+    <div class="flex flex-col gap-5">
+      <!-- 1. STARLIGHT GAMES CAROUSEL -->
+      <section class="flex flex-col gap-3">
+        <div class="flex justify-between items-center px-1">
+          <div class="flex items-center gap-2">
+            ${renderIcon('stars', { className: 'text-amber-400 text-xl', filled: true })}
+            <h2 class="font-headline text-lg font-black text-inverse-surface">Starlight Games</h2>
+          </div>
+          <span class="text-xs font-bold text-amber-400">Featured Games</span>
+        </div>
 
-        <div class="order-3 sm:order-2 w-full sm:w-auto flex items-center justify-center min-w-0">
-          <div class="w-full sm:w-auto justify-center bg-surface-container-high px-4 py-2 sm:py-1.5 rounded-full border-2 border-primary-container text-xs font-black text-primary flex items-center gap-1.5 shadow-xs min-w-0">
-            ${renderIcon('fitness_center', { className: 'text-base animate-pulse shrink-0' })}
-            <span class="truncate">HERO MOVEMENT &amp; DANCE</span>
+        <div class="flex gap-3.5 overflow-x-auto pb-2 pt-1 px-1 scrollbar-none snap-x snap-mandatory">
+          ${[
+            {
+              id: 'starlight_runner',
+              title: 'Starlight Dino Runner',
+              badge: 'Jump & Run',
+              desc: 'Double-jump over logs & crystals, collect starlight fruit!',
+              emoji: '🦖',
+              iconBg: 'bg-emerald-500/20 border-emerald-500/50',
+              border: 'border-emerald-500/40',
+              badgeClass: 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300'
+            },
+            {
+              id: 'germ_busters',
+              title: 'Germ Busters',
+              badge: 'Reflex Bop',
+              desc: 'Whack cavity critters & sugar bugs with sudsy bubbles!',
+              emoji: '🪥',
+              iconBg: 'bg-cyan-500/20 border-cyan-500/50',
+              border: 'border-cyan-500/40',
+              badgeClass: 'bg-cyan-500/15 border-cyan-500/35 text-cyan-300'
+            },
+            {
+              id: 'bubble_cannon',
+              title: 'Celestial Bubble Cannon',
+              badge: 'Bubble Pop',
+              desc: 'Aim & launch treat orbs to clear constellation clusters!',
+              emoji: '🫧',
+              iconBg: 'bg-amber-500/20 border-amber-500/50',
+              border: 'border-amber-500/40',
+              badgeClass: 'bg-amber-500/15 border-amber-500/35 text-amber-300'
+            },
+            {
+              id: 'maze_explorer',
+              title: 'Toddler Maze Explorer',
+              badge: 'Treasure Maze',
+              desc: 'Trace starlight corridors to discover the golden treasure!',
+              emoji: '🗺️',
+              iconBg: 'bg-amber-400/20 border-amber-400/50',
+              border: 'border-amber-400/40',
+              badgeClass: 'bg-amber-400/15 border-amber-400/35 text-amber-300'
+            }
+          ].map(game => {
+            const highScores = store.getArcadeHighScores ? store.getArcadeHighScores(game.id, hero) : [];
+            const topScore = highScores.length > 0 ? highScores[0] : 0;
+            return `
+              <article class="shrink-0 w-[235px] sm:w-64 snap-start bg-surface-container rounded-2xl p-4 border-2 ${game.border} flex flex-col justify-between gap-3 shadow-md hover:border-secondary transition-all">
+                <div class="flex items-start justify-between gap-2">
+                  <div class="w-12 h-12 rounded-xl ${game.iconBg} border flex items-center justify-center text-2xl shrink-0">
+                    <span aria-hidden="true">${game.emoji}</span>
+                  </div>
+                  <span class="text-[10px] font-black uppercase px-2.5 py-0.5 rounded-full border font-headline tracking-wide ${game.badgeClass}">${game.badge}</span>
+                </div>
+                <div>
+                  <h3 class="font-headline text-base font-black text-inverse-surface leading-snug">${game.title}</h3>
+                  <div class="flex items-center justify-between mt-1.5 text-xs">
+                    <span class="text-on-surface-variant font-semibold">Best: <strong class="text-inverse-surface">${topScore}</strong></span>
+                    <span class="font-black text-amber-300">🪙 +10</span>
+                  </div>
+                </div>
+                <button type="button" data-arcade-game="${game.id}" class="launch-starlight-arcade-btn w-full bg-primary hover:brightness-110 text-on-primary font-headline text-sm font-black py-2.5 min-h-[44px] rounded-xl chunky-btn-sm active:scale-[0.98] shadow-sm tracking-wide">
+                  PLAY
+                </button>
+              </article>
+            `;
+          }).join('')}
+        </div>
+      </section>
+
+      <!-- 2. ORIGINAL CLASSICS CAROUSEL -->
+      <section class="flex flex-col gap-3">
+        <div class="flex justify-between items-center px-1">
+          <div class="flex items-center gap-2">
+            ${renderIcon('sports_esports', { className: 'text-primary text-xl', filled: true })}
+            <h2 class="font-headline text-lg font-black text-inverse-surface">Original Classics</h2>
+          </div>
+          <span class="text-xs font-bold text-on-surface-variant">Quick Fun</span>
+        </div>
+
+        <div class="flex gap-3 overflow-x-auto pb-2 pt-1 px-1 scrollbar-none snap-x snap-mandatory">
+          <!-- Berry Popper -->
+          <div class="shrink-0 w-44 sm:w-52 snap-start bg-surface-container rounded-2xl p-3.5 border-2 border-secondary/40 flex flex-col items-center text-center justify-between gap-2.5 shadow-md">
+            <div class="w-11 h-11 rounded-xl bg-amber-500/20 border border-amber-500/50 flex items-center justify-center text-2xl shrink-0" aria-hidden="true">🎯</div>
+            <div class="flex flex-col">
+              <span class="font-headline text-sm font-black text-inverse-surface">Berry Popper</span>
+              <span class="text-[11px] text-on-surface-variant">Pop fruit bubbles</span>
+            </div>
+            <button type="button" id="launch-treat-catch-btn" class="w-full bg-surface-container-high hover:bg-surface-bright text-primary font-headline text-[11px] font-black py-2.5 min-h-[44px] rounded-xl border border-primary/40 chunky-btn-sm active:scale-95">
+              PLAY POPPER
+            </button>
+          </div>
+
+          <!-- Memory Match -->
+          <div class="shrink-0 w-44 sm:w-52 snap-start bg-surface-container rounded-2xl p-3.5 border-2 border-primary/40 flex flex-col items-center text-center justify-between gap-2.5 shadow-md">
+            <div class="w-11 h-11 rounded-xl bg-emerald-500/20 border border-emerald-500/50 flex items-center justify-center text-2xl shrink-0" aria-hidden="true">🃏</div>
+            <div class="flex flex-col">
+              <span class="font-headline text-sm font-black text-inverse-surface">Memory Match</span>
+              <span class="text-[11px] text-on-surface-variant">Pair pet cards</span>
+            </div>
+            <button type="button" id="launch-memory-match-btn" class="w-full bg-surface-container-high hover:bg-surface-bright text-primary font-headline text-[11px] font-black py-2.5 min-h-[44px] rounded-xl border border-primary/40 chunky-btn-sm active:scale-95">
+              PLAY MEMORY
+            </button>
+          </div>
+
+          <!-- Disco Floor -->
+          <div class="shrink-0 w-44 sm:w-52 snap-start bg-surface-container rounded-2xl p-3.5 border-2 border-cyan-500/40 flex flex-col items-center text-center justify-between gap-2.5 shadow-md">
+            <div class="w-11 h-11 rounded-xl bg-cyan-500/20 border border-cyan-500/50 flex items-center justify-center text-2xl shrink-0" aria-hidden="true">🪩</div>
+            <div class="flex flex-col">
+              <span class="font-headline text-sm font-black text-inverse-surface">Disco Floor</span>
+              <span class="text-[11px] text-on-surface-variant">Rhythm pads &amp; DJ</span>
+            </div>
+            <button type="button" id="launch-disco-party-btn" class="w-full bg-surface-container-high hover:bg-surface-bright text-cyan-300 font-headline text-[11px] font-black py-2.5 min-h-[44px] rounded-xl border border-cyan-500/40 chunky-btn-sm active:scale-95">
+              DANCE NOW
+            </button>
+          </div>
+
+          <!-- Color Dash -->
+          <div class="shrink-0 w-44 sm:w-52 snap-start bg-surface-container rounded-2xl p-3.5 border-2 border-emerald-500/40 flex flex-col items-center text-center justify-between gap-2.5 shadow-md">
+            <div class="w-11 h-11 rounded-xl bg-emerald-500/20 border border-emerald-500/50 flex items-center justify-center text-2xl shrink-0" aria-hidden="true">🎨</div>
+            <div class="flex flex-col">
+              <span class="font-headline text-sm font-black text-inverse-surface">Color Dash</span>
+              <span class="text-[11px] text-on-surface-variant">Tap the color!</span>
+            </div>
+            <button type="button" id="launch-color-dash-btn" class="w-full bg-surface-container-high hover:bg-surface-bright text-emerald-300 font-headline text-[11px] font-black py-2.5 min-h-[44px] rounded-xl border border-emerald-500/40 chunky-btn-sm active:scale-95">
+              PLAY COLORS
+            </button>
+          </div>
+
+          <!-- Echo Match -->
+          <div class="shrink-0 w-44 sm:w-52 snap-start bg-surface-container rounded-2xl p-3.5 border-2 border-secondary/40 flex flex-col items-center text-center justify-between gap-2.5 shadow-md">
+            <div class="w-11 h-11 rounded-xl bg-amber-500/20 border border-amber-500/50 flex items-center justify-center text-2xl shrink-0" aria-hidden="true">🎵</div>
+            <div class="flex flex-col">
+              <span class="font-headline text-sm font-black text-inverse-surface">Echo Match</span>
+              <span class="text-[11px] text-on-surface-variant">Repeat the beat</span>
+            </div>
+            <button type="button" id="launch-echo-match-btn" class="w-full bg-surface-container-high hover:bg-surface-bright text-secondary font-headline text-[11px] font-black py-2.5 min-h-[44px] rounded-xl border border-secondary/40 chunky-btn-sm active:scale-95">
+              PLAY ECHO
+            </button>
           </div>
         </div>
+      </section>
 
-        <div class="order-2 sm:order-3 flex items-center gap-2 bg-surface-container-high px-3.5 py-1.5 min-h-[44px] rounded-full border-2 border-secondary-container shadow-xs shrink-0">
-          ${renderIcon('monetization_on', { className: 'text-secondary text-base animate-coin', filled: true })}
-          <span class="font-headline text-xs font-black text-secondary">${(hero.coins || 0).toLocaleString()} 🪙</span>
-        </div>
-      </div>
+      <!-- MOVE TAB PROMPT -->
+      <button type="button" id="arcade-switch-to-move-prompt" class="w-full text-left flex items-center justify-between gap-3 px-4 py-3.5 min-h-[48px] rounded-2xl bg-surface-container border-2 border-surface-container-highest hover:border-primary/50 transition group active:scale-[0.99]">
+        <span class="text-xs font-semibold text-on-surface-variant leading-relaxed">
+          Want to stretch or dance? <span class="text-primary font-black">Tap Move</span> for Guided Quests &amp; Dino Workout
+        </span>
+        ${renderIcon('arrow_forward', { className: 'text-lg text-on-surface-variant group-hover:text-primary transition-colors shrink-0' })}
+      </button>
+    </div>
+  `;
 
+  const movePanelContent = `
+    <div class="flex flex-col gap-6">
       <!-- PET DANCE PARTNER SPOTLIGHT -->
       <section class="relative bg-linear-to-b from-[#152233] via-[#0f1b29] to-[#07111b] rounded-3xl p-4 sm:p-6 border-3 border-secondary/40 card-shadow flex flex-col items-center gap-5 w-full min-w-0">
-        
         <!-- Glowing Background (isolated inside its own overflow-hidden wrapper) -->
         <div class="absolute inset-0 overflow-hidden rounded-3xl pointer-events-none" aria-hidden="true">
           <div class="absolute inset-0 bg-linear-to-t from-primary/10 via-transparent to-secondary/15"></div>
@@ -292,18 +453,51 @@ export function renderDancePartyView() {
 
           <!-- Quick Warmup Actions -->
           <div class="flex flex-wrap items-center justify-center gap-2 pt-2 z-10">
-            <button id="pet-warmup-stretch-btn" class="bg-surface-container hover:bg-surface-bright text-amber-400 font-headline text-xs font-black px-3.5 py-2 min-h-[44px] rounded-xl border-2 border-amber-500/40 chunky-btn-sm flex items-center justify-center gap-1.5 active:scale-95">
-              <span>🧘</span> Morning Stretch
+            <button type="button" id="pet-warmup-stretch-btn" class="bg-surface-container hover:bg-surface-bright text-amber-400 font-headline text-xs font-black px-3.5 py-2 min-h-[44px] rounded-xl border-2 border-amber-500/40 chunky-btn-sm flex items-center justify-center gap-1.5 active:scale-95">
+              <span aria-hidden="true">🧘</span> Morning Stretch
             </button>
-            <button id="pet-dance-spin-btn" class="bg-surface-container hover:bg-surface-bright text-primary font-headline text-xs font-black px-3.5 py-2 min-h-[44px] rounded-xl border-2 border-primary/40 chunky-btn-sm flex items-center justify-center gap-1.5 active:scale-95">
-              <span>🌪️</span> Tornado Spin
+            <button type="button" id="pet-dance-spin-btn" class="bg-surface-container hover:bg-surface-bright text-primary font-headline text-xs font-black px-3.5 py-2 min-h-[44px] rounded-xl border-2 border-primary/40 chunky-btn-sm flex items-center justify-center gap-1.5 active:scale-95">
+              <span aria-hidden="true">🌪️</span> Tornado Spin
             </button>
-            <button id="pet-high-five-btn" class="bg-surface-container hover:bg-surface-bright text-secondary font-headline text-xs font-black px-3.5 py-2 min-h-[44px] rounded-xl border-2 border-secondary/40 chunky-btn-sm flex items-center justify-center gap-1.5 active:scale-95">
-              <span>🐾</span> Hero High-Five
+            <button type="button" id="pet-high-five-btn" class="bg-surface-container hover:bg-surface-bright text-secondary font-headline text-xs font-black px-3.5 py-2 min-h-[44px] rounded-xl border-2 border-secondary/40 chunky-btn-sm flex items-center justify-center gap-1.5 active:scale-95">
+              <span aria-hidden="true">🐾</span> Hero High-Five
             </button>
           </div>
         </div>
+      </section>
 
+      <!-- FEATURED DINO WORKOUT STUDIO CARD -->
+      <section class="relative bg-linear-to-r from-[#132234] via-[#102833] to-[#0f2428] rounded-3xl p-5 border-3 border-amber-400/60 shadow-lg flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div class="flex items-start gap-4 min-w-0">
+          <div class="w-16 h-16 rounded-2xl bg-amber-400/20 border-2 border-amber-400/60 flex items-center justify-center text-3xl shrink-0 shadow-inner">
+            <span aria-hidden="true">🦖</span>
+          </div>
+          <div class="flex flex-col min-w-0">
+            <div class="flex items-center gap-2 flex-wrap">
+              <span class="text-[10px] font-black uppercase px-2 py-0.5 rounded-md bg-amber-400 text-slate-950 font-headline">Featured Studio</span>
+              <span class="text-[11px] font-bold text-cyan-300 flex items-center gap-1">
+                ${renderIcon('fitness_center', { className: 'text-sm' })}
+                8-Move Circuit &amp; Practice
+              </span>
+            </div>
+            <h2 class="font-headline text-lg sm:text-xl font-black text-inverse-surface leading-tight mt-1">Dino Workout Studio</h2>
+            <p class="text-xs text-on-surface-variant mt-1 leading-relaxed">
+              Follow 3D Dino Coaches through prehistoric stretches, stomps, and hops with upbeat rhythm!
+            </p>
+            <div class="flex items-center gap-2 text-xs font-black text-secondary mt-2 flex-wrap">
+              <span>+Coins 🪙</span>
+              <span>•</span>
+              <span>+Training XP ⚡</span>
+              <span>•</span>
+              <span class="text-amber-300">+Sparks ✨</span>
+            </div>
+          </div>
+        </div>
+
+        <button type="button" id="arcade-launch-dino-workout-btn" class="bg-amber-400 hover:bg-amber-300 text-slate-950 font-headline text-xs sm:text-sm font-black px-5 py-3 min-h-[48px] rounded-2xl chunky-btn shadow-chunky-sm active:scale-95 flex items-center justify-center gap-2 shrink-0">
+          ${renderIcon('fitness_center', { className: 'text-lg' })}
+          <span>START WORKOUT</span>
+        </button>
       </section>
 
       <!-- 4 PEDIATRIC GUIDED MOVEMENT ROUTINES -->
@@ -322,7 +516,6 @@ export function renderDancePartyView() {
             const kidCopy = routine.kidDesc || routine.pediatricDesc;
             return `
             <div class="relative tactile-card bg-surface-container rounded-3xl p-5 border-3 ${routine.accentBg} flex flex-col justify-between gap-4 shadow-md hover:scale-[1.01] transition-transform">
-              
               <div class="flex items-start gap-4">
                 <div class="w-16 h-16 rounded-2xl flex items-center justify-center text-3xl shadow-inner border-2 border-surface-container-highest shrink-0" style="background-color: ${routine.color}25; color: ${routine.color};">
                   ${renderIcon(routine.icon, { className: 'text-3xl', filled: true })}
@@ -381,183 +574,86 @@ export function renderDancePartyView() {
                   <span>•</span>
                   <span class="text-amber-400 font-bold">+10 ⚡ Sparks</span>
                 </div>
-                <button data-launch-routine-id="${routine.id}" class="launch-routine-btn ${routine.buttonClass} font-headline text-xs font-black px-6 py-2.5 min-h-[44px] rounded-xl chunky-btn shadow-chunky-sm active:scale-95 hover:brightness-110">
+                <button type="button" data-launch-routine-id="${routine.id}" class="launch-routine-btn ${routine.buttonClass} font-headline text-xs font-black px-6 py-2.5 min-h-[44px] rounded-xl chunky-btn shadow-chunky-sm active:scale-95 hover:brightness-110">
                   LET'S MOVE!
                 </button>
               </div>
-
             </div>
           `;
           }).join('')}
         </div>
       </section>
+    </div>
+  `;
 
-      <!-- 1. NEW STARLIGHT ARCADE CAROUSEL -->
-      <section class="flex flex-col gap-3 pt-2">
-        <div class="flex justify-between items-center px-1">
-          <div class="flex items-center gap-2">
-            ${renderIcon('stars', { className: 'text-secondary text-2xl', filled: true })}
-            <h2 class="font-headline text-lg font-black text-inverse-surface">New Starlight Arcade</h2>
+  return `
+    <div class="max-w-4xl mx-auto px-4 pt-3 pb-28 flex flex-col gap-4 animate-fade-in select-none">
+
+      <!-- Top Navigation Header -->
+      <div class="reflow-toolbar gap-2.5">
+        <button type="button" id="arcade-back-dash-btn" class="order-1 bg-surface-container hover:bg-surface-bright text-on-surface-variant font-headline text-xs font-black px-3.5 py-2.5 min-h-[44px] min-w-[44px] rounded-2xl border-2 border-surface-container-highest flex items-center gap-1.5 chunky-btn-sm active:scale-95 shrink-0">
+          ${renderIcon('arrow_back', { className: 'text-base' })} Quests
+        </button>
+
+        <div class="order-3 sm:order-2 w-full sm:w-auto flex items-center justify-center min-w-0">
+          <div id="arcade-header-pill" class="w-full sm:w-auto justify-center bg-surface-container-high px-4 py-1.5 rounded-full border-2 border-primary-container text-xs font-black text-primary flex items-center gap-1.5 shadow-xs min-w-0">
+            ${renderIcon(isGamesSegment ? 'sports_esports' : 'fitness_center', { className: 'text-base shrink-0' })}
+            <span class="truncate">${isGamesSegment ? 'ARCADE GAMES' : 'MOVEMENT &amp; DANCE'}</span>
           </div>
-          <span class="text-xs font-bold text-amber-400">Playground Inspired • 60 FPS</span>
         </div>
 
-        <div class="flex gap-3.5 overflow-x-auto pb-3 pt-1 px-1 scrollbar-none snap-x snap-mandatory">
-          ${[
-            {
-              id: 'starlight_runner',
-              title: 'Starlight Dino Runner',
-              badge: 'Parallax Runner',
-              desc: 'Double-jump over logs & crystals, collect starlight fruit!',
-              emoji: '🦖',
-              iconBg: 'bg-emerald-500/20 border-emerald-500/50',
-              border: 'border-emerald-500/40',
-              accent: 'text-emerald-400'
-            },
-            {
-              id: 'germ_busters',
-              title: 'Germ Busters',
-              badge: 'Reflex Bop',
-              desc: 'Whack cavity critters & sugar bugs with sudsy bubbles!',
-              emoji: '🪥',
-              iconBg: 'bg-cyan-500/20 border-cyan-500/50',
-              border: 'border-cyan-500/40',
-              accent: 'text-cyan-400'
-            },
-            {
-              id: 'bubble_cannon',
-              title: 'Celestial Bubble Cannon',
-              badge: 'Match-3 Shooter',
-              desc: 'Aim & launch treat orbs to clear constellation clusters!',
-              emoji: '🫧',
-              iconBg: 'bg-amber-500/20 border-amber-500/50',
-              border: 'border-amber-500/40',
-              accent: 'text-amber-400'
-            },
-            {
-              id: 'maze_explorer',
-              title: 'Toddler Maze Explorer',
-              badge: 'Path Labyrinth',
-              desc: 'Trace starlight corridors to discover the golden treasure!',
-              emoji: '🗺️',
-              iconBg: 'bg-amber-400/20 border-amber-400/50',
-              border: 'border-amber-400/40',
-              accent: 'text-amber-300'
-            }
-          ].map(game => {
-            const highScores = store.getArcadeHighScores ? store.getArcadeHighScores(game.id, hero) : [];
-            const topScore = highScores.length > 0 ? highScores[0] : 0;
-            return `
-              <div class="shrink-0 w-64 sm:w-72 snap-start bg-surface-container rounded-3xl p-4 border-2 ${game.border} flex flex-col justify-between gap-3 shadow-md hover:border-secondary transition-all">
-                <div class="flex items-start justify-between">
-                  <div class="w-12 h-12 rounded-2xl ${game.iconBg} border flex items-center justify-center text-2xl shrink-0">
-                    ${game.emoji}
-                  </div>
-                  <div class="flex flex-col items-end">
-                    <span class="text-[10px] font-black uppercase px-2 py-0.5 rounded-md bg-surface-container-high ${game.accent} font-headline border border-surface-container-highest">${game.badge}</span>
-                    <span class="text-[11px] font-bold text-amber-400 mt-1">🏆 Best: ${topScore}</span>
-                  </div>
-                </div>
-                <div>
-                  <h3 class="font-headline text-base font-black text-inverse-surface leading-tight">${game.title}</h3>
-                  <p class="text-xs text-on-surface-variant mt-1 line-clamp-2 leading-relaxed">${game.desc}</p>
-                </div>
-                <div class="flex items-center justify-between pt-2 border-t border-surface-container-highest">
-                  <span class="text-[11px] font-black text-secondary">+5–15 🪙 • +5–10 ⚡</span>
-                  <button data-arcade-game="${game.id}" class="launch-starlight-arcade-btn bg-primary text-on-primary font-headline text-xs font-black px-4 py-2 min-h-[40px] rounded-xl chunky-btn-sm active:scale-95 shadow-sm">
-                    PLAY 🚀
-                  </button>
-                </div>
-              </div>
-            `;
-          }).join('')}
+        <div class="order-2 sm:order-3 flex items-center gap-2 bg-surface-container-high px-3.5 py-1.5 min-h-[44px] rounded-full border-2 border-secondary-container shadow-xs shrink-0">
+          ${renderIcon('monetization_on', { className: 'text-secondary text-base animate-coin', filled: true })}
+          <span class="font-headline text-xs font-black text-secondary">${(hero.coins || 0).toLocaleString()} 🪙</span>
         </div>
-      </section>
+      </div>
 
-      <!-- 2. ORIGINAL CLASSICS CAROUSEL -->
-      <section class="flex flex-col gap-3 pt-2">
-        <div class="flex justify-between items-center px-1">
-          <div class="flex items-center gap-2">
-            ${renderIcon('sports_esports', { className: 'text-primary text-2xl', filled: true })}
-            <h2 class="font-headline text-lg font-black text-inverse-surface">Original Classics</h2>
-          </div>
-          <span class="text-xs font-bold text-on-surface-variant">Quick Fun & Training XP</span>
-        </div>
+      <!-- Two-Segment Switcher: Games | Move -->
+      ${renderTabList({
+        id: 'arcade-segment-tablist',
+        ariaLabel: 'Arcade mode',
+        className: 'w-full p-1.5 rounded-2xl bg-surface-container border-2 border-surface-container-highest grid grid-cols-2 gap-1.5',
+        items: [
+          {
+            id: 'arcade-tab-games',
+            selected: isGamesSegment,
+            controls: 'arcade-panel-games',
+            dataAttrs: { 'arcade-segment': 'games' },
+            className: `arcade-segment-tab flex items-center justify-center gap-2 py-2.5 px-4 min-h-[48px] rounded-xl font-headline font-black text-sm transition-all cursor-pointer ${
+              isGamesSegment
+                ? 'bg-primary text-on-primary shadow-md border border-primary/50'
+                : 'bg-surface-container-high text-on-surface-variant hover:text-inverse-surface hover:bg-surface-bright border border-transparent'
+            }`,
+            content: `${renderIcon('sports_esports', { className: 'text-xl shrink-0', filled: isGamesSegment })}<span>Games</span>`
+          },
+          {
+            id: 'arcade-tab-move',
+            selected: isMoveSegment,
+            controls: 'arcade-panel-move',
+            dataAttrs: { 'arcade-segment': 'move' },
+            className: `arcade-segment-tab flex items-center justify-center gap-2 py-2.5 px-4 min-h-[48px] rounded-xl font-headline font-black text-sm transition-all cursor-pointer ${
+              isMoveSegment
+                ? 'bg-primary text-on-primary shadow-md border border-primary/50'
+                : 'bg-surface-container-high text-on-surface-variant hover:text-inverse-surface hover:bg-surface-bright border border-transparent'
+            }`,
+            content: `${renderIcon('fitness_center', { className: 'text-xl shrink-0', filled: isMoveSegment })}<span>Move</span>`
+          }
+        ]
+      })}
 
-        <div class="flex gap-3.5 overflow-x-auto pb-3 pt-1 px-1 scrollbar-none snap-x snap-mandatory">
-          
-          <!-- Berry Popper -->
-          <div class="shrink-0 w-60 sm:w-64 snap-start bg-surface-container rounded-3xl p-4 border-2 border-secondary/40 flex flex-col justify-between gap-3 shadow-md">
-            <div class="flex items-center gap-3">
-              <div class="w-12 h-12 rounded-2xl bg-amber-500/20 border border-amber-500/50 flex items-center justify-center text-2xl shrink-0">🎯</div>
-              <div class="flex flex-col">
-                <span class="font-headline text-sm font-black text-inverse-surface">Berry Popper</span>
-                <span class="text-[11px] text-on-surface-variant">Pop fruit bubbles & feed pet</span>
-              </div>
-            </div>
-            <button id="launch-treat-catch-btn" class="w-full bg-surface-container-high hover:bg-surface-bright text-secondary font-headline text-xs font-black py-2.5 rounded-xl border border-secondary/40 chunky-btn-sm active:scale-95">
-              PLAY POPPER 🎯
-            </button>
-          </div>
-
-          <!-- Memory Match -->
-          <div class="shrink-0 w-60 sm:w-64 snap-start bg-surface-container rounded-3xl p-4 border-2 border-primary/40 flex flex-col justify-between gap-3 shadow-md">
-            <div class="flex items-center gap-3">
-              <div class="w-12 h-12 rounded-2xl bg-emerald-500/20 border border-emerald-500/50 flex items-center justify-center text-2xl shrink-0">🃏</div>
-              <div class="flex flex-col">
-                <span class="font-headline text-sm font-black text-inverse-surface">Memory Match</span>
-                <span class="text-[11px] text-on-surface-variant">Pair companion cards</span>
-              </div>
-            </div>
-            <button id="launch-memory-match-btn" class="w-full bg-surface-container-high hover:bg-surface-bright text-primary font-headline text-xs font-black py-2.5 rounded-xl border border-primary/40 chunky-btn-sm active:scale-95">
-              PLAY MEMORY 🃏
-            </button>
-          </div>
-
-          <!-- Disco Floor -->
-          <div class="shrink-0 w-60 sm:w-64 snap-start bg-surface-container rounded-3xl p-4 border-2 border-cyan-500/40 flex flex-col justify-between gap-3 shadow-md">
-            <div class="flex items-center gap-3">
-              <div class="w-12 h-12 rounded-2xl bg-cyan-500/20 border border-cyan-500/50 flex items-center justify-center text-2xl shrink-0">🪩</div>
-              <div class="flex flex-col">
-                <span class="font-headline text-sm font-black text-inverse-surface">Disco Floor</span>
-                <span class="text-[11px] text-on-surface-variant">Rhythm pads & confetti DJ</span>
-              </div>
-            </div>
-            <button id="launch-disco-party-btn" class="w-full bg-surface-container-high hover:bg-surface-bright text-cyan-300 font-headline text-xs font-black py-2.5 rounded-xl border border-cyan-500/40 chunky-btn-sm active:scale-95">
-              DANCE NOW 🪩
-            </button>
-          </div>
-
-          <!-- Color Dash -->
-          <div class="shrink-0 w-60 sm:w-64 snap-start bg-surface-container rounded-3xl p-4 border-2 border-emerald-500/40 flex flex-col justify-between gap-3 shadow-md">
-            <div class="flex items-center gap-3">
-              <div class="w-12 h-12 rounded-2xl bg-emerald-500/20 border border-emerald-500/50 flex items-center justify-center text-2xl shrink-0">🎨</div>
-              <div class="flex flex-col">
-                <span class="font-headline text-sm font-black text-inverse-surface">Color Dash</span>
-                <span class="text-[11px] text-on-surface-variant">Tap the color Rex calls out!</span>
-              </div>
-            </div>
-            <button id="launch-color-dash-btn" class="w-full bg-surface-container-high hover:bg-surface-bright text-emerald-300 font-headline text-xs font-black py-2.5 rounded-xl border border-emerald-500/40 chunky-btn-sm active:scale-95">
-              PLAY COLOR DASH 🎨
-            </button>
-          </div>
-
-          <!-- Echo Match -->
-          <div class="shrink-0 w-60 sm:w-64 snap-start bg-surface-container rounded-3xl p-4 border-2 border-secondary/40 flex flex-col justify-between gap-3 shadow-md">
-            <div class="flex items-center gap-3">
-              <div class="w-12 h-12 rounded-2xl bg-amber-500/20 border border-amber-500/50 flex items-center justify-center text-2xl shrink-0">🎵</div>
-              <div class="flex flex-col">
-                <span class="font-headline text-sm font-black text-inverse-surface">Echo Match</span>
-                <span class="text-[11px] text-on-surface-variant">Watch, listen, repeat pattern</span>
-              </div>
-            </div>
-            <button id="launch-echo-match-btn" class="w-full bg-surface-container-high hover:bg-surface-bright text-secondary font-headline text-xs font-black py-2.5 rounded-xl border border-secondary/40 chunky-btn-sm active:scale-95">
-              PLAY ECHO 🎵
-            </button>
-          </div>
-
-        </div>
-      </section>
+      <!-- Active Segment Panel -->
+      ${isGamesSegment
+        ? renderTabPanel({
+            id: 'arcade-panel-games',
+            labelledBy: 'arcade-tab-games',
+            content: gamesPanelContent
+          })
+        : renderTabPanel({
+            id: 'arcade-panel-move',
+            labelledBy: 'arcade-tab-move',
+            content: movePanelContent
+          })
+      }
 
     </div>
   `;
@@ -1182,6 +1278,45 @@ export function attachDancePartyEvents() {
       cleanupTimers();
       openParentTipId = null;
       store.setView('dashboard');
+    });
+  }
+
+  // Two-Segment Switcher (Games | Move)
+  const selectSegment = (nextSegment) => {
+    const normalized = nextSegment === 'move' ? 'move' : 'games';
+    if (activeArcadeSegment === normalized) return;
+    activeArcadeSegment = normalized;
+    openParentTipId = null;
+    Sound.click();
+    store.notify();
+  };
+
+  document.querySelectorAll('[data-arcade-segment]').forEach((tabBtn) => {
+    tabBtn.addEventListener('click', () => {
+      selectSegment(tabBtn.getAttribute('data-arcade-segment'));
+    });
+  });
+
+  attachTabListKeyboard('arcade-segment-tablist', (targetTab) => {
+    selectSegment(targetTab.getAttribute('data-arcade-segment'));
+  });
+
+  const switchToMovePrompt = document.getElementById('arcade-switch-to-move-prompt');
+  if (switchToMovePrompt) {
+    switchToMovePrompt.addEventListener('click', () => {
+      selectSegment('move');
+    });
+  }
+
+  // Featured Dino Workout Studio Card (Move segment)
+  const launchDinoWorkoutBtn = document.getElementById('arcade-launch-dino-workout-btn');
+  if (launchDinoWorkoutBtn) {
+    launchDinoWorkoutBtn.addEventListener('click', () => {
+      cleanupMovementSession();
+      cleanupTimers();
+      openParentTipId = null;
+      Sound.fanfare();
+      store.navigate('dino_workout');
     });
   }
 
@@ -1965,6 +2100,7 @@ export function abandonDancePartyIfRunning() {
   cleanupTimers();
   closeActiveArcadeGame();
   arcadeMode = 'hub';
+  activeArcadeSegment = 'games';
   openParentTipId = null;
   sessionHeroId = null;
   activeRoutine = null;

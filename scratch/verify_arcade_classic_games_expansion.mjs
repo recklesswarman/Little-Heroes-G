@@ -428,7 +428,7 @@ assert.ok(ARCADE_GAMES_METADATA.maze_explorer, 'Maze explorer metadata present')
 pass('ARCADE_GAMES_METADATA contains all 4 new classic mini-games');
 
 const renderedHtml = renderDancePartyView();
-assert.ok(renderedHtml.includes('New Starlight Arcade'), 'Must render New Starlight Arcade section');
+assert.ok(renderedHtml.includes('Starlight Games'), 'Must render Starlight Games section');
 assert.ok(renderedHtml.includes('Original Classics'), 'Must render Original Classics section');
 assert.ok(renderedHtml.includes('Starlight Dino Runner'), 'Must contain Dino Runner card');
 assert.ok(renderedHtml.includes('Germ Busters'), 'Must contain Germ Busters card');

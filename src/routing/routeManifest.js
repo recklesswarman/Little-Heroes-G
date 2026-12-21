@@ -46,7 +46,7 @@ export const ROUTE_MANIFEST = Object.freeze([
     title: 'Dino Workout',
     aliases: Object.freeze(['dino_workout', 'dino-workout']),
     hideBottomNav: false,
-    activeNav: Object.freeze({ region: 'bottom', id: 'pet_sanctuary' })
+    activeNav: Object.freeze({ region: 'bottom', id: 'dance_party' })
   }),
   Object.freeze({
     id: 'shop',

@@ -3634,6 +3634,7 @@ class Store {
           profile: 'Hero Profile',
           hero_hq: 'Hero HQ',
           bedtime_sanctuary: 'Bedtime Sanctuary',
+          dino_workout: 'Dino Workout',
           parent_portal: 'Parent Portal'
         };
         this.openPreviewSignUpPrompt(featureLabels[targetView] || 'Full Family HQ');
@@ -3671,6 +3672,18 @@ class Store {
     const canonicalCurrent = resolveCanonicalView(this.state.activeView);
     const isBattleTarget = canonicalTarget === 'battle';
     const wasBattleView = canonicalCurrent === 'battle';
+
+    if (canonicalTarget === 'dance_party') {
+      if (params?.arcadeSegment === 'move' || params?.arcadeSegment === 'games') {
+        this._pendingArcadeSegment = params.arcadeSegment;
+      } else if (canonicalCurrent !== 'dance_party') {
+        this._pendingArcadeSegment = null;
+      }
+    }
+
+    if (canonicalTarget === 'dino_workout' && canonicalCurrent !== 'dino_workout') {
+      this._dinoWorkoutReturnView = params?.returnTo || canonicalCurrent || 'pet_sanctuary';
+    }
 
     if (canonicalCurrent !== canonicalTarget) {
       if (wasBattleView && !isBattleTarget) {
@@ -3742,6 +3755,27 @@ class Store {
 
   setView(viewName, params = {}) {
     this.navigate(viewName, params);
+  }
+
+  consumePendingArcadeSegment() {
+    const seg = this._pendingArcadeSegment || null;
+    this._pendingArcadeSegment = null;
+    return seg;
+  }
+
+  getDinoWorkoutReturnView() {
+    if (this._dinoWorkoutReturnView && this._dinoWorkoutReturnView !== 'dino_workout') {
+      return this._dinoWorkoutReturnView;
+    }
+    const prev = resolveCanonicalView(this.state.previousView);
+    if (prev && prev !== 'dino_workout') {
+      return prev;
+    }
+    return 'pet_sanctuary';
+  }
+
+  clearDinoWorkoutReturnView() {
+    this._dinoWorkoutReturnView = null;
   }
 
   setActiveWorkoutId(id) {

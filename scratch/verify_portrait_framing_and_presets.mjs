@@ -10,7 +10,7 @@ import {
   STORAGE_KEY
 } from '../src/state/store.js';
 import { renderPortraitFrame } from '../src/utils/portraitFrame.js';
-import { renderDancePartyView } from '../src/views/DancePartyView.js';
+import { renderDancePartyView, setArcadeSegment } from '../src/views/DancePartyView.js';
 import { renderPetSelectionModal } from '../src/components/PetSelectionModal.js';
 import { renderHeroHQView } from '../src/views/HeroHQView.js';
 import { renderLandingAuthModal } from '../src/components/LandingAuthModal.js';
@@ -55,7 +55,9 @@ check('2. DancePartyView uses clipped circular portrait frames for arcade, treat
   assert.ok(src.includes("id: 'treat-catcher-pet'"), 'treat-catcher-pet uses renderPortraitFrame');
   assert.ok(src.includes("id: 'disco-pet-actor'"), 'disco-pet-actor uses renderPortraitFrame');
 
+  setArcadeSegment('move');
   const html = renderDancePartyView();
+  setArcadeSegment('games');
   const actorMatch = html.match(/id="arcade-pet-actor"[\s\S]*?<\/button>/);
   assert.ok(actorMatch, 'renders #arcade-pet-actor');
   assert.ok(actorMatch[0].includes('rounded-full overflow-hidden'), '#arcade-pet-actor frame is clipped');
