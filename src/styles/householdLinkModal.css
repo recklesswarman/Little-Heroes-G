@@ -4,4 +4,5 @@
 @reference './theme.css';
 
 @source '../components/HouseholdLinkModal.js';
+@source '../components/parentAuthPanel.js';
 @source '../utils/formFieldHelpers.js';

@@ -1,7 +1,7 @@
 import { store, KID_AVATARS } from '../state/store.js';
 import { PARENT_INVITES_ENABLED } from '../config/parentInvites.js';
 import { PETS_DATABASE, STARTER_COMPANION_IDS, getVisibleStarterPets } from '../data/petsData.js';
-import { renderTabList, renderTabPanel, renderToggleGroup, bindTabList } from '../utils/ariaControls.js';
+import { renderToggleGroup } from '../utils/ariaControls.js';
 import { firebaseAuth } from '../services/firebaseAuthService.js';
 import { Sound } from '../audio/sfx.js';
 import { speakRex } from '../services/voiceService.js';
@@ -24,6 +24,10 @@ import {
   renderHeroPersonalizationPanel,
   attachHeroPersonalizationPanelListeners
 } from './HeroPersonalizationPanel.js';
+import {
+  renderParentAuthPanel,
+  attachParentAuthPanelListeners
+} from './parentAuthPanel.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
 import { getInstallPromptState, promptPwaInstall, subscribeInstallPrompt } from '../pwa/installPrompt.js';
 import { usableHouseholdCode } from '../utils/householdHeuristics.js';
@@ -37,6 +41,24 @@ const SELECTED_AVATAR_CLASSES = AVATAR_BTN_SELECTED_CLASS.split(' ');
 const UNSELECTED_AVATAR_CLASSES = AVATAR_BTN_UNSELECTED_CLASS.split(' ');
 
 const MAX_SETUP_CHILDREN = 4;
+
+const LANDING_AUTH_PANEL_IDS = {
+  tablistId: 'auth-method-tablist',
+  googleTabId: 'auth-tab-google',
+  emailTabId: 'auth-tab-email',
+  googlePanelId: 'auth-tabpanel-google',
+  emailPanelId: 'auth-tabpanel-email',
+  googleBtnId: 'auth-google-signin-btn',
+  emailFormId: 'auth-email-form',
+  emailInputId: 'auth-email-input',
+  passwordInputId: 'auth-password-input',
+  togglePasswordBtnId: 'auth-toggle-password-btn',
+  submitBtnId: 'auth-email-submit-btn',
+  modeSignUpBtnId: 'auth-mode-signup-btn',
+  modeResetBtnId: 'auth-mode-reset-btn',
+  modeSignInBtnId: 'auth-mode-signin-btn',
+  errorBannerId: 'auth-error-banner'
+};
 
 let familyNameDraft = null;
 let draftChildren = [{ name: '', avatar: KID_AVATARS[0].url }];
@@ -68,7 +90,8 @@ let handoffInstallMessage = '';
 let handoffShowQuickAdd = false;
 
 subscribeInstallPrompt(() => {
-  if (store.getState()?.householdSetupStep === 'handoff') {
+  const st = store.getState();
+  if (st?.pendingHouseholdHandoff === true || st?.householdSetupStep === 'handoff') {
     store.notify();
   }
 });
@@ -98,6 +121,9 @@ function ensureDraftChildrenValid() {
 }
 
 function getEffectiveOnboardingStep(state) {
+  if (state.isHouseholdConfigured && (state.pendingHouseholdHandoff === true || state.householdSetupStep === 'handoff')) {
+    return 'handoff';
+  }
   return (!state.isAuthenticated || !state.isHouseholdConfigured) && state.householdSetupStep === 'ready'
     ? 'auth'
     : (state.householdSetupStep || 'auth');
@@ -182,9 +208,7 @@ export function renderLandingAuthModal() {
     if (pendingRecovery.error) joinErrorMessage = pendingRecovery.error;
     isJoinLoading = false;
   }
-  const step = (!state.isAuthenticated || !state.isHouseholdConfigured) && state.householdSetupStep === 'ready'
-    ? 'auth'
-    : (state.householdSetupStep || 'auth');
+  const step = getEffectiveOnboardingStep(state);
   const parentUser = state.household?.parentUser && !state.household.parentUser.isAnonymous ? state.household.parentUser : null;
   const parentDisplayName = parentUser?.displayName || 'Parent';
   const isWideCreateStep = step === 'create';
@@ -254,10 +278,6 @@ function renderWelcomeAuthScreen() {
   // Without a household code of its own, Resume keeps this device's heroes local-only.
   const displayCode = existingCode || 'this device only';
   const activeAuthError = authErrorMessage || store.getAuthError();
-
-  const emailSubmitLabel = isAuthLoading
-    ? (emailAuthMode === 'signup' ? 'Creating Account...' : emailAuthMode === 'reset' ? 'Sending Reset Link...' : 'Signing In...')
-    : (emailAuthMode === 'signup' ? 'Create Account' : emailAuthMode === 'reset' ? 'Send Reset Link' : 'Sign In with Email');
 
   return `
     <!-- Top Mascot & Title -->
@@ -388,143 +408,39 @@ function renderWelcomeAuthScreen() {
 
     <!-- Parent Sign-In Section (Google | Email Segmented Control) -->
     <div class="flex flex-col gap-3">
-      ${renderTabList({
-        id: 'auth-method-tablist',
+      ${renderParentAuthPanel({
+        activeTab: activeAuthTab,
+        emailMode: emailAuthMode,
+        draftEmail,
+        isLoading: isAuthLoading,
+        hasAuthError: Boolean(activeAuthError),
+        ids: LANDING_AUTH_PANEL_IDS,
+        tabDataAttr: 'data-auth-tab',
+        eyeOpenAttr: 'data-password-eye-open',
+        eyeClosedAttr: 'data-password-eye-closed',
         ariaLabel: 'Parent sign-in method',
-        className: 'w-full bg-surface-container-lowest border border-surface-container-highest/80 rounded-full p-1 grid grid-cols-2 gap-1',
-        items: [
-          {
-            id: 'auth-tab-google',
-            controls: 'auth-tabpanel-google',
-            selected: activeAuthTab === 'google',
-            dataAttrs: { 'data-auth-tab': 'google' },
-            className: `min-h-[48px] rounded-full text-sm font-headline transition-all cursor-pointer ${activeAuthTab === 'google' ? 'bg-primary text-slate-950 font-black shadow-sm' : 'text-slate-300 hover:text-white font-bold'}`,
-            content: 'Google'
-          },
-          {
-            id: 'auth-tab-email',
-            controls: 'auth-tabpanel-email',
-            selected: activeAuthTab === 'email',
-            dataAttrs: { 'data-auth-tab': 'email' },
-            className: `min-h-[48px] rounded-full text-sm font-headline transition-all cursor-pointer ${activeAuthTab === 'email' ? 'bg-primary text-slate-950 font-black shadow-sm' : 'text-slate-300 hover:text-white font-bold'}`,
-            content: 'Email'
-          }
-        ]
-      })}
-
-      ${renderTabPanel({
-        id: `auth-tabpanel-${activeAuthTab}`,
-        labelledBy: `auth-tab-${activeAuthTab}`,
-        content: activeAuthTab === 'google' ? `
-        <div class="flex flex-col gap-2">
-          <button 
-            id="auth-google-signin-btn" 
-            type="button"
-            class="w-full bg-white hover:bg-slate-100 text-slate-900 font-headline text-base sm:text-lg font-black py-3.5 px-6 min-h-[56px] rounded-2xl shadow-xl flex items-center justify-center gap-3 border-b-4 border-slate-300 active:translate-y-1 active:border-b-0 transition-all cursor-pointer ${isAuthLoading ? 'opacity-60 pointer-events-none' : ''}"
-            ${isAuthLoading ? 'disabled' : ''}
-          >
-            <!-- Official Google 'G' SVG Logo -->
-            <svg class="w-6 h-6 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
-              <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/>
-              <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/>
-              <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"/>
-              <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"/>
-            </svg>
-            <span>${isAuthLoading ? 'Connecting to Google...' : 'Continue with Google'}</span>
-          </button>
-          <p class="text-[11px] text-slate-400 text-center font-medium">
-            Works on mobile browsers and installed home-screen apps
-          </p>
-        </div>
-      ` : `
-        <form id="auth-email-form" class="flex flex-col gap-2.5" novalidate>
-          ${emailAuthMode === 'reset' ? `
-            <p class="text-xs text-slate-300 font-semibold text-left px-1">
-              Enter your parent email address and we will send you a password reset link.
-            </p>
-          ` : ''}
-          <div>
-            ${renderFormField({
-              id: 'auth-email-input',
-              label: 'Parent email address',
-              srOnlyLabel: true,
-              wrapperClass: null,
-              invalid: Boolean(activeAuthError),
-              errorId: 'auth-error-banner',
-              required: true,
-              controlHtml: `<input
-              id="auth-email-input"
-              type="email"
-              autocomplete="email"
-              value="${escapeHtml(draftEmail)}"
-              placeholder="Parent email address"
-              required
-              class="w-full bg-surface-container-lowest border ${activeAuthError ? 'border-error' : 'border-surface-container-highest focus:border-primary'} rounded-xl px-4 py-3 min-h-[48px] text-sm font-semibold text-white placeholder-slate-400 focus:ring-2 focus:ring-primary/30 transition-all"
-            />`
-            })}
-          </div>
-
-          ${emailAuthMode !== 'reset' ? `
-            <div class="relative">
-              ${renderFormField({
-                id: 'auth-password-input',
-                label: 'Password',
-                srOnlyLabel: true,
-                wrapperClass: null,
-                invalid: Boolean(activeAuthError),
-                errorId: 'auth-error-banner',
-                required: true,
-                controlHtml: `<input
-                id="auth-password-input"
-                type="password"
-                autocomplete="${emailAuthMode === 'signup' ? 'new-password' : 'current-password'}"
-                placeholder="${emailAuthMode === 'signup' ? 'Create password (8+ characters)' : 'Password'}"
-                required
-                class="w-full bg-surface-container-lowest border ${activeAuthError ? 'border-error' : 'border-surface-container-highest focus:border-primary'} rounded-xl pl-4 pr-12 py-3 min-h-[48px] text-sm font-semibold text-white placeholder-slate-400 focus:ring-2 focus:ring-primary/30 transition-all"
-              />`
-              })}
-              <button
-                id="auth-toggle-password-btn"
-                type="button"
-                aria-label="Show password"
-                class="absolute inset-y-0 right-0 min-w-[48px] min-h-[48px] flex items-center justify-center text-slate-400 hover:text-white transition-colors cursor-pointer"
-              >
-                <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true" data-password-eye-open="true">
-                  <path d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" stroke-linecap="round" stroke-linejoin="round"></path>
-                  <path d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" stroke-linecap="round" stroke-linejoin="round"></path>
-                </svg>
-                <svg class="w-4 h-4 hidden" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true" data-password-eye-closed="true">
-                  <path d="M13.875 18.825A10.05 10.05 0 0112 19c-4.478 0-8.268-2.943-9.543-7a9.97 9.97 0 011.563-3.029m5.858.908a3 3 0 114.243 4.243M9.878 9.878l4.242 4.242M3 3l18 18" stroke-linecap="round" stroke-linejoin="round"></path>
-                </svg>
-              </button>
-            </div>
-          ` : ''}
-
-          <button
-            id="auth-email-submit-btn"
-            type="submit"
-            class="w-full bg-primary hover:brightness-110 text-slate-950 font-headline text-base font-black py-3 px-6 min-h-[50px] rounded-xl shadow-lg border-b-4 border-emerald-700 active:translate-y-0.5 active:border-b-2 transition-all cursor-pointer ${isAuthLoading ? 'opacity-60 pointer-events-none' : ''}"
-            ${isAuthLoading ? 'disabled' : ''}
-          >
-            ${emailSubmitLabel}
-          </button>
-
-          <div class="flex items-center justify-center gap-4 text-xs text-slate-300 font-semibold">
-            ${emailAuthMode === 'signin' ? `
-              <button id="auth-mode-signup-btn" type="button" class="min-h-[48px] px-2 hover:text-primary transition-colors cursor-pointer">
-                Create account
-              </button>
-              <button id="auth-mode-reset-btn" type="button" class="min-h-[48px] px-2 hover:text-primary transition-colors cursor-pointer">
-                Forgot password?
-              </button>
-            ` : `
-              <button id="auth-mode-signin-btn" type="button" class="min-h-[48px] px-2 hover:text-primary transition-colors cursor-pointer">
-                ${emailAuthMode === 'signup' ? 'Already have an account? Sign in' : 'Back to Sign In'}
-              </button>
-            `}
-          </div>
-        </form>
-      `
+        copy: {
+          googleButtonLabel: 'Continue with Google',
+          googleSubtitle: 'Works on mobile browsers and installed home-screen apps',
+          signupSubmitLabel: 'Create Account',
+          resetPromptText: 'Enter your parent email address and we will send you a password reset link.'
+        },
+        classes: {
+          tablistClass: 'w-full bg-surface-container-lowest border border-surface-container-highest/80 rounded-full p-1 grid grid-cols-2 gap-1',
+          tabClass: 'min-h-[48px] rounded-full text-sm font-headline transition-all cursor-pointer',
+          activeTabClass: 'bg-primary text-slate-950 font-black shadow-sm',
+          inactiveTabClass: 'text-slate-300 hover:text-white font-bold',
+          googleBtnClass: 'w-full bg-white hover:bg-slate-100 text-slate-900 font-headline text-base sm:text-lg font-black py-3.5 px-6 min-h-[56px] rounded-2xl shadow-xl flex items-center justify-center gap-3 border-b-4 border-slate-300 active:translate-y-1 active:border-b-0 transition-all cursor-pointer',
+          googleIconClass: 'w-6 h-6 shrink-0',
+          formClass: 'flex flex-col gap-2.5',
+          resetPromptClass: 'text-xs text-slate-300 font-semibold text-left px-1',
+          emailInputClass: 'w-full bg-surface-container-lowest border rounded-xl px-4 py-3 min-h-[48px] text-sm font-semibold text-white placeholder-slate-400 focus:ring-2 focus:ring-primary/30 transition-all',
+          passwordInputClass: 'w-full bg-surface-container-lowest border rounded-xl pl-4 pr-12 py-3 min-h-[48px] text-sm font-semibold text-white placeholder-slate-400 focus:ring-2 focus:ring-primary/30 transition-all',
+          togglePasswordBtnClass: 'absolute inset-y-0 right-0 min-w-[48px] min-h-[48px] flex items-center justify-center text-slate-400 hover:text-white transition-colors cursor-pointer',
+          submitBtnClass: 'w-full bg-primary hover:brightness-110 text-slate-950 font-headline text-base font-black py-3 px-6 min-h-[50px] rounded-xl shadow-lg border-b-4 border-emerald-700 active:translate-y-0.5 active:border-b-2 transition-all cursor-pointer',
+          modeRowClass: 'flex items-center justify-center gap-4 text-xs text-slate-300 font-semibold',
+          modeBtnClass: 'min-h-[48px] px-2 hover:text-primary transition-colors cursor-pointer'
+        }
       })}
 
       <!-- 1-Tap Read-Only Interactive Guest Preview -->
@@ -1447,27 +1363,16 @@ function renderHouseholdHandoffScreen() {
 }
 
 async function copyTextToClipboard(text) {
+  if (!text) return false;
   if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
     try {
       await navigator.clipboard.writeText(text);
       return true;
     } catch (err) {
-      ignoreExpectedError('clipboard writeText failed; falling back to execCommand copy', err);
+      ignoreExpectedError('clipboard writeText failed; sync code remains visible for manual copy', err);
     }
   }
-  try {
-    const textarea = document.createElement('textarea');
-    textarea.value = text;
-    textarea.style.position = 'fixed';
-    textarea.style.opacity = '0';
-    document.body.appendChild(textarea);
-    textarea.select();
-    const ok = typeof document.execCommand === 'function' ? document.execCommand('copy') : false;
-    document.body.removeChild(textarea);
-    return ok;
-  } catch {
-    return false;
-  }
+  return false;
 }
 
 /**
@@ -1476,9 +1381,7 @@ async function copyTextToClipboard(text) {
  */
 export function handleLandingAuthEscape() {
   const state = store.getState();
-  const step = (!state.isAuthenticated || !state.isHouseholdConfigured) && state.householdSetupStep === 'ready'
-    ? 'auth'
-    : (state.householdSetupStep || 'auth');
+  const step = getEffectiveOnboardingStep(state);
   if (step === 'create' || step === 'join') {
     Sound.click();
     resetOnboardingDrafts();
@@ -1536,6 +1439,7 @@ export function attachLandingAuthModalListeners() {
       state.previewSignUpPrompt = null;
       state.isAuthenticated = true;
       state.isHouseholdConfigured = true;
+      state.pendingHouseholdHandoff = false;
       state.householdSetupStep = 'ready';
       // No usable code: resume local-only. Never assign a default household code.
       state.household.syncCode = usableHouseholdCode(state.household.syncCode);
@@ -1658,175 +1562,60 @@ export function attachLandingAuthModalListeners() {
     });
   }
 
-  // 2c. Segmented Tab Switcher (Google | Email)
-  bindTabList('auth-method-tablist', {
-    onSelect: (tabEl) => {
-      const nextTab = tabEl.getAttribute('data-auth-tab');
-      if (!nextTab || activeAuthTab === nextTab) return;
-      Sound.click();
+  // 2c-3. Shared Parent Auth Panel (Google | Email tabs, mode switchers, password toggle, email form, Google sign-in)
+  const { runGoogleSignIn } = attachParentAuthPanelListeners({
+    ids: LANDING_AUTH_PANEL_IDS,
+    tabDataAttr: 'data-auth-tab',
+    eyeOpenAttr: 'data-password-eye-open',
+    eyeClosedAttr: 'data-password-eye-closed',
+    getActiveTab: () => activeAuthTab,
+    setActiveTab: (nextTab) => {
       activeAuthTab = nextTab;
+    },
+    getEmailMode: () => emailAuthMode,
+    setEmailMode: (nextMode) => {
+      emailAuthMode = nextMode;
+    },
+    setDraftEmail: (nextEmail) => {
+      draftEmail = nextEmail;
+    },
+    getIsLoading: () => isAuthLoading,
+    setIsLoading: (loading) => {
+      isAuthLoading = loading;
+    },
+    getAuthError: () => authErrorMessage,
+    setAuthError: (message, code = '') => {
+      authErrorMessage = message;
+      if (code !== undefined) authErrorCode = code;
+    },
+    clearAuthError: () => {
+      authErrorMessage = '';
+    },
+    setAuthSuccess: (message) => {
+      authSuccessMessage = message;
+    },
+    clearFeedback: () => {
       authErrorMessage = '';
       authErrorCode = '';
       authSuccessMessage = '';
-      store.clearAuthError();
-      store.notify();
-    }
-  });
-
-  // 2d. Email mode switchers (Sign In / Create Account / Forgot Password)
-  const modeSignUpBtn = document.getElementById('auth-mode-signup-btn');
-  if (modeSignUpBtn) {
-    modeSignUpBtn.addEventListener('click', () => {
-      Sound.click();
-      const emailInput = document.getElementById('auth-email-input');
-      if (emailInput) draftEmail = emailInput.value.trim();
-      emailAuthMode = 'signup';
-      authErrorMessage = '';
-      authErrorCode = '';
-      authSuccessMessage = '';
-      store.clearAuthError();
-      store.notify();
-    });
-  }
-
-  const modeResetBtn = document.getElementById('auth-mode-reset-btn');
-  if (modeResetBtn) {
-    modeResetBtn.addEventListener('click', () => {
-      Sound.click();
-      const emailInput = document.getElementById('auth-email-input');
-      if (emailInput) draftEmail = emailInput.value.trim();
-      emailAuthMode = 'reset';
-      authErrorMessage = '';
-      authErrorCode = '';
-      authSuccessMessage = '';
-      store.clearAuthError();
-      store.notify();
-    });
-  }
-
-  const modeSignInBtn = document.getElementById('auth-mode-signin-btn');
-  if (modeSignInBtn) {
-    modeSignInBtn.addEventListener('click', () => {
-      Sound.click();
-      const emailInput = document.getElementById('auth-email-input');
-      if (emailInput) draftEmail = emailInput.value.trim();
-      emailAuthMode = 'signin';
-      authErrorMessage = '';
-      authErrorCode = '';
-      authSuccessMessage = '';
-      store.clearAuthError();
-      store.notify();
-    });
-  }
-
-  // 2e. Password visibility toggle (in-place DOM toggle so typed input is never lost)
-  const togglePasswordBtn = document.getElementById('auth-toggle-password-btn');
-  if (togglePasswordBtn) {
-    togglePasswordBtn.addEventListener('click', () => {
-      const passwordInput = document.getElementById('auth-password-input');
-      if (!passwordInput) return;
-      const isHidden = passwordInput.type === 'password';
-      passwordInput.type = isHidden ? 'text' : 'password';
-      togglePasswordBtn.setAttribute('aria-label', isHidden ? 'Hide password' : 'Show password');
-      const eyeOpen = togglePasswordBtn.querySelector('[data-password-eye-open]');
-      const eyeClosed = togglePasswordBtn.querySelector('[data-password-eye-closed]');
-      if (eyeOpen) eyeOpen.classList.toggle('hidden', isHidden);
-      if (eyeClosed) eyeClosed.classList.toggle('hidden', !isHidden);
-    });
-  }
-
-  // 2f. Email Sign-In / Sign-Up / Password Reset Form Submit
-  const authEmailInputEl = document.getElementById('auth-email-input');
-  const authPasswordInputEl = document.getElementById('auth-password-input');
-  const clearLandingAuthFieldError = () => {
-    if (authErrorMessage || store.getAuthError() || authEmailInputEl?.getAttribute?.('aria-invalid') === 'true' || authPasswordInputEl?.getAttribute?.('aria-invalid') === 'true') {
-      authErrorMessage = '';
-      store.clearAuthError();
-      const bannerEl = document.getElementById('auth-error-banner');
-      setFieldError(authEmailInputEl, bannerEl, '');
-      setFieldError(authPasswordInputEl, bannerEl, '');
-    }
-  };
-  authEmailInputEl?.addEventListener('input', clearLandingAuthFieldError);
-  authPasswordInputEl?.addEventListener('input', clearLandingAuthFieldError);
-
-  const emailForm = document.getElementById('auth-email-form');
-  if (emailForm) {
-    emailForm.addEventListener('submit', async (e) => {
-      e.preventDefault();
-      if (isAuthLoading) return;
-
-      const emailInput = document.getElementById('auth-email-input');
-      const passwordInput = document.getElementById('auth-password-input');
-      const email = emailInput?.value?.trim() || '';
-      const password = passwordInput?.value || '';
-      draftEmail = email;
-
-      Sound.click();
-      isAuthLoading = true;
-      authErrorMessage = '';
-      authErrorCode = '';
-      authSuccessMessage = '';
-      store.clearAuthError();
-      store.notify();
-
-      try {
-        if (emailAuthMode === 'reset') {
-          await firebaseAuth.sendPasswordReset(email);
-          authSuccessMessage = `Password reset email sent to ${email}. Check your inbox and spam folder, then sign in with your new password.`;
-          emailAuthMode = 'signin';
-        } else if (emailAuthMode === 'signup') {
-          await firebaseAuth.signUpWithEmail(email, password);
-        } else {
-          await firebaseAuth.signInWithEmail(email, password);
-        }
-      } catch (err) {
-        console.warn("Email auth error:", err);
-        authErrorMessage = err?.message || 'Could not complete email sign-in. Please try again.';
-        authErrorCode = String(err?.code || '').toLowerCase();
-      } finally {
-        isAuthLoading = false;
-        store.notify();
-      }
-    });
-  }
-
-  // Shared Google sign-in runner (used by main Google button and Retry button)
-  const runGoogleSignIn = async () => {
-    if (isAuthLoading) return;
-    Sound.click();
-    trackEvent('auth_google_signin_started', {
-      step: 'auth',
-      method: 'google'
-    });
-    isAuthLoading = true;
-    authErrorMessage = '';
-    authSuccessMessage = '';
-    store.clearAuthError();
-    store.notify();
-
-    try {
-      await firebaseAuth.signInWithGoogle();
-    } catch (err) {
-      console.warn("Sign-in error:", err);
+    },
+    emailErrorLogLabel: 'Email auth error:',
+    googleErrorLogLabel: 'Sign-in error:',
+    onGoogleSignInStart: () => {
+      trackEvent('auth_google_signin_started', {
+        step: 'auth',
+        method: 'google'
+      });
+    },
+    onGoogleSignInError: (err) => {
       trackEvent('auth_google_signin_error', {
         step: 'auth',
         method: 'google',
         outcome: 'error',
         error_code: err?.code || 'signin_failed'
       });
-      authErrorMessage = err?.message || 'Google sign-in could not be completed. Please try again.';
-    } finally {
-      isAuthLoading = false;
-      store.notify();
     }
-  };
-
-  // 3. Google Sign-In Button
-  const googleBtn = document.getElementById('auth-google-signin-btn');
-  if (googleBtn) {
-    googleBtn.addEventListener('click', runGoogleSignIn);
-  }
+  });
 
   // 3b. Auth Error Retry Button
   const authRetryBtn = document.getElementById('btn-auth-retry');
@@ -2337,7 +2126,7 @@ export function attachLandingAuthModalListeners() {
       setTimeout(() => {
         if (handoffCopiedFeedback) {
           handoffCopiedFeedback = false;
-          if (store.getState().householdSetupStep === 'handoff') {
+          if (store.getState().pendingHouseholdHandoff === true || store.getState().householdSetupStep === 'handoff') {
             store.notify();
           }
         }
@@ -2368,7 +2157,7 @@ export function attachLandingAuthModalListeners() {
           store.notify();
           setTimeout(() => {
             handoffShareFeedback = '';
-            if (store.getState().householdSetupStep === 'handoff') store.notify();
+            if (store.getState().pendingHouseholdHandoff === true || store.getState().householdSetupStep === 'handoff') store.notify();
           }, 2000);
           return;
         } catch (err) {
@@ -2381,7 +2170,7 @@ export function attachLandingAuthModalListeners() {
       store.notify();
       setTimeout(() => {
         handoffShareFeedback = '';
-        if (store.getState().householdSetupStep === 'handoff') store.notify();
+        if (store.getState().pendingHouseholdHandoff === true || store.getState().householdSetupStep === 'handoff') store.notify();
       }, 2000);
     });
   }
