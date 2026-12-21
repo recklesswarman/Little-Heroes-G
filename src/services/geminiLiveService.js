@@ -7,7 +7,8 @@ import { Sound } from '../audio/sfx.js';
 import { speakCompanion, isRexSpeaking } from './voiceService.js';
 import { triggerInteractiveCelebration } from '../components/InteractiveCelebrationOverlay.js';
 import { lacksLiveWebSocketBridge } from '../utils/hostUtils.js';
-import { checkCompanionRules } from './companionSafety.js';
+import { checkCompanionRules, householdAvoidTopics } from './companionSafety.js';
+import { buildHeroContextPayload } from '../../shared/heroContextPayload.js';
 import { reportError, ignoreExpectedError } from './telemetryService.js';
 import { streamLifecycleMonitor, classifyWsCloseCode } from './streamLifecycleMonitor.js';
 import { serverApiUrl } from './serverApi.js';
@@ -339,14 +340,23 @@ class GeminiLiveService {
         const rexVoice = String(activePet).toLowerCase() === 'rex' || String(activePet) === '1'
           ? (store.getRexVoicePersona?.()?.id || 'Puck')
           : '';
-        const wsUrl = customWsUrl || `${protocol}//${host}/api/gemini/live?pet=${encodeURIComponent(activePet)}${rexVoice ? `&voice=${encodeURIComponent(rexVoice)}` : ''}`;
+        // Never put child names, interests, or parent topic rules in URL query strings.
+        const wsUrl = customWsUrl || `${protocol}//${host}/api/gemini/live?pet=${encodeURIComponent(activePet)}${rexVoice ? `&voice=${encodeURIComponent(rexVoice)}` : ''}&init=1`;
+
+        const liveState = store.getState?.() || {};
+        const heroContext = buildHeroContextPayload({
+          hero: liveHero,
+          parentSettings: liveState.parentSettings,
+          companionRules: store.getCompanionRules?.(liveHero.id),
+          avoidTopics: householdAvoidTopics()
+        });
 
         // Mint a short-lived, single-use WebSocket ticket over authenticated HTTPS/HTTP so Firebase ID tokens never appear in WS URLs.
         let wsProtocols = [LIVE_WS_SUBPROTOCOL];
         if (typeof fetch === 'function') {
           const { headers, token, householdCode } = await getMemberAuthHeaders(
             { 'Content-Type': 'application/json' },
-            { householdCode: store.getState?.()?.household?.syncCode }
+            { householdCode: liveState.household?.syncCode }
           );
           if (!token || !householdCode) {
             clearTimeout(timer);
@@ -392,7 +402,16 @@ class GeminiLiveService {
         this.ws = socket;
 
         this.ws.onopen = () => {
-          // Connected to server bridge, waiting for handshake
+          try {
+            socket.send(JSON.stringify({
+              type: 'init',
+              petId: String(activePet),
+              ...(rexVoice ? { voice: rexVoice } : {}),
+              heroContext
+            }));
+          } catch (err) {
+            reportError(err, { service: 'geminiLiveService', op: 'ws.send.init' });
+          }
         };
 
         this.ws.onmessage = (event) => {
