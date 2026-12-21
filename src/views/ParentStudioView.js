@@ -20,6 +20,7 @@ import {
 } from '../data/worldMapData.js';
 import { renderIcon, renderIconButton } from '../utils/icon.js';
 import { announceStatus, renderToggleButton, renderToggleGroup } from '../utils/ariaControls.js';
+import { reportError, ignoreExpectedError } from '../services/telemetryService.js';
 import {
   renderRadioCardGroup,
   renderFileUploadTrigger,
@@ -1767,7 +1768,9 @@ export function attachParentStudioListeners() {
     if (activeStudioCanvasInstance) {
       try {
         activeStudioCanvasInstance.destroy();
-      } catch (e) {}
+      } catch (e) {
+        ignoreExpectedError('prior studio skeletal canvas already destroyed', e);
+      }
       activeStudioCanvasInstance = null;
     }
 
@@ -2794,7 +2797,9 @@ export function attachParentStudioListeners() {
         studioArtMessage = '';
         if (studioGeneratedImage) studioViewportMode = 'concept';
         if (studioGeneratedImage && studioImageFeatures === null) {
-          firebaseAI.getImageFeatures().then((f) => { studioImageFeatures = f; store.notify(); }).catch(() => {});
+          firebaseAI.getImageFeatures().then((f) => { studioImageFeatures = f; store.notify(); }).catch((err) => {
+            reportError(err, { service: 'ParentStudioView', op: 'getImageFeatures' });
+          });
         }
         Sound.fanfare();
       } catch (err) {
@@ -2999,7 +3004,7 @@ export function attachParentStudioListeners() {
       const Rec = window.SpeechRecognition || window.webkitSpeechRecognition;
       if (!Rec) return;
       if (isRecordingVoice && studioSpeechRecognition) {
-        try { studioSpeechRecognition.stop(); } catch { /* ignore */ }
+        try { studioSpeechRecognition.stop(); } catch (err) { ignoreExpectedError('studio speech recognition already stopped', err); }
         return;
       }
       sensorPermissionService.queryPermission('microphone').then((permState) => {

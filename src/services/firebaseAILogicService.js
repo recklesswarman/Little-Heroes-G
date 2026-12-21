@@ -2,7 +2,7 @@ import { secureRandomInteger } from '../utils/secureRandom.js';
 import { app, isFirebaseAvailable, isNodeOfflineMode } from '../config/firebase.js';
 import { generate3DIcon } from '../utils/graphicsGenerator.js';
 import { THREE_D_ASSETS, getThreeDAssetsByCategory, matchBestThreeDAsset } from '../data/threeDAssetCatalog.js';
-import { serverApiUrl } from './serverApi.js';
+import { serverApiUrl, tracedFetch } from './serverApi.js';
 import { safeIconName } from '../data/materialIconSubset.js';
 import { reportError } from './telemetryService.js';
 
@@ -75,7 +75,7 @@ class FirebaseAILogicService {
     const apiUrl = (typeof import.meta !== 'undefined' && import.meta.env?.VITE_IMAGE_GEN_API_URL) ||
                    'https://little-heroes-free-image-api.recklesswarman.workers.dev';
     try {
-      const res = await fetch(`${apiUrl.replace(/\/$/, '')}/health`, { signal: AbortSignal.timeout(6000) });
+      const res = await tracedFetch(`${apiUrl.replace(/\/$/, '')}/health`, { signal: AbortSignal.timeout(6000) });
       const data = res.ok ? await res.json() : null;
       this._imageFeatures = Array.isArray(data?.features) ? data.features : [];
     } catch {
@@ -97,7 +97,7 @@ class FirebaseAILogicService {
     const apiUrl = (typeof import.meta !== 'undefined' && import.meta.env?.VITE_IMAGE_GEN_API_URL) ||
                    'https://little-heroes-free-image-api.recklesswarman.workers.dev';
     try {
-      const res = await fetch(`${apiUrl.replace(/\/$/, '')}/cutout`, {
+      const res = await tracedFetch(`${apiUrl.replace(/\/$/, '')}/cutout`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ image }),
@@ -139,7 +139,7 @@ class FirebaseAILogicService {
         if (quality) body.quality = quality;
       }
       if (cutout === true) body.cutout = true;
-      const res = await fetch(cleanUrl, {
+      const res = await tracedFetch(cleanUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
@@ -171,7 +171,7 @@ class FirebaseAILogicService {
 
     // 2. Through the app's own server (the Pi, whose origin the Worker does not allow, and any blocked origin).
     try {
-      const res = await fetch(serverApiUrl('/api/story/illustration'), {
+      const res = await tracedFetch(serverApiUrl('/api/story/illustration'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

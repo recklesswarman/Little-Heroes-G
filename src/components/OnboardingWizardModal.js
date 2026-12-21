@@ -5,6 +5,7 @@ import { renderIcon } from '../utils/icon.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
 import { speakRex } from '../services/voiceService.js';
+import { reportError } from '../services/telemetryService.js';
 import { modalDialogAttrs } from '../utils/modalDialogA11y.js';
 import { isOnboardingWizardAllowedView } from './onboardingWizardViews.js';
 import {
@@ -717,7 +718,9 @@ export function attachOnboardingWizardModalListeners() {
       if (petId === '1' || petId === '2') {
         try {
           speakRex("Rawr! I am Rex the Dino! Let's go on an adventure!");
-        } catch {}
+        } catch (err) {
+          reportError(err, { service: 'OnboardingWizardModal', op: 'speakRexGreeting' });
+        }
       }
       store.completeOnboarding({
         name: wizardDraft.name,

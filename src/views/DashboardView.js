@@ -17,6 +17,7 @@ import { renderIcon } from '../utils/icon.js';
 import { announceStatus, buildLabelInName, renderDecorativeIcon, renderTabList, renderTabPanel, bindTabList } from '../utils/ariaControls.js';
 import { renderDockedCompanion } from '../components/liveRexShell.js';
 import { getGoldPointsDisplay } from '../components/TopHeader.js';
+import { reportError } from '../services/telemetryService.js';
 
 // Counts and rewards can arrive from cloud-synced household data, so they are
 // coerced to finite numbers before they reach the page (same helper as the Shop
@@ -1183,7 +1184,9 @@ export function attachDashboardListeners() {
   // Load petGearStudio on demand after auth settles when the active hero has equipped pet gear
   // so chore completion multipliers in getActivePetGearBuffs() stay accurate without delaying cold start.
   if (dashState.isAuthReady && hasEquippedPetGear(dashState, dashState.selectedHero)) {
-    ensureCatalog('petGearStudio').catch(() => {});
+    ensureCatalog('petGearStudio').catch((err) => {
+      reportError(err, { service: 'DashboardView', op: 'ensurePetGearStudioCatalog' });
+    });
   }
 
   if (isEasy && lastSpokenHeroId !== currentHeroId) {

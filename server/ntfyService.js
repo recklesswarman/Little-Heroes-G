@@ -20,6 +20,7 @@ import {
   resolveNtfyTarget,
   sanitizeNtfyTopic
 } from '../src/services/ntfyEvents.js';
+import { tracedFetch } from './tracedFetch.js';
 
 export { NTFY_EVENT_KINDS };
 
@@ -148,10 +149,12 @@ export async function sendNtfy(
     serverOpsAlertLastSent.set(dedupeKey, now);
   }
 
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 5000);
   try {
-    const resp = await fetchImpl(req.url, { ...req.init, signal: controller.signal });
+    const resp = await tracedFetch(req.url, req.init, {
+      fetchImpl,
+      timeoutMs: 5000,
+      target: 'ntfy:publish'
+    });
     if (!resp.ok && dedupeKey) {
       serverOpsAlertLastSent.delete(dedupeKey);
     }
@@ -159,8 +162,6 @@ export async function sendNtfy(
   } catch (err) {
     if (dedupeKey) serverOpsAlertLastSent.delete(dedupeKey);
     throw err;
-  } finally {
-    clearTimeout(timer);
   }
 }
 

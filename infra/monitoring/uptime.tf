@@ -1,12 +1,13 @@
-# 1. App Hosting fast liveness probe (server.js GET /healthz -> 200 "OK")
+# 1. App Hosting fast liveness probe (server.js GET /api/health/live -> 200 "OK").
+#    Cloud Run answers /healthz itself with a 404, so the hosted site is probed on /api/health/live.
 resource "google_monitoring_uptime_check_config" "apphosting_healthz" {
   project      = var.project_id
-  display_name = "Little Heroes App Hosting /healthz"
+  display_name = "Little Heroes App Hosting /api/health/live"
   timeout      = "10s"
   period       = var.uptime_check_period
 
   http_check {
-    path           = "/healthz"
+    path           = "/api/health/live"
     port           = 443
     use_ssl        = true
     validate_ssl   = true
@@ -100,9 +101,9 @@ resource "google_monitoring_uptime_check_config" "cloudflare_worker_health" {
 locals {
   uptime_checks = {
     apphosting_healthz = {
-      display_name = "App Hosting /healthz"
+      display_name = "App Hosting /api/health/live"
       check_id     = google_monitoring_uptime_check_config.apphosting_healthz.uptime_check_id
-      runbook      = "Check Firebase App Hosting / Cloud Run revisions and logs for ${var.apphosting_host}/healthz."
+      runbook      = "Check Firebase App Hosting / Cloud Run revisions and logs for ${var.apphosting_host}/api/health/live."
     }
     apphosting_streams = {
       display_name = "App Hosting /api/health/streams"

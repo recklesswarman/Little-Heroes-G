@@ -14,7 +14,7 @@
  *    POST /api/telemetry/streams, degrading gracefully on static hosts.
  */
 
-import { serverApiUrl } from './serverApi.js';
+import { serverApiUrl, tracedFetch } from './serverApi.js';
 import { DOMAIN_SUBCOLLECTIONS } from '../../shared/domainSync.js';
 import { ignoreExpectedError } from './telemetryService.js';
 
@@ -285,12 +285,12 @@ export function createStreamLifecycleMonitor({
         headers.Authorization = authHeader;
       }
 
-      const res = await fetchImpl(url, {
+      const res = await tracedFetch(url, {
         method: 'POST',
         headers,
         body: JSON.stringify({ events: batch }),
         keepalive: true
-      });
+      }, fetchImpl);
       const contentType = res?.headers?.get?.('content-type') || '';
       if (!res?.ok || (contentType && !contentType.includes('json'))) {
         // Static host fallback (e.g. HTML 200 or 404/405) or transient server error:

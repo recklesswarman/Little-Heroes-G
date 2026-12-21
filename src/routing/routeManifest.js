@@ -227,12 +227,19 @@ export function buildRouteUrl(viewOrAlias, locationLike = (typeof window !== 'un
   return `${targetPath}${search}`;
 }
 
+function ignoreExpectedError(reason, error) {
+  void reason;
+  void error;
+}
+
 export function resolveRouteFromLocation(pathname = '', hash = '') {
   // 1. Check hash route first (GitHub Pages 404.html redirects /Little-Heroes-G/<route> to /Little-Heroes-G/#<route>)
   let rawHash = String(hash || '').toLowerCase();
   try {
     rawHash = decodeURIComponent(rawHash);
-  } catch {}
+  } catch (err) {
+    ignoreExpectedError('malformed percent-encoding in URL hash falls back to raw hash', err);
+  }
   while (rawHash.startsWith('#')) rawHash = rawHash.slice(1);
   const hashClean = trimSlashes(rawHash.split('?')[0].split('&')[0].split('#')[0]);
   if (hashClean) {
@@ -244,7 +251,9 @@ export function resolveRouteFromLocation(pathname = '', hash = '') {
   let rawPath = String(pathname || '').toLowerCase();
   try {
     rawPath = decodeURIComponent(rawPath);
-  } catch {}
+  } catch (err) {
+    ignoreExpectedError('malformed percent-encoding in URL pathname falls back to raw path', err);
+  }
 
   if (rawPath === GH_PAGES_BASE_LOWER || rawPath.startsWith(`${GH_PAGES_BASE_LOWER}/`)) {
     rawPath = rawPath.slice(GH_PAGES_BASE_LOWER.length);
