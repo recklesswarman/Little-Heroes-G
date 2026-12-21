@@ -14,7 +14,7 @@
 import { ensureGeminiClient, getRequestIp, isRateLimited } from './geminiService.js';
 import { resolvePetPersona } from '../shared/petPersonas.js';
 import { sanitizeFocusHabits, sanitizeInterests } from '../shared/heroPersonalization.js';
-import { logGeminiUsage } from '../shared/storyEngine/geminiUsage.js';
+import { logGeminiUsage, startGeminiTimer } from '../shared/storyEngine/geminiUsage.js';
 import { logger } from './logger.js';
 
 export const REX_SCREENS = {
@@ -337,22 +337,40 @@ export async function runRexAgentTurn({ ai, model, systemInstruction, history = 
   const actions = [];
   const toolsUsed = [];
   for (let round = 0; round <= MAX_TOOL_ROUNDS; round += 1) {
-    const response = await ai.models.generateContent({
-      model,
-      contents,
-      config: {
-        systemInstruction,
-        tools: round < MAX_TOOL_ROUNDS ? [{ functionDeclarations: REX_TOOL_DECLARATIONS }] : undefined,
-        temperature: 0.7,
-        maxOutputTokens: 400
-      }
-    });
+    const elapsed = startGeminiTimer();
+    let response;
+    try {
+      response = await ai.models.generateContent({
+        model,
+        contents,
+        config: {
+          systemInstruction,
+          tools: round < MAX_TOOL_ROUNDS ? [{ functionDeclarations: REX_TOOL_DECLARATIONS }] : undefined,
+          temperature: 0.7,
+          maxOutputTokens: 400
+        }
+      });
+    } catch (err) {
+      logGeminiUsage({
+        feature: 'rex_agent',
+        model,
+        response: null,
+        latencyMs: elapsed(),
+        outcome: 'error',
+        errorCode: err?.status ?? err?.code ?? err?.name ?? 'error',
+        extra: { round, toolCalls: 0 }
+      });
+      throw err;
+    }
     const calls = Array.isArray(response?.functionCalls) ? response.functionCalls : [];
     logGeminiUsage({
       feature: 'rex_agent',
       model,
       response,
-      extra: { round, toolCalls: calls.length }
+      latencyMs: elapsed(),
+      outcome: 'ok',
+      extra: { round, toolCalls: calls.length },
+      logFn: (payload) => logger[payload.severity === 'WARNING' ? 'warn' : 'info']('Gemini API usage', payload)
     });
     if (!calls.length || round === MAX_TOOL_ROUNDS) {
       return { reply: String(response?.text || '').trim(), actions, toolsUsed };

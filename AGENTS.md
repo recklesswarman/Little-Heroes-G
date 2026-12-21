@@ -104,7 +104,7 @@ The Firebase **web** SDK (`firebase/*`, used through `src/config/firebase.js`) i
 
 ### 6. AGY Python Microservice (`agy-service`, `little-heroes-agy-service/`)
 
-Pull requests targeting `main` run the `agy-service` job in `.github/workflows/ci.yml` on Python 3.12. Run these exact commands from the repository root to reproduce the CI checks locally before pushing:
+Pull requests targeting `main` run the `agy-service` job in `.github/workflows/ci.yml` on Python 3.12. Keep every package entry in `little-heroes-agy-service/requirements.txt` pinned to an exact `==` version compatible with Python 3.12 (preserving extras such as `uvicorn[standard]==...`) so local, CI, and Docker builds stay reproducible and `.github/scripts/security-remediate.mjs` can patch non-breaking vulnerabilities automatically (via Dependabot alerts or its `pip-audit` fallback). Run these exact commands from the repository root to reproduce the CI and remediation checks locally before pushing:
 
 1. **Compile Python bytecode** (catches syntax errors across all Python files):
    ```bash
@@ -131,7 +131,7 @@ Pull requests targeting `main` run the `agy-service` job in `.github/workflows/c
 
 5. **Run Python unit tests** (each file in a separate Python process for clean module isolation):
    ```bash
-   (cd little-heroes-agy-service && python -m unittest -v test_health_and_errors.py && python -m unittest -v test_trace_middleware.py && python -m unittest -v tests/test_persistence_offloading.py && python -m unittest -v tests/test_auth_and_security.py && pytest -v tests/test_main.py)
+   (cd little-heroes-agy-service && python -m unittest -v test_health_and_errors.py && python -m unittest -v test_trace_middleware.py && python -m unittest -v tests/test_persistence_offloading.py && python -m unittest -v tests/test_auth_and_security.py && python -m unittest -v tests/test_telemetry.py && pytest -v tests/test_main.py)
    ```
 
 6. **Build the Docker image** (validates `little-heroes-agy-service/Dockerfile` without pushing):
@@ -158,6 +158,11 @@ Pull requests targeting `main` run the `agy-service` job in `.github/workflows/c
        -d '{"message":"ping"}' \
        https://little-heroes-rex-agy-bnocc5pgdq-uc.a.run.app/api/rex/chat
      ```
+
+8. **Verify nightly security remediation logic** (offline unit tests for npm audit, Python `==`/`>=` pinning, and `pip-audit` fallback parsing; also part of `npm test`):
+   ```bash
+   node scratch/verify_security_remediate_audit.mjs
+   ```
 
 ### 7. Cloudflare Image Worker (`cloudflare-worker/`, `.github/workflows/deploy-worker.yml`)
 

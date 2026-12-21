@@ -33,6 +33,11 @@ import {
   triggerInteractiveCelebration,
   closeInteractiveCelebration
 } from '../src/components/InteractiveCelebrationOverlay.js';
+import {
+  renderDinoWorkoutView,
+  attachDinoWorkoutListeners,
+  abandonDinoWorkoutIfRunning
+} from '../src/views/DinoWorkoutView.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, '..');
@@ -415,6 +420,154 @@ check('Messages sent to the shared announcer are not also live regions on screen
   assert.ok(indexHtml.includes("toast.setAttribute('role', 'status');"));
   const landingSrc = readRepoFile('src/components/LandingAuthModal.js');
   assert.ok(landingSrc.includes('id="auth-error-banner" role="alert"'));
+
+  // DinoWorkoutView visible overlays must not duplicate the shared live region
+  const workoutSrc = readRepoFile('src/views/DinoWorkoutView.js');
+  for (const id of ['workout-ready-display', 'workout-rest-display', 'workout-phase-label']) {
+    noLive(workoutSrc, `id="${id}"`);
+  }
+});
+
+check('DinoWorkoutView announces countdown start/GO, halfway once, pause/resume/restart, water break, and completion with zero 1s tick announcements', () => {
+  const { polite } = initLiveRegions();
+  polite.textContent = '';
+
+  const announcements = [];
+  const capture = () => {
+    flushRaf();
+    if (polite.textContent) {
+      announcements.push(polite.textContent);
+      polite.textContent = '';
+    }
+  };
+
+  const scheduled = new Map();
+  let nextId = 1;
+  const origSetInterval = globalThis.setInterval;
+  const origClearInterval = globalThis.clearInterval;
+  globalThis.setInterval = (fn) => {
+    const id = nextId++;
+    scheduled.set(id, fn);
+    return id;
+  };
+  globalThis.clearInterval = (id) => {
+    scheduled.delete(id);
+  };
+
+  const tick = (times = 1) => {
+    for (let i = 0; i < times; i++) {
+      for (const [id, fn] of Array.from(scheduled.entries())) {
+        if (scheduled.has(id)) fn();
+      }
+      capture();
+    }
+  };
+
+  const mountWorkout = () => {
+    document.body.setMockHtml(renderDinoWorkoutView());
+    attachDinoWorkoutListeners();
+  };
+
+  try {
+    abandonDinoWorkoutIfRunning();
+    mountWorkout();
+
+    // Choose 30s toddler tier & Practice mode for fast deterministic ticking
+    document.querySelector('.duration-tier-btn[data-tier="toddler"]').click();
+    mountWorkout();
+    document.getElementById('btn-mode-practice').click();
+    mountWorkout();
+
+    // Start countdown -> announces Get ready
+    announcements.length = 0;
+    document.getElementById('btn-start-workout').click();
+    capture();
+    assert.equal(announcements.length, 1);
+    assert.match(announcements[0], /^Get ready for /);
+
+    // Countdown ticks 2 and 1 -> zero announcements
+    tick(2);
+    assert.equal(announcements.length, 1, 'Ready countdown ticks 2 and 1 must not announce');
+
+    // Countdown GO! -> announces Go!
+    tick(1);
+    assert.equal(announcements.length, 2);
+    assert.match(announcements[1], /^Go! /);
+
+    // Transition into active timer (30s)
+    tick(1);
+    assert.equal(announcements.length, 2);
+
+    // Ticks 29..16 -> zero per-second announcements
+    tick(14);
+    assert.equal(announcements.length, 2, 'Active 1s ticks before halfway must not announce');
+
+    // Tick 15 -> halfway transition announced once
+    tick(1);
+    assert.equal(announcements.length, 3);
+    assert.match(announcements[2], /^Halfway!/);
+
+    // Ticks 14..12 -> zero per-second announcements after halfway
+    tick(3);
+    assert.equal(announcements.length, 3, 'Active 1s ticks after halfway must not re-announce');
+
+    // Pause, Resume, Restart announcements
+    document.getElementById('btn-pause-resume').click();
+    capture();
+    assert.equal(announcements.at(-1), 'Workout paused.');
+
+    document.getElementById('btn-pause-resume').click();
+    capture();
+    assert.equal(announcements.at(-1), 'Workout resumed.');
+
+    document.getElementById('btn-repeat-move').click();
+    capture();
+    assert.match(announcements.at(-1), /^Restarted /);
+
+    // Tick full 30s restarted move to completion -> 1 halfway + 1 practice completion
+    const beforeRun = announcements.length;
+    tick(30);
+    assert.equal(announcements.length, beforeRun + 2, 'Expected exactly halfway + completion announcements for 30s move');
+    assert.match(announcements[beforeRun], /^Halfway!/);
+    assert.match(announcements[beforeRun + 1], /complete! Claim your rewards!/);
+
+    // Circuit mode: Move 1 completion -> 10s water break announcement, zero rest tick announcements
+    abandonDinoWorkoutIfRunning();
+    mountWorkout();
+    document.getElementById('btn-mode-circuit').click();
+    mountWorkout();
+    document.querySelector('.duration-tier-btn[data-tier="toddler"]').click();
+    mountWorkout();
+
+    announcements.length = 0;
+    document.getElementById('btn-start-workout').click();
+    capture();
+    tick(4); // ready -> active
+    tick(30); // complete Move 1 -> water break
+    assert.match(announcements.at(-1), /10-second water break!.*Next up: Move 2 of 8/);
+
+    const countAtRestStart = announcements.length;
+    tick(9); // rest ticks 9..1 -> zero announcements
+    assert.equal(announcements.length, countAtRestStart, '1s water break ticks must not announce');
+
+    // Jump to Move 8 and complete -> Grand Dino Circuit complete announcement
+    abandonDinoWorkoutIfRunning();
+    mountWorkout();
+    document.querySelector('.duration-tier-btn[data-tier="toddler"]').click();
+    mountWorkout();
+    document.querySelector('.circuit-step-dot[data-index="7"]').click();
+    mountWorkout();
+    document.getElementById('btn-start-workout').click();
+    capture();
+    tick(4);
+    tick(30);
+    assert.match(announcements.at(-1), /^Grand Dino Circuit complete!/);
+  } finally {
+    abandonDinoWorkoutIfRunning();
+    rafQueue.length = 0;
+    globalThis.setInterval = origSetInterval;
+    globalThis.clearInterval = origClearInterval;
+  }
 });
 
 console.log(`\n✅ All ${passed} live-region announcer checks passed!\n`);
