@@ -194,7 +194,7 @@ await test('6. Default hero avatar is a local asset and initial Dashboard/TopHea
   state.selectedHero.activePetId = '1';
   const dashHtml = renderDashboardView();
   assert.ok(dashHtml.includes('id="dash-hero-avatar-img"') && dashHtml.includes('width="48" height="48" decoding="async" fetchpriority="high"'), 'Dashboard hero avatar has width, height, decoding="async", and fetchpriority="high"');
-  assert.ok(dashHtml.includes('id="dash-active-pet-img"') && dashHtml.includes('width="44" height="44" decoding="async" fetchpriority="high"'), 'Dashboard active pet img has width, height, decoding="async", and fetchpriority="high"');
+  assert.ok(!dashHtml.includes('id="dash-active-pet-img"'), 'Streamlined Dashboard omits duplicate Sanctuary active pet shortcut img');
   assert.ok(topHeaderSrc.includes('decoding="async"') && dashboardSrc.includes('fetchpriority="high"'), 'Source templates contain image hints');
 });
 

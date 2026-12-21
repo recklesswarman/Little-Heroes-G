@@ -62,7 +62,7 @@ await test('legacy cloud snapshot lacking onboardingStage with hero progress pro
   const navMatches = navHtml.match(/class="nav-tab-btn/g) || [];
   assert.equal(navMatches.length, 5, 'BottomNav renders all 5 tabs after hydration');
   assert.ok(headerHtml.includes('id="header-hero-hq-btn"'), 'Hero HQ button visible after hydration');
-  assert.ok(dashHtml.includes('Habit Islands') && dashHtml.includes('Task Forest'), 'Full dashboard renders after hydration');
+  assert.ok(dashHtml.includes('id="dashboard-quest-tabs"') && dashHtml.includes('id="dash-quest-panel-habits"') && dashHtml.includes('id="dash-quest-panel-chores"'), 'Full dashboard renders after hydration');
 });
 
 await test('legacy cloud snapshot lacking onboardingStage with task history promotes to completed and persists', () => {

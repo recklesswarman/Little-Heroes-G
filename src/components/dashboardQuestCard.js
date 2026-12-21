@@ -135,7 +135,7 @@ export function renderDashboardQuestCard({
     `;
 
   return `
-    <div ${cardIdAttr}="${escapedId}" class="${cardClass} interactive-card tactile-card bg-surface-container rounded-3xl p-3.5 sm:p-4 flex items-center justify-between gap-2.5 sm:gap-3.5 border-2 ${status.cardBorderClass} w-full max-w-full min-w-0 transition-all cursor-pointer">
+    <div ${cardIdAttr}="${escapedId}" class="${cardClass} interactive-card tactile-card bg-surface-container rounded-2xl sm:rounded-3xl p-3 sm:p-4 flex items-center justify-between gap-2.5 sm:gap-3.5 border-2 ${status.cardBorderClass} w-full max-w-full min-w-0 transition-all cursor-pointer">
       <div class="flex items-center gap-2.5 sm:gap-3 flex-1 min-w-0">
         <!-- Dedicated Material Symbol Container with Speaker Badge -->
         <div class="relative shrink-0">
