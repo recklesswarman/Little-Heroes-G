@@ -11549,7 +11549,7 @@ class Store {
   }
 
   // Rex's voice persona is a household setting (parentSettings.rexVoice), read by
-  // voiceService (Web Speech / previews) and geminiLiveService (Live voice name).
+  // voiceService (Web Speech / previews).
   setRexVoicePersona(voice) {
     const persona = getRexVoicePersona(voice);
     this.updateParentSettings({ rexVoice: persona.id });
