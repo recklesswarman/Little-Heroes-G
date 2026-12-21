@@ -253,6 +253,7 @@ class FirebaseAuthService {
       });
       state.isAuthenticated = false;
       state.isHouseholdConfigured = false;
+      state.pendingHouseholdHandoff = false;
       state.householdSetupStep = 'auth';
       state.isDeviceRevoked = true;
       if (state.household) {
@@ -359,7 +360,7 @@ class FirebaseAuthService {
           state.household.syncCode = targetCode;
           state.isAuthenticated = true;
           state.isHouseholdConfigured = true;
-          state.householdSetupStep = 'ready';
+          state.householdSetupStep = state.pendingHouseholdHandoff === true ? 'handoff' : 'ready';
 
           // Slide window (throttled inside establishPersistentLink when already active)
           const linkParams = {
@@ -393,7 +394,7 @@ class FirebaseAuthService {
           state.household.syncCode = targetCode;
           state.isAuthenticated = true;
           state.isHouseholdConfigured = true;
-          state.householdSetupStep = 'ready';
+          state.householdSetupStep = state.pendingHouseholdHandoff === true ? 'handoff' : 'ready';
 
           await persistentLink.establishPersistentLink({
             userId: user.uid,
@@ -423,7 +424,7 @@ class FirebaseAuthService {
           state.household.syncCode = '';
           state.isAuthenticated = true;
           state.isHouseholdConfigured = true;
-          state.householdSetupStep = 'ready';
+          state.householdSetupStep = state.pendingHouseholdHandoff === true ? 'handoff' : 'ready';
           state.household.lastSync = "This device only";
           trackEvent('auth_outcome', {
             step: 'ready',
@@ -486,9 +487,7 @@ class FirebaseAuthService {
         state.household.syncCode = '';
         state.isAuthenticated = true;
         state.isHouseholdConfigured = true;
-        if (state.householdSetupStep !== 'handoff') {
-          state.householdSetupStep = 'ready';
-        }
+        state.householdSetupStep = state.pendingHouseholdHandoff === true ? 'handoff' : 'ready';
         state.household.lastSync = "This device only";
         store.notify();
       } else if (hasConfiguredHousehold) {
@@ -497,9 +496,7 @@ class FirebaseAuthService {
         state.household.syncCode = resolvedCode;
         state.isAuthenticated = true;
         state.isHouseholdConfigured = true;
-        if (state.householdSetupStep !== 'handoff') {
-          state.householdSetupStep = 'ready';
-        }
+        state.householdSetupStep = state.pendingHouseholdHandoff === true ? 'handoff' : 'ready';
         if (!state.household.lastSync || state.household.lastSync === "Not connected") {
           state.household.lastSync = persistentLink.isLinked() ? "Persistent Link Active" : "Household Active";
         }
@@ -892,6 +889,7 @@ class FirebaseAuthService {
 
     state.isAuthenticated = false;
     state.isHouseholdConfigured = false;
+    state.pendingHouseholdHandoff = false;
     state.householdSetupStep = 'auth';
     state.activeView = 'dashboard';
 
@@ -930,7 +928,7 @@ class FirebaseAuthService {
     if (!state.isHouseholdConfigured) {
       state.householdSetupStep = 'choice';
     } else {
-      state.householdSetupStep = 'ready';
+      state.householdSetupStep = state.pendingHouseholdHandoff === true ? 'handoff' : 'ready';
     }
     Sound.fanfare();
     store.saveState(true);

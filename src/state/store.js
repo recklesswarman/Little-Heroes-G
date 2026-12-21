@@ -823,6 +823,7 @@ const defaultState = {
   isAuthReady: true,
   isHouseholdConfigured: false,
   householdSetupStep: 'auth', // 'auth' | 'choice' | 'create' | 'join' | 'handoff' | 'ready'
+  pendingHouseholdHandoff: false,
   isDeviceRevoked: false,
   revokedDeviceIds: [],
   activeView: 'dashboard', // dashboard, quest_map, pet_pen, pet_roster, pet_bath, shop, ar_battle, evolution, dance_party, profile, parent_portal, adventures_map, adventure_game
@@ -1951,9 +1952,11 @@ class Store {
         const isExistingHousehold = !isDeviceRevoked && isExistingActiveHousehold(parsed);
 
         if (isExistingHousehold) {
+          const pendingHandoff = parsed.pendingHouseholdHandoff === true;
           parsed.isAuthenticated = true;
           parsed.isHouseholdConfigured = true;
-          parsed.householdSetupStep = 'ready';
+          parsed.pendingHouseholdHandoff = pendingHandoff;
+          parsed.householdSetupStep = pendingHandoff ? 'handoff' : 'ready';
           parsed.isDeviceRevoked = false;
           // No usable code (none, or the retired shared one) keeps the device's
           // heroes and progress running local-only until a parent creates a
@@ -1966,6 +1969,7 @@ class Store {
           // Unauthenticated, unconfigured visitor, or revoked device: show Landing Auth Wall
           parsed.isAuthenticated = false;
           parsed.isHouseholdConfigured = false;
+          parsed.pendingHouseholdHandoff = false;
           parsed.householdSetupStep = 'auth';
           parsed.household.syncCode = '';
           if (parsed.household?.parentUser?.isAnonymous) {
@@ -2681,7 +2685,7 @@ class Store {
     });
     HERO_MIRROR_NON_ENUMERABLE_KEYS.forEach((prop) => {
       try {
-        // Remove any stale own enumerable property so Object.keys(store.state).length remains strictly 77.
+        // Remove any stale own enumerable property so Object.keys(store.state).length remains strictly 78.
         const desc = Object.getOwnPropertyDescriptor(stateObj, prop);
         if (!desc || desc.enumerable || desc.get === undefined) {
           if (prop in stateObj) {
@@ -11965,6 +11969,7 @@ class Store {
   completeHouseholdHandoff(destination = 'dashboard') {
     this.state.isPreviewMode = false;
     this.state.previewSignUpPrompt = null;
+    this.state.pendingHouseholdHandoff = false;
     this.state.householdSetupStep = 'ready';
     if (destination === 'parent_portal') {
       this.isParentSessionUnlocked = true;
@@ -12195,6 +12200,7 @@ class Store {
     this.state.previewSignUpPrompt = null;
     this.state.isAuthenticated = true;
     this.state.isHouseholdConfigured = true;
+    this.state.pendingHouseholdHandoff = true;
     this.state.householdSetupStep = 'handoff';
     this.state.activeView = 'dashboard';
     if (this.state.parentSettings) {
@@ -12307,6 +12313,7 @@ class Store {
     this.state.previewSignUpPrompt = null;
     this.state.isAuthenticated = true;
     this.state.isHouseholdConfigured = true;
+    this.state.pendingHouseholdHandoff = false;
     this.state.householdSetupStep = 'ready';
     this.state.isDeviceRevoked = false;
     this.state.activeView = 'dashboard';
@@ -12364,6 +12371,7 @@ class Store {
 
     this.state.isAuthenticated = false;
     this.state.isHouseholdConfigured = false;
+    this.state.pendingHouseholdHandoff = false;
     this.state.householdSetupStep = 'auth';
     this.state.isDeviceRevoked = true;
     this.state.activeView = 'dashboard';
@@ -12465,6 +12473,7 @@ class Store {
 
     this.state.isAuthenticated = false;
     this.state.isHouseholdConfigured = false;
+    this.state.pendingHouseholdHandoff = false;
     this.state.householdSetupStep = 'auth';
     this.state.activeView = 'dashboard';
 
@@ -12533,7 +12542,9 @@ class Store {
 
     this.state.isAuthenticated = true;
     this.state.isHouseholdConfigured = true;
-    if (this.state.householdSetupStep !== 'handoff') {
+    if (this.state.pendingHouseholdHandoff === true || this.state.householdSetupStep === 'handoff') {
+      this.state.householdSetupStep = 'handoff';
+    } else {
       this.state.householdSetupStep = 'ready';
     }
     this.state.isDeviceRevoked = false;
@@ -12548,6 +12559,7 @@ class Store {
         'isPreviewMode',
         'previewSignUpPrompt',
         'householdSetupStep',
+        'pendingHouseholdHandoff',
         'activeView',
         'previousView',
         'selectedPetDetailId',
