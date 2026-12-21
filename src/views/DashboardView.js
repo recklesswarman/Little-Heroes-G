@@ -13,7 +13,7 @@ import { getTaskAliasGroup } from '../../shared/ledger/ids.js';
 import { getLastCalendarPlan } from '../services/familyCalendarService.js';
 import { BUNDLED_SCHOOL_CALENDAR } from '../../shared/schoolCalendar.js';
 import { renderIcon } from '../utils/icon.js';
-import { announceStatus, buildLabelInName, renderDecorativeIcon } from '../utils/ariaControls.js';
+import { announceStatus, buildLabelInName } from '../utils/ariaControls.js';
 import { renderDockedCompanion } from '../components/liveRexShell.js';
 import { getGoldPointsDisplay } from '../components/TopHeader.js';
 import { reportError } from '../services/telemetryService.js';
