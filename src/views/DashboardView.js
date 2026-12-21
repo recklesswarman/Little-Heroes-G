@@ -13,7 +13,7 @@ import { getTaskAliasGroup } from '../../shared/ledger/ids.js';
 import { getLastCalendarPlan } from '../services/familyCalendarService.js';
 import { BUNDLED_SCHOOL_CALENDAR } from '../../shared/schoolCalendar.js';
 import { renderIcon } from '../utils/icon.js';
-import { announceStatus, buildLabelInName, renderDecorativeIcon } from '../utils/ariaControls.js';
+import { announceStatus, buildLabelInName } from '../utils/ariaControls.js';
 import { renderDockedCompanion } from '../components/liveRexShell.js';
 import { getGoldPointsDisplay } from '../components/TopHeader.js';
 import { reportError } from '../services/telemetryService.js';
@@ -323,6 +323,153 @@ function renderProactiveCheckinContent(cached) {
   `;
 }
 
+function renderJourneySlotSkeleton({ isEveningOrBedtime = false } = {}) {
+  return `
+    <section data-purpose="dashboard-journey-skeleton" aria-busy="true" aria-label="Loading Today's Adventure Arc" class="min-h-[388px] sm:min-h-[380px] bg-slate-900/90 border-2 border-emerald-500/25 rounded-3xl p-4 sm:p-5 shadow-xl w-full max-w-full min-w-0 flex flex-col justify-between animate-pulse">
+      <div>
+        <div class="flex items-start justify-between gap-2">
+          <div class="flex flex-col gap-2">
+            <div class="h-3 w-36 rounded-full bg-emerald-500/20"></div>
+            <div class="h-6 w-52 rounded-lg bg-slate-700/80"></div>
+          </div>
+          <div class="h-6 w-28 rounded-full bg-slate-800 border border-cyan-400/20"></div>
+        </div>
+        <div class="mt-4 flex items-center justify-between px-2">
+          <div class="flex flex-col items-center gap-1.5">
+            <div class="w-10 h-10 rounded-full bg-emerald-500/25"></div>
+            <div class="h-2.5 w-10 rounded-full bg-slate-800"></div>
+          </div>
+          <div class="flex flex-col items-center gap-1.5">
+            <div class="w-10 h-10 rounded-full bg-slate-800"></div>
+            <div class="h-2.5 w-10 rounded-full bg-slate-800"></div>
+          </div>
+          <div class="flex flex-col items-center gap-1.5">
+            <div class="w-10 h-10 rounded-full bg-slate-800"></div>
+            <div class="h-2.5 w-10 rounded-full bg-slate-800"></div>
+          </div>
+          <div class="flex flex-col items-center gap-1.5">
+            <div class="w-10 h-10 rounded-full bg-slate-800"></div>
+            <div class="h-2.5 w-10 rounded-full bg-slate-800"></div>
+          </div>
+        </div>
+        <div class="mt-4 bg-slate-950/75 border border-cyan-400/15 rounded-2xl p-3.5 sm:p-4 flex flex-col gap-2">
+          <div class="h-2.5 w-24 rounded-full bg-cyan-400/20"></div>
+          <div class="h-5 w-44 rounded-lg bg-slate-700/80"></div>
+          <div class="h-3.5 w-3/4 rounded-md bg-slate-800"></div>
+          <div class="flex items-center gap-2 mt-1">
+            <div class="h-5 w-20 rounded-full bg-amber-500/15"></div>
+            <div class="h-5 w-24 rounded-full bg-cyan-500/15"></div>
+          </div>
+        </div>
+      </div>
+      <div class="mt-3.5 h-12 w-full rounded-2xl bg-emerald-500/25"></div>
+    </section>
+    ${isEveningOrBedtime ? `
+    <div data-purpose="dashboard-evening-banner-skeleton" aria-hidden="true" class="min-h-[160px] sm:min-h-[112px] rounded-2xl p-4 bg-slate-900/85 border-2 border-[#00d2d3]/25 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 animate-pulse">
+      <div class="flex items-center gap-3 flex-1 min-w-0">
+        <div class="w-12 h-12 rounded-2xl bg-slate-800 border border-[#00d2d3]/25 shrink-0"></div>
+        <div class="flex flex-col gap-1.5 flex-1 min-w-0">
+          <div class="h-3.5 w-36 rounded-full bg-[#00d2d3]/20"></div>
+          <div class="h-4 w-44 rounded-md bg-slate-700/80"></div>
+          <div class="h-3 w-60 max-w-full rounded-md bg-slate-800"></div>
+        </div>
+      </div>
+      <div class="w-full sm:w-44 h-11 rounded-xl bg-[#00d2d3]/20 shrink-0"></div>
+    </div>
+    ` : ''}
+  `;
+}
+
+function renderNextLearningQuestSkeleton() {
+  return `
+    <section data-purpose="dashboard-next-quest-skeleton" aria-busy="true" aria-label="Loading Next Learning Quest" class="w-full min-h-[172px] sm:min-h-[96px] rounded-2xl sm:rounded-3xl bg-[#121c2e]/85 border-2 border-emerald-500/25 px-4 py-3.5 sm:px-5 sm:py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 min-w-0 animate-pulse">
+      <div class="flex items-center gap-3.5 min-w-0 flex-1">
+        <div class="w-12 h-12 rounded-2xl bg-cyan-500/15 border border-cyan-400/20 shrink-0"></div>
+        <div class="flex flex-col gap-1.5 min-w-0 flex-1">
+          <div class="flex items-center gap-1.5">
+            <div class="h-3 w-28 rounded-full bg-emerald-500/25"></div>
+            <div class="h-4 w-20 rounded-full bg-amber-500/15"></div>
+          </div>
+          <div class="h-5 w-44 rounded-lg bg-slate-700/80"></div>
+          <div class="h-3 w-36 rounded-md bg-slate-800"></div>
+        </div>
+      </div>
+      <div class="flex items-center justify-between sm:justify-end gap-3.5 shrink-0">
+        <div class="w-12 h-12 rounded-full bg-slate-800 border-4 border-slate-700/60 shrink-0"></div>
+        <div class="h-11 w-24 rounded-xl bg-emerald-500/25 shrink-0"></div>
+      </div>
+    </section>
+  `;
+}
+
+function renderBonusStreaksSlotSkeleton() {
+  return `
+    <div data-purpose="dashboard-bonus-streaks-skeleton" aria-busy="true" aria-label="Loading Brush Streak and Weekly Challenge" class="grid grid-cols-1 md:grid-cols-2 gap-3.5 w-full max-w-full min-w-0 animate-pulse">
+      <div class="min-h-[96px] bg-surface-container/75 rounded-2xl p-4 border-2 border-cyan-500/20 flex items-center justify-between gap-3">
+        <div class="flex items-center gap-3 min-w-0 flex-1">
+          <div class="w-12 h-12 rounded-2xl bg-cyan-950/60 border border-cyan-400/25 shrink-0"></div>
+          <div class="flex flex-col gap-1.5 min-w-0 flex-1">
+            <div class="h-2.5 w-24 rounded-full bg-cyan-400/20"></div>
+            <div class="h-4 w-36 rounded-md bg-slate-700/80"></div>
+            <div class="h-3 w-40 rounded-md bg-slate-800"></div>
+          </div>
+        </div>
+        <div class="h-8 w-14 rounded-xl bg-cyan-500/15 shrink-0"></div>
+      </div>
+      <div class="min-h-[96px] bg-surface-container/75 rounded-2xl p-4 border-2 border-amber-500/20 flex items-center justify-between gap-3">
+        <div class="flex items-center gap-3 min-w-0 flex-1">
+          <div class="w-12 h-12 rounded-2xl bg-amber-950/60 border border-amber-400/25 shrink-0"></div>
+          <div class="flex flex-col gap-1.5 min-w-0 flex-1">
+            <div class="h-2.5 w-28 rounded-full bg-amber-400/20"></div>
+            <div class="h-4 w-36 rounded-md bg-slate-700/80"></div>
+            <div class="h-3 w-40 rounded-md bg-slate-800"></div>
+          </div>
+        </div>
+        <div class="h-8 w-14 rounded-xl bg-amber-500/15 shrink-0"></div>
+      </div>
+    </div>
+  `;
+}
+
+function renderAiQuestsSlotSkeleton() {
+  return `
+    <div data-purpose="dashboard-ai-quests-skeleton" aria-busy="true" aria-label="Loading AI Spark Quests" class="min-h-[220px] flex flex-col gap-3.5 w-full max-w-full min-w-0 animate-pulse">
+      <div class="min-h-[76px] rounded-2xl p-4 bg-slate-900/80 border-2 border-cyan-400/20 flex items-center gap-3">
+        <div class="w-12 h-12 rounded-2xl bg-slate-800 shrink-0"></div>
+        <div class="flex flex-col gap-1.5 flex-1">
+          <div class="h-4 w-36 rounded-md bg-slate-700/80"></div>
+          <div class="h-3 w-56 rounded-md bg-slate-800"></div>
+        </div>
+      </div>
+      <div class="min-h-[132px] bg-surface-container/60 border-2 border-dashed border-tertiary/20 rounded-3xl p-5 flex flex-col items-center justify-center gap-2.5">
+        <div class="w-12 h-12 rounded-2xl bg-tertiary/15"></div>
+        <div class="h-4 w-44 rounded-md bg-slate-700/80"></div>
+        <div class="h-3 w-64 max-w-full rounded-md bg-slate-800"></div>
+      </div>
+    </div>
+  `;
+}
+
+function renderDashboardSlotErrorCard({ buttonId, title, message, retryKey }) {
+  return `
+    <div role="status" data-purpose="dashboard-slot-error" data-slot-retry-group="${escapeHtml(retryKey)}" class="w-full rounded-2xl bg-surface-container/90 border-2 border-dashed border-amber-500/50 px-4 py-3.5 sm:px-5 sm:py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 card-shadow min-w-0">
+      <div class="flex items-center gap-3 min-w-0">
+        <div class="w-10 h-10 rounded-xl bg-amber-500/15 border border-amber-400/35 text-amber-300 flex items-center justify-center shrink-0">
+          ${renderIcon('warning', { className: 'text-xl' })}
+        </div>
+        <div class="min-w-0">
+          <p class="font-headline text-sm font-black text-inverse-surface leading-snug">${escapeHtml(title)}</p>
+          <p class="text-xs font-medium text-on-surface-variant leading-snug mt-0.5">${escapeHtml(message)}</p>
+        </div>
+      </div>
+      <button id="${escapeHtml(buttonId)}" type="button" data-dashboard-slot-retry="${escapeHtml(retryKey)}" aria-label="${escapeHtml(buildLabelInName('Try Again', `reload ${title}`))}" class="min-h-[44px] min-w-[44px] px-4 py-2 rounded-xl bg-secondary hover:brightness-110 active:scale-95 text-on-secondary font-headline font-black text-xs sm:text-sm inline-flex items-center justify-center gap-1.5 chunky-btn-sm border border-secondary-container transition-all shrink-0 cursor-pointer whitespace-nowrap">
+        ${renderIcon('refresh', { className: 'text-base' })}
+        <span>Try Again</span>
+      </button>
+    </div>
+  `;
+}
+
 export function renderDashboardView(options = {}) {
   const state = store.getState();
   const hero = state.selectedHero;
@@ -347,7 +494,9 @@ export function renderDashboardView(options = {}) {
   const activePet = store.getActivePet();
   const pendingCount = state.pendingApprovals.filter(r => r.kidId === hero.id).length;
   const isEasyMode = store.isEasyMode();
-  const jc = getCatalog('journeyCoordinator');
+  const resolveCatalog = typeof options.getCatalog === 'function' ? options.getCatalog : getCatalog;
+  const jc = resolveCatalog('journeyCoordinator');
+  const hasNextQuestCatalogs = Boolean(resolveCatalog('adaptiveMastery') && resolveCatalog('learningGames'));
   const journey = jc?.getDailyJourneySnapshot
     ? jc.getDailyJourneySnapshot(store, {
         heroId: hero?.id,
@@ -360,9 +509,14 @@ export function renderDashboardView(options = {}) {
   const isEveningOrBedtime = journey
     ? journey.isEveningOrBedtime
     : (fallbackHour >= 17 || fallbackHour < 5);
-  const journeyMarkup = journey && jc?.renderDashboardJourneyMarkup
-    ? jc.renderDashboardJourneyMarkup(journey, hero)
-    : '';
+  const journeyMarkup = jc
+    ? (journey && jc.renderDashboardJourneyMarkup ? jc.renderDashboardJourneyMarkup(journey, hero) : '')
+    : renderJourneySlotSkeleton({ isEveningOrBedtime });
+  const journeySlotState = !jc ? 'loading' : (journeyMarkup && journeyMarkup.trim() ? 'ready' : 'empty');
+  const nextQuestMarkup = hasNextQuestCatalogs
+    ? renderDashboardNextLearningQuest(hero)
+    : renderNextLearningQuestSkeleton();
+  const nextQuestSlotState = !hasNextQuestCatalogs ? 'loading' : (nextQuestMarkup && nextQuestMarkup.trim() ? 'ready' : 'empty');
   const hasOfflineAiQuests = aiQuests.some((q) => q && q.source === 'offline');
 
   // Gentle Pet Needs Nudge: surfaces only when a need has quietly decayed
@@ -585,10 +739,10 @@ export function renderDashboardView(options = {}) {
       <div id="rex-proactive-container" class="min-h-[68px] w-full">${renderProactiveCheckinContent(proactiveCheckinCache.get(hero?.id || 'default'))}</div>
 
       <!-- TODAY'S ADVENTURE ARC, AI SPARK SPOTLIGHT & EVENING SANCTUARY (lazy-hydrated via journeyCoordinator) -->
-      <div id="dash-journey-slot" class="flex flex-col gap-4 w-full max-w-full min-w-0">${journeyMarkup}</div>
+      <div id="dash-journey-slot" data-slot-state="${journeySlotState}" class="flex flex-col gap-4 w-full max-w-full min-w-0">${journeyMarkup}</div>
 
       <!-- COMPACT NEXT LEARNING QUEST CARD (powered by adaptive mastery engine) -->
-      <div id="dashboard-next-quest-slot" class="w-full">${renderDashboardNextLearningQuest(hero)}</div>
+      <div id="dashboard-next-quest-slot" data-slot-state="${nextQuestSlotState}" class="w-full">${nextQuestMarkup}</div>
 
       <!-- ZONE 1: Habit Islands (Preset Positive Behaviors) -->
       <section class="flex flex-col gap-3.5">
@@ -902,7 +1056,15 @@ export function renderDashboardView(options = {}) {
 
         <div id="dash-explore-more-panel" class="${dashboardExploreMoreOpen ? 'flex' : 'hidden'} flex-col gap-4">
         <!-- Daily Brush Streak & Rotating Weekly Challenge (lazy-hydrated via journeyCoordinator) -->
-        <div id="dash-bonus-streaks-slot" class="w-full max-w-full min-w-0">${jc?.renderDashboardBonusStreaksHtml ? jc.renderDashboardBonusStreaksHtml({ dailyBrushStreakCount, brushStreakMultiplier, activeWeeklyChallengeInfo, activeWeeklyChallenge, weeklyChallengeState }) : ''}</div>
+        ${(() => {
+          const bonusStreaksMarkup = jc
+            ? (jc.renderDashboardBonusStreaksHtml
+                ? jc.renderDashboardBonusStreaksHtml({ dailyBrushStreakCount, brushStreakMultiplier, activeWeeklyChallengeInfo, activeWeeklyChallenge, weeklyChallengeState })
+                : '')
+            : renderBonusStreaksSlotSkeleton();
+          const bonusStreaksSlotState = !jc ? 'loading' : (bonusStreaksMarkup && bonusStreaksMarkup.trim() ? 'ready' : 'empty');
+          return `<div id="dash-bonus-streaks-slot" data-slot-state="${bonusStreaksSlotState}" class="w-full max-w-full min-w-0">${bonusStreaksMarkup}</div>`;
+        })()}
 
         <!-- Learning Labs: Letter Sounds & Math Lab -->
         <div class="grid grid-cols-1 ${isEasyMode || Number(hero.age) <= 5 ? 'md:grid-cols-2' : ''} gap-3.5 w-full max-w-full min-w-0">
@@ -929,7 +1091,7 @@ export function renderDashboardView(options = {}) {
         </div>
 
         <!-- ZONE 3: Bedtime Sanctuary (daytime) & AI Spark Quests (lazy-hydrated via journeyCoordinator) -->
-        <div id="dash-ai-quests-slot" class="flex flex-col gap-4 w-full max-w-full min-w-0">${(() => {
+        ${(() => {
           const aiStatus = aiQuestGenState.heroId === (hero?.id || 'hero_1') ? aiQuestGenState.status : 'idle';
           const recoveryBannerHtml = aiStatus === 'error' ? `
           <div id="dash-ai-quests-error-banner" class="bg-surface-container/90 border-2 border-dashed border-amber-500/60 rounded-3xl px-5 py-7 flex flex-col items-center text-center shadow-lg gap-1 w-full max-w-full min-w-0">
@@ -938,10 +1100,14 @@ export function renderDashboardView(options = {}) {
             <p class="text-xs text-on-surface-variant font-medium mt-1 mb-4 max-w-xs">Check your connection and try again.</p>
             <button id="dash-retry-ai-quests-btn" type="button" class="w-full max-w-[220px] min-h-[44px] bg-secondary hover:brightness-110 active:scale-[0.98] text-on-secondary font-headline font-extrabold text-sm py-3 px-6 rounded-2xl chunky-btn border-secondary-container transition-all shadow-md">Try Again</button>
           </div>` : '';
-          return jc?.renderDashboardAiSparkQuestsSection
-            ? jc.renderDashboardAiSparkQuestsSection({ store, hero, aiQuests, aiStatus, hasOfflineAiQuests, isEveningOrBedtime, recoveryBannerHtml, todayStatus })
-            : recoveryBannerHtml;
-        })()}</div>
+          const aiQuestsMarkup = jc
+            ? (jc.renderDashboardAiSparkQuestsSection
+                ? jc.renderDashboardAiSparkQuestsSection({ store, hero, aiQuests, aiStatus, hasOfflineAiQuests, isEveningOrBedtime, recoveryBannerHtml, todayStatus })
+                : recoveryBannerHtml)
+            : renderAiQuestsSlotSkeleton();
+          const aiQuestsSlotState = !jc ? 'loading' : (aiQuestsMarkup && aiQuestsMarkup.trim() ? 'ready' : 'empty');
+          return `<div id="dash-ai-quests-slot" data-slot-state="${aiQuestsSlotState}" class="flex flex-col gap-4 w-full max-w-full min-w-0">${aiQuestsMarkup}</div>`;
+        })()}
 
         <!-- MINI ADVENTURE MAP QUICK LAUNCHER -->
         <div class="bg-linear-to-r from-surface-container to-surface-container-high rounded-3xl p-4 sm:p-5 border-2 border-secondary-container flex flex-col sm:flex-row items-center justify-between gap-4 card-shadow w-full max-w-full min-w-0">
@@ -1105,13 +1271,20 @@ export async function requestAiSparkQuests({ loadService = () => import('../serv
 
   // Build repaired hero-filtered payload with real age, pet archetype, focus areas, learning gaps, and time phase
   const jcMod = await ensureCatalog('journeyCoordinator');
+  const isLatest = () => aiQuestGenState.requestId === requestId;
+  const stillSelected = () => (store.getState().selectedHero?.id || 'hero_1') === heroKey;
+  if (!jcMod || typeof jcMod.buildAiMicroQuestPayload !== 'function') {
+    console.warn('Failed to load journeyCoordinator for AI quests.');
+    if (!isLatest()) return;
+    aiQuestGenState = { status: 'error', heroId: heroKey, requestId };
+    store.notify();
+    if (stillSelected()) announceStatus(AI_QUESTS_ERROR_MESSAGE, { politeness: 'assertive' });
+    return;
+  }
   const payload = jcMod.buildAiMicroQuestPayload(store, {
     heroId: hero?.id,
     phaseOverride: dashboardPhasePreview
   });
-
-  const isLatest = () => aiQuestGenState.requestId === requestId;
-  const stillSelected = () => (store.getState().selectedHero?.id || 'hero_1') === heroKey;
   let quests = null;
   let source = 'cloud';
   try {
@@ -1166,11 +1339,23 @@ export function hasEquippedPetGear(state, hero) {
   return false;
 }
 
-export function attachDashboardListeners() {
+export function attachDashboardListeners(options = {}) {
   clearSpeakingCardHighlight();
+  const resolveCatalog = typeof options.getCatalog === 'function' ? options.getCatalog : getCatalog;
+  const loadCatalog = typeof options.ensureCatalog === 'function' ? options.ensureCatalog : ensureCatalog;
   const dashState = store.getState();
   const isEasy = store.isEasyMode();
   const currentHeroId = dashState.selectedHero?.id;
+  const expectedHeroId = currentHeroId;
+
+  const isActiveDashboardHero = () => {
+    const latestState = store.getState();
+    if (latestState.activeView !== 'dashboard') return false;
+    const activeHero = latestState.selectedHero;
+    if (!activeHero) return false;
+    if (expectedHeroId && activeHero.id !== expectedHeroId) return false;
+    return true;
+  };
 
   // Load petGearStudio on demand after auth settles when the active hero has equipped pet gear
   // so chore completion multipliers in getActivePetGearBuffs() stay accurate without delaying cold start.
@@ -1203,6 +1388,27 @@ export function attachDashboardListeners() {
     });
   }
 
+  // Bind Explore More toggle immediately so children can expand Bonus Activities even
+  // before journeyCoordinator finishes loading (or if it fails and shows inline retry cards).
+  const exploreMoreToggle = document.getElementById('dash-explore-more-toggle');
+  if (exploreMoreToggle && exploreMoreToggle.dataset?.bound !== '1') {
+    if (exploreMoreToggle.dataset) exploreMoreToggle.dataset.bound = '1';
+    exploreMoreToggle.addEventListener('click', () => {
+      Sound.tap();
+      dashboardExploreMoreOpen = !dashboardExploreMoreOpen;
+      const panel = document.getElementById('dash-explore-more-panel');
+      const chevron = document.getElementById('dash-explore-more-chevron');
+      exploreMoreToggle.setAttribute('aria-expanded', dashboardExploreMoreOpen ? 'true' : 'false');
+      if (panel) {
+        panel.classList.toggle('hidden', !dashboardExploreMoreOpen);
+        panel.classList.toggle('flex', dashboardExploreMoreOpen);
+      }
+      if (chevron) {
+        chevron.classList.toggle('rotate-90', dashboardExploreMoreOpen);
+      }
+    });
+  }
+
   // ── Daily Journey Coordinator (lazy-hydrate Adventure Arc & AI Quests in-place without shell re-render) ─
   const aiQuestListenerDeps = {
     store,
@@ -1215,26 +1421,127 @@ export function attachDashboardListeners() {
     highlightSpeakingCard,
     triggerQuestVoice
   };
-  if (!getCatalog('journeyCoordinator')) {
-    const expectedHeroId = currentHeroId;
-    ensureCatalog('journeyCoordinator')
-      .then((mod) => mod?.hydrateDashboardJourneySlots?.({
-        ...aiQuestListenerDeps,
-        expectedHeroId,
-        dashboardPhasePreview,
-        aiQuestGenState,
-        launchToothbrushBattle,
-        onTogglePhasePreview: (p) => {
-          dashboardPhasePreview = dashboardPhasePreview === p ? null : p;
-        },
-        onToggleExploreMore: () => {
-          dashboardExploreMoreOpen = !dashboardExploreMoreOpen;
-          return dashboardExploreMoreOpen;
+
+  const journeySlotConfigs = [
+    {
+      id: 'dash-journey-slot',
+      buttonId: 'dash-retry-journey-slot-btn',
+      title: "Today's Adventure Arc didn't load",
+      message: 'Tap Try Again to reload your daily adventure path.',
+      renderSkeleton: () => {
+        const hour = new Date().getHours();
+        return renderJourneySlotSkeleton({ isEveningOrBedtime: hour >= 17 || hour < 5 });
+      }
+    },
+    {
+      id: 'dash-bonus-streaks-slot',
+      buttonId: 'dash-retry-bonus-streaks-slot-btn',
+      title: "Brush Streak & Weekly Challenge didn't load",
+      message: 'Tap Try Again to reload your streaks and weekly challenge.',
+      renderSkeleton: renderBonusStreaksSlotSkeleton
+    },
+    {
+      id: 'dash-ai-quests-slot',
+      buttonId: 'dash-retry-ai-quests-slot-btn',
+      title: "AI Spark Quests didn't load",
+      message: 'Tap Try Again to reload your spark quests.',
+      renderSkeleton: renderAiQuestsSlotSkeleton
+    }
+  ];
+
+  let journeyHydrationInFlight = false;
+  const showJourneySlotsError = (err = null) => {
+    if (!isActiveDashboardHero()) return;
+    console.warn('Dashboard journeyCoordinator failed to load:', err?.message || err || 'catalog returned null');
+    if (err) {
+      reportError(err, { service: 'dashboard', op: 'hydrateJourneyCoordinator' });
+    }
+    let updatedAny = false;
+    for (const cfg of journeySlotConfigs) {
+      const slot = document.getElementById(cfg.id);
+      if (!slot) continue;
+      const state = slot.getAttribute('data-slot-state');
+      if (state === 'loading' || state === 'error') {
+        slot.innerHTML = renderDashboardSlotErrorCard({
+          buttonId: cfg.buttonId,
+          title: cfg.title,
+          message: cfg.message,
+          retryKey: 'journeyCoordinator'
+        });
+        slot.setAttribute('data-slot-state', 'error');
+        updatedAny = true;
+        const retryBtn = document.getElementById(cfg.buttonId);
+        if (retryBtn && retryBtn.dataset?.bound !== '1') {
+          if (retryBtn.dataset) retryBtn.dataset.bound = '1';
+          retryBtn.addEventListener('click', () => {
+            Sound.click();
+            hydrateJourneySlots({ isRetry: true });
+          });
         }
-      }))
+      }
+    }
+    if (updatedAny) {
+      announceStatus("Some dashboard adventure sections couldn't load. Tap Try Again to retry.", { politeness: 'polite' });
+    }
+  };
+
+  const hydrateJourneySlots = ({ isRetry = false } = {}) => {
+    if (journeyHydrationInFlight) return;
+    if (!isActiveDashboardHero()) return;
+    const pendingSlots = journeySlotConfigs.filter((cfg) => {
+      const slot = document.getElementById(cfg.id);
+      if (!slot) return false;
+      const state = slot.getAttribute('data-slot-state');
+      return state === 'loading' || state === 'error';
+    });
+    if (pendingSlots.length === 0) return;
+
+    if (isRetry) {
+      for (const cfg of pendingSlots) {
+        const slot = document.getElementById(cfg.id);
+        if (!slot) continue;
+        slot.innerHTML = cfg.renderSkeleton();
+        slot.setAttribute('data-slot-state', 'loading');
+      }
+    }
+
+    journeyHydrationInFlight = true;
+    Promise.resolve()
+      .then(() => loadCatalog('journeyCoordinator'))
+      .then((mod) => {
+        journeyHydrationInFlight = false;
+        if (!isActiveDashboardHero()) return;
+        if (!mod || typeof mod.hydrateDashboardJourneySlots !== 'function') {
+          showJourneySlotsError(null);
+          return;
+        }
+        mod.hydrateDashboardJourneySlots({
+          ...aiQuestListenerDeps,
+          expectedHeroId,
+          dashboardPhasePreview,
+          aiQuestGenState,
+          launchToothbrushBattle,
+          onTogglePhasePreview: (p) => {
+            dashboardPhasePreview = dashboardPhasePreview === p ? null : p;
+          },
+          onToggleExploreMore: () => {
+            dashboardExploreMoreOpen = !dashboardExploreMoreOpen;
+            return dashboardExploreMoreOpen;
+          }
+        });
+      })
       .catch((err) => {
-        reportError(err, { service: 'dashboard', op: 'hydrateJourneyCoordinator' });
+        journeyHydrationInFlight = false;
+        showJourneySlotsError(err);
       });
+  };
+
+  const hasPendingJourneySlot = journeySlotConfigs.some((cfg) => {
+    const state = document.getElementById(cfg.id)?.getAttribute('data-slot-state');
+    return state === 'loading' || state === 'error';
+  });
+  if (!resolveCatalog('journeyCoordinator') || hasPendingJourneySlot) {
+    hydrateJourneySlots();
   }
 
   // ── Compact Next Learning Quest Card (lazy-hydrate catalogs on first load if needed) ─
@@ -1253,20 +1560,83 @@ export function attachDashboardListeners() {
     });
   };
   bindDashboardNextQuestBtn();
-  const nextQuestSlot = document.getElementById('dashboard-next-quest-slot');
-  if (nextQuestSlot && !nextQuestSlot.innerHTML.trim()) {
-    const expectedHeroId = currentHeroId;
-    Promise.all([ensureCatalog('adaptiveMastery'), ensureCatalog('learningGames')])
-      .then(() => {
+
+  let nextQuestHydrationInFlight = false;
+  const showNextQuestSlotError = (err = null) => {
+    if (!isActiveDashboardHero()) return;
+    console.warn('Dashboard Next Learning Quest catalogs failed to load:', err?.message || err || 'catalog returned null');
+    if (err) {
+      reportError(err, { service: 'DashboardView', op: 'loadNextLearningQuest' });
+    }
+    const slot = document.getElementById('dashboard-next-quest-slot');
+    if (!slot) return;
+    const state = slot.getAttribute('data-slot-state');
+    if (state !== 'loading' && state !== 'error') return;
+    slot.innerHTML = renderDashboardSlotErrorCard({
+      buttonId: 'dash-retry-next-quest-slot-btn',
+      title: "Next Learning Quest didn't load",
+      message: 'Tap Try Again to reload your recommended quest.',
+      retryKey: 'nextLearningQuest'
+    });
+    slot.setAttribute('data-slot-state', 'error');
+    const retryBtn = document.getElementById('dash-retry-next-quest-slot-btn');
+    if (retryBtn && retryBtn.dataset?.bound !== '1') {
+      if (retryBtn.dataset) retryBtn.dataset.bound = '1';
+      retryBtn.addEventListener('click', () => {
+        Sound.click();
+        hydrateNextQuestSlot({ isRetry: true });
+      });
+    }
+    announceStatus("Next Learning Quest couldn't load. Tap Try Again to retry.", { politeness: 'polite' });
+  };
+
+  const hydrateNextQuestSlot = ({ isRetry = false } = {}) => {
+    if (nextQuestHydrationInFlight) return;
+    if (!isActiveDashboardHero()) return;
+    const slot = document.getElementById('dashboard-next-quest-slot');
+    if (!slot) return;
+    const state = slot.getAttribute('data-slot-state');
+    if (state !== 'loading' && state !== 'error') return;
+
+    if (isRetry) {
+      slot.innerHTML = renderNextLearningQuestSkeleton();
+      slot.setAttribute('data-slot-state', 'loading');
+    }
+
+    nextQuestHydrationInFlight = true;
+    Promise.all([
+      Promise.resolve().then(() => loadCatalog('adaptiveMastery')),
+      Promise.resolve().then(() => loadCatalog('learningGames'))
+    ])
+      .then(([adaptiveMod, gamesMod]) => {
+        nextQuestHydrationInFlight = false;
+        if (!isActiveDashboardHero()) return;
+        if (!adaptiveMod || !gamesMod) {
+          showNextQuestSlotError(null);
+          return;
+        }
         const activeHero = store.getState().selectedHero;
-        if (!activeHero || (expectedHeroId && activeHero.id !== expectedHeroId)) return;
-        const slot = document.getElementById('dashboard-next-quest-slot');
-        if (slot) {
-          slot.innerHTML = renderDashboardNextLearningQuest(activeHero);
+        const currentSlot = document.getElementById('dashboard-next-quest-slot');
+        if (!currentSlot) return;
+        const questHtml = renderDashboardNextLearningQuest(activeHero);
+        currentSlot.innerHTML = questHtml;
+        if (questHtml && questHtml.trim()) {
+          currentSlot.setAttribute('data-slot-state', 'ready');
           bindDashboardNextQuestBtn();
+        } else {
+          currentSlot.setAttribute('data-slot-state', 'empty');
         }
       })
-      .catch((err) => reportError(err, { service: 'DashboardView', op: 'loadNextLearningQuest' }));
+      .catch((err) => {
+        nextQuestHydrationInFlight = false;
+        showNextQuestSlotError(err);
+      });
+  };
+
+  const nextQuestSlot = document.getElementById('dashboard-next-quest-slot');
+  const nextQuestState = nextQuestSlot?.getAttribute('data-slot-state');
+  if (nextQuestSlot && (nextQuestState === 'loading' || nextQuestState === 'error')) {
+    hydrateNextQuestSlot();
   }
 
   // ── Proactive AGY Companion Check-In Nudge (session-cached per hero, deferred) ─
@@ -1331,7 +1701,7 @@ export function attachDashboardListeners() {
   }
 
   // Adventure Arc Phase Stepper, Primary CTA & Explore More Toggle (delegated to lazy journeyCoordinator)
-  getCatalog('journeyCoordinator')?.attachDashboardJourneyListeners?.({
+  resolveCatalog('journeyCoordinator')?.attachDashboardJourneyListeners?.({
     store,
     Sound,
     speakRex,
@@ -1355,10 +1725,14 @@ export function attachDashboardListeners() {
     store.navigate('math_lab');
   });
 
-  document.getElementById('dashboard-goto-bedtime-btn')?.addEventListener('click', () => {
-    Sound.bloop();
-    store.navigate('bedtime_sanctuary');
-  });
+  const gotoBedtimeBtn = document.getElementById('dashboard-goto-bedtime-btn');
+  if (gotoBedtimeBtn && gotoBedtimeBtn.dataset?.bound !== '1') {
+    if (gotoBedtimeBtn.dataset) gotoBedtimeBtn.dataset.bound = '1';
+    gotoBedtimeBtn.addEventListener('click', () => {
+      Sound.bloop();
+      store.navigate('bedtime_sanctuary');
+    });
+  }
 
   document.getElementById('dash-open-expeditions-btn')?.addEventListener('click', () => {
     Sound.tap();
@@ -1532,7 +1906,7 @@ export function attachDashboardListeners() {
   }
 
   // AI Spark Quests Generation, Completion & Voice Listeners (delegated to lazy journeyCoordinator)
-  getCatalog('journeyCoordinator')?.attachDashboardAiQuestListeners?.(aiQuestListenerDeps);
+  resolveCatalog('journeyCoordinator')?.attachDashboardAiQuestListeners?.(aiQuestListenerDeps);
 
   // Chore Photo Proof Modal Triggers (routed through shared modalRegistry event bridge)
   const openChorePhotoProof = (item) => {

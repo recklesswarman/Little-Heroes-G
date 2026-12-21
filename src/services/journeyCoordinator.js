@@ -19,6 +19,7 @@ import { escapeHtml } from '../utils/escapeHtml.js';
 import { COINS, formatWeekLabel } from '../utils/userCopy.js';
 import { renderIcon } from '../utils/icon.js';
 import { buildLabelInName } from '../utils/ariaControls.js';
+import { getCurrentWeeklyChallenge } from '../data/weeklyChallengesData.js';
 
 const WORLD_BIOMES_FALLBACK = [
   { id: 'whispering_meadows', name: 'Whispering Meadows', subtitle: 'Morning Trailhead & Orchard', timePhase: 'morning' },
@@ -1195,6 +1196,8 @@ export function attachDashboardJourneyListeners({
   onToggleExploreMore
 }) {
   document.querySelectorAll('.dash-phase-step-btn').forEach((btn) => {
+    if (btn.dataset?.bound === '1') return;
+    if (btn.dataset) btn.dataset.bound = '1';
     btn.addEventListener('click', () => {
       const clickedPhase = btn.getAttribute('data-phase-step');
       Sound.tap();
@@ -1204,8 +1207,8 @@ export function attachDashboardJourneyListeners({
   });
 
   const exploreMoreToggle = document.getElementById('dash-explore-more-toggle');
-  if (exploreMoreToggle && !exploreMoreToggle.dataset.bound && typeof onToggleExploreMore === 'function') {
-    exploreMoreToggle.dataset.bound = '1';
+  if (exploreMoreToggle && exploreMoreToggle.dataset?.bound !== '1' && typeof onToggleExploreMore === 'function') {
+    if (exploreMoreToggle.dataset) exploreMoreToggle.dataset.bound = '1';
     exploreMoreToggle.addEventListener('click', () => {
       Sound.tap();
       const open = onToggleExploreMore();
@@ -1223,7 +1226,8 @@ export function attachDashboardJourneyListeners({
   }
 
   const arcCtaBtn = document.getElementById('dash-adventure-arc-cta-btn');
-  if (arcCtaBtn) {
+  if (arcCtaBtn && arcCtaBtn.dataset?.bound !== '1') {
+    if (arcCtaBtn.dataset) arcCtaBtn.dataset.bound = '1';
     arcCtaBtn.addEventListener('click', () => {
       const actionType = arcCtaBtn.getAttribute('data-arc-action-type');
       const actionTarget = arcCtaBtn.getAttribute('data-arc-action-target');
@@ -1248,6 +1252,15 @@ export function attachDashboardJourneyListeners({
       } else {
         store.navigate('world_map');
       }
+    });
+  }
+
+  const gotoBedtimeBtn = document.getElementById('dashboard-goto-bedtime-btn');
+  if (gotoBedtimeBtn && gotoBedtimeBtn.dataset?.bound !== '1') {
+    if (gotoBedtimeBtn.dataset) gotoBedtimeBtn.dataset.bound = '1';
+    gotoBedtimeBtn.addEventListener('click', () => {
+      Sound.bloop();
+      store.navigate('bedtime_sanctuary');
     });
   }
 }
@@ -1586,39 +1599,50 @@ export function hydrateDashboardJourneySlots({
     phaseOverride: dashboardPhasePreview
   });
 
+  const shouldHydrateSlot = (slot) => {
+    if (!slot) return false;
+    const state = slot.getAttribute?.('data-slot-state');
+    return state === 'loading' || state === 'error';
+  };
+
   const journeySlot = document.getElementById('dash-journey-slot');
-  if (journeySlot && !journeySlot.innerHTML.trim()) {
-    journeySlot.innerHTML = renderDashboardJourneyMarkup(snap, activeHero);
-    attachDashboardJourneyListeners({
-      store,
-      Sound,
-      speakRex,
-      launchToothbrushBattle,
-      onTogglePhasePreview,
-      onToggleExploreMore
-    });
+  if (shouldHydrateSlot(journeySlot)) {
+    const journeyHtml = renderDashboardJourneyMarkup(snap, activeHero);
+    journeySlot.innerHTML = journeyHtml;
+    journeySlot.setAttribute('data-slot-state', journeyHtml && journeyHtml.trim() ? 'ready' : 'empty');
   }
 
   const bonusStreaksSlot = document.getElementById('dash-bonus-streaks-slot');
-  if (bonusStreaksSlot && !bonusStreaksSlot.innerHTML.trim()) {
-    const dailyBrushStreakCount = store.getBrushStreak(activeHero.id);
-    const brushStreakMultiplier = store.getBrushStreakMultiplier(activeHero.id);
-    const activeWeeklyChallengeInfo = store.getActiveWeeklyChallenge();
+  if (shouldHydrateSlot(bonusStreaksSlot)) {
+    const dashState = store.getState();
+    const dailyBrushStreakCount = typeof store.getBrushStreak === 'function'
+      ? store.getBrushStreak(activeHero.id)
+      : (activeHero?.brushStreakData?.count ?? activeHero?.brushStreak ?? dashState?.brushStreak ?? 0);
+    const brushStreakMultiplier = typeof store.getBrushStreakMultiplier === 'function'
+      ? store.getBrushStreakMultiplier(activeHero)
+      : 1.0;
+    const activeWeeklyChallengeInfo = typeof store.getActiveWeeklyChallenge === 'function'
+      ? store.getActiveWeeklyChallenge()
+      : getCurrentWeeklyChallenge();
     const activeWeeklyChallenge = activeWeeklyChallengeInfo?.challenge;
-    const weeklyChallengeState = store.getHeroWeeklyChallengeState(activeHero.id);
-    bonusStreaksSlot.innerHTML = renderDashboardBonusStreaksHtml({
+    const weeklyChallengeState = typeof store.getWeeklyChallengeState === 'function'
+      ? store.getWeeklyChallengeState(activeHero.id)
+      : { progress: 0, target: activeWeeklyChallenge?.targetCount || 3, completed: false };
+    const bonusHtml = renderDashboardBonusStreaksHtml({
       dailyBrushStreakCount,
       brushStreakMultiplier,
       activeWeeklyChallengeInfo,
       activeWeeklyChallenge,
       weeklyChallengeState
     });
+    bonusStreaksSlot.innerHTML = bonusHtml;
+    bonusStreaksSlot.setAttribute('data-slot-state', bonusHtml && bonusHtml.trim() ? 'ready' : 'empty');
   }
 
   const aiSlot = document.getElementById('dash-ai-quests-slot');
-  if (aiSlot && !aiSlot.innerHTML.trim()) {
+  if (shouldHydrateSlot(aiSlot)) {
     const quests = store.getAiQuests(activeHero.id);
-    aiSlot.innerHTML = renderDashboardAiSparkQuestsSection({
+    const aiHtml = renderDashboardAiSparkQuestsSection({
       store,
       hero: activeHero,
       aiQuests: quests,
@@ -1626,7 +1650,18 @@ export function hydrateDashboardJourneySlots({
       hasOfflineAiQuests: quests.some((q) => q && q.source === 'offline'),
       isEveningOrBedtime: snap.isEveningOrBedtime
     });
+    aiSlot.innerHTML = aiHtml;
+    aiSlot.setAttribute('data-slot-state', aiHtml && aiHtml.trim() ? 'ready' : 'empty');
   }
+
+  attachDashboardJourneyListeners({
+    store,
+    Sound,
+    speakRex,
+    launchToothbrushBattle,
+    onTogglePhasePreview,
+    onToggleExploreMore
+  });
 
   attachDashboardAiQuestListeners({
     store,
