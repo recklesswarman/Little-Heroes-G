@@ -38,6 +38,7 @@ import { HYGIENE_BOSSES, DENTAL_BADGES } from '../data/hygieneBossesData.js';
 import { resolvePublicAssetUrl } from '../utils/assetUrl.js';
 import { setExplicitBossSelection } from './BattleView.js';
 import { renderIcon, renderIconButton } from '../utils/icon.js';
+import { modalDialogAttrs, registerModalDismissHandler } from '../utils/modalDialogA11y.js';
 
 // Local UI state for interactive widgets and modals
 let selectedTrophyForModal = null;
@@ -649,15 +650,15 @@ function renderRedecorateDrawer(state) {
   const activeCategory = heroHQ.redecorateActiveCategory || 'themes';
 
   return `
-  <div id="hq-redecorate-backdrop" class="fixed inset-0 bg-black/60 backdrop-blur-xs z-50 flex flex-col justify-end animate-fade-in">
-    <div id="hq-redecorate-panel" class="bg-surface-container-high border-t-4 border-primary rounded-t-[36px] p-5 max-w-4xl mx-auto w-full max-h-[85vh] flex flex-col gap-4 shadow-2xl overflow-hidden animate-slide-up">
+  <div id="hq-redecorate-backdrop" data-modal-backdrop class="fixed inset-0 bg-black/60 backdrop-blur-xs z-50 flex flex-col justify-end animate-fade-in">
+    <div id="hq-redecorate-panel" ${modalDialogAttrs('hq-redecorate', 'hq-redecorate-title')} class="bg-surface-container-high border-t-4 border-primary rounded-t-[36px] p-5 max-w-4xl mx-auto w-full max-h-[85vh] flex flex-col gap-4 shadow-2xl overflow-hidden animate-slide-up">
       
       <!-- Drawer Header -->
       <div class="flex items-center justify-between border-b border-surface-container-highest pb-3">
         <div class="flex items-center gap-2">
           <span class="text-2xl">🎨</span>
           <div>
-            <h3 class="font-headline text-lg font-black text-inverse-surface">
+            <h3 id="hq-redecorate-title" class="font-headline text-lg font-black text-inverse-surface">
               Hero HQ Redecorate Studio
             </h3>
             <p class="text-xs text-on-surface-variant font-bold">
@@ -838,8 +839,8 @@ function renderAllTrophiesShowcaseModal(state, equippedWeapon) {
   const isTargetingSlot = targetPinSlot !== null && targetPinSlot >= 0 && targetPinSlot < 4;
 
   return `
-  <div id="hq-all-trophies-modal-backdrop" class="fixed inset-0 bg-black/80 backdrop-blur-md z-50 flex items-center justify-center p-3 sm:p-5 animate-fade-in font-body">
-    <div class="bg-surface-container-high border-4 border-amber-400 rounded-3xl p-4 sm:p-6 max-w-2xl w-full shadow-[0_0_50px_rgba(245,158,11,0.35)] flex flex-col gap-4 animate-scale-up text-on-surface max-h-[90vh] overflow-y-auto">
+  <div id="hq-all-trophies-modal-backdrop" data-modal-backdrop class="fixed inset-0 bg-black/80 backdrop-blur-md z-50 flex items-center justify-center p-3 sm:p-5 animate-fade-in font-body">
+    <div ${modalDialogAttrs('hq-all-trophies', 'hq-all-trophies-title')} class="bg-surface-container-high border-4 border-amber-400 rounded-3xl p-4 sm:p-6 max-w-2xl w-full shadow-[0_0_50px_rgba(245,158,11,0.35)] flex flex-col gap-4 animate-scale-up text-on-surface max-h-[90vh] overflow-y-auto">
       
       <!-- Modal Header -->
       <div class="flex items-center justify-between border-b border-white/10 pb-3">
@@ -848,7 +849,7 @@ function renderAllTrophiesShowcaseModal(state, equippedWeapon) {
             🏆
           </div>
           <div>
-            <h3 class="font-headline text-lg sm:text-xl font-black text-inverse-surface flex items-center gap-2">
+            <h3 id="hq-all-trophies-title" class="font-headline text-lg sm:text-xl font-black text-inverse-surface flex items-center gap-2">
               <span>All Trophies Showcase</span>
               <span class="text-xs bg-amber-400/20 text-amber-300 border border-amber-400/40 px-2 py-0.5 rounded-full font-bold">
                 ${trophies.length} Earned
@@ -1014,8 +1015,8 @@ function renderTrophyModal(trophy, state) {
   const featuredIds = featuredTrophyIds || [];
 
   return `
-  <div id="hq-trophy-modal-backdrop" class="fixed inset-0 bg-black/70 backdrop-blur-md z-50 flex items-center justify-center p-4 animate-fade-in">
-    <div class="bg-surface-container-high border-4 border-amber-400 rounded-3xl p-6 max-w-md w-full shadow-[0_0_40px_rgba(234,179,8,0.4)] flex flex-col items-center gap-4 text-center animate-scale-up">
+  <div id="hq-trophy-modal-backdrop" data-modal-backdrop class="fixed inset-0 bg-black/70 backdrop-blur-md z-50 flex items-center justify-center p-4 animate-fade-in">
+    <div ${modalDialogAttrs('hq-trophy', 'hq-trophy-modal-title')} class="bg-surface-container-high border-4 border-amber-400 rounded-3xl p-6 max-w-md w-full shadow-[0_0_40px_rgba(234,179,8,0.4)] flex flex-col items-center gap-4 text-center animate-scale-up">
       
       <!-- Trophy 3D Icon & Glow -->
       <div class="relative">
@@ -1029,7 +1030,7 @@ function renderTrophyModal(trophy, state) {
         <span class="text-[11px] font-black uppercase tracking-widest text-amber-400 font-headline">
           ${escapeHtml(trophy.category)}
         </span>
-        <h3 class="font-headline text-xl sm:text-2xl font-black text-inverse-surface">
+        <h3 id="hq-trophy-modal-title" class="font-headline text-xl sm:text-2xl font-black text-inverse-surface">
           ${escapeHtml(trophy.title)}
         </h3>
         <span class="text-xs text-on-surface-variant font-bold">
@@ -1121,8 +1122,8 @@ function renderWeaponModal(state, equippedWeapon) {
   ];
 
   return `
-  <div id="hq-weapon-modal-backdrop" class="fixed inset-0 bg-black/80 backdrop-blur-md z-50 flex items-center justify-center p-4 animate-fade-in font-body">
-    <div class="bg-surface-container-high border-4 border-cyan-400 rounded-3xl p-5 max-w-lg w-full shadow-[0_0_40px_rgba(6,182,212,0.4)] flex flex-col gap-4 animate-scale-up text-on-surface max-h-[90vh] overflow-y-auto">
+  <div id="hq-weapon-modal-backdrop" data-modal-backdrop class="fixed inset-0 bg-black/80 backdrop-blur-md z-50 flex items-center justify-center p-4 animate-fade-in font-body">
+    <div ${modalDialogAttrs('hq-weapon', 'hq-weapon-modal-title')} class="bg-surface-container-high border-4 border-cyan-400 rounded-3xl p-5 max-w-lg w-full shadow-[0_0_40px_rgba(6,182,212,0.4)] flex flex-col gap-4 animate-scale-up text-on-surface max-h-[90vh] overflow-y-auto">
       
       <!-- Header -->
       <div class="flex items-center justify-between border-b border-white/10 pb-3">
@@ -1131,7 +1132,7 @@ function renderWeaponModal(state, equippedWeapon) {
             ⚔️
           </div>
           <div>
-            <h3 class="font-headline text-lg font-black text-inverse-surface flex items-center gap-1.5">
+            <h3 id="hq-weapon-modal-title" class="font-headline text-lg font-black text-inverse-surface flex items-center gap-1.5">
               <span>Combat Weapon Arsenal</span>
               <span class="text-[10px] bg-cyan-500/20 text-cyan-300 border border-cyan-400/40 px-2 py-0.5 rounded-full uppercase">1 Equipped / Battle</span>
             </h3>
@@ -1280,6 +1281,31 @@ export function attachHeroHQListeners() {
   }
 
   // 4. Close Redecorate Drawer
+  registerModalDismissHandler('hq-redecorate', () => {
+    if (!store.getState()?.heroHQ?.redecorateDrawerOpen) return false;
+    store.setHQRedecorateDrawer(false);
+    return true;
+  });
+  registerModalDismissHandler('hq-all-trophies', () => {
+    if (!isAllTrophiesShowcaseOpen) return false;
+    targetPinSlot = null;
+    isAllTrophiesShowcaseOpen = false;
+    store.notify();
+    return true;
+  });
+  registerModalDismissHandler('hq-trophy', () => {
+    if (!selectedTrophyForModal) return false;
+    selectedTrophyForModal = null;
+    store.notify();
+    return true;
+  });
+  registerModalDismissHandler('hq-weapon', () => {
+    if (!isWeaponModalOpen) return false;
+    isWeaponModalOpen = false;
+    store.notify();
+    return true;
+  });
+
   const closeRedecorateBtn = document.getElementById('hq-close-redecorate-btn');
   if (closeRedecorateBtn) {
     closeRedecorateBtn.addEventListener('click', () => {

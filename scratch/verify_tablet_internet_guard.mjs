@@ -1014,6 +1014,493 @@ await test('verifyParentAuthorization batches into 1 db.getAll with fieldMask [r
   assert.equal(fallbackAdmin.dbMetrics.getCalls.length, 3);
 });
 
+const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+const ALL_HOST_V4 = {
+  'restrict.youtube.com': '216.239.38.120',
+  'restrictmoderate.youtube.com': '216.239.38.119',
+  'forcesafesearch.google.com': '216.239.38.120',
+  'strict.bing.com': '204.79.197.220',
+  'safe.duckduckgo.com': '52.149.246.39'
+};
+
+const SIX_TABLETS = Array.from({ length: 6 }, (_, i) => ({
+  id: `tab-${i + 1}`,
+  name: `Kid ${i + 1} tablet`,
+  heroId: `h_kid_${i + 1}`,
+  client: `AA:BB:CC:DD:EE:0${i + 1}`,
+  offAt: '20:00',
+  onAt: '07:00'
+}));
+
+function makeMockPiholeHttp({ delayMs = 0, onRequest = null } = {}) {
+  const db = {
+    groups: [{ id: 0, name: 'Default' }],
+    domains: [],
+    clients: [],
+    devices: SIX_TABLETS.map((t, i) => ({
+      hwaddr: t.client.toLowerCase(),
+      macVendor: 'Samsung',
+      lastQuery: Math.floor(at('19:58') / 1000) - i,
+      ips: [{ ip: `192.168.1.${70 + i}`, name: `tab-${i + 1}` }]
+    }))
+  };
+  let nextSid = 0;
+  let activeSid = '';
+  const stats = {
+    authPosts: 0,
+    authDeletes: 0,
+    groupsGets: 0,
+    totalCalls: 0,
+    inFlight: 0,
+    maxInFlight: 0,
+    activeSidsSeen: new Set()
+  };
+
+  const fetchImpl = async (url, init = {}) => {
+    const method = init.method || 'GET';
+    const pathname = new URL(url).pathname;
+    const headers = init.headers || {};
+    const reqSid = headers['X-FTL-SID'] || '';
+    const body = init.body ? JSON.parse(init.body) : null;
+    stats.totalCalls++;
+    stats.inFlight++;
+    if (stats.inFlight > stats.maxInFlight) stats.maxInFlight = stats.inFlight;
+    const json = (status, data) => ({ ok: status < 300, status, text: async () => JSON.stringify(data) });
+    try {
+      if (onRequest) await onRequest({ method, pathname, reqSid, body });
+      if (delayMs > 0) await delay(delayMs);
+
+      if (pathname === '/api/auth' && method === 'POST') {
+        stats.authPosts++;
+        activeSid = `sid-${++nextSid}`;
+        return json(200, { session: { valid: true, sid: activeSid, validity: 300 } });
+      }
+      if (pathname === '/api/auth' && method === 'DELETE') {
+        stats.authDeletes++;
+        if (reqSid && reqSid === activeSid) activeSid = '';
+        return json(200, {});
+      }
+      if (!reqSid || reqSid !== activeSid) {
+        return json(401, { error: { message: 'Unauthorized' } });
+      }
+      stats.activeSidsSeen.add(reqSid);
+
+      if (pathname === '/api/groups' && method === 'GET') {
+        stats.groupsGets++;
+        return json(200, { groups: db.groups.map((g) => ({ ...g })) });
+      }
+      if (pathname === '/api/groups' && method === 'POST') {
+        db.groups.push({ id: db.groups.length + 10, name: body.name });
+        return json(201, { processed: { errors: [] } });
+      }
+      if (pathname.startsWith('/api/groups/') && method === 'DELETE') {
+        const name = decodeURIComponent(pathname.slice('/api/groups/'.length));
+        db.groups = db.groups.filter((g) => g.name !== name);
+        return json(200, {});
+      }
+      if (pathname === '/api/domains' && method === 'GET') {
+        return json(200, { domains: db.domains.map((d) => ({ ...d })) });
+      }
+      if (pathname.startsWith('/api/domains/') && method === 'POST') {
+        const [, , , type, kind] = pathname.split('/');
+        db.domains.push({ type, kind, domain: body.domain, comment: body.comment, groups: body.groups, enabled: true });
+        return json(201, { processed: { errors: [] } });
+      }
+      if (pathname.startsWith('/api/domains/') && method === 'PUT') {
+        const parts = pathname.split('/');
+        const type = parts[3];
+        const kind = parts[4];
+        const domain = decodeURIComponent(parts.slice(5).join('/'));
+        const existing = db.domains.find((d) => d.type === type && d.kind === kind && d.domain === domain);
+        if (existing) Object.assign(existing, body);
+        return json(200, { processed: { errors: [] } });
+      }
+      if (pathname.startsWith('/api/domains/') && method === 'DELETE') {
+        const parts = pathname.split('/');
+        const type = parts[3];
+        const kind = parts[4];
+        const domain = decodeURIComponent(parts.slice(5).join('/'));
+        db.domains = db.domains.filter((d) => !(d.type === type && d.kind === kind && d.domain === domain));
+        return json(200, {});
+      }
+      if (pathname === '/api/clients' && method === 'GET') {
+        return json(200, { clients: db.clients.map((c) => ({ ...c })) });
+      }
+      if (pathname === '/api/clients' && method === 'POST') {
+        db.clients.push({ client: body.client, comment: body.comment, groups: body.groups });
+        return json(201, { processed: { errors: [] } });
+      }
+      if (pathname.startsWith('/api/clients/') && method === 'PUT') {
+        const client = decodeURIComponent(pathname.slice('/api/clients/'.length));
+        const existing = db.clients.find((c) => c.client.toUpperCase() === client.toUpperCase());
+        if (existing) Object.assign(existing, { comment: body.comment, groups: body.groups });
+        return json(200, { processed: { errors: [] } });
+      }
+      if (pathname.startsWith('/api/clients/') && method === 'DELETE') {
+        const client = decodeURIComponent(pathname.slice('/api/clients/'.length));
+        db.clients = db.clients.filter((c) => c.client.toUpperCase() !== client.toUpperCase());
+        return json(200, {});
+      }
+      if (pathname === '/api/network/devices' && method === 'GET') {
+        return json(200, { devices: db.devices });
+      }
+      return json(404, { error: { message: `Unhandled ${method} ${pathname}` } });
+    } finally {
+      stats.inFlight--;
+    }
+  };
+
+  return { fetchImpl, db, stats };
+}
+
+await test('safeAddresses() resolves all 5 SAFE_HOSTS in parallel and preserves last-known-good fallback', async () => {
+  const nowRef = { t: at('18:00') };
+  let inFlight = 0;
+  let maxInFlight = 0;
+  let failDuckDuckGo = false;
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'netguard-dns-'));
+  const pihole = fakePihole();
+  const service = createNetGuardService({
+    env: { PIHOLE_URL: 'http://127.0.0.1', NETGUARD_FILE: path.join(dir, 'ng.json'), REPORT_TIME_ZONE: TZ, HOUSEHOLD_CODES: 'HERO42' },
+    pihole,
+    resolver: {
+      resolve4: async (host) => {
+        inFlight++;
+        if (inFlight > maxInFlight) maxInFlight = inFlight;
+        await delay(20);
+        inFlight--;
+        if (failDuckDuckGo && host === 'safe.duckduckgo.com') throw new Error('ENOTFOUND');
+        return ALL_HOST_V4[host] ? [ALL_HOST_V4[host]] : [];
+      },
+      resolve6: async () => []
+    },
+    now: () => nowRef.t
+  });
+  try {
+    const first = await service.act({ action: 'save', settings: { youtube: 'strict', safeSearch: true }, tablets: [TABLET] });
+    assert.equal(first.status, 200);
+    assert.equal(maxInFlight, 5, 'all 5 SAFE_HOSTS DNS lookups must start in parallel');
+    assert.deepEqual(first.data.skipped, []);
+    assert.ok(pihole.db.domains.some((d) => d.domain.includes('duckduckgo') && d.domain.includes('52.149.246.39')));
+
+    // Advance past 6-hour RULES_REFRESH_MS and fail DuckDuckGo lookup: last good address must be kept.
+    nowRef.t += 6 * 60 * 60 * 1000 + 1000;
+    failDuckDuckGo = true;
+    const second = await service.act({ action: 'save', settings: { youtube: 'strict', safeSearch: true }, tablets: [TABLET] });
+    assert.equal(second.status, 200);
+    assert.deepEqual(second.data.skipped, [], 'last known good address should be preserved when a host fails');
+    assert.ok(pihole.db.domains.some((d) => d.domain.includes('duckduckgo') && d.domain.includes('52.149.246.39')));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+await test('groupIds() creates missing groups in parallel and calls api.groups() at most twice', async () => {
+  const nowRef = { t: at('18:00') };
+  const base = fakePihole();
+  let groupsCalls = 0;
+  let addInFlight = 0;
+  let maxAddInFlight = 0;
+  const pihole = {
+    ...base,
+    groups: async () => { groupsCalls++; return base.groups(); },
+    addGroup: async (name, comment) => {
+      addInFlight++;
+      if (addInFlight > maxAddInFlight) maxAddInFlight = addInFlight;
+      await delay(20);
+      addInFlight--;
+      return base.addGroup(name, comment);
+    }
+  };
+  const { service, dir } = makeService({ nowRef, pihole });
+  try {
+    await service.act({ action: 'save', settings: {}, tablets: [TABLET] });
+    assert.equal(groupsCalls, 2, 'at most two api.groups() calls when both groups are missing');
+    assert.equal(maxAddInFlight, 2, 'both missing groups should be created in parallel');
+
+    groupsCalls = 0;
+    await service.act({ action: 'save', settings: {}, tablets: [TABLET] });
+    assert.equal(groupsCalls, 1, 'only one api.groups() call when both groups already exist');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+await test('ensureRules(), applyClients(), and removeAll() bound concurrency to 4 and complete deletions before additions/updates', async () => {
+  const nowRef = { t: at('18:00') };
+  const base = fakePihole();
+  const tracker = {
+    domainInFlight: 0,
+    maxDomainInFlight: 0,
+    clientInFlight: 0,
+    maxClientInFlight: 0,
+    deleteDoneAt: 0,
+    firstApplyStartAt: Infinity,
+    seq: 0
+  };
+  const pihole = {
+    ...base,
+    addDomain: async (d) => {
+      const start = ++tracker.seq;
+      if (start < tracker.firstApplyStartAt) tracker.firstApplyStartAt = start;
+      tracker.domainInFlight++;
+      if (tracker.domainInFlight > tracker.maxDomainInFlight) tracker.maxDomainInFlight = tracker.domainInFlight;
+      await delay(15);
+      tracker.domainInFlight--;
+      return base.addDomain(d);
+    },
+    updateDomain: async (d) => {
+      const start = ++tracker.seq;
+      if (start < tracker.firstApplyStartAt) tracker.firstApplyStartAt = start;
+      tracker.domainInFlight++;
+      if (tracker.domainInFlight > tracker.maxDomainInFlight) tracker.maxDomainInFlight = tracker.domainInFlight;
+      await delay(15);
+      tracker.domainInFlight--;
+      return base.updateDomain(d);
+    },
+    deleteDomain: async (d) => {
+      tracker.domainInFlight++;
+      if (tracker.domainInFlight > tracker.maxDomainInFlight) tracker.maxDomainInFlight = tracker.domainInFlight;
+      await delay(15);
+      tracker.domainInFlight--;
+      tracker.deleteDoneAt = ++tracker.seq;
+      return base.deleteDomain(d);
+    },
+    addClient: async (client, comment, groups) => {
+      tracker.clientInFlight++;
+      if (tracker.clientInFlight > tracker.maxClientInFlight) tracker.maxClientInFlight = tracker.clientInFlight;
+      await delay(15);
+      tracker.clientInFlight--;
+      return base.addClient(client, comment, groups);
+    },
+    updateClient: async (client, comment, groups) => {
+      tracker.clientInFlight++;
+      if (tracker.clientInFlight > tracker.maxClientInFlight) tracker.maxClientInFlight = tracker.clientInFlight;
+      await delay(15);
+      tracker.clientInFlight--;
+      return base.updateClient(client, comment, groups);
+    },
+    deleteClient: async (client) => {
+      tracker.clientInFlight++;
+      if (tracker.clientInFlight > tracker.maxClientInFlight) tracker.maxClientInFlight = tracker.clientInFlight;
+      await delay(15);
+      tracker.clientInFlight--;
+      return base.deleteClient(client);
+    }
+  };
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'netguard-bound-'));
+  const service = createNetGuardService({
+    env: { PIHOLE_URL: 'http://127.0.0.1', NETGUARD_FILE: path.join(dir, 'ng.json'), REPORT_TIME_ZONE: TZ, HOUSEHOLD_CODES: 'HERO42' },
+    pihole,
+    resolver: { resolve4: async (h) => (ALL_HOST_V4[h] ? [ALL_HOST_V4[h]] : []), resolve6: async () => [] },
+    now: () => nowRef.t
+  });
+  try {
+    // Initial save with 6 tablets and 20 rules (YouTube strict + SafeSearch + Bedtime).
+    await service.act({ action: 'save', settings: { youtube: 'strict', safeSearch: true }, tablets: SIX_TABLETS });
+    assert.equal(base.db.domains.length, 20);
+    assert.equal(tracker.maxDomainInFlight, 4, 'ensureRules additions bounded to concurrency 4');
+    assert.equal(tracker.maxClientInFlight, 4, 'applyClients additions bounded to concurrency 4');
+
+    // Switch YouTube from strict to moderate and disable one rule to trigger delete + add + update.
+    base.db.domains[base.db.domains.length - 1].enabled = false;
+    tracker.maxDomainInFlight = 0;
+    tracker.deleteDoneAt = 0;
+    tracker.firstApplyStartAt = Infinity;
+    await service.act({ action: 'save', settings: { youtube: 'moderate', safeSearch: true }, tablets: SIX_TABLETS });
+    assert.ok(tracker.deleteDoneAt > 0, 'obsolete strict YouTube rules must be deleted');
+    assert.ok(tracker.firstApplyStartAt > tracker.deleteDoneAt, 'all domain deletions must finish before any add/update starts');
+    assert.ok(tracker.maxDomainInFlight > 1 && tracker.maxDomainInFlight <= 4, `domain mutations must stay bounded (got ${tracker.maxDomainInFlight})`);
+
+    // removeAll() must delete all 20 domains and 6 clients with bounded concurrency <= 4.
+    tracker.maxDomainInFlight = 0;
+    tracker.maxClientInFlight = 0;
+    await service.act({ action: 'remove-all' });
+    assert.equal(base.db.domains.length, 0);
+    assert.equal(tracker.maxDomainInFlight, 4, 'removeAll domain deletions bounded to concurrency 4');
+    assert.equal(tracker.maxClientInFlight, 4, 'removeAll client deletions bounded to concurrency 4');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+await test('createPiholeClient coalesces concurrent login() calls and 401 refreshes into one POST /api/auth', async () => {
+  let authPosts = 0;
+  let currentSid = '';
+  let rejectOldSid = false;
+  const seenSids = [];
+  const fetchImpl = async (url, init = {}) => {
+    const pathname = new URL(url).pathname;
+    const json = (status, body) => ({ ok: status < 300, status, text: async () => JSON.stringify(body) });
+    if (pathname === '/api/auth' && init.method === 'POST') {
+      authPosts++;
+      await delay(25);
+      currentSid = `shared-sid-${authPosts}`;
+      return json(200, { session: { valid: true, sid: currentSid, validity: 300 } });
+    }
+    if (pathname === '/api/auth' && init.method === 'DELETE') {
+      return json(200, {});
+    }
+    const sid = init.headers?.['X-FTL-SID'] || '';
+    if (rejectOldSid && sid === 'shared-sid-1') {
+      return json(401, { error: { message: 'Session expired' } });
+    }
+    seenSids.push(sid);
+    await delay(10);
+    return json(200, { groups: [{ id: 0, name: 'Default' }], domains: [], clients: [], devices: [] });
+  };
+  const client = createPiholeClient({ config: { url: 'http://127.0.0.1' }, fetchImpl, getPassword: async () => 'pw' });
+  await Promise.all([client.groups(), client.domains(), client.clients(), client.devices(), client.groups(), client.domains()]);
+  assert.equal(authPosts, 1, '6 concurrent requests without a sid must trigger only 1 POST /api/auth');
+  assert.ok(seenSids.every((s) => s === 'shared-sid-1'));
+
+  // Simulate session expiry on 4 concurrent requests: should coalesce into 1 re-login.
+  seenSids.length = 0;
+  rejectOldSid = true;
+  await Promise.all([client.groups(), client.domains(), client.clients(), client.devices()]);
+  assert.equal(authPosts, 2, '4 concurrent 401 retries must trigger only 1 additional POST /api/auth');
+  assert.ok(seenSids.every((s) => s === 'shared-sid-2'));
+  await client.logout();
+});
+
+await test('act("save") uses a single POST /api/auth and single DELETE /api/auth across reconcile and status(includeDevices)', async () => {
+  const nowRef = { t: at('18:00') };
+  const mock = makeMockPiholeHttp({ delayMs: 5 });
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'netguard-session-'));
+  const pihole = createPiholeClient({ config: { url: 'http://127.0.0.1' }, fetchImpl: mock.fetchImpl, getPassword: async () => 'pw' });
+  const service = createNetGuardService({
+    env: { PIHOLE_URL: 'http://127.0.0.1', NETGUARD_FILE: path.join(dir, 'ng.json'), REPORT_TIME_ZONE: TZ, HOUSEHOLD_CODES: 'HERO42' },
+    pihole,
+    resolver: { resolve4: async (h) => (ALL_HOST_V4[h] ? [ALL_HOST_V4[h]] : []), resolve6: async () => [] },
+    now: () => nowRef.t
+  });
+  try {
+    const out = await service.act({ action: 'save', settings: { youtube: 'strict', safeSearch: true }, tablets: SIX_TABLETS });
+    assert.equal(out.status, 200);
+    assert.equal(out.data.tablets.length, 6);
+    assert.equal(out.data.devices.length, 6);
+    assert.equal(mock.stats.authPosts, 1, 'save must log in once');
+    assert.equal(mock.stats.authDeletes, 1, 'save must log out once');
+    assert.equal(mock.stats.activeSidsSeen.size, 1, 'reconcile and status(includeDevices) must share one sid');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+await test('status reads (device-free and includeDevices) resolve without waiting behind an active serial() write', async () => {
+  const nowRef = { t: at('18:00') };
+  let releaseSlowWrite;
+  const slowWriteGate = new Promise((resolve) => { releaseSlowWrite = resolve; });
+  let writeEnteredClients;
+  const writeEnteredClientsPromise = new Promise((resolve) => { writeEnteredClients = resolve; });
+  let blockClients = false;
+
+  const mock = makeMockPiholeHttp({
+    delayMs: 5,
+    onRequest: async ({ method, pathname }) => {
+      if (blockClients && method === 'GET' && pathname === '/api/clients') {
+        writeEnteredClients();
+        await slowWriteGate;
+      }
+    }
+  });
+  const admin = makeMockAdmin({
+    tokens: { 'tok-parent': { uid: 'p1', firebase: { sign_in_provider: 'anonymous' } } },
+    households: {
+      HERO42: {
+        doc: { parentUids: [], parentEmails: [] },
+        members: { p1: { uid: 'p1', role: 'device' } },
+        parent_sessions: { p1: { uid: 'p1', expiresAt: { toMillis: () => at('18:30') } } }
+      }
+    }
+  });
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'netguard-lockfree-'));
+  const pihole = createPiholeClient({ config: { url: 'http://127.0.0.1' }, fetchImpl: mock.fetchImpl, getPassword: async () => 'pw' });
+  const service = createNetGuardService({
+    env: { PIHOLE_URL: 'http://127.0.0.1', NETGUARD_FILE: path.join(dir, 'ng.json'), REPORT_TIME_ZONE: TZ, HOUSEHOLD_CODES: 'HERO42' },
+    pihole,
+    resolver: { resolve4: async (h) => (ALL_HOST_V4[h] ? [ALL_HOST_V4[h]] : []), resolve6: async () => [] },
+    now: () => nowRef.t,
+    ...admin
+  });
+  try {
+    await service.act({ action: 'save', settings: {}, tablets: [TABLET] });
+    mock.stats.authPosts = 0;
+    mock.stats.authDeletes = 0;
+
+    // Start a slow reconcile() in serial() that pauses mid-flight.
+    blockClients = true;
+    let reconcileDone = false;
+    const slowReconcile = service.reconcile().then(() => { reconcileDone = true; });
+    await writeEnteredClientsPromise;
+
+    // Device-free status must return immediately while reconcile is still blocked.
+    const fastRes = fakeRes();
+    await service.handleRequest({
+      ...lanReq({ householdCode: 'HERO42', action: 'status' }),
+      headers: { 'x-parent-id-token': 'tok-parent' }
+    }, fastRes);
+    assert.equal(fastRes.statusCode, 200);
+    assert.equal(fastRes.body.tablets.length, 1);
+    assert.equal(reconcileDone, false, 'device-free status must resolve before slow reconcile finishes');
+
+    // Device-including status must also return while reconcile is blocked, without logging out reconcile's session.
+    const devRes = fakeRes();
+    await service.handleRequest({
+      ...lanReq({ householdCode: 'HERO42', action: 'status', includeDevices: true }),
+      headers: { 'x-parent-id-token': 'tok-parent' }
+    }, devRes);
+    assert.equal(devRes.statusCode, 200);
+    assert.equal(devRes.body.devices.length, 6);
+    assert.equal(reconcileDone, false, 'includeDevices status must resolve before slow reconcile finishes');
+    assert.equal(mock.stats.authDeletes, 0, 'concurrent status must not log out the active reconcile session mid-flight');
+
+    // Now release the blocked write: it finishes cleanly and logs out once.
+    releaseSlowWrite();
+    await slowReconcile;
+    assert.equal(reconcileDone, true);
+    assert.equal(mock.stats.authDeletes, 1, 'session logs out once after all active operations finish');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+await test('benchmark: bounded parallel save (6 tablets, 20 rules) achieves measurable speedup over sequential latency', async () => {
+  const CALL_DELAY_MS = 20;
+  const nowRef = { t: at('18:00') };
+  const mock = makeMockPiholeHttp({ delayMs: CALL_DELAY_MS });
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'netguard-bench-'));
+  const pihole = createPiholeClient({ config: { url: 'http://127.0.0.1' }, fetchImpl: mock.fetchImpl, getPassword: async () => 'pw' });
+  const service = createNetGuardService({
+    env: { PIHOLE_URL: 'http://127.0.0.1', NETGUARD_FILE: path.join(dir, 'ng.json'), REPORT_TIME_ZONE: TZ, HOUSEHOLD_CODES: 'HERO42' },
+    pihole,
+    resolver: {
+      resolve4: async (h) => { await delay(CALL_DELAY_MS); return ALL_HOST_V4[h] ? [ALL_HOST_V4[h]] : []; },
+      resolve6: async () => []
+    },
+    now: () => nowRef.t
+  });
+  try {
+    const start = performance.now();
+    const out = await service.act({ action: 'save', settings: { youtube: 'strict', safeSearch: true }, tablets: SIX_TABLETS });
+    const elapsedMs = performance.now() - start;
+    assert.equal(out.status, 200);
+    assert.equal(mock.db.domains.length, 20);
+    assert.equal(mock.db.clients.length, 6);
+    assert.equal(mock.stats.authPosts, 1);
+    assert.equal(mock.stats.authDeletes, 1);
+    // Sequential equivalent: 5 DNS + all Pi-hole HTTP calls at CALL_DELAY_MS each.
+    const sequentialLowerBoundMs = (5 + mock.stats.totalCalls) * CALL_DELAY_MS;
+    assert.ok(
+      elapsedMs < sequentialLowerBoundMs * 0.55,
+      `expected >1.8x speedup: parallel took ${Math.round(elapsedMs)}ms vs sequential lower bound ${sequentialLowerBoundMs}ms (${mock.stats.totalCalls} Pi-hole calls + 5 DNS)`
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 if (failures) {
   console.error(`\n❌ ${failures} tablet internet test(s) failed`);
   process.exit(1);
