@@ -47,25 +47,68 @@ const netReq = (body = {}, headers = {}) => ({
   socket: { remoteAddress: '127.0.0.1' }
 });
 
-function createMockDb({ households = {}, members = {}, userHouseholds = {} } = {}) {
-  return {
+function projectFields(data, fieldMask) {
+  if (!Array.isArray(fieldMask)) return { ...data };
+  const out = {};
+  for (const field of fieldMask) {
+    if (Object.prototype.hasOwnProperty.call(data, field)) {
+      out[field] = data[field];
+    }
+  }
+  return out;
+}
+
+function createMockDb({ households = {}, members = {}, userHouseholds = {}, includeGetAll = true } = {}) {
+  const getCalls = [];
+  const getAllCalls = [];
+  let projectedPayloadBytes = 0;
+
+  function resolvePath(docPath) {
+    const parts = docPath.split('/');
+    if (parts[0] === 'households' && parts.length === 2) {
+      return households[parts[1]];
+    }
+    if (parts[0] === 'households' && parts.length === 4 && parts[2] === 'members') {
+      return members[`${parts[1]}/${parts[3]}`];
+    }
+    if (parts[0] === 'user_households' && parts.length === 2) {
+      return userHouseholds[parts[1]];
+    }
+    throw new Error(`Unexpected path: ${docPath}`);
+  }
+
+  function makeSnap(docPath, fieldMask) {
+    const raw = resolvePath(docPath);
+    if (!raw) return { exists: false, data: () => undefined };
+    const projected = projectFields(raw, fieldMask);
+    projectedPayloadBytes += JSON.stringify(projected).length;
+    return { exists: true, data: () => projected };
+  }
+
+  const db = {
+    getCalls,
+    getAllCalls,
+    getProjectedPayloadBytes: () => projectedPayloadBytes,
     collection(colName) {
       if (colName === 'households') {
         return {
           doc(code) {
             return {
+              path: `households/${code}`,
               async get() {
-                const data = households[code];
-                return data ? { exists: true, data: () => data } : { exists: false, data: () => undefined };
+                getCalls.push(`households/${code}`);
+                return makeSnap(`households/${code}`);
               },
               collection(sub) {
                 assert.equal(sub, 'members');
                 return {
                   doc(uid) {
+                    const docPath = `households/${code}/members/${uid}`;
                     return {
+                      path: docPath,
                       async get() {
-                        const data = members[`${code}/${uid}`];
-                        return data ? { exists: true, data: () => data } : { exists: false, data: () => undefined };
+                        getCalls.push(docPath);
+                        return makeSnap(docPath);
                       }
                     };
                   }
@@ -78,10 +121,12 @@ function createMockDb({ households = {}, members = {}, userHouseholds = {} } = {
       if (colName === 'user_households') {
         return {
           doc(uid) {
+            const docPath = `user_households/${uid}`;
             return {
+              path: docPath,
               async get() {
-                const data = userHouseholds[uid];
-                return data ? { exists: true, data: () => data } : { exists: false, data: () => undefined };
+                getCalls.push(docPath);
+                return makeSnap(docPath);
               }
             };
           }
@@ -90,6 +135,25 @@ function createMockDb({ households = {}, members = {}, userHouseholds = {} } = {
       throw new Error(`Unexpected collection: ${colName}`);
     }
   };
+
+  if (includeGetAll) {
+    db.getAll = async (...args) => {
+      let fieldMask;
+      let refs = args;
+      const last = args[args.length - 1];
+      if (last && typeof last === 'object' && !('path' in last)) {
+        fieldMask = last.fieldMask;
+        refs = args.slice(0, -1);
+      }
+      getAllCalls.push({
+        paths: refs.map((r) => r.path),
+        fieldMask: Array.isArray(fieldMask) ? [...fieldMask] : undefined
+      });
+      return refs.map((r) => makeSnap(r.path, fieldMask));
+    };
+  }
+
+  return db;
 }
 
 const NOW = Date.parse('2026-11-24T00:00:00Z');
@@ -528,6 +592,41 @@ await test('auth rejections go to the throttled security log with a hashed IP an
   assert.match(entry.callerIpHash, /^ip_[0-9a-f]{16}$/);
   assert.ok(!lines[0].includes('secret-token-value-abc'), 'token must never be logged');
   assert.ok(!lines[0].includes('198.51.100.42'), 'raw IP must never be logged');
+});
+
+await test('isVerifiedHouseholdMember uses a single db.getAll with fieldMask [revokedUids], preserves snap.exists when revokedUids is absent, and falls back when db.getAll is missing', async () => {
+  const bloatedHousehold = {
+    parentUids: ['p1'],
+    heroes: Array.from({ length: 100 }, (_, i) => ({ id: `hero_${i}`, history: 'x'.repeat(80) }))
+  };
+  const db = createMockDb({
+    households: { TEST1234: bloatedHousehold },
+    members: { 'TEST1234/member-uid': { role: 'parent', extra: 'y'.repeat(80) } }
+  });
+
+  const allowed = await isVerifiedHouseholdMember(db, 'TEST1234', 'member-uid');
+  assert.equal(allowed, true, 'valid member allowed even when revokedUids field is absent');
+  assert.deepEqual(db.getCalls, [], 'must not call unprojected docRef.get() when db.getAll exists');
+  assert.equal(db.getAllCalls.length, 1);
+  assert.deepEqual(db.getAllCalls[0], {
+    paths: ['households/TEST1234', 'households/TEST1234/members/member-uid'],
+    fieldMask: ['revokedUids']
+  });
+  const fullBytes = JSON.stringify(bloatedHousehold).length;
+  assert.ok(
+    db.getProjectedPayloadBytes() < fullBytes / 20,
+    `expected projected payload (${db.getProjectedPayloadBytes()}B) << full household (${fullBytes}B)`
+  );
+
+  // Fallback for test doubles that omit db.getAll
+  const fallbackDb = createMockDb({
+    households: { TEST1234: { revokedUids: ['revoked-uid'] } },
+    members: { 'TEST1234/member-uid': { role: 'parent' }, 'TEST1234/revoked-uid': { role: 'parent' } },
+    includeGetAll: false
+  });
+  assert.equal(await isVerifiedHouseholdMember(fallbackDb, 'TEST1234', 'member-uid'), true);
+  assert.equal(await isVerifiedHouseholdMember(fallbackDb, 'TEST1234', 'revoked-uid'), false);
+  assert.equal(fallbackDb.getCalls.length, 4);
 });
 
 if (failures) {
