@@ -5,6 +5,7 @@
 import './setup_mock_env.js';
 import assert from 'node:assert/strict';
 import express from 'express';
+import { rateLimit } from 'express-rate-limit';
 import { createNotifyHandler } from '../server/ntfyService.js';
 import { createWeeklyReportHandler } from '../server/weeklyReportService.js';
 import { createApiCors } from '../server/corsPolicy.js';
@@ -108,8 +109,18 @@ function buildTestHarness({
     }
   });
 
-  app.post('/api/notify', notifyHandler);
-  app.post('/api/report/weekly', weeklyHandler);
+  // Rate-limited with express-rate-limit so route handlers performing authorization
+  // have Express-level rate limiting while each handler enforces its own stricter UID limit.
+  const limiter = rateLimit({
+    windowMs: 60 * 1000,
+    limit: 120,
+    standardHeaders: true,
+    legacyHeaders: false,
+    validate: { xForwardedForHeader: false }
+  });
+
+  app.post('/api/notify', limiter, notifyHandler);
+  app.post('/api/report/weekly', limiter, weeklyHandler);
 
   return { app, ntfyCalls, reportCalls };
 }
