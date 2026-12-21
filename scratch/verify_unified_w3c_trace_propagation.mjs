@@ -175,7 +175,7 @@ await test('2. Frontend tracedFetch + createCallableTracePayload + voiceApi CORS
   const cfs = readFileSync('src/services/cloudFunctionsService.js', 'utf8');
   assert.match(cfs, /callable\(\{\s*\.\.\.payload,\s*_trace:\s*createCallableTracePayload\(\)\s*\}\)/,
     'cloudFunctionsService.chatWithPet must attach _trace to the callable payload');
-  for (const file of ['src/services/heroAgentService.js', 'src/services/rexCompanionEngine.js']) {
+  for (const file of ['src/services/heroAgentService.js']) {
     const src = readFileSync(file, 'utf8');
     assert.match(src, /cloudFunctionsService\.chatWithPet\(/, `${file} must call chatWithPet through the traced cloudFunctionsService adapter`);
     assert.doesNotMatch(src, /httpsCallable\([^)]*['"]chatWithPet['"]/, `${file} must not call the chatWithPet callable directly (bypassing _trace)`);

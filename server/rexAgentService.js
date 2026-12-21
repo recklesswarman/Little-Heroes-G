@@ -11,7 +11,8 @@
 //
 // Works wherever server.js runs: the Pi and Firebase App Hosting serve it same-origin, and
 // GitHub Pages / classic Firebase Hosting reach App Hosting via VITE_SERVER_API_BASE.
-import { ensureGeminiClient, getRequestIp, isRateLimited } from './geminiService.js';
+import { ensureGeminiClient, isRateLimited } from './geminiService.js';
+import { extractHouseholdCode, verifyHouseholdMemberRequest } from './householdMemberAuth.js';
 import { resolvePetPersona } from '../shared/petPersonas.js';
 import { sanitizeAvoidTopics } from '../shared/heroContextPayload.js';
 import { sanitizeFocusHabits, sanitizeInterests } from '../shared/heroPersonalization.js';
@@ -393,10 +394,20 @@ export async function runRexAgentTurn({ ai, model, systemInstruction, history = 
   return { reply: '', actions, toolsUsed };
 }
 
-export function createRexAgentHandler({ getClient = ensureGeminiClient, env = process.env } = {}) {
+export function createRexAgentHandler({ getClient = ensureGeminiClient, env = process.env, verifyMember = null } = {}) {
   return async function handleRexAgentRequest(req, res) {
+    const auth = typeof verifyMember === 'function'
+      ? await verifyMember(req)
+      : await verifyHouseholdMemberRequest(req, extractHouseholdCode(req), {
+        env,
+        eventPrefix: 'rex_agent_auth',
+        serviceName: 'Rex agent'
+      });
+    if (!auth?.ok) {
+      return res.status(auth?.status || 401).json({ error: auth?.error || 'Authentication required' });
+    }
     try {
-      if (isRateLimited(`rex-agent:${getRequestIp(req)}`, 20, 60_000)) {
+      if (isRateLimited(`rex-agent:${auth.uid}`, 20, 60_000)) {
         return res.status(429).json({ error: 'Too many requests, please slow down.' });
       }
       const body = req.body && typeof req.body === 'object' ? req.body : {};

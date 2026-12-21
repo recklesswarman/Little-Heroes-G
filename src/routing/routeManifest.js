@@ -78,7 +78,7 @@ export const ROUTE_MANIFEST = Object.freeze([
     title: 'Hero Profile',
     aliases: Object.freeze(['profile']),
     hideBottomNav: false,
-    activeNav: Object.freeze({ region: 'bottom', id: 'dashboard' })
+    activeNav: Object.freeze({ region: 'header', id: 'header-profile-btn' })
   }),
   Object.freeze({
     id: 'hero_hq',
@@ -118,7 +118,7 @@ export const ROUTE_MANIFEST = Object.freeze([
     title: 'Letter Sounds',
     aliases: Object.freeze(['letter_sounds', 'letter-sounds', 'letters']),
     hideBottomNav: false,
-    activeNav: Object.freeze({ region: 'bottom', id: 'dashboard' })
+    activeNav: Object.freeze({ region: 'bottom', id: 'quest_map' })
   }),
   Object.freeze({
     id: 'math_lab',
@@ -126,7 +126,7 @@ export const ROUTE_MANIFEST = Object.freeze([
     title: 'Math Lab',
     aliases: Object.freeze(['math_lab', 'math-lab']),
     hideBottomNav: false,
-    activeNav: Object.freeze({ region: 'bottom', id: 'dashboard' })
+    activeNav: Object.freeze({ region: 'bottom', id: 'quest_map' })
   }),
   Object.freeze({
     id: 'story_library',
@@ -134,7 +134,7 @@ export const ROUTE_MANIFEST = Object.freeze([
     title: 'Story Library',
     aliases: Object.freeze(['story_library', 'story-library', 'picture_books', 'picture-books']),
     hideBottomNav: false,
-    activeNav: Object.freeze({ region: 'header', id: 'header-bedtime-btn' })
+    activeNav: Object.freeze({ region: 'bottom', id: 'quest_map' })
   }),
   Object.freeze({
     id: 'fridge',

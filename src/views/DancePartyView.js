@@ -16,7 +16,7 @@ import { renderDance3DViewer, initDance3DViewer, getActiveDance3DInstance } from
 import { registerActiveCanvas } from '../utils/activeViewCanvasRegistry.js';
 import { store } from '../state/store.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
-import { COINS } from '../utils/userCopy.js';
+import { COINS, getCompanionCopy } from '../utils/userCopy.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
 import { renderPortraitFrame } from '../utils/portraitFrame.js';
 import { PETS_DATABASE } from '../data/petsData.js';
@@ -776,7 +776,7 @@ function renderMovementSession(hero, activePet, petAvatarUrl, petName) {
               🧊
             </div>
             <h2 class="font-headline text-3xl font-black text-cyan-200 tracking-wider animate-bounce">FREEZE LIKE ICE!</h2>
-            <p class="text-sm font-bold text-cyan-100 mt-2 max-w-xs">Don't move a single muscle! Hold your hero pose until Rex says GO!</p>
+            <p class="text-sm font-bold text-cyan-100 mt-2 max-w-xs">Don't move a single muscle! Hold your hero pose until ${getCompanionCopy(activePet).shortNameHtml} says GO!</p>
             <button id="freeze-resume-btn" class="mt-4 bg-cyan-400 text-cyan-950 font-headline text-xs font-black px-6 py-2.5 rounded-xl chunky-btn shadow-sm active:scale-95">
               UNFREEZE & DANCE! ⚡
             </button>
@@ -893,10 +893,10 @@ function renderMovementSession(hero, activePet, petAvatarUrl, petName) {
       <div class="flex items-center justify-between bg-surface-container rounded-2xl p-4 border border-surface-container-highest">
         <div class="flex items-center gap-3">
           <div class="w-10 h-10 rounded-xl bg-amber-500/20 border border-amber-500/40 flex items-center justify-center text-xl">
-            🦖
+            ${getCompanionCopy(activePet).emojiHtml}
           </div>
           <span class="text-xs font-bold text-on-surface leading-tight max-w-xs sm:max-w-md">
-            Rex Coach: "${currentPose.coachSpeech}"
+            ${getCompanionCopy(activePet).shortNameHtml} Coach: "${currentPose.coachSpeech}"
           </span>
         </div>
 
@@ -1045,8 +1045,9 @@ function renderMemoryMatchGame() {
 // -------------------------------------------------------------
 // SUB-VIEW 5: COLOR DASH (reflex color-matching game)
 // -------------------------------------------------------------
-function renderColorDashGame(hero) {
+function renderColorDashGame(hero, activePet) {
   const cfg = COLOR_DASH_DIFFICULTY[getDifficultyTier(hero)];
+  const companion = getCompanionCopy(activePet);
   return `
     <div class="max-w-2xl mx-auto px-4 pt-4 pb-28 flex flex-col gap-5 animate-fade-in select-none">
       <div class="flex items-center justify-between">
@@ -1062,7 +1063,7 @@ function renderColorDashGame(hero) {
       <div class="relative bg-linear-to-b from-[#152233] via-[#0f1b29] to-[#07111b] rounded-3xl p-6 border-4 border-rose-500/40 min-h-[380px] card-shadow flex flex-col items-center justify-center gap-5">
         ${!colorDashActive && !colorDashWon ? `
           <span class="text-5xl">🎨</span>
-          <h2 class="font-headline text-xl font-black text-inverse-surface text-center">Tap the color Rex calls out!</h2>
+          <h2 class="font-headline text-xl font-black text-inverse-surface text-center">Tap the color ${companion.shortNameHtml} calls out!</h2>
           <p class="text-xs text-on-surface-variant text-center max-w-sm">Listen and look for the matching color as fast as you can!</p>
           <button id="start-color-dash-btn" class="bg-primary text-on-primary font-headline text-sm font-black px-8 py-3 rounded-2xl chunky-btn shadow-chunky-sm active:scale-95">START! 🎨</button>
         ` : colorDashWon ? `
@@ -1100,9 +1101,11 @@ function renderColorDashGame(hero) {
 // -------------------------------------------------------------
 // SUB-VIEW 6: ECHO MATCH (Simon-says sequence memory game)
 // -------------------------------------------------------------
-function renderEchoMatchGame(hero) {
+function renderEchoMatchGame(hero, activePet, _petAvatarUrl, petName) {
   const cfg = ECHO_MATCH_DIFFICULTY[getDifficultyTier(hero)];
   const pads = ECHO_PADS.slice(0, cfg.pads);
+  const companion = getCompanionCopy(activePet);
+  const echoCompanionLabel = activePet ? companion.shortNameHtml : (petName || companion.shortNameHtml);
   return `
     <div class="max-w-2xl mx-auto px-4 pt-4 pb-28 flex flex-col gap-5 animate-fade-in select-none">
       <div class="flex items-center justify-between">
@@ -1119,7 +1122,7 @@ function renderEchoMatchGame(hero) {
         ${!echoActive && !echoWon && !echoLost ? `
           <span class="text-5xl">🎵</span>
           <h2 class="font-headline text-xl font-black text-inverse-surface text-center">Watch, Listen, Repeat!</h2>
-          <p class="text-xs text-on-surface-variant text-center max-w-sm">Rex will light up a pattern of pads. Copy it back in the same order!</p>
+          <p class="text-xs text-on-surface-variant text-center max-w-sm">${echoCompanionLabel} will light up a pattern of pads. Copy it back in the same order!</p>
           <button id="start-echo-match-btn" class="bg-primary text-on-primary font-headline text-sm font-black px-8 py-3 rounded-2xl chunky-btn shadow-chunky-sm active:scale-95">START! 🎵</button>
         ` : echoWon ? `
           <span class="text-5xl">🏆</span>

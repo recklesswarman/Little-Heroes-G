@@ -14,10 +14,17 @@ export function isRateLimited(key, maxHits, windowMs) {
   return false;
 }
 
-export function getRequestIp(req) {
-  const forwarded = req?.headers?.['x-forwarded-for'];
-  if (typeof forwarded === 'string' && forwarded.trim()) {
-    return forwarded.split(',')[0].trim();
+export function getRequestIp(req, env = process.env) {
+  const trustProxy = String(env?.TRUST_PROXY || '').trim().toLowerCase();
+  if (trustProxy === '1' || trustProxy === 'true') {
+    const forwarded = req?.headers?.['x-forwarded-for'];
+    if (typeof forwarded === 'string' && forwarded.trim()) {
+      const hops = forwarded.split(',').map((part) => part.trim()).filter(Boolean);
+      if (hops.length > 0) {
+        // Rightmost hop is appended by the trusted reverse proxy; never trust the spoofable leftmost entry.
+        return hops[hops.length - 1];
+      }
+    }
   }
   return req?.socket?.remoteAddress || req?.ip || 'unknown';
 }

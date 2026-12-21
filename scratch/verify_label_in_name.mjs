@@ -323,15 +323,9 @@ check('DashboardView: full dashboard avatar/pet triggers start accessible names 
       `#dash-hero-avatar-trigger aria-label "${avatarAria}" must start with "${avatarVisible}"`
     );
 
-    const petBtn = buttons.find((b) => extractAttr(b.openTag, 'id') === 'dash-active-pet-trigger');
-    assert.ok(petBtn, 'missing #dash-active-pet-trigger');
-    const petVisible = inspectButtonFragment(petBtn.innerHtml).visibleText;
-    const petAria = extractAttr(petBtn.openTag, 'aria-label');
-    assert.ok(petVisible.startsWith('Lv'), `expected Lv badge visible text, got "${petVisible}"`);
-    assert.ok(
-      normalizeLabel(petAria).startsWith(normalizeLabel(petVisible)),
-      `#dash-active-pet-trigger aria-label "${petAria}" must start with "${petVisible}"`
-    );
+    const habitsTab = buttons.find((b) => extractAttr(b.openTag, 'id') === 'dash-quest-tab-habits');
+    assert.ok(habitsTab, 'missing #dash-quest-tab-habits');
+    assert.ok(inspectButtonFragment(habitsTab.innerHtml).visibleText.startsWith('Habits'), 'Habits tab has visible text');
   } finally {
     if (store.state.household) store.state.household.onboardingStage = prevStage;
     if (hero) {

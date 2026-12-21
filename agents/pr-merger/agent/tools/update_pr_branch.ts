@@ -2,6 +2,7 @@ import { defineTool } from "eve/tools";
 import { z } from "zod";
 import {
   dispatchWorkflow,
+  fetchPrUpdateResult,
   getRepoRef,
   githubRequest,
   waitForWorkflowRun,
@@ -10,7 +11,7 @@ import {
 
 export default defineTool({
   description:
-    "Dispatch `.github/workflows/pr-agent-update.yml` to rebase a PR onto main, merge main into it, apply a 1-retry unified diff patch, or trigger ci.yml on a PR with missing checks, then wait for the workflow run and return the updated PR state.",
+    "Dispatch `.github/workflows/pr-agent-update.yml` to rebase a PR onto main, merge main into it, apply a 1-retry unified diff patch, or trigger ci.yml on a PR with missing checks, then wait for the workflow run and return the updated PR state along with structured `updateStatus` (such as `updated`, `conflict`, `workflow_permission_denied`, or `push_failed`) and `updateMessage`.",
   inputSchema: z.object({
     prNumber: z.number().int().positive(),
     mode: z.enum(["rebase", "merge", "patch", "ci_only"]),
@@ -57,9 +58,10 @@ export default defineTool({
     });
 
     const { owner, repo } = getRepoRef();
-    const updatedPr = await githubRequest<GithubPrDetail>(
-      `/repos/${owner}/${repo}/pulls/${prNumber}`,
-    );
+    const [updatedPr, updateResult] = await Promise.all([
+      githubRequest<GithubPrDetail>(`/repos/${owner}/${repo}/pulls/${prNumber}`),
+      fetchPrUpdateResult(run.id, prNumber),
+    ]);
 
     return {
       workflowConclusion: run.conclusion,
@@ -67,6 +69,8 @@ export default defineTool({
       previousHeadSha: expectedHeadSha,
       newHeadSha: updatedPr.head.sha,
       headChanged: updatedPr.head.sha !== expectedHeadSha,
+      updateStatus: updateResult?.status ?? null,
+      updateMessage: updateResult?.message ?? null,
       mergeable: updatedPr.mergeable,
       mergeableState: updatedPr.mergeable_state,
       steps: jobs.flatMap((j) =>

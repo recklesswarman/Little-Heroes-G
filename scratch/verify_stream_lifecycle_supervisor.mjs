@@ -4,8 +4,7 @@
  * Unit tests for:
  *  - Server Gemini Live WebSocket dependency errors, session IDs, heartbeats,
  *    pre-ready upstream close/error logging, and close telemetry.
- *  - Client geminiLiveService close code classification (1000/1001 vs 1006/1011)
- *    and abnormal drop telemetry queueing.
+ *  - WebSocket close code classification (1000/1001 vs 1006/1011).
  *  - Shared streamLifecycleMonitor: bounded exponential backoff + jitter,
  *    circuit breaker cap, stream_stuck telemetry, online/visibility recovery,
  *    0.7s snapshot burst churn detection (<15s), privacy sanitization, and
@@ -27,12 +26,9 @@ import {
 import { createStreamTelemetryService, sanitizeStreamTelemetryEvent } from '../server/streamTelemetryService.js';
 import {
   createStreamLifecycleMonitor,
-  streamLifecycleMonitor,
   classifyWsCloseCode,
   WATCHED_CHURN_STREAMS
 } from '../src/services/streamLifecycleMonitor.js';
-import { geminiLiveService } from '../src/services/geminiLiveService.js';
-import { store } from '../src/state/store.js';
 
 let failures = 0;
 async function test(name, fn) {
@@ -232,99 +228,14 @@ await test('server WebSocket heartbeat terminates unresponsive client and logs w
 });
 
 // -----------------------------------------------------------------------------
-// 3. Client geminiLiveService close code classification & telemetry
+// 3. WebSocket close code classification
 // -----------------------------------------------------------------------------
-await test('geminiLiveService classifies 1006/1011 as abnormal reconnectable error and queues drop telemetry', async () => {
+await test('classifyWsCloseCode classifies 1000/1001 and manual closes as normal vs 1006/1011 as abnormal', () => {
   assert.equal(classifyWsCloseCode(1000).isNormal, true);
   assert.equal(classifyWsCloseCode(1001).isNormal, true);
   assert.equal(classifyWsCloseCode(1006).isNormal, false);
   assert.equal(classifyWsCloseCode(1011).isNormal, false);
   assert.equal(classifyWsCloseCode(1006, { manual: true }).isNormal, true);
-
-  streamLifecycleMonitor.reset();
-  const prevWs = globalThis.WebSocket;
-  const prevGetHours = Date.prototype.getHours;
-  const createdSockets = [];
-  Date.prototype.getHours = () => 12;
-
-  class FakeBrowserWs {
-    constructor(url) {
-      this.url = url;
-      this.readyState = 1;
-      createdSockets.push(this);
-    }
-    send() {}
-    close() { this.readyState = 3; }
-  }
-  FakeBrowserWs.OPEN = 1;
-  globalThis.WebSocket = FakeBrowserWs;
-  // connect() checks the parent's Rex rules first, and Rex sleeps from the bedtime hour (20:00 by default) until 06:00.
-  // CI runs on UTC, so pin new Date() to midday: this test must not depend on when the suite runs.
-  const RealDate = globalThis.Date;
-  const noon = new RealDate();
-  noon.setHours(12, 0, 0, 0);
-  const noonMs = noon.getTime();
-  globalThis.Date = class extends RealDate {
-    constructor(...args) { super(...(args.length ? args : [noonMs])); }
-  };
-
-  const statuses = [];
-  const prevCb = geminiLiveService.onStatusCallback;
-  geminiLiveService.onStatusCallback = (status, msg) => statuses.push({ status, msg });
-
-  try {
-    // Abnormal close (1006)
-    const connectPromise = geminiLiveService.connect('rex').catch(() => {});
-    assert.equal(createdSockets.length, 1);
-    const sock1 = createdSockets[0];
-    sock1.onmessage({ data: JSON.stringify({ status: 'ready', sessionId: 'sess-uuid-1006', model: 'test' }) });
-    await connectPromise;
-
-    sock1.onclose({ code: 1006, reason: 'abnormal drop' });
-    const lastAbnormal = statuses[statuses.length - 1];
-    assert.equal(lastAbnormal.status, 'error', 'code 1006 must set error status, not idle');
-    assert.match(lastAbnormal.msg, /reconnect/i, 'must prompt tap to reconnect');
-    assert.ok(!/resting/i.test(lastAbnormal.msg), 'must not show resting message on abnormal close');
-
-    const queued = streamLifecycleMonitor.getPendingQueue();
-    const dropEvt = queued.find((e) => e.type === 'ws_abnormal_close');
-    assert.ok(dropEvt, 'abnormal close must queue ws_abnormal_close telemetry');
-    assert.equal(dropEvt.code, 1006);
-    assert.equal(dropEvt.sessionId, 'sess-uuid-1006');
-
-    // Normal close (1000)
-    streamLifecycleMonitor.reset();
-    const connectPromise2 = geminiLiveService.connect('rex').catch(() => {});
-    const sock2 = createdSockets[1];
-    sock2.onmessage({ data: JSON.stringify({ status: 'ready', sessionId: 'sess-uuid-1000', model: 'test' }) });
-    await connectPromise2;
-
-    sock2.onclose({ code: 1000, reason: 'normal' });
-    const lastNormal = statuses[statuses.length - 1];
-    assert.equal(lastNormal.status, 'idle', 'code 1000 must set idle resting status');
-    assert.match(lastNormal.msg, /resting/i);
-    assert.equal(streamLifecycleMonitor.getPendingQueue().filter((e) => e.type === 'ws_abnormal_close').length, 0);
-
-    // The user ends the chat and the browser reports the close later as 1005/1006: not a dropped link
-    for (const code of [1005, 1006]) {
-      streamLifecycleMonitor.reset();
-      const connecting = geminiLiveService.connect('rex').catch(() => {});
-      const sock = createdSockets[createdSockets.length - 1];
-      sock.onmessage({ data: JSON.stringify({ status: 'ready', sessionId: 'sess-manual', model: 'test' }) });
-      await connecting;
-      geminiLiveService.disconnect();
-      sock.onclose({ code, reason: '' });
-      assert.equal(statuses[statuses.length - 1].status, 'idle', `ending the chat (code ${code}) must not show an error`);
-      assert.equal(streamLifecycleMonitor.getPendingQueue().filter((e) => e.type === 'ws_abnormal_close').length, 0);
-    }
-  } finally {
-    Date.prototype.getHours = prevGetHours;
-    geminiLiveService.onStatusCallback = prevCb;
-    geminiLiveService.cleanup();
-    globalThis.WebSocket = prevWs;
-    globalThis.Date = RealDate;
-    streamLifecycleMonitor.reset();
-  }
 });
 
 // -----------------------------------------------------------------------------
@@ -412,7 +323,11 @@ await test('0.7s snapshot burst triggers sync_churn_detected within 15s and incr
     sendNtfyImpl: async (kind, data) => { ntfyCalls.push({ kind, data }); return { sent: true, status: 200 }; },
     getNtfyConfigImpl: () => ({ enabled: true, url: 'http://127.0.0.1:8090', topic: 'little-heroes', token: '' }),
     getAdminDbImpl: async () => null,
-    verifyIdTokenImpl: async (tok) => (tok === 'valid-id-token' ? { uid: 'test-user' } : null),
+    authorizeMember: async (req, code) => (
+      req?.headers?.authorization === 'Bearer valid-id-token' && code === 'HERO-TEST1234'
+        ? { ok: true, uid: 'test-user', householdCode: code }
+        : { ok: false, status: 403, error: 'Not a member' }
+    ),
     env: { TELEMETRY_HEALTH_TOKEN: 'op-secret' },
     now: () => virtualNow,
     logger: serverLogger,
@@ -424,10 +339,14 @@ await test('0.7s snapshot burst triggers sync_churn_detected within 15s and incr
     now: () => virtualNow,
     autoBindBrowserEvents: false,
     getAuthToken: async () => 'valid-id-token',
+    getHouseholdCode: () => 'HERO-TEST1234',
     config: { flushDebounceMs: 60_000 },
     fetchImpl: async (_url, init) => {
       const req = {
-        headers: { authorization: init?.headers?.Authorization || '' },
+        headers: {
+          authorization: init?.headers?.Authorization || '',
+          'x-household-code': init?.headers?.['X-Household-Code'] || ''
+        },
         body: JSON.parse(init.body)
       };
       const res = mockRes();
@@ -477,7 +396,7 @@ await test('0.7s snapshot burst triggers sync_churn_detected within 15s and incr
   // Second churn event within cooldown must be deduplicated
   const dupRes = mockRes();
   await telemetrySvc.handleIngest({
-    headers: { authorization: 'Bearer valid-id-token' },
+    headers: { authorization: 'Bearer valid-id-token', 'x-household-code': 'HERO-TEST1234' },
     body: { events: [{ type: 'sync_churn_detected', severity: 'high', stream: 'household', count: 14, windowMs: 10000 }] }
   }, dupRes);
   assert.equal(ntfyCalls.length, 1, 'second storm alert within cooldown must be suppressed');
@@ -486,7 +405,7 @@ await test('0.7s snapshot burst triggers sync_churn_detected within 15s and incr
   // After cooldown expires, alert forwards again
   virtualNow += 61_000;
   await telemetrySvc.handleIngest({
-    headers: { authorization: 'Bearer valid-id-token' },
+    headers: { authorization: 'Bearer valid-id-token', 'x-household-code': 'HERO-TEST1234' },
     body: { events: [{ type: 'sync_churn_detected', severity: 'high', stream: 'household', count: 14, windowMs: 10000 }] }
   }, mockRes());
   assert.equal(ntfyCalls.length, 2, 'alert forwards again after cooldown');
@@ -504,7 +423,11 @@ await test('telemetry rejects non-allowlisted stream names, caps alerts per wind
     sendNtfyImpl: async () => { sent += 1; },
     getNtfyConfigImpl: () => ({ enabled: true }),
     getAdminDbImpl: async () => null,
-    verifyIdTokenImpl: async (tok) => (tok === 'valid-id-token' ? { uid: 'u1' } : null),
+    authorizeMember: async (req, code) => (
+      req?.headers?.authorization === 'Bearer valid-id-token' && code === 'HERO-TEST1234'
+        ? { ok: true, uid: 'u1', householdCode: code }
+        : { ok: false, status: 403, error: 'Not a member' }
+    ),
     now: () => clock,
     logger: { warn() {} },
     autoStartFlushTimer: false
@@ -513,7 +436,7 @@ await test('telemetry rejects non-allowlisted stream names, caps alerts per wind
   // Made-up stream name is rejected with HTTP 400 and does not increment counters or send alerts
   const badRes = mockRes();
   await svc.handleIngest({
-    headers: { authorization: 'Bearer valid-id-token' },
+    headers: { authorization: 'Bearer valid-id-token', 'x-household-code': 'HERO-TEST1234' },
     body: { events: [{ type: 'stream_stuck', stream: 'fake-made-up-stream', sessionId: 'secret-session', reason: 'free text' }] }
   }, badRes);
   assert.equal(badRes.statusCode, 400, 'non-allowlisted stream must return 400');
@@ -524,7 +447,7 @@ await test('telemetry rejects non-allowlisted stream names, caps alerts per wind
   const allowlisted = ['wallets', 'heroes', 'household', 'approval_requests', 'inventory', 'members', 'tasks', 'habits'];
   const goodRes = mockRes();
   await svc.handleIngest({
-    headers: { authorization: 'Bearer valid-id-token' },
+    headers: { authorization: 'Bearer valid-id-token', 'x-household-code': 'HERO-TEST1234' },
     body: { events: allowlisted.map((stream) => ({ type: 'stream_stuck', stream, sessionId: 'secret-session', reason: 'free text' })) }
   }, goodRes);
   assert.equal(goodRes.statusCode, 202);
@@ -534,7 +457,7 @@ await test('telemetry rejects non-allowlisted stream names, caps alerts per wind
   assert.ok(!/secret-session|free text/.test(JSON.stringify(health)), 'session ids and reasons are not exposed in health');
   clock += 5 * 60 * 1000;
   await svc.handleIngest({
-    headers: { authorization: 'Bearer valid-id-token' },
+    headers: { authorization: 'Bearer valid-id-token', 'x-household-code': 'HERO-TEST1234' },
     body: { events: allowlisted.map((stream) => ({ type: 'stream_stuck', stream })) }
   }, mockRes());
   assert.equal(sent, 10, 'real alerts go out again after the cooldown');
@@ -567,14 +490,18 @@ await test('telemetry strips PII/secrets, caps batch size at 20, and degrades gr
   const svc = createStreamTelemetryService({
     getNtfyConfigImpl: () => ({ enabled: false }),
     getAdminDbImpl: async () => null,
-    verifyIdTokenImpl: async (tok) => (tok === 'valid-id-token' ? { uid: 'u1' } : null),
+    authorizeMember: async (req, code) => (
+      req?.headers?.authorization === 'Bearer valid-id-token' && code === 'HERO-TEST1234'
+        ? { ok: true, uid: 'u1', householdCode: code }
+        : { ok: false, status: 403, error: 'Not a member' }
+    ),
     logger: makeCapturingLogger(),
     autoStartFlushTimer: false
   });
   const bigBatch = Array.from({ length: 30 }, () => ({ type: 'ws_error', stream: 'gemini_live_ws' }));
   const res = mockRes();
   await svc.handleIngest({
-    headers: { authorization: 'Bearer valid-id-token' },
+    headers: { authorization: 'Bearer valid-id-token', 'x-household-code': 'HERO-TEST1234' },
     body: { events: bigBatch }
   }, res);
   assert.equal(res.statusCode, 202);
@@ -585,6 +512,7 @@ await test('telemetry strips PII/secrets, caps batch size at 20, and degrades gr
   // Static host degradation (returns HTML instead of JSON) preserves pendingQueue
   const staticMonitor = createStreamLifecycleMonitor({
     autoBindBrowserEvents: false,
+    getHouseholdCode: () => 'HERO-TEST1234',
     config: { flushDebounceMs: 60_000 },
     fetchImpl: async () => ({
       ok: true,

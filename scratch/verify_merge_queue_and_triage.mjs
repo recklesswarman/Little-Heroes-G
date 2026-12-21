@@ -92,12 +92,41 @@ execFileSync(process.execPath, [path.join(repoRoot, 'scripts/verify-workflow-act
 // 4. Verify pr-freshness.yml triggers, strict permissions, and pr-preview non-interference
 {
   const freshnessYml = readRepoFile('.github/workflows/pr-freshness.yml');
-  assert.match(freshnessYml, /push:\s*\n\s*branches:\s*\["main"\]/, 'pr-freshness.yml must run on push to main');
-  assert.match(freshnessYml, /schedule:\s*\n\s*-\s*cron:/, 'pr-freshness.yml must run on a daily schedule');
-  assert.match(freshnessYml, /contents:\s*read/, 'pr-freshness.yml must use read-only contents permission');
-  assert.match(freshnessYml, /pull-requests:\s*write/, 'pr-freshness.yml must use pull-requests: write');
-  assert.doesNotMatch(freshnessYml, /contents:\s*write/, 'pr-freshness.yml must never request contents: write');
-  assert.doesNotMatch(freshnessYml, /git\s+push/, 'pr-freshness.yml must never push commits');
+  const freshnessNoComments = freshnessYml
+    .split(/\r?\n/)
+    .map((line) => line.replace(/#.*$/, ''))
+    .join('\n');
+  assert.match(freshnessNoComments, /push:\s*\n\s*branches:\s*\["main"\]/, 'pr-freshness.yml must run on push to main');
+  assert.match(freshnessNoComments, /schedule:\s*\n\s*-\s*cron:/, 'pr-freshness.yml must run on a daily schedule');
+  assert.match(
+    freshnessNoComments,
+    /pull_request:\s*\n\s*branches:\s*\["main"\]/,
+    'pr-freshness.yml must trigger on pull_request targeting main'
+  );
+  assert.doesNotMatch(
+    freshnessNoComments,
+    /\bpull_request_target\b/,
+    'pr-freshness.yml must not use pull_request_target'
+  );
+  assert.match(
+    freshnessNoComments,
+    /github\.event_name\s*==\s*'pull_request'/,
+    'pr-freshness.yml concurrency group must key per-PR runs on pull_request'
+  );
+  assert.match(
+    freshnessNoComments,
+    /if:\s*github\.event_name\s*!=\s*'pull_request'\s*\|\|\s*\(github\.event\.pull_request\.head\.repo\.full_name\s*==\s*github\.repository\s*&&\s*github\.actor\s*!=\s*'dependabot\[bot\]'\)/,
+    'pr-freshness.yml must gate pull_request runs to same-repository, non-Dependabot PRs while allowing non-PR sweeps'
+  );
+  assert.match(
+    freshnessNoComments,
+    /actions\/checkout@[\s\S]*?with:\s*\n\s*ref:\s*main\b/,
+    'pr-freshness.yml must pin actions/checkout to ref: main'
+  );
+  assert.match(freshnessNoComments, /contents:\s*read/, 'pr-freshness.yml must use read-only contents permission');
+  assert.match(freshnessNoComments, /pull-requests:\s*write/, 'pr-freshness.yml must use pull-requests: write');
+  assert.doesNotMatch(freshnessNoComments, /contents:\s*write/, 'pr-freshness.yml must never request contents: write');
+  assert.doesNotMatch(freshnessNoComments, /git\s+push/, 'pr-freshness.yml must never push commits');
 
   const prPreviewYml = readRepoFile('.github/workflows/pr-preview.yml');
   const prPreviewHead = prPreviewYml.slice(0, prPreviewYml.indexOf('\njobs:'));

@@ -17,6 +17,7 @@
 import { serverApiUrl, tracedFetch } from './serverApi.js';
 import { DOMAIN_SUBCOLLECTIONS } from '../../shared/domainSync.js';
 import { ignoreExpectedError } from './telemetryService.js';
+import { usableHouseholdCode } from '../utils/householdHeuristics.js';
 
 export const WATCHED_CHURN_STREAMS = Object.freeze([
   'wallets',
@@ -137,6 +138,7 @@ export function createStreamLifecycleMonitor({
   fetchImpl = (...args) => (typeof globalThis.fetch === 'function' ? globalThis.fetch(...args) : Promise.reject(new Error('fetch unavailable'))),
   endpointUrl = () => serverApiUrl('/api/telemetry/streams'),
   getAuthToken = null,
+  getHouseholdCode = null,
   config = {},
   autoBindBrowserEvents = true
 } = {}) {
@@ -151,12 +153,27 @@ export function createStreamLifecycleMonitor({
   let backendUnavailableUntil = 0;
   let consecutiveFlushFailures = 0;
   let authTokenProvider = typeof getAuthToken === 'function' ? getAuthToken : null;
+  let householdCodeProvider = typeof getHouseholdCode === 'function' ? getHouseholdCode : null;
   let browserEventsBound = false;
   let onlineListener = null;
   let visibilityListener = null;
 
   function setAuthTokenProvider(provider) {
     authTokenProvider = typeof provider === 'function' ? provider : null;
+  }
+
+  function setHouseholdCodeProvider(provider) {
+    householdCodeProvider = typeof provider === 'function' ? provider : null;
+  }
+
+  function resolveHouseholdCode() {
+    if (typeof householdCodeProvider !== 'function') return '';
+    try {
+      return usableHouseholdCode(householdCodeProvider());
+    } catch (err) {
+      ignoreExpectedError('stream_telemetry_household_code_unavailable', err);
+      return '';
+    }
   }
 
   function recordDiagnostic(event) {
@@ -181,6 +198,7 @@ export function createStreamLifecycleMonitor({
 
   function scheduleFlush(delayOverrideMs) {
     if (flushTimer || pendingQueue.length === 0) return;
+    if (!resolveHouseholdCode()) return;
     const currentNow = now();
     const waitUntilReady = Math.max(0, backendUnavailableUntil - currentNow);
     const delayMs = typeof delayOverrideMs === 'number' && delayOverrideMs >= 0
@@ -272,6 +290,10 @@ export function createStreamLifecycleMonitor({
     if (flushing || pendingQueue.length === 0) {
       return { sent: 0, degraded: false };
     }
+    const householdCode = resolveHouseholdCode();
+    if (!householdCode) {
+      return { sent: 0, degraded: false, skipped: 'no_household', queued: pendingQueue.length };
+    }
     const currentNow = now();
     if (currentNow < backendUnavailableUntil) {
       scheduleFlush(backendUnavailableUntil - currentNow);
@@ -283,7 +305,10 @@ export function createStreamLifecycleMonitor({
     const batch = pendingQueue.slice(0, cfg.maxBatchSize);
     try {
       const url = typeof endpointUrl === 'function' ? endpointUrl() : String(endpointUrl);
-      const headers = { 'Content-Type': 'application/json' };
+      const headers = {
+        'Content-Type': 'application/json',
+        'X-Household-Code': householdCode
+      };
       const authHeader = await resolveAuthHeader();
       if (authHeader) {
         headers.Authorization = authHeader;
@@ -658,6 +683,7 @@ export function createStreamLifecycleMonitor({
     recordWsEvent,
     recordQuotaDelta,
     setAuthTokenProvider,
+    setHouseholdCodeProvider,
     flushTelemetry,
     recoverDegradedStreams,
     getDiagnostics,
