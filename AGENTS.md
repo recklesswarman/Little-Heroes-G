@@ -70,7 +70,7 @@ npm ci
 npm run lint
 npm run build
 ```
-`npm run lint` runs `node --check src/main.js` and `node scripts/check_silent_catches.mjs`, which fails on empty `catch` blocks (comment-only included), `.catch(() => {})`, and `ignoreExpectedError(...)` calls without a specific string-literal reason anywhere in `src/services/`. Report real failures with `reportError(err, { service, op })` and mark benign browser fallbacks with `ignoreExpectedError('why this failure is expected', err)` (both from `src/services/telemetryService.js`; reports go only to this app's own `POST /api/telemetry/errors`, which logs an allowlisted, free-text-free record defined in `src/utils/telemetrySchema.js`).
+`npm run lint` runs `node --check src/main.js` and `node scripts/check_silent_catches.mjs`, which fails on empty `catch` blocks (comment-only included), `.catch(() => {})`, and `ignoreExpectedError(...)` calls without a specific string-literal reason across `src/`, `server/`, `server.js`, `cloudflare-worker/`, `functions-ledger/src/`, and `functions/src/`. Report real failures with `reportError(err, { service, op })` (client), `logger.warn(...)` (server), or `logEvent('warn', ...)` (worker), and mark benign expected fallbacks with `ignoreExpectedError('why this failure is expected', err)`.
 
 ### 3. Firebase Functions (`functions`)
 ```bash
@@ -130,7 +130,7 @@ Pull requests targeting `main` run the `agy-service` job in `.github/workflows/c
 
 5. **Run Python unit tests** (each file in a separate Python process for clean module isolation):
    ```bash
-   (cd little-heroes-agy-service && python -m unittest -v test_health_and_errors.py && python -m unittest -v test_trace_middleware.py && python -m unittest -v tests/test_persistence_offloading.py && python -m unittest -v tests/test_auth_and_security.py && pytest -v tests/test_main.py)
+   (cd little-heroes-agy-service && python -m unittest -v test_health_and_errors.py && python -m unittest -v test_trace_middleware.py && python -m unittest -v tests/test_persistence_offloading.py && python -m unittest -v tests/test_auth_and_security.py && python -m unittest -v tests/test_telemetry.py && pytest -v tests/test_main.py)
    ```
 
 6. **Build the Docker image** (validates `little-heroes-agy-service/Dockerfile` without pushing):

@@ -42,6 +42,7 @@ export function measurePerformance(name, startMark, endMark) {
     }
   } catch {
     // Missing startMark or unsupported browser API: fall through to null.
+    return null;
   }
   return null;
 }
