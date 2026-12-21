@@ -21,6 +21,7 @@
 import './setup_mock_env.js';
 import assert from 'node:assert/strict';
 import express from 'express';
+import { rateLimit } from 'express-rate-limit';
 import http from 'node:http';
 import {
   createStreamTelemetryService,
@@ -647,8 +648,16 @@ await test('Express POST /api/telemetry/streams rejects unassociated anonymous c
 
   const app = express();
   app.use(express.json());
-  app.post('/api/telemetry/streams', svc.handleIngest);
-  app.get('/api/health/streams', svc.handleHealth);
+  // Rate-limited like server.js (streamTelemetryLimiter).
+  const limiter = rateLimit({
+    windowMs: 60 * 1000,
+    limit: 30,
+    standardHeaders: true,
+    legacyHeaders: false,
+    validate: { xForwardedForHeader: false }
+  });
+  app.post('/api/telemetry/streams', limiter, svc.handleIngest);
+  app.get('/api/health/streams', limiter, svc.handleHealth);
 
   const server = http.createServer(app);
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
