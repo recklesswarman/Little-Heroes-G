@@ -12,7 +12,7 @@ import * as logger from "firebase-functions/logger";
 import { GoogleGenAI, Type } from "@google/genai";
 import { getApps, initializeApp } from "firebase-admin/app";
 import { FieldValue, Firestore, Timestamp, getFirestore } from "firebase-admin/firestore";
-import { logError, logSecurityEvent, logWarn } from "./logging";
+import { logError, logInfo, logSecurityEvent, logWarn, runCallableWithTrace } from "./logging";
 import { logGeminiUsage, startGeminiTimer } from "./storyEngine/geminiUsage";
 import { guardCompanionReply } from "./storyEngine/companionGuard";
 import { buildFallbackMicroQuests, isToddlerProfile } from "./fallbackMicroQuests";
@@ -448,7 +448,8 @@ export async function moderateSubmission(
       latencyMs: elapsed(),
       outcome: res.text ? "ok" : "empty_response",
       fallbackUsed: !res.text,
-      extra: { hasPhoto: Boolean(photo) }
+      extra: { hasPhoto: Boolean(photo) },
+      logFn: (payload) => (payload.severity === "WARNING" ? logWarn : logInfo)("gemini_usage", "Gemini API usage", payload)
     });
 
     if (res.text) {
@@ -556,7 +557,8 @@ export async function evaluateHabitProof(
       latencyMs: elapsed(),
       outcome: res.text ? "ok" : "empty_response",
       fallbackUsed: !res.text,
-      extra: { hasPhoto: Boolean(photo) }
+      extra: { hasPhoto: Boolean(photo) },
+      logFn: (payload) => (payload.severity === "WARNING" ? logWarn : logInfo)("gemini_usage", "Gemini API usage", payload)
     });
 
     if (res.text) {
@@ -646,7 +648,8 @@ export async function calculateRewardsAndProgression(
       latencyMs: elapsed(),
       outcome: res.text ? "ok" : "empty_response",
       fallbackUsed: !res.text,
-      extra: { petId }
+      extra: { petId },
+      logFn: (payload) => (payload.severity === "WARNING" ? logWarn : logInfo)("gemini_usage", "Gemini API usage", payload)
     });
 
     if (res.text) {
@@ -1194,10 +1197,10 @@ export async function handleVerifyChoreSubmission(
 
 export const verifyChoreSubmission = onCall(
   { secrets: ["GEMINI_API_KEY"], cors: true },
-  async (request) => {
+  async (request) => runCallableWithTrace(request, async (_traceCtx, cleanData) => {
     const db = getFirestore();
-    return handleVerifyChoreSubmission(db, request.auth as SubagentAuthContext | undefined, request.data);
-  }
+    return handleVerifyChoreSubmission(db, request.auth as SubagentAuthContext | undefined, cleanData);
+  })
 );
 
 // -------------------------------------------------------------------------
@@ -1296,10 +1299,10 @@ async function releaseMicroQuestReservation(
 
 export const generateDailyMicroQuests = onCall(
   { secrets: ["GEMINI_API_KEY"], cors: true },
-  async (request) => {
+  async (request) => runCallableWithTrace(request, async (_traceCtx, cleanData) => {
     const db = getFirestore();
-    return handleGenerateDailyMicroQuests(db, request.auth as SubagentAuthContext | undefined, request.data);
-  }
+    return handleGenerateDailyMicroQuests(db, request.auth as SubagentAuthContext | undefined, cleanData);
+  })
 );
 
 export async function handleGenerateDailyMicroQuests(
@@ -1426,7 +1429,8 @@ Tailor the tasks to be fun, actionable, and age-appropriate for the "${timePhase
       latencyMs: elapsed(),
       outcome: result.text ? "ok" : "empty_response",
       fallbackUsed: !result.text,
-      extra: { ageTier: isToddler ? "toddler" : "kid" }
+      extra: { ageTier: isToddler ? "toddler" : "kid" },
+      logFn: (payload) => (payload.severity === "WARNING" ? logWarn : logInfo)("gemini_usage", "Gemini API usage", payload)
     });
 
     let quests: Record<string, unknown>[] = [];
@@ -1443,7 +1447,6 @@ Tailor the tasks to be fun, actionable, and age-appropriate for the "${timePhase
         petId: pet
       });
     }
-
     return {
       success: true,
       source: "cloud",

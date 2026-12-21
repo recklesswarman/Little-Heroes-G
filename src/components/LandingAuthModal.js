@@ -27,6 +27,7 @@ import {
 import { safeImageUrl } from '../utils/safeImageUrl.js';
 import { getInstallPromptState, promptPwaInstall, subscribeInstallPrompt } from '../pwa/installPrompt.js';
 import { usableHouseholdCode } from '../utils/householdHeuristics.js';
+import { ignoreExpectedError } from '../services/telemetryService.js';
 import { renderFormField, setFieldError } from '../utils/formFieldHelpers.js';
 
 const AVATAR_BTN_BASE_CLASS = 'landing-avatar-btn relative rounded-2xl p-1 border-3 transition-all active:scale-95 min-h-[54px] flex items-center justify-center cursor-pointer';
@@ -1437,8 +1438,8 @@ async function copyTextToClipboard(text) {
     try {
       await navigator.clipboard.writeText(text);
       return true;
-    } catch {
-      // Fallback below
+    } catch (err) {
+      ignoreExpectedError('clipboard writeText failed; falling back to execCommand copy', err);
     }
   }
   try {

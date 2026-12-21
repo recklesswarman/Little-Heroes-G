@@ -175,8 +175,8 @@ export function sanitizeStreamTelemetryEvent(raw, nowMs = Date.now()) {
   const phase = cleanShortString(raw.phase, 24);
   if (phase) out.phase = phase;
 
-  const code = cleanNumber(raw.code);
-  if (code !== undefined) out.code = code;
+  const closeCode = cleanNumber(raw.closeCode ?? raw.code);
+  if (closeCode !== undefined) out.closeCode = closeCode;
 
   const count = cleanNumber(raw.count);
   if (count !== undefined) out.count = count;
@@ -327,7 +327,11 @@ export function createStreamTelemetryService({
   function ensureFlushTimer() {
     if (!autoStartFlushTimer || flushTimer || flushIntervalMs <= 0) return;
     flushTimer = setInterval(() => {
-      flush().catch(() => {});
+      flush().catch((err) => {
+        logWarn('stream_telemetry_flush_failed', {
+          error: String(err?.message || err).slice(0, 300)
+        });
+      });
     }, flushIntervalMs);
     if (typeof flushTimer?.unref === 'function') {
       flushTimer.unref();

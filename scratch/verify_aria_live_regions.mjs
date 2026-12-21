@@ -71,6 +71,11 @@ function check(name, fn) {
   passed++;
   console.log(`  ✅ ${name}`);
 }
+async function checkAsync(name, fn) {
+  await fn();
+  passed++;
+  console.log(`  ✅ ${name}`);
+}
 
 console.log('🧪 Running Shared Persistent Live-Region Announcer Verification Suite...\n');
 
@@ -163,7 +168,7 @@ check('initLiveRegions and announceStatus are safe when document is undefined', 
 });
 
 // 4. HouseholdLinkModal clipboard copy announcement
-check('HouseholdLinkModal #household-copy-btn keeps text swap and announces Household code copied', () => {
+await checkAsync('HouseholdLinkModal #household-copy-btn keeps text swap and announces Household code copied', async () => {
   const { polite } = initLiveRegions();
   polite.textContent = '';
   const app = document.getElementById('app');
@@ -173,15 +178,28 @@ check('HouseholdLinkModal #household-copy-btn keeps text swap and announces Hous
   app.innerHTML = renderHouseholdLinkModal();
   attachHouseholdLinkModalListeners();
 
-  const copyBtn = document.getElementById('household-copy-btn');
-  assert.ok(copyBtn, 'Expected #household-copy-btn to render');
-  copyBtn.click();
-  assert.equal(copyBtn.textContent, 'Copied!');
-  flushRaf();
-  assert.equal(polite.textContent, 'Household code copied');
-
-  setHouseholdLinkModalState({ isOpen: false });
-  store.lockParentSession();
+  const prevNavDesc = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  Object.defineProperty(globalThis, 'navigator', {
+    configurable: true,
+    writable: true,
+    value: {
+      ...(globalThis.navigator || {}),
+      clipboard: { writeText: () => Promise.resolve() }
+    }
+  });
+  try {
+    const copyBtn = document.getElementById('household-copy-btn');
+    assert.ok(copyBtn, 'Expected #household-copy-btn to render');
+    copyBtn.click();
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(copyBtn.textContent, 'Copied!');
+    flushRaf();
+    assert.equal(polite.textContent, 'Household code copied');
+  } finally {
+    if (prevNavDesc) Object.defineProperty(globalThis, 'navigator', prevNavDesc);
+    setHouseholdLinkModalState({ isOpen: false });
+    store.lockParentSession();
+  }
 });
 
 // 5. LetterSoundsView phonics card announcement + role="status" aria-live="off"

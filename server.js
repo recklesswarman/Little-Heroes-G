@@ -20,7 +20,7 @@ import { mountPhet } from './server/phetService.js';
 import { createStoryAudioService } from './server/storyAudioService.js';
 import { handleVoiceSttRequest, handleVoiceTtsRequest, handleVoiceStatusRequest, MAX_AUDIO_BYTES } from './server/voiceLabService.js';
 import { createReadinessHandler, createErrorMiddleware, registerProcessHandlers } from './server/serverHealth.js';
-import { logger, traceMiddleware } from './server/logger.js';
+import { logger, ignoreExpectedError, traceMiddleware } from './server/logger.js';
 
 const lazyModule = (modulePath) => {
   let promise = null;
@@ -86,7 +86,14 @@ const streamTelemetryService = {
         mod.streamTelemetryService.stop();
         return mod.streamTelemetryService.flush();
       })
-      .catch(() => {});
+      .catch((err) => {
+        logger.warn('Stream telemetry shutdown flush failed', {
+          event: 'stream_telemetry_shutdown_flush_failed',
+          service: 'server',
+          op: 'streamTelemetryStop',
+          error: err
+        });
+      });
   }
 };
 
@@ -194,10 +201,15 @@ app.use('/api/rex', rexLimiter, createRexRelay());
 
 app.use(express.json({ limit: '2mb' }));
 
-// Health check endpoint for Cloud Run / App Hosting (fast liveness probe)
-app.get('/healthz', (req, res) => {
-  res.status(200).send('OK');
-});
+// Fast liveness probe. Cloud Run (and so App Hosting) answers /healthz itself with
+// a 404 before the request reaches this app, so external checks of the hosted site
+// use /api/health/live; /healthz stays for the Pi and local runs.
+const sendLivenessOk = (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  res.status(200).type('text/plain').send('OK');
+};
+app.get('/healthz', sendLivenessOk);
+app.get('/api/health/live', sendLivenessOk);
 
 // Readiness probe verifying critical dependencies and non-critical integrations
 app.get('/readyz', createReadinessHandler({ netGuardService }));
@@ -413,7 +425,7 @@ server.on('upgrade', (request, socket, head) => {
     .then((mod) => mod.handleGeminiLiveUpgrade(request, socket, head))
     .catch((err) => {
       logger.warn('Gemini Live upgrade error', { event: 'gemini_live_upgrade_error', error: String(err?.message || err).slice(0, 300) });
-      try { socket.destroy(); } catch {}
+      try { socket.destroy(); } catch (destroyErr) { ignoreExpectedError('upgrade socket may already be destroyed', destroyErr); }
     });
 });
 

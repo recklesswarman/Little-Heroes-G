@@ -8,7 +8,7 @@ import {
   CHAT_SAFETY_SETTINGS, TECHNICAL_REASONS, cleanTopics, describeReplyShape, companionSafetyRule, guardChildMessage, guardCompanionReply, safeCompanionLine,
 } from "./storyEngine/companionGuard";
 import { resolvePetPersona } from "./petPersonas";
-import { errorSummary, extractRequestIdFromHeaders, logInfo, logSecurityEvent, logWarn } from "./logging";
+import { errorSummary, extractRequestIdFromHeaders, logInfo, logSecurityEvent, logWarn, runCallableWithTrace } from "./logging";
 import { logGeminiUsage, startGeminiTimer } from "./storyEngine/geminiUsage";
 import { sanitizeFocusHabits, sanitizeInterests } from "./heroPersonalization";
 import { normalizeHouseholdCode, validateHeroId } from "./heroValidators";
@@ -548,6 +548,9 @@ You are ${pet.name}, a ${pet.personality} talking to ${childName} (ages 5–8).
 
 export const chatWithPet = onCall(
   { secrets: ["GEMINI_API_KEY"], cors: true },
-  async (request) => handleChatWithPet(request)
+  async (request) => runCallableWithTrace(request, (_traceCtx, cleanData) => handleChatWithPet({
+    ...request,
+    data: cleanData,
+  }))
 );
 

@@ -441,6 +441,7 @@ await test('read/write quota deltas aggregate per UTC day and emit one deduplica
   const sampleNtfy = buildNtfyRequest('firestore_quota_warning', { title: '70% of daily writes (14000/20000, 2026-12-12)', kidName: 'HERO-SECRET' }, { url: 'http://pi:8090', topic: 'little-heroes', opsTopic: 'little-heroes-ops' });
   const serverSampleNtfy = serverBuildNtfyRequest('firestore_quota_warning', { title: '70% of daily writes (14000/20000, 2026-12-12)', kidName: 'HERO-SECRET' }, { url: 'http://pi:8090', topic: 'little-heroes', opsTopic: 'little-heroes-ops' });
   assert.deepEqual(serverSampleNtfy, sampleNtfy);
+  assert.equal(sampleNtfy.url, 'http://pi:8090/little-heroes-ops', 'quota warning must route to ops topic');
   assert.ok(!sampleNtfy.init.body.includes('HERO-SECRET'), 'quota warning must never include household codes or names');
 
   const { db, FieldValue } = createFakeFirestore();

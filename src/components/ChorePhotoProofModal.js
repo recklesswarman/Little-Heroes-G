@@ -1,6 +1,7 @@
 import { store } from '../state/store.js';
 import { Sound } from '../audio/sfx.js';
 import { aiVisionChoreService } from '../services/aiVisionChoreService.js';
+import { ignoreExpectedError } from '../services/telemetryService.js';
 import { safeConfetti as confetti } from '../utils/safeConfetti.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
@@ -303,7 +304,7 @@ class ChorePhotoProofModal {
     if (!this.isOpen || token !== this.openToken) {
       if (stream && typeof stream.getTracks === 'function') {
         stream.getTracks().forEach((track) => {
-          try { track.stop(); } catch {}
+          try { track.stop(); } catch (err) { ignoreExpectedError('camera MediaStreamTrack already stopped', err); }
         });
       }
       return;
@@ -312,7 +313,7 @@ class ChorePhotoProofModal {
     if (stream) {
       // Two quick startCamera() calls can both resolve: stop the older stream so the camera never stays on.
       if (this.stream && this.stream !== stream && typeof this.stream.getTracks === 'function') {
-        this.stream.getTracks().forEach((track) => { try { track.stop(); } catch {} });
+        this.stream.getTracks().forEach((track) => { try { track.stop(); } catch (err) { ignoreExpectedError('previous camera MediaStreamTrack already stopped', err); } });
       }
       this.stream = stream;
       this.hasActiveStream = true;
@@ -323,8 +324,12 @@ class ChorePhotoProofModal {
       if (typeof video.play === 'function') {
         try {
           const playRes = video.play();
-          if (playRes && typeof playRes.catch === 'function') playRes.catch(() => {});
-        } catch {}
+          if (playRes && typeof playRes.catch === 'function') {
+            playRes.catch((err) => ignoreExpectedError('camera preview autoplay blocked or element detached', err));
+          }
+        } catch (err) {
+          ignoreExpectedError('camera preview play threw synchronously', err);
+        }
       }
 
       const streamContainer = document.getElementById('chore-stream-container');
@@ -347,7 +352,7 @@ class ChorePhotoProofModal {
   stopCamera() {
     if (this.stream && typeof this.stream.getTracks === 'function') {
       this.stream.getTracks().forEach((track) => {
-        try { track.stop(); } catch {}
+        try { track.stop(); } catch (err) { ignoreExpectedError('camera MediaStreamTrack already stopped on cleanup', err); }
       });
     }
     this.stream = null;

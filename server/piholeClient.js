@@ -10,6 +10,8 @@
 //                       all this needs.
 import { readFile } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
+import { ignoreExpectedError } from './logger.js';
+import { tracedFetch } from './tracedFetch.js';
 
 const TIMEOUT_MS = 8000;
 
@@ -32,8 +34,8 @@ export async function readPiholePassword(config) {
   try {
     const text = (await readFile(config.cliPwFile, 'utf8')).trim();
     if (text) return text;
-  } catch {
-    // Not in the pihole group yet (takes effect after the Pi restarts): fall back to sudo.
+  } catch (err) {
+    ignoreExpectedError('cli_pw unreadable before pihole group applies; falling back to sudo', err);
   }
   return sudoCat(config.cliPwFile);
 }
@@ -69,18 +71,18 @@ export function createPiholeClient({ config = getPiholeConfig(), fetchImpl = glo
   async function call(method, path, body, authed = true, retried = false, explicitSid = '') {
     if (authed && (!sid || Date.now() > sidExpires)) await login();
     const requestSid = explicitSid || (authed ? sid : '');
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
     let res;
     try {
       const headers = { Accept: 'application/json' };
       if (body !== undefined) headers['Content-Type'] = 'application/json';
       if (requestSid) headers['X-FTL-SID'] = requestSid;
-      res = await fetchImpl(`${config.url}${path}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), signal: controller.signal });
+      res = await tracedFetch(
+        `${config.url}${path}`,
+        { method, headers, body: body === undefined ? undefined : JSON.stringify(body) },
+        { fetchImpl, timeoutMs: TIMEOUT_MS, target: `pihole:${String(path).split('?')[0]}` }
+      );
     } catch (err) {
       throw new PiholeError(err?.name === 'AbortError' ? 'Pi-hole did not answer in time' : 'Could not reach Pi-hole');
-    } finally {
-      clearTimeout(timer);
     }
     if (res.status === 401 && authed && !retried) {
       if (sid === requestSid) {
@@ -111,13 +113,13 @@ export function createPiholeClient({ config = getPiholeConfig(), fetchImpl = glo
   return {
     async logout() {
       if (loginPromise) {
-        try { await loginPromise; } catch { /* ignore login failure before logout */ }
+        try { await loginPromise; } catch (err) { ignoreExpectedError('pihole login already failed before logout', err); }
       }
       const activeSid = sid;
       if (!activeSid) return;
       sid = '';
       sidExpires = 0;
-      try { await call('DELETE', '/api/auth', undefined, false, true, activeSid); } catch { /* session ends on its own */ }
+      try { await call('DELETE', '/api/auth', undefined, false, true, activeSid); } catch (err) { ignoreExpectedError('pihole logout failed; session expires automatically', err); }
     },
     groups: async () => (await call('GET', '/api/groups'))?.groups || [],
     addGroup: (name, comment) => call('POST', '/api/groups', { name, comment, enabled: true }),

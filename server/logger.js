@@ -21,7 +21,10 @@ const SEVERITY_MAP = Object.freeze({
   critical: 'CRITICAL'
 });
 
-const REDACTED_KEY_RE = /^(authorization|cookie|set-cookie|pin|newpin|currentpin|parentpin|password|passcode|token|secret|apikey|api_key|credential|credentials|passkey|assertion|attestation|transcript|usertranscript|user_transcript|audio|audiobytes|audio_bytes|childmessage|child_message|messagetext|message_text|prompt|email|childname|child_name|kidname|kid_name|idtoken|id_token|x-api-key|usermessage|user_message|text|transcripttext|reply|audiobase64|audio_base64|code|householdcode|household_code|synccode|sync_code|householdsynccode)$/i;
+// Alias to the single W3C traceStorage AsyncLocalStorage so logger and tracedFetch share one store.
+export const requestContext = traceStorage;
+
+export const REDACTED_KEY_RE = /^(authorization|cookie|set-cookie|pin|newpin|currentpin|parentpin|password|passcode|token|secret|apikey|api_key|credential|credentials|passkey|assertion|attestation|transcript|usertranscript|user_transcript|audio|audiobytes|audio_bytes|childmessage|child_message|messagetext|message_text|prompt|email|childname|child_name|kidname|kid_name|idtoken|id_token|x-api-key|usermessage|user_message|text|transcripttext|reply|audiobase64|audio_base64|code|householdcode|household_code|synccode|sync_code|householdsynccode)$/i;
 
 export function getRequestContext() {
   const w3c = getW3cTraceContext();
@@ -126,6 +129,8 @@ export function formatLogEntry(level, message, fields = {}, { ctx = null, env = 
       spanId: active.spanId
     } : {}),
     requestId,
+    ...(ctx?.traceId ? { traceId: ctx.traceId } : {}),
+    ...(ctx?.spanId ? { spanId: ctx.spanId } : {}),
     status,
     latencyMs,
     ...safeFields
@@ -195,6 +200,17 @@ export const logger = {
     return writeLog('ERROR', message, fields);
   }
 };
+
+/**
+ * Marks a caught backend error as an intentional, expected best-effort fallback
+ * (e.g. already-closed socket destroy, best-effort logger guard, plain-text body parse).
+ * scripts/check_silent_catches.mjs enforces a specific string-literal reason.
+ * Never throws.
+ */
+export function ignoreExpectedError(reason, error) {
+  void reason;
+  void error;
+}
 
 /**
  * Unified Express middleware: parses/generates W3C trace context, stores it in traceStorage

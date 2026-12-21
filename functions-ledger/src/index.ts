@@ -2,8 +2,8 @@ import { initializeApp, getApps } from "firebase-admin/app";
 import { getFirestore, initializeFirestore, Firestore } from "firebase-admin/firestore";
 import { onCall, onRequest } from "firebase-functions/v2/https";
 import { dispatchLedgerAction } from "./handler";
+import { runLedgerCallableWithTrace } from "./logging";
 import { createLedgerHealthHandler } from "./health";
-import { extractRequestId } from "./logging";
 import { createMirrorWalletSummaryTrigger } from "./mirrorWalletSummary";
 import { createNightlyReconcileJob } from "./reconcileNightly";
 import { createTestDataCleanupJob } from "./testDataCleanup";
@@ -39,11 +39,9 @@ export const ledger = onCall(
           signInProvider: request.auth.token?.firebase?.sign_in_provider ?? null
         }
       : null;
-    const data = (request.data && typeof request.data === "object")
-      ? (request.data as Record<string, unknown>)
-      : {};
-    const requestId = extractRequestId(request.rawRequest?.headers as Record<string, unknown> | undefined);
-    return dispatchLedgerAction(getDb(), auth, data, { requestId });
+    return runLedgerCallableWithTrace(request, (traceCtx, cleanData) =>
+      dispatchLedgerAction(getDb(), auth, cleanData, { requestId: traceCtx.requestId })
+    );
   }
 );
 
