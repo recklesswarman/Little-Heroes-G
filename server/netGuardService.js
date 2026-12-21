@@ -41,6 +41,7 @@ import { tracedFetch } from './tracedFetch.js';
 const TICK_MS = 60 * 1000;
 const RULES_REFRESH_MS = 6 * 60 * 60 * 1000;
 const RELAY_TIMEOUT_MS = 20000;
+const PIHOLE_CONCURRENCY = 4;
 const PARENT_TOKEN_HEADER = 'x-parent-id-token';
 const ACTIONS = new Set(['status', 'save', 'off', 'on', 'extend', 'auto', 'bedtime', 'remove-all']);
 
@@ -234,6 +235,29 @@ async function resolveSafe(host, resolver) {
   return v4 ? { v4, v6 } : null;
 }
 
+async function runBounded(items, limit, fn) {
+  if (!items.length) return [];
+  const results = new Array(items.length);
+  const workerCount = Math.min(Math.max(1, limit), items.length);
+  let nextIndex = 0;
+  let firstError = null;
+  async function worker() {
+    while (nextIndex < items.length) {
+      if (firstError) return;
+      const i = nextIndex++;
+      try {
+        results[i] = await fn(items[i], i);
+      } catch (err) {
+        if (!firstError) firstError = err;
+        return;
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: workerCount }, () => worker()));
+  if (firstError) throw firstError;
+  return results;
+}
+
 export function createNetGuardService({
   env = process.env,
   fetchImpl = globalThis.fetch,
@@ -245,7 +269,8 @@ export function createNetGuardService({
   getAdminAuthImpl = getNetGuardAdminAuth,
   getAdminDbImpl = getNetGuardAdminDb,
   verifyParent = null,
-  logger = null
+  logger = null,
+  piholeConcurrency = PIHOLE_CONCURRENCY
 } = {}) {
   const config = getNetGuardConfig(env);
   const api = pihole || (config.local ? createPiholeClient({ config: getPiholeConfig(env), fetchImpl }) : null);
@@ -259,27 +284,51 @@ export function createNetGuardService({
     getAdminDbImpl
   }));
   let state = null;
+  let loadPromise = null;
   let queue = Promise.resolve();
+  let activeSessions = 0;
   let lastError = '';
   let safeCache = { at: 0, addrs: {} };
   let timer = null;
 
-  // One change at a time: the minute check and parent buttons never interleave.
+  // One mutating change at a time: the minute check and parent write buttons never interleave.
   function serial(fn) {
     const run = queue.then(fn, fn);
     queue = run.catch(() => {});
     return run;
   }
 
+  // Reference-counted Pi-hole session: nested operations (e.g. save -> reconcile + status)
+  // reuse one session and concurrent lock-free reads cannot be logged out mid-flight.
+  async function withSession(fn) {
+    if (!api) return fn();
+    activeSessions++;
+    try {
+      return await fn();
+    } finally {
+      activeSessions--;
+      if (activeSessions === 0) {
+        await api.logout?.();
+      }
+    }
+  }
+
   async function load() {
     if (state) return state;
-    try {
-      const saved = JSON.parse(await fileIo.readFile(config.file, 'utf8'));
-      state = { ...emptyState(), ...saved, settings: sanitizeSettings(saved.settings), tablets: sanitizeTablets(saved.tablets) };
-    } catch {
-      state = emptyState();
+    if (!loadPromise) {
+      loadPromise = (async () => {
+        try {
+          const saved = JSON.parse(await fileIo.readFile(config.file, 'utf8'));
+          state = { ...emptyState(), ...saved, settings: sanitizeSettings(saved.settings), tablets: sanitizeTablets(saved.tablets) };
+        } catch {
+          state = emptyState();
+        }
+        return state;
+      })().finally(() => {
+        loadPromise = null;
+      });
     }
-    return state;
+    return loadPromise;
   }
 
   async function persist() {
@@ -291,41 +340,50 @@ export function createNetGuardService({
 
   async function safeAddresses() {
     if (now() - safeCache.at < RULES_REFRESH_MS && Object.keys(safeCache.addrs).length) return safeCache.addrs;
+    const entries = Object.entries(SAFE_HOSTS);
+    const resolved = await Promise.all(entries.map(([, host]) => resolveSafe(host, resolver)));
     const addrs = {};
-    for (const [key, host] of Object.entries(SAFE_HOSTS)) {
-      const found = await resolveSafe(host, resolver);
+    entries.forEach(([key], i) => {
+      const found = resolved[i];
       if (found) addrs[key] = found;
       else if (safeCache.addrs[key]) addrs[key] = safeCache.addrs[key]; // keep the last good answer
-    }
+    });
     safeCache = { at: now(), addrs };
     return addrs;
   }
 
   async function groupIds() {
     let groups = await api.groups();
-    for (const [name, comment] of [[KIDS_GROUP, 'Little Heroes: kids\' tablets (YouTube Restricted, SafeSearch)'], [BEDTIME_GROUP, 'Little Heroes: tablets in bedtime (internet off, app still works)']]) {
-      if (!groups.some((g) => g.name === name)) {
-        await api.addGroup(name, comment);
-        groups = await api.groups();
-      }
+    const required = [
+      [KIDS_GROUP, 'Little Heroes: kids\' tablets (YouTube Restricted, SafeSearch)'],
+      [BEDTIME_GROUP, 'Little Heroes: tablets in bedtime (internet off, app still works)']
+    ];
+    const missing = required.filter(([name]) => !groups.some((g) => g.name === name));
+    if (missing.length) {
+      await Promise.all(missing.map(([name, comment]) => api.addGroup(name, comment)));
+      groups = await api.groups();
     }
     const id = (name) => groups.find((g) => g.name === name)?.id;
     return { kids: id(KIDS_GROUP), bedtime: id(BEDTIME_GROUP) };
   }
 
   async function ensureRules(ids) {
-    const { rules, skipped } = buildRules(state.settings, await safeAddresses());
+    const [addrs, allDomains] = await Promise.all([safeAddresses(), api.domains()]);
+    const { rules, skipped } = buildRules(state.settings, addrs);
     const want = rules.map((r) => ({ ...r, groups: [r.group === KIDS_GROUP ? ids.kids : ids.bedtime] }));
-    const have = (await api.domains()).filter((d) => String(d.comment || '').startsWith(`${NETGUARD_TAG}:`));
+    const have = allDomains.filter((d) => String(d.comment || '').startsWith(`${NETGUARD_TAG}:`));
     const key = (d) => `${d.type}|${d.kind}|${d.domain}`;
     const haveMap = new Map(have.map((d) => [key(d), d]));
     const wantKeys = new Set(want.map(key));
-    for (const d of have) if (!wantKeys.has(key(d))) await api.deleteDomain(d);
+    const toDelete = have.filter((d) => !wantKeys.has(key(d)));
+    await runBounded(toDelete, piholeConcurrency, (d) => api.deleteDomain(d));
+    const toApply = [];
     for (const d of want) {
       const existing = haveMap.get(key(d));
-      if (!existing) await api.addDomain(d);
-      else if (!sameGroups(existing.groups, d.groups) || existing.enabled === false) await api.updateDomain(d);
+      if (!existing) toApply.push({ op: 'add', d });
+      else if (!sameGroups(existing.groups, d.groups) || existing.enabled === false) toApply.push({ op: 'update', d });
     }
+    await runBounded(toApply, piholeConcurrency, ({ op, d }) => (op === 'add' ? api.addDomain(d) : api.updateDomain(d)));
     state.rulesAt = now();
     state.skipped = skipped;
   }
@@ -334,12 +392,14 @@ export function createNetGuardService({
     const t = now();
     const existing = await api.clients();
     const find = (client) => existing.find((c) => String(c.client || '').toUpperCase() === client.toUpperCase());
-    const changes = [];
-    for (const tablet of state.tablets) {
+    const tabletTasks = state.tablets.map((tablet) => {
       const want = desiredState(tablet, state, t, config.timeZone);
       const groups = [0, ids.kids, ...(want.online ? [] : [ids.bedtime])];
       const comment = `${NETGUARD_TAG}: ${tablet.name}`;
       const current = find(tablet.client);
+      return { tablet, want, groups, comment, current };
+    });
+    const tabletResults = await runBounded(tabletTasks, piholeConcurrency, async ({ tablet, want, groups, comment, current }) => {
       if (!current) {
         await api.addClient(tablet.client, comment, groups);
         state.managed[tablet.client] = { created: true };
@@ -349,15 +409,16 @@ export function createNetGuardService({
       }
       const was = state.applied[tablet.id];
       state.applied[tablet.id] = want.online;
-      if (was !== undefined && was !== want.online) changes.push({ tablet, want });
-    }
+      return was !== undefined && was !== want.online ? { tablet, want } : null;
+    });
+    const changes = tabletResults.filter(Boolean);
     // Tablets a parent removed: give the device back its old Pi-hole setup.
-    for (const [client, info] of Object.entries(state.managed)) {
-      if (state.tablets.some((tb) => tb.client === client)) continue;
+    const toRemove = Object.entries(state.managed).filter(([client]) => !state.tablets.some((tb) => tb.client === client));
+    await runBounded(toRemove, piholeConcurrency, async ([client, info]) => {
       if (info.created) await api.deleteClient(client);
       else if (find(client)) await api.updateClient(client, '', Array.isArray(info.groups) && info.groups.length ? info.groups : [0]);
       delete state.managed[client];
-    }
+    });
     for (const id of Object.keys(state.applied)) if (!state.tablets.some((tb) => tb.id === id)) delete state.applied[id];
     if (notifyChanges && state.settings.alerts) {
       for (const { tablet, want } of changes) {
@@ -382,18 +443,19 @@ export function createNetGuardService({
     if (!api) return;
     const nothingToDo = !state.tablets.length && !Object.keys(state.managed).length;
     if (nothingToDo && !forceRules) return;
-    try {
-      const ids = await groupIds();
-      if (forceRules || now() - (state.rulesAt || 0) > RULES_REFRESH_MS) await ensureRules(ids);
-      await applyClients(ids, { notifyChanges });
-      lastError = '';
-    } catch (err) {
-      lastError = err?.message || String(err);
-      throw err;
-    } finally {
-      await persist().catch(() => {});
-      await api.logout?.();
-    }
+    await withSession(async () => {
+      try {
+        const ids = await groupIds();
+        if (forceRules || now() - (state.rulesAt || 0) > RULES_REFRESH_MS) await ensureRules(ids);
+        await applyClients(ids, { notifyChanges });
+        lastError = '';
+      } catch (err) {
+        lastError = err?.message || String(err);
+        throw err;
+      } finally {
+        await persist().catch(() => {});
+      }
+    });
   }
 
   async function removeAll() {
@@ -403,11 +465,13 @@ export function createNetGuardService({
     state.extendUntil = {};
     state.bedtimeUntil = {};
     if (api) {
-      const ids = await groupIds().catch(() => null);
-      if (ids) await applyClients(ids, { notifyChanges: false });
-      for (const d of await api.domains()) if (String(d.comment || '').startsWith(`${NETGUARD_TAG}:`)) await api.deleteDomain(d);
-      for (const name of [KIDS_GROUP, BEDTIME_GROUP]) await api.deleteGroup(name).catch(() => {});
-      await api.logout?.();
+      await withSession(async () => {
+        const ids = await groupIds().catch(() => null);
+        if (ids) await applyClients(ids, { notifyChanges: false });
+        const domainsToDelete = (await api.domains()).filter((d) => String(d.comment || '').startsWith(`${NETGUARD_TAG}:`));
+        await runBounded(domainsToDelete, piholeConcurrency, (d) => api.deleteDomain(d));
+        await runBounded([KIDS_GROUP, BEDTIME_GROUP], piholeConcurrency, (name) => api.deleteGroup(name).catch(() => {}));
+      });
     }
     state.rulesAt = 0;
     await persist();
@@ -440,8 +504,7 @@ export function createNetGuardService({
     let piholeOk = Boolean(api);
     if (api && includeDevices) {
       try {
-        devices = mapDevices(await api.devices());
-        await api.logout?.();
+        devices = mapDevices(await withSession(() => api.devices()));
       } catch (err) {
         piholeOk = false;
         lastError = err?.message || String(err);
@@ -469,13 +532,15 @@ export function createNetGuardService({
     await load();
     const t = now();
     const tablet = state.tablets.find((tb) => tb.id === String(body.tabletId || ''));
-    switch (body.action) {
-      case 'save': {
+    if (body.action === 'save') {
+      return withSession(async () => {
         state.settings = sanitizeSettings(body.settings);
         state.tablets = sanitizeTablets(body.tablets);
         await reconcile({ forceRules: true, notifyChanges: false });
-        break;
-      }
+        return { status: 200, data: { ok: true, ...(await status({ includeDevices: true })) } };
+      });
+    }
+    switch (body.action) {
       case 'off':
       case 'on':
         if (!tablet) return { status: 404, data: { error: 'Unknown tablet' } };
@@ -515,7 +580,7 @@ export function createNetGuardService({
       default:
         break;
     }
-    return { status: 200, data: { ok: true, ...(await status({ includeDevices: body.action === 'save' })) } };
+    return { status: 200, data: { ok: true, ...(await status({ includeDevices: false })) } };
   }
 
   async function relayToPi(body, parentToken = '') {
@@ -585,7 +650,7 @@ export function createNetGuardService({
     const authCheck = await checkParent(req, body.householdCode, { requireParentSession });
     if (!authCheck.ok) return res.status(authCheck.status).json(authCheck.data);
     try {
-      if (action === 'status') return res.json(await serial(() => status({ includeDevices: body.includeDevices })));
+      if (action === 'status') return res.json(await status({ includeDevices: body.includeDevices }));
       const out = await serial(() => act(body));
       return res.status(out.status).json(out.data);
     } catch (err) {

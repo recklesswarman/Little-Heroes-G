@@ -9,7 +9,9 @@ import { WORD_WALL_PATTERN_CHECKS } from '../src/data/wordWallData.js';
 import { READ_ALONG_CHALLENGES } from '../src/data/readAlongData.js';
 import { cleanWord, isBlockedWord, cleanDefinition, parseDictionaryEntry, cleanKidMeaning, defineWord, clearDictionaryCache } from '../server/dictionaryService.js';
 import { wrapTappableWords } from '../src/services/wordHelperService.js';
-import { renderReadAlongPanel } from '../src/views/readAlongPanel.js';
+import { renderReadAlongPanel, attachReadAlongPanel, stopReadAlong } from '../src/views/readAlongPanel.js';
+import { sensorPermissionService } from '../src/services/sensorPermissionService.js';
+import { resetLocalAiStatusCache } from '../src/services/localVoiceService.js';
 
 let failures = 0;
 async function test(name, fn) {
@@ -127,8 +129,158 @@ await test('the world adventure map lists the new games and has a read-along bra
 await test('the read-along panel renders each word as an escaped button', () => {
   const html = renderReadAlongPanel({ sentence: 'I see <b>a</b> cat.' }, 'easy');
   assert.equal((html.match(/data-ra-idx=/g) || []).length, 4); // I / see / <b>a</b> / cat.
+  assert.equal((html.match(/data-ra-state="idle"/g) || []).length, 4);
+  assert.equal((html.match(/class="sr-only"/g) || []).length, 4);
+  assert.ok(html.includes('inline-flex items-center gap-1.5'));
   assert.ok(!html.includes('<b>a</b>') && html.includes('&lt;b&gt;'));
+  assert.ok(!html.includes('aria-pressed='));
   assert.ok(html.includes('id="ra-record"') && html.includes('id="ra-hear"') && html.includes('id="ra-next"'));
+});
+await test('read-along voice results expose non-color cues, aria-hidden icons, sr-only status, and non-sensory retry copy', async () => {
+  const prevFetch = globalThis.fetch;
+  const prevSpeech = globalThis.window.SpeechRecognition;
+  const prevPermissions = globalThis.navigator?.permissions;
+  const prevMediaDevices = globalThis.navigator?.mediaDevices;
+  try {
+    sensorPermissionService.resetCache();
+    resetLocalAiStatusCache();
+    globalThis.fetch = async () => ({
+      ok: true,
+      status: 200,
+      headers: { get: () => 'application/json' },
+      json: async () => ({ tts: false, stt: false })
+    });
+    if (!globalThis.navigator) globalThis.navigator = {};
+    globalThis.navigator.mediaDevices = { getUserMedia: async () => ({ getTracks: () => [] }) };
+    globalThis.navigator.permissions = { query: async () => ({ state: 'granted' }) };
+    let nextTranscript = 'The green high';
+    globalThis.window.SpeechRecognition = class MockVoiceRec {
+      start() {
+        queueMicrotask(() => {
+          this.onresult?.({ results: [[{ transcript: nextTranscript }]] });
+          this.onend?.();
+        });
+      }
+      stop() {}
+    };
+
+    const challenge = { sentence: 'The green dino jumps high!' };
+    document.body.setMockHtml(renderReadAlongPanel(challenge, 'easy'));
+    attachReadAlongPanel({ challenge, difficulty: 'easy' });
+    await new Promise((r) => setTimeout(r, 20));
+
+    document.getElementById('ra-record').click();
+    await new Promise((r) => setTimeout(r, 30));
+
+    const words = Array.from(document.querySelectorAll('.ra-word'));
+    assert.equal(words.length, 5);
+
+    // Heard words: solid border (no border-dashed), check icon with aria-hidden="true", sr-only ", heard", no aria-pressed
+    for (const idx of [0, 1, 4]) {
+      const btn = words[idx];
+      assert.equal(btn.getAttribute('data-ra-state'), 'correct');
+      assert.ok(!btn.className.includes('border-dashed'), `correct word ${idx} should keep solid border`);
+      assert.ok(btn.innerHTML.includes('aria-hidden="true"') && btn.innerHTML.includes('>check<'), `correct word ${idx} should render check icon`);
+      assert.ok(btn.innerHTML.includes('<span class="sr-only">, heard</span>'), `correct word ${idx} should expose sr-only heard status`);
+      assert.equal(btn.getAttribute('aria-pressed'), null, `voice mode word ${idx} should not set aria-pressed`);
+    }
+
+    // Missed words: dashed border + dashed underline, volume_up icon with aria-hidden="true", sr-only ", needs practice", no aria-pressed
+    for (const idx of [2, 3]) {
+      const btn = words[idx];
+      assert.equal(btn.getAttribute('data-ra-state'), 'missed');
+      assert.ok(btn.className.includes('border-dashed'), `missed word ${idx} should have border-dashed`);
+      assert.ok(btn.className.includes('underline') && btn.className.includes('decoration-dashed'), `missed word ${idx} should have dashed underline`);
+      assert.ok(btn.innerHTML.includes('aria-hidden="true"') && btn.innerHTML.includes('>volume_up<'), `missed word ${idx} should render volume_up icon`);
+      assert.ok(btn.innerHTML.includes('<span class="sr-only">, needs practice</span>'), `missed word ${idx} should expose sr-only needs practice status`);
+      assert.equal(btn.getAttribute('aria-pressed'), null, `voice mode word ${idx} should not set aria-pressed`);
+    }
+
+    // Non-sensory retry copy naming missed words
+    const statusText = document.getElementById('ra-status').textContent;
+    assert.ok(!statusText.toLowerCase().includes('orange'), `retry status must not rely on color: ${statusText}`);
+    assert.ok(statusText.includes('underlined word with a speaker icon'), `retry status should describe non-color cues: ${statusText}`);
+    assert.ok(statusText.includes('(dino, jumps)'), `retry status should name missed words: ${statusText}`);
+    stopReadAlong();
+
+    // Many missed words (> 4) uses concise non-sensory practice-word wording
+    const longChallenge = { sentence: 'One two three four five six seven.' };
+    nextTranscript = 'one';
+    document.body.setMockHtml(renderReadAlongPanel(longChallenge, 'medium'));
+    attachReadAlongPanel({ challenge: longChallenge, difficulty: 'medium' });
+    await new Promise((r) => setTimeout(r, 20));
+    document.getElementById('ra-record').click();
+    await new Promise((r) => setTimeout(r, 30));
+    const longStatus = document.getElementById('ra-status').textContent;
+    assert.ok(!longStatus.toLowerCase().includes('orange'));
+    assert.ok(longStatus.includes('underlined practice word with a speaker icon'), `long miss status: ${longStatus}`);
+    stopReadAlong();
+  } finally {
+    stopReadAlong();
+    globalThis.fetch = prevFetch;
+    globalThis.window.SpeechRecognition = prevSpeech;
+    if (globalThis.navigator) {
+      globalThis.navigator.permissions = prevPermissions;
+      globalThis.navigator.mediaDevices = prevMediaDevices;
+    }
+    sensorPermissionService.resetCache();
+    resetLocalAiStatusCache();
+  }
+});
+await test('read-along tap mode exposes aria-pressed, updates cues on tap, escapes text, and resets cleanly', async () => {
+  const prevFetch = globalThis.fetch;
+  const prevSpeech = globalThis.window.SpeechRecognition;
+  const prevPermissions = globalThis.navigator?.permissions;
+  try {
+    sensorPermissionService.resetCache();
+    resetLocalAiStatusCache();
+    globalThis.fetch = async () => ({
+      ok: true,
+      status: 200,
+      headers: { get: () => 'application/json' },
+      json: async () => ({ tts: false, stt: false })
+    });
+    if (!globalThis.navigator) globalThis.navigator = {};
+    globalThis.navigator.permissions = { query: async () => ({ state: 'unsupported' }) };
+    globalThis.window.SpeechRecognition = undefined;
+
+    const challenge = { sentence: 'See <b>cat</b> run!' };
+    document.body.setMockHtml(renderReadAlongPanel(challenge, 'easy'));
+    attachReadAlongPanel({ challenge, difficulty: 'easy' });
+    await new Promise((r) => setTimeout(r, 20));
+
+    // Trigger unsupported mic card, then enter tap mode
+    document.getElementById('ra-record').click();
+    await new Promise((r) => setTimeout(r, 20));
+    document.getElementById('ra-permission-tap-btn').click();
+    await new Promise((r) => setTimeout(r, 15));
+
+    const words = Array.from(document.querySelectorAll('.ra-word'));
+    assert.equal(words.length, 3);
+    assert.ok(words.every((w) => w.getAttribute('aria-pressed') === 'false'), 'all words start with aria-pressed="false" in tap mode');
+    assert.ok(words[1].innerHTML.includes('&lt;b&gt;cat&lt;/b&gt;') && !words[1].innerHTML.includes('<b>cat</b>'), 'draw() escapes raw word HTML');
+
+    // Tap first word -> pressed, correct, check icon, sr-only heard
+    words[0].click();
+    assert.equal(words[0].getAttribute('aria-pressed'), 'true');
+    assert.equal(words[0].getAttribute('data-ra-state'), 'correct');
+    assert.ok(words[0].innerHTML.includes('>check<') && words[0].innerHTML.includes('<span class="sr-only">, heard</span>'));
+    assert.equal(words[1].getAttribute('aria-pressed'), 'false');
+
+    // Start over resets state, icon, sr-only, and aria-pressed="false"
+    document.getElementById('ra-record').click();
+    assert.equal(words[0].getAttribute('aria-pressed'), 'false');
+    assert.equal(words[0].getAttribute('data-ra-state'), 'idle');
+    assert.ok(!words[0].innerHTML.includes('>check<'));
+    assert.ok(words[0].innerHTML.includes('<span class="sr-only"></span>'));
+  } finally {
+    stopReadAlong();
+    globalThis.fetch = prevFetch;
+    globalThis.window.SpeechRecognition = prevSpeech;
+    if (globalThis.navigator) globalThis.navigator.permissions = prevPermissions;
+    sensorPermissionService.resetCache();
+    resetLocalAiStatusCache();
+  }
 });
 
 console.log('🧪 Tap-a-word meanings');

@@ -17,6 +17,7 @@
 //   PIPER_VOICE       optional voice/model name passed to Piper as "voice" (the Pi uses en_US-lessac-medium)
 
 import { isAllowedLocalCaller } from './localAiService.js';
+import { tracedFetch } from './tracedFetch.js';
 import { getClientIp, logSecurityEvent, shouldLogSecurityEvent } from './securityLogger.js';
 
 const DEFAULT_WHISPER_URL = 'http://127.0.0.1:8178';
@@ -74,7 +75,11 @@ export async function transcribeWithWhisper(wavBuffer, { config = getVoiceLabCon
   form.append('temperature', '0.0');
   if (config.whisperLanguage) form.append('language', config.whisperLanguage);
 
-  const resp = await withTimeout(60_000, signal => fetchImpl(`${config.whisperUrl}/inference`, { method: 'POST', body: form, signal }));
+  const resp = await withTimeout(60_000, signal => tracedFetch(
+    `${config.whisperUrl}/inference`,
+    { method: 'POST', body: form, signal },
+    { fetchImpl, target: 'whisper:/inference', logErrorBody: false }
+  ));
   if (!resp.ok) {
     const err = new Error(`whisper.cpp responded ${resp.status}`);
     err.status = 502;
@@ -98,16 +103,16 @@ export async function synthesizeWithPiper(text, { config = getVoiceLabConfig(), 
     if (config.piperMode === 'get') {
       const u = new URL(`${config.piperUrl}${config.piperPath}`);
       u.searchParams.set('text', clean);
-      return fetchImpl(u.toString(), { signal });
+      return tracedFetch(u.toString(), { signal }, { fetchImpl, target: 'piper:tts', logErrorBody: false });
     }
     const body = { text: clean };
     if (config.piperVoice) body.voice = config.piperVoice;
-    return fetchImpl(`${config.piperUrl}${config.piperPath}`, {
+    return tracedFetch(`${config.piperUrl}${config.piperPath}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
       signal
-    });
+    }, { fetchImpl, target: 'piper:tts', logErrorBody: false });
   });
   if (!resp.ok) {
     const err = new Error(`Piper responded ${resp.status}`);
@@ -119,9 +124,9 @@ export async function synthesizeWithPiper(text, { config = getVoiceLabConfig(), 
 
 /** Quick reachability check for the test page's status lights. */
 export async function checkVoiceLabStatus({ config = getVoiceLabConfig(), fetchImpl = globalThis.fetch } = {}) {
-  const ping = async url => {
+  const ping = async (url, target) => {
     try {
-      const r = await withTimeout(2500, signal => fetchImpl(url, { signal }));
+      const r = await withTimeout(2500, signal => tracedFetch(url, { signal }, { fetchImpl, target }));
       const reachable = typeof r.ok === 'boolean'
         ? r.ok
         : (Number.isFinite(r.status) && r.status >= 200 && r.status < 400);
@@ -133,7 +138,7 @@ export async function checkVoiceLabStatus({ config = getVoiceLabConfig(), fetchI
       return { reachable: false, error: String(e?.message || e) };
     }
   };
-  const [whisper, piper] = await Promise.all([ping(`${config.whisperUrl}/`), ping(`${config.piperUrl}/`)]);
+  const [whisper, piper] = await Promise.all([ping(`${config.whisperUrl}/`, 'whisper:status'), ping(`${config.piperUrl}/`, 'piper:status')]);
   return {
     whisper: { url: config.whisperUrl, ...whisper },
     piper: { url: `${config.piperUrl}${config.piperPath}`, mode: config.piperMode, voice: config.piperVoice || null, ...piper }

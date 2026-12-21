@@ -593,12 +593,25 @@ const cleanTopic = (raw) => {
   return t.length >= 2 ? t : '';
 };
 
+export const LEGACY_HERO_AVATAR_URL_MAP = Object.freeze({
+  'https://lh3.googleusercontent.com/aida-public/AB6AXuAZfP7_Cwlp4sz41asI8ymuapAKvjmqHtvI4zcMAF_XwUmibj8IheGrS5cA5QD5gmXgVxEkZM9FlWJPRZnct3x6-9SQB7zJKqkEDjJ3m95tAy3zRqS-PbmcQ4kv_9pmIfm2Py4mh3Fw083hkDookz1w4_r50SBA1jc9igDaAPFLYBFgSP2aQBz7Q4jVE-DwhMOyUEHlxDkQk6Gwc2EAFCSKs1c0QuhUOi3tkrk5MXRARKqZcYVzyJe6gA': 'assets/avatars/dragon-explorer.svg',
+  'https://lh3.googleusercontent.com/aida-public/AB6AXuARR2klW8usL-qhZiz0_G-YpTDfniXDjgHoCQ_TULj1qzslQkdWxX4Wq2evyu74EP6D3_HZhuWK7Ur01vaB-ih5z8SIKSqawthIwUeiiFFVbRjUfS_ESM6_-NzIkcPl9lgdpDNEqBDaoiMnhRiHE2oY84NKDgpdDwGB-ns1Pl0rX6OlqQa93LVIUhJuD5us2LFiF8zPaPCw3LYoZuCs5m2Eie-8vAsBx3XfthE2qlYBO4kcHUFrN_gtiA': 'assets/avatars/cyber-scout.svg',
+  'https://lh3.googleusercontent.com/aida-public/AB6AXuBt3DBwfpcbbvoWYvwpXt_crRM01oD2FlSmnTjRotHTDi6sCpEpo0HGRngqdUbBC_cgHu1T3JOXkMdw4-qLzPcPEslBONYLu1qXkoOJ6btgq7pAJfCm1FvcueHfEMAmidhqBIchTbwNZKOjkPMEDo6oKzVt1PgftBS6r7sVVYel_-bHhlmi-n4oZI1RzBckf3DMsFIgVmoLzSNj29eK9AS8dChk10e_WQuIwzYNt21e4MKdKn02dg4RWg': 'assets/avatars/super-pup.svg',
+  'assets/avatars/dragon-explorer.webp': 'assets/avatars/dragon-explorer.svg'
+});
+
+export function migrateLegacyHeroAvatarUrl(url) {
+  if (typeof url !== 'string') return url;
+  const trimmed = url.trim();
+  return LEGACY_HERO_AVATAR_URL_MAP[trimmed] || url;
+}
+
 export const KID_AVATARS = [
   // legacyUrls: where this picture used to load from. Kids who picked it before keep that
   // URL saved on their hero, and still have to count as this avatar (story pictures use it).
-  { id: 'avatar_dragon', label: 'Dragon Explorer', url: 'assets/avatars/dragon-explorer.webp', legacyUrls: ['https://lh3.googleusercontent.com/aida-public/AB6AXuAZfP7_Cwlp4sz41asI8ymuapAKvjmqHtvI4zcMAF_XwUmibj8IheGrS5cA5QD5gmXgVxEkZM9FlWJPRZnct3x6-9SQB7zJKqkEDjJ3m95tAy3zRqS-PbmcQ4kv_9pmIfm2Py4mh3Fw083hkDookz1w4_r50SBA1jc9igDaAPFLYBFgSP2aQBz7Q4jVE-DwhMOyUEHlxDkQk6Gwc2EAFCSKs1c0QuhUOi3tkrk5MXRARKqZcYVzyJe6gA'] },
-  { id: 'avatar_cyber', label: 'Cyber Scout', url: 'https://lh3.googleusercontent.com/aida-public/AB6AXuARR2klW8usL-qhZiz0_G-YpTDfniXDjgHoCQ_TULj1qzslQkdWxX4Wq2evyu74EP6D3_HZhuWK7Ur01vaB-ih5z8SIKSqawthIwUeiiFFVbRjUfS_ESM6_-NzIkcPl9lgdpDNEqBDaoiMnhRiHE2oY84NKDgpdDwGB-ns1Pl0rX6OlqQa93LVIUhJuD5us2LFiF8zPaPCw3LYoZuCs5m2Eie-8vAsBx3XfthE2qlYBO4kcHUFrN_gtiA' },
-  { id: 'avatar_superpup', label: 'Super Pup', url: 'https://lh3.googleusercontent.com/aida-public/AB6AXuBt3DBwfpcbbvoWYvwpXt_crRM01oD2FlSmnTjRotHTDi6sCpEpo0HGRngqdUbBC_cgHu1T3JOXkMdw4-qLzPcPEslBONYLu1qXkoOJ6btgq7pAJfCm1FvcueHfEMAmidhqBIchTbwNZKOjkPMEDo6oKzVt1PgftBS6r7sVVYel_-bHhlmi-n4oZI1RzBckf3DMsFIgVmoLzSNj29eK9AS8dChk10e_WQuIwzYNt21e4MKdKn02dg4RWg' },
+  { id: 'avatar_dragon', label: 'Dragon Explorer', url: 'assets/avatars/dragon-explorer.svg', legacyUrls: ['https://lh3.googleusercontent.com/aida-public/AB6AXuAZfP7_Cwlp4sz41asI8ymuapAKvjmqHtvI4zcMAF_XwUmibj8IheGrS5cA5QD5gmXgVxEkZM9FlWJPRZnct3x6-9SQB7zJKqkEDjJ3m95tAy3zRqS-PbmcQ4kv_9pmIfm2Py4mh3Fw083hkDookz1w4_r50SBA1jc9igDaAPFLYBFgSP2aQBz7Q4jVE-DwhMOyUEHlxDkQk6Gwc2EAFCSKs1c0QuhUOi3tkrk5MXRARKqZcYVzyJe6gA', 'assets/avatars/dragon-explorer.webp'] },
+  { id: 'avatar_cyber', label: 'Cyber Scout', url: 'assets/avatars/cyber-scout.svg', legacyUrls: ['https://lh3.googleusercontent.com/aida-public/AB6AXuARR2klW8usL-qhZiz0_G-YpTDfniXDjgHoCQ_TULj1qzslQkdWxX4Wq2evyu74EP6D3_HZhuWK7Ur01vaB-ih5z8SIKSqawthIwUeiiFFVbRjUfS_ESM6_-NzIkcPl9lgdpDNEqBDaoiMnhRiHE2oY84NKDgpdDwGB-ns1Pl0rX6OlqQa93LVIUhJuD5us2LFiF8zPaPCw3LYoZuCs5m2Eie-8vAsBx3XfthE2qlYBO4kcHUFrN_gtiA'] },
+  { id: 'avatar_superpup', label: 'Super Pup', url: 'assets/avatars/super-pup.svg', legacyUrls: ['https://lh3.googleusercontent.com/aida-public/AB6AXuBt3DBwfpcbbvoWYvwpXt_crRM01oD2FlSmnTjRotHTDi6sCpEpo0HGRngqdUbBC_cgHu1T3JOXkMdw4-qLzPcPEslBONYLu1qXkoOJ6btgq7pAJfCm1FvcueHfEMAmidhqBIchTbwNZKOjkPMEDo6oKzVt1PgftBS6r7sVVYel_-bHhlmi-n4oZI1RzBckf3DMsFIgVmoLzSNj29eK9AS8dChk10e_WQuIwzYNt21e4MKdKn02dg4RWg'] },
   { id: 'avatar_space', label: 'Knight Adventurer', url: 'https://lh3.googleusercontent.com/aida-public/AB6AXuAUTWERGwaJXM82ZeJ0adcNsuOm_cR4z5CXAleJ2oKcekqKsuaZZD315RkB188DDt6fevx8guS2V20knvs93SzLKjox7deSVry-v8kiyTM-H0Kg5vmB8inoBoKz2SqYnVzUKVk9uulAHGfsUmnIs4VI7GkWcmmfE2gvPnoehqZqjhxHZuHz9Tqs_Omja5bwoX9aPmW8Xf63V9KIQsux3ucTJHZBdI2U8eRyOy7bO0XQMqe2BNGXc3SoWg' },
   { id: 'avatar_ninja', label: 'Shadow Ninja Scout', url: 'https://cdn.jsdelivr.net/gh/twitter/twemoji@14.0.2/assets/72x72/1f977.png' },
   { id: 'avatar_wizard', label: 'Mystic Spell Sage', url: 'https://cdn.jsdelivr.net/gh/twitter/twemoji@14.0.2/assets/72x72/1f9d9.png' },
@@ -902,7 +915,7 @@ const defaultState = {
     id: 'hero_1',
     name: 'Little Hero',
     title: 'Brave Adventurer',
-    avatar: 'assets/avatars/dragon-explorer.webp',
+    avatar: KID_AVATARS[0].url,
     color: '#2ecc71',
     level: 1,
     xp: 0,
@@ -975,7 +988,7 @@ const defaultState = {
       id: 'hero_1',
       name: 'Little Hero',
       role: 'Brave Adventurer',
-      avatar: 'assets/avatars/dragon-explorer.webp',
+      avatar: KID_AVATARS[0].url,
       level: 1,
       points: 0,
       coins: 0,
@@ -2899,16 +2912,25 @@ class Store {
     // 3. Reconcile per-kid hygiene/progression & journey fields unconditionally (legacy top-level fields migrate ONLY to heroes[0])
     if (Array.isArray(stateObj.heroes)) {
       stateObj.heroes.forEach((h, idx) => {
+        if (h && typeof h.avatar === 'string') {
+          h.avatar = migrateLegacyHeroAvatarUrl(h.avatar);
+        }
         this._ensureHeroHygieneFields(h, idx === 0 ? stateObj : null);
         this._ensureHeroJourneyFields(h, idx === 0 ? stateObj : null, stateObj);
       });
     }
     if (stateObj.selectedHero) {
+      if (typeof stateObj.selectedHero.avatar === 'string') {
+        stateObj.selectedHero.avatar = migrateLegacyHeroAvatarUrl(stateObj.selectedHero.avatar);
+      }
       const heroIdx = Array.isArray(stateObj.heroes)
         ? stateObj.heroes.findIndex((h) => h && h.id === stateObj.selectedHero.id)
         : -1;
       this._ensureHeroHygieneFields(stateObj.selectedHero, heroIdx <= 0 ? stateObj : null);
       this._ensureHeroJourneyFields(stateObj.selectedHero, heroIdx <= 0 ? stateObj : null, stateObj);
+    }
+    if (stateObj.household?.parentUser && typeof stateObj.household.parentUser.photoURL === 'string') {
+      stateObj.household.parentUser.photoURL = migrateLegacyHeroAvatarUrl(stateObj.household.parentUser.photoURL);
     }
     this._stripLegacyWorldMapFlags(stateObj);
 
@@ -3661,8 +3683,9 @@ class Store {
         }
       }
       const isParentView = (view) => view === 'parent_portal' || view === 'parent_studio';
-      if (isParentView(this.state.activeView) && !isParentView(targetView)) {
+      if (isParentView(canonicalCurrent) && !isParentView(canonicalTarget)) {
         this.state.feedbackNotice = null;
+        this._clearParentSession();
       }
       this.state.previousView = this.state.activeView;
       this.state.activeView = targetView;
@@ -11108,25 +11131,21 @@ class Store {
     Sound.hit();
   }
 
-  // Create a brand new household
-  createNewHousehold(familyName = 'The Hero Family') {
-    const newSyncCode = generateHouseholdCode();
-    this.state.household = {
-      syncCode: newSyncCode,
-      name: familyName.trim() || 'The Hero Family',
-      linkedDevices: 1,
-      lastSync: 'Created Just Now'
-    };
+  // Create a brand new household while preserving existing local heroes and signed-in parent identity
+  async createNewHousehold(familyName = 'The Hero Family') {
+    const resolvedName = (typeof familyName === 'string' ? familyName.trim() : '') || 'The Hero Family';
+    const activeParentUser = this.state.household?.parentUser || null;
     this.state.pendingApprovals = [];
-    this.saveState(true);
-    Sound.fanfare();
+    this.state.isHouseholdConfigured = true;
+    this.state.householdSetupStep = 'ready';
 
-    // Connect to new Firestore household document
-    if (this.syncService) {
-      this.syncService.startSync(newSyncCode);
-    }
-
-    return newSyncCode;
+    return this._provisionHousehold({
+      familyName: resolvedName,
+      parentUser: activeParentUser,
+      allowFallbackOwnerRecord: false,
+      playFanfare: true,
+      lastSyncLabel: 'Created Just Now'
+    });
   }
 
   // Remove test kids and reset to clean state
@@ -11513,11 +11532,27 @@ class Store {
     return reason;
   }
 
+  _isParentRouteActive() {
+    const view = resolveCanonicalView(this.state?.activeView);
+    return view === 'parent_portal' || view === 'parent_studio';
+  }
+
+  _clearParentSession() {
+    this.isParentSessionUnlocked = false;
+    this.parentSessionExpiresAtMs = null;
+    this.parentLockReason = null;
+    this._stopParentSessionWatch();
+  }
+
   _startParentSessionWatch() {
     if (typeof window === 'undefined' || typeof window.setInterval !== 'function') return;
     if (!this._parentActivityListenersAdded && typeof window.addEventListener === 'function') {
       this._parentActivityListenersAdded = true;
-      const touch = () => { if (this.isParentSessionUnlocked) this.touchParentActivity(); };
+      const touch = () => {
+        if (this.isParentSessionUnlocked && this._isParentRouteActive()) {
+          this.touchParentActivity();
+        }
+      };
       ['pointerdown', 'keydown', 'touchstart', 'wheel'].forEach((type) => {
         window.addEventListener(type, touch, { capture: true, passive: true });
       });
@@ -11540,11 +11575,8 @@ class Store {
   lockParentSession() {
     // Flush any coalesced local save before locking or auth sign-out clears STORAGE_KEY.
     this.flushPendingLocalSave();
-    this.isParentSessionUnlocked = false;
-    this.parentSessionExpiresAtMs = null;
-    this.parentLockReason = null;
-    this._stopParentSessionWatch();
-    if (this.state.activeView === 'parent_portal' || this.state.activeView === 'parent_studio') {
+    this._clearParentSession();
+    if (this._isParentRouteActive()) {
       this.navigate('dashboard');
     } else {
       this.notify();
@@ -11772,6 +11804,19 @@ class Store {
     }
   }
 
+  /**
+   * Shared async household provisioning flow used by both onboarding (`initNewHousehold`)
+   * and settings / Household Cloud Sync (`createNewHousehold`).
+   * Preserves parent ownership, bootstraps authoritative ledger mode when online with a
+   * verified parent account and a single hero (falling back to legacy mode when offline,
+   * unauthenticated, or migrating multiple local heroes), updates persistent linking, and
+   * starts cloud sync.
+   */
+  async _provisionHousehold(options = {}) {
+    const { provisionHousehold } = await import('./householdProvisioner.js');
+    return provisionHousehold(this, options);
+  }
+
   isGuestPreviewActive() {
     return Boolean(
       this.state?.isPreviewMode === true &&
@@ -11948,23 +11993,6 @@ class Store {
     petId,
     hasCompletedOnboarding
   }) {
-    const randomCode = generateHouseholdCode(8);
-    const user = parentUser || this.state.household?.parentUser;
-
-    const ownerRecord = user ? {
-      uid: user.uid,
-      email: user.email || '',
-      displayName: user.displayName || 'Parent Admin',
-      role: 'owner',
-      addedAt: new Date().toISOString()
-    } : {
-      uid: 'parent_' + Date.now(),
-      email: '',
-      displayName: 'Parent Admin',
-      role: 'owner',
-      addedAt: new Date().toISOString()
-    };
-
     const rawChildren = Array.isArray(children) && children.length > 0
       ? children.slice(0, 4)
       : [{ name: childName || 'Little Hero', avatar: avatar || KID_AVATARS[0].url }];
@@ -12036,19 +12064,6 @@ class Store {
     });
 
     const primaryChildName = createdHeroes[0]?.name || 'Hero';
-    const isVerifiedOwnerEmail = Boolean(ownerRecord.email && user?.emailVerified === true);
-
-    this.state.household = {
-      syncCode: randomCode,
-      name: (familyName || `The ${primaryChildName} Family`).trim(),
-      linkedDevices: 1,
-      lastSync: 'Cloud Connected',
-      parents: [ownerRecord],
-      parentUids: [ownerRecord.uid],
-      parentEmails: isVerifiedOwnerEmail ? [ownerRecord.email] : [],
-      parentUser: user || ownerRecord,
-      onboardingStage: 'first_quest'
-    };
 
     this.state.selectedHero = createdHeroes[0];
     this.state.selectedKidId = createdHeroes[0].id;
@@ -12079,100 +12094,14 @@ class Store {
       this.state.parentSettings.biometricsEnabled = false;
     }
 
-    // Bootstrap new households directly in authoritative ledger mode when online and signed in
-    // with a real parent account. In a ledger household only the ledger Function can change who
-    // the parents are, and it only accepts a real account: a household created from an anonymous
-    // (guest / family tablet) sign-in would have no parent who could ever manage it, and a later
-    // Google sign-in gets a new uid. Those households start in legacy mode, as before.
-    // If offline or Cloud Functions / Auth cannot be reached, fall back to legacy mode
-    // so onboarding is never blocked.
-    let activeCode = randomCode;
-    let authoritativeCreated = false;
-    const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
-    const hasRealParentAccount = Boolean(
-      user && user.uid && user.isAnonymous !== true && !String(user.uid).startsWith('parent_')
-    );
-    if (!isOffline && hasRealParentAccount) {
-      let timeZone = 'America/New_York';
-      try {
-        timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || timeZone;
-      } catch { /* ignore */ }
-      const deviceId = this.syncService?.getDeviceId
-        ? this.syncService.getDeviceId()
-        : (typeof localStorage !== 'undefined' ? localStorage.getItem('stitch_device_id') : null) || 'client';
-      const deviceLabel = this.syncService?.getDeviceName
-        ? this.syncService.getDeviceName()
-        : 'Parent Device';
-      const starterHero = createdHeroes[0];
-      const firstHeroPayload = {
-        id: starterHero.id,
-        name: starterHero.name,
-        role: starterHero.title,
-        avatar: starterHero.avatar,
-        points: starterHero.points,
-        coins: starterHero.coins,
-        level: starterHero.level
-      };
-
-      for (let attempt = 0; attempt < 3; attempt++) {
-        try {
-          const createRes = await ledgerClient.run(
-            'createHousehold',
-            {
-              name: this.state.household.name,
-              timeZone,
-              deviceId,
-              deviceLabel,
-              firstHero: firstHeroPayload
-            },
-            { code: activeCode, queueOnNetworkError: false, silent: true }
-          );
-          if (createRes && createRes.created) {
-            authoritativeCreated = true;
-            break;
-          }
-          break;
-        } catch (err) {
-          const errCode = String(err?.code || '').replace(/^functions\//, '');
-          if (errCode === 'already-exists' && attempt < 2) {
-            // Same strength as the first code: the household code is what devices join with.
-            activeCode = generateHouseholdCode(8);
-            continue;
-          }
-          console.warn('[store] createHousehold unavailable; falling back to legacy mode:', err?.code || err?.message || err);
-          break;
-        }
-      }
-    }
-
-    this.state.household.syncCode = activeCode;
-    if (authoritativeCreated) {
-      ledgerClient.setActiveHouseholdCode(activeCode);
-      walletService.setLedgerMode('authoritative');
-    } else {
-      walletService.setLedgerMode('legacy');
-    }
-
-    // Establish persistent linking
-    if (this.persistentLinkService && user) {
-      try {
-        await this.persistentLinkService.establishPersistentLink({
-          userId: user.uid,
-          email: user.email,
-          displayName: user.displayName,
-          householdCode: activeCode
-        });
-      } catch (err) {
-        console.warn('Could not establish persistent link:', err);
-      }
-    }
-
-    this.saveState();
-
-    if (this.syncService) {
-      this.syncService.startSync(activeCode);
-      this.syncService.pushStateToCloud(true);
-    }
+    const result = await this._provisionHousehold({
+      familyName: (familyName || `The ${primaryChildName} Family`).trim(),
+      parentUser,
+      allowFallbackOwnerRecord: true,
+      playFanfare: false,
+      lastSyncLabel: 'Cloud Connected',
+      onboardingStage: 'first_quest'
+    });
 
     trackEventLazy('onboarding_completed', {
       step: 'ready',
@@ -12183,13 +12112,7 @@ class Store {
     });
     trackViewPageViewLazy('dashboard');
 
-    this.notify();
-    return {
-      success: true,
-      syncCode: activeCode,
-      householdName: this.state.household.name,
-      ledgerMode: authoritativeCreated ? 'authoritative' : 'legacy'
-    };
+    return result;
   }
 
   /**
