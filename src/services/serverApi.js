@@ -147,19 +147,27 @@ function readPersistentLinkHouseholdCode(storage) {
   }
 }
 
-async function resolveAuthToken(authImpl) {
+async function resolveAuthToken(authImpl, { ensureAuth = false, ensureAuthImpl } = {}) {
   try {
     let authObj = authImpl;
+    let ensureFn = ensureAuthImpl;
     if (authObj === undefined) {
       const mod = await import('../config/firebase.js');
       authObj = mod?.auth || null;
+      if (ensureAuth && ensureFn === undefined) {
+        ensureFn = mod?.ensureAuthReady || null;
+      }
     }
     if (!authObj) return '';
     if (!authObj.currentUser && typeof authObj.authStateReady === 'function') {
       await authObj.authStateReady();
     }
-    if (authObj.currentUser && typeof authObj.currentUser.getIdToken === 'function') {
-      return String((await authObj.currentUser.getIdToken()) || '').trim();
+    let user = authObj.currentUser || null;
+    if (!user && typeof ensureFn === 'function') {
+      user = (await ensureFn()) || authObj.currentUser || null;
+    }
+    if (user && typeof user.getIdToken === 'function') {
+      return String((await user.getIdToken()) || '').trim();
     }
   } catch {
     return '';
@@ -168,11 +176,12 @@ async function resolveAuthToken(authImpl) {
 }
 
 /**
- * Returns `{ Authorization: 'Bearer <idToken>' }` when a Firebase user is signed in,
- * or `{}` when signed out / offline.
+ * Returns `{ Authorization: 'Bearer <idToken>' }` for the active Firebase session,
+ * lazily establishing an anonymous session via `ensureAuthReady()` when no user is
+ * signed in yet (e.g. kids' devices before Firestore sync runs), or `{}` when offline.
  */
-export async function getBearerAuthHeaders({ authImpl } = {}) {
-  const token = await resolveAuthToken(authImpl);
+export async function getBearerAuthHeaders({ authImpl, ensureAuth = true, ensureAuthImpl } = {}) {
+  const token = await resolveAuthToken(authImpl, { ensureAuth, ensureAuthImpl });
   return token ? { Authorization: `Bearer ${token}` } : {};
 }
 

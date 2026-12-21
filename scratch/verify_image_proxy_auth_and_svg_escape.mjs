@@ -354,11 +354,81 @@ await test('CORS allows Authorization header on /story/illustration and /ai/imag
   }
 });
 
-await test('getBearerAuthHeaders returns Bearer header when signed in and {} when signed out', async () => {
+await test('anonymous Firebase ID tokens (kids devices) are accepted on both image proxy routes without X-Household-Code', async () => {
+  clearImageGenCache();
+  let workerCalls = 0;
+
+  const verifyIdTokenImpl = async (token) => {
+    if (token === 'anon-kid-token-1') {
+      return {
+        uid: 'anon-kid-uid-1',
+        firebase: { sign_in_provider: 'anonymous' }
+      };
+    }
+    const err = new Error('invalid');
+    err.code = 'auth/argument-error';
+    throw err;
+  };
+  const env = { CLOUDFLARE_IMAGE_API_URL: 'https://worker.example' };
+  const requireAuth = createRequireImageAuthMiddleware({ env, verifyIdTokenImpl });
+  const handler = createStoryIllustrationHandler({
+    env,
+    verifyIdTokenImpl,
+    fetchImpl: async () => {
+      workerCalls++;
+      return new Response(JSON.stringify({ dataUri: 'data:image/jpeg;base64,DDDD' }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' }
+      });
+    }
+  });
+
+  const makeRes = () => ({
+    statusCode: 200,
+    headers: {},
+    body: null,
+    setHeader(k, v) { this.headers[k.toLowerCase()] = v; },
+    status(c) { this.statusCode = c; return this; },
+    json(b) { this.body = b; return this; }
+  });
+
+  for (const [idx, route] of ['/api/story/illustration', '/api/ai/image'].entries()) {
+    const req = {
+      method: 'POST',
+      originalUrl: route,
+      headers: { authorization: 'Bearer anon-kid-token-1' },
+      socket: { remoteAddress: '127.0.0.1' },
+      body: { sessionId: `anon-kid-${idx}`, prompt: `a cozy bedtime lantern ${idx}` }
+    };
+    const res = makeRes();
+    let nextCalled = false;
+    await requireAuth(req, res, () => { nextCalled = true; });
+    assert.equal(nextCalled, true, `${route} middleware must accept anonymous Firebase ID token`);
+    assert.equal(req.imageAuth?.uid, 'anon-kid-uid-1');
+
+    await handler(req, res);
+    assert.equal(res.statusCode, 200, `${route} handler must allow anonymous Firebase ID token without X-Household-Code`);
+    assert.equal(res.body?.success, true);
+  }
+  assert.equal(workerCalls, 2);
+});
+
+await test('getBearerAuthHeaders returns Bearer header when signed in, triggers lazy ensureAuthImpl for anonymous devices, and returns {} when offline', async () => {
   const signedIn = await getBearerAuthHeaders({
     authImpl: { currentUser: { getIdToken: async () => 'firebase-id-token-123' } }
   });
   assert.deepEqual(signedIn, { Authorization: 'Bearer firebase-id-token-123' });
+
+  let ensureCalls = 0;
+  const lazyAnonymous = await getBearerAuthHeaders({
+    authImpl: { currentUser: null, authStateReady: async () => {} },
+    ensureAuthImpl: async () => {
+      ensureCalls += 1;
+      return { isAnonymous: true, getIdToken: async () => 'anon-lazy-id-token-456' };
+    }
+  });
+  assert.equal(ensureCalls, 1, 'lazy anonymous auth helper must be invoked when currentUser is null');
+  assert.deepEqual(lazyAnonymous, { Authorization: 'Bearer anon-lazy-id-token-456' });
 
   const signedOut = await getBearerAuthHeaders({ authImpl: { currentUser: null } });
   assert.deepEqual(signedOut, {});
