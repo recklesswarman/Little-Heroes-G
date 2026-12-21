@@ -35,7 +35,7 @@ export function createPetSpriteCache({
 
   return {
     getReadySprite(petId, fallbackProfileId = 'rex', customAvatarSrc = undefined) {
-      let spriteSrc = null;
+      let spriteSrc;
       if (customAvatarSrc !== undefined) {
         spriteSrc = safeImageUrl(customAvatarSrc, '');
         if (!spriteSrc) {

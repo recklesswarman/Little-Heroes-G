@@ -1,6 +1,5 @@
 import { speakCompanion } from "./voiceService.js";
 import { store } from "../state/store.js";
-import { auth } from "../config/firebase.js";
 import { registerCatalog } from "../state/storeCatalogs.js";
 import * as worldMapMod from "../data/worldMapData.js";
 import * as dynamicWaypointsMod from "../utils/dynamicWaypoints.js";
@@ -289,7 +288,7 @@ export async function talkToRexAGY(message, heroId = null, petId = null) {
  * Convenience wrapper — sends a message to Rex and returns just the reply text.
  * Backwards-compatible with all existing callers of talkToRex().
  */
-export async function talkToRex(message, heroId = "hero_demo_1", currentHabit = null, petId = null) {
+export async function talkToRex(message, heroId = "hero_demo_1", currentHabit, petId = null) {
   const result = await talkToRexAGY(message, heroId, petId);
   return result?.reply || `*Happy cheer!* Great job, Little Hero!`;
 }

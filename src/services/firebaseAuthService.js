@@ -15,6 +15,7 @@ import { store, STORAGE_KEY, KID_AVATARS } from "../state/store.js";
 import { Sound } from "../audio/sfx.js";
 import { persistentLink, isPermissionDeniedError } from "./persistentLinkService.js";
 import { firestoreSync } from "./firestoreSyncService.js";
+import { ledgerClient } from "./ledgerClient.js";
 import { isExistingActiveHousehold, hasLocalHouseholdProgress, usableHouseholdCode, isActiveUnlinkedOnboardingStep } from "../utils/householdHeuristics.js";
 import { trackEvent } from "./analyticsService.js";
 import {
@@ -252,6 +253,7 @@ class FirebaseAuthService {
       });
       state.isAuthenticated = false;
       state.isHouseholdConfigured = false;
+      state.pendingHouseholdHandoff = false;
       state.householdSetupStep = 'auth';
       state.isDeviceRevoked = true;
       if (state.household) {
@@ -322,17 +324,43 @@ class FirebaseAuthService {
         if (existingLink) {
           const targetCode = normalizeLinkedHouseholdCode(existingLink.householdCode);
           const alreadySynced = firestoreSync.currentCode === targetCode && Boolean(firestoreSync.unsubscribe);
+          let joinSucceeded = true;
+          let joinResult = null;
           if (!alreadySynced) {
             console.log('🏠 Multi-Device Sync: this account belongs to a household. Joining & hydrating all data...');
-            await firestoreSync.joinHousehold(targetCode);
+            const deviceLabel = firestoreSync.getDeviceName ? firestoreSync.getDeviceName() : 'Hero Device';
+            await ledgerClient.joinHouseholdOnStart(targetCode, myDeviceId || '', deviceLabel);
             if (isStale()) return;
+            joinResult = await firestoreSync.joinHousehold(targetCode, { skipLedgerJoin: true });
+            if (isStale()) return;
+            joinSucceeded = joinResult?.success !== false;
           } else {
             console.log('🏠 Multi-Device Sync: already synced to this household; skipping redundant join.');
           }
+
+          if (!joinSucceeded) {
+            const failCode = String(joinResult?.code || '').toLowerCase();
+            let recoveryError = joinResult?.error || 'We found your invited household, but could not finish syncing. Tap Retry to connect.';
+            if (failCode === 'timeout' || failCode === 'deadline-exceeded') {
+              recoveryError = 'We found your invited household, but the connection timed out before syncing. Tap Retry to connect.';
+            } else if (failCode === 'permission-denied') {
+              recoveryError = 'We found your invited household, but access was denied before syncing. Tap Retry or ask your co-parent to verify your invite.';
+            }
+            console.warn('🏠 Multi-Device Sync: auto-join did not succeed; routing to Join recovery screen:', failCode || 'unknown');
+            state.isAuthenticated = true;
+            state.isHouseholdConfigured = false;
+            state.householdSetupStep = 'join';
+            store.setPendingJoinRecovery({ code: targetCode, error: recoveryError });
+            store.saveState(false);
+            store.notify();
+            return;
+          }
+
+          store.clearPendingJoinRecovery();
           state.household.syncCode = targetCode;
           state.isAuthenticated = true;
           state.isHouseholdConfigured = true;
-          state.householdSetupStep = 'ready';
+          state.householdSetupStep = state.pendingHouseholdHandoff === true ? 'handoff' : 'ready';
 
           // Slide window (throttled inside establishPersistentLink when already active)
           const linkParams = {
@@ -366,7 +394,7 @@ class FirebaseAuthService {
           state.household.syncCode = targetCode;
           state.isAuthenticated = true;
           state.isHouseholdConfigured = true;
-          state.householdSetupStep = 'ready';
+          state.householdSetupStep = state.pendingHouseholdHandoff === true ? 'handoff' : 'ready';
 
           await persistentLink.establishPersistentLink({
             userId: user.uid,
@@ -396,7 +424,7 @@ class FirebaseAuthService {
           state.household.syncCode = '';
           state.isAuthenticated = true;
           state.isHouseholdConfigured = true;
-          state.householdSetupStep = 'ready';
+          state.householdSetupStep = state.pendingHouseholdHandoff === true ? 'handoff' : 'ready';
           state.household.lastSync = "This device only";
           trackEvent('auth_outcome', {
             step: 'ready',
@@ -459,9 +487,7 @@ class FirebaseAuthService {
         state.household.syncCode = '';
         state.isAuthenticated = true;
         state.isHouseholdConfigured = true;
-        if (state.householdSetupStep !== 'handoff') {
-          state.householdSetupStep = 'ready';
-        }
+        state.householdSetupStep = state.pendingHouseholdHandoff === true ? 'handoff' : 'ready';
         state.household.lastSync = "This device only";
         store.notify();
       } else if (hasConfiguredHousehold) {
@@ -470,9 +496,7 @@ class FirebaseAuthService {
         state.household.syncCode = resolvedCode;
         state.isAuthenticated = true;
         state.isHouseholdConfigured = true;
-        if (state.householdSetupStep !== 'handoff') {
-          state.householdSetupStep = 'ready';
-        }
+        state.householdSetupStep = state.pendingHouseholdHandoff === true ? 'handoff' : 'ready';
         if (!state.household.lastSync || state.household.lastSync === "Not connected") {
           state.household.lastSync = persistentLink.isLinked() ? "Persistent Link Active" : "Household Active";
         }
@@ -865,6 +889,7 @@ class FirebaseAuthService {
 
     state.isAuthenticated = false;
     state.isHouseholdConfigured = false;
+    state.pendingHouseholdHandoff = false;
     state.householdSetupStep = 'auth';
     state.activeView = 'dashboard';
 
@@ -903,7 +928,7 @@ class FirebaseAuthService {
     if (!state.isHouseholdConfigured) {
       state.householdSetupStep = 'choice';
     } else {
-      state.householdSetupStep = 'ready';
+      state.householdSetupStep = state.pendingHouseholdHandoff === true ? 'handoff' : 'ready';
     }
     Sound.fanfare();
     store.saveState(true);

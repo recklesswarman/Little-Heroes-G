@@ -43,6 +43,52 @@ import {
   activityLockDocId
 } from "./ids.js";
 
+const PHOTO_PROOF_BONUS_TOKENS = 5;
+const PHOTO_PROOF_BONUS_XP = 15;
+const PHOTO_PROOF_BONUS_SPARKS = 15;
+const PHOTO_URL_MAX_LENGTH = 2048;
+
+function hasUnsafeChars(url) {
+  for (let i = 0; i < url.length; i += 1) {
+    const code = url.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) return true;
+  }
+  return /["'<>]/.test(url);
+}
+
+function sanitizePhotoUrl(rawUrl) {
+  if (typeof rawUrl !== "string") return "";
+  const url = rawUrl.trim();
+  if (!url || url.length >= PHOTO_URL_MAX_LENGTH) return "";
+  if (/^https:\/\/[^\s"'<>\\]+$/i.test(url)) {
+    return url;
+  }
+  if (
+    !url.startsWith("//") &&
+    !url.includes("\\") &&
+    !/^[a-z][a-z0-9+.-]*:/i.test(url) &&
+    !hasUnsafeChars(url)
+  ) {
+    return url;
+  }
+  return "";
+}
+
+function sanitizePhotoProof(raw) {
+  if (!raw || typeof raw !== "object" || !raw.hasPhotoProof) return null;
+  const rawConfidence = Number(raw.aiConfidence);
+  const aiConfidence = Number.isFinite(rawConfidence)
+    ? Math.min(100, Math.max(0, Math.trunc(rawConfidence)))
+    : 0;
+  return {
+    hasPhotoProof: true,
+    photoUrl: sanitizePhotoUrl(raw.photoUrl),
+    aiConfidence,
+    aiFeedback: typeof raw.aiFeedback === "string" ? raw.aiFeedback.trim().slice(0, 500) : "",
+    badgeEarned: typeof raw.badgeEarned === "string" ? raw.badgeEarned.trim().slice(0, 100) : ""
+  };
+}
+
 function cloneWallet(wallet) {
   const w = wallet || {};
   const balances = w.balances || {};
@@ -302,6 +348,7 @@ function planRecordActivity(inputs) {
     title = "",
     existingLock = null,
     lockTaskId = null,
+    photoProof = null,
     curves = DEFAULT_HERO_CUM_XP_TABLE,
     now,
     actor
@@ -347,9 +394,19 @@ function planRecordActivity(inputs) {
     return fail(err.message);
   }
 
+  const validatedPhotoProof = sanitizePhotoProof(photoProof);
+  const hasPet = petId !== null && petId !== undefined && String(petId) !== "";
+  if (validatedPhotoProof) {
+    awardedTokens += PHOTO_PROOF_BONUS_TOKENS;
+    awardedXp += PHOTO_PROOF_BONUS_XP;
+  }
+
+  const photoBonusSparks = validatedPhotoProof && hasPet ? PHOTO_PROOF_BONUS_SPARKS : 0;
+  const awardedSparks = baseSparks + photoBonusSparks;
+
   // Pet Sparks always pay 2x sparks as Pet XP in the same transaction (section 3.5)
-  const totalPetXp = basePetXp + (baseSparks * 2);
-  if ((baseSparks > 0 || totalPetXp > 0) && (petId === null || petId === undefined || String(petId) === "")) {
+  const totalPetXp = basePetXp + (awardedSparks * 2);
+  if ((baseSparks > 0 || basePetXp > 0) && !hasPet) {
     return fail("petId is required when activity awards Pet Sparks or Pet XP");
   }
 
@@ -362,7 +419,7 @@ function planRecordActivity(inputs) {
   const delta = emptyDelta();
   delta.HABIT_TOKENS = awardedTokens + levelUpBonusTokens;
   delta.HERO_XP = awardedXp;
-  delta.PET_SPARKS = baseSparks;
+  delta.PET_SPARKS = awardedSparks;
   delta.PET_XP = totalPetXp;
 
   w.balances.HABIT_TOKENS += delta.HABIT_TOKENS;
@@ -371,10 +428,10 @@ function planRecordActivity(inputs) {
 
   let petLevelBefore = null;
   let petLevelAfter = null;
-  if (petId !== null && petId !== undefined && String(petId) !== "") {
+  if (hasPet) {
     const pet = ensurePetEntry(w, petId);
     petLevelBefore = pet.level;
-    pet.PET_SPARKS += baseSparks;
+    pet.PET_SPARKS += awardedSparks;
     pet.PET_XP += totalPetXp;
     const petAfter = petLevelFromCum(pet.PET_XP);
     pet.level = petAfter.level;
@@ -407,11 +464,21 @@ function planRecordActivity(inputs) {
         lockKey,
         title: title || String(activityId || activityType),
         amount: pendingPoints,
+        tokensAwarded: awardedTokens,
+        xpAwarded: awardedXp,
+        sparksAwarded: awardedSparks,
         earnTxnId: txnId,
         cycleId: String(cycleId),
         status: "pending",
         createdBy: String(actor?.uid || "device"),
-        createdAt: now
+        createdAt: now,
+        ...(validatedPhotoProof ? {
+          hasPhotoProof: true,
+          photoUrl: validatedPhotoProof.photoUrl,
+          aiConfidence: validatedPhotoProof.aiConfidence,
+          aiFeedback: validatedPhotoProof.aiFeedback,
+          badgeEarned: validatedPhotoProof.badgeEarned
+        } : {})
       }
     });
     extraWrites.push({

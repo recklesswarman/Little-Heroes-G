@@ -1,8 +1,7 @@
 import { doc, getDoc, setDoc, onSnapshot, updateDoc, deleteField, arrayRemove } from "firebase/firestore";
 import { db, isFirebaseAvailable, ensureAuthReady } from "../config/firebase.js";
 import { auth } from "../config/firebase.js";
-import { store, STORAGE_KEY, HERO_STAMPED_FIELDS } from "../state/store.js";
-import { DIGITAL_REWARDS_CATALOG } from "../data/digitalRewardsCatalog.js";
+import { store, HERO_STAMPED_FIELDS } from "../state/store.js";
 import {
   buildSlimDigitalGear,
   buildSlimProfileThemes,
@@ -41,6 +40,7 @@ const LOCAL_ONLY_STATE_KEYS = new Set([
   'isPreviewMode',
   'previewSignUpPrompt',
   'householdSetupStep',
+  'pendingHouseholdHandoff',
   'activeView',
   'previousView',
   'selectedPetDetailId',
@@ -76,7 +76,9 @@ const PROTECTED_NESTED_MAP_KEYS = new Set(['pin', 'parentUids', 'parentEmails', 
 
 function normalizeHeroForBaseline(hero) {
   if (!isPlainObject(hero)) return hero;
-  const { updatedAt: _omitUpdatedAt, lastUpdated: _omitLastUpdated, ...rest } = hero;
+  const rest = { ...hero };
+  delete rest.updatedAt;
+  delete rest.lastUpdated;
   return rest;
 }
 
@@ -403,7 +405,7 @@ class FirestoreSyncService {
           if (event?.origin && typeof window !== 'undefined' && window.location?.origin && event.origin !== window.location.origin) return;
           this.handleBroadcastMessage(event.data);
         };
-      } catch (e) {
+      } catch {
         this.broadcastChannel = null;
       }
     }
@@ -748,7 +750,7 @@ class FirestoreSyncService {
   /**
    * Safely join an existing household and immediately subscribe to its live real-time stream.
    * Accepts an optional second argument: either an `inviteToken` string or an options object
-   * `{ requireExisting?: boolean, timeoutMs?: number, inviteToken?: string }`.
+   * `{ requireExisting?: boolean, timeoutMs?: number, inviteToken?: string, skipLedgerJoin?: boolean }`.
    */
   async joinHousehold(code) {
     const secondArg = arguments.length > 1 ? arguments[1] : undefined;
@@ -757,6 +759,7 @@ class FirestoreSyncService {
       ? secondArg.trim()
       : String(options.inviteToken || '').trim();
     const requireExisting = options.requireExisting !== false;
+    const skipLedgerJoin = options.skipLedgerJoin === true;
     const timeoutMs = Number(options.timeoutMs) > 0
       ? Number(options.timeoutMs)
       : (typeof this._joinLookupTimeoutMs === 'number' && this._joinLookupTimeoutMs > 0 ? this._joinLookupTimeoutMs : 5000);
@@ -822,7 +825,9 @@ class FirestoreSyncService {
         const snap = await Promise.race([
           (async () => {
             await this._ensureAuthReady();
-            await enrollViaLedger();
+            if (!skipLedgerJoin) {
+              await enrollViaLedger();
+            }
             return this._fetchHouseholdDoc(cleanCode);
           })(),
           lookupTimeout
@@ -863,25 +868,31 @@ class FirestoreSyncService {
       }
     } else {
       await this._ensureAuthReady();
-      try {
-        await enrollViaLedger();
-      } catch (err) {
-        if (err?.code === 'PERMISSION_DENIED') {
-          return {
-            success: false,
-            code: 'PERMISSION_DENIED',
-            error: err.message || 'A valid parent invite token is required to join this household.'
-          };
+      if (!skipLedgerJoin) {
+        try {
+          await enrollViaLedger();
+        } catch (err) {
+          if (err?.code === 'PERMISSION_DENIED') {
+            return {
+              success: false,
+              code: 'PERMISSION_DENIED',
+              error: err.message || 'A valid parent invite token is required to join this household.'
+            };
+          }
+          throw err;
         }
-        throw err;
       }
     }
 
     const docRef = this._doc(db, "households", cleanCode);
 
     const state = store.getState();
+    const previousCode = usableHouseholdCode(state.household?.syncCode);
     state.household.syncCode = cleanCode;
     state.isDeviceRevoked = false;
+    if (previousCode !== cleanCode) {
+      state.pendingHouseholdHandoff = false;
+    }
     this.lastRejoinedTimestamp = Date.now();
     store.lastRejoinedTimestamp = Date.now();
 
@@ -926,6 +937,7 @@ class FirestoreSyncService {
           resolve({
             success: true,
             isNew: false,
+            ledgerJoined: !skipLedgerJoin,
             kidCount: store.getState().heroes?.length || 1,
             householdName: verifiedCloudData?.householdName || verifiedCloudData?.household?.name || store.getState().household?.name || 'The Hero Family',
             message: `Subscribed to ${cleanCode}`
@@ -948,6 +960,7 @@ class FirestoreSyncService {
           resolve({
             success: true,
             isNew: requireExisting ? false : !exists,
+            ledgerJoined: !skipLedgerJoin,
             kidCount: store.getState().heroes?.length || 1,
             householdName: cloudData?.householdName || cloudData?.household?.name || store.getState().household?.name || 'The Hero Family'
           });
@@ -1644,7 +1657,8 @@ class FirestoreSyncService {
               if (Array.isArray(sanitized.savedHeroCards)) {
                 sanitized.savedHeroCards = sanitized.savedHeroCards.map((c) => {
                   if (c && typeof c === 'object' && typeof c.imageData === 'string' && c.imageData.startsWith('data:')) {
-                    const { imageData: _omit, ...rest } = c;
+                    const rest = { ...c };
+                    delete rest.imageData;
                     return rest;
                   }
                   return c;

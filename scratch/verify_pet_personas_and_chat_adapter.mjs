@@ -16,8 +16,6 @@ import { PET_PERSONAS as SERVER_PET_PERSONAS, PET_VOICE_MAP as SERVER_PET_VOICE_
 import { createRexAgentHandler } from '../server/rexAgentService.js';
 import { store } from '../src/state/store.js';
 import { buildChatWithPetPayload, cloudFunctionsService } from '../src/services/cloudFunctionsService.js';
-import { geminiLiveService } from '../src/services/geminiLiveService.js';
-import { rexEngine } from '../src/services/rexCompanionEngine.js';
 import { talkToRexAGY } from '../src/services/heroAgentService.js';
 
 let failures = 0;
@@ -160,8 +158,8 @@ await check('buildChatWithPetPayload derives ageTier from store.isEasyMode() and
   assert.strictEqual(toddlerPayload.ageTier, 'toddler');
 });
 
-// 6. All three client fallback callers route through cloudFunctionsService with unified contract
-await check('cloudFunctionsService, heroAgentService, rexCompanionEngine, and geminiLiveService send unified payload', async () => {
+// 6. Client fallback callers route through cloudFunctionsService with unified contract
+await check('cloudFunctionsService and heroAgentService send unified payload', async () => {
   const capturedPayloads = [];
   const origFunctions = cloudFunctionsService.functionsInstance;
   const origFactory = cloudFunctionsService.callableFactory;
@@ -171,7 +169,6 @@ await check('cloudFunctionsService, heroAgentService, rexCompanionEngine, and ge
   const origGetActivePet = store.getActivePet;
   const origSelectedHero = store.state.selectedHero;
   const origHousehold = store.state.household;
-  const origLiveSpeak = rexEngine.speak;
 
   // Pin clock to midday so bedtime gate never fires during test
   const RealDate = globalThis.Date;
@@ -202,7 +199,6 @@ await check('cloudFunctionsService, heroAgentService, rexCompanionEngine, and ge
 
     // Force AGY / rex-agent network endpoints to fail so fallbacks invoke chatWithPet
     globalThis.fetch = async () => { throw new Error('AGY unavailable'); };
-    rexEngine.speak = () => {};
 
     // Caller A: direct cloudFunctionsService.chatWithPet
     await cloudFunctionsService.chatWithPet({ petId: '23', message: 'Direct call' });
@@ -210,13 +206,7 @@ await check('cloudFunctionsService, heroAgentService, rexCompanionEngine, and ge
     // Caller B: heroAgentService.talkToRexAGY fallback
     await talkToRexAGY('Hero agent fallback', 'hero_kid_7', '23');
 
-    // Caller C: geminiLiveService.askRexChat fallback
-    await geminiLiveService.askRexChat('Gemini live fallback');
-
-    // Caller D: rexCompanionEngine.sendToRex fallback
-    await rexEngine.sendToRex('Rex engine fallback');
-
-    assert.ok(capturedPayloads.length >= 4, `Expected >= 4 unified chatWithPet calls, got ${capturedPayloads.length}`);
+    assert.ok(capturedPayloads.length >= 2, `Expected >= 2 unified chatWithPet calls, got ${capturedPayloads.length}`);
     for (const p of capturedPayloads) {
       assert.strictEqual(p.householdCode, 'HERO-8842');
       assert.strictEqual(p.heroId, 'hero_kid_7');
@@ -239,7 +229,6 @@ await check('cloudFunctionsService, heroAgentService, rexCompanionEngine, and ge
     store.getActivePet = origGetActivePet;
     store.state.selectedHero = origSelectedHero;
     store.state.household = origHousehold;
-    rexEngine.speak = origLiveSpeak;
   }
 });
 

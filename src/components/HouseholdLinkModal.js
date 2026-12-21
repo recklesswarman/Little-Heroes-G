@@ -3,7 +3,7 @@ import { PARENT_INVITES_ENABLED } from '../config/parentInvites.js';
 import { Sound } from '../audio/sfx.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
-import { announceStatus, renderTabList, renderTabPanel, bindTabList } from '../utils/ariaControls.js';
+import { announceStatus } from '../utils/ariaControls.js';
 import { firebaseAuth } from '../services/firebaseAuthService.js';
 import { firestoreSync, isQuotaExhaustedGlobal } from '../services/firestoreSyncService.js';
 import { persistentLink } from '../services/persistentLinkService.js';
@@ -12,7 +12,28 @@ import { ledgerClient } from '../services/ledgerClient.js';
 import { renderIcon, renderIconButton } from '../utils/icon.js';
 import { modalDialogAttrs } from '../utils/modalDialogA11y.js';
 import { usableHouseholdCode } from '../utils/householdHeuristics.js';
-import { renderFormField, setFieldError } from '../utils/formFieldHelpers.js';
+import {
+  renderParentAuthPanel,
+  attachParentAuthPanelListeners
+} from './parentAuthPanel.js';
+
+const HOUSEHOLD_AUTH_PANEL_IDS = {
+  tablistId: 'household-auth-tablist',
+  googleTabId: 'household-tab-google',
+  emailTabId: 'household-tab-email',
+  googlePanelId: 'household-tabpanel-google',
+  emailPanelId: 'household-tabpanel-email',
+  googleBtnId: 'auth-google-signin-btn',
+  emailFormId: 'household-email-form',
+  emailInputId: 'household-email-input',
+  passwordInputId: 'household-password-input',
+  togglePasswordBtnId: 'household-toggle-password-btn',
+  submitBtnId: 'household-email-submit-btn',
+  modeSignUpBtnId: 'household-mode-signup-btn',
+  modeResetBtnId: 'household-mode-reset-btn',
+  modeSignInBtnId: 'household-mode-signin-btn',
+  errorBannerId: 'household-auth-error'
+};
 
 let isHouseholdModalOpen = false;
 let activeInviteState = null; // { token, expiresAtMs, error, status }
@@ -73,10 +94,6 @@ export function renderHouseholdLinkModal() {
   const parentDisplayName = parentUser ? (parentUser.displayName || parentUser.email || 'Parent Admin') : '';
   const activeSyncCode = usableHouseholdCode(household.syncCode);
   const resolvedCreateDraftName = createHouseholdDraftName || household.name || 'The Hero Family';
-
-  const emailSubmitLabel = isHouseholdAuthLoading
-    ? (householdEmailMode === 'signup' ? 'Creating Account...' : householdEmailMode === 'reset' ? 'Sending Reset Link...' : 'Signing In...')
-    : (householdEmailMode === 'signup' ? 'Create Account & Link' : householdEmailMode === 'reset' ? 'Send Reset Link' : 'Sign In with Email');
 
   return `
     <div id="household-modal-backdrop" class="fixed inset-0 bg-background/85 backdrop-blur-md z-50 flex items-center justify-center p-4 overflow-y-auto animate-fade-in select-none">
@@ -224,137 +241,39 @@ export function renderHouseholdLinkModal() {
               ` : ''}
 
               <!-- Segmented Google | Email Switcher -->
-              ${renderTabList({
-                id: 'household-auth-tablist',
+              ${renderParentAuthPanel({
+                activeTab: householdAuthTab,
+                emailMode: householdEmailMode,
+                draftEmail: householdDraftEmail,
+                isLoading: isHouseholdAuthLoading,
+                hasAuthError: Boolean(activeAuthError),
+                ids: HOUSEHOLD_AUTH_PANEL_IDS,
+                tabDataAttr: 'data-household-auth-tab',
+                eyeOpenAttr: 'data-household-eye-open',
+                eyeClosedAttr: 'data-household-eye-closed',
                 ariaLabel: 'Household parent sign-in method',
-                className: 'w-full bg-surface-container-lowest border border-surface-container-highest rounded-full p-1 grid grid-cols-2 gap-1',
-                items: [
-                  {
-                    id: 'household-tab-google',
-                    controls: 'household-tabpanel-google',
-                    selected: householdAuthTab === 'google',
-                    dataAttrs: { 'data-household-auth-tab': 'google' },
-                    className: `min-h-[48px] rounded-full text-xs font-headline transition-all cursor-pointer ${householdAuthTab === 'google' ? 'bg-primary text-slate-950 font-black shadow-sm' : 'text-on-surface-variant hover:text-white font-bold'}`,
-                    content: 'Google'
-                  },
-                  {
-                    id: 'household-tab-email',
-                    controls: 'household-tabpanel-email',
-                    selected: householdAuthTab === 'email',
-                    dataAttrs: { 'data-household-auth-tab': 'email' },
-                    className: `min-h-[48px] rounded-full text-xs font-headline transition-all cursor-pointer ${householdAuthTab === 'email' ? 'bg-primary text-slate-950 font-black shadow-sm' : 'text-on-surface-variant hover:text-white font-bold'}`,
-                    content: 'Email'
-                  }
-                ]
-              })}
-
-              ${renderTabPanel({
-                id: `household-tabpanel-${householdAuthTab}`,
-                labelledBy: `household-tab-${householdAuthTab}`,
-                className: 'w-full',
-                content: householdAuthTab === 'google' ? `
-                <!-- Google Sign In Button -->
-                <button
-                  id="auth-google-signin-btn"
-                  type="button"
-                  class="w-full bg-[#ffffff] hover:bg-[#f1f5f9] text-[#1e293b] font-headline text-xs font-black py-3 min-h-[48px] rounded-xl flex items-center justify-center gap-2 shadow-xs border border-[#cbd5e1] active:scale-98 transition-all cursor-pointer ${isHouseholdAuthLoading ? 'opacity-60 pointer-events-none' : ''}"
-                  ${isHouseholdAuthLoading ? 'disabled' : ''}
-                >
-                  <svg class="w-4 h-4" viewBox="0 0 24 24" aria-hidden="true">
-                    <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" />
-                    <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" />
-                    <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z" />
-                    <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z" />
-                  </svg>
-                  <span>${isHouseholdAuthLoading ? 'Connecting to Google...' : 'Sign in with Google'}</span>
-                </button>
-              ` : `
-                <!-- Email Sign-In / Sign-Up / Reset Form -->
-                <form id="household-email-form" class="flex flex-col gap-2" novalidate>
-                  ${householdEmailMode === 'reset' ? `
-                    <p class="text-[11px] text-on-surface-variant font-semibold">
-                      Enter your parent email and we will send a password reset link.
-                    </p>
-                  ` : ''}
-                  <div>
-                    ${renderFormField({
-                      id: 'household-email-input',
-                      label: 'Parent email address',
-                      srOnlyLabel: true,
-                      wrapperClass: null,
-                      invalid: Boolean(activeAuthError),
-                      errorId: 'household-auth-error',
-                      required: true,
-                      controlHtml: `<input
-                      id="household-email-input"
-                      type="email"
-                      autocomplete="email"
-                      value="${escapeHtml(householdDraftEmail)}"
-                      placeholder="Parent email address"
-                      required
-                      class="w-full bg-surface-container-lowest border ${activeAuthError ? 'border-error' : 'border-surface-container-highest focus:border-primary'} rounded-xl px-3.5 py-2.5 min-h-[48px] text-xs font-bold text-inverse-surface placeholder-on-surface-variant"
-                    />`
-                    })}
-                  </div>
-                  ${householdEmailMode !== 'reset' ? `
-                    <div class="relative">
-                      ${renderFormField({
-                        id: 'household-password-input',
-                        label: 'Password',
-                        srOnlyLabel: true,
-                        wrapperClass: null,
-                        invalid: Boolean(activeAuthError),
-                        errorId: 'household-auth-error',
-                        required: true,
-                        controlHtml: `<input
-                        id="household-password-input"
-                        type="password"
-                        autocomplete="${householdEmailMode === 'signup' ? 'new-password' : 'current-password'}"
-                        placeholder="${householdEmailMode === 'signup' ? 'Create password (8+ characters)' : 'Password'}"
-                        required
-                        class="w-full bg-surface-container-lowest border ${activeAuthError ? 'border-error' : 'border-surface-container-highest focus:border-primary'} rounded-xl pl-3.5 pr-12 py-2.5 min-h-[48px] text-xs font-bold text-inverse-surface placeholder-on-surface-variant"
-                      />`
-                      })}
-                      <button
-                        id="household-toggle-password-btn"
-                        type="button"
-                        aria-label="Show password"
-                        class="absolute inset-y-0 right-0 min-w-[48px] min-h-[48px] flex items-center justify-center text-on-surface-variant hover:text-white cursor-pointer"
-                      >
-                        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true" data-household-eye-open="true">
-                          <path d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" stroke-linecap="round" stroke-linejoin="round"></path>
-                          <path d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" stroke-linecap="round" stroke-linejoin="round"></path>
-                        </svg>
-                        <svg class="w-4 h-4 hidden" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true" data-household-eye-closed="true">
-                          <path d="M13.875 18.825A10.05 10.05 0 0112 19c-4.478 0-8.268-2.943-9.543-7a9.97 9.97 0 011.563-3.029m5.858.908a3 3 0 114.243 4.243M9.878 9.878l4.242 4.242M3 3l18 18" stroke-linecap="round" stroke-linejoin="round"></path>
-                        </svg>
-                      </button>
-                    </div>
-                  ` : ''}
-                  <button
-                    id="household-email-submit-btn"
-                    type="submit"
-                    class="w-full bg-primary hover:brightness-110 text-slate-950 font-headline text-xs font-black py-3 min-h-[48px] rounded-xl border-b-4 border-emerald-700 active:translate-y-0.5 transition-all cursor-pointer ${isHouseholdAuthLoading ? 'opacity-60 pointer-events-none' : ''}"
-                    ${isHouseholdAuthLoading ? 'disabled' : ''}
-                  >
-                    ${emailSubmitLabel}
-                  </button>
-                  <div class="flex items-center justify-center gap-4 text-[11px] text-on-surface-variant font-bold">
-                    ${householdEmailMode === 'signin' ? `
-                      <button id="household-mode-signup-btn" type="button" class="min-h-[48px] px-2 hover:text-primary cursor-pointer">
-                        Create account
-                      </button>
-                      <button id="household-mode-reset-btn" type="button" class="min-h-[48px] px-2 hover:text-primary cursor-pointer">
-                        Forgot password?
-                      </button>
-                    ` : `
-                      <button id="household-mode-signin-btn" type="button" class="min-h-[48px] px-2 hover:text-primary cursor-pointer">
-                        ${householdEmailMode === 'signup' ? 'Already have an account? Sign in' : 'Back to Sign In'}
-                      </button>
-                    `}
-                  </div>
-                </form>
-              `
+                copy: {
+                  googleButtonLabel: 'Sign in with Google',
+                  signupSubmitLabel: 'Create Account & Link',
+                  resetPromptText: 'Enter your parent email and we will send a password reset link.'
+                },
+                classes: {
+                  tablistClass: 'w-full bg-surface-container-lowest border border-surface-container-highest rounded-full p-1 grid grid-cols-2 gap-1',
+                  tabClass: 'min-h-[48px] rounded-full text-xs font-headline transition-all cursor-pointer',
+                  activeTabClass: 'bg-primary text-slate-950 font-black shadow-sm',
+                  inactiveTabClass: 'text-on-surface-variant hover:text-white font-bold',
+                  tabPanelClass: 'w-full',
+                  googleBtnClass: 'w-full bg-[#ffffff] hover:bg-[#f1f5f9] text-[#1e293b] font-headline text-xs font-black py-3 min-h-[48px] rounded-xl flex items-center justify-center gap-2 shadow-xs border border-[#cbd5e1] active:scale-98 transition-all cursor-pointer',
+                  googleIconClass: 'w-4 h-4',
+                  formClass: 'flex flex-col gap-2',
+                  resetPromptClass: 'text-[11px] text-on-surface-variant font-semibold',
+                  emailInputClass: 'w-full bg-surface-container-lowest border rounded-xl px-3.5 py-2.5 min-h-[48px] text-xs font-bold text-inverse-surface placeholder-on-surface-variant',
+                  passwordInputClass: 'w-full bg-surface-container-lowest border rounded-xl pl-3.5 pr-12 py-2.5 min-h-[48px] text-xs font-bold text-inverse-surface placeholder-on-surface-variant',
+                  togglePasswordBtnClass: 'absolute inset-y-0 right-0 min-w-[48px] min-h-[48px] flex items-center justify-center text-on-surface-variant hover:text-white cursor-pointer',
+                  submitBtnClass: 'w-full bg-primary hover:brightness-110 text-slate-950 font-headline text-xs font-black py-3 min-h-[48px] rounded-xl border-b-4 border-emerald-700 active:translate-y-0.5 transition-all cursor-pointer',
+                  modeRowClass: 'flex items-center justify-center gap-4 text-[11px] text-on-surface-variant font-bold',
+                  modeBtnClass: 'min-h-[48px] px-2 hover:text-primary cursor-pointer'
+                }
               })}
             </div>
           `
@@ -622,151 +541,43 @@ export function attachHouseholdLinkModalListeners() {
     });
   }
 
-  bindTabList('household-auth-tablist', {
-    onSelect: (tabEl) => {
-      const nextTab = tabEl.getAttribute('data-household-auth-tab');
-      if (!nextTab || householdAuthTab === nextTab) return;
-      Sound.click();
+  attachParentAuthPanelListeners({
+    ids: HOUSEHOLD_AUTH_PANEL_IDS,
+    tabDataAttr: 'data-household-auth-tab',
+    eyeOpenAttr: 'data-household-eye-open',
+    eyeClosedAttr: 'data-household-eye-closed',
+    getActiveTab: () => householdAuthTab,
+    setActiveTab: (nextTab) => {
       householdAuthTab = nextTab;
+    },
+    getEmailMode: () => householdEmailMode,
+    setEmailMode: (nextMode) => {
+      householdEmailMode = nextMode;
+    },
+    setDraftEmail: (nextEmail) => {
+      householdDraftEmail = nextEmail;
+    },
+    getIsLoading: () => isHouseholdAuthLoading,
+    setIsLoading: (loading) => {
+      isHouseholdAuthLoading = loading;
+    },
+    getAuthError: () => householdAuthError,
+    setAuthError: (message) => {
+      householdAuthError = message;
+    },
+    clearAuthError: () => {
+      householdAuthError = '';
+    },
+    setAuthSuccess: (message) => {
+      householdAuthSuccess = message;
+    },
+    clearFeedback: () => {
       householdAuthError = '';
       householdAuthSuccess = '';
-      store.clearAuthError();
-      store.notify();
-    }
+    },
+    emailErrorLogLabel: 'Household email auth error:',
+    googleErrorLogLabel: 'Household Google sign-in error:'
   });
-
-  const modeSignUpBtn = document.getElementById('household-mode-signup-btn');
-  if (modeSignUpBtn) {
-    modeSignUpBtn.addEventListener('click', () => {
-      Sound.click();
-      const emailInput = document.getElementById('household-email-input');
-      if (emailInput) householdDraftEmail = emailInput.value.trim();
-      householdEmailMode = 'signup';
-      householdAuthError = '';
-      householdAuthSuccess = '';
-      store.clearAuthError();
-      store.notify();
-    });
-  }
-
-  const modeResetBtn = document.getElementById('household-mode-reset-btn');
-  if (modeResetBtn) {
-    modeResetBtn.addEventListener('click', () => {
-      Sound.click();
-      const emailInput = document.getElementById('household-email-input');
-      if (emailInput) householdDraftEmail = emailInput.value.trim();
-      householdEmailMode = 'reset';
-      householdAuthError = '';
-      householdAuthSuccess = '';
-      store.clearAuthError();
-      store.notify();
-    });
-  }
-
-  const modeSignInBtn = document.getElementById('household-mode-signin-btn');
-  if (modeSignInBtn) {
-    modeSignInBtn.addEventListener('click', () => {
-      Sound.click();
-      const emailInput = document.getElementById('household-email-input');
-      if (emailInput) householdDraftEmail = emailInput.value.trim();
-      householdEmailMode = 'signin';
-      householdAuthError = '';
-      householdAuthSuccess = '';
-      store.clearAuthError();
-      store.notify();
-    });
-  }
-
-  const togglePasswordBtn = document.getElementById('household-toggle-password-btn');
-  if (togglePasswordBtn) {
-    togglePasswordBtn.addEventListener('click', () => {
-      const passwordInput = document.getElementById('household-password-input');
-      if (!passwordInput) return;
-      const isHidden = passwordInput.type === 'password';
-      passwordInput.type = isHidden ? 'text' : 'password';
-      togglePasswordBtn.setAttribute('aria-label', isHidden ? 'Hide password' : 'Show password');
-      const eyeOpen = togglePasswordBtn.querySelector('[data-household-eye-open]');
-      const eyeClosed = togglePasswordBtn.querySelector('[data-household-eye-closed]');
-      if (eyeOpen) eyeOpen.classList.toggle('hidden', isHidden);
-      if (eyeClosed) eyeClosed.classList.toggle('hidden', !isHidden);
-    });
-  }
-
-  const householdEmailInputEl = document.getElementById('household-email-input');
-  const householdPasswordInputEl = document.getElementById('household-password-input');
-  const clearHouseholdAuthFieldError = () => {
-    if (householdAuthError || store.getAuthError() || householdEmailInputEl?.getAttribute?.('aria-invalid') === 'true' || householdPasswordInputEl?.getAttribute?.('aria-invalid') === 'true') {
-      householdAuthError = '';
-      store.clearAuthError();
-      const bannerEl = document.getElementById('household-auth-error');
-      setFieldError(householdEmailInputEl, bannerEl, '');
-      setFieldError(householdPasswordInputEl, bannerEl, '');
-    }
-  };
-  householdEmailInputEl?.addEventListener('input', clearHouseholdAuthFieldError);
-  householdPasswordInputEl?.addEventListener('input', clearHouseholdAuthFieldError);
-
-  const emailForm = document.getElementById('household-email-form');
-  if (emailForm) {
-    emailForm.addEventListener('submit', async (e) => {
-      e.preventDefault();
-      if (isHouseholdAuthLoading) return;
-
-      const emailInput = document.getElementById('household-email-input');
-      const passwordInput = document.getElementById('household-password-input');
-      const email = emailInput?.value?.trim() || '';
-      const password = passwordInput?.value || '';
-      householdDraftEmail = email;
-
-      Sound.click();
-      isHouseholdAuthLoading = true;
-      householdAuthError = '';
-      householdAuthSuccess = '';
-      store.clearAuthError();
-      store.notify();
-
-      try {
-        if (householdEmailMode === 'reset') {
-          await firebaseAuth.sendPasswordReset(email);
-          householdAuthSuccess = `Password reset email sent to ${email}. Check your inbox, then sign in with your new password.`;
-          householdEmailMode = 'signin';
-        } else if (householdEmailMode === 'signup') {
-          await firebaseAuth.signUpWithEmail(email, password);
-        } else {
-          await firebaseAuth.signInWithEmail(email, password);
-        }
-      } catch (err) {
-        console.warn('Household email auth error:', err);
-        householdAuthError = err?.message || 'Could not complete email sign-in. Please try again.';
-      } finally {
-        isHouseholdAuthLoading = false;
-        store.notify();
-      }
-    });
-  }
-
-  const googleBtn = document.getElementById('auth-google-signin-btn');
-  if (googleBtn) {
-    googleBtn.addEventListener('click', async () => {
-      if (isHouseholdAuthLoading) return;
-      Sound.click();
-      isHouseholdAuthLoading = true;
-      householdAuthError = '';
-      householdAuthSuccess = '';
-      store.clearAuthError();
-      store.notify();
-
-      try {
-        await firebaseAuth.signInWithGoogle();
-      } catch (err) {
-        console.warn('Household Google sign-in error:', err);
-        householdAuthError = err?.message || 'Google sign-in could not be completed. Please try again.';
-      } finally {
-        isHouseholdAuthLoading = false;
-        store.notify();
-      }
-    });
-  }
 
   const signOutBtn = document.getElementById('auth-signout-btn');
   if (signOutBtn) {
@@ -919,6 +730,26 @@ export function attachHouseholdLinkModalListeners() {
       createHouseholdError = '';
       createHouseholdSuccess = '';
       store.notify();
+      document.getElementById('household-create-name-input')?.focus?.();
+    });
+  }
+
+  const createNameInput = document.getElementById('household-create-name-input');
+  if (createNameInput) {
+    createNameInput.addEventListener('input', (e) => {
+      createHouseholdDraftName = e.target.value;
+      if (createHouseholdError) {
+        createHouseholdError = '';
+      }
+    });
+    createNameInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && !isCreateHouseholdLoading) {
+        e.preventDefault();
+        e.stopPropagation();
+        isCreateHouseholdOpen = false;
+        createHouseholdError = '';
+        store.notify();
+      }
     });
   }
 
@@ -940,7 +771,16 @@ export function attachHouseholdLinkModalListeners() {
       if (isCreateHouseholdLoading) return;
 
       const nameInput = document.getElementById('household-create-name-input');
-      const familyName = (nameInput?.value || '').trim() || 'The Hero Family';
+      const familyName = (nameInput?.value || '').trim();
+      if (!familyName) {
+        Sound.hit();
+        createHouseholdDraftName = '';
+        createHouseholdError = 'Please enter a household name.';
+        announceStatus(createHouseholdError, { politeness: 'assertive' });
+        store.notify();
+        document.getElementById('household-create-name-input')?.focus?.();
+        return;
+      }
       createHouseholdDraftName = familyName;
 
       Sound.click();

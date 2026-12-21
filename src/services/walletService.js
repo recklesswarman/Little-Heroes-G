@@ -97,6 +97,7 @@ let _hasServerInventorySnapshot = false;
 
 const _walletsById = new Map();       // heroId -> wallet doc
 const _pendingApprovals = new Map();  // approvalId -> approval doc
+const _optimisticApprovals = new Map(); // txnId -> { txnId, approval, createdAt }
 const _inventoryByKey = new Map();    // `${heroId}__${itemId}` -> inventory doc
 const _heroesById = new Map();        // heroId -> hero profile doc
 const _membersByUid = new Map();      // uid -> member doc
@@ -210,6 +211,47 @@ export function getWallet(heroId) {
   return _walletsById.get(heroId) || null;
 }
 
+export function getEffectiveWallet(heroId) {
+  const w = getWallet(heroId);
+  if (!w) return null;
+  const overlays = _overlaysByHero.get(heroId);
+  if (!overlays || overlays.length === 0) return w;
+
+  const balances = {
+    ...(w.balances || {}),
+    [CURRENCIES.GOLD_POINTS]: Math.max(0, Math.trunc((Number(w.balances?.[CURRENCIES.GOLD_POINTS]) || 0) + _overlayDeltaFor(heroId, CURRENCIES.GOLD_POINTS, null))),
+    [CURRENCIES.HABIT_TOKENS]: Math.max(0, Math.trunc((Number(w.balances?.[CURRENCIES.HABIT_TOKENS]) || 0) + _overlayDeltaFor(heroId, CURRENCIES.HABIT_TOKENS, null))),
+    [CURRENCIES.HERO_XP]: Math.max(0, Math.trunc((Number(w.balances?.[CURRENCIES.HERO_XP]) || 0) + _overlayDeltaFor(heroId, CURRENCIES.HERO_XP, null)))
+  };
+
+  const pets = {};
+  const petIds = new Set(Object.keys(w.pets || {}));
+  for (const ov of overlays) {
+    for (const key of Object.keys(ov.deltas || {})) {
+      if (key.startsWith(`${CURRENCIES.PET_SPARKS}:`) || key.startsWith(`${CURRENCIES.PET_XP}:`)) {
+        const pid = key.slice(key.indexOf(':') + 1);
+        if (pid) petIds.add(pid);
+      }
+    }
+  }
+  for (const pid of petIds) {
+    const basePet = w.pets?.[pid] || { PET_SPARKS: 0, PET_XP: 0, level: 1 };
+    const sparksDelta = _overlayDeltaFor(heroId, CURRENCIES.PET_SPARKS, pid);
+    const xpDelta = _overlayDeltaFor(heroId, CURRENCIES.PET_XP, pid);
+    pets[pid] = {
+      ...basePet,
+      PET_SPARKS: Math.max(0, Math.trunc((Number(basePet.PET_SPARKS) || 0) + sparksDelta)),
+      PET_XP: Math.max(0, Math.trunc((Number(basePet.PET_XP) || 0) + xpDelta))
+    };
+  }
+
+  return {
+    ...w,
+    balances,
+    pets
+  };
+}
+
 export function getAllWallets() {
   const out = {};
   for (const [k, v] of _walletsById.entries()) {
@@ -227,8 +269,72 @@ export function getAllHeroProfiles() {
   return Array.from(_heroesById.values());
 }
 
+function _approvalMatchesServer(optApproval, serverReq) {
+  if (!optApproval || !serverReq) return false;
+  if (optApproval.earnTxnId && serverReq.earnTxnId && optApproval.earnTxnId === serverReq.earnTxnId) return true;
+  if (optApproval.requestId && serverReq.requestId && optApproval.requestId === serverReq.requestId) return true;
+  if (optApproval.id && serverReq.id && optApproval.id === serverReq.id) return true;
+  const optHero = optApproval.heroId || optApproval.kidId;
+  const srvHero = serverReq.heroId || serverReq.kidId;
+  if (optHero && srvHero && optHero === srvHero && serverReq.status === 'pending') {
+    if (optApproval.lockKey && serverReq.lockKey && optApproval.lockKey === serverReq.lockKey) return true;
+    if (optApproval.taskId && serverReq.taskId && optApproval.taskId === serverReq.taskId) return true;
+  }
+  return false;
+}
+
+function _reconcileOptimisticApprovals() {
+  if (_optimisticApprovals.size === 0) return;
+  const serverList = Array.from(_pendingApprovals.values());
+  for (const [txnId, entry] of _optimisticApprovals.entries()) {
+    if (serverList.some((srv) => _approvalMatchesServer(entry.approval, srv))) {
+      _optimisticApprovals.delete(txnId);
+    }
+  }
+}
+
+export function applyOptimisticApproval(approval, txnId) {
+  if (!approval || typeof approval !== 'object') return;
+  const key = txnId || approval.earnTxnId || approval.requestId || approval.id || `opt_req_${Date.now()}`;
+  _optimisticApprovals.set(key, {
+    txnId: key,
+    approval: { ...approval },
+    createdAt: Date.now()
+  });
+  _notify();
+}
+
+export function clearOptimisticApproval(txnId) {
+  if (!txnId) {
+    if (_optimisticApprovals.size === 0) return;
+    _optimisticApprovals.clear();
+    _notify();
+    return;
+  }
+  let removed = false;
+  if (_optimisticApprovals.delete(txnId)) {
+    removed = true;
+  } else {
+    for (const [key, entry] of _optimisticApprovals.entries()) {
+      if (entry.approval?.id === txnId || entry.approval?.requestId === txnId) {
+        _optimisticApprovals.delete(key);
+        removed = true;
+      }
+    }
+  }
+  if (removed) _notify();
+}
+
 export function getPendingApprovals() {
-  return Array.from(_pendingApprovals.values());
+  const serverList = Array.from(_pendingApprovals.values());
+  if (_optimisticApprovals.size === 0) return serverList;
+  const out = [...serverList];
+  for (const entry of _optimisticApprovals.values()) {
+    if (!serverList.some((srv) => _approvalMatchesServer(entry.approval, srv))) {
+      out.unshift(entry.approval);
+    }
+  }
+  return out;
 }
 
 export function getMembers() {
@@ -301,17 +407,24 @@ export function clearOptimistic(heroId, txnId) {
   if (!heroId) return;
   if (!txnId) {
     _overlaysByHero.delete(heroId);
+    for (const [key, entry] of _optimisticApprovals.entries()) {
+      if ((entry.approval?.heroId || entry.approval?.kidId) === heroId) {
+        _optimisticApprovals.delete(key);
+      }
+    }
     _notify();
     return;
   }
   const list = _overlaysByHero.get(heroId);
-  if (!list) return;
-  const remaining = list.filter((ov) => ov.txnId !== txnId);
-  if (remaining.length === 0) {
-    _overlaysByHero.delete(heroId);
-  } else {
-    _overlaysByHero.set(heroId, remaining);
+  if (list) {
+    const remaining = list.filter((ov) => ov.txnId !== txnId);
+    if (remaining.length === 0) {
+      _overlaysByHero.delete(heroId);
+    } else {
+      _overlaysByHero.set(heroId, remaining);
+    }
   }
+  _optimisticApprovals.delete(txnId);
   _notify();
 }
 
@@ -704,6 +817,7 @@ function _attachListeners(normalized, token) {
       idKey: 'id',
       includeMetadata: true,
       onServer: (snap) => {
+        _reconcileOptimisticApprovals();
         if (snap.metadata?.fromCache || _hasServerApprovalSnapshot) return false;
         _hasServerApprovalSnapshot = true;
         return true;
@@ -795,6 +909,7 @@ export function stop() {
   _lastRefreshAt = 0;
   _walletsById.clear();
   _pendingApprovals.clear();
+  _optimisticApprovals.clear();
   _inventoryByKey.clear();
   _heroesById.clear();
   _membersByUid.clear();
@@ -834,6 +949,7 @@ export function _injectSnapshotForTest({
     for (const req of approvals) {
       _pendingApprovals.set(req.id, req);
     }
+    _reconcileOptimisticApprovals();
     if (!fromCache) _hasServerApprovalSnapshot = true;
   }
   if (inventory) {
@@ -879,10 +995,13 @@ export const walletService = {
   subscribe,
   ingestWalletDoc,
   getWallet,
+  getEffectiveWallet,
   getAllWallets,
   getHeroProfile,
   getAllHeroProfiles,
   getPendingApprovals,
+  applyOptimisticApproval,
+  clearOptimisticApproval,
   getMembers,
   getInventoryForHero,
   heroOwnsItem,

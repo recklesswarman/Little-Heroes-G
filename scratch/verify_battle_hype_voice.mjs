@@ -119,7 +119,7 @@ await test('speakHype: plays the Kokoro clip instead of the browser voice once i
     for (const line of announcer.HYPE_LINES.hit) {
       await hypeAudio.prepareHypeAudio(line, { fetchImpl });
     }
-    for (let i = 0; i < 6; i++) announcer.speakHype('hit', 20000 + i * 3000); // HIT_HYPE_EVERY_N gate
+    for (let i = 0; i < 16; i++) announcer.speakHype('hit', 20000 + i * 3000); // HIT_HYPE_EVERY_N gate
     for (let t = 0; t < 200 && audioCalls.length < 1; t++) {
       await new Promise((r) => setTimeout(r, 5));
     }
@@ -182,7 +182,7 @@ await test('battle voice is pre-warmed and ducks the PiP song in battleMediaCont
   assert.ok(mediaSrc.includes('setVolume?.(BATTLE_VIDEO_DUCK_VOLUME)') && mediaSrc.includes('setVolume?.(BATTLE_VIDEO_NORMAL_VOLUME)'));
 });
 
-await test('resetAnnouncerHitCounter sends at most 12 sequential prewarm requests matching upcoming shuffle-bag lines', async () => {
+await test('resetAnnouncerHitCounter sends up to 40 sequential prewarm requests from the whole pool', async () => {
   announcer._resetAnnouncerStateForTest();
   hypeAudio._resetHypeAudio();
   const origFetch = globalThis.fetch;
@@ -203,13 +203,17 @@ await test('resetAnnouncerHitCounter sends at most 12 sequential prewarm request
     };
   };
   try {
-    const expectedUpcoming = announcer.peekUpcomingLines(2);
-    assert.equal(expectedUpcoming.length, 12, '2 upcoming lines across 6 triggers = 12');
+    const uniqueLines = [...new Set(announcer.getAllHypeLines())];
     announcer.resetAnnouncerHitCounter(1000);
     await hypeAudio._waitForPrewarmForTest();
-    assert.ok(requested.length <= 12 && requested.length >= 11, `expected <= 12 unique requests, got ${requested.length}`);
-    assert.equal(maxInFlight, 1, 'prewarming must run sequentially (single worker)');
-    assert.deepEqual(requested, [...new Set(expectedUpcoming)], 'prewarms exact upcoming lines in order');
+    // Every line is cached server-side by text+voice once rendered, so this
+    // 40-line cap is well under Kokoro's ~60 req/min limit even on a cold
+    // deploy; the remaining lines get warmed by later battles (already-ready
+    // lines are skipped for free and don't count against the cap).
+    assert.equal(requested.length, 40, `expected 40 unique requests, got ${requested.length}`);
+    assert.equal(maxInFlight, 1, 'prewarming must run sequentially (single worker), never bursting the Pi');
+    assert.ok(requested.every((line) => uniqueLines.includes(line)), 'only prewarms real hype lines');
+    assert.equal(new Set(requested).size, requested.length, 'no duplicate requests in one battle-start prewarm');
   } finally {
     globalThis.fetch = origFetch;
     hypeAudio._resetHypeAudio();
@@ -339,21 +343,18 @@ await test('speakHype lazily prewarms the next uncached line from the spoken tri
     };
   };
   try {
-    // Pre-warm the initial 2 upcoming lines for every trigger
-    announcer.resetAnnouncerHitCounter(1000);
-    await hypeAudio._waitForPrewarmForTest();
-    const initialCount = requested.length;
-    assert.ok(initialCount <= 12);
-
-    // Inspect the 3rd upcoming streak line before speaking: after speaking the 1st,
-    // the 2nd is already cached ready, so speakHype should enqueue the 3rd line.
-    const upcomingBefore = announcer.peekUpcomingLines(3);
+    // Simulate Kokoro mid-render at battle start: only the first 2 upcoming
+    // streak lines have been warmed so far, the 3rd is still uncached.
+    const upcomingAll = announcer.peekUpcomingLines(3);
     const streakStartIdx = Object.keys(announcer.HYPE_LINES).indexOf('streak') * 3;
-    const thirdStreakLine = upcomingBefore[streakStartIdx + 2];
+    const [firstStreakLine, secondStreakLine, thirdStreakLine] = upcomingAll.slice(streakStartIdx, streakStartIdx + 3);
+    hypeAudio.prewarmHypeLines([firstStreakLine, secondStreakLine]);
+    await hypeAudio._waitForPrewarmForTest();
+    assert.deepEqual(requested, [firstStreakLine, secondStreakLine]);
     assert.equal(hypeAudio.readyHypeAudio(thirdStreakLine), null, '3rd streak line is not yet cached');
 
     requested.length = 0;
-    announcer.speakHype('streak', 5000);
+    announcer.speakHype('streak', 15000); // past HYPE_GLOBAL_COOLDOWN_MS from the 0 reset baseline
     await hypeAudio._waitForPrewarmForTest();
     assert.deepEqual(requested, [thirdStreakLine], 'speakHype lazily prewarms the next uncached line for that trigger');
     assert.ok(hypeAudio.readyHypeAudio(thirdStreakLine), '3rd streak line is now cached ready');
@@ -427,7 +428,12 @@ await test('benchmark: battle start stays well under 60 req/min express-rate-lim
 
     const bounded429s = boundedStatuses.filter((s) => s === 429).length;
     console.log(`     📊 Benchmark (60 req/min limiter): baseline=${baselineStatuses.length} reqs (${baseline429s} x 429) -> bounded=${boundedStatuses.length} sequential reqs (${bounded429s} x 429, maxInFlight=${maxInFlight})`);
-    assert.ok(boundedStatuses.length <= 12 && boundedStatuses.length > 0, `expected 1..12 requests, got ${boundedStatuses.length}`);
+    // Battle start now queues up to 40 lines from the pool (far more Kokoro
+    // coverage than the old 12), but still sequentially -- one request in
+    // flight at a time, well under the 60 req/min limit -- so a single
+    // battle start never risks a 429 the way firing the whole pool
+    // concurrently (the baseline above) would.
+    assert.ok(boundedStatuses.length <= 40 && boundedStatuses.length > 0, `expected 1..40 requests, got ${boundedStatuses.length}`);
     assert.equal(maxInFlight, 1, 'battle-start prewarm requests execute sequentially');
     assert.equal(bounded429s, 0, 'bounded battle start triggers 0 HTTP 429 errors');
   } finally {

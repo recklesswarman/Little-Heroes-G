@@ -110,13 +110,16 @@ function resetSpies() {
 
 console.log('🧪 Running Battle Media Controller verification...\n');
 
-// 1. Default immediate start (no ?battleVideoDelay query param)
-test('Opening battle without ?battleVideoDelay starts immediately (DEFAULT_BATTLE_VIDEO_INTRO_DELAY_SEC = 0)', () => {
+// 1. Explicit ?battleVideoDelay=0 override still starts immediately, even
+// though the default (both DEFAULT_BATTLE_VIDEO_INTRO_DELAY_SEC and the
+// battleVideoIntroDelaySec parent setting) is now 15s -- the song plays
+// first, then the battle starts, per Dj's "15s song intro" requirement.
+test('Opening battle with explicit ?battleVideoDelay=0 starts immediately', () => {
   resetSpies();
   const prevSearch = window.location.search;
   const prevHref = window.location.href;
-  window.location.search = '';
-  window.location.href = 'http://localhost/boost';
+  window.location.search = '?battleVideoDelay=0';
+  window.location.href = 'http://localhost/boost?battleVideoDelay=0';
 
   store.initColosseumBattle('sugar_bandit', 120);
   document.body.setMockHtml(renderBattleView());
@@ -373,7 +376,7 @@ test('Repeated launches do not chain stale onYouTubeIframeAPIReady wrappers', ()
 test('concludeVictory tears down #battle-video-pip-root before voicePrompts.speakBossDefeated() runs', () => {
   resetSpies();
   const prevSearch = window.location.search;
-  window.location.search = '';
+  window.location.search = '?battleVideoDelay=0'; // start the battle timer immediately for this test
   store.initColosseumBattle('sugar_bandit', 1);
   document.body.setMockHtml(renderBattleView());
 

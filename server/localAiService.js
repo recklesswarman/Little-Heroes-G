@@ -40,15 +40,9 @@ export function getLocalAiConfig(env = process.env) {
 
 // The timer covers reading the body too (`read`), so a stalled upstream can't hang a request.
 async function fetchWithTimeout(url, init = {}, timeoutMs = UPSTREAM_TIMEOUT_MS, fetchImpl = globalThis.fetch, read = null) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const res = await tracedFetch(url, { ...init, signal: controller.signal }, { fetchImpl, logErrorBody: false });
-    if (!read) return res;
-    return { res, data: res.ok ? await read(res) : null };
-  } finally {
-    clearTimeout(timer);
-  }
+  const res = await tracedFetch(url, { ...init, signal: AbortSignal.timeout(timeoutMs) }, { fetchImpl, logErrorBody: false });
+  if (!read) return res;
+  return { res, data: res.ok ? await read(res) : null };
 }
 
 // These routes reach services on the family Pi, so only answer devices on the home

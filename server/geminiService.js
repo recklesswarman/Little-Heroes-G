@@ -160,7 +160,7 @@ async function authorizeLiveUpgrade(request, socket, options = {}) {
     return null;
   }
 
-  let auth = null;
+  let auth;
   const ticket = extractLiveTicketFromRequest(request);
   if (ticket) {
     auth = consumeLiveTicket(ticket);
@@ -215,7 +215,11 @@ let genAiLoadPromise = null;
 function sanitizeWsLogText(value, max = 160) {
   if (value === undefined || value === null) return '';
   const raw = Buffer.isBuffer(value) ? value.toString('utf8') : String(value);
-  return raw.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
+  const stripped = Array.from(raw, (ch) => {
+    const code = ch.charCodeAt(0);
+    return (code <= 0x1f || code === 0x7f) ? ' ' : ch;
+  }).join('');
+  return stripped.replace(/\s+/g, ' ').trim().slice(0, max);
 }
 
 function logWsLifecycle(level, payload, logTarget = logger) {
@@ -359,7 +363,7 @@ export async function loadDependencies({ importFn = (spec) => import(spec), logg
     try {
       const genai = await importFn('@google/genai');
       GoogleGenAI = genai?.GoogleGenAI || null;
-    } catch (err) {
+    } catch {
       GoogleGenAI = null;
       // Optional dev server dependency
     }
@@ -687,7 +691,7 @@ function createLiveWss(WssCtor, options = {}) {
     let session = null;
     let isSessionAlive = true;
     let liveReady = false;
-    let liveModel = '';
+    let liveModel;
     let liveFeatures = { affectiveDialog: false, proactiveAudio: false };
     let messagesIn = 0;
     let messagesOut = 0;

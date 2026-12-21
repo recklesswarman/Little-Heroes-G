@@ -438,7 +438,7 @@ export function applyWorkoutKinematics(rig, workoutId = 'velociraptor_run', cloc
  * Drives the 3D Dinosaur Coach's articulated joints (neck, head, jaws, tail, limbs, plates/wings/sail)
  * synchronized with the workout and toddler movements.
  */
-export function applyCoachKinematics(coachRig, workoutId = 'velociraptor_run', coachId = '2', clock = 0, tempoBpm = 120, remainingTime = 60, isHalfwayFlipped = false, totalDuration = 60) {
+export function applyCoachKinematics(coachRig, workoutId = 'velociraptor_run', coachId, clock = 0, tempoBpm = 120) {
   if (!coachRig || !coachRig.bones) return;
 
   const b = coachRig.bones;

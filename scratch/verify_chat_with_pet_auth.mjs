@@ -490,7 +490,6 @@ await check('client callers ensure Firebase auth readiness and include household
   for (const rel of [
     'src/services/heroAgentService.js',
     'src/services/cloudFunctionsService.js',
-    'src/services/rexCompanionEngine.js',
   ]) {
     const src = fs.readFileSync(path.join(ROOT, rel), 'utf8');
     assert.ok(src.includes('ensureAuthReady'), `${rel} must await ensureAuthReady before calling chatWithPet`);

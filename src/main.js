@@ -14,8 +14,13 @@ import {
   closeSyncStatusPopover
 } from './components/TopHeader.js';
 import { subscribePwaUpdate, isPwaUpdatePromptVisible } from './pwa/pwaUpdateState.js';
-import { renderBottomNav, attachBottomNavListeners } from './components/BottomNav.js';
-import { isPreviewableView } from './components/previewableViews.js';
+import {
+  renderBottomNav,
+  attachBottomNavListeners,
+  renderPreviewBottomNav,
+  attachPreviewBottomNavListeners
+} from './components/BottomNav.js';
+import { isPreviewableView, isGuestPreviewSession } from './components/previewableViews.js';
 import {
   loadedModal,
   requestModal,
@@ -401,7 +406,8 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
 
   // Auto-heal active household devices if valid household signals exist locally AND not revoked
   const isExistingHouseholdDevice = !isRevoked && isExistingActiveHousehold(state);
-  const isInOnboardingFlow = isActiveOnboardingStep(state.householdSetupStep);
+  const isPendingHandoff = Boolean(state.isHouseholdConfigured) && (state.pendingHouseholdHandoff === true || state.householdSetupStep === 'handoff');
+  const isInOnboardingFlow = isActiveOnboardingStep(state.householdSetupStep) || isPendingHandoff;
 
   if ((!state.isAuthenticated || !state.isHouseholdConfigured) && isExistingHouseholdDevice && !isInOnboardingFlow) {
     state.isAuthenticated = true;
@@ -413,6 +419,7 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
   } else if (isRevoked) {
     state.isAuthenticated = false;
     state.isHouseholdConfigured = false;
+    state.pendingHouseholdHandoff = false;
     state.householdSetupStep = 'auth';
     state.isDeviceRevoked = true;
     if (state.household) {
@@ -469,8 +476,8 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
     return;
   }
 
-  if (((!state.isAuthenticated || !state.isHouseholdConfigured) && !isDirectPreview) || state.householdSetupStep === 'handoff') {
-    const onboardingStep = state.householdSetupStep === 'handoff'
+  if (((!state.isAuthenticated || !state.isHouseholdConfigured) && !isDirectPreview) || isPendingHandoff) {
+    const onboardingStep = isPendingHandoff
       ? 'handoff'
       : (((!state.isAuthenticated || !state.isHouseholdConfigured) && state.householdSetupStep === 'ready')
         ? 'auth'
@@ -523,8 +530,8 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
     startFamilyCalendarSync();
   }
 
-  let mainContent = '';
-  let attachViewListeners = () => {};
+  let mainContent;
+  let attachViewListeners;
   ensureViewDataListeners(activeView);
   let isLoadingView = false;
   let loadingViewKey = null;
@@ -734,6 +741,7 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
     Boolean(state.liveRex?.isOpen);
 
   const resolvedView = store.getState().activeView;
+  const isGuestPreview = isGuestPreviewSession(store.getState());
   const pageTitle = getViewTitle(resolvedView);
   const needsSrOnlyHeading = isLoadingView || BATTLE_VIEW_NAMES.includes(resolvedView);
 
@@ -743,8 +751,10 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
     content: mainContent,
     pageTitle,
     srOnlyHeading: needsSrOnlyHeading ? true : 'auto',
-    headerHtml: `${previewBannerHtml}${isParentView ? renderParentTopHeader() : renderTopHeader()}${updateReadyPromptHtml}`,
-    navHtml: isParentView ? '' : renderBottomNav(),
+    headerHtml: isGuestPreview
+      ? `${previewBannerHtml}${updateReadyPromptHtml}`
+      : `${isParentView ? renderParentTopHeader() : renderTopHeader()}${updateReadyPromptHtml}`,
+    navHtml: isGuestPreview ? renderPreviewBottomNav() : (isParentView ? '' : renderBottomNav()),
     modalsHtml: `
       ${previewSignUpSheetHtml}
       ${rewardModalHtml}
@@ -763,18 +773,20 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
 
   // Attach All Component Listeners (only for loaded modals)
   attachAppShellListeners(app);
-  if (previewOverlayMod) {
-    previewOverlayMod.attachPreviewBannerListeners();
-  }
-  if (isParentView) {
+  if (isGuestPreview) {
+    if (previewOverlayMod) {
+      previewOverlayMod.attachPreviewBannerListeners();
+    }
+    attachPreviewBottomNavListeners();
+  } else if (isParentView) {
     attachParentTopHeaderListeners();
   } else {
     attachTopHeaderListeners();
+    attachBottomNavListeners();
   }
   if (updateReadyPromptMod) {
     updateReadyPromptMod.attachUpdateReadyPromptListeners();
   }
-  if (!isParentView) attachBottomNavListeners();
   if (previewOverlayMod) {
     previewOverlayMod.attachPreviewSignUpSheetListeners();
   }
@@ -1053,18 +1065,6 @@ setFallbackEscapeHandler(() => {
   if (store.getState().liveRex?.isOpen) {
     store.toggleLiveRexModal(false);
     stopRex();
-    // Only load/stop Live Rex audio engines if the Live Rex widget was active
-    Promise.all([
-      import('./services/geminiLiveService.js'),
-      import('./services/rexCompanionEngine.js')
-    ]).then(([{ geminiLiveService }, { rexEngine }]) => {
-      if (geminiLiveService.isActive) {
-        geminiLiveService.disconnect();
-      }
-      rexEngine.stop();
-    }).catch((err) => {
-      reportError(err, { service: 'main', op: 'visibilityStopLiveSession' });
-    });
   }
 });
 initModalDialogA11y();

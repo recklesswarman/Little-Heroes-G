@@ -9,9 +9,7 @@
  *  2. buildHeroContextPayload / sanitizeHeroContextPayload and buildAppState
  *     populate and sanitize childName, gameDifficulty, readingLevel, interests,
  *     focusHabits, tone, avoidTopics, localDate, and timezoneOffsetMinutes.
- *  3. geminiLiveService.connect() sends heroContext in an initial WebSocket JSON
- *     'init' frame without placing child names, interests, or parent rules in
- *     request.url; createLiveWss waits for 'init', injects sanitized fields into
+ *  3. createLiveWss waits for 'init', injects sanitized fields into
  *     systemText, and falls back cleanly for legacy clients after timeout.
  *  4. talkToRexAGY enforces admitCompanionTurn (companion off, bedtime, daily
  *     turn cap) without making an HTTP request to /api/rex/chat.
@@ -41,9 +39,7 @@ import {
   resetGeminiLiveStreamStats
 } from '../server/geminiService.js';
 import { createRexAgentHandler } from '../server/rexAgentService.js';
-import { geminiLiveService } from '../src/services/geminiLiveService.js';
 import { buildAppState, talkToRexAGY } from '../src/services/heroAgentService.js';
-import { auth } from '../src/config/firebase.js';
 import { store } from '../src/state/store.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -245,114 +241,7 @@ await test('buildHeroContextPayload and buildAppState include all 9 sanitized he
   }
 });
 
-// 5. Gemini Live client sends init message (never PII in URL) & server waits for init
-await test('geminiLiveService sends sanitized heroContext in WebSocket init frame and never in URL', async () => {
-  const prevWs = globalThis.WebSocket;
-  const prevFetch = globalThis.fetch;
-  const prevUserDescriptor = Object.getOwnPropertyDescriptor(auth, 'currentUser');
-  const RealDate = globalThis.Date;
-  const noon = new RealDate();
-  noon.setHours(12, 0, 0, 0);
-  const noonMs = noon.getTime();
-  globalThis.Date = class extends RealDate {
-    constructor(...args) { super(...(args.length ? args : [noonMs])); }
-  };
-
-  const created = [];
-  let resolveWsCreated;
-  const wsCreated = new Promise((r) => { resolveWsCreated = r; });
-  class CapturingWs {
-    constructor(url, protocols) {
-      this.url = url;
-      this.protocols = protocols;
-      this.readyState = 1;
-      this.sent = [];
-      created.push(this);
-      resolveWsCreated();
-    }
-    send(data) {
-      this.sent.push(JSON.parse(data));
-    }
-    close() { this.readyState = 3; }
-  }
-  CapturingWs.OPEN = 1;
-  globalThis.WebSocket = CapturingWs;
-  globalThis.fetch = async () => ({
-    ok: true,
-    status: 200,
-    json: async () => ({ ticket: 'test-live-ticket-0123456789abcdef', expiresAt: noonMs + 30_000 })
-  });
-  Object.defineProperty(auth, 'currentUser', {
-    configurable: true,
-    value: { uid: 'uid-zoe-parent', getIdToken: async () => 'test-id-token' }
-  });
-
-  const hero = store.getSelectedHero();
-  const state = store.getState();
-  const prevSyncCode = state.household?.syncCode;
-  const prevName = hero.name;
-  const prevInterests = hero.interests;
-  const prevHabits = hero.focusHabits;
-  const prevRead = hero.readingLevel;
-  try {
-    if (state.household) state.household.syncCode = 'FAM-7777';
-    hero.name = 'Zoe';
-    hero.readingLevel = 'independent';
-    hero.interests = ['Space', 'Dinosaurs'];
-    hero.focusHabits = ['brushing_teeth'];
-    store.updateParentSettings({
-      companionEnabled: true,
-      bedtimeHour: 20,
-      maxDailyTurns: 30,
-      tone: 'gentle',
-      restrictedTopics: ['spooky ghosts']
-    });
-
-    const p = geminiLiveService.connect('12').catch(() => {});
-    await wsCreated;
-    assert.equal(created.length, 1);
-    const sock = created[0];
-    // URL must NEVER contain child name, interests, or avoid topics
-    assert.ok(sock.url.includes('pet=12'), `expected pet=12 in ${sock.url}`);
-    assert.ok(!sock.url.includes('Zoe'), 'childName must never appear in WS URL');
-    assert.ok(!sock.url.includes('Space'), 'interests must never appear in WS URL');
-    assert.ok(!sock.url.includes('spooky'), 'avoidTopics must never appear in WS URL');
-    assert.ok(!sock.url.includes('test-live-ticket'), 'ticket must never appear in WS URL');
-
-    // Trigger onopen -> must emit init JSON message
-    sock.onopen();
-    const initMsg = sock.sent.find((m) => m.type === 'init');
-    assert.ok(initMsg, 'client must send init message on WS open');
-    assert.equal(initMsg.petId, '12');
-    assert.equal(initMsg.heroContext.childName, 'Zoe');
-    assert.equal(initMsg.heroContext.readingLevel, 'independent');
-    assert.deepEqual(initMsg.heroContext.interests, ['Space', 'Dinosaurs']);
-    assert.deepEqual(initMsg.heroContext.focusHabits, ['brushing_teeth']);
-    assert.equal(initMsg.heroContext.tone, 'gentle');
-    assert.ok(initMsg.heroContext.avoidTopics.includes('spooky ghosts'));
-
-    sock.onmessage({ data: JSON.stringify({ status: 'ready', sessionId: 'sess-12', model: 'test' }) });
-    await p;
-    geminiLiveService.disconnect();
-  } finally {
-    if (state.household) state.household.syncCode = prevSyncCode;
-    hero.name = prevName;
-    hero.interests = prevInterests;
-    hero.focusHabits = prevHabits;
-    hero.readingLevel = prevRead;
-    geminiLiveService.cleanup();
-    globalThis.WebSocket = prevWs;
-    globalThis.fetch = prevFetch;
-    if (prevUserDescriptor) {
-      Object.defineProperty(auth, 'currentUser', prevUserDescriptor);
-    } else {
-      delete auth.currentUser;
-    }
-    globalThis.Date = RealDate;
-  }
-});
-
-// 6. Server createLiveWss waits for init, injects profile/rules into systemText, and resolves pet 1..24
+// 5. Server createLiveWss waits for init, injects profile/rules into systemText, and resolves pet 1..24
 await test('createLiveWss waits for init payload, resolves pet 12, and injects sanitized profile into systemText', async () => {
   resetGeminiLiveStreamStats();
   const httpServer = new EventEmitter();

@@ -3,77 +3,104 @@ import { Sound } from '../audio/soundFacade.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { modalDialogAttrs } from '../utils/modalDialogA11y.js';
 import { renderIcon } from '../utils/icon.js';
+import { renderToggleButton } from '../utils/ariaControls.js';
+import {
+  osPrefersReducedMotion,
+  prefersReducedMotion,
+  getCalmMotionPreference,
+  toggleCalmMotion
+} from '../utils/reducedMotion.js';
 
-import { PREVIEWABLE_VIEWS, isPreviewableView, isGuestPreviewSession } from './previewableViews.js';
-export { PREVIEWABLE_VIEWS, isPreviewableView, isGuestPreviewSession };
+import {
+  PREVIEWABLE_VIEWS,
+  isPreviewableView,
+  isGuestPreviewSession
+} from './previewableViews.js';
+import {
+  PREVIEW_NAV_ITEMS,
+  renderPreviewBottomNav,
+  attachPreviewBottomNavListeners
+} from './BottomNav.js';
+export {
+  PREVIEWABLE_VIEWS,
+  isPreviewableView,
+  isGuestPreviewSession,
+  PREVIEW_NAV_ITEMS,
+  renderPreviewBottomNav,
+  attachPreviewBottomNavListeners
+};
 
 /**
- * Sticky top banner shown during Guest Preview mode so visitors can switch
- * between interactive preview activities or create a family account in one tap.
+ * Single compact sticky top header shown during Guest Preview mode.
+ * Replaces TopHeader and #narrow-companion-strip while keeping the Guest Preview
+ * badge, Calm Motion toggle, Sound toggle, and Create Family Account CTA.
  */
 export function renderPreviewBanner() {
   const state = store.getState();
   if (!isGuestPreviewSession(state)) return '';
 
-  const activeView = state.activeView;
-  const isMap = ['adventures_map', 'quest_map', 'world_map', 'adventure_map', 'learn', '/learn'].includes(activeView);
-  const isBattle = ['battle', 'ar_battle', 'dental_battle', 'boost', '/boost'].includes(activeView);
-  const isArcade = ['dance_party', 'teamwork-preview', 'teamwork_preview', '/teamwork-preview', '/teamwork_preview'].includes(activeView);
+  const isMuted = Sound.isMuted();
+  const isCalmMotion = prefersReducedMotion();
+  const calmMotionFollowsOs = getCalmMotionPreference() === 'system' && osPrefersReducedMotion();
+  const motionTitle = calmMotionFollowsOs
+    ? "Calm Motion is on (from this device's reduce-motion setting). Tap to turn animations back on"
+    : isCalmMotion
+      ? 'Calm Motion is on for this device. Tap to turn animations back on'
+      : 'Calm Motion: tap to pause moving decorations on this device';
 
   return `
-    <div id="guest-preview-banner" class="sticky top-0 z-50 w-full bg-slate-950/95 backdrop-blur-md border-b-2 border-emerald-400/40 px-3 py-2 text-white shadow-lg select-none">
-      <div class="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2">
-        <div class="flex items-center gap-2 min-w-0">
-          <span class="inline-flex items-center gap-1.5 bg-emerald-400/15 border border-emerald-400/40 text-emerald-300 font-headline text-[11px] font-black uppercase tracking-wider px-2.5 py-1 rounded-full shrink-0">
-            <span>👀</span>
-            <span>Guest Preview</span>
-          </span>
-          <div class="hidden sm:flex items-center gap-1.5" role="group" aria-label="Switch preview activity">
-            <button
-              type="button"
-              data-preview-view="adventures_map"
-              class="preview-switch-btn text-xs font-headline font-bold px-2.5 py-1 rounded-full border transition-all cursor-pointer ${
-                isMap
-                  ? 'bg-emerald-400/20 border-emerald-400 text-emerald-300'
-                  : 'bg-slate-900/80 border-slate-700 text-slate-300 hover:text-white hover:border-slate-500'
-              }"
-            >
-              🗺️ Adventures
-            </button>
-            <button
-              type="button"
-              data-preview-view="battle"
-              class="preview-switch-btn text-xs font-headline font-bold px-2.5 py-1 rounded-full border transition-all cursor-pointer ${
-                isBattle
-                  ? 'bg-emerald-400/20 border-emerald-400 text-emerald-300'
-                  : 'bg-slate-900/80 border-slate-700 text-slate-300 hover:text-white hover:border-slate-500'
-              }"
-            >
-              🪥 Toothbrush Battle
-            </button>
-            <button
-              type="button"
-              data-preview-view="dance_party"
-              class="preview-switch-btn text-xs font-headline font-bold px-2.5 py-1 rounded-full border transition-all cursor-pointer ${
-                isArcade
-                  ? 'bg-emerald-400/20 border-emerald-400 text-emerald-300'
-                  : 'bg-slate-900/80 border-slate-700 text-slate-300 hover:text-white hover:border-slate-500'
-              }"
-            >
-              🕹️ Arcade
-            </button>
-          </div>
+    <header id="guest-preview-banner" class="sticky top-0 z-50 w-full bg-[#0b121e]/95 backdrop-blur-md border-b border-slate-800/80 px-1.5 sm:px-4 py-1.5 text-white shadow-lg select-none">
+      <div class="max-w-7xl mx-auto flex flex-nowrap items-center justify-between gap-1 sm:gap-2">
+        <span data-purpose="guest-preview-badge" class="inline-flex items-center gap-1 px-1.5 sm:px-2.5 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/35 text-emerald-400 font-headline text-[9.5px] sm:text-[10px] font-black uppercase tracking-tight sm:tracking-wider whitespace-nowrap shrink-0">
+          ${renderIcon('visibility', { className: 'text-[13px] sm:text-sm text-emerald-400 leading-none' })}
+          <span>Guest Preview</span>
+        </span>
+
+        <div class="flex items-center gap-1 sm:gap-1.5 shrink-0" data-purpose="utility-controls">
+          ${renderToggleButton({
+            id: 'header-motion-btn',
+            pressed: isCalmMotion,
+            title: motionTitle,
+            ariaLabel: 'Calm Motion',
+            className: `w-11 h-11 min-w-[44px] min-h-[44px] rounded-full bg-slate-900/90 border ${
+              isCalmMotion
+                ? 'border-emerald-400/70 text-emerald-400'
+                : 'border-slate-700/80 text-slate-300 hover:text-emerald-400 hover:border-emerald-500/50'
+            } flex items-center justify-center transition-colors active:scale-95 cursor-pointer shrink-0`,
+            content: renderIcon(isCalmMotion ? 'motion_photos_off' : 'animation', {
+              className: `text-[18px] leading-none ${isCalmMotion ? 'text-emerald-400' : 'text-slate-300'}`,
+              filled: true
+            })
+          })}
+
+          ${renderToggleButton({
+            id: 'header-sound-btn',
+            role: 'switch',
+            checked: !isMuted,
+            title: 'Toggle Sound FX',
+            ariaLabel: 'Toggle Sound',
+            className: `w-11 h-11 min-w-[44px] min-h-[44px] rounded-full bg-slate-900/90 border ${
+              isMuted
+                ? 'border-rose-400/60 text-rose-400'
+                : 'border-slate-700/80 text-emerald-400 hover:border-emerald-500/50'
+            } flex items-center justify-center transition-colors active:scale-95 cursor-pointer shrink-0`,
+            content: renderIcon(isMuted ? 'volume_off' : 'volume_up', {
+              className: `text-[18px] leading-none ${isMuted ? 'text-rose-400' : 'text-emerald-400'}`,
+              filled: true
+            })
+          })}
         </div>
 
         <button
           id="preview-create-account-btn"
           type="button"
-          class="bg-emerald-400 hover:bg-emerald-300 active:scale-95 text-slate-950 font-headline text-xs font-black px-3.5 py-1.5 rounded-full shadow-md shadow-emerald-400/25 transition-all cursor-pointer shrink-0"
+          class="min-h-[44px] min-w-[44px] inline-flex items-center justify-center gap-1 px-2 sm:px-3.5 py-2 rounded-full bg-[#22c55e] hover:bg-emerald-400 active:scale-95 text-slate-950 font-headline text-[10.5px] sm:text-xs font-black tracking-tight shadow-sm shadow-emerald-500/25 transition-all cursor-pointer whitespace-nowrap shrink-0"
         >
-          Create Family Account →
+          <span>Create Family Account</span>
+          <span aria-hidden="true">→</span>
         </button>
       </div>
-    </div>
+    </header>
   `;
 }
 
@@ -86,14 +113,29 @@ export function attachPreviewBannerListeners() {
     });
   }
 
-  document.querySelectorAll('.preview-switch-btn').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const target = btn.getAttribute('data-preview-view');
-      if (!target) return;
-      Sound.whoosh();
-      store.enterPreviewMode(target);
+  const motionBtn = document.getElementById('header-motion-btn');
+  if (motionBtn) {
+    motionBtn.addEventListener('click', () => {
+      toggleCalmMotion();
+      Sound.click();
+      store.notify();
+      if (typeof requestAnimationFrame === 'function') {
+        requestAnimationFrame(() => document.getElementById('header-motion-btn')?.focus?.());
+      }
     });
-  });
+  }
+
+  const soundBtn = document.getElementById('header-sound-btn');
+  if (soundBtn) {
+    soundBtn.addEventListener('click', () => {
+      Sound.toggleMute();
+      Sound.click();
+      store.notify();
+      if (typeof requestAnimationFrame === 'function') {
+        requestAnimationFrame(() => document.getElementById('header-sound-btn')?.focus?.());
+      }
+    });
+  }
 }
 
 /**

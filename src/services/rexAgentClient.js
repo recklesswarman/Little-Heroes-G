@@ -51,7 +51,7 @@ export async function askRexAgent({ message, hero, petId = 'rex', childName, app
   } catch {
     agentContext = {};
   }
-  let parentRules = null;
+  let parentRules;
   try {
     const rules = store.getCompanionRules?.(targetHero?.id) || store.getCompanionRules?.();
     const effectiveFocus = resolveEffectiveFocusHabits(targetHero, state.parentSettings || rules);
@@ -92,7 +92,7 @@ export async function askRexAgent({ message, hero, petId = 'rex', childName, app
         parentRules,
         ...(householdCode ? { householdCode } : {})
       }),
-      signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(timeoutMs) : undefined
+      signal: AbortSignal.timeout(timeoutMs)
     }, fetchImpl);
     if (!res.ok) return null;
     const type = res.headers?.get?.('content-type') || '';
