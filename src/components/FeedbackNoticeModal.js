@@ -115,6 +115,8 @@ export function renderFeedbackNoticeModal() {
   const titleText = escapeHtml(notice.title || 'Notice');
   const messageText = escapeHtml(notice.message || '');
   const pillText = notice.pill ? escapeHtml(notice.pill) : '';
+  const hasAction = Boolean(notice.actionLabel && typeof notice.onAction === 'function');
+  const actionText = hasAction ? escapeHtml(notice.actionLabel) : '';
 
   // Non-blocking top status banner in Parent Portal
   if (isParentPortal) {
@@ -138,6 +140,11 @@ export function renderFeedbackNoticeModal() {
             ${messageText ? `<p class="font-body text-xs sm:text-sm text-on-surface leading-relaxed mt-0.5 whitespace-pre-line">${messageText}</p>` : ''}
             ${pillText ? `<span class="inline-flex items-center mt-1.5 bg-surface-container-low border ${toneConfig.pillBorder} rounded-full px-3 py-0.5 font-body text-xs font-semibold ${toneConfig.pillText}">${pillText}</span>` : ''}
           </div>
+          ${hasAction ? `
+            <button id="feedback-notice-action-btn" type="button" class="shrink-0 min-h-[44px] px-3.5 py-2 rounded-xl bg-primary hover:brightness-110 text-on-primary font-headline text-xs font-black uppercase tracking-wide active:scale-95 transition-all">
+              ${actionText}
+            </button>
+          ` : ''}
           ${renderIconButton({
             icon: 'close',
             label: 'Dismiss notice',
@@ -151,7 +158,7 @@ export function renderFeedbackNoticeModal() {
   }
 
   // Calm centered modal card in kid views (no WebGL shader, no stars, no confetti, no countdown)
-  const buttonText = escapeHtml(notice.buttonLabel || 'OK, Got It');
+  const buttonText = escapeHtml(notice.buttonLabel || (hasAction ? 'Not Now' : 'OK, Got It'));
 
   return `
     <div id="feedback-notice-backdrop" class="fixed inset-0 z-[65] bg-surface-container-lowest/75 backdrop-blur-sm flex items-center justify-center p-4 sm:p-6 select-none">
@@ -176,9 +183,20 @@ export function renderFeedbackNoticeModal() {
             : ''
         }
 
-        <button id="feedback-notice-dismiss-btn" type="button" class="w-full min-h-[48px] bg-[#22d3ee] hover:bg-[#8aebff] text-[#00363e] rounded-xl font-headline text-base font-bold uppercase tracking-wide flex items-center justify-center active:scale-95 transition-all duration-150 mt-1">
-          ${buttonText}
-        </button>
+        ${hasAction ? `
+          <div class="w-full flex flex-col gap-2.5 mt-1">
+            <button id="feedback-notice-action-btn" type="button" class="w-full min-h-[48px] bg-[#22d3ee] hover:bg-[#8aebff] text-[#00363e] rounded-xl font-headline text-base font-bold uppercase tracking-wide flex items-center justify-center active:scale-95 transition-all duration-150">
+              ${actionText}
+            </button>
+            <button id="feedback-notice-dismiss-btn" type="button" class="w-full min-h-[48px] bg-surface-container-high hover:bg-surface-bright text-on-surface border border-outline-variant rounded-xl font-headline text-sm font-bold uppercase tracking-wide flex items-center justify-center active:scale-95 transition-all duration-150">
+              ${buttonText}
+            </button>
+          </div>
+        ` : `
+          <button id="feedback-notice-dismiss-btn" type="button" class="w-full min-h-[48px] bg-[#22d3ee] hover:bg-[#8aebff] text-[#00363e] rounded-xl font-headline text-base font-bold uppercase tracking-wide flex items-center justify-center active:scale-95 transition-all duration-150 mt-1">
+            ${buttonText}
+          </button>
+        `}
       </div>
     </div>
   `;
@@ -191,6 +209,19 @@ export function dismissFeedbackNoticeModal() {
 }
 
 export function attachFeedbackNoticeModalListeners() {
+  const actionBtn = document.getElementById('feedback-notice-action-btn');
+  if (actionBtn) {
+    actionBtn.addEventListener('click', () => {
+      const notice = store.getState().feedbackNotice;
+      const onAction = notice?.onAction;
+      if (typeof Sound?.click === 'function') Sound.click();
+      dismissFeedbackNoticeModal();
+      if (typeof onAction === 'function') {
+        onAction();
+      }
+    });
+  }
+
   const dismissBtn = document.getElementById('feedback-notice-dismiss-btn');
   if (dismissBtn) {
     dismissBtn.addEventListener('click', () => {

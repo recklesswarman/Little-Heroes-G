@@ -392,7 +392,7 @@ export function aggregateMetrics(selectedKidId = 'all', timeframe = '7d') {
     const expectedPerKid = 4; // Standard daily core routines (morning, brushing, learning, bedtime)
     const totalExpected = Math.max(1, expectedPerKid * targetKids.length);
     const approvedOrCompleted = logsOnDay.filter(l => l.status === 'approved' || l.status === 'completed');
-    let rate = 0;
+    let rate;
 
     if (approvedOrCompleted.length > 0) {
       rate = Math.min(100, Math.round((approvedOrCompleted.length / totalExpected) * 100));
@@ -410,7 +410,7 @@ export function aggregateMetrics(selectedKidId = 'all', timeframe = '7d') {
     completionRates.push(rate);
 
     // Calculate cumulative streak progression
-    let dayStreak = 0;
+    let dayStreak;
     if (i < currentStreak) {
       dayStreak = currentStreak - i;
     } else {
@@ -430,7 +430,7 @@ export function aggregateMetrics(selectedKidId = 'all', timeframe = '7d') {
     }
 
     // Calculate responsibility earned minutes
-    let earned = 0;
+    let earned;
     if (approvedOrCompleted.length > 0) {
       const pts = approvedOrCompleted.reduce((sum, l) => sum + (Number(l.pointsAwarded) || 0), 0);
       earned = pts * screenTimeRate;
@@ -440,7 +440,7 @@ export function aggregateMetrics(selectedKidId = 'all', timeframe = '7d') {
     earnedMinutes.push(earned);
 
     // Calculate screen time redeemed minutes
-    let redeemed = 0;
+    let redeemed;
     if (i === 0) {
       // Today: use actual live consumption
       redeemed = targetKids.reduce((acc, h) => acc + (Number(h.screenTimeUsedToday) || 0), 0);

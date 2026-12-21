@@ -38,13 +38,11 @@ import {
   readingLevelToAgeBand,
   ageBandToReadingLevel,
   readingLevelToBookLevel,
-  difficultyToAgeBand,
   ageBandToDifficulty
 } from '../../shared/heroPersonalization.js';
 import {
   getPetsDatabase,
   getPetByIdSafe as getPetById,
-  getPetArchetypeSafe as getPetArchetype,
   getPetBondBonusSafe as getPetBondBonus,
   getSanctuaryTreats,
   makePetSvgFallback as makePetSvg,
@@ -63,11 +61,10 @@ import { speakCompanion } from '../services/voiceFacade.js';
 import {
   isExistingActiveHousehold,
   usableHouseholdCode,
-  isRetiredSharedHouseholdCode,
-  generateHouseholdCode
+  isRetiredSharedHouseholdCode
 } from '../utils/householdHeuristics.js';
 import { generateId } from '../utils/idGenerator.js';
-import { secureRandomHex, secureRandomInteger } from '../utils/secureRandom.js';
+import { secureRandomHex } from '../utils/secureRandom.js';
 import { dayKey } from '../../shared/familyInsights.js';
 
 const HOUSEHOLD_DAY_FORMATTERS = new Map();
@@ -4589,12 +4586,16 @@ class Store {
     return approval;
   }
 
-  isTaskPendingApproval(taskId, heroId = null) {
+  getPendingTaskApproval(taskId, heroId = null) {
     const kidId = heroId || this.state.selectedHero?.id;
     const targetIds = this.getTaskAliasGroup(taskId);
-    return (this.state.pendingApprovals || []).some(
-      (r) => targetIds.includes(r.taskId) && (!kidId || r.kidId === kidId) && r.status === 'pending'
-    );
+    return (this.state.pendingApprovals || []).find(
+      (r) => r && targetIds.includes(r.taskId) && (!kidId || r.kidId === kidId || r.heroId === kidId) && r.status === 'pending'
+    ) || null;
+  }
+
+  isTaskPendingApproval(taskId, heroId = null) {
+    return Boolean(this.getPendingTaskApproval(taskId, heroId));
   }
 
   getTaskCompletions(taskId, heroId = null, includeRejected = false) {
@@ -4657,18 +4658,22 @@ class Store {
     const kidId = heroId || this.state.selectedHero?.id;
     const todayStr = this.householdDayKey(now);
     const canonicalKey = (id) => (id ? (this.getTaskAliasGroup(id)[0] || id) : '');
-    const customPending = this.isTaskPendingApproval !== Store.prototype.isTaskPendingApproval;
+    const customPendingApproval = this.getPendingTaskApproval !== Store.prototype.getPendingTaskApproval;
+    const customPending = this.isTaskPendingApproval !== Store.prototype.isTaskPendingApproval || customPendingApproval;
     const customNeedsRedo = this.isTaskNeedsRedo !== Store.prototype.isTaskNeedsRedo;
     const customCompletions = this.getTaskCompletionsToday !== Store.prototype.getTaskCompletionsToday;
 
-    const pendingKeys = new Set();
+    const pendingByKey = new Map();
     if (!customPending || !customNeedsRedo || !customCompletions) {
       const approvals = this.state.pendingApprovals || [];
       for (let i = 0; i < approvals.length; i++) {
         const r = approvals[i];
         if (!r || r.status !== 'pending' || !r.taskId) continue;
-        if (kidId && r.kidId !== kidId) continue;
-        pendingKeys.add(canonicalKey(r.taskId));
+        if (kidId && r.kidId !== kidId && r.heroId !== kidId) continue;
+        const key = canonicalKey(r.taskId);
+        if (key && !pendingByKey.has(key)) {
+          pendingByKey.set(key, r);
+        }
       }
     }
 
@@ -4731,11 +4736,18 @@ class Store {
       }
     }
 
+    const getPendingApproval = customPendingApproval
+      ? (taskId) => this.getPendingTaskApproval(taskId, kidId)
+      : (taskId) => {
+          if (!taskId) return null;
+          return pendingByKey.get(canonicalKey(taskId)) || null;
+        };
+
     const isPending = customPending
       ? (taskId) => this.isTaskPendingApproval(taskId, kidId)
       : (taskId) => {
           if (!taskId) return false;
-          return pendingKeys.has(canonicalKey(taskId));
+          return pendingByKey.has(canonicalKey(taskId));
         };
 
     const isNeedsRedo = customNeedsRedo
@@ -4743,7 +4755,7 @@ class Store {
       : (taskId) => {
           if (!taskId) return false;
           const key = canonicalKey(taskId);
-          return latestStatusByKey.get(key) === 'rejected' && !pendingKeys.has(key);
+          return latestStatusByKey.get(key) === 'rejected' && !pendingByKey.has(key);
         };
 
     const getCompletionsToday = customCompletions
@@ -4753,7 +4765,7 @@ class Store {
             return (includeRejected ? allTodayLogs : nonRejectedTodayLogs).slice();
           }
           const key = canonicalKey(taskId);
-          if (!includeRejected && latestStatusByKey.get(key) === 'rejected' && !pendingKeys.has(key)) {
+          if (!includeRejected && latestStatusByKey.get(key) === 'rejected' && !pendingByKey.has(key)) {
             return [];
           }
           const list = includeRejected ? allLogsByKey.get(key) : nonRejectedLogsByKey.get(key);
@@ -4763,6 +4775,7 @@ class Store {
     return {
       heroId: kidId,
       todayStr,
+      getPendingApproval,
       isPending,
       isNeedsRedo,
       getCompletionsToday
@@ -5614,7 +5627,7 @@ class Store {
   }
 
   getBrushStreakMultiplier(heroOrId = null) {
-    let hero = null;
+    let hero;
     if (heroOrId && typeof heroOrId === 'object') {
       hero = heroOrId;
     } else {
@@ -8692,7 +8705,16 @@ class Store {
     const cost = 250;
 
     if (this.state.selectedHero.coins < cost) {
-      alert(`You need ${cost} Habit Coins (🪙) to unlock a new Habitat Slot! Complete your daily habits and routines to earn more coins.`);
+      const haveCoins = Number(this.state.selectedHero.coins) || 0;
+      const needed = Math.max(0, cost - haveCoins);
+      if (typeof Sound?.hit === 'function') Sound.hit();
+      this.showNotice({
+        title: 'Need More Habit Coins',
+        message: `You need ${cost} Habit Coins to unlock a new Habitat Slot. Complete your daily habits and routines to earn ${needed} more!`,
+        tone: 'warning',
+        icon: 'monetization_on',
+        pill: `${haveCoins} / ${cost} Habit Coins`
+      });
       return false;
     }
 
@@ -8728,11 +8750,21 @@ class Store {
     }
 
     if (hero.unlockedPetIds.length >= currentSlots) {
-      if (confirm(`Your Habitat Slots are full (${hero.unlockedPetIds.length}/${currentSlots})! Would you like to unlock a new Habitat Slot for 250 Habit Coins (🪙)?`)) {
-        if (this.buyHabitatSlot()) {
-          this.adoptPetIntoSlot(pId);
+      const slotCost = 250;
+      this.showNotice({
+        title: 'Habitat Slots Full',
+        message: `Your Habitat Slots are full (${hero.unlockedPetIds.length}/${currentSlots}). Unlock a new Habitat Slot for ${slotCost} Habit Coins to adopt this companion!`,
+        tone: 'info',
+        icon: 'holiday_village',
+        pill: `${hero.unlockedPetIds.length} / ${currentSlots} Slots Used`,
+        actionLabel: `Unlock Slot (${slotCost} Coins)`,
+        buttonLabel: 'Maybe Later',
+        onAction: () => {
+          if (this.buyHabitatSlot()) {
+            this.adoptPetIntoSlot(pId);
+          }
         }
-      }
+      });
       return;
     }
 
@@ -11298,6 +11330,8 @@ class Store {
       image: opts.image || null,
       pill: opts.pill || null,
       buttonLabel: opts.buttonLabel || 'OK, Got It',
+      actionLabel: typeof opts.actionLabel === 'string' && opts.actionLabel.trim() ? opts.actionLabel.trim() : null,
+      onAction: typeof opts.onAction === 'function' ? opts.onAction : null,
       originView: this.state.activeView || 'dashboard'
     };
     this.notify();
@@ -11500,7 +11534,7 @@ class Store {
     }
   }
 
-  setLiveRexApiKey(_key) {
+  setLiveRexApiKey() {
     if (typeof localStorage !== 'undefined') {
       localStorage.removeItem('gemini_api_key');
     }
@@ -11857,6 +11891,28 @@ class Store {
     }
   }
 
+  setPendingJoinRecovery({ code = '', error = '' } = {}) {
+    const cleanCode = String(code || '').trim().toUpperCase();
+    const cleanError = String(error || '').trim();
+    this.pendingJoinRecovery = (cleanCode || cleanError)
+      ? { code: cleanCode, error: cleanError }
+      : null;
+  }
+
+  getPendingJoinRecovery() {
+    return this.pendingJoinRecovery ? { ...this.pendingJoinRecovery } : null;
+  }
+
+  consumePendingJoinRecovery() {
+    const current = this.pendingJoinRecovery ? { ...this.pendingJoinRecovery } : null;
+    this.pendingJoinRecovery = null;
+    return current;
+  }
+
+  clearPendingJoinRecovery() {
+    this.pendingJoinRecovery = null;
+  }
+
   /**
    * Shared async household provisioning flow used by both onboarding (`initNewHousehold`)
    * and settings / Household Cloud Sync (`createNewHousehold`).
@@ -12208,6 +12264,11 @@ class Store {
       };
     }
 
+    const myDeviceId = this.syncService?.getDeviceId ? this.syncService.getDeviceId() : (typeof localStorage !== 'undefined' ? localStorage.getItem('stitch_device_id') : null);
+    const deviceLabel = this.syncService?.getDeviceName ? this.syncService.getDeviceName() : 'Hero Device';
+
+    // firestoreSync.joinHousehold awaits ledgerClient.joinHouseholdWithInvite before fetching
+    // households/{code} so strictMemberReads succeeds on first attempt.
     const joinRes = await this.syncService.joinHousehold(cleanCode, { requireExisting: true, inviteToken });
     if (!joinRes || joinRes.success !== true || joinRes.isNew === true) {
       trackEventLazy('onboarding_join_failed', {
@@ -12224,11 +12285,14 @@ class Store {
       };
     }
 
+    if (!joinRes.ledgerJoined) {
+      await ledgerClient.joinHouseholdOnStart(cleanCode, myDeviceId || '', deviceLabel, inviteToken);
+    }
+
     this.lastRejoinedTimestamp = Date.now();
     this.state.household.syncCode = cleanCode;
     this.state.isDeviceRevoked = false;
 
-    const myDeviceId = this.syncService?.getDeviceId ? this.syncService.getDeviceId() : (typeof localStorage !== 'undefined' ? localStorage.getItem('stitch_device_id') : null);
     if (myDeviceId) {
       if (this.state.devices && this.state.devices[myDeviceId]) {
         this.state.devices[myDeviceId].revoked = false;
@@ -12238,16 +12302,9 @@ class Store {
       }
     }
 
+    this.clearPendingJoinRecovery();
     this.state.isPreviewMode = false;
     this.state.previewSignUpPrompt = null;
-
-    // Reconcile server-side household membership and co-parent role immediately on manual code entry
-    const deviceLabel = this.syncService?.getDeviceName ? this.syncService.getDeviceName() : 'Hero Device';
-    Promise.resolve()
-      .then(() => ledgerClient.joinHouseholdOnStart(cleanCode, myDeviceId || '', deviceLabel))
-      .catch((err) => {
-        console.warn('Could not reconcile ledger membership on join:', err?.message || err);
-      });
     this.state.isAuthenticated = true;
     this.state.isHouseholdConfigured = true;
     this.state.householdSetupStep = 'ready';
@@ -13837,7 +13894,7 @@ class Store {
       this.resetParentSettingsBaseline();
     }
     if (cloudData.profileThemes && Array.isArray(cloudData.profileThemes)) {
-      const SAFE_THEME_CLASS_RE = /^[a-zA-Z0-9_\-\/\[\]#:\s]+$/;
+      const SAFE_THEME_CLASS_RE = /^[a-zA-Z0-9_\-/[\]#:\s]+$/;
       const SAFE_HEX_COLOR_RE = /^#(?:[0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
       this.state.profileThemes = cloudData.profileThemes
         .filter((theme) => theme && typeof theme === 'object' && !Array.isArray(theme) && typeof theme.id === 'string' && theme.id.trim().length > 0)
@@ -15384,7 +15441,7 @@ class Store {
     return streakData;
   }
 
-  syncHabitPetCare(habitId, type = 'habit', petId = null, awardSparks = true, skipSave = false) {
+  syncHabitPetCare(habitId, type, petId = null, awardSparks = true, skipSave = false) {
     const activePet = this.getActivePet();
     const pId = String(petId || activePet?.id || '2');
     const sanct = this.getPetSanctuaryState();

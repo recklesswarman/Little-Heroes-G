@@ -23,8 +23,6 @@ import {
 import {
   getGearItem,
   getGearHaloStyle,
-  normalizeGearSlot,
-  calculateActiveGearBuffs
 } from '../data/petGearStudioData.js';
 import { getPetLevelData, calculatePetStatBonus } from '../data/petsData.js';
 import { preserveScrollPosition } from '../utils/scrollPreserve.js';

@@ -168,15 +168,16 @@ if (store.getHeroHQ) {
   store.getHeroHQ(heroId);
 }
 const hq = hero.heroHQ || state.heroHQ;
-hq.equippedFurniture = {
+const canaryEquippedFurniture = {
   ...(hq.equippedFurniture || {}),
   bed: CANARY_BED_EQUIPPED_ID,
   petLounge: CANARY_LOUNGE_ID,
   desk: CANARY_DESK_ID,
   decor: CANARY_DECOR_ID
 };
+hq.equippedFurniture = { ...canaryEquippedFurniture };
 if (hq.placedFurniture) {
-  hq.placedFurniture = { ...hq.equippedFurniture };
+  hq.placedFurniture = { ...canaryEquippedFurniture };
 }
 if (Array.isArray(hq.unlockedFurnitureIds)) {
   hq.unlockedFurnitureIds = hq.unlockedFurnitureIds.filter((id) => id !== CANARY_BED_LOCKED_ID);

@@ -83,12 +83,12 @@ function tryLoadSyncInNode(key) {
   // Vite statically defines import.meta.env in browser builds, so this entire
   // Node-only fallback is dead-code eliminated during `vite build`.
   if (typeof import.meta.env !== 'undefined') return null;
-  if (typeof process === 'undefined' || !process.versions?.node) return null;
+  if (!globalThis.process?.versions?.node) return null;
   if (typeof import.meta?.url !== 'string' || !import.meta.url.startsWith('file:')) return null;
   const relPath = NODE_PATHS[key];
   if (!relPath) return null;
   try {
-    const modBuiltin = process.getBuiltinModule?.('module');
+    const modBuiltin = globalThis.process.getBuiltinModule?.('module');
     if (!modBuiltin?.createRequire) return null;
     const req = modBuiltin.createRequire(import.meta.url);
     const loaded = req(relPath);
@@ -155,7 +155,7 @@ export function preloadDeferredCatalogs() {
 
 // In Node.js test environments (dead-code eliminated in Vite browser builds),
 // pre-warm storyEngine helpers so hot sync paths don't pay first-require latency.
-if (typeof import.meta.env === 'undefined' && typeof process !== 'undefined' && process.versions?.node) {
+if (typeof import.meta.env === 'undefined' && globalThis.process?.versions?.node) {
   tryLoadSyncInNode('storyMemory');
   tryLoadSyncInNode('storyControls');
   tryLoadSyncInNode('petsData');

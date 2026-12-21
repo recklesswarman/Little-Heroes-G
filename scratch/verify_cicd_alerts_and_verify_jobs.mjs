@@ -158,7 +158,7 @@ await check('deploy-pi.yml defines alert-deploy-failure with needs: deploy and i
   assert.doesNotMatch(wf, /pull_request/);
 });
 
-await check('firebase-functions-deploy.yml has verify job probing /api/gemini/health and ledger callable, and voiceApi.ts exposes /health', () => {
+await check('firebase-functions-deploy.yml has verify-live job probing /api/gemini/health and ledger callable, and voiceApi.ts exposes /health', () => {
   const voiceApi = readFileSync('functions/src/voiceApi.ts', 'utf8');
   assert.match(voiceApi, /app\.get\(\["\/health",\s*"\/api\/gemini\/health"\]/);
   const wf = readFileSync('.github/workflows/firebase-functions-deploy.yml', 'utf8');

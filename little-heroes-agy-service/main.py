@@ -467,6 +467,10 @@ async def rex_chat(
             app_state["hero"] = {}
         app_state["hero"]["name"] = "Little Hero"
 
+    effective_pet_id = (
+        req.petId or (app_state.get("activePet") or {}).get("id") or "rex"
+    )
+
     try:
         result = await chat_with_rex(
             message=req.message,
@@ -474,6 +478,7 @@ async def rex_chat(
             household_id=household_id,
             app_state=app_state,
             uid=uid,
+            pet_id=effective_pet_id,
         )
         if result.parent_note and (
             "error" in result.parent_note.lower() or "402" in result.parent_note

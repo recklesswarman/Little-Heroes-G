@@ -21,7 +21,7 @@ export function abandonSession() {
   stopCompanionAudio();
 }
 
-export function resetSession(_reason = 'reset') {
+export function resetSession() {
   abandonSession();
 }
 

@@ -182,10 +182,11 @@ function tryAttachSyncInNode(storeInstance) {
   // Vite statically defines import.meta.env in browser builds, so this Node-only
   // fallback is dead-code eliminated during `vite build`.
   if (typeof import.meta.env !== 'undefined') return;
-  if (typeof process === 'undefined' || !process.versions?.node) return;
+  const nodeProcess = globalThis.process;
+  if (typeof nodeProcess === 'undefined' || !nodeProcess.versions?.node) return;
   if (typeof import.meta?.url !== 'string' || !import.meta.url.startsWith('file:')) return;
   try {
-    const modBuiltin = process.getBuiltinModule?.('module');
+    const modBuiltin = nodeProcess.getBuiltinModule?.('module');
     if (!modBuiltin?.createRequire) return;
     const req = modBuiltin.createRequire(import.meta.url);
     const walletMod = req('./walletService.js');

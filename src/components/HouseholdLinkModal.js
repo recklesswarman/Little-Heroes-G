@@ -919,6 +919,26 @@ export function attachHouseholdLinkModalListeners() {
       createHouseholdError = '';
       createHouseholdSuccess = '';
       store.notify();
+      document.getElementById('household-create-name-input')?.focus?.();
+    });
+  }
+
+  const createNameInput = document.getElementById('household-create-name-input');
+  if (createNameInput) {
+    createNameInput.addEventListener('input', (e) => {
+      createHouseholdDraftName = e.target.value;
+      if (createHouseholdError) {
+        createHouseholdError = '';
+      }
+    });
+    createNameInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && !isCreateHouseholdLoading) {
+        e.preventDefault();
+        e.stopPropagation();
+        isCreateHouseholdOpen = false;
+        createHouseholdError = '';
+        store.notify();
+      }
     });
   }
 
@@ -940,7 +960,16 @@ export function attachHouseholdLinkModalListeners() {
       if (isCreateHouseholdLoading) return;
 
       const nameInput = document.getElementById('household-create-name-input');
-      const familyName = (nameInput?.value || '').trim() || 'The Hero Family';
+      const familyName = (nameInput?.value || '').trim();
+      if (!familyName) {
+        Sound.hit();
+        createHouseholdDraftName = '';
+        createHouseholdError = 'Please enter a household name.';
+        announceStatus(createHouseholdError, { politeness: 'assertive' });
+        store.notify();
+        document.getElementById('household-create-name-input')?.focus?.();
+        return;
+      }
       createHouseholdDraftName = familyName;
 
       Sound.click();
