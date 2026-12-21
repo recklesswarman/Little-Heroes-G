@@ -20,6 +20,7 @@ import {
 import {
   OPS_ALERT_COOLDOWN_MS,
   buildNtfyRequest as serverBuildNtfyRequest,
+  createNotifyHandler,
   getNtfyConfig,
   handleNotifyRequest,
   resetServerOpsAlertCooldowns,
@@ -254,7 +255,7 @@ await test('Cloudflare Worker dispatchWorkerQuotaAlert routes strictly to NTFY_O
   assert.equal(JSON.parse(calls3[0].init.body).kind, 'ai_quota_warning');
 });
 
-await test('handleNotifyRequest enforces closed whitelist and server-side ops deduplication', async () => {
+await test('handleNotifyRequest requires auth and enforces closed whitelist', async () => {
   let status = 0;
   let payload = null;
   const res = {
@@ -262,6 +263,15 @@ await test('handleNotifyRequest enforces closed whitelist and server-side ops de
     json(b) { payload = b; return this; }
   };
   await handleNotifyRequest({ body: { kind: 'arbitrary_ops_spam', title: 'hi' }, headers: {}, socket: {} }, res);
+  assert.equal(status, 401);
+  assert.equal(payload.ok, false);
+
+  status = 0;
+  payload = null;
+  const authedHandler = createNotifyHandler({
+    authorizeMember: async () => ({ ok: true, uid: 'member-uid', householdCode: 'TEST1234' })
+  });
+  await authedHandler({ body: { kind: 'arbitrary_ops_spam', title: 'hi' }, headers: {}, socket: {} }, res);
   assert.equal(status, 400);
   assert.equal(payload.ok, false);
 });

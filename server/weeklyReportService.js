@@ -6,7 +6,9 @@
 // messages, then published to the family ntfy topic with the server-side token.
 // The automatic Sunday report runs on the Pi (scripts/pi/weekly-report.mjs) and uses the
 // same builder and sender.
-import { getRequestIp, isRateLimited } from './geminiService.js';
+import { getVerifiedRateLimitKey, isRateLimited } from './requestRateLimit.js';
+import { getMemberCheckAdminAuth, getMemberCheckAdminDb } from './adminFirestore.js';
+import { extractHouseholdCode, verifyHouseholdMemberRequest } from './householdMemberAuth.js';
 import { getNtfyConfig } from './ntfyService.js';
 import { formatHeroWeek, DEFAULT_TIME_ZONE } from '../shared/familyInsights.js';
 import { tracedFetch } from './tracedFetch.js';
@@ -71,11 +73,43 @@ export async function sendReportToNtfy(report, { config = getNtfyConfig(), fetch
   return { sent: resp.ok, status: resp.status };
 }
 
-export function createWeeklyReportHandler({ send = sendReportToNtfy } = {}) {
+export function createWeeklyReportHandler({
+  send = sendReportToNtfy,
+  env = process.env,
+  now = () => Date.now(),
+  getAdminAuthImpl = getMemberCheckAdminAuth,
+  getAdminDbImpl = getMemberCheckAdminDb,
+  verifyIdTokenImpl = null,
+  authorizeParent = null,
+  rateLimitImpl = isRateLimited
+} = {}) {
   return async function handleWeeklyReportRequest(req, res) {
+    res.setHeader?.('Cache-Control', 'no-store');
     const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
+    const rawCode = extractHouseholdCode(req);
+    const authResult = typeof authorizeParent === 'function'
+      ? await authorizeParent(req, rawCode)
+      : await verifyHouseholdMemberRequest(req, rawCode, {
+        env,
+        now,
+        requireParentSession: true,
+        getAdminAuthImpl,
+        getAdminDbImpl,
+        verifyIdTokenImpl,
+        eventPrefix: 'weekly_report_auth',
+        serviceName: 'Weekly report'
+      });
+
+    if (!authResult?.ok) {
+      return res.status(authResult?.status || 401).json({
+        ok: false,
+        error: authResult?.error || 'Authentication required'
+      });
+    }
+
     if (!Array.isArray(body.heroes)) return res.status(400).json({ ok: false, error: 'heroes is required.' });
-    if (isRateLimited(`weekly-report:${getRequestIp(req)}`, 3, 60_000)) {
+    const rateKey = getVerifiedRateLimitKey('weekly-report', { uid: authResult.uid, req });
+    if (rateLimitImpl(rateKey, 3, 60_000)) {
       return res.status(429).json({ ok: false, error: 'Too many reports, try again in a minute.' });
     }
     const report = buildReportFromSummaries(body.heroes);

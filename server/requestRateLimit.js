@@ -2,11 +2,13 @@
 // without pulling in heavy AI or story-engine modules at cold startup.
 import {
   isRateLimited as sharedIsRateLimited,
-  getRequestIp
+  getRequestIp,
+  getSocketIp,
+  getVerifiedRateLimitKey
 } from '../shared/storyEngine/requestRateLimit.js';
 import { logSecurityEvent, shouldLogSecurityEvent } from './securityLogger.js';
 
-export { getRequestIp };
+export { getRequestIp, getSocketIp, getVerifiedRateLimitKey };
 
 export function isRateLimited(key, maxHits, windowMs) {
   const limited = sharedIsRateLimited(key, maxHits, windowMs);

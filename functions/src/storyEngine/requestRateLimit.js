@@ -14,10 +14,20 @@ export function isRateLimited(key, maxHits, windowMs) {
   return false;
 }
 
+export function getSocketIp(req) {
+  return req?.socket?.remoteAddress || req?.ip || 'unknown';
+}
+
+export function getVerifiedRateLimitKey(prefix, { uid = '', req = null } = {}) {
+  const cleanUid = String(uid || '').trim();
+  const identity = cleanUid ? `uid:${cleanUid}` : `ip:${getSocketIp(req)}`;
+  return `${prefix}:${identity}`;
+}
+
 export function getRequestIp(req) {
   const forwarded = req?.headers?.['x-forwarded-for'];
   if (typeof forwarded === 'string' && forwarded.trim()) {
     return forwarded.split(',')[0].trim();
   }
-  return req?.socket?.remoteAddress || req?.ip || 'unknown';
+  return getSocketIp(req);
 }

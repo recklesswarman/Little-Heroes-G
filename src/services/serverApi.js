@@ -168,11 +168,11 @@ async function resolveAuthToken(authImpl) {
 }
 
 /**
- * Returns Authorization and X-Household-Code headers for hosted Pi voice relay routes
- * (/api/local/* and /api/voice/*). Returns an empty object when signed out or unlinked
- * so direct LAN Pi requests keep working and hosted callers fall back to Web Speech.
+ * Returns Authorization and X-Household-Code headers for authenticated household server routes
+ * (/api/notify, /api/report/weekly, /api/local/*, /api/voice/*). Returns an empty object when
+ * signed out or unlinked.
  */
-export async function getVoiceAuthHeaders({ authImpl, householdCode, storage = globalThis.localStorage } = {}) {
+export async function getHouseholdAuthHeaders({ authImpl, householdCode, storage = globalThis.localStorage } = {}) {
   const headers = {};
   const token = await resolveAuthToken(authImpl);
   if (token) {
@@ -184,3 +184,6 @@ export async function getVoiceAuthHeaders({ authImpl, householdCode, storage = g
   }
   return headers;
 }
+
+/** Alias retained for hosted Pi voice relay callers. */
+export const getVoiceAuthHeaders = getHouseholdAuthHeaders;

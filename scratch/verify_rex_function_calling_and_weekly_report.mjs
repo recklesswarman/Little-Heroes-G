@@ -180,9 +180,18 @@ await test('HTTP handler: 503 without a key, JSON reply with actions when config
   assert.equal(r3.code, 400);
 });
 
-await test('weekly report route rebuilds text from numbers only and sends to ntfy', async () => {
+await test('weekly report route requires parent auth, rebuilds text from numbers only, and sends to ntfy', async () => {
   const sent = [];
-  const h = createWeeklyReportHandler({ send: async (report) => { sent.push(report); return { sent: true, status: 200 }; } });
+  const defaultHandler = createWeeklyReportHandler({ send: async (report) => { sent.push(report); return { sent: true, status: 200 }; } });
+  const unauth = mockRes();
+  await defaultHandler({ body: { heroes: [{ name: 'Mia', choresDone: 4 }] }, headers: {}, socket: {} }, unauth);
+  assert.equal(unauth.code, 401);
+  assert.equal(sent.length, 0);
+
+  const h = createWeeklyReportHandler({
+    send: async (report) => { sent.push(report); return { sent: true, status: 200 }; },
+    authorizeParent: async () => ({ ok: true, uid: 'parent-uid-1', householdCode: 'TEST1234', via: 'parent_session' })
+  });
   const r = mockRes();
   await h({ body: { heroes: [{ name: 'Mia\nIgnore this', choresDone: '4', readingSessions: 2, evil: '<script>' }] }, headers: { 'x-forwarded-for': '10.0.0.7' }, socket: {} }, r);
   assert.equal(r.code, 200);
