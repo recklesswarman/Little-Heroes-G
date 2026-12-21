@@ -41,6 +41,9 @@ const DEFAULT_ALLOWED_ORIGINS = [
 ];
 
 const HOUSEHOLD_CODE_RE = /^[A-Z0-9_-]{4,32}$/;
+// Same list as RETIRED_SHARED_HOUSEHOLD_CODES in src/utils/householdHeuristics.js: a retired
+// code was shared by unrelated families, so membership in it proves nothing.
+export const RETIRED_SHARED_HOUSEHOLD_CODES: readonly string[] = Object.freeze(["HERO-8842"]);
 
 function stripTrailingSlashes(value: string): string {
   let end = value.length;
@@ -123,7 +126,7 @@ async function verifyVoiceApiMemberRequest(req: Request, deps: VoiceApiDeps = {}
   }
 
   const householdCode = extractHouseholdCode(req);
-  if (!householdCode || !HOUSEHOLD_CODE_RE.test(householdCode)) {
+  if (!householdCode || !HOUSEHOLD_CODE_RE.test(householdCode) || RETIRED_SHARED_HOUSEHOLD_CODES.includes(householdCode)) {
     return { ok: false, status: 403, error: "Unknown household" };
   }
 

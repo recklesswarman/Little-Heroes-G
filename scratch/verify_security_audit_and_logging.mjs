@@ -243,7 +243,7 @@ await check('geminiService handleGeminiLiveUpgrade logs structured 429 on rate-l
 
   const logs = await captureStderr(async () => {
     await handleGeminiLiveUpgrade(
-      { url: '/api/gemini/live?pet=rex', headers: { host: 'localhost:3000' }, socket: { remoteAddress: ip } },
+      { url: '/api/gemini/live?pet=rex', headers: { host: 'localhost:3000' } },
       fakeSocket,
       Buffer.alloc(0),
       { verifyMember: async () => ({ ok: true, uid, householdCode: 'TEST1234' }) }
