@@ -16,6 +16,7 @@ import { renderIcon } from '../utils/icon.js';
 import { announceStatus, buildLabelInName, renderTabList, renderTabPanel, bindTabList } from '../utils/ariaControls.js';
 import { renderDockedCompanion } from '../components/liveRexShell.js';
 import { getGoldPointsDisplay } from '../components/TopHeader.js';
+import { resolveQuestCardStatus, renderDashboardQuestCard } from '../components/dashboardQuestCard.js';
 import { reportError } from '../services/telemetryService.js';
 
 // Counts and rewards can arrive from cloud-synced household data, so they are
@@ -433,123 +434,42 @@ export function renderDashboardView() {
       const completedTodayCount = completionsToday.length;
       const isNeedsRedo = todayStatus ? todayStatus.isNeedsRedo(h.id) : (store.isTaskNeedsRedo ? store.isTaskNeedsRedo(h.id, hero.id) : false);
 
-      let btnClass = 'tactile-check-ready';
-      let statusBadge = '';
-      let btnTitle = 'Complete Habit';
-      let pendingBadgeHtml = '';
+      const status = resolveQuestCardStatus({
+        isPending,
+        isNeedsRedo,
+        isCompleted: completedTodayCount > 0,
+        completedTodayCount,
+        defaultBtnTitle: 'Complete Habit'
+      });
+      const isToothbrushHabit = isToothbrushQuestItem(h);
 
-      if (isPending) {
-        btnClass = 'tactile-check-pending animate-pulse';
-        btnTitle = 'Waiting for Parent Approval';
-        pendingBadgeHtml = `<span class="absolute -top-1.5 -right-1.5 bg-amber-400 text-slate-900 rounded-full w-5 h-5 flex items-center justify-center text-[10px] font-black shadow-sm border border-amber-200" title="Pending Parent Approval">⏳</span>`;
-        statusBadge = `
-          <span class="text-[9px] font-black uppercase px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/40 flex items-center gap-1 shadow-xs whitespace-nowrap">
-            ${renderIcon('hourglass_empty', { className: 'text-[11px] animate-spin' })} Pending Parent ⭐
-          </span>
-        `;
-      } else if (isNeedsRedo) {
-        btnClass = 'tactile-check-ready animate-pulse border-amber-400 bg-amber-500/30';
-        btnTitle = 'Needs Redo: Tap to retry today!';
-        pendingBadgeHtml = `<span class="absolute -top-1.5 -right-1.5 bg-amber-500 text-slate-900 rounded-full w-5 h-5 flex items-center justify-center text-[10px] font-black shadow-sm border border-amber-200" title="Needs Redo">🔄</span>`;
-        statusBadge = `
-          <span class="text-[9px] font-black uppercase px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/40 flex items-center gap-1 shadow-xs whitespace-nowrap">
-            ${renderIcon('restart_alt', { className: 'text-[11px]' })} Needs Redo: Try again!
-          </span>
-        `;
-      } else if (completedTodayCount > 0) {
-        btnClass = 'tactile-check-ready';
-        btnTitle = `Completed ${completedTodayCount}x today • Tap to complete again`;
-        pendingBadgeHtml = `<span class="absolute -top-1.5 -right-1.5 bg-primary text-slate-900 rounded-full w-5 h-5 flex items-center justify-center text-[10px] font-black shadow-sm border border-emerald-200" title="Completed Today">⭐</span>`;
-        statusBadge = `
-          <span class="text-[9px] font-black uppercase px-2 py-0.5 rounded-full bg-primary/20 text-primary border border-primary/40 flex items-center gap-1 shadow-xs whitespace-nowrap">
-            ${renderIcon('verified', { className: 'text-[11px]' })} Done ${completedTodayCount}x today ⭐
-          </span>
-        `;
-      }
-
-      const isToothbrushHabit = h.isAR || h.id?.includes('brush') || h.id === 'toothbrush_adventure_battle';
-
-      const escapedHabitId = escapeHtml(h.id);
-      return `
-      <div data-habit-card-id="${escapedHabitId}" class="habit-card-item interactive-card tactile-card bg-surface-container rounded-2xl sm:rounded-3xl p-3 sm:p-4 flex items-center justify-between gap-2.5 sm:gap-3.5 border-2 ${
-        isPending
-          ? 'border-amber-500/50 bg-surface-container'
-          : isNeedsRedo
-          ? 'border-amber-400/80 bg-amber-500/5'
-          : completedTodayCount > 0
-          ? 'border-primary/40 bg-surface-container'
-          : 'border-surface-container-highest bg-surface-container'
-      } w-full max-w-full min-w-0 transition-all cursor-pointer">
-        <div class="flex items-center gap-2.5 sm:gap-3 flex-1 min-w-0">
-          <!-- Dedicated Material Symbol Container with Speaker Badge -->
-          <div class="relative shrink-0">
-            <div class="flex items-center justify-center w-11 h-11 sm:w-12 sm:h-12 rounded-xl bg-slate-800 text-amber-400 border border-slate-700/50 shadow-inner">
-              ${renderIcon(h.icon || 'star', { className: 'text-2xl select-none', filled: true })}
-            </div>
-            <span class="quest-speaker-badge absolute -bottom-1 -right-1 w-5 h-5 rounded-full bg-emerald-500 border-2 border-surface-container flex items-center justify-center text-[#062419] shadow-xs overflow-hidden" aria-hidden="true" title="Tap card to hear ${companion.shortNameHtml}">
-              ${renderIcon('volume_up', { className: 'font-black leading-none select-none', style: 'font-size: 12px; line-height: 1;', filled: true })}
-            </span>
-          </div>
-          <div class="flex flex-col min-w-0 flex-1">
-            <div class="flex items-center gap-2 min-w-0">
-              <h3 class="font-headline text-sm sm:text-base font-bold text-inverse-surface leading-snug truncate min-w-0">
-                <button type="button" data-habit-card-id="${escapedHabitId}" data-is-ar="${isToothbrushHabit ? 'true' : 'false'}" aria-label="${escapeHtml(h.title)}, hear ${companion.shortNameHtml} explain" title="Tap card to hear ${companion.shortNameHtml}" class="stretched-action btn-reset habit-card-primary-btn w-full truncate text-left">${escapeHtml(h.title)}</button>
-              </h3>
-              ${renderFocusBadge(matchedFocus)}
-              <span class="quest-speaking-pill hidden items-center gap-1 bg-emerald-500/20 border border-emerald-400/50 text-emerald-300 text-[10px] font-black px-2 py-0.5 rounded-full shrink-0 whitespace-nowrap" aria-hidden="true">
-                <span aria-hidden="true" class="flex items-end gap-0.5 h-2.5">
-                  <span class="w-0.5 h-1.5 bg-emerald-400 rounded-full animate-pulse"></span>
-                  <span class="w-0.5 h-2.5 bg-emerald-400 rounded-full animate-pulse"></span>
-                  <span class="w-0.5 h-1 bg-emerald-400 rounded-full animate-pulse"></span>
-                </span>
-                <span>${companion.shortNameHtml} is speaking...</span>
-              </span>
-            </div>
-            <p class="text-xs text-on-surface-variant line-clamp-1 mt-0.5">${escapeHtml(h.desc)}</p>
-            ${isNeedsRedo ? `
-              <p class="text-[11px] text-amber-300 font-bold mt-1 flex items-center gap-1">
-                ${renderIcon('restart_alt', { className: 'text-xs' })} ${companion.shortNameHtml} says: Let's do a quick redo and earn those rewards!
-              </p>
-            ` : ''}
-
-            <div class="flex items-center flex-wrap gap-1.5 sm:gap-2 text-[11px] sm:text-xs font-black mt-1">
-              <span class="text-secondary flex items-center gap-0.5 whitespace-nowrap">
-                ${renderIcon('monetization_on', { className: 'text-sm' })} +${safeNumber(h.coins ?? h.tokens ?? 10, 10)} ${COINS}
-              </span>
-              <span class="text-tertiary flex items-center gap-0.5 whitespace-nowrap">
-                ${renderIcon('star', { className: 'text-sm' })} +${safeNumber(h.points)} Points
-              </span>
-              <button type="button" data-habit-proof-id="${escapedHabitId}"${isPending ? ' disabled aria-disabled="true"' : ''} aria-label="${escapeHtml(buildLabelInName(isPending ? (hasPendingPhoto ? 'Photo Sent' : 'Pending Review') : 'Photo +5', isPending ? (hasPendingPhoto ? `Photo proof sent for ${h.title}` : `${h.title} is pending parent review`) : `Add photo proof for ${h.title}`))}" class="habit-proof-btn relative z-10 inline-flex items-center gap-1 ${isPending ? (hasPendingPhoto ? 'bg-emerald-500/15 border-emerald-400/40 text-emerald-300 cursor-default opacity-90' : 'bg-surface-container-high border-slate-600/60 text-on-surface-variant cursor-default opacity-80') : 'bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border-amber-500/40 active:scale-95'} border font-headline text-[10px] sm:text-xs font-bold px-3 py-1.5 rounded-xl min-w-[44px] min-h-[44px] shadow-xs transition-all shrink-0" title="${isPending ? (hasPendingPhoto ? 'Photo proof sent — waiting for parent review' : 'Waiting for parent review') : 'Snap photo proof for +5 bonus coins!'}">
-                ${isPending ? (hasPendingPhoto ? `${renderIcon('photo_camera', { className: 'text-sm' })}${renderIcon('check_circle', { className: 'text-xs -ml-0.5', filled: true })}` : renderIcon('schedule', { className: 'text-sm' })) : renderIcon('photo_camera', { className: 'text-sm' })}
-                <span>${isPending ? (hasPendingPhoto ? 'Photo Sent' : 'Pending Review') : 'Photo +5'}</span>
-              </button>
-              ${statusBadge}
-            </div>
-          </div>
-        </div>
-
-        ${
-          isToothbrushHabit
-            ? `
-          <div class="flex items-center justify-center shrink-0 pl-2.5 sm:pl-3 border-l border-slate-700/70">
-            <button type="button" data-habit-ar-id="${escapedHabitId}" aria-label="${escapeHtml(buildLabelInName(isPending ? 'Pending' : 'Battle', isPending ? `${h.title} submitted, pending parent approval` : `Start ${h.title} AR Battle`))}" class="habit-ar-launch-btn relative z-10 ${isPending ? 'bg-amber-400 border-amber-700 text-slate-950' : 'bg-error-container border-red-950 text-on-error-container'} font-headline text-xs font-black min-w-[56px] min-h-[56px] px-4 py-2.5 rounded-2xl chunky-btn shadow-chunky-sm flex items-center justify-center gap-1.5 hover:brightness-110 active:scale-95 shrink-0" title="${isPending ? 'Toothbrush Battle Submitted (Pending Parent)' : 'Launch Toothbrush AR Battle'}">
-              ${renderIcon(isPending ? 'hourglass_top' : 'play_arrow', { className: 'text-base' })}
-              <span>${isPending ? 'Pending' : 'Battle'}</span>
-            </button>
-          </div>
-        `
-            : `
-          <div class="flex items-center justify-center shrink-0 pl-2.5 sm:pl-3 border-l border-slate-700/70">
-            <button type="button" data-habit-id="${escapedHabitId}" aria-label="${escapeHtml(buildLabelInName(isPending ? 'Pending' : 'Done', isPending ? `Waiting for parent approval on ${h.title}` : `Mark ${h.title} as Done`))}" class="habit-check-btn tactile-check-btn ${btnClass} rounded-2xl w-14 h-14 min-w-[56px] min-h-[56px] sm:w-16 sm:h-16 sm:min-w-xl sm:min-h-xl flex flex-col items-center justify-center gap-0.5 shrink-0 active:scale-95 shadow-chunky-sm relative z-10" title="${btnTitle}">
-              ${renderIcon(isPending ? 'hourglass_top' : 'check', { className: `text-xl sm:text-2xl font-black leading-none ${isPending ? 'text-slate-950' : 'text-white'}`, filled: true })}
-              <span class="font-headline font-black uppercase leading-none ${isPending ? 'text-[8px] sm:text-[9px] tracking-tight text-slate-950' : 'text-[9px] sm:text-[10px] tracking-wider text-white'}">${isPending ? 'Pending' : 'Done'}</span>
-              ${pendingBadgeHtml}
-            </button>
-          </div>
-        `
-        }
-      </div>
-    `;
+      return renderDashboardQuestCard({
+        id: h.id,
+        title: h.title,
+        icon: h.icon || 'star',
+        iconColorClass: 'text-amber-400',
+        cardClass: 'habit-card-item',
+        cardIdAttr: 'data-habit-card-id',
+        primaryBtnClass: 'habit-card-primary-btn',
+        includeIsArAttr: true,
+        isAR: isToothbrushHabit,
+        arBtnClass: 'habit-ar-launch-btn',
+        arAttrName: 'data-habit-ar-id',
+        checkBtnClass: 'habit-check-btn',
+        checkAttrName: 'data-habit-id',
+        titleInlineBadgeHtml: renderFocusBadge(matchedFocus),
+        description: h.desc,
+        coins: safeNumber(h.coins ?? h.tokens ?? 10, 10),
+        points: safeNumber(h.points),
+        showPhotoProof: true,
+        proofBtnClass: 'habit-proof-btn',
+        proofAttrName: 'data-habit-proof-id',
+        isPending,
+        hasPendingPhoto,
+        isNeedsRedo,
+        companionNameHtml: companion.shortNameHtml,
+        status
+      });
     })
     .join('');
 
@@ -565,126 +485,49 @@ export function renderDashboardView() {
       const completedTodayCount = completionsToday.length;
       const isNeedsRedo = todayStatus ? todayStatus.isNeedsRedo(t.id) : (store.isTaskNeedsRedo ? store.isTaskNeedsRedo(t.id, hero.id) : false);
 
-      let btnClass = 'tactile-check-ready';
-      let statusBadge = '';
-      let btnTitle = 'Complete Chore';
-      let pendingBadgeHtml = '';
+      const status = resolveQuestCardStatus({
+        isPending,
+        isNeedsRedo,
+        isCompleted: completedTodayCount > 0,
+        completedTodayCount,
+        defaultBtnTitle: 'Complete Chore',
+        useCompletedBorder: !t.isAR
+      });
 
-      if (isPending) {
-        btnClass = 'tactile-check-pending animate-pulse';
-        btnTitle = 'Waiting for Parent Approval';
-        pendingBadgeHtml = `<span class="absolute -top-1.5 -right-1.5 bg-amber-400 text-slate-900 rounded-full w-5 h-5 flex items-center justify-center text-[10px] font-black shadow-sm border border-amber-200" title="Pending Parent Approval">⏳</span>`;
-        statusBadge = `
-          <span class="text-[9px] font-black uppercase px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/40 flex items-center gap-1 shadow-xs whitespace-nowrap">
-            ${renderIcon('hourglass_empty', { className: 'text-[11px] animate-spin' })} Pending Parent ⭐
-          </span>
-        `;
-      } else if (isNeedsRedo) {
-        btnClass = 'tactile-check-ready animate-pulse border-amber-400 bg-amber-500/30';
-        btnTitle = 'Needs Redo: Tap to retry today!';
-        pendingBadgeHtml = `<span class="absolute -top-1.5 -right-1.5 bg-amber-500 text-slate-900 rounded-full w-5 h-5 flex items-center justify-center text-[10px] font-black shadow-sm border border-amber-200" title="Needs Redo">🔄</span>`;
-        statusBadge = `
-          <span class="text-[9px] font-black uppercase px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/40 flex items-center gap-1 shadow-xs whitespace-nowrap">
-            ${renderIcon('restart_alt', { className: 'text-[11px]' })} Needs Redo: Try again!
-          </span>
-        `;
-      } else if (completedTodayCount > 0) {
-        btnClass = 'tactile-check-ready';
-        btnTitle = `Completed ${completedTodayCount}x today • Tap to complete again`;
-        pendingBadgeHtml = `<span class="absolute -top-1.5 -right-1.5 bg-primary text-slate-900 rounded-full w-5 h-5 flex items-center justify-center text-[10px] font-black shadow-sm border border-emerald-200" title="Completed Today">⭐</span>`;
-        statusBadge = `
-          <span class="text-[9px] font-black uppercase px-2 py-0.5 rounded-full bg-primary/20 text-primary border border-primary/40 flex items-center gap-1 shadow-xs whitespace-nowrap">
-            ${renderIcon('verified', { className: 'text-[11px]' })} Done ${completedTodayCount}x today ⭐
-          </span>
-        `;
-      }
-
-      const escapedTaskId = escapeHtml(t.id);
-      return `
-      <div data-task-card-id="${escapedTaskId}" class="task-card-item interactive-card tactile-card bg-surface-container rounded-2xl sm:rounded-3xl p-3 sm:p-4 flex items-center justify-between gap-2.5 sm:gap-3.5 border-2 ${
-        isPending
-          ? 'border-amber-500/50 bg-surface-container'
-          : isNeedsRedo
-          ? 'border-amber-400/80 bg-amber-500/5'
-          : completedTodayCount > 0 && !t.isAR
-          ? 'border-primary/40 bg-surface-container'
-          : 'border-surface-container-highest bg-surface-container'
-      } w-full max-w-full min-w-0 transition-all cursor-pointer">
-        <div class="flex items-center gap-2.5 sm:gap-3 flex-1 min-w-0">
-          <!-- Dedicated Material Symbol Container with Speaker Badge -->
-          <div class="relative shrink-0">
-            <div class="flex items-center justify-center w-11 h-11 sm:w-12 sm:h-12 rounded-xl bg-slate-800 text-emerald-400 border border-slate-700/50 shadow-inner">
-              ${renderIcon(t.icon || 'star', { className: 'text-2xl select-none', filled: true })}
-            </div>
-            <span class="quest-speaker-badge absolute -bottom-1 -right-1 w-5 h-5 rounded-full bg-emerald-500 border-2 border-surface-container flex items-center justify-center text-[#062419] shadow-xs overflow-hidden" aria-hidden="true" title="Tap card to hear ${companion.shortNameHtml}">
-              ${renderIcon('volume_up', { className: 'font-black leading-none select-none', style: 'font-size: 12px; line-height: 1;', filled: true })}
-            </span>
-          </div>
-          <div class="flex flex-col min-w-0 flex-1">
-            <div class="flex items-center gap-1.5 flex-wrap">
-              <span class="text-[9px] font-black uppercase text-secondary bg-surface-container-high px-2 py-0.5 rounded-md">${escapeHtml(t.timeWindow)}</span>
-              ${t.isAR ? `<span class="text-[9px] font-black uppercase text-error bg-error/15 px-2 py-0.5 rounded-md">AR Mode</span>` : ''}
-              ${renderFocusBadge(matchedFocus, 'xs')}
-            </div>
-            <div class="flex items-center gap-2 min-w-0 mt-0.5">
-              <h3 class="font-headline text-sm sm:text-base font-bold text-inverse-surface leading-snug truncate min-w-0">
-                <button type="button" data-task-card-id="${escapedTaskId}" data-is-ar="${t.isAR ? 'true' : 'false'}" aria-label="${escapeHtml(t.title)}, hear ${companion.shortNameHtml} explain" title="Tap card to hear ${companion.shortNameHtml}" class="stretched-action btn-reset task-card-primary-btn w-full truncate text-left">${escapeHtml(t.title)}</button>
-              </h3>
-              <span class="quest-speaking-pill hidden items-center gap-1 bg-emerald-500/20 border border-emerald-400/50 text-emerald-300 text-[10px] font-black px-2 py-0.5 rounded-full shrink-0 whitespace-nowrap" aria-hidden="true">
-                <span aria-hidden="true" class="flex items-end gap-0.5 h-2.5">
-                  <span class="w-0.5 h-1.5 bg-emerald-400 rounded-full animate-pulse"></span>
-                  <span class="w-0.5 h-2.5 bg-emerald-400 rounded-full animate-pulse"></span>
-                  <span class="w-0.5 h-1 bg-emerald-400 rounded-full animate-pulse"></span>
-                </span>
-                <span>${companion.shortNameHtml} is speaking...</span>
-              </span>
-            </div>
-            ${isNeedsRedo ? `
-              <p class="text-[11px] text-amber-300 font-bold mt-1 flex items-center gap-1">
-                ${renderIcon('restart_alt', { className: 'text-xs' })} ${companion.shortNameHtml} says: Let's do a quick redo and earn those rewards!
-              </p>
-            ` : ''}
-
-            <div class="flex items-center flex-wrap gap-1.5 sm:gap-2 text-[11px] sm:text-xs font-black mt-1">
-              <span class="text-secondary flex items-center gap-0.5 whitespace-nowrap">
-                ${renderIcon('monetization_on', { className: 'text-sm' })} +${safeNumber(t.coins)} ${COINS}
-              </span>
-              <span class="text-tertiary flex items-center gap-0.5 whitespace-nowrap">
-                ${renderIcon('star', { className: 'text-sm' })} +${safeNumber(t.points)} Points
-              </span>
-              ${!t.isAR ? `
-                <button type="button" data-task-proof-id="${escapedTaskId}"${isPending ? ' disabled aria-disabled="true"' : ''} aria-label="${escapeHtml(buildLabelInName(isPending ? (hasPendingPhoto ? 'Photo Sent' : 'Pending Review') : 'Photo +5', isPending ? (hasPendingPhoto ? `Photo proof sent for ${t.title}` : `${t.title} is pending parent review`) : `Add photo proof for ${t.title}`))}" class="task-proof-btn relative z-10 inline-flex items-center gap-1 ${isPending ? (hasPendingPhoto ? 'bg-emerald-500/15 border-emerald-400/40 text-emerald-300 cursor-default opacity-90' : 'bg-surface-container-high border-slate-600/60 text-on-surface-variant cursor-default opacity-80') : 'bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border-amber-500/40 active:scale-95'} border font-headline text-[10px] sm:text-xs font-bold px-3 py-1.5 rounded-xl min-w-[44px] min-h-[44px] shadow-xs transition-all shrink-0" title="${isPending ? (hasPendingPhoto ? 'Photo proof sent — waiting for parent review' : 'Waiting for parent review') : 'Snap photo proof for +5 bonus coins!'}">
-                  ${isPending ? (hasPendingPhoto ? `${renderIcon('photo_camera', { className: 'text-sm' })}${renderIcon('check_circle', { className: 'text-xs -ml-0.5', filled: true })}` : renderIcon('schedule', { className: 'text-sm' })) : renderIcon('photo_camera', { className: 'text-sm' })}
-                  <span>${isPending ? (hasPendingPhoto ? 'Photo Sent' : 'Pending Review') : 'Photo +5'}</span>
-                </button>
-              ` : ''}
-              ${statusBadge}
-            </div>
-          </div>
+      const headerPillsHtml = `
+        <div class="flex items-center gap-1.5 flex-wrap">
+          <span class="text-[9px] font-black uppercase text-secondary bg-surface-container-high px-2 py-0.5 rounded-md">${escapeHtml(t.timeWindow)}</span>
+          ${t.isAR ? `<span class="text-[9px] font-black uppercase text-error bg-error/15 px-2 py-0.5 rounded-md">AR Mode</span>` : ''}
+          ${renderFocusBadge(matchedFocus, 'xs')}
         </div>
+      `;
 
-        ${
-          t.isAR
-            ? `
-          <div class="flex items-center justify-center shrink-0 pl-2.5 sm:pl-3 border-l border-slate-700/70">
-            <button type="button" data-task-ar-id="${escapedTaskId}" aria-label="${escapeHtml(buildLabelInName(isPending ? 'Pending' : 'Battle', isPending ? `${t.title} submitted, pending parent approval` : `Start ${t.title} AR Battle`))}" class="task-ar-launch-btn relative z-10 ${isPending ? 'bg-amber-400 border-amber-700 text-slate-950' : 'bg-error-container border-red-950 text-on-error-container'} font-headline text-xs font-black min-w-[56px] min-h-[56px] px-4 py-2.5 rounded-2xl chunky-btn shadow-chunky-sm flex items-center justify-center gap-1.5 hover:brightness-110 active:scale-95 shrink-0" title="${isPending ? 'Toothbrush Battle Submitted (Pending Parent)' : 'Launch Toothbrush AR Battle'}">
-              ${renderIcon(isPending ? 'hourglass_top' : 'play_arrow', { className: 'text-base' })}
-              <span>${isPending ? 'Pending' : 'Battle'}</span>
-            </button>
-          </div>
-        `
-            : `
-          <div class="flex items-center justify-center shrink-0 pl-2.5 sm:pl-3 border-l border-slate-700/70">
-            <button type="button" data-task-id="${escapedTaskId}" aria-label="${escapeHtml(buildLabelInName(isPending ? 'Pending' : 'Done', isPending ? `Waiting for parent approval on ${t.title}` : `Mark ${t.title} as Done`))}" class="task-check-btn tactile-check-btn ${btnClass} rounded-2xl w-14 h-14 min-w-[56px] min-h-[56px] sm:w-16 sm:h-16 sm:min-w-xl sm:min-h-xl flex flex-col items-center justify-center gap-0.5 shrink-0 active:scale-95 shadow-chunky-sm relative z-10" title="${btnTitle}">
-              ${renderIcon(isPending ? 'hourglass_top' : 'check', { className: `text-xl sm:text-2xl font-black leading-none ${isPending ? 'text-slate-950' : 'text-white'}`, filled: true })}
-              <span class="font-headline font-black uppercase leading-none ${isPending ? 'text-[8px] sm:text-[9px] tracking-tight text-slate-950' : 'text-[9px] sm:text-[10px] tracking-wider text-white'}">${isPending ? 'Pending' : 'Done'}</span>
-              ${pendingBadgeHtml}
-            </button>
-          </div>
-        `
-        }
-      </div>
-    `;
+      return renderDashboardQuestCard({
+        id: t.id,
+        title: t.title,
+        icon: t.icon || 'star',
+        iconColorClass: 'text-emerald-400',
+        cardClass: 'task-card-item',
+        cardIdAttr: 'data-task-card-id',
+        primaryBtnClass: 'task-card-primary-btn',
+        includeIsArAttr: true,
+        isAR: Boolean(t.isAR),
+        arBtnClass: 'task-ar-launch-btn',
+        arAttrName: 'data-task-ar-id',
+        checkBtnClass: 'task-check-btn',
+        checkAttrName: 'data-task-id',
+        headerPillsHtml,
+        coins: safeNumber(t.coins),
+        points: safeNumber(t.points),
+        showPhotoProof: !t.isAR,
+        proofBtnClass: 'task-proof-btn',
+        proofAttrName: 'data-task-proof-id',
+        isPending,
+        hasPendingPhoto,
+        isNeedsRedo,
+        companionNameHtml: companion.shortNameHtml,
+        status
+      });
     })
     .join('');
 
@@ -739,90 +582,44 @@ export function renderDashboardView() {
             const completionsToday = todayStatus ? todayStatus.getCompletionsToday(q.id) : store.getTaskCompletionsToday(q.id, hero.id);
             const isCompleted = q.completed || completionsToday.length > 0;
 
-            let btnClass = 'tactile-check-ready';
-            let statusBadge = '';
-            let btnTitle = 'Complete AI Quest';
-            let pendingBadgeHtml = '';
+            const status = resolveQuestCardStatus({
+              isPending,
+              isCompleted,
+              completedTodayCount: completionsToday.length,
+              defaultBtnTitle: 'Complete AI Quest',
+              defaultBorderClass: 'border-tertiary/40 bg-surface-container',
+              completedBtnTitle: 'Completed today • Tap to log again',
+              completedBadgeText: 'Verified'
+            });
 
-            if (isPending) {
-              btnClass = 'tactile-check-pending animate-pulse';
-              btnTitle = 'Waiting for Parent Approval';
-              pendingBadgeHtml = `<span class="absolute -top-1.5 -right-1.5 bg-amber-400 text-slate-900 rounded-full w-5 h-5 flex items-center justify-center text-[10px] font-black shadow-sm border border-amber-200" title="Pending Parent Approval">⏳</span>`;
-              statusBadge = `
-                <span class="text-[9px] font-black uppercase px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/40 flex items-center gap-1 shadow-xs whitespace-nowrap">
-                  ${renderIcon('hourglass_empty', { className: 'text-[11px] animate-spin' })} Pending Parent ⭐
-                </span>
-              `;
-            } else if (isCompleted) {
-              btnClass = 'tactile-check-ready';
-              btnTitle = 'Completed today • Tap to log again';
-              pendingBadgeHtml = `<span class="absolute -top-1.5 -right-1.5 bg-primary text-slate-900 rounded-full w-5 h-5 flex items-center justify-center text-[10px] font-black shadow-sm border border-emerald-200" title="Completed Today">⭐</span>`;
-              statusBadge = `
-                <span class="text-[9px] font-black uppercase px-2 py-0.5 rounded-full bg-primary/20 text-primary border border-primary/40 flex items-center gap-1 shadow-xs whitespace-nowrap">
-                  ${renderIcon('verified', { className: 'text-[11px]' })} Verified ⭐
-                </span>
-              `;
-            }
-
-            const escapedQuestId = escapeHtml(q.id);
-            return `
-              <div data-ai-quest-card-id="${escapedQuestId}" class="ai-quest-card-item interactive-card tactile-card bg-surface-container rounded-2xl sm:rounded-3xl p-3 sm:p-4 flex items-center justify-between gap-2.5 sm:gap-3.5 border-2 ${
-                isPending
-                  ? 'border-amber-500/50 bg-surface-container'
-                  : isCompleted
-                  ? 'border-primary/40 bg-surface-container'
-                  : 'border-tertiary/40 bg-surface-container'
-              } w-full max-w-full min-w-0 transition-all cursor-pointer">
-                <div class="flex items-center gap-2.5 sm:gap-3 flex-1 min-w-0">
-                  <div class="relative shrink-0">
-                    <div class="flex items-center justify-center w-11 h-11 sm:w-12 sm:h-12 rounded-xl bg-slate-800 text-tertiary border border-slate-700/50 shadow-inner">
-                      ${renderIcon(q.icon || 'auto_awesome', { className: 'text-2xl select-none', filled: true })}
-                    </div>
-                    <span class="quest-speaker-badge absolute -bottom-1 -right-1 w-5 h-5 rounded-full bg-emerald-500 border-2 border-surface-container flex items-center justify-center text-[#062419] shadow-xs overflow-hidden" aria-hidden="true" title="Tap card to hear ${companion.shortNameHtml}">
-                      ${renderIcon('volume_up', { className: 'font-black leading-none select-none', style: 'font-size: 12px; line-height: 1;', filled: true })}
-                    </span>
-                  </div>
-                  <div class="flex flex-col min-w-0 flex-1">
-                    <div class="flex items-center gap-1.5 flex-wrap">
-                      <span class="text-[9px] font-black uppercase text-tertiary bg-tertiary/10 px-2 py-0.5 rounded-md border border-tertiary/20">${escapeHtml(q.timeWindow || 'Daily')}</span>
-                      <span class="text-[9px] font-bold text-on-surface-variant italic truncate max-w-[140px]">${escapeHtml(q.petCheer || "Let's do it!")}</span>
-                    </div>
-                    <div class="flex items-center gap-2 min-w-0 mt-0.5">
-                      <h3 class="font-headline text-sm sm:text-base font-bold text-inverse-surface leading-snug truncate min-w-0">
-                        <button type="button" data-ai-quest-card-id="${escapedQuestId}" aria-label="${escapeHtml(q.title)}, hear ${companion.shortNameHtml} explain" title="Tap card to hear ${companion.shortNameHtml}" class="stretched-action btn-reset ai-quest-card-primary-btn w-full truncate text-left">${escapeHtml(q.title)}</button>
-                      </h3>
-                      <span class="quest-speaking-pill hidden items-center gap-1 bg-emerald-500/20 border border-emerald-400/50 text-emerald-300 text-[10px] font-black px-2 py-0.5 rounded-full shrink-0 whitespace-nowrap" aria-hidden="true">
-                        <span aria-hidden="true" class="flex items-end gap-0.5 h-2.5">
-                          <span class="w-0.5 h-1.5 bg-emerald-400 rounded-full animate-pulse"></span>
-                          <span class="w-0.5 h-2.5 bg-emerald-400 rounded-full animate-pulse"></span>
-                          <span class="w-0.5 h-1 bg-emerald-400 rounded-full animate-pulse"></span>
-                        </span>
-                        <span>${companion.shortNameHtml} is speaking...</span>
-                      </span>
-                    </div>
-                    <p class="text-xs text-on-surface-variant line-clamp-1 mt-0.5">${escapeHtml(q.description)}</p>
-
-                    <div class="flex items-center flex-wrap gap-1.5 sm:gap-2 text-[11px] sm:text-xs font-black mt-1">
-                      <span class="text-secondary flex items-center gap-0.5 whitespace-nowrap">
-                        ${renderIcon('monetization_on', { className: 'text-sm' })} +${safeNumber(q.coinReward) || 25} ${COINS}
-                      </span>
-                      <span class="text-tertiary flex items-center gap-0.5 whitespace-nowrap">
-                        ${renderIcon('star', { className: 'text-sm' })} +${safeNumber(q.pointReward) || 10} Points
-                      </span>
-                      ${statusBadge}
-                    </div>
-                  </div>
-                </div>
-
-                <div class="flex items-center justify-center shrink-0 pl-2.5 sm:pl-3 border-l border-slate-700/70">
-                  <button type="button" data-ai-quest-id="${escapedQuestId}" aria-label="${escapeHtml(buildLabelInName(isPending ? 'Pending' : 'Done', isPending ? `Waiting for parent approval on ${q.title}` : `Mark ${q.title} as Done`))}" class="ai-quest-check-btn tactile-check-btn ${btnClass} rounded-2xl w-14 h-14 min-w-[56px] min-h-[56px] sm:w-16 sm:h-16 sm:min-w-xl sm:min-h-xl flex flex-col items-center justify-center gap-0.5 shrink-0 active:scale-95 shadow-chunky-sm relative z-10" title="${btnTitle}">
-                    ${renderIcon(isPending ? 'hourglass_top' : 'check', { className: `text-xl sm:text-2xl font-black leading-none ${isPending ? 'text-slate-950' : 'text-white'}`, filled: true })}
-                    <span class="font-headline font-black uppercase leading-none ${isPending ? 'text-[8px] sm:text-[9px] tracking-tight text-slate-950' : 'text-[9px] sm:text-[10px] tracking-wider text-white'}">${isPending ? 'Pending' : 'Done'}</span>
-                    ${pendingBadgeHtml}
-                  </button>
-                </div>
+            const headerPillsHtml = `
+              <div class="flex items-center gap-1.5 flex-wrap">
+                <span class="text-[9px] font-black uppercase text-tertiary bg-tertiary/10 px-2 py-0.5 rounded-md border border-tertiary/20">${escapeHtml(q.timeWindow || 'Daily')}</span>
+                <span class="text-[9px] font-bold text-on-surface-variant italic truncate max-w-[140px]">${escapeHtml(q.petCheer || "Let's do it!")}</span>
               </div>
             `;
+
+            return renderDashboardQuestCard({
+              id: q.id,
+              title: q.title,
+              icon: q.icon || 'auto_awesome',
+              iconColorClass: 'text-tertiary',
+              cardClass: 'ai-quest-card-item',
+              cardIdAttr: 'data-ai-quest-card-id',
+              primaryBtnClass: 'ai-quest-card-primary-btn',
+              includeIsArAttr: false,
+              isAR: false,
+              checkBtnClass: 'ai-quest-check-btn',
+              checkAttrName: 'data-ai-quest-id',
+              headerPillsHtml,
+              description: q.description,
+              coins: safeNumber(q.coinReward) || 25,
+              points: safeNumber(q.pointReward) || 10,
+              showPhotoProof: false,
+              isPending,
+              companionNameHtml: companion.shortNameHtml,
+              status
+            });
           }).join('')}
         </div>
       `}

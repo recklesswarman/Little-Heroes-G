@@ -16,9 +16,9 @@
 import { PETS_DATABASE } from '../data/petsData.js';
 import { getCatalog } from '../state/storeCatalogs.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
-import { COINS, formatWeekLabel } from '../utils/userCopy.js';
+import { COINS, formatWeekLabel, getCompanionCopy } from '../utils/userCopy.js';
 import { renderIcon } from '../utils/icon.js';
-import { buildLabelInName } from '../utils/ariaControls.js';
+import { resolveQuestCardStatus, renderDashboardQuestCard } from '../components/dashboardQuestCard.js';
 import { getCurrentWeeklyChallenge } from '../data/weeklyChallengesData.js';
 
 const WORLD_BIOMES_FALLBACK = [
@@ -1289,6 +1289,7 @@ export function renderDashboardAiSparkQuestsSection({
   );
   const isGeneratingAi = aiStatus === 'loading';
   const isAiError = aiStatus === 'error';
+  const companion = getCompanionCopy(store?.getActivePet?.());
   return `
         ${!isEveningOrBedtime ? `
         <button id="dashboard-goto-bedtime-btn" class="w-full min-h-[56px] rounded-2xl p-4 flex items-center gap-3 bg-linear-to-r from-[#091e2b] to-[#0f2d40] border-2 border-[#00d2d3]/45 text-left active:scale-[0.99] transition-transform card-shadow cursor-pointer">
@@ -1329,91 +1330,47 @@ export function renderDashboardAiSparkQuestsSection({
               const completionsToday = effectiveTodayStatus ? effectiveTodayStatus.getCompletionsToday(q.id) : store.getTaskCompletionsToday(q.id, hero.id);
               const isCompleted = q.completed || completionsToday.length > 0;
 
-              let btnClass = 'tactile-check-ready';
-              let statusBadge = '';
-              let btnTitle = 'Complete AI Quest';
-              let pendingBadgeHtml = '';
+              const status = resolveQuestCardStatus({
+                isPending,
+                isNeedsRedo: false,
+                isCompleted,
+                completedTodayCount: completionsToday.length,
+                defaultBtnTitle: 'Complete AI Quest',
+                defaultBorderClass: 'border-tertiary/40 bg-surface-container',
+                completedBtnTitle: 'Completed today • Tap to log again',
+                completedBadgeText: 'Verified'
+              });
 
-              if (isPending) {
-                btnClass = 'tactile-check-pending animate-pulse';
-                btnTitle = 'Waiting for Parent Approval';
-                pendingBadgeHtml = `<span class="absolute -top-1.5 -right-1.5 bg-amber-400 text-slate-900 rounded-full w-5 h-5 flex items-center justify-center text-[10px] font-black shadow-sm border border-amber-200" title="Pending Parent Approval">⏳</span>`;
-                statusBadge = `
-                  <span class="text-[9px] font-black uppercase px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/40 flex items-center gap-1 shadow-xs whitespace-nowrap">
-                    ${renderIcon('hourglass_empty', { className: 'text-[11px] animate-spin' })} Pending Parent ⭐
-                  </span>
-                `;
-              } else if (isCompleted) {
-                btnClass = 'tactile-check-ready';
-                btnTitle = 'Completed today • Tap to log again';
-                pendingBadgeHtml = `<span class="absolute -top-1.5 -right-1.5 bg-primary text-slate-900 rounded-full w-5 h-5 flex items-center justify-center text-[10px] font-black shadow-sm border border-emerald-200" title="Completed Today">⭐</span>`;
-                statusBadge = `
-                  <span class="text-[9px] font-black uppercase px-2 py-0.5 rounded-full bg-primary/20 text-primary border border-primary/40 flex items-center gap-1 shadow-xs whitespace-nowrap">
-                    ${renderIcon('verified', { className: 'text-[11px]' })} Verified ⭐
-                  </span>
-                `;
-              }
-
-              const escapedQuestId = escapeHtml(q.id);
-              return `
-                <div data-ai-quest-card-id="${escapedQuestId}" class="ai-quest-card-item interactive-card tactile-card bg-surface-container rounded-3xl p-3.5 sm:p-4 flex items-center justify-between gap-2.5 sm:gap-3.5 border-2 ${
-                  isPending
-                    ? 'border-amber-500/50 bg-surface-container'
-                    : isCompleted
-                    ? 'border-primary/40 bg-surface-container'
-                    : 'border-tertiary/40 bg-surface-container'
-                } w-full max-w-full min-w-0 transition-all cursor-pointer">
-                  <div class="flex items-center gap-2.5 sm:gap-3 flex-1 min-w-0">
-                    <div class="relative shrink-0">
-                      <div class="flex items-center justify-center w-11 h-11 sm:w-12 sm:h-12 rounded-xl bg-slate-800 text-tertiary border border-slate-700/50 shadow-inner">
-                        ${renderIcon(q.icon || 'auto_awesome', { className: 'text-2xl select-none', filled: true })}
-                      </div>
-                      <span class="quest-speaker-badge absolute -bottom-1 -right-1 w-5 h-5 rounded-full bg-emerald-500 border-2 border-surface-container flex items-center justify-center text-[#062419] shadow-xs overflow-hidden" aria-hidden="true" title="Tap card to hear Rex">
-                        ${renderIcon('volume_up', { className: 'font-black leading-none select-none', style: 'font-size: 12px; line-height: 1;', filled: true })}
-                      </span>
-                    </div>
-                    <div class="flex flex-col min-w-0 flex-1">
-                      <div class="flex items-center gap-1.5 flex-wrap">
-                        <span class="text-[9px] font-black uppercase text-tertiary bg-tertiary/10 px-2 py-0.5 rounded-md border border-tertiary/20">${escapeHtml(q.timeWindow || 'Daily')}</span>
-                        ${q.source === 'offline' ? `<span class="text-[9px] font-black uppercase text-cyan-300 bg-cyan-500/15 px-2 py-0.5 rounded-md border border-cyan-400/35">Local Mode</span>` : ''}
-                        <span class="text-[9px] font-bold text-on-surface-variant italic truncate max-w-[140px]">${escapeHtml(q.petCheer || "Let's do it!")}</span>
-                      </div>
-                      <div class="flex items-center gap-2 min-w-0 mt-0.5">
-                        <h3 class="font-headline text-sm sm:text-base font-bold text-inverse-surface leading-snug truncate min-w-0">
-                          <button type="button" data-ai-quest-card-id="${escapedQuestId}" aria-label="${escapeHtml(q.title)}, hear Rex explain" title="Tap card to hear Rex" class="stretched-action btn-reset ai-quest-card-primary-btn w-full truncate text-left">${escapeHtml(q.title)}</button>
-                        </h3>
-                        <span class="quest-speaking-pill hidden items-center gap-1 bg-emerald-500/20 border border-emerald-400/50 text-emerald-300 text-[10px] font-black px-2 py-0.5 rounded-full shrink-0 whitespace-nowrap" aria-hidden="true">
-                          <span aria-hidden="true" class="flex items-end gap-0.5 h-2.5">
-                            <span class="w-0.5 h-1.5 bg-emerald-400 rounded-full animate-pulse"></span>
-                            <span class="w-0.5 h-2.5 bg-emerald-400 rounded-full animate-pulse"></span>
-                            <span class="w-0.5 h-1 bg-emerald-400 rounded-full animate-pulse"></span>
-                          </span>
-                          <span>Rex is speaking...</span>
-                        </span>
-                      </div>
-                      <p class="text-xs text-on-surface-variant line-clamp-1 mt-0.5">${escapeHtml(q.description)}</p>
-
-                      <div class="flex items-center flex-wrap gap-1.5 sm:gap-2 text-[11px] sm:text-xs font-black mt-1">
-                        <span class="text-secondary flex items-center gap-0.5 whitespace-nowrap">
-                          ${renderIcon('monetization_on', { className: 'text-sm' })} +${safeNum(q.coinReward) || 25} ${COINS}
-                        </span>
-                        <span class="text-tertiary flex items-center gap-0.5 whitespace-nowrap">
-                          ${renderIcon('star', { className: 'text-sm' })} +${safeNum(q.pointReward) || 10} Points
-                        </span>
-                        ${statusBadge}
-                      </div>
-                    </div>
-                  </div>
-
-                  <div class="flex items-center justify-center shrink-0 pl-2.5 sm:pl-3 border-l border-slate-700/70">
-                    <button type="button" data-ai-quest-id="${escapedQuestId}" aria-label="${escapeHtml(buildLabelInName(isPending ? 'Pending' : 'Done', isPending ? `Waiting for parent approval on ${q.title}` : `Mark ${q.title} as Done`))}" class="ai-quest-check-btn tactile-check-btn ${btnClass} rounded-2xl w-14 h-14 min-w-[56px] min-h-[56px] sm:w-16 sm:h-16 sm:min-w-xl sm:min-h-xl flex flex-col items-center justify-center gap-0.5 shrink-0 active:scale-95 shadow-chunky-sm relative z-10" title="${btnTitle}">
-                      ${renderIcon(isPending ? 'hourglass_top' : 'check', { className: `text-xl sm:text-2xl font-black leading-none ${isPending ? 'text-slate-950' : 'text-white'}`, filled: true })}
-                      <span class="font-headline font-black uppercase leading-none ${isPending ? 'text-[8px] sm:text-[9px] tracking-tight text-slate-950' : 'text-[9px] sm:text-[10px] tracking-wider text-white'}">${isPending ? 'Pending' : 'Done'}</span>
-                      ${pendingBadgeHtml}
-                    </button>
-                  </div>
+              const headerPillsHtml = `
+                <div class="flex items-center gap-1.5 flex-wrap">
+                  <span class="text-[9px] font-black uppercase text-tertiary bg-tertiary/10 px-2 py-0.5 rounded-md border border-tertiary/20">${escapeHtml(q.timeWindow || 'Daily')}</span>
+                  ${q.source === 'offline' ? `<span class="text-[9px] font-black uppercase text-cyan-300 bg-cyan-500/15 px-2 py-0.5 rounded-md border border-cyan-400/35">Local Mode</span>` : ''}
+                  <span class="text-[9px] font-bold text-on-surface-variant italic truncate max-w-[140px]">${escapeHtml(q.petCheer || "Let's do it!")}</span>
                 </div>
               `;
+
+              return renderDashboardQuestCard({
+                id: q.id,
+                title: q.title,
+                icon: q.icon || 'auto_awesome',
+                iconColorClass: 'text-tertiary',
+                cardClass: 'ai-quest-card-item',
+                cardIdAttr: 'data-ai-quest-card-id',
+                primaryBtnClass: 'ai-quest-card-primary-btn',
+                includeIsArAttr: false,
+                isAR: false,
+                checkBtnClass: 'ai-quest-check-btn',
+                checkAttrName: 'data-ai-quest-id',
+                headerPillsHtml,
+                description: q.description,
+                coins: safeNum(q.coinReward) || 25,
+                points: safeNum(q.pointReward) || 10,
+                showPhotoProof: false,
+                isPending,
+                isNeedsRedo: false,
+                companionNameHtml: companion.shortNameHtml,
+                status
+              });
             }).join('')}
           </div>
         `}

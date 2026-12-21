@@ -42,6 +42,7 @@ console.log('  ✅ src/styles/index.css defines .btn-reset, .stretched-action, .
 const auditedFiles = [
   'src/views/HeroHQView.js',
   'src/views/DashboardView.js',
+  'src/components/dashboardQuestCard.js',
   'src/services/journeyCoordinator.js',
   'src/views/DancePartyView.js',
   'src/views/ParentPortalView.js',
@@ -84,17 +85,11 @@ const journeyCoordinator = readFile('src/services/journeyCoordinator.js');
 assert.equal((dashboard.match(/<button\s+type="button"[^>]*id="dash-hero-avatar-trigger"[^>]*aria-label=/g) || []).length, 2, 'DashboardView.js must convert both #dash-hero-avatar-trigger branches to buttons with aria-label');
 assert.doesNotMatch(dashboard, /id="dash-active-pet-trigger"/, 'DashboardView.js removed duplicate Sanctuary shortcut pet trigger');
 assert.doesNotMatch(dashboard, /activePetImg\.addEventListener\('click'/, 'DashboardView.js must not bind click handler on pet img');
-assert.match(dashboard, /class="habit-card-item interactive-card/);
-assert.match(dashboard, /<button\s+type="button"[^>]*class="stretched-action btn-reset habit-card-primary-btn/);
-assert.match(dashboard, /class="task-card-item interactive-card/);
-assert.match(dashboard, /<button\s+type="button"[^>]*class="stretched-action btn-reset task-card-primary-btn/);
-assert.match(journeyCoordinator, /class="ai-quest-card-item interactive-card/);
-assert.match(journeyCoordinator, /<button\s+type="button"[^>]*class="stretched-action btn-reset ai-quest-card-primary-btn/);
 assert.doesNotMatch(dashboard, /querySelectorAll\('\.habit-card-item'\)/);
 assert.doesNotMatch(dashboard, /querySelectorAll\('\.task-card-item'\)/);
 assert.doesNotMatch(dashboard, /querySelectorAll\('\.ai-quest-card-item'\)/);
 assert.doesNotMatch(journeyCoordinator, /querySelectorAll\('\.ai-quest-card-item'\)/);
-console.log('  ✅ DashboardView.js & journeyCoordinator.js: leaf triggers converted, pet handler unified, 3 composite cards use stretched-action');
+console.log('  ✅ DashboardView.js & journeyCoordinator.js: leaf triggers converted, pet handler unified, card listeners target primary buttons');
 
 // 5. Verify DancePartyView, ParentPortalView, PetSanctuaryView, GiftCrateModal, MysterySurpriseModal
 
@@ -187,9 +182,36 @@ if (store.state.selectedHero) {
 
 if (store.state.household) store.state.household.onboardingStage = 'completed';
 if (store.state.selectedHero) store.state.selectedHero.onboardingStage = 'completed';
+const heroId = store.state.selectedHero?.id;
+const prevAiQuests = typeof store.getAiQuests === 'function' ? [...store.getAiQuests(heroId)] : null;
+if (typeof store.setAiQuests === 'function' && heroId) {
+  store.setAiQuests([
+    {
+      id: 'a11y_spark_quest_1',
+      title: 'Tidy Reading Corner',
+      description: 'Stack your storybooks neatly!',
+      icon: 'auto_stories',
+      coinReward: 20,
+      pointReward: 10,
+      timeWindow: 'Daily',
+      petCheer: 'You got this!'
+    }
+  ], heroId);
+}
+const { ensureCatalog } = await import('../src/state/storeCatalogs.js');
+await ensureCatalog('journeyCoordinator');
 const dashHtml = renderDashboardView();
 assert.match(dashHtml, /<button\s+type="button"\s+id="dash-hero-avatar-trigger"[^>]*aria-label=/);
+assert.match(dashHtml, /class="habit-card-item interactive-card/);
+assert.match(dashHtml, /<button\s+type="button"[^>]*class="stretched-action btn-reset habit-card-primary-btn/);
+assert.match(dashHtml, /class="task-card-item interactive-card/);
+assert.match(dashHtml, /<button\s+type="button"[^>]*class="stretched-action btn-reset task-card-primary-btn/);
+assert.match(dashHtml, /class="ai-quest-card-item interactive-card/);
+assert.match(dashHtml, /<button\s+type="button"[^>]*class="stretched-action btn-reset ai-quest-card-primary-btn/);
 assertNoNestedButtons(dashHtml, 'DashboardView');
+if (prevAiQuests !== null && typeof store.setAiQuests === 'function' && heroId) {
+  store.setAiQuests(prevAiQuests, heroId);
+}
 
 if (store.state.household) store.state.household.onboardingStage = prevHouseholdStage;
 if (store.state.selectedHero) store.state.selectedHero.onboardingStage = prevHeroStage;
