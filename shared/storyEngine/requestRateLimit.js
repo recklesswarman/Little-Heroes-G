@@ -18,6 +18,10 @@ export function resolveTrustProxyHops(env = process.env) {
     }
     return 0;
   }
+  const legacyTrustProxy = String(env?.TRUST_PROXY || '').trim().toLowerCase();
+  if (legacyTrustProxy === '1' || legacyTrustProxy === 'true') {
+    return 1;
+  }
   // Cloud Run / Firebase App Hosting / Cloud Functions sit behind a single managed reverse proxy.
   // Direct local execution (e.g. Raspberry Pi or local dev) defaults to 0 hops (trust proxy = false).
   if (env?.K_SERVICE || env?.FUNCTION_TARGET) {
@@ -67,9 +71,20 @@ export function resetRateLimitStoreForTest() {
   rateLimitHits.clear();
 }
 
-export function getRequestIp(req) {
+export function getRequestIp(req, env = process.env) {
   if (typeof req?.ip === 'string' && req.ip.trim()) {
     return req.ip.trim();
+  }
+  const trustProxy = String(env?.TRUST_PROXY || '').trim().toLowerCase();
+  if (trustProxy === '1' || trustProxy === 'true') {
+    const forwarded = req?.headers?.['x-forwarded-for'];
+    if (typeof forwarded === 'string' && forwarded.trim()) {
+      const hops = forwarded.split(',').map((part) => part.trim()).filter(Boolean);
+      if (hops.length > 0) {
+        // Rightmost hop is appended by the trusted reverse proxy; never trust the spoofable leftmost entry.
+        return hops[hops.length - 1];
+      }
+    }
   }
   return req?.socket?.remoteAddress || 'unknown';
 }

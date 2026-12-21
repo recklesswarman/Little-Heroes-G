@@ -18,7 +18,11 @@
 // locally and then fail at runtime once deployed.
 
 import { onRequest } from "firebase-functions/v2/https";
+import { getApps, initializeApp } from "firebase-admin/app";
+import { getAuth } from "firebase-admin/auth";
+import { getFirestore } from "firebase-admin/firestore";
 import express, { NextFunction, Request, Response } from "express";
+import { ipKeyGenerator, rateLimit } from "express-rate-limit";
 import { createBedtimeStoryHandler, createPictureCheckHandler } from "./storyEngine/httpHandlers";
 import {
   RATE_LIMIT_MAX_KEYS,
@@ -39,23 +43,175 @@ export {
   resetRateLimitStoreForTest,
 };
 
-const app = express();
-const trustProxyHops = resolveTrustProxyHops();
-app.set("trust proxy", trustProxyHops > 0 ? trustProxyHops : false);
-app.use(createRequestLoggingMiddleware());
-app.use((req: Request, res: Response, next) => {
-  const origin = req.headers.origin;
-  res.header("Access-Control-Allow-Origin", (typeof origin === "string" ? origin : "*"));
-  res.header("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
-  res.header("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Requested-With, traceparent, tracestate, X-Request-Id");
-  res.header("Access-Control-Expose-Headers", "X-Request-Id, traceparent");
-  if (req.method === "OPTIONS") {
-    res.sendStatus(200);
-    return;
+const DEFAULT_ALLOWED_ORIGINS = [
+  "https://recklesswarman.github.io",
+  "https://little-heroes-quest-8842.web.app",
+  "https://little-heroes-quest-8842.firebaseapp.com",
+];
+
+const HOUSEHOLD_CODE_RE = /^[A-Z0-9_-]{4,32}$/;
+// Same list as RETIRED_SHARED_HOUSEHOLD_CODES in src/utils/householdHeuristics.js: a retired
+// code was shared by unrelated families, so membership in it proves nothing.
+export const RETIRED_SHARED_HOUSEHOLD_CODES: readonly string[] = Object.freeze(["HERO-8842"]);
+
+function stripTrailingSlashes(value: string): string {
+  let end = value.length;
+  while (end > 0 && value.charCodeAt(end - 1) === 47) {
+    end -= 1;
   }
-  next();
-});
-app.use(express.json({ limit: "2mb" }));
+  return value.slice(0, end);
+}
+
+export function getAllowedOrigins(env: NodeJS.ProcessEnv = process.env): Set<string> {
+  const raw = String(env.CORS_ALLOWED_ORIGINS || "").trim();
+  const list = raw ? raw.split(",") : DEFAULT_ALLOWED_ORIGINS;
+  return new Set(
+    list
+      .map((o) => stripTrailingSlashes(o.trim()))
+      .filter((o) => /^https:\/\/[^/]+$/i.test(o))
+  );
+}
+
+function extractBearerToken(req: Request): string {
+  const header = req.headers.authorization;
+  if (typeof header !== "string" || header.length <= 7) return "";
+  if (header.slice(0, 7).toLowerCase() !== "bearer ") return "";
+  return header.slice(7).trim();
+}
+
+function extractHouseholdCode(req: Request): string {
+  const body = req.body && typeof req.body === "object" ? (req.body as Record<string, unknown>) : null;
+  const fromBody = typeof body?.householdCode === "string" ? body.householdCode : "";
+  if (fromBody.trim()) return fromBody.trim().toUpperCase();
+  const fromHeader = req.headers["x-household-code"];
+  if (typeof fromHeader === "string" && fromHeader.trim()) return fromHeader.trim().toUpperCase();
+  return "";
+}
+
+export interface VoiceApiAuthResult {
+  ok: boolean;
+  uid?: string;
+  householdCode?: string;
+  status?: number;
+  error?: string;
+}
+
+export interface VoiceApiDeps {
+  env?: NodeJS.ProcessEnv;
+  verifyIdToken?: (token: string) => Promise<{ uid?: string }>;
+  getDb?: () => ReturnType<typeof getFirestore>;
+  verifyMember?: (req: Request) => Promise<VoiceApiAuthResult>;
+}
+
+function ensureAdminApp() {
+  if (!getApps().length) {
+    initializeApp();
+  }
+}
+
+async function isVerifiedHouseholdMember(
+  db: ReturnType<typeof getFirestore>,
+  householdCode: string,
+  uid: string
+): Promise<boolean> {
+  const householdRef = db.collection("households").doc(householdCode);
+  const [householdSnap, memberSnap] = await Promise.all([
+    householdRef.get(),
+    householdRef.collection("members").doc(uid).get(),
+  ]);
+  if (!householdSnap?.exists || !memberSnap?.exists) return false;
+  const revokedUids = householdSnap.data()?.revokedUids;
+  return !(Array.isArray(revokedUids) && revokedUids.includes(uid));
+}
+
+async function verifyVoiceApiMemberRequest(req: Request, deps: VoiceApiDeps = {}): Promise<VoiceApiAuthResult> {
+  if (typeof deps.verifyMember === "function") {
+    return deps.verifyMember(req);
+  }
+
+  const token = extractBearerToken(req);
+  if (!token) {
+    return { ok: false, status: 401, error: "Authentication required" };
+  }
+
+  const householdCode = extractHouseholdCode(req);
+  if (!householdCode || !HOUSEHOLD_CODE_RE.test(householdCode) || RETIRED_SHARED_HOUSEHOLD_CODES.includes(householdCode)) {
+    return { ok: false, status: 403, error: "Unknown household" };
+  }
+
+  let verifyFn = deps.verifyIdToken;
+  if (!verifyFn) {
+    try {
+      ensureAdminApp();
+      const adminAuth = getAuth();
+      verifyFn = (idToken: string) => adminAuth.verifyIdToken(idToken);
+    } catch (err) {
+      logWarn("voice_api_auth_unavailable", "Admin Auth unavailable", {
+        status: 503,
+        error: errorMessage(err, "auth_init_failed"),
+      });
+      return { ok: false, status: 503, error: "Authorization is unavailable" };
+    }
+  }
+
+  let decoded: { uid?: string } | null = null;
+  try {
+    decoded = await verifyFn(token);
+  } catch {
+    return { ok: false, status: 401, error: "Invalid or expired authentication token" };
+  }
+
+  const uid = String(decoded?.uid || "").trim();
+  if (!uid) {
+    return { ok: false, status: 401, error: "Invalid authentication token" };
+  }
+
+  let db: ReturnType<typeof getFirestore>;
+  try {
+    if (typeof deps.getDb === "function") {
+      db = deps.getDb();
+    } else {
+      ensureAdminApp();
+      db = getFirestore();
+    }
+  } catch (err) {
+    logWarn("voice_api_db_unavailable", "Admin Firestore unavailable", {
+      status: 503,
+      error: errorMessage(err, "db_init_failed"),
+    });
+    return { ok: false, status: 503, error: "Authorization is unavailable" };
+  }
+
+  try {
+    const isMember = await isVerifiedHouseholdMember(db, householdCode, uid);
+    if (!isMember) {
+      return { ok: false, status: 403, error: "Not a member of this household" };
+    }
+    return { ok: true, uid, householdCode };
+  } catch (err) {
+    logWarn("voice_api_membership_error", "Household membership lookup failed", {
+      status: 503,
+      error: errorMessage(err, "membership_lookup_failed"),
+    });
+    return { ok: false, status: 503, error: "Authorization is unavailable" };
+  }
+}
+
+function errorMessage(error: unknown, fallback: string): string {
+  return error instanceof Error ? error.message : fallback;
+}
+
+async function getGeminiClient() {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) return null;
+  const { GoogleGenAI } = await import("@google/genai");
+  return new GoogleGenAI({ apiKey });
+}
+
+function getRequestLogger(req: Request) {
+  const requestId = (req as Request & { requestId?: string }).requestId || null;
+  return createStoryLogger(requestId);
+}
 
 const VOICE_HEALTH_CACHE_TTL_MS = 10_000;
 const VOICE_HEALTH_TIMEOUT_MS = 2_500;
@@ -134,86 +290,124 @@ async function checkVoiceApiReadiness(timeoutMs = voiceHealthTimeoutMs): Promise
   return result;
 }
 
-app.get(["/health", "/api/gemini/health"], async (_req: Request, res: Response) => {
-  res.setHeader("Cache-Control", "no-store");
-  const result = await checkVoiceApiReadiness();
-  res.status(result.ok ? 200 : 503).json({
-    status: result.ok ? "ok" : "degraded",
-    service: "little-heroes-voice-api",
-    checks: {
-      gemini: result.ok
-    }
-  });
-});
-
-function errorMessage(error: unknown, fallback: string): string {
-  return error instanceof Error ? error.message : fallback;
-}
-
-async function getGeminiClient() {
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey) return null;
-  const { GoogleGenAI } = await import("@google/genai");
-  return new GoogleGenAI({ apiKey });
-}
-
-function getRequestLogger(req: Request) {
-  const requestId = (req as Request & { requestId?: string }).requestId || null;
-  return createStoryLogger(requestId);
-}
-
 // ===========================================================================
 // Shared Bedtime Story & Picture Check Routes
 // Uses the shared story engine (functions/src/storyEngine is a generated copy of
 // shared/storyEngine -- edit there, then run scripts/sync-story-engine.mjs).
 // ===========================================================================
 
-const handlePictureCheck = createPictureCheckHandler({
-  getClient: getGeminiClient,
-  getModel: () => process.env.GEMINI_PICTURE_MODEL || undefined,
-  getLogger: getRequestLogger,
-});
+export function createVoiceApiApp(deps: VoiceApiDeps = {}) {
+  const app = express();
+  const env = deps.env || process.env;
+  const trustProxyHops = resolveTrustProxyHops(env);
+  app.set("trust proxy", trustProxyHops > 0 ? trustProxyHops : false);
+  const allowedOrigins = getAllowedOrigins(env);
 
-const handleBedtimeStory = createBedtimeStoryHandler({
-  getClient: getGeminiClient,
-  getModel: () => process.env.GEMINI_STORY_MODEL || undefined,
-  getLogger: getRequestLogger,
-});
-
-app.post("/api/gemini/picture-check", async (req: Request, res: Response) => {
-  await handlePictureCheck(req, res);
-});
-
-app.post("/api/gemini/bedtime-story", async (req: Request, res: Response) => {
-  await handleBedtimeStory(req, res);
-});
-
-// Global 4-argument Express error middleware (catches malformed JSON and unhandled errors)
-app.use((err: unknown, req: Request, res: Response, next: NextFunction) => {
-  if (res.headersSent) {
-    next(err);
-    return;
-  }
-  const errObj = err as { type?: string; status?: number; statusCode?: number };
-  const isBadRequest =
-    errObj?.type === "entity.parse.failed" ||
-    errObj?.status === 400 ||
-    errObj?.statusCode === 400;
-  const status = isBadRequest ? 400 : 500;
-  logError("voice_api_error", "Voice API request failed", {
-    method: req.method,
-    path: req.path,
-    status,
-    error: errorMessage(err, "Unexpected error"),
+  app.use(createRequestLoggingMiddleware());
+  app.use((req: Request, res: Response, next) => {
+    const origin = typeof req.headers.origin === "string" ? stripTrailingSlashes(req.headers.origin.trim()) : "";
+    const ok = Boolean(origin) && allowedOrigins.has(origin);
+    res.setHeader("Vary", "Origin");
+    if (ok) {
+      res.setHeader("Access-Control-Allow-Origin", origin);
+      res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+      res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Household-Code, X-Requested-With, traceparent, tracestate, X-Request-Id");
+      res.setHeader("Access-Control-Expose-Headers", "X-Request-Id, traceparent");
+      res.setHeader("Access-Control-Max-Age", "600");
+    }
+    if (req.method === "OPTIONS") {
+      res.status(ok ? 204 : 403).end();
+      return;
+    }
+    next();
   });
-  res.status(status).json({
-    error: status === 400 ? "Invalid request payload" : "Internal server error"
-  });
-});
+  app.use(express.json({ limit: "2mb" }));
 
-export const voiceApiApp = app;
+  // Tiered readiness check for direct Cloud Function probes (/health) and
+  // Firebase Hosting rewrites (/api/gemini/health).
+  app.get(["/health", "/api/gemini/health"], async (_req: Request, res: Response) => {
+    res.setHeader("Cache-Control", "no-store");
+    const result = await checkVoiceApiReadiness();
+    res.status(result.ok ? 200 : 503).json({
+      status: result.ok ? "ok" : "degraded",
+      service: "little-heroes-voice-api",
+      checks: {
+        gemini: result.ok
+      }
+    });
+  });
+
+  const pictureCheckLimiter = rateLimit({
+    windowMs: 60_000,
+    limit: 90,
+    standardHeaders: true,
+    legacyHeaders: false,
+    keyGenerator: (req) => ipKeyGenerator(getRequestIp(req, env)),
+    message: { error: "Too many requests, please slow down.", verdict: null },
+  });
+
+  const bedtimeStoryLimiter = rateLimit({
+    windowMs: 60_000,
+    limit: 20,
+    standardHeaders: true,
+    legacyHeaders: false,
+    keyGenerator: (req) => ipKeyGenerator(getRequestIp(req, env)),
+    message: { error: "Too many requests, please slow down." },
+  });
+
+  const handlePictureCheck = createPictureCheckHandler({
+    getClient: getGeminiClient,
+    getModel: () => process.env.GEMINI_PICTURE_MODEL || undefined,
+    getLogger: getRequestLogger,
+    verifyMember: (req: Request) => verifyVoiceApiMemberRequest(req, deps),
+    getRequestIp: (req: Request) => getRequestIp(req, env),
+  });
+
+  const handleBedtimeStory = createBedtimeStoryHandler({
+    getClient: getGeminiClient,
+    getModel: () => process.env.GEMINI_STORY_MODEL || undefined,
+    getLogger: getRequestLogger,
+    verifyMember: (req: Request) => verifyVoiceApiMemberRequest(req, deps),
+    getRequestIp: (req: Request) => getRequestIp(req, env),
+  });
+
+  app.post("/api/gemini/picture-check", pictureCheckLimiter, async (req: Request, res: Response) => {
+    await handlePictureCheck(req, res);
+  });
+
+  app.post("/api/gemini/bedtime-story", bedtimeStoryLimiter, async (req: Request, res: Response) => {
+    await handleBedtimeStory(req, res);
+  });
+
+  // Global 4-argument Express error middleware (catches malformed JSON and unhandled errors)
+  app.use((err: unknown, req: Request, res: Response, next: NextFunction) => {
+    if (res.headersSent) {
+      next(err);
+      return;
+    }
+    const errObj = err as { type?: string; status?: number; statusCode?: number };
+    const isBadRequest =
+      errObj?.type === "entity.parse.failed" ||
+      errObj?.status === 400 ||
+      errObj?.statusCode === 400;
+    const status = isBadRequest ? 400 : 500;
+    logError("voice_api_error", "Voice API request failed", {
+      method: req.method,
+      path: req.path,
+      status,
+      error: errorMessage(err, "Unexpected error"),
+    });
+    res.status(status).json({
+      error: status === 400 ? "Invalid request payload" : "Internal server error"
+    });
+  });
+
+  return app;
+}
+
+export const voiceApiApp = createVoiceApiApp();
 
 export const api = onRequest(
   { secrets: ["GEMINI_API_KEY"] },
-  app
+  voiceApiApp
 );

@@ -15,6 +15,7 @@ import { store } from '../state/store.js';
 import { firebaseAI } from './firebaseAILogicService.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { serverApiUrl, tracedFetch } from './serverApi.js';
+import { getMemberAuthHeaders } from './memberAuthClient.js';
 import { ignoreExpectedError } from './telemetryService.js';
 import { renderIcon } from '../utils/icon.js';
 
@@ -311,12 +312,17 @@ INSTRUCTIONS:
   // Tier 2: Backend /api/gemini/chat endpoint if reachable
   if (typeof fetch !== 'undefined') {
     try {
+      const { headers, householdCode } = await getMemberAuthHeaders(
+        { 'Content-Type': 'application/json' },
+        { householdCode: store.getState?.()?.household?.syncCode }
+      );
       const response = await tracedFetch(serverApiUrl('/api/gemini/chat'), {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify({
           message: `${systemPrompt}\n\nParent Question: ${userQuery}`,
-          mode: 'fast'
+          mode: 'fast',
+          ...(householdCode ? { householdCode } : {})
         })
       });
 

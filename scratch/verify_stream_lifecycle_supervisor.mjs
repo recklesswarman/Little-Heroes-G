@@ -26,11 +26,9 @@ import {
 import { createStreamTelemetryService, sanitizeStreamTelemetryEvent } from '../server/streamTelemetryService.js';
 import {
   createStreamLifecycleMonitor,
-  streamLifecycleMonitor,
   classifyWsCloseCode,
   WATCHED_CHURN_STREAMS
 } from '../src/services/streamLifecycleMonitor.js';
-import { store } from '../src/state/store.js';
 
 let failures = 0;
 async function test(name, fn) {
