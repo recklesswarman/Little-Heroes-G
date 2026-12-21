@@ -8,7 +8,7 @@ Versioned Terraform configuration for GCP Cloud Monitoring and Billing Budgets t
    - Independent operator **email** channel (continues delivering alerts even when the home Raspberry Pi is offline).
    - Optional **`NTFY_OPS_TOPIC` webhook** channel (`ntfy_ops_webhook_url`, validated to reject `/little-heroes`).
 2. **Uptime Checks & Alert Policies (`uptime.tf`)**
-   - App Hosting `GET /healthz` (`200` + `"OK"`)
+   - App Hosting `GET /api/health/live` (`200` + `"OK"`; Cloud Run answers `/healthz` itself with a 404, so it is not used for the hosted site)
    - App Hosting `GET /api/health/streams` (`200` + `"ok":true`)
    - Cloudflare Worker `GET /health` (`200` + `"status":"ok"`)
 3. **App Hosting SLOs & Burn-Rate Alerts (`slo.tf`)**

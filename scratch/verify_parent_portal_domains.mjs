@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { store } from '../src/state/store.js';
 import { renderParentPortalView, setActiveAdminTab } from '../src/views/ParentPortalView.js';
+import { renderParentTopHeader } from '../src/components/TopHeader.js';
 import { setActiveSettingsSection } from '../src/views/SettingsTabPanel.js';
 import { renderStoryControlsTab } from '../src/views/StoryControlsPanel.js';
 import { LAZY_VIEW_KEYS, loadView } from '../src/views/viewRegistry.js';
@@ -38,7 +39,11 @@ await test('renders exactly 5 domain tabs in #admin-tab-bar without horizontal s
   for (const label of ['Inbox', 'Family & Habits', 'Rewards & Shop', 'Safety & Screen Time', 'Insights']) {
     assert.ok(navHtml.includes(label), `contains domain label: ${label}`);
   }
-  assert.ok(html.includes('id="admin-open-studio-header-btn"'), 'header has Open 3D Studio button');
+  assert.ok(!html.includes('id="admin-open-studio-header-btn"'), 'duplicate in-page Open 3D Studio button removed');
+  assert.ok(!html.includes('id="admin-lock-exit-btn"'), 'duplicate in-page Lock & Exit button removed');
+  store.state.activeView = 'parent_portal';
+  const parentHeaderHtml = renderParentTopHeader();
+  assert.ok(parentHeaderHtml.includes('id="parent-mode-studio-btn"'), 'Parent Mode top bar has 3D Studio switcher button');
 });
 
 await test('currency policy explainer is Inbox-only and hidden in all other domains', () => {
@@ -134,8 +139,12 @@ await test('ParentStudioView is lazily registered, PIN-guarded, and not statical
 
   const studioMod = await loadView('parent_studio');
   const studioHtml = studioMod.renderParentStudioView();
-  assert.ok(studioHtml.includes('id="studio-back-to-portal-btn"'), 'ParentStudioView renders Back to Parent Portal button');
-  assert.ok(studioHtml.includes('Back to Parent Portal'), 'Back to Parent Portal label visible');
+  assert.ok(!studioHtml.includes('id="studio-back-to-portal-btn"'), 'duplicate in-page Back to Parent Portal button removed');
+  assert.ok(!studioHtml.includes('id="studio-lock-exit-btn"'), 'duplicate in-page studio Lock & Exit button removed');
+  store.state.activeView = 'parent_studio';
+  const studioHeaderHtml = renderParentTopHeader();
+  assert.ok(studioHeaderHtml.includes('id="parent-mode-portal-btn"'), 'Parent Mode top bar renders Parent Portal switcher button');
+  assert.ok(studioHeaderHtml.includes('Parent Portal'), 'Parent Portal label visible in top bar');
 });
 
 await test('inline sub-navigation pills render inside multi-panel domains', () => {
