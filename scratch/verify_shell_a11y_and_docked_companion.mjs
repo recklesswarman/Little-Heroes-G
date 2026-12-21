@@ -18,7 +18,7 @@ console.log('🧪 Verifying Docked Companion Header & Shell Accessibility Guards
 // 1. Viewport meta tag allows pinch-to-zoom
 const indexHtml = fs.readFileSync(path.resolve('index.html'), 'utf-8');
 assert.ok(
-  indexHtml.includes('<meta name="viewport" content="width=device-width, initial-scale=1.0" />'),
+  indexHtml.includes('<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />'),
   'index.html must allow pinch-to-zoom without maximum-scale or user-scalable=no'
 );
 assert.ok(!indexHtml.includes('maximum-scale=1.0'), 'index.html must not contain maximum-scale=1.0');

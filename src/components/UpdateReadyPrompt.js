@@ -17,7 +17,7 @@ export function renderUpdateReadyPrompt() {
       role="status"
       aria-live="polite"
       aria-label="App update ready"
-      class="fixed top-[72px] sm:top-[80px] md:top-[88px] right-3 sm:right-6 z-40 w-72 max-w-[calc(100vw-1.5rem)] bg-surface-container/95 backdrop-blur-md border border-primary/40 rounded-2xl p-3.5 shadow-2xl shadow-black/60 font-body"
+      class="fixed top-safe-18 sm:top-safe-20 md:top-safe-22 right-safe-3 sm:right-safe-6 z-40 w-72 max-w-[calc(100vw-1.5rem)] bg-surface-container/95 backdrop-blur-md border border-primary/40 rounded-2xl p-3.5 shadow-2xl shadow-black/60 font-body"
     >
       <div class="flex items-start gap-2.5">
         <div class="w-8 h-8 rounded-xl bg-primary/15 border border-primary/30 flex items-center justify-center shrink-0 mt-0.5 text-primary">

@@ -357,7 +357,7 @@ export function renderStoryLibraryView() {
   const shelfHtml = renderHeroShelf(heroName, prefs, bookBySlug);
 
   return `
-    <div class="min-h-screen bg-[#050f18] px-3 py-3 sm:px-6 sm:py-5 flex flex-col gap-4 pb-28">
+    <div class="min-h-screen bg-[#050f18] px-3 pt-3 sm:px-6 sm:pt-5 flex flex-col gap-4 pb-safe-28">
       <header class="flex items-center gap-3">
         ${renderIconButton({ icon: 'arrow_back', label: 'Back', id: 'story-library-back-btn', className: 'w-10 h-10 rounded-2xl bg-[#0f2334] text-slate-300 flex items-center justify-center border border-surface-container-highest active:scale-95 transition-all shrink-0', title: 'Back' })}
         <div class="min-w-0">
