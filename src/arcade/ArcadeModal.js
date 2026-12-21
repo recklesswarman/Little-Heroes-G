@@ -420,7 +420,7 @@ export class ArcadeModal {
     const gameOptions = {
       pet: this.activePet,
       toddlerMode: this.toddlerMode,
-      onScoreUpdate: (score, streak) => {
+      onScoreUpdate: (score) => {
         this.currentScore = score;
       },
       onGameOver: (finalScore, stats) => {
@@ -647,7 +647,7 @@ export class ArcadeModal {
     this.renderGameOverOverlay(finalScore, result, stats);
   }
 
-  renderGameOverOverlay(finalScore, result, stats) {
+  renderGameOverOverlay(finalScore, result) {
     const overlay = this.modalEl.querySelector('#arcade-gameover-overlay');
     if (!overlay) return;
 

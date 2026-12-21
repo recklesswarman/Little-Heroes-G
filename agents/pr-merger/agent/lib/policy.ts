@@ -147,7 +147,6 @@ export const REQUIRED_CI_CHECKS = [
   "root-tests",
   "root-lint-build",
   "functions",
-  "functions-ledger",
   "ledger-emulator",
   "agy-service",
   "test",
@@ -331,13 +330,15 @@ export function evaluateCheckRuns(checks: CheckRunLike[]): CiEvaluation {
     }
   }
 
-  // `workflow-lint` is present on newer branches; gate on it when it appears (skipped allowed by path-filtered ci.yml).
-  const workflowLint = latestByName.get("workflow-lint");
-  if (workflowLint) {
-    if (workflowLint.status !== "completed") {
-      pendingChecks.push("workflow-lint");
-    } else if (workflowLint.conclusion !== "success" && workflowLint.conclusion !== "skipped") {
-      failedChecks.push(`workflow-lint:${workflowLint.conclusion ?? "unknown"}`);
+  // `workflow-lint` is present on newer branches; `functions-ledger` is present on older branches
+  // (before its checks were folded into `ledger-emulator`). Gate on each when it appears (skipped allowed by path-filtered ci.yml).
+  for (const optionalCheck of ["workflow-lint", "functions-ledger"] as const) {
+    const run = latestByName.get(optionalCheck);
+    if (!run) continue;
+    if (run.status !== "completed") {
+      pendingChecks.push(optionalCheck);
+    } else if (run.conclusion !== "success" && run.conclusion !== "skipped") {
+      failedChecks.push(`${optionalCheck}:${run.conclusion ?? "unknown"}`);
     }
   }
 

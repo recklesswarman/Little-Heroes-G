@@ -33,7 +33,7 @@ const BLOCKED_RE = new RegExp(`\\b(${BLOCKED_TERMS.map(t => t.replace(/\s+/g, '\
  */
 export function sanitizeWish(raw, { avoidTopics = [] } = {}) {
   if (typeof raw !== 'string') return '';
-  let text = raw.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim();
+  let text = raw.replace(/\p{Cc}/gu, ' ').replace(/\s+/g, ' ').trim();
   if (!text) return '';
   if (INJECTION_PATTERNS.some(re => re.test(text))) return '';
   text = text.slice(0, MAX_WISH_LENGTH).trim();
@@ -48,7 +48,7 @@ export function sanitizeWish(raw, { avoidTopics = [] } = {}) {
  */
 export function cleanName(raw, fallback = 'Little Hero', max = 30) {
   if (typeof raw !== 'string') return fallback;
-  const name = raw.replace(/[^\p{L}\p{N} '’.\-]/gu, '').replace(/\s+/g, ' ').trim().slice(0, max).trim();
+  const name = raw.replace(/[^\p{L}\p{N} '’.-]/gu, '').replace(/\s+/g, ' ').trim().slice(0, max).trim();
   return name || fallback;
 }
 
@@ -58,7 +58,7 @@ export function cleanName(raw, fallback = 'Little Hero', max = 30) {
  */
 export function cleanField(raw, max = 120, { avoidTopics = [] } = {}) {
   if (typeof raw !== 'string') return '';
-  const full = raw.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim();
+  const full = raw.replace(/\p{Cc}/gu, ' ').replace(/\s+/g, ' ').trim();
   // Injection phrases are checked on the whole input: cutting it to `max` first could leave a
   // harmless-looking fragment ("Ignore previous instruct") that no longer matches the pattern.
   if (INJECTION_PATTERNS.some(re => re.test(full))) return '';

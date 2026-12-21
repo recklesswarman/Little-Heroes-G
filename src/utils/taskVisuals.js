@@ -1,8 +1,8 @@
-﻿// Pure Graphical / Visual Vector Art for Little Hero Adventures
+// Pure Graphical / Visual Vector Art for Little Hero Adventures
 // Designed specifically for toddlers (Ages 2-5) who cannot read text.
 // Every icon is a 100% visual, recognizable, colorful physical object with zero text tags.
 
-export function getTaskVisualSvg(key = '', colorTheme = 'blue') {
+export function getTaskVisualSvg(key = '') {
   const normKey = (key || '').toLowerCase().replace(/[^a-z0-9_]/g, '');
 
   // 1. TOOTHBRUSH & FOAM (dentistry, morning_brush, brush)

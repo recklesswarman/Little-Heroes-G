@@ -11,7 +11,8 @@ registerCatalog("dynamicWaypoints", dynamicWaypointsMod);
 import { askRexAgent, applyRexActions } from './rexAgentClient.js';
 import { rexUrl, tracedFetch } from "./serverApi.js";
 import { cloudFunctionsService } from "./cloudFunctionsService.js";
-import { guardOutgoingMessage, guardRexData, guardReplyText, guardTextField, admitCompanionTurn } from './companionSafety.js';
+import { guardOutgoingMessage, guardRexData, guardReplyText, guardTextField, householdAvoidTopics, admitCompanionTurn } from './companionSafety.js';
+import { buildHeroContextPayload } from '../../shared/heroContextPayload.js';
 import { ignoreExpectedError } from './telemetryService.js';
 
 // ── AGY Rex microservice URL ──────────────────────────────────────────────────
@@ -112,18 +113,36 @@ export function buildAppState(heroId) {
     lastMouthwashDate: (store.getHygieneReminderDate ? store.getHygieneReminderDate(effectiveHeroId, 'mouthwash') : state.hygieneReminders?.[effectiveHeroId]?.mouthwashDate) || null,
   };
 
+  const heroContext = buildHeroContextPayload({
+    hero: { ...hero, name: heroName },
+    parentSettings: state.parentSettings,
+    companionRules: store.getCompanionRules?.(effectiveHeroId),
+    avoidTopics: householdAvoidTopics(),
+  });
+
   return {
     hero: {
       id: effectiveHeroId,
-      name: heroName,
+      name: heroContext.childName,
       level: hero.level || 1,
       xp: hero.xp || 0,
       xpNext: hero.xpNext || 100,
       points: hero.points || 0,
       coins: hero.coins || 0,
       streak: hero.streak || 0,
-      gameDifficulty: hero.gameDifficulty || 'medium',
+      gameDifficulty: heroContext.gameDifficulty,
+      readingLevel: heroContext.readingLevel,
+      interests: heroContext.interests,
+      focusHabits: heroContext.focusHabits,
     },
+    heroContext,
+    parentRules: {
+      tone: heroContext.tone,
+      focusHabits: heroContext.focusHabits,
+      avoidTopics: heroContext.avoidTopics,
+    },
+    localDate: heroContext.localDate,
+    timezoneOffsetMinutes: heroContext.timezoneOffsetMinutes,
     activePet: {
       id: activePet.id || petId || 'rex',
       name: activePet.name || 'Rex',
@@ -269,7 +288,7 @@ export async function talkToRexAGY(message, heroId = null, petId = null) {
  * Convenience wrapper — sends a message to Rex and returns just the reply text.
  * Backwards-compatible with all existing callers of talkToRex().
  */
-export async function talkToRex(message, heroId = "hero_demo_1", currentHabit = null, petId = null) {
+export async function talkToRex(message, heroId = "hero_demo_1", currentHabit, petId = null) {
   const result = await talkToRexAGY(message, heroId, petId);
   return result?.reply || `*Happy cheer!* Great job, Little Hero!`;
 }

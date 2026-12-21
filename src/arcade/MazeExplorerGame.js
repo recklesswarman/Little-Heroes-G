@@ -529,7 +529,7 @@ export class MazeExplorerGame extends BaseArcadeGame {
     ctx.restore();
   }
 
-  renderOnScreenDPad(ctx) {
+  renderOnScreenDPad() {
     // Only render on touch/mobile view or when enough vertical space
     if (this.height < 360) return;
 

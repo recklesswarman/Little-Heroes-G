@@ -170,7 +170,7 @@ export class BubbleCannonGame extends BaseArcadeGame {
     this.updateAimAngle(e);
   }
 
-  handlePointerUp(e) {
+  handlePointerUp() {
     if (!this.isAiming) return;
     this.isAiming = false;
     this.fireOrb();

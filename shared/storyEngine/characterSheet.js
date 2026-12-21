@@ -29,7 +29,7 @@ export function naturalSkinsFor(species) {
   return null;
 }
 
-const clean = (v, max = 40) => String(v || '').replace(/[^A-Za-z0-9 '\-]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
+const clean = (v, max = 40) => String(v || '').replace(/[^A-Za-z0-9 '-]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
 
 /** The kid's fixed hair look, from their hero id. */
 export function heroHairFor(heroId) {

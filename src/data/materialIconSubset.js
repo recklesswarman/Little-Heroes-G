@@ -4,14 +4,15 @@
 // Under plain Node (e.g. scratch/ verification tests), it loads scanIconNames() dynamically via
 // process.getBuiltinModule without static Node imports so esbuild browser-platform tests also bundle cleanly.
 function loadNodeIconNames() {
-  if (typeof process === 'undefined' || typeof process.getBuiltinModule !== 'function') {
+  const nodeProcess = globalThis.process;
+  if (!nodeProcess || typeof nodeProcess.getBuiltinModule !== 'function') {
     return [];
   }
-  const fs = process.getBuiltinModule('node:fs');
-  const mod = process.getBuiltinModule('node:module');
-  const path = process.getBuiltinModule('node:path');
+  const fs = nodeProcess.getBuiltinModule('node:fs');
+  const mod = nodeProcess.getBuiltinModule('node:module');
+  const path = nodeProcess.getBuiltinModule('node:path');
   if (!fs || !mod || !path) return [];
-  let dir = process.cwd();
+  let dir = nodeProcess.cwd();
   for (let i = 0; i < 6; i++) {
     const candidate = path.join(dir, 'scripts', 'build-icon-subset.mjs');
     if (fs.existsSync(candidate)) {

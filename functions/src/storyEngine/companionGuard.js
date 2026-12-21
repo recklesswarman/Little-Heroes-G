@@ -16,7 +16,7 @@ export const CHAT_MIN_WORDS = 3;
 export const TECHNICAL_REASONS = ['empty', 'too-short'];
 // A finished reply ends a sentence (optionally followed by quotes, asterisks, brackets or an emoji), or ends
 // on a closing sound effect such as *Gently stomps*.
-const SENTENCE_END_RE = /([.!?\u2026][\s"'\u201d\u2019)*\]\uFE0F\p{Extended_Pictographic}]*|\p{Extended_Pictographic}\uFE0F?|\*)$/u;
+const SENTENCE_END_RE = /([.!?\u2026](?:[\s"'\u201d\u2019)*\]]|\uFE0F|\p{Extended_Pictographic})*|\p{Extended_Pictographic}\uFE0F?|\*)$/u;
 
 // Strictest filter level on all four categories (the Gemini API setting for chat).
 export const CHAT_SAFETY_SETTINGS = [
@@ -67,7 +67,7 @@ export function guardChildMessage(text, { avoidTopics = [] } = {}) {
  * @returns {{ ok: boolean, reason: string, text: string }}
  */
 export function guardCompanionReply(text, { avoidTopics = [] } = {}) {
-  let body = typeof text === 'string' ? text.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim() : '';
+  let body = typeof text === 'string' ? text.replace(/\p{Cc}/gu, ' ').replace(/\s+/g, ' ').trim() : '';
   if (!body) return { ok: false, reason: 'empty', text: '' };
   const safety = checkChapterSafety(body, { avoidTopics, allowQuestions: true });
   if (!safety.ok) return { ok: false, reason: cleanReason(safety.issues[0]), text: '' };
