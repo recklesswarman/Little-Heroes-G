@@ -100,7 +100,9 @@ def build_pet_system_prompt(
     pet_name = pet["name"]
     short_name = pet["shortName"]
     emoji = pet.get("emoji", "🦖")
-    persona_prompt = pet.get("prompt", f"You are {pet_name}, a friendly companion in Little Hero Adventures!")
+    persona_prompt = pet.get(
+        "prompt", f"You are {pet_name}, a friendly companion in Little Hero Adventures!"
+    )
     age_profile = _age_profile_for_state(app_state)
     personalization = extract_hero_personalization(app_state)
 
@@ -110,7 +112,9 @@ def build_pet_system_prompt(
             f"- PARENT TONE: Keep your voice {_TONE_NOTES[personalization['tone']]}."
         )
     if personalization["focusHabits"]:
-        habits_text = ", ".join(h.replace("_", " ") for h in personalization["focusHabits"])
+        habits_text = ", ".join(
+            h.replace("_", " ") for h in personalization["focusHabits"]
+        )
         parent_lines.append(f"- PRIORITY FOCUS HABITS: {habits_text}.")
     if personalization["interests"]:
         parent_lines.append(
@@ -369,10 +373,14 @@ def _context_preamble(
     else:
         effective_name = "Little Hero"
 
-    effective_pet_id = pet_id or ((app_state or {}).get("activePet") or {}).get("id") or "rex"
+    effective_pet_id = (
+        pet_id or ((app_state or {}).get("activePet") or {}).get("id") or "rex"
+    )
     pet = resolve_pet_companion(effective_pet_id)
 
-    preamble_parts = [f"ACTIVE COMPANION: {pet['name']} (id={pet['id']}, key={pet['key']})."]
+    preamble_parts = [
+        f"ACTIVE COMPANION: {pet['name']} (id={pet['id']}, key={pet['key']})."
+    ]
     if effective_name.lower() == "little hero":
         preamble_parts.append(
             "CHILD'S PROFILE NAME: Little Hero (default profile name). Address them warmly as 'Little Hero'!"
@@ -594,7 +602,9 @@ async def chat_with_rex(
         RexAgentResponse with reply, emotion, voice_tone, and optional fields.
     """
     hero_id = validate_hero_id(hero_id)
-    effective_pet_id = pet_id or ((app_state or {}).get("activePet") or {}).get("id") or "rex"
+    effective_pet_id = (
+        pet_id or ((app_state or {}).get("activePet") or {}).get("id") or "rex"
+    )
     # Load persisted conversation_id and long-term memory in parallel.
     conversation_id, rex_memory = await _load_pre_turn_state(
         hero_id, household_id, log_prefix="[Rex]", uid=uid
@@ -671,7 +681,9 @@ async def _run_rex_turn(
     *,
     dirs_ready: bool = False,
 ) -> RexAgentResponse:
-    effective_pet_id = pet_id or ((app_state or {}).get("activePet") or {}).get("id") or "rex"
+    effective_pet_id = (
+        pet_id or ((app_state or {}).get("activePet") or {}).get("id") or "rex"
+    )
     pet = resolve_pet_companion(effective_pet_id)
     if not dirs_ready:
         await run_in_persistence_executor(

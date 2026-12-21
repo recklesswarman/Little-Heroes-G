@@ -467,7 +467,9 @@ async def rex_chat(
             app_state["hero"] = {}
         app_state["hero"]["name"] = "Little Hero"
 
-    effective_pet_id = req.petId or (app_state.get("activePet") or {}).get("id") or "rex"
+    effective_pet_id = (
+        req.petId or (app_state.get("activePet") or {}).get("id") or "rex"
+    )
 
     try:
         result = await chat_with_rex(

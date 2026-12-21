@@ -4,6 +4,7 @@ agents/pet_catalog.py
 Canonical 24-pet companion registry and hero personalization sanitizers for the
 AGY Python microservice. Mirrors src/data/petsData.js and shared/heroPersonalization.js.
 """
+
 from __future__ import annotations
 
 import json
@@ -110,7 +111,9 @@ def sanitize_interests(items: Any) -> list[str]:
             continue
         cleaned = _CTRL_RE.sub(" ", item)
         cleaned = _SAFE_LABEL_STRIP_RE.sub("", cleaned)
-        cleaned = _WHITESPACE_RE.sub(" ", cleaned).strip()[:MAX_HERO_INTEREST_LENGTH].strip()
+        cleaned = (
+            _WHITESPACE_RE.sub(" ", cleaned).strip()[:MAX_HERO_INTEREST_LENGTH].strip()
+        )
         if not cleaned:
             continue
         key = cleaned.lower()
@@ -151,7 +154,9 @@ def sanitize_avoid_topics(items: Any) -> list[str]:
             continue
         cleaned = _CTRL_RE.sub(" ", item)
         cleaned = _SAFE_LABEL_STRIP_RE.sub("", cleaned)
-        cleaned = _WHITESPACE_RE.sub(" ", cleaned).strip()[:MAX_AVOID_TOPIC_LENGTH].strip()
+        cleaned = (
+            _WHITESPACE_RE.sub(" ", cleaned).strip()[:MAX_AVOID_TOPIC_LENGTH].strip()
+        )
         if not cleaned:
             continue
         key = cleaned.lower()
@@ -172,17 +177,28 @@ def extract_hero_personalization(app_state: Optional[dict[str, Any]]) -> dict[st
     raw_hero = state.get("hero")
     hero: dict[str, Any] = raw_hero if isinstance(raw_hero, dict) else {}
     raw_parent_rules = state.get("parentRules")
-    parent_rules: dict[str, Any] = raw_parent_rules if isinstance(raw_parent_rules, dict) else {}
+    parent_rules: dict[str, Any] = (
+        raw_parent_rules if isinstance(raw_parent_rules, dict) else {}
+    )
 
     raw_reading = hero_ctx.get("readingLevel") or hero.get("readingLevel")
     raw_diff = hero_ctx.get("gameDifficulty") or hero.get("gameDifficulty")
 
-    has_reading = isinstance(raw_reading, str) and raw_reading.strip().lower() in VALID_READING_LEVELS
-    has_diff = isinstance(raw_diff, str) and raw_diff.strip().lower() in VALID_DIFFICULTIES
+    has_reading = (
+        isinstance(raw_reading, str)
+        and raw_reading.strip().lower() in VALID_READING_LEVELS
+    )
+    has_diff = (
+        isinstance(raw_diff, str) and raw_diff.strip().lower() in VALID_DIFFICULTIES
+    )
 
     if has_reading:
         reading_level = sanitize_reading_level(raw_reading)
-        game_difficulty = sanitize_game_difficulty(raw_diff) if has_diff else reading_level_to_difficulty(reading_level)
+        game_difficulty = (
+            sanitize_game_difficulty(raw_diff)
+            if has_diff
+            else reading_level_to_difficulty(reading_level)
+        )
     elif has_diff:
         game_difficulty = sanitize_game_difficulty(raw_diff)
         reading_level = difficulty_to_reading_level(game_difficulty)
@@ -190,7 +206,11 @@ def extract_hero_personalization(app_state: Optional[dict[str, Any]]) -> dict[st
         game_difficulty = "medium"
         reading_level = "early"
 
-    raw_interests = hero_ctx.get("interests") if hero_ctx.get("interests") is not None else hero.get("interests")
+    raw_interests = (
+        hero_ctx.get("interests")
+        if hero_ctx.get("interests") is not None
+        else hero.get("interests")
+    )
     raw_focus = (
         hero_ctx.get("focusHabits")
         if hero_ctx.get("focusHabits") is not None
@@ -208,11 +228,17 @@ def extract_hero_personalization(app_state: Optional[dict[str, Any]]) -> dict[st
     raw_avoid = (
         hero_ctx.get("avoidTopics")
         if hero_ctx.get("avoidTopics") is not None
-        else (parent_rules.get("avoidTopics") if parent_rules.get("avoidTopics") is not None else parent_rules.get("restrictedTopics"))
+        else (
+            parent_rules.get("avoidTopics")
+            if parent_rules.get("avoidTopics") is not None
+            else parent_rules.get("restrictedTopics")
+        )
     )
 
     return {
-        "childName": sanitize_child_name(hero_ctx.get("childName") or hero.get("name"), "Little Hero"),
+        "childName": sanitize_child_name(
+            hero_ctx.get("childName") or hero.get("name"), "Little Hero"
+        ),
         "gameDifficulty": game_difficulty,
         "readingLevel": reading_level,
         "interests": sanitize_interests(raw_interests),

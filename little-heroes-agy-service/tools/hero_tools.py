@@ -26,11 +26,24 @@ from . import request_state
 # ── Internal helper ──────────────────────────────────────────────────────────
 
 _ISO_DATE_RE = re.compile(r"^(\d{4})-(\d{2})-(\d{2})(?:$|[T\s])")
-_JS_DATE_STRING_RE = re.compile(r"^(?:[A-Za-z]{3}\s+)?([A-Za-z]{3})\s+(\d{1,2})\s+(\d{4})$")
+_JS_DATE_STRING_RE = re.compile(
+    r"^(?:[A-Za-z]{3}\s+)?([A-Za-z]{3})\s+(\d{1,2})\s+(\d{4})$"
+)
 _MONTH_MAP = {
-    "jan": 1, "feb": 2, "mar": 3, "apr": 4, "may": 5, "jun": 6,
-    "jul": 7, "aug": 8, "sep": 9, "oct": 10, "nov": 11, "dec": 12,
+    "jan": 1,
+    "feb": 2,
+    "mar": 3,
+    "apr": 4,
+    "may": 5,
+    "jun": 6,
+    "jul": 7,
+    "aug": 8,
+    "sep": 9,
+    "oct": 10,
+    "nov": 11,
+    "dec": 12,
 }
+
 
 def _get_state(ctx: ToolContext) -> dict:
     """Retrieve the app_state snapshot injected before the agent turn."""
@@ -47,7 +60,11 @@ def _normalize_calendar_date(raw: Any) -> Optional[str]:
 
     iso_match = _ISO_DATE_RE.match(text)
     if iso_match:
-        y, m, d = int(iso_match.group(1)), int(iso_match.group(2)), int(iso_match.group(3))
+        y, m, d = (
+            int(iso_match.group(1)),
+            int(iso_match.group(2)),
+            int(iso_match.group(3)),
+        )
         try:
             return datetime(y, m, d).strftime("%Y-%m-%d")
         except ValueError:
@@ -67,13 +84,17 @@ def _normalize_calendar_date(raw: Any) -> Optional[str]:
     return None
 
 
-def _today_str(state: Optional[dict[str, Any]] = None, now_utc: Optional[datetime] = None) -> str:
+def _today_str(
+    state: Optional[dict[str, Any]] = None, now_utc: Optional[datetime] = None
+) -> str:
     """Resolve the child's local calendar date (YYYY-MM-DD) from appState."""
     st: dict[str, Any] = state if isinstance(state, dict) else {}
     raw_hero_ctx = st.get("heroContext")
     hero_ctx: dict[str, Any] = raw_hero_ctx if isinstance(raw_hero_ctx, dict) else {}
 
-    local_date = _normalize_calendar_date(st.get("localDate") or hero_ctx.get("localDate"))
+    local_date = _normalize_calendar_date(
+        st.get("localDate") or hero_ctx.get("localDate")
+    )
     if local_date:
         return local_date
 
