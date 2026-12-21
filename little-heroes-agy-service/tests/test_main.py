@@ -221,7 +221,39 @@ def test_proactive_checkin_endpoint(monkeypatch):
     assert body["trigger_type"] == "bedtime_checkin"
 
 
-def test_anonymous_token_rejected_with_403(monkeypatch):
+def test_linked_anonymous_kid_device_succeeds(monkeypatch):
+    import auth as agy_auth
+
+    main.app.dependency_overrides.pop(main.require_authenticated_uid, None)
+    monkeypatch.setattr(agy_auth, "ensure_firebase", lambda: None)
+    monkeypatch.setattr(
+        agy_auth.firebase_auth,
+        "verify_id_token",
+        lambda token: {
+            "uid": "anon_kid_device_uid",
+            "firebase": {"sign_in_provider": "anonymous"},
+        },
+    )
+    stub = AsyncMock(
+        return_value=BattleCoachResponse(
+            coach_text="Scrub those molars!",
+            suggested_move="foam_blast",
+            target_quadrant=1,
+            urgency="normal",
+        )
+    )
+    monkeypatch.setattr(main, "get_battle_coach_advice", stub)
+
+    res = client.post(
+        "/api/rex/battle-coach",
+        headers={"Authorization": "Bearer anon-kid-id-token"},
+        json={"bossId": "sugar_bandit_king", "householdId": "hh_test"},
+    )
+    assert res.status_code == 200
+    stub.assert_awaited_once()
+
+
+def test_unlinked_anonymous_token_rejected_without_membership(monkeypatch):
     import auth as agy_auth
 
     main.app.dependency_overrides.pop(main.require_authenticated_uid, None)
@@ -234,15 +266,26 @@ def test_anonymous_token_rejected_with_403(monkeypatch):
             "firebase": {"sign_in_provider": "anonymous"},
         },
     )
+    monkeypatch.setattr(
+        main, "authorize_household_access", agy_auth.authorize_household_access
+    )
+    monkeypatch.setattr(agy_auth, "verify_household_membership", lambda hh, uid: False)
     stub = AsyncMock()
     monkeypatch.setattr(main, "get_battle_coach_advice", stub)
 
-    res = client.post(
+    res_missing = client.post(
         "/api/rex/battle-coach",
         headers={"Authorization": "Bearer anon-canary-id-token"},
         json={"bossId": "sugar_bandit_king"},
     )
-    assert res.status_code == 403
+    assert res_missing.status_code == 400
+
+    res_non_member = client.post(
+        "/api/rex/battle-coach",
+        headers={"Authorization": "Bearer anon-canary-id-token"},
+        json={"bossId": "sugar_bandit_king", "householdId": "FAM_1234"},
+    )
+    assert res_non_member.status_code == 403
     stub.assert_not_awaited()
 
 

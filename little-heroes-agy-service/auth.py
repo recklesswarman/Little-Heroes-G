@@ -31,6 +31,12 @@ _VERIFIED_TOKEN_CLAIMS: contextvars.ContextVar[Optional[tuple[str, dict[str, Any
 )
 
 
+# Household codes that were once handed out as a shared default to unrelated
+# families. Keep in sync with src/utils/householdHeuristics.js and
+# functions-ledger/src/auth.ts.
+_RETIRED_SHARED_HOUSEHOLD_CODES = frozenset({"HERO-8842"})
+
+
 def _id_tag(prefix: str, value: Optional[str]) -> Optional[str]:
     if not value:
         return None
@@ -131,7 +137,14 @@ def verify_bearer_token_optional(
 def require_authenticated_uid(
     authorization: Optional[str] = Header(default=None),
 ) -> str:
-    """FastAPI dependency: verify non-anonymous Firebase ID token and return uid."""
+    """FastAPI dependency: verify Firebase ID token and return uid.
+
+    Anonymous Firebase tokens are permitted here because kids' devices and
+    shared family tablets sign in anonymously and join a household via
+    household code + parent invite. Callers must still pass
+    `authorize_household_access` on every AI route, which blocks unlinked
+    anonymous accounts and non-members before any Gemini call.
+    """
     token = _extract_bearer_token(authorization)
     cached = _VERIFIED_TOKEN_CLAIMS.get()
     if cached is not None and cached[0] == token:
@@ -184,30 +197,11 @@ def require_authenticated_uid(
             headers={"WWW-Authenticate": "Bearer"},
         )
 
-    firebase_claim = decoded.get("firebase") if isinstance(decoded, dict) else None
-    sign_in_provider = (
-        firebase_claim.get("sign_in_provider")
-        if isinstance(firebase_claim, dict)
-        else None
-    )
-    if sign_in_provider == "anonymous":
-        _log_security_warning(
-            "Authentication rejected: anonymous Firebase tokens are not permitted",
-            event="auth_anonymous_forbidden",
-            status=403,
-            reason="anonymous_token_forbidden",
-            uid=validated_uid,
-        )
-        raise HTTPException(
-            status_code=403,
-            detail="Forbidden: anonymous accounts are not permitted",
-        )
-
     return validated_uid
 
 
 def authorize_household_access(household_id: Optional[str], uid: str) -> str:
-    """Require householdId, validate format, and verify caller membership."""
+    """Require householdId, validate format, reject retired codes, and verify caller membership."""
     if household_id is None:
         _log_security_warning(
             "Household access denied: missing householdId",
@@ -221,6 +215,20 @@ def authorize_household_access(household_id: Optional[str], uid: str) -> str:
         validated = validate_household_id(household_id)
     except ValueError:
         raise HTTPException(status_code=400, detail="Invalid householdId")
+
+    if validated.upper() in _RETIRED_SHARED_HOUSEHOLD_CODES:
+        _log_security_warning(
+            "Household access denied: retired shared household code",
+            event="auth_household_retired",
+            status=403,
+            reason="retired_household_code",
+            uid=uid,
+            household_id=validated,
+        )
+        raise HTTPException(
+            status_code=403,
+            detail="Forbidden: this shared household code is retired",
+        )
 
     try:
         is_member = verify_household_membership(validated, uid)
