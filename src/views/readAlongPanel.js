@@ -11,7 +11,9 @@
 // same sentence re-binds the controller to the fresh DOM and redraws its state, and a take in
 // progress carries on. If the child leaves the activity (the panel is gone for good), the
 // microphone is released and nothing is uploaded.
+import { store } from '../state/store.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
+import { getCompanionCopy } from '../utils/userCopy.js';
 import { Sound } from '../audio/sfx.js';
 import { voicePrompts } from '../utils/voicePrompts.js';
 import { speakCompanion, stopCompanionAudio } from '../services/voiceService.js';
@@ -68,6 +70,7 @@ let current = null; // the running controller, so leaving the screen can stop th
 export function renderReadAlongPanel(challenge, difficulty = 'medium') {
   const words = String(challenge?.sentence || '').split(/\s+/).filter(Boolean);
   const size = difficulty === 'easy' ? 'text-3xl sm:text-4xl' : 'text-2xl sm:text-3xl';
+  const companion = getCompanionCopy(store.getActivePet?.());
   return `
     <div id="ra-panel" class="flex flex-col items-center gap-5" data-ra-difficulty="${escapeHtml(difficulty)}">
       <div class="flex flex-wrap items-center justify-center gap-2.5 sm:gap-3 ${size}" id="ra-words">
@@ -77,7 +80,7 @@ export function renderReadAlongPanel(challenge, difficulty = 'medium') {
       <div id="ra-permission-slot" class="w-full max-w-md hidden"></div>
       <div id="ra-controls" class="flex flex-wrap items-center justify-center gap-3">
         <button type="button" id="ra-hear" class="bg-secondary text-on-secondary font-headline text-sm font-black px-4 py-3 rounded-2xl chunky-btn-sm flex items-center gap-1.5 active:scale-95">
-          ${renderIcon('volume_up', { className: 'text-base' })} Hear Rex read it
+          ${renderIcon('volume_up', { className: 'text-base' })} Hear ${companion.shortNameHtml} read it
         </button>
         <button type="button" id="ra-record" class="bg-primary text-on-primary font-headline text-lg font-black px-6 py-4 rounded-2xl chunky-btn flex items-center gap-2 active:scale-95">
           ${renderIcon('mic', { className: 'text-2xl' })} <span id="ra-record-label">Read it!</span>
@@ -176,12 +179,13 @@ class ReadAlongController {
 
   renderPermissionCardHtml() {
     if (this.permissionMode === 'primer') {
+      const companion = getCompanionCopy(store.getActivePet?.());
       return renderPermissionPrimerCard({
         id: 'ra-permission-card',
         mode: 'primer',
         badgeIcon: 'mic',
-        title: 'Let Rex Hear You Read!',
-        description: 'Rex uses your microphone to hear you read out loud. Your family audio stays private.',
+        title: `Let ${companion.shortName} Hear You Read!`,
+        description: `${companion.shortName} uses your microphone to hear you read out loud. Your family audio stays private.`,
         primaryAction: {
           id: 'ra-permission-allow-btn',
           label: 'Allow Microphone',
@@ -381,7 +385,8 @@ class ReadAlongController {
     this.recording = true;
     this.wordStates = this.rawWords.map(() => 'idle');
     this.recordLabel = "I'm done!";
-    this.setStatus('Rex is listening... read the sentence out loud!');
+    const companion = getCompanionCopy(store.getActivePet?.());
+    this.setStatus(`${companion.shortName} is listening... read the sentence out loud!`);
     this.watchForLeaving();
 
     const maxMs = (RECORD_SECONDS[this.difficulty] || 8) * 1000;
@@ -413,12 +418,13 @@ class ReadAlongController {
     }
 
     if (outcome === null) {
+      const companion = getCompanionCopy(store.getActivePet?.());
       if (usedPi && hasBrowserSpeech()) {
         // Whisper didn't answer. Offer another go using this device's own listening.
         this.preferBrowser = true;
-        return this.setStatus("Rex's ears are resting, so we'll use this device. Tap Read it again!");
+        return this.setStatus(`${companion.possessive} ears are resting, so we'll use this device. Tap Read it again!`);
       }
-      return this.enterTapMode(usedPi ? "Rex's ears are resting right now." : "Rex can't listen on this device.");
+      return this.enterTapMode(usedPi ? `${companion.possessive} ears are resting right now.` : `${companion.shortName} can't listen on this device.`);
     }
     this.showResult(scoreReading(this.sentence, outcome));
   }

@@ -94,10 +94,19 @@ class TestAgyHealthAndErrors(unittest.TestCase):
 
     def setUp(self):
         # These tests are about errors and health, not sign-in (tests/test_auth_and_security.py covers that).
+        agy_main.rate_limiter.reset()
         agy_main.app.dependency_overrides[agy_main.require_authenticated_uid] = lambda: (
             "test_uid"
         )
+        hh_patch = patch.object(
+            agy_main,
+            "authorize_household_access",
+            side_effect=lambda household_id, uid: household_id or "hh_test",
+        )
+        hh_patch.start()
+        self.addCleanup(hh_patch.stop)
         self.addCleanup(agy_main.app.dependency_overrides.clear)
+        self.addCleanup(agy_main.rate_limiter.reset)
         self._reset_ready_cache()
         self.addCleanup(self._reset_ready_cache)
         self.client = TestClient(agy_main.app, raise_server_exceptions=False)
