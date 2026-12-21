@@ -27,6 +27,7 @@ import {
 import { safeImageUrl } from '../utils/safeImageUrl.js';
 import { getInstallPromptState, promptPwaInstall, subscribeInstallPrompt } from '../pwa/installPrompt.js';
 import { usableHouseholdCode } from '../utils/householdHeuristics.js';
+import { ignoreExpectedError } from '../services/telemetryService.js';
 import { renderFormField, setFieldError } from '../utils/formFieldHelpers.js';
 
 const AVATAR_BTN_BASE_CLASS = 'landing-avatar-btn relative rounded-2xl p-1 border-3 transition-all active:scale-95 min-h-[54px] flex items-center justify-center cursor-pointer';
@@ -129,6 +130,8 @@ export function setLandingAuthUiState(next = {}) {
   if (typeof next.authSuccessMessage === 'string') authSuccessMessage = next.authSuccessMessage;
   if (typeof next.draftEmail === 'string') draftEmail = next.draftEmail;
   if (typeof next.isAuthLoading === 'boolean') isAuthLoading = next.isAuthLoading;
+  if (typeof next.joinCodeDraft === 'string') joinCodeDraft = next.joinCodeDraft;
+  if (typeof next.joinErrorMessage === 'string') joinErrorMessage = next.joinErrorMessage;
   if (typeof next.verificationFeedbackMessage === 'string') verificationFeedbackMessage = next.verificationFeedbackMessage;
   if (typeof next.verificationFeedbackTone === 'string') verificationFeedbackTone = next.verificationFeedbackTone;
   if (typeof next.isVerificationActionLoading === 'boolean') isVerificationActionLoading = next.isVerificationActionLoading;
@@ -140,7 +143,7 @@ export function setLandingAuthUiState(next = {}) {
   }
 }
 
-function resetOnboardingDrafts() {
+function resetOnboardingDrafts({ preserveRecovery = false } = {}) {
   joinAttemptToken += 1;
   familyNameDraft = null;
   draftChildren = [{ name: '', avatar: KID_AVATARS[0].url }];
@@ -149,6 +152,9 @@ function resetOnboardingDrafts() {
   joinInviteTokenDraft = '';
   joinErrorMessage = '';
   isJoinLoading = false;
+  if (!preserveRecovery && typeof store.clearPendingJoinRecovery === 'function') {
+    store.clearPendingJoinRecovery();
+  }
   createWizardStep = 1;
   createSelectedPetId = String(PETS_DATABASE[0]?.id || '1');
   createShowAllPets = false;
@@ -167,11 +173,19 @@ export function renderLandingAuthModal() {
   const draftOwnerUid = state.household?.parentUser?.uid || null;
   if (lastDraftOwnerUid && draftOwnerUid !== lastDraftOwnerUid) {
     draftEmail = '';
-    resetOnboardingDrafts();
+    resetOnboardingDrafts({ preserveRecovery: true });
     verificationFeedbackMessage = '';
     verificationFeedbackTone = 'info';
   }
   lastDraftOwnerUid = draftOwnerUid;
+  const pendingRecovery = typeof store.consumePendingJoinRecovery === 'function'
+    ? store.consumePendingJoinRecovery()
+    : null;
+  if (pendingRecovery) {
+    if (pendingRecovery.code) joinCodeDraft = pendingRecovery.code;
+    if (pendingRecovery.error) joinErrorMessage = pendingRecovery.error;
+    isJoinLoading = false;
+  }
   const step = getEffectiveOnboardingStep(state);
   const parentUser = state.household?.parentUser && !state.household.parentUser.isAnonymous ? state.household.parentUser : null;
   const parentDisplayName = parentUser?.displayName || 'Parent';
@@ -1439,8 +1453,8 @@ async function copyTextToClipboard(text) {
     try {
       await navigator.clipboard.writeText(text);
       return true;
-    } catch {
-      // Fallback below
+    } catch (err) {
+      ignoreExpectedError('clipboard writeText failed; falling back to execCommand copy', err);
     }
   }
   try {

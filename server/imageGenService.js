@@ -9,7 +9,7 @@ import { computeMd5 } from '../src/utils/md5.js';
 import { extractSceneMoment, buildDetailedPrompt } from '../shared/storyEngine/scenes.js';
 import { DEFAULT_HERO_LOOK_DETAILED } from '../shared/storyEngine/avatarLook.js';
 import { isRateLimited, getRequestIp } from './geminiService.js';
-import { logger as defaultLogger } from './logger.js';
+import { logger as defaultLogger, ignoreExpectedError } from './logger.js';
 import { tracedFetch } from './tracedFetch.js';
 
 // Each picture spends the family's Cloudflare/Gemini allowance, so cap callers per IP
@@ -66,8 +66,8 @@ function recordImageOutcome(logTarget, { outcome, provider, latencyMs, fallbackU
     } else {
       defaultLogger.info('Image generation outcome', fields);
     }
-  } catch {
-    // Telemetry must never disrupt image responses.
+  } catch (err) {
+    ignoreExpectedError('best-effort image outcome telemetry must not disrupt responses', err);
   }
 }
 
@@ -122,7 +122,6 @@ export function createStoryIllustrationHandler({ fetchImpl = null, env = process
         petName = 'Rex',
         petArchetype = 'dino',
         magicItem = 'Starlight Lantern',
-        format = 'base64',
         seed: reqSeed,
         negative_prompt: reqNegPrompt,
         prompt: customPrompt,
@@ -245,8 +244,8 @@ export function createStoryIllustrationHandler({ fetchImpl = null, env = process
               });
             }
           }
-        } catch {
-          // Error and timeout details are logged by tracedFetch; fall through to SVG storybook fallback.
+        } catch (err) {
+          ignoreExpectedError('tracedFetch already logged image generation error; falling back to SVG', err);
         }
       }
 
@@ -301,7 +300,7 @@ export const handleStoryIllustrationRequest = createStoryIllustrationHandler();
 /**
  * High-resolution Storybook fallback illustration in Explorer Palette
  */
-function generateStorybookSvgDataUri({ realmId, realmName, chapterNumber, heroName, petName, chapterTitle }) {
+function generateStorybookSvgDataUri({ realmId, realmName, chapterNumber, heroName, petName }) {
   const bgColors = {
     space: ['#07131d', '#00253d', '#00d2d3'],
     woods: ['#09141e', '#0b2b1a', '#2ecc71'],

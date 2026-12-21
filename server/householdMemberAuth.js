@@ -62,10 +62,10 @@ export async function isVerifiedHouseholdMember(db, householdCode, uid) {
   if (!db || !cleanCode || !cleanUid) return false;
 
   const householdRef = db.collection('households').doc(cleanCode);
-  const [householdSnap, memberSnap] = await Promise.all([
-    householdRef.get(),
-    householdRef.collection('members').doc(cleanUid).get()
-  ]);
+  const memberRef = householdRef.collection('members').doc(cleanUid);
+  const [householdSnap, memberSnap] = typeof db.getAll === 'function'
+    ? await db.getAll(householdRef, memberRef, { fieldMask: ['revokedUids'] })
+    : await Promise.all([householdRef.get(), memberRef.get()]);
   if (!householdSnap?.exists || !memberSnap?.exists) return false;
   const revokedUids = householdSnap.data()?.revokedUids;
   return !(Array.isArray(revokedUids) && revokedUids.includes(cleanUid));
@@ -137,7 +137,7 @@ export async function verifyHouseholdMemberRequest(
     verifyFn = (idToken) => adminAuth.verifyIdToken(idToken);
   }
 
-  let decoded = null;
+  let decoded;
   try {
     decoded = await verifyFn(token);
   } catch (err) {

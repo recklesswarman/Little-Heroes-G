@@ -1,6 +1,7 @@
 import { store } from '../state/store.js';
 import { Sound } from '../audio/sfx.js';
 import { aiVisionChoreService } from '../services/aiVisionChoreService.js';
+import { ignoreExpectedError } from '../services/telemetryService.js';
 import { safeConfetti as confetti } from '../utils/safeConfetti.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
@@ -116,6 +117,46 @@ class ChorePhotoProofModal {
       submitBtn.classList.add('opacity-50', 'pointer-events-none', 'cursor-not-allowed');
       submitBtn.classList.remove('animate-bounce', 'cursor-pointer');
     }
+  }
+
+  resetSubmitButton() {
+    const submitBtn = document.getElementById('chore-submit-proof-btn');
+    if (!submitBtn) return;
+    submitBtn.innerHTML = `<span>Send</span>${renderIcon('send', { className: 'text-base' })}`;
+    this.setSubmitButtonEnabled(Boolean(this.photoDataUrl));
+  }
+
+  clearInlineNotice() {
+    const banner = document.getElementById('chore-inline-notice');
+    if (!banner) return;
+    banner.classList.add('hidden');
+    banner.innerHTML = '';
+  }
+
+  showInlineNotice(message, variant = 'error', { showRetryPicker = false } = {}) {
+    const banner = document.getElementById('chore-inline-notice');
+    if (!banner) return;
+    const isError = variant === 'error';
+    banner.className = `w-full rounded-2xl border px-3.5 py-3 text-xs font-semibold flex flex-col gap-2.5 ${
+      isError
+        ? 'bg-amber-500/15 border-amber-400/50 text-amber-100'
+        : 'bg-sky-500/15 border-sky-400/50 text-sky-100'
+    }`;
+    banner.innerHTML = `
+      <div class="flex items-start gap-2">
+        ${renderIcon(isError ? 'warning' : 'info', { className: `text-base shrink-0 mt-0.5 ${isError ? 'text-amber-300' : 'text-sky-300'}` })}
+        <span class="leading-snug flex-1">${escapeHtml(message)}</span>
+      </div>
+      ${showRetryPicker ? `
+        <div class="flex items-center justify-end">
+          <label for="chore-file-input" id="chore-retry-upload-label" class="inline-flex items-center gap-1.5 bg-amber-400 hover:bg-amber-300 text-slate-950 font-headline text-xs font-black px-3.5 py-2 min-h-[44px] rounded-xl cursor-pointer active:scale-95 transition-all">
+            ${renderIcon('photo_library', { className: 'text-base' })}
+            <span>Choose Another Photo</span>
+          </label>
+        </div>
+      ` : ''}
+    `;
+    banner.classList.remove('hidden');
   }
 
   setControlsMode(mode) {
@@ -263,7 +304,7 @@ class ChorePhotoProofModal {
     if (!this.isOpen || token !== this.openToken) {
       if (stream && typeof stream.getTracks === 'function') {
         stream.getTracks().forEach((track) => {
-          try { track.stop(); } catch {}
+          try { track.stop(); } catch (err) { ignoreExpectedError('camera MediaStreamTrack already stopped', err); }
         });
       }
       return;
@@ -272,7 +313,7 @@ class ChorePhotoProofModal {
     if (stream) {
       // Two quick startCamera() calls can both resolve: stop the older stream so the camera never stays on.
       if (this.stream && this.stream !== stream && typeof this.stream.getTracks === 'function') {
-        this.stream.getTracks().forEach((track) => { try { track.stop(); } catch {} });
+        this.stream.getTracks().forEach((track) => { try { track.stop(); } catch (err) { ignoreExpectedError('previous camera MediaStreamTrack already stopped', err); } });
       }
       this.stream = stream;
       this.hasActiveStream = true;
@@ -283,8 +324,12 @@ class ChorePhotoProofModal {
       if (typeof video.play === 'function') {
         try {
           const playRes = video.play();
-          if (playRes && typeof playRes.catch === 'function') playRes.catch(() => {});
-        } catch {}
+          if (playRes && typeof playRes.catch === 'function') {
+            playRes.catch((err) => ignoreExpectedError('camera preview autoplay blocked or element detached', err));
+          }
+        } catch (err) {
+          ignoreExpectedError('camera preview play threw synchronously', err);
+        }
       }
 
       const streamContainer = document.getElementById('chore-stream-container');
@@ -307,7 +352,7 @@ class ChorePhotoProofModal {
   stopCamera() {
     if (this.stream && typeof this.stream.getTracks === 'function') {
       this.stream.getTracks().forEach((track) => {
-        try { track.stop(); } catch {}
+        try { track.stop(); } catch (err) { ignoreExpectedError('camera MediaStreamTrack already stopped on cleanup', err); }
       });
     }
     this.stream = null;
@@ -342,6 +387,7 @@ class ChorePhotoProofModal {
     ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
 
     this.photoDataUrl = canvas.toDataURL('image/jpeg', 0.85);
+    this.clearInlineNotice();
     this.stopCamera();
     this.showPreview();
     Sound.camera();
@@ -350,6 +396,7 @@ class ChorePhotoProofModal {
 
   async handleFileUpload(file) {
     if (!file) return;
+    this.clearInlineNotice();
     try {
       // Downscale/compress before storing -- an unprocessed phone camera
       // photo can be several MB, which bloats every subsequent state save
@@ -360,7 +407,15 @@ class ChorePhotoProofModal {
       this.showPreview();
       Sound.camera();
     } catch (err) {
-      alert(err.message || 'Unable to upload photo.');
+      const mainInput = document.getElementById('chore-file-input');
+      const fallbackInput = document.getElementById('chore-file-input-fallback');
+      if (mainInput) mainInput.value = '';
+      if (fallbackInput) fallbackInput.value = '';
+      this.showInlineNotice(
+        err?.message || 'Unable to load that photo. Please pick a JPG, PNG, or WebP image.',
+        'error',
+        { showRetryPicker: true }
+      );
     }
   }
 
@@ -379,15 +434,33 @@ class ChorePhotoProofModal {
 
   retake() {
     this.photoDataUrl = null;
+    this.clearInlineNotice();
     const previewContainer = document.getElementById('chore-preview-container');
     if (previewContainer) previewContainer.classList.add('hidden');
     this.setSubmitButtonEnabled(false);
     this.checkPermissionAndInit(this.openToken);
   }
 
+  _handleRejectedSubmission(result, hero) {
+    this.isAnalyzing = false;
+    this.resetSubmitButton();
+    if (result?.error === 'ledger_migrating') {
+      this.showInlineNotice('Your family rewards are updating right now. Please try again in a moment.', 'info');
+      return;
+    }
+    const waiting = store.isTaskPendingApproval?.(this.task.id, hero?.id);
+    this.showInlineNotice(
+      waiting
+        ? `"${this.task.title}" is already waiting for parent review.`
+        : `"${this.task.title}" was already completed today.`,
+      'info'
+    );
+  }
+
   async submitProof() {
     if (!this.photoDataUrl || !this.task || this.isAnalyzing) return;
     this.isAnalyzing = true;
+    this.clearInlineNotice();
 
     const state = store.getState();
     const hero = state.selectedHero;
@@ -412,7 +485,7 @@ class ChorePhotoProofModal {
       });
 
       // Submit into store with photo evidence & +5 bonus tokens!
-      store.submitChoreWithPhoto({
+      const result = store.submitChoreWithPhoto({
         task: this.task,
         photoUrl: analysis.photoUrl,
         aiConfidence: analysis.confidenceScore,
@@ -420,6 +493,11 @@ class ChorePhotoProofModal {
         kidFeedback: analysis.feedbackForKid,
         badgeEarned: analysis.badgeEarned
       });
+
+      if (result?.alreadyDone || result?.success === false) {
+        this._handleRejectedSubmission(result, hero);
+        return;
+      }
 
       Sound.fanfare();
       confetti({
@@ -433,7 +511,7 @@ class ChorePhotoProofModal {
     } catch (err) {
       console.error('Error submitting chore proof:', err);
       // Fallback submit -- verification could not run, so report that honestly
-      store.submitChoreWithPhoto({
+      const fallbackResult = store.submitChoreWithPhoto({
         task: this.task,
         photoUrl: this.photoDataUrl,
         aiConfidence: 0,
@@ -441,6 +519,10 @@ class ChorePhotoProofModal {
         kidFeedback: 'Great job snapping proof! Rex is super happy! 🦖⭐',
         badgeEarned: undefined
       });
+      if (fallbackResult?.alreadyDone || fallbackResult?.success === false) {
+        this._handleRejectedSubmission(fallbackResult, hero);
+        return;
+      }
       this.close();
     }
   }
@@ -478,6 +560,7 @@ class ChorePhotoProofModal {
 
         <!-- Camera / Preview / Permission Viewport -->
         <div class="p-4 flex flex-col items-center gap-4">
+          <div id="chore-inline-notice" role="alert" aria-live="assertive" class="hidden w-full"></div>
           
           <div id="chore-viewport-box" class="relative w-full rounded-2xl overflow-hidden flex items-center justify-center">
             

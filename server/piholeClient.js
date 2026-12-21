@@ -10,6 +10,7 @@
 //                       all this needs.
 import { readFile } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
+import { ignoreExpectedError } from './logger.js';
 import { tracedFetch } from './tracedFetch.js';
 
 const TIMEOUT_MS = 8000;
@@ -33,8 +34,8 @@ export async function readPiholePassword(config) {
   try {
     const text = (await readFile(config.cliPwFile, 'utf8')).trim();
     if (text) return text;
-  } catch {
-    // Not in the pihole group yet (takes effect after the Pi restarts): fall back to sudo.
+  } catch (err) {
+    ignoreExpectedError('cli_pw unreadable before pihole group applies; falling back to sudo', err);
   }
   return sudoCat(config.cliPwFile);
 }
@@ -91,7 +92,7 @@ export function createPiholeClient({ config = getPiholeConfig(), fetchImpl = glo
       return call(method, path, body, authed, true);
     }
     const text = await res.text().catch(() => '');
-    let data = null;
+    let data;
     try {
       data = text ? JSON.parse(text) : null;
     } catch {
@@ -112,13 +113,13 @@ export function createPiholeClient({ config = getPiholeConfig(), fetchImpl = glo
   return {
     async logout() {
       if (loginPromise) {
-        try { await loginPromise; } catch { /* ignore login failure before logout */ }
+        try { await loginPromise; } catch (err) { ignoreExpectedError('pihole login already failed before logout', err); }
       }
       const activeSid = sid;
       if (!activeSid) return;
       sid = '';
       sidExpires = 0;
-      try { await call('DELETE', '/api/auth', undefined, false, true, activeSid); } catch { /* session ends on its own */ }
+      try { await call('DELETE', '/api/auth', undefined, false, true, activeSid); } catch (err) { ignoreExpectedError('pihole logout failed; session expires automatically', err); }
     },
     groups: async () => (await call('GET', '/api/groups'))?.groups || [],
     addGroup: (name, comment) => call('POST', '/api/groups', { name, comment, enabled: true }),

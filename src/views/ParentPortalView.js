@@ -1,4 +1,4 @@
-import { store, KID_AVATARS, UNLIMITED_COMPANION_TURNS, MAX_COMPANION_PHRASES } from '../state/store.js';
+import { store, KID_AVATARS } from '../state/store.js';
 import { Sound } from '../audio/sfx.js';
 import { processProfilePhoto } from '../utils/photoUploader.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
@@ -7,13 +7,12 @@ import { getScrollBehavior } from '../utils/reducedMotion.js';
 import {
   renderTabList,
   renderToggleButton,
-  renderToggleGroup,
   attachTabListKeyboard,
   announceStatus
 } from '../utils/ariaControls.js';
-import { getBuildLabel } from '../components/TopHeader.js';
 import { modalDialogAttrs, registerModalDismissHandler } from '../utils/modalDialogA11y.js';
 import { setFridgeMode } from '../services/fridgeModeService.js';
+import { reportError, ignoreExpectedError } from '../services/telemetryService.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
 import {
   renderFormField,
@@ -59,7 +58,6 @@ import {
   attachHeroPersonalizationPanelListeners
 } from '../components/HeroPersonalizationPanel.js';
 import { preserveScrollPosition as preserveScrollBarPosition } from '../utils/scrollPreserve.js';
-import { PETS_DATABASE } from '../data/petsData.js';
 import { renderSettingsTab, bindSettingsTab, scheduleRexRulesSync, describeLastSeen } from './SettingsTabPanel.js';
 import { renderStoryControlsTab, bindStoryControlsTab, storyLooksToRedraw, checkStoryLooks } from './StoryControlsPanel.js';
 
@@ -67,7 +65,7 @@ import { renderMealPlannerTab, bindMealPlannerTab } from './MealPlannerPanel.js'
 import { renderWeeklyReportCard, bindWeeklyReportCard } from './WeeklyReportCard.js';
 import { renderTabletInternetCard, bindTabletInternetCard, refreshTabletInternetCard } from './TabletInternetCard.js';
 import { speakCompanion, previewRexPersona, prewarmPhrasesAudio } from '../services/voiceService.js';
-import { REX_VOICE_PERSONAS, getRexVoicePersona } from '../data/rexVoicePersonas.js';
+import { getRexVoicePersona } from '../data/rexVoicePersonas.js';
 import {
   renderAnalyticsChartsSection,
   initAnalyticsCharts,
@@ -77,7 +75,7 @@ import {
   streamChatWithData,
   parseHabitDeepLinks
 } from '../services/aiDataAssistantService.js';
-import { AVOID_MAX, cleanTopic } from '../../shared/storyEngine/controls.js';
+import { cleanTopic } from '../../shared/storyEngine/controls.js';
 import { renderIcon, renderIconButton } from '../utils/icon.js';
 import { createAdjustableTimer } from '../utils/adjustableTimer.js';
 import {
@@ -153,7 +151,9 @@ let storyLooksChecked = false;
 function checkStoryLooksOnce() {
   if (storyLooksChecked) return;
   storyLooksChecked = true;
-  checkStoryLooks().catch(() => {});
+  checkStoryLooks().catch((err) => {
+    reportError(err, { service: 'ParentPortalView', op: 'checkStoryLooks' });
+  });
 }
 
 // Five top-level Parent Portal domains and legacy tab compatibility map.
@@ -239,7 +239,7 @@ function getLoadedStudioModule() {
     if (nodeMod && typeof nodeMod.createRequire === 'function') {
       return nodeMod.createRequire(import.meta.url)('./ParentStudioView.js');
     }
-  } catch { /* browser environment: studio loads lazily via viewRegistry */ }
+  } catch (err) { ignoreExpectedError('browser environment loads ParentStudioView lazily via viewRegistry', err); }
   return null;
 }
 
@@ -391,6 +391,7 @@ let addKidNameDraft = '';
 let addKidRoleDraft = 'Dragon Explorer';
 let addKidCoinsDraft = '50';
 let addKidPointsDraft = '0';
+let addKidPhotoError = '';
 let addKidPersonalizationDraft = createDefaultAddKidPersonalizationDraft();
 
 function createDefaultAddKidPersonalizationDraft() {
@@ -410,6 +411,7 @@ function resetAddKidDrafts() {
   addKidRoleDraft = 'Dragon Explorer';
   addKidCoinsDraft = '50';
   addKidPointsDraft = '0';
+  addKidPhotoError = '';
   selectedAvatarUrl = KID_AVATARS[0].url;
   addKidPersonalizationDraft = createDefaultAddKidPersonalizationDraft();
 }
@@ -424,6 +426,9 @@ let addParentError = '';
 let addParentSuccess = null;
 let lastAuthorizedParent = null;
 let editingKid = null;
+let editKidPhotoError = '';
+let syncNowStatus = 'idle'; // 'idle' | 'verifying' | 'verified' | 'error'
+let syncNowResetTimer = null;
 
 function isParentActive(parent, household) {
   if (!parent) return false;
@@ -1801,18 +1806,25 @@ export function renderParentPortalView() {
                     ${renderIcon('add_home', { className: 'text-sm' })}
                     Create New Household
                   </button>
-                  <button id="admin-sync-now-btn" class="bg-primary/20 hover:bg-primary/30 text-primary border border-primary/40 font-headline text-xs font-black px-3.5 py-2.5 rounded-xl flex items-center gap-1.5 active:scale-95 transition-all shadow-xs" title="Perform a real-time data pull to verify device data is synced across all family devices">
-                    ${renderIcon('sync', { className: 'text-sm' })}
-                    Sync Now
+                  <button id="admin-sync-now-btn" type="button" ${syncNowStatus === 'verifying' ? 'disabled' : ''} class="${syncNowStatus === 'error' ? 'bg-error/20 hover:bg-error/30 text-error border border-error/40' : 'bg-primary/20 hover:bg-primary/30 text-primary border border-primary/40'} font-headline text-xs font-black px-3.5 py-2.5 rounded-xl flex items-center gap-1.5 active:scale-95 transition-all shadow-xs" title="Perform a real-time data pull to verify device data is synced across all family devices">
+                    ${syncNowStatus === 'verifying'
+                      ? `${renderIcon('sync', { className: 'text-sm animate-spin' })}<span>Verifying...</span>`
+                      : syncNowStatus === 'verified'
+                        ? `${renderIcon('check_circle', { className: 'text-sm text-primary' })}<span>Verified In Sync!</span>`
+                        : syncNowStatus === 'error'
+                          ? `${renderIcon('error', { className: 'text-sm text-error' })}<span>Sync Error</span>`
+                          : `${renderIcon('sync', { className: 'text-sm' })}<span>Sync Now</span>`}
                   </button>
-                  <button id="admin-remove-test-data-btn" class="bg-surface-container-high hover:bg-error/20 hover:text-error text-on-surface-variant font-headline text-xs font-black px-3.5 py-2.5 rounded-xl border border-surface-container-highest flex items-center gap-1.5 active:scale-95 transition-colors" title="Remove all default test kids and start with fresh family">
+                  <button id="admin-remove-test-data-btn" type="button" class="bg-surface-container-high hover:bg-error/20 hover:text-error text-on-surface-variant font-headline text-xs font-black px-3.5 py-2.5 rounded-xl border border-surface-container-highest flex items-center gap-1.5 active:scale-95 transition-colors" title="Remove all default test kids and start with fresh family">
                     ${renderIcon('mop', { className: 'text-sm' })}
-                    Remove Test Kids
+                    <span>Remove Test Kids</span>
                   </button>
-                  <button id="admin-signout-household-btn" class="bg-error/20 hover:bg-error/30 text-error border border-error/40 font-headline text-xs font-black px-3.5 py-2.5 rounded-xl flex items-center gap-1.5 active:scale-95 transition-all shadow-xs" title="Disconnect device from household and return to Google sign-in">
-                    ${renderIcon('logout', { className: 'text-sm' })}
-                    Sign Out / Switch Family
-                  </button>
+                  <div class="inline-flex items-center gap-1.5">
+                    <button id="admin-signout-household-btn" type="button" class="bg-error/20 hover:bg-error/30 text-error border border-error/40 font-headline text-xs font-black px-3.5 py-2.5 rounded-xl flex items-center gap-1.5 active:scale-95 transition-all shadow-xs" title="Disconnect device from household and return to Google sign-in">
+                      ${renderIcon('logout', { className: 'text-sm' })}
+                      <span>Sign Out / Switch Family</span>
+                    </button>
+                  </div>
                 </div>
               </div>
 
@@ -1839,10 +1851,14 @@ export function renderParentPortalView() {
                 </div>
 
                 ${lastAuthorizedParent ? `
-                  <div id="coparent-authorized-banner" class="bg-emerald-500/10 border border-emerald-500/30 rounded-xl px-4 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                    <div class="flex items-center gap-2.5 text-xs text-emerald-200 font-medium">
-                      ${renderIcon('check_circle', { className: 'text-emerald-400 text-lg shrink-0', filled: true })}
-                      <span>Co-parent authorized: <strong class="font-bold text-white">${escapeHtml(lastAuthorizedParent.email)}</strong> can sign in with Google to join automatically.</span>
+                  <div id="coparent-authorized-banner" class="${lastAuthorizedParent.autoDiscoveryEnabled === false ? 'bg-secondary/10 border border-secondary/40' : 'bg-emerald-500/10 border border-emerald-500/30'} rounded-xl px-4 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div class="flex items-center gap-2.5 text-xs ${lastAuthorizedParent.autoDiscoveryEnabled === false ? 'text-secondary-fixed' : 'text-emerald-200'} font-medium">
+                      ${lastAuthorizedParent.autoDiscoveryEnabled === false
+                        ? renderIcon('warning', { className: 'text-secondary text-lg shrink-0' })
+                        : renderIcon('check_circle', { className: 'text-emerald-400 text-lg shrink-0', filled: true })}
+                      ${lastAuthorizedParent.autoDiscoveryEnabled === false
+                        ? `<span>Co-parent saved locally: share your Household Sync Code with <strong class="font-bold text-white">${escapeHtml(lastAuthorizedParent.email)}</strong> so they can connect manually.</span>`
+                        : `<span>Co-parent authorized: <strong class="font-bold text-white">${escapeHtml(lastAuthorizedParent.email)}</strong> can sign in with Google to join automatically.</span>`}
                     </div>
                     <button id="coparent-banner-copy-code-btn" type="button" data-sync-code="${escapeHtml(state.household.syncCode || lastAuthorizedParent.syncCode || '')}" class="shrink-0 bg-surface-container-high hover:bg-surface-bright border border-surface-container-highest text-inverse-surface rounded-full px-3.5 py-1.5 text-[11px] font-mono font-bold transition-colors active:scale-95">
                       Copy Code: ${escapeHtml(state.household.syncCode || lastAuthorizedParent.syncCode || '')}
@@ -1880,7 +1896,9 @@ export function renderParentPortalView() {
                         </div>
 
                         ${canRemove ? `
-                          ${renderIconButton({ icon: 'delete', label: `Remove ${p.displayName || 'Parent Admin'}'s access`, className: 'remove-parent-btn text-on-surface-variant hover:text-error p-2 rounded-lg active:scale-95 transition-colors shrink-0', title: 'Remove parent administrator access', attrs: { 'data-remove-parent': p.uid || p.email || '', 'data-remove-parent-uid': p.uid || '', 'data-remove-parent-email': p.email || 'Admin' }, iconClass: 'text-base' })}
+                          <div class="flex flex-wrap items-center justify-end gap-1.5 shrink-0">
+                            ${renderIconButton({ icon: 'delete', label: `Remove ${p.displayName || 'Parent Admin'}'s access`, className: 'remove-parent-btn inline-flex items-center justify-center min-h-[44px] min-w-[44px] text-on-surface-variant hover:text-error p-2 rounded-xl active:scale-95 transition-colors shrink-0', title: 'Remove parent administrator access', attrs: { 'data-remove-parent': p.uid || p.email || '', 'data-remove-parent-uid': p.uid || '', 'data-remove-parent-email': p.email || 'Admin' }, iconClass: 'text-base' })}
+                          </div>
                         ` : ''}
                       </div>
                     `;
@@ -1957,32 +1975,34 @@ export function renderParentPortalView() {
                             </div>
                           </div>
 
-                          <div class="flex items-center justify-between pt-2 border-t border-surface-container-highest/60 gap-2">
+                          <div class="flex flex-wrap items-center justify-between pt-2 border-t border-surface-container-highest/60 gap-2">
                             <span class="text-[10px] font-bold ${isRevoked ? 'text-error flex items-center gap-1' : 'text-primary flex items-center gap-1'}">
                               <span class="w-1.5 h-1.5 rounded-full ${isRevoked ? 'bg-error' : 'bg-primary animate-pulse'}"></span>
                               ${isRevoked ? 'Logged Out' : 'Active Session'}
                             </span>
 
-                            <div class="flex items-center gap-1.5">
+                            <div class="flex flex-wrap items-center justify-end gap-1.5">
                               ${!isRevoked ? `
                                 <button 
+                                  type="button"
                                   data-revoke-device="${escapeHtml(devId)}" 
                                   data-device-name="${escapeHtml(devName)}"
-                                  class="revoke-device-btn bg-error/15 hover:bg-error/25 text-error border border-error/30 font-headline text-[11px] font-black px-2.5 py-1.5 rounded-lg active:scale-95 transition-all flex items-center gap-1"
+                                  class="revoke-device-btn bg-error/15 hover:bg-error/25 text-error border border-error/30 font-headline text-[11px] font-black px-2.5 py-1.5 min-h-[36px] rounded-lg active:scale-95 transition-all flex items-center gap-1"
                                   title="Log this device out of the household"
                                 >
                                   ${renderIcon('logout', { className: 'text-xs' })}
-                                  ${isThisDevice ? 'Log Out This Device' : 'Log Out'}
+                                  <span>${isThisDevice ? 'Log Out This Device' : 'Log Out'}</span>
                                 </button>
                               ` : `
                                 <button 
+                                  type="button"
                                   data-remove-device="${escapeHtml(devId)}" 
                                   data-device-name="${escapeHtml(devName)}"
-                                  class="remove-device-btn text-[10px] text-on-surface-variant hover:text-error font-bold flex items-center gap-1 border border-surface-container-highest px-2 py-1 rounded-lg hover:bg-surface-container-highest transition-all"
+                                  class="remove-device-btn text-[11px] text-on-surface-variant hover:text-error font-bold flex items-center gap-1 border border-surface-container-highest px-2.5 py-1.5 min-h-[36px] rounded-lg hover:bg-surface-container-highest transition-all"
                                   title="Remove this device from the list"
                                 >
                                   ${renderIcon('delete', { className: 'text-xs' })}
-                                  Remove
+                                  <span>Remove</span>
                                 </button>
                               `}
                             </div>
@@ -3058,24 +3078,35 @@ function renderAddParentModal() {
   if (addParentSuccess) {
     const invitedEmail = escapeHtml(addParentSuccess.email || '');
     const codeText = escapeHtml(addParentSuccess.syncCode || syncCode);
-    const signInInstructions = `You've been added as a Parent Admin for ${householdName} on Little Hero Adventures! Open the app and tap "Continue with Google" using ${addParentSuccess.email} to join automatically. Fallback Household Sync Code: ${addParentSuccess.syncCode || syncCode}`;
+    const autoDiscoveryEnabled = addParentSuccess.autoDiscoveryEnabled === true;
+    const signInInstructions = autoDiscoveryEnabled
+      ? `You've been added as a Parent Admin for ${householdName} on Little Hero Adventures! Open the app and tap "Continue with Google" using ${addParentSuccess.email} to join automatically. Fallback Household Sync Code: ${addParentSuccess.syncCode || syncCode}`
+      : `You've been added as a Parent Admin for ${householdName} on Little Hero Adventures! Open the app, choose "Join Existing Household", and enter this Household Sync Code: ${addParentSuccess.syncCode || syncCode}`;
     return `
       <div id="add-parent-modal-backdrop" data-modal-backdrop class="fixed inset-0 bg-[#09141e]/85 backdrop-blur-md z-50 flex items-center justify-center p-4 animate-fade-in select-none">
-        <div ${modalDialogAttrs('add-parent', 'add-parent-modal-title')} class="bg-surface-container border-4 border-emerald-500/70 rounded-4xl p-6 max-w-md w-full card-shadow-lg flex flex-col gap-4">
+        <div ${modalDialogAttrs('add-parent', 'add-parent-modal-title')} class="bg-surface-container border-4 ${autoDiscoveryEnabled ? 'border-emerald-500/70' : 'border-secondary/70'} rounded-4xl p-6 max-w-md w-full card-shadow-lg flex flex-col gap-4">
           <div class="flex justify-between items-center border-b-2 border-surface-container-highest pb-3">
             <div class="flex items-center gap-2">
-              ${renderIcon('check_circle', { className: 'text-emerald-400 text-2xl', filled: true })}
-              <h2 id="add-parent-modal-title" class="font-headline text-xl font-black text-inverse-surface">Co-Parent Authorized!</h2>
+              ${autoDiscoveryEnabled
+                ? renderIcon('check_circle', { className: 'text-emerald-400 text-2xl', filled: true })
+                : renderIcon('warning', { className: 'text-secondary text-2xl' })}
+              <h2 id="add-parent-modal-title" class="font-headline text-xl font-black text-inverse-surface">${autoDiscoveryEnabled ? 'Co-Parent Authorized!' : 'Co-Parent Saved Locally'}</h2>
             </div>
             ${renderIconButton({ icon: 'close', label: 'Close Add Parent modal', id: 'add-parent-modal-close-btn', className: 'text-on-surface-variant hover:text-error text-2xl p-1' })}
           </div>
 
-          <div class="bg-emerald-500/10 border border-emerald-500/30 rounded-2xl p-4 text-xs text-emerald-100 leading-relaxed">
-            <strong class="text-white">${invitedEmail}</strong> can now tap <strong class="text-white">Continue with Google</strong> on their device to join <strong class="text-white">${escapeHtml(householdName)}</strong> automatically as a Parent Administrator.
-          </div>
+          ${autoDiscoveryEnabled ? `
+            <div class="bg-emerald-500/10 border border-emerald-500/30 rounded-2xl p-4 text-xs text-emerald-100 leading-relaxed">
+              <strong class="text-white">${invitedEmail}</strong> can now tap <strong class="text-white">Continue with Google</strong> on their device to join <strong class="text-white">${escapeHtml(householdName)}</strong> automatically as a Parent Administrator.
+            </div>
+          ` : `
+            <div id="add-parent-offline-handoff-notice" class="bg-secondary/10 border border-secondary/40 rounded-2xl p-4 text-xs text-secondary-fixed leading-relaxed">
+              <strong class="text-white">${invitedEmail}</strong> was saved locally while offline, so automatic Google discovery is unavailable right now. Share the <strong class="text-white">Household Sync Code</strong> below so they can choose <strong class="text-white">Join Existing Household</strong> on their device.
+            </div>
+          `}
 
           <div class="bg-surface-container-high border-2 border-surface-container-highest rounded-2xl p-4 flex flex-col gap-2">
-            <span class="text-[10px] font-black uppercase tracking-wider text-on-surface-variant">Fallback Household Sync Code</span>
+            <span class="text-[10px] font-black uppercase tracking-wider text-on-surface-variant">${autoDiscoveryEnabled ? 'Fallback Household Sync Code' : 'Household Sync Code (Manual Handoff)'}</span>
             <div class="flex items-center justify-between gap-2">
               <span class="font-mono text-lg font-black text-secondary tracking-wider">${codeText}</span>
               <button id="add-parent-copy-code-btn" type="button" data-sync-code="${codeText}" class="bg-secondary text-on-secondary font-headline text-xs font-black px-3.5 py-2 rounded-xl chunky-btn-sm active:scale-95 hover:brightness-110 flex items-center gap-1.5">
@@ -3086,18 +3117,18 @@ function renderAddParentModal() {
           </div>
 
           <div class="flex flex-col gap-2">
-            <span class="text-[10px] font-black uppercase tracking-wider text-on-surface-variant">Shareable Sign-In Instruction</span>
+            <span class="text-[10px] font-black uppercase tracking-wider text-on-surface-variant">${autoDiscoveryEnabled ? 'Shareable Sign-In Instruction' : 'Manual Sync-Code Instructions'}</span>
             <div class="bg-surface-container-lowest border border-surface-container-highest rounded-xl p-3 text-[11px] text-slate-300 leading-relaxed select-text">
               ${escapeHtml(signInInstructions)}
             </div>
             <button id="add-parent-copy-instructions-btn" type="button" data-instructions="${escapeHtml(signInInstructions)}" class="w-full bg-surface-container-high hover:bg-surface-bright text-inverse-surface font-headline text-xs font-black py-2.5 rounded-xl border border-surface-container-highest flex items-center justify-center gap-1.5 active:scale-95">
               ${renderIcon('content_copy', { className: 'text-sm' })}
-              <span>Copy Sign-In Instructions</span>
+              <span>${autoDiscoveryEnabled ? 'Copy Sign-In Instructions' : 'Copy Manual Join Instructions'}</span>
             </button>
           </div>
 
           <div class="flex pt-2 border-t border-surface-container-highest">
-            <button id="add-parent-done-btn" type="button" class="w-full bg-emerald-500 hover:bg-emerald-400 text-[#090e1a] font-headline text-xs font-black py-3 rounded-xl chunky-btn shadow-sm active:scale-95">
+            <button id="add-parent-done-btn" type="button" class="w-full ${autoDiscoveryEnabled ? 'bg-emerald-500 hover:bg-emerald-400' : 'bg-secondary hover:brightness-110'} text-[#090e1a] font-headline text-xs font-black py-3 rounded-xl chunky-btn shadow-sm active:scale-95">
               Done
             </button>
           </div>
@@ -3232,6 +3263,29 @@ function renderAddKidModal() {
             })}
           </div>
 
+          ${addKidPhotoError ? `
+            <div id="add-kid-photo-error-banner" role="alert" class="rounded-2xl bg-error-container/90 border-2 border-error/60 px-4 py-3 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-left">
+              <div class="flex items-center gap-2.5 min-w-0">
+                ${renderIcon('warning', { className: 'text-error text-xl shrink-0' })}
+                <div class="min-w-0">
+                  <p class="text-xs font-black text-on-error-container break-words">${escapeHtml(addKidPhotoError)}</p>
+                  <p class="text-[11px] font-bold text-on-error-container/80">Try another image file or pick a preset avatar below.</p>
+                </div>
+              </div>
+              <div class="flex items-center gap-2 shrink-0 self-end sm:self-center">
+                <label for="new-kid-photo-input" class="min-h-[44px] min-w-[44px] px-3.5 py-2 rounded-xl bg-surface-container-high hover:bg-surface-bright text-on-surface text-xs font-black inline-flex items-center justify-center cursor-pointer active:scale-95">
+                  Try Again
+                </label>
+                ${renderIconButton({
+                  icon: 'close',
+                  label: 'Dismiss photo upload error',
+                  id: 'add-kid-photo-error-dismiss-btn',
+                  className: 'w-11 h-11 min-w-[44px] min-h-[44px] rounded-xl bg-surface-container-high/80 hover:bg-surface-bright text-on-error-container flex items-center justify-center active:scale-95'
+                })}
+              </div>
+            </div>
+          ` : ''}
+
           <div>
             <span class="block text-xs font-black text-on-surface-variant uppercase mb-1">Or Select 3D Preset Avatar</span>
             <div class="grid grid-cols-4 sm:grid-cols-5 gap-2.5">
@@ -3347,6 +3401,29 @@ function renderEditKidModal() {
               accept: 'image/*'
             })}
           </div>
+
+          ${editKidPhotoError ? `
+            <div id="edit-kid-photo-error-banner" role="alert" class="rounded-2xl bg-error-container/90 border-2 border-error/60 px-4 py-3 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-left">
+              <div class="flex items-center gap-2.5 min-w-0">
+                ${renderIcon('warning', { className: 'text-error text-xl shrink-0' })}
+                <div class="min-w-0">
+                  <p class="text-xs font-black text-on-error-container break-words">${escapeHtml(editKidPhotoError)}</p>
+                  <p class="text-[11px] font-bold text-on-error-container/80">Try another image file or pick a preset avatar below.</p>
+                </div>
+              </div>
+              <div class="flex items-center gap-2 shrink-0 self-end sm:self-center">
+                <label for="edit-kid-photo-input" class="min-h-[44px] min-w-[44px] px-3.5 py-2 rounded-xl bg-surface-container-high hover:bg-surface-bright text-on-surface text-xs font-black inline-flex items-center justify-center cursor-pointer active:scale-95">
+                  Try Again
+                </label>
+                ${renderIconButton({
+                  icon: 'close',
+                  label: 'Dismiss photo upload error',
+                  id: 'edit-kid-photo-error-dismiss-btn',
+                  className: 'w-11 h-11 min-w-[44px] min-h-[44px] rounded-xl bg-surface-container-high/80 hover:bg-surface-bright text-on-error-container flex items-center justify-center active:scale-95'
+                })}
+              </div>
+            </div>
+          ` : ''}
 
           <div>
             <label class="block text-xs font-black text-on-surface-variant uppercase mb-1">Or Select 3D Preset Avatar</label>
@@ -3662,7 +3739,7 @@ export function attachParentPortalListeners() {
       // on plain-HTTP devices like the Pi). Only Fingerprint can be switched off.
       if (type !== 'biometrics') return;
       Sound.click();
-      store.updateParentSettings({ biometricsEnabled: !Boolean(settings.biometricsEnabled) });
+      store.updateParentSettings({ biometricsEnabled: !settings.biometricsEnabled });
     });
   });
 
@@ -3834,7 +3911,9 @@ export function attachParentPortalListeners() {
       e.stopPropagation();
       // Listening to a voice doesn't pick it: only tapping the voice card saves.
       const persona = getRexVoicePersona(btn.getAttribute('data-rex-voice-preview'));
-      previewRexPersona(persona, `Rawr! Hi, I'm Rex! This is my ${persona.label} voice!`).catch(() => {});
+      previewRexPersona(persona, `Rawr! Hi, I'm Rex! This is my ${persona.label} voice!`).catch((err) => {
+        reportError(err, { service: 'ParentPortalView', op: 'previewRexPersona' });
+      });
     });
   });
 
@@ -4800,6 +4879,7 @@ export function attachParentPortalListeners() {
   if (closeAddKidBtn) {
     closeAddKidBtn.addEventListener('click', () => {
       isAddKidModalOpen = false;
+      addKidPhotoError = '';
       Sound.click();
       store.notify();
     });
@@ -4809,6 +4889,7 @@ export function attachParentPortalListeners() {
   if (cancelAddKidBtn) {
     cancelAddKidBtn.addEventListener('click', () => {
       isAddKidModalOpen = false;
+      addKidPhotoError = '';
       Sound.click();
       store.notify();
     });
@@ -4819,14 +4900,26 @@ export function attachParentPortalListeners() {
     addKidBackdrop.addEventListener('click', (e) => {
       if (e.target === addKidBackdrop) {
         isAddKidModalOpen = false;
+        addKidPhotoError = '';
         store.notify();
       }
+    });
+  }
+
+  const addKidPhotoErrorDismissBtn = document.getElementById('add-kid-photo-error-dismiss-btn');
+  if (addKidPhotoErrorDismissBtn) {
+    addKidPhotoErrorDismissBtn.addEventListener('click', () => {
+      addKidPhotoError = '';
+      Sound.click();
+      store.notify();
     });
   }
 
   document.querySelectorAll('.new-kid-avatar-choice').forEach((btn) => {
     btn.addEventListener('click', () => {
       selectedAvatarUrl = KID_AVATARS.find((avatar) => avatar.id === btn.getAttribute('data-avatar-id'))?.url || KID_AVATARS[0].url;
+      const hadError = Boolean(addKidPhotoError);
+      addKidPhotoError = '';
       const avatarInput = document.getElementById('new-kid-avatar-val');
       if (avatarInput) avatarInput.value = selectedAvatarUrl;
       const preview = document.getElementById('new-kid-avatar-preview');
@@ -4838,6 +4931,7 @@ export function attachParentPortalListeners() {
       btn.classList.remove('border-surface-container-highest', 'bg-surface-container-high');
       btn.classList.add('border-primary', 'bg-primary/20', 'scale-102', 'ring-2', 'ring-primary');
       Sound.click();
+      if (hadError) store.notify();
     });
   });
 
@@ -4850,6 +4944,8 @@ export function attachParentPortalListeners() {
       try {
         const dataUrl = await processProfilePhoto(file);
         selectedAvatarUrl = dataUrl;
+        const hadError = Boolean(addKidPhotoError);
+        addKidPhotoError = '';
         const avatarInput = document.getElementById('new-kid-avatar-val');
         if (avatarInput) avatarInput.value = dataUrl;
         const preview = document.getElementById('new-kid-avatar-preview');
@@ -4859,8 +4955,13 @@ export function attachParentPortalListeners() {
           b.classList.add('border-surface-container-highest', 'bg-surface-container-high');
         });
         Sound.fanfare();
+        if (hadError) store.notify();
       } catch (err) {
-        alert(err.message || 'Unable to upload photo.');
+        addKidPhotoError = err?.message || 'Unable to upload photo.';
+        if (e.target) e.target.value = '';
+        Sound.hit();
+        announceStatus(addKidPhotoError, { politeness: 'assertive' });
+        store.notify();
       }
     });
   }
@@ -4961,6 +5062,7 @@ export function attachParentPortalListeners() {
       const kid = store.getState().heroes.find((h) => h.id === kidId);
       if (kid) {
         editingKid = { ...kid };
+        editKidPhotoError = '';
         Sound.click();
         store.notify();
       }
@@ -4971,6 +5073,7 @@ export function attachParentPortalListeners() {
   if (closeEditKidBtn) {
     closeEditKidBtn.addEventListener('click', () => {
       editingKid = null;
+      editKidPhotoError = '';
       Sound.click();
       store.notify();
     });
@@ -4980,6 +5083,7 @@ export function attachParentPortalListeners() {
   if (cancelEditKidBtn) {
     cancelEditKidBtn.addEventListener('click', () => {
       editingKid = null;
+      editKidPhotoError = '';
       Sound.click();
       store.notify();
     });
@@ -4990,14 +5094,27 @@ export function attachParentPortalListeners() {
     editKidBackdrop.addEventListener('click', (e) => {
       if (e.target === editKidBackdrop) {
         editingKid = null;
+        editKidPhotoError = '';
         store.notify();
       }
+    });
+  }
+
+  const editKidPhotoErrorDismissBtn = document.getElementById('edit-kid-photo-error-dismiss-btn');
+  if (editKidPhotoErrorDismissBtn) {
+    editKidPhotoErrorDismissBtn.addEventListener('click', () => {
+      editKidPhotoError = '';
+      Sound.click();
+      store.notify();
     });
   }
 
   document.querySelectorAll('.edit-kid-avatar-choice').forEach((btn) => {
     btn.addEventListener('click', () => {
       const url = KID_AVATARS.find((avatar) => avatar.id === btn.getAttribute('data-avatar-id'))?.url || KID_AVATARS[0].url;
+      if (editingKid) editingKid.avatar = url;
+      const hadError = Boolean(editKidPhotoError);
+      editKidPhotoError = '';
       const avatarInput = document.getElementById('edit-kid-avatar-val');
       if (avatarInput) avatarInput.value = url;
       const preview = document.getElementById('edit-kid-avatar-preview');
@@ -5009,6 +5126,7 @@ export function attachParentPortalListeners() {
       btn.classList.remove('border-surface-container-highest', 'bg-surface-container-high');
       btn.classList.add('border-secondary', 'bg-secondary/20', 'scale-102', 'ring-2', 'ring-secondary');
       Sound.click();
+      if (hadError) store.notify();
     });
   });
 
@@ -5021,6 +5139,8 @@ export function attachParentPortalListeners() {
       try {
         const dataUrl = await processProfilePhoto(file);
         editingKid.avatar = dataUrl;
+        const hadError = Boolean(editKidPhotoError);
+        editKidPhotoError = '';
         const avatarInput = document.getElementById('edit-kid-avatar-val');
         if (avatarInput) avatarInput.value = dataUrl;
         const preview = document.getElementById('edit-kid-avatar-preview');
@@ -5030,8 +5150,17 @@ export function attachParentPortalListeners() {
           b.classList.add('border-surface-container-highest', 'bg-surface-container-high');
         });
         Sound.fanfare();
+        if (hadError) store.notify();
       } catch (err) {
-        alert(err.message || 'Unable to upload photo.');
+        const nameInput = document.getElementById('edit-kid-name');
+        const roleInput = document.getElementById('edit-kid-role');
+        if (nameInput) editingKid.name = nameInput.value;
+        if (roleInput) editingKid.role = roleInput.value;
+        editKidPhotoError = err?.message || 'Unable to upload photo.';
+        if (e.target) e.target.value = '';
+        Sound.hit();
+        announceStatus(editKidPhotoError, { politeness: 'assertive' });
+        store.notify();
       }
     });
   }
@@ -5302,35 +5431,47 @@ export function attachParentPortalListeners() {
   const syncNowBtn = document.getElementById('admin-sync-now-btn');
   if (syncNowBtn) {
     syncNowBtn.addEventListener('click', async () => {
+      if (syncNowResetTimer) {
+        clearTimeout(syncNowResetTimer);
+        syncNowResetTimer = null;
+      }
+      syncNowStatus = 'verifying';
       syncNowBtn.disabled = true;
       syncNowBtn.innerHTML = `
         ${renderIcon('sync', { className: 'text-sm animate-spin' })}
-        Verifying...
+        <span>Verifying...</span>
       `;
       const res = await firestoreSync.syncNow({ force: true });
-      syncNowBtn.disabled = false;
 
       if (res && res.verified) {
+        syncNowStatus = 'verified';
         Sound.fanfare();
-        syncNowBtn.innerHTML = `
-          ${renderIcon('check_circle', { className: 'text-sm text-primary' })}
-          Verified In Sync!
-        `;
-        alert(`✅ Cloud Sync Verified!\n\nHousehold: ${res.householdName} (${res.code})\nKids Synced: ${res.kids?.join(', ') || res.kidCount + ' kid(s)'}\nConnected Devices: ${res.deviceCount}\n\nAll devices in this household are verified in real time.`);
+        const householdLabel = res.code ? `${res.householdName || 'Household'} (${res.code})` : (res.householdName || 'Household');
+        const kidCount = Array.isArray(res.kids) ? res.kids.length : Number(res.kidCount || 0);
+        const kidsSummary = `${kidCount} ${kidCount === 1 ? 'kid' : 'kids'} synced`;
+        const deviceCount = Number(res.deviceCount || 1);
+        const deviceSummary = `${deviceCount} ${deviceCount === 1 ? 'device' : 'devices'} connected.`;
+        store.showNotice({
+          title: 'Cloud Sync Verified!',
+          message: `${householdLabel} · ${kidsSummary} · ${deviceSummary}`,
+          tone: 'success',
+          icon: 'check_circle'
+        });
       } else {
+        syncNowStatus = 'error';
         Sound.hit();
-        syncNowBtn.innerHTML = `
-          ${renderIcon('error', { className: 'text-sm text-error' })}
-          Sync Error
-        `;
-        alert(`Cloud Sync Note: ${res?.error || 'Local mode active.'}`);
+        store.showNotice({
+          title: 'Cloud Sync Note',
+          message: res?.error || 'Local mode active.',
+          tone: 'warning',
+          icon: 'shield'
+        });
       }
 
-      setTimeout(() => {
-        syncNowBtn.innerHTML = `
-          ${renderIcon('sync', { className: 'text-sm' })}
-          Sync Now
-        `;
+      syncNowResetTimer = setTimeout(() => {
+        syncNowStatus = 'idle';
+        syncNowResetTimer = null;
+        store.notify();
       }, 3000);
     });
   }
@@ -5355,48 +5496,41 @@ export function attachParentPortalListeners() {
   // SIGN OUT / SWITCH HOUSEHOLD
   const signOutHouseholdBtn = document.getElementById('admin-signout-household-btn');
   if (signOutHouseholdBtn) {
-    signOutHouseholdBtn.addEventListener('click', async () => {
-      const confirmSignOut = window.confirm(
-        'Are you sure you want to sign out and disconnect this device from your household?\n\nYou will be returned to the Welcome screen.'
-      );
-      if (confirmSignOut) {
-        Sound.click();
-        await store.signOutHousehold();
-      }
+    attachTwoTapConfirm(signOutHouseholdBtn, async () => {
+      Sound.click();
+      await store.signOutHousehold();
+    }, {
+      armedLabel: 'Tap again to confirm',
+      armedClass: 'bg-error/30 border-error text-error'
     });
   }
 
   // LOG OUT / REVOKE DEVICE FROM HOUSEHOLD
   document.querySelectorAll('.revoke-device-btn').forEach((btn) => {
-    btn.addEventListener('click', async () => {
-      const devId = btn.getAttribute('data-revoke-device');
-      const devName = btn.getAttribute('data-device-name') || 'Device';
-      const myDeviceId = firestoreSync.getDeviceId ? firestoreSync.getDeviceId() : localStorage.getItem('stitch_device_id');
-      const isSelf = devId === myDeviceId;
-
-      const confirmMsg = isSelf
-        ? `Are you sure you want to log THIS device out of your household?\n\nYou will be returned to the Welcome screen and will need to re-enter your family sync code${store.getState().household?.syncCode ? ` (${store.getState().household.syncCode})` : ''} to reconnect.`
-        : `Are you sure you want to log out device "${devName}" (${devId.length > 16 ? devId.substring(0, 14) + '…' : devId}) from this household?\n\nThis device will be immediately logged out and required to re-enter the family sync code to reconnect.`;
-
-      if (window.confirm(confirmMsg)) {
-        Sound.click();
-        await store.revokeDevice(devId);
-        if (!isSelf) {
-          store.notify();
-        }
+    const devId = btn.getAttribute('data-revoke-device');
+    const myDeviceId = firestoreSync.getDeviceId ? firestoreSync.getDeviceId() : (typeof localStorage !== 'undefined' ? localStorage.getItem('stitch_device_id') : '');
+    const isSelf = devId === myDeviceId;
+    attachTwoTapConfirm(btn, async () => {
+      Sound.click();
+      await store.revokeDevice(devId);
+      if (!isSelf) {
+        store.notify();
       }
+    }, {
+      armedLabel: 'Tap again to confirm',
+      armedClass: 'bg-error/30 border-error text-error'
     });
   });
 
   // REMOVE / DISMISS OLD OR REVOKED DEVICE FROM HOUSEHOLD LIST
   document.querySelectorAll('.remove-device-btn').forEach((btn) => {
-    btn.addEventListener('click', async () => {
-      const devId = btn.getAttribute('data-remove-device');
-      const devName = btn.getAttribute('data-device-name') || 'Device';
-      if (window.confirm(`Remove device "${devName}" from the household list?`)) {
-        Sound.click();
-        await store.removeDevice(devId);
-      }
+    const devId = btn.getAttribute('data-remove-device');
+    attachTwoTapConfirm(btn, async () => {
+      Sound.click();
+      await store.removeDevice(devId);
+    }, {
+      armedLabel: 'Tap again to remove',
+      armedClass: 'bg-error/25 border-error/60 text-error'
     });
   });
 
@@ -5582,9 +5716,9 @@ export function attachParentPortalListeners() {
       const state = store.getState();
       const syncCode = (state.household?.syncCode || '').trim().toUpperCase();
       const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
-      // In a ledger household only the server decides who is a parent: no local-only change.
-      const useLedger = !walletService.isLegacyLedger() && Boolean(syncCode);
-      if (useLedger && isOffline) {
+      const isAuthoritative = !walletService.isLegacyLedger() && Boolean(syncCode);
+      // In an authoritative ledger household only the server decides who is a parent: no local-only change.
+      if (isAuthoritative && isOffline) {
         Sound.hit();
         addParentError = "You're offline. Adding or removing a parent needs a connection, so nothing was changed.";
         announceStatus(addParentError, { politeness: 'assertive' });
@@ -5600,13 +5734,14 @@ export function attachParentPortalListeners() {
           const handoff = {
             email: res.parent?.email || email.toLowerCase(),
             displayName: res.parent?.displayName || name || email.split('@')[0],
-            syncCode
+            syncCode,
+            autoDiscoveryEnabled: false
           };
           addParentError = '';
           addParentSuccess = handoff;
           lastAuthorizedParent = handoff;
           addParentSubmitting = false;
-          announceStatus(`Co-parent authorized: ${handoff.email} can sign in with Google to join automatically.`, { politeness: 'polite' });
+          announceStatus(`Co-parent saved locally: share your Household Sync Code with ${handoff.email} to connect manually.`, { politeness: 'polite' });
           store.notify();
         } else {
           Sound.hit();
@@ -5617,7 +5752,10 @@ export function attachParentPortalListeners() {
         }
       };
 
-      if (!useLedger) {
+      // Route all online invites with a syncCode through the server (both legacy and authoritative)
+      // so user_households/email_* discovery links are created server-side.
+      const useServerInvite = Boolean(syncCode) && !isOffline;
+      if (!useServerInvite) {
         finishLocalFallback();
         return;
       }
@@ -5647,7 +5785,8 @@ export function attachParentPortalListeners() {
         const handoff = {
           email: res?.parent?.email || email.toLowerCase(),
           displayName: res?.parent?.displayName || name || email.split('@')[0],
-          syncCode
+          syncCode,
+          autoDiscoveryEnabled: true
         };
         addParentSuccess = handoff;
         lastAuthorizedParent = handoff;
@@ -5669,20 +5808,24 @@ export function attachParentPortalListeners() {
   }
 
   document.querySelectorAll('.remove-parent-btn').forEach((btn) => {
-    btn.addEventListener('click', async (e) => {
-      e.stopPropagation();
+    attachTwoTapConfirm(btn, async () => {
       const targetId = btn.getAttribute('data-remove-parent') || '';
       const targetUid = btn.getAttribute('data-remove-parent-uid') || '';
       const targetEmail = btn.getAttribute('data-remove-parent-email') || '';
       if (!targetId && !targetUid && !targetEmail) return;
-      if (!confirm('Are you sure you want to remove this parent administrator from the household?')) return;
 
       const state = store.getState();
       const syncCode = (state.household?.syncCode || '').trim().toUpperCase();
       const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
       const useLedger = !walletService.isLegacyLedger() && Boolean(syncCode);
       if (useLedger && isOffline) {
-        alert("You're offline. Adding or removing a parent needs a connection, so nothing was changed.");
+        Sound.hit();
+        store.showNotice({
+          title: 'Cannot Remove Parent Offline',
+          message: "You're offline. Adding or removing a parent needs a connection, so nothing was changed.",
+          tone: 'error',
+          icon: 'error'
+        });
         return;
       }
 
@@ -5696,7 +5839,13 @@ export function attachParentPortalListeners() {
           if (!isOffline) firestoreSync.pushStateToCloud(true);
           store.notify();
         } else {
-          alert(res.error || 'Cannot remove parent.');
+          Sound.hit();
+          store.showNotice({
+            title: 'Cannot Remove Parent',
+            message: res.error || 'Cannot remove parent.',
+            tone: 'error',
+            icon: 'error'
+          });
         }
       };
 
@@ -5724,10 +5873,19 @@ export function attachParentPortalListeners() {
       } catch (err) {
         const code = String(err?.code || '').toLowerCase();
         Sound.hit();
-        alert((code === 'unavailable' || code === 'functions/unavailable')
-          ? "Couldn't reach the server, so nothing was changed. Please try again in a moment."
-          : (err?.message || 'Cannot remove parent.'));
+        store.showNotice({
+          title: 'Cannot Remove Parent',
+          message: (code === 'unavailable' || code === 'functions/unavailable')
+            ? "Couldn't reach the server, so nothing was changed. Please try again in a moment."
+            : (err?.message || 'Cannot remove parent.'),
+          tone: 'error',
+          icon: 'error'
+        });
       }
+    }, {
+      armedHtml: `${renderIcon('check', { className: 'text-sm text-error' })}<span class="text-xs font-black text-error ml-1">Confirm</span>`,
+      armedTitle: 'Tap again to remove parent',
+      armedClass: 'bg-error/20 border border-error/60 text-error px-2.5'
     });
   });
 
@@ -5900,7 +6058,7 @@ export function attachParentPortalListeners() {
         await streamChatWithData({
           userQuery: q,
           selectedKidId: selectedAnalyticsKidId,
-          onChunk: (accumulated, chunk) => {
+          onChunk: (accumulated) => {
             if (streamingContent) {
               streamingContent.innerHTML = parseHabitDeepLinks(accumulated);
               if (chatThread) chatThread.scrollTop = chatThread.scrollHeight;
@@ -6071,7 +6229,7 @@ export function attachParentPortalListeners() {
  * the household-scaled window runs the action. Supports inline Cancel,
  * Escape to disarm, Extended (10x), and Off (stays armed until confirmed/canceled).
  */
-export function attachTwoTapConfirm(btn, action, { windowMs = 4000, armedLabel = 'Tap again to confirm', armedHtml = null, armedTitle = null } = {}) {
+export function attachTwoTapConfirm(btn, action, { windowMs = 4000, armedLabel = 'Tap again to confirm', armedHtml = null, armedTitle = null, armedClass = null } = {}) {
   if (!btn) return;
   // Icon-only buttons pass armedHtml (their whole content is swapped); others
   // swap the text of their label span.
@@ -6079,6 +6237,7 @@ export function attachTwoTapConfirm(btn, action, { windowMs = 4000, armedLabel =
   const originalLabel = labelEl ? labelEl.textContent : null;
   const originalHtml = armedHtml ? btn.innerHTML : null;
   const originalTitle = btn.getAttribute ? btn.getAttribute('title') : null;
+  const armedClasses = armedClass ? String(armedClass).split(/\s+/).filter(Boolean) : [];
   let timer = null;
   let cancelBtn = null;
   let escapeHandler = null;
@@ -6087,6 +6246,12 @@ export function attachTwoTapConfirm(btn, action, { windowMs = 4000, armedLabel =
     if (labelEl) labelEl.textContent = armed ? armedLabel : originalLabel;
     else btn.innerHTML = armed ? armedHtml : originalHtml;
     if (armedTitle && btn.setAttribute) btn.setAttribute('title', armed ? armedTitle : (originalTitle || ''));
+    if (armedClasses.length && btn.classList) {
+      armedClasses.forEach((cls) => {
+        if (armed) btn.classList.add(cls);
+        else btn.classList.remove(cls);
+      });
+    }
   };
 
   const removeCancelControl = () => {

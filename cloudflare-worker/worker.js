@@ -54,6 +54,11 @@ const MAX_EDIT_BYTES = 2 * 1024 * 1024; // picture to edit / cut out
 // refused before it is read into memory.
 const MAX_BODY_BYTES = 3.5 * 1024 * 1024; // not exported: every named export of a Worker entry module must be a function or class
 
+function ignoreExpectedError(reason, error) {
+  void reason;
+  void error;
+}
+
 /**
  * The request's JSON body, read with a size cap: { body } or { tooLarge: true }. A declared Content-Length over the cap
  * is refused without reading; a body sent without one is read in chunks and abandoned as soon as it goes over. A body
@@ -71,7 +76,7 @@ export async function readJsonBody(request, maxBytes = MAX_BODY_BYTES) {
     if (done) break;
     total += value.byteLength;
     if (total > maxBytes) {
-      try { await reader.cancel(); } catch { /* already closed */ }
+      try { await reader.cancel(); } catch (err) { ignoreExpectedError("request body stream already closed or cancelled", err); }
       return { tooLarge: true };
     }
     chunks.push(value);
@@ -107,9 +112,9 @@ export function parseWorkerTraceContext(request) {
   const rawTp = (request.headers.get("traceparent") || "").trim();
   const rawReqId = (request.headers.get("X-Request-Id") || request.headers.get("CF-Ray") || "").trim();
 
-  let traceId = "";
-  let spanId = "";
-  let traceparent = "";
+  let traceId;
+  let spanId;
+  let traceparent;
   const m = W3C_TRACEPARENT_RE.exec(rawTp);
   if (m && m[1] !== ZERO_TRACE_ID && m[2] !== ZERO_SPAN_ID) {
     traceId = m[1];
@@ -444,7 +449,11 @@ export async function dispatchWorkerQuotaAlert(env, usage, { fetchImpl = globalT
       body: `Cloudflare Worker reached ${summary} on ${usage.date} UTC.`
     });
     return Boolean(resp && resp.ok);
-  } catch {
+  } catch (err) {
+    logEvent("warn", "quota_alert_failed", {
+      message: String(err && err.message ? err.message : err).slice(0, 300),
+      utcDate: usage?.date || null
+    });
     return false;
   }
 }
@@ -466,7 +475,11 @@ function scheduleBackgroundTask(ctx, promise) {
   if (ctx && typeof ctx.waitUntil === "function") {
     ctx.waitUntil(promise);
   } else {
-    promise.catch(() => {});
+    promise.catch((err) => {
+      logEvent("warn", "background_task_failed", {
+        message: String(err && err.message ? err.message : err).slice(0, 300)
+      });
+    });
   }
 }
 
@@ -487,7 +500,11 @@ async function trackDailyQuotaInBackground(env, { model, route, traceFields, tra
       await dispatchWorkerQuotaAlert(env, dailyUsage);
     }
     return dailyUsage;
-  } catch {
+  } catch (err) {
+    logEvent("warn", "daily_quota_background_failed", {
+      ...traceFields,
+      message: String(err && err.message ? err.message : err).slice(0, 300)
+    });
     return null;
   }
 }
@@ -564,7 +581,6 @@ export default {
   async fetch(request, env, ctx) {
     const startMs = Date.now();
     const trace = parseWorkerTraceContext(request);
-    const requestId = trace.requestId;
     const traceFields = { traceId: trace.traceId, spanId: trace.spanId, requestId: trace.requestId };
     const url = new URL(request.url);
     const origin = request.headers.get("Origin");

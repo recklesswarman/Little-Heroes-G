@@ -158,7 +158,7 @@ await check('deploy-pi.yml defines alert-deploy-failure with needs: deploy and i
   assert.doesNotMatch(wf, /pull_request/);
 });
 
-await check('firebase-functions-deploy.yml has verify job probing /api/gemini/health and ledger callable, and voiceApi.ts exposes /health', () => {
+await check('firebase-functions-deploy.yml has verify-live job probing /api/gemini/health and ledger callable, and voiceApi.ts exposes /health', () => {
   const voiceApi = readFileSync('functions/src/voiceApi.ts', 'utf8');
   assert.match(voiceApi, /app\.get\(\["\/health",\s*"\/api\/gemini\/health"\]/);
   const wf = readFileSync('.github/workflows/firebase-functions-deploy.yml', 'utf8');
@@ -168,7 +168,7 @@ await check('firebase-functions-deploy.yml has verify job probing /api/gemini/he
   assert.ok(wf.includes('UNAUTHENTICATED'));
 });
 
-await check('verify-apphosting.yml triggers on main push & workflow_dispatch, polls /healthz, and runs PARITY_LIVE=1', () => {
+await check('verify-apphosting.yml triggers on main push & workflow_dispatch, polls /api/health/live (Cloud Run intercepts /healthz), and runs PARITY_LIVE=1', () => {
   const wf = readFileSync('.github/workflows/verify-apphosting.yml', 'utf8');
   assert.match(wf, /push:\n\s+branches:\s*\["main"\]/);
   assert.ok(wf.includes('workflow_dispatch:'));
@@ -176,7 +176,7 @@ await check('verify-apphosting.yml triggers on main push & workflow_dispatch, po
   assert.ok(healthzMatch, 'HEALTHZ_URL env var is configured');
   assert.equal(
     new URL(healthzMatch[1]).href,
-    'https://littleheroes-g1--little-heroes-quest-8842.us-east4.hosted.app/healthz'
+    'https://littleheroes-g1--little-heroes-quest-8842.us-east4.hosted.app/api/health/live'
   );
   assert.ok(wf.includes("PARITY_LIVE: '1'"));
   assert.ok(wf.includes('node scratch/verify_multi_host_parity.mjs'));

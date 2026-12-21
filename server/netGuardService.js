@@ -24,7 +24,7 @@ import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { promises as dns } from 'node:dns';
 import os from 'node:os';
 import path from 'node:path';
-import { logger } from './logger.js';
+import { logger as serverLogger, ignoreExpectedError } from './logger.js';
 import {
   BEDTIME_GROUP, EXTEND_MINUTES, KIDS_GROUP, MAX_EXTEND_MINUTES, NETGUARD_TAG, REASON_TEXT, SAFE_HOSTS,
   buildRules, desiredState, isRoutineWindow, msUntil, normalizeClient, sanitizeSettings, sanitizeTablets
@@ -154,14 +154,16 @@ export async function verifyParentAuthorization({
   }
   try {
     const hRef = adminDb.collection('households').doc(code);
-    const reads = [
-      hRef.get(),
-      hRef.collection('members').doc(uid).get()
-    ];
-    if (requireParentSession) {
-      reads.push(hRef.collection('parent_sessions').doc(uid).get());
-    }
-    const [hSnap, memSnap, sessSnap] = await Promise.all(reads);
+    const memRef = hRef.collection('members').doc(uid);
+    const refs = requireParentSession
+      ? [hRef, memRef, hRef.collection('parent_sessions').doc(uid)]
+      : [hRef, memRef];
+    const fieldMask = requireParentSession
+      ? ['revokedUids', 'expiresAt']
+      : ['revokedUids'];
+    const [hSnap, memSnap, sessSnap] = typeof adminDb.getAll === 'function'
+      ? await adminDb.getAll(...refs, { fieldMask })
+      : await Promise.all(refs.map((ref) => ref.get()));
     const hData = hSnap.exists ? (hSnap.data() || {}) : {};
     const revokedUids = Array.isArray(hData.revokedUids) ? hData.revokedUids : [];
     // A missing household and a non-member get the same answer, so the response does not
@@ -197,7 +199,7 @@ export async function verifyParentAuthorization({
     };
   } catch (err) {
     logNetGuardRejection(req, 403, 'parent_verification_error');
-    logger.warn('Parent verification lookup failed', { event: 'netguard_parent_auth_error', status: 403, error: String(err?.message || err).slice(0, 300) });
+    serverLogger.warn('Parent verification lookup failed', { event: 'netguard_parent_auth_error', status: 403, error: String(err?.message || err).slice(0, 300) });
     return {
       ok: false,
       status: 403,
@@ -294,7 +296,7 @@ export function createNetGuardService({
   // One mutating change at a time: the minute check and parent write buttons never interleave.
   function serial(fn) {
     const run = queue.then(fn, fn);
-    queue = run.catch(() => {});
+    queue = run.catch((err) => ignoreExpectedError('serial queue keeps advancing while caller receives rejection from run', err));
     return run;
   }
 
@@ -453,7 +455,14 @@ export function createNetGuardService({
         lastError = err?.message || String(err);
         throw err;
       } finally {
-        await persist().catch(() => {});
+        await persist().catch((persistErr) => {
+          (logger?.warn ? logger : serverLogger).warn('NetGuard state persist failed', {
+            event: 'netguard_persist_failed',
+            service: 'netGuardService',
+            op: 'persist',
+            error: persistErr
+          });
+        });
       }
     });
   }
@@ -470,7 +479,15 @@ export function createNetGuardService({
         if (ids) await applyClients(ids, { notifyChanges: false });
         const domainsToDelete = (await api.domains()).filter((d) => String(d.comment || '').startsWith(`${NETGUARD_TAG}:`));
         await runBounded(domainsToDelete, piholeConcurrency, (d) => api.deleteDomain(d));
-        await runBounded([KIDS_GROUP, BEDTIME_GROUP], piholeConcurrency, (name) => api.deleteGroup(name).catch(() => {}));
+        await runBounded([KIDS_GROUP, BEDTIME_GROUP], piholeConcurrency, (name) => api.deleteGroup(name).catch((deleteErr) => {
+          (logger?.warn ? logger : serverLogger).warn('NetGuard Pi-hole group delete failed', {
+            event: 'netguard_delete_group_failed',
+            service: 'netGuardService',
+            op: 'deleteGroup',
+            group: name,
+            error: deleteErr
+          });
+        }));
       });
     }
     state.rulesAt = 0;
@@ -654,7 +671,7 @@ export function createNetGuardService({
       const out = await serial(() => act(body));
       return res.status(out.status).json(out.data);
     } catch (err) {
-      logger.warn('Tablet internet (Pi-hole) change failed', { event: 'netguard_change_error', status: 502, error: String(err?.message || err).slice(0, 300) });
+      (logger?.warn ? logger : serverLogger).warn('Tablet internet (Pi-hole) change failed', { event: 'netguard_change_error', status: 502, error: String(err?.message || err).slice(0, 300) });
       const data = await status().catch(() => ({ configured: true }));
       return res.status(502).json({ ...data, ok: false, piholeOk: false, error: err?.message || 'Pi-hole change failed' });
     }
@@ -662,7 +679,7 @@ export function createNetGuardService({
 
   function start() {
     if (!config.local || timer) return;
-    const tick = () => serial(() => reconcile()).catch((err) => logger.warn('Tablet internet check failed', { event: 'netguard_reconcile_error', error: String(err?.message || err).slice(0, 300) }));
+    const tick = () => serial(() => reconcile()).catch((err) => (logger?.warn ? logger : serverLogger).warn('Tablet internet check failed', { event: 'netguard_reconcile_error', error: String(err?.message || err).slice(0, 300) }));
     timer = setInterval(tick, TICK_MS);
     timer.unref?.();
     setTimeout(tick, 5000).unref?.();

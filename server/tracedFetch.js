@@ -9,7 +9,7 @@ import {
   redactTargetUrl,
   MAX_ERROR_BODY_CHARS
 } from './traceContext.js';
-import { structuredLog } from './logger.js';
+import { ignoreExpectedError, structuredLog } from './logger.js';
 
 function normalizeHeaders(input) {
   const out = {};
@@ -62,8 +62,8 @@ async function readErrorSnippet(res, maxChars = MAX_ERROR_BODY_CHARS) {
       if (parsed && typeof parsed.details === 'string' && parsed.details) {
         details = truncateErrorBody(parsed.details, maxChars);
       }
-    } catch {
-      // Plain text error body
+    } catch (err) {
+      ignoreExpectedError('upstream error body is plain text rather than JSON', err);
     }
   }
 

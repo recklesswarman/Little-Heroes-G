@@ -10,8 +10,8 @@
 import { store, PET_PRICE_COINS } from '../state/store.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
-import { PETS_DATABASE, getPetArchetype, normalizePetArchetype, getPetBondBonus, getPetById, getPetLevelData, calculatePetStatBonus, getDailyRotatingPetCoach, DINO_WORKOUTS } from '../data/petsData.js';
-import { PET_GEAR_CATALOG, getGearHaloStyle, normalizeGearSlot, getGearItem, calculateActiveGearBuffs } from '../data/petGearStudioData.js';
+import { PETS_DATABASE, getPetArchetype, normalizePetArchetype, getPetById, getPetLevelData, calculatePetStatBonus, getDailyRotatingPetCoach, DINO_WORKOUTS } from '../data/petsData.js';
+import { PET_GEAR_CATALOG, getGearHaloStyle, getGearItem, calculateActiveGearBuffs } from '../data/petGearStudioData.js';
 import { PetSanctuaryCanvas } from '../components/PetSanctuaryCanvas.js';
 import { Sound } from '../audio/sfx.js';
 import { registerActiveCanvas } from '../utils/activeViewCanvasRegistry.js';
@@ -70,7 +70,6 @@ function safeWardrobeCategory(cat) {
 
 export function renderPetSanctuaryView() {
   const state = store.getState();
-  const hero = state.selectedHero || {};
   const activePet = store.getActivePet();
   const archetype = getPetArchetype(activePet);
   const petLevel = store.getPetLevel(activePet.id);
@@ -745,7 +744,7 @@ function renderWardrobeDrawer(pet, equippedGear) {
 function renderExpeditionDrawer(pet) {
   const sanct = store.getPetSanctuaryState();
   const exp = sanct.expedition || { active: false };
-  let content = '';
+  let content;
 
   if (exp.active) {
     const elapsed = Date.now() - exp.startTime;
@@ -792,7 +791,7 @@ function renderExpeditionDrawer(pet) {
 // -----------------------------------------------------------------------------
 // DRAWER: WORKOUT (DAILY ROTATING PET COACH & GROSS-MOTOR TRAINING)
 // -----------------------------------------------------------------------------
-function renderWorkoutDrawer(pet) {
+function renderWorkoutDrawer() {
   const dailyCoach = getDailyRotatingPetCoach();
   const streakData = store.getWorkoutStreak();
   const dayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -891,7 +890,7 @@ function renderWorkoutDrawer(pet) {
                       src="${coachPet.avatar || `assets/pets/${coachPet.key || 'rex'}.webp`}" 
                       alt="${w.coachName}" 
                       class="w-full h-full object-contain filter drop-shadow-xs"
-                      onerror="this.onerror=null; this.outerHTML='<span class=\"text-2xl\">${w.visualDemo || '🦖'}</span>';"
+                      onerror="this.onerror=null; this.outerHTML='<span class=&quot;text-2xl&quot;>${w.visualDemo || '🦖'}</span>';"
                     >
                   </div>
                   <div class="flex flex-col min-w-0">

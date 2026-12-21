@@ -5,6 +5,7 @@ import { store } from '../state/store.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { Sound } from '../audio/sfx.js';
 import { serverApiUrl, getServerApiBase, tracedFetch } from '../services/serverApi.js';
+import { ignoreExpectedError } from '../services/telemetryService.js';
 import { PHET_SIMS, PHET_CREDIT, phetSimUrl } from '../../shared/phetSims.js';
 import { MATH_SIM_STANDARDS, rankMathSims, createEmptyHeroProgress } from '../services/adaptiveMasteryEngine.js';
 
@@ -34,7 +35,7 @@ export function abandonSession() {
   lab.heroId = null;
 }
 
-export function resetSession(_reason = 'reset') {
+export function resetSession() {
   abandonSession();
 }
 
@@ -74,8 +75,8 @@ async function checkLocalSims() {
     const data = await res.json();
     lab.localIds = Array.isArray(data?.local) ? data.local.filter((id) => PHET_SIMS.some((s) => s.id === id)) : [];
     if (lab.localIds.length) store.notify();
-  } catch {
-    // No Pi copies here: the sims open from PhET's site.
+  } catch (err) {
+    ignoreExpectedError('local Pi PhET sim list unavailable; falling back to remote PhET URLs', err);
   }
 }
 

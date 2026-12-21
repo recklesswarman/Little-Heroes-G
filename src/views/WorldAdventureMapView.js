@@ -20,6 +20,7 @@ import { Sound } from '../audio/sfx.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { HABIT_COINS, COINS } from '../utils/userCopy.js';
 import { renderAccessibleImage } from '../utils/formFieldHelpers.js';
+import { ignoreExpectedError } from '../services/telemetryService.js';
 import {
   WORLD_BIOMES,
   PATH_OF_VALOR_WAYPOINTS,
@@ -41,7 +42,7 @@ registerCatalog('worldMap', {
 });
 registerCatalog('dynamicWaypoints', dynamicWaypointsMod);
 import { WorldAdventureMapCanvas } from '../components/WorldAdventureMapCanvas.js';
-import { ADVENTURE_GAMES, getGameChallenges, shuffleChallenges, createAdaptiveGameSession } from '../data/learningGamesData.js';
+import { ADVENTURE_GAMES, getGameChallenges, createAdaptiveGameSession } from '../data/learningGamesData.js';
 import {
   getSkillKey,
   getDomainForGame,
@@ -53,7 +54,6 @@ import { PHET_SIMS } from '../../shared/phetSims.js';
 import { defaultReadingLevelForHero } from '../../shared/storyweaver/library.js';
 import { STANDARD_DESCRIPTIONS } from '../data/gradeLevelSkillsData.js';
 import { geminiLiveService } from '../services/geminiLiveService.js';
-import { renderRexAvatarSvg } from '../components/LiveRexWidget.js';
 import { voicePrompts } from '../utils/voicePrompts.js';
 import { safeConfetti as confetti } from '../utils/safeConfetti.js';
 import { renderReadAlongPanel, attachReadAlongPanel, stopReadAlong } from './readAlongPanel.js';
@@ -867,7 +867,7 @@ function renderIslandSandboxTab(hero, activePet, mapState, timeOfDay) {
   `;
 }
 
-function renderLandmarkModal(landmark, hero) {
+function renderLandmarkModal(landmark) {
   const archetype = LANDMARK_ARCHETYPES.find(a => a.type === landmark.type) || { emoji: '🏰', name: 'Hero Landmark' };
   const coinsReward = landmark.rewardCoins || 35;
   const sparksReward = landmark.rewardSparks || 15;
@@ -1497,7 +1497,7 @@ export function attachWorldAdventureMapListeners() {
       const targetHeroId = lockedHeroId || sessionSnapshot?.heroId || hero?.id || store.getState().selectedHero?.id || null;
       const challenge = activeAdaptiveSession.getCurrentChallenge();
       const optIdx = parseInt(btn.getAttribute('data-opt-idx'), 10);
-      try { geminiLiveService.reportQuestAnswer?.(optIdx === challenge.answer); } catch {}
+      try { geminiLiveService.reportQuestAnswer?.(optIdx === challenge.answer); } catch (err) { ignoreExpectedError('optional live voice quest answer hook', err); }
 
       if (optIdx === challenge.answer) {
         Sound.correctAnswer();

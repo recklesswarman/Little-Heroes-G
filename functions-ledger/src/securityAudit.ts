@@ -6,6 +6,11 @@ import { householdTag } from "./logging";
 export const AUDIT_TTL_DAYS = 90;
 export const AUDIT_TTL_MS = AUDIT_TTL_DAYS * 24 * 60 * 60 * 1000;
 
+function ignoreExpectedError(reason: string, error?: unknown): void {
+  void reason;
+  void error;
+}
+
 export type SecuritySeverity = "INFO" | "WARNING" | "ERROR";
 
 export interface SecurityActor {
@@ -181,8 +186,8 @@ export function logSecurityEvent(
     } else {
       logger.info("security_event", payload);
     }
-  } catch {
-    // Best-effort: logging must never break auth flows or mask rejections.
+  } catch (err) {
+    ignoreExpectedError("best-effort security logger must never break auth flows", err);
   }
 
   return payload;
@@ -237,8 +242,8 @@ export async function recordSecurityEvent(
         event: payload?.event ?? String(input?.event || "unknown").slice(0, 80),
         error: err instanceof Error ? err.message.slice(0, 160) : String(err).slice(0, 160)
       });
-    } catch {
-      // Never propagate logging errors.
+    } catch (logErr) {
+      ignoreExpectedError("best-effort security audit warning logger must never propagate errors", logErr);
     }
   }
 }

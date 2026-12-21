@@ -12,6 +12,7 @@ import { isFridgeMode, setFridgeMode } from '../services/fridgeModeService.js';
 import { speakCompanion } from '../services/voiceService.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { serverApiUrl, tracedFetch } from '../services/serverApi.js';
+import { reportError, ignoreExpectedError } from '../services/telemetryService.js';
 import { buildFridgeSnapshot } from '../../shared/fridgeSnapshot.js';
 import { getCurrentWeeklyChallenge } from '../data/hygieneBossesData.js';
 import { getLastCalendarPlan, refreshFamilyCalendar } from '../services/familyCalendarService.js';
@@ -59,7 +60,9 @@ export function getCalendarView() {
 export function setCalendarView(view) {
   try {
     globalThis.localStorage?.setItem(CAL_VIEW_KEY, view === 'month' ? 'month' : 'week');
-  } catch {}
+  } catch (err) {
+    ignoreExpectedError('localStorage unavailable for fridge calendar view preference', err);
+  }
 }
 
 const MEAL_VIEW_KEY = 'lh-fridge-meal-view';
@@ -74,7 +77,9 @@ export function getMealView() {
 export function setMealView(view) {
   try {
     globalThis.localStorage?.setItem(MEAL_VIEW_KEY, view === 'week' ? 'week' : 'today');
-  } catch {}
+  } catch (err) {
+    ignoreExpectedError('localStorage unavailable for fridge meal view preference', err);
+  }
 }
 
 export { FRIDGE_VIEW_NAMES } from './fridgeViewNames.js';
@@ -285,7 +290,7 @@ export function renderMeals(snapshot, view = getMealView()) {
   const meals = snapshot.meals;
   if (!meals) return '';
   const today = snapshot.today;
-  let body = '';
+  let body;
   if (view === 'week') {
     body = meals.days.length
       ? `<div class="flex flex-col gap-2">${meals.days.map((d) => `
@@ -518,7 +523,9 @@ export async function loadDeviceWeather({ fetchImpl = globalThis.fetch, now = Da
     if (!res.ok) return deviceWeather.body;
     const body = parseOpenMeteo(await res.json());
     if (body.days.length) deviceWeather = { at: now, body };
-  } catch {}
+  } catch (err) {
+    reportError(err, { service: 'FridgeDisplayView', op: 'fetchOpenMeteoWeather' });
+  }
   return deviceWeather.body;
 }
 
@@ -551,7 +558,9 @@ async function loadFridgeSnapshotWithStatus({ fetchImpl = globalThis.fetch } = {
     try {
       const res = await tracedFetch(serverApiUrl('/api/fridge/extras'), {}, fetchImpl);
       if (res.ok) extras = await res.json();
-    } catch {}
+    } catch (err) {
+      reportError(err, { service: 'FridgeDisplayView', op: 'fetchFridgeExtras' });
+    }
     const snapshot = buildFridgeSnapshot(state, {
       calendar: plan,
       challenge: getCurrentWeeklyChallenge(new Date())?.challenge || null,
@@ -592,7 +601,7 @@ export function stopFridgeDisplay() {
   clearInterval(clockTimer);
   refreshTimer = null;
   clockTimer = null;
-  try { wakeLock?.release?.(); } catch {}
+  try { wakeLock?.release?.(); } catch (err) { ignoreExpectedError('screen WakeLock already released or unsupported', err); }
   wakeLock = null;
   if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisibility);
 }

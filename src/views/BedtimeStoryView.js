@@ -15,13 +15,14 @@ import { safeImageUrl } from '../utils/safeImageUrl.js';
 import { renderToggleButton, renderToggleGroup, renderTimingControls, syncTimingControls, announceStatus } from '../utils/ariaControls.js';
 import { renderFormField } from '../utils/formFieldHelpers.js';
 
-import { BEDTIME_REALMS, BEDTIME_MORALS, CONSTELLATION_STICKERS, getBedtimeRealm, generateFallbackSvg } from '../data/bedtimeStoryData.js';
+import { BEDTIME_REALMS, CONSTELLATION_STICKERS, getBedtimeRealm, generateFallbackSvg } from '../data/bedtimeStoryData.js';
 import { bedtimeStoryService, resolveBedtimeNarratorPetId, buildTodayAdventureChips } from '../services/bedtimeStoryService.js';
 import { domainSyncService } from '../services/domainSyncService.js';
 import { bedtimeIllustrationService } from '../services/bedtimeIllustrationService.js';
+import { reportError } from '../services/telemetryService.js';
 import { noteBedtimeStarted } from '../services/netGuardClient.js';
 import { stopCompanionAudio, prefetchCompanionAudio, unlockVoiceAudio } from '../services/voiceService.js';
-import { speakStoryChapter, stopStoryAudio, prepareStoryAudio, matchSpokenWord } from '../services/storyAudioService.js';
+import { speakStoryChapter, stopStoryAudio, matchSpokenWord } from '../services/storyAudioService.js';
 import { checkCharacterSheet, getSheetCheck, sheetRefreshAdvice, dismissSheetAdvice, ensureCharacterSheet } from '../services/characterSheetService.js';
 import { heroSheetLook, storyPetName } from '../services/storySheetLook.js';
 import { renderIcon, renderIconButton } from '../utils/icon.js';
@@ -35,7 +36,7 @@ const sheetRefresh = { drawing: false, failed: false };
  * purple): what is off, "Draw it again" and "Not now". Hidden once dismissed; a new sheet brings it back if it fails too.
  */
 function renderSheetRefreshBanner(hero) {
-  let advice = null;
+  let advice;
   try { advice = sheetRefreshAdvice(heroSheetLook(hero), { petName: storyPetName(hero) }); } catch { advice = null; }
   if (!advice || advice.dismissed) return '';
   const what = advice.reasons.join(', and ');
@@ -81,7 +82,6 @@ function renderStoryBlocks(act) {
 }
 
 let activeViewMode = 'sanctuary'; // 'sanctuary' | 'story' | 'bookshelf'
-let isMicListening = false;
 let isGeneratingScene = false;
 let storyError = null;
 let storyRequestGeneration = 0;
@@ -104,7 +104,6 @@ if (typeof store.onHeroSwitch === 'function') {
   store.onHeroSwitch(() => {
     resetBedtimeViewState();
     activeViewMode = 'sanctuary';
-    isMicListening = false;
     currentSavedActIndex = 0;
   });
 }
@@ -1877,7 +1876,9 @@ export function setupBedtimeStoryListeners() {
           voiceStyle: 'bedtime',
           pipelined: true,
           rate: [0.94, 0.88, 0.82, 0.76][Math.min(session.actNumber, 3)]
-        }).catch(() => {});
+        }).catch((err) => {
+          reportError(err, { service: 'BedtimeStoryView', op: 'prefetchCompanionAudio' });
+        });
       }
     }
   }
@@ -1893,7 +1894,9 @@ function bindSheetRefreshBanner() {
   if (!getSheetCheck(look)) {
     checkCharacterSheet(look).then((check) => {
       if (check && !check.ok && activeViewMode === 'sanctuary' && store.getState().selectedHero?.id === hero.id) store.notify();
-    }).catch(() => {});
+    }).catch((err) => {
+      reportError(err, { service: 'BedtimeStoryView', op: 'checkCharacterSheet' });
+    });
   }
 
   document.querySelector('[data-sheet-refresh-draw]')?.addEventListener('click', async () => {

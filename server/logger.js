@@ -51,7 +51,10 @@ export function sanitizeHeaderId(value, maxLen = 128) {
   if (typeof value !== 'string') return null;
   const trimmed = value.trim();
   if (!trimmed) return null;
-  const clean = trimmed.replace(/[\r\n\t\u0000-\u001f]/g, '').slice(0, maxLen);
+  let clean = '';
+  for (let i = 0; i < trimmed.length && clean.length < maxLen; i += 1) {
+    if (trimmed.charCodeAt(i) > 0x1f) clean += trimmed[i];
+  }
   return clean || null;
 }
 
@@ -200,6 +203,17 @@ export const logger = {
     return writeLog('ERROR', message, fields);
   }
 };
+
+/**
+ * Marks a caught backend error as an intentional, expected best-effort fallback
+ * (e.g. already-closed socket destroy, best-effort logger guard, plain-text body parse).
+ * scripts/check_silent_catches.mjs enforces a specific string-literal reason.
+ * Never throws.
+ */
+export function ignoreExpectedError(reason, error) {
+  void reason;
+  void error;
+}
 
 /**
  * Unified Express middleware: parses/generates W3C trace context, stores it in traceStorage

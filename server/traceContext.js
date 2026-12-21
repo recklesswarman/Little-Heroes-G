@@ -79,10 +79,10 @@ export function parseTraceContext(headers = {}, env = process.env) {
   const rawRequestId = readHeader(headers, 'x-request-id');
   const rawTracestate = readHeader(headers, 'tracestate');
 
-  let traceId = '';
-  let spanId = '';
-  let traceFlags = '01';
-  let traceparent = '';
+  let traceId;
+  let spanId;
+  let traceFlags;
+  let traceparent;
 
   const gcpMatch = CLOUD_TRACE_CONTEXT_RE.exec(rawCloudTrace);
   const cloudTraceContext = gcpMatch && gcpMatch[1].toLowerCase() !== ZERO_TRACE_ID ? rawCloudTrace : null;

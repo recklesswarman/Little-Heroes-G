@@ -83,7 +83,7 @@ function isPipEffectivelyMuted() {
 
 function syncBattleVideoIframeA11y() {
   if (typeof document === 'undefined') return;
-  let iframe = null;
+  let iframe;
   try {
     iframe = typeof battleVideoPlayer?.getIframe === 'function' ? battleVideoPlayer.getIframe() : null;
   } catch {

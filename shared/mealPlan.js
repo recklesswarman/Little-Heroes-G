@@ -24,7 +24,7 @@ const arr = (v) => (Array.isArray(v) ? v : []);
 const isObj = (v) => v && typeof v === 'object' && !Array.isArray(v);
 
 function text(v, max) {
-  return typeof v === 'string' ? v.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max) : '';
+  return typeof v === 'string' ? v.replace(/\p{Cc}/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, max) : '';
 }
 
 function stamp(v) {

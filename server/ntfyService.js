@@ -51,6 +51,13 @@ export function getNtfyConfig(env = process.env) {
   };
 }
 
+function stripControlChars(value) {
+  return Array.from(String(value), (ch) => {
+    const code = ch.charCodeAt(0);
+    return (code <= 0x1f || code === 0x7f) ? ' ' : ch;
+  }).join('');
+}
+
 const SERVER_ONLY_NTFY_EVENTS = {
   stream_alert: {
     channel: NTFY_CHANNELS.OPS,
@@ -58,9 +65,9 @@ const SERVER_ONLY_NTFY_EVENTS = {
     tags: 'warning',
     priority: '4',
     message: (d) => {
-      const stream = String(d.stream || 'unknown').replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 40);
-      const alertType = String(d.alertType || 'anomaly').replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 40);
-      const detail = String(d.detail || '').replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 120);
+      const stream = stripControlChars(d.stream || 'unknown').trim().slice(0, 40);
+      const alertType = stripControlChars(d.alertType || 'anomaly').trim().slice(0, 40);
+      const detail = stripControlChars(d.detail || '').trim().slice(0, 120);
       return `Stream alert (${alertType}) on "${stream}"${detail ? `: ${detail}` : ''}.`;
     }
   }
@@ -176,7 +183,7 @@ export async function handleNotifyRequest(req, res) {
   try {
     const result = await sendNtfy(body.kind, body);
     return res.status(200).json({ ok: true, ...result });
-  } catch (err) {
+  } catch {
     return res.status(502).json({ ok: false, error: 'ntfy is unreachable.' });
   }
 }

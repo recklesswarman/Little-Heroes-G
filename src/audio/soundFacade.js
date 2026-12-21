@@ -4,6 +4,8 @@
 // Loads src/audio/sfx.js dynamically on the first user gesture or sound call
 // and replays queued calls once loaded.
 
+import { ignoreExpectedError } from '../services/telemetryService.js';
+
 const MAX_QUEUED_CALLS = 8;
 
 let realSound = null;
@@ -19,8 +21,8 @@ function dispatchSoundMuteChanged(nextMuted) {
     const EventCtor = window.CustomEvent || (typeof CustomEvent === 'function' ? CustomEvent : null);
     if (!EventCtor) return;
     window.dispatchEvent(new EventCtor('sound-mute-changed', { detail: { muted: Boolean(nextMuted) } }));
-  } catch {
-    // Non-critical notification in headless/test environments.
+  } catch (err) {
+    ignoreExpectedError('sound-mute-changed event dispatch unavailable in headless env', err);
   }
 }
 
@@ -41,8 +43,8 @@ function flushQueue() {
       if (typeof fn === 'function') {
         fn.apply(realSound, args);
       }
-    } catch {
-      // Never let a queued audio playback failure interrupt UI flows.
+    } catch (err) {
+      ignoreExpectedError('queued Web Audio playback may be blocked by browser policy', err);
     }
   }
 }
@@ -177,8 +179,8 @@ export function initTactileSoundEngine() {
       try {
         engine.getAudioContext?.();
         engine.preloadSamples?.();
-      } catch {
-        // AudioContext unlock is best-effort.
+      } catch (err) {
+        ignoreExpectedError('Web Audio context unlock on first gesture is best-effort', err);
       }
     });
   };

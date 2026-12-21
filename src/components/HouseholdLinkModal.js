@@ -7,6 +7,7 @@ import { announceStatus, renderTabList, renderTabPanel, bindTabList } from '../u
 import { firebaseAuth } from '../services/firebaseAuthService.js';
 import { firestoreSync, isQuotaExhaustedGlobal } from '../services/firestoreSyncService.js';
 import { persistentLink } from '../services/persistentLinkService.js';
+import { reportError } from '../services/telemetryService.js';
 import { ledgerClient } from '../services/ledgerClient.js';
 import { renderIcon, renderIconButton } from '../utils/icon.js';
 import { modalDialogAttrs } from '../utils/modalDialogA11y.js';
@@ -885,13 +886,27 @@ export function attachHouseholdLinkModalListeners() {
         announceStatus('This device has no household code yet. Create a household or join one first.', { politeness: 'polite' });
         return;
       }
-      navigator.clipboard?.writeText(code).catch(() => {});
-      Sound.fanfare();
-      copyBtn.textContent = 'Copied!';
-      announceStatus('Household code copied', { politeness: 'polite' });
-      setTimeout(() => {
-        copyBtn.textContent = 'Copy Code';
-      }, 1500);
+      const clipboard = typeof navigator !== 'undefined' ? navigator.clipboard : null;
+      if (!clipboard || typeof clipboard.writeText !== 'function') {
+        reportError(new Error('Clipboard API unavailable'), { service: 'HouseholdLinkModal', op: 'copyHouseholdCode' });
+        Sound.hit();
+        announceStatus('Could not copy household code automatically', { politeness: 'polite' });
+        return;
+      }
+      Promise.resolve(clipboard.writeText(code))
+        .then(() => {
+          Sound.fanfare();
+          copyBtn.textContent = 'Copied!';
+          announceStatus('Household code copied', { politeness: 'polite' });
+          setTimeout(() => {
+            copyBtn.textContent = 'Copy Code';
+          }, 1500);
+        })
+        .catch((err) => {
+          reportError(err, { service: 'HouseholdLinkModal', op: 'copyHouseholdCode' });
+          Sound.hit();
+          announceStatus('Could not copy household code automatically', { politeness: 'polite' });
+        });
     });
   }
 
@@ -904,6 +919,26 @@ export function attachHouseholdLinkModalListeners() {
       createHouseholdError = '';
       createHouseholdSuccess = '';
       store.notify();
+      document.getElementById('household-create-name-input')?.focus?.();
+    });
+  }
+
+  const createNameInput = document.getElementById('household-create-name-input');
+  if (createNameInput) {
+    createNameInput.addEventListener('input', (e) => {
+      createHouseholdDraftName = e.target.value;
+      if (createHouseholdError) {
+        createHouseholdError = '';
+      }
+    });
+    createNameInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && !isCreateHouseholdLoading) {
+        e.preventDefault();
+        e.stopPropagation();
+        isCreateHouseholdOpen = false;
+        createHouseholdError = '';
+        store.notify();
+      }
     });
   }
 
@@ -925,7 +960,16 @@ export function attachHouseholdLinkModalListeners() {
       if (isCreateHouseholdLoading) return;
 
       const nameInput = document.getElementById('household-create-name-input');
-      const familyName = (nameInput?.value || '').trim() || 'The Hero Family';
+      const familyName = (nameInput?.value || '').trim();
+      if (!familyName) {
+        Sound.hit();
+        createHouseholdDraftName = '';
+        createHouseholdError = 'Please enter a household name.';
+        announceStatus(createHouseholdError, { politeness: 'assertive' });
+        store.notify();
+        document.getElementById('household-create-name-input')?.focus?.();
+        return;
+      }
       createHouseholdDraftName = familyName;
 
       Sound.click();
@@ -1020,12 +1064,27 @@ export function attachHouseholdLinkModalListeners() {
     copyInviteBtn.addEventListener('click', () => {
       const token = activeInviteState?.token || '';
       if (!token) return;
-      navigator.clipboard?.writeText(token).catch(() => {});
-      Sound.fanfare();
-      copyInviteBtn.textContent = 'Copied!';
-      setTimeout(() => {
-        copyInviteBtn.textContent = 'Copy Token';
-      }, 1500);
+      const clipboard = typeof navigator !== 'undefined' ? navigator.clipboard : null;
+      if (!clipboard || typeof clipboard.writeText !== 'function') {
+        reportError(new Error('Clipboard API unavailable'), { service: 'HouseholdLinkModal', op: 'copyInviteToken' });
+        Sound.hit();
+        announceStatus('Could not copy invite token automatically', { politeness: 'polite' });
+        return;
+      }
+      Promise.resolve(clipboard.writeText(token))
+        .then(() => {
+          Sound.fanfare();
+          copyInviteBtn.textContent = 'Copied!';
+          announceStatus('Invite token copied', { politeness: 'polite' });
+          setTimeout(() => {
+            copyInviteBtn.textContent = 'Copy Token';
+          }, 1500);
+        })
+        .catch((err) => {
+          reportError(err, { service: 'HouseholdLinkModal', op: 'copyInviteToken' });
+          Sound.hit();
+          announceStatus('Could not copy invite token automatically', { politeness: 'polite' });
+        });
     });
   }
 

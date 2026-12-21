@@ -73,7 +73,11 @@ const MAX_SINGLE_QUOTA_DELTA = 100_000;
 
 function cleanShortString(value, maxLen = 64) {
   if (typeof value !== 'string') return '';
-  return value.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, maxLen);
+  const stripped = Array.from(value, (ch) => {
+    const code = ch.charCodeAt(0);
+    return (code <= 0x1f || code === 0x7f) ? ' ' : ch;
+  }).join('');
+  return stripped.replace(/\s+/g, ' ').trim().slice(0, maxLen);
 }
 
 function cleanNumber(value) {
@@ -198,7 +202,9 @@ export function sanitizeStreamTelemetryEvent(raw, nowMs = Date.now()) {
 }
 
 function toPublicAnomaly(event) {
-  const { sessionId: _s, reason: _r, ...publicEvent } = event;
+  const publicEvent = { ...event };
+  delete publicEvent.sessionId;
+  delete publicEvent.reason;
   return publicEvent;
 }
 
@@ -327,7 +333,11 @@ export function createStreamTelemetryService({
   function ensureFlushTimer() {
     if (!autoStartFlushTimer || flushTimer || flushIntervalMs <= 0) return;
     flushTimer = setInterval(() => {
-      flush().catch(() => {});
+      flush().catch((err) => {
+        logWarn('stream_telemetry_flush_failed', {
+          error: String(err?.message || err).slice(0, 300)
+        });
+      });
     }, flushIntervalMs);
     if (typeof flushTimer?.unref === 'function') {
       flushTimer.unref();

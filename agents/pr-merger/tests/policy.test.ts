@@ -55,6 +55,27 @@ function allGreenChecks(): CheckRunLike[] {
   const resFail = evaluateCheckRuns(testSkippedChecks);
   assert.equal(resFail.classification, "failed");
   assert.ok(resFail.failedChecks.includes("test:skipped"));
+
+  // Folded `functions-ledger` job: absent on new branches => green; if present on older branches, still gated.
+  assert.equal(REQUIRED_CI_CHECKS.includes("functions-ledger"), false);
+  const legacyPass = evaluateCheckRuns([
+    ...allGreenChecks(),
+    { name: "functions-ledger", status: "completed", conclusion: "success" },
+  ]);
+  assert.equal(legacyPass.classification, "green");
+
+  const legacySkipped = evaluateCheckRuns([
+    ...allGreenChecks(),
+    { name: "functions-ledger", status: "completed", conclusion: "skipped" },
+  ]);
+  assert.equal(legacySkipped.classification, "green");
+
+  const legacyFail = evaluateCheckRuns([
+    ...allGreenChecks(),
+    { name: "functions-ledger", status: "completed", conclusion: "failure" },
+  ]);
+  assert.equal(legacyFail.classification, "failed");
+  assert.ok(legacyFail.failedChecks.includes("functions-ledger:failure"));
 }
 
 // 2. Zero check runs (e.g. PR #444 from github-actions) => missing_ci (NOT green)
