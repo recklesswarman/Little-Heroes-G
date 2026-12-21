@@ -310,6 +310,18 @@ export function attachLedgerBridge(store) {
   ledgerClient.onRunError(({ action, err }) => {
     if (isLegacyLedger()) return;
     console.warn('[ledgerBridge] ledger call refused:', action, err?.code || err?.message);
+    // A purchase can double-send (a fast double-tap before the UI disables the
+    // button, or two separate devices racing to buy the same one-time item) and
+    // land here only after the kid already has it. That's not really a failure
+    // -- the server is just confirming they already own it -- so pull its
+    // up-to-date balances/inventory back in instead of alarming them with a
+    // generic "Hmm, that didn't work" error for something they already have.
+    if (action === 'purchase' && /already owns one-time item/i.test(String(err?.message || ''))) {
+      _projectBalances(store);
+      if (typeof store.notify === 'function') store.notify();
+      _showLedgerMessage(store, 'Already yours!', 'Looks like you already have that one. 🎉', 'info', 'inventory_2');
+      return;
+    }
     _showLedgerMessage(store, 'Hmm, that didn\'t work', _friendlyLedgerError(err), 'error', 'error');
   });
   ledgerClient.onOutboxExpired((entry) => {

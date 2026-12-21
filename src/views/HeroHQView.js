@@ -1360,11 +1360,23 @@ export function attachHeroHQListeners() {
   // 8. Unlock Furniture Item (Token Purchase)
   document.querySelectorAll('.hq-unlock-item-btn').forEach(btn => {
     btn.addEventListener('click', () => {
+      // A full re-render (the next store.notify()) replaces this button, but that
+      // can lag behind a second tap: without this guard, a fast double-tap fires
+      // two separate purchases for the same item, and the server refuses the
+      // second one as "already owns" once the first lands.
+      if (btn.disabled) return;
+      btn.disabled = true;
       const itemId = btn.getAttribute('data-item-id');
-      const res = store.unlockHQFurniture(itemId, true);
-      if (!res.success) {
-        Sound.pop();
-        speakRex(res.reason || `Not enough ${HABIT_COINS} yet! Complete chores to earn more!`);
+      try {
+        const res = store.unlockHQFurniture(itemId, true);
+        if (!res.success) {
+          Sound.pop();
+          speakRex(res.reason || `Not enough ${HABIT_COINS} yet! Complete chores to earn more!`);
+          btn.disabled = false;
+        }
+      } catch (err) {
+        btn.disabled = false;
+        throw err;
       }
     });
   });
