@@ -455,6 +455,7 @@ await test('imageGenService emits image_generation_outcome for worker_success, c
   const reqBase = {
     ip: '127.0.0.99',
     headers: {},
+    imageAuth: { uid: 'usage-log-test-user' },
     body: {
       sessionId: 'sess_img_1',
       chapterNumber: 1,

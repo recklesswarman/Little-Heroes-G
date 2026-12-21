@@ -61,6 +61,7 @@ const loadGeminiService = lazyModule('./server/geminiService.js');
 const handleChatRequest = lazyHandler('./server/geminiService.js', 'handleChatRequest');
 const handleBedtimeStoryRequest = lazyHandler('./server/geminiService.js', 'handleBedtimeStoryRequest');
 const handlePictureCheckRequest = lazyHandler('./server/geminiService.js', 'handlePictureCheckRequest');
+const requireImageAuth = lazyHandler('./server/imageGenService.js', 'requireImageAuth');
 const handleStoryIllustrationRequest = lazyHandler('./server/imageGenService.js', 'handleStoryIllustrationRequest');
 const handleDictionaryRequest = lazyHandler('./server/dictionaryService.js', 'handleDictionaryRequest');
 const handlePhonicsRequest = lazyHandler('./server/phonicsService.js', 'handlePhonicsRequest');
@@ -236,12 +237,11 @@ app.post('/api/rex/agent', handleRexAgentRequest);
 // Voice narration is handled on the client via the Web Speech API in src/services/voiceService.js.
 
 // Bedtime storybook illustration endpoint (Cloudflare Workers AI free image generator)
-app.post('/api/story/illustration', handleStoryIllustrationRequest);
-// Parent Studio AI image generation endpoint (same handler as story illustrations). It has no
-// server-side parent check: the Studio sends pictures straight to the free Cloudflare Worker,
-// which bedtime stories also use, so a check here couldn't lock it. Dj chose (2026-11-30) to
-// keep the Studio behind the Parent Portal PIN screen only.
-app.post('/api/ai/image', handleStoryIllustrationRequest);
+app.post('/api/story/illustration', requireImageAuth, handleStoryIllustrationRequest);
+// Parent Studio AI image generation endpoint (same handler as story illustrations). Requires
+// a verified Firebase ID token via requireImageAuth so unauthenticated callers cannot exhaust
+// Cloudflare Workers AI quota; Parent Studio itself stays behind the Parent Portal PIN screen.
+app.post('/api/ai/image', requireImageAuth, handleStoryIllustrationRequest);
 
 // StoryWeaver picture-book search proxy (CC BY 4.0 books, attribution kept in the view)
 app.get('/api/storyweaver/books', handleStoryWeaverBooksRequest);

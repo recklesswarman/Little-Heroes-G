@@ -168,6 +168,15 @@ async function resolveAuthToken(authImpl) {
 }
 
 /**
+ * Returns `{ Authorization: 'Bearer <idToken>' }` when a Firebase user is signed in,
+ * or `{}` when signed out / offline.
+ */
+export async function getBearerAuthHeaders({ authImpl } = {}) {
+  const token = await resolveAuthToken(authImpl);
+  return token ? { Authorization: `Bearer ${token}` } : {};
+}
+
+/**
  * Returns Authorization and X-Household-Code headers for hosted Pi voice relay routes
  * (/api/local/* and /api/voice/*). Returns an empty object when signed out or unlinked
  * so direct LAN Pi requests keep working and hosted callers fall back to Web Speech.
