@@ -470,7 +470,13 @@ class RexVoiceEngine {
       statusMessage: `${activePet?.name || 'Rex'} is thinking...`
     }, true);
 
+    const state = store.getState?.() || {};
+    const activeHouseholdId = String(state.household?.id || state.household?.syncCode || "").trim();
+
     try {
+      if (!activeHouseholdId) {
+        throw new Error('No active household linked; using local companion fallback');
+      }
       // 1. Primary: Persistent AGY Rex Microservice with app-state awareness & memory
       const agyData = await talkToRexAGY(message, activeHero?.id, activePetId);
       if (agyData && agyData.reply) {

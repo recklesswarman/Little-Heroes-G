@@ -22,6 +22,13 @@ import { ignoreExpectedError } from './telemetryService.js';
 // service server-side (server/rexAgyRelay.js).
 const AGY_REX_URL = import.meta.env?.VITE_AGY_REX_URL || '';
 
+function getActiveHouseholdId(state = store.getState?.() || {}) {
+  const id = String(state?.household?.id || '').trim();
+  if (id) return id;
+  const syncCode = String(state?.household?.syncCode || '').trim().toUpperCase();
+  return syncCode || null;
+}
+
 /**
  * Returns request headers with the current Firebase user's ID token attached
  * as `Authorization: Bearer <token>` when available.
@@ -206,46 +213,49 @@ export async function talkToRexAGY(message, heroId = null, petId = null) {
   }
 
   // ── 1. AGY Rex microservice (primary) ──────────────────────────────────────
-  const agyEndpoint = rexUrl('/api/rex/chat');
+  // AGY requires a verified household membership; skip the network call when no household is linked.
+  if (householdId) {
+    const agyEndpoint = rexUrl('/api/rex/chat');
 
-  try {
-    const headers = await getRexAuthHeaders({ 'Content-Type': 'application/json' });
-    const res = await tracedFetch(agyEndpoint, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({
-        message,
-        heroId: effectiveHeroId,
-        childId: effectiveHeroId,
-        heroName,
-        childName: heroName,
-        householdId,
-        petId: effectivePetId,
-        appState,
-      }),
-      signal: AbortSignal.timeout(12000), // 12s timeout
-    });
+    try {
+      const headers = await getRexAuthHeaders({ 'Content-Type': 'application/json' });
+      const res = await tracedFetch(agyEndpoint, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          message,
+          heroId: effectiveHeroId,
+          childId: effectiveHeroId,
+          heroName,
+          childName: heroName,
+          householdId,
+          petId: effectivePetId,
+          appState,
+        }),
+        signal: AbortSignal.timeout(12000), // 12s timeout
+      });
 
-    if (res.ok) {
-      const data = await res.json();
-      const hasErrorNote = typeof data?.parentNote === 'string' && data.parentNote.toLowerCase().includes('error');
-      if (data?.reply && !hasErrorNote) {
-        // Handle optional habit award
-        if (data.habitAwarded) {
-          store.toggleHabitIsland?.(data.habitAwarded);
-        }
-        // Handle suggested navigation action
-        if (data.suggestedAction) {
-          const [action, target] = data.suggestedAction.split(':');
-          if (action === 'navigate' && target) {
-            store.dispatchCustomEvent?.('rex-navigate', { view: target });
+      if (res.ok) {
+        const data = await res.json();
+        const hasErrorNote = typeof data?.parentNote === 'string' && data.parentNote.toLowerCase().includes('error');
+        if (data?.reply && !hasErrorNote) {
+          // Handle optional habit award
+          if (data.habitAwarded) {
+            store.toggleHabitIsland?.(data.habitAwarded);
           }
+          // Handle suggested navigation action
+          if (data.suggestedAction) {
+            const [action, target] = data.suggestedAction.split(':');
+            if (action === 'navigate' && target) {
+              store.dispatchCustomEvent?.('rex-navigate', { view: target });
+            }
+          }
+          return guardRexData(data, safetyCtx); // Full structured response, checked before a child sees it
         }
-        return guardRexData(data, safetyCtx); // Full structured response, checked before a child sees it
       }
+    } catch (err) {
+      console.warn("[heroAgentService] AGY Rex service unavailable, falling back:", err?.message || err);
     }
-  } catch (err) {
-    console.warn("[heroAgentService] AGY Rex service unavailable, falling back:", err?.message || err);
   }
 
   // ── 2. Cloud Function fallback (via unified cloudFunctionsService.chatWithPet) ──
@@ -308,12 +318,13 @@ export async function getBattleCoachAdvice(bossId, bossHpPercent, currentQuadran
   const state = store.getState?.() || {};
   const currentHero = store.getSelectedHero?.() || state.selectedHero || {};
   const effectiveHeroName = heroName || currentHero.name || "Little Hero";
+  const householdId = getActiveHouseholdId(state);
   const isLocalStaticPreview = typeof window !== 'undefined' &&
     !AGY_REX_URL &&
     (window.location?.hostname === '127.0.0.1' || window.location?.hostname === 'localhost') &&
     window.location?.port !== '8000' &&
     window.location?.port !== '5173';
-  if (!isLocalStaticPreview) {
+  if (!isLocalStaticPreview && householdId) {
     const endpoint = rexUrl('/api/rex/battle-coach');
     try {
       const headers = await getRexAuthHeaders({ 'Content-Type': 'application/json' });
@@ -328,6 +339,7 @@ export async function getBattleCoachAdvice(bossId, bossHpPercent, currentQuadran
           equippedWeapon,
           heroName: effectiveHeroName,
           childName: effectiveHeroName,
+          householdId,
         }),
         signal: AbortSignal.timeout(6000)
       });
@@ -355,7 +367,8 @@ export async function checkProactiveTriggerAGY(params) {
     (window.location?.hostname === '127.0.0.1' || window.location?.hostname === 'localhost') &&
     window.location?.port !== '8000' &&
     window.location?.port !== '5173';
-  if (isLocalStaticPreview) {
+  const householdId = String(params?.householdId || '').trim() || getActiveHouseholdId();
+  if (isLocalStaticPreview || !householdId) {
     return null;
   }
   const endpoint = rexUrl('/api/rex/proactive');
@@ -364,7 +377,7 @@ export async function checkProactiveTriggerAGY(params) {
     const res = await tracedFetch(endpoint, {
       method: 'POST',
       headers,
-      body: JSON.stringify(params),
+      body: JSON.stringify({ ...(params || {}), householdId }),
       signal: AbortSignal.timeout(6000)
     });
     if (res.ok) {

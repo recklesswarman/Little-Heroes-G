@@ -7,6 +7,7 @@ Little Heroes AGY microservice.
 
 from __future__ import annotations
 
+import contextvars
 import hashlib
 import logging
 from typing import Any, Optional
@@ -22,6 +23,12 @@ from persistence import (
 )
 
 logger = logging.getLogger(__name__)
+
+# Request-scoped cache populated by rate-limit middleware so Firebase ID tokens
+# are not verified twice in the same request.
+_VERIFIED_TOKEN_CLAIMS: contextvars.ContextVar[Optional[tuple[str, dict[str, Any]]]] = (
+    contextvars.ContextVar("agy_verified_token_claims", default=None)
+)
 
 
 def _id_tag(prefix: str, value: Optional[str]) -> Optional[str]:
@@ -92,45 +99,78 @@ def _extract_bearer_token(authorization: Optional[str]) -> str:
     return parts[1].strip()
 
 
+def verify_bearer_token_optional(
+    authorization: Optional[str],
+) -> tuple[Optional[str], Optional[dict[str, Any]], Optional[str]]:
+    """Best-effort bearer token verification for rate-limit key extraction.
+
+    Returns `(token, decoded_claims, validated_uid)` when a valid Bearer token
+    is present, or `(None, None, None)` otherwise without raising.
+    """
+    if not authorization or not isinstance(authorization, str):
+        return None, None, None
+    parts = authorization.strip().split(None, 1)
+    if len(parts) != 2 or parts[0].lower() != "bearer" or not parts[1].strip():
+        return None, None, None
+    token = parts[1].strip()
+    try:
+        ensure_firebase()
+        decoded = firebase_auth.verify_id_token(token)
+    except Exception:
+        return None, None, None
+    if not isinstance(decoded, dict):
+        return None, None, None
+    uid = decoded.get("uid")
+    try:
+        validated_uid = validate_uid(uid or "")
+    except ValueError:
+        return None, None, None
+    return token, decoded, validated_uid
+
+
 def require_authenticated_uid(
     authorization: Optional[str] = Header(default=None),
 ) -> str:
-    """FastAPI dependency: verify Firebase ID token and return the caller's uid."""
+    """FastAPI dependency: verify non-anonymous Firebase ID token and return uid."""
     token = _extract_bearer_token(authorization)
-    try:
-        ensure_firebase()
-    except Exception as exc:
-        logger.error(
-            "Firebase Admin could not start, so tokens cannot be checked",
-            extra={
-                "event": "auth_firebase_unavailable",
-                "errorType": type(exc).__name__,
-            },
-        )
-        raise HTTPException(
-            status_code=503, detail="Authentication is temporarily unavailable"
-        )
-    try:
-        decoded = firebase_auth.verify_id_token(token)
-    except HTTPException:
-        raise
-    except Exception as exc:
-        _log_security_warning(
-            "Firebase ID token verification failed",
-            event="auth_token_verification_failed",
-            status=401,
-            reason="invalid_token",
-            extra={"errorType": type(exc).__name__},
-        )
-        raise HTTPException(
-            status_code=401,
-            detail="Invalid or expired authentication token",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
+    cached = _VERIFIED_TOKEN_CLAIMS.get()
+    if cached is not None and cached[0] == token:
+        decoded: Any = cached[1]
+    else:
+        try:
+            ensure_firebase()
+        except Exception as exc:
+            logger.error(
+                "Firebase Admin could not start, so tokens cannot be checked",
+                extra={
+                    "event": "auth_firebase_unavailable",
+                    "errorType": type(exc).__name__,
+                },
+            )
+            raise HTTPException(
+                status_code=503, detail="Authentication is temporarily unavailable"
+            )
+        try:
+            decoded = firebase_auth.verify_id_token(token)
+        except HTTPException:
+            raise
+        except Exception as exc:
+            _log_security_warning(
+                "Firebase ID token verification failed",
+                event="auth_token_verification_failed",
+                status=401,
+                reason="invalid_token",
+                extra={"errorType": type(exc).__name__},
+            )
+            raise HTTPException(
+                status_code=401,
+                detail="Invalid or expired authentication token",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
 
     uid = decoded.get("uid") if isinstance(decoded, dict) else None
     try:
-        return validate_uid(uid or "")
+        validated_uid = validate_uid(uid or "")
     except ValueError:
         _log_security_warning(
             "Authentication rejected: invalid token subject",
@@ -144,11 +184,39 @@ def require_authenticated_uid(
             headers={"WWW-Authenticate": "Bearer"},
         )
 
+    firebase_claim = decoded.get("firebase") if isinstance(decoded, dict) else None
+    sign_in_provider = (
+        firebase_claim.get("sign_in_provider")
+        if isinstance(firebase_claim, dict)
+        else None
+    )
+    if sign_in_provider == "anonymous":
+        _log_security_warning(
+            "Authentication rejected: anonymous Firebase tokens are not permitted",
+            event="auth_anonymous_forbidden",
+            status=403,
+            reason="anonymous_token_forbidden",
+            uid=validated_uid,
+        )
+        raise HTTPException(
+            status_code=403,
+            detail="Forbidden: anonymous accounts are not permitted",
+        )
 
-def authorize_household_access(household_id: Optional[str], uid: str) -> Optional[str]:
-    """Validate householdId format and verify caller membership before Firestore access."""
+    return validated_uid
+
+
+def authorize_household_access(household_id: Optional[str], uid: str) -> str:
+    """Require householdId, validate format, and verify caller membership."""
     if household_id is None:
-        return None
+        _log_security_warning(
+            "Household access denied: missing householdId",
+            event="auth_household_missing",
+            status=400,
+            reason="missing_household_id",
+            uid=uid,
+        )
+        raise HTTPException(status_code=400, detail="Missing householdId")
     try:
         validated = validate_household_id(household_id)
     except ValueError:

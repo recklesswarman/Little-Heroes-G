@@ -90,10 +90,19 @@ from agents import parent_intelligence  # noqa: E402
 
 class TestParentReportContract(unittest.TestCase):
     def setUp(self):
+        agy_main.rate_limiter.reset()
         agy_main.app.dependency_overrides[agy_main.require_authenticated_uid] = lambda: (
             "test_uid"
         )
+        hh_patch = patch.object(
+            agy_main,
+            "authorize_household_access",
+            side_effect=lambda household_id, uid: household_id or "hh_test",
+        )
+        hh_patch.start()
+        self.addCleanup(hh_patch.stop)
         self.addCleanup(agy_main.app.dependency_overrides.clear)
+        self.addCleanup(agy_main.rate_limiter.reset)
         self.client = TestClient(agy_main.app, raise_server_exceptions=False)
 
     def test_parent_report_returns_503_on_llm_error(self):
