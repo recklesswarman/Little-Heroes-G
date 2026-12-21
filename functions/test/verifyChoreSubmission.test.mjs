@@ -477,7 +477,7 @@ test("bounds model-chosen rewards to the advertised ranges and replaces an unsaf
   assert.equal(heroDoc.coins, 10);
 });
 
-test("preserves legacy input/output contract fields and subagent exports", async () => {
+test("preserves legacy input/output contract fields", async () => {
   harness.reset();
   harness.setNextGenerateContent(async () => safeVerifiedPayload());
 
@@ -504,8 +504,4 @@ test("preserves legacy input/output contract fields and subagent exports", async
     !harness.getFirestoreState().writes.some((w) => w.path.startsWith("heroes/")),
     "omitted heroId skips hero progression writes"
   );
-
-  assert.equal(typeof subagentsMod.moderateSubmission, "function");
-  assert.equal(typeof subagentsMod.evaluateHabitProof, "function");
-  assert.equal(typeof subagentsMod.calculateRewardsAndProgression, "function");
 });

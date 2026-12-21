@@ -40,6 +40,7 @@ const LOCAL_ONLY_STATE_KEYS = new Set([
   'isPreviewMode',
   'previewSignUpPrompt',
   'householdSetupStep',
+  'pendingHouseholdHandoff',
   'activeView',
   'previousView',
   'selectedPetDetailId',
@@ -886,8 +887,12 @@ class FirestoreSyncService {
     const docRef = this._doc(db, "households", cleanCode);
 
     const state = store.getState();
+    const previousCode = usableHouseholdCode(state.household?.syncCode);
     state.household.syncCode = cleanCode;
     state.isDeviceRevoked = false;
+    if (previousCode !== cleanCode) {
+      state.pendingHouseholdHandoff = false;
+    }
     this.lastRejoinedTimestamp = Date.now();
     store.lastRejoinedTimestamp = Date.now();
 
