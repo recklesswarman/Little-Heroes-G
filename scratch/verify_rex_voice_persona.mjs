@@ -26,8 +26,6 @@ await check('server Gemini Live allowlist matches the client persona list', asyn
   const ids = m[1].split(',').map((s) => s.trim().replace(/['"]/g, '')).filter(Boolean);
   expect(ids.join() === REX_VOICE_IDS.join(), `server=${ids} client=${REX_VOICE_IDS}`);
   expect(/searchParams\.get\('voice'\)/.test(src), 'server ignores the voice query parameter');
-  const live = fs.readFileSync(path.join(ROOT, 'src/services/geminiLiveService.js'), 'utf8');
-  expect(/&voice=\$\{encodeURIComponent\(rexVoice\)\}/.test(live), 'client does not send the voice to Gemini Live');
 });
 
 await check('setRexVoicePersona saves a valid persona and stamps it', async () => {

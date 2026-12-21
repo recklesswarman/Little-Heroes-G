@@ -386,7 +386,7 @@ await check('in-browser engine and Express server handler accept extended daytim
       body: { heroName: 'Liam', petName: 'Rex', realmId: 'space', moralId: 'brave_dark' },
       headers: {},
       socket: { remoteAddress: '127.0.0.1' }
-    }, res);
+    }, res, { verifyMember: async () => ({ ok: true, uid: 'daytime-story-uid', householdCode: 'TEST1234' }) });
     assert.strictEqual(res.statusCode, 200);
     assert.strictEqual(res.body.success, true);
     assert.strictEqual(res.body.chapters.length, 4, 'legacy request generates 4 chapters cleanly');

@@ -79,15 +79,17 @@ await test('the server route answers { verdict: null } with no key, is rate limi
   const savedKey = { a: process.env.GEMINI_API_KEY, b: process.env.VITE_GEMINI_API_KEY };
   delete process.env.GEMINI_API_KEY; delete process.env.VITE_GEMINI_API_KEY;
   try {
+    const authOpts = { verifyMember: async () => ({ ok: true, uid: 'pose-check-uid-1', householdCode: 'TEST1234' }) };
     const res = mkRes();
-    await handlePictureCheckRequest({ body: { image: img('p') }, ip: '203.0.113.9', socket: {}, headers: {} }, res);
+    await handlePictureCheckRequest({ body: { image: img('p') }, ip: '203.0.113.9', socket: {}, headers: {} }, res, authOpts);
     assert.deepEqual(res.body, { verdict: null, reason: 'no-key' });
     const res2 = mkRes();
-    await handlePictureCheckRequest({ body: null, ip: '203.0.113.9', socket: {}, headers: {} }, res2);
+    await handlePictureCheckRequest({ body: null, ip: '203.0.113.9', socket: {}, headers: {} }, res2, authOpts);
     assert.deepEqual(res2.body, { verdict: null, reason: 'no-key' }, 'no body');
+    const rateAuthOpts = { verifyMember: async () => ({ ok: true, uid: 'pose-check-uid-rate', householdCode: 'TEST1234' }) };
     let limited = null;
-    for (let i = 0; i < 100 && !limited; i++) { const r = mkRes(); await handlePictureCheckRequest({ body: {}, ip: '203.0.113.77', socket: {}, headers: {} }, r); if (r.code === 429) limited = r; }
-    assert.ok(limited, 'more than 90 requests a minute from one address are refused');
+    for (let i = 0; i < 100 && !limited; i++) { const r = mkRes(); await handlePictureCheckRequest({ body: {}, ip: '203.0.113.77', socket: {}, headers: {} }, r, rateAuthOpts); if (r.code === 429) limited = r; }
+    assert.ok(limited, 'more than 90 requests a minute from one member are refused');
     assert.equal(limited.body.verdict, null);
   } finally {
     if (savedKey.a !== undefined) process.env.GEMINI_API_KEY = savedKey.a;
@@ -122,7 +124,7 @@ await test('the browser asks the server and fails open on every kind of trouble'
   assert.equal(await checkPicturePose(img('p'), { ...opts, fetchImpl: async () => reply({ standingFacingViewer: 'yes' }) }), null, 'a malformed verdict');
   assert.equal(await checkPicturePose('https://x/y.png', { ...opts, fetchImpl: ok }), null, 'not a data picture');
   const t0 = Date.now();
-  assert.equal(await checkPicturePose(img('p'), { ...opts, timeoutMs: 50, fetchImpl: (u, init) => new Promise((resolve, reject) => init.signal.addEventListener('abort', () => reject(new Error('aborted')))) }), null, 'slow answer');
+  assert.equal(await checkPicturePose(img('p'), { ...opts, timeoutMs: 50, fetchImpl: (u, init) => new Promise((resolve, reject) => { const keepAlive = setInterval(() => {}, 50); init.signal.addEventListener('abort', () => { clearInterval(keepAlive); reject(new Error('aborted')); }, { once: true }); }) }), null, 'slow answer');
   assert.ok(Date.now() - t0 < 1500);
 });
 

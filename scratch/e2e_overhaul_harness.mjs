@@ -456,7 +456,6 @@ resetMediaDevices();
 export const storeMod = await import('../src/state/store.js');
 export const battleViewMod = await import('../src/views/BattleView.js');
 export const battle3DMod = await import('../src/services/hanaBattle3DService.js');
-export const rexMod = await import('../src/services/rexCompanionEngine.js');
 export const voiceMod = await import('../src/services/voiceService.js');
 export const sfxMod = await import('../src/audio/sfx.js');
 export const voicePromptsMod = await import('../src/utils/voicePrompts.js');
@@ -472,7 +471,6 @@ export const syncMod = await import('../src/services/firestoreSyncService.js');
 
 export const { store } = storeMod;
 export const { hanaBattle3DService } = battle3DMod;
-export const { rexEngine } = rexMod;
 
 export async function importAssetUrlModule() {
   const absPath = path.join(REPO_ROOT, 'src', 'utils', 'assetUrl.js');

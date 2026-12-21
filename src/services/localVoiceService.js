@@ -24,15 +24,9 @@ function apiUrl(path) {
 
 // The timeout also covers reading the body (`read`), so a stalled response can't hang.
 async function fetchWithTimeout(url, init = {}, timeoutMs = 20000, read = null) {
-  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-  const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
-  try {
-    const res = await tracedFetch(url, controller ? { ...init, signal: controller.signal } : init);
-    if (!read) return res;
-    return { res, data: res.ok ? await read(res) : null };
-  } finally {
-    if (timer) clearTimeout(timer);
-  }
+  const res = await tracedFetch(url, { ...init, signal: AbortSignal.timeout(timeoutMs) });
+  if (!read) return res;
+  return { res, data: res.ok ? await read(res) : null };
 }
 
 /** Which local services the Pi currently offers. Cached for a minute. */

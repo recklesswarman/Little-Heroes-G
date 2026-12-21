@@ -18,16 +18,23 @@ export function getSocketIp(req) {
   return req?.socket?.remoteAddress || req?.ip || 'unknown';
 }
 
-export function getVerifiedRateLimitKey(prefix, { uid = '', req = null } = {}) {
+export function getVerifiedRateLimitKey(prefix, { uid = '', req = null, env = process.env } = {}) {
   const cleanUid = String(uid || '').trim();
-  const identity = cleanUid ? `uid:${cleanUid}` : `ip:${getSocketIp(req)}`;
+  const identity = cleanUid ? `uid:${cleanUid}` : `ip:${getRequestIp(req, env)}`;
   return `${prefix}:${identity}`;
 }
 
-export function getRequestIp(req) {
-  const forwarded = req?.headers?.['x-forwarded-for'];
-  if (typeof forwarded === 'string' && forwarded.trim()) {
-    return forwarded.split(',')[0].trim();
+export function getRequestIp(req, env = process.env) {
+  const trustProxy = String(env?.TRUST_PROXY || '').trim().toLowerCase();
+  if (trustProxy === '1' || trustProxy === 'true') {
+    const forwarded = req?.headers?.['x-forwarded-for'];
+    if (typeof forwarded === 'string' && forwarded.trim()) {
+      const hops = forwarded.split(',').map((part) => part.trim()).filter(Boolean);
+      if (hops.length > 0) {
+        // Rightmost hop is appended by the trusted reverse proxy; never trust the spoofable leftmost entry.
+        return hops[hops.length - 1];
+      }
+    }
   }
   return getSocketIp(req);
 }

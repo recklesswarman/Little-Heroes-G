@@ -253,6 +253,24 @@ await test('Cloudflare Worker dispatchWorkerQuotaAlert routes strictly to NTFY_O
   assert.equal(calls3.length, 1);
   assert.equal(calls3[0].url, 'https://app.example.com/api/notify');
   assert.equal(JSON.parse(calls3[0].init.body).kind, 'ai_quota_warning');
+  assert.equal(calls3[0].init.headers.Authorization, undefined, 'no Authorization header without ALERT_API_TOKEN');
+
+  // 4. Sends ALERT_API_TOKEN as a Bearer token, and falls back to direct ntfy ops when /api/notify rejects it
+  const calls4 = [];
+  const ok4 = await dispatchWorkerQuotaAlert(
+    {
+      ALERT_API_URL: 'https://app.example.com/api/notify',
+      ALERT_API_TOKEN: 'ops-ingest-token-0123456789',
+      NTFY_URL: 'https://ntfy.example.ts.net',
+      NTFY_OPS_TOPIC: 'worker-ops'
+    },
+    usage,
+    { fetchImpl: async (url, init) => { calls4.push({ url, init }); return url.includes('/api/notify') ? { ok: false, status: 401 } : { ok: true, status: 200 }; } }
+  );
+  assert.equal(ok4, true);
+  assert.equal(calls4.length, 2);
+  assert.equal(calls4[0].init.headers.Authorization, 'Bearer ops-ingest-token-0123456789');
+  assert.equal(calls4[1].url, 'https://ntfy.example.ts.net/worker-ops');
 });
 
 await test('handleNotifyRequest requires auth and enforces closed whitelist', async () => {

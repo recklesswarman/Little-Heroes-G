@@ -9,6 +9,9 @@
 //   NTFY_OPS_TOPIC  operator alerts topic   (default little-heroes-ops; never falls back to NTFY_TOPIC)
 //   NTFY_OPS_TOKEN  optional access token for the ops topic (falls back to NTFY_TOKEN if unset)
 //   NTFY_ENABLED    set to "false" to turn alerts off
+//   NTFY_OPS_INGEST_TOKEN  optional server-to-server Bearer token (>=16 chars) that may publish
+//                   ops kinds only (e.g. the Cloudflare Worker's ALERT_API_URL quota alert).
+// Every other caller needs a Firebase ID token for a verified household member.
 import { timingSafeEqual } from 'node:crypto';
 import { isRateLimited, getVerifiedRateLimitKey } from './requestRateLimit.js';
 import { getMemberCheckAdminAuth, getMemberCheckAdminDb } from './adminFirestore.js';
@@ -191,14 +194,6 @@ function hasValidOpsIngestToken(token, env = process.env) {
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
-function isConfiguredOperatorUid(uid, env = process.env) {
-  const cleanUid = String(uid || '').trim();
-  if (!cleanUid) return false;
-  const raw = String(env?.NTFY_OPS_OPERATOR_UIDS || '').trim();
-  if (!raw) return false;
-  return raw.split(',').map((entry) => entry.trim()).filter(Boolean).includes(cleanUid);
-}
-
 export function createNotifyHandler({
   env = process.env,
   send = sendNtfy,
@@ -222,7 +217,7 @@ export function createNotifyHandler({
         return res.status(401).json({ ok: false, error: 'Authentication required' });
       }
       if (hasValidOpsIngestToken(token, env)) {
-        authResult = { ok: true, uid: 'operator:ingest', isOperator: true, opsOnly: true };
+        authResult = { ok: true, uid: 'operator:ingest', opsOnly: true };
       } else {
         authResult = await verifyHouseholdMemberRequest(req, extractHouseholdCode(req), {
           env,
@@ -246,12 +241,11 @@ export function createNotifyHandler({
       return res.status(400).json({ ok: false, error: 'Unknown notification kind.' });
     }
 
+    // Ops kinds stay open to verified household members: devices raise the whitelisted
+    // firestore_quota_cooldown / firestore_size_warning / firebase_storage_fallback alerts
+    // (sendThrottledOpsAlert), the message text is built server-side, and sendNtfy
+    // deduplicates ops alerts per kind. The server-side ingest token is ops-only.
     const isOps = isOpsNtfyEvent(body.kind);
-    const isOperator = Boolean(authResult.isOperator || isConfiguredOperatorUid(authResult.uid, env));
-    if (isOps && !isOperator) {
-      logMemberAuthRejection(req, 403, 'ops_kind_forbidden', 'ntfy_auth');
-      return res.status(403).json({ ok: false, error: 'Operational alerts are restricted to authorized operators.' });
-    }
     if (authResult.opsOnly && !isOps) {
       logMemberAuthRejection(req, 403, 'ops_token_family_kind_forbidden', 'ntfy_auth');
       return res.status(403).json({ ok: false, error: 'Operator ingest token may only publish operational alerts.' });

@@ -406,7 +406,8 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
 
   // Auto-heal active household devices if valid household signals exist locally AND not revoked
   const isExistingHouseholdDevice = !isRevoked && isExistingActiveHousehold(state);
-  const isInOnboardingFlow = isActiveOnboardingStep(state.householdSetupStep);
+  const isPendingHandoff = Boolean(state.isHouseholdConfigured) && (state.pendingHouseholdHandoff === true || state.householdSetupStep === 'handoff');
+  const isInOnboardingFlow = isActiveOnboardingStep(state.householdSetupStep) || isPendingHandoff;
 
   if ((!state.isAuthenticated || !state.isHouseholdConfigured) && isExistingHouseholdDevice && !isInOnboardingFlow) {
     state.isAuthenticated = true;
@@ -418,6 +419,7 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
   } else if (isRevoked) {
     state.isAuthenticated = false;
     state.isHouseholdConfigured = false;
+    state.pendingHouseholdHandoff = false;
     state.householdSetupStep = 'auth';
     state.isDeviceRevoked = true;
     if (state.household) {
@@ -474,8 +476,8 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
     return;
   }
 
-  if (((!state.isAuthenticated || !state.isHouseholdConfigured) && !isDirectPreview) || state.householdSetupStep === 'handoff') {
-    const onboardingStep = state.householdSetupStep === 'handoff'
+  if (((!state.isAuthenticated || !state.isHouseholdConfigured) && !isDirectPreview) || isPendingHandoff) {
+    const onboardingStep = isPendingHandoff
       ? 'handoff'
       : (((!state.isAuthenticated || !state.isHouseholdConfigured) && state.householdSetupStep === 'ready')
         ? 'auth'
@@ -1063,18 +1065,6 @@ setFallbackEscapeHandler(() => {
   if (store.getState().liveRex?.isOpen) {
     store.toggleLiveRexModal(false);
     stopRex();
-    // Only load/stop Live Rex audio engines if the Live Rex widget was active
-    Promise.all([
-      import('./services/geminiLiveService.js'),
-      import('./services/rexCompanionEngine.js')
-    ]).then(([{ geminiLiveService }, { rexEngine }]) => {
-      if (geminiLiveService.isActive) {
-        geminiLiveService.disconnect();
-      }
-      rexEngine.stop();
-    }).catch((err) => {
-      reportError(err, { service: 'main', op: 'visibilityStopLiveSession' });
-    });
   }
 });
 initModalDialogA11y();

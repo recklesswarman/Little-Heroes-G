@@ -294,7 +294,9 @@ await test('prewarmHypeLines deduplicates, skips ready clips, caps at 18 per cal
     hypeAudio._resetHypeAudio();
     releaseFirst();
     await hypeAudio._waitForPrewarmForTest();
+    await new Promise((r) => setTimeout(r, 10));
     assert.equal(resetCalls, 1, '_resetHypeAudio cleared pending queued lines so Line B/C were never requested');
+    assert.equal(hypeAudio.readyHypeAudio('Line A'), null, 'in-flight request resolving after _resetHypeAudio must not poison the post-reset cache');
   } finally {
     globalThis.fetch = origFetch;
     hypeAudio._resetHypeAudio();

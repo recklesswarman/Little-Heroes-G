@@ -220,7 +220,7 @@ await test('POST /api/notify rejects unauthenticated, invalid token, non-member,
   });
 });
 
-await test('POST /api/notify allows verified household members for family events and restricts ops events to authorized operators', async () => {
+await test('POST /api/notify allows verified household members for family and whitelisted ops events; the ingest token is ops-only', async () => {
   const OPS_TOKEN = 'ops-ingest-secret-token-123456';
   const { app, ntfyCalls } = buildTestHarness({
     db: baseDb,
@@ -241,8 +241,9 @@ await test('POST /api/notify allows verified household members for family events
     assert.equal(famRes.status, 200);
     assert.equal(ntfyCalls.length, 1);
 
-    // Standard household member -> ops alert rejected (403)
-    const opsBlocked = await fetch(`${baseUrl}/api/notify`, {
+    // Verified household member (including anonymous kid devices) -> whitelisted ops alert allowed
+    // (devices raise firestore_quota_cooldown etc. via sendThrottledOpsAlert; text is server-built)
+    const opsMember = await fetch(`${baseUrl}/api/notify`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -251,8 +252,8 @@ await test('POST /api/notify allows verified household members for family events
       },
       body: JSON.stringify({ kind: 'ai_quota_warning', kidName: 'Worker', title: '90/100' })
     });
-    assert.equal(opsBlocked.status, 403);
-    assert.equal(ntfyCalls.length, 1);
+    assert.equal(opsMember.status, 200);
+    assert.equal(ntfyCalls.length, 2);
 
     // Operator custom claim -> ops alert allowed (200)
     const opsClaimRes = await fetch(`${baseUrl}/api/notify`, {
@@ -265,7 +266,7 @@ await test('POST /api/notify allows verified household members for family events
       body: JSON.stringify({ kind: 'firestore_quota_warning', kidName: 'Sync', title: '80%' })
     });
     assert.equal(opsClaimRes.status, 200);
-    assert.equal(ntfyCalls.length, 2);
+    assert.equal(ntfyCalls.length, 3);
 
     // Server-side operator ingest token -> ops alert allowed (200), family alert blocked (403)
     const opsTokRes = await fetch(`${baseUrl}/api/notify`, {
@@ -277,7 +278,7 @@ await test('POST /api/notify allows verified household members for family events
       body: JSON.stringify({ kind: 'ai_quota_warning', kidName: 'Worker', title: '90/100' })
     });
     assert.equal(opsTokRes.status, 200);
-    assert.equal(ntfyCalls.length, 3);
+    assert.equal(ntfyCalls.length, 4);
 
     const opsTokFamBlocked = await fetch(`${baseUrl}/api/notify`, {
       method: 'POST',
@@ -288,7 +289,7 @@ await test('POST /api/notify allows verified household members for family events
       body: JSON.stringify({ kind: 'task_submitted', kidName: 'Mia', title: 'Bed' })
     });
     assert.equal(opsTokFamBlocked.status, 403);
-    assert.equal(ntfyCalls.length, 3);
+    assert.equal(ntfyCalls.length, 4);
   });
 });
 
