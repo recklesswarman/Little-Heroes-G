@@ -123,6 +123,19 @@ await check('getUpgradeRequestIp ignores X-Forwarded-For at 0 hops and uses righ
   assert.equal(getUpgradeRequestIp(upgradeReq, { trustProxyHops: 1 }), '203.0.113.10');
   assert.equal(getUpgradeRequestIp(upgradeReq, { trustProxyHops: 2 }), '198.51.100.2');
   assert.equal(getUpgradeRequestIp({ headers: {}, socket: { remoteAddress: '10.1.2.3' } }, { trustProxyHops: 1 }), '10.1.2.3');
+  // App Hosting: Google's load balancer appends "<client-ip>,<load-balancer-ip>", so 2 hops
+  // pick the real client and ignore anything the client put in front of it.
+  const appHostingReq = {
+    headers: { 'x-forwarded-for': '198.51.100.77, 203.0.113.10, 34.120.0.1' },
+    socket: { remoteAddress: '169.254.1.1' }
+  };
+  assert.equal(getUpgradeRequestIp(appHostingReq, { trustProxyHops: 2 }), '203.0.113.10');
+});
+
+await check('apphosting.yaml trusts exactly the 2 Google load balancer hops in front of App Hosting', () => {
+  const yaml = fs.readFileSync(path.join(ROOT, 'apphosting.yaml'), 'utf8');
+  assert.match(yaml, /variable: TRUST_PROXY_HOPS\s+value: "2"/);
+  assert.equal(resolveTrustProxyHops({ K_SERVICE: 'littleheroes-g1', TRUST_PROXY_HOPS: '2' }), 2);
 });
 
 await check('rateLimitHits sweeps expired entries and enforces hard max key cap under high-cardinality traffic', () => {
