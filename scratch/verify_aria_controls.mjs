@@ -488,11 +488,13 @@ check('ParentStudioView migrates all 14 selector and toggle groups to renderTogg
     globalThis.window.SpeechRecognition = function MockSpeechRecognition() {};
   }
   try {
-    // 1. Gear category: category pills, quick sparks, voice mic, viewport modes, pet buttons, 3D assets, sockets, lighting, dye
+    // 1. Gear category: workflow tabs, category pills, quick sparks, voice mic, viewport modes, pet buttons, 3D assets, wear slots, lighting, dye
     setStudioCategoryForTest('gear');
     const gearHtml = renderParentStudioContent();
+    assert.match(gearHtml, /role="group" aria-label="Studio workflow"/);
+    assert.equal((gearHtml.match(/class="studio-workflow-tab[^"]*"[^>]*aria-pressed="(true|false)"/g) || []).length, 3);
     assert.match(gearHtml, /role="group" aria-label="Reward category"/);
-    assert.equal((gearHtml.match(/class="studio-category-pill[^"]*"[^>]*aria-pressed="(true|false)"/g) || []).length, 8);
+    assert.equal((gearHtml.match(/class="studio-category-pill[^"]*"[^>]*aria-pressed="(true|false)"/g) || []).length, 5);
     assert.match(gearHtml, /data-category="gear" aria-pressed="true"/);
 
     assert.match(gearHtml, /role="group" aria-label="Quick Sparks presets"/);
@@ -503,16 +505,15 @@ check('ParentStudioView migrates all 14 selector and toggle groups to renderTogg
     assert.match(gearHtml, /role="group" aria-label="Studio viewport mode"/);
     assert.match(gearHtml, /id="studio-mode-canvas-btn"[^>]*aria-pressed="(true|false)"/);
     assert.match(gearHtml, /id="studio-mode-concept-btn"[^>]*aria-pressed="false"/);
-    assert.match(gearHtml, /id="studio-mode-modelviewer-btn"[^>]*aria-pressed="(true|false)"/);
 
     assert.match(gearHtml, /role="group" aria-label="Preview companion pet"/);
     const petBtns = gearHtml.match(/class="studio-pet-btn[^"]*" aria-label="Preview on [^"]+"[^>]*aria-pressed="(true|false)"><span aria-hidden="true">/g) || [];
     assert.equal(petBtns.length, 5, `Expected 5 named pet preview toggle buttons with aria-hidden emojis, got ${petBtns.length}`);
 
-    assert.match(gearHtml, /role="group" aria-label="Curated 3D asset models"/);
+    assert.match(gearHtml, /role="group" aria-label="Ready-Made 3D Models"/);
     assert.ok((gearHtml.match(/class="studio-3d-asset-card[^"]*"[^>]*aria-pressed="(true|false)"/g) || []).length >= 1);
 
-    assert.match(gearHtml, /role="group" aria-label="Target gear socket"/);
+    assert.match(gearHtml, /role="group" aria-label="Wear slot"/);
     assert.equal((gearHtml.match(/class="studio-socket-btn[^"]*"[^>]*aria-pressed="(true|false)"/g) || []).length, 4);
 
     // 2. Furniture category: room zones
@@ -533,10 +534,10 @@ check('ParentStudioView migrates all 14 selector and toggle groups to renderTogg
     assert.match(foodHtml, /role="group" aria-label="Snack flavor theme"/);
     assert.equal((foodHtml.match(/class="studio-food-theme-btn[^"]*"[^>]*aria-pressed="(true|false)"/g) || []).length, 4);
 
-    // 5. Pet category: companion archetypes
+    // 5. Pet category: pet styles
     setStudioCategoryForTest('pet');
     const petHtml = renderParentStudioContent();
-    assert.match(petHtml, /role="group" aria-label="Companion archetype"/);
+    assert.match(petHtml, /role="group" aria-label="Pet style"/);
     assert.equal((petHtml.match(/class="studio-pet-arch-btn[^"]*"[^>]*aria-pressed="(true|false)"/g) || []).length, 6);
 
     // 6. Boss category: habit domain, dental timer, dental attack
@@ -549,12 +550,12 @@ check('ParentStudioView migrates all 14 selector and toggle groups to renderTogg
     assert.match(bossHtml, /role="group" aria-label="Boss dental attack type"/);
     assert.equal((bossHtml.match(/class="studio-boss-attack-btn[^"]*"[^>]*aria-pressed="(true|false)"/g) || []).length, 2);
 
-    // 7. World Stash category: world mode and landmark archetypes
+    // 7. World Stash category: world mode and landmark styles
     setStudioCategoryForTest('world_stash');
     const worldHtml = renderParentStudioContent();
     assert.match(worldHtml, /role="group" aria-label="3D island configuration mode"/);
     assert.equal((worldHtml.match(/class="studio-world-mode-btn[^"]*"[^>]*aria-pressed="(true|false)"/g) || []).length, 2);
-    assert.match(worldHtml, /role="group" aria-label="3D landmark archetype"/);
+    assert.match(worldHtml, /role="group" aria-label="Landmark style"/);
     assert.ok((worldHtml.match(/class="studio-landmark-arch-btn[^"]*"[^>]*aria-pressed="(true|false)"/g) || []).length >= 4);
   } finally {
     setStudioCategoryForTest('gear');

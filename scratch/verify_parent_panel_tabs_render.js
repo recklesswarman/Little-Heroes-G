@@ -57,7 +57,7 @@ setActiveSettingsSection('security');
 // Studio tab
 setActiveAdminTab('studio');
 html = renderParentPortalView();
-for (const id of ['studio-mode-modelviewer-btn', 'studio-test-as-child-btn']) {
+for (const id of ['studio-mode-canvas-btn', 'studio-test-as-child-btn']) {
   const i = html.indexOf(`id="${id}"`);
   const tag = html.slice(i, html.indexOf('>', i));
   assert(i > 0 && !/disabled/.test(tag) && !/Coming soon/.test(tag), `${id} is enabled`);
