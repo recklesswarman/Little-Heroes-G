@@ -207,16 +207,17 @@ await check('geminiService isRateLimited emits structured 429 JSON log for route
 });
 
 await check('geminiService handleChatRequest logs structured 429 when chat rate limit is exceeded', async () => {
-  const ip = '198.51.100.201';
-  // Exhaust 30 hits for chat:<ip>
+  const uid = 'rate-limit-chat-uid';
+  // Exhaust 30 hits for chat:<uid>
   for (let i = 0; i < 30; i++) {
-    isRateLimited(`chat:${ip}`, 30, 60_000);
+    isRateLimited(`chat:${uid}`, 30, 60_000);
   }
   const res = makeMockRes();
   const logs = await captureStderr(async () => {
     await handleChatRequest(
-      { ip, headers: {}, body: { message: 'hello' } },
-      res
+      { headers: {}, body: { message: 'hello' } },
+      res,
+      { verifyMember: async () => ({ ok: true, uid, householdCode: 'TEST1234' }) }
     );
   });
   assert.equal(res.statusCode, 429);
@@ -228,9 +229,9 @@ await check('geminiService handleChatRequest logs structured 429 when chat rate 
 });
 
 await check('geminiService handleGeminiLiveUpgrade logs structured 429 on rate-limited upgrade', async () => {
-  const ip = '198.51.100.202';
+  const uid = 'rate-limit-live-uid';
   for (let i = 0; i < 10; i++) {
-    isRateLimited(`live:${ip}`, 10, 60_000);
+    isRateLimited(`live:${uid}`, 10, 60_000);
   }
 
   let written = '';
@@ -244,7 +245,8 @@ await check('geminiService handleGeminiLiveUpgrade logs structured 429 on rate-l
     await handleGeminiLiveUpgrade(
       { url: '/api/gemini/live?pet=rex', headers: { host: 'localhost:3000' }, socket: { remoteAddress: ip } },
       fakeSocket,
-      Buffer.alloc(0)
+      Buffer.alloc(0),
+      { verifyMember: async () => ({ ok: true, uid, householdCode: 'TEST1234' }) }
     );
   });
   assert.ok(written.startsWith('HTTP/1.1 429 Too Many Requests'));

@@ -46,22 +46,22 @@ export function createKokoroAudioClient({ voice = '', pollMs = 10000, pollForMs 
     if (known && known.status !== 'rendering') return Promise.resolve(known);
     if (pollers.has(key)) return pollers.get(key);
     const started = now();
-    const authOpts = { authImpl, householdCode };
     const gen = generation;
+    const authOpts = { authImpl, householdCode };
     const job = (async () => {
       try {
         for (;;) {
           let out;
           try { out = await ask(text, effectiveVoice, fetchImpl, authOpts); } catch { out = { status: 'off' }; }
-          if (gen !== generation) return { status: 'off' };
+          if (gen !== generation) return out;
           if (out.status === 'rate_limited') return out;
           entries.set(key, out);
           if (out.status !== 'rendering' || now() - started > maxMs) return out;
           await new Promise((resolve) => setTimeout(resolve, stepMs));
-          if (gen !== generation) return { status: 'off' };
+          if (gen !== generation) return out;
         }
       } finally {
-        if (gen === generation && pollers.get(key) === job) {
+        if (gen === generation) {
           pollers.delete(key);
         }
       }

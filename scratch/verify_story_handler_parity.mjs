@@ -175,10 +175,17 @@ let callFnPictureCheck;
 
 if (existsSync(compiledVoiceApiPath)) {
   const require = createRequire(import.meta.url);
-  const { voiceApiApp } = require(compiledVoiceApiPath);
+  const { createVoiceApiApp } = require(compiledVoiceApiPath);
+  const voiceApiApp = createVoiceApiApp({
+    env: { ...process.env, TRUST_PROXY_HOPS: '1' },
+    verifyMember: async (req) => ({
+      ok: true,
+      uid: `fn-user-${req.headers['x-forwarded-for'] || 'default'}`,
+      householdCode: 'TEST-1234'
+    })
+  });
   loadedVoiceApiApp = voiceApiApp;
   prevFnTrustProxy = voiceApiApp.get('trust proxy');
-  voiceApiApp.set('trust proxy', 1);
   fnServer = await listenApp(voiceApiApp);
   callFnBedtime = async (body, ip) => {
     const r = await fetch(`${fnServer.baseUrl}/api/gemini/bedtime-story`, {
@@ -203,13 +210,17 @@ if (existsSync(compiledVoiceApiPath)) {
   callFnBedtime = async (body, ip) => {
     const req = { body, ip, headers: {}, socket: { remoteAddress: ip } };
     const res = mockRes();
-    await fnBedtime(req, res);
+    await fnBedtime(req, res, {
+      verifyMember: async () => ({ ok: true, uid: `fn-user-${ip}`, householdCode: 'TEST-1234' })
+    });
     return { status: res.statusCode, body: res.body };
   };
   callFnPictureCheck = async (body, ip) => {
     const req = { body, ip, headers: {}, socket: { remoteAddress: ip } };
     const res = mockRes();
-    await fnPic(req, res);
+    await fnPic(req, res, {
+      verifyMember: async () => ({ ok: true, uid: `fn-user-${ip}`, householdCode: 'TEST-1234' })
+    });
     return { status: res.statusCode, body: res.body };
   };
 }
@@ -217,14 +228,18 @@ if (existsSync(compiledVoiceApiPath)) {
 async function callExpressBedtime(body, ip) {
   const req = { body, ip, headers: {}, socket: { remoteAddress: ip } };
   const res = mockRes();
-  await handleBedtimeStoryRequest(req, res);
+  await handleBedtimeStoryRequest(req, res, {
+    verifyMember: async () => ({ ok: true, uid: `exp-user-${ip}`, householdCode: 'TEST-1234' })
+  });
   return { status: res.statusCode, body: res.body };
 }
 
 async function callExpressPictureCheck(body, ip) {
   const req = { body, ip, headers: {}, socket: { remoteAddress: ip } };
   const res = mockRes();
-  await handlePictureCheckRequest(req, res);
+  await handlePictureCheckRequest(req, res, {
+    verifyMember: async () => ({ ok: true, uid: `exp-user-${ip}`, householdCode: 'TEST-1234' })
+  });
   return { status: res.statusCode, body: res.body };
 }
 

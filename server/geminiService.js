@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { logGeminiUsage, startGeminiTimer } from '../shared/storyEngine/geminiUsage.js';
 import {
   offlineBedtimeResponse,
@@ -13,9 +13,208 @@ import {
 } from '../shared/petPersonas.js';
 import { logger, ignoreExpectedError } from './logger.js';
 import { isRateLimited, getRequestIp, getUpgradeRequestIp } from './requestRateLimit.js';
+import { getAllowedOrigins } from './corsPolicy.js';
+import { extractHouseholdCode, verifyHouseholdMemberRequest } from './householdMemberAuth.js';
+import { getClientIp, logSecurityEvent, shouldLogSecurityEvent } from './securityLogger.js';
 import { sanitizeHeroContextPayload } from '../shared/heroContextSanitizer.js';
 
 export { PET_PERSONAS, PET_VOICE_MAP, isRateLimited, getRequestIp, getUpgradeRequestIp, offlineBedtimeResponse };
+
+export const LIVE_WS_SUBPROTOCOL = 'little-heroes-live';
+const LIVE_WS_TICKET_PREFIX = 'ticket.';
+const LIVE_TICKET_TTL_MS = 30_000;
+const LIVE_TICKET_MAX_ENTRIES = 1000;
+const liveTickets = new Map();
+
+function pruneExpiredLiveTickets(now = Date.now()) {
+  for (const [key, entry] of liveTickets) {
+    if (!entry || entry.expiresAt <= now) {
+      liveTickets.delete(key);
+    }
+  }
+}
+
+export function issueLiveTicket({ uid, householdCode, ttlMs = LIVE_TICKET_TTL_MS, now = Date.now() } = {}) {
+  const cleanUid = String(uid || '').trim();
+  const cleanCode = String(householdCode || '').trim();
+  if (!cleanUid || !cleanCode) return null;
+  pruneExpiredLiveTickets(now);
+  if (liveTickets.size >= LIVE_TICKET_MAX_ENTRIES) {
+    const oldestKey = liveTickets.keys().next().value;
+    if (oldestKey) liveTickets.delete(oldestKey);
+  }
+  const ticket = randomBytes(32).toString('base64url');
+  const expiresAt = now + Math.max(1000, Number(ttlMs) || LIVE_TICKET_TTL_MS);
+  liveTickets.set(ticket, { uid: cleanUid, householdCode: cleanCode, expiresAt });
+  return { ticket, expiresAt };
+}
+
+export function consumeLiveTicket(rawTicket, now = Date.now()) {
+  const ticket = String(rawTicket || '').trim();
+  if (!ticket || ticket.length < 16 || ticket.length > 128) return null;
+  const entry = liveTickets.get(ticket);
+  if (!entry) return null;
+  liveTickets.delete(ticket);
+  if (entry.expiresAt <= now) return null;
+  return { ok: true, uid: entry.uid, householdCode: entry.householdCode };
+}
+
+function extractLiveTicketFromRequest(request) {
+  const header = request?.headers?.['sec-websocket-protocol'];
+  if (typeof header !== 'string' || !header.trim()) return '';
+  for (const rawPart of header.split(',')) {
+    const part = rawPart.trim();
+    if (part.startsWith(LIVE_WS_TICKET_PREFIX) && part.length > LIVE_WS_TICKET_PREFIX.length) {
+      return part.slice(LIVE_WS_TICKET_PREFIX.length);
+    }
+  }
+  return '';
+}
+
+const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '[::1]']);
+
+function extractHostnameFromHostHeader(hostHeader) {
+  const raw = String(hostHeader || '').trim().toLowerCase();
+  if (!raw) return '';
+  if (raw.startsWith('[')) {
+    const end = raw.indexOf(']');
+    return end > 0 ? raw.slice(0, end + 1) : '';
+  }
+  return raw.split(':')[0];
+}
+
+export function isAllowedWebSocketOrigin(request, env = process.env) {
+  const origin = request?.headers?.origin;
+  if (origin === undefined || origin === null || origin === '') return true;
+  if (typeof origin !== 'string') return false;
+  const normalized = origin.trim().replace(/\/+$/, '');
+  if (!normalized) return false;
+  if (getAllowedOrigins(env).has(normalized)) return true;
+
+  let originUrl;
+  try {
+    originUrl = new URL(normalized);
+  } catch {
+    return false;
+  }
+  if (originUrl.protocol !== 'http:' && originUrl.protocol !== 'https:') return false;
+
+  const requestHost = String(request?.headers?.host || '').trim().toLowerCase();
+  if (requestHost && originUrl.host.toLowerCase() === requestHost) return true;
+
+  const requestHostname = extractHostnameFromHostHeader(requestHost);
+  const originHostname = originUrl.hostname.toLowerCase();
+  if (
+    requestHostname &&
+    LOOPBACK_HOSTS.has(requestHostname) &&
+    (LOOPBACK_HOSTS.has(originHostname) || LOOPBACK_HOSTS.has(`[${originHostname}]`))
+  ) {
+    return true;
+  }
+  return false;
+}
+
+async function verifyGeminiMember(req, options = {}) {
+  if (typeof options?.verifyMember === 'function') {
+    return options.verifyMember(req);
+  }
+  return verifyHouseholdMemberRequest(req, extractHouseholdCode(req), {
+    env: options?.env || process.env,
+    eventPrefix: 'gemini_auth',
+    serviceName: 'Gemini',
+    ...(options?.authOptions || {})
+  });
+}
+
+function writeWsRejection(socket, statusCode, statusText) {
+  try {
+    socket.write(`HTTP/1.1 ${statusCode} ${statusText}\r\nConnection: close\r\n\r\n`);
+  } catch (err) {
+    ignoreExpectedError('upgrade socket may already be closed before the rejection is written', err);
+  }
+  try {
+    socket.destroy();
+  } catch (err) {
+    ignoreExpectedError('upgrade socket may already be destroyed', err);
+  }
+}
+
+function logWsSecurityRejection(request, statusCode, reason) {
+  const ip = getClientIp(request);
+  if (!shouldLogSecurityEvent(`gemini_live|${reason}|${ip}`)) return;
+  logSecurityEvent({
+    event: 'gemini_live_rejected',
+    route: '/api/gemini/live',
+    method: request?.method || 'GET',
+    statusCode,
+    ip,
+    reason
+  });
+}
+
+async function authorizeLiveUpgrade(request, socket, options = {}) {
+  const env = options?.env || process.env;
+  if (!isAllowedWebSocketOrigin(request, env)) {
+    logWsSecurityRejection(request, 403, 'disallowed_origin');
+    writeWsRejection(socket, 403, 'Forbidden');
+    return null;
+  }
+
+  // Per-client cap before any token or ticket work, keyed by the trusted client IP
+  // (getUpgradeRequestIp honours only the configured proxy hops, never a spoofed
+  // leftmost X-Forwarded-For), so unauthenticated floods can't drive Admin SDK lookups.
+  const ip = getUpgradeRequestIp(request, { trustProxyHops: options?.trustProxyHops });
+  if (isRateLimited(`live-ip:${ip}`, 30, 60_000)) {
+    writeWsRejection(socket, 429, 'Too Many Requests');
+    return null;
+  }
+
+  let auth;
+  const ticket = extractLiveTicketFromRequest(request);
+  if (ticket) {
+    auth = consumeLiveTicket(ticket);
+    if (!auth) {
+      logWsSecurityRejection(request, 401, 'invalid_or_expired_ticket');
+      writeWsRejection(socket, 401, 'Unauthorized');
+      return null;
+    }
+  } else {
+    auth = await verifyGeminiMember(request, options);
+    if (!auth?.ok) {
+      const status = auth?.status || 401;
+      const text = status === 403 ? 'Forbidden' : (status === 503 ? 'Service Unavailable' : 'Unauthorized');
+      writeWsRejection(socket, status, text);
+      return null;
+    }
+  }
+
+  if (isRateLimited(`live:${auth.uid}`, 10, 60_000)) {
+    writeWsRejection(socket, 429, 'Too Many Requests');
+    return null;
+  }
+
+  return auth;
+}
+
+export async function handleLiveTicketRequest(req, res, options = {}) {
+  const auth = await verifyGeminiMember(req, options);
+  if (!auth?.ok) {
+    return res.status(auth?.status || 401).json({ error: auth?.error || 'Authentication required' });
+  }
+  if (isRateLimited(`live-ticket:${auth.uid}`, 20, 60_000)) {
+    return res.status(429).json({ error: 'Too many requests, please slow down.' });
+  }
+  const issued = issueLiveTicket({ uid: auth.uid, householdCode: auth.householdCode });
+  if (!issued) {
+    return res.status(500).json({ error: 'Could not issue live session ticket.' });
+  }
+  res.setHeader('Cache-Control', 'no-store');
+  return res.json({
+    ticket: issued.ticket,
+    expiresAt: issued.expiresAt,
+    protocol: LIVE_WS_SUBPROTOCOL
+  });
+}
 
 let WebSocketServer = null;
 let GoogleGenAI = null;
@@ -233,9 +432,13 @@ export function getGeminiClient(overrideKey = null) {
  * Handle HTTP POST /api/gemini/chat
  * Multi-turn Gemini chatbot with conversation history & pet champion persona
  */
-export async function handleChatRequest(req, res) {
+export async function handleChatRequest(req, res, options = {}) {
+  const auth = await verifyGeminiMember(req, options);
+  if (!auth?.ok) {
+    return res.status(auth?.status || 401).json({ error: auth?.error || 'Authentication required' });
+  }
   try {
-    if (isRateLimited(`chat:${getRequestIp(req)}`, 30, 60_000)) {
+    if (isRateLimited(`chat:${auth.uid}`, 30, 60_000)) {
       return res.status(429).json({ error: 'Too many requests, please slow down.' });
     }
 
@@ -473,7 +676,10 @@ function createLiveWss(WssCtor, options = {}) {
   const getClientFn = options.getGeminiClientFn || ensureGeminiClient;
   const connectFn = options.connectRexLiveFn || connectRexLive;
 
-  const wss = new WssCtor({ noServer: true });
+  const wss = new WssCtor({
+    noServer: true,
+    handleProtocols: (protocols) => (protocols.has(LIVE_WS_SUBPROTOCOL) ? LIVE_WS_SUBPROTOCOL : false)
+  });
   wss.on('connection', async (clientWs, request) => {
     const sessionId = randomUUID();
     const connectedAt = Date.now();
@@ -959,14 +1165,16 @@ function createLiveWss(WssCtor, options = {}) {
 }
 
 export async function handleGeminiLiveUpgrade(request, socket, head, options = {}) {
-  const url = new URL(request.url, `http://${request.headers.host || 'localhost'}`);
-  if (url.pathname !== '/api/gemini/live' && url.pathname !== '/live') return;
-  const ip = getUpgradeRequestIp(request, { trustProxyHops: options.trustProxyHops });
-  if (isRateLimited(`live:${ip}`, 10, 60_000)) {
-    socket.write('HTTP/1.1 429 Too Many Requests\r\n\r\n');
-    socket.destroy();
+  let url;
+  try {
+    url = new URL(request.url, `http://${request.headers.host || 'localhost'}`);
+  } catch {
+    writeWsRejection(socket, 400, 'Bad Request');
     return;
   }
+  if (url.pathname !== '/api/gemini/live' && url.pathname !== '/live') return;
+  const auth = await authorizeLiveUpgrade(request, socket, options);
+  if (!auth) return;
   const logTarget = options.logger || logger;
   const WssCtor = await loadWs({ logger: logTarget });
   if (!WssCtor) {
@@ -974,8 +1182,7 @@ export async function handleGeminiLiveUpgrade(request, socket, head, options = {
       event: 'ws_server_unavailable',
       error: 'WebSocketServer is null; Gemini Live WebSocket bridge cannot attach'
     }, logTarget);
-    socket.write('HTTP/1.1 503 Service Unavailable\r\n\r\n');
-    socket.destroy();
+    writeWsRejection(socket, 503, 'Service Unavailable');
     return;
   }
   if (!liveWss) {
@@ -1001,18 +1208,28 @@ export function attachGeminiLiveWebSocket(httpServer, options = {}) {
   const wss = createLiveWss(WsServerClass, options);
 
   httpServer.on('upgrade', (request, socket, head) => {
-    const url = new URL(request.url, `http://${request.headers.host || 'localhost'}`);
-    if (url.pathname === '/api/gemini/live' || url.pathname === '/live') {
-      const ip = getUpgradeRequestIp(request, { trustProxyHops: options.trustProxyHops });
-      if (isRateLimited(`live:${ip}`, 10, 60_000)) {
-        socket.write('HTTP/1.1 429 Too Many Requests\r\n\r\n');
-        socket.destroy();
-        return;
-      }
-      wss.handleUpgrade(request, socket, head, (ws) => {
-        wss.emit('connection', ws, request);
-      });
+    let url;
+    try {
+      url = new URL(request.url, `http://${request.headers.host || 'localhost'}`);
+    } catch {
+      writeWsRejection(socket, 400, 'Bad Request');
+      return;
     }
+    if (url.pathname !== '/api/gemini/live' && url.pathname !== '/live') return;
+    authorizeLiveUpgrade(request, socket, options)
+      .then((auth) => {
+        if (!auth) return;
+        wss.handleUpgrade(request, socket, head, (ws) => {
+          wss.emit('connection', ws, request);
+        });
+      })
+      .catch((err) => {
+        logWsLifecycle('error', {
+          event: 'ws_upgrade_auth_error',
+          error: sanitizeWsLogText(err?.message || err)
+        }, logTarget);
+        writeWsRejection(socket, 503, 'Service Unavailable');
+      });
   });
 
   return wss;
@@ -1032,6 +1249,7 @@ export const handlePictureCheckRequest = createPictureCheckHandler({
   },
   getModel: () => process.env.GEMINI_PICTURE_MODEL || undefined,
   getLogger: () => logger,
+  verifyMember: verifyGeminiMember,
   isRateLimited,
   getRequestIp
 });
@@ -1052,6 +1270,7 @@ export const handleBedtimeStoryRequest = createBedtimeStoryHandler({
   },
   getModel: () => process.env.GEMINI_STORY_MODEL || undefined,
   getLogger: () => logger,
+  verifyMember: verifyGeminiMember,
   offlineResponse: offlineBedtimeResponse,
   isRateLimited,
   getRequestIp
