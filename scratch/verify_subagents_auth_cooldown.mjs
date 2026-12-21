@@ -609,7 +609,7 @@ try {
   });
 
   await check('downstream Gemini failure releases cooldown reservation so immediate retry succeeds', async () => {
-    const failingAi = createSpyAi({ failOnCall: 1 }); // Fails during moderateSubmission (fail-closed)
+    const failingAi = createSpyAi({ failOnCall: 1 }); // Fails during evaluateChoreSubmission (fail-closed)
     const T_FAIL = T0 + CHORE_SUBMISSION_COOLDOWN_MS + 5_000;
 
     const failRes = await handleVerifyChoreSubmission(

@@ -60,9 +60,9 @@ function seedHero(overrides = {}) {
 
 console.log('\n=== Verifying Unified Tier Baseline, Timestamped Sync Merge & Portal Controls ===\n');
 
-// 1. Store key count invariant (77 top-level keys)
-test('store.getState() preserves the exact 77 top-level keys invariant', () => {
-  assert.equal(Object.keys(store.getState()).length, 77);
+// 1. Store key count invariant (78 top-level keys)
+test('store.getState() preserves the exact 78 top-level keys invariant', () => {
+  assert.equal(Object.keys(store.getState()).length, 78);
 });
 
 // 2. Hero progress schema backward compatibility

@@ -181,9 +181,7 @@ await test('server/geminiService.js and functions/src/{subagents,parentPortal,pe
   const petCompanion = readFileSync('functions/src/petCompanion.ts', 'utf8');
   assert.ok(expressChat.includes("feature: 'express_chat'"), 'express_chat usage log wired');
   assert.ok(expressChat.includes('startGeminiTimer'), 'express_chat records latencyMs');
-  assert.ok(subagents.includes('feature: "subagent_moderation"'), 'subagent_moderation wired');
-  assert.ok(subagents.includes('feature: "subagent_habit_verification"'), 'subagent_habit_verification wired');
-  assert.ok(subagents.includes('feature: "subagent_reward_progression"'), 'subagent_reward_progression wired');
+  assert.ok(subagents.includes('feature: "subagent_chore_verification"'), 'subagent_chore_verification wired');
   assert.ok(subagents.includes('feature: "subagent_micro_quests"'), 'subagent_micro_quests wired');
   assert.ok(subagents.includes('startGeminiTimer'), 'subagents record latencyMs');
   assert.ok(parentPortal.includes('feature: "parent_insights"'), 'parent_insights wired');

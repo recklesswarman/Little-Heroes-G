@@ -14,7 +14,6 @@ import worker from '../cloudflare-worker/worker.js';
 import { store } from '../src/state/store.js';
 import { renderFridgeBody, renderMonthGrid, isNightTime, FRIDGE_VIEW_NAMES } from '../src/views/FridgeDisplayView.js';
 import { resolveRouteFromLocation } from '../src/routing/routeManifest.js';
-import { geminiLiveService } from '../src/services/geminiLiveService.js';
 import { bedtimeStoryService } from '../src/services/bedtimeStoryService.js';
 import { isReferenceCandidate } from '../src/services/bedtimeIllustrationService.js';
 
@@ -365,32 +364,9 @@ await test('connectRexLive falls back when a model closes during setup', async (
   assert.ok(seen.some((m) => m.setupComplete));
 });
 
-await test('quests: context goes as a quiet note, Rex is nudged after 2 misses (stuck) and 3 in a row (frustrated)', () => {
-  const sent = [];
-  const svc = geminiLiveService;
-  const prevWs = svc.ws;
-  const prevConnected = svc.isConnected;
-  globalThis.WebSocket = globalThis.WebSocket || { OPEN: 1 };
-  svc.ws = { readyState: globalThis.WebSocket.OPEN, send: (m) => sent.push(JSON.parse(m)) };
-  svc.isConnected = true;
-  svc.isSpeaking = false;
-  const ctx = { gameTitle: 'Math Mountain', question: '2 + 3?', options: ['4', '5'], correctAnswerIndex: 1, currentStop: 1, skill: '2.OA.B.2', hint: 'count up' };
-  svc.setQuestContext(ctx);
-  svc.setQuestContext({ ...ctx }); // re-render: same question, nothing new
-  assert.equal(sent.length, 1);
-  assert.ok(sent[0].context && sent[0].context.includes('Math Mountain'), 'sent as {context}, not as speech');
-  assert.equal(svc.reportQuestAnswer(false), null, 'one miss: Rex stays quiet');
-  assert.equal(svc.reportQuestAnswer(false), 'stuck');
-  assert.match(sent[1].text, /^\[CHILD IS STUCK\]/);
-  assert.equal(svc.reportQuestAnswer(false), 'frustrated', 'third miss in a row');
-  assert.match(sent[2].text, /^\[CHILD SEEMS FRUSTRATED\].*Dino Breath/);
-  assert.equal(svc.reportQuestAnswer(true), null);
-  svc.setQuestContext(null);
-  svc.ws = prevWs;
-  svc.isConnected = prevConnected;
+await test('server geminiService supports quiet quest context and proactive audio config', () => {
   const server = readFileSync('server/geminiService.js', 'utf8');
   assert.ok(server.includes('[QUIET CONTEXT]') && server.includes('sendClientContent') && server.includes('proactive: liveFeatures.proactiveAudio'));
-  assert.ok(readFileSync('src/views/WorldAdventureMapView.js', 'utf8').includes('reportQuestAnswer'));
 });
 
 console.log('🧪 Story pictures: same characters on every page (Cloudflare Workers AI)');

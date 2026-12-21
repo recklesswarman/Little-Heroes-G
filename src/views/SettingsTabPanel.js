@@ -21,6 +21,7 @@ import {
 import { cloudFunctionsService } from '../services/cloudFunctionsService.js';
 import { Sound } from '../audio/sfx.js';
 import { renderIcon, renderIconButton } from '../utils/icon.js';
+import { renderAsyncErrorBanner } from '../utils/parentPortalAsyncHelpers.js';
 
 // The long Companion Phrases card starts closed and stays as the parent left it.
 let phrasesSectionOpen = false;
@@ -129,7 +130,13 @@ function _passkeyDeviceIcon(label) {
   return 'fingerprint';
 }
 
-export function renderSecuritySection({ settings = {}, enrolledPasskeys = [], enrolledPasskeysLoading = false, passkeyActionFeedback = null } = {}) {
+export function renderSecuritySection({
+  settings = {},
+  enrolledPasskeys = [],
+  enrolledPasskeysLoading = false,
+  enrolledPasskeysError = '',
+  passkeyActionFeedback = null
+} = {}) {
   const isLegacy = walletService.isLegacyLedger();
   const passkeySupported = isPasskeySupported();
   const canEnrollPasskey = !isLegacy && passkeySupported;
@@ -238,28 +245,58 @@ export function renderSecuritySection({ settings = {}, enrolledPasskeys = [], en
                       <div class="text-[11px] font-black uppercase tracking-wider text-on-surface-variant">Enrolled Passkeys</div>
                       <div id="enrolled-passkeys-list" class="flex flex-col gap-2">
                         ${
-                          enrolledPasskeysLoading && enrolledPasskeys.length === 0
-                            ? `<div class="text-xs text-on-surface-variant bg-surface-container rounded-xl border border-surface-container-highest px-3.5 py-2.5">Checking enrolled passkeys…</div>`
-                            : enrolledPasskeys.length === 0
-                              ? `<div class="text-xs text-on-surface-variant bg-surface-container rounded-xl border border-surface-container-highest px-3.5 py-2.5">No passkeys enrolled yet. Add this device below to unlock with fingerprint or Face ID.</div>`
-                              : enrolledPasskeys.map((pk) => {
-                                  const dateText = _formatPasskeyDate(pk.createdAt);
-                                  const metaLine = [pk.rpId, dateText].filter(Boolean).join(' · ');
-                                  return `
-                                    <div class="passkey-row flex items-center justify-between gap-3 bg-surface-container rounded-xl border border-surface-container-highest px-3.5 py-2.5">
-                                      <div class="flex items-center gap-2.5 min-w-0">
-                                        ${renderIcon(_passkeyDeviceIcon(pk.label), { className: 'text-primary text-lg shrink-0' })}
-                                        <div class="min-w-0">
-                                          <div class="text-xs font-black text-inverse-surface truncate">${escapeHtml(pk.label || 'Parent Device')}</div>
-                                          <div class="text-[10px] text-on-surface-variant truncate">${escapeHtml(metaLine)}</div>
+                          enrolledPasskeysError
+                            ? `${renderAsyncErrorBanner({
+                                id: 'enrolled-passkeys-error',
+                                title: 'Could not load enrolled passkeys',
+                                message: enrolledPasskeysError,
+                                retryButtonId: 'retry-enrolled-passkeys-btn',
+                                retryLabel: enrolledPasskeysLoading ? 'Retrying...' : 'Retry',
+                                retryDisabled: enrolledPasskeysLoading
+                              })}${
+                                enrolledPasskeys.length > 0
+                                  ? enrolledPasskeys.map((pk) => {
+                                      const dateText = _formatPasskeyDate(pk.createdAt);
+                                      const metaLine = [pk.rpId, dateText].filter(Boolean).join(' · ');
+                                      return `
+                                        <div class="passkey-row flex items-center justify-between gap-3 bg-surface-container rounded-xl border border-surface-container-highest px-3.5 py-2.5">
+                                          <div class="flex items-center gap-2.5 min-w-0">
+                                            ${renderIcon(_passkeyDeviceIcon(pk.label), { className: 'text-primary text-lg shrink-0' })}
+                                            <div class="min-w-0">
+                                              <div class="text-xs font-black text-inverse-surface truncate">${escapeHtml(pk.label || 'Parent Device')}</div>
+                                              <div class="text-[10px] text-on-surface-variant truncate">${escapeHtml(metaLine)}</div>
+                                            </div>
+                                          </div>
+                                          <button type="button" data-passkey-id="${escapeHtml(pk.id)}" class="remove-passkey-btn shrink-0 px-3 py-1 rounded-full border border-error/40 text-error hover:bg-error/10 text-[10px] font-black transition-colors active:scale-95">
+                                            Remove
+                                          </button>
                                         </div>
+                                      `;
+                                    }).join('')
+                                  : ''
+                              }`
+                            : enrolledPasskeysLoading && enrolledPasskeys.length === 0
+                              ? `<div class="text-xs text-on-surface-variant bg-surface-container rounded-xl border border-surface-container-highest px-3.5 py-2.5">Checking enrolled passkeys…</div>`
+                              : enrolledPasskeys.length === 0
+                                ? `<div class="text-xs text-on-surface-variant bg-surface-container rounded-xl border border-surface-container-highest px-3.5 py-2.5">No passkeys enrolled yet. Add this device below to unlock with fingerprint or Face ID.</div>`
+                                : enrolledPasskeys.map((pk) => {
+                                    const dateText = _formatPasskeyDate(pk.createdAt);
+                                    const metaLine = [pk.rpId, dateText].filter(Boolean).join(' · ');
+                                    return `
+                                      <div class="passkey-row flex items-center justify-between gap-3 bg-surface-container rounded-xl border border-surface-container-highest px-3.5 py-2.5">
+                                        <div class="flex items-center gap-2.5 min-w-0">
+                                          ${renderIcon(_passkeyDeviceIcon(pk.label), { className: 'text-primary text-lg shrink-0' })}
+                                          <div class="min-w-0">
+                                            <div class="text-xs font-black text-inverse-surface truncate">${escapeHtml(pk.label || 'Parent Device')}</div>
+                                            <div class="text-[10px] text-on-surface-variant truncate">${escapeHtml(metaLine)}</div>
+                                          </div>
+                                        </div>
+                                        <button type="button" data-passkey-id="${escapeHtml(pk.id)}" class="remove-passkey-btn shrink-0 px-3 py-1 rounded-full border border-error/40 text-error hover:bg-error/10 text-[10px] font-black transition-colors active:scale-95">
+                                          Remove
+                                        </button>
                                       </div>
-                                      <button type="button" data-passkey-id="${escapeHtml(pk.id)}" class="remove-passkey-btn shrink-0 px-3 py-1 rounded-full border border-error/40 text-error hover:bg-error/10 text-[10px] font-black transition-colors active:scale-95">
-                                        Remove
-                                      </button>
-                                    </div>
-                                  `;
-                                }).join('')
+                                    `;
+                                  }).join('')
                         }
                       </div>
                     </div>

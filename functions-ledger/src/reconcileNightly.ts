@@ -203,8 +203,6 @@ export async function sendLedgerReconcileAlert(
 
   const fetchImpl = options.fetchImpl ?? globalThis.fetch;
   const timeoutMs = options.timeoutMs ?? 5000;
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
 
   const headers: Record<string, string> = {
     Title: `Ledger reconcile alert (${summary.dateKey})`,
@@ -224,7 +222,7 @@ export async function sendLedgerReconcileAlert(
       method: "POST",
       headers,
       body,
-      signal: controller.signal
+      signal: AbortSignal.timeout(timeoutMs)
     });
     if (!resp.ok) {
       emitLedgerLog(
@@ -257,8 +255,6 @@ export async function sendLedgerReconcileAlert(
       options.logger
     );
     return { sent: false, reason: "network-error", error };
-  } finally {
-    clearTimeout(timer);
   }
 }
 

@@ -120,7 +120,7 @@ jobs:
             esac
 
             case "${file}" in
-              functions-ledger/*|shared/*|firestore.rules|firestore.indexes.json|storage.rules|.firebaserc|scratch/verify_*emulator*.mjs|scratch/verify_ledger_*.mjs|scratch/verify_household_admin_reader.mjs|scratch/verify_phase5_subcollections_and_hardening.mjs|scratch/_require_firestore_emulator.mjs)
+              functions-ledger/*|shared/*|firestore.rules|firestore.indexes.json|storage.rules|.firebaserc|scripts/run-firestore-emulator-tests.mjs|scratch/verify_*emulator*.mjs|scratch/verify_ledger_*.mjs|scratch/verify_household_admin_reader.mjs|scratch/verify_phase5_subcollections_and_hardening.mjs|scratch/_require_firestore_emulator.mjs)
                 ledger_emulator=true
                 ;;
             esac
@@ -372,7 +372,7 @@ jobs:
       - name: Install root dependencies
         run: npm ci
       - name: Run ledger rules, handler, rollback & Phase 5 emulator tests
-        run: npx --no-install firebase emulators:exec --only firestore --project little-heroes-quest-8842 "node scratch/verify_household_auth_rules_emulator.mjs && node scratch/verify_ledger_emulator.mjs && node scratch/verify_ledger_backfill_rollback.mjs && node scratch/verify_ledger_restore_snapshot.mjs && node scratch/verify_ledger_bridge_contract.mjs && node scratch/verify_ledger_security.mjs && node scratch/verify_ledger_security_audit_emulator.mjs && node scratch/verify_ledger_seed.mjs && node scratch/verify_household_admin_reader.mjs && node scratch/verify_domain_split_emulator.mjs && node scratch/verify_phase5_subcollections_and_hardening.mjs && node scratch/verify_household_copy_emulator.mjs && node scratch/verify_ledger_switch_gaps_emulator.mjs && node scratch/verify_ledger_practice_flows.mjs && node scratch/verify_ledger_read_batching.mjs && node scratch/verify_ledger_reconcile_nightly.mjs"
+        run: npx --no-install firebase emulators:exec --only firestore --project little-heroes-quest-8842 "node scripts/run-firestore-emulator-tests.mjs"
       - name: Run Storage security rules emulator tests
         run: npx --no-install firebase emulators:exec --only firestore,storage --project little-heroes-quest-8842 "node scratch/verify_storage_rules_emulator.mjs"
 
@@ -411,13 +411,7 @@ jobs:
           PYTHONPATH=little-heroes-agy-service python -c "from fastapi import FastAPI; from main import app; assert isinstance(app, FastAPI); routes = {r.path for r in app.routes}; assert '/health' in routes, f'/health missing from {sorted(routes)}'"
       - name: Run Python unit tests
         working-directory: little-heroes-agy-service
-        run: |
-          python -m unittest -v test_health_and_errors.py
-          python -m unittest -v test_trace_middleware.py
-          python -m unittest -v tests/test_persistence_offloading.py
-          python -m unittest -v tests/test_auth_and_security.py
-          python -m unittest -v tests/test_telemetry.py
-          pytest -v tests/test_main.py
+        run: python run_tests.py
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Build Docker image

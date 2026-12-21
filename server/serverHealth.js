@@ -12,19 +12,15 @@ export const DEFAULT_READINESS_TIMEOUT_MS = 2500;
 export const DEFAULT_DRAIN_TIMEOUT_MS = 5000;
 
 async function probeUrl(url, { headers = {}, timeoutMs = DEFAULT_READINESS_TIMEOUT_MS, fetchImpl = globalThis.fetch } = {}) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const res = await fetchImpl(url, { method: 'GET', headers, signal: controller.signal });
+    const res = await fetchImpl(url, { method: 'GET', headers, signal: AbortSignal.timeout(timeoutMs) });
     if (res.ok) {
       return { ok: true, status: res.status };
     }
     return { ok: false, status: res.status, error: `HTTP ${res.status}` };
   } catch (err) {
-    const timedOut = err?.name === 'AbortError';
+    const timedOut = err?.name === 'AbortError' || err?.name === 'TimeoutError';
     return { ok: false, error: timedOut ? 'timeout' : 'unreachable' };
-  } finally {
-    clearTimeout(timer);
   }
 }
 
@@ -47,10 +43,8 @@ async function runWithTimeout(promise, timeoutMs) {
 }
 
 async function probePiRelayStatus(url, { headers = {}, timeoutMs = DEFAULT_READINESS_TIMEOUT_MS, fetchImpl = globalThis.fetch, logger = defaultLogger } = {}) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const res = await fetchImpl(url, { method: 'GET', headers, signal: controller.signal });
+    const res = await fetchImpl(url, { method: 'GET', headers, signal: AbortSignal.timeout(timeoutMs) });
     if (!res.ok) {
       const reason = (res.status === 401 || res.status === 403)
         ? `HTTP ${res.status} (relay token mismatch or unauthorized)`
@@ -99,7 +93,7 @@ async function probePiRelayStatus(url, { headers = {}, timeoutMs = DEFAULT_READI
     }
     return { ok: true, status: res.status };
   } catch (err) {
-    const timedOut = err?.name === 'AbortError';
+    const timedOut = err?.name === 'AbortError' || err?.name === 'TimeoutError';
     const errorText = timedOut ? 'timeout' : String(err?.message || err);
     logger?.warn?.('Pi relay readiness probe threw error', {
       event: 'readiness_pi_relay_failed',
@@ -107,8 +101,6 @@ async function probePiRelayStatus(url, { headers = {}, timeoutMs = DEFAULT_READI
       errorMessage: errorText.slice(0, 200)
     });
     return { ok: false, error: errorText };
-  } finally {
-    clearTimeout(timer);
   }
 }
 

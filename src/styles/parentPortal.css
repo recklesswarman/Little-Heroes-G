@@ -13,4 +13,5 @@
 @source '../components/ParentAnalyticsCharts.js';
 @source '../services/aiDataAssistantService.js';
 @source '../utils/formFieldHelpers.js';
+@source '../utils/parentPortalAsyncHelpers.js';
 @source '../data/parentSettingsSchema.js';

@@ -253,6 +253,7 @@ class FirebaseAuthService {
       });
       state.isAuthenticated = false;
       state.isHouseholdConfigured = false;
+      state.pendingHouseholdHandoff = false;
       state.householdSetupStep = 'auth';
       state.isDeviceRevoked = true;
       if (state.household) {
@@ -337,7 +338,16 @@ class FirebaseAuthService {
             console.log('🏠 Multi-Device Sync: already synced to this household; skipping redundant join.');
           }
 
-          if (!joinSucceeded) {
+          // A device that was already paired and ready on this same household keeps working on a
+          // transient join failure (slow network/timeout at boot): the live sync retries later, as it
+          // did before join recovery existed. Only a device that is not yet on this household is
+          // routed to the Join recovery screen.
+          const alreadyReadyOnTarget = wasReady && targetCode === localCode;
+          if (!joinSucceeded && alreadyReadyOnTarget) {
+            console.warn('🏠 Multi-Device Sync: background re-join did not succeed; keeping this paired device ready:', String(joinResult?.code || 'unknown').toLowerCase());
+          }
+
+          if (!joinSucceeded && !alreadyReadyOnTarget) {
             const failCode = String(joinResult?.code || '').toLowerCase();
             let recoveryError = joinResult?.error || 'We found your invited household, but could not finish syncing. Tap Retry to connect.';
             if (failCode === 'timeout' || failCode === 'deadline-exceeded') {
@@ -359,7 +369,7 @@ class FirebaseAuthService {
           state.household.syncCode = targetCode;
           state.isAuthenticated = true;
           state.isHouseholdConfigured = true;
-          state.householdSetupStep = 'ready';
+          state.householdSetupStep = state.pendingHouseholdHandoff === true ? 'handoff' : 'ready';
 
           // Slide window (throttled inside establishPersistentLink when already active)
           const linkParams = {
@@ -393,7 +403,7 @@ class FirebaseAuthService {
           state.household.syncCode = targetCode;
           state.isAuthenticated = true;
           state.isHouseholdConfigured = true;
-          state.householdSetupStep = 'ready';
+          state.householdSetupStep = state.pendingHouseholdHandoff === true ? 'handoff' : 'ready';
 
           await persistentLink.establishPersistentLink({
             userId: user.uid,
@@ -423,7 +433,7 @@ class FirebaseAuthService {
           state.household.syncCode = '';
           state.isAuthenticated = true;
           state.isHouseholdConfigured = true;
-          state.householdSetupStep = 'ready';
+          state.householdSetupStep = state.pendingHouseholdHandoff === true ? 'handoff' : 'ready';
           state.household.lastSync = "This device only";
           trackEvent('auth_outcome', {
             step: 'ready',
@@ -486,9 +496,7 @@ class FirebaseAuthService {
         state.household.syncCode = '';
         state.isAuthenticated = true;
         state.isHouseholdConfigured = true;
-        if (state.householdSetupStep !== 'handoff') {
-          state.householdSetupStep = 'ready';
-        }
+        state.householdSetupStep = state.pendingHouseholdHandoff === true ? 'handoff' : 'ready';
         state.household.lastSync = "This device only";
         store.notify();
       } else if (hasConfiguredHousehold) {
@@ -497,9 +505,7 @@ class FirebaseAuthService {
         state.household.syncCode = resolvedCode;
         state.isAuthenticated = true;
         state.isHouseholdConfigured = true;
-        if (state.householdSetupStep !== 'handoff') {
-          state.householdSetupStep = 'ready';
-        }
+        state.householdSetupStep = state.pendingHouseholdHandoff === true ? 'handoff' : 'ready';
         if (!state.household.lastSync || state.household.lastSync === "Not connected") {
           state.household.lastSync = persistentLink.isLinked() ? "Persistent Link Active" : "Household Active";
         }
@@ -892,6 +898,7 @@ class FirebaseAuthService {
 
     state.isAuthenticated = false;
     state.isHouseholdConfigured = false;
+    state.pendingHouseholdHandoff = false;
     state.householdSetupStep = 'auth';
     state.activeView = 'dashboard';
 
@@ -930,7 +937,7 @@ class FirebaseAuthService {
     if (!state.isHouseholdConfigured) {
       state.householdSetupStep = 'choice';
     } else {
-      state.householdSetupStep = 'ready';
+      state.householdSetupStep = state.pendingHouseholdHandoff === true ? 'handoff' : 'ready';
     }
     Sound.fanfare();
     store.saveState(true);
