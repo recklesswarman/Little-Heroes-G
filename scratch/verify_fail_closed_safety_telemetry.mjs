@@ -281,7 +281,7 @@ const parentPortalLib = path.join(ROOT, 'functions', 'lib', 'parentPortal.js');
 await test('functions/src: subagents.ts and parentPortal.ts import firebase-functions/logger and never fail open', () => {
   const subagentsSrc = fs.readFileSync(path.join(ROOT, 'functions', 'src', 'subagents.ts'), 'utf8');
   assert.ok(subagentsSrc.includes('firebase-functions/logger'), 'subagents.ts must import firebase-functions/logger');
-  assert.ok(!subagentsSrc.includes('defaulting to safe'), 'moderateSubmission must not default to safe');
+  assert.ok(!subagentsSrc.includes('defaulting to safe'), 'evaluateChoreSubmission must not default to safe');
   assert.ok(!subagentsSrc.includes('console.warn'), 'subagents.ts should use structured logger.warn instead of console.warn');
 
   const parentSrc = fs.readFileSync(path.join(ROOT, 'functions', 'src', 'parentPortal.ts'), 'utf8');
@@ -339,6 +339,9 @@ if (fs.existsSync(subagentsLib) && fs.existsSync(parentPortalLib)) {
           if (coll === 'heroes' && id === 'hero-1') {
             return mockDocSnap(true, { parentUid: 'parent-1', xp: 0, coins: 0, streak: 0 });
           }
+          if (coll === 'households' && id === 'FAM-1234') {
+            return mockDocSnap(true, { parentUids: ['parent-1'] });
+          }
           return mockDocSnap(false, undefined);
         }
       });
@@ -373,13 +376,18 @@ if (fs.existsSync(subagentsLib) && fs.existsSync(parentPortalLib)) {
     Module._load = origLoad;
   }
 
-  await test('subagents.ts: moderateSubmission fails closed on API error, parse error, and empty response with structured logger.error', async () => {
+  await test('subagents.ts: evaluateChoreSubmission fails closed on API error, parse error, and empty response with structured logger.error', async () => {
     const ai = new MockGoogleGenAI();
 
     // API error with photo
     logEvents.error.length = 0;
     nextGenerateContent = async () => { throw new Error('Gemini 503 unavailable'); };
-    const rApi = await subagentsMod.moderateSubmission(ai, 'SECRET_CHILD_NOTE_1', 'data:image/jpeg;base64,SECRET_PHOTO_BYTES');
+    const rApi = await subagentsMod.evaluateChoreSubmission(ai, {
+      title: 'Brush Teeth',
+      hero: 'Leo',
+      notes: 'SECRET_CHILD_NOTE_1',
+      photo: 'data:image/jpeg;base64,SECRET_PHOTO_BYTES'
+    });
     assert.equal(rApi.isSafe, false);
     assert.equal(rApi.status, 'error');
     assert.equal(logEvents.error.length, 1);
@@ -393,7 +401,11 @@ if (fs.existsSync(subagentsLib) && fs.existsSync(parentPortalLib)) {
     // Parse error without photo
     logEvents.error.length = 0;
     nextGenerateContent = async () => ({ text: '{not valid json' });
-    const rParse = await subagentsMod.moderateSubmission(ai, 'SECRET_CHILD_NOTE_2');
+    const rParse = await subagentsMod.evaluateChoreSubmission(ai, {
+      title: 'Brush Teeth',
+      hero: 'Leo',
+      notes: 'SECRET_CHILD_NOTE_2'
+    });
     assert.equal(rParse.isSafe, false);
     assert.equal(rParse.status, 'error');
     assert.equal(logEvents.error.length, 1);
@@ -403,7 +415,11 @@ if (fs.existsSync(subagentsLib) && fs.existsSync(parentPortalLib)) {
     // Empty res.text
     logEvents.error.length = 0;
     nextGenerateContent = async () => ({ text: '' });
-    const rEmpty = await subagentsMod.moderateSubmission(ai, 'SECRET_CHILD_NOTE_3');
+    const rEmpty = await subagentsMod.evaluateChoreSubmission(ai, {
+      title: 'Brush Teeth',
+      hero: 'Leo',
+      notes: 'SECRET_CHILD_NOTE_3'
+    });
     assert.equal(rEmpty.isSafe, false);
     assert.equal(rEmpty.status, 'error');
     assert.equal(logEvents.error.length, 1);
@@ -411,15 +427,35 @@ if (fs.existsSync(subagentsLib) && fs.existsSync(parentPortalLib)) {
 
     // Safe happy path
     logEvents.error.length = 0;
-    nextGenerateContent = async () => ({ text: JSON.stringify({ isSafe: true, feedback: 'Looks great!' }) });
-    const rSafe = await subagentsMod.moderateSubmission(ai, 'Brushed my teeth!');
+    nextGenerateContent = async () => ({
+      text: JSON.stringify({
+        isSafe: true,
+        feedback: 'Looks great!',
+        verified: true,
+        confidenceScore: 95,
+        reasoning: 'Sparkling clean!',
+        xpEarned: 25,
+        coinsEarned: 15,
+        petReaction: 'ROAR! Great job!',
+        parentRecommendation: 'Approve'
+      })
+    });
+    const rSafe = await subagentsMod.evaluateChoreSubmission(ai, {
+      title: 'Brush Teeth',
+      hero: 'Leo',
+      notes: 'Brushed my teeth!'
+    });
     assert.equal(rSafe.isSafe, true);
     assert.equal(rSafe.status, 'safe');
     assert.equal(logEvents.error.length, 0);
 
     // Unsafe happy path
     nextGenerateContent = async () => ({ text: JSON.stringify({ isSafe: false, feedback: 'Unsafe activity' }) });
-    const rUnsafe = await subagentsMod.moderateSubmission(ai, 'Unsafe');
+    const rUnsafe = await subagentsMod.evaluateChoreSubmission(ai, {
+      title: 'Brush Teeth',
+      hero: 'Leo',
+      notes: 'Unsafe'
+    });
     assert.equal(rUnsafe.isSafe, false);
     assert.equal(rUnsafe.status, 'unsafe');
     assert.equal(logEvents.error.length, 0);
@@ -464,26 +500,7 @@ if (fs.existsSync(subagentsLib) && fs.existsSync(parentPortalLib)) {
     assert.equal(typeof result.reasoning, 'string');
   });
 
-  await test('subagents.ts: evaluateHabitProof, calculateRewardsAndProgression, and generateDailyMicroQuests emit structured logger.warn on fallback', async () => {
-    const ai = new MockGoogleGenAI();
-
-    logEvents.warn.length = 0;
-    nextGenerateContent = async () => { throw new Error('habit API fail'); };
-    const hRes = await subagentsMod.evaluateHabitProof(ai, 'Brush Teeth', 'Leo', 'SECRET_NOTE', 'data:image/jpeg;base64,SECRET_IMG');
-    assert.equal(hRes.verified, true);
-    assert.equal(logEvents.warn.length, 1);
-    assert.equal(logEvents.warn[0].meta.event, 'habit_verification_fallback');
-    assert.equal(logEvents.warn[0].meta.hasPhoto, true);
-    assert.ok(!JSON.stringify(logEvents.warn[0]).includes('SECRET_NOTE'));
-    assert.ok(!JSON.stringify(logEvents.warn[0]).includes('SECRET_IMG'));
-
-    logEvents.warn.length = 0;
-    nextGenerateContent = async () => { throw new Error('reward API fail'); };
-    const rRes = await subagentsMod.calculateRewardsAndProgression(ai, 'Brush Teeth', 'Leo', true, 'rex');
-    assert.equal(rRes.xpEarned, 25);
-    assert.equal(logEvents.warn.length, 1);
-    assert.equal(logEvents.warn[0].meta.event, 'reward_calculation_fallback');
-
+  await test('subagents.ts: generateDailyMicroQuests emits structured logger.warn on fallback', async () => {
     logEvents.warn.length = 0;
     nextGenerateContent = async () => { throw new Error('quest API fail'); };
     const qRes = await subagentsMod.generateDailyMicroQuests.run({
@@ -502,8 +519,8 @@ if (fs.existsSync(subagentsLib) && fs.existsSync(parentPortalLib)) {
     nextGenerateContent = async () => ({ text: 'not-valid-json-response' });
 
     const degradedRes = await parentPortalMod.getParentInsights.run({
-      auth: { uid: 'parent-1' },
-      data: { householdName: 'The Heroes' }
+      auth: { uid: 'parent-1', token: { firebase: { sign_in_provider: 'google.com' } } },
+      data: { householdCode: 'FAM-1234', householdName: 'The Heroes' }
     });
     assert.equal(degradedRes.degraded, true);
     assert.ok(degradedRes.insights.executiveSummary);
@@ -524,8 +541,8 @@ if (fs.existsSync(subagentsLib) && fs.existsSync(parentPortalLib)) {
       })
     });
     const okRes = await parentPortalMod.getParentInsights.run({
-      auth: { uid: 'parent-1' },
-      data: { householdName: 'The Heroes' }
+      auth: { uid: 'parent-1', token: { firebase: { sign_in_provider: 'google.com' } } },
+      data: { householdCode: 'FAM-1234', householdName: 'The Heroes' }
     });
     assert.equal(okRes.degraded, undefined);
     assert.equal(okRes.insights.executiveSummary, 'Awesome week!');

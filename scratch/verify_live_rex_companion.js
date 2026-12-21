@@ -1,8 +1,6 @@
 import './setup_mock_env.js';
 import assert from 'assert';
 import { store } from '../src/state/store.js';
-import { geminiLiveService } from '../src/services/geminiLiveService.js';
-import { rexEngine } from '../src/services/rexCompanionEngine.js';
 import { renderLiveRexWidget, renderRexAvatarSvg } from '../src/components/LiveRexWidget.js';
 import { renderParentPortalView, setActiveAdminTab } from '../src/views/ParentPortalView.js';
 import { setActiveSettingsSection } from '../src/views/SettingsTabPanel.js';
@@ -215,12 +213,6 @@ console.log('  ✅ PASS: Parent Portal Phrase Manager, Bookshelf persistence, an
 // TEST 5: Verify In-Game Voice Handling, Habit Claims & Tactile Face Cleanup
 // -----------------------------------------------------------------------------
 console.log('▶️ Test 5: Verifying Habit Claims, Event Wiring & Tactile Cleanup');
-
-assert.ok(typeof geminiLiveService.connect === 'function', 'geminiLiveService.connect exists');
-assert.ok(typeof geminiLiveService.disconnect === 'function', 'geminiLiveService.disconnect exists');
-
-const handledTeeth = rexEngine.tryHandleInGameSpeech('I brushed my teeth clean and finished!');
-assert.ok(handledTeeth, 'Teeth brushing speech should be recognized as in-game habit');
 
 store.closeReward();
 const habitResult = store.claimCompanionHabit('teeth');
