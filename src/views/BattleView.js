@@ -787,7 +787,7 @@ export function renderBattleView() {
                   </span>
                 </div>
               </div>
-              <div class="justify-self-end pointer-events-auto flex items-center gap-1.5">
+              <div class="justify-self-end pointer-events-auto flex flex-wrap items-center justify-end gap-1.5 max-w-full">
                 ${currentSugarHazard ? `
                   <span id="sugar-hazard-badge" class="hidden md:flex items-center gap-1 text-[11px] font-black text-amber-200 bg-amber-950/85 border border-amber-400/60 px-2.5 py-1 rounded-full shadow-sm backdrop-blur-xs animate-pulse shrink-0">
                     <span>${currentSugarHazard.emoji}</span>

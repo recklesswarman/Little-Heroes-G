@@ -25,6 +25,8 @@ let youtubeApiLoadTimeoutId = null;
 let youtubeApiLoadAttemptId = 0;
 let activeFallbackCallback = null;
 let activeSkipIntroCallback = null;
+let lastAutoResumeAttemptAt = 0;
+const AUTO_RESUME_COOLDOWN_MS = 4000;
 
 function getYtPlayingState() {
   return (typeof window !== 'undefined' && window.YT?.PlayerState?.PLAYING) ?? 1;
@@ -378,6 +380,19 @@ function createBattleVideoPlayer() {
             if (userPausedPip) {
               musicEnabled = false;
               syncRhythmToggleIcon();
+            } else if (isBattleActive && musicEnabled) {
+              // The kid never tapped pause: some mobile browsers hand the audio
+              // session to the mic/camera the moment the battle's sensors come
+              // online (right as the 3,2,1 countdown starts) and pause other
+              // playback as a side effect. Try once to take it straight back;
+              // if the platform still blocks it, the PiP toggle button (now
+              // always reachable -- see battle-video-pip-toggle) lets the kid
+              // resume it by hand instead of being stuck on mute.
+              const now = Date.now();
+              if (now - lastAutoResumeAttemptAt > AUTO_RESUME_COOLDOWN_MS) {
+                lastAutoResumeAttemptAt = now;
+                try { battleVideoPlayer?.playVideo?.(); } catch (err) { ignoreExpectedError('battleMediaController.autoResumeVideo', err); }
+              }
             }
           } else if (event?.data === getYtEndedState()) {
             // The song finished before the battle did: keep the beat going.
