@@ -40,7 +40,17 @@ fi
 nohup node scripts/pi/phet-sims.mjs >"$HOME/apps/phet-download.log" 2>&1 &
 # Voice extras: Kokoro bedtime voice + Moonshine reading check (scripts/pi/setup-voice-extras.sh).
 # First time: installs in the background (~400 MB). After that: keeps the service file current.
-if [ -x "$HOME/apps/voice-extras/venv/bin/python" ]; then
+# A venv whose python binary exists but can no longer import the packages (e.g. a Pi OS
+# package upgrade bumped the system Python minor version out from under it, which leaves
+# the venv's bin/python in place but orphans its site-packages) is treated the same as a
+# missing install below, so the next deploy self-heals it instead of restarting a service
+# that will keep 500ing on every request.
+VOICE_PY="$HOME/apps/voice-extras/venv/bin/python"
+voice_installed=0
+if [ -x "$VOICE_PY" ] && "$VOICE_PY" -c 'import kokoro_onnx, moonshine_onnx' >/dev/null 2>&1; then
+  voice_installed=1
+fi
+if [ "$voice_installed" -eq 1 ]; then
   voice_changed=0
   if ! cmp -s scripts/pi/voice-extras/voice_extras.py "$HOME/apps/voice-extras/voice_extras.py"; then
     install -m 0644 scripts/pi/voice-extras/voice_extras.py "$HOME/apps/voice-extras/voice_extras.py"
