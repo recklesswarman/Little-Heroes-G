@@ -47,6 +47,7 @@ export function sanitizeLocalDate(value) {
 /**
  * Sanitizes an untrusted hero context payload received over HTTP or WebSocket
  * before any field enters a model prompt.
+ * @param {Record<string, any> | null} [raw]
  */
 export function sanitizeHeroContextPayload(raw = null) {
   if (!raw || typeof raw !== 'object') return null;

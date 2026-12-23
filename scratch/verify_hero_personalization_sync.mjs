@@ -4,7 +4,12 @@ import { sanitizeFocusHabits, sanitizeInterests } from '../shared/heroPersonaliz
 import { parentRulesPromptSuffix } from '../server/rexAgentService.js';
 
 // 1. Verify shared and functions/src copies are byte-for-byte identical
-for (const file of ['heroPersonalization.js', 'heroPersonalizationPresets.js']) {
+for (const file of [
+  'heroPersonalization.js',
+  'heroPersonalizationPresets.js',
+  'heroContextPayload.js',
+  'heroContextSanitizer.js'
+]) {
   const src = `shared/${file}`;
   const dest = `functions/src/${file}`;
 
