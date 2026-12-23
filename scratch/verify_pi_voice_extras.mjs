@@ -319,8 +319,59 @@ await test('Pi service: word timings from Kokoro (stub models), setup and servic
   const install = fs.readFileSync('scripts/pi/install-extras.sh', 'utf8');
   assert.ok(install.includes('setup-voice-extras.sh'));
   const server = fs.readFileSync('server.js', 'utf8');
-  for (const route of ["'/api/local/stt-fast'", "'/api/local/story-audio'", "'/api/local/story-audio/:id.wav'"]) {
+  for (const route of ["'/api/local/stt-fast'", "'/api/local/story-audio'", "'/api/local/story-audio/batch'", "'/api/local/story-audio/:id.wav'"]) {
     assert.equal(server.split(route).length - 1, 2, `${route} on the Pi and on the relay`);
+  }
+});
+
+await test('storyAudioService batch endpoint validates limits, returns cached hits immediately, and enqueues uncached items in one pass', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'story-audio-batch-'));
+  try {
+    const calls = [];
+    const svc = createStoryAudioService({
+      env: { PIPER_URL: 'http://127.0.0.1:5000', STORY_AUDIO_DIR: dir },
+      fetchImpl: async (_url, init) => {
+        calls.push(JSON.parse(init.body));
+        return { ok: true, json: async () => ({ wav: wav(), words: [], duration: 0.3 }) };
+      }
+    });
+
+    // Validation checks
+    let res = fakeRes();
+    await svc.handleBatchRequest(lanReq({ body: { texts: [] } }), res);
+    assert.equal(res.statusCode, 400, 'empty texts rejected');
+
+    res = fakeRes();
+    await svc.handleBatchRequest(lanReq({ body: { texts: Array.from({ length: 41 }, (_, i) => `Line ${i}`) } }), res);
+    assert.equal(res.statusCode, 413, '>40 items rejected');
+
+    res = fakeRes();
+    await svc.handleBatchRequest(lanReq({ body: { texts: ['x'.repeat(241)] } }), res);
+    assert.equal(res.statusCode, 413, '>240 char item rejected');
+
+    res = fakeRes();
+    await svc.handleBatchRequest(lanReq({ body: { texts: ['Boom!'], voice: '../bad' } }), res);
+    assert.equal(res.statusCode, 400, 'invalid voice rejected');
+
+    // Enqueue 3 uncached lines in 1 batch call
+    res = fakeRes();
+    await svc.handleBatchRequest(lanReq({ body: { texts: ['Nice hit!', 'Boom!', 'Pow!'], voice: 'am_adam' } }), res);
+    assert.equal(res.statusCode, 202);
+    assert.equal(res.body.status, 'rendering');
+    assert.equal(res.body.items.length, 3);
+    await tick();
+    await tick();
+    assert.equal(calls.length, 3, 'all 3 lines rendered back-to-back by FIFO drain()');
+
+    // Second batch call returns all 3 ready immediately with 0 extra renders
+    res = fakeRes();
+    await svc.handleBatchRequest(lanReq({ body: { texts: ['Nice hit!', 'Boom!', 'Pow!'], voice: 'am_adam' } }), res);
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.body.status, 'ready');
+    assert.ok(res.body.items.every((item) => item.status === 'ready' && item.id));
+    assert.equal(calls.length, 3, 'no redundant renders for cached items');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });
 

@@ -6,6 +6,7 @@ import { bootstrapCloudServices } from './services/cloudBootstrap.js';
 
 // Layout Components (always-visible shell only; modals & widgets load lazily via modalRegistry)
 import { renderAppShell, attachAppShellListeners, announceRouteChange, focusMainHeading, ensureRouteAnnouncer } from './components/AppShell.js';
+import { mountAppShell, getAppShellSlots, setMainSlotContent } from './components/AppShell.js';
 import {
   renderTopHeader,
   attachTopHeaderListeners,
@@ -41,7 +42,7 @@ import { ensureAndikaIfUsed, ensureAtkinsonHyperlegible } from './utils/readingF
 // Views
 import { renderDashboardView, attachDashboardListeners } from './views/DashboardView.js';
 // Every other screen loads on first use (see views/viewRegistry.js).
-import { loadedView, loadView, viewLoadFailed, renderViewLoading, getViewTitle, abandonViewSession } from './views/viewRegistry.js';
+import { loadedView, loadView, viewLoadFailed, renderViewLoading, getViewTitle, abandonViewSession, hasViewLifecycle } from './views/viewRegistry.js';
 import { FRIDGE_VIEW_NAMES } from './views/fridgeViewNames.js';
 import { resolveRouteFromLocation, resolveCanonicalView, formatDocumentTitle } from './routing/routeManifest.js';
 import { isFridgeMode } from './services/fridgeModeService.js';
@@ -66,6 +67,52 @@ const app = document.getElementById('app');
 
 let lastCanonicalView = null;
 let isHandlingPopState = false;
+
+// Persistent standard shell slot state (mounted once, updated per-slot)
+let mountedViewKey = null;
+let mountedViewMod = null;
+let lastHeaderHtml = null;
+let lastNavHtml = null;
+let lastModalsHtml = null;
+let lastMainHtml = null;
+let attachedLiveRexMod = null;
+
+const SHELL_ONLY_SLICES = new Set([
+  'header',
+  'sync',
+  'connectivity',
+  'reducedMotion',
+  'pwa',
+  'modals',
+  'navigation',
+  'shell'
+]);
+
+function isShellOnlyUpdate(changedSlices) {
+  if (!(changedSlices instanceof Set) || changedSlices.size === 0) return false;
+  for (const s of changedSlices) {
+    if (!SHELL_ONLY_SLICES.has(s)) return false;
+  }
+  return true;
+}
+
+function teardownStandardShellMount() {
+  if (mountedViewMod && typeof mountedViewMod.unmount === 'function') {
+    try {
+      mountedViewMod.unmount();
+    } catch (err) {
+      console.warn('Failed to unmount active view:', err);
+    }
+  }
+  mountedViewMod = null;
+  mountedViewKey = null;
+  lastHeaderHtml = null;
+  lastNavHtml = null;
+  lastModalsHtml = null;
+  lastMainHtml = null;
+  attachedLiveRexMod = null;
+  destroyActiveCanvas();
+}
 
 const DANCE_PARTY_VIEW_NAMES = ['dance_party', 'teamwork-preview', 'teamwork_preview', '/teamwork-preview', '/teamwork_preview'];
 const BATTLE_VIEW_NAMES = ['battle', 'ar_battle', 'dental_battle', 'boost', '/boost'];
@@ -291,6 +338,7 @@ function renderApp(options = {}) {
   } catch (renderErr) {
     console.error('Fatal renderApp error:', renderErr);
     reportError(renderErr, { service: 'main', op: 'renderApp', fatal: true, severity: 'fatal' });
+    teardownStandardShellMount();
     if (app) {
       app.innerHTML = renderAppShell({
         mode: 'standalone',
@@ -317,19 +365,11 @@ function renderApp(options = {}) {
   }
 }
 
-function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = {}) {
-  // Capture once per render, before any of the branches below replace
-  // app.innerHTML -- there are three separate replacement points (the auth
-  // splash, the landing/auth wall, and the main app shell) and any of them
-  // can fire while the user is mid-edit on a text field (e.g. typing a
-  // household join code on the landing screen while Firebase auth state
-  // resolves in the background).
-  const beforeRenderFocus = captureFocusBeforeRender(app);
-  const savedFieldDrafts = captureFieldDrafts(app);
+function _renderAppInternal({ isViewChange = false, deferRouteFocus = false, changedSlices = null } = {}) {
+  const state = store.getState();
+  const activeView = state.activeView;
 
-  modalOpenInLastRender = false;
-
-  const finalizeFocus = (pageTitle, loadingKey = null) => {
+  const createFinalizeFocus = (beforeRenderFocus) => (pageTitle, loadingKey = null) => {
     syncModalDialogA11y({ appRoot: app, beforeRenderFocus });
     const savedFocusedField = beforeRenderFocus?.isTextInput ? beforeRenderFocus : null;
     if (savedFocusedField) {
@@ -348,22 +388,21 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
     }
   };
 
-  // Stop any canvas-backed view's requestAnimationFrame loop from the
-  // previous render before tearing down/rebuilding app.innerHTML below --
-  // innerHTML alone removes the DOM node but not the running RAF loop.
-  destroyActiveCanvas();
-
-  const state = store.getState();
-  const activeView = state.activeView;
-
   // Fridge Display (#fridge): a full-screen family board with its own refresh loop. It
   // needs no sign-in on the Pi (it reads /api/fridge/snapshot), so it comes before the
   // auth wall, and it is not rebuilt on every store change.
   if (FRIDGE_VIEW_NAMES.includes(activeView)) {
+    if (lastCanonicalView && lastCanonicalView !== 'fridge') {
+      teardownStandardShellMount();
+      abandonViewSession(lastCanonicalView);
+    }
+    lastCanonicalView = 'fridge';
     trackViewPageViewLazy('fridge');
     const fridge = loadedView('fridge');
     const fridgeTitle = getViewTitle('fridge');
     if (!fridge) {
+      const beforeRenderFocus = captureFocusBeforeRender(app);
+      modalOpenInLastRender = false;
       app.innerHTML = renderAppShell({
         mode: 'standalone',
         content: renderViewLoading('fridge'),
@@ -373,24 +412,37 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
       });
       attachAppShellListeners(app);
       requestView('fridge');
-      finalizeFocus(fridgeTitle, viewLoadFailed('fridge') ? null : 'fridge');
+      createFinalizeFocus(beforeRenderFocus)(fridgeTitle, viewLoadFailed('fridge') ? null : 'fridge');
     } else if (!document.getElementById('fridge-display-root')) {
+      const beforeRenderFocus = captureFocusBeforeRender(app);
+      modalOpenInLastRender = false;
       app.innerHTML = fridge.renderFridgeDisplayView();
       attachAppShellListeners(app);
       fridge.attachFridgeDisplayListeners();
-      finalizeFocus(fridgeTitle);
+      createFinalizeFocus(beforeRenderFocus)(fridgeTitle);
     }
     return;
   }
   loadedView('fridge')?.stopFridgeDisplay();
 
   // Centralized leave-view cleanup: whenever the canonical view changes,
-  // tear down timers, microphones, speech audio, and active mini-games for the
-  // outgoing screen (covers world_map, dance_party, math_lab, letter_sounds,
-  // battle, dino_workout, pet_sanctuary, and hero_hq).
+  // tear down timers, microphones, speech audio, active canvases, and active mini-games
+  // for the outgoing screen (covers world_map, dance_party, math_lab, letter_sounds,
+  // battle, dino_workout, pet_sanctuary, hero_hq, parent_studio, parent_portal).
   const canonicalActiveView = resolveCanonicalView(activeView);
-  if (lastCanonicalView && lastCanonicalView !== canonicalActiveView) {
+  const isCanonicalTransition = lastCanonicalView !== null && lastCanonicalView !== canonicalActiveView;
+  if (isCanonicalTransition) {
+    if (mountedViewMod && typeof mountedViewMod.unmount === 'function') {
+      try {
+        mountedViewMod.unmount();
+      } catch (err) {
+        console.warn(`Failed to unmount view "${lastCanonicalView}":`, err);
+      }
+      mountedViewMod = null;
+    }
     abandonViewSession(lastCanonicalView);
+    destroyActiveCanvas();
+    mountedViewKey = null;
   }
   lastCanonicalView = canonicalActiveView;
 
@@ -447,6 +499,9 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
 
   // Only show a sign-in progress screen when actively returning from an OAuth redirect.
   if ((!state.isAuthenticated || !state.isHouseholdConfigured) && !isDirectPreview && isOAuthRedirectPending()) {
+    const beforeRenderFocus = captureFocusBeforeRender(app);
+    modalOpenInLastRender = false;
+    teardownStandardShellMount();
     app.innerHTML = renderAppShell({
       mode: 'standalone',
       rootClass: 'min-h-screen bg-slate-950 flex flex-col select-none animate-fade-in font-body',
@@ -472,11 +527,14 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
       `
     });
     attachAppShellListeners(app);
-    finalizeFocus('Little Hero Adventures');
+    createFinalizeFocus(beforeRenderFocus)('Little Hero Adventures');
     return;
   }
 
   if (((!state.isAuthenticated || !state.isHouseholdConfigured) && !isDirectPreview) || isPendingHandoff) {
+    const beforeRenderFocus = captureFocusBeforeRender(app);
+    modalOpenInLastRender = false;
+    teardownStandardShellMount();
     const onboardingStep = isPendingHandoff
       ? 'handoff'
       : (((!state.isAuthenticated || !state.isHouseholdConfigured) && state.householdSetupStep === 'ready')
@@ -510,7 +568,7 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
         window.location.reload();
       });
       requestModal('landing_auth', renderApp);
-      finalizeFocus(landingLoadingTitle);
+      createFinalizeFocus(beforeRenderFocus)(landingLoadingTitle);
       return;
     }
     app.innerHTML = renderAppShell({
@@ -522,7 +580,7 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
     });
     attachAppShellListeners(app);
     landingAuth.attachLandingAuthModalListeners();
-    finalizeFocus('Little Hero Adventures');
+    createFinalizeFocus(beforeRenderFocus)('Little Hero Adventures');
     return;
   }
 
@@ -530,25 +588,34 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
     startFamilyCalendarSync();
   }
 
-  let mainContent;
-  let attachViewListeners;
+  // Resolve the active screen descriptor without eagerly building HTML so
+  // unrelated background notifications skip view rendering in O(1) time.
   ensureViewDataListeners(activeView);
   let isLoadingView = false;
   let loadingViewKey = null;
-  // A screen that isn't loaded yet shows a loading card and renders again when it arrives.
   const lazyView = (key, renderName, attachName) => {
     const mod = loadedView(key);
-    if (mod) return { mainContent: mod[renderName](), attachViewListeners: mod[attachName] };
+    if (mod) {
+      return {
+        viewMod: mod,
+        renderFn: () => mod[renderName](),
+        attachFn: mod[attachName]
+      };
+    }
     isLoadingView = true;
     if (!viewLoadFailed(key)) loadingViewKey = key;
     requestView(key);
-    return { mainContent: renderViewLoading(key), attachViewListeners: () => {} };
+    return {
+      viewMod: null,
+      renderFn: () => renderViewLoading(key),
+      attachFn: () => {}
+    };
   };
 
+  let viewSpec;
   switch (activeView) {
     case 'dashboard':
-      mainContent = renderDashboardView();
-      attachViewListeners = attachDashboardListeners;
+      viewSpec = { viewMod: null, renderFn: renderDashboardView, attachFn: attachDashboardListeners };
       break;
     case 'quest_map':
     case 'adventures_map':
@@ -556,77 +623,75 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
     case 'adventure_map':
     case 'learn':
     case '/learn':
-      ({ mainContent, attachViewListeners } = lazyView('world_map', 'renderWorldAdventureMapView', 'attachWorldAdventureMapListeners'));
+      viewSpec = lazyView('world_map', 'renderWorldAdventureMapView', 'attachWorldAdventureMapListeners');
       break;
     case 'pet_sanctuary':
     case 'pet-sanctuary':
     case 'pet_pen':
     case 'pet-pen':
-      ({ mainContent, attachViewListeners } = lazyView('pet_sanctuary', 'renderPetSanctuaryView', 'attachPetSanctuaryListeners'));
+      viewSpec = lazyView('pet_sanctuary', 'renderPetSanctuaryView', 'attachPetSanctuaryListeners');
       break;
     case 'dino_workout':
-      ({ mainContent, attachViewListeners } = lazyView('dino_workout', 'renderDinoWorkoutView', 'attachDinoWorkoutListeners'));
+      viewSpec = lazyView('dino_workout', 'renderDinoWorkoutView', 'attachDinoWorkoutListeners');
       break;
     case 'pet_roster':
     case 'pet_detail':
       store.state.activeView = 'pet_sanctuary';
       store.getPetSanctuaryState().activeDrawer = 'roster';
-      ({ mainContent, attachViewListeners } = lazyView('pet_sanctuary', 'renderPetSanctuaryView', 'attachPetSanctuaryListeners'));
+      viewSpec = lazyView('pet_sanctuary', 'renderPetSanctuaryView', 'attachPetSanctuaryListeners');
       break;
     case 'pet_bath':
       store.state.activeView = 'pet_sanctuary';
       store.getPetSanctuaryState().activeDrawer = 'bath';
-      ({ mainContent, attachViewListeners } = lazyView('pet_sanctuary', 'renderPetSanctuaryView', 'attachPetSanctuaryListeners'));
+      viewSpec = lazyView('pet_sanctuary', 'renderPetSanctuaryView', 'attachPetSanctuaryListeners');
       break;
     case 'pet_locker':
       store.state.activeView = 'pet_sanctuary';
       store.getPetSanctuaryState().activeDrawer = 'wardrobe';
-      ({ mainContent, attachViewListeners } = lazyView('pet_sanctuary', 'renderPetSanctuaryView', 'attachPetSanctuaryListeners'));
+      viewSpec = lazyView('pet_sanctuary', 'renderPetSanctuaryView', 'attachPetSanctuaryListeners');
       break;
     case 'shop':
-      ({ mainContent, attachViewListeners } = lazyView('shop', 'renderShopView', 'attachShopListeners'));
+      viewSpec = lazyView('shop', 'renderShopView', 'attachShopListeners');
       break;
     case 'battle':
     case 'ar_battle':
     case 'dental_battle':
     case 'boost':
     case '/boost':
-      ({ mainContent, attachViewListeners } = lazyView('battle', 'renderBattleView', 'attachBattleListeners'));
+      viewSpec = lazyView('battle', 'renderBattleView', 'attachBattleListeners');
       break;
     case 'evolution':
-      ({ mainContent, attachViewListeners } = lazyView('pet_sanctuary', 'renderPetSanctuaryView', 'attachPetSanctuaryListeners'));
+      viewSpec = lazyView('pet_sanctuary', 'renderPetSanctuaryView', 'attachPetSanctuaryListeners');
       break;
     case 'dance_party':
     case 'teamwork_preview':
     case 'teamwork-preview':
     case '/teamwork-preview':
     case '/teamwork_preview':
-      ({ mainContent, attachViewListeners } = lazyView('dance_party', 'renderDancePartyView', 'attachDancePartyListeners'));
+      viewSpec = lazyView('dance_party', 'renderDancePartyView', 'attachDancePartyListeners');
       break;
     case 'profile':
-      ({ mainContent, attachViewListeners } = lazyView('profile', 'renderProfileView', 'attachProfileListeners'));
+      viewSpec = lazyView('profile', 'renderProfileView', 'attachProfileListeners');
       break;
     case 'hero_hq':
     case 'hero_forge':
     case 'hero-forge':
-      ({ mainContent, attachViewListeners } = lazyView('hero_hq', 'renderHeroHQView', 'attachHeroHQListeners'));
+      viewSpec = lazyView('hero_hq', 'renderHeroHQView', 'attachHeroHQListeners');
       break;
     case 'parent_portal':
       if (!store.isParentUnlocked()) {
         store.state.activeView = 'dashboard';
-        mainContent = renderDashboardView();
-        attachViewListeners = attachDashboardListeners;
+        viewSpec = { viewMod: null, renderFn: renderDashboardView, attachFn: attachDashboardListeners };
       } else {
-        ({ mainContent, attachViewListeners } = lazyView('parent_portal', 'renderParentPortalView', 'attachParentPortalListeners'));
+        viewSpec = lazyView('parent_portal', 'renderParentPortalView', 'attachParentPortalListeners');
       }
       break;
     case 'parent_studio':
       if (!store.isParentUnlocked()) {
         store.state.activeView = 'dashboard';
-        mainContent = renderDashboardView();
-        attachViewListeners = attachDashboardListeners;
+        viewSpec = { viewMod: null, renderFn: renderDashboardView, attachFn: attachDashboardListeners };
       } else {
-        ({ mainContent, attachViewListeners } = lazyView('parent_studio', 'renderParentStudioView', 'attachParentStudioListeners'));
+        viewSpec = lazyView('parent_studio', 'renderParentStudioView', 'attachParentStudioListeners');
       }
       break;
     case 'bedtime_sanctuary':
@@ -634,128 +699,206 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
     case 'bedtime_story':
     case 'bedtime-story':
     case 'storybook':
-      ({ mainContent, attachViewListeners } = lazyView('bedtime_story', 'renderBedtimeStoryView', 'setupBedtimeStoryListeners'));
+      viewSpec = lazyView('bedtime_story', 'renderBedtimeStoryView', 'setupBedtimeStoryListeners');
       break;
     case 'letters':
     case 'letter_sounds':
-      ({ mainContent, attachViewListeners } = lazyView('letter_sounds', 'renderLetterSoundsView', 'attachLetterSoundsListeners'));
+      viewSpec = lazyView('letter_sounds', 'renderLetterSoundsView', 'attachLetterSoundsListeners');
       break;
     case 'math_lab':
-      ({ mainContent, attachViewListeners } = lazyView('math_lab', 'renderMathLabView', 'attachMathLabListeners'));
+      viewSpec = lazyView('math_lab', 'renderMathLabView', 'attachMathLabListeners');
       break;
     case 'story_library':
     case 'picture_books':
-      ({ mainContent, attachViewListeners } = lazyView('story_library', 'renderStoryLibraryView', 'attachStoryLibraryListeners'));
+      viewSpec = lazyView('story_library', 'renderStoryLibraryView', 'attachStoryLibraryListeners');
       break;
     default:
-      mainContent = renderDashboardView();
-      attachViewListeners = attachDashboardListeners;
+      viewSpec = { viewMod: null, renderFn: renderDashboardView, attachFn: attachDashboardListeners };
       break;
   }
 
   // Emit virtual page view for the active app view (browser URL & title are synced by routeManifest)
   trackViewPageViewLazy(state.activeView);
 
-  // Lazy Modal & Widget Resolution (load each modal chunk only when open or triggered)
-  const neededStateModals = [];
-  const renderLazyModal = (key, isNeeded, renderFnName) => {
-    const mod = loadedModal(key);
-    if (mod) return mod[renderFnName]();
-    if (isNeeded) {
-      neededStateModals.push(key);
-      requestModal(key, renderApp);
+  const resolvedView = store.getState().activeView;
+  const resolvedCanonicalView = resolveCanonicalView(resolvedView);
+  const isGuestPreview = isGuestPreviewSession(store.getState());
+  const isParentView = resolvedView === 'parent_portal' || resolvedView === 'parent_studio';
+  const pageTitle = getViewTitle(resolvedView);
+  const needsSrOnlyHeading = isLoadingView || BATTLE_VIEW_NAMES.includes(resolvedView);
+  const srOnlyHeadingMode = needsSrOnlyHeading ? true : 'auto';
+
+  // Mount persistent shell skeleton ONCE; subsequent updates patch individual slots
+  // without ever overwriting app.innerHTML.
+  const existingSlots = getAppShellSlots(app);
+  const isInitialShellMount = !existingSlots;
+  const slots = existingSlots || mountAppShell(app);
+  if (!slots) return;
+
+  const effectiveViewKey = isLoadingView
+    ? `__loading__:${loadingViewKey || resolvedCanonicalView}`
+    : resolvedCanonicalView;
+  const isMainViewMount = isInitialShellMount || isCanonicalTransition || mountedViewKey !== effectiveViewKey;
+
+  // Determine whether #main-content needs a DOM update before capturing focus/drafts.
+  // A tagged change the view does not subscribe to (sync, wallet, connectivity...) still
+  // re-renders when the view's markup would differ, so nothing on screen goes stale.
+  let shouldUpdateMain = isMainViewMount || changedSlices == null;
+  let viewIgnoresChange = false;
+  if (!shouldUpdateMain) {
+    const usesLifecycle = typeof mountedViewMod?.update === 'function';
+    const viewSlices = mountedViewMod?.subscribedSlices;
+    const subscribed = usesLifecycle
+      ? (!viewSlices || viewSlices.some((s) => changedSlices.has(s)))
+      : !isShellOnlyUpdate(changedSlices);
+    if (subscribed) {
+      shouldUpdateMain = true;
     } else {
-      noteModalNotNeeded(key);
-    }
-    return '';
-  };
-
-  const currentHeroId = state.selectedHero?.id || 'hero_1';
-  const hasPendingGiftCrate =
-    activeView !== 'parent_portal' &&
-    typeof store.getGiftCratesForHero === 'function' &&
-    store.getGiftCratesForHero(currentHeroId).length > 0;
-  const needsGiftCrate = hasPendingGiftCrate || Boolean(state.activeUnboxingCrateId);
-
-  const isParentView = activeView === 'parent_portal' || activeView === 'parent_studio';
-  const rewardModalHtml = renderLazyModal('reward', Boolean(state.rewardModal) && !isParentView, 'renderRewardModal');
-  const feedbackNoticeHtml = renderLazyModal('feedback_notice', Boolean(state.feedbackNotice), 'renderFeedbackNoticeModal');
-  const feedbackNoticeIsModal = !isParentView && typeof feedbackNoticeHtml === 'string' && feedbackNoticeHtml.trim() !== '';
-  const parentLockHtml = loadedModal('parent_lock')?.renderParentLockModal() || '';
-  const householdLinkHtml = loadedModal('household_link')?.renderHouseholdLinkModal() || '';
-  const petSelectionHtml = renderLazyModal('pet_selection', Boolean(state.petSelectionModal?.isOpen), 'renderPetSelectionModal');
-  const canShowOnboardingWizard = !isDirectPreview && isOnboardingWizardAllowedView(activeView);
-  const needsOnboardingWizard = canShowOnboardingWizard && Boolean(state.selectedHero) && state.selectedHero.hasCompletedOnboarding !== true;
-  const onboardingWizardHtml = canShowOnboardingWizard
-    ? renderLazyModal('onboarding_wizard', needsOnboardingWizard, 'renderOnboardingWizardModal')
-    : (noteModalNotNeeded('onboarding_wizard'), '');
-  const petLockerHtml = renderLazyModal('pet_locker', Boolean(state.petLockerModal?.isOpen), 'renderPetLockerModal');
-  const mysterySurpriseHtml = renderLazyModal('mystery_surprise', Boolean(state.mysterySurprise?.isOpen), 'renderMysterySurpriseModal');
-
-  // The companion cheer button is docked in TopHeader (or the first-quest dashboard);
-  // LiveRexWidget.js stays lazy: a light placeholder shows until it loads.
-  const liveRexMod = loadedModal('live_rex');
-  if (!liveRexMod) {
-    if (state.liveRex?.isOpen) {
-      neededStateModals.push('live_rex');
-      requestModal('live_rex', renderApp);
-    } else {
-      noteModalNotNeeded('live_rex');
+      shouldUpdateMain = viewSpec.renderFn() !== lastMainHtml;
+      viewIgnoresChange = usesLifecycle && shouldUpdateMain;
     }
   }
 
-  const giftCrateMod = loadedModal('gift_crate');
-  if (!giftCrateMod) {
-    if (needsGiftCrate) {
-      neededStateModals.push('gift_crate');
-      requestModal('gift_crate', renderApp);
-    } else {
-      noteModalNotNeeded('gift_crate');
-    }
-  }
-  const giftCrateWidgetHtml = giftCrateMod ? giftCrateMod.renderGiftCrateWidget() : '';
-  const giftCrateModalHtml = giftCrateMod ? giftCrateMod.renderGiftCrateModal() : '';
+  // Capture focus/drafts before any slot is rewritten
+  const beforeRenderFocus = captureFocusBeforeRender(app);
+  const savedFieldDrafts = captureFieldDrafts(app);
+
+  const previewOverlayMod = loadedModal('preview_overlay');
   const needsPreviewOverlay = Boolean(
     state.previewSignUpPrompt ||
     ((!state.isAuthenticated || !state.isHouseholdConfigured) && (state.isPreviewMode || isPreviewableView(activeView)))
   );
-  const previewOverlayMod = loadedModal('preview_overlay');
   if (!previewOverlayMod && needsPreviewOverlay) {
     requestModal('preview_overlay', renderApp);
   }
-  const previewBannerHtml = previewOverlayMod ? previewOverlayMod.renderPreviewBanner() : '';
-  const previewSignUpSheetHtml = previewOverlayMod ? previewOverlayMod.renderPreviewSignUpSheet() : '';
   const updateReadyPromptMod = loadedModal('update_ready_prompt');
   if (!updateReadyPromptMod && isPwaUpdatePromptVisible()) {
     requestModal('update_ready_prompt', renderApp);
   }
-  const updateReadyPromptHtml = updateReadyPromptMod ? updateReadyPromptMod.renderUpdateReadyPrompt() : '';
-  const modalFallback = getActiveModalFallback(neededStateModals);
-  activeFallbackModalKey = modalFallback ? modalFallback.key : null;
-  const modalFallbackHtml = renderModalFallbackDialog(modalFallback);
-  modalOpenInLastRender =
-    feedbackNoticeIsModal ||
-    [previewSignUpSheetHtml, rewardModalHtml, parentLockHtml, householdLinkHtml, petSelectionHtml, onboardingWizardHtml,
-      petLockerHtml, mysterySurpriseHtml, giftCrateModalHtml, modalFallbackHtml]
-      .some((html) => typeof html === 'string' && html.trim() !== '') ||
-    Boolean(state.liveRex?.isOpen);
+  const liveRexMod = loadedModal('live_rex');
 
-  const resolvedView = store.getState().activeView;
-  const isGuestPreview = isGuestPreviewSession(store.getState());
-  const pageTitle = getViewTitle(resolvedView);
-  const needsSrOnlyHeading = isLoadingView || BATTLE_VIEW_NAMES.includes(resolvedView);
-
-  // Render Full Application Shell
-  app.innerHTML = renderAppShell({
-    mode: 'standard',
-    content: mainContent,
-    pageTitle,
-    srOnlyHeading: needsSrOnlyHeading ? true : 'auto',
-    headerHtml: isGuestPreview
+  // 1. Header slot update (independent of #main-content)
+  let didUpdateHeader = false;
+  {
+    const previewBannerHtml = previewOverlayMod ? previewOverlayMod.renderPreviewBanner() : '';
+    const updateReadyPromptHtml = updateReadyPromptMod ? updateReadyPromptMod.renderUpdateReadyPrompt() : '';
+    const headerHtml = isGuestPreview
       ? `${previewBannerHtml}${updateReadyPromptHtml}`
-      : `${isParentView ? renderParentTopHeader() : renderTopHeader()}${updateReadyPromptHtml}`,
-    navHtml: isGuestPreview ? renderPreviewBottomNav() : (isParentView ? '' : renderBottomNav()),
-    modalsHtml: `
+      : `${isParentView ? renderParentTopHeader() : renderTopHeader()}${updateReadyPromptHtml}`;
+    if (headerHtml !== lastHeaderHtml) {
+      slots.headerSlot.innerHTML = headerHtml;
+      lastHeaderHtml = headerHtml;
+      didUpdateHeader = true;
+      if (isGuestPreview) {
+        if (previewOverlayMod) {
+          previewOverlayMod.attachPreviewBannerListeners();
+        }
+      } else if (isParentView) {
+        attachParentTopHeaderListeners();
+      } else {
+        attachTopHeaderListeners();
+      }
+      if (updateReadyPromptMod) {
+        updateReadyPromptMod.attachUpdateReadyPromptListeners();
+      }
+      if (liveRexMod) {
+        liveRexMod.attachLiveRexWidgetListeners();
+        attachedLiveRexMod = liveRexMod;
+      } else {
+        attachLiveRexShellListener(renderApp);
+      }
+    } else if (liveRexMod && attachedLiveRexMod !== liveRexMod) {
+      // The widget's chunk arrived without changing the header markup.
+      liveRexMod.attachLiveRexWidgetListeners();
+      attachedLiveRexMod = liveRexMod;
+    }
+  }
+
+  // 2. Navigation slot update (independent of #main-content)
+  let didUpdateNav = false;
+  {
+    const navHtml = isGuestPreview ? renderPreviewBottomNav() : (isParentView ? '' : renderBottomNav());
+    if (navHtml !== lastNavHtml) {
+      slots.navSlot.innerHTML = navHtml;
+      lastNavHtml = navHtml;
+      didUpdateNav = true;
+      if (isGuestPreview) {
+        attachPreviewBottomNavListeners();
+      } else if (!isParentView) {
+        attachBottomNavListeners();
+      }
+    }
+  }
+
+  // 3. Modals slot update (independent of #main-content)
+  let didUpdateModals = false;
+  {
+    const neededStateModals = [];
+    const renderLazyModal = (key, isNeeded, renderFnName) => {
+      const mod = loadedModal(key);
+      if (mod) return mod[renderFnName]();
+      if (isNeeded) {
+        neededStateModals.push(key);
+        requestModal(key, renderApp);
+      } else {
+        noteModalNotNeeded(key);
+      }
+      return '';
+    };
+
+    const currentHeroId = state.selectedHero?.id || 'hero_1';
+    const hasPendingGiftCrate =
+      resolvedView !== 'parent_portal' &&
+      typeof store.getGiftCratesForHero === 'function' &&
+      store.getGiftCratesForHero(currentHeroId).length > 0;
+    const needsGiftCrate = hasPendingGiftCrate || Boolean(state.activeUnboxingCrateId);
+
+    const rewardModalHtml = renderLazyModal('reward', Boolean(state.rewardModal) && !isParentView, 'renderRewardModal');
+    const feedbackNoticeHtml = renderLazyModal('feedback_notice', Boolean(state.feedbackNotice), 'renderFeedbackNoticeModal');
+    const feedbackNoticeIsModal = !isParentView && typeof feedbackNoticeHtml === 'string' && feedbackNoticeHtml.trim() !== '';
+    const parentLockHtml = loadedModal('parent_lock')?.renderParentLockModal() || '';
+    const householdLinkHtml = loadedModal('household_link')?.renderHouseholdLinkModal() || '';
+    const petSelectionHtml = renderLazyModal('pet_selection', Boolean(state.petSelectionModal?.isOpen), 'renderPetSelectionModal');
+    const canShowOnboardingWizard = !isDirectPreview && isOnboardingWizardAllowedView(resolvedView);
+    const needsOnboardingWizard = canShowOnboardingWizard && Boolean(state.selectedHero) && state.selectedHero.hasCompletedOnboarding !== true;
+    const onboardingWizardHtml = canShowOnboardingWizard
+      ? renderLazyModal('onboarding_wizard', needsOnboardingWizard, 'renderOnboardingWizardModal')
+      : (noteModalNotNeeded('onboarding_wizard'), '');
+    const petLockerHtml = renderLazyModal('pet_locker', Boolean(state.petLockerModal?.isOpen), 'renderPetLockerModal');
+    const mysterySurpriseHtml = renderLazyModal('mystery_surprise', Boolean(state.mysterySurprise?.isOpen), 'renderMysterySurpriseModal');
+
+    if (!liveRexMod) {
+      if (state.liveRex?.isOpen) {
+        neededStateModals.push('live_rex');
+        requestModal('live_rex', renderApp);
+      } else {
+        noteModalNotNeeded('live_rex');
+      }
+    }
+
+    const giftCrateMod = loadedModal('gift_crate');
+    if (!giftCrateMod) {
+      if (needsGiftCrate) {
+        neededStateModals.push('gift_crate');
+        requestModal('gift_crate', renderApp);
+      } else {
+        noteModalNotNeeded('gift_crate');
+      }
+    }
+    const giftCrateWidgetHtml = giftCrateMod ? giftCrateMod.renderGiftCrateWidget() : '';
+    const giftCrateModalHtml = giftCrateMod ? giftCrateMod.renderGiftCrateModal() : '';
+    const previewSignUpSheetHtml = previewOverlayMod ? previewOverlayMod.renderPreviewSignUpSheet() : '';
+    const modalFallback = getActiveModalFallback(neededStateModals);
+    activeFallbackModalKey = modalFallback ? modalFallback.key : null;
+    const modalFallbackHtml = renderModalFallbackDialog(modalFallback);
+    modalOpenInLastRender =
+      feedbackNoticeIsModal ||
+      [previewSignUpSheetHtml, rewardModalHtml, parentLockHtml, householdLinkHtml, petSelectionHtml, onboardingWizardHtml,
+        petLockerHtml, mysterySurpriseHtml, giftCrateModalHtml, modalFallbackHtml]
+        .some((html) => typeof html === 'string' && html.trim() !== '') ||
+      Boolean(state.liveRex?.isOpen);
+
+    const modalsHtml = `
       ${previewSignUpSheetHtml}
       ${rewardModalHtml}
       ${feedbackNoticeHtml}
@@ -768,51 +911,84 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
       ${giftCrateWidgetHtml}
       ${giftCrateModalHtml}
       ${modalFallbackHtml}
-    `
-  });
+    `;
 
-  // Attach All Component Listeners (only for loaded modals)
-  attachAppShellListeners(app);
-  if (isGuestPreview) {
-    if (previewOverlayMod) {
-      previewOverlayMod.attachPreviewBannerListeners();
+    if (modalsHtml !== lastModalsHtml) {
+      slots.modalsSlot.innerHTML = modalsHtml;
+      lastModalsHtml = modalsHtml;
+      didUpdateModals = true;
+      if (previewOverlayMod) {
+        previewOverlayMod.attachPreviewSignUpSheetListeners();
+      }
+      loadedModal('reward')?.attachRewardModalListeners();
+      loadedModal('feedback_notice')?.attachFeedbackNoticeModalListeners();
+      loadedModal('parent_lock')?.attachParentLockListeners();
+      loadedModal('household_link')?.attachHouseholdLinkModalListeners();
+      loadedModal('pet_selection')?.attachPetSelectionModalListeners();
+      if (canShowOnboardingWizard) loadedModal('onboarding_wizard')?.attachOnboardingWizardModalListeners();
+      loadedModal('pet_locker')?.attachPetLockerModalListeners();
+      loadedModal('mystery_surprise')?.attachMysterySurpriseModalListeners();
+      if (liveRexMod && !didUpdateHeader) {
+        liveRexMod.attachLiveRexWidgetListeners();
+        attachedLiveRexMod = liveRexMod;
+      }
+      loadedModal('gift_crate')?.attachGiftCrateListeners();
     }
-    attachPreviewBottomNavListeners();
-  } else if (isParentView) {
-    attachParentTopHeaderListeners();
-  } else {
-    attachTopHeaderListeners();
-    attachBottomNavListeners();
   }
-  if (updateReadyPromptMod) {
-    updateReadyPromptMod.attachUpdateReadyPromptListeners();
+
+  // 4. Main slot update (mount on route transition, incremental update on same-view)
+  let didReplaceMainHtml = false;
+  const setMainContent = (html) => {
+    didReplaceMainHtml = true;
+    lastMainHtml = html;
+    // Stop the outgoing markup's animation loop, as a full re-render always did.
+    destroyActiveCanvas();
+    setMainSlotContent(slots.mainSlot, {
+      content: html,
+      pageTitle,
+      srOnlyHeading: srOnlyHeadingMode
+    });
+  };
+  const viewCtx = { state, pageTitle, srOnlyHeading: srOnlyHeadingMode, setMainContent };
+
+  if (isMainViewMount) {
+    if (!isLoadingView && hasViewLifecycle(viewSpec.viewMod)) {
+      mountedViewMod = viewSpec.viewMod;
+      viewSpec.viewMod.mount(slots.mainSlot, viewCtx);
+    } else {
+      mountedViewMod = null;
+      setMainContent(viewSpec.renderFn());
+      viewSpec.attachFn();
+    }
+    mountedViewKey = effectiveViewKey;
+  } else if (shouldUpdateMain) {
+    if (mountedViewMod && typeof mountedViewMod.update === 'function') {
+      mountedViewMod.update(state, viewIgnoresChange ? null : changedSlices, slots.mainSlot, viewCtx);
+      // Patched in place (charts): remember the markup this state renders to.
+      if (!didReplaceMainHtml) lastMainHtml = viewSpec.renderFn();
+    } else {
+      setMainContent(viewSpec.renderFn());
+      viewSpec.attachFn();
+    }
   }
-  if (previewOverlayMod) {
-    previewOverlayMod.attachPreviewSignUpSheetListeners();
+
+  if (didReplaceMainHtml || didUpdateModals) {
+    restoreFieldDrafts(savedFieldDrafts);
   }
-  loadedModal('reward')?.attachRewardModalListeners();
-  loadedModal('feedback_notice')?.attachFeedbackNoticeModalListeners();
-  loadedModal('parent_lock')?.attachParentLockListeners();
-  loadedModal('household_link')?.attachHouseholdLinkModalListeners();
-  loadedModal('pet_selection')?.attachPetSelectionModalListeners();
-  if (canShowOnboardingWizard) loadedModal('onboarding_wizard')?.attachOnboardingWizardModalListeners();
-  loadedModal('pet_locker')?.attachPetLockerModalListeners();
-  loadedModal('mystery_surprise')?.attachMysterySurpriseModalListeners();
-  if (liveRexMod) {
-    liveRexMod.attachLiveRexWidgetListeners();
-  } else {
-    attachLiveRexShellListener(renderApp);
+  if (didReplaceMainHtml || didUpdateModals || isViewChange) {
+    createFinalizeFocus(beforeRenderFocus)(pageTitle, loadingViewKey);
+  } else if (didUpdateHeader || didUpdateNav) {
+    syncModalDialogA11y({ appRoot: app, beforeRenderFocus });
   }
-  loadedModal('gift_crate')?.attachGiftCrateListeners();
-  attachViewListeners();
-  restoreFieldDrafts(savedFieldDrafts);
-  finalizeFocus(pageTitle, loadingViewKey);
-  ensureModelViewerIfUsed(app);
-  ensureAndikaIfUsed(app);
-  if (app?.querySelector?.('model-viewer[data-tint]')) {
-    import('./utils/modelViewerTint.js')
-      .then(({ applyModelTints }) => applyModelTints(app))
-      .catch((err) => ignoreExpectedError('lazy modelViewerTint load', err));
+
+  if (didReplaceMainHtml || didUpdateModals) {
+    ensureModelViewerIfUsed(app);
+    ensureAndikaIfUsed(app);
+    if (app?.querySelector?.('model-viewer[data-tint]')) {
+      import('./utils/modelViewerTint.js')
+        .then(({ applyModelTints }) => applyModelTints(app))
+        .catch((err) => ignoreExpectedError('lazy modelViewerTint load', err));
+    }
   }
 }
 
@@ -833,6 +1009,7 @@ let lastRenderedView = null;
 let activeTransition = null;
 let renderScheduled = false;
 let renderRafId = null;
+let pendingChangedSlices = undefined;
 
 function cancelScheduledRender() {
   if (bootCoalesceTimerId !== null) {
@@ -867,6 +1044,8 @@ function applyReadingFontMode() {
 }
 
 function flushStateUpdate() {
+  const changedSlices = pendingChangedSlices === undefined ? null : pendingChangedSlices;
+  pendingChangedSlices = undefined;
   applyReadingFontMode();
   applyCalmMotionClass();
   const currentView = store.getState().activeView;
@@ -892,7 +1071,7 @@ function flushStateUpdate() {
     try {
       pendingRouteFocusTitle = null;
       const transition = document.startViewTransition(() => {
-        renderApp({ isViewChange: true, deferRouteFocus: true });
+        renderApp({ isViewChange: true, deferRouteFocus: true, changedSlices });
       });
       activeTransition = transition;
 
@@ -934,12 +1113,27 @@ function flushStateUpdate() {
     }
   }
 
-  renderApp({ isViewChange });
+  renderApp({ isViewChange, changedSlices });
 }
 
 let entryStylesReady = true;
 
-function handleStateUpdate() {
+function mergePendingSlices(changedSlices) {
+  if (changedSlices == null) {
+    pendingChangedSlices = null;
+    return;
+  }
+  if (pendingChangedSlices === null) return;
+  if (!(pendingChangedSlices instanceof Set)) {
+    pendingChangedSlices = new Set();
+  }
+  for (const s of changedSlices) {
+    pendingChangedSlices.add(s);
+  }
+}
+
+function handleStateUpdate(_state, changedSlices = null) {
+  mergePendingSlices(changedSlices);
   if (!authReadyMetricRecorded && store.getState().isAuthReady) {
     recordAuthReadyMetric(false);
   }
@@ -1106,19 +1300,19 @@ loadAnalyticsModule().then((mod) => {
 });
 initLazyModalEventBridges(renderApp);
 store.subscribe(handleStateUpdate);
-subscribePwaUpdate(handleStateUpdate);
+subscribePwaUpdate(() => handleStateUpdate(store.getState(), new Set(['pwa', 'header'])));
 applyReadingFontMode();
 // Calm Motion is per device: the OS setting by default, the header toggle overrides it.
 applyCalmMotionClass();
-watchOsReducedMotion(() => store.notify());
+watchOsReducedMotion(() => store.notify(['reducedMotion', 'header']));
 
 // Immediately notify the shell when browser connectivity changes so the header sync pill updates right away.
 window.addEventListener('offline', () => {
-  store.notify();
+  store.notify(['connectivity', 'sync', 'header']);
 });
 
 window.addEventListener('online', () => {
-  store.notify();
+  store.notify(['connectivity', 'sync', 'header']);
 });
 
 // Non-critical post-paint startup services (deferred out of cold-start entry chunk)
