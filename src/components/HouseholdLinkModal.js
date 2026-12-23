@@ -52,6 +52,8 @@ let createHouseholdSuccess = '';
 let householdVerifyFeedback = '';
 let householdVerifyTone = 'info'; // 'info' | 'success' | 'error'
 let isHouseholdVerifyLoading = false;
+// Keeps the "Switch or Create Household" disclosure as the user left it across re-renders.
+let switchCreateDisclosureOpen = false;
 
 export function setHouseholdLinkModalState(next = {}) {
   if (typeof next.isOpen === 'boolean') isHouseholdModalOpen = next.isOpen;
@@ -109,18 +111,18 @@ export function renderHouseholdLinkModal() {
           ${renderIconButton({ icon: 'close', label: 'Close Household Cloud Sync', id: 'household-modal-close', className: 'text-on-surface-variant hover:text-error text-2xl p-1' })}
         </div>
 
-        <!-- Parent Account Status / Firebase Auth Section -->
+        <!-- Parent Account Section -->
         <div class="bg-surface-container-high p-4 rounded-2xl border border-surface-container-highest flex flex-col gap-3">
           <div class="flex justify-between items-center">
-            <span class="text-xs font-black uppercase text-secondary">Firebase Parent Account</span>
+            <span class="text-xs font-black uppercase text-secondary">Parent Account</span>
             ${
               isPersistentLinked
                 ? `<span class="bg-primary/20 text-primary text-[9px] font-black uppercase px-2 py-0.5 rounded-full border border-primary/40 flex items-center gap-1">
                      <span class="w-1.5 h-1.5 rounded-full bg-primary animate-pulse"></span>
-                     Persistent Link Active
+                     Auto-Synced
                    </span>`
                 : `<span class="bg-surface-container-lowest text-on-surface-variant text-[9px] font-bold px-2 py-0.5 rounded-full">
-                     Standard Mode
+                     This Device
                    </span>`
             }
           </div>
@@ -199,25 +201,17 @@ export function renderHouseholdLinkModal() {
                 </div>
               ` : '')}
 
-              <!-- Automatic Stay-Signed-In Status Badge -->
-              <div class="bg-surface-container-lowest p-2.5 rounded-xl border border-primary/30 flex flex-col gap-1 text-[10px]">
-                <div class="flex items-center justify-between text-primary font-black">
-                  <span class="flex items-center gap-1">
-                    ${renderIcon('verified_user', { className: 'text-xs' })}
-                    Automatic Stay-Signed-In
-                  </span>
-                  <span class="text-on-surface-variant font-mono text-[9px]">Auto-Renew</span>
-                </div>
-                <p class="text-on-surface-variant text-[9px] font-medium leading-tight">
-                  This device stays linked across brief Wi-Fi drops and page refreshes, renewing automatically whenever your family uses the app.
+              <!-- Stays Signed In Info Box -->
+              <div class="bg-surface-container-lowest p-2.5 rounded-xl border border-primary/30 flex items-start gap-2 text-[11px]">
+                ${renderIcon('verified_user', { className: 'text-base text-primary shrink-0 mt-0.5' })}
+                <p class="text-on-surface-variant font-medium leading-snug">
+                  <strong class="text-inverse-surface font-black">Stays Signed In:</strong>
+                  ${
+                    linkSession?.expiresAt
+                      ? `Renews automatically while your family uses the app; if unused past <strong class="text-primary">${escapeHtml(new Date(linkSession.expiresAt).toLocaleDateString())}</strong>, simply sign in again.`
+                      : 'Renews automatically while your family uses the app.'
+                  }
                 </p>
-                ${
-                  linkSession?.expiresAt
-                    ? `<span class="text-[9px] text-on-surface-variant font-bold">
-                         Stay Signed In Through: <strong class="text-primary">${new Date(linkSession.expiresAt).toLocaleDateString()}</strong>
-                       </span>`
-                    : ''
-                }
               </div>
             </div>
           `
@@ -365,57 +359,61 @@ export function renderHouseholdLinkModal() {
             </div>
           ` : ''}
 
-          <!-- Household Sync Code Box -->
-          <div class="flex flex-col items-center text-center gap-3 py-1">
-            <div class="w-full bg-surface-container-lowest p-3.5 rounded-2xl border-2 border-primary/40 flex flex-col items-center gap-1 shadow-inner">
+          <!-- Family Sync Section -->
+          <div class="flex flex-col items-center text-center gap-3 py-0.5">
+            <div class="w-full bg-surface-container-lowest p-4 rounded-2xl border-2 border-primary/40 flex flex-col items-center gap-1.5 shadow-inner">
               <span class="text-[10px] font-black uppercase text-secondary tracking-widest">${escapeHtml(household.name)} Sync Code</span>
               ${activeSyncCode ? `
                 <span class="font-headline text-2xl font-black text-primary tracking-widest">${escapeHtml(activeSyncCode)}</span>
-                <span class="text-[10px] text-on-surface-variant font-bold">Use on other family tablets or phones to sync this household</span>
+                <span class="text-[11px] text-on-surface-variant font-semibold max-w-[260px]">Use on other family tablets or phones to sync this household</span>
               ` : `
                 <span class="font-headline text-lg font-black text-amber-300 tracking-wide">Not linked yet</span>
-                <span class="text-[10px] text-on-surface-variant font-bold">Heroes are saved on this device only. Create a household or join one with your family's code to sync.</span>
+                <span class="text-[11px] text-on-surface-variant font-semibold max-w-[260px]">Heroes are saved on this device only. Create a household or join one with your family's code to sync.</span>
               `}
+              <button id="household-copy-btn" type="button" class="mt-2 bg-surface-container-high hover:bg-surface-bright text-inverse-surface font-headline text-xs font-black py-2 px-4 rounded-xl border border-surface-container-highest inline-flex items-center gap-1.5 active:scale-95 transition-all cursor-pointer">
+                ${renderIcon('content_copy', { className: 'text-base text-primary' })}
+                <span data-copy-label="true">Copy Code</span>
+              </button>
             </div>
 
             ${isQuotaExhaustedGlobal() ? `
-              <div class="w-full bg-amber-500/15 border border-amber-500/40 rounded-xl p-2.5 text-[11px] text-amber-200 flex items-start gap-2">
+              <div class="w-full bg-amber-500/15 border border-amber-500/40 rounded-xl p-2.5 text-[11px] text-amber-200 flex items-start gap-2 text-left">
                 ${renderIcon('shield', { className: 'text-sm text-amber-400 shrink-0 mt-0.5' })}
-                <span><strong>Local Mode Active:</strong> Cloud daily free write limit reached. All hero progress, coins, chores, and pets are safely preserved on this device.</span>
+                <span><strong>Saved on Device:</strong> Cloud sync is paused for today. All hero progress, coins, chores, and pets are safely preserved on this device.</span>
               </div>
             ` : ''}
 
             <!-- Connected Devices Status & Manual Sync Trigger -->
-            <div class="w-full bg-surface-container-high p-3 rounded-xl border border-surface-container-highest flex items-center justify-between text-xs font-bold">
-              <span class="text-on-surface-variant flex items-center gap-1.5">
-                ${renderIcon('devices', { className: 'text-sm text-primary' })}
+            <div class="w-full px-1 pt-0.5 flex flex-wrap items-center justify-between gap-2 text-xs font-bold">
+              <span class="text-on-surface-variant flex items-center gap-1.5 whitespace-nowrap">
+                ${renderIcon('devices', { className: 'text-sm text-primary shrink-0' })}
                 ${Number(household.linkedDevices) || 1} Family Devices
               </span>
               
-              <div class="flex items-center gap-2">
-                <button id="household-force-sync-btn" type="button" class="bg-surface-container-lowest hover:bg-surface-bright text-secondary border border-secondary/30 font-headline text-[10px] font-black px-2.5 py-1 rounded-lg flex items-center gap-1 active:scale-95 transition-all shadow-xs">
-                  ${renderIcon('refresh', { className: 'text-xs' })}
+              <div class="flex items-center gap-2 ml-auto">
+                <button id="household-force-sync-btn" type="button" class="touch-target-min bg-surface-container-high hover:bg-surface-bright text-secondary border border-secondary/30 font-headline text-[10px] font-black px-2.5 py-1 rounded-lg flex items-center gap-1 whitespace-nowrap active:scale-95 transition-all shadow-xs cursor-pointer">
+                  ${renderIcon('refresh', { className: 'text-xs shrink-0' })}
                   Sync Now
                 </button>
-                <span class="${isQuotaExhaustedGlobal() ? 'text-amber-400' : 'text-primary'} flex items-center gap-1 text-[11px]">
-                  <span class="w-2 h-2 rounded-full ${isQuotaExhaustedGlobal() ? 'bg-amber-400' : 'bg-primary animate-ping'}"></span>
-                  ${isQuotaExhaustedGlobal() ? 'Local Mode (Quota Safe)' : escapeHtml(household.lastSync || 'Cloud Synced')}
+                <span class="${isQuotaExhaustedGlobal() ? 'text-amber-400' : 'text-primary'} flex items-center gap-1 text-[11px] whitespace-nowrap">
+                  <span class="w-1.5 h-1.5 rounded-full shrink-0 ${isQuotaExhaustedGlobal() ? 'bg-amber-400' : 'bg-primary animate-ping'}"></span>
+                  ${isQuotaExhaustedGlobal() ? 'Saved on Device' : escapeHtml(household.lastSync || 'Auto-Synced')}
                 </span>
               </div>
             </div>
 
-            ${PARENT_INVITES_ENABLED ? `<!-- Parent Device Pairing Invite Token Generator -->
+            ${PARENT_INVITES_ENABLED ? `<!-- Parent Device Pairing Invite Code Generator -->
             <div class="w-full bg-surface-container-high p-3 rounded-2xl border border-surface-container-highest flex flex-col gap-2 text-left">
               <div class="flex items-center justify-between gap-2">
                 <span class="text-[10px] font-black uppercase text-secondary tracking-wider flex items-center gap-1">
                   ${renderIcon('key', { className: 'text-sm normal-case shrink-0' })}
                   Pair New Device (15m Invite)
                 </span>
-                <div class="flex items-center gap-1.5 shrink-0">
-                  <button id="household-generate-invite-btn" type="button" class="bg-primary/20 hover:bg-primary/30 text-primary border border-primary/40 font-headline text-[10px] font-black px-2.5 py-1 rounded-lg active:scale-95 transition-all whitespace-nowrap">
+                <div class="flex items-center gap-2 shrink-0">
+                  <button id="household-generate-invite-btn" type="button" class="touch-target-min bg-primary/20 hover:bg-primary/30 text-primary border border-primary/40 font-headline text-[10px] font-black px-2.5 py-1 rounded-lg active:scale-95 transition-all whitespace-nowrap">
                     Generate Invite
                   </button>
-                  <button id="household-revoke-invites-btn" type="button" class="bg-error/15 hover:bg-error/25 text-error border border-error/30 font-headline text-[10px] font-black px-2 py-1 rounded-lg active:scale-95 transition-all whitespace-nowrap" title="Invalidate all active invite tokens">
+                  <button id="household-revoke-invites-btn" type="button" class="touch-target-min bg-error/15 hover:bg-error/25 text-error border border-error/30 font-headline text-[10px] font-black px-2 py-1 rounded-lg active:scale-95 transition-all whitespace-nowrap" title="Invalidate all active invite codes">
                     Revoke
                   </button>
                 </div>
@@ -426,12 +424,12 @@ export function renderHouseholdLinkModal() {
                 <div class="bg-surface-container-lowest p-2.5 rounded-xl border border-primary/40 flex flex-col gap-1.5">
                   <div class="flex items-center justify-between gap-2">
                     <code id="household-active-invite-code" class="font-mono text-xs font-black text-primary break-all select-all">${escapeHtml(activeInviteState.token)}</code>
-                    <button id="household-copy-invite-btn" type="button" class="bg-surface-container-highest hover:bg-surface-bright text-inverse-surface font-headline text-[10px] font-black px-2.5 py-1 rounded-lg shrink-0 active:scale-95">
-                      Copy Token
+                    <button id="household-copy-invite-btn" type="button" class="touch-target-min bg-surface-container-highest hover:bg-surface-bright text-inverse-surface font-headline text-[10px] font-black px-2.5 py-1 rounded-lg shrink-0 active:scale-95">
+                      Copy Code
                     </button>
                   </div>
                   <span class="text-[9px] text-on-surface-variant font-bold">
-                    Single-use token · expires at ${new Date(activeInviteState.expiresAtMs).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                    Single-use invite · expires at ${new Date(activeInviteState.expiresAtMs).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                   </span>
                 </div>
               `
@@ -439,44 +437,50 @@ export function renderHouseholdLinkModal() {
                     ? `<span class="text-[10px] text-error font-bold">${escapeHtml(activeInviteState.error)}</span>`
                     : activeInviteState?.status
                       ? `<span class="text-[10px] text-primary font-bold">${escapeHtml(activeInviteState.status)}</span>`
-                      : `<span class="text-[10px] text-on-surface-variant font-medium">Unlock Parent Portal or sign in with Google to generate a single-use invite token for a new family tablet.</span>`
+                      : `<span class="text-[10px] text-on-surface-variant font-medium">Generate a single-use invite code to pair a new family tablet or phone.</span>`
               }
             </div>` : ''}
 
-            <!-- Join Existing Household Option -->
-            <div class="w-full bg-surface-container-lowest p-3 rounded-2xl border border-surface-container-highest flex flex-col gap-2">
-              <label for="household-join-input" class="text-[10px] font-black uppercase text-on-surface-variant tracking-wider text-left">Join Another Household</label>
-              <div class="flex flex-col gap-2">
-                <input type="text" id="household-join-input" placeholder="Household Code (e.g. HERO-1234)" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl px-3 py-2 text-xs font-black uppercase tracking-wider text-inverse-surface focus:border-secondary" />
-                <div class="flex items-end gap-2">
-                  ${PARENT_INVITES_ENABLED ? renderFormField({
-                    id: 'household-join-invite-input',
-                    label: 'Parent Invite Token',
-                    labelClass: 'text-[10px] font-black uppercase text-on-surface-variant tracking-wider text-left',
-                    wrapperClass: 'flex-1',
-                    controlHtml: '<input type="text" id="household-join-invite-input" placeholder="e.g. INV-8K4M9P" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl px-3 py-2 text-xs font-mono font-bold text-inverse-surface focus:border-secondary" />'
-                  }) : ''}
-                  <button id="household-join-btn" type="button" class="bg-secondary hover:brightness-110 text-on-secondary font-headline text-xs font-black px-3 py-2 rounded-xl chunky-btn-sm active:scale-95">
-                    Join
-                  </button>
+            <!-- Secondary Workflows: Switch or Create Household -->
+            <details id="household-switch-create-disclosure" ${switchCreateDisclosureOpen ? 'open' : ''} class="group w-full bg-surface-container-high rounded-2xl border border-surface-container-highest overflow-hidden text-left">
+              <summary class="list-none [&::-webkit-details-marker]:hidden cursor-pointer px-4 py-3 flex items-center justify-between gap-2 text-xs font-headline font-black text-inverse-surface hover:bg-surface-bright/60 transition-colors">
+                <span>Switch or Create Household</span>
+                ${renderIcon('chevron_right', { className: 'text-lg text-on-surface-variant transition-transform group-open:rotate-90' })}
+              </summary>
+              <div class="px-3.5 pb-3.5 pt-2.5 flex flex-col gap-3 border-t border-surface-container-highest/60">
+                <!-- Join Another Household -->
+                <div class="w-full bg-surface-container-lowest p-3 rounded-xl border border-surface-container-highest flex flex-col gap-2">
+                  <label for="household-join-input" class="text-[10px] font-black uppercase text-on-surface-variant tracking-wider text-left">Join Another Household</label>
+                  <div class="flex flex-col gap-2">
+                    <input type="text" id="household-join-input" placeholder="Household Code (e.g. HERO-1234)" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl px-3 py-2 text-xs font-black uppercase tracking-wider text-inverse-surface focus:border-secondary" />
+                    <div class="flex items-end gap-2">
+                      ${PARENT_INVITES_ENABLED ? renderFormField({
+                        id: 'household-join-invite-input',
+                        label: 'Parent Invite Code',
+                        labelClass: 'text-[10px] font-black uppercase text-on-surface-variant tracking-wider text-left',
+                        wrapperClass: 'flex-1',
+                        controlHtml: '<input type="text" id="household-join-invite-input" placeholder="e.g. INV-8K4M9P" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl px-3 py-2 text-xs font-mono font-bold text-inverse-surface focus:border-secondary" />'
+                      }) : ''}
+                      <button id="household-join-btn" type="button" class="bg-secondary hover:brightness-110 text-on-secondary font-headline text-xs font-black px-4 py-2 rounded-xl chunky-btn-sm active:scale-95 cursor-pointer">
+                        Join
+                      </button>
+                    </div>
+                  </div>
                 </div>
+
+                <!-- Create New Household Trigger -->
+                <button id="household-create-fresh-btn" type="button" class="w-full bg-surface-container-highest hover:bg-surface-bright text-secondary font-headline text-xs font-black py-2.5 px-3 rounded-xl border border-surface-container-highest chunky-btn-sm flex items-center justify-center gap-1.5 cursor-pointer" title="Create a brand new household and code">
+                  ${renderIcon('add_home', { className: 'text-base' })}
+                  Create New Household
+                </button>
               </div>
-            </div>
+            </details>
           </div>
 
-          <!-- Action Buttons -->
-          <div class="flex gap-2">
-            <button id="household-create-fresh-btn" type="button" class="bg-surface-container-highest hover:bg-surface-bright text-secondary font-headline text-xs font-black py-3 px-3 rounded-xl border border-surface-container-highest chunky-btn-sm flex items-center gap-1 cursor-pointer" title="Generate a brand new household and code">
-              ${renderIcon('add_home', { className: 'text-sm' })}
-              New
-            </button>
-            <button id="household-copy-btn" type="button" class="flex-1 bg-surface-container-highest hover:bg-surface-bright text-inverse-surface font-headline text-xs font-black py-3 rounded-xl border border-surface-container-low chunky-btn-sm cursor-pointer">
-              Copy Code
-            </button>
-            <button id="household-close-action-btn" type="button" class="flex-1 bg-primary text-on-primary font-headline text-xs font-black py-3 rounded-xl chunky-btn border-primary-container cursor-pointer">
-              Done
-            </button>
-          </div>
+          <!-- Footer Action Button -->
+          <button id="household-close-action-btn" type="button" class="w-full bg-primary text-on-primary font-headline text-xs font-black py-3 rounded-xl chunky-btn border-primary-container cursor-pointer">
+            Done
+          </button>
         `}
 
       </div>
@@ -499,6 +503,7 @@ export function initHouseholdModal() {
   window.addEventListener('open-household-modal', () => {
     if (!store.isParentUnlocked()) return;
     isHouseholdModalOpen = true;
+    switchCreateDisclosureOpen = false;
     store.notify();
   });
 
@@ -508,6 +513,12 @@ export function initHouseholdModal() {
 }
 
 export function attachHouseholdLinkModalListeners() {
+  // Background sync re-renders the modal; keep the disclosure as the user left it.
+  const disclosure = document.getElementById('household-switch-create-disclosure');
+  disclosure?.addEventListener?.('toggle', () => {
+    switchCreateDisclosureOpen = Boolean(disclosure.open);
+  });
+
   const activeAuthError = householdAuthError || store.getAuthError();
   const errorEl = document.querySelector('[data-household-auth-error]');
   if (errorEl) errorEl.textContent = activeAuthError;
@@ -675,10 +686,10 @@ export function attachHouseholdLinkModalListeners() {
         Sound.hit();
         forceSyncBtn.innerHTML = `
           ${renderIcon('shield', { className: 'text-xs text-amber-400' })}
-          Local Mode Active
+          Saved on Device
         `;
         store.showNotice({
-          title: 'Local Mode Active',
+          title: 'Saved on Device',
           message: res?.message || res?.error || 'All hero progress is saved safely on this device',
           tone: 'warning',
           icon: 'shield'
@@ -713,10 +724,11 @@ export function attachHouseholdLinkModalListeners() {
       Promise.resolve(clipboard.writeText(code))
         .then(() => {
           Sound.fanfare();
-          copyBtn.textContent = 'Copied!';
+          const copyLabel = copyBtn.querySelector?.('[data-copy-label]') || copyBtn;
+          copyLabel.textContent = 'Copied!';
           announceStatus('Household code copied', { politeness: 'polite' });
           setTimeout(() => {
-            copyBtn.textContent = 'Copy Code';
+            copyLabel.textContent = 'Copy Code';
           }, 1500);
         })
         .catch((err) => {
@@ -838,7 +850,7 @@ export function attachHouseholdLinkModalListeners() {
         activeInviteState = {
           token: null,
           expiresAtMs: null,
-          error: err?.message || 'Unlock Parent Portal (PIN) or sign in with Google to generate an invite token.',
+          error: err?.message || 'Sign in with your parent account or try again to generate an invite code.',
           status: null
         };
       } finally {
@@ -933,7 +945,9 @@ export function attachHouseholdLinkModalListeners() {
           Sound.hit();
           store.showNotice({
             title: 'Could Not Link',
-            message: res?.error || 'Please check the code and invite token and try again.',
+            message: res?.error || (PARENT_INVITES_ENABLED
+              ? 'Please check the household code and invite code and try again.'
+              : 'Please check the household code and try again.'),
             tone: 'error',
             icon: 'error'
           });

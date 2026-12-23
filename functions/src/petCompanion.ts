@@ -8,7 +8,7 @@ import {
   CHAT_SAFETY_SETTINGS, TECHNICAL_REASONS, cleanTopics, describeReplyShape, companionSafetyRule, guardChildMessage, guardCompanionReply, safeCompanionLine,
 } from "./storyEngine/companionGuard";
 import { resolvePetPersona } from "./petPersonas";
-import { errorSummary, extractRequestIdFromHeaders, logInfo, logSecurityEvent, logWarn, runCallableWithTrace } from "./logging";
+import { errorSummary, extractRequestIdFromHeaders, getActiveTraceContext, logInfo, logSecurityEvent, logWarn, runCallableWithTrace } from "./logging";
 import { logGeminiUsage, startGeminiTimer } from "./storyEngine/geminiUsage";
 import { sanitizeFocusHabits, sanitizeInterests } from "./heroPersonalization";
 import { normalizeHouseholdCode, validateHeroId } from "./heroValidators";
@@ -112,7 +112,9 @@ export async function handleChatWithPet(
   request: { auth?: { uid?: string } | null; data?: unknown; rawRequest?: { headers?: Record<string, unknown> } },
   deps: ChatWithPetDeps = {}
 ) {
-  const requestId = extractRequestIdFromHeaders(request.rawRequest?.headers as Record<string, unknown> | undefined);
+  const requestId =
+    getActiveTraceContext()?.requestId ||
+    extractRequestIdFromHeaders(request.rawRequest?.headers as Record<string, unknown> | undefined);
   const uid = request.auth?.uid;
   if (!request.auth || !uid) {
     logSecurityEvent({
@@ -561,6 +563,6 @@ export const chatWithPet = onCall(
   async (request) => runCallableWithTrace(request, (_traceCtx, cleanData) => handleChatWithPet({
     ...request,
     data: cleanData,
-  }))
+  }), "chatWithPet")
 );
 

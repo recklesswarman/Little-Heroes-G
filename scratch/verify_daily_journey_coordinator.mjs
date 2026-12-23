@@ -33,7 +33,8 @@ console.log('\n🧪 Daily Journey Coordinator & Repaired AI Micro-Quests Verific
 const heroA = {
   id: 'hero_maya',
   name: 'Maya',
-  age: 7,
+  readingLevel: 'independent',
+  gameDifficulty: 'hard',
   level: 3,
   xp: 20,
   xpNext: 100,
@@ -50,7 +51,8 @@ const heroA = {
 const heroB = {
   id: 'hero_leo',
   name: 'Leo',
-  age: 3,
+  readingLevel: 'pre_reader',
+  gameDifficulty: 'easy',
   level: 1,
   xp: 0,
   xpNext: 100,
