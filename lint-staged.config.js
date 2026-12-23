@@ -85,6 +85,7 @@ export default {
       'node scripts/check_reduced_motion.mjs',
       'node scripts/check_tailwind_sources.mjs',
       'node scripts/check_file_inputs.mjs',
+      'node scripts/check_aria_controls.mjs',
       'node scratch/verify_user_copy_hygiene.mjs'
     );
     return cmds;

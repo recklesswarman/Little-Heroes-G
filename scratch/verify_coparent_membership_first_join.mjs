@@ -58,13 +58,13 @@ function createMockFirestore() {
     collection: (name) => makeCollectionRef(name),
     doc: (path) => makeDocRef(path),
     async getAll(...refs) {
-      return Promise.all(refs.map((ref) => ref.get()));
+      return Promise.all(refs.filter((ref) => typeof ref.get === 'function').map((ref) => ref.get()));
     },
     async runTransaction(fn) {
       const stagedWrites = [];
       const tx = {
         get: (ref) => ref.get(),
-        getAll: (...refs) => Promise.all(refs.map((ref) => ref.get())),
+        getAll: (...refs) => Promise.all(refs.filter((ref) => typeof ref.get === 'function').map((ref) => ref.get())),
         set: (ref, data, opts) => stagedWrites.push({ op: 'set', ref, data: clone(data), opts }),
         update: (ref, data) => stagedWrites.push({ op: 'update', ref, data: clone(data) }),
         delete: (ref) => stagedWrites.push({ op: 'delete', ref })
