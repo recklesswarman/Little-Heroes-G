@@ -7,6 +7,7 @@ import { getScrollBehavior } from '../utils/reducedMotion.js';
 import {
   renderTabList,
   renderToggleButton,
+  renderToggleGroup,
   attachTabListKeyboard,
   announceStatus,
   buildLabelInName
@@ -1222,34 +1223,38 @@ export function renderParentPortalView() {
           </div>
 
           <!-- Multi-Kid Selector Pills -->
-          <div id="screentime-kid-pill-bar" class="flex items-center gap-2 overflow-x-auto pb-1 hide-scrollbar">
-            <button data-screentime-kid="all" class="screentime-kid-pill shrink-0 px-4 py-2.5 rounded-2xl text-xs font-headline font-black transition-all ${
-              selectedScreenTimeKidId === 'all'
-                ? 'btn-accent-info chunky-btn-sm shadow-xs'
-                : 'bg-surface-container hover:bg-surface-bright text-on-surface-variant border border-surface-container-highest'
-            }">
-              👨‍👩‍👧‍👦 All Kids (${heroes.length})
-            </button>
-            ${heroes
-              .map(
-                (h) => `
-              <button data-screentime-kid="${escapeHtml(h.id)}" class="screentime-kid-pill shrink-0 px-4 py-2.5 rounded-2xl text-xs font-headline font-black transition-all flex items-center gap-2 ${
-                selectedScreenTimeKidId === h.id
-                  ? 'btn-accent-info chunky-btn-sm shadow-xs'
-                  : 'bg-surface-container hover:bg-surface-bright text-on-surface-variant border border-surface-container-highest'
-              }">
-                ${renderAccessibleImage({
+          ${renderToggleGroup({
+            id: 'screentime-kid-pill-bar',
+            ariaLabel: 'Filter screen time by child',
+            className: 'flex items-center gap-2 overflow-x-auto pb-1 hide-scrollbar',
+            items: [
+              {
+                pressed: selectedScreenTimeKidId === 'all',
+                dataAttrs: { 'data-screentime-kid': 'all' },
+                className: `screentime-kid-pill shrink-0 px-4 py-2.5 rounded-2xl text-xs font-headline font-black transition-all ${
+                  selectedScreenTimeKidId === 'all'
+                    ? 'btn-accent-info chunky-btn-sm shadow-xs'
+                    : 'bg-surface-container hover:bg-surface-bright text-on-surface-variant border border-surface-container-highest'
+                }`,
+                content: `👨‍👩‍👧‍👦 All Kids (${heroes.length})`
+              },
+              ...heroes.map((h) => ({
+                pressed: selectedScreenTimeKidId === h.id,
+                dataAttrs: { 'data-screentime-kid': h.id },
+                className: `screentime-kid-pill shrink-0 px-4 py-2.5 rounded-2xl text-xs font-headline font-black transition-all flex items-center gap-2 ${
+                  selectedScreenTimeKidId === h.id
+                    ? 'btn-accent-info chunky-btn-sm shadow-xs'
+                    : 'bg-surface-container hover:bg-surface-bright text-on-surface-variant border border-surface-container-highest'
+                }`,
+                content: `${renderAccessibleImage({
                   src: h.avatar,
                   fallbackSrc: KID_AVATARS[0].url,
                   decorative: true,
                   className: 'w-5 h-5 rounded-full object-cover border border-white/40'
-                })}
-                <span>${escapeHtml(h.name)}</span>
-              </button>
-            `
-              )
-              .join('')}
-          </div>
+                })}<span>${escapeHtml(h.name)}</span>`
+              }))
+            ]
+          })}
 
           <!-- Kid Screen Time Bank Cards -->
           <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -1538,34 +1543,38 @@ export function renderParentPortalView() {
           <!-- Controls: Kid Selector & Week Selector -->
           <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
             <!-- Multi-Kid Pills -->
-            <div id="report-kid-pill-bar" class="flex items-center gap-2 overflow-x-auto pb-1 hide-scrollbar w-full sm:w-auto">
-              <button data-report-kid="all" class="report-kid-pill shrink-0 px-4 py-2 rounded-2xl text-xs font-headline font-black transition-all ${
-                selectedReportKidId === 'all'
-                  ? 'bg-primary text-on-primary chunky-btn-sm shadow-xs'
-                  : 'bg-surface-container hover:bg-surface-bright text-on-surface-variant border border-surface-container-highest'
-              }">
-                👨‍👩‍👧‍👦 All Kids
-              </button>
-              ${heroes
-                .map(
-                  (h) => `
-                <button data-report-kid="${escapeHtml(h.id)}" class="report-kid-pill shrink-0 px-4 py-2 rounded-2xl text-xs font-headline font-black transition-all flex items-center gap-2 ${
-                  selectedReportKidId === h.id
-                    ? 'bg-primary text-on-primary chunky-btn-sm shadow-xs'
-                    : 'bg-surface-container hover:bg-surface-bright text-on-surface-variant border border-surface-container-highest'
-                }">
-                  ${renderAccessibleImage({
+            ${renderToggleGroup({
+              id: 'report-kid-pill-bar',
+              ariaLabel: 'Filter weekly report by child',
+              className: 'flex items-center gap-2 overflow-x-auto pb-1 hide-scrollbar w-full sm:w-auto',
+              items: [
+                {
+                  pressed: selectedReportKidId === 'all',
+                  dataAttrs: { 'data-report-kid': 'all' },
+                  className: `report-kid-pill shrink-0 px-4 py-2 rounded-2xl text-xs font-headline font-black transition-all ${
+                    selectedReportKidId === 'all'
+                      ? 'bg-primary text-on-primary chunky-btn-sm shadow-xs'
+                      : 'bg-surface-container hover:bg-surface-bright text-on-surface-variant border border-surface-container-highest'
+                  }`,
+                  content: '👨‍👩‍👧‍👦 All Kids'
+                },
+                ...heroes.map((h) => ({
+                  pressed: selectedReportKidId === h.id,
+                  dataAttrs: { 'data-report-kid': h.id },
+                  className: `report-kid-pill shrink-0 px-4 py-2 rounded-2xl text-xs font-headline font-black transition-all flex items-center gap-2 ${
+                    selectedReportKidId === h.id
+                      ? 'bg-primary text-on-primary chunky-btn-sm shadow-xs'
+                      : 'bg-surface-container hover:bg-surface-bright text-on-surface-variant border border-surface-container-highest'
+                  }`,
+                  content: `${renderAccessibleImage({
                     src: h.avatar,
                     fallbackSrc: KID_AVATARS[0].url,
                     decorative: true,
                     className: 'w-5 h-5 rounded-full object-cover border border-white/40'
-                  })}
-                  <span>${escapeHtml(h.name)}</span>
-                </button>
-              `
-                )
-                .join('')}
-            </div>
+                  })}<span>${escapeHtml(h.name)}</span>`
+                }))
+              ]
+            })}
 
             <!-- Week Selector -->
             ${renderFormField({
