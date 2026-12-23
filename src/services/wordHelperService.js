@@ -7,6 +7,7 @@
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { createIconElement } from '../utils/icon.js';
 import { serverApiUrl, tracedFetch } from './serverApi.js';
+import { getMemberAuthHeaders } from './memberAuthClient.js';
 import { speakCompanion, isRexSpeaking } from './voiceService.js';
 
 const WORD_PATTERN = /([A-Za-z][A-Za-z'’]*)/;
@@ -32,12 +33,18 @@ export function wrapTappableWords(text) {
 const cache = new Map();
 
 /** Fetches a short meaning. Resolves to { word, phonetic, meanings } or null. */
-export async function lookupWord(word, fetchImpl = globalThis.fetch) {
+export async function lookupWord(word, fetchImpl = globalThis.fetch, { getAuthHeaders = getMemberAuthHeaders } = {}) {
   const key = String(word || '').toLowerCase();
   if (!key || typeof fetchImpl !== 'function') return null;
   if (cache.has(key)) return cache.get(key);
   try {
-    const res = await tracedFetch(serverApiUrl(`/api/dictionary/define?word=${encodeURIComponent(key)}`), {}, fetchImpl);
+    const { headers, token, householdCode } = await getAuthHeaders();
+    if (!token || !householdCode) return null;
+    const res = await tracedFetch(
+      serverApiUrl(`/api/dictionary/define?word=${encodeURIComponent(key)}`),
+      { headers },
+      fetchImpl
+    );
     const type = res.headers?.get?.('content-type') || '';
     if (!res.ok || !type.includes('json')) return null;
     const data = await res.json();
