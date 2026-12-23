@@ -15,7 +15,7 @@ Versioned Terraform configuration for GCP Cloud Monitoring and Billing Budgets t
    - AGY Cloud Run (`little-heroes-rex-agy`) `GET /health` (`200` + `"status":"ok"`) and `GET /ready` (`200` + `"status":"ok"`; read-only, no Gemini calls or Firestore writes)
 3. **SLOs & Burn-Rate Alerts (`slo.tf`)**
    - App Hosting 28-day Availability SLO (`99.5%` non-5xx requests) with fast (1h) and slow (6h) burn-rate alerts.
-   - Log-based distribution metric (`little_heroes_apphosting_request_latency_ms`) extracting `jsonPayload.durationMs` from structured `http_request` logs, labeled by low-cardinality `route_tier` (`fast` or `ai_voice`) and excluding HTTP `101` WebSocket upgrades.
+   - Log-based distribution metric (`little_heroes_apphosting_request_latency_ms`) extracting `jsonPayload.durationMs` from structured `/api/*` `http_request` logs (excluding `/api/health/*`, Pi relay routes, static assets, and HTTP `101` WebSocket upgrades), labeled by low-cardinality `route_tier` (`fast` or `ai_voice`).
    - App Hosting 28-day **Fast API Latency SLO** (`route_tier="fast"`, default `95%` under `1500ms` via `latency_slo_goal` / `latency_threshold_ms`) with fast (1h) and sustained (6h) burn-rate alerts.
    - App Hosting 28-day **AI & Voice Latency SLO** (`route_tier="ai_voice"`, default `95%` under `15000ms` via `ai_latency_slo_goal` / `ai_latency_threshold_ms`) with dedicated fast (1h) and sustained (6h) burn-rate alerts.
    - AGY Cloud Run (`little-heroes-rex-agy`, `us-central1`) 28-day Availability (`99%`) and Latency (`95%` under `5000ms`) SLOs with burn-rate alerts.
