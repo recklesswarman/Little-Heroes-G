@@ -7,11 +7,12 @@ import {
   githubRequest,
   waitForWorkflowRun,
   type GithubPrDetail,
+  type PrUpdateResultStatus,
 } from "../lib/github.js";
 
 export default defineTool({
   description:
-    "Dispatch `.github/workflows/pr-agent-update.yml` to rebase a PR onto main, merge main into it, apply a 1-retry unified diff patch, or trigger ci.yml on a PR with missing checks, then wait for the workflow run and return the updated PR state along with structured `updateStatus` (such as `updated`, `ci_dispatched`, `ci_already_exists`, `conflict`, `workflow_permission_denied`, or `push_failed`) and `updateMessage`. When `updateStatus` is `ci_already_exists`, a `ci.yml` run already exists for that commit SHA and `mode='ci_only'` must not be retried for the same SHA.",
+    "Verify live PR state (open, non-draft, same-repo, base=main, matching expectedHeadSha) and, if valid, dispatch `.github/workflows/pr-agent-update.yml` to rebase a PR onto main, merge main into it, apply a 1-retry unified diff patch, or trigger ci.yml on a PR with missing checks, then wait for the workflow run and return the updated PR state along with structured `updateStatus` (such as `updated`, `ci_dispatched`, `ci_already_exists`, `conflict`, `workflow_permission_denied`, `push_failed`, or pre-dispatch/workflow skip codes `pr_not_open`, `pr_is_draft`, `fork_pr`, `wrong_base`, `sha_mismatch`) and `updateMessage`. When a pre-dispatch check fails, no workflow is dispatched (`workflowConclusion: 'skipped'`, `workflowUrl: null`). When `updateStatus` is `ci_already_exists`, a `ci.yml` run already exists for that commit SHA and `mode='ci_only'` must not be retried for the same SHA.",
   inputSchema: z.object({
     prNumber: z.number().int().positive(),
     mode: z.enum(["rebase", "merge", "patch", "ci_only"]),
@@ -42,6 +43,48 @@ export default defineTool({
       throw new Error(`Encoded patch is too large (${patchB64.length} chars; max 60000).`);
     }
 
+    const { owner, repo, fullName } = getRepoRef();
+    const livePr = await githubRequest<GithubPrDetail>(`/repos/${owner}/${repo}/pulls/${prNumber}`);
+
+    const buildSkipResult = (updateStatus: PrUpdateResultStatus, updateMessage: string) => ({
+      workflowConclusion: "skipped" as const,
+      workflowUrl: null,
+      previousHeadSha: expectedHeadSha,
+      newHeadSha: livePr.head.sha,
+      headChanged: livePr.head.sha !== expectedHeadSha,
+      updateStatus,
+      updateMessage,
+      ciAlreadyExists: false,
+      mergeable: livePr.mergeable,
+      mergeableState: livePr.mergeable_state,
+      steps: [] as Array<{ name: string; status: string; conclusion: string | null }>,
+    });
+
+    if (livePr.state !== "open") {
+      return buildSkipResult("pr_not_open", `PR #${prNumber} is ${livePr.state}, not open.`);
+    }
+    if (livePr.draft) {
+      return buildSkipResult("pr_is_draft", `PR #${prNumber} is a draft.`);
+    }
+    if (livePr.head.repo?.full_name !== fullName) {
+      return buildSkipResult(
+        "fork_pr",
+        `Refusing to modify fork PR #${prNumber} (${livePr.head.repo?.full_name ?? "unknown"} != ${fullName}).`,
+      );
+    }
+    if (livePr.base.ref !== "main") {
+      return buildSkipResult(
+        "wrong_base",
+        `PR #${prNumber} targets ${livePr.base.ref} instead of main.`,
+      );
+    }
+    if (livePr.head.sha !== expectedHeadSha) {
+      return buildSkipResult(
+        "sha_mismatch",
+        `HEAD SHA changed on PR #${prNumber} (expected ${expectedHeadSha}, actual ${livePr.head.sha}).`,
+      );
+    }
+
     const dispatchedAt = await dispatchWorkflow("pr-agent-update.yml", {
       pr_number: String(prNumber),
       mode,
@@ -57,7 +100,6 @@ export default defineTool({
       pollMs: 15_000,
     });
 
-    const { owner, repo } = getRepoRef();
     const [updatedPr, updateResult] = await Promise.all([
       githubRequest<GithubPrDetail>(`/repos/${owner}/${repo}/pulls/${prNumber}`),
       fetchPrUpdateResult(run.id, prNumber),

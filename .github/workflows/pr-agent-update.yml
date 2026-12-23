@@ -67,9 +67,25 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           PR_NUMBER: ${{ inputs.pr_number }}
+          MODE: ${{ inputs.mode }}
           EXPECTED_HEAD_SHA: ${{ inputs.expected_head_sha }}
         run: |
           set -euo pipefail
+          mkdir -p "${RUNNER_TEMP}/pr-agent"
+          RESULT_FILE="${RUNNER_TEMP}/pr-agent/result.json"
+
+          write_result() {
+            local status="$1"
+            local sha="$2"
+            local message="$3"
+            jq -n \
+              --arg status "$status" \
+              --arg mode "$MODE" \
+              --arg head_sha "$sha" \
+              --arg message "$message" \
+              '{status: $status, mode: $mode, head_sha: $head_sha, pushed: false, message: $message}' > "$RESULT_FILE"
+          }
+
           case "$PR_NUMBER" in
             ''|*[!0-9]*) echo "::error::Invalid PR number: $PR_NUMBER"; exit 1 ;;
           esac
@@ -82,27 +98,41 @@ jobs:
           head_repo=$(printf '%s' "$pr_json" | jq -r '.headRepository.nameWithOwner // ""')
 
           if [ "$state" != "OPEN" ]; then
-            echo "::error::PR #$PR_NUMBER is not open (state=$state)"
-            exit 1
+            msg="PR #$PR_NUMBER is not open (state=$state)"
+            write_result "pr_not_open" "$head_sha" "$msg"
+            echo "::notice::$msg"
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
           if [ "$is_draft" = "true" ]; then
-            echo "::error::PR #$PR_NUMBER is a draft"
-            exit 1
+            msg="PR #$PR_NUMBER is a draft"
+            write_result "pr_is_draft" "$head_sha" "$msg"
+            echo "::notice::$msg"
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
           if [ "$head_repo" != "$GH_REPO" ]; then
-            echo "::error::Refusing to modify fork PR #$PR_NUMBER ($head_repo != $GH_REPO)"
+            msg="Refusing to modify fork PR #$PR_NUMBER ($head_repo != $GH_REPO)"
+            write_result "fork_pr" "$head_sha" "$msg"
+            echo "::error::$msg"
             exit 1
           fi
           if [ "$base_ref" != "main" ]; then
-            echo "::error::PR #$PR_NUMBER targets $base_ref instead of main"
+            msg="PR #$PR_NUMBER targets $base_ref instead of main"
+            write_result "wrong_base" "$head_sha" "$msg"
+            echo "::error::$msg"
             exit 1
           fi
           if [ "$head_sha" != "$EXPECTED_HEAD_SHA" ]; then
-            echo "::error::HEAD SHA moved on PR #$PR_NUMBER (expected $EXPECTED_HEAD_SHA, actual $head_sha)"
-            exit 1
+            msg="HEAD SHA moved on PR #$PR_NUMBER (expected $EXPECTED_HEAD_SHA, actual $head_sha)"
+            write_result "sha_mismatch" "$head_sha" "$msg"
+            echo "::notice::$msg"
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
 
           {
+            echo "skip=false"
             echo "head_ref=$head_ref"
             echo "head_sha=$head_sha"
             echo "base_ref=$base_ref"
@@ -115,6 +145,7 @@ jobs:
       # pushing workflow updates. Without it, checkout falls back to `github.token`
       # and push rejections are recorded as `workflow_permission_denied` in result.json.
       - name: Checkout repository
+        if: steps.meta.outputs.skip != 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
@@ -124,6 +155,7 @@ jobs:
 
       - name: Execute branch update
         id: update
+        if: steps.meta.outputs.skip != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -312,7 +344,7 @@ jobs:
           exit 1
 
       - name: Dispatch CI on updated branch (optional)
-        if: steps.update.outputs.status == 'ci_only' || (inputs.run_ci && (steps.update.outputs.status == 'updated' || steps.update.outputs.status == 'patched'))
+        if: steps.meta.outputs.skip != 'true' && (steps.update.outputs.status == 'ci_only' || (inputs.run_ci && (steps.update.outputs.status == 'updated' || steps.update.outputs.status == 'patched')))
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}

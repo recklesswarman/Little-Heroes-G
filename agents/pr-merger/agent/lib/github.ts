@@ -264,6 +264,10 @@ export type PrUpdateResultStatus =
   | "conflict"
   | "patch_failed"
   | "sha_mismatch"
+  | "pr_not_open"
+  | "pr_is_draft"
+  | "fork_pr"
+  | "wrong_base"
   | "workflow_permission_denied"
   | "push_failed"
   | (string & {});
