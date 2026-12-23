@@ -147,7 +147,7 @@ await check('BedtimeStoryView renders Explorer Palette chips with 44px targets a
 
     const html = renderBedtimeStoryView();
     assert.ok(html.includes("3. From Today's Adventures (Tap to Include)"), 'renders section 3 heading');
-    assert.ok(html.includes('Local day synced'), 'renders Local day synced badge');
+    assert.ok(html.includes("From today's wins"), "renders From today's wins badge");
     assert.ok(html.includes('4. Optional Bedtime Wish or Real-Life Detail:'), 'renumbers wish section to 4');
     assert.ok(!/\b(pink|purple|magenta|violet|lavender|fuchsia)\b/i.test(html), 'zero pink or purple classes/colors');
 
