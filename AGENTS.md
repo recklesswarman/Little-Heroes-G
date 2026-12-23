@@ -249,6 +249,18 @@ node scratch/verify_cloudflare_worker_origin.mjs
 - Self-hosted (Pi) jobs never run for pull requests.
 - Local check (also part of `npm test`): `node scratch/verify_workflow_permissions.mjs`.
 
+## Dependabot Auto-Rebase
+
+- `.github/workflows/dependabot-rebase.yml` runs `scripts/dependabot-rebase.mjs` after `CI` succeeds on `main` (`workflow_run`) and on manual `workflow_dispatch` (with an optional `dry_run` input). It keeps workflow-level `permissions: contents: read`, keeps `contents: read` on the `rebase-dependabot-prs` job, and never auto-merges PRs.
+- **Required repository secret**: Configure `DEPENDABOT_REBASE_TOKEN` (a push-capable PAT or GitHub App token with repository push access and pull-request comment permission); the workflow falls back to `PR_AGENT_PUSH_TOKEN` if `DEPENDABOT_REBASE_TOKEN` is unset. `GITHUB_TOKEN` is used only for read-only repository API calls because `dependabot[bot]` rejects `@dependabot rebase` comments posted by `github-actions[bot]`.
+- In non-dry-run mode, `scripts/dependabot-rebase.mjs` runs a preflight identity and repository push-access check before posting comments, polls for `dependabot[bot]` push-access rejection replies (exiting non-zero if rejected), and stops suppressing retries when a prior `@dependabot rebase` comment was rejected by `dependabot[bot]`.
+- Local verification:
+  ```bash
+  node scratch/verify_dependabot_config_and_rebase.mjs
+  node scratch/verify_workflow_permissions.mjs
+  npm run lint:workflows
+  ```
+
 ## Raspberry Pi Atomic Releases, Rollback & Voice Pinning
 
 - `.github/workflows/deploy-pi.yml` passes `DEPLOY_SHA: ${{ github.sha }}` and runs `scripts/pi/update-little-heroes.sh` directly from `${{ github.sha }}` via `git show`. Releases are built in isolated `~/apps/little-heroes/releases/<sha>` directories (migrating legacy in-place checkouts to `~/apps/little-heroes/repo` on first run), swapped atomically onto `~/apps/little-heroes/current` via `mv -Tf`, health-checked on `/healthz` with automatic rollback + ntfy alerting on failure, and pruned to the 3 most recent releases.
