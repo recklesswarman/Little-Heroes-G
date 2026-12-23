@@ -225,7 +225,10 @@ test('Real-life redemption, digital gear purchase, theme unlock, weapon equip, a
   const redeemBtn = document.querySelector('.redeem-reward-btn');
   assert.ok(redeemBtn, 'Redeem button exists in Real-Life mode');
   redeemBtn.click();
-  assert.ok(Boolean(redeemedId), 'store.redeemRealLifeReward called with reward id');
+  assert.equal(redeemedId, null, 'First tap arms real-life redeem without calling store.redeemRealLifeReward');
+  assert.equal(redeemBtn.dataset.confirmArmed, '1', 'First tap arms redeem button');
+  redeemBtn.click();
+  assert.ok(Boolean(redeemedId), 'Second tap calls store.redeemRealLifeReward with reward id');
   store.redeemRealLifeReward = origRedeem;
 
   // Buy digital gear, equip weapon, feed snack, unlock theme
