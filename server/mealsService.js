@@ -153,7 +153,8 @@ export function createMealsHandlers({ env = process.env, fetchHouseholdImpl = fe
     return fetchHouseholdImpl(household(), {
       env,
       includeWalletSummary: false,
-      subcollections: []
+      subcollections: [],
+      fieldMask: ['mealPlan', 'stateSnapshot.mealPlan']
     });
   }
 
