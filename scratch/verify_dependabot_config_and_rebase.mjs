@@ -15,6 +15,7 @@
 
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -154,16 +155,65 @@ function testRebaseWorkflowFile() {
   assert.match(content, /branches:\s*\["main"\]/, 'Workflow must watch main branch');
   assert.match(content, /workflow_dispatch:/, 'Workflow must support workflow_dispatch');
 
-  assert.match(content, /contents:\s*read/, 'Workflow must request contents: read');
-  assert.match(content, /pull-requests:\s*write/, 'Workflow must request pull-requests: write');
-  assert.match(content, /checks:\s*read/, 'Workflow must request checks: read');
+  assert.match(content, /^\s*contents:\s*read$/m, 'Workflow must request contents: read');
+  assert.match(content, /^\s*pull-requests:\s*write$/m, 'Workflow must request pull-requests: write');
+  assert.match(content, /^\s*checks:\s*read$/m, 'Workflow must request checks: read');
 
-  assert.doesNotMatch(content, /contents:\s*write/, 'Workflow must not request contents: write');
+  assert.doesNotMatch(content, /^\s*contents:\s*write$/m, 'Workflow must not request contents: write');
   assert.doesNotMatch(content, /gh\s+pr\s+merge|@dependabot\s+merge/i, 'Workflow must never auto-merge PRs');
+
+  // Verify GitHub App token fallback step matches nightly-security-fix.yml pattern
+  assert.match(content, /id:\s*app-secrets/, 'Workflow must check GitHub App secrets presence');
   assert.match(
     content,
-    /DEPENDABOT_REBASE_TOKEN:\s*\$\{\{\s*secrets\.DEPENDABOT_REBASE_TOKEN\s*\|\|\s*secrets\.PR_AGENT_PUSH_TOKEN\s*\}\}/,
-    'Workflow must wire DEPENDABOT_REBASE_TOKEN with PR_AGENT_PUSH_TOKEN fallback'
+    /BOT_APP_CLIENT_ID:\s*\$\{\{\s*secrets\.BOT_APP_CLIENT_ID\s*\}\}/,
+    'Workflow must read BOT_APP_CLIENT_ID via env'
+  );
+  assert.match(
+    content,
+    /BOT_APP_PRIVATE_KEY:\s*\$\{\{\s*secrets\.BOT_APP_PRIVATE_KEY\s*\}\}/,
+    'Workflow must read BOT_APP_PRIVATE_KEY via env'
+  );
+  assert.match(content, /id:\s*app-token/, 'Workflow must define app-token step');
+  assert.match(
+    content,
+    /if:\s*steps\.app-secrets\.outputs\.configured == 'true'/,
+    'Workflow must gate app-token step on app-secrets.outputs.configured'
+  );
+  assert.match(
+    content,
+    /continue-on-error:\s*true/,
+    'Workflow must set continue-on-error: true on app-token step'
+  );
+  assert.match(
+    content,
+    /uses:\s*actions\/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e\s+#\s*v3\.5\.0/,
+    'Workflow must pin actions/create-github-app-token to v3.5.0 SHA'
+  );
+  assert.match(
+    content,
+    /owner:\s*\$\{\{\s*github\.repository_owner\s*\}\}/,
+    'App token must be scoped to github.repository_owner'
+  );
+  assert.match(
+    content,
+    /repositories:\s*\$\{\{\s*github\.event\.repository\.name\s*\}\}/,
+    'App token must be scoped to github.event.repository.name'
+  );
+  assert.match(
+    content,
+    /permission-contents:\s*write/,
+    'App token must request permission-contents: write'
+  );
+  assert.match(
+    content,
+    /permission-pull-requests:\s*write/,
+    'App token must request permission-pull-requests: write'
+  );
+  assert.match(
+    content,
+    /DEPENDABOT_REBASE_TOKEN:\s*\$\{\{\s*secrets\.DEPENDABOT_REBASE_TOKEN\s*\|\|\s*secrets\.PR_AGENT_PUSH_TOKEN\s*\|\|\s*steps\.app-token\.outputs\.token\s*\}\}/,
+    'Workflow must wire DEPENDABOT_REBASE_TOKEN with PR_AGENT_PUSH_TOKEN and GitHub App token fallback'
   );
   assert.doesNotMatch(
     content,
@@ -417,27 +467,142 @@ async function testPreflightTokenValidation() {
     text: async () => JSON.stringify({ message }),
   });
 
-  // 1. Missing push-capable commentToken in non-dry-run mode -> fails fast before any API call
-  let fetchCalled = false;
-  await assert.rejects(
-    () =>
-      runDependabotRebase({
-        repository: 'recklesswarman/Little-Heroes-G',
-        token: 'ghs_read_only_token',
-        commentToken: '',
-        mainSha,
-        dryRun: false,
-        fetchImpl: async () => {
-          fetchCalled = true;
-          throw new Error('fetch should not be called when commentToken is missing');
-        },
-        log: () => {},
-      }),
-    /DEPENDABOT_REBASE_TOKEN/
-  );
-  assert.equal(fetchCalled, false, 'Missing commentToken must fail before making API calls');
+  // Helper mock serving a single qualifying Dependabot PR (#656: failing CI, 179 commits behind)
+  const makeQualifyingFetch = ({ userHandler, repoHandler, postHandler } = {}) => {
+    const commentsByPr = { 656: [] };
+    return async (url, options = {}) => {
+      const p = new URL(url).pathname;
+      const method = options.method || 'GET';
+      if (method === 'GET' && p === '/repos/recklesswarman/Little-Heroes-G/pulls') {
+        return ok([
+          { number: 656, user: { login: DEPENDABOT_LOGIN }, draft: false, head: { sha: 'h656' } },
+        ]);
+      }
+      if (method === 'GET' && p === '/repos/recklesswarman/Little-Heroes-G/commits/h656/check-runs') {
+        return ok({
+          check_runs: [{ name: 'agy-service', status: 'completed', conclusion: 'failure' }],
+        });
+      }
+      if (method === 'GET' && p === `/repos/recklesswarman/Little-Heroes-G/compare/${mainSha}...h656`) {
+        return ok({ behind_by: 179 });
+      }
+      if (method === 'GET' && p === '/repos/recklesswarman/Little-Heroes-G/issues/656/comments') {
+        return ok(commentsByPr[656]);
+      }
+      if (method === 'GET' && p === '/user' && userHandler) {
+        return userHandler();
+      }
+      if (method === 'GET' && p === '/repos/recklesswarman/Little-Heroes-G' && repoHandler) {
+        return repoHandler();
+      }
+      if (method === 'POST' && p === '/repos/recklesswarman/Little-Heroes-G/issues/656/comments') {
+        if (postHandler) {
+          return postHandler(options, commentsByPr);
+        }
+        throw new Error('POST /comments should not be called');
+      }
+      throw new Error(`Unexpected fetch: ${method} ${p}`);
+    };
+  };
 
-  // 2. Token authenticating as github-actions[bot] -> fails fast without posting
+  // 1a. Zero open Dependabot PRs + empty commentToken -> exits cleanly without preflight or warnings
+  let preflightCalled = false;
+  const zeroPrLogs = [];
+  const zeroPrSummary = await runDependabotRebase({
+    repository: 'recklesswarman/Little-Heroes-G',
+    token: 'ghs_read_only_token',
+    commentToken: '',
+    mainSha,
+    dryRun: false,
+    fetchImpl: async (url) => {
+      const p = new URL(url).pathname;
+      if (p === '/user') {
+        preflightCalled = true;
+        throw new Error('/user preflight must not be called when 0 PRs qualify');
+      }
+      if (p === '/repos/recklesswarman/Little-Heroes-G/pulls') return ok([]);
+      throw new Error(`Unexpected fetch: ${p}`);
+    },
+    log: (msg) => zeroPrLogs.push(msg),
+  });
+  assert.equal(preflightCalled, false, 'Zero qualifying PRs must not invoke /user preflight');
+  assert.equal(zeroPrSummary.inspected, 0);
+  assert.equal(zeroPrSummary.rebased.length, 0);
+  assert.equal(zeroPrSummary.warnings.length, 0);
+  assert.equal(zeroPrSummary.errors.length, 0);
+  assert.ok(
+    zeroPrLogs.every((line) => !line.startsWith('::warning::')),
+    'Zero qualifying PRs must not emit a warning annotation'
+  );
+
+  // 1b. Healthy Dependabot PRs only + empty commentToken -> exits cleanly without preflight or warnings
+  const healthySummary = await runDependabotRebase({
+    repository: 'recklesswarman/Little-Heroes-G',
+    token: 'ghs_read_only_token',
+    commentToken: '',
+    mainSha,
+    dryRun: false,
+    fetchImpl: async (url) => {
+      const p = new URL(url).pathname;
+      if (p === '/repos/recklesswarman/Little-Heroes-G/pulls') {
+        return ok([
+          { number: 400, user: { login: DEPENDABOT_LOGIN }, draft: false, head: { sha: 'h400' } },
+        ]);
+      }
+      if (p === '/repos/recklesswarman/Little-Heroes-G/commits/h400/check-runs') {
+        return ok({ check_runs: [{ name: 'test', status: 'completed', conclusion: 'success' }] });
+      }
+      if (p === `/repos/recklesswarman/Little-Heroes-G/compare/${mainSha}...h400`) {
+        return ok({ behind_by: 3 });
+      }
+      throw new Error(`Unexpected fetch: ${p}`);
+    },
+    log: () => {},
+  });
+  assert.equal(healthySummary.inspected, 1);
+  assert.equal(healthySummary.rebased.length, 0);
+  assert.equal(healthySummary.skipped.length, 1);
+  assert.equal(healthySummary.warnings.length, 0);
+  assert.equal(healthySummary.errors.length, 0);
+
+  // 1c. Qualifying PR (#656) + empty commentToken -> emits ::warning::, writes step summary, exits cleanly
+  const warningLogs = [];
+  const tmpSummaryDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dependabot-rebase-summary-'));
+  const tmpSummaryPath = path.join(tmpSummaryDir, 'summary.md');
+  try {
+    const missingTokenSummary = await runDependabotRebase({
+      repository: 'recklesswarman/Little-Heroes-G',
+      token: 'ghs_read_only_token',
+      commentToken: '',
+      mainSha,
+      dryRun: false,
+      stepSummaryPath: tmpSummaryPath,
+      fetchImpl: makeQualifyingFetch(),
+      log: (msg) => warningLogs.push(msg),
+    });
+
+    assert.equal(missingTokenSummary.inspected, 1);
+    assert.equal(missingTokenSummary.rebased.length, 0);
+    assert.equal(missingTokenSummary.errors.length, 0, 'Missing write token must exit cleanly (0 errors)');
+    assert.equal(missingTokenSummary.warnings.length, 1);
+    const warningLine = warningLogs.find((line) => line.startsWith('::warning::'));
+    assert.ok(warningLine, 'Must emit a GitHub Actions ::warning:: annotation');
+    assert.match(warningLine, /#656/, 'Warning must list affected PR number');
+    assert.match(warningLine, /DEPENDABOT_REBASE_TOKEN/);
+    assert.match(warningLine, /PR_AGENT_PUSH_TOKEN/);
+    assert.match(warningLine, /BOT_APP_CLIENT_ID/);
+    assert.match(warningLine, /BOT_APP_PRIVATE_KEY/);
+
+    const writtenSummary = fs.readFileSync(tmpSummaryPath, 'utf8');
+    assert.match(writtenSummary, /PR #656/);
+    assert.match(writtenSummary, /gh pr comment 656 --body "@dependabot rebase"/);
+    assert.match(writtenSummary, /BOT_APP_CLIENT_ID/);
+    assert.match(writtenSummary, /BOT_APP_PRIVATE_KEY/);
+  } finally {
+    fs.rmSync(tmpSummaryDir, { recursive: true, force: true });
+  }
+
+  // 2. Qualifying PR + token authenticating as github-actions[bot] -> fails fast without posting
   let postCalled = false;
   await assert.rejects(
     async () => {
@@ -448,12 +613,13 @@ async function testPreflightTokenValidation() {
           commentToken: secretToken,
           mainSha,
           dryRun: false,
-          fetchImpl: async (url, options = {}) => {
-            if (options.method === 'POST') postCalled = true;
-            const p = new URL(url).pathname;
-            if (p === '/user') return ok({ login: GITHUB_ACTIONS_LOGIN });
-            throw new Error(`Unexpected fetch: ${p}`);
-          },
+          fetchImpl: makeQualifyingFetch({
+            userHandler: () => ok({ login: GITHUB_ACTIONS_LOGIN }),
+            postHandler: () => {
+              postCalled = true;
+              throw new Error('POST should not be called');
+            },
+          }),
           log: () => {},
         });
       } catch (err) {
@@ -465,7 +631,7 @@ async function testPreflightTokenValidation() {
   );
   assert.equal(postCalled, false);
 
-  // 3. Token identical to GITHUB_TOKEN with 403 on /user -> fails fast
+  // 3. Qualifying PR + token identical to GITHUB_TOKEN with 403 on /user -> fails fast
   await assert.rejects(
     async () => {
       try {
@@ -475,11 +641,9 @@ async function testPreflightTokenValidation() {
           commentToken: secretToken,
           mainSha,
           dryRun: false,
-          fetchImpl: async (url) => {
-            const p = new URL(url).pathname;
-            if (p === '/user') return fail(403, 'Resource not accessible by integration');
-            throw new Error(`Unexpected fetch: ${p}`);
-          },
+          fetchImpl: makeQualifyingFetch({
+            userHandler: () => fail(403, 'Resource not accessible by integration'),
+          }),
           log: () => {},
         });
       } catch (err) {
@@ -490,7 +654,7 @@ async function testPreflightTokenValidation() {
     /GITHUB_TOKEN/
   );
 
-  // 4. User token lacking push access -> fails fast
+  // 4. Qualifying PR + expired/invalid token (401 on /user) -> fails fast
   await assert.rejects(
     async () => {
       try {
@@ -500,14 +664,33 @@ async function testPreflightTokenValidation() {
           commentToken: secretToken,
           mainSha,
           dryRun: false,
-          fetchImpl: async (url) => {
-            const p = new URL(url).pathname;
-            if (p === '/user') return ok({ login: 'read-only-user' });
-            if (p === '/repos/recklesswarman/Little-Heroes-G') {
-              return ok({ permissions: { pull: true, push: false } });
-            }
-            throw new Error(`Unexpected fetch: ${p}`);
-          },
+          fetchImpl: makeQualifyingFetch({
+            userHandler: () => fail(401, 'Bad credentials'),
+          }),
+          log: () => {},
+        });
+      } catch (err) {
+        assert.ok(!err.message.includes(secretToken), 'Error message must never leak token value');
+        throw err;
+      }
+    },
+    /HTTP 401/
+  );
+
+  // 5. Qualifying PR + user token lacking push access -> fails fast
+  await assert.rejects(
+    async () => {
+      try {
+        await runDependabotRebase({
+          repository: 'recklesswarman/Little-Heroes-G',
+          token: 'ghs_read_only_token',
+          commentToken: secretToken,
+          mainSha,
+          dryRun: false,
+          fetchImpl: makeQualifyingFetch({
+            userHandler: () => ok({ login: 'read-only-user' }),
+            repoHandler: () => ok({ permissions: { pull: true, push: false } }),
+          }),
           log: () => {},
         });
       } catch (err) {
@@ -518,26 +701,39 @@ async function testPreflightTokenValidation() {
     /lacks push access/
   );
 
-  // 5. GitHub App installation token (403 on /user, distinct from GITHUB_TOKEN, push: true) -> passes preflight
+  // 6. Qualifying PR + GitHub App installation token (403 on /user, distinct from GITHUB_TOKEN, push: true) -> passes preflight and posts
+  const appPosted = [];
   const appSummary = await runDependabotRebase({
     repository: 'recklesswarman/Little-Heroes-G',
     token: 'ghs_read_only_token',
     commentToken: 'ghs_push_capable_app_token',
     mainSha,
     dryRun: false,
-    fetchImpl: async (url) => {
-      const p = new URL(url).pathname;
-      if (p === '/user') return fail(403, 'Resource not accessible by integration');
-      if (p === '/repos/recklesswarman/Little-Heroes-G') {
-        return ok({ permissions: { pull: true, push: true } });
-      }
-      if (p === '/repos/recklesswarman/Little-Heroes-G/pulls') return ok([]);
-      throw new Error(`Unexpected fetch: ${p}`);
-    },
+    rejectionCheckDelayMs: 0,
+    rejectionCheckAttempts: 1,
+    fetchImpl: makeQualifyingFetch({
+      userHandler: () => fail(403, 'Resource not accessible by integration'),
+      repoHandler: () => ok({ permissions: { pull: true, push: true } }),
+      postHandler: (options, commentsByPr) => {
+        const body = JSON.parse(options.body);
+        const created = {
+          id: 9001,
+          user: { login: 'little-heroes-bot[bot]' },
+          body: body.body,
+          created_at: '2026-12-23T06:00:00Z',
+        };
+        appPosted.push(body.body);
+        commentsByPr[656] = [created];
+        return ok(created);
+      },
+    }),
     log: () => {},
   });
   assert.equal(appSummary.errors.length, 0);
-  assert.equal(appSummary.inspected, 0);
+  assert.equal(appSummary.inspected, 1);
+  assert.deepEqual(appSummary.rebased.map((r) => r.number), [656]);
+  assert.equal(appPosted.length, 1);
+  assert.ok(appPosted[0].startsWith('@dependabot rebase'));
 }
 
 async function testRunDependabotRebaseEndToEnd() {

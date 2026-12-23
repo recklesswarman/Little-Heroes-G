@@ -11,6 +11,7 @@
  * - Zero external dependencies (uses Node 22 built-in `fetch`).
  */
 
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -294,6 +295,28 @@ function createGitHubClient({ token, apiBase = DEFAULT_API_BASE, fetchImpl = fet
   return { requestRaw, requestJson, paginateArray, listLatestCheckRuns };
 }
 
+const ACCEPTED_SECRETS_LIST =
+  'DEPENDABOT_REBASE_TOKEN, PR_AGENT_PUSH_TOKEN, or BOT_APP_CLIENT_ID and BOT_APP_PRIVATE_KEY';
+
+export function buildMissingTokenStepSummary(candidates) {
+  const lines = [
+    '## Dependabot Auto-Rebase: Push-Capable Secret Not Configured',
+    '',
+    `Found ${candidates.length} Dependabot pull request(s) needing \`${REBASE_COMMAND}\`, but no push-capable token was configured.`,
+    `\`GITHUB_TOKEN\` authenticates as \`${GITHUB_ACTIONS_LOGIN}\` and is rejected by Dependabot.`,
+    '',
+    `Configure one of the following repository secrets to enable automated rebasing: \`DEPENDABOT_REBASE_TOKEN\`, \`PR_AGENT_PUSH_TOKEN\`, or \`BOT_APP_CLIENT_ID\` and \`BOT_APP_PRIVATE_KEY\`.`,
+    '',
+    '### Affected Pull Requests',
+    '',
+    ...candidates.map(
+      (c) => `- PR #${c.prNumber} (${c.reason}): \`gh pr comment ${c.prNumber} --body "${REBASE_COMMAND}"\``
+    ),
+    '',
+  ];
+  return lines.join('\n');
+}
+
 export async function verifyRebaseTokenAccess({
   client,
   owner,
@@ -306,13 +329,13 @@ export async function verifyRebaseTokenAccess({
     actorLogin = typeof userResp.data?.login === 'string' ? userResp.data.login : null;
     if (actorLogin && actorLogin.toLowerCase() === GITHUB_ACTIONS_LOGIN) {
       throw new Error(
-        `DEPENDABOT_REBASE_TOKEN authenticates as ${GITHUB_ACTIONS_LOGIN}, which Dependabot rejects for "${REBASE_COMMAND}". Configure a push-capable user PAT or GitHub App token in DEPENDABOT_REBASE_TOKEN (or PR_AGENT_PUSH_TOKEN).`
+        `DEPENDABOT_REBASE_TOKEN authenticates as ${GITHUB_ACTIONS_LOGIN}, which Dependabot rejects for "${REBASE_COMMAND}". Configure a push-capable user PAT or GitHub App token via ${ACCEPTED_SECRETS_LIST}.`
       );
     }
   } else if (userResp.status === 403) {
     if (isSameAsGithubToken) {
       throw new Error(
-        `DEPENDABOT_REBASE_TOKEN matches GITHUB_TOKEN (${GITHUB_ACTIONS_LOGIN}), which Dependabot rejects for "${REBASE_COMMAND}". Configure a push-capable user PAT or GitHub App token in DEPENDABOT_REBASE_TOKEN (or PR_AGENT_PUSH_TOKEN).`
+        `DEPENDABOT_REBASE_TOKEN matches GITHUB_TOKEN (${GITHUB_ACTIONS_LOGIN}), which Dependabot rejects for "${REBASE_COMMAND}". Configure a push-capable user PAT or GitHub App token via ${ACCEPTED_SECRETS_LIST}.`
       );
     }
     // GitHub App installation tokens return 403 on GET /user; verify push
@@ -320,21 +343,21 @@ export async function verifyRebaseTokenAccess({
     actorLogin = 'app-integration';
   } else {
     throw new Error(
-      `Preflight token check failed: GitHub API GET /user returned HTTP ${userResp.status}. Verify DEPENDABOT_REBASE_TOKEN (or PR_AGENT_PUSH_TOKEN) is valid and not expired.`
+      `Preflight token check failed: GitHub API GET /user returned HTTP ${userResp.status}. Verify ${ACCEPTED_SECRETS_LIST} is valid and not expired.`
     );
   }
 
   const repoResp = await client.requestRaw(`/repos/${owner}/${repo}`);
   if (!repoResp.ok) {
     throw new Error(
-      `Preflight token check failed: unable to verify repository permissions on ${owner}/${repo} (HTTP ${repoResp.status}). Verify DEPENDABOT_REBASE_TOKEN (or PR_AGENT_PUSH_TOKEN) has repository access.`
+      `Preflight token check failed: unable to verify repository permissions on ${owner}/${repo} (HTTP ${repoResp.status}). Verify ${ACCEPTED_SECRETS_LIST} has repository access.`
     );
   }
 
   const hasPushAccess = repoResp.data?.permissions?.push === true;
   if (!hasPushAccess) {
     throw new Error(
-      `DEPENDABOT_REBASE_TOKEN (authenticated as ${actorLogin || 'unknown'}) lacks push access to ${owner}/${repo}. Grant push access or update the DEPENDABOT_REBASE_TOKEN (or PR_AGENT_PUSH_TOKEN) repository secret.`
+      `DEPENDABOT_REBASE_TOKEN (authenticated as ${actorLogin || 'unknown'}) lacks push access to ${owner}/${repo}. Grant push access or update ${ACCEPTED_SECRETS_LIST}.`
     );
   }
 
@@ -356,6 +379,7 @@ export async function runDependabotRebase({
   sleep = defaultSleep,
   rejectionCheckDelayMs = DEFAULT_REJECTION_CHECK_DELAY_MS,
   rejectionCheckAttempts = DEFAULT_REJECTION_CHECK_ATTEMPTS,
+  stepSummaryPath = '',
 }) {
   const trimmedReadToken = typeof token === 'string' ? token.trim() : '';
   const trimmedCommentToken = typeof commentToken === 'string' ? commentToken.trim() : '';
@@ -366,23 +390,6 @@ export async function runDependabotRebase({
   }
 
   const { owner, repo } = parseRepository(repository);
-
-  let commentClient = null;
-  if (!dryRun) {
-    if (!trimmedCommentToken) {
-      throw new Error(
-        `Missing push-capable token for "${REBASE_COMMAND}" comments. Configure the DEPENDABOT_REBASE_TOKEN (or PR_AGENT_PUSH_TOKEN) repository secret; GITHUB_TOKEN authenticates as ${GITHUB_ACTIONS_LOGIN} and is rejected by Dependabot.`
-      );
-    }
-    commentClient = createGitHubClient({ token: trimmedCommentToken, apiBase, fetchImpl });
-    await verifyRebaseTokenAccess({
-      client: commentClient,
-      owner,
-      repo,
-      isSameAsGithubToken: Boolean(trimmedReadToken) && trimmedCommentToken === trimmedReadToken,
-    });
-  }
-
   const readClient = createGitHubClient({ token: effectiveReadToken, apiBase, fetchImpl });
 
   let resolvedMainSha = typeof mainSha === 'string' ? mainSha.trim() : '';
@@ -407,10 +414,13 @@ export async function runDependabotRebase({
     inspected: dependabotPulls.length,
     rebased: [],
     skipped: [],
+    warnings: [],
     errors: [],
   };
 
-  const checkAttempts = Math.max(1, Number.isFinite(rejectionCheckAttempts) ? rejectionCheckAttempts : 1);
+  // Phase 1: Read-only discovery sweep using GITHUB_TOKEN (never requires a
+  // write token to determine whether any Dependabot PRs qualify for rebasing).
+  const candidates = [];
 
   for (const pr of dependabotPulls) {
     const prNumber = pr.number;
@@ -456,44 +466,138 @@ export async function runDependabotRebase({
       if (isStale) triggers.push(`${behindBy} commits behind main (> ${maxBehindCommits})`);
       const triggerSummary = triggers.join(' and ');
 
-      if (!dryRun) {
-        const priorCommentIds = new Set(
-          comments.map((c) => c?.id).filter((id) => typeof id === 'number')
-        );
-        const postedComment = await commentClient.requestJson(
-          `/repos/${owner}/${repo}/issues/${prNumber}/comments`,
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              body: buildRebaseCommentBody(headSha, resolvedMainSha),
-            }),
-          }
-        );
+      candidates.push({
+        prNumber,
+        headSha,
+        behindBy,
+        ciFailed,
+        reason: triggerSummary,
+        comments,
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      summary.errors.push({ number: prNumber, error: message });
+      log(`Error processing PR #${prNumber}: ${message}`);
+    }
+  }
 
-        let rejection = null;
-        for (let attempt = 0; attempt < checkAttempts; attempt += 1) {
-          if (rejectionCheckDelayMs > 0) {
-            await sleep(rejectionCheckDelayMs);
-          }
-          const updatedComments = await readClient.paginateArray(
-            `/repos/${owner}/${repo}/issues/${prNumber}/comments`
-          );
-          rejection = findRejectionAfterComment(updatedComments, postedComment, {
-            priorCommentIds,
-            priorCommentCount: comments.length,
-          });
-          if (rejection) {
-            break;
-          }
+  // Phase 2: Short-circuit cleanly when zero PRs qualify for rebasing.
+  if (candidates.length === 0) {
+    log(
+      `Dependabot rebase sweep complete (main=${resolvedMainSha.slice(0, 12)}, dryRun=${dryRun}): inspected=${summary.inspected}, rebased=0, skipped=${summary.skipped.length}, errors=${summary.errors.length}.`
+    );
+    return summary;
+  }
+
+  if (dryRun) {
+    for (const candidate of candidates) {
+      summary.rebased.push({
+        number: candidate.prNumber,
+        headSha: candidate.headSha,
+        behindBy: candidate.behindBy,
+        ciFailed: candidate.ciFailed,
+        reason: candidate.reason,
+      });
+      log(
+        `[dry-run] Would comment "${REBASE_COMMAND}" on PR #${candidate.prNumber} (${candidate.reason}).`
+      );
+    }
+    log(
+      `Dependabot rebase sweep complete (main=${resolvedMainSha.slice(0, 12)}, dryRun=${dryRun}): inspected=${summary.inspected}, rebased=${summary.rebased.length}, skipped=${summary.skipped.length}, errors=${summary.errors.length}.`
+    );
+    return summary;
+  }
+
+  // Phase 3: Qualifying PRs found without a push-capable secret -> warn and
+  // exit cleanly instead of failing every main CI completion.
+  if (!trimmedCommentToken) {
+    const prList = candidates.map((c) => `#${c.prNumber}`).join(', ');
+    const warningMessage =
+      `Skipping "${REBASE_COMMAND}" on ${candidates.length} Dependabot PR(s) (${prList}) because no push-capable token is configured. ` +
+      `Configure ${ACCEPTED_SECRETS_LIST}.`;
+    summary.warnings.push(warningMessage);
+    for (const candidate of candidates) {
+      summary.skipped.push({
+        number: candidate.prNumber,
+        reason: 'missing push-capable token',
+      });
+    }
+    log(`::warning::${warningMessage}`);
+
+    const trimmedSummaryPath = typeof stepSummaryPath === 'string' ? stepSummaryPath.trim() : '';
+    if (trimmedSummaryPath) {
+      try {
+        fs.appendFileSync(
+          trimmedSummaryPath,
+          `${buildMissingTokenStepSummary(candidates)}\n`,
+          'utf8'
+        );
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        log(`Unable to write GitHub step summary: ${message}`);
+      }
+    }
+
+    log(
+      `Dependabot rebase sweep complete (main=${resolvedMainSha.slice(0, 12)}, dryRun=${dryRun}): inspected=${summary.inspected}, rebased=0, skipped=${summary.skipped.length}, warnings=${summary.warnings.length}, errors=${summary.errors.length}.`
+    );
+    return summary;
+  }
+
+  // Phase 4: Validate the configured write token before posting any comments.
+  const commentClient = createGitHubClient({ token: trimmedCommentToken, apiBase, fetchImpl });
+  await verifyRebaseTokenAccess({
+    client: commentClient,
+    owner,
+    repo,
+    isSameAsGithubToken: Boolean(trimmedReadToken) && trimmedCommentToken === trimmedReadToken,
+  });
+
+  const checkAttempts = Math.max(
+    1,
+    Number.isFinite(rejectionCheckAttempts) ? rejectionCheckAttempts : 1
+  );
+
+  for (const candidate of candidates) {
+    const { prNumber, headSha, behindBy, ciFailed, reason: triggerSummary, comments } = candidate;
+
+    try {
+      const priorCommentIds = new Set(
+        comments.map((c) => c?.id).filter((id) => typeof id === 'number')
+      );
+      const postedComment = await commentClient.requestJson(
+        `/repos/${owner}/${repo}/issues/${prNumber}/comments`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            body: buildRebaseCommentBody(headSha, resolvedMainSha),
+          }),
         }
+      );
 
+      let rejection = null;
+      for (let attempt = 0; attempt < checkAttempts; attempt += 1) {
+        if (rejectionCheckDelayMs > 0) {
+          await sleep(rejectionCheckDelayMs);
+        }
+        const updatedComments = await readClient.paginateArray(
+          `/repos/${owner}/${repo}/issues/${prNumber}/comments`
+        );
+        rejection = findRejectionAfterComment(updatedComments, postedComment, {
+          priorCommentIds,
+          priorCommentCount: comments.length,
+        });
         if (rejection) {
-          const message = `Dependabot rejected "${REBASE_COMMAND}" on PR #${prNumber}: ${DEPENDABOT_PUSH_ACCESS_REJECTION}`;
-          summary.errors.push({ number: prNumber, error: message });
-          log(`Error processing PR #${prNumber}: ${message}`);
-          continue;
+          break;
         }
+      }
+
+      if (rejection) {
+        const message = `Dependabot rejected "${REBASE_COMMAND}" on PR #${prNumber}: ${DEPENDABOT_PUSH_ACCESS_REJECTION}`;
+        summary.errors.push({ number: prNumber, error: message });
+        log(`Error processing PR #${prNumber}: ${message}`);
+        continue;
       }
 
       summary.rebased.push({
@@ -503,9 +607,7 @@ export async function runDependabotRebase({
         ciFailed,
         reason: triggerSummary,
       });
-      log(
-        `${dryRun ? '[dry-run] Would comment' : 'Commented'} "@dependabot rebase" on PR #${prNumber} (${triggerSummary}).`
-      );
+      log(`Commented "${REBASE_COMMAND}" on PR #${prNumber} (${triggerSummary}).`);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       summary.errors.push({ number: prNumber, error: message });
@@ -542,6 +644,7 @@ if (isDirectExecution) {
     maxBehindCommits: Number.isFinite(maxBehindRaw) ? maxBehindRaw : DEFAULT_MAX_BEHIND_COMMITS,
     cooldownHours: Number.isFinite(cooldownRaw) ? cooldownRaw : DEFAULT_COOLDOWN_HOURS,
     dryRun: process.env.DRY_RUN === 'true',
+    stepSummaryPath: process.env.GITHUB_STEP_SUMMARY || '',
   })
     .then((summary) => {
       if (summary.errors.length > 0) {

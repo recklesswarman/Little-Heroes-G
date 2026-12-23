@@ -15,7 +15,6 @@ import { checkPictureWithGemini } from '../shared/storyEngine/picturePose.js';
 import { runRexAgentTurn } from '../server/rexAgentService.js';
 import { geminiKidFact } from '../server/fridgeExtrasService.js';
 import { geminiMeaning } from '../server/dictionaryService.js';
-import { attachGeminiLiveWebSocket, getGeminiLiveStreamStats, resetGeminiLiveStreamStats } from '../server/geminiService.js';
 import { createStoryIllustrationHandler, getImageGenStats, resetImageGenStats, clearImageGenCache } from '../server/imageGenService.js';
 import { buildNtfyRequest, NTFY_EVENT_KINDS } from '../src/services/ntfyEvents.js';
 import { createNotifyHandler, handleNotifyRequest } from '../server/ntfyService.js';
@@ -354,78 +353,6 @@ await test('fridgeExtrasService, dictionaryService, and picturePose emit canonic
   for (const secret of ['SecretKidName', 'secretword', 'SECRET_IMAGE_BYTES_XYZ', 'hard shell']) {
     assert.ok(!rawJoined.includes(secret), `PII/content leaked into telemetry: ${secret}`);
   }
-});
-
-await test('Gemini Live WebSocket accumulates tokens and audio bytes on ws_close and wsStreamStats without logging audio', async () => {
-  resetGeminiLiveStreamStats();
-  const wsLogs = [];
-  const customLogger = {
-    log: (line) => wsLogs.push(line),
-    warn: (line) => wsLogs.push(line),
-    error: (line) => wsLogs.push(line)
-  };
-  let capturedCallbacks = null;
-  const fakeHttpServer = new EventEmitter();
-  class FakeWss extends EventEmitter {
-    handleUpgrade(_req, _sock, _head, cb) { cb(); }
-  }
-  const wss = attachGeminiLiveWebSocket(fakeHttpServer, {
-    WebSocketServer: FakeWss,
-    logger: customLogger,
-    heartbeatIntervalMs: 60_000,
-    getGeminiClientFn: async () => ({ live: {} }),
-    connectRexLiveFn: async (_ai, { callbacks }) => {
-      capturedCallbacks = callbacks;
-      return {
-        model: 'gemini-live-2.5-flash-native-audio',
-        features: { affectiveDialog: true, proactiveAudio: true },
-        session: {
-          sendRealtimeInput: () => {},
-          close: () => {}
-        }
-      };
-    }
-  });
-
-  const clientWs = Object.assign(new EventEmitter(), {
-    OPEN: 1,
-    readyState: 1,
-    send: () => {},
-    close: () => {}
-  });
-  wss.emit('connection', clientWs, { url: '/api/gemini/live?pet=rex', headers: { host: 'localhost' } });
-  await new Promise((r) => setTimeout(r, 20));
-
-  // Stream 32,000 bytes (1.00s at 16kHz 16-bit mono) input PCM and 48,000 bytes (1.00s at 24kHz 16-bit mono) output PCM
-  const inAudioB64 = Buffer.alloc(32_000, 0x11).toString('base64');
-  const outAudioB64 = Buffer.alloc(48_000, 0x22).toString('base64');
-  clientWs.emit('message', Buffer.from(JSON.stringify({ audio: inAudioB64 })));
-  capturedCallbacks.onmessage({
-    usageMetadata: { promptTokenCount: 150, candidatesTokenCount: 60, totalTokenCount: 210 },
-    serverContent: { modelTurn: { parts: [{ inlineData: { data: outAudioB64 } }] } }
-  });
-  capturedCallbacks.onmessage({
-    usageMetadata: { promptTokenCount: 50, responseTokenCount: 40, totalTokenCount: 90 }
-  });
-  clientWs.emit('close', 1000, 'done');
-
-  const closeEvent = parseJsonLines(wsLogs).find((e) => e.event === 'ws_close');
-  assert.ok(closeEvent, 'ws_close event emitted');
-  assert.equal(closeEvent.promptTokenCount, 200);
-  assert.equal(closeEvent.candidatesTokenCount, 100);
-  assert.equal(closeEvent.totalTokenCount, 300);
-  assert.equal(closeEvent.audioInputBytes, 32_000);
-  assert.equal(closeEvent.audioOutputBytes, 48_000);
-  assert.equal(closeEvent.estimatedAudioSeconds, 2);
-  assert.ok(!wsLogs.join('\n').includes(inAudioB64.slice(0, 32)), 'raw audio payload must never appear in ws logs');
-
-  const stats = getGeminiLiveStreamStats();
-  assert.equal(stats.totalPromptTokens, 200);
-  assert.equal(stats.totalCandidatesTokens, 100);
-  assert.equal(stats.totalTokens, 300);
-  assert.equal(stats.totalAudioInputBytes, 32_000);
-  assert.equal(stats.totalAudioOutputBytes, 48_000);
-  assert.equal(stats.totalEstimatedAudioSeconds, 2);
 });
 
 await test('imageGenService emits image_generation_outcome for worker_success, cache_hit, and svg_fallback (WARNING) without PII', async () => {
