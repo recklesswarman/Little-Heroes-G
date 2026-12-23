@@ -6,6 +6,7 @@ import { bootstrapCloudServices } from './services/cloudBootstrap.js';
 
 // Layout Components (always-visible shell only; modals & widgets load lazily via modalRegistry)
 import { renderAppShell, attachAppShellListeners, announceRouteChange, focusMainHeading, ensureRouteAnnouncer } from './components/AppShell.js';
+import { observeStickyTopChrome, disconnectStickyTopOffsetObserver } from './utils/stickyChromeOffset.js';
 import { mountAppShell, getAppShellSlots, setMainSlotContent } from './components/AppShell.js';
 import {
   renderTopHeader,
@@ -113,6 +114,7 @@ function teardownStandardShellMount() {
   lastMainHtml = null;
   attachedLiveRexMod = null;
   destroyActiveCanvas();
+  disconnectStickyTopOffsetObserver();
 }
 
 const DANCE_PARTY_VIEW_NAMES = ['dance_party', 'teamwork-preview', 'teamwork_preview', '/teamwork-preview', '/teamwork_preview'];
@@ -817,9 +819,17 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false, cha
     const headerHtml = isGuestPreview
       ? `${previewBannerHtml}${updateReadyPromptHtml}`
       : `${isParentView ? renderParentTopHeader() : renderTopHeader()}${updateReadyPromptHtml}`;
-    if (headerHtml !== lastHeaderHtml) {
-      slots.headerSlot.innerHTML = headerHtml;
-      lastHeaderHtml = headerHtml;
+    // Parent screens show notices as an in-flow banner under the header, not as a modal.
+    const bannerHtml = isParentView ? (loadedModal('feedback_notice')?.renderFeedbackNoticeModal() || '') : '';
+    const headerSlotHtml = bannerHtml.trim()
+      ? `${headerHtml}<div id="app-banner-slot" class="w-full min-w-0">${bannerHtml}</div>`
+      : headerHtml;
+    if (headerSlotHtml !== lastHeaderHtml) {
+      slots.headerSlot.innerHTML = headerSlotHtml;
+      lastHeaderHtml = headerSlotHtml;
+      // The header node was replaced, so measure and observe the new one.
+      observeStickyTopChrome(app);
+      if (isParentView) loadedModal('feedback_notice')?.attachFeedbackNoticeModalListeners();
       didUpdateHeader = true;
       if (isGuestPreview) {
         if (previewOverlayMod) {
@@ -933,7 +943,7 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false, cha
     const modalsHtml = `
       ${previewSignUpSheetHtml}
       ${rewardModalHtml}
-      ${feedbackNoticeHtml}
+      ${isParentView ? '' : feedbackNoticeHtml}
       ${parentLockHtml}
       ${householdLinkHtml}
       ${petSelectionHtml}
@@ -953,7 +963,7 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false, cha
         previewOverlayMod.attachPreviewSignUpSheetListeners();
       }
       loadedModal('reward')?.attachRewardModalListeners();
-      loadedModal('feedback_notice')?.attachFeedbackNoticeModalListeners();
+      if (!isParentView) loadedModal('feedback_notice')?.attachFeedbackNoticeModalListeners();
       loadedModal('parent_lock')?.attachParentLockListeners();
       loadedModal('household_link')?.attachHouseholdLinkModalListeners();
       loadedModal('pet_selection')?.attachPetSelectionModalListeners();
