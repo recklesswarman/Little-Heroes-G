@@ -2,13 +2,28 @@
 // Embeds a responsive 3D dance coach canvas with real-time beat bouncing on a neon disco turntable,
 // 6 distinct gross motor dance choreographies, and Freeze-Dance ice statue transformations.
 
-import { Dance3DInteractiveCanvas, DANCE_MOVES } from '../services/dance3DService.js';
-import { getPet3DProfile } from '../services/pet3DService.js';
+import { DANCE_MOVES } from '../data/danceMovesData.js';
+import { resolveCustomPet, buildCustomPet3DProfile } from '../state/petProfileResolver.js';
+import { reportError } from '../services/telemetryService.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
 
-// Cache active 3D dance instances by canvas ID
+// Cache active 3D dance instances and monotonic mount tokens by canvas ID
 const activeDanceInstances = new Map();
+const mountTokens = new Map();
+
+function resolveFallbackPetProfile(pet, resolvedPetId) {
+  const customPet = resolveCustomPet(pet || resolvedPetId);
+  if (customPet) {
+    return buildCustomPet3DProfile(customPet);
+  }
+  return {
+    isCustom: false,
+    avatar: '',
+    emoji: '🦖',
+    name: (pet && typeof pet === 'object' && pet.name) ? pet.name : 'Companion'
+  };
+}
 
 export function renderDance3DViewer({
   canvasId = 'dance-coach-3d-canvas',
@@ -22,7 +37,7 @@ export function renderDance3DViewer({
   showBadge = true
 } = {}) {
   const resolvedPetId = (pet && pet.id !== undefined && pet.id !== null) ? String(pet.id) : String(petId || 'rex');
-  const profile = getPet3DProfile(pet || resolvedPetId);
+  const profile = resolveFallbackPetProfile(pet, resolvedPetId);
   const moveData = DANCE_MOVES[currentMove] || DANCE_MOVES.dino_march;
   const fallbackAvatar = profile?.isCustom ? safeImageUrl(profile.avatar, '') : '';
   const fallbackEmoji = escapeHtml(profile?.emoji || '🦖');
@@ -69,14 +84,50 @@ export function renderDance3DViewer({
   `;
 }
 
-export function initDance3DViewer(canvasId, options = {}) {
+function showDanceFallback(canvasId, canvas) {
+  const fallback = document.getElementById(`${canvasId}-fallback`);
+  if (fallback) fallback.classList.remove('hidden');
+  if (canvas) canvas.classList.add('hidden');
+}
+
+export function destroyDance3DViewer(canvasId = 'dance-coach-3d-canvas') {
+  mountTokens.set(canvasId, (mountTokens.get(canvasId) || 0) + 1);
+  if (activeDanceInstances.has(canvasId)) {
+    const existing = activeDanceInstances.get(canvasId);
+    activeDanceInstances.delete(canvasId);
+    if (existing && typeof existing.destroy === 'function') {
+      existing.destroy();
+    }
+  }
+}
+
+export async function initDance3DViewer(canvasId, options = {}) {
   const canvas = document.getElementById(canvasId);
   if (!canvas) return null;
 
-  // Cleanup prior instance if re-rendering
-  if (activeDanceInstances.has(canvasId)) {
-    activeDanceInstances.get(canvasId).destroy();
-    activeDanceInstances.delete(canvasId);
+  // Cleanup prior instance if re-rendering and advance mount token
+  destroyDance3DViewer(canvasId);
+  const currentToken = mountTokens.get(canvasId);
+
+  let Dance3DInteractiveCanvas;
+  try {
+    ({ Dance3DInteractiveCanvas } = await import('../services/dance3DService.js'));
+  } catch (err) {
+    reportError(err, { service: 'Dance3DViewer', op: 'loadDance3DService', canvasId });
+    console.warn(`[Dance3DViewer] 3D service failed to load for ${canvasId}, using fallback:`, err);
+    if (mountTokens.get(canvasId) === currentToken && document.getElementById(canvasId) === canvas) {
+      showDanceFallback(canvasId, canvas);
+    }
+    return null;
+  }
+
+  // Abort if cancelled, superseded by a newer init, or canvas was unmounted while loading
+  if (
+    mountTokens.get(canvasId) !== currentToken ||
+    document.getElementById(canvasId) !== canvas ||
+    ('isConnected' in canvas && canvas.isConnected === false)
+  ) {
+    return null;
   }
 
   let controller;
@@ -91,10 +142,9 @@ export function initDance3DViewer(canvasId, options = {}) {
     });
     activeDanceInstances.set(canvasId, controller);
   } catch (err) {
+    reportError(err, { service: 'Dance3DViewer', op: 'initCanvas', canvasId });
     console.warn(`[Dance3DViewer] 3D Canvas initialization failed for ${canvasId}, using fallback:`, err);
-    const fallback = document.getElementById(`${canvasId}-fallback`);
-    if (fallback) fallback.classList.remove('hidden');
-    canvas.classList.add('hidden');
+    showDanceFallback(canvasId, canvas);
     return null;
   }
 

@@ -1673,5 +1673,38 @@ export function attachLedgerBridge(store) {
     return Promise.all(updates).then(() => res);
   });
 
+  _wrap(store, 'updateRealLifeRewardPrice', function (orig, rewardId, costPoints) {
+    const res = orig.call(this, rewardId, costPoints);
+    if (!res?.ok) return res;
+    return ledgerClient.run('upsertCatalog', {
+      itemId: String(rewardId),
+      kind: 'reward',
+      costPoints: res.costPoints,
+      active: true
+    }).then(() => res);
+  });
+
+  _wrap(store, 'updateDigitalGearPricing', function (orig, gearId, updates = {}) {
+    const res = orig.call(this, gearId, updates);
+    if (!res?.ok) return res;
+    return ledgerClient.run('upsertCatalog', {
+      itemId: String(gearId),
+      kind: 'digital_gear',
+      costCoins: res.costCoins,
+      active: true
+    }).then(() => res);
+  });
+
+  _wrap(store, 'updateProfileThemePrice', function (orig, themeId, costCoins) {
+    const res = orig.call(this, themeId, costCoins);
+    if (!res?.ok) return res;
+    return ledgerClient.run('upsertCatalog', {
+      itemId: String(themeId),
+      kind: 'theme',
+      costCoins: res.costCoins,
+      active: true
+    }).then(() => res);
+  });
+
   return store;
 }
