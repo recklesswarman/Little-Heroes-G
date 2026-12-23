@@ -8,11 +8,29 @@ import {
   githubRequest,
   type GithubPrListItem,
 } from "../../../lib/github.js";
+import { resolveNetDiffAgainstMain } from "../../../lib/net_diff.js";
 import { AGENT_LABELS, evaluateHoldback, PROTECTED_BRANCHES } from "../../../lib/policy.js";
+
+interface GithubBranchDetail {
+  name: string;
+  commit: { sha: string };
+}
+
+interface GithubClosedPrItem {
+  number: number;
+  merged_at: string | null;
+  head: { ref: string; sha: string };
+}
 
 interface GithubCompareFiles {
   ahead_by: number;
-  files?: Array<{ filename: string; patch?: string }>;
+  files?: Array<{
+    filename: string;
+    status: string;
+    sha?: string;
+    previous_filename?: string;
+    patch?: string;
+  }>;
 }
 
 interface CreatedPr {
@@ -23,7 +41,7 @@ interface CreatedPr {
 
 export default defineTool({
   description:
-    "Open a pull request targeting main for a valid orphan branch so the PR-merger agent can review, run CI, enforce holdbacks, and merge it automatically. Never opens PRs for protected branches or branches that already have an open PR.",
+    "Open a pull request targeting main for a valid orphan branch so the PR-merger agent can review, run CI, enforce holdbacks, and merge it automatically. Never opens PRs for protected branches, branches that already have an open or merged PR (by name or SHA), or branches with zero net diff against main.",
   inputSchema: z.object({
     branchName: z.string().min(1),
     title: z.string().min(1).max(200),
@@ -35,21 +53,58 @@ export default defineTool({
     }
 
     const { owner, repo } = getRepoRef();
-    const openPrs = await githubPaginate<GithubPrListItem>(`/repos/${owner}/${repo}/pulls?state=open`, 5);
+    const encoded = encodeURIComponent(branchName).replace(/%2F/g, "/");
+    const [branch, openPrs, closedPrs] = await Promise.all([
+      githubRequest<GithubBranchDetail>(`/repos/${owner}/${repo}/branches/${encoded}`),
+      githubPaginate<GithubPrListItem>(`/repos/${owner}/${repo}/pulls?state=open`, 5),
+      githubPaginate<GithubClosedPrItem>(`/repos/${owner}/${repo}/pulls?state=closed&sort=updated&direction=desc`, 5),
+    ]);
+
     const existing = openPrs.find((p) => p.head.ref === branchName);
     if (existing) {
       return { opened: false, reason: `Branch ${branchName} already has open PR #${existing.number}.`, prNumber: existing.number };
     }
 
-    const encoded = encodeURIComponent(branchName).replace(/%2F/g, "/");
+    const branchSha = branch.commit.sha;
+    const existingOpenBySha = openPrs.find((p) => p.head.sha === branchSha);
+    if (existingOpenBySha) {
+      return {
+        opened: false,
+        reason: `Branch ${branchName} tip SHA (${branchSha.slice(0, 8)}) already has open PR #${existingOpenBySha.number}.`,
+        prNumber: existingOpenBySha.number,
+      };
+    }
+
+    const mergedBySha = closedPrs.find((p) => Boolean(p.merged_at) && p.head.sha === branchSha);
+    if (mergedBySha) {
+      return {
+        opened: false,
+        reason: `Branch ${branchName} tip SHA (${branchSha.slice(0, 8)}) was already merged in PR #${mergedBySha.number}.`,
+        prNumber: mergedBySha.number,
+      };
+    }
+
     const cmp = await githubRequest<GithubCompareFiles>(`/repos/${owner}/${repo}/compare/main...${encoded}`);
     if (cmp.ahead_by === 0) {
       return { opened: false, reason: `Branch ${branchName} has 0 commits ahead of main.` };
     }
 
     const files = cmp.files ?? [];
-    const changedFiles = files.map((f) => f.filename);
-    const packageJsonPatch = files
+    const netDiff = await resolveNetDiffAgainstMain({
+      owner,
+      repo,
+      aheadBy: cmp.ahead_by,
+      files,
+    });
+    if (netDiff.supersededOrEmpty) {
+      return {
+        opened: false,
+        reason: `Branch ${branchName} has 0 net changed files relative to main (all changes are already landed on main).`,
+      };
+    }
+
+    const changedFiles = netDiff.netFiles.map((f) => f.filename);
+    const packageJsonPatch = netDiff.netFiles
       .filter((f) => f.filename === "package.json" || f.filename.endsWith("/package.json"))
       .map((f) => f.patch ?? "")
       .join("\n");
