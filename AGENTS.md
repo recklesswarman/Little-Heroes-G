@@ -17,14 +17,14 @@ This repository enforces local parity with GitHub Actions CI (`.github/workflows
 
 Running `npm install` / `npm ci` at the repository root installs the Git hook via Husky (`prepare` runs `scripts/install-git-hooks.mjs`). That script does nothing, and never fails the install, in CI (`CI` set), with `HUSKY=0`, without a `.git` directory (Firebase App Hosting's Cloud Build) or without husky (`npm ci --omit=dev`). On every `git commit`, `.husky/pre-commit` runs `npx --no -- lint-staged` (any non-zero exit code aborts the commit) with path-scoped checks defined in `lint-staged.config.js`.
 
-- **Root JavaScript files (`*.{js,mjs,cjs}`, excluding sub-packages and `.agents/`)**: `node --check <file>` on each staged file, plus all four offline root static lint scripts (`scripts/check_silent_catches.mjs`, `scripts/check_reduced_motion.mjs`, `scripts/check_tailwind_sources.mjs`, `scripts/check_file_inputs.mjs`)
+- **Root JavaScript files (`*.{js,mjs,cjs}`, excluding sub-packages and `.agents/`)**: `node --check <file>` on each staged file, root ESLint (`npx --no -- eslint`) on staged files covered by `eslint.config.js` (`src/**/*.js`, `server/**/*.js`, `shared/**/*.js`, `server.js`), plus all five offline root lint scripts (`scripts/check_silent_catches.mjs`, `scripts/check_reduced_motion.mjs`, `scripts/check_tailwind_sources.mjs`, `scripts/check_file_inputs.mjs`, `scratch/verify_user_copy_hygiene.mjs`)
 - **Root CSS files (`src/styles/**/*.css`)**: `node scripts/check_tailwind_sources.mjs`
 - **Root HTML files (`index.html`, `voice-lab.html`)**: `node scripts/check_file_inputs.mjs`
 - **GitHub Actions workflows and composite actions (`.github/workflows/*.{yml,yaml}`, `.github/actions/**/*.{yml,yaml}`)**: `node scripts/verify-workflow-action-pins.mjs` (blocks unpinned remote `uses:` references; run `npm run lint:workflows` locally before pushing to also run `actionlint`/`shellcheck`)
 - **Python files (`*.py`, excluding `.agents/`)**: `python3 -m py_compile <file>` on each staged file (verifies `python3` is on `PATH` and fails closed if missing). For staged files under `little-heroes-agy-service/`, also runs `ruff check`, `ruff format --check`, and `mypy` using `little-heroes-agy-service/pyproject.toml` when those binaries are on `PATH`; if either tool is missing locally, the hook prints a warning with `python -m pip install -r little-heroes-agy-service/requirements-dev.txt` while still enforcing `py_compile`.
 - **`functions/**/*.{js,ts}`**: `npm --prefix functions run lint` and `npm --prefix functions run typecheck` (`tsc --noEmit`, without emitting files into `functions/lib/`), plus `node scripts/check_silent_catches.mjs` when staging files under `functions/src/`
 - **`functions-ledger/**/*.{js,ts}`**: `npm --prefix functions-ledger run lint` and `npm --prefix functions-ledger run typecheck` (`tsc --noEmit`, without emitting files into `functions-ledger/lib/`), plus `node scripts/check_silent_catches.mjs` when staging files under `functions-ledger/src/`
-- **`cloudflare-worker/**/*`**: runs the three Worker verification scripts (`scratch/verify_worker_hardening.mjs`, `scratch/verify_worker_contract.mjs`, `scratch/verify_cloudflare_worker_origin.mjs`) plus `node scripts/check_silent_catches.mjs`
+- **`cloudflare-worker/**/*`**: runs Worker ESLint (`npm run lint:worker`), the three Worker verification scripts (`scratch/verify_worker_hardening.mjs`, `scratch/verify_worker_contract.mjs`, `scratch/verify_cloudflare_worker_origin.mjs`), and `node scripts/check_silent_catches.mjs`
 
 If you stage changes in `functions/` or `functions-ledger/` without its `node_modules` installed, or stage Python files without `python3` on `PATH`, the hook fails closed with an explicit setup error instead of silently skipping checks. Install sub-package dependencies (`npm --prefix functions ci` or `npm --prefix functions-ledger ci`) or Python 3.12 first.
 
@@ -94,11 +94,12 @@ npm ci
 npm run lint
 npm run build
 ```
-`npm run lint` runs `eslint src server shared server.js` followed by four offline static guardrail scripts:
+`npm run lint` runs `eslint src server shared server.js` followed by five offline static guardrail scripts:
 - `node scripts/check_silent_catches.mjs`: fails on empty `catch` blocks (comment-only included), `.catch(() => {})`, and `ignoreExpectedError(...)` calls without a specific string-literal reason across `src/`, `server/`, `server.js`, `cloudflare-worker/`, `functions-ledger/src/`, and `functions/src/`. Report real failures with `reportError(err, { service, op })` (client), `logger.warn(...)` (server), or `logEvent('warn', ...)` (worker), and mark benign expected fallbacks with `ignoreExpectedError('why this failure is expected', err)`.
 - `node scripts/check_reduced_motion.mjs`: flags direct `canvas-confetti` imports outside `src/utils/safeConfetti.js` and `src/utils/itemConfetti.js`, `window.confetti` / `globalThis.confetti` usage, and hardcoded `behavior: 'smooth'` scroll options under `src/`.
 - `node scripts/check_tailwind_sources.mjs`: verifies strict Tailwind v4 `source(none)` stylesheets under `src/styles/` declare `@source` directives for every transitively imported UI module.
 - `node scripts/check_file_inputs.mjs`: checks `src/`, `index.html`, and `voice-lab.html` for hidden `<input type="file">` elements missing a `data-file-trigger-for` button and prohibited `<label aria-label=...>` attributes.
+- `node scratch/verify_user_copy_hygiene.mjs`: enforces user-facing copy hygiene across `src/views/`, `src/components/`, and `src/arcade/` (blocking engineering jargon, AI model names, RFC citations, server paths, hardcoded LAN IPs, and competing currency labels) and runs `src/utils/userCopy.js` unit checks.
 
 ### 3. Firebase Functions (`functions`)
 ```bash

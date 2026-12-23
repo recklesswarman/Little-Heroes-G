@@ -57,11 +57,16 @@ await check('defines all nine expected staged-file patterns', () => {
   }
 });
 
-await check('root JS rule checks root files with all 4 static lint scripts and excludes subpackages and .agents/', () => {
+await check('root JS rule runs node --check, filtered root ESLint, and all root lint scripts while excluding subpackages and .agents/', () => {
   const rule = config['*.{js,mjs,cjs}'];
   const staged = [
     path.join(repoRoot, 'src/main.js'),
+    path.join(repoRoot, 'server/api with spaces.js'),
+    path.join(repoRoot, 'shared/util.js'),
+    path.join(repoRoot, 'server.js'),
     path.join(repoRoot, 'scripts/verify-workflow-action-pins.mjs'),
+    path.join(repoRoot, 'scratch/verify_lint_staged_config.mjs'),
+    path.join(repoRoot, 'vite.config.js'),
     path.join(repoRoot, 'functions/src/index.js'),
     path.join(repoRoot, 'functions-ledger/src/index.js'),
     path.join(repoRoot, 'cloudflare-worker/src/index.js'),
@@ -71,12 +76,62 @@ await check('root JS rule checks root files with all 4 static lint scripts and e
   const cmds = rule(staged);
   assert.deepEqual(cmds, [
     `node --check ${JSON.stringify(path.join(repoRoot, 'src/main.js'))}`,
+    `node --check ${JSON.stringify(path.join(repoRoot, 'server/api with spaces.js'))}`,
+    `node --check ${JSON.stringify(path.join(repoRoot, 'shared/util.js'))}`,
+    `node --check ${JSON.stringify(path.join(repoRoot, 'server.js'))}`,
     `node --check ${JSON.stringify(path.join(repoRoot, 'scripts/verify-workflow-action-pins.mjs'))}`,
+    `node --check ${JSON.stringify(path.join(repoRoot, 'scratch/verify_lint_staged_config.mjs'))}`,
+    `node --check ${JSON.stringify(path.join(repoRoot, 'vite.config.js'))}`,
+    `npx --no -- eslint ${[
+      path.join(repoRoot, 'src/main.js'),
+      path.join(repoRoot, 'server/api with spaces.js'),
+      path.join(repoRoot, 'shared/util.js'),
+      path.join(repoRoot, 'server.js'),
+    ]
+      .map((file) => JSON.stringify(file))
+      .join(' ')}`,
     'node scripts/check_silent_catches.mjs',
     'node scripts/check_reduced_motion.mjs',
     'node scripts/check_tailwind_sources.mjs',
     'node scripts/check_file_inputs.mjs',
+    'node scratch/verify_user_copy_hygiene.mjs',
   ]);
+});
+
+await check('root JS rule omits root ESLint when only scripts/, scratch/, or root config files are staged', () => {
+  const rule = config['*.{js,mjs,cjs}'];
+  const staged = [
+    path.join(repoRoot, 'scripts/verify-workflow-action-pins.mjs'),
+    path.join(repoRoot, 'scratch/verify_lint_staged_config.mjs'),
+    path.join(repoRoot, 'vite.config.js'),
+  ];
+  const cmds = rule(staged);
+  assert.equal(
+    cmds.some((cmd) => cmd.startsWith('npx --no -- eslint')),
+    false,
+    'non-ESLint root JS files must not invoke root ESLint'
+  );
+  assert.ok(
+    cmds.includes('node scratch/verify_user_copy_hygiene.mjs'),
+    'root JS rule must still run verify_user_copy_hygiene.mjs'
+  );
+});
+
+await check('root JS rule dynamically stays in parity with every node <script> entry in package.json scripts.lint', () => {
+  const rootPkg = JSON.parse(readFileSync(path.join(repoRoot, 'package.json'), 'utf8'));
+  const lintScript = rootPkg.scripts?.lint || '';
+  const nodeLintCmds = [...lintScript.matchAll(/\bnode\s+([^\s&|;]+)/g)].map(
+    (match) => `node ${match[1]}`
+  );
+  assert.ok(nodeLintCmds.length >= 5, `expected at least 5 node lint scripts in package.json, found ${nodeLintCmds.length}`);
+
+  const cmds = config['*.{js,mjs,cjs}']([path.join(repoRoot, 'src/main.js')]);
+  for (const expectedCmd of nodeLintCmds) {
+    assert.ok(
+      cmds.includes(expectedCmd),
+      `lint-staged.config.js '*.{js,mjs,cjs}' is missing "${expectedCmd}" from package.json scripts.lint`
+    );
+  }
 });
 
 await check('root JS rule returns empty list when only subpackage or .agents/ JS files are staged', () => {
@@ -334,9 +389,15 @@ await check('Functions rules fail closed when subpackage node_modules are missin
   }
 });
 
-await check('cloudflare-worker rule retains all three verification scripts plus check_silent_catches.mjs', () => {
+await check('cloudflare-worker rule runs Worker ESLint plus all three verification scripts and check_silent_catches.mjs', () => {
+  const rootPkg = JSON.parse(readFileSync(path.join(repoRoot, 'package.json'), 'utf8'));
+  assert.ok(
+    typeof rootPkg.scripts?.['lint:worker'] === 'string' && rootPkg.scripts['lint:worker'].includes('eslint'),
+    'root package.json must define scripts["lint:worker"] using eslint'
+  );
   const cmds = config['cloudflare-worker/**/*'](['cloudflare-worker/src/index.js']);
   assert.deepEqual(cmds, [
+    'npm run lint:worker',
     'node scratch/verify_worker_hardening.mjs',
     'node scratch/verify_worker_contract.mjs',
     'node scratch/verify_cloudflare_worker_origin.mjs',
@@ -355,15 +416,18 @@ await check('functions/package.json and functions-ledger/package.json define typ
   }
 });
 
-await check('AGENTS.md and CLAUDE.md document all 4 root lint scripts, composite actions, Python, and TypeScript pre-commit checks', () => {
+await check('AGENTS.md and CLAUDE.md document root ESLint, all root lint scripts, Worker ESLint, composite actions, Python, and TypeScript pre-commit checks', () => {
   const agents = readFileSync(path.join(repoRoot, 'AGENTS.md'), 'utf8');
   const claude = readFileSync(path.join(repoRoot, 'CLAUDE.md'), 'utf8');
 
   for (const doc of [agents, claude]) {
+    assert.match(doc, /npx --no -- eslint/);
     assert.match(doc, /check_silent_catches\.mjs/);
     assert.match(doc, /check_reduced_motion\.mjs/);
     assert.match(doc, /check_tailwind_sources\.mjs/);
     assert.match(doc, /check_file_inputs\.mjs/);
+    assert.match(doc, /verify_user_copy_hygiene\.mjs/);
+    assert.match(doc, /npm run lint:worker/);
     assert.match(doc, /verify-workflow-action-pins\.mjs/);
     assert.match(doc, /\.github\/actions\/\*\*\/\*\.\{yml,yaml\}/);
     assert.match(doc, /python3 -m py_compile/);
