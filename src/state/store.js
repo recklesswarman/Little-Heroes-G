@@ -11854,12 +11854,14 @@ class Store {
     if (destination === 'parent_portal') {
       this.isParentSessionUnlocked = true;
       this.state.activeView = 'parent_portal';
+      this._syncBrowserRoute('parent_portal', { historyMode: 'replace' });
       this.saveState();
       return;
     }
     this.isParentSessionUnlocked = false;
     this.parentSessionExpiresAtMs = null;
     this.state.activeView = 'dashboard';
+    this._syncBrowserRoute('dashboard', { historyMode: 'replace' });
     this.saveState();
   }
 
@@ -12212,6 +12214,7 @@ class Store {
       }
     }
 
+    this._syncBrowserRoute('dashboard', { historyMode: 'replace' });
     this.saveState(true);
     trackEventLazy('onboarding_completed', {
       step: 'ready',
