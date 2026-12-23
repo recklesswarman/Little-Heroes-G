@@ -166,6 +166,11 @@ await test('the heavy libraries load on the screens that use them, not with the 
   const profile = readFileSync('src/views/ProfileView.js', 'utf8');
   assert.ok(!/^import [^;]*heroAvatarMaker/m.test(profile), 'the avatar maker is not imported up front');
   assert.ok(profile.includes("import('../services/heroAvatarMaker.js')"));
+  const avatarMaker = readFileSync('src/services/heroAvatarMaker.js', 'utf8');
+  assert.ok(!/^import [^;]*from '@dicebear\/(?!core')[^']*'/m.test(avatarMaker), 'heroAvatarMaker.js has no static @dicebear/* style imports');
+  for (const pkg of ['adventurer', 'big-smile', 'fun-emoji', 'bottts', 'pixel-art']) {
+    assert.ok(avatarMaker.includes(`import('@dicebear/${pkg}')`), `heroAvatarMaker.js dynamically imports @dicebear/${pkg}`);
+  }
   // anything else that imports these up front would pull them back into the main script
   const walk = (dir) => readdirSync(dir, { withFileTypes: true }).flatMap(d => d.isDirectory() ? walk(`${dir}/${d.name}`) : (d.name.endsWith('.js') ? [`${dir}/${d.name}`] : []));
   for (const f of walk('src')) {
