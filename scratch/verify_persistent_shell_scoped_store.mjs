@@ -395,5 +395,12 @@ await test('src/main.js restricts destroyActiveCanvas() to route transitions and
   assert.ok(bridgeSrc.includes("store.notify(['wallet', 'header', 'approvals'])"), 'ledgerStoreBridge wallet update tagged');
 });
 
+await test('src/main.js re-renders when a change the view ignores would alter its markup', () => {
+  const src = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
+  assert.match(src, /viewSpec\.renderFn\(\) !== lastMainHtml/, 'ignored slices compare markup so nothing goes stale');
+  assert.match(src, /captureFieldDrafts\(app\)/, 'typed drafts in modals survive a modal slot rewrite');
+  assert.doesNotMatch(src, /shouldCheckHeader|shouldCheckNav|shouldCheckModals/, 'shell slots are always diffed');
+});
+
 console.log(`\nTEST RESULTS: ${passed} PASSED, ${failed} FAILED`);
 process.exit(failed ? 1 : 0);

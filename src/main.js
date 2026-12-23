@@ -74,23 +74,9 @@ let mountedViewMod = null;
 let lastHeaderHtml = null;
 let lastNavHtml = null;
 let lastModalsHtml = null;
-let lastShellModeKey = null;
+let lastMainHtml = null;
+let attachedLiveRexMod = null;
 
-const HEADER_SLICES = new Set([
-  'header',
-  'sync',
-  'connectivity',
-  'reducedMotion',
-  'pwa',
-  'wallet',
-  'heroes',
-  'cloud',
-  'route',
-  'shell',
-  'approvals'
-]);
-const NAV_SLICES = new Set(['navigation', 'route', 'shell', 'cloud', 'modals']);
-const MODAL_SLICES = new Set(['modals', 'wallet', 'heroes', 'cloud', 'shell', 'route', 'approvals']);
 const SHELL_ONLY_SLICES = new Set([
   'header',
   'sync',
@@ -101,14 +87,6 @@ const SHELL_ONLY_SLICES = new Set([
   'navigation',
   'shell'
 ]);
-
-function slicesIntersect(changedSlices, targetSet) {
-  if (changedSlices == null) return true;
-  for (const s of changedSlices) {
-    if (targetSet.has(s)) return true;
-  }
-  return false;
-}
 
 function isShellOnlyUpdate(changedSlices) {
   if (!(changedSlices instanceof Set) || changedSlices.size === 0) return false;
@@ -131,7 +109,8 @@ function teardownStandardShellMount() {
   lastHeaderHtml = null;
   lastNavHtml = null;
   lastModalsHtml = null;
-  lastShellModeKey = null;
+  lastMainHtml = null;
+  attachedLiveRexMod = null;
   destroyActiveCanvas();
 }
 
@@ -756,41 +735,33 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false, cha
   const slots = existingSlots || mountAppShell(app);
   if (!slots) return;
 
-  const shellModeKey = `${isGuestPreview}:${isParentView}`;
-  const shellModeChanged = shellModeKey !== lastShellModeKey;
-  lastShellModeKey = shellModeKey;
-
   const effectiveViewKey = isLoadingView
     ? `__loading__:${loadingViewKey || resolvedCanonicalView}`
     : resolvedCanonicalView;
   const isMainViewMount = isInitialShellMount || isCanonicalTransition || mountedViewKey !== effectiveViewKey;
 
-  const shouldCheckHeader =
-    isInitialShellMount || isCanonicalTransition || shellModeChanged || slicesIntersect(changedSlices, HEADER_SLICES);
-  const shouldCheckNav =
-    isInitialShellMount || isCanonicalTransition || shellModeChanged || slicesIntersect(changedSlices, NAV_SLICES);
-  const shouldCheckModals =
-    isInitialShellMount || isCanonicalTransition || shellModeChanged || slicesIntersect(changedSlices, MODAL_SLICES);
-
-  // Determine whether #main-content needs a DOM update before capturing focus/drafts
-  let shouldUpdateMain;
-  if (isMainViewMount) {
-    shouldUpdateMain = true;
-  } else if (mountedViewMod && typeof mountedViewMod.update === 'function') {
-    const viewSlices = mountedViewMod.subscribedSlices;
-    shouldUpdateMain =
-      changedSlices == null ||
-      !viewSlices ||
-      viewSlices.some((s) => changedSlices.has(s));
-  } else {
-    shouldUpdateMain = !isShellOnlyUpdate(changedSlices);
+  // Determine whether #main-content needs a DOM update before capturing focus/drafts.
+  // A tagged change the view does not subscribe to (sync, wallet, connectivity...) still
+  // re-renders when the view's markup would differ, so nothing on screen goes stale.
+  let shouldUpdateMain = isMainViewMount || changedSlices == null;
+  let viewIgnoresChange = false;
+  if (!shouldUpdateMain) {
+    const usesLifecycle = typeof mountedViewMod?.update === 'function';
+    const viewSlices = mountedViewMod?.subscribedSlices;
+    const subscribed = usesLifecycle
+      ? (!viewSlices || viewSlices.some((s) => changedSlices.has(s)))
+      : !isShellOnlyUpdate(changedSlices);
+    if (subscribed) {
+      shouldUpdateMain = true;
+    } else {
+      shouldUpdateMain = viewSpec.renderFn() !== lastMainHtml;
+      viewIgnoresChange = usesLifecycle && shouldUpdateMain;
+    }
   }
 
-  // Capture focus/drafts only when a slot that can hold focused controls may be rewritten
-  const beforeRenderFocus = (shouldUpdateMain || shouldCheckModals || shouldCheckHeader)
-    ? captureFocusBeforeRender(app)
-    : null;
-  const savedFieldDrafts = shouldUpdateMain ? captureFieldDrafts(slots.mainSlot) : null;
+  // Capture focus/drafts before any slot is rewritten
+  const beforeRenderFocus = captureFocusBeforeRender(app);
+  const savedFieldDrafts = captureFieldDrafts(app);
 
   const previewOverlayMod = loadedModal('preview_overlay');
   const needsPreviewOverlay = Boolean(
@@ -808,7 +779,7 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false, cha
 
   // 1. Header slot update (independent of #main-content)
   let didUpdateHeader = false;
-  if (shouldCheckHeader) {
+  {
     const previewBannerHtml = previewOverlayMod ? previewOverlayMod.renderPreviewBanner() : '';
     const updateReadyPromptHtml = updateReadyPromptMod ? updateReadyPromptMod.renderUpdateReadyPrompt() : '';
     const headerHtml = isGuestPreview
@@ -832,18 +803,25 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false, cha
       }
       if (liveRexMod) {
         liveRexMod.attachLiveRexWidgetListeners();
+        attachedLiveRexMod = liveRexMod;
       } else {
         attachLiveRexShellListener(renderApp);
       }
+    } else if (liveRexMod && attachedLiveRexMod !== liveRexMod) {
+      // The widget's chunk arrived without changing the header markup.
+      liveRexMod.attachLiveRexWidgetListeners();
+      attachedLiveRexMod = liveRexMod;
     }
   }
 
   // 2. Navigation slot update (independent of #main-content)
-  if (shouldCheckNav) {
+  let didUpdateNav = false;
+  {
     const navHtml = isGuestPreview ? renderPreviewBottomNav() : (isParentView ? '' : renderBottomNav());
     if (navHtml !== lastNavHtml) {
       slots.navSlot.innerHTML = navHtml;
       lastNavHtml = navHtml;
+      didUpdateNav = true;
       if (isGuestPreview) {
         attachPreviewBottomNavListeners();
       } else if (!isParentView) {
@@ -854,7 +832,7 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false, cha
 
   // 3. Modals slot update (independent of #main-content)
   let didUpdateModals = false;
-  if (shouldCheckModals) {
+  {
     const neededStateModals = [];
     const renderLazyModal = (key, isNeeded, renderFnName) => {
       const mod = loadedModal(key);
@@ -952,6 +930,7 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false, cha
       loadedModal('mystery_surprise')?.attachMysterySurpriseModalListeners();
       if (liveRexMod && !didUpdateHeader) {
         liveRexMod.attachLiveRexWidgetListeners();
+        attachedLiveRexMod = liveRexMod;
       }
       loadedModal('gift_crate')?.attachGiftCrateListeners();
     }
@@ -961,6 +940,9 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false, cha
   let didReplaceMainHtml = false;
   const setMainContent = (html) => {
     didReplaceMainHtml = true;
+    lastMainHtml = html;
+    // Stop the outgoing markup's animation loop, as a full re-render always did.
+    destroyActiveCanvas();
     setMainSlotContent(slots.mainSlot, {
       content: html,
       pageTitle,
@@ -981,19 +963,21 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false, cha
     mountedViewKey = effectiveViewKey;
   } else if (shouldUpdateMain) {
     if (mountedViewMod && typeof mountedViewMod.update === 'function') {
-      mountedViewMod.update(state, changedSlices, slots.mainSlot, viewCtx);
+      mountedViewMod.update(state, viewIgnoresChange ? null : changedSlices, slots.mainSlot, viewCtx);
+      // Patched in place (charts): remember the markup this state renders to.
+      if (!didReplaceMainHtml) lastMainHtml = viewSpec.renderFn();
     } else {
       setMainContent(viewSpec.renderFn());
       viewSpec.attachFn();
     }
   }
 
-  if (didReplaceMainHtml && savedFieldDrafts) {
+  if (didReplaceMainHtml || didUpdateModals) {
     restoreFieldDrafts(savedFieldDrafts);
   }
   if (didReplaceMainHtml || didUpdateModals || isViewChange) {
     createFinalizeFocus(beforeRenderFocus)(pageTitle, loadingViewKey);
-  } else if (didUpdateHeader && beforeRenderFocus && slots.headerSlot.contains?.(beforeRenderFocus.element) === false) {
+  } else if (didUpdateHeader || didUpdateNav) {
     syncModalDialogA11y({ appRoot: app, beforeRenderFocus });
   }
 
