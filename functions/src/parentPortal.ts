@@ -13,7 +13,7 @@ import {
   getFirestore,
   Timestamp,
 } from "firebase-admin/firestore";
-import { errorSummary, extractRequestIdFromHeaders, logError, logInfo, logSecurityEvent, logWarn, runCallableWithTrace } from "./logging";
+import { extractRequestIdFromHeaders, logInfo, logSecurityEvent, logWarn, runCallableWithTrace } from "./logging";
 import { logGeminiUsage, startGeminiTimer } from "./storyEngine/geminiUsage";
 import { sanitizeFocusHabits, sanitizeInterests } from "./heroPersonalization";
 import { normalizeHouseholdCode, validateHeroId } from "./heroValidators";
@@ -734,7 +734,7 @@ export const updateCompanionSettings = onCall({ cors: true }, async (request) =>
   return runCallableWithTrace(request, async (_traceCtx, cleanData) => {
     const auth = extractParentAuthContext(request.auth);
     return handleUpdateCompanionSettings(getFirestore(), auth, cleanData);
-  });
+  }, "updateCompanionSettings");
 });
 
 export interface ParentInsightsMetricsSummary {
@@ -1097,12 +1097,6 @@ Generate a concise, uplifting Parent Insight report in valid JSON:
     if (error instanceof HttpsError) {
       throw error;
     }
-    logError("parent_insights_error", "Error in getParentInsights", {
-      requestId: deps.requestId,
-      status: 500,
-      error: errorSummary(error),
-      errorMessage: error instanceof Error ? error.message : String(error),
-    });
     throw new HttpsError("internal", error.message || "Failed to generate parent insights.");
   }
 }
@@ -1114,5 +1108,5 @@ export const getParentInsights = onCall({ secrets: ["GEMINI_API_KEY"], cors: tru
       traceCtx.requestId ||
       extractRequestIdFromHeaders(request.rawRequest?.headers as Record<string, unknown> | undefined);
     return handleGetParentInsights(getFirestore(), auth, cleanData, { requestId });
-  });
+  }, "getParentInsights");
 });
