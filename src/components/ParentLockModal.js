@@ -25,7 +25,25 @@ let isVerifying = false;
 // Ledger mode with no PIN saved yet: the PIN tab asks for a new PIN instead.
 let needsFirstPin = false;
 let lockNotice = '';
+let isCheckingStatus = false;
+let statusCheckNotice = '';
 let openRequestSeq = 0;
+
+const STATUS_CHECK_TIMEOUT_MS = 6000;
+
+function withStatusTimeout(promise, fallbackValue) {
+  let timer = null;
+  const timeoutPromise = new Promise((resolve) => {
+    timer = setTimeout(() => resolve({ timedOut: true, value: fallbackValue }), STATUS_CHECK_TIMEOUT_MS);
+    if (typeof timer?.unref === 'function') timer.unref();
+  });
+  return Promise.race([
+    promise.then((value) => ({ timedOut: false, value })),
+    timeoutPromise
+  ]).finally(() => {
+    if (timer !== null) clearTimeout(timer);
+  });
+}
 
 const LOCK_NOTICES = {
   idle: 'Locked after 10 minutes without use. Enter your PIN to continue.',
@@ -58,7 +76,7 @@ export function resolveParentLockGates(settings = {}, passkeyAvailable = false) 
   const biometricsEnabled = Boolean(settings.biometricsEnabled);
   const allowFingerprint = Boolean(passkeyAvailable) && biometricsEnabled;
   const pinEnabled = settings.pinLockEnabled !== false;
-  // WebAuthn passkeys require authoritative mode, HTTPS, and an enrolled passkey; otherwise fall back to PIN to avoid lockout.
+  // Fingerprint passkeys require a synced family account, a secure connection, and an enrolled device; otherwise fall back to PIN to avoid lockout.
   const allowPin = pinEnabled || !allowFingerprint;
   const pinFallbackActive = !allowFingerprint && (!pinEnabled || biometricsEnabled);
   return { allowFingerprint, allowPin, pinFallbackActive };
@@ -101,30 +119,37 @@ export function renderParentLockModal() {
           ${renderIconButton({ icon: 'close', label: 'Close Parent Security Gate', id: 'parent-modal-close', className: 'w-11 h-11 min-w-[44px] min-h-[44px] rounded-2xl flex items-center justify-center text-on-surface-variant hover:text-error text-2xl active:scale-95 transition-transform', title: 'Close Gate' })}
         </div>
 
-        <!-- Two-tab selector: Fingerprint & PIN -->
+        <!-- Two-tab selector: Fingerprint & PIN (hidden while checking status) -->
         ${
-          enabledTabs.length > 1
-            ? renderTabList({
-                id: 'parent-auth-tab-bar',
-                ariaLabel: 'Parent verification methods',
-                className: `grid ${tabGridClass} gap-2 bg-surface-container-high p-1.5 rounded-2xl border border-surface-container-highest`,
-                items: enabledTabs.map((tab) => ({
-                  id: `parent-auth-tab-${tab.id}`,
-                  controls: `parent-auth-tabpanel-${tab.id}`,
-                  selected: activeAuthTab === tab.id,
-                  dataAttrs: { 'data-auth-tab': tab.id },
-                  className: `parent-auth-tab-btn min-h-[44px] flex items-center justify-center gap-1.5 py-2 px-2 rounded-xl font-headline text-xs font-black transition-all ${
-                    activeAuthTab === tab.id
-                      ? 'bg-secondary text-on-secondary shadow-xs'
-                      : 'text-on-surface-variant hover:text-secondary'
-                  }`,
-                  content: `
+          isCheckingStatus
+            ? `
+          <div class="bg-surface-container-high p-1.5 rounded-2xl border border-surface-container-highest grid grid-cols-2 gap-2" aria-hidden="true">
+            <div class="min-h-[44px] rounded-xl bg-surface-container-highest/70 motion-safe:animate-pulse"></div>
+            <div class="min-h-[44px] rounded-xl bg-secondary/20 motion-safe:animate-pulse"></div>
+          </div>
+        `
+            : enabledTabs.length > 1
+              ? renderTabList({
+                  id: 'parent-auth-tab-bar',
+                  ariaLabel: 'Parent verification methods',
+                  className: `grid ${tabGridClass} gap-2 bg-surface-container-high p-1.5 rounded-2xl border border-surface-container-highest`,
+                  items: enabledTabs.map((tab) => ({
+                    id: `parent-auth-tab-${tab.id}`,
+                    controls: `parent-auth-tabpanel-${tab.id}`,
+                    selected: activeAuthTab === tab.id,
+                    dataAttrs: { 'data-auth-tab': tab.id },
+                    className: `parent-auth-tab-btn min-h-[44px] flex items-center justify-center gap-1.5 py-2 px-2 rounded-xl font-headline text-xs font-black transition-all ${
+                      activeAuthTab === tab.id
+                        ? 'bg-secondary text-on-secondary shadow-xs'
+                        : 'text-on-surface-variant hover:text-secondary'
+                    }`,
+                    content: `
                 ${renderIcon(tab.icon, { className: 'text-base' })}
                 <span>${tab.label}</span>
               `
-                }))
-              })
-            : `
+                  }))
+                })
+              : `
           <div class="flex flex-col gap-2.5">
             <div class="bg-surface-container-high py-2 px-4 rounded-full border border-surface-container-highest text-center">
               <span class="text-[11px] font-black uppercase tracking-wider text-secondary flex items-center justify-center gap-1.5">
@@ -146,9 +171,45 @@ export function renderParentLockModal() {
         `
         }
 
+        <!-- Reserved-height modal body to prevent layout shift from loading to ready -->
+        <div class="min-h-[268px] flex flex-col justify-between">
+        ${
+          isCheckingStatus
+            ? `
+          <div id="parent-lock-loading-state" role="status" aria-live="polite" aria-busy="true" class="flex-1 flex flex-col justify-between gap-4 py-1 text-center animate-fade-in">
+            <div class="flex flex-col items-center gap-2 pt-2" aria-hidden="true">
+              <div class="h-5 w-40 rounded-lg bg-surface-container-highest motion-safe:animate-pulse"></div>
+              <div class="h-3.5 w-52 rounded-lg bg-surface-container-high motion-safe:animate-pulse"></div>
+            </div>
+
+            <div class="flex flex-col gap-3 w-full" aria-hidden="true">
+              <div class="h-[58px] w-full rounded-2xl bg-surface-container-high border-2 border-surface-container-highest motion-safe:animate-pulse"></div>
+              <div class="h-[48px] w-full rounded-2xl bg-secondary/20 border border-secondary/30 motion-safe:animate-pulse"></div>
+            </div>
+
+            <div id="parent-lock-checking-pill" class="w-full rounded-xl bg-surface-container-low border border-surface-container-highest px-3.5 py-2.5 flex flex-col gap-2 text-left">
+              <div class="flex items-center gap-2.5">
+                <span class="w-2 h-2 rounded-full bg-primary motion-safe:animate-pulse shrink-0" aria-hidden="true"></span>
+                <p class="text-xs font-semibold text-on-surface-variant">${
+                  settings.biometricsEnabled
+                    ? 'Checking Fingerprint availability on this device…'
+                    : 'Checking parent security options…'
+                }</p>
+              </div>
+              <div class="w-full h-1 bg-surface-container-lowest rounded-full overflow-hidden" aria-hidden="true">
+                <div class="w-1/2 h-full bg-primary/70 rounded-full motion-safe:animate-pulse"></div>
+              </div>
+            </div>
+
+            <p class="text-[11px] text-on-surface-variant font-medium">Manage PIN and Fingerprint anytime in Safety &amp; Screen Time -&gt; Security &amp; Access.</p>
+          </div>
+        `
+            : ''
+        }
+
         <!-- TAB 1: FINGERPRINT / PASSKEY AUTHENTICATION -->
         ${
-          activeAuthTab === 'fingerprint' && allowFingerprint
+          !isCheckingStatus && activeAuthTab === 'fingerprint' && allowFingerprint
             ? `
           <div${enabledTabs.length > 1 ? ' id="parent-auth-tabpanel-fingerprint" role="tabpanel" aria-labelledby="parent-auth-tab-fingerprint"' : ''} class="flex flex-col items-center gap-4 py-2 text-center animate-fade-in">
             <div class="w-20 h-20 rounded-full bg-secondary/15 text-secondary border-3 border-secondary/40 flex items-center justify-center text-4xl shadow-inner animate-pulse-glow">
@@ -170,7 +231,7 @@ export function renderParentLockModal() {
                 ? `<p class="text-xs font-bold text-error bg-error/10 border border-error/30 rounded-xl py-2 px-3 w-full">${escapeHtml(passkeyStatusMsg)}</p>`
                 : lockNotice
                   ? `<p role="status" class="text-xs text-secondary font-bold bg-secondary/10 border border-secondary/30 rounded-xl py-1.5 px-3 w-full">${escapeHtml(lockNotice)}</p>`
-                  : `<p class="text-[11px] text-on-surface-variant font-medium">Server-verified WebAuthn passkey (set up in Parent Portal Settings)</p>`
+                  : `<p class="text-[11px] text-on-surface-variant font-medium">Manage PIN and Fingerprint anytime in Safety &amp; Screen Time -&gt; Security &amp; Access.</p>`
             }
           </div>
         `
@@ -179,7 +240,7 @@ export function renderParentLockModal() {
 
         <!-- TAB 2: PIN CODE GATE -->
         ${
-          activeAuthTab === 'pin' && allowPin && showPinSetup
+          !isCheckingStatus && activeAuthTab === 'pin' && allowPin && showPinSetup
             ? `
           <div${enabledTabs.length > 1 ? ' id="parent-auth-tabpanel-pin" role="tabpanel" aria-labelledby="parent-auth-tab-pin"' : ''} class="flex flex-col items-center gap-4 py-1 text-center animate-fade-in">
             <div>
@@ -232,11 +293,11 @@ export function renderParentLockModal() {
             ${
               pinErrorMsg
                 ? `<p id="parent-pin-setup-error-msg" role="alert" class="text-xs text-error font-bold bg-error/10 border border-error/30 rounded-xl py-1.5 px-3">${escapeHtml(pinErrorMsg)}</p>`
-                : `<p class="text-[11px] text-on-surface-variant font-medium">You can change your PIN anytime in Controls &amp; AI → Safety &amp; Sliders.</p>`
+                : `<p class="text-[11px] text-on-surface-variant font-medium">You can change your PIN anytime in Safety &amp; Screen Time -&gt; Security &amp; Access.</p>`
             }
           </div>
         `
-            : activeAuthTab === 'pin' && allowPin
+            : !isCheckingStatus && activeAuthTab === 'pin' && allowPin
               ? `
           <div${enabledTabs.length > 1 ? ' id="parent-auth-tabpanel-pin" role="tabpanel" aria-labelledby="parent-auth-tab-pin"' : ''} class="flex flex-col items-center gap-4 py-1 text-center animate-fade-in">
             <div>
@@ -266,8 +327,12 @@ export function renderParentLockModal() {
                 ? `<p id="parent-pin-error-msg" role="alert" class="text-xs text-error font-bold bg-error/10 border border-error/30 rounded-xl py-2 px-3 w-full">${escapeHtml(pinErrorMsg)}</p>`
                 : lockNotice
                   ? `<p role="status" class="text-xs text-secondary font-bold bg-secondary/10 border border-secondary/30 rounded-xl py-1.5 px-3 w-full">${escapeHtml(lockNotice)}</p>`
-                  : ''
+                  : statusCheckNotice
+                    ? `<p id="parent-lock-status-fallback-note" role="status" class="text-xs text-on-surface-variant font-semibold bg-surface-container-low border border-surface-container-highest rounded-xl py-1.5 px-3 w-full">${escapeHtml(statusCheckNotice)}</p>`
+                    : ''
             }
+
+            <p class="text-[11px] text-on-surface-variant font-medium">Manage PIN and Fingerprint anytime in Safety &amp; Screen Time -&gt; Security &amp; Access.</p>
 
             <aside id="parent-pin-recovery-help" class="w-full rounded-xl bg-surface-container-lowest/85 border border-surface-container-highest px-3.5 py-3 text-left">
               ${
@@ -279,15 +344,19 @@ export function renderParentLockModal() {
                 </button>
               `
                   : `
-                <p class="text-xs font-bold text-secondary leading-snug">Forgot PIN?</p>
-                <p class="text-[11px] text-on-surface-variant leading-relaxed mt-1">Unlock with Fingerprint on a linked HTTPS device to set a new PIN, or clear site data in browser settings for a local-only profile.</p>
+                <div class="flex items-center gap-1.5 text-secondary">
+                  ${renderIcon('help', { className: 'text-sm' })}
+                  <p class="text-xs font-bold leading-snug">Forgot PIN?</p>
+                </div>
+                <p class="text-[11px] text-on-surface-variant leading-relaxed mt-1">Need to reset your PIN? Use Fingerprint on a linked parent device or open Security &amp; Access from another signed-in device.</p>
               `
               }
             </aside>
           </div>
         `
-            : ''
+              : ''
         }
+        </div>
 
       </div>
     </div>
@@ -297,11 +366,16 @@ export function renderParentLockModal() {
 export function closeParentModal() {
   openRequestSeq++;
   isOpen = false;
+  isCheckingStatus = false;
+  statusCheckNotice = '';
   pinErrorMsg = '';
   passkeyStatusMsg = '';
   isVerifying = false;
   needsFirstPin = false;
   lockNotice = '';
+  if (typeof store.clearPendingParentIntent === 'function') {
+    store.clearPendingParentIntent();
+  }
   const activeView = store.getState().activeView;
   if ((activeView === 'parent_portal' || activeView === 'parent_studio') && !store.isParentUnlocked()) {
     store.state.activeView = 'dashboard';
@@ -311,8 +385,11 @@ export function closeParentModal() {
 }
 
 export function initParentLockModal() {
-  window.addEventListener('open-parent-modal', async () => {
+  window.addEventListener('open-parent-modal', async (ev) => {
     const reqId = ++openRequestSeq;
+    if (typeof store.setPendingParentIntent === 'function') {
+      store.setPendingParentIntent(ev?.detail || null);
+    }
     const settings = store.getState().parentSettings || {};
     const isAuthoritative = !isLegacyLedger();
     const biometricsOn = Boolean(settings.biometricsEnabled);
@@ -322,9 +399,23 @@ export function initParentLockModal() {
 
     hasPasskey = false;
     hasEnrolledPasskey = false;
+    pinErrorMsg = '';
+    passkeyStatusMsg = '';
+    isVerifying = false;
+    needsFirstPin = false;
+    statusCheckNotice = '';
+    lockNotice = LOCK_NOTICES[store.parentLockReason] || '';
+    store.parentLockReason = null;
     let serverPinConfigured = null;
+    let statusCheckFailed = false;
 
     if (isAuthoritative) {
+      // Mount immediately with an inline checking state so tapping the header lock button responds on the first frame.
+      activeAuthTab = 'pin';
+      isOpen = true;
+      isCheckingStatus = true;
+      store.notify();
+
       const pinStatusPromise = (async () => {
         try {
           let res;
@@ -351,35 +442,48 @@ export function initParentLockModal() {
               throw firstErr;
             }
           }
-          return typeof res?.pinConfigured === 'boolean' ? res.pinConfigured : null;
+          return {
+            ok: true,
+            pinConfigured: typeof res?.pinConfigured === 'boolean' ? res.pinConfigured : null
+          };
         } catch {
-          return null;
+          return { ok: false, pinConfigured: null };
         }
       })();
 
       const passkeyPromise = biometricsOn
         ? (async () => {
-            const platformAvail = await isPlatformPasskeyAvailable();
-            if (!platformAvail) return { platformAvail: false, enrolled: false };
             try {
+              const platformAvail = await isPlatformPasskeyAvailable();
+              if (!platformAvail) return { ok: true, platformAvail: false, enrolled: false };
               // Any parent's passkey for this site can unlock here (not only this device user's own).
               const { householdPasskeyCount } = await fetchPasskeys({
                 rpId: getCurrentRpId(),
                 code: householdCode || undefined
               });
-              return { platformAvail: true, enrolled: householdPasskeyCount > 0 };
+              return { ok: true, platformAvail: true, enrolled: householdPasskeyCount > 0 };
             } catch {
-              return { platformAvail: true, enrolled: false };
+              return { ok: false, platformAvail: false, enrolled: false };
             }
           })()
-        : Promise.resolve({ platformAvail: false, enrolled: false });
+        : Promise.resolve({ ok: true, platformAvail: false, enrolled: false });
 
-      const [pinStatus, passkeyStatus] = await Promise.all([pinStatusPromise, passkeyPromise]);
-      if (reqId !== openRequestSeq) return;
+      const [pinStatusResult, passkeyResult] = await Promise.all([
+        withStatusTimeout(pinStatusPromise, { ok: false, pinConfigured: null }),
+        withStatusTimeout(passkeyPromise, { ok: false, platformAvail: false, enrolled: false })
+      ]);
+      if (reqId !== openRequestSeq || !isOpen) return;
 
-      serverPinConfigured = pinStatus;
+      const pinStatus = pinStatusResult.value;
+      const passkeyStatus = passkeyResult.value;
+      serverPinConfigured = pinStatus.pinConfigured;
       hasPasskey = passkeyStatus.platformAvail;
       hasEnrolledPasskey = passkeyStatus.enrolled;
+      statusCheckFailed =
+        pinStatusResult.timedOut ||
+        passkeyResult.timedOut ||
+        !pinStatus.ok ||
+        !passkeyStatus.ok;
 
       if (
         serverPinConfigured === true &&
@@ -403,11 +507,10 @@ export function initParentLockModal() {
 
     activeAuthTab = showPinSetup && allowPin ? 'pin' : (allowFingerprint ? 'fingerprint' : 'pin');
     isOpen = true;
-    pinErrorMsg = '';
-    passkeyStatusMsg = '';
-    isVerifying = false;
-    lockNotice = LOCK_NOTICES[store.parentLockReason] || '';
-    store.parentLockReason = null;
+    isCheckingStatus = false;
+    statusCheckNotice = statusCheckFailed && !showPinSetup
+      ? 'Could not reach cloud security check. You can still unlock with your Parent PIN.'
+      : '';
     // Neutral wording: it's usually the grown-up opening this, not a kid.
     if (showPinSetup && allowPin) {
       speakRex('Parent Portal Setup. Create a parent PIN to protect adult controls.');

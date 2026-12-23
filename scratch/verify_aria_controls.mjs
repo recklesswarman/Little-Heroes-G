@@ -339,7 +339,7 @@ check('ParentPortalView exposes 5 domain navigation items, role="tablist" sub-na
   assert.equal(domainBtns.length, 5);
   assert.match(inboxHtml, /id="admin-tabpanel-approvals" role="tabpanel" aria-labelledby="admin-domain-inbox"/);
 
-  for (const [subTab, expectedSubCount] of [['kids', 3], ['screentime', 4], ['analytics', 2]]) {
+  for (const [subTab, expectedSubCount] of [['kids', 3], ['screentime', 4], ['analytics', 4], ['standards', 4], ['ledger', 4], ['reports', 4]]) {
     setActiveAdminTab(subTab);
     const html = renderParentPortalView();
     assert.match(html, /id="admin-subtab-bar" role="tablist"/);

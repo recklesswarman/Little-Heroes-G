@@ -4,9 +4,14 @@
  */
 import { escapeHtml } from './escapeHtml.js';
 import { renderIcon } from './icon.js';
+import { renderAsyncControlAttrs, ASYNC_CONTROL_BUSY_CLASSES } from './asyncControlA11y.js';
 
 /**
- * Renders a consistent inline `role="alert"` error banner with an optional 44px minimum-height Retry button.
+ * Renders a consistent inline error banner with an optional 44px minimum-height Retry button.
+ * Retry buttons use `aria-disabled="true"` and `aria-busy="true"` instead of native `disabled`
+ * so keyboard focus stays anchored across async re-renders.
+ * Callers that announce errors via `announceStatus()` should leave `liveAlert` false (default)
+ * so full re-renders do not double-announce; pass `liveAlert: true` only when no live announcer is used.
  * All dynamic strings and attribute values are escaped with `escapeHtml`.
  *
  * @param {object} options
@@ -17,9 +22,12 @@ import { renderIcon } from './icon.js';
  * @param {string} [options.retryButtonId=''] - Optional id attribute for the Retry button.
  * @param {string} [options.retryButtonClass=''] - Optional extra Tailwind classes for the Retry button.
  * @param {string} [options.retryLabel='Retry'] - Button label text.
- * @param {boolean} [options.retryDisabled=false] - Whether the Retry button is disabled.
+ * @param {boolean} [options.retryDisabled=false] - Whether the Retry button is currently busy/disabled.
  * @param {boolean} [options.showRetry=true] - Whether to render the Retry button.
  * @param {Record<string, string>|null} [options.retryDataAttrs=null] - Optional data-* attributes for the Retry button.
+ * @param {string} [options.retryFocusKey=''] - Optional data-async-focus-key value (defaults to retryButtonId).
+ * @param {string} [options.retryFocusFallback=''] - Optional CSS selector(s) to focus when the banner unmounts on recovery.
+ * @param {boolean} [options.liveAlert=false] - Opt-in `role="alert"` wrapper when caller does not use `announceStatus()`.
  * @returns {string}
  */
 export function renderAsyncErrorBanner({
@@ -32,7 +40,10 @@ export function renderAsyncErrorBanner({
   retryLabel = 'Retry',
   retryDisabled = false,
   showRetry = true,
-  retryDataAttrs = null
+  retryDataAttrs = null,
+  retryFocusKey = '',
+  retryFocusFallback = '',
+  liveAlert = false
 } = {}) {
   const trimmedId = String(id || '').trim();
   const idAttr = trimmedId ? ` id="${escapeHtml(trimmedId)}"` : '';
@@ -56,7 +67,7 @@ export function renderAsyncErrorBanner({
     const extraBtnClass = String(retryButtonClass || '').trim();
     const btnClass = [
       'min-h-[44px] px-4 py-2 rounded-full bg-primary hover:brightness-110 text-on-primary font-headline text-xs font-black transition-all active:scale-95 shrink-0 self-start sm:self-center cursor-pointer',
-      retryDisabled ? 'opacity-60 cursor-not-allowed' : '',
+      ASYNC_CONTROL_BUSY_CLASSES,
       extraBtnClass
     ].filter(Boolean).join(' ');
 
@@ -68,11 +79,20 @@ export function renderAsyncErrorBanner({
         .join('');
     }
 
-    retryBtnHtml = `<button${btnIdAttr} type="button"${dataAttrStr} class="${escapeHtml(btnClass)}"${retryDisabled ? ' disabled' : ''}>${escapeHtml(trimmedRetryLabel)}</button>`;
+    const asyncAttrs = renderAsyncControlAttrs({
+      busy: Boolean(retryDisabled),
+      focusKey: String(retryFocusKey || trimmedBtnId || '').trim(),
+      focusFallback: String(retryFocusFallback || '').trim()
+    });
+    const asyncAttrStr = asyncAttrs ? ` ${asyncAttrs}` : '';
+
+    retryBtnHtml = `<button${btnIdAttr} type="button"${dataAttrStr}${asyncAttrStr} class="${escapeHtml(btnClass)}">${escapeHtml(trimmedRetryLabel)}</button>`;
   }
 
+  const roleAttr = liveAlert ? ' role="alert"' : '';
+
   return `
-    <div${idAttr} class="${escapeHtml(wrapperClass)}" role="alert">
+    <div${idAttr} class="${escapeHtml(wrapperClass)}"${roleAttr}>
       <div class="flex items-start gap-3 min-w-0">
         <div class="w-8 h-8 rounded-full bg-rose-500/15 border border-rose-500/30 flex items-center justify-center text-rose-300 shrink-0 mt-0.5">
           ${renderIcon('warning', { className: 'text-base' })}

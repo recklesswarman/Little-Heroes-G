@@ -4,7 +4,7 @@ import './setup_mock_env.js';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { store } from '../src/state/store.js';
-import { renderParentPortalView, setActiveAdminTab, setAppDeviceDrawerOpen } from '../src/views/ParentPortalView.js';
+import { renderParentPortalView, setActiveAdminTab } from '../src/views/ParentPortalView.js';
 import { renderParentTopHeader } from '../src/components/TopHeader.js';
 import { renderStoryControlsTab } from '../src/views/StoryControlsPanel.js';
 import { LAZY_VIEW_KEYS, loadView } from '../src/views/viewRegistry.js';
@@ -38,7 +38,7 @@ await test('renders exactly 5 domain tabs in #admin-tab-bar without horizontal s
   for (const label of ['Inbox', 'Family & Habits', 'Rewards & Shop', 'Safety & Screen Time', 'Insights']) {
     assert.ok(navHtml.includes(label), `contains domain label: ${label}`);
   }
-  assert.ok(html.includes('id="admin-app-device-btn"'), 'header has App & Device button');
+  assert.ok(!html.includes('id="admin-app-device-btn"'), 'standalone App & Device row removed above #admin-tab-bar');
   assert.ok(!html.includes('id="admin-open-studio-header-btn"'), 'duplicate in-page Open 3D Studio button removed');
   assert.ok(!html.includes('id="admin-lock-exit-btn"'), 'duplicate in-page Lock & Exit button removed');
   store.state.activeView = 'parent_portal';
@@ -52,7 +52,7 @@ await test('currency policy explainer is Inbox-only and hidden in all other doma
   assert.ok(inboxHtml.includes('id="inbox-currency-info-toggle"'), 'Inbox shows compact How Tokens & Points work toggle');
   assert.ok(!inboxHtml.includes('Verified Currency &amp; Parent Approval System'), 'Currency policy starts collapsed');
 
-  for (const tab of ['kids', 'tasks', 'meals', 'rewards', 'pricing', 'screentime', 'rex', 'story', 'security', 'analytics', 'reports']) {
+  for (const tab of ['kids', 'tasks', 'meals', 'rewards', 'pricing', 'screentime', 'rex', 'story', 'security', 'analytics', 'standards', 'ledger', 'reports']) {
     setActiveAdminTab(tab);
     const html = renderParentPortalView();
     assert.ok(!html.includes('inbox-currency-info-toggle'), `${tab} hides currency policy toggle`);
@@ -60,22 +60,21 @@ await test('currency policy explainer is Inbox-only and hidden in all other doma
   }
 });
 
-await test('only one Clear Pending button exists in the entire portal (App & Device header drawer)', () => {
+await test('only one Clear Pending button exists in the entire portal (Security & Access troubleshooting disclosure)', () => {
   const portalSrc = fs.readFileSync('src/views/ParentPortalView.js', 'utf8');
   assert.ok(!portalSrc.includes('admin-clear-all-pending-btn'), 'toolbar Clear Pending button removed');
   assert.ok(!portalSrc.includes('admin-clear-all-pending-empty-btn'), 'empty-state Clear Pending button removed');
 
   setActiveAdminTab('approvals');
-  setAppDeviceDrawerOpen(false);
   const inboxHtml = renderParentPortalView();
   assert.ok(!inboxHtml.includes('Clear All Pending'), 'Inbox has no Clear Pending buttons');
 
-  setAppDeviceDrawerOpen(true);
-  const drawerHtml = renderParentPortalView();
-  const matches = drawerHtml.match(/id="admin-settings-clear-pending-btn"/g) || [];
-  assert.equal(matches.length, 1, 'exactly one Clear Pending recovery button in App & Device drawer');
-  assert.ok(drawerHtml.includes('id="developer-preview-section"'), 'collapsed Developer Preview disclosure exists in App & Device drawer');
-  setAppDeviceDrawerOpen(false);
+  setActiveAdminTab('security');
+  const securityHtml = renderParentPortalView();
+  const matches = securityHtml.match(/id="admin-settings-clear-pending-btn"/g) || [];
+  assert.equal(matches.length, 1, 'exactly one Clear Pending recovery button in Security & Access troubleshooting disclosure');
+  assert.ok(securityHtml.includes('id="troubleshooting-app-info-section"'), 'collapsed Troubleshooting & App Info disclosure exists in Security & Access');
+  assert.ok(!securityHtml.includes('id="developer-preview-section"'), 'Developer Preview is hidden in non-dev builds');
 });
 
 await test('Bedtime Curfew Lock and Rex Bedtime Hour are co-located in one Bedtime Schedule card', () => {
@@ -171,7 +170,13 @@ await test('inline sub-navigation pills render inside multi-panel domains', () =
   setActiveAdminTab('analytics');
   const insightsHtml = renderParentPortalView();
   assert.ok(insightsHtml.includes('id="admin-subtab-bar"'), 'Insights shows inline sub-navigation');
-  assert.ok(insightsHtml.includes('data-admin-subtab="reports"'));
+  assert.ok(
+    insightsHtml.includes('data-admin-subtab="analytics"')
+      && insightsHtml.includes('data-admin-subtab="standards"')
+      && insightsHtml.includes('data-admin-subtab="ledger"')
+      && insightsHtml.includes('data-admin-subtab="reports"'),
+    'Insights shows all 4 focused sub-tabs'
+  );
 
   setActiveAdminTab('approvals');
   const inboxHtml = renderParentPortalView();
