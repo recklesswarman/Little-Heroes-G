@@ -94,6 +94,7 @@ await check('root JS rule runs node --check, filtered root ESLint, and all root 
     'node scripts/check_reduced_motion.mjs',
     'node scripts/check_tailwind_sources.mjs',
     'node scripts/check_file_inputs.mjs',
+    'node scripts/check_aria_controls.mjs',
     'node scratch/verify_user_copy_hygiene.mjs',
   ]);
 });
@@ -426,6 +427,7 @@ await check('AGENTS.md and CLAUDE.md document root ESLint, all root lint scripts
     assert.match(doc, /check_reduced_motion\.mjs/);
     assert.match(doc, /check_tailwind_sources\.mjs/);
     assert.match(doc, /check_file_inputs\.mjs/);
+    assert.match(doc, /check_aria_controls\.mjs/);
     assert.match(doc, /verify_user_copy_hygiene\.mjs/);
     assert.match(doc, /npm run lint:worker/);
     assert.match(doc, /verify-workflow-action-pins\.mjs/);

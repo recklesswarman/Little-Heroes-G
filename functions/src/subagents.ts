@@ -23,6 +23,7 @@ import { logError, logInfo, logSecurityEvent, logWarn, runCallableWithTrace } fr
 import { logGeminiUsage, startGeminiTimer } from "./storyEngine/geminiUsage";
 import { guardCompanionReply } from "./storyEngine/companionGuard";
 import { buildFallbackMicroQuests, isToddlerProfile } from "./fallbackMicroQuests";
+import { sanitizeHeroContextPayload } from "./heroContextSanitizer";
 
 if (!getApps().length) {
   initializeApp();
@@ -100,6 +101,12 @@ export interface MicroQuestRequest {
   childAge?: number;
   householdCode?: string;
   ageTier?: "toddler" | "kid";
+  readingLevel?: "pre_reader" | "early" | "independent";
+  gameDifficulty?: "easy" | "medium" | "hard";
+  interests?: string[];
+  focusHabits?: string[];
+  tone?: "energetic" | "gentle" | "focused" | "";
+  avoidTopics?: string[];
   completedHabits?: string[];
   completedTaskIds?: string[];
   focusAreas?: string[];
@@ -184,7 +191,18 @@ function requireAuth(auth: SubagentAuthContext | undefined | null): SubagentAuth
   return auth;
 }
 
-const SUBAGENT_HOUSEHOLD_AUTH_FIELDS = ["parentUids", "parentEmails", "heroes", "heroesMap"];
+const SUBAGENT_HOUSEHOLD_AUTH_FIELDS = [
+  "revokedUids",
+  "parentUids",
+  "parentEmails",
+  "heroes",
+  "heroesMap"
+];
+
+function isUidRevoked(householdData: Record<string, any>, uid: string): boolean {
+  const revokedUids = Array.isArray(householdData.revokedUids) ? householdData.revokedUids : [];
+  return revokedUids.includes(uid);
+}
 
 async function getProjectedDocs(
   db: Firestore,
@@ -210,33 +228,44 @@ async function isAuthorizedHouseholdMember(
   db: Firestore,
   householdCode: string,
   auth: SubagentAuthContext,
-  preloadedMemberSnap?: DocumentSnapshot
-): Promise<{ authorized: boolean; householdData: Record<string, any> | null }> {
+  preloadedMemberSnap?: DocumentSnapshot,
+  preloadedHouseholdData?: Record<string, any> | null
+): Promise<{ authorized: boolean; revoked: boolean; householdData: Record<string, any> | null }> {
   const hRef = db.collection("households").doc(householdCode);
-  const memberSnap = preloadedMemberSnap ?? await hRef.collection("members").doc(auth.uid).get();
+  const [memberSnap, householdData] = await Promise.all([
+    preloadedMemberSnap !== undefined
+      ? Promise.resolve(preloadedMemberSnap)
+      : hRef.collection("members").doc(auth.uid).get(),
+    preloadedHouseholdData !== undefined
+      ? Promise.resolve(preloadedHouseholdData)
+      : fetchProjectedHouseholdData(db, householdCode)
+  ]);
 
-  if (memberSnap.exists) {
-    return { authorized: true, householdData: null };
+  if (!householdData) {
+    return { authorized: false, revoked: false, householdData: null };
   }
 
-  const householdData = await fetchProjectedHouseholdData(db, householdCode);
-  if (!householdData) {
-    return { authorized: false, householdData: null };
+  if (isUidRevoked(householdData, auth.uid)) {
+    return { authorized: false, revoked: true, householdData };
+  }
+
+  if (memberSnap.exists) {
+    return { authorized: true, revoked: false, householdData };
   }
 
   const parentUids = Array.isArray(householdData.parentUids) ? householdData.parentUids : [];
   if (parentUids.includes(auth.uid)) {
-    return { authorized: true, householdData };
+    return { authorized: true, revoked: false, householdData };
   }
 
   const email = auth.token?.email;
   const emailVerified = auth.token?.email_verified === true;
   const parentEmails = Array.isArray(householdData.parentEmails) ? householdData.parentEmails : [];
   if (emailVerified && typeof email === "string" && email && parentEmails.includes(email)) {
-    return { authorized: true, householdData };
+    return { authorized: true, revoked: false, householdData };
   }
 
-  return { authorized: false, householdData };
+  return { authorized: false, revoked: false, householdData };
 }
 
 async function householdContainsHero(
@@ -280,14 +309,82 @@ interface HeroAuthorizationResult {
 }
 
 /**
+ * Verifies that the authenticated caller is an active, non-revoked member of a household
+ * when `heroId` is omitted. Self-asserted `user_households/{uid}` links are used only as
+ * a lookup hint and never grant access without server-verified membership in `households/{code}`.
+ */
+async function authorizeHouseholdAccess(
+  db: Firestore,
+  auth: SubagentAuthContext,
+  rawHouseholdCode: unknown
+): Promise<{ authorizedHouseholdCode: string }> {
+  if (
+    rawHouseholdCode !== undefined &&
+    rawHouseholdCode !== null &&
+    rawHouseholdCode !== "" &&
+    !normalizeOptionalHouseholdCode(rawHouseholdCode)
+  ) {
+    throw new HttpsError("invalid-argument", "Invalid householdCode.");
+  }
+
+  const explicitCode = normalizeOptionalHouseholdCode(rawHouseholdCode);
+  let candidateCode = explicitCode;
+  if (!candidateCode) {
+    const linkSnap = await db.collection("user_households").doc(auth.uid).get();
+    candidateCode = linkSnap.exists
+      ? normalizeOptionalHouseholdCode(linkSnap.data()?.householdCode)
+      : null;
+  }
+
+  if (!candidateCode) {
+    logSecurityEvent({
+      event: "auth_denied",
+      errorCode: "permission-denied",
+      functionName: "subagents",
+      reason: "no_household_link",
+      householdCode: explicitCode,
+      uid: auth.uid,
+    });
+    throw new HttpsError("permission-denied", "Caller is not a member of any household.");
+  }
+
+  const { authorized, revoked } = await isAuthorizedHouseholdMember(db, candidateCode, auth);
+  if (revoked) {
+    logSecurityEvent({
+      event: "auth_denied",
+      errorCode: "permission-denied",
+      functionName: "subagents",
+      reason: "revoked_uid",
+      householdCode: candidateCode,
+      uid: auth.uid,
+    });
+    throw new HttpsError("permission-denied", "Device has been revoked.");
+  }
+
+  if (!authorized) {
+    logSecurityEvent({
+      event: "auth_denied",
+      errorCode: "permission-denied",
+      functionName: "subagents",
+      reason: "not_household_member",
+      householdCode: candidateCode,
+      uid: auth.uid,
+    });
+    throw new HttpsError("permission-denied", "Caller is not a member of this household.");
+  }
+
+  return { authorizedHouseholdCode: candidateCode };
+}
+
+/**
  * Verifies that the authenticated caller is authorized to access/mutate `heroes/{heroId}`.
  *
  * Rules:
  * - If `heroes/{heroId}` exists and has ownership/household metadata (`parentUid`, `ownerUid`,
  *   `authorizedUids`, or `householdCode`), the caller must match the owner or be an authorized
- *   member of that hero's household.
+ *   member of that hero's household, and must not be listed in `households/{code}.revokedUids`.
  * - If `heroes/{heroId}` exists as a legacy record without owner/household metadata, OR does not
- *   exist yet, the caller must be a verified member of a household that contains `heroId`.
+ *   exist yet, the caller must be a verified, non-revoked member of a household that contains `heroId`.
  *   Self-asserted `user_households/{uid}` links are used only as a lookup hint and never grant
  *   access without server-verified membership in `households/{code}`.
  */
@@ -313,13 +410,15 @@ async function authorizeHeroAccess(
   let preloadedLinkSnap: DocumentSnapshot | undefined;
   let preloadedMemberSnap: DocumentSnapshot | undefined;
   let preloadedSubHeroSnap: DocumentSnapshot | undefined;
+  let preloadedHouseholdData: Record<string, any> | null | undefined;
 
   if (explicitCode) {
     const hRef = db.collection("households").doc(explicitCode);
-    [heroSnap, preloadedMemberSnap, preloadedSubHeroSnap] = await Promise.all([
+    [heroSnap, preloadedMemberSnap, preloadedSubHeroSnap, preloadedHouseholdData] = await Promise.all([
       heroRef.get(),
       hRef.collection("members").doc(auth.uid).get(),
-      hRef.collection("heroes").doc(heroId).get()
+      hRef.collection("heroes").doc(heroId).get(),
+      fetchProjectedHouseholdData(db, explicitCode)
     ]);
   } else {
     [heroSnap, preloadedLinkSnap] = await Promise.all([
@@ -347,16 +446,62 @@ async function authorizeHeroAccess(
         ownerUid === auth.uid ||
         authorizedUids.includes(auth.uid)
       ) {
+        const revocationCheckCode =
+          docHouseholdCode ??
+          explicitCode ??
+          (preloadedLinkSnap?.exists
+            ? normalizeOptionalHouseholdCode(preloadedLinkSnap.data()?.householdCode)
+            : null);
+        if (revocationCheckCode) {
+          const householdData =
+            revocationCheckCode === explicitCode && preloadedHouseholdData !== undefined
+              ? preloadedHouseholdData
+              : await fetchProjectedHouseholdData(db, revocationCheckCode);
+          if (!householdData) {
+            logSecurityEvent({
+              event: "auth_denied",
+              errorCode: "permission-denied",
+              functionName: "subagents",
+              reason: "unknown_household",
+              householdCode: revocationCheckCode,
+              uid: auth.uid,
+            });
+            throw new HttpsError("permission-denied", "Household does not exist.");
+          }
+          if (isUidRevoked(householdData, auth.uid)) {
+            logSecurityEvent({
+              event: "auth_denied",
+              errorCode: "permission-denied",
+              functionName: "subagents",
+              reason: "revoked_uid",
+              householdCode: revocationCheckCode,
+              uid: auth.uid,
+            });
+            throw new HttpsError("permission-denied", "Device has been revoked.");
+          }
+        }
         return { authorizedHouseholdCode: docHouseholdCode };
       }
 
       if (docHouseholdCode) {
-        const { authorized } = await isAuthorizedHouseholdMember(
+        const { authorized, revoked } = await isAuthorizedHouseholdMember(
           db,
           docHouseholdCode,
           auth,
-          docHouseholdCode === explicitCode ? preloadedMemberSnap : undefined
+          docHouseholdCode === explicitCode ? preloadedMemberSnap : undefined,
+          docHouseholdCode === explicitCode ? preloadedHouseholdData : undefined
         );
+        if (revoked) {
+          logSecurityEvent({
+            event: "auth_denied",
+            errorCode: "permission-denied",
+            functionName: "subagents",
+            reason: "revoked_uid",
+            householdCode: docHouseholdCode,
+            uid: auth.uid,
+          });
+          throw new HttpsError("permission-denied", "Device has been revoked.");
+        }
         if (authorized) {
           return { authorizedHouseholdCode: docHouseholdCode };
         }
@@ -392,20 +537,36 @@ async function authorizeHeroAccess(
 
   let memberSnap = preloadedMemberSnap;
   let subHeroSnap = preloadedSubHeroSnap;
-  if (!memberSnap || !subHeroSnap) {
+  let candidateHouseholdData = candidateCode === explicitCode ? preloadedHouseholdData : undefined;
+  if (!memberSnap || !subHeroSnap || candidateHouseholdData === undefined) {
     const hRef = db.collection("households").doc(candidateCode);
-    [memberSnap, subHeroSnap] = await Promise.all([
-      hRef.collection("members").doc(auth.uid).get(),
-      hRef.collection("heroes").doc(heroId).get()
+    [memberSnap, subHeroSnap, candidateHouseholdData] = await Promise.all([
+      memberSnap !== undefined ? Promise.resolve(memberSnap) : hRef.collection("members").doc(auth.uid).get(),
+      subHeroSnap !== undefined ? Promise.resolve(subHeroSnap) : hRef.collection("heroes").doc(heroId).get(),
+      candidateHouseholdData !== undefined
+        ? Promise.resolve(candidateHouseholdData)
+        : fetchProjectedHouseholdData(db, candidateCode)
     ]);
   }
 
-  const { authorized, householdData } = await isAuthorizedHouseholdMember(
+  const { authorized, revoked, householdData } = await isAuthorizedHouseholdMember(
     db,
     candidateCode,
     auth,
-    memberSnap
+    memberSnap,
+    candidateHouseholdData
   );
+  if (revoked) {
+    logSecurityEvent({
+      event: "auth_denied",
+      errorCode: "permission-denied",
+      functionName: "subagents",
+      reason: "revoked_uid",
+      householdCode: candidateCode,
+      uid: auth.uid,
+    });
+    throw new HttpsError("permission-denied", "Device has been revoked.");
+  }
   if (!authorized) {
     logSecurityEvent({
       event: "auth_denied",
@@ -675,6 +836,7 @@ Task: "${title}". Child "${hero}" reports: "${notes}". Companion pet: "${petId}"
 
 interface ChoreReservation {
   token: string;
+  limitDocId: string;
   previousCallerTimestamp: unknown;
   previousHeroTimestamp: unknown;
   heroId: string | null;
@@ -687,7 +849,10 @@ async function reserveChoreCooldown(
   authorizedHouseholdCode: string | null,
   nowMs: number
 ): Promise<ChoreReservation> {
-  const callerLimitRef = db.collection("subagent_rate_limits").doc(`chore_uid_${uid}`);
+  const limitDocId = authorizedHouseholdCode
+    ? `chore_hh_${authorizedHouseholdCode}`
+    : `chore_uid_${uid}`;
+  const callerLimitRef = db.collection("subagent_rate_limits").doc(limitDocId);
   const heroRef = heroId ? db.collection("heroes").doc(heroId) : null;
   const token = crypto.randomUUID();
   const nowTs = Timestamp.fromMillis(nowMs);
@@ -701,7 +866,7 @@ async function reserveChoreCooldown(
 
     // With a hero, the per-hero cooldown is the limit: one shared family tablet must be able to
     // check two children's chores back to back (a refusal here falls back to an unchecked reward).
-    // Without a hero, the caller is the only thing to throttle.
+    // Without a hero, throttle at the verified household level so rotating UIDs cannot reset limits.
     const callerLastMs = callerSnap.exists ? toMillis(callerSnap.data()?.lastRequestAt) : null;
     if (!heroRef && callerLastMs !== null && nowMs - callerLastMs < CHORE_SUBMISSION_COOLDOWN_MS) {
       throw new HttpsError("resource-exhausted", "Please wait a moment before submitting another chore.");
@@ -721,6 +886,7 @@ async function reserveChoreCooldown(
       callerLimitRef,
       {
         uid,
+        ...(authorizedHouseholdCode ? { householdCode: authorizedHouseholdCode } : {}),
         lastRequestAt: nowTs,
         pendingReservationToken: token,
         updatedAt: nowTs
@@ -758,6 +924,7 @@ async function reserveChoreCooldown(
 
   return {
     token,
+    limitDocId,
     previousCallerTimestamp,
     previousHeroTimestamp,
     heroId
@@ -766,10 +933,9 @@ async function reserveChoreCooldown(
 
 async function releaseChoreReservation(
   db: Firestore,
-  uid: string,
   reservation: ChoreReservation
 ): Promise<void> {
-  const callerLimitRef = db.collection("subagent_rate_limits").doc(`chore_uid_${uid}`);
+  const callerLimitRef = db.collection("subagent_rate_limits").doc(reservation.limitDocId);
   const heroRef = reservation.heroId ? db.collection("heroes").doc(reservation.heroId) : null;
 
   try {
@@ -831,6 +997,9 @@ export async function handleVerifyChoreSubmission(
   if (heroId) {
     const authResult = await authorizeHeroAccess(db, caller, heroId, data.householdCode);
     authorizedHouseholdCode = authResult.authorizedHouseholdCode;
+  } else {
+    const authResult = await authorizeHouseholdAccess(db, caller, data.householdCode);
+    authorizedHouseholdCode = authResult.authorizedHouseholdCode;
   }
 
   const nowMs = (deps.nowMs || Date.now)();
@@ -855,7 +1024,7 @@ export async function handleVerifyChoreSubmission(
     });
     if (!evaluation.isSafe) {
       if (evaluation.status === "error") {
-        await releaseChoreReservation(db, caller.uid, reservation);
+        await releaseChoreReservation(db, reservation);
         const errorResponse: VerifyChoreResponse = {
           verified: false,
           confidenceScore: 0,
@@ -942,7 +1111,7 @@ export async function handleVerifyChoreSubmission(
     };
     return response;
   } catch (err) {
-    await releaseChoreReservation(db, caller.uid, reservation);
+    await releaseChoreReservation(db, reservation);
     if (err instanceof HttpsError) {
       throw err;
     }
@@ -958,7 +1127,7 @@ export const verifyChoreSubmission = onCall(
   async (request) => runCallableWithTrace(request, async (_traceCtx, cleanData) => {
     const db = getFirestore();
     return handleVerifyChoreSubmission(db, request.auth as SubagentAuthContext | undefined, cleanData);
-  })
+  }, "verifyChoreSubmission")
 );
 
 // -------------------------------------------------------------------------
@@ -966,17 +1135,38 @@ export const verifyChoreSubmission = onCall(
 // -------------------------------------------------------------------------
 interface MicroQuestReservation {
   token: string;
+  limitDocId: string;
   previousTimestamp: unknown;
   previousDayKey: string | null;
   previousDailyCount: number;
 }
 
+function getMicroQuestLimitDocId(
+  uid: string,
+  heroId: string | null,
+  authorizedHouseholdCode: string | null
+): string {
+  if (authorizedHouseholdCode && heroId) {
+    return `micro_quests_hh_${authorizedHouseholdCode}_hero_${heroId}`;
+  }
+  if (authorizedHouseholdCode) {
+    return `micro_quests_hh_${authorizedHouseholdCode}`;
+  }
+  if (heroId) {
+    return `micro_quests_hero_${heroId}`;
+  }
+  return `micro_quests_uid_${uid}`;
+}
+
 async function reserveMicroQuestQuota(
   db: Firestore,
   uid: string,
+  heroId: string | null,
+  authorizedHouseholdCode: string | null,
   nowMs: number
 ): Promise<MicroQuestReservation> {
-  const limitRef = db.collection("subagent_rate_limits").doc(`micro_quests_uid_${uid}`);
+  const limitDocId = getMicroQuestLimitDocId(uid, heroId, authorizedHouseholdCode);
+  const limitRef = db.collection("subagent_rate_limits").doc(limitDocId);
   const token = crypto.randomUUID();
   const nowTs = Timestamp.fromMillis(nowMs);
   const dayKey = new Date(nowMs).toISOString().slice(0, 10);
@@ -1012,6 +1202,8 @@ async function reserveMicroQuestQuota(
       limitRef,
       {
         uid,
+        ...(authorizedHouseholdCode ? { householdCode: authorizedHouseholdCode } : {}),
+        ...(heroId ? { heroId } : {}),
         lastRequestAt: nowTs,
         dayKey,
         dailyCount: currentDayCount + 1,
@@ -1024,6 +1216,7 @@ async function reserveMicroQuestQuota(
 
   return {
     token,
+    limitDocId,
     previousTimestamp,
     previousDayKey,
     previousDailyCount
@@ -1032,10 +1225,9 @@ async function reserveMicroQuestQuota(
 
 async function releaseMicroQuestReservation(
   db: Firestore,
-  uid: string,
   reservation: MicroQuestReservation
 ): Promise<void> {
-  const limitRef = db.collection("subagent_rate_limits").doc(`micro_quests_uid_${uid}`);
+  const limitRef = db.collection("subagent_rate_limits").doc(reservation.limitDocId);
   try {
     await db.runTransaction(async (t) => {
       const snap = await t.get(limitRef);
@@ -1060,7 +1252,7 @@ export const generateDailyMicroQuests = onCall(
   async (request) => runCallableWithTrace(request, async (_traceCtx, cleanData) => {
     const db = getFirestore();
     return handleGenerateDailyMicroQuests(db, request.auth as SubagentAuthContext | undefined, cleanData);
-  })
+  }, "generateDailyMicroQuests")
 );
 
 export async function handleGenerateDailyMicroQuests(
@@ -1073,26 +1265,69 @@ export async function handleGenerateDailyMicroQuests(
   const data = (rawData && typeof rawData === "object" ? rawData : {}) as MicroQuestRequest;
 
   const heroId = validateOptionalHeroId(data.heroId);
+  let authorizedHouseholdCode: string | null = null;
   if (heroId) {
-    await authorizeHeroAccess(db, caller, heroId, data.householdCode);
+    const authResult = await authorizeHeroAccess(db, caller, heroId, data.householdCode);
+    authorizedHouseholdCode = authResult.authorizedHouseholdCode;
+  } else {
+    const authResult = await authorizeHouseholdAccess(db, caller, data.householdCode);
+    authorizedHouseholdCode = authResult.authorizedHouseholdCode;
   }
 
   const nowMs = (deps.nowMs || Date.now)();
-  const reservation = await reserveMicroQuestQuota(db, caller.uid, nowMs);
+  const reservation = await reserveMicroQuestQuota(
+    db,
+    caller.uid,
+    heroId,
+    authorizedHouseholdCode,
+    nowMs
+  );
 
-  const child = clampString(data.heroName || data.childName, MAX_HERO_NAME_LEN, "Little Hero");
+  const sanitizedHeroCtx = sanitizeHeroContextPayload({
+    ...data,
+    childName: data.heroName || data.childName,
+  });
+  const hasExplicitTier =
+    (typeof data.readingLevel === "string" && data.readingLevel.trim().length > 0) ||
+    (typeof data.gameDifficulty === "string" && data.gameDifficulty.trim().length > 0);
+  const legacyToddler = isToddlerProfile({ ageTier: data.ageTier, childAge: data.childAge });
+  const readingLevel: "pre_reader" | "early" | "independent" =
+    hasExplicitTier && sanitizedHeroCtx
+      ? (sanitizedHeroCtx.readingLevel as "pre_reader" | "early" | "independent")
+      : legacyToddler
+        ? "pre_reader"
+        : "early";
+  const gameDifficulty: "easy" | "medium" | "hard" =
+    hasExplicitTier && sanitizedHeroCtx
+      ? (sanitizedHeroCtx.gameDifficulty as "easy" | "medium" | "hard")
+      : legacyToddler
+        ? "easy"
+        : "medium";
+  const isToddler = readingLevel === "pre_reader" || legacyToddler;
+  const child = sanitizedHeroCtx?.childName || clampString(data.heroName || data.childName, MAX_HERO_NAME_LEN, "Little Hero");
   const childAge =
     typeof data.childAge === "number" && Number.isFinite(data.childAge) && data.childAge > 0
       ? data.childAge
-      : data.ageTier === "toddler"
+      : readingLevel === "pre_reader"
         ? 3
-        : 6;
-  const isToddler = isToddlerProfile({ ageTier: data.ageTier, childAge });
+        : readingLevel === "independent"
+          ? 7
+          : 6;
+  const interestsList = sanitizedHeroCtx?.interests || [];
+  const focusHabitsList = sanitizedHeroCtx?.focusHabits || [];
+  const companionTone = sanitizedHeroCtx?.tone || "";
+  const avoidTopicsList = sanitizedHeroCtx?.avoidTopics || [];
   const pet = clampString(data.petName || data.petId, MAX_PET_ID_LEN, "Rex");
   const petArchetype = clampString(data.petArchetype, MAX_PET_ID_LEN, "dino");
   const timePhase = clampString(data.timePhase, 16, "morning");
   const completedList = clampStringList(
     data.completedHabits,
+    MAX_COMPLETED_HABITS,
+    MAX_COMPLETED_HABIT_LEN,
+    []
+  );
+  const completedTaskIdsList = clampStringList(
+    data.completedTaskIds,
     MAX_COMPLETED_HABITS,
     MAX_COMPLETED_HABIT_LEN,
     []
@@ -1113,13 +1348,47 @@ export async function handleGenerateDailyMicroQuests(
   );
   const learningGaps = learningGapsList.join(", ");
 
-  const prompt = `Generate 3 delightful daily micro-quests for child hero "${child}" (Age: ${childAge}, tier: ${isToddler ? "Toddler 3-4 years old" : "Kid 5-8 years old"}).
-Active companion: "${pet}" (archetype: ${petArchetype}).
-Current time phase: "${timePhase}".
-Already completed today (DO NOT repeat these): "${completed}".
-Family habit focus areas: "${focus}".
-Learning gaps to gently reinforce: "${learningGaps}".
-Tailor the tasks to be fun, actionable, and age-appropriate for the "${timePhase}" phase.`;
+  const readingGuidance =
+    readingLevel === "pre_reader"
+      ? "pre_reader (toddler ages 3-4: use very short, playful words and simple concrete actions)"
+      : readingLevel === "independent"
+        ? "independent (older child ages 7-8: use engaging multi-step explorer phrasing)"
+        : "early (ages 5-6: use short, upbeat sentences)";
+
+  const promptLines = [
+    `Generate 3 delightful daily micro-quests for child hero "${child}" (Age: ${childAge}, tier: ${isToddler ? "Toddler 3-4 years old" : "Kid 5-8 years old"}).`,
+    `Reading level: ${readingGuidance}. Game difficulty: ${gameDifficulty}.`,
+    `Active companion: "${pet}" (archetype: ${petArchetype}).`,
+    `Current time phase: "${timePhase}".`,
+    `Already completed today (DO NOT repeat these): "${completed}".`,
+    `Family habit focus areas: "${focus}".`,
+    focusHabitsList.length > 0 ? `Parent priority focus habits: "${focusHabitsList.join(", ")}".` : "",
+    interestsList.length > 0 ? `Child interests to gently weave into quests: "${interestsList.join(", ")}".` : "",
+    companionTone ? `Preferred companion tone: "${companionTone}".` : "",
+    `Learning gaps to gently reinforce: "${learningGaps}".`,
+    avoidTopicsList.length > 0
+      ? `PARENT BLOCKED TOPICS (NEVER mention, reference, or imply any of these): "${avoidTopicsList.join(", ")}".`
+      : "",
+    `Tailor the tasks to be fun, actionable, and age-appropriate for the "${timePhase}" phase.`
+  ].filter(Boolean);
+  const prompt = promptLines.join("\n");
+
+  const fallbackParams = {
+    ageTier: isToddler ? "toddler" : "kid",
+    childAge,
+    readingLevel,
+    gameDifficulty,
+    interests: interestsList,
+    focusHabits: focusHabitsList,
+    focusAreas: focusList,
+    learningGaps: learningGapsList,
+    avoidTopics: avoidTopicsList,
+    completedHabits: completedList,
+    completedTaskIds: completedTaskIdsList,
+    timePhase,
+    petName: pet,
+    childName: child,
+  };
 
   const ai = deps.ai || new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
 
@@ -1131,7 +1400,7 @@ Tailor the tasks to be fun, actionable, and age-appropriate for the "${timePhase
         model: "gemini-3.7-flash",
         contents: prompt,
         config: {
-          systemInstruction: "You are the Little Heroes Autonomous Quest Architect. Generate creative, engaging micro-adventures with valid Material Symbols icon ligatures. Never repeat habits already completed today.",
+          systemInstruction: "You are the Little Heroes Autonomous Quest Architect. Generate creative, engaging micro-adventures with valid Material Symbols icon ligatures. Never repeat habits already completed today. Strictly avoid any parent-blocked topics.",
           responseMimeType: "application/json",
           responseSchema: {
             type: Type.ARRAY,
@@ -1176,7 +1445,7 @@ Tailor the tasks to be fun, actionable, and age-appropriate for the "${timePhase
         outcome: "error",
         fallbackUsed: true,
         errorCode: callErr?.status ?? callErr?.code ?? callErr?.name ?? "error",
-        extra: { ageTier: isToddler ? "toddler" : "kid" }
+        extra: { ageTier: isToddler ? "toddler" : "kid", readingLevel }
       });
       throw callErr;
     }
@@ -1187,7 +1456,7 @@ Tailor the tasks to be fun, actionable, and age-appropriate for the "${timePhase
       latencyMs: elapsed(),
       outcome: result.text ? "ok" : "empty_response",
       fallbackUsed: !result.text,
-      extra: { ageTier: isToddler ? "toddler" : "kid" },
+      extra: { ageTier: isToddler ? "toddler" : "kid", readingLevel },
       logFn: (payload) => (payload.severity === "WARNING" ? logWarn : logInfo)("gemini_usage", "Gemini API usage", payload)
     });
 
@@ -1195,13 +1464,55 @@ Tailor the tasks to be fun, actionable, and age-appropriate for the "${timePhase
     if (result.text) {
       const parsed = JSON.parse(result.text);
       if (Array.isArray(parsed)) {
-        quests = parsed.map((q) => ({ ...q, source: "cloud" }));
+        const safeFallbacks = buildFallbackMicroQuests(fallbackParams).quests;
+        let fallbackIdx = 0;
+        const usedFallbackActions = new Set<string>();
+        const isQuestSafe = (q: Record<string, unknown>): { ok: boolean; reason: string } => {
+          const fields = [q.title, q.description, q.targetAction, q.petCheer];
+          for (const field of fields) {
+            const check = guardCompanionReply(field, { avoidTopics: avoidTopicsList });
+            // Short quest labels (e.g. 2-word titles/targetActions without terminal punctuation)
+            // return reason "too-short" only AFTER safety, avoidTopics, link, and injection checks pass.
+            if (!check.ok && check.reason !== "too-short") {
+              return { ok: false, reason: check.reason || "safety" };
+            }
+          }
+          return { ok: true, reason: "" };
+        };
+
+        quests = parsed.map((rawQuest) => {
+          const q = (rawQuest && typeof rawQuest === "object" ? rawQuest : {}) as Record<string, unknown>;
+          const safety = isQuestSafe(q);
+          if (safety.ok) {
+            if (typeof q.targetAction === "string") {
+              usedFallbackActions.add(q.targetAction.toLowerCase());
+            }
+            return { ...q, source: "cloud" };
+          }
+          logWarn("micro_quest_guard_replaced", "Replaced unsafe cloud micro-quest with filtered fallback", {
+            reason: safety.reason,
+            readingLevel,
+          });
+          let replacement = safeFallbacks.find(
+            (fb) => !usedFallbackActions.has(String(fb.targetAction || "").toLowerCase())
+          );
+          if (!replacement) {
+            replacement = safeFallbacks[fallbackIdx % Math.max(1, safeFallbacks.length)];
+          }
+          fallbackIdx += 1;
+          if (replacement) {
+            usedFallbackActions.add(String(replacement.targetAction || "").toLowerCase());
+            return { ...replacement, source: "fallback" };
+          }
+          return { ...q, source: "fallback" };
+        });
       }
     } else {
       logger.warn("Autonomous micro-quest generation returned empty response", {
         event: "micro_quest_generation_fallback",
         reason: "empty_response",
         ageTier: data.ageTier || "kid",
+        readingLevel,
         petId: pet
       });
     }
@@ -1212,121 +1523,19 @@ Tailor the tasks to be fun, actionable, and age-appropriate for the "${timePhase
       generatedAt: new Date(nowMs).toISOString()
     };
   } catch (err: unknown) {
-    await releaseMicroQuestReservation(db, caller.uid, reservation);
+    await releaseMicroQuestReservation(db, reservation);
     logWarn("micro_quest_generation_fallback", "Autonomous micro-quest generation failed; using fallback set", {
       reason: err instanceof SyntaxError ? "parse_error" : "api_error",
       errorMessage: err instanceof Error ? err.message : String(err),
       ageTier: data.ageTier || "kid",
+      readingLevel,
       petId: pet
     });
-    if (completedList.length === 0) {
-      const canonical = buildFallbackMicroQuests(data);
-      return {
-        ...canonical,
-        source: "fallback",
-        quests: canonical.quests.map((q) => ({ ...q, source: "fallback" }))
-      };
-    }
-    const completedLower = completedList.map((c) => c.toLowerCase());
-    const fallbackPool = [
-      {
-        match: ["water", "drink", "hydrat"],
-        quest: {
-          id: `ai_quest_water_${nowMs}`,
-          title: isToddler ? `Dino Water Splash with ${pet}` : `Hydration Boost with ${pet}`,
-          description: `Drink a fresh cup of cool water to boost ${pet}'s ${timePhase} adventure!`,
-          category: "active",
-          timeWindow: "Anytime",
-          targetAction: "Drink water",
-          coinReward: 25,
-          pointReward: 10,
-          xpReward: 35,
-          petCheer: `*Splish splash!* Way to go, ${child}!`,
-          icon: "local_drink",
-          source: "fallback"
-        }
-      },
-      {
-        match: ["toy", "tidy", "clean"],
-        quest: {
-          id: `ai_quest_toys_${nowMs}`,
-          title: isToddler ? "5-Toy Tidy Race!" : `Toy Chest Speed Clear with ${pet}`,
-          description: "Put away 5 toys or blocks neatly into the hero toy bin!",
-          category: "afternoon",
-          timeWindow: "Afternoon",
-          targetAction: "Clean toys",
-          coinReward: 30,
-          pointReward: 15,
-          xpReward: 40,
-          petCheer: `*Happy stomp!* Amazing tidy power, ${child}!`,
-          icon: "toys",
-          source: "fallback"
-        }
-      },
-      {
-        match: ["read", "book", "homework", "learn"],
-        quest: {
-          id: `ai_quest_story_${nowMs}`,
-          title: isToddler ? `Picture Book Safari with ${pet}` : "Storybook Scholar Quest",
-          description: `Explore a favorite book and share 3 cool discoveries with ${pet}!`,
-          category: "learning",
-          timeWindow: "Evening",
-          targetAction: "Read book",
-          coinReward: 35,
-          pointReward: 20,
-          xpReward: 45,
-          petCheer: `*Proud cheer!* Reading makes your hero brain strong, ${child}!`,
-          icon: "menu_book",
-          source: "fallback"
-        }
-      },
-      {
-        match: ["exercise", "workout", "jump", "stretch"],
-        quest: {
-          id: `ai_quest_move_${nowMs}`,
-          title: isToddler ? `${pet}'s Wiggle & Stomp` : "Hero Stretch & Jump Circuit",
-          description: `Do 5 big superhero stretches to energize ${pet}!`,
-          category: "active",
-          timeWindow: "Anytime",
-          targetAction: "Get moving",
-          coinReward: 25,
-          pointReward: 15,
-          xpReward: 35,
-          petCheer: `*Turbo cheer!* Look at those moves, ${child}!`,
-          icon: "directions_run",
-          source: "fallback"
-        }
-      },
-      {
-        match: ["kind", "share", "help"],
-        quest: {
-          id: `ai_quest_kind_${nowMs}`,
-          title: "Kindness Beacon Helper",
-          description: `Share a kind word or helpful hand to brighten ${pet}'s day!`,
-          category: "active",
-          timeWindow: "Anytime",
-          targetAction: "Practice kindness",
-          coinReward: 25,
-          pointReward: 15,
-          xpReward: 35,
-          petCheer: `*Warm glow!* So kind, ${child}!`,
-          icon: "volunteer_activism",
-          source: "fallback"
-        }
-      }
-    ];
-
-    const filtered = fallbackPool.filter(
-      (item) => !completedLower.some((c) => item.match.some((m) => c.includes(m)))
-    );
-    const chosen = (filtered.length >= 3 ? filtered : fallbackPool)
-      .slice(0, 3)
-      .map((item) => item.quest);
-
+    const canonical = buildFallbackMicroQuests(fallbackParams);
     return {
-      success: true,
+      ...canonical,
       source: "fallback",
-      quests: chosen,
+      quests: canonical.quests.map((q) => ({ ...q, source: "fallback" })),
       generatedAt: new Date(nowMs).toISOString()
     };
   }
