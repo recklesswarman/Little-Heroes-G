@@ -8,7 +8,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { getAdminDb } from './adminFirestore.js';
-import { logger } from './logger.js';
+import { logger, ignoreExpectedError } from './logger.js';
 import { dayKey, DEFAULT_TIME_ZONE } from '../shared/familyInsights.js';
 import { tracedFetch } from './tracedFetch.js';
 
@@ -19,6 +19,35 @@ const SUBCOLLECTION_STATE_KEYS = {
   bedtime_stories: 'bedtimeStoryLibrary',
   task_logs: 'taskCompletionLogs'
 };
+const FIELD_PATH_RE = /^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$/;
+
+/** Normalize and deduplicate an optional Firestore fieldMask into valid dotted field paths. */
+export function normalizeFieldMask(fieldMask) {
+  if (fieldMask === undefined || fieldMask === null) return [];
+  if (!Array.isArray(fieldMask)) throw new Error('Invalid fieldMask: expected an array of field paths');
+  const seen = new Set();
+  const out = [];
+  for (const raw of fieldMask) {
+    if (typeof raw !== 'string') throw new Error(`Invalid fieldMask path "${raw}"`);
+    const trimmed = raw.trim();
+    if (!trimmed || !FIELD_PATH_RE.test(trimmed)) {
+      throw new Error(`Invalid fieldMask path "${raw}"`);
+    }
+    if (!seen.has(trimmed)) {
+      seen.add(trimmed);
+      out.push(trimmed);
+    }
+  }
+  return out;
+}
+
+function effectiveFieldMaskFor(fieldMask, includeWalletSummary) {
+  const normalized = normalizeFieldMask(fieldMask);
+  if (normalized.length > 0 && includeWalletSummary && !normalized.includes('ledgerMode')) {
+    normalized.push('ledgerMode');
+  }
+  return normalized;
+}
 
 /** Normalize a taskLogsSince cutoff (ISO string, epoch ms, or Date) to a UTC ISO-8601 string. */
 export function normalizeTaskLogsSince(value) {
@@ -184,12 +213,19 @@ export async function fetchHousehold(code, opts = {}) {
   return fetchHouseholdRest(code, opts);
 }
 
-async function fetchHouseholdRest(code, { config = readFirebaseConfig(), fetchImpl = globalThis.fetch, includeWalletSummary = true } = {}) {
+async function fetchHouseholdRest(code, { config = readFirebaseConfig(), fetchImpl = globalThis.fetch, includeWalletSummary = true, fieldMask } = {}) {
   const clean = String(code).trim().toUpperCase();
   if (!/^[A-Z0-9_-]{4,32}$/.test(clean)) throw new Error(`Invalid household code "${code}"`);
+  const effectiveFieldMask = effectiveFieldMaskFor(fieldMask, includeWalletSummary !== false);
   const base = `https://firestore.googleapis.com/v1/projects/${config.projectId}/databases/${encodeURIComponent(config.databaseId)}/documents/households/${clean}`;
   const keyQ = config.apiKey ? `?key=${config.apiKey}` : '';
-  const res = await tracedFetch(`${base}${keyQ}`, {}, { fetchImpl, timeoutMs: 15000, target: 'firestore:household-read', logErrorBody: false });
+  const rootParams = [];
+  if (config.apiKey) rootParams.push(`key=${config.apiKey}`);
+  for (const fieldPath of effectiveFieldMask) {
+    rootParams.push(`mask.fieldPaths=${encodeURIComponent(fieldPath)}`);
+  }
+  const rootQ = rootParams.length ? `?${rootParams.join('&')}` : '';
+  const res = await tracedFetch(`${base}${rootQ}`, {}, { fetchImpl, timeoutMs: 15000, target: 'firestore:household-read', logErrorBody: false });
   if (!res.ok) throw new Error(`Firestore returned ${res.status} for household ${clean}`);
   const state = householdStateFromDoc(await res.json());
 
@@ -323,10 +359,26 @@ export async function fetchHouseholdWithAdmin(adminDb, code, opts = {}) {
     ? [...new Set(opts.subcollections.filter((name) => Object.prototype.hasOwnProperty.call(SUBCOLLECTION_STATE_KEYS, name)))]
     : ALL_SUBCOLLECTIONS;
   const cutoffIso = normalizeTaskLogsSince(opts.taskLogsSince);
+  const effectiveFieldMask = effectiveFieldMaskFor(opts.fieldMask, includeWalletSummary);
 
   const hRef = adminDb.collection('households').doc(clean);
-  const hSnap = await hRef.get();
-  if (!hSnap.exists) throw new Error(`Household ${clean} not found`);
+  const rootPromise = effectiveFieldMask.length > 0 && typeof adminDb.getAll === 'function'
+    ? adminDb.getAll(hRef, { fieldMask: effectiveFieldMask }).then(([snap]) => snap)
+    : hRef.get();
+
+  const subPromises = requestedSubcollections.map((name) => {
+    const col = hRef.collection(name);
+    if (name === 'task_logs' && cutoffIso) {
+      return col.where('completedAt', '>=', cutoffIso).get();
+    }
+    return col.get();
+  });
+  for (const p of subPromises) {
+    p.catch((err) => ignoreExpectedError('subcollection read rejection ignored if root household read fails or is missing', err));
+  }
+
+  const hSnap = await rootPromise;
+  if (!hSnap || !hSnap.exists) throw new Error(`Household ${clean} not found`);
 
   let state = householdStateFromData(plainFirestoreData(hSnap.data() || {}));
 
@@ -336,14 +388,6 @@ export async function fetchHouseholdWithAdmin(adminDb, code, opts = {}) {
   const walletPromise = needsWalletSummary
     ? hRef.collection('public').doc('walletSummary').get()
     : Promise.resolve(null);
-
-  const subPromises = requestedSubcollections.map((name) => {
-    const col = hRef.collection(name);
-    if (name === 'task_logs' && cutoffIso) {
-      return col.where('completedAt', '>=', cutoffIso).get();
-    }
-    return col.get();
-  });
 
   // A household created straight onto the ledger never has the kids on its document (devices
   // can't write them there in ledger mode); their names and avatars live in heroes/{heroId}.

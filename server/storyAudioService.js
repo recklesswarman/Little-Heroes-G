@@ -26,6 +26,10 @@ import { isAllowedLocalCaller } from './localAiService.js';
 import { getClientIp, logSecurityEvent, shouldLogSecurityEvent } from './securityLogger.js';
 
 export const STORY_AUDIO_MAX_CHARS = 6000;
+export const STORY_AUDIO_BATCH_MAX_ITEMS = 40;
+export const STORY_AUDIO_BATCH_MAX_ITEM_CHARS = 240;
+// Most batch (prewarm) clips waiting at once, so repeated batches can't pile unbounded work on the Pi.
+export const STORY_AUDIO_BATCH_MAX_QUEUED = 120;
 const RENDER_TIMEOUT_MS = 6 * 60 * 1000; // a long chapter on a Pi 4 takes a minute or two
 const FAILED_RETRY_MS = 10 * 60 * 1000;
 const KEEP_FILES = 300;
@@ -94,7 +98,7 @@ export function createStoryAudioService({
 
   function getStatus() {
     const currentTime = now();
-    const oldestQueuedMs = queue.length > 0 ? Math.max(0, currentTime - queue[0].enqueuedAt) : 0;
+    const oldestQueuedMs = queue.reduce((oldest, job) => Math.max(oldest, currentTime - job.enqueuedAt), 0);
     let recentRenderMs = null;
     if (recentRenderLatencies.length > 0) {
       let sum = 0;
@@ -262,7 +266,9 @@ export function createStoryAudioService({
     if (failedAt && now() - failedAt < FAILED_RETRY_MS) return { status: 'failed', id };
     failed.delete(id);
     pending.add(id);
-    queue.push({ id, text, voice, enqueuedAt: now() });
+    // A single request (a bedtime chapter someone is waiting for) goes ahead of batch prewarm clips.
+    const firstBatch = queue.findIndex((job) => job.batch);
+    queue.splice(firstBatch === -1 ? queue.length : firstBatch, 0, { id, text, voice, enqueuedAt: now() });
     log.info('Story audio enqueued', {
       event: 'story_audio_enqueued',
       audioId: id,
@@ -272,6 +278,105 @@ export function createStoryAudioService({
     });
     drain();
     return { status: 'rendering', id };
+  }
+
+  /**
+   * Batch prewarm for short clips (e.g. battle hype lines): checks cached files in
+   * one pass, enqueues all uncached items into the existing FIFO queue, and starts
+   * drain() once. Enforces strict item count, item length, and voice validation.
+   */
+  async function requestBatch(rawTexts, overrideVoice) {
+    const { kokoroUrl, voice: defaultVoice } = cfg();
+    if (!kokoroUrl) return { status: 'off', items: [] };
+    if (!Array.isArray(rawTexts) || rawTexts.length === 0) {
+      return { status: 'bad', error: 'texts array is required', items: [] };
+    }
+    if (rawTexts.length > STORY_AUDIO_BATCH_MAX_ITEMS) {
+      return { status: 'bad', error: 'Too many texts in batch', items: [] };
+    }
+    if (overrideVoice !== undefined && overrideVoice !== '' && (typeof overrideVoice !== 'string' || !VOICE_RE.test(overrideVoice))) {
+      return { status: 'bad', error: 'Invalid voice', items: [] };
+    }
+    const voice = overrideVoice ? overrideVoice : defaultVoice;
+    const cleanedItems = [];
+    const uniqueIds = new Set();
+    for (const raw of rawTexts) {
+      if (typeof raw !== 'string') {
+        return { status: 'bad', error: 'Each text must be a string', items: [] };
+      }
+      if (raw.length > STORY_AUDIO_BATCH_MAX_ITEM_CHARS) {
+        return { status: 'bad', error: 'Batch item text is too long', items: [] };
+      }
+      const text = cleanStoryText(raw);
+      if (!text) {
+        return { status: 'bad', error: 'Each text must be non-empty', items: [] };
+      }
+      const id = storyAudioId(text, voice);
+      cleanedItems.push({ text, id });
+      uniqueIds.add(id);
+    }
+
+    const readyById = new Map();
+    await Promise.all([...uniqueIds].map(async (id) => {
+      const ready = await readReady(id);
+      if (ready) readyById.set(id, ready);
+    }));
+
+    const items = [];
+    let enqueuedCount = 0;
+    let queuedBatch = queue.filter((job) => job.batch).length;
+    let hasRendering = false;
+    let hasReady = false;
+    let hasFailed = false;
+    const enqueuedAt = now();
+
+    for (const { text, id } of cleanedItems) {
+      const ready = readyById.get(id);
+      if (ready) {
+        hasReady = true;
+        items.push({ text, ...ready });
+        continue;
+      }
+      if (pending.has(id)) {
+        hasRendering = true;
+        items.push({ text, status: 'rendering', id });
+        continue;
+      }
+      const failedAt = failed.get(id);
+      if (failedAt && enqueuedAt - failedAt < FAILED_RETRY_MS) {
+        hasFailed = true;
+        items.push({ text, status: 'failed', id });
+        continue;
+      }
+      // Queue full: still 'rendering', so the client asks again and it is queued once there is room.
+      if (queuedBatch >= STORY_AUDIO_BATCH_MAX_QUEUED) {
+        hasRendering = true;
+        items.push({ text, status: 'rendering', id });
+        continue;
+      }
+      failed.delete(id);
+      pending.add(id);
+      queue.push({ id, text, voice, enqueuedAt, batch: true });
+      queuedBatch += 1;
+      enqueuedCount += 1;
+      hasRendering = true;
+      items.push({ text, status: 'rendering', id });
+    }
+
+    if (enqueuedCount > 0) {
+      log.info('Story audio batch enqueued', {
+        event: 'story_audio_batch_enqueued',
+        voice,
+        batchSize: cleanedItems.length,
+        enqueuedCount,
+        queueDepth: queue.length,
+        pendingCount: pending.size
+      });
+      drain();
+    }
+
+    const status = hasRendering ? 'rendering' : (hasReady ? 'ready' : (hasFailed ? 'failed' : 'ready'));
+    return { status, items };
   }
 
   function logStoryAudioRejection(req, fallbackRoute, fallbackMethod) {
@@ -302,6 +407,40 @@ export function createStoryAudioService({
     return res.status(out.status === 'rendering' ? 202 : 200).json(out);
   }
 
+  async function handleBatchRequest(req, res) {
+    res.setHeader('Cache-Control', 'no-store');
+    if (!isAllowedLocalCaller(req, env)) {
+      logStoryAudioRejection(req, '/api/local/story-audio/batch', 'POST');
+      return res.status(403).json({ status: 'off', items: [] });
+    }
+    const texts = req.body?.texts;
+    if (!Array.isArray(texts) || texts.length === 0) {
+      return res.status(400).json({ status: 'bad', error: 'texts array is required' });
+    }
+    if (texts.length > STORY_AUDIO_BATCH_MAX_ITEMS) {
+      return res.status(413).json({ status: 'bad', error: `Batch exceeds maximum of ${STORY_AUDIO_BATCH_MAX_ITEMS} items` });
+    }
+    for (const raw of texts) {
+      if (typeof raw !== 'string') {
+        return res.status(400).json({ status: 'bad', error: 'Each text must be a string' });
+      }
+      if (raw.length > STORY_AUDIO_BATCH_MAX_ITEM_CHARS) {
+        return res.status(413).json({ status: 'bad', error: `Each batch item must be ${STORY_AUDIO_BATCH_MAX_ITEM_CHARS} characters or fewer` });
+      }
+      if (!cleanStoryText(raw)) {
+        return res.status(400).json({ status: 'bad', error: 'Each text must be non-empty' });
+      }
+    }
+    const rawVoice = req.body?.voice;
+    if (rawVoice !== undefined && rawVoice !== '' && (typeof rawVoice !== 'string' || !VOICE_RE.test(rawVoice))) {
+      return res.status(400).json({ status: 'bad', error: 'Invalid voice' });
+    }
+    const voice = typeof rawVoice === 'string' && rawVoice ? rawVoice : undefined;
+    const out = await requestBatch(texts, voice);
+    if (out.status === 'bad') return res.status(400).json(out);
+    return res.status(out.status === 'rendering' ? 202 : 200).json(out);
+  }
+
   async function handleAudio(req, res) {
     if (!isAllowedLocalCaller(req, env)) {
       logStoryAudioRejection(req, '/api/local/story-audio/:id.wav', 'GET');
@@ -320,7 +459,8 @@ export function createStoryAudioService({
     return res.sendFile(wav);
   }
 
-  return { request, handleRequest, handleAudio, getStatus, _queue: queue, _prune: prune };
+  return { request, requestBatch, handleRequest, handleBatchRequest, handleAudio, getStatus, _queue: queue, _prune: prune };
 }
 
 export const STORY_AUDIO_ID_RE = ID_RE;
+export const STORY_AUDIO_VOICE_RE = VOICE_RE;
