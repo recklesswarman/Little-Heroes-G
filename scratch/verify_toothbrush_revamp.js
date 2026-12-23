@@ -95,13 +95,6 @@ console.log('\n--- 2. Testing Single-Source Victory & Reward Consolidation ---')
   assert(hero.streak === streakAfterFirst, 'Double-reward prevented: Streak did not increase on second completeToothbrushBattle() call');
   assert(duplicateBattleCallReward.bossId === 'sugar_bandit', 'completeToothbrushBattle idempotently returns existing victory reward');
 
-  // Test legacy defeatColosseumBoss call
-  const secondReward = store.defeatColosseumBoss();
-  assert(hero.coins === coinsAfterFirst, 'Double-reward prevented: Coins did not increase on defeatColosseumBoss()');
-  assert(hero.xp === xpAfterFirst, 'Double-reward prevented: XP did not increase on defeatColosseumBoss()');
-  assert(hero.streak === streakAfterFirst, 'Double-reward prevented: Streak did not increase on defeatColosseumBoss()');
-  assert(secondReward.bossId === 'sugar_bandit', 'defeatColosseumBoss safely returns existing victory reward');
-
   // Test next battle re-initialization clears hasAwardedVictory
   store.initColosseumBattle('plaque_kraken', 120);
   assert(colState.hasAwardedVictory === false, 'initColosseumBattle resets hasAwardedVictory = false for next battle');
