@@ -352,6 +352,7 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
   // previous render before tearing down/rebuilding app.innerHTML below --
   // innerHTML alone removes the DOM node but not the running RAF loop.
   destroyActiveCanvas();
+  loadedModal('live_rex')?.cleanupLiveRexWidget?.();
 
   const state = store.getState();
   const activeView = state.activeView;
