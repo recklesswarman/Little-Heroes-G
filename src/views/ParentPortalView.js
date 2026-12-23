@@ -2017,6 +2017,7 @@ export function renderParentPortalView() {
               <button
                 type="submit"
                 id="analytics-chat-send-btn"
+                aria-label="Ask AI"
                 class="bg-primary hover:brightness-110 text-on-primary font-headline text-xs font-black px-4 sm:px-5 py-3 min-h-[44px] rounded-2xl chunky-btn shadow-md active:scale-95 flex items-center gap-1.5 shrink-0 transition-all cursor-pointer"
               >
                 ${renderIcon('send', { className: 'text-base' })}
