@@ -34,19 +34,10 @@ import {
   isControlBusy,
   ASYNC_CONTROL_BUSY_CLASSES
 } from '../utils/asyncControlA11y.js';
-import {
-  registerPasskey,
-  removePasskey,
-  listPasskeys,
-  fetchPasskeys,
-  isPasskeySupported,
-  getCurrentRpId
-} from '../services/passkeyClient.js';
 import { ledgerClient } from '../services/ledgerClient.js';
 import { walletService } from '../services/walletService.js';
 import { firestoreSync, getDeviceFriendlyName, getDeviceIcon } from '../services/firestoreSyncService.js';
 import { cloudFunctionsService } from '../services/cloudFunctionsService.js';
-import { aiDevelopmentalReportService } from '../services/aiDevelopmentalReportService.js';
 import { isRealLifeRewardForHero } from '../../shared/familyInsights.js';
 import {
   MAX_HERO_INTERESTS,
@@ -66,49 +57,28 @@ import {
   mapSuggestedHabitToSlug,
   formatFocusHabitLabel
 } from '../../shared/heroPersonalizationPresets.js';
-import {
-  renderHeroPersonalizationPanel,
-  attachHeroPersonalizationPanelListeners
-} from '../components/HeroPersonalizationPanel.js';
 import { preserveScrollPosition as preserveScrollBarPosition } from '../utils/scrollPreserve.js';
-import {
-  renderSecuritySection,
-  renderRexSection,
-  renderKidLearningControls,
-  renderCommonCoreMasterySection,
-  renderDentalRoutinesSection,
-  bindSettingsTab,
-  scheduleRexRulesSync,
-  describeLastSeen
-} from './SettingsTabPanel.js';
-import { renderStoryControlsTab, bindStoryControlsTab, storyLooksToRedraw, checkStoryLooks } from './StoryControlsPanel.js';
-
-import { renderMealPlannerTab, bindMealPlannerTab } from './MealPlannerPanel.js';
-import { renderWeeklyReportCard, bindWeeklyReportCard } from './WeeklyReportCard.js';
-import { renderTabletInternetCard, bindTabletInternetCard, refreshTabletInternetCard } from './TabletInternetCard.js';
-import { speakCompanion, previewRexPersona, prewarmPhrasesAudio } from '../services/voiceService.js';
 import { getRexVoicePersona } from '../data/rexVoicePersonas.js';
-import {
-  renderAnalyticsChartsSection,
-  initAnalyticsCharts,
-  updateAnalyticsCharts,
-  disposeAnalyticsCharts
-} from '../components/ParentAnalyticsCharts.js';
-import {
-  streamChatWithData,
-  parseHabitDeepLinks
-} from '../services/aiDataAssistantService.js';
 import { renderIcon, renderIconButton } from '../utils/icon.js';
 import { createAdjustableTimer } from '../utils/adjustableTimer.js';
+import { describeLastSeen } from '../utils/describeLastSeen.js';
+import { destroyActiveCanvas } from '../utils/activeViewCanvasRegistry.js';
 import {
-  getCharacterSheet,
-  getSavedSheetInfo,
-  ensureCharacterSheet,
-  checkCharacterSheet,
-  getSheetCheck,
-  sheetRefreshAdvice
-} from '../services/characterSheetService.js';
-import { storyPetFor, heroSheetLook, storyPetName } from '../services/storySheetLook.js';
+  getLoadedTabModule,
+  getLoadedTabModuleIfPresent,
+  loadTabModule,
+  ensureTabModuleOrPlaceholder,
+  bindTabModuleRetryButtons
+} from '../utils/parentPortalTabLoader.js';
+
+function disposeLoadedAnalyticsCharts() {
+  const mod = getLoadedTabModuleIfPresent('analyticsCharts');
+  if (mod && typeof mod.disposeAnalyticsCharts === 'function') {
+    mod.disposeAnalyticsCharts();
+  } else {
+    destroyActiveCanvas();
+  }
+}
 
 // Per-hero AI Story Look (character sheet) UI state inside the PIN-gated Parent Portal.
 const parentStorySheetState = new Map();
@@ -120,24 +90,30 @@ function getParentStorySheetState(heroId) {
   return parentStorySheetState.get(key);
 }
 
-function parentSheetCheckStatus(hero, look) {
-  const advice = sheetRefreshAdvice(look, { petName: storyPetName(hero) });
+function parentSheetCheckStatus(hero, look, sheetMod, lookMod) {
+  const advice = sheetMod.sheetRefreshAdvice(look, { petName: lookMod.storyPetName(hero) });
   if (advice) return `Checked: ${advice.reasons.join(', and ')}. Tap "Draw it again" to fix it.`;
-  return getSheetCheck(look)?.ok ? 'Checked: this look is good. Every bedtime story picture uses it.' : '';
+  return sheetMod.getSheetCheck(look)?.ok ? 'Checked: this look is good. Every bedtime story picture uses it.' : '';
 }
 
 export function renderParentStorySheet(hero) {
   if (!hero) return '';
+  const sheetRes = ensureTabModuleOrPlaceholder('characterSheet', { label: 'AI Story Look', compact: true });
+  const lookRes = ensureTabModuleOrPlaceholder('storySheetLook', { label: 'AI Story Look', compact: true });
+  if (!sheetRes.mod) return sheetRes.html;
+  if (!lookRes.mod) return lookRes.html;
+  const sheetMod = sheetRes.mod;
+  const lookMod = lookRes.mod;
   const st = getParentStorySheetState(hero.id);
-  const look = heroSheetLook(hero, storyPetFor(hero));
-  const image = getCharacterSheet(look);
-  const old = !image && getSavedSheetInfo(hero?.id);
+  const look = lookMod.heroSheetLook(hero, lookMod.storyPetFor(hero));
+  const image = sheetMod.getCharacterSheet(look);
+  const old = !image && sheetMod.getSavedSheetInfo(hero?.id);
   let status;
   if (st.drawing) status = 'Drawing story look… this takes a few seconds.';
   else if (st.failed) status = 'The picture maker is busy. Try again in a minute.';
   else if (st.checking) status = 'Checking this look… a few seconds.';
   else if (st.checkFailed) status = "The check couldn't run right now. Try again in a minute.";
-  else if (image) status = parentSheetCheckStatus(hero, look) || 'Every bedtime story picture uses this look, so your hero looks the same in every story.';
+  else if (image) status = parentSheetCheckStatus(hero, look, sheetMod, lookMod) || 'Every bedtime story picture uses this look, so your hero looks the same in every story.';
   else if (old) status = 'Hero or companion changed, so the next story draws a new look.';
   else status = 'The first bedtime story draws this look, or tap the button to draw it now.';
 
@@ -168,14 +144,62 @@ export function renderParentStorySheet(hero) {
     </div>`;
 }
 
+// Non-blocking badge read: returns redraw rows once storyControls or characterSheet + storySheetLook have loaded.
+function storyLooksToRedraw(heroes) {
+  const storyMod = getLoadedTabModuleIfPresent('storyControls');
+  if (storyMod && typeof storyMod.storyLooksToRedraw === 'function') {
+    return storyMod.storyLooksToRedraw(heroes);
+  }
+  const sheetMod = getLoadedTabModuleIfPresent('characterSheet');
+  const lookMod = getLoadedTabModuleIfPresent('storySheetLook');
+  if (!sheetMod || !lookMod) return [];
+  const out = [];
+  for (const hero of (heroes || [])) {
+    let advice;
+    try {
+      advice = sheetMod.sheetRefreshAdvice(lookMod.heroSheetLook(hero), { petName: lookMod.storyPetName(hero) });
+    } catch {
+      advice = null;
+    }
+    if (advice) out.push({ hero, reasons: advice.reasons });
+  }
+  return out;
+}
+
 // The Portal re-renders on every change; the story-look checks only need starting once per app session (each sheet is checked once, ever).
+// Deferred post-paint and loads only characterSheet + storySheetLook (never pulling StoryControlsPanel or SettingsTabPanel eagerly).
 let storyLooksChecked = false;
+let storyLooksCheckTimer = null;
 function checkStoryLooksOnce() {
   if (storyLooksChecked) return;
   storyLooksChecked = true;
-  checkStoryLooks().catch((err) => {
-    reportError(err, { service: 'ParentPortalView', op: 'checkStoryLooks' });
-  });
+  const runCheck = () => {
+    storyLooksCheckTimer = null;
+    const heroes = store.getState()?.heroes || [];
+    if (!heroes.some((h) => h?.id)) return;
+    Promise.all([
+      loadTabModule('characterSheet', { notify: false }),
+      loadTabModule('storySheetLook', { notify: false })
+    ])
+      .then(([sheetMod, lookMod]) => {
+        if (!sheetMod || !lookMod) return;
+        const jobs = heroes
+          .filter((h) => h?.id && !sheetMod.getSheetCheck(lookMod.heroSheetLook(h)))
+          .map((h) => sheetMod.checkCharacterSheet(lookMod.heroSheetLook(h)).catch(() => null));
+        return Promise.all(jobs).then((checks) => {
+          if (checks.some((c) => c && !c.ok) || storyLooksToRedraw(heroes).length > 0) {
+            store.notify();
+          }
+        });
+      })
+      .catch((err) => {
+        reportError(err, { service: 'ParentPortalView', op: 'checkStoryLooks' });
+      });
+  };
+  storyLooksCheckTimer = setTimeout(runCheck, 250);
+  if (typeof storyLooksCheckTimer?.unref === 'function') {
+    storyLooksCheckTimer.unref();
+  }
 }
 
 // Five top-level Parent Portal domains and legacy tab compatibility map.
@@ -625,6 +649,7 @@ async function _refreshEnrolledPasskeys(householdCode, { force = false } = {}) {
     store.notify();
   }
   try {
+    const { listPasskeys } = await loadTabModule('passkeyClient', { notify: false });
     const items = await listPasskeys({ code });
     enrolledPasskeys = Array.isArray(items) ? items : [];
     enrolledPasskeysLoadedForCode = code;
@@ -1200,7 +1225,10 @@ export function renderParentPortalView() {
         activeAdminTab === 'screentime'
           ? `
         <section class="flex flex-col gap-6 animate-fade-in">
-          ${renderTabletInternetCard()}
+          ${(() => {
+            const { mod, html } = ensureTabModuleOrPlaceholder('tabletInternet', { label: 'Tablet Internet Controls', compact: true });
+            return mod ? mod.renderTabletInternetCard() : html;
+          })()}
           
           <!-- Header Banner -->
           <div class="bg-surface-container rounded-3xl p-5 sm:p-6 border-2 border-sky-500/40 card-shadow flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
@@ -1491,7 +1519,10 @@ export function renderParentPortalView() {
         activeAdminTab === 'reports'
           ? `
         <section class="flex flex-col gap-6 animate-fade-in printable-report-area">
-          ${renderWeeklyReportCard()}
+          ${(() => {
+            const { mod, html } = ensureTabModuleOrPlaceholder('weeklyReportCard', { label: 'Weekly Report Card', compact: true });
+            return mod ? mod.renderWeeklyReportCard() : html;
+          })()}
           
           <!-- Header Banner -->
           <div class="bg-surface-container rounded-3xl p-5 sm:p-6 border-2 border-primary/40 card-shadow flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
@@ -1587,7 +1618,13 @@ export function renderParentPortalView() {
             const reportPetId = String(reportHero?.activePetId || '1');
             const reportPetStats = reportHero?.petStatsMap?.[reportPetId] || state.petStatsMap?.[reportPetId] || {};
 
-            const report = currentDevelopmentalReport || aiDevelopmentalReportService.buildLocalWeeklyReport({
+            const devReportRes = currentDevelopmentalReport
+              ? null
+              : ensureTabModuleOrPlaceholder('developmentalReport', { label: 'Weekly AI Reports' });
+            if (!currentDevelopmentalReport && !devReportRes?.mod) {
+              return devReportRes.html;
+            }
+            const report = currentDevelopmentalReport || devReportRes.mod.aiDevelopmentalReportService.buildLocalWeeklyReport({
               state,
               hero: reportHero,
               heroes,
@@ -1988,7 +2025,14 @@ export function renderParentPortalView() {
                       ? 'bg-primary text-on-primary rounded-br-none shadow-xs'
                       : 'bg-surface-container-high text-inverse-surface border border-surface-container-highest rounded-bl-none shadow-xs'
                   }">
-                    ${parseHabitDeepLinks(msg.text)}
+                    ${(() => {
+                      const assistantMod = getLoadedTabModule('dataAssistant');
+                      if (assistantMod) return assistantMod.parseHabitDeepLinks(msg.text);
+                      loadTabModule('dataAssistant', { notify: true }).catch((err) => {
+                        ignoreExpectedError('Failure already recorded by loadTabModule', err);
+                      });
+                      return escapeHtml(msg.text);
+                    })()}
                   </div>
                 </div>
               `).join('')}
@@ -2295,7 +2339,14 @@ export function renderParentPortalView() {
                   </div>
 
                   <!-- Per-Child Learning Difficulty, Auto-Adaptive Mode & Easy Font -->
-                  ${renderKidLearningControls(h)}
+                  ${(() => {
+                    const { mod, html } = ensureTabModuleOrPlaceholder('settings', {
+                      label: 'Learning Controls',
+                      compact: true,
+                      catalogs: ['adaptiveMastery']
+                    });
+                    return mod ? mod.renderKidLearningControls(h) : html;
+                  })()}
 
                   <!-- Bottom: Actions -->
                   <div class="pt-2 border-t border-surface-container-highest flex items-center justify-between gap-2">
@@ -2890,7 +2941,10 @@ export function renderParentPortalView() {
           })()}
 
           <!-- Dental Routine Settings (Toothbrush Battle, Auto-Timers & Floss/Mouthwash Reminders) -->
-          ${renderDentalRoutinesSection({ heroes, settings })}
+          ${(() => {
+            const { mod, html } = ensureTabModuleOrPlaceholder('settings', { label: 'Dental Routines', compact: true });
+            return mod ? mod.renderDentalRoutinesSection({ heroes, settings }) : html;
+          })()}
         </section>
       `
           : ''
@@ -3333,7 +3387,10 @@ export function renderParentPortalView() {
           </div>
 
           <!-- Apache ECharts Data Visualizations (Side-by-Side on Desktop) -->
-          ${renderAnalyticsChartsSection(selectedAnalyticsKidId, selectedAnalyticsTimeframe, { showFilterBar: false })}
+          ${(() => {
+            const { mod, html } = ensureTabModuleOrPlaceholder('analyticsCharts', { label: 'Progress Charts' });
+            return mod ? mod.renderAnalyticsChartsSection(selectedAnalyticsKidId, selectedAnalyticsTimeframe, { showFilterBar: false }) : html;
+          })()}
 
           <!-- Compact Footer Links to Activity & Ledger and AI Coaching & Reports -->
           <div id="insights-progress-footer" class="bg-surface-container rounded-2xl px-5 py-3 border border-surface-container-highest flex flex-wrap items-center justify-between gap-3">
@@ -3359,7 +3416,13 @@ export function renderParentPortalView() {
           ? `
         <section id="insights-learning-standards-section" class="flex flex-col gap-6 animate-fade-in">
           ${renderInsightsFilterBar({ heroes, selectedKidId: selectedAnalyticsKidId, showTimeframe: false })}
-          ${renderCommonCoreMasterySection({ heroes, selectedKidId: selectedAnalyticsKidId })}
+          ${(() => {
+            const { mod, html } = ensureTabModuleOrPlaceholder('settings', {
+              label: 'Learning Standards',
+              catalogs: ['adaptiveMastery']
+            });
+            return mod ? mod.renderCommonCoreMasterySection({ heroes, selectedKidId: selectedAnalyticsKidId }) : html;
+          })()}
         </section>
       `
           : ''
@@ -3469,22 +3532,34 @@ export function renderParentPortalView() {
       }
 
       <!-- TAB: Story Controls (reading level, tone, pronouns, avoid-topics, research, own ideas, safety log) -->
-      ${activeAdminTab === 'story' ? renderStoryControlsTab() : ''}
+      ${activeAdminTab === 'story' ? (() => {
+        const { mod, html } = ensureTabModuleOrPlaceholder('storyControls', { label: 'Story Controls' });
+        return mod ? mod.renderStoryControlsTab() : html;
+      })() : ''}
 
       <!-- TAB: Meal Planner (school breakfast/lunch + family meals, MealPlannerPanel.js) -->
-      ${activeAdminTab === 'meals' ? renderMealPlannerTab() : ''}
+      ${activeAdminTab === 'meals' ? (() => {
+        const { mod, html } = ensureTabModuleOrPlaceholder('mealPlanner', { label: 'Meal Planner' });
+        return mod ? mod.renderMealPlannerTab() : html;
+      })() : ''}
 
       <!-- TAB: Rex Companion (Voice Persona, Chat Rules, Companion Phrases) -->
       ${
         activeAdminTab === 'rex'
-          ? renderRexSection({ heroes, settings, editingCompanionPhraseId })
+          ? (() => {
+              const { mod, html } = ensureTabModuleOrPlaceholder('settings', { label: 'Rex Companion' });
+              return mod ? mod.renderRexSection({ heroes, settings, editingCompanionPhraseId }) : html;
+            })()
           : ''
       }
 
       <!-- TAB: Security & Access (Passkeys, Parent PIN Gate, Joined Household Devices) -->
       ${
         activeAdminTab === 'security'
-          ? renderSecuritySection({ settings, enrolledPasskeys, enrolledPasskeysLoading, enrolledPasskeysError, passkeyActionFeedback })
+          ? (() => {
+              const { mod, html } = ensureTabModuleOrPlaceholder('settings', { label: 'Security & Access' });
+              return mod ? mod.renderSecuritySection({ settings, enrolledPasskeys, enrolledPasskeysLoading, enrolledPasskeysError, passkeyActionFeedback }) : html;
+            })()
           : ''
       }
 
@@ -3766,18 +3841,26 @@ function renderAddKidModal() {
 
           <!-- Shared Hero Personalization Panel (Tier, Reading Level, Focus Habits, Interests) -->
           <div class="p-4 rounded-2xl bg-surface-container-low/60 border border-outline-variant/60">
-            ${renderHeroPersonalizationPanel({
-              idPrefix: 'add-kid',
-              gameDifficulty: addKidPersonalizationDraft.gameDifficulty,
-              readingLevel: addKidPersonalizationDraft.readingLevel,
-              readingLevelCustomized: addKidPersonalizationDraft.readingLevelCustomized,
-              focusHabits: addKidPersonalizationDraft.focusHabits,
-              interests: addKidPersonalizationDraft.interests,
-              showCustomInterestInput: addKidPersonalizationDraft.showCustomInterestInput,
-              customInterestDraft: addKidPersonalizationDraft.customInterestDraft,
-              showStarterQuestsPreview: false,
-              layout: 'stacked'
-            })}
+            ${(() => {
+              const { mod, html } = ensureTabModuleOrPlaceholder('heroPersonalization', {
+                label: 'Hero Personalization',
+                compact: true
+              });
+              return mod
+                ? mod.renderHeroPersonalizationPanel({
+                    idPrefix: 'add-kid',
+                    gameDifficulty: addKidPersonalizationDraft.gameDifficulty,
+                    readingLevel: addKidPersonalizationDraft.readingLevel,
+                    readingLevelCustomized: addKidPersonalizationDraft.readingLevelCustomized,
+                    focusHabits: addKidPersonalizationDraft.focusHabits,
+                    interests: addKidPersonalizationDraft.interests,
+                    showCustomInterestInput: addKidPersonalizationDraft.showCustomInterestInput,
+                    customInterestDraft: addKidPersonalizationDraft.customInterestDraft,
+                    showStarterQuestsPreview: false,
+                    layout: 'stacked'
+                  })
+                : html;
+            })()}
           </div>
 
           <div class="grid grid-cols-2 gap-3">
@@ -4282,8 +4365,9 @@ export function attachParentPortalListeners() {
       testBioBtn.disabled = true;
       passkeyActionFeedback = null;
       try {
+        const passkeyMod = await loadTabModule('passkeyClient', { notify: false });
         const label = getDeviceFriendlyName();
-        const res = await registerPasskey(label, { code: currentHouseholdCode || undefined });
+        const res = await passkeyMod.registerPasskey(label, { code: currentHouseholdCode || undefined });
         if (res && res.registered) {
           Sound.fanfare();
           store.updateParentSettings({ biometricsEnabled: true });
@@ -4304,7 +4388,8 @@ export function attachParentPortalListeners() {
         store.notify();
       } finally {
         const btnAfter = document.getElementById('test-biometric-btn');
-        if (btnAfter && !walletService.isLegacyLedger() && isPasskeySupported()) {
+        const passkeyMod = getLoadedTabModuleIfPresent('passkeyClient');
+        if (btnAfter && !walletService.isLegacyLedger() && (!passkeyMod || passkeyMod.isPasskeySupported())) {
           btnAfter.disabled = false;
         }
       }
@@ -4320,20 +4405,22 @@ export function attachParentPortalListeners() {
       btn.textContent = 'Removing…';
       passkeyActionFeedback = null;
       try {
-        await removePasskey(credentialId, { code: currentHouseholdCode || undefined });
+        const passkeyMod = await loadTabModule('passkeyClient', { notify: false });
+        await passkeyMod.removePasskey(credentialId, { code: currentHouseholdCode || undefined });
         Sound.fanfare();
         enrolledPasskeys = enrolledPasskeys.filter((pk) => pk.id !== credentialId);
         // Fingerprint unlock is a household setting: only switch it off when no parent has a
         // passkey left for this site (the list above only holds this parent's own).
         let householdLeftForRp = 0;
+        const currentRpId = passkeyMod.getCurrentRpId();
         try {
-          ({ householdPasskeyCount: householdLeftForRp } = await fetchPasskeys({
-            rpId: getCurrentRpId(),
+          ({ householdPasskeyCount: householdLeftForRp } = await passkeyMod.fetchPasskeys({
+            rpId: currentRpId,
             code: currentHouseholdCode || undefined
           }));
         } catch {
           householdLeftForRp = enrolledPasskeys.filter(
-            (pk) => String(pk.rpId || '').toLowerCase() === getCurrentRpId()
+            (pk) => String(pk.rpId || '').toLowerCase() === currentRpId
           ).length;
         }
         if (householdLeftForRp === 0) {
@@ -4395,9 +4482,11 @@ export function attachParentPortalListeners() {
       e.stopPropagation();
       // Listening to a voice doesn't pick it: only tapping the voice card saves.
       const persona = getRexVoicePersona(btn.getAttribute('data-rex-voice-preview'));
-      previewRexPersona(persona, `Rawr! Hi, I'm Rex! This is my ${persona.label} voice!`).catch((err) => {
-        reportError(err, { service: 'ParentPortalView', op: 'previewRexPersona' });
-      });
+      loadTabModule('voiceService', { notify: false })
+        .then((voiceMod) => voiceMod.previewRexPersona(persona, `Rawr! Hi, I'm Rex! This is my ${persona.label} voice!`))
+        .catch((err) => {
+          reportError(err, { service: 'ParentPortalView', op: 'previewRexPersona' });
+        });
     });
   });
 
@@ -4440,7 +4529,8 @@ export function attachParentPortalListeners() {
       if (btn && btn.isConnected) btn.innerHTML = `${renderIcon(icon, { className: 'text-sm' })}<span>${escapeHtml(label)}</span>`;
     };
     // Report what actually happened instead of a fixed "done" timer.
-    prewarmPhrasesAudio(phrases, store.getActivePet?.()?.id || 'rex')
+    loadTabModule('voiceService', { notify: false })
+      .then((voiceMod) => voiceMod.prewarmPhrasesAudio(phrases, store.getActivePet?.()?.id || 'rex'))
       .then((count) => {
         if (count > 0) show('check_circle', `${count} voice line${count === 1 ? '' : 's'} ready`);
         else show('error', 'Nothing to cache');
@@ -4461,7 +4551,11 @@ export function attachParentPortalListeners() {
       Sound.pop?.();
       const kidName = store.getSelectedHero?.()?.name || 'Little Hero';
       const activePetId = store.getActivePet?.()?.id || 'rex';
-      speakCompanion(rawText.replace(/\{name\}/gi, kidName), activePetId);
+      loadTabModule('voiceService', { notify: false })
+        .then((voiceMod) => voiceMod.speakCompanion(rawText.replace(/\{name\}/gi, kidName), activePetId))
+        .catch((err) => {
+          reportError(err, { service: 'ParentPortalView', op: 'previewCompanionPhrase' });
+        });
     });
   });
 
@@ -4534,7 +4628,8 @@ export function attachParentPortalListeners() {
       };
       // In case the device never reports the end of speech.
       const fallback = setTimeout(openLive, 8000);
-      speakCompanion(`Rex voice check with my ${persona.label} voice! Can you hear me?`, 'rex', openLive)
+      loadTabModule('voiceService', { notify: false })
+        .then((voiceMod) => voiceMod.speakCompanion(`Rex voice check with my ${persona.label} voice! Can you hear me?`, 'rex', openLive))
         .catch(openLive);
     });
   }
@@ -4633,15 +4728,17 @@ export function attachParentPortalListeners() {
     });
   }
 
-  if (activeAdminTab === 'story') bindStoryControlsTab();
+  bindTabModuleRetryButtons();
+
+  if (activeAdminTab === 'story') getLoadedTabModule('storyControls')?.bindStoryControlsTab();
   // Story looks saved before the picture check existed are checked once (the Story Controls tab lists any to redraw).
   checkStoryLooksOnce();
-  if (activeAdminTab === 'meals') bindMealPlannerTab();
+  if (activeAdminTab === 'meals') getLoadedTabModule('mealPlanner')?.bindMealPlannerTab();
   if (activeAdminTab === 'rex' || activeAdminTab === 'tasks' || activeAdminTab === 'security') {
-    bindSettingsTab({ flashFeedback, savedLabel });
+    getLoadedTabModule('settings')?.bindSettingsTab({ flashFeedback, savedLabel });
   }
-  if (activeAdminTab === 'reports') bindWeeklyReportCard();
-  if (activeAdminTab === 'screentime') bindTabletInternetCard();
+  if (activeAdminTab === 'reports') getLoadedTabModule('weeklyReportCard')?.bindWeeklyReportCard();
+  if (activeAdminTab === 'screentime') getLoadedTabModule('tabletInternet')?.bindTabletInternetCard();
 
   // Safety & Screen Time -> Troubleshooting (single Clear Pending recovery button)
   const settingsClearPendingBtn = document.getElementById('admin-settings-clear-pending-btn');
@@ -4774,7 +4871,7 @@ export function attachParentPortalListeners() {
         screenTimeLockMessage: lockoutMsgInput ? lockoutMsgInput.value : ''
       });
       // A new curfew is also the kid's tablet internet-off time (Pi-hole): push it to the Pi.
-      refreshTabletInternetCard();
+      getLoadedTabModuleIfPresent('tabletInternet')?.refreshTabletInternetCard();
 
       Sound.fanfare();
       flashFeedback('screentime-save-feedback', `✓ Screen Time Policy ${savedLabel()}`);
@@ -4822,6 +4919,7 @@ export function attachParentPortalListeners() {
       const state = store.getState();
       const hero = selectedReportKidId === 'all' ? null : state.heroes.find(h => h.id === selectedReportKidId);
       const reportPetId = String(hero?.activePetId || '1');
+      const { aiDevelopmentalReportService } = await loadTabModule('developmentalReport', { notify: false });
       const report = await aiDevelopmentalReportService.getWeeklyReport({
         state,
         hero,
@@ -4884,7 +4982,10 @@ export function attachParentPortalListeners() {
       draft.hasExplicitFocusHabits = true;
       store.editHero(reportHero.id, { focusHabits: nextHabits });
       store.updateHeroProfile(reportHero.id, { focusHabits: nextHabits });
-      aiDevelopmentalReportService.clearCachedReports(reportHero.id);
+      const devReportMod = getLoadedTabModuleIfPresent('developmentalReport');
+      if (devReportMod?.aiDevelopmentalReportService) {
+        devReportMod.aiDevelopmentalReportService.clearCachedReports(reportHero.id);
+      }
       currentDevelopmentalReport = null;
       await syncHeroCompanionRules(reportHero.id);
       steeringSaveFeedback = `✓ Applied ${formatFocusHabitLabel(slug)} for ${reportHero.name}`;
@@ -5000,7 +5101,10 @@ export function attachParentPortalListeners() {
       };
       store.editHero(reportHero.id, patch);
       store.updateHeroProfile(reportHero.id, patch);
-      aiDevelopmentalReportService.clearCachedReports(reportHero.id);
+      const devReportMod = getLoadedTabModuleIfPresent('developmentalReport');
+      if (devReportMod?.aiDevelopmentalReportService) {
+        devReportMod.aiDevelopmentalReportService.clearCachedReports(reportHero.id);
+      }
       currentDevelopmentalReport = null;
       const syncRes = await syncHeroCompanionRules(reportHero.id);
       steeringSaveFeedback = syncRes?.status === 'success'
@@ -5021,12 +5125,21 @@ export function attachParentPortalListeners() {
       const st = getParentStorySheetState(hero.id);
       if (st.drawing) return;
       Sound.click();
-      const look = heroSheetLook(hero, storyPetFor(hero));
       st.drawing = true;
       st.failed = false;
       st.checkFailed = false;
       store.notify();
-      const image = await ensureCharacterSheet(look, { redraw: Boolean(getCharacterSheet(look)) });
+      let image = null;
+      try {
+        const [sheetMod, lookMod] = await Promise.all([
+          loadTabModule('characterSheet', { notify: false }),
+          loadTabModule('storySheetLook', { notify: false })
+        ]);
+        const look = lookMod.heroSheetLook(hero, lookMod.storyPetFor(hero));
+        image = await sheetMod.ensureCharacterSheet(look, { redraw: Boolean(sheetMod.getCharacterSheet(look)) });
+      } catch (err) {
+        reportError(err, { service: 'ParentPortalView', op: 'drawStorySheet' });
+      }
       st.drawing = false;
       st.failed = !image;
       if (image) Sound.fanfare();
@@ -5046,7 +5159,16 @@ export function attachParentPortalListeners() {
       st.checking = true;
       st.checkFailed = false;
       store.notify();
-      const check = await checkCharacterSheet(heroSheetLook(hero, storyPetFor(hero)), { force: true });
+      let check = null;
+      try {
+        const [sheetMod, lookMod] = await Promise.all([
+          loadTabModule('characterSheet', { notify: false }),
+          loadTabModule('storySheetLook', { notify: false })
+        ]);
+        check = await sheetMod.checkCharacterSheet(lookMod.heroSheetLook(hero, lookMod.storyPetFor(hero)), { force: true });
+      } catch (err) {
+        reportError(err, { service: 'ParentPortalView', op: 'checkStorySheet' });
+      }
       st.checking = false;
       st.checkFailed = !check;
       store.notify();
@@ -5663,7 +5785,7 @@ export function attachParentPortalListeners() {
   }
 
   if (isAddKidModalOpen) {
-    attachHeroPersonalizationPanelListeners({
+    getLoadedTabModule('heroPersonalization')?.attachHeroPersonalizationPanelListeners({
       idPrefix: 'add-kid',
       draft: addKidPersonalizationDraft,
       onChange: () => store.notify()
@@ -6770,12 +6892,12 @@ export function attachParentPortalListeners() {
 
   // ECharts lifecycle: initialize ONLY on Progress Overview, dispose cleanly on every other view
   if (activeAdminTab === 'analytics') {
-    initAnalyticsCharts({
+    getLoadedTabModule('analyticsCharts')?.initAnalyticsCharts({
       selectedKidId: selectedAnalyticsKidId,
       timeframe: selectedAnalyticsTimeframe
     });
   } else {
-    disposeAnalyticsCharts();
+    disposeLoadedAnalyticsCharts();
   }
 
   // AI Data Assistant Chat Listeners (AI Coaching & Reports sub-tab)
@@ -6818,12 +6940,13 @@ export function attachParentPortalListeners() {
 
       let handledTerminalCallback = false;
       try {
-        await streamChatWithData({
+        const assistantMod = await loadTabModule('dataAssistant', { notify: false });
+        await assistantMod.streamChatWithData({
           userQuery: q,
           selectedKidId: selectedAnalyticsKidId,
           onChunk: (accumulated) => {
             if (streamingContent) {
-              streamingContent.innerHTML = parseHabitDeepLinks(accumulated);
+              streamingContent.innerHTML = assistantMod.parseHabitDeepLinks(accumulated);
               if (chatThread) chatThread.scrollTop = chatThread.scrollHeight;
             }
           },
@@ -6947,7 +7070,11 @@ export function attachParentPortalListeners() {
         if (!isNaN(hour)) {
           Sound.click();
           store.updateParentSettings({ bedtimeHour: hour });
-          scheduleRexRulesSync();
+          loadTabModule('settings', { notify: false })
+            .then((settingsMod) => settingsMod.scheduleRexRulesSync())
+            .catch((err) => {
+              reportError(err, { service: 'ParentPortalView', op: 'scheduleRexRulesSync' });
+            });
         }
       });
     });
@@ -6965,7 +7092,7 @@ export function parseRestrictedTopics(raw) {
 }
 
 export function abandonSession() {
-  disposeAnalyticsCharts();
+  disposeLoadedAnalyticsCharts();
 }
 
 export function resetSession() {
@@ -7028,7 +7155,7 @@ export function update(_state, changedSlices, root, ctx) {
       Array.from(changedSlices).every((s) => ANALYTICS_IN_PLACE_SLICES.has(s));
 
     if (isAnalyticsSafeUpdate) {
-      updateAnalyticsCharts({
+      getLoadedTabModule('analyticsCharts')?.updateAnalyticsCharts({
         selectedKidId: selectedAnalyticsKidId,
         timeframe: selectedAnalyticsTimeframe
       });
@@ -7039,5 +7166,9 @@ export function update(_state, changedSlices, root, ctx) {
 }
 
 export function unmount() {
-  disposeAnalyticsCharts();
+  if (storyLooksCheckTimer) {
+    clearTimeout(storyLooksCheckTimer);
+    storyLooksCheckTimer = null;
+  }
+  disposeLoadedAnalyticsCharts();
 }

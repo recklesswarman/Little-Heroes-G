@@ -4,6 +4,7 @@
 @reference './theme.css';
 
 @source '../views/ParentPortalView.js';
+@source '../utils/parentPortalTabLoader.js';
 @source '../views/MealPlannerPanel.js';
 @source '../views/SettingsTabPanel.js';
 @source '../views/StoryControlsPanel.js';
