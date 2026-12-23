@@ -271,9 +271,19 @@ function crossedThreshold(prevCount, count, limit) {
   return crossed;
 }
 
+function highestReachedThreshold(count, limit) {
+  let reached = null;
+  for (const pct of DAILY_QUOTA_WARN_THRESHOLDS) {
+    const target = Math.ceil((limit * pct) / 100);
+    if (count >= target) reached = pct;
+  }
+  return reached;
+}
+
 /**
- * Durable Object that atomically tracks daily UTC image generation count and per-threshold
- * alert cooldowns so repeated bursts cannot flood operator notifications.
+ * Durable Object that atomically tracks daily UTC image generation count, confirmed alert
+ * delivery, and per-threshold attempt cooldowns so repeated bursts cannot flood operator
+ * notifications while failed deliveries are still retried.
  */
 export class DailyImageCounter {
   constructor(state, env) {
@@ -291,6 +301,18 @@ export class DailyImageCounter {
       const date = typeof body.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(body.date)
         ? body.date
         : utcDateKey(now);
+
+      const url = new URL(request.url);
+      if (url.pathname === "/mark-alerted") {
+        const threshold = Number(body.threshold);
+        if (!DAILY_QUOTA_WARN_THRESHOLDS.includes(threshold)) {
+          return json({ error: "Invalid threshold" }, 400);
+        }
+        const alertedKey = `alerted:${date}:${threshold}`;
+        await this.state.storage.put(alertedKey, now);
+        return json({ ok: true, date, threshold, alertedAt: now }, 200);
+      }
+
       const limit = Number.isFinite(Number(body.limit)) && Number(body.limit) > 0
         ? Math.floor(Number(body.limit))
         : DAILY_IMAGE_LIMIT;
@@ -303,18 +325,25 @@ export class DailyImageCounter {
       const remaining = Math.max(0, limit - count);
       const pct = Math.floor((count * 100) / limit);
       const warningThreshold = crossedThreshold(prevCount, count, limit);
+      const reachedThreshold = highestReachedThreshold(count, limit);
       let shouldAlert = false;
+      let alertThreshold = null;
 
-      if (warningThreshold !== null) {
-        const alertKey = `alert:${date}:${warningThreshold}`;
-        const lastAlertAt = Number((await this.state.storage.get(alertKey)) || 0);
-        if (!lastAlertAt || now - lastAlertAt >= WORKER_ALERT_COOLDOWN_MS) {
-          shouldAlert = true;
-          await this.state.storage.put(alertKey, now);
+      if (reachedThreshold !== null) {
+        const alertedKey = `alerted:${date}:${reachedThreshold}`;
+        const alertedAt = Number((await this.state.storage.get(alertedKey)) || 0);
+        if (!alertedAt) {
+          const alertKey = `alert:${date}:${reachedThreshold}`;
+          const lastAlertAt = Number((await this.state.storage.get(alertKey)) || 0);
+          if (!lastAlertAt || now - lastAlertAt >= WORKER_ALERT_COOLDOWN_MS) {
+            shouldAlert = true;
+            alertThreshold = reachedThreshold;
+            await this.state.storage.put(alertKey, now);
+          }
         }
       }
 
-      return json({ date, count, limit, remaining, pct, warningThreshold, shouldAlert }, 200);
+      return json({ date, count, limit, remaining, pct, warningThreshold, alertThreshold, shouldAlert }, 200);
     } catch (err) {
       logEvent("warn", "daily_counter_do_failed", {
         requestId: trace.requestId,
@@ -369,16 +398,23 @@ export async function recordDailyImageUsage(env, { model = "unknown", route = "/
       const remaining = Math.max(0, limit - count);
       const pct = Math.floor((count * 100) / limit);
       const warningThreshold = crossedThreshold(prevCount, count, limit);
+      const reachedThreshold = highestReachedThreshold(count, limit);
       let shouldAlert = false;
-      if (warningThreshold !== null) {
-        const alertKey = `daily-images-alert:${date}:${warningThreshold}`;
-        const lastAlertAt = Number((await env.DAILY_IMAGE_COUNTER.get(alertKey)) || 0);
-        if (!lastAlertAt || now - lastAlertAt >= WORKER_ALERT_COOLDOWN_MS) {
-          shouldAlert = true;
-          await env.DAILY_IMAGE_COUNTER.put(alertKey, String(now), { expirationTtl: 172800 });
+      let alertThreshold = null;
+      if (reachedThreshold !== null) {
+        const alertedKey = `daily-images-alerted:${date}:${reachedThreshold}`;
+        const alertedAt = Number((await env.DAILY_IMAGE_COUNTER.get(alertedKey)) || 0);
+        if (!alertedAt) {
+          const alertKey = `daily-images-alert:${date}:${reachedThreshold}`;
+          const lastAlertAt = Number((await env.DAILY_IMAGE_COUNTER.get(alertKey)) || 0);
+          if (!lastAlertAt || now - lastAlertAt >= WORKER_ALERT_COOLDOWN_MS) {
+            shouldAlert = true;
+            alertThreshold = reachedThreshold;
+            await env.DAILY_IMAGE_COUNTER.put(alertKey, String(now), { expirationTtl: 172800 });
+          }
         }
       }
-      usage = { date, count, limit, remaining, pct, warningThreshold, shouldAlert };
+      usage = { date, count, limit, remaining, pct, warningThreshold, alertThreshold, shouldAlert };
     }
 
     if (!usage) return null;
@@ -405,41 +441,140 @@ export async function recordDailyImageUsage(env, { model = "unknown", route = "/
 }
 
 /**
- * Send a non-blocking, whitelisted operator alert when daily image burn crosses 70% or 90%.
- * Never throws and never includes prompt or image data.
+ * Persist confirmed delivery of a daily quota threshold alert in the Durable Object or KV store.
+ * Called only after dispatchWorkerQuotaAlert succeeds. Never throws.
  */
-export async function dispatchWorkerQuotaAlert(env, usage, { fetchImpl = globalThis.fetch } = {}) {
+export async function markDailyQuotaAlertDelivered(env, usage, { now = Date.now(), traceContext = null } = {}) {
+  const traceFields = traceContext && typeof traceContext === "object"
+    ? {
+        ...(traceContext.requestId ? { requestId: traceContext.requestId } : {}),
+        ...(traceContext.traceId ? { traceId: traceContext.traceId } : {}),
+        ...(traceContext.spanId ? { spanId: traceContext.spanId } : {})
+      }
+    : {};
+  const threshold = Number(usage?.alertThreshold ?? usage?.warningThreshold);
+  const date = typeof usage?.date === "string" ? usage.date : "";
+  try {
+    if (!env || !env.DAILY_IMAGE_COUNTER || !date || !DAILY_QUOTA_WARN_THRESHOLDS.includes(threshold)) {
+      return false;
+    }
+    if (typeof env.DAILY_IMAGE_COUNTER.idFromName === "function" && typeof env.DAILY_IMAGE_COUNTER.get === "function") {
+      const id = env.DAILY_IMAGE_COUNTER.idFromName(date);
+      const stub = env.DAILY_IMAGE_COUNTER.get(id);
+      const doHeaders = { "Content-Type": "application/json" };
+      if (traceContext && typeof traceContext === "object") {
+        if (traceContext.traceparent) doHeaders.traceparent = traceContext.traceparent;
+        if (traceContext.requestId) doHeaders["X-Request-Id"] = traceContext.requestId;
+      }
+      const resp = await stub.fetch("https://daily-counter.internal/mark-alerted", {
+        method: "POST",
+        headers: doHeaders,
+        body: JSON.stringify({ date, threshold, now })
+      });
+      return Boolean(resp && resp.ok);
+    }
+    if (typeof env.DAILY_IMAGE_COUNTER.get === "function" && typeof env.DAILY_IMAGE_COUNTER.put === "function") {
+      const alertedKey = `daily-images-alerted:${date}:${threshold}`;
+      await env.DAILY_IMAGE_COUNTER.put(alertedKey, String(now), { expirationTtl: 172800 });
+      return true;
+    }
+    return false;
+  } catch (err) {
+    logEvent("warn", "daily_counter_alert_mark_failed", {
+      ...traceFields,
+      thresholdPct: Number.isFinite(threshold) ? threshold : null,
+      utcDate: date || null,
+      message: String(err && err.message ? err.message : err).slice(0, 200)
+    });
+    return false;
+  }
+}
+
+/**
+ * Send a non-blocking, whitelisted operator alert when daily image burn crosses 70% or 90%.
+ * Never throws and never includes prompt, token, or image data.
+ */
+export async function dispatchWorkerQuotaAlert(env, usage, { fetchImpl = globalThis.fetch, traceFields = {} } = {}) {
+  const ctx = traceFields && typeof traceFields === "object" ? traceFields : {};
+  const thresholdPct = usage?.alertThreshold ?? usage?.warningThreshold ?? null;
+  const baseLogFields = {
+    requestId: ctx.requestId ?? null,
+    traceId: ctx.traceId ?? null,
+    spanId: ctx.spanId ?? null,
+    thresholdPct,
+    utcDate: usage?.date || null
+  };
   try {
     if (!env || !usage || !usage.shouldAlert || typeof fetchImpl !== "function") return false;
-    const summary = `${usage.count}/${usage.limit} daily images (${usage.warningThreshold}%)`;
+    const summary = `${usage.count}/${usage.limit} daily images (${thresholdPct}%)`;
     const alertApiUrl = typeof env.ALERT_API_URL === "string" ? env.ALERT_API_URL.trim() : "";
-    if (alertApiUrl && /^https:\/\//i.test(alertApiUrl)) {
-      // /api/notify requires auth: ALERT_API_TOKEN must match the server's NTFY_OPS_INGEST_TOKEN.
-      const apiHeaders = { "Content-Type": "application/json" };
-      const alertApiToken = typeof env.ALERT_API_TOKEN === "string" ? env.ALERT_API_TOKEN.trim() : "";
-      if (alertApiToken) apiHeaders.Authorization = `Bearer ${alertApiToken}`;
-      const resp = await fetchImpl(alertApiUrl, {
-        method: "POST",
-        headers: apiHeaders,
-        body: JSON.stringify({
-          kind: "ai_quota_warning",
-          kidName: "Cloudflare Worker",
-          title: summary
-        })
-      });
-      if (resp && resp.ok) return true;
-      // Rejected or failed (e.g. missing/invalid ALERT_API_TOKEN): fall through to direct ntfy ops.
+    if (alertApiUrl) {
+      if (!/^https:\/\//i.test(alertApiUrl)) {
+        logEvent("warn", "quota_alert_failed", {
+          ...baseLogFields,
+          target: "alert_api",
+          status: null,
+          message: "ALERT_API_URL must use https://"
+        });
+      } else {
+        try {
+          // /api/notify requires auth: ALERT_API_TOKEN must match the server's NTFY_OPS_INGEST_TOKEN.
+          const apiHeaders = { "Content-Type": "application/json" };
+          const alertApiToken = typeof env.ALERT_API_TOKEN === "string" ? env.ALERT_API_TOKEN.trim() : "";
+          if (alertApiToken) apiHeaders.Authorization = `Bearer ${alertApiToken}`;
+          const resp = await fetchImpl(alertApiUrl, {
+            method: "POST",
+            headers: apiHeaders,
+            body: JSON.stringify({
+              kind: "ai_quota_warning",
+              kidName: "Cloudflare Worker",
+              title: summary
+            })
+          });
+          if (resp && resp.ok) return true;
+          logEvent("warn", "quota_alert_failed", {
+            ...baseLogFields,
+            target: "alert_api",
+            status: resp && typeof resp.status === "number" ? resp.status : null,
+            message: `ALERT_API_URL rejected quota alert with HTTP ${resp && resp.status !== undefined ? resp.status : "unknown"}`
+          });
+        } catch (apiErr) {
+          logEvent("warn", "quota_alert_failed", {
+            ...baseLogFields,
+            target: "alert_api",
+            status: null,
+            message: String(apiErr && apiErr.message ? apiErr.message : apiErr).slice(0, 300)
+          });
+        }
+        // Rejected or failed (e.g. missing/invalid ALERT_API_TOKEN or network error): fall through to direct ntfy ops.
+      }
     }
     let ntfyUrl = typeof env.NTFY_URL === "string" ? env.NTFY_URL.trim() : "";
     while (ntfyUrl.endsWith("/")) {
       ntfyUrl = ntfyUrl.slice(0, -1);
     }
-    if (!ntfyUrl || !/^https:\/\//i.test(ntfyUrl)) return false;
+    if (!ntfyUrl || !/^https:\/\//i.test(ntfyUrl)) {
+      logEvent("warn", "quota_alert_failed", {
+        ...baseLogFields,
+        target: "ntfy",
+        status: null,
+        message: !ntfyUrl ? "NTFY_URL is not configured for quota alert delivery" : "NTFY_URL must use https://"
+      });
+      return false;
+    }
     const familyTopic = String(env.NTFY_TOPIC || "little-heroes").replace(/[^A-Za-z0-9_-]/g, "").slice(0, 64) || "little-heroes";
     const configuredOps = env.NTFY_OPS_TOPIC !== undefined ? String(env.NTFY_OPS_TOPIC).replace(/[^A-Za-z0-9_-]/g, "").slice(0, 64) : "";
     const topic = configuredOps || "little-heroes-ops";
     // Operational alerts must never publish to the family topic.
-    if (topic === "little-heroes" || topic === familyTopic) return false;
+    if (topic === "little-heroes" || topic === familyTopic) {
+      logEvent("warn", "quota_alert_failed", {
+        ...baseLogFields,
+        target: "ntfy",
+        status: null,
+        message: "Refusing to publish quota alert to family topic"
+      });
+      return false;
+    }
     const headers = {
       Title: "AI daily quota warning",
       Tags: "warning,robot",
@@ -453,14 +588,31 @@ export async function dispatchWorkerQuotaAlert(env, usage, { fetchImpl = globalT
       headers,
       body: `Cloudflare Worker reached ${summary} on ${usage.date} UTC.`
     });
-    return Boolean(resp && resp.ok);
+    if (resp && resp.ok) return true;
+    logEvent("warn", "quota_alert_failed", {
+      ...baseLogFields,
+      target: "ntfy",
+      status: resp && typeof resp.status === "number" ? resp.status : null,
+      message: `Direct ntfy rejected quota alert with HTTP ${resp && resp.status !== undefined ? resp.status : "unknown"}`
+    });
+    return false;
   } catch (err) {
     logEvent("warn", "quota_alert_failed", {
-      message: String(err && err.message ? err.message : err).slice(0, 300),
-      utcDate: usage?.date || null
+      ...baseLogFields,
+      target: "ntfy",
+      status: null,
+      message: String(err && err.message ? err.message : err).slice(0, 300)
     });
     return false;
   }
+}
+
+async function dispatchAndMarkQuotaAlert(env, dailyUsage, { traceFields = {}, traceContext = null } = {}) {
+  const delivered = await dispatchWorkerQuotaAlert(env, dailyUsage, { traceFields });
+  if (delivered) {
+    await markDailyQuotaAlertDelivered(env, dailyUsage, { traceContext });
+  }
+  return delivered;
 }
 
 function quotaHeaders(dailyUsage) {
@@ -502,7 +654,7 @@ async function trackDailyQuotaInBackground(env, { model, route, traceFields, tra
       utcDate: dailyUsage.date
     });
     if (dailyUsage.shouldAlert) {
-      await dispatchWorkerQuotaAlert(env, dailyUsage);
+      await dispatchAndMarkQuotaAlert(env, dailyUsage, { traceFields, traceContext });
     }
     return dailyUsage;
   } catch (err) {
@@ -519,7 +671,7 @@ async function resolveOrScheduleDailyQuota(env, ctx, { model, route, traceFields
   if (syncQuota) {
     const dailyUsage = await recordDailyImageUsage(env, { model, route, traceContext });
     if (dailyUsage && dailyUsage.shouldAlert) {
-      scheduleBackgroundTask(ctx, dispatchWorkerQuotaAlert(env, dailyUsage));
+      scheduleBackgroundTask(ctx, dispatchAndMarkQuotaAlert(env, dailyUsage, { traceFields, traceContext }));
     }
     return dailyUsage;
   }
