@@ -16,6 +16,7 @@
 import { PETS_DATABASE } from '../data/petsData.js';
 import { getCatalog } from '../state/storeCatalogs.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
+import { renderTabList, renderTabPanel, bindTabList } from '../utils/ariaControls.js';
 import { COINS, formatWeekLabel, getCompanionCopy } from '../utils/userCopy.js';
 import { renderIcon } from '../utils/icon.js';
 import { resolveQuestCardStatus, renderDashboardQuestCard } from '../components/dashboardQuestCard.js';
@@ -1299,55 +1300,71 @@ export function renderDashboardJourneyMarkup(journey, hero) {
         </div>
 
         <!-- Four-Stop Horizontal Progress Stepper -->
-        <div class="mt-4 relative flex items-center justify-between px-1" data-purpose="adventure-stepper" role="tablist" aria-label="Daily adventure phases">
-          <div class="absolute left-7 right-7 top-5 h-0.5 bg-slate-800 pointer-events-none"></div>
-          ${journey.phases.map((phase) => {
-            const isPhaseActive = phase.isActive;
-            const isPhaseDone = phase.isCompleted && !isPhaseActive;
-            const circleClass = isPhaseActive
-              ? 'bg-emerald-400 text-slate-950 ring-2 ring-emerald-400/40 shadow-[0_0_16px_rgba(52,211,153,0.3)]'
-              : isPhaseDone
-              ? 'bg-emerald-500/20 border border-emerald-400/60 text-emerald-300'
-              : 'bg-slate-800 border border-slate-700 text-slate-400';
-            const labelClass = isPhaseActive
-              ? 'text-emerald-300 font-black'
-              : isPhaseDone
-              ? 'text-emerald-400/90 font-bold'
-              : 'text-slate-400 font-semibold';
-            return `
-              <button type="button" data-phase-step="${phase.id}" role="tab" aria-selected="${isPhaseActive ? 'true' : 'false'}" class="dash-phase-step-btn relative z-10 flex flex-col items-center justify-center gap-1 min-w-[56px] min-h-[48px] px-1 rounded-xl focus-visible:ring-2 focus-visible:ring-emerald-400 cursor-pointer transition-transform active:scale-95">
-                <span class="w-10 h-10 rounded-full flex items-center justify-center ${circleClass}">
-                  ${renderIcon(isPhaseDone ? 'check' : phase.icon, { className: 'text-lg', filled: isPhaseActive || isPhaseDone })}
-                </span>
-                <span class="text-[11px] leading-tight ${labelClass}">${escapeHtml(phase.shortLabel)}</span>
-              </button>
-            `;
-          }).join('')}
+        <div class="mt-4 relative" data-purpose="adventure-stepper">
+          <div class="absolute left-7 right-7 top-5 h-0.5 bg-slate-800 pointer-events-none" aria-hidden="true"></div>
+          ${renderTabList({
+            id: 'dash-adventure-stepper-tabs',
+            ariaLabel: 'Daily adventure phases',
+            className: 'relative flex items-center justify-between px-1',
+            items: journey.phases.map((phase) => {
+              const isPhaseActive = phase.isActive;
+              const isPhaseDone = phase.isCompleted && !isPhaseActive;
+              const circleClass = isPhaseActive
+                ? 'bg-emerald-400 text-slate-950 ring-2 ring-emerald-400/40 shadow-[0_0_16px_rgba(52,211,153,0.3)]'
+                : isPhaseDone
+                ? 'bg-emerald-500/20 border border-emerald-400/60 text-emerald-300'
+                : 'bg-slate-800 border border-slate-700 text-slate-400';
+              const labelClass = isPhaseActive
+                ? 'text-emerald-300 font-black'
+                : isPhaseDone
+                ? 'text-emerald-400/90 font-bold'
+                : 'text-slate-400 font-semibold';
+              return {
+                id: `dash-phase-tab-${phase.id}`,
+                controls: 'dash-next-adventure-panel',
+                selected: isPhaseActive,
+                dataAttrs: { 'data-phase-step': phase.id },
+                className: 'dash-phase-step-btn relative z-10 flex flex-col items-center justify-center gap-1 min-w-[56px] min-h-[48px] px-1 rounded-xl focus-visible:ring-2 focus-visible:ring-emerald-400 cursor-pointer transition-transform active:scale-95',
+                content: `
+                  <span class="w-10 h-10 rounded-full flex items-center justify-center ${circleClass}">
+                    ${renderIcon(isPhaseDone ? 'check' : phase.icon, { className: 'text-lg', filled: isPhaseActive || isPhaseDone })}
+                  </span>
+                  <span class="text-[11px] leading-tight ${labelClass}">${escapeHtml(phase.shortLabel)}</span>
+                `
+              };
+            })
+          })}
         </div>
 
         <!-- Focused Next Adventure Highlight Box -->
-        <div class="mt-4 bg-slate-950/85 border border-cyan-400/30 rounded-2xl p-3.5 sm:p-4" data-purpose="next-adventure-box">
-          <div class="flex items-center justify-between gap-2">
-            <span class="text-[10px] font-headline font-black uppercase tracking-wider text-cyan-300">Next Adventure</span>
-            <span class="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse" aria-hidden="true"></span>
-          </div>
-          <h3 class="font-headline text-base sm:text-lg font-black text-white mt-1">
-            ${escapeHtml(nextAdventure.title)}
-          </h3>
-          <p class="text-xs sm:text-sm text-slate-300 leading-relaxed mt-0.5">
-            ${escapeHtml(nextAdventure.description)}
-          </p>
-          <div class="flex flex-wrap items-center gap-2 mt-2.5">
-            <span class="inline-flex items-center gap-1 bg-amber-500/15 border border-amber-500/40 text-amber-300 text-[11px] font-black px-2.5 py-0.5 rounded-full">
-              +${safeNum(nextAdventure.rewardCoins)} ${COINS}
-            </span>
-            ${safeNum(nextAdventure.mapStopDelta) > 0 ? `
-              <span class="inline-flex items-center gap-1 bg-cyan-500/15 border border-cyan-400/40 text-cyan-300 text-[11px] font-black px-2.5 py-0.5 rounded-full">
-                +${safeNum(nextAdventure.mapStopDelta)} Map Stop
+        ${renderTabPanel({
+          id: 'dash-next-adventure-panel',
+          labelledBy: `dash-phase-tab-${activePhase.id}`,
+          className: 'mt-4 bg-slate-950/85 border border-cyan-400/30 rounded-2xl p-3.5 sm:p-4',
+          dataAttrs: { 'data-purpose': 'next-adventure-box' },
+          content: `
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-[10px] font-headline font-black uppercase tracking-wider text-cyan-300">Next Adventure</span>
+              <span class="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse" aria-hidden="true"></span>
+            </div>
+            <h3 class="font-headline text-base sm:text-lg font-black text-white mt-1">
+              ${escapeHtml(nextAdventure.title)}
+            </h3>
+            <p class="text-xs sm:text-sm text-slate-300 leading-relaxed mt-0.5">
+              ${escapeHtml(nextAdventure.description)}
+            </p>
+            <div class="flex flex-wrap items-center gap-2 mt-2.5">
+              <span class="inline-flex items-center gap-1 bg-amber-500/15 border border-amber-500/40 text-amber-300 text-[11px] font-black px-2.5 py-0.5 rounded-full">
+                +${safeNum(nextAdventure.rewardCoins)} ${COINS}
               </span>
-            ` : ''}
-          </div>
-        </div>
+              ${safeNum(nextAdventure.mapStopDelta) > 0 ? `
+                <span class="inline-flex items-center gap-1 bg-cyan-500/15 border border-cyan-400/40 text-cyan-300 text-[11px] font-black px-2.5 py-0.5 rounded-full">
+                  +${safeNum(nextAdventure.mapStopDelta)} Map Stop
+                </span>
+              ` : ''}
+            </div>
+          `
+        })}
 
         <!-- Single Primary Action CTA Button (44px+ touch target) -->
         <button id="dash-adventure-arc-cta-btn" type="button" data-arc-action-type="${escapeHtml(nextAdventure.actionType)}" data-arc-action-target="${escapeHtml(nextAdventure.actionTarget)}" class="mt-3.5 w-full min-h-[48px] bg-emerald-400 hover:bg-emerald-300 active:scale-[0.99] text-slate-950 font-headline font-black text-sm sm:text-base py-3.5 px-4 rounded-2xl shadow-[0_0_16px_rgba(52,211,153,0.28)] transition-all flex items-center justify-center gap-2 cursor-pointer">
@@ -1429,15 +1446,16 @@ export function attachDashboardJourneyListeners({
   onTogglePhasePreview,
   onToggleExploreMore
 }) {
-  document.querySelectorAll('.dash-phase-step-btn').forEach((btn) => {
-    if (btn.dataset?.bound === '1') return;
-    if (btn.dataset) btn.dataset.bound = '1';
-    btn.addEventListener('click', () => {
+  bindTabList('dash-adventure-stepper-tabs', {
+    tabSelector: '.dash-phase-step-btn',
+    onSelect: (btn) => {
       const clickedPhase = btn.getAttribute('data-phase-step');
       Sound.tap();
-      onTogglePhasePreview(clickedPhase);
+      if (typeof onTogglePhasePreview === 'function') {
+        onTogglePhasePreview(clickedPhase);
+      }
       store.notify();
-    });
+    }
   });
 
   const exploreMoreToggle = document.getElementById('dash-explore-more-toggle');

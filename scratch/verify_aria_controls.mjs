@@ -38,6 +38,11 @@ import {
   attachDinoWorkoutListeners,
   abandonDinoWorkoutIfRunning
 } from '../src/views/DinoWorkoutView.js';
+import {
+  getDailyJourneySnapshot,
+  renderDashboardJourneyMarkup,
+  attachDashboardJourneyListeners
+} from '../src/services/journeyCoordinator.js';
 
 let passed = 0;
 function check(name, fn) {
@@ -897,6 +902,93 @@ check('scripts/check_aria_controls.mjs rejects unmigrated custom tab attributes 
     }
   `;
   assert.deepEqual(scanAriaControlsSource(goodSource, 'src/components/GoodModal.js'), []);
+});
+
+check('Dashboard adventure stepper uses renderTabList, renderTabPanel, and bindTabList with roving tabindex and keyboard navigation', () => {
+  const host = document.createElement('div');
+  const hero = store.getSelectedHero();
+  const morningDate = new Date(2026, 4, 10, 8, 30);
+  try {
+    const snap = getDailyJourneySnapshot(store, { heroId: hero.id, now: morningDate });
+    const html = renderDashboardJourneyMarkup(snap, hero);
+
+    assert.match(html, /data-purpose="adventure-stepper"/);
+    assert.match(html, /class="absolute left-7 right-7 top-5 h-0\.5 bg-slate-800 pointer-events-none" aria-hidden="true"/);
+    assert.match(html, /id="dash-adventure-stepper-tabs" role="tablist" aria-label="Daily adventure phases"/);
+    assert.match(html, /id="dash-phase-tab-morning"[^>]*data-phase-step="morning" aria-selected="true" tabindex="0" aria-controls="dash-next-adventure-panel"/);
+    assert.match(html, /id="dash-phase-tab-afternoon"[^>]*data-phase-step="afternoon" aria-selected="false" tabindex="-1" aria-controls="dash-next-adventure-panel"/);
+    assert.match(html, /id="dash-phase-tab-evening"[^>]*data-phase-step="evening" aria-selected="false" tabindex="-1" aria-controls="dash-next-adventure-panel"/);
+    assert.match(html, /id="dash-phase-tab-bedtime"[^>]*data-phase-step="bedtime" aria-selected="false" tabindex="-1" aria-controls="dash-next-adventure-panel"/);
+    assert.match(html, /id="dash-next-adventure-panel" role="tabpanel" aria-labelledby="dash-phase-tab-morning"[^>]*data-purpose="next-adventure-box"/);
+
+    host.innerHTML = html;
+    const tablist = document.getElementById('dash-adventure-stepper-tabs');
+    const tabs = tablist.querySelectorAll('.dash-phase-step-btn');
+    assert.equal(tabs.length, 4, 'Expected 4 adventure phase tab buttons');
+
+    const focusedIds = [];
+    const selectedPhases = [];
+    let notifyCount = 0;
+    tabs.forEach((tab) => {
+      tab.focus = () => focusedIds.push(tab.id);
+    });
+
+    const mockStore = { notify: () => { notifyCount += 1; } };
+    const mockSound = { tap: () => {}, click: () => {} };
+    const listenerArgs = {
+      store: mockStore,
+      Sound: mockSound,
+      speakRex: () => {},
+      launchToothbrushBattle: () => {},
+      onTogglePhasePreview: (phaseId) => selectedPhases.push(phaseId)
+    };
+
+    attachDashboardJourneyListeners(listenerArgs);
+    // Calling twice must not register duplicate click or keydown listeners
+    attachDashboardJourneyListeners(listenerArgs);
+
+    const fireKey = (target, key) => {
+      let prevented = false;
+      tablist.dispatchEvent({
+        type: 'keydown',
+        key,
+        target,
+        preventDefault: () => { prevented = true; }
+      });
+      assert.equal(prevented, true, `Expected preventDefault for ${key}`);
+    };
+
+    fireKey(tabs[0], 'ArrowRight');
+    assert.equal(selectedPhases.at(-1), 'afternoon');
+    assert.equal(focusedIds.at(-1), 'dash-phase-tab-afternoon');
+    assert.equal(tabs[1].getAttribute('tabindex'), '0');
+    assert.equal(tabs[0].getAttribute('tabindex'), '-1');
+
+    fireKey(tabs[1], 'End');
+    assert.equal(selectedPhases.at(-1), 'bedtime');
+    assert.equal(focusedIds.at(-1), 'dash-phase-tab-bedtime');
+    assert.equal(tabs[3].getAttribute('tabindex'), '0');
+
+    fireKey(tabs[3], 'ArrowLeft');
+    assert.equal(selectedPhases.at(-1), 'evening');
+    assert.equal(focusedIds.at(-1), 'dash-phase-tab-evening');
+
+    fireKey(tabs[2], 'Home');
+    assert.equal(selectedPhases.at(-1), 'morning');
+    assert.equal(focusedIds.at(-1), 'dash-phase-tab-morning');
+
+    tabs[2].click();
+    assert.deepEqual(selectedPhases, ['afternoon', 'bedtime', 'evening', 'morning', 'evening']);
+    assert.equal(notifyCount, 5, 'Expected exactly one notification per interaction without duplicate listeners');
+
+    // Re-rendering with phaseOverride updates aria-labelledby on the tabpanel
+    const eveningSnap = getDailyJourneySnapshot(store, { heroId: hero.id, now: morningDate, phaseOverride: 'evening' });
+    const eveningHtml = renderDashboardJourneyMarkup(eveningSnap, hero);
+    assert.match(eveningHtml, /id="dash-phase-tab-evening"[^>]*aria-selected="true" tabindex="0" aria-controls="dash-next-adventure-panel"/);
+    assert.match(eveningHtml, /id="dash-next-adventure-panel" role="tabpanel" aria-labelledby="dash-phase-tab-evening"[^>]*data-purpose="next-adventure-box"/);
+  } finally {
+    host.innerHTML = '';
+  }
 });
 
 console.log(`\n✅ All ${passed} ARIA unit checks passed!\n`);

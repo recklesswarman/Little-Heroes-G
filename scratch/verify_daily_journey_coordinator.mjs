@@ -7,7 +7,8 @@ import {
   getDailyJourneySnapshot,
   buildAiMicroQuestPayload,
   generateOfflineMicroQuests,
-  renderDashboardJourneyMarkup
+  renderDashboardJourneyMarkup,
+  attachDashboardJourneyListeners
 } from '../src/services/journeyCoordinator.js';
 import { cloudFunctionsService } from '../src/services/cloudFunctionsService.js';
 import { buildChildStoryContext } from '../src/services/bedtimeStoryService.js';
@@ -249,6 +250,71 @@ await test('6. Orphaned QuestMapView.js is removed, Cloud Functions client is co
   assert.ok(microQuestSection.includes('"gemini-3.7-flash"'), 'generateDailyMicroQuests uses valid gemini-3.7-flash model');
   assert.ok(!microQuestSection.includes('gemini-3.8-flash'), 'generateDailyMicroQuests no longer references invalid gemini-3.8-flash');
   assert.ok(microQuestSection.includes('data.heroName') && microQuestSection.includes('source: "cloud"'), 'generateDailyMicroQuests accepts heroName and returns explicit source metadata');
+});
+
+await test('7. Dashboard adventure stepper exposes ARIA tablist/tabpanel linkage and supports click and keyboard navigation without duplicate listeners', () => {
+  const host = document.createElement('div');
+  const morningDate = new Date(2026, 4, 10, 8, 30);
+  try {
+    const morningSnap = getDailyJourneySnapshot(store, { heroId: heroA.id, now: morningDate });
+    const html = renderDashboardJourneyMarkup(morningSnap, heroA);
+
+    assert.match(html, /id="dash-adventure-stepper-tabs" role="tablist" aria-label="Daily adventure phases"/);
+    assert.match(html, /id="dash-phase-tab-morning"[^>]*aria-selected="true" tabindex="0" aria-controls="dash-next-adventure-panel"/);
+    assert.match(html, /id="dash-phase-tab-afternoon"[^>]*aria-selected="false" tabindex="-1" aria-controls="dash-next-adventure-panel"/);
+    assert.match(html, /id="dash-next-adventure-panel" role="tabpanel" aria-labelledby="dash-phase-tab-morning"[^>]*data-purpose="next-adventure-box"/);
+
+    host.innerHTML = html;
+    const tablist = document.getElementById('dash-adventure-stepper-tabs');
+    const tabs = tablist.querySelectorAll('.dash-phase-step-btn');
+    assert.equal(tabs.length, 4);
+
+    const focused = [];
+    const previewed = [];
+    let notifyCalls = 0;
+    tabs.forEach((tab) => {
+      tab.focus = () => focused.push(tab.id);
+    });
+
+    const deps = {
+      store: { notify: () => { notifyCalls += 1; } },
+      Sound: { tap: () => {}, click: () => {} },
+      speakRex: () => {},
+      launchToothbrushBattle: () => {},
+      onTogglePhasePreview: (phase) => previewed.push(phase)
+    };
+
+    attachDashboardJourneyListeners(deps);
+    attachDashboardJourneyListeners(deps);
+
+    const sendKey = (target, key) => {
+      let prevented = false;
+      tablist.dispatchEvent({
+        type: 'keydown',
+        key,
+        target,
+        preventDefault: () => { prevented = true; }
+      });
+      assert.equal(prevented, true, `Expected preventDefault for ${key}`);
+    };
+
+    sendKey(tabs[0], 'ArrowRight');
+    sendKey(tabs[1], 'End');
+    sendKey(tabs[3], 'ArrowLeft');
+    sendKey(tabs[2], 'Home');
+    tabs[1].click();
+
+    assert.deepEqual(previewed, ['afternoon', 'bedtime', 'evening', 'morning', 'afternoon']);
+    assert.deepEqual(focused, [
+      'dash-phase-tab-afternoon',
+      'dash-phase-tab-bedtime',
+      'dash-phase-tab-evening',
+      'dash-phase-tab-morning'
+    ]);
+    assert.equal(notifyCalls, 5);
+  } finally {
+    host.innerHTML = '';
+  }
 });
 
 console.log(`\n=============================================`);
