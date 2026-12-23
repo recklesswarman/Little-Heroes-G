@@ -15,6 +15,16 @@ import { escapeHtml } from '../utils/escapeHtml.js';
 import { renderIcon } from '../utils/icon.js';
 import { ignoreExpectedError } from '../services/telemetryService.js';
 import { renderAccessibleImage } from '../utils/formFieldHelpers.js';
+import {
+  isControlBusy,
+  setControlBusy,
+  focusRecoveryTarget,
+  ASYNC_CONTROL_BUSY_CLASSES
+} from '../utils/asyncControlA11y.js';
+import { announceStatus } from '../utils/liveAnnouncer.js';
+import { registerActiveCanvas } from '../utils/activeViewCanvasRegistry.js';
+
+let pendingChartRecoveryHeadingId = null;
 
 // ECharts (about 1 MB) is only needed on the parent analytics screen, so it is downloaded the first time the
 // charts are drawn instead of being part of the app's main script.
@@ -75,6 +85,7 @@ let screenTimeChartEl = null;
 let routineResizeObserver = null;
 let screenTimeResizeObserver = null;
 let windowResizeListener = null;
+let resizeRafId = null;
 // Bumped by every dispose, so a draw that was waiting for ECharts to download knows it is out of date.
 let chartsGeneration = 0;
 
@@ -301,7 +312,7 @@ export function renderAnalyticsChartsSection(selectedKidId = 'all', timeframe = 
             <div class="flex items-center gap-2.5">
               ${renderIcon('task_alt', { className: 'text-primary text-2xl', filled: true })}
               <div>
-                <h3 id="analytics-routine-heading" class="font-headline text-base font-black text-inverse-surface">Routine Consistency & Streak Milestones</h3>
+                <h3 id="analytics-routine-heading" tabindex="-1" class="font-headline text-base font-black text-inverse-surface">Routine Consistency & Streak Milestones</h3>
                 <p class="text-xs text-on-surface-variant font-bold">Daily habit completion rate (%) alongside cumulative streak tracking</p>
               </div>
             </div>
@@ -319,7 +330,7 @@ export function renderAnalyticsChartsSection(selectedKidId = 'all', timeframe = 
             <div class="flex items-center gap-2.5">
               ${renderIcon('schedule', { className: 'text-secondary text-2xl', filled: true })}
               <div>
-                <h3 id="analytics-screentime-heading" class="font-headline text-base font-black text-inverse-surface">Screen Time vs. Responsibility Balance</h3>
+                <h3 id="analytics-screentime-heading" tabindex="-1" class="font-headline text-base font-black text-inverse-surface">Screen Time vs. Responsibility Balance</h3>
                 <p class="text-xs text-on-surface-variant font-bold">Minutes earned through positive habits vs. redeemed media time</p>
               </div>
             </div>
@@ -733,6 +744,12 @@ export function getScreenTimeBalanceOption({ dates, earnedMinutes, redeemedMinut
  */
 export function disposeAnalyticsCharts() {
   chartsGeneration += 1;
+  if (resizeRafId !== null) {
+    if (typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(resizeRafId);
+    }
+    resizeRafId = null;
+  }
   if (routineResizeObserver) {
     try { routineResizeObserver.disconnect(); } catch (err) { ignoreExpectedError('routine chart ResizeObserver already disconnected', err); }
     routineResizeObserver = null;
@@ -763,37 +780,51 @@ export function disposeAnalyticsCharts() {
 function renderChartLoadError({ selectedKidId = 'all', timeframe = '7d' } = {}) {
   if (typeof document === 'undefined') return;
 
-  const containers = [
-    document.getElementById('chart-routine-consistency'),
-    document.getElementById('chart-screentime-balance')
-  ].filter(Boolean);
+  const chartSpecs = [
+    {
+      el: document.getElementById('chart-routine-consistency'),
+      focusKey: 'analytics-retry-routine',
+      headingId: 'analytics-routine-heading'
+    },
+    {
+      el: document.getElementById('chart-screentime-balance'),
+      focusKey: 'analytics-retry-screentime',
+      headingId: 'analytics-screentime-heading'
+    }
+  ].filter((spec) => Boolean(spec.el));
 
-  const errorPanelHtml = `
-    <div class="analytics-chart-error rounded-2xl border border-rose-500/35 bg-rose-500/5 px-5 py-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4" role="alert">
-      <div class="flex items-start gap-3.5">
-        <div class="w-9 h-9 rounded-full bg-rose-500/15 border border-rose-500/30 flex items-center justify-center text-rose-300 shrink-0 mt-0.5">
-          ${renderIcon('warning', { className: 'text-lg' })}
-        </div>
-        <div>
-          <h4 class="text-sm font-black text-rose-200">Charts could not load right now</h4>
-          <p class="text-xs text-on-surface-variant font-semibold mt-1">Check your connection and retry, or review the daily numbers below.</p>
-        </div>
-      </div>
-      <button type="button" class="analytics-retry-charts-btn min-h-[44px] px-4 py-2.5 rounded-full bg-primary hover:brightness-110 text-on-primary font-headline text-xs font-black transition-all active:scale-95 shrink-0 self-start sm:self-center cursor-pointer">
-        Retry Charts
-      </button>
-    </div>
-  `;
+  let refocusBtn = null;
 
-  for (const el of containers) {
+  for (const { el, focusKey, headingId } of chartSpecs) {
     el.classList?.remove('h-72', 'sm:h-84');
     el.removeAttribute?.('role');
-    el.innerHTML = errorPanelHtml;
+    el.innerHTML = `
+      <div class="analytics-chart-error rounded-2xl border border-rose-500/35 bg-rose-500/5 px-5 py-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div class="flex items-start gap-3.5">
+          <div class="w-9 h-9 rounded-full bg-rose-500/15 border border-rose-500/30 flex items-center justify-center text-rose-300 shrink-0 mt-0.5">
+            ${renderIcon('warning', { className: 'text-lg' })}
+          </div>
+          <div>
+            <h4 class="text-sm font-black text-rose-200">Charts could not load right now</h4>
+            <p class="text-xs text-on-surface-variant font-semibold mt-1">Check your connection and retry, or review the daily numbers below.</p>
+          </div>
+        </div>
+        <button type="button" data-async-focus-key="${focusKey}" data-async-focus-fallback="#${headingId}" class="analytics-retry-charts-btn min-h-[44px] px-4 py-2.5 rounded-full bg-primary hover:brightness-110 text-on-primary font-headline text-xs font-black transition-all active:scale-95 shrink-0 self-start sm:self-center cursor-pointer ${ASYNC_CONTROL_BUSY_CLASSES}">
+          Retry Charts
+        </button>
+      </div>
+    `;
     const retryBtn = el.querySelector?.('.analytics-retry-charts-btn');
     if (retryBtn) {
+      if (pendingChartRecoveryHeadingId === headingId) {
+        refocusBtn = retryBtn;
+      }
       retryBtn.addEventListener('click', () => {
-        retryBtn.disabled = true;
+        if (isControlBusy(retryBtn)) return;
+        setControlBusy(retryBtn, true);
         retryBtn.textContent = 'Retrying...';
+        pendingChartRecoveryHeadingId = headingId;
+        announceStatus('Retrying analytics charts...', { politeness: 'polite' });
         initAnalyticsCharts({ selectedKidId, timeframe });
       });
     }
@@ -806,6 +837,15 @@ function renderChartLoadError({ selectedKidId = 'all', timeframe = '7d' } = {}) 
       details.open = true;
     }
   }
+
+  announceStatus('Charts could not load right now. Check your connection and retry, or review the daily numbers below.', {
+    politeness: 'assertive'
+  });
+
+  if (refocusBtn) {
+    pendingChartRecoveryHeadingId = null;
+    focusRecoveryTarget(refocusBtn, { preventScroll: true });
+  }
 }
 
 /**
@@ -816,6 +856,7 @@ function renderChartLoadError({ selectedKidId = 'all', timeframe = '7d' } = {}) 
 export function initAnalyticsCharts({ selectedKidId = 'all', timeframe = '7d' } = {}) {
   // Always cleanup prior instances first
   disposeAnalyticsCharts();
+  registerActiveCanvas(disposeAnalyticsCharts);
   const generation = chartsGeneration;
   return loadEcharts()
     .then((echarts) => {
@@ -869,6 +910,17 @@ function drawAnalyticsCharts(echarts, { selectedKidId, timeframe }) {
   const screenTimeEl = document.getElementById('chart-screentime-balance');
   if (!routineEl || !screenTimeEl) return;
 
+  const activeEl = document.activeElement;
+  let recoveryHeadingId = pendingChartRecoveryHeadingId;
+  if (!recoveryHeadingId && activeEl) {
+    if (routineEl.contains?.(activeEl)) {
+      recoveryHeadingId = 'analytics-routine-heading';
+    } else if (screenTimeEl.contains?.(activeEl)) {
+      recoveryHeadingId = 'analytics-screentime-heading';
+    }
+  }
+  pendingChartRecoveryHeadingId = null;
+
   for (const el of [routineEl, screenTimeEl]) {
     el.innerHTML = '';
     el.classList?.add('h-72', 'sm:h-84');
@@ -886,11 +938,16 @@ function drawAnalyticsCharts(echarts, { selectedKidId, timeframe }) {
   routineChartInstance.setOption(getRoutineConsistencyOption(metrics.routine));
   screenTimeChartInstance.setOption(getScreenTimeBalanceOption(metrics.screenTime));
 
+  if (recoveryHeadingId) {
+    focusRecoveryTarget(`#${recoveryHeadingId}`, { preventScroll: true });
+    announceStatus('Analytics charts loaded.', { politeness: 'polite' });
+  }
+
   // Responsive resize handler with rAF protection
-  let resizeRaf = null;
   const handleResize = () => {
-    if (resizeRaf) cancelAnimationFrame(resizeRaf);
-    resizeRaf = requestAnimationFrame(() => {
+    if (resizeRafId !== null) cancelAnimationFrame(resizeRafId);
+    resizeRafId = requestAnimationFrame(() => {
+      resizeRafId = null;
       if (routineChartInstance && routineEl.clientWidth > 0) {
         routineChartInstance.resize();
       }

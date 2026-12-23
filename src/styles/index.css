@@ -16,6 +16,7 @@
 @source '../utils/icon.js';
 @source '../utils/liveAnnouncer.js';
 @source '../utils/ariaControls.js';
+@source '../utils/asyncControlA11y.js';
 @source '../utils/rewardGraphics.js';
 @source '../utils/portraitFrame.js';
 

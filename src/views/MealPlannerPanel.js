@@ -14,6 +14,9 @@ import { addDays, schoolSlugFrom, EXTRA_GROUP_LABELS } from '../../shared/school
 import { loadSchoolMenu, localDayKey, weekStart } from '../services/schoolMenuService.js';
 import { renderIcon } from '../utils/icon.js';
 import { renderAsyncErrorBanner, createRetryableCache } from '../utils/parentPortalAsyncHelpers.js';
+import { isControlBusy } from '../utils/asyncControlA11y.js';
+import { announceStatus } from '../utils/liveAnnouncer.js';
+import { attachTwoTapConfirm, ARMED_DELETE_PILL_CLASS } from '../utils/twoTapConfirm.js';
 
 let weekOffset = 0;
 const RETRY_MS = 5 * 60 * 1000;
@@ -45,13 +48,15 @@ function renderExtras(extras) {
 
 function renderMeal(type, meal) {
   const fam = meal.family.map((e) => `
-    <div class="flex items-center gap-2 bg-secondary/10 border border-secondary/30 rounded-xl px-2 py-1" data-meal-entry="${escapeHtml(e.id)}">
+    <div class="flex flex-wrap items-center gap-2 bg-secondary/10 border border-secondary/30 rounded-xl px-2 py-1" data-meal-entry="${escapeHtml(e.id)}">
       <span>${escapeHtml(e.emoji)}</span>
-      <span class="flex-1 text-sm font-bold">${escapeHtml(e.title)}${e.replacesSchool ? ' <span class="text-[10px] font-black uppercase text-secondary">instead of school</span>' : ''}${e.source && e.source !== 'app' ? ` <span class="text-[10px] text-on-surface-variant">from ${escapeHtml(e.source)}</span>` : ''}
+      <span class="flex-1 min-w-0 text-sm font-bold">${escapeHtml(e.title)}${e.replacesSchool ? ' <span class="text-[10px] font-black uppercase text-secondary">instead of school</span>' : ''}${e.source && e.source !== 'app' ? ` <span class="text-[10px] text-on-surface-variant">from ${escapeHtml(e.source)}</span>` : ''}
         ${e.notes ? `<span class="block text-[11px] font-medium text-on-surface-variant">${escapeHtml(e.notes)}</span>` : ''}
         ${e.recipeUrl ? `<a class="block text-[11px] text-secondary underline" href="${escapeHtml(e.recipeUrl)}" target="_blank" rel="noopener noreferrer">Recipe</a>` : ''}</span>
-      <button type="button" data-meal-delete="${escapeHtml(e.id)}" class="w-9 h-9 rounded-full hover:bg-error/15 text-error flex items-center justify-center" aria-label="Remove ${escapeHtml(e.title)}">
-        ${renderIcon('delete', { className: 'text-base' })}</button>
+      <div class="flex flex-wrap items-center gap-1.5 shrink-0">
+        <button type="button" data-meal-delete="${escapeHtml(e.id)}" class="min-w-[44px] min-h-[44px] px-2 rounded-full hover:bg-error/15 text-error flex items-center justify-center" aria-label="Remove ${escapeHtml(e.title)}">
+          ${renderIcon('delete', { className: 'text-base' })}</button>
+      </div>
     </div>`).join('');
   const school = meal.school?.main?.length
     ? `<div class="text-sm"><span class="text-[10px] font-black uppercase text-on-surface-variant">School:</span> ${meal.school.main.map((m) => `${escapeHtml(m.emoji)} ${escapeHtml(m.name)}`).join(' <span class="text-on-surface-variant">or</span> ')}</div>${renderExtras(meal.school.extras)}`
@@ -109,7 +114,9 @@ export function renderMealPlannerTab() {
               message: 'Showing your own meals only. Check your connection and try again.',
               retryButtonId: 'meal-school-retry-btn',
               retryLabel: isSchoolMenuLoading ? 'Retrying...' : 'Retry School Menu',
-              retryDisabled: isSchoolMenuLoading
+              retryDisabled: isSchoolMenuLoading,
+              retryFocusKey: 'meal-school-retry-btn',
+              retryFocusFallback: '#meal-school-status, #meal-planner-tab h2'
             })
           : ''
       }
@@ -170,16 +177,27 @@ async function fetchWeek(slug, from, { force = false } = {}) {
   const key = `${slug}|${from}`;
   if (!schoolCache.shouldFetch(key, { force })) return;
   schoolCache.begin(key);
-  if (force && document.getElementById('meal-planner-tab')) store.notify();
+  if (force) {
+    announceStatus('Retrying school menu...', { politeness: 'polite' });
+    if (document.getElementById('meal-planner-tab')) store.notify();
+  }
+  const failMessage = 'Could not load the school menu. Showing your own meals only.';
   try {
     const menu = await loadSchoolMenu({ slug, from, days: 7, force });
     if (menu) {
       schoolCache.recordSuccess(key, menu);
+      if (force) {
+        const schoolName = menu.school || store.getMealPlan().settings.schoolName || 'your school';
+        announceStatus(`School menu loaded from ${schoolName}.`, { politeness: 'polite' });
+      }
     } else {
-      schoolCache.recordFailure(key, 'Could not load the school menu. Showing your own meals only.');
+      schoolCache.recordFailure(key, failMessage);
+      announceStatus(failMessage, { politeness: 'assertive' });
     }
   } catch (err) {
-    schoolCache.recordFailure(key, err?.message || 'Could not load the school menu. Showing your own meals only.');
+    const errMsg = err?.message || failMessage;
+    schoolCache.recordFailure(key, errMsg);
+    announceStatus(errMsg, { politeness: 'assertive' });
   } finally {
     schoolCache.end(key);
   }
@@ -195,7 +213,9 @@ export function bindMealPlannerTab(root = document) {
   const s = store.getMealPlan().settings;
   if (s.showSchoolMenu) fetchWeek(s.schoolSlug, currentWeek());
 
-  q('#meal-school-retry-btn')?.addEventListener('click', () => {
+  const retryBtn = q('#meal-school-retry-btn');
+  retryBtn?.addEventListener('click', () => {
+    if (isControlBusy(retryBtn)) return;
     Sound.click();
     fetchWeek(s.schoolSlug, currentWeek(), { force: true });
   });
@@ -224,10 +244,18 @@ export function bindMealPlannerTab(root = document) {
     }
   });
 
-  root.querySelectorAll('[data-meal-delete]').forEach((btn) => btn.addEventListener('click', () => {
-    store.deleteMealEntry(btn.getAttribute('data-meal-delete'));
-    refresh();
-  }));
+  root.querySelectorAll('[data-meal-delete]').forEach((btn) => {
+    const id = btn.getAttribute('data-meal-delete');
+    attachTwoTapConfirm(btn, () => {
+      store.deleteMealEntry(id);
+      refresh();
+    }, {
+      armedHtml: '<span>Confirm</span>',
+      armedTitle: 'Tap again to remove meal',
+      armedAriaLabel: 'Confirm remove meal',
+      armedClass: ARMED_DELETE_PILL_CLASS
+    });
+  });
 
   const bindToggle = (id, key) => q(id)?.addEventListener('change', (e) => {
     store.updateMealSettings({ [key]: Boolean(e.target.checked) });

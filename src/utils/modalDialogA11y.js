@@ -155,7 +155,7 @@ function isAriaControlElement(el) {
   const role = el.getAttribute('role');
   if (role === 'tab' || role === 'switch') return true;
   if (el.hasAttribute('aria-pressed') || el.hasAttribute('aria-current')) return true;
-  if (el.hasAttribute('data-nav-id')) return true;
+  if (el.hasAttribute('data-nav-id') || el.hasAttribute('data-async-focus-key')) return true;
   if (el.tagName === 'INPUT') {
     const type = (el.getAttribute('type') || '').toLowerCase();
     if (type === 'radio' || type === 'checkbox') return true;
@@ -186,7 +186,8 @@ function describeFocusTarget(el) {
     selector: buildStableSelector(el),
     modalId: modalEl ? modalEl.getAttribute('data-modal-id') : null,
     isTextInput,
-    isAriaControl
+    isAriaControl,
+    asyncFocusFallback: el.getAttribute?.('data-async-focus-fallback') || null
   };
 
   if (isTextInput) {
@@ -328,6 +329,54 @@ function resolveFocusDescriptor(descriptor, scope = document) {
     }
   }
 
+  return null;
+}
+
+const NATIVELY_FOCUSABLE_FALLBACK_TAGS = new Set([
+  'A',
+  'AREA',
+  'BUTTON',
+  'INPUT',
+  'SELECT',
+  'TEXTAREA',
+  'SUMMARY'
+]);
+
+/**
+ * Resolves a comma-separated list of fallback selectors for an unmounted async
+ * retry control, setting `tabindex="-1"` when targeting a non-interactive element.
+ */
+function resolveAsyncFocusFallback(selectorList, scope = document) {
+  if (!selectorList || typeof document === 'undefined') return null;
+  const selectors = String(selectorList)
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  for (const sel of selectors) {
+    let found = null;
+    if (scope && typeof scope.querySelector === 'function') {
+      try {
+        found = scope.querySelector(sel);
+      } catch (err) {
+        ignoreExpectedError('async focus fallback selector may be invalid in scope', err);
+      }
+    }
+    if (!found && scope !== document && typeof document.querySelector === 'function') {
+      try {
+        found = document.querySelector(sel);
+      } catch (err) {
+        ignoreExpectedError('async focus fallback selector may be invalid in document', err);
+      }
+    }
+    if (found && isElementFocusable(found)) {
+      const tag = String(found.tagName || '').toUpperCase();
+      if (!NATIVELY_FOCUSABLE_FALLBACK_TAGS.has(tag) && !found.hasAttribute?.('tabindex')) {
+        found.setAttribute?.('tabindex', '-1');
+      }
+      return found;
+    }
+  }
   return null;
 }
 
@@ -543,11 +592,17 @@ export function syncModalDialogA11y({ appRoot = null, beforeRenderFocus = null, 
     restoreFocusToOpener(closedTopOpener);
   } else if (beforeRenderFocus && (beforeRenderFocus.isTextInput || beforeRenderFocus.isAriaControl)) {
     // No modal open: preserve text field editing and ARIA control focus across non-modal re-renders
-    const restoredTarget = resolveFocusDescriptor(beforeRenderFocus, resolvedAppRoot || document);
+    const scope = resolvedAppRoot || document;
+    const restoredTarget = resolveFocusDescriptor(beforeRenderFocus, scope);
     if (restoredTarget) {
       focusElement(restoredTarget, beforeRenderFocus.fieldState || null, {
         preventScroll: !beforeRenderFocus.isTextInput
       });
+    } else if (beforeRenderFocus.asyncFocusFallback) {
+      const fallbackTarget = resolveAsyncFocusFallback(beforeRenderFocus.asyncFocusFallback, scope);
+      if (fallbackTarget) {
+        focusElement(fallbackTarget, null, { preventScroll: true });
+      }
     }
   }
 }

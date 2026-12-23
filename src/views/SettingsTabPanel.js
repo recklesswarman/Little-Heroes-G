@@ -256,7 +256,9 @@ export function renderSecuritySection({
                                 message: enrolledPasskeysError,
                                 retryButtonId: 'retry-enrolled-passkeys-btn',
                                 retryLabel: enrolledPasskeysLoading ? 'Retrying...' : 'Retry',
-                                retryDisabled: enrolledPasskeysLoading
+                                retryDisabled: enrolledPasskeysLoading,
+                                retryFocusKey: 'retry-enrolled-passkeys-btn',
+                                retryFocusFallback: '#enrolled-passkeys-list'
                               })}${
                                 enrolledPasskeys.length > 0
                                   ? enrolledPasskeys.map((pk) => {
@@ -556,13 +558,15 @@ export function renderKidLearningControls(h, settings = store.getState()?.parent
                         <span data-domain-tier="reading" class="text-[10px] font-black px-2 py-0.5 rounded-full border ${tierPillClass(readingTier)}">Reading: ${tierLabel(readingTier)}</span>
                         <span data-domain-tier="general" class="text-[10px] font-black px-2 py-0.5 rounded-full border ${tierPillClass(generalTier)}">General: ${tierLabel(generalTier)}</span>
                       </div>
-                      <button
-                        type="button"
-                        data-kid-id="${escapeHtml(h?.id)}"
-                        class="kid-reset-adaptive-tiers-btn shrink-0 px-2.5 py-1.5 rounded-lg font-headline text-[10px] font-black bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 hover:border-cyan-400/50 transition-all active:scale-95 cursor-pointer"
-                      >
-                        Reset adaptive tiers
-                      </button>
+                      <div class="inline-flex flex-wrap items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          data-kid-id="${escapeHtml(h?.id)}"
+                          class="kid-reset-adaptive-tiers-btn shrink-0 min-h-[44px] px-2.5 py-1.5 rounded-lg font-headline text-[10px] font-black bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 hover:border-cyan-400/50 transition-all active:scale-95 cursor-pointer"
+                        >
+                          Reset adaptive tiers
+                        </button>
+                      </div>
                     </div>
                     ` : ''}
 
