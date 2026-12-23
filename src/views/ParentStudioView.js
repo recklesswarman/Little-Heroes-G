@@ -8,6 +8,7 @@ import { safeImageUrl } from '../utils/safeImageUrl.js';
 import { PetSkeletalBodyCanvas, RUNWAY_POSES } from '../services/petSkeletalBodyService.js';
 import { firebaseAI, SPLINE_3D_PRESETS } from '../services/firebaseAILogicService.js';
 import { applyModelTints, tintModelViewer, modelViewerLightingAttrs, LIGHTING_PRESETS } from '../utils/modelViewerTint.js';
+import { modelViewerMotionAttrs } from '../utils/modelViewerMotion.js';
 import { celebrateItem } from '../services/rewardCelebration.js';
 import { isGeneratedPicture, persistStudioImage, toThumbnail } from '../services/studioArtService.js';
 import { COLOR_DYES, formatStatBonusName } from '../data/petGearStudioData.js';
@@ -663,10 +664,9 @@ export function renderParentStudioContent() {
                     id="parent-ai-model-viewer"
                     src="${escapeHtml(safeImageUrl(studioActiveModelUrl))}"
                     alt="${escapeHtml(studioItemName || '3D Model')}"
-                    ${studioActiveAnimations && /^[A-Za-z0-9_ -]{1,40}$/.test(studioActiveAnimations.idle || '') ? `autoplay animation-name="${escapeHtml(studioActiveAnimations.idle)}"` : ''}
+                    ${modelViewerMotionAttrs(studioActiveAnimations?.idle)}
                     ${studioGeneratedImage ? `poster="${escapeHtml(safeImageUrl(studioGeneratedImage))}"` : ''}
                     loading="lazy"
-                    auto-rotate
                     camera-controls
                     shadow-intensity="1.2"
                     ${modelViewerLightingAttrs(studioLighting)}
