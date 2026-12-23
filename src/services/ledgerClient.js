@@ -22,15 +22,21 @@ import {
 } from '../utils/heroProfileMerge.js';
 
 let _firebaseBundlePromise = null;
+let _firebaseConfigLoader = () => import('../config/firebase.js');
 function _loadFirebaseConfig() {
   if (!_firebaseBundlePromise) {
-    _firebaseBundlePromise = import('../config/firebase.js').catch((err) => {
+    _firebaseBundlePromise = Promise.resolve().then(() => _firebaseConfigLoader()).catch((err) => {
       // Never remember a failed chunk load: the next call (e.g. the 'online' flush) retries.
       _firebaseBundlePromise = null;
       throw err;
     });
   }
   return _firebaseBundlePromise;
+}
+
+function _safeOpSegment(value) {
+  const str = String(value || '').trim();
+  return /^[A-Za-z0-9_-]{1,48}$/.test(str) ? str : 'unknown';
 }
 
 // A Firebase chunk that can't be fetched (offline before it was ever cached) is a
@@ -82,9 +88,9 @@ export function onRunError(fn) {
   _runErrorHandler = typeof fn === 'function' ? fn : null;
 }
 
-function _reportRunError(action, err) {
+function _reportRunError(action, err, { reported = false } = {}) {
   if (typeof _runErrorHandler !== 'function') return;
-  try { _runErrorHandler({ action, err }); } catch (cbErr) { ignoreExpectedError('ledger_run_error_callback', cbErr); }
+  try { _runErrorHandler({ action, err, reported }); } catch (cbErr) { ignoreExpectedError('ledger_run_error_callback', cbErr); }
 }
 
 export function onOutboxExpired(fn) {
@@ -122,6 +128,7 @@ function _writeOutbox(entries) {
     }
   } catch (err) {
     console.warn('[ledgerClient] failed to persist outbox:', err?.message || err);
+    reportError(err, { service: 'ledgerClient', op: 'writeOutbox', severity: 'error', code: err?.code });
   }
 }
 
@@ -238,8 +245,16 @@ export async function flushOutbox(nowMs = Date.now()) {
       const entry = entries[i];
       if (nowMs - (Number(entry.firstAttemptAt) || 0) > OUTBOX_MAX_AGE_MS) {
         expired++;
+        const expiredErr = new Error('Outbox entry expired after 24 hours');
+        expiredErr.code = 'outbox-expired';
+        reportError(expiredErr, {
+          service: 'ledgerClient',
+          op: `flushOutbox.expired.${_safeOpSegment(entry?.action)}`,
+          severity: 'error',
+          code: 'outbox-expired'
+        });
         if (typeof _outboxExpiredHandler === 'function') {
-          try { _outboxExpiredHandler(entry); } catch (cbErr) { ignoreExpectedError('ledger_outbox_expired_callback', cbErr); }
+          try { _outboxExpiredHandler(entry, { reported: true }); } catch (cbErr) { ignoreExpectedError('ledger_outbox_expired_callback', cbErr); }
         }
         continue;
       }
@@ -259,7 +274,16 @@ export async function flushOutbox(nowMs = Date.now()) {
         }
         // Deterministic server rejection (e.g., already processed / invalid) — drop entry
         console.warn('[ledgerClient] dropping rejected outbox entry:', entry.action, err?.code || err?.message);
-        _reportRunError(entry.action, err);
+        const isBenignPurchaseRace = entry.action === 'purchase' && /already owns one-time item/i.test(String(err?.message || ''));
+        if (!isBenignPurchaseRace) {
+          reportError(err, {
+            service: 'ledgerClient',
+            op: `flushOutbox.rejected.${_safeOpSegment(entry?.action)}`,
+            severity: 'error',
+            code: err?.code
+          });
+        }
+        _reportRunError(entry.action, err, { reported: !isBenignPurchaseRace });
       }
     }
     _writeOutbox(remaining);
@@ -289,6 +313,7 @@ export async function joinHouseholdOnStart(code, deviceId = '', deviceLabel = 'H
   } catch (err) {
     // Non-fatal in legacy mode or offline start; will retry next open
     console.warn('[ledgerClient] joinHouseholdOnStart notice:', err?.code || err?.message);
+    reportError(err, { service: 'ledgerClient', op: 'joinHouseholdOnStart', severity: 'warning', code: err?.code });
     return null;
   }
 }
@@ -443,6 +468,7 @@ export async function updateHeroProfileFields(code, heroId, fields = {}, counter
     ]);
   } catch (err) {
     console.warn('[ledgerClient] Firestore SDK unavailable for profile update:', err?.message || err);
+    reportError(err, { service: 'ledgerClient', op: 'updateHeroProfileFields.sdkLoad', severity: 'error', code: err?.code });
     if (_isOfflineOrNetworkError(err)) {
       _queuePendingProfileWrite(normalized, heroId, patch, cleanCounters, firestoreOverride, firestoreModOverride);
       _ensureAutoFlushListeners();
@@ -530,6 +556,11 @@ function _ensureAutoFlushListeners() {
   });
 }
 
+export function _setFirebaseLoaderForTest(fn) {
+  _firebaseBundlePromise = null;
+  _firebaseConfigLoader = typeof fn === 'function' ? fn : () => import('../config/firebase.js');
+}
+
 export function _resetForTest() {
   _activeHouseholdCode = null;
   _callableOverride = null;
@@ -537,6 +568,8 @@ export function _resetForTest() {
   _flushingProfileWrites = false;
   _pendingProfileWrites.clear();
   _outboxExpiredHandler = null;
+  _firebaseBundlePromise = null;
+  _firebaseConfigLoader = () => import('../config/firebase.js');
   const storage = _getStorage();
   if (storage) storage.removeItem(OUTBOX_STORAGE_KEY);
 }
@@ -559,5 +592,6 @@ export const ledgerClient = {
   createInviteToken,
   revokeInviteTokens,
   updateHeroProfileFields,
+  _setFirebaseLoaderForTest,
   _resetForTest
 };

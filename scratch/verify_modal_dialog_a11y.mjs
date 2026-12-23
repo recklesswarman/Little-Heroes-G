@@ -499,6 +499,93 @@ assert.ok(
     syncModalDialogA11y({ appRoot });
     assert.equal(appRoot.inert, false, 'Closing body-mounted modal must restore #app');
     assert.equal(body.querySelectorAll('[data-modal-a11y-inert="true"]').length, 0, 'Closing body-mounted modal must clear all inert markers');
+
+    // 16e. lazy-modal-fallback retry render keeps modal mounted, preserves background inert, avoids opener focus bounce, and moves focus to Close
+    mockDoc.activeElement = openerBtn;
+    const fallbackBackdrop = new MiniEl('div', { id: 'lazy-modal-fallback-backdrop', 'data-modal-fallback-backdrop': 'pet_locker' });
+    const fallbackDialog = new MiniEl('div', {
+      role: 'dialog',
+      'aria-modal': 'true',
+      'data-modal-id': 'lazy-modal-fallback',
+      'data-modal-fallback': 'pet_locker',
+      'data-modal-fallback-status': 'failed',
+      tabindex: '-1'
+    });
+    const retryBtn = new MiniEl('button', { id: 'fallback-retry-btn', 'data-modal-fallback-retry': 'pet_locker' });
+    const fallbackCloseBtn = new MiniEl('button', { id: 'fallback-close-btn', 'data-modal-fallback-close': 'pet_locker' });
+    fallbackDialog.appendChild(retryBtn);
+    fallbackDialog.appendChild(fallbackCloseBtn);
+    fallbackBackdrop.appendChild(fallbackDialog);
+    appShell.appendChild(fallbackBackdrop);
+
+    syncModalDialogA11y({
+      appRoot,
+      beforeRenderFocus: { element: openerBtn, selector: '#shop-open-inspect-btn', modalId: null }
+    });
+    assert.deepEqual(getActiveModalStack(), ['lazy-modal-fallback'], 'lazy-modal-fallback must enter modalStack');
+    assert.equal(mockDoc.activeElement, retryBtn, 'Initial failed fallback must focus Try again button');
+    assert.equal(header.inert, true, 'Background header must be inert while fallback is open');
+    assert.equal(mainEl.inert, true, 'Background main must be inert while fallback is open');
+
+    // Track any focus bounce to openerBtn or mainEl during the retry transition
+    let openerFocusCount = 0;
+    let mainFocusCount = 0;
+    const origOpenerFocus = openerBtn.focus.bind(openerBtn);
+    const origMainFocus = mainEl.focus.bind(mainEl);
+    openerBtn.focus = () => {
+      openerFocusCount++;
+      origOpenerFocus();
+    };
+    mainEl.focus = () => {
+      mainFocusCount++;
+      origMainFocus();
+    };
+
+    // Simulate synchronous retry render: Try again is removed, Close remains, lazy-modal-fallback stays mounted
+    fallbackDialog.setAttribute('data-modal-fallback-status', 'loading');
+    fallbackDialog.removeChild(retryBtn);
+    syncModalDialogA11y({
+      appRoot,
+      beforeRenderFocus: { element: retryBtn, selector: '#fallback-retry-btn', modalId: 'lazy-modal-fallback' }
+    });
+    assert.deepEqual(getActiveModalStack(), ['lazy-modal-fallback'], 'Retry render must keep lazy-modal-fallback on modalStack');
+    assert.equal(openerFocusCount, 0, 'Retry render must NOT bounce focus back to page opener');
+    assert.equal(mainFocusCount, 0, 'Retry render must NOT bounce focus to <main>');
+    assert.equal(header.inert, true, 'Background header must stay inert across retry render');
+    assert.equal(mainEl.inert, true, 'Background main must stay inert across retry render');
+    assert.equal(bottomNav.inert, true, 'Background bottomNav must stay inert across retry render');
+    assert.equal(mockDoc.activeElement, fallbackCloseBtn, 'Focus must move cleanly to remaining Close button inside fallback dialog');
+
+    // 16f. Direct handoff from lazy-modal-fallback to newly loaded modal preserves original page opener
+    appShell.removeChild(fallbackBackdrop);
+    const loadedBackdrop = new MiniEl('div', { id: 'pet-locker-backdrop', 'data-modal-backdrop': '' });
+    const loadedDialog = new MiniEl('div', {
+      role: 'dialog',
+      'aria-modal': 'true',
+      'data-modal-id': 'pet-locker',
+      tabindex: '-1'
+    });
+    const loadedCloseBtn = new MiniEl('button', { id: 'pet-locker-close-btn' });
+    loadedDialog.appendChild(loadedCloseBtn);
+    loadedBackdrop.appendChild(loadedDialog);
+    appShell.appendChild(loadedBackdrop);
+
+    syncModalDialogA11y({
+      appRoot,
+      beforeRenderFocus: { element: fallbackCloseBtn, selector: '#fallback-close-btn', modalId: 'lazy-modal-fallback' }
+    });
+    assert.deepEqual(getActiveModalStack(), ['pet-locker'], 'Loaded modal must replace lazy-modal-fallback on modalStack');
+    assert.equal(mockDoc.activeElement, loadedCloseBtn, 'Focus must move inside newly loaded modal');
+    assert.equal(header.inert, true, 'Background must remain inert when loaded modal mounts');
+
+    // Closing the newly loaded modal must restore focus to the original page opener (not <main> or body)
+    appShell.removeChild(loadedBackdrop);
+    syncModalDialogA11y({ appRoot });
+    assert.deepEqual(getActiveModalStack(), [], 'Closing loaded modal must empty modalStack');
+    assert.equal(header.inert, false, 'Closing loaded modal must restore background interactivity');
+    assert.equal(mockDoc.activeElement, openerBtn, 'Closing retried modal must restore focus to original page opener');
+    assert.equal(openerFocusCount, 1, 'Original page opener must be focused once on final modal close');
+    assert.equal(mainFocusCount, 0, 'Closing retried modal must not fall back to <main> when opener exists');
   } finally {
     resetModalDialogA11yForTests();
     globalThis.document = prevDocument;
