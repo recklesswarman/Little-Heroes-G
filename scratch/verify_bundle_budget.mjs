@@ -79,6 +79,12 @@ function isDistFresh(entryPath) {
     'src/components/TopHeader.js',
     'src/styles/index.css',
     'src/styles/theme.css',
+    'src/views/DancePartyView.js',
+    'src/arcade/arcadeManager.js',
+    'src/arcade/arcadeMetadata.js',
+    'src/arcade/ArcadeModal.js',
+    'src/components/Dance3DViewer.js',
+    'src/services/dance3DService.js',
     'vite.config.js',
     'bundle-budgets.json'
   ];
@@ -142,7 +148,7 @@ await test('deferred SDKs, AI services, five deferred subsystems, and closed mod
     ['GiftCrateModal', /floating-gift-crate-banner/],
     ['src/audio/sfx.js', /turbo_groove_track|starlight_serenade_track|synthLightSwitch/],
     ['src/services/voiceService.js', /lh_kokoro_audio_cache_v1|lh_voice_audio_cache_v2/],
-    ['src/data/petsData.js', /Raptor the Velociraptor|Stego the Stegosaurus|The Lightning Sprinter/],
+    ['src/data/petsData.js', /Titanium Dino Boots|Sunrise Speed Mask|Sunplate Solar Armor/],
     ['src/data/digitalRewardsCatalog.js', /Cosmic Starlight Blaster|Plasma Hydra Blade|Sonic Foam Cannon/],
     ['src/services/ledgerStoreBridge.js', /\[ledgerBridge\] ledger call refused/],
     ['src/services/walletService.js', /\[walletService\] Firestore lazy load notice/],
@@ -299,6 +305,58 @@ await test(`entry CSS is at or below ${MAX_ENTRY_CSS_GZIP_KB} kB gzip and loads 
     new RegExp(`<noscript>\\s*<link\\b[^>]*rel="stylesheet"[^>]*href="[^"]*assets/${escaped}"[^>]*>\\s*</noscript>`),
     'dist/index.html must include a <noscript> stylesheet fallback'
   );
+});
+
+await test('DancePartyView lazy-loads ArcadeModal, canvas game engines, and dance3DService into separate chunks', () => {
+  const files = readdirSync(DIST_ASSETS);
+  const dpvChunkName = files.find((f) => /^DancePartyView-[A-Za-z0-9_-]+\.js$/.test(f));
+  assert.ok(dpvChunkName, 'dist/assets/DancePartyView-*.js must exist');
+  const dpvCode = readFileSync(path.join(DIST_ASSETS, dpvChunkName), 'utf8');
+
+  // Must emit separate chunks for ArcadeModal, all four canvas engines, and dance3DService
+  for (const prefix of [
+    'ArcadeModal-',
+    'StarlightRunnerGame-',
+    'GermBustersGame-',
+    'BubbleCannonGame-',
+    'MazeExplorerGame-',
+    'dance3DService-'
+  ]) {
+    assert.ok(
+      files.some((f) => f.startsWith(prefix) && f.endsWith('.js')),
+      `Expected separate lazy chunk matching ${prefix}*.js`
+    );
+  }
+
+  // DancePartyView must use dynamic import() for ArcadeModal and dance3DService
+  assert.match(dpvCode, /import\([^)]*ArcadeModal-[^)]+\.js/, 'DancePartyView must dynamically import ArcadeModal');
+  assert.match(dpvCode, /import\([^)]*dance3DService-[^)]+\.js/, 'DancePartyView must dynamically import dance3DService');
+
+  // DancePartyView must not statically import or inline the deferred subsystems
+  const forbiddenInDpv = [
+    ['ArcadeModal DOM root', /arcade-modal-root/],
+    ['StarlightRunnerGame engine', /StarlightRunnerGame/],
+    ['GermBustersGame engine', /GermBustersGame|whackBurrowByIndex/],
+    ['BubbleCannonGame engine', /BubbleCannonGame|fireOrb/],
+    ['MazeExplorerGame engine', /MazeExplorerGame|tryMove/],
+    ['dance3DService engine', /turntableAngle|stompRipples|frostCrystals/],
+    ['pet3DService catalog', /Tyrannosaurus Spark|PETS_3D_CATALOG/]
+  ];
+  for (const [label, pattern] of forbiddenInDpv) {
+    assert.ok(!pattern.test(dpvCode), `${label} must not be inlined in ${dpvChunkName}`);
+  }
+
+  // ArcadeModal must dynamically import each of the 4 canvas game engines
+  const modalChunkName = files.find((f) => /^ArcadeModal-[A-Za-z0-9_-]+\.js$/.test(f));
+  assert.ok(modalChunkName, 'dist/assets/ArcadeModal-*.js must exist');
+  const modalCode = readFileSync(path.join(DIST_ASSETS, modalChunkName), 'utf8');
+  for (const enginePrefix of ['StarlightRunnerGame-', 'GermBustersGame-', 'BubbleCannonGame-', 'MazeExplorerGame-']) {
+    assert.match(
+      modalCode,
+      new RegExp(`import\\([^)]*${enginePrefix}[^)]+\\.js`),
+      `ArcadeModal must dynamically import ${enginePrefix}*.js`
+    );
+  }
 });
 
 console.log(`\nBUNDLE BUDGET RESULTS: ${passed} PASSED, ${failures} FAILED`);

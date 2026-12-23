@@ -33,6 +33,10 @@ const stubs = {
     import * as movementRoutinesMod from '${REPO}/src/data/movementRoutinesData.js';
     import * as hygieneBossesMod from '${REPO}/src/data/hygieneBossesData.js';
     import * as bedtimeStoryMod from '${REPO}/src/data/bedtimeStoryData.js';
+    import * as cloudHydrationMod from '${REPO}/src/state/workflows/cloudHydration.js';
+    import * as adventureGameWorkflowMod from '${REPO}/src/state/workflows/adventureGameWorkflow.js';
+    import * as movementWorkflowMod from '${REPO}/src/state/workflows/movementWorkflow.js';
+    import * as petSanctuaryWorkflowMod from '${REPO}/src/state/workflows/petSanctuaryWorkflow.js';
     registerCatalog('heroHQ', heroHQMod);
     registerCatalog('worldMap', worldMapMod);
     registerCatalog('petExpeditions', petExpeditionsMod);
@@ -41,6 +45,10 @@ const stubs = {
     registerCatalog('movementRoutines', movementRoutinesMod);
     registerCatalog('hygieneBosses', hygieneBossesMod);
     registerCatalog('bedtimeStory', bedtimeStoryMod);
+    registerCatalog('cloudHydration', cloudHydrationMod);
+    registerCatalog('adventureGameWorkflow', adventureGameWorkflowMod);
+    registerCatalog('movementWorkflow', movementWorkflowMod);
+    registerCatalog('petSanctuaryWorkflow', petSanctuaryWorkflowMod);
     import { store } from '${REPO}/src/state/store.js';
     import { getTrophiesForDisplay, FURNITURE_ITEMS } from '${REPO}/src/data/heroHQData.js';
     import { SECRET_SHRINES } from '${REPO}/src/data/worldMapData.js';

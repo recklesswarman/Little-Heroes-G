@@ -100,7 +100,7 @@ await test('dist/sw.js (when built) precaches <= 10 shell entries with zero lazy
     /WorldAdventureMapView/i,
     /BedtimeStoryView/i,
     /StoryLibraryView/i,
-    /runtime-/i,
+    /assets\/runtime-/i, // lazy model runtimes; rolldown-runtime is a boot asset
     /echarts/i,
     /charts-/i,
     /model-viewer/i,
@@ -130,6 +130,8 @@ await test('dist/sw.js (when built) precaches <= 10 shell entries with zero lazy
     const entryJs = entryAssets.filter((a) => a.endsWith('.js'));
     assert.ok(entryJs.length > 0 && entryJs.length <= 5, `expected 1..5 entry JS chunks, got ${entryJs.length}: ${entryJs.join(', ')}`);
     for (const relJs of entryJs) {
+      // The bundler's own helper chunk cannot be merged into another group.
+      if (/^assets\/rolldown-runtime-/.test(relJs)) continue;
       const gzBytes = gzipSync(fs.readFileSync(path.join('dist', relJs))).length;
       assert.ok(gzBytes >= 1024, `entry JS micro-chunk ${relJs} is ${gzBytes} B gzip (< 1 KiB)`);
     }
