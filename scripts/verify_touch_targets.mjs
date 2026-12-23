@@ -176,6 +176,29 @@ function buildSeededState() {
       voicePromptsEnabled: false,
       parentPin: '1234'
     },
+    bedtimeStoryLibrary: [
+      {
+        id: 'story_audit_1',
+        heroId: 'hero_1',
+        heroName: 'Sky',
+        petId: '1',
+        title: 'Starlight Cloud Express',
+        realmId: 'cloud_kingdom',
+        realmName: 'Cloud Kingdom',
+        realmEmoji: '☁️',
+        savedAt: '2026-12-20T20:00:00.000Z',
+        acts: [
+          {
+            title: 'Chapter 1: The Silver Whistle',
+            text: 'Sky and Rex boarded the gentle starlight train above the sleepy clouds.'
+          },
+          {
+            title: 'Chapter 2: Moonbeam Harbor',
+            text: 'The lantern stars twinkled softly as everyone drifted off to sleep.'
+          }
+        ]
+      }
+    ],
     heroes: [hero],
     selectedHero: { ...hero }
   };
@@ -416,6 +439,25 @@ export async function runPlaywrightTargetSizeAudit(options = {}) {
         } catch {
           // ignore read-only speechSynthesis
         }
+        // Stub YouTube IFrame API so Battle PiP overlay stays mounted offline during target-size audits
+        if (!window.YT) {
+          window.YT = {
+            PlayerState: { PLAYING: 1, PAUSED: 2, ENDED: 0 },
+            Player: function MockYTPlayer(_el, opts) {
+              this.playVideo = () => {};
+              this.pauseVideo = () => {};
+              this.stopVideo = () => {};
+              this.destroy = () => {};
+              this.mute = () => {};
+              this.unMute = () => {};
+              this.setVolume = () => {};
+              this.getPlayerState = () => 1;
+              if (opts && opts.events && typeof opts.events.onReady === 'function') {
+                setTimeout(() => opts.events.onReady({ target: this }), 0);
+              }
+            }
+          };
+        }
       }, [STORAGE_KEY, seededJson]);
 
       // 1. Dashboard (/)
@@ -487,10 +529,73 @@ export async function runPlaywrightTargetSizeAudit(options = {}) {
         await page.screenshot({ path: path.join(screenshotsDir, `touch-targets-profile-${vp.name}.png`), fullPage: false });
       }
 
-      // 4. Bedtime Sanctuary (/bedtime)
+      // 4. Bedtime Sanctuary (/bedtime) & Saved Story Reader
       await openRoute(page, server.baseUrl, '/bedtime', '#app *');
       const bedtimeRes = await auditScreen(page, `${vp.name}: /bedtime`, allFailures);
       summary.push({ label: `${vp.name}: /bedtime`, ...bedtimeRes });
+
+      const bedtimeSavedTab = page.locator('#bedtime-tab-saved');
+      if (await bedtimeSavedTab.isVisible().catch(() => false)) {
+        await bedtimeSavedTab.click();
+        await page.waitForSelector('[data-open-saved-story]', { timeout: 10_000 }).catch(() => null);
+        const openStoryBtn = page.locator('[data-open-saved-story]').first();
+        if (await openStoryBtn.isVisible().catch(() => false)) {
+          await openStoryBtn.click();
+          await page.waitForSelector('#close-reading-saved-btn', { timeout: 10_000 });
+          await page.waitForTimeout(300);
+          const readerRes = await auditScreen(page, `${vp.name}: /bedtime (saved reader)`, allFailures);
+          summary.push({ label: `${vp.name}: /bedtime (saved reader)`, ...readerRes });
+
+          const bedtimeBtnCheck = await page.evaluate(() => {
+            const closeBtn = document.getElementById('close-reading-saved-btn');
+            const mapBtn = document.getElementById('footer-goto-map-btn');
+            const cr = closeBtn ? closeBtn.getBoundingClientRect() : null;
+            const mr = mapBtn ? mapBtn.getBoundingClientRect() : null;
+            return {
+              close: cr ? { w: cr.width, h: cr.height } : null,
+              map: mr ? { w: mr.width, h: mr.height } : null
+            };
+          });
+          if (!bedtimeBtnCheck.close || bedtimeBtnCheck.close.w < 23.5 || bedtimeBtnCheck.close.h < 23.5) {
+            customFailures.push(`${vp.name}: #close-reading-saved-btn below 24x24px (${JSON.stringify(bedtimeBtnCheck.close)})`);
+          }
+          if (!bedtimeBtnCheck.map || bedtimeBtnCheck.map.w < 23.5 || bedtimeBtnCheck.map.h < 23.5) {
+            customFailures.push(`${vp.name}: #footer-goto-map-btn below 24x24px (${JSON.stringify(bedtimeBtnCheck.map)})`);
+          }
+          if (screenshotsDir && vp.name === 'mobile') {
+            await page.screenshot({ path: path.join(screenshotsDir, `touch-targets-bedtime-reader-${vp.name}.png`), fullPage: false });
+          }
+        }
+      }
+
+      // 4b. Dance Party Arcade (/arcade) — Move tab & Parent tip close button
+      await openRoute(page, server.baseUrl, '/arcade', '#arcade-tab-move');
+      const moveTab = page.locator('#arcade-tab-move');
+      if (await moveTab.isVisible().catch(() => false)) {
+        await moveTab.click();
+        await page.waitForSelector('[data-parent-tip-toggle]', { timeout: 10_000 }).catch(() => null);
+        const tipToggle = page.locator('[data-parent-tip-toggle]').first();
+        if (await tipToggle.isVisible().catch(() => false)) {
+          await tipToggle.click();
+          await page.waitForSelector('[data-parent-tip-close]', { timeout: 10_000 });
+          await page.waitForTimeout(250);
+          const danceTipRes = await auditScreen(page, `${vp.name}: /arcade (parent tip)`, allFailures);
+          summary.push({ label: `${vp.name}: /arcade (parent tip)`, ...danceTipRes });
+
+          const tipCloseRect = await page.evaluate(() => {
+            const btn = document.querySelector('[data-parent-tip-close]');
+            if (!btn) return null;
+            const r = btn.getBoundingClientRect();
+            return { w: r.width, h: r.height };
+          });
+          if (!tipCloseRect || tipCloseRect.w < 23.5 || tipCloseRect.h < 23.5) {
+            customFailures.push(`${vp.name}: [data-parent-tip-close] below 24x24px (${JSON.stringify(tipCloseRect)})`);
+          }
+          if (screenshotsDir && vp.name === 'mobile') {
+            await page.screenshot({ path: path.join(screenshotsDir, `touch-targets-dance-tip-${vp.name}.png`), fullPage: false });
+          }
+        }
+      }
 
       // 5. Hero HQ (/hero-hq)
       await openRoute(page, server.baseUrl, '/hero-hq', '#hq-stage-wrapper');
@@ -526,11 +631,24 @@ export async function runPlaywrightTargetSizeAudit(options = {}) {
           const ppRes = await auditScreen(page, `${vp.name}: /parent-portal`, allFailures);
           summary.push({ label: `${vp.name}: /parent-portal`, ...ppRes });
 
-          // Open "Family & Chores" domain to access Tasks tab
+          // Open "Family & Chores" domain to access Kids (SettingsTabPanel reading font) and Tasks tab
           const familyDomainBtn = page.locator('#admin-domain-family, button[data-admin-domain="family"], button[data-admin-group="chores"]').first();
           if (await familyDomainBtn.isVisible().catch(() => false)) {
             await familyDomainBtn.click();
             await page.waitForTimeout(350);
+
+            const familyKidsRes = await auditScreen(page, `${vp.name}: /parent-portal (family kids)`, allFailures);
+            summary.push({ label: `${vp.name}: /parent-portal (family kids)`, ...familyKidsRes });
+
+            const fontBtnRect = await page.evaluate(() => {
+              const btn = document.querySelector('.kid-reading-font-btn');
+              if (!btn) return null;
+              const r = btn.getBoundingClientRect();
+              return { w: r.width, h: r.height };
+            });
+            if (fontBtnRect && (fontBtnRect.w < 23.5 || fontBtnRect.h < 23.5)) {
+              customFailures.push(`${vp.name}: .kid-reading-font-btn below 24x24px (${JSON.stringify(fontBtnRect)})`);
+            }
           }
 
           // Switch to Tasks tab to verify .admin-school-days-btn
@@ -540,6 +658,46 @@ export async function runPlaywrightTargetSizeAudit(options = {}) {
             await page.waitForTimeout(350);
             const tasksRes = await auditScreen(page, `${vp.name}: /parent-portal (tasks)`, allFailures);
             summary.push({ label: `${vp.name}: /parent-portal (tasks)`, ...tasksRes });
+          }
+
+          // Open Safety & Screen Time -> Security & Access (SettingsTabPanel)
+          const safetyDomainBtn = page.locator('#admin-domain-safety');
+          if (await safetyDomainBtn.isVisible().catch(() => false)) {
+            await safetyDomainBtn.click();
+            await page.waitForTimeout(300);
+            const securityTab = page.locator('#admin-tab-security');
+            if (await securityTab.isVisible().catch(() => false)) {
+              await securityTab.click();
+              await page.waitForTimeout(350);
+              const securityRes = await auditScreen(page, `${vp.name}: /parent-portal (settings/security)`, allFailures);
+              summary.push({ label: `${vp.name}: /parent-portal (settings/security)`, ...securityRes });
+            }
+          }
+
+          // Open Household Link Modal to verify #household-force-sync-btn and modal controls
+          await page.evaluate(() => {
+            window.dispatchEvent(new CustomEvent('open-household-modal'));
+          });
+          await page.waitForSelector('#household-force-sync-btn', { timeout: 10_000 }).catch(() => null);
+          if (await page.locator('#household-force-sync-btn').isVisible().catch(() => false)) {
+            await page.waitForTimeout(300);
+            const householdRes = await auditScreen(page, `${vp.name}: /parent-portal (household modal)`, allFailures);
+            summary.push({ label: `${vp.name}: /parent-portal (household modal)`, ...householdRes });
+
+            const forceSyncRect = await page.evaluate(() => {
+              const btn = document.getElementById('household-force-sync-btn');
+              if (!btn) return null;
+              const r = btn.getBoundingClientRect();
+              return { w: r.width, h: r.height };
+            });
+            if (!forceSyncRect || forceSyncRect.w < 23.5 || forceSyncRect.h < 23.5) {
+              customFailures.push(`${vp.name}: #household-force-sync-btn below 24x24px (${JSON.stringify(forceSyncRect)})`);
+            }
+            if (screenshotsDir && vp.name === 'mobile') {
+              await page.screenshot({ path: path.join(screenshotsDir, `touch-targets-household-modal-${vp.name}.png`), fullPage: false });
+            }
+            await page.keyboard.press('Escape');
+            await page.waitForTimeout(200);
           }
 
           // Open lazy-loaded 3D Studio route (/parent-studio) to verify .studio-dye-btn, .studio-pose-btn, etc.
@@ -582,6 +740,46 @@ export async function runPlaywrightTargetSizeAudit(options = {}) {
             }
           }
         }
+      }
+
+      // 7. Battle PiP skip overlay (/battle?battleVideoDelay=10)
+      await openRoute(page, server.baseUrl, '/battle?battleVideoDelay=10', '#app *');
+      const fallbackBtn = page.locator('#battle-preflight-fallback-btn');
+      if (await fallbackBtn.isVisible().catch(() => false)) {
+        await fallbackBtn.click();
+      }
+      await page.waitForSelector('#battle-video-skip-btn', { timeout: 10_000 }).catch(() => null);
+      if (await page.locator('#battle-video-skip-btn').isVisible().catch(() => false)) {
+        await page.waitForTimeout(300);
+        const battleRes = await auditScreen(page, `${vp.name}: /battle (PiP skip overlay)`, allFailures);
+        summary.push({ label: `${vp.name}: /battle (PiP skip overlay)`, ...battleRes });
+
+        const skipRect = await page.evaluate(() => {
+          const btn = document.getElementById('battle-video-skip-btn');
+          if (!btn) return null;
+          const r = btn.getBoundingClientRect();
+          const style = window.getComputedStyle(btn);
+          return { w: r.width, h: r.height, display: style.display };
+        });
+        if (!skipRect || skipRect.display === 'none' || skipRect.w < 23.5 || skipRect.h < 23.5) {
+          customFailures.push(`${vp.name}: #battle-video-skip-btn invalid while introPending=true (${JSON.stringify(skipRect)})`);
+        }
+        if (screenshotsDir && vp.name === 'desktop') {
+          await page.screenshot({ path: path.join(screenshotsDir, `touch-targets-battle-pip-${vp.name}.png`), fullPage: false });
+        }
+
+        // Clicking Skip ends introPending and must hide #battle-video-skip-btn
+        await page.click('#battle-video-skip-btn');
+        await page.waitForTimeout(250);
+        const hiddenDisplay = await page.evaluate(() => {
+          const btn = document.getElementById('battle-video-skip-btn');
+          return btn ? window.getComputedStyle(btn).display : 'missing';
+        });
+        if (hiddenDisplay !== 'none') {
+          customFailures.push(`${vp.name}: #battle-video-skip-btn did not hide after skip (display=${hiddenDisplay})`);
+        }
+      } else {
+        customFailures.push(`${vp.name}: #battle-video-skip-btn did not become visible on /battle?battleVideoDelay=10`);
       }
 
       await context.close();

@@ -23,6 +23,7 @@ import { logError, logInfo, logSecurityEvent, logWarn, runCallableWithTrace } fr
 import { logGeminiUsage, startGeminiTimer } from "./storyEngine/geminiUsage";
 import { guardCompanionReply } from "./storyEngine/companionGuard";
 import { buildFallbackMicroQuests, isToddlerProfile } from "./fallbackMicroQuests";
+import { sanitizeHeroContextPayload } from "./heroContextSanitizer";
 
 if (!getApps().length) {
   initializeApp();
@@ -100,6 +101,12 @@ export interface MicroQuestRequest {
   childAge?: number;
   householdCode?: string;
   ageTier?: "toddler" | "kid";
+  readingLevel?: "pre_reader" | "early" | "independent";
+  gameDifficulty?: "easy" | "medium" | "hard";
+  interests?: string[];
+  focusHabits?: string[];
+  tone?: "energetic" | "gentle" | "focused" | "";
+  avoidTopics?: string[];
   completedHabits?: string[];
   completedTaskIds?: string[];
   focusAreas?: string[];
@@ -1120,7 +1127,7 @@ export const verifyChoreSubmission = onCall(
   async (request) => runCallableWithTrace(request, async (_traceCtx, cleanData) => {
     const db = getFirestore();
     return handleVerifyChoreSubmission(db, request.auth as SubagentAuthContext | undefined, cleanData);
-  })
+  }, "verifyChoreSubmission")
 );
 
 // -------------------------------------------------------------------------
@@ -1245,7 +1252,7 @@ export const generateDailyMicroQuests = onCall(
   async (request) => runCallableWithTrace(request, async (_traceCtx, cleanData) => {
     const db = getFirestore();
     return handleGenerateDailyMicroQuests(db, request.auth as SubagentAuthContext | undefined, cleanData);
-  })
+  }, "generateDailyMicroQuests")
 );
 
 export async function handleGenerateDailyMicroQuests(
@@ -1276,19 +1283,51 @@ export async function handleGenerateDailyMicroQuests(
     nowMs
   );
 
-  const child = clampString(data.heroName || data.childName, MAX_HERO_NAME_LEN, "Little Hero");
+  const sanitizedHeroCtx = sanitizeHeroContextPayload({
+    ...data,
+    childName: data.heroName || data.childName,
+  });
+  const hasExplicitTier =
+    (typeof data.readingLevel === "string" && data.readingLevel.trim().length > 0) ||
+    (typeof data.gameDifficulty === "string" && data.gameDifficulty.trim().length > 0);
+  const legacyToddler = isToddlerProfile({ ageTier: data.ageTier, childAge: data.childAge });
+  const readingLevel: "pre_reader" | "early" | "independent" =
+    hasExplicitTier && sanitizedHeroCtx
+      ? (sanitizedHeroCtx.readingLevel as "pre_reader" | "early" | "independent")
+      : legacyToddler
+        ? "pre_reader"
+        : "early";
+  const gameDifficulty: "easy" | "medium" | "hard" =
+    hasExplicitTier && sanitizedHeroCtx
+      ? (sanitizedHeroCtx.gameDifficulty as "easy" | "medium" | "hard")
+      : legacyToddler
+        ? "easy"
+        : "medium";
+  const isToddler = readingLevel === "pre_reader" || legacyToddler;
+  const child = sanitizedHeroCtx?.childName || clampString(data.heroName || data.childName, MAX_HERO_NAME_LEN, "Little Hero");
   const childAge =
     typeof data.childAge === "number" && Number.isFinite(data.childAge) && data.childAge > 0
       ? data.childAge
-      : data.ageTier === "toddler"
+      : readingLevel === "pre_reader"
         ? 3
-        : 6;
-  const isToddler = isToddlerProfile({ ageTier: data.ageTier, childAge });
+        : readingLevel === "independent"
+          ? 7
+          : 6;
+  const interestsList = sanitizedHeroCtx?.interests || [];
+  const focusHabitsList = sanitizedHeroCtx?.focusHabits || [];
+  const companionTone = sanitizedHeroCtx?.tone || "";
+  const avoidTopicsList = sanitizedHeroCtx?.avoidTopics || [];
   const pet = clampString(data.petName || data.petId, MAX_PET_ID_LEN, "Rex");
   const petArchetype = clampString(data.petArchetype, MAX_PET_ID_LEN, "dino");
   const timePhase = clampString(data.timePhase, 16, "morning");
   const completedList = clampStringList(
     data.completedHabits,
+    MAX_COMPLETED_HABITS,
+    MAX_COMPLETED_HABIT_LEN,
+    []
+  );
+  const completedTaskIdsList = clampStringList(
+    data.completedTaskIds,
     MAX_COMPLETED_HABITS,
     MAX_COMPLETED_HABIT_LEN,
     []
@@ -1309,13 +1348,47 @@ export async function handleGenerateDailyMicroQuests(
   );
   const learningGaps = learningGapsList.join(", ");
 
-  const prompt = `Generate 3 delightful daily micro-quests for child hero "${child}" (Age: ${childAge}, tier: ${isToddler ? "Toddler 3-4 years old" : "Kid 5-8 years old"}).
-Active companion: "${pet}" (archetype: ${petArchetype}).
-Current time phase: "${timePhase}".
-Already completed today (DO NOT repeat these): "${completed}".
-Family habit focus areas: "${focus}".
-Learning gaps to gently reinforce: "${learningGaps}".
-Tailor the tasks to be fun, actionable, and age-appropriate for the "${timePhase}" phase.`;
+  const readingGuidance =
+    readingLevel === "pre_reader"
+      ? "pre_reader (toddler ages 3-4: use very short, playful words and simple concrete actions)"
+      : readingLevel === "independent"
+        ? "independent (older child ages 7-8: use engaging multi-step explorer phrasing)"
+        : "early (ages 5-6: use short, upbeat sentences)";
+
+  const promptLines = [
+    `Generate 3 delightful daily micro-quests for child hero "${child}" (Age: ${childAge}, tier: ${isToddler ? "Toddler 3-4 years old" : "Kid 5-8 years old"}).`,
+    `Reading level: ${readingGuidance}. Game difficulty: ${gameDifficulty}.`,
+    `Active companion: "${pet}" (archetype: ${petArchetype}).`,
+    `Current time phase: "${timePhase}".`,
+    `Already completed today (DO NOT repeat these): "${completed}".`,
+    `Family habit focus areas: "${focus}".`,
+    focusHabitsList.length > 0 ? `Parent priority focus habits: "${focusHabitsList.join(", ")}".` : "",
+    interestsList.length > 0 ? `Child interests to gently weave into quests: "${interestsList.join(", ")}".` : "",
+    companionTone ? `Preferred companion tone: "${companionTone}".` : "",
+    `Learning gaps to gently reinforce: "${learningGaps}".`,
+    avoidTopicsList.length > 0
+      ? `PARENT BLOCKED TOPICS (NEVER mention, reference, or imply any of these): "${avoidTopicsList.join(", ")}".`
+      : "",
+    `Tailor the tasks to be fun, actionable, and age-appropriate for the "${timePhase}" phase.`
+  ].filter(Boolean);
+  const prompt = promptLines.join("\n");
+
+  const fallbackParams = {
+    ageTier: isToddler ? "toddler" : "kid",
+    childAge,
+    readingLevel,
+    gameDifficulty,
+    interests: interestsList,
+    focusHabits: focusHabitsList,
+    focusAreas: focusList,
+    learningGaps: learningGapsList,
+    avoidTopics: avoidTopicsList,
+    completedHabits: completedList,
+    completedTaskIds: completedTaskIdsList,
+    timePhase,
+    petName: pet,
+    childName: child,
+  };
 
   const ai = deps.ai || new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
 
@@ -1327,7 +1400,7 @@ Tailor the tasks to be fun, actionable, and age-appropriate for the "${timePhase
         model: "gemini-3.7-flash",
         contents: prompt,
         config: {
-          systemInstruction: "You are the Little Heroes Autonomous Quest Architect. Generate creative, engaging micro-adventures with valid Material Symbols icon ligatures. Never repeat habits already completed today.",
+          systemInstruction: "You are the Little Heroes Autonomous Quest Architect. Generate creative, engaging micro-adventures with valid Material Symbols icon ligatures. Never repeat habits already completed today. Strictly avoid any parent-blocked topics.",
           responseMimeType: "application/json",
           responseSchema: {
             type: Type.ARRAY,
@@ -1372,7 +1445,7 @@ Tailor the tasks to be fun, actionable, and age-appropriate for the "${timePhase
         outcome: "error",
         fallbackUsed: true,
         errorCode: callErr?.status ?? callErr?.code ?? callErr?.name ?? "error",
-        extra: { ageTier: isToddler ? "toddler" : "kid" }
+        extra: { ageTier: isToddler ? "toddler" : "kid", readingLevel }
       });
       throw callErr;
     }
@@ -1383,7 +1456,7 @@ Tailor the tasks to be fun, actionable, and age-appropriate for the "${timePhase
       latencyMs: elapsed(),
       outcome: result.text ? "ok" : "empty_response",
       fallbackUsed: !result.text,
-      extra: { ageTier: isToddler ? "toddler" : "kid" },
+      extra: { ageTier: isToddler ? "toddler" : "kid", readingLevel },
       logFn: (payload) => (payload.severity === "WARNING" ? logWarn : logInfo)("gemini_usage", "Gemini API usage", payload)
     });
 
@@ -1391,13 +1464,55 @@ Tailor the tasks to be fun, actionable, and age-appropriate for the "${timePhase
     if (result.text) {
       const parsed = JSON.parse(result.text);
       if (Array.isArray(parsed)) {
-        quests = parsed.map((q) => ({ ...q, source: "cloud" }));
+        const safeFallbacks = buildFallbackMicroQuests(fallbackParams).quests;
+        let fallbackIdx = 0;
+        const usedFallbackActions = new Set<string>();
+        const isQuestSafe = (q: Record<string, unknown>): { ok: boolean; reason: string } => {
+          const fields = [q.title, q.description, q.targetAction, q.petCheer];
+          for (const field of fields) {
+            const check = guardCompanionReply(field, { avoidTopics: avoidTopicsList });
+            // Short quest labels (e.g. 2-word titles/targetActions without terminal punctuation)
+            // return reason "too-short" only AFTER safety, avoidTopics, link, and injection checks pass.
+            if (!check.ok && check.reason !== "too-short") {
+              return { ok: false, reason: check.reason || "safety" };
+            }
+          }
+          return { ok: true, reason: "" };
+        };
+
+        quests = parsed.map((rawQuest) => {
+          const q = (rawQuest && typeof rawQuest === "object" ? rawQuest : {}) as Record<string, unknown>;
+          const safety = isQuestSafe(q);
+          if (safety.ok) {
+            if (typeof q.targetAction === "string") {
+              usedFallbackActions.add(q.targetAction.toLowerCase());
+            }
+            return { ...q, source: "cloud" };
+          }
+          logWarn("micro_quest_guard_replaced", "Replaced unsafe cloud micro-quest with filtered fallback", {
+            reason: safety.reason,
+            readingLevel,
+          });
+          let replacement = safeFallbacks.find(
+            (fb) => !usedFallbackActions.has(String(fb.targetAction || "").toLowerCase())
+          );
+          if (!replacement) {
+            replacement = safeFallbacks[fallbackIdx % Math.max(1, safeFallbacks.length)];
+          }
+          fallbackIdx += 1;
+          if (replacement) {
+            usedFallbackActions.add(String(replacement.targetAction || "").toLowerCase());
+            return { ...replacement, source: "fallback" };
+          }
+          return { ...q, source: "fallback" };
+        });
       }
     } else {
       logger.warn("Autonomous micro-quest generation returned empty response", {
         event: "micro_quest_generation_fallback",
         reason: "empty_response",
         ageTier: data.ageTier || "kid",
+        readingLevel,
         petId: pet
       });
     }
@@ -1413,116 +1528,14 @@ Tailor the tasks to be fun, actionable, and age-appropriate for the "${timePhase
       reason: err instanceof SyntaxError ? "parse_error" : "api_error",
       errorMessage: err instanceof Error ? err.message : String(err),
       ageTier: data.ageTier || "kid",
+      readingLevel,
       petId: pet
     });
-    if (completedList.length === 0) {
-      const canonical = buildFallbackMicroQuests(data);
-      return {
-        ...canonical,
-        source: "fallback",
-        quests: canonical.quests.map((q) => ({ ...q, source: "fallback" }))
-      };
-    }
-    const completedLower = completedList.map((c) => c.toLowerCase());
-    const fallbackPool = [
-      {
-        match: ["water", "drink", "hydrat"],
-        quest: {
-          id: `ai_quest_water_${nowMs}`,
-          title: isToddler ? `Dino Water Splash with ${pet}` : `Hydration Boost with ${pet}`,
-          description: `Drink a fresh cup of cool water to boost ${pet}'s ${timePhase} adventure!`,
-          category: "active",
-          timeWindow: "Anytime",
-          targetAction: "Drink water",
-          coinReward: 25,
-          pointReward: 10,
-          xpReward: 35,
-          petCheer: `*Splish splash!* Way to go, ${child}!`,
-          icon: "local_drink",
-          source: "fallback"
-        }
-      },
-      {
-        match: ["toy", "tidy", "clean"],
-        quest: {
-          id: `ai_quest_toys_${nowMs}`,
-          title: isToddler ? "5-Toy Tidy Race!" : `Toy Chest Speed Clear with ${pet}`,
-          description: "Put away 5 toys or blocks neatly into the hero toy bin!",
-          category: "afternoon",
-          timeWindow: "Afternoon",
-          targetAction: "Clean toys",
-          coinReward: 30,
-          pointReward: 15,
-          xpReward: 40,
-          petCheer: `*Happy stomp!* Amazing tidy power, ${child}!`,
-          icon: "toys",
-          source: "fallback"
-        }
-      },
-      {
-        match: ["read", "book", "homework", "learn"],
-        quest: {
-          id: `ai_quest_story_${nowMs}`,
-          title: isToddler ? `Picture Book Safari with ${pet}` : "Storybook Scholar Quest",
-          description: `Explore a favorite book and share 3 cool discoveries with ${pet}!`,
-          category: "learning",
-          timeWindow: "Evening",
-          targetAction: "Read book",
-          coinReward: 35,
-          pointReward: 20,
-          xpReward: 45,
-          petCheer: `*Proud cheer!* Reading makes your hero brain strong, ${child}!`,
-          icon: "menu_book",
-          source: "fallback"
-        }
-      },
-      {
-        match: ["exercise", "workout", "jump", "stretch"],
-        quest: {
-          id: `ai_quest_move_${nowMs}`,
-          title: isToddler ? `${pet}'s Wiggle & Stomp` : "Hero Stretch & Jump Circuit",
-          description: `Do 5 big superhero stretches to energize ${pet}!`,
-          category: "active",
-          timeWindow: "Anytime",
-          targetAction: "Get moving",
-          coinReward: 25,
-          pointReward: 15,
-          xpReward: 35,
-          petCheer: `*Turbo cheer!* Look at those moves, ${child}!`,
-          icon: "directions_run",
-          source: "fallback"
-        }
-      },
-      {
-        match: ["kind", "share", "help"],
-        quest: {
-          id: `ai_quest_kind_${nowMs}`,
-          title: "Kindness Beacon Helper",
-          description: `Share a kind word or helpful hand to brighten ${pet}'s day!`,
-          category: "active",
-          timeWindow: "Anytime",
-          targetAction: "Practice kindness",
-          coinReward: 25,
-          pointReward: 15,
-          xpReward: 35,
-          petCheer: `*Warm glow!* So kind, ${child}!`,
-          icon: "volunteer_activism",
-          source: "fallback"
-        }
-      }
-    ];
-
-    const filtered = fallbackPool.filter(
-      (item) => !completedLower.some((c) => item.match.some((m) => c.includes(m)))
-    );
-    const chosen = (filtered.length >= 3 ? filtered : fallbackPool)
-      .slice(0, 3)
-      .map((item) => item.quest);
-
+    const canonical = buildFallbackMicroQuests(fallbackParams);
     return {
-      success: true,
+      ...canonical,
       source: "fallback",
-      quests: chosen,
+      quests: canonical.quests.map((q) => ({ ...q, source: "fallback" })),
       generatedAt: new Date(nowMs).toISOString()
     };
   }
