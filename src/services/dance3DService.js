@@ -7,47 +7,9 @@ import { Sound } from '../audio/sfx.js';
 import { getPet3DProfile, isWebGLSupported } from './pet3DService.js';
 import { safeConfetti } from '../utils/safeConfetti.js';
 import { AnimatedCanvasBase } from '../utils/canvasAnimationLoop.js';
+import { DANCE_MOVES } from '../data/danceMovesData.js';
 
-export { isWebGLSupported };
-
-export const DANCE_MOVES = {
-  dino_march: {
-    id: 'dino_march',
-    name: 'Dino March Stomp',
-    emoji: '🦖',
-    description: 'High knee stomps with alternating left/right foot ground quakes'
-  },
-  star_jump: {
-    id: 'star_jump',
-    name: 'Star Jump Leap',
-    emoji: '⭐',
-    description: 'Squat and high leap spreading arms & legs into a glowing star'
-  },
-  tail_shake: {
-    id: 'tail_shake',
-    name: 'Tail & Hip Shakeout',
-    emoji: '💃',
-    description: 'Rapid rhythmic hip swaying and tail wiggles with floating music notes'
-  },
-  freeze_statue: {
-    id: 'freeze_statue',
-    name: 'Freeze Ice Statue',
-    emoji: '🧊',
-    description: 'Sudden rock-solid freeze with frost crystal shaders and breath puffs'
-  },
-  superhero_flight: {
-    id: 'superhero_flight',
-    name: 'Superhero Flight Pose',
-    emoji: '🦸',
-    description: 'Leaning forward on one leg with arms outstretched flying through clouds'
-  },
-  slumber_sway: {
-    id: 'slumber_sway',
-    name: 'Bedtime Slumber Sway',
-    emoji: '🌙',
-    description: 'Gentle slow rhythmic swaying with deep breathing chest rise and sleepy stars'
-  }
-};
+export { isWebGLSupported, DANCE_MOVES };
 
 /**
  * Dance3DInteractiveCanvas

@@ -62,12 +62,14 @@ export class WorldAdventureMapCanvas {
         // Smooth zoom lerp
         this.camera.zoom += (this.camera.targetZoom - this.camera.zoom) * 0.12;
 
-        this.update(dt);
+        this._syncClockAndEnvironment();
+        this.update(dt, this._cachedSeason);
         this.render();
       },
       onStaticFrame: () => {
         if (this.isDestroyed) return;
         this.camera.zoom = this.camera.targetZoom;
+        this._syncClockAndEnvironment();
         this.render();
       }
     });
@@ -82,9 +84,28 @@ export class WorldAdventureMapCanvas {
     this.seasonalParticles = []; // seasonal weather particles (petals, leaves, snow)
     this.lighthouseBeamAngle = 0;
 
-    // Dynamic waypoint cache (keeps 60fps loop allocation-free while staying live on hero/chore changes)
+    // Dynamic waypoint & environment caches (invalidated on store updates or throttled clock checks)
     this._cachedWaypoints = [];
     this._cachedWaypointKey = '';
+    this._waypointsDirty = true;
+    this._environmentDirty = true;
+    this._dayKeyDirty = true;
+    this._cachedDayKey = '';
+    this._cachedSeason = null;
+    this._cachedTimeOfDay = null;
+    this._lastClockCheckMs = -Infinity;
+    this._clockCheckIntervalMs = 60000;
+    this._unsubscribeStore = null;
+    this._suppressStoreRender = false;
+    this.handleVisibilityChange = null;
+
+    // Cached canvas linear gradients (invalidated on resize or camera projection changes)
+    this._skyGradients = new Map();
+    this._skyGradientsHeight = -1;
+    this._auroraGradients = null;
+    this._auroraGradientsHeight = -1;
+    this._waterGradient = null;
+    this._waterGradientCoords = null;
 
     // Hero & Pet Walking Path State
     const initialWaypoints = this.getWaypoints();
@@ -169,6 +190,14 @@ export class WorldAdventureMapCanvas {
     this.canvas.style.height = `${this.height}px`;
 
     this.ctx.setTransform(this.pixelRatio, 0, 0, this.pixelRatio, 0, 0);
+
+    // Invalidate size-dependent cached gradients
+    this._skyGradients.clear();
+    this._skyGradientsHeight = -1;
+    this._auroraGradients = null;
+    this._auroraGradientsHeight = -1;
+    this._waterGradient = null;
+    this._waterGradientCoords = null;
   }
 
   bindEvents() {
@@ -181,13 +210,39 @@ export class WorldAdventureMapCanvas {
       this.resize();
       this.renderIfPaused();
     };
+    this.handleVisibilityChange = () => {
+      if (this.isDestroyed) return;
+      if (typeof document !== 'undefined' && document.hidden) {
+        if (this.animationLoop) {
+          this.animationLoop.stop();
+        }
+      } else {
+        this._environmentDirty = true;
+        this.startLoop();
+      }
+    };
 
     this.canvas.addEventListener('pointerdown', this.handlePointerDown);
     window.addEventListener('pointermove', this.handlePointerMove);
     window.addEventListener('pointerup', this.handlePointerUp);
     this.canvas.addEventListener('wheel', this.handleWheel, { passive: false });
     window.addEventListener('resize', this.handleResize);
+    if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+      document.addEventListener('visibilitychange', this.handleVisibilityChange);
+    }
     this._keydownCleanup = bindCanvasKeydown(this.canvas, this.handleKeyDown, { target: this.canvas });
+
+    if (typeof store.subscribe === 'function') {
+      this._unsubscribeStore = store.subscribe(() => {
+        if (this.isDestroyed) return;
+        this._waypointsDirty = true;
+        this._environmentDirty = true;
+        this._dayKeyDirty = true;
+        if (!this._suppressStoreRender) {
+          this.renderIfPaused();
+        }
+      });
+    }
 
     // Touch Pinch Zoom
     this.handleTouchStart = (e) => {
@@ -242,8 +297,13 @@ export class WorldAdventureMapCanvas {
       this.focusedTargetIndex = (this.focusedTargetIndex + step + targets.length) % targets.length;
     }
     const target = targets[this.focusedTargetIndex];
-    if (target && target.type === 'waypoint' && target.data?.id) {
-      store.setWorldWaypointSelected?.(target.data.id);
+    this._suppressStoreRender = true;
+    try {
+      if (target && target.type === 'waypoint' && target.data?.id) {
+        store.setWorldWaypointSelected?.(target.data.id);
+      }
+    } finally {
+      this._suppressStoreRender = false;
     }
     this.renderIfPaused();
     return target || null;
@@ -269,7 +329,13 @@ export class WorldAdventureMapCanvas {
     const entity = rendered || TOY_BOX_ENTITIES.find((e) => e.type === 'fruit_tree') || { id: 'tree_apple_1' };
     const sx = rendered?.screenX ?? (this.width * 0.4 || 260);
     const sy = rendered?.screenY ?? (this.height * 0.45 || 220);
-    this.shakeTree(entity.id, sx, sy);
+    this._suppressStoreRender = true;
+    try {
+      this.shakeTree(entity.id, sx, sy);
+    } finally {
+      this._suppressStoreRender = false;
+    }
+    this.renderIfPaused();
     return entity;
   }
 
@@ -277,7 +343,13 @@ export class WorldAdventureMapCanvas {
     const rendered = (this.renderedHitTargets || []).find((t) => t.type === 'waterfall');
     const sx = rendered?.screenX ?? (this.width * 0.65 || 420);
     const sy = rendered?.screenY ?? (this.height * 0.48 || 240);
-    this.triggerWaterfallSplash(sx, sy);
+    this._suppressStoreRender = true;
+    try {
+      this.triggerWaterfallSplash(sx, sy);
+    } finally {
+      this._suppressStoreRender = false;
+    }
+    this.renderIfPaused();
     return rendered || { id: 'waterfall_cascade', type: 'waterfall' };
   }
 
@@ -286,7 +358,13 @@ export class WorldAdventureMapCanvas {
     const entity = rendered?.data || TOY_BOX_ENTITIES.find((e) => e.type === 'rune_monolith') || { id: 'monolith_rune_1', pitch: 261.63 };
     const sx = rendered?.screenX ?? (this.width * 0.52 || 340);
     const sy = rendered?.screenY ?? (this.height * 0.6 || 280);
-    this.chimeRune(entity, sx, sy);
+    this._suppressStoreRender = true;
+    try {
+      this.chimeRune(entity, sx, sy);
+    } finally {
+      this._suppressStoreRender = false;
+    }
+    this.renderIfPaused();
     return entity;
   }
 
@@ -301,16 +379,28 @@ export class WorldAdventureMapCanvas {
     if (landmark) {
       const sx = rendered?.screenX ?? (this.width * 0.5 || 320);
       const sy = rendered?.screenY ?? (this.height * 0.5 || 240);
-      this.tapCustomLandmark(landmark, sx, sy);
+      this._suppressStoreRender = true;
+      try {
+        this.tapCustomLandmark(landmark, sx, sy);
+      } finally {
+        this._suppressStoreRender = false;
+      }
+      this.renderIfPaused();
       return landmark;
     }
     if (typeof Sound?.tap === 'function') Sound.tap();
-    store.showReward?.(
-      'Island Landmarks',
-      'Ask a grown-up in Parent Portal to build custom AI Hero Landmarks on your 3D Adventure Island!',
-      0,
-      0
-    );
+    this._suppressStoreRender = true;
+    try {
+      store.showReward?.(
+        'Island Landmarks',
+        'Ask a grown-up in Parent Portal to build custom AI Hero Landmarks on your 3D Adventure Island!',
+        0,
+        0
+      );
+    } finally {
+      this._suppressStoreRender = false;
+    }
+    this.renderIfPaused();
     return null;
   }
 
@@ -409,41 +499,46 @@ export class WorldAdventureMapCanvas {
   }
 
   onEntityTapped(target) {
-    switch (target.type) {
-      case 'waypoint':
-        if (typeof Sound?.tap === 'function') Sound.tap();
-        store.setWorldWaypointSelected(target.data.id);
-        if (this.options.onWaypointClick) {
-          this.options.onWaypointClick(target.data);
-        }
-        break;
+    this._suppressStoreRender = true;
+    try {
+      switch (target.type) {
+        case 'waypoint':
+          if (typeof Sound?.tap === 'function') Sound.tap();
+          store.setWorldWaypointSelected(target.data.id);
+          if (this.options.onWaypointClick) {
+            this.options.onWaypointClick(target.data);
+          }
+          break;
 
-      case 'fruit_tree':
-        this.shakeTree(target.id, target.screenX, target.screenY);
-        break;
+        case 'fruit_tree':
+          this.shakeTree(target.id, target.screenX, target.screenY);
+          break;
 
-      case 'waterfall':
-        this.triggerWaterfallSplash(target.screenX, target.screenY);
-        break;
+        case 'waterfall':
+          this.triggerWaterfallSplash(target.screenX, target.screenY);
+          break;
 
-      case 'rune_monolith':
-        this.chimeRune(target.data, target.screenX, target.screenY);
-        break;
+        case 'rune_monolith':
+          this.chimeRune(target.data, target.screenX, target.screenY);
+          break;
 
-      case 'secret_shrine':
-        this.discoverShrine(target.data);
-        break;
+        case 'secret_shrine':
+          this.discoverShrine(target.data);
+          break;
 
-      case 'parent_chest':
-        this.tapParentChest(target.data);
-        break;
+        case 'parent_chest':
+          this.tapParentChest(target.data);
+          break;
 
-      case 'custom_landmark':
-        this.tapCustomLandmark(target.data, target.screenX, target.screenY);
-        break;
+        case 'custom_landmark':
+          this.tapCustomLandmark(target.data, target.screenX, target.screenY);
+          break;
 
-      default:
-        break;
+        default:
+          break;
+      }
+    } finally {
+      this._suppressStoreRender = false;
     }
     this.renderIfPaused();
   }
@@ -634,7 +729,32 @@ export class WorldAdventureMapCanvas {
     return this.animationLoop ? this.animationLoop.lastTimestamp : null;
   }
 
+  _syncClockAndEnvironment(force = false) {
+    const nowMs = Date.now();
+    const clockExpired = (nowMs - this._lastClockCheckMs) >= this._clockCheckIntervalMs;
+    if (!force && !this._environmentDirty && !clockExpired) {
+      return;
+    }
+
+    if (clockExpired) {
+      this._lastClockCheckMs = nowMs;
+      const nextDayKey = typeof store.householdDayKey === 'function' ? store.householdDayKey() : '';
+      this._dayKeyDirty = false;
+      if (nextDayKey !== this._cachedDayKey) {
+        this._cachedDayKey = nextDayKey;
+        this._waypointsDirty = true;
+      }
+    }
+
+    this._cachedSeason = typeof store.getEffectiveSeason === 'function'
+      ? store.getEffectiveSeason()
+      : 'spring';
+    this._cachedTimeOfDay = this.getTimeOfDay();
+    this._environmentDirty = false;
+  }
+
   renderIfPaused() {
+    if (typeof document !== 'undefined' && document.hidden) return;
     if (this.animationLoop && !this.isRunning && !this.isDestroyed) {
       this.animationLoop.renderFrame();
     }
@@ -642,10 +762,16 @@ export class WorldAdventureMapCanvas {
 
   startLoop() {
     if (this.isDestroyed) return;
+    if (typeof document !== 'undefined' && document.hidden) {
+      if (this.animationLoop) {
+        this.animationLoop.stop();
+      }
+      return;
+    }
     this.animationLoop.start();
   }
 
-  update(dt) {
+  update(dt, effectiveSeason = null) {
     // Update tree shake animations
     for (const [treeId, shake] of this.shakingTrees.entries()) {
       shake.remainingMs -= dt;
@@ -680,7 +806,10 @@ export class WorldAdventureMapCanvas {
     this.lighthouseBeamAngle = (this.lighthouseBeamAngle || 0) + dt * 0.0018;
 
     // Update Seasonal Weather Particles
-    const season = store.getEffectiveSeason();
+    if (!effectiveSeason) {
+      this._syncClockAndEnvironment();
+    }
+    const season = effectiveSeason || this._cachedSeason;
     if (this.seasonalParticles && this.seasonalParticles.length > 0) {
       this.seasonalParticles.forEach((sp) => {
         if (season === 'spring') {
@@ -732,10 +861,12 @@ export class WorldAdventureMapCanvas {
     this.ctx.clearRect(0, 0, this.width, this.height);
     this.renderedHitTargets = [];
 
-    const timeOfDay = this.getTimeOfDay();
+    this._syncClockAndEnvironment();
+    const timeOfDay = this._cachedTimeOfDay;
+    const effectiveSeason = this._cachedSeason;
 
     // 1. Draw Sky & Lighting Atmosphere
-    this.drawSky(timeOfDay);
+    this.drawSky(timeOfDay, effectiveSeason);
 
     // 2. Draw Floating Archipelago Island Strata (4 Biomes)
     this.drawIslandBase();
@@ -750,37 +881,49 @@ export class WorldAdventureMapCanvas {
     this.drawHeroAndPet();
 
     // 6. Draw Waypoint Pins & Shrines
-    this.drawWaypointsAndShrines();
+    this.drawWaypointsAndShrines(effectiveSeason);
 
     // 7. Draw Mystery Chests & Custom Landmarks
     this.drawParentStashes();
     this.drawCustomLandmarks();
 
     // 8. Draw Atmosphere Particles (Fireflies / Splashes / Floating Text / Seasonal Weather)
-    this.drawAtmosphere(timeOfDay);
+    this.drawAtmosphere(timeOfDay, effectiveSeason);
   }
 
-  drawSky(timeOfDay) {
+  drawSky(timeOfDay = this._cachedTimeOfDay, effectiveSeason = this._cachedSeason) {
     const ctx = this.ctx;
-    const grad = ctx.createLinearGradient(0, 0, 0, this.height);
+    const skyKey = (timeOfDay === 'morning' || timeOfDay === 'day' || timeOfDay === 'sunset')
+      ? timeOfDay
+      : 'bedtime';
 
-    if (timeOfDay === 'morning') {
-      grad.addColorStop(0, '#0a2318');
-      grad.addColorStop(0.5, '#134731');
-      grad.addColorStop(1, '#1b6946');
-    } else if (timeOfDay === 'day') {
-      grad.addColorStop(0, '#051824');
-      grad.addColorStop(0.5, '#0b324a');
-      grad.addColorStop(1, '#0e4a6d');
-    } else if (timeOfDay === 'sunset') {
-      grad.addColorStop(0, '#261205');
-      grad.addColorStop(0.5, '#4a2208');
-      grad.addColorStop(1, '#6e340a');
-    } else {
-      // Bedtime Twilight
-      grad.addColorStop(0, '#03080d');
-      grad.addColorStop(0.5, '#08141e');
-      grad.addColorStop(1, '#0e2233');
+    if (this._skyGradientsHeight !== this.height) {
+      this._skyGradients.clear();
+      this._skyGradientsHeight = this.height;
+    }
+
+    let grad = this._skyGradients.get(skyKey);
+    if (!grad) {
+      grad = ctx.createLinearGradient(0, 0, 0, this.height);
+      if (skyKey === 'morning') {
+        grad.addColorStop(0, '#0a2318');
+        grad.addColorStop(0.5, '#134731');
+        grad.addColorStop(1, '#1b6946');
+      } else if (skyKey === 'day') {
+        grad.addColorStop(0, '#051824');
+        grad.addColorStop(0.5, '#0b324a');
+        grad.addColorStop(1, '#0e4a6d');
+      } else if (skyKey === 'sunset') {
+        grad.addColorStop(0, '#261205');
+        grad.addColorStop(0.5, '#4a2208');
+        grad.addColorStop(1, '#6e340a');
+      } else {
+        // Bedtime Twilight
+        grad.addColorStop(0, '#03080d');
+        grad.addColorStop(0.5, '#08141e');
+        grad.addColorStop(1, '#0e2233');
+      }
+      this._skyGradients.set(skyKey, grad);
     }
 
     ctx.fillStyle = grad;
@@ -800,7 +943,7 @@ export class WorldAdventureMapCanvas {
     }
 
     // Draw Aurora Borealis in winter night/bedtime
-    const currentSeason = store.getEffectiveSeason();
+    const currentSeason = effectiveSeason || this._cachedSeason;
     if (currentSeason === 'winter' && (timeOfDay === 'bedtime' || timeOfDay === 'sunset' || store.getWorldAdventureMapState().bedtimeLullabyActive)) {
       this.drawAurora();
     }
@@ -808,6 +951,26 @@ export class WorldAdventureMapCanvas {
 
   drawAurora() {
     const ctx = this.ctx;
+    if (!this._auroraGradients || this._auroraGradientsHeight !== this.height) {
+      const grad0 = ctx.createLinearGradient(0, 0, 0, this.height * 0.35);
+      grad0.addColorStop(0, 'rgba(46, 204, 113, 0)');
+      grad0.addColorStop(0.5, 'rgba(46, 204, 113, 0.22)');
+      grad0.addColorStop(1, 'rgba(0, 210, 211, 0)');
+
+      const grad1 = ctx.createLinearGradient(0, 0, 0, this.height * 0.35);
+      grad1.addColorStop(0, 'rgba(0, 210, 211, 0)');
+      grad1.addColorStop(0.5, 'rgba(0, 210, 211, 0.28)');
+      grad1.addColorStop(1, 'rgba(56, 189, 248, 0)');
+
+      const grad2 = ctx.createLinearGradient(0, 0, 0, this.height * 0.35);
+      grad2.addColorStop(0, 'rgba(56, 189, 248, 0)');
+      grad2.addColorStop(0.5, 'rgba(134, 239, 172, 0.18)');
+      grad2.addColorStop(1, 'rgba(46, 204, 113, 0)');
+
+      this._auroraGradients = [grad0, grad1, grad2];
+      this._auroraGradientsHeight = this.height;
+    }
+
     ctx.save();
     for (let layer = 0; layer < 3; layer++) {
       ctx.beginPath();
@@ -821,21 +984,7 @@ export class WorldAdventureMapCanvas {
       ctx.lineTo(0, 0);
       ctx.closePath();
 
-      const auroraGrad = ctx.createLinearGradient(0, 0, 0, this.height * 0.35);
-      if (layer === 0) {
-        auroraGrad.addColorStop(0, 'rgba(46, 204, 113, 0)');
-        auroraGrad.addColorStop(0.5, 'rgba(46, 204, 113, 0.22)');
-        auroraGrad.addColorStop(1, 'rgba(0, 210, 211, 0)');
-      } else if (layer === 1) {
-        auroraGrad.addColorStop(0, 'rgba(0, 210, 211, 0)');
-        auroraGrad.addColorStop(0.5, 'rgba(0, 210, 211, 0.28)');
-        auroraGrad.addColorStop(1, 'rgba(56, 189, 248, 0)');
-      } else {
-        auroraGrad.addColorStop(0, 'rgba(56, 189, 248, 0)');
-        auroraGrad.addColorStop(0.5, 'rgba(134, 239, 172, 0.18)');
-        auroraGrad.addColorStop(1, 'rgba(46, 204, 113, 0)');
-      }
-      ctx.fillStyle = auroraGrad;
+      ctx.fillStyle = this._auroraGradients[layer];
       ctx.fill();
     }
     ctx.restore();
@@ -908,10 +1057,26 @@ export class WorldAdventureMapCanvas {
     const w3 = this.project3D(34, 1.9, -10);
     const w4 = this.project3D(10, 1.9, -10);
 
-    const waterGrad = ctx.createLinearGradient(w1.screenX, w1.screenY, w3.screenX, w3.screenY);
-    waterGrad.addColorStop(0, '#00d2d3');
-    waterGrad.addColorStop(1, '#057a8a');
-    ctx.fillStyle = waterGrad;
+    if (
+      !this._waterGradient ||
+      !this._waterGradientCoords ||
+      this._waterGradientCoords.x1 !== w1.screenX ||
+      this._waterGradientCoords.y1 !== w1.screenY ||
+      this._waterGradientCoords.x2 !== w3.screenX ||
+      this._waterGradientCoords.y2 !== w3.screenY
+    ) {
+      const waterGrad = ctx.createLinearGradient(w1.screenX, w1.screenY, w3.screenX, w3.screenY);
+      waterGrad.addColorStop(0, '#00d2d3');
+      waterGrad.addColorStop(1, '#057a8a');
+      this._waterGradient = waterGrad;
+      this._waterGradientCoords = {
+        x1: w1.screenX,
+        y1: w1.screenY,
+        x2: w3.screenX,
+        y2: w3.screenY
+      };
+    }
+    ctx.fillStyle = this._waterGradient;
     ctx.beginPath();
     ctx.moveTo(w1.screenX, w1.screenY);
     ctx.lineTo(w2.screenX, w2.screenY);
@@ -925,12 +1090,35 @@ export class WorldAdventureMapCanvas {
   }
 
   getWaypoints() {
+    const nowMs = Date.now();
+    const clockExpired = (nowMs - this._lastClockCheckMs) >= this._clockCheckIntervalMs;
+
+    if (clockExpired) {
+      this._lastClockCheckMs = nowMs;
+      const nextDayKey = typeof store.householdDayKey === 'function' ? store.householdDayKey() : '';
+      this._dayKeyDirty = false;
+      if (nextDayKey !== this._cachedDayKey) {
+        this._cachedDayKey = nextDayKey;
+        this._waypointsDirty = true;
+      }
+      this._environmentDirty = true;
+    }
+
+    if (!this._waypointsDirty) {
+      return this._cachedWaypoints;
+    }
+
+    if (this._dayKeyDirty) {
+      this._cachedDayKey = typeof store.householdDayKey === 'function' ? store.householdDayKey() : '';
+      this._dayKeyDirty = false;
+    }
+
     const state = store.getState();
     const hero = state.selectedHero;
     const habits = state.habitIslands || [];
     const tasks = state.taskForest || [];
     const landmarks = state.worldAdventureMap?.customLandmarks || [];
-    const today = typeof store.householdDayKey === 'function' ? store.householdDayKey() : '';
+    const today = this._cachedDayKey;
     const key = [
       hero?.id || '',
       hero?.gameDifficulty || '',
@@ -947,12 +1135,14 @@ export class WorldAdventureMapCanvas {
     if (key !== this._cachedWaypointKey) {
       this._cachedWaypointKey = key;
       this._cachedWaypoints = typeof store.getDynamicWaypoints === 'function'
-        ? store.getDynamicWaypoints(hero)
+        ? store.getDynamicWaypoints(hero, today ? { todayKey: today } : undefined)
         : [];
       if (this._cachedWaypoints.length > 0 && this.targetWaypointIdx >= this._cachedWaypoints.length) {
         this.targetWaypointIdx = this._cachedWaypoints.length - 1;
       }
     }
+
+    this._waypointsDirty = false;
     return this._cachedWaypoints;
   }
 
@@ -1158,7 +1348,7 @@ export class WorldAdventureMapCanvas {
     ctx.restore();
   }
 
-  drawWaypointsAndShrines() {
+  drawWaypointsAndShrines(effectiveSeason = this._cachedSeason) {
     const ctx = this.ctx;
     const waypoints = this.getWaypoints();
     const mapState = store.getWorldAdventureMapState();
@@ -1222,7 +1412,7 @@ export class WorldAdventureMapCanvas {
     // Draw Secret Discovery Shrines (season-exclusive shrines only render
     // when the current effective season matches, same signal already used
     // elsewhere in this file for the island's seasonal theming)
-    const currentSeasonForShrines = store.getEffectiveSeason();
+    const currentSeasonForShrines = effectiveSeason || this._cachedSeason;
     SECRET_SHRINES.filter(shrine => !shrine.seasonId || shrine.seasonId === currentSeasonForShrines).forEach((shrine) => {
       const p = this.project3D(shrine.coordinates.x, shrine.coordinates.y + 0.8, shrine.coordinates.z);
       const isDiscovered = (mapState.discoveredSecrets || []).includes(shrine.id);
@@ -1564,11 +1754,11 @@ export class WorldAdventureMapCanvas {
     });
   }
 
-  drawAtmosphere(timeOfDay) {
+  drawAtmosphere(timeOfDay = this._cachedTimeOfDay, effectiveSeason = this._cachedSeason) {
     const ctx = this.ctx;
 
     // Draw Seasonal Weather Particles & Sunbeams
-    const currentSeason = store.getEffectiveSeason();
+    const currentSeason = effectiveSeason || this._cachedSeason;
     this.drawSeasonalWeather(currentSeason);
 
     // Draw Water Splash Droplets
@@ -1709,9 +1899,17 @@ export class WorldAdventureMapCanvas {
     if (this.animationLoop) {
       this.animationLoop.stop();
     }
+    if (typeof this._unsubscribeStore === 'function') {
+      this._unsubscribeStore();
+      this._unsubscribeStore = null;
+    }
     if (typeof this._keydownCleanup === 'function') {
       this._keydownCleanup();
       this._keydownCleanup = null;
+    }
+    if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function' && this.handleVisibilityChange) {
+      document.removeEventListener('visibilitychange', this.handleVisibilityChange);
+      this.handleVisibilityChange = null;
     }
     if (this.canvas) {
       this.canvas.removeEventListener('pointerdown', this.handlePointerDown);

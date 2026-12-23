@@ -143,9 +143,12 @@ function isJourneyWaypointCompletedToday(storeInstance, waypointId, kidId, today
 import {
   PICTURE_BOOK_SAVED_MAX,
   PICTURE_BOOK_RECENT_MAX,
+  defaultReadingLevelForHero,
   normalizePictureBookLibrary,
+  normalizeStoredPictureBookLibrary,
   normalizeRecentPictureBook,
-  mergePictureBookLibrary
+  mergePictureBookLibrary,
+  withStoredBookPrefs
 } from '../../shared/storyweaver/library.js';
 import {
   HERO_PROFILE_STAMPED_FIELD_SET,
@@ -1655,7 +1658,7 @@ class Store {
             h.storyProfile = normalizeStoryProfile(h.storyProfile);
             // Per-child Picture Book Library preferences, bookmarks, and recent reads.
             if (h.pictureBookLibrary && typeof h.pictureBookLibrary === 'object') {
-              h.pictureBookLibrary = normalizePictureBookLibrary(h.pictureBookLibrary, h);
+              h.pictureBookLibrary = normalizeStoredPictureBookLibrary(h.pictureBookLibrary);
             }
             if (!h.arcadeHighScores || typeof h.arcadeHighScores !== 'object') h.arcadeHighScores = {};
             if (h.arcadeCoinsEarnedToday === undefined) h.arcadeCoinsEarnedToday = 0;
@@ -1716,7 +1719,7 @@ class Store {
           parsed.selectedHero.storyMemory = normalizeStoryMemory(parsed.selectedHero.storyMemory);
           parsed.selectedHero.storyProfile = normalizeStoryProfile(parsed.selectedHero.storyProfile);
           if (parsed.selectedHero.pictureBookLibrary && typeof parsed.selectedHero.pictureBookLibrary === 'object') {
-            parsed.selectedHero.pictureBookLibrary = normalizePictureBookLibrary(parsed.selectedHero.pictureBookLibrary, parsed.selectedHero);
+            parsed.selectedHero.pictureBookLibrary = normalizeStoredPictureBookLibrary(parsed.selectedHero.pictureBookLibrary);
           }
           if (!parsed.selectedHero.arcadeHighScores || typeof parsed.selectedHero.arcadeHighScores !== 'object') parsed.selectedHero.arcadeHighScores = {};
           if (parsed.selectedHero.arcadeCoinsEarnedToday === undefined) parsed.selectedHero.arcadeCoinsEarnedToday = 0;
@@ -3095,9 +3098,8 @@ class Store {
       storyProfile: normalizeStoryProfile(sHero.storyProfile ?? (idx !== -1 ? this.state.heroes[idx].storyProfile : undefined)),
       ...(sHero.pictureBookLibrary || (idx !== -1 && this.state.heroes[idx].pictureBookLibrary)
         ? {
-            pictureBookLibrary: normalizePictureBookLibrary(
-              sHero.pictureBookLibrary ?? (idx !== -1 ? this.state.heroes[idx].pictureBookLibrary : undefined),
-              sHero
+            pictureBookLibrary: normalizeStoredPictureBookLibrary(
+              sHero.pictureBookLibrary ?? (idx !== -1 ? this.state.heroes[idx].pictureBookLibrary : undefined)
             )
           }
         : {}),
@@ -10755,7 +10757,11 @@ class Store {
       this.state.selectedHero.storyProfile = normalizeStoryProfile(hero.storyProfile);
       this.state.selectedHero.storyAgeBandOverride = Boolean(hero.storyAgeBandOverride);
       this.state.selectedHero.bedtimeHistory = Array.isArray(hero.bedtimeHistory) ? [...hero.bedtimeHistory] : [];
-      this.state.selectedHero.pictureBookLibrary = normalizePictureBookLibrary(hero.pictureBookLibrary, hero);
+      if (hero.pictureBookLibrary && typeof hero.pictureBookLibrary === 'object') {
+        this.state.selectedHero.pictureBookLibrary = normalizeStoredPictureBookLibrary(hero.pictureBookLibrary);
+      } else {
+        delete this.state.selectedHero.pictureBookLibrary;
+      }
       this._ensureHeroHygieneFields(hero);
       this._ensureHeroJourneyFields(hero);
       this.state.selectedHero.dentalBadges = [...hero.dentalBadges];
@@ -11947,7 +11953,6 @@ class Store {
       ? sanitizeReadingLevel(readingLevel, mappedReading)
       : mappedReading;
     const resolvedAgeBand = readingLevelToAgeBand(safeReadingLevel);
-    const resolvedBookLevel = readingLevelToBookLevel(safeReadingLevel);
     const safeFocusHabits = sanitizeFocusHabits(focusHabits);
     const safeInterests = sanitizeInterests(interests);
     const resolvedPetId = petId ? String(petId) : (hasCompletedOnboarding ? String(getPetsDatabase()[0]?.id || '1') : null);
@@ -11980,10 +11985,7 @@ class Store {
       readingLevel: safeReadingLevel,
       storyProfile: normalizeStoryProfile({ ageBand: resolvedAgeBand }),
       storyAgeBandOverride: false,
-      pictureBookLibrary: normalizePictureBookLibrary(
-        { preferredLevel: String(resolvedBookLevel), readAlongOnly: resolvedBookLevel === 1 },
-        { gameDifficulty: safeDifficulty, readingLevel: safeReadingLevel }
-      ),
+      pictureBookLibrary: { savedSlugs: [], recentlyOpened: [] },
       focusHabits: safeFocusHabits,
       interests: safeInterests,
       equippedProfileTheme: 'theme_dragon_emerald',
@@ -12854,8 +12856,7 @@ class Store {
         };
         let mergedPictureBookLibrary = mergePictureBookLibrary(localH?.pictureBookLibrary, cloudH.pictureBookLibrary, mergedTierHint);
         if (localTierWins && localH.pictureBookLibrary) {
-          const localLib = normalizePictureBookLibrary(localH.pictureBookLibrary, mergedTierHint);
-          mergedPictureBookLibrary = { ...mergedPictureBookLibrary, preferredLevel: localLib.preferredLevel, readAlongOnly: localLib.readAlongOnly };
+          mergedPictureBookLibrary = withStoredBookPrefs(mergedPictureBookLibrary, localH.pictureBookLibrary);
         }
         return {
           ...defaultState.selectedHero,
@@ -16040,12 +16041,32 @@ class Store {
     return next;
   }
 
+  /** Resolve a hero's adaptive Picture Book Library reading tier (1, 2, or 3) from effective reading difficulty. */
+  _resolveAdaptiveBookLevel(heroId = null, hero = null) {
+    const id = heroId || hero?.id || this.state.selectedHero?.id;
+    const target = hero
+      || (this.state.selectedHero?.id === id ? this.state.selectedHero : null)
+      || (this.state.heroes || []).find((h) => h.id === id)
+      || null;
+    if (id) {
+      const inStore = (this.state.heroes || []).some((h) => h?.id === id) || this.state.selectedHero?.id === id;
+      if (inStore) {
+        const diff = this.getEffectiveDifficulty(id, 'reading');
+        if (diff === 'easy') return 1;
+        if (diff === 'hard') return 3;
+        return 2;
+      }
+    }
+    return defaultReadingLevelForHero(target);
+  }
+
   /** This child's Picture Book Library state (level, read-along, bookmarks, recent reads). */
   getPictureBookLibrary(heroId = null) {
     const id = heroId || this.state.selectedHero?.id;
     const sel = this.state.selectedHero;
     const hero = sel && sel.id === id ? sel : (this.state.heroes || []).find((h) => h.id === id);
-    return normalizePictureBookLibrary(hero?.pictureBookLibrary, hero);
+    const defaultLevel = this._resolveAdaptiveBookLevel(id, hero);
+    return normalizePictureBookLibrary(hero?.pictureBookLibrary, hero, { defaultLevel });
   }
 
   /** Persist a hero's pictureBookLibrary to both selectedHero and heroes[] without touching top-level keys. */
@@ -16053,23 +16074,20 @@ class Store {
     const id = heroId || this.state.selectedHero?.id;
     const sel = this.state.selectedHero;
     const inArray = (this.state.heroes || []).find((h) => h.id === id);
-    const clone = {
-      preferredLevel: next.preferredLevel,
-      readAlongOnly: next.readAlongOnly,
-      savedSlugs: [...next.savedSlugs],
-      recentlyOpened: next.recentlyOpened.map((item) => ({ ...item }))
-    };
-    if (sel && sel.id === id) sel.pictureBookLibrary = clone;
-    if (inArray) {
-      inArray.pictureBookLibrary = {
-        preferredLevel: next.preferredLevel,
-        readAlongOnly: next.readAlongOnly,
-        savedSlugs: [...next.savedSlugs],
-        recentlyOpened: next.recentlyOpened.map((item) => ({ ...item }))
+    const stored = normalizeStoredPictureBookLibrary(next);
+    const buildCopy = () => {
+      const copy = {
+        savedSlugs: [...stored.savedSlugs],
+        recentlyOpened: stored.recentlyOpened.map((item) => ({ ...item }))
       };
-    }
+      if (stored.preferredLevel !== undefined) copy.preferredLevel = stored.preferredLevel;
+      if (typeof stored.readAlongOnly === 'boolean') copy.readAlongOnly = stored.readAlongOnly;
+      return copy;
+    };
+    if (sel && sel.id === id) sel.pictureBookLibrary = buildCopy();
+    if (inArray) inArray.pictureBookLibrary = buildCopy();
     this.saveState();
-    return clone;
+    return this.getPictureBookLibrary(id);
   }
 
   /** Update a child's Picture Book Library filter preferences (preferredLevel / readAlongOnly). */
@@ -16079,12 +16097,24 @@ class Store {
     const inArray = (this.state.heroes || []).find((h) => h.id === id);
     const target = sel && sel.id === id ? sel : inArray;
     if (!target) return null;
-    const current = normalizePictureBookLibrary(target.pictureBookLibrary, target);
-    const next = normalizePictureBookLibrary(
-      { ...current, ...(patch && typeof patch === 'object' ? patch : {}) },
-      target
-    );
+    const stored = normalizeStoredPictureBookLibrary(target.pictureBookLibrary);
+    const patchObj = patch && typeof patch === 'object' ? patch : {};
+    const next = normalizeStoredPictureBookLibrary({ ...stored, ...patchObj });
     return this._writePictureBookLibrary(id, next);
+  }
+
+  /** Reset a hero's manual Picture Book Library filter overrides back to adaptive defaults while keeping shelf items. */
+  resetPictureBookLibraryPrefs(heroId = null) {
+    const id = heroId || this.state.selectedHero?.id;
+    const sel = this.state.selectedHero;
+    const inArray = (this.state.heroes || []).find((h) => h.id === id);
+    const target = sel && sel.id === id ? sel : inArray;
+    if (!target) return null;
+    const stored = normalizeStoredPictureBookLibrary(target.pictureBookLibrary);
+    return this._writePictureBookLibrary(id, {
+      savedSlugs: stored.savedSlugs,
+      recentlyOpened: stored.recentlyOpened
+    });
   }
 
   /** Bookmark or unbookmark a StoryWeaver picture book for the active (or specified) hero. */
@@ -16097,15 +16127,14 @@ class Store {
     const cleanSlug = slug.trim();
     if (!/^[0-9]+-[a-z0-9-]+$/i.test(cleanSlug)) return { saved: false, savedSlugs: [] };
 
-    const current = normalizePictureBookLibrary(target.pictureBookLibrary, target);
-    const exists = current.savedSlugs.includes(cleanSlug);
+    const stored = normalizeStoredPictureBookLibrary(target.pictureBookLibrary);
+    const exists = stored.savedSlugs.includes(cleanSlug);
     const savedSlugs = exists
-      ? current.savedSlugs.filter((s) => s !== cleanSlug)
-      : [cleanSlug, ...current.savedSlugs].slice(0, PICTURE_BOOK_SAVED_MAX);
+      ? stored.savedSlugs.filter((s) => s !== cleanSlug)
+      : [cleanSlug, ...stored.savedSlugs].slice(0, PICTURE_BOOK_SAVED_MAX);
 
-    const next = normalizePictureBookLibrary({ ...current, savedSlugs }, target);
-    this._writePictureBookLibrary(id, next);
-    return { saved: !exists, savedSlugs: next.savedSlugs };
+    const persisted = this._writePictureBookLibrary(id, { ...stored, savedSlugs });
+    return { saved: !exists, savedSlugs: persisted.savedSlugs };
   }
 
   /** Record a recently opened StoryWeaver picture book on the hero's shelf (never touches taskCompletionLogs). */
@@ -16122,14 +16151,13 @@ class Store {
     });
     if (!entry) return null;
 
-    const current = normalizePictureBookLibrary(target.pictureBookLibrary, target);
+    const stored = normalizeStoredPictureBookLibrary(target.pictureBookLibrary);
     const recentlyOpened = [
       entry,
-      ...current.recentlyOpened.filter((item) => item.slug !== entry.slug)
+      ...stored.recentlyOpened.filter((item) => item.slug !== entry.slug)
     ].slice(0, PICTURE_BOOK_RECENT_MAX);
 
-    const next = normalizePictureBookLibrary({ ...current, recentlyOpened }, target);
-    this._writePictureBookLibrary(id, next);
+    this._writePictureBookLibrary(id, { ...stored, recentlyOpened });
     return entry;
   }
 
