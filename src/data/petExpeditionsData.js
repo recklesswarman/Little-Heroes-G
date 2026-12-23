@@ -239,27 +239,51 @@ export function calculateExpeditionAffinity(pet, biomeId) {
   };
 }
 
-export function generateExpeditionRewards(expedition, pet) {
-  const biome = getExpeditionBiome(expedition.biomeId);
-  const duration = EXPEDITION_DURATIONS.find(d => d.minutes === expedition.durationMinutes) || EXPEDITION_DURATIONS[0];
-  const affinity = calculateExpeditionAffinity(pet, expedition.biomeId);
+export function previewExpeditionRewards(pet, biomeId = 'fern_woods', durationMinutes = 15, snackPacked = false) {
+  const biome = getExpeditionBiome(biomeId);
+  const duration = EXPEDITION_DURATIONS.find(d => d.minutes === Number(durationMinutes)) || EXPEDITION_DURATIONS[0];
+  const affinity = calculateExpeditionAffinity(pet, biome.id);
 
-  const snackBonus = expedition.snackPacked ? 1.2 : 1.0;
+  const snackBonus = snackPacked ? 1.2 : 1.0;
   const totalMult = duration.rewardMultiplier * affinity.multiplier * snackBonus;
 
   const sparksAwarded = Math.round(biome.baseSparks * duration.sparkMultiplier * affinity.multiplier * snackBonus);
   const coinsAwarded = Math.round(biome.baseCoins * totalMult);
   const xpAwarded = Math.round(biome.baseXP * totalMult);
+  const petTrainingXp = sparksAwarded * 2;
+
+  return {
+    biome,
+    duration,
+    affinity,
+    snackBonus,
+    sparksAwarded,
+    petTrainingXp,
+    coinsAwarded,
+    xpAwarded,
+    artifactChance: duration.gearChance,
+    gearChance: duration.gearChance * 0.7
+  };
+}
+
+export function generateExpeditionRewards(expedition, pet) {
+  const {
+    biome,
+    duration,
+    sparksAwarded,
+    coinsAwarded,
+    xpAwarded
+  } = previewExpeditionRewards(pet, expedition.biomeId, expedition.durationMinutes, Boolean(expedition.snackPacked));
 
   // Determine artifact drop
-  const potentialArtifact = EXPEDITION_ARTIFACTS.find(a => a.biomeId === expedition.biomeId);
+  const potentialArtifact = EXPEDITION_ARTIFACTS.find(a => a.biomeId === biome.id);
   const artifactDropped = (Math.random() < duration.gearChance) ? potentialArtifact : null;
 
   // Determine exclusive gear drop
   const gearDropped = (Math.random() < (duration.gearChance * 0.7)) ? biome.exclusiveGear : null;
 
   // Select postcard story
-  const template = EXPEDITION_POSTCARD_TEMPLATES.find(t => t.biomeId === expedition.biomeId) || EXPEDITION_POSTCARD_TEMPLATES[0];
+  const template = EXPEDITION_POSTCARD_TEMPLATES.find(t => t.biomeId === biome.id) || EXPEDITION_POSTCARD_TEMPLATES[0];
   const rawStory = template.stories[Math.floor(Math.random() * template.stories.length)];
   const petName = pet ? pet.name : "Your Companion";
   const finalStory = rawStory.replace(/{petName}/g, petName);
