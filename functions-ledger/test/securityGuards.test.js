@@ -1,12 +1,14 @@
 "use strict";
 
+const crypto = require("node:crypto");
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const { Timestamp } = require("firebase-admin/firestore");
 const loggerMod = require("firebase-functions/logger");
 
 const { dispatchLedgerAction } = require("../lib/handler");
-const { isSecurityAudited } = require("../lib/securityAudit");
+const { isSecurityAudited, recordSecurityEvent } = require("../lib/securityAudit");
+const { parseLedgerTraceContext, runWithLedgerTraceContext } = require("../lib/logging");
 
 const NOW = Date.parse("2026-12-18T12:00:00.000Z");
 const CODE = "FAM-9021";
@@ -390,6 +392,143 @@ describe("functions-ledger security guard instrumentation", () => {
     const errLog = logs.find((l) => l.level === "ERROR" && l.payload?.event === "passkey_clone_detected");
     assert.ok(errLog, "ERROR passkey_clone_detected log must be emitted");
     assert.equal(logs.filter((l) => l.payload?.event === "auth_denied").length, 0, "must not double-log auth_denied");
+  });
+
+  it("emits ERROR security_audit_write_failed with details.originalEvent and active trace context on Firestore failure", async () => {
+    const prevProj = process.env.GOOGLE_CLOUD_PROJECT;
+    process.env.GOOGLE_CLOUD_PROJECT = "little-heroes-test";
+    try {
+      const traceId = "77777777777777777777777777777777";
+      const spanId = "8888888888888888";
+      const ctx = parseLedgerTraceContext({
+        traceparent: `00-${traceId}-${spanId}-01`,
+        "x-request-id": "req-ledger-audit-fail-1"
+      });
+      const failingDb = {
+        collection() {
+          return {
+            doc() {
+              return {
+                collection() {
+                  return {
+                    async add() {
+                      throw new Error("Simulated Firestore write outage");
+                    }
+                  };
+                }
+              };
+            }
+          };
+        }
+      };
+
+      const logs = await captureLogs(async () => {
+        await runWithLedgerTraceContext(ctx, async () => {
+          await recordSecurityEvent(failingDb, CODE, OWNER, {
+            event: "pin_verify",
+            outcome: "ok",
+            nowMs: NOW
+          });
+        });
+      });
+
+      const origLog = logs.find((l) => l.payload?.event === "pin_verify");
+      assert.ok(origLog, "original security event must be logged with trace context");
+      assert.equal(origLog.payload.traceId, traceId);
+      assert.equal(origLog.payload.spanId, spanId);
+      assert.equal(origLog.payload.requestId, "req-ledger-audit-fail-1");
+      assert.equal(origLog.payload["logging.googleapis.com/trace"], `projects/little-heroes-test/traces/${traceId}`);
+
+      const errLog = logs.find((l) => l.payload?.event === "security_audit_write_failed");
+      assert.ok(errLog, "Firestore failure must emit event security_audit_write_failed");
+      assert.equal(errLog.level, "ERROR");
+      assert.equal(errLog.payload.severity, "ERROR");
+      assert.equal(errLog.payload.category, "security");
+      assert.equal(errLog.payload.details.originalEvent, "pin_verify");
+      assert.match(errLog.payload.error, /Simulated Firestore write outage/);
+      assert.equal(errLog.payload.traceId, traceId);
+      assert.equal(errLog.payload.spanId, spanId);
+      assert.equal(errLog.payload.requestId, "req-ledger-audit-fail-1");
+      assert.equal(errLog.payload["logging.googleapis.com/trace"], `projects/little-heroes-test/traces/${traceId}`);
+    } finally {
+      if (prevProj === undefined) delete process.env.GOOGLE_CLOUD_PROJECT;
+      else process.env.GOOGLE_CLOUD_PROJECT = prevProj;
+    }
+  });
+
+  it("logs household_join_invite_rejected with safe reasons on all bad invite paths without leaking tokens", async () => {
+    const prevRequire = process.env.LEDGER_REQUIRE_INVITES;
+    process.env.LEDGER_REQUIRE_INVITES = "1";
+    const hashTok = (t) => crypto.createHash("sha256").update(t, "utf8").digest("hex");
+    const USED_TOKEN = "SECRET-USED-TOKEN-111111";
+    const REVOKED_TOKEN = "SECRET-REVOKED-TOKEN-222222";
+    const EXPIRED_TOKEN = "SECRET-EXPIRED-TOKEN-333333";
+    const UNKNOWN_TOKEN = "SECRET-UNKNOWN-TOKEN-444444";
+
+    try {
+      const db = createMockDb();
+      await seedHousehold(db);
+      await db.doc(`households/${CODE}/private/invites`).set({
+        tokens: {
+          tok_used: {
+            tokenHash: hashTok(USED_TOKEN),
+            expiresAt: Timestamp.fromMillis(NOW + 60_000),
+            usedAt: Timestamp.fromMillis(NOW - 10_000)
+          },
+          tok_revoked: {
+            tokenHash: hashTok(REVOKED_TOKEN),
+            expiresAt: Timestamp.fromMillis(NOW + 60_000),
+            revokedAt: Timestamp.fromMillis(NOW - 5_000)
+          },
+          tok_expired: {
+            tokenHash: hashTok(EXPIRED_TOKEN),
+            expiresAt: Timestamp.fromMillis(NOW - 1_000)
+          }
+        }
+      });
+
+      const cases = [
+        { token: "", expectedReason: "missing_token" },
+        { token: UNKNOWN_TOKEN, expectedReason: "unmatched_token" },
+        { token: USED_TOKEN, expectedReason: "used_token" },
+        { token: REVOKED_TOKEN, expectedReason: "revoked_token" },
+        { token: EXPIRED_TOKEN, expectedReason: "expired_token" }
+      ];
+
+      for (const { token, expectedReason } of cases) {
+        const anonDevice = { uid: `uid_anon_tablet_${expectedReason}`, signInProvider: "anonymous" };
+        let thrown = null;
+        const logs = await captureLogs(async () => {
+          try {
+            await dispatchLedgerAction(
+              db,
+              anonDevice,
+              { action: "joinHousehold", code: CODE, args: { deviceId: "tablet_1", inviteToken: token } },
+              { nowMs: NOW }
+            );
+          } catch (err) {
+            thrown = err;
+          }
+        });
+        assert.ok(thrown, `${expectedReason} must reject`);
+        assert.equal(thrown.code, "permission-denied");
+        assert.equal(isSecurityAudited(thrown), true, `${expectedReason} error must be marked audited`);
+        const inviteLogs = logs.filter((l) => l.payload?.event === "household_join_invite_rejected");
+        assert.equal(inviteLogs.length, 1, `must emit exactly one household_join_invite_rejected for ${expectedReason}`);
+        assert.equal(inviteLogs[0].level, "WARNING");
+        assert.equal(inviteLogs[0].payload.outcome, "denied");
+        assert.equal(inviteLogs[0].payload.details.action, "joinHousehold");
+        assert.equal(inviteLogs[0].payload.details.reason, expectedReason);
+        assert.equal(logs.filter((l) => l.payload?.event === "auth_denied").length, 0, "must not double-log auth_denied");
+        const serialized = JSON.stringify(logs);
+        for (const secretTok of [USED_TOKEN, REVOKED_TOKEN, EXPIRED_TOKEN, UNKNOWN_TOKEN]) {
+          assert.ok(!serialized.includes(secretTok), "invite rejection log must never leak raw invite token");
+        }
+      }
+    } finally {
+      if (prevRequire === undefined) delete process.env.LEDGER_REQUIRE_INVITES;
+      else process.env.LEDGER_REQUIRE_INVITES = prevRequire;
+    }
   });
 
   it("rejects createHousehold for anonymous, custom, and missing sign-in providers without writing to Firestore", async () => {

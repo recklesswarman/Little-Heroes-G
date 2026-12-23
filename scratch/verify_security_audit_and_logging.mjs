@@ -9,8 +9,10 @@
  *  - cloudflare-worker/worker.js (403 disallowed-origin blocks and 429 RATE_LIMITER rejections)
  */
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { logSecurityEvent, createRateLimitHandler, hashIp, sanitizeDetails, resetSecurityLogThrottleForTest } from '../server/securityLogger.js';
+import { parseTraceContext, runWithTraceContext } from '../server/traceContext.js';
 import { createMealsHandlers } from '../server/mealsService.js';
 import { isRateLimited, handleChatRequest, handleGeminiLiveUpgrade } from '../server/geminiService.js';
 import { verifyParentAuthorization, createNetGuardService } from '../server/netGuardService.js';
@@ -263,9 +265,10 @@ await check('geminiService handleGeminiLiveUpgrade logs structured 429 on rate-l
   assert.ok(upgradeRejectLog.traceId && upgradeRejectLog.requestId, 'ws_upgrade_rejected must include traceId and requestId');
 });
 
-await check('server.js wires createRateLimitHandler into staticRequestLimiter, rexLimiter, and voiceLimiter', async () => {
+await check('server.js wires createRateLimitHandler into staticRequestLimiter, streamTelemetryLimiter, rexLimiter, and voiceLimiter', async () => {
   const serverSrc = readFileSync(new URL('../server.js', import.meta.url), 'utf8');
   assert.match(serverSrc, /createRateLimitHandler\('staticRequestLimiter'/);
+  assert.match(serverSrc, /createRateLimitHandler\('streamTelemetryLimiter'/);
   assert.match(serverSrc, /createRateLimitHandler\('rexLimiter'/);
   assert.match(serverSrc, /createRateLimitHandler\('voiceLimiter'/);
 
@@ -288,6 +291,24 @@ await check('server.js wires createRateLimitHandler into staticRequestLimiter, r
   assert.equal(parsed.statusCode, 429);
   assert.equal(parsed.reason, 'rexLimiter');
   assert.deepEqual(parsed.details, { limiter: 'rexLimiter' });
+
+  resetSecurityLogThrottleForTest();
+  const streamEmitted = [];
+  const streamHandler = createRateLimitHandler('streamTelemetryLimiter', { writer: (line) => streamEmitted.push(line) });
+  const streamRes = makeMockRes();
+  streamHandler(
+    { method: 'POST', originalUrl: '/api/telemetry/streams', headers: { 'x-forwarded-for': '198.51.100.44' } },
+    streamRes,
+    () => {},
+    { statusCode: 429, message: 'Too many requests' }
+  );
+  assert.equal(streamRes.statusCode, 429);
+  assert.equal(streamEmitted.length, 1);
+  const parsedStream = JSON.parse(streamEmitted[0]);
+  assert.equal(parsedStream.event, 'rate_limit_exceeded');
+  assert.equal(parsedStream.route, '/api/telemetry/streams');
+  assert.equal(parsedStream.reason, 'streamTelemetryLimiter');
+  assert.deepEqual(parsedStream.details, { limiter: 'streamTelemetryLimiter' });
 });
 
 await check('a flood of rejected requests logs once per caller per window, and IPs hash by network', async () => {
@@ -611,22 +632,364 @@ await check('corsPolicy, rexAgyRelay, calendarService, fridgeService, localAiSer
   assert.ok(!logs.join('\n').includes(IP), 'no raw IP may appear in any Express security log');
 });
 
-await check('scripts/ledger/monitoring/security-alert-policy.json validates cleanly and covers critical security alerts', async () => {
-  const raw = readFileSync('scripts/ledger/monitoring/security-alert-policy.json', 'utf8');
-  const policy = JSON.parse(raw);
-  assert.ok(policy.displayName && typeof policy.displayName === 'string');
-  assert.equal(policy.enabled, true);
-  assert.equal(policy.combiner, 'OR');
-  assert.equal(policy.documentation?.mimeType, 'text/markdown');
-  assert.ok(policy.documentation?.content?.includes('Operator Triage'), 'policy must include operator triage runbook');
-  assert.ok(Array.isArray(policy.conditions) && policy.conditions.length >= 1);
-  const filter = policy.conditions[0]?.conditionMatchedLog?.filter || '';
-  assert.ok(filter.includes('passkey_clone_detected'), 'filter must cover passkey_clone_detected');
-  assert.ok(filter.includes('security_audit_write_failed'), 'filter must cover security_audit_write_failed');
-  assert.ok(filter.includes('just_locked'), 'filter must cover PIN/passkey lockouts');
-  assert.ok(filter.includes('category="security"'), 'filter must scope to category="security"');
-  assert.ok(policy.alertStrategy?.notificationRateLimit?.period, 'policy must set notificationRateLimit');
-  assert.ok(policy.alertStrategy?.autoClose, 'policy must set autoClose');
+function evaluateCloudLoggingFilter(filterExpr, logEntry) {
+  const tokens = [];
+  let i = 0;
+  while (i < filterExpr.length) {
+    if (/\s/.test(filterExpr[i])) {
+      i++;
+      continue;
+    }
+    if (filterExpr[i] === '(' || filterExpr[i] === ')') {
+      tokens.push({ type: filterExpr[i] });
+      i++;
+      continue;
+    }
+    if (filterExpr.slice(i, i + 3) === 'AND' && (i + 3 === filterExpr.length || /[\s(]/.test(filterExpr[i + 3]))) {
+      tokens.push({ type: 'AND' });
+      i += 3;
+      continue;
+    }
+    if (filterExpr.slice(i, i + 2) === 'OR' && (i + 2 === filterExpr.length || /[\s(]/.test(filterExpr[i + 2]))) {
+      tokens.push({ type: 'OR' });
+      i += 2;
+      continue;
+    }
+    const cmpMatch = filterExpr.slice(i).match(/^([A-Za-z0-9_./-]+)="([^"]*)"/);
+    if (cmpMatch) {
+      tokens.push({ type: 'CMP', field: cmpMatch[1], value: cmpMatch[2] });
+      i += cmpMatch[0].length;
+      continue;
+    }
+    throw new Error(`Unsupported Cloud Logging filter syntax near: ${filterExpr.slice(i, i + 40)}`);
+  }
+
+  let pos = 0;
+  const resolveField = (field) => {
+    if (field === 'severity') {
+      return logEntry.severity ?? logEntry.jsonPayload?.severity;
+    }
+    if (field.startsWith('jsonPayload.')) {
+      const pathParts = field.slice('jsonPayload.'.length).split('.');
+      let cur = logEntry.jsonPayload ?? logEntry;
+      for (const part of pathParts) {
+        if (cur === null || cur === undefined || typeof cur !== 'object') return undefined;
+        cur = cur[part];
+      }
+      return cur;
+    }
+    return logEntry[field];
+  };
+
+  function parseOr() {
+    let left = parseAnd();
+    while (pos < tokens.length && tokens[pos].type === 'OR') {
+      pos++;
+      const right = parseAnd();
+      left = left || right;
+    }
+    return left;
+  }
+
+  function parseAnd() {
+    let left = parsePrimary();
+    while (pos < tokens.length && tokens[pos].type === 'AND') {
+      pos++;
+      const right = parsePrimary();
+      left = left && right;
+    }
+    return left;
+  }
+
+  function parsePrimary() {
+    const tok = tokens[pos];
+    if (!tok) throw new Error('Unexpected end of Cloud Logging filter');
+    if (tok.type === '(') {
+      pos++;
+      const val = parseOr();
+      if (!tokens[pos] || tokens[pos].type !== ')') {
+        throw new Error('Unclosed parenthesis in Cloud Logging filter');
+      }
+      pos++;
+      return val;
+    }
+    if (tok.type === 'CMP') {
+      pos++;
+      return resolveField(tok.field) === tok.value;
+    }
+    throw new Error(`Unexpected token in Cloud Logging filter: ${JSON.stringify(tok)}`);
+  }
+
+  const result = parseOr();
+  if (pos !== tokens.length) {
+    throw new Error(`Trailing tokens in Cloud Logging filter: ${JSON.stringify(tokens.slice(pos))}`);
+  }
+  return Boolean(result);
+}
+
+await check('Express securityLogger attaches active W3C traceId, spanId, requestId, and logging.googleapis.com/trace', async () => {
+  const traceId = '4bf92f3577b34da6a3ce929d0e0e4736';
+  const spanId = '00f067aa0ba902b7';
+  const ctx = parseTraceContext(
+    {
+      traceparent: `00-${traceId}-${spanId}-01`,
+      'x-request-id': 'req-express-sec-1'
+    },
+    { GOOGLE_CLOUD_PROJECT: 'little-heroes-test' }
+  );
+  const emitted = [];
+  runWithTraceContext(ctx, () => {
+    logSecurityEvent(
+      {
+        service: 'little-heroes-server',
+        event: 'pi_relay_auth_rejected',
+        severity: 'WARNING',
+        route: '/api/local/tts',
+        method: 'POST',
+        statusCode: 401,
+        ip: '203.0.113.10',
+        reason: 'missing_token'
+      },
+      { writer: (line) => emitted.push(line) }
+    );
+  });
+  assert.equal(emitted.length, 1);
+  const parsed = JSON.parse(emitted[0]);
+  assert.equal(parsed.category, 'security');
+  assert.equal(parsed.event, 'pi_relay_auth_rejected');
+  assert.equal(parsed.traceId, traceId);
+  assert.equal(parsed.spanId, spanId);
+  assert.equal(parsed.requestId, 'req-express-sec-1');
+  assert.equal(parsed['logging.googleapis.com/trace'], `projects/little-heroes-test/traces/${traceId}`);
+});
+
+await check('alert policies and spike metric evaluate cleanly against actual emitted JSON payloads from each logger', async () => {
+  const immediatePolicy = JSON.parse(readFileSync('scripts/ledger/monitoring/security-alert-policy.json', 'utf8'));
+  const spikeMetric = JSON.parse(readFileSync('scripts/ledger/monitoring/security-rejection-spike-metric.json', 'utf8'));
+  const spikePolicy = JSON.parse(readFileSync('scripts/ledger/monitoring/security-rejection-spike-alert-policy.json', 'utf8'));
+
+  // Validate immediate policy structure
+  assert.ok(immediatePolicy.displayName && typeof immediatePolicy.displayName === 'string');
+  assert.equal(immediatePolicy.enabled, true);
+  assert.equal(immediatePolicy.combiner, 'OR');
+  assert.equal(immediatePolicy.documentation?.mimeType, 'text/markdown');
+  assert.ok(immediatePolicy.documentation?.content?.includes('Operator Triage'), 'immediate policy must include operator triage runbook');
+  assert.ok(Array.isArray(immediatePolicy.conditions) && immediatePolicy.conditions.length >= 1);
+  const immediateFilter = immediatePolicy.conditions[0]?.conditionMatchedLog?.filter || '';
+  assert.ok(immediatePolicy.alertStrategy?.notificationRateLimit?.period, 'immediate policy must set notificationRateLimit');
+  assert.ok(immediatePolicy.alertStrategy?.autoClose, 'immediate policy must set autoClose');
+
+  // Validate companion spike log-based metric & threshold alert policy structure
+  assert.equal(spikeMetric.name, 'little_heroes_security_rejection_spikes');
+  assert.equal(spikeMetric.metricDescriptor?.metricKind, 'DELTA');
+  assert.equal(spikeMetric.metricDescriptor?.valueType, 'INT64');
+  assert.ok(spikeMetric.labelExtractors?.service && spikeMetric.labelExtractors?.event, 'spike metric must extract service and event labels');
+  const spikeFilter = spikeMetric.filter || '';
+  assert.equal(spikePolicy.enabled, true);
+  assert.equal(spikePolicy.documentation?.mimeType, 'text/markdown');
+  assert.ok(spikePolicy.documentation?.content?.includes('Operator Triage'), 'spike policy must include operator triage runbook');
+  const thresholdCond = spikePolicy.conditions?.[0]?.conditionThreshold;
+  assert.ok(thresholdCond, 'spike policy must use conditionThreshold');
+  assert.equal(
+    thresholdCond.filter,
+    `metric.type="logging.googleapis.com/user/${spikeMetric.name}"`,
+    'spike alert policy must reference the companion log-based metric'
+  );
+  assert.ok(Number(thresholdCond.thresholdValue) > 1, 'spike alert threshold must be > 1 so single rejections do not page');
+
+  const toCloudLog = (payload, severityOverride) => ({
+    severity: severityOverride || payload.severity,
+    jsonPayload: payload
+  });
+
+  // 1. Express actual emitted payloads
+  const expressEmitted = [];
+  const expressCtx = parseTraceContext(
+    { traceparent: '00-11111111111111111111111111111111-2222222222222222-01', 'x-request-id': 'req-exp-1' },
+    { GOOGLE_CLOUD_PROJECT: 'little-heroes-test' }
+  );
+  runWithTraceContext(expressCtx, () => {
+    logSecurityEvent(
+      {
+        service: 'little-heroes-server',
+        event: 'pi_relay_auth_rejected',
+        severity: 'WARNING',
+        route: '/api/local/tts',
+        statusCode: 401,
+        ip: '203.0.113.20',
+        reason: 'missing_token'
+      },
+      { writer: (line) => expressEmitted.push(JSON.parse(line)) }
+    );
+    resetSecurityLogThrottleForTest();
+    const limiter = createRateLimitHandler('streamTelemetryLimiter', {
+      writer: (line) => expressEmitted.push(JSON.parse(line))
+    });
+    limiter(
+      { method: 'POST', originalUrl: '/api/telemetry/streams', ip: '203.0.113.21', headers: {} },
+      makeMockRes(),
+      () => {},
+      { statusCode: 429 }
+    );
+  });
+  const [piRelayLog, rateLimitLog] = expressEmitted;
+  assert.equal(evaluateCloudLoggingFilter(immediateFilter, toCloudLog(piRelayLog)), true, 'pi_relay_auth_rejected must match immediate policy');
+  assert.equal(evaluateCloudLoggingFilter(spikeFilter, toCloudLog(piRelayLog)), false, 'pi_relay_auth_rejected must not match spike metric');
+  assert.equal(evaluateCloudLoggingFilter(spikeFilter, toCloudLog(rateLimitLog)), true, 'rate_limit_exceeded must match spike metric');
+  assert.equal(evaluateCloudLoggingFilter(immediateFilter, toCloudLog(rateLimitLog)), false, 'single rate_limit_exceeded must not page immediate policy');
+  assert.equal(rateLimitLog.traceId, '11111111111111111111111111111111');
+  assert.equal(rateLimitLog.spanId, '2222222222222222');
+  assert.equal(rateLimitLog.requestId, 'req-exp-1');
+  assert.equal(rateLimitLog['logging.googleapis.com/trace'], 'projects/little-heroes-test/traces/11111111111111111111111111111111');
+
+  // 2. AGY auth_* rejection payloads (validated against little-heroes-agy-service/auth.py)
+  const agyAuthSrc = readFileSync('little-heroes-agy-service/auth.py', 'utf8');
+  for (const agyEvent of [
+    'auth_missing_header',
+    'auth_invalid_header',
+    'auth_token_verification_failed',
+    'auth_invalid_token_subject'
+  ]) {
+    assert.ok(agyAuthSrc.includes(`event="${agyEvent}"`), `AGY auth.py must emit ${agyEvent}`);
+    const agyEntry = {
+      severity: 'WARNING',
+      jsonPayload: {
+        category: 'security',
+        service: 'little-heroes-rex-agy',
+        event: agyEvent,
+        outcome: 'denied',
+        status: 401,
+        traceId: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+        spanId: 'bbbbbbbbbbbbbbbb',
+        requestId: 'req-agy-1',
+        'logging.googleapis.com/trace': 'projects/little-heroes-test/traces/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+      }
+    };
+    assert.equal(evaluateCloudLoggingFilter(immediateFilter, agyEntry), true, `AGY ${agyEvent} must match immediate alert policy`);
+  }
+
+  // 3. Cloud Functions (functions/lib/logging.js) & Ledger Functions (functions-ledger/lib/securityAudit.js)
+  if (existsSync('functions/lib/logging.js') && existsSync('functions/node_modules/firebase-functions/package.json')) {
+    const fnReq = createRequire(new URL('../functions/package.json', import.meta.url));
+    const fnLoggerMod = fnReq('firebase-functions/logger');
+    const fnLogging = fnReq('./lib/logging.js');
+    const captured = [];
+    const origWarn = fnLoggerMod.warn;
+    const origError = fnLoggerMod.error;
+    const origInfo = fnLoggerMod.info;
+    fnLoggerMod.warn = (msg, payload) => captured.push({ severity: 'WARNING', msg, jsonPayload: payload });
+    fnLoggerMod.error = (msg, payload) => captured.push({ severity: 'ERROR', msg, jsonPayload: payload });
+    fnLoggerMod.info = (msg, payload) => captured.push({ severity: 'INFO', msg, jsonPayload: payload });
+    const prevProj = process.env.GOOGLE_CLOUD_PROJECT;
+    process.env.GOOGLE_CLOUD_PROJECT = 'little-heroes-test';
+    try {
+      const fnCtx = fnLogging.parseTraceContext({
+        traceparent: '00-33333333333333333333333333333333-4444444444444444-01',
+        'x-request-id': 'req-fn-1'
+      });
+      fnLogging.runWithTraceContext(fnCtx, () => {
+        fnLogging.logSecurityEvent({ event: 'rate_limited', reason: 'cooldown', functionName: 'getParentInsights' });
+        fnLogging.logSecurityEvent({ event: 'auth_denied', reason: 'missing_auth', functionName: 'chatWithPet' });
+      });
+    } finally {
+      fnLoggerMod.warn = origWarn;
+      fnLoggerMod.error = origError;
+      fnLoggerMod.info = origInfo;
+      if (prevProj === undefined) delete process.env.GOOGLE_CLOUD_PROJECT;
+      else process.env.GOOGLE_CLOUD_PROJECT = prevProj;
+    }
+    const [fnRateLimited, fnAuthDenied] = captured;
+    assert.equal(fnRateLimited.jsonPayload.traceId, '33333333333333333333333333333333');
+    assert.equal(fnRateLimited.jsonPayload.spanId, '4444444444444444');
+    assert.equal(fnRateLimited.jsonPayload.requestId, 'req-fn-1');
+    assert.equal(fnRateLimited.jsonPayload['logging.googleapis.com/trace'], 'projects/little-heroes-test/traces/33333333333333333333333333333333');
+    assert.equal(evaluateCloudLoggingFilter(spikeFilter, fnRateLimited), true, 'functions rate_limited must match spike metric');
+    assert.equal(evaluateCloudLoggingFilter(immediateFilter, fnRateLimited), false, 'functions single rate_limited must not match immediate policy');
+    assert.equal(evaluateCloudLoggingFilter(immediateFilter, fnAuthDenied), true, 'functions auth_denied must match immediate policy');
+  } else {
+    const fnLoggingSrc = readFileSync('functions/src/logging.ts', 'utf8');
+    assert.match(fnLoggingSrc, /getActiveTraceContext\(\)/, 'functions/src/logging.ts must attach active trace context');
+  }
+
+  if (existsSync('functions-ledger/lib/securityAudit.js') && existsSync('functions-ledger/node_modules/firebase-functions/package.json')) {
+    const ledgerReq = createRequire(new URL('../functions-ledger/package.json', import.meta.url));
+    const ledgerLoggerMod = ledgerReq('firebase-functions/logger');
+    const ledgerLogging = ledgerReq('./lib/logging.js');
+    const securityAudit = ledgerReq('./lib/securityAudit.js');
+    const captured = [];
+    const origWarn = ledgerLoggerMod.warn;
+    const origError = ledgerLoggerMod.error;
+    const origInfo = ledgerLoggerMod.info;
+    ledgerLoggerMod.warn = (msg, payload) => captured.push({ severity: 'WARNING', msg, jsonPayload: payload });
+    ledgerLoggerMod.error = (msg, payload) => captured.push({ severity: 'ERROR', msg, jsonPayload: payload });
+    ledgerLoggerMod.info = (msg, payload) => captured.push({ severity: 'INFO', msg, jsonPayload: payload });
+    const prevProj = process.env.GOOGLE_CLOUD_PROJECT;
+    process.env.GOOGLE_CLOUD_PROJECT = 'little-heroes-test';
+    try {
+      const ledgerCtx = ledgerLogging.parseLedgerTraceContext({
+        traceparent: '00-55555555555555555555555555555555-6666666666666666-01',
+        'x-request-id': 'req-ledger-1'
+      });
+      const failingDb = {
+        collection() {
+          return {
+            doc() {
+              return {
+                collection() {
+                  return {
+                    async add() { throw new Error('Simulated Firestore write outage'); }
+                  };
+                }
+              };
+            }
+          };
+        }
+      };
+      await ledgerLogging.runWithLedgerTraceContext(ledgerCtx, async () => {
+        await securityAudit.recordSecurityEvent(failingDb, 'FAM-1234', { uid: 'u1', signInProvider: 'google.com' }, {
+          event: 'pin_verify',
+          outcome: 'ok'
+        });
+        securityAudit.logSecurityEvent('FAM-1234', { uid: 'u2', signInProvider: 'anonymous' }, {
+          event: 'household_join_invite_rejected',
+          outcome: 'denied',
+          severity: 'WARNING',
+          details: { action: 'joinHousehold', reason: 'expired_token' }
+        });
+      });
+    } finally {
+      ledgerLoggerMod.warn = origWarn;
+      ledgerLoggerMod.error = origError;
+      ledgerLoggerMod.info = origInfo;
+      if (prevProj === undefined) delete process.env.GOOGLE_CLOUD_PROJECT;
+      else process.env.GOOGLE_CLOUD_PROJECT = prevProj;
+    }
+    const writeFailedLog = captured.find((l) => l.jsonPayload?.event === 'security_audit_write_failed');
+    assert.ok(writeFailedLog, 'simulated Firestore failure must emit jsonPayload.event="security_audit_write_failed"');
+    assert.equal(writeFailedLog.severity, 'ERROR');
+    assert.equal(writeFailedLog.jsonPayload.severity, 'ERROR');
+    assert.equal(writeFailedLog.jsonPayload.details?.originalEvent, 'pin_verify');
+    assert.match(String(writeFailedLog.jsonPayload.error || ''), /Simulated Firestore write outage/);
+    assert.equal(writeFailedLog.jsonPayload.traceId, '55555555555555555555555555555555');
+    assert.equal(writeFailedLog.jsonPayload.spanId, '6666666666666666');
+    assert.equal(writeFailedLog.jsonPayload.requestId, 'req-ledger-1');
+    assert.equal(writeFailedLog.jsonPayload['logging.googleapis.com/trace'], 'projects/little-heroes-test/traces/55555555555555555555555555555555');
+    assert.equal(evaluateCloudLoggingFilter(immediateFilter, writeFailedLog), true, 'actual security_audit_write_failed payload must match immediate alert policy');
+
+    const inviteRejectedLog = captured.find((l) => l.jsonPayload?.event === 'household_join_invite_rejected');
+    assert.ok(inviteRejectedLog, 'ledger logSecurityEvent must emit household_join_invite_rejected');
+    assert.equal(inviteRejectedLog.jsonPayload.traceId, '55555555555555555555555555555555');
+    assert.equal(inviteRejectedLog.jsonPayload.spanId, '6666666666666666');
+    assert.equal(inviteRejectedLog.jsonPayload.requestId, 'req-ledger-1');
+    assert.equal(evaluateCloudLoggingFilter(spikeFilter, inviteRejectedLog), true, 'household_join_invite_rejected must match spike metric');
+    assert.equal(evaluateCloudLoggingFilter(immediateFilter, inviteRejectedLog), false, 'single household_join_invite_rejected must not match immediate policy');
+  } else {
+    const auditSrc = readFileSync('functions-ledger/src/securityAudit.ts', 'utf8');
+    const authSrc = readFileSync('functions-ledger/src/auth.ts', 'utf8');
+    assert.match(auditSrc, /getActiveLedgerTraceContext\(\)/, 'securityAudit.ts must attach active ledger trace context');
+    assert.match(auditSrc, /event:\s*"security_audit_write_failed"/, 'securityAudit.ts must emit event security_audit_write_failed');
+    assert.match(authSrc, /event:\s*"household_join_invite_rejected"/, 'auth.ts must emit household_join_invite_rejected');
+  }
 });
 
 if (failed > 0) {

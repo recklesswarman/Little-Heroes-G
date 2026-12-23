@@ -4,7 +4,7 @@
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
     "build": "tsc",
-    "test:unit": "node --test test/updateCompanionSettings.test.mjs test/getParentInsights.test.mjs test/petCompanion.test.mjs test/verifyChoreSubmission.test.mjs test/securityLogging.test.mjs test/voiceApiRateLimit.test.mjs && node ../scratch/verify_subagents_auth_cooldown.mjs",
+    "test:unit": "node --test test/updateCompanionSettings.test.mjs test/getParentInsights.test.mjs test/petCompanion.test.mjs test/verifyChoreSubmission.test.mjs test/securityLogging.test.mjs test/voiceApiRateLimit.test.mjs test/callableLifecycleLogging.test.mjs test/telemetryCorrelation.test.mjs && node ../scratch/verify_subagents_auth_cooldown.mjs",
     "test": "npm run build && npm run test:unit",
     "build:watch": "tsc --watch",
     "serve": "npm run build && firebase emulators:start --only functions",

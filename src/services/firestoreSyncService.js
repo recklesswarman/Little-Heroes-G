@@ -558,7 +558,7 @@ class FirestoreSyncService {
     try {
       const state = store.getState();
       if (state && state.household) {
-        state.household.lastSync = "Live Read-Only (Write Quota Paused)";
+        state.household.lastSync = "Sync Paused (Saved on Device)";
         store.notify();
       }
     } catch (err) {
@@ -1787,6 +1787,7 @@ class FirestoreSyncService {
       this._scheduleRetry();
       store.notify();
       console.error('[sync] push failed', error?.code, error?.message);
+      reportError(error, { service: 'firestoreSyncService', op: 'pushStateToCloud', severity: 'error', code: error?.code });
     } finally {
       this.isPushing = false;
       this.pushInFlight = false;
@@ -1973,7 +1974,7 @@ class FirestoreSyncService {
         this.stopSync();
         this.startSync(code);
       }
-      const nextLastSync = "Live Read-Only (Write Quota Paused)";
+      const nextLastSync = "Sync Paused (Saved on Device)";
       if (state.household && (!isResume || state.household.lastSync !== nextLastSync)) {
         state.household.lastSync = nextLastSync;
         store.notify();
@@ -2042,6 +2043,8 @@ class FirestoreSyncService {
           !prevLastSync ||
           prevLastSync === 'Not connected' ||
           prevLastSync === 'Local Mode Active' ||
+          prevLastSync === 'Sync Paused (Saved on Device)' ||
+          // Label persisted by builds before the rename; still needs replacing.
           prevLastSync === 'Live Read-Only (Write Quota Paused)';
 
         if (state.household && needsLastSyncUpdate) {
@@ -2406,6 +2409,8 @@ class FirestoreSyncService {
                 }
               }).catch((err) => {
                 console.warn('[sync] list write failed', err?.code || err?.message);
+                const safeDomain = /^[A-Za-z0-9_-]{1,48}$/.test(String(domain || '')) ? domain : 'unknown';
+                reportError(err, { service: 'firestoreSyncService', op: `pushDomains.${safeDomain}`, severity: 'error', code: err?.code });
               });
             }
           });

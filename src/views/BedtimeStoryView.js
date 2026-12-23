@@ -86,6 +86,8 @@ function renderStoryBlocks(act) {
 let activeViewMode = 'sanctuary'; // 'sanctuary' | 'story' | 'bookshelf'
 let isGeneratingScene = false;
 let storyError = null;
+let sceneBError = null;
+let sceneBLoading = false;
 let storyRequestGeneration = 0;
 let readingSavedStory = null;
 let currentSavedActIndex = 0;
@@ -93,13 +95,116 @@ let autoAdvanceSeconds = 3;
 let autoAdvanceActive = false;
 let activeBookshelfFilter = 'all'; // 'all' | 'favorites'
 const deselectedAdventureChips = new Set();
+// Per-hero continuity selections so siblings never leak friends or sequels into each other.
+const selectedReturningFriendsByHero = new Map();
+const sequelContinuationByHero = new Map();
+
+function getHeroFriendSelectionSet(heroId) {
+  const key = heroId || 'hero_1';
+  let set = selectedReturningFriendsByHero.get(key);
+  if (!set) {
+    set = new Set();
+    selectedReturningFriendsByHero.set(key, set);
+  }
+  return set;
+}
+
+function getHeroReturningFriends(heroId) {
+  const memory = typeof store.getStoryMemory === 'function' ? store.getStoryMemory(heroId) : null;
+  return Array.isArray(memory?.recurringCharacters) ? memory.recurringCharacters : [];
+}
+
+function getSelectedReturningFriends(heroId) {
+  const available = getHeroReturningFriends(heroId);
+  if (!available.length) return [];
+  const chosen = getHeroFriendSelectionSet(heroId);
+  const picked = [];
+  for (const friend of available) {
+    const key = String(friend?.name || '').trim().toLowerCase();
+    if (!key || !chosen.has(key)) continue;
+    picked.push({ name: friend.name, role: friend.role || '', trait: friend.trait || '' });
+    if (picked.length >= 2) break;
+  }
+  return picked;
+}
+
+function getActiveSequelForHero(heroId) {
+  if (!heroId) return null;
+  return sequelContinuationByHero.get(heroId) || null;
+}
+
+function extractPriorStoryFriends(story, heroId) {
+  const available = getHeroReturningFriends(heroId);
+  if (!available.length || !story) return [];
+  const availableByKey = new Map(available.map(f => [String(f.name || '').trim().toLowerCase(), f]));
+  const candidateNames = [];
+  const pushName = (n) => {
+    const clean = String(n || '').trim().toLowerCase();
+    if (clean && availableByKey.has(clean) && !candidateNames.includes(clean)) {
+      candidateNames.push(clean);
+    }
+  };
+  if (Array.isArray(story.storyBible?.characters)) {
+    for (const c of story.storyBible.characters) {
+      if (c?.role === 'hero' || c?.role === 'companion') continue;
+      pushName(c?.name);
+    }
+  }
+  if (Array.isArray(story.selectedFriends)) {
+    for (const f of story.selectedFriends) pushName(typeof f === 'string' ? f : f?.name);
+  }
+  const memory = typeof store.getStoryMemory === 'function' ? store.getStoryMemory(heroId) : null;
+  const ledgerEntry = (memory?.ledger || []).find(e => e?.id === story.id);
+  if (Array.isArray(ledgerEntry?.characters)) {
+    for (const name of ledgerEntry.characters) pushName(name);
+  }
+  return candidateNames.slice(0, 2);
+}
+
+function continueFromSavedStory(story, heroId) {
+  if (!story || !heroId) return;
+  stopCompanionAudio();
+  stopStoryAudio();
+  const chapters = savedStoryChapters(story);
+  const firstAct = chapters[0] || {};
+  const summarySource = String(firstAct.summary || firstAct.text || firstAct.chapterText || '').replace(/\s+/g, ' ').trim();
+  const matchedRealm = BEDTIME_REALMS.find(r => r.id === story.realmId);
+  const realmId = matchedRealm ? matchedRealm.id : (story.realmId || '');
+  const realmName = story.realmName || matchedRealm?.name || '';
+  sequelContinuationByHero.set(heroId, {
+    storyId: story.id || '',
+    title: story.title || 'Previous Story',
+    realmId,
+    realmName,
+    summary: summarySource.slice(0, 180)
+  });
+  if (matchedRealm) {
+    store.updateBedtimeSanctuaryState({ selectedRealmId: matchedRealm.id });
+  }
+  const priorFriendKeys = extractPriorStoryFriends(story, heroId);
+  if (priorFriendKeys.length) {
+    selectedReturningFriendsByHero.set(heroId, new Set(priorFriendKeys));
+  }
+  readingSavedStory = null;
+  activeViewMode = 'sanctuary';
+  store.notify();
+}
 
 function resetBedtimeViewState() {
   storyRequestGeneration++;
   isGeneratingScene = false;
   storyError = null;
+  sceneBError = null;
+  sceneBLoading = false;
   autoAdvanceActive = false;
   readingSavedStory = null;
+}
+
+function exitStoryStage() {
+  stopCompanionAudio();
+  stopStoryAudio();
+  bedtimeStoryService.cancelAutoAdvance();
+  resetBedtimeViewState();
 }
 
 if (typeof store.onHeroSwitch === 'function') {
@@ -341,7 +446,7 @@ export function renderBedtimeStoryView() {
             <span class="text-[#ffb961]">✨</span>
             <span>Hero Bedtime Routine • Bedtime Stories</span>
           </span>
-          <button id="footer-goto-map-btn" class="text-[#00d2d3] hover:underline flex items-center gap-1 text-[11px] font-black cursor-pointer active:scale-95 transition-all min-h-[44px] px-2">
+          <button id="footer-goto-map-btn" class="touch-target-min py-1 text-[#00d2d3] hover:underline flex items-center gap-1 text-[11px] font-black cursor-pointer active:scale-95 transition-all min-h-[44px] px-2">
             <span>World Map</span>
             ${renderIcon('arrow_forward', { className: 'text-sm' })}
           </button>
@@ -371,6 +476,21 @@ function renderSanctuaryHub(library, sanctuary, hero, pet, availableMorals) {
       ? todaySnapshot.getCompletionsToday('bedtime_brush').length > 0
       : store.getTaskCompletionsToday('bedtime_brush', hero.id).length > 0) ||
     hero.taskForest?.some(t => (t.id === 'teeth' || t.id === 'bedtime_brush' || t.id === 'brush_teeth_pm') && t.completed)
+  );
+  const sleepAliases = typeof store.getTaskAliasGroup === 'function'
+    ? store.getTaskAliasGroup('sleep_on_time')
+    : ['sleep_on_time', 'night_bedtime', 'wp_bedtime', 'bedtime_story', 'sleep'];
+  const isSelectedHero = !hero?.id || hero.id === store.state?.selectedHero?.id;
+  const isStoryDone = Boolean(
+    (todaySnapshot && typeof todaySnapshot.getCompletionsToday === 'function'
+      ? todaySnapshot.getCompletionsToday('bedtime_story').length > 0
+      : (typeof store.getTaskCompletionsToday === 'function'
+        ? store.getTaskCompletionsToday('bedtime_story', hero?.id).length > 0
+        : false)) ||
+    hero?.habitIslands?.some(h => sleepAliases.includes(h.id) && h.completed) ||
+    (isSelectedHero && store.state?.habitIslands?.some(h => sleepAliases.includes(h.id) && h.completed)) ||
+    hero?.taskForest?.some(t => sleepAliases.includes(t.id) && t.completed) ||
+    (isSelectedHero && store.state?.taskForest?.some(t => sleepAliases.includes(t.id) && t.completed))
   );
   const narrationMode = sanctuary.narrationMode || 'rex';
   const selectedRealmId = sanctuary.selectedRealmId || 'space';
@@ -452,19 +572,23 @@ function renderSanctuaryHub(library, sanctuary, hero, pet, availableMorals) {
         </div>
 
         <!-- STEP 3: TONIGHT'S STORY -->
-        <div class="bg-[#09141e] border-2 border-[#ffb961]/40 rounded-2xl p-3.5 sm:p-4 flex flex-col justify-between gap-3">
+        <div class="bg-[#09141e] border-2 ${isStoryDone ? 'border-primary-container/40 bg-[#081c15]' : 'border-[#ffb961]/40'} rounded-2xl p-3.5 sm:p-4 flex flex-col justify-between gap-3">
           <div class="flex items-start justify-between">
             <div class="w-10 h-10 rounded-xl bg-[#0f2334] flex items-center justify-center text-xl">📖</div>
-            <span class="px-2 py-0.5 rounded-full text-[10px] font-black uppercase bg-[#ffb961]/20 text-[#ffb961]">
-              Step 3
+            <span class="px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase ${
+              isStoryDone ? 'bg-primary-container/20 text-primary-container border border-primary-container/30' : 'bg-[#ffb961]/20 text-[#ffb961]'
+            }">
+              ${isStoryDone ? 'Completed ✨' : 'Step 3'}
             </span>
           </div>
           <div>
             <h3 class="font-headline font-black text-sm text-white">Tonight's Story</h3>
             <p class="text-[11px] text-slate-300 mt-0.5">4-Chapter calming story with ${escapeHtml(pet.name)}</p>
           </div>
-          <button id="step-goto-customizer-btn" class="w-full py-2.5 sm:py-2 min-h-[44px] rounded-xl bg-[#ffb961] text-black font-headline font-black text-xs flex items-center justify-center gap-1 active:scale-95 transition-all cursor-pointer">
-            <span>Choose Story Below ⬇️</span>
+          <button id="step-goto-customizer-btn" class="w-full py-2.5 sm:py-2 min-h-[44px] rounded-xl ${
+            isStoryDone ? 'bg-[#0f2334] text-slate-300 hover:text-white' : 'bg-[#ffb961] text-black font-black'
+          } font-headline text-xs flex items-center justify-center gap-1.5 active:scale-95 transition-all cursor-pointer">
+            ${isStoryDone ? `${renderIcon('check_circle', { className: 'text-sm' })}<span>Story Read</span>` : '<span>Choose Story Below ⬇️</span>'}
           </button>
         </div>
 
@@ -482,7 +606,7 @@ function renderSanctuaryHub(library, sanctuary, hero, pet, availableMorals) {
               </h3>
             </div>
             <p class="text-xs text-slate-300 mt-0.5">
-              Unique 4-5 minute narrative arc. Guaranteed to never repeat previous bedtime plots!
+              A cozy 4-chapter story with a fresh adventure each night.
             </p>
           </div>
 
@@ -510,6 +634,29 @@ function renderSanctuaryHub(library, sanctuary, hero, pet, availableMorals) {
             ]
           })}
         </div>
+
+        <!-- DISMISSIBLE CONTINUING FROM SEQUEL BANNER -->
+        ${(() => {
+          const activeSequel = getActiveSequelForHero(hero?.id);
+          if (!activeSequel) return '';
+          const sequelLabel = activeSequel.realmName
+            ? `${activeSequel.title} · ${activeSequel.realmName}`
+            : activeSequel.title;
+          return `
+            <div id="continuation-banner" class="flex items-center justify-between gap-3 px-4 py-3 rounded-2xl bg-[#ffb961]/10 border-2 border-[#ffb961]/60" role="status">
+              <div class="flex items-center gap-2.5 min-w-0">
+                ${renderIcon('auto_stories', { className: 'text-lg text-[#ffb961] shrink-0' })}
+                <p class="text-xs sm:text-sm text-slate-100 font-semibold truncate">
+                  Continuing from: <span class="font-headline font-black text-[#ffb961]">${escapeHtml(sequelLabel)}</span>
+                </p>
+              </div>
+              <button id="clear-sequel-banner-btn" type="button" aria-label="Clear continuing story"
+                class="px-3.5 py-2 min-h-[44px] rounded-full text-xs font-headline font-black text-[#ffb961] hover:bg-[#ffb961]/20 active:scale-95 transition-all shrink-0 cursor-pointer">
+                Clear
+              </button>
+            </div>
+          `;
+        })()}
 
         <!-- 1. REALM SELECTION (4 CANONICAL REALMS - 2x2 on Mobile, 4x1 on Desktop) -->
         <div>
@@ -587,70 +734,119 @@ function renderSanctuaryHub(library, sanctuary, hero, pet, availableMorals) {
           })}
         </div>
 
-        <!-- 3. FROM TODAY'S ADVENTURES (SELECTABLE STORY CHIPS) -->
+        <!-- 3+. RETURNING FRIENDS, TODAY'S ADVENTURES & CUSTOM BEDTIME WISH -->
         ${(() => {
-          const adventureChips = buildTodayAdventureChips(hero?.id);
-          if (!adventureChips.length) return '';
-          return `
-            <section aria-labelledby="todays-adventures-heading">
-              <div class="flex items-center justify-between mb-2.5 flex-wrap gap-1">
-                <label id="todays-adventures-heading" class="block text-xs font-headline font-black uppercase text-slate-300 tracking-wider">
-                  3. From Today's Adventures (Tap to Include)
-                </label>
-                <span class="text-[10px] sm:text-[11px] font-bold text-slate-400">
-                  Local day synced
-                </span>
-              </div>
-              <div id="todays-adventure-chips" class="flex flex-wrap items-center gap-2.5">
-                ${adventureChips.map((chip) => {
-                  const isSelected = !deselectedAdventureChips.has(adventureChipStateKey(hero?.id, chip.id));
-                  const isAmber = chip.variant === 'amber';
-                  const chipClass = isSelected
-                    ? (isAmber
-                      ? 'border-[#ffb961] bg-[#ffb961]/12 text-[#fef3c7] shadow-[0_0_12px_rgba(255,185,97,0.16)]'
-                      : 'border-[#00d2d3] bg-[#00d2d3]/12 text-[#ecfeff] shadow-[0_0_12px_rgba(0,210,211,0.16)]')
-                    : 'border-slate-700 bg-[#07131d] text-slate-400 hover:border-slate-500 hover:text-slate-200';
-                  const badgeClass = isSelected
-                    ? (isAmber
-                      ? 'bg-[#ffb961]/20 text-[#ffb961]'
-                      : 'bg-[#00d2d3]/20 text-[#00d2d3]')
-                    : 'bg-slate-800 text-slate-400';
-                  return `
-                    <button
-                      type="button"
-                      data-adventure-chip="${escapeHtml(chip.id)}"
-                      data-chip-kind="${escapeHtml(chip.kind)}"
-                      data-selected="${isSelected ? 'true' : 'false'}"
-                      aria-pressed="${isSelected ? 'true' : 'false'}"
-                      class="flex items-center gap-2 px-4 py-2.5 min-h-[44px] rounded-full border-2 text-xs font-headline font-bold transition-all cursor-pointer active:scale-95 ${chipClass}"
-                    >
-                      <span class="w-4 h-4 rounded-full flex items-center justify-center text-[11px] font-black shrink-0 ${badgeClass}" aria-hidden="true">${isSelected ? '✓' : '+'}</span>
-                      <span>${escapeHtml(chip.label)}</span>
-                    </button>
-                  `;
-                }).join('')}
-              </div>
-            </section>
-          `;
-        })()}
+          let nextStep = 3;
+          const returningFriends = getHeroReturningFriends(hero?.id);
+          const selectedFriendSet = new Set(getSelectedReturningFriends(hero?.id).map(f => f.name.toLowerCase()));
+          const returningFriendsHtml = returningFriends.length ? (() => {
+            const stepNum = nextStep++;
+            return `
+              <section aria-labelledby="returning-friends-heading">
+                <div class="flex items-center justify-between mb-2.5 flex-wrap gap-1">
+                  <label id="returning-friends-heading" class="block text-xs font-headline font-black uppercase text-slate-300 tracking-wider">
+                    ${stepNum}. Returning Friends (Pick up to 2)
+                  </label>
+                  <span class="text-[10px] sm:text-[11px] font-bold text-slate-400">
+                    Remembered from past bedtime stories
+                  </span>
+                </div>
+                <div id="returning-friends-row" class="flex flex-wrap items-center gap-2.5">
+                  ${returningFriends.map((friend) => {
+                    const key = String(friend.name || '').trim().toLowerCase();
+                    const isSelected = selectedFriendSet.has(key);
+                    const detail = [friend.role, friend.trait].filter(Boolean).join(' · ');
+                    const label = detail ? `${friend.name} (${detail})` : friend.name;
+                    const chipClass = isSelected
+                      ? 'border-[#00d2d3] bg-[#00d2d3]/15 text-[#ecfeff] shadow-[0_0_12px_rgba(0,210,211,0.18)]'
+                      : 'border-slate-700 bg-[#07131d] text-slate-300 hover:border-slate-500 hover:text-white';
+                    const badgeClass = isSelected
+                      ? 'bg-[#00d2d3]/20 text-[#00d2d3]'
+                      : 'bg-slate-800 text-slate-400';
+                    return `
+                      <button
+                        type="button"
+                        data-returning-friend="${escapeHtml(friend.name)}"
+                        data-selected="${isSelected ? 'true' : 'false'}"
+                        aria-pressed="${isSelected ? 'true' : 'false'}"
+                        class="flex items-center gap-2 px-4 py-2.5 min-h-[44px] rounded-full border-2 text-xs font-headline font-bold transition-all cursor-pointer active:scale-95 ${chipClass}"
+                      >
+                        <span class="w-4 h-4 rounded-full flex items-center justify-center text-[11px] font-black shrink-0 ${badgeClass}" aria-hidden="true">${isSelected ? '✓' : '+'}</span>
+                        <span>${escapeHtml(label)}</span>
+                      </button>
+                    `;
+                  }).join('')}
+                </div>
+              </section>
+            `;
+          })() : '';
 
-        <!-- 4. CUSTOM BEDTIME WISH / PARENT NOTE -->
-        ${renderFormField({
-          id: 'custom-bedtime-wish-input',
-          label: '4. Optional Bedtime Wish or Real-Life Detail:',
-          labelClass: 'block text-xs font-headline font-black uppercase text-slate-300 tracking-wider mb-1.5',
-          controlHtml: `<div class="relative">
-            <input 
-              id="custom-bedtime-wish-input" 
-              type="text" 
-              maxlength="90"
-              placeholder="e.g. Mention their cozy blue blanket, a fun trip to the park, or a gentle goodnight..." 
-              value="${escapeHtml(sanctuary.customBedtimeWish || '')}"
-              class="w-full px-4 py-3 min-h-[48px] rounded-2xl bg-surface-container-lowest border-2 border-surface-container-highest text-sm text-white placeholder-muted-accessible focus:border-[#00d2d3] transition-all"
-            />
-            <span class="absolute right-3.5 top-3.5 text-xs text-muted-accessible">✨</span>
-          </div>`
-        })}
+          const adventureChips = buildTodayAdventureChips(hero?.id);
+          const adventuresHtml = adventureChips.length ? (() => {
+            const stepNum = nextStep++;
+            return `
+              <section aria-labelledby="todays-adventures-heading">
+                <div class="flex items-center justify-between mb-2.5 flex-wrap gap-1">
+                  <label id="todays-adventures-heading" class="block text-xs font-headline font-black uppercase text-slate-300 tracking-wider">
+                    ${stepNum}. From Today's Adventures (Tap to Include)
+                  </label>
+                  <span class="text-[10px] sm:text-[11px] font-bold text-slate-400">
+                    From today's wins
+                  </span>
+                </div>
+                <div id="todays-adventure-chips" class="flex flex-wrap items-center gap-2.5">
+                  ${adventureChips.map((chip) => {
+                    const isSelected = !deselectedAdventureChips.has(adventureChipStateKey(hero?.id, chip.id));
+                    const isAmber = chip.variant === 'amber';
+                    const chipClass = isSelected
+                      ? (isAmber
+                        ? 'border-[#ffb961] bg-[#ffb961]/12 text-[#fef3c7] shadow-[0_0_12px_rgba(255,185,97,0.16)]'
+                        : 'border-[#00d2d3] bg-[#00d2d3]/12 text-[#ecfeff] shadow-[0_0_12px_rgba(0,210,211,0.16)]')
+                      : 'border-slate-700 bg-[#07131d] text-slate-400 hover:border-slate-500 hover:text-slate-200';
+                    const badgeClass = isSelected
+                      ? (isAmber
+                        ? 'bg-[#ffb961]/20 text-[#ffb961]'
+                        : 'bg-[#00d2d3]/20 text-[#00d2d3]')
+                      : 'bg-slate-800 text-slate-400';
+                    return `
+                      <button
+                        type="button"
+                        data-adventure-chip="${escapeHtml(chip.id)}"
+                        data-chip-kind="${escapeHtml(chip.kind)}"
+                        data-selected="${isSelected ? 'true' : 'false'}"
+                        aria-pressed="${isSelected ? 'true' : 'false'}"
+                        class="flex items-center gap-2 px-4 py-2.5 min-h-[44px] rounded-full border-2 text-xs font-headline font-bold transition-all cursor-pointer active:scale-95 ${chipClass}"
+                      >
+                        <span class="w-4 h-4 rounded-full flex items-center justify-center text-[11px] font-black shrink-0 ${badgeClass}" aria-hidden="true">${isSelected ? '✓' : '+'}</span>
+                        <span>${escapeHtml(chip.label)}</span>
+                      </button>
+                    `;
+                  }).join('')}
+                </div>
+              </section>
+            `;
+          })() : '';
+
+          const wishStepNum = nextStep;
+          const wishHtml = renderFormField({
+            id: 'custom-bedtime-wish-input',
+            label: `${wishStepNum}. Optional Bedtime Wish or Real-Life Detail:`,
+            labelClass: 'block text-xs font-headline font-black uppercase text-slate-300 tracking-wider mb-1.5',
+            controlHtml: `<div class="relative">
+              <input
+                id="custom-bedtime-wish-input"
+                type="text"
+                maxlength="90"
+                placeholder="e.g. Mention their cozy blue blanket, a fun trip to the park, or a gentle goodnight..."
+                value="${escapeHtml(sanctuary.customBedtimeWish || '')}"
+                class="w-full px-4 py-3 min-h-[48px] rounded-2xl bg-surface-container-lowest border-2 border-surface-container-highest text-sm text-white placeholder-muted-accessible focus:border-[#00d2d3] transition-all"
+              />
+              <span class="absolute right-3.5 top-3.5 text-xs text-muted-accessible">✨</span>
+            </div>`
+          });
+
+          return `${returningFriendsHtml}${adventuresHtml}${wishHtml}`;
+        })()}
 
         <!-- LAUNCH BUTTON -->
         <button id="start-custom-story-btn" class="w-full py-3.5 sm:py-4 min-h-[52px] rounded-2xl bg-linear-to-r from-[#00d2d3] via-primary-container to-[#ffb961] text-surface-container-lowest font-headline font-black text-sm sm:text-base tracking-wide shadow-[0_6px_0_0_#050f18] active:translate-y-1 active:shadow-none transition-all flex items-center justify-center gap-2 cursor-pointer">
@@ -724,6 +920,166 @@ function updateScenePillStyles(activeScene) {
   }
 }
 
+const SCENE_B_FALLBACK_MESSAGE = "Scene 2 couldn't load — still showing Scene 1";
+
+function renderSceneBRecoveryBar(error) {
+  if (!error) return '';
+  const message = escapeHtml(error.message || SCENE_B_FALLBACK_MESSAGE);
+  return `
+      <div id="scene-b-error-banner" role="status" class="w-full rounded-2xl bg-[#09141e] border border-[#ffb961]/45 px-4 py-3 sm:px-5 flex flex-wrap items-center justify-between gap-3 shadow-md animate-fade-in">
+        <div class="flex items-center gap-2.5 min-w-0">
+          ${renderIcon('auto_awesome', { className: 'text-lg text-[#ffb961] shrink-0', filled: true })}
+          <p class="font-body text-xs sm:text-sm text-slate-100 font-semibold">${message}</p>
+        </div>
+        <button type="button" id="scene-b-retry-btn" class="px-4 py-2 min-h-[44px] rounded-full bg-[#ffb961] hover:bg-[#ffc982] text-black font-headline font-black text-xs sm:text-sm transition-all active:scale-95 cursor-pointer disabled:opacity-60">
+          Try Scene 2 again
+        </button>
+      </div>
+  `;
+}
+
+function syncSceneBErrorSlot(session, actNumber) {
+  const slot = document.getElementById('story-stage-scene-b-error-slot');
+  if (!slot) return;
+  const activeError = sceneBError && session && sceneBError.sessionId === session.id && sceneBError.actNumber === actNumber
+    ? sceneBError
+    : null;
+  slot.innerHTML = renderSceneBRecoveryBar(activeError);
+  if (activeError) {
+    attachSceneBRetryListener();
+  }
+}
+
+function clearSceneBError(session, actNumber) {
+  if (!sceneBError) return;
+  if (!session || (sceneBError.sessionId === session.id && sceneBError.actNumber === actNumber)) {
+    sceneBError = null;
+    syncSceneBErrorSlot(session, actNumber);
+  }
+}
+
+async function requestSceneB() {
+  if (sceneBLoading) return;
+  const session = bedtimeStoryService.getActiveSession();
+  if (!session || !session.acts) return;
+  const currentActNumber = Math.max(1, Math.floor(safeNumber(session.actNumber, 1)));
+  const currentAct = session.acts[currentActNumber - 1];
+  if (!currentAct) return;
+
+  const safeExistingB = safeImageUrl(currentAct.imageUrlB);
+  if (safeExistingB) {
+    currentAct.activeScene = 'scene_b';
+    clearSceneBError(session, currentActNumber);
+    const img = document.getElementById('active-chapter-illustration-img');
+    if (img) img.src = safeExistingB;
+    updateScenePillStyles('scene_b');
+    return;
+  }
+
+  sceneBLoading = true;
+  const reqGen = storyRequestGeneration;
+  const expectedSessionId = session.id;
+  const expectedActNumber = currentActNumber;
+  const liveBtnB = document.getElementById('toggle-scene-b-btn');
+  if (liveBtnB) liveBtnB.classList.add('animate-pulse');
+  const retryBtn = document.getElementById('scene-b-retry-btn');
+  if (retryBtn) {
+    retryBtn.disabled = true;
+    retryBtn.textContent = 'Checking Scene 2...';
+  }
+
+  let loadedSafeUrl = '';
+  try {
+    const res = await bedtimeIllustrationService.generateChapterIllustration({
+      sessionId: session.id,
+      chapterIndex: currentActNumber - 1,
+      chapterNumber: currentActNumber,
+      chapterTitle: currentAct.title,
+      chapterText: currentAct.chapterText || currentAct.text,
+      realmId: session.realmId,
+      realmName: getBedtimeRealm(session.realmId)?.name || 'Starlight Woods',
+      heroName: session.heroName,
+      petName: session.petName,
+      petArchetype: session?.childContext?.activePet?.archetype || 'dino',
+      magicItem: session?.childContext?.gearAndChoices?.magicItem || 'Starlight Lantern',
+      sceneType: 'scene_b',
+      referenceImageUrls: bedtimeStoryService.storyReferenceImages(session, currentActNumber),
+      ...bedtimeStoryService.scenePlanArgs(currentAct, 'scene_b')
+    });
+    const latestSession = bedtimeStoryService.getActiveSession();
+    const isStillCurrent = reqGen === storyRequestGeneration &&
+      latestSession?.id === expectedSessionId &&
+      Math.max(1, Math.floor(safeNumber(latestSession?.actNumber, 1))) === expectedActNumber;
+    if (!isStillCurrent) return;
+
+    const safeUrl = res && res.imageUrl ? safeImageUrl(res.imageUrl, '') : '';
+    if (safeUrl) {
+      loadedSafeUrl = safeUrl;
+      currentAct.imageUrlB = res.imageUrl;
+      currentAct.activeScene = 'scene_b';
+      clearSceneBError(session, expectedActNumber);
+      const currentImg = document.getElementById('active-chapter-illustration-img');
+      if (currentImg) {
+        currentImg.src = safeUrl;
+      }
+      updateScenePillStyles('scene_b');
+    } else {
+      currentAct.activeScene = 'scene_a';
+      updateScenePillStyles('scene_a');
+      sceneBError = {
+        sessionId: expectedSessionId,
+        actNumber: expectedActNumber,
+        message: SCENE_B_FALLBACK_MESSAGE
+      };
+      syncSceneBErrorSlot(session, expectedActNumber);
+      announceStatus(SCENE_B_FALLBACK_MESSAGE, { politeness: 'polite' });
+    }
+  } catch (err) {
+    console.warn('Scene B on-demand fetch note:', err);
+    const latestSession = bedtimeStoryService.getActiveSession();
+    const isStillCurrent = reqGen === storyRequestGeneration &&
+      latestSession?.id === expectedSessionId &&
+      Math.max(1, Math.floor(safeNumber(latestSession?.actNumber, 1))) === expectedActNumber;
+    if (isStillCurrent) {
+      currentAct.activeScene = 'scene_a';
+      updateScenePillStyles('scene_a');
+      sceneBError = {
+        sessionId: expectedSessionId,
+        actNumber: expectedActNumber,
+        message: SCENE_B_FALLBACK_MESSAGE
+      };
+      syncSceneBErrorSlot(session, expectedActNumber);
+      announceStatus(SCENE_B_FALLBACK_MESSAGE, { politeness: 'polite' });
+    }
+  } finally {
+    sceneBLoading = false;
+    const latestBtnB = document.getElementById('toggle-scene-b-btn');
+    if (latestBtnB) {
+      latestBtnB.classList.remove('animate-pulse');
+      latestBtnB.innerHTML = '<span>✨</span><span>Scene 2: Climax</span>';
+    }
+    const latestSession = bedtimeStoryService.getActiveSession();
+    const isStillCurrent = reqGen === storyRequestGeneration &&
+      latestSession?.id === expectedSessionId &&
+      Math.max(1, Math.floor(safeNumber(latestSession?.actNumber, 1))) === expectedActNumber;
+    if (isStillCurrent) {
+      updateScenePillStyles(loadedSafeUrl ? 'scene_b' : (currentAct.activeScene || 'scene_a'));
+    }
+  }
+}
+
+function attachSceneBRetryListener() {
+  const retryBtn = document.getElementById('scene-b-retry-btn');
+  if (retryBtn && retryBtn.dataset?.sceneRetryBound !== '1') {
+    if (retryBtn.dataset) retryBtn.dataset.sceneRetryBound = '1';
+    retryBtn.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      Sound.tap();
+      await requestSceneB();
+    });
+  }
+}
+
 function attachDualSceneToggleListeners() {
   const btnA = document.getElementById('toggle-scene-a-btn');
   if (btnA && btnA.dataset?.sceneBound !== '1') {
@@ -752,58 +1108,11 @@ function attachDualSceneToggleListeners() {
     btnB.addEventListener('click', async (e) => {
       e.stopPropagation();
       Sound.tap();
-      const session = bedtimeStoryService.getActiveSession();
-      if (session && session.acts) {
-        const currentAct = session.acts[session.actNumber - 1];
-        if (currentAct) {
-          currentAct.activeScene = 'scene_b';
-          const img = document.getElementById('active-chapter-illustration-img');
-          const safeSceneBUrl = safeImageUrl(currentAct.imageUrlB);
-          if (safeSceneBUrl) {
-            if (img) img.src = safeSceneBUrl;
-            updateScenePillStyles('scene_b');
-          } else {
-            const liveBtnB = document.getElementById('toggle-scene-b-btn');
-            if (liveBtnB) liveBtnB.classList.add('animate-pulse');
-            try {
-              const res = await bedtimeIllustrationService.generateChapterIllustration({
-                sessionId: session.id,
-                chapterIndex: session.actNumber - 1,
-                chapterNumber: session.actNumber,
-                chapterTitle: currentAct.title,
-                chapterText: currentAct.chapterText || currentAct.text,
-                realmId: session.realmId,
-                realmName: getBedtimeRealm(session.realmId)?.name || 'Starlight Woods',
-                heroName: session.heroName,
-                petName: session.petName,
-                petArchetype: session?.childContext?.activePet?.archetype || 'dino',
-                magicItem: session?.childContext?.gearAndChoices?.magicItem || 'Starlight Lantern',
-                sceneType: 'scene_b',
-                referenceImageUrls: bedtimeStoryService.storyReferenceImages(session, session.actNumber),
-                ...bedtimeStoryService.scenePlanArgs(currentAct, 'scene_b')
-              });
-              if (res && res.imageUrl && bedtimeStoryService.getActiveSession()?.id === session.id) {
-                currentAct.imageUrlB = res.imageUrl;
-                const currentImg = document.getElementById('active-chapter-illustration-img');
-                if (currentImg && currentAct.activeScene === 'scene_b') {
-                  currentImg.src = safeImageUrl(res.imageUrl, '');
-                }
-              }
-            } catch (err) {
-              console.warn('Scene B on-demand fetch note:', err);
-            } finally {
-              const latestBtnB = document.getElementById('toggle-scene-b-btn');
-              if (latestBtnB) {
-                latestBtnB.classList.remove('animate-pulse');
-                latestBtnB.innerHTML = '<span>✨</span><span>Scene 2: Climax</span>';
-              }
-              updateScenePillStyles(currentAct.activeScene || 'scene_b');
-            }
-          }
-        }
-      }
+      await requestSceneB();
     });
   }
+
+  attachSceneBRetryListener();
 }
 
 function hydrateStageIllustration(currentAct, rawImageUrl) {
@@ -1015,6 +1324,10 @@ function renderStoryStage(session, pet, hero) {
 
       </div>
 
+      <div id="story-stage-scene-b-error-slot">
+        ${sceneBError && sceneBError.sessionId === session.id && sceneBError.actNumber === currentActNumber ? renderSceneBRecoveryBar(sceneBError) : ''}
+      </div>
+
       ${storyError ? renderStoryRecoveryBanner(storyError, pet) : ''}
 
       <!-- STORY NARRATIVE & CONTROLS CARD -->
@@ -1097,7 +1410,7 @@ function renderBookshelfLibrary(library) {
     return `
       <div class="flex flex-col gap-5 animate-fade-in text-left">
         <div class="flex items-center justify-between bg-[#09141e] p-3 rounded-2xl border border-surface-container-highest">
-          <button id="close-reading-saved-btn" class="text-xs text-[#00d2d3] font-black flex items-center gap-1">
+          <button id="close-reading-saved-btn" class="touch-target-min py-1 text-xs text-[#00d2d3] font-black flex items-center gap-1">
             ${renderIcon('arrow_back', { className: 'text-sm' })}
             <span>Back to Bookshelf</span>
           </button>
@@ -1145,10 +1458,16 @@ function renderBookshelfLibrary(library) {
               ★ Hero Choice: "${escapeHtml(act.childChoice)}"
             </div>
           ` : ''}
-          <div class="flex items-center gap-2 pt-2">
-            <button id="saved-act-read-aloud-btn" class="px-4 py-2 rounded-xl bg-[#00d2d3] text-black font-headline font-black text-xs flex items-center gap-1.5 active:scale-95">
+          <div class="flex flex-wrap items-center gap-2 pt-2">
+            <button id="saved-act-read-aloud-btn" type="button" class="px-4 py-2 min-h-[44px] rounded-xl bg-[#00d2d3] text-black font-headline font-black text-xs flex items-center gap-1.5 active:scale-95 cursor-pointer">
               ${renderIcon('volume_up', { className: 'text-sm' })}
               <span>${getCompanionCopy(resolveActiveStoryPet()).shortNameHtml} Read Aloud</span>
+            </button>
+            <button id="saved-story-continue-btn" type="button" data-continue-saved-story="${escapeHtml(readingSavedStory.id)}"
+              aria-label="Continue Story: ${escapeHtml(readingSavedStory.title || 'Saved Story')}"
+              class="px-4 py-2 min-h-[44px] rounded-xl bg-[#ffb961] hover:bg-[#ffc982] text-black font-headline font-black text-xs flex items-center gap-1.5 active:scale-95 transition-all cursor-pointer">
+              ${renderIcon('auto_stories', { className: 'text-sm' })}
+              <span>Continue Story</span>
             </button>
           </div>
         </div>
@@ -1277,12 +1596,20 @@ function renderBookshelfLibrary(library) {
                   </p>
                 </div>
 
-                <div class="flex items-center justify-between gap-2 pt-2 border-t border-surface-container-highest/60 text-xs text-slate-400">
+                <div class="flex items-center justify-between gap-2 pt-2 border-t border-surface-container-highest/60 text-xs text-slate-400 flex-wrap">
                   <span>${formattedDate}</span>
-                  <button data-open-saved-story="${escapedStoryId}" class="px-3.5 py-1.5 rounded-xl bg-[#1b3d58] hover:bg-[#255073] text-[#00d2d3] font-headline font-black text-xs flex items-center gap-1 active:scale-95 transition-all">
-                    ${renderIcon('menu_book', { className: 'text-sm' })}
-                    <span>Read</span>
-                  </button>
+                  <div class="flex items-center gap-1.5">
+                    <button type="button" data-continue-saved-story="${escapedStoryId}"
+                      aria-label="Continue Story: ${escapeHtml(story.title || 'Saved Story')}"
+                      class="px-3 py-2 min-h-[44px] rounded-xl bg-[#ffb961]/15 hover:bg-[#ffb961]/25 border border-[#ffb961]/50 text-[#ffb961] font-headline font-black text-xs flex items-center gap-1 active:scale-95 transition-all cursor-pointer">
+                      ${renderIcon('auto_stories', { className: 'text-sm' })}
+                      <span>Continue Story</span>
+                    </button>
+                    <button type="button" data-open-saved-story="${escapedStoryId}" class="px-3.5 py-2 min-h-[44px] rounded-xl bg-[#1b3d58] hover:bg-[#255073] text-[#00d2d3] font-headline font-black text-xs flex items-center gap-1 active:scale-95 transition-all cursor-pointer">
+                      ${renderIcon('menu_book', { className: 'text-sm' })}
+                      <span>Read</span>
+                    </button>
+                  </div>
                 </div>
               </div>
             `;
@@ -1329,10 +1656,7 @@ export function setupBedtimeStoryListeners() {
   // Navigation / Back
   document.getElementById('bedtime-back-btn')?.addEventListener('click', () => {
     Sound.bloop();
-    stopCompanionAudio();
-    stopStoryAudio();
-    bedtimeStoryService.cancelAutoAdvance();
-    resetBedtimeViewState();
+    exitStoryStage();
     if (activeViewMode === 'story' || activeViewMode === 'bookshelf') {
       activeViewMode = 'sanctuary';
       store.notify();
@@ -1344,10 +1668,7 @@ export function setupBedtimeStoryListeners() {
   // Footer map navigation
   document.getElementById('footer-goto-map-btn')?.addEventListener('click', () => {
     Sound.tap();
-    stopCompanionAudio();
-    stopStoryAudio();
-    bedtimeStoryService.cancelAutoAdvance();
-    resetBedtimeViewState();
+    exitStoryStage();
     store.navigate('world_map');
   });
 
@@ -1364,8 +1685,8 @@ export function setupBedtimeStoryListeners() {
       const targetMode = targetTab === 'saved' ? 'bookshelf' : targetTab === 'routine' ? 'sanctuary' : null;
       if (!targetMode || targetMode === activeViewMode) return;
       Sound.bloop();
+      exitStoryStage();
       activeViewMode = targetMode;
-      readingSavedStory = null;
       store.notify();
     }
   });
@@ -1457,6 +1778,9 @@ export function setupBedtimeStoryListeners() {
         if (btnB) {
           btnB.innerHTML = '<span>✨</span><span>Scene 2: Climax</span>';
         }
+        if (detail.imageUrlB) {
+          clearSceneBError(session, detail.actNumber);
+        }
         if (currentAct.activeScene === 'scene_b' && detail.imageUrlB) {
           hydrateStageIllustration(currentAct, detail.imageUrlB);
           updateScenePillStyles('scene_b');
@@ -1520,6 +1844,37 @@ export function setupBedtimeStoryListeners() {
     });
   });
 
+  // Dismiss active sequel continuation banner
+  document.getElementById('clear-sequel-banner-btn')?.addEventListener('click', () => {
+    const heroId = store.getState().selectedHero?.id;
+    if (heroId) sequelContinuationByHero.delete(heroId);
+    Sound.tap();
+    store.notify();
+  });
+
+  // Toggle Returning Friends chips (max 2 per story)
+  document.querySelectorAll('[data-returning-friend]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const friendName = btn.getAttribute('data-returning-friend');
+      const heroId = store.getState().selectedHero?.id;
+      if (!friendName || !heroId) return;
+      const key = friendName.trim().toLowerCase();
+      const chosen = getHeroFriendSelectionSet(heroId);
+      const validKeys = new Set(getHeroReturningFriends(heroId).map(f => String(f.name || '').trim().toLowerCase()));
+      for (const existing of [...chosen]) {
+        if (!validKeys.has(existing)) chosen.delete(existing);
+      }
+      if (chosen.has(key)) {
+        chosen.delete(key);
+      } else {
+        if (chosen.size >= 2) return;
+        chosen.add(key);
+      }
+      Sound.tap();
+      store.notify();
+    });
+  });
+
   // Toggle Today's Adventure Story Chips in Customizer
   document.querySelectorAll('[data-adventure-chip]').forEach(btn => {
     btn.addEventListener('click', () => {
@@ -1546,17 +1901,23 @@ export function setupBedtimeStoryListeners() {
     });
   }
 
-  const launchStory = async ({ realmId, moralId, wish, narrationMode, selectedChips }) => {
+  const launchStory = async ({ realmId, moralId, wish, narrationMode, selectedChips, selectedFriends = [], sequelContext = null }) => {
     const reqGen = ++storyRequestGeneration;
     bedtimeStoryService.clearSession();
     storyError = null;
+    sceneBError = null;
+    sceneBLoading = false;
     autoAdvanceActive = false;
     activeViewMode = 'story';
     isGeneratingScene = true;
     store.notify();
 
     try {
-      await bedtimeStoryService.startStory(realmId, moralId, wish, narrationMode, { selectedChips });
+      await bedtimeStoryService.startStory(realmId, moralId, wish, narrationMode, {
+        selectedChips,
+        selectedFriends,
+        sequelContext
+      });
     } catch (err) {
       console.warn('Bedtime story launch failed:', err);
       if (reqGen === storyRequestGeneration) {
@@ -1564,7 +1925,7 @@ export function setupBedtimeStoryListeners() {
         storyError = {
           action: 'start',
           message: `${companion.shortName} paused while opening tonight’s storybook. Try again or return to Bedtime Stories.`,
-          retryArgs: { realmId, moralId, wish, narrationMode, selectedChips }
+          retryArgs: { realmId, moralId, wish, narrationMode, selectedChips, selectedFriends, sequelContext }
         };
       }
     } finally {
@@ -1576,6 +1937,8 @@ export function setupBedtimeStoryListeners() {
   const advanceCurrentStory = async () => {
     const reqGen = ++storyRequestGeneration;
     storyError = null;
+    sceneBError = null;
+    sceneBLoading = false;
     bedtimeStoryService.cancelAutoAdvance();
     autoAdvanceActive = false;
     isGeneratingScene = true;
@@ -1608,13 +1971,17 @@ export function setupBedtimeStoryListeners() {
     store._persistBedtimeSessions?.();
     const heroId = store.getState().selectedHero?.id;
     const selectedChips = getSelectedAdventureChips(heroId);
+    const selectedFriends = getSelectedReturningFriends(heroId);
+    const sequelContext = getActiveSequelForHero(heroId);
 
     await launchStory({
       realmId: sanctuary.selectedRealmId || 'space',
       moralId: sanctuary.selectedMoralId,
       wish,
       narrationMode: sanctuary.narrationMode,
-      selectedChips
+      selectedChips,
+      selectedFriends,
+      sequelContext
     });
   });
 
@@ -1659,10 +2026,7 @@ export function setupBedtimeStoryListeners() {
 
   document.getElementById('story-error-back-btn')?.addEventListener('click', () => {
     Sound.bloop();
-    stopCompanionAudio();
-    stopStoryAudio();
-    bedtimeStoryService.cancelAutoAdvance();
-    resetBedtimeViewState();
+    exitStoryStage();
     activeViewMode = 'sanctuary';
     store.notify();
   });
@@ -1717,19 +2081,16 @@ export function setupBedtimeStoryListeners() {
   // Finish and return
   document.getElementById('story-finish-return-btn')?.addEventListener('click', () => {
     Sound.tap();
-    stopCompanionAudio();
-    stopStoryAudio();
-    bedtimeStoryService.cancelAutoAdvance();
     completeBedtimeStoryRoutine();
-    resetBedtimeViewState();
+    exitStoryStage();
     activeViewMode = 'sanctuary';
     store.notify();
   });
 
   document.getElementById('story-save-bookshelf-btn')?.addEventListener('click', () => {
     Sound.fanfare();
-    bedtimeStoryService.cancelAutoAdvance();
     completeBedtimeStoryRoutine();
+    exitStoryStage();
     activeViewMode = 'bookshelf';
     store.notify();
   });
@@ -1754,6 +2115,20 @@ export function setupBedtimeStoryListeners() {
       const storyId = btn.getAttribute('data-toggle-fav');
       Sound.coin();
       store.toggleFavoriteBedtimeStory(storyId);
+    });
+  });
+
+  // Continue Story from Saved Stories card or saved-story reader
+  document.querySelectorAll('[data-continue-saved-story]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const storyId = btn.getAttribute('data-continue-saved-story');
+      const hero = store.getState().selectedHero;
+      const library = store.getBedtimeStoryLibrary(hero?.id);
+      const story = library.find(s => s.id === storyId);
+      if (story && hero?.id) {
+        Sound.bloop();
+        continueFromSavedStory(story, hero.id);
+      }
     });
   });
 

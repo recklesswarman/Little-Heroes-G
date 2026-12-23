@@ -271,9 +271,19 @@ function crossedThreshold(prevCount, count, limit) {
   return crossed;
 }
 
+function highestReachedThreshold(count, limit) {
+  let reached = null;
+  for (const pct of DAILY_QUOTA_WARN_THRESHOLDS) {
+    const target = Math.ceil((limit * pct) / 100);
+    if (count >= target) reached = pct;
+  }
+  return reached;
+}
+
 /**
- * Durable Object that atomically tracks daily UTC image generation count and per-threshold
- * alert cooldowns so repeated bursts cannot flood operator notifications.
+ * Durable Object that atomically tracks daily UTC image generation count, confirmed alert
+ * delivery, and per-threshold attempt cooldowns so repeated bursts cannot flood operator
+ * notifications while failed deliveries are still retried.
  */
 export class DailyImageCounter {
   constructor(state, env) {
@@ -291,6 +301,18 @@ export class DailyImageCounter {
       const date = typeof body.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(body.date)
         ? body.date
         : utcDateKey(now);
+
+      const url = new URL(request.url);
+      if (url.pathname === "/mark-alerted") {
+        const threshold = Number(body.threshold);
+        if (!DAILY_QUOTA_WARN_THRESHOLDS.includes(threshold)) {
+          return json({ error: "Invalid threshold" }, 400);
+        }
+        const alertedKey = `alerted:${date}:${threshold}`;
+        await this.state.storage.put(alertedKey, now);
+        return json({ ok: true, date, threshold, alertedAt: now }, 200);
+      }
+
       const limit = Number.isFinite(Number(body.limit)) && Number(body.limit) > 0
         ? Math.floor(Number(body.limit))
         : DAILY_IMAGE_LIMIT;
@@ -303,18 +325,25 @@ export class DailyImageCounter {
       const remaining = Math.max(0, limit - count);
       const pct = Math.floor((count * 100) / limit);
       const warningThreshold = crossedThreshold(prevCount, count, limit);
+      const reachedThreshold = highestReachedThreshold(count, limit);
       let shouldAlert = false;
+      let alertThreshold = null;
 
-      if (warningThreshold !== null) {
-        const alertKey = `alert:${date}:${warningThreshold}`;
-        const lastAlertAt = Number((await this.state.storage.get(alertKey)) || 0);
-        if (!lastAlertAt || now - lastAlertAt >= WORKER_ALERT_COOLDOWN_MS) {
-          shouldAlert = true;
-          await this.state.storage.put(alertKey, now);
+      if (reachedThreshold !== null) {
+        const alertedKey = `alerted:${date}:${reachedThreshold}`;
+        const alertedAt = Number((await this.state.storage.get(alertedKey)) || 0);
+        if (!alertedAt) {
+          const alertKey = `alert:${date}:${reachedThreshold}`;
+          const lastAlertAt = Number((await this.state.storage.get(alertKey)) || 0);
+          if (!lastAlertAt || now - lastAlertAt >= WORKER_ALERT_COOLDOWN_MS) {
+            shouldAlert = true;
+            alertThreshold = reachedThreshold;
+            await this.state.storage.put(alertKey, now);
+          }
         }
       }
 
-      return json({ date, count, limit, remaining, pct, warningThreshold, shouldAlert }, 200);
+      return json({ date, count, limit, remaining, pct, warningThreshold, alertThreshold, shouldAlert }, 200);
     } catch (err) {
       logEvent("warn", "daily_counter_do_failed", {
         requestId: trace.requestId,
@@ -369,16 +398,23 @@ export async function recordDailyImageUsage(env, { model = "unknown", route = "/
       const remaining = Math.max(0, limit - count);
       const pct = Math.floor((count * 100) / limit);
       const warningThreshold = crossedThreshold(prevCount, count, limit);
+      const reachedThreshold = highestReachedThreshold(count, limit);
       let shouldAlert = false;
-      if (warningThreshold !== null) {
-        const alertKey = `daily-images-alert:${date}:${warningThreshold}`;
-        const lastAlertAt = Number((await env.DAILY_IMAGE_COUNTER.get(alertKey)) || 0);
-        if (!lastAlertAt || now - lastAlertAt >= WORKER_ALERT_COOLDOWN_MS) {
-          shouldAlert = true;
-          await env.DAILY_IMAGE_COUNTER.put(alertKey, String(now), { expirationTtl: 172800 });
+      let alertThreshold = null;
+      if (reachedThreshold !== null) {
+        const alertedKey = `daily-images-alerted:${date}:${reachedThreshold}`;
+        const alertedAt = Number((await env.DAILY_IMAGE_COUNTER.get(alertedKey)) || 0);
+        if (!alertedAt) {
+          const alertKey = `daily-images-alert:${date}:${reachedThreshold}`;
+          const lastAlertAt = Number((await env.DAILY_IMAGE_COUNTER.get(alertKey)) || 0);
+          if (!lastAlertAt || now - lastAlertAt >= WORKER_ALERT_COOLDOWN_MS) {
+            shouldAlert = true;
+            alertThreshold = reachedThreshold;
+            await env.DAILY_IMAGE_COUNTER.put(alertKey, String(now), { expirationTtl: 172800 });
+          }
         }
       }
-      usage = { date, count, limit, remaining, pct, warningThreshold, shouldAlert };
+      usage = { date, count, limit, remaining, pct, warningThreshold, alertThreshold, shouldAlert };
     }
 
     if (!usage) return null;
@@ -405,41 +441,140 @@ export async function recordDailyImageUsage(env, { model = "unknown", route = "/
 }
 
 /**
- * Send a non-blocking, whitelisted operator alert when daily image burn crosses 70% or 90%.
- * Never throws and never includes prompt or image data.
+ * Persist confirmed delivery of a daily quota threshold alert in the Durable Object or KV store.
+ * Called only after dispatchWorkerQuotaAlert succeeds. Never throws.
  */
-export async function dispatchWorkerQuotaAlert(env, usage, { fetchImpl = globalThis.fetch } = {}) {
+export async function markDailyQuotaAlertDelivered(env, usage, { now = Date.now(), traceContext = null } = {}) {
+  const traceFields = traceContext && typeof traceContext === "object"
+    ? {
+        ...(traceContext.requestId ? { requestId: traceContext.requestId } : {}),
+        ...(traceContext.traceId ? { traceId: traceContext.traceId } : {}),
+        ...(traceContext.spanId ? { spanId: traceContext.spanId } : {})
+      }
+    : {};
+  const threshold = Number(usage?.alertThreshold ?? usage?.warningThreshold);
+  const date = typeof usage?.date === "string" ? usage.date : "";
+  try {
+    if (!env || !env.DAILY_IMAGE_COUNTER || !date || !DAILY_QUOTA_WARN_THRESHOLDS.includes(threshold)) {
+      return false;
+    }
+    if (typeof env.DAILY_IMAGE_COUNTER.idFromName === "function" && typeof env.DAILY_IMAGE_COUNTER.get === "function") {
+      const id = env.DAILY_IMAGE_COUNTER.idFromName(date);
+      const stub = env.DAILY_IMAGE_COUNTER.get(id);
+      const doHeaders = { "Content-Type": "application/json" };
+      if (traceContext && typeof traceContext === "object") {
+        if (traceContext.traceparent) doHeaders.traceparent = traceContext.traceparent;
+        if (traceContext.requestId) doHeaders["X-Request-Id"] = traceContext.requestId;
+      }
+      const resp = await stub.fetch("https://daily-counter.internal/mark-alerted", {
+        method: "POST",
+        headers: doHeaders,
+        body: JSON.stringify({ date, threshold, now })
+      });
+      return Boolean(resp && resp.ok);
+    }
+    if (typeof env.DAILY_IMAGE_COUNTER.get === "function" && typeof env.DAILY_IMAGE_COUNTER.put === "function") {
+      const alertedKey = `daily-images-alerted:${date}:${threshold}`;
+      await env.DAILY_IMAGE_COUNTER.put(alertedKey, String(now), { expirationTtl: 172800 });
+      return true;
+    }
+    return false;
+  } catch (err) {
+    logEvent("warn", "daily_counter_alert_mark_failed", {
+      ...traceFields,
+      thresholdPct: Number.isFinite(threshold) ? threshold : null,
+      utcDate: date || null,
+      message: String(err && err.message ? err.message : err).slice(0, 200)
+    });
+    return false;
+  }
+}
+
+/**
+ * Send a non-blocking, whitelisted operator alert when daily image burn crosses 70% or 90%.
+ * Never throws and never includes prompt, token, or image data.
+ */
+export async function dispatchWorkerQuotaAlert(env, usage, { fetchImpl = globalThis.fetch, traceFields = {} } = {}) {
+  const ctx = traceFields && typeof traceFields === "object" ? traceFields : {};
+  const thresholdPct = usage?.alertThreshold ?? usage?.warningThreshold ?? null;
+  const baseLogFields = {
+    requestId: ctx.requestId ?? null,
+    traceId: ctx.traceId ?? null,
+    spanId: ctx.spanId ?? null,
+    thresholdPct,
+    utcDate: usage?.date || null
+  };
   try {
     if (!env || !usage || !usage.shouldAlert || typeof fetchImpl !== "function") return false;
-    const summary = `${usage.count}/${usage.limit} daily images (${usage.warningThreshold}%)`;
+    const summary = `${usage.count}/${usage.limit} daily images (${thresholdPct}%)`;
     const alertApiUrl = typeof env.ALERT_API_URL === "string" ? env.ALERT_API_URL.trim() : "";
-    if (alertApiUrl && /^https:\/\//i.test(alertApiUrl)) {
-      // /api/notify requires auth: ALERT_API_TOKEN must match the server's NTFY_OPS_INGEST_TOKEN.
-      const apiHeaders = { "Content-Type": "application/json" };
-      const alertApiToken = typeof env.ALERT_API_TOKEN === "string" ? env.ALERT_API_TOKEN.trim() : "";
-      if (alertApiToken) apiHeaders.Authorization = `Bearer ${alertApiToken}`;
-      const resp = await fetchImpl(alertApiUrl, {
-        method: "POST",
-        headers: apiHeaders,
-        body: JSON.stringify({
-          kind: "ai_quota_warning",
-          kidName: "Cloudflare Worker",
-          title: summary
-        })
-      });
-      if (resp && resp.ok) return true;
-      // Rejected or failed (e.g. missing/invalid ALERT_API_TOKEN): fall through to direct ntfy ops.
+    if (alertApiUrl) {
+      if (!/^https:\/\//i.test(alertApiUrl)) {
+        logEvent("warn", "quota_alert_failed", {
+          ...baseLogFields,
+          target: "alert_api",
+          status: null,
+          message: "ALERT_API_URL must use https://"
+        });
+      } else {
+        try {
+          // /api/notify requires auth: ALERT_API_TOKEN must match the server's NTFY_OPS_INGEST_TOKEN.
+          const apiHeaders = { "Content-Type": "application/json" };
+          const alertApiToken = typeof env.ALERT_API_TOKEN === "string" ? env.ALERT_API_TOKEN.trim() : "";
+          if (alertApiToken) apiHeaders.Authorization = `Bearer ${alertApiToken}`;
+          const resp = await fetchImpl(alertApiUrl, {
+            method: "POST",
+            headers: apiHeaders,
+            body: JSON.stringify({
+              kind: "ai_quota_warning",
+              kidName: "Cloudflare Worker",
+              title: summary
+            })
+          });
+          if (resp && resp.ok) return true;
+          logEvent("warn", "quota_alert_failed", {
+            ...baseLogFields,
+            target: "alert_api",
+            status: resp && typeof resp.status === "number" ? resp.status : null,
+            message: `ALERT_API_URL rejected quota alert with HTTP ${resp && resp.status !== undefined ? resp.status : "unknown"}`
+          });
+        } catch (apiErr) {
+          logEvent("warn", "quota_alert_failed", {
+            ...baseLogFields,
+            target: "alert_api",
+            status: null,
+            message: String(apiErr && apiErr.message ? apiErr.message : apiErr).slice(0, 300)
+          });
+        }
+        // Rejected or failed (e.g. missing/invalid ALERT_API_TOKEN or network error): fall through to direct ntfy ops.
+      }
     }
     let ntfyUrl = typeof env.NTFY_URL === "string" ? env.NTFY_URL.trim() : "";
     while (ntfyUrl.endsWith("/")) {
       ntfyUrl = ntfyUrl.slice(0, -1);
     }
-    if (!ntfyUrl || !/^https:\/\//i.test(ntfyUrl)) return false;
+    if (!ntfyUrl || !/^https:\/\//i.test(ntfyUrl)) {
+      logEvent("warn", "quota_alert_failed", {
+        ...baseLogFields,
+        target: "ntfy",
+        status: null,
+        message: !ntfyUrl ? "NTFY_URL is not configured for quota alert delivery" : "NTFY_URL must use https://"
+      });
+      return false;
+    }
     const familyTopic = String(env.NTFY_TOPIC || "little-heroes").replace(/[^A-Za-z0-9_-]/g, "").slice(0, 64) || "little-heroes";
     const configuredOps = env.NTFY_OPS_TOPIC !== undefined ? String(env.NTFY_OPS_TOPIC).replace(/[^A-Za-z0-9_-]/g, "").slice(0, 64) : "";
     const topic = configuredOps || "little-heroes-ops";
     // Operational alerts must never publish to the family topic.
-    if (topic === "little-heroes" || topic === familyTopic) return false;
+    if (topic === "little-heroes" || topic === familyTopic) {
+      logEvent("warn", "quota_alert_failed", {
+        ...baseLogFields,
+        target: "ntfy",
+        status: null,
+        message: "Refusing to publish quota alert to family topic"
+      });
+      return false;
+    }
     const headers = {
       Title: "AI daily quota warning",
       Tags: "warning,robot",
@@ -453,14 +588,31 @@ export async function dispatchWorkerQuotaAlert(env, usage, { fetchImpl = globalT
       headers,
       body: `Cloudflare Worker reached ${summary} on ${usage.date} UTC.`
     });
-    return Boolean(resp && resp.ok);
+    if (resp && resp.ok) return true;
+    logEvent("warn", "quota_alert_failed", {
+      ...baseLogFields,
+      target: "ntfy",
+      status: resp && typeof resp.status === "number" ? resp.status : null,
+      message: `Direct ntfy rejected quota alert with HTTP ${resp && resp.status !== undefined ? resp.status : "unknown"}`
+    });
+    return false;
   } catch (err) {
     logEvent("warn", "quota_alert_failed", {
-      message: String(err && err.message ? err.message : err).slice(0, 300),
-      utcDate: usage?.date || null
+      ...baseLogFields,
+      target: "ntfy",
+      status: null,
+      message: String(err && err.message ? err.message : err).slice(0, 300)
     });
     return false;
   }
+}
+
+async function dispatchAndMarkQuotaAlert(env, dailyUsage, { traceFields = {}, traceContext = null } = {}) {
+  const delivered = await dispatchWorkerQuotaAlert(env, dailyUsage, { traceFields });
+  if (delivered) {
+    await markDailyQuotaAlertDelivered(env, dailyUsage, { traceContext });
+  }
+  return delivered;
 }
 
 function quotaHeaders(dailyUsage) {
@@ -502,7 +654,7 @@ async function trackDailyQuotaInBackground(env, { model, route, traceFields, tra
       utcDate: dailyUsage.date
     });
     if (dailyUsage.shouldAlert) {
-      await dispatchWorkerQuotaAlert(env, dailyUsage);
+      await dispatchAndMarkQuotaAlert(env, dailyUsage, { traceFields, traceContext });
     }
     return dailyUsage;
   } catch (err) {
@@ -519,7 +671,7 @@ async function resolveOrScheduleDailyQuota(env, ctx, { model, route, traceFields
   if (syncQuota) {
     const dailyUsage = await recordDailyImageUsage(env, { model, route, traceContext });
     if (dailyUsage && dailyUsage.shouldAlert) {
-      scheduleBackgroundTask(ctx, dispatchWorkerQuotaAlert(env, dailyUsage));
+      scheduleBackgroundTask(ctx, dispatchAndMarkQuotaAlert(env, dailyUsage, { traceFields, traceContext }));
     }
     return dailyUsage;
   }
@@ -550,13 +702,17 @@ export async function buildModelInput(model, { prompt, seed, negative_prompt }) 
   return { prompt: String(prompt).slice(0, FLUX_PROMPT_CHARS), steps: FLUX_STEPS };
 }
 
+function base64ToBytes(base64) {
+  const bin = atob(base64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return bytes;
+}
+
 /** Normalise what a model returned (binary stream, or JSON with base64) into JPEG/PNG bytes. */
 export async function resultToBytes(result) {
   if (result && typeof result === "object" && typeof result.image === "string") {
-    const bin = atob(result.image);
-    const bytes = new Uint8Array(bin.length);
-    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-    return bytes;
+    return base64ToBytes(result.image);
   }
   return new Uint8Array(await new Response(result).arrayBuffer());
 }
@@ -566,6 +722,46 @@ function sniffMime(bytes) {
   if (bytes[0] === 0xff && bytes[1] === 0xd8) return "image/jpeg";
   if (bytes[0] === 0x52 && bytes[1] === 0x49) return "image/webp";
   return "image/jpeg";
+}
+
+function isBase64Descriptor(value) {
+  return Boolean(value && typeof value === "object" && typeof value.base64 === "string");
+}
+
+function base64DecodedByteLength(base64) {
+  const len = base64.length;
+  if (len === 0) return 0;
+  if (len % 4 === 1) throw new Error("model returned invalid base64");
+  let padding = 0;
+  if (base64.endsWith("==")) padding = 2;
+  else if (base64.endsWith("=")) padding = 1;
+  return Math.floor((len * 3) / 4) - padding;
+}
+
+function sniffMimeFromBase64(base64) {
+  const headerBin = atob(base64.slice(0, 4));
+  const headerBytes = new Uint8Array(headerBin.length);
+  for (let i = 0; i < headerBin.length; i++) headerBytes[i] = headerBin.charCodeAt(i);
+  return sniffMime(headerBytes);
+}
+
+/**
+ * Keep FLUX base64 strings intact in O(1) when returning JSON without cutout,
+ * avoiding a full-image decode and re-encode round-trip.
+ */
+async function normalizeModelResult(result, allowBase64Passthrough) {
+  if (allowBase64Passthrough && result && typeof result === "object" && typeof result.image === "string") {
+    let base64 = result.image;
+    if (base64.length > 0 && (/\s/.test(base64[0]) || /\s/.test(base64[base64.length - 1]))) {
+      base64 = base64.trim();
+    }
+    const byteLength = base64DecodedByteLength(base64);
+    if (byteLength < 1000) {
+      return { base64, byteLength, mimeType: "image/jpeg" };
+    }
+    return { base64, byteLength, mimeType: sniffMimeFromBase64(base64) };
+  }
+  return resultToBytes(result);
 }
 
 function maskClientIp(ip) {
@@ -754,12 +950,19 @@ export default {
       let usedModel = "";
 
       const wantCutout = body.cutout === true;
+      const allowBase64Passthrough = !wantCutout && format !== "image" && format !== "binary";
       const syncQuota = shouldSyncQuota(request, url);
-      const finish = async (outBytes, model, extra = {}) => {
-        let finalBytes = outBytes;
+      const finish = async (outPayload, model, extra = {}) => {
+        let finalBytes = outPayload;
         let cutDone = false;
-        if (wantCutout) ({ bytes: finalBytes, cutout: cutDone } = await cutoutBytes(env, outBytes, traceFields));
-        return { finalBytes, cutDone, model, extra };
+        if (wantCutout) {
+          const rawBytes = isBase64Descriptor(outPayload) ? base64ToBytes(outPayload.base64) : outPayload;
+          ({ bytes: finalBytes, cutout: cutDone } = await cutoutBytes(env, rawBytes, traceFields));
+        }
+        const mimeType = cutDone
+          ? "image/webp"
+          : (isBase64Descriptor(finalBytes) ? finalBytes.mimeType : sniffMime(finalBytes));
+        return { finalBytes, cutDone, mimeType, model, extra };
       };
 
       // "Change it": edit an existing picture. Never falls back to plain text-to-image,
@@ -773,7 +976,7 @@ export default {
         for (const model of editModels) {
           try {
             const result = await env.AI.run(model, await buildKleinInput({ prompt: buildEditPrompt(prompt), seed, references: [source], raw: true }));
-            const out = await resultToBytes(result);
+            const out = await normalizeModelResult(result, allowBase64Passthrough);
             if (out.byteLength < 1000) throw new Error(`model returned only ${out.byteLength} bytes`);
             bytes = out;
             usedModel = model;
@@ -799,7 +1002,7 @@ export default {
           traceContext: trace,
           syncQuota
         });
-        return respond(imageResponse(done.finalBytes, done.cutDone ? "image/webp" : sniffMime(done.finalBytes), format, {
+        return respond(imageResponse(done.finalBytes, done.mimeType, format, {
           model: usedModel, cutout: wantCutout ? done.cutDone : undefined, edited: true, prompt, seed, attempts
         }, { ...corsHeaders, ...quotaHeaders(dailyUsage) }), "image_edited", {
           mode: "edit",
@@ -822,7 +1025,7 @@ export default {
       if (references.length) {
         try {
           const result = await env.AI.run(FLUX2_KLEIN, await buildKleinInput({ prompt, seed, references }));
-          const out = await resultToBytes(result);
+          const out = await normalizeModelResult(result, allowBase64Passthrough);
           if (out.byteLength < 1000) throw new Error(`model returned only ${out.byteLength} bytes`);
           bytes = out;
           usedModel = FLUX2_KLEIN;
@@ -836,7 +1039,7 @@ export default {
       for (const model of bytes ? [] : buildModelOrder(requestedModel === FLUX2_KLEIN ? MODEL_CHAIN[0] : requestedModel)) {
         try {
           const result = await env.AI.run(model, await buildModelInput(model, { prompt, seed, negative_prompt }));
-          const out = await resultToBytes(result);
+          const out = await normalizeModelResult(result, allowBase64Passthrough);
           if (out.byteLength < 1000) throw new Error(`model returned only ${out.byteLength} bytes`);
           bytes = out;
           usedModel = model;
@@ -864,7 +1067,7 @@ export default {
         traceContext: trace,
         syncQuota
       });
-      return respond(imageResponse(done.finalBytes, done.cutDone ? "image/webp" : sniffMime(done.finalBytes), format, {
+      return respond(imageResponse(done.finalBytes, done.mimeType, format, {
         model: usedModel,
         cutout: wantCutout ? done.cutDone : undefined,
         attempts,
@@ -896,22 +1099,25 @@ export default {
 };
 
 /** Raw image or JSON data-URI response, depending on the requested format. */
-function imageResponse(bytes, mimeType, format, info, corsHeaders) {
+function imageResponse(payload, mimeType, format, info, corsHeaders) {
+  const resolvedMime = mimeType || (isBase64Descriptor(payload) ? payload.mimeType : sniffMime(payload));
   if (format === "image" || format === "binary") {
-    return new Response(bytes, {
+    const rawBytes = isBase64Descriptor(payload) ? base64ToBytes(payload.base64) : payload;
+    return new Response(rawBytes, {
       status: 200,
       headers: {
-        "Content-Type": mimeType,
+        "Content-Type": resolvedMime,
         "X-Image-Model": info.model,
         "Cache-Control": "public, max-age=604800, immutable",
         ...corsHeaders
       }
     });
   }
+  const base64 = isBase64Descriptor(payload) ? payload.base64 : arrayBufferToBase64(payload);
   return json({
     success: true,
-    dataUri: `data:${mimeType};base64,${arrayBufferToBase64(bytes)}`,
-    mimeType,
+    dataUri: `data:${resolvedMime};base64,${base64}`,
+    mimeType: resolvedMime,
     model: info.model,
     fallbackFrom: info.attempts && info.attempts.length ? info.attempts : undefined,
     usedReferences: info.usedReferences,

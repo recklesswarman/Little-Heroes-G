@@ -284,27 +284,27 @@ await test('ParentPortalView renders active count and enrolled passkeys list wit
   assert.ok(html.includes('data-passkey-id="cred_iphone"'), 'Remove button for cred_iphone should render');
 });
 
-await test('ParentPortalView disables passkey setup with cloud ledger notice in legacy mode', async () => {
+await test('ParentPortalView disables passkey setup with sync-account notice in local-only mode', async () => {
   walletService.setLedgerMode('legacy');
   setActiveAdminTab('settings');
   setEnrolledPasskeysForTest([], null);
 
   const html = renderParentPortalView();
   assert.ok(html.includes('PIN only'), 'Legacy mode should show PIN only');
-  assert.ok(html.includes('Cloud ledger mode is required for passkeys'), 'Legacy mode should explain cloud ledger requirement');
+  assert.ok(html.includes('Sync your family account to enable fingerprint unlock'), 'Local-only mode should explain synced family account requirement in plain language');
   assert.ok(html.includes('id="test-biometric-btn" disabled'), 'Setup button must be disabled in legacy mode');
 });
 
-await test('ParentPortalView disables passkey setup on plain HTTP', async () => {
+await test('ParentPortalView disables passkey setup on non-secure connection', async () => {
   walletService.setLedgerMode('authoritative');
   globalThis.window.isSecureContext = false;
   globalThis.window.location = { protocol: 'http:', hostname: '192.168.1.50', origin: 'http://192.168.1.50:3000' };
   setActiveAdminTab('settings');
 
   const html = renderParentPortalView();
-  assert.ok(html.includes('PIN only'), 'Plain HTTP should show PIN only');
-  assert.ok(html.includes('HTTPS required'), 'Plain HTTP should show HTTPS required');
-  assert.ok(html.includes('id="test-biometric-btn" disabled'), 'Setup button must be disabled on plain HTTP');
+  assert.ok(html.includes('PIN only'), 'Non-secure connection should show PIN only');
+  assert.ok(html.includes('Secure link required'), 'Non-secure connection should show plain-language secure link badge');
+  assert.ok(html.includes('id="test-biometric-btn" disabled'), 'Setup button must be disabled on non-secure connection');
 });
 
 // Cleanup

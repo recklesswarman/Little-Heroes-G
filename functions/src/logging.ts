@@ -3,9 +3,11 @@
 // canonical schema (severity, message, service, event, requestId, status, latencyMs)
 // and redacts secrets / child message text.
 import * as logger from "firebase-functions/logger";
+import { HttpsError } from "firebase-functions/v2/https";
 import { AsyncLocalStorage } from "node:async_hooks";
 import crypto from "node:crypto";
 import type { Request, Response, NextFunction } from "express";
+import { setDefaultGeminiUsageLogFn } from "./storyEngine/geminiUsage";
 
 export const SERVICE_NAME = "little-heroes-functions";
 
@@ -164,10 +166,18 @@ export function stripCallableTrace<T>(data: T): T {
   return clone as T;
 }
 
-export function runCallableWithTrace<T>(
+export function statusFromError(err: unknown): number {
+  if (err instanceof HttpsError && err.httpErrorCode && typeof err.httpErrorCode.status === "number") {
+    return err.httpErrorCode.status;
+  }
+  return 500;
+}
+
+export async function runCallableWithTrace<T>(
   request: { rawRequest?: { headers?: Record<string, unknown> }; data?: unknown },
-  fn: (ctx: TraceContext, cleanData: Record<string, unknown>) => T
-): T {
+  fn: (ctx: TraceContext, cleanData: Record<string, unknown>) => Promise<T> | T,
+  functionName = "unknown"
+): Promise<T> {
   const tracePayload = extractCallableTracePayload(request?.data);
   const ctx = parseTraceContext(
     request?.rawRequest?.headers as Record<string, unknown> | undefined,
@@ -176,7 +186,42 @@ export function runCallableWithTrace<T>(
   const cleanData = (request?.data && typeof request.data === "object" && !Array.isArray(request.data))
     ? stripCallableTrace(request.data as Record<string, unknown>)
     : {};
-  return traceStorage.run(ctx, () => fn(ctx, cleanData));
+  const fnName = (typeof functionName === "string" && functionName.trim()) ? functionName.trim() : "unknown";
+  const startNs = process.hrtime.bigint();
+  return traceStorage.run(ctx, async () => {
+    try {
+      const result = await fn(ctx, cleanData);
+      const latencyMs = Math.round(Number(process.hrtime.bigint() - startNs) / 1e4) / 100;
+      logInfo("callable_request", `Callable ${fnName} succeeded`, {
+        functionName: fnName,
+        status: 200,
+        latencyMs,
+        requestId: ctx.requestId,
+        traceId: ctx.traceId,
+      });
+      return result;
+    } catch (err) {
+      const latencyMs = Math.round(Number(process.hrtime.bigint() - startNs) / 1e4) / 100;
+      const status = statusFromError(err);
+      const errorCode = err instanceof HttpsError ? err.code : "internal";
+      const fields: LogFields = {
+        functionName: fnName,
+        status,
+        latencyMs,
+        requestId: ctx.requestId,
+        traceId: ctx.traceId,
+        errorCode,
+        error: errorSummary(err),
+      };
+      const msg = `Callable ${fnName} failed (${errorCode})`;
+      if (status >= 500) {
+        logError("callable_error", msg, fields);
+      } else {
+        logWarn("callable_rejected", msg, fields);
+      }
+      throw err;
+    }
+  });
 }
 
 export interface LogFields {
@@ -271,6 +316,16 @@ export function logError(event: string, message: string, fields: LogFields = {})
   logger.error(message, buildPayload(event, fields));
 }
 
+// Route shared geminiUsage telemetry through the AsyncLocalStorage-aware Cloud Functions logger by default.
+setDefaultGeminiUsageLogFn((payload: Record<string, unknown>) => {
+  const event = typeof payload?.event === "string" && payload.event ? payload.event : "gemini_usage";
+  if (payload?.severity === "WARNING") {
+    logWarn(event, "Gemini API usage", payload);
+  } else {
+    logInfo(event, "Gemini API usage", payload);
+  }
+});
+
 export type SecuritySeverity = "INFO" | "WARNING" | "ERROR";
 
 export interface SecurityEventInput {
@@ -295,6 +350,7 @@ export function logSecurityEvent(input: SecurityEventInput): void {
   const severity: SecuritySeverity = input.severity ?? "WARNING";
   let payload: Record<string, unknown>;
   try {
+    const active = getActiveTraceContext();
     const safeDetails = input.details && typeof input.details === "object"
       ? (redactFields(input.details) as Record<string, unknown>)
       : {};
@@ -310,7 +366,12 @@ export function logSecurityEvent(input: SecurityEventInput): void {
       householdTag: input.householdCode ? householdTag(String(input.householdCode).slice(0, 32)) : null,
       actorUidTag: input.uid ? uidTag(String(input.uid).slice(0, 128)) : null,
       ipHash: hashIp(input.ip),
-      requestId: input.requestId ?? null,
+      requestId: input.requestId || active?.requestId || null,
+      ...(active ? {
+        traceId: active.traceId,
+        spanId: active.spanId,
+        "logging.googleapis.com/trace": active.gcpTrace,
+      } : {}),
       details: safeDetails,
     };
   } catch {
@@ -346,12 +407,17 @@ export function logSecurityEvent(input: SecurityEventInput): void {
 }
 
 export function createStoryLogger(requestId: string | null = null) {
+  const withRequestId = (fields: LogFields): LogFields =>
+    requestId !== null ? { ...fields, requestId } : fields;
   return {
+    info(message: string, fields: LogFields = {}) {
+      logInfo(fields.event || "story_engine_info", message, withRequestId(fields));
+    },
     warn(message: string, fields: LogFields = {}) {
-      logWarn(fields.event || "story_engine_warning", message, { ...fields, requestId });
+      logWarn(fields.event || "story_engine_warning", message, withRequestId(fields));
     },
     error(message: string, fields: LogFields = {}) {
-      logError(fields.event || "story_engine_error", message, { ...fields, requestId });
+      logError(fields.event || "story_engine_error", message, withRequestId(fields));
     },
   };
 }

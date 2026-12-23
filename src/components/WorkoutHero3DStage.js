@@ -47,6 +47,7 @@ import {
 
 import { WorkoutHeroDuoCanvas } from './WorkoutHeroDuoCanvas.js';
 import { isWebGLSupported } from '../utils/webglSupport.js';
+import { createCanvasAnimationLoop } from '../utils/canvasAnimationLoop.js';
 
 // =============================================================================
 // WEBGL SHADERS
@@ -148,14 +149,30 @@ export class WorkoutHero3DStage {
     this.attributes = {};
     this.meshBufferCache = new WeakMap();
 
-    this.animId = null;
     this.isAnimating = true;
     this.isPaused = Boolean(options.initialPaused);
     this.isDestroyed = false;
 
     this.clock = 0;
-    this.lastTimestamp = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
     this.beatPulse = 0;
+
+    this.animationLoop = createCanvasAnimationLoop({
+      maxDt: 0.1,
+      unit: 'seconds',
+      pauseOnReducedMotion: true,
+      onFrame: (dt) => {
+        if (this.isDestroyed || this.isFallback) return;
+        if (!this.isPaused && this.isAnimating) {
+          this.update(dt);
+        }
+        this.render();
+      },
+      onStaticFrame: () => {
+        if (this.isDestroyed || this.isFallback) return;
+        this.applyCurrentPose();
+        this.render();
+      }
+    });
 
     // Floor Pedestal Primitives
     this.floorArenaMesh = null;
@@ -204,7 +221,10 @@ export class WorkoutHero3DStage {
       this.handleResize();
 
       // Listen for window resize
-      this._resizeHandler = () => this.handleResize();
+      this._resizeHandler = () => {
+        this.handleResize();
+        this.renderIfPaused();
+      };
       if (typeof window !== 'undefined') {
         window.addEventListener('resize', this._resizeHandler);
       }
@@ -232,9 +252,8 @@ export class WorkoutHero3DStage {
     if (this.canvas && this._contextLostHandler) {
       this.canvas.removeEventListener('webglcontextlost', this._contextLostHandler);
     }
-    if (this.animId && typeof cancelAnimationFrame === 'function') {
-      cancelAnimationFrame(this.animId);
-      this.animId = null;
+    if (this.animationLoop) {
+      this.animationLoop.stop();
     }
     if (typeof document !== 'undefined') {
       this.fallbackCanvas = new WorkoutHeroDuoCanvas(this.container, {
@@ -397,13 +416,16 @@ export class WorkoutHero3DStage {
         this.coachRig = createCoachRig(this.coachId, this.options);
       }
     }
+    this.renderIfPaused();
   }
 
   setTimeRemaining(seconds) {
     this.workoutTimeRemaining = seconds;
     if (this.isFallback && this.fallbackCanvas) {
       this.fallbackCanvas.setTimeRemaining(seconds);
+      return;
     }
+    this.renderIfPaused();
   }
 
   setTotalDuration(seconds) {
@@ -411,14 +433,18 @@ export class WorkoutHero3DStage {
     this.totalDuration = Number.isFinite(parsed) && parsed > 0 ? parsed : 60;
     if (this.isFallback && this.fallbackCanvas && typeof this.fallbackCanvas.setTotalDuration === 'function') {
       this.fallbackCanvas.setTotalDuration(this.totalDuration);
+      return;
     }
+    this.renderIfPaused();
   }
 
   triggerBeat() {
     this.beatPulse = 1.0;
     if (this.isFallback && this.fallbackCanvas) {
       this.fallbackCanvas.triggerBeat();
+      return;
     }
+    this.renderIfPaused();
   }
 
   startAnimation() {
@@ -426,35 +452,42 @@ export class WorkoutHero3DStage {
     this.isPaused = false;
     if (this.isFallback && this.fallbackCanvas) {
       this.fallbackCanvas.startAnimation();
+      return;
     }
+    this.renderIfPaused();
   }
 
   pauseAnimation() {
     this.isPaused = true;
     if (this.isFallback && this.fallbackCanvas) {
       this.fallbackCanvas.pauseAnimation();
+      return;
     }
+    this.renderIfPaused();
   }
 
   resumeAnimation() {
     this.isPaused = false;
     if (this.isFallback && this.fallbackCanvas) {
       this.fallbackCanvas.resumeAnimation();
+      return;
     }
+    this.renderIfPaused();
   }
 
   stopAnimation() {
     this.isAnimating = false;
     if (this.isFallback && this.fallbackCanvas) {
       this.fallbackCanvas.stopAnimation();
+      return;
     }
+    this.renderIfPaused();
   }
 
   destroy() {
     this.isDestroyed = true;
-    if (this.animId && typeof cancelAnimationFrame === 'function') {
-      cancelAnimationFrame(this.animId);
-      this.animId = null;
+    if (this.animationLoop) {
+      this.animationLoop.stop();
     }
     if (typeof window !== 'undefined' && this._resizeHandler) {
       window.removeEventListener('resize', this._resizeHandler);
@@ -476,37 +509,40 @@ export class WorkoutHero3DStage {
   // ANIMATION LOOP & RENDER PIPELINE
   // ===========================================================================
 
-  startLoop() {
-    const loop = (timestamp) => {
-      if (this.isDestroyed || this.isFallback) return;
+  get isRunning() {
+    if (this.isFallback && this.fallbackCanvas) {
+      return this.fallbackCanvas.isRunning;
+    }
+    return this.animationLoop ? this.animationLoop.isRunning : false;
+  }
 
-      const now = timestamp || ((typeof performance !== 'undefined') ? performance.now() : Date.now());
-      const dt = Math.min((now - this.lastTimestamp) / 1000, 0.1);
-      this.lastTimestamp = now;
+  get rafId() {
+    if (this.isFallback && this.fallbackCanvas) {
+      return this.fallbackCanvas.rafId;
+    }
+    return this.animationLoop ? this.animationLoop.rafId : null;
+  }
 
-      if (!this.isPaused && this.isAnimating) {
-        this.update(dt);
-      }
-      this.render();
+  get animId() {
+    return this.animationLoop ? this.animationLoop.rafId : null;
+  }
 
-      if (typeof requestAnimationFrame === 'function') {
-        this.animId = requestAnimationFrame(loop);
-      }
-    };
+  get lastTimestamp() {
+    return this.animationLoop ? this.animationLoop.lastTimestamp : null;
+  }
 
-    if (typeof requestAnimationFrame === 'function') {
-      this.animId = requestAnimationFrame(loop);
+  renderIfPaused() {
+    if (this.animationLoop && !this.animationLoop.isRunning && !this.isDestroyed && !this.isFallback) {
+      this.animationLoop.renderFrame();
     }
   }
 
-  update(dt) {
-    this.clock += dt;
+  startLoop() {
+    if (this.isDestroyed || this.isFallback) return;
+    this.animationLoop.start();
+  }
 
-    // Decay beat pulse
-    if (this.beatPulse > 0) {
-      this.beatPulse = Math.max(0, this.beatPulse - dt * 3.5);
-    }
-
+  applyCurrentPose() {
     // Apply gross-motor forward kinematics to both character rigs
     if (this.avatarRig) {
       applyWorkoutKinematics(
@@ -532,6 +568,17 @@ export class WorkoutHero3DStage {
         this.totalDuration
       );
     }
+  }
+
+  update(dt) {
+    this.clock += dt;
+
+    // Decay beat pulse
+    if (this.beatPulse > 0) {
+      this.beatPulse = Math.max(0, this.beatPulse - dt * 3.5);
+    }
+
+    this.applyCurrentPose();
   }
 
   render() {

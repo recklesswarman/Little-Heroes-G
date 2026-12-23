@@ -244,7 +244,7 @@ async function run() {
     );
     const sanctSrc = fs.readFileSync(path.resolve('src/views/PetSanctuaryView.js'), 'utf8');
     assert.ok(
-      sanctSrc.includes('store.batch(') && sanctSrc.includes('store.claimExpeditionRewards()'),
+      /store\.batch\s*\([\s\S]*?store\.claimExpeditionRewards\s*\(/.test(sanctSrc),
       'PetSanctuaryView.js must wrap expedition claim handler in store.batch()'
     );
     console.log('  ✅ 3. Compound Dance Party (3 paths) & Pet Sanctuary expedition claim execute 1 local flush');

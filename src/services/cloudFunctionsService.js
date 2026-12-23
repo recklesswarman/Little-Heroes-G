@@ -2,8 +2,10 @@ import { guardReplyText, householdAvoidTopics, logServerSafetyEvents } from './c
 import { auth, ensureAuthReady, getFirebaseFunctions } from "../config/firebase.js";
 import { store } from "../state/store.js";
 import { buildFallbackMicroQuests } from "../../shared/fallbackMicroQuests.js";
+import { sanitizeCustomPetMetadata } from "../../shared/petPersonas.js";
 import { createCallableTracePayload } from "./serverApi.js";
 import { generateOfflineMicroQuests } from "./journeyCoordinator.js";
+import { reportError } from "./telemetryService.js";
 
 function getActiveHouseholdCode() {
   try {
@@ -68,10 +70,17 @@ export function buildChatWithPetPayload(params = {}, deps = {}) {
     ? params.readingLevel.trim()
     : (targetHero.readingLevel || "early");
 
+  const customPetSource = params.customPet
+    || (activePet?.isCustom === true && (!params.petId || String(params.petId).trim() === String(activePet.id || '').trim())
+      ? activePet
+      : null);
+  const sanitizedCustomPet = customPetSource ? sanitizeCustomPetMetadata(customPetSource) : null;
+
   const payload = {
     householdCode,
     heroId,
     petId,
+    ...(sanitizedCustomPet ? { customPet: sanitizedCustomPet } : {}),
     childName,
     heroName: childName,
     ageTier,
@@ -99,6 +108,7 @@ class CloudFunctionsService {
     this._httpsCallable = null;
     this.callableFactory = null;
     this.ensureAuthReady = ensureAuthReady;
+    this.getFirebaseFunctions = getFirebaseFunctions;
   }
 
   get functionsInstance() {
@@ -120,7 +130,7 @@ class CloudFunctionsService {
     try {
       if (!this._functionsLoaded) {
         const [fnInstance, fnMod] = await Promise.all([
-          getFirebaseFunctions(),
+          this.getFirebaseFunctions(),
           import("firebase/functions")
         ]);
         this._httpsCallable = fnMod?.httpsCallable || null;
@@ -134,6 +144,8 @@ class CloudFunctionsService {
       }
     } catch (err) {
       console.warn("Cloud Functions SDK unavailable (offline mode):", err?.message || err);
+      const safeName = /^[A-Za-z0-9_-]{1,48}$/.test(String(name || '')) ? name : 'unknown';
+      reportError(err, { service: 'cloudFunctionsService', op: `getCallable.${safeName}`, severity: 'warning', code: err?.code });
       return null;
     }
     if (!this._functionsInstance || typeof this._httpsCallable !== 'function') {
@@ -196,6 +208,7 @@ class CloudFunctionsService {
       return response;
     } catch (err) {
       console.warn("Cloud function chatWithPet error, falling back:", err);
+      reportError(err, { service: 'cloudFunctionsService', op: 'chatWithPet', severity: 'warning', code: err?.code });
       return {
         reply: `*${fallbackPetName} bounces enthusiastically!* "Let's go on an adventure!"`,
         petName: fallbackPetName,
@@ -241,6 +254,7 @@ class CloudFunctionsService {
         message: err?.message,
         details: err?.details
       });
+      reportError(err, { service: 'cloudFunctionsService', op: 'verifyChoreSubmission', severity: 'error', code: err?.code });
       throw err;
     }
   }
@@ -274,6 +288,7 @@ class CloudFunctionsService {
       return result.data;
     } catch (err) {
       console.warn("Cloud function getParentInsights error:", err);
+      reportError(err, { service: 'cloudFunctionsService', op: 'getParentInsights', severity: 'error', code: err?.code });
       throw err;
     }
   }
@@ -296,6 +311,7 @@ class CloudFunctionsService {
       return result.data;
     } catch (err) {
       console.warn("Cloud function updateCompanionSettings notice, falling back:", err);
+      reportError(err, { service: 'cloudFunctionsService', op: 'updateCompanionSettings', severity: 'warning', code: err?.code });
       return { status: "local", updated: settings };
     }
   }
@@ -368,6 +384,7 @@ class CloudFunctionsService {
       return buildOfflineResult();
     } catch (err) {
       console.warn("Cloud function generateDailyMicroQuests error, falling back:", err);
+      reportError(err, { service: 'cloudFunctionsService', op: 'generateDailyMicroQuests', severity: 'warning', code: err?.code });
       return buildOfflineResult();
     }
   }

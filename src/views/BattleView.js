@@ -31,6 +31,113 @@ import { isGuestPreviewSession } from '../components/previewableViews.js';
 import { modalDialogAttrs, registerModalDismissHandler, syncModalDialogA11y } from '../utils/modalDialogA11y.js';
 
 let battleCanvasKeydownCleanup = null;
+let isBattleOptionsOpen = false;
+let battleOptionsOutsideCleanup = null;
+let battleOptionsKeydownCleanup = null;
+
+export function resolveBattleReturnContext(previousView = store.state?.previousView) {
+  if (['quest_map', 'world_map', 'adventures_map'].includes(previousView)) {
+    return {
+      targetView: 'quest_map',
+      shortLabel: 'World Map',
+      returnLabel: 'RETURN TO WORLD MAP',
+      actionLabel: 'Return to World Map',
+      icon: 'explore'
+    };
+  }
+  if (['bedtime_story', 'bedtime_sanctuary'].includes(previousView)) {
+    return {
+      targetView: 'bedtime_story',
+      shortLabel: 'Bedtime',
+      returnLabel: 'RETURN TO BEDTIME',
+      actionLabel: 'Return to Bedtime',
+      icon: 'auto_stories'
+    };
+  }
+  if (previousView === 'hero_hq') {
+    return {
+      targetView: 'hero_hq',
+      shortLabel: 'Hero HQ',
+      returnLabel: 'RETURN TO HERO HQ',
+      actionLabel: 'Return to Hero HQ',
+      icon: 'apartment'
+    };
+  }
+  return {
+    targetView: 'dashboard',
+    shortLabel: 'Quests',
+    returnLabel: 'RETURN TO QUESTS',
+    actionLabel: 'Return to Quests',
+    icon: 'home'
+  };
+}
+
+export function getVisionHudCopy({
+  cameraActive = isCameraActive,
+  brushing = Boolean(visionSnapshot?.isBrushing),
+  micActive = isMicActive,
+  micScrubbing = Boolean(isMicScrubbing || micCadenceScore > 15),
+  mode = sensorMode,
+  simulation = isSimulationModeActive,
+  fallbackOverride = isFallbackManualOverride,
+  errorKind = sensorErrorState?.kind || null
+} = {}) {
+  let statusLabel;
+  let statusTone;
+  if (cameraActive) {
+    if (brushing) {
+      statusLabel = 'Magic Mirror: Brushing!';
+      statusTone = 'emerald';
+    } else {
+      statusLabel = 'Magic Mirror: Ready';
+      statusTone = 'amber';
+    }
+  } else if (micActive || mode === 'audio') {
+    statusLabel = micScrubbing ? 'Listening: Brushing!' : 'Listening: Ready';
+    statusTone = 'cyan';
+  } else if (simulation) {
+    statusLabel = 'Practice Battle';
+    statusTone = 'cyan';
+  } else {
+    statusLabel = 'Hero Shield Mode';
+    statusTone = 'cyan';
+  }
+
+  const cameraOff = Boolean(fallbackOverride || (!cameraActive && mode !== 'initializing'));
+  const toggleLabel = cameraOff
+    ? (errorKind === 'denied' ? '📷 Unlock Camera' : '📷 Turn On Magic Mirror')
+    : '🛡️ Hero Shield Mode';
+
+  return { statusLabel, statusTone, toggleLabel, cameraOff };
+}
+
+function cleanupBattleOptionsListeners() {
+  if (typeof battleOptionsOutsideCleanup === 'function') {
+    battleOptionsOutsideCleanup();
+    battleOptionsOutsideCleanup = null;
+  }
+  if (typeof battleOptionsKeydownCleanup === 'function') {
+    battleOptionsKeydownCleanup();
+    battleOptionsKeydownCleanup = null;
+  }
+}
+
+function setBattleOptionsOpen(nextOpen, { restoreFocus = false } = {}) {
+  isBattleOptionsOpen = Boolean(nextOpen);
+  if (typeof document === 'undefined') return;
+  const drawer = document.getElementById('battle-options-drawer');
+  const toggleBtn = document.getElementById('battle-options-toggle-btn');
+  if (drawer && drawer.classList) {
+    drawer.classList.toggle('hidden', !isBattleOptionsOpen);
+    drawer.classList.toggle('flex', isBattleOptionsOpen);
+  }
+  if (toggleBtn) {
+    toggleBtn.setAttribute('aria-expanded', isBattleOptionsOpen ? 'true' : 'false');
+    if (!isBattleOptionsOpen && restoreFocus && typeof toggleBtn.focus === 'function') {
+      toggleBtn.focus();
+    }
+  }
+}
 
 // How long a brushing battle lasts. A boss crafted in the Studio keeps the
 // length the parent picked for it; every other boss uses the household default
@@ -433,11 +540,16 @@ function renderBattleHypeCaptionDom(line) {
   if (typeof document === 'undefined') return;
   const pill = document.getElementById('battle-hype-caption-pill');
   const textEl = document.getElementById('battle-hype-caption-text');
+  const rexStrip = document.getElementById('rex-coach-strip');
   const trimmed = String(line || '').trim();
   if (textEl) textEl.textContent = trimmed;
   if (pill && pill.classList) {
     pill.classList.toggle('hidden', !trimmed);
     pill.classList.toggle('inline-flex', Boolean(trimmed));
+  }
+  if (rexStrip && rexStrip.classList) {
+    rexStrip.classList.toggle('hidden', Boolean(trimmed));
+    rexStrip.classList.toggle('inline-flex', !trimmed);
   }
 }
 
@@ -620,18 +732,24 @@ function scheduleLaunchAfterModalClose() {
 // =========================================================================
 function renderBrushBossHpContentHtml(boss, hpPercent = 100) {
   return `
-    <div id="brush-hp-content" class="flex items-center gap-2.5 sm:gap-3 w-full">
-      <span class="text-xl sm:text-2xl filter drop-shadow-sm shrink-0">
-        ${escapeHtml(boss?.emoji || boss?.avatar || '🍬')}
-      </span>
-      <div class="flex flex-col min-w-0 flex-1 gap-1">
-        <div class="flex items-center justify-between gap-2">
-          <span id="battle-boss-name-hud" class="text-xs font-black tracking-wider text-amber-300 uppercase truncate">${escapeHtml(boss?.name || 'Sugar Villain')}</span>
-          <span id="boss-hp-percent" class="text-xs font-extrabold text-emerald-400 shrink-0 tabular-nums">${hpPercent}%</span>
-        </div>
+    <div id="brush-hp-content" class="flex items-center justify-between gap-2.5 w-full">
+      <div class="flex items-center gap-2 min-w-0">
+        <span class="w-7 h-7 rounded-full bg-amber-400/15 border border-amber-400/70 flex items-center justify-center text-base shrink-0" aria-hidden="true">
+          ${escapeHtml(boss?.emoji || boss?.avatar || '🍬')}
+        </span>
+        <span id="battle-boss-name-hud" class="text-xs sm:text-sm font-black tracking-wide text-slate-100 truncate">${escapeHtml(boss?.name || 'Sugar Villain')}</span>
+        ${currentSugarHazard ? `
+          <span id="sugar-hazard-badge" class="hidden md:inline-flex items-center gap-1 text-[11px] font-black text-amber-200 bg-amber-950/85 border border-amber-400/60 px-2 py-0.5 rounded-full shrink-0">
+            <span aria-hidden="true">${escapeHtml(currentSugarHazard.emoji)}</span>
+            <span>${escapeHtml(currentSugarHazard.name)}</span>
+          </span>
+        ` : ''}
+      </div>
+      <div class="flex items-center gap-2 flex-1 max-w-[155px] sm:max-w-[220px] shrink-0">
         <div class="w-full bg-slate-950 h-2.5 rounded-full overflow-hidden border border-slate-700/80 shadow-inner">
           <div id="boss-hp-bar" class="h-full bg-linear-to-r from-rose-500 via-amber-400 to-emerald-400 rounded-full transition-all duration-300 shadow-[0_0_8px_rgba(245,158,11,0.8)]" style="width: ${hpPercent}%;"></div>
         </div>
+        <span id="boss-hp-percent" class="text-xs font-extrabold text-emerald-400 shrink-0 tabular-nums">${hpPercent}%</span>
       </div>
     </div>
   `;
@@ -639,15 +757,15 @@ function renderBrushBossHpContentHtml(boss, hpPercent = 100) {
 
 function renderActiveZoneBannerHtml(activeQuad, streakCount = 0) {
   return `
-    <div id="active-zone-banner" class="relative z-20 w-full bg-slate-900/90 border-2 border-cyan-400 px-3.5 py-1.5 rounded-full shadow-[0_0_16px_rgba(6,182,212,0.35)] flex items-center justify-between gap-2 pointer-events-none transition-transform duration-300">
+    <div id="active-zone-banner" class="relative z-20 w-full bg-slate-950/85 border border-cyan-400 px-3 py-1 rounded-full shadow-[0_0_12px_rgba(6,182,212,0.28)] flex items-center justify-between gap-2 pointer-events-none transition-transform duration-300">
       <div class="flex items-center gap-1.5 min-w-0">
-        <span class="text-sm shrink-0">🪥</span>
-        <span class="text-xs font-extrabold text-cyan-300 uppercase tracking-wide shrink-0">BRUSHING ZONE:</span>
+        <span class="w-2 h-2 rounded-full bg-cyan-400 animate-pulse shrink-0" aria-hidden="true"></span>
+        <span class="text-xs font-extrabold text-cyan-300 tracking-wide shrink-0">Brushing Zone:</span>
         <span id="current-zone-status-text" class="text-xs font-bold text-white truncate">${escapeHtml(activeQuad.name)}</span>
       </div>
       <div class="flex items-center gap-1.5 shrink-0">
         <span id="brush-streak-badge" class="text-[11px] font-black text-orange-300 bg-orange-950/90 px-2 py-0.5 rounded-full border border-orange-500/60 ${streakCount >= 2 ? '' : 'hidden'}">🔥 x${streakCount}</span>
-        <span id="current-zone-badge" class="bg-amber-950/90 border border-amber-500/80 text-amber-300 text-[11px] font-black px-2 py-0.5 rounded-full">${activeQuad.zone}/5</span>
+        <span id="current-zone-badge" class="bg-amber-400 text-slate-950 text-[11px] font-black px-2 py-0.5 rounded-full tabular-nums">${activeQuad.zone}/5</span>
       </div>
     </div>
   `;
@@ -743,6 +861,12 @@ export function renderBattleView() {
   });
 
   const isGuestPreview = isGuestPreviewSession(store.getState());
+  const returnCtx = resolveBattleReturnContext();
+  const visionCopy = getVisionHudCopy();
+  const defaultRexCoachText = 'Get ready! Scrub in gentle circles on your top right teeth!';
+  const captionDisplayText = (currentRexCoachText && currentRexCoachText !== defaultRexCoachText)
+    ? currentRexCoachText
+    : (battleEncouragement || currentRexCoachText || defaultRexCoachText);
 
   return `
     <div class="relative w-full ${isGuestPreview ? 'h-[calc(100vh-124px)] min-h-[480px]' : 'h-[calc(100vh-64px)] min-h-[540px]'} overflow-hidden bg-linear-to-b from-[#0f172a] via-[#1e1b4b] to-[#081a2e] text-white font-headline select-none">
@@ -766,116 +890,84 @@ export function renderBattleView() {
       <!-- ================= 2. FLOW-BASED RESPONSIVE HUD OVERLAY ================= -->
       <div class="relative flex flex-col justify-between h-full w-full pointer-events-none">
 
-        <!-- ================= 2A. TOP FLEX-COLUMN HUD STACK ================= -->
-        <section id="battle-top-hud" class="w-full max-w-3xl mx-auto px-2.5 sm:px-4 pt-2 sm:pt-3 flex flex-col gap-1.5 sm:gap-2 pointer-events-none">
-          <div id="battle-header-rows" class="flex flex-col gap-1.5 sm:gap-2">
+        <!-- ================= 2A. STREAMLINED TWO-BAND TOP HUD STACK ================= -->
+        <section id="battle-top-hud" class="relative w-full max-w-3xl mx-auto px-3 sm:px-4 pt-2.5 sm:pt-3 flex flex-col gap-1.5 sm:gap-2 pointer-events-none">
+          <div id="battle-header-rows" class="flex flex-col gap-2">
 
-            <!-- Row 1: Map Exit Button, Centered Countdown Timer, Audio & Camera Controls -->
-            <div class="relative z-45 grid grid-cols-[1fr_auto_1fr] items-center gap-1.5 sm:gap-2">
+            <!-- Band 1: Contextual Exit Pill, Centered Countdown Timer, Compact Options Trigger -->
+            <div id="battle-top-bar" class="relative z-45 grid grid-cols-[1fr_auto_1fr] items-center gap-2">
               <div class="justify-self-start pointer-events-auto flex items-center">
-                <button id="battle-quit-btn" class="min-w-[44px] min-h-[44px] bg-linear-to-b from-amber-400 to-amber-500 hover:brightness-110 text-slate-950 font-black text-xs sm:text-sm px-2.5 sm:px-3.5 py-2 rounded-full border-2 border-amber-200 shadow-[0_3px_0_0_#b45309] flex items-center justify-center gap-1 active:translate-y-0.5 active:shadow-none transition-all shrink-0 cursor-pointer" title="Return to Map" aria-label="${escapeHtml(buildLabelInName('Map', 'Return to Map'))}">
+                <button id="battle-quit-btn" type="button" class="min-w-[44px] min-h-[44px] bg-linear-to-b from-amber-400 to-amber-500 hover:brightness-110 text-slate-950 font-black text-xs sm:text-sm px-3 sm:px-3.5 py-2 rounded-full border-2 border-amber-200 shadow-[0_3px_0_0_#b45309] flex items-center justify-center gap-1 active:translate-y-0.5 active:shadow-none transition-all shrink-0 cursor-pointer" title="${escapeHtml(returnCtx.actionLabel)}" aria-label="${escapeHtml(buildLabelInName(returnCtx.shortLabel, returnCtx.actionLabel))}">
                   ${renderIcon('arrow_back', { className: 'text-lg sm:text-xl font-black' })}
-                  <span class="hidden sm:inline">Map</span>
+                  <span class="truncate max-w-[92px] sm:max-w-none">${escapeHtml(returnCtx.shortLabel)}</span>
                 </button>
               </div>
 
               <div class="justify-self-center pointer-events-auto">
-                <div id="battle-timer-capsule" class="bg-slate-900/95 backdrop-blur-md px-4 sm:px-5 py-1.5 rounded-full border-2 ${battlePhase === 'floss' ? 'border-emerald-400 shadow-[0_0_20px_rgba(16,185,129,0.55)]' : 'border-amber-400 shadow-[0_0_20px_rgba(251,191,36,0.55)]'} flex items-center gap-1.5 sm:gap-2">
+                <div id="battle-timer-capsule" class="bg-slate-900/90 backdrop-blur-md px-4 sm:px-5 py-1.5 rounded-full border-2 ${battlePhase === 'floss' ? 'border-emerald-400 shadow-[0_0_18px_rgba(16,185,129,0.5)]' : 'border-amber-400 shadow-[0_0_18px_rgba(251,191,36,0.45)]'} flex items-center gap-1.5 sm:gap-2">
                   ${renderIcon('timer', { id: 'battle-timer-icon', className: `${battlePhase === 'floss' ? 'text-emerald-400' : 'text-amber-400'} text-xl sm:text-2xl animate-pulse` })}
-                  <span id="battle-timer-display" class="font-headline text-xl sm:text-2xl font-black tabular-nums ${battlePhase === 'floss' ? 'text-emerald-300 drop-shadow-[0_0_12px_rgba(16,185,129,0.9)]' : 'text-amber-300 drop-shadow-[0_0_12px_rgba(251,191,36,0.9)]'} tracking-wider">
+                  <span id="battle-timer-display" class="font-headline text-xl sm:text-2xl font-black tabular-nums ${battlePhase === 'floss' ? 'text-emerald-300 drop-shadow-[0_0_10px_rgba(16,185,129,0.85)]' : 'text-amber-300 drop-shadow-[0_0_10px_rgba(251,191,36,0.85)]'} tracking-wider">
                     ${timeStr}
                   </span>
                 </div>
               </div>
-              <div class="justify-self-end pointer-events-auto flex flex-wrap items-center justify-end gap-1.5 max-w-full">
-                ${currentSugarHazard ? `
-                  <span id="sugar-hazard-badge" class="hidden md:flex items-center gap-1 text-[11px] font-black text-amber-200 bg-amber-950/85 border border-amber-400/60 px-2.5 py-1 rounded-full shadow-sm backdrop-blur-xs animate-pulse shrink-0">
-                    <span>${currentSugarHazard.emoji}</span>
-                    <span class="hidden lg:inline">Hazard:</span>
-                    <span>${currentSugarHazard.name}</span>
-                  </span>
-                ` : ''}
-                ${renderToggleGroup({
-                  id: 'battle-video-pip-controls',
-                  ariaLabel: 'Battle song video controls',
-                  className: 'flex items-center gap-1.5',
-                  items: [
-                    {
-                      id: 'battle-video-pip-toggle',
-                      pressed: battleMediaController.isPipPlaying(),
-                      ariaLabel: battleMediaController.isPipPlaying() ? 'Pause battle song' : 'Play battle song',
-                      title: battleMediaController.isPipPlaying() ? 'Pause battle song' : 'Play battle song',
-                      className: 'min-w-[44px] min-h-[44px] rounded-full bg-slate-900/90 border-2 border-cyan-400/80 text-cyan-300 flex items-center justify-center hover:bg-slate-800 active:scale-95 shadow-sm cursor-pointer',
-                      content: renderIcon(battleMediaController.isPipPlaying() ? 'pause' : 'play_arrow', { id: 'battle-video-pip-toggle-icon', className: 'text-lg sm:text-xl' })
-                    },
-                    {
-                      id: 'battle-video-pip-mute',
-                      pressed: battleMediaController.isPipEffectivelyMuted(),
-                      ariaLabel: battleMediaController.isPipEffectivelyMuted() ? 'Unmute battle song' : 'Mute battle song',
-                      title: battleMediaController.isPipEffectivelyMuted() ? 'Unmute battle song' : 'Mute battle song',
-                      className: `min-w-[44px] min-h-[44px] rounded-full bg-slate-900/90 border-2 ${battleMediaController.isPipEffectivelyMuted() ? 'border-amber-400/80 text-amber-300' : 'border-cyan-400/80 text-cyan-300'} flex items-center justify-center hover:bg-slate-800 active:scale-95 shadow-sm cursor-pointer`,
-                      content: renderIcon(battleMediaController.isPipEffectivelyMuted() ? 'volume_off' : 'volume_up', { id: 'battle-video-pip-mute-icon', className: 'text-lg sm:text-xl' })
-                    }
-                  ]
-                })}
-                ${renderIconButton({ icon: battleMediaController.isMusicEnabled() ? 'music_note' : 'music_off', label: 'Toggle Rhythm', id: 'rhythm-toggle-btn', className: 'min-w-[44px] min-h-[44px] rounded-full bg-slate-900/90 border-2 border-slate-600 text-sky-400 flex items-center justify-center hover:bg-slate-800 active:scale-95 shadow-sm cursor-pointer', title: 'Toggle Rhythm', attrs: { 'aria-pressed': String(battleMediaController.isMusicEnabled()) }, iconClass: 'text-lg sm:text-xl' })}
-                ${renderIconButton({ icon: 'cameraswitch', label: 'Flip Camera', id: 'camera-flip-btn', className: 'min-w-[44px] min-h-[44px] rounded-full bg-slate-900/90 border-2 border-amber-400/80 text-amber-300 flex items-center justify-center hover:bg-slate-800 active:scale-95 shadow-sm cursor-pointer', title: 'Flip Camera', iconClass: 'text-lg sm:text-xl' })}
+
+              <div class="justify-self-end pointer-events-auto flex items-center justify-end">
+                <button id="battle-options-toggle-btn" type="button" aria-expanded="${isBattleOptionsOpen ? 'true' : 'false'}" aria-controls="battle-options-drawer" title="Battle Options" aria-label="${escapeHtml(buildLabelInName('Options', 'Battle Options'))}" class="min-w-[44px] min-h-[44px] px-2.5 py-1 rounded-full bg-slate-900/90 backdrop-blur-md border border-slate-600/80 text-slate-100 hover:bg-slate-800 active:scale-95 transition-all flex flex-col items-center justify-center shadow-sm cursor-pointer">
+                  ${renderIcon('tune', { className: 'text-[18px] leading-none' })}
+                  <span class="text-[10px] font-bold leading-none mt-0.5 text-slate-300">Options</span>
+                </button>
               </div>
             </div>
 
-            <!-- Row 2: Full-Width Villain Health Card (or Floss Progress) -->
-            <div id="battle-boss-hp-card" class="relative z-20 w-full bg-slate-900/90 backdrop-blur-md px-3.5 py-1.5 sm:py-2 rounded-2xl border border-slate-700/90 shadow-md pointer-events-auto">
-              ${battlePhase === 'floss' ? `
-                <div id="floss-hp-content" class="flex items-center gap-2.5 sm:gap-3 w-full">
-                  <span class="text-xl sm:text-2xl filter drop-shadow-sm shrink-0">🧵</span>
-                  <div class="flex flex-col min-w-0 flex-1 gap-1">
-                    <div class="flex items-center justify-between gap-2">
+            <!-- Band 2: Combined Boss Health (or Floss Progress) & Active Brushing Zone Card -->
+            <div id="battle-status-card" class="relative z-20 w-full bg-slate-900/88 backdrop-blur-md px-3 py-2 sm:px-3.5 sm:py-2.5 rounded-2xl border border-slate-700/80 shadow-lg flex flex-col gap-2 pointer-events-auto">
+              <div id="battle-boss-hp-card" class="w-full">
+                ${battlePhase === 'floss' ? `
+                  <div id="floss-hp-content" class="flex items-center justify-between gap-2.5 w-full">
+                    <div class="flex items-center gap-2 min-w-0">
+                      <span class="text-lg sm:text-xl shrink-0" aria-hidden="true">🧵</span>
                       <span class="text-xs font-black text-emerald-300 uppercase tracking-wider truncate">FLOSS BATTLE</span>
-                      <span class="text-xs font-extrabold text-emerald-400 shrink-0">${Math.round(((120 - secondsRemaining) / 120) * 100)}%</span>
                     </div>
-                    <div class="w-full bg-slate-950 h-2.5 rounded-full overflow-hidden border border-emerald-400/40">
-                      <div id="floss-progress-bar" class="h-full bg-linear-to-r from-emerald-500 to-teal-400 rounded-full transition-all duration-300 shadow-[0_0_8px_rgba(16,185,129,0.8)]" style="width: ${Math.round(((120 - secondsRemaining) / 120) * 100)}%;"></div>
+                    <div class="flex items-center gap-2 flex-1 max-w-[160px] sm:max-w-[220px] shrink-0">
+                      <div class="w-full bg-slate-950 h-2.5 rounded-full overflow-hidden border border-emerald-400/40">
+                        <div id="floss-progress-bar" class="h-full bg-linear-to-r from-emerald-500 to-teal-400 rounded-full transition-all duration-300 shadow-[0_0_8px_rgba(16,185,129,0.8)]" style="width: ${Math.round(((120 - secondsRemaining) / 120) * 100)}%;"></div>
+                      </div>
+                      <span class="text-xs font-extrabold text-emerald-400 shrink-0 tabular-nums">${Math.round(((120 - secondsRemaining) / 120) * 100)}%</span>
                     </div>
                   </div>
-                </div>
-              ` : renderBrushBossHpContentHtml(currentBoss, hpPercent)}
-            </div>
-
-            <!-- Row 3: Full-Width Active Brushing Zone Pill / Floss Battle Banner -->
-            <div id="battle-phase-banner-slot" class="w-full">
-              ${battlePhase === 'floss' ? `
-                <div id="floss-banner-container" class="relative z-20 w-full flex flex-col items-center gap-1.5 pointer-events-none">
-                  <div id="floss-active-banner" class="w-full bg-slate-900/95 border-2 border-emerald-400 px-3.5 py-1.5 rounded-full shadow-[0_0_16px_rgba(16,185,129,0.45)] flex items-center justify-center gap-2 animate-pulse">
-                    <span class="text-base shrink-0">🧵</span>
-                    <span class="text-xs font-black text-emerald-300 uppercase tracking-wide shrink-0">FLOSS BATTLE:</span>
-                    <span id="floss-zone-status-text" class="text-xs font-bold text-white truncate">Clean between your teeth!</span>
-                  </div>
-                  <button id="battle-done-floss-btn" class="pointer-events-auto min-h-[44px] bg-linear-to-r from-emerald-400 via-teal-400 to-cyan-400 hover:brightness-110 text-slate-950 font-headline font-black text-xs px-5 py-2 rounded-full shadow-lg border-2 border-white/40 active:scale-95 transition-all flex items-center gap-1.5 cursor-pointer">
-                    ${renderIcon('check_circle', { className: 'text-base font-black' })} Done Flossing! 🪥
-                  </button>
-                </div>
-              ` : renderActiveZoneBannerHtml(activeQuad, brushStreakCount)}
-            </div>
-
-            <!-- Row 3B: Compact Single-Line Rex Coach Strip -->
-            <div id="rex-coach-strip" class="relative z-20 w-full bg-[#0f1b32]/90 backdrop-blur-md border border-[#00df9f]/70 rounded-full px-2.5 py-1 flex items-center gap-2 pointer-events-none shadow-sm">
-              <span class="w-6 h-6 rounded-full bg-[#00df9f]/20 border border-[#00df9f] flex items-center justify-center shrink-0" aria-hidden="true">
-                ${renderIcon('cruelty_free', { className: 'text-[#3ffdb8] text-[15px]', filled: true })}
-              </span>
-              <p id="rex-dialogue-bubble" aria-live="polite" class="text-xs font-bold text-[#d8e2ff] truncate leading-tight m-0">${escapeHtml(currentRexCoachText)}</p>
-            </div>
-            ${battleEncouragement ? `
-              <div data-interest-encouragement="battle" class="relative z-20 w-full bg-emerald-950/85 border border-emerald-400/50 px-3.5 py-1 rounded-full flex items-center justify-center gap-1.5 pointer-events-none shadow-sm">
-                <span class="text-xs shrink-0">✨</span>
-                <span class="text-[11px] font-bold text-emerald-200 truncate">${escapeHtml(battleEncouragement)}</span>
+                ` : renderBrushBossHpContentHtml(currentBoss, hpPercent)}
               </div>
-            ` : ''}
 
-            <!-- Live Announcer Caption Banner (WCAG 2.2 SC 1.2.1 / SC 4.1.3) -->
-            <div id="battle-hype-caption" role="status" aria-live="polite" aria-atomic="true" class="relative z-20 w-full flex justify-center pointer-events-none">
-              <div id="battle-hype-caption-pill" class="${activeHypeCaptionLine ? 'inline-flex' : 'hidden'} items-center gap-2 bg-slate-900/95 border-2 border-cyan-400/90 text-slate-100 px-3.5 py-1 rounded-full shadow-[0_0_16px_rgba(6,182,212,0.45)] max-w-full">
-                ${renderIcon('campaign', { className: 'text-base text-amber-300 shrink-0' })}
-                <span id="battle-hype-caption-text" class="text-xs sm:text-sm font-headline font-black tracking-wide text-cyan-100 truncate">${activeHypeCaptionLine ? escapeHtml(activeHypeCaptionLine) : ''}</span>
+              <div id="battle-phase-banner-slot" class="w-full">
+                ${battlePhase === 'floss' ? `
+                  <div id="floss-banner-container" class="relative z-20 w-full flex flex-col items-center gap-1.5 pointer-events-none">
+                    <div id="floss-active-banner" class="w-full bg-slate-950/90 border border-emerald-400 px-3 py-1 rounded-full shadow-[0_0_12px_rgba(16,185,129,0.35)] flex items-center justify-center gap-2 animate-pulse">
+                      <span class="text-sm shrink-0" aria-hidden="true">🧵</span>
+                      <span class="text-xs font-black text-emerald-300 uppercase tracking-wide shrink-0">FLOSS BATTLE:</span>
+                      <span id="floss-zone-status-text" class="text-xs font-bold text-white truncate">Clean between your teeth!</span>
+                    </div>
+                    <button id="battle-done-floss-btn" type="button" class="pointer-events-auto min-h-[44px] bg-linear-to-r from-emerald-400 via-teal-400 to-cyan-400 hover:brightness-110 text-slate-950 font-headline font-black text-xs px-5 py-2 rounded-full shadow-lg border-2 border-white/40 active:scale-95 transition-all flex items-center gap-1.5 cursor-pointer">
+                      ${renderIcon('check_circle', { className: 'text-base font-black' })} Done Flossing! 🪥
+                    </button>
+                  </div>
+                ` : renderActiveZoneBannerHtml(activeQuad, brushStreakCount)}
+              </div>
+            </div>
+
+            <!-- Single Rotating Caption Line: Rex Coach Tips / Interest Encouragement / Live Hype Captions -->
+            <div id="battle-caption-slot" class="relative z-20 w-full flex justify-center pointer-events-none">
+              <div id="rex-coach-strip" ${battleEncouragement ? 'data-interest-encouragement="battle"' : ''} class="${activeHypeCaptionLine ? 'hidden' : 'inline-flex'} max-w-full bg-[#0f1b32]/85 backdrop-blur-md border border-[#00df9f]/50 rounded-full px-3 py-1 items-center gap-1.5 shadow-sm">
+                <span class="w-5 h-5 rounded-full bg-[#00df9f]/20 border border-[#00df9f]/80 flex items-center justify-center shrink-0" aria-hidden="true">
+                  ${renderIcon('cruelty_free', { className: 'text-[#3ffdb8] text-[13px]', filled: true })}
+                </span>
+                <p id="rex-dialogue-bubble" aria-live="polite" class="text-xs font-bold text-[#d8e2ff] truncate leading-tight m-0">${escapeHtml(captionDisplayText)}</p>
+              </div>
+              <div id="battle-hype-caption" role="status" aria-live="polite" aria-atomic="true" class="flex justify-center max-w-full pointer-events-none">
+                <div id="battle-hype-caption-pill" class="${activeHypeCaptionLine ? 'inline-flex' : 'hidden'} items-center gap-1.5 bg-slate-900/95 border border-cyan-400/90 text-slate-100 px-3 py-1 rounded-full shadow-[0_0_14px_rgba(6,182,212,0.4)] max-w-full">
+                  ${renderIcon('campaign', { className: 'text-sm text-amber-300 shrink-0' })}
+                  <span id="battle-hype-caption-text" class="text-xs font-headline font-black tracking-wide text-cyan-100 truncate">${activeHypeCaptionLine ? escapeHtml(activeHypeCaptionLine) : ''}</span>
+                </div>
               </div>
             </div>
 
@@ -925,28 +1017,86 @@ export function renderBattleView() {
             </div>
           </div>
 
-          <!-- Row 4: Simplified Camera Toggle & Expandable Magic Mirror (Left, Clear of Right Smile Map) -->
-          <div id="pip-window" class="relative z-20 flex flex-col items-start gap-1.5 max-w-[calc(100%-116px)] pointer-events-none transition-all duration-300 ${showPip ? '' : 'opacity-0 w-px h-px overflow-hidden'}">
-            <div id="pip-camera-frame" class="${isCameraActive ? 'flex' : 'hidden'} w-24 h-28 sm:w-28 sm:h-32 bg-slate-950/90 border-3 border-amber-400 rounded-3xl p-1 shadow-[0_0_20px_rgba(251,191,36,0.5)] relative flex-col overflow-hidden pointer-events-auto">
-              <div class="absolute top-1.5 left-2 flex items-center gap-1 z-10">
-                <span id="vision-live-dot" class="w-2 h-2 rounded-full ${isCameraActive ? 'bg-emerald-400 animate-ping' : 'bg-cyan-400 animate-pulse'}"></span>
-                <span class="text-[11px] font-black text-amber-300 tracking-tight uppercase">MIRROR ⭐</span>
+          <!-- Collapsible Battle Options Drawer (Secondary Controls Tucked Out of Default Stage) -->
+          <div id="battle-options-drawer" role="region" aria-label="Battle Options" class="${isBattleOptionsOpen ? 'flex' : 'hidden'} absolute top-14 right-3 sm:right-4 z-50 w-[min(calc(100vw-24px),340px)] bg-slate-950/95 backdrop-blur-xl border-2 border-cyan-400/60 rounded-3xl p-3.5 shadow-[0_20px_50px_rgba(0,0,0,0.85)] flex-col gap-3 pointer-events-auto">
+            <div class="flex items-center justify-between gap-2 pb-1 border-b border-slate-800">
+              <div class="flex items-center gap-1.5">
+                ${renderIcon('tune', { className: 'text-cyan-300 text-lg' })}
+                <span class="text-sm font-black text-white tracking-wide">Battle Options</span>
               </div>
-              <div class="w-full h-full bg-slate-900 rounded-2xl flex flex-col items-center justify-center relative overflow-hidden">
-                <video id="ar-camera-feed" class="w-full h-full object-cover transform -scale-x-100 ${isCameraActive ? '' : 'hidden'}" autoplay playsinline muted></video>
-                <div id="pip-placeholder" class="absolute inset-0 flex flex-col items-center justify-center p-1.5 text-center ${isCameraActive ? 'hidden' : ''}">
-                  <span class="text-2xl sm:text-3xl">🛡️</span>
-                </div>
+              ${renderIconButton({ icon: 'close', label: 'Close Battle Options', id: 'battle-options-close-btn', className: 'min-w-[44px] min-h-[44px] rounded-full bg-slate-900 border border-slate-700 text-slate-300 hover:bg-slate-800 hover:text-white flex items-center justify-center active:scale-95 transition-all cursor-pointer', title: 'Close Battle Options', iconClass: 'text-lg' })}
+            </div>
+
+            <div class="flex flex-col gap-1.5">
+              <span class="text-[11px] font-extrabold uppercase tracking-wider text-slate-400">Song &amp; Rhythm</span>
+              <div class="flex items-center justify-between gap-2">
+                ${renderToggleGroup({
+                  id: 'battle-video-pip-controls',
+                  ariaLabel: 'Battle song video controls',
+                  className: 'flex items-center gap-2',
+                  items: [
+                    {
+                      id: 'battle-video-pip-toggle',
+                      pressed: battleMediaController.isPipPlaying(),
+                      ariaLabel: battleMediaController.isPipPlaying() ? 'Pause battle song' : 'Play battle song',
+                      title: battleMediaController.isPipPlaying() ? 'Pause battle song' : 'Play battle song',
+                      className: 'min-w-[44px] min-h-[44px] rounded-full bg-slate-900/90 border-2 border-cyan-400/80 text-cyan-300 flex items-center justify-center hover:bg-slate-800 active:scale-95 shadow-sm cursor-pointer',
+                      content: renderIcon(battleMediaController.isPipPlaying() ? 'pause' : 'play_arrow', { id: 'battle-video-pip-toggle-icon', className: 'text-lg sm:text-xl' })
+                    },
+                    {
+                      id: 'battle-video-pip-mute',
+                      pressed: battleMediaController.isPipEffectivelyMuted(),
+                      ariaLabel: battleMediaController.isPipEffectivelyMuted() ? 'Unmute battle song' : 'Mute battle song',
+                      title: battleMediaController.isPipEffectivelyMuted() ? 'Unmute battle song' : 'Mute battle song',
+                      className: `min-w-[44px] min-h-[44px] rounded-full bg-slate-900/90 border-2 ${battleMediaController.isPipEffectivelyMuted() ? 'border-amber-400/80 text-amber-300' : 'border-cyan-400/80 text-cyan-300'} flex items-center justify-center hover:bg-slate-800 active:scale-95 shadow-sm cursor-pointer`,
+                      content: renderIcon(battleMediaController.isPipEffectivelyMuted() ? 'volume_off' : 'volume_up', { id: 'battle-video-pip-mute-icon', className: 'text-lg sm:text-xl' })
+                    }
+                  ]
+                })}
+                ${renderIconButton({ icon: battleMediaController.isMusicEnabled() ? 'music_note' : 'music_off', label: 'Toggle Rhythm', id: 'rhythm-toggle-btn', className: 'min-w-[44px] min-h-[44px] rounded-full bg-slate-900/90 border-2 border-slate-600 text-sky-400 flex items-center justify-center hover:bg-slate-800 active:scale-95 shadow-sm cursor-pointer', title: 'Toggle Rhythm', attrs: { 'aria-pressed': String(battleMediaController.isMusicEnabled()) }, iconClass: 'text-lg sm:text-xl' })}
               </div>
             </div>
 
-            <div class="pointer-events-auto flex flex-col items-start gap-1 max-w-full">
-              <button id="vision-fallback-toggle-btn" class="min-h-[44px] bg-slate-900/90 hover:bg-slate-800 border border-amber-500/70 text-amber-200 text-xs font-bold px-3.5 py-2 rounded-full shadow active:scale-95 transition-all cursor-pointer flex items-center gap-1.5">
-                ${isFallbackManualOverride || (!isCameraActive && sensorMode !== 'initializing') ? (sensorErrorState?.kind === 'denied' ? '📷 Unlock Camera' : '📷 Enable Camera') : '🛡️ Non-Camera Mode'}
-              </button>
-              <div id="vision-status-badge" class="${isCameraActive || isMicActive || sensorMode === 'audio' ? 'inline-flex' : 'sr-only sm:inline-flex'} items-center bg-slate-900/90 border border-cyan-400/60 px-2.5 py-0.5 rounded-full text-[11px] font-bold text-cyan-300 shadow-sm backdrop-blur-xs truncate max-w-full">
-                ${isCameraActive ? 'AI VISION: READY 🪥' : ((isMicActive || sensorMode === 'audio') ? 'AUDIO SENSE: READY 🎙️' : (isSimulationModeActive ? '🤖 SIMULATING BATTLE' : 'HERO SHIELD AUTO-MODE ✨'))}
+            <div class="flex flex-col gap-1.5">
+              <span class="text-[11px] font-extrabold uppercase tracking-wider text-slate-400">Magic Mirror</span>
+              <div class="flex items-center gap-2">
+                ${renderIconButton({ icon: 'cameraswitch', label: 'Flip Camera', id: 'camera-flip-btn', className: 'min-w-[44px] min-h-[44px] rounded-full bg-slate-900/90 border-2 border-amber-400/80 text-amber-300 flex items-center justify-center hover:bg-slate-800 active:scale-95 shadow-sm cursor-pointer shrink-0', title: 'Flip Camera', iconClass: 'text-lg sm:text-xl' })}
+                <button id="vision-fallback-toggle-btn" type="button" class="flex-1 min-h-[44px] bg-slate-900/90 hover:bg-slate-800 border border-amber-500/70 text-amber-200 text-xs font-bold px-3.5 py-2 rounded-full shadow active:scale-95 transition-all cursor-pointer flex items-center justify-center gap-1.5">
+                  ${escapeHtml(visionCopy.toggleLabel)}
+                </button>
               </div>
+            </div>
+
+            <div class="flex flex-col gap-1.5">
+              <span class="text-[11px] font-extrabold uppercase tracking-wider text-slate-400">Switch Villain</span>
+              <nav id="villain-switcher-dock" aria-label="Villain switcher" class="w-full bg-slate-900/95 border border-slate-700/90 rounded-2xl p-1.5 flex items-center gap-1.5 overflow-x-auto">
+                ${availableVillains.map(v => {
+                  const isSelected = v.id === selectedBossId;
+                  return `
+                    <button data-villain-id="${escapeHtml(v.id)}" type="button" aria-label="${escapeHtml(v.name)}" title="${escapeHtml(v.name)}" class="villain-switch-btn shrink-0 min-w-[44px] min-h-[44px] flex items-center justify-center gap-1 px-2.5 py-1 rounded-full text-base font-black transition-all cursor-pointer ${isSelected ? 'bg-linear-to-r from-amber-400 to-amber-500 text-slate-950 shadow-md ring-2 ring-amber-300 scale-105' : 'bg-slate-800/80 text-slate-300 hover:bg-slate-700'}">
+                      ${renderDecorativeIcon(v.emoji)}
+                      <span class="text-xs whitespace-nowrap">${escapeHtml(v.name)}</span>
+                    </button>
+                  `;
+                }).join('')}
+              </nav>
+            </div>
+          </div>
+
+          <!-- Compact Upper-Left Magic Mirror Preview & Plain-Language Status Pill -->
+          <div id="pip-window" class="relative z-20 flex flex-col items-start gap-1 max-w-[calc(100%-116px)] pointer-events-none transition-all duration-300 ${showPip ? '' : 'opacity-0 w-px h-px overflow-hidden'}">
+            <div id="pip-camera-frame" class="${isCameraActive ? 'flex' : 'hidden'} w-24 sm:w-28 bg-slate-900/88 backdrop-blur-md border-2 border-cyan-400 rounded-2xl p-1 shadow-[0_0_16px_rgba(34,211,238,0.28)] relative flex-col overflow-hidden pointer-events-auto">
+              <div class="w-full h-20 sm:h-24 bg-slate-950 rounded-xl flex flex-col items-center justify-center relative overflow-hidden">
+                <video id="ar-camera-feed" class="w-full h-full object-cover transform -scale-x-100 ${isCameraActive ? '' : 'hidden'}" autoplay playsinline muted></video>
+                <div id="pip-placeholder" class="absolute inset-0 flex flex-col items-center justify-center p-1.5 text-center ${isCameraActive ? 'hidden' : ''}">
+                  <span class="text-2xl sm:text-3xl" aria-hidden="true">🛡️</span>
+                </div>
+                <span id="vision-live-dot" class="absolute bottom-1 right-1 w-2.5 h-2.5 rounded-full border border-slate-950 ${isCameraActive ? 'bg-emerald-400 animate-ping' : 'bg-cyan-400 animate-pulse'}"></span>
+              </div>
+            </div>
+
+            <div id="vision-status-badge" class="${isCameraActive || isMicActive || sensorMode === 'audio' ? 'inline-flex' : 'sr-only sm:inline-flex'} items-center bg-slate-900/90 border border-cyan-400/60 px-2.5 py-0.5 rounded-full text-[11px] font-bold text-cyan-200 shadow-sm backdrop-blur-xs truncate max-w-full pointer-events-none">
+              ${escapeHtml(visionCopy.statusLabel)}
             </div>
           </div>
 
@@ -956,30 +1106,29 @@ export function renderBattleView() {
           </div>
         </section>
 
-        <!-- ================= 3. UNIFIED BOTTOM ACTION DOCK & VILLAIN SWITCHER ================= -->
-        <footer id="battle-bottom-dock" class="relative z-20 w-full max-w-4xl mx-auto px-2.5 sm:px-4 pb-2.5 sm:pb-3 pt-1 flex flex-col items-center gap-2 pointer-events-none">
-          <!-- Unified Horizontal Action Dock: BLAST! | SCRUB! | SHIELD -->
-          <div id="supernova-hud" class="${battlePhase === 'brush' ? 'flex' : 'hidden'} w-full max-w-xl items-stretch justify-center gap-2 pointer-events-auto">
+        <!-- ================= 3. SLIM SINGLE-ROW BOTTOM ACTION DOCK ================= -->
+        <footer id="battle-bottom-dock" class="relative z-20 w-full max-w-2xl mx-auto px-3 sm:px-4 pb-3 sm:pb-4 pt-1 flex flex-col items-center pointer-events-none">
+          <div id="supernova-hud" class="${battlePhase === 'brush' ? 'flex' : 'hidden'} w-full max-w-xl bg-slate-900/80 backdrop-blur-md border border-slate-700/70 rounded-full p-1.5 items-stretch justify-center gap-1.5 sm:gap-2 shadow-lg pointer-events-auto">
               <!-- Left: Minty Foam Blast Button + Horizontal Charge Bar -->
               <div id="blast-hud-left" class="flex-1 min-w-0">
-                <button id="supernova-blast-btn" title="Minty Fresh Blast" aria-label="${escapeHtml(buildLabelInName('BLAST!', 'Minty Fresh Blast'))}" class="w-full min-h-[48px] rounded-2xl px-2.5 py-2 border-2 flex flex-col items-center justify-center gap-1.5 shadow-md transition-all ${(colState.choreSupernovaCharge || 0) >= 40 ? 'bg-linear-to-r from-amber-400 to-emerald-400 text-slate-950 border-cyan-200 shadow-[0_0_16px_rgba(16,185,129,0.7)] animate-pulse cursor-pointer' : 'bg-slate-900/95 text-cyan-300 border-cyan-400/80 cursor-not-allowed'}" ${(colState.choreSupernovaCharge || 0) >= 40 ? '' : 'disabled'}>
-                  <span id="supernova-blast-label" class="text-xs font-black tracking-wide uppercase leading-none">BLAST! ${renderDecorativeIcon('🌟')}</span>
-                  <div class="w-full h-1.5 bg-slate-950 rounded-full overflow-hidden border border-slate-700">
+                <button id="supernova-blast-btn" type="button" title="Minty Fresh Blast" aria-label="${escapeHtml(buildLabelInName('BLAST!', 'Minty Fresh Blast'))}" class="w-full min-h-[48px] rounded-full px-2 sm:px-3 py-2 border-2 flex flex-col items-center justify-center gap-1 shadow-md transition-all ${(colState.choreSupernovaCharge || 0) >= 40 ? 'bg-linear-to-r from-amber-400 to-emerald-400 text-slate-950 border-cyan-200 shadow-[0_0_16px_rgba(16,185,129,0.7)] animate-pulse cursor-pointer' : 'bg-slate-900/95 text-cyan-300 border-cyan-400/70 cursor-not-allowed'}" ${(colState.choreSupernovaCharge || 0) >= 40 ? '' : 'disabled'}>
+                  <span id="supernova-blast-label" class="text-[11px] sm:text-xs font-black tracking-wide uppercase leading-none whitespace-nowrap">BLAST! ${renderDecorativeIcon('🌟')}</span>
+                  <div class="w-12 sm:w-16 max-w-full h-1.5 bg-slate-950 rounded-full overflow-hidden border border-slate-700">
                     <div id="supernova-charge-bar" class="h-full bg-linear-to-r from-cyan-400 to-emerald-400 rounded-full transition-all duration-300" style="width: ${Math.min(100, Math.round(colState.choreSupernovaCharge || 0))}%;"></div>
                   </div>
                 </button>
               </div>
 
               <!-- Center: Manual Scrub Fallback Trigger (camera-off mode) -->
-              <button id="fallback-scrub-btn" type="button" class="${isCameraActive ? 'hidden' : 'flex'} flex-1 min-w-0 min-h-[48px] items-center justify-center gap-1.5 bg-linear-to-r from-emerald-400 to-cyan-400 hover:brightness-110 text-slate-950 font-black text-xs sm:text-sm tracking-wide px-3 py-2.5 rounded-full border-2 border-white/60 shadow-[0_4px_18px_rgba(16,185,129,0.5)] active:scale-95 transition-all cursor-pointer focus-visible:ring-2 focus-visible:ring-cyan-400">
+              <button id="fallback-scrub-btn" type="button" class="${isCameraActive ? 'hidden' : 'flex'} flex-1 min-w-0 min-h-[48px] items-center justify-center gap-1 bg-linear-to-r from-emerald-400 to-cyan-400 hover:brightness-110 text-slate-950 font-black text-[11px] sm:text-xs tracking-wide px-2.5 sm:px-3 py-2 rounded-full border-2 border-white/60 shadow-[0_4px_14px_rgba(16,185,129,0.45)] active:scale-95 transition-all cursor-pointer focus-visible:ring-2 focus-visible:ring-cyan-400 whitespace-nowrap">
                 <span aria-hidden="true">🪥</span>
                 <span>SCRUB!</span>
               </button>
 
               <!-- Docked Single-Pointer Deflect & Sweep Button (WCAG 2.2 SC 2.1.1 & 2.5.7) -->
-              <button id="battle-deflect-sweep-btn" type="button" title="Deflect sugar attacks and sweep Sweet-Tooth sprites (Space or Enter)" aria-label="${escapeHtml(buildLabelInName('DEFLECT & SWEEP', 'Deflect sugar attacks and sweep Sweet-Tooth sprites'))}" class="flex flex-1 min-w-[44px] min-h-[48px] items-center justify-center gap-1.5 bg-[#0d1523]/95 hover:bg-[#142033] text-amber-300 font-black text-xs sm:text-sm tracking-wide px-3 py-2 rounded-2xl border-2 border-amber-400/70 shadow-[0_4px_16px_rgba(245,158,11,0.3)] active:scale-95 transition-all cursor-pointer focus-visible:ring-2 focus-visible:ring-cyan-400">
+              <button id="battle-deflect-sweep-btn" type="button" title="Deflect sugar attacks and sweep Sweet-Tooth sprites (Space or Enter)" aria-label="${escapeHtml(buildLabelInName('DEFLECT & SWEEP', 'Deflect sugar attacks and sweep Sweet-Tooth sprites'))}" class="flex flex-[1.25] min-w-[44px] min-h-[48px] items-center justify-center gap-1 bg-[#0d1523]/95 hover:bg-[#142033] text-amber-300 font-black text-[11px] sm:text-xs tracking-wide px-2.5 sm:px-3 py-2 rounded-full border-2 border-amber-400/80 shadow-[0_0_16px_rgba(245,158,11,0.3)] active:scale-95 transition-all cursor-pointer focus-visible:ring-2 focus-visible:ring-cyan-400">
                 <span aria-hidden="true">🛡️</span>
-                <span>DEFLECT &amp; SWEEP</span>
+                <span class="truncate">DEFLECT &amp; SWEEP</span>
               </button>
 
               <!-- Right: Minty Shield Button + Horizontal Charge Bar -->
@@ -988,9 +1137,9 @@ export function renderBattleView() {
                 const shieldContext = mintyShieldActive ? 'Minty Shield active' : 'Minty Shield';
                 return `
               <div id="shield-hud-right" class="flex-1 min-w-0">
-                <button id="minty-shield-btn" data-active="${mintyShieldActive ? 'true' : 'false'}" title="Minty Shield" aria-label="${escapeHtml(buildLabelInName(shieldVisibleText, shieldContext))}" class="w-full min-h-[48px] rounded-2xl px-2.5 py-2 border-2 flex flex-col items-center justify-center gap-1.5 shadow-md transition-all ${mintyShieldActive ? 'bg-linear-to-r from-cyan-300 to-sky-400 text-slate-950 border-white shadow-[0_0_16px_rgba(56,189,248,0.85)] cursor-pointer' : (mintyShieldCharge >= 40 ? 'bg-linear-to-r from-sky-400 to-cyan-400 text-slate-950 border-cyan-200 shadow-lg animate-pulse cursor-pointer' : 'bg-slate-900/95 text-sky-300 border-sky-400/80 cursor-not-allowed')}" ${(mintyShieldCharge >= 40 || mintyShieldActive) ? '' : 'disabled'}>
-                  <span class="text-xs font-black tracking-wide uppercase leading-none"><span id="minty-shield-label">${shieldVisibleText}</span> ${renderDecorativeIcon('❄️')}</span>
-                  <div class="w-full h-1.5 bg-slate-950 rounded-full overflow-hidden border border-slate-700">
+                <button id="minty-shield-btn" type="button" data-active="${mintyShieldActive ? 'true' : 'false'}" title="Minty Shield" aria-label="${escapeHtml(buildLabelInName(shieldVisibleText, shieldContext))}" class="w-full min-h-[48px] rounded-full px-2 sm:px-3 py-2 border-2 flex flex-col items-center justify-center gap-1 shadow-md transition-all ${mintyShieldActive ? 'bg-linear-to-r from-cyan-300 to-sky-400 text-slate-950 border-white shadow-[0_0_16px_rgba(56,189,248,0.85)] cursor-pointer' : (mintyShieldCharge >= 40 ? 'bg-linear-to-r from-sky-400 to-cyan-400 text-slate-950 border-cyan-200 shadow-lg animate-pulse cursor-pointer' : 'bg-slate-900/95 text-sky-300 border-sky-400/70 cursor-not-allowed')}" ${(mintyShieldCharge >= 40 || mintyShieldActive) ? '' : 'disabled'}>
+                  <span class="text-[11px] sm:text-xs font-black tracking-wide uppercase leading-none whitespace-nowrap"><span id="minty-shield-label">${shieldVisibleText}</span> ${renderDecorativeIcon('❄️')}</span>
+                  <div class="w-12 sm:w-16 max-w-full h-1.5 bg-slate-950 rounded-full overflow-hidden border border-slate-700">
                     <div id="minty-shield-charge-bar" class="h-full bg-sky-400 rounded-full transition-all duration-300" style="width: ${mintyShieldActive ? 100 : Math.min(100, Math.round(mintyShieldCharge))}%;"></div>
                   </div>
                 </button>
@@ -998,19 +1147,6 @@ export function renderBattleView() {
                 `;
               })()}
           </div>
-
-          <!-- Bottom In-Game 3D Villain Switcher Bar -->
-          <nav id="villain-switcher-dock" aria-label="Villain switcher" class="w-full bg-slate-900/95 backdrop-blur-md border border-slate-700/90 rounded-full px-1.5 py-1 flex items-center justify-between gap-1 shadow-lg pointer-events-auto overflow-x-auto">
-            ${availableVillains.map(v => {
-              const isSelected = v.id === selectedBossId;
-              return `
-                <button data-villain-id="${escapeHtml(v.id)}" aria-label="${escapeHtml(v.name)}" title="${escapeHtml(v.name)}" class="villain-switch-btn shrink-0 min-w-[44px] min-h-[44px] flex items-center justify-center gap-1 px-2 sm:px-2.5 py-1 rounded-full text-lg sm:text-base font-black transition-all cursor-pointer ${isSelected ? 'bg-linear-to-r from-amber-400 to-amber-500 text-slate-950 shadow-md ring-2 ring-amber-300 scale-105' : 'bg-slate-800/80 text-slate-300 hover:bg-slate-700'}">
-                  ${renderDecorativeIcon(v.emoji)}
-                  <span class="hidden sm:inline text-xs">${escapeHtml(v.name)}</span>
-                </button>
-              `;
-            }).join('')}
-          </nav>
         </footer>
       </div>
 
@@ -1170,11 +1306,11 @@ function renderVictoryModal(colState, selectedBoss) {
             ${renderIcon('apartment', { className: 'text-lg font-bold' })} VIEW TROPHY IN HERO HQ
           </button>
 
-          ${['bedtime_story', 'bedtime_sanctuary'].includes(store.state?.previousView) ? `
+          ${resolveBattleReturnContext().targetView === 'bedtime_story' ? `
             <button id="colosseum-return-bedtime-btn" class="w-full py-3 min-h-[44px] rounded-2xl bg-linear-to-r from-[#00d2d3] to-[#0284c7] text-surface-container-lowest font-headline font-black text-xs uppercase tracking-wider shadow-[0_4px_0_0_#05253b] hover:brightness-110 active:scale-95 transition-all flex items-center justify-center gap-1.5 cursor-pointer">
               ${renderIcon('auto_stories', { className: 'text-base' })} CONTINUE BEDTIME ROUTINE (STEP 2)
             </button>
-          ` : ['quest_map', 'world_map', 'adventures_map'].includes(store.state?.previousView) ? `
+          ` : resolveBattleReturnContext().targetView === 'quest_map' ? `
             <button id="colosseum-return-map-btn" class="w-full py-2.5 min-h-[44px] rounded-2xl bg-slate-800 text-amber-400 border border-amber-400/40 font-headline font-bold text-xs uppercase hover:bg-slate-700 active:scale-95 transition-all flex items-center justify-center gap-1 cursor-pointer">
               ${renderIcon('explore', { className: 'text-base' })} RETURN TO WORLD MAP (QUEST 7)
             </button>
@@ -1199,6 +1335,7 @@ function renderDefeatModal(colState) {
   if (!colState.isDefeatModalOpen) return '';
 
   const info = colState.defeatInfo || { bossName: 'The Hygiene Boss', bossAvatar: '🍬' };
+  const returnCtx = resolveBattleReturnContext();
 
   return `
     <div id="colosseum-defeat-modal" data-modal-backdrop class="fixed inset-0 z-40 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4 animate-fade-in">
@@ -1219,11 +1356,11 @@ function renderDefeatModal(colState) {
         </p>
 
         <div class="w-full flex flex-col gap-2">
-          <button id="colosseum-defeat-return-btn" class="w-full py-3 min-h-[48px] rounded-2xl bg-amber-500 text-slate-950 font-headline font-black text-sm uppercase tracking-wider shadow-[0_6px_0_0_#b45309] hover:brightness-110 active:scale-95 transition-all flex items-center justify-center gap-1.5">
-            ${renderIcon('apartment', { className: 'text-lg font-bold' })} RETURN TO HERO HQ
+          <button id="colosseum-defeat-return-btn" type="button" title="${escapeHtml(returnCtx.actionLabel)}" class="w-full py-3 min-h-[48px] rounded-2xl bg-amber-500 text-slate-950 font-headline font-black text-sm uppercase tracking-wider shadow-[0_6px_0_0_#b45309] hover:brightness-110 active:scale-95 transition-all flex items-center justify-center gap-1.5 cursor-pointer">
+            ${renderIcon(returnCtx.icon, { className: 'text-lg font-bold' })} ${escapeHtml(returnCtx.returnLabel)}
           </button>
 
-          <button id="colosseum-defeat-retry-btn" class="w-full py-2.5 min-h-[44px] rounded-2xl bg-slate-800 text-cyan-400 border-2 border-slate-700 font-headline font-bold text-xs uppercase hover:bg-slate-700 active:scale-95 transition-all flex items-center justify-center gap-1">
+          <button id="colosseum-defeat-retry-btn" type="button" class="w-full py-2.5 min-h-[44px] rounded-2xl bg-slate-800 text-cyan-400 border-2 border-slate-700 font-headline font-bold text-xs uppercase hover:bg-slate-700 active:scale-95 transition-all flex items-center justify-center gap-1 cursor-pointer">
             ${renderIcon('replay', { className: 'text-base' })} BATTLE AGAIN
           </button>
         </div>
@@ -1480,15 +1617,15 @@ function syncCanvasHudInset() {
   const headerRect = headerRows && typeof headerRows.getBoundingClientRect === 'function'
     ? headerRows.getBoundingClientRect()
     : null;
-  const anchorRect = (pipWindowRect && pipWindowRect.height > 0)
+  const anchorRect = (pipWindowRect && pipWindowRect.height > 8)
     ? pipWindowRect
     : (headerRect && headerRect.height > 0 ? headerRect : null);
   if (!anchorRect) return;
   // getBoundingClientRect() is already viewport-relative, which is exactly
-  // what the body-level, position:fixed PiP root needs -- placing it below
-  // the Non-Camera Mode pill on the left keeps the boss and SMILE MAP clear.
+  // what the body-level, position:fixed PiP root needs -- placing it cleanly
+  // below the Magic Mirror preview or slimmer two-band top stack.
   pipRoot.style.top = `${Math.ceil(anchorRect.bottom + 8)}px`;
-  pipRoot.style.left = `${Math.max(10, Math.floor(anchorRect.left || 10))}px`;
+  pipRoot.style.left = `${Math.max(12, Math.floor(anchorRect.left || 12))}px`;
   pipRoot.style.right = 'auto';
 }
 
@@ -1623,27 +1760,21 @@ function updateVisionHudState() {
       ? (visionSnapshot.isBrushing ? 'w-2 h-2 rounded-full bg-emerald-400 animate-ping' : 'w-2 h-2 rounded-full bg-amber-400 animate-pulse')
       : 'w-2 h-2 rounded-full bg-cyan-400 animate-pulse';
   }
+  const visionCopy = getVisionHudCopy();
   if (statusBadge) {
+    statusBadge.textContent = visionCopy.statusLabel;
     if (isCameraActive) {
-      if (visionSnapshot.isBrushing) {
-        statusBadge.textContent = `AI VISION: BRUSHING ${visionSnapshot.movementSpeed}% ⚡`;
-        statusBadge.className = 'inline-flex items-center bg-slate-900/90 border border-emerald-400/80 px-2.5 py-0.5 rounded-full text-[11px] font-bold text-emerald-300 shadow-sm backdrop-blur-xs truncate max-w-full';
-      } else {
-        statusBadge.textContent = 'AI VISION: READY (HOLDING) 🪥';
-        statusBadge.className = 'inline-flex items-center bg-slate-900/90 border border-amber-400/70 px-2.5 py-0.5 rounded-full text-[11px] font-bold text-amber-300 shadow-sm backdrop-blur-xs truncate max-w-full';
-      }
+      statusBadge.className = visionCopy.statusTone === 'emerald'
+        ? 'inline-flex items-center bg-slate-900/90 border border-emerald-400/80 px-2.5 py-0.5 rounded-full text-[11px] font-bold text-emerald-300 shadow-sm backdrop-blur-xs truncate max-w-full pointer-events-none'
+        : 'inline-flex items-center bg-slate-900/90 border border-amber-400/70 px-2.5 py-0.5 rounded-full text-[11px] font-bold text-amber-300 shadow-sm backdrop-blur-xs truncate max-w-full pointer-events-none';
     } else if (isMicActive || sensorMode === 'audio') {
-      statusBadge.textContent = (isMicScrubbing || micCadenceScore > 15) ? `AUDIO SENSE: BRUSHING ${micCadenceScore}% 🎙️` : 'AUDIO SENSE: READY 🎙️';
-      statusBadge.className = 'inline-flex items-center bg-slate-900/90 border border-cyan-400/70 px-2.5 py-0.5 rounded-full text-[11px] font-bold text-cyan-300 shadow-sm backdrop-blur-xs truncate max-w-full';
+      statusBadge.className = 'inline-flex items-center bg-slate-900/90 border border-cyan-400/70 px-2.5 py-0.5 rounded-full text-[11px] font-bold text-cyan-200 shadow-sm backdrop-blur-xs truncate max-w-full pointer-events-none';
     } else {
-      statusBadge.textContent = 'HERO SHIELD AUTO-MODE ✨';
-      statusBadge.className = 'sr-only sm:inline-flex items-center bg-slate-900/90 border border-cyan-400/70 px-2.5 py-0.5 rounded-full text-[11px] font-bold text-cyan-300 shadow-sm backdrop-blur-xs truncate max-w-full';
+      statusBadge.className = 'sr-only sm:inline-flex items-center bg-slate-900/90 border border-cyan-400/60 px-2.5 py-0.5 rounded-full text-[11px] font-bold text-cyan-200 shadow-sm backdrop-blur-xs truncate max-w-full pointer-events-none';
     }
   }
   if (toggleBtn) {
-    toggleBtn.textContent = (isFallbackManualOverride || (!isCameraActive && sensorMode !== 'initializing'))
-      ? (sensorErrorState?.kind === 'denied' ? '📷 Unlock Camera' : '📷 Enable Camera')
-      : '🛡️ Non-Camera Mode';
+    toggleBtn.textContent = visionCopy.toggleLabel;
   }
   updateSensorRecoveryPanel();
   syncCanvasHudInset();
@@ -1759,7 +1890,7 @@ async function initSensors() {
 
   if (isFallbackManualOverride) {
     cameraError = null;
-    activateFallbackMode('User selected Non-Camera Mode');
+    activateFallbackMode('Hero Shield Mode');
     return;
   }
 
@@ -2657,6 +2788,7 @@ export function startBattle({ manualMode = false, simulate = false } = {}) {
   }
   isConcludingVictory = false;
   isAwaitingPreflight = false;
+  setBattleOptionsOpen(false);
   isFallbackManualOverride = Boolean(manualMode);
   sensorMode = manualMode ? 'fallback' : 'initializing';
   isBattleRunning = true;
@@ -3496,10 +3628,10 @@ function syncCockpitHUD() {
   if (novaBtn) {
     if (novaCharge >= 40) {
       novaBtn.disabled = false;
-      novaBtn.className = 'w-full min-h-[48px] rounded-2xl px-2.5 py-2 border-2 flex flex-col items-center justify-center gap-1.5 shadow-md transition-all bg-linear-to-r from-amber-400 to-emerald-400 text-slate-950 border-cyan-200 shadow-[0_0_16px_rgba(16,185,129,0.7)] animate-pulse cursor-pointer';
+      novaBtn.className = 'w-full min-h-[48px] rounded-full px-2 sm:px-3 py-2 border-2 flex flex-col items-center justify-center gap-1 shadow-md transition-all bg-linear-to-r from-amber-400 to-emerald-400 text-slate-950 border-cyan-200 shadow-[0_0_16px_rgba(16,185,129,0.7)] animate-pulse cursor-pointer';
     } else {
       novaBtn.disabled = true;
-      novaBtn.className = 'w-full min-h-[48px] rounded-2xl px-2.5 py-2 border-2 flex flex-col items-center justify-center gap-1.5 shadow-md transition-all bg-slate-900/95 text-cyan-300 border-cyan-400/80 cursor-not-allowed';
+      novaBtn.className = 'w-full min-h-[48px] rounded-full px-2 sm:px-3 py-2 border-2 flex flex-col items-center justify-center gap-1 shadow-md transition-all bg-slate-900/95 text-cyan-300 border-cyan-400/70 cursor-not-allowed';
     }
   }
 
@@ -3517,15 +3649,15 @@ function syncCockpitHUD() {
       if (isActive) {
         shieldBtn.disabled = false;
         syncLabelInName(shieldBtn, `${remSec}s`, 'Minty Shield active', { labelEl: shieldLabel });
-        shieldBtn.className = 'w-full min-h-[48px] rounded-2xl px-2.5 py-2 border-2 flex flex-col items-center justify-center gap-1.5 shadow-md transition-all bg-linear-to-r from-cyan-300 to-sky-400 text-slate-950 border-white shadow-[0_0_16px_rgba(56,189,248,0.85)] cursor-pointer';
+        shieldBtn.className = 'w-full min-h-[48px] rounded-full px-2 sm:px-3 py-2 border-2 flex flex-col items-center justify-center gap-1 shadow-md transition-all bg-linear-to-r from-cyan-300 to-sky-400 text-slate-950 border-white shadow-[0_0_16px_rgba(56,189,248,0.85)] cursor-pointer';
       } else if (shieldCharge >= 40) {
         shieldBtn.disabled = false;
         syncLabelInName(shieldBtn, 'SHIELD', 'Minty Shield', { labelEl: shieldLabel });
-        shieldBtn.className = 'w-full min-h-[48px] rounded-2xl px-2.5 py-2 border-2 flex flex-col items-center justify-center gap-1.5 shadow-md transition-all bg-linear-to-r from-sky-400 to-cyan-400 text-slate-950 border-cyan-200 shadow-lg animate-pulse cursor-pointer';
+        shieldBtn.className = 'w-full min-h-[48px] rounded-full px-2 sm:px-3 py-2 border-2 flex flex-col items-center justify-center gap-1 shadow-md transition-all bg-linear-to-r from-sky-400 to-cyan-400 text-slate-950 border-cyan-200 shadow-lg animate-pulse cursor-pointer';
       } else {
         shieldBtn.disabled = true;
         syncLabelInName(shieldBtn, 'SHIELD', 'Minty Shield', { labelEl: shieldLabel });
-        shieldBtn.className = 'w-full min-h-[48px] rounded-2xl px-2.5 py-2 border-2 flex flex-col items-center justify-center gap-1.5 shadow-md transition-all bg-slate-900/95 text-sky-300 border-sky-400/80 cursor-not-allowed';
+        shieldBtn.className = 'w-full min-h-[48px] rounded-full px-2 sm:px-3 py-2 border-2 flex flex-col items-center justify-center gap-1 shadow-md transition-all bg-slate-900/95 text-sky-300 border-sky-400/70 cursor-not-allowed';
       }
     }
   }
@@ -3533,54 +3665,58 @@ function syncCockpitHUD() {
   updateVisionHudState();
 }
 
+function teardownBattleMediaTimersAndSensors() {
+  detachBattleVisibilityListener();
+  battleMediaController.teardown();
+  if (battleTimer) {
+    clearInterval(battleTimer);
+    battleTimer = null;
+  }
+  if (bombTimer) {
+    clearInterval(bombTimer);
+    bombTimer = null;
+  }
+  if (motionCheckInterval) {
+    clearInterval(motionCheckInterval);
+    motionCheckInterval = null;
+  }
+  if (autoAssistInterval) {
+    clearInterval(autoAssistInterval);
+    autoAssistInterval = null;
+  }
+  if (simulationDriverInterval) {
+    clearInterval(simulationDriverInterval);
+    simulationDriverInterval = null;
+  }
+  isSimulationModeActive = false;
+  if (deflectFlurryTimer) {
+    clearTimeout(deflectFlurryTimer);
+    deflectFlurryTimer = null;
+  }
+  if (introCountdownInterval) {
+    clearInterval(introCountdownInterval);
+    introCountdownInterval = null;
+  }
+  if (introCountdownFadeTimeout) {
+    clearTimeout(introCountdownFadeTimeout);
+    introCountdownFadeTimeout = null;
+  }
+  if (mouthwashReminderTimeout) {
+    clearTimeout(mouthwashReminderTimeout);
+    mouthwashReminderTimeout = null;
+  }
+
+  Sound.stopBattleRhythm();
+  if (typeof Sound?.speedUpBattleRhythm === 'function') Sound.speedUpBattleRhythm(false);
+  isFinaleSpeedActive = false;
+  brushAudioAnalyzer.stopListening();
+  stopSensors();
+}
+
 function concludeVictory() {
   isConcludingVictory = true;
   try {
-    detachBattleVisibilityListener();
-    battleMediaController.teardown();
-    if (battleTimer) {
-      clearInterval(battleTimer);
-      battleTimer = null;
-    }
-    if (bombTimer) {
-      clearInterval(bombTimer);
-      bombTimer = null;
-    }
-    if (motionCheckInterval) {
-      clearInterval(motionCheckInterval);
-      motionCheckInterval = null;
-    }
-    if (autoAssistInterval) {
-      clearInterval(autoAssistInterval);
-      autoAssistInterval = null;
-    }
-    if (simulationDriverInterval) {
-      clearInterval(simulationDriverInterval);
-      simulationDriverInterval = null;
-    }
-    isSimulationModeActive = false;
-    if (deflectFlurryTimer) {
-      clearTimeout(deflectFlurryTimer);
-      deflectFlurryTimer = null;
-    }
-    if (introCountdownInterval) {
-      clearInterval(introCountdownInterval);
-      introCountdownInterval = null;
-    }
-    if (introCountdownFadeTimeout) {
-      clearTimeout(introCountdownFadeTimeout);
-      introCountdownFadeTimeout = null;
-    }
-    if (mouthwashReminderTimeout) {
-      clearTimeout(mouthwashReminderTimeout);
-      mouthwashReminderTimeout = null;
-    }
-
-    Sound.stopBattleRhythm();
-    if (typeof Sound?.speedUpBattleRhythm === 'function') Sound.speedUpBattleRhythm(false);
-    isFinaleSpeedActive = false;
-    brushAudioAnalyzer.stopListening();
-    stopSensors();
+    teardownBattleMediaTimersAndSensors();
     secondsRemaining = 0;
     isBattlePaused = true;
     isBattleRunning = false;
@@ -3641,50 +3777,10 @@ function concludeVictory() {
 // setInterval/rhythm loop orphaned and running behind a different screen.
 function stopBattleSensorsAndTimers() {
   cancelBattleIntro();
-  detachBattleVisibilityListener();
-  battleMediaController.teardown();
-  if (battleTimer) {
-    clearInterval(battleTimer);
-    battleTimer = null;
-  }
-  if (bombTimer) {
-    clearInterval(bombTimer);
-    bombTimer = null;
-  }
-  if (motionCheckInterval) {
-    clearInterval(motionCheckInterval);
-    motionCheckInterval = null;
-  }
-  if (autoAssistInterval) {
-    clearInterval(autoAssistInterval);
-    autoAssistInterval = null;
-  }
-  if (simulationDriverInterval) {
-    clearInterval(simulationDriverInterval);
-    simulationDriverInterval = null;
-  }
-  isSimulationModeActive = false;
-  if (deflectFlurryTimer) {
-    clearTimeout(deflectFlurryTimer);
-    deflectFlurryTimer = null;
-  }
-  if (introCountdownInterval) {
-    clearInterval(introCountdownInterval);
-    introCountdownInterval = null;
-  }
-  if (introCountdownFadeTimeout) {
-    clearTimeout(introCountdownFadeTimeout);
-    introCountdownFadeTimeout = null;
-  }
-  if (mouthwashReminderTimeout) {
-    clearTimeout(mouthwashReminderTimeout);
-    mouthwashReminderTimeout = null;
-  }
+  teardownBattleMediaTimersAndSensors();
   clearBattleHypeCaption();
-
-  Sound.stopBattleRhythm();
-  if (typeof Sound?.speedUpBattleRhythm === 'function') Sound.speedUpBattleRhythm(false);
-  isFinaleSpeedActive = false;
+  cleanupBattleOptionsListeners();
+  setBattleOptionsOpen(false);
   isPointerScrubbing = false;
   if (typeof battleCanvasKeydownCleanup === 'function') {
     battleCanvasKeydownCleanup();
@@ -3694,8 +3790,6 @@ function stopBattleSensorsAndTimers() {
   mintyShieldRemainingSec = 0;
   hanaBattle3DService.setStickyResidueState?.({ active: false, intensity: 0 });
   hanaBattle3DService.setMintyShieldState?.({ active: false, remainingSec: 0 });
-  brushAudioAnalyzer.stopListening();
-  stopSensors();
   hanaBattle3DService.destroy();
 }
 
@@ -3751,11 +3845,7 @@ export function quitBattle() {
   // genuine exit with no chance of a "Try Again" reusing the breadcrumb.
   if (store.state) store.state.activeWaypointChoreKey = null;
 
-  const targetView = (store.state && ['quest_map', 'world_map', 'adventures_map'].includes(store.state.previousView))
-    ? 'quest_map'
-    : (store.state && ['bedtime_story', 'bedtime_sanctuary'].includes(store.state.previousView))
-      ? 'bedtime_story'
-      : 'dashboard';
+  const { targetView } = resolveBattleReturnContext();
   store.navigate(targetView);
 }
 
@@ -3876,10 +3966,51 @@ export function attachBattleListeners() {
   syncPriorityAlertSlot();
   syncCanvasHudInset();
 
-  // 1. Map Quit Button
+  // 1. Contextual Exit Button
   const quitBtn = document.getElementById('battle-quit-btn');
   if (quitBtn) {
     quitBtn.addEventListener('click', quitBattle);
+  }
+
+  // 1A. Battle Options Collapsible Drawer (toggle, close, outside tap, Escape)
+  cleanupBattleOptionsListeners();
+  const optionsToggleBtn = document.getElementById('battle-options-toggle-btn');
+  const optionsCloseBtn = document.getElementById('battle-options-close-btn');
+  const optionsDrawer = document.getElementById('battle-options-drawer');
+  if (optionsToggleBtn) {
+    optionsToggleBtn.addEventListener('click', (e) => {
+      if (e && typeof e.stopPropagation === 'function') e.stopPropagation();
+      if (typeof Sound?.tap === 'function') Sound.tap();
+      setBattleOptionsOpen(!isBattleOptionsOpen);
+    });
+  }
+  if (optionsCloseBtn) {
+    optionsCloseBtn.addEventListener('click', () => {
+      if (typeof Sound?.tap === 'function') Sound.tap();
+      setBattleOptionsOpen(false, { restoreFocus: true });
+    });
+  }
+  if (typeof document !== 'undefined' && typeof document.addEventListener === 'function' && optionsDrawer) {
+    const handleOutsidePointerDown = (e) => {
+      if (!isBattleOptionsOpen) return;
+      const target = e?.target;
+      if (!target) return;
+      const insideDrawer = typeof optionsDrawer.contains === 'function' && optionsDrawer.contains(target);
+      const insideToggle = optionsToggleBtn && typeof optionsToggleBtn.contains === 'function' && optionsToggleBtn.contains(target);
+      if (!insideDrawer && !insideToggle) {
+        setBattleOptionsOpen(false);
+      }
+    };
+    const handleDrawerKeydown = (e) => {
+      if (e?.key === 'Escape' && isBattleOptionsOpen) {
+        if (typeof e.preventDefault === 'function') e.preventDefault();
+        setBattleOptionsOpen(false, { restoreFocus: true });
+      }
+    };
+    document.addEventListener('pointerdown', handleOutsidePointerDown);
+    document.addEventListener('keydown', handleDrawerKeydown);
+    battleOptionsOutsideCleanup = () => document.removeEventListener('pointerdown', handleOutsidePointerDown);
+    battleOptionsKeydownCleanup = () => document.removeEventListener('keydown', handleDrawerKeydown);
   }
 
   // 1B. Battle Song Video PiP Controls (Play/Pause + Independent Mute)
@@ -4141,7 +4272,7 @@ export function attachBattleListeners() {
         isFallbackManualOverride = true;
         isSensorRecoveryOpen = false;
         stopSensors();
-        activateFallbackMode('Switched to Non-Camera Mode');
+        activateFallbackMode('Hero Shield Mode');
       }
       updateVisionHudState();
     });
@@ -4272,11 +4403,12 @@ export function attachBattleListeners() {
     }
   }
 
-  const visitHqBtn = document.getElementById('colosseum-visit-hq-btn');
-  if (visitHqBtn) {
-    visitHqBtn.addEventListener('click', () => {
-      if (visitHqBtn.dataset.submitting === 'true') return;
-      visitHqBtn.dataset.submitting = 'true';
+  const bindVictoryExitButton = (buttonId, targetView) => {
+    const btn = document.getElementById(buttonId);
+    if (!btn) return;
+    btn.addEventListener('click', () => {
+      if (btn.dataset.submitting === 'true') return;
+      btn.dataset.submitting = 'true';
       Sound.tap();
       if (mouthwashReminderTimeout) {
         clearTimeout(mouthwashReminderTimeout);
@@ -4300,51 +4432,13 @@ export function attachBattleListeners() {
       // duplicate pending-approval entry to the Parent Portal every time a
       // kid clicked it.
       store.closeColosseumVictoryModal(true);
-      store.navigate('hero_hq');
+      store.navigate(targetView);
     });
-  }
+  };
 
-  const returnBedtimeBtn = document.getElementById('colosseum-return-bedtime-btn');
-  if (returnBedtimeBtn) {
-    returnBedtimeBtn.addEventListener('click', () => {
-      if (returnBedtimeBtn.dataset.submitting === 'true') return;
-      returnBedtimeBtn.dataset.submitting = 'true';
-      Sound.tap();
-      if (mouthwashReminderTimeout) {
-        clearTimeout(mouthwashReminderTimeout);
-        mouthwashReminderTimeout = null;
-      }
-      isBattleRunning = false;
-      battlePhase = 'brush';
-      hasExplicitBossSelection = false;
-      if (store.state) store.state.hasExplicitBossSelection = false;
-      sessionRotatedBossId = null;
-      hanaBattle3DService.destroy();
-      store.closeColosseumVictoryModal(true);
-      store.navigate('bedtime_story');
-    });
-  }
-
-  const returnMapBtn = document.getElementById('colosseum-return-map-btn');
-  if (returnMapBtn) {
-    returnMapBtn.addEventListener('click', () => {
-      if (returnMapBtn.dataset.submitting === 'true') return;
-      returnMapBtn.dataset.submitting = 'true';
-      Sound.tap();
-      if (mouthwashReminderTimeout) {
-        clearTimeout(mouthwashReminderTimeout);
-        mouthwashReminderTimeout = null;
-      }
-      isBattleRunning = false;
-      battlePhase = 'brush';
-      hasExplicitBossSelection = false;
-      if (store.state) store.state.hasExplicitBossSelection = false;
-      sessionRotatedBossId = null;
-      hanaBattle3DService.destroy();
-      store.closeColosseumVictoryModal(true);
-      store.navigate('quest_map');
-    });
-  }
+  bindVictoryExitButton('colosseum-visit-hq-btn', 'hero_hq');
+  bindVictoryExitButton('colosseum-return-bedtime-btn', 'bedtime_story');
+  bindVictoryExitButton('colosseum-return-map-btn', 'quest_map');
 
   registerModalDismissHandler('battle-preflight', () => {
     if (!isAwaitingPreflight) return false;
@@ -4437,11 +4531,7 @@ export function attachBattleListeners() {
       if (store.state) store.state.activeWaypointChoreKey = null;
       pendingRetryExplicitBossId = null;
       store.closeColosseumDefeatModal(true);
-      const targetView = (store.state && ['quest_map', 'world_map', 'adventures_map'].includes(store.state.previousView))
-        ? 'quest_map'
-        : (store.state && ['bedtime_story', 'bedtime_sanctuary'].includes(store.state.previousView))
-          ? 'bedtime_story'
-          : 'dashboard';
+      const { targetView } = resolveBattleReturnContext();
       store.navigate(targetView);
     });
   }

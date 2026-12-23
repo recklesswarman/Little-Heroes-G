@@ -18,6 +18,12 @@ import { CURRENCIES } from '../../shared/ledger/currencies.js';
 import { activityTxnId, canonicalTaskId, getTaskAliasGroup, ONCE_A_DAY_CHORE_KEYS } from '../../shared/ledger/ids.js';
 import { runInShadow, isShadowOpen, profilePatchesFromState, projectHeroFromServer } from './ledgerShadow.js';
 import { reportError, ignoreExpectedError } from './telemetryService.js';
+import {
+  mergeHeroProfile,
+  LEDGER_HERO_KEY_SET,
+  HERO_PROFILE_STAMPED_FIELD_SET,
+  sanitizeProfileFieldStamps
+} from '../utils/heroProfileMerge.js';
 
 function makeActivityId(activityType, heroId, itemKey, cycleId) {
   return activityTxnId(heroId, activityType, itemKey, cycleId);
@@ -184,6 +190,15 @@ function _listAdded(before, after) {
   return (Array.isArray(after) ? after : []).map(String).filter((id) => !was.has(id));
 }
 
+function _safeOpSegment(value) {
+  const str = String(value || '').trim();
+  return /^[A-Za-z0-9_-]{1,48}$/.test(str) ? str : 'unknown';
+}
+
+function _isBenignPurchaseRace(err) {
+  return /already owns one-time item/i.test(String(err?.message || ''));
+}
+
 // Save what the action changed on each kid's profile (and the selected kid's HQ).
 function _writeProfiles(store, shadow) {
   const code = store.state?.household?.syncCode;
@@ -195,6 +210,7 @@ function _writeProfiles(store, shadow) {
     if (Object.keys(fields).length === 0) continue;
     writes.push(ledgerClient.updateHeroProfileFields(code, heroId, fields).catch((err) => {
       console.warn('[ledgerBridge] profile save failed:', heroId, err?.code || err?.message);
+      reportError(err, { service: 'ledgerStoreBridge', op: 'writeProfiles', severity: 'error', code: err?.code });
     }));
   }
   return Promise.all(writes);
@@ -239,7 +255,10 @@ function _wrapShadow(store, methodName, serverHandler, { always = false } = {}) 
         throw err;
       }
     );
-    op.catch((err) => reportError(err, { service: 'ledgerStoreBridge', op: methodName }));
+    op.catch((err) => {
+      if (_isBenignPurchaseRace(err)) return;
+      reportError(err, { service: 'ledgerStoreBridge', op: methodName });
+    });
     this.__lastLedgerOp = op;
     return shadow.result;
   };
@@ -301,13 +320,25 @@ function _projectBalances(store) {
 /**
  * Attach authoritative-mode ledger wrappers to the singleton store instance.
  */
+// Unstamped fields this device has not edited since the last server snapshot take
+// the server's value. Stamped fields are decided by their timestamps instead.
+function takeUneditedFromServer(local, remote, lastSeen) {
+  const out = { ...local };
+  for (const [key, value] of Object.entries(remote)) {
+    if (value === undefined || HERO_PROFILE_STAMPED_FIELD_SET.has(key)) continue;
+    if (key === 'profileFieldStamps' || key === 'storyProfile') continue;
+    if (JSON.stringify(local[key]) === JSON.stringify(lastSeen[key])) out[key] = value;
+  }
+  return out;
+}
+
 export function attachLedgerBridge(store) {
   if (!store || store.__ledgerBridgeAttached) return store;
   store.__ledgerBridgeAttached = true;
 
   // One place that tells the kid or parent when the server says no, or when a
   // change made offline couldn't be saved within 24 hours.
-  ledgerClient.onRunError(({ action, err }) => {
+  ledgerClient.onRunError(({ action, err, reported = false }) => {
     if (isLegacyLedger()) return;
     console.warn('[ledgerBridge] ledger call refused:', action, err?.code || err?.message);
     // A purchase can double-send (a fast double-tap before the UI disables the
@@ -316,34 +347,105 @@ export function attachLedgerBridge(store) {
     // -- the server is just confirming they already own it -- so pull its
     // up-to-date balances/inventory back in instead of alarming them with a
     // generic "Hmm, that didn't work" error for something they already have.
-    if (action === 'purchase' && /already owns one-time item/i.test(String(err?.message || ''))) {
+    if (action === 'purchase' && _isBenignPurchaseRace(err)) {
       _projectBalances(store);
       if (typeof store.notify === 'function') store.notify();
       _showLedgerMessage(store, 'Already yours!', 'Looks like you already have that one. 🎉', 'info', 'inventory_2');
       return;
     }
+    if (!reported) {
+      reportError(err, {
+        service: 'ledgerStoreBridge',
+        op: `onRunError.${_safeOpSegment(action)}`,
+        severity: 'error',
+        code: err?.code
+      });
+    }
     _showLedgerMessage(store, 'Hmm, that didn\'t work', _friendlyLedgerError(err), 'error', 'error');
   });
-  ledgerClient.onOutboxExpired((entry) => {
+  ledgerClient.onOutboxExpired((entry, meta = {}) => {
+    if (!meta?.reported) {
+      const expiredErr = new Error('Outbox entry expired after 24 hours');
+      expiredErr.code = 'outbox-expired';
+      reportError(expiredErr, {
+        service: 'ledgerStoreBridge',
+        op: `onOutboxExpired.${_safeOpSegment(entry?.action)}`,
+        severity: 'error',
+        code: 'outbox-expired'
+      });
+    }
     _showLedgerMessage(store, 'Couldn\'t save a change', `A change from this device (${entry?.action || 'update'}) couldn't reach the server for 24 hours and was dropped.`, 'warning', 'warning');
   });
 
+  // Anything else the app changes on a kid (pet names, the active pet, the HQ
+  // theme, ...) can't go in the household document in ledger mode, so it is saved
+  // to that kid's profile shortly after the app saves.
+  let _profileSyncTimer = null;
+  const _syncProfiles = () => {
+    _profileSyncTimer = null;
+    if (isLegacyLedger() || isShadowOpen(store)) return;
+    if (typeof store.syncSelectedHeroWithHeroes === 'function') {
+      store.syncSelectedHeroWithHeroes();
+    }
+    if (typeof store.stampHeroFieldChanges === 'function') {
+      store.stampHeroFieldChanges();
+    }
+    const code = store.state?.household?.syncCode;
+    for (const [heroId, fields] of Object.entries(profilePatchesFromState(store))) {
+      ledgerClient.updateHeroProfileFields(code, heroId, fields).catch((err) => {
+        console.warn('[ledgerBridge] profile save failed:', heroId, err?.code || err?.message);
+        reportError(err, { service: 'ledgerStoreBridge', op: 'syncProfiles', severity: 'error', code: err?.code });
+      });
+    }
+  };
+  const _scheduleProfileSync = () => {
+    if (isLegacyLedger() || isShadowOpen(store)) return;
+    if (_profileSyncTimer) clearTimeout(_profileSyncTimer);
+    _profileSyncTimer = setTimeout(_syncProfiles, 400);
+  };
+
   // Keep UI and store state in sync whenever authoritative walletService listeners update
   let _notifyingFromWallet = false;
+  // Last server profile seen per kid: a field that still equals it has no unsaved
+  // edit on this device, so a change made on another device must win.
+  const _lastSeenProfiles = new Map();
   walletService.subscribe(() => {
     if (_notifyingFromWallet || isLegacyLedger()) return;
     _notifyingFromWallet = true;
     try {
       // Sync live hero profiles (non-currency fields + per-kid HQ) into store.state.heroes
       const profiles = walletService.getAllHeroProfiles();
+      let repairProfileSyncNeeded = false;
       if (profiles.length > 0 && Array.isArray(store.state?.heroes)) {
+        // Flush any unsaved selectedHero edits and stamp changed non-currency fields
+        // before merging inbound server profiles so dirty local edits are preserved.
+        if (typeof store.syncSelectedHeroWithHeroes === 'function') {
+          store.syncSelectedHeroWithHeroes();
+        }
+        if (typeof store.stampHeroFieldChanges === 'function') {
+          store.stampHeroFieldChanges();
+        }
+        const hasPendingProfileSync = Boolean(_profileSyncTimer);
         const byId = new Map(store.state.heroes.filter(Boolean).map((h) => [h.id, h]));
         for (const prof of profiles) {
           if (!prof || !prof.id) continue;
           const existing = byId.get(prof.id);
           if (existing) {
-            Object.assign(existing, prof);
-            if (prof.hq && typeof prof.hq === 'object') {
+            const lastSeen = _lastSeenProfiles.get(prof.id);
+            const preferLocal = hasPendingProfileSync && Boolean(lastSeen);
+            const { merged, localRetainedNewer } = mergeHeroProfile(
+              preferLocal ? takeUneditedFromServer(existing, prof, lastSeen) : existing,
+              prof,
+              { preferLocal, excludeLedgerKeys: true }
+            );
+            Object.assign(existing, merged);
+            // Banked minutes change by server-side increment only; timestamps
+            // must never put this device's older balance back.
+            if (prof.screenTimeMinutes !== undefined) existing.screenTimeMinutes = prof.screenTimeMinutes;
+            if (localRetainedNewer) {
+              repairProfileSyncNeeded = true;
+            }
+            if (prof.hq && typeof prof.hq === 'object' && (!hasPendingProfileSync || !existing.heroHQ)) {
               existing.heroHQ = {
                 ...(existing.heroHQ || {}),
                 themeId: prof.hq.activeTheme || prof.hq.themeId || existing.heroHQ?.themeId || 'dino_treehouse',
@@ -368,14 +470,33 @@ export function attachLedgerBridge(store) {
             byId.set(prof.id, store.state.heroes[store.state.heroes.length - 1]);
           }
         }
+        for (const prof of profiles) {
+          if (prof?.id) _lastSeenProfiles.set(prof.id, JSON.parse(JSON.stringify(prof)));
+        }
         if (store.state.selectedHero?.id && byId.has(store.state.selectedHero.id)) {
-          Object.assign(store.state.selectedHero, byId.get(store.state.selectedHero.id));
+          const mergedSelected = byId.get(store.state.selectedHero.id);
+          if (store.state.selectedHero !== mergedSelected) {
+            const { merged } = mergeHeroProfile(store.state.selectedHero, mergedSelected, {
+              preferLocal: false,
+              excludeLedgerKeys: true
+            });
+            Object.assign(store.state.selectedHero, merged);
+            if (mergedSelected.heroHQ && typeof mergedSelected.heroHQ === 'object') {
+              store.state.selectedHero.heroHQ = mergedSelected.heroHQ;
+            }
+          }
+        }
+        if (typeof store.resetHeroFieldBaseline === 'function') {
+          store.resetHeroFieldBaseline();
         }
         if (typeof store.syncActiveHeroMirrorsToState === 'function') {
           store.syncActiveHeroMirrorsToState();
         }
       }
       _projectBalances(store);
+      if (repairProfileSyncNeeded) {
+        _scheduleProfileSync();
+      }
 
       // Sync live pending approval_requests into store.state.pendingApprovals for Parent Portal
       const livePending = walletService.getPendingApprovals();
@@ -398,27 +519,12 @@ export function attachLedgerBridge(store) {
     }
   });
 
-  // Anything else the app changes on a kid (pet names, the active pet, the HQ
-  // theme, ...) can't go in the household document in ledger mode, so it is saved
-  // to that kid's profile shortly after the app saves.
-  let _profileSyncTimer = null;
-  const _syncProfiles = () => {
-    _profileSyncTimer = null;
-    if (isLegacyLedger() || isShadowOpen(store)) return;
-    const code = store.state?.household?.syncCode;
-    for (const [heroId, fields] of Object.entries(profilePatchesFromState(store))) {
-      ledgerClient.updateHeroProfileFields(code, heroId, fields).catch((err) => {
-        console.warn('[ledgerBridge] profile save failed:', heroId, err?.code || err?.message);
-      });
-    }
-  };
   const _origSaveState = store.saveState;
   if (typeof _origSaveState === 'function') {
     store.saveState = function (...args) {
       const res = _origSaveState.apply(this, args);
       if (!isLegacyLedger() && !isShadowOpen(this)) {
-        if (_profileSyncTimer) clearTimeout(_profileSyncTimer);
-        _profileSyncTimer = setTimeout(_syncProfiles, 400);
+        _scheduleProfileSync();
       }
       return res;
     };
@@ -1422,12 +1528,15 @@ export function attachLedgerBridge(store) {
     const heroId = shadow.addedHeroIds[0];
     if (!heroId) return null;
     const hero = (this.state.heroes || []).find((h) => h && h.id === heroId) || {};
-    const LEDGER_KEYS = new Set(['points', 'coins', 'tokens', 'xp', 'level', 'xpNext', 'sparks', 'evolutionSparks',
-      'petSparkMap', 'petXpMap', 'petLevelMap', 'inventory', 'consumables', 'unlockedPetIds', 'habitatSlots',
-      'unlockedThemes', 'fieldStamps']);
     const profile = {};
     for (const [k, v] of Object.entries(hero)) {
-      if (!LEDGER_KEYS.has(k) && k !== 'id' && v !== undefined) profile[k] = v;
+      if (LEDGER_HERO_KEY_SET.has(k) || k === 'id' || v === undefined) continue;
+      if (k === 'profileFieldStamps') {
+        const cleanStamps = sanitizeProfileFieldStamps(v);
+        if (Object.keys(cleanStamps).length > 0) profile.profileFieldStamps = cleanStamps;
+        continue;
+      }
+      profile[k] = v;
     }
     return ledgerClient.run('openWallet', {
       heroId,

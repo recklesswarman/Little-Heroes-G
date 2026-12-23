@@ -4,7 +4,7 @@ import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
 const loggerMod = require("firebase-functions/logger");
-const { logSecurityEvent } = require("../lib/logging.js");
+const { logSecurityEvent, parseTraceContext, runWithTraceContext } = require("../lib/logging.js");
 const { handleUpdateCompanionSettings } = require("../lib/parentPortal.js");
 const { handleChatWithPet } = require("../lib/petCompanion.js");
 const { handleVerifyChoreSubmission } = require("../lib/subagents.js");
@@ -248,6 +248,42 @@ describe("functions structured security logging", () => {
       );
     });
     assert.equal(logs[0].payload.reason, "hero_not_in_household");
+  });
+
+  it("attaches active traceId, spanId, requestId, and logging.googleapis.com/trace inside runWithTraceContext", async () => {
+    const prevProject = process.env.GOOGLE_CLOUD_PROJECT;
+    process.env.GOOGLE_CLOUD_PROJECT = "little-heroes-test";
+    try {
+      const traceId = "4bf92f3577b34da6a3ce929d0e0e4736";
+      const spanId = "00f067aa0ba902b7";
+      const ctx = parseTraceContext({
+        traceparent: `00-${traceId}-${spanId}-01`,
+        "x-request-id": "req-fn-sec-trace-1",
+      });
+      const logs = await captureSecurityLogs(() => {
+        runWithTraceContext(ctx, () => {
+          logSecurityEvent({
+            event: "rate_limited",
+            reason: "cooldown_active",
+            functionName: "getParentInsights",
+            householdCode: "FAM-7777",
+            uid: "uid_parent_1",
+          });
+        });
+      });
+      assert.equal(logs.length, 1);
+      assert.equal(logs[0].payload.event, "rate_limited");
+      assert.equal(logs[0].payload.traceId, traceId);
+      assert.equal(logs[0].payload.spanId, spanId);
+      assert.equal(logs[0].payload.requestId, "req-fn-sec-trace-1");
+      assert.equal(
+        logs[0].payload["logging.googleapis.com/trace"],
+        `projects/little-heroes-test/traces/${traceId}`
+      );
+    } finally {
+      if (prevProject === undefined) delete process.env.GOOGLE_CLOUD_PROJECT;
+      else process.env.GOOGLE_CLOUD_PROJECT = prevProject;
+    }
   });
 
   it("never throws when logger fails and redacts sensitive fields", () => {

@@ -34,13 +34,20 @@ import {
   buildLabelInName
 } from '../utils/ariaControls.js';
 import { HYGIENE_BOSSES, DENTAL_BADGES } from '../data/hygieneBossesData.js';
+import { EXPEDITION_ARTIFACTS, getExpeditionBiome } from '../data/petExpeditionsData.js';
 import { resolvePublicAssetUrl } from '../utils/assetUrl.js';
 import { setExplicitBossSelection } from './BattleView.js';
 import { renderIcon, renderIconButton } from '../utils/icon.js';
 import { modalDialogAttrs, registerModalDismissHandler } from '../utils/modalDialogA11y.js';
+import {
+  attachTwoTapConfirm,
+  formatPurchaseConfirmLabel,
+  SHOP_ARMED_CLASS
+} from '../utils/twoTapConfirm.js';
 
 // Local UI state for interactive widgets and modals
 let selectedTrophyForModal = null;
+let selectedArtifactId = null;
 let isWeaponModalOpen = false;
 let isAllTrophiesShowcaseOpen = false;
 let targetPinSlot = null;
@@ -81,13 +88,14 @@ export function teardownHeroHQView() {
   isNapping = false;
   isBouncing = false;
   targetPinSlot = null;
+  selectedArtifactId = null;
 }
 
 export function resolveHeroHQViewModel(state = store.getState()) {
   const safeState = state || {};
   const hero = safeState.selectedHero || {};
   const heroId = hero.id || null;
-  const defaultHQ = createDefaultHeroHQ();
+  const defaultHQ = createDefaultHeroHQ(hero);
   const baseHQ = typeof store.getHeroHQ === 'function' ? store.getHeroHQ(heroId) : (hero.heroHQ || safeState.heroHQ);
   const stateHQ = safeState.heroHQ || {};
 
@@ -158,7 +166,10 @@ export function renderHeroHQView() {
   const decorItem = getFurnitureItem(equipped.decor) || FURNITURE_ITEMS[15];
   const rugItem = getFurnitureItem(equipped.rug) || FURNITURE_ITEMS[20];
 
-  const trophies = getTrophiesForDisplay(state);
+  const hqStats = typeof store.getHeroHQProgressionStats === 'function'
+    ? store.getHeroHQProgressionStats(hero?.id)
+    : null;
+  const trophies = getTrophiesForDisplay(state, hqStats);
   const featuredTrophies = [0, 1, 2, 3].map(slotIdx => {
     const tId = featuredTrophyIds[slotIdx];
     return tId ? trophies.find(t => t.id === tId) || null : null;
@@ -177,9 +188,9 @@ export function renderHeroHQView() {
 
   const equippedWeapon = store.getEquippedHeroWeaponObject ? store.getEquippedHeroWeaponObject() : (store.getEquippedHeroWeapon ? store.getEquippedHeroWeapon(true) : null);
 
-  // Calculate habit stats for the Hologram Globe
-  const brushStreak = state.brushStreak || hero.streak || 1;
-  const choresDone = (state.choresCompletedCount || 0) + (state.taskCompletionLogs?.length || 0);
+  // Calculate per-hero habit stats for the Hologram Globe
+  const brushStreak = hqStats ? hqStats.brushStreak : 0;
+  const choresDone = hqStats ? hqStats.choreCount : 0;
   const totalTrophies = trophies.length;
 
   return `
@@ -791,7 +802,7 @@ function renderFurnitureGrid(slotId, viewModel) {
         </div>
 
         <!-- Action / Unlock Section -->
-        <div class="flex items-center justify-between pt-1 border-t border-white/5">
+        <div class="flex items-center justify-between gap-2 flex-wrap pt-1 border-t border-white/5">
           <div class="flex items-center gap-1">
             ${costCoins > 0 ? `
               <span class="text-xs">🪙</span>
@@ -801,18 +812,18 @@ function renderFurnitureGrid(slotId, viewModel) {
             `}
           </div>
 
-          <div class="flex items-center gap-1.5">
+          <div class="flex items-center gap-1.5 flex-wrap justify-end">
             ${isEquipped ? `
-              <button class="bg-surface-container text-emerald-400 text-xs font-black px-3.5 py-1.5 rounded-xl border border-emerald-500/40 cursor-default" disabled>
+              <button type="button" class="bg-surface-container text-emerald-400 text-xs font-black px-3.5 py-1.5 rounded-xl border border-emerald-500/40 cursor-default" disabled>
                 Equipped ✅
               </button>
             ` : isUnlocked ? `
-              <button class="hq-equip-item-btn btn-accent-primary text-xs font-black px-4 py-1.5 rounded-xl shadow-sm chunky-btn-sm" data-slot="${escapeHtml(item.slot)}" data-item-id="${escapeHtml(item.id)}">
+              <button type="button" class="hq-equip-item-btn btn-accent-primary min-h-[44px] text-xs font-black px-4 py-1.5 rounded-xl shadow-sm chunky-btn-sm" data-slot="${escapeHtml(item.slot)}" data-item-id="${escapeHtml(item.id)}">
                 Place in Room 🪄
               </button>
             ` : `
-              <button class="hq-unlock-item-btn ${canAfford ? 'bg-amber-500 hover:bg-amber-400 text-slate-950' : 'bg-surface-container text-on-surface-variant opacity-60'} text-xs font-black px-3.5 py-1.5 rounded-xl border border-amber-400/40 flex items-center gap-1 chunky-btn-sm" data-item-id="${escapeHtml(item.id)}" ${!canAfford ? 'disabled' : ''}>
-                <span>🪙</span> Unlock
+              <button type="button" class="hq-unlock-item-btn min-h-[44px] ${canAfford ? 'bg-amber-500 hover:bg-amber-400 text-slate-950' : 'bg-surface-container text-on-surface-variant opacity-60'} text-xs font-black px-3.5 py-1.5 rounded-xl border border-amber-400/40 flex items-center gap-1 chunky-btn-sm" data-item-id="${escapeHtml(item.id)}" data-cost-coins="${escapeHtml(costCoins)}" ${!canAfford ? 'disabled' : ''}>
+                <span>🪙</span> <span data-confirm-label>Unlock</span>
               </button>
             `}
           </div>
@@ -830,12 +841,48 @@ function renderFurnitureGrid(slotId, viewModel) {
 }
 
 function renderAllTrophiesShowcaseModal(state, equippedWeapon) {
-  const { featuredTrophyIds } = resolveHeroHQViewModel(state);
-  const trophies = getTrophiesForDisplay(state);
+  const { hero, featuredTrophyIds } = resolveHeroHQViewModel(state);
+  const hqStats = typeof store.getHeroHQProgressionStats === 'function'
+    ? store.getHeroHQProgressionStats(hero?.id)
+    : null;
+  const trophies = getTrophiesForDisplay(state, hqStats);
   const featuredIds = featuredTrophyIds || ['rookie_hero_crest'];
   const defeatedBossIds = store.getBossColosseumState?.()?.bossesDefeated || [];
   const bossTrophyCaseCount = HYGIENE_BOSSES.filter((b) => defeatedBossIds.includes(b.id)).length;
   const isTargetingSlot = targetPinSlot !== null && targetPinSlot >= 0 && targetPinSlot < 4;
+
+  // Build per-hero Expedition Relics shelf entries (catalog + any extra earned artifacts)
+  const rawUnlockedArtifacts = Array.isArray(hqStats?.unlockedArtifacts)
+    ? hqStats.unlockedArtifacts
+    : (Array.isArray(hero?.unlockedArtifacts) ? hero.unlockedArtifacts : []);
+  const unlockedById = new Map();
+  rawUnlockedArtifacts.forEach((art) => {
+    if (!art) return;
+    if (typeof art === 'string') {
+      const match = EXPEDITION_ARTIFACTS.find((a) => a.id === art);
+      unlockedById.set(art, match || { id: art, name: art, emoji: '✨', rarity: 'Rare', desc: 'A rare treasure discovered on a pet expedition!' });
+    } else if (typeof art === 'object' && art.id) {
+      unlockedById.set(art.id, art);
+    }
+  });
+  const catalogRelicIds = new Set(EXPEDITION_ARTIFACTS.map((a) => a.id));
+  const relicEntries = [
+    ...EXPEDITION_ARTIFACTS.map((catalogArt) => {
+      const earned = unlockedById.get(catalogArt.id) || null;
+      return {
+        ...(earned ? { ...catalogArt, ...earned } : catalogArt),
+        isUnlocked: Boolean(earned)
+      };
+    }),
+    ...Array.from(unlockedById.values())
+      .filter((art) => !catalogRelicIds.has(art.id))
+      .map((art) => ({ ...art, isUnlocked: true }))
+  ];
+  const unlockedRelicsCount = relicEntries.filter((r) => r.isUnlocked).length;
+  const inspectedRelic = selectedArtifactId
+    ? relicEntries.find((r) => r.id === selectedArtifactId) || null
+    : null;
+  const inspectedBiome = inspectedRelic?.biomeId ? getExpeditionBiome(inspectedRelic.biomeId) : null;
 
   return `
   <div id="hq-all-trophies-modal-backdrop" data-modal-backdrop class="fixed inset-0 bg-black/80 backdrop-blur-md z-50 flex items-center justify-center p-3 sm:p-5 animate-fade-in font-body">
@@ -927,6 +974,78 @@ function renderAllTrophiesShowcaseModal(state, equippedWeapon) {
             `;
           }).join('')}
         </div>
+      </div>
+
+      <!-- Expedition Relics Shelf: active hero's unlockedArtifacts + locked silhouettes -->
+      <div id="hq-expedition-relics-shelf" class="flex flex-col gap-2 bg-black/40 rounded-2xl p-3 border border-purple-400/30">
+        <div class="flex items-center justify-between">
+          <span class="text-xs font-headline font-black text-purple-300 uppercase tracking-wider flex items-center gap-1.5">
+            <span>🧭</span> Expedition Relics
+          </span>
+          <span class="text-[10px] text-purple-200/80 font-bold">${unlockedRelicsCount}/${relicEntries.length} Discovered</span>
+        </div>
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1">
+          ${relicEntries.map((relic) => {
+            const isSelected = inspectedRelic?.id === relic.id;
+            const biome = relic.biomeId ? getExpeditionBiome(relic.biomeId) : null;
+            const rarityTone = relic.rarity === 'Legendary'
+              ? 'bg-amber-500/20 text-amber-200 border-amber-400/50'
+              : (relic.rarity === 'Epic'
+                ? 'bg-purple-500/20 text-purple-200 border-purple-400/50'
+                : 'bg-cyan-500/20 text-cyan-200 border-cyan-400/50');
+            return `
+              <button
+                type="button"
+                data-inspect-artifact-id="${escapeHtml(relic.id)}"
+                data-artifact-unlocked="${relic.isUnlocked ? 'true' : 'false'}"
+                class="btn-reset no-squish min-h-[44px] flex flex-col items-center gap-1 rounded-xl p-2 border transition-all cursor-pointer text-center ${relic.isUnlocked
+                  ? `bg-purple-950/60 ${isSelected ? 'border-amber-300 ring-2 ring-amber-400/50' : 'border-purple-400/50 hover:border-amber-300'}`
+                  : `bg-white/5 border-dashed ${isSelected ? 'border-purple-300' : 'border-white/15 hover:border-white/30'}`}"
+                title="${escapeHtml(relic.isUnlocked ? relic.name : `Locked Relic (${biome?.name || 'Pet Expedition'})`)}"
+              >
+                <div class="w-10 h-10 rounded-xl flex items-center justify-center text-2xl bg-slate-900/70 border ${relic.isUnlocked ? 'border-purple-300/50 shadow-[0_0_12px_rgba(168,85,247,0.35)]' : 'border-white/10 grayscale opacity-40'}" aria-hidden="true">
+                  ${escapeHtml(relic.emoji || '✨')}
+                </div>
+                <span class="text-[10px] font-headline font-black leading-tight line-clamp-2 ${relic.isUnlocked ? 'text-white' : 'text-muted-accessible'}">
+                  ${relic.isUnlocked ? escapeHtml(relic.name) : 'Undiscovered Relic'}
+                </span>
+                <span class="text-[8px] font-black uppercase px-1.5 py-0.5 rounded-full border ${relic.isUnlocked ? rarityTone : 'bg-slate-800/80 text-slate-300 border-slate-600'}">
+                  ${relic.isUnlocked ? escapeHtml(relic.rarity || 'Rare') : 'Locked'}
+                </span>
+              </button>
+            `;
+          }).join('')}
+        </div>
+        ${inspectedRelic ? `
+          <div id="hq-artifact-inspect-panel" class="mt-1 rounded-xl bg-surface-container/95 border border-purple-400/50 p-3 flex items-start justify-between gap-3 animate-fade-in">
+            <div class="flex items-start gap-2.5 min-w-0">
+              <div class="w-11 h-11 rounded-xl flex items-center justify-center text-2xl shrink-0 bg-slate-900 border ${inspectedRelic.isUnlocked ? 'border-amber-300/60' : 'border-white/15 grayscale opacity-50'}" aria-hidden="true">
+                ${escapeHtml(inspectedRelic.emoji || '✨')}
+              </div>
+              <div class="flex flex-col gap-0.5 min-w-0">
+                <div class="flex flex-wrap items-center gap-1.5">
+                  <h5 class="font-headline text-xs sm:text-sm font-black text-white">
+                    ${inspectedRelic.isUnlocked ? escapeHtml(inspectedRelic.name) : 'Undiscovered Expedition Relic'}
+                  </h5>
+                  <span class="text-[9px] font-black uppercase px-1.5 py-0.5 rounded-full bg-purple-500/20 text-purple-200 border border-purple-400/40">
+                    ${escapeHtml(inspectedRelic.rarity || 'Rare')}
+                  </span>
+                </div>
+                ${inspectedBiome ? `
+                  <span class="text-[10px] font-bold text-cyan-300">
+                    ${escapeHtml(inspectedBiome.emoji || '🗺️')} ${escapeHtml(inspectedBiome.name)}
+                  </span>
+                ` : ''}
+                <p class="text-[11px] text-on-surface-variant font-medium leading-snug">
+                  ${inspectedRelic.isUnlocked
+                    ? escapeHtml(inspectedRelic.desc || 'A rare treasure brought home from a Pet Expedition!')
+                    : escapeHtml(`Send your companion pet to ${inspectedBiome?.name || 'a Pet Expedition biome'} to uncover this hidden relic!`)}
+                </p>
+              </div>
+            </div>
+            ${renderIconButton({ icon: 'close', label: 'Close relic details', id: 'hq-close-artifact-inspect-btn', className: 'min-w-[44px] min-h-[44px] rounded-xl bg-surface-bright/80 hover:bg-surface-bright text-white/70 hover:text-white border border-white/15 flex items-center justify-center shrink-0', iconClass: 'text-base' })}
+          </div>
+        ` : ''}
       </div>
 
       <!-- Spotlight Pedestals Mini-Overview -->
@@ -1288,6 +1407,7 @@ export function attachHeroHQListeners() {
   registerModalDismissHandler('hq-all-trophies', () => {
     if (!isAllTrophiesShowcaseOpen) return false;
     targetPinSlot = null;
+    selectedArtifactId = null;
     isAllTrophiesShowcaseOpen = false;
     store.notify();
     return true;
@@ -1357,28 +1477,38 @@ export function attachHeroHQListeners() {
     });
   });
 
-  // 8. Unlock Furniture Item (Token Purchase)
+  // 8. Unlock Furniture Item (Coin Purchase - two-tap confirmation)
   document.querySelectorAll('.hq-unlock-item-btn').forEach(btn => {
-    btn.addEventListener('click', () => {
-      // A full re-render (the next store.notify()) replaces this button, but that
-      // can lag behind a second tap: without this guard, a fast double-tap fires
-      // two separate purchases for the same item, and the server refuses the
-      // second one as "already owns" once the first lands.
-      if (btn.disabled) return;
-      btn.disabled = true;
-      const itemId = btn.getAttribute('data-item-id');
-      try {
-        const res = store.unlockHQFurniture(itemId, true);
-        if (!res.success) {
-          Sound.pop();
-          speakRex(res.reason || `Not enough ${HABIT_COINS} yet! Complete chores to earn more!`);
+    if (btn.disabled) return;
+    const itemId = btn.getAttribute('data-item-id');
+    const item = itemId ? getFurnitureItem(itemId) : null;
+    const costCoins = Math.max(0, safeNumber(btn.getAttribute('data-cost-coins') ?? item?.costCoins, 0));
+    attachTwoTapConfirm(
+      btn,
+      () => {
+        // A full re-render (the next store.notify()) replaces this button, but that
+        // can lag behind a second tap: without this guard, a fast double-tap fires
+        // two separate purchases for the same item, and the server refuses the
+        // second one as "already owns" once the first lands.
+        if (btn.disabled) return;
+        btn.disabled = true;
+        try {
+          const res = store.unlockHQFurniture(itemId, true);
+          if (!res.success) {
+            Sound.pop();
+            speakRex(res.reason || `Not enough ${HABIT_COINS} yet! Complete chores to earn more!`);
+            btn.disabled = false;
+          }
+        } catch (err) {
           btn.disabled = false;
+          throw err;
         }
-      } catch (err) {
-        btn.disabled = false;
-        throw err;
+      },
+      {
+        armedLabel: formatPurchaseConfirmLabel({ coins: costCoins }),
+        armedClass: SHOP_ARMED_CLASS
       }
-    });
+    );
   });
 
   // 9. Interactive Furniture Slots
@@ -1518,7 +1648,8 @@ export function attachHeroHQListeners() {
   document.querySelectorAll('[data-inspect-trophy-id]').forEach(el => {
     el.addEventListener('click', () => {
       const trophyId = el.getAttribute('data-inspect-trophy-id');
-      const trophies = getTrophiesForDisplay(store.getState());
+      const curState = store.getState();
+      const trophies = getTrophiesForDisplay(curState, store.getHeroHQProgressionStats?.(curState?.selectedHero?.id));
       selectedTrophyForModal = trophies.find(t => t.id === trophyId) || null;
       Sound.sparkle();
       store.notify();
@@ -1594,6 +1725,7 @@ export function attachHeroHQListeners() {
   if (closeAllTrophiesBtn) {
     closeAllTrophiesBtn.addEventListener('click', () => {
       targetPinSlot = null;
+      selectedArtifactId = null;
       isAllTrophiesShowcaseOpen = false;
       Sound.pop();
       store.notify();
@@ -1604,10 +1736,37 @@ export function attachHeroHQListeners() {
     allTrophiesModalBackdrop.addEventListener('click', (e) => {
       if (e.target === allTrophiesModalBackdrop) {
         targetPinSlot = null;
+        selectedArtifactId = null;
         isAllTrophiesShowcaseOpen = false;
         Sound.pop();
         store.notify();
       }
+    });
+  }
+
+  // 15b1. Inspect Expedition Relic inside Showcase Modal
+  document.querySelectorAll('[data-inspect-artifact-id]').forEach(btn => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const artId = btn.getAttribute('data-inspect-artifact-id');
+      if (!artId) return;
+      const isUnlocked = btn.getAttribute('data-artifact-unlocked') === 'true';
+      selectedArtifactId = selectedArtifactId === artId ? null : artId;
+      if (isUnlocked) {
+        Sound.sparkle();
+      } else {
+        Sound.bloop();
+      }
+      store.notify();
+    });
+  });
+  const closeArtifactInspectBtn = document.getElementById('hq-close-artifact-inspect-btn');
+  if (closeArtifactInspectBtn) {
+    closeArtifactInspectBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      selectedArtifactId = null;
+      Sound.pop();
+      store.notify();
     });
   }
 
@@ -1653,10 +1812,12 @@ export function attachHeroHQListeners() {
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
       const trophyId = btn.getAttribute('data-trophy-id');
-      const trophies = getTrophiesForDisplay(store.getState());
+      const curState = store.getState();
+      const trophies = getTrophiesForDisplay(curState, store.getHeroHQProgressionStats?.(curState?.selectedHero?.id));
       const trophy = trophies.find(t => t.id === trophyId);
       if (trophy) {
         targetPinSlot = null;
+        selectedArtifactId = null;
         isAllTrophiesShowcaseOpen = false;
         selectedTrophyForModal = trophy;
         Sound.bloop();

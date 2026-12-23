@@ -12,7 +12,7 @@
 //   NTFY_OPS_INGEST_TOKEN  optional server-to-server Bearer token (>=16 chars) that may publish
 //                   ops kinds only (e.g. the Cloudflare Worker's ALERT_API_URL quota alert).
 // Every other caller needs a Firebase ID token for a verified household member.
-import { timingSafeEqual } from 'node:crypto';
+import { timingSafeTokenEqual } from './authTokenUtils.js';
 import { isRateLimited, getVerifiedRateLimitKey } from './requestRateLimit.js';
 import { getMemberCheckAdminAuth, getMemberCheckAdminDb } from './adminFirestore.js';
 import {
@@ -33,6 +33,7 @@ import {
   sanitizeNtfyTopic
 } from '../src/services/ntfyEvents.js';
 import { tracedFetch } from './tracedFetch.js';
+import { logger } from './logger.js';
 
 export { NTFY_EVENT_KINDS };
 
@@ -146,7 +147,8 @@ export async function sendNtfy(
     config = getNtfyConfig(),
     fetchImpl = globalThis.fetch,
     now = Date.now(),
-    opsCooldownMs = OPS_ALERT_COOLDOWN_MS
+    opsCooldownMs = OPS_ALERT_COOLDOWN_MS,
+    log = logger
   } = {}
 ) {
   if (!config.enabled) return { sent: false, reason: 'disabled' };
@@ -174,12 +176,27 @@ export async function sendNtfy(
       timeoutMs: 5000,
       target: 'ntfy:publish'
     });
-    if (!resp.ok && dedupeKey) {
-      serverOpsAlertLastSent.delete(dedupeKey);
+    if (!resp.ok) {
+      if (dedupeKey) {
+        serverOpsAlertLastSent.delete(dedupeKey);
+      }
+      log?.warn?.('ntfy publish returned non-2xx response', {
+        event: 'ntfy_delivery_failed',
+        kind,
+        channel,
+        status: resp.status
+      });
     }
     return { sent: resp.ok, status: resp.status, channel };
   } catch (err) {
     if (dedupeKey) serverOpsAlertLastSent.delete(dedupeKey);
+    log?.warn?.('ntfy publish failed with network error', {
+      event: 'ntfy_delivery_error',
+      kind,
+      channel,
+      errorName: err?.name || 'Error',
+      errorMessage: String(err?.message || err).slice(0, 200)
+    });
     throw err;
   }
 }
@@ -189,9 +206,7 @@ const MIN_OPS_INGEST_TOKEN_LEN = 16;
 function hasValidOpsIngestToken(token, env = process.env) {
   const expected = String(env?.NTFY_OPS_INGEST_TOKEN || '').trim();
   if (!token || expected.length < MIN_OPS_INGEST_TOKEN_LEN) return false;
-  const a = Buffer.from(String(token));
-  const b = Buffer.from(expected);
-  return a.length === b.length && timingSafeEqual(a, b);
+  return timingSafeTokenEqual(String(token), expected);
 }
 
 export function createNotifyHandler({
@@ -201,7 +216,8 @@ export function createNotifyHandler({
   getAdminDbImpl = getMemberCheckAdminDb,
   verifyIdTokenImpl = null,
   authorizeMember = null,
-  rateLimitImpl = isRateLimited
+  rateLimitImpl = isRateLimited,
+  log = logger
 } = {}) {
   return async function handleNotifyRequest(req, res) {
     res.setHeader?.('Cache-Control', 'no-store');
@@ -259,7 +275,14 @@ export function createNotifyHandler({
     try {
       const result = await send(body.kind, body);
       return res.status(200).json({ ok: true, ...result });
-    } catch {
+    } catch (err) {
+      log?.warn?.('ntfy notify handler failed', {
+        event: 'ntfy_request_failed',
+        kind: body.kind,
+        channel: getServerNtfyEventChannel(body.kind),
+        errorName: err?.name || 'Error',
+        errorMessage: String(err?.message || err).slice(0, 200)
+      });
       return res.status(502).json({ ok: false, error: 'ntfy is unreachable.' });
     }
   };

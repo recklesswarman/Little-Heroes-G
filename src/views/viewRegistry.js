@@ -13,7 +13,7 @@
 
 import { ensureCatalog } from '../state/storeCatalogs.js';
 import { store } from '../state/store.js';
-import { resolveRouteEntry, resolveCanonicalView, APP_TITLE_SUFFIX } from '../routing/routeManifest.js';
+import { resolveCanonicalView, getViewTitle as resolveViewTitle } from '../routing/routeManifest.js';
 import { reportError } from '../services/telemetryService.js';
 
 // CSS that only one screen uses ships with that screen's chunk: the loader waits for the
@@ -58,7 +58,7 @@ const VIEW_CATALOGS = {
   dino_workout: ['petsData'],
   shop: ['digitalRewardsCatalog', 'petsData', 'threeDAssets', 'petGearStudio', 'heroHQ'],
   battle: ['digitalRewardsCatalog', 'petsData', 'hygieneBosses', 'petGearStudio'],
-  dance_party: ['petsData', 'movementRoutines'],
+  dance_party: ['petsData', 'movementRoutines', 'adaptiveMastery'],
   profile: ['petsData', 'digitalRewardsCatalog'],
   hero_hq: ['digitalRewardsCatalog', 'petsData', 'heroHQ', 'petGearStudio', 'hygieneBosses'],
   parent_portal: ['petsData', 'digitalRewardsCatalog', 'petGearStudio', 'threeDAssets', 'worldMap', 'dynamicWaypoints', 'heroHQ', 'hygieneBosses', 'storyMemory', 'storyControls', 'mealPlan', 'adaptiveMastery'],
@@ -210,7 +210,7 @@ const LOADING_LABELS = {
  * heading, the screen-reader announcement and the browser tab always say the same thing.
  */
 export function getViewTitle(viewKey) {
-  return resolveRouteEntry(viewKey)?.title || APP_TITLE_SUFFIX;
+  return resolveViewTitle(viewKey);
 }
 
 /** The card shown while a screen loads, or with a retry button if it couldn't be fetched. */

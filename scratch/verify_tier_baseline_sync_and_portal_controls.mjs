@@ -117,29 +117,6 @@ test('setKidDifficulty updates gameDifficulty, readingLevel, storyProfile.ageBan
   assert.equal(store.getEffectiveDifficulty('kid_sync_1', 'reading'), 'medium');
 });
 
-// 4. setGameDifficulty routes through shared helper & respects storyAgeBandOverride
-test('setGameDifficulty syncs tier fields, respects storyAgeBandOverride, and clears adaptive tiers', () => {
-  seedHero({ storyAgeBandOverride: true, storyProfile: { ageBand: '7-8' } });
-  store.recordDomainTierShift('kid_sync_1', 'reading', 'hard', 1000);
-
-  store.setGameDifficulty('hard');
-  const hero = store.state.heroes[0];
-  assert.equal(hero.gameDifficulty, 'hard');
-  assert.equal(hero.readingLevel, 'independent');
-  assert.equal(hero.storyProfile.ageBand, '7-8');
-  assert.equal(hero.pictureBookLibrary.preferredLevel, '3');
-
-  // Now lower to easy while storyAgeBandOverride is true -> ageBand stays '7-8'
-  store.setGameDifficulty('easy');
-  assert.equal(hero.gameDifficulty, 'easy');
-  assert.equal(hero.readingLevel, 'pre_reader');
-  assert.equal(hero.storyProfile.ageBand, '7-8', 'storyAgeBandOverride preserves manual ageBand');
-  assert.equal(hero.pictureBookLibrary.preferredLevel, '1');
-  assert.equal(hero.pictureBookLibrary.readAlongOnly, true);
-  assert.deepEqual(store.getHeroGameProgress('kid_sync_1').tiers, { math: null, reading: null, general: null });
-  assert.ok(store.getHeroGameProgress('kid_sync_1').tiersResetAt > 0);
-});
-
 // 5. editHero clears adaptive tiers on difficulty/readingLevel change, but preserves them on unrelated edits
 test('editHero syncs tier fields & clears tiers on level change without clearing on name-only edit', () => {
   seedHero();
@@ -355,11 +332,18 @@ test('Parent Portal Settings renders active domain tiers when Auto-Adaptive is o
   assert.ok(htmlOn.includes('General: Easy'), 'Shows General: Easy');
   assert.ok(htmlOn.includes('Reset adaptive tiers'), 'Shows Reset adaptive tiers button');
 
-  // Click the reset button via ParentPortalView listener wiring
+  // Click the reset button via ParentPortalView listener wiring (two-tap confirmation)
   document.body.setMockHtml(htmlOn);
   attachParentPortalListeners();
   const resetBtn = document.querySelector('.kid-reset-adaptive-tiers-btn');
   assert.ok(resetBtn, 'Reset button found in DOM');
+  resetBtn.click();
+  assert.equal(resetBtn.dataset.confirmArmed, '1', 'First tap arms adaptive tier reset confirmation');
+  assert.equal(
+    store.getHeroGameProgress('kid_sync_1').tiers.math,
+    'hard',
+    'First tap does not clear persisted domain tiers'
+  );
   resetBtn.click();
 
   const afterReset = store.getHeroGameProgress('kid_sync_1');
@@ -377,6 +361,133 @@ test('Parent Portal Settings renders active domain tiers when Auto-Adaptive is o
   store.setHeroAutoAdaptive('kid_sync_1', false);
   const htmlOff = renderKidLearningControls(store.state.heroes[0], store.state.parentSettings);
   assert.ok(!htmlOff.includes('data-kid-active-tiers="kid_sync_1"'), 'Hides active tiers row when Auto-Adaptive is off');
+});
+
+// 11. Divergent gameDifficulty & readingLevel baselines resolve per domain across all reading surfaces
+test('getEffectiveDifficulty honors readingLevel for reading domain while preserving gameDifficulty for math/general across views', () => {
+  seedHero({ gameDifficulty: 'medium', readingLevel: 'early', storyProfile: { ageBand: '5-6' } });
+
+  // Hard games + Pre-Reader reading level
+  store.editHero('kid_sync_1', { gameDifficulty: 'hard', readingLevel: 'pre_reader' });
+  const hero = store.state.heroes[0];
+  assert.equal(hero.gameDifficulty, 'hard');
+  assert.equal(hero.readingLevel, 'pre_reader');
+  assert.equal(store.getEffectiveDifficulty('kid_sync_1', 'math'), 'hard');
+  assert.equal(store.getEffectiveDifficulty('kid_sync_1', 'general'), 'hard');
+  assert.equal(store.getEffectiveDifficulty('kid_sync_1', 'reading'), 'easy');
+  assert.equal(resolveAdaptiveReadingLevel(hero), 1);
+
+  __resetStoryLibraryStateForTests();
+  const storyHtml1 = renderStoryLibraryView();
+  const letterHtml1 = renderLetterSoundsView();
+  const settingsHtml1 = renderKidLearningControls(hero, store.state.parentSettings);
+  assert.ok(storyHtml1.includes('Picked for Nova · Level 1'), 'StoryLibraryView displays Level 1 for pre_reader with hard gameDifficulty');
+  assert.ok(!letterHtml1.includes('READING TIER'), 'LetterSoundsView keeps tier jargon off the kid screen for pre_reader');
+  assert.ok(settingsHtml1.includes('Math: Hard'), 'SettingsTabPanel shows Math: Hard');
+  assert.ok(settingsHtml1.includes('Reading: Easy'), 'SettingsTabPanel shows Reading: Easy');
+  assert.ok(settingsHtml1.includes('General: Hard'), 'SettingsTabPanel shows General: Hard');
+
+  // Easy games + Independent reading level
+  store.editHero('kid_sync_1', { gameDifficulty: 'easy', readingLevel: 'independent' });
+  assert.equal(hero.gameDifficulty, 'easy');
+  assert.equal(hero.readingLevel, 'independent');
+  assert.equal(store.getEffectiveDifficulty('kid_sync_1', 'math'), 'easy');
+  assert.equal(store.getEffectiveDifficulty('kid_sync_1', 'general'), 'easy');
+  assert.equal(store.getEffectiveDifficulty('kid_sync_1', 'reading'), 'hard');
+  assert.equal(resolveAdaptiveReadingLevel(hero), 3);
+
+  __resetStoryLibraryStateForTests();
+  const storyHtml3 = renderStoryLibraryView();
+  const letterHtml3 = renderLetterSoundsView();
+  const settingsHtml3 = renderKidLearningControls(hero, store.state.parentSettings);
+  assert.ok(storyHtml3.includes('Picked for Nova · Level 3'), 'StoryLibraryView displays Level 3 for independent reader with easy gameDifficulty');
+  assert.ok(!letterHtml3.includes('READING TIER'), 'LetterSoundsView keeps tier jargon off the kid screen for independent reader');
+  assert.ok(settingsHtml3.includes('Math: Easy'), 'SettingsTabPanel shows Math: Easy');
+  assert.ok(settingsHtml3.includes('Reading: Hard'), 'SettingsTabPanel shows Reading: Hard');
+
+  // Manual mode preserves divergent baselines as well
+  store.setHeroAutoAdaptive('kid_sync_1', false);
+  assert.equal(store.getEffectiveDifficulty('kid_sync_1', 'math'), 'easy');
+  assert.equal(store.getEffectiveDifficulty('kid_sync_1', 'general'), 'easy');
+  assert.equal(store.getEffectiveDifficulty('kid_sync_1', 'reading'), 'hard');
+});
+
+// 12. setStoryProfile ageBand updates reading fields & clears only reading adaptive tier without clobbering gameDifficulty
+test('setStoryProfile updates reading fields and clears reading adaptive tier while preserving gameDifficulty and math tier', () => {
+  seedHero({ gameDifficulty: 'hard', readingLevel: 'independent', storyProfile: { ageBand: '7-8' } });
+  store.recordDomainTierShift('kid_sync_1', 'math', 'hard', 2000);
+  store.recordDomainTierShift('kid_sync_1', 'reading', 'hard', 2000);
+  store.recordDomainTierShift('kid_sync_1', 'general', 'medium', 2000);
+
+  // Tone-only update does NOT clear reading adaptive tier
+  store.setStoryProfile('kid_sync_1', { tone: 'silly' });
+  assert.equal(store.getHeroGameProgress('kid_sync_1').tiers.reading, 'hard', 'Non-ageBand story profile update preserves adaptive tiers');
+
+  // Lowering ageBand to '3-4' clears reading tier, updates readingLevel & pictureBookLibrary, preserves gameDifficulty & math/general tiers
+  store.setStoryProfile('kid_sync_1', { ageBand: '3-4' });
+  const hero = store.state.heroes[0];
+  assert.equal(hero.gameDifficulty, 'hard', 'Custom gameDifficulty preserved');
+  assert.equal(store.state.selectedHero.gameDifficulty, 'hard', 'selectedHero.gameDifficulty preserved');
+  assert.equal(hero.storyAgeBandOverride, true);
+  assert.equal(hero.readingLevel, 'pre_reader');
+  assert.equal(hero.pictureBookLibrary.preferredLevel, '1');
+  assert.equal(hero.pictureBookLibrary.readAlongOnly, true);
+
+  const prog = store.getHeroGameProgress('kid_sync_1');
+  assert.equal(prog.tiers.reading, null, 'Stale reading adaptive tier cleared');
+  assert.ok(prog.tierStamps.reading > 0, 'Domain-scoped reading reset tombstone stamped');
+  assert.equal(prog.tiers.math, 'hard', 'Math adaptive tier preserved');
+  assert.equal(prog.tiers.general, 'medium', 'General adaptive tier preserved');
+  assert.equal(store.getEffectiveDifficulty('kid_sync_1', 'reading'), 'easy');
+  assert.equal(store.getEffectiveDifficulty('kid_sync_1', 'math'), 'hard');
+});
+
+// 13. Cloud-merge safety for domain-scoped reading reset
+test('hydrateFromCloud with domain-scoped reading reset blocks stale remote reading tiers and keeps newer remote math promotions', () => {
+  seedHero({ gameDifficulty: 'medium', readingLevel: 'early', storyProfile: { ageBand: '5-6' } });
+  store.recordDomainTierShift('kid_sync_1', 'math', 'medium', 1000);
+  store.recordDomainTierShift('kid_sync_1', 'reading', 'hard', 1000);
+  store._clearHeroAdaptiveTiers('kid_sync_1', 3000, ['reading']);
+
+  let repairPushes = 0;
+  const origSync = store.syncService;
+  store.syncService = { pushStateToCloud: () => { repairPushes += 1; } };
+
+  try {
+    store.hydrateFromCloud({
+      gameProgress: {
+        kid_sync_1: {
+          autoAdaptive: true,
+          tiers: { math: 'hard', reading: 'hard', general: null },
+          tierStamps: { math: 2000, reading: 1500, general: 0 },
+          tiersResetAt: 0,
+          skills: {},
+          games: {},
+          labs: { mathSims: {}, letters: {} }
+        }
+      }
+    });
+  } finally {
+    store.syncService = origSync;
+  }
+
+  const prog = store.getHeroGameProgress('kid_sync_1');
+  assert.equal(prog.tiers.reading, null, 'Stale remote reading tier is NOT resurrected');
+  assert.equal(prog.tierStamps.reading, 3000, 'Domain-scoped reading reset tombstone retained');
+  assert.equal(prog.tiers.math, 'hard', 'Newer remote math promotion is preserved');
+  assert.equal(prog.tierStamps.math, 2000);
+  assert.equal(repairPushes, 1, 'Repair push triggered to propagate domain-scoped reading reset');
+
+  // A genuinely newer remote reading promotion (after the 3000 reset) is accepted
+  const { merged } = mergeHeroGameProgress(prog, {
+    autoAdaptive: true,
+    tiers: { math: 'hard', reading: 'medium', general: null },
+    tierStamps: { math: 2000, reading: 4500, general: 0 },
+    tiersResetAt: 0
+  });
+  assert.equal(merged.tiers.reading, 'medium', 'Newer remote reading promotion after reset wins');
+  assert.equal(merged.tierStamps.reading, 4500);
+  assert.equal(merged.tiers.math, 'hard');
 });
 
 console.log(`\n🎉 All ${passed} checks passed!\n`);

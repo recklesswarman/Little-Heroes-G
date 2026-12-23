@@ -392,8 +392,8 @@ suite('Tier 1 - F3, F4: Apache ECharts Option Structure & Theme Tokens');
     assert(jsonStr.includes('#f43f5e') || jsonStr.includes('f43f5e'), 'ECharts options use Little Heroes coral/rose token (#f43f5e)');
 
     // WCAG 1.1.1 ECharts ARIA configuration verification
-    const chartSrc = fs.readFileSync(path.join(projectRoot, 'src/components/ParentAnalyticsCharts.js'), 'utf8');
-    assert(chartSrc.includes('components.AriaComponent'), 'loadEcharts registers components.AriaComponent');
+    const setupSrc = fs.readFileSync(path.join(projectRoot, 'src/components/echartsSetup.js'), 'utf8');
+    assert(setupSrc.includes('AriaComponent'), 'echartsSetup registers AriaComponent');
     assert(routineOpt.aria && routineOpt.aria.enabled === true && routineOpt.aria.label?.enabled === true, 'Routine option enables ECharts ARIA label');
     assert(typeof routineOpt.aria?.label?.description === 'string' && routineOpt.aria.label.description.includes('7-day'), 'Routine ARIA description summarizes 7-day metrics');
     assert(screenOpt.aria && screenOpt.aria.enabled === true && screenOpt.aria.label?.enabled === true, 'Screen time option enables ECharts ARIA label');

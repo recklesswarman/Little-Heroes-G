@@ -4,6 +4,8 @@
 //
 // Shape: { ledger: [fingerprint...], recurringCharacters: [{name, role, trait, count, lastSeen}] }
 // - ledger entries come from ledger.js fingerprintFromBible(); newest first; at most LEDGER_MAX.
+// - a parent's removals are remembered: `removedFriends` ({lowercase name: time}) and `clearedAt`
+//   (both only present after a removal), so merging with an older copy cannot bring them back.
 // - every function returns a NEW object and never mutates its input.
 // - merging is a union by id / name, so two devices can never overwrite each other's stories.
 
@@ -57,10 +59,18 @@ function cleanFriend(raw) {
 export function normalizeStoryMemory(raw) {
   const src = raw && typeof raw === 'object' ? raw : {};
 
+  const clearedAt = Math.max(0, Number(src.clearedAt) || 0);
+  const removed = new Map();
+  for (const [name, at] of Object.entries(src.removedFriends || {})) {
+    const key = trim(name, 24).toLowerCase();
+    const time = Number(at) || 0;
+    if (key && time > clearedAt) removed.set(key, time);
+  }
+
   const byId = new Map();
   for (const e of Array.isArray(src.ledger) ? src.ledger : []) {
     const entry = cleanEntry(e);
-    if (!entry) continue;
+    if (!entry || (clearedAt && entry.t <= clearedAt)) continue;
     const have = byId.get(entry.id);
     if (!have || entry.t >= have.t) byId.set(entry.id, entry);
   }
@@ -71,6 +81,8 @@ export function normalizeStoryMemory(raw) {
     const friend = cleanFriend(f);
     if (!friend) continue;
     const key = friend.name.toLowerCase();
+    const removedAt = Math.max(clearedAt, removed.get(key) || 0);
+    if (removedAt && friend.lastSeen <= removedAt) continue;
     const have = byName.get(key);
     if (!have) { byName.set(key, friend); continue; }
     const newer = friend.lastSeen >= have.lastSeen ? friend : have;
@@ -80,14 +92,38 @@ export function normalizeStoryMemory(raw) {
     .sort((a, b) => b.count - a.count || b.lastSeen - a.lastSeen)
     .slice(0, RECURRING_MAX);
 
-  return { ledger, recurringCharacters };
+  const memory = { ledger, recurringCharacters };
+  if (clearedAt) memory.clearedAt = clearedAt;
+  if (removed.size) {
+    memory.removedFriends = Object.fromEntries([...removed].sort((a, b) => b[1] - a[1]).slice(0, 40));
+  }
+  return memory;
+}
+
+/** Forget one friend, in a way that survives a later merge with a copy that still has them. */
+export function removeFriend(memory, name, { now = Date.now() } = {}) {
+  const base = normalizeStoryMemory(memory);
+  const key = trim(name, 24).toLowerCase();
+  if (!key) return base;
+  return normalizeStoryMemory({ ...base, removedFriends: { ...base.removedFriends, [key]: now } });
+}
+
+/** Forget every story and friend, in a way that survives a later merge with an older copy. */
+export function clearedStoryMemory({ now = Date.now() } = {}) {
+  return normalizeStoryMemory({ clearedAt: now });
 }
 
 /** Union of two memories (two devices, or a stale copy and a fresh one). Idempotent and order-independent. */
 export function mergeStoryMemory(a, b) {
   const x = a && typeof a === 'object' ? a : {};
   const y = b && typeof b === 'object' ? b : {};
+  const removedFriends = { ...(x.removedFriends || {}) };
+  for (const [name, at] of Object.entries(y.removedFriends || {})) {
+    removedFriends[name] = Math.max(Number(removedFriends[name]) || 0, Number(at) || 0);
+  }
   return normalizeStoryMemory({
+    clearedAt: Math.max(Number(x.clearedAt) || 0, Number(y.clearedAt) || 0),
+    removedFriends,
     ledger: [...(Array.isArray(x.ledger) ? x.ledger : []), ...(Array.isArray(y.ledger) ? y.ledger : [])],
     recurringCharacters: [
       ...(Array.isArray(x.recurringCharacters) ? x.recurringCharacters : []),
@@ -143,7 +179,7 @@ export function commitStory(memory, session, { now = Date.now() } = {}) {
     }
   }
 
-  return normalizeStoryMemory({ ledger: [entry, ...base.ledger.filter(e => e.id !== id)], recurringCharacters: friends });
+  return normalizeStoryMemory({ ...base, ledger: [entry, ...base.ledger.filter(e => e.id !== id)], recurringCharacters: friends });
 }
 
 /** What a chapter-1 request sends: the newest fingerprints and the child's most familiar friends. */

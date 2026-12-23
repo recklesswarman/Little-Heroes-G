@@ -311,7 +311,16 @@ await test('Terraform monitoring IaC defines uptime checks, SLOs, log alerts, bi
 
   const logTf = fs.readFileSync(path.join(tfDir, 'log_alerts.tf'), 'utf8');
   assert.ok(logTf.includes('google_logging_metric" "apphosting_server_errors"'));
+  assert.ok(logTf.includes('NOT jsonPayload.event=\\"client_error\\"'));
   assert.ok(logTf.includes('google_monitoring_alert_policy" "apphosting_repeated_server_errors"'));
+  assert.ok(logTf.includes('google_logging_metric" "apphosting_client_errors"'));
+  assert.ok(logTf.includes('google_monitoring_alert_policy" "apphosting_repeated_client_errors"'));
+  assert.ok(logTf.includes('google_logging_metric" "apphosting_rum_boot_stalls"'));
+  assert.ok(logTf.includes('google_monitoring_alert_policy" "apphosting_rum_boot_stall_spike"'));
+  assert.ok(logTf.includes('google_logging_metric" "apphosting_rum_boot_stall_ms"'));
+  assert.ok(logTf.includes('google_logging_metric" "apphosting_rum_lcp_ms"'));
+  assert.ok(logTf.includes('google_logging_metric" "apphosting_rum_inp_ms"'));
+  assert.ok(logTf.includes('google_logging_metric" "apphosting_rum_cls_score"'));
   assert.ok(logTf.includes('google_monitoring_alert_policy" "ledger_drift_and_mirror_errors"'));
 
   const budgetTf = fs.readFileSync(path.join(tfDir, 'budget.tf'), 'utf8');

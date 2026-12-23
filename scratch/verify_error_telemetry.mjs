@@ -231,6 +231,29 @@ await test('reportError dedupes identical signatures and rate-limits to 10 event
   }
 });
 
+await test('reportError emits separate beacons for distinct errorCode values on the same service and op', () => {
+  const sent = [];
+  resetTelemetryState({ transport: (url, payload) => sent.push(payload) });
+  try {
+    const errA = Object.assign(new Error('sync failed'), { code: 'permission-denied' });
+    const errB = Object.assign(new Error('sync failed'), { code: 'unavailable' });
+    errA.stack = 'Error: sync failed\n    at pushState (https://app.example/assets/sync.js:10:5)';
+    errB.stack = errA.stack;
+    const resA = reportError(errA, { service: 'firestoreSyncService', op: 'pushStateToCloud' });
+    const resB = reportError(errB, { service: 'firestoreSyncService', op: 'pushStateToCloud' });
+    const resADup = reportError(errA, { service: 'firestoreSyncService', op: 'pushStateToCloud' });
+    assert.equal(resA.sent, true);
+    assert.equal(resB.sent, true);
+    assert.equal(resADup.sent, false);
+    assert.equal(resADup.reason, 'deduplicated');
+    assert.equal(sent.length, 2);
+    assert.equal(sent[0].errorCode, 'permission-denied');
+    assert.equal(sent[1].errorCode, 'unavailable');
+  } finally {
+    resetTelemetryState();
+  }
+});
+
 await test('reportError skips silently when offline and never throws (bad transport, hostile inputs)', () => {
   const prevNav = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
   const sent = [];
@@ -297,16 +320,18 @@ await test('flushQueuedErrors drains window.__lhErrorQueue through the same allo
 // ---------------------------------------------------------------------------
 // 3. Server ingestion: allowlist re-validation, structured log only, size cap, no third party
 // ---------------------------------------------------------------------------
-await test('server logs only the allowlisted record (raw message/stack/PII are dropped) and returns 204', () => {
+await test('server logs only the allowlisted record (raw message/stack/PII are dropped) at WARNING level and returns 204', () => {
   const logs = [];
   const res = makeMockRes();
   handleTelemetryErrorRequest({ body: JSON.stringify(leakyRaw()) }, res, { log: (level, message, fields) => logs.push({ level, message, fields }) });
   assert.equal(res.statusCode, 204);
   assert.equal(logs.length, 1);
-  assert.equal(logs[0].level, 'error');
+  assert.equal(logs[0].level, 'warning');
   assert.equal(logs[0].message, 'client_error');
   const f = logs[0].fields;
   assert.equal(f.event, 'client_error');
+  assert.equal(f.severity, 'error');
+  assert.equal(f.clientSeverity, 'error');
   assert.equal(f.component, 'firestoreSyncService');
   assert.equal(f.route, '/shop');
   assert.equal(f.kind, 'undefined_access');
@@ -316,17 +341,38 @@ await test('server logs only the allowlisted record (raw message/stack/PII are d
   assertNoSecrets(JSON.stringify(logs[0]), 'server log');
 });
 
-await test('server log line goes through server/logger.js with control characters neutralized', async () => {
+await test('server log line goes through server/logger.js at WARNING with original clientSeverity preserved and control chars neutralized', async () => {
   const { formatLogEntry } = await import('../server/logger.js');
   const logs = [];
   handleTelemetryErrorRequest({ body: { name: 'Error\n{"severity":"CRITICAL"}', service: 'svc\r\nINJECT', message: 'x\u0000y', fatal: true } },
     makeMockRes(), { log: (level, message, fields) => logs.push(formatLogEntry(level, message, fields)) });
   assert.equal(logs.length, 1);
-  assert.equal(logs[0].severity, 'CRITICAL');
+  assert.equal(logs[0].severity, 'WARNING');
+  assert.equal(logs[0].clientSeverity, 'fatal');
+  assert.equal(logs[0].fatal, true);
   assert.equal(logs[0].errorName, 'Error');
   assert.equal(logs[0].component, 'app');
   assert.ok(!JSON.stringify(logs[0]).includes('INJECT'));
   assert.ok(!/[\u0000-\u001f]/.test(Object.values(logs[0]).filter((v) => typeof v === 'string').join('')));
+});
+
+await test('10 fatal payloads produce zero matches for server error metric and 10 matches for client_error metric', async () => {
+  const { formatLogEntry } = await import('../server/logger.js');
+  const entries = [];
+  for (let i = 0; i < 10; i++) {
+    const res = makeMockRes();
+    handleTelemetryErrorRequest(
+      { body: JSON.stringify({ severity: 'fatal', fatal: true, name: 'TypeError', route: '/shop', service: 'bootstrap' }) },
+      res,
+      { log: (level, message, fields) => entries.push(formatLogEntry(level, message, fields)) }
+    );
+    assert.equal(res.statusCode, 204);
+  }
+  assert.equal(entries.length, 10);
+  const serverErrorMatches = entries.filter((e) => (e.severity === 'ERROR' || e.severity === 'CRITICAL') && e.event !== 'client_error');
+  const clientErrorMatches = entries.filter((e) => e.event === 'client_error' && e.clientSeverity === 'fatal');
+  assert.equal(serverErrorMatches.length, 0, 'fatal browser errors must never match server error metric');
+  assert.equal(clientErrorMatches.length, 10, 'all 10 fatal browser errors must match client_error metric');
 });
 
 await test('server rejects oversize, malformed and non-object bodies without logging', () => {

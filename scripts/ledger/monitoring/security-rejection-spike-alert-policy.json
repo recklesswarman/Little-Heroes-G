@@ -1,0 +1,37 @@
+{
+  "displayName": "Little Heroes Security Rejection Spikes (Rate Limits & Invite Abuse)",
+  "documentation": {
+    "content": "Triggers when high-volume security rejections (`rate_limit_exceeded`, `rate_limited`, or `household_join_invite_rejected`) cross the 5-minute spike threshold across Express, Cloud Functions, Ledger Functions, or AGY.\n\nSingle typos, cooldowns, or isolated rate-limit hits are logged as `WARNING` without paging; this threshold-based policy pages only when sustained probing or abuse occurs.\n\n### Operator Triage Runbook\n1. **Inspect grouped spike dimensions**\n   - Review the alert labels grouped by `service` and `event` (`rate_limit_exceeded`, `rate_limited`, or `household_join_invite_rejected`).\n   - Open Cloud Logging with:\n     `jsonPayload.category=\"security\" AND (jsonPayload.event=\"rate_limit_exceeded\" OR jsonPayload.event=\"rate_limited\" OR jsonPayload.event=\"household_join_invite_rejected\")`\n2. **Correlate by hashed IP and trace**\n   - Group matching entries by `jsonPayload.service`, `jsonPayload.event`, `jsonPayload.reason` (or `jsonPayload.details.reason`), and `jsonPayload.callerIpHash` / `jsonPayload.ipHash`.\n   - Follow `logging.googleapis.com/trace` and `jsonPayload.requestId` to inspect the full request lifecycle.\n3. **Mitigate probing**\n   - For `/api/telemetry/streams` or `/api/health/streams` (`streamTelemetryLimiter`), verify Express throttling (`shouldLogSecurityEvent`) holds log volume flat.\n   - For `household_join_invite_rejected` bursts (`missing_token`, `unmatched_token`, `used_token`, `revoked_token`, `expired_token`), check `jsonPayload.householdTag` and `jsonPayload.actorUidTag` for brute-force invite guessing and revoke unused invites if needed.\n   - For `rate_limited` bursts in Parent Portal, check whether a client bug is looping `getParentInsights` or a caller is hammering cooldown-protected endpoints.",
+    "mimeType": "text/markdown"
+  },
+  "combiner": "OR",
+  "enabled": true,
+  "conditions": [
+    {
+      "displayName": "High-volume security rejection spike (>15 in 5m)",
+      "conditionThreshold": {
+        "filter": "metric.type=\"logging.googleapis.com/user/little_heroes_security_rejection_spikes\"",
+        "comparison": "COMPARISON_GT",
+        "thresholdValue": 15,
+        "duration": "0s",
+        "aggregations": [
+          {
+            "alignmentPeriod": "300s",
+            "perSeriesAligner": "ALIGN_SUM",
+            "crossSeriesReducer": "REDUCE_SUM",
+            "groupByFields": [
+              "metric.label.service",
+              "metric.label.event"
+            ]
+          }
+        ],
+        "trigger": {
+          "count": 1
+        }
+      }
+    }
+  ],
+  "alertStrategy": {
+    "autoClose": "604800s"
+  }
+}

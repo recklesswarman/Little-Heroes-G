@@ -32,7 +32,7 @@ function extractActionBash(actionYml) {
 
 console.log('🔔 Verifying shared ntfy alert action, decoupled verify jobs, and AGY CI...\n');
 
-await check('.github/actions/notify-ntfy/action.yml warns and exits 0 when NTFY_TOKEN is unset', () => {
+await check('.github/actions/notify-ntfy/action.yml defaults to little-heroes-ops, rejects little-heroes unless opted in, and warns/exits 0 when NTFY_OPS_TOKEN is unset', () => {
   const yml = readFileSync('.github/actions/notify-ntfy/action.yml', 'utf8');
   assert.ok(yml.includes('using: composite'), 'composite action');
   const defaultUrlMatch = yml.match(/ntfy_url:[\s\S]*?default:\s*'([^']+)'/);
@@ -42,14 +42,16 @@ await check('.github/actions/notify-ntfy/action.yml warns and exits 0 when NTFY_
     'https://meshlink.tail9d175a.ts.net',
     'defaults to apphosting.yaml Tailscale Funnel URL'
   );
-  assert.ok(yml.includes('little-heroes'), 'defaults to little-heroes topic');
+  const defaultTopicMatch = yml.match(/ntfy_topic:[\s\S]*?default:\s*'([^']+)'/);
+  assert.ok(defaultTopicMatch, 'ntfy_topic default is defined');
+  assert.equal(defaultTopicMatch[1], 'little-heroes-ops', 'defaults to little-heroes-ops topic');
 
   const script = extractActionBash(yml);
   const res = spawnSync('bash', ['-c', script], {
     env: {
       PATH: process.env.PATH,
       NTFY_URL: 'https://meshlink.tail9d175a.ts.net',
-      NTFY_TOPIC: 'little-heroes',
+      NTFY_TOPIC: '',
       NTFY_TOKEN: '',
       GITHUB_WORKFLOW: 'Deploy Redirect to GitHub Pages',
       GITHUB_JOB: 'verify',
@@ -62,10 +64,30 @@ await check('.github/actions/notify-ntfy/action.yml warns and exits 0 when NTFY_
     encoding: 'utf8'
   });
   assert.equal(res.status, 0, `expected exit 0, got ${res.status}: ${res.stderr}`);
-  assert.match(res.stdout, /::warning::.*NTFY_TOKEN/, 'emits GitHub Actions warning when token is missing');
+  assert.match(res.stdout, /::warning::.*NTFY_OPS_TOKEN/, 'emits GitHub Actions warning when ops token is missing');
+
+  // Must reject family topic little-heroes unless ALLOW_FAMILY_TOPIC=true
+  const rejected = spawnSync('bash', ['-c', script], {
+    env: {
+      PATH: process.env.PATH,
+      NTFY_URL: 'https://meshlink.tail9d175a.ts.net',
+      NTFY_TOPIC: 'little-heroes',
+      NTFY_TOKEN: 'tk_test_secret_123',
+      GITHUB_WORKFLOW: 'Deploy Redirect to GitHub Pages',
+      GITHUB_JOB: 'verify',
+      GITHUB_REF_NAME: 'main',
+      GITHUB_SHA: 'abcdef1234567890',
+      GITHUB_REPOSITORY: 'recklesswarman/Little-Heroes-G',
+      GITHUB_RUN_ID: '123456789',
+      GITHUB_SERVER_URL: 'https://github.com'
+    },
+    encoding: 'utf8'
+  });
+  assert.equal(rejected.status, 1, 'rejects family little-heroes topic by default');
+  assert.match(rejected.stdout, /::error::.*little-heroes/, 'emits error when family topic is targeted');
 });
 
-await check('.github/actions/notify-ntfy/action.yml posts formatted ntfy alert with run link to mock server', async () => {
+await check('.github/actions/notify-ntfy/action.yml posts formatted ntfy alert with run link to mock server on little-heroes-ops', async () => {
   const yml = readFileSync('.github/actions/notify-ntfy/action.yml', 'utf8');
   const script = extractActionBash(yml);
 
@@ -88,7 +110,7 @@ await check('.github/actions/notify-ntfy/action.yml posts formatted ntfy alert w
         env: {
           PATH: process.env.PATH,
           NTFY_URL: `http://127.0.0.1:${port}`,
-          NTFY_TOPIC: 'little-heroes',
+          NTFY_TOPIC: '',
           NTFY_TOKEN: 'tk_test_secret_123',
           ALERT_PRIORITY: 'high',
           ALERT_TAGS: 'rotating_light,warning',
@@ -111,7 +133,7 @@ await check('.github/actions/notify-ntfy/action.yml posts formatted ntfy alert w
     assert.equal(res.status, 0, `expected exit 0, got ${res.status}: ${res.stderr}`);
     assert.ok(received, 'mock ntfy server received a request');
     assert.equal(received.method, 'POST');
-    assert.equal(received.url, '/little-heroes');
+    assert.equal(received.url, '/little-heroes-ops');
     assert.equal(received.headers.authorization, 'Bearer tk_test_secret_123');
     assert.equal(received.headers.title, 'CI/CD Failed: Deploy Firebase Functions');
     assert.equal(received.headers.priority, 'high');
@@ -133,13 +155,15 @@ await check('.github/actions/notify-ntfy/action.yml posts formatted ntfy alert w
   }
 });
 
-await check('all deploy, eval, scheduled, and verify workflows invoke ./.github/actions/notify-ntfy on failure()', () => {
+await check('all deploy, eval, scheduled, security-fix, and verify workflows invoke ./.github/actions/notify-ntfy on failure() with ops secrets only', () => {
   const workflows = [
     'deploy.yml',
+    'deploy-agy-service.yml',
     'firebase-hosting-deploy.yml',
     'firebase-functions-deploy.yml',
     'deploy-worker.yml',
     'deploy-pi.yml',
+    'nightly-security-fix.yml',
     'story-eval.yml',
     'refresh-story-seeds.yml',
     'verify-apphosting.yml'
@@ -148,7 +172,10 @@ await check('all deploy, eval, scheduled, and verify workflows invoke ./.github/
     const text = readFileSync(`.github/workflows/${wf}`, 'utf8');
     assert.ok(text.includes('./.github/actions/notify-ntfy'), `${wf} uses ./.github/actions/notify-ntfy`);
     assert.match(text, /if:\s*failure\(\)/, `${wf} triggers alert on failure()`);
-    assert.ok(text.includes('secrets.NTFY_TOKEN'), `${wf} passes secrets.NTFY_TOKEN`);
+    assert.ok(text.includes('secrets.NTFY_OPS_TOPIC'), `${wf} passes secrets.NTFY_OPS_TOPIC`);
+    assert.ok(text.includes('secrets.NTFY_OPS_TOKEN'), `${wf} passes secrets.NTFY_OPS_TOKEN`);
+    assert.ok(!text.includes('secrets.NTFY_TOPIC'), `${wf} must not reference family secrets.NTFY_TOPIC`);
+    assert.ok(!text.includes('secrets.NTFY_TOKEN'), `${wf} must not reference family secrets.NTFY_TOKEN`);
   }
 });
 

@@ -25,7 +25,8 @@ const KIND_LABELS = {
   'chapter-fallback': 'A chapter used the offline backup text',
   'plan-fallback': 'The story plan used the offline backup',
   'chat-reply-blocked': 'A pet chat reply was replaced with a safe line',
-  'chat-message-blocked': 'A chat message about a blocked topic was redirected'
+  'chat-message-blocked': 'A chat message about a blocked topic was redirected',
+  'library-book-filtered': 'Picture Book Library hid books matching a safety filter'
 };
 
 const select = (id, heroId, field, value, options, labels) => `
@@ -35,6 +36,9 @@ const select = (id, heroId, field, value, options, labels) => `
 
 function renderChild(hero) {
   const p = store.getStoryProfile(hero.id);
+  const memory = store.getStoryMemory(hero.id);
+  const friends = Array.isArray(memory?.recurringCharacters) ? memory.recurringCharacters : [];
+  const hasMemory = friends.length > 0 || (Array.isArray(memory?.ledger) && memory.ledger.length > 0);
   const childField = (label, fieldName, value, options, labels) => {
     const id = `story-${hero.id}-${fieldName}`;
     return renderFormField({
@@ -53,6 +57,34 @@ function renderChild(hero) {
       ${childField('Story tone', 'tone', p.tone, TONES, TONE_LABELS)}
       ${childField(`${hero.name || 'Hero'}'s pronouns`, 'pronouns', p.pronouns, PRONOUN_CHOICES, PRONOUN_LABELS)}
       ${childField('Pet companion pronouns', 'petPronouns', p.petPronouns, PET_PRONOUN_CHOICES, PRONOUN_LABELS)}
+    </div>
+    <div class="pt-3 border-t border-secondary-container/40 flex flex-col gap-2" data-story-memory-section="${escapeHtml(hero.id)}">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <div class="text-xs font-headline font-black text-on-surface">Remembered story friends</div>
+          <p class="text-[11px] text-on-surface-variant">Friends ${escapeHtml(hero.name || 'this child')} met in past bedtime stories.</p>
+        </div>
+        ${hasMemory ? `
+          <button type="button" data-story-clear-memory="${escapeHtml(hero.id)}" aria-label="Clear story memory for ${escapeHtml(hero.name || 'Hero')}"
+            class="text-xs font-black text-error border-2 border-error/40 hover:bg-error/10 rounded-xl px-3 min-h-[44px] active:scale-95 transition-all cursor-pointer">
+            Clear story memory
+          </button>
+        ` : ''}
+      </div>
+      <div class="flex flex-wrap gap-2" data-story-memory-friends="${escapeHtml(hero.id)}">
+        ${friends.length ? friends.map((friend) => {
+          const detail = [friend.role, friend.trait].filter(Boolean).join(' · ');
+          const label = detail ? `${friend.name} (${detail})` : friend.name;
+          return `<span class="inline-flex items-center gap-1 bg-secondary/15 text-secondary border border-secondary/30 rounded-full pl-3 pr-1 py-1 text-xs font-bold">
+            <span>${escapeHtml(label)}</span>
+            <button type="button" data-story-remove-friend="${escapeHtml(friend.name)}" data-story-friend-hero="${escapeHtml(hero.id)}"
+              class="min-w-[44px] min-h-[44px] -my-1 -mr-1 rounded-full hover:bg-secondary/20 flex items-center justify-center cursor-pointer"
+              aria-label="Remove remembered friend ${escapeHtml(friend.name)} for ${escapeHtml(hero.name || 'Hero')}">
+              ${renderIcon('close', { className: 'text-base' })}
+            </button>
+          </span>`;
+        }).join('') : '<span class="text-xs text-on-surface-variant">No remembered friends yet.</span>'}
+      </div>
     </div>
   </div>`;
 }
@@ -139,8 +171,8 @@ export function renderStoryControlsTab() {
       <h2 class="font-headline text-xl font-black text-secondary">Story Controls: whole household</h2>
 
       <div class="flex flex-col gap-2">
-        <label for="story-avoid-input" class="font-headline font-black text-sm">Household blocked topics (Stories &amp; Rex)</label>
-        <p class="text-xs text-on-surface-variant">Stories, bedtime wishes, and Rex voice chats will avoid these words (up to ${AVOID_MAX}).</p>
+        <label for="story-avoid-input" class="font-headline font-black text-sm">Household blocked topics (Stories, Picture Book Library &amp; Rex)</label>
+        <p class="text-xs text-on-surface-variant">Bedtime stories, bedtime wishes, Picture Book Library, and Rex voice chats will avoid these words (up to ${AVOID_MAX}).</p>
         <div id="story-avoid-chips" class="flex flex-wrap gap-2">${store.getUnifiedBlockedTopics().map(t => chip(t, 'data-story-remove-topic')).join('') || '<span class="text-xs text-on-surface-variant">None yet.</span>'}</div>
         <div class="flex gap-2">
           <input id="story-avoid-input" type="text" maxlength="30" placeholder="e.g. spiders" class="flex-1 bg-surface rounded-xl border-2 border-secondary-container px-3 py-2 text-sm min-h-[44px]" />
@@ -205,6 +237,27 @@ export function bindStoryControlsTab(root = document) {
   root.querySelectorAll('[data-story-field]').forEach((el) => {
     el.addEventListener('change', () => {
       store.setStoryProfile(el.getAttribute('data-story-hero'), { [el.getAttribute('data-story-field')]: el.value });
+      Sound.click();
+      refresh();
+    });
+  });
+
+  root.querySelectorAll('[data-story-remove-friend]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const heroId = btn.getAttribute('data-story-friend-hero');
+      const friendName = btn.getAttribute('data-story-remove-friend');
+      if (!heroId || !friendName) return;
+      store.removeRecurringCharacter(heroId, friendName);
+      Sound.click();
+      refresh();
+    });
+  });
+
+  root.querySelectorAll('[data-story-clear-memory]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const heroId = btn.getAttribute('data-story-clear-memory');
+      if (!heroId) return;
+      store.clearStoryMemory(heroId);
       Sound.click();
       refresh();
     });

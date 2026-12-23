@@ -221,7 +221,8 @@ const streamTelemetryLimiter = rateLimit({
   limit: 30,
   standardHeaders: true,
   legacyHeaders: false,
-  keyGenerator: (req) => ipKeyGenerator(getRequestIp(req))
+  keyGenerator: (req) => ipKeyGenerator(getRequestIp(req)),
+  handler: createRateLimitHandler('streamTelemetryLimiter', { getIp: getRequestIp })
 });
 app.post('/api/telemetry/streams', streamTelemetryLimiter, streamTelemetryService.handleIngest);
 app.get('/api/health/streams', streamTelemetryLimiter, streamTelemetryService.handleHealth);

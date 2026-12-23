@@ -8,8 +8,7 @@
  * - Skeletal Procedural 3D Creature Engine supporting 6 archetypes:
  *   (Dino, Dragon, Beast, Aquatic, Robot, Mystic) with squash-and-stretch physics.
  * - Real-Time 360° Touch Orbit Turntable with inertial glide.
- * - Micro-interactions: Head scratch purrs, belly tickle backflips, snack feeding chomps,
- *   and foamy bubble lagoon scrubbing.
+ * - Micro-interactions: Head scratch purrs, belly tickle backflips, and joyful cheers.
  * - Dynamic 3D Forged Gear Attachment (Helmets, Wings, Greaves, Shields).
  * - Roaming background companion pets playing in the distance.
  */
@@ -19,6 +18,8 @@ import { getPetArchetype, PETS_DATABASE, getPetById } from '../data/petsData.js'
 import { sanitizeAvatarUrl, sanitizeHexColor } from '../state/petProfileResolver.js';
 import { Sound } from '../audio/sfx.js';
 import { createCanvasAnimationLoop } from '../utils/canvasAnimationLoop.js';
+import { applyCanvasAccessibility, bindCanvasKeydown } from '../utils/canvasAccessibility.js';
+import { announceStatus } from '../utils/liveAnnouncer.js';
 
 // All 24 pet figurine images plus custom pet avatars in a static memory cache, filled when a sanctuary is drawn.
 // (It used to run when this module loaded, which downloaded every pet picture on every screen of the app.)
@@ -66,6 +67,7 @@ export class PetSanctuaryCanvas {
     this.canvas = null;
     this.ctx = null;
     this.isDestroyed = false;
+    this._keydownCleanup = null;
 
     // Simulation Timing & Animation Clock
     this.clock = 0;
@@ -98,16 +100,14 @@ export class PetSanctuaryCanvas {
     this.petX = 0;
     this.petY = 0;
     this.petScaleX = 1.0;
-    this.petScaleY = 1.0; this.isWorkingOut = false; this.workoutAnimProgress = 0;
+    this.petScaleY = 1.0;
     this.petHeadRot = 0;
     this.petTailAngle = 0;
     this.isPettingHead = false;
     this.isTickled = false;
     this.flipProgress = 0;
 
-    // Interactive Snack & Particle Systems
-    this.eatingSnack = null;
-    this.snackProgress = 0;
+    // Interactive Particle Systems
     this.floatingBubbles = [];
     this.starlightSparks = [];
     this.floatingHearts = [];
@@ -123,6 +123,9 @@ export class PetSanctuaryCanvas {
   initCanvas() {
     this.canvas = document.createElement('canvas');
     this.canvas.className = 'w-full h-full block cursor-grab active:cursor-grabbing select-none';
+    applyCanvasAccessibility(this.canvas, {
+      label: '3D Pet Sanctuary stage. Use Left and Right Arrow keys to rotate your companion, and Enter or Space to give a head scratch.'
+    });
     this.container.innerHTML = '';
     this.container.appendChild(this.canvas);
     this.ctx = (typeof this.canvas.getContext === 'function') ? this.canvas.getContext('2d') : null;
@@ -212,10 +215,36 @@ export class PetSanctuaryCanvas {
     this.canvas.addEventListener('pointermove', this._onPointerMove);
     this.canvas.addEventListener('pointerup', this._onPointerUp);
 
+    this._onKeyDown = (e) => {
+      const key = e.key;
+      const code = e.code;
+      if (key === 'ArrowLeft' || code === 'ArrowLeft') {
+        if (typeof e.preventDefault === 'function') e.preventDefault();
+        this.rotateBy(-Math.PI / 6);
+      } else if (key === 'ArrowRight' || code === 'ArrowRight') {
+        if (typeof e.preventDefault === 'function') e.preventDefault();
+        this.rotateBy(Math.PI / 6);
+      } else if (key === 'Enter' || code === 'Enter' || key === ' ' || code === 'Space') {
+        if (typeof e.preventDefault === 'function') e.preventDefault();
+        this.triggerHeadScratch();
+      }
+    };
+    this._keydownCleanup = bindCanvasKeydown(this.canvas, this._onKeyDown, { target: this.canvas });
+
     this._resizeHandler = () => this.handleResize();
     if (typeof window !== 'undefined') {
       window.addEventListener('resize', this._resizeHandler);
     }
+  }
+
+  rotateBy(deltaRadians = Math.PI / 6) {
+    if (this.isDestroyed || !Number.isFinite(deltaRadians)) return;
+    this.targetRotY += deltaRadians;
+    if (!this.isRunning && !this.isDestroyed) {
+      this.rotY = this.targetRotY;
+      this.render();
+    }
+    announceStatus(deltaRadians < 0 ? 'Rotated companion left' : 'Rotated companion right');
   }
 
   handleTapInteraction(e) {
@@ -270,6 +299,8 @@ export class PetSanctuaryCanvas {
       store.saveState();
     }
 
+    announceStatus('Head scratch! +5 Bond XP');
+
     this.renderIfPaused();
     setTimeout(() => {
       this.isPettingHead = false;
@@ -307,31 +338,6 @@ export class PetSanctuaryCanvas {
         this.renderIfPaused();
       }
     }, 16);
-  }
-
-  triggerFeedTreat(treat) {
-    this.eatingSnack = treat;
-    this.snackProgress = 0;
-    if (typeof Sound?.bloop === 'function') Sound.bloop();
-    this.renderIfPaused();
-
-    const interval = setInterval(() => {
-      this.snackProgress += 0.1;
-      if (this.snackProgress >= 1.0) {
-        clearInterval(interval);
-        this.eatingSnack = null;
-        this.triggerCheer();
-      }
-    }, 24);
-  }
-
-  triggerBathLagoon() {
-    if (typeof Sound?.sparkle === 'function') Sound.sparkle();
-    for (const b of this.floatingBubbles) {
-      b.radius *= 1.8;
-      setTimeout(() => { b.radius /= 1.8; this.renderIfPaused(); }, 900);
-    }
-    this.triggerCheer();
   }
 
   triggerCheer() {
@@ -384,90 +390,6 @@ export class PetSanctuaryCanvas {
 
   update(dt) {
     this.clock += dt;
-    if (this.isWorkingOut) {
-      this.workoutAnimProgress += dt * 6;
-      const progress = this.workoutAnimProgress;
-      const mode = this.workoutMode || 'trex_run';
-
-      switch (mode) {
-        case 'velociraptor_run':
-          // Rapid sprint: high-speed leg/body bounce and forward head lean
-          this.petScaleY = 1.0 + Math.sin(progress * 2.2) * 0.12;
-          this.petScaleX = 1.0 - Math.sin(progress * 2.2) * 0.08;
-          this.petHeadRot = 0.12 + Math.sin(progress * 2.2) * 0.15;
-          this.petY = -Math.abs(Math.sin(progress * 2.2)) * 10;
-          this.petX = 0;
-          break;
-
-        case 'stegosaurus_walks':
-          // Heavy stomping walk: rocking side-to-side with deep stomps
-          this.petScaleY = 1.0 + Math.sin(progress * 0.8) * 0.1;
-          this.petScaleX = 1.0 + Math.cos(progress * 0.8) * 0.08;
-          this.petHeadRot = Math.sin(progress * 0.8) * 0.15;
-          this.petX = Math.sin(progress * 0.8) * 12;
-          this.petY = -Math.abs(Math.sin(progress * 1.6)) * 8;
-          break;
-
-        case 'pterodactyl_takeoff':
-          // Wing takeoff: high vertical bounding leap with arm-wing flapping
-          this.petY = -Math.abs(Math.sin(progress * 1.0)) * 28;
-          this.petScaleY = 1.0 + Math.sin(progress * 1.0) * 0.22;
-          this.petScaleX = 1.0 - Math.sin(progress * 1.0) * 0.15;
-          this.petHeadRot = -0.15 + Math.sin(progress * 1.0) * 0.2;
-          this.petX = 0;
-          break;
-
-        case 'compsognathus_prance':
-          // Prancing left & right: crossing legs, bouncy zig-zag hop
-          this.petX = Math.sin(progress * 1.1) * 22;
-          this.petY = -Math.abs(Math.sin(progress * 2.2)) * 16;
-          this.petScaleY = 1.0 + Math.sin(progress * 2.2) * 0.15;
-          this.petScaleX = 1.0 - Math.sin(progress * 2.2) * 0.08;
-          this.petHeadRot = Math.sin(progress * 1.1) * 0.25;
-          break;
-
-        case 'brachiosaurus_stretch':
-          // Tip-toe tall stretch: tall vertical elongation reaching for the sky
-          this.petScaleY = 1.0 + (0.5 + 0.5 * Math.sin(progress * 0.7)) * 0.28;
-          this.petScaleX = 1.0 - (0.5 + 0.5 * Math.sin(progress * 0.7)) * 0.12;
-          this.petHeadRot = -0.25 + Math.sin(progress * 0.7) * 0.1;
-          this.petY = -Math.abs(Math.sin(progress * 0.7)) * 14;
-          this.petX = 0;
-          break;
-
-        case 'diplodocus':
-          // Hands and knees balance: cross-body reach & counterweight sway
-          this.petScaleX = 1.0 + Math.sin(progress * 0.75) * 0.14;
-          this.petScaleY = 1.0 - Math.sin(progress * 0.75) * 0.06;
-          this.petHeadRot = Math.cos(progress * 0.75) * 0.22;
-          this.petX = Math.sin(progress * 0.75) * 10;
-          this.petY = Math.cos(progress * 1.5) * 6;
-          break;
-
-        case 'spinosaurus_stretch':
-          // Spine rounding arch: belly to spine, back curving toward ceiling
-          this.petScaleY = 1.0 + (0.5 + 0.5 * Math.sin(progress * 0.8)) * 0.24;
-          this.petScaleX = 1.0 - (0.5 + 0.5 * Math.sin(progress * 0.8)) * 0.14;
-          this.petHeadRot = 0.25 * Math.sin(progress * 0.8);
-          this.petY = -Math.abs(Math.sin(progress * 0.8)) * 12;
-          this.petX = 0;
-          break;
-
-        case 'trex_run':
-        default:
-          // T-Rex run: high knee stomps, elbows in armpits, heavy ground-shaking rhythm
-          this.petScaleY = 1.0 + Math.abs(Math.sin(progress * 1.5)) * 0.18;
-          this.petScaleX = 1.0 - Math.abs(Math.sin(progress * 1.5)) * 0.08;
-          this.petHeadRot = Math.sin(progress * 1.5) * 0.25;
-          this.petY = -Math.abs(Math.sin(progress * 1.5)) * 14;
-          this.petX = Math.sin(progress * 0.75) * 6;
-          break;
-      }
-    } else {
-      this.petX = 0;
-      this.petY = 0;
-    }
-  
 
     // 1. Smooth Orbit Rotation
     if (!this.isDragging) {
@@ -476,9 +398,7 @@ export class PetSanctuaryCanvas {
     this.rotY += (this.targetRotY - this.rotY) * 0.08;
 
     // 2. Pet Gentle Breathing & Tail Wag
-    if (!this.isWorkingOut) {
-      this.petHeadRot = Math.sin(this.clock * 2) * 0.06;
-    }
+    this.petHeadRot = Math.sin(this.clock * 2) * 0.06;
     this.petTailAngle = Math.sin(this.clock * 4) * 0.25;
 
     // 3. Update Pond Bubbles
@@ -768,7 +688,7 @@ export class PetSanctuaryCanvas {
     ctx.restore(); // end island turntable
 
     // =========================================================================
-    // 5. FLOATING HEARTS & MUNCH PARTICLES (SCREEN SPACE)
+    // 5. FLOATING HEARTS (SCREEN SPACE)
     // =========================================================================
     for (const h of this.floatingHearts) {
       ctx.fillStyle = '#ffb961';
@@ -778,24 +698,6 @@ export class PetSanctuaryCanvas {
       ctx.fillText('❤️', h.x, h.y);
     }
     ctx.globalAlpha = 1.0;
-
-    // Eating Snack Flying Animation
-    if (this.eatingSnack) {
-      const snackStartX = w * 0.65;
-      const snackStartY = h * 0.75;
-      const targetX = w * 0.5;
-      const targetY = h * 0.52;
-      const currentX = snackStartX + (targetX - snackStartX) * this.snackProgress;
-      const currentY = snackStartY + (targetY - snackStartY) * this.snackProgress - Math.sin(this.snackProgress * Math.PI) * 50;
-
-      ctx.save();
-      ctx.translate(currentX, currentY);
-      ctx.scale(1.0 - this.snackProgress * 0.3, 1.0 - this.snackProgress * 0.3);
-      ctx.font = '32px sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillText(this.eatingSnack.emoji || '🍎', 0, 0);
-      ctx.restore();
-    }
   }
 
   renderCreatureMesh(ctx, pet) {
@@ -812,7 +714,7 @@ export class PetSanctuaryCanvas {
     if (img && img.complete && img.naturalWidth > 0) {
       const imgSize = 160;
       ctx.save();
-      // Apply subtle procedural head/torso tilt from touch & workout physics
+      // Apply subtle procedural head/torso tilt from idle breathing physics
       ctx.rotate(this.petHeadRot * 0.4);
       // Center image right on top of the drop-shadow-sm
       ctx.drawImage(img, -imgSize / 2, -imgSize + 28, imgSize, imgSize);
@@ -962,41 +864,13 @@ export class PetSanctuaryCanvas {
     this.renderIfPaused();
   }
 
-  setWorkoutMode(workoutId) {
-    this.workoutMode = workoutId;
-    this.workoutAnimProgress = 0;
-    this.renderIfPaused();
-  }
-
-  startWorkoutAnimation() {
-    this.isWorkingOut = true;
-    this.workoutAnimProgress = 0;
-    if (this.workoutInterval) {
-      clearInterval(this.workoutInterval);
-      this.workoutInterval = null;
-    }
-    this.renderIfPaused();
-  }
-
-  stopWorkoutAnimation() {
-    this.isWorkingOut = false;
-    if (this.workoutInterval) {
-      clearInterval(this.workoutInterval);
-      this.workoutInterval = null;
-    }
-    this.workoutAnimProgress = 0;
-    this.petX = 0;
-    this.petY = 0;
-    this.petScaleX = 1.0;
-    this.petScaleY = 1.0;
-    this.petHeadRot = 0;
-    this.renderIfPaused();
-  }
-
   destroy() {
     this.isDestroyed = true;
-    this.stopWorkoutAnimation();
     this.stopLoop();
+    if (typeof this._keydownCleanup === 'function') {
+      this._keydownCleanup();
+      this._keydownCleanup = null;
+    }
     if (this.canvas) {
       if (this._onPointerDown) this.canvas.removeEventListener('pointerdown', this._onPointerDown);
       if (this._onPointerMove) this.canvas.removeEventListener('pointermove', this._onPointerMove);

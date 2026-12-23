@@ -1,10 +1,13 @@
 // First-party RUM & Web Vitals ingestion service (POST /api/telemetry/rum)
-// and bounded in-memory health summary (GET /api/health/rum).
+// and lightweight per-instance diagnostic summary (GET /api/health/rum).
 //
 // Every incoming payload (<= 8 KB, JSON sent as text/plain or application/json) is
 // re-validated through the shared zero-PII allowlist in src/utils/rumSchema.js.
-// Structured `client_rum` records are emitted via server/logger.js writeLog and
-// summarized in fixed-size ring buffers so memory stays strictly bounded on Cloud Run.
+// Structured `client_rum` records are emitted via server/logger.js writeLog with flat
+// numeric top-level summary fields (`bootStallMs`, `lcpMs`, `inpMs`, `clsScore`, etc.)
+// so Cloud Monitoring log-based counter and distribution metrics aggregate across all
+// scaled Cloud Run instances. The in-memory ring buffers backing GET /api/health/rum
+// are intentionally instance-local diagnostics (reset on deploy or instance recycle).
 
 import { writeLog } from './logger.js';
 import {
@@ -17,6 +20,49 @@ export const MAX_RUM_BYTES = 8 * 1024;
 const DEFAULT_MAX_SAMPLES_PER_METRIC = 200;
 const DEFAULT_MAX_TRACKED_ROUTES = 32;
 const DEFAULT_MAX_TRACKED_RELEASES = 20;
+
+const FLAT_METRIC_FIELD_BY_NAME = Object.freeze({
+  boot_stall_ms: 'bootStallMs',
+  LCP: 'lcpMs',
+  INP: 'inpMs',
+  CLS: 'clsScore',
+  FCP: 'fcpMs',
+  TTFB: 'ttfbMs',
+  stage1_mount_ms: 'stage1MountMs',
+  auth_ready_ms: 'authReadyMs',
+  stage2_cloud_bootstrap_ms: 'stage2CloudBootstrapMs'
+});
+
+/**
+ * Extracts flat top-level numeric summary fields and boot-stall flag from a
+ * validated `buildRumBatch` record so Cloud Logging counter and distribution
+ * metrics can filter/extract values without nested array queries.
+ */
+export function extractRumLogSummary(record) {
+  const summary = {
+    hasBootStall: false
+  };
+  if (Array.isArray(record?.metrics)) {
+    for (const m of record.metrics) {
+      const field = FLAT_METRIC_FIELD_BY_NAME[m?.name];
+      if (!field || typeof m.value !== 'number' || !Number.isFinite(m.value)) continue;
+      summary[field] = summary[field] === undefined ? m.value : Math.max(summary[field], m.value);
+    }
+  }
+  if (Array.isArray(record?.events)) {
+    for (const ev of record.events) {
+      if (ev?.name === 'boot_stall') {
+        summary.hasBootStall = true;
+        if (typeof ev.durationMs === 'number' && Number.isFinite(ev.durationMs)) {
+          summary.bootStallMs = summary.bootStallMs === undefined
+            ? ev.durationMs
+            : Math.max(summary.bootStallMs, ev.durationMs);
+        }
+      }
+    }
+  }
+  return summary;
+}
 
 function parseRawBody(body) {
   if (body == null || Array.isArray(body)) return { errorStatus: 400 };
@@ -129,12 +175,17 @@ export function createRumTelemetryService({
 
     recordBatch(record);
 
-    const hasBootStall = Array.isArray(record.events) && record.events.some((ev) => ev.name === 'boot_stall');
-    const level = hasBootStall ? 'warning' : 'info';
-    logFn(level, 'client_rum', { event: 'client_rum', ...record });
+    const summary = extractRumLogSummary(record);
+    const level = summary.hasBootStall ? 'warning' : 'info';
+    logFn(level, 'client_rum', { event: 'client_rum', ...record, ...summary });
     return res.status(204).end();
   }
 
+  /**
+   * Returns a lightweight, instance-local diagnostic snapshot from this process's
+   * in-memory ring buffers. For fleet-wide rollups across Cloud Run instances,
+   * query the Cloud Monitoring `little_heroes_apphosting_rum_*` log-based metrics.
+   */
   function getHealthSnapshot() {
     const metrics = {};
     for (const name of RUM_METRIC_NAMES) {
@@ -142,6 +193,7 @@ export function createRumTelemetryService({
     }
     return {
       ok: true,
+      scope: 'instance',
       timestamp: new Date(now()).toISOString(),
       totalBatches,
       bootStalls,

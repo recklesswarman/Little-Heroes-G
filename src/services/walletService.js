@@ -17,6 +17,7 @@
  */
 
 import { CURRENCIES } from '../../shared/ledger/currencies.js';
+import { readLegacyBalance } from './ledgerFacade.js';
 import { reportError, ignoreExpectedError } from './telemetryService.js';
 
 let _firestoreMod = null;
@@ -452,7 +453,7 @@ function _overlayDeltaFor(heroId, currency, petId) {
 export function balanceOf(heroId, currency, petId = null, fallbackHero = null) {
   if (isLegacyLedger()) {
     if (!fallbackHero) return 0;
-    return _legacyBalanceOf(fallbackHero, currency, petId);
+    return readLegacyBalance(fallbackHero, currency, petId);
   }
 
   const w = _walletsById.get(heroId);
@@ -496,28 +497,6 @@ export function availableGoldPoints(heroId, fallbackHero = null) {
 export function formatBalance(heroId, currency, petId = null, fallbackHero = null) {
   const val = balanceOf(heroId, currency, petId, fallbackHero);
   return val === null ? '…' : String(val);
-}
-
-function _legacyBalanceOf(hero, currency, petId) {
-  if (!hero) return 0;
-  if (currency === CURRENCIES.GOLD_POINTS) return Number(hero.points) || 0;
-  if (currency === CURRENCIES.HABIT_TOKENS) return Number(hero.coins) || 0;
-  if (currency === CURRENCIES.HERO_XP) return Number(hero.xp) || 0;
-  if (currency === CURRENCIES.PET_SPARKS || currency === 'EVOLUTION_SPARKS') {
-    const pid = petId != null ? String(petId) : String(hero.activePetId || '');
-    if (pid && hero.petSparkMap && typeof hero.petSparkMap[pid] === 'number') {
-      return hero.petSparkMap[pid];
-    }
-    return Number(hero.sparks) || Number(hero.evolutionSparks) || 0;
-  }
-  if (currency === CURRENCIES.PET_XP) {
-    const pid = petId != null ? String(petId) : String(hero.activePetId || '');
-    if (pid && hero.petXpMap && typeof hero.petXpMap[pid] === 'number') {
-      return hero.petXpMap[pid];
-    }
-    return 0;
-  }
-  return 0;
 }
 
 function _areStreamHandlesHealthy() {
@@ -603,6 +582,7 @@ export async function refreshFromServer(options = {}) {
       }
     } catch (err) {
       console.warn('[walletService] refreshFromServer error:', err?.message || err);
+      reportError(err, { service: 'walletService', op: 'refreshFromServer', severity: 'error', code: err?.code });
     } finally {
       if (_refreshInFlight === runRefresh) {
         _refreshInFlight = null;

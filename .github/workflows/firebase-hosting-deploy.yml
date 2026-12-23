@@ -51,8 +51,8 @@ jobs:
         uses: ./.github/actions/notify-ntfy
         with:
           ntfy_url: ${{ secrets.NTFY_URL }}
-          ntfy_topic: ${{ secrets.NTFY_TOPIC }}
-          ntfy_token: ${{ secrets.NTFY_TOKEN }}
+          ntfy_topic: ${{ secrets.NTFY_OPS_TOPIC }}
+          ntfy_token: ${{ secrets.NTFY_OPS_TOKEN }}
 
   # Check the live sites AFTER deploying (never before: a broken live site must not block the deploy that repairs it).
   verify:
@@ -95,5 +95,5 @@ jobs:
         uses: ./.github/actions/notify-ntfy
         with:
           ntfy_url: ${{ secrets.NTFY_URL }}
-          ntfy_topic: ${{ secrets.NTFY_TOPIC }}
-          ntfy_token: ${{ secrets.NTFY_TOKEN }}
+          ntfy_topic: ${{ secrets.NTFY_OPS_TOPIC }}
+          ntfy_token: ${{ secrets.NTFY_OPS_TOKEN }}

@@ -8,6 +8,7 @@ import {
   getTraceContext as getW3cTraceContext,
   formatGcpTrace
 } from './traceContext.js';
+import { setDefaultGeminiUsageLogFn } from '../shared/storyEngine/geminiUsage.js';
 
 export const SERVICE_NAME = process.env.K_SERVICE || 'little-heroes-web';
 
@@ -204,6 +205,12 @@ export const logger = {
   }
 };
 
+// Route shared geminiUsage telemetry through the AsyncLocalStorage-aware Express logger by default.
+setDefaultGeminiUsageLogFn((payload) => {
+  const level = payload?.severity === 'WARNING' ? 'warn' : 'info';
+  logger[level]('Gemini API usage', payload);
+});
+
 /**
  * Marks a caught backend error as an intentional, expected best-effort fallback
  * (e.g. already-closed socket destroy, best-effort logger guard, plain-text body parse).
@@ -213,6 +220,76 @@ export const logger = {
 export function ignoreExpectedError(reason, error) {
   void reason;
   void error;
+}
+
+export const ROUTE_TIERS = Object.freeze({
+  FAST: 'fast',
+  AI_VOICE: 'ai_voice',
+  RELAY: 'relay',
+  HEALTH: 'health',
+  STATIC: 'static'
+});
+
+export const AI_VOICE_ROUTE_PREFIXES = Object.freeze([
+  '/api/rex',
+  '/api/gemini/chat',
+  '/api/gemini/bedtime-story',
+  '/api/gemini/picture-check',
+  '/api/story/illustration',
+  '/api/ai/image',
+  '/api/voice/stt',
+  '/api/voice/tts',
+  '/api/local/tts',
+  '/api/local/stt',
+  '/api/local/stt-fast',
+  '/api/local/story-audio'
+]);
+
+export const RELAY_ROUTE_PREFIXES = Object.freeze([
+  '/api/calendar/plan',
+  '/api/local/calendar',
+  '/api/netguard',
+  '/api/local/netguard'
+]);
+
+export const HEALTH_ROUTE_PREFIXES = Object.freeze([
+  '/healthz',
+  '/readyz',
+  '/api/health/live',
+  '/api/health/streams'
+]);
+
+function matchesRoutePrefix(normalized, prefixes) {
+  for (const prefix of prefixes) {
+    if (normalized === prefix || normalized.startsWith(`${prefix}/`)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Classifies an Express HTTP request path into a strictly bounded, low-cardinality
+ * route tier ('fast', 'ai_voice', 'relay', 'health', or 'static') so Cloud Logging
+ * SLO metrics stay low-cardinality and scoped to interactive APIs.
+ */
+export function classifyRouteTier(pathname) {
+  if (typeof pathname !== 'string' || !pathname) return ROUTE_TIERS.STATIC;
+  const normalized = pathname.split('?')[0].trim().toLowerCase();
+  if (!normalized) return ROUTE_TIERS.STATIC;
+  if (matchesRoutePrefix(normalized, AI_VOICE_ROUTE_PREFIXES)) {
+    return ROUTE_TIERS.AI_VOICE;
+  }
+  if (matchesRoutePrefix(normalized, RELAY_ROUTE_PREFIXES)) {
+    return ROUTE_TIERS.RELAY;
+  }
+  if (matchesRoutePrefix(normalized, HEALTH_ROUTE_PREFIXES)) {
+    return ROUTE_TIERS.HEALTH;
+  }
+  if (normalized.startsWith('/api/')) {
+    return ROUTE_TIERS.FAST;
+  }
+  return ROUTE_TIERS.STATIC;
 }
 
 /**
@@ -242,6 +319,7 @@ export function createRequestLoggerMiddleware({
     const startNs = startMs === null ? process.hrtime.bigint() : null;
     const rawUrl = String(req.originalUrl || req.url || req.path || '/');
     const pathOnly = rawUrl.split('?')[0] || '/';
+    const routeTier = classifyRouteTier(pathOnly);
     let logged = false;
 
     const emitCompletion = () => {
@@ -263,7 +341,8 @@ export function createRequestLoggerMiddleware({
         latencyMs: durationMs,
         durationMs,
         method,
-        path: pathOnly
+        path: pathOnly,
+        routeTier
       };
       if (typeof logFn === 'function') {
         traceStorage.run(ctx, () => {

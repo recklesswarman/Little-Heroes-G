@@ -6,6 +6,7 @@ import { bootstrapCloudServices } from './services/cloudBootstrap.js';
 
 // Layout Components (always-visible shell only; modals & widgets load lazily via modalRegistry)
 import { renderAppShell, attachAppShellListeners, announceRouteChange, focusMainHeading, ensureRouteAnnouncer } from './components/AppShell.js';
+import { observeStickyTopChrome, disconnectStickyTopOffsetObserver } from './utils/stickyChromeOffset.js';
 import { mountAppShell, getAppShellSlots, setMainSlotContent } from './components/AppShell.js';
 import {
   renderTopHeader,
@@ -60,8 +61,10 @@ import {
   registerModalDismissHandler,
   setFallbackEscapeHandler
 } from './utils/modalDialogA11y.js';
+import { announceStatus, cancelPendingAnnouncement } from './utils/liveAnnouncer.js';
 import { escapeHtml } from './utils/escapeHtml.js';
-import { prefersReducedMotion, applyCalmMotionClass, watchOsReducedMotion } from './utils/reducedMotion.js';
+import { prefersReducedMotion, applyCalmMotionClass, watchOsReducedMotion, subscribeCalmMotion } from './utils/reducedMotion.js';
+import { syncModelViewerMotion } from './utils/modelViewerMotion.js';
 
 const app = document.getElementById('app');
 
@@ -112,6 +115,8 @@ function teardownStandardShellMount() {
   lastMainHtml = null;
   attachedLiveRexMod = null;
   destroyActiveCanvas();
+  loadedModal('live_rex')?.cleanupLiveRexWidget?.();
+  disconnectStickyTopOffsetObserver();
 }
 
 const DANCE_PARTY_VIEW_NAMES = ['dance_party', 'teamwork-preview', 'teamwork_preview', '/teamwork-preview', '/teamwork_preview'];
@@ -148,6 +153,32 @@ function requestView(key) {
 }
 
 let activeFallbackModalKey = null;
+let activeFallbackModalStatus = null;
+let lastAnnouncedFallbackLoadingMessage = null;
+
+function syncModalFallbackAnnouncement(modalFallback) {
+  const prevKey = activeFallbackModalKey;
+  const prevStatus = activeFallbackModalStatus;
+  const nextKey = modalFallback ? modalFallback.key : null;
+  const nextStatus = modalFallback ? modalFallback.status : null;
+
+  activeFallbackModalKey = nextKey;
+  activeFallbackModalStatus = nextStatus;
+
+  if (nextStatus === 'loading') {
+    if (prevStatus !== 'loading' || prevKey !== nextKey) {
+      const message = `Opening ${modalFallback.label}…`;
+      lastAnnouncedFallbackLoadingMessage = message;
+      announceStatus(message, { politeness: 'polite' });
+    }
+    return;
+  }
+
+  if (prevStatus === 'loading' && lastAnnouncedFallbackLoadingMessage) {
+    cancelPendingAnnouncement({ politeness: 'polite', message: lastAnnouncedFallbackLoadingMessage });
+    lastAnnouncedFallbackLoadingMessage = null;
+  }
+}
 
 function resetStoreStateForDismissedModal(key) {
   switch (key) {
@@ -185,7 +216,12 @@ function closeModalFallback(key) {
   const targetKey = key || activeFallbackModalKey;
   if (!targetKey) return false;
   dismissModalFallback(targetKey);
+  if (activeFallbackModalStatus === 'loading' && lastAnnouncedFallbackLoadingMessage) {
+    cancelPendingAnnouncement({ politeness: 'polite', message: lastAnnouncedFallbackLoadingMessage });
+    lastAnnouncedFallbackLoadingMessage = null;
+  }
   activeFallbackModalKey = null;
+  activeFallbackModalStatus = null;
   resetStoreStateForDismissedModal(targetKey);
   renderApp();
   return true;
@@ -785,9 +821,17 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false, cha
     const headerHtml = isGuestPreview
       ? `${previewBannerHtml}${updateReadyPromptHtml}`
       : `${isParentView ? renderParentTopHeader() : renderTopHeader()}${updateReadyPromptHtml}`;
-    if (headerHtml !== lastHeaderHtml) {
-      slots.headerSlot.innerHTML = headerHtml;
-      lastHeaderHtml = headerHtml;
+    // Parent screens show notices as an in-flow banner under the header, not as a modal.
+    const bannerHtml = isParentView ? (loadedModal('feedback_notice')?.renderFeedbackNoticeModal() || '') : '';
+    const headerSlotHtml = bannerHtml.trim()
+      ? `${headerHtml}<div id="app-banner-slot" class="w-full min-w-0">${bannerHtml}</div>`
+      : headerHtml;
+    if (headerSlotHtml !== lastHeaderHtml) {
+      slots.headerSlot.innerHTML = headerSlotHtml;
+      lastHeaderHtml = headerSlotHtml;
+      // The header node was replaced, so measure and observe the new one.
+      observeStickyTopChrome(app);
+      if (isParentView) loadedModal('feedback_notice')?.attachFeedbackNoticeModalListeners();
       didUpdateHeader = true;
       if (isGuestPreview) {
         if (previewOverlayMod) {
@@ -889,7 +933,7 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false, cha
     const giftCrateModalHtml = giftCrateMod ? giftCrateMod.renderGiftCrateModal() : '';
     const previewSignUpSheetHtml = previewOverlayMod ? previewOverlayMod.renderPreviewSignUpSheet() : '';
     const modalFallback = getActiveModalFallback(neededStateModals);
-    activeFallbackModalKey = modalFallback ? modalFallback.key : null;
+    syncModalFallbackAnnouncement(modalFallback);
     const modalFallbackHtml = renderModalFallbackDialog(modalFallback);
     modalOpenInLastRender =
       feedbackNoticeIsModal ||
@@ -901,7 +945,7 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false, cha
     const modalsHtml = `
       ${previewSignUpSheetHtml}
       ${rewardModalHtml}
-      ${feedbackNoticeHtml}
+      ${isParentView ? '' : feedbackNoticeHtml}
       ${parentLockHtml}
       ${householdLinkHtml}
       ${petSelectionHtml}
@@ -921,7 +965,7 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false, cha
         previewOverlayMod.attachPreviewSignUpSheetListeners();
       }
       loadedModal('reward')?.attachRewardModalListeners();
-      loadedModal('feedback_notice')?.attachFeedbackNoticeModalListeners();
+      if (!isParentView) loadedModal('feedback_notice')?.attachFeedbackNoticeModalListeners();
       loadedModal('parent_lock')?.attachParentLockListeners();
       loadedModal('household_link')?.attachHouseholdLinkModalListeners();
       loadedModal('pet_selection')?.attachPetSelectionModalListeners();
@@ -1304,6 +1348,7 @@ subscribePwaUpdate(() => handleStateUpdate(store.getState(), new Set(['pwa', 'he
 applyReadingFontMode();
 // Calm Motion is per device: the OS setting by default, the header toggle overrides it.
 applyCalmMotionClass();
+subscribeCalmMotion((reduced) => syncModelViewerMotion(app, reduced));
 watchOsReducedMotion(() => store.notify(['reducedMotion', 'header']));
 
 // Immediately notify the shell when browser connectivity changes so the header sync pill updates right away.
@@ -1336,6 +1381,21 @@ window.addEventListener('pagehide', () => {
   store.flushPendingLocalSave();
 });
 
+function hasStaleOnboardingHash(hash = (typeof window !== 'undefined' ? window.location?.hash : '')) {
+  let rawHash = String(hash || '').trim().toLowerCase();
+  if (!rawHash) return false;
+  try {
+    rawHash = decodeURIComponent(rawHash);
+  } catch (err) {
+    ignoreExpectedError('malformed URI component in location hash', err);
+  }
+  const normalized = rawHash.replace(/^#+/, '').replace(/^\/+/, '');
+  return normalized === 'onboarding' ||
+    normalized.startsWith('onboarding/') ||
+    normalized.startsWith('onboarding?') ||
+    normalized.startsWith('onboarding&');
+}
+
 // Some flows set store.state.activeView directly (sign-out, household setup, the locked
 // portal fallback in the render switch) instead of calling store.navigate(). After each
 // render, bring the address bar and document.title back in line with the screen shown,
@@ -1348,8 +1408,16 @@ function syncUrlAndTitleWithView() {
   if ((!state.isAuthenticated || !state.isHouseholdConfigured) && !FRIDGE_VIEW_NAMES.includes(activeView) && !isDirectPreview) {
     return;
   }
+  const isPendingHandoff = Boolean(state.isHouseholdConfigured) && (state.pendingHouseholdHandoff === true || state.householdSetupStep === 'handoff');
+  if (state.householdSetupStep === 'handoff' || isPendingHandoff) {
+    return;
+  }
   const canonical = resolveCanonicalView(activeView);
-  if (resolveRouteFromUrl() !== canonical || document.title !== formatDocumentTitle(canonical)) {
+  if (
+    resolveRouteFromUrl() !== canonical ||
+    document.title !== formatDocumentTitle(canonical) ||
+    hasStaleOnboardingHash(window.location?.hash)
+  ) {
     store._syncBrowserRoute(activeView, { historyMode: 'replace' });
   }
 }
