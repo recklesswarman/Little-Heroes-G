@@ -209,7 +209,7 @@ console.log('\n--- 4. Letter Sounds reads phonics mastery, shows kid-friendly ba
   assert(letterHtml.includes('Ready for a Sound Quiz?'), 'Phonics focus banner uses kid-friendly heading');
   assert(letterHtml.includes('Play Sound Quiz'), 'Phonics focus banner links directly to sound quiz with kid-friendly CTA');
   assert(!letterHtml.includes('RF.K.1.d') && !letterHtml.includes('RF.K.3.a') && !letterHtml.includes('READING TIER'), 'LetterSoundsView hides raw Common Core codes and READING TIER badge');
-  assert(letterHtml.includes('id="letter-sounds-back-btn"') && letterHtml.includes('← Home'), 'LetterSoundsView displays ← Home back button');
+  assert(letterHtml.includes('id="letter-sounds-back-btn"') && letterHtml.includes('Daily Quests'), 'LetterSoundsView displays destination-aware Daily Quests back button');
 
   const letterOrder = Array.from(letterHtml.matchAll(/data-letter="([A-Z])"/g), (m) => m[1]).join('');
   assert(letterOrder === 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', `All 26 letter cards remain locked in fixed A-Z order (got ${letterOrder})`);

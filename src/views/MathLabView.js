@@ -205,24 +205,25 @@ export function renderMathLabView() {
   const activePet = store.getActivePet?.() || null;
   const companion = getCompanionCopy(activePet);
   const loadState = sim ? (lab.loadState === 'idle' ? 'loading' : lab.loadState) : 'idle';
+  const backTarget = store.getSubViewReturnTarget('math_lab');
   return `
     <div class="p-4 sm:p-6 flex flex-col gap-4 max-w-[1240px] mx-auto w-full" data-math-lab>
       <div class="flex flex-wrap items-center justify-between gap-3">
-        <div class="flex items-center gap-3">
-          <span aria-hidden="true" class="text-2xl sm:text-3xl">🧪</span>
-          <div>
-            <div class="flex flex-wrap items-center gap-2">
-              <h1 class="font-headline text-2xl sm:text-3xl font-black text-white tracking-tight">Math Lab</h1>
+        <div class="flex flex-wrap items-center gap-3">
+          <button type="button" id="math-lab-back-btn" class="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#16202e] hover:bg-[#1c283a] border border-slate-700/80 text-white font-semibold text-xs sm:text-sm min-h-[44px] active:scale-95 transition-colors cursor-pointer shrink-0">${sim ? '← All games' : `<span aria-hidden="true" class="text-[#34d399] font-black">←</span> <span>${escapeHtml(backTarget.label)}</span>`}</button>
+          <div class="flex items-center gap-3 min-w-0">
+            <span aria-hidden="true" class="text-2xl sm:text-3xl shrink-0">🧪</span>
+            <div class="min-w-0">
+              <div class="flex flex-wrap items-center gap-2">
+                <h1 class="font-headline text-2xl sm:text-3xl font-black text-white tracking-tight">Math Lab</h1>
+              </div>
+              <p class="text-xs sm:text-sm font-bold text-slate-300">Play with numbers, then race in ${companion.possessiveHtml} Number Dash!</p>
             </div>
-            <p class="text-xs sm:text-sm font-bold text-slate-300">Play with numbers, then race in ${companion.possessiveHtml} Number Dash!</p>
           </div>
         </div>
-        <div class="flex items-center gap-2.5">
-          <div class="inline-flex items-center gap-2 bg-[#16202e] border border-slate-700/80 rounded-full px-3.5 py-2 text-xs font-semibold text-slate-200" data-math-lab-hero-pill>
-            <span aria-hidden="true" class="w-2.5 h-2.5 rounded-full bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.7)]"></span>
-            <span>Playing as ${escapeHtml(heroName)}</span>
-          </div>
-          <button type="button" id="math-lab-back-btn" class="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#16202e] hover:bg-[#1c283a] border border-slate-700/80 text-slate-200 font-semibold text-xs min-h-[44px] active:scale-95 transition-colors cursor-pointer">${sim ? '← All games' : '← Home'}</button>
+        <div class="inline-flex items-center gap-2 bg-[#16202e] border border-slate-700/80 rounded-full px-3.5 py-2 text-xs font-semibold text-slate-200 shrink-0" data-math-lab-hero-pill>
+          <span aria-hidden="true" class="w-2.5 h-2.5 rounded-full bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.7)]"></span>
+          <span>Playing as ${escapeHtml(heroName)}</span>
         </div>
       </div>
       ${sim ? `
@@ -298,7 +299,7 @@ export function attachMathLabListeners() {
       abandonSession();
       store.notify();
     } else {
-      store.navigate('dashboard');
+      store.returnFromSubView('math_lab');
     }
   });
 
