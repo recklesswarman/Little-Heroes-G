@@ -15,6 +15,7 @@ import { escapeHtml } from '../utils/escapeHtml.js';
 import { renderIcon } from '../utils/icon.js';
 import { ignoreExpectedError } from '../services/telemetryService.js';
 import { renderAccessibleImage } from '../utils/formFieldHelpers.js';
+import { registerActiveCanvas } from '../utils/activeViewCanvasRegistry.js';
 
 // ECharts (about 1 MB) is only needed on the parent analytics screen, so it is downloaded the first time the
 // charts are drawn instead of being part of the app's main script.
@@ -73,6 +74,7 @@ let screenTimeChartInstance = null;
 let routineResizeObserver = null;
 let screenTimeResizeObserver = null;
 let windowResizeListener = null;
+let resizeRafId = null;
 // Bumped by every dispose, so a draw that was waiting for ECharts to download knows it is out of date.
 let chartsGeneration = 0;
 
@@ -719,6 +721,12 @@ export function getScreenTimeBalanceOption({ dates, earnedMinutes, redeemedMinut
  */
 export function disposeAnalyticsCharts() {
   chartsGeneration += 1;
+  if (resizeRafId !== null) {
+    if (typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(resizeRafId);
+    }
+    resizeRafId = null;
+  }
   if (routineResizeObserver) {
     try { routineResizeObserver.disconnect(); } catch (err) { ignoreExpectedError('routine chart ResizeObserver already disconnected', err); }
     routineResizeObserver = null;
@@ -800,6 +808,7 @@ function renderChartLoadError({ selectedKidId = 'all', timeframe = '7d' } = {}) 
 export function initAnalyticsCharts({ selectedKidId = 'all', timeframe = '7d' } = {}) {
   // Always cleanup prior instances first
   disposeAnalyticsCharts();
+  registerActiveCanvas(disposeAnalyticsCharts);
   const generation = chartsGeneration;
   return loadEcharts()
     .then((echarts) => {
@@ -839,10 +848,10 @@ function drawAnalyticsCharts(echarts, { selectedKidId, timeframe }) {
   screenTimeChartInstance.setOption(getScreenTimeBalanceOption(metrics.screenTime));
 
   // Responsive resize handler with rAF protection
-  let resizeRaf = null;
   const handleResize = () => {
-    if (resizeRaf) cancelAnimationFrame(resizeRaf);
-    resizeRaf = requestAnimationFrame(() => {
+    if (resizeRafId !== null) cancelAnimationFrame(resizeRafId);
+    resizeRafId = requestAnimationFrame(() => {
+      resizeRafId = null;
       if (routineChartInstance && routineEl.clientWidth > 0) {
         routineChartInstance.resize();
       }
