@@ -7053,62 +7053,121 @@ export function attachParentPortalListeners() {
   }
 
   // Clickable Habit Deep-Links Event Delegation
+  const escapeDeepLinkAttrValue = (value) => {
+    const raw = String(value ?? '');
+    if (typeof CSS !== 'undefined' && typeof CSS.escape === 'function') {
+      return CSS.escape(raw);
+    }
+    return raw.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+  };
+
+  const safeDeepLinkQuerySelector = (selector) => {
+    try {
+      return document.querySelector(selector);
+    } catch (err) {
+      ignoreExpectedError('invalid AI deep-link CSS selector', err);
+      return null;
+    }
+  };
+
+  const focusDeepLinkElement = (el) => {
+    if (!el) return null;
+    const tag = String(el.tagName || '').toUpperCase();
+    const nativelyFocusable = ['BUTTON', 'A', 'INPUT', 'SELECT', 'TEXTAREA'].includes(tag);
+    if (!nativelyFocusable && el.getAttribute?.('tabindex') === null) {
+      el.setAttribute?.('tabindex', '-1');
+    }
+    if (typeof el.focus === 'function') {
+      try {
+        el.focus({ preventScroll: true });
+      } catch (err) {
+        ignoreExpectedError('focus preventScroll option unsupported', err);
+        el.focus();
+      }
+    }
+    return el;
+  };
+
+  const highlightAndFocusDeepLinkTarget = (target) => {
+    if (target) {
+      if (typeof target.scrollIntoView === 'function') {
+        target.scrollIntoView({ behavior: getScrollBehavior(), block: 'center' });
+      }
+      target.classList?.add('ring-4', 'ring-primary', 'bg-primary/20', 'animate-pulse');
+      setTimeout(() => {
+        target.classList?.remove('ring-4', 'ring-primary', 'bg-primary/20', 'animate-pulse');
+      }, 3000);
+      return focusDeepLinkElement(target);
+    }
+    const activePanel =
+      document.getElementById(`admin-tabpanel-${activeAdminTab}`) ||
+      safeDeepLinkQuerySelector('[role="tabpanel"]');
+    return focusDeepLinkElement(activePanel);
+  };
+
   document.querySelectorAll('.habit-deep-link-btn').forEach((btn) => {
     btn.addEventListener('click', (e) => {
-      e.preventDefault();
-      e.stopPropagation();
+      e?.preventDefault?.();
+      e?.stopPropagation?.();
       const type = btn.getAttribute('data-deep-link-type');
-      const id = btn.getAttribute('data-deep-link-id');
+      const id = btn.getAttribute('data-deep-link-id') || '';
       Sound.click();
 
       if (type === 'nav') {
-        activeAdminTab = id;
+        setActiveAdminTab(id);
         store.notify();
+        setTimeout(() => {
+          highlightAndFocusDeepLinkTarget(null);
+        }, 150);
         return;
       }
 
       if (type === 'approval') {
-        activeAdminTab = 'approvals';
+        setActiveAdminTab('approvals');
         store.notify();
         setTimeout(() => {
-          const target = document.querySelector(`[data-approve-id="${id}"]`)?.closest('.card-shadow') || document.querySelector(`[data-approve-id="${id}"]`);
-          if (target) {
-            target.scrollIntoView({ behavior: getScrollBehavior(), block: 'center' });
-            target.classList.add('ring-4', 'ring-primary', 'bg-primary/20', 'animate-pulse');
-            setTimeout(() => target.classList.remove('ring-4', 'ring-primary', 'bg-primary/20', 'animate-pulse'), 3000);
-          }
+          const escapedId = escapeDeepLinkAttrValue(id);
+          const approveBtn = id ? safeDeepLinkQuerySelector(`[data-approve-id="${escapedId}"]`) : null;
+          const target = approveBtn?.closest?.('.card-shadow') || approveBtn || null;
+          highlightAndFocusDeepLinkTarget(target);
         }, 150);
         return;
       }
 
       if (type === 'habit' || type === 'task') {
-        const inTable = document.querySelector(`[data-log-task-id="${id}"]`) || document.querySelector(`[data-log-id="${id}"]`);
+        const escapedId = escapeDeepLinkAttrValue(id);
+        const inTable = id
+          ? (safeDeepLinkQuerySelector(`[data-log-task-id="${escapedId}"]`) || safeDeepLinkQuerySelector(`[data-log-id="${escapedId}"]`))
+          : null;
         if (inTable) {
-          inTable.scrollIntoView({ behavior: getScrollBehavior(), block: 'center' });
-          inTable.classList.add('ring-4', 'ring-primary', 'bg-primary/20', 'animate-pulse');
-          setTimeout(() => inTable.classList.remove('ring-4', 'ring-primary', 'bg-primary/20', 'animate-pulse'), 3000);
+          highlightAndFocusDeepLinkTarget(inTable);
           return;
         }
+        activeTaskFilterHeroId = 'all';
         setActiveAdminTab('tasks');
         store.notify();
         setTimeout(() => {
-          const target = document.querySelector(`[data-task-id="${id}"]`) || document.getElementById(`task-card-${id}`);
-          if (target) {
-            target.scrollIntoView({ behavior: getScrollBehavior(), block: 'center' });
-            target.classList.add('ring-4', 'ring-primary', 'bg-primary/20', 'animate-pulse');
-            setTimeout(() => target.classList.remove('ring-4', 'ring-primary', 'bg-primary/20', 'animate-pulse'), 3000);
-          }
+          const target = id
+            ? (safeDeepLinkQuerySelector(`.admin-task-card[data-task-card-id="${escapedId}"]`) || document.getElementById(`task-card-${id}`))
+            : null;
+          highlightAndFocusDeepLinkTarget(target);
         }, 150);
         return;
       }
 
       if (type === 'log') {
-        const inTable = document.getElementById(`log-row-${id}`) || document.querySelector(`[data-log-id="${id}"]`);
-        if (inTable) {
-          inTable.scrollIntoView({ behavior: getScrollBehavior(), block: 'center' });
-          inTable.classList.add('ring-4', 'ring-primary', 'bg-primary/20', 'animate-pulse');
-          setTimeout(() => inTable.classList.remove('ring-4', 'ring-primary', 'bg-primary/20', 'animate-pulse'), 3000);
+        if (selectedLedgerEntryType === 'transactions') {
+          selectedLedgerEntryType = 'all';
         }
+        setActiveAdminTab('ledger');
+        store.notify();
+        setTimeout(() => {
+          const escapedId = escapeDeepLinkAttrValue(id);
+          const target = id
+            ? (document.getElementById(`log-row-${id}`) || safeDeepLinkQuerySelector(`[data-log-id="${escapedId}"]`))
+            : null;
+          highlightAndFocusDeepLinkTarget(target);
+        }, 150);
       }
     });
   });
