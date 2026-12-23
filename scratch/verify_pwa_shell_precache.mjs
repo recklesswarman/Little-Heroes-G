@@ -100,7 +100,7 @@ await test('dist/sw.js (when built) precaches <= 10 shell entries with zero lazy
     /WorldAdventureMapView/i,
     /BedtimeStoryView/i,
     /StoryLibraryView/i,
-    /runtime-/i,
+    /assets\/runtime-/i, // lazy model runtimes; rolldown-runtime is a boot asset
     /echarts/i,
     /charts-/i,
     /model-viewer/i,
