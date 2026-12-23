@@ -12,8 +12,9 @@ function getMoveForPose(pose) {
   if (id.includes('slumber') || id.includes('breathe') || id.includes('calm') || action.includes('calm')) return 'slumber_sway';
   return 'dino_march';
 }
-import { renderDance3DViewer, initDance3DViewer, getActiveDance3DInstance } from '../components/Dance3DViewer.js';
+import { renderDance3DViewer, initDance3DViewer, getActiveDance3DInstance, destroyDance3DViewer } from '../components/Dance3DViewer.js';
 import { registerActiveCanvas } from '../utils/activeViewCanvasRegistry.js';
+import { reportError } from '../services/telemetryService.js';
 import { store } from '../state/store.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { COINS, GOLD_POINTS, PET_SPARKS, getCompanionCopy } from '../utils/userCopy.js';
@@ -1346,14 +1347,22 @@ export function attachDancePartyEvents() {
     // See src/utils/activeViewCanvasRegistry.js (registerActiveCanvas) for why this is needed --
     // Dance3DViewer.js alone never stops this canvas's RAF loop on navigate-away.
     const activePet = store.getActivePet();
-    const danceCoachController = initDance3DViewer('dance-coach-3d-canvas', {
+    initDance3DViewer('dance-coach-3d-canvas', {
       pet: activePet,
       petId: activePet?.id || 'rex',
       stage: 1,
       currentMove: getMoveForPose(activeRoutine?.poses?.[currentPoseIdx]),
       bpm: activeRoutine?.bpm || 118
+    }).then((danceCoachController) => {
+      if (!danceCoachController) return;
+      if (arcadeMode !== 'movement_session' || getActiveDance3DInstance('dance-coach-3d-canvas') !== danceCoachController) {
+        danceCoachController.destroy();
+        return;
+      }
+      registerActiveCanvas(danceCoachController);
+    }).catch((err) => {
+      reportError(err, { service: 'DancePartyView', op: 'initDance3DViewer' });
     });
-    if (danceCoachController) registerActiveCanvas(danceCoachController);
   }
   // Navigation Back to Dash
   const backDashBtn = document.getElementById('arcade-back-dash-btn');
@@ -2148,6 +2157,7 @@ function finishMovementRoutine() {
 }
 
 function cleanupMovementSession() {
+  destroyDance3DViewer('dance-coach-3d-canvas');
   if (routineTimer) {
     if (typeof routineTimer.cancel === 'function') {
       routineTimer.cancel();
@@ -2705,7 +2715,13 @@ function finishDiscoChallenge(hero) {
   });
 }
 
-export const subscribedSlices = Object.freeze(['dance_party']);
+export const subscribedSlices = Object.freeze([
+  'dance_party',
+  'arcade',
+  'workouts',
+  'pets',
+  'parentSettings'
+]);
 
 export function mount(root, { setMainContent } = {}) {
   if (typeof setMainContent === 'function') {

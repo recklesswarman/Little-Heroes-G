@@ -16,17 +16,14 @@ import { execSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { gzipSync } from 'node:zlib';
+import { formatBytes, inspectDist, loadBudgetConfig } from '../scripts/check-bundle-budgets.mjs';
 
 const ROOT = process.cwd();
-const DIST_ASSETS = path.join(ROOT, 'dist', 'assets');
-// origin/main before the split shipped a ~620 KiB gzip entry chunk (Firebase SDKs, every
-// modal and catalog). After deferring the five eager subsystems (sfx, voiceService,
-// petsData, digitalRewardsCatalog, and the ledger sync modules) behind thin facades,
-// the entry chunk stays strictly below 200 kB gzip (decimal kB, matching Vite output).
-const MAX_ENTRY_GZIP_KB = 200;
-const MAX_ENTRY_GZIP_BYTES = MAX_ENTRY_GZIP_KB * 1000;
+const DIST_DIR = path.join(ROOT, 'dist');
+const DIST_ASSETS = path.join(DIST_DIR, 'assets');
+const BUDGETS = loadBudgetConfig(path.join(ROOT, 'bundle-budgets.json'));
 // Before scoping @source to startup files, index-*.css was 321.9 KiB raw (~42 KiB gzip).
-// Scoped to index.html + shell + DashboardView it is ~13 KiB gzip; 20 KiB leaves headroom
+// Scoped to index.html + shell + DashboardView it is ~15 KiB gzip; 20 KiB leaves headroom
 // while catching any regression back to broad @source '../' scanning.
 const MAX_ENTRY_CSS_GZIP_KB = 20;
 
@@ -82,7 +79,14 @@ function isDistFresh(entryPath) {
     'src/components/TopHeader.js',
     'src/styles/index.css',
     'src/styles/theme.css',
-    'vite.config.js'
+    'src/views/DancePartyView.js',
+    'src/arcade/arcadeManager.js',
+    'src/arcade/arcadeMetadata.js',
+    'src/arcade/ArcadeModal.js',
+    'src/components/Dance3DViewer.js',
+    'src/services/dance3DService.js',
+    'vite.config.js',
+    'bundle-budgets.json'
   ];
   return watchFiles.every((rel) => {
     const full = path.join(ROOT, rel);
@@ -97,21 +101,40 @@ if (!isDistFresh(entryPath)) {
   entryPath = findEntryChunk();
 }
 
-await test(`main entry chunk is at or below ${MAX_ENTRY_GZIP_KB} kB gzip`, () => {
+const distMetrics = inspectDist(DIST_DIR);
+
+await test(`main entry chunk is at or below entryJsMaxGzipBytes (${formatBytes(BUDGETS.entryJsMaxGzipBytes)})`, () => {
   assert.ok(entryPath && existsSync(entryPath), 'dist/assets/index-*.js must exist');
   const raw = readFileSync(entryPath);
   const gz = gzipSync(raw);
-  const rawKb = raw.length / 1000;
-  const gzKb = gz.length / 1000;
-  console.log(`     Entry chunk: ${path.basename(entryPath)} (${rawKb.toFixed(2)} kB raw, ${gzKb.toFixed(2)} kB gzip)`);
+  console.log(`     Entry chunk: ${path.basename(entryPath)} (${formatBytes(raw.length)} raw, ${formatBytes(gz.length)} gzip)`);
   assert.ok(
-    gz.length <= MAX_ENTRY_GZIP_BYTES,
-    `Main entry chunk ${gzKb.toFixed(2)} kB gzip (${gz.length} B) exceeds budget of ${MAX_ENTRY_GZIP_KB} kB gzip (${MAX_ENTRY_GZIP_BYTES} B)`
+    gz.length <= BUDGETS.entryJsMaxGzipBytes,
+    `Main entry chunk ${formatBytes(gz.length)} (${gz.length} B) gzip exceeds entryJsMaxGzipBytes ${formatBytes(BUDGETS.entryJsMaxGzipBytes)} (${BUDGETS.entryJsMaxGzipBytes} B)`
   );
 });
 
-await test('deferred SDKs, AI services, five deferred subsystems, and closed modals are excluded from the main entry chunk', () => {
-  const code = readFileSync(entryPath, 'utf8');
+await test(`combined dist/index.html critical path is at or below criticalPathMaxGzipBytes (${formatBytes(BUDGETS.criticalPathMaxGzipBytes)})`, () => {
+  console.log(`     Critical path (${distMetrics.criticalPathAssets.length} assets): ${formatBytes(distMetrics.criticalPathGzipBytes)} (${distMetrics.criticalPathGzipBytes} B) gzip`);
+  assert.ok(
+    distMetrics.criticalPathGzipBytes <= BUDGETS.criticalPathMaxGzipBytes,
+    `Combined critical path ${formatBytes(distMetrics.criticalPathGzipBytes)} (${distMetrics.criticalPathGzipBytes} B) gzip exceeds criticalPathMaxGzipBytes ${formatBytes(BUDGETS.criticalPathMaxGzipBytes)} (${BUDGETS.criticalPathMaxGzipBytes} B)`
+  );
+});
+
+await test(`LandingAuthModal static closure is at or below authModalClosureMaxGzipBytes (${formatBytes(BUDGETS.authModalClosureMaxGzipBytes)})`, () => {
+  console.log(`     LandingAuthModal closure (${distMetrics.authModalClosureChunks.length} non-critical-path chunks): ${formatBytes(distMetrics.authModalClosureGzipBytes)} (${distMetrics.authModalClosureGzipBytes} B) gzip`);
+  assert.ok(
+    distMetrics.authModalClosureGzipBytes <= BUDGETS.authModalClosureMaxGzipBytes,
+    `LandingAuthModal static closure ${formatBytes(distMetrics.authModalClosureGzipBytes)} (${distMetrics.authModalClosureGzipBytes} B) gzip exceeds authModalClosureMaxGzipBytes ${formatBytes(BUDGETS.authModalClosureMaxGzipBytes)} (${BUDGETS.authModalClosureMaxGzipBytes} B)`
+  );
+});
+
+await test('deferred SDKs, AI services, five deferred subsystems, and closed modals are excluded from entry and modulepreload chunks', () => {
+  const criticalJsRelPaths = [
+    distMetrics.criticalPath.entryScript,
+    ...distMetrics.criticalPath.modulepreloadScripts
+  ];
   const bodySignatures = [
     ['firebase/firestore', /firestore\.googleapis\.com|@firebase\/firestore/],
     ['re2js', /\bRE2JS\b/],
@@ -125,7 +148,7 @@ await test('deferred SDKs, AI services, five deferred subsystems, and closed mod
     ['GiftCrateModal', /floating-gift-crate-banner/],
     ['src/audio/sfx.js', /turbo_groove_track|starlight_serenade_track|synthLightSwitch/],
     ['src/services/voiceService.js', /lh_kokoro_audio_cache_v1|lh_voice_audio_cache_v2/],
-    ['src/data/petsData.js', /Raptor the Velociraptor|Stego the Stegosaurus|The Lightning Sprinter/],
+    ['src/data/petsData.js', /Titanium Dino Boots|Sunrise Speed Mask|Sunplate Solar Armor/],
     ['src/data/digitalRewardsCatalog.js', /Cosmic Starlight Blaster|Plasma Hydra Blade|Sonic Foam Cannon/],
     ['src/services/ledgerStoreBridge.js', /\[ledgerBridge\] ledger call refused/],
     ['src/services/walletService.js', /\[walletService\] Firestore lazy load notice/],
@@ -134,8 +157,11 @@ await test('deferred SDKs, AI services, five deferred subsystems, and closed mod
     ['src/services/ledgerClient.js', /ledger_outbox_v1/]
   ];
 
-  for (const [label, pattern] of bodySignatures) {
-    assert.ok(!pattern.test(code), `${label} must not be bundled inside the main entry chunk`);
+  for (const relPath of criticalJsRelPaths) {
+    const code = readFileSync(path.join(DIST_DIR, relPath), 'utf8');
+    for (const [label, pattern] of bodySignatures) {
+      assert.ok(!pattern.test(code), `${label} must not be bundled inside critical-path chunk ${relPath}`);
+    }
   }
 });
 
@@ -279,6 +305,58 @@ await test(`entry CSS is at or below ${MAX_ENTRY_CSS_GZIP_KB} kB gzip and loads 
     new RegExp(`<noscript>\\s*<link\\b[^>]*rel="stylesheet"[^>]*href="[^"]*assets/${escaped}"[^>]*>\\s*</noscript>`),
     'dist/index.html must include a <noscript> stylesheet fallback'
   );
+});
+
+await test('DancePartyView lazy-loads ArcadeModal, canvas game engines, and dance3DService into separate chunks', () => {
+  const files = readdirSync(DIST_ASSETS);
+  const dpvChunkName = files.find((f) => /^DancePartyView-[A-Za-z0-9_-]+\.js$/.test(f));
+  assert.ok(dpvChunkName, 'dist/assets/DancePartyView-*.js must exist');
+  const dpvCode = readFileSync(path.join(DIST_ASSETS, dpvChunkName), 'utf8');
+
+  // Must emit separate chunks for ArcadeModal, all four canvas engines, and dance3DService
+  for (const prefix of [
+    'ArcadeModal-',
+    'StarlightRunnerGame-',
+    'GermBustersGame-',
+    'BubbleCannonGame-',
+    'MazeExplorerGame-',
+    'dance3DService-'
+  ]) {
+    assert.ok(
+      files.some((f) => f.startsWith(prefix) && f.endsWith('.js')),
+      `Expected separate lazy chunk matching ${prefix}*.js`
+    );
+  }
+
+  // DancePartyView must use dynamic import() for ArcadeModal and dance3DService
+  assert.match(dpvCode, /import\([^)]*ArcadeModal-[^)]+\.js/, 'DancePartyView must dynamically import ArcadeModal');
+  assert.match(dpvCode, /import\([^)]*dance3DService-[^)]+\.js/, 'DancePartyView must dynamically import dance3DService');
+
+  // DancePartyView must not statically import or inline the deferred subsystems
+  const forbiddenInDpv = [
+    ['ArcadeModal DOM root', /arcade-modal-root/],
+    ['StarlightRunnerGame engine', /StarlightRunnerGame/],
+    ['GermBustersGame engine', /GermBustersGame|whackBurrowByIndex/],
+    ['BubbleCannonGame engine', /BubbleCannonGame|fireOrb/],
+    ['MazeExplorerGame engine', /MazeExplorerGame|tryMove/],
+    ['dance3DService engine', /turntableAngle|stompRipples|frostCrystals/],
+    ['pet3DService catalog', /Tyrannosaurus Spark|PETS_3D_CATALOG/]
+  ];
+  for (const [label, pattern] of forbiddenInDpv) {
+    assert.ok(!pattern.test(dpvCode), `${label} must not be inlined in ${dpvChunkName}`);
+  }
+
+  // ArcadeModal must dynamically import each of the 4 canvas game engines
+  const modalChunkName = files.find((f) => /^ArcadeModal-[A-Za-z0-9_-]+\.js$/.test(f));
+  assert.ok(modalChunkName, 'dist/assets/ArcadeModal-*.js must exist');
+  const modalCode = readFileSync(path.join(DIST_ASSETS, modalChunkName), 'utf8');
+  for (const enginePrefix of ['StarlightRunnerGame-', 'GermBustersGame-', 'BubbleCannonGame-', 'MazeExplorerGame-']) {
+    assert.match(
+      modalCode,
+      new RegExp(`import\\([^)]*${enginePrefix}[^)]+\\.js`),
+      `ArcadeModal must dynamically import ${enginePrefix}*.js`
+    );
+  }
 });
 
 console.log(`\nBUNDLE BUDGET RESULTS: ${passed} PASSED, ${failures} FAILED`);
