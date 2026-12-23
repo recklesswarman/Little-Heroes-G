@@ -47,6 +47,7 @@ const MAX_BOUND = 100_000;
 export interface DispatchOptions {
   nowMs?: number;
   requestId?: string;
+  callerIp?: string | null;
   verifyPasskeyAuth?: Parameters<typeof handlePasskeyAuthFinish>[5];
   verifyPasskeyRegister?: Parameters<typeof handlePasskeyRegisterFinish>[5];
 }
@@ -562,7 +563,7 @@ async function dispatchLedgerActionInner(
 
   // --- Auth & membership actions ---
   if (action === "joinHousehold") {
-    return handleJoinHousehold(db, code, auth, args, nowMs);
+    return handleJoinHousehold(db, code, auth, args, nowMs, opts.callerIp);
   }
   if (action === "createInviteToken") {
     return handleCreateInviteToken(db, code, auth, args, nowMs);
