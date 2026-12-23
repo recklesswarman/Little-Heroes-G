@@ -23,7 +23,7 @@ import { Sound } from '../audio/sfx.js';
 import { registerActiveCanvas } from '../utils/activeViewCanvasRegistry.js';
 import { preserveScrollPosition } from '../utils/scrollPreserve.js';
 import { renderIcon } from '../utils/icon.js';
-import { buildLabelInName, renderDisclosureButton, renderToggleGroup } from '../utils/ariaControls.js';
+import { buildLabelInName, renderDisclosureButton, renderProgressBar, renderToggleGroup } from '../utils/ariaControls.js';
 import { safeConfetti } from '../utils/safeConfetti.js';
 import { customPetsForHero, isCustomPet } from '../state/customPets.js';
 import {
@@ -166,7 +166,9 @@ export function renderPetSanctuaryView() {
   const petStatBonus = calculatePetStatBonus(activePet, petLevel);
   const petXp = safeNumber(store.getPetXp(activePet.id));
   const xpNeeded = petLevelData.xpNeededForNext || 100;
-  const trainingXpPercent = Math.max(0, Math.min(100, Math.floor((petXp / xpNeeded) * 100)));
+  const clampedPetXp = Math.max(0, Math.min(xpNeeded, petXp));
+  const trainingXpAriaLabel = `Training XP, Level ${petLevel}`;
+  const trainingXpValueText = `${clampedPetXp} of ${xpNeeded} XP`;
   const backLabel = getSanctuaryBackLabel(state.previousView);
 
   const sanctuaryState = store.getPetSanctuaryState();
@@ -174,9 +176,12 @@ export function renderPetSanctuaryView() {
   const bondLevel = Math.max(1, Math.floor(safeNumber(bondState.level, 1)));
   const bondXp = Math.max(0, safeNumber(bondState.currentXp, 0));
   const bondXpNeeded = Math.max(0, safeNumber(bondState.xpNeededForNext, 0));
-  const bondPercent = bondXpNeeded > 0
-    ? Math.max(0, Math.min(100, Math.floor((bondXp / bondXpNeeded) * 100)))
-    : 100;
+  const bondMax = bondXpNeeded > 0 ? bondXpNeeded : 100;
+  const bondCurrentValue = bondXpNeeded > 0 ? Math.min(bondXpNeeded, bondXp) : 100;
+  const bondAriaLabel = `Bond Level ${bondLevel}`;
+  const bondValueText = bondXpNeeded > 0
+    ? `${bondCurrentValue} of ${bondXpNeeded} Bond XP`
+    : 'Max Level';
   const bondXpLabel = bondXpNeeded > 0
     ? `${bondXp}/${bondXpNeeded} XP`
     : 'Max Level';
@@ -252,12 +257,15 @@ export function renderPetSanctuaryView() {
               ${renderIcon('bolt', { className: 'text-lg text-cyan-400', filled: true })}
               <span class="font-headline font-black text-xs lg:text-sm whitespace-nowrap">XP Lvl.${petLevel}</span>
             </div>
-            <div class="w-16 md:w-20 lg:w-24 h-3 bg-surface-container-high rounded-full overflow-hidden p-0.5 border border-surface-container-highest flex">
-              <div
-                class="h-full bg-linear-to-r from-cyan-400 to-emerald-400 rounded-full transition-all duration-500 shadow-xs"
-                style="width: ${trainingXpPercent}%"
-              ></div>
-            </div>
+            ${renderProgressBar({
+              value: petXp,
+              min: 0,
+              max: xpNeeded,
+              ariaLabel: trainingXpAriaLabel,
+              valueText: trainingXpValueText,
+              trackClassName: 'w-16 md:w-20 lg:w-24 h-3 bg-surface-container-high rounded-full overflow-hidden p-0.5 border border-surface-container-highest flex',
+              fillClassName: 'h-full bg-linear-to-r from-cyan-400 to-emerald-400 rounded-full transition-all duration-500 shadow-xs'
+            })}
             <span class="text-[10px] font-black text-cyan-300 whitespace-nowrap">${petXp}/${xpNeeded} XP</span>
           </div>
 
@@ -267,12 +275,15 @@ export function renderPetSanctuaryView() {
               ${renderIcon('favorite', { className: 'text-lg text-secondary', filled: true })}
               <span class="font-headline font-black text-xs lg:text-sm whitespace-nowrap">Bond Lv.${bondLevel}</span>
             </div>
-            <div class="w-16 md:w-20 lg:w-24 h-3 bg-surface-container-high rounded-full overflow-hidden p-0.5 border border-surface-container-highest flex">
-              <div
-                class="h-full bg-linear-to-r from-secondary-container to-secondary rounded-full transition-all duration-500 shadow-xs"
-                style="width: ${bondPercent}%"
-              ></div>
-            </div>
+            ${renderProgressBar({
+              value: bondCurrentValue,
+              min: 0,
+              max: bondMax,
+              ariaLabel: bondAriaLabel,
+              valueText: bondValueText,
+              trackClassName: 'w-16 md:w-20 lg:w-24 h-3 bg-surface-container-high rounded-full overflow-hidden p-0.5 border border-surface-container-highest flex',
+              fillClassName: 'h-full bg-linear-to-r from-secondary-container to-secondary rounded-full transition-all duration-500 shadow-xs'
+            })}
             <span class="text-[10px] font-black text-secondary whitespace-nowrap">${bondXpLabel}</span>
           </div>
         </div>
@@ -289,12 +300,15 @@ export function renderPetSanctuaryView() {
               ${renderIcon('bolt', { className: 'text-base text-cyan-300', filled: true })}
             </div>
             <span class="font-headline font-black text-xs text-on-surface w-[68px] shrink-0 whitespace-nowrap">XP Lvl.${petLevel}</span>
-            <div class="flex-1 h-2.5 bg-surface-container-lowest rounded-full overflow-hidden p-0.5 border border-surface-container-highest">
-              <div
-                class="h-full bg-linear-to-r from-cyan-400 to-emerald-400 rounded-full transition-all duration-500"
-                style="width: ${trainingXpPercent}%"
-              ></div>
-            </div>
+            ${renderProgressBar({
+              value: petXp,
+              min: 0,
+              max: xpNeeded,
+              ariaLabel: trainingXpAriaLabel,
+              valueText: trainingXpValueText,
+              trackClassName: 'flex-1 h-2.5 bg-surface-container-lowest rounded-full overflow-hidden p-0.5 border border-surface-container-highest',
+              fillClassName: 'h-full bg-linear-to-r from-cyan-400 to-emerald-400 rounded-full transition-all duration-500'
+            })}
             <span class="text-[11px] font-black text-cyan-300 w-[68px] text-right shrink-0 whitespace-nowrap">${petXp}/${xpNeeded} XP</span>
           </div>
 
@@ -304,12 +318,15 @@ export function renderPetSanctuaryView() {
               ${renderIcon('favorite', { className: 'text-base text-secondary', filled: true })}
             </div>
             <span class="font-headline font-black text-xs text-on-surface w-[68px] shrink-0 whitespace-nowrap">Bond Lv.${bondLevel}</span>
-            <div class="flex-1 h-2.5 bg-surface-container-lowest rounded-full overflow-hidden p-0.5 border border-surface-container-highest">
-              <div
-                class="h-full bg-linear-to-r from-secondary-container to-secondary rounded-full transition-all duration-500"
-                style="width: ${bondPercent}%"
-              ></div>
-            </div>
+            ${renderProgressBar({
+              value: bondCurrentValue,
+              min: 0,
+              max: bondMax,
+              ariaLabel: bondAriaLabel,
+              valueText: bondValueText,
+              trackClassName: 'flex-1 h-2.5 bg-surface-container-lowest rounded-full overflow-hidden p-0.5 border border-surface-container-highest',
+              fillClassName: 'h-full bg-linear-to-r from-secondary-container to-secondary rounded-full transition-all duration-500'
+            })}
             <span class="text-[11px] font-black text-secondary w-[68px] text-right shrink-0 whitespace-nowrap">${bondXpLabel}</span>
           </div>
         </div>
@@ -741,18 +758,28 @@ function renderFeedDrawer(pet, needs) {
             <span>Hunger Tummy</span>
             <span class="text-secondary">${needs.hunger}%</span>
           </div>
-          <div class="w-full h-3 bg-surface-container-high rounded-full overflow-hidden p-0.5 border border-surface-container-highest">
-            <div class="h-full bg-secondary rounded-full transition-all" style="width: ${needs.hunger}%"></div>
-          </div>
+          ${renderProgressBar({
+            value: needs.hunger,
+            min: 0,
+            max: 100,
+            ariaLabel: 'Hunger Tummy',
+            trackClassName: 'w-full h-3 bg-surface-container-high rounded-full overflow-hidden p-0.5 border border-surface-container-highest',
+            fillClassName: 'h-full bg-secondary rounded-full transition-all'
+          })}
         </div>
         <div>
           <div class="flex items-center justify-between text-xs font-black text-on-surface mb-1">
             <span>Playful Joy</span>
             <span class="text-primary">${needs.joy}%</span>
           </div>
-          <div class="w-full h-3 bg-surface-container-high rounded-full overflow-hidden p-0.5 border border-surface-container-highest">
-            <div class="h-full bg-primary rounded-full transition-all" style="width: ${needs.joy}%"></div>
-          </div>
+          ${renderProgressBar({
+            value: needs.joy,
+            min: 0,
+            max: 100,
+            ariaLabel: 'Playful Joy',
+            trackClassName: 'w-full h-3 bg-surface-container-high rounded-full overflow-hidden p-0.5 border border-surface-container-highest',
+            fillClassName: 'h-full bg-primary rounded-full transition-all'
+          })}
         </div>
       </div>
 
@@ -828,9 +855,14 @@ function renderBathDrawer(pet, needs) {
           </span>
           <span class="text-tertiary font-black">${needs.hygiene}%</span>
         </div>
-        <div class="w-full h-4 bg-surface-container-high rounded-full overflow-hidden p-0.5 border border-surface-container-highest">
-          <div class="h-full bg-linear-to-r from-tertiary to-primary rounded-full transition-all" style="width: ${needs.hygiene}%"></div>
-        </div>
+        ${renderProgressBar({
+          value: needs.hygiene,
+          min: 0,
+          max: 100,
+          ariaLabel: 'Cleanliness Level',
+          trackClassName: 'w-full h-4 bg-surface-container-high rounded-full overflow-hidden p-0.5 border border-surface-container-highest',
+          fillClassName: 'h-full bg-linear-to-r from-tertiary to-primary rounded-full transition-all'
+        })}
       </div>
 
       <!-- Scrubbing Action Button -->

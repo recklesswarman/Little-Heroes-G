@@ -3,7 +3,7 @@
 // Narrator). Listeners live in ParentPortalView.js and bindSettingsTab().
 import { store, KID_AVATARS, MAX_COMPANION_PHRASES } from '../state/store.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
-import { renderToggleButton, renderToggleGroup } from '../utils/ariaControls.js';
+import { renderToggleButton, renderToggleGroup, renderProgressBar } from '../utils/ariaControls.js';
 import { getBuildLabel } from '../components/TopHeader.js';
 import { renderAccessibleImage } from '../utils/formFieldHelpers.js';
 import { isPasskeySupported, getCurrentRpId } from '../services/passkeyClient.js';
@@ -643,9 +643,15 @@ export function renderCommonCoreMasterySection({ heroes = [], selectedKidId = 'a
             <span class="font-extrabold ${pctColor}">${std.mastery}%</span>
           </div>
         </div>
-        <div class="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden">
-          <div class="h-full ${barColor} rounded-full" style="width: ${std.mastery}%;"></div>
-        </div>
+        ${renderProgressBar({
+          value: std.mastery,
+          min: 0,
+          max: 100,
+          ariaLabel: `${std.code} mastery`,
+          valueText: std.isDue ? `${Math.max(0, Math.min(100, Number(std.mastery) || 0))}%, due for review` : undefined,
+          trackClassName: 'w-full h-1.5 bg-slate-800 rounded-full overflow-hidden',
+          fillClassName: `h-full ${barColor} rounded-full`
+        })}
       </div>
     `;
   };
