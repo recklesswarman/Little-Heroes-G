@@ -10,7 +10,8 @@
 // the word, it just shows no definition), skips slang/obsolete/vulgar senses and "plural of"
 // style entries, keeps definitions short, and caches answers. If the upstream is down the
 // client falls back to just saying the word.
-import { isRateLimited, getRequestIp, ensureGeminiClient } from './geminiService.js';
+import { isRateLimited, ensureGeminiClient } from './geminiService.js';
+import { extractHouseholdCode, verifyHouseholdMemberRequest } from './householdMemberAuth.js';
 import { tracedFetch } from './tracedFetch.js';
 import { logGeminiUsage, startGeminiTimer } from '../shared/storyEngine/geminiUsage.js';
 
@@ -167,18 +168,37 @@ export async function defineWord(word, { fetchImpl = globalThis.fetch, now = Dat
   return value;
 }
 
-export async function handleDictionaryRequest(req, res) {
+async function verifyDictionaryMember(req, options = {}) {
+  if (typeof options?.verifyMember === 'function') {
+    return options.verifyMember(req);
+  }
+  return verifyHouseholdMemberRequest(req, extractHouseholdCode(req), {
+    env: options?.env || process.env,
+    eventPrefix: 'dictionary_auth',
+    serviceName: 'Dictionary',
+    ...(options?.authOptions || {})
+  });
+}
+
+export async function handleDictionaryRequest(req, res, options = {}) {
+  const opts = options && typeof options === 'object' ? options : {};
+  const auth = await verifyDictionaryMember(req, opts);
+  if (!auth?.ok) {
+    res.setHeader('Cache-Control', 'no-store');
+    return res.status(auth?.status || 401).json({ ok: false, error: auth?.error || 'Authentication required' });
+  }
   const word = cleanWord(req.query?.word);
   if (!word) return res.status(400).json({ ok: false, error: 'Send one plain word.' });
-  if (isRateLimited(`dict:${getRequestIp(req)}`, 60, 60_000)) {
+  if (isRateLimited(`dict:${auth.uid}`, 60, 60_000)) {
     return res.status(429).json({ ok: false, error: 'Too many lookups. Try again in a minute.' });
   }
   if (isBlockedWord(word)) return res.status(404).json({ ok: false, error: 'No definition for that word.' });
-  const out = await defineWord(word);
+  const defineFn = typeof opts.defineWordImpl === 'function' ? opts.defineWordImpl : defineWord;
+  const out = await defineFn(word);
   if (out.status !== 200) {
     return res.status(out.status).json({ ok: false, error: out.status === 404 ? 'No definition found.' : 'The dictionary is resting.' });
   }
-  res.setHeader('Cache-Control', 'public, max-age=86400');
+  res.setHeader('Cache-Control', 'private, max-age=86400');
   return res.json({ ok: true, ...out.entry });
 }
 
