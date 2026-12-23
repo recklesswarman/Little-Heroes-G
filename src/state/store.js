@@ -9,6 +9,7 @@ import {
 } from '../routing/routeManifest.js';
 import { safeConfetti } from '../utils/safeConfetti.js';
 import { getScrollBehavior } from '../utils/reducedMotion.js';
+import { announceStatus } from '../utils/liveAnnouncer.js';
 const confetti = safeConfetti;
 import {
   walletFacade as walletService,
@@ -10990,7 +10991,8 @@ class Store {
     const opts = typeof options === 'string' ? { message: options } : (options || {});
     const allowedTones = new Set(['info', 'warning', 'error', 'success']);
     const tone = allowedTones.has(opts.tone) ? opts.tone : 'info';
-    this.state.feedbackNotice = {
+    const originView = this.state.activeView || 'dashboard';
+    const notice = {
       title: opts.title || 'Notice',
       message: opts.message || '',
       tone,
@@ -11000,8 +11002,19 @@ class Store {
       buttonLabel: opts.buttonLabel || 'OK, Got It',
       actionLabel: typeof opts.actionLabel === 'string' && opts.actionLabel.trim() ? opts.actionLabel.trim() : null,
       onAction: typeof opts.onAction === 'function' ? opts.onAction : null,
-      originView: this.state.activeView || 'dashboard'
+      originView
     };
+    this.state.feedbackNotice = notice;
+    if (originView === 'parent_portal' || originView === 'parent_studio') {
+      const parts = [notice.title, notice.message, notice.pill]
+        .map((part) => String(part ?? '').trim())
+        .filter(Boolean);
+      const announcement = parts
+        .map((part, idx) => (idx < parts.length - 1 && !/[.!?]$/.test(part) ? `${part}.` : part))
+        .join(' ');
+      const politeness = (tone === 'warning' || tone === 'error') ? 'assertive' : 'polite';
+      announceStatus(announcement, { politeness });
+    }
     this.notify();
   }
 
