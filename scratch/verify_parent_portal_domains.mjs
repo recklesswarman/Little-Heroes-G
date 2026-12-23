@@ -88,15 +88,28 @@ await test('Bedtime Curfew Lock and Rex Bedtime Hour are co-located in one Bedti
   assert.ok(cardSlice.includes('data-companion-bedtime="20"'), 'Rex Bedtime Hour buttons inside Bedtime Schedule card');
 });
 
-await test('Rewards & Shop merges Real-Life Rewards, Shop Pricing Editor, and Open 3D Studio launch card', () => {
-  for (const tab of ['rewards', 'pricing']) {
-    setActiveAdminTab(tab);
-    const html = renderParentPortalView();
-    assert.ok(html.includes('id="new-reward-title"'), `${tab} renders Real-Life Rewards editor`);
-    assert.ok(html.includes('id="admin-save-pricing-btn"'), `${tab} renders Shop Pricing Editor`);
-    assert.ok(html.includes('id="rewards-studio-launch-card"'), `${tab} renders 3D Studio launch card`);
-    assert.ok(html.includes('id="admin-open-studio-card-btn"'), `${tab} renders Open 3D Studio CTA`);
-  }
+await test('Rewards & Shop splits into Real-Life Rewards and Digital Shop & Themes sub-tabs with auto-save', () => {
+  setActiveAdminTab('rewards');
+  const rewardsHtml = renderParentPortalView();
+  assert.ok(rewardsHtml.includes('id="admin-subtab-bar"'), 'rewards renders sub-tab bar');
+  assert.ok(
+    rewardsHtml.includes('data-admin-subtab="rewards"') && rewardsHtml.includes('data-admin-subtab="pricing"'),
+    'rewards sub-tab bar includes Real-Life Rewards and Digital Shop & Themes'
+  );
+  assert.ok(rewardsHtml.includes('id="new-reward-title"'), 'rewards renders Real-Life Rewards editor');
+  assert.ok(rewardsHtml.includes('id="rewards-studio-launch-card"'), 'rewards renders 3D Studio launch card');
+  assert.ok(rewardsHtml.includes('id="admin-open-studio-card-btn"'), 'rewards renders Open 3D Studio CTA');
+  assert.ok(!rewardsHtml.includes('id="admin-save-pricing-btn"'), 'bulk Save All Pricing button is removed');
+  assert.ok(!rewardsHtml.includes('id="admin-digital-shop-section"'), 'rewards sub-tab does not stack Digital Shop & Themes');
+
+  setActiveAdminTab('pricing');
+  const pricingHtml = renderParentPortalView();
+  assert.ok(pricingHtml.includes('id="admin-subtab-bar"'), 'pricing renders sub-tab bar');
+  assert.ok(pricingHtml.includes('id="admin-digital-shop-section"'), 'pricing renders Digital Shop & Themes panel');
+  assert.ok(pricingHtml.includes('id="pricing-catalog-search"'), 'pricing renders catalog search input');
+  assert.ok(pricingHtml.includes('id="pricing-category-filters"'), 'pricing renders category filter pills');
+  assert.ok(!pricingHtml.includes('id="new-reward-title"'), 'pricing sub-tab does not stack Real-Life Rewards form');
+  assert.ok(!pricingHtml.includes('id="admin-save-pricing-btn"'), 'pricing sub-tab does not render bulk Save All Pricing button');
 });
 
 await test('unified blocked topics appear only in Story Controls while Rex Companion links to Story Controls', () => {

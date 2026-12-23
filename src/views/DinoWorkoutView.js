@@ -1290,7 +1290,12 @@ export function abandonDinoWorkoutIfRunning() {
   }
 }
 
-export const subscribedSlices = Object.freeze(['dino_workout', 'workouts']);
+export const subscribedSlices = Object.freeze([
+  'dino_workout',
+  'workouts',
+  'pets',
+  'parentSettings'
+]);
 
 export function mount(root, { setMainContent } = {}) {
   if (typeof setMainContent === 'function') {

@@ -30,6 +30,7 @@ const swService = await import('../server/storyweaverService.js');
 const { store } = await import('../src/state/store.js');
 const {
   renderStoryLibraryView,
+  attachStoryLibraryListeners,
   loadMoreStoryWeaverBooks,
   __resetStoryLibraryStateForTests
 } = await import('../src/views/StoryLibraryView.js');
@@ -275,5 +276,127 @@ await test('/api/storyweaver/books?level=1&page=1&audioOnly=1 filters to hasAudi
   assert.equal(body.books.length, 2, 'cached full list is not mutated by audioOnly filtering');
 });
 
+await test('promoted adaptive Level 2 hero responds on first tap for Level 1 and Read-along without snapping back', () => {
+  __resetStoryLibraryStateForTests();
+  const hero = store.addHero({ name: 'Sky', gameDifficulty: 'easy', interests: ['Dinosaurs', 'Space'] });
+  store.switchHero(hero.id);
+  store.recordDomainTierShift(hero.id, 'reading', 'medium');
+
+  const initialPrefs = store.getPictureBookLibrary(hero.id);
+  assert.equal(initialPrefs.preferredLevel, '2', 'store resolves adaptive Level 2');
+  assert.equal(initialPrefs.readAlongOnly, false, 'adaptive Level 2 disables Read-along by default');
+
+  // First tap on Read-along turns it ON without snapping preferredLevel back to static Level 1
+  let html = renderStoryLibraryView();
+  document.body.setMockHtml(html);
+  attachStoryLibraryListeners();
+  document.getElementById('story-library-read-along-btn')?.click();
+
+  const afterReadAlong = store.getPictureBookLibrary(hero.id);
+  assert.equal(afterReadAlong.readAlongOnly, true, 'first tap on Read-along enables audio filter');
+  assert.equal(afterReadAlong.preferredLevel, '2', 'toggling Read-along keeps adaptive Level 2');
+
+  // Reset back to adaptive defaults, then tap Level 1 · Just starting on the first tap
+  store.resetPictureBookLibraryPrefs(hero.id);
+  html = renderStoryLibraryView();
+  document.body.setMockHtml(html);
+  attachStoryLibraryListeners();
+  const level1Btn = Array.from(document.querySelectorAll('.story-library-level-btn'))
+    .find((btn) => btn.getAttribute('data-level') === '1');
+  assert.ok(level1Btn, 'Level 1 chip exists');
+  level1Btn.click();
+
+  const afterLevel1 = store.getPictureBookLibrary(hero.id);
+  assert.equal(afterLevel1.preferredLevel, '1', 'first tap on Level 1 switches preferredLevel to 1');
+  const level1Html = renderStoryLibraryView();
+  assert.ok(level1Html.includes('data-level="1" aria-pressed="true"'), 'Level 1 chip renders active after first tap');
+  assert.ok(level1Html.includes('16411-too-big-too-small'), 'Level 1 books render after first tap');
+});
+
+await test('bookmarking and opening books preserve adaptive Level 2 and future tier promotions', () => {
+  __resetStoryLibraryStateForTests();
+  const hero = store.addHero({ name: 'Maya', gameDifficulty: 'easy' });
+  store.switchHero(hero.id);
+  store.recordDomainTierShift(hero.id, 'reading', 'medium');
+
+  store.toggleSavedPictureBook('10118-ammachi-s-amazing-machines', hero.id);
+  store.recordPictureBookOpen({
+    slug: '10118-ammachi-s-amazing-machines',
+    title: "Ammachi's Amazing Machines",
+    level: 2,
+    cover: '',
+    hasAudio: true
+  }, hero.id);
+
+  const afterShelfWrites = store.getPictureBookLibrary(hero.id);
+  assert.equal(afterShelfWrites.preferredLevel, '2', 'shelf writes keep hero on adaptive Level 2');
+  assert.equal(afterShelfWrites.readAlongOnly, false, 'shelf writes do not lock in static readAlongOnly=true');
+  assert.deepEqual(afterShelfWrites.savedSlugs, ['10118-ammachi-s-amazing-machines']);
+  assert.equal(afterShelfWrites.recentlyOpened[0].slug, '10118-ammachi-s-amazing-machines');
+
+  // Future adaptive promotion to Level 3 still takes effect
+  store.recordDomainTierShift(hero.id, 'reading', 'hard');
+  const afterPromotion = store.getPictureBookLibrary(hero.id);
+  assert.equal(afterPromotion.preferredLevel, '3', 'future adaptive promotion to Level 3 is preserved');
+});
+
+await test('empty-state Reset filters restores adaptive defaults, clears interest filter, keeps shelf items, and uses 44px controls', () => {
+  __resetStoryLibraryStateForTests();
+  const hero = store.addHero({ name: 'Zoe', gameDifficulty: 'easy', interests: ['Soccer'] });
+  store.switchHero(hero.id);
+  store.recordDomainTierShift(hero.id, 'reading', 'medium');
+  store.toggleSavedPictureBook('10118-ammachi-s-amazing-machines', hero.id);
+  store.recordPictureBookOpen({
+    slug: '10118-ammachi-s-amazing-machines',
+    title: "Ammachi's Amazing Machines",
+    level: 2,
+    cover: '',
+    hasAudio: true
+  }, hero.id);
+
+  // Verify 44px classes on populated view
+  const populatedHtml = renderStoryLibraryView();
+  assert.ok(populatedHtml.includes('id="story-library-back-btn"') && populatedHtml.includes('min-h-[44px]'), 'Back button uses min-h-[44px] (44px)');
+  assert.ok(populatedHtml.includes('story-library-bookmark-btn') && populatedHtml.includes('w-11 h-11'), 'Bookmark buttons use w-11 h-11 (44px)');
+  assert.ok(populatedHtml.includes('story-library-level-btn') && populatedHtml.includes('min-h-[44px]'), 'Level chips use min-h-[44px]');
+  assert.ok(populatedHtml.includes('id="story-library-read-along-btn"') && populatedHtml.includes('min-h-[44px]'), 'Read-along chip uses min-h-[44px]');
+  assert.ok(populatedHtml.includes('id="story-library-interest-btn"') && populatedHtml.includes('min-h-[44px]'), 'Interest chip uses min-h-[44px]');
+
+  // Combine Level 3 + Read-along + interestFilterOnly to produce zero matching books
+  store.setPictureBookLibraryPrefs(hero.id, { preferredLevel: '3', readAlongOnly: true });
+  document.body.setMockHtml(renderStoryLibraryView());
+  attachStoryLibraryListeners();
+  document.getElementById('story-library-interest-btn')?.click();
+
+  const emptyHtml = renderStoryLibraryView();
+  assert.ok(emptyHtml.includes('id="story-library-empty-state"'), 'renders empty state when filters match zero books');
+  assert.ok(emptyHtml.includes('id="story-library-reset-filters-btn"') && emptyHtml.includes('Reset filters') && emptyHtml.includes('min-h-[44px]'), 'renders 44px Reset filters button');
+
+  // Click Reset filters
+  document.body.setMockHtml(emptyHtml);
+  attachStoryLibraryListeners();
+  document.getElementById('story-library-reset-filters-btn')?.click();
+
+  const resetPrefs = store.getPictureBookLibrary(hero.id);
+  assert.equal(resetPrefs.preferredLevel, '2', 'Reset filters restores adaptive Level 2');
+  assert.equal(resetPrefs.readAlongOnly, false, 'Reset filters restores adaptive readAlongOnly=false');
+  assert.deepEqual(resetPrefs.savedSlugs, ['10118-ammachi-s-amazing-machines'], 'Reset filters keeps savedSlugs intact');
+  assert.equal(resetPrefs.recentlyOpened[0].slug, '10118-ammachi-s-amazing-machines', 'Reset filters keeps recentlyOpened intact');
+
+  const recoveredHtml = renderStoryLibraryView();
+  assert.ok(!recoveredHtml.includes('id="story-library-empty-state"'), 'book grid repopulates after Reset filters');
+  assert.ok(recoveredHtml.includes('id="story-library-interest-btn"') && recoveredHtml.includes('aria-pressed="false"'), 'interestFilterOnly is cleared');
+});
+
 console.log(`\nTEST RESULTS: ${passed} PASSED, ${failed} FAILED`);
 if (failed > 0) process.exit(1);
+
+// Cloud merge must not synthesize level/read-along defaults (that would pin the adaptive tier).
+{
+  const { mergePictureBookLibrary } = await import('../shared/storyweaver/library.js');
+  const untouched = mergePictureBookLibrary({ savedSlugs: [] }, { savedSlugs: [] }, { gameDifficulty: 'easy' });
+  if ('preferredLevel' in untouched || 'readAlongOnly' in untouched) throw new Error('merge synthesized book preferences');
+  const kept = mergePictureBookLibrary({ preferredLevel: '3', readAlongOnly: false }, { savedSlugs: [] });
+  if (kept.preferredLevel !== '3' || kept.readAlongOnly !== false) throw new Error('merge dropped a local manual choice');
+  console.log('PASS: picture book merge keeps unset preferences unset');
+}
