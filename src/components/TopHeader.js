@@ -6,9 +6,13 @@ import { walletFacade as walletService } from '../services/ledgerFacade.js';
 import { CURRENCIES } from '../../shared/ledger/currencies.js';
 import { isGuestPreviewSession } from './previewableViews.js';
 import { renderDockedCompanion } from './liveRexShell.js';
-import { osPrefersReducedMotion, prefersReducedMotion, getCalmMotionPreference, toggleCalmMotion } from '../utils/reducedMotion.js';
+import {
+  getHeaderUtilityToggleState,
+  renderHeaderUtilityToggles,
+  attachHeaderUtilityToggleListeners
+} from './headerUtilityControls.js';
 import { renderIcon } from '../utils/icon.js';
-import { renderToggleButton, renderDecorativeIcon } from '../utils/ariaControls.js';
+import { renderDecorativeIcon } from '../utils/ariaControls.js';
 import {
   renderAsyncControlAttrs,
   isControlBusy,
@@ -183,15 +187,7 @@ export function renderNarrowCompanionStrip(state, isFirstQuest, { narrow = isNar
 }
 
 function getHeaderUtilityState() {
-  const isMuted = Sound.isMuted();
-  // Calm Motion is a per-device setting (src/utils/reducedMotion.js): OS default, toggle overrides.
-  const isCalmMotion = prefersReducedMotion();
-  const calmMotionFollowsOs = getCalmMotionPreference() === 'system' && osPrefersReducedMotion();
-  const motionTitle = calmMotionFollowsOs
-    ? 'Calm Motion is on (from this device\'s reduce-motion setting). Tap to turn animations back on'
-    : isCalmMotion
-      ? 'Calm Motion is on for this device. Tap to turn animations back on'
-      : 'Calm Motion: tap to pause moving decorations on this device';
+  const utilityToggleState = getHeaderUtilityToggleState();
   const shellStatus = getShellSyncStatus();
 
   if (!shellStatus && syncStatusPopoverOpen) {
@@ -199,7 +195,7 @@ function getHeaderUtilityState() {
     syncRetryNotice = '';
   }
 
-  return { isMuted, isCalmMotion, motionTitle, shellStatus };
+  return { ...utilityToggleState, shellStatus };
 }
 
 function renderSyncStatusControls(shellStatus, { pillMinHeightClass = 'min-h-[36px]' } = {}) {
@@ -295,7 +291,8 @@ export function renderParentTopHeader() {
   const titleText = isStudioActive ? 'Reward Studio' : 'Parent Admin Portal';
   const badgeIcon = isStudioActive ? 'auto_awesome' : 'shield_person';
 
-  const { isMuted, isCalmMotion, motionTitle, shellStatus } = getHeaderUtilityState();
+  const utilityState = getHeaderUtilityState();
+  const { shellStatus } = utilityState;
   const { statusPillHtml, statusPopoverHtml } = renderSyncStatusControls(shellStatus, {
     pillMinHeightClass: 'min-h-[44px]'
   });
@@ -346,23 +343,7 @@ export function renderParentTopHeader() {
         <!-- Right: Sync Status, Calm Motion, Sound, and Lock & Exit to Kids -->
         <div class="flex items-center gap-2 flex-wrap shrink-0">
           ${statusPillHtml}
-          ${renderToggleButton({
-            id: 'header-motion-btn',
-            pressed: isCalmMotion,
-            title: motionTitle,
-            ariaLabel: 'Calm Motion',
-            className: `bg-surface-container text-on-surface-variant rounded-full w-11 h-11 min-w-[44px] min-h-[44px] border ${isCalmMotion ? 'border-primary/60' : 'border-surface-container-highest'} hover:bg-surface-bright active:scale-95 flex items-center justify-center transition-all shrink-0 cursor-pointer`,
-            content: renderIcon(isCalmMotion ? 'motion_photos_off' : 'animation', { className: `text-lg ${isCalmMotion ? 'text-primary' : 'text-tertiary'}`, filled: true })
-          })}
-          ${renderToggleButton({
-            id: 'header-sound-btn',
-            role: 'switch',
-            checked: !isMuted,
-            title: 'Toggle Sound FX',
-            ariaLabel: 'Toggle Sound',
-            className: 'bg-surface-container text-on-surface-variant rounded-full w-11 h-11 min-w-[44px] min-h-[44px] border border-surface-container-highest hover:bg-surface-bright active:scale-95 flex items-center justify-center transition-all shrink-0 cursor-pointer',
-            content: renderIcon(isMuted ? 'volume_off' : 'volume_up', { className: `text-lg ${isMuted ? 'text-error' : 'text-primary'}`, filled: true })
-          })}
+          ${renderHeaderUtilityToggles({ variant: 'parent', state: utilityState })}
           <button
             id="parent-mode-lock-exit-btn"
             type="button"
@@ -383,7 +364,8 @@ export function renderTopHeader({ viewportWidth } = {}) {
   const narrow = isNarrowCompanionViewport(viewportWidth);
   const state = store.getState();
   const hero = state.selectedHero;
-  const { isMuted, isCalmMotion, motionTitle, shellStatus } = getHeaderUtilityState();
+  const utilityState = getHeaderUtilityState();
+  const { shellStatus } = utilityState;
   const avatarUrl = safeImageUrl(hero.avatar, KID_AVATARS[0].url);
   const isFirstQuest = typeof store.isOnboardingFirstQuest === 'function' ? store.isOnboardingFirstQuest() : false;
   const pointsDisplay = getGoldPointsDisplay(hero);
@@ -473,28 +455,8 @@ export function renderTopHeader({ viewportWidth } = {}) {
           </div>
         </div>
 
-        <!-- Calm Motion toggle (per device). Static name + aria-pressed carries the state. -->
-        ${renderToggleButton({
-          id: 'header-motion-btn',
-          pressed: isCalmMotion,
-          title: motionTitle,
-          ariaLabel: 'Calm Motion',
-          className: `bg-surface-container text-on-surface-variant rounded-xl w-10 h-10 sm:w-11 sm:h-11 min-w-[40px] sm:min-w-[44px] min-h-[40px] sm:min-h-[44px] chunky-btn-sm ${isCalmMotion ? 'border-primary/60' : 'border-surface-container-low'} hover:bg-surface-bright active:scale-95 flex items-center justify-center transition-all shrink-0`,
-          content: renderIcon(isCalmMotion ? 'motion_photos_off' : 'animation', { className: `text-base sm:text-lg md:text-xl ${isCalmMotion ? 'text-primary' : 'text-tertiary'}`, filled: true })
-        })}
-
-        <!-- Sound Toggle Button -->
-        ${renderToggleButton({
-          id: 'header-sound-btn',
-          role: 'switch',
-          checked: !isMuted,
-          title: 'Toggle Sound FX',
-          ariaLabel: 'Toggle Sound',
-          className: 'bg-surface-container text-on-surface-variant rounded-xl w-11 h-11 min-w-[44px] min-h-[44px] chunky-btn-sm border-surface-container-low hover:bg-surface-bright active:scale-95 flex items-center justify-center transition-all shrink-0',
-          content: `
-          ${renderIcon(isMuted ? 'volume_off' : 'volume_up', { className: `text-[18px] sm:text-[20px] ${isMuted ? 'text-error' : 'text-primary'}`, filled: true })}
-        `
-        })}
+        <!-- Calm Motion (per device) & Sound Toggle Buttons -->
+        ${renderHeaderUtilityToggles({ variant: 'kid', state: utilityState })}
 
         <!-- Parent Gate Lock Button: icon-only gear. Its keyboard focus ring (3px outline) comes from
              the shared .chunky-btn-sm:focus-visible rule in src/styles/index.css. -->
@@ -602,26 +564,7 @@ function attachSharedHeaderUtilityListeners() {
     document.getElementById('header-sync-status-pill')?.focus?.();
   }
 
-  const motionBtn = document.getElementById('header-motion-btn');
-  if (motionBtn) {
-    motionBtn.addEventListener('click', () => {
-      toggleCalmMotion();
-      Sound.click();
-      store.notify(['header', 'reducedMotion']);
-      // The header re-renders on the next frame; keep keyboard focus on the (new) toggle.
-      if (typeof requestAnimationFrame === 'function') {
-        requestAnimationFrame(() => document.getElementById('header-motion-btn')?.focus?.());
-      }
-    });
-  }
-  const soundBtn = document.getElementById('header-sound-btn');
-  if (soundBtn) {
-    soundBtn.addEventListener('click', () => {
-      Sound.toggleMute();
-      Sound.click();
-      store.saveState();
-    });
-  }
+  attachHeaderUtilityToggleListeners();
 }
 
 export function attachParentTopHeaderListeners() {
