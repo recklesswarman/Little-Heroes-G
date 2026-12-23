@@ -38,8 +38,7 @@ import {
   readingLevelToDifficulty,
   readingLevelToAgeBand,
   ageBandToReadingLevel,
-  readingLevelToBookLevel,
-  ageBandToDifficulty
+  readingLevelToBookLevel
 } from '../../shared/heroPersonalization.js';
 import {
   getPetsDatabase,
@@ -235,6 +234,9 @@ function _hasNonDefaultHeroProgress(progress) {
     norm.tiers.math ||
     norm.tiers.reading ||
     norm.tiers.general ||
+    norm.tierStamps.math > 0 ||
+    norm.tierStamps.reading > 0 ||
+    norm.tierStamps.general > 0 ||
     norm.tiersResetAt > 0 ||
     norm.autoAdaptiveUpdatedAt > 0 ||
     norm.autoAdaptive === false ||
@@ -263,11 +265,16 @@ export function mergeHeroGameProgress(localRaw, remoteRaw) {
     const lStamp = local.tierStamps[domain];
     const rStamp = remote.tierStamps[domain];
 
-    const lInvalidated = lTier !== null && mergedResetAt > 0 && (
-      lStamp > 0 ? lStamp <= mergedResetAt : remote.tiersResetAt > local.tiersResetAt
+    // A null tier with a non-zero tierStamp is a domain-scoped reset tombstone.
+    const lDomainResetAt = Math.max(local.tiersResetAt, lTier === null ? lStamp : 0);
+    const rDomainResetAt = Math.max(remote.tiersResetAt, rTier === null ? rStamp : 0);
+    const domainMergedResetAt = Math.max(lDomainResetAt, rDomainResetAt);
+
+    const lInvalidated = lTier !== null && domainMergedResetAt > 0 && (
+      lStamp > 0 ? lStamp <= domainMergedResetAt : rDomainResetAt > lDomainResetAt
     );
-    const rInvalidated = rTier !== null && mergedResetAt > 0 && (
-      rStamp > 0 ? rStamp <= mergedResetAt : local.tiersResetAt > remote.tiersResetAt
+    const rInvalidated = rTier !== null && domainMergedResetAt > 0 && (
+      rStamp > 0 ? rStamp <= domainMergedResetAt : lDomainResetAt > rDomainResetAt
     );
 
     const effLTier = lInvalidated ? null : lTier;
@@ -277,8 +284,10 @@ export function mergeHeroGameProgress(localRaw, remoteRaw) {
 
     if (effLTier === null && effRTier === null) {
       mergedTiers[domain] = null;
-      mergedTierStamps[domain] = 0;
-      if (rTier !== null) localRetainedNewer = true;
+      mergedTierStamps[domain] = domainMergedResetAt > mergedResetAt ? domainMergedResetAt : 0;
+      if (rTier !== null || (lDomainResetAt > rDomainResetAt && lDomainResetAt > mergedResetAt)) {
+        localRetainedNewer = true;
+      }
     } else if (effLTier !== null && effRTier === null) {
       mergedTiers[domain] = effLTier;
       mergedTierStamps[domain] = effLStamp;
@@ -9815,16 +9824,28 @@ class Store {
     return this.getHeroGameProgress(heroId).autoAdaptive !== false;
   }
 
-  _clearHeroAdaptiveTiers(heroId, now = Date.now()) {
+  _clearHeroAdaptiveTiers(heroId, now = Date.now(), domains = _VALID_ADAPTIVE_DOMAINS) {
     if (!heroId) return null;
     if (!this.state.gameProgress || typeof this.state.gameProgress !== 'object') {
       this.state.gameProgress = {};
     }
     const ts = _normalizeTimestamp(now) || Date.now();
     const current = normalizeHeroProgress(this.state.gameProgress[heroId]);
-    current.tiers = { math: null, reading: null, general: null };
-    current.tierStamps = { math: 0, reading: 0, general: 0 };
-    current.tiersResetAt = Math.max(current.tiersResetAt || 0, ts);
+    const targetDomains = Array.isArray(domains)
+      ? [...new Set(domains.map((d) => _normalizeAdaptiveDomain(d)).filter((d) => _VALID_ADAPTIVE_DOMAINS.includes(d)))]
+      : _VALID_ADAPTIVE_DOMAINS;
+    if (targetDomains.length === 0) return current;
+    const clearingAll = _VALID_ADAPTIVE_DOMAINS.every((d) => targetDomains.includes(d));
+    if (clearingAll) {
+      current.tiers = { math: null, reading: null, general: null };
+      current.tierStamps = { math: 0, reading: 0, general: 0 };
+      current.tiersResetAt = Math.max(current.tiersResetAt || 0, ts);
+    } else {
+      for (const domainKey of targetDomains) {
+        current.tiers[domainKey] = null;
+        current.tierStamps[domainKey] = Math.max(current.tierStamps[domainKey] || 0, ts);
+      }
+    }
     this.state.gameProgress[heroId] = current;
     return current;
   }
@@ -9900,9 +9921,14 @@ class Store {
       || this.state.selectedHero
       || {};
     const resolved = resolveHeroPersonalization(hero, this.state.parentSettings);
-    const staticDiff = _normalizeAdaptiveTier(resolved?.gameDifficulty) || 'medium';
-    if (!this.isHeroAutoAdaptive(hid)) return staticDiff;
     const domainKey = _normalizeAdaptiveDomain(domain);
+    const readingBaseline = resolved?.readingLevel
+      ? _normalizeAdaptiveTier(readingLevelToDifficulty(resolved.readingLevel))
+      : null;
+    const staticDiff = domainKey === 'reading'
+      ? (readingBaseline || _normalizeAdaptiveTier(resolved?.gameDifficulty) || 'medium')
+      : (_normalizeAdaptiveTier(resolved?.gameDifficulty) || 'medium');
+    if (!this.isHeroAutoAdaptive(hid)) return staticDiff;
     const progress = this.getHeroGameProgress(hid);
     const adaptiveTier = _normalizeAdaptiveTier(progress.tiers?.[domainKey]);
     if (!adaptiveTier) return staticDiff;
@@ -15984,24 +16010,24 @@ class Store {
     if (inArray && inArray === target && sel && sel.id === heroId) sel.storyProfile = { ...next };
 
     // When a parent explicitly sets ageBand in Story Controls, mark manual override and
-    // synchronize readingLevel, gameDifficulty, and default pictureBookLibrary tier.
+    // synchronize reading fields (readingLevel and pictureBookLibrary) without overwriting
+    // custom gameDifficulty, and clear stale adaptive reading promotions.
     if (patch && typeof patch === 'object' && typeof patch.ageBand === 'string' && ['3-4', '5-6', '7-8'].includes(patch.ageBand)) {
       const syncedReading = ageBandToReadingLevel(next.ageBand);
-      const syncedDiff = ageBandToDifficulty(next.ageBand);
       const nextBookLevel = readingLevelToBookLevel(syncedReading);
-      const applyTierSync = (h) => {
+      const applyReadingSync = (h) => {
         if (!h) return;
         h.storyAgeBandOverride = true;
         h.readingLevel = syncedReading;
-        h.gameDifficulty = syncedDiff;
         h.pictureBookLibrary = normalizePictureBookLibrary(
           { ...(h.pictureBookLibrary || {}), preferredLevel: String(nextBookLevel), readAlongOnly: nextBookLevel === 1 },
           h
         );
       };
-      applyTierSync(target);
-      if (inArray && inArray !== target) applyTierSync(inArray);
-      if (sel && sel.id === heroId && sel !== target) applyTierSync(sel);
+      applyReadingSync(target);
+      if (inArray && inArray !== target) applyReadingSync(inArray);
+      if (sel && sel.id === heroId && sel !== target) applyReadingSync(sel);
+      this._clearHeroAdaptiveTiers(heroId, Date.now(), ['reading']);
     }
 
     this.saveState();
