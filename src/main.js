@@ -60,6 +60,7 @@ import {
   registerModalDismissHandler,
   setFallbackEscapeHandler
 } from './utils/modalDialogA11y.js';
+import { announceStatus, cancelPendingAnnouncement } from './utils/liveAnnouncer.js';
 import { escapeHtml } from './utils/escapeHtml.js';
 import { prefersReducedMotion, applyCalmMotionClass, watchOsReducedMotion } from './utils/reducedMotion.js';
 
@@ -148,6 +149,32 @@ function requestView(key) {
 }
 
 let activeFallbackModalKey = null;
+let activeFallbackModalStatus = null;
+let lastAnnouncedFallbackLoadingMessage = null;
+
+function syncModalFallbackAnnouncement(modalFallback) {
+  const prevKey = activeFallbackModalKey;
+  const prevStatus = activeFallbackModalStatus;
+  const nextKey = modalFallback ? modalFallback.key : null;
+  const nextStatus = modalFallback ? modalFallback.status : null;
+
+  activeFallbackModalKey = nextKey;
+  activeFallbackModalStatus = nextStatus;
+
+  if (nextStatus === 'loading') {
+    if (prevStatus !== 'loading' || prevKey !== nextKey) {
+      const message = `Opening ${modalFallback.label}…`;
+      lastAnnouncedFallbackLoadingMessage = message;
+      announceStatus(message, { politeness: 'polite' });
+    }
+    return;
+  }
+
+  if (prevStatus === 'loading' && lastAnnouncedFallbackLoadingMessage) {
+    cancelPendingAnnouncement({ politeness: 'polite', message: lastAnnouncedFallbackLoadingMessage });
+    lastAnnouncedFallbackLoadingMessage = null;
+  }
+}
 
 function resetStoreStateForDismissedModal(key) {
   switch (key) {
@@ -185,7 +212,12 @@ function closeModalFallback(key) {
   const targetKey = key || activeFallbackModalKey;
   if (!targetKey) return false;
   dismissModalFallback(targetKey);
+  if (activeFallbackModalStatus === 'loading' && lastAnnouncedFallbackLoadingMessage) {
+    cancelPendingAnnouncement({ politeness: 'polite', message: lastAnnouncedFallbackLoadingMessage });
+    lastAnnouncedFallbackLoadingMessage = null;
+  }
   activeFallbackModalKey = null;
+  activeFallbackModalStatus = null;
   resetStoreStateForDismissedModal(targetKey);
   renderApp();
   return true;
@@ -889,7 +921,7 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false, cha
     const giftCrateModalHtml = giftCrateMod ? giftCrateMod.renderGiftCrateModal() : '';
     const previewSignUpSheetHtml = previewOverlayMod ? previewOverlayMod.renderPreviewSignUpSheet() : '';
     const modalFallback = getActiveModalFallback(neededStateModals);
-    activeFallbackModalKey = modalFallback ? modalFallback.key : null;
+    syncModalFallbackAnnouncement(modalFallback);
     const modalFallbackHtml = renderModalFallbackDialog(modalFallback);
     modalOpenInLastRender =
       feedbackNoticeIsModal ||
