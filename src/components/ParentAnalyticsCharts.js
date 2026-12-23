@@ -71,6 +71,8 @@ function verticalGradient(top, bottom) {
 // Module-level chart instances and observer references
 let routineChartInstance = null;
 let screenTimeChartInstance = null;
+let routineChartEl = null;
+let screenTimeChartEl = null;
 let routineResizeObserver = null;
 let screenTimeResizeObserver = null;
 let windowResizeListener = null;
@@ -121,6 +123,14 @@ function resolveLogLocalDateKey(log) {
     }
   }
   return null;
+}
+
+/** Read-only accessor for active ECharts instances (used by lifecycle checks and tests). */
+export function getAnalyticsChartInstances() {
+  return {
+    routine: routineChartInstance,
+    screenTime: screenTimeChartInstance
+  };
 }
 
 function buildRoutineConsistencyDescription({ dates = [], completionRates = [], streaks = [], milestones = [], is30d = false } = {}) {
@@ -813,6 +823,8 @@ export function disposeAnalyticsCharts() {
     try { screenTimeChartInstance.dispose(); } catch (err) { ignoreExpectedError('screen-time echarts instance already disposed', err); }
     screenTimeChartInstance = null;
   }
+  routineChartEl = null;
+  screenTimeChartEl = null;
 }
 
 /**
@@ -904,6 +916,36 @@ export function initAnalyticsCharts({ selectedKidId = 'all', timeframe = '7d', m
     });
 }
 
+/**
+ * Updates existing ECharts instances in place via setOption() when their DOM containers
+ * are still mounted, avoiding chart disposal and canvas re-initialization. Falls back to
+ * initAnalyticsCharts() if charts are not yet initialized or their containers changed.
+ * Returns true if updated in place, or a Promise when falling back to initAnalyticsCharts().
+ */
+export function updateAnalyticsCharts({ selectedKidId = 'all', timeframe = '7d' } = {}) {
+  if (typeof document === 'undefined') return false;
+  const routineEl = document.getElementById('chart-routine-consistency');
+  const screenTimeEl = document.getElementById('chart-screentime-balance');
+  if (!routineEl || !screenTimeEl) return false;
+
+  const canReuseRoutine =
+    routineChartInstance &&
+    routineChartEl === routineEl &&
+    (typeof routineChartInstance.isDisposed !== 'function' || !routineChartInstance.isDisposed());
+  const canReuseScreenTime =
+    screenTimeChartInstance &&
+    screenTimeChartEl === screenTimeEl &&
+    (typeof screenTimeChartInstance.isDisposed !== 'function' || !screenTimeChartInstance.isDisposed());
+
+  if (canReuseRoutine && canReuseScreenTime) {
+    const metrics = aggregateMetrics(selectedKidId, timeframe);
+    routineChartInstance.setOption(getRoutineConsistencyOption(metrics.routine), { notMerge: true });
+    screenTimeChartInstance.setOption(getScreenTimeBalanceOption(metrics.screenTime), { notMerge: true });
+    return true;
+  }
+  return initAnalyticsCharts({ selectedKidId, timeframe });
+}
+
 function drawAnalyticsCharts(echarts, { selectedKidId, timeframe, metrics = null }) {
 
   if (typeof document === 'undefined') return;
@@ -919,6 +961,8 @@ function drawAnalyticsCharts(echarts, { selectedKidId, timeframe, metrics = null
   }
 
   // Initialize instances
+  routineChartEl = routineEl;
+  screenTimeChartEl = screenTimeEl;
   routineChartInstance = echarts.init(routineEl, null, { renderer: 'canvas' });
   screenTimeChartInstance = echarts.init(screenTimeEl, null, { renderer: 'canvas' });
 
