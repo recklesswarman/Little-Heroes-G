@@ -68,15 +68,56 @@ await test('petFallbacks exposes minimal cold-start Rex metadata and pure level 
   assert.equal(bonus.bonusPercent, 28);
 });
 
-await test('ledgerFacade exposes walletFacade and ledgerClientFacade with local fallback balance reads', async () => {
-  const { walletFacade, isLegacyLedger } = await import('../src/services/ledgerFacade.js');
+await test('ledgerFacade exposes readLegacyBalance, walletFacade, and ledgerClientFacade with local fallback balance reads', async () => {
+  const { readLegacyBalance, walletFacade, isLegacyLedger, attachLedgerBridge } = await import('../src/services/ledgerFacade.js');
+  const { CURRENCIES } = await import('../shared/ledger/currencies.js');
   assert.equal(typeof isLegacyLedger(), 'boolean');
-  const mockHero = { id: 'h1', points: 125, coins: 40, xp: 300, activePetId: '1', petSparkMap: { '1': 12 } };
+  const mockHero = {
+    id: 'h1',
+    points: 125,
+    coins: 40,
+    xp: 300,
+    activePetId: '1',
+    petSparkMap: { '1': 12, '2': 0 },
+    petXpMap: { '1': 55, '2': 90 },
+    sparks: 6,
+    evolutionSparks: 3
+  };
+  assert.equal(readLegacyBalance(mockHero, CURRENCIES.GOLD_POINTS), 125);
+  assert.equal(readLegacyBalance(mockHero, CURRENCIES.HABIT_TOKENS), 40);
+  assert.equal(readLegacyBalance(mockHero, CURRENCIES.HERO_XP), 300);
+  assert.equal(readLegacyBalance(mockHero, CURRENCIES.PET_SPARKS), 12);
+  assert.equal(readLegacyBalance(mockHero, 'EVOLUTION_SPARKS'), 12);
+  assert.equal(readLegacyBalance(mockHero, CURRENCIES.PET_SPARKS, '2'), 0);
+  assert.equal(readLegacyBalance(mockHero, CURRENCIES.PET_SPARKS, '99'), 6);
+  assert.equal(readLegacyBalance({ activePetId: '1', evolutionSparks: 5 }, 'EVOLUTION_SPARKS'), 5);
+  assert.equal(readLegacyBalance(mockHero, CURRENCIES.PET_XP), 55);
+  assert.equal(readLegacyBalance(mockHero, CURRENCIES.PET_XP, '2'), 90);
+  assert.equal(readLegacyBalance(mockHero, CURRENCIES.PET_XP, '99'), 0);
+  assert.equal(readLegacyBalance(mockHero, 'UNKNOWN_CURRENCY'), 0);
+  assert.equal(readLegacyBalance(null, CURRENCIES.GOLD_POINTS), 0);
+
   if (isLegacyLedger()) {
-    assert.equal(walletFacade.balanceOf('h1', 'GOLD_POINTS', null, mockHero), 125);
-    assert.equal(walletFacade.balanceOf('h1', 'HABIT_TOKENS', null, mockHero), 40);
-    assert.equal(walletFacade.formatBalance('h1', 'GOLD_POINTS', null, mockHero), '125');
+    assert.equal(walletFacade.balanceOf('h1', CURRENCIES.GOLD_POINTS, null, mockHero), 125);
+    assert.equal(walletFacade.balanceOf('h1', CURRENCIES.HABIT_TOKENS, null, mockHero), 40);
+    assert.equal(walletFacade.balanceOf('h1', CURRENCIES.HERO_XP, null, mockHero), 300);
+    assert.equal(walletFacade.balanceOf('h1', CURRENCIES.PET_SPARKS, null, mockHero), 12);
+    assert.equal(walletFacade.balanceOf('h1', 'EVOLUTION_SPARKS', null, mockHero), 12);
+    assert.equal(walletFacade.balanceOf('h1', CURRENCIES.PET_XP, null, mockHero), 55);
+    assert.equal(walletFacade.formatBalance('h1', CURRENCIES.GOLD_POINTS, null, mockHero), '125');
+    assert.equal(walletFacade.formatBalance('h1', 'EVOLUTION_SPARKS', null, mockHero), '12');
+    assert.equal(walletFacade.formatBalance('h1', CURRENCIES.PET_XP, '2', mockHero), '90');
   }
+
+  // Verify tryAttachSyncInNode loads walletService.js cleanly when walletService imports readLegacyBalance from ledgerFacade
+  const mockStore = { state: {}, notify() {} };
+  attachLedgerBridge(mockStore);
+  assert.equal(walletFacade.balanceOf('h1', CURRENCIES.GOLD_POINTS, null, mockHero), 125);
+  assert.equal(walletFacade.balanceOf('h1', CURRENCIES.HABIT_TOKENS, null, mockHero), 40);
+  assert.equal(walletFacade.balanceOf('h1', CURRENCIES.HERO_XP, null, mockHero), 300);
+  assert.equal(walletFacade.balanceOf('h1', CURRENCIES.PET_SPARKS, null, mockHero), 12);
+  assert.equal(walletFacade.balanceOf('h1', 'EVOLUTION_SPARKS', null, mockHero), 12);
+  assert.equal(walletFacade.balanceOf('h1', CURRENCIES.PET_XP, null, mockHero), 55);
 });
 
 await test('entry shell files import thin facades instead of eager subsystem modules', () => {
