@@ -23,6 +23,25 @@ function getDb(): Firestore {
   return dbInstance;
 }
 
+function extractCallerIp(rawRequest?: {
+  ip?: string;
+  headers?: Record<string, unknown>;
+  socket?: { remoteAddress?: string };
+}): string | null {
+  if (!rawRequest) return null;
+  if (typeof rawRequest.ip === "string" && rawRequest.ip.trim()) {
+    return rawRequest.ip.trim();
+  }
+  const rawForwarded = rawRequest.headers?.["x-forwarded-for"];
+  const forwarded = Array.isArray(rawForwarded) ? rawForwarded[0] : rawForwarded;
+  if (typeof forwarded === "string" && forwarded.trim()) {
+    const first = forwarded.split(",")[0]?.trim();
+    if (first) return first;
+  }
+  const remote = rawRequest.socket?.remoteAddress;
+  return typeof remote === "string" && remote.trim() ? remote.trim() : null;
+}
+
 export const ledger = onCall(
   {
     region: "us-central1",
@@ -39,8 +58,12 @@ export const ledger = onCall(
           signInProvider: request.auth.token?.firebase?.sign_in_provider ?? null
         }
       : null;
+    const callerIp = extractCallerIp(request.rawRequest);
     return runLedgerCallableWithTrace(request, (traceCtx, cleanData) =>
-      dispatchLedgerAction(getDb(), auth, cleanData, { requestId: traceCtx.requestId })
+      dispatchLedgerAction(getDb(), auth, cleanData, {
+        requestId: traceCtx.requestId,
+        callerIp
+      })
     );
   }
 );

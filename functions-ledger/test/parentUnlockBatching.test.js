@@ -298,11 +298,7 @@ describe("isGoogleParent short-circuit and snapshot helper", () => {
 });
 
 describe("handleJoinHousehold batching", () => {
-  // Invites are off by default; check the read count with them on.
-  before(() => { process.env.LEDGER_REQUIRE_INVITES = "1"; });
-  after(() => { delete process.env.LEDGER_REQUIRE_INVITES; });
-
-  it("reads household, member, and invite docs in 1 transaction wave and preserves not-found precedence", async () => {
+  it("reads household, member, rate-limit, and invite docs in 1 transaction wave and returns uniform permission-denied on missing household", async () => {
     const db = createInstrumentedMockDb();
     await seedHousehold(db);
     const invite = await dispatchLedgerAction(
@@ -332,8 +328,9 @@ describe("handleJoinHousehold batching", () => {
         { action: "joinHousehold", code: "MISSING01", args: { deviceId: "kid_pad" } },
         { nowMs: BASE_NOW }
       ),
-      (err) => err.code === "not-found"
+      (err) => err.code === "permission-denied"
     );
+    assert.equal(db.stats.preTxWaves, 0);
     assert.equal(db.stats.txWaves, 1);
   });
 });
