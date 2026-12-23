@@ -29,14 +29,16 @@ function extractCallerIp(rawRequest?: {
   socket?: { remoteAddress?: string };
 }): string | null {
   if (!rawRequest) return null;
+  // Google's front end appends the real client address to X-Forwarded-For; earlier
+  // entries (and therefore req.ip behind "trust proxy") are whatever the caller sent.
+  const rawForwarded = rawRequest.headers?.["x-forwarded-for"];
+  const forwarded = Array.isArray(rawForwarded) ? rawForwarded.join(",") : rawForwarded;
+  if (typeof forwarded === "string" && forwarded.trim()) {
+    const last = forwarded.split(",").pop()?.trim();
+    if (last) return last;
+  }
   if (typeof rawRequest.ip === "string" && rawRequest.ip.trim()) {
     return rawRequest.ip.trim();
-  }
-  const rawForwarded = rawRequest.headers?.["x-forwarded-for"];
-  const forwarded = Array.isArray(rawForwarded) ? rawForwarded[0] : rawForwarded;
-  if (typeof forwarded === "string" && forwarded.trim()) {
-    const first = forwarded.split(",")[0]?.trim();
-    if (first) return first;
   }
   const remote = rawRequest.socket?.remoteAddress;
   return typeof remote === "string" && remote.trim() ? remote.trim() : null;

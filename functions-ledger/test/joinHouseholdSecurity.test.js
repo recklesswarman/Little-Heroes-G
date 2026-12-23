@@ -1,6 +1,6 @@
 "use strict";
 
-const { describe, it } = require("node:test");
+const { describe, it, beforeEach, afterEach } = require("node:test");
 const assert = require("node:assert/strict");
 const { Timestamp } = require("firebase-admin/firestore");
 
@@ -122,37 +122,49 @@ async function seedHousehold(db) {
   });
 }
 
-describe("joinHousehold invite enforcement and rate limiting", () => {
-  it("enforces invitesRequired() by default and only allows opt-out in emulator mode", () => {
-    const prevAllow = process.env.LEDGER_ALLOW_UNINVITED_JOIN;
-    const prevFsEmu = process.env.FIRESTORE_EMULATOR_HOST;
-    const prevFnEmu = process.env.FUNCTIONS_EMULATOR;
-    try {
-      delete process.env.LEDGER_ALLOW_UNINVITED_JOIN;
-      delete process.env.FIRESTORE_EMULATOR_HOST;
-      delete process.env.FUNCTIONS_EMULATOR;
-      assert.equal(invitesRequired(), true);
+describe("joinHousehold invites and rate limiting", () => {
+  // Invites are off by default; these cases check the invite-required behaviour.
+  beforeEach(() => { process.env.LEDGER_REQUIRE_INVITES = "1"; });
+  afterEach(() => { delete process.env.LEDGER_REQUIRE_INVITES; });
 
-      // Cannot bypass in production when emulator env vars are absent.
-      process.env.LEDGER_ALLOW_UNINVITED_JOIN = "1";
-      assert.equal(invitesRequired(), true);
+  it("leaves invites off by default: a new anonymous device joins with the code alone", async () => {
+    delete process.env.LEDGER_REQUIRE_INVITES;
+    assert.equal(invitesRequired(), false);
+    const db = createMockDb();
+    await seedHousehold(db);
+    const join = (uid, code) => dispatchLedgerAction(
+      db,
+      { uid, signInProvider: "anonymous" },
+      { action: "joinHousehold", code, args: { deviceId: `dev_${uid}` } },
+      { nowMs: NOW }
+    );
+    const res = await join("uid_new_kid", CODE);
+    assert.equal(res.joined, true);
+    assert.equal(res.role, "device");
 
-      // Emulator alone still enforces invites unless explicitly opted out.
-      delete process.env.LEDGER_ALLOW_UNINVITED_JOIN;
-      process.env.FIRESTORE_EMULATOR_HOST = "127.0.0.1:8080";
-      assert.equal(invitesRequired(), true);
-
-      // Emulator + LEDGER_ALLOW_UNINVITED_JOIN=1 disables invites for local dev.
-      process.env.LEDGER_ALLOW_UNINVITED_JOIN = "1";
-      assert.equal(invitesRequired(), false);
-    } finally {
-      if (prevAllow === undefined) delete process.env.LEDGER_ALLOW_UNINVITED_JOIN;
-      else process.env.LEDGER_ALLOW_UNINVITED_JOIN = prevAllow;
-      if (prevFsEmu === undefined) delete process.env.FIRESTORE_EMULATOR_HOST;
-      else process.env.FIRESTORE_EMULATOR_HOST = prevFsEmu;
-      if (prevFnEmu === undefined) delete process.env.FUNCTIONS_EMULATOR;
-      else process.env.FUNCTIONS_EMULATOR = prevFnEmu;
+    for (let i = 1; i < JOIN_UID_MAX_FAILURES; i++) {
+      await assert.rejects(join("uid_typo", "HERO-9999"), (err) => err.code === "not-found");
     }
+    await assert.rejects(join("uid_typo", "HERO-9999"), (err) => err.code === "resource-exhausted");
+    await assert.rejects(join("uid_typo", CODE), (err) => err.code === "resource-exhausted");
+  });
+
+  it("never locks an existing member out, and its re-join does not reset the failure counter", async () => {
+    delete process.env.LEDGER_REQUIRE_INVITES;
+    const db = createMockDb();
+    await seedHousehold(db);
+    const join = (code) => dispatchLedgerAction(
+      db,
+      EXISTING_DEVICE,
+      { action: "joinHousehold", code, args: { deviceId: "dev_existing" } },
+      { nowMs: NOW }
+    );
+    for (let i = 1; i < JOIN_UID_MAX_FAILURES; i++) {
+      await assert.rejects(join("HERO-9999"), (err) => err.code === "not-found");
+    }
+    assert.equal((await join(CODE)).alreadyMember, true);
+    await assert.rejects(join("HERO-9999"), (err) => err.code === "resource-exhausted");
+    assert.equal((await join(CODE)).alreadyMember, true);
   });
 
   it("rejects new anonymous devices without an invite token with uniform permission-denied and writes no member doc", async () => {

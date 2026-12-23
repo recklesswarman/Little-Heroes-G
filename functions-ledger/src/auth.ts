@@ -425,18 +425,11 @@ export async function handleRevokeInviteTokens(
 
 /**
  * Whether a new device needs a parent-issued invite token as well as the household code.
- * Enforced by default in production; can only be disabled for local development when
- * running in the Firebase emulator with LEDGER_ALLOW_UNINVITED_JOIN=1.
- * Revoked devices and removed parents are refused either way.
+ * Off unless the Function is deployed with LEDGER_REQUIRE_INVITES=1. Revoked devices and
+ * removed parents are refused either way.
  */
 export function invitesRequired(): boolean {
-  const isEmulator = Boolean(
-    process.env.FIRESTORE_EMULATOR_HOST || process.env.FUNCTIONS_EMULATOR === "true"
-  );
-  if (isEmulator && process.env.LEDGER_ALLOW_UNINVITED_JOIN === "1") {
-    return false;
-  }
-  return true;
+  return process.env.LEDGER_REQUIRE_INVITES === "1";
 }
 
 function joinUidRateLimitDocId(uid: string): string {
@@ -571,13 +564,9 @@ export async function handleJoinHousehold(
       };
     };
 
-    if (uidLocked) {
-      return { status: "rate_limited" as const, scope: "uid" as const };
-    }
-
     if (!hSnap.exists) {
-      if (ipLocked) {
-        return { status: "rate_limited" as const, scope: "ip" as const };
+      if (uidLocked || ipLocked) {
+        return { status: "rate_limited" as const, scope: uidLocked ? ("uid" as const) : ("ip" as const) };
       }
       return recordFailure("not_found");
     }
@@ -616,10 +605,10 @@ export async function handleJoinHousehold(
     const isVerifiedParent = matchedByUid || matchedByEmail;
     const role = isVerifiedParent ? "parent" : "device";
 
-    // Shared family NATs may hit the per-IP ceiling during abuse; let existing
-    // members and verified parents continue to re-join while blocking new probes.
-    if (ipLocked && !existing.exists && !isVerifiedParent) {
-      return { status: "rate_limited" as const, scope: "ip" as const };
+    // A lockout blocks new joins only: existing members (a kid tablet after a few typos,
+    // a family behind one NAT) and verified parents can always re-join.
+    if ((uidLocked || ipLocked) && !existing.exists && !isVerifiedParent) {
+      return { status: "rate_limited" as const, scope: uidLocked ? ("uid" as const) : ("ip" as const) };
     }
 
     if (matchedByEmail) {
@@ -682,9 +671,6 @@ export async function handleJoinHousehold(
         role,
         lastSeenAt: nowTs
       });
-      if (uidLimitSnap.exists) {
-        tx.delete(uidLimitRef);
-      }
       return { status: "joined" as const, alreadyMember: true, role, effectiveDeviceId, roleChanged };
     }
 
@@ -777,6 +763,11 @@ export async function handleJoinHousehold(
     });
     if (txResult.justLocked) {
       throw markSecurityAudited(new HttpsError("resource-exhausted", JOIN_RATE_LIMITED_MESSAGE));
+    }
+    // With invites off a success already shows the household exists, so a mistyped code
+    // keeps its plain "not found" answer (the app treats that as non-fatal).
+    if (txResult.reason === "not_found" && !requireInvite) {
+      throw markSecurityAudited(new HttpsError("not-found", "Household not found"));
     }
     throw markSecurityAudited(new HttpsError("permission-denied", JOIN_DENIED_MESSAGE));
   }

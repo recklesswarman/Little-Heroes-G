@@ -146,36 +146,26 @@ describe("retired shared household codes", () => {
     assert.equal((await db.doc(`households/${RETIRED}`).get()).exists, false);
   });
 
-  it("requires an invite token by default and only allows uninvited joins in emulator dev mode", async () => {
+  it("lets a new device join with the code alone unless invites are required", async () => {
     const db = await seed();
     const join = (auth, args) => dispatchLedgerAction(db, auth, { action: "joinHousehold", code: "HERO-4321", args }, { nowMs: NOW });
 
-    // Default behavior: new anonymous device without invite token is rejected.
-    await assert.rejects(join(NEW_DEVICE, { deviceId: "dev_new" }), (err) => err.code === "permission-denied");
-    assert.equal((await db.doc("households/HERO-4321/members/uid_new_device").get()).exists, false);
-
-    // Explicit opt-out only applies when running in the local emulator.
-    const prevAllow = process.env.LEDGER_ALLOW_UNINVITED_JOIN;
-    const prevEmu = process.env.FIRESTORE_EMULATOR_HOST;
-    process.env.LEDGER_ALLOW_UNINVITED_JOIN = "1";
-    delete process.env.FIRESTORE_EMULATOR_HOST;
+    process.env.LEDGER_REQUIRE_INVITES = "1";
     try {
       await assert.rejects(join(NEW_DEVICE, { deviceId: "dev_new" }), (err) => err.code === "permission-denied");
-      process.env.FIRESTORE_EMULATOR_HOST = "127.0.0.1:8080";
-      const joined = await join(NEW_DEVICE, { deviceId: "dev_new" });
-      assert.equal(joined.alreadyMember, false);
-      assert.equal(joined.role, "device", "the code alone never makes a parent");
-
-      // A removed device stays out even when emulator uninvited join is enabled.
-      await db.doc("households/HERO-4321").update({ revokedDeviceIds: ["dev_gone"], revokedUids: ["uid_gone"] });
-      await assert.rejects(join({ uid: "uid_other", signInProvider: "anonymous" }, { deviceId: "dev_gone" }), (err) => err.code === "permission-denied");
-      await assert.rejects(join({ uid: "uid_gone", signInProvider: "anonymous" }, { deviceId: "dev_x" }), (err) => err.code === "permission-denied");
+      assert.equal((await db.doc("households/HERO-4321/members/uid_new_device").get()).exists, false);
     } finally {
-      if (prevAllow === undefined) delete process.env.LEDGER_ALLOW_UNINVITED_JOIN;
-      else process.env.LEDGER_ALLOW_UNINVITED_JOIN = prevAllow;
-      if (prevEmu === undefined) delete process.env.FIRESTORE_EMULATOR_HOST;
-      else process.env.FIRESTORE_EMULATOR_HOST = prevEmu;
+      delete process.env.LEDGER_REQUIRE_INVITES;
     }
+
+    const joined = await join(NEW_DEVICE, { deviceId: "dev_new" });
+    assert.equal(joined.alreadyMember, false);
+    assert.equal(joined.role, "device", "the code alone never makes a parent");
+
+    // A removed device stays out with invites off too.
+    await db.doc("households/HERO-4321").update({ revokedDeviceIds: ["dev_gone"], revokedUids: ["uid_gone"] });
+    await assert.rejects(join({ uid: "uid_other", signInProvider: "anonymous" }, { deviceId: "dev_gone" }), (err) => err.code === "permission-denied");
+    await assert.rejects(join({ uid: "uid_gone", signInProvider: "anonymous" }, { deviceId: "dev_x" }), (err) => err.code === "permission-denied");
   });
 
   it("leaves other households joinable and creatable", async () => {
