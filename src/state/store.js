@@ -2356,6 +2356,63 @@ class Store {
     return seeded;
   }
 
+  // Shared hero profile sync for onboarding completion and skip flows.
+  _applyOnboardingHeroProfile(hero, { name, avatar, gameDifficulty, readingLevel, focusHabits, interests } = {}) {
+    if (!hero) return;
+    const trimmedName = typeof name === 'string' ? name.trim() : '';
+    if (trimmedName) {
+      hero.name = trimmedName;
+      this.state.selectedHero.name = trimmedName;
+    }
+    if (avatar) {
+      hero.avatar = avatar;
+      this.state.selectedHero.avatar = avatar;
+    }
+    if (interests !== undefined) {
+      const cleanInterests = sanitizeInterests(interests);
+      hero.interests = cleanInterests;
+      this.state.selectedHero.interests = [...cleanInterests];
+    }
+    if (focusHabits !== undefined) {
+      const cleanHabits = sanitizeFocusHabits(focusHabits);
+      hero.focusHabits = cleanHabits;
+      this.state.selectedHero.focusHabits = [...cleanHabits];
+      this._seedFocusHabitStarterQuests(cleanHabits);
+    }
+    const validDiff = gameDifficulty && ['easy', 'medium', 'hard'].includes(gameDifficulty) ? gameDifficulty : null;
+    const validReading = typeof readingLevel === 'string' && ['pre_reader', 'early', 'independent'].includes(readingLevel.trim().toLowerCase())
+      ? sanitizeReadingLevel(readingLevel)
+      : null;
+    if (validDiff || validReading) {
+      const nextReading = validReading || difficultyToReadingLevel(validDiff);
+      const nextDiff = validDiff || readingLevelToDifficulty(nextReading);
+      const nextAgeBand = readingLevelToAgeBand(nextReading);
+      const nextBookLevel = readingLevelToBookLevel(nextReading);
+      hero.gameDifficulty = nextDiff;
+      hero.readingLevel = nextReading;
+      hero.onboardingTierConfigured = true;
+      hero.storyProfile = normalizeStoryProfile({ ...normalizeStoryProfile(hero.storyProfile), ageBand: nextAgeBand });
+      hero.storyAgeBandOverride = false;
+      const nextLib = normalizePictureBookLibrary(
+        { ...(hero.pictureBookLibrary || {}), preferredLevel: String(nextBookLevel), readAlongOnly: nextBookLevel === 1 },
+        hero
+      );
+      hero.pictureBookLibrary = nextLib;
+      this.state.selectedHero.gameDifficulty = nextDiff;
+      this.state.selectedHero.readingLevel = nextReading;
+      this.state.selectedHero.onboardingTierConfigured = true;
+      this.state.selectedHero.storyProfile = { ...hero.storyProfile };
+      this.state.selectedHero.storyAgeBandOverride = false;
+      this.state.selectedHero.pictureBookLibrary = {
+        ...nextLib,
+        savedSlugs: [...nextLib.savedSlugs],
+        recentlyOpened: nextLib.recentlyOpened.map((item) => ({ ...item }))
+      };
+    }
+    hero.hasCompletedOnboarding = true;
+    this.state.selectedHero.hasCompletedOnboarding = true;
+  }
+
   // Complete onboarding:
   // - With a wizard payload (additional hero setup): saves the hero's profile and marks
   //   hero.hasCompletedOnboarding = true without mutating household.onboardingStage.
@@ -2380,58 +2437,7 @@ class Store {
 
     if (hasWizardPayload) {
       if (!hero) return;
-      const trimmedName = typeof name === 'string' ? name.trim() : '';
-      if (trimmedName) {
-        hero.name = trimmedName;
-        this.state.selectedHero.name = trimmedName;
-      }
-      if (avatar) {
-        hero.avatar = avatar;
-        this.state.selectedHero.avatar = avatar;
-      }
-      if (interests !== undefined) {
-        const cleanInterests = sanitizeInterests(interests);
-        hero.interests = cleanInterests;
-        this.state.selectedHero.interests = [...cleanInterests];
-      }
-      if (focusHabits !== undefined) {
-        const cleanHabits = sanitizeFocusHabits(focusHabits);
-        hero.focusHabits = cleanHabits;
-        this.state.selectedHero.focusHabits = [...cleanHabits];
-        this._seedFocusHabitStarterQuests(cleanHabits);
-      }
-      const validDiff = gameDifficulty && ['easy', 'medium', 'hard'].includes(gameDifficulty) ? gameDifficulty : null;
-      const validReading = typeof readingLevel === 'string' && ['pre_reader', 'early', 'independent'].includes(readingLevel.trim().toLowerCase())
-        ? sanitizeReadingLevel(readingLevel)
-        : null;
-      if (validDiff || validReading) {
-        const nextReading = validReading || difficultyToReadingLevel(validDiff);
-        const nextDiff = validDiff || readingLevelToDifficulty(nextReading);
-        const nextAgeBand = readingLevelToAgeBand(nextReading);
-        const nextBookLevel = readingLevelToBookLevel(nextReading);
-        hero.gameDifficulty = nextDiff;
-        hero.readingLevel = nextReading;
-        hero.onboardingTierConfigured = true;
-        hero.storyProfile = normalizeStoryProfile({ ...normalizeStoryProfile(hero.storyProfile), ageBand: nextAgeBand });
-        hero.storyAgeBandOverride = false;
-        const nextLib = normalizePictureBookLibrary(
-          { ...(hero.pictureBookLibrary || {}), preferredLevel: String(nextBookLevel), readAlongOnly: nextBookLevel === 1 },
-          hero
-        );
-        hero.pictureBookLibrary = nextLib;
-        this.state.selectedHero.gameDifficulty = nextDiff;
-        this.state.selectedHero.readingLevel = nextReading;
-        this.state.selectedHero.onboardingTierConfigured = true;
-        this.state.selectedHero.storyProfile = { ...hero.storyProfile };
-        this.state.selectedHero.storyAgeBandOverride = false;
-        this.state.selectedHero.pictureBookLibrary = {
-          ...nextLib,
-          savedSlugs: [...nextLib.savedSlugs],
-          recentlyOpened: nextLib.recentlyOpened.map((item) => ({ ...item }))
-        };
-      }
-      hero.hasCompletedOnboarding = true;
-      this.state.selectedHero.hasCompletedOnboarding = true;
+      this._applyOnboardingHeroProfile(hero, { name, avatar, gameDifficulty, readingLevel, focusHabits, interests });
 
       if (petId) {
         this.batch(() => {
@@ -10943,59 +10949,8 @@ class Store {
   skipOnboarding({ name, avatar, gameDifficulty, readingLevel, focusHabits, interests } = {}) {
     const hero = this.state.heroes.find((h) => h.id === this.state.selectedHero.id) || this.state.selectedHero;
     if (!hero) return;
-    const trimmedName = typeof name === 'string' ? name.trim() : '';
-    if (trimmedName) {
-      hero.name = trimmedName;
-      this.state.selectedHero.name = trimmedName;
-    }
-    if (avatar) {
-      hero.avatar = avatar;
-      this.state.selectedHero.avatar = avatar;
-    }
-    if (interests !== undefined) {
-      const cleanInterests = sanitizeInterests(interests);
-      hero.interests = cleanInterests;
-      this.state.selectedHero.interests = [...cleanInterests];
-    }
-    if (focusHabits !== undefined) {
-      const cleanHabits = sanitizeFocusHabits(focusHabits);
-      hero.focusHabits = cleanHabits;
-      this.state.selectedHero.focusHabits = [...cleanHabits];
-      this._seedFocusHabitStarterQuests(cleanHabits);
-    }
-    const validDiff = gameDifficulty && ['easy', 'medium', 'hard'].includes(gameDifficulty) ? gameDifficulty : null;
-    const validReading = typeof readingLevel === 'string' && ['pre_reader', 'early', 'independent'].includes(readingLevel.trim().toLowerCase())
-      ? sanitizeReadingLevel(readingLevel)
-      : null;
-    if (validDiff || validReading) {
-      const nextReading = validReading || difficultyToReadingLevel(validDiff);
-      const nextDiff = validDiff || readingLevelToDifficulty(nextReading);
-      const nextAgeBand = readingLevelToAgeBand(nextReading);
-      const nextBookLevel = readingLevelToBookLevel(nextReading);
-      hero.gameDifficulty = nextDiff;
-      hero.readingLevel = nextReading;
-      hero.onboardingTierConfigured = true;
-      hero.storyProfile = normalizeStoryProfile({ ...normalizeStoryProfile(hero.storyProfile), ageBand: nextAgeBand });
-      hero.storyAgeBandOverride = false;
-      const nextLib = normalizePictureBookLibrary(
-        { ...(hero.pictureBookLibrary || {}), preferredLevel: String(nextBookLevel), readAlongOnly: nextBookLevel === 1 },
-        hero
-      );
-      hero.pictureBookLibrary = nextLib;
-      this.state.selectedHero.gameDifficulty = nextDiff;
-      this.state.selectedHero.readingLevel = nextReading;
-      this.state.selectedHero.onboardingTierConfigured = true;
-      this.state.selectedHero.storyProfile = { ...hero.storyProfile };
-      this.state.selectedHero.storyAgeBandOverride = false;
-      this.state.selectedHero.pictureBookLibrary = {
-        ...nextLib,
-        savedSlugs: [...nextLib.savedSlugs],
-        recentlyOpened: nextLib.recentlyOpened.map((item) => ({ ...item }))
-      };
-    }
-    hero.hasCompletedOnboarding = true;
+    this._applyOnboardingHeroProfile(hero, { name, avatar, gameDifficulty, readingLevel, focusHabits, interests });
     hero.onboardingStage = 'completed';
-    this.state.selectedHero.hasCompletedOnboarding = true;
     this.state.selectedHero.onboardingStage = 'completed';
     if (!this.state.household || typeof this.state.household !== 'object') {
       this.state.household = { ...defaultState.household };
