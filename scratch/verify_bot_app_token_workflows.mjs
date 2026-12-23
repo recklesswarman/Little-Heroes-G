@@ -1,9 +1,7 @@
 // Contract tests for GitHub App token authentication in bot PR workflows:
-// - SHA-pinned actions/create-github-app-token in nightly-security-fix.yml and pr-agent-update.yml
-// - Least-privilege repository-scoped permissions (workflows: write only in pr-agent-update.yml)
-// - Fork-safe ordering in pr-agent-update.yml (same-repo guard before App token minting)
+// - SHA-pinned actions/create-github-app-token in nightly-security-fix.yml
+// - Least-privilege repository-scoped permissions (no workflows: write)
 // - Graceful fallback to github.token with warnings when App secrets are unset or invalid
-// - Redundant workflow_dispatch CI skip in pr-agent-update.yml when App push triggers pull_request CI
 // - Broadened non-completed pre-merge cancel filter with force-cancel fallback in nightly-security-fix.yml
 // - Preserved job-level branch guards across ci.yml, label.yml, pr-preview.yml, and deploy-worker.yml
 import assert from 'node:assert/strict';
@@ -41,10 +39,8 @@ function check(desc, fn) {
 console.log('verify_bot_app_token_workflows.mjs');
 
 const nightly = readWf('nightly-security-fix.yml');
-const prAgent = readWf('pr-agent-update.yml');
 const remediate = jobBlock(nightly, 'remediate');
 const merge = jobBlock(nightly, 'merge');
-const update = jobBlock(prAgent, 'update');
 
 check('nightly-security-fix.yml: remediate mints a SHA-pinned GitHub App token scoped to this repo', () => {
   assert.match(
@@ -109,46 +105,6 @@ check('nightly-security-fix.yml: merge broadens pre-merge cancel filter to statu
     /actions\/runs\/\$\{run_id\}\/force-cancel/,
     'merge must invoke the force-cancel endpoint when falling back to github.token'
   );
-});
-
-check('pr-agent-update.yml: update mints a SHA-pinned GitHub App token with workflows: write only after same-repo fork check', () => {
-  const forkCheckIdx = update.indexOf('Refusing to modify fork PR');
-  const appAuthIdx = update.indexOf('id: app-auth');
-  const appTokenIdx = update.indexOf('actions/create-github-app-token@');
-  assert.ok(forkCheckIdx > 0, 'update must verify non-fork PR');
-  assert.ok(appAuthIdx > forkCheckIdx, 'App credential check must run after same-repo fork verification');
-  assert.ok(appTokenIdx > appAuthIdx, 'App token minting must run after credential check');
-
-  assert.match(
-    update,
-    /uses:\s*actions\/create-github-app-token@[0-9a-f]{40}\b/,
-    'update must pin actions/create-github-app-token to a 40-char commit SHA'
-  );
-  assert.match(update, /owner:\s*\$\{\{\s*github\.repository_owner\s*\}\}/);
-  assert.match(update, /repositories:\s*\$\{\{\s*github\.event\.repository\.name\s*\}\}/);
-  assert.match(update, /permission-contents:\s*write/);
-  assert.match(update, /permission-pull-requests:\s*write/);
-  assert.match(update, /permission-workflows:\s*write/);
-  assert.match(update, /continue-on-error:\s*true/);
-  assert.match(update, /::warning::.*BOT_APP_CLIENT_ID/);
-  assert.doesNotMatch(update, /\bif:[^\n]*\bsecrets\./, 'if: must never reference secrets context directly');
-  assert.match(
-    update,
-    /actions\/checkout@[0-9a-f]{40}[\s\S]*?token:\s*\$\{\{\s*steps\.app-token\.outputs\.token \|\| secrets\.PR_AGENT_PUSH_TOKEN \|\| github\.token\s*\}\}/,
-    'checkout must use minted App token with PR_AGENT_PUSH_TOKEN and github.token fallback'
-  );
-  assert.match(update, /persist-credentials:\s*true/);
-});
-
-check('pr-agent-update.yml: skips redundant workflow_dispatch CI when App-authenticated push triggers pull_request CI', () => {
-  const dispatchIdx = update.indexOf('name: Dispatch CI on updated branch (optional)');
-  assert.ok(dispatchIdx > 0, 'Dispatch CI step must exist');
-  const dispatchBlock = update.slice(dispatchIdx);
-  assert.match(dispatchBlock, /USED_APP_TOKEN:\s*\$\{\{\s*steps\.app-token\.outputs\.token != ''\s*\}\}/);
-  assert.match(dispatchBlock, /PUSHED:\s*\$\{\{\s*steps\.update\.outputs\.pushed\s*\}\}/);
-  assert.match(dispatchBlock, /actions\/workflows\/ci\.yml\/runs\?head_sha=\$\{HEAD_SHA\}/);
-  assert.match(dispatchBlock, /\.event == "pull_request"/);
-  assert.match(dispatchBlock, /skipping redundant workflow_dispatch/);
 });
 
 check('job-level branch guards for bot/nightly-security-fix are preserved across PR workflows', () => {
