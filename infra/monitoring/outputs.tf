@@ -36,3 +36,16 @@ output "billing_budget_id" {
   description = "GCP Billing Budget resource ID for the project."
   value       = google_billing_budget.project_budget.id
 }
+
+output "log_metric_names" {
+  description = "Cloud Logging user-defined metric names for server errors, client errors, boot stalls, and Web Vitals."
+  value = {
+    apphosting_server_errors     = google_logging_metric.apphosting_server_errors.name
+    apphosting_client_errors     = google_logging_metric.apphosting_client_errors.name
+    apphosting_rum_boot_stalls   = google_logging_metric.apphosting_rum_boot_stalls.name
+    apphosting_rum_boot_stall_ms = google_logging_metric.apphosting_rum_boot_stall_ms.name
+    apphosting_rum_lcp_ms        = google_logging_metric.apphosting_rum_lcp_ms.name
+    apphosting_rum_inp_ms        = google_logging_metric.apphosting_rum_inp_ms.name
+    apphosting_rum_cls_score     = google_logging_metric.apphosting_rum_cls_score.name
+  }
+}

@@ -23,7 +23,7 @@ resource "google_monitoring_notification_channel" "ntfy_ops_webhook" {
   }
 
   dynamic "sensitive_labels" {
-    for_each = var.ntfy_ops_webhook_token != "" ? [1] : []
+    for_each = nonsensitive(var.ntfy_ops_webhook_token != "") ? [1] : []
     content {
       auth_token = var.ntfy_ops_webhook_token
     }

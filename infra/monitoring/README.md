@@ -20,8 +20,11 @@ Versioned Terraform configuration for GCP Cloud Monitoring and Billing Budgets t
    - App Hosting 28-day **AI & Voice Latency SLO** (`route_tier="ai_voice"`, default `95%` under `15000ms` via `ai_latency_slo_goal` / `ai_latency_threshold_ms`) with dedicated fast (1h) and sustained (6h) burn-rate alerts.
    - AGY Cloud Run (`little-heroes-rex-agy`, `us-central1`) 28-day Availability (`99%`) and Latency (`95%` under `5000ms`) SLOs with burn-rate alerts.
    - Firebase Cloud Functions v2 (`us-central1`) 28-day Availability (`99%`) SLO with burn-rate alerts.
-4. **Log-Based Alert Policies (`log_alerts.tf`)**
-   - Repeated App Hosting server errors (`severity>=ERROR` or `httpRequest.status>=500`).
+4. **Log-Based Metrics & Alert Policies (`log_alerts.tf`)**
+   - Repeated App Hosting server errors (`severity>=ERROR` or `httpRequest.status>=500`, excluding `jsonPayload.event="client_error"`).
+   - Separate browser `client_error` counter metric (labeled by bounded `route` and `severity`) and repeated client-error alert policy.
+   - Fleet-wide `client_rum` `boot_stall` counter metric and sustained startup-stall spike alert policy.
+   - Fleet-wide `client_rum` distribution metrics for `boot_stall_ms`, `LCP`, `INP`, and `CLS` (labeled by bounded `route` only).
    - Repeated AGY Cloud Run (`little-heroes-rex-agy`) server errors (`severity>=ERROR` or `httpRequest.status>=500`).
    - Repeated Firebase Cloud Functions v2 (`us-central1`) errors (`severity>=ERROR` or `httpRequest.status>=500`).
    - Ledger nightly reconciliation drift and mirror errors (replaces manual `gcloud monitoring policies create` of `scripts/ledger/monitoring/ledger-alert-policy.json`).
