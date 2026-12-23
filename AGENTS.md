@@ -22,7 +22,7 @@ Running `npm install` / `npm ci` at the repository root installs the Git hook vi
 - **Root HTML files (`index.html`, `voice-lab.html`)**: `node scripts/check_file_inputs.mjs`
 - **GitHub Actions workflows and composite actions (`.github/workflows/*.{yml,yaml}`, `.github/actions/**/*.{yml,yaml}`)**: `node scripts/verify-workflow-action-pins.mjs` (blocks unpinned remote `uses:` references; run `npm run lint:workflows` locally before pushing to also run `actionlint`/`shellcheck`)
 - **Python files (`*.py`, excluding `.agents/`)**: `python3 -m py_compile <file>` on each staged file (verifies `python3` is on `PATH` and fails closed if missing). For staged files under `little-heroes-agy-service/`, also runs `ruff check`, `ruff format --check`, and `mypy` using `little-heroes-agy-service/pyproject.toml` when those binaries are on `PATH`; if either tool is missing locally, the hook prints a warning with `python -m pip install -r little-heroes-agy-service/requirements-dev.txt` while still enforcing `py_compile`.
-- **`functions/**/*.{js,ts}`**: `npm --prefix functions run lint` and `npm --prefix functions run typecheck` (`tsc --noEmit`, without emitting files into `functions/lib/`), plus `node scripts/check_silent_catches.mjs` when staging files under `functions/src/`
+- **`functions/**/*.{js,mjs,ts}`**: `npm --prefix functions run lint` and `npm --prefix functions run typecheck` (`tsc --noEmit`, without emitting files into `functions/lib/`), plus `node scripts/check_silent_catches.mjs` when staging files under `functions/src/`
 - **`functions-ledger/**/*.{js,ts}`**: `npm --prefix functions-ledger run lint` and `npm --prefix functions-ledger run typecheck` (`tsc --noEmit`, without emitting files into `functions-ledger/lib/`), plus `node scripts/check_silent_catches.mjs` when staging files under `functions-ledger/src/`
 - **`cloudflare-worker/**/*`**: runs Worker ESLint (`npm run lint:worker`), the three Worker verification scripts (`scratch/verify_worker_hardening.mjs`, `scratch/verify_worker_contract.mjs`, `scratch/verify_cloudflare_worker_origin.mjs`), and `node scripts/check_silent_catches.mjs`
 
@@ -56,7 +56,7 @@ All root and Cloudflare Worker linting is configured in the shared ESLint flat c
 
 ## Local CI Verification Commands
 
-Pull requests targeting `main` run `.github/workflows/ci.yml`, which executes `workflow-lint`, `root-tests`, `root-lint-build`, `functions`, `worker`, `ledger-emulator`, and `agy-service` in parallel and aggregates all of them (including path-filtered `worker` and `ledger-emulator`) under `test`, the single required status check enforced by the `main` branch ruleset (`.github/rulesets/main-merge-queue.json`), so a failure in any executed job blocks the merge without deadlocking unrelated pull requests.
+Pull requests targeting `main` run `.github/workflows/ci.yml`, which executes `workflow-lint`, `root-tests`, `root-lint-build`, `functions`, `worker`, `ledger-emulator`, and `agy-service` in parallel and aggregates all of them (including path-filtered `worker` and `ledger-emulator`) under `test`, the single required status check enforced by the `main` branch ruleset (`.github/rulesets/main-merge-queue.json`), so a failure in any executed job blocks the merge without deadlocking unrelated pull requests. Pull requests that modify `functions/`, `functions-ledger/`, or `little-heroes-agy-service/` also set `root=true`, executing `root-lint-build` (including `scripts/check_silent_catches.mjs`) and `root-tests` (including cross-package contract tests in `scratch/`) in parallel with the sub-package job — run root `npm run lint` and `npm test` locally alongside the sub-package checks below.
 
 Run the equivalent checks locally from the repository root before opening or updating a pull request:
 
@@ -106,11 +106,12 @@ npm run build
 ```bash
 (cd functions && npm ci && npm run lint && npm run build && npm run test:unit)
 ```
+Pull requests editing `functions/` also run `root-lint-build` and `root-tests` in CI, so also run root `npm run lint` and `npm test` locally.
 
 `npm run test:unit` in `functions/` runs `test/updateCompanionSettings.test.mjs`, `test/getParentInsights.test.mjs`, `test/petCompanion.test.mjs`, `test/verifyChoreSubmission.test.mjs`, `test/securityLogging.test.mjs`, `test/voiceApiRateLimit.test.mjs`, `test/callableLifecycleLogging.test.mjs`, `test/telemetryCorrelation.test.mjs`, and `scratch/verify_subagents_auth_cooldown.mjs` against an in-memory Firestore (requiring a prior `npm run build`); local `npm test` runs `npm run build && npm run test:unit`. Neither needs secrets or an emulator.
 
 ### 4. Ledger Functions & Firestore Emulator Suite (`ledger-emulator`, requires Java 21)
-The `ledger-emulator` job first installs, lints, builds, and unit-tests `functions-ledger`:
+The `ledger-emulator` job first installs, lints, builds, and unit-tests `functions-ledger` (pull requests editing `functions-ledger/` also run `root-lint-build` and `root-tests` in CI, so also run root `npm run lint` and `npm test` locally):
 ```bash
 (cd functions-ledger && npm ci && npm run lint && npm run build && npm test)
 ```
@@ -133,7 +134,7 @@ The Firebase **web** SDK (`firebase/*`, used through `src/config/firebase.js`) i
 
 ### 5. AGY Python Microservice (`agy-service`, `little-heroes-agy-service/`)
 
-Pull requests targeting `main` run the `agy-service` job in `.github/workflows/ci.yml` on Python 3.12. Keep every package entry in `little-heroes-agy-service/requirements.txt` pinned to an exact `==` version compatible with Python 3.12 (preserving extras such as `uvicorn[standard]==...`) so local, CI, and Docker builds stay reproducible and `.github/scripts/security-remediate.mjs` can patch non-breaking vulnerabilities automatically (via Dependabot alerts or its `pip-audit` fallback). Run these exact commands from the repository root to reproduce the CI and remediation checks locally before pushing:
+Pull requests targeting `main` that modify `little-heroes-agy-service/` run the `agy-service` job along with `root-lint-build` and `root-tests` in `.github/workflows/ci.yml` on Python 3.12 (also run root `npm run lint` and `npm test` locally for cross-package contract checks). Keep every package entry in `little-heroes-agy-service/requirements.txt` pinned to an exact `==` version compatible with Python 3.12 (preserving extras such as `uvicorn[standard]==...`) so local, CI, and Docker builds stay reproducible and `.github/scripts/security-remediate.mjs` can patch non-breaking vulnerabilities automatically (via Dependabot alerts or its `pip-audit` fallback). Run these exact commands from the repository root to reproduce the CI and remediation checks locally before pushing:
 
 1. **Compile Python bytecode** (catches syntax errors across all Python files):
    ```bash
@@ -257,8 +258,11 @@ node scratch/verify_cloudflare_worker_origin.mjs
 ## Dependabot Auto-Rebase
 
 - `.github/workflows/dependabot-rebase.yml` runs `scripts/dependabot-rebase.mjs` after `CI` succeeds on `main` (`workflow_run`) and on manual `workflow_dispatch` (with an optional `dry_run` input). It keeps workflow-level `permissions: contents: read`, keeps `contents: read` on the `rebase-dependabot-prs` job, and never auto-merges PRs.
-- **Required repository secret**: Configure `DEPENDABOT_REBASE_TOKEN` (a push-capable PAT or GitHub App token with repository push access and pull-request comment permission); the workflow falls back to `PR_AGENT_PUSH_TOKEN` if `DEPENDABOT_REBASE_TOKEN` is unset. `GITHUB_TOKEN` is used only for read-only repository API calls because `dependabot[bot]` rejects `@dependabot rebase` comments posted by `github-actions[bot]`.
-- In non-dry-run mode, `scripts/dependabot-rebase.mjs` runs a preflight identity and repository push-access check before posting comments, polls for `dependabot[bot]` push-access rejection replies (exiting non-zero if rejected), and stops suppressing retries when a prior `@dependabot rebase` comment was rejected by `dependabot[bot]`.
+- **Supported repository secrets (in precedence order)**: `DEPENDABOT_REBASE_TOKEN`, then `PR_AGENT_PUSH_TOKEN`, and then a short-lived repository-scoped GitHub App token minted via pinned `actions/create-github-app-token` when `BOT_APP_CLIENT_ID` and `BOT_APP_PRIVATE_KEY` are configured (`permission-contents: write`, `permission-pull-requests: write`). `GITHUB_TOKEN` is used strictly for read-only repository API calls and is never wired as a fallback for `DEPENDABOT_REBASE_TOKEN` because `dependabot[bot]` rejects `@dependabot rebase` comments posted by `github-actions[bot]`.
+- In non-dry-run mode, `scripts/dependabot-rebase.mjs` performs the read-only candidate discovery sweep with `GITHUB_TOKEN` first:
+  - When zero open Dependabot PRs qualify for rebasing, the script exits cleanly with status `0` even if no write secret is configured.
+  - When one or more Dependabot PRs qualify and no write secret is configured, the script emits a GitHub Actions `::warning::` annotation listing the un-rebased PR numbers and accepted secrets, writes a step summary with manual `@dependabot rebase` commands, and exits with status `0`.
+  - When a write token is configured and at least one PR qualifies, the script runs the preflight identity and repository push-access check before posting comments, polls for `dependabot[bot]` push-access rejection replies (exiting non-zero on invalid, expired, non-push, or rejected tokens), and stops suppressing retries when a prior `@dependabot rebase` comment was rejected by `dependabot[bot]`.
 - Local verification:
   ```bash
   node scratch/verify_dependabot_config_and_rebase.mjs
@@ -268,9 +272,11 @@ node scratch/verify_cloudflare_worker_origin.mjs
 
 ## Raspberry Pi Atomic Releases, Rollback & Voice Pinning
 
+- `.github/workflows/deploy-pi.yml` uses `concurrency.group: deploy-pi` with `cancel-in-progress: false` so an active `deploy` + `screens` run finishes without interruption while GitHub Actions coalesces multiple queued pushes on `main` into one pending run for the newest commit.
+- **Required repository secret (`PI_RUNNER_STATUS_TOKEN`)**: Configure `PI_RUNNER_STATUS_TOKEN` with a fine-grained personal access token granting read-only repository `Administration` permission so the hosted `preflight` job queries the GitHub Actions runners API and skips `deploy` + `screens` immediately when no `[self-hosted, pi]` runner is online. If the token is unset or the API fails, `.github/workflows/deploy-pi-watchdog.yml` remains the safety net, cancelling any run queued past 20 minutes (`1200s`) and opening a deduplicated `pi-deploy-watchdog` alert issue.
 - `.github/workflows/deploy-pi.yml` passes `DEPLOY_SHA: ${{ github.sha }}` and runs `scripts/pi/update-little-heroes.sh` directly from `${{ github.sha }}` via `git show`. Releases are built in isolated `~/apps/little-heroes/releases/<sha>` directories (migrating legacy in-place checkouts to `~/apps/little-heroes/repo` on first run), swapped atomically onto `~/apps/little-heroes/current` via `mv -Tf`, health-checked on `/healthz` with automatic rollback + ntfy alerting on failure, and pruned to the 3 most recent releases.
 - `scripts/pi/setup-voice-extras.sh` installs pinned Python packages (`scripts/pi/voice-extras/requirements.txt`), a SHA-pinned `useful-moonshine-onnx` commit, verifies Kokoro model files against `scripts/pi/voice-extras/SHA256SUMS`, and writes progress/exit status to `~/apps/voice-extras/setup.status` (with ntfy failure alerts from `scripts/pi/install-extras.sh`).
-- Local checks (also part of `npm test`): `node scratch/verify_pi_atomic_releases.mjs` and `node scratch/verify_pi_deploy_pinning.mjs`.
+- Local checks (also part of `npm test`): `node scratch/verify_pi_deploy_preflight_and_lock.mjs`, `node scratch/verify_pi_atomic_releases.mjs`, and `node scratch/verify_pi_deploy_pinning.mjs`.
 
 ## Household Codes (no shared default)
 

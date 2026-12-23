@@ -20,9 +20,11 @@
 - **Standalone Python microservice (automated Cloud Run CD)**:
   `little-heroes-agy-service/` (AI companion agents, Cloud Run service
   `little-heroes-rex-agy` in `us-central1`) is verified on pull requests by the
-  `agy-service` job in `.github/workflows/ci.yml` (Python compilation, dependency
-  installation, FastAPI import/route smoke check, Python unit tests, and Docker
-  image build; see `AGENTS.md` for the matching local commands) and deployed
+  `agy-service` job alongside `root-lint-build` and `root-tests` in
+  `.github/workflows/ci.yml` (Python compilation, dependency
+  installation, FastAPI import/route smoke check, Python unit tests, Docker
+  image build, plus root lint and cross-package contract tests; see `AGENTS.md`
+  for the matching local commands) and deployed
   automatically on merges to `main` (or manually via `workflow_dispatch` on `main`)
   by `.github/workflows/deploy-agy-service.yml` (`verify` → `deploy` → `smoke-check`).
   The workflow reuses `FIREBASE_SERVICE_ACCOUNT` (requires `roles/artifactregistry.writer`,
@@ -79,11 +81,11 @@
 - A root `npm install` / `npm ci` on a developer checkout installs a Husky pre-commit hook (`.husky/pre-commit`, `lint-staged.config.js`) that runs quick fail-closed checks on staged files only: root JS `node --check`, root ESLint (`npx --no -- eslint` on staged `src/**/*.js`, `server/**/*.js`, `shared/**/*.js`, and `server.js`), plus all six root static lint scripts (`scripts/check_silent_catches.mjs`, `scripts/check_reduced_motion.mjs`, `scripts/check_tailwind_sources.mjs`, `scripts/check_file_inputs.mjs`, `scripts/check_aria_controls.mjs`, `scratch/verify_user_copy_hygiene.mjs`), root CSS (`src/styles/**/*.css`) Tailwind source checks, root HTML (`index.html`, `voice-lab.html`) file-input checks, `.github/workflows/*.{yml,yaml}` and `.github/actions/**/*.{yml,yaml}` action-pin checks (`node scripts/verify-workflow-action-pins.mjs`), first-party `*.py` syntax checks (`python3 -m py_compile`, excluding `.agents/`, plus `ruff check`, `ruff format --check`, and `mypy` with `little-heroes-agy-service/pyproject.toml` for `little-heroes-agy-service/` files when installed, or a warning with `python -m pip install -r little-heroes-agy-service/requirements-dev.txt` when absent), `functions/` and `functions-ledger/` ESLint + `tsc --noEmit` (`npm --prefix <pkg> run typecheck`, plus `check_silent_catches.mjs` for `src/` edits), and `cloudflare-worker/` Worker ESLint (`npm run lint:worker`) + unit checks + `check_silent_catches.mjs`. It is skipped in CI and when `.git` or husky is missing (see `AGENTS.md`).
 - The regression suite lives in `scratch/` and is driven by `scratch/run_all_tests.js`, which auto-discovers top-level `scratch/{verify_,test_,adversarial_}*.{js,mjs,cjs}` offline scripts (automatically excluding scripts that import `_require_firestore_emulator.mjs` or `_require_live_firebase_opt_in.mjs`, as well as non-offline scripts placed in `scratch/live/` or `scratch/e2e/`) and runs them in parallel isolated Node child processes (`npm test`; use `npm test -- --fail-fast`, `npm test -- --concurrency=<n>`, or `node scratch/run_all_tests.js --list` locally). New offline test scripts are picked up automatically with no edits to `scratch/run_all_tests.js`. Note that `scratch/verify_pi_voice_extras.mjs` requires Python 3.12 with `numpy`.
 - `scratch/setup_mock_env.js` provides a mock DOM/`document`/`localStorage` for running view-rendering tests under plain Node.
-- Always run the checks matching `.github/workflows/ci.yml` and `.github/workflows/deploy-worker.yml` (see `AGENTS.md` for full local commands) prior to pushing:
+- Always run the checks matching `.github/workflows/ci.yml` and `.github/workflows/deploy-worker.yml` (see `AGENTS.md` for full local commands) prior to pushing — note that pull requests touching `functions/`, `functions-ledger/`, or `little-heroes-agy-service/` also trigger `root-lint-build` and `root-tests`, so run root `npm run lint` and `npm test` locally for sub-package edits too:
   - Workflows & composite actions: `npm run lint:workflows` (runs `scripts/verify-workflow-action-pins.mjs` across `.github/workflows/` and `.github/actions/`, plus `actionlint`)
   - Root: `npm run lint` (`eslint` + `scripts/check_silent_catches.mjs`, `scripts/check_reduced_motion.mjs`, `scripts/check_tailwind_sources.mjs`, `scripts/check_file_inputs.mjs`, `scripts/check_aria_controls.mjs`, `scratch/verify_user_copy_hygiene.mjs`), `npm test` (including `node scratch/verify_pi_atomic_releases.mjs` and `node scratch/verify_pi_deploy_pinning.mjs` for Pi atomic releases, rollback & SHA/checksum pinning), and `npm run build`
-  - Functions: `cd functions && npm ci && npm run lint && npm run build && npm test`
-  - Ledger functions: `cd functions-ledger && npm ci && npm run lint && npm run build && npm test`
+  - Functions: `cd functions && npm ci && npm run lint && npm run build && npm test` (plus root `npm run lint` and `npm test`)
+  - Ledger functions: `cd functions-ledger && npm ci && npm run lint && npm run build && npm test` (plus root `npm run lint` and `npm test`)
   - Ledger emulator (`ledger-emulator`, requires Java 21): run the Firestore and Storage emulator suites documented in `AGENTS.md`
-  - AGY Python microservice (`agy-service`, `little-heroes-agy-service/`): run Python bytecode compile, FastAPI `/health` smoke check, unit tests, and Docker build documented in `AGENTS.md`
+  - AGY Python microservice (`agy-service`, `little-heroes-agy-service/`): run Python bytecode compile, FastAPI `/health` smoke check, unit tests, and Docker build documented in `AGENTS.md` (plus root `npm run lint` and `npm test`)
   - Cloudflare image Worker (`worker` in `.github/workflows/ci.yml`, `cloudflare-worker/`, `.github/workflows/deploy-worker.yml`): run `npm run lint:worker`, `wrangler deploy --dry-run --outdir dist`, and the Worker verification scripts documented in `AGENTS.md`

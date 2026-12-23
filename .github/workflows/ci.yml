@@ -111,7 +111,7 @@ jobs:
             esac
 
             case "${file}" in
-              src/*|server/*|server.js|shared/*|public/*|scripts/*|scratch/*|redirect/*|cloudflare-worker/*|index.html|voice-lab.html|vite.config.js|postcss.config.js|eslint.config.js|bundle-budgets.json|tsconfig.json|apphosting.yaml|metadata.json|firebase-applet-config.json|firebase-blueprint.json|firebase.preview.json|lint-staged.config.js|.husky/*|.github/*|AGENTS.md|CLAUDE.md)
+              src/*|server/*|server.js|shared/*|public/*|scripts/*|scratch/*|redirect/*|cloudflare-worker/*|functions/*|functions-ledger/*|little-heroes-agy-service/*|index.html|voice-lab.html|vite.config.js|postcss.config.js|eslint.config.js|bundle-budgets.json|tsconfig.json|apphosting.yaml|metadata.json|firebase-applet-config.json|firebase-blueprint.json|firebase.preview.json|lint-staged.config.js|.husky/*|.github/*|AGENTS.md|CLAUDE.md)
                 root=true
                 ;;
             esac
