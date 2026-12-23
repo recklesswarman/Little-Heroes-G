@@ -1,5 +1,5 @@
 import { store, KID_AVATARS } from '../state/store.js';
-import { ensureCatalog } from '../state/storeCatalogs.js';
+import { ensureCatalog, hasCatalog } from '../state/storeCatalogs.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { COINS, getCompanionCopy } from '../utils/userCopy.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
@@ -220,8 +220,67 @@ function renderStarterDashboardView({ hero, starterQuests }) {
 let aiQuestGenState = { status: 'idle', heroId: null, requestId: 0 }; // 'idle' | 'loading' | 'error'
 let aiQuestRequestSeq = 0;
 const proactiveCheckinCache = new Map(); // heroId -> { status: 'pending' | 'ready' | 'none', result: object | null }
+const PROACTIVE_CHECKIN_DELAY_MS = 4000;
+const PROACTIVE_CHECKIN_IDLE_TIMEOUT_MS = 2000;
+const AGY_REX_URL = import.meta.env?.VITE_AGY_REX_URL || '';
+const HOMEWORK_DEFAULT_IDS = new Set(getTaskAliasGroup('homework'));
+let proactiveCheckinTimerId = null;
+let proactiveCheckinIdleId = null;
+let proactiveCheckinIdleUsingRic = false;
+let proactiveCheckinScheduledHeroKey = null;
+let proactiveCheckinRequestSeq = 0;
 const DASHBOARD_QUEST_TABS = new Set(['habits', 'chores', 'spark']);
 let activeQuestTab = 'habits';
+
+function cancelPendingProactiveCheckin() {
+  if (proactiveCheckinTimerId !== null) {
+    clearTimeout(proactiveCheckinTimerId);
+    proactiveCheckinTimerId = null;
+  }
+  if (proactiveCheckinIdleId !== null) {
+    if (proactiveCheckinIdleUsingRic && typeof window !== 'undefined' && typeof window.cancelIdleCallback === 'function') {
+      window.cancelIdleCallback(proactiveCheckinIdleId);
+    } else {
+      clearTimeout(proactiveCheckinIdleId);
+    }
+    proactiveCheckinIdleId = null;
+    proactiveCheckinIdleUsingRic = false;
+  }
+  if (proactiveCheckinScheduledHeroKey) {
+    const scheduledEntry = proactiveCheckinCache.get(proactiveCheckinScheduledHeroKey);
+    if (scheduledEntry?.status === 'pending') {
+      proactiveCheckinCache.delete(proactiveCheckinScheduledHeroKey);
+    }
+    proactiveCheckinScheduledHeroKey = null;
+  }
+}
+
+function isEligibleForProactiveCheckin(state = store.getState?.() || {}) {
+  if (
+    typeof window !== 'undefined' &&
+    !AGY_REX_URL &&
+    (window.location?.hostname === '127.0.0.1' || window.location?.hostname === 'localhost') &&
+    window.location?.port !== '8000' &&
+    window.location?.port !== '5173'
+  ) {
+    return false;
+  }
+  const id = String(state?.household?.id || '').trim();
+  if (id) return true;
+  return Boolean(String(state?.household?.syncCode || '').trim());
+}
+
+function isHiddenByEasyAgeTier(chore, hero, aliasFn = getTaskAliasGroup) {
+  if (!chore || !hero) return false;
+  const difficulty = hero.gameDifficulty || hero.difficulty || 'medium';
+  if (difficulty !== 'easy') return false;
+  const choreId = String(chore.id || '');
+  if (choreId.startsWith('task_') || choreId.startsWith('cal_')) return false;
+  const aliases = aliasFn(choreId);
+  if (!aliases.some((a) => HOMEWORK_DEFAULT_IDS.has(a))) return false;
+  const explicitlyAssignedToHero = Array.isArray(chore.heroIds) && hero.id && chore.heroIds.includes(hero.id);
+  return !explicitlyAssignedToHero;
+}
 
 export const AI_QUESTS_ERROR_MESSAGE = `${getCompanionCopy(null).shortName} couldn't fetch new quests. Check your connection and try again.`;
 
@@ -237,6 +296,8 @@ export function setActiveDashboardQuestTab(tab) {
 }
 
 export function resetDashboardAsyncState() {
+  cancelPendingProactiveCheckin();
+  proactiveCheckinRequestSeq += 1;
   aiQuestGenState = { status: 'idle', heroId: null, requestId: 0 };
   proactiveCheckinCache.clear();
   activeQuestTab = 'habits';
@@ -882,16 +943,39 @@ export function buildProactiveCheckinPayload(state = store.getState(), now = new
   const todayStr = now.toDateString();
   const lastBrushedEvening = heroObj.lastBrushedEvening !== undefined ? heroObj.lastBrushedEvening : state?.lastBrushedEvening;
   const lastBrushedMorning = heroObj.lastBrushedMorning !== undefined ? heroObj.lastBrushedMorning : state?.lastBrushedMorning;
-  const waypoints = store.getDynamicWaypoints?.(heroObj) || [];
   const todayStatus = typeof store.getTodayTaskStatusSnapshot === 'function'
     ? store.getTodayTaskStatusSnapshot(heroObj.id, now)
     : null;
-  const completedQuestsCount = waypoints.filter(
-    (wp) => (todayStatus
-      ? todayStatus.getCompletionsToday(wp.choreId || wp.choreKey)
-      : (store.getTaskCompletionsToday?.(wp.choreId || wp.choreKey, heroObj.id) || [])
-    ).length > 0
-  ).length;
+  const isCompletedToday = (choreKey) => (todayStatus
+    ? todayStatus.getCompletionsToday(choreKey)
+    : (store.getTaskCompletionsToday?.(choreKey, heroObj.id) || [])
+  ).length > 0;
+
+  let completedQuestsCount = 0;
+  if (hasCatalog('dynamicWaypoints') && typeof store.getDynamicWaypoints === 'function') {
+    const waypoints = store.getDynamicWaypoints(heroObj, { now }) || [];
+    completedQuestsCount = waypoints.filter((wp) => isCompletedToday(wp.choreId || wp.choreKey)).length;
+  } else {
+    const todayKey = store.householdDayKey?.(now) || dayKey(now);
+    const schoolCalendar = store.getActiveSchoolCalendar?.() || BUNDLED_SCHOOL_CALENDAR;
+    const aliasFn = typeof store.getTaskAliasGroup === 'function'
+      ? (id) => store.getTaskAliasGroup(id)
+      : getTaskAliasGroup;
+    const combined = [
+      ...(Array.isArray(state?.taskForest) ? state.taskForest : []),
+      ...(Array.isArray(state?.habitIslands) ? state.habitIslands : [])
+    ];
+    const seenIds = new Set();
+    const choreOpts = { hero: heroObj, schoolCalendar };
+    for (const chore of combined) {
+      if (!chore || !chore.id || seenIds.has(chore.id)) continue;
+      seenIds.add(chore.id);
+      if (!isChoreForHeroToday(chore, heroObj.id || null, todayKey, choreOpts)) continue;
+      if (isHiddenByEasyAgeTier(chore, heroObj, aliasFn)) continue;
+      if (isCompletedToday(chore.id)) completedQuestsCount += 1;
+    }
+  }
+
   return {
     triggerType: 'bedtime_checkin',
     heroName: heroObj.name || 'Little Hero',
@@ -1075,11 +1159,17 @@ export function attachDashboardListeners() {
     }
   });
 
-  // ── Proactive AGY Companion Check-In Nudge (session-cached per hero, deferred) ─
+  // ── Proactive AGY Companion Check-In Nudge (session-cached per hero, deferred post-paint) ─
   const isFirstQuest = typeof store.isOnboardingFirstQuest === 'function' ? store.isOnboardingFirstQuest() : false;
-  if (!isFirstQuest) {
-    const heroObj = store.getState().selectedHero || {};
+  if (isFirstQuest) {
+    cancelPendingProactiveCheckin();
+  } else {
+    const liveState = store.getState();
+    const heroObj = liveState.selectedHero || {};
     const proactiveHeroKey = heroObj.id || 'default';
+    if (proactiveCheckinScheduledHeroKey && proactiveCheckinScheduledHeroKey !== proactiveHeroKey) {
+      cancelPendingProactiveCheckin();
+    }
     const bindProactiveAction = (proactiveResult) => {
       document.getElementById('rex-proactive-action-btn')?.addEventListener('click', () => {
         Sound.click();
@@ -1101,48 +1191,81 @@ export function attachDashboardListeners() {
       if (cachedProactive.status === 'ready' && cachedProactive.result) {
         bindProactiveAction(cachedProactive.result);
       }
-    } else {
+    } else if (isEligibleForProactiveCheckin(liveState)) {
+      const requestSeq = proactiveCheckinRequestSeq;
       proactiveCheckinCache.set(proactiveHeroKey, { status: 'pending', result: null });
-      Promise.all([
-        import('../services/heroAgentService.js'),
-        ensureCatalog('dynamicWaypoints')
-      ])
-        .then(([{ checkProactiveTriggerAGY }]) => checkProactiveTriggerAGY(buildProactiveCheckinPayload(store.getState())))
-        .then((proactiveResult) => {
-          const hasNotify = Boolean(proactiveResult?.should_notify && proactiveResult.rex_message?.reply);
-          const nextEntry = hasNotify
-            ? { status: 'ready', result: proactiveResult }
-            : { status: 'none', result: null };
-          proactiveCheckinCache.set(proactiveHeroKey, nextEntry);
-          const activeHeroKey = store.getState().selectedHero?.id || 'default';
-          if (activeHeroKey !== proactiveHeroKey) return;
-          const container = document.getElementById('rex-proactive-container');
-          if (container) {
-            const content = renderProactiveCheckinContent(nextEntry);
-            container.innerHTML = content;
-            if (hasNotify && content) {
-              container.classList?.remove('hidden');
-              container.classList?.add('w-full');
-              bindProactiveAction(proactiveResult);
-            } else {
+      proactiveCheckinScheduledHeroKey = proactiveHeroKey;
+
+      const executeProactiveCheckin = () => {
+        proactiveCheckinScheduledHeroKey = null;
+        if (requestSeq !== proactiveCheckinRequestSeq) return;
+        const latestState = store.getState();
+        const activeHeroKey = latestState.selectedHero?.id || 'default';
+        if (activeHeroKey !== proactiveHeroKey || !isEligibleForProactiveCheckin(latestState)) {
+          if (proactiveCheckinCache.get(proactiveHeroKey)?.status === 'pending') {
+            proactiveCheckinCache.delete(proactiveHeroKey);
+          }
+          return;
+        }
+        import('../services/proactiveCheckinService.js')
+          .then(({ checkProactiveTriggerAGY }) => checkProactiveTriggerAGY(buildProactiveCheckinPayload(store.getState())))
+          .then((proactiveResult) => {
+            if (requestSeq !== proactiveCheckinRequestSeq) return;
+            const hasNotify = Boolean(proactiveResult?.should_notify && proactiveResult.rex_message?.reply);
+            const nextEntry = hasNotify
+              ? { status: 'ready', result: proactiveResult }
+              : { status: 'none', result: null };
+            proactiveCheckinCache.set(proactiveHeroKey, nextEntry);
+            const currentHeroKey = store.getState().selectedHero?.id || 'default';
+            if (currentHeroKey !== proactiveHeroKey) return;
+            const container = document.getElementById('rex-proactive-container');
+            if (container) {
+              const content = renderProactiveCheckinContent(nextEntry);
+              container.innerHTML = content;
+              if (hasNotify && content) {
+                container.classList?.remove('hidden');
+                container.classList?.add('w-full');
+                bindProactiveAction(proactiveResult);
+              } else {
+                container.classList?.add('hidden');
+                container.classList?.remove('w-full');
+              }
+            }
+          })
+          .catch((err) => {
+            if (requestSeq !== proactiveCheckinRequestSeq) return;
+            console.warn('Companion proactive check-in failed:', err?.message || err);
+            const nextEntry = { status: 'none', result: null };
+            proactiveCheckinCache.set(proactiveHeroKey, nextEntry);
+            const currentHeroKey = store.getState().selectedHero?.id || 'default';
+            if (currentHeroKey !== proactiveHeroKey) return;
+            const container = document.getElementById('rex-proactive-container');
+            if (container) {
+              container.innerHTML = '';
               container.classList?.add('hidden');
               container.classList?.remove('w-full');
             }
-          }
-        })
-        .catch((err) => {
-          console.warn('Companion proactive check-in failed:', err?.message || err);
-          const nextEntry = { status: 'none', result: null };
-          proactiveCheckinCache.set(proactiveHeroKey, nextEntry);
-          const activeHeroKey = store.getState().selectedHero?.id || 'default';
-          if (activeHeroKey !== proactiveHeroKey) return;
-          const container = document.getElementById('rex-proactive-container');
-          if (container) {
-            container.innerHTML = '';
-            container.classList?.add('hidden');
-            container.classList?.remove('w-full');
-          }
-        });
+          });
+      };
+
+      proactiveCheckinTimerId = setTimeout(() => {
+        proactiveCheckinTimerId = null;
+        if (requestSeq !== proactiveCheckinRequestSeq) return;
+        if (typeof window !== 'undefined' && typeof window.requestIdleCallback === 'function') {
+          proactiveCheckinIdleUsingRic = true;
+          proactiveCheckinIdleId = window.requestIdleCallback(() => {
+            proactiveCheckinIdleId = null;
+            proactiveCheckinIdleUsingRic = false;
+            executeProactiveCheckin();
+          }, { timeout: PROACTIVE_CHECKIN_IDLE_TIMEOUT_MS });
+        } else {
+          proactiveCheckinIdleUsingRic = false;
+          proactiveCheckinIdleId = setTimeout(() => {
+            proactiveCheckinIdleId = null;
+            executeProactiveCheckin();
+          }, 0);
+        }
+      }, PROACTIVE_CHECKIN_DELAY_MS);
     }
   }
 
