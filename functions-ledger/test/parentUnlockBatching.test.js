@@ -319,7 +319,7 @@ describe("handleJoinHousehold batching", () => {
   before(() => { process.env.LEDGER_REQUIRE_INVITES = "1"; });
   after(() => { delete process.env.LEDGER_REQUIRE_INVITES; });
 
-  it("reads household, member, and invite docs in 1 transaction wave and preserves not-found precedence", async () => {
+  it("reads household, member, rate-limit, and invite docs in 1 transaction wave and hides a missing household", async () => {
     const db = createInstrumentedMockDb();
     await seedHousehold(db);
     const invite = await dispatchLedgerAction(
@@ -349,7 +349,7 @@ describe("handleJoinHousehold batching", () => {
         { action: "joinHousehold", code: "MISSING01", args: { deviceId: "kid_pad" } },
         { nowMs: BASE_NOW }
       ),
-      (err) => err.code === "not-found"
+      (err) => err.code === "permission-denied"
     );
     assert.equal(db.stats.txWaves, 1);
   });

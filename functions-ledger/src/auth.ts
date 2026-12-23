@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import { FieldValue, Firestore, Timestamp } from "firebase-admin/firestore";
 import { HttpsError } from "firebase-functions/v2/https";
-import { logSecurityEvent, markSecurityAudited, recordSecurityEvent } from "./securityAudit";
+import { hashIp, logSecurityEvent, markSecurityAudited, recordSecurityEvent } from "./securityAudit";
 
 export const PIN_SESSION_TTL_MS = 20 * 60 * 1000;
 export const LOCKOUT_DURATION_MS = 15 * 60 * 1000;
@@ -10,6 +10,17 @@ export const INVITE_TOKEN_TTL_MS = 15 * 60 * 1000;
 export const MIN_INVITE_TTL_MS = 60 * 1000;
 export const MAX_INVITE_TTL_MS = 60 * 60 * 1000;
 export const MAX_ACTIVE_INVITES = 20;
+
+export const JOIN_RATE_LIMIT_COLLECTION = "join_rate_limits";
+export const JOIN_RATE_LIMIT_WINDOW_MS = 15 * 60 * 1000;
+export const JOIN_UID_MAX_FAILURES = 5;
+export const JOIN_IP_MAX_FAILURES = 20;
+export const JOIN_LOCKOUT_BASE_MS = 15 * 60 * 1000;
+export const JOIN_LOCKOUT_MAX_MS = 60 * 60 * 1000;
+export const JOIN_DENIED_MESSAGE =
+  "Could not join household. Check the household code and parent invite token and try again.";
+export const JOIN_RATE_LIMITED_MESSAGE =
+  "Too many failed join attempts. Please wait and try again.";
 
 export interface AuthContext {
   uid: string;
@@ -429,12 +440,94 @@ export function invitesRequired(): boolean {
   return process.env.LEDGER_REQUIRE_INVITES === "1";
 }
 
+function joinUidRateLimitDocId(uid: string): string {
+  const digest = crypto.createHash("sha256").update("join-rl-uid:" + uid).digest("hex").slice(0, 32);
+  return `uid_${digest}`;
+}
+
+interface JoinRateLimitState {
+  attempts: number[];
+  lockedUntilMs: number;
+  lockoutCount: number;
+  updatedAtMs: number;
+}
+
+function readJoinRateLimitState(
+  snap: FirebaseFirestore.DocumentSnapshot | null | undefined,
+  nowMs: number
+): JoinRateLimitState {
+  if (!snap || !snap.exists) {
+    return { attempts: [], lockedUntilMs: 0, lockoutCount: 0, updatedAtMs: 0 };
+  }
+  const data = snap.data() || {};
+  const rawAttempts = Array.isArray(data.attempts) ? data.attempts : [];
+  const windowStart = nowMs - JOIN_RATE_LIMIT_WINDOW_MS;
+  const attempts = rawAttempts
+    .map((v) => (typeof v === "number" ? v : parseTimestampMs(v)))
+    .filter((ts) => Number.isFinite(ts) && ts > windowStart && ts <= nowMs);
+  const rawLockedUntil = data.lockedUntilMs !== undefined ? data.lockedUntilMs : data.lockedUntil;
+  const parsedLockedUntil = parseTimestampMs(rawLockedUntil);
+  const lockedUntilMs = Number.isFinite(parsedLockedUntil) ? parsedLockedUntil : 0;
+  const rawUpdatedAt = data.updatedAtMs !== undefined ? data.updatedAtMs : data.updatedAt;
+  const parsedUpdatedAt = parseTimestampMs(rawUpdatedAt);
+  const updatedAtMs = Number.isFinite(parsedUpdatedAt) ? parsedUpdatedAt : 0;
+  const rawLockoutCount = Number(data.lockoutCount) || 0;
+  // Reset consecutive lockout escalation after a long quiet period.
+  const lockoutCount = updatedAtMs > 0 && nowMs - updatedAtMs > JOIN_LOCKOUT_MAX_MS * 2
+    ? 0
+    : Math.max(0, Math.trunc(rawLockoutCount));
+  return { attempts, lockedUntilMs, lockoutCount, updatedAtMs };
+}
+
+function isJoinRateLimited(state: JoinRateLimitState, maxFailures: number, nowMs: number): boolean {
+  if (state.lockedUntilMs > nowMs) return true;
+  return state.attempts.length >= maxFailures;
+}
+
+function recordJoinFailureInTx(
+  tx: FirebaseFirestore.Transaction,
+  ref: FirebaseFirestore.DocumentReference,
+  state: JoinRateLimitState,
+  maxFailures: number,
+  nowMs: number
+): { justLocked: boolean; lockedUntilMs: number; attemptsInWindow: number } {
+  const nowTs = Timestamp.fromMillis(nowMs);
+  const nextAttempts = [...state.attempts, nowMs];
+  if (nextAttempts.length >= maxFailures) {
+    const nextLockoutCount = state.lockoutCount + 1;
+    const lockoutMs = Math.min(
+      JOIN_LOCKOUT_MAX_MS,
+      JOIN_LOCKOUT_BASE_MS * Math.pow(2, nextLockoutCount - 1)
+    );
+    const lockedUntilMs = nowMs + lockoutMs;
+    tx.set(ref, {
+      attempts: [],
+      lockedUntilMs,
+      lockoutCount: nextLockoutCount,
+      updatedAtMs: nowMs,
+      updatedAt: nowTs,
+      expiresAt: Timestamp.fromMillis(lockedUntilMs + JOIN_RATE_LIMIT_WINDOW_MS)
+    });
+    return { justLocked: true, lockedUntilMs, attemptsInWindow: nextAttempts.length };
+  }
+  tx.set(ref, {
+    attempts: nextAttempts,
+    lockedUntilMs: 0,
+    lockoutCount: state.lockoutCount,
+    updatedAtMs: nowMs,
+    updatedAt: nowTs,
+    expiresAt: Timestamp.fromMillis(nowMs + JOIN_RATE_LIMIT_WINDOW_MS)
+  });
+  return { justLocked: false, lockedUntilMs: 0, attemptsInWindow: nextAttempts.length };
+}
+
 export async function handleJoinHousehold(
   db: Firestore,
   code: string,
   auth: AuthContext,
   args: Record<string, unknown>,
-  nowMs: number = Date.now()
+  nowMs: number = Date.now(),
+  callerIp?: string | null
 ) {
   const deviceId = String(args.deviceId || "").trim();
   const deviceLabel = String(args.deviceLabel || "Hero Device").trim().slice(0, 80);
@@ -442,16 +535,48 @@ export async function handleJoinHousehold(
   const hRef = householdRef(db, code);
   const memRef = hRef.collection("members").doc(auth.uid);
   const invitesRef = hRef.collection("private").doc("invites");
+  const uidLimitRef = db.collection(JOIN_RATE_LIMIT_COLLECTION).doc(joinUidRateLimitDocId(auth.uid));
+  const ipHash = hashIp(callerIp);
+  const ipLimitRef = ipHash ? db.collection(JOIN_RATE_LIMIT_COLLECTION).doc(ipHash) : null;
   const nowTs = Timestamp.fromMillis(nowMs);
   const nowIso = new Date(nowMs).toISOString();
   const requireInvite = invitesRequired();
 
   const txResult = await db.runTransaction(async (tx) => {
-    const [hSnap, existing, prefetchedInvitesSnap] = requireInvite && inviteToken
-      ? await tx.getAll(hRef, memRef, invitesRef)
-      : await tx.getAll(hRef, memRef);
+    const refs: FirebaseFirestore.DocumentReference[] = [hRef, memRef, uidLimitRef];
+    const ipIdx = ipLimitRef ? refs.push(ipLimitRef) - 1 : -1;
+    const invitesIdx = requireInvite && inviteToken ? refs.push(invitesRef) - 1 : -1;
+    const snaps = await tx.getAll(...refs);
+    const hSnap = snaps[0];
+    const existing = snaps[1];
+    const uidLimitSnap = snaps[2];
+    const ipLimitSnap = ipIdx >= 0 ? snaps[ipIdx] : null;
+    const prefetchedInvitesSnap = invitesIdx >= 0 ? snaps[invitesIdx] : null;
+
+    const uidState = readJoinRateLimitState(uidLimitSnap, nowMs);
+    const ipState = readJoinRateLimitState(ipLimitSnap, nowMs);
+    const uidLocked = isJoinRateLimited(uidState, JOIN_UID_MAX_FAILURES, nowMs);
+    const ipLocked = ipLimitRef ? isJoinRateLimited(ipState, JOIN_IP_MAX_FAILURES, nowMs) : false;
+
+    const recordFailure = (reason: "not_found" | "missing_invite" | "invalid_invite") => {
+      const uidRes = recordJoinFailureInTx(tx, uidLimitRef, uidState, JOIN_UID_MAX_FAILURES, nowMs);
+      const ipRes = ipLimitRef
+        ? recordJoinFailureInTx(tx, ipLimitRef, ipState, JOIN_IP_MAX_FAILURES, nowMs)
+        : { justLocked: false, lockedUntilMs: 0, attemptsInWindow: 0 };
+      return {
+        status: "join_failed" as const,
+        reason,
+        justLocked: uidRes.justLocked || ipRes.justLocked,
+        uidAttempts: uidRes.attemptsInWindow,
+        ipAttempts: ipRes.attemptsInWindow
+      };
+    };
+
     if (!hSnap.exists) {
-      throw new HttpsError("not-found", "Household not found");
+      if (uidLocked || ipLocked) {
+        return { status: "rate_limited" as const, scope: uidLocked ? ("uid" as const) : ("ip" as const) };
+      }
+      return recordFailure("not_found");
     }
     // Existing members of a retired shared household keep their doc; nobody new is added.
     if (!existing.exists && isRetiredSharedHouseholdCode(code)) {
@@ -487,6 +612,12 @@ export async function handleJoinHousehold(
     }
     const isVerifiedParent = matchedByUid || matchedByEmail;
     const role = isVerifiedParent ? "parent" : "device";
+
+    // A lockout blocks new joins only: existing members (a kid tablet after a few typos,
+    // a family behind one NAT) and verified parents can always re-join.
+    if ((uidLocked || ipLocked) && !existing.exists && !isVerifiedParent) {
+      return { status: "rate_limited" as const, scope: uidLocked ? ("uid" as const) : ("ip" as const) };
+    }
 
     if (matchedByEmail) {
       const placeholderId = legacyParentPlaceholderId(normalizedEmail);
@@ -553,7 +684,7 @@ export async function handleJoinHousehold(
 
     if (requireInvite && !isVerifiedParent) {
       if (!inviteToken) {
-        throw new HttpsError("permission-denied", "An invite token from a parent is required to join this household");
+        return recordFailure("missing_invite");
       }
 
       const providedHashBuf = hashInviteToken(inviteToken);
@@ -572,13 +703,13 @@ export async function handleJoinHousehold(
       }
 
       if (!matchedId) {
-        throw new HttpsError("permission-denied", "Invalid, expired, or already-used invite token");
+        return recordFailure("invalid_invite");
       }
 
       const matched = tokens[matchedId];
       const expMs = parseTimestampMs(matched.expiresAt);
       if (matched.usedAt || matched.revokedAt || !Number.isFinite(expMs) || expMs <= nowMs) {
-        throw new HttpsError("permission-denied", "Invalid, expired, or already-used invite token");
+        return recordFailure("invalid_invite");
       }
 
       const updatedTokens: Record<string, InviteRecord> = {
@@ -605,8 +736,49 @@ export async function handleJoinHousehold(
       joinedAt: nowTs,
       lastSeenAt: nowTs
     });
+    if (uidLimitSnap.exists) {
+      tx.delete(uidLimitRef);
+    }
     return { status: "joined" as const, alreadyMember: false, role, effectiveDeviceId: deviceId, roleChanged: true };
   });
+
+  if (txResult.status === "rate_limited") {
+    logSecurityEvent(code, auth, {
+      event: "household_join_rate_limited",
+      outcome: "locked",
+      severity: "WARNING",
+      deviceId: deviceId || null,
+      ip: callerIp || null,
+      nowMs,
+      details: { scope: txResult.scope }
+    });
+    throw markSecurityAudited(new HttpsError("resource-exhausted", JOIN_RATE_LIMITED_MESSAGE));
+  }
+
+  if (txResult.status === "join_failed") {
+    logSecurityEvent(code, auth, {
+      event: txResult.justLocked ? "household_join_rate_limited" : "household_join_denied",
+      outcome: txResult.justLocked ? "just_locked" : "denied",
+      severity: "WARNING",
+      deviceId: deviceId || null,
+      ip: callerIp || null,
+      nowMs,
+      details: {
+        reason: txResult.reason,
+        uidAttempts: txResult.uidAttempts,
+        ipAttempts: txResult.ipAttempts
+      }
+    });
+    if (txResult.justLocked) {
+      throw markSecurityAudited(new HttpsError("resource-exhausted", JOIN_RATE_LIMITED_MESSAGE));
+    }
+    // With invites off a success already shows the household exists, so a mistyped code
+    // keeps its plain "not found" answer (the app treats that as non-fatal).
+    if (txResult.reason === "not_found" && !requireInvite) {
+      throw markSecurityAudited(new HttpsError("not-found", "Household not found"));
+    }
+    throw markSecurityAudited(new HttpsError("permission-denied", JOIN_DENIED_MESSAGE));
+  }
 
   if (txResult.status === "retired_code") {
     logSecurityEvent(code, auth, {
