@@ -471,7 +471,6 @@ function applyPendingParentIntent(state) {
     null;
   if (!targetHero) return;
   setActiveAdminTab('kids');
-  isAppDeviceDrawerOpen = false;
   editingKid = { ...targetHero };
   editKidPhotoError = '';
   editKidReturnView = intent.returnView === 'profile' ? 'profile' : null;
