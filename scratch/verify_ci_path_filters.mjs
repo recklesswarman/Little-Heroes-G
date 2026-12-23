@@ -23,15 +23,23 @@ const shellGlobToRegExp = (pattern) => {
   return new RegExp(`^${regexStr}$`);
 };
 
-const extractRootCasePatterns = (ciWorkflow) => {
+const extractCasePatterns = (ciWorkflow, scopeVar) => {
   const match = ciWorkflow.match(
-    /case "\$\{file\}" in\n\s+([^\n]+)\)\n\s+root=true\n\s+;;\n\s+esac/
+    new RegExp(`case "\\$\\{file\\}" in\\n\\s+([^\\n]+)\\)\\n\\s+${scopeVar}=true\\n\\s+;;\\n\\s+esac`)
   );
   if (!match) return [];
   return match[1]
     .split('|')
     .map((entry) => entry.trim())
     .filter(Boolean);
+};
+
+const extractJobBlock = (workflow, jobName) => {
+  const jobsSection = workflow.slice(workflow.indexOf('\njobs:'));
+  const match = jobsSection.match(
+    new RegExp(`\\n  ${jobName}:\\n([\\s\\S]*?)(?=\\n  [A-Za-z][\\w-]*:\\n|$)`)
+  );
+  return match ? match[1] : '';
 };
 
 const extractEventPaths = (workflow, eventName) => {
@@ -49,10 +57,10 @@ const extractEventPaths = (workflow, eventName) => {
     .map((line) => line.slice(2).trim().replace(/^["']|["']$/g, ''));
 };
 
-// 1. Verify .github/workflows/ci.yml root scope path filters
+// 1. Verify .github/workflows/ci.yml root and worker scope path filters
 {
   const ci = readWorkflow('ci.yml');
-  const rootPatterns = extractRootCasePatterns(ci);
+  const rootPatterns = extractCasePatterns(ci, 'root');
   const rootRegexes = rootPatterns.map(shellGlobToRegExp);
   const matchesRoot = (filePath) => rootRegexes.some((re) => re.test(filePath));
 
@@ -99,6 +107,59 @@ const extractEventPaths = (workflow, eventName) => {
   check(
     'ci.yml: root-lint-build is gated on needs.changes.outputs.root == \'true\'',
     /root-lint-build:\n\s+needs: changes\n\s+if: [^\n]*needs\.changes\.outputs\.root == 'true'/.test(ci)
+  );
+
+  // Worker scope path filter, job definition, and required test aggregator wiring
+  const changesJob = extractJobBlock(ci, 'changes');
+  const workerJob = extractJobBlock(ci, 'worker');
+  const testJob = extractJobBlock(ci, 'test');
+
+  check(
+    'ci.yml: changes job exposes worker output',
+    /outputs:[\s\S]*?\n\s+worker:\s*\$\{\{\s*steps\.filter\.outputs\.worker\s*\}\}/.test(changesJob)
+  );
+
+  const workerPatterns = extractCasePatterns(ci, 'worker');
+  const workerRegexes = workerPatterns.map(shellGlobToRegExp);
+  const matchesWorker = (filePath) => workerRegexes.some((re) => re.test(filePath));
+
+  check('ci.yml: extracted worker=true case patterns from changes job', workerPatterns.length > 0);
+
+  const expectedWorkerFiles = [
+    'cloudflare-worker/worker.js',
+    'cloudflare-worker/wrangler.toml',
+    'cloudflare-worker/package-lock.json',
+    '.github/workflows/deploy-worker.yml',
+    'eslint.config.js',
+  ];
+  for (const filePath of expectedWorkerFiles) {
+    check(`ci.yml: worker=true case matches "${filePath}"`, matchesWorker(filePath));
+  }
+
+  const unexpectedWorkerFiles = [
+    'src/app.js',
+    'functions/src/index.ts',
+    'AGENTS.md',
+  ];
+  for (const filePath of unexpectedWorkerFiles) {
+    check(`ci.yml: worker=true case skips unrelated "${filePath}"`, !matchesWorker(filePath));
+  }
+
+  check(
+    'ci.yml: worker job is gated on needs.changes.outputs.worker == \'true\'',
+    /worker:\n\s+needs: changes\n\s+if: github\.head_ref != 'bot\/nightly-security-fix' && needs\.changes\.outputs\.worker == 'true'/.test(ci)
+  );
+  check(
+    'ci.yml: worker job runs npm run lint:worker and npx wrangler deploy --dry-run --outdir dist without secrets',
+    workerJob.includes('npm run lint:worker') &&
+      workerJob.includes('npx wrangler deploy --dry-run --outdir dist') &&
+      !workerJob.includes('CLOUDFLARE_API_TOKEN')
+  );
+  check(
+    'ci.yml: test aggregator depends on worker and validates WORKER_RESULT',
+    /\n\s+- worker\n/.test(testJob) &&
+      testJob.includes('WORKER_RESULT: ${{ needs.worker.result }}') &&
+      testJob.includes('check_result "worker" "${WORKER_RESULT}"')
   );
 }
 
