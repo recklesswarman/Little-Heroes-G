@@ -1,8 +1,7 @@
 // Unified structured JSON security logger for the Express server boundary.
 // Never logs raw PINs, bearer tokens, secrets, or full request bodies.
 import { createHash } from 'node:crypto';
-import { ignoreExpectedError } from './logger.js';
-import { getTraceContext } from './traceContext.js';
+import { formatLogEntry, ignoreExpectedError } from './logger.js';
 
 const SENSITIVE_KEY_PATTERN = /(^|[_-])(pin|newpin|pinhash|pinsalt|token|secret|password|authorization|cookie|signature|apikey|api_key|hash|salt)($|[_-])/i;
 const MAX_STRING_LEN = 160;
@@ -93,31 +92,36 @@ export function logSecurityEvent(
     ip,
     reason,
     details,
+    requestId,
     now = Date.now
   } = {},
   { writer = (line) => process.stderr.write(`${line}\n`) } = {}
 ) {
-  const traceCtx = getTraceContext();
-  const entry = {
+  const safeService = String(service || 'little-heroes-server').slice(0, 80);
+  const safeEvent = String(event || 'security_rejection').slice(0, 80);
+  const safeStatusCode = Number.isFinite(Number(statusCode)) ? Number(statusCode) : null;
+  const fields = {
     timestamp: new Date(typeof now === 'function' ? now() : now).toISOString(),
-    severity,
     category: 'security',
-    service: String(service || 'little-heroes-server').slice(0, 80),
-    event: String(event || 'security_rejection').slice(0, 80),
+    service: safeService,
+    event: safeEvent,
     route: String(route || 'unknown').split('?')[0].slice(0, 160),
     ...(method ? { method: String(method).toUpperCase().slice(0, 16) } : {}),
-    ...(Number.isFinite(Number(statusCode)) ? { statusCode: Number(statusCode) } : {}),
+    ...(safeStatusCode !== null ? { statusCode: safeStatusCode, status: safeStatusCode } : {}),
     callerIpHash: hashIp(ip),
     ...(reason ? { reason: String(reason).slice(0, 120) } : {}),
-    ...(traceCtx ? {
-      requestId: traceCtx.requestId,
-      traceId: traceCtx.traceId,
-      spanId: traceCtx.spanId,
-      ...(traceCtx.gcpTrace ? { 'logging.googleapis.com/trace': traceCtx.gcpTrace } : {})
-    } : {})
+    ...(requestId !== undefined ? { requestId } : {})
   };
   const safeDetails = sanitizeDetails(details);
-  if (safeDetails) entry.details = safeDetails;
+  if (safeDetails) fields.details = safeDetails;
+
+  let entry;
+  try {
+    entry = formatLogEntry(severity, safeEvent, fields);
+  } catch (err) {
+    ignoreExpectedError('best-effort security log formatting must never disrupt request handling', err);
+    entry = { severity, ...fields };
+  }
 
   try {
     writer(JSON.stringify(entry));

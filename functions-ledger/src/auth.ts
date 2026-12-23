@@ -558,7 +558,14 @@ export async function handleJoinHousehold(
     const uidLocked = isJoinRateLimited(uidState, JOIN_UID_MAX_FAILURES, nowMs);
     const ipLocked = ipLimitRef ? isJoinRateLimited(ipState, JOIN_IP_MAX_FAILURES, nowMs) : false;
 
-    const recordFailure = (reason: "not_found" | "missing_invite" | "invalid_invite") => {
+    type JoinFailureReason =
+      | "not_found"
+      | "missing_token"
+      | "unmatched_token"
+      | "used_token"
+      | "revoked_token"
+      | "expired_token";
+    const recordFailure = (reason: JoinFailureReason) => {
       const uidRes = recordJoinFailureInTx(tx, uidLimitRef, uidState, JOIN_UID_MAX_FAILURES, nowMs);
       const ipRes = ipLimitRef
         ? recordJoinFailureInTx(tx, ipLimitRef, ipState, JOIN_IP_MAX_FAILURES, nowMs)
@@ -684,7 +691,7 @@ export async function handleJoinHousehold(
 
     if (requireInvite && !isVerifiedParent) {
       if (!inviteToken) {
-        return recordFailure("missing_invite");
+        return recordFailure("missing_token");
       }
 
       const providedHashBuf = hashInviteToken(inviteToken);
@@ -703,13 +710,19 @@ export async function handleJoinHousehold(
       }
 
       if (!matchedId) {
-        return recordFailure("invalid_invite");
+        return recordFailure("unmatched_token");
       }
 
       const matched = tokens[matchedId];
       const expMs = parseTimestampMs(matched.expiresAt);
-      if (matched.usedAt || matched.revokedAt || !Number.isFinite(expMs) || expMs <= nowMs) {
-        return recordFailure("invalid_invite");
+      if (matched.usedAt) {
+        return recordFailure("used_token");
+      }
+      if (matched.revokedAt) {
+        return recordFailure("revoked_token");
+      }
+      if (!Number.isFinite(expMs) || expMs <= nowMs) {
+        return recordFailure("expired_token");
       }
 
       const updatedTokens: Record<string, InviteRecord> = {
@@ -756,25 +769,58 @@ export async function handleJoinHousehold(
   }
 
   if (txResult.status === "join_failed") {
+    const isInviteRejection = txResult.reason !== "not_found";
+    if (txResult.justLocked) {
+      logSecurityEvent(code, auth, {
+        event: "household_join_rate_limited",
+        outcome: "just_locked",
+        severity: "WARNING",
+        deviceId: deviceId || null,
+        ip: callerIp || null,
+        nowMs,
+        details: {
+          action: "joinHousehold",
+          reason: txResult.reason,
+          uidAttempts: txResult.uidAttempts,
+          ipAttempts: txResult.ipAttempts
+        }
+      });
+      throw markSecurityAudited(new HttpsError("resource-exhausted", JOIN_RATE_LIMITED_MESSAGE));
+    }
+    if (isInviteRejection) {
+      logSecurityEvent(code, auth, {
+        event: "household_join_invite_rejected",
+        outcome: "denied",
+        severity: "WARNING",
+        deviceId: deviceId || null,
+        ip: callerIp || null,
+        nowMs,
+        details: {
+          action: "joinHousehold",
+          reason: txResult.reason,
+          uidAttempts: txResult.uidAttempts,
+          ipAttempts: txResult.ipAttempts
+        }
+      });
+      throw markSecurityAudited(new HttpsError("permission-denied", JOIN_DENIED_MESSAGE));
+    }
     logSecurityEvent(code, auth, {
-      event: txResult.justLocked ? "household_join_rate_limited" : "household_join_denied",
-      outcome: txResult.justLocked ? "just_locked" : "denied",
+      event: "household_join_denied",
+      outcome: "denied",
       severity: "WARNING",
       deviceId: deviceId || null,
       ip: callerIp || null,
       nowMs,
       details: {
+        action: "joinHousehold",
         reason: txResult.reason,
         uidAttempts: txResult.uidAttempts,
         ipAttempts: txResult.ipAttempts
       }
     });
-    if (txResult.justLocked) {
-      throw markSecurityAudited(new HttpsError("resource-exhausted", JOIN_RATE_LIMITED_MESSAGE));
-    }
     // With invites off a success already shows the household exists, so a mistyped code
     // keeps its plain "not found" answer (the app treats that as non-fatal).
-    if (txResult.reason === "not_found" && !requireInvite) {
+    if (!requireInvite) {
       throw markSecurityAudited(new HttpsError("not-found", "Household not found"));
     }
     throw markSecurityAudited(new HttpsError("permission-denied", JOIN_DENIED_MESSAGE));

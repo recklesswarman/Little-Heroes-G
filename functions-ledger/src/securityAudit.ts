@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import { Firestore, Timestamp } from "firebase-admin/firestore";
 import * as logger from "firebase-functions/logger";
-import { householdTag } from "./logging";
+import { getActiveLedgerTraceContext, householdTag } from "./logging";
 
 export const AUDIT_TTL_DAYS = 90;
 export const AUDIT_TTL_MS = AUDIT_TTL_DAYS * 24 * 60 * 60 * 1000;
@@ -130,6 +130,10 @@ export interface SecurityLogPayload {
   actorProvider: string | null;
   deviceTag: string | null;
   ipHash: string | null;
+  requestId: string | null;
+  traceId?: string;
+  spanId?: string;
+  "logging.googleapis.com/trace"?: string;
   timestamp: string;
   details: Record<string, unknown>;
 }
@@ -147,6 +151,7 @@ export function logSecurityEvent(
   const severity: SecuritySeverity = input.severity ?? "INFO";
   let payload: SecurityLogPayload;
   try {
+    const active = getActiveLedgerTraceContext();
     payload = {
       category: "security",
       service: "functions-ledger",
@@ -158,6 +163,12 @@ export function logSecurityEvent(
       actorProvider: auth?.signInProvider ? String(auth.signInProvider).slice(0, 64) : null,
       deviceTag: input.deviceId ? deviceTag(String(input.deviceId).trim().slice(0, 128)) : null,
       ipHash: hashIp(input.ip),
+      requestId: active?.requestId ?? null,
+      ...(active ? {
+        traceId: active.traceId,
+        spanId: active.spanId,
+        "logging.googleapis.com/trace": active.gcpTrace
+      } : {}),
       timestamp: new Date(nowMs).toISOString(),
       details: sanitizeDetails(input.details)
     };
@@ -173,6 +184,7 @@ export function logSecurityEvent(
       actorProvider: null,
       deviceTag: null,
       ipHash: null,
+      requestId: null,
       timestamp: new Date(nowMs).toISOString(),
       details: {}
     };
@@ -210,9 +222,21 @@ export async function recordSecurityEvent(
 
   try {
     payload = logSecurityEvent(code, auth, { ...input, nowMs });
-    // The household is the document path, so the audit doc doesn't repeat its tag.
-    const { householdTag: _omit, ...docFields } = payload;
+    // The household is the document path, so the audit doc doesn't repeat its tag
+    // or Cloud Logging-only request/trace correlation fields.
+    const {
+      householdTag: _omit,
+      requestId: _omitReqId,
+      traceId: _omitTraceId,
+      spanId: _omitSpanId,
+      "logging.googleapis.com/trace": _omitGcpTrace,
+      ...docFields
+    } = payload;
     void _omit;
+    void _omitReqId;
+    void _omitTraceId;
+    void _omitSpanId;
+    void _omitGcpTrace;
     const auditDoc = {
       ...docFields,
       createdAt: Timestamp.fromMillis(nowMs),
@@ -235,15 +259,28 @@ export async function recordSecurityEvent(
     }
   } catch (err) {
     try {
-      logger.warn("security_audit_write_failed", {
+      const originalEvent = payload?.event ?? String(input?.event || "unknown").slice(0, 80);
+      const active = getActiveLedgerTraceContext();
+      logger.error("security_audit_write_failed", {
         category: "security",
         service: "functions-ledger",
+        severity: "ERROR",
+        event: "security_audit_write_failed",
+        outcome: "error",
         householdTag: householdTag(code),
-        event: payload?.event ?? String(input?.event || "unknown").slice(0, 80),
-        error: err instanceof Error ? err.message.slice(0, 160) : String(err).slice(0, 160)
+        requestId: active?.requestId ?? null,
+        ...(active ? {
+          traceId: active.traceId,
+          spanId: active.spanId,
+          "logging.googleapis.com/trace": active.gcpTrace
+        } : {}),
+        error: err instanceof Error ? err.message.slice(0, 160) : String(err).slice(0, 160),
+        details: {
+          originalEvent
+        }
       });
     } catch (logErr) {
-      ignoreExpectedError("best-effort security audit warning logger must never propagate errors", logErr);
+      ignoreExpectedError("best-effort security audit error logger must never propagate errors", logErr);
     }
   }
 }

@@ -1,0 +1,44 @@
+{
+  "name": "little_heroes_security_rejection_spikes",
+  "description": "Counts high-volume security rejection events (rate_limit_exceeded, rate_limited, and household_join_invite_rejected) across Express, Cloud Functions, Ledger Functions, and AGY for threshold-based spike alerting.",
+  "filter": "jsonPayload.category=\"security\" AND (jsonPayload.event=\"rate_limit_exceeded\" OR jsonPayload.event=\"rate_limited\" OR jsonPayload.event=\"household_join_invite_rejected\")",
+  "metricDescriptor": {
+    "metricKind": "DELTA",
+    "valueType": "INT64",
+    "unit": "1",
+    "labels": [
+      {
+        "key": "service",
+        "valueType": "STRING",
+        "description": "Backend service emitting the security rejection log"
+      },
+      {
+        "key": "event",
+        "valueType": "STRING",
+        "description": "Security rejection event name (rate_limit_exceeded, rate_limited, household_join_invite_rejected)"
+      },
+      {
+        "key": "reason",
+        "valueType": "STRING",
+        "description": "Safe rejection reason or rate limiter name"
+      },
+      {
+        "key": "caller_ip_hash",
+        "valueType": "STRING",
+        "description": "Hashed network prefix from Express security logs (callerIpHash)"
+      },
+      {
+        "key": "ip_hash",
+        "valueType": "STRING",
+        "description": "Hashed network prefix from Cloud Functions / Ledger security logs (ipHash)"
+      }
+    ]
+  },
+  "labelExtractors": {
+    "service": "EXTRACT(jsonPayload.service)",
+    "event": "EXTRACT(jsonPayload.event)",
+    "reason": "EXTRACT(jsonPayload.reason)",
+    "caller_ip_hash": "EXTRACT(jsonPayload.callerIpHash)",
+    "ip_hash": "EXTRACT(jsonPayload.ipHash)"
+  }
+}
