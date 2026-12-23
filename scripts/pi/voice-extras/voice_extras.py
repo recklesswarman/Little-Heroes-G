@@ -20,6 +20,7 @@ import io
 import json
 import os
 import re
+import secrets
 import shutil
 import subprocess
 import sys
@@ -42,7 +43,11 @@ MAX_AUDIO = 6 * 1024 * 1024
 WORD_RE = re.compile(r"[A-Za-z][A-Za-z'’]*")
 SENTENCE_RE = re.compile(r"[^.!?]+[.!?]*[\"'”]?\s*")
 VOICE_RE = re.compile(r"^[a-z]{2}_[a-z]{1,20}$")
-REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
+REQUEST_ID_RE = re.compile(r"\A[A-Za-z0-9._-]{1,128}\Z")
+TRACEPARENT_RE = re.compile(r"\A00-([0-9a-f]{32})-([0-9a-f]{16})-([0-9a-f]{2})\Z")
+TRACESTATE_RE = re.compile(r"\A[\x20-\x7e]{1,512}\Z")
+ZERO_TRACE_ID = "0" * 32
+ZERO_SPAN_ID = "0" * 16
 CTRL_RE = re.compile(r"[\r\n\t\x00-\x1f]")
 
 _lock = threading.Lock()
@@ -74,13 +79,69 @@ def log_json(severity, event, message="", **fields):
     return entry
 
 
+def _get_header(headers, name):
+    if not headers:
+        return None
+    if hasattr(headers, "get"):
+        val = headers.get(name)
+        if val is not None:
+            return val
+    lower = name.lower()
+    if hasattr(headers, "items"):
+        for k, v in headers.items():
+            if isinstance(k, str) and k.lower() == lower:
+                return v
+    return None
+
+
 def extract_request_id(headers):
-    raw = headers.get("X-Request-Id") if headers else None
+    raw = _get_header(headers, "X-Request-Id")
     if isinstance(raw, str):
-        clean = CTRL_RE.sub("", raw.replace("\r", "").replace("\n", "").strip())[:128]
-        if clean and REQUEST_ID_RE.fullmatch(clean):
-            return clean
+        if not CTRL_RE.search(raw):
+            clean = raw.strip()
+            if clean and REQUEST_ID_RE.fullmatch(clean):
+                return clean
     return str(uuid.uuid4())
+
+
+def extract_trace_context(headers):
+    request_id = extract_request_id(headers)
+    raw_tp = _get_header(headers, "traceparent")
+    trace_id = None
+    span_id = None
+    trace_flags = "01"
+    traceparent = None
+
+    if isinstance(raw_tp, str) and not CTRL_RE.search(raw_tp):
+        candidate = raw_tp.strip()
+        match = TRACEPARENT_RE.fullmatch(candidate)
+        if match and match.group(1) != ZERO_TRACE_ID and match.group(2) != ZERO_SPAN_ID:
+            trace_id = match.group(1)
+            span_id = match.group(2)
+            trace_flags = match.group(3)
+            traceparent = candidate
+
+    if not trace_id or not span_id:
+        trace_id = secrets.token_hex(16)
+        span_id = secrets.token_hex(8)
+        trace_flags = "01"
+        traceparent = f"00-{trace_id}-{span_id}-{trace_flags}"
+
+    raw_ts = _get_header(headers, "tracestate")
+    tracestate = ""
+    if isinstance(raw_ts, str) and not CTRL_RE.search(raw_ts):
+        candidate_ts = raw_ts.strip()
+        if candidate_ts and TRACESTATE_RE.fullmatch(candidate_ts):
+            tracestate = candidate_ts
+
+    return {
+        "requestId": request_id,
+        "traceId": trace_id,
+        "spanId": span_id,
+        "traceFlags": trace_flags,
+        "traceparent": traceparent,
+        "tracestate": tracestate,
+    }
 
 
 def _record_lock_wait(wait_ms):
@@ -135,8 +196,13 @@ def resolve_alert_script():
     return None
 
 
-def notify_repeated_errors(path, error_type, consecutive, request_id):
+def notify_repeated_errors(path, error_type, consecutive, request_id, trace_id=None, span_id=None):
     script = resolve_alert_script()
+    trace_fields = {}
+    if trace_id:
+        trace_fields["traceId"] = trace_id
+    if span_id:
+        trace_fields["spanId"] = span_id
     if not script:
         log_json(
             "WARNING",
@@ -145,6 +211,7 @@ def notify_repeated_errors(path, error_type, consecutive, request_id):
             path=path,
             consecutiveErrors=consecutive,
             requestId=request_id,
+            **trace_fields,
         )
         return False
     msg = (
@@ -179,6 +246,7 @@ def notify_repeated_errors(path, error_type, consecutive, request_id):
                 consecutiveErrors=consecutive,
                 requestId=request_id,
                 alertKey="voice-extras-500",
+                **trace_fields,
             )
             return True
         log_json(
@@ -190,6 +258,7 @@ def notify_repeated_errors(path, error_type, consecutive, request_id):
             requestId=request_id,
             returncode=proc.returncode,
             stderr=(proc.stderr or "")[:300],
+            **trace_fields,
         )
         return False
     except Exception as alert_err:
@@ -201,6 +270,7 @@ def notify_repeated_errors(path, error_type, consecutive, request_id):
             consecutiveErrors=consecutive,
             requestId=request_id,
             error=str(alert_err)[:300],
+            **trace_fields,
         )
         return False
 
@@ -293,27 +363,40 @@ def transcribe(audio_bytes):
 class Handler(BaseHTTPRequestHandler):
     server_version = "LittleHeroesVoiceExtras/1"
 
+    def _ensure_trace_ctx(self):
+        ctx = getattr(self, "_trace_ctx", None)
+        if ctx is None:
+            ctx = extract_trace_context(getattr(self, "headers", None))
+            self._trace_ctx = ctx
+            self._request_id = ctx["requestId"]
+        return ctx
+
     def log_message(self, fmt, *args):
         msg = fmt % args if args else str(fmt)
+        ctx = self._ensure_trace_ctx()
         log_json(
             "INFO",
             "http_access",
             message=msg,
             client=self.address_string(),
             path=getattr(self, "path", None),
-            requestId=getattr(self, "_request_id", None),
+            requestId=ctx["requestId"],
+            traceId=ctx["traceId"],
+            spanId=ctx["spanId"],
         )
 
     def send_json(self, status, data):
+        ctx = self._ensure_trace_ctx()
         body = json.dumps(data).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
-        req_id = getattr(self, "_request_id", None)
-        if isinstance(req_id, str):
-            safe_req_id = req_id.replace("\r", "").replace("\n", "")
-            if REQUEST_ID_RE.fullmatch(safe_req_id):
-                self.send_header("X-Request-Id", safe_req_id)
+        req_id = ctx.get("requestId")
+        if isinstance(req_id, str) and not CTRL_RE.search(req_id) and REQUEST_ID_RE.fullmatch(req_id):
+            self.send_header("X-Request-Id", req_id)
+        tp = ctx.get("traceparent")
+        if isinstance(tp, str) and not CTRL_RE.search(tp) and TRACEPARENT_RE.fullmatch(tp):
+            self.send_header("traceparent", tp)
         self.end_headers()
         self.wfile.write(body)
 
@@ -324,13 +407,17 @@ class Handler(BaseHTTPRequestHandler):
         return self.rfile.read(length)
 
     def do_GET(self):
-        self._request_id = extract_request_id(self.headers)
+        self._trace_ctx = extract_trace_context(self.headers)
+        self._request_id = self._trace_ctx["requestId"]
         if self.path == "/health":
             return self.send_json(200, available())
         self.send_json(404, {"error": "not found"})
 
     def do_POST(self):
-        self._request_id = extract_request_id(self.headers)
+        self._trace_ctx = extract_trace_context(self.headers)
+        self._request_id = self._trace_ctx["requestId"]
+        trace_id = self._trace_ctx["traceId"]
+        span_id = self._trace_ctx["spanId"]
         lock_wait_ms = 0.0
         render_ms = 0.0
         render_start = None
@@ -349,6 +436,8 @@ class Handler(BaseHTTPRequestHandler):
                         lockWaitMs=0.0,
                         renderMs=0.0,
                         requestId=self._request_id,
+                        traceId=trace_id,
+                        spanId=span_id,
                     )
                     return self.send_json(400, {"error": "text is required"})
                 voice = str(data.get("voice") or DEFAULT_VOICE)
@@ -371,6 +460,8 @@ class Handler(BaseHTTPRequestHandler):
                     lockWaitMs=lock_wait_ms,
                     renderMs=render_ms,
                     requestId=self._request_id,
+                    traceId=trace_id,
+                    spanId=span_id,
                 )
                 return self.send_json(200, result)
             if self.path == "/moonshine":
@@ -385,6 +476,8 @@ class Handler(BaseHTTPRequestHandler):
                         lockWaitMs=0.0,
                         renderMs=0.0,
                         requestId=self._request_id,
+                        traceId=trace_id,
+                        spanId=span_id,
                     )
                     return self.send_json(400, {"error": "send the recording as the body"})
                 wait_start = time.monotonic()
@@ -404,6 +497,8 @@ class Handler(BaseHTTPRequestHandler):
                     lockWaitMs=lock_wait_ms,
                     renderMs=render_ms,
                     requestId=self._request_id,
+                    traceId=trace_id,
+                    spanId=span_id,
                 )
                 return self.send_json(200, {"text": transcript})
             self.send_json(404, {"error": "not found"})
@@ -421,13 +516,22 @@ class Handler(BaseHTTPRequestHandler):
                 lockWaitMs=lock_wait_ms,
                 renderMs=render_ms,
                 requestId=self._request_id,
+                traceId=trace_id,
+                spanId=span_id,
                 errorType=type(err).__name__,
                 error=str(err)[:300],
                 traceback=tb,
                 consecutiveErrors=consecutive,
             )
             if consecutive >= ALERT_THRESHOLD:
-                notify_repeated_errors(self.path, type(err).__name__, consecutive, self._request_id)
+                notify_repeated_errors(
+                    self.path,
+                    type(err).__name__,
+                    consecutive,
+                    self._request_id,
+                    trace_id=trace_id,
+                    span_id=span_id,
+                )
             self.send_json(500, {"error": "Internal voice extras error", "requestId": self._request_id})
 
 

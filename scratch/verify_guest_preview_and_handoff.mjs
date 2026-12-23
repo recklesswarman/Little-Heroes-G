@@ -18,6 +18,16 @@ import {
   getInstallPromptState,
   __setMockInstallPrompt
 } from '../src/pwa/installPrompt.js';
+import {
+  LIVE_REGION_POLITE_ID,
+  LIVE_REGION_ASSERTIVE_ID,
+  initLiveRegions
+} from '../src/utils/ariaControls.js';
+import {
+  resolveCanonicalView,
+  formatDocumentTitle,
+  resolveRouteFromLocation
+} from '../src/routing/routeManifest.js';
 
 let passed = 0;
 let failed = 0;
@@ -252,17 +262,251 @@ check(
   'iOS Safari detector accurately identifies iOS Safari for manual Add to Home Screen guidance'
 );
 
-// Copy Code button copies exact sync code
+// Copy Code button copies exact sync code & announces politely
+initLiveRegions();
+const flushLiveRegion = () => new Promise((resolve) => setTimeout(resolve, 30));
+
 const copyBtn = document.getElementById('handoff-copy-code-btn');
 check(Boolean(copyBtn), 'Handoff screen renders Copy Code button');
 await copyBtn.click();
+await flushLiveRegion();
+document.body.setMockHtml(renderLandingAuthModal());
+attachLandingAuthModalListeners();
 check(copiedText === handoffRes.syncCode, `Copy Code button copies exact sync code (${copiedText})`);
+check(
+  document.body.innerHTML.includes('Copied!'),
+  'Copy Code button shows Copied! label on clipboard success'
+);
+check(
+  document.getElementById(LIVE_REGION_POLITE_ID)?.textContent === 'Family sync code copied.',
+  'Copy Code success announces politely via announceStatus'
+);
 
-// Install App button invokes deferred beforeinstallprompt
+// Copy Code failure shows error label and announces assertively
+Object.defineProperty(globalThis, 'navigator', {
+  configurable: true,
+  value: {
+    userAgent: 'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36',
+    clipboard: {
+      writeText: async () => { throw new Error('Clipboard denied'); }
+    }
+  }
+});
+document.getElementById(LIVE_REGION_ASSERTIVE_ID).textContent = '';
+await document.getElementById('handoff-copy-code-btn').click();
+await flushLiveRegion();
+document.body.setMockHtml(renderLandingAuthModal());
+attachLandingAuthModalListeners();
+check(
+  document.body.innerHTML.includes('Copy Failed') && !document.body.innerHTML.includes('Copied!'),
+  'Copy Code failure shows Copy Failed label instead of Copied!'
+);
+check(
+  (document.getElementById(LIVE_REGION_ASSERTIVE_ID)?.textContent || '').includes('Could not copy sync code'),
+  'Copy Code failure announces assertively via announceStatus'
+);
+
+// Share Code via navigator.share success announces politely
+let shareCalled = false;
+Object.defineProperty(globalThis, 'navigator', {
+  configurable: true,
+  value: {
+    userAgent: 'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36',
+    share: async () => { shareCalled = true; },
+    clipboard: {
+      writeText: async (text) => { copiedText = text; }
+    }
+  }
+});
+document.getElementById(LIVE_REGION_POLITE_ID).textContent = '';
+await document.getElementById('handoff-share-code-btn').click();
+await flushLiveRegion();
+document.body.setMockHtml(renderLandingAuthModal());
+attachLandingAuthModalListeners();
+check(shareCalled === true, 'Share button invokes navigator.share when available');
+check(document.body.innerHTML.includes('Shared!'), 'Share success shows Shared! label');
+check(
+  document.getElementById(LIVE_REGION_POLITE_ID)?.textContent === 'Family sync invite shared.',
+  'Share success announces politely via announceStatus'
+);
+
+// Share Code AbortError returns silently without feedback or announcement
+Object.defineProperty(globalThis, 'navigator', {
+  configurable: true,
+  value: {
+    userAgent: 'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36',
+    share: async () => {
+      const err = new Error('User cancelled');
+      err.name = 'AbortError';
+      throw err;
+    },
+    clipboard: {
+      writeText: async (text) => { copiedText = text; }
+    }
+  }
+});
+document.getElementById(LIVE_REGION_POLITE_ID).textContent = '';
+document.getElementById(LIVE_REGION_ASSERTIVE_ID).textContent = '';
+await document.getElementById('handoff-share-code-btn').click();
+await flushLiveRegion();
+check(
+  document.getElementById(LIVE_REGION_POLITE_ID)?.textContent === '' &&
+  document.getElementById(LIVE_REGION_ASSERTIVE_ID)?.textContent === '',
+  'Share AbortError returns silently without live region announcements'
+);
+
+// Share Code clipboard fallback success & failure
+Object.defineProperty(globalThis, 'navigator', {
+  configurable: true,
+  value: {
+    userAgent: 'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36',
+    clipboard: {
+      writeText: async (text) => { copiedText = text; }
+    }
+  }
+});
+await document.getElementById('handoff-share-code-btn').click();
+await flushLiveRegion();
+document.body.setMockHtml(renderLandingAuthModal());
+attachLandingAuthModalListeners();
+check(document.body.innerHTML.includes('Invite Copied!'), 'Share clipboard fallback shows Invite Copied! on success');
+check(
+  document.getElementById(LIVE_REGION_POLITE_ID)?.textContent === 'Family sync invite copied.',
+  'Share clipboard fallback success announces politely via announceStatus'
+);
+
+Object.defineProperty(globalThis, 'navigator', {
+  configurable: true,
+  value: {
+    userAgent: 'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36',
+    clipboard: {
+      writeText: async () => { throw new Error('Clipboard denied'); }
+    }
+  }
+});
+document.getElementById(LIVE_REGION_ASSERTIVE_ID).textContent = '';
+await document.getElementById('handoff-share-code-btn').click();
+await flushLiveRegion();
+document.body.setMockHtml(renderLandingAuthModal());
+attachLandingAuthModalListeners();
+check(
+  document.body.innerHTML.includes('id="handoff-share-label">Copy Failed<'),
+  'Share clipboard fallback failure shows Copy Failed label'
+);
+check(
+  (document.getElementById(LIVE_REGION_ASSERTIVE_ID)?.textContent || '').includes('Could not copy family sync invite'),
+  'Share clipboard fallback failure announces assertively via announceStatus'
+);
+
+// Quick-add disclosure ARIA transitions on #handoff-add-child-chip-btn
+const addChildBtnCollapsed = document.getElementById('handoff-add-child-chip-btn');
+check(
+  addChildBtnCollapsed?.getAttribute('aria-expanded') === 'false' &&
+  addChildBtnCollapsed?.getAttribute('aria-controls') === null,
+  'Collapsed #handoff-add-child-chip-btn exposes aria-expanded="false" and omits aria-controls'
+);
+addChildBtnCollapsed.click();
+document.body.setMockHtml(renderLandingAuthModal());
+attachLandingAuthModalListeners();
+const addChildBtnExpanded = document.getElementById('handoff-add-child-chip-btn');
+check(
+  addChildBtnExpanded?.getAttribute('aria-expanded') === 'true' &&
+  addChildBtnExpanded?.getAttribute('aria-controls') === 'handoff-quick-add-form' &&
+  Boolean(document.getElementById('handoff-quick-add-form')),
+  'Expanded #handoff-add-child-chip-btn exposes aria-expanded="true" and aria-controls="handoff-quick-add-form"'
+);
+addChildBtnExpanded.click();
+document.body.setMockHtml(renderLandingAuthModal());
+attachLandingAuthModalListeners();
+const addChildBtnRecollapsed = document.getElementById('handoff-add-child-chip-btn');
+check(
+  addChildBtnRecollapsed?.getAttribute('aria-expanded') === 'false' &&
+  addChildBtnRecollapsed?.getAttribute('aria-controls') === null &&
+  !document.getElementById('handoff-quick-add-form'),
+  'Re-collapsed #handoff-add-child-chip-btn returns to aria-expanded="false" without aria-controls'
+);
+
+// Install App button invokes deferred beforeinstallprompt & announces politely
 const installBtn = document.getElementById('handoff-install-app-btn');
 check(Boolean(installBtn), 'Handoff screen renders Install App button');
+check(
+  installBtn.getAttribute('aria-expanded') === null && installBtn.getAttribute('aria-controls') === null,
+  'Install App button omits disclosure ARIA while native beforeinstallprompt is active and manual steps are hidden'
+);
+document.getElementById(LIVE_REGION_POLITE_ID).textContent = '';
 await installBtn.click();
+await flushLiveRegion();
 check(promptCalled === true, 'Install App button triggers captured beforeinstallprompt event');
+check(
+  document.getElementById(LIVE_REGION_POLITE_ID)?.textContent === 'App installed! Look for Little Hero Adventures on your Home Screen.',
+  'Accepted install prompt announces confirmation politely via announceStatus'
+);
+
+// Manual install disclosure ARIA transitions when canPrompt is false
+__setMockInstallPrompt(null);
+document.body.setMockHtml(renderLandingAuthModal());
+attachLandingAuthModalListeners();
+check(
+  document.body.innerHTML.includes('App installed! Look for Little Hero Adventures on your Home Screen.') &&
+  !document.body.innerHTML.includes('role="status"'),
+  'Install confirmation paragraph renders without duplicate role="status"'
+);
+const installBtnManualCollapsed = document.getElementById('handoff-install-app-btn');
+check(
+  installBtnManualCollapsed?.getAttribute('aria-expanded') === 'false' &&
+  installBtnManualCollapsed?.getAttribute('aria-controls') === null,
+  'Manual Install App button starts with aria-expanded="false" and omits aria-controls'
+);
+document.getElementById(LIVE_REGION_POLITE_ID).textContent = '';
+await installBtnManualCollapsed.click();
+await flushLiveRegion();
+document.body.setMockHtml(renderLandingAuthModal());
+attachLandingAuthModalListeners();
+const installBtnManualExpanded = document.getElementById('handoff-install-app-btn');
+check(
+  installBtnManualExpanded?.getAttribute('aria-expanded') === 'true' &&
+  installBtnManualExpanded?.getAttribute('aria-controls') === 'handoff-ios-install-steps' &&
+  Boolean(document.getElementById('handoff-ios-install-steps')),
+  'Expanded Install App button exposes aria-expanded="true" and aria-controls="handoff-ios-install-steps"'
+);
+check(
+  document.getElementById(LIVE_REGION_POLITE_ID)?.textContent === 'Manual Add to Home Screen steps shown.',
+  'Opening manual install steps announces politely via announceStatus'
+);
+await installBtnManualExpanded.click();
+document.body.setMockHtml(renderLandingAuthModal());
+attachLandingAuthModalListeners();
+const installBtnManualRecollapsed = document.getElementById('handoff-install-app-btn');
+check(
+  installBtnManualRecollapsed?.getAttribute('aria-expanded') === 'false' &&
+  installBtnManualRecollapsed?.getAttribute('aria-controls') === null &&
+  !document.getElementById('handoff-ios-install-steps'),
+  'Collapsed Install App button returns to aria-expanded="false" without aria-controls'
+);
+
+// Dismissed native beforeinstallprompt falls back to manual install steps & announces politely
+__setMockInstallPrompt({
+  prompt: async () => {},
+  userChoice: Promise.resolve({ outcome: 'dismissed' })
+});
+document.body.setMockHtml(renderLandingAuthModal());
+attachLandingAuthModalListeners();
+document.getElementById(LIVE_REGION_POLITE_ID).textContent = '';
+await document.getElementById('handoff-install-app-btn').click();
+await flushLiveRegion();
+document.body.setMockHtml(renderLandingAuthModal());
+attachLandingAuthModalListeners();
+const installBtnAfterDismiss = document.getElementById('handoff-install-app-btn');
+check(
+  installBtnAfterDismiss?.getAttribute('aria-expanded') === 'true' &&
+  installBtnAfterDismiss?.getAttribute('aria-controls') === 'handoff-ios-install-steps' &&
+  Boolean(document.getElementById('handoff-ios-install-steps')),
+  'Dismissed native install prompt opens manual steps with aria-expanded="true" and aria-controls'
+);
+check(
+  document.getElementById(LIVE_REGION_POLITE_ID)?.textContent === 'Manual Add to Home Screen steps shown.',
+  'Dismissed native install prompt announces manual steps politely via announceStatus'
+);
 
 // Hand to Child -> dashboard
 store.state.householdSetupStep = 'handoff';
@@ -292,6 +536,187 @@ check(
 
 // Check installPrompt state cleared after acceptance
 check(getInstallPromptState().canPrompt === false, 'Install prompt state clears after acceptance');
+
+// ---------------------------------------------------------------------------
+// 6. Onboarding Hash Cleanup on Handoff Exit, Household Join, & Route Sync
+// ---------------------------------------------------------------------------
+console.log('\n--- 6. Onboarding Hash Cleanup on Handoff Exit, Join & Route Sync ---');
+
+const replaceStateCalls = [];
+const pushStateCalls = [];
+function installMockHistoryLocation({ pathname = '/', search = '', hash = '' } = {}) {
+  replaceStateCalls.length = 0;
+  pushStateCalls.length = 0;
+  const applyTargetUrl = (url) => {
+    const parsed = new URL(String(url), 'http://localhost');
+    window.location.pathname = parsed.pathname;
+    window.location.search = parsed.search;
+    window.location.hash = parsed.hash;
+    window.location.href = parsed.href;
+  };
+  window.location = {
+    pathname,
+    search,
+    hash,
+    href: `http://localhost${pathname}${search}${hash}`
+  };
+  window.history = {
+    replaceState(stateObj, title, url) {
+      replaceStateCalls.push({ stateObj, title, url });
+      applyTargetUrl(url);
+    },
+    pushState(stateObj, title, url) {
+      pushStateCalls.push({ stateObj, title, url });
+      applyTargetUrl(url);
+    }
+  };
+}
+
+// 6a. #handoff-to-child-btn clears #/onboarding/handoff and preserves query string
+installMockHistoryLocation({ pathname: '/', search: '?tab=today', hash: '#/onboarding/handoff' });
+document.title = formatDocumentTitle('dashboard');
+store.state.isAuthenticated = true;
+store.state.isHouseholdConfigured = true;
+store.state.pendingHouseholdHandoff = true;
+store.state.householdSetupStep = 'handoff';
+document.body.setMockHtml(renderLandingAuthModal());
+attachLandingAuthModalListeners();
+document.getElementById('handoff-to-child-btn').click();
+check(
+  replaceStateCalls.length === 1 &&
+  replaceStateCalls[0].url === '/?tab=today' &&
+  pushStateCalls.length === 0 &&
+  window.location.hash === '',
+  '#handoff-to-child-btn replaces #/onboarding/handoff with clean /?tab=today without pushing history'
+);
+
+// 6b. #handoff-skip-btn clears #/onboarding/handoff and preserves GitHub Pages base path + search
+installMockHistoryLocation({ pathname: '/Little-Heroes-G/', search: '?hero=leo', hash: '#/onboarding/handoff' });
+document.title = formatDocumentTitle('dashboard');
+store.state.pendingHouseholdHandoff = true;
+store.state.householdSetupStep = 'handoff';
+document.body.setMockHtml(renderLandingAuthModal());
+attachLandingAuthModalListeners();
+const skipBtn = document.getElementById('handoff-skip-btn');
+check(Boolean(skipBtn), 'Handoff screen renders #handoff-skip-btn');
+skipBtn.click();
+check(
+  replaceStateCalls.length === 1 &&
+  replaceStateCalls[0].url === '/Little-Heroes-G/?hero=leo' &&
+  pushStateCalls.length === 0 &&
+  window.location.hash === '',
+  '#handoff-skip-btn replaces #/onboarding/handoff with clean /Little-Heroes-G/?hero=leo'
+);
+
+// 6c. #handoff-to-parent-btn clears #/onboarding/handoff and navigates to /parent-portal
+installMockHistoryLocation({ pathname: '/', search: '', hash: '#/onboarding/handoff' });
+store.state.pendingHouseholdHandoff = true;
+store.state.householdSetupStep = 'handoff';
+document.body.setMockHtml(renderLandingAuthModal());
+attachLandingAuthModalListeners();
+document.getElementById('handoff-to-parent-btn').click();
+check(
+  replaceStateCalls.length === 1 &&
+  replaceStateCalls[0].url === '/parent-portal' &&
+  pushStateCalls.length === 0 &&
+  window.location.hash === '',
+  '#handoff-to-parent-btn replaces #/onboarding/handoff with clean /parent-portal'
+);
+
+// 6d. joinExistingHousehold clears #/onboarding/join even when document.title already matches Dashboard
+installMockHistoryLocation({ pathname: '/', search: '?invite=1', hash: '#/onboarding/join' });
+document.title = formatDocumentTitle('dashboard');
+store.state.isAuthenticated = false;
+store.state.isHouseholdConfigured = false;
+store.state.householdSetupStep = 'join';
+store.state.activeView = 'dashboard';
+store.setSyncService({
+  startSync: () => {},
+  pushStateToCloud: () => {},
+  broadcastState: () => {},
+  joinHousehold: async () => ({ success: true, ledgerJoined: true, householdName: 'Joined Family' })
+});
+const joinRes = await store.joinExistingHousehold('HERO-9K4M2P7X');
+check(
+  joinRes.success === true &&
+  store.state.householdSetupStep === 'ready' &&
+  store.state.activeView === 'dashboard' &&
+  replaceStateCalls.length === 1 &&
+  replaceStateCalls[0].url === '/?invite=1' &&
+  pushStateCalls.length === 0 &&
+  window.location.hash === '',
+  'joinExistingHousehold replaces #/onboarding/join with clean /?invite=1'
+);
+
+// 6e. syncUrlAndTitleWithView preserves #/onboarding/handoff during handoff and strips stale onboarding hashes after ready
+const mainSrc = fs.readFileSync('src/main.js', 'utf8');
+const hasStaleMatch = mainSrc.match(/function hasStaleOnboardingHash\([\s\S]*?\n\}/);
+const syncFnMatch = mainSrc.match(/function syncUrlAndTitleWithView\([\s\S]*?\n\}/);
+check(Boolean(hasStaleMatch && syncFnMatch), 'src/main.js defines hasStaleOnboardingHash and syncUrlAndTitleWithView');
+
+const buildSyncUrlAndTitleWithView = new Function(
+  'store',
+  'isPreviewableView',
+  'DANCE_PARTY_VIEW_NAMES',
+  'FRIDGE_VIEW_NAMES',
+  'resolveCanonicalView',
+  'formatDocumentTitle',
+  'resolveRouteFromUrl',
+  'ignoreExpectedError',
+  `${hasStaleMatch[0]}\n${syncFnMatch[0]}\nreturn { hasStaleOnboardingHash, syncUrlAndTitleWithView };`
+);
+
+const { hasStaleOnboardingHash, syncUrlAndTitleWithView } = buildSyncUrlAndTitleWithView(
+  store,
+  () => false,
+  ['dance_party'],
+  ['fridge'],
+  resolveCanonicalView,
+  formatDocumentTitle,
+  () => resolveRouteFromLocation(window.location.pathname || '', window.location.hash || ''),
+  () => {}
+);
+
+check(hasStaleOnboardingHash('#/onboarding/handoff') === true, 'hasStaleOnboardingHash detects #/onboarding/handoff');
+check(hasStaleOnboardingHash('#onboarding/join') === true, 'hasStaleOnboardingHash detects #onboarding/join');
+check(hasStaleOnboardingHash('#/onboarding') === true, 'hasStaleOnboardingHash detects #/onboarding');
+check(hasStaleOnboardingHash('#/battle') === false, 'hasStaleOnboardingHash ignores non-onboarding hashes');
+
+// Keep #/onboarding/handoff while householdSetupStep === 'handoff'
+installMockHistoryLocation({ pathname: '/', search: '', hash: '#/onboarding/handoff' });
+document.title = formatDocumentTitle('dashboard');
+store.state.isAuthenticated = true;
+store.state.isHouseholdConfigured = true;
+store.state.pendingHouseholdHandoff = true;
+store.state.householdSetupStep = 'handoff';
+store.state.activeView = 'dashboard';
+syncUrlAndTitleWithView();
+check(
+  replaceStateCalls.length === 0 && window.location.hash === '#/onboarding/handoff',
+  'syncUrlAndTitleWithView keeps #/onboarding/handoff while handoff screen is active'
+);
+
+// Strip #/onboarding/handoff once householdSetupStep becomes 'ready' and pendingHouseholdHandoff is false
+store.state.pendingHouseholdHandoff = false;
+store.state.householdSetupStep = 'ready';
+syncUrlAndTitleWithView();
+check(
+  replaceStateCalls.length === 1 &&
+  replaceStateCalls[0].url === '/' &&
+  window.location.hash === '',
+  'syncUrlAndTitleWithView strips stale #/onboarding/handoff once householdSetupStep is ready'
+);
+
+// Strip #onboarding/join (without leading slash) on non-onboarding screens
+installMockHistoryLocation({ pathname: '/', search: '?mode=kid', hash: '#onboarding/join' });
+document.title = formatDocumentTitle('dashboard');
+syncUrlAndTitleWithView();
+check(
+  replaceStateCalls.length === 1 &&
+  replaceStateCalls[0].url === '/?mode=kid' &&
+  window.location.hash === '',
+  'syncUrlAndTitleWithView strips stale #onboarding/join on ready dashboard'
+);
 
 console.log(`\n=============================================================`);
 console.log(`TEST RESULTS: ${passed} PASSED, ${failed} FAILED`);

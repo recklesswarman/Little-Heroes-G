@@ -10,6 +10,7 @@ import {
 } from './HeroPersonalizationPanel.js';
 import { renderIcon } from '../utils/icon.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
+import { DEFAULT_COMPANION_EMOJI } from '../utils/userCopy.js';
 
 /**
  * Renders Step 2 of the Create Household wizard: Learning Tier & Personalization.
@@ -132,7 +133,7 @@ export function renderCreateWizardStep3({
                 }
                 <div class="w-14 h-14 rounded-xl bg-surface-container-lowest border border-outline-variant/60 flex items-center justify-center p-1 mb-2 shrink-0 overflow-hidden">
                   <img src="${escapeHtml(pet.avatar)}" alt="${escapeHtml(pet.name)}" class="w-full h-full object-contain" onerror="this.style.display='none'; if(this.nextElementSibling) this.nextElementSibling.style.display='flex';" />
-                  <span class="hidden w-full h-full items-center justify-center text-2xl select-none">${escapeHtml(pet.emoji || '🦖')}</span>
+                  <span class="hidden w-full h-full items-center justify-center text-2xl select-none">${escapeHtml(pet.emoji || DEFAULT_COMPANION_EMOJI)}</span>
                 </div>
                 <div class="text-xs sm:text-sm font-bold text-on-surface leading-tight">${escapeHtml(pet.name)}</div>
                 <div class="text-[10px] sm:text-[11px] font-medium mt-0.5 leading-tight ${isSelected ? 'text-primary' : 'text-on-surface-variant'}">${escapeHtml(pet.title)}</div>

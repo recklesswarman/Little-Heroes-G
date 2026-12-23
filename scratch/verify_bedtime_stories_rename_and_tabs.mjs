@@ -7,11 +7,6 @@ import { renderBottomNav } from '../src/components/BottomNav.js';
 import { renderWorldAdventureMapView, attachWorldAdventureMapListeners } from '../src/views/WorldAdventureMapView.js';
 import { renderStoryLibraryView } from '../src/views/StoryLibraryView.js';
 import {
-  getDailyJourneySnapshot,
-  renderDashboardJourneyMarkup,
-  renderDashboardAiSparkQuestsSection
-} from '../src/services/journeyCoordinator.js';
-import {
   resolveRouteEntry,
   formatDocumentTitle,
   APP_TITLE_SUFFIX
@@ -51,6 +46,7 @@ check('BottomNav reserves Sanctuary label for pet_sanctuary tab', () => {
 
 // 3. TopHeader tooltip and aria-label say Bedtime Stories (no Sanctuary or AI Storybook)
 check('TopHeader bedtime shortcut uses Bedtime Stories without Sanctuary or AI Storybook', () => {
+  store.completeOnboarding?.({ save: false });
   store.state.activeView = 'dashboard';
   const headerHtml = renderTopHeader();
   const btnMatch = headerHtml.match(/<button[^>]*id="header-bedtime-btn"[^>]*>[\s\S]*?<\/button>/);
@@ -62,26 +58,7 @@ check('TopHeader bedtime shortcut uses Bedtime Stories without Sanctuary or AI S
   assert.ok(!/ai storybook/i.test(btnHtml), 'TopHeader bedtime button must not mention AI Storybook');
 });
 
-// 4. Dashboard evening & daytime bedtime banners use Bedtime Stories (no Sanctuary or AI storybook)
-check('Dashboard bedtime banners say Bedtime Stories with no Sanctuary or AI storybook', () => {
-  const hero = store.getState().selectedHero;
-  const eveningJourney = getDailyJourneySnapshot(store, { now: new Date(2026, 9, 20, 20, 30) });
-  const eveningHtml = renderDashboardJourneyMarkup(eveningJourney, hero);
-  assert.ok(eveningHtml.includes('Bedtime Stories'), 'Evening banner mentions Bedtime Stories');
-  assert.ok(!/bedtime sanctuary/i.test(eveningHtml), 'Evening banner must not mention Bedtime Sanctuary');
-  assert.ok(!/ai storybook/i.test(eveningHtml), 'Evening banner must not mention AI storybook');
-
-  const daytimeHtml = renderDashboardAiSparkQuestsSection({
-    store,
-    hero,
-    isEveningOrBedtime: false
-  });
-  assert.ok(daytimeHtml.includes('Bedtime Stories'), 'Daytime bedtime card mentions Bedtime Stories');
-  assert.ok(!/bedtime sanctuary/i.test(daytimeHtml), 'Daytime bedtime card must not mention Bedtime Sanctuary');
-  assert.ok(!/ai storybook/i.test(daytimeHtml), 'Daytime bedtime card must not mention AI storybook');
-});
-
-// 5. WorldAdventureMapView storybook button says Bedtime Stories (no AI Storybook)
+// 4. WorldAdventureMapView storybook button says Bedtime Stories (no AI Storybook)
 check('WorldAdventureMapView storybook button says Bedtime Stories', () => {
   store.state.activeView = 'world_map';
   document.body.setMockHtml(renderWorldAdventureMapView());

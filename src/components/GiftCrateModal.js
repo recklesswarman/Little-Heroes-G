@@ -19,12 +19,18 @@ import { speakCompanion } from '../services/voiceService.js';
 import { buildLabelInName } from '../utils/ariaControls.js';
 import { modalDialogAttrs } from '../utils/modalDialogA11y.js';
 
-const ALLOWED_GIFT_CRATE_CATEGORIES = new Set(['gear', 'furniture', 'toy', 'boss']);
+const ALLOWED_GIFT_CRATE_CATEGORIES = new Set(['gear', 'furniture', 'toy', 'boss', 'food']);
 
-function normalizeGiftCrateCategory(rawCategory) {
-  if (typeof rawCategory !== 'string') return 'gear';
-  const normalized = rawCategory.trim().toLowerCase();
-  return ALLOWED_GIFT_CRATE_CATEGORIES.has(normalized) ? normalized : 'gear';
+function normalizeGiftCrateCategory(rawCategory, fallbackCategory = null) {
+  const resolve = (val) => {
+    if (typeof val !== 'string') return null;
+    const normalized = val.trim().toLowerCase();
+    if (ALLOWED_GIFT_CRATE_CATEGORIES.has(normalized)) return normalized;
+    if (normalized === 'snacks' || normalized === 'snack' || normalized === 'treat') return 'food';
+    if (normalized === 'pet toys' || normalized === 'toys') return 'toy';
+    return null;
+  };
+  return resolve(rawCategory) || resolve(fallbackCategory) || 'gear';
 }
 
 export function renderGiftCrateWidget() {
@@ -78,10 +84,13 @@ export function renderGiftCrateModal() {
   const splineEmbedUrl = safeSplineEmbedUrl(item.splineUrl);
   const iframeTitle = item.name ? `${item.name} 3D Preview` : '3D Gift Preview';
   const isOpened = store.isGiftCrateOpenFor(crate, currentHeroId);
-  const safeCategory = normalizeGiftCrateCategory(item.category || crate.category);
+  const safeCategory = normalizeGiftCrateCategory(item.category, crate.category);
   const safeRefillTarget = typeof item.statRefillTarget === 'string' && item.statRefillTarget.trim()
     ? item.statRefillTarget.trim().toUpperCase()
     : '';
+  const foodServings = safeCategory === 'food'
+    ? Math.max(1, Number(item.quantityPerPurchase || item.quantity || item.maxServings) || 3)
+    : 0;
 
   let categoryBadge = '👑 Pet Wearable Gear';
   let categoryColor = 'from-purple-500 to-indigo-600';
@@ -91,6 +100,9 @@ export function renderGiftCrateModal() {
   } else if (safeCategory === 'toy') {
     categoryBadge = '🎾 Pet Pen Toy';
     categoryColor = 'from-emerald-500 to-teal-600';
+  } else if (safeCategory === 'food') {
+    categoryBadge = '🍎 Pet Snack Treat';
+    categoryColor = 'from-amber-500 to-orange-600';
   } else if (safeCategory === 'boss') {
     categoryBadge = '👾 AR Quest Boss';
     categoryColor = 'from-rose-500 to-red-600';
@@ -198,14 +210,19 @@ export function renderGiftCrateModal() {
                   💖 Refills ${escapeHtml(safeRefillTarget)}
                 </span>
               ` : ''}
+              ${foodServings > 0 ? `
+                <span class="px-3 py-1 rounded-xl bg-amber-500/20 text-amber-300 border border-amber-500/40 text-xs font-bold flex items-center gap-1">
+                  🍎 ${escapeHtml(String(foodServings))}x Servings Added
+                </span>
+              ` : ''}
             </div>
 
             <!-- Companion Spoken Reaction -->
-            ${item.petVoiceLine || item.companionReaction || item.cheerVoiceLine ? `
+            ${item.petVoiceLine || item.companionReaction || item.cheerVoiceLine || item.voiceLine ? `
               <div class="w-full bg-white/5 border border-white/10 rounded-2xl p-3 flex items-start gap-2.5 text-left mb-4">
                 <span class="text-2xl">🦖</span>
                 <div class="flex-1 text-xs text-amber-100 font-medium italic">
-                  "${escapeHtml(item.petVoiceLine || item.companionReaction || item.cheerVoiceLine)}"
+                  "${escapeHtml(item.petVoiceLine || item.companionReaction || item.cheerVoiceLine || item.voiceLine)}"
                 </div>
                 <button type="button"
                   data-gift-crate-action="replay-voice"

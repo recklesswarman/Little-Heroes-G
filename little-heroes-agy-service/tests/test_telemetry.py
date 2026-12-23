@@ -216,11 +216,16 @@ class TestAllFivePythonAgyAgentsTelemetry(unittest.TestCase):
                 "agents.parent_intelligence",
                 "agents.quest_guide",
                 "agents.rex_companion",
+                "triggers.proactive",
                 "persistence",
                 "tools",
                 "schemas",
             )
         }
+        self._telemetry_logger = logging.getLogger("little_heroes.agy.telemetry")
+        self._saved_telemetry_handlers = list(self._telemetry_logger.handlers)
+        self._saved_telemetry_level = self._telemetry_logger.level
+        self._saved_telemetry_propagate = self._telemetry_logger.propagate
         self._responses: list[Any] = []
         self._stream = io.StringIO()
         self._handler = logging.StreamHandler(self._stream)
@@ -279,6 +284,9 @@ class TestAllFivePythonAgyAgentsTelemetry(unittest.TestCase):
         async def _empty_dict_async(*a, **k):
             return {}
 
+        async def _empty_state_async(*a, **k):
+            return None, {}
+
         async def _run_exec(fn, *a, **k):
             return fn(*a, **k)
 
@@ -289,6 +297,8 @@ class TestAllFivePythonAgyAgentsTelemetry(unittest.TestCase):
         pers.save_conversation_id_async = _noop_async
         pers.load_rex_memory = lambda *a, **k: {}
         pers.load_rex_memory_async = _empty_dict_async
+        pers.load_rex_state = lambda *a, **k: (None, {})
+        pers.load_rex_state_async = _empty_state_async
         pers.save_rex_fact = lambda *a, **k: None
         pers.save_rex_fact_async = _noop_async
         pers.run_in_persistence_executor = _run_exec
@@ -305,24 +315,14 @@ class TestAllFivePythonAgyAgentsTelemetry(unittest.TestCase):
         class _AgentUnavailableError(Exception):
             pass
 
-        class _FakeRexResp:
-            def __init__(
-                self,
-                reply="",
-                emotion="excited",
-                voice_tone="energetic",
-                parent_note=None,
-                **kw,
-            ):
-                self.reply = reply
-                self.emotion = emotion
-                self.voice_tone = voice_tone
-                self.parent_note = parent_note
+        from pydantic import BaseModel
 
-            def model_copy(self):
-                return _FakeRexResp(
-                    self.reply, self.emotion, self.voice_tone, self.parent_note
-                )
+        class _FakeRexResp(BaseModel):
+            reply: str = ""
+            emotion: str = "excited"
+            voice_tone: str = "energetic"
+            suggested_action: Any = None
+            parent_note: Any = None
 
         schemas_mod = types.ModuleType("schemas")
         schemas_mod.AgentUnavailableError = _AgentUnavailableError
@@ -335,10 +335,14 @@ class TestAllFivePythonAgyAgentsTelemetry(unittest.TestCase):
             "agents.parent_intelligence",
             "agents.quest_guide",
             "agents.rex_companion",
+            "triggers.proactive",
         ):
             sys.modules.pop(mod_name, None)
 
     def tearDown(self):
+        self._telemetry_logger.handlers = self._saved_telemetry_handlers
+        self._telemetry_logger.setLevel(self._saved_telemetry_level)
+        self._telemetry_logger.propagate = self._saved_telemetry_propagate
         for mod_name, orig in self._saved_modules.items():
             if orig is None:
                 sys.modules.pop(mod_name, None)
@@ -488,6 +492,157 @@ class TestAllFivePythonAgyAgentsTelemetry(unittest.TestCase):
         self.assertEqual(events[0]["outcome"], "empty_structured_output")
         self.assertIsInstance(events[0]["latencyMs"], int)
         self.assertNotIn("My private child question", self._stream.getvalue())
+
+    def test_proactive_bedtime_and_morning_all_outcomes(self):
+        proactive = importlib.import_module("triggers.proactive")
+        self._telemetry_logger.handlers = [self._handler]
+        self._telemetry_logger.setLevel(logging.INFO)
+        self._telemetry_logger.propagate = False
+
+        for trigger_type, expected_feature in (
+            ("bedtime_checkin", "proactive_bedtime_checkin_agy"),
+            ("morning_streak", "proactive_morning_streak_agy"),
+        ):
+            with self.subTest(trigger_type=trigger_type):
+                self._stream.truncate(0)
+                self._stream.seek(0)
+                self._responses.extend(
+                    [
+                        _FakeResponse(
+                            _StopReason.END_TURN,
+                            _FakeUsage(40, 20, 0, 60),
+                            structured={
+                                "reply": "Great job hero!",
+                                "emotion": "excited",
+                                "voice_tone": "energetic",
+                            },
+                        ),
+                        _FakeResponse(
+                            _StopReason.MAX_OUTPUT_TOKENS_EXCEEDED,
+                            _FakeUsage(45, 300, 0, 345),
+                            structured=None,
+                        ),
+                        _FakeResponse(
+                            _StopReason.END_TURN,
+                            _FakeUsage(42, 0, 0, 42),
+                            structured=None,
+                        ),
+                        RuntimeError("proactive model timeout"),
+                    ]
+                )
+
+                ok_res = asyncio.run(
+                    proactive.evaluate_proactive_trigger(
+                        trigger_type=trigger_type,
+                        hero_name="SecretHeroName",
+                        streak=4,
+                        brushed_evening_today=False,
+                        brushed_morning_today=False,
+                    )
+                )
+                budget_res = asyncio.run(
+                    proactive.evaluate_proactive_trigger(
+                        trigger_type=trigger_type,
+                        hero_name="SecretHeroName",
+                        streak=4,
+                        brushed_evening_today=False,
+                        brushed_morning_today=False,
+                    )
+                )
+                empty_res = asyncio.run(
+                    proactive.evaluate_proactive_trigger(
+                        trigger_type=trigger_type,
+                        hero_name="SecretHeroName",
+                        streak=4,
+                        brushed_evening_today=False,
+                        brushed_morning_today=False,
+                    )
+                )
+                err_res = asyncio.run(
+                    proactive.evaluate_proactive_trigger(
+                        trigger_type=trigger_type,
+                        hero_name="SecretHeroName",
+                        streak=4,
+                        brushed_evening_today=False,
+                        brushed_morning_today=False,
+                    )
+                )
+
+                self.assertFalse(ok_res.degraded)
+                self.assertTrue(budget_res.degraded)
+                self.assertEqual(budget_res.fallback_reason, "budget_exceeded")
+                self.assertTrue(empty_res.degraded)
+                self.assertEqual(empty_res.fallback_reason, "empty_structured_output")
+                self.assertTrue(err_res.degraded)
+                self.assertEqual(err_res.fallback_reason, "exception:RuntimeError")
+
+                events = self._usage_events()
+                self.assertEqual(len(events), 4)
+
+                # 1. Success
+                self.assertEqual(events[0]["feature"], expected_feature)
+                self.assertEqual(events[0]["severity"], "INFO")
+                self.assertEqual(events[0]["outcome"], "ok")
+                self.assertFalse(events[0]["budgetExceeded"])
+                self.assertFalse(events[0]["fallbackUsed"])
+                self.assertEqual(events[0]["promptTokenCount"], 40)
+                self.assertEqual(events[0]["candidatesTokenCount"], 20)
+                self.assertEqual(events[0]["totalTokenCount"], 60)
+                self.assertIsInstance(events[0]["latencyMs"], int)
+
+                # 2. Budget breach
+                self.assertEqual(events[1]["feature"], expected_feature)
+                self.assertEqual(events[1]["severity"], "WARNING")
+                self.assertEqual(events[1]["outcome"], "budget_exceeded")
+                self.assertTrue(events[1]["budgetExceeded"])
+                self.assertTrue(events[1]["fallbackUsed"])
+                self.assertEqual(events[1]["stopReason"], "MAX_OUTPUT_TOKENS_EXCEEDED")
+
+                # 3. Empty structured output
+                self.assertEqual(events[2]["feature"], expected_feature)
+                self.assertEqual(events[2]["severity"], "WARNING")
+                self.assertEqual(events[2]["outcome"], "empty_structured_output")
+                self.assertFalse(events[2]["budgetExceeded"])
+                self.assertTrue(events[2]["fallbackUsed"])
+
+                # 4. Exception
+                self.assertEqual(events[3]["feature"], expected_feature)
+                self.assertEqual(events[3]["severity"], "WARNING")
+                self.assertEqual(events[3]["outcome"], "error")
+                self.assertEqual(events[3]["errorCode"], "RuntimeError")
+                self.assertFalse(events[3]["budgetExceeded"])
+                self.assertTrue(events[3]["fallbackUsed"])
+
+                self.assertNotIn("SecretHeroName", self._stream.getvalue())
+
+    def test_proactive_skips_gemini_usage_when_no_ai_call(self):
+        proactive = importlib.import_module("triggers.proactive")
+        self._telemetry_logger.handlers = [self._handler]
+        self._telemetry_logger.setLevel(logging.INFO)
+        self._telemetry_logger.propagate = False
+
+        brushed_res = asyncio.run(
+            proactive.evaluate_proactive_trigger(
+                trigger_type="bedtime_checkin",
+                hero_name="Leo",
+                streak=3,
+                brushed_evening_today=True,
+                brushed_morning_today=True,
+            )
+        )
+        recap_res = asyncio.run(
+            proactive.evaluate_proactive_trigger(
+                trigger_type="weekly_recap",
+                hero_name="Leo",
+                streak=3,
+                brushed_evening_today=False,
+                brushed_morning_today=True,
+                completed_quests_count=5,
+            )
+        )
+        self.assertFalse(brushed_res.should_notify)
+        self.assertEqual(recap_res.trigger_type, "weekly_recap")
+        self.assertEqual(self._usage_events(), [])
 
 
 if __name__ == "__main__":
