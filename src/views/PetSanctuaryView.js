@@ -279,6 +279,7 @@ export function renderPetSanctuaryView() {
         <div class="absolute top-4 right-4 z-10 flex flex-col gap-2">
           <!-- Whistle Quick Hop -->
           <button 
+            type="button"
             id="quick-whistle-btn" 
             class="w-11 h-11 rounded-2xl bg-surface-container/90 hover:bg-surface-bright text-secondary border-2 border-surface-container-highest active:scale-90 transition-all flex items-center justify-center shadow-lg"
             title="Whistle to Pet!"
@@ -289,12 +290,46 @@ export function renderPetSanctuaryView() {
 
           <!-- Belly Tickle Flip -->
           <button 
+            type="button"
             id="quick-tickle-btn" 
             class="w-11 h-11 rounded-2xl bg-surface-container/90 hover:bg-surface-bright text-primary border-2 border-surface-container-highest active:scale-90 transition-all flex items-center justify-center shadow-lg"
             title="Tickle Belly Flip!"
             aria-label="Tickle"
           >
             ${renderIcon('sentiment_very_satisfied', { className: 'text-xl' })}
+          </button>
+
+          <!-- Head Scratch (+5 Bond XP) -->
+          <button
+            type="button"
+            id="quick-head-scratch-btn"
+            class="w-11 h-11 rounded-2xl bg-surface-container/90 hover:bg-surface-bright text-tertiary border-2 border-surface-container-highest active:scale-90 transition-all flex items-center justify-center shadow-lg"
+            title="Scratch Head (+5 Bond XP)"
+            aria-label="Head Scratch (+5 Bond XP)"
+          >
+            ${renderIcon('favorite', { className: 'text-xl' })}
+          </button>
+
+          <!-- Rotate Companion Left -->
+          <button
+            type="button"
+            id="quick-rotate-left-btn"
+            class="w-11 h-11 rounded-2xl bg-surface-container/90 hover:bg-surface-bright text-on-surface border-2 border-surface-container-highest active:scale-90 transition-all flex items-center justify-center shadow-lg"
+            title="Rotate Companion Left (Arrow Left)"
+            aria-label="Rotate Left"
+          >
+            ${renderIcon('chevron_left', { className: 'text-xl' })}
+          </button>
+
+          <!-- Rotate Companion Right -->
+          <button
+            type="button"
+            id="quick-rotate-right-btn"
+            class="w-11 h-11 rounded-2xl bg-surface-container/90 hover:bg-surface-bright text-on-surface border-2 border-surface-container-highest active:scale-90 transition-all flex items-center justify-center shadow-lg"
+            title="Rotate Companion Right (Arrow Right)"
+            aria-label="Rotate Right"
+          >
+            ${renderIcon('chevron_right', { className: 'text-xl' })}
           </button>
         </div>
 
@@ -332,7 +367,7 @@ export function renderPetSanctuaryView() {
         <!-- 3D Turntable Touch Prompt -->
         <div class="absolute bottom-6 sm:bottom-2 left-1/2 -translate-x-1/2 z-10 pointer-events-none text-[10px] font-black tracking-wider uppercase whitespace-nowrap text-on-surface-variant/75 bg-surface-container-lowest/75 px-3 py-1 rounded-full border border-surface-container-highest/50 flex items-center gap-1">
           ${renderIcon('sync', { className: 'text-xs' })}
-          <span>Drag 360° to Orbit • Tap Head to Pet</span>
+          <span>Drag, Arrows, or Buttons to Rotate • Tap or Enter/Space to Pet</span>
         </div>
       </section>
 
@@ -1393,6 +1428,29 @@ export function attachPetSanctuaryListeners() {
   if (tickleBtn) {
     tickleBtn.addEventListener('click', () => {
       if (activeCanvasInstance) activeCanvasInstance.triggerBellyTickle();
+    });
+  }
+
+  // Quick Head Scratch (+5 Bond XP)
+  const headScratchBtn = document.getElementById('quick-head-scratch-btn');
+  if (headScratchBtn) {
+    headScratchBtn.addEventListener('click', () => {
+      if (activeCanvasInstance) activeCanvasInstance.triggerHeadScratch();
+    });
+  }
+
+  // Quick Rotate Left / Right
+  const rotateLeftBtn = document.getElementById('quick-rotate-left-btn');
+  if (rotateLeftBtn) {
+    rotateLeftBtn.addEventListener('click', () => {
+      if (activeCanvasInstance) activeCanvasInstance.rotateBy(-Math.PI / 6);
+    });
+  }
+
+  const rotateRightBtn = document.getElementById('quick-rotate-right-btn');
+  if (rotateRightBtn) {
+    rotateRightBtn.addEventListener('click', () => {
+      if (activeCanvasInstance) activeCanvasInstance.rotateBy(Math.PI / 6);
     });
   }
 
