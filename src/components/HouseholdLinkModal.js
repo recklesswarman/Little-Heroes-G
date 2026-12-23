@@ -3,7 +3,11 @@ import { PARENT_INVITES_ENABLED } from '../config/parentInvites.js';
 import { Sound } from '../audio/sfx.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
-import { announceStatus } from '../utils/ariaControls.js';
+import {
+  announceStatus,
+  statusLiveRegionAttrs,
+  alertLiveRegionAttrs
+} from '../utils/ariaControls.js';
 import { firebaseAuth } from '../services/firebaseAuthService.js';
 import { firestoreSync, isQuotaExhaustedGlobal } from '../services/firestoreSyncService.js';
 import { persistentLink } from '../services/persistentLinkService.js';
@@ -434,9 +438,9 @@ export function renderHouseholdLinkModal() {
                 </div>
               `
                   : activeInviteState?.error
-                    ? `<span class="text-[10px] text-error font-bold">${escapeHtml(activeInviteState.error)}</span>`
+                    ? `<span ${alertLiveRegionAttrs()} class="text-[10px] text-error font-bold">${escapeHtml(activeInviteState.error)}</span>`
                     : activeInviteState?.status
-                      ? `<span class="text-[10px] text-primary font-bold">${escapeHtml(activeInviteState.status)}</span>`
+                      ? `<span ${statusLiveRegionAttrs()} class="text-[10px] text-primary font-bold">${escapeHtml(activeInviteState.status)}</span>`
                       : `<span class="text-[10px] text-on-surface-variant font-medium">Generate a single-use invite code to pair a new family tablet or phone.</span>`
               }
             </div>` : ''}
