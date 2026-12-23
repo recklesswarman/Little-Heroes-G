@@ -713,7 +713,7 @@ export default defineConfig({
               tags: ['$initial'],
               minShareCount: 2,
               test: (id) => {
-                if (/[\\/]src[\\/](?:voiceLab[\\/]|config[\\/]firebase\.js$|services[\\/]memberAuthClient\.js$)/.test(id)) {
+                if (/[\\/]src[\\/](?:voiceLab[\\/]|config[\\/]firebase\.js$|services[\\/]memberAuthClient\.js$|data[\\/]petsData\.js$)/.test(id)) {
                   return false;
                 }
                 return /[\\/](?:src|shared)[\\/]/.test(id) || /modulepreload-polyfill|preload-helper/.test(id);
