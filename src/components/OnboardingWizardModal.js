@@ -77,6 +77,7 @@ const wizardDraft = {
   isEditingProfile: false,
   forcedStepForTest: false,
   returnStepId: null,
+  profileSnapshot: null,
   name: '',
   avatar: KID_AVATARS[0].url,
   gameDifficulty: 'easy',
@@ -99,6 +100,7 @@ function syncDraftWithHero(hero) {
     wizardDraft.isEditingProfile = false;
     wizardDraft.forcedStepForTest = false;
     wizardDraft.returnStepId = null;
+    wizardDraft.profileSnapshot = null;
     wizardDraft.name = hero.name && hero.name !== 'Little Hero' ? hero.name : '';
     wizardDraft.avatar = hero.avatar || KID_AVATARS[0].url;
     // Keep the hero's current tier (medium is the addHero/initNewHousehold default); only unknown values start at easy.
@@ -128,6 +130,7 @@ export function resetOnboardingWizardDraft() {
   wizardDraft.isEditingProfile = false;
   wizardDraft.forcedStepForTest = false;
   wizardDraft.returnStepId = null;
+  wizardDraft.profileSnapshot = null;
   wizardDraft.name = '';
   wizardDraft.avatar = KID_AVATARS[0].url;
   wizardDraft.gameDifficulty = 'easy';
@@ -581,6 +584,7 @@ export function attachOnboardingWizardModalListeners() {
       wizardDraft.stepId = wizardDraft.returnStepId || steps[0] || 'tier';
       wizardDraft.isEditingProfile = false;
       wizardDraft.returnStepId = null;
+      wizardDraft.profileSnapshot = null;
       return;
     }
     const idx = steps.indexOf(wizardDraft.stepId);
@@ -608,6 +612,10 @@ export function attachOnboardingWizardModalListeners() {
   const editHeroBtn = document.getElementById('onboarding-edit-hero-btn');
   if (editHeroBtn) {
     editHeroBtn.addEventListener('click', () => {
+      wizardDraft.profileSnapshot = {
+        name: wizardDraft.name,
+        avatar: wizardDraft.avatar
+      };
       wizardDraft.returnStepId = wizardDraft.stepId;
       wizardDraft.isEditingProfile = true;
       wizardDraft.stepId = 'profile';
@@ -619,6 +627,11 @@ export function attachOnboardingWizardModalListeners() {
   const editCancelBtn = document.getElementById('onboarding-edit-cancel-btn');
   if (editCancelBtn) {
     editCancelBtn.addEventListener('click', () => {
+      if (wizardDraft.profileSnapshot !== null) {
+        wizardDraft.name = wizardDraft.profileSnapshot.name;
+        wizardDraft.avatar = wizardDraft.profileSnapshot.avatar;
+      }
+      wizardDraft.profileSnapshot = null;
       wizardDraft.stepId = wizardDraft.returnStepId || steps[0] || 'tier';
       wizardDraft.isEditingProfile = false;
       wizardDraft.returnStepId = null;

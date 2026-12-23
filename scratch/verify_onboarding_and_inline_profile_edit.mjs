@@ -39,6 +39,7 @@ global.document = {
 const { store, STORAGE_KEY, KID_AVATARS } = await import('../src/state/store.js');
 const {
   renderOnboardingWizardModal,
+  attachOnboardingWizardModalListeners,
   resetOnboardingWizardDraft,
   getOnboardingWizardSteps,
   isOnboardingWizardAllowedView
@@ -357,5 +358,281 @@ KID_AVATARS.forEach((av) => {
 assert.ok(step1Html.includes('aria-pressed="true"'), 'Active avatar is marked aria-pressed="true"');
 assert.strictEqual(Object.keys(store.getState()).length, 78, 'Store state still preserves exact 78 top-level keys');
 console.log('  ✅ PASS: Acceptance Criterion 6 — Step 1 renders all 9 preset avatars with active selection');
+
+// 12. Regression tests: inline profile edit Back (#onboarding-edit-cancel-btn) restores draft snapshot,
+// while Save & Continue (#onboarding-next-btn) and Enter commit edits from both tier and companion steps.
+function createWizardDomHarness() {
+  const originalDocument = global.document;
+  let currentHtml = '';
+  let byId = new Map();
+  let avatarButtons = [];
+
+  function makeElement(attrs = {}) {
+    const listeners = new Map();
+    const el = {
+      value: attrs.value ?? '',
+      attrs,
+      addEventListener(type, fn) {
+        if (!listeners.has(type)) listeners.set(type, []);
+        listeners.get(type).push(fn);
+      },
+      getAttribute(name) {
+        return Object.prototype.hasOwnProperty.call(attrs, name) ? attrs[name] : null;
+      },
+      trigger(type, event = {}) {
+        const fns = listeners.get(type) || [];
+        for (const fn of fns) {
+          fn({ target: el, preventDefault: () => {}, ...event });
+        }
+      },
+      click() {
+        el.trigger('click');
+      },
+      input(val) {
+        el.value = val;
+        el.trigger('input', { target: el });
+      }
+    };
+    return el;
+  }
+
+  function decodeHtmlAttr(raw) {
+    return raw
+      .replace(/&quot;/g, '"')
+      .replace(/&#39;/g, "'")
+      .replace(/&lt;/g, '<')
+      .replace(/&gt;/g, '>')
+      .replace(/&amp;/g, '&');
+  }
+
+  function mount() {
+    currentHtml = renderOnboardingWizardModal();
+    byId = new Map();
+    avatarButtons = [];
+    if (!currentHtml) return currentHtml;
+
+    const ids = [
+      'onboarding-wizard-modal',
+      'onboarding-edit-hero-btn',
+      'onboarding-edit-cancel-btn',
+      'onboarding-hero-name-input',
+      'onboarding-next-btn',
+      'onboarding-skip-btn',
+      'onboarding-complete-btn'
+    ];
+    for (const id of ids) {
+      if (currentHtml.includes(`id="${id}"`)) {
+        const attrs = { id };
+        if (id === 'onboarding-hero-name-input') {
+          const valMatch = currentHtml.match(/id="onboarding-hero-name-input"[\s\S]*?value="([^"]*)"/);
+          attrs.value = valMatch ? decodeHtmlAttr(valMatch[1]) : '';
+        }
+        byId.set(id, makeElement(attrs));
+      }
+    }
+
+    const avatarMatches = currentHtml.matchAll(/data-onboarding-avatar="([^"]+)"/g);
+    for (const m of avatarMatches) {
+      avatarButtons.push(makeElement({ 'data-onboarding-avatar': decodeHtmlAttr(m[1]) }));
+    }
+
+    attachOnboardingWizardModalListeners();
+    return currentHtml;
+  }
+
+  global.document = {
+    ...originalDocument,
+    getElementById: (id) => byId.get(id) || null,
+    querySelector: () => null,
+    querySelectorAll: (selector) => {
+      if (selector === '.onboarding-avatar-btn') return avatarButtons;
+      return [];
+    }
+  };
+
+  const unsubscribe = store.subscribe(() => {
+    mount();
+  });
+
+  return {
+    mount,
+    html: () => currentHtml,
+    get: (id) => byId.get(id),
+    avatarBtn: (url) => avatarButtons.find((b) => b.getAttribute('data-onboarding-avatar') === url),
+    cleanup: () => {
+      unsubscribe();
+      global.document = originalDocument;
+    }
+  };
+}
+
+function setupUnonboardedHero({ name, avatar, tierConfigured }) {
+  localStorage.clear();
+  store.loadState();
+  const s = store.getState();
+  s.activeView = 'dashboard';
+  s.hasCompletedOnboarding = false;
+  for (const h of [s.selectedHero, s.heroes[0]]) {
+    h.name = name;
+    h.avatar = avatar;
+    h.gameDifficulty = 'medium';
+    h.hasCompletedOnboarding = false;
+    h.hasChosenStarterPet = false;
+    h.unlockedPetIds = [];
+    h.activePetId = null;
+    h.onboardingProfileConfigured = true;
+    h.onboardingTierConfigured = tierConfigured;
+  }
+  store.saveState();
+  resetOnboardingWizardDraft();
+}
+
+const origAvatar = KID_AVATARS[1];
+const unsavedAvatar = KID_AVATARS[4];
+const savedAvatar = KID_AVATARS[6];
+
+// 12a. Tier step: edit name + avatar -> Back restores summary and skipOnboarding persists original profile
+{
+  setupUnonboardedHero({ name: 'Maya', avatar: origAvatar.url, tierConfigured: false });
+  const harness = createWizardDomHarness();
+  try {
+    harness.mount();
+    assert.ok(harness.html().includes('data-onboarding-step="tier"'), 'Starts on tier step');
+    harness.get('onboarding-edit-hero-btn').click();
+    assert.ok(harness.html().includes('data-onboarding-step="profile"'), 'Enters inline profile edit');
+    harness.get('onboarding-hero-name-input').input('Unsaved Name');
+    harness.avatarBtn(unsavedAvatar.url).click();
+    harness.get('onboarding-edit-cancel-btn').click();
+
+    assert.ok(harness.html().includes('data-onboarding-step="tier"'), 'Back returns to tier step');
+    assert.ok(harness.html().includes('Maya'), 'Summary strip restores original hero name');
+    assert.ok(!harness.html().includes('Unsaved Name'), 'Summary strip discards unsaved hero name');
+    assert.ok(harness.html().includes(origAvatar.label), 'Summary strip restores original avatar');
+    assert.ok(!harness.html().includes(unsavedAvatar.label), 'Summary strip discards unsaved avatar');
+
+    harness.get('onboarding-skip-btn').click();
+    const afterSkip = store.getState().selectedHero;
+    assert.strictEqual(afterSkip.name, 'Maya', 'skipOnboarding from tier persists original name after Back');
+    assert.strictEqual(afterSkip.avatar, origAvatar.url, 'skipOnboarding from tier persists original avatar after Back');
+  } finally {
+    harness.cleanup();
+  }
+}
+
+// 12b. Tier step: edit name + avatar -> Back -> advance to companion -> completeOnboarding persists original profile
+{
+  setupUnonboardedHero({ name: 'Maya', avatar: origAvatar.url, tierConfigured: false });
+  const harness = createWizardDomHarness();
+  try {
+    harness.mount();
+    harness.get('onboarding-edit-hero-btn').click();
+    harness.get('onboarding-hero-name-input').input('Unsaved Tier Edit');
+    harness.avatarBtn(unsavedAvatar.url).click();
+    harness.get('onboarding-edit-cancel-btn').click();
+
+    harness.get('onboarding-next-btn').click();
+    assert.ok(harness.html().includes('data-onboarding-step="companion"'), 'Advances to companion step');
+    assert.ok(harness.html().includes('Maya'), 'Companion step summary shows original name');
+    assert.ok(harness.html().includes(origAvatar.label), 'Companion step summary shows original avatar');
+
+    harness.get('onboarding-complete-btn').click();
+    const afterComplete = store.getState().selectedHero;
+    assert.strictEqual(afterComplete.name, 'Maya', 'completeOnboarding persists original name after tier Back');
+    assert.strictEqual(afterComplete.avatar, origAvatar.url, 'completeOnboarding persists original avatar after tier Back');
+  } finally {
+    harness.cleanup();
+  }
+}
+
+// 12c. Companion step: edit name + avatar -> Back restores summary and both skip and complete persist original profile
+for (const action of ['skip', 'complete']) {
+  setupUnonboardedHero({ name: 'Leo', avatar: origAvatar.url, tierConfigured: true });
+  const harness = createWizardDomHarness();
+  try {
+    harness.mount();
+    assert.ok(harness.html().includes('data-onboarding-step="companion"'), 'Starts on companion step');
+    harness.get('onboarding-edit-hero-btn').click();
+    assert.ok(harness.html().includes('data-onboarding-step="profile"'), 'Enters inline profile edit from companion');
+    harness.get('onboarding-hero-name-input').input('Unsaved Companion Edit');
+    harness.avatarBtn(unsavedAvatar.url).click();
+    harness.get('onboarding-edit-cancel-btn').click();
+
+    assert.ok(harness.html().includes('data-onboarding-step="companion"'), 'Back returns to companion step');
+    assert.ok(harness.html().includes('Leo'), 'Companion summary strip restores original name');
+    assert.ok(!harness.html().includes('Unsaved Companion Edit'), 'Companion summary strip discards unsaved name');
+    assert.ok(harness.html().includes(origAvatar.label), 'Companion summary strip restores original avatar');
+
+    harness.get(action === 'skip' ? 'onboarding-skip-btn' : 'onboarding-complete-btn').click();
+    const persisted = store.getState().selectedHero;
+    assert.strictEqual(persisted.name, 'Leo', `${action} from companion persists original name after Back`);
+    assert.strictEqual(persisted.avatar, origAvatar.url, `${action} from companion persists original avatar after Back`);
+  } finally {
+    harness.cleanup();
+  }
+}
+
+// 12d. Save & Continue commits edits; subsequent edit + Back restores newly saved values (not pre-save values)
+{
+  setupUnonboardedHero({ name: 'Maya', avatar: origAvatar.url, tierConfigured: true });
+  const harness = createWizardDomHarness();
+  try {
+    harness.mount();
+    // First edit: Save & Continue
+    harness.get('onboarding-edit-hero-btn').click();
+    harness.get('onboarding-hero-name-input').input('Zoe');
+    harness.avatarBtn(savedAvatar.url).click();
+    harness.get('onboarding-next-btn').click();
+
+    assert.ok(harness.html().includes('data-onboarding-step="companion"'), 'Save & Continue returns to companion step');
+    assert.ok(harness.html().includes('Zoe'), 'Summary reflects saved name');
+    assert.ok(harness.html().includes(savedAvatar.label), 'Summary reflects saved avatar');
+
+    // Second edit: Back should restore Zoe + savedAvatar, not Maya + origAvatar
+    harness.get('onboarding-edit-hero-btn').click();
+    harness.get('onboarding-hero-name-input').input('Discarded Second Edit');
+    harness.avatarBtn(unsavedAvatar.url).click();
+    harness.get('onboarding-edit-cancel-btn').click();
+
+    assert.ok(harness.html().includes('Zoe'), 'Second Back restores confirmed name Zoe');
+    assert.ok(harness.html().includes(savedAvatar.label), 'Second Back restores confirmed avatar');
+
+    harness.get('onboarding-complete-btn').click();
+    const persisted = store.getState().selectedHero;
+    assert.strictEqual(persisted.name, 'Zoe', 'completeOnboarding persists confirmed name Zoe');
+    assert.strictEqual(persisted.avatar, savedAvatar.url, 'completeOnboarding persists confirmed avatar');
+  } finally {
+    harness.cleanup();
+  }
+}
+
+// 12e. Edge case: empty-string name snapshot restores cleanly on Back, and Enter commits edits
+{
+  setupUnonboardedHero({ name: 'Little Hero', avatar: origAvatar.url, tierConfigured: false });
+  const harness = createWizardDomHarness();
+  try {
+    harness.mount();
+    // wizardDraft.name starts as '' when hero.name === 'Little Hero'
+    harness.get('onboarding-edit-hero-btn').click();
+    assert.strictEqual(harness.get('onboarding-hero-name-input').value, '', 'Empty name starts empty in edit input');
+    harness.get('onboarding-hero-name-input').input('Temporary');
+    harness.avatarBtn(unsavedAvatar.url).click();
+    harness.get('onboarding-edit-cancel-btn').click();
+
+    assert.ok(harness.html().includes('Little Hero'), 'Back restores empty-string name snapshot (displays Little Hero)');
+    assert.ok(!harness.html().includes('Temporary'), 'Temporary name discarded');
+    assert.ok(harness.html().includes(origAvatar.label), 'Original avatar restored');
+
+    // Now edit and press Enter to commit
+    harness.get('onboarding-edit-hero-btn').click();
+    const input = harness.get('onboarding-hero-name-input');
+    input.input('Nova');
+    input.trigger('keydown', { key: 'Enter' });
+    assert.ok(harness.html().includes('data-onboarding-step="tier"'), 'Enter commits and returns to tier step');
+    assert.ok(harness.html().includes('Nova'), 'Summary reflects Enter-committed name');
+  } finally {
+    harness.cleanup();
+  }
+}
+console.log('  ✅ PASS: Requirement 12 — Inline profile edit Back restores draft snapshot on tier/companion for complete & skip; Save & Continue / Enter commit edits');
 
 console.log('\n🎉 ALL ONBOARDING & INLINE PROFILE EDITING TESTS PASSED!\n');
