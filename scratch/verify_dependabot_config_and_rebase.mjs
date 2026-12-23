@@ -70,12 +70,31 @@ function testDependabotConfig() {
     '"@firebase/*"',
     '"vite"',
     '"vite-plugin-*"',
+    '"esbuild"',
     '"tailwindcss"',
     '"@tailwindcss/*"',
     '"postcss"',
   ]) {
     assert.ok(rootNpm.includes(pattern), `npm:/ missing group pattern ${pattern}`);
   }
+  const buildToolingPatternsMatch = rootNpm.match(
+    /\n      build-tooling:\n        patterns:\n((?:          - .+\n)+)/
+  );
+  assert.ok(buildToolingPatternsMatch, 'npm:/ missing build-tooling patterns block');
+  assert.match(
+    buildToolingPatternsMatch[1],
+    /^\s*-\s*"esbuild"\s*$/m,
+    'npm:/ build-tooling patterns must include "esbuild"'
+  );
+  const minorAndPatchExcludeMatch = rootNpm.match(
+    /\n      minor-and-patch:\n[\s\S]*?\n        exclude-patterns:\n((?:          - .+\n)+)/
+  );
+  assert.ok(minorAndPatchExcludeMatch, 'npm:/ missing minor-and-patch exclude-patterns block');
+  assert.match(
+    minorAndPatchExcludeMatch[1],
+    /^\s*-\s*"esbuild"\s*$/m,
+    'npm:/ minor-and-patch exclude-patterns must include "esbuild"'
+  );
   assert.match(rootNpm, /minor-and-patch:/);
   assert.match(rootNpm, /dependency-name:\s*"@dicebear\/core"/);
   assert.match(rootNpm, /version-update:semver-major/);
