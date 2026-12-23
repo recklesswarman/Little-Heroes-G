@@ -1,6 +1,6 @@
 import { Sound } from '../audio/soundFacade.js';
 import { trackEventLazy, trackViewPageViewLazy, syncOnboardingRouteLazy } from '../services/analyticsLazy.js';
-import { HABIT_COINS, COINS } from '../utils/userCopy.js';
+import { HABIT_COINS, COINS, getCompanionCopy } from '../utils/userCopy.js';
 import {
   resolveRouteEntry,
   resolveCanonicalView,
@@ -1343,6 +1343,7 @@ class Store {
     this._subscriberSlices = new Map();
     this.heroSwitchListeners = new Set();
     this.isParentSessionUnlocked = false;
+    this._pendingHandoffParentSessionExpiresAtMs = null;
     this.pendingParentIntent = null;
     this._isPreviewMode = false;
     this._previewSignUpPrompt = null;
@@ -3802,6 +3803,7 @@ class Store {
     const isInParentArea = currentCanonicalView === 'parent_portal' || currentCanonicalView === 'parent_studio';
     const enteringPortalFromHistory = isParentTarget &&
       historyMode !== 'push' &&
+      !params?.fromUnlock &&
       !isInParentArea;
     if (enteringPortalFromHistory && this.isParentUnlocked()) {
       this.lockParentSession();
@@ -9547,7 +9549,13 @@ class Store {
 
   getScreenTimeLockMessage(hero = null) {
     const h = hero || this.state.selectedHero;
-    return h?.screenTimeLockMessage || DEFAULT_SCREEN_TIME_LOCK_MESSAGE;
+    const customMsg = typeof h?.screenTimeLockMessage === 'string' ? h.screenTimeLockMessage.trim() : '';
+    if (customMsg && customMsg !== DEFAULT_SCREEN_TIME_LOCK_MESSAGE) {
+      return customMsg;
+    }
+    const pet = typeof this.getActivePet === 'function' ? this.getActivePet() : null;
+    const companion = getCompanionCopy(pet);
+    return `${companion.shortName} says: Great job today! Time to play outside or get cozy for bedtime! ${companion.emoji}🌙`;
   }
 
   // Record `minutes` of play: adds to today's usage and spends banked minutes.
@@ -11153,7 +11161,7 @@ class Store {
     );
   }
 
-  unlockParentSession(serverExpiresAtMs = null) {
+  unlockParentSession(serverExpiresAtMs = null, { historyMode = 'push' } = {}) {
     this.isParentSessionUnlocked = true;
     this.parentSessionExpiresAtMs = serverExpiresAtMs || null;
     this.parentLockReason = null;
@@ -11164,7 +11172,7 @@ class Store {
     if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
       try { window.dispatchEvent(new CustomEvent('parent-panel-unlocked')); } catch (err) { ignoreExpectedError('CustomEvent parent-panel-unlocked skipped without CustomEvent support', err); }
     }
-    this.navigate('parent_portal');
+    this.navigate('parent_portal', { historyMode, fromUnlock: true });
   }
 
   // The Parent Panel locks itself after PARENT_IDLE_LOCK_MS without a tap or key
@@ -11202,6 +11210,7 @@ class Store {
   _clearParentSession() {
     this.isParentSessionUnlocked = false;
     this.parentSessionExpiresAtMs = null;
+    this._pendingHandoffParentSessionExpiresAtMs = null;
     this.parentLockReason = null;
     this.pendingParentIntent = null;
     this._stopParentSessionWatch();
@@ -11285,9 +11294,17 @@ class Store {
     }
     if (!isLegacyLedger()) {
       try {
-        await ledgerClient.run('setParentPin', { newPin: pin }, { queueOnNetworkError: false });
+        const res = await ledgerClient.run('setParentPin', { newPin: pin }, { queueOnNetworkError: false });
+        const parsedExpiry = Number(res?.expiresAtMs);
+        const expiresAtMs = Number.isFinite(parsedExpiry) && parsedExpiry > 0 ? parsedExpiry : null;
+        if (expiresAtMs && this.isParentSessionUnlocked) {
+          this.parentSessionExpiresAtMs = expiresAtMs;
+          this.parentLockReason = null;
+          this.touchParentActivity();
+          this._startParentSessionWatch();
+        }
         this.updateParentSettings({ pinLockEnabled: true, pinConfigured: true });
-        return { success: true };
+        return { success: true, ...(expiresAtMs ? { expiresAtMs } : {}) };
       } catch (err) {
         return { success: false, error: err?.message || 'Could not update PIN.' };
       }
@@ -11528,23 +11545,48 @@ class Store {
     this.notify();
   }
 
-  completeHouseholdHandoff(destination = 'dashboard') {
+  completeHouseholdHandoff(destination = 'dashboard', { nowMs = Date.now() } = {}) {
+    const pendingExpiresAtMs = Number(this._pendingHandoffParentSessionExpiresAtMs) || 0;
+    this._pendingHandoffParentSessionExpiresAtMs = null;
+
     this.state.isPreviewMode = false;
     this.state.previewSignUpPrompt = null;
     this.state.pendingHouseholdHandoff = false;
     this.state.householdSetupStep = 'ready';
+
     if (destination === 'parent_portal') {
-      this.isParentSessionUnlocked = true;
-      this.state.activeView = 'parent_portal';
-      this._syncBrowserRoute('parent_portal', { historyMode: 'replace' });
+      if (!isLegacyLedger()) {
+        const hasValidSession = Number.isFinite(pendingExpiresAtMs) &&
+          pendingExpiresAtMs > 0 &&
+          nowMs < pendingExpiresAtMs - PARENT_SESSION_EXPIRY_MARGIN_MS;
+        if (!hasValidSession) {
+          this._clearParentSession();
+          this.state.activeView = 'dashboard';
+          this._syncBrowserRoute('dashboard', { historyMode: 'replace' });
+          this.saveState();
+          if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function' && typeof CustomEvent !== 'undefined') {
+            try {
+              window.dispatchEvent(new CustomEvent('open-parent-modal'));
+            } catch (err) {
+              ignoreExpectedError('CustomEvent open-parent-modal skipped without CustomEvent support', err);
+            }
+          }
+          return { unlocked: false, requiresAuth: true };
+        }
+        this.saveState();
+        this.unlockParentSession(pendingExpiresAtMs, { historyMode: 'replace' });
+        return { unlocked: true, expiresAtMs: pendingExpiresAtMs };
+      }
       this.saveState();
-      return;
+      this.unlockParentSession(null, { historyMode: 'replace' });
+      return { unlocked: true, expiresAtMs: null };
     }
-    this.isParentSessionUnlocked = false;
-    this.parentSessionExpiresAtMs = null;
+
+    this._clearParentSession();
     this.state.activeView = 'dashboard';
     this._syncBrowserRoute('dashboard', { historyMode: 'replace' });
     this.saveState();
+    return { unlocked: false, requiresAuth: false };
   }
 
   _buildStarterHero({

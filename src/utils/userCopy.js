@@ -3,6 +3,7 @@
  * Keeps currency terminology and labels consistent across kid and parent screens.
  */
 import { escapeHtml } from './escapeHtml.js';
+import { resolvePetPersona } from '../../shared/petPersonas.js';
 
 export const HABIT_COINS = 'Habit Coins';
 export const COINS = 'Coins';
@@ -150,4 +151,56 @@ export function getCompanionCopy(pet = null) {
     emojiHtml,
     possessiveHtml
   };
+}
+
+/**
+ * Resolves a friendly spoken greeting for any built-in companion (via shared/petPersonas.js)
+ * or custom Parent Studio pet (falling back to a friendly default built from getCompanionCopy).
+ * @param {object | string | number | null | undefined} petOrId
+ * @param {object | null | undefined} [customPet]
+ * @returns {string}
+ */
+export function getCompanionGreeting(petOrId = null, customPet = null) {
+  const petObj = (petOrId && typeof petOrId === 'object')
+    ? petOrId
+    : (customPet && typeof customPet === 'object' ? customPet : null);
+  const rawId = (petOrId && typeof petOrId === 'object') ? petOrId.id : petOrId;
+
+  if (petObj?.isCustom) {
+    const directGreeting = typeof petObj.greeting === 'string' ? petObj.greeting.trim() : '';
+    if (directGreeting) return directGreeting;
+    const customLine = Array.isArray(petObj.customVoiceLines)
+      ? petObj.customVoiceLines.find((line) => typeof line === 'string' && line.trim())
+      : '';
+    if (customLine) return customLine.trim();
+    const companion = getCompanionCopy(petObj);
+    return `Hi Little Hero! I'm ${companion.shortName}! Let's go on an adventure!`;
+  }
+
+  if (rawId !== undefined && rawId !== null && String(rawId).trim() !== '') {
+    const persona = resolvePetPersona(rawId, petObj);
+    if (persona && typeof persona.greeting === 'string' && persona.greeting.trim()) {
+      const normalizedRaw = String(rawId).trim().toLowerCase();
+      const fellBackToRex = persona.id === '1' && normalizedRaw !== '1' && normalizedRaw !== 'rex';
+      if (!fellBackToRex) {
+        return persona.greeting.trim();
+      }
+    }
+  }
+
+  const companion = getCompanionCopy(petObj);
+  if (companion.shortName === DEFAULT_COMPANION_NAME) {
+    return "Hi Little Hero! Let's go on an adventure!";
+  }
+  return `Hi Little Hero! I'm ${companion.shortName}! Let's go on an adventure!`;
+}
+
+/**
+ * Formats the default bedtime curfew message for the active companion.
+ * @param {object | null | undefined} pet
+ * @returns {string}
+ */
+export function formatCompanionBedtimeFallback(pet = null) {
+  const companion = getCompanionCopy(pet);
+  return `${companion.shortName} says: Time to get cozy for sleep! ${companion.emoji}🌙`;
 }
