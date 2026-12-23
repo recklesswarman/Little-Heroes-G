@@ -80,7 +80,7 @@ console.log('  ✅ HeroHQView.js: all interactive room slots, pedestals, and sho
 
 // 4. Verify DashboardView.js (leaf trigger + 3 composite cards)
 const dashboard = readFile('src/views/DashboardView.js');
-assert.equal((dashboard.match(/<button\s+type="button"[^>]*id="dash-hero-avatar-trigger"[^>]*aria-label=/g) || []).length, 2, 'DashboardView.js must convert both #dash-hero-avatar-trigger branches to buttons with aria-label');
+assert.equal((dashboard.match(/<button\s+type="button"[^>]*id="dash-hero-avatar-trigger"[^>]*aria-label=/g) || []).length, 1, 'DashboardView.js must keep #dash-hero-avatar-trigger as a button with aria-label on the full dashboard');
 assert.doesNotMatch(dashboard, /id="dash-active-pet-trigger"/, 'DashboardView.js removed duplicate Sanctuary shortcut pet trigger');
 assert.doesNotMatch(dashboard, /activePetImg\.addEventListener\('click'/, 'DashboardView.js must not bind click handler on pet img');
 assert.doesNotMatch(dashboard, /querySelectorAll\('\.habit-card-item'\)/);
@@ -165,20 +165,9 @@ const prevHeroName = store.state.selectedHero?.name;
 if (store.state.household) store.state.household.onboardingStage = 'first_quest';
 if (store.state.selectedHero) store.state.selectedHero.onboardingStage = 'first_quest';
 const starterDashHtml = renderDashboardView();
-assert.match(starterDashHtml, /<button\s+type="button"\s+id="dash-hero-avatar-trigger"[^>]*aria-label=/);
+assert.doesNotMatch(starterDashHtml, /id="dash-hero-avatar-trigger"/, 'Starter dashboard renders hero avatar as a non-interactive portrait');
+assert.match(starterDashHtml, /data-purpose="static-hero-portrait"/, 'Starter dashboard renders static hero portrait container');
 assertNoNestedButtons(starterDashHtml, 'DashboardView (starter)');
-
-// Edge case: empty hero name falls back to action label and HTML characters are escaped
-if (store.state.selectedHero) {
-  store.state.selectedHero.name = '';
-  const emptyNameStarterHtml = renderDashboardView();
-  assert.match(emptyNameStarterHtml, /<button\s+type="button"\s+id="dash-hero-avatar-trigger"[^>]*aria-label="Tap to giggle or do a backflip"/);
-
-  store.state.selectedHero.name = 'Leo & "Mia" <3';
-  const specialNameStarterHtml = renderDashboardView();
-  assert.match(specialNameStarterHtml, /<button\s+type="button"\s+id="dash-hero-avatar-trigger"[^>]*aria-label="Leo &amp; &quot;Mia&quot; &lt;3, Tap to giggle or do a backflip"/);
-  store.state.selectedHero.name = prevHeroName;
-}
 
 if (store.state.household) store.state.household.onboardingStage = 'completed';
 if (store.state.selectedHero) store.state.selectedHero.onboardingStage = 'completed';
@@ -202,6 +191,14 @@ const { ensureCatalog } = await import('../src/state/storeCatalogs.js');
 await ensureCatalog('journeyCoordinator');
 const dashHtml = renderDashboardView();
 assert.match(dashHtml, /<button\s+type="button"\s+id="dash-hero-avatar-trigger"[^>]*aria-label=/);
+
+// Edge case: special HTML characters in hero name are escaped in full-dashboard avatar aria-label
+if (store.state.selectedHero) {
+  store.state.selectedHero.name = 'Leo & "Mia" <3';
+  const specialNameFullHtml = renderDashboardView();
+  assert.match(specialNameFullHtml, /<button\s+type="button"\s+id="dash-hero-avatar-trigger"[^>]*aria-label="LV \d+, Tap Leo &amp; &quot;Mia&quot; &lt;3 to giggle or do a backflip"/);
+  store.state.selectedHero.name = prevHeroName;
+}
 assert.match(dashHtml, /class="habit-card-item interactive-card/);
 assert.match(dashHtml, /<button\s+type="button"[^>]*class="stretched-action btn-reset habit-card-primary-btn/);
 assert.match(dashHtml, /class="task-card-item interactive-card/);

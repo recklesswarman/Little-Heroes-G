@@ -617,20 +617,23 @@ class AgyAuthAndSecurityTests(unittest.TestCase):
                 "hero_1", None, "conv-alice", tmpdir, uid="uid_alice"
             )
 
-            self.assertIn(
-                (
-                    "users",
-                    "uid_alice",
-                    "heroes",
-                    "hero_1",
-                    "rexMemory",
-                    "favorite_dino",
-                ),
-                self.db.store,
+            state_key = ("users", "uid_alice", "heroes", "hero_1", "rexAgent", "state")
+            # A save alone never marks the doc migrated; the first load's backfill does.
+            self.assertNotIn("memorySchemaVersion", self.db.store[state_key])
+            firestore_store.load_rex_memory("hero_1", None, uid="uid_alice")
+            firestore_store._wait_for_pending_backfills()
+            self.assertIn(state_key, self.db.store)
+            state_doc = self.db.store[state_key]
+            self.assertEqual(state_doc.get("conversationId"), "conv-alice")
+            self.assertEqual(
+                state_doc.get("memorySchemaVersion"),
+                firestore_store.REX_MEMORY_SCHEMA_VERSION,
             )
-            self.assertIn(
-                ("users", "uid_alice", "heroes", "hero_1", "rexAgent", "state"),
-                self.db.store,
+            self.assertEqual(
+                (state_doc.get("rexMemory") or {})
+                .get("favorite_dino", {})
+                .get("value"),
+                "T-Rex",
             )
             # Global heroes/{heroId} must never be written
             for path in self.db.store:

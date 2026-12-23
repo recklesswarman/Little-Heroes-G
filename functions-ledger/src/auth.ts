@@ -1514,14 +1514,18 @@ export async function handleSetParentPin(
   }
 
   const { hash, salt } = await hashPin(newPin);
-  await authRef.set({
-    pinHash: hash,
-    pinSalt: salt,
-    algo: "scrypt",
-    failedAttempts: 0,
-    lockedUntil: null,
-    updatedAt: Timestamp.fromMillis(nowMs)
-  });
+  const { doc: sessionDoc, result: session } = buildParentSession(auth.uid, nowMs);
+  await Promise.all([
+    authRef.set({
+      pinHash: hash,
+      pinSalt: salt,
+      algo: "scrypt",
+      failedAttempts: 0,
+      lockedUntil: null,
+      updatedAt: Timestamp.fromMillis(nowMs)
+    }),
+    sessRef.set(sessionDoc)
+  ]);
 
   await recordSecurityEvent(db, code, auth, {
     event: isFirstClaim ? "pin_first_claim" : "pin_change",
@@ -1532,5 +1536,5 @@ export async function handleSetParentPin(
     details: { isFirstClaim, googleParent }
   });
 
-  return { updated: true };
+  return { updated: true, ...session };
 }

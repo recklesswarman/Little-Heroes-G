@@ -412,7 +412,7 @@ describe("handleSetParentPin and handleVerifyParentPin batching", () => {
     const db = createInstrumentedMockDb();
     await seedHousehold(db);
 
-    // Anonymous first-claim
+    // Anonymous first-claim mints a bounded 20-minute parent session
     db.stats.reset();
     const first = await dispatchLedgerAction(
       db,
@@ -421,6 +421,8 @@ describe("handleSetParentPin and handleVerifyParentPin batching", () => {
       { nowMs: BASE_NOW }
     );
     assert.equal(first.updated, true);
+    assert.equal(first.expiresAtMs, BASE_NOW + PIN_SESSION_TTL_MS);
+    assert.equal(first.expiresAt, new Date(BASE_NOW + PIN_SESSION_TTL_MS).toISOString());
     assert.equal(db.stats.preTxWaves, 1);
     assert.equal(db.stats.txWaves, 0);
     assert.equal(db.stats.readPaths.includes(`households/${CODE}`), false, "anonymous setParentPin must not read household doc");
@@ -429,8 +431,12 @@ describe("handleSetParentPin and handleVerifyParentPin batching", () => {
       1,
       "members/{uid} must be read only once"
     );
+    const firstSess = await db.doc(`households/${CODE}/parent_sessions/${ANON_AUTH.uid}`).get();
+    assert.equal(firstSess.exists, true, "first-claim setParentPin must mint parent_sessions/{uid}");
+    assert.equal(firstSess.data().expiresAt.toMillis(), BASE_NOW + PIN_SESSION_TTL_MS);
 
     // Anonymous change without active parent session -> permission-denied
+    await db.doc(`households/${CODE}/parent_sessions/${ANON_AUTH.uid}`).delete();
     db.stats.reset();
     await assert.rejects(
       dispatchLedgerAction(
@@ -444,7 +450,8 @@ describe("handleSetParentPin and handleVerifyParentPin batching", () => {
     assert.equal(db.stats.preTxWaves, 1);
     assert.equal(db.stats.readPaths.includes(`households/${CODE}`), false);
 
-    // Real Google parent can change PIN without parent session in 1 wave with single member read
+    // Real Google parent can change PIN without parent session in 1 wave with single member read,
+    // and receives a fresh 20-minute parent session.
     db.stats.reset();
     const parentChange = await dispatchLedgerAction(
       db,
@@ -453,6 +460,7 @@ describe("handleSetParentPin and handleVerifyParentPin batching", () => {
       { nowMs: BASE_NOW + 2000 }
     );
     assert.equal(parentChange.updated, true);
+    assert.equal(parentChange.expiresAtMs, BASE_NOW + 2000 + PIN_SESSION_TTL_MS);
     assert.equal(db.stats.preTxWaves, 1);
     assert.equal(db.stats.txWaves, 0);
     assert.equal(db.stats.readPaths.includes(`households/${CODE}`), true);
@@ -460,6 +468,9 @@ describe("handleSetParentPin and handleVerifyParentPin batching", () => {
       db.stats.readPaths.filter((p) => p === `households/${CODE}/members/${PARENT_AUTH.uid}`).length,
       1
     );
+    const parentSess = await db.doc(`households/${CODE}/parent_sessions/${PARENT_AUTH.uid}`).get();
+    assert.equal(parentSess.exists, true, "parent setParentPin must refresh parent_sessions/{uid}");
+    assert.equal(parentSess.data().expiresAt.toMillis(), BASE_NOW + 2000 + PIN_SESSION_TTL_MS);
   });
 
   it("uses 1 pre-tx read wave and 1 commit tx wave for verifyParentPin, folds parent_sessions write into tx, and skips household read for anonymous", async () => {

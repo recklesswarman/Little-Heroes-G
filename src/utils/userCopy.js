@@ -68,6 +68,7 @@ const ITEM_CATEGORY_LABELS = Object.freeze({
   wearable: 'Pet Gear',
   furniture: 'HQ Furniture',
   toy: 'Pet Toy',
+  food: 'Pet Snack',
   treat: 'Pet Treat',
   weapon: 'Hero Gear',
   boss: 'Quest Boss',

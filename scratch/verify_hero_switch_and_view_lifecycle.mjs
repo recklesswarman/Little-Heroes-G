@@ -118,7 +118,7 @@ await test('MathLabView clears open sim on hero switch and leave-view, returning
   html = mathLabMod.renderMathLabView();
   assert.ok(!html.includes('data-math-lab-stage'), 'sim stage closed on hero switch');
   assert.ok(html.includes('Playing as Maya'), 'active-hero pill updates to Hero B');
-  assert.ok(html.includes('← Home'), 'back button returns to ← Home in picker');
+  assert.ok(!html.includes('← All games') && html.includes(store.getSubViewReturnTarget('math_lab').label), 'back button returns to resolved exit label in picker');
   const firstExpectedId = mathLabMod.orderedSims(heroB)[0].id;
   const firstRenderedMatch = html.match(/data-math-lab-sim="([^"]+)"/);
   assert.equal(firstRenderedMatch?.[1], firstExpectedId, 'picker renders orderedSims(hero) for new hero');

@@ -125,6 +125,8 @@
   .stretched-action {
     position: static;
     will-change: auto;
+    filter: none !important;
+    transform: none !important;
   }
 
   .stretched-action:focus-visible {
