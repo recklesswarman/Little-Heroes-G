@@ -4,14 +4,16 @@ import { ledgerClient } from '../services/ledgerClient.js';
 import { generateHouseholdCode } from '../utils/householdHeuristics.js';
 import { ignoreExpectedError } from '../services/telemetryService.js';
 
+const DEFAULT_AUTHORITATIVE_CREATE_TIMEOUT_MS = 350;
+
 /**
  * Shared async household provisioning helper used by both onboarding (`initNewHousehold`)
  * and post-onboarding household creation (`createNewHousehold`).
  *
- * Preserves signed-in parent identity, bootstraps authoritative ledger mode when online
- * with a verified parent account and single hero (or explicitly resets to legacy mode
- * before pushing), updates `user_households/{uid}` via `persistentLinkService`, saves
- * state, starts cloud sync, and notifies subscribers.
+ * Commits local household state first (`store.saveState()` and `store.notify()`) before
+ * any unbounded cloud call runs, bounds optional authoritative ledger creation with a short
+ * timeout, preserves signed-in parent identity, starts cloud sync, and runs persistent
+ * account linking in the background.
  */
 export async function provisionHousehold(store, {
   familyName = 'The Hero Family',
@@ -19,7 +21,8 @@ export async function provisionHousehold(store, {
   allowFallbackOwnerRecord = false,
   playFanfare = false,
   lastSyncLabel = 'Cloud Connected',
-  onboardingStage = undefined
+  onboardingStage = undefined,
+  authoritativeTimeoutMs = DEFAULT_AUTHORITATIVE_CREATE_TIMEOUT_MS
 } = {}) {
   const randomCode = generateHouseholdCode(8);
   const user = parentUser || store.state.household?.parentUser || null;
@@ -60,12 +63,16 @@ export async function provisionHousehold(store, {
     ...(resolvedOnboardingStage !== undefined ? { onboardingStage: resolvedOnboardingStage } : {})
   };
 
+  // Start in legacy mode and persist primary household state locally FIRST so a reload
+  // or stalled network never loses family/hero setup or writes a link session ahead of state.
+  walletService.setLedgerMode('legacy');
+  store.saveState();
+
   // Bootstrap new households directly in authoritative ledger mode when online, signed in
   // with a real parent account, and provisioning a single hero.
   // Multi-hero local households stay in legacy mode so firestoreSyncService._doPush writes
   // the full heroesMap, inventory, and heroHQ without calling openWallet without a parent session.
-  // If offline or Cloud Functions / Auth cannot be reached, fall back to legacy mode
-  // so household creation is never blocked.
+  // Bounded by a short timeout so stalled Cloud Functions never block local activation.
   let activeCode = randomCode;
   let authoritativeCreated = false;
   const hasRealParentAccount = Boolean(
@@ -73,6 +80,9 @@ export async function provisionHousehold(store, {
   );
   const heroes = Array.isArray(store.state.heroes) ? store.state.heroes : [];
   const hasSingleHero = heroes.length === 1;
+  const boundedTimeoutMs = Number.isFinite(Number(authoritativeTimeoutMs)) && Number(authoritativeTimeoutMs) > 0
+    ? Number(authoritativeTimeoutMs)
+    : DEFAULT_AUTHORITATIVE_CREATE_TIMEOUT_MS;
 
   if (!isOffline && hasRealParentAccount && hasSingleHero) {
     const primaryHero = heroes[0];
@@ -109,7 +119,12 @@ export async function provisionHousehold(store, {
             deviceLabel,
             firstHero: firstHeroPayload
           },
-          { code: activeCode, queueOnNetworkError: false, silent: true }
+          {
+            code: activeCode,
+            queueOnNetworkError: false,
+            silent: true,
+            timeoutMs: boundedTimeoutMs
+          }
         );
         if (createRes && createRes.created) {
           authoritativeCreated = true;
@@ -137,24 +152,7 @@ export async function provisionHousehold(store, {
     walletService.setLedgerMode('legacy');
   }
 
-  // Establish persistent linking so user_households/{uid} points to the new household
-  let persistentLinked = false;
-  let persistentLinkError = null;
-  if (!isOffline && store.persistentLinkService && user && user.uid && user.isAnonymous !== true) {
-    try {
-      const linkSession = await store.persistentLinkService.establishPersistentLink({
-        userId: user.uid,
-        email: user.email,
-        displayName: user.displayName,
-        householdCode: activeCode
-      });
-      persistentLinked = Boolean(linkSession);
-    } catch (err) {
-      console.warn('Could not establish persistent link:', err);
-      persistentLinkError = err?.message || 'Could not link household to your account right now.';
-    }
-  }
-
+  // Persist final local household state and notify subscribers BEFORE any unbounded cloud call.
   store.saveState();
 
   if (playFanfare) {
@@ -169,6 +167,35 @@ export async function provisionHousehold(store, {
   }
 
   store.notify();
+
+  // Establish persistent linking in non-blocking background mode AFTER primary state is saved.
+  let persistentLinked = false;
+  let persistentLinkStatus = isOffline ? 'pending' : 'idle';
+  let persistentLinkError = null;
+  if (!isOffline && store.persistentLinkService && user && user.uid && user.isAnonymous !== true) {
+    try {
+      const linkSession = await store.persistentLinkService.establishPersistentLink({
+        userId: user.uid,
+        email: user.email,
+        displayName: user.displayName,
+        householdCode: activeCode,
+        background: true
+      });
+      if (linkSession) {
+        persistentLinkStatus = linkSession.cloudSyncStatus || 'linked';
+        persistentLinked = persistentLinkStatus !== 'failed';
+      } else {
+        persistentLinked = false;
+        persistentLinkStatus = 'idle';
+      }
+    } catch (err) {
+      console.warn('Could not establish persistent link:', err);
+      persistentLinked = false;
+      persistentLinkStatus = 'failed';
+      persistentLinkError = err?.message || 'Could not link household to your account right now.';
+    }
+  }
+
   return {
     success: true,
     syncCode: activeCode,
@@ -176,6 +203,7 @@ export async function provisionHousehold(store, {
     ledgerMode: authoritativeCreated ? 'authoritative' : 'legacy',
     offline: isOffline,
     persistentLinked,
+    persistentLinkStatus,
     persistentLinkError
   };
 }
