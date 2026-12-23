@@ -21,6 +21,12 @@ request_id_var: contextvars.ContextVar[str | None] = contextvars.ContextVar(
 trace_var: contextvars.ContextVar[str | None] = contextvars.ContextVar(
     "trace", default=None
 )
+trace_id_var: contextvars.ContextVar[str | None] = contextvars.ContextVar(
+    "trace_id", default=None
+)
+span_id_var: contextvars.ContextVar[str | None] = contextvars.ContextVar(
+    "span_id", default=None
+)
 
 _REDACTED_KEY_RE = re.compile(
     r"^(authorization|cookie|set-cookie|pin|newpin|currentpin|parentpin|password|passcode|"
@@ -155,6 +161,14 @@ class CloudLoggingJsonFormatter(logging.Formatter):
             "logger": record.name,
         }
         payload.update(safe_extra)
+
+        trace_id = trace_id_var.get()
+        if trace_id and "traceId" not in payload:
+            payload["traceId"] = trace_id
+
+        span_id = span_id_var.get()
+        if span_id and "spanId" not in payload:
+            payload["spanId"] = span_id
 
         trace = trace_var.get()
         if trace and "logging.googleapis.com/trace" not in payload:

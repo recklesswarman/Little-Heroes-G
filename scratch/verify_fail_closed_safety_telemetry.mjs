@@ -510,9 +510,12 @@ if (fs.existsSync(subagentsLib) && fs.existsSync(parentPortalLib)) {
     });
     assert.equal(qRes.success, true);
     assert.equal(qRes.quests.length, 3);
-    assert.equal(logEvents.warn.length, 1);
-    assert.equal(logEvents.warn[0].meta.event, 'micro_quest_generation_fallback');
-    assert.equal(logEvents.warn[0].meta.reason, 'api_error');
+    const fallbackWarns = logEvents.warn.filter((w) => w.meta.event === 'micro_quest_generation_fallback');
+    assert.equal(fallbackWarns.length, 1);
+    assert.equal(fallbackWarns[0].meta.reason, 'api_error');
+    const usageWarns = logEvents.warn.filter((w) => w.meta.event === 'gemini_usage');
+    assert.equal(usageWarns.length, 1);
+    assert.equal(usageWarns[0].meta.outcome, 'error');
   });
 
   await test('parentPortal.ts: getParentInsights logs structured logger.warn and returns degraded: true on JSON parse fallback', async () => {

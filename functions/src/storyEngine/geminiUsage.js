@@ -12,6 +12,26 @@ const WARNING_FINISH_REASONS = new Set([
   'MAX_TOKENS'
 ]);
 
+/** @type {((payload: Record<string, any>) => void) | null} */
+let defaultGeminiUsageLogFn = null;
+
+/**
+ * Register (or clear with null) a process-wide default log sink used whenever
+ * `logGeminiUsage` is called without an explicit `logFn`.
+ * @param {((payload: Record<string, any>) => void) | null} fn
+ */
+export function setDefaultGeminiUsageLogFn(fn) {
+  defaultGeminiUsageLogFn = typeof fn === 'function' ? fn : null;
+}
+
+/**
+ * Return the currently registered default log sink, or null if none is set.
+ * @returns {((payload: Record<string, any>) => void) | null}
+ */
+export function getDefaultGeminiUsageLogFn() {
+  return defaultGeminiUsageLogFn;
+}
+
 /**
  * Create a lightweight timer closure returning elapsed milliseconds.
  * Never throws so callers can safely measure latency across success and error paths.
@@ -155,8 +175,9 @@ export function logGeminiUsage(
         }
       }
     }
-    if (typeof logFn === 'function') {
-      logFn(payload);
+    const sink = typeof logFn === 'function' ? logFn : defaultGeminiUsageLogFn;
+    if (typeof sink === 'function') {
+      sink(payload);
     } else {
       console.log(JSON.stringify(payload));
     }

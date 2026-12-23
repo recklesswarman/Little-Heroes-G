@@ -39,9 +39,10 @@ function captureConsole(fn) {
   const origLog = console.log;
   const origWarn = console.warn;
   const origStdoutWrite = process.stdout.write.bind(process.stdout);
+  const origStderrWrite = process.stderr.write.bind(process.stderr);
   console.log = (...args) => logs.push(args.map(String).join(' '));
   console.warn = (...args) => warns.push(args.map(String).join(' '));
-  process.stdout.write = (chunk, encoding, cb) => {
+  const captureWrite = (chunk, encoding, cb) => {
     const str = typeof chunk === 'string' ? chunk : chunk.toString('utf8');
     for (const line of str.split('\n')) {
       const trimmed = line.trim();
@@ -51,10 +52,13 @@ function captureConsole(fn) {
     else if (typeof cb === 'function') cb();
     return true;
   };
+  process.stdout.write = captureWrite;
+  process.stderr.write = captureWrite;
   const restore = () => {
     console.log = origLog;
     console.warn = origWarn;
     process.stdout.write = origStdoutWrite;
+    process.stderr.write = origStderrWrite;
   };
   return Promise.resolve()
     .then(fn)

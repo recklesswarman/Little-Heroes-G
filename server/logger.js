@@ -8,6 +8,7 @@ import {
   getTraceContext as getW3cTraceContext,
   formatGcpTrace
 } from './traceContext.js';
+import { setDefaultGeminiUsageLogFn } from '../shared/storyEngine/geminiUsage.js';
 
 export const SERVICE_NAME = process.env.K_SERVICE || 'little-heroes-web';
 
@@ -203,6 +204,12 @@ export const logger = {
     return writeLog('ERROR', message, fields);
   }
 };
+
+// Route shared geminiUsage telemetry through the AsyncLocalStorage-aware Express logger by default.
+setDefaultGeminiUsageLogFn((payload) => {
+  const level = payload?.severity === 'WARNING' ? 'warn' : 'info';
+  logger[level]('Gemini API usage', payload);
+});
 
 /**
  * Marks a caught backend error as an intentional, expected best-effort fallback

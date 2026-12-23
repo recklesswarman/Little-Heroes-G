@@ -41,6 +41,8 @@ from logging_config import (
     configure_logging,
     redact_fields,
     request_id_var,
+    span_id_var,
+    trace_id_var,
     trace_var,
 )
 
@@ -268,6 +270,8 @@ async def trace_middleware(request: Request, call_next):
     token = _TRACE_CTX.set(ctx)
     req_token = request_id_var.set(ctx["requestId"])
     trace_token = trace_var.set(ctx["gcpTrace"])
+    trace_id_token = trace_id_var.set(ctx["traceId"])
+    span_id_token = span_id_var.set(ctx["spanId"])
     start = time.perf_counter()
     try:
         response = await rate_limit_middleware(request, call_next)
@@ -306,6 +310,8 @@ async def trace_middleware(request: Request, call_next):
         )
         raise
     finally:
+        span_id_var.reset(span_id_token)
+        trace_id_var.reset(trace_id_token)
         trace_var.reset(trace_token)
         request_id_var.reset(req_token)
         _TRACE_CTX.reset(token)
