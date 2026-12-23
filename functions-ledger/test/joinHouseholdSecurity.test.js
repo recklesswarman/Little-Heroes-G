@@ -85,13 +85,13 @@ function createMockDb() {
     collection: (name) => collRef(name),
     doc: (p) => docRef(p),
     async getAll(...refs) {
-      return Promise.all(refs.map((r) => r.get()));
+      return Promise.all(refs.filter((r) => r.path).map((r) => r.get()));
     },
     async runTransaction(fn) {
       const writes = [];
       const tx = {
         get: (ref) => ref.get(),
-        getAll: (...refs) => Promise.all(refs.map((r) => r.get())),
+        getAll: (...refs) => Promise.all(refs.filter((r) => r.path).map((r) => r.get())),
         set: (ref, data, opts) => writes.push(() => ref.set(data, opts)),
         create: (ref, data) => writes.push(() => ref.create(data)),
         update: (ref, data) => writes.push(() => ref.update(data)),
