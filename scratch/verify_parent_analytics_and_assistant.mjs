@@ -59,8 +59,10 @@ async function runAsyncTests() {
 
   test('loadEcharts registers AriaComponent without static ECharts imports', () => {
     const src = fs.readFileSync(path.join(rootDir, 'src/components/ParentAnalyticsCharts.js'), 'utf8');
+    const setupSrc = fs.readFileSync(path.join(rootDir, 'src/components/echartsSetup.js'), 'utf8');
     assert(!/^import [^;]*from 'echarts/m.test(src), 'ParentAnalyticsCharts.js must not statically import echarts');
-    assert(src.includes('components.AriaComponent'), 'loadEcharts must register components.AriaComponent');
+    assert(src.includes("import('./echartsSetup.js')"), 'ParentAnalyticsCharts.js must dynamically import ./echartsSetup.js');
+    assert(setupSrc.includes('AriaComponent'), 'echartsSetup.js must register AriaComponent');
     assert.strictEqual(typeof loadEcharts, 'function', 'loadEcharts must be exported');
   });
 
