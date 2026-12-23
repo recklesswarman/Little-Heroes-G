@@ -56,6 +56,8 @@ function cloneValue(v) {
 
 function createInstrumentedMockDb({ failAuditWrites = false } = {}) {
   const docs = new Map();
+  let activePreTxWave = false;
+  let activeTxWave = false;
   const stats = {
     preTxWaves: 0,
     txWaves: 0,
@@ -63,21 +65,47 @@ function createInstrumentedMockDb({ failAuditWrites = false } = {}) {
     preTxWriteCount: 0,
     txWriteCount: 0,
     readPaths: [],
+    getAllCalls: [],
+    txGetAllCalls: [],
     preTxWritePaths: [],
     txWritePaths: [],
     readAfterWrite: false,
     reset() {
+      activePreTxWave = false;
+      activeTxWave = false;
       this.preTxWaves = 0;
       this.txWaves = 0;
       this.txCount = 0;
       this.preTxWriteCount = 0;
       this.txWriteCount = 0;
       this.readPaths = [];
+      this.getAllCalls = [];
+      this.txGetAllCalls = [];
       this.preTxWritePaths = [];
       this.txWritePaths = [];
       this.readAfterWrite = false;
     }
   };
+
+  function recordPreTxWave() {
+    if (!activePreTxWave) {
+      activePreTxWave = true;
+      stats.preTxWaves += 1;
+      queueMicrotask(() => {
+        activePreTxWave = false;
+      });
+    }
+  }
+
+  function recordTxWave() {
+    if (!activeTxWave) {
+      activeTxWave = true;
+      stats.txWaves += 1;
+      queueMicrotask(() => {
+        activeTxWave = false;
+      });
+    }
+  }
 
   function getSnapshot(p, fieldMask) {
     const exists = docs.has(p);
@@ -139,8 +167,9 @@ function createInstrumentedMockDb({ failAuditWrites = false } = {}) {
       id: p.split("/").pop(),
       collection: (sub) => collRef(`${p}/${sub}`),
       async get() {
-        stats.preTxWaves += 1;
+        recordPreTxWave();
         stats.readPaths.push(p);
+        await Promise.resolve();
         return getSnapshot(p);
       },
       async set(data, opts) {
@@ -186,9 +215,18 @@ function createInstrumentedMockDb({ failAuditWrites = false } = {}) {
     doc: (p) => docRef(p),
     async getAll(...args) {
       const { refs, readOptions } = splitGetAllArgs(args);
-      stats.preTxWaves += 1;
+      recordPreTxWave();
+      const snaps = refs.map((r) => getSnapshot(r.path, readOptions?.fieldMask));
+      stats.getAllCalls.push({
+        paths: refs.map((r) => r.path),
+        fieldMask: readOptions?.fieldMask,
+        returnedKeys: snaps.map((s) => (s.exists && s.data() ? Object.keys(s.data()) : [])),
+        returnedBytes: snaps.reduce((sum, s) => sum + (s.exists ? Buffer.byteLength(JSON.stringify(s.data())) : 0), 0),
+        fullBytes: refs.reduce((sum, r) => sum + (docs.has(r.path) ? Buffer.byteLength(JSON.stringify(docs.get(r.path))) : 0), 0)
+      });
       for (const r of refs) stats.readPaths.push(r.path);
-      return refs.map((r) => getSnapshot(r.path, readOptions?.fieldMask));
+      await Promise.resolve();
+      return snaps;
     },
     async runTransaction(fn) {
       stats.txCount += 1;
@@ -197,16 +235,26 @@ function createInstrumentedMockDb({ failAuditWrites = false } = {}) {
       const tx = {
         async get(ref) {
           if (sawWrite) stats.readAfterWrite = true;
-          stats.txWaves += 1;
+          recordTxWave();
           stats.readPaths.push(ref.path);
+          await Promise.resolve();
           return getSnapshot(ref.path);
         },
         async getAll(...args) {
           if (sawWrite) stats.readAfterWrite = true;
           const { refs, readOptions } = splitGetAllArgs(args);
-          stats.txWaves += 1;
+          recordTxWave();
+          const snaps = refs.map((r) => getSnapshot(r.path, readOptions?.fieldMask));
+          stats.txGetAllCalls.push({
+            paths: refs.map((r) => r.path),
+            fieldMask: readOptions?.fieldMask,
+            returnedKeys: snaps.map((s) => (s.exists && s.data() ? Object.keys(s.data()) : [])),
+            returnedBytes: snaps.reduce((sum, s) => sum + (s.exists ? Buffer.byteLength(JSON.stringify(s.data())) : 0), 0),
+            fullBytes: refs.reduce((sum, r) => sum + (docs.has(r.path) ? Buffer.byteLength(JSON.stringify(docs.get(r.path))) : 0), 0)
+          });
           for (const r of refs) stats.readPaths.push(r.path);
-          return refs.map((r) => getSnapshot(r.path, readOptions?.fieldMask));
+          await Promise.resolve();
+          return snaps;
         },
         set(ref, data, opts) {
           sawWrite = true;
@@ -886,5 +934,85 @@ describe("handlePasskeyAuthFinish batching and edge cases", () => {
     assert.equal(snap.data().uid, PARENT_AUTH.uid);
     assert.equal(snap.data().expiresAt.toMillis(), BASE_NOW + PIN_SESSION_TTL_MS);
     assert.equal(snap.data().issuedAt.toMillis(), BASE_NOW);
+  });
+});
+
+describe("Google-parent household fieldMask projections", () => {
+  const EXPECTED_MASK = ["parentUids", "parentEmails"];
+
+  async function seedHeavyHousehold(db) {
+    await seedHousehold(db);
+    await db.doc(`households/${CODE}`).set(
+      {
+        taskForest: { payload: "x".repeat(40_000) },
+        habitIslands: { payload: "y".repeat(40_000) },
+        taskCompletionLogs: Array.from({ length: 150 }, (_, i) => ({ id: i, text: "done".repeat(25) })),
+        expeditionHistory: Array.from({ length: 80 }, (_, i) => ({ id: i, log: "run".repeat(25) }))
+      },
+      { merge: true }
+    );
+    db.stats.reset();
+  }
+
+  it("projects parentUids and parentEmails in isGoogleParent and excludes large household state", async () => {
+    const db = createInstrumentedMockDb();
+    await seedHeavyHousehold(db);
+
+    assert.equal(await isGoogleParent(db, CODE, PARENT_AUTH), true);
+    assert.equal(db.stats.preTxWaves, 1);
+    assert.equal(db.stats.getAllCalls.length, 1);
+    assert.deepEqual(db.stats.getAllCalls[0].paths, [`households/${CODE}`]);
+    assert.deepEqual(db.stats.getAllCalls[0].fieldMask, EXPECTED_MASK);
+    assert.deepEqual(db.stats.getAllCalls[0].returnedKeys[0].sort(), ["parentEmails", "parentUids"]);
+    assert.ok(
+      db.stats.getAllCalls[0].returnedBytes < 200 && db.stats.getAllCalls[0].fullBytes > 80_000,
+      `expected projected payload (${db.stats.getAllCalls[0].returnedBytes}B) << full (${db.stats.getAllCalls[0].fullBytes}B)`
+    );
+
+    // Fallback when db.getAll is absent
+    const fallbackDb = { collection: db.collection };
+    assert.equal(await isGoogleParent(fallbackDb, CODE, PARENT_AUTH), true);
+  });
+
+  it("projects parentUids and parentEmails in handleSetParentPin and handleVerifyParentPin in 1 wave each", async () => {
+    const db = createInstrumentedMockDb();
+    await seedHeavyHousehold(db);
+
+    // handleSetParentPin for Google parent
+    const setRes = await dispatchLedgerAction(
+      db,
+      PARENT_AUTH,
+      { action: "setParentPin", code: CODE, args: { newPin: "2468" } },
+      { nowMs: BASE_NOW }
+    );
+    assert.equal(setRes.updated, true);
+    assert.equal(db.stats.preTxWaves, 1);
+    assert.equal(db.stats.txWaves, 0);
+    const setHouseholdCall = db.stats.getAllCalls.find((c) => c.paths.includes(`households/${CODE}`));
+    assert.ok(setHouseholdCall, "expected projected getAll call on household doc in handleSetParentPin");
+    assert.deepEqual(setHouseholdCall.paths, [`households/${CODE}`]);
+    assert.deepEqual(setHouseholdCall.fieldMask, EXPECTED_MASK);
+    assert.deepEqual(setHouseholdCall.returnedKeys[0].sort(), ["parentEmails", "parentUids"]);
+    assert.ok(setHouseholdCall.returnedBytes < 200 && setHouseholdCall.fullBytes > 80_000);
+
+    // handleVerifyParentPin for Google parent (Phase 1 pre-tx read + Phase 3 commit tx)
+    db.stats.reset();
+    const verifyRes = await dispatchLedgerAction(
+      db,
+      PARENT_AUTH,
+      { action: "verifyParentPin", code: CODE, args: { pin: "2468" } },
+      { nowMs: BASE_NOW + 1000 }
+    );
+    assert.equal(verifyRes.unlocked, true);
+    assert.equal(db.stats.preTxWaves, 1);
+    assert.equal(db.stats.txWaves, 1);
+    assert.equal(db.stats.txCount, 1);
+    assert.equal(db.stats.readAfterWrite, false);
+    const verifyHouseholdCall = db.stats.getAllCalls.find((c) => c.paths.includes(`households/${CODE}`));
+    assert.ok(verifyHouseholdCall, "expected projected getAll call on household doc in handleVerifyParentPin");
+    assert.deepEqual(verifyHouseholdCall.paths, [`households/${CODE}`]);
+    assert.deepEqual(verifyHouseholdCall.fieldMask, EXPECTED_MASK);
+    assert.deepEqual(verifyHouseholdCall.returnedKeys[0].sort(), ["parentEmails", "parentUids"]);
+    assert.ok(verifyHouseholdCall.returnedBytes < 200 && verifyHouseholdCall.fullBytes > 80_000);
   });
 });

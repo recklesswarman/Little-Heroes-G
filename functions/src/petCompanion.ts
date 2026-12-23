@@ -193,11 +193,16 @@ export async function handleChatWithPet(
 
   let ownsHero = householdHeroSnap.exists;
   if (!ownsHero) {
+    const legacyHeroRef = db.collection("heroes").doc(heroId);
     const [householdSnap, legacyHeroSnap] = await Promise.all([
-      householdRef.get(),
-      db.collection("heroes").doc(heroId).get(),
+      typeof db.getAll === "function"
+        ? db.getAll(householdRef, {
+            fieldMask: ["heroes", "heroesMap", "stateSnapshot.heroes", "stateSnapshot.heroesMap"],
+          }).then(([snap]) => snap)
+        : householdRef.get(),
+      legacyHeroRef.get(),
     ]);
-    const householdData = householdSnap.exists ? (householdSnap.data() as Record<string, unknown>) : undefined;
+    const householdData = householdSnap?.exists ? (householdSnap.data() as Record<string, unknown>) : undefined;
     ownsHero = householdHasHero(householdData, heroId) ||
       Boolean(legacyHeroSnap.exists && legacyHeroSnap.data()?.parentUid === uid);
   }
