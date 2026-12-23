@@ -145,11 +145,9 @@ def verify_household_membership(household_id: str, uid: str) -> bool:
                 household_path and doc_path == household_path
             ):
                 household_doc = doc
-        if member_doc is None and len(docs) >= 1:
-            member_doc = docs[0]
-        if household_doc is None and len(docs) >= 2:
-            household_doc = docs[1]
-        if not bool(getattr(member_doc, "exists", False)):
+        # get_all returns snapshots in no fixed order, so never guess by position:
+        # fail closed unless both were matched by reference.
+        if household_doc is None or not bool(getattr(member_doc, "exists", False)):
             return False
     else:
         member_doc = member_ref.get()
