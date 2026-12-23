@@ -1,6 +1,7 @@
 // WCAG 2.2 SC 2.5.3 (Label in Name) regression checks across TopHeader,
 // DashboardView, BattleView, HeroHQView, DancePartyView, GiftCrateModal,
-// MysterySurpriseModal, LetterSoundsView, PetSanctuaryView, and FridgeDisplayView.
+// MysterySurpriseModal, LetterSoundsView, PetSanctuaryView, FridgeDisplayView,
+// and StoryLibraryView.
 import './setup_mock_env.js';
 import assert from 'node:assert/strict';
 import { store } from '../src/state/store.js';
@@ -23,6 +24,7 @@ import { renderLetterSoundsView } from '../src/views/LetterSoundsView.js';
 import { renderPetSanctuaryView } from '../src/views/PetSanctuaryView.js';
 import { renderFridgeDisplayView } from '../src/views/FridgeDisplayView.js';
 import { setFridgeMode } from '../src/services/fridgeModeService.js';
+import { renderStoryLibraryView, __resetStoryLibraryStateForTests } from '../src/views/StoryLibraryView.js';
 
 let failed = 0;
 const check = (name, fn) => {
@@ -79,32 +81,42 @@ function hasClassToken(openTag, token) {
 }
 
 /**
- * Extracts all `<button ...>...</button>` elements using indexOf scanning
+ * Extracts all `<tagName ...>...</tagName>` elements using indexOf scanning
  * (no HTML tag regexes).
  */
-function extractButtons(html) {
+function extractElements(html, tagName) {
   const results = [];
   const lower = html.toLowerCase();
+  const openPrefix = `<${tagName.toLowerCase()}`;
+  const closeToken = `</${tagName.toLowerCase()}>`;
   let pos = 0;
   while (pos < html.length) {
-    const start = lower.indexOf('<button', pos);
+    const start = lower.indexOf(openPrefix, pos);
     if (start === -1) break;
-    const afterName = lower[start + 7];
+    const afterName = lower[start + openPrefix.length];
     if (afterName && !/[\s>]/.test(afterName)) {
-      pos = start + 7;
+      pos = start + openPrefix.length;
       continue;
     }
     const openEnd = html.indexOf('>', start);
     if (openEnd === -1) break;
-    const closeStart = lower.indexOf('</button>', openEnd + 1);
+    const closeStart = lower.indexOf(closeToken, openEnd + 1);
     if (closeStart === -1) break;
 
     const openTag = html.slice(start, openEnd + 1);
     const innerHtml = html.slice(openEnd + 1, closeStart);
-    results.push({ openTag, innerHtml });
-    pos = closeStart + 9;
+    results.push({ tagName: tagName.toLowerCase(), openTag, innerHtml });
+    pos = closeStart + closeToken.length;
   }
   return results;
+}
+
+function extractButtons(html) {
+  return extractElements(html, 'button');
+}
+
+function extractLinks(html) {
+  return extractElements(html, 'a');
 }
 
 /**
@@ -195,18 +207,18 @@ function inspectButtonFragment(innerHtml) {
 }
 
 /**
- * Reusable HTML button audit helper for WCAG 2.2 SC 2.5.3 (Label in Name)
- * and unhidden Material Symbols ligatures.
+ * Shared HTML interactive-element audit helper for WCAG 2.2 SC 2.5.3
+ * (Label in Name) and unhidden Material Symbols ligatures.
  */
-export function auditButtonsLabelInName(
-  html,
+function auditElementsLabelInName(
+  elements,
   viewName,
+  elementKind,
   { checkUnhiddenMaterialIcons = true, allowEmptyIconButtons = false } = {}
 ) {
-  const buttons = extractButtons(html);
   const violations = [];
 
-  for (const { openTag, innerHtml } of buttons) {
+  for (const { openTag, innerHtml } of elements) {
     const id = extractAttr(openTag, 'id');
     const ariaLabel = extractAttr(openTag, 'aria-label');
     const labelRef = id ? `#${id}` : openTag.slice(0, 80);
@@ -231,7 +243,7 @@ export function auditButtonsLabelInName(
 
     const effectiveName = ariaLabel !== null ? ariaLabel.trim() : accessibleText;
     if (!allowEmptyIconButtons && !effectiveName) {
-      violations.push(`${viewName} (${labelRef}): button has empty accessible name`);
+      violations.push(`${viewName} (${labelRef}): ${elementKind} has empty accessible name`);
     }
   }
 
@@ -240,7 +252,32 @@ export function auditButtonsLabelInName(
     0,
     `${viewName} SC 2.5.3 audit failed:\n     - ${violations.join('\n     - ')}`
   );
-  return buttons;
+  return elements;
+}
+
+/**
+ * Reusable HTML button audit helper for WCAG 2.2 SC 2.5.3 (Label in Name)
+ * and unhidden Material Symbols ligatures.
+ */
+export function auditButtonsLabelInName(html, viewName, options = {}) {
+  return auditElementsLabelInName(extractButtons(html), viewName, 'button', options);
+}
+
+/**
+ * Reusable HTML anchor (`<a>`) audit helper for WCAG 2.2 SC 2.5.3 (Label in Name)
+ * and unhidden Material Symbols ligatures.
+ */
+export function auditLinksLabelInName(html, viewName, options = {}) {
+  return auditElementsLabelInName(extractLinks(html), viewName, 'link', options);
+}
+
+/**
+ * Audits both `<button>` and `<a>` elements for WCAG 2.2 SC 2.5.3 compliance.
+ */
+export function auditInteractiveLabelInName(html, viewName, options = {}) {
+  const buttons = auditButtonsLabelInName(html, `${viewName} (<button>)`, options);
+  const links = auditLinksLabelInName(html, `${viewName} (<a>)`, options);
+  return { buttons, links };
 }
 
 console.log('\n♿ WCAG 2.2 SC 2.5.3 Label in Name regression checks');
@@ -733,6 +770,66 @@ check('FridgeDisplayView: fridge mode exit button uses visible "Fridge mode off"
     assert.ok(exitOff.innerHtml.includes('aria-hidden="true"'), 'close icon should remain aria-hidden="true"');
   } finally {
     setFridgeMode(false);
+  }
+});
+
+check('StoryLibraryView: all buttons and .story-library-read-link anchors pass SC 2.5.3 Label in Name', () => {
+  const hero = store.state.selectedHero;
+  const prevLibrary = hero?.pictureBookLibrary ? structuredClone(hero.pictureBookLibrary) : undefined;
+  try {
+    if (hero) {
+      hero.pictureBookLibrary = {
+        preferredLevel: 'all',
+        readAlongOnly: false,
+        savedSlugs: [],
+        recentlyOpened: []
+      };
+    }
+    __resetStoryLibraryStateForTests();
+    const html = renderStoryLibraryView();
+    const { links } = auditInteractiveLabelInName(html, 'StoryLibraryView');
+
+    const readLinksWithVisibleText = links.filter((link) => {
+      if (!hasClassToken(link.openTag, 'story-library-read-link')) return false;
+      const { visibleText } = inspectButtonFragment(link.innerHtml);
+      return /[a-z0-9]/i.test(visibleText);
+    });
+
+    assert.ok(
+      readLinksWithVisibleText.length > 0,
+      'expected at least one .story-library-read-link anchor with visible text'
+    );
+
+    for (const link of readLinksWithVisibleText) {
+      const { visibleText, unhiddenMaterialIcons } = inspectButtonFragment(link.innerHtml);
+      const ariaLabel = extractAttr(link.openTag, 'aria-label');
+      assert.equal(visibleText, 'Read on StoryWeaver');
+      assert.equal(unhiddenMaterialIcons.length, 0);
+      assert.ok(
+        ariaLabel && normalizeLabel(ariaLabel).startsWith('read on storyweaver'),
+        `.story-library-read-link aria-label "${ariaLabel}" must start with "Read on StoryWeaver"`
+      );
+      assert.ok(
+        ariaLabel.includes('(opens in a new tab)'),
+        `.story-library-read-link aria-label "${ariaLabel}" must preserve new-tab notice`
+      );
+    }
+
+    // Verify buildLabelInName edge cases for Story Library read links
+    assert.equal(
+      buildLabelInName('Read on StoryWeaver', 'Fish & "Chips" <1> (opens in a new tab)'),
+      'Read on StoryWeaver, Fish & "Chips" <1> (opens in a new tab)'
+    );
+    assert.equal(
+      buildLabelInName('Read on StoryWeaver', '(opens in a new tab)'),
+      'Read on StoryWeaver, (opens in a new tab)'
+    );
+  } finally {
+    if (hero) {
+      if (prevLibrary === undefined) delete hero.pictureBookLibrary;
+      else hero.pictureBookLibrary = prevLibrary;
+    }
+    __resetStoryLibraryStateForTests();
   }
 });
 

@@ -21,6 +21,7 @@ const DIST_SERIAL_GROUP = [
   'scratch/verify_perf_revalidation_and_hydration.mjs',
   'scratch/verify_page_weight.mjs',
   'scratch/verify_touch_targets.mjs',
+  'scratch/verify_onboarding_touch_targets.mjs',
 ];
 
 function parseArgs(argv, env = process.env) {

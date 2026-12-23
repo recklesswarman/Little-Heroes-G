@@ -7,8 +7,11 @@ import { getScrollBehavior } from '../utils/reducedMotion.js';
 import {
   renderTabList,
   renderToggleButton,
+  renderToggleGroup,
   attachTabListKeyboard,
   announceStatus,
+  statusLiveRegionAttrs,
+  logLiveRegionAttrs,
   buildLabelInName
 } from '../utils/ariaControls.js';
 import { modalDialogAttrs, registerModalDismissHandler } from '../utils/modalDialogA11y.js';
@@ -45,6 +48,7 @@ import {
 import { ledgerClient } from '../services/ledgerClient.js';
 import { walletService } from '../services/walletService.js';
 import { firestoreSync, getDeviceFriendlyName, getDeviceIcon } from '../services/firestoreSyncService.js';
+import { persistentLink } from '../services/persistentLinkService.js';
 import { cloudFunctionsService } from '../services/cloudFunctionsService.js';
 import { aiDevelopmentalReportService } from '../services/aiDevelopmentalReportService.js';
 import { isRealLifeRewardForHero } from '../../shared/familyInsights.js';
@@ -528,6 +532,7 @@ function copyTextToClipboard(text) {
 let deletingKid = null;
 let isNewHouseholdModalOpen = false;
 let isCreatingNewHousehold = false;
+let isRetryingAdminCloudLink = false;
 let newHouseholdDraftName = '';
 let newHouseholdError = '';
 let selectedAvatarUrl = KID_AVATARS[0].url;
@@ -1009,7 +1014,7 @@ export function renderParentPortalView() {
                       <p class="font-headline text-xs font-black text-inverse-surface truncate">Set Parent PIN</p>
                       <p class="text-[11px] text-on-surface-variant font-medium truncate">Currently using default 1234</p>
                     </div>
-                    <button id="quick-setup-pin-btn" type="button" class="shrink-0 min-h-[36px] bg-secondary hover:brightness-110 text-on-secondary font-headline text-xs font-black px-3 py-1.5 rounded-lg active:scale-95 transition-all">
+                    <button id="quick-setup-pin-btn" type="button" class="shrink-0 inline-flex items-center justify-center min-h-[44px] min-w-[44px] bg-secondary hover:brightness-110 text-on-secondary font-headline text-xs font-black px-3 py-1.5 rounded-lg active:scale-95 transition-all">
                       Set Parent PIN
                     </button>
                   </div>
@@ -1021,7 +1026,7 @@ export function renderParentPortalView() {
                     <p class="font-headline text-xs font-black text-inverse-surface truncate">Add New Kid</p>
                     <p class="text-[11px] text-on-surface-variant font-medium truncate">${heroes.length} ${heroes.length === 1 ? 'starter profile active' : 'child profiles active'}</p>
                   </div>
-                  <button id="quick-setup-add-kid-btn" type="button" class="shrink-0 min-h-[36px] bg-primary hover:brightness-110 text-on-primary font-headline text-xs font-black px-3 py-1.5 rounded-lg active:scale-95 transition-all">
+                  <button id="quick-setup-add-kid-btn" type="button" class="shrink-0 inline-flex items-center justify-center min-h-[44px] min-w-[44px] bg-primary hover:brightness-110 text-on-primary font-headline text-xs font-black px-3 py-1.5 rounded-lg active:scale-95 transition-all">
                     + Add New Kid
                   </button>
                 </div>
@@ -1030,7 +1035,7 @@ export function renderParentPortalView() {
                     <p class="font-headline text-xs font-black text-inverse-surface truncate">Review Routines</p>
                     <p class="text-[11px] text-on-surface-variant font-medium truncate">Customize daily chores &amp; reward points</p>
                   </div>
-                  <button id="quick-setup-routines-btn" type="button" class="shrink-0 min-h-[36px] bg-surface-container-highest hover:bg-surface-bright text-inverse-surface font-headline text-xs font-black px-3 py-1.5 rounded-lg border border-surface-container-highest active:scale-95 transition-all">
+                  <button id="quick-setup-routines-btn" type="button" class="shrink-0 inline-flex items-center justify-center min-h-[44px] min-w-[44px] bg-surface-container-highest hover:bg-surface-bright text-inverse-surface font-headline text-xs font-black px-3 py-1.5 rounded-lg border border-surface-container-highest active:scale-95 transition-all">
                     Review Routines
                   </button>
                 </div>
@@ -1231,34 +1236,38 @@ export function renderParentPortalView() {
           </div>
 
           <!-- Multi-Kid Selector Pills -->
-          <div id="screentime-kid-pill-bar" class="flex items-center gap-2 overflow-x-auto pb-1 hide-scrollbar">
-            <button data-screentime-kid="all" class="screentime-kid-pill shrink-0 px-4 py-2.5 rounded-2xl text-xs font-headline font-black transition-all ${
-              selectedScreenTimeKidId === 'all'
-                ? 'btn-accent-info chunky-btn-sm shadow-xs'
-                : 'bg-surface-container hover:bg-surface-bright text-on-surface-variant border border-surface-container-highest'
-            }">
-              👨‍👩‍👧‍👦 All Kids (${heroes.length})
-            </button>
-            ${heroes
-              .map(
-                (h) => `
-              <button data-screentime-kid="${escapeHtml(h.id)}" class="screentime-kid-pill shrink-0 px-4 py-2.5 rounded-2xl text-xs font-headline font-black transition-all flex items-center gap-2 ${
-                selectedScreenTimeKidId === h.id
-                  ? 'btn-accent-info chunky-btn-sm shadow-xs'
-                  : 'bg-surface-container hover:bg-surface-bright text-on-surface-variant border border-surface-container-highest'
-              }">
-                ${renderAccessibleImage({
+          ${renderToggleGroup({
+            id: 'screentime-kid-pill-bar',
+            ariaLabel: 'Filter screen time by child',
+            className: 'flex items-center gap-2 overflow-x-auto pb-1 hide-scrollbar',
+            items: [
+              {
+                pressed: selectedScreenTimeKidId === 'all',
+                dataAttrs: { 'data-screentime-kid': 'all' },
+                className: `screentime-kid-pill shrink-0 px-4 py-2.5 rounded-2xl text-xs font-headline font-black transition-all ${
+                  selectedScreenTimeKidId === 'all'
+                    ? 'btn-accent-info chunky-btn-sm shadow-xs'
+                    : 'bg-surface-container hover:bg-surface-bright text-on-surface-variant border border-surface-container-highest'
+                }`,
+                content: `👨‍👩‍👧‍👦 All Kids (${heroes.length})`
+              },
+              ...heroes.map((h) => ({
+                pressed: selectedScreenTimeKidId === h.id,
+                dataAttrs: { 'data-screentime-kid': h.id },
+                className: `screentime-kid-pill shrink-0 px-4 py-2.5 rounded-2xl text-xs font-headline font-black transition-all flex items-center gap-2 ${
+                  selectedScreenTimeKidId === h.id
+                    ? 'btn-accent-info chunky-btn-sm shadow-xs'
+                    : 'bg-surface-container hover:bg-surface-bright text-on-surface-variant border border-surface-container-highest'
+                }`,
+                content: `${renderAccessibleImage({
                   src: h.avatar,
                   fallbackSrc: KID_AVATARS[0].url,
                   decorative: true,
                   className: 'w-5 h-5 rounded-full object-cover border border-white/40'
-                })}
-                <span>${escapeHtml(h.name)}</span>
-              </button>
-            `
-              )
-              .join('')}
-          </div>
+                })}<span>${escapeHtml(h.name)}</span>`
+              }))
+            ]
+          })}
 
           <!-- Kid Screen Time Bank Cards -->
           <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -1547,34 +1556,38 @@ export function renderParentPortalView() {
           <!-- Controls: Kid Selector & Week Selector -->
           <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
             <!-- Multi-Kid Pills -->
-            <div id="report-kid-pill-bar" class="flex items-center gap-2 overflow-x-auto pb-1 hide-scrollbar w-full sm:w-auto">
-              <button data-report-kid="all" class="report-kid-pill shrink-0 px-4 py-2 rounded-2xl text-xs font-headline font-black transition-all ${
-                selectedReportKidId === 'all'
-                  ? 'bg-primary text-on-primary chunky-btn-sm shadow-xs'
-                  : 'bg-surface-container hover:bg-surface-bright text-on-surface-variant border border-surface-container-highest'
-              }">
-                👨‍👩‍👧‍👦 All Kids
-              </button>
-              ${heroes
-                .map(
-                  (h) => `
-                <button data-report-kid="${escapeHtml(h.id)}" class="report-kid-pill shrink-0 px-4 py-2 rounded-2xl text-xs font-headline font-black transition-all flex items-center gap-2 ${
-                  selectedReportKidId === h.id
-                    ? 'bg-primary text-on-primary chunky-btn-sm shadow-xs'
-                    : 'bg-surface-container hover:bg-surface-bright text-on-surface-variant border border-surface-container-highest'
-                }">
-                  ${renderAccessibleImage({
+            ${renderToggleGroup({
+              id: 'report-kid-pill-bar',
+              ariaLabel: 'Filter weekly report by child',
+              className: 'flex items-center gap-2 overflow-x-auto pb-1 hide-scrollbar w-full sm:w-auto',
+              items: [
+                {
+                  pressed: selectedReportKidId === 'all',
+                  dataAttrs: { 'data-report-kid': 'all' },
+                  className: `report-kid-pill shrink-0 px-4 py-2 rounded-2xl text-xs font-headline font-black transition-all ${
+                    selectedReportKidId === 'all'
+                      ? 'bg-primary text-on-primary chunky-btn-sm shadow-xs'
+                      : 'bg-surface-container hover:bg-surface-bright text-on-surface-variant border border-surface-container-highest'
+                  }`,
+                  content: '👨‍👩‍👧‍👦 All Kids'
+                },
+                ...heroes.map((h) => ({
+                  pressed: selectedReportKidId === h.id,
+                  dataAttrs: { 'data-report-kid': h.id },
+                  className: `report-kid-pill shrink-0 px-4 py-2 rounded-2xl text-xs font-headline font-black transition-all flex items-center gap-2 ${
+                    selectedReportKidId === h.id
+                      ? 'bg-primary text-on-primary chunky-btn-sm shadow-xs'
+                      : 'bg-surface-container hover:bg-surface-bright text-on-surface-variant border border-surface-container-highest'
+                  }`,
+                  content: `${renderAccessibleImage({
                     src: h.avatar,
                     fallbackSrc: KID_AVATARS[0].url,
                     decorative: true,
                     className: 'w-5 h-5 rounded-full object-cover border border-white/40'
-                  })}
-                  <span>${escapeHtml(h.name)}</span>
-                </button>
-              `
-                )
-                .join('')}
-            </div>
+                  })}<span>${escapeHtml(h.name)}</span>`
+                }))
+              ]
+            })}
 
             <!-- Week Selector -->
             ${renderFormField({
@@ -1982,7 +1995,7 @@ export function renderParentPortalView() {
             </div>
 
             <!-- Scrollable Chat Messages Container -->
-            <div id="analytics-chat-thread" class="min-h-48 max-h-80 overflow-y-auto p-4 rounded-2xl bg-surface-container-lowest/80 border border-surface-container-highest flex flex-col gap-3">
+            <div id="analytics-chat-thread" ${logLiveRegionAttrs()} class="min-h-48 max-h-80 overflow-y-auto p-4 rounded-2xl bg-surface-container-lowest/80 border border-surface-container-highest flex flex-col gap-3">
               ${analyticsChatMessages.length === 0 ? `
                 <div class="text-center py-6 flex flex-col items-center gap-2 text-on-surface-variant text-xs">
                   ${renderIcon('forum', { className: 'text-3xl text-primary/60' })}
@@ -2003,7 +2016,7 @@ export function renderParentPortalView() {
               `).join('')}
 
               <!-- Active Streaming Container (Direct DOM target, non-destructive) -->
-              <div id="chat-streaming-bubble" class="flex flex-col items-start ${isAssistantStreaming ? '' : 'hidden'}">
+              <div id="chat-streaming-bubble" aria-live="off" class="flex flex-col items-start ${isAssistantStreaming ? '' : 'hidden'}">
                 <span class="text-[10px] font-black uppercase text-primary mb-1 px-1 flex items-center gap-1">
                   <span class="w-2 h-2 rounded-full bg-primary animate-ping"></span>
                   <span>AI Data Assistant (Streaming...)</span>
@@ -2039,7 +2052,7 @@ export function renderParentPortalView() {
           ${
             isLoadingInsights
               ? `
-            <div class="bg-surface-container rounded-3xl p-6 border-2 border-primary/40 card-shadow flex flex-col items-center justify-center gap-3 text-center py-10 animate-pulse">
+            <div ${statusLiveRegionAttrs({ busy: true })} class="bg-surface-container rounded-3xl p-6 border-2 border-primary/40 card-shadow flex flex-col items-center justify-center gap-3 text-center py-10 animate-pulse">
               <div class="w-10 h-10 rounded-full border-4 border-primary border-t-transparent animate-spin"></div>
               <span class="font-headline text-sm font-black text-primary">Analyzing family habits and sibling consistency...</span>
               <span class="text-xs text-on-surface-variant font-medium">Generating positive reinforcement and pediatric advice</span>
@@ -2403,6 +2416,51 @@ export function renderParentPortalView() {
               </button>
             </div>
 
+            ${(() => {
+              const linkService = store.persistentLinkService || persistentLink;
+              const linkSyncState = typeof linkService?.getLinkSyncState === 'function'
+                ? linkService.getLinkSyncState()
+                : null;
+              const status = isRetryingAdminCloudLink ? 'pending' : linkSyncState?.status;
+              if (status !== 'pending' && status !== 'failed') return '';
+              const isFailed = status === 'failed';
+              return `
+                <div class="px-4 pb-3">
+                  <div
+                    id="admin-cloud-link-status"
+                    role="${isFailed ? 'alert' : 'status'}"
+                    data-cloud-link-status="${escapeHtml(status)}"
+                    class="rounded-2xl border px-4 py-3 text-xs font-bold flex flex-wrap items-center justify-between gap-2.5 ${
+                      isFailed
+                        ? 'border-rose-500/45 bg-rose-500/15 text-rose-200'
+                        : 'border-amber-400/40 bg-amber-500/15 text-amber-200'
+                    }"
+                  >
+                    <div class="flex items-start gap-2 min-w-0 flex-1">
+                      ${isFailed
+                        ? renderIcon('warning', { className: 'text-base text-rose-300 shrink-0 mt-0.5' })
+                        : renderIcon('sync', { className: 'text-base text-amber-300 shrink-0 mt-0.5 animate-spin' })
+                      }
+                      <span class="leading-snug">
+                        ${isFailed
+                          ? escapeHtml(linkSyncState?.error || 'Cloud account linking could not complete. Your household is saved on this device.')
+                          : 'Household saved on this device. Cloud linking is continuing in the background.'
+                        }
+                      </span>
+                    </div>
+                    <button
+                      id="admin-retry-cloud-link-btn"
+                      type="button"
+                      ${isRetryingAdminCloudLink ? 'disabled' : ''}
+                      class="inline-flex items-center justify-center min-h-[44px] min-w-[44px] shrink-0 px-3 py-1.5 rounded-xl border border-current/40 hover:bg-white/10 active:scale-95 font-headline text-xs font-black transition-all cursor-pointer ${isRetryingAdminCloudLink ? 'opacity-60 pointer-events-none' : ''}"
+                    >
+                      ${isRetryingAdminCloudLink ? 'Retrying...' : 'Retry Link'}
+                    </button>
+                  </div>
+                </div>
+              `;
+            })()}
+
             ${
               isHouseholdDevicesExpanded
                 ? `
@@ -2517,7 +2575,7 @@ export function renderParentPortalView() {
                         : renderIcon('check_circle', { className: 'text-emerald-400 text-lg shrink-0', filled: true })}
                       ${lastAuthorizedParent.autoDiscoveryEnabled === false
                         ? `<span>Co-parent saved locally: share your Household Sync Code with <strong class="font-bold text-white">${escapeHtml(lastAuthorizedParent.email)}</strong> so they can connect manually.</span>`
-                        : `<span>Co-parent authorized: <strong class="font-bold text-white">${escapeHtml(lastAuthorizedParent.email)}</strong> can sign in with Google to join automatically.</span>`}
+                        : `<span>Co-parent authorized: <strong class="font-bold text-white">${escapeHtml(lastAuthorizedParent.email)}</strong> can sign in with Google or sign up with Email &amp; Password (after verifying their email) to join automatically.</span>`}
                     </div>
                     <button id="coparent-banner-copy-code-btn" type="button" data-sync-code="${escapeHtml(state.household.syncCode || lastAuthorizedParent.syncCode || '')}" class="shrink-0 bg-surface-container-high hover:bg-surface-bright border border-surface-container-highest text-inverse-surface rounded-full px-3.5 py-1.5 text-[11px] font-mono font-bold transition-colors active:scale-95">
                       Copy Code: ${escapeHtml(state.household.syncCode || lastAuthorizedParent.syncCode || '')}
@@ -3600,7 +3658,7 @@ function renderAddParentModal() {
     const codeText = escapeHtml(addParentSuccess.syncCode || syncCode);
     const autoDiscoveryEnabled = addParentSuccess.autoDiscoveryEnabled === true;
     const signInInstructions = autoDiscoveryEnabled
-      ? `You've been added as a Parent Admin for ${householdName} on Little Hero Adventures! Open the app and tap "Continue with Google" using ${addParentSuccess.email} to join automatically. Fallback Household Sync Code: ${addParentSuccess.syncCode || syncCode}`
+      ? `You've been added as a Parent Admin for ${householdName} on Little Hero Adventures! Open the app and tap "Continue with Google" or sign up with Email & Password using ${addParentSuccess.email} (and verify your email) to join automatically. Fallback Household Sync Code: ${addParentSuccess.syncCode || syncCode}`
       : `You've been added as a Parent Admin for ${householdName} on Little Hero Adventures! Open the app, choose "Join Existing Household", and enter this Household Sync Code: ${addParentSuccess.syncCode || syncCode}`;
     return `
       <div id="add-parent-modal-backdrop" data-modal-backdrop class="fixed inset-0 bg-[#09141e]/85 backdrop-blur-md z-50 flex items-center justify-center p-4 animate-fade-in select-none">
@@ -3617,7 +3675,7 @@ function renderAddParentModal() {
 
           ${autoDiscoveryEnabled ? `
             <div class="bg-emerald-500/10 border border-emerald-500/30 rounded-2xl p-4 text-xs text-emerald-100 leading-relaxed">
-              <strong class="text-white">${invitedEmail}</strong> can now tap <strong class="text-white">Continue with Google</strong> on their device to join <strong class="text-white">${escapeHtml(householdName)}</strong> automatically as a Parent Administrator.
+              <strong class="text-white">${invitedEmail}</strong> can now tap <strong class="text-white">Continue with Google</strong> or sign up with <strong class="text-white">Email &amp; Password</strong> (then verify their email) on their device to join <strong class="text-white">${escapeHtml(householdName)}</strong> automatically as a Parent Administrator.
             </div>
           ` : `
             <div id="add-parent-offline-handoff-notice" class="bg-secondary/10 border border-secondary/40 rounded-2xl p-4 text-xs text-secondary-fixed leading-relaxed">
@@ -6155,6 +6213,26 @@ export function attachParentPortalListeners() {
     });
   }
 
+  const adminRetryCloudLinkBtn = document.getElementById('admin-retry-cloud-link-btn');
+  if (adminRetryCloudLinkBtn) {
+    adminRetryCloudLinkBtn.addEventListener('click', async () => {
+      if (isRetryingAdminCloudLink) return;
+      const linkService = store.persistentLinkService || persistentLink;
+      if (!linkService || typeof linkService.retryPendingCloudLink !== 'function') return;
+      Sound.click();
+      isRetryingAdminCloudLink = true;
+      store.notify();
+      try {
+        await linkService.retryPendingCloudLink({ force: true });
+      } catch (err) {
+        console.warn('Could not retry cloud link from ParentPortalView:', err);
+      } finally {
+        isRetryingAdminCloudLink = false;
+        store.notify();
+      }
+    });
+  }
+
   // SYNC NOW (REAL-TIME DATA PULL & VERIFICATION)
   const syncNowBtn = document.getElementById('admin-sync-now-btn');
   const syncNowRetryBtn = document.getElementById('admin-sync-now-retry-btn');
@@ -6927,6 +7005,7 @@ export function attachParentPortalListeners() {
             if (streamingBubble) streamingBubble.classList.add('hidden');
             if (streamingContent) streamingContent.innerHTML = '';
             if (chatSendBtn) chatSendBtn.disabled = false;
+            announceStatus(fullText, { politeness: 'polite' });
             store.notify();
           },
           onError: (err) => {
@@ -6938,6 +7017,7 @@ export function attachParentPortalListeners() {
             if (streamingBubble) streamingBubble.classList.add('hidden');
             if (streamingContent) streamingContent.innerHTML = '';
             if (chatSendBtn) chatSendBtn.disabled = false;
+            announceStatus(errReply, { politeness: 'assertive' });
             store.notify();
           }
         });
@@ -6946,6 +7026,7 @@ export function attachParentPortalListeners() {
         if (!handledTerminalCallback) {
           const errReply = 'I encountered a temporary issue reading the records. Please try again.';
           analyticsChatMessages.push({ role: 'assistant', text: errReply });
+          announceStatus(errReply, { politeness: 'assertive' });
         }
         isAssistantStreaming = false;
         if (streamingBubble) streamingBubble.classList.add('hidden');
