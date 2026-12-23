@@ -163,7 +163,7 @@ export function renderHeroPersonalizationPanel({
                   data-hp-prefix="${escapeHtml(idPrefix)}"
                   data-hp-reading="${escapeHtml(lvl.id)}"
                   aria-pressed="${isSelected ? 'true' : 'false'}"
-                  class="hp-reading-btn px-2.5 py-1 rounded-md text-xs font-bold transition-colors cursor-pointer ${
+                  class="hp-reading-btn inline-flex items-center justify-center min-h-[44px] min-w-[44px] px-2.5 py-1 rounded-md text-xs font-bold transition-colors cursor-pointer ${
                     isSelected
                       ? 'bg-secondary-container/25 text-secondary border border-secondary/40'
                       : 'text-on-surface-variant hover:text-on-surface border border-transparent'
@@ -198,7 +198,7 @@ export function renderHeroPersonalizationPanel({
                 data-hp-prefix="${escapeHtml(idPrefix)}"
                 data-hp-habit="${escapeHtml(habit.id)}"
                 aria-pressed="${isSelected ? 'true' : 'false'}"
-                class="hp-habit-chip onboarding-habit-chip flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl transition-all cursor-pointer ${
+                class="hp-habit-chip onboarding-habit-chip flex items-center justify-between gap-2 min-h-[44px] min-w-[44px] px-3 py-2.5 rounded-xl transition-all cursor-pointer ${
                   isSelected
                     ? 'bg-primary-container/15 border border-primary/50 text-on-surface'
                     : 'bg-surface-container-low border border-outline-variant/60 text-on-surface-variant hover:text-on-surface hover:border-outline'
@@ -236,7 +236,7 @@ export function renderHeroPersonalizationPanel({
                   data-hp-prefix="${escapeHtml(idPrefix)}"
                   data-hp-interest="${escapeHtml(item.label)}"
                   aria-pressed="${isSelected ? 'true' : 'false'}"
-                  class="hp-interest-chip onboarding-interest-chip inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                  class="hp-interest-chip onboarding-interest-chip inline-flex items-center justify-center gap-1.5 min-h-[44px] min-w-[44px] px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
                     isSelected
                       ? 'bg-secondary-container/20 border border-secondary/50 text-secondary'
                       : 'bg-surface-container-low border border-outline-variant/70 text-on-surface-variant hover:text-on-surface'
@@ -254,7 +254,7 @@ export function renderHeroPersonalizationPanel({
                 data-hp-prefix="${escapeHtml(idPrefix)}"
                 data-hp-remove-interest="${escapeHtml(tag)}"
                 aria-label="Remove interest ${escapeHtml(tag)}"
-                class="hp-remove-interest-chip inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-secondary-container/20 border border-secondary/50 text-secondary text-xs font-bold transition-all cursor-pointer hover:bg-secondary-container/30"
+                class="hp-remove-interest-chip inline-flex items-center justify-center gap-1 min-h-[44px] min-w-[44px] px-3 py-1.5 rounded-lg bg-secondary-container/20 border border-secondary/50 text-secondary text-xs font-bold transition-all cursor-pointer hover:bg-secondary-container/30"
               >
                 <span>${escapeHtml(tag)}</span>
                 ${renderIcon('close', { className: 'text-[14px]' })}
@@ -266,7 +266,7 @@ export function renderHeroPersonalizationPanel({
                 type="button"
                 id="${escapeHtml(idPrefix)}-add-interest-toggle"
                 data-hp-prefix="${escapeHtml(idPrefix)}"
-                class="hp-add-interest-toggle inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-dashed border-outline text-on-surface-variant hover:text-secondary hover:border-secondary text-xs font-bold transition-colors cursor-pointer"
+                class="hp-add-interest-toggle inline-flex items-center justify-center gap-1 min-h-[44px] min-w-[44px] px-3 py-1.5 rounded-lg border border-dashed border-outline text-on-surface-variant hover:text-secondary hover:border-secondary text-xs font-bold transition-colors cursor-pointer"
               >
                 <span>+ Add interest</span>
               </button>
@@ -287,14 +287,14 @@ export function renderHeroPersonalizationPanel({
                     value="${escapeHtml(customInterestDraft)}"
                     placeholder="e.g. Trains, Painting, LEGOs"
                     autocomplete="off"
-                    class="w-full bg-surface-container-low border border-outline-variant focus:border-secondary rounded-lg px-3 py-2 text-xs font-bold text-on-surface placeholder:text-on-surface-variant/60"
+                    class="w-full min-h-[44px] bg-surface-container-low border border-outline-variant focus:border-secondary rounded-lg px-3 py-2 text-xs font-bold text-on-surface placeholder:text-on-surface-variant/60"
                   />
                 `
               })}
               <button
                 type="button"
                 id="${escapeHtml(idPrefix)}-custom-interest-submit"
-                class="px-3 py-2 rounded-lg bg-secondary-container/25 border border-secondary/50 text-secondary text-xs font-bold hover:bg-secondary-container/35 transition-colors cursor-pointer shrink-0"
+                class="inline-flex items-center justify-center min-h-[44px] min-w-[44px] px-3 py-2 rounded-lg bg-secondary-container/25 border border-secondary/50 text-secondary text-xs font-bold hover:bg-secondary-container/35 transition-colors cursor-pointer shrink-0"
               >
                 Add
               </button>

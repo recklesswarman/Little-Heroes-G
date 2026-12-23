@@ -8,8 +8,26 @@ import {
   LIVE_REGION_POLITE_ID,
   LIVE_REGION_ASSERTIVE_ID,
   initLiveRegions,
-  announceStatus
+  announceStatus,
+  liveRegionAttrs,
+  statusLiveRegionAttrs,
+  alertLiveRegionAttrs,
+  logLiveRegionAttrs
 } from '../src/utils/ariaControls.js';
+import * as liveAnnouncerDirect from '../src/utils/liveAnnouncer.js';
+import {
+  renderParentPortalView,
+  attachParentPortalListeners,
+  setActiveAdminTab,
+  resetParentAnalyticsErrorStateForTest
+} from '../src/views/ParentPortalView.js';
+import { setEchartsLoaderForTest, disposeAnalyticsCharts } from '../src/components/ParentAnalyticsCharts.js';
+import { cloudFunctionsService } from '../src/services/cloudFunctionsService.js';
+import {
+  renderStoryLibraryView,
+  loadMoreStoryWeaverBooks,
+  __resetStoryLibraryStateForTests
+} from '../src/views/StoryLibraryView.js';
 import {
   ROUTE_ANNOUNCER_ID,
   ensureRouteAnnouncer,
@@ -587,6 +605,183 @@ check('DinoWorkoutView announces countdown start/GO, halfway once, pause/resume/
     globalThis.setInterval = origSetInterval;
     globalThis.clearInterval = origClearInterval;
   }
+});
+
+// 11. Shared live-region attribute helpers exported from liveAnnouncer.js and re-exported from ariaControls.js
+check('liveAnnouncer.js exports shared live-region attribute helpers and ariaControls.js re-exports them', () => {
+  assert.equal(liveRegionAttrs, liveAnnouncerDirect.liveRegionAttrs);
+  assert.equal(statusLiveRegionAttrs, liveAnnouncerDirect.statusLiveRegionAttrs);
+  assert.equal(alertLiveRegionAttrs, liveAnnouncerDirect.alertLiveRegionAttrs);
+  assert.equal(logLiveRegionAttrs, liveAnnouncerDirect.logLiveRegionAttrs);
+
+  assert.equal(statusLiveRegionAttrs(), 'role="status" aria-live="polite" aria-atomic="true"');
+  assert.equal(statusLiveRegionAttrs({ busy: true }), 'role="status" aria-live="polite" aria-atomic="true" aria-busy="true"');
+  assert.equal(statusLiveRegionAttrs({ atomic: false }), 'role="status" aria-live="polite" aria-atomic="false"');
+
+  assert.equal(alertLiveRegionAttrs(), 'role="alert" aria-live="assertive" aria-atomic="true"');
+  assert.equal(alertLiveRegionAttrs({ busy: true }), 'role="alert" aria-live="assertive" aria-atomic="true" aria-busy="true"');
+
+  assert.equal(logLiveRegionAttrs(), 'role="log" aria-live="polite" aria-atomic="false"');
+  assert.equal(logLiveRegionAttrs({ busy: true, relevant: 'additions text' }), 'role="log" aria-live="polite" aria-atomic="false" aria-busy="true" aria-relevant="additions text"');
+
+  // Invalid inputs fall back safely
+  assert.equal(liveRegionAttrs({ role: 'invalid', politeness: 'bogus' }), 'role="status" aria-live="polite"');
+  assert.equal(liveRegionAttrs({ role: 'alert' }), 'role="alert" aria-live="assertive"');
+});
+
+// 12. ParentPortalView: #analytics-chat-thread (role="log"), #chat-streaming-bubble (aria-live="off"),
+//     isLoadingInsights (role="status" aria-busy="true"), and terminal-only announceStatus in handleChatSubmit
+await checkAsync('ParentPortalView exposes log/status live regions and announces chat outcomes once without chunk flooding', async () => {
+  const { polite, assertive } = initLiveRegions();
+  polite.textContent = '';
+  assertive.textContent = '';
+
+  const origGetParentInsights = cloudFunctionsService.getParentInsights;
+  const origGetState = store.getState;
+  const app = document.getElementById('app');
+
+  setEchartsLoaderForTest(() => ({
+    init: () => ({ setOption: () => {}, resize: () => {}, dispose: () => {} })
+  }));
+  store.unlockParentSession();
+  resetParentAnalyticsErrorStateForTest();
+  setActiveAdminTab('reports');
+
+  try {
+    const reportsHtml = renderParentPortalView();
+    assert.ok(
+      /<div id="analytics-chat-thread"[^>]*role="log"[^>]*aria-live="polite"/.test(reportsHtml),
+      'Expected #analytics-chat-thread to have role="log" and aria-live="polite"'
+    );
+    assert.ok(
+      /<div id="chat-streaming-bubble"[^>]*aria-live="off"/.test(reportsHtml),
+      'Expected #chat-streaming-bubble to suppress per-chunk reads via aria-live="off"'
+    );
+
+    // Loading insights panel renders role="status" aria-live="polite" aria-busy="true"
+    let resolveInsights;
+    cloudFunctionsService.getParentInsights = () => new Promise((resolve) => {
+      resolveInsights = resolve;
+    });
+    app.innerHTML = reportsHtml;
+    attachParentPortalListeners();
+    const genBtn = document.getElementById('admin-generate-insights-btn');
+    assert.ok(genBtn, 'Expected #admin-generate-insights-btn to render');
+    genBtn.click();
+    const loadingHtml = renderParentPortalView();
+    assert.ok(
+      /<div[^>]*role="status"[^>]*aria-live="polite"[^>]*aria-busy="true"[^>]*>[\s\S]*Analyzing family habits and sibling consistency\.\.\./.test(loadingHtml),
+      'Expected isLoadingInsights panel to render role="status", aria-live="polite", and aria-busy="true"'
+    );
+    resolveInsights({ insights: null });
+    await new Promise((r) => setTimeout(r, 10));
+
+    // Chat error path announces once via assertive channel (no double announcement)
+    resetParentAnalyticsErrorStateForTest();
+    app.innerHTML = renderParentPortalView();
+    attachParentPortalListeners();
+    const chatForm = document.getElementById('analytics-chat-form');
+    const chatInput = document.getElementById('analytics-chat-input');
+    const chatThread = document.getElementById('analytics-chat-thread');
+    assert.ok(chatForm && chatInput && chatThread, 'Expected analytics chat controls');
+    if (typeof chatThread.insertBefore !== 'function') {
+      chatThread.insertBefore = (node) => chatThread.appendChild(node);
+    }
+
+    polite.textContent = '';
+    assertive.textContent = '';
+    chatInput.value = 'Check daily screen time';
+    store.getState = () => {
+      throw new Error('Simulated chat failure');
+    };
+    chatForm.dispatchEvent({ type: 'submit', preventDefault: () => {} });
+    await new Promise((r) => setTimeout(r, 10));
+    store.getState = origGetState;
+    flushRaf();
+    assert.equal(
+      assertive.textContent,
+      'I encountered a temporary issue reading the records. Please try again.',
+      'Expected handleChatSubmit error to announce once via assertive live region'
+    );
+    assert.equal(polite.textContent, '', 'Error path must not also write to polite live region');
+
+    // Verify source structure: onChunk does not call announceStatus; onComplete & onError do
+    const portalSrc = readRepoFile('src/views/ParentPortalView.js');
+    const chatFnStart = portalSrc.indexOf('const handleChatSubmit = async');
+    const chatFnEnd = portalSrc.indexOf('if (chatForm)', chatFnStart);
+    assert.ok(chatFnStart > 0 && chatFnEnd > chatFnStart);
+    const chatFnBody = portalSrc.slice(chatFnStart, chatFnEnd);
+    const onChunkBlock = chatFnBody.slice(chatFnBody.indexOf('onChunk:'), chatFnBody.indexOf('onComplete:'));
+    assert.equal(onChunkBlock.includes('announceStatus'), false, 'onChunk must never call announceStatus');
+    assert.ok(chatFnBody.includes("announceStatus(fullText, { politeness: 'polite' });"), 'onComplete must announce reply politely');
+    assert.ok(chatFnBody.includes("announceStatus(errReply, { politeness: 'assertive' });"), 'onError must announce failure assertively');
+  } finally {
+    store.getState = origGetState;
+    cloudFunctionsService.getParentInsights = origGetParentInsights;
+    resetParentAnalyticsErrorStateForTest();
+    setEchartsLoaderForTest(null);
+    disposeAnalyticsCharts();
+    store.lockParentSession();
+  }
+});
+
+// 13. StoryLibraryView: offline notice (status) and libraryState.error (alert), no double announceStatus
+await checkAsync('StoryLibraryView renders polite status for offline notice and assertive alert for libraryState.error', async () => {
+  __resetStoryLibraryStateForTests();
+  const prevNavDesc = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  Object.defineProperty(globalThis, 'navigator', {
+    configurable: true,
+    writable: true,
+    value: { ...(globalThis.navigator || {}), onLine: false }
+  });
+  try {
+    const offlineHtml = renderStoryLibraryView();
+    assert.ok(
+      /<p[^>]*role="status"[^>]*aria-live="polite"[^>]*>You're offline\./.test(offlineHtml),
+      'Expected offline notice to render role="status" and aria-live="polite"'
+    );
+  } finally {
+    if (prevNavDesc) Object.defineProperty(globalThis, 'navigator', prevNavDesc);
+  }
+
+  // Trigger libraryState.error via failing fetchImpl
+  await loadMoreStoryWeaverBooks(() => Promise.reject(new Error('network down')));
+  const errorHtml = renderStoryLibraryView();
+  assert.ok(
+    /<p[^>]*role="alert"[^>]*aria-live="assertive"[^>]*>Couldn&#39;t reach StoryWeaver just now\./.test(errorHtml)
+    || /<p[^>]*role="alert"[^>]*aria-live="assertive"[^>]*>Couldn't reach StoryWeaver just now\./.test(errorHtml),
+    'Expected libraryState.error to render role="alert" and aria-live="assertive"'
+  );
+  __resetStoryLibraryStateForTests();
+
+  const storySrc = readRepoFile('src/views/StoryLibraryView.js');
+  assert.equal(storySrc.includes('announceStatus'), false, 'StoryLibraryView inline live regions must not duplicate announceStatus');
+});
+
+// 14. HouseholdLinkModal & ParentLockModal: shared alert/status helpers with no double announceStatus
+check('HouseholdLinkModal and ParentLockModal use shared live-region helpers without double announcements', () => {
+  const householdSrc = readRepoFile('src/components/HouseholdLinkModal.js');
+  assert.ok(
+    householdSrc.includes('<span ${alertLiveRegionAttrs()} class="text-[10px] text-error font-bold">${escapeHtml(activeInviteState.error)}</span>'),
+    'Expected HouseholdLinkModal activeInviteState.error to use alertLiveRegionAttrs()'
+  );
+  assert.ok(
+    householdSrc.includes('<span ${statusLiveRegionAttrs()} class="text-[10px] text-primary font-bold">${escapeHtml(activeInviteState.status)}</span>'),
+    'Expected HouseholdLinkModal activeInviteState.status to use statusLiveRegionAttrs()'
+  );
+  // Invite generate/revoke handlers must not double-announce alongside inline live regions
+  const inviteStart = householdSrc.indexOf("document.getElementById('household-generate-invite-btn')");
+  const inviteEnd = householdSrc.indexOf("document.getElementById('household-copy-invite-btn')", inviteStart);
+  assert.ok(inviteStart > 0 && inviteEnd > inviteStart);
+  const inviteHandlersBody = householdSrc.slice(inviteStart, inviteEnd);
+  assert.equal(inviteHandlersBody.includes('announceStatus'), false, 'Invite error/status handlers must not double-announce via announceStatus');
+
+  const lockSrc = readRepoFile('src/components/ParentLockModal.js');
+  assert.ok(
+    lockSrc.includes('<p ${alertLiveRegionAttrs()} class="text-xs font-bold text-error bg-error/10 border border-error/30 rounded-xl py-2 px-3 w-full">${escapeHtml(passkeyStatusMsg)}</p>'),
+    'Expected ParentLockModal passkeyStatusMsg to use alertLiveRegionAttrs()'
+  );
+  assert.equal(lockSrc.includes('announceStatus'), false, 'ParentLockModal inline alert must not duplicate announceStatus');
 });
 
 console.log(`\n✅ All ${passed} live-region announcer checks passed!\n`);

@@ -341,6 +341,88 @@ async function main() {
   await assertNoConflictingAria(page, 'BedtimeStoryView');
   console.log('  ✅ BedtimeStoryView verified');
 
+  // 6b. StoryLibraryView (/story-library): verify .story-library-read-link Label in Name (WCAG 2.2 SC 2.5.3)
+  console.log('Checking StoryLibraryView (/story-library) read link Label in Name...');
+  await page.click('#bookshelf-open-picture-books-btn');
+  await page.waitForSelector('.story-library-read-link', { timeout: 15000 });
+  await page.waitForTimeout(300);
+  assert.equal(new URL(page.url()).pathname, '/story-library', 'Expected navigation to /story-library');
+
+  const readLinkAudit = await page.evaluate(() => {
+    const normalize = (str) => String(str || '').replace(/\s+/g, ' ').trim().toLowerCase();
+    const getVisibleText = (root) => {
+      let text = '';
+      const walk = (node) => {
+        if (node.nodeType === Node.TEXT_NODE) {
+          text += node.nodeValue || '';
+          return;
+        }
+        if (node.nodeType !== Node.ELEMENT_NODE) return;
+        const el = node;
+        if (el.getAttribute('aria-hidden') === 'true') return;
+        if (el.classList.contains('sr-only') || el.classList.contains('material-symbols-outlined')) return;
+        for (const child of el.childNodes) walk(child);
+      };
+      walk(root);
+      return text.replace(/\s+/g, ' ').trim();
+    };
+
+    const links = Array.from(document.querySelectorAll('a.story-library-read-link'));
+    const checked = [];
+    const violations = [];
+    for (const link of links) {
+      const visibleText = getVisibleText(link);
+      if (!/[a-z0-9]/i.test(visibleText)) continue;
+      const ariaLabel = link.getAttribute('aria-label');
+      const normVisible = normalize(visibleText);
+      const normAria = ariaLabel !== null ? normalize(ariaLabel) : null;
+      checked.push({ visibleText, ariaLabel });
+      if (normAria !== null && !normAria.startsWith(normVisible)) {
+        violations.push(`aria-label "${ariaLabel}" does not start with visible text "${visibleText}"`);
+      }
+      if (normVisible === 'read on storyweaver' && (!ariaLabel || !ariaLabel.includes('(opens in a new tab)'))) {
+        violations.push(`Read on StoryWeaver link missing new-tab notice in aria-label "${ariaLabel}"`);
+      }
+    }
+    return { total: links.length, checked, violations };
+  });
+
+  assert.ok(
+    readLinkAudit.checked.length > 0,
+    `Expected rendered .story-library-read-link anchors with visible text on /story-library, found 0 (total=${readLinkAudit.total})`
+  );
+  assert.equal(
+    readLinkAudit.violations.length,
+    0,
+    `StoryLibraryView SC 2.5.3 violations:\n  - ${readLinkAudit.violations.join('\n  - ')}`
+  );
+
+  // Run axe-core label-content-name-mismatch rule when axe-core is available in the environment
+  let axeSource = null;
+  try {
+    const axeMod = await import('axe-core');
+    axeSource = axeMod.source || axeMod.default?.source || null;
+  } catch (err) {
+    console.log(`  ℹ️ axe-core package not installed (${err.code || err.message}); DOM SC 2.5.3 audit passed`);
+  }
+  if (axeSource) {
+    await page.addScriptTag({ content: axeSource });
+    const axeResults = await page.evaluate(async () => {
+      return window.axe.run(document, { runOnly: ['label-content-name-mismatch'] });
+    });
+    assert.equal(
+      axeResults.violations.length,
+      0,
+      `axe-core label-content-name-mismatch violations on /story-library: ${JSON.stringify(axeResults.violations.map((v) => v.nodes.map((n) => n.html)))}`
+    );
+  }
+
+  await assertNoConflictingAria(page, 'StoryLibraryView');
+  await page.screenshot({ path: '/tmp/aria-story-library.png', fullPage: false });
+  await page.click('#story-library-back-btn');
+  await page.waitForSelector('#bedtime-back-btn', { timeout: 10000 });
+  console.log(`  ✅ StoryLibraryView verified (${readLinkAudit.checked.length} read links checked)`);
+
   // 7. ParentLockModal: open parent lock modal, verify PIN gate (and test dual-tab ARIA when passkey is available)
   console.log('Checking ParentLockModal...');
   await page.click('#bedtime-back-btn');

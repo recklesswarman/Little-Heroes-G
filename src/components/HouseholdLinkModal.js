@@ -3,7 +3,11 @@ import { PARENT_INVITES_ENABLED } from '../config/parentInvites.js';
 import { Sound } from '../audio/sfx.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
-import { announceStatus } from '../utils/ariaControls.js';
+import {
+  announceStatus,
+  statusLiveRegionAttrs,
+  alertLiveRegionAttrs
+} from '../utils/ariaControls.js';
 import { firebaseAuth } from '../services/firebaseAuthService.js';
 import { firestoreSync, isQuotaExhaustedGlobal } from '../services/firestoreSyncService.js';
 import { persistentLink } from '../services/persistentLinkService.js';
@@ -52,6 +56,7 @@ let createHouseholdSuccess = '';
 let householdVerifyFeedback = '';
 let householdVerifyTone = 'info'; // 'info' | 'success' | 'error'
 let isHouseholdVerifyLoading = false;
+let isRetryingCloudLink = false;
 // Keeps the "Switch or Create Household" disclosure as the user left it across re-renders.
 let switchCreateDisclosureOpen = false;
 
@@ -86,6 +91,18 @@ export function renderHouseholdLinkModal() {
   const isParentEmailUnverified = Boolean(parentUser?.email && parentUser?.emailVerified === false);
   const linkSession = persistentLink.getSession();
   const isPersistentLinked = persistentLink.isLinked();
+  const linkSyncState = typeof persistentLink.getLinkSyncState === 'function'
+    ? persistentLink.getLinkSyncState()
+    : null;
+  const sessionSyncStatus = linkSession?.cloudSyncStatus || null;
+  const effectiveLinkSyncStatus = isRetryingCloudLink
+    ? 'pending'
+    : (sessionSyncStatus === 'pending' || sessionSyncStatus === 'failed'
+        ? sessionSyncStatus
+        : (!isPersistentLinked && linkSyncState?.status === 'failed'
+            ? 'failed'
+            : (isPersistentLinked ? 'linked' : 'idle')));
+  const effectiveLinkSyncError = linkSession?.cloudSyncError || (effectiveLinkSyncStatus === 'failed' ? linkSyncState?.error : '') || '';
   const activeAuthError = householdAuthError || store.getAuthError();
   const heroes = Array.isArray(state.heroes) ? state.heroes : [];
   const heroCount = heroes.length;
@@ -116,14 +133,24 @@ export function renderHouseholdLinkModal() {
           <div class="flex justify-between items-center">
             <span class="text-xs font-black uppercase text-secondary">Parent Account</span>
             ${
-              isPersistentLinked
+              effectiveLinkSyncStatus === 'linked'
                 ? `<span class="bg-primary/20 text-primary text-[9px] font-black uppercase px-2 py-0.5 rounded-full border border-primary/40 flex items-center gap-1">
                      <span class="w-1.5 h-1.5 rounded-full bg-primary animate-pulse"></span>
                      Auto-Synced
                    </span>`
-                : `<span class="bg-surface-container-lowest text-on-surface-variant text-[9px] font-bold px-2 py-0.5 rounded-full">
-                     This Device
-                   </span>`
+                : effectiveLinkSyncStatus === 'pending'
+                  ? `<span class="bg-amber-500/20 text-amber-300 text-[9px] font-black uppercase px-2 py-0.5 rounded-full border border-amber-400/40 flex items-center gap-1">
+                       ${renderIcon('sync', { className: 'text-[11px] animate-spin' })}
+                       Linking...
+                     </span>`
+                  : effectiveLinkSyncStatus === 'failed'
+                    ? `<span class="bg-rose-500/20 text-rose-300 text-[9px] font-black uppercase px-2 py-0.5 rounded-full border border-rose-400/40 flex items-center gap-1">
+                         ${renderIcon('warning', { className: 'text-[11px]' })}
+                         Link Paused
+                       </span>`
+                    : `<span class="bg-surface-container-lowest text-on-surface-variant text-[9px] font-bold px-2 py-0.5 rounded-full">
+                         This Device
+                       </span>`
             }
           </div>
           
@@ -359,6 +386,40 @@ export function renderHouseholdLinkModal() {
             </div>
           ` : ''}
 
+          ${(effectiveLinkSyncStatus === 'pending' || effectiveLinkSyncStatus === 'failed') ? `
+            <div
+              id="household-cloud-link-status"
+              role="${effectiveLinkSyncStatus === 'failed' ? 'alert' : 'status'}"
+              data-cloud-link-status="${escapeHtml(effectiveLinkSyncStatus)}"
+              class="rounded-xl p-2.5 text-xs font-bold flex items-center justify-between gap-2.5 border ${
+                effectiveLinkSyncStatus === 'failed'
+                  ? 'bg-rose-500/15 border-rose-500/45 text-rose-200'
+                  : 'bg-amber-500/15 border-amber-400/40 text-amber-200'
+              }"
+            >
+              <div class="flex items-start gap-2 min-w-0">
+                ${effectiveLinkSyncStatus === 'failed'
+                  ? renderIcon('warning', { className: 'text-base text-rose-300 shrink-0 mt-0.5' })
+                  : renderIcon('sync', { className: 'text-base text-amber-300 shrink-0 mt-0.5 animate-spin' })
+                }
+                <span class="leading-snug">
+                  ${effectiveLinkSyncStatus === 'failed'
+                    ? escapeHtml(effectiveLinkSyncError || 'Cloud account linking could not complete. Your household is saved on this device.')
+                    : 'Cloud linking is continuing in the background.'
+                  }
+                </span>
+              </div>
+              <button
+                id="household-retry-cloud-link-btn"
+                type="button"
+                ${isRetryingCloudLink ? 'disabled' : ''}
+                class="inline-flex items-center justify-center min-h-[44px] min-w-[44px] shrink-0 px-3 py-1.5 rounded-lg border border-current/40 hover:bg-white/10 active:scale-95 font-headline text-[11px] font-black transition-all cursor-pointer ${isRetryingCloudLink ? 'opacity-60 pointer-events-none' : ''}"
+              >
+                ${isRetryingCloudLink ? 'Retrying...' : 'Retry Link'}
+              </button>
+            </div>
+          ` : ''}
+
           <!-- Family Sync Section -->
           <div class="flex flex-col items-center text-center gap-3 py-0.5">
             <div class="w-full bg-surface-container-lowest p-4 rounded-2xl border-2 border-primary/40 flex flex-col items-center gap-1.5 shadow-inner">
@@ -434,9 +495,9 @@ export function renderHouseholdLinkModal() {
                 </div>
               `
                   : activeInviteState?.error
-                    ? `<span class="text-[10px] text-error font-bold">${escapeHtml(activeInviteState.error)}</span>`
+                    ? `<span ${alertLiveRegionAttrs()} class="text-[10px] text-error font-bold">${escapeHtml(activeInviteState.error)}</span>`
                     : activeInviteState?.status
-                      ? `<span class="text-[10px] text-primary font-bold">${escapeHtml(activeInviteState.status)}</span>`
+                      ? `<span ${statusLiveRegionAttrs()} class="text-[10px] text-primary font-bold">${escapeHtml(activeInviteState.status)}</span>`
                       : `<span class="text-[10px] text-on-surface-variant font-medium">Generate a single-use invite code to pair a new family tablet or phone.</span>`
               }
             </div>` : ''}
@@ -814,6 +875,8 @@ export function attachHouseholdLinkModalListeners() {
           createHouseholdSuccess = `Household "${res.householdName}" created locally (${res.syncCode}). Cloud linking will complete automatically when you're back online.`;
         } else if (res?.persistentLinkError) {
           createHouseholdError = `Household "${res.householdName}" created (${res.syncCode}), but cloud account linking could not complete: ${res.persistentLinkError}`;
+        } else if (res?.persistentLinkStatus === 'pending') {
+          createHouseholdSuccess = `Household "${res.householdName}" saved on this device (${res.syncCode}). Cloud linking is continuing in the background.`;
         } else {
           createHouseholdSuccess = `Household "${res?.householdName || familyName}" created and linked (${res?.syncCode || ''})!`;
         }
@@ -824,6 +887,24 @@ export function attachHouseholdLinkModalListeners() {
         announceStatus(createHouseholdError, { politeness: 'assertive' });
       } finally {
         isCreateHouseholdLoading = false;
+        store.notify();
+      }
+    });
+  }
+
+  const retryCloudLinkBtn = document.getElementById('household-retry-cloud-link-btn');
+  if (retryCloudLinkBtn) {
+    retryCloudLinkBtn.addEventListener('click', async () => {
+      if (isRetryingCloudLink || typeof persistentLink.retryPendingCloudLink !== 'function') return;
+      Sound.click();
+      isRetryingCloudLink = true;
+      store.notify();
+      try {
+        await persistentLink.retryPendingCloudLink({ force: true });
+      } catch (err) {
+        console.warn('Could not retry cloud link from HouseholdLinkModal:', err);
+      } finally {
+        isRetryingCloudLink = false;
         store.notify();
       }
     });

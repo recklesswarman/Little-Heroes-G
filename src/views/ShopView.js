@@ -519,6 +519,7 @@ export function renderShopView() {
                 const heroInventory = Array.isArray(hero.inventory) ? hero.inventory : (state.inventory || []);
                 const isWeapon = item.category === 'Weapons' || item.subCategory === 'weapon' || item.subcategory === 'weapon';
                 const isFood = item.category === 'Snacks' || item.subCategory === 'food' || item.usageType === 'single_use' || item.usageType === 'multi_use';
+                const isCustomToy = item.subCategory === 'toy' || item.category === 'Pet Toys' || item.category === 'Toys' || item.category === 'toy' || Boolean(item.toyType);
                 const isBadgeOrTrophy = item.category === 'Badges' || item.category === 'Trophies' || item.category === 'Stickers';
 
                 // Servings count for consumables
@@ -667,6 +668,12 @@ export function renderShopView() {
                               ${escapeHtml(shortageLabel)}
                             </button>
                           `
+                          : isCustomToy && isOwned
+                          ? `
+                          <span class="bg-primary/20 text-primary font-headline text-xs font-black px-4 py-2 rounded-xl border border-primary/40 inline-flex items-center gap-1">
+                            <span>🎾</span> Unlocked
+                          </span>
+                        `
                           : isBadgeOrTrophy && isOwned
                           ? `
                           <span class="bg-primary/20 text-primary font-headline text-xs font-black px-4 py-2 rounded-xl border border-primary/40 inline-flex items-center gap-1">
