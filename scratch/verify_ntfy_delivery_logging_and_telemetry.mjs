@@ -214,12 +214,13 @@ await test('streamTelemetryService does not increment alertsSent when sendNtfyIm
   }
 });
 
-await test('apphosting.yaml binds NTFY_OPS_TOKEN from Secret Manager at runtime', () => {
+await test('apphosting.yaml documents the NTFY_OPS_TOKEN RUNTIME secret binding', () => {
+  // Commented or active: App Hosting fails the whole rollout if the bound secret does not exist yet,
+  // so the owner uncomments it after `firebase apphosting:secrets:set NTFY_OPS_TOKEN`.
   const yaml = fs.readFileSync(path.resolve('apphosting.yaml'), 'utf8');
   assert.match(
     yaml,
-    /^\s*-\s+variable:\s+NTFY_OPS_TOKEN\r?\n\s+secret:\s+NTFY_OPS_TOKEN\r?\n\s+availability:\r?\n\s+-\s+RUNTIME/m,
-    'apphosting.yaml must actively bind NTFY_OPS_TOKEN from Secret Manager for RUNTIME'
+    /-\s+variable:\s+NTFY_OPS_TOKEN\r?\n[\s#]*secret:\s+NTFY_OPS_TOKEN\r?\n[\s#]*availability:\r?\n[\s#]*-\s+RUNTIME/
   );
 });
 

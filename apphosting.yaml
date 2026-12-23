@@ -49,15 +49,15 @@ env:
       - RUNTIME
   # Dedicated operator alerts topic (Firestore, Storage, AI quota, stream alerts).
   # Kept separate from NTFY_TOPIC so parents never see infrastructure warnings.
-  # -- set once with: firebase apphosting:secrets:set NTFY_OPS_TOKEN
+  # Optional separate token: firebase apphosting:secrets:set NTFY_OPS_TOKEN
   - variable: NTFY_OPS_TOPIC
     value: little-heroes-ops
     availability:
       - RUNTIME
-  - variable: NTFY_OPS_TOKEN
-    secret: NTFY_OPS_TOKEN
-    availability:
-      - RUNTIME
+  # - variable: NTFY_OPS_TOKEN
+  #   secret: NTFY_OPS_TOKEN
+  #   availability:
+  #     - RUNTIME
   # Optional server-to-server token that lets the Cloudflare Worker (ALERT_API_TOKEN) publish
   # ops alerts through /api/notify: firebase apphosting:secrets:set NTFY_OPS_INGEST_TOKEN
   # - variable: NTFY_OPS_INGEST_TOKEN
