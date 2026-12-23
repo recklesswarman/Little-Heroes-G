@@ -4,7 +4,7 @@
 
 - **Branch Check & PR Completion**: After making or pushing updates:
   - Check for open branches (`git branch -a`, `git fetch --prune origin`).
-  - If a feature/fix branch or PR exists, verify CI checks pass (`ci.yml`: lint, test, build).
+  - If a feature/fix branch or PR exists, verify CI checks pass (`ci.yml`: lint, test, build). The `main` branch ruleset (`.github/rulesets/main-merge-queue.json`, applied via `scripts/apply-main-merge-queue-ruleset.sh`) enforces pull requests, up-to-date branches, and `test` as the single required status check (aggregating all six `ci.yml` jobs, including path-filtered `ledger-emulator`).
   - Complete the pull request and merge into `main`.
   - Always clean up merged branches.
 - **One Canonical Link & Deployment Verification**:
