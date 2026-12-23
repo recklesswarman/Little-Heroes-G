@@ -188,6 +188,12 @@ updates:
         update-types:
           - "minor"
           - "patch"
+    ignore:
+      # firebase-admin (7.x) pins httpx==0.28.1, so newer httpx cannot be installed.
+      # Remove once firebase-admin accepts a newer httpx.
+      - dependency-name: "httpx"
+        versions:
+          - ">= 0.29.0"
 
   - package-ecosystem: "pip"
     directory: "/scratch"
