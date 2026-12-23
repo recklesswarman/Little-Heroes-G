@@ -20,6 +20,13 @@ import { COINS, formatWeekLabel, getCompanionCopy } from '../utils/userCopy.js';
 import { renderIcon } from '../utils/icon.js';
 import { resolveQuestCardStatus, renderDashboardQuestCard } from '../components/dashboardQuestCard.js';
 import { getCurrentWeeklyChallenge } from '../data/weeklyChallengesData.js';
+import { buildHeroContextPayload } from '../../shared/heroContextPayload.js';
+import { resolveHeroPersonalization } from '../../shared/heroPersonalization.js';
+import {
+  buildFallbackMicroQuests,
+  matchesFallbackAvoidTopic,
+  resolveFallbackReadingLevel
+} from '../../shared/fallbackMicroQuests.js';
 
 const WORLD_BIOMES_FALLBACK = [
   { id: 'whispering_meadows', name: 'Whispering Meadows', subtitle: 'Morning Trailhead & Orchard', timePhase: 'morning' },
@@ -144,7 +151,9 @@ function resolveHero(storeOrState, heroId = null) {
 }
 
 function resolveActivePet(storeOrState, hero) {
-  if (storeOrState && typeof storeOrState.getActivePet === 'function') {
+  const state = resolveState(storeOrState);
+  const isSelectedHero = !hero?.id || !state.selectedHero?.id || hero.id === state.selectedHero.id;
+  if (isSelectedHero && storeOrState && typeof storeOrState.getActivePet === 'function') {
     const pet = storeOrState.getActivePet();
     if (pet) {
       const dbMatch = PETS_DATABASE.find(
@@ -536,26 +545,58 @@ export function getDailyStoryHighlights(storeOrState, heroId = null, dayKeyStr =
 }
 
 /**
- * Builds the repaired payload for cloudFunctionsService.generateDailyMicroQuests:
- * - Filters taskCompletionLogs strictly by active hero.id
- * - Sends heroName + childName (never raw heroId)
- * - Sends real hero.age, petArchetype, focusAreas, learningGaps, and timePhase
+ * Builds the canonical payload for cloudFunctionsService.generateDailyMicroQuests:
+ * - Resolves hero personalization via resolveHeroPersonalization and buildHeroContextPayload
+ * - Filters taskCompletionLogs, dynamic waypoints, and game mastery strictly by requested heroId
+ * - Sends dedicated interests, readingLevel, gameDifficulty, focusHabits, tone, and avoidTopics
  */
 export function buildAiMicroQuestPayload(storeOrState, options = {}) {
   const state = resolveState(storeOrState);
   const hero = resolveHero(storeOrState, options.heroId);
   const heroId = hero?.id || 'hero_1';
-  const heroName = (hero?.name && String(hero.name).trim()) || 'Little Hero';
-  const isEasy = typeof storeOrState?.isEasyMode === 'function' ? storeOrState.isEasyMode() : Number(hero?.age) <= 4;
-
-  const parsedAge = Number(hero?.age);
-  const childAge = Number.isFinite(parsedAge) && parsedAge > 0 ? parsedAge : (isEasy ? 3 : 6);
-  const ageTier = childAge <= 4 || isEasy ? 'toddler' : 'kid';
-
-  const activePet = resolveActivePet(storeOrState, hero);
   const now = options.now ? new Date(options.now) : new Date();
   const todayStr = getLocalDayKey(now, storeOrState);
   const activePhase = getActiveTimePhase(now, options.phaseOverride || null);
+
+  const parentSettings = state.parentSettings || null;
+  const companionRules = typeof storeOrState?.getCompanionRules === 'function'
+    ? storeOrState.getCompanionRules(heroId)
+    : (state.companionRules || parentSettings?.companionRules || null);
+  const rawAvoidTopics = [
+    ...(typeof storeOrState?.getUnifiedBlockedTopics === 'function'
+      ? storeOrState.getUnifiedBlockedTopics()
+      : []),
+    ...(Array.isArray(parentSettings?.storyControls?.avoidTopics)
+      ? parentSettings.storyControls.avoidTopics
+      : []),
+    ...(Array.isArray(parentSettings?.storyAvoidTopics)
+      ? parentSettings.storyAvoidTopics
+      : []),
+    ...(Array.isArray(parentSettings?.restrictedTopics)
+      ? parentSettings.restrictedTopics
+      : []),
+    ...(Array.isArray(companionRules?.restrictedTopics)
+      ? companionRules.restrictedTopics
+      : [])
+  ];
+
+  const personalization = resolveHeroPersonalization(hero, parentSettings);
+  const heroContext = buildHeroContextPayload({
+    hero,
+    parentSettings,
+    companionRules,
+    avoidTopics: rawAvoidTopics,
+    now
+  });
+
+  const heroName = heroContext.childName;
+  const readingLevel = personalization.readingLevel;
+  const gameDifficulty = personalization.gameDifficulty;
+  const isToddler = readingLevel === 'pre_reader' || gameDifficulty === 'easy';
+  const ageTier = isToddler ? 'toddler' : 'kid';
+  const childAge = readingLevel === 'pre_reader' ? 3 : (readingLevel === 'independent' ? 7 : 6);
+
+  const activePet = resolveActivePet(storeOrState, hero);
 
   // Hero-filtered completion logs (today first, then recent for this hero only)
   const heroLogs = (state.taskCompletionLogs || []).filter(
@@ -571,29 +612,49 @@ export function buildAiMicroQuestPayload(storeOrState, options = {}) {
     new Set(todayLogs.map((l) => l.taskId).filter(Boolean))
   );
 
-  // Focus areas: uncompleted waypoints in the active phase (or across the day) + hero interests
-  const allWaypoints = getPathOfValorWaypoints();
-  const phaseWaypoints = allWaypoints.filter((wp) => wp.category === activePhase.id);
+  // Focus areas: hero-scoped dynamic waypoints (falling back to static waypoints) + focusHabits.
+  // Child interests stay in their own dedicated field so waypoints never truncate interests.
+  const dynamicWaypoints = typeof storeOrState?.getDynamicWaypoints === 'function'
+    ? storeOrState.getDynamicWaypoints(hero, { now, todayKey: todayStr })
+    : [];
+  const allWaypoints = Array.isArray(dynamicWaypoints) && dynamicWaypoints.length > 0
+    ? dynamicWaypoints
+    : getPathOfValorWaypoints();
+  const normalizeWaypoint = (wp) => ({
+    ...wp,
+    choreKey: wp?.choreKey || wp?.choreId || wp?.id
+  });
+  const normalizedWaypoints = allWaypoints.map(normalizeWaypoint);
+  const phaseWaypoints = normalizedWaypoints.filter((wp) => wp.category === activePhase.id);
   const uncompletedPhaseWaypoints = phaseWaypoints.filter(
     (wp) => !isWaypointCompletedForHero(storeOrState, wp, heroId, todayStr)
   );
-  const uncompletedAnyWaypoints = allWaypoints.filter(
+  const uncompletedAnyWaypoints = normalizedWaypoints.filter(
     (wp) => !isWaypointCompletedForHero(storeOrState, wp, heroId, todayStr)
   );
   const focusWaypoints = uncompletedPhaseWaypoints.length > 0 ? uncompletedPhaseWaypoints : uncompletedAnyWaypoints;
   const focusAreas = Array.from(
     new Set([
-      ...focusWaypoints.map((wp) => wp.choreKey),
-      ...(Array.isArray(hero?.interests) ? hero.interests : [])
+      ...focusWaypoints.map((wp) => wp.choreKey).filter(Boolean),
+      ...heroContext.focusHabits
     ])
-  ).slice(0, 5);
+  ).slice(0, 6);
 
-  // Learning gaps: subjects from ADVENTURE_GAMES with 0 or < 2 stars in gameMasteryMap
-  const masteryMap = state.gameMasteryMap || {};
+  // Learning gaps: per-hero game mastery via store.getGameMastery(game.id, heroId)
+  // (never reading top-level state.gameMasteryMap directly to prevent sibling leakage).
   const adventureGames = getCatalog('learningGames')?.ADVENTURE_GAMES || LEARNING_GAME_SUBJECTS_FALLBACK;
+  const getHeroGameStars = (gameId) => {
+    if (typeof storeOrState?.getGameMastery === 'function') {
+      return storeOrState.getGameMastery(gameId, heroId)?.stars || 0;
+    }
+    const perHero = state.gameProgress?.[heroId]?.games?.[gameId];
+    if (perHero) return perHero.stars || 0;
+    return hero?.gameMasteryMap?.[gameId]?.stars || 0;
+  };
   const learningGaps = Array.from(
     new Set(
-      adventureGames.filter((g) => (masteryMap[g.id]?.stars || 0) < 2)
+      adventureGames
+        .filter((g) => getHeroGameStars(g.id) < 2)
         .map((g) => g.subject)
         .filter(Boolean)
     )
@@ -605,6 +666,12 @@ export function buildAiMicroQuestPayload(storeOrState, options = {}) {
     childName: heroName,
     childAge,
     ageTier,
+    readingLevel,
+    gameDifficulty,
+    interests: heroContext.interests,
+    focusHabits: heroContext.focusHabits,
+    tone: heroContext.tone,
+    avoidTopics: heroContext.avoidTopics,
     petId: activePet?.key || String(activePet?.id || 'rex'),
     petName: activePet?.shortName || activePet?.name || 'Rex',
     petArchetype: activePet?.archetype || 'dino',
@@ -624,15 +691,22 @@ const ARCHETYPE_FLAVOR = {
   mech: { prefix: 'Turbo', verb: 'boost', cheer: '*Beep-boop high five!*' }
 };
 
+const NEUTRAL_FLAVOR = { prefix: 'Hero', verb: 'stretch', cheer: '*Happy hero cheer!*' };
+
 const OFFLINE_QUEST_TEMPLATES = [
   {
     key: 'make_bed',
     phases: ['morning'],
+    habitSlugs: ['cleaning_toys'],
+    learningTags: [],
+    interestTags: ['building', 'forts', 'space', 'cozy'],
     matchTokens: ['make bed', 'make_bed', 'bed', 'wake up', 'wp_wake_up'],
     toddlerTitle: (f, pet) => `${f.prefix} Blanket Pull with ${pet}`,
     kidTitle: (f) => `${f.prefix} Basecamp Bed Reset`,
+    independentTitle: (f) => `${f.prefix} Morning Quarters Reset`,
     toddlerDesc: (pet) => `Pull your blanket up nice and flat so ${pet} has a cozy launchpad!`,
     kidDesc: (pet) => `Straighten your pillow and blanket to launch ${pet}'s morning trail!`,
+    independentDesc: (pet) => `Smooth your blanket, align your pillows, and prep basecamp with ${pet} for today's mission!`,
     targetAction: 'Make bed',
     category: 'morning',
     timeWindow: 'Morning',
@@ -644,11 +718,16 @@ const OFFLINE_QUEST_TEMPLATES = [
   {
     key: 'brush_teeth_am',
     phases: ['morning'],
-    matchTokens: ['brush', 'teeth', 'morning_brush', 'brush_teeth_am', 'wp_morning_teeth', 'plaque'],
+    habitSlugs: ['brushing_teeth'],
+    learningTags: ['health'],
+    interestTags: ['superheroes', 'dinosaurs', 'music', 'sparkle'],
+    matchTokens: ['brush', 'teeth', 'morning_brush', 'brush_teeth_am', 'brushing_teeth', 'wp_morning_teeth', 'plaque'],
     toddlerTitle: (f, pet) => `${f.prefix} Sparkle Smile with ${pet}`,
     kidTitle: (f, pet) => `Morning Shield Brush with ${pet}`,
+    independentTitle: (_f, pet) => `Morning Dental Defense with ${pet}`,
     toddlerDesc: (pet) => `Brush your teeth in tiny circles so ${pet} can cheer at your shiny smile!`,
     kidDesc: (pet) => `Brush for 2 full minutes to charge ${pet}'s morning adventure shield!`,
+    independentDesc: (pet) => `Complete a thorough 2-minute brush reaching every corner to power up ${pet}'s morning shield!`,
     targetAction: 'Brush morning teeth',
     category: 'morning',
     timeWindow: 'Morning',
@@ -660,11 +739,16 @@ const OFFLINE_QUEST_TEMPLATES = [
   {
     key: 'drink_water',
     phases: ['morning', 'afternoon', 'evening'],
-    matchTokens: ['water', 'drink', 'hydrat', 'drink_water', 'wp_hydration'],
+    habitSlugs: ['drinking_water'],
+    learningTags: ['science', 'health'],
+    interestTags: ['ocean', 'swimming', 'sports', 'dinosaurs'],
+    matchTokens: ['water', 'drink', 'hydrat', 'drink_water', 'drinking_water', 'wp_hydration'],
     toddlerTitle: (f, pet) => `${f.prefix} Water Splash with ${pet}`,
     kidTitle: (f, pet) => `${f.prefix} Hydration Boost with ${pet}`,
+    independentTitle: (_f, pet) => `Hydration Mission Checkpoint with ${pet}`,
     toddlerDesc: (pet) => `Drink a fresh cup of cool water to boost ${pet}'s expedition!`,
     kidDesc: (pet) => `Finish a full glass of water to power up ${pet} for the next map stop!`,
+    independentDesc: (pet) => `Refuel with a full glass of cool water to keep ${pet}'s expedition energy at peak level!`,
     targetAction: 'Drink water',
     category: 'active',
     timeWindow: 'Anytime',
@@ -676,11 +760,16 @@ const OFFLINE_QUEST_TEMPLATES = [
   {
     key: 'clean_room',
     phases: ['afternoon', 'evening', 'morning'],
-    matchTokens: ['toy', 'tidy', 'clean', 'clean_room', 'clean_toys', 'wp_tidy_room'],
+    habitSlugs: ['cleaning_toys'],
+    learningTags: ['shapes', 'geometry', 'sorting'],
+    interestTags: ['lego', 'blocks', 'robots', 'cars', 'building'],
+    matchTokens: ['toy', 'tidy', 'clean', 'clean_room', 'clean_toys', 'cleaning_toys', 'wp_tidy_room'],
     toddlerTitle: (f) => `5-Toy ${f.prefix} Rescue`,
-    kidTitle: (f, pet) => `Loot Stash Tidy Sprint with ${pet}`,
+    kidTitle: (_f, pet) => `Loot Stash Tidy Sprint with ${pet}`,
+    independentTitle: (_f, pet) => `Basecamp Gear Organization with ${pet}`,
     toddlerDesc: (pet) => `Put 5 toys back into their bin before ${pet} finishes counting to ten!`,
     kidDesc: (pet) => `Clear and organize your play area so ${pet} has room to explore!`,
+    independentDesc: (pet) => `Sort and return gear, books, and supplies to their home spots so ${pet}'s basecamp is mission-ready!`,
     targetAction: 'Tidy toys',
     category: 'afternoon',
     timeWindow: 'Afternoon',
@@ -690,13 +779,39 @@ const OFFLINE_QUEST_TEMPLATES = [
     icon: 'toys'
   },
   {
+    key: 'healthy_snack',
+    phases: ['afternoon', 'morning', 'evening'],
+    habitSlugs: ['healthy_meals'],
+    learningTags: ['science', 'nature'],
+    interestTags: ['cooking', 'baking', 'garden', 'animals', 'plants'],
+    matchTokens: ['veggie', 'meal', 'eat', 'food', 'snack', 'fruit', 'healthy_meals', 'healthy_snack'],
+    toddlerTitle: (f, pet) => `${f.prefix} Rainbow Crunch with ${pet}`,
+    kidTitle: (_f, pet) => `Hero Fuel Snack Quest with ${pet}`,
+    independentTitle: (_f, pet) => `Explorer Nutrition Boost with ${pet}`,
+    toddlerDesc: (pet) => `Take crunchy bites of a colorful fruit or veggie snack with ${pet}!`,
+    kidDesc: (pet) => `Enjoy a colorful fruit or veggie snack to recharge ${pet} for adventure!`,
+    independentDesc: (pet) => `Choose a balanced, colorful snack to power your focus alongside ${pet}!`,
+    targetAction: 'Eat healthy snack',
+    category: 'active',
+    timeWindow: 'Anytime',
+    coinReward: 25,
+    pointReward: 15,
+    xpReward: 35,
+    icon: 'nutrition'
+  },
+  {
     key: 'homework',
     phases: ['afternoon', 'evening'],
-    matchTokens: ['read', 'book', 'homework', 'learn', 'letter', 'math', 'wp_homework'],
-    toddlerTitle: (f, pet) => `Picture Book Safari with ${pet}`,
+    habitSlugs: ['reading_homework'],
+    learningTags: ['phonics', 'reading', 'sight words', 'letters'],
+    interestTags: ['books', 'stories', 'space', 'animals', 'magic', 'dinosaurs'],
+    matchTokens: ['read', 'book', 'homework', 'learn', 'letter', 'phonics', 'reading_homework', 'wp_homework'],
+    toddlerTitle: (_f, pet) => `Picture Book Safari with ${pet}`,
     kidTitle: () => `Scholar Forge Reading Quest`,
+    independentTitle: (_f, pet) => `Chapter Quest Investigation with ${pet}`,
     toddlerDesc: (pet) => `Open a favorite picture book and point out 3 cool things to ${pet}!`,
     kidDesc: (pet) => `Read for 10 minutes or complete a learning lab challenge with ${pet}!`,
+    independentDesc: (pet) => `Read a chapter on your own and share your favorite discovery or clue with ${pet}!`,
     targetAction: 'Read or practice learning',
     category: 'learning',
     timeWindow: 'Afternoon',
@@ -706,13 +821,39 @@ const OFFLINE_QUEST_TEMPLATES = [
     icon: 'menu_book'
   },
   {
+    key: 'math_practice',
+    phases: ['afternoon', 'morning', 'evening'],
+    habitSlugs: ['reading_homework'],
+    learningTags: ['math', 'numbers', 'counting', 'geometry', 'shapes'],
+    interestTags: ['space', 'robots', 'puzzles', 'coding', 'sports'],
+    matchTokens: ['math', 'number', 'count', 'puzzle', 'shape', 'geometry'],
+    toddlerTitle: (_f, pet) => `Count-to-5 Hunt with ${pet}`,
+    kidTitle: (_f, pet) => `Number Explorer Challenge with ${pet}`,
+    independentTitle: (_f, pet) => `Math Trailblazer Sprint with ${pet}`,
+    toddlerDesc: (pet) => `Find and count 5 matching things around the room out loud with ${pet}!`,
+    kidDesc: (pet) => `Solve 3 quick number or shape puzzles to level up ${pet}'s map skills!`,
+    independentDesc: (pet) => `Tackle 5 mental math or pattern puzzles and check your own answers with ${pet}!`,
+    targetAction: 'Practice math',
+    category: 'learning',
+    timeWindow: 'Afternoon',
+    coinReward: 30,
+    pointReward: 20,
+    xpReward: 45,
+    icon: 'calculate'
+  },
+  {
     key: 'exercise',
     phases: ['afternoon', 'evening', 'morning'],
+    habitSlugs: [],
+    learningTags: ['movement', 'active'],
+    interestTags: ['sports', 'dance', 'music', 'dinosaurs', 'superheroes'],
     matchTokens: ['exercise', 'workout', 'stomp', 'jump', 'stretch', 'move', 'wp_workout'],
     toddlerTitle: (f) => `${f.prefix} Wiggle & Stomp`,
-    kidTitle: (f, pet) => `Hero Movement Circuit with ${pet}`,
+    kidTitle: (_f, pet) => `Hero Movement Circuit with ${pet}`,
+    independentTitle: (_f, pet) => `Agility Warm-Up Circuit with ${pet}`,
     toddlerDesc: (pet, f) => `Do 5 big ${f.verb}s and stretch your arms to the sky with ${pet}!`,
     kidDesc: (pet) => `Complete 10 jumping jacks and a superhero stretch to energize ${pet}!`,
+    independentDesc: (pet) => `Complete 12 jumping jacks, 5 balance holds, and a full-body stretch circuit with ${pet}!`,
     targetAction: 'Get moving',
     category: 'active',
     timeWindow: 'Evening',
@@ -724,11 +865,16 @@ const OFFLINE_QUEST_TEMPLATES = [
   {
     key: 'kindness',
     phases: ['morning', 'afternoon', 'evening'],
+    habitSlugs: [],
+    learningTags: ['social', 'feelings', 'emotion'],
+    interestTags: ['art', 'drawing', 'music', 'family', 'pets'],
     matchTokens: ['kind', 'share', 'help', 'thank', 'hug', 'gentle'],
     toddlerTitle: () => `Hero High-Five & Kind Words`,
     kidTitle: () => `Kindness Beacon Helper`,
+    independentTitle: () => `Kindness Leadership Mission`,
     toddlerDesc: (pet) => `Give someone a big smile or say thank you to make ${pet} beam!`,
     kidDesc: (pet) => `Do one helpful act for a family member to light up ${pet}'s beacon!`,
+    independentDesc: (pet) => `Notice one way to help someone at home without being asked to light up ${pet}'s beacon!`,
     targetAction: 'Practice kindness',
     category: 'active',
     timeWindow: 'Anytime',
@@ -740,11 +886,16 @@ const OFFLINE_QUEST_TEMPLATES = [
   {
     key: 'brush_teeth_pm',
     phases: ['evening', 'bedtime'],
-    matchTokens: ['brush_teeth_pm', 'bedtime_brush', 'night brush', 'wp_night_teeth'],
+    habitSlugs: ['brushing_teeth'],
+    learningTags: ['health'],
+    interestTags: ['stars', 'space', 'superheroes'],
+    matchTokens: ['brush_teeth_pm', 'bedtime_brush', 'night brush', 'brushing_teeth', 'wp_night_teeth'],
     toddlerTitle: () => `Starlight Sparkle Brush`,
     kidTitle: () => `Sugar Fortress Night Shield`,
+    independentTitle: () => `Evening Dental Defense`,
     toddlerDesc: (pet) => `Brush away today's sugar bugs so ${pet} can guard your dreams!`,
     kidDesc: () => `Complete your evening brush to unlock the Crystal Peak summit!`,
+    independentDesc: () => `Finish a full 2-minute evening brush to lock in your Crystal Peak dental shield!`,
     targetAction: 'Night brush',
     category: 'bedtime',
     timeWindow: 'Bedtime',
@@ -756,11 +907,16 @@ const OFFLINE_QUEST_TEMPLATES = [
   {
     key: 'sleep_on_time',
     phases: ['bedtime', 'evening'],
-    matchTokens: ['sleep', 'bedtime', 'pajama', 'sleep_on_time', 'wp_bedtime'],
-    toddlerTitle: (f, pet) => `Cozy Pajama Snuggle with ${pet}`,
+    habitSlugs: ['bedtime_rest'],
+    learningTags: ['social', 'feelings'],
+    interestTags: ['stars', 'space', 'moon', 'music', 'cozy'],
+    matchTokens: ['sleep', 'bedtime', 'pajama', 'bedtime_rest', 'sleep_on_time', 'wp_bedtime'],
+    toddlerTitle: (_f, pet) => `Cozy Pajama Snuggle with ${pet}`,
     kidTitle: () => `Starlight Wind-Down Ready`,
+    independentTitle: () => `Twilight Recharge Routine`,
     toddlerDesc: (pet) => `Put on cozy pajamas and pick tonight's bedtime story with ${pet}!`,
     kidDesc: () => `Get into pajamas, dim the lights, and open tonight's bedtime adventure!`,
+    independentDesc: () => `Complete your evening checklist, step away from screens early, and recharge for tomorrow!`,
     targetAction: 'Bedtime wind-down',
     category: 'bedtime',
     timeWindow: 'Bedtime',
@@ -773,18 +929,34 @@ const OFFLINE_QUEST_TEMPLATES = [
 
 /**
  * Completion-aware offline micro-quest generator.
- * Excludes habits already completed today, personalizes by age tier, pet archetype,
- * focus areas, and current time phase, and explicitly marks `source: 'offline'`.
+ * Excludes habits already completed today and parent avoidTopics, personalizes by
+ * readingLevel, focusHabits, learningGaps, interests, pet archetype, and current time phase,
+ * and explicitly marks `source: 'offline'`.
  */
 export function generateOfflineMicroQuests(params = {}) {
-  const childAge = Number(params.childAge);
-  const isToddler = params.ageTier === 'toddler' || (Number.isFinite(childAge) && childAge > 0 && childAge <= 4);
+  const readingLevel = resolveFallbackReadingLevel(params);
+  const avoidTopics = Array.isArray(params.avoidTopics)
+    ? params.avoidTopics.map((t) => (typeof t === 'string' ? t.trim() : '')).filter(Boolean)
+    : [];
   const petArchetype = ARCHETYPE_FLAVOR[params.petArchetype] ? params.petArchetype : 'dino';
-  const flavor = ARCHETYPE_FLAVOR[petArchetype];
-  const petName = params.petName || (params.petId && params.petId !== '1' ? String(params.petId).charAt(0).toUpperCase() + String(params.petId).slice(1) : 'Rex');
+  const rawFlavor = ARCHETYPE_FLAVOR[petArchetype];
+  const flavor =
+    matchesFallbackAvoidTopic(`${rawFlavor.prefix} ${rawFlavor.verb} ${rawFlavor.cheer}`, avoidTopics)
+      ? NEUTRAL_FLAVOR
+      : rawFlavor;
+  const rawPetName = params.petName || (params.petId && params.petId !== '1' ? String(params.petId).charAt(0).toUpperCase() + String(params.petId).slice(1) : 'Rex');
+  const petName = matchesFallbackAvoidTopic(rawPetName, avoidTopics) ? 'your buddy' : rawPetName;
   const heroName = params.heroName || params.childName || 'Little Hero';
   const timePhase = params.timePhase || getActiveTimePhase().id;
-  const focusAreas = Array.isArray(params.focusAreas) ? params.focusAreas.map((f) => normalizeKey(f)) : [];
+  const focusAreas = Array.isArray(params.focusAreas) ? params.focusAreas.map((f) => normalizeKey(f)).filter(Boolean) : [];
+  const focusHabits = Array.isArray(params.focusHabits) ? params.focusHabits.map((h) => String(h || '').trim().toLowerCase()).filter(Boolean) : [];
+  const learningGaps = Array.isArray(params.learningGaps) ? params.learningGaps.map((g) => normalizeKey(g)).filter(Boolean) : [];
+  const interests = Array.isArray(params.interests)
+    ? params.interests
+        .map((i) => (typeof i === 'string' ? i.trim() : ''))
+        .filter((i) => i && !matchesFallbackAvoidTopic(i, avoidTopics))
+    : [];
+  const interestsNorm = interests.map((i) => normalizeKey(i)).filter(Boolean);
 
   const completedNorm = [
     ...(Array.isArray(params.completedHabits) ? params.completedHabits : []),
@@ -804,13 +976,30 @@ export function generateOfflineMicroQuests(params = {}) {
     candidates = [...candidates, ...extras];
   }
 
-  // Score by current time phase and requested focus areas
+  // Score by time phase, focusHabits, learningGaps, focusAreas, and interests
   const scored = candidates.map((tpl, idx) => {
     let score = 0;
     if (tpl.phases[0] === timePhase) score += 20;
     else if (tpl.phases.includes(timePhase)) score += 10;
+    if (focusHabits.some((slug) => (tpl.habitSlugs || []).includes(slug))) {
+      score += 14;
+    }
+    if (
+      learningGaps.some((gap) =>
+        (tpl.learningTags || []).some((tag) => gap.includes(tag) || tag.includes(gap))
+      )
+    ) {
+      score += 12;
+    }
     if (focusAreas.some((fa) => tpl.matchTokens.some((tok) => fa.includes(normalizeKey(tok)) || normalizeKey(tok).includes(fa)))) {
       score += 8;
+    }
+    if (
+      interestsNorm.some((interest) =>
+        (tpl.interestTags || []).some((tag) => interest.includes(tag) || tag.includes(interest))
+      )
+    ) {
+      score += 6;
     }
     return { tpl, score, idx };
   });
@@ -818,21 +1007,65 @@ export function generateOfflineMicroQuests(params = {}) {
   scored.sort((a, b) => b.score - a.score || a.idx - b.idx);
 
   const stamp = Date.now();
-  const quests = scored.slice(0, 3).map(({ tpl }, i) => ({
-    id: `offline_quest_${tpl.key}_${stamp}_${i}`,
-    choreKey: tpl.key,
-    title: isToddler ? tpl.toddlerTitle(flavor, petName) : tpl.kidTitle(flavor, petName),
-    description: isToddler ? tpl.toddlerDesc(petName, flavor) : tpl.kidDesc(petName, flavor),
-    category: tpl.category,
-    timeWindow: tpl.timeWindow,
-    targetAction: tpl.targetAction,
-    coinReward: tpl.coinReward,
-    pointReward: tpl.pointReward,
-    xpReward: tpl.xpReward,
-    petCheer: `${flavor.cheer} Way to go, ${heroName}!`,
-    icon: tpl.icon,
-    source: 'offline'
-  }));
+  const quests = [];
+  for (const { tpl } of scored) {
+    if (quests.length >= 3) break;
+    const title =
+      readingLevel === 'pre_reader'
+        ? tpl.toddlerTitle(flavor, petName)
+        : readingLevel === 'independent'
+          ? tpl.independentTitle(flavor, petName)
+          : tpl.kidTitle(flavor, petName);
+    let description =
+      readingLevel === 'pre_reader'
+        ? tpl.toddlerDesc(petName, flavor)
+        : readingLevel === 'independent'
+          ? tpl.independentDesc(petName, flavor)
+          : tpl.kidDesc(petName, flavor);
+    if (quests.length === 0 && interests.length > 0) {
+      const fav = interests[0];
+      description =
+        readingLevel === 'pre_reader'
+          ? `${description} Pretend it is a ${fav} game!`
+          : `${description} Add a fun ${fav} twist!`;
+    }
+    const petCheer = `${flavor.cheer} Way to go, ${heroName}!`;
+    const combined = `${tpl.key} ${title} ${description} ${tpl.targetAction} ${petCheer} ${tpl.category}`;
+    if (matchesFallbackAvoidTopic(combined, avoidTopics)) {
+      continue;
+    }
+    quests.push({
+      id: `offline_quest_${tpl.key}_${stamp}_${quests.length}`,
+      choreKey: tpl.key,
+      title,
+      description,
+      category: tpl.category,
+      timeWindow: tpl.timeWindow,
+      targetAction: tpl.targetAction,
+      coinReward: tpl.coinReward,
+      pointReward: tpl.pointReward,
+      xpReward: tpl.xpReward,
+      petCheer,
+      icon: tpl.icon,
+      source: 'offline'
+    });
+  }
+
+  if (quests.length < 3) {
+    const safeFallbacks = buildFallbackMicroQuests({
+      ...params,
+      readingLevel,
+      avoidTopics,
+      interests,
+      focusHabits,
+      learningGaps
+    }).quests;
+    for (const fb of safeFallbacks) {
+      if (quests.length >= 3) break;
+      if (quests.some((q) => q.targetAction === fb.targetAction)) continue;
+      quests.push({ ...fb, source: 'offline' });
+    }
+  }
 
   return {
     success: true,
@@ -990,11 +1223,12 @@ export function getDailyJourneySnapshot(storeOrState, options = {}) {
   } else {
     // All phase waypoints & AI quests done -> guide into Learning Lab or World Map
     const targetRoute = Number(hero?.age) <= 5 ? 'letters' : 'math_lab';
+    const activeCompanion = getCompanionCopy(activePet);
     nextAdventure = {
       id: `phase_bonus_${activePhase.id}`,
       kind: 'learning',
-      title: Number(hero?.age) <= 5 ? 'Letter Sounds with Rex' : 'Math Lab & Number Dash',
-      description: `All ${activePhase.shortLabel.toLowerCase()} stops cleared! Keep exploring with ${activePet?.shortName || 'Rex'}.`,
+      title: Number(hero?.age) <= 5 ? `Letter Sounds with ${activeCompanion.shortName}` : 'Math Lab & Number Dash',
+      description: `All ${activePhase.shortLabel.toLowerCase()} stops cleared! Keep exploring with ${activeCompanion.shortName}.`,
       ctaLabel: Number(hero?.age) <= 5 ? 'Play Letter Sounds' : 'Launch Math Lab',
       rewardCoins: 25,
       mapStopDelta: 0,
@@ -1305,9 +1539,9 @@ export function renderDashboardAiSparkQuestsSection({
           <div class="flex items-center flex-wrap gap-2 min-w-0">
             ${renderIcon('auto_awesome', { className: 'text-tertiary text-2xl shrink-0', filled: true })}
             <h2 class="font-headline text-xl font-black text-inverse-surface">AI Spark Quests</h2>
-            <span class="${hasOfflineAiQuests ? 'bg-cyan-500/20 text-cyan-300 border-cyan-400/40' : 'bg-tertiary/20 text-tertiary border-tertiary/40'} text-[9px] font-black uppercase px-2 py-0.5 rounded-full border whitespace-nowrap">${hasOfflineAiQuests ? 'Local Mode' : "Rex's Quest Ideas"}</span>
+            <span class="${hasOfflineAiQuests ? 'bg-cyan-500/20 text-cyan-300 border-cyan-400/40' : 'bg-tertiary/20 text-tertiary border-tertiary/40'} text-[9px] font-black uppercase px-2 py-0.5 rounded-full border whitespace-nowrap">${hasOfflineAiQuests ? 'Local Mode' : `${companion.possessiveHtml} Quest Ideas`}</span>
           </div>
-          <button id="dash-generate-ai-quests-btn" type="button" ${isGeneratingAi ? 'disabled' : ''} class="bg-linear-to-r from-tertiary to-amber-500 text-slate-900 font-headline text-xs font-black px-3.5 py-2 min-w-[44px] min-h-[44px] rounded-xl chunky-btn-sm border border-tertiary shadow-xs hover:brightness-110 active:scale-95 flex items-center gap-1.5 transition-transform shrink-0 max-w-full ${isGeneratingAi ? 'opacity-75 cursor-wait' : ''}" title="Get fun daily quest ideas from Rex tailored to your hero">
+          <button id="dash-generate-ai-quests-btn" type="button" ${isGeneratingAi ? 'disabled' : ''} class="bg-linear-to-r from-tertiary to-amber-500 text-slate-900 font-headline text-xs font-black px-3.5 py-2 min-w-[44px] min-h-[44px] rounded-xl chunky-btn-sm border border-tertiary shadow-xs hover:brightness-110 active:scale-95 flex items-center gap-1.5 transition-transform shrink-0 max-w-full ${isGeneratingAi ? 'opacity-75 cursor-wait' : ''}" title="Get fun daily quest ideas from ${companion.shortNameHtml} tailored to your hero">
             ${renderIcon('auto_awesome', { id: 'ai-quest-btn-icon', className: `text-sm ${isGeneratingAi ? 'animate-spin' : ''}` })}
             <span id="ai-quest-btn-text">${isGeneratingAi ? 'Sparking...' : 'Generate Quests'}</span>
           </button>
@@ -1320,8 +1554,8 @@ export function renderDashboardAiSparkQuestsSection({
             <div class="w-12 h-12 rounded-2xl bg-tertiary/20 text-tertiary flex items-center justify-center text-2xl">
               ${renderIcon(isGeneratingAi ? 'progress_activity' : 'psychology', { className: `text-2xl ${isGeneratingAi ? 'animate-spin' : ''}`, filled: true })}
             </div>
-            <h4 class="font-headline text-sm font-black text-inverse-surface">${isGeneratingAi ? 'Rex is crafting new Spark Quests...' : 'No Spark Quests Generated Yet'}</h4>
-            <p class="text-xs text-on-surface-variant max-w-md">${isGeneratingAi ? 'Hang tight! Rex is picking fun mini-missions for you.' : 'Tap "Generate Quests" above for Rex\'s Quest Ideas tailored to your hero\'s age and daily habits!'}</p>
+            <h4 class="font-headline text-sm font-black text-inverse-surface">${isGeneratingAi ? `${companion.shortNameHtml} is crafting new Spark Quests...` : 'No Spark Quests Generated Yet'}</h4>
+            <p class="text-xs text-on-surface-variant max-w-md">${isGeneratingAi ? `Hang tight! ${companion.shortNameHtml} is picking fun mini-missions for you.` : `Tap "Generate Quests" above for ${companion.possessiveHtml} Quest Ideas tailored to your hero's age and daily habits!`}</p>
           </div>
         `) : `
           <div class="grid grid-cols-1 md:grid-cols-2 gap-3.5 w-full min-w-0">

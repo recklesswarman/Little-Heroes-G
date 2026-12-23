@@ -1,7 +1,6 @@
 // Domain-owned Parent Portal settings panels (Security & Access, Rex Companion,
-// Kid Learning Controls, Common Core Mastery, Dental Routines, Bedtime Narrator,
-// and the App & Device utility drawer). Listeners live in ParentPortalView.js
-// and bindSettingsTab().
+// Kid Learning Controls, Common Core Mastery, Dental Routines, and Bedtime
+// Narrator). Listeners live in ParentPortalView.js and bindSettingsTab().
 import { store, KID_AVATARS, MAX_COMPANION_PHRASES } from '../state/store.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { renderToggleButton, renderToggleGroup } from '../utils/ariaControls.js';
@@ -130,12 +129,17 @@ function _passkeyDeviceIcon(label) {
   return 'fingerprint';
 }
 
+export function isDevBuild() {
+  return Boolean(typeof import.meta !== 'undefined' && import.meta.env?.DEV);
+}
+
 export function renderSecuritySection({
   settings = {},
   enrolledPasskeys = [],
   enrolledPasskeysLoading = false,
   enrolledPasskeysError = '',
-  passkeyActionFeedback = null
+  passkeyActionFeedback = null,
+  showDeveloperPreview = isDevBuild()
 } = {}) {
   const isLegacy = walletService.isLegacyLedger();
   const passkeySupported = isPasskeySupported();
@@ -154,10 +158,10 @@ export function renderSecuritySection({
     ? 'border-primary/60 bg-primary/5 shadow-xs'
     : 'border-surface-container-highest';
   const defaultHelperText = isLegacy
-    ? 'Cloud ledger mode is required for passkeys'
+    ? 'Sync your family account to enable fingerprint unlock'
     : !passkeySupported
-      ? 'Unavailable on plain HTTP (use PIN on this device)'
-      : 'Passkeys are bound to this address (HTTPS required)';
+      ? 'Unavailable on this connection (use your PIN on this device)'
+      : 'Saved privately for this device and web address';
   const feedbackText = passkeyActionFeedback?.text || defaultHelperText;
   const feedbackClass = passkeyActionFeedback
     ? (passkeyActionFeedback.isError ? 'text-[10px] font-bold text-error text-center' : 'text-[10px] font-black text-primary text-center')
@@ -191,7 +195,7 @@ export function renderSecuritySection({
             <!-- 2 Lock Options Grid (Fingerprint Passkey & PIN) -->
             <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
 
-              <!-- OPTION 1: WebAuthn Fingerprint / Passkey -->
+              <!-- OPTION 1: Fingerprint / Passkey -->
               <div class="bg-surface-container-high rounded-2xl p-5 border-2 ${cardBorderClass} flex flex-col justify-between gap-4 transition-all">
                 <div class="flex flex-col gap-3">
                   <div class="flex items-center justify-between gap-2">
@@ -204,9 +208,9 @@ export function renderSecuritySection({
 
                     ${
                       isLegacy
-                        ? `<span class="px-3 py-1 rounded-full text-[10px] font-black uppercase bg-surface-container-lowest text-on-surface-variant border border-surface-container-highest">Legacy mode</span>`
+                        ? `<span class="px-3 py-1 rounded-full text-[10px] font-black uppercase bg-surface-container-lowest text-on-surface-variant border border-surface-container-highest">Sync required</span>`
                         : !passkeySupported
-                          ? `<span class="px-3 py-1 rounded-full text-[10px] font-black uppercase bg-surface-container-lowest text-on-surface-variant border border-surface-container-highest">HTTPS required</span>`
+                          ? `<span class="px-3 py-1 rounded-full text-[10px] font-black uppercase bg-surface-container-lowest text-on-surface-variant border border-surface-container-highest">Secure link required</span>`
                           : !hasEnrolledForCurrentRp
                             ? `<span class="px-3 py-1 rounded-full text-[10px] font-black uppercase bg-surface-container-lowest text-on-surface-variant border border-surface-container-highest">Not set up</span>`
                             : renderToggleButton({
@@ -230,14 +234,14 @@ export function renderSecuritySection({
                       ? `
                     <div class="bg-surface-container rounded-xl border border-surface-container-highest p-3 flex items-start gap-2.5">
                       ${renderIcon('info', { className: 'text-secondary text-base shrink-0 mt-0.5' })}
-                      <p class="text-[11px] text-on-surface-variant leading-relaxed">Cloud ledger mode is required for passkeys. This household is currently using legacy mode, so Parent PIN unlock is used on all devices.</p>
+                      <p class="text-[11px] text-on-surface-variant leading-relaxed">Fingerprint unlock requires a synced family account. This device is currently using local-only mode, so Parent PIN unlock is used instead.</p>
                     </div>
                   `
                       : !passkeySupported
                         ? `
                     <div class="bg-surface-container rounded-xl border border-surface-container-highest p-3 flex items-start gap-2.5">
                       ${renderIcon('lock', { className: 'text-secondary text-base shrink-0 mt-0.5' })}
-                      <p class="text-[11px] text-on-surface-variant leading-relaxed">Passkeys require a secure HTTPS connection. Open Little Hero Adventures over HTTPS to register or use fingerprint unlock.</p>
+                      <p class="text-[11px] text-on-surface-variant leading-relaxed">Fingerprint unlock requires a secure connection. Open Little Hero Adventures from a secure address to set up or use fingerprint unlock.</p>
                     </div>
                   `
                         : `
@@ -252,7 +256,9 @@ export function renderSecuritySection({
                                 message: enrolledPasskeysError,
                                 retryButtonId: 'retry-enrolled-passkeys-btn',
                                 retryLabel: enrolledPasskeysLoading ? 'Retrying...' : 'Retry',
-                                retryDisabled: enrolledPasskeysLoading
+                                retryDisabled: enrolledPasskeysLoading,
+                                retryFocusKey: 'retry-enrolled-passkeys-btn',
+                                retryFocusFallback: '#enrolled-passkeys-list'
                               })}${
                                 enrolledPasskeys.length > 0
                                   ? enrolledPasskeys.map((pk) => {
@@ -267,7 +273,7 @@ export function renderSecuritySection({
                                               <div class="text-[10px] text-on-surface-variant truncate">${escapeHtml(metaLine)}</div>
                                             </div>
                                           </div>
-                                          <button type="button" data-passkey-id="${escapeHtml(pk.id)}" class="remove-passkey-btn shrink-0 px-3 py-1 rounded-full border border-error/40 text-error hover:bg-error/10 text-[10px] font-black transition-colors active:scale-95">
+                                          <button type="button" data-passkey-id="${escapeHtml(pk.id)}" class="remove-passkey-btn touch-target-min shrink-0 px-3 py-1 rounded-full border border-error/40 text-error hover:bg-error/10 text-[10px] font-black transition-colors active:scale-95">
                                             Remove
                                           </button>
                                         </div>
@@ -291,7 +297,7 @@ export function renderSecuritySection({
                                             <div class="text-[10px] text-on-surface-variant truncate">${escapeHtml(metaLine)}</div>
                                           </div>
                                         </div>
-                                        <button type="button" data-passkey-id="${escapeHtml(pk.id)}" class="remove-passkey-btn shrink-0 px-3 py-1 rounded-full border border-error/40 text-error hover:bg-error/10 text-[10px] font-black transition-colors active:scale-95">
+                                        <button type="button" data-passkey-id="${escapeHtml(pk.id)}" class="remove-passkey-btn touch-target-min shrink-0 px-3 py-1 rounded-full border border-error/40 text-error hover:bg-error/10 text-[10px] font-black transition-colors active:scale-95">
                                           Remove
                                         </button>
                                       </div>
@@ -339,8 +345,8 @@ export function renderSecuritySection({
                     !passkeySupported
                       ? `<p id="pin-http-fallback-note" class="text-[10px] font-bold text-secondary bg-secondary/10 border border-secondary/30 rounded-xl px-2.5 py-1.5 leading-snug">${
                           settings.pinLockEnabled === false
-                            ? 'Plain HTTP device detected: PIN fallback stays active on this device because Fingerprint passkeys require HTTPS.'
-                            : 'Plain HTTP device detected: this device uses PIN fallback when Fingerprint passkeys are unavailable.'
+                            ? 'PIN unlock stays active on this device because fingerprint unlock requires a secure connection.'
+                            : 'This device uses your Parent PIN when fingerprint unlock is unavailable.'
                         }</p>`
                       : ''
                   }
@@ -379,7 +385,7 @@ export function renderSecuritySection({
                           <details class="text-[10px] text-on-surface-variant"><summary class="cursor-pointer">Details</summary><span class="break-all">ID: ${escapeHtml(m.uid || '')}</span></details>
                           <div data-revoke-error-for="${escapeHtml(m.uid || '')}" role="alert" class="text-[10px] font-bold text-error hidden"></div>
                         </div>
-                        <button data-revoke-member-uid="${escapeHtml(m.uid || '')}" data-revoke-member-device="${escapeHtml(m.deviceId || '')}" class="revoke-ledger-member-btn px-2.5 py-1 rounded-lg bg-error/15 text-error border border-error/30 text-[10px] font-black hover:bg-error/25 active:scale-95"><span>Revoke</span></button>
+                        <button data-revoke-member-uid="${escapeHtml(m.uid || '')}" data-revoke-member-device="${escapeHtml(m.deviceId || '')}" class="revoke-ledger-member-btn touch-target-min px-2.5 py-1 rounded-lg bg-error/15 text-error border border-error/30 text-[10px] font-black hover:bg-error/25 active:scale-95"><span>Revoke</span></button>
                       </div>
                     `).join('')}
                   </div>
@@ -387,6 +393,110 @@ export function renderSecuritySection({
               `;
             })()}
           </div>
+
+          <!-- Fridge Display mode (per-device kiosk board) -->
+          <div id="security-fridge-display-card" class="bg-surface-container rounded-3xl p-5 sm:p-6 border-2 border-surface-container-highest card-shadow flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div class="flex items-center gap-3 min-w-0">
+              <div class="w-11 h-11 rounded-2xl bg-surface-container-high text-cyan-300 border border-cyan-400/30 flex items-center justify-center shrink-0">
+                ${renderIcon('kitchen', { filled: true })}
+              </div>
+              <div class="min-w-0">
+                <h3 class="font-headline text-sm sm:text-base font-black text-inverse-surface">Fridge Display</h3>
+                <p class="text-xs text-on-surface-variant font-bold">Turn this device into the family Fridge Display board. Saved on this device only.</p>
+              </div>
+            </div>
+            <button id="parent-fridge-mode-btn" type="button" class="shrink-0 bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-300 border border-cyan-400/40 font-headline text-xs font-black px-4 py-2.5 min-h-[44px] rounded-2xl chunky-btn-sm flex items-center justify-center gap-1.5 active:scale-95">
+              ${renderIcon('kitchen', { className: 'text-base', filled: true })} Turn on Fridge Mode
+            </button>
+          </div>
+
+          <!-- Collapsed Troubleshooting & App Info disclosure -->
+          <details id="troubleshooting-app-info-section" class="group bg-surface-container rounded-3xl border-2 border-surface-container-highest card-shadow overflow-hidden">
+            <summary id="troubleshooting-app-info-summary" class="list-none [&::-webkit-details-marker]:hidden cursor-pointer px-5 sm:px-6 py-4 min-h-[44px] flex items-center justify-between gap-3 select-none hover:bg-surface-container-high/50 transition-colors">
+              <div class="flex items-center gap-3 min-w-0">
+                <div class="w-10 h-10 rounded-2xl bg-surface-container-high text-on-surface-variant border border-surface-container-highest flex items-center justify-center shrink-0">
+                  ${renderIcon('build', { className: 'text-lg' })}
+                </div>
+                <div class="min-w-0">
+                  <span class="font-headline text-sm sm:text-base font-black text-inverse-surface block">Troubleshooting &amp; App Info</span>
+                  <span class="text-[11px] text-on-surface-variant font-bold block">App version, refresh controls, stuck badge reset &amp; credits</span>
+                </div>
+              </div>
+              ${renderIcon('expand_more', { className: 'text-xl text-on-surface-variant shrink-0 transition-transform duration-200 group-open:rotate-180' })}
+            </summary>
+
+            <div class="px-5 sm:px-6 pb-5 pt-2 border-t border-surface-container-highest flex flex-col gap-4">
+              <!-- App version + clean reload -->
+              <div class="bg-surface-container-high rounded-2xl p-4 border border-surface-container-highest flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div class="flex items-center gap-3 min-w-0">
+                  <div class="w-10 h-10 rounded-2xl bg-surface-container text-primary flex items-center justify-center shrink-0">
+                    ${renderIcon('system_update')}
+                  </div>
+                  <div class="min-w-0">
+                    <h4 class="font-headline text-sm font-black text-inverse-surface">App version <span id="parent-app-version-label" class="text-primary">${escapeHtml(getBuildLabel())}</span></h4>
+                    <p class="text-[11px] text-on-surface-variant font-bold">Not seeing the newest quests or features? Refresh the app to load the latest update.</p>
+                  </div>
+                </div>
+                <button id="parent-reload-latest-btn" type="button" class="shrink-0 bg-primary text-on-primary font-headline text-xs font-black px-4 py-2.5 min-w-[44px] min-h-[44px] rounded-2xl chunky-btn-sm flex items-center justify-center gap-1.5 active:scale-95">
+                  ${renderIcon('refresh', { className: 'text-base' })} Reload latest
+                </button>
+              </div>
+
+              <!-- Reset stuck approval badges -->
+              <div class="bg-surface-container-high rounded-2xl p-4 border border-surface-container-highest flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div class="flex items-center gap-3 min-w-0">
+                  <div class="w-10 h-10 rounded-2xl bg-secondary/20 text-secondary border border-secondary/30 flex items-center justify-center shrink-0">
+                    ${renderIcon('cleaning_services', { filled: true })}
+                  </div>
+                  <div class="min-w-0">
+                    <h4 class="font-headline text-sm font-black text-inverse-surface">Reset stuck approval badges</h4>
+                    <p class="text-[11px] text-on-surface-variant font-bold">Clears stuck pending approval badges off habit and chore buttons across child accounts.</p>
+                  </div>
+                </div>
+                <button id="admin-settings-clear-pending-btn" type="button" class="shrink-0 bg-error text-on-error font-headline text-xs font-black px-4 py-2.5 min-h-[44px] rounded-xl chunky-btn-sm active:scale-95 whitespace-nowrap shadow-xs flex items-center justify-center gap-1.5 hover:brightness-110">
+                  ${renderIcon('mop', { className: 'text-base' })}
+                  <span>Reset stuck approval badges</span>
+                </button>
+              </div>
+
+              ${
+                showDeveloperPreview
+                  ? `
+              <!-- Development-only Preview disclosure for Simulate Battle -->
+              <details id="developer-preview-section" class="bg-surface-container-high rounded-2xl p-4 border border-surface-container-highest">
+                <summary class="cursor-pointer min-h-[44px] font-headline text-sm font-black text-inverse-surface select-none flex items-center gap-2">
+                  ${renderIcon('smart_toy', { className: 'text-fuchsia-300', filled: true })} Developer Preview
+                </summary>
+                <div class="mt-3 pt-3 border-t border-surface-container-highest flex flex-col gap-3">
+                  <div>
+                    <h4 class="font-headline text-sm font-black text-inverse-surface">Simulate Battle</h4>
+                    <p class="text-[11px] text-on-surface-variant font-bold">Watch a full boss battle auto-play, sound on — no toothbrush or camera needed.</p>
+                  </div>
+                  <button id="parent-simulate-battle-btn" type="button" class="self-start bg-fuchsia-500/20 hover:bg-fuchsia-500/30 text-fuchsia-300 border border-fuchsia-400/40 font-headline text-xs font-black px-4 py-2.5 min-h-[44px] rounded-2xl chunky-btn-sm flex items-center justify-center gap-1.5 active:scale-95">
+                    ${renderIcon('play_circle', { className: 'text-base', filled: true })} Simulate Battle
+                  </button>
+                </div>
+              </details>
+              `
+                  : ''
+              }
+
+              <!-- Credits for third-party art, models and sounds -->
+              <details id="credits-section" class="bg-surface-container-high rounded-2xl p-4 border border-surface-container-highest">
+                <summary class="cursor-pointer min-h-[44px] font-headline text-sm font-black text-inverse-surface select-none flex items-center gap-2">
+                  ${renderIcon('favorite', { className: 'text-primary' })} Credits
+                </summary>
+                <ul class="mt-3 text-[11px] text-on-surface-variant font-bold list-disc pl-5 flex flex-col gap-1">
+                  <li>Icons by game-icons.net (Lorc, Delapouite), CC BY 3.0</li>
+                  <li>Emoji art by OpenMoji, CC BY-SA 4.0</li>
+                  <li>3D viewer: Google model-viewer (Apache 2.0)</li>
+                  <li>3D models: Kenney (kenney.nl, CC0) and Quaternius (quaternius.com, CC0 and Quaternius Asset License)</li>
+                  <li>Studio, Sunny, Cozy and Forest lighting: Poly Haven HDRIs (polyhaven.com, CC0)</li>
+                  <li>3D models you pick in the Studio show their own credit line on the item</li>
+                </ul>
+              </details>
+            </div>
+          </details>
         </section>
   `;
 }
@@ -448,13 +558,15 @@ export function renderKidLearningControls(h, settings = store.getState()?.parent
                         <span data-domain-tier="reading" class="text-[10px] font-black px-2 py-0.5 rounded-full border ${tierPillClass(readingTier)}">Reading: ${tierLabel(readingTier)}</span>
                         <span data-domain-tier="general" class="text-[10px] font-black px-2 py-0.5 rounded-full border ${tierPillClass(generalTier)}">General: ${tierLabel(generalTier)}</span>
                       </div>
-                      <button
-                        type="button"
-                        data-kid-id="${escapeHtml(h?.id)}"
-                        class="kid-reset-adaptive-tiers-btn shrink-0 px-2.5 py-1.5 rounded-lg font-headline text-[10px] font-black bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 hover:border-cyan-400/50 transition-all active:scale-95 cursor-pointer"
-                      >
-                        Reset adaptive tiers
-                      </button>
+                      <div class="inline-flex flex-wrap items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          data-kid-id="${escapeHtml(h?.id)}"
+                          class="kid-reset-adaptive-tiers-btn shrink-0 min-h-[44px] px-2.5 py-1.5 rounded-lg font-headline text-[10px] font-black bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 hover:border-cyan-400/50 transition-all active:scale-95 cursor-pointer"
+                        >
+                          Reset adaptive tiers
+                        </button>
+                      </div>
                     </div>
                     ` : ''}
 
@@ -503,7 +615,7 @@ export function renderKidLearningControls(h, settings = store.getState()?.parent
                       <p class="text-[10px] text-on-surface-variant italic">
                         ${currentDiff === 'easy' ? '✨ Toddler voice narration.' : currentDiff === 'hard' ? '🧠 Advanced math &amp; logic.' : '📚 Phonics &amp; counting.'}
                       </p>
-                      <button type="button" data-kid-id="${escapeHtml(h?.id)}" data-reading-font="${h?.readingFont ? 'off' : 'on'}" class="kid-reading-font-btn ${h?.readingFont ? 'bg-primary text-on-primary border-primary-container' : 'bg-surface-container-high hover:bg-surface-bright text-primary border-surface-container-highest'} font-headline text-[10px] font-black px-2.5 py-1 rounded-lg border flex items-center gap-1 active:scale-95" title="Easy-reading font (Atkinson Hyperlegible)" aria-pressed="${h?.readingFont ? 'true' : 'false'}">
+                      <button type="button" data-kid-id="${escapeHtml(h?.id)}" data-reading-font="${h?.readingFont ? 'off' : 'on'}" class="kid-reading-font-btn touch-target-min ${h?.readingFont ? 'bg-primary text-on-primary border-primary-container' : 'bg-surface-container-high hover:bg-surface-bright text-primary border-surface-container-highest'} font-headline text-[10px] font-black px-2.5 py-1 rounded-lg border flex items-center gap-1 active:scale-95" title="Easy-reading font (Atkinson Hyperlegible)" aria-pressed="${h?.readingFont ? 'true' : 'false'}">
                         ${renderIcon('format_size', { className: 'text-xs' })} ${h?.readingFont ? 'Easy Font On' : 'Easy Font'}
                       </button>
                     </div>
@@ -994,126 +1106,6 @@ export function renderBedtimeNarratorSection() {
               }).join('')}
             </div>
           </div>
-  `;
-}
-
-/**
- * Header "App & Device" utility drawer containing maintenance, kiosk mode,
- * clean reload, collapsed Developer Preview (Simulate Battle), and Credits.
- */
-export function renderAppDeviceDrawer({ isOpen = false } = {}) {
-  if (!isOpen) return '';
-  return `
-    <div id="app-device-drawer-backdrop" class="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-xs flex justify-end animate-fade-in">
-      <div id="app-device-drawer" role="dialog" aria-modal="true" aria-labelledby="app-device-drawer-title" class="w-full max-w-lg h-full bg-surface border-l-2 border-surface-container-highest shadow-2xl flex flex-col overflow-hidden">
-        <div class="px-5 py-4 border-b border-surface-container-highest flex items-center justify-between gap-3 bg-surface-container">
-          <div class="flex items-center gap-2.5 min-w-0">
-            <div class="w-9 h-9 rounded-xl bg-surface-container-high text-secondary border border-surface-container-highest flex items-center justify-center shrink-0">
-              ${renderIcon('settings', { className: 'text-lg' })}
-            </div>
-            <div class="min-w-0">
-              <h2 id="app-device-drawer-title" class="font-headline text-base font-black text-inverse-surface truncate">App &amp; Device</h2>
-              <p class="text-[11px] text-on-surface-variant font-bold truncate">Display mode, reload diagnostics, resets &amp; credits</p>
-            </div>
-          </div>
-          ${renderIconButton({
-            id: 'close-app-device-drawer-btn',
-            icon: 'close',
-            label: 'Close App & Device drawer',
-            className: 'w-10 h-10 rounded-full bg-surface-container-high hover:bg-surface-bright text-on-surface-variant border border-surface-container-highest flex items-center justify-center active:scale-95 transition-colors'
-          })}
-        </div>
-
-        <div class="flex-1 overflow-y-auto p-5 flex flex-col gap-4">
-          <!-- Fridge Display mode (per-device kiosk board) -->
-          <div class="bg-surface-container rounded-3xl p-4 sm:p-5 border-2 border-surface-container-highest card-shadow flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div class="flex items-center gap-3 min-w-0">
-              <div class="w-10 h-10 rounded-2xl bg-surface-container-high text-cyan-300 flex items-center justify-center shrink-0">
-                ${renderIcon('kitchen', { filled: true })}
-              </div>
-              <div class="min-w-0">
-                <h3 class="font-headline text-sm font-black text-inverse-surface">Fridge Display</h3>
-                <p class="text-[11px] text-on-surface-variant font-bold">Turn this device into the family Fridge Display board. Saved on this device only.</p>
-              </div>
-            </div>
-            <button id="parent-fridge-mode-btn" type="button" class="shrink-0 bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-300 border border-cyan-400/40 font-headline text-xs font-black px-4 py-2.5 min-h-[44px] rounded-2xl chunky-btn-sm flex items-center justify-center gap-1.5 active:scale-95">
-              ${renderIcon('kitchen', { className: 'text-base', filled: true })} Turn on Fridge Mode
-            </button>
-          </div>
-
-          <!-- App build + clean reload diagnostics -->
-          <div class="bg-surface-container rounded-3xl p-4 sm:p-5 border-2 border-surface-container-highest card-shadow flex items-center justify-between gap-3">
-            <div class="flex items-center gap-3 min-w-0">
-              <div class="w-10 h-10 rounded-2xl bg-surface-container-high text-primary flex items-center justify-center shrink-0">
-                ${renderIcon('system_update')}
-              </div>
-              <div class="min-w-0">
-                <h3 class="font-headline text-sm font-black text-inverse-surface">App build <span class="text-primary">${escapeHtml(getBuildLabel())}</span></h3>
-                <p class="text-[11px] text-on-surface-variant font-bold">Not seeing the newest quests or features? Reload with a clean cache.</p>
-              </div>
-            </div>
-            <button id="parent-reload-latest-btn" type="button" class="shrink-0 bg-primary text-on-primary font-headline text-xs font-black px-4 py-2.5 min-w-[44px] min-h-[44px] rounded-2xl chunky-btn-sm flex items-center gap-1.5 active:scale-95">
-              ${renderIcon('refresh', { className: 'text-base' })} Reload latest
-            </button>
-          </div>
-
-          <!-- Task & Button Diagnostics & Clearing Stuck Approvals -->
-          <div class="bg-surface-container rounded-3xl p-5 border-2 border-secondary-container card-shadow flex flex-col gap-3.5">
-            <div class="flex items-center gap-3">
-              <div class="w-10 h-10 rounded-2xl bg-secondary text-on-secondary flex items-center justify-center text-xl shadow-sm shrink-0">
-                ${renderIcon('cleaning_services', { filled: true })}
-              </div>
-              <div>
-                <h3 class="font-headline text-sm font-black text-inverse-surface">Task &amp; Habit Button Reset Controls</h3>
-                <p class="text-[11px] text-on-surface-variant font-bold">Clear all pending parent approval notifications off buttons if they ever get stuck showing.</p>
-              </div>
-            </div>
-
-            <div class="bg-surface-container-high rounded-2xl p-3.5 border border-surface-container-highest flex flex-col gap-3">
-              <div>
-                <h4 class="font-headline text-xs font-black text-inverse-surface">Clear Stuck Pending Approvals</h4>
-                <p class="text-[11px] text-on-surface-variant font-medium">Instantly clears all pending approval badges off buttons and returns all habits and chores to ready status across all child accounts.</p>
-              </div>
-              <button id="admin-settings-clear-pending-btn" type="button" class="self-start bg-error text-on-error font-headline text-xs font-black px-4 py-2.5 min-h-[44px] rounded-xl chunky-btn-sm active:scale-95 whitespace-nowrap shadow-xs flex items-center gap-1.5 hover:brightness-110">
-                ${renderIcon('mop', { className: 'text-base' })}
-                <span>Clear All Pending Approvals</span>
-              </button>
-            </div>
-          </div>
-
-          <!-- Collapsed Developer Preview disclosure for Simulate Battle -->
-          <details id="developer-preview-section" class="bg-surface-container rounded-3xl p-4 sm:p-5 border-2 border-surface-container-highest card-shadow">
-            <summary class="cursor-pointer font-headline text-sm font-black text-inverse-surface select-none flex items-center gap-2">
-              ${renderIcon('smart_toy', { className: 'text-fuchsia-300', filled: true })} Developer Preview
-            </summary>
-            <div class="mt-3 pt-3 border-t border-surface-container-highest flex flex-col gap-3">
-              <div>
-                <h3 class="font-headline text-sm font-black text-inverse-surface">Simulate Battle</h3>
-                <p class="text-[11px] text-on-surface-variant font-bold">Watch a full boss battle auto-play, sound on -- no toothbrush or camera needed. A quick way to preview in-progress changes.</p>
-              </div>
-              <button id="parent-simulate-battle-btn" type="button" class="self-start bg-fuchsia-500/20 hover:bg-fuchsia-500/30 text-fuchsia-300 border border-fuchsia-400/40 font-headline text-xs font-black px-4 py-2.5 min-h-[44px] rounded-2xl chunky-btn-sm flex items-center justify-center gap-1.5 active:scale-95">
-                ${renderIcon('play_circle', { className: 'text-base', filled: true })} Simulate Battle
-              </button>
-            </div>
-          </details>
-
-          <!-- Credits for third-party art, models and sounds used in the Studio and Shop -->
-          <details id="credits-section" class="bg-surface-container rounded-3xl p-4 sm:p-5 border-2 border-surface-container-highest card-shadow">
-            <summary class="cursor-pointer font-headline text-sm font-black text-inverse-surface select-none flex items-center gap-2">
-              ${renderIcon('favorite', { className: 'text-primary' })} Credits
-            </summary>
-            <ul class="mt-3 text-[11px] text-on-surface-variant font-bold list-disc pl-5 flex flex-col gap-1">
-              <li>Icons by game-icons.net (Lorc, Delapouite), CC BY 3.0</li>
-              <li>Emoji art by OpenMoji, CC BY-SA 4.0</li>
-              <li>3D viewer: Google model-viewer (Apache 2.0)</li>
-              <li>3D models: Kenney (kenney.nl, CC0) and Quaternius (quaternius.com, CC0 and Quaternius Asset License)</li>
-              <li>Studio, Sunny, Cozy and Forest lighting: Poly Haven HDRIs (polyhaven.com, CC0)</li>
-              <li>3D models you pick in the Studio show their own credit line on the item</li>
-            </ul>
-          </details>
-        </div>
-      </div>
-    </div>
   `;
 }
 

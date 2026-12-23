@@ -15,7 +15,7 @@ import {
 } from '../src/services/adaptiveMasteryEngine.js';
 import { renderWorldAdventureMapView, attachWorldAdventureMapListeners } from '../src/views/WorldAdventureMapView.js';
 import { orderedSims, renderMathLabView } from '../src/views/MathLabView.js';
-import { renderLetterSoundsView } from '../src/views/LetterSoundsView.js';
+import { renderLetterSoundsView, attachLetterSoundsListeners } from '../src/views/LetterSoundsView.js';
 import { renderStoryLibraryView, __resetStoryLibraryStateForTests } from '../src/views/StoryLibraryView.js';
 import { renderDashboardView, attachDashboardListeners } from '../src/views/DashboardView.js';
 import { escapeHtml } from '../src/utils/escapeHtml.js';
@@ -188,13 +188,17 @@ console.log('\n--- 3. Math Lab ranks by due/lowest mastery & renders Recommended
   const sims = orderedSims(store.state.selectedHero);
   assert(sims[0].id === 'make-a-ten', `Due/lowest-mastery sim (make-a-ten) ranked first (got ${sims[0].id})`);
   assert(sims[0]._recommended === true, 'Top ranked sim is flagged _recommended');
+  assert(Boolean(sims[0]._focusDescription) && !/\bK\.OA\./.test(sims[0]._focusDescription), 'Ranked sim carries plain-language _focusDescription');
 
   const mathHtml = renderMathLabView();
   assert(mathHtml.includes('data-math-lab-recommended="true"'), 'MathLabView marks top sim with data-math-lab-recommended');
   assert(mathHtml.includes('Recommended'), 'MathLabView renders visible Recommended badge');
+  assert(mathHtml.includes('Practice Again'), 'MathLabView renders kid-friendly Practice Again badge for due sims');
+  assert(!mathHtml.includes('MATH TIER') && !mathHtml.includes('Due Review'), 'MathLabView omits MATH TIER and Due Review jargon');
+  assert(!/\b(K\.CC|K\.OA|2\.OA|2\.NBT)\./.test(mathHtml), 'MathLabView omits raw Common Core codes');
 }
 
-console.log('\n--- 4. Letter Sounds reads phonics mastery, shows focus banner & prioritizes unpracticed letters ---');
+console.log('\n--- 4. Letter Sounds reads phonics mastery, shows kid-friendly banner, Home button & locks A-Z order ---');
 {
   store.state.heroes[0].practicedLetters = ['A', 'B'];
   store.state.selectedHero.practicedLetters = ['A', 'B'];
@@ -202,11 +206,21 @@ console.log('\n--- 4. Letter Sounds reads phonics mastery, shows focus banner & 
 
   const letterHtml = renderLetterSoundsView();
   assert(letterHtml.includes('data-phonics-focus-banner'), 'LetterSoundsView renders phonics focus banner for due skills');
-  assert(letterHtml.includes('RF.K.1.d'), 'Phonics focus banner references RF.K.1.d');
-  assert(letterHtml.includes('Targeted Phonics Quiz'), 'Phonics focus banner links directly to phonics quiz');
+  assert(letterHtml.includes('Ready for a Sound Quiz?'), 'Phonics focus banner uses kid-friendly heading');
+  assert(letterHtml.includes('Play Sound Quiz'), 'Phonics focus banner links directly to sound quiz with kid-friendly CTA');
+  assert(!letterHtml.includes('RF.K.1.d') && !letterHtml.includes('RF.K.3.a') && !letterHtml.includes('READING TIER'), 'LetterSoundsView hides raw Common Core codes and READING TIER badge');
+  assert(letterHtml.includes('id="letter-sounds-back-btn"') && letterHtml.includes('← Home'), 'LetterSoundsView displays ← Home back button');
 
-  const firstCardMatch = letterHtml.match(/data-letter="([A-Z])"/);
-  assert(firstCardMatch && firstCardMatch[1] === 'C', `Unpracticed letter C is surfaced before practiced A/B (first card: ${firstCardMatch?.[1]})`);
+  const letterOrder = Array.from(letterHtml.matchAll(/data-letter="([A-Z])"/g), (m) => m[1]).join('');
+  assert(letterOrder === 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', `All 26 letter cards remain locked in fixed A-Z order (got ${letterOrder})`);
+  assert(letterHtml.includes('data-letter-practiced="A"') && letterHtml.includes('data-letter-practiced="B"'), 'Practiced letters A and B display green checkmarks in place');
+
+  // Verify ← Home button navigates back to dashboard
+  store.state.activeView = 'letters';
+  document.body.setMockHtml(letterHtml);
+  attachLetterSoundsListeners();
+  document.getElementById('letter-sounds-back-btn')?.click();
+  assert(store.state.activeView === 'dashboard', 'Clicking ← Home navigates back to dashboard');
 }
 
 console.log('\n--- 5. Story Library derives default reading level from persisted reading tier ---');
@@ -227,11 +241,13 @@ console.log('\n--- 6. Adaptive recommendation engine stays active while Dashboar
   assert(!dashHtml.includes('id="dash-next-quest-play-btn"'), 'DashboardView omits duplicate #dash-next-quest-play-btn');
 }
 
-console.log('\n--- 7. World Adventure Map displays persisted tier badge & Matched Practice Labs row ---');
+console.log('\n--- 7. World Adventure Map keeps persisted tiers under the hood while showing kid-friendly hub & Matched Practice Labs ---');
 {
   store.recordDomainTierShift('kid_tier_test', 'math', 'medium');
+  assert(store.getEffectiveDifficulty('kid_tier_test', 'math') === 'medium', 'Persisted math tier remains medium under the hood');
   const mapHtml = renderWorldAdventureMapView();
-  assert(mapHtml.includes('data-domain-tier-badge'), 'WorldAdventureMapView displays domain tier badge');
+  assert(!mapHtml.includes('data-domain-tier-badge') && !mapHtml.includes('MATH TIER'), 'WorldAdventureMapView hides educator tier badges from kids');
+  assert(!mapHtml.includes('AUTO-ADAPTIVE') && !mapHtml.includes('MANUAL LEVEL'), 'WorldAdventureMapView hides adaptive-mode pills from kids');
   assert(mapHtml.includes('data-purpose="matched-practice-labs"'), 'WorldAdventureMapView displays Matched Practice Labs & Reading row');
   assert(mapHtml.includes('data-open-view="math_lab"'), 'Matched Practice Labs row links to Math Lab');
   assert(mapHtml.includes('data-open-view="letter_sounds"'), 'Matched Practice Labs row links to Letter Sounds');

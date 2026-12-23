@@ -349,6 +349,47 @@ service cloud.firestore {
       ];
     }
 
+    function allowedProfileStampKeys() {
+      return [
+        'screenTimeMinutes', 'activePetId',
+        'screenTimeUsedToday', 'screenTimeUsageDate', 'dailyMaxScreenTime', 'bedtimeCurfew',
+        'screenTimeRate', 'isScreenTimePaused', 'screenTimeLockMessage',
+        'companionTurnsToday', 'companionTurnsDate',
+        'gameDifficulty', 'readingLevel', 'storyAgeBand', 'storyAgeBandOverride',
+        'interests', 'focusHabits'
+      ];
+    }
+
+    function isValidProfileStampVal(stamps, key) {
+      return !(key in stamps)
+        || (stamps[key] is number && stamps[key] >= 0 && stamps[key] <= 10000000000000);
+    }
+
+    function isValidProfileFieldStamps(data) {
+      return !('profileFieldStamps' in data) || (
+        data.profileFieldStamps is map
+        && data.profileFieldStamps.size() <= 20
+        && data.profileFieldStamps.keys().hasOnly(allowedProfileStampKeys())
+        && isValidProfileStampVal(data.profileFieldStamps, 'screenTimeMinutes')
+        && isValidProfileStampVal(data.profileFieldStamps, 'activePetId')
+        && isValidProfileStampVal(data.profileFieldStamps, 'screenTimeUsedToday')
+        && isValidProfileStampVal(data.profileFieldStamps, 'screenTimeUsageDate')
+        && isValidProfileStampVal(data.profileFieldStamps, 'dailyMaxScreenTime')
+        && isValidProfileStampVal(data.profileFieldStamps, 'bedtimeCurfew')
+        && isValidProfileStampVal(data.profileFieldStamps, 'screenTimeRate')
+        && isValidProfileStampVal(data.profileFieldStamps, 'isScreenTimePaused')
+        && isValidProfileStampVal(data.profileFieldStamps, 'screenTimeLockMessage')
+        && isValidProfileStampVal(data.profileFieldStamps, 'companionTurnsToday')
+        && isValidProfileStampVal(data.profileFieldStamps, 'companionTurnsDate')
+        && isValidProfileStampVal(data.profileFieldStamps, 'gameDifficulty')
+        && isValidProfileStampVal(data.profileFieldStamps, 'readingLevel')
+        && isValidProfileStampVal(data.profileFieldStamps, 'storyAgeBand')
+        && isValidProfileStampVal(data.profileFieldStamps, 'storyAgeBandOverride')
+        && isValidProfileStampVal(data.profileFieldStamps, 'interests')
+        && isValidProfileStampVal(data.profileFieldStamps, 'focusHabits')
+      );
+    }
+
     function stateSnapshotLedgerFieldsChanged() {
       let reqSnap = request.resource.data.get('stateSnapshot', null);
       let resSnap = resource.data.get('stateSnapshot', null);
@@ -434,6 +475,7 @@ service cloud.firestore {
         allow update: if isHouseholdMember(householdCode)
           && request.resource.data.id == heroId
           && !request.resource.data.keys().hasAny(ledgerHeroFields())
+          && isValidProfileFieldStamps(request.resource.data)
           && request.resource.data.size() < 200;
         allow create, delete: if false;
       }
@@ -525,28 +567,18 @@ service cloud.firestore {
 
       // email_* docs say which household an email was invited to, and sign-in follows them:
       // only the ledger Function writes them, so nobody can point another parent's email elsewhere.
-      allow create: if isAuthenticated()
+      // Client writes are strictly bound to the caller's own UID key (isOwner(linkId)).
+      allow create: if isOwner(linkId)
         && !linkId.matches('^email_.*')
-        && isValidUserHouseholdPayload()
-        && (
-          isOwner(linkId) ||
-          (request.auth.token.email_verified == true && request.auth.token.email != null && request.resource.data.email == request.auth.token.email)
-        );
+        && isValidUserHouseholdPayload();
 
-      allow update: if isAuthenticated()
+      allow update: if isOwner(linkId)
         && !linkId.matches('^email_.*')
         && isValidUserHouseholdPayload()
-        && (
-          isOwner(linkId) ||
-          (resource != null && resource.data.userId == request.auth.uid) ||
-          (request.auth.token.email_verified == true && request.auth.token.email != null && resource != null && resource.data.email == request.auth.token.email)
-        )
         && request.resource.data.userId == resource.data.userId; // Immutable UID
 
-      allow delete: if isAuthenticated() && (
-        isOwner(linkId) ||
-        (resource != null && resource.data.userId == request.auth.uid)
-      );
+      allow delete: if isOwner(linkId)
+        && !linkId.matches('^email_.*');
 
       match /{allChildren=**} {
         allow read, write: if false;

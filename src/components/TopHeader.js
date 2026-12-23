@@ -6,9 +6,19 @@ import { walletFacade as walletService } from '../services/ledgerFacade.js';
 import { CURRENCIES } from '../../shared/ledger/currencies.js';
 import { isGuestPreviewSession } from './previewableViews.js';
 import { renderDockedCompanion } from './liveRexShell.js';
-import { osPrefersReducedMotion, prefersReducedMotion, getCalmMotionPreference, toggleCalmMotion } from '../utils/reducedMotion.js';
+import {
+  getHeaderUtilityToggleState,
+  renderHeaderUtilityToggles,
+  attachHeaderUtilityToggleListeners
+} from './headerUtilityControls.js';
 import { renderIcon } from '../utils/icon.js';
-import { renderToggleButton, renderDecorativeIcon } from '../utils/ariaControls.js';
+import { renderDecorativeIcon } from '../utils/ariaControls.js';
+import {
+  renderAsyncControlAttrs,
+  isControlBusy,
+  ASYNC_CONTROL_BUSY_CLASSES
+} from '../utils/asyncControlA11y.js';
+import { announceStatus } from '../utils/liveAnnouncer.js';
 import { getActiveNavTarget } from '../routing/routeManifest.js';
 
 let syncStatusPopoverOpen = false;
@@ -18,13 +28,33 @@ let outsideClickHandler = null;
 let popoverKeydownHandler = null;
 let shouldFocusSyncPopoverOnRender = false;
 let shouldRestoreSyncPillFocusOnRender = false;
+let parentGateOpening = false;
+let parentGateOpeningTimer = null;
 
-/** Short build id for the header badge, e.g. 'v1.0.0-6f8c88f' -> '6f8c88f'. */
+function clearParentGateOpening() {
+  parentGateOpening = false;
+  if (parentGateOpeningTimer !== null) {
+    clearTimeout(parentGateOpeningTimer);
+    parentGateOpeningTimer = null;
+  }
+  if (typeof document !== 'undefined') {
+    const btn = document.getElementById('header-lock-btn');
+    if (btn) {
+      btn.disabled = false;
+      btn.removeAttribute?.('aria-busy');
+      btn.classList?.remove?.('opacity-75', 'cursor-wait');
+    }
+  }
+}
+
+/** Plain-language app version label for parent info panels, e.g. 'v1.0.0-6f8c88f' -> 'Version 1.0.0'. */
 export function getBuildLabel(raw = (typeof window !== 'undefined' ? window.__LITTLE_HEROES_VERSION__ : '')) {
-  const text = String(raw || '');
-  const sha = text.match(/-([0-9a-f]{6,12})$/i);
-  const label = sha ? sha[1] : text.replace(/[^\w.-]/g, '').slice(-10);
-  return label || 'build';
+  const text = String(raw || '').trim();
+  const semver = text.match(/v?(\d+\.\d+(?:\.\d+)?)/i);
+  if (semver) {
+    return `Version ${semver[1]}`;
+  }
+  return 'Current version';
 }
 
 /**
@@ -177,15 +207,7 @@ export function renderNarrowCompanionStrip(state, isFirstQuest, { narrow = isNar
 }
 
 function getHeaderUtilityState() {
-  const isMuted = Sound.isMuted();
-  // Calm Motion is a per-device setting (src/utils/reducedMotion.js): OS default, toggle overrides.
-  const isCalmMotion = prefersReducedMotion();
-  const calmMotionFollowsOs = getCalmMotionPreference() === 'system' && osPrefersReducedMotion();
-  const motionTitle = calmMotionFollowsOs
-    ? 'Calm Motion is on (from this device\'s reduce-motion setting). Tap to turn animations back on'
-    : isCalmMotion
-      ? 'Calm Motion is on for this device. Tap to turn animations back on'
-      : 'Calm Motion: tap to pause moving decorations on this device';
+  const utilityToggleState = getHeaderUtilityToggleState();
   const shellStatus = getShellSyncStatus();
 
   if (!shellStatus && syncStatusPopoverOpen) {
@@ -193,7 +215,7 @@ function getHeaderUtilityState() {
     syncRetryNotice = '';
   }
 
-  return { isMuted, isCalmMotion, motionTitle, shellStatus };
+  return { ...utilityToggleState, shellStatus };
 }
 
 function renderSyncStatusControls(shellStatus, { pillMinHeightClass = 'min-h-[36px]' } = {}) {
@@ -255,8 +277,12 @@ function renderSyncStatusControls(shellStatus, { pillMinHeightClass = 'min-h-[36
             <button
               type="button"
               id="shell-sync-retry-btn"
-              ${syncRetryInFlight ? 'disabled' : ''}
-              class="flex-1 bg-amber-400 hover:bg-amber-300 text-slate-950 font-headline font-black text-xs py-2 px-3 rounded-xl transition-colors flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60"
+              ${renderAsyncControlAttrs({
+                busy: syncRetryInFlight,
+                focusKey: 'shell-sync-retry-btn',
+                focusFallback: '#header-sync-status-pill, main'
+              })}
+              class="flex-1 bg-amber-400 hover:bg-amber-300 text-slate-950 font-headline font-black text-xs py-2 px-3 rounded-xl transition-colors flex items-center justify-center gap-1.5 cursor-pointer ${ASYNC_CONTROL_BUSY_CLASSES}"
             >
               ${renderIcon('refresh', { className: `text-sm ${syncRetryInFlight ? 'animate-spin' : ''}` })}
               <span>${syncRetryInFlight ? 'Retrying…' : 'Retry Sync'}</span>
@@ -285,7 +311,8 @@ export function renderParentTopHeader() {
   const titleText = isStudioActive ? 'Reward Studio' : 'Parent Admin Portal';
   const badgeIcon = isStudioActive ? 'auto_awesome' : 'shield_person';
 
-  const { isMuted, isCalmMotion, motionTitle, shellStatus } = getHeaderUtilityState();
+  const utilityState = getHeaderUtilityState();
+  const { shellStatus } = utilityState;
   const { statusPillHtml, statusPopoverHtml } = renderSyncStatusControls(shellStatus, {
     pillMinHeightClass: 'min-h-[44px]'
   });
@@ -336,23 +363,7 @@ export function renderParentTopHeader() {
         <!-- Right: Sync Status, Calm Motion, Sound, and Lock & Exit to Kids -->
         <div class="flex items-center gap-2 flex-wrap shrink-0">
           ${statusPillHtml}
-          ${renderToggleButton({
-            id: 'header-motion-btn',
-            pressed: isCalmMotion,
-            title: motionTitle,
-            ariaLabel: 'Calm Motion',
-            className: `bg-surface-container text-on-surface-variant rounded-full w-11 h-11 min-w-[44px] min-h-[44px] border ${isCalmMotion ? 'border-primary/60' : 'border-surface-container-highest'} hover:bg-surface-bright active:scale-95 flex items-center justify-center transition-all shrink-0 cursor-pointer`,
-            content: renderIcon(isCalmMotion ? 'motion_photos_off' : 'animation', { className: `text-lg ${isCalmMotion ? 'text-primary' : 'text-tertiary'}`, filled: true })
-          })}
-          ${renderToggleButton({
-            id: 'header-sound-btn',
-            role: 'switch',
-            checked: !isMuted,
-            title: 'Toggle Sound FX',
-            ariaLabel: 'Toggle Sound',
-            className: 'bg-surface-container text-on-surface-variant rounded-full w-11 h-11 min-w-[44px] min-h-[44px] border border-surface-container-highest hover:bg-surface-bright active:scale-95 flex items-center justify-center transition-all shrink-0 cursor-pointer',
-            content: renderIcon(isMuted ? 'volume_off' : 'volume_up', { className: `text-lg ${isMuted ? 'text-error' : 'text-primary'}`, filled: true })
-          })}
+          ${renderHeaderUtilityToggles({ variant: 'parent', state: utilityState })}
           <button
             id="parent-mode-lock-exit-btn"
             type="button"
@@ -373,7 +384,8 @@ export function renderTopHeader({ viewportWidth } = {}) {
   const narrow = isNarrowCompanionViewport(viewportWidth);
   const state = store.getState();
   const hero = state.selectedHero;
-  const { isMuted, isCalmMotion, motionTitle, shellStatus } = getHeaderUtilityState();
+  const utilityState = getHeaderUtilityState();
+  const { shellStatus } = utilityState;
   const avatarUrl = safeImageUrl(hero.avatar, KID_AVATARS[0].url);
   const isFirstQuest = typeof store.isOnboardingFirstQuest === 'function' ? store.isOnboardingFirstQuest() : false;
   const pointsDisplay = getGoldPointsDisplay(hero);
@@ -463,37 +475,19 @@ export function renderTopHeader({ viewportWidth } = {}) {
           </div>
         </div>
 
-        <!-- Calm Motion toggle (per device). Static name + aria-pressed carries the state. -->
-        ${renderToggleButton({
-          id: 'header-motion-btn',
-          pressed: isCalmMotion,
-          title: motionTitle,
-          ariaLabel: 'Calm Motion',
-          className: `bg-surface-container text-on-surface-variant rounded-xl w-10 h-10 sm:w-11 sm:h-11 min-w-[40px] sm:min-w-[44px] min-h-[40px] sm:min-h-[44px] chunky-btn-sm ${isCalmMotion ? 'border-primary/60' : 'border-surface-container-low'} hover:bg-surface-bright active:scale-95 flex items-center justify-center transition-all shrink-0`,
-          content: renderIcon(isCalmMotion ? 'motion_photos_off' : 'animation', { className: `text-base sm:text-lg md:text-xl ${isCalmMotion ? 'text-primary' : 'text-tertiary'}`, filled: true })
-        })}
-
-        <!-- Sound Toggle Button -->
-        ${renderToggleButton({
-          id: 'header-sound-btn',
-          role: 'switch',
-          checked: !isMuted,
-          title: 'Toggle Sound FX',
-          ariaLabel: 'Toggle Sound',
-          className: 'bg-surface-container text-on-surface-variant rounded-xl w-11 h-11 min-w-[44px] min-h-[44px] chunky-btn-sm border-surface-container-low hover:bg-surface-bright active:scale-95 flex items-center justify-center transition-all shrink-0',
-          content: `
-          ${renderIcon(isMuted ? 'volume_off' : 'volume_up', { className: `text-[18px] sm:text-[20px] ${isMuted ? 'text-error' : 'text-primary'}`, filled: true })}
-        `
-        })}
+        <!-- Calm Motion (per device) & Sound Toggle Buttons -->
+        ${renderHeaderUtilityToggles({ variant: 'kid', state: utilityState })}
 
         <!-- Parent Gate Lock Button: icon-only gear. Its keyboard focus ring (3px outline) comes from
              the shared .chunky-btn-sm:focus-visible rule in src/styles/index.css. -->
-        <button id="header-lock-btn" type="button" title="Parents" aria-label="Parents"${isParentPortalActive ? ' aria-current="page"' : ''} class="rounded-xl w-11 h-11 min-w-[44px] min-h-[44px] chunky-btn-sm border active:scale-95 flex items-center justify-center transition-all shrink-0 ${
+        <button id="header-lock-btn" type="button" title="Parents" aria-label="Parents"${isParentPortalActive ? ' aria-current="page"' : ''}${parentGateOpening ? ' disabled aria-busy="true"' : ''} class="rounded-xl w-11 h-11 min-w-[44px] min-h-[44px] chunky-btn-sm border active:scale-95 flex items-center justify-center transition-all shrink-0 ${
+          parentGateOpening ? 'opacity-75 cursor-wait ' : ''
+        }${
           isParentPortalActive
             ? 'bg-secondary/20 text-secondary border-secondary ring-2 ring-secondary/80 ring-offset-1 ring-offset-surface'
             : 'bg-surface-container-highest text-secondary hover:text-inverse-surface border-secondary/40 hover:bg-surface-bright'
         }">
-          ${renderIcon('settings', { className: 'text-xl sm:text-2xl', filled: true })}
+          ${renderIcon('settings', { className: `text-xl sm:text-2xl${parentGateOpening ? ' motion-safe:animate-spin' : ''}`, filled: true })}
         </button>
       </div>
     </header>
@@ -523,10 +517,11 @@ function attachSharedHeaderUtilityListeners() {
   const retrySyncBtn = document.getElementById('shell-sync-retry-btn');
   if (retrySyncBtn) {
     retrySyncBtn.addEventListener('click', async () => {
-      if (syncRetryInFlight) return;
+      if (isControlBusy(retrySyncBtn) || syncRetryInFlight) return;
       Sound.click();
       syncRetryInFlight = true;
       syncRetryNotice = '';
+      announceStatus('Retrying cloud sync...', { politeness: 'polite' });
       store.notify(['header', 'sync']);
       try {
         let syncSvc = store.syncService;
@@ -541,13 +536,18 @@ function attachSharedHeaderUtilityListeners() {
         if (!remainingStatus) {
           syncStatusPopoverOpen = false;
           syncRetryNotice = '';
+          shouldRestoreSyncPillFocusOnRender = true;
+          announceStatus('Cloud sync recovered.', { politeness: 'polite' });
         } else if (remainingStatus.kind === 'offline') {
           syncRetryNotice = 'Still offline. Your progress stays safe on this device.';
+          announceStatus(syncRetryNotice, { politeness: 'assertive' });
         } else {
           syncRetryNotice = 'Still waiting for cloud sync. Your progress is saved on this device.';
+          announceStatus(syncRetryNotice, { politeness: 'assertive' });
         }
       } catch {
         syncRetryNotice = 'Still waiting for cloud sync. Your progress is saved on this device.';
+        announceStatus(syncRetryNotice, { politeness: 'assertive' });
       } finally {
         syncRetryInFlight = false;
         store.notify(['header', 'sync']);
@@ -586,26 +586,7 @@ function attachSharedHeaderUtilityListeners() {
     document.getElementById('header-sync-status-pill')?.focus?.();
   }
 
-  const motionBtn = document.getElementById('header-motion-btn');
-  if (motionBtn) {
-    motionBtn.addEventListener('click', () => {
-      toggleCalmMotion();
-      Sound.click();
-      store.notify(['header', 'reducedMotion']);
-      // The header re-renders on the next frame; keep keyboard focus on the (new) toggle.
-      if (typeof requestAnimationFrame === 'function') {
-        requestAnimationFrame(() => document.getElementById('header-motion-btn')?.focus?.());
-      }
-    });
-  }
-  const soundBtn = document.getElementById('header-sound-btn');
-  if (soundBtn) {
-    soundBtn.addEventListener('click', () => {
-      Sound.toggleMute();
-      Sound.click();
-      store.saveState();
-    });
-  }
+  attachHeaderUtilityToggleListeners();
 }
 
 export function attachParentTopHeaderListeners() {
@@ -686,10 +667,22 @@ export function attachTopHeaderListeners() {
   const lockBtn = document.getElementById('header-lock-btn');
   if (lockBtn) {
     lockBtn.addEventListener('click', () => {
+      if (parentGateOpening) return;
       Sound.click();
       if (isGuestPreview()) {
         store.openPreviewSignUpPrompt('Parent Portal');
         return;
+      }
+      parentGateOpening = true;
+      lockBtn.disabled = true;
+      lockBtn.setAttribute?.('aria-busy', 'true');
+      lockBtn.classList?.add?.('opacity-75', 'cursor-wait');
+      if (parentGateOpeningTimer !== null) clearTimeout(parentGateOpeningTimer);
+      parentGateOpeningTimer = setTimeout(() => {
+        clearParentGateOpening();
+      }, 350);
+      if (typeof parentGateOpeningTimer?.unref === 'function') {
+        parentGateOpeningTimer.unref();
       }
       // Security Enforcement: Header button ALWAYS locks and requires fresh adult authentication
       store.lockParentSession();

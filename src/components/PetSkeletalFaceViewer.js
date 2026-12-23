@@ -21,6 +21,7 @@ export function getActivePetSkeletalInstance(canvasId) {
 export function cleanupPetSkeletalInstances() {
   for (const [id, instance] of activeInstances.entries()) {
     try {
+      instance.canvas?._cleanupTactile?.();
       instance.destroy();
     } catch (e) {
       console.warn(`Error destroying skeletal face instance ${id}:`, e);
@@ -71,7 +72,9 @@ export function initPetSkeletalFaceViewer(canvasId, options = {}) {
   // Cleanup existing instance on this canvas if any
   if (activeInstances.has(canvasId)) {
     try {
-      activeInstances.get(canvasId).destroy();
+      const prevInstance = activeInstances.get(canvasId);
+      prevInstance?.canvas?._cleanupTactile?.();
+      prevInstance?.destroy?.();
     } catch (e) {
       console.warn(`Error cleaning up previous instance on ${canvasId}:`, e);
     }
@@ -167,14 +170,19 @@ function setupTactileInteractions(canvas, instance) {
   };
 
   canvas.addEventListener('pointerdown', handlePointerDown);
-  window.addEventListener('pointermove', handlePointerMove);
-  window.addEventListener('pointerup', handlePointerUp);
-  window.addEventListener('pointercancel', handlePointerUp);
+  if (typeof window !== 'undefined') {
+    window.addEventListener('pointermove', handlePointerMove);
+    window.addEventListener('pointerup', handlePointerUp);
+    window.addEventListener('pointercancel', handlePointerUp);
+  }
 
   canvas._cleanupTactile = () => {
     canvas.removeEventListener('pointerdown', handlePointerDown);
-    window.removeEventListener('pointermove', handlePointerMove);
-    window.removeEventListener('pointerup', handlePointerUp);
-    window.removeEventListener('pointercancel', handlePointerUp);
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('pointermove', handlePointerMove);
+      window.removeEventListener('pointerup', handlePointerUp);
+      window.removeEventListener('pointercancel', handlePointerUp);
+    }
+    canvas._cleanupTactile = null;
   };
 }

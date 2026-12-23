@@ -446,7 +446,7 @@ export function renderBedtimeStoryView() {
             <span class="text-[#ffb961]">✨</span>
             <span>Hero Bedtime Routine • Bedtime Stories</span>
           </span>
-          <button id="footer-goto-map-btn" class="text-[#00d2d3] hover:underline flex items-center gap-1 text-[11px] font-black cursor-pointer active:scale-95 transition-all min-h-[44px] px-2">
+          <button id="footer-goto-map-btn" class="touch-target-min py-1 text-[#00d2d3] hover:underline flex items-center gap-1 text-[11px] font-black cursor-pointer active:scale-95 transition-all min-h-[44px] px-2">
             <span>World Map</span>
             ${renderIcon('arrow_forward', { className: 'text-sm' })}
           </button>
@@ -1410,7 +1410,7 @@ function renderBookshelfLibrary(library) {
     return `
       <div class="flex flex-col gap-5 animate-fade-in text-left">
         <div class="flex items-center justify-between bg-[#09141e] p-3 rounded-2xl border border-surface-container-highest">
-          <button id="close-reading-saved-btn" class="text-xs text-[#00d2d3] font-black flex items-center gap-1">
+          <button id="close-reading-saved-btn" class="touch-target-min py-1 text-xs text-[#00d2d3] font-black flex items-center gap-1">
             ${renderIcon('arrow_back', { className: 'text-sm' })}
             <span>Back to Bookshelf</span>
           </button>

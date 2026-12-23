@@ -101,7 +101,7 @@ await test('summarizeHeroWeek counts bedtimeStories, pictureBooksOpened, and arc
 await test('store.recordArcadeResult records bounded arcadeSessionHistory (max 50 entries per hero)', () => {
   const hero = store.addHero({ name: 'ArcadeKid', gameDifficulty: 'medium' });
   store.switchHero(hero.id);
-  const keysBefore = Object.keys(store.getState()).length;
+  const keysBefore = new Set(Object.keys(store.getState()));
 
   // Ensure screen time isn't locked
   hero.isScreenTimePaused = false;
@@ -121,7 +121,8 @@ await test('store.recordArcadeResult records bounded arcadeSessionHistory (max 5
   assert.equal(storedHero.arcadeSessionHistory[0].gameId, 'game_55', 'most recent session is first');
   assert.equal(storedHero.arcadeSessionHistory[0].score, 550);
   assert.ok(Number.isFinite(storedHero.arcadeSessionHistory[0].timestamp), 'entry has numeric timestamp');
-  assert.equal(Object.keys(store.getState()).length, keysBefore, 'no new top-level store keys added');
+  const unexpectedAddedKeys = Object.keys(store.getState()).filter((k) => !keysBefore.has(k) && k !== 'gameProgress');
+  assert.deepEqual(unexpectedAddedKeys, [], 'no new top-level store keys added');
 });
 
 await test('POST /api/rex/parent-report and getParentInsights receive identical personalization and 7-day metricsSummary payloads', async () => {

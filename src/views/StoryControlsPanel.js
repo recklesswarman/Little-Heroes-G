@@ -25,7 +25,8 @@ const KIND_LABELS = {
   'chapter-fallback': 'A chapter used the offline backup text',
   'plan-fallback': 'The story plan used the offline backup',
   'chat-reply-blocked': 'A pet chat reply was replaced with a safe line',
-  'chat-message-blocked': 'A chat message about a blocked topic was redirected'
+  'chat-message-blocked': 'A chat message about a blocked topic was redirected',
+  'library-book-filtered': 'Picture Book Library hid books matching a safety filter'
 };
 
 const select = (id, heroId, field, value, options, labels) => `
@@ -170,8 +171,8 @@ export function renderStoryControlsTab() {
       <h2 class="font-headline text-xl font-black text-secondary">Story Controls: whole household</h2>
 
       <div class="flex flex-col gap-2">
-        <label for="story-avoid-input" class="font-headline font-black text-sm">Household blocked topics (Stories &amp; Rex)</label>
-        <p class="text-xs text-on-surface-variant">Stories, bedtime wishes, and Rex voice chats will avoid these words (up to ${AVOID_MAX}).</p>
+        <label for="story-avoid-input" class="font-headline font-black text-sm">Household blocked topics (Stories, Picture Book Library &amp; Rex)</label>
+        <p class="text-xs text-on-surface-variant">Bedtime stories, bedtime wishes, Picture Book Library, and Rex voice chats will avoid these words (up to ${AVOID_MAX}).</p>
         <div id="story-avoid-chips" class="flex flex-wrap gap-2">${store.getUnifiedBlockedTopics().map(t => chip(t, 'data-story-remove-topic')).join('') || '<span class="text-xs text-on-surface-variant">None yet.</span>'}</div>
         <div class="flex gap-2">
           <input id="story-avoid-input" type="text" maxlength="30" placeholder="e.g. spiders" class="flex-1 bg-surface rounded-xl border-2 border-secondary-container px-3 py-2 text-sm min-h-[44px]" />

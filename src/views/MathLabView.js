@@ -4,6 +4,7 @@
 import { store } from '../state/store.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { getCompanionCopy } from '../utils/userCopy.js';
+import { renderCompanionBadgeHtml } from '../components/companionDisplay.js';
 import { Sound } from '../audio/sfx.js';
 import { serverApiUrl, getServerApiBase, tracedFetch } from '../services/serverApi.js';
 import { ignoreExpectedError } from '../services/telemetryService.js';
@@ -12,6 +13,73 @@ import { MATH_SIM_STANDARDS, rankMathSims, createEmptyHeroProgress } from '../se
 
 export const MATH_LAB_LOAD_TIMEOUT_MS = 10000;
 
+const MATH_QUICK_CHECKS = Object.freeze({
+  'number-play': [
+    {
+      standard: 'K.CC.B.5',
+      question: 'Count the stars: ⭐⭐⭐⭐⭐⭐⭐. How many stars?',
+      options: ['6', '7', '8'],
+      answer: 1,
+      hint: 'Touch and count each star from left to right: 1, 2, 3, 4, 5, 6, 7!'
+    },
+    {
+      standard: 'K.CC.A.3',
+      question: 'Which number comes right after 14?',
+      options: ['13', '15', '16'],
+      answer: 1,
+      hint: 'Count up from 12: 12, 13, 14, ...!'
+    }
+  ],
+  'make-a-ten': [
+    {
+      standard: 'K.OA.A.4',
+      question: '6 + ? = 10. Which number makes 10?',
+      options: ['3', '4', '5'],
+      answer: 1,
+      hint: 'Start at 6 and count up to 10: 7, 8, 9, 10 — that is 4 more!'
+    },
+    {
+      standard: 'K.OA.A.5',
+      question: 'What is 3 + 2?',
+      options: ['4', '5', '6'],
+      answer: 1,
+      hint: 'Hold up 3 fingers and add 2 more!'
+    }
+  ],
+  'number-compare': [
+    {
+      standard: 'K.CC.C.6',
+      question: 'Compare 🍎🍎🍎🍎🍎 and 🍎🍎🍎. Which group has more?',
+      options: ['5 apples', '3 apples', 'Equal'],
+      answer: 0,
+      hint: '5 is bigger than 3, so 5 apples has more!'
+    },
+    {
+      standard: 'K.CC.C.7',
+      question: 'Which number is greater: 9 or 6?',
+      options: ['6', '9', 'Same'],
+      answer: 1,
+      hint: '9 comes after 6 when you count!'
+    }
+  ],
+  'fractions-intro': [
+    {
+      standard: '2.OA.C.4',
+      question: 'A tray has 2 rows of 3 equal pizza slices. How many slices in total?',
+      options: ['5', '6', '8'],
+      answer: 1,
+      hint: 'Add 3 + 3 to count both rows!'
+    },
+    {
+      standard: '2.NBT.A.1',
+      question: 'In the number 240, how many hundreds are there?',
+      options: ['2', '4', '0'],
+      answer: 0,
+      hint: 'Look at the first digit on the left — the hundreds place!'
+    }
+  ]
+});
+
 const lab = {
   open: '',
   localIds: [],
@@ -19,7 +87,12 @@ const lab = {
   loadState: 'idle', // 'idle' | 'loading' | 'loaded' | 'error'
   heroId: null,
   retryToken: 0,
-  loadTimer: null
+  loadTimer: null,
+  checkIndex: 0,
+  checkSimId: '',
+  checkMissedCount: 0,
+  checkStatus: 'idle', // 'idle' | 'wrong' | 'correct'
+  checkFeedback: ''
 };
 
 function clearLoadTimer() {
@@ -29,11 +102,20 @@ function clearLoadTimer() {
   }
 }
 
+function resetQuickCheck() {
+  lab.checkSimId = '';
+  lab.checkMissedCount = 0;
+  lab.checkStatus = 'idle';
+  lab.checkFeedback = '';
+}
+
 export function abandonSession() {
   clearLoadTimer();
   lab.open = '';
   lab.loadState = 'idle';
   lab.heroId = null;
+  lab.checkIndex = 0;
+  resetQuickCheck();
 }
 
 export function resetSession() {
@@ -51,13 +133,18 @@ function startSimLoad(simId, heroId) {
   lab.heroId = heroId || null;
   lab.retryToken += 1;
   lab.loadState = isBrowserOfflineForSim(simId) ? 'error' : 'loading';
+  lab.checkIndex = 0;
+  resetQuickCheck();
 }
 
-function renderRexSilhouetteSvg(className = 'w-12 h-12 text-[#34d399]') {
-  return `
-    <svg aria-hidden="true" class="${className}" fill="currentColor" viewBox="0 0 64 64">
-      <path d="M44 12c-5.5 0-10 4.5-10 10v4h-6c-6.6 0-12 5.4-12 12v8h-4c-2.2 0-4 1.8-4 4s1.8 4 4 4h10v-6h6v6h8v-6h6v6h6v-8c0-3.3-1.3-6.3-3.5-8.5C47.8 34.8 50 31.1 50 27v-5c0-5.5-4.5-10-10-10zm-2 9c-1.1 0-2-.9-2-2s.9-2 2-2 2 .9 2 2-.9 2-2 2z"></path>
-    </svg>`;
+function getActiveMathCheckPrompt(simId) {
+  const pool = MATH_QUICK_CHECKS[simId] || MATH_QUICK_CHECKS['number-play'];
+  const allowedStandards = MATH_SIM_STANDARDS[simId] || ['K.CC.B.5'];
+  const prompt = pool[lab.checkIndex % pool.length] || pool[0];
+  return {
+    ...prompt,
+    standard: allowedStandards.includes(prompt.standard) ? prompt.standard : allowedStandards[0]
+  };
 }
 
 if (typeof store.onHeroSwitch === 'function') {
@@ -108,11 +195,15 @@ export function renderMathLabView() {
     abandonSession();
   }
   const autoAdaptive = store.isHeroAutoAdaptive(hero?.id);
-  const mathTier = store.getEffectiveDifficulty(hero?.id, 'math');
   const sim = PHET_SIMS.find((s) => s.id === lab.open);
   const url = sim ? phetSimUrl(sim.id, { localIds: lab.localIds, base: getServerApiBase() }) : '';
   const sims = orderedSims(hero);
+  const pinnedCheckSim = lab.checkSimId ? PHET_SIMS.find((s) => s.id === lab.checkSimId) : null;
+  const checkSim = sim || pinnedCheckSim || sims[0] || PHET_SIMS[0];
+  const checkPrompt = getActiveMathCheckPrompt(checkSim.id);
   const heroName = hero?.name || 'Hero';
+  const activePet = store.getActivePet?.() || null;
+  const companion = getCompanionCopy(activePet);
   const loadState = sim ? (lab.loadState === 'idle' ? 'loading' : lab.loadState) : 'idle';
   return `
     <div class="p-4 sm:p-6 flex flex-col gap-4 max-w-[1240px] mx-auto w-full" data-math-lab>
@@ -122,11 +213,8 @@ export function renderMathLabView() {
           <div>
             <div class="flex flex-wrap items-center gap-2">
               <h1 class="font-headline text-2xl sm:text-3xl font-black text-white tracking-tight">Math Lab</h1>
-              <span data-math-lab-tier class="text-[10px] font-black uppercase px-2.5 py-0.5 rounded-full border bg-amber-500/15 text-amber-300 border-amber-400/40">
-                MATH TIER: ${escapeHtml(mathTier.toUpperCase())}
-              </span>
             </div>
-            <p class="text-xs sm:text-sm font-bold text-slate-300">Play with numbers, then race in ${getCompanionCopy(store.getActivePet?.()).possessiveHtml} Number Dash!</p>
+            <p class="text-xs sm:text-sm font-bold text-slate-300">Play with numbers, then race in ${companion.possessiveHtml} Number Dash!</p>
           </div>
         </div>
         <div class="flex items-center gap-2.5">
@@ -141,8 +229,8 @@ export function renderMathLabView() {
       <section class="relative rounded-2xl sm:rounded-3xl overflow-hidden border-2 border-[#34d399] bg-[#0b1f3a] shadow-2xl flex items-center justify-center" style="height:min(75vh,720px);min-height:420px" data-math-lab-stage data-load-state="${loadState}">
         ${loadState === 'error' ? `
         <div class="w-full max-w-lg mx-4 bg-[#0f294a]/95 border border-[#00d2ff]/30 rounded-3xl p-8 md:p-10 flex flex-col items-center text-center shadow-xl" role="alert" aria-live="polite" data-math-lab-error>
-          <div class="w-20 h-20 rounded-2xl bg-[#34d399]/15 border border-[#34d399]/40 flex items-center justify-center mb-6">
-            ${renderRexSilhouetteSvg('w-12 h-12 text-[#34d399]')}
+          <div class="w-20 h-20 rounded-2xl bg-[#34d399]/15 border border-[#34d399]/40 flex items-center justify-center mb-6 overflow-hidden" data-math-lab-companion-badge>
+            ${renderCompanionBadgeHtml(activePet, { imgClassName: 'w-14 h-14 rounded-xl object-cover', emojiClassName: 'text-4xl leading-none' })}
           </div>
           <h2 class="font-headline text-2xl md:text-3xl font-extrabold text-white tracking-tight mb-3">${escapeHtml(sim.title)} couldn't load</h2>
           <p class="text-sm md:text-base text-slate-300 max-w-md mb-8 leading-relaxed">Check the internet connection or jump into an offline math race.</p>
@@ -154,8 +242,8 @@ export function renderMathLabView() {
         <iframe src="${escapeHtml(url)}" title="${escapeHtml(sim.title)}" class="w-full h-full transition-opacity duration-200 ${loadState === 'loaded' ? 'opacity-100' : 'opacity-0'}" allow="fullscreen" referrerpolicy="no-referrer" data-math-lab-frame data-retry-token="${lab.retryToken}"></iframe>
         ${loadState === 'loading' ? `
         <div class="absolute inset-0 flex flex-col items-center justify-center gap-4 p-6 text-center bg-[#0b1f3a]" role="status" aria-live="polite" aria-busy="true" data-math-lab-loading>
-          <div class="w-16 h-16 rounded-2xl bg-[#34d399]/15 border border-[#34d399]/40 flex items-center justify-center animate-bounce">
-            ${renderRexSilhouetteSvg('w-10 h-10 text-[#34d399]')}
+          <div class="w-16 h-16 rounded-2xl bg-[#34d399]/15 border border-[#34d399]/40 flex items-center justify-center animate-bounce overflow-hidden" data-math-lab-companion-badge>
+            ${renderCompanionBadgeHtml(activePet, { imgClassName: 'w-12 h-12 rounded-xl object-cover', emojiClassName: 'text-3xl leading-none' })}
           </div>
           <p class="font-headline text-lg font-extrabold text-white">Opening ${escapeHtml(sim.title)}…</p>
           <p class="text-xs font-semibold text-slate-300">Getting the number lab ready for ${escapeHtml(heroName)}.</p>
@@ -172,15 +260,30 @@ export function renderMathLabView() {
             <span class="flex flex-wrap items-center gap-2">
               <span class="kid-read font-headline text-lg font-black text-white">${escapeHtml(s.title)}</span>
               ${s._recommended && autoAdaptive ? `<span class="text-[10px] font-black uppercase text-[#052e16] bg-[#34d399] px-2 py-0.5 rounded-full">Recommended</span>` : ''}
-              ${s._isDue && autoAdaptive ? `<span class="text-[10px] font-black uppercase text-amber-300 bg-amber-500/15 border border-amber-400/40 px-2 py-0.5 rounded-full">Due Review</span>` : ''}
+              ${s._isDue && autoAdaptive ? `<span class="text-[10px] font-black uppercase text-amber-300 bg-amber-500/15 border border-amber-400/40 px-2 py-0.5 rounded-full">Practice Again</span>` : ''}
             </span>
             <span class="block text-xs font-bold text-slate-300 mt-0.5">${escapeHtml(s.blurb)}</span>
-            ${s._focusStandard ? `<span class="block text-[10px] font-bold text-cyan-300 mt-1">Focus: ${escapeHtml(s._focusStandard)}</span>` : ''}
+            ${s._focusDescription && s._focusDescription !== s.blurb ? `<span class="block text-[10px] font-bold text-cyan-300 mt-1">${escapeHtml(s._focusDescription)}</span>` : ''}
           </span>
           <span class="text-[10px] font-black text-[#34d399] bg-[#34d399]/15 px-2 py-0.5 rounded-full shrink-0">${escapeHtml(s.grade)}</span>
         </button>`).join('')}
       </div>
       <button type="button" id="math-lab-dash-btn" data-math-lab-dash class="self-start px-4 py-3 rounded-2xl bg-[#34d399] text-slate-950 font-black text-sm min-h-[48px] active:scale-95 cursor-pointer">⚡ Race in Number Dash</button>`}
+      <section data-math-lab-check data-check-sim="${escapeHtml(checkSim.id)}" class="rounded-2xl sm:rounded-3xl bg-[#0f2334] border-2 border-cyan-400/50 p-4 flex flex-col gap-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="flex flex-wrap items-center gap-2">
+            <span class="text-xs font-black uppercase tracking-wider text-cyan-300">Quick Mastery Check</span>
+            <span class="text-[10px] font-black px-2 py-0.5 rounded-full bg-slate-800 text-emerald-300 border border-emerald-500/30">${escapeHtml(checkSim.title)}</span>
+          </div>
+          ${lab.checkStatus === 'correct' ? `<button type="button" data-math-check-next class="min-h-[44px] px-4 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-headline font-black text-xs active:scale-95 cursor-pointer">Next Check →</button>` : ''}
+        </div>
+        <p class="kid-read text-sm sm:text-base font-extrabold text-white">${escapeHtml(checkPrompt.question)}</p>
+        <div class="flex flex-wrap gap-2">
+          ${checkPrompt.options.map((opt, idx) => `
+          <button type="button" data-math-check-option="${idx}" data-check-sim="${escapeHtml(checkSim.id)}" class="min-h-[44px] px-4 py-2 rounded-xl border-2 font-headline font-black text-sm active:scale-95 transition-transform cursor-pointer ${lab.checkStatus === 'correct' && idx === checkPrompt.answer ? 'bg-emerald-500 text-slate-950 border-emerald-300' : 'bg-[#162b3f] hover:bg-[#1d3750] text-white border-cyan-400/50'}">${escapeHtml(opt)}</button>`).join('')}
+        </div>
+        ${lab.checkFeedback ? `<p data-math-check-feedback role="status" aria-live="polite" class="text-xs font-bold ${lab.checkStatus === 'correct' ? 'text-emerald-300' : 'text-amber-300'}">${escapeHtml(lab.checkFeedback)}</p>` : ''}
+      </section>
       <p class="text-[10px] font-bold text-slate-400">Games: ${escapeHtml(PHET_CREDIT)}.${lab.localIds.length ? ' Playing from the family computer.' : ''}</p>
     </div>`;
 }
@@ -222,6 +325,47 @@ export function attachMathLabListeners() {
     Sound.bloop();
     abandonSession();
     store.navigate('world_map', { gameId: 'rex_number_dash' });
+  });
+
+  document.querySelectorAll('[data-math-check-option]').forEach((btn) => btn.addEventListener('click', () => {
+    const checkSection = document.querySelector('[data-math-lab-check]');
+    const simId = btn.getAttribute('data-check-sim') || checkSection?.getAttribute('data-check-sim') || lab.open || 'number-play';
+    lab.checkSimId = simId;
+    const prompt = getActiveMathCheckPrompt(simId);
+    const chosenIdx = Number(btn.getAttribute('data-math-check-option'));
+    if (chosenIdx === prompt.answer) {
+      const firstTryCorrect = lab.checkMissedCount === 0;
+      store.recordSkillAttempt({
+        skillKey: prompt.standard,
+        firstTryCorrect,
+        missedCount: lab.checkMissedCount,
+        heroId: hero?.id || null
+      });
+      lab.checkStatus = 'correct';
+      lab.checkFeedback = firstTryCorrect
+        ? 'Awesome job! You nailed it on the first try!'
+        : 'You got it! Great persistence!';
+      Sound.coin?.();
+    } else {
+      lab.checkMissedCount += 1;
+      store.recordSkillAttempt({
+        skillKey: prompt.standard,
+        firstTryCorrect: false,
+        missedCount: 1,
+        heroId: hero?.id || null
+      });
+      lab.checkStatus = 'wrong';
+      lab.checkFeedback = prompt.hint;
+      Sound.chirp?.();
+    }
+    store.notify();
+  }));
+
+  document.querySelector('[data-math-check-next]')?.addEventListener('click', () => {
+    Sound.click?.();
+    lab.checkIndex += 1;
+    resetQuickCheck();
+    store.notify();
   });
 
   if (lab.open && lab.loadState === 'loading') {

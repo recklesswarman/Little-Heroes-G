@@ -321,7 +321,8 @@ INSTRUCTIONS:
         headers,
         body: JSON.stringify({
           message: `${systemPrompt}\n\nParent Question: ${userQuery}`,
-          mode: 'fast',
+          assistantMode: 'parent',
+          speedMode: 'fast',
           ...(householdCode ? { householdCode } : {})
         })
       });

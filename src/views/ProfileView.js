@@ -326,10 +326,21 @@ export function renderProfileView() {
                 <p class="text-sm sm:text-base text-on-surface-variant font-bold mt-0.5 break-words">${escapeHtml(currentHero.title || 'Little Hero Adventurer')}</p>
               </div>
 
-              <!-- Honest Streak Pill -->
-              <div id="profile-streak-badge" class="inline-flex items-center self-center lg:self-start gap-2 px-4 py-2 min-h-[44px] rounded-full bg-secondary/15 border-2 border-secondary/50 text-secondary text-xs sm:text-sm font-black shadow-sm shrink-0">
-                ${renderIcon('local_fire_department', { className: 'text-secondary text-base', filled: true })}
-                <span>${escapeHtml(streakLabel)}</span>
+              <!-- Honest Streak Pill & PIN-Gated Edit Hero Profile Shortcut -->
+              <div class="flex flex-wrap items-center justify-center lg:justify-end gap-2.5 shrink-0">
+                <div id="profile-streak-badge" class="inline-flex items-center gap-2 px-4 py-2 min-h-[44px] rounded-full bg-secondary/15 border-2 border-secondary/50 text-secondary text-xs sm:text-sm font-black shadow-sm shrink-0">
+                  ${renderIcon('local_fire_department', { className: 'text-secondary text-base', filled: true })}
+                  <span>${escapeHtml(streakLabel)}</span>
+                </div>
+                <button
+                  id="profile-edit-hero-btn"
+                  type="button"
+                  title="Edit hero name, learning tier, and habits (Parent PIN required)"
+                  class="inline-flex items-center gap-2 px-4 py-2 min-h-[44px] min-w-[44px] rounded-xl bg-surface-container-low hover:bg-surface-container-high border-2 border-tertiary/70 hover:border-tertiary text-tertiary font-headline text-xs sm:text-sm font-black chunky-btn-sm transition-all active:scale-95 shrink-0"
+                >
+                  ${renderIcon('shield_lock', { className: 'text-base text-tertiary shrink-0' })}
+                  <span>Edit Hero Profile</span>
+                </button>
               </div>
             </div>
 
@@ -346,6 +357,8 @@ export function renderProfileView() {
               <div id="profile-tier-badge" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-surface-container-highest/90 border border-outline-variant text-on-surface-variant text-xs sm:text-sm font-black">
                 ${renderIcon('military_tech', { className: 'text-base text-on-surface-variant' })}
                 <span>${escapeHtml(activeDifficultyLabel)}</span>
+                ${renderIcon('lock', { className: 'text-sm text-on-surface-variant/80' })}
+                ${renderIcon('edit', { className: 'text-sm text-on-surface-variant/80' })}
               </div>
             </div>
 
@@ -551,11 +564,14 @@ export function renderProfileView() {
       </section>
 
       <!-- FOOTER: PARENTS & SETTINGS LINK -->
-      <div class="flex justify-center sm:justify-end pt-1">
+      <div class="flex flex-col items-center sm:items-end gap-1.5 pt-1">
         <button id="profile-parent-portal-btn" type="button" class="inline-flex items-center gap-2 min-h-[44px] px-5 py-2.5 rounded-xl bg-surface-container-high hover:bg-surface-bright border-2 border-dashed border-outline-variant hover:border-tertiary text-on-surface-variant hover:text-on-surface font-headline text-xs sm:text-sm font-black transition-colors active:scale-95">
           ${renderIcon('shield', { className: 'text-tertiary text-lg' })}
           <span>Parents &amp; Settings</span>
         </button>
+        <p id="profile-parent-portal-hint" class="text-xs font-bold text-on-surface-variant text-center sm:text-right">
+          Hero details, reading level &amp; safety
+        </p>
       </div>
 
     </div>
@@ -593,6 +609,32 @@ export function attachProfileListeners() {
     sanctuaryBtn.addEventListener('click', () => {
       Sound.whoosh();
       store.navigate('pet_sanctuary');
+    });
+  }
+
+  // PIN-gated Edit Hero Profile shortcut (skips PIN modal if parent session is already unlocked)
+  const editHeroBtn = document.getElementById('profile-edit-hero-btn');
+  if (editHeroBtn) {
+    editHeroBtn.addEventListener('click', () => {
+      Sound.click();
+      const activeHero = store.getState().selectedHero;
+      const intent = {
+        targetAction: 'edit-hero',
+        heroId: activeHero?.id || null,
+        returnView: 'profile'
+      };
+      const isUnlocked =
+        typeof store.isParentUnlocked === 'function' &&
+        store.isParentUnlocked() &&
+        !(typeof store.checkParentSessionTimeout === 'function' && store.checkParentSessionTimeout());
+      if (isUnlocked) {
+        if (typeof store.setPendingParentIntent === 'function') {
+          store.setPendingParentIntent(intent);
+        }
+        store.navigate('parent_portal');
+        return;
+      }
+      window.dispatchEvent(new CustomEvent('open-parent-modal', { detail: intent }));
     });
   }
 

@@ -102,9 +102,26 @@ async function run() {
     await assertFails(setDoc(doc(kidDb, `households/${CODE}/ledger_transactions/fake_txn`), { txnId: 'fake_txn' }));
     await assertFails(getDoc(doc(kidDb, `households/${CODE}/private/parentAuth`)));
 
-    // heroes/{heroId}: member can update profile fields, cannot create/delete, cannot write LEDGER_HERO_FIELDS
+    // heroes/{heroId}: member can update profile fields and valid profileFieldStamps,
+    // cannot create/delete, cannot write LEDGER_HERO_FIELDS (including fieldStamps)
     await assertSucceeds(updateDoc(doc(kidDb, `households/${CODE}/heroes/hero_a`), { avatar: 'dino_green' }));
+    await assertSucceeds(updateDoc(doc(kidDb, `households/${CODE}/heroes/hero_a`), {
+      interests: ['dinosaurs', 'space'],
+      readingLevel: 'independent',
+      profileFieldStamps: {
+        interests: BASE_NOW,
+        readingLevel: BASE_NOW,
+        gameDifficulty: BASE_NOW,
+        storyAgeBand: BASE_NOW,
+        focusHabits: BASE_NOW
+      }
+    }));
     await assertFails(updateDoc(doc(kidDb, `households/${CODE}/heroes/hero_a`), { coins: 99999 }));
+    await assertFails(updateDoc(doc(kidDb, `households/${CODE}/heroes/hero_a`), { fieldStamps: { coins: BASE_NOW } }));
+    await assertFails(updateDoc(doc(kidDb, `households/${CODE}/heroes/hero_a`), { profileFieldStamps: { coins: BASE_NOW } }));
+    await assertFails(updateDoc(doc(kidDb, `households/${CODE}/heroes/hero_a`), { profileFieldStamps: { unknownKey: BASE_NOW } }));
+    await assertFails(updateDoc(doc(kidDb, `households/${CODE}/heroes/hero_a`), { profileFieldStamps: { interests: -1 } }));
+    await assertFails(updateDoc(doc(kidDb, `households/${CODE}/heroes/hero_a`), { profileFieldStamps: { interests: 'not_a_number' } }));
     await assertFails(setDoc(doc(kidDb, `households/${CODE}/heroes/hero_orphan`), { id: 'hero_orphan', name: 'Orphan' }));
     await assertFails(deleteDoc(doc(kidDb, `households/${CODE}/heroes/hero_a`)));
 

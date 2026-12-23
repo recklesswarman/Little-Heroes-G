@@ -12,6 +12,12 @@ import { escapeHtml } from '../utils/escapeHtml.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
 import { PETS_DATABASE, getPetArchetype, normalizePetArchetype, getPetById, getPetLevelData, calculatePetStatBonus, getDailyRotatingPetCoach, DINO_WORKOUTS } from '../data/petsData.js';
 import { PET_GEAR_CATALOG, getGearHaloStyle, getGearItem, calculateActiveGearBuffs } from '../data/petGearStudioData.js';
+import {
+  EXPEDITION_BIOMES,
+  EXPEDITION_DURATIONS,
+  calculateExpeditionAffinity,
+  previewExpeditionRewards
+} from '../data/petExpeditionsData.js';
 import { PetSanctuaryCanvas } from '../components/PetSanctuaryCanvas.js';
 import { Sound } from '../audio/sfx.js';
 import { registerActiveCanvas } from '../utils/activeViewCanvasRegistry.js';
@@ -25,9 +31,16 @@ import {
   formatAssignedHabitLabel
 } from '../state/petProfileResolver.js';
 import { modalDialogAttrs, registerModalDismissHandler } from '../utils/modalDialogA11y.js';
+import { getViewTitle, resolveRouteEntry } from '../routing/routeManifest.js';
+import {
+  attachTwoTapConfirm,
+  formatPurchaseConfirmLabel,
+  SHOP_ARMED_CLASS
+} from '../utils/twoTapConfirm.js';
 
 registerModalDismissHandler('sanctuary-drawer', () => {
   if (!store.getPetSanctuaryState?.()?.activeDrawer) return false;
+  clearExpeditionInterval();
   store.closeSanctuaryDrawer();
   return true;
 });
@@ -46,7 +59,83 @@ let eggCrackTaps = {}; // { [eggId]: tapCount }
 let expeditionInterval = null;
 let selectedRosterFilter = 'all';
 let selectedWardrobeCategory = 'masks';
-let isCareToolbarOpen = false; // Collapsible FAB state on mobile / side rail
+let selectedExpeditionBiomeId = EXPEDITION_BIOMES[0].id;
+let selectedExpeditionDurationMinutes = EXPEDITION_DURATIONS[0].minutes;
+let selectedExpeditionSnack = false;
+let isMobileMoreOpen = false; // Expandable MORE tray state on mobile care dock
+
+export function resolveSanctuaryBackTarget(previousView) {
+  if (typeof previousView !== 'string' || !previousView.trim()) return 'dashboard';
+  const entry = resolveRouteEntry(previousView);
+  if (!entry || entry.id === 'pet_sanctuary') return 'dashboard';
+  return entry.id;
+}
+
+export function getSanctuaryBackLabel(previousView) {
+  const target = resolveSanctuaryBackTarget(previousView);
+  return `Back to ${getViewTitle(target)}`;
+}
+
+const EXPEDITION_SNACK_COST = 5;
+
+function clearExpeditionInterval() {
+  if (expeditionInterval) {
+    clearInterval(expeditionInterval);
+    expeditionInterval = null;
+  }
+}
+
+function safeExpeditionBiomeId(biomeId) {
+  return EXPEDITION_BIOMES.some((b) => b.id === biomeId) ? biomeId : EXPEDITION_BIOMES[0].id;
+}
+
+function safeExpeditionDurationMinutes(minutes) {
+  const num = Number(minutes);
+  return EXPEDITION_DURATIONS.some((d) => d.minutes === num) ? num : EXPEDITION_DURATIONS[0].minutes;
+}
+
+function formatExpeditionCountdown(remainingMs) {
+  const clamped = Math.max(0, Math.floor(safeNumber(remainingMs, 0)));
+  const totalSec = Math.floor(clamped / 1000);
+  const hours = Math.floor(totalSec / 3600);
+  const min = Math.floor((totalSec % 3600) / 60);
+  const sec = totalSec % 60;
+  if (hours > 0) {
+    return `${hours}h ${min}m ${sec}s remaining`;
+  }
+  return `${min}m ${sec}s remaining`;
+}
+
+function getHeroActiveExpeditions() {
+  const state = store.getState();
+  const hero = store.getSelectedHero?.() || state.selectedHero;
+  if (Array.isArray(hero?.activeExpeditions) && hero.activeExpeditions.length > 0) {
+    return hero.activeExpeditions;
+  }
+  if (Array.isArray(state.activeExpeditions) && state.activeExpeditions.length > 0) {
+    return state.activeExpeditions;
+  }
+  const sanct = store.getPetSanctuaryState();
+  if (sanct?.expedition?.active) {
+    const startTime = safeNumber(sanct.expedition.startTime, Date.now());
+    const durationMs = Math.max(0, safeNumber(sanct.expedition.durationMs, 15 * 60 * 1000));
+    const activePet = store.getActivePet();
+    return [{
+      id: '',
+      petId: sanct.expedition.petId || activePet?.id || '1',
+      petName: activePet?.name || 'Your companion',
+      biomeId: EXPEDITION_BIOMES[0].id,
+      biomeName: EXPEDITION_BIOMES[0].name,
+      biomeEmoji: EXPEDITION_BIOMES[0].emoji,
+      durationMinutes: Math.max(1, Math.round(durationMs / 60000)),
+      startTime,
+      endTime: startTime + durationMs,
+      snackPacked: false,
+      affinityBonus: false
+    }];
+  }
+  return [];
+}
 
 const SAFE_PET_KEY_RE = /^[a-z0-9_-]+$/i;
 function safePetKey(key) {
@@ -77,6 +166,8 @@ export function renderPetSanctuaryView() {
   const petStatBonus = calculatePetStatBonus(activePet, petLevel);
   const petXp = safeNumber(store.getPetXp(activePet.id));
   const xpNeeded = petLevelData.xpNeededForNext || 100;
+  const trainingXpPercent = Math.max(0, Math.min(100, Math.floor((petXp / xpNeeded) * 100)));
+  const backLabel = getSanctuaryBackLabel(state.previousView);
 
   const sanctuaryState = store.getPetSanctuaryState();
   const bondState = store.getPetBondState(activePet.id) || {};
@@ -91,6 +182,9 @@ export function renderPetSanctuaryView() {
     : 'Max Level';
   const isPearly = store.getPearlyGleamStatus(activePet.id);
   const activeDrawer = sanctuaryState.activeDrawer; // null | 'feed' | 'bath' | 'wardrobe' | 'roster' | 'workout' | 'expedition'
+  if (activeDrawer) {
+    isMobileMoreOpen = false;
+  }
   if (sanctuaryState.wardrobeCategory) {
     selectedWardrobeCategory = safeWardrobeCategory(sanctuaryState.wardrobeCategory);
     delete sanctuaryState.wardrobeCategory;
@@ -116,7 +210,7 @@ export function renderPetSanctuaryView() {
   const activePetAvatar = safeImageUrl(activePet.avatar, activePetFallbackAvatar);
 
   return `
-    <div class="min-h-screen bg-surface-container-lowest text-on-background flex flex-col font-body select-none pb-safe-24 sm:pb-safe-28 animate-fade-in relative overflow-x-hidden">
+    <div class="min-h-[calc(100dvh-4rem)] sm:min-h-screen bg-surface-container-lowest text-on-background flex flex-col font-body select-none pb-safe-24 sm:pb-safe-28 animate-fade-in relative overflow-x-hidden">
       
       <!-- ===================================================================== -->
       <!-- TOP NAVIGATION & STATUS HUD                                           -->
@@ -124,71 +218,107 @@ export function renderPetSanctuaryView() {
       <header class="w-full bg-surface-container/90 backdrop-blur-md border-b-2 border-surface-container-highest px-4 py-3 sticky top-0 z-30 flex items-center justify-between gap-3 shadow-md">
         
         <!-- Left: Back Button & Active Pet Badge -->
-        <div class="flex items-center gap-2.5">
+        <div class="flex items-center gap-2.5 min-w-0">
           <button 
+            type="button"
             id="sanctuary-back-btn" 
-            class="w-11 h-11 rounded-2xl bg-surface hover:bg-surface-bright text-on-surface flex items-center justify-center border-2 border-surface-container-highest active:scale-95 transition-all shadow-xs"
-            aria-label="Back to Hero HQ"
+            class="w-11 h-11 shrink-0 rounded-2xl bg-surface hover:bg-surface-bright text-on-surface flex items-center justify-center border-2 border-surface-container-highest active:scale-95 transition-all shadow-xs"
+            aria-label="${escapeHtml(backLabel)}"
           >
             ${renderIcon('arrow_back', { className: 'text-xl' })}
           </button>
 
-          <div class="flex items-center gap-2">
-            <div class="w-11 h-11 rounded-2xl bg-surface-container-high border-2 border-primary/50 flex items-center justify-center overflow-hidden shadow-inner p-1">
+          <div class="flex items-center gap-2 min-w-0">
+            <div class="w-11 h-11 shrink-0 rounded-2xl bg-surface-container-high border-2 border-primary/50 flex items-center justify-center overflow-hidden shadow-inner p-1">
               <img src="${escapeHtml(activePetAvatar)}" alt="${escapeHtml(activePet.name)}" class="w-full h-full object-contain">
             </div>
-            <div class="flex flex-col">
+            <div class="flex flex-col min-w-0">
               <div class="flex items-center gap-1.5">
-                <h1 class="font-headline font-black text-sm text-on-surface">${escapeHtml(activePet.name)}</h1>
-                <span class="px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-primary/20 text-primary border border-primary/40">
+                <h1 class="font-headline font-black text-sm text-on-surface truncate">${escapeHtml(activePet.name)}</h1>
+                <span class="px-2 py-0.5 shrink-0 rounded-full text-[10px] font-black uppercase tracking-wider bg-primary/20 text-primary border border-primary/40">
                   ${archetype.name}
                 </span>
               </div>
-              <span class="text-[11px] font-bold text-secondary">Level ${petLevel}: ${petLevelData.title} • ${escapeHtml(petStatBonus.label)}</span>
+              <span class="text-[11px] font-bold text-secondary truncate">Level ${petLevel}: ${petLevelData.title} • ${escapeHtml(petStatBonus.label)}</span>
             </div>
           </div>
         </div>
 
-        <!-- Center: Pet Training XP Meter (Level 1-25) -->
-        <div class="hidden sm:flex items-center gap-3 bg-surface-container-lowest/80 px-4 py-1.5 rounded-2xl border border-surface-container-highest shadow-inner">
-          <div class="flex items-center gap-1.5 text-cyan-300">
-            ${renderIcon('bolt', { className: 'text-xl animate-pulse text-cyan-400' })}
-            <span class="font-headline font-black text-sm">XP Lvl.${petLevel}</span>
+        <!-- Center/Right: Unified Dual Progression Meters (Desktop >= 640px) -->
+        <div data-sanctuary-meters="desktop" class="hidden sm:flex items-center gap-2 lg:gap-3 shrink-0">
+          <!-- Pet Training XP Meter (Level 1-25) -->
+          <div data-sanctuary-meter="training-xp" class="flex items-center gap-2 bg-surface-container-lowest/80 px-3 py-1.5 rounded-2xl border border-surface-container-highest shadow-inner">
+            <div class="flex items-center gap-1 text-cyan-300 shrink-0">
+              ${renderIcon('bolt', { className: 'text-lg text-cyan-400', filled: true })}
+              <span class="font-headline font-black text-xs lg:text-sm whitespace-nowrap">XP Lvl.${petLevel}</span>
+            </div>
+            <div class="w-16 md:w-20 lg:w-24 h-3 bg-surface-container-high rounded-full overflow-hidden p-0.5 border border-surface-container-highest flex">
+              <div
+                class="h-full bg-linear-to-r from-cyan-400 to-emerald-400 rounded-full transition-all duration-500 shadow-xs"
+                style="width: ${trainingXpPercent}%"
+              ></div>
+            </div>
+            <span class="text-[10px] font-black text-cyan-300 whitespace-nowrap">${petXp}/${xpNeeded} XP</span>
           </div>
-          <div class="w-28 h-3.5 bg-surface-container-high rounded-full overflow-hidden p-0.5 border border-surface-container-highest flex">
-            <div 
-              class="h-full bg-linear-to-r from-cyan-400 to-emerald-400 rounded-full transition-all duration-500 shadow-xs"
-              style="width: ${Math.min(100, Math.floor((petXp / xpNeeded) * 100))}%"
-            ></div>
-          </div>
-          <span class="text-[10px] font-black text-on-surface-variant">${petXp}/${xpNeeded} XP</span>
-        </div>
 
-        <!-- Right: Clean balancing spacer (all care actions live in the single left care rail) -->
-        <div class="hidden sm:block w-11" aria-hidden="true"></div>
+          <!-- Pet Bond Level Meter (Level 1-10) -->
+          <div data-sanctuary-meter="bond-level" class="flex items-center gap-2 bg-surface-container-lowest/80 px-3 py-1.5 rounded-2xl border border-surface-container-highest shadow-inner">
+            <div class="flex items-center gap-1 text-secondary shrink-0">
+              ${renderIcon('favorite', { className: 'text-lg text-secondary', filled: true })}
+              <span class="font-headline font-black text-xs lg:text-sm whitespace-nowrap">Bond Lv.${bondLevel}</span>
+            </div>
+            <div class="w-16 md:w-20 lg:w-24 h-3 bg-surface-container-high rounded-full overflow-hidden p-0.5 border border-surface-container-highest flex">
+              <div
+                class="h-full bg-linear-to-r from-secondary-container to-secondary rounded-full transition-all duration-500 shadow-xs"
+                style="width: ${bondPercent}%"
+              ></div>
+            </div>
+            <span class="text-[10px] font-black text-secondary whitespace-nowrap">${bondXpLabel}</span>
+          </div>
+        </div>
       </header>
 
       <!-- ===================================================================== -->
-      <!-- MOBILE BOND STRIP (VISIBLE ON PHONES)                                 -->
+      <!-- MOBILE BOND STRIP / DUAL PROGRESSION STRIP (VISIBLE ON PHONES < 640px) -->
       <!-- ===================================================================== -->
-      <div class="sm:hidden px-4 py-2 bg-surface-container-low border-b border-surface-container-highest flex items-center justify-between text-xs">
-        <div class="flex items-center gap-1 text-secondary font-black">
-          ${renderIcon('favorite', { className: 'text-base' })}
-          <span>Bond Lv.${bondLevel}</span>
+      <section aria-label="Pet Progression Meters" data-sanctuary-meters="mobile" class="sm:hidden px-3 pt-2.5 pb-1">
+        <div class="bg-surface-container-low rounded-2xl px-3.5 py-2.5 border border-surface-container-highest shadow-md flex flex-col gap-2">
+          <!-- Row 1: Training XP Meter (Level 1-25) -->
+          <div data-sanctuary-meter="training-xp" class="flex items-center gap-2.5">
+            <div class="w-6 h-6 rounded-full bg-cyan-400/15 flex items-center justify-center shrink-0">
+              ${renderIcon('bolt', { className: 'text-base text-cyan-300', filled: true })}
+            </div>
+            <span class="font-headline font-black text-xs text-on-surface w-[68px] shrink-0 whitespace-nowrap">XP Lvl.${petLevel}</span>
+            <div class="flex-1 h-2.5 bg-surface-container-lowest rounded-full overflow-hidden p-0.5 border border-surface-container-highest">
+              <div
+                class="h-full bg-linear-to-r from-cyan-400 to-emerald-400 rounded-full transition-all duration-500"
+                style="width: ${trainingXpPercent}%"
+              ></div>
+            </div>
+            <span class="text-[11px] font-black text-cyan-300 w-[68px] text-right shrink-0 whitespace-nowrap">${petXp}/${xpNeeded} XP</span>
+          </div>
+
+          <!-- Row 2: Bond Level Meter (Level 1-10) -->
+          <div data-sanctuary-meter="bond-level" class="flex items-center gap-2.5">
+            <div class="w-6 h-6 rounded-full bg-secondary/15 flex items-center justify-center shrink-0">
+              ${renderIcon('favorite', { className: 'text-base text-secondary', filled: true })}
+            </div>
+            <span class="font-headline font-black text-xs text-on-surface w-[68px] shrink-0 whitespace-nowrap">Bond Lv.${bondLevel}</span>
+            <div class="flex-1 h-2.5 bg-surface-container-lowest rounded-full overflow-hidden p-0.5 border border-surface-container-highest">
+              <div
+                class="h-full bg-linear-to-r from-secondary-container to-secondary rounded-full transition-all duration-500"
+                style="width: ${bondPercent}%"
+              ></div>
+            </div>
+            <span class="text-[11px] font-black text-secondary w-[68px] text-right shrink-0 whitespace-nowrap">${bondXpLabel}</span>
+          </div>
         </div>
-        <div class="flex-1 mx-3 h-3 bg-surface-container-high rounded-full overflow-hidden border border-surface-container-highest">
-          <div 
-            class="h-full bg-linear-to-r from-secondary to-secondary-fixed rounded-full transition-all"
-            style="width: ${bondPercent}%"
-          ></div>
-        </div>
-        <span class="text-[10px] font-bold text-on-surface-variant">${bondXpLabel}</span>
-      </div>
+      </section>
 
       <!-- ===================================================================== -->
       <!-- MAIN 3D LIVING SANCTUARY HABITAT STAGE                                -->
       <!-- ===================================================================== -->
-      <section aria-label="Pet Sanctuary Stage" class="flex-1 relative flex flex-col items-center justify-center min-h-[380px] sm:min-h-[460px] overflow-hidden transition-all duration-300 ${
+      <section aria-label="Pet Sanctuary Stage" class="flex-1 relative flex flex-col items-center justify-center min-h-[280px] sm:min-h-[460px] mb-24 sm:mb-0 overflow-hidden transition-all duration-300 ${
         activeDrawer === 'wardrobe' ? 'lg:pr-[400px]' : ''
       }">
         
@@ -220,6 +350,7 @@ export function renderPetSanctuaryView() {
         <div class="absolute top-4 right-4 z-10 flex flex-col gap-2">
           <!-- Whistle Quick Hop -->
           <button 
+            type="button"
             id="quick-whistle-btn" 
             class="w-11 h-11 rounded-2xl bg-surface-container/90 hover:bg-surface-bright text-secondary border-2 border-surface-container-highest active:scale-90 transition-all flex items-center justify-center shadow-lg"
             title="Whistle to Pet!"
@@ -230,12 +361,46 @@ export function renderPetSanctuaryView() {
 
           <!-- Belly Tickle Flip -->
           <button 
+            type="button"
             id="quick-tickle-btn" 
             class="w-11 h-11 rounded-2xl bg-surface-container/90 hover:bg-surface-bright text-primary border-2 border-surface-container-highest active:scale-90 transition-all flex items-center justify-center shadow-lg"
             title="Tickle Belly Flip!"
             aria-label="Tickle"
           >
             ${renderIcon('sentiment_very_satisfied', { className: 'text-xl' })}
+          </button>
+
+          <!-- Head Scratch (+5 Bond XP) -->
+          <button
+            type="button"
+            id="quick-head-scratch-btn"
+            class="w-11 h-11 rounded-2xl bg-surface-container/90 hover:bg-surface-bright text-tertiary border-2 border-surface-container-highest active:scale-90 transition-all flex items-center justify-center shadow-lg"
+            title="Scratch Head (+5 Bond XP)"
+            aria-label="Head Scratch (+5 Bond XP)"
+          >
+            ${renderIcon('favorite', { className: 'text-xl' })}
+          </button>
+
+          <!-- Rotate Companion Left -->
+          <button
+            type="button"
+            id="quick-rotate-left-btn"
+            class="w-11 h-11 rounded-2xl bg-surface-container/90 hover:bg-surface-bright text-on-surface border-2 border-surface-container-highest active:scale-90 transition-all flex items-center justify-center shadow-lg"
+            title="Rotate Companion Left (Arrow Left)"
+            aria-label="Rotate Left"
+          >
+            ${renderIcon('chevron_left', { className: 'text-xl' })}
+          </button>
+
+          <!-- Rotate Companion Right -->
+          <button
+            type="button"
+            id="quick-rotate-right-btn"
+            class="w-11 h-11 rounded-2xl bg-surface-container/90 hover:bg-surface-bright text-on-surface border-2 border-surface-container-highest active:scale-90 transition-all flex items-center justify-center shadow-lg"
+            title="Rotate Companion Right (Arrow Right)"
+            aria-label="Rotate Right"
+          >
+            ${renderIcon('chevron_right', { className: 'text-xl' })}
           </button>
         </div>
 
@@ -271,38 +436,144 @@ export function renderPetSanctuaryView() {
         })() : ''}
 
         <!-- 3D Turntable Touch Prompt -->
-        <div class="absolute bottom-2 left-1/2 -translate-x-1/2 z-10 pointer-events-none text-[10px] font-black tracking-wider uppercase text-on-surface-variant/60 bg-surface-container-lowest/60 px-3 py-1 rounded-full border border-surface-container-highest/40 flex items-center gap-1">
+        <div class="absolute bottom-6 sm:bottom-2 left-1/2 -translate-x-1/2 z-10 pointer-events-none text-[10px] font-black tracking-wider uppercase whitespace-nowrap text-on-surface-variant/75 bg-surface-container-lowest/75 px-3 py-1 rounded-full border border-surface-container-highest/50 flex items-center gap-1">
           ${renderIcon('sync', { className: 'text-xs' })}
-          <span>Drag 360° to Orbit • Tap Head to Pet</span>
+          <span>Drag, Arrows, or Buttons to Rotate • Tap or Enter/Space to Pet</span>
         </div>
       </section>
 
       <!-- ===================================================================== -->
-      <!-- VERTICAL FLOATING SIDE TOOLBAR (LEFT SIDE RAIL + MOBILE COLLAPSIBLE FAB) -->
-      <!-- Relocated to the left side to keep the bottom screen and Rex widget 100% clear -->
+      <!-- PERSISTENT MOBILE CARE DOCK (PHONES < 640px, ABOVE BOTTOM NAV)        -->
+      <!-- ===================================================================== -->
+      <section
+        id="sanctuary-mobile-care-dock"
+        aria-label="Mobile Pet Care Actions"
+        class="sm:hidden fixed left-0 right-0 bottom-[calc(4.75rem+var(--safe-area-bottom,0px))] z-30 px-3 select-none pointer-events-none"
+      >
+        <div class="pointer-events-auto max-w-md mx-auto bg-surface-container/95 backdrop-blur-md rounded-2xl p-2 border border-surface-container-highest shadow-2xl">
+          <!-- Secondary Inline Row (toggled by MORE) -->
+          <div
+            id="sanctuary-mobile-more-tray"
+            class="${isMobileMoreOpen ? 'grid' : 'hidden'} grid-cols-3 gap-2 mb-2"
+          >
+            <button
+              type="button"
+              id="mobile-action-roster-btn"
+              class="min-h-[48px] min-w-[44px] py-2 px-2 rounded-xl font-headline font-black text-[11px] flex flex-col items-center justify-center gap-1 border-2 transition-all active:scale-95 shadow-chunky-sm ${
+                activeDrawer === 'roster'
+                  ? 'bg-primary text-slate-950 border-primary'
+                  : 'bg-surface-container-high hover:bg-surface-bright text-primary border-primary/40'
+              }"
+              aria-label="Roster, 24 pet companions"
+            >
+              ${renderIcon('pets', { className: 'text-[20px] leading-none', filled: true })}
+              <span class="tracking-wide leading-none">ROSTER</span>
+            </button>
+
+            <button
+              type="button"
+              id="mobile-action-expedition-btn"
+              class="min-h-[48px] min-w-[44px] py-2 px-2 rounded-xl font-headline font-black text-[11px] flex flex-col items-center justify-center gap-1 border-2 transition-all active:scale-95 shadow-chunky-sm ${
+                activeDrawer === 'expedition'
+                  ? 'bg-secondary text-slate-950 border-secondary'
+                  : 'bg-surface-container-high hover:bg-surface-bright text-secondary border-secondary/40'
+              }"
+              aria-label="Explore, send on adventure"
+            >
+              ${renderIcon('explore', { className: 'text-[20px] leading-none', filled: true })}
+              <span class="tracking-wide leading-none">EXPLORE</span>
+            </button>
+
+            <button
+              type="button"
+              id="mobile-action-workout-btn"
+              class="min-h-[48px] min-w-[44px] py-2 px-2 rounded-xl font-headline font-black text-[11px] flex flex-col items-center justify-center gap-1 border-2 transition-all active:scale-95 shadow-chunky-sm ${
+                activeDrawer === 'workout'
+                  ? 'bg-cyan-400 text-slate-950 border-cyan-300'
+                  : 'bg-surface-container-high hover:bg-surface-bright text-cyan-300 border-cyan-400/40'
+              }"
+              aria-label="Workout, companion workout"
+            >
+              ${renderIcon('fitness_center', { className: 'text-[20px] leading-none', filled: true })}
+              <span class="tracking-wide leading-none">WORKOUT</span>
+            </button>
+          </div>
+
+          <!-- Primary 4-Action Dock Row -->
+          <div class="grid grid-cols-4 gap-2">
+            <button
+              type="button"
+              id="mobile-action-feed-btn"
+              class="min-h-[56px] min-w-[44px] py-2 px-1.5 rounded-xl font-headline font-black text-[11px] flex flex-col items-center justify-center gap-1 border-2 transition-all active:scale-95 shadow-chunky-sm ${
+                activeDrawer === 'feed'
+                  ? 'bg-primary text-slate-950 border-primary'
+                  : 'bg-surface-container-high hover:bg-surface-bright text-primary border-primary/50'
+              }"
+              aria-label="Feed, pet treats"
+            >
+              ${renderIcon('nutrition', { className: 'text-[22px] leading-none', filled: true })}
+              <span class="tracking-wide leading-none">FEED</span>
+            </button>
+
+            <button
+              type="button"
+              id="mobile-action-bath-btn"
+              class="min-h-[56px] min-w-[44px] py-2 px-1.5 rounded-xl font-headline font-black text-[11px] flex flex-col items-center justify-center gap-1 border-2 transition-all active:scale-95 shadow-chunky-sm ${
+                activeDrawer === 'bath'
+                  ? 'bg-cyan-400 text-slate-950 border-cyan-300'
+                  : 'bg-surface-container-high hover:bg-surface-bright text-cyan-300 border-cyan-400/50'
+              }"
+              aria-label="Bath, scrub in bubble lagoon"
+            >
+              ${renderIcon('bubble_chart', { className: 'text-[22px] leading-none', filled: true })}
+              <span class="tracking-wide leading-none">BATH</span>
+            </button>
+
+            <button
+              type="button"
+              id="mobile-action-wardrobe-btn"
+              class="min-h-[56px] min-w-[44px] py-2 px-1.5 rounded-xl font-headline font-black text-[11px] flex flex-col items-center justify-center gap-1 border-2 transition-all active:scale-95 shadow-chunky-sm ${
+                activeDrawer === 'wardrobe'
+                  ? 'bg-secondary text-slate-950 border-secondary'
+                  : 'bg-surface-container-high hover:bg-surface-bright text-secondary border-secondary/50'
+              }"
+              aria-label="Gear, snap-on 3D forged gear"
+            >
+              ${renderIcon('shield', { className: 'text-[22px] leading-none', filled: true })}
+              <span class="tracking-wide leading-none">GEAR</span>
+            </button>
+
+            <button
+              type="button"
+              id="mobile-action-more-btn"
+              class="min-h-[56px] min-w-[44px] py-2 px-1.5 rounded-xl font-headline font-black text-[11px] flex flex-col items-center justify-center gap-1 border-2 transition-all active:scale-95 shadow-chunky-sm ${
+                isMobileMoreOpen
+                  ? 'bg-surface-bright text-on-surface border-primary/60'
+                  : 'bg-surface-container-high hover:bg-surface-bright text-on-surface-variant border-outline-variant/60'
+              }"
+              aria-expanded="${isMobileMoreOpen ? 'true' : 'false'}"
+              aria-controls="sanctuary-mobile-more-tray"
+              aria-label="More pet care actions"
+            >
+              ${renderIcon('grid_view', { className: 'text-[22px] leading-none' })}
+              <span class="tracking-wide leading-none">MORE</span>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- ===================================================================== -->
+      <!-- VERTICAL FLOATING SIDE TOOLBAR (DESKTOP >= 640px LEFT CARE RAIL)      -->
       <!-- ===================================================================== -->
       <aside 
         id="sanctuary-care-toolbar-container"
-        class="fixed left-3 sm:left-5 bottom-24 sm:top-1/2 sm:-translate-y-1/2 sm:bottom-auto z-30 flex flex-col items-start select-none pointer-events-auto"
+        class="hidden sm:flex fixed left-5 top-1/2 -translate-y-1/2 z-30 flex-col items-start select-none pointer-events-auto"
         aria-label="Pet Care Actions"
       >
-        <!-- Mobile Toggle FAB (visible on screens < 640px) -->
-        <button
-          id="care-toolbar-fab"
-          class="sm:hidden w-12 h-12 rounded-2xl bg-surface-container/95 hover:bg-surface-bright text-primary border-2 border-primary/50 shadow-2xl flex items-center justify-center font-headline font-black text-sm active:scale-95 transition-all mb-2 backdrop-blur-md"
-          title="Toggle Pet Care Actions"
-          aria-expanded="${isCareToolbarOpen ? 'true' : 'false'}"
-          aria-label="Toggle Pet Care Menu"
-        >
-          <span class="text-xl transition-transform duration-300 ${isCareToolbarOpen ? 'rotate-90' : ''}">${isCareToolbarOpen ? '✕' : '🐾'}</span>
-        </button>
-
         <!-- Vertical Pill Action Buttons Column -->
         <nav 
           id="sanctuary-care-pills"
-          class="flex flex-col gap-2 p-2 sm:p-2.5 rounded-3xl bg-surface-container/90 sm:bg-surface-container/80 backdrop-blur-xl border-2 border-surface-container-highest shadow-2xl transition-all duration-300 ${
-            isCareToolbarOpen ? 'flex opacity-100 scale-100 pointer-events-auto' : 'hidden sm:flex opacity-100 scale-100 pointer-events-auto'
-          }"
+          class="flex flex-col gap-2 p-2.5 rounded-3xl bg-surface-container/80 backdrop-blur-xl border-2 border-surface-container-highest shadow-2xl transition-all duration-300"
         >
           <!-- 1. FEED TREAT -->
           <button 
@@ -379,8 +650,8 @@ export function renderPetSanctuaryView() {
             id="action-workout-btn" 
             class="sanctuary-dock-btn h-11 sm:h-12 px-3 sm:px-4 rounded-2xl font-headline font-black text-xs sm:text-sm flex items-center gap-2.5 transition-all active:scale-95 border-b-3 shadow-md ${
               activeDrawer === 'workout'
-                ? 'bg-rose-400 text-slate-950 border-[#9b2c2c] ring-2 ring-rose-400/60 scale-105'
-                : 'bg-surface-container-high hover:bg-surface-bright text-on-surface border-surface-container-highest hover:text-rose-300'
+                ? 'bg-cyan-400 text-slate-950 border-[#007b83] ring-2 ring-cyan-400/60 scale-105'
+                : 'bg-surface-container-high hover:bg-surface-bright text-on-surface border-surface-container-highest hover:text-cyan-300'
             }"
             aria-label="Workout, companion workout"
           >
@@ -495,34 +766,53 @@ function renderFeedDrawer(pet, needs) {
       <div>
         <span class="text-xs font-black uppercase text-on-surface-variant tracking-wider block mb-3">Choose a snack to feed ${escapeHtml(pet.name)}:</span>
         <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
-          ${store.getAllFeedableTreats().map(treat => {
-            const stock = store.getTreatStock(treat.id);
-            const isFree = treat.costCoins <= 0;
-            const outOfStock = !isFree && stock <= 0;
-            const maxServings = safeNumber(treat.maxServings || treat.quantityPerPurchase, 3) || 3;
-            const servingsLabel = (treat.usageType === 'multi_use' || treat.quantityPerPurchase > 1)
-              ? `${stock}/${maxServings} Servings`
-              : `${stock} left`;
-            const authorBadge = (treat.isParentCrafted || treat.isCustomAI)
-              ? `<span class="text-[9px] font-black text-amber-300 bg-amber-950/70 px-1.5 py-0.5 rounded border border-amber-600/50 mt-1 truncate max-w-full">⭐ ${escapeHtml(treat.craftedBy || 'Mom & Dad')}</span>`
-              : '';
-            return `
-            <button
-              class="${outOfStock ? 'buy-treat-pack-btn' : 'feed-treat-btn'} flex flex-col items-center text-center p-3.5 rounded-2xl ${outOfStock ? 'bg-amber-950/40 border-amber-500/40 hover:bg-amber-950/60' : 'bg-surface-container-high hover:bg-surface-bright border-surface-container-highest'} border-2 active:scale-95 transition-all shadow-sm group"
-              data-treat-id="${escapeHtml(treat.id)}"
-            >
-              <span class="text-3xl sm:text-4xl group-hover:scale-110 transition-transform ${outOfStock ? 'grayscale opacity-60' : ''}">${outOfStock ? '🔒' : escapeHtml(treat.emoji)}</span>
-              <span class="font-headline font-black text-xs text-on-surface mt-2">${escapeHtml(treat.name)}</span>
-              ${
-                outOfStock
-                  ? `<span class="text-[10px] font-black text-amber-400 mt-0.5">🪙 Buy Pack: ${escapeHtml(treat.costCoins)}</span>`
-                  : `<span class="text-[10px] font-bold text-secondary mt-0.5">+${escapeHtml(treat.hungerFill || treat.hunger || 25)} Hunger</span>
-                     <span class="text-[10px] font-black text-primary">${isFree ? 'Always Free' : servingsLabel}</span>`
-              }
-              ${authorBadge}
-            </button>
-          `;
-          }).join('')}
+          ${(() => {
+            const heroCoins = Math.max(0, safeNumber(store.getState().selectedHero?.coins));
+            return store.getAllFeedableTreats().map(treat => {
+              const stock = store.getTreatStock(treat.id);
+              const treatCost = Math.max(0, safeNumber(treat.costCoins));
+              const isFree = treatCost <= 0;
+              const outOfStock = !isFree && stock <= 0;
+              const canAffordTreat = heroCoins >= treatCost;
+              const treatShortage = Math.max(0, treatCost - heroCoins);
+              const maxServings = safeNumber(treat.maxServings || treat.quantityPerPurchase, 3) || 3;
+              const servingsLabel = (treat.usageType === 'multi_use' || treat.quantityPerPurchase > 1)
+                ? `${stock}/${maxServings} Servings`
+                : `${stock} left`;
+              const authorBadge = (treat.isParentCrafted || treat.isCustomAI)
+                ? `<span class="text-[9px] font-black text-amber-300 bg-amber-950/70 px-1.5 py-0.5 rounded border border-amber-600/50 mt-1 truncate max-w-full">⭐ ${escapeHtml(treat.craftedBy || 'Mom & Dad')}</span>`
+                : '';
+              return `
+              <div class="flex flex-col gap-1.5">
+                <button
+                  type="button"
+                  ${outOfStock && !canAffordTreat ? 'disabled' : ''}
+                  class="${outOfStock ? 'buy-treat-pack-btn' : 'feed-treat-btn'} w-full flex-1 flex flex-col items-center text-center p-3.5 rounded-2xl ${
+                    outOfStock
+                      ? (canAffordTreat
+                        ? 'bg-amber-950/40 border-amber-500/40 hover:bg-amber-950/60'
+                        : 'btn-disabled-surface border-surface-container-highest')
+                      : 'bg-surface-container-high hover:bg-surface-bright border-surface-container-highest'
+                  } border-2 active:scale-95 transition-all shadow-sm group"
+                  data-treat-id="${escapeHtml(treat.id)}"
+                  ${outOfStock ? `data-cost-coins="${treatCost}"` : ''}
+                >
+                  <span class="text-3xl sm:text-4xl group-hover:scale-110 transition-transform ${outOfStock ? 'grayscale opacity-60' : ''}">${outOfStock ? '🔒' : escapeHtml(treat.emoji)}</span>
+                  <span class="font-headline font-black text-xs text-on-surface mt-2">${escapeHtml(treat.name)}</span>
+                  ${
+                    outOfStock
+                      ? (canAffordTreat
+                        ? `<span data-confirm-label class="text-[10px] font-black text-amber-400 mt-0.5">🪙 Buy Pack: ${escapeHtml(treatCost)}</span>`
+                        : `<span class="text-[10px] font-black text-on-surface-variant mt-0.5">Need ${treatShortage} more 🪙</span>`)
+                      : `<span class="text-[10px] font-bold text-secondary mt-0.5">+${escapeHtml(treat.hungerFill || treat.hunger || 25)} Hunger</span>
+                         <span class="text-[10px] font-black text-primary">${isFree ? 'Always Free' : servingsLabel}</span>`
+                  }
+                  ${authorBadge}
+                </button>
+              </div>
+            `;
+            }).join('');
+          })()}
         </div>
       </div>
     </div>
@@ -681,57 +971,80 @@ function renderWardrobeDrawer(pet, equippedGear) {
 
         <!-- Available Gear Items Grid -->
         <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-2.5 max-h-[36vh] lg:max-h-none overflow-y-auto pr-1">
-          ${availableItems.map(item => {
-            const currentlyEquipped = equippedGear[activeCategory] || equippedGear[categories.find(c => c.id === activeCategory)?.legacyKey];
-            const isEquipped = currentlyEquipped && (currentlyEquipped.id === item.id || currentlyEquipped === item.id);
-            const halo = getGearHaloStyle(item.level || 1);
-            const isOwned = store.isGearOwned(item);
-            const price = store.getGearPrice(item);
+          ${(() => {
+            const heroCoins = Math.max(0, safeNumber(store.getState().selectedHero?.coins));
+            return availableItems.map(item => {
+              const currentlyEquipped = equippedGear[activeCategory] || equippedGear[categories.find(c => c.id === activeCategory)?.legacyKey];
+              const isEquipped = currentlyEquipped && (currentlyEquipped.id === item.id || currentlyEquipped === item.id);
+              const halo = getGearHaloStyle(item.level || 1);
+              const isOwned = store.isGearOwned(item);
+              const price = Math.max(0, safeNumber(store.getGearPrice(item)));
+              const canAfford = heroCoins >= price;
+              const coinsNeeded = Math.max(0, price - heroCoins);
 
-            return `
-              <div class="p-3.5 rounded-2xl bg-surface-container-high border-2 flex items-center justify-between gap-3 transition-all ${
-                isEquipped ? `${halo.border} ${halo.bg} shadow-md` : !isOwned ? 'border-surface-container-highest opacity-80' : 'border-surface-container-highest hover:border-primary/50'
-              }">
-                <div class="flex items-center gap-3 min-w-0">
-                  <div class="w-12 h-12 rounded-2xl shrink-0 flex items-center justify-center ${halo.bg} border-2 ${halo.border} ${halo.haloShadow}">
-                    ${renderIcon(!isOwned ? 'lock' : (item.icon || 'shield'), { className: `text-xl ${halo.text}` })}
-                  </div>
-                  <div class="flex flex-col min-w-0">
-                    <div class="flex items-center gap-1.5">
-                      <span class="font-headline font-black text-xs text-on-surface truncate">${escapeHtml(item.name)}</span>
-                      <span class="px-1.5 py-0.2 rounded-md text-[9px] font-black uppercase ${halo.text} bg-slate-950 border ${halo.border}">
-                        ${escapeHtml(item.levelLabel || `Lv.${item.level}`)}
-                      </span>
+              return `
+                <div class="p-3.5 rounded-2xl bg-surface-container-high border-2 flex items-center justify-between gap-3 flex-wrap transition-all ${
+                  isEquipped ? `${halo.border} ${halo.bg} shadow-md` : !isOwned ? 'border-surface-container-highest opacity-80' : 'border-surface-container-highest hover:border-primary/50'
+                }">
+                  <div class="flex items-center gap-3 min-w-0 flex-1">
+                    <div class="w-12 h-12 rounded-2xl shrink-0 flex items-center justify-center ${halo.bg} border-2 ${halo.border} ${halo.haloShadow}">
+                      ${renderIcon(!isOwned ? 'lock' : (item.icon || 'shield'), { className: `text-xl ${halo.text}` })}
                     </div>
-                    <span class="text-[10px] text-on-surface-variant truncate">${escapeHtml(item.desc)}</span>
-                    <span class="text-[10px] font-black text-emerald-400 mt-0.5">${escapeHtml(item.statBonusLabel)}</span>
+                    <div class="flex flex-col min-w-0">
+                      <div class="flex items-center gap-1.5">
+                        <span class="font-headline font-black text-xs text-on-surface truncate">${escapeHtml(item.name)}</span>
+                        <span class="px-1.5 py-0.2 rounded-md text-[9px] font-black uppercase ${halo.text} bg-slate-950 border ${halo.border}">
+                          ${escapeHtml(item.levelLabel || `Lv.${item.level}`)}
+                        </span>
+                      </div>
+                      <span class="text-[10px] text-on-surface-variant truncate">${escapeHtml(item.desc)}</span>
+                      <span class="text-[10px] font-black text-emerald-400 mt-0.5">${escapeHtml(item.statBonusLabel)}</span>
+                    </div>
+                  </div>
+
+                  <div class="flex items-center gap-2 shrink-0 flex-wrap justify-end">
+                  ${!isOwned ? (
+                    canAfford ? `
+                      <button
+                        type="button"
+                        class="buy-wardrobe-gear-btn min-h-[44px] px-3 py-2 rounded-xl font-headline font-black text-xs shrink-0 active:scale-95 transition-all bg-amber-500 text-slate-950 border-b-2 border-amber-700 hover:brightness-110 shadow-xs"
+                        data-category="${escapeHtml(activeCategory)}"
+                        data-gear-id="${escapeHtml(item.id)}"
+                        data-cost-coins="${price}"
+                      >
+                        🪙 ${price}
+                      </button>
+                    ` : `
+                      <button
+                        type="button"
+                        disabled
+                        class="buy-wardrobe-gear-btn btn-disabled-surface min-h-[44px] px-3 py-2 rounded-xl font-headline font-black text-xs shrink-0"
+                        data-category="${escapeHtml(activeCategory)}"
+                        data-gear-id="${escapeHtml(item.id)}"
+                        data-cost-coins="${price}"
+                      >
+                        Need ${coinsNeeded} more 🪙
+                      </button>
+                    `
+                  ) : `
+                    <button
+                      type="button"
+                      class="${isEquipped ? 'wardrobe-unequip-btn' : 'wardrobe-equip-btn'} min-h-[44px] px-3 py-2 rounded-xl font-headline font-black text-xs shrink-0 active:scale-95 transition-all ${
+                        isEquipped
+                          ? 'bg-rose-500/20 text-rose-300 border border-rose-500/40 hover:bg-rose-500/30'
+                          : 'bg-primary text-slate-950 border-b-2 border-[#1b7a43] hover:bg-emerald-400 shadow-xs'
+                      }"
+                      data-category="${escapeHtml(activeCategory)}"
+                      data-gear-id="${escapeHtml(item.id)}"
+                    >
+                      ${isEquipped ? 'UNEQUIP' : 'EQUIP'}
+                    </button>
+                  `}
                   </div>
                 </div>
-
-                ${!isOwned ? `
-                  <button
-                    class="buy-wardrobe-gear-btn px-3 py-2 rounded-xl font-headline font-black text-xs shrink-0 active:scale-95 transition-all bg-amber-500 text-slate-950 border-b-2 border-amber-700 hover:brightness-110 shadow-xs"
-                    data-category="${escapeHtml(activeCategory)}"
-                    data-gear-id="${escapeHtml(item.id)}"
-                  >
-                    🪙 ${price}
-                  </button>
-                ` : `
-                  <button
-                    class="${isEquipped ? 'wardrobe-unequip-btn' : 'wardrobe-equip-btn'} px-3 py-2 rounded-xl font-headline font-black text-xs shrink-0 active:scale-95 transition-all ${
-                      isEquipped
-                        ? 'bg-rose-500/20 text-rose-300 border border-rose-500/40 hover:bg-rose-500/30'
-                        : 'bg-primary text-slate-950 border-b-2 border-[#1b7a43] hover:bg-emerald-400 shadow-xs'
-                    }"
-                    data-category="${escapeHtml(activeCategory)}"
-                    data-gear-id="${escapeHtml(item.id)}"
-                  >
-                    ${isEquipped ? 'UNEQUIP' : 'EQUIP'}
-                  </button>
-                `}
-              </div>
-            `;
-          }).join('')}
+              `;
+            }).join('');
+          })()}
         </div>
       </div>
     </div>
@@ -742,50 +1055,276 @@ function renderWardrobeDrawer(pet, equippedGear) {
 // DRAWER: EXPEDITION (ADVENTURE)
 // -----------------------------------------------------------------------------
 function renderExpeditionDrawer(pet) {
-  const sanct = store.getPetSanctuaryState();
-  const exp = sanct.expedition || { active: false };
-  let content;
+  const state = store.getState();
+  const hero = store.getSelectedHero?.() || state.selectedHero || {};
+  const heroLevel = Math.max(1, Math.floor(safeNumber(hero.level, 1)));
+  const maxSlots = heroLevel >= 3 ? 2 : 1;
+  const heroCoins = Math.max(0, Math.floor(safeNumber(hero.coins, 0)));
+  const activeExpeditions = getHeroActiveExpeditions();
+  const now = Date.now();
 
-  if (exp.active) {
-    const elapsed = Date.now() - exp.startTime;
-    const remaining = exp.durationMs - elapsed;
-    if (remaining <= 0) {
-      content = `
-        <div class="flex flex-col items-center gap-4 text-center">
-          <span class="text-5xl">🏆</span>
-          <h4 class="font-bold text-xl text-emerald-400">Expedition Complete!</h4>
-          <p class="text-xs text-on-surface-variant">${escapeHtml(pet.name)} brought back shiny rewards from the adventure!</p>
-          <button id="claim-expedition-btn" class="bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black py-3 px-8 rounded-2xl text-sm shadow-xl active:scale-95">
-            Claim Rewards (100 Coins 🪙, 50 Pet Training XP ⚡)
-          </button>
+  const biomeId = safeExpeditionBiomeId(selectedExpeditionBiomeId);
+  const durationMinutes = safeExpeditionDurationMinutes(selectedExpeditionDurationMinutes);
+  const canAffordSnack = heroCoins >= EXPEDITION_SNACK_COST;
+  const effectiveSnackPacked = Boolean(selectedExpeditionSnack && canAffordSnack);
+  const preview = previewExpeditionRewards(pet, biomeId, durationMinutes, effectiveSnackPacked);
+
+  const isActivePetExploring = activeExpeditions.some((e) => String(e.petId) === String(pet.id));
+  const hasOpenSlot = activeExpeditions.length < maxSlots;
+
+  let firstClaimBtnAssigned = false;
+
+  const activeSectionHtml = activeExpeditions.length > 0 ? `
+    <div class="flex flex-col gap-3">
+      <div class="flex items-center justify-between">
+        <span class="text-xs font-black uppercase text-on-surface-variant tracking-wider">
+          Active Expeditions (${activeExpeditions.length}/${maxSlots})
+        </span>
+        <span class="text-[11px] font-bold text-amber-300">
+          ${maxSlots > 1 ? 'Level 3+ Multi-Slot Active' : '1 Slot Active'}
+        </span>
+      </div>
+
+      <div class="flex flex-col gap-2.5">
+        ${activeExpeditions.map((exp) => {
+          const endTime = safeNumber(exp.endTime, now);
+          const remaining = Math.max(0, endTime - now);
+          const isComplete = remaining <= 0;
+          const expPetName = escapeHtml(exp.petName || pet.name || 'Your companion');
+          const expBiomeName = escapeHtml(exp.biomeName || EXPEDITION_BIOMES[0].name);
+          const expBiomeEmoji = escapeHtml(exp.biomeEmoji || EXPEDITION_BIOMES[0].emoji);
+          const expDuration = safeNumber(exp.durationMinutes, 15);
+          const expIdAttr = escapeHtml(exp.id || '');
+          const assignLegacyId = isComplete && !firstClaimBtnAssigned;
+          if (assignLegacyId) firstClaimBtnAssigned = true;
+
+          return `
+            <div class="p-3.5 rounded-2xl bg-surface-container-lowest border-2 ${isComplete ? 'border-emerald-500/60' : 'border-amber-500/40'} flex flex-col gap-3">
+              <div class="flex items-center justify-between gap-2">
+                <div class="flex items-center gap-2.5 min-w-0">
+                  <span class="text-2xl shrink-0" aria-hidden="true">${expBiomeEmoji}</span>
+                  <div class="flex flex-col min-w-0">
+                    <span class="font-headline font-black text-sm text-on-surface truncate">${expPetName}</span>
+                    <span class="text-xs font-bold text-on-surface-variant truncate">${expBiomeName} • ${expDuration}m</span>
+                  </div>
+                </div>
+                <div class="flex items-center gap-1.5 shrink-0 flex-wrap justify-end">
+                  ${exp.affinityBonus ? '<span class="px-2 py-0.5 rounded-full text-[10px] font-black bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">✨ +35%</span>' : ''}
+                  ${exp.snackPacked ? '<span class="px-2 py-0.5 rounded-full text-[10px] font-black bg-amber-500/20 text-amber-300 border border-amber-500/40">🍎 +20%</span>' : ''}
+                </div>
+              </div>
+
+              ${isComplete ? `
+                <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pt-1 border-t border-surface-container-highest">
+                  <span class="text-xs font-black text-emerald-400 flex items-center gap-1.5">
+                    <span aria-hidden="true">🏆</span>
+                    <span>Expedition Complete! Ready to claim</span>
+                  </span>
+                  <button
+                    type="button"
+                    ${assignLegacyId ? 'id="claim-expedition-btn"' : ''}
+                    class="claim-expedition-btn min-h-[44px] bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-headline font-black py-2.5 px-5 rounded-xl text-xs shadow-lg active:scale-95 transition-all shrink-0"
+                    data-expedition-id="${expIdAttr}"
+                  >
+                    Claim Rewards 🎁
+                  </button>
+                </div>
+              ` : `
+                <div class="flex items-center justify-between gap-2 pt-1 border-t border-surface-container-highest">
+                  <span class="text-xs font-bold text-amber-300 flex items-center gap-1.5">
+                    <span aria-hidden="true">🏕️</span>
+                    <span>Exploring...</span>
+                  </span>
+                  <span
+                    class="expedition-countdown-display text-sm font-mono font-black text-white"
+                    data-expedition-id="${expIdAttr}"
+                    data-end-time="${endTime}"
+                  >${formatExpeditionCountdown(remaining)}</span>
+                </div>
+              `}
+            </div>
+          `;
+        }).join('')}
+      </div>
+    </div>
+  ` : '';
+
+  let dispatchSectionHtml;
+  if (!hasOpenSlot) {
+    dispatchSectionHtml = `
+      <div class="p-3.5 rounded-2xl bg-surface-container-lowest border border-surface-container-highest text-center text-xs font-bold text-on-surface-variant">
+        ${maxSlots >= 2
+          ? 'All 2 expedition slots are active! Complete a chore for a 15-minute Turbo Boost.'
+          : '1/1 Expedition slot active. Reach Hero Level 3 to unlock a 2nd concurrent expedition slot!'}
+      </div>
+    `;
+  } else if (isActivePetExploring) {
+    dispatchSectionHtml = `
+      <div class="p-4 rounded-2xl bg-surface-container-lowest border-2 border-tertiary/40 flex flex-col sm:flex-row items-center justify-between gap-3 text-center sm:text-left">
+        <div class="flex flex-col gap-0.5">
+          <span class="font-headline font-black text-sm text-on-surface">${escapeHtml(pet.name)} is already exploring!</span>
+          <span class="text-xs text-on-surface-variant">You have an open expedition slot (${activeExpeditions.length}/${maxSlots}). Pick another companion to send out!</span>
         </div>
-      `;
-    } else {
-      const min = Math.floor(remaining / 60000);
-      const sec = Math.floor((remaining % 60000) / 1000);
-      content = `
-        <div class="flex flex-col items-center gap-4 text-center">
-          <span class="text-5xl animate-bounce">🏕️</span>
-          <h4 class="font-bold text-xl text-amber-400">${escapeHtml(pet.name)} is Exploring!</h4>
-          <p id="expedition-countdown-display" class="text-lg text-white font-mono">${min}m ${sec}s remaining</p>
-        </div>
-      `;
-    }
+        <button
+          type="button"
+          id="expedition-switch-pet-btn"
+          class="min-h-[44px] px-4 py-2.5 rounded-xl bg-tertiary hover:brightness-110 text-slate-950 font-headline font-black text-xs shrink-0 active:scale-95 transition-all"
+        >
+          Switch Pet 🐾
+        </button>
+      </div>
+    `;
   } else {
-    content = `
-      <div class="flex flex-col items-center gap-4 text-center">
-        <p class="text-sm text-slate-300">Send ${escapeHtml(pet.name)} on a 15-minute adventure to explore uncharted trails and discover rewards!</p>
-        <div class="p-3 bg-surface-container-lowest rounded-2xl border border-surface-container-highest text-xs text-secondary font-bold">
-          Rewards: 100 Hero Coins 🪙 + 50 Pet Training XP ⚡
+    dispatchSectionHtml = `
+      <div class="flex flex-col gap-4">
+        <div class="flex items-center justify-between gap-2">
+          <span class="text-xs font-black uppercase text-on-surface-variant tracking-wider">
+            1. Choose Biome for ${escapeHtml(pet.name)}
+          </span>
+          <span class="text-[11px] font-bold text-on-surface-variant">
+            Slots: ${activeExpeditions.length}/${maxSlots}
+          </span>
         </div>
-        <button id="start-expedition-btn" class="bg-amber-500 hover:bg-amber-400 text-slate-950 font-black py-3 px-8 rounded-2xl text-sm shadow-lg active:scale-95">
-          Send on Adventure
+
+        <!-- Biome Selection Grid (4 Biomes) -->
+        <div class="grid grid-cols-2 gap-2.5">
+          ${EXPEDITION_BIOMES.map((biome) => {
+            const isSelected = biome.id === biomeId;
+            const affinity = calculateExpeditionAffinity(pet, biome.id);
+            return `
+              <button
+                type="button"
+                class="expedition-biome-btn min-h-[88px] p-3 rounded-2xl text-left flex flex-col justify-between gap-1.5 border-2 transition-all active:scale-95 bg-linear-to-br ${biome.gradient} ${
+                  isSelected
+                    ? `${biome.accentBorder} ring-2 ring-amber-400/70 shadow-lg`
+                    : 'border-surface-container-highest hover:border-amber-400/40 opacity-90'
+                }"
+                data-biome-id="${escapeHtml(biome.id)}"
+                aria-pressed="${isSelected ? 'true' : 'false'}"
+              >
+                <div class="flex items-start justify-between gap-1.5">
+                  <span class="text-2xl leading-none" aria-hidden="true">${escapeHtml(biome.emoji)}</span>
+                  ${affinity.hasAffinity ? `
+                    <span class="px-1.5 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wide bg-emerald-500/25 text-emerald-300 border border-emerald-400/50 leading-tight">
+                      ✨ +35% Affinity
+                    </span>
+                  ` : ''}
+                </div>
+                <div class="flex flex-col min-w-0">
+                  <span class="font-headline font-black text-xs text-on-surface leading-snug">${escapeHtml(biome.name)}</span>
+                  <span class="text-[10px] font-bold text-on-surface-variant truncate">${escapeHtml(biome.title)}</span>
+                </div>
+              </button>
+            `;
+          }).join('')}
+        </div>
+
+        <!-- Duration Picker (3 Durations) -->
+        <div class="flex flex-col gap-2">
+          <span class="text-xs font-black uppercase text-on-surface-variant tracking-wider">
+            2. Choose Duration
+          </span>
+          <div class="grid grid-cols-3 gap-2">
+            ${EXPEDITION_DURATIONS.map((dur) => {
+              const isSelected = dur.minutes === durationMinutes;
+              return `
+                <button
+                  type="button"
+                  class="expedition-duration-btn min-h-[64px] p-2.5 rounded-2xl flex flex-col items-center justify-center text-center gap-0.5 border-2 transition-all active:scale-95 ${
+                    isSelected
+                      ? 'bg-amber-500/20 border-amber-400 text-on-surface ring-2 ring-amber-400/50 shadow-md'
+                      : 'bg-surface-container-lowest border-surface-container-highest text-on-surface-variant hover:border-amber-400/40'
+                  }"
+                  data-duration-minutes="${dur.minutes}"
+                  aria-pressed="${isSelected ? 'true' : 'false'}"
+                >
+                  <span class="text-lg leading-none" aria-hidden="true">${escapeHtml(dur.emoji)}</span>
+                  <span class="font-headline font-black text-xs text-on-surface">${dur.minutes}m</span>
+                  <span class="text-[10px] font-bold text-on-surface-variant leading-tight line-clamp-1">${escapeHtml(dur.label)}</span>
+                </button>
+              `;
+            }).join('')}
+          </div>
+        </div>
+
+        <!-- Snack Boost Toggle (5 Coins) -->
+        <button
+          type="button"
+          id="expedition-snack-toggle"
+          class="min-h-[52px] w-full p-3 rounded-2xl border-2 flex items-center justify-between gap-3 text-left transition-all ${
+            !canAffordSnack
+              ? 'bg-surface-container-lowest border-surface-container-highest opacity-60 cursor-not-allowed'
+              : effectiveSnackPacked
+                ? 'bg-amber-500/20 border-amber-400 ring-2 ring-amber-400/40 active:scale-98'
+                : 'bg-surface-container-lowest border-surface-container-highest hover:border-amber-400/50 active:scale-98'
+          }"
+          aria-pressed="${effectiveSnackPacked ? 'true' : 'false'}"
+          ${!canAffordSnack ? 'disabled' : ''}
+        >
+          <div class="flex items-center gap-2.5 min-w-0">
+            <span class="text-2xl shrink-0" aria-hidden="true">🍎</span>
+            <div class="flex flex-col min-w-0">
+              <span class="font-headline font-black text-xs text-on-surface">Pack Trail Snack (+20% Rewards)</span>
+              <span class="text-[11px] font-bold text-on-surface-variant">
+                ${canAffordSnack
+                  ? `Costs ${EXPEDITION_SNACK_COST} Coins 🪙 (You have ${heroCoins})`
+                  : `Need ${EXPEDITION_SNACK_COST} Coins 🪙 (You have ${heroCoins})`}
+              </span>
+            </div>
+          </div>
+          <span class="px-2.5 py-1 rounded-full text-[10px] font-black uppercase shrink-0 ${
+            effectiveSnackPacked
+              ? 'bg-amber-400 text-slate-950'
+              : 'bg-surface-container-high text-on-surface-variant border border-surface-container-highest'
+          }">
+            ${effectiveSnackPacked ? 'PACKED' : canAffordSnack ? '+5 🪙' : 'LOCKED'}
+          </span>
+        </button>
+
+        <!-- Live Reward Preview -->
+        <div id="expedition-reward-preview" class="p-3.5 rounded-2xl bg-surface-container-lowest border border-surface-container-highest flex flex-col gap-2">
+          <div class="flex items-center justify-between gap-2 flex-wrap">
+            <span class="text-[11px] font-black uppercase tracking-wider text-on-surface-variant">
+              Estimated Rewards
+            </span>
+            <div class="flex items-center gap-1.5 flex-wrap">
+              ${preview.affinity.hasAffinity ? '<span class="px-2 py-0.5 rounded-full text-[10px] font-black bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">✨ +35% Affinity</span>' : ''}
+              ${effectiveSnackPacked ? '<span class="px-2 py-0.5 rounded-full text-[10px] font-black bg-amber-500/20 text-amber-300 border border-amber-500/40">🍎 +20% Snack</span>' : ''}
+            </div>
+          </div>
+          <div class="grid grid-cols-3 gap-2 text-center">
+            <div class="p-2 rounded-xl bg-surface-container-high border border-surface-container-highest">
+              <span class="block font-headline font-black text-sm text-secondary">+${preview.coinsAwarded} 🪙</span>
+              <span class="block text-[10px] font-bold text-on-surface-variant">Habit Coins</span>
+            </div>
+            <div class="p-2 rounded-xl bg-surface-container-high border border-surface-container-highest">
+              <span class="block font-headline font-black text-sm text-primary">+${preview.xpAwarded} ⭐</span>
+              <span class="block text-[10px] font-bold text-on-surface-variant">Hero XP</span>
+            </div>
+            <div class="p-2 rounded-xl bg-surface-container-high border border-surface-container-highest">
+              <span class="block font-headline font-black text-sm text-cyan-300">+${preview.petTrainingXp} ⚡</span>
+              <span class="block text-[10px] font-bold text-on-surface-variant">Pet Training XP</span>
+            </div>
+          </div>
+          <div class="flex items-center justify-between text-[10px] font-bold text-on-surface-variant pt-0.5">
+            <span>🏺 Artifact chance: ${Math.round(preview.artifactChance * 100)}%</span>
+            <span>🛡️ Gear chance: ${Math.round(preview.gearChance * 100)}%</span>
+          </div>
+        </div>
+
+        <!-- Start Expedition Button -->
+        <button
+          type="button"
+          id="start-expedition-btn"
+          class="w-full min-h-[48px] bg-amber-500 hover:bg-amber-400 text-slate-950 font-headline font-black py-3 px-6 rounded-2xl text-sm shadow-lg active:scale-95 transition-all"
+        >
+          Send ${escapeHtml(pet.name)} to ${escapeHtml(preview.biome.name)} (${durationMinutes}m)${effectiveSnackPacked ? ` • ${EXPEDITION_SNACK_COST} 🪙` : ''}
         </button>
       </div>
     `;
   }
 
-  return `<div class="flex flex-col gap-5">${content}</div>`;
+  return `<div class="flex flex-col gap-5">${activeSectionHtml}${dispatchSectionHtml}</div>`;
 }
 
 // -----------------------------------------------------------------------------
@@ -1072,10 +1611,11 @@ function renderRosterDrawer(activePet) {
                 </div>
               </div>
 
-              <div class="mt-3 pt-2.5 border-t border-surface-container-highest/60 flex items-center justify-between gap-2">
+              <div class="mt-3 pt-2.5 border-t border-surface-container-highest/60 flex items-center justify-between gap-2 flex-wrap">
                 <span class="text-[10px] text-on-surface-variant font-medium truncate max-w-[130px]">
                   ${escapeHtml(pet.workoutName || 'Hero Stomp')}
                 </span>
+                <div class="flex items-center gap-2 shrink-0 flex-wrap justify-end">
                 ${isActive ? `
                   <span class="px-3 py-1 rounded-xl bg-primary text-slate-950 font-black text-[11px] uppercase tracking-wider flex items-center gap-1 shadow-xs">
                     ${renderIcon('check_circle', { className: 'text-xs' })}
@@ -1083,6 +1623,7 @@ function renderRosterDrawer(activePet) {
                   </span>
                 ` : isOwned ? `
                   <button 
+                    type="button"
                     class="switch-pet-btn px-3 py-1 rounded-xl bg-surface-container hover:bg-primary hover:text-slate-950 text-on-surface font-black text-[11px] uppercase tracking-wider border border-surface-container-highest active:scale-95 transition-all"
                     data-pet-id="${escapeHtml(pet.id)}"
                   >
@@ -1093,15 +1634,29 @@ function renderRosterDrawer(activePet) {
                     ${renderIcon('egg', { className: 'text-xs' })}
                     <span>In a magic egg</span>
                   </span>
-                ` : `
+                ` : heroCoins >= PET_PRICE_COINS ? `
                   <button 
-                    class="unlock-sanctuary-pet-btn px-3 py-1 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-[11px] uppercase tracking-wider border-b-2 border-amber-700 active:scale-95 transition-all inline-flex items-center gap-1 shadow-xs shrink-0"
+                    type="button"
+                    class="unlock-sanctuary-pet-btn min-h-[44px] px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-[11px] uppercase tracking-wider border-b-2 border-amber-700 active:scale-95 transition-all inline-flex items-center gap-1 shadow-xs shrink-0"
                     data-pet-id="${escapeHtml(pet.id)}"
+                    data-cost-coins="${PET_PRICE_COINS}"
                   >
                     ${renderIcon('lock_open', { className: 'text-xs' })}
-                    <span>UNLOCK ${PET_PRICE_COINS} 🪙</span>
+                    <span data-confirm-label>UNLOCK ${PET_PRICE_COINS} 🪙</span>
+                  </button>
+                ` : `
+                  <button 
+                    type="button"
+                    disabled
+                    class="unlock-sanctuary-pet-btn btn-disabled-surface min-h-[44px] px-3 py-1.5 rounded-xl font-black text-[11px] tracking-wider inline-flex items-center gap-1 shrink-0"
+                    data-pet-id="${escapeHtml(pet.id)}"
+                    data-cost-coins="${PET_PRICE_COINS}"
+                  >
+                    ${renderIcon('lock', { className: 'text-xs' })}
+                    <span>Need ${Math.max(0, PET_PRICE_COINS - heroCoins)} more 🪙</span>
                   </button>
                 `}
+                </div>
               </div>
             </div>
           `;
@@ -1135,8 +1690,10 @@ export function attachPetSanctuaryListeners() {
   const backBtn = document.getElementById('sanctuary-back-btn');
   if (backBtn) {
     backBtn.addEventListener('click', () => {
+      clearExpeditionInterval();
       Sound.bloop();
-      store.navigate('dashboard');
+      const targetView = resolveSanctuaryBackTarget(store.getState().previousView);
+      store.navigate(targetView);
     });
   }
 
@@ -1144,6 +1701,7 @@ export function attachPetSanctuaryListeners() {
   const drawerCloseBtn = document.getElementById('drawer-close-btn');
   if (drawerCloseBtn) {
     drawerCloseBtn.addEventListener('click', () => {
+      clearExpeditionInterval();
       Sound.bloop();
       store.closeSanctuaryDrawer();
     });
@@ -1151,6 +1709,7 @@ export function attachPetSanctuaryListeners() {
   const drawerBackdrop = document.getElementById('drawer-backdrop');
   if (drawerBackdrop) {
     drawerBackdrop.addEventListener('click', () => {
+      clearExpeditionInterval();
       store.closeSanctuaryDrawer();
     });
   }
@@ -1172,141 +1731,239 @@ export function attachPetSanctuaryListeners() {
     });
   }
 
-  // Mobile Care Toolbar FAB Toggle
-  const careFab = document.getElementById('care-toolbar-fab');
-  const carePillsNav = document.getElementById('sanctuary-care-pills');
-  if (careFab) {
-    careFab.addEventListener('click', () => {
+  // Quick Head Scratch (+5 Bond XP)
+  const headScratchBtn = document.getElementById('quick-head-scratch-btn');
+  if (headScratchBtn) {
+    headScratchBtn.addEventListener('click', () => {
+      if (activeCanvasInstance) activeCanvasInstance.triggerHeadScratch();
+    });
+  }
+
+  // Quick Rotate Left / Right
+  const rotateLeftBtn = document.getElementById('quick-rotate-left-btn');
+  if (rotateLeftBtn) {
+    rotateLeftBtn.addEventListener('click', () => {
+      if (activeCanvasInstance) activeCanvasInstance.rotateBy(-Math.PI / 6);
+    });
+  }
+
+  const rotateRightBtn = document.getElementById('quick-rotate-right-btn');
+  if (rotateRightBtn) {
+    rotateRightBtn.addEventListener('click', () => {
+      if (activeCanvasInstance) activeCanvasInstance.rotateBy(Math.PI / 6);
+    });
+  }
+
+  // Mobile Care Dock: MORE Tray Toggle
+  const mobileMoreBtn = document.getElementById('mobile-action-more-btn');
+  const mobileMoreTray = document.getElementById('sanctuary-mobile-more-tray');
+  if (mobileMoreBtn) {
+    mobileMoreBtn.addEventListener('click', () => {
       Sound.pop();
-      isCareToolbarOpen = !isCareToolbarOpen;
-      careFab.setAttribute('aria-expanded', isCareToolbarOpen ? 'true' : 'false');
-      if (carePillsNav) {
-        if (isCareToolbarOpen) {
-          carePillsNav.classList.remove('hidden');
-          carePillsNav.classList.add('flex', 'opacity-100', 'scale-100');
+      isMobileMoreOpen = !isMobileMoreOpen;
+      mobileMoreBtn.setAttribute('aria-expanded', isMobileMoreOpen ? 'true' : 'false');
+      if (mobileMoreTray) {
+        if (isMobileMoreOpen) {
+          mobileMoreTray.classList.remove('hidden');
+          mobileMoreTray.classList.add('grid');
         } else {
-          carePillsNav.classList.add('hidden');
-          carePillsNav.classList.remove('flex');
+          mobileMoreTray.classList.add('hidden');
+          mobileMoreTray.classList.remove('grid');
         }
       }
-      const fabIcon = careFab.querySelector('span');
-      if (fabIcon) {
-        fabIcon.textContent = isCareToolbarOpen ? '✕' : '🐾';
-        if (isCareToolbarOpen) {
-          fabIcon.classList.add('rotate-90');
-        } else {
-          fabIcon.classList.remove('rotate-90');
-        }
+      if (isMobileMoreOpen) {
+        mobileMoreBtn.classList.add('bg-surface-bright', 'text-on-surface', 'border-primary/60');
+        mobileMoreBtn.classList.remove('bg-surface-container-high', 'text-on-surface-variant', 'border-outline-variant/60');
+      } else {
+        mobileMoreBtn.classList.remove('bg-surface-bright', 'text-on-surface', 'border-primary/60');
+        mobileMoreBtn.classList.add('bg-surface-container-high', 'text-on-surface-variant', 'border-outline-variant/60');
       }
     });
   }
 
-  // Left Toolbar Actions: Feed, Bath, Wardrobe, Roster, Expedition, Workout
-  const feedBtn = document.getElementById('action-feed-btn');
-  if (feedBtn) {
-    feedBtn.addEventListener('click', () => {
-      Sound.bloop();
-      store.openSanctuaryDrawer('feed');
-    });
+  // Mobile Care Dock & Desktop Left Rail Actions: Feed, Bath, Wardrobe, Roster, Expedition, Workout
+  const openDrawerFromAction = (drawerName) => {
+    Sound.bloop();
+    isMobileMoreOpen = false;
+    if (mobileMoreBtn) {
+      mobileMoreBtn.setAttribute('aria-expanded', 'false');
+    }
+    if (mobileMoreTray) {
+      mobileMoreTray.classList.add('hidden');
+      mobileMoreTray.classList.remove('grid');
+    }
+    store.openSanctuaryDrawer(drawerName);
+  };
+
+  const drawerButtonBindings = [
+    ['action-feed-btn', 'feed'],
+    ['mobile-action-feed-btn', 'feed'],
+    ['action-bath-btn', 'bath'],
+    ['mobile-action-bath-btn', 'bath'],
+    ['action-wardrobe-btn', 'wardrobe'],
+    ['mobile-action-wardrobe-btn', 'wardrobe'],
+    ['action-roster-dock-btn', 'roster'],
+    ['mobile-action-roster-btn', 'roster'],
+    ['action-expedition-btn', 'expedition'],
+    ['mobile-action-expedition-btn', 'expedition'],
+    ['action-workout-btn', 'workout'],
+    ['mobile-action-workout-btn', 'workout']
+  ];
+  for (const [btnId, drawerName] of drawerButtonBindings) {
+    const btn = document.getElementById(btnId);
+    if (btn) {
+      btn.addEventListener('click', () => openDrawerFromAction(drawerName));
+    }
   }
 
-  const bathBtn = document.getElementById('action-bath-btn');
-  if (bathBtn) {
-    bathBtn.addEventListener('click', () => {
-      Sound.bloop();
-      store.openSanctuaryDrawer('bath');
-    });
-  }
-
-  const wardrobeBtn = document.getElementById('action-wardrobe-btn');
-  if (wardrobeBtn) {
-    wardrobeBtn.addEventListener('click', () => {
-      Sound.bloop();
-      store.openSanctuaryDrawer('wardrobe');
-    });
-  }
-
-  const rosterDockBtn = document.getElementById('action-roster-dock-btn');
-  if (rosterDockBtn) {
-    rosterDockBtn.addEventListener('click', () => {
-      Sound.bloop();
-      store.openSanctuaryDrawer('roster');
-    });
-  }
-  
-  const expBtn = document.getElementById('action-expedition-btn');
-  if (expBtn) {
-    expBtn.addEventListener('click', () => { Sound.bloop(); store.openSanctuaryDrawer('expedition'); });
-  }
-
-  const workBtn = document.getElementById('action-workout-btn');
-  if (workBtn) {
-    workBtn.addEventListener('click', () => { Sound.bloop(); store.openSanctuaryDrawer('workout'); });
-  }
-
-  if (expeditionInterval) {
-    clearInterval(expeditionInterval);
-    expeditionInterval = null;
-  }
+  clearExpeditionInterval();
 
   const sanctState = store.getPetSanctuaryState();
-  if (sanctState.activeDrawer === 'expedition' && sanctState.expedition?.active) {
-    const countdownEl = document.getElementById('expedition-countdown-display');
-    if (countdownEl) {
+  if (sanctState.activeDrawer === 'expedition') {
+    const countdownEls = Array.from(document.querySelectorAll('.expedition-countdown-display'));
+    if (countdownEls.length > 0) {
       expeditionInterval = setInterval(() => {
-        const currentExp = store.getPetSanctuaryState().expedition;
-        if (!currentExp || !currentExp.active) {
-          clearInterval(expeditionInterval);
-          expeditionInterval = null;
+        if (store.getPetSanctuaryState()?.activeDrawer !== 'expedition') {
+          clearExpeditionInterval();
           return;
         }
-        const elapsed = Date.now() - currentExp.startTime;
-        const remaining = currentExp.durationMs - elapsed;
-        if (remaining <= 0) {
-          clearInterval(expeditionInterval);
-          expeditionInterval = null;
+        const liveEls = Array.from(document.querySelectorAll('.expedition-countdown-display'));
+        if (liveEls.length === 0) {
+          clearExpeditionInterval();
+          return;
+        }
+        const now = Date.now();
+        let anyCompleted = false;
+        liveEls.forEach((el) => {
+          const endTime = safeNumber(el.getAttribute('data-end-time'), 0);
+          const remaining = endTime - now;
+          if (remaining <= 0) {
+            anyCompleted = true;
+          } else {
+            el.textContent = formatExpeditionCountdown(remaining);
+          }
+        });
+        if (anyCompleted) {
+          clearExpeditionInterval();
           store.notify();
-        } else {
-          const min = Math.floor(remaining / 60000);
-          const sec = Math.floor((remaining % 60000) / 1000);
-          countdownEl.textContent = `${min}m ${sec}s remaining`;
         }
       }, 1000);
     }
   }
 
-  const startExpBtn = document.getElementById('start-expedition-btn');
-  if (startExpBtn) {
-    startExpBtn.addEventListener('click', () => {
-      if (expeditionInterval) {
-        clearInterval(expeditionInterval);
-        expeditionInterval = null;
+  document.querySelectorAll('.expedition-biome-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      Sound.bloop();
+      selectedExpeditionBiomeId = safeExpeditionBiomeId(btn.getAttribute('data-biome-id'));
+      store.notify();
+    });
+  });
+
+  document.querySelectorAll('.expedition-duration-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      Sound.bloop();
+      selectedExpeditionDurationMinutes = safeExpeditionDurationMinutes(btn.getAttribute('data-duration-minutes'));
+      store.notify();
+    });
+  });
+
+  const snackToggleBtn = document.getElementById('expedition-snack-toggle');
+  if (snackToggleBtn) {
+    snackToggleBtn.addEventListener('click', () => {
+      const hero = store.getSelectedHero?.() || store.getState().selectedHero;
+      const heroCoins = Math.max(0, Math.floor(safeNumber(hero?.coins, 0)));
+      if (heroCoins < EXPEDITION_SNACK_COST) {
+        selectedExpeditionSnack = false;
+        Sound.hit?.();
+        return;
       }
-      Sound.fanfare();
-      store.startPetExpedition();
-      store.closeSanctuaryDrawer();
+      Sound.bloop();
+      selectedExpeditionSnack = !selectedExpeditionSnack;
+      store.notify();
     });
   }
 
-  const claimExpBtn = document.getElementById('claim-expedition-btn');
-  if (claimExpBtn) {
-    claimExpBtn.addEventListener('click', () => {
-      if (expeditionInterval) {
-        clearInterval(expeditionInterval);
-        expeditionInterval = null;
-      }
-      Sound.fanfare();
-      store.batch(() => {
-        store.claimExpeditionRewards();
-        const activePet = store.getActivePet();
-        if (activePet) {
-          store.addPetTrainingXp(activePet.id, 50);
-        }
-        store.showReward('Expedition Complete! 🏆', `${activePet?.name || 'Your companion'} brought back 100 Coins 🪙 and 50 Pet Training XP ⚡!`, 100, 0, null, 'explore');
-        store.closeSanctuaryDrawer();
-      });
+  const switchPetBtn = document.getElementById('expedition-switch-pet-btn');
+  if (switchPetBtn) {
+    switchPetBtn.addEventListener('click', () => {
+      clearExpeditionInterval();
+      Sound.bloop();
+      store.openSanctuaryDrawer('roster');
     });
   }
+
+  const startExpBtn = document.getElementById('start-expedition-btn');
+  if (startExpBtn) {
+    startExpBtn.addEventListener('click', () => {
+      clearExpeditionInterval();
+      const activePet = store.getActivePet();
+      const hero = store.getSelectedHero?.() || store.getState().selectedHero;
+      const heroCoins = Math.max(0, Math.floor(safeNumber(hero?.coins, 0)));
+      const biomeId = safeExpeditionBiomeId(selectedExpeditionBiomeId);
+      const durationMinutes = safeExpeditionDurationMinutes(selectedExpeditionDurationMinutes);
+      const effectiveSnackPacked = Boolean(selectedExpeditionSnack && heroCoins >= EXPEDITION_SNACK_COST);
+
+      Sound.fanfare();
+      store.startPetExpedition(activePet?.id, biomeId, durationMinutes, effectiveSnackPacked);
+      selectedExpeditionSnack = false;
+    });
+  }
+
+  document.querySelectorAll('.claim-expedition-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      clearExpeditionInterval();
+      const expeditionId = btn.getAttribute('data-expedition-id') || undefined;
+      const activeBefore = getHeroActiveExpeditions();
+      const claimedExp = expeditionId
+        ? activeBefore.find((e) => e.id === expeditionId)
+        : activeBefore[0];
+
+      Sound.fanfare();
+      store.batch(() => {
+        const claimResult = store.claimExpeditionRewards(expeditionId);
+        if (!claimResult) return;
+
+        const rewards = claimResult.rewards || claimResult;
+        const returnedPet = claimResult.pet;
+        const returnedExp = claimResult.expedition || claimedExp;
+
+        const coinsAwarded = safeNumber(rewards.coinsAwarded ?? rewards.coins, 0);
+        const xpAwarded = safeNumber(rewards.xpAwarded ?? rewards.xp, 0);
+        const sparksAwarded = safeNumber(rewards.sparksAwarded ?? rewards.sparks, 0);
+        const petTrainingXp = sparksAwarded * 2;
+        const petName = rewards.postcard?.petName || returnedPet?.name || returnedExp?.petName || store.getActivePet()?.name || 'Your companion';
+        const biomeName = rewards.postcard?.biomeName || returnedExp?.biomeName || 'the expedition';
+
+        const lines = [
+          `${petName} returned from ${biomeName}!`,
+          `🪙 +${coinsAwarded} Habit Coins • ⭐ +${xpAwarded} Hero XP • ⚡ +${petTrainingXp} Pet Training XP`
+        ];
+        if (rewards.artifactDropped) {
+          const rarity = rewards.artifactDropped.rarity ? ` (${rewards.artifactDropped.rarity})` : '';
+          lines.push(`🏺 Artifact Found: ${rewards.artifactDropped.emoji || '✨'} ${rewards.artifactDropped.name}${rarity}`);
+        }
+        if (rewards.gearDropped) {
+          lines.push(`🛡️ Exclusive Gear: ${rewards.gearDropped.name}`);
+        }
+        if (rewards.postcard) {
+          lines.push(`💌 ${rewards.postcard.title}\n"${rewards.postcard.story}"`);
+        }
+
+        store.showReward(
+          `${petName} Returned! 🎒`,
+          lines.join('\n'),
+          coinsAwarded,
+          xpAwarded,
+          null,
+          'explore'
+        );
+
+        if (getHeroActiveExpeditions().length === 0) {
+          store.closeSanctuaryDrawer();
+        }
+      });
+    });
+  });
 
   const coachWorkoutBtn = document.getElementById('start-coach-workout-btn');
   if (coachWorkoutBtn) {
@@ -1354,17 +2011,27 @@ export function attachPetSanctuaryListeners() {
     });
   });
 
-  // Wardrobe Buy & Equip Buttons (unowned gear)
+  // Wardrobe Buy & Equip Buttons (unowned gear - two-tap confirmation)
   document.querySelectorAll('.buy-wardrobe-gear-btn').forEach(btn => {
-    btn.addEventListener('click', () => {
-      const cat = btn.getAttribute('data-category');
-      const gearId = btn.getAttribute('data-gear-id');
-      const activePet = store.getActivePet();
-      if (activePet && cat && gearId) {
-        const item = getGearItem(cat, gearId);
-        if (item) store.buyAndEquipGear(activePet.id, cat, item);
+    if (btn.disabled) return;
+    const cat = btn.getAttribute('data-category');
+    const gearId = btn.getAttribute('data-gear-id');
+    const item = cat && gearId ? getGearItem(cat, gearId) : null;
+    const price = Math.max(0, safeNumber(btn.getAttribute('data-cost-coins') ?? (item ? store.getGearPrice(item) : 0)));
+    attachTwoTapConfirm(
+      btn,
+      () => {
+        const activePet = store.getActivePet();
+        if (activePet && cat && gearId) {
+          const targetItem = getGearItem(cat, gearId);
+          if (targetItem) store.buyAndEquipGear(activePet.id, cat, targetItem);
+        }
+      },
+      {
+        armedLabel: formatPurchaseConfirmLabel({ coins: price }),
+        armedClass: SHOP_ARMED_CLASS
       }
-    });
+    );
   });
 
   // Wardrobe Equip Buttons
@@ -1416,17 +2083,26 @@ export function attachPetSanctuaryListeners() {
     });
   });
 
-  // Roster Unlock Pet Buttons
+  // Roster Unlock Pet Buttons (two-tap confirmation)
   document.querySelectorAll('.unlock-sanctuary-pet-btn').forEach(btn => {
-    btn.addEventListener('click', () => {
-      const petId = btn.getAttribute('data-pet-id');
-      if (petId) {
-        const unlocked = store.buyPet(petId);
-        if (unlocked === true) {
-          store.closeSanctuaryDrawer();
+    if (btn.disabled) return;
+    const petId = btn.getAttribute('data-pet-id');
+    const costCoins = Math.max(0, safeNumber(btn.getAttribute('data-cost-coins') ?? PET_PRICE_COINS));
+    attachTwoTapConfirm(
+      btn,
+      () => {
+        if (petId) {
+          const unlocked = store.buyPet(petId);
+          if (unlocked === true) {
+            store.closeSanctuaryDrawer();
+          }
         }
+      },
+      {
+        armedLabel: formatPurchaseConfirmLabel({ coins: costCoins }),
+        armedClass: SHOP_ARMED_CLASS
       }
-    });
+    );
   });
 
   // Feed Drawer: Treat Shelf Buttons
@@ -1442,12 +2118,21 @@ export function attachPetSanctuaryListeners() {
     });
   });
 
-  // Feed Drawer: Buy Treat Pack (out of stock)
+  // Feed Drawer: Buy Treat Pack (out of stock - two-tap confirmation)
   document.querySelectorAll('.buy-treat-pack-btn').forEach(btn => {
-    btn.addEventListener('click', () => {
-      const treatId = btn.getAttribute('data-treat-id');
-      store.buyTreatPack(treatId);
-    });
+    if (btn.disabled) return;
+    const treatId = btn.getAttribute('data-treat-id');
+    const costCoins = Math.max(0, safeNumber(btn.getAttribute('data-cost-coins')));
+    attachTwoTapConfirm(
+      btn,
+      () => {
+        store.buyTreatPack(treatId);
+      },
+      {
+        armedLabel: formatPurchaseConfirmLabel({ coins: costCoins }),
+        armedClass: SHOP_ARMED_CLASS
+      }
+    );
   });
 
   // Bath Drawer: Scrub Sponge Button
@@ -1492,6 +2177,7 @@ export function attachPetSanctuaryListeners() {
 // call store.notify() (forcing a full app re-render) from behind whatever
 // screen they're now on.
 export function abandonPetSanctuaryExpeditionIfRunning() {
+  isMobileMoreOpen = false;
   if (expeditionInterval) {
     clearInterval(expeditionInterval);
     expeditionInterval = null;

@@ -361,6 +361,13 @@ if (process.env.SKIP_PLAYWRIGHT !== '1' && fs.existsSync(CHROME_PATH)) {
       });
       await page.waitForTimeout(200);
 
+      // Open the collapsible Battle Options drawer so PiP controls are visible for hit-target & click checks
+      const optionsBtn = page.locator('#battle-options-toggle-btn');
+      if (await optionsBtn.isVisible().catch(() => false)) {
+        await optionsBtn.click();
+        await page.waitForTimeout(150);
+      }
+
       const audit = await page.evaluate(() => {
         const hud = document.getElementById('battle-top-hud');
         const controls = document.getElementById('battle-video-pip-controls');
@@ -422,6 +429,10 @@ if (process.env.SKIP_PLAYWRIGHT !== '1' && fs.existsSync(CHROME_PATH)) {
       await page.locator('#header-sound-btn').click();
       await page.waitForTimeout(150);
       assert.equal(await page.locator('#battle-video-pip-mute').getAttribute('aria-pressed'), 'false');
+      if (await optionsBtn.isVisible().catch(() => false) && !(await page.locator('#battle-video-pip-mute').isVisible().catch(() => false))) {
+        await optionsBtn.click();
+        await page.waitForTimeout(150);
+      }
       await page.locator('#battle-video-pip-mute').click();
       await page.waitForTimeout(100);
       assert.equal(await page.locator('#battle-video-pip-mute').getAttribute('aria-pressed'), 'true', '#battle-video-pip-mute aria-pressed must toggle on click');
