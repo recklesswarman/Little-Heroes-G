@@ -783,8 +783,14 @@ class FirebaseAuthService {
       return { verified: false, email: '' };
     }
 
+    const authGeneration = this._authGeneration || 0;
+    const isStale = () => authGeneration !== (this._authGeneration || 0);
+
     if (typeof user.reload === 'function') {
       await user.reload();
+    }
+    if (isStale()) {
+      return { verified: false, email: '', stale: true };
     }
     const refreshedUser = (auth.currentUser && auth.currentUser.uid === user.uid) ? auth.currentUser : user;
     this.currentUser = refreshedUser;
@@ -792,6 +798,9 @@ class FirebaseAuthService {
     // Force an ID token refresh because Firestore security rules read request.auth.token.email_verified from the JWT.
     if (typeof refreshedUser.getIdToken === 'function') {
       await refreshedUser.getIdToken(true);
+    }
+    if (isStale()) {
+      return { verified: false, email: '', stale: true };
     }
 
     const isVerified = Boolean(refreshedUser.emailVerified);
@@ -801,20 +810,21 @@ class FirebaseAuthService {
 
     if (isVerified) {
       const cleanEmail = String(refreshedUser.email || state.household?.parentUser?.email || '').trim();
-      if (cleanEmail && state.household) {
-        if (!Array.isArray(state.household.parentEmails)) {
-          state.household.parentEmails = [];
-        }
-        const alreadyListed = state.household.parentEmails.some(
-          (em) => String(em || '').trim().toLowerCase() === cleanEmail.toLowerCase()
-        );
-        if (!alreadyListed) {
-          state.household.parentEmails.push(cleanEmail);
-        }
-      }
+      const householdCode = usableHouseholdCode(state.household?.syncCode);
 
-      const householdCode = (state.household?.syncCode || '').trim().toUpperCase();
-      if (householdCode && householdCode.length >= 4) {
+      if (householdCode) {
+        if (cleanEmail && state.household) {
+          if (!Array.isArray(state.household.parentEmails)) {
+            state.household.parentEmails = [];
+          }
+          const alreadyListed = state.household.parentEmails.some(
+            (em) => String(em || '').trim().toLowerCase() === cleanEmail.toLowerCase()
+          );
+          if (!alreadyListed) {
+            state.household.parentEmails.push(cleanEmail);
+          }
+        }
+
         try {
           await persistentLink.establishPersistentLink({
             userId: refreshedUser.uid,
@@ -828,6 +838,25 @@ class FirebaseAuthService {
         if (state.isHouseholdConfigured) {
           firestoreSync.pushStateToCloud(true);
         }
+      } else {
+        // No active household code yet: reuse handleAuthUser to run verified-email invite
+        // discovery, auto-join, persistent linking, and Join recovery routing with generation guards.
+        const genBeforeHandle = this._authGeneration || 0;
+        await this.handleAuthUser(refreshedUser);
+        if ((this._authGeneration || 0) !== genBeforeHandle + 1) {
+          return { verified: false, email: '', stale: true };
+        }
+        const nextState = store.getState();
+        const joinedCode = usableHouseholdCode(nextState.household?.syncCode);
+        const householdJoined = Boolean(joinedCode && nextState.isHouseholdConfigured);
+        const recoveryRequired = Boolean(!householdJoined && nextState.householdSetupStep === 'join');
+        return {
+          verified: true,
+          email: refreshedUser.email || '',
+          householdJoined,
+          recoveryRequired,
+          householdCode: joinedCode
+        };
       }
     }
 

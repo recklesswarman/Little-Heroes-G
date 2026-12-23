@@ -1666,10 +1666,20 @@ export function attachLandingAuthModalListeners() {
       store.notify();
       try {
         const res = await firebaseAuth.refreshEmailVerification();
+        if (res?.stale) {
+          return;
+        }
         if (res?.verified) {
-          Sound.fanfare();
-          verificationFeedbackTone = 'success';
-          verificationFeedbackMessage = 'Email verified! Account recovery and multi-device lookup are now enabled.';
+          if (res.householdJoined) {
+            Sound.fanfare();
+            verificationFeedbackMessage = '';
+          } else if (res.recoveryRequired) {
+            verificationFeedbackMessage = '';
+          } else {
+            Sound.fanfare();
+            verificationFeedbackTone = 'success';
+            verificationFeedbackMessage = 'Email verified! No pending household invite was found. You can create a new household or join with a family code.';
+          }
         } else {
           verificationFeedbackTone = 'info';
           verificationFeedbackMessage = 'Not verified yet. Open the verification link in your inbox, then tap I\'ve Verified again.';
