@@ -25,6 +25,7 @@ import {
   formatAssignedHabitLabel
 } from '../state/petProfileResolver.js';
 import { modalDialogAttrs, registerModalDismissHandler } from '../utils/modalDialogA11y.js';
+import { getViewTitle, resolveRouteEntry } from '../routing/routeManifest.js';
 
 registerModalDismissHandler('sanctuary-drawer', () => {
   if (!store.getPetSanctuaryState?.()?.activeDrawer) return false;
@@ -46,7 +47,19 @@ let eggCrackTaps = {}; // { [eggId]: tapCount }
 let expeditionInterval = null;
 let selectedRosterFilter = 'all';
 let selectedWardrobeCategory = 'masks';
-let isCareToolbarOpen = false; // Collapsible FAB state on mobile / side rail
+let isMobileMoreOpen = false; // Expandable MORE tray state on mobile care dock
+
+export function resolveSanctuaryBackTarget(previousView) {
+  if (typeof previousView !== 'string' || !previousView.trim()) return 'dashboard';
+  const entry = resolveRouteEntry(previousView);
+  if (!entry || entry.id === 'pet_sanctuary') return 'dashboard';
+  return entry.id;
+}
+
+export function getSanctuaryBackLabel(previousView) {
+  const target = resolveSanctuaryBackTarget(previousView);
+  return `Back to ${getViewTitle(target)}`;
+}
 
 const SAFE_PET_KEY_RE = /^[a-z0-9_-]+$/i;
 function safePetKey(key) {
@@ -77,6 +90,8 @@ export function renderPetSanctuaryView() {
   const petStatBonus = calculatePetStatBonus(activePet, petLevel);
   const petXp = safeNumber(store.getPetXp(activePet.id));
   const xpNeeded = petLevelData.xpNeededForNext || 100;
+  const trainingXpPercent = Math.max(0, Math.min(100, Math.floor((petXp / xpNeeded) * 100)));
+  const backLabel = getSanctuaryBackLabel(state.previousView);
 
   const sanctuaryState = store.getPetSanctuaryState();
   const bondState = store.getPetBondState(activePet.id) || {};
@@ -91,6 +106,9 @@ export function renderPetSanctuaryView() {
     : 'Max Level';
   const isPearly = store.getPearlyGleamStatus(activePet.id);
   const activeDrawer = sanctuaryState.activeDrawer; // null | 'feed' | 'bath' | 'wardrobe' | 'roster' | 'workout' | 'expedition'
+  if (activeDrawer) {
+    isMobileMoreOpen = false;
+  }
   if (sanctuaryState.wardrobeCategory) {
     selectedWardrobeCategory = safeWardrobeCategory(sanctuaryState.wardrobeCategory);
     delete sanctuaryState.wardrobeCategory;
@@ -116,7 +134,7 @@ export function renderPetSanctuaryView() {
   const activePetAvatar = safeImageUrl(activePet.avatar, activePetFallbackAvatar);
 
   return `
-    <div class="min-h-screen bg-surface-container-lowest text-on-background flex flex-col font-body select-none pb-safe-24 sm:pb-safe-28 animate-fade-in relative overflow-x-hidden">
+    <div class="min-h-[calc(100dvh-4rem)] sm:min-h-screen bg-surface-container-lowest text-on-background flex flex-col font-body select-none pb-safe-24 sm:pb-safe-28 animate-fade-in relative overflow-x-hidden">
       
       <!-- ===================================================================== -->
       <!-- TOP NAVIGATION & STATUS HUD                                           -->
@@ -124,71 +142,107 @@ export function renderPetSanctuaryView() {
       <header class="w-full bg-surface-container/90 backdrop-blur-md border-b-2 border-surface-container-highest px-4 py-3 sticky top-0 z-30 flex items-center justify-between gap-3 shadow-md">
         
         <!-- Left: Back Button & Active Pet Badge -->
-        <div class="flex items-center gap-2.5">
+        <div class="flex items-center gap-2.5 min-w-0">
           <button 
+            type="button"
             id="sanctuary-back-btn" 
-            class="w-11 h-11 rounded-2xl bg-surface hover:bg-surface-bright text-on-surface flex items-center justify-center border-2 border-surface-container-highest active:scale-95 transition-all shadow-xs"
-            aria-label="Back to Hero HQ"
+            class="w-11 h-11 shrink-0 rounded-2xl bg-surface hover:bg-surface-bright text-on-surface flex items-center justify-center border-2 border-surface-container-highest active:scale-95 transition-all shadow-xs"
+            aria-label="${escapeHtml(backLabel)}"
           >
             ${renderIcon('arrow_back', { className: 'text-xl' })}
           </button>
 
-          <div class="flex items-center gap-2">
-            <div class="w-11 h-11 rounded-2xl bg-surface-container-high border-2 border-primary/50 flex items-center justify-center overflow-hidden shadow-inner p-1">
+          <div class="flex items-center gap-2 min-w-0">
+            <div class="w-11 h-11 shrink-0 rounded-2xl bg-surface-container-high border-2 border-primary/50 flex items-center justify-center overflow-hidden shadow-inner p-1">
               <img src="${escapeHtml(activePetAvatar)}" alt="${escapeHtml(activePet.name)}" class="w-full h-full object-contain">
             </div>
-            <div class="flex flex-col">
+            <div class="flex flex-col min-w-0">
               <div class="flex items-center gap-1.5">
-                <h1 class="font-headline font-black text-sm text-on-surface">${escapeHtml(activePet.name)}</h1>
-                <span class="px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-primary/20 text-primary border border-primary/40">
+                <h1 class="font-headline font-black text-sm text-on-surface truncate">${escapeHtml(activePet.name)}</h1>
+                <span class="px-2 py-0.5 shrink-0 rounded-full text-[10px] font-black uppercase tracking-wider bg-primary/20 text-primary border border-primary/40">
                   ${archetype.name}
                 </span>
               </div>
-              <span class="text-[11px] font-bold text-secondary">Level ${petLevel}: ${petLevelData.title} • ${escapeHtml(petStatBonus.label)}</span>
+              <span class="text-[11px] font-bold text-secondary truncate">Level ${petLevel}: ${petLevelData.title} • ${escapeHtml(petStatBonus.label)}</span>
             </div>
           </div>
         </div>
 
-        <!-- Center: Pet Training XP Meter (Level 1-25) -->
-        <div class="hidden sm:flex items-center gap-3 bg-surface-container-lowest/80 px-4 py-1.5 rounded-2xl border border-surface-container-highest shadow-inner">
-          <div class="flex items-center gap-1.5 text-cyan-300">
-            ${renderIcon('bolt', { className: 'text-xl animate-pulse text-cyan-400' })}
-            <span class="font-headline font-black text-sm">XP Lvl.${petLevel}</span>
+        <!-- Center/Right: Unified Dual Progression Meters (Desktop >= 640px) -->
+        <div data-sanctuary-meters="desktop" class="hidden sm:flex items-center gap-2 lg:gap-3 shrink-0">
+          <!-- Pet Training XP Meter (Level 1-25) -->
+          <div data-sanctuary-meter="training-xp" class="flex items-center gap-2 bg-surface-container-lowest/80 px-3 py-1.5 rounded-2xl border border-surface-container-highest shadow-inner">
+            <div class="flex items-center gap-1 text-cyan-300 shrink-0">
+              ${renderIcon('bolt', { className: 'text-lg text-cyan-400', filled: true })}
+              <span class="font-headline font-black text-xs lg:text-sm whitespace-nowrap">XP Lvl.${petLevel}</span>
+            </div>
+            <div class="w-16 md:w-20 lg:w-24 h-3 bg-surface-container-high rounded-full overflow-hidden p-0.5 border border-surface-container-highest flex">
+              <div
+                class="h-full bg-linear-to-r from-cyan-400 to-emerald-400 rounded-full transition-all duration-500 shadow-xs"
+                style="width: ${trainingXpPercent}%"
+              ></div>
+            </div>
+            <span class="text-[10px] font-black text-cyan-300 whitespace-nowrap">${petXp}/${xpNeeded} XP</span>
           </div>
-          <div class="w-28 h-3.5 bg-surface-container-high rounded-full overflow-hidden p-0.5 border border-surface-container-highest flex">
-            <div 
-              class="h-full bg-linear-to-r from-cyan-400 to-emerald-400 rounded-full transition-all duration-500 shadow-xs"
-              style="width: ${Math.min(100, Math.floor((petXp / xpNeeded) * 100))}%"
-            ></div>
-          </div>
-          <span class="text-[10px] font-black text-on-surface-variant">${petXp}/${xpNeeded} XP</span>
-        </div>
 
-        <!-- Right: Clean balancing spacer (all care actions live in the single left care rail) -->
-        <div class="hidden sm:block w-11" aria-hidden="true"></div>
+          <!-- Pet Bond Level Meter (Level 1-10) -->
+          <div data-sanctuary-meter="bond-level" class="flex items-center gap-2 bg-surface-container-lowest/80 px-3 py-1.5 rounded-2xl border border-surface-container-highest shadow-inner">
+            <div class="flex items-center gap-1 text-secondary shrink-0">
+              ${renderIcon('favorite', { className: 'text-lg text-secondary', filled: true })}
+              <span class="font-headline font-black text-xs lg:text-sm whitespace-nowrap">Bond Lv.${bondLevel}</span>
+            </div>
+            <div class="w-16 md:w-20 lg:w-24 h-3 bg-surface-container-high rounded-full overflow-hidden p-0.5 border border-surface-container-highest flex">
+              <div
+                class="h-full bg-linear-to-r from-secondary-container to-secondary rounded-full transition-all duration-500 shadow-xs"
+                style="width: ${bondPercent}%"
+              ></div>
+            </div>
+            <span class="text-[10px] font-black text-secondary whitespace-nowrap">${bondXpLabel}</span>
+          </div>
+        </div>
       </header>
 
       <!-- ===================================================================== -->
-      <!-- MOBILE BOND STRIP (VISIBLE ON PHONES)                                 -->
+      <!-- MOBILE BOND STRIP / DUAL PROGRESSION STRIP (VISIBLE ON PHONES < 640px) -->
       <!-- ===================================================================== -->
-      <div class="sm:hidden px-4 py-2 bg-surface-container-low border-b border-surface-container-highest flex items-center justify-between text-xs">
-        <div class="flex items-center gap-1 text-secondary font-black">
-          ${renderIcon('favorite', { className: 'text-base' })}
-          <span>Bond Lv.${bondLevel}</span>
+      <section aria-label="Pet Progression Meters" data-sanctuary-meters="mobile" class="sm:hidden px-3 pt-2.5 pb-1">
+        <div class="bg-surface-container-low rounded-2xl px-3.5 py-2.5 border border-surface-container-highest shadow-md flex flex-col gap-2">
+          <!-- Row 1: Training XP Meter (Level 1-25) -->
+          <div data-sanctuary-meter="training-xp" class="flex items-center gap-2.5">
+            <div class="w-6 h-6 rounded-full bg-cyan-400/15 flex items-center justify-center shrink-0">
+              ${renderIcon('bolt', { className: 'text-base text-cyan-300', filled: true })}
+            </div>
+            <span class="font-headline font-black text-xs text-on-surface w-[68px] shrink-0 whitespace-nowrap">XP Lvl.${petLevel}</span>
+            <div class="flex-1 h-2.5 bg-surface-container-lowest rounded-full overflow-hidden p-0.5 border border-surface-container-highest">
+              <div
+                class="h-full bg-linear-to-r from-cyan-400 to-emerald-400 rounded-full transition-all duration-500"
+                style="width: ${trainingXpPercent}%"
+              ></div>
+            </div>
+            <span class="text-[11px] font-black text-cyan-300 w-[68px] text-right shrink-0 whitespace-nowrap">${petXp}/${xpNeeded} XP</span>
+          </div>
+
+          <!-- Row 2: Bond Level Meter (Level 1-10) -->
+          <div data-sanctuary-meter="bond-level" class="flex items-center gap-2.5">
+            <div class="w-6 h-6 rounded-full bg-secondary/15 flex items-center justify-center shrink-0">
+              ${renderIcon('favorite', { className: 'text-base text-secondary', filled: true })}
+            </div>
+            <span class="font-headline font-black text-xs text-on-surface w-[68px] shrink-0 whitespace-nowrap">Bond Lv.${bondLevel}</span>
+            <div class="flex-1 h-2.5 bg-surface-container-lowest rounded-full overflow-hidden p-0.5 border border-surface-container-highest">
+              <div
+                class="h-full bg-linear-to-r from-secondary-container to-secondary rounded-full transition-all duration-500"
+                style="width: ${bondPercent}%"
+              ></div>
+            </div>
+            <span class="text-[11px] font-black text-secondary w-[68px] text-right shrink-0 whitespace-nowrap">${bondXpLabel}</span>
+          </div>
         </div>
-        <div class="flex-1 mx-3 h-3 bg-surface-container-high rounded-full overflow-hidden border border-surface-container-highest">
-          <div 
-            class="h-full bg-linear-to-r from-secondary to-secondary-fixed rounded-full transition-all"
-            style="width: ${bondPercent}%"
-          ></div>
-        </div>
-        <span class="text-[10px] font-bold text-on-surface-variant">${bondXpLabel}</span>
-      </div>
+      </section>
 
       <!-- ===================================================================== -->
       <!-- MAIN 3D LIVING SANCTUARY HABITAT STAGE                                -->
       <!-- ===================================================================== -->
-      <section aria-label="Pet Sanctuary Stage" class="flex-1 relative flex flex-col items-center justify-center min-h-[380px] sm:min-h-[460px] overflow-hidden transition-all duration-300 ${
+      <section aria-label="Pet Sanctuary Stage" class="flex-1 relative flex flex-col items-center justify-center min-h-[280px] sm:min-h-[460px] mb-24 sm:mb-0 overflow-hidden transition-all duration-300 ${
         activeDrawer === 'wardrobe' ? 'lg:pr-[400px]' : ''
       }">
         
@@ -306,38 +360,144 @@ export function renderPetSanctuaryView() {
         })() : ''}
 
         <!-- 3D Turntable Touch Prompt -->
-        <div class="absolute bottom-2 left-1/2 -translate-x-1/2 z-10 pointer-events-none text-[10px] font-black tracking-wider uppercase text-on-surface-variant/60 bg-surface-container-lowest/60 px-3 py-1 rounded-full border border-surface-container-highest/40 flex items-center gap-1">
+        <div class="absolute bottom-6 sm:bottom-2 left-1/2 -translate-x-1/2 z-10 pointer-events-none text-[10px] font-black tracking-wider uppercase whitespace-nowrap text-on-surface-variant/75 bg-surface-container-lowest/75 px-3 py-1 rounded-full border border-surface-container-highest/50 flex items-center gap-1">
           ${renderIcon('sync', { className: 'text-xs' })}
           <span>Drag, Arrows, or Buttons to Rotate • Tap or Enter/Space to Pet</span>
         </div>
       </section>
 
       <!-- ===================================================================== -->
-      <!-- VERTICAL FLOATING SIDE TOOLBAR (LEFT SIDE RAIL + MOBILE COLLAPSIBLE FAB) -->
-      <!-- Relocated to the left side to keep the bottom screen and Rex widget 100% clear -->
+      <!-- PERSISTENT MOBILE CARE DOCK (PHONES < 640px, ABOVE BOTTOM NAV)        -->
+      <!-- ===================================================================== -->
+      <section
+        id="sanctuary-mobile-care-dock"
+        aria-label="Mobile Pet Care Actions"
+        class="sm:hidden fixed left-0 right-0 bottom-[calc(4.75rem+var(--safe-area-bottom,0px))] z-30 px-3 select-none pointer-events-none"
+      >
+        <div class="pointer-events-auto max-w-md mx-auto bg-surface-container/95 backdrop-blur-md rounded-2xl p-2 border border-surface-container-highest shadow-2xl">
+          <!-- Secondary Inline Row (toggled by MORE) -->
+          <div
+            id="sanctuary-mobile-more-tray"
+            class="${isMobileMoreOpen ? 'grid' : 'hidden'} grid-cols-3 gap-2 mb-2"
+          >
+            <button
+              type="button"
+              id="mobile-action-roster-btn"
+              class="min-h-[48px] min-w-[44px] py-2 px-2 rounded-xl font-headline font-black text-[11px] flex flex-col items-center justify-center gap-1 border-2 transition-all active:scale-95 shadow-chunky-sm ${
+                activeDrawer === 'roster'
+                  ? 'bg-primary text-slate-950 border-primary'
+                  : 'bg-surface-container-high hover:bg-surface-bright text-primary border-primary/40'
+              }"
+              aria-label="Roster, 24 pet companions"
+            >
+              ${renderIcon('pets', { className: 'text-[20px] leading-none', filled: true })}
+              <span class="tracking-wide leading-none">ROSTER</span>
+            </button>
+
+            <button
+              type="button"
+              id="mobile-action-expedition-btn"
+              class="min-h-[48px] min-w-[44px] py-2 px-2 rounded-xl font-headline font-black text-[11px] flex flex-col items-center justify-center gap-1 border-2 transition-all active:scale-95 shadow-chunky-sm ${
+                activeDrawer === 'expedition'
+                  ? 'bg-secondary text-slate-950 border-secondary'
+                  : 'bg-surface-container-high hover:bg-surface-bright text-secondary border-secondary/40'
+              }"
+              aria-label="Explore, send on adventure"
+            >
+              ${renderIcon('explore', { className: 'text-[20px] leading-none', filled: true })}
+              <span class="tracking-wide leading-none">EXPLORE</span>
+            </button>
+
+            <button
+              type="button"
+              id="mobile-action-workout-btn"
+              class="min-h-[48px] min-w-[44px] py-2 px-2 rounded-xl font-headline font-black text-[11px] flex flex-col items-center justify-center gap-1 border-2 transition-all active:scale-95 shadow-chunky-sm ${
+                activeDrawer === 'workout'
+                  ? 'bg-cyan-400 text-slate-950 border-cyan-300'
+                  : 'bg-surface-container-high hover:bg-surface-bright text-cyan-300 border-cyan-400/40'
+              }"
+              aria-label="Workout, companion workout"
+            >
+              ${renderIcon('fitness_center', { className: 'text-[20px] leading-none', filled: true })}
+              <span class="tracking-wide leading-none">WORKOUT</span>
+            </button>
+          </div>
+
+          <!-- Primary 4-Action Dock Row -->
+          <div class="grid grid-cols-4 gap-2">
+            <button
+              type="button"
+              id="mobile-action-feed-btn"
+              class="min-h-[56px] min-w-[44px] py-2 px-1.5 rounded-xl font-headline font-black text-[11px] flex flex-col items-center justify-center gap-1 border-2 transition-all active:scale-95 shadow-chunky-sm ${
+                activeDrawer === 'feed'
+                  ? 'bg-primary text-slate-950 border-primary'
+                  : 'bg-surface-container-high hover:bg-surface-bright text-primary border-primary/50'
+              }"
+              aria-label="Feed, pet treats"
+            >
+              ${renderIcon('nutrition', { className: 'text-[22px] leading-none', filled: true })}
+              <span class="tracking-wide leading-none">FEED</span>
+            </button>
+
+            <button
+              type="button"
+              id="mobile-action-bath-btn"
+              class="min-h-[56px] min-w-[44px] py-2 px-1.5 rounded-xl font-headline font-black text-[11px] flex flex-col items-center justify-center gap-1 border-2 transition-all active:scale-95 shadow-chunky-sm ${
+                activeDrawer === 'bath'
+                  ? 'bg-cyan-400 text-slate-950 border-cyan-300'
+                  : 'bg-surface-container-high hover:bg-surface-bright text-cyan-300 border-cyan-400/50'
+              }"
+              aria-label="Bath, scrub in bubble lagoon"
+            >
+              ${renderIcon('bubble_chart', { className: 'text-[22px] leading-none', filled: true })}
+              <span class="tracking-wide leading-none">BATH</span>
+            </button>
+
+            <button
+              type="button"
+              id="mobile-action-wardrobe-btn"
+              class="min-h-[56px] min-w-[44px] py-2 px-1.5 rounded-xl font-headline font-black text-[11px] flex flex-col items-center justify-center gap-1 border-2 transition-all active:scale-95 shadow-chunky-sm ${
+                activeDrawer === 'wardrobe'
+                  ? 'bg-secondary text-slate-950 border-secondary'
+                  : 'bg-surface-container-high hover:bg-surface-bright text-secondary border-secondary/50'
+              }"
+              aria-label="Gear, snap-on 3D forged gear"
+            >
+              ${renderIcon('shield', { className: 'text-[22px] leading-none', filled: true })}
+              <span class="tracking-wide leading-none">GEAR</span>
+            </button>
+
+            <button
+              type="button"
+              id="mobile-action-more-btn"
+              class="min-h-[56px] min-w-[44px] py-2 px-1.5 rounded-xl font-headline font-black text-[11px] flex flex-col items-center justify-center gap-1 border-2 transition-all active:scale-95 shadow-chunky-sm ${
+                isMobileMoreOpen
+                  ? 'bg-surface-bright text-on-surface border-primary/60'
+                  : 'bg-surface-container-high hover:bg-surface-bright text-on-surface-variant border-outline-variant/60'
+              }"
+              aria-expanded="${isMobileMoreOpen ? 'true' : 'false'}"
+              aria-controls="sanctuary-mobile-more-tray"
+              aria-label="More pet care actions"
+            >
+              ${renderIcon('grid_view', { className: 'text-[22px] leading-none' })}
+              <span class="tracking-wide leading-none">MORE</span>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- ===================================================================== -->
+      <!-- VERTICAL FLOATING SIDE TOOLBAR (DESKTOP >= 640px LEFT CARE RAIL)      -->
       <!-- ===================================================================== -->
       <aside 
         id="sanctuary-care-toolbar-container"
-        class="fixed left-3 sm:left-5 bottom-24 sm:top-1/2 sm:-translate-y-1/2 sm:bottom-auto z-30 flex flex-col items-start select-none pointer-events-auto"
+        class="hidden sm:flex fixed left-5 top-1/2 -translate-y-1/2 z-30 flex-col items-start select-none pointer-events-auto"
         aria-label="Pet Care Actions"
       >
-        <!-- Mobile Toggle FAB (visible on screens < 640px) -->
-        <button
-          id="care-toolbar-fab"
-          class="sm:hidden w-12 h-12 rounded-2xl bg-surface-container/95 hover:bg-surface-bright text-primary border-2 border-primary/50 shadow-2xl flex items-center justify-center font-headline font-black text-sm active:scale-95 transition-all mb-2 backdrop-blur-md"
-          title="Toggle Pet Care Actions"
-          aria-expanded="${isCareToolbarOpen ? 'true' : 'false'}"
-          aria-label="Toggle Pet Care Menu"
-        >
-          <span class="text-xl transition-transform duration-300 ${isCareToolbarOpen ? 'rotate-90' : ''}">${isCareToolbarOpen ? '✕' : '🐾'}</span>
-        </button>
-
         <!-- Vertical Pill Action Buttons Column -->
         <nav 
           id="sanctuary-care-pills"
-          class="flex flex-col gap-2 p-2 sm:p-2.5 rounded-3xl bg-surface-container/90 sm:bg-surface-container/80 backdrop-blur-xl border-2 border-surface-container-highest shadow-2xl transition-all duration-300 ${
-            isCareToolbarOpen ? 'flex opacity-100 scale-100 pointer-events-auto' : 'hidden sm:flex opacity-100 scale-100 pointer-events-auto'
-          }"
+          class="flex flex-col gap-2 p-2.5 rounded-3xl bg-surface-container/80 backdrop-blur-xl border-2 border-surface-container-highest shadow-2xl transition-all duration-300"
         >
           <!-- 1. FEED TREAT -->
           <button 
@@ -414,8 +574,8 @@ export function renderPetSanctuaryView() {
             id="action-workout-btn" 
             class="sanctuary-dock-btn h-11 sm:h-12 px-3 sm:px-4 rounded-2xl font-headline font-black text-xs sm:text-sm flex items-center gap-2.5 transition-all active:scale-95 border-b-3 shadow-md ${
               activeDrawer === 'workout'
-                ? 'bg-rose-400 text-slate-950 border-[#9b2c2c] ring-2 ring-rose-400/60 scale-105'
-                : 'bg-surface-container-high hover:bg-surface-bright text-on-surface border-surface-container-highest hover:text-rose-300'
+                ? 'bg-cyan-400 text-slate-950 border-[#007b83] ring-2 ring-cyan-400/60 scale-105'
+                : 'bg-surface-container-high hover:bg-surface-bright text-on-surface border-surface-container-highest hover:text-cyan-300'
             }"
             aria-label="Workout, companion workout"
           >
@@ -1171,7 +1331,8 @@ export function attachPetSanctuaryListeners() {
   if (backBtn) {
     backBtn.addEventListener('click', () => {
       Sound.bloop();
-      store.navigate('dashboard');
+      const targetView = resolveSanctuaryBackTarget(store.getState().previousView);
+      store.navigate(targetView);
     });
   }
 
@@ -1230,76 +1391,66 @@ export function attachPetSanctuaryListeners() {
     });
   }
 
-  // Mobile Care Toolbar FAB Toggle
-  const careFab = document.getElementById('care-toolbar-fab');
-  const carePillsNav = document.getElementById('sanctuary-care-pills');
-  if (careFab) {
-    careFab.addEventListener('click', () => {
+  // Mobile Care Dock: MORE Tray Toggle
+  const mobileMoreBtn = document.getElementById('mobile-action-more-btn');
+  const mobileMoreTray = document.getElementById('sanctuary-mobile-more-tray');
+  if (mobileMoreBtn) {
+    mobileMoreBtn.addEventListener('click', () => {
       Sound.pop();
-      isCareToolbarOpen = !isCareToolbarOpen;
-      careFab.setAttribute('aria-expanded', isCareToolbarOpen ? 'true' : 'false');
-      if (carePillsNav) {
-        if (isCareToolbarOpen) {
-          carePillsNav.classList.remove('hidden');
-          carePillsNav.classList.add('flex', 'opacity-100', 'scale-100');
+      isMobileMoreOpen = !isMobileMoreOpen;
+      mobileMoreBtn.setAttribute('aria-expanded', isMobileMoreOpen ? 'true' : 'false');
+      if (mobileMoreTray) {
+        if (isMobileMoreOpen) {
+          mobileMoreTray.classList.remove('hidden');
+          mobileMoreTray.classList.add('grid');
         } else {
-          carePillsNav.classList.add('hidden');
-          carePillsNav.classList.remove('flex');
+          mobileMoreTray.classList.add('hidden');
+          mobileMoreTray.classList.remove('grid');
         }
       }
-      const fabIcon = careFab.querySelector('span');
-      if (fabIcon) {
-        fabIcon.textContent = isCareToolbarOpen ? '✕' : '🐾';
-        if (isCareToolbarOpen) {
-          fabIcon.classList.add('rotate-90');
-        } else {
-          fabIcon.classList.remove('rotate-90');
-        }
+      if (isMobileMoreOpen) {
+        mobileMoreBtn.classList.add('bg-surface-bright', 'text-on-surface', 'border-primary/60');
+        mobileMoreBtn.classList.remove('bg-surface-container-high', 'text-on-surface-variant', 'border-outline-variant/60');
+      } else {
+        mobileMoreBtn.classList.remove('bg-surface-bright', 'text-on-surface', 'border-primary/60');
+        mobileMoreBtn.classList.add('bg-surface-container-high', 'text-on-surface-variant', 'border-outline-variant/60');
       }
     });
   }
 
-  // Left Toolbar Actions: Feed, Bath, Wardrobe, Roster, Expedition, Workout
-  const feedBtn = document.getElementById('action-feed-btn');
-  if (feedBtn) {
-    feedBtn.addEventListener('click', () => {
-      Sound.bloop();
-      store.openSanctuaryDrawer('feed');
-    });
-  }
+  // Mobile Care Dock & Desktop Left Rail Actions: Feed, Bath, Wardrobe, Roster, Expedition, Workout
+  const openDrawerFromAction = (drawerName) => {
+    Sound.bloop();
+    isMobileMoreOpen = false;
+    if (mobileMoreBtn) {
+      mobileMoreBtn.setAttribute('aria-expanded', 'false');
+    }
+    if (mobileMoreTray) {
+      mobileMoreTray.classList.add('hidden');
+      mobileMoreTray.classList.remove('grid');
+    }
+    store.openSanctuaryDrawer(drawerName);
+  };
 
-  const bathBtn = document.getElementById('action-bath-btn');
-  if (bathBtn) {
-    bathBtn.addEventListener('click', () => {
-      Sound.bloop();
-      store.openSanctuaryDrawer('bath');
-    });
-  }
-
-  const wardrobeBtn = document.getElementById('action-wardrobe-btn');
-  if (wardrobeBtn) {
-    wardrobeBtn.addEventListener('click', () => {
-      Sound.bloop();
-      store.openSanctuaryDrawer('wardrobe');
-    });
-  }
-
-  const rosterDockBtn = document.getElementById('action-roster-dock-btn');
-  if (rosterDockBtn) {
-    rosterDockBtn.addEventListener('click', () => {
-      Sound.bloop();
-      store.openSanctuaryDrawer('roster');
-    });
-  }
-  
-  const expBtn = document.getElementById('action-expedition-btn');
-  if (expBtn) {
-    expBtn.addEventListener('click', () => { Sound.bloop(); store.openSanctuaryDrawer('expedition'); });
-  }
-
-  const workBtn = document.getElementById('action-workout-btn');
-  if (workBtn) {
-    workBtn.addEventListener('click', () => { Sound.bloop(); store.openSanctuaryDrawer('workout'); });
+  const drawerButtonBindings = [
+    ['action-feed-btn', 'feed'],
+    ['mobile-action-feed-btn', 'feed'],
+    ['action-bath-btn', 'bath'],
+    ['mobile-action-bath-btn', 'bath'],
+    ['action-wardrobe-btn', 'wardrobe'],
+    ['mobile-action-wardrobe-btn', 'wardrobe'],
+    ['action-roster-dock-btn', 'roster'],
+    ['mobile-action-roster-btn', 'roster'],
+    ['action-expedition-btn', 'expedition'],
+    ['mobile-action-expedition-btn', 'expedition'],
+    ['action-workout-btn', 'workout'],
+    ['mobile-action-workout-btn', 'workout']
+  ];
+  for (const [btnId, drawerName] of drawerButtonBindings) {
+    const btn = document.getElementById(btnId);
+    if (btn) {
+      btn.addEventListener('click', () => openDrawerFromAction(drawerName));
+    }
   }
 
   if (expeditionInterval) {
@@ -1550,6 +1701,7 @@ export function attachPetSanctuaryListeners() {
 // call store.notify() (forcing a full app re-render) from behind whatever
 // screen they're now on.
 export function abandonPetSanctuaryExpeditionIfRunning() {
+  isMobileMoreOpen = false;
   if (expeditionInterval) {
     clearInterval(expeditionInterval);
     expeditionInterval = null;
