@@ -22,7 +22,7 @@ let _cachedLedgerMode = 'legacy';
 let _pendingHouseholdCode = null;
 let _clientLoadPromise = null;
 
-function _legacyBalanceOf(hero, currency, petId) {
+export function readLegacyBalance(hero, currency, petId) {
   if (!hero) return 0;
   if (currency === CURRENCIES.GOLD_POINTS) return Number(hero.points) || 0;
   if (currency === CURRENCIES.HABIT_TOKENS) return Number(hero.coins) || 0;
@@ -119,14 +119,14 @@ export const walletFacade = {
     if (_walletService) {
       return _walletService.balanceOf(heroId, currency, petId, fallbackHero);
     }
-    return _legacyBalanceOf(fallbackHero, currency, petId);
+    return readLegacyBalance(fallbackHero, currency, petId);
   },
 
   formatBalance(heroId, currency, petId = null, fallbackHero = null) {
     if (_walletService) {
       return _walletService.formatBalance(heroId, currency, petId, fallbackHero);
     }
-    const val = _legacyBalanceOf(fallbackHero, currency, petId);
+    const val = readLegacyBalance(fallbackHero, currency, petId);
     return val === null ? '…' : String(val);
   },
 
