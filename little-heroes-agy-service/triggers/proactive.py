@@ -16,11 +16,11 @@ Called by:
 from __future__ import annotations
 
 import logging
-import os
 from typing import Optional
 from pydantic import BaseModel, Field
 
 from google.antigravity import Agent, LocalAgentConfig, types
+from gemini_config import resolve_gemini_config
 from schemas import RexAgentResponse
 
 logger = logging.getLogger(__name__)
@@ -67,26 +67,7 @@ async def evaluate_proactive_trigger(
 ) -> ProactiveTriggerResult:
     """Evaluates whether to trigger a proactive nudge and generates the Rex response."""
 
-    use_vertex = os.environ.get("USE_VERTEX", "false").lower() in (
-        "true",
-        "1",
-    ) or not os.environ.get("GEMINI_API_KEY")
-    model_name = os.environ.get(
-        "GEMINI_MODEL",
-        "gemini-2.5-flash" if use_vertex else "gemini-3.8-flash",
-    )
-    auth_kwargs = (
-        {
-            "vertex": True,
-            "project": os.environ.get(
-                "GOOGLE_CLOUD_PROJECT",
-                os.environ.get("PROJECT_ID", "little-heroes-quest-8842"),
-            ),
-            "location": os.environ.get("GOOGLE_CLOUD_LOCATION", "us-central1"),
-        }
-        if use_vertex
-        else {"api_key": os.environ.get("GEMINI_API_KEY")}
-    )
+    _, model_name, auth_kwargs = resolve_gemini_config()
 
     # ── Bedtime Check-in ─────────────────────────────────────────────
     if trigger_type == "bedtime_checkin":
