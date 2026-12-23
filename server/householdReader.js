@@ -49,6 +49,21 @@ function effectiveFieldMaskFor(fieldMask, includeWalletSummary) {
   return normalized;
 }
 
+function fieldMaskRequestsHeroes(effectiveFieldMask) {
+  if (!effectiveFieldMask.length) return true;
+  return effectiveFieldMask.some((p) => (
+    p === 'heroes' ||
+    p === 'heroesMap' ||
+    p === 'stateSnapshot' ||
+    p === 'stateSnapshot.heroes' ||
+    p === 'stateSnapshot.heroesMap' ||
+    p.startsWith('heroes.') ||
+    p.startsWith('heroesMap.') ||
+    p.startsWith('stateSnapshot.heroes.') ||
+    p.startsWith('stateSnapshot.heroesMap.')
+  ));
+}
+
 /** Normalize a taskLogsSince cutoff (ISO string, epoch ms, or Date) to a UTC ISO-8601 string. */
 export function normalizeTaskLogsSince(value) {
   if (value === undefined || value === null || value === '') return null;
@@ -225,25 +240,41 @@ async function fetchHouseholdRest(code, { config = readFirebaseConfig(), fetchIm
     rootParams.push(`mask.fieldPaths=${encodeURIComponent(fieldPath)}`);
   }
   const rootQ = rootParams.length ? `?${rootParams.join('&')}` : '';
-  const res = await tracedFetch(`${base}${rootQ}`, {}, { fetchImpl, timeoutMs: 15000, target: 'firestore:household-read', logErrorBody: false });
+  const shouldFetchWallet = includeWalletSummary !== false;
+  const rootPromise = tracedFetch(`${base}${rootQ}`, {}, { fetchImpl, timeoutMs: 15000, target: 'firestore:household-read', logErrorBody: false });
+  const walletPromise = shouldFetchWallet
+    ? tracedFetch(`${base}/public/walletSummary${keyQ}`, {}, { fetchImpl, timeoutMs: 10000, target: 'firestore:household-wallet-summary', logErrorBody: false })
+        .then(
+          (sumRes) => ({ res: sumRes, error: null }),
+          (err) => ({ res: null, error: err })
+        )
+    : Promise.resolve(null);
+
+  const [res, walletOutcome] = await Promise.all([rootPromise, walletPromise]);
   if (!res.ok) throw new Error(`Firestore returned ${res.status} for household ${clean}`);
   const state = householdStateFromDoc(await res.json());
 
   // Phase 4: In authoritative mode, read balances from public/walletSummary (falls back to legacy fields if absent)
-  if (includeWalletSummary !== false && state.ledgerMode === 'authoritative') {
-    try {
-      const sumRes = await tracedFetch(`${base}/public/walletSummary${keyQ}`, {}, { fetchImpl, timeoutMs: 10000, target: 'firestore:household-wallet-summary', logErrorBody: false });
-      if (sumRes.ok) {
-        const summaryData = decodeFields((await sumRes.json())?.fields || {});
-        return mergeWalletSummaryIntoState(state, summaryData);
-      }
-    } catch (err) {
+  if (shouldFetchWallet && state.ledgerMode === 'authoritative' && walletOutcome) {
+    if (walletOutcome.error) {
       logger.warn('Failed to fetch authoritative walletSummary; falling back to household doc fields', {
         event: 'household_reader_wallet_summary_failed',
         service: 'householdReader',
         op: 'fetchWalletSummary',
-        error: err
+        error: walletOutcome.error
       });
+    } else if (walletOutcome.res?.ok) {
+      try {
+        const summaryData = decodeFields((await walletOutcome.res.json())?.fields || {});
+        return mergeWalletSummaryIntoState(state, summaryData);
+      } catch (err) {
+        logger.warn('Failed to fetch authoritative walletSummary; falling back to household doc fields', {
+          event: 'household_reader_wallet_summary_failed',
+          service: 'householdReader',
+          op: 'fetchWalletSummary',
+          error: err
+        });
+      }
     }
   }
   return state;
@@ -366,6 +397,26 @@ export async function fetchHouseholdWithAdmin(adminDb, code, opts = {}) {
     ? adminDb.getAll(hRef, { fieldMask: effectiveFieldMask }).then(([snap]) => snap)
     : hRef.get();
 
+  // Launch deterministic reads (public/walletSummary, heroes, and requested subcollections)
+  // in Wave 1 alongside the root document so authoritative reads complete in a single RTT.
+  const walletPromise = includeWalletSummary
+    ? hRef.collection('public').doc('walletSummary').get()
+    : null;
+  if (walletPromise) {
+    walletPromise.catch((err) => ignoreExpectedError('walletSummary read rejection ignored if root household read fails, is missing, or is in legacy mode', err));
+  }
+
+  const heroesRequested = fieldMaskRequestsHeroes(effectiveFieldMask);
+  const shouldPrefetchHeroes = heroesRequested && (
+    includeWalletSummary ||
+    effectiveFieldMask.length > 0 ||
+    requestedSubcollections.length > 0
+  );
+  const heroesPromise = shouldPrefetchHeroes ? hRef.collection('heroes').get() : null;
+  if (heroesPromise) {
+    heroesPromise.catch((err) => ignoreExpectedError('heroes subcollection read rejection ignored if root household read fails or hero profiles are not needed', err));
+  }
+
   const subPromises = requestedSubcollections.map((name) => {
     const col = hRef.collection(name);
     if (name === 'task_logs' && cutoffIso) {
@@ -385,17 +436,28 @@ export async function fetchHouseholdWithAdmin(adminDb, code, opts = {}) {
   // Balances come from public/walletSummary only once the ledger owns them. A household back
   // in legacy mode can still have an old summary from an earlier cutover.
   const needsWalletSummary = includeWalletSummary && state.ledgerMode === 'authoritative';
-  const walletPromise = needsWalletSummary
-    ? hRef.collection('public').doc('walletSummary').get()
+  const activeWalletPromise = needsWalletSummary
+    ? walletPromise.catch((err) => {
+        logger.warn('Failed to fetch authoritative walletSummary; falling back to household doc fields', {
+          event: 'household_reader_wallet_summary_failed',
+          service: 'householdReader',
+          op: 'fetchWalletSummary',
+          error: err
+        });
+        return null;
+      })
     : Promise.resolve(null);
 
   // A household created straight onto the ledger never has the kids on its document (devices
   // can't write them there in ledger mode); their names and avatars live in heroes/{heroId}.
-  const needsHeroProfiles = state.ledgerMode === 'authoritative' &&
+  const needsHeroProfiles = heroesRequested &&
+    state.ledgerMode === 'authoritative' &&
     !(Array.isArray(state.heroes) && state.heroes.length > 0);
-  const heroesPromise = needsHeroProfiles ? hRef.collection('heroes').get() : Promise.resolve(null);
+  const activeHeroesPromise = needsHeroProfiles
+    ? (heroesPromise || hRef.collection('heroes').get())
+    : Promise.resolve(null);
 
-  const [sumSnap, heroesSnap, ...subSnaps] = await Promise.all([walletPromise, heroesPromise, ...subPromises]);
+  const [sumSnap, heroesSnap, ...subSnaps] = await Promise.all([activeWalletPromise, activeHeroesPromise, ...subPromises]);
   if (heroesSnap && !heroesSnap.empty) {
     state.heroes = heroesSnap.docs
       .map((d) => {

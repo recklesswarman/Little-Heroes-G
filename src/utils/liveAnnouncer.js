@@ -130,3 +130,84 @@ export function cancelPendingAnnouncement({ politeness = 'polite', message } = {
   pendingWrites[channel] = null;
   return true;
 }
+
+const VALID_LIVE_ROLES = new Set(['status', 'alert', 'log']);
+const VALID_POLITENESS = new Set(['polite', 'assertive', 'off']);
+const VALID_RELEVANT = new Set(['additions', 'removals', 'text', 'all', 'additions text']);
+
+/**
+ * Returns standardized ARIA live-region HTML attributes for inline status,
+ * alert, or sequential log containers (WCAG 2.2 SC 4.1.3 / ARIA19, ARIA22, ARIA23).
+ *
+ * Single-announcement guardrail: do NOT combine inline live-region attributes
+ * with an `announceStatus()` call for the same text update, or assistive
+ * technologies will read the message twice.
+ *
+ * @param {object} [options]
+ * @param {'status' | 'alert' | 'log'} [options.role='status']
+ * @param {'polite' | 'assertive' | 'off'} [options.politeness]
+ * @param {boolean} [options.atomic]
+ * @param {boolean} [options.busy=false]
+ * @param {'additions' | 'removals' | 'text' | 'all' | 'additions text'} [options.relevant]
+ * @returns {string}
+ */
+export function liveRegionAttrs({
+  role = 'status',
+  politeness,
+  atomic,
+  busy = false,
+  relevant
+} = {}) {
+  const safeRole = VALID_LIVE_ROLES.has(role) ? role : 'status';
+  const defaultPoliteness = safeRole === 'alert' ? 'assertive' : 'polite';
+  const safePoliteness = VALID_POLITENESS.has(politeness) ? politeness : defaultPoliteness;
+
+  const attrs = [
+    `role="${safeRole}"`,
+    `aria-live="${safePoliteness}"`
+  ];
+
+  if (typeof atomic === 'boolean') {
+    attrs.push(`aria-atomic="${atomic ? 'true' : 'false'}"`);
+  }
+  if (busy) {
+    attrs.push('aria-busy="true"');
+  }
+  if (typeof relevant === 'string' && VALID_RELEVANT.has(relevant.trim())) {
+    attrs.push(`aria-relevant="${relevant.trim()}"`);
+  }
+
+  return attrs.join(' ');
+}
+
+/**
+ * Preset for polite status messages (WCAG ARIA22): `role="status" aria-live="polite"`.
+ * Pass `{ busy: true }` for loading containers to include `aria-busy="true"`.
+ *
+ * @param {{ busy?: boolean, atomic?: boolean }} [options]
+ * @returns {string}
+ */
+export function statusLiveRegionAttrs({ busy = false, atomic = true } = {}) {
+  return liveRegionAttrs({ role: 'status', politeness: 'polite', atomic, busy });
+}
+
+/**
+ * Preset for assertive error/warning alerts (WCAG ARIA19): `role="alert" aria-live="assertive"`.
+ *
+ * @param {{ busy?: boolean, atomic?: boolean }} [options]
+ * @returns {string}
+ */
+export function alertLiveRegionAttrs({ busy = false, atomic = true } = {}) {
+  return liveRegionAttrs({ role: 'alert', politeness: 'assertive', atomic, busy });
+}
+
+/**
+ * Preset for sequential logs such as chat threads (WCAG ARIA23): `role="log" aria-live="polite"`.
+ * Defaults `atomic` to `false` so only new entries are announced rather than the entire thread.
+ *
+ * @param {{ busy?: boolean, atomic?: boolean, relevant?: 'additions' | 'removals' | 'text' | 'all' | 'additions text' }} [options]
+ * @returns {string}
+ */
+export function logLiveRegionAttrs({ busy = false, atomic = false, relevant } = {}) {
+  return liveRegionAttrs({ role: 'log', politeness: 'polite', atomic, busy, relevant });
+}

@@ -19,6 +19,11 @@ import {
   __setMockInstallPrompt
 } from '../src/pwa/installPrompt.js';
 import {
+  LIVE_REGION_POLITE_ID,
+  LIVE_REGION_ASSERTIVE_ID,
+  initLiveRegions
+} from '../src/utils/ariaControls.js';
+import {
   resolveCanonicalView,
   formatDocumentTitle,
   resolveRouteFromLocation
@@ -257,17 +262,251 @@ check(
   'iOS Safari detector accurately identifies iOS Safari for manual Add to Home Screen guidance'
 );
 
-// Copy Code button copies exact sync code
+// Copy Code button copies exact sync code & announces politely
+initLiveRegions();
+const flushLiveRegion = () => new Promise((resolve) => setTimeout(resolve, 30));
+
 const copyBtn = document.getElementById('handoff-copy-code-btn');
 check(Boolean(copyBtn), 'Handoff screen renders Copy Code button');
 await copyBtn.click();
+await flushLiveRegion();
+document.body.setMockHtml(renderLandingAuthModal());
+attachLandingAuthModalListeners();
 check(copiedText === handoffRes.syncCode, `Copy Code button copies exact sync code (${copiedText})`);
+check(
+  document.body.innerHTML.includes('Copied!'),
+  'Copy Code button shows Copied! label on clipboard success'
+);
+check(
+  document.getElementById(LIVE_REGION_POLITE_ID)?.textContent === 'Family sync code copied.',
+  'Copy Code success announces politely via announceStatus'
+);
 
-// Install App button invokes deferred beforeinstallprompt
+// Copy Code failure shows error label and announces assertively
+Object.defineProperty(globalThis, 'navigator', {
+  configurable: true,
+  value: {
+    userAgent: 'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36',
+    clipboard: {
+      writeText: async () => { throw new Error('Clipboard denied'); }
+    }
+  }
+});
+document.getElementById(LIVE_REGION_ASSERTIVE_ID).textContent = '';
+await document.getElementById('handoff-copy-code-btn').click();
+await flushLiveRegion();
+document.body.setMockHtml(renderLandingAuthModal());
+attachLandingAuthModalListeners();
+check(
+  document.body.innerHTML.includes('Copy Failed') && !document.body.innerHTML.includes('Copied!'),
+  'Copy Code failure shows Copy Failed label instead of Copied!'
+);
+check(
+  (document.getElementById(LIVE_REGION_ASSERTIVE_ID)?.textContent || '').includes('Could not copy sync code'),
+  'Copy Code failure announces assertively via announceStatus'
+);
+
+// Share Code via navigator.share success announces politely
+let shareCalled = false;
+Object.defineProperty(globalThis, 'navigator', {
+  configurable: true,
+  value: {
+    userAgent: 'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36',
+    share: async () => { shareCalled = true; },
+    clipboard: {
+      writeText: async (text) => { copiedText = text; }
+    }
+  }
+});
+document.getElementById(LIVE_REGION_POLITE_ID).textContent = '';
+await document.getElementById('handoff-share-code-btn').click();
+await flushLiveRegion();
+document.body.setMockHtml(renderLandingAuthModal());
+attachLandingAuthModalListeners();
+check(shareCalled === true, 'Share button invokes navigator.share when available');
+check(document.body.innerHTML.includes('Shared!'), 'Share success shows Shared! label');
+check(
+  document.getElementById(LIVE_REGION_POLITE_ID)?.textContent === 'Family sync invite shared.',
+  'Share success announces politely via announceStatus'
+);
+
+// Share Code AbortError returns silently without feedback or announcement
+Object.defineProperty(globalThis, 'navigator', {
+  configurable: true,
+  value: {
+    userAgent: 'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36',
+    share: async () => {
+      const err = new Error('User cancelled');
+      err.name = 'AbortError';
+      throw err;
+    },
+    clipboard: {
+      writeText: async (text) => { copiedText = text; }
+    }
+  }
+});
+document.getElementById(LIVE_REGION_POLITE_ID).textContent = '';
+document.getElementById(LIVE_REGION_ASSERTIVE_ID).textContent = '';
+await document.getElementById('handoff-share-code-btn').click();
+await flushLiveRegion();
+check(
+  document.getElementById(LIVE_REGION_POLITE_ID)?.textContent === '' &&
+  document.getElementById(LIVE_REGION_ASSERTIVE_ID)?.textContent === '',
+  'Share AbortError returns silently without live region announcements'
+);
+
+// Share Code clipboard fallback success & failure
+Object.defineProperty(globalThis, 'navigator', {
+  configurable: true,
+  value: {
+    userAgent: 'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36',
+    clipboard: {
+      writeText: async (text) => { copiedText = text; }
+    }
+  }
+});
+await document.getElementById('handoff-share-code-btn').click();
+await flushLiveRegion();
+document.body.setMockHtml(renderLandingAuthModal());
+attachLandingAuthModalListeners();
+check(document.body.innerHTML.includes('Invite Copied!'), 'Share clipboard fallback shows Invite Copied! on success');
+check(
+  document.getElementById(LIVE_REGION_POLITE_ID)?.textContent === 'Family sync invite copied.',
+  'Share clipboard fallback success announces politely via announceStatus'
+);
+
+Object.defineProperty(globalThis, 'navigator', {
+  configurable: true,
+  value: {
+    userAgent: 'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36',
+    clipboard: {
+      writeText: async () => { throw new Error('Clipboard denied'); }
+    }
+  }
+});
+document.getElementById(LIVE_REGION_ASSERTIVE_ID).textContent = '';
+await document.getElementById('handoff-share-code-btn').click();
+await flushLiveRegion();
+document.body.setMockHtml(renderLandingAuthModal());
+attachLandingAuthModalListeners();
+check(
+  document.body.innerHTML.includes('id="handoff-share-label">Copy Failed<'),
+  'Share clipboard fallback failure shows Copy Failed label'
+);
+check(
+  (document.getElementById(LIVE_REGION_ASSERTIVE_ID)?.textContent || '').includes('Could not copy family sync invite'),
+  'Share clipboard fallback failure announces assertively via announceStatus'
+);
+
+// Quick-add disclosure ARIA transitions on #handoff-add-child-chip-btn
+const addChildBtnCollapsed = document.getElementById('handoff-add-child-chip-btn');
+check(
+  addChildBtnCollapsed?.getAttribute('aria-expanded') === 'false' &&
+  addChildBtnCollapsed?.getAttribute('aria-controls') === null,
+  'Collapsed #handoff-add-child-chip-btn exposes aria-expanded="false" and omits aria-controls'
+);
+addChildBtnCollapsed.click();
+document.body.setMockHtml(renderLandingAuthModal());
+attachLandingAuthModalListeners();
+const addChildBtnExpanded = document.getElementById('handoff-add-child-chip-btn');
+check(
+  addChildBtnExpanded?.getAttribute('aria-expanded') === 'true' &&
+  addChildBtnExpanded?.getAttribute('aria-controls') === 'handoff-quick-add-form' &&
+  Boolean(document.getElementById('handoff-quick-add-form')),
+  'Expanded #handoff-add-child-chip-btn exposes aria-expanded="true" and aria-controls="handoff-quick-add-form"'
+);
+addChildBtnExpanded.click();
+document.body.setMockHtml(renderLandingAuthModal());
+attachLandingAuthModalListeners();
+const addChildBtnRecollapsed = document.getElementById('handoff-add-child-chip-btn');
+check(
+  addChildBtnRecollapsed?.getAttribute('aria-expanded') === 'false' &&
+  addChildBtnRecollapsed?.getAttribute('aria-controls') === null &&
+  !document.getElementById('handoff-quick-add-form'),
+  'Re-collapsed #handoff-add-child-chip-btn returns to aria-expanded="false" without aria-controls'
+);
+
+// Install App button invokes deferred beforeinstallprompt & announces politely
 const installBtn = document.getElementById('handoff-install-app-btn');
 check(Boolean(installBtn), 'Handoff screen renders Install App button');
+check(
+  installBtn.getAttribute('aria-expanded') === null && installBtn.getAttribute('aria-controls') === null,
+  'Install App button omits disclosure ARIA while native beforeinstallprompt is active and manual steps are hidden'
+);
+document.getElementById(LIVE_REGION_POLITE_ID).textContent = '';
 await installBtn.click();
+await flushLiveRegion();
 check(promptCalled === true, 'Install App button triggers captured beforeinstallprompt event');
+check(
+  document.getElementById(LIVE_REGION_POLITE_ID)?.textContent === 'App installed! Look for Little Hero Adventures on your Home Screen.',
+  'Accepted install prompt announces confirmation politely via announceStatus'
+);
+
+// Manual install disclosure ARIA transitions when canPrompt is false
+__setMockInstallPrompt(null);
+document.body.setMockHtml(renderLandingAuthModal());
+attachLandingAuthModalListeners();
+check(
+  document.body.innerHTML.includes('App installed! Look for Little Hero Adventures on your Home Screen.') &&
+  !document.body.innerHTML.includes('role="status"'),
+  'Install confirmation paragraph renders without duplicate role="status"'
+);
+const installBtnManualCollapsed = document.getElementById('handoff-install-app-btn');
+check(
+  installBtnManualCollapsed?.getAttribute('aria-expanded') === 'false' &&
+  installBtnManualCollapsed?.getAttribute('aria-controls') === null,
+  'Manual Install App button starts with aria-expanded="false" and omits aria-controls'
+);
+document.getElementById(LIVE_REGION_POLITE_ID).textContent = '';
+await installBtnManualCollapsed.click();
+await flushLiveRegion();
+document.body.setMockHtml(renderLandingAuthModal());
+attachLandingAuthModalListeners();
+const installBtnManualExpanded = document.getElementById('handoff-install-app-btn');
+check(
+  installBtnManualExpanded?.getAttribute('aria-expanded') === 'true' &&
+  installBtnManualExpanded?.getAttribute('aria-controls') === 'handoff-ios-install-steps' &&
+  Boolean(document.getElementById('handoff-ios-install-steps')),
+  'Expanded Install App button exposes aria-expanded="true" and aria-controls="handoff-ios-install-steps"'
+);
+check(
+  document.getElementById(LIVE_REGION_POLITE_ID)?.textContent === 'Manual Add to Home Screen steps shown.',
+  'Opening manual install steps announces politely via announceStatus'
+);
+await installBtnManualExpanded.click();
+document.body.setMockHtml(renderLandingAuthModal());
+attachLandingAuthModalListeners();
+const installBtnManualRecollapsed = document.getElementById('handoff-install-app-btn');
+check(
+  installBtnManualRecollapsed?.getAttribute('aria-expanded') === 'false' &&
+  installBtnManualRecollapsed?.getAttribute('aria-controls') === null &&
+  !document.getElementById('handoff-ios-install-steps'),
+  'Collapsed Install App button returns to aria-expanded="false" without aria-controls'
+);
+
+// Dismissed native beforeinstallprompt falls back to manual install steps & announces politely
+__setMockInstallPrompt({
+  prompt: async () => {},
+  userChoice: Promise.resolve({ outcome: 'dismissed' })
+});
+document.body.setMockHtml(renderLandingAuthModal());
+attachLandingAuthModalListeners();
+document.getElementById(LIVE_REGION_POLITE_ID).textContent = '';
+await document.getElementById('handoff-install-app-btn').click();
+await flushLiveRegion();
+document.body.setMockHtml(renderLandingAuthModal());
+attachLandingAuthModalListeners();
+const installBtnAfterDismiss = document.getElementById('handoff-install-app-btn');
+check(
+  installBtnAfterDismiss?.getAttribute('aria-expanded') === 'true' &&
+  installBtnAfterDismiss?.getAttribute('aria-controls') === 'handoff-ios-install-steps' &&
+  Boolean(document.getElementById('handoff-ios-install-steps')),
+  'Dismissed native install prompt opens manual steps with aria-expanded="true" and aria-controls'
+);
+check(
+  document.getElementById(LIVE_REGION_POLITE_ID)?.textContent === 'Manual Add to Home Screen steps shown.',
+  'Dismissed native install prompt announces manual steps politely via announceStatus'
+);
 
 // Hand to Child -> dashboard
 store.state.householdSetupStep = 'handoff';

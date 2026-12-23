@@ -234,6 +234,7 @@ await test('two concurrent instances and a restarted instance share ops_telemetr
 
   assert.equal(resA.statusCode, 202);
   assert.equal(resB.statusCode, 202);
+  await Promise.all([instanceA.drain(), instanceB.drain()]);
   assert.equal(ntfyCalls.length, 1, 'atomic Firestore cooldown lease must allow at most 1 ntfy alert across instances');
 
   await instanceA.flush();
@@ -259,6 +260,7 @@ await test('two concurrent instances and a restarted instance share ops_telemetr
     headers: { authorization: 'Bearer valid-token', 'x-household-code': TEST_HOUSEHOLD },
     body: { events: [{ type: 'sync_churn_detected', severity: 'high', stream: 'household', count: 15, windowMs: 10000 }] }
   }, mockRes());
+  await instanceC.drain();
   assert.equal(ntfyCalls.length, 1, 'restarted instance respects persisted cooldown lease');
 
   assert.ok(db._dump().has(`${TELEMETRY_COLLECTION}/stream_summary`), 'writes to ops_telemetry/stream_summary');
@@ -632,6 +634,7 @@ await test('fails closed with 503 when Admin Firestore is unavailable, and falls
   assert.equal(okRes.statusCode, 202);
 
   const flushRes = await svc.flush();
+  await svc.drain();
   assert.equal(flushRes.persistence, 'memory');
   assert.equal(ntfyCalls.length, 1, 'in-memory fallback still triggers 70% quota warning');
   assert.equal(ntfyCalls[0].kind, 'firestore_quota_warning');
@@ -1017,6 +1020,7 @@ await test('transactional flush caps recentAnomalies at 50, prunes stale windowB
   await svc.ingestEvents([
     { type: 'firestore_quota_delta', stream: 'firestore_quota', reads: 120, writes: 40 }
   ], { uid: 'u-bound' });
+  await svc.drain();
   await svc.flush();
 
   const summaryDoc = db._dump().get(`${TELEMETRY_COLLECTION}/${SUMMARY_DOC_ID}`);
@@ -1148,6 +1152,7 @@ await test('maybeForwardStormAlert and evaluateQuotaWarnings only increment aler
   // 1. Storm alert returns { sent: false, reason: 'disabled' } -> alerts.sent unchanged
   nextNtfyOutcome = async () => ({ sent: false, reason: 'disabled' });
   await svc.ingestEvents([{ type: 'sync_churn_detected', severity: 'high', stream: 'wallets', count: 10 }]);
+  await svc.drain();
   let snap = await svc.getHealthSnapshot();
   assert.equal(snap.alerts.sent, 0, 'disabled ntfy result must not increment alerts.sent');
   assert.equal(snap.alerts.suppressed, 0);
@@ -1155,6 +1160,7 @@ await test('maybeForwardStormAlert and evaluateQuotaWarnings only increment aler
   // 2. Storm alert returns { sent: false, status: 500 } -> alerts.sent unchanged
   nextNtfyOutcome = async () => ({ sent: false, status: 500 });
   await svc.ingestEvents([{ type: 'sync_churn_detected', severity: 'high', stream: 'heroes', count: 10 }]);
+  await svc.drain();
   snap = await svc.getHealthSnapshot();
   assert.equal(snap.alerts.sent, 0, 'HTTP 500 ntfy result must not increment alerts.sent');
   assert.equal(snap.alerts.suppressed, 0);
@@ -1162,6 +1168,7 @@ await test('maybeForwardStormAlert and evaluateQuotaWarnings only increment aler
   // 3. Storm alert throws -> alerts.sent unchanged
   nextNtfyOutcome = async () => { throw new Error('network down'); };
   await svc.ingestEvents([{ type: 'sync_churn_detected', severity: 'high', stream: 'household', count: 10 }]);
+  await svc.drain();
   snap = await svc.getHealthSnapshot();
   assert.equal(snap.alerts.sent, 0, 'thrown ntfy error must not increment alerts.sent');
   assert.equal(snap.alerts.suppressed, 0);
@@ -1169,6 +1176,7 @@ await test('maybeForwardStormAlert and evaluateQuotaWarnings only increment aler
   // 4. Storm alert returns { sent: false, deduplicated: true, reason: 'cooldown' } -> alerts.suppressed increments, alerts.sent unchanged
   nextNtfyOutcome = async () => ({ sent: false, deduplicated: true, reason: 'cooldown' });
   await svc.ingestEvents([{ type: 'sync_churn_detected', severity: 'high', stream: 'inventory', count: 10 }]);
+  await svc.drain();
   snap = await svc.getHealthSnapshot();
   assert.equal(snap.alerts.sent, 0, 'deduplicated ntfy result must not increment alerts.sent');
   assert.equal(snap.alerts.suppressed, 1, 'deduplicated ntfy result must increment alerts.suppressed');
@@ -1176,6 +1184,7 @@ await test('maybeForwardStormAlert and evaluateQuotaWarnings only increment aler
   // 5. Storm alert returns { sent: true, status: 200 } -> alerts.sent increments
   nextNtfyOutcome = async () => ({ sent: true, status: 200 });
   await svc.ingestEvents([{ type: 'sync_churn_detected', severity: 'high', stream: 'tasks', count: 10 }]);
+  await svc.drain();
   snap = await svc.getHealthSnapshot();
   assert.equal(snap.alerts.sent, 1, 'confirmed ntfy delivery increments alerts.sent');
   assert.equal(snap.alerts.suppressed, 1);
@@ -1183,6 +1192,7 @@ await test('maybeForwardStormAlert and evaluateQuotaWarnings only increment aler
   // 6. Quota warning returns { sent: false, status: 500 } -> alerts.sent unchanged; { deduplicated: true } -> alerts.suppressed increments
   nextNtfyOutcome = async () => ({ sent: false, status: 500 });
   await svc.ingestEvents([{ type: 'firestore_quota_delta', stream: 'firestore_quota', reads: 75, writes: 0 }]);
+  await svc.drain();
   await svc.flush();
   snap = await svc.getHealthSnapshot();
   assert.equal(snap.alerts.sent, 1, 'failed quota warning must not increment alerts.sent');
@@ -1190,6 +1200,7 @@ await test('maybeForwardStormAlert and evaluateQuotaWarnings only increment aler
 
   nextNtfyOutcome = async () => ({ sent: false, deduplicated: true, reason: 'cooldown' });
   await svc.ingestEvents([{ type: 'firestore_quota_delta', stream: 'firestore_quota', reads: 0, writes: 75 }]);
+  await svc.drain();
   await svc.flush();
   snap = await svc.getHealthSnapshot();
   assert.equal(snap.alerts.sent, 1, 'deduplicated quota warning must not increment alerts.sent');
@@ -1415,6 +1426,220 @@ await test('unauthenticated handleHealth performs zero Firestore reads when WS i
   assert.ok(accessedDiagnosticFields.includes('recentAnomalies'), 'operator health check still reads full diagnostics');
 
   svc.stop();
+});
+
+// -----------------------------------------------------------------------------
+// 14. Async ingest dispatch, intra-batch dedupe, local cooldown cache,
+//     coalesced background flushes, parallel quota checks, and drain/benchmark
+// -----------------------------------------------------------------------------
+await test('handleIngest returns 202 before delayed Firestore/ntfy settle, dedupes burst alerts, coalesces flushes, parallelizes quota checks, and records latency/tx benchmark', async () => {
+  const { db: baseDb, FieldValue } = createFakeFirestore();
+  await seedHouseholdMember(baseDb, TEST_HOUSEHOLD, 'u-storm');
+  let virtualNow = Date.UTC(2026, 11, 20, 12, 0, 0);
+
+  let cooldownTxCount = 0;
+  let summaryTxCount = 0;
+  let txStarted = 0;
+  let txSettled = 0;
+  let ntfyStarted = 0;
+  let ntfySettled = 0;
+  let summaryTxGate = null;
+
+  const instrumentedDb = {
+    collection(col) {
+      return baseDb.collection(col);
+    },
+    async runTransaction(fn) {
+      txStarted += 1;
+      let isCooldown = false;
+      let isSummary = false;
+      const wrappedFn = async (tx) => {
+        const trackedTx = {
+          async get(ref) {
+            if (ref?.key?.includes('/cooldown_')) isCooldown = true;
+            if (ref?.key?.endsWith(`/${SUMMARY_DOC_ID}`)) isSummary = true;
+            return tx.get(ref);
+          },
+          set(ref, data, opts) {
+            if (ref?.key?.includes('/cooldown_')) isCooldown = true;
+            if (ref?.key?.endsWith(`/${SUMMARY_DOC_ID}`)) isSummary = true;
+            return tx.set(ref, data, opts);
+          }
+        };
+        const out = await fn(trackedTx);
+        if (isCooldown) cooldownTxCount += 1;
+        if (isSummary) summaryTxCount += 1;
+        if (isSummary && summaryTxGate) {
+          await summaryTxGate;
+        } else {
+          await new Promise((r) => setTimeout(r, 25));
+        }
+        return out;
+      };
+      const out = await baseDb.runTransaction(wrappedFn);
+      txSettled += 1;
+      return out;
+    }
+  };
+
+  const NTFY_DELAY_MS = 500;
+  const svc = createStreamTelemetryService({
+    getWsStats: () => ({ available: true, activeConnections: 1 }),
+    sendNtfyImpl: async () => {
+      ntfyStarted += 1;
+      await new Promise((r) => setTimeout(r, NTFY_DELAY_MS));
+      ntfySettled += 1;
+      return { sent: true, status: 200 };
+    },
+    getNtfyConfigImpl: () => ({ enabled: true, url: 'http://127.0.0.1:8090', topic: 'little-heroes', token: '' }),
+    getAdminDbImpl: async () => instrumentedDb,
+    authorizeMember: async () => ({ ok: true, uid: 'u-storm', householdCode: TEST_HOUSEHOLD }),
+    fieldValueImpl: FieldValue,
+    env: { TELEMETRY_HEALTH_TOKEN: 'op-secret' },
+    now: () => virtualNow,
+    logger: { warn() {} },
+    alertCooldownMs: 5 * 60 * 1000,
+    maxRequestsPerUidPerWindow: 100,
+    maxHighSeverityPerUidPerWindow: 100,
+    autoStartFlushTimer: false
+  });
+
+  // 1. 10 identical high-severity events in one batch with 500ms ntfy delay
+  const stormBatch = Array.from({ length: 10 }, (_, idx) => ({
+    type: 'sync_churn_detected',
+    severity: 'high',
+    stream: 'household',
+    count: 10 + idx,
+    windowMs: 10_000
+  }));
+
+  let countsAt202 = null;
+  const res = mockRes();
+  const origJson = res.json;
+  res.json = (payload) => {
+    countsAt202 = { txStarted, txSettled, cooldownTxCount, summaryTxCount, ntfyStarted, ntfySettled };
+    return origJson(payload);
+  };
+
+  const t0 = performance.now();
+  await svc.handleIngest({
+    headers: { authorization: 'Bearer tok', 'x-household-code': TEST_HOUSEHOLD },
+    body: { events: stormBatch }
+  }, res);
+  const asyncLatencyMs = performance.now() - t0;
+
+  assert.equal(res.statusCode, 202);
+  assert.deepEqual(res.body, { ok: true, accepted: 10, dropped: 0 });
+  assert.equal(countsAt202.txStarted, 0, 'zero Firestore transactions before 202 Accepted');
+  assert.equal(countsAt202.ntfyStarted, 0, 'zero ntfy calls before 202 Accepted');
+  assert.equal(countsAt202.summaryTxCount, 0, 'zero stream_summary flushes before 202 Accepted');
+  assert.equal(txSettled, 0, 'handleIngest must return before any Firestore transaction settles');
+  assert.equal(ntfySettled, 0, 'handleIngest must return before sendNtfyImpl settles');
+  assert.ok(asyncLatencyMs < 100, `handleIngest must not await 500ms ntfy or flush inline (took ${asyncLatencyMs.toFixed(2)}ms)`);
+
+  // Drain background alert & flush work
+  const drainResult = await svc.drain();
+  assert.equal(drainResult.drained, true);
+  assert.equal(cooldownTxCount, 1, '10 identical storm events must run at most 1 cooldown_* transaction');
+  assert.equal(ntfySettled, 1, '10 identical storm events must publish at most 1 ntfy alert');
+  assert.equal(summaryTxCount, 1, 'batch triggers 1 background stream_summary flush');
+
+  // 2. Second identical batch within cooldown hits in-memory lastAlertByKey cache -> 0 new cooldown txs
+  const cooldownTxBeforeSecondBatch = cooldownTxCount;
+  await svc.handleIngest({
+    headers: { authorization: 'Bearer tok', 'x-household-code': TEST_HOUSEHOLD },
+    body: { events: stormBatch }
+  }, mockRes());
+  await svc.drain();
+  assert.equal(cooldownTxCount, cooldownTxBeforeSecondBatch, 'repeated storm batch within cooldown must skip Firestore cooldown transaction via local cache');
+  assert.equal(ntfySettled, 1, 'no duplicate ntfy alert within cooldown');
+
+  // 3. Second instance sees rejected Firestore cooldown once and caches expiration locally
+  const instanceB = createStreamTelemetryService({
+    getWsStats: () => ({ available: true }),
+    sendNtfyImpl: async () => { ntfySettled += 1; return { sent: true, status: 200 }; },
+    getNtfyConfigImpl: () => ({ enabled: true, url: 'http://127.0.0.1:8090', topic: 'little-heroes', token: '' }),
+    getAdminDbImpl: async () => instrumentedDb,
+    authorizeMember: async () => ({ ok: true, uid: 'u-storm-b', householdCode: TEST_HOUSEHOLD }),
+    fieldValueImpl: FieldValue,
+    now: () => virtualNow,
+    logger: { warn() {} },
+    alertCooldownMs: 5 * 60 * 1000,
+    autoStartFlushTimer: false
+  });
+  const cooldownTxBeforeB = cooldownTxCount;
+  await instanceB.ingestEvents([stormBatch[0]], { uid: 'u-storm-b' });
+  await instanceB.drain();
+  assert.equal(cooldownTxCount, cooldownTxBeforeB + 1, 'cold instance checks Firestore lease once');
+  await instanceB.ingestEvents([stormBatch[0]], { uid: 'u-storm-b' });
+  await instanceB.drain();
+  assert.equal(cooldownTxCount, cooldownTxBeforeB + 1, 'rejected Firestore cooldown expiration is cached locally to skip repeat transactions');
+  await instanceB.stop();
+
+  // 4. Concurrent ingestEvents calls coalesce into 1 in-flight + at most 1 trailing stream_summary transaction
+  let releaseSummaryGate;
+  summaryTxGate = new Promise((resolve) => { releaseSummaryGate = resolve; });
+  const summaryTxBeforeBurst = summaryTxCount;
+
+  svc.ingestEvents([{ type: 'stream_stuck', severity: 'high', stream: 'wallets', retries: 3 }], { uid: 'u-storm' });
+  // Yield until first background flush enters runTransaction and blocks on summaryTxGate
+  while (summaryTxCount === summaryTxBeforeBurst) {
+    await new Promise((r) => setTimeout(r, 5));
+  }
+  // Fire 4 more overlapping high-severity ingests while Pass 1 is in-flight
+  for (let i = 0; i < 4; i += 1) {
+    svc.ingestEvents([{ type: 'stream_stuck', severity: 'high', stream: 'wallets', retries: 4 + i }], { uid: 'u-storm' });
+  }
+  assert.equal(summaryTxCount, summaryTxBeforeBurst + 1, 'overlapping flushes must share the active in-flight flush');
+  releaseSummaryGate();
+  summaryTxGate = null;
+  await svc.drain();
+  const burstSummaryTxs = summaryTxCount - summaryTxBeforeBurst;
+  assert.ok(burstSummaryTxs <= 2, `5 overlapping high-severity ingests must coalesce to <= 2 stream_summary transactions (got ${burstSummaryTxs})`);
+
+  // 5. Parallel quota warning threshold checks (4 thresholds run concurrently, not sequentially)
+  let quotaInFlight = 0;
+  let maxQuotaConcurrency = 0;
+  const { db: quotaDb, FieldValue: quotaFv } = createFakeFirestore();
+  const quotaSvc = createStreamTelemetryService({
+    getWsStats: () => ({ available: true }),
+    sendNtfyImpl: async () => {
+      quotaInFlight += 1;
+      maxQuotaConcurrency = Math.max(maxQuotaConcurrency, quotaInFlight);
+      await new Promise((r) => setTimeout(r, 40));
+      quotaInFlight -= 1;
+      return { sent: true, status: 200 };
+    },
+    getNtfyConfigImpl: () => ({ enabled: true, url: 'http://127.0.0.1:8090', topic: 'little-heroes', token: '' }),
+    getAdminDbImpl: async () => quotaDb,
+    fieldValueImpl: quotaFv,
+    dailyReadLimit: 100,
+    dailyWriteLimit: 100,
+    now: () => virtualNow,
+    logger: { warn() {} },
+    autoStartFlushTimer: false
+  });
+  quotaSvc.ingestEvents([{ type: 'firestore_quota_delta', stream: 'firestore_quota', reads: 90, writes: 90 }], { uid: 'u-q' });
+  await quotaSvc.drain();
+  assert.ok(maxQuotaConcurrency > 1, `quota warning checks must run in parallel with bounded concurrency (max observed=${maxQuotaConcurrency})`);
+  await quotaSvc.stop();
+
+  // 6. Benchmark summary: 10-event high-severity batch with 500ms ntfy delay
+  const samplesMs = [];
+  for (let i = 0; i < 10; i += 1) {
+    const bStart = performance.now();
+    await svc.handleIngest({
+      headers: { authorization: 'Bearer tok', 'x-household-code': TEST_HOUSEHOLD },
+      body: { events: stormBatch }
+    }, mockRes());
+    samplesMs.push(performance.now() - bStart);
+  }
+  await svc.stop();
+  samplesMs.sort((a, b) => a - b);
+  const p95Ms = samplesMs[Math.min(samplesMs.length - 1, Math.ceil(samplesMs.length * 0.95) - 1)];
+  const inlineBaselineEstimateMs = NTFY_DELAY_MS + 10 * 25 + 25; // 10 sequential cooldown txs + 500ms ntfy + inline flush
+  assert.ok(p95Ms < 10, `async handleIngest p95 latency must be single-digit ms (got ${p95Ms.toFixed(2)}ms)`);
+  console.log(`     📊 Benchmark (10-event storm, ${NTFY_DELAY_MS}ms ntfy): inline baseline ~${inlineBaselineEstimateMs}ms (10 cooldown txs) -> async p95=${p95Ms.toFixed(2)}ms (1 cooldown tx on first burst, 0 on cached repeats)`);
 });
 
 if (failures > 0) {

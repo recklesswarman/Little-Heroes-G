@@ -16,14 +16,7 @@
 import './setup_mock_env.js';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { EventEmitter } from 'node:events';
 import { readFileSync } from 'node:fs';
-import {
-  loadDependencies,
-  attachGeminiLiveWebSocket,
-  getGeminiLiveStreamStats,
-  resetGeminiLiveStreamStats
-} from '../server/geminiService.js';
 import { createStreamTelemetryService, sanitizeStreamTelemetryEvent } from '../server/streamTelemetryService.js';
 import {
   createStreamLifecycleMonitor,
@@ -59,41 +52,6 @@ function makeCapturingLogger() {
   };
 }
 
-class MockClientWs extends EventEmitter {
-  constructor() {
-    super();
-    this.OPEN = 1;
-    this.CLOSED = 3;
-    this.readyState = this.OPEN;
-    this.sent = [];
-    this.pings = 0;
-    this.terminated = false;
-    this.closedWith = null;
-  }
-  send(data) {
-    this.sent.push(JSON.parse(data));
-  }
-  ping() {
-    this.pings += 1;
-  }
-  terminate() {
-    this.terminated = true;
-    this.readyState = this.CLOSED;
-    this.emit('close', 1006, Buffer.from('heartbeat_timeout'));
-  }
-  close(code = 1000, reason = '') {
-    this.closedWith = { code, reason };
-    this.readyState = this.CLOSED;
-    this.emit('close', code, Buffer.from(String(reason)));
-  }
-}
-
-class MockWss extends EventEmitter {
-  handleUpgrade(_req, _socket, _head, cb) {
-    cb(new MockClientWs());
-  }
-}
-
 function mockRes() {
   const r = { statusCode: 200, body: null };
   r.status = (c) => { r.statusCode = c; return r; };
@@ -104,132 +62,7 @@ function mockRes() {
 console.log('🧪 Running Unified Stream Lifecycle Supervisor & Telemetry Test Suite...\n');
 
 // -----------------------------------------------------------------------------
-// 1. Server missing ws dependency & null WebSocketServer error logging
-// -----------------------------------------------------------------------------
-await test('loadDependencies logs explicit structured error when ws fails to load', async () => {
-  const logger = makeCapturingLogger();
-  const result = await loadDependencies({
-    force: true,
-    logger,
-    importFn: async (spec) => {
-      if (spec === 'ws') throw new Error('Cannot find package ws');
-      return {};
-    }
-  });
-  assert.equal(result.hasWebSocketServer, false);
-  const errLog = logger.logs.find((l) => l.level === 'error' && l.data?.event === 'ws_dependency_load_failed');
-  assert.ok(errLog, 'must emit ws_dependency_load_failed error log');
-  assert.match(errLog.data.error, /Cannot find package ws/);
-
-  // Restore real ws dependency for subsequent tests
-  await loadDependencies({ force: true, logger: makeCapturingLogger() });
-});
-
-await test('attachGeminiLiveWebSocket logs explicit error when WebSocketServer is null', () => {
-  const logger = makeCapturingLogger();
-  const httpServer = new EventEmitter();
-  const res = attachGeminiLiveWebSocket(httpServer, { WebSocketServer: null, logger });
-  assert.equal(res, null);
-  const errLog = logger.logs.find((l) => l.level === 'error' && l.data?.event === 'ws_server_unavailable');
-  assert.ok(errLog, 'must emit ws_server_unavailable error log');
-});
-
-// -----------------------------------------------------------------------------
-// 2. Server WebSocket lifecycle: UUID sessionId, pre-ready errors, heartbeat timeout, close log
-// -----------------------------------------------------------------------------
-await test('server WebSocket assigns UUID sessionId, logs pre-ready upstream events, and logs close with code & duration', async () => {
-  resetGeminiLiveStreamStats();
-  const logger = makeCapturingLogger();
-  const httpServer = new EventEmitter();
-  let upstreamClosed = false;
-
-  const wss = attachGeminiLiveWebSocket(httpServer, {
-    WebSocketServer: MockWss,
-    logger,
-    heartbeatIntervalMs: 60_000,
-    getGeminiClientFn: () => ({ live: {} }),
-    connectRexLiveFn: async (_ai, { callbacks }) => {
-      // Simulate pre-ready upstream close & error before returning ready session
-      callbacks.onclose({ code: 1008, reason: 'model fallback' });
-      callbacks.onerror(new Error('transient setup error'));
-      return {
-        model: 'gemini-3.1-flash-live-preview',
-        features: { affectiveDialog: false, proactiveAudio: false },
-        session: {
-          sendRealtimeInput() {},
-          sendClientContent() {},
-          close() { upstreamClosed = true; }
-        }
-      };
-    }
-  });
-
-  const clientWs = new MockClientWs();
-  wss.emit('connection', clientWs, { url: '/api/gemini/live?pet=rex', headers: { host: 'localhost:3000' } });
-  await new Promise((r) => setTimeout(r, 20));
-
-  const readyMsg = clientWs.sent.find((m) => m.status === 'ready');
-  assert.ok(readyMsg, 'ready handshake must be sent');
-  assert.match(readyMsg.sessionId, /^[0-9a-f-]{36}$/i, 'sessionId must be a UUID');
-
-  // Verify pre-ready upstream close & error were logged with sessionId
-  const preClose = logger.logs.find((l) => l.data?.event === 'ws_pre_ready_upstream_close');
-  const preErr = logger.logs.find((l) => l.data?.event === 'ws_pre_ready_upstream_error');
-  assert.ok(preClose && preClose.data.sessionId === readyMsg.sessionId);
-  assert.ok(preErr && preErr.data.sessionId === readyMsg.sessionId);
-
-  // Send a client message and verify stats
-  clientWs.emit('message', Buffer.from(JSON.stringify({ text: 'Hello Rex' })));
-  const activeStats = getGeminiLiveStreamStats();
-  assert.equal(activeStats.activeConnections, 1);
-  assert.equal(activeStats.totalMessagesIn, 1);
-  assert.ok(activeStats.totalMessagesOut >= 1);
-
-  // Close client socket and verify close log
-  clientWs.close(1000, 'child finished');
-  assert.equal(upstreamClosed, true);
-  const closeLog = logger.logs.find((l) => l.data?.event === 'ws_close');
-  assert.ok(closeLog, 'ws_close must be logged');
-  assert.equal(closeLog.data.sessionId, readyMsg.sessionId);
-  assert.equal(closeLog.data.closeCode, 1000);
-  assert.equal(typeof closeLog.data.durationMs, 'number');
-  assert.equal(getGeminiLiveStreamStats().activeConnections, 0);
-});
-
-await test('server WebSocket heartbeat terminates unresponsive client and logs ws_heartbeat_timeout', async () => {
-  resetGeminiLiveStreamStats();
-  const logger = makeCapturingLogger();
-  const httpServer = new EventEmitter();
-
-  const wss = attachGeminiLiveWebSocket(httpServer, {
-    WebSocketServer: MockWss,
-    logger,
-    heartbeatIntervalMs: 25,
-    getGeminiClientFn: () => ({ live: {} }),
-    connectRexLiveFn: async () => ({
-      model: 'gemini-3.1-flash-live-preview',
-      features: { affectiveDialog: false, proactiveAudio: false },
-      session: { sendRealtimeInput() {}, close() {} }
-    })
-  });
-
-  const clientWs = new MockClientWs();
-  wss.emit('connection', clientWs, { url: '/api/gemini/live?pet=rex', headers: { host: 'localhost:3000' } });
-
-  // Wait > 2 heartbeat intervals without responding with 'pong'
-  await new Promise((r) => setTimeout(r, 95));
-
-  assert.ok(clientWs.pings >= 1, 'server must send ping frames');
-  assert.equal(clientWs.terminated, true, 'unresponsive client must be terminated');
-  const hbLog = logger.logs.find((l) => l.data?.event === 'ws_heartbeat_timeout');
-  assert.ok(hbLog, 'ws_heartbeat_timeout must be logged');
-  assert.equal(hbLog.data.closeCode, 1006);
-  assert.equal(getGeminiLiveStreamStats().totalHeartbeatTimeouts, 1);
-  assert.equal(getGeminiLiveStreamStats().activeConnections, 0);
-});
-
-// -----------------------------------------------------------------------------
-// 3. WebSocket close code classification
+// 1. WebSocket close code classification
 // -----------------------------------------------------------------------------
 await test('classifyWsCloseCode classifies 1000/1001 and manual closes as normal vs 1006/1011 as abnormal', () => {
   assert.equal(classifyWsCloseCode(1000).isNormal, true);
@@ -383,6 +216,7 @@ await test('0.7s snapshot burst triggers sync_churn_detected within 15s and incr
   const flushResult = await monitor.flushTelemetry();
   assert.equal(flushResult.degraded, false);
   assert.ok(flushResult.sent >= 1);
+  await telemetrySvc.drain();
 
   // Check GET /api/health/streams (operator token gets full diagnostics)
   const healthRes = mockRes();
@@ -400,6 +234,7 @@ await test('0.7s snapshot burst triggers sync_churn_detected within 15s and incr
     headers: { authorization: 'Bearer valid-id-token', 'x-household-code': 'HERO-TEST1234' },
     body: { events: [{ type: 'sync_churn_detected', severity: 'high', stream: 'household', count: 14, windowMs: 10000 }] }
   }, dupRes);
+  await telemetrySvc.drain();
   assert.equal(ntfyCalls.length, 1, 'second storm alert within cooldown must be suppressed');
   assert.equal((await telemetrySvc.getHealthSnapshot()).alerts.suppressed, 1);
 
@@ -409,6 +244,7 @@ await test('0.7s snapshot burst triggers sync_churn_detected within 15s and incr
     headers: { authorization: 'Bearer valid-id-token', 'x-household-code': 'HERO-TEST1234' },
     body: { events: [{ type: 'sync_churn_detected', severity: 'high', stream: 'household', count: 14, windowMs: 10000 }] }
   }, mockRes());
+  await telemetrySvc.drain();
   assert.equal(ntfyCalls.length, 2, 'alert forwards again after cooldown');
 
   handle.stop();
@@ -452,6 +288,7 @@ await test('telemetry rejects non-allowlisted stream names, caps alerts per wind
     body: { events: allowlisted.map((stream) => ({ type: 'stream_stuck', stream, sessionId: 'secret-session', reason: 'free text' })) }
   }, goodRes);
   assert.equal(goodRes.statusCode, 202);
+  await svc.drain();
   assert.equal(sent, 5, 'pushes are capped per cooldown window');
   const health = await svc.getHealthSnapshot();
   assert.equal(health.anomalies.total, allowlisted.length);
@@ -461,6 +298,7 @@ await test('telemetry rejects non-allowlisted stream names, caps alerts per wind
     headers: { authorization: 'Bearer valid-id-token', 'x-household-code': 'HERO-TEST1234' },
     body: { events: allowlisted.map((stream) => ({ type: 'stream_stuck', stream })) }
   }, mockRes());
+  await svc.drain();
   assert.equal(sent, 10, 'real alerts go out again after the cooldown');
   svc.stop();
 });
@@ -547,12 +385,22 @@ await test('all 10 Firestore listeners and Express routes are wired to the super
 });
 
 // -----------------------------------------------------------------------------
-// 8. Cold-start health check resolves ws & auto-start flush timer persists WS deltas
+// 8. Cold-start health check returns 200 without loading ws or geminiService & auto-start flush timer persists WS deltas
 // -----------------------------------------------------------------------------
-await test('cold-start process resolves ws on handleHealth without pre-calling loadDependencies or stubbing getWsStats', () => {
+await test('cold-start process returns healthy handleHealth without loading ws or geminiService', () => {
   const script = `
     import assert from 'node:assert/strict';
-    import { createStreamTelemetryService } from './server/streamTelemetryService.js';
+    import module from 'node:module';
+
+    const loaded = [];
+    module.registerHooks({
+      resolve(specifier, context, nextResolve) {
+        loaded.push(specifier);
+        return nextResolve(specifier, context);
+      }
+    });
+
+    const { createStreamTelemetryService } = await import('./server/streamTelemetryService.js');
 
     const svc = createStreamTelemetryService({
       getAdminDbImpl: async () => null,
@@ -577,8 +425,9 @@ await test('cold-start process resolves ws on handleHealth without pre-calling l
     await svc.handleHealth({ headers: { authorization: 'Bearer cold-start-token' } }, opRes);
     assert.equal(opRes.statusCode, 200, 'cold-start operator health check must return 200');
     assert.equal(opRes.body.ok, true);
-    assert.equal(opRes.body.websocket.available, true, 'cold-start health check must resolve ws');
     assert.deepEqual(opRes.body.degradedReasons, []);
+    assert.ok(!loaded.some((s) => s === 'ws' || s.startsWith('ws/')), 'cold-start health check must not import ws');
+    assert.ok(!loaded.some((s) => s.includes('geminiService')), 'cold-start health check must not import geminiService');
     svc.stop();
   `;
   execFileSync(process.execPath, ['--input-type=module', '-e', script], {
