@@ -36,6 +36,8 @@ import { isKnownHouseholdCode } from './calendarService.js';
 import { sendNtfy } from './ntfyService.js';
 import { getClientIp, logSecurityEvent, shouldLogSecurityEvent } from './securityLogger.js';
 import { getNetGuardAdminAuth, getNetGuardAdminDb } from './adminFirestore.js';
+import { extractBearerToken } from './authTokenUtils.js';
+import { checkHouseholdMemberAccess } from './householdMemberAuth.js';
 import { tracedFetch } from './tracedFetch.js';
 
 const TICK_MS = 60 * 1000;
@@ -62,20 +64,11 @@ export function extractParentIdToken(req, env = process.env) {
   // (and never on /api/local/netguard, where Authorization carries PI_RELAY_TOKEN).
   const reqPath = String(req?.path || req?.originalUrl || req?.url || '');
   if (reqPath.startsWith('/api/local/netguard') || hasValidRelayToken(req, env)) return '';
-  const rawAuth = headers.authorization ?? headers.Authorization;
-  const authHeader = Array.isArray(rawAuth) ? rawAuth[0] : rawAuth;
-  if (typeof authHeader !== 'string') return '';
-  if (authHeader.length < 8 || authHeader.slice(0, 6).toLowerCase() !== 'bearer') return '';
-  const sep = authHeader[6];
-  if (sep !== ' ' && sep !== '\t') return '';
-  return authHeader.slice(7).trim();
-}
-
-function parseExpiresAtMs(expiresAt) {
-  if (typeof expiresAt?.toMillis === 'function') return expiresAt.toMillis();
-  if (typeof expiresAt === 'number') return expiresAt;
-  if (typeof expiresAt === 'string' && expiresAt.trim()) return Date.parse(expiresAt);
-  return NaN;
+  return extractBearerToken(req, {
+    caseInsensitiveHeader: true,
+    allowArrayHeader: true,
+    allowTabSeparator: true
+  });
 }
 
 function logNetGuardRejection(req, statusCode, reason) {
@@ -153,50 +146,31 @@ export async function verifyParentAuthorization({
     };
   }
   try {
-    const hRef = adminDb.collection('households').doc(code);
-    const memRef = hRef.collection('members').doc(uid);
-    const refs = requireParentSession
-      ? [hRef, memRef, hRef.collection('parent_sessions').doc(uid)]
-      : [hRef, memRef];
-    const fieldMask = requireParentSession
-      ? ['revokedUids', 'expiresAt']
-      : ['revokedUids'];
-    const [hSnap, memSnap, sessSnap] = typeof adminDb.getAll === 'function'
-      ? await adminDb.getAll(...refs, { fieldMask })
-      : await Promise.all(refs.map((ref) => ref.get()));
-    const hData = hSnap.exists ? (hSnap.data() || {}) : {};
-    const revokedUids = Array.isArray(hData.revokedUids) ? hData.revokedUids : [];
-    // A missing household and a non-member get the same answer, so the response does not
-    // reveal which household codes exist.
-    if (!hSnap.exists || revokedUids.includes(uid) || !memSnap.exists) {
-      const reason = !hSnap.exists
-        ? 'unknown_household'
-        : (revokedUids.includes(uid) ? 'revoked_uid' : 'not_household_member');
-      logNetGuardRejection(req, 403, reason);
-      return { ok: false, status: 403, data: { configured: true, ok: false, authRequired: true, error: 'Not authorized for this household' } };
-    }
-    if (!requireParentSession) {
-      return { ok: true, uid, token, via: 'household_member' };
-    }
-    // Every privileged action needs the PIN-unlocked parent session, signed-in parent
-    // account or not (a signed-in account alone is not enough).
-    if (sessSnap?.exists) {
-      const expMs = parseExpiresAtMs(sessSnap.data()?.expiresAt);
-      if (Number.isFinite(expMs) && expMs > now()) {
-        return { ok: true, uid, token, via: 'parent_session' };
-      }
-    }
-    logNetGuardRejection(req, 403, sessSnap.exists ? 'parent_session_expired' : 'parent_session_required');
-    return {
-      ok: false,
-      status: 403,
-      data: {
-        configured: true,
+    // A missing household and a non-member get the same client-facing error, so the response
+    // does not reveal which household codes exist, while keeping distinct internal log reasons.
+    // Every privileged action needs the PIN-unlocked parent session, signed-in parent account
+    // or not (a signed-in account alone is not enough).
+    const access = await checkHouseholdMemberAccess(adminDb, code, uid, {
+      requireParentSession,
+      now,
+      normalizeCode: (value) => String(value || '').trim().toUpperCase(),
+      detailedReasons: true,
+      notMemberError: 'Not authorized for this household'
+    });
+    if (!access.ok) {
+      logNetGuardRejection(req, 403, access.reason);
+      return {
         ok: false,
-        authRequired: true,
-        error: sessSnap?.exists ? 'Parent session expired. Please re-enter your PIN.' : 'Parent session required. Please unlock the Parent Portal.'
-      }
-    };
+        status: 403,
+        data: {
+          configured: true,
+          ok: false,
+          authRequired: true,
+          error: access.error
+        }
+      };
+    }
+    return { ok: true, uid, token, via: access.via };
   } catch (err) {
     logNetGuardRejection(req, 403, 'parent_verification_error');
     serverLogger.warn('Parent verification lookup failed', { event: 'netguard_parent_auth_error', status: 403, error: String(err?.message || err).slice(0, 300) });

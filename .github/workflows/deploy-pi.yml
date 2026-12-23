@@ -12,13 +12,15 @@ permissions:
 
 concurrency:
   group: deploy-pi
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   # Hosted preflight check: avoids stranding a queued job on the self-hosted Pi runner when the
   # Pi is offline. Requires a fine-grained PAT with read-only "Administration" permission stored
-  # as the PI_RUNNER_STATUS_TOKEN secret; if unset, deploys proceed normally and rely on
-  # cancel-in-progress + deploy-pi-watchdog.yml to prevent queue deadlocks.
+  # as the PI_RUNNER_STATUS_TOKEN secret; if unset or if the API fails, deploys proceed normally
+  # while cancel-in-progress: false lets the active deploy+screens run finish, coalesces queued
+  # pushes to the latest commit on main, and relies on deploy-pi-watchdog.yml (20m threshold) to
+  # clear any stranded queue.
   preflight:
     if: github.repository == 'recklesswarman/Little-Heroes-G'
     runs-on: ubuntu-latest

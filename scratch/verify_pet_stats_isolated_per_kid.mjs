@@ -58,7 +58,7 @@ store.getState().selectedHero.unlockedPetIds = [PET_ID];
 
 // Kid A trains their pet up and feeds it.
 store.addPetTrainingXp(PET_ID, 150);
-store.feedPet(PET_ID);
+store.feedPetTreat(PET_ID);
 const kidALevel = store.getPetLevel(PET_ID);
 const kidAHunger = store.getPetStats(PET_ID).hunger;
 check('Kid A pet leveled up from training', kidALevel > 1, `(level=${kidALevel})`);

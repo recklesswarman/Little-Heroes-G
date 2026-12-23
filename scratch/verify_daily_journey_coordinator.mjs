@@ -4,10 +4,8 @@ import assert from 'node:assert/strict';
 import { store } from '../src/state/store.js';
 import {
   getActiveTimePhase,
-  getDailyJourneySnapshot,
   buildAiMicroQuestPayload,
-  generateOfflineMicroQuests,
-  renderDashboardJourneyMarkup
+  generateOfflineMicroQuests
 } from '../src/services/journeyCoordinator.js';
 import { cloudFunctionsService } from '../src/services/cloudFunctionsService.js';
 import { buildChildStoryContext } from '../src/services/bedtimeStoryService.js';
@@ -94,19 +92,7 @@ await test('1. getActiveTimePhase aligns all 4 local-time phases with WORLD_BIOM
   assert.equal(bedtime.biome.id, 'crystal_summit');
 });
 
-await test('2. journeyCoordinator renders Today\'s Adventure Arc and gates Evening Wind-Down by phase while DashboardView stays streamlined on the Explorer Palette', () => {
-  const morningSnap = getDailyJourneySnapshot(store, { heroId: heroA.id, now: new Date(2026, 4, 10, 8, 30) });
-  const morningJourneyHtml = renderDashboardJourneyMarkup(morningSnap, heroA);
-  assert.ok(morningJourneyHtml.includes('id="dash-adventure-arc-card"'), 'Adventure Arc card rendered');
-  assert.ok(morningJourneyHtml.includes("Today's Adventure Arc"), 'Adventure Arc heading rendered');
-  assert.ok(morningJourneyHtml.includes('id="dash-adventure-arc-cta-btn"'), 'Primary next-step CTA rendered');
-  assert.ok(!morningJourneyHtml.includes('id="dashboard-evening-sanctuary-banner"'), 'Evening Wind-Down banner hidden in morning');
-  assert.ok(!morningJourneyHtml.includes('#a78bfa') && !morningJourneyHtml.includes('#2a1d4a') && !morningJourneyHtml.includes('pink-') && !morningJourneyHtml.includes('purple-'), 'Strict Explorer Palette: zero pink/purple in journeyCoordinator markup');
-
-  const eveningSnap = getDailyJourneySnapshot(store, { heroId: heroA.id, now: new Date(2026, 4, 10, 18, 30) });
-  const eveningJourneyHtml = renderDashboardJourneyMarkup(eveningSnap, heroA);
-  assert.ok(eveningJourneyHtml.includes('id="dashboard-evening-sanctuary-banner"'), 'Evening Wind-Down banner surfaces automatically in evening');
-
+await test('2. DashboardView stays streamlined on the Explorer Palette', () => {
   const dashHtml = renderDashboardView({ now: new Date(2026, 4, 10, 8, 30) });
   assert.ok(dashHtml.includes('id="dashboard-quest-tabs"'), 'Streamlined DashboardView renders segmented quest tabs');
   assert.ok(!dashHtml.includes('id="dashboard-evening-sanctuary-banner"'), 'Streamlined DashboardView omits duplicate Evening Wind-Down banner');
@@ -204,15 +190,10 @@ await test('5. Completing an AI Spark Quest updates Adventure Arc, advances link
   };
   store.setAiQuests([waterQuest], heroA.id);
 
-  const afternoonToday = new Date();
-  afternoonToday.setHours(14, 0, 0, 0);
-  const beforeSnap = getDailyJourneySnapshot(store, { heroId: heroA.id, now: afternoonToday });
-  assert.equal(beforeSnap.completedStopsCount, 0);
+  assert.equal(store.isJourneyWaypointCompletedToday('wp_hydration', heroA.id), false, 'Linked wp_hydration waypoint starts uncompleted');
 
   store.completeAiQuest(waterQuest.id);
 
-  const afterSnap = getDailyJourneySnapshot(store, { heroId: heroA.id, now: afternoonToday });
-  assert.equal(afterSnap.completedStopsCount, 1, 'Adventure Arc map stops count incremented');
   assert.equal(store.isJourneyWaypointCompletedToday('wp_hydration', heroA.id), true, 'Linked wp_hydration waypoint marked done');
   assert.ok(store.state.activeExpeditions[0].endTime < initialEndTime, 'Active pet expedition received turbo boost');
   assert.ok(

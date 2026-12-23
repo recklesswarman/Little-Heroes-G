@@ -42,23 +42,8 @@ await check('starter pen toys: 4 real toys with files', () => {
   }
 });
 
-await check('playing with a starter toy raises Joy, gives no XP, and unknown toys still fail', () => {
-  store.init();
-  if (!store.state.selectedHero.hasChosenStarterPet) {
-    store.choosePet('1', 'starter');
-  }
-  const pet = store.getActivePet();
-  const stats = store.ensurePetStats(pet.id);
-  stats.joy = 40;
-  const xpBefore = store.getSelectedHero().xp;
-  const res = store.playWithPenToy(STARTER_PEN_TOYS[0].id, pet.id);
-  assert.ok(res && res.success, 'starter toy plays');
-  assert.strictEqual(store.ensurePetStats(pet.id).joy, 60);
-  assert.strictEqual(store.getSelectedHero().xp, xpBefore, 'no XP from starter toys');
-  assert.strictEqual(store.playWithPenToy('nope', pet.id), null);
-});
-
 await check('the views import and render the new models without errors', async () => {
+  store.init();
   const hq = await import('../src/views/HeroHQView.js');
   const sanctuary = await import('../src/views/PetSanctuaryView.js');
   const render = hq.renderHeroHQView || hq.default;

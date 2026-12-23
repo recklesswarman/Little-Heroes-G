@@ -12,6 +12,7 @@ endpoint (see tools/request_state.py) before the agent turn begins.
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import logging
 
 from google.antigravity import ToolContext
@@ -92,8 +93,10 @@ def remember_rex_fact(key: str, value: str, ctx: ToolContext) -> str:
 
         if loop is not None:
             try:
+                cv_ctx = contextvars.copy_context()
                 fut = loop.run_in_executor(
                     get_persistence_executor(),
+                    cv_ctx.run,
                     _persist_rex_fact_safe,
                     hero_id,
                     household_id,

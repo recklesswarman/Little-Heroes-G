@@ -1,5 +1,11 @@
 import type { Firestore } from "firebase-admin/firestore";
-import { SERVICE_NAME, errorSummary, logLedgerWarn } from "./logging";
+import {
+  SERVICE_NAME,
+  errorSummary,
+  logLedgerWarn,
+  runLedgerHttpWithTrace,
+  type LedgerHttpRequestLike,
+} from "./logging";
 
 export const DEFAULT_LEDGER_HEALTH_TIMEOUT_MS = 2_500;
 export const DEFAULT_LEDGER_HEALTH_CACHE_MS = 10_000;
@@ -22,6 +28,7 @@ export interface LedgerHealthOptions {
 }
 
 interface HealthResponseLike {
+  statusCode?: number;
   setHeader(name: string, value: string): void;
   status(code: number): {
     json(body: unknown): unknown;
@@ -90,25 +97,39 @@ export function createLedgerHealthHandler(
   let cachedAt = 0;
   let inFlight: Promise<LedgerHealthResult> | null = null;
 
-  return async function handleLedgerHealth(_req: unknown, res: HealthResponseLike): Promise<void> {
-    res.setHeader("Cache-Control", "no-store");
-    let result: LedgerHealthResult;
-    if (cached && now() - cachedAt < cacheMs) {
-      result = cached;
-    } else {
-      if (!inFlight) {
-        inFlight = checkLedgerReadiness(getDb, { timeoutMs }).finally(() => {
-          inFlight = null;
+  return async function handleLedgerHealth(
+    req: LedgerHttpRequestLike | unknown,
+    res: HealthResponseLike
+  ): Promise<void> {
+    await runLedgerHttpWithTrace(
+      req,
+      res,
+      async () => {
+        res.setHeader("Cache-Control", "no-store");
+        let result: LedgerHealthResult;
+        if (cached && now() - cachedAt < cacheMs) {
+          result = cached;
+        } else {
+          if (!inFlight) {
+            inFlight = checkLedgerReadiness(getDb, { timeoutMs }).finally(() => {
+              inFlight = null;
+            });
+          }
+          result = await inFlight;
+          cached = result;
+          cachedAt = now();
+        }
+        res.status(result.ok ? 200 : 503).json({
+          status: result.status,
+          service: SERVICE_NAME,
+          checks: result.checks,
         });
+      },
+      {
+        functionName: "ledgerHealth",
+        event: "ledger_health_request",
+        path: "/ledgerHealth",
       }
-      result = await inFlight;
-      cached = result;
-      cachedAt = now();
-    }
-    res.status(result.ok ? 200 : 503).json({
-      status: result.status,
-      service: SERVICE_NAME,
-      checks: result.checks,
-    });
+    );
   };
 }
