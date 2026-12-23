@@ -65,7 +65,8 @@ import {
 } from '../data/heroHQDefaults.js';
 import { speakCompanion } from '../services/voiceFacade.js';
 import {
-  isExistingActiveHousehold,
+  resolveHouseholdReadiness,
+  isActiveOnboardingStep,
   usableHouseholdCode,
   isRetiredSharedHouseholdCode
 } from '../utils/householdHeuristics.js';
@@ -2001,51 +2002,36 @@ class Store {
           parsed.household.syncCode = persistentCode;
         }
 
-        // Identify whether this device has an active household configured
-        const currentCode = usableHouseholdCode(parsed.household?.syncCode) || persistentCode || '';
-
+        // Classify device readiness via the shared resolver (revoked -> existing -> active parent onboarding -> visitor)
         const myDeviceId = typeof localStorage !== 'undefined' ? localStorage.getItem('stitch_device_id') : null;
-        const isDeviceRevoked = Boolean(
-          parsed.isDeviceRevoked === true ||
-          (myDeviceId && (
-            parsed.devices?.[myDeviceId]?.revoked === true ||
-            (Array.isArray(parsed.revokedDeviceIds) && parsed.revokedDeviceIds.includes(myDeviceId))
-          ))
-        );
+        const readiness = resolveHouseholdReadiness(parsed, {
+          deviceId: myDeviceId,
+          persistentCode: persistentCode || '',
+          hasConfirmedAuthSession: true,
+          preserveUnlinkedOnboarding: false
+        });
 
-        if (parsed.household?.parentUser?.isAnonymous) {
+        parsed.isAuthenticated = readiness.isAuthenticated;
+        parsed.isHouseholdConfigured = readiness.isHouseholdConfigured;
+        parsed.pendingHouseholdHandoff = readiness.pendingHouseholdHandoff;
+        parsed.householdSetupStep = readiness.householdSetupStep;
+        // No usable code (none, or the retired shared one) keeps the device's
+        // heroes and progress running local-only until a parent creates a
+        // household or joins one by code. Never fall back to a shared code.
+        parsed.household.syncCode = readiness.syncCode;
+        if (readiness.shouldClearParentUser && parsed.household?.parentUser) {
           delete parsed.household.parentUser;
         }
 
-        const isExistingHousehold = !isDeviceRevoked && isExistingActiveHousehold(parsed);
-
-        if (isExistingHousehold) {
-          const pendingHandoff = parsed.pendingHouseholdHandoff === true;
-          parsed.isAuthenticated = true;
-          parsed.isHouseholdConfigured = true;
-          parsed.pendingHouseholdHandoff = pendingHandoff;
-          parsed.householdSetupStep = pendingHandoff ? 'handoff' : 'ready';
+        if (readiness.status === 'existing_household') {
           parsed.isDeviceRevoked = false;
-          // No usable code (none, or the retired shared one) keeps the device's
-          // heroes and progress running local-only until a parent creates a
-          // household or joins one by code. Never fall back to a shared code.
-          parsed.household.syncCode = currentCode;
           if (!parsed.household.name || !parsed.household.name.trim()) {
             parsed.household.name = 'The Hero Family';
           }
-        } else {
-          // Unauthenticated, unconfigured visitor, or revoked device: show Landing Auth Wall
-          parsed.isAuthenticated = false;
-          parsed.isHouseholdConfigured = false;
-          parsed.pendingHouseholdHandoff = false;
-          parsed.householdSetupStep = 'auth';
-          parsed.household.syncCode = '';
-          if (parsed.household?.parentUser?.isAnonymous) {
-            delete parsed.household.parentUser;
-          }
-          if (isDeviceRevoked) {
-            parsed.isDeviceRevoked = true;
-          }
+        } else if (readiness.status === 'revoked') {
+          parsed.isDeviceRevoked = true;
+        } else if (readiness.status === 'active_parent_onboarding') {
+          parsed.isDeviceRevoked = false;
         }
 
         if (!parsed.petStreakShield) {
@@ -2392,6 +2378,7 @@ class Store {
       const nextBookLevel = readingLevelToBookLevel(nextReading);
       hero.gameDifficulty = nextDiff;
       hero.readingLevel = nextReading;
+      hero.onboardingTierConfigured = true;
       hero.storyProfile = normalizeStoryProfile({ ...normalizeStoryProfile(hero.storyProfile), ageBand: nextAgeBand });
       hero.storyAgeBandOverride = false;
       const nextLib = normalizePictureBookLibrary(
@@ -2401,6 +2388,7 @@ class Store {
       hero.pictureBookLibrary = nextLib;
       this.state.selectedHero.gameDifficulty = nextDiff;
       this.state.selectedHero.readingLevel = nextReading;
+      this.state.selectedHero.onboardingTierConfigured = true;
       this.state.selectedHero.storyProfile = { ...hero.storyProfile };
       this.state.selectedHero.storyAgeBandOverride = false;
       this.state.selectedHero.pictureBookLibrary = {
@@ -10861,6 +10849,7 @@ class Store {
     points = 0,
     hasCompletedOnboarding = false,
     onboardingStage = 'first_quest',
+    onboardingTierConfigured = true,
     switchToHero = true
   }) {
     if (!name || !name.trim()) return;
@@ -10888,7 +10877,7 @@ class Store {
       hasCompletedOnboarding: hasCompletedOnboarding === true,
       onboardingStage: onboardingStage === 'completed' ? 'completed' : 'first_quest',
       onboardingProfileConfigured: true,
-      onboardingTierConfigured: true,
+      onboardingTierConfigured: Boolean(onboardingTierConfigured),
       habitatSlots: 1,
       streak: 1,
       stars: 0,
@@ -11794,7 +11783,15 @@ class Store {
     if (step && step !== 'ready') {
       syncOnboardingRouteLazy(step);
     }
-    this.notify();
+    const shouldPersistStep =
+      previousStep !== step &&
+      !this.state.isHouseholdConfigured &&
+      (isActiveOnboardingStep(step) || isActiveOnboardingStep(previousStep));
+    if (shouldPersistStep) {
+      this.saveState(false);
+    } else {
+      this.notify();
+    }
   }
 
   getAuthError() {

@@ -7,6 +7,8 @@ import {
   renderTabPanel,
   renderToggleButton,
   renderToggleGroup,
+  disclosureTriggerAttrs,
+  renderDisclosureButton,
   syncToggleButton,
   attachTabListKeyboard,
   bindTabList
@@ -19,7 +21,9 @@ import { renderPetLockerModal, attachPetLockerModalListeners } from '../src/comp
 import { ArcadeModal } from '../src/arcade/ArcadeModal.js';
 import { scanAriaControlsSource } from '../scripts/check_aria_controls.mjs';
 import { renderShopView, setShopMode, resetShopViewState } from '../src/views/ShopView.js';
-import { renderHeroHQView } from '../src/views/HeroHQView.js';
+import { renderHeroHQView, attachHeroHQListeners, teardownHeroHQView } from '../src/views/HeroHQView.js';
+import { renderPetSanctuaryView } from '../src/views/PetSanctuaryView.js';
+import { renderBattleView, attachBattleListeners, abandonBattleIfRunning } from '../src/views/BattleView.js';
 import { renderWorldAdventureMapView } from '../src/views/WorldAdventureMapView.js';
 import { renderBedtimeStoryView, setupBedtimeStoryListeners } from '../src/views/BedtimeStoryView.js';
 import { renderParentPortalView, setActiveAdminTab } from '../src/views/ParentPortalView.js';
@@ -886,10 +890,35 @@ check('scripts/check_aria_controls.mjs rejects unmigrated custom tab attributes 
   const toggleViolations = scanAriaControlsSource(badToggleHandler, 'src/components/BadToggle.js');
   assert.ok(toggleViolations.some((v) => v.rule === 'toggle-handler-without-aria-sync'), 'Expected toggle-handler-without-aria-sync violation');
 
+  const badFilterAndDrawerMarkup = `
+    export function renderBadControls() {
+      return \`
+        <button class="roster-filter-btn" data-filter="all">All</button>
+        <button class="villain-switch-btn" data-villain-id="sugar_king">King</button>
+        <button id="action-feed-btn" class="sanctuary-dock-btn">Feed</button>
+        <button type="button" data-inspect-artifact-id="star_coral">Relic</button>
+      \`;
+    }
+  `;
+  const extraViolations = scanAriaControlsSource(badFilterAndDrawerMarkup, 'src/views/BadControlsView.js');
+  assert.equal(
+    extraViolations.filter((v) => v.rule === 'raw-filter-toggle-button').length,
+    2,
+    'Expected raw-filter-toggle-button violations for unmigrated filter and selector buttons'
+  );
+  assert.equal(
+    extraViolations.filter((v) => v.rule === 'raw-drawer-disclosure-button').length,
+    2,
+    'Expected raw-drawer-disclosure-button violations for unmigrated drawer and relic disclosure buttons'
+  );
+
   const goodSource = `
-    import { renderTabList, bindTabList, syncToggleButton } from '../utils/ariaControls.js';
-    export function renderGood() {
-      return renderTabList({ id: 'tabs', items: [{ dataAttrs: { 'data-slot-tab': 'hat' } }] });
+    import { renderTabList, bindTabList, syncToggleButton, renderToggleGroup, renderDisclosureButton, disclosureTriggerAttrs } from '../utils/ariaControls.js';
+    export function renderGood(isOpen) {
+      return renderTabList({ id: 'tabs', items: [{ dataAttrs: { 'data-slot-tab': 'hat' } }] })
+        + renderToggleGroup({ id: 'filters', ariaLabel: 'Filters', items: [{ pressed: true, dataAttrs: { 'data-filter': 'all' }, content: 'All' }] })
+        + renderDisclosureButton({ id: 'action-feed-btn', expanded: isOpen, controls: 'sanctuary-drawer-sheet', content: 'Feed' })
+        + \`<button \${disclosureTriggerAttrs({ expanded: isOpen, controls: 'panel' })} data-drawer="feed">Open</button>\`;
     }
     export function bindGood(btn, paused) {
       bindTabList('tabs', { onSelect: () => {} });
@@ -897,6 +926,193 @@ check('scripts/check_aria_controls.mjs rejects unmigrated custom tab attributes 
     }
   `;
   assert.deepEqual(scanAriaControlsSource(goodSource, 'src/components/GoodModal.js'), []);
+});
+
+check('disclosureTriggerAttrs and renderDisclosureButton emit type="button", aria-expanded, and safe conditional aria-controls', () => {
+  assert.equal(
+    disclosureTriggerAttrs({ expanded: false, controls: 'sanctuary-drawer-sheet' }),
+    'type="button" aria-expanded="false"'
+  );
+  assert.equal(
+    disclosureTriggerAttrs({ expanded: true, controls: 'sanctuary-drawer-sheet' }),
+    'type="button" aria-expanded="true" aria-controls="sanctuary-drawer-sheet"'
+  );
+  assert.equal(
+    disclosureTriggerAttrs({ expanded: false, controls: 'sanctuary-mobile-more-tray', alwaysMounted: true }),
+    'type="button" aria-expanded="false" aria-controls="sanctuary-mobile-more-tray"'
+  );
+  assert.equal(
+    disclosureTriggerAttrs({ expanded: true, controls: '   ' }),
+    'type="button" aria-expanded="true"'
+  );
+
+  const collapsedBtn = renderDisclosureButton({
+    id: 'disc-1',
+    expanded: false,
+    controls: 'panel-1',
+    className: 'drawer-btn',
+    ariaLabel: 'Open panel',
+    dataAttrs: { 'data-drawer': 'feed' },
+    content: 'Feed'
+  });
+  assert.match(collapsedBtn, /^<button type="button" aria-expanded="false" id="disc-1" class="drawer-btn" aria-label="Open panel" data-drawer="feed">Feed<\/button>$/);
+  assert.doesNotMatch(collapsedBtn, /aria-controls=/);
+
+  const expandedBtn = renderDisclosureButton({
+    id: 'disc-2',
+    expanded: true,
+    controls: 'panel-"quoted"',
+    content: 'Open'
+  });
+  assert.match(expandedBtn, /^<button type="button" aria-expanded="true" aria-controls="panel-&quot;quoted&quot;" id="disc-2">Open<\/button>$/);
+});
+
+check('PetSanctuaryView exposes disclosure ARIA on all 12 drawer buttons without dangling aria-controls and renderToggleGroup on wardrobe/roster filters', () => {
+  const mobileIds = [
+    'mobile-action-roster-btn',
+    'mobile-action-expedition-btn',
+    'mobile-action-workout-btn',
+    'mobile-action-feed-btn',
+    'mobile-action-bath-btn',
+    'mobile-action-wardrobe-btn'
+  ];
+  const desktopIds = [
+    'action-feed-btn',
+    'action-bath-btn',
+    'action-wardrobe-btn',
+    'action-roster-dock-btn',
+    'action-expedition-btn',
+    'action-workout-btn'
+  ];
+  const allDrawerIds = [...mobileIds, ...desktopIds];
+
+  try {
+    // Closed state: zero dangling aria-controls="sanctuary-drawer-sheet"
+    store.closeSanctuaryDrawer();
+    const closedHtml = renderPetSanctuaryView();
+    assert.ok(!closedHtml.includes('id="sanctuary-drawer-sheet"'), 'Drawer sheet must not render when closed');
+    assert.ok(!closedHtml.includes('aria-controls="sanctuary-drawer-sheet"'), 'Closed drawer buttons must not emit dangling aria-controls');
+    for (const id of allDrawerIds) {
+      assert.match(
+        closedHtml,
+        new RegExp(`<button type="button" aria-expanded="false" id="${id}"`),
+        `Expected closed disclosure button #${id}`
+      );
+    }
+
+    // Open wardrobe drawer: active pair has aria-expanded="true" + aria-controls="sanctuary-drawer-sheet"
+    store.openSanctuaryDrawer('wardrobe');
+    const wardrobeHtml = renderPetSanctuaryView();
+    assert.ok(wardrobeHtml.includes('id="sanctuary-drawer-sheet"'), 'Drawer sheet renders when wardrobe is open');
+    assert.match(wardrobeHtml, /<button type="button" aria-expanded="true" aria-controls="sanctuary-drawer-sheet" id="mobile-action-wardrobe-btn"/);
+    assert.match(wardrobeHtml, /<button type="button" aria-expanded="true" aria-controls="sanctuary-drawer-sheet" id="action-wardrobe-btn"/);
+    assert.match(wardrobeHtml, /<button type="button" aria-expanded="false" id="action-feed-btn"/);
+    assert.match(wardrobeHtml, /role="group" aria-label="Wardrobe gear categories"/);
+    const wardrobeTabs = wardrobeHtml.match(/<button type="button" class="wardrobe-category-tab[^"]*" data-category="[^"]+" aria-pressed="(true|false)"/g) || [];
+    assert.equal(wardrobeTabs.length, 4, `Expected 4 wardrobe category toggle buttons, got ${wardrobeTabs.length}`);
+
+    // Open roster drawer: #sanctuary-roster-filter-bar renders via renderToggleGroup
+    store.openSanctuaryDrawer('roster');
+    const rosterHtml = renderPetSanctuaryView();
+    assert.match(rosterHtml, /<button type="button" aria-expanded="true" aria-controls="sanctuary-drawer-sheet" id="mobile-action-roster-btn"/);
+    assert.match(rosterHtml, /<button type="button" aria-expanded="true" aria-controls="sanctuary-drawer-sheet" id="action-roster-dock-btn"/);
+    assert.match(rosterHtml, /id="sanctuary-roster-filter-bar" role="group" aria-label="Filter companion roster by archetype"/);
+    const rosterFilters = rosterHtml.match(/<button type="button" class="roster-filter-btn[^"]*" data-filter="[^"]+" aria-pressed="(true|false)"/g) || [];
+    assert.ok(rosterFilters.length >= 4, `Expected roster archetype filter toggle buttons, got ${rosterFilters.length}`);
+  } finally {
+    store.closeSanctuaryDrawer();
+  }
+});
+
+check('BattleView #villain-switcher-dock uses renderToggleGroup and syncs aria-pressed live on click', () => {
+  try {
+    abandonBattleIfRunning();
+    const html = renderBattleView();
+    assert.match(html, /<div id="villain-switcher-dock" role="group" aria-label="Villain switcher"/);
+    assert.doesNotMatch(html, /<nav id="villain-switcher-dock"/);
+
+    document.body.setMockHtml(html);
+    attachBattleListeners();
+    const dock = document.getElementById('villain-switcher-dock');
+    assert.ok(dock, 'Expected #villain-switcher-dock');
+    const buttons = Array.from(dock.querySelectorAll('.villain-switch-btn'));
+    assert.ok(buttons.length >= 2, `Expected at least 2 villain switcher buttons, got ${buttons.length}`);
+
+    const initiallyPressed = buttons.filter((b) => b.getAttribute('aria-pressed') === 'true');
+    assert.equal(initiallyPressed.length, 1, 'Exactly one villain should initially have aria-pressed="true"');
+    const targetBtn = buttons.find((b) => b.getAttribute('aria-pressed') === 'false');
+    assert.ok(targetBtn, 'Expected an unselected villain button');
+
+    targetBtn.click();
+    assert.equal(targetBtn.getAttribute('aria-pressed'), 'true', 'Clicked villain button must update aria-pressed to true');
+    assert.equal(initiallyPressed[0].getAttribute('aria-pressed'), 'false', 'Previously selected villain button must update aria-pressed to false');
+  } finally {
+    abandonBattleIfRunning();
+    document.body.setMockHtml('');
+  }
+});
+
+check('ParentPortalView #screentime-kid-pill-bar and #report-kid-pill-bar render via renderToggleGroup with aria-pressed', () => {
+  store.state.activeView = 'parent_portal';
+  try {
+    setActiveAdminTab('screentime');
+    const screentimeHtml = renderParentPortalView();
+    assert.match(screentimeHtml, /id="screentime-kid-pill-bar" role="group" aria-label="Filter screen time by child"/);
+    const screentimePills = screentimeHtml.match(/<button type="button" class="screentime-kid-pill[^"]*" data-screentime-kid="[^"]+" aria-pressed="(true|false)"/g) || [];
+    assert.ok(screentimePills.length >= 2, `Expected screen time child filter pills with aria-pressed, got ${screentimePills.length}`);
+
+    setActiveAdminTab('reports');
+    const reportsHtml = renderParentPortalView();
+    assert.match(reportsHtml, /id="report-kid-pill-bar" role="group" aria-label="Filter weekly report by child"/);
+    const reportPills = reportsHtml.match(/<button type="button" class="report-kid-pill[^"]*" data-report-kid="[^"]+" aria-pressed="(true|false)"/g) || [];
+    assert.ok(reportPills.length >= 2, `Expected weekly report child filter pills with aria-pressed, got ${reportPills.length}`);
+  } finally {
+    setActiveAdminTab('approvals');
+  }
+});
+
+check('HeroHQView Expedition Relic buttons expose aria-expanded and conditional aria-controls="hq-artifact-inspect-panel"', () => {
+  try {
+    teardownHeroHQView();
+    document.body.setMockHtml(renderHeroHQView());
+    attachHeroHQListeners();
+    const openShowcaseBtn = document.getElementById('hq-view-all-trophies-btn');
+    assert.ok(openShowcaseBtn, 'Expected All Trophies button');
+    openShowcaseBtn.click();
+
+    // Panel closed initially: all relic buttons have aria-expanded="false" and no aria-controls
+    const closedModalHtml = renderHeroHQView();
+    assert.ok(!closedModalHtml.includes('id="hq-artifact-inspect-panel"'), 'Inspect panel must not render before a relic is selected');
+    assert.ok(!closedModalHtml.includes('aria-controls="hq-artifact-inspect-panel"'), 'Closed relic buttons must not emit dangling aria-controls');
+    const closedRelicBtns = closedModalHtml.match(/<button type="button" aria-expanded="false"[^>]*data-inspect-artifact-id="[^"]+"/g) || [];
+    assert.ok(closedRelicBtns.length >= 4, `Expected at least 4 collapsed relic disclosure buttons, got ${closedRelicBtns.length}`);
+
+    // Click first relic button -> panel opens and only that button has aria-expanded="true" + aria-controls
+    document.body.setMockHtml(closedModalHtml);
+    attachHeroHQListeners();
+    const firstRelicBtn = document.querySelector('[data-inspect-artifact-id]');
+    assert.ok(firstRelicBtn, 'Expected relic button in DOM');
+    const selectedId = firstRelicBtn.getAttribute('data-inspect-artifact-id');
+    firstRelicBtn.click();
+
+    const openModalHtml = renderHeroHQView();
+    assert.ok(openModalHtml.includes('id="hq-artifact-inspect-panel"'), 'Inspect panel renders after clicking a relic');
+    assert.match(
+      openModalHtml,
+      new RegExp(`<button type="button" aria-expanded="true" aria-controls="hq-artifact-inspect-panel"[^>]*data-inspect-artifact-id="${selectedId}"`)
+    );
+    const expandedRelicBtns = openModalHtml.match(/aria-expanded="true" aria-controls="hq-artifact-inspect-panel"/g) || [];
+    assert.equal(expandedRelicBtns.length, 1, 'Only the selected relic button should be expanded');
+
+    // Cleanly close modal
+    document.body.setMockHtml(openModalHtml);
+    attachHeroHQListeners();
+    const closeBtn = document.getElementById('hq-close-all-trophies-btn');
+    if (closeBtn) closeBtn.click();
+  } finally {
+    teardownHeroHQView();
+    document.body.setMockHtml('');
+  }
 });
 
 console.log(`\n✅ All ${passed} ARIA unit checks passed!\n`);
