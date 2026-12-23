@@ -77,7 +77,19 @@ export const ROOM_THEMES = [
   }
 ];
 
-export { DEFAULT_HQ_THEME_ID, createDefaultHeroHQ } from './heroHQDefaults.js';
+import {
+  DEFAULT_HQ_THEME_ID,
+  resolveDefaultHQThemeId,
+  createDefaultHeroHQ,
+  computeHeroHQProgressionStats
+} from './heroHQDefaults.js';
+
+export {
+  DEFAULT_HQ_THEME_ID,
+  resolveDefaultHQThemeId,
+  createDefaultHeroHQ,
+  computeHeroHQProgressionStats
+};
 
 export const FURNITURE_SLOTS = [
   { id: 'bed', name: 'Bed & Napping Pod', emoji: '🛏️' },
@@ -480,8 +492,11 @@ export function getFurnitureForSlot(slot) {
  * - Pet Expedition Honors
  * - Habit Streak Milestones
  */
-export function getTrophiesForDisplay(storeState = {}) {
+export function getTrophiesForDisplay(storeState = {}, progressionStats = null) {
   const safeState = (storeState && typeof storeState === 'object') ? storeState : {};
+  const stats = (progressionStats && typeof progressionStats === 'object')
+    ? progressionStats
+    : computeHeroHQProgressionStats(safeState);
   const trophies = [];
 
   // 1. Starter / Rookie Hero Trophy (Always unlocked so the child immediately has proud achievements)
@@ -686,8 +701,7 @@ export function getTrophiesForDisplay(storeState = {}) {
   }
 
   // 3. Movement / Dance Party Trophies
-  const danceRoutines = safeState.movementRoutines || safeState.dancePartyHistory || [];
-  const completedRoutinesCount = Array.isArray(danceRoutines) ? danceRoutines.length : (safeState.movementCompletedCount || 0);
+  const completedRoutinesCount = Math.max(0, Number(stats.movementSessions) || 0);
   if (completedRoutinesCount >= 1 || safeState.danceChampion) {
     trophies.push({
       id: 'trophy_dance_star',
@@ -702,9 +716,9 @@ export function getTrophiesForDisplay(storeState = {}) {
   }
 
   // 4. Learning Adventures Trophies
-  const learningProgress = safeState.learningGames || {};
-  const completedSubjects = learningProgress.completedSubjects || [];
-  if (completedSubjects.length > 0 || learningProgress.totalStars >= 5) {
+  const completedSubjects = Array.isArray(stats.completedSubjects) ? stats.completedSubjects : [];
+  const learningStars = Math.max(0, Number(stats.learningStars) || 0);
+  if (completedSubjects.length > 0 || learningStars >= 3) {
     trophies.push({
       id: 'trophy_scholar_owl',
       title: 'Master Brain Golden Owl',
@@ -782,7 +796,7 @@ export function getTrophiesForDisplay(storeState = {}) {
   }
 
   // 6. Real-life Habit Streak Trophy
-  const streak = safeState.habitStreak || safeState.brushStreak || 3;
+  const streak = Math.max(0, Number(stats.brushStreak) || 0);
   if (streak >= 3) {
     trophies.push({
       id: 'trophy_habit_flame',
@@ -797,7 +811,7 @@ export function getTrophiesForDisplay(storeState = {}) {
   }
 
   // 7. Chores Hero Trophy
-  const choresCompleted = safeState.choresCompletedCount || safeState.completedTasksCount || 5;
+  const choresCompleted = Math.max(0, Number(stats.choreCount) || 0);
   if (choresCompleted >= 3) {
     trophies.push({
       id: 'trophy_chore_shield',
