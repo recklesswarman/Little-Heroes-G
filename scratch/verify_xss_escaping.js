@@ -1277,8 +1277,12 @@ console.log('\n--- 14. ShopView escapes and validates cloud-synced realLifeRewar
   const buyButtons = Array.from(document.querySelectorAll('.buy-gear-btn'));
   const defaultPriceBtn = buyButtons.find((btn) => btn.getAttribute('data-buy-gear-id') === 'price-canary-1');
   const coinsBefore = Number(store.state.selectedHero.coins);
-  if (defaultPriceBtn) defaultPriceBtn.click();
-  assert(boughtIds[0] === 'price-canary-1', 'Buy button passes the item id to store.buyDigitalGear');
+  if (defaultPriceBtn) {
+    defaultPriceBtn.click();
+    assert(boughtIds.length === 0, 'First tap arms Buy button without calling store.buyDigitalGear');
+    defaultPriceBtn.click();
+  }
+  assert(boughtIds[0] === 'price-canary-1', 'Second tap on Buy button passes the item id to store.buyDigitalGear');
   assert(coinsBefore - Number(store.state.selectedHero.coins) === 75, 'The store charges the 75 Coins the Shop showed');
   store.buyDigitalGear = origBuy;
   store.openMysterySurprise = origMystery;

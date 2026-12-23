@@ -26,6 +26,11 @@ import {
 } from '../state/petProfileResolver.js';
 import { modalDialogAttrs, registerModalDismissHandler } from '../utils/modalDialogA11y.js';
 import { getViewTitle, resolveRouteEntry } from '../routing/routeManifest.js';
+import {
+  attachTwoTapConfirm,
+  formatPurchaseConfirmLabel,
+  SHOP_ARMED_CLASS
+} from '../utils/twoTapConfirm.js';
 
 registerModalDismissHandler('sanctuary-drawer', () => {
   if (!store.getPetSanctuaryState?.()?.activeDrawer) return false;
@@ -690,34 +695,53 @@ function renderFeedDrawer(pet, needs) {
       <div>
         <span class="text-xs font-black uppercase text-on-surface-variant tracking-wider block mb-3">Choose a snack to feed ${escapeHtml(pet.name)}:</span>
         <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
-          ${store.getAllFeedableTreats().map(treat => {
-            const stock = store.getTreatStock(treat.id);
-            const isFree = treat.costCoins <= 0;
-            const outOfStock = !isFree && stock <= 0;
-            const maxServings = safeNumber(treat.maxServings || treat.quantityPerPurchase, 3) || 3;
-            const servingsLabel = (treat.usageType === 'multi_use' || treat.quantityPerPurchase > 1)
-              ? `${stock}/${maxServings} Servings`
-              : `${stock} left`;
-            const authorBadge = (treat.isParentCrafted || treat.isCustomAI)
-              ? `<span class="text-[9px] font-black text-amber-300 bg-amber-950/70 px-1.5 py-0.5 rounded border border-amber-600/50 mt-1 truncate max-w-full">⭐ ${escapeHtml(treat.craftedBy || 'Mom & Dad')}</span>`
-              : '';
-            return `
-            <button
-              class="${outOfStock ? 'buy-treat-pack-btn' : 'feed-treat-btn'} flex flex-col items-center text-center p-3.5 rounded-2xl ${outOfStock ? 'bg-amber-950/40 border-amber-500/40 hover:bg-amber-950/60' : 'bg-surface-container-high hover:bg-surface-bright border-surface-container-highest'} border-2 active:scale-95 transition-all shadow-sm group"
-              data-treat-id="${escapeHtml(treat.id)}"
-            >
-              <span class="text-3xl sm:text-4xl group-hover:scale-110 transition-transform ${outOfStock ? 'grayscale opacity-60' : ''}">${outOfStock ? '🔒' : escapeHtml(treat.emoji)}</span>
-              <span class="font-headline font-black text-xs text-on-surface mt-2">${escapeHtml(treat.name)}</span>
-              ${
-                outOfStock
-                  ? `<span class="text-[10px] font-black text-amber-400 mt-0.5">🪙 Buy Pack: ${escapeHtml(treat.costCoins)}</span>`
-                  : `<span class="text-[10px] font-bold text-secondary mt-0.5">+${escapeHtml(treat.hungerFill || treat.hunger || 25)} Hunger</span>
-                     <span class="text-[10px] font-black text-primary">${isFree ? 'Always Free' : servingsLabel}</span>`
-              }
-              ${authorBadge}
-            </button>
-          `;
-          }).join('')}
+          ${(() => {
+            const heroCoins = Math.max(0, safeNumber(store.getState().selectedHero?.coins));
+            return store.getAllFeedableTreats().map(treat => {
+              const stock = store.getTreatStock(treat.id);
+              const treatCost = Math.max(0, safeNumber(treat.costCoins));
+              const isFree = treatCost <= 0;
+              const outOfStock = !isFree && stock <= 0;
+              const canAffordTreat = heroCoins >= treatCost;
+              const treatShortage = Math.max(0, treatCost - heroCoins);
+              const maxServings = safeNumber(treat.maxServings || treat.quantityPerPurchase, 3) || 3;
+              const servingsLabel = (treat.usageType === 'multi_use' || treat.quantityPerPurchase > 1)
+                ? `${stock}/${maxServings} Servings`
+                : `${stock} left`;
+              const authorBadge = (treat.isParentCrafted || treat.isCustomAI)
+                ? `<span class="text-[9px] font-black text-amber-300 bg-amber-950/70 px-1.5 py-0.5 rounded border border-amber-600/50 mt-1 truncate max-w-full">⭐ ${escapeHtml(treat.craftedBy || 'Mom & Dad')}</span>`
+                : '';
+              return `
+              <div class="flex flex-col gap-1.5">
+                <button
+                  type="button"
+                  ${outOfStock && !canAffordTreat ? 'disabled' : ''}
+                  class="${outOfStock ? 'buy-treat-pack-btn' : 'feed-treat-btn'} w-full flex-1 flex flex-col items-center text-center p-3.5 rounded-2xl ${
+                    outOfStock
+                      ? (canAffordTreat
+                        ? 'bg-amber-950/40 border-amber-500/40 hover:bg-amber-950/60'
+                        : 'btn-disabled-surface border-surface-container-highest')
+                      : 'bg-surface-container-high hover:bg-surface-bright border-surface-container-highest'
+                  } border-2 active:scale-95 transition-all shadow-sm group"
+                  data-treat-id="${escapeHtml(treat.id)}"
+                  ${outOfStock ? `data-cost-coins="${treatCost}"` : ''}
+                >
+                  <span class="text-3xl sm:text-4xl group-hover:scale-110 transition-transform ${outOfStock ? 'grayscale opacity-60' : ''}">${outOfStock ? '🔒' : escapeHtml(treat.emoji)}</span>
+                  <span class="font-headline font-black text-xs text-on-surface mt-2">${escapeHtml(treat.name)}</span>
+                  ${
+                    outOfStock
+                      ? (canAffordTreat
+                        ? `<span data-confirm-label class="text-[10px] font-black text-amber-400 mt-0.5">🪙 Buy Pack: ${escapeHtml(treatCost)}</span>`
+                        : `<span class="text-[10px] font-black text-on-surface-variant mt-0.5">Need ${treatShortage} more 🪙</span>`)
+                      : `<span class="text-[10px] font-bold text-secondary mt-0.5">+${escapeHtml(treat.hungerFill || treat.hunger || 25)} Hunger</span>
+                         <span class="text-[10px] font-black text-primary">${isFree ? 'Always Free' : servingsLabel}</span>`
+                  }
+                  ${authorBadge}
+                </button>
+              </div>
+            `;
+            }).join('');
+          })()}
         </div>
       </div>
     </div>
@@ -876,57 +900,80 @@ function renderWardrobeDrawer(pet, equippedGear) {
 
         <!-- Available Gear Items Grid -->
         <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-2.5 max-h-[36vh] lg:max-h-none overflow-y-auto pr-1">
-          ${availableItems.map(item => {
-            const currentlyEquipped = equippedGear[activeCategory] || equippedGear[categories.find(c => c.id === activeCategory)?.legacyKey];
-            const isEquipped = currentlyEquipped && (currentlyEquipped.id === item.id || currentlyEquipped === item.id);
-            const halo = getGearHaloStyle(item.level || 1);
-            const isOwned = store.isGearOwned(item);
-            const price = store.getGearPrice(item);
+          ${(() => {
+            const heroCoins = Math.max(0, safeNumber(store.getState().selectedHero?.coins));
+            return availableItems.map(item => {
+              const currentlyEquipped = equippedGear[activeCategory] || equippedGear[categories.find(c => c.id === activeCategory)?.legacyKey];
+              const isEquipped = currentlyEquipped && (currentlyEquipped.id === item.id || currentlyEquipped === item.id);
+              const halo = getGearHaloStyle(item.level || 1);
+              const isOwned = store.isGearOwned(item);
+              const price = Math.max(0, safeNumber(store.getGearPrice(item)));
+              const canAfford = heroCoins >= price;
+              const coinsNeeded = Math.max(0, price - heroCoins);
 
-            return `
-              <div class="p-3.5 rounded-2xl bg-surface-container-high border-2 flex items-center justify-between gap-3 transition-all ${
-                isEquipped ? `${halo.border} ${halo.bg} shadow-md` : !isOwned ? 'border-surface-container-highest opacity-80' : 'border-surface-container-highest hover:border-primary/50'
-              }">
-                <div class="flex items-center gap-3 min-w-0">
-                  <div class="w-12 h-12 rounded-2xl shrink-0 flex items-center justify-center ${halo.bg} border-2 ${halo.border} ${halo.haloShadow}">
-                    ${renderIcon(!isOwned ? 'lock' : (item.icon || 'shield'), { className: `text-xl ${halo.text}` })}
-                  </div>
-                  <div class="flex flex-col min-w-0">
-                    <div class="flex items-center gap-1.5">
-                      <span class="font-headline font-black text-xs text-on-surface truncate">${escapeHtml(item.name)}</span>
-                      <span class="px-1.5 py-0.2 rounded-md text-[9px] font-black uppercase ${halo.text} bg-slate-950 border ${halo.border}">
-                        ${escapeHtml(item.levelLabel || `Lv.${item.level}`)}
-                      </span>
+              return `
+                <div class="p-3.5 rounded-2xl bg-surface-container-high border-2 flex items-center justify-between gap-3 flex-wrap transition-all ${
+                  isEquipped ? `${halo.border} ${halo.bg} shadow-md` : !isOwned ? 'border-surface-container-highest opacity-80' : 'border-surface-container-highest hover:border-primary/50'
+                }">
+                  <div class="flex items-center gap-3 min-w-0 flex-1">
+                    <div class="w-12 h-12 rounded-2xl shrink-0 flex items-center justify-center ${halo.bg} border-2 ${halo.border} ${halo.haloShadow}">
+                      ${renderIcon(!isOwned ? 'lock' : (item.icon || 'shield'), { className: `text-xl ${halo.text}` })}
                     </div>
-                    <span class="text-[10px] text-on-surface-variant truncate">${escapeHtml(item.desc)}</span>
-                    <span class="text-[10px] font-black text-emerald-400 mt-0.5">${escapeHtml(item.statBonusLabel)}</span>
+                    <div class="flex flex-col min-w-0">
+                      <div class="flex items-center gap-1.5">
+                        <span class="font-headline font-black text-xs text-on-surface truncate">${escapeHtml(item.name)}</span>
+                        <span class="px-1.5 py-0.2 rounded-md text-[9px] font-black uppercase ${halo.text} bg-slate-950 border ${halo.border}">
+                          ${escapeHtml(item.levelLabel || `Lv.${item.level}`)}
+                        </span>
+                      </div>
+                      <span class="text-[10px] text-on-surface-variant truncate">${escapeHtml(item.desc)}</span>
+                      <span class="text-[10px] font-black text-emerald-400 mt-0.5">${escapeHtml(item.statBonusLabel)}</span>
+                    </div>
+                  </div>
+
+                  <div class="flex items-center gap-2 shrink-0 flex-wrap justify-end">
+                  ${!isOwned ? (
+                    canAfford ? `
+                      <button
+                        type="button"
+                        class="buy-wardrobe-gear-btn min-h-[44px] px-3 py-2 rounded-xl font-headline font-black text-xs shrink-0 active:scale-95 transition-all bg-amber-500 text-slate-950 border-b-2 border-amber-700 hover:brightness-110 shadow-xs"
+                        data-category="${escapeHtml(activeCategory)}"
+                        data-gear-id="${escapeHtml(item.id)}"
+                        data-cost-coins="${price}"
+                      >
+                        🪙 ${price}
+                      </button>
+                    ` : `
+                      <button
+                        type="button"
+                        disabled
+                        class="buy-wardrobe-gear-btn btn-disabled-surface min-h-[44px] px-3 py-2 rounded-xl font-headline font-black text-xs shrink-0"
+                        data-category="${escapeHtml(activeCategory)}"
+                        data-gear-id="${escapeHtml(item.id)}"
+                        data-cost-coins="${price}"
+                      >
+                        Need ${coinsNeeded} more 🪙
+                      </button>
+                    `
+                  ) : `
+                    <button
+                      type="button"
+                      class="${isEquipped ? 'wardrobe-unequip-btn' : 'wardrobe-equip-btn'} min-h-[44px] px-3 py-2 rounded-xl font-headline font-black text-xs shrink-0 active:scale-95 transition-all ${
+                        isEquipped
+                          ? 'bg-rose-500/20 text-rose-300 border border-rose-500/40 hover:bg-rose-500/30'
+                          : 'bg-primary text-slate-950 border-b-2 border-[#1b7a43] hover:bg-emerald-400 shadow-xs'
+                      }"
+                      data-category="${escapeHtml(activeCategory)}"
+                      data-gear-id="${escapeHtml(item.id)}"
+                    >
+                      ${isEquipped ? 'UNEQUIP' : 'EQUIP'}
+                    </button>
+                  `}
                   </div>
                 </div>
-
-                ${!isOwned ? `
-                  <button
-                    class="buy-wardrobe-gear-btn px-3 py-2 rounded-xl font-headline font-black text-xs shrink-0 active:scale-95 transition-all bg-amber-500 text-slate-950 border-b-2 border-amber-700 hover:brightness-110 shadow-xs"
-                    data-category="${escapeHtml(activeCategory)}"
-                    data-gear-id="${escapeHtml(item.id)}"
-                  >
-                    🪙 ${price}
-                  </button>
-                ` : `
-                  <button
-                    class="${isEquipped ? 'wardrobe-unequip-btn' : 'wardrobe-equip-btn'} px-3 py-2 rounded-xl font-headline font-black text-xs shrink-0 active:scale-95 transition-all ${
-                      isEquipped
-                        ? 'bg-rose-500/20 text-rose-300 border border-rose-500/40 hover:bg-rose-500/30'
-                        : 'bg-primary text-slate-950 border-b-2 border-[#1b7a43] hover:bg-emerald-400 shadow-xs'
-                    }"
-                    data-category="${escapeHtml(activeCategory)}"
-                    data-gear-id="${escapeHtml(item.id)}"
-                  >
-                    ${isEquipped ? 'UNEQUIP' : 'EQUIP'}
-                  </button>
-                `}
-              </div>
-            `;
-          }).join('')}
+              `;
+            }).join('');
+          })()}
         </div>
       </div>
     </div>
@@ -1267,10 +1314,11 @@ function renderRosterDrawer(activePet) {
                 </div>
               </div>
 
-              <div class="mt-3 pt-2.5 border-t border-surface-container-highest/60 flex items-center justify-between gap-2">
+              <div class="mt-3 pt-2.5 border-t border-surface-container-highest/60 flex items-center justify-between gap-2 flex-wrap">
                 <span class="text-[10px] text-on-surface-variant font-medium truncate max-w-[130px]">
                   ${escapeHtml(pet.workoutName || 'Hero Stomp')}
                 </span>
+                <div class="flex items-center gap-2 shrink-0 flex-wrap justify-end">
                 ${isActive ? `
                   <span class="px-3 py-1 rounded-xl bg-primary text-slate-950 font-black text-[11px] uppercase tracking-wider flex items-center gap-1 shadow-xs">
                     ${renderIcon('check_circle', { className: 'text-xs' })}
@@ -1278,6 +1326,7 @@ function renderRosterDrawer(activePet) {
                   </span>
                 ` : isOwned ? `
                   <button 
+                    type="button"
                     class="switch-pet-btn px-3 py-1 rounded-xl bg-surface-container hover:bg-primary hover:text-slate-950 text-on-surface font-black text-[11px] uppercase tracking-wider border border-surface-container-highest active:scale-95 transition-all"
                     data-pet-id="${escapeHtml(pet.id)}"
                   >
@@ -1288,15 +1337,29 @@ function renderRosterDrawer(activePet) {
                     ${renderIcon('egg', { className: 'text-xs' })}
                     <span>In a magic egg</span>
                   </span>
-                ` : `
+                ` : heroCoins >= PET_PRICE_COINS ? `
                   <button 
-                    class="unlock-sanctuary-pet-btn px-3 py-1 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-[11px] uppercase tracking-wider border-b-2 border-amber-700 active:scale-95 transition-all inline-flex items-center gap-1 shadow-xs shrink-0"
+                    type="button"
+                    class="unlock-sanctuary-pet-btn min-h-[44px] px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-[11px] uppercase tracking-wider border-b-2 border-amber-700 active:scale-95 transition-all inline-flex items-center gap-1 shadow-xs shrink-0"
                     data-pet-id="${escapeHtml(pet.id)}"
+                    data-cost-coins="${PET_PRICE_COINS}"
                   >
                     ${renderIcon('lock_open', { className: 'text-xs' })}
-                    <span>UNLOCK ${PET_PRICE_COINS} 🪙</span>
+                    <span data-confirm-label>UNLOCK ${PET_PRICE_COINS} 🪙</span>
+                  </button>
+                ` : `
+                  <button 
+                    type="button"
+                    disabled
+                    class="unlock-sanctuary-pet-btn btn-disabled-surface min-h-[44px] px-3 py-1.5 rounded-xl font-black text-[11px] tracking-wider inline-flex items-center gap-1 shrink-0"
+                    data-pet-id="${escapeHtml(pet.id)}"
+                    data-cost-coins="${PET_PRICE_COINS}"
+                  >
+                    ${renderIcon('lock', { className: 'text-xs' })}
+                    <span>Need ${Math.max(0, PET_PRICE_COINS - heroCoins)} more 🪙</span>
                   </button>
                 `}
+                </div>
               </div>
             </div>
           `;
@@ -1563,17 +1626,27 @@ export function attachPetSanctuaryListeners() {
     });
   });
 
-  // Wardrobe Buy & Equip Buttons (unowned gear)
+  // Wardrobe Buy & Equip Buttons (unowned gear - two-tap confirmation)
   document.querySelectorAll('.buy-wardrobe-gear-btn').forEach(btn => {
-    btn.addEventListener('click', () => {
-      const cat = btn.getAttribute('data-category');
-      const gearId = btn.getAttribute('data-gear-id');
-      const activePet = store.getActivePet();
-      if (activePet && cat && gearId) {
-        const item = getGearItem(cat, gearId);
-        if (item) store.buyAndEquipGear(activePet.id, cat, item);
+    if (btn.disabled) return;
+    const cat = btn.getAttribute('data-category');
+    const gearId = btn.getAttribute('data-gear-id');
+    const item = cat && gearId ? getGearItem(cat, gearId) : null;
+    const price = Math.max(0, safeNumber(btn.getAttribute('data-cost-coins') ?? (item ? store.getGearPrice(item) : 0)));
+    attachTwoTapConfirm(
+      btn,
+      () => {
+        const activePet = store.getActivePet();
+        if (activePet && cat && gearId) {
+          const targetItem = getGearItem(cat, gearId);
+          if (targetItem) store.buyAndEquipGear(activePet.id, cat, targetItem);
+        }
+      },
+      {
+        armedLabel: formatPurchaseConfirmLabel({ coins: price }),
+        armedClass: SHOP_ARMED_CLASS
       }
-    });
+    );
   });
 
   // Wardrobe Equip Buttons
@@ -1625,17 +1698,26 @@ export function attachPetSanctuaryListeners() {
     });
   });
 
-  // Roster Unlock Pet Buttons
+  // Roster Unlock Pet Buttons (two-tap confirmation)
   document.querySelectorAll('.unlock-sanctuary-pet-btn').forEach(btn => {
-    btn.addEventListener('click', () => {
-      const petId = btn.getAttribute('data-pet-id');
-      if (petId) {
-        const unlocked = store.buyPet(petId);
-        if (unlocked === true) {
-          store.closeSanctuaryDrawer();
+    if (btn.disabled) return;
+    const petId = btn.getAttribute('data-pet-id');
+    const costCoins = Math.max(0, safeNumber(btn.getAttribute('data-cost-coins') ?? PET_PRICE_COINS));
+    attachTwoTapConfirm(
+      btn,
+      () => {
+        if (petId) {
+          const unlocked = store.buyPet(petId);
+          if (unlocked === true) {
+            store.closeSanctuaryDrawer();
+          }
         }
+      },
+      {
+        armedLabel: formatPurchaseConfirmLabel({ coins: costCoins }),
+        armedClass: SHOP_ARMED_CLASS
       }
-    });
+    );
   });
 
   // Feed Drawer: Treat Shelf Buttons
@@ -1651,12 +1733,21 @@ export function attachPetSanctuaryListeners() {
     });
   });
 
-  // Feed Drawer: Buy Treat Pack (out of stock)
+  // Feed Drawer: Buy Treat Pack (out of stock - two-tap confirmation)
   document.querySelectorAll('.buy-treat-pack-btn').forEach(btn => {
-    btn.addEventListener('click', () => {
-      const treatId = btn.getAttribute('data-treat-id');
-      store.buyTreatPack(treatId);
-    });
+    if (btn.disabled) return;
+    const treatId = btn.getAttribute('data-treat-id');
+    const costCoins = Math.max(0, safeNumber(btn.getAttribute('data-cost-coins')));
+    attachTwoTapConfirm(
+      btn,
+      () => {
+        store.buyTreatPack(treatId);
+      },
+      {
+        armedLabel: formatPurchaseConfirmLabel({ coins: costCoins }),
+        armedClass: SHOP_ARMED_CLASS
+      }
+    );
   });
 
   // Bath Drawer: Scrub Sponge Button
