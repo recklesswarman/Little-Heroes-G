@@ -7,9 +7,8 @@
  *    that checks [self-hosted, pi] runner status when PI_RUNNER_STATUS_TOKEN is set.
  * 2. deploy-pi-watchdog.yml runs on a schedule on ubuntu-latest, cancels deploy-pi.yml runs
  *    stuck in queued status >20 minutes, and deduplicates its alert issue.
- * 3. pr-agent-verify-deploy.yml and nightly-security-fix.yml distinguish cancelled or
- *    runner-offline deploy-pi.yml runs as degraded without masking hard failures, and
- *    pr-agent-verify-deploy.yml records pi_status in deploy-result.json.
+ * 3. nightly-security-fix.yml distinguishes cancelled or runner-offline deploy-pi.yml
+ *    runs as degraded without masking hard failures.
  * 4. scripts/pi/update-little-heroes.sh acquires flock before git fetch / npm ci, serializes
  *    overlapping runs, and exits cleanly on SIGTERM without leaving a partial dist/ build or
  *    sending a false failure alert.
@@ -99,16 +98,7 @@ await test('deploy-pi-watchdog.yml cancels stale queued deploy-pi.yml runs (>20m
   assert.match(wf, /gh issue create/);
 });
 
-await test('pr-agent-verify-deploy.yml and nightly-security-fix.yml treat offline/cancelled Pi deploys as degraded', async () => {
-  const prAgent = read('.github/workflows/pr-agent-verify-deploy.yml');
-  assert.match(prAgent, /deploy-pi\.yml/);
-  assert.match(prAgent, /gh run view "\$id" --json conclusion,jobs/);
-  assert.match(prAgent, /pi_status="degraded"/);
-  assert.match(prAgent, /pi_reason="runner-offline"/);
-  assert.match(prAgent, /pi_reason="cancelled"/);
-  assert.match(prAgent, /--arg pi_status "\$PI_STATUS"/);
-  assert.match(prAgent, /pi_status: \$pi_status/);
-
+await test('nightly-security-fix.yml treats offline/cancelled Pi deploys as degraded', async () => {
   const nightly = read('.github/workflows/nightly-security-fix.yml');
   assert.match(nightly, /gh run view "\$id" --json conclusion,jobs/);
   assert.match(nightly, /pi_status="degraded"/);

@@ -49,13 +49,11 @@ export function createApiCors({ env = process.env } = {}) {
       res.setHeader('Access-Control-Allow-Methods', mealsApi ? 'GET, POST, PUT, PATCH, DELETE, OPTIONS' : 'GET, POST, OPTIONS');
       res.setHeader(
         'Access-Control-Allow-Headers',
-        (localVoiceApi || mealsApi || rexApi || calendarApi || geminiApi || dictionaryApi || streamTelemetryApi || notifyApi)
+        (localVoiceApi || mealsApi || rexApi || calendarApi || imageApi || geminiApi || dictionaryApi || streamTelemetryApi || notifyApi)
           ? 'Content-Type, Authorization, X-Household-Code, traceparent, tracestate, X-Request-Id'
-          : (imageApi
-            ? 'Content-Type, Authorization, traceparent, tracestate, X-Request-Id'
-            : (netguardApi
-              ? 'Content-Type, Authorization, X-Parent-Id-Token, traceparent, tracestate, X-Request-Id'
-              : 'Content-Type, traceparent, tracestate, X-Request-Id'))
+          : (netguardApi
+            ? 'Content-Type, Authorization, X-Parent-Id-Token, traceparent, tracestate, X-Request-Id'
+            : 'Content-Type, traceparent, tracestate, X-Request-Id')
       );
       res.setHeader('Access-Control-Expose-Headers', 'X-Request-Id, traceparent');
       res.setHeader('Access-Control-Max-Age', '600');

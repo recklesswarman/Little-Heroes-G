@@ -88,6 +88,17 @@ export function loadedView(key) {
 }
 
 /**
+ * True when a view module implements the optional incremental lifecycle contract:
+ *   mount(root, ctx)   - initial render and listener attachment into #main-content
+ *   update(state, changedSlices, root, ctx) - same-view incremental state update
+ *   unmount()          - explicit teardown on route transition
+ *   subscribedSlices   - optional iterable of store slice names this view cares about
+ */
+export function hasViewLifecycle(mod) {
+  return Boolean(mod && typeof mod.mount === 'function');
+}
+
+/**
  * Tears down transient session state (timers, audio, microphones, active mini-games)
  * for a single loaded view when the user navigates away from it.
  */
