@@ -15,6 +15,7 @@ import {
   handleGetParentPinStatus,
   handleVerifyParentPin,
   handleSetParentPin,
+  isRealAccount,
   isRetiredSharedHouseholdCode,
   RETIRED_SHARED_HOUSEHOLD_MESSAGE
 } from "./auth";
@@ -46,6 +47,7 @@ const MAX_BOUND = 100_000;
 export interface DispatchOptions {
   nowMs?: number;
   requestId?: string;
+  callerIp?: string | null;
   verifyPasskeyAuth?: Parameters<typeof handlePasskeyAuthFinish>[5];
   verifyPasskeyRegister?: Parameters<typeof handlePasskeyRegisterFinish>[5];
 }
@@ -561,7 +563,7 @@ async function dispatchLedgerActionInner(
 
   // --- Auth & membership actions ---
   if (action === "joinHousehold") {
-    return handleJoinHousehold(db, code, auth, args, nowMs);
+    return handleJoinHousehold(db, code, auth, args, nowMs, opts.callerIp);
   }
   if (action === "createInviteToken") {
     return handleCreateInviteToken(db, code, auth, args, nowMs);
@@ -608,6 +610,9 @@ async function dispatchLedgerActionInner(
 
   // --- Household creation ---
   if (action === "createHousehold") {
+    if (!isRealAccount(auth)) {
+      throw new HttpsError("permission-denied", "Sign in with a parent account to create a household");
+    }
     // A retired shared code is never a new household's code (it already exists anyway).
     if (isRetiredSharedHouseholdCode(code)) {
       logSecurityEvent(code, auth, {
