@@ -258,7 +258,7 @@ function renderStep1HeroName(isEditingProfile) {
         ${headline}
       </h2>
       <p class="text-sm text-slate-400 mt-2">
-        Personalize your child's profile to get started. You can change this anytime in Profile.
+        Personalize your child's profile to get started. You can update this anytime in Profile (parent PIN required).
       </p>
     </div>
 
@@ -358,8 +358,8 @@ function renderStep2LearningTier(steps) {
         ${headline}
       </h2>
       <p class="text-xs sm:text-sm text-slate-400 mt-1 sm:mt-1.5 leading-snug max-w-lg mx-auto">
-        One quick setup for daily quests, reading level, and Rex coaching.
-        <span class="hidden sm:inline"> You can change these anytime in Profile.</span>
+        One quick setup for daily quests, reading level, and companion coaching.
+        <span class="hidden sm:inline"> You can update these anytime in Profile (parent PIN required).</span>
       </p>
     </div>
 
