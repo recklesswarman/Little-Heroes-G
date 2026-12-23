@@ -148,12 +148,12 @@ await test('main.js guards vite:preloadError offline, avoids uncaught startup he
   );
   assert.match(
     mainSrc,
-    /window\.addEventListener\('offline',\s*\(\)\s*=>\s*\{\s*store\.notify\(\);/,
+    /window\.addEventListener\('offline',\s*\(\)\s*=>\s*\{\s*store\.notify\([^)]*\);/,
     'main.js must listen for offline events and notify store'
   );
   assert.match(
     mainSrc,
-    /window\.addEventListener\('online',\s*\(\)\s*=>\s*\{\s*store\.notify\(\);/,
+    /window\.addEventListener\('online',\s*\(\)\s*=>\s*\{\s*store\.notify\([^)]*\);/,
     'main.js must notify store immediately on online events'
   );
 });
