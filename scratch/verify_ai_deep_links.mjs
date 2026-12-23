@@ -191,11 +191,11 @@ await test('nav:rewards syncs domain to rewards, renders Rewards & Pricing, and 
     'Insights domain button must no longer be active'
   );
   assert.ok(lastRenderedHtml.includes('id="new-reward-title"'), 'Real-Life Rewards section must render');
-  assert.ok(lastRenderedHtml.includes('id="admin-save-pricing-btn"'), 'Shop Pricing section must render');
+  assert.ok(lastRenderedHtml.includes('Digital Shop'), 'Digital Shop sub-tab must be offered');
 
   const panel = document.getElementById('admin-tabpanel-rewards');
   assert.ok(panel, '#admin-tabpanel-rewards must exist');
-  assert.equal(panel.getAttribute('aria-labelledby'), 'admin-domain-rewards', 'tabpanel aria-labelledby must match active domain');
+  assert.equal(panel.getAttribute('aria-labelledby'), 'admin-tab-rewards', 'tabpanel aria-labelledby must match the active rewards sub-tab');
   assert.equal(panel.getAttribute('tabindex'), '-1', 'tabpanel must be programmatically focusable');
   assert.equal(focusCalls.at(-1)?.el, panel, 'focus must move to #admin-tabpanel-rewards');
   assert.deepEqual(focusCalls.at(-1)?.opts, { preventScroll: true }, 'focus must use preventScroll: true');
