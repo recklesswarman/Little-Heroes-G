@@ -10,17 +10,12 @@
 //     in households/{code}/members/{uid} (or is listed in revokedUids)
 //   - 503 when Firebase Admin Auth or Admin Firestore is unavailable or throws during lookup
 import { getMemberCheckAdminAuth, getMemberCheckAdminDb } from './adminFirestore.js';
+import { extractBearerToken, parseExpiresAtMs } from './authTokenUtils.js';
 import { logger as serviceLogger } from './logger.js';
 import { getClientIp, logSecurityEvent, shouldLogSecurityEvent } from './securityLogger.js';
 import { usableHouseholdCode } from '../src/utils/householdHeuristics.js';
 
-/** Extract a Bearer token from the Authorization header without polynomial regexes. */
-export function extractBearerToken(req) {
-  const header = req?.headers?.authorization;
-  if (typeof header !== 'string' || header.length <= 7) return '';
-  if (header.slice(0, 7).toLowerCase() !== 'bearer ') return '';
-  return header.slice(7).trim();
-}
+export { extractBearerToken };
 
 /**
  * The household code, normalized, or '' when it is malformed or a retired shared code
@@ -46,13 +41,6 @@ export function extractHouseholdCode(req) {
     return body.householdCode.trim();
   }
   return '';
-}
-
-function parseExpiresAtMs(expiresAt) {
-  if (typeof expiresAt?.toMillis === 'function') return expiresAt.toMillis();
-  if (typeof expiresAt === 'number') return expiresAt;
-  if (typeof expiresAt === 'string' && expiresAt.trim()) return Date.parse(expiresAt);
-  return NaN;
 }
 
 /**
@@ -86,12 +74,18 @@ export async function checkHouseholdMemberAccess(
   db,
   householdCode,
   uid,
-  { requireParentSession = false, now = () => Date.now() } = {}
+  {
+    requireParentSession = false,
+    now = () => Date.now(),
+    normalizeCode = normalizeHouseholdCode,
+    detailedReasons = false,
+    notMemberError = 'Not a member of this household'
+  } = {}
 ) {
-  const cleanCode = normalizeHouseholdCode(householdCode);
+  const cleanCode = normalizeCode(householdCode);
   const cleanUid = String(uid || '').trim();
   if (!db || !cleanCode || !cleanUid) {
-    return { ok: false, reason: 'not_household_member', error: 'Not a member of this household' };
+    return { ok: false, reason: 'not_household_member', error: notMemberError };
   }
 
   const householdRef = db.collection('households').doc(cleanCode);
@@ -107,8 +101,12 @@ export async function checkHouseholdMemberAccess(
     : await Promise.all(refs.map((ref) => ref.get()));
 
   const revokedUids = householdSnap?.exists ? householdSnap.data()?.revokedUids : null;
-  if (!householdSnap?.exists || !memberSnap?.exists || (Array.isArray(revokedUids) && revokedUids.includes(cleanUid))) {
-    return { ok: false, reason: 'not_household_member', error: 'Not a member of this household' };
+  const isRevoked = Array.isArray(revokedUids) && revokedUids.includes(cleanUid);
+  if (!householdSnap?.exists || !memberSnap?.exists || isRevoked) {
+    const reason = detailedReasons
+      ? (!householdSnap?.exists ? 'unknown_household' : (isRevoked ? 'revoked_uid' : 'not_household_member'))
+      : 'not_household_member';
+    return { ok: false, reason, error: notMemberError };
   }
 
   if (requireParentSession) {

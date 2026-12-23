@@ -4,15 +4,18 @@ import assert from 'assert';
 console.log('🧪 Verifying AGY Multi-Agent Architecture Fixes...\n');
 
 // 1. Verify agents support Vertex AI alongside Gemini API key
+const geminiConfigCode = fs.readFileSync('little-heroes-agy-service/gemini_config.py', 'utf8');
+assert(geminiConfigCode.includes('USE_VERTEX'), 'gemini_config must check USE_VERTEX');
+assert(geminiConfigCode.includes('GOOGLE_CLOUD_PROJECT'), 'gemini_config must check GOOGLE_CLOUD_PROJECT');
+assert(geminiConfigCode.includes('"vertex": True'), 'gemini_config must set vertex: True');
+assert(geminiConfigCode.includes('"api_key":'), 'gemini_config must set api_key');
+
 const rexCode = fs.readFileSync('little-heroes-agy-service/agents/rex_companion.py', 'utf8');
-assert(rexCode.includes('USE_VERTEX'), 'rex_companion must check USE_VERTEX');
-assert(rexCode.includes('GOOGLE_CLOUD_PROJECT'), 'rex_companion must check GOOGLE_CLOUD_PROJECT');
-assert(rexCode.includes('vertex=True') || rexCode.includes('"vertex": True'), 'rex_companion must set vertex: True');
-assert(rexCode.includes('api_key=') || rexCode.includes('"api_key":'), 'rex_companion must set api_key');
+assert(rexCode.includes('resolve_gemini_config()'), 'rex_companion must use the shared Gemini config');
 console.log('✅ PASS: rex_companion.py supports Vertex AI & Gemini API key auth modes');
 
 const battleCoachCode = fs.readFileSync('little-heroes-agy-service/agents/battle_coach.py', 'utf8');
-assert(battleCoachCode.includes('USE_VERTEX'), 'battle_coach must check USE_VERTEX');
+assert(battleCoachCode.includes('resolve_gemini_config()'), 'battle_coach must use the shared Gemini config');
 assert(battleCoachCode.includes('system_instructions=BATTLE_COACH_SYSTEM_PROMPT'), 'subagent_battle_coach must attach system_instructions');
 assert(battleCoachCode.includes('tools=[get_dental_streaks, get_battle_history]'), 'subagent_battle_coach must attach tools');
 console.log('✅ PASS: battle_coach.py supports Vertex AI and attaches prompt & tools to subagent');
@@ -26,7 +29,7 @@ assert(bedtimeCode.includes('system_instructions=BEDTIME_NARRATOR_SYSTEM_PROMPT'
 console.log('✅ PASS: bedtime_narrator.py attaches prompt to subagent');
 
 const parentIntelCode = fs.readFileSync('little-heroes-agy-service/agents/parent_intelligence.py', 'utf8');
-assert(parentIntelCode.includes('USE_VERTEX'), 'parent_intelligence must check USE_VERTEX');
+assert(parentIntelCode.includes('resolve_gemini_config()'), 'parent_intelligence must use the shared Gemini config');
 console.log('✅ PASS: parent_intelligence.py supports Vertex AI');
 
 // 2. Verify Firestore persistence does not drop memory when household_id is None

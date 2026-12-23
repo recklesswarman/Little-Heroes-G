@@ -23,9 +23,9 @@ const shellGlobToRegExp = (pattern) => {
   return new RegExp(`^${regexStr}$`);
 };
 
-const extractRootCasePatterns = (ciWorkflow) => {
+const extractScopeCasePatterns = (ciWorkflow, scopeVar) => {
   const match = ciWorkflow.match(
-    /case "\$\{file\}" in\n\s+([^\n]+)\)\n\s+root=true\n\s+;;\n\s+esac/
+    new RegExp(`case "\\$\\{file\\}" in\\n\\s+([^\\n]+)\\)\\n\\s+${scopeVar}=true\\n\\s+;;\\n\\s+esac`)
   );
   if (!match) return [];
   return match[1]
@@ -33,6 +33,8 @@ const extractRootCasePatterns = (ciWorkflow) => {
     .map((entry) => entry.trim())
     .filter(Boolean);
 };
+
+const extractRootCasePatterns = (ciWorkflow) => extractScopeCasePatterns(ciWorkflow, 'root');
 
 const extractEventPaths = (workflow, eventName) => {
   const head = workflow.slice(0, workflow.indexOf('\njobs:'));
@@ -86,10 +88,40 @@ const extractEventPaths = (workflow, eventName) => {
     '.github/dependabot.yml',
     'AGENTS.md',
     'CLAUDE.md',
+    // Root lint (check_silent_catches.mjs) and cross-package scratch/ tests
+    // inspect all three sub-packages, so sub-package PRs must also trigger root.
+    'functions/src/index.ts',
+    'functions-ledger/src/handler.ts',
+    'little-heroes-agy-service/main.py',
   ];
 
   for (const filePath of expectedRootFiles) {
     check(`ci.yml: root=true case matches "${filePath}"`, matchesRoot(filePath));
+  }
+
+  // Ensure sub-package scopes remain isolated to their own directories.
+  const subPackageScopes = [
+    { scope: 'functions', sample: 'functions/src/index.ts' },
+    { scope: 'ledger_emulator', sample: 'functions-ledger/src/handler.ts' },
+    { scope: 'agy_service', sample: 'little-heroes-agy-service/main.py' },
+  ];
+  const scopeMatchers = Object.fromEntries(
+    subPackageScopes.map(({ scope }) => {
+      const patterns = extractScopeCasePatterns(ci, scope);
+      check(`ci.yml: extracted ${scope}=true case patterns from changes job`, patterns.length > 0);
+      const regexes = patterns.map(shellGlobToRegExp);
+      return [scope, (filePath) => regexes.some((re) => re.test(filePath))];
+    })
+  );
+
+  for (const { scope, sample } of subPackageScopes) {
+    for (const target of subPackageScopes) {
+      const shouldMatch = scope === target.scope;
+      check(
+        `ci.yml: ${target.scope}=true ${shouldMatch ? 'matches' : 'does not match'} "${sample}"`,
+        scopeMatchers[target.scope](sample) === shouldMatch
+      );
+    }
   }
 
   check(

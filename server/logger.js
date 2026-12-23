@@ -224,7 +224,10 @@ export function ignoreExpectedError(reason, error) {
 
 export const ROUTE_TIERS = Object.freeze({
   FAST: 'fast',
-  AI_VOICE: 'ai_voice'
+  AI_VOICE: 'ai_voice',
+  RELAY: 'relay',
+  HEALTH: 'health',
+  STATIC: 'static'
 });
 
 export const AI_VOICE_ROUTE_PREFIXES = Object.freeze([
@@ -242,19 +245,51 @@ export const AI_VOICE_ROUTE_PREFIXES = Object.freeze([
   '/api/local/story-audio'
 ]);
 
-/**
- * Classifies an Express HTTP request path into a strictly bounded, two-value
- * latency SLO tier ('fast' or 'ai_voice') so Cloud Logging metrics stay low-cardinality.
- */
-export function classifyRouteTier(pathname) {
-  if (typeof pathname !== 'string' || !pathname) return ROUTE_TIERS.FAST;
-  const normalized = pathname.split('?')[0].toLowerCase();
-  for (const prefix of AI_VOICE_ROUTE_PREFIXES) {
+export const RELAY_ROUTE_PREFIXES = Object.freeze([
+  '/api/calendar/plan',
+  '/api/local/calendar',
+  '/api/netguard',
+  '/api/local/netguard'
+]);
+
+export const HEALTH_ROUTE_PREFIXES = Object.freeze([
+  '/healthz',
+  '/readyz',
+  '/api/health/live',
+  '/api/health/streams'
+]);
+
+function matchesRoutePrefix(normalized, prefixes) {
+  for (const prefix of prefixes) {
     if (normalized === prefix || normalized.startsWith(`${prefix}/`)) {
-      return ROUTE_TIERS.AI_VOICE;
+      return true;
     }
   }
-  return ROUTE_TIERS.FAST;
+  return false;
+}
+
+/**
+ * Classifies an Express HTTP request path into a strictly bounded, low-cardinality
+ * route tier ('fast', 'ai_voice', 'relay', 'health', or 'static') so Cloud Logging
+ * SLO metrics stay low-cardinality and scoped to interactive APIs.
+ */
+export function classifyRouteTier(pathname) {
+  if (typeof pathname !== 'string' || !pathname) return ROUTE_TIERS.STATIC;
+  const normalized = pathname.split('?')[0].trim().toLowerCase();
+  if (!normalized) return ROUTE_TIERS.STATIC;
+  if (matchesRoutePrefix(normalized, AI_VOICE_ROUTE_PREFIXES)) {
+    return ROUTE_TIERS.AI_VOICE;
+  }
+  if (matchesRoutePrefix(normalized, RELAY_ROUTE_PREFIXES)) {
+    return ROUTE_TIERS.RELAY;
+  }
+  if (matchesRoutePrefix(normalized, HEALTH_ROUTE_PREFIXES)) {
+    return ROUTE_TIERS.HEALTH;
+  }
+  if (normalized.startsWith('/api/')) {
+    return ROUTE_TIERS.FAST;
+  }
+  return ROUTE_TIERS.STATIC;
 }
 
 /**

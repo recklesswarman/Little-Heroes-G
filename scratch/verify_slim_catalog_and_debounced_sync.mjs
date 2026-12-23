@@ -405,8 +405,7 @@ async function run() {
     'addParentUser',
     'removeParentUser',
     'revokeDevice',
-    'removeDevice',
-    'resetAllProgress'
+    'removeDevice'
   ]);
 
   function walkSrc(dir, out = []) {
