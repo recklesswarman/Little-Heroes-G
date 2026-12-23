@@ -242,8 +242,7 @@ const HARDCODED_REX_ALLOWLIST = new Set([
   'src/components/PetSanctuaryCanvas.js',
   'src/components/TopHeader.js',
   'src/arcade/BaseArcadeGame.js',
-  // Shared household wall display & remaining non-migrated screens
-  'src/views/FridgeDisplayView.js',
+  // Remaining non-migrated screens
   'src/views/BattleView.js',
   'src/arcade/ArcadeModal.js'
 ]);

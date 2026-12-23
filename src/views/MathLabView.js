@@ -4,6 +4,7 @@
 import { store } from '../state/store.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { getCompanionCopy } from '../utils/userCopy.js';
+import { renderCompanionBadgeHtml } from '../components/companionDisplay.js';
 import { Sound } from '../audio/sfx.js';
 import { serverApiUrl, getServerApiBase, tracedFetch } from '../services/serverApi.js';
 import { ignoreExpectedError } from '../services/telemetryService.js';
@@ -51,13 +52,6 @@ function startSimLoad(simId, heroId) {
   lab.heroId = heroId || null;
   lab.retryToken += 1;
   lab.loadState = isBrowserOfflineForSim(simId) ? 'error' : 'loading';
-}
-
-function renderRexSilhouetteSvg(className = 'w-12 h-12 text-[#34d399]') {
-  return `
-    <svg aria-hidden="true" class="${className}" fill="currentColor" viewBox="0 0 64 64">
-      <path d="M44 12c-5.5 0-10 4.5-10 10v4h-6c-6.6 0-12 5.4-12 12v8h-4c-2.2 0-4 1.8-4 4s1.8 4 4 4h10v-6h6v6h8v-6h6v6h6v-8c0-3.3-1.3-6.3-3.5-8.5C47.8 34.8 50 31.1 50 27v-5c0-5.5-4.5-10-10-10zm-2 9c-1.1 0-2-.9-2-2s.9-2 2-2 2 .9 2 2-.9 2-2 2z"></path>
-    </svg>`;
 }
 
 if (typeof store.onHeroSwitch === 'function') {
@@ -113,6 +107,8 @@ export function renderMathLabView() {
   const url = sim ? phetSimUrl(sim.id, { localIds: lab.localIds, base: getServerApiBase() }) : '';
   const sims = orderedSims(hero);
   const heroName = hero?.name || 'Hero';
+  const activePet = store.getActivePet?.() || null;
+  const companion = getCompanionCopy(activePet);
   const loadState = sim ? (lab.loadState === 'idle' ? 'loading' : lab.loadState) : 'idle';
   return `
     <div class="p-4 sm:p-6 flex flex-col gap-4 max-w-[1240px] mx-auto w-full" data-math-lab>
@@ -126,7 +122,7 @@ export function renderMathLabView() {
                 MATH TIER: ${escapeHtml(mathTier.toUpperCase())}
               </span>
             </div>
-            <p class="text-xs sm:text-sm font-bold text-slate-300">Play with numbers, then race in ${getCompanionCopy(store.getActivePet?.()).possessiveHtml} Number Dash!</p>
+            <p class="text-xs sm:text-sm font-bold text-slate-300">Play with numbers, then race in ${companion.possessiveHtml} Number Dash!</p>
           </div>
         </div>
         <div class="flex items-center gap-2.5">
@@ -141,8 +137,8 @@ export function renderMathLabView() {
       <section class="relative rounded-2xl sm:rounded-3xl overflow-hidden border-2 border-[#34d399] bg-[#0b1f3a] shadow-2xl flex items-center justify-center" style="height:min(75vh,720px);min-height:420px" data-math-lab-stage data-load-state="${loadState}">
         ${loadState === 'error' ? `
         <div class="w-full max-w-lg mx-4 bg-[#0f294a]/95 border border-[#00d2ff]/30 rounded-3xl p-8 md:p-10 flex flex-col items-center text-center shadow-xl" role="alert" aria-live="polite" data-math-lab-error>
-          <div class="w-20 h-20 rounded-2xl bg-[#34d399]/15 border border-[#34d399]/40 flex items-center justify-center mb-6">
-            ${renderRexSilhouetteSvg('w-12 h-12 text-[#34d399]')}
+          <div class="w-20 h-20 rounded-2xl bg-[#34d399]/15 border border-[#34d399]/40 flex items-center justify-center mb-6 overflow-hidden" data-math-lab-companion-badge>
+            ${renderCompanionBadgeHtml(activePet, { imgClassName: 'w-14 h-14 rounded-xl object-cover', emojiClassName: 'text-4xl leading-none' })}
           </div>
           <h2 class="font-headline text-2xl md:text-3xl font-extrabold text-white tracking-tight mb-3">${escapeHtml(sim.title)} couldn't load</h2>
           <p class="text-sm md:text-base text-slate-300 max-w-md mb-8 leading-relaxed">Check the internet connection or jump into an offline math race.</p>
@@ -154,8 +150,8 @@ export function renderMathLabView() {
         <iframe src="${escapeHtml(url)}" title="${escapeHtml(sim.title)}" class="w-full h-full transition-opacity duration-200 ${loadState === 'loaded' ? 'opacity-100' : 'opacity-0'}" allow="fullscreen" referrerpolicy="no-referrer" data-math-lab-frame data-retry-token="${lab.retryToken}"></iframe>
         ${loadState === 'loading' ? `
         <div class="absolute inset-0 flex flex-col items-center justify-center gap-4 p-6 text-center bg-[#0b1f3a]" role="status" aria-live="polite" aria-busy="true" data-math-lab-loading>
-          <div class="w-16 h-16 rounded-2xl bg-[#34d399]/15 border border-[#34d399]/40 flex items-center justify-center animate-bounce">
-            ${renderRexSilhouetteSvg('w-10 h-10 text-[#34d399]')}
+          <div class="w-16 h-16 rounded-2xl bg-[#34d399]/15 border border-[#34d399]/40 flex items-center justify-center animate-bounce overflow-hidden" data-math-lab-companion-badge>
+            ${renderCompanionBadgeHtml(activePet, { imgClassName: 'w-12 h-12 rounded-xl object-cover', emojiClassName: 'text-3xl leading-none' })}
           </div>
           <p class="font-headline text-lg font-extrabold text-white">Opening ${escapeHtml(sim.title)}…</p>
           <p class="text-xs font-semibold text-slate-300">Getting the number lab ready for ${escapeHtml(heroName)}.</p>

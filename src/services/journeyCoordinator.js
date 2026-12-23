@@ -1223,11 +1223,12 @@ export function getDailyJourneySnapshot(storeOrState, options = {}) {
   } else {
     // All phase waypoints & AI quests done -> guide into Learning Lab or World Map
     const targetRoute = Number(hero?.age) <= 5 ? 'letters' : 'math_lab';
+    const activeCompanion = getCompanionCopy(activePet);
     nextAdventure = {
       id: `phase_bonus_${activePhase.id}`,
       kind: 'learning',
-      title: Number(hero?.age) <= 5 ? 'Letter Sounds with Rex' : 'Math Lab & Number Dash',
-      description: `All ${activePhase.shortLabel.toLowerCase()} stops cleared! Keep exploring with ${activePet?.shortName || 'Rex'}.`,
+      title: Number(hero?.age) <= 5 ? `Letter Sounds with ${activeCompanion.shortName}` : 'Math Lab & Number Dash',
+      description: `All ${activePhase.shortLabel.toLowerCase()} stops cleared! Keep exploring with ${activeCompanion.shortName}.`,
       ctaLabel: Number(hero?.age) <= 5 ? 'Play Letter Sounds' : 'Launch Math Lab',
       rewardCoins: 25,
       mapStopDelta: 0,
@@ -1538,9 +1539,9 @@ export function renderDashboardAiSparkQuestsSection({
           <div class="flex items-center flex-wrap gap-2 min-w-0">
             ${renderIcon('auto_awesome', { className: 'text-tertiary text-2xl shrink-0', filled: true })}
             <h2 class="font-headline text-xl font-black text-inverse-surface">AI Spark Quests</h2>
-            <span class="${hasOfflineAiQuests ? 'bg-cyan-500/20 text-cyan-300 border-cyan-400/40' : 'bg-tertiary/20 text-tertiary border-tertiary/40'} text-[9px] font-black uppercase px-2 py-0.5 rounded-full border whitespace-nowrap">${hasOfflineAiQuests ? 'Local Mode' : "Rex's Quest Ideas"}</span>
+            <span class="${hasOfflineAiQuests ? 'bg-cyan-500/20 text-cyan-300 border-cyan-400/40' : 'bg-tertiary/20 text-tertiary border-tertiary/40'} text-[9px] font-black uppercase px-2 py-0.5 rounded-full border whitespace-nowrap">${hasOfflineAiQuests ? 'Local Mode' : `${companion.possessiveHtml} Quest Ideas`}</span>
           </div>
-          <button id="dash-generate-ai-quests-btn" type="button" ${isGeneratingAi ? 'disabled' : ''} class="bg-linear-to-r from-tertiary to-amber-500 text-slate-900 font-headline text-xs font-black px-3.5 py-2 min-w-[44px] min-h-[44px] rounded-xl chunky-btn-sm border border-tertiary shadow-xs hover:brightness-110 active:scale-95 flex items-center gap-1.5 transition-transform shrink-0 max-w-full ${isGeneratingAi ? 'opacity-75 cursor-wait' : ''}" title="Get fun daily quest ideas from Rex tailored to your hero">
+          <button id="dash-generate-ai-quests-btn" type="button" ${isGeneratingAi ? 'disabled' : ''} class="bg-linear-to-r from-tertiary to-amber-500 text-slate-900 font-headline text-xs font-black px-3.5 py-2 min-w-[44px] min-h-[44px] rounded-xl chunky-btn-sm border border-tertiary shadow-xs hover:brightness-110 active:scale-95 flex items-center gap-1.5 transition-transform shrink-0 max-w-full ${isGeneratingAi ? 'opacity-75 cursor-wait' : ''}" title="Get fun daily quest ideas from ${companion.shortNameHtml} tailored to your hero">
             ${renderIcon('auto_awesome', { id: 'ai-quest-btn-icon', className: `text-sm ${isGeneratingAi ? 'animate-spin' : ''}` })}
             <span id="ai-quest-btn-text">${isGeneratingAi ? 'Sparking...' : 'Generate Quests'}</span>
           </button>
@@ -1553,8 +1554,8 @@ export function renderDashboardAiSparkQuestsSection({
             <div class="w-12 h-12 rounded-2xl bg-tertiary/20 text-tertiary flex items-center justify-center text-2xl">
               ${renderIcon(isGeneratingAi ? 'progress_activity' : 'psychology', { className: `text-2xl ${isGeneratingAi ? 'animate-spin' : ''}`, filled: true })}
             </div>
-            <h4 class="font-headline text-sm font-black text-inverse-surface">${isGeneratingAi ? 'Rex is crafting new Spark Quests...' : 'No Spark Quests Generated Yet'}</h4>
-            <p class="text-xs text-on-surface-variant max-w-md">${isGeneratingAi ? 'Hang tight! Rex is picking fun mini-missions for you.' : 'Tap "Generate Quests" above for Rex\'s Quest Ideas tailored to your hero\'s age and daily habits!'}</p>
+            <h4 class="font-headline text-sm font-black text-inverse-surface">${isGeneratingAi ? `${companion.shortNameHtml} is crafting new Spark Quests...` : 'No Spark Quests Generated Yet'}</h4>
+            <p class="text-xs text-on-surface-variant max-w-md">${isGeneratingAi ? `Hang tight! ${companion.shortNameHtml} is picking fun mini-missions for you.` : `Tap "Generate Quests" above for ${companion.possessiveHtml} Quest Ideas tailored to your hero's age and daily habits!`}</p>
           </div>
         `) : `
           <div class="grid grid-cols-1 md:grid-cols-2 gap-3.5 w-full min-w-0">

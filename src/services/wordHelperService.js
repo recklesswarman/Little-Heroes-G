@@ -232,7 +232,7 @@ function fillPopover(phoneticSlot, bodySlot, info, loading, phonics = null) {
 
 /** Says a word (always works offline through the browser voice if needed). */
 export function sayWord(word) {
-  return speakCompanion(String(word || '').replace(/[^\w']/g, ''), { petId: 'rex' });
+  return speakCompanion(String(word || '').replace(/[^\w']/g, ''));
 }
 
 export async function showWordCard(word, triggerEl = null) {

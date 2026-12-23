@@ -4,3 +4,4 @@
 @reference './theme.css';
 
 @source '../views/MathLabView.js';
+@source '../components/companionDisplay.js';
