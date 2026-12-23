@@ -37,14 +37,10 @@ import {
   statusFromError
 } from "./logging";
 
-// eslint-disable-next-line @typescript-eslint/no-require-imports
-const core = require("./core/core.js");
-// eslint-disable-next-line @typescript-eslint/no-require-imports
-const ids = require("./core/ids.js");
-// eslint-disable-next-line @typescript-eslint/no-require-imports
-const curvesMod = require("./core/curves.js");
-// eslint-disable-next-line @typescript-eslint/no-require-imports
-const currenciesMod = require("./core/currencies.js");
+import * as core from "./core/core.js";
+import * as ids from "./core/ids.js";
+import * as curvesMod from "./core/curves.js";
+import * as currenciesMod from "./core/currencies.js";
 
 const MAX_BOUND = 100_000;
 
@@ -91,12 +87,16 @@ async function applyExtraWrites(
   }
 }
 
-interface LedgerPlanResult {
-  error?: string;
+interface LedgerPlanSuccess {
+  error?: undefined;
   txnDoc: Record<string, unknown>;
   walletAfter: Record<string, unknown>;
   extraWrites?: Array<{ collection: string; docId: string; op: string; data?: Record<string, unknown> }>;
 }
+
+type LedgerPlanResult =
+  | { error: string }
+  | LedgerPlanSuccess;
 
 interface PreparedLedgerTransaction<TCtx> {
   txnId: string;
@@ -123,7 +123,7 @@ interface RunIdempotentLedgerTransactionOptions<TCtx> {
   afterWalletWrite?: (
     tx: Transaction,
     prepared: PreparedLedgerTransaction<TCtx>,
-    res: LedgerPlanResult
+    res: LedgerPlanSuccess
   ) => void;
 }
 
@@ -148,7 +148,7 @@ async function runIdempotentLedgerTransaction<TCtx>(
     }
 
     const res = options.plan(readRes);
-    if (res.error) {
+    if ("error" in res && res.error !== undefined) {
       throw new HttpsError("failed-precondition", res.error);
     }
 
@@ -173,7 +173,7 @@ async function runIdempotentLedgerTransaction<TCtx>(
   });
 }
 
-function parseCurvesSnapshot(snap: FirebaseFirestore.DocumentSnapshot): number[] {
+function parseCurvesSnapshot(snap: FirebaseFirestore.DocumentSnapshot): readonly number[] {
   const arr = snap.data()?.heroCumXp;
   return Array.isArray(arr) && arr.length >= 2 ? arr : curvesMod.DEFAULT_HERO_CUM_XP_TABLE;
 }
@@ -673,7 +673,7 @@ async function dispatchLedgerActionInner(
           now: nowIso,
           actor: { uid: auth.uid, deviceId, role: "parent" }
         });
-        if (planRes.error) throw new HttpsError("failed-precondition", planRes.error);
+        if ("error" in planRes) throw new HttpsError("failed-precondition", planRes.error);
         tx.create(hRef.collection("ledger_transactions").doc(planRes.txnDoc.txnId), planRes.txnDoc);
         tx.set(hRef.collection("wallets").doc(heroId), planRes.walletAfter);
         tx.set(hRef.collection("heroes").doc(heroId), {
