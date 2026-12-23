@@ -1149,7 +1149,6 @@ const defaultState = {
     petId: null
   },
   gameMasteryMap: {},
-  gameProgress: {},
   movementSessionHistory: [],
   dentalBadges: ['enamel_guardian'],
   dentalBattleHistory: [],
