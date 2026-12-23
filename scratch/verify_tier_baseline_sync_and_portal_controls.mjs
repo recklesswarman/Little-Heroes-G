@@ -398,7 +398,7 @@ test('getEffectiveDifficulty honors readingLevel for reading domain while preser
   const letterHtml1 = renderLetterSoundsView();
   const settingsHtml1 = renderKidLearningControls(hero, store.state.parentSettings);
   assert.ok(storyHtml1.includes('Picked for Nova · Level 1'), 'StoryLibraryView displays Level 1 for pre_reader with hard gameDifficulty');
-  assert.ok(letterHtml1.includes('READING TIER: EASY'), 'LetterSoundsView displays READING TIER: EASY for pre_reader');
+  assert.ok(!letterHtml1.includes('READING TIER'), 'LetterSoundsView keeps tier jargon off the kid screen for pre_reader');
   assert.ok(settingsHtml1.includes('Math: Hard'), 'SettingsTabPanel shows Math: Hard');
   assert.ok(settingsHtml1.includes('Reading: Easy'), 'SettingsTabPanel shows Reading: Easy');
   assert.ok(settingsHtml1.includes('General: Hard'), 'SettingsTabPanel shows General: Hard');
@@ -417,7 +417,7 @@ test('getEffectiveDifficulty honors readingLevel for reading domain while preser
   const letterHtml3 = renderLetterSoundsView();
   const settingsHtml3 = renderKidLearningControls(hero, store.state.parentSettings);
   assert.ok(storyHtml3.includes('Picked for Nova · Level 3'), 'StoryLibraryView displays Level 3 for independent reader with easy gameDifficulty');
-  assert.ok(letterHtml3.includes('READING TIER: HARD'), 'LetterSoundsView displays READING TIER: HARD for independent reader');
+  assert.ok(!letterHtml3.includes('READING TIER'), 'LetterSoundsView keeps tier jargon off the kid screen for independent reader');
   assert.ok(settingsHtml3.includes('Math: Easy'), 'SettingsTabPanel shows Math: Easy');
   assert.ok(settingsHtml3.includes('Reading: Hard'), 'SettingsTabPanel shows Reading: Hard');
 
