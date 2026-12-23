@@ -2601,3 +2601,25 @@ function finishDiscoChallenge(hero) {
     store.notify();
   });
 }
+
+export const subscribedSlices = Object.freeze(['dance_party']);
+
+export function mount(root, { setMainContent } = {}) {
+  if (typeof setMainContent === 'function') {
+    setMainContent(renderDancePartyView());
+  } else if (root) {
+    root.innerHTML = renderDancePartyView();
+  }
+  attachDancePartyListeners();
+}
+
+export function update(_state, changedSlices, root, ctx) {
+  if (changedSlices && !subscribedSlices.some((s) => changedSlices.has(s))) {
+    return;
+  }
+  mount(root, ctx);
+}
+
+export function unmount() {
+  abandonDancePartyIfRunning();
+}
