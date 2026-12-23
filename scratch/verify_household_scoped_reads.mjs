@@ -860,7 +860,7 @@ await test('before-and-after verification: fieldMask cuts serialized payload byt
   const calPct = ((calBytesBefore - calBytesAfter) / calBytesBefore) * 100;
 
   // 3. Simulated RTT (40ms per Firestore call): parallel subcollections complete in 1 RTT vs 2 RTT sequential baseline
-  const RTT_MS = 40;
+  const RTT_MS = 200; // wide hop so timer jitter on a busy runner cannot flip the comparison
   const rttDb = createTrackedAdminDb({ ...seeded, delayMs: RTT_MS }).adminDb;
   const tParallel = performance.now();
   await fetchHouseholdWithAdmin(rttDb, CODE, { includeWalletSummary: false, subcollections: ['tasks', 'habits', 'task_logs'] });
@@ -870,11 +870,11 @@ await test('before-and-after verification: fieldMask cuts serialized payload byt
   console.log('\n  📊 Field Mask & Parallel Subcollection Verification:');
   console.log(`     - mealsService root payload: ${mealsBytesBefore} B -> ${mealsBytesAfter} B (-${mealsPct.toFixed(1)}%)`);
   console.log(`     - calendar-prep root payload: ${calBytesBefore} B -> ${calBytesAfter} B (-${calPct.toFixed(1)}%)`);
-  console.log(`     - parallel subcollection RTT (40ms hop): ${parallelMs.toFixed(1)}ms vs ~${sequentialBaselineMs}ms sequential baseline\n`);
+  console.log(`     - parallel subcollection RTT (${RTT_MS}ms hop): ${parallelMs.toFixed(1)}ms vs ~${sequentialBaselineMs}ms sequential baseline\n`);
 
   assert.ok(mealsPct > 90, `expected >90% payload reduction for mealsService, got ${mealsPct.toFixed(1)}%`);
   assert.ok(calPct > 90, `expected >90% payload reduction for calendar-prep, got ${calPct.toFixed(1)}%`);
-  assert.ok(parallelMs < sequentialBaselineMs - 10, `expected 1-RTT parallel read < ${sequentialBaselineMs - 10}ms, got ${parallelMs.toFixed(1)}ms`);
+  assert.ok(parallelMs < sequentialBaselineMs - 50, `expected 1-RTT parallel read < ${sequentialBaselineMs - 50}ms, got ${parallelMs.toFixed(1)}ms`);
 });
 
 if (failures) {
