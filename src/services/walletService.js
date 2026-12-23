@@ -603,6 +603,7 @@ export async function refreshFromServer(options = {}) {
       }
     } catch (err) {
       console.warn('[walletService] refreshFromServer error:', err?.message || err);
+      reportError(err, { service: 'walletService', op: 'refreshFromServer', severity: 'error', code: err?.code });
     } finally {
       if (_refreshInFlight === runRefresh) {
         _refreshInFlight = null;
