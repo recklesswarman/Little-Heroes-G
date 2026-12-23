@@ -9,6 +9,9 @@ import { netGuardRequest } from '../services/netGuardClient.js';
 import { formatTime, REASON_TEXT, MAX_TABLETS, DEFAULT_MORNING } from '../../shared/netGuard.js';
 import { renderIcon } from '../utils/icon.js';
 import { renderAsyncErrorBanner, createRetryableCache } from '../utils/parentPortalAsyncHelpers.js';
+import { isControlBusy } from '../utils/asyncControlA11y.js';
+import { announceStatus } from '../utils/liveAnnouncer.js';
+import { attachTwoTapConfirm, ARMED_DELETE_PILL_CLASS } from '../utils/twoTapConfirm.js';
 
 const STALE_MS = 30 * 1000;
 const statusCache = createRetryableCache({ staleMs: STALE_MS, retryMs: STALE_MS });
@@ -62,7 +65,7 @@ function tabletRow(t, nowMs) {
           ${t.online ? btn('off', 'wifi_off', 'Turn off now') : btn('on', 'wifi', 'Turn on now')}
           ${btn('extend', 'more_time', '+15 min')}
           ${t.reason === 'parent-on' || t.reason === 'parent-off' || t.reason === 'extra-time' ? btn('auto', 'schedule', 'Back to schedule') : ''}
-          <button data-netguard-remove="${escapeHtml(t.id)}" class="text-red-300 font-headline text-[11px] font-black px-2 py-2 rounded-xl min-h-[40px]" title="Stop managing this tablet">Remove</button>
+          <button type="button" data-netguard-remove="${escapeHtml(t.id)}" class="text-red-300 font-headline text-[11px] font-black px-2 py-2 rounded-xl min-h-[44px]" title="Stop managing this tablet">Remove</button>
         </div>
       </div>
       <label class="text-[11px] font-bold text-on-surface-variant flex items-center gap-2">
@@ -145,7 +148,9 @@ export function renderTabletInternetCard() {
       message: data.error || 'This needs the Family Internet Filter on your home network. Is your home hub online?',
       retryButtonId: 'netguard-retry-btn',
       retryLabel: view.loading ? 'Checking...' : 'Retry',
-      retryDisabled: view.loading
+      retryDisabled: view.loading,
+      retryFocusKey: 'netguard-retry-btn',
+      retryFocusFallback: '#tablet-internet-card h3'
     });
   } else {
     const dnsIp = typeof data.dnsServerIp === 'string' ? data.dnsServerIp.trim() : '';
@@ -264,6 +269,9 @@ async function load(force = false) {
   if (view.loading || !statusCache.shouldFetch('status', { force })) return;
   view.loading = true;
   statusCache.begin('status');
+  if (force) {
+    announceStatus('Checking your Family Internet Filter...', { politeness: 'polite' });
+  }
   store.notify?.();
   let data;
   try {
@@ -282,8 +290,13 @@ async function load(force = false) {
   if (data?.configured) {
     const entry = statusCache.recordSuccess('status', data);
     view.loadedAt = entry.loadedAt;
+    if (force) {
+      announceStatus('Family Internet Filter connected.', { politeness: 'polite' });
+    }
   } else {
-    statusCache.recordFailure('status', data?.error || 'Family Internet Filter unavailable');
+    const errMsg = data?.error || 'Family Internet Filter unavailable';
+    statusCache.recordFailure('status', errMsg);
+    announceStatus(errMsg, { politeness: 'assertive' });
   }
   store.notify?.();
   // Keep each tablet's bedtime in step with its kid's Bedtime Curfew.
@@ -310,15 +323,23 @@ export function bindTabletInternetCard() {
     });
   });
   card.querySelectorAll('[data-netguard-remove]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const id = btn.getAttribute('data-netguard-remove');
+    const id = btn.getAttribute('data-netguard-remove');
+    attachTwoTapConfirm(btn, () => {
       run('save', { settings: currentSettings(), tablets: currentTablets().filter((t) => t.id !== id) }, { message: 'Tablet removed.' });
+    }, {
+      armedLabel: 'Confirm remove',
+      armedTitle: 'Tap again to remove tablet',
+      armedClass: ARMED_DELETE_PILL_CLASS
     });
   });
   document.getElementById('netguard-save-btn')?.addEventListener('click', () => {
     run('save', { settings: currentSettings(), tablets: currentTablets() }, { message: 'Saved. The Family Internet Filter is updated.' });
   });
-  document.getElementById('netguard-retry-btn')?.addEventListener('click', () => load(true));
+  const retryBtn = document.getElementById('netguard-retry-btn');
+  retryBtn?.addEventListener('click', () => {
+    if (isControlBusy(retryBtn)) return;
+    load(true);
+  });
   document.getElementById('netguard-refresh-btn')?.addEventListener('click', () => load(true));
   document.getElementById('netguard-add-btn')?.addEventListener('click', () => {
     const typed = document.getElementById('netguard-add-client')?.value.trim();

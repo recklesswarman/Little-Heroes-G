@@ -13,6 +13,12 @@ import {
 } from './headerUtilityControls.js';
 import { renderIcon } from '../utils/icon.js';
 import { renderDecorativeIcon } from '../utils/ariaControls.js';
+import {
+  renderAsyncControlAttrs,
+  isControlBusy,
+  ASYNC_CONTROL_BUSY_CLASSES
+} from '../utils/asyncControlA11y.js';
+import { announceStatus } from '../utils/liveAnnouncer.js';
 import { getActiveNavTarget } from '../routing/routeManifest.js';
 
 let syncStatusPopoverOpen = false;
@@ -22,13 +28,33 @@ let outsideClickHandler = null;
 let popoverKeydownHandler = null;
 let shouldFocusSyncPopoverOnRender = false;
 let shouldRestoreSyncPillFocusOnRender = false;
+let parentGateOpening = false;
+let parentGateOpeningTimer = null;
 
-/** Short build id for the header badge, e.g. 'v1.0.0-6f8c88f' -> '6f8c88f'. */
+function clearParentGateOpening() {
+  parentGateOpening = false;
+  if (parentGateOpeningTimer !== null) {
+    clearTimeout(parentGateOpeningTimer);
+    parentGateOpeningTimer = null;
+  }
+  if (typeof document !== 'undefined') {
+    const btn = document.getElementById('header-lock-btn');
+    if (btn) {
+      btn.disabled = false;
+      btn.removeAttribute?.('aria-busy');
+      btn.classList?.remove?.('opacity-75', 'cursor-wait');
+    }
+  }
+}
+
+/** Plain-language app version label for parent info panels, e.g. 'v1.0.0-6f8c88f' -> 'Version 1.0.0'. */
 export function getBuildLabel(raw = (typeof window !== 'undefined' ? window.__LITTLE_HEROES_VERSION__ : '')) {
-  const text = String(raw || '');
-  const sha = text.match(/-([0-9a-f]{6,12})$/i);
-  const label = sha ? sha[1] : text.replace(/[^\w.-]/g, '').slice(-10);
-  return label || 'build';
+  const text = String(raw || '').trim();
+  const semver = text.match(/v?(\d+\.\d+(?:\.\d+)?)/i);
+  if (semver) {
+    return `Version ${semver[1]}`;
+  }
+  return 'Current version';
 }
 
 /**
@@ -251,8 +277,12 @@ function renderSyncStatusControls(shellStatus, { pillMinHeightClass = 'min-h-[36
             <button
               type="button"
               id="shell-sync-retry-btn"
-              ${syncRetryInFlight ? 'disabled' : ''}
-              class="flex-1 bg-amber-400 hover:bg-amber-300 text-slate-950 font-headline font-black text-xs py-2 px-3 rounded-xl transition-colors flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60"
+              ${renderAsyncControlAttrs({
+                busy: syncRetryInFlight,
+                focusKey: 'shell-sync-retry-btn',
+                focusFallback: '#header-sync-status-pill, main'
+              })}
+              class="flex-1 bg-amber-400 hover:bg-amber-300 text-slate-950 font-headline font-black text-xs py-2 px-3 rounded-xl transition-colors flex items-center justify-center gap-1.5 cursor-pointer ${ASYNC_CONTROL_BUSY_CLASSES}"
             >
               ${renderIcon('refresh', { className: `text-sm ${syncRetryInFlight ? 'animate-spin' : ''}` })}
               <span>${syncRetryInFlight ? 'Retrying…' : 'Retry Sync'}</span>
@@ -450,12 +480,14 @@ export function renderTopHeader({ viewportWidth } = {}) {
 
         <!-- Parent Gate Lock Button: icon-only gear. Its keyboard focus ring (3px outline) comes from
              the shared .chunky-btn-sm:focus-visible rule in src/styles/index.css. -->
-        <button id="header-lock-btn" type="button" title="Parents" aria-label="Parents"${isParentPortalActive ? ' aria-current="page"' : ''} class="rounded-xl w-11 h-11 min-w-[44px] min-h-[44px] chunky-btn-sm border active:scale-95 flex items-center justify-center transition-all shrink-0 ${
+        <button id="header-lock-btn" type="button" title="Parents" aria-label="Parents"${isParentPortalActive ? ' aria-current="page"' : ''}${parentGateOpening ? ' disabled aria-busy="true"' : ''} class="rounded-xl w-11 h-11 min-w-[44px] min-h-[44px] chunky-btn-sm border active:scale-95 flex items-center justify-center transition-all shrink-0 ${
+          parentGateOpening ? 'opacity-75 cursor-wait ' : ''
+        }${
           isParentPortalActive
             ? 'bg-secondary/20 text-secondary border-secondary ring-2 ring-secondary/80 ring-offset-1 ring-offset-surface'
             : 'bg-surface-container-highest text-secondary hover:text-inverse-surface border-secondary/40 hover:bg-surface-bright'
         }">
-          ${renderIcon('settings', { className: 'text-xl sm:text-2xl', filled: true })}
+          ${renderIcon('settings', { className: `text-xl sm:text-2xl${parentGateOpening ? ' motion-safe:animate-spin' : ''}`, filled: true })}
         </button>
       </div>
     </header>
@@ -485,10 +517,11 @@ function attachSharedHeaderUtilityListeners() {
   const retrySyncBtn = document.getElementById('shell-sync-retry-btn');
   if (retrySyncBtn) {
     retrySyncBtn.addEventListener('click', async () => {
-      if (syncRetryInFlight) return;
+      if (isControlBusy(retrySyncBtn) || syncRetryInFlight) return;
       Sound.click();
       syncRetryInFlight = true;
       syncRetryNotice = '';
+      announceStatus('Retrying cloud sync...', { politeness: 'polite' });
       store.notify(['header', 'sync']);
       try {
         let syncSvc = store.syncService;
@@ -503,13 +536,18 @@ function attachSharedHeaderUtilityListeners() {
         if (!remainingStatus) {
           syncStatusPopoverOpen = false;
           syncRetryNotice = '';
+          shouldRestoreSyncPillFocusOnRender = true;
+          announceStatus('Cloud sync recovered.', { politeness: 'polite' });
         } else if (remainingStatus.kind === 'offline') {
           syncRetryNotice = 'Still offline. Your progress stays safe on this device.';
+          announceStatus(syncRetryNotice, { politeness: 'assertive' });
         } else {
           syncRetryNotice = 'Still waiting for cloud sync. Your progress is saved on this device.';
+          announceStatus(syncRetryNotice, { politeness: 'assertive' });
         }
       } catch {
         syncRetryNotice = 'Still waiting for cloud sync. Your progress is saved on this device.';
+        announceStatus(syncRetryNotice, { politeness: 'assertive' });
       } finally {
         syncRetryInFlight = false;
         store.notify(['header', 'sync']);
@@ -629,10 +667,22 @@ export function attachTopHeaderListeners() {
   const lockBtn = document.getElementById('header-lock-btn');
   if (lockBtn) {
     lockBtn.addEventListener('click', () => {
+      if (parentGateOpening) return;
       Sound.click();
       if (isGuestPreview()) {
         store.openPreviewSignUpPrompt('Parent Portal');
         return;
+      }
+      parentGateOpening = true;
+      lockBtn.disabled = true;
+      lockBtn.setAttribute?.('aria-busy', 'true');
+      lockBtn.classList?.add?.('opacity-75', 'cursor-wait');
+      if (parentGateOpeningTimer !== null) clearTimeout(parentGateOpeningTimer);
+      parentGateOpeningTimer = setTimeout(() => {
+        clearParentGateOpening();
+      }, 350);
+      if (typeof parentGateOpeningTimer?.unref === 'function') {
+        parentGateOpeningTimer.unref();
       }
       // Security Enforcement: Header button ALWAYS locks and requires fresh adult authentication
       store.lockParentSession();

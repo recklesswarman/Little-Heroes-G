@@ -11,7 +11,6 @@ import {
   announceStatus,
   buildLabelInName
 } from '../utils/ariaControls.js';
-import { attachTwoTapConfirm } from '../utils/twoTapConfirm.js';
 import { modalDialogAttrs, registerModalDismissHandler } from '../utils/modalDialogA11y.js';
 import { setFridgeMode } from '../services/fridgeModeService.js';
 import { reportError, ignoreExpectedError } from '../services/telemetryService.js';
@@ -28,6 +27,13 @@ import {
   renderAsyncErrorBanner,
   createRetryableCache
 } from '../utils/parentPortalAsyncHelpers.js';
+import { attachTwoTapConfirm, ARMED_DELETE_PILL_CLASS } from '../utils/twoTapConfirm.js';
+import {
+  renderAsyncControlAttrs,
+  setControlBusy,
+  isControlBusy,
+  ASYNC_CONTROL_BUSY_CLASSES
+} from '../utils/asyncControlA11y.js';
 import {
   registerPasskey,
   removePasskey,
@@ -70,7 +76,6 @@ import {
   renderKidLearningControls,
   renderCommonCoreMasterySection,
   renderDentalRoutinesSection,
-  renderAppDeviceDrawer,
   bindSettingsTab,
   scheduleRexRulesSync,
   describeLastSeen
@@ -190,21 +195,22 @@ const LEGACY_TAB_MAP = {
   settings: { domain: 'safety', subTab: 'security' },
   insights: { domain: 'insights', subTab: 'analytics' },
   analytics: { domain: 'insights', subTab: 'analytics' },
+  progress: { domain: 'insights', subTab: 'analytics' },
+  standards: { domain: 'insights', subTab: 'standards' },
+  ledger: { domain: 'insights', subTab: 'ledger' },
+  activity: { domain: 'insights', subTab: 'ledger' },
   reports: { domain: 'insights', subTab: 'reports' },
+  coaching: { domain: 'insights', subTab: 'reports' },
   studio: { domain: 'rewards', subTab: 'studio' }
 };
 
 let activeAdminDomain = 'inbox'; // inbox, family, rewards, safety, insights
-let activeAdminTab = 'approvals'; // active sub-tab id (approvals, kids, tasks, meals, rewards, pricing, screentime, rex, story, security, analytics, reports, or legacy studio)
+let activeAdminTab = 'approvals'; // active sub-tab id (approvals, kids, tasks, meals, rewards, pricing, screentime, rex, story, security, analytics, standards, ledger, reports, or legacy studio)
 let isCurrencyPolicyOpen = false;
-let isAppDeviceDrawerOpen = false;
 let editingCompanionPhraseId = null;
 let isHouseholdDevicesExpanded = false;
 let newTaskHeroIds = [];
 let activeTaskFilterHeroId = 'all';
-export function setAppDeviceDrawerOpen(open) {
-  isAppDeviceDrawerOpen = Boolean(open);
-}
 export function setActiveAdminTab(tab) {
   const mapped = LEGACY_TAB_MAP[tab];
   if (mapped) {
@@ -244,13 +250,15 @@ function computeNextTaskHeroSelection(currentIds, clickedHeroId, allHeroIds) {
   return allHeroIds.length > 0 && next.length >= allHeroIds.length ? [] : next;
 }
 
-// Every unlock of the Parent Panel opens on the Action Inbox.
+// Every unlock of the Parent Panel opens on the Action Inbox (unless a post-unlock intent overrides it on render).
 if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
   window.addEventListener('parent-panel-unlocked', () => {
     setActiveAdminTab('approvals');
-    isAppDeviceDrawerOpen = false;
     newTaskHeroIds = [];
     activeTaskFilterHeroId = 'all';
+    editingKid = null;
+    editKidPhotoError = '';
+    editKidReturnView = null;
   });
 }
 
@@ -450,6 +458,35 @@ let addParentSuccess = null;
 let lastAuthorizedParent = null;
 let editingKid = null;
 let editKidPhotoError = '';
+let editKidReturnView = null;
+
+function applyPendingParentIntent(state) {
+  const intent = typeof store.consumePendingParentIntent === 'function' ? store.consumePendingParentIntent() : null;
+  if (!intent || intent.targetAction !== 'edit-hero') return;
+  const heroes = Array.isArray(state?.heroes) ? state.heroes : [];
+  const targetHero =
+    (intent.heroId ? heroes.find((h) => h.id === intent.heroId) : null) ||
+    heroes.find((h) => h.id === state?.selectedHero?.id) ||
+    state?.selectedHero ||
+    null;
+  if (!targetHero) return;
+  setActiveAdminTab('kids');
+  editingKid = { ...targetHero };
+  editKidPhotoError = '';
+  editKidReturnView = intent.returnView === 'profile' ? 'profile' : null;
+}
+
+function closeEditKidModal({ returnToOrigin = true } = {}) {
+  const returnView = returnToOrigin ? editKidReturnView : null;
+  editingKid = null;
+  editKidPhotoError = '';
+  editKidReturnView = null;
+  if (returnView) {
+    store.navigate(returnView);
+  } else {
+    store.notify();
+  }
+}
 let syncNowStatus = 'idle'; // 'idle' | 'verifying' | 'verified' | 'error'
 let syncNowError = '';
 let syncNowSuccessMessage = '';
@@ -557,6 +594,10 @@ export function setDevelopmentalReportForTest(report) {
   currentDevelopmentalReport = report || null;
 }
 
+function getTaskRateFeedbackId(taskId) {
+  return `task-rate-feedback-${String(taskId || '').replace(/[^a-zA-Z0-9_-]/g, '_')}`;
+}
+
 async function _refreshEnrolledPasskeys(householdCode, { force = false } = {}) {
   const code = String(householdCode || '').trim().toUpperCase();
   if (!code || walletService.isLegacyLedger()) {
@@ -567,16 +608,29 @@ async function _refreshEnrolledPasskeys(householdCode, { force = false } = {}) {
     passkeyFetchCache.clearAll();
     return;
   }
-  if (!force && (enrolledPasskeysLoading || enrolledPasskeysLoadedForCode === code || !passkeyFetchCache.shouldFetch(code, { force: false }))) return;
+  if (enrolledPasskeysLoading) return;
+  if (!force && (enrolledPasskeysLoadedForCode === code || !passkeyFetchCache.shouldFetch(code, { force: false }))) return;
   enrolledPasskeysLoading = true;
-  enrolledPasskeysError = '';
+  if (!force) {
+    enrolledPasskeysError = '';
+  }
   passkeyFetchCache.begin(code);
+  if (force) {
+    announceStatus('Retrying enrolled passkeys...', { politeness: 'polite' });
+    store.notify();
+  }
   try {
     const items = await listPasskeys({ code });
     enrolledPasskeys = Array.isArray(items) ? items : [];
     enrolledPasskeysLoadedForCode = code;
     enrolledPasskeysError = '';
     passkeyFetchCache.recordSuccess(code, enrolledPasskeys);
+    if (force) {
+      const msg = enrolledPasskeys.length
+        ? `Loaded ${enrolledPasskeys.length} enrolled ${enrolledPasskeys.length === 1 ? 'passkey' : 'passkeys'}.`
+        : 'Enrolled passkeys loaded. No passkeys enrolled yet.';
+      announceStatus(msg, { politeness: 'polite' });
+    }
   } catch (err) {
     if (enrolledPasskeysLoadedForCode === code) {
       enrolledPasskeysLoadedForCode = null;
@@ -584,6 +638,7 @@ async function _refreshEnrolledPasskeys(householdCode, { force = false } = {}) {
     enrolledPasskeysError = err?.message || 'Could not load enrolled passkeys. Check your connection and try again.';
     passkeyFetchCache.recordFailure(code, enrolledPasskeysError);
     reportError(err, { service: 'ParentPortalView', op: 'refreshEnrolledPasskeys' });
+    announceStatus(enrolledPasskeysError, { politeness: 'assertive' });
   } finally {
     passkeyFetchCache.end(code);
     enrolledPasskeysLoading = false;
@@ -608,7 +663,9 @@ let steeringDraft = null;
 let steeringSaveFeedback = '';
 
 export function setSelectedReportKidIdForTest(kidId) {
-  selectedReportKidId = kidId || 'all';
+  const normalized = kidId || 'all';
+  selectedReportKidId = normalized;
+  selectedAnalyticsKidId = normalized;
   currentDevelopmentalReport = null;
   reportRegenerationError = '';
   steeringDraftHeroId = null;
@@ -674,11 +731,131 @@ async function syncHeroCompanionRules(heroId) {
 // Parent & Developmental Analytics State
 let selectedAnalyticsKidId = 'all';
 let selectedAnalyticsTimeframe = '7d';
+let selectedLedgerEntryType = 'all'; // 'all' | 'completions' | 'transactions'
 let analyticsChatMessages = [];
 let isAssistantStreaming = false;
 
 export function setSelectedAnalyticsKidIdForTest(kidId) {
-  selectedAnalyticsKidId = kidId || 'all';
+  const normalized = kidId || 'all';
+  selectedAnalyticsKidId = normalized;
+  selectedReportKidId = normalized;
+}
+
+export function setSelectedLedgerEntryTypeForTest(entryType) {
+  selectedLedgerEntryType = ['all', 'completions', 'transactions'].includes(entryType) ? entryType : 'all';
+}
+
+function renderInsightsFilterBar({ heroes = [], selectedKidId = 'all', timeframe = '7d', showTimeframe = false } = {}) {
+  const kidPillsHtml = `
+    <button type="button" data-analytics-kid="all" aria-pressed="${selectedKidId === 'all' ? 'true' : 'false'}" class="analytics-kid-pill shrink-0 px-3.5 py-2 min-h-[44px] rounded-xl text-xs font-headline font-black transition-all ${
+      selectedKidId === 'all'
+        ? 'bg-secondary text-on-secondary shadow-xs'
+        : 'bg-surface-container-high hover:bg-surface-bright text-on-surface-variant border border-surface-container-highest'
+    }">
+      All Children (${heroes.length})
+    </button>
+    ${heroes.map((h) => `
+      <button type="button" data-analytics-kid="${escapeHtml(h.id)}" aria-pressed="${selectedKidId === h.id ? 'true' : 'false'}" class="analytics-kid-pill shrink-0 px-3.5 py-2 min-h-[44px] rounded-xl text-xs font-headline font-black transition-all flex items-center gap-2 ${
+        selectedKidId === h.id
+          ? 'bg-secondary text-on-secondary shadow-xs'
+          : 'bg-surface-container-high hover:bg-surface-bright text-on-surface-variant border border-surface-container-highest'
+      }">
+        ${renderAccessibleImage({
+          src: h.avatar,
+          fallbackSrc: KID_AVATARS[0].url,
+          decorative: true,
+          className: 'w-4 h-4 rounded-full object-cover border border-white/40'
+        })}
+        <span>${escapeHtml(h.name)}</span>
+      </button>
+    `).join('')}
+  `;
+
+  return `
+    <div id="insights-shared-filter-bar" class="bg-surface-container rounded-3xl p-3.5 sm:p-4 border border-surface-container-highest card-shadow flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+      <div class="flex items-center gap-2 overflow-x-auto pb-0.5 hide-scrollbar w-full sm:w-auto" id="analytics-kid-pill-bar" role="group" aria-label="Filter insights by child">
+        ${kidPillsHtml}
+      </div>
+      ${
+        showTimeframe
+          ? `
+        <div class="flex items-center gap-1.5 bg-surface-container-low p-1 rounded-2xl border border-surface-container-highest self-end sm:self-auto shrink-0" id="analytics-timeframe-bar" role="group" aria-label="Filter insights by timeframe">
+          <button type="button" data-analytics-timeframe="7d" aria-pressed="${timeframe === '7d' ? 'true' : 'false'}" class="analytics-timeframe-btn px-3.5 py-2 min-h-[44px] rounded-xl text-xs font-headline font-black transition-all ${timeframe === '7d' ? 'bg-primary text-on-primary shadow-xs' : 'text-on-surface-variant hover:text-on-surface'}">Last 7 Days</button>
+          <button type="button" data-analytics-timeframe="30d" aria-pressed="${timeframe === '30d' ? 'true' : 'false'}" class="analytics-timeframe-btn px-3.5 py-2 min-h-[44px] rounded-xl text-xs font-headline font-black transition-all ${timeframe === '30d' ? 'bg-primary text-on-primary shadow-xs' : 'text-on-surface-variant hover:text-on-surface'}">Last 30 Days</button>
+        </div>
+      `
+          : ''
+      }
+    </div>
+  `;
+}
+
+function buildUnifiedActivityLedgerRows({ heroes = [], logs = [], completionLogs = [], selectedKidId = 'all', entryType = 'all' } = {}) {
+  const targetHero = selectedKidId === 'all' ? null : heroes.find((h) => h.id === selectedKidId);
+  const rows = [];
+
+  if (entryType === 'all' || entryType === 'completions') {
+    const filteredCompletions = (Array.isArray(completionLogs) ? completionLogs : []).filter(
+      (l) => selectedKidId === 'all' || !l.heroId || l.heroId === selectedKidId
+    );
+    filteredCompletions.forEach((log, idx) => {
+      const isApproved = log.status === 'approved';
+      const isPending = log.status === 'pending';
+      const statusBadge = isApproved
+        ? `<span class="px-2 py-0.5 rounded-md text-[10px] font-black bg-primary/20 text-primary border border-primary/30">✓ +${escapeHtml(log.pointsAwarded)} ⭐ Approved</span>`
+        : isPending
+        ? `<span class="px-2 py-0.5 rounded-md text-[10px] font-black bg-amber-500/20 text-amber-400 border border-amber-500/30">⏳ +${escapeHtml(log.pointsAwarded)} ⭐ Pending</span>`
+        : `<span class="px-2 py-0.5 rounded-md text-[10px] font-black bg-error/20 text-error border border-error/30">✕ Declined</span>`;
+      const timeDisplay = log.timeString && log.dateString
+        ? `${log.dateString} ${log.timeString}`
+        : log.completedAt
+        ? new Date(log.completedAt).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' })
+        : 'Just now';
+      const sortTs = Number.isFinite(Date.parse(log.completedAt)) ? Date.parse(log.completedAt) : 0;
+      rows.push({
+        kind: 'completions',
+        sortTs,
+        order: idx,
+        id: log.id || '',
+        taskId: log.taskId || '',
+        timeDisplay,
+        heroName: log.heroName || 'Hero',
+        title: log.taskTitle || 'Routine completion',
+        subtitle: log.zone || '',
+        valueHtml: `<div class="flex items-center justify-end gap-2 flex-wrap"><span class="text-secondary font-black">+${escapeHtml(log.coinsAwarded)} ${COINS}</span>${statusBadge}</div>`
+      });
+    });
+  }
+
+  if (entryType === 'all' || entryType === 'transactions') {
+    const filteredTransactions = (Array.isArray(logs) ? logs : []).filter((log) => {
+      if (selectedKidId === 'all') return true;
+      return Boolean(targetHero && log.kid && log.kid.includes(targetHero.name));
+    });
+    filteredTransactions.forEach((log, idx) => {
+      const sortTs = Number.isFinite(Date.parse(log.timestamp || log.createdAt)) ? Date.parse(log.timestamp || log.createdAt) : 0;
+      const payoutText = log.payout || log.status || '';
+      rows.push({
+        kind: 'transactions',
+        sortTs,
+        order: 10000 + idx,
+        id: '',
+        taskId: '',
+        timeDisplay: log.time || 'Recent',
+        heroName: log.kid || 'Hero',
+        title: log.action || 'Ledger entry',
+        subtitle: '',
+        valueHtml: `<span class="font-black ${String(log.payout || '').includes('Points ⭐') ? 'text-tertiary' : 'text-secondary'}">${escapeHtml(payoutText)}</span>`
+      });
+    });
+  }
+
+  rows.sort((a, b) => {
+    if (b.sortTs !== a.sortTs) return b.sortTs - a.sortTs;
+    return a.order - b.order;
+  });
+
+  return rows;
 }
 
 const SAFE_HEX_COLOR_RE = /^#[0-9a-fA-F]{3,8}$/;
@@ -689,6 +866,7 @@ function safeHexColor(color, fallback = '#06b6d4') {
 
 export function renderParentPortalView() {
   const state = store.getState();
+  applyPendingParentIntent(state);
   const heroes = state.heroes;
   const pending = state.pendingApprovals;
   const taskForest = state.taskForest;
@@ -721,8 +899,10 @@ export function renderParentPortalView() {
       { id: 'security', label: 'Security & Access', icon: 'lock', count: 0 }
     ],
     insights: [
-      { id: 'analytics', label: 'Analytics & Ledger', icon: 'monitoring', count: 0 },
-      { id: 'reports', label: 'AI Growth Reports', icon: 'psychology', count: 0 }
+      { id: 'analytics', label: 'Progress Overview', icon: 'monitoring', count: 0 },
+      { id: 'standards', label: 'Learning Standards', icon: 'school', count: 0 },
+      { id: 'ledger', label: 'Activity & Ledger', icon: 'receipt_long', count: 0 },
+      { id: 'reports', label: 'AI Coaching & Reports', icon: 'psychology', count: 0 }
     ]
   };
   const currentSubTabs = domainSubTabs[activeAdminDomain] || [];
@@ -732,13 +912,6 @@ export function renderParentPortalView() {
 
   return `
     <div class="max-w-6xl mx-auto px-4 sm:px-6 pt-5 sm:pt-7 pb-16 flex flex-col gap-6 animate-fade-in">
-      <!-- Utility Action Row (App & Device drawer trigger) -->
-      <div class="flex items-center justify-end -mb-2">
-        <button id="admin-app-device-btn" type="button" aria-haspopup="dialog" aria-expanded="${isAppDeviceDrawerOpen ? 'true' : 'false'}" class="bg-surface-container hover:bg-surface-bright text-inverse-surface border border-surface-container-highest font-headline text-xs font-black px-3.5 py-2.5 rounded-full flex items-center gap-1.5 active:scale-95 shadow-xs min-h-[44px] transition-colors">
-          ${renderIcon('settings', { className: 'text-base text-on-surface-variant' })}
-          <span>App &amp; Device</span>
-        </button>
-      </div>
       <!-- Five-Domain Navigation Bar (fits on one row at 1280px desktop without horizontal scrolling) -->
       <nav id="admin-tab-bar" aria-label="Parent Portal Sections" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
         ${domains
@@ -773,7 +946,7 @@ export function renderParentPortalView() {
                   controls: `admin-tabpanel-${sub.id}`,
                   selected: isSubActive,
                   dataAttrs: { 'data-admin-subtab': sub.id },
-                  className: `admin-subtab-btn px-3.5 py-2 rounded-xl font-headline text-xs font-black flex items-center gap-1.5 transition-all min-h-[40px] ${
+                  className: `admin-subtab-btn px-3.5 py-2 rounded-xl font-headline text-xs font-black flex items-center gap-1.5 transition-all min-h-[44px] ${
                     isSubActive
                       ? 'bg-secondary/20 text-secondary border-2 border-secondary/50 shadow-xs'
                       : 'bg-surface-container-high/60 hover:bg-surface-bright text-on-surface-variant border border-surface-container-highest'
@@ -1322,7 +1495,7 @@ export function renderParentPortalView() {
             </div>
 
             <div class="flex items-center gap-2 w-full sm:w-auto">
-              <button id="report-regenerate-btn" type="button" ${isLoadingReport ? 'disabled' : ''} class="flex-1 sm:flex-none bg-primary text-on-primary font-headline text-xs font-black px-4 py-2.5 rounded-xl chunky-btn-sm border border-primary-container shadow-xs flex items-center justify-center gap-1.5 hover:brightness-110 active:scale-95 ${isLoadingReport ? 'opacity-60 cursor-not-allowed' : ''}">
+              <button id="report-regenerate-btn" type="button" ${renderAsyncControlAttrs({ busy: isLoadingReport, focusKey: 'report-regenerate-btn' })} class="flex-1 sm:flex-none bg-primary text-on-primary font-headline text-xs font-black px-4 py-2.5 rounded-xl chunky-btn-sm border border-primary-container shadow-xs flex items-center justify-center gap-1.5 hover:brightness-110 active:scale-95 ${ASYNC_CONTROL_BUSY_CLASSES}">
                 ${renderIcon('refresh', { className: `text-sm ${isLoadingReport ? 'animate-spin' : ''}` })}
                 <span>${isLoadingReport ? 'Analyzing...' : 'Regenerate Analysis'}</span>
               </button>
@@ -1341,7 +1514,9 @@ export function renderParentPortalView() {
                   message: reportRegenerationError,
                   retryButtonId: 'report-regenerate-retry-btn',
                   retryLabel: isLoadingReport ? 'Analyzing...' : 'Retry Analysis',
-                  retryDisabled: isLoadingReport
+                  retryDisabled: isLoadingReport,
+                  retryFocusKey: 'report-regenerate-retry-btn',
+                  retryFocusFallback: '#report-regenerate-btn'
                 })
               : ''
           }
@@ -1744,6 +1919,289 @@ export function renderParentPortalView() {
             `;
           })()}
 
+          <!-- Embedded AI "Chat with Your Data" Assistant Panel -->
+          <div id="parent-data-chat-panel" class="bg-surface-container rounded-3xl p-5 sm:p-6 border-2 border-primary/40 card-shadow flex flex-col gap-4">
+            <div class="flex items-center justify-between border-b border-surface-container-highest pb-3">
+              <div class="flex items-center gap-3">
+                <div class="w-10 h-10 rounded-2xl bg-primary/20 text-primary flex items-center justify-center text-xl shadow-inner">
+                  ${renderIcon('psychology', { className: 'text-2xl', filled: true })}
+                </div>
+                <div>
+                  <h3 class="font-headline text-base font-black text-inverse-surface flex items-center gap-2">
+                    <span>"Chat with Your Data" Assistant</span>
+                    <span class="text-[10px] font-black uppercase px-2 py-0.5 rounded-full bg-primary/20 text-primary border border-primary/30">Household Data</span>
+                  </h3>
+                  <p class="text-xs text-on-surface-variant font-bold">Ask questions grounded in verified routine logs, streaks, and screen time balance for ${
+                    selectedAnalyticsKidId === 'all' ? 'all children' : escapeHtml(heroes.find(h => h.id === selectedAnalyticsKidId)?.name || 'this child')
+                  }</p>
+                </div>
+              </div>
+              <span class="text-xs font-black text-on-surface-variant bg-surface-container-high px-3 py-1 rounded-xl hidden sm:inline-block">
+                ${selectedAnalyticsKidId === 'all' ? 'Scope: Household' : `Scope: ${escapeHtml(heroes.find(h => h.id === selectedAnalyticsKidId)?.name || 'Kid')}`}
+              </span>
+            </div>
+
+            <!-- Quick Suggested Query Chips -->
+            <div class="flex items-center gap-2 overflow-x-auto pb-1 hide-scrollbar" id="analytics-chat-suggestions">
+              <button type="button" class="analytics-query-chip shrink-0 px-3 py-1.5 min-h-[44px] rounded-xl bg-surface-container-high hover:bg-surface-bright text-xs font-bold text-on-surface border border-surface-container-highest transition-all flex items-center gap-1.5 cursor-pointer">
+                <span>🔥 How are routine streaks going?</span>
+              </button>
+              <button type="button" class="analytics-query-chip shrink-0 px-3 py-1.5 min-h-[44px] rounded-xl bg-surface-container-high hover:bg-surface-bright text-xs font-bold text-on-surface border border-surface-container-highest transition-all flex items-center gap-1.5 cursor-pointer">
+                <span>⚖️ Analyze screen time balance vs habits</span>
+              </button>
+              <button type="button" class="analytics-query-chip shrink-0 px-3 py-1.5 min-h-[44px] rounded-xl bg-surface-container-high hover:bg-surface-bright text-xs font-bold text-on-surface border border-surface-container-highest transition-all flex items-center gap-1.5 cursor-pointer">
+                <span>⏳ Are there any pending approvals?</span>
+              </button>
+              <button type="button" class="analytics-query-chip shrink-0 px-3 py-1.5 min-h-[44px] rounded-xl bg-surface-container-high hover:bg-surface-bright text-xs font-bold text-on-surface border border-surface-container-highest transition-all flex items-center gap-1.5 cursor-pointer">
+                <span>👨‍👩‍👧‍👦 Sibling consistency summary</span>
+              </button>
+            </div>
+
+            <!-- Scrollable Chat Messages Container -->
+            <div id="analytics-chat-thread" class="min-h-48 max-h-80 overflow-y-auto p-4 rounded-2xl bg-surface-container-lowest/80 border border-surface-container-highest flex flex-col gap-3">
+              ${analyticsChatMessages.length === 0 ? `
+                <div class="text-center py-6 flex flex-col items-center gap-2 text-on-surface-variant text-xs">
+                  ${renderIcon('forum', { className: 'text-3xl text-primary/60' })}
+                  <p class="font-bold">Ask anything about daily habit logs, streak milestones, or media time balance.</p>
+                  <p class="text-[11px] opacity-80">Click any suggestion chip above or type your question below.</p>
+                </div>
+              ` : analyticsChatMessages.map(msg => `
+                <div class="flex flex-col ${msg.role === 'user' ? 'items-end' : 'items-start'}">
+                  <span class="text-[10px] font-black uppercase text-on-surface-variant mb-1 px-1">${msg.role === 'user' ? 'Parent' : 'AI Data Assistant'}</span>
+                  <div class="p-3.5 rounded-2xl max-w-xl text-xs sm:text-sm font-semibold leading-relaxed ${
+                    msg.role === 'user'
+                      ? 'bg-primary text-on-primary rounded-br-none shadow-xs'
+                      : 'bg-surface-container-high text-inverse-surface border border-surface-container-highest rounded-bl-none shadow-xs'
+                  }">
+                    ${parseHabitDeepLinks(msg.text)}
+                  </div>
+                </div>
+              `).join('')}
+
+              <!-- Active Streaming Container (Direct DOM target, non-destructive) -->
+              <div id="chat-streaming-bubble" class="flex flex-col items-start ${isAssistantStreaming ? '' : 'hidden'}">
+                <span class="text-[10px] font-black uppercase text-primary mb-1 px-1 flex items-center gap-1">
+                  <span class="w-2 h-2 rounded-full bg-primary animate-ping"></span>
+                  <span>AI Data Assistant (Streaming...)</span>
+                </span>
+                <div id="chat-streaming-content" class="p-3.5 rounded-2xl max-w-xl text-xs sm:text-sm font-semibold leading-relaxed bg-surface-container-high text-inverse-surface border border-primary/30 rounded-bl-none shadow-xs">
+                </div>
+              </div>
+            </div>
+
+            <!-- Input Bar -->
+            <form id="analytics-chat-form" class="flex items-center gap-2">
+              <input
+                id="analytics-chat-input"
+                type="text"
+                aria-label="Ask AI Data Assistant"
+                autocomplete="off"
+                placeholder="Ask about routines, screen balance, streaks, or pending chores..."
+                class="flex-1 bg-surface-container-high border border-surface-container-highest focus:border-primary focus:ring-1 focus:ring-primary rounded-2xl px-4 py-3 text-xs sm:text-sm text-on-surface placeholder-muted-accessible font-semibold transition-all"
+              />
+              <button
+                type="submit"
+                id="analytics-chat-send-btn"
+                class="bg-primary hover:brightness-110 text-on-primary font-headline text-xs font-black px-4 sm:px-5 py-3 min-h-[44px] rounded-2xl chunky-btn shadow-md active:scale-95 flex items-center gap-1.5 shrink-0 transition-all cursor-pointer"
+              >
+                ${renderIcon('send', { className: 'text-base' })}
+                <span class="hidden sm:inline">Ask AI</span>
+              </button>
+            </form>
+          </div>
+
+          <!-- AI Pediatric Habit Insights & Coaching Card -->
+          ${
+            isLoadingInsights
+              ? `
+            <div class="bg-surface-container rounded-3xl p-6 border-2 border-primary/40 card-shadow flex flex-col items-center justify-center gap-3 text-center py-10 animate-pulse">
+              <div class="w-10 h-10 rounded-full border-4 border-primary border-t-transparent animate-spin"></div>
+              <span class="font-headline text-sm font-black text-primary">Analyzing family habits and sibling consistency...</span>
+              <span class="text-xs text-on-surface-variant font-medium">Generating positive reinforcement and pediatric advice</span>
+            </div>
+          `
+              : activeParentInsights
+              ? `
+            <div class="bg-linear-to-br from-primary/15 via-surface-container to-secondary/10 rounded-3xl p-6 border-2 border-primary/50 card-shadow flex flex-col gap-4 animate-fade-in">
+              <div class="flex items-center justify-between border-b border-surface-container-highest pb-3">
+                <div class="flex items-center gap-2.5">
+                  <span class="text-2xl">✨</span>
+                  <div>
+                    <h3 class="font-headline text-base font-black text-inverse-surface">AI Pediatric Habit Insights & Coaching</h3>
+                    <p class="text-[11px] text-on-surface-variant font-bold">Personalized habit coaching based on your family's recent progress</p>
+                  </div>
+                </div>
+                <button id="admin-refresh-insights-btn" type="button" class="min-h-[44px] bg-surface-container-high hover:bg-surface-bright text-primary border border-primary/30 font-headline text-xs font-black px-3.5 py-2 rounded-xl chunky-btn-sm active:scale-95 flex items-center gap-1.5 shadow-xs cursor-pointer">
+                  ${renderIcon('refresh', { className: 'text-sm' })}
+                  <span>Refresh Analysis</span>
+                </button>
+              </div>
+
+              ${
+                parentInsightsError
+                  ? `
+                <div id="admin-insights-refresh-error" class="rounded-2xl border border-rose-500/35 bg-rose-500/10 px-4 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3" role="alert">
+                  <div class="flex items-start gap-3">
+                    <div class="w-8 h-8 rounded-full bg-rose-500/15 border border-rose-500/30 flex items-center justify-center text-rose-300 shrink-0 mt-0.5">
+                      ${renderIcon('warning', { className: 'text-base' })}
+                    </div>
+                    <div>
+                      <h4 class="text-xs sm:text-sm font-black text-rose-200">Could not refresh AI insights</h4>
+                      <p class="text-xs text-on-surface-variant font-semibold mt-0.5">${escapeHtml(parentInsightsError)}</p>
+                    </div>
+                  </div>
+                  <button id="admin-retry-insights-refresh-btn" type="button" class="min-h-[44px] px-4 py-2 rounded-full bg-primary hover:brightness-110 text-on-primary font-headline text-xs font-black transition-all active:scale-95 shrink-0 self-start sm:self-center cursor-pointer">
+                    Retry Analysis
+                  </button>
+                </div>
+              `
+                  : ''
+              }
+
+              <!-- Executive Summary -->
+              <div class="bg-surface-container-lowest/80 p-4 rounded-2xl border border-surface-container-highest">
+                <span class="text-[10px] font-black uppercase text-secondary tracking-wider block mb-1">Family Momentum Summary</span>
+                <p class="text-xs sm:text-sm font-bold text-inverse-surface leading-relaxed">${escapeHtml(activeParentInsights.executiveSummary || 'Your little heroes are making steady progress!')}</p>
+              </div>
+
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <!-- Praise Highlights -->
+                <div class="bg-surface-container-lowest/80 p-4 rounded-2xl border border-emerald-500/30 flex flex-col gap-2">
+                  <span class="text-[10px] font-black uppercase text-emerald-400 tracking-wider flex items-center gap-1">
+                    ${renderIcon('emoji_events', { className: 'text-xs' })}
+                    <span>Praise & Celebrate</span>
+                  </span>
+                  <ul class="flex flex-col gap-1.5 text-xs font-semibold text-inverse-surface">
+                    ${(activeParentInsights.praiseHighlights || ['Consistent daily habit completion']).map(p => `<li class="flex items-start gap-1.5"><span class="text-emerald-400">✓</span><span>${escapeHtml(p)}</span></li>`).join('')}
+                  </ul>
+                </div>
+
+                <!-- Parent Coaching Tips -->
+                <div class="bg-surface-container-lowest/80 p-4 rounded-2xl border border-sky-500/30 flex flex-col gap-2">
+                  <span class="text-[10px] font-black uppercase text-sky-400 tracking-wider flex items-center gap-1">
+                    ${renderIcon('lightbulb', { className: 'text-xs' })}
+                    <span>Pediatric Advice</span>
+                  </span>
+                  <ul class="flex flex-col gap-1.5 text-xs font-semibold text-inverse-surface">
+                    ${(activeParentInsights.parentTips || ['Praise small daily efforts']).map(t => `<li class="flex items-start gap-1.5"><span class="text-sky-400">💡</span><span>${escapeHtml(t)}</span></li>`).join('')}
+                  </ul>
+                </div>
+              </div>
+
+              <!-- Habit Focus Areas (Actionable Steering) -->
+              ${Array.isArray(activeParentInsights.habitFocusAreas) && activeParentInsights.habitFocusAreas.length > 0 ? (() => {
+                const targetInsightsHero = selectedAnalyticsKidId === 'all'
+                  ? (state.selectedHero || heroes[0])
+                  : (heroes.find((h) => h.id === selectedAnalyticsKidId) || state.selectedHero || heroes[0]);
+                const activeHeroFocus = resolveEffectiveFocusHabits(targetInsightsHero, settings);
+                return `
+                  <div class="bg-surface-container-lowest/80 p-4 rounded-2xl border border-primary/30 flex flex-col gap-2.5">
+                    <div class="flex items-center justify-between gap-2">
+                      <span class="text-[10px] font-black uppercase text-primary tracking-wider flex items-center gap-1">
+                        ${renderIcon('target', { className: 'text-xs' })}
+                        <span>Recommended Focus Habits</span>
+                      </span>
+                      ${targetInsightsHero ? `<span class="text-[10px] font-bold text-on-surface-variant">Applies to ${escapeHtml(targetInsightsHero.name)}</span>` : ''}
+                    </div>
+                    <div class="flex flex-wrap gap-2">
+                      ${activeParentInsights.habitFocusAreas.map((area) => {
+                        const slug = mapSuggestedHabitToSlug(String(area));
+                        const isApplied = Boolean(slug && targetInsightsHero?.focusHabits?.includes(slug));
+                        const fallbackApplied = Boolean(slug && !targetInsightsHero?.focusHabits?.length && activeHeroFocus.includes(slug));
+                        return `
+                          <button
+                            type="button"
+                            class="insights-apply-habit-btn px-3 py-1.5 min-h-[44px] rounded-full text-xs font-bold border transition-all flex items-center gap-1.5 ${
+                              isApplied
+                                ? 'bg-primary/20 border-primary text-primary'
+                                : 'bg-surface-container border-tertiary/40 text-tertiary hover:bg-tertiary/10'
+                            }"
+                            data-habit-slug="${escapeHtml(slug || '')}"
+                            data-hero-id="${escapeHtml(targetInsightsHero?.id || '')}"
+                            ${!slug || !targetInsightsHero ? 'disabled' : ''}
+                          >
+                            <span>${escapeHtml(String(area))}</span>
+                            <span>${isApplied ? '✓ Applied' : (fallbackApplied ? '+ Pin to Child' : '+ Apply')}</span>
+                          </button>
+                        `;
+                      }).join('')}
+                    </div>
+                  </div>
+                `;
+              })() : ''}
+
+              <!-- Recommended Bonding Reward -->
+              ${activeParentInsights.recommendedReward ? (() => {
+                const insightsRewardAdded = isRewardInHeroShop(activeParentInsights.recommendedReward, realLifeRewards);
+                return `
+                  <div class="bg-amber-500/10 border border-amber-500/30 p-3.5 rounded-2xl flex flex-wrap items-center justify-between gap-3">
+                    <div class="flex items-center gap-3 min-w-0">
+                      <span class="text-2xl">🎁</span>
+                      <div class="flex flex-col min-w-0">
+                        <span class="text-[10px] font-black uppercase text-amber-400">Suggested Real-World Bonding Reward</span>
+                        <span class="text-xs font-bold text-inverse-surface">${escapeHtml(activeParentInsights.recommendedReward)}</span>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      class="insights-add-reward-btn px-3.5 py-2 min-h-[44px] rounded-xl font-headline text-xs font-black flex items-center gap-1.5 transition-all ${
+                        insightsRewardAdded
+                          ? 'bg-primary/20 text-primary border border-primary/40 cursor-default'
+                          : 'bg-secondary text-on-secondary hover:brightness-110 active:scale-95'
+                      }"
+                      data-reward-title="${escapeHtml(activeParentInsights.recommendedReward)}"
+                      ${insightsRewardAdded ? 'disabled' : ''}
+                    >
+                      ${renderIcon(insightsRewardAdded ? 'check_circle' : 'add_shopping_cart', { className: 'text-sm' })}
+                      <span>${insightsRewardAdded ? 'Added to Hero Shop' : 'Add to Hero Shop'}</span>
+                    </button>
+                  </div>
+                `;
+              })() : ''}
+            </div>
+          `
+              : parentInsightsError
+              ? `
+            <div id="admin-insights-error-card" class="bg-surface-container rounded-3xl p-5 sm:p-6 border-2 border-surface-container-highest card-shadow flex flex-col gap-4 animate-fade-in">
+              <div class="flex items-center gap-2.5">
+                ${renderIcon('lightbulb', { className: 'text-secondary text-xl' })}
+                <h3 class="font-headline text-base font-black text-inverse-surface">AI Pediatric Habit Insights</h3>
+              </div>
+              <div id="admin-insights-error-panel" class="rounded-2xl border border-rose-500/35 bg-rose-500/5 px-5 py-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4" role="alert">
+                <div class="flex items-start gap-3.5">
+                  <div class="w-9 h-9 rounded-full bg-rose-500/15 border border-rose-500/30 flex items-center justify-center text-rose-300 shrink-0 mt-0.5">
+                    ${renderIcon('warning', { className: 'text-lg' })}
+                  </div>
+                  <div>
+                    <h4 class="text-sm font-black text-rose-200">AI insights are temporarily unavailable</h4>
+                    <p class="text-xs text-on-surface-variant font-semibold mt-1">${escapeHtml(parentInsightsError)}</p>
+                  </div>
+                </div>
+                <button id="admin-retry-insights-btn" type="button" class="min-h-[44px] px-4 py-2.5 rounded-full bg-primary hover:brightness-110 text-on-primary font-headline text-xs font-black transition-all active:scale-95 shrink-0 self-start sm:self-center cursor-pointer">
+                  Retry Analysis
+                </button>
+              </div>
+            </div>
+          `
+              : `
+            <div class="bg-linear-to-r from-primary/10 via-surface-container to-secondary/10 rounded-3xl p-6 border-2 border-primary/30 card-shadow flex flex-col sm:flex-row items-center justify-between gap-4">
+              <div class="flex items-center gap-3.5">
+                <div class="w-12 h-12 rounded-2xl bg-primary/20 text-primary flex items-center justify-center text-2xl shadow-inner">
+                  ${renderIcon('psychology', { className: 'text-3xl' })}
+                </div>
+                <div>
+                  <h3 class="font-headline text-base font-black text-inverse-surface">AI Pediatric Habit Insights</h3>
+                  <p class="text-xs text-on-surface-variant font-bold">Generate real-time family momentum analysis, positive reinforcement coaching, and bonding ideas.</p>
+                </div>
+              </div>
+              <button id="admin-generate-insights-btn" type="button" class="w-full sm:w-auto min-h-[44px] bg-primary text-on-primary font-headline text-xs font-black px-5 py-3 rounded-2xl chunky-btn shadow-md hover:brightness-110 active:scale-95 flex items-center justify-center gap-2 whitespace-nowrap">
+                ${renderIcon('auto_awesome', { className: 'text-base' })}
+                <span>Generate AI Insights</span>
+              </button>
+            </div>
+          `
+          }
+
         </section>
       `
           : ''
@@ -1909,7 +2367,7 @@ export function renderParentPortalView() {
                     ${renderIcon('add_home', { className: 'text-sm' })}
                     Create New Household
                   </button>
-                  <button id="admin-sync-now-btn" type="button" ${syncNowStatus === 'verifying' ? 'disabled' : ''} class="${syncNowStatus === 'error' ? 'bg-error/20 hover:bg-error/30 text-error border border-error/40' : 'bg-primary/20 hover:bg-primary/30 text-primary border border-primary/40'} font-headline text-xs font-black px-3.5 py-2.5 rounded-xl flex items-center gap-1.5 active:scale-95 transition-all shadow-xs" title="Perform a real-time data pull to verify device data is synced across all family devices">
+                  <button id="admin-sync-now-btn" type="button" ${renderAsyncControlAttrs({ busy: syncNowStatus === 'verifying', focusKey: 'admin-sync-now-btn' })} class="${syncNowStatus === 'error' ? 'bg-error/20 hover:bg-error/30 text-error border border-error/40' : 'bg-primary/20 hover:bg-primary/30 text-primary border border-primary/40'} font-headline text-xs font-black px-3.5 py-2.5 rounded-xl flex items-center gap-1.5 active:scale-95 transition-all shadow-xs ${ASYNC_CONTROL_BUSY_CLASSES}" title="Perform a real-time data pull to verify device data is synced across all family devices">
                     ${syncNowStatus === 'verifying'
                       ? `${renderIcon('sync', { className: 'text-sm animate-spin' })}<span>Verifying...</span>`
                       : syncNowStatus === 'verified'
@@ -1918,10 +2376,12 @@ export function renderParentPortalView() {
                           ? `${renderIcon('error', { className: 'text-sm text-error' })}<span>Sync Error</span>`
                           : `${renderIcon('sync', { className: 'text-sm' })}<span>Sync Now</span>`}
                   </button>
-                  <button id="admin-remove-test-data-btn" type="button" class="bg-surface-container-high hover:bg-error/20 hover:text-error text-on-surface-variant font-headline text-xs font-black px-3.5 py-2.5 rounded-xl border border-surface-container-highest flex items-center gap-1.5 active:scale-95 transition-colors" title="Remove all default test kids and start with fresh family">
-                    ${renderIcon('mop', { className: 'text-sm' })}
-                    <span>Remove Test Kids</span>
-                  </button>
+                  <div class="inline-flex flex-wrap items-center gap-1.5">
+                    <button id="admin-remove-test-data-btn" type="button" class="bg-surface-container-high hover:bg-error/20 hover:text-error text-on-surface-variant font-headline text-xs font-black px-3.5 py-2.5 min-h-[44px] rounded-xl border border-surface-container-highest flex items-center gap-1.5 active:scale-95 transition-colors" title="Remove all default test kids and start with fresh family">
+                      ${renderIcon('mop', { className: 'text-sm' })}
+                      <span>Remove Test Kids</span>
+                    </button>
+                  </div>
                   <div class="inline-flex items-center gap-1.5">
                     <button id="admin-signout-household-btn" type="button" class="bg-error/20 hover:bg-error/30 text-error border border-error/40 font-headline text-xs font-black px-3.5 py-2.5 rounded-xl flex items-center gap-1.5 active:scale-95 transition-all shadow-xs" title="Disconnect device from household and return to Google sign-in">
                       ${renderIcon('logout', { className: 'text-sm' })}
@@ -1939,10 +2399,12 @@ export function renderParentPortalView() {
                       message: syncNowError,
                       retryButtonId: 'admin-sync-now-retry-btn',
                       retryLabel: syncNowStatus === 'verifying' ? 'Verifying...' : 'Retry Sync',
-                      retryDisabled: syncNowStatus === 'verifying'
+                      retryDisabled: syncNowStatus === 'verifying',
+                      retryFocusKey: 'admin-sync-now-retry-btn',
+                      retryFocusFallback: '#admin-sync-now-btn'
                     })
                   : syncNowStatus === 'verified' && syncNowSuccessMessage
-                    ? `<div id="admin-sync-now-status" class="rounded-2xl border border-emerald-500/35 bg-emerald-500/10 px-4 py-3 text-xs font-bold text-emerald-200 flex items-center gap-2.5" role="status">
+                    ? `<div id="admin-sync-now-status" class="rounded-2xl border border-emerald-500/35 bg-emerald-500/10 px-4 py-3 text-xs font-bold text-emerald-200 flex items-center gap-2.5">
                         ${renderIcon('check_circle', { className: 'text-base text-emerald-300 shrink-0' })}
                         <span>${escapeHtml(syncNowSuccessMessage)}</span>
                       </div>`
@@ -2173,7 +2635,7 @@ export function renderParentPortalView() {
                 label: 'Task / Routine Title',
                 labelClass: 'text-[10px] uppercase font-black text-on-surface-variant',
                 wrapperClass: 'sm:col-span-2',
-                controlHtml: `<input id="new-task-title" type="text" placeholder="e.g. Put Away Laundry & Clothes" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-3 text-xs font-bold text-inverse-surface focus:border-primary" />`
+                controlHtml: `<input id="new-task-title" type="text" placeholder="e.g. Put Away Laundry & Clothes" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-3 text-xs font-bold text-inverse-surface focus:border-primary aria-[invalid=true]:border-error focus:aria-[invalid=true]:border-error" /><p id="new-task-title-error" class="hidden mt-1.5 text-xs font-bold text-error" role="status" aria-live="polite"></p>`
               })}
 
               ${renderFormField({
@@ -2324,8 +2786,8 @@ export function renderParentPortalView() {
 
                   return `
                   <div class="admin-task-card bg-surface-container rounded-2xl p-4 border border-surface-container-highest flex flex-col justify-between gap-3 card-shadow" data-task-card-id="${escapeHtml(t.id)}">
-                    <div class="flex items-start justify-between gap-3">
-                      <div class="flex items-start gap-3.5 min-w-0">
+                    <div class="flex flex-wrap items-start justify-between gap-3">
+                      <div class="flex items-start gap-3.5 min-w-[180px] flex-1">
                         <div class="flex items-center justify-center w-12 h-12 rounded-xl bg-slate-800 text-emerald-400 border border-slate-700/50 shadow-inner shrink-0">
                           ${renderIcon(t.icon || 'star', { className: 'text-2xl select-none', filled: true })}
                         </div>
@@ -2336,7 +2798,9 @@ export function renderParentPortalView() {
                         </div>
                       </div>
 
-                      ${renderIconButton({ icon: 'delete', label: `Delete task: ${t.title || t.id}`, className: 'admin-delete-task-btn text-on-surface-variant hover:text-error p-2 rounded-xl border border-transparent hover:border-error/30 transition-colors shrink-0', attrs: { 'data-delete-task-id': t.id, 'data-delete-task-zone': t.zone || 'Task Forest' }, iconClass: 'text-lg' })}
+                      <div class="flex flex-wrap items-center justify-end gap-1.5 shrink-0 max-w-full">
+                        ${renderIconButton({ icon: 'delete', label: `Delete task: ${t.title || t.id}`, className: 'admin-delete-task-btn text-on-surface-variant hover:text-error p-2 rounded-xl border border-transparent hover:border-error/30 transition-colors shrink-0', attrs: { 'data-delete-task-id': t.id, 'data-delete-task-zone': t.zone || 'Task Forest' }, iconClass: 'text-lg' })}
+                      </div>
                     </div>
 
                     <div class="pt-3 border-t border-surface-container-highest/60 flex flex-wrap items-center justify-between gap-2.5">
@@ -2361,25 +2825,43 @@ export function renderParentPortalView() {
                           </div>`}
 
                       <div class="flex flex-col items-end gap-1">
+                        ${(() => {
+                          const rateFeedbackId = getTaskRateFeedbackId(t.id);
+                          const isRateSaving = rewardRateSaving.has(t.id);
+                          const hasRateError = rewardRateErrors.has(t.id);
+                          const invalidAttrs = hasRateError ? ` aria-invalid="true" aria-describedby="${escapeHtml(rateFeedbackId)}"` : '';
+                          const invalidBorderClass = hasRateError ? ' border-error' : '';
+                          const tokensAsyncAttrs = renderAsyncControlAttrs({
+                            busy: isRateSaving,
+                            isInput: true,
+                            focusKey: `task-rate-${t.id}-coins`
+                          });
+                          const pointsAsyncAttrs = renderAsyncControlAttrs({
+                            busy: isRateSaving,
+                            isInput: true,
+                            focusKey: `task-rate-${t.id}-points`
+                          });
+                          return `
                         <div class="flex items-center gap-2 text-[11px] font-black flex-wrap">
                           <label class="flex items-center gap-1 bg-surface-container-high px-2 py-1 rounded-lg border border-surface-container-highest" title="Habit Coin Reward (Auto-awarded)">
                             <span class="text-secondary text-xs" aria-hidden="true">🪙</span>
                             <span class="text-[10px] text-on-surface-variant font-bold"><span class="sr-only">${escapeHtml(t.title)} </span>${COINS}:</span>
-                            <input type="number" min="0" max="500" value="${escapeHtml(t.id === 'toothbrush_adventure_battle' && state.parentSettings?.toothbrushBattleTokens !== undefined ? state.parentSettings.toothbrushBattleTokens : (t.coins || 0))}" data-task-id="${escapeHtml(t.id)}" data-task-zone="${escapeHtml(t.zone || 'Task Forest')}" ${rewardRateSaving.has(t.id) ? 'disabled aria-busy="true"' : ''} class="task-tokens-input w-12 bg-transparent text-secondary font-black text-[11px] text-center border-b border-secondary/40 focus:border-secondary disabled:opacity-60" />
+                            <input type="number" min="0" max="500" value="${escapeHtml(t.id === 'toothbrush_adventure_battle' && state.parentSettings?.toothbrushBattleTokens !== undefined ? state.parentSettings.toothbrushBattleTokens : (t.coins || 0))}" data-task-id="${escapeHtml(t.id)}" data-task-zone="${escapeHtml(t.zone || 'Task Forest')}" ${tokensAsyncAttrs}${invalidAttrs} class="task-tokens-input w-12 bg-transparent text-secondary font-black text-[11px] text-center border-b border-secondary/40 focus:border-secondary ${ASYNC_CONTROL_BUSY_CLASSES}${invalidBorderClass}" />
                           </label>
                           <label class="flex items-center gap-1 bg-surface-container-high px-2 py-1 rounded-lg border border-surface-container-highest" title="Points (Requires Parent Approval)">
                             <span class="text-tertiary text-xs" aria-hidden="true">⭐</span>
                             <span class="text-[10px] text-on-surface-variant font-bold"><span class="sr-only">${escapeHtml(t.title)} </span>Points:</span>
-                            <input type="number" min="0" max="500" value="${escapeHtml(t.id === 'toothbrush_adventure_battle' && state.parentSettings?.toothbrushBattlePoints !== undefined ? state.parentSettings.toothbrushBattlePoints : (t.points || 0))}" data-task-id="${escapeHtml(t.id)}" data-task-zone="${escapeHtml(t.zone || 'Task Forest')}" ${rewardRateSaving.has(t.id) ? 'disabled aria-busy="true"' : ''} class="task-points-input w-12 bg-transparent text-tertiary font-black text-[11px] text-center border-b border-tertiary/40 focus:border-tertiary disabled:opacity-60" />
+                            <input type="number" min="0" max="500" value="${escapeHtml(t.id === 'toothbrush_adventure_battle' && state.parentSettings?.toothbrushBattlePoints !== undefined ? state.parentSettings.toothbrushBattlePoints : (t.points || 0))}" data-task-id="${escapeHtml(t.id)}" data-task-zone="${escapeHtml(t.zone || 'Task Forest')}" ${pointsAsyncAttrs}${invalidAttrs} class="task-points-input w-12 bg-transparent text-tertiary font-black text-[11px] text-center border-b border-tertiary/40 focus:border-tertiary ${ASYNC_CONTROL_BUSY_CLASSES}${invalidBorderClass}" />
                           </label>
                         </div>
                         ${
-                          rewardRateSaving.has(t.id)
-                            ? `<p class="task-rate-feedback text-[11px] font-bold text-on-surface-variant" data-task-rate-feedback="${escapeHtml(t.id)}">Saving reward rate…</p>`
-                            : rewardRateErrors.has(t.id)
-                              ? `<p class="task-rate-feedback text-[11px] font-bold text-rose-300" role="alert" data-task-rate-feedback="${escapeHtml(t.id)}">${escapeHtml(rewardRateErrors.get(t.id))}</p>`
-                              : `<p class="task-rate-feedback hidden text-[11px] font-bold" data-task-rate-feedback="${escapeHtml(t.id)}"></p>`
-                        }
+                          isRateSaving
+                            ? `<p id="${escapeHtml(rateFeedbackId)}" class="task-rate-feedback text-[11px] font-bold text-on-surface-variant" data-task-rate-feedback="${escapeHtml(t.id)}">Saving reward rate…</p>`
+                            : hasRateError
+                              ? `<p id="${escapeHtml(rateFeedbackId)}" class="task-rate-feedback text-[11px] font-bold text-rose-300" data-task-rate-feedback="${escapeHtml(t.id)}">${escapeHtml(rewardRateErrors.get(t.id))}</p>`
+                              : `<p id="${escapeHtml(rateFeedbackId)}" class="task-rate-feedback hidden text-[11px] font-bold" data-task-rate-feedback="${escapeHtml(t.id)}"></p>`
+                        }`;
+                        })()}
                       </div>
                     </div>
                   </div>
@@ -2441,7 +2923,7 @@ export function renderParentPortalView() {
                 id: 'new-reward-title',
                 label: 'Reward Title',
                 labelClass: 'text-[10px] uppercase font-black text-on-surface-variant',
-                controlHtml: `<input id="new-reward-title" type="text" placeholder="e.g. 1 Hour Trampoline Park" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-3 text-xs font-bold text-inverse-surface focus:border-tertiary" />`
+                controlHtml: `<input id="new-reward-title" type="text" placeholder="e.g. 1 Hour Trampoline Park" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-3 text-xs font-bold text-inverse-surface focus:border-tertiary aria-[invalid=true]:border-error focus:aria-[invalid=true]:border-error" /><p id="new-reward-title-error" class="hidden mt-1.5 text-xs font-bold text-error" role="status" aria-live="polite"></p>`
               })}
 
               ${renderFormField({
@@ -2487,7 +2969,7 @@ export function renderParentPortalView() {
               })}
             </div>
 
-            <button id="admin-create-reward-btn" class="bg-tertiary text-on-tertiary font-headline text-xs font-black py-3.5 rounded-xl chunky-btn border-tertiary-container self-end px-8 mt-2 active:scale-95 hover:brightness-110">
+            <button id="admin-create-reward-btn" type="button" class="bg-tertiary text-on-tertiary font-headline text-xs font-black py-3.5 min-h-[44px] rounded-xl chunky-btn border-tertiary-container self-end px-8 mt-2 active:scale-95 hover:brightness-110">
               + Publish to Hero Shop
             </button>
           </div>
@@ -2500,19 +2982,21 @@ export function renderParentPortalView() {
               ${realLifeRewards
                 .map((r) => {
                   return `
-                  <div class="bg-surface-container rounded-2xl p-4 border border-surface-container-highest flex items-center justify-between card-shadow">
-                    <div class="flex items-center gap-3.5">
-                      <div class="w-12 h-12 rounded-xl bg-surface-container-high text-tertiary flex items-center justify-center text-2xl overflow-hidden p-1 border border-surface-container-highest">
+                  <div class="bg-surface-container rounded-2xl p-4 border border-surface-container-highest flex flex-wrap items-center justify-between gap-3 card-shadow">
+                    <div class="flex items-center gap-3.5 min-w-[180px] flex-1">
+                      <div class="w-12 h-12 rounded-xl bg-surface-container-high text-tertiary flex items-center justify-center text-2xl overflow-hidden p-1 border border-surface-container-highest shrink-0">
                         ${r.image ? renderAccessibleImage({ src: r.image, decorative: true, className: 'w-full h-full object-contain' }) : renderIcon(r.icon)}
                       </div>
-                      <div class="flex flex-col">
+                      <div class="flex flex-col min-w-0">
                         <span class="text-xs font-black text-inverse-surface">${escapeHtml(r.title)}</span>
                         <span class="text-[10px] text-on-surface-variant font-bold">${escapeHtml(r.desc)}</span>
                         <span class="text-xs font-black text-tertiary mt-0.5">${escapeHtml(r.costPoints)} Gold Points ⭐</span>
                       </div>
                     </div>
 
-                    ${renderIconButton({ icon: 'delete', label: `Delete reward: ${r.title || r.id}`, className: 'admin-delete-reward-btn text-on-surface-variant hover:text-error p-2 rounded-xl border border-transparent hover:border-error/30 transition-colors', attrs: { 'data-delete-reward-id': r.id }, iconClass: 'text-lg' })}
+                    <div class="flex flex-wrap items-center justify-end gap-1.5 shrink-0 max-w-full">
+                      ${renderIconButton({ icon: 'delete', label: `Delete reward: ${r.title || r.id}`, className: 'admin-delete-reward-btn text-on-surface-variant hover:text-error p-2 rounded-xl border border-transparent hover:border-error/30 transition-colors shrink-0', attrs: { 'data-delete-reward-id': r.id }, iconClass: 'text-lg' })}
+                    </div>
                   </div>
                 `;
                 })
@@ -2686,455 +3170,184 @@ export function renderParentPortalView() {
       <!-- Legacy test-compat studio view (loaded lazily only if explicitly requested via setActiveAdminTab) -->
       ${activeAdminTab === 'studio' ? renderLegacyStudioCompat() : ''}
 
-      <!-- TAB 6: Analytics & Ledger -->
+      <!-- TAB 6a: Progress Overview (Default Insights View) -->
       ${
         activeAdminTab === 'analytics'
           ? `
-        <section class="flex flex-col gap-6 animate-fade-in">
-          <div class="flex items-center justify-between">
-            <h2 class="font-headline text-lg font-black text-inverse-surface flex items-center gap-2">
-              ${renderIcon('monitoring', { className: 'text-secondary' })}
-              Parent & Developmental Analytics Dashboard
-            </h2>
-          </div>
+        <section id="insights-progress-overview-section" class="flex flex-col gap-6 animate-fade-in">
+          <!-- Shared Child & Timeframe Filter Bar -->
+          ${renderInsightsFilterBar({ heroes, selectedKidId: selectedAnalyticsKidId, timeframe: selectedAnalyticsTimeframe, showTimeframe: true })}
 
           <!-- Multi-Kid Performance Summary Cards -->
-          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
             ${heroes
               .filter((h) => selectedAnalyticsKidId === 'all' || h.id === selectedAnalyticsKidId)
               .map((h) => {
                 return `
-                <div class="bg-surface-container rounded-3xl p-4 border-2 border-surface-container-highest card-shadow flex flex-col items-center text-center gap-2">
-                  <img class="w-14 h-14 rounded-full border-2 border-primary object-cover" src="${escapeHtml(safeImageUrl(h.avatar, KID_AVATARS[0].url))}" alt="${escapeHtml(h.name)}" />
-                  <span class="font-headline text-base font-black text-inverse-surface">${escapeHtml(h.name)}</span>
-                  <span class="text-[10px] font-black text-secondary bg-surface-container-high px-2 py-0.5 rounded-full">${escapeHtml(h.role)}</span>
-                  
-                  <div class="w-full grid grid-cols-3 gap-1 mt-2 pt-2 border-t border-surface-container-highest text-xs font-black">
-                    <div class="flex flex-col">
-                      <span class="text-[9px] text-on-surface-variant uppercase">Points ⭐</span>
-                      <span class="text-tertiary">${escapeHtml(h.points)}</span>
-                    </div>
-                    <div class="flex flex-col">
-                      <span class="text-[9px] text-on-surface-variant uppercase">${COINS} 🪙</span>
-                      <span class="text-secondary">${escapeHtml(h.coins)}</span>
-                    </div>
-                    <div class="flex flex-col">
-                      <span class="text-[9px] text-on-surface-variant uppercase">Streak 🔥</span>
-                      <span class="text-amber-400">${escapeHtml(h.streak || 1)}d</span>
+                <article class="bg-surface-container rounded-3xl p-5 border-2 border-surface-container-highest card-shadow flex items-center justify-between gap-4 hover:border-primary/50 transition-colors">
+                  <div class="flex items-center gap-3.5 min-w-0">
+                    <img class="w-14 h-14 rounded-full border-2 border-primary/70 object-cover shrink-0" src="${escapeHtml(safeImageUrl(h.avatar, KID_AVATARS[0].url))}" alt="${escapeHtml(h.name)}" />
+                    <div class="flex flex-col min-w-0">
+                      <div class="flex items-center gap-2 flex-wrap">
+                        <h3 class="font-headline text-base font-black text-inverse-surface truncate">${escapeHtml(h.name)}</h3>
+                        <span class="text-[10px] font-black text-secondary bg-secondary/15 border border-secondary/30 px-2.5 py-0.5 rounded-full shrink-0">${escapeHtml(h.role)}</span>
+                      </div>
+                      <span class="text-xs text-on-surface-variant font-bold truncate">${h.age ? `Age ${escapeHtml(h.age)} • ` : ''}Active Hero Progress</span>
                     </div>
                   </div>
-                </div>
+
+                  <div class="flex items-center gap-4 shrink-0 tabular-nums">
+                    <div class="flex flex-col items-end">
+                      <span class="text-[10px] font-bold text-on-surface-variant uppercase">Points</span>
+                      <span class="font-headline text-base font-black text-tertiary">${escapeHtml(h.points)}</span>
+                    </div>
+                    <div class="w-px h-8 bg-surface-container-highest"></div>
+                    <div class="flex flex-col items-end">
+                      <span class="text-[10px] font-bold text-on-surface-variant uppercase">${COINS}</span>
+                      <span class="font-headline text-base font-black text-secondary">${escapeHtml(h.coins)}</span>
+                    </div>
+                    <div class="w-px h-8 bg-surface-container-highest"></div>
+                    <div class="flex flex-col items-end">
+                      <span class="text-[10px] font-bold text-on-surface-variant uppercase">Streak</span>
+                      <span class="font-headline text-base font-black text-primary">${escapeHtml(h.streak || 1)}d</span>
+                    </div>
+                  </div>
+                </article>
               `;
               })
               .join('')}
           </div>
 
-          <!-- Apache ECharts Data Visualizations -->
-          ${renderAnalyticsChartsSection(selectedAnalyticsKidId, selectedAnalyticsTimeframe)}
+          <!-- Apache ECharts Data Visualizations (Side-by-Side on Desktop) -->
+          ${renderAnalyticsChartsSection(selectedAnalyticsKidId, selectedAnalyticsTimeframe, { showFilterBar: false })}
 
-          <!-- 35-Standard Common Core Academic Mastery Breakdown -->
+          <!-- Compact Footer Links to Activity & Ledger and AI Coaching & Reports -->
+          <div id="insights-progress-footer" class="bg-surface-container rounded-2xl px-5 py-3 border border-surface-container-highest flex flex-wrap items-center justify-between gap-3">
+            <span class="text-xs font-bold text-on-surface-variant">Showing ${selectedAnalyticsTimeframe === '30d' ? 'Last 30 Days' : 'Last 7 Days'} • ${selectedAnalyticsKidId === 'all' ? 'All Children' : escapeHtml(heroes.find((h) => h.id === selectedAnalyticsKidId)?.name || 'Selected Child')}</span>
+            <div class="flex flex-wrap items-center gap-3">
+              <button type="button" data-insights-jump="ledger" class="insights-jump-btn min-h-[44px] px-3 py-2 rounded-xl text-xs font-headline font-black text-secondary hover:bg-surface-container-high flex items-center gap-1.5 transition-colors cursor-pointer">
+                <span>Open Activity &amp; Ledger</span>
+                ${renderIcon('arrow_forward', { className: 'text-base' })}
+              </button>
+              <button type="button" data-insights-jump="reports" class="insights-jump-btn min-h-[44px] px-3 py-2 rounded-xl text-xs font-headline font-black text-tertiary hover:bg-surface-container-high flex items-center gap-1.5 transition-colors cursor-pointer">
+                <span>View AI Coaching &amp; Reports</span>
+                ${renderIcon('arrow_forward', { className: 'text-base' })}
+              </button>
+            </div>
+          </div>
+        </section>
+      `
+          : ''
+      }
+
+      ${
+        activeAdminTab === 'standards'
+          ? `
+        <section id="insights-learning-standards-section" class="flex flex-col gap-6 animate-fade-in">
+          ${renderInsightsFilterBar({ heroes, selectedKidId: selectedAnalyticsKidId, showTimeframe: false })}
           ${renderCommonCoreMasterySection({ heroes, selectedKidId: selectedAnalyticsKidId })}
+        </section>
+      `
+          : ''
+      }
 
-          <!-- Embedded AI "Chat with Your Data" Assistant Panel -->
-          <div id="parent-data-chat-panel" class="bg-surface-container rounded-3xl p-5 sm:p-6 border-2 border-primary/40 card-shadow flex flex-col gap-4">
-            <div class="flex items-center justify-between border-b border-surface-container-highest pb-3">
-              <div class="flex items-center gap-3">
-                <div class="w-10 h-10 rounded-2xl bg-primary/20 text-primary flex items-center justify-center text-xl shadow-inner">
-                  ${renderIcon('psychology', { className: 'text-2xl', filled: true })}
-                </div>
-                <div>
-                  <h3 class="font-headline text-base font-black text-inverse-surface flex items-center gap-2">
-                    <span>"Chat with Your Data" Assistant</span>
-                    <span class="text-[10px] font-black uppercase px-2 py-0.5 rounded-full bg-primary/20 text-primary border border-primary/30">Household Data</span>
-                  </h3>
-                  <p class="text-xs text-on-surface-variant font-bold">Ask questions grounded in verified routine logs, streaks, and screen time balance for ${
-                    selectedAnalyticsKidId === 'all' ? 'all children' : escapeHtml(heroes.find(h => h.id === selectedAnalyticsKidId)?.name || 'this child')
-                  }</p>
-                </div>
-              </div>
-              <span class="text-xs font-black text-on-surface-variant bg-surface-container-high px-3 py-1 rounded-xl hidden sm:inline-block">
-                ${selectedAnalyticsKidId === 'all' ? 'Scope: Household' : `Scope: ${escapeHtml(heroes.find(h => h.id === selectedAnalyticsKidId)?.name || 'Kid')}`}
-              </span>
-            </div>
+      ${
+        activeAdminTab === 'ledger'
+          ? `
+        <section id="insights-activity-ledger-section" class="flex flex-col gap-6 animate-fade-in">
+          ${renderInsightsFilterBar({ heroes, selectedKidId: selectedAnalyticsKidId, showTimeframe: false })}
 
-            <!-- Quick Suggested Query Chips -->
-            <div class="flex items-center gap-2 overflow-x-auto pb-1 hide-scrollbar" id="analytics-chat-suggestions">
-              <button type="button" class="analytics-query-chip shrink-0 px-3 py-1.5 rounded-xl bg-surface-container-high hover:bg-surface-bright text-xs font-bold text-on-surface border border-surface-container-highest transition-all flex items-center gap-1.5 cursor-pointer">
-                <span>🔥 How are routine streaks going?</span>
-              </button>
-              <button type="button" class="analytics-query-chip shrink-0 px-3 py-1.5 rounded-xl bg-surface-container-high hover:bg-surface-bright text-xs font-bold text-on-surface border border-surface-container-highest transition-all flex items-center gap-1.5 cursor-pointer">
-                <span>⚖️ Analyze screen time balance vs habits</span>
-              </button>
-              <button type="button" class="analytics-query-chip shrink-0 px-3 py-1.5 rounded-xl bg-surface-container-high hover:bg-surface-bright text-xs font-bold text-on-surface border border-surface-container-highest transition-all flex items-center gap-1.5 cursor-pointer">
-                <span>⏳ Are there any pending approvals?</span>
-              </button>
-              <button type="button" class="analytics-query-chip shrink-0 px-3 py-1.5 rounded-xl bg-surface-container-high hover:bg-surface-bright text-xs font-bold text-on-surface border border-surface-container-highest transition-all flex items-center gap-1.5 cursor-pointer">
-                <span>👨‍👩‍👧‍👦 Sibling consistency summary</span>
-              </button>
-            </div>
-
-            <!-- Scrollable Chat Messages Container -->
-            <div id="analytics-chat-thread" class="min-h-48 max-h-80 overflow-y-auto p-4 rounded-2xl bg-surface-container-lowest/80 border border-surface-container-highest flex flex-col gap-3">
-              ${analyticsChatMessages.length === 0 ? `
-                <div class="text-center py-6 flex flex-col items-center gap-2 text-on-surface-variant text-xs">
-                  ${renderIcon('forum', { className: 'text-3xl text-primary/60' })}
-                  <p class="font-bold">Ask anything about daily habit logs, streak milestones, or media time balance.</p>
-                  <p class="text-[11px] opacity-80">Click any suggestion chip above or type your question below.</p>
-                </div>
-              ` : analyticsChatMessages.map(msg => `
-                <div class="flex flex-col ${msg.role === 'user' ? 'items-end' : 'items-start'}">
-                  <span class="text-[10px] font-black uppercase text-on-surface-variant mb-1 px-1">${msg.role === 'user' ? 'Parent' : 'AI Data Assistant'}</span>
-                  <div class="p-3.5 rounded-2xl max-w-xl text-xs sm:text-sm font-semibold leading-relaxed ${
-                    msg.role === 'user'
-                      ? 'bg-primary text-on-primary rounded-br-none shadow-xs'
-                      : 'bg-surface-container-high text-inverse-surface border border-surface-container-highest rounded-bl-none shadow-xs'
-                  }">
-                    ${parseHabitDeepLinks(msg.text)}
-                  </div>
-                </div>
-              `).join('')}
-
-              <!-- Active Streaming Container (Direct DOM target, non-destructive) -->
-              <div id="chat-streaming-bubble" class="flex flex-col items-start ${isAssistantStreaming ? '' : 'hidden'}">
-                <span class="text-[10px] font-black uppercase text-primary mb-1 px-1 flex items-center gap-1">
-                  <span class="w-2 h-2 rounded-full bg-primary animate-ping"></span>
-                  <span>AI Data Assistant (Streaming...)</span>
-                </span>
-                <div id="chat-streaming-content" class="p-3.5 rounded-2xl max-w-xl text-xs sm:text-sm font-semibold leading-relaxed bg-surface-container-high text-inverse-surface border border-primary/30 rounded-bl-none shadow-xs">
-                </div>
-              </div>
-            </div>
-
-            <!-- Input Bar -->
-            <form id="analytics-chat-form" class="flex items-center gap-2">
-              <input
-                id="analytics-chat-input"
-                type="text"
-                aria-label="Ask AI Data Assistant"
-                autocomplete="off"
-                placeholder="Ask about routines, screen balance, streaks, or pending chores..."
-                class="flex-1 bg-surface-container-high border border-surface-container-highest focus:border-primary focus:ring-1 focus:ring-primary rounded-2xl px-4 py-3 text-xs sm:text-sm text-on-surface placeholder-muted-accessible font-semibold transition-all"
-              />
-              <button
-                type="submit"
-                id="analytics-chat-send-btn"
-                class="bg-primary hover:brightness-110 text-on-primary font-headline text-xs font-black px-4 sm:px-5 py-3 rounded-2xl chunky-btn shadow-md active:scale-95 flex items-center gap-1.5 shrink-0 transition-all cursor-pointer"
-              >
-                ${renderIcon('send', { className: 'text-base' })}
-                <span class="hidden sm:inline">Ask AI</span>
-              </button>
-            </form>
-          </div>
-
-          <!-- AI Pediatric Habit Insights & Coaching Card (Powered by Gemini) -->
-          ${
-            isLoadingInsights
-              ? `
-            <div class="bg-surface-container rounded-3xl p-6 border-2 border-primary/40 card-shadow flex flex-col items-center justify-center gap-3 text-center py-10 animate-pulse">
-              <div class="w-10 h-10 rounded-full border-4 border-primary border-t-transparent animate-spin"></div>
-              <span class="font-headline text-sm font-black text-primary">Analyzing family habits and sibling consistency...</span>
-              <span class="text-xs text-on-surface-variant font-medium">Generating positive reinforcement and pediatric advice</span>
-            </div>
-          `
-              : activeParentInsights
-              ? `
-            <div class="bg-linear-to-br from-primary/15 via-surface-container to-secondary/10 rounded-3xl p-6 border-2 border-primary/50 card-shadow flex flex-col gap-4 animate-fade-in">
-              <div class="flex items-center justify-between border-b border-surface-container-highest pb-3">
-                <div class="flex items-center gap-2.5">
-                  <span class="text-2xl">✨</span>
-                  <div>
-                    <h3 class="font-headline text-base font-black text-inverse-surface">AI Pediatric Habit Insights & Coaching</h3>
-                    <p class="text-[11px] text-on-surface-variant font-bold">Personalized habit coaching based on your family's recent progress</p>
-                  </div>
-                </div>
-                <button id="admin-refresh-insights-btn" type="button" class="min-h-[44px] bg-surface-container-high hover:bg-surface-bright text-primary border border-primary/30 font-headline text-xs font-black px-3.5 py-2 rounded-xl chunky-btn-sm active:scale-95 flex items-center gap-1.5 shadow-xs cursor-pointer">
-                  ${renderIcon('refresh', { className: 'text-sm' })}
-                  <span>Refresh Analysis</span>
-                </button>
-              </div>
-
-              ${
-                parentInsightsError
-                  ? `
-                <div id="admin-insights-refresh-error" class="rounded-2xl border border-rose-500/35 bg-rose-500/10 px-4 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3" role="alert">
-                  <div class="flex items-start gap-3">
-                    <div class="w-8 h-8 rounded-full bg-rose-500/15 border border-rose-500/30 flex items-center justify-center text-rose-300 shrink-0 mt-0.5">
-                      ${renderIcon('warning', { className: 'text-base' })}
-                    </div>
-                    <div>
-                      <h4 class="text-xs sm:text-sm font-black text-rose-200">Could not refresh AI insights</h4>
-                      <p class="text-xs text-on-surface-variant font-semibold mt-0.5">${escapeHtml(parentInsightsError)}</p>
-                    </div>
-                  </div>
-                  <button id="admin-retry-insights-refresh-btn" type="button" class="min-h-[44px] px-4 py-2 rounded-full bg-primary hover:brightness-110 text-on-primary font-headline text-xs font-black transition-all active:scale-95 shrink-0 self-start sm:self-center cursor-pointer">
-                    Retry Analysis
-                  </button>
-                </div>
-              `
-                  : ''
-              }
-
-              <!-- Executive Summary -->
-              <div class="bg-surface-container-lowest/80 p-4 rounded-2xl border border-surface-container-highest">
-                <span class="text-[10px] font-black uppercase text-secondary tracking-wider block mb-1">Family Momentum Summary</span>
-                <p class="text-xs sm:text-sm font-bold text-inverse-surface leading-relaxed">${escapeHtml(activeParentInsights.executiveSummary || 'Your little heroes are making steady progress!')}</p>
-              </div>
-
-              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <!-- Praise Highlights -->
-                <div class="bg-surface-container-lowest/80 p-4 rounded-2xl border border-emerald-500/30 flex flex-col gap-2">
-                  <span class="text-[10px] font-black uppercase text-emerald-400 tracking-wider flex items-center gap-1">
-                    ${renderIcon('emoji_events', { className: 'text-xs' })}
-                    <span>Praise & Celebrate</span>
-                  </span>
-                  <ul class="flex flex-col gap-1.5 text-xs font-semibold text-inverse-surface">
-                    ${(activeParentInsights.praiseHighlights || ['Consistent daily habit completion']).map(p => `<li class="flex items-start gap-1.5"><span class="text-emerald-400">✓</span><span>${escapeHtml(p)}</span></li>`).join('')}
-                  </ul>
-                </div>
-
-                <!-- Parent Coaching Tips -->
-                <div class="bg-surface-container-lowest/80 p-4 rounded-2xl border border-sky-500/30 flex flex-col gap-2">
-                  <span class="text-[10px] font-black uppercase text-sky-400 tracking-wider flex items-center gap-1">
-                    ${renderIcon('lightbulb', { className: 'text-xs' })}
-                    <span>Pediatric Advice</span>
-                  </span>
-                  <ul class="flex flex-col gap-1.5 text-xs font-semibold text-inverse-surface">
-                    ${(activeParentInsights.parentTips || ['Praise small daily efforts']).map(t => `<li class="flex items-start gap-1.5"><span class="text-sky-400">💡</span><span>${escapeHtml(t)}</span></li>`).join('')}
-                  </ul>
-                </div>
-              </div>
-
-              <!-- Habit Focus Areas (Actionable Steering) -->
-              ${Array.isArray(activeParentInsights.habitFocusAreas) && activeParentInsights.habitFocusAreas.length > 0 ? (() => {
-                const targetInsightsHero = selectedAnalyticsKidId === 'all'
-                  ? (state.selectedHero || heroes[0])
-                  : (heroes.find((h) => h.id === selectedAnalyticsKidId) || state.selectedHero || heroes[0]);
-                const activeHeroFocus = resolveEffectiveFocusHabits(targetInsightsHero, settings);
-                return `
-                  <div class="bg-surface-container-lowest/80 p-4 rounded-2xl border border-primary/30 flex flex-col gap-2.5">
-                    <div class="flex items-center justify-between gap-2">
-                      <span class="text-[10px] font-black uppercase text-primary tracking-wider flex items-center gap-1">
-                        ${renderIcon('target', { className: 'text-xs' })}
-                        <span>Recommended Focus Habits</span>
-                      </span>
-                      ${targetInsightsHero ? `<span class="text-[10px] font-bold text-on-surface-variant">Applies to ${escapeHtml(targetInsightsHero.name)}</span>` : ''}
-                    </div>
-                    <div class="flex flex-wrap gap-2">
-                      ${activeParentInsights.habitFocusAreas.map((area) => {
-                        const slug = mapSuggestedHabitToSlug(String(area));
-                        const isApplied = Boolean(slug && targetInsightsHero?.focusHabits?.includes(slug));
-                        const fallbackApplied = Boolean(slug && !targetInsightsHero?.focusHabits?.length && activeHeroFocus.includes(slug));
-                        return `
-                          <button
-                            type="button"
-                            class="insights-apply-habit-btn px-3 py-1.5 rounded-full text-xs font-bold border transition-all flex items-center gap-1.5 ${
-                              isApplied
-                                ? 'bg-primary/20 border-primary text-primary'
-                                : 'bg-surface-container border-tertiary/40 text-tertiary hover:bg-tertiary/10'
-                            }"
-                            data-habit-slug="${escapeHtml(slug || '')}"
-                            data-hero-id="${escapeHtml(targetInsightsHero?.id || '')}"
-                            ${!slug || !targetInsightsHero ? 'disabled' : ''}
-                          >
-                            <span>${escapeHtml(String(area))}</span>
-                            <span>${isApplied ? '✓ Applied' : (fallbackApplied ? '+ Pin to Child' : '+ Apply')}</span>
-                          </button>
-                        `;
-                      }).join('')}
-                    </div>
-                  </div>
-                `;
-              })() : ''}
-
-              <!-- Recommended Bonding Reward -->
-              ${activeParentInsights.recommendedReward ? (() => {
-                const insightsRewardAdded = isRewardInHeroShop(activeParentInsights.recommendedReward, realLifeRewards);
-                return `
-                  <div class="bg-amber-500/10 border border-amber-500/30 p-3.5 rounded-2xl flex flex-wrap items-center justify-between gap-3">
-                    <div class="flex items-center gap-3 min-w-0">
-                      <span class="text-2xl">🎁</span>
-                      <div class="flex flex-col min-w-0">
-                        <span class="text-[10px] font-black uppercase text-amber-400">Suggested Real-World Bonding Reward</span>
-                        <span class="text-xs font-bold text-inverse-surface">${escapeHtml(activeParentInsights.recommendedReward)}</span>
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      class="insights-add-reward-btn px-3.5 py-2 rounded-xl font-headline text-xs font-black flex items-center gap-1.5 transition-all ${
-                        insightsRewardAdded
-                          ? 'bg-primary/20 text-primary border border-primary/40 cursor-default'
-                          : 'bg-secondary text-on-secondary hover:brightness-110 active:scale-95'
-                      }"
-                      data-reward-title="${escapeHtml(activeParentInsights.recommendedReward)}"
-                      ${insightsRewardAdded ? 'disabled' : ''}
-                    >
-                      ${renderIcon(insightsRewardAdded ? 'check_circle' : 'add_shopping_cart', { className: 'text-sm' })}
-                      <span>${insightsRewardAdded ? 'Added to Hero Shop' : 'Add to Hero Shop'}</span>
-                    </button>
-                  </div>
-                `;
-              })() : ''}
-            </div>
-          `
-              : parentInsightsError
-              ? `
-            <div id="admin-insights-error-card" class="bg-surface-container rounded-3xl p-5 sm:p-6 border-2 border-surface-container-highest card-shadow flex flex-col gap-4 animate-fade-in">
-              <div class="flex items-center gap-2.5">
-                ${renderIcon('lightbulb', { className: 'text-secondary text-xl' })}
-                <h3 class="font-headline text-base font-black text-inverse-surface">AI Pediatric Habit Insights</h3>
-              </div>
-              <div id="admin-insights-error-panel" class="rounded-2xl border border-rose-500/35 bg-rose-500/5 px-5 py-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4" role="alert">
-                <div class="flex items-start gap-3.5">
-                  <div class="w-9 h-9 rounded-full bg-rose-500/15 border border-rose-500/30 flex items-center justify-center text-rose-300 shrink-0 mt-0.5">
-                    ${renderIcon('warning', { className: 'text-lg' })}
-                  </div>
-                  <div>
-                    <h4 class="text-sm font-black text-rose-200">AI insights are temporarily unavailable</h4>
-                    <p class="text-xs text-on-surface-variant font-semibold mt-1">${escapeHtml(parentInsightsError)}</p>
-                  </div>
-                </div>
-                <button id="admin-retry-insights-btn" type="button" class="min-h-[44px] px-4 py-2.5 rounded-full bg-primary hover:brightness-110 text-on-primary font-headline text-xs font-black transition-all active:scale-95 shrink-0 self-start sm:self-center cursor-pointer">
-                  Retry Analysis
-                </button>
-              </div>
-            </div>
-          `
-              : `
-            <div class="bg-linear-to-r from-primary/10 via-surface-container to-secondary/10 rounded-3xl p-6 border-2 border-primary/30 card-shadow flex flex-col sm:flex-row items-center justify-between gap-4">
-              <div class="flex items-center gap-3.5">
-                <div class="w-12 h-12 rounded-2xl bg-primary/20 text-primary flex items-center justify-center text-2xl shadow-inner">
-                  ${renderIcon('psychology', { className: 'text-3xl' })}
-                </div>
-                <div>
-                  <h3 class="font-headline text-base font-black text-inverse-surface">AI Pediatric Habit Insights</h3>
-                  <p class="text-xs text-on-surface-variant font-bold">Generate real-time family momentum analysis, positive reinforcement coaching, and bonding ideas.</p>
-                </div>
-              </div>
-              <button id="admin-generate-insights-btn" class="w-full sm:w-auto bg-primary text-on-primary font-headline text-xs font-black px-5 py-3 rounded-2xl chunky-btn shadow-md hover:brightness-110 active:scale-95 flex items-center justify-center gap-2 whitespace-nowrap">
-                ${renderIcon('auto_awesome', { className: 'text-base' })}
-                <span>Generate AI Insights</span>
-              </button>
-            </div>
-          `
-          }
-
-          <!-- Activity Ledger Log Table -->
-          <div class="bg-surface-container rounded-3xl p-5 border-2 border-surface-container-highest card-shadow flex flex-col gap-3">
-            <h3 class="font-headline text-sm font-black text-inverse-surface">Verified Transaction History</h3>
-            <div class="overflow-x-auto">
-              <table class="w-full text-left text-xs font-bold">
-                <thead>
-                  <tr class="border-b border-surface-container-highest text-on-surface-variant text-[10px] uppercase">
-                    <th class="py-2">Time</th>
-                    <th class="py-2">Hero</th>
-                    <th class="py-2">Action</th>
-                    <th class="py-2 text-right">Value / Status</th>
-                  </tr>
-                </thead>
-                <tbody class="divide-y divide-surface-container-highest/40">
-                  ${logs
-                    .filter((log) => {
-                      if (selectedAnalyticsKidId === 'all') return true;
-                      const targetHero = heroes.find((h) => h.id === selectedAnalyticsKidId);
-                      return targetHero && log.kid && log.kid.includes(targetHero.name);
-                    })
-                    .map(
-                      (log) => `
-                    <tr class="hover:bg-surface-container-high/40 transition-colors">
-                      <td class="py-2 text-on-surface-variant font-medium">${escapeHtml(log.time)}</td>
-                      <td class="py-2 text-primary font-black">${escapeHtml(log.kid)}</td>
-                      <td class="py-2 text-inverse-surface font-semibold">${escapeHtml(log.action)}</td>
-                      <td class="py-2 text-right font-black ${log.payout?.includes('Points ⭐') ? 'text-tertiary' : 'text-secondary'}">${escapeHtml(log.payout || log.status)}</td>
-                    </tr>
-                  `
-                    )
-                    .join('')}
-                </tbody>
-              </table>
-            </div>
-          </div>
-
-          <!-- Task & Routine Completion Audit Log (Decoupled Repeatable History) -->
-          <div class="bg-surface-container rounded-3xl p-5 border-2 border-surface-container-highest card-shadow flex flex-col gap-3">
-            <div class="flex items-center justify-between">
+          <div class="bg-surface-container rounded-3xl p-5 sm:p-6 border-2 border-surface-container-highest card-shadow flex flex-col gap-4">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-surface-container-highest pb-4">
               <div>
-                <h3 class="font-headline text-sm font-black text-inverse-surface flex items-center gap-2">
-                  ${renderIcon('history', { className: 'text-primary text-base' })}
-                  Routine & Task Completion Audit Log (${
-                    completionLogs.filter((l) => selectedAnalyticsKidId === 'all' || !l.heroId || l.heroId === selectedAnalyticsKidId).length
-                  })
-                </h3>
-                <p class="text-[11px] text-on-surface-variant font-bold">Every recurring cycle is recorded with an exact timestamp for parental review.</p>
+                <h2 class="font-headline text-base sm:text-lg font-black text-inverse-surface flex items-center gap-2">
+                  ${renderIcon('receipt_long', { className: 'text-secondary text-xl' })}
+                  <span>Activity &amp; Ledger</span>
+                </h2>
+                <p class="text-xs text-on-surface-variant font-bold">Unified timeline of routine completions, chore sign-offs, and verified coin transactions.</p>
+              </div>
+
+              <!-- Entry Type Filter -->
+              <div id="ledger-type-filter-bar" role="group" aria-label="Filter entries by type" class="flex items-center gap-1.5 bg-surface-container-low p-1 rounded-2xl border border-surface-container-highest self-start sm:self-auto shrink-0">
+                ${[
+                  { id: 'all', label: 'All' },
+                  { id: 'completions', label: 'Completions' },
+                  { id: 'transactions', label: 'Transactions' }
+                ].map((opt) => `
+                  <button type="button" data-ledger-type="${opt.id}" aria-pressed="${selectedLedgerEntryType === opt.id ? 'true' : 'false'}" class="ledger-type-filter-btn px-3.5 py-2 min-h-[44px] rounded-xl text-xs font-headline font-black transition-all ${
+                    selectedLedgerEntryType === opt.id
+                      ? 'bg-primary text-on-primary shadow-xs'
+                      : 'text-on-surface-variant hover:text-on-surface'
+                  }">${opt.label}</button>
+                `).join('')}
               </div>
             </div>
 
             ${(() => {
-              const filteredList = completionLogs.filter(
-                (l) => selectedAnalyticsKidId === 'all' || !l.heroId || l.heroId === selectedAnalyticsKidId
-              );
-              if (filteredList.length === 0) {
+              const unifiedRows = buildUnifiedActivityLedgerRows({
+                heroes,
+                logs,
+                completionLogs,
+                selectedKidId: selectedAnalyticsKidId,
+                entryType: selectedLedgerEntryType
+              });
+
+              if (unifiedRows.length === 0) {
+                const selectedChildName = selectedAnalyticsKidId === 'all'
+                  ? 'this household'
+                  : (heroes.find((h) => h.id === selectedAnalyticsKidId)?.name || 'this child');
+                const typeNoun = selectedLedgerEntryType === 'completions'
+                  ? 'routine completions'
+                  : selectedLedgerEntryType === 'transactions'
+                  ? 'transactions'
+                  : 'activity or ledger entries';
                 return `
-                  <div class="p-6 text-center text-xs text-on-surface-variant">
-                    No routine completions logged yet for this selection. When kids complete chores or habits, individual records with timestamps appear here.
+                  <div id="activity-ledger-empty-state" class="p-8 rounded-2xl bg-surface-container-low border border-dashed border-surface-container-highest text-center flex flex-col items-center gap-2">
+                    ${renderIcon('inbox', { className: 'text-3xl text-on-surface-variant/70' })}
+                    <h3 class="font-headline text-sm font-black text-inverse-surface">No ${escapeHtml(typeNoun)} yet for ${escapeHtml(selectedChildName)}</h3>
+                    <p class="text-xs text-on-surface-variant font-semibold max-w-md">When chores, habits, or reward redemptions are recorded, they will appear here with timestamps and approval status.</p>
                   </div>
                 `;
               }
+
               return `
                 <div class="overflow-x-auto">
-                  <table class="w-full text-left text-xs font-bold">
+                  <table id="unified-activity-ledger-table" class="w-full text-left text-xs font-bold">
                     <thead>
                       <tr class="border-b border-surface-container-highest text-on-surface-variant text-[10px] uppercase">
-                        <th class="py-2">Date & Time</th>
-                        <th class="py-2">Hero</th>
-                        <th class="py-2">Routine / Chore</th>
-                        <th class="py-2">Zone</th>
-                        <th class="py-2">${COINS} 🪙</th>
-                        <th class="py-2">Points ⭐ Status</th>
-                        <th class="py-2 text-right">Signed Off</th>
+                        <th scope="col" class="py-2.5 pr-3">Date &amp; Time</th>
+                        <th scope="col" class="py-2.5 px-3">Hero</th>
+                        <th scope="col" class="py-2.5 px-3">Type</th>
+                        <th scope="col" class="py-2.5 px-3">Activity / Routine</th>
+                        <th scope="col" class="py-2.5 pl-3 text-right">Value / Status</th>
                       </tr>
                     </thead>
                     <tbody class="divide-y divide-surface-container-highest/40">
-                      ${filteredList
-                        .map((log) => {
-                          const isApproved = log.status === 'approved';
-                          const isPending = log.status === 'pending';
-                          const statusPill = isApproved
-                            ? `<span class="px-2 py-0.5 rounded-md text-[10px] font-black bg-primary/20 text-primary border border-primary/30">✓ +${escapeHtml(log.pointsAwarded)} ⭐ Approved</span>`
-                            : isPending
-                            ? `<span class="px-2 py-0.5 rounded-md text-[10px] font-black bg-amber-500/20 text-amber-400 border border-amber-500/30">⏳ +${escapeHtml(log.pointsAwarded)} ⭐ Pending</span>`
-                            : `<span class="px-2 py-0.5 rounded-md text-[10px] font-black bg-error/20 text-error border border-error/30">✕ Declined</span>`;
-
-                          const timeDisplay = log.timeString && log.dateString
-                            ? `${log.dateString} ${log.timeString}`
-                            : log.completedAt
-                            ? new Date(log.completedAt).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' })
-                            : 'Just now';
-
-                          const approvedDisplay = log.approvedAt
-                            ? new Date(log.approvedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-                            : isPending
-                            ? 'Awaiting Sign-off'
-                            : 'Declined';
-
-                          return `
-                          <tr id="log-row-${escapeHtml(log.id)}" data-log-id="${escapeHtml(log.id)}" data-log-task-id="${escapeHtml(log.taskId)}" class="hover:bg-surface-container-high/40 transition-colors">
-                            <td class="py-2 text-on-surface-variant font-medium text-[11px] whitespace-nowrap">${escapeHtml(timeDisplay)}</td>
-                            <td class="py-2 text-primary font-black whitespace-nowrap">${escapeHtml(log.heroName || 'Hero')}</td>
-                            <td class="py-2 text-inverse-surface font-bold">${escapeHtml(log.taskTitle)}</td>
-                            <td class="py-2 text-on-surface-variant text-[11px]">${escapeHtml(log.zone)}</td>
-                            <td class="py-2 text-secondary font-black">+${escapeHtml(log.coinsAwarded)}</td>
-                            <td class="py-2">${statusPill}</td>
-                            <td class="py-2 text-right font-medium text-on-surface-variant text-[11px] whitespace-nowrap">${escapeHtml(approvedDisplay)}</td>
+                      ${unifiedRows.map((row) => {
+                        const rowAttrs = row.kind === 'completions' && row.id
+                          ? `id="log-row-${escapeHtml(row.id)}" data-log-id="${escapeHtml(row.id)}" data-log-task-id="${escapeHtml(row.taskId)}"`
+                          : '';
+                        const typeBadge = row.kind === 'completions'
+                          ? `<span class="px-2 py-0.5 rounded-full text-[10px] font-black bg-primary/15 text-primary border border-primary/30">Completion</span>`
+                          : `<span class="px-2 py-0.5 rounded-full text-[10px] font-black bg-secondary/15 text-secondary border border-secondary/30">Transaction</span>`;
+                        return `
+                          <tr ${rowAttrs} data-entry-kind="${row.kind}" class="hover:bg-surface-container-high/40 transition-colors">
+                            <td class="py-2.5 pr-3 text-on-surface-variant font-medium text-[11px] whitespace-nowrap">${escapeHtml(row.timeDisplay)}</td>
+                            <td class="py-2.5 px-3 text-primary font-black whitespace-nowrap">${escapeHtml(row.heroName)}</td>
+                            <td class="py-2.5 px-3 whitespace-nowrap">${typeBadge}</td>
+                            <td class="py-2.5 px-3 text-inverse-surface font-semibold">
+                              <span>${escapeHtml(row.title)}</span>
+                              ${row.subtitle ? `<span class="block text-[10px] text-on-surface-variant font-medium">${escapeHtml(row.subtitle)}</span>` : ''}
+                            </td>
+                            <td class="py-2.5 pl-3 text-right whitespace-nowrap">${row.valueHtml}</td>
                           </tr>
                         `;
-                        })
-                        .join('')}
+                      }).join('')}
                     </tbody>
                   </table>
                 </div>
               `;
             })()}
-          </div>
           </div>
         </section>
       `
@@ -3163,13 +3376,12 @@ export function renderParentPortalView() {
 
       </div>
 
-      <!-- Modals & Utility Drawers -->
+      <!-- Modals -->
       ${renderAddKidModal()}
       ${renderEditKidModal()}
       ${renderDeleteKidModal()}
       ${renderNewHouseholdModal()}
       ${renderAddParentModal()}
-      ${renderAppDeviceDrawer({ isOpen: isAppDeviceDrawerOpen })}
       ${renderPhotoProofZoomModal()}
 
     </div>
@@ -3822,8 +4034,7 @@ export function attachParentPortalListeners() {
   });
   registerModalDismissHandler('edit-kid', () => {
     if (!editingKid) return false;
-    editingKid = null;
-    store.notify();
+    closeEditKidModal();
     return true;
   });
   registerModalDismissHandler('delete-kid', () => {
@@ -3863,45 +4074,6 @@ export function attachParentPortalListeners() {
     if (typeof window.forceAppHardRefresh === 'function') window.forceAppHardRefresh();
     else window.location.reload();
   });
-  const appDeviceBtn = document.getElementById('admin-app-device-btn');
-  if (appDeviceBtn) {
-    appDeviceBtn.addEventListener('click', () => {
-      isAppDeviceDrawerOpen = !isAppDeviceDrawerOpen;
-      Sound.click();
-      store.notify();
-      if (isAppDeviceDrawerOpen) {
-        requestAnimationFrame(() => {
-          document.getElementById('close-app-device-drawer-btn')?.focus();
-        });
-      }
-    });
-  }
-  const closeAppDeviceDrawer = () => {
-    if (!isAppDeviceDrawerOpen) return;
-    isAppDeviceDrawerOpen = false;
-    Sound.click();
-    store.notify();
-    requestAnimationFrame(() => {
-      document.getElementById('admin-app-device-btn')?.focus();
-    });
-  };
-  document.getElementById('close-app-device-drawer-btn')?.addEventListener('click', closeAppDeviceDrawer);
-  const appDeviceBackdrop = document.getElementById('app-device-drawer-backdrop');
-  if (appDeviceBackdrop) {
-    appDeviceBackdrop.addEventListener('click', (e) => {
-      if (e.target === appDeviceBackdrop) closeAppDeviceDrawer();
-    });
-    const onDrawerKeydown = (e) => {
-      if (e.key === 'Escape' && isAppDeviceDrawerOpen) {
-        e.preventDefault();
-        document.removeEventListener('keydown', onDrawerKeydown);
-        closeAppDeviceDrawer();
-      } else if (!isAppDeviceDrawerOpen) {
-        document.removeEventListener('keydown', onDrawerKeydown);
-      }
-    };
-    document.addEventListener('keydown', onDrawerKeydown);
-  }
   const rexOpenStoryControlsBtn = document.getElementById('rex-open-story-controls-btn');
   if (rexOpenStoryControlsBtn) {
     rexOpenStoryControlsBtn.addEventListener('click', () => {
@@ -3983,7 +4155,7 @@ export function attachParentPortalListeners() {
   const retryPasskeysBtn = document.getElementById('retry-enrolled-passkeys-btn');
   if (retryPasskeysBtn) {
     retryPasskeysBtn.addEventListener('click', () => {
-      if (!currentHouseholdCode || enrolledPasskeysLoading) return;
+      if (isControlBusy(retryPasskeysBtn) || !currentHouseholdCode || enrolledPasskeysLoading) return;
       Sound.click();
       _refreshEnrolledPasskeys(currentHouseholdCode, { force: true });
     });
@@ -4363,8 +4535,14 @@ export function attachParentPortalListeners() {
 
   const approveAllBtn = document.getElementById('admin-approve-all-btn');
   if (approveAllBtn) {
-    approveAllBtn.addEventListener('click', () => {
+    attachTwoTapConfirm(approveAllBtn, () => {
       store.approveAllPendingRequests();
+    }, {
+      armedLabel: () => {
+        const count = (store.getState().pendingApprovals || []).length;
+        return count > 0 ? `Tap again to approve all (${count})` : 'Tap again to approve all';
+      },
+      armedClass: 'bg-primary-container text-on-primary-container border-primary'
     });
   }
 
@@ -4489,10 +4667,12 @@ export function attachParentPortalListeners() {
     });
   }
 
-  // 4-PILLAR AI DEVELOPMENTAL REPORTS: Multi-Kid Pills
+  // 4-PILLAR AI DEVELOPMENTAL REPORTS: Multi-Kid Pills (kept in sync with Insights child filter)
   document.querySelectorAll('.report-kid-pill').forEach((pill) => {
     pill.addEventListener('click', () => {
-      selectedReportKidId = pill.getAttribute('data-report-kid');
+      const nextKidId = pill.getAttribute('data-report-kid') || 'all';
+      selectedReportKidId = nextKidId;
+      selectedAnalyticsKidId = nextKidId;
       currentDevelopmentalReport = null;
       reportRegenerationError = '';
       steeringDraftHeroId = null;
@@ -4517,11 +4697,11 @@ export function attachParentPortalListeners() {
   }
 
   // 4-PILLAR AI DEVELOPMENTAL REPORTS: Regenerate with Gemini
-  const triggerReportRegeneration = async () => {
-    if (isLoadingReport) return;
+  const triggerReportRegeneration = async (e) => {
+    if (isControlBusy(e?.currentTarget) || isLoadingReport) return;
     isLoadingReport = true;
-    reportRegenerationError = '';
     Sound.click();
+    announceStatus('Regenerating weekly report...', { politeness: 'polite' });
     store.notify();
 
     try {
@@ -4542,10 +4722,12 @@ export function attachParentPortalListeners() {
       currentDevelopmentalReport = report;
       reportRegenerationError = '';
       Sound.fanfare();
+      announceStatus('Weekly report updated.', { politeness: 'polite' });
     } catch (err) {
       reportRegenerationError = err?.message || 'Could not regenerate the weekly report right now. Please try again.';
       reportError(err, { service: 'ParentPortalView', op: 'regenerateWeeklyReport' });
       Sound.hit();
+      announceStatus(reportRegenerationError, { politeness: 'assertive' });
     } finally {
       isLoadingReport = false;
       store.notify();
@@ -4799,9 +4981,18 @@ export function attachParentPortalListeners() {
 
   // TASKS TAB - Create Task
   const createTaskBtn = document.getElementById('admin-create-task-btn');
+  const newTaskTitleInput = document.getElementById('new-task-title');
+  const newTaskTitleError = document.getElementById('new-task-title-error');
+  if (newTaskTitleInput && newTaskTitleError) {
+    newTaskTitleInput.addEventListener('input', () => {
+      setFieldError(newTaskTitleInput, newTaskTitleError, '');
+    });
+  }
   if (createTaskBtn) {
     createTaskBtn.addEventListener('click', () => {
-      const title = document.getElementById('new-task-title')?.value;
+      const titleInput = document.getElementById('new-task-title');
+      const titleError = document.getElementById('new-task-title-error');
+      const title = titleInput?.value;
       const zone = document.getElementById('new-task-zone')?.value;
       const time = document.getElementById('new-task-time')?.value;
       const tokens = document.getElementById('new-task-tokens')?.value;
@@ -4810,21 +5001,26 @@ export function attachParentPortalListeners() {
       const icon = document.getElementById('new-task-icon')?.value;
       const schoolDaysOnly = document.getElementById('new-task-school-days')?.checked === true;
 
-      if (title && title.trim()) {
-        const selectedHeroIds = newTaskHeroIds.length > 0 ? [...newTaskHeroIds] : undefined;
-        newTaskHeroIds = [];
-        store.addNewTask({
-          title: title.trim(),
-          zone: zone || 'Task Forest',
-          timeWindow: time || 'Daily',
-          coins: tokens || 25,
-          points: points || 10,
-          desc: desc || '',
-          icon: icon || 'checklist',
-          schoolDaysOnly,
-          heroIds: selectedHeroIds
-        });
+      if (!title || !title.trim()) {
+        setFieldError(titleInput, titleError, 'Type a task title first.');
+        titleInput?.focus?.();
+        return;
       }
+
+      setFieldError(titleInput, titleError, '');
+      const selectedHeroIds = newTaskHeroIds.length > 0 ? [...newTaskHeroIds] : undefined;
+      newTaskHeroIds = [];
+      store.addNewTask({
+        title: title.trim(),
+        zone: zone || 'Task Forest',
+        timeWindow: time || 'Daily',
+        coins: tokens || 25,
+        points: points || 10,
+        desc: desc || '',
+        icon: icon || 'checklist',
+        schoolDaysOnly,
+        heroIds: selectedHeroIds
+      });
     });
   }
 
@@ -4862,10 +5058,32 @@ export function attachParentPortalListeners() {
   });
 
   document.querySelectorAll('.admin-delete-task-btn').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const id = btn.getAttribute('data-delete-task-id');
-      const zone = btn.getAttribute('data-delete-task-zone');
+    const id = btn.getAttribute('data-delete-task-id');
+    const zone = btn.getAttribute('data-delete-task-zone');
+    const getPendingCount = () => {
+      const list = store.getState().pendingApprovals;
+      return Array.isArray(list) ? list.filter((r) => r && r.taskId === id).length : 0;
+    };
+    const buildLabel = () => {
+      const count = getPendingCount();
+      return count > 0 ? `Confirm delete (${count} pending)` : 'Confirm';
+    };
+    attachTwoTapConfirm(btn, () => {
       store.deleteTask(id, zone);
+    }, {
+      armedHtml: () => `<span>${escapeHtml(buildLabel())}</span>`,
+      armedTitle: () => {
+        const count = getPendingCount();
+        return count > 0 ? `Tap again to delete (${count} pending)` : 'Tap again to delete';
+      },
+      armedAriaLabel: () => buildLabel(),
+      armedAnnouncement: () => {
+        const count = getPendingCount();
+        return count > 0
+          ? `Delete armed (${count} pending child ${count === 1 ? 'request' : 'requests'} will also be removed). Activate again to confirm, or press Cancel or Escape.`
+          : 'Action armed. Activate again to confirm, or press Cancel or Escape.';
+      },
+      armedClass: ARMED_DELETE_PILL_CLASS
     });
   });
 
@@ -4917,27 +5135,47 @@ export function attachParentPortalListeners() {
     return Promise.all(calls);
   };
 
-  const setRewardRateFeedbackDom = (taskId, { saving = false, error = null } = {}) => {
-    const feedbackEl = Array.from(document.querySelectorAll('.task-rate-feedback'))
-      .find((el) => el.getAttribute('data-task-rate-feedback') === taskId);
-    if (!feedbackEl) return;
+  const setRewardRateFeedbackDom = (taskId, { saving = false, error = null, inputEl = null } = {}) => {
+    const feedbackEl =
+      document.getElementById(getTaskRateFeedbackId(taskId)) ||
+      Array.from(document.querySelectorAll('.task-rate-feedback'))
+        .find((el) => el.getAttribute('data-task-rate-feedback') === taskId);
+    const taskInputs = Array.from(document.querySelectorAll('.task-tokens-input, .task-points-input'))
+      .filter((el) => el.getAttribute('data-task-id') === taskId);
+
     if (saving) {
-      feedbackEl.textContent = 'Saving reward rate…';
-      feedbackEl.className = 'task-rate-feedback text-[11px] font-bold text-on-surface-variant';
-      feedbackEl.removeAttribute?.('role');
+      for (const el of taskInputs) {
+        setFieldError(el, null, '');
+      }
+      if (feedbackEl) {
+        feedbackEl.textContent = 'Saving reward rate…';
+        feedbackEl.className = 'task-rate-feedback text-[11px] font-bold text-on-surface-variant';
+        feedbackEl.removeAttribute?.('role');
+      }
     } else if (error) {
-      feedbackEl.textContent = error;
-      feedbackEl.className = 'task-rate-feedback text-[11px] font-bold text-rose-300';
-      feedbackEl.setAttribute?.('role', 'alert');
+      const targetInput = inputEl || taskInputs[0] || null;
+      setFieldError(targetInput, feedbackEl, error);
+      if (feedbackEl) {
+        feedbackEl.className = 'task-rate-feedback text-[11px] font-bold text-rose-300';
+        feedbackEl.removeAttribute?.('role');
+      }
     } else {
-      feedbackEl.textContent = '';
-      feedbackEl.className = 'task-rate-feedback hidden text-[11px] font-bold';
-      feedbackEl.removeAttribute?.('role');
+      for (const el of taskInputs) {
+        setFieldError(el, feedbackEl, '');
+      }
+      if (taskInputs.length === 0) {
+        setFieldError(inputEl, feedbackEl, '');
+      }
+      if (feedbackEl) {
+        feedbackEl.className = 'task-rate-feedback hidden text-[11px] font-bold';
+        feedbackEl.removeAttribute?.('role');
+      }
     }
   };
 
   const handleRewardRateChange = (input, field) => (e) => {
     const id = input.getAttribute('data-task-id');
+    if (isControlBusy(input) || rewardRateSaving.has(id)) return;
     const settingKey = field === 'coins' ? 'toothbrushBattleTokens' : 'toothbrushBattlePoints';
     const currentState = store.getState();
     const habit = (currentState.habitIslands || []).find((h) => h.id === id);
@@ -4970,17 +5208,17 @@ export function attachParentPortalListeners() {
 
     rewardRateErrors.delete(id);
     rewardRateSaving.add(id);
-    input.disabled = true;
-    input.setAttribute?.('aria-busy', 'true');
-    setRewardRateFeedbackDom(id, { saving: true });
+    setControlBusy(input, true, { isInput: true });
+    setRewardRateFeedbackDom(id, { saving: true, inputEl: input });
+    announceStatus('Saving reward rate...', { politeness: 'polite' });
 
     syncRateToLedger(id, habit, chore)
       .then(() => {
         rewardRateSaving.delete(id);
         rewardRateErrors.delete(id);
-        input.disabled = false;
-        input.removeAttribute?.('aria-busy');
-        setRewardRateFeedbackDom(id);
+        setControlBusy(input, false, { isInput: true });
+        setRewardRateFeedbackDom(id, { inputEl: input });
+        announceStatus('Reward rate saved.', { politeness: 'polite' });
       })
       .catch((err) => {
         console.warn('[ParentPortal] saveRewardRule error:', err?.message || err);
@@ -5002,9 +5240,9 @@ export function attachParentPortalListeners() {
         }
 
         input.value = String(prevDisplayVal);
-        input.disabled = false;
-        input.removeAttribute?.('aria-busy');
-        setRewardRateFeedbackDom(id, { error: rollbackMessage });
+        setControlBusy(input, false, { isInput: true });
+        setRewardRateFeedbackDom(id, { error: rollbackMessage, inputEl: input });
+        announceStatus(rollbackMessage, { politeness: 'assertive' });
       });
   };
 
@@ -5018,30 +5256,66 @@ export function attachParentPortalListeners() {
 
   // REWARDS TAB - Create Real-Life Reward
   const createRewardBtn = document.getElementById('admin-create-reward-btn');
+  const newRewardTitleInput = document.getElementById('new-reward-title');
+  const newRewardTitleError = document.getElementById('new-reward-title-error');
+  if (newRewardTitleInput && newRewardTitleError) {
+    newRewardTitleInput.addEventListener('input', () => {
+      setFieldError(newRewardTitleInput, newRewardTitleError, '');
+    });
+  }
   if (createRewardBtn) {
     createRewardBtn.addEventListener('click', () => {
-      const title = document.getElementById('new-reward-title')?.value;
+      const titleInput = document.getElementById('new-reward-title');
+      const titleError = document.getElementById('new-reward-title-error');
+      const title = titleInput?.value;
       const cost = document.getElementById('new-reward-cost')?.value;
       const category = document.getElementById('new-reward-category')?.value;
       const desc = document.getElementById('new-reward-desc')?.value;
       const icon = document.getElementById('new-reward-icon')?.value;
 
-      if (title && title.trim()) {
-        store.addNewRealLifeReward({
-          title: title.trim(),
-          costPoints: cost || 50,
-          category: category || 'Experience',
-          desc: desc || '',
-          icon: icon || 'card_giftcard'
-        });
+      if (!title || !title.trim()) {
+        setFieldError(titleInput, titleError, 'Type a reward title first.');
+        titleInput?.focus?.();
+        return;
       }
+
+      setFieldError(titleInput, titleError, '');
+      store.addNewRealLifeReward({
+        title: title.trim(),
+        costPoints: cost || 50,
+        category: category || 'Experience',
+        desc: desc || '',
+        icon: icon || 'card_giftcard'
+      });
     });
   }
 
   document.querySelectorAll('.admin-delete-reward-btn').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const id = btn.getAttribute('data-delete-reward-id');
+    const id = btn.getAttribute('data-delete-reward-id');
+    const getPendingCount = () => {
+      const list = store.getState().pendingApprovals;
+      return Array.isArray(list) ? list.filter((r) => r && r.rewardId === id).length : 0;
+    };
+    const buildLabel = () => {
+      const count = getPendingCount();
+      return count > 0 ? `Confirm delete (${count} pending)` : 'Confirm';
+    };
+    attachTwoTapConfirm(btn, () => {
       store.deleteRealLifeReward(id);
+    }, {
+      armedHtml: () => `<span>${escapeHtml(buildLabel())}</span>`,
+      armedTitle: () => {
+        const count = getPendingCount();
+        return count > 0 ? `Tap again to delete (${count} pending)` : 'Tap again to delete';
+      },
+      armedAriaLabel: () => buildLabel(),
+      armedAnnouncement: () => {
+        const count = getPendingCount();
+        return count > 0
+          ? `Delete armed (${count} pending child ${count === 1 ? 'request' : 'requests'} will also be removed). Activate again to confirm, or press Cancel or Escape.`
+          : 'Action armed. Activate again to confirm, or press Cancel or Escape.';
+      },
+      armedClass: ARMED_DELETE_PILL_CLASS
     });
   });
 
@@ -5280,6 +5554,7 @@ export function attachParentPortalListeners() {
       if (kid) {
         editingKid = { ...kid };
         editKidPhotoError = '';
+        editKidReturnView = null;
         Sound.click();
         store.notify();
       }
@@ -5289,20 +5564,16 @@ export function attachParentPortalListeners() {
   const closeEditKidBtn = document.getElementById('edit-kid-modal-close-btn');
   if (closeEditKidBtn) {
     closeEditKidBtn.addEventListener('click', () => {
-      editingKid = null;
-      editKidPhotoError = '';
       Sound.click();
-      store.notify();
+      closeEditKidModal();
     });
   }
 
   const cancelEditKidBtn = document.getElementById('edit-kid-cancel-btn');
   if (cancelEditKidBtn) {
     cancelEditKidBtn.addEventListener('click', () => {
-      editingKid = null;
-      editKidPhotoError = '';
       Sound.click();
-      store.notify();
+      closeEditKidModal();
     });
   }
 
@@ -5310,9 +5581,7 @@ export function attachParentPortalListeners() {
   if (editKidBackdrop) {
     editKidBackdrop.addEventListener('click', (e) => {
       if (e.target === editKidBackdrop) {
-        editingKid = null;
-        editKidPhotoError = '';
-        store.notify();
+        closeEditKidModal();
       }
     });
   }
@@ -5505,8 +5774,7 @@ export function attachParentPortalListeners() {
         steeringDraft = null;
       }
 
-      editingKid = null;
-      store.notify();
+      closeEditKidModal();
     });
   }
 
@@ -5647,23 +5915,28 @@ export function attachParentPortalListeners() {
   // SYNC NOW (REAL-TIME DATA PULL & VERIFICATION)
   const syncNowBtn = document.getElementById('admin-sync-now-btn');
   const syncNowRetryBtn = document.getElementById('admin-sync-now-retry-btn');
-  const runCloudSyncNow = async () => {
-    if (syncNowStatus === 'verifying') return;
+  const runCloudSyncNow = async (e) => {
+    if (isControlBusy(e?.currentTarget) || syncNowStatus === 'verifying') return;
     if (syncNowResetTimer) {
       clearTimeout(syncNowResetTimer);
       syncNowResetTimer = null;
     }
     syncNowStatus = 'verifying';
-    syncNowError = '';
     syncNowSuccessMessage = '';
     const activeBtn = document.getElementById('admin-sync-now-btn') || syncNowBtn;
     if (activeBtn) {
-      activeBtn.disabled = true;
+      setControlBusy(activeBtn, true);
       activeBtn.innerHTML = `
         ${renderIcon('sync', { className: 'text-sm animate-spin' })}
         <span>Verifying...</span>
       `;
     }
+    const activeRetryBtn = document.getElementById('admin-sync-now-retry-btn') || syncNowRetryBtn;
+    if (activeRetryBtn) {
+      setControlBusy(activeRetryBtn, true);
+    }
+    announceStatus('Verifying cloud sync...', { politeness: 'polite' });
+    store.notify();
     try {
       const res = await firestoreSync.syncNow({ force: true });
 
@@ -5677,6 +5950,7 @@ export function attachParentPortalListeners() {
         const deviceCount = Number(res.deviceCount || 1);
         const deviceSummary = `${deviceCount} ${deviceCount === 1 ? 'device' : 'devices'} connected.`;
         syncNowSuccessMessage = `${householdLabel} · ${kidsSummary} · ${deviceSummary}`;
+        announceStatus(`Cloud sync verified. ${syncNowSuccessMessage}`, { politeness: 'polite' });
         store.showNotice?.({
           title: 'Cloud Sync Verified!',
           message: syncNowSuccessMessage,
@@ -5692,6 +5966,7 @@ export function attachParentPortalListeners() {
         syncNowStatus = 'error';
         syncNowError = res?.error || res?.message || 'Local mode active.';
         Sound.hit();
+        announceStatus(syncNowError, { politeness: 'assertive' });
         store.showNotice?.({
           title: 'Cloud Sync Note',
           message: syncNowError,
@@ -5704,10 +5979,11 @@ export function attachParentPortalListeners() {
       syncNowError = err?.message || 'Could not verify cloud sync right now. Please try again.';
       reportError(err, { service: 'ParentPortalView', op: 'syncNow' });
       Sound.hit();
+      announceStatus(syncNowError, { politeness: 'assertive' });
     } finally {
       const btnAfter = document.getElementById('admin-sync-now-btn') || syncNowBtn;
       if (btnAfter) {
-        btnAfter.disabled = false;
+        setControlBusy(btnAfter, false);
         if (syncNowStatus === 'verified') {
           btnAfter.innerHTML = `
             ${renderIcon('check_circle', { className: 'text-sm text-primary' })}
@@ -5741,9 +6017,12 @@ export function attachParentPortalListeners() {
   // REMOVE TEST KIDS
   const removeTestDataBtn = document.getElementById('admin-remove-test-data-btn');
   if (removeTestDataBtn) {
-    removeTestDataBtn.addEventListener('click', () => {
+    attachTwoTapConfirm(removeTestDataBtn, () => {
       store.removeTestKids();
       store.notify();
+    }, {
+      armedLabel: 'Tap again to remove',
+      armedClass: 'bg-error/30 border-error text-error min-h-[44px]'
     });
   }
 
@@ -5806,11 +6085,14 @@ export function attachParentPortalListeners() {
 
   // KID RESET ADAPTIVE TIERS (Settings Tab)
   document.querySelectorAll('.kid-reset-adaptive-tiers-btn').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const kidId = btn.getAttribute('data-kid-id');
+    const kidId = btn.getAttribute('data-kid-id');
+    attachTwoTapConfirm(btn, () => {
       if (kidId) {
         store.resetHeroAdaptiveTiers(kidId);
       }
+    }, {
+      armedLabel: 'Tap again to reset',
+      armedClass: 'bg-error/30 border-error text-error min-h-[44px]'
     });
   });
 
@@ -6257,19 +6539,29 @@ export function attachParentPortalListeners() {
     });
   });
 
-  // ANALYTICS & ECHARTS DASHBOARD LISTENERS
-  if (activeAdminTab === 'analytics') {
-    // Multi-Kid Pills
+  // INSIGHTS SHARED FILTERS, ECHARTS LIFECYCLE, LEDGER FILTERS & AI DATA CHAT
+  const isInsightsSubTab = ['analytics', 'standards', 'ledger', 'reports'].includes(activeAdminTab);
+  if (isInsightsSubTab) {
+    // Shared Multi-Kid Pills across Progress Overview, Learning Standards, Activity & Ledger
     document.querySelectorAll('.analytics-kid-pill').forEach((pill) => {
       pill.addEventListener('click', () => {
-        selectedAnalyticsKidId = pill.getAttribute('data-analytics-kid') || 'all';
+        const nextKidId = pill.getAttribute('data-analytics-kid') || 'all';
+        selectedAnalyticsKidId = nextKidId;
+        if (selectedReportKidId !== nextKidId) {
+          selectedReportKidId = nextKidId;
+          currentDevelopmentalReport = null;
+          reportRegenerationError = '';
+          steeringDraftHeroId = null;
+          steeringDraft = null;
+          steeringSaveFeedback = '';
+        }
         Sound.click();
         store.notify();
       });
     });
     preserveScrollBarPosition('analytics-kid-pill-bar');
 
-    // Timeframe Switcher
+    // Timeframe Switcher (Progress Overview)
     document.querySelectorAll('.analytics-timeframe-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
         selectedAnalyticsTimeframe = btn.getAttribute('data-analytics-timeframe') || '7d';
@@ -6278,13 +6570,41 @@ export function attachParentPortalListeners() {
       });
     });
 
-    // Initialize ECharts Visualizations
+    // Quick-jump links on Progress Overview footer
+    document.querySelectorAll('.insights-jump-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const target = btn.getAttribute('data-insights-jump');
+        if (target) {
+          setActiveAdminTab(target);
+          Sound.click();
+          store.notify();
+        }
+      });
+    });
+
+    // Entry-type filter on Activity & Ledger
+    document.querySelectorAll('.ledger-type-filter-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const nextType = btn.getAttribute('data-ledger-type') || 'all';
+        selectedLedgerEntryType = ['all', 'completions', 'transactions'].includes(nextType) ? nextType : 'all';
+        Sound.click();
+        store.notify();
+      });
+    });
+  }
+
+  // ECharts lifecycle: initialize ONLY on Progress Overview, dispose cleanly on every other view
+  if (activeAdminTab === 'analytics') {
     initAnalyticsCharts({
       selectedKidId: selectedAnalyticsKidId,
       timeframe: selectedAnalyticsTimeframe
     });
+  } else {
+    disposeAnalyticsCharts();
+  }
 
-    // Chat Assistant Listeners
+  // AI Data Assistant Chat Listeners (AI Coaching & Reports sub-tab)
+  if (activeAdminTab === 'reports') {
     const chatForm = document.getElementById('analytics-chat-form');
     const chatInput = document.getElementById('analytics-chat-input');
     const chatSendBtn = document.getElementById('analytics-chat-send-btn');
@@ -6381,9 +6701,6 @@ export function attachParentPortalListeners() {
         handleChatSubmit(text);
       });
     });
-  } else {
-    // Clean up ECharts instances and observers when leaving analytics tab
-    disposeAnalyticsCharts();
   }
 
   // Clickable Habit Deep-Links Event Delegation

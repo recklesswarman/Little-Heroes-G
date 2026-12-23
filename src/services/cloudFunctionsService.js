@@ -2,6 +2,7 @@ import { guardReplyText, householdAvoidTopics, logServerSafetyEvents } from './c
 import { auth, ensureAuthReady, getFirebaseFunctions } from "../config/firebase.js";
 import { store } from "../state/store.js";
 import { buildFallbackMicroQuests } from "../../shared/fallbackMicroQuests.js";
+import { sanitizeCustomPetMetadata } from "../../shared/petPersonas.js";
 import { createCallableTracePayload } from "./serverApi.js";
 import { generateOfflineMicroQuests } from "./journeyCoordinator.js";
 import { reportError } from "./telemetryService.js";
@@ -69,10 +70,17 @@ export function buildChatWithPetPayload(params = {}, deps = {}) {
     ? params.readingLevel.trim()
     : (targetHero.readingLevel || "early");
 
+  const customPetSource = params.customPet
+    || (activePet?.isCustom === true && (!params.petId || String(params.petId).trim() === String(activePet.id || '').trim())
+      ? activePet
+      : null);
+  const sanitizedCustomPet = customPetSource ? sanitizeCustomPetMetadata(customPetSource) : null;
+
   const payload = {
     householdCode,
     heroId,
     petId,
+    ...(sanitizedCustomPet ? { customPet: sanitizedCustomPet } : {}),
     childName,
     heroName: childName,
     ageTier,

@@ -12,6 +12,7 @@ import { wrapTappableWords, attachWordHelper, showWordCard } from '../src/servic
 import { renderReadAlongPanel, attachReadAlongPanel, stopReadAlong } from '../src/views/readAlongPanel.js';
 import { sensorPermissionService } from '../src/services/sensorPermissionService.js';
 import { resetLocalAiStatusCache } from '../src/services/localVoiceService.js';
+import { auth } from '../src/config/firebase.js';
 
 let failures = 0;
 async function test(name, fn) {
@@ -506,7 +507,14 @@ await test('wordHelperService names the dialog, cancels Space scroll, preserves 
   const prevDocument = globalThis.document;
   const prevElement = globalThis.Element;
   const prevFetch = globalThis.fetch;
+  const originalCurrentUserDesc = Object.getOwnPropertyDescriptor(auth, 'currentUser');
+  const prevStateRaw = globalThis.localStorage?.getItem?.('little_heroes_state_v8') ?? null;
   try {
+    Object.defineProperty(auth, 'currentUser', {
+      configurable: true,
+      value: { getIdToken: async () => 'test-member-token' }
+    });
+    globalThis.localStorage?.setItem?.('little_heroes_state_v8', JSON.stringify({ household: { syncCode: 'FAM-1234' } }));
     const { doc, MockElement } = createWordPopoverTestDom();
     globalThis.document = doc;
     globalThis.Element = MockElement;
@@ -559,6 +567,7 @@ await test('wordHelperService names the dialog, cancels Space scroll, preserves 
     sayBtn1.focus();
     assert.equal(doc.activeElement, sayBtn1);
 
+    await new Promise((r) => setTimeout(r, 0));
     assert.equal(pendingRequests.length, 2, 'dictionary and phonics lookups should be in flight');
     for (const req of pendingRequests.splice(0)) {
       if (req.url.includes('/api/dictionary/define')) {
@@ -613,6 +622,7 @@ await test('wordHelperService names the dialog, cancels Space scroll, preserves 
     // Focus [data-word-close] while second lookup is in flight and verify it survives resolution
     const closeBtn2 = card2.querySelector('[data-word-close]');
     closeBtn2.focus();
+    await new Promise((r) => setTimeout(r, 0));
     for (const req of pendingRequests.splice(0)) {
       req.resolve({
         ok: true,
@@ -649,6 +659,16 @@ await test('wordHelperService names the dialog, cancels Space scroll, preserves 
     globalThis.document = prevDocument;
     globalThis.Element = prevElement;
     globalThis.fetch = prevFetch;
+    if (originalCurrentUserDesc) {
+      Object.defineProperty(auth, 'currentUser', originalCurrentUserDesc);
+    } else {
+      delete auth.currentUser;
+    }
+    if (prevStateRaw === null) {
+      globalThis.localStorage?.removeItem?.('little_heroes_state_v8');
+    } else {
+      globalThis.localStorage?.setItem?.('little_heroes_state_v8', prevStateRaw);
+    }
   }
 });
 

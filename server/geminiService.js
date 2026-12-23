@@ -617,7 +617,9 @@ export async function handleChatRequest(req, res, options = {}) {
       mode,
       childName,
       heroContext,
-      assistantMode
+      assistantMode,
+      customPet = null,
+      appState = null
     } = body;
 
     if (!message || typeof message !== 'string' || !message.trim()) {
@@ -641,7 +643,11 @@ export async function handleChatRequest(req, res, options = {}) {
       systemInstruction = PARENT_ASSISTANT_SYSTEM_INSTRUCTION;
       userMessage = message.trim();
     } else {
-      persona = resolvePetPersona(petId);
+      const activePetMeta = appState?.activePet && typeof appState.activePet === 'object'
+        && (!appState.activePet.id || String(appState.activePet.id).trim() === String(petId || '').trim())
+        ? appState.activePet
+        : null;
+      persona = resolvePetPersona(petId, customPet || activePetMeta);
       normalizedPetId = persona.id;
       const rawHeroContext = (heroContext && typeof heroContext === 'object' && !Array.isArray(heroContext))
         ? heroContext

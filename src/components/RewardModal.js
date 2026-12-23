@@ -9,8 +9,16 @@ import { renderIcon } from '../utils/icon.js';
 import { modalDialogAttrs } from '../utils/modalDialogA11y.js';
 import { createAdjustableTimer, resolveTimerDurationMs } from '../utils/adjustableTimer.js';
 import { renderTimingControls, syncTimingControls, announceStatus } from '../utils/ariaControls.js';
+import { createCanvasAnimationLoop } from '../utils/canvasAnimationLoop.js';
 
-let shaderAnimationId = null;
+let shaderAnimationLoop = null;
+
+function stopCelebrationShader() {
+  if (shaderAnimationLoop) {
+    shaderAnimationLoop.stop();
+    shaderAnimationLoop = null;
+  }
+}
 
 function generateCelebrationIcon(reward) {
   if (!reward) {
@@ -319,26 +327,35 @@ function initCelebrationShader(canvas) {
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
 
-    let startTime = performance.now();
+    let elapsedSec = 0;
 
-    function renderFrame() {
+    function drawShaderFrame(elapsed) {
       if (!document.getElementById('reward-modal-backdrop')) {
+        stopCelebrationShader();
         return;
       }
       resize();
       gl.viewport(0, 0, canvas.width, canvas.height);
       gl.clear(gl.COLOR_BUFFER_BIT);
-      const elapsed = (performance.now() - startTime) * 0.001;
       if (uTime) gl.uniform1f(uTime, elapsed);
       if (uRes) gl.uniform2f(uRes, canvas.width, canvas.height);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-      shaderAnimationId = requestAnimationFrame(renderFrame);
     }
 
-    if (shaderAnimationId) {
-      cancelAnimationFrame(shaderAnimationId);
-    }
-    shaderAnimationId = requestAnimationFrame(renderFrame);
+    stopCelebrationShader();
+    shaderAnimationLoop = createCanvasAnimationLoop({
+      maxDt: 0.1,
+      unit: 'seconds',
+      pauseOnReducedMotion: true,
+      onFrame: (dt) => {
+        elapsedSec += dt;
+        drawShaderFrame(elapsedSec);
+      },
+      onStaticFrame: () => {
+        drawShaderFrame(elapsedSec);
+      }
+    });
+    shaderAnimationLoop.start();
 
   } catch (e) {
     console.warn("Celebration shader initialization notice:", e.message);
@@ -357,10 +374,7 @@ function clearRewardAutoCloseTimers() {
 
 export function dismissRewardModal() {
   clearRewardAutoCloseTimers();
-  if (shaderAnimationId) {
-    cancelAnimationFrame(shaderAnimationId);
-    shaderAnimationId = null;
-  }
+  stopCelebrationShader();
   closeInteractiveCelebration();
   store.closeReward();
   return true;
@@ -373,10 +387,7 @@ export function attachRewardModalListeners() {
   const backdrop = document.getElementById('reward-modal-backdrop');
   if (!backdrop) {
     clearRewardAutoCloseTimers();
-    if (shaderAnimationId) {
-      cancelAnimationFrame(shaderAnimationId);
-      shaderAnimationId = null;
-    }
+    stopCelebrationShader();
     return;
   }
 
@@ -441,10 +452,7 @@ export function attachRewardModalListeners() {
     },
     onExpire: () => {
       clearRewardAutoCloseTimers();
-      if (shaderAnimationId) {
-        cancelAnimationFrame(shaderAnimationId);
-        shaderAnimationId = null;
-      }
+      stopCelebrationShader();
       closeInteractiveCelebration();
       store.closeReward();
     }
@@ -495,10 +503,7 @@ export function attachRewardModalListeners() {
     coolBtn.addEventListener('click', () => {
       Sound.pop();
       clearRewardAutoCloseTimers();
-      if (shaderAnimationId) {
-        cancelAnimationFrame(shaderAnimationId);
-        shaderAnimationId = null;
-      }
+      stopCelebrationShader();
       closeInteractiveCelebration();
       store.closeReward();
     });
@@ -507,10 +512,7 @@ export function attachRewardModalListeners() {
   backdrop.addEventListener('click', (e) => {
     if (e.target === backdrop) {
       clearRewardAutoCloseTimers();
-      if (shaderAnimationId) {
-        cancelAnimationFrame(shaderAnimationId);
-        shaderAnimationId = null;
-      }
+      stopCelebrationShader();
       closeInteractiveCelebration();
       store.closeReward();
     }

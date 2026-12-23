@@ -8,6 +8,7 @@ import { safeImageUrl } from '../utils/safeImageUrl.js';
 import { PetSkeletalBodyCanvas, RUNWAY_POSES } from '../services/petSkeletalBodyService.js';
 import { firebaseAI, SPLINE_3D_PRESETS } from '../services/firebaseAILogicService.js';
 import { applyModelTints, tintModelViewer, modelViewerLightingAttrs, LIGHTING_PRESETS } from '../utils/modelViewerTint.js';
+import { modelViewerMotionAttrs } from '../utils/modelViewerMotion.js';
 import { celebrateItem } from '../services/rewardCelebration.js';
 import { isGeneratedPicture, persistStudioImage, toThumbnail } from '../services/studioArtService.js';
 import { COLOR_DYES, formatStatBonusName } from '../data/petGearStudioData.js';
@@ -27,6 +28,7 @@ import {
   bindFileUploadTriggers
 } from '../utils/formFieldHelpers.js';
 import { modalDialogAttrs, registerModalDismissHandler } from '../utils/modalDialogA11y.js';
+import { attachTwoTapConfirm, ARMED_DELETE_PILL_CLASS } from '../utils/twoTapConfirm.js';
 
 function flashFeedback(id, text, { error = false, ms = 3500 } = {}) {
   announceStatus(text, { politeness: error ? 'assertive' : 'polite' });
@@ -662,10 +664,9 @@ export function renderParentStudioContent() {
                     id="parent-ai-model-viewer"
                     src="${escapeHtml(safeImageUrl(studioActiveModelUrl))}"
                     alt="${escapeHtml(studioItemName || '3D Model')}"
-                    ${studioActiveAnimations && /^[A-Za-z0-9_ -]{1,40}$/.test(studioActiveAnimations.idle || '') ? `autoplay animation-name="${escapeHtml(studioActiveAnimations.idle)}"` : ''}
+                    ${modelViewerMotionAttrs(studioActiveAnimations?.idle)}
                     ${studioGeneratedImage ? `poster="${escapeHtml(safeImageUrl(studioGeneratedImage))}"` : ''}
                     loading="lazy"
-                    auto-rotate
                     camera-controls
                     shadow-intensity="1.2"
                     ${modelViewerLightingAttrs(studioLighting)}
@@ -1568,9 +1569,11 @@ export function renderParentStudioContent() {
                           <span class="text-[10px] text-amber-300 font-bold block truncate">⭐ Crafted by ${escapeHtml(item.craftedBy || 'Mom & Dad')}</span>
                         </div>
                       </div>
-                      <div class="flex items-center justify-between pt-1.5 border-t border-surface-container-highest">
+                      <div class="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-surface-container-highest">
                         <span class="text-[10px] font-black text-emerald-400">${escapeHtml(item.statBonusLabel || `+${item.statBonusPercent || 30}% Damage`)}</span>
-                        ${renderIconButton({ icon: 'delete', label: `Delete weapon: ${item.name || item.title || item.id}`, className: 'delete-custom-weapon-btn text-error hover:bg-error/15 p-1 rounded-lg', title: 'Delete Weapon', attrs: { 'data-weapon-id': item.id }, iconClass: 'text-sm' })}
+                        <div class="flex flex-wrap items-center gap-1.5 shrink-0">
+                          ${renderIconButton({ icon: 'delete', label: `Delete weapon: ${item.name || item.title || item.id}`, className: 'delete-custom-weapon-btn text-error hover:bg-error/15 p-1 rounded-lg', title: 'Delete Weapon', attrs: { 'data-weapon-id': item.id }, iconClass: 'text-sm' })}
+                        </div>
                       </div>
                     </div>
                   `).join('')}
@@ -1601,9 +1604,11 @@ export function renderParentStudioContent() {
                           <h5 class="font-headline text-xs font-black text-inverse-surface truncate mt-0.5">${escapeHtml(item.name)}</h5>
                         </div>
                       </div>
-                      <div class="flex items-center justify-between pt-1.5 border-t border-surface-container-highest">
+                      <div class="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-surface-container-highest">
                         <span class="text-[10px] font-black text-amber-400">${escapeHtml(item.statBonusLabel || `+${item.statBonusPercent}% Boost`)}</span>
-                        ${renderIconButton({ icon: 'delete', label: `Delete gear: ${item.name || item.id}`, className: 'delete-custom-gear-btn text-error hover:bg-error/15 p-1 rounded-lg', title: 'Delete Gear', attrs: { 'data-gear-id': item.id }, iconClass: 'text-sm' })}
+                        <div class="flex flex-wrap items-center gap-1.5 shrink-0">
+                          ${renderIconButton({ icon: 'delete', label: `Delete gear: ${item.name || item.id}`, className: 'delete-custom-gear-btn text-error hover:bg-error/15 p-1 rounded-lg', title: 'Delete Gear', attrs: { 'data-gear-id': item.id }, iconClass: 'text-sm' })}
+                        </div>
                       </div>
                     </div>
                   `).join('')}
@@ -1634,9 +1639,11 @@ export function renderParentStudioContent() {
                           <h5 class="font-headline text-xs font-black text-inverse-surface truncate mt-0.5">${escapeHtml(item.name)}</h5>
                         </div>
                       </div>
-                      <div class="flex items-center justify-between pt-1.5 border-t border-surface-container-highest">
+                      <div class="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-surface-container-highest">
                         <span class="text-[10px] font-black text-emerald-300">+${escapeHtml(item.comfort || 25)} Comfort XP</span>
-                        ${renderIconButton({ icon: 'delete', label: `Delete furniture: ${item.name || item.id}`, className: 'delete-custom-furniture-btn text-error hover:bg-error/15 p-1 rounded-lg', title: 'Delete Furniture', attrs: { 'data-furniture-id': item.id }, iconClass: 'text-sm' })}
+                        <div class="flex flex-wrap items-center gap-1.5 shrink-0">
+                          ${renderIconButton({ icon: 'delete', label: `Delete furniture: ${item.name || item.id}`, className: 'delete-custom-furniture-btn text-error hover:bg-error/15 p-1 rounded-lg', title: 'Delete Furniture', attrs: { 'data-furniture-id': item.id }, iconClass: 'text-sm' })}
+                        </div>
                       </div>
                     </div>
                   `).join('')}
@@ -1667,9 +1674,11 @@ export function renderParentStudioContent() {
                           <h5 class="font-headline text-xs font-black text-inverse-surface truncate mt-0.5">${escapeHtml(item.name)}</h5>
                         </div>
                       </div>
-                      <div class="flex items-center justify-between pt-1.5 border-t border-surface-container-highest">
+                      <div class="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-surface-container-highest">
                         <span class="text-[10px] font-black text-purple-300">+${Number(item.statRefillAmount) || 30} ${escapeHtml(item.statRefillTarget || 'Joy')}</span>
-                        ${renderIconButton({ icon: 'delete', label: `Delete toy: ${item.name || item.id}`, className: 'delete-custom-toy-btn text-error hover:bg-error/15 p-1 rounded-lg', title: 'Delete Toy', attrs: { 'data-toy-id': item.id }, iconClass: 'text-sm' })}
+                        <div class="flex flex-wrap items-center gap-1.5 shrink-0">
+                          ${renderIconButton({ icon: 'delete', label: `Delete toy: ${item.name || item.id}`, className: 'delete-custom-toy-btn text-error hover:bg-error/15 p-1 rounded-lg', title: 'Delete Toy', attrs: { 'data-toy-id': item.id }, iconClass: 'text-sm' })}
+                        </div>
                       </div>
                     </div>
                   `).join('')}
@@ -1700,9 +1709,9 @@ export function renderParentStudioContent() {
                           <h5 class="font-headline text-xs font-black text-inverse-surface truncate mt-0.5">${escapeHtml(item.name)}</h5>
                         </div>
                       </div>
-                      <div class="flex items-center justify-between pt-1.5 border-t border-surface-container-highest">
+                      <div class="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-surface-container-highest">
                         <span class="text-[10px] font-black text-rose-300">Reward: ${escapeHtml(item.rewardCoins || 50)} 🪙</span>
-                        <div class="flex items-center gap-1.5">
+                        <div class="flex flex-wrap items-center gap-1.5">
                           <button class="test-custom-boss-btn bg-primary text-on-primary px-2.5 py-1 rounded-xl text-[10px] font-black flex items-center gap-1 hover:brightness-110 active:scale-95 shadow-xs" data-boss-id="${escapeHtml(item.id)}" title="Test in Toothbrush Battle">
                             ${renderIcon('swords', { className: 'text-xs' })} Battle
                           </button>
@@ -1738,9 +1747,11 @@ export function renderParentStudioContent() {
                           <h5 class="font-headline text-xs font-black text-inverse-surface truncate mt-0.5">${escapeHtml(item.name)}</h5>
                         </div>
                       </div>
-                      <div class="flex items-center justify-between pt-1.5 border-t border-surface-container-highest">
+                      <div class="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-surface-container-highest">
                         <span class="text-[10px] font-black text-lime-300">🍗${escapeHtml(item.hungerFill || 35)} ⚡${escapeHtml(item.energyFill || 20)} 💖${escapeHtml(item.joyBoost || 20)}</span>
-                        ${renderIconButton({ icon: 'delete', label: `Delete food: ${item.name || item.id}`, className: 'delete-custom-food-btn text-error hover:bg-error/15 p-1 rounded-lg', title: 'Delete Food', attrs: { 'data-food-id': item.id }, iconClass: 'text-sm' })}
+                        <div class="flex flex-wrap items-center gap-1.5 shrink-0">
+                          ${renderIconButton({ icon: 'delete', label: `Delete food: ${item.name || item.id}`, className: 'delete-custom-food-btn text-error hover:bg-error/15 p-1 rounded-lg', title: 'Delete Food', attrs: { 'data-food-id': item.id }, iconClass: 'text-sm' })}
+                        </div>
                       </div>
                     </div>
                   `).join('')}
@@ -1776,9 +1787,11 @@ export function renderParentStudioContent() {
                           <p class="text-[10px] text-slate-400 truncate">${escapeHtml(chest.description)}</p>
                         </div>
                       </div>
-                      <div class="flex items-center justify-between pt-1.5 border-t border-surface-container-highest">
+                      <div class="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-surface-container-highest">
                         <span class="text-[10px] font-black text-amber-400">🪙 +${escapeHtml(chest.rewardCoins)} • ⚡ +${escapeHtml(chest.rewardSparks)}</span>
-                        ${renderIconButton({ icon: 'delete', label: `Delete stash: ${chest.title || chest.id}`, className: 'delete-parent-chest-btn text-error hover:bg-error/15 p-1 rounded-lg', title: 'Delete Stash', attrs: { 'data-chest-id': chest.id }, iconClass: 'text-sm' })}
+                        <div class="flex flex-wrap items-center gap-1.5 shrink-0">
+                          ${renderIconButton({ icon: 'delete', label: `Delete stash: ${chest.title || chest.id}`, className: 'delete-parent-chest-btn text-error hover:bg-error/15 p-1 rounded-lg', title: 'Delete Stash', attrs: { 'data-chest-id': chest.id }, iconClass: 'text-sm' })}
+                        </div>
                       </div>
                     </div>
                   `).join('')}
@@ -1801,9 +1814,11 @@ export function renderParentStudioContent() {
                             <p class="text-[10px] text-slate-400 truncate">${escapeHtml(landmark.description)}</p>
                           </div>
                         </div>
-                        <div class="flex items-center justify-between pt-1.5 border-t border-surface-container-highest">
+                        <div class="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-surface-container-highest">
                           <span class="text-[10px] font-black text-emerald-400">🪙 +${escapeHtml(landmark.rewardCoins)} • ⚡ +${escapeHtml(landmark.rewardSparks)}</span>
-                          ${renderIconButton({ icon: 'delete', label: `Delete landmark: ${landmark.name || landmark.id}`, className: 'delete-custom-landmark-btn text-error hover:bg-error/15 p-1 rounded-lg', title: 'Delete Landmark', attrs: { 'data-landmark-id': landmark.id }, iconClass: 'text-sm' })}
+                          <div class="flex flex-wrap items-center gap-1.5 shrink-0">
+                            ${renderIconButton({ icon: 'delete', label: `Delete landmark: ${landmark.name || landmark.id}`, className: 'delete-custom-landmark-btn text-error hover:bg-error/15 p-1 rounded-lg', title: 'Delete Landmark', attrs: { 'data-landmark-id': landmark.id }, iconClass: 'text-sm' })}
+                          </div>
                         </div>
                       </div>
                     `;
@@ -3454,13 +3469,20 @@ export function attachParentStudioListeners() {
       });
     }
 
-  // 19. Delete Handlers across all custom categories
+  // 19. Delete Handlers across all custom categories (two-tap confirmation)
+  const studioDeleteConfirmOpts = {
+    armedHtml: '<span>Confirm</span>',
+    armedTitle: 'Tap again to delete',
+    armedAriaLabel: 'Confirm delete',
+    armedClass: ARMED_DELETE_PILL_CLASS,
+    stopPropagation: true
+  };
+
   document.querySelectorAll('.delete-custom-weapon-btn').forEach(btn => {
-    btn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const weaponId = btn.getAttribute('data-weapon-id');
+    const weaponId = btn.getAttribute('data-weapon-id');
+    attachTwoTapConfirm(btn, () => {
       if (weaponId) store.deleteCustomAIWeapon(weaponId);
-    });
+    }, studioDeleteConfirmOpts);
   });
 
   const craftedByInput = document.getElementById('studio-crafted-by-input');
@@ -3471,43 +3493,38 @@ export function attachParentStudioListeners() {
   }
 
   document.querySelectorAll('.delete-custom-gear-btn').forEach(btn => {
-    btn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const gearId = btn.getAttribute('data-gear-id');
+    const gearId = btn.getAttribute('data-gear-id');
+    attachTwoTapConfirm(btn, () => {
       if (gearId) store.deleteCustomAIGear(gearId);
-    });
+    }, studioDeleteConfirmOpts);
   });
 
   document.querySelectorAll('.delete-custom-furniture-btn').forEach(btn => {
-    btn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const fId = btn.getAttribute('data-furniture-id');
+    const fId = btn.getAttribute('data-furniture-id');
+    attachTwoTapConfirm(btn, () => {
       if (fId) store.deleteCustomAIFurniture(fId);
-    });
+    }, studioDeleteConfirmOpts);
   });
 
   document.querySelectorAll('.delete-custom-toy-btn').forEach(btn => {
-    btn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const toyId = btn.getAttribute('data-toy-id');
+    const toyId = btn.getAttribute('data-toy-id');
+    attachTwoTapConfirm(btn, () => {
       if (toyId) store.deleteCustomAIToy(toyId);
-    });
+    }, studioDeleteConfirmOpts);
   });
 
   document.querySelectorAll('.delete-custom-food-btn').forEach(btn => {
-    btn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const foodId = btn.getAttribute('data-food-id');
+    const foodId = btn.getAttribute('data-food-id');
+    attachTwoTapConfirm(btn, () => {
       if (foodId) store.deleteCustomAIFood(foodId);
-    });
+    }, studioDeleteConfirmOpts);
   });
 
   document.querySelectorAll('.delete-custom-boss-btn').forEach(btn => {
-    btn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const bossId = btn.getAttribute('data-boss-id');
+    const bossId = btn.getAttribute('data-boss-id');
+    attachTwoTapConfirm(btn, () => {
       if (bossId) store.deleteCustomAIBoss(bossId);
-    });
+    }, studioDeleteConfirmOpts);
   });
 
   document.querySelectorAll('.test-custom-boss-btn').forEach(btn => {
@@ -3523,9 +3540,8 @@ export function attachParentStudioListeners() {
   });
 
   document.querySelectorAll('.delete-parent-chest-btn').forEach(btn => {
-    btn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const chestId = btn.getAttribute('data-chest-id');
+    const chestId = btn.getAttribute('data-chest-id');
+    attachTwoTapConfirm(btn, () => {
       if (chestId) {
         const mapState = store.getWorldAdventureMapState();
         mapState.parentHiddenChests = (mapState.parentHiddenChests || []).filter(c => c.id !== chestId);
@@ -3533,18 +3549,17 @@ export function attachParentStudioListeners() {
         store.saveState();
         store.notify();
       }
-    });
+    }, studioDeleteConfirmOpts);
   });
 
   document.querySelectorAll('.delete-custom-landmark-btn').forEach(btn => {
-    btn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const landmarkId = btn.getAttribute('data-landmark-id');
+    const landmarkId = btn.getAttribute('data-landmark-id');
+    attachTwoTapConfirm(btn, () => {
       if (landmarkId) {
         Sound.bloop();
         store.removeCustomWorldLandmark(landmarkId);
       }
-    });
+    }, studioDeleteConfirmOpts);
   });
 }
 
