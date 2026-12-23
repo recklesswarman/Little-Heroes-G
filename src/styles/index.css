@@ -45,12 +45,17 @@
     border-color: var(--color-gray-200, currentcolor);
   }
 
+  html {
+    scroll-padding-block-start: var(--lh-sticky-top-offset, 5rem);
+  }
+
   :focus-visible,
   .focus-ring:focus-visible {
     outline: var(--focus-ring-width) solid var(--focus-ring-color);
     outline-offset: var(--focus-ring-offset);
     box-shadow: 0 0 0 var(--focus-ring-offset) var(--focus-ring-offset-color);
-    scroll-margin-block: 5rem;
+    scroll-margin-block-start: var(--lh-sticky-top-offset, 5rem);
+    scroll-margin-block-end: 5rem;
   }
 
   input::placeholder,

@@ -194,12 +194,11 @@ export function renderParentLockModal() {
             <div class="flex flex-col gap-2.5 w-full max-w-xs">
               ${renderFormField({
                 id: 'parent-pin-setup-input',
-                label: 'New Parent PIN (4 to 8 digits)',
-                srOnlyLabel: true,
-                wrapperClass: null,
+                label: 'New Parent PIN',
+                hint: '4 to 8 digits',
                 invalid: Boolean(pinErrorMsg),
                 errorId: 'parent-pin-setup-error-msg',
-                controlHtml: `<input id="parent-pin-setup-input" type="password" inputmode="numeric" pattern="[0-9]*" autocomplete="new-password" maxlength="8" placeholder="New PIN (4–8 digits)" class="bg-surface-container-high border-2 ${
+                controlHtml: `<input id="parent-pin-setup-input" type="password" inputmode="numeric" pattern="[0-9]*" autocomplete="new-password" maxlength="8" placeholder="••••" class="bg-surface-container-high border-2 ${
                   pinErrorMsg ? 'border-error ring-2 ring-error/50' : 'border-surface-container-highest focus:border-secondary'
                 } rounded-2xl px-4 py-3 text-center text-xl font-headline tracking-widest text-inverse-surface w-full transition-all shadow-inner" autofocus />`
               })}
@@ -207,11 +206,9 @@ export function renderParentLockModal() {
               ${renderFormField({
                 id: 'parent-pin-confirm-input',
                 label: 'Confirm Parent PIN',
-                srOnlyLabel: true,
-                wrapperClass: null,
                 invalid: Boolean(pinErrorMsg),
                 errorId: 'parent-pin-setup-error-msg',
-                controlHtml: `<input id="parent-pin-confirm-input" type="password" inputmode="numeric" pattern="[0-9]*" autocomplete="new-password" maxlength="8" placeholder="Confirm PIN" class="bg-surface-container-high border-2 ${
+                controlHtml: `<input id="parent-pin-confirm-input" type="password" inputmode="numeric" pattern="[0-9]*" autocomplete="new-password" maxlength="8" placeholder="••••" class="bg-surface-container-high border-2 ${
                   pinErrorMsg ? 'border-error ring-2 ring-error/50' : 'border-surface-container-highest focus:border-secondary'
                 } rounded-2xl px-4 py-3 text-center text-xl font-headline tracking-widest text-inverse-surface w-full transition-all shadow-inner" />`
               })}
@@ -251,8 +248,6 @@ export function renderParentLockModal() {
               ${renderFormField({
                 id: 'parent-pin-input',
                 label: 'Parent PIN',
-                srOnlyLabel: true,
-                wrapperClass: null,
                 invalid: Boolean(pinErrorMsg),
                 errorId: 'parent-pin-error-msg',
                 controlHtml: `<input id="parent-pin-input" type="password" inputmode="numeric" pattern="[0-9]*" autocomplete="off" maxlength="8" placeholder="••••" class="bg-surface-container-high border-2 ${

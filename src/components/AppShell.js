@@ -12,6 +12,7 @@
  */
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { announceStatus, initLiveRegions, LIVE_REGION_POLITE_ID } from '../utils/liveAnnouncer.js';
+import { observeStickyTopChrome } from '../utils/stickyChromeOffset.js';
 
 const SKIP_LINK_CLASSES =
   'sr-only focus:not-sr-only focus:fixed focus:top-safe-2 focus:left-safe-2 focus:z-[300] ' +
@@ -23,7 +24,7 @@ const DEFAULT_ROOT_CLASS =
   'min-h-screen w-full min-w-0 max-w-full bg-background text-on-surface flex flex-col font-body ' +
   'selection:bg-primary selection:text-on-primary';
 
-const DEFAULT_STANDARD_MAIN_CLASS = 'flex-1 w-full min-w-0 max-w-7xl mx-auto scroll-mt-20 scroll-mt-safe-20 pb-safe';
+const DEFAULT_STANDARD_MAIN_CLASS = 'flex-1 w-full min-w-0 max-w-7xl mx-auto scroll-mt-sticky pb-safe';
 const DEFAULT_STANDALONE_MAIN_CLASS = 'flex-1 flex flex-col min-h-0 w-full min-w-0 max-w-full';
 
 function hasPrimaryHeading(html) {
@@ -40,6 +41,7 @@ function hasPrimaryHeading(html) {
  * @param {boolean|'auto'} [options.srOnlyHeading=false] - true: always render sr-only <h1>; 'auto': render when content lacks <h1>
  * @param {boolean} [options.showSkipLink] - Defaults to true in standard mode, Boolean(headerHtml) in standalone mode
  * @param {string} [options.headerHtml=''] - TopHeader or custom standalone header HTML
+ * @param {string} [options.bannerHtml=''] - In-flow status banner HTML rendered below headerHtml (standard mode)
  * @param {string} [options.navHtml=''] - BottomNav HTML (standard mode)
  * @param {string} [options.modalsHtml=''] - Modals/widgets HTML (standard mode)
  * @param {string} [options.rootId=''] - Optional id on root container (e.g. 'fridge-display-root')
@@ -54,6 +56,7 @@ export function renderAppShell({
   srOnlyHeading = false,
   showSkipLink,
   headerHtml = '',
+  bannerHtml = '',
   navHtml = '',
   modalsHtml = '',
   rootId = '',
@@ -100,10 +103,15 @@ export function renderAppShell({
     `;
   }
 
+  const bannerSlotHtml = typeof bannerHtml === 'string' && bannerHtml.trim() !== ''
+    ? `<div id="app-banner-slot" class="w-full min-w-0">${bannerHtml}</div>`
+    : '';
+
   return `
     <div${rootIdAttr} data-app-shell="standard" class="${rootClass}">
       ${skipLinkHtml}
       <div id="app-shell-header" data-shell-slot="header" class="contents">${headerHtml}</div>
+      ${bannerSlotHtml}
       <main id="main-content" data-shell-slot="main" tabindex="-1" class="${resolvedMainClass}"${extraMainAttrs}>
         ${srHeadingHtml}
         ${content}
@@ -210,10 +218,12 @@ export function setMainSlotContent(mainSlot, { content = '', pageTitle = '', srO
 
 /**
  * Attaches skip-link click interception so activating "Skip to main content"
- * focuses and scrolls #main-content without mutating window.location.hash.
+ * focuses and scrolls #main-content without mutating window.location.hash,
+ * and starts observing the active sticky top header for CSS scroll offset clearance.
  */
 export function attachAppShellListeners(root = typeof document !== 'undefined' ? document : null) {
   if (!root || typeof root.querySelector !== 'function') return;
+  observeStickyTopChrome(root);
   const skipLink = root.querySelector('[data-skip-link]');
   if (!skipLink || skipLink.dataset?.skipLinkBound === '1') return;
   if (skipLink.dataset) skipLink.dataset.skipLinkBound = '1';

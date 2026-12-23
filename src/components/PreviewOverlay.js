@@ -38,8 +38,8 @@ export function renderPreviewBanner() {
 
   return `
     <header id="guest-preview-banner" class="sticky top-0 z-50 w-full bg-[#0b121e]/95 backdrop-blur-md border-b border-slate-800/80 px-1.5 sm:px-4 py-1.5 text-white shadow-lg select-none">
-      <div class="max-w-7xl mx-auto flex flex-nowrap items-center justify-between gap-1 sm:gap-2">
-        <span data-purpose="guest-preview-badge" class="inline-flex items-center gap-1 px-1.5 sm:px-2.5 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/35 text-emerald-400 font-headline text-[9.5px] sm:text-[10px] font-black uppercase tracking-tight sm:tracking-wider whitespace-nowrap shrink-0">
+      <div class="max-w-7xl mx-auto reflow-toolbar sm:flex-nowrap gap-y-1.5 gap-x-1 sm:gap-2">
+        <span data-purpose="guest-preview-badge" class="inline-flex items-center gap-1 px-1.5 sm:px-2.5 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/35 text-emerald-400 font-headline text-[9.5px] sm:text-[10px] font-black uppercase tracking-tight sm:tracking-wider reflow-shrink sm:whitespace-nowrap">
           ${renderIcon('visibility', { className: 'text-[13px] sm:text-sm text-emerald-400 leading-none' })}
           <span>Guest Preview</span>
         </span>
@@ -51,7 +51,7 @@ export function renderPreviewBanner() {
         <button
           id="preview-create-account-btn"
           type="button"
-          class="min-h-[44px] min-w-[44px] inline-flex items-center justify-center gap-1 px-2 sm:px-3.5 py-2 rounded-full bg-[#22c55e] hover:bg-emerald-400 active:scale-95 text-slate-950 font-headline text-[10.5px] sm:text-xs font-black tracking-tight shadow-sm shadow-emerald-500/25 transition-all cursor-pointer whitespace-nowrap shrink-0"
+          class="min-h-[44px] min-w-[44px] max-w-full inline-flex items-center justify-center gap-1 px-2 sm:px-3.5 py-2 rounded-full bg-[#22c55e] hover:bg-emerald-400 active:scale-95 text-slate-950 font-headline text-[10.5px] sm:text-xs font-black tracking-tight shadow-sm shadow-emerald-500/25 transition-all cursor-pointer sm:whitespace-nowrap"
         >
           <span>Create Family Account</span>
           <span aria-hidden="true">→</span>
