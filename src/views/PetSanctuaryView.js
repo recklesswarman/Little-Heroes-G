@@ -203,7 +203,7 @@ export function renderPetSanctuaryView() {
       </header>
 
       <!-- ===================================================================== -->
-      <!-- MOBILE DUAL PROGRESSION STRIP (VISIBLE ON PHONES < 640px)             -->
+      <!-- MOBILE BOND STRIP / DUAL PROGRESSION STRIP (VISIBLE ON PHONES < 640px) -->
       <!-- ===================================================================== -->
       <section aria-label="Pet Progression Meters" data-sanctuary-meters="mobile" class="sm:hidden px-3 pt-2.5 pb-1">
         <div class="bg-surface-container-low rounded-2xl px-3.5 py-2.5 border border-surface-container-highest shadow-md flex flex-col gap-2">
