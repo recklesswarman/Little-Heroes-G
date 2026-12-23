@@ -803,7 +803,9 @@ check('ArcadeModal header toggles expose type="button", synchronized aria-presse
     assert.equal(pauseBtn.getAttribute('type'), 'button');
 
     // Initial states
+    const initialDifficulty = modal.difficulty;
     const initialToddler = Boolean(modal.toddlerMode);
+    assert.equal(modeBtn.getAttribute('data-difficulty'), initialDifficulty);
     assert.equal(modeBtn.getAttribute('aria-pressed'), initialToddler ? 'true' : 'false');
     assert.equal(soundBtn.getAttribute('aria-pressed'), initialMuted ? 'true' : 'false');
     assert.equal(pauseBtn.getAttribute('aria-pressed'), 'false');
@@ -812,10 +814,18 @@ check('ArcadeModal header toggles expose type="button", synchronized aria-presse
     assert.equal(soundIcon.getAttribute('aria-hidden'), 'true');
     assert.equal(pauseIcon.getAttribute('aria-hidden'), 'true');
 
-    // Mode toggle click
-    modeBtn.click();
-    assert.equal(modeBtn.getAttribute('aria-pressed'), !initialToddler ? 'true' : 'false');
-    assert.equal(toddlerUpdates.at(-1), !initialToddler);
+    // Mode toggle clicks cycle through easy -> medium -> hard -> easy with synchronized aria-pressed
+    const tiers = ['easy', 'medium', 'hard'];
+    let expectedIdx = tiers.indexOf(initialDifficulty);
+    for (let step = 0; step < tiers.length; step++) {
+      modeBtn.click();
+      expectedIdx = (expectedIdx + 1) % tiers.length;
+      const expectedTier = tiers[expectedIdx];
+      const expectedToddler = expectedTier === 'easy';
+      assert.equal(modeBtn.getAttribute('data-difficulty'), expectedTier);
+      assert.equal(modeBtn.getAttribute('aria-pressed'), expectedToddler ? 'true' : 'false');
+      assert.equal(toddlerUpdates.at(-1), expectedToddler);
+    }
 
     // Sound toggle click
     soundBtn.click();

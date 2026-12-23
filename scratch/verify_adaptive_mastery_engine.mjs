@@ -193,6 +193,54 @@ console.log('\n--- 4. MathLabView & LetterSoundsView log practice exposure ---')
   const betaProg2 = store.getHeroGameProgress('kid_beta');
   assert((betaProg2.labs.letters['M'] || 0) >= 1, 'LetterSoundsView logs tapped letter exposure to hero gameProgress');
   assert((betaProg2.skills['RF.K.1.d']?.m || 0) > 0, 'LetterSoundsView updates RF.K.1.d exposure');
+
+  // Verify passive exposure stays capped at 20%, while Quick Mastery Check-ins advance mastery past 20%
+  for (let i = 0; i < 6; i++) {
+    store.recordPracticeExposure({ skillKeys: ['K.OA.A.4'], kind: 'math_sim', itemId: 'make-a-ten', heroId: 'kid_beta' });
+  }
+  assert(
+    (store.getHeroGameProgress('kid_beta').skills['K.OA.A.4']?.m || 0) <= 20,
+    'Passive MathLabView recordPracticeExposure stays capped at 20% familiarity floor'
+  );
+
+  const mathCheckHtml = renderMathLabView();
+  document.body.setMockHtml(mathCheckHtml);
+  attachMathLabListeners();
+  assert(mathCheckHtml.includes('data-math-lab-check'), 'MathLabView renders Quick Mastery Check card');
+  // Click the correct answer for make-a-ten (index 1: '4')
+  const mathCorrectBtn = document.querySelector('[data-math-check-option="1"]');
+  assert(Boolean(mathCorrectBtn), 'MathLabView quick check renders answer options');
+  const mathStandard = mathCorrectBtn?.getAttribute('data-check-standard') || 'K.OA.A.4';
+  mathCorrectBtn.click();
+  const betaAfterMathCheck = store.getHeroGameProgress('kid_beta');
+  assert(
+    (betaAfterMathCheck.skills[mathStandard]?.a || 0) >= 1 && (betaAfterMathCheck.skills[mathStandard]?.m || 0) > 20,
+    `MathLabView quick check calls recordSkillAttempt and advances ${mathStandard} mastery past 20%`
+  );
+
+  // Verify LetterSoundsView Sound-Match Check advances RF.K.3.a past 20%
+  for (let i = 0; i < 10; i++) {
+    store.recordPracticeExposure({ skillKeys: ['RF.K.3.a'], kind: 'letter', itemId: 'A', heroId: 'kid_beta' });
+  }
+  assert(
+    (store.getHeroGameProgress('kid_beta').skills['RF.K.3.a']?.m || 0) <= 20,
+    'Passive LetterSoundsView recordPracticeExposure stays capped at 20% familiarity floor'
+  );
+  const letterCheckHtml = renderLetterSoundsView();
+  document.body.setMockHtml(letterCheckHtml);
+  attachLetterSoundsListeners();
+  assert(letterCheckHtml.includes('data-letter-sound-check'), 'LetterSoundsView renders Sound-Match Check card');
+  const firstLetterOpt = document.querySelector('[data-letter-check-option]');
+  const targetLetter = firstLetterOpt?.getAttribute('data-check-target');
+  const letterStd = firstLetterOpt?.getAttribute('data-check-standard') || 'RF.K.3.a';
+  const letterCorrectBtn = document.querySelector(`[data-letter-check-option="${targetLetter}"]`);
+  assert(Boolean(letterCorrectBtn), 'LetterSoundsView Sound-Match Check renders target option button');
+  letterCorrectBtn.click();
+  const betaAfterLetterCheck = store.getHeroGameProgress('kid_beta');
+  assert(
+    (betaAfterLetterCheck.skills[letterStd]?.a || 0) >= 1 && (betaAfterLetterCheck.skills[letterStd]?.m || 0) > 20,
+    `LetterSoundsView Sound-Match Check calls recordSkillAttempt and advances ${letterStd} mastery past 20%`
+  );
 }
 
 console.log('\n--- 5. ParentPortalView: Auto-Adaptive toggle in Kids & Household & all 35 Common Core standards in Insights ---');

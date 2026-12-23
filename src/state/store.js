@@ -9833,14 +9833,66 @@ class Store {
     }
 
     const nowMs = Date.now();
+    const numericScore = Math.max(0, Number(score) || 0);
+    const normalizedGameId = String(gameId || 'arcade');
+    const isCleared = Boolean(options.cleared || options.won);
+    const currentEffectiveTier = this.getEffectiveDifficulty(h.id, 'general');
+    const roundDifficulty = _normalizeAdaptiveTier(options.difficulty) || currentEffectiveTier || 'medium';
+    const isStrongRound = isCleared || numericScore >= 100;
     const sessionEntry = {
-      gameId: String(gameId || 'arcade'),
-      score: Math.max(0, Number(score) || 0),
+      gameId: normalizedGameId,
+      score: numericScore,
+      difficulty: roundDifficulty,
+      cleared: isCleared,
+      strongRound: isStrongRound,
       timestamp: nowMs,
       dateIso: new Date(nowMs).toISOString()
     };
     const prevArcadeHistory = Array.isArray(h.arcadeSessionHistory) ? h.arcadeSessionHistory : [];
     h.arcadeSessionHistory = [sessionEntry, ...prevArcadeHistory].slice(0, 50);
+
+    // Record verified skill attempt, per-hero game completion, and optional adaptive tier shift
+    let tierShift = null;
+    if (numericScore > 0 || isCleared) {
+      if (!this.state.gameProgress || typeof this.state.gameProgress !== 'object') {
+        this.state.gameProgress = {};
+      }
+      const targetMaxScore = Math.max(1, Number(options.maxScore) || 200);
+      const completionScore = isCleared ? Math.max(numericScore, targetMaxScore) : numericScore;
+      this.state.gameProgress[h.id] = engineRecordGameCompletion(this.state.gameProgress[h.id], {
+        gameId: normalizedGameId,
+        score: completionScore,
+        maxScore: targetMaxScore,
+        now: nowMs
+      });
+
+      this.recordSkillAttempt({
+        skillKey: `realm:${normalizedGameId}`,
+        firstTryCorrect: isStrongRound,
+        missedCount: isStrongRound ? 0 : 1,
+        heroId: h.id,
+        now: nowMs
+      });
+
+      if (numericScore > 0 && this.isHeroAutoAdaptive(h.id)) {
+        const recentNonZero = h.arcadeSessionHistory.filter((entry) => Number(entry?.score) > 0);
+        const tierIdx = _VALID_ADAPTIVE_TIERS.indexOf(roundDifficulty);
+        const hasThreeStrong = recentNonZero.length >= 3 && recentNonZero.slice(0, 3).every(
+          (entry) => entry.strongRound === true && (_normalizeAdaptiveTier(entry.difficulty) || roundDifficulty) === roundDifficulty
+        );
+        const hasTwoStruggling = recentNonZero.length >= 2 && recentNonZero.slice(0, 2).every(
+          (entry) => entry.strongRound === false && (_normalizeAdaptiveTier(entry.difficulty) || roundDifficulty) === roundDifficulty
+        );
+
+        if (hasThreeStrong && tierIdx >= 0 && tierIdx < _VALID_ADAPTIVE_TIERS.length - 1) {
+          const nextTier = _VALID_ADAPTIVE_TIERS[tierIdx + 1];
+          tierShift = this.recordDomainTierShift(h.id, 'general', nextTier, nowMs);
+        } else if (hasTwoStruggling && tierIdx > 0) {
+          const prevTier = _VALID_ADAPTIVE_TIERS[tierIdx - 1];
+          tierShift = this.recordDomainTierShift(h.id, 'general', prevTier, nowMs);
+        }
+      }
+    }
 
     // Match in this.state.heroes
     const matchedHero = (this.state.heroes || []).find(hero => hero.id === h.id);
@@ -9876,7 +9928,9 @@ class Store {
       coinsCapped: actualCoins < requestedCoins,
       sparksWon: sparksAwarded,
       isNewHighScore,
-      highScores: h.arcadeHighScores[gameId] || []
+      highScores: h.arcadeHighScores[gameId] || [],
+      tierShift,
+      effectiveDifficulty: this.getEffectiveDifficulty(h.id, 'general')
     };
   }
 

@@ -15,10 +15,45 @@ import { announceStatus } from '../utils/ariaControls.js';
 const COLORS = ['#00d2ff', '#2ecc71', '#f39c12', '#00f5d4', '#2980b9', '#f1c40f'];
 let selected = null;
 let selectedHeroId = null;
+let checkIndex = 0;
+let checkMissedCount = 0;
+let checkStatus = 'idle'; // 'idle' | 'wrong' | 'correct'
+let checkFeedback = '';
+
+function resetSoundCheck() {
+  checkMissedCount = 0;
+  checkStatus = 'idle';
+  checkFeedback = '';
+}
+
+function getSoundCheckPrompt(idx = checkIndex) {
+  const safeIdx = ((idx % LETTER_SOUNDS.length) + LETTER_SOUNDS.length) % LETTER_SOUNDS.length;
+  const target = LETTER_SOUNDS[safeIdx];
+  const d1 = LETTER_SOUNDS[(safeIdx + 7) % LETTER_SOUNDS.length];
+  const d2 = LETTER_SOUNDS[(safeIdx + 15) % LETTER_SOUNDS.length];
+  const standard = idx % 2 === 0
+    ? (LETTER_SOUNDS_STANDARDS[1] || 'RF.K.3.a')
+    : (LETTER_SOUNDS_STANDARDS[0] || 'RF.K.1.d');
+  const slot = idx % 3;
+  const options = [d1, d2];
+  options.splice(slot, 0, target);
+  const question = standard === 'RF.K.3.a'
+    ? `Which letter says "${target.say}", like ${target.emoji} ${target.word}?`
+    : `Find the letter ${target.letter} ${target.letter.toLowerCase()} for ${target.emoji} ${target.word}!`;
+  return {
+    standard,
+    target,
+    options,
+    question,
+    hint: `${target.word} starts with ${target.letter}. ${target.letter} says "${target.say}"!`
+  };
+}
 
 export function abandonSession() {
   selected = null;
   selectedHeroId = null;
+  checkIndex = 0;
+  resetSoundCheck();
   stopCompanionAudio();
 }
 
@@ -38,6 +73,8 @@ export function renderLetterSoundsView() {
   if (selectedHeroId && activeHeroId && selectedHeroId !== activeHeroId) {
     selected = null;
     selectedHeroId = null;
+    checkIndex = 0;
+    resetSoundCheck();
   }
   const practiced = new Set(Array.isArray(hero.practicedLetters) ? hero.practicedLetters : []);
   const progress = store.getHeroGameProgress(hero?.id);
@@ -53,6 +90,7 @@ export function renderLetterSoundsView() {
   const phonicsNeedsFocus = autoAdaptive && (rf1Due || rf3Due || letterNamesRec.m < 65 || letterSoundsRec.m < 65);
 
   const card = LETTER_SOUNDS.find((c) => c.letter === selected) || null;
+  const soundCheck = getSoundCheckPrompt(checkIndex);
   return `
     <div class="p-4 sm:p-6 flex flex-col gap-4" data-letter-sounds>
       <div class="flex flex-wrap items-center justify-between gap-3">
@@ -105,6 +143,26 @@ export function renderLetterSoundsView() {
           <span>Hear Sound</span>
         </button>
       </div>` : ''}
+      <section data-letter-sound-check data-check-target="${soundCheck.target.letter}" class="rounded-2xl sm:rounded-3xl bg-[#0f2334] border-2 border-cyan-400/50 p-4 flex flex-col gap-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="flex flex-wrap items-center gap-2">
+            <span class="text-xs font-black uppercase tracking-wider text-cyan-300">Sound-Match Check</span>
+          </div>
+          <div class="flex items-center gap-2">
+            <button type="button" data-letter-check-hear class="min-h-[44px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-amber-300 border border-amber-400/40 font-headline font-black text-xs active:scale-95 cursor-pointer">
+              ${renderIcon('volume_up', { className: 'text-base' })}
+              <span>Hear Clue</span>
+            </button>
+            ${checkStatus === 'correct' ? `<button type="button" data-letter-check-next class="min-h-[44px] px-4 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-headline font-black text-xs active:scale-95 cursor-pointer">Next Sound →</button>` : ''}
+          </div>
+        </div>
+        <p class="kid-read text-sm sm:text-base font-extrabold text-white">${escapeHtml(soundCheck.question)}</p>
+        <div class="flex flex-wrap gap-2.5">
+          ${soundCheck.options.map((opt) => `
+          <button type="button" data-letter-check-option="${opt.letter}" data-check-target="${soundCheck.target.letter}" class="kid-read min-h-[44px] min-w-[76px] px-4 py-2 rounded-xl border-2 font-headline font-black text-base active:scale-95 transition-transform cursor-pointer ${checkStatus === 'correct' && opt.letter === soundCheck.target.letter ? 'bg-emerald-500 text-slate-950 border-emerald-300' : 'bg-[#162b3f] hover:bg-[#1d3750] text-white border-cyan-400/50'}">${opt.letter} ${opt.letter.toLowerCase()}</button>`).join('')}
+        </div>
+        ${checkFeedback ? `<p data-letter-check-feedback role="status" aria-live="polite" class="text-xs font-bold ${checkStatus === 'correct' ? 'text-emerald-300' : 'text-amber-300'}">${escapeHtml(checkFeedback)}</p>` : ''}
+      </section>
       <div class="grid grid-cols-4 sm:grid-cols-6 lg:grid-cols-9 gap-2.5">
         ${LETTER_SOUNDS.map((c, i) => {
           const isPracticed = practiced.has(c.letter);
@@ -167,5 +225,55 @@ export function attachLetterSoundsListeners() {
       Sound.click?.();
       store.navigate('world_map', { gameId: 'rex_word_wall' });
     });
+  });
+
+  document.querySelector('[data-letter-check-hear]')?.addEventListener('click', () => {
+    Sound.click?.();
+    const prompt = getSoundCheckPrompt(checkIndex);
+    const clueSpeech = `${prompt.target.say}, like ${prompt.target.word}.`;
+    speakCompanion(clueSpeech, { petId: 'rex' });
+    announceStatus(clueSpeech, { politeness: 'polite' });
+  });
+
+  document.querySelectorAll('[data-letter-check-option]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const heroId = store.getState().selectedHero?.id || null;
+      selectedHeroId = heroId;
+      const prompt = getSoundCheckPrompt(checkIndex);
+      const chosen = btn.getAttribute('data-letter-check-option');
+      if (chosen === prompt.target.letter) {
+        const firstTryCorrect = checkMissedCount === 0;
+        store.recordSkillAttempt({
+          skillKey: prompt.standard,
+          firstTryCorrect,
+          missedCount: checkMissedCount,
+          heroId
+        });
+        checkStatus = 'correct';
+        checkFeedback = firstTryCorrect
+          ? `Super! ${prompt.target.letter} says "${prompt.target.say}", like ${prompt.target.word}!`
+          : `You found ${prompt.target.letter}! Great job!`;
+        Sound.coin?.();
+      } else {
+        checkMissedCount += 1;
+        store.recordSkillAttempt({
+          skillKey: prompt.standard,
+          firstTryCorrect: false,
+          missedCount: 1,
+          heroId
+        });
+        checkStatus = 'wrong';
+        checkFeedback = prompt.hint;
+        Sound.chirp?.();
+      }
+      store.notify();
+    });
+  });
+
+  document.querySelector('[data-letter-check-next]')?.addEventListener('click', () => {
+    Sound.click?.();
+    checkIndex += 1;
+    resetSoundCheck();
+    store.notify();
   });
 }

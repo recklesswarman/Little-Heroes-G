@@ -22,7 +22,7 @@ export class GermBustersGame extends BaseArcadeGame {
     });
 
     // Round timer & stats
-    this.timeLeft = this.toddlerMode ? 40 : 30;
+    this.timeLeft = this.getDifficultyConfig().roundTime;
     this.score = 0;
     this.bugsBopped = 0;
     this.streak = 0;
@@ -46,6 +46,31 @@ export class GermBustersGame extends BaseArcadeGame {
     this.handlePointerDown = this.handlePointerDown.bind(this);
     this.handleKeyDown = this.handleKeyDown.bind(this);
     this.bindEvents();
+  }
+
+  getDifficultyConfig(tier = this.difficulty) {
+    if (tier === 'easy') {
+      return {
+        roundTime: 40,
+        spawnInterval: 1.6,
+        maxSimultaneous: 1,
+        durations: { golden: 2.5, cavity: 2.8, tartar: 3.0 }
+      };
+    }
+    if (tier === 'hard') {
+      return {
+        roundTime: 30,
+        spawnInterval: 0.75,
+        maxSimultaneous: 3,
+        durations: { golden: 0.95, cavity: 1.25, tartar: 1.55 }
+      };
+    }
+    return {
+      roundTime: 30,
+      spawnInterval: 1.1,
+      maxSimultaneous: 2,
+      durations: { golden: 1.4, cavity: 1.8, tartar: 2.2 }
+    };
   }
 
   initBurrows() {
@@ -235,7 +260,7 @@ export class GermBustersGame extends BaseArcadeGame {
   }
 
   restart() {
-    this.timeLeft = this.toddlerMode ? 40 : 30;
+    this.timeLeft = this.getDifficultyConfig().roundTime;
     this.score = 0;
     this.bugsBopped = 0;
     this.streak = 0;
@@ -262,7 +287,7 @@ export class GermBustersGame extends BaseArcadeGame {
 
     // Spawn sugar bugs
     this.spawnTimer += dt;
-    const interval = this.toddlerMode ? 1.6 : 1.1;
+    const interval = this.getDifficultyConfig().spawnInterval;
     if (this.spawnTimer > interval) {
       this.spawnTimer = 0;
       this.trySpawnBug();
@@ -308,8 +333,18 @@ export class GermBustersGame extends BaseArcadeGame {
     const emptyBurrows = this.burrows.filter(b => !b.bug);
     if (emptyBurrows.length === 0) return;
 
-    // Pick 1 or 2 burrows
-    const countToSpawn = (this.toddlerMode || emptyBurrows.length < 3) ? 1 : (Math.random() > 0.6 ? 2 : 1);
+    // Pick simultaneous burrows based on difficulty tier
+    const diffConfig = this.getDifficultyConfig();
+    let countToSpawn = 1;
+    if (this.difficulty === 'hard') {
+      if (emptyBurrows.length >= 3 && Math.random() < 0.4) {
+        countToSpawn = 3;
+      } else if (emptyBurrows.length >= 2 && Math.random() < 0.7) {
+        countToSpawn = 2;
+      }
+    } else if (!this.toddlerMode && emptyBurrows.length >= 3) {
+      countToSpawn = Math.random() > 0.6 ? 2 : 1;
+    }
     const shuffled = [...emptyBurrows].sort(() => Math.random() - 0.5);
 
     for (let i = 0; i < Math.min(countToSpawn, shuffled.length); i++) {
@@ -325,7 +360,7 @@ export class GermBustersGame extends BaseArcadeGame {
           subEmoji: '🌟',
           color: '#f59e0b',
           points: 50,
-          duration: this.toddlerMode ? 2.5 : 1.4
+          duration: diffConfig.durations.golden
         };
       } else if (roll < 0.55) {
         // Sneaky Cavity Critter (cyan/slate)
@@ -335,7 +370,7 @@ export class GermBustersGame extends BaseArcadeGame {
           subEmoji: '🦷',
           color: '#00d2d3',
           points: 20,
-          duration: this.toddlerMode ? 2.8 : 1.8
+          duration: diffConfig.durations.cavity
         };
       } else {
         // Sticky Tartar Bug (amber)
@@ -345,7 +380,7 @@ export class GermBustersGame extends BaseArcadeGame {
           subEmoji: '🫧',
           color: '#ffb961',
           points: 10,
-          duration: this.toddlerMode ? 3.0 : 2.2
+          duration: diffConfig.durations.tartar
         };
       }
 
@@ -542,9 +577,12 @@ export class GermBustersGame extends BaseArcadeGame {
   }
 
   renderHUD(ctx) {
+    const tierLabel = this.difficulty === 'easy'
+      ? '👶 Toddler Mode'
+      : (this.difficulty === 'hard' ? '⚡ Hard Mode' : '🚀 Big Kid');
     const modeLabel = this.streak >= 3
       ? `🔥 ${this.streak}x Combo!`
-      : (this.toddlerMode ? '👶 Toddler Mode' : '🚀 Big Kid');
+      : tierLabel;
 
     this.renderTopHud(ctx, {
       scoreText: `⭐ ${this.score}`,
