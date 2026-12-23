@@ -395,12 +395,9 @@ await test('src/main.js restricts destroyActiveCanvas() to route transitions and
   assert.ok(bridgeSrc.includes("store.notify(['wallet', 'header', 'approvals'])"), 'ledgerStoreBridge wallet update tagged');
 });
 
-await test('src/main.js enforces slice contracts without speculative HTML diffing while keeping shell slots synced', () => {
+await test('src/main.js re-renders when a change the view ignores would alter its markup', () => {
   const src = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
-  assert.doesNotMatch(src, /viewSpec\.renderFn\(\) !== lastMainHtml/, 'speculative HTML diff fallback must be removed');
-  assert.doesNotMatch(src, /\blastMainHtml\b/, 'unused lastMainHtml cache must be removed');
-  assert.doesNotMatch(src, /\bviewIgnoresChange\b/, 'unused viewIgnoresChange flag must be removed');
-  assert.match(src, /!isShellOnlyUpdate\(changedSlices\)/, 'shell-only updates skip #main-content');
+  assert.match(src, /viewSpec\.renderFn\(\) !== lastMainHtml/, 'ignored slices compare markup so nothing goes stale');
   assert.match(src, /captureFieldDrafts\(app\)/, 'typed drafts in modals survive a modal slot rewrite');
   assert.doesNotMatch(src, /shouldCheckHeader|shouldCheckNav|shouldCheckModals/, 'shell slots are always diffed');
 });

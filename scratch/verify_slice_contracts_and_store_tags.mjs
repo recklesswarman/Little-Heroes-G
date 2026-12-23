@@ -2,8 +2,7 @@
  * scratch/verify_slice_contracts_and_store_tags.mjs
  *
  * Regression test & micro-benchmark for:
- * 1. src/main.js slice contract enforcement (no speculative HTML diff, no lastMainHtml,
- *    no viewIgnoresChange, shell-only updates skip #main-content, no post-patch renderFn()).
+ * 1. src/main.js slice contracts, keeping the markup-diff safety net for ignored slices
  * 2. Shell notifications (['pwa', 'header'], ['reducedMotion', 'header'],
  *    ['connectivity', 'sync', 'header']) update the header slot and invoke 0 renderFn() calls.
  * 3. Analytics-safe updates (['taskCompletionLogs', 'analytics']) patch ECharts in place via
@@ -96,14 +95,10 @@ console.log('🧪 Running Slice Contract Enforcement & Store Tag Propagation Tes
 // ---------------------------------------------------------------------------
 // 1. Static guardrails on src/main.js
 // ---------------------------------------------------------------------------
-await test('src/main.js removes speculative HTML diff, viewIgnoresChange, and lastMainHtml cache', () => {
+await test('src/main.js honours slice contracts and keeps the stale-markup safety net', () => {
   const mainSrc = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
-  assert.doesNotMatch(mainSrc, /viewSpec\.renderFn\(\) !== lastMainHtml/, 'speculative HTML diff must not exist');
-  assert.doesNotMatch(mainSrc, /if \(!didReplaceMainHtml\)\s*lastMainHtml\s*=/, 'post-patch renderFn() must not exist');
-  assert.doesNotMatch(mainSrc, /\blastMainHtml\b/, 'lastMainHtml cache must be removed');
-  assert.doesNotMatch(mainSrc, /\bviewIgnoresChange\b/, 'viewIgnoresChange flag must be removed');
-  assert.match(mainSrc, /if \(!shouldUpdateMain && !isShellOnlyUpdate\(changedSlices\)\)/, 'shell-only guard must gate #main-content');
-  assert.match(mainSrc, /mountedViewMod\.update\(state,\s*changedSlices,\s*slots\.mainSlot,\s*viewCtx\)/, 'update() receives changedSlices directly');
+  assert.match(mainSrc, /viewSpec\.renderFn\(\) !== lastMainHtml/, 'ignored slices compare markup so nothing goes stale');
+  assert.match(mainSrc, /!isShellOnlyUpdate\(changedSlices\)/, 'shell-only updates are not subscribed updates');
 });
 
 // ---------------------------------------------------------------------------

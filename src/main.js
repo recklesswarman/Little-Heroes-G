@@ -77,6 +77,7 @@ let mountedViewMod = null;
 let lastHeaderHtml = null;
 let lastNavHtml = null;
 let lastModalsHtml = null;
+let lastMainHtml = null;
 let attachedLiveRexMod = null;
 
 const SHELL_ONLY_SLICES = new Set([
@@ -111,6 +112,7 @@ function teardownStandardShellMount() {
   lastHeaderHtml = null;
   lastNavHtml = null;
   lastModalsHtml = null;
+  lastMainHtml = null;
   attachedLiveRexMod = null;
   destroyActiveCanvas();
   loadedModal('live_rex')?.cleanupLiveRexWidget?.();
@@ -771,15 +773,22 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false, cha
   const isMainViewMount = isInitialShellMount || isCanonicalTransition || mountedViewKey !== effectiveViewKey;
 
   // Determine whether #main-content needs a DOM update before capturing focus/drafts.
-  // Always render on route transitions or untagged notifications; skip shell-only updates
-  // and honor subscribedSlices for lifecycle views.
+  // A tagged change the view does not subscribe to (sync, wallet, connectivity...) still
+  // re-renders when the view's markup would differ, so nothing on screen goes stale.
   let shouldUpdateMain = isMainViewMount || changedSlices == null;
-  if (!shouldUpdateMain && !isShellOnlyUpdate(changedSlices)) {
+  let viewIgnoresChange = false;
+  if (!shouldUpdateMain) {
     const usesLifecycle = typeof mountedViewMod?.update === 'function';
     const viewSlices = mountedViewMod?.subscribedSlices;
-    shouldUpdateMain = usesLifecycle
+    const subscribed = usesLifecycle
       ? (!viewSlices || viewSlices.some((s) => changedSlices.has(s)))
-      : true;
+      : !isShellOnlyUpdate(changedSlices);
+    if (subscribed) {
+      shouldUpdateMain = true;
+    } else {
+      shouldUpdateMain = viewSpec.renderFn() !== lastMainHtml;
+      viewIgnoresChange = usesLifecycle && shouldUpdateMain;
+    }
   }
 
   // Capture focus/drafts before any slot is rewritten
@@ -971,6 +980,7 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false, cha
   let didReplaceMainHtml = false;
   const setMainContent = (html) => {
     didReplaceMainHtml = true;
+    lastMainHtml = html;
     // Stop the outgoing markup's animation loop, as a full re-render always did.
     destroyActiveCanvas();
     setMainSlotContent(slots.mainSlot, {
@@ -993,7 +1003,9 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false, cha
     mountedViewKey = effectiveViewKey;
   } else if (shouldUpdateMain) {
     if (mountedViewMod && typeof mountedViewMod.update === 'function') {
-      mountedViewMod.update(state, changedSlices, slots.mainSlot, viewCtx);
+      mountedViewMod.update(state, viewIgnoresChange ? null : changedSlices, slots.mainSlot, viewCtx);
+      // Patched in place (charts): remember the markup this state renders to.
+      if (!didReplaceMainHtml) lastMainHtml = viewSpec.renderFn();
     } else {
       setMainContent(viewSpec.renderFn());
       viewSpec.attachFn();
