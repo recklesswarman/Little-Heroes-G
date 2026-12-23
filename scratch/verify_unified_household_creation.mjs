@@ -10,8 +10,10 @@
  *     (ensuring firestoreSyncService._doPush writes heroesMap, inventory, heroHQ, parents)
  *  4. Falls back to legacy mode offline without blocking or losing parent ownership
  *  5. HouseholdLinkModal uses inline Create New Household panel (no window.prompt),
- *     keeps Firebase Parent Account card + Persistent Link Active badge visible,
+ *     keeps Parent Account card + Auto-Synced badge visible,
  *     shows parent name, hero count, loading state, and inline status
+ *  6. HouseholdLinkModal uses plain family-sync copy, plain quota copy,
+ *     gated join error fallback, and collapsed Switch or Create Household disclosure
  *  6. ParentPortalView awaits async createNewHousehold, disables controls during loading,
  *     prevents double submissions, and displays inline error feedback on cloud link failure
  */
@@ -24,9 +26,10 @@ const { store } = await import('../src/state/store.js');
 const { walletService } = await import('../src/services/walletService.js');
 const { ledgerClient } = await import('../src/services/ledgerClient.js');
 const { persistentLink } = await import('../src/services/persistentLinkService.js');
-const { firestoreSync } = await import('../src/services/firestoreSyncService.js');
+const { firestoreSync, markQuotaExhaustedGlobal } = await import('../src/services/firestoreSyncService.js');
 const {
   renderHouseholdLinkModal,
+  attachHouseholdLinkModalListeners,
   setHouseholdLinkModalState
 } = await import('../src/components/HouseholdLinkModal.js');
 
@@ -329,10 +332,11 @@ await test('persistentLink error is captured in result without losing parent own
   }
 });
 
-// 5. HouseholdLinkModal: no window.prompt, inline panel shows parent card, Persistent Link Active, parent name, hero count, loading & status
+// 5. HouseholdLinkModal: no window.prompt, inline panel shows parent card, Auto-Synced, parent name, hero count, loading & status
 await test('HouseholdLinkModal renders inline Create New Household panel without window.prompt', async () => {
   const modalSrc = fs.readFileSync(path.resolve('src/components/HouseholdLinkModal.js'), 'utf8');
   assert.ok(!modalSrc.includes('prompt('), 'HouseholdLinkModal must not use blocking window.prompt');
+  assert.ok(!modalSrc.includes('Unlock Parent Portal'), 'HouseholdLinkModal must not show contradictory Unlock Parent Portal instructions');
 
   store.unlockParentSession();
   store.state.heroes = [makeHero('hero_leo', 'Leo'), makeHero('hero_maya', 'Maya')];
@@ -364,11 +368,16 @@ await test('HouseholdLinkModal renders inline Create New Household panel without
     });
 
     const openHtml = renderHouseholdLinkModal();
-    assert.match(openHtml, /Firebase Parent Account/, 'keeps Firebase Parent Account card visible');
-    assert.match(openHtml, /Persistent Link Active/, 'keeps Persistent Link Active badge visible');
+    assert.match(openHtml, /Parent Account/, 'keeps Parent Account card visible');
+    assert.doesNotMatch(openHtml, /Firebase Parent Account/, 'removes Firebase vendor jargon');
+    assert.match(openHtml, /Auto-Synced/, 'keeps Auto-Synced badge visible');
+    assert.doesNotMatch(openHtml, /Persistent Link Active/, 'removes Persistent Link Active jargon');
+    assert.match(openHtml, /Stays Signed In/, 'shows simplified Stays Signed In copy');
+    assert.doesNotMatch(openHtml, /Automatic Stay-Signed-In|Auto-Renew/, 'removes Automatic Stay-Signed-In and Auto-Renew jargon');
     assert.match(openHtml, /Sarah Miller/, 'shows signed-in parent name');
     assert.match(openHtml, /2 local heroes \(Leo, Maya\)/, 'shows local hero count and names');
     assert.match(openHtml, /id="household-create-panel"/, 'renders inline creation panel');
+    assert.doesNotMatch(openHtml, /id="household-switch-create-disclosure"/, 'hides collapsed disclosure while inline create panel is open');
     assert.match(openHtml, /id="household-create-name-input"/, 'renders family name input');
     assert.match(openHtml, /Create &amp; Link Household/, 'renders submit button');
 
@@ -378,7 +387,7 @@ await test('HouseholdLinkModal renders inline Create New Household panel without
     assert.match(loadingHtml, /Creating &amp; Linking\.\.\./, 'shows loading copy while provisioning');
     assert.match(loadingHtml, /id="household-create-submit-btn"[\s\S]*?disabled/, 'disables submit button while loading');
 
-    // Success state after closing inline panel
+    // Success state after closing inline panel shows collapsed secondary workflows
     setHouseholdLinkModalState({
       isCreateOpen: false,
       isCreateLoading: false,
@@ -386,11 +395,65 @@ await test('HouseholdLinkModal renders inline Create New Household panel without
     });
     const successHtml = renderHouseholdLinkModal();
     assert.match(successHtml, /id="household-create-success"/, 'renders inline success status');
-    assert.match(successHtml, /Persistent Link Active/, 'keeps Persistent Link Active badge visible after creation');
+    assert.match(successHtml, /Auto-Synced/, 'keeps Auto-Synced badge visible after creation');
+    assert.match(successHtml, /<details[^>]*id="household-switch-create-disclosure"(?![^>]*\bopen\b)/, 'renders Switch or Create Household disclosure collapsed by default');
+    assert.match(successHtml, /Switch or Create Household/, 'labels collapsed disclosure clearly');
+    assert.match(successHtml, /id="household-switch-create-disclosure"[\s\S]*id="household-join-input"[\s\S]*id="household-join-btn"[\s\S]*id="household-create-fresh-btn"[\s\S]*<\/details>/, 'nests join and create triggers inside the collapsed disclosure');
+
+    // Non-persistent mode uses "This Device" instead of "Standard Mode"
+    persistentLink.isLinked = () => false;
+    const localDeviceHtml = renderHouseholdLinkModal();
+    assert.match(localDeviceHtml, /This Device/, 'uses This Device label when not persistent-linked');
+    assert.doesNotMatch(localDeviceHtml, /Standard Mode/, 'removes Standard Mode jargon');
+
+    // Quota exhausted state uses plain copy
+    markQuotaExhaustedGlobal(60 * 1000);
+    const quotaHtml = renderHouseholdLinkModal();
+    assert.match(quotaHtml, /Cloud sync is paused for today/, 'uses plain quota paused warning');
+    assert.match(quotaHtml, /Saved on Device/, 'uses Saved on Device status badge');
+    assert.doesNotMatch(quotaHtml, /Cloud daily free write limit reached|Local Mode \(Quota Safe\)/, 'removes billing and quota jargon');
+    markQuotaExhaustedGlobal(0);
   } finally {
+    markQuotaExhaustedGlobal(0);
     persistentLink.isLinked = prevIsLinked;
     persistentLink.getSession = prevGetSession;
     setHouseholdLinkModalState({ isOpen: false, isCreateOpen: false, isCreateLoading: false, createError: '', createSuccess: '' });
+  }
+});
+
+// 5b. Join error fallback omits invite token copy when PARENT_INVITES_ENABLED is false
+await test('HouseholdLinkModal join error fallback gates invite copy on PARENT_INVITES_ENABLED', async () => {
+  const prevJoin = firestoreSync.joinHousehold;
+  const prevShowNotice = store.showNotice;
+  const notices = [];
+  firestoreSync.joinHousehold = async () => ({ success: false });
+  store.showNotice = (notice) => notices.push(notice);
+
+  const prevGetById = document.getElementById;
+  const listeners = {};
+  const joinInput = { value: 'HERO-TEST9999' };
+  const joinBtn = {
+    disabled: false,
+    textContent: 'Join',
+    addEventListener: (ev, cb) => { listeners[ev] = cb; }
+  };
+  document.getElementById = (id) => {
+    if (id === 'household-join-btn') return joinBtn;
+    if (id === 'household-join-input') return joinInput;
+    return null;
+  };
+
+  try {
+    attachHouseholdLinkModalListeners();
+    assert.equal(typeof listeners.click, 'function', 'attaches click listener to #household-join-btn');
+    await listeners.click();
+    assert.equal(notices.length, 1, 'shows error notice on failed join');
+    assert.equal(notices[0].message, 'Please check the household code and try again.');
+    assert.doesNotMatch(notices[0].message, /invite token/i, 'omits invite token wording when invites are disabled');
+  } finally {
+    document.getElementById = prevGetById;
+    firestoreSync.joinHousehold = prevJoin;
+    store.showNotice = prevShowNotice;
   }
 });
 
