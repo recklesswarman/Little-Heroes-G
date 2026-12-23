@@ -76,22 +76,22 @@ export function hasLocalHouseholdProgress(state) {
 // should see the dashboard or the Landing Auth Wall.
 //
 // True does NOT mean the device has a household code: a device with local
-// progress but no usable code (usableHouseholdCode) is "existing" and runs
-// local-only. Only a usable code may ever be synced, joined or linked.
+// progress or configured household parent records but no usable code
+// (usableHouseholdCode) is "existing" and runs local-only. A bare parentUser
+// from an in-progress sign-up does NOT count as an existing household.
 export function isExistingActiveHousehold(state) {
+  if (!state || typeof state !== 'object') return false;
   const hasActiveSyncCode = Boolean(usableHouseholdCode(state.household?.syncCode));
 
-  const hasParent = Boolean(
-    (state.household?.parentUser &&
-      !state.household.parentUser.isAnonymous &&
-      (state.household.parentUser.uid || state.household.parentUser.email)) ||
-    (state.household?.parents && state.household.parents.length > 0) ||
-    (state.household?.parentEmails && state.household.parentEmails.length > 0)
+  const hasConfiguredParents = Boolean(
+    (Array.isArray(state.household?.parents) && state.household.parents.length > 0) ||
+    (Array.isArray(state.household?.parentEmails) && state.household.parentEmails.length > 0)
   );
 
-  // A bare isHouseholdConfigured flag is deliberately NOT a signal on its own:
-  // without a usable code it only ever meant "was handed the shared fallback
-  // code", which is not this family's household.
+  // A bare isHouseholdConfigured flag or bare parentUser is deliberately NOT a
+  // signal on its own: an unconfigured parentUser belongs to active onboarding,
+  // and a bare configured flag without a usable code only ever meant a retired
+  // shared fallback.
   //
   // Note: unlockedPetIds/hasChosenStarterPet/activePetId are deliberately NOT
   // checked (in hasLocalHouseholdProgress) -- store.js's pet-progression
@@ -101,7 +101,7 @@ export function isExistingActiveHousehold(state) {
   // real customization.
   return Boolean(
     hasActiveSyncCode ||
-    hasParent ||
+    hasConfiguredParents ||
     hasLocalHouseholdProgress(state)
   );
 }
@@ -154,5 +154,121 @@ export function isActiveOnboardingStep(step) {
  */
 export function isActiveUnlinkedOnboardingStep(step) {
   return step === 'join';
+}
+
+/**
+ * Returns true when state carries a non-anonymous parent account identity.
+ */
+export function hasSignedInParentUser(state) {
+  const parentUser = state?.household?.parentUser;
+  return Boolean(
+    parentUser &&
+    !parentUser.isAnonymous &&
+    (parentUser.uid || parentUser.email)
+  );
+}
+
+/**
+ * Returns true when this device has been explicitly revoked by a household parent.
+ */
+export function isDeviceRevokedState(state, deviceId = null) {
+  if (!state || typeof state !== 'object') return false;
+  return Boolean(
+    state.isDeviceRevoked === true ||
+    (deviceId && (
+      state.devices?.[deviceId]?.revoked === true ||
+      (Array.isArray(state.revokedDeviceIds) && state.revokedDeviceIds.includes(deviceId))
+    ))
+  );
+}
+
+/**
+ * Shared pure household readiness resolver used across store.js,
+ * firebaseAuthService.js, and main.js.
+ *
+ * Classifies a device into exactly one of four states in strict precedence order:
+ * 1. 'revoked'                  - device was revoked; stays locked on 'auth'
+ * 2. 'existing_household'       - usable syncCode, configured parents/emails, or local progress
+ * 3. 'active_parent_onboarding' - signed-in non-anonymous parent on 'choice', 'create', or 'join'
+ * 4. 'unauthenticated_visitor'  - unconfigured device without an active parent onboarding session
+ *
+ * Never assigns a retired shared code or any default syncCode.
+ */
+export function resolveHouseholdReadiness(state, {
+  deviceId = null,
+  persistentCode = '',
+  hasConfirmedAuthSession = true,
+  preserveUnlinkedOnboarding = false
+} = {}) {
+  const isRevoked = isDeviceRevokedState(state, deviceId);
+  if (isRevoked) {
+    return {
+      status: 'revoked',
+      isRevoked: true,
+      isExistingHousehold: false,
+      isAuthenticated: false,
+      isHouseholdConfigured: false,
+      pendingHouseholdHandoff: false,
+      householdSetupStep: 'auth',
+      syncCode: '',
+      shouldClearParentUser: Boolean(state?.household?.parentUser?.isAnonymous)
+    };
+  }
+
+  const syncCode = usableHouseholdCode(state?.household?.syncCode) || usableHouseholdCode(persistentCode) || '';
+  const candidateState = (state && typeof state === 'object')
+    ? {
+        ...state,
+        household: {
+          ...(state.household || {}),
+          syncCode
+        }
+      }
+    : { household: { syncCode } };
+
+  if (isExistingActiveHousehold(candidateState)) {
+    const pendingHouseholdHandoff = state?.pendingHouseholdHandoff === true;
+    return {
+      status: 'existing_household',
+      isRevoked: false,
+      isExistingHousehold: true,
+      isAuthenticated: true,
+      isHouseholdConfigured: true,
+      pendingHouseholdHandoff,
+      householdSetupStep: pendingHouseholdHandoff ? 'handoff' : 'ready',
+      syncCode,
+      shouldClearParentUser: Boolean(state?.household?.parentUser?.isAnonymous)
+    };
+  }
+
+  const currentStep = state?.householdSetupStep;
+  if (hasConfirmedAuthSession && hasSignedInParentUser(state) && isActiveOnboardingStep(currentStep)) {
+    return {
+      status: 'active_parent_onboarding',
+      isRevoked: false,
+      isExistingHousehold: false,
+      isAuthenticated: true,
+      isHouseholdConfigured: false,
+      pendingHouseholdHandoff: false,
+      householdSetupStep: currentStep,
+      syncCode: '',
+      shouldClearParentUser: false
+    };
+  }
+
+  const preservedStep = preserveUnlinkedOnboarding && isActiveUnlinkedOnboardingStep(currentStep)
+    ? currentStep
+    : 'auth';
+  return {
+    status: 'unauthenticated_visitor',
+    isRevoked: false,
+    isExistingHousehold: false,
+    isAuthenticated: false,
+    isHouseholdConfigured: false,
+    pendingHouseholdHandoff: false,
+    householdSetupStep: preservedStep,
+    syncCode: '',
+    shouldClearParentUser: Boolean(state?.household?.parentUser)
+  };
 }
 
