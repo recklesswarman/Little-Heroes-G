@@ -35,10 +35,28 @@ export function runWithLedgerTraceContext<T>(ctx: LedgerTraceContext, fn: () => 
 const REDACTED_KEY_RE = /^(authorization|cookie|set-cookie|pin|newpin|currentpin|parentpin|password|passcode|token|secret|apikey|api_key|credential|credentials|passkey|assertion|attestation|response|clientdatajson|authenticatordata|signature|publickey|email|childname|child_name|kidname|kid_name|idtoken|id_token|x-api-key|usermessage|user_message|text|transcripttext|reply|audiobase64|audio_base64)$/i;
 // Household / sync codes are join credentials: log a short one-way tag instead, so lines still correlate.
 const HOUSEHOLD_CODE_KEY_RE = /^(code|householdcode|household_code|synccode|sync_code|householdsynccode|householdid|household_id)$/i;
+// Firebase Auth UIDs are personal identifiers: match functions/src/logging.ts and securityAudit.ts.
+const UID_KEY_RE = /^(uid|uids|targetuid|actoruid|revokeduids)$/i;
+const HOUSEHOLD_PATH_RE = /households\/([^/\s"']+)/g;
+const HOUSEHOLD_TAG_RE = /^hh_[0-9a-f]{10}$/;
+
+function idTag(prefix: string, value: unknown): string | null {
+  if (value === null || value === undefined || value === "") return null;
+  return prefix + crypto.createHash("sha256").update("little-heroes-log:" + String(value)).digest("hex").slice(0, 10);
+}
 
 export function householdTag(value: unknown): string | null {
-  if (value === null || value === undefined || value === "") return null;
-  return "hh_" + crypto.createHash("sha256").update("little-heroes-log:" + String(value)).digest("hex").slice(0, 10);
+  return idTag("hh_", value);
+}
+
+export function uidTag(value: unknown): string | null {
+  return idTag("uid_", value);
+}
+
+export function redactHouseholdPaths(text: string): string {
+  return text.replace(HOUSEHOLD_PATH_RE, (_m, code: string) =>
+    HOUSEHOLD_TAG_RE.test(code) ? `households/${code}` : `households/${householdTag(code) || "hh_unknown"}`
+  );
 }
 
 export interface LedgerLogFields {
@@ -189,9 +207,9 @@ export function extractRequestId(headers?: Record<string, unknown>, data?: unkno
 }
 
 export function errorSummary(err: unknown, fallback = "unknown"): string {
-  if (err instanceof Error) return err.message.slice(0, 300) || fallback;
-  if (typeof err === "string") return err.slice(0, 300) || fallback;
-  return String(err ?? fallback).slice(0, 300);
+  if (err instanceof Error) return redactHouseholdPaths(err.message).slice(0, 300) || fallback;
+  if (typeof err === "string") return redactHouseholdPaths(err).slice(0, 300) || fallback;
+  return redactHouseholdPaths(String(err ?? fallback)).slice(0, 300);
 }
 
 export function statusFromError(err: unknown): number {
@@ -204,10 +222,13 @@ export function statusFromError(err: unknown): number {
 export function redactLedgerFields(value: unknown, depth = 0): unknown {
   if (value === null || value === undefined) return value;
   if (depth > 4) return "[Truncated]";
+  if (typeof value === "string") {
+    return redactHouseholdPaths(value);
+  }
   if (value instanceof Error) {
     return {
       name: value.name || "Error",
-      message: String(value.message || "").slice(0, 300),
+      message: redactHouseholdPaths(String(value.message || "")).slice(0, 300),
     };
   }
   if (Array.isArray(value)) {
@@ -218,6 +239,8 @@ export function redactLedgerFields(value: unknown, depth = 0): unknown {
     for (const [key, val] of Object.entries(value as Record<string, unknown>)) {
       if (HOUSEHOLD_CODE_KEY_RE.test(key) && (typeof val === "string" || typeof val === "number")) {
         out[key] = householdTag(val);
+      } else if (UID_KEY_RE.test(key)) {
+        out[key] = Array.isArray(val) ? val.slice(0, 20).map(uidTag) : uidTag(val);
       } else if (REDACTED_KEY_RE.test(key)) {
         out[key] = "[REDACTED]";
       } else {
@@ -229,7 +252,7 @@ export function redactLedgerFields(value: unknown, depth = 0): unknown {
   return value;
 }
 
-function buildPayload(event: string, fields: LedgerLogFields = {}): Record<string, unknown> {
+export function buildLedgerLogPayload(event: string, fields: LedgerLogFields = {}): Record<string, unknown> {
   const safe = redactLedgerFields(fields) as Record<string, unknown>;
   const active = getActiveLedgerTraceContext();
   const requestId = safe.requestId !== undefined
@@ -253,13 +276,268 @@ function buildPayload(event: string, fields: LedgerLogFields = {}): Record<strin
 }
 
 export function logLedgerInfo(event: string, message: string, fields: LedgerLogFields = {}): void {
-  logger.info(message, buildPayload(event, fields));
+  logger.info(redactHouseholdPaths(message), buildLedgerLogPayload(event, fields));
 }
 
 export function logLedgerWarn(event: string, message: string, fields: LedgerLogFields = {}): void {
-  logger.warn(message, buildPayload(event, fields));
+  logger.warn(redactHouseholdPaths(message), buildLedgerLogPayload(event, fields));
 }
 
 export function logLedgerError(event: string, message: string, fields: LedgerLogFields = {}): void {
-  logger.error(message, buildPayload(event, fields));
+  logger.error(redactHouseholdPaths(message), buildLedgerLogPayload(event, fields));
+}
+
+export interface LedgerCustomLogger {
+  info?: (message: string, ...args: any[]) => void;
+  warn?: (message: string, ...args: any[]) => void;
+  error?: (message: string, ...args: any[]) => void;
+}
+
+function measureLatencyMs(startNs: bigint): number {
+  return Math.round(Number(process.hrtime.bigint() - startNs) / 1e4) / 100;
+}
+
+function emitWrappedLog(
+  level: "info" | "warn" | "error",
+  event: string,
+  message: string,
+  fields: LedgerLogFields,
+  customLogger?: LedgerCustomLogger
+): void {
+  if (customLogger) {
+    const fn = customLogger[level];
+    if (typeof fn === "function") {
+      fn(redactHouseholdPaths(message), buildLedgerLogPayload(event, fields));
+    }
+    return;
+  }
+  if (level === "info") logLedgerInfo(event, message, fields);
+  else if (level === "warn") logLedgerWarn(event, message, fields);
+  else logLedgerError(event, message, fields);
+}
+
+export interface LedgerHttpRequestLike {
+  headers?: Record<string, unknown>;
+  method?: string;
+  originalUrl?: string;
+  url?: string;
+  path?: string;
+}
+
+export interface LedgerHttpResponseLike {
+  statusCode?: number;
+  setHeader(name: string, value: string): void;
+}
+
+export interface RunLedgerHttpOptions {
+  functionName?: string;
+  event?: string;
+  path?: string;
+  logger?: LedgerCustomLogger;
+}
+
+export async function runLedgerHttpWithTrace<T>(
+  req: LedgerHttpRequestLike | unknown,
+  res: LedgerHttpResponseLike,
+  fn: (ctx: LedgerTraceContext) => Promise<T> | T,
+  options: RunLedgerHttpOptions = {}
+): Promise<T> {
+  const reqObj = (req && typeof req === "object" ? req : {}) as LedgerHttpRequestLike;
+  const ctx = parseLedgerTraceContext(reqObj.headers);
+  res.setHeader("X-Request-Id", ctx.requestId);
+  res.setHeader("traceparent", ctx.traceparent);
+
+  const method = typeof reqObj.method === "string" && reqObj.method.trim() ? reqObj.method.trim().toUpperCase() : "GET";
+  const rawPath = reqObj.originalUrl || reqObj.url || reqObj.path || options.path || "/";
+  const pathOnly = String(rawPath).split("?")[0] || "/";
+  const event = options.event || "http_request";
+  const fnName = options.functionName || "unknown";
+  const startNs = process.hrtime.bigint();
+
+  return ledgerTraceStorage.run(ctx, async () => {
+    try {
+      const result = await fn(ctx);
+      const latencyMs = measureLatencyMs(startNs);
+      const status = Number(res.statusCode) || 200;
+      const fields: LedgerLogFields = {
+        functionName: fnName,
+        requestId: ctx.requestId,
+        status,
+        latencyMs,
+        method,
+        path: pathOnly,
+      };
+      const msg = `${method} ${pathOnly} ${status}`;
+      const level = status >= 500 ? "error" : status >= 400 ? "warn" : "info";
+      emitWrappedLog(level, event, msg, fields, options.logger);
+      return result;
+    } catch (err) {
+      const latencyMs = measureLatencyMs(startNs);
+      const status = statusFromError(err);
+      emitWrappedLog(
+        "error",
+        event,
+        `${method} ${pathOnly} ${status}`,
+        {
+          functionName: fnName,
+          requestId: ctx.requestId,
+          status,
+          latencyMs,
+          method,
+          path: pathOnly,
+          error: errorSummary(err),
+        },
+        options.logger
+      );
+      throw err;
+    }
+  });
+}
+
+export interface LedgerTriggerEventLike {
+  id?: string;
+  time?: string;
+}
+
+export interface RunLedgerTriggerOptions {
+  completionEvent?: string;
+  completionMessage?: string;
+  errorEvent?: string;
+  errorMessage?: string;
+  fields?: LedgerLogFields;
+  logger?: LedgerCustomLogger;
+  shouldLogCompletion?: (result: unknown) => boolean;
+}
+
+export async function runLedgerTriggerWithTrace<T>(
+  triggerName: string,
+  event: LedgerTriggerEventLike | undefined,
+  fn: (ctx: LedgerTraceContext) => Promise<T> | T,
+  options: RunLedgerTriggerOptions = {}
+): Promise<T> {
+  const ctx = parseLedgerTraceContext();
+  const startNs = process.hrtime.bigint();
+  const baseFields: LedgerLogFields = {
+    functionName: triggerName,
+    eventId: event?.id || null,
+    ...(options.fields || {}),
+  };
+
+  return ledgerTraceStorage.run(ctx, async () => {
+    try {
+      const result = await fn(ctx);
+      if (!options.shouldLogCompletion || options.shouldLogCompletion(result)) {
+        const latencyMs = measureLatencyMs(startNs);
+        emitWrappedLog(
+          "info",
+          options.completionEvent || "ledger_trigger_complete",
+          options.completionMessage || `Trigger ${triggerName} succeeded`,
+          {
+            ...baseFields,
+            requestId: ctx.requestId,
+            status: 200,
+            latencyMs,
+          },
+          options.logger
+        );
+      }
+      return result;
+    } catch (err) {
+      const latencyMs = measureLatencyMs(startNs);
+      emitWrappedLog(
+        "error",
+        options.errorEvent || "ledger_trigger_error",
+        options.errorMessage || `Trigger ${triggerName} failed`,
+        {
+          ...baseFields,
+          requestId: ctx.requestId,
+          eventTime: event?.time || null,
+          status: 500,
+          latencyMs,
+          error: errorSummary(err),
+        },
+        options.logger
+      );
+      throw err;
+    }
+  });
+}
+
+export interface ScheduledSummaryLog {
+  level?: "info" | "warn";
+  event?: string;
+  message: string;
+  fields?: LedgerLogFields;
+}
+
+export interface RunLedgerScheduledOptions<T> {
+  completionEvent?: string;
+  errorEvent?: string;
+  errorMessage?: string;
+  logger?: LedgerCustomLogger;
+  summarize?: (result: T, latencyMs: number, ctx: LedgerTraceContext) => ScheduledSummaryLog | null;
+}
+
+export async function runLedgerScheduledWithTrace<T>(
+  jobName: string,
+  fn: (ctx: LedgerTraceContext) => Promise<T> | T,
+  options: RunLedgerScheduledOptions<T> = {}
+): Promise<T> {
+  const ctx = parseLedgerTraceContext();
+  const startNs = process.hrtime.bigint();
+
+  return ledgerTraceStorage.run(ctx, async () => {
+    try {
+      const result = await fn(ctx);
+      const latencyMs = measureLatencyMs(startNs);
+      if (options.summarize) {
+        const summaryLog = options.summarize(result, latencyMs, ctx);
+        if (summaryLog) {
+          emitWrappedLog(
+            summaryLog.level || "info",
+            summaryLog.event || options.completionEvent || "ledger_scheduled_complete",
+            summaryLog.message,
+            {
+              functionName: jobName,
+              requestId: ctx.requestId,
+              status: 200,
+              latencyMs,
+              ...(summaryLog.fields || {}),
+            },
+            options.logger
+          );
+        }
+      } else {
+        emitWrappedLog(
+          "info",
+          options.completionEvent || "ledger_scheduled_complete",
+          `Scheduled job ${jobName} succeeded`,
+          {
+            functionName: jobName,
+            requestId: ctx.requestId,
+            status: 200,
+            latencyMs,
+          },
+          options.logger
+        );
+      }
+      return result;
+    } catch (err) {
+      const latencyMs = measureLatencyMs(startNs);
+      emitWrappedLog(
+        "error",
+        options.errorEvent || "ledger_scheduled_error",
+        options.errorMessage || `Scheduled job ${jobName} failed`,
+        {
+          functionName: jobName,
+          requestId: ctx.requestId,
+          status: 500,
+          latencyMs,
+          error: errorSummary(err),
+        },
+        options.logger
+      );
+      throw err;
+    }
+  });
 }

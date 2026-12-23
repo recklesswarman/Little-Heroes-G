@@ -145,7 +145,7 @@ export default {
 
     return cmds;
   },
-  'functions/**/*.{js,ts}': (stagedFiles = []) => {
+  'functions/**/*.{js,mjs,ts}': (stagedFiles = []) => {
     const missing = requireSubpackageModules('functions');
     if (missing) return [missing];
     const cmds = [
