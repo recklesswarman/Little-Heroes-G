@@ -53,6 +53,7 @@ export class BubbleCannonGame extends BaseArcadeGame {
     // Stats
     this.score = 0;
     this.shotsFired = 0;
+    this.missedShots = 0;
     this.bubblesPopped = 0;
     this.streak = 0;
     this.maxStreak = 0;
@@ -68,13 +69,38 @@ export class BubbleCannonGame extends BaseArcadeGame {
     this.bindEvents();
   }
 
+  getDifficultyConfig(tier = this.difficulty) {
+    if (tier === 'easy') {
+      return {
+        initialRows: 3,
+        descendEveryMisses: 0,
+        aimGuideMaxSteps: 400,
+        allowWallBounceGuide: true
+      };
+    }
+    if (tier === 'hard') {
+      return {
+        initialRows: 5,
+        descendEveryMisses: 3,
+        aimGuideMaxSteps: 140,
+        allowWallBounceGuide: false
+      };
+    }
+    return {
+      initialRows: 4,
+      descendEveryMisses: 5,
+      aimGuideMaxSteps: 400,
+      allowWallBounceGuide: true
+    };
+  }
+
   getRandomBubbleColor() {
     return BUBBLE_COLORS[Math.floor(Math.random() * BUBBLE_COLORS.length)];
   }
 
   initGrid() {
     this.grid = [];
-    const initialRows = this.toddlerMode ? 3 : 4;
+    const initialRows = this.getDifficultyConfig().initialRows;
     for (let r = 0; r < this.maxRows; r++) {
       const row = [];
       const colsInRow = (r % 2 === 1) ? this.cols - 1 : this.cols;
@@ -210,6 +236,7 @@ export class BubbleCannonGame extends BaseArcadeGame {
   restart() {
     this.score = 0;
     this.shotsFired = 0;
+    this.missedShots = 0;
     this.bubblesPopped = 0;
     this.streak = 0;
     this.flyingOrb = null;
@@ -424,6 +451,7 @@ export class BubbleCannonGame extends BaseArcadeGame {
 
     if (cluster.length >= 3) {
       // POP!
+      this.missedShots = 0;
       this.streak++;
       if (this.streak > this.maxStreak) this.maxStreak = this.streak;
       const pts = cluster.length * 15 + this.streak * 10;
@@ -462,8 +490,9 @@ export class BubbleCannonGame extends BaseArcadeGame {
     } else {
       // Missed match
       this.streak = 0;
-      // In Big Kid mode, ceiling can descend after every 5 shots
-      if (!this.toddlerMode && this.shotsFired % 5 === 0) {
+      this.missedShots++;
+      const descendEvery = this.getDifficultyConfig().descendEveryMisses;
+      if (descendEvery > 0 && this.missedShots % descendEvery === 0) {
         this.descendCeiling();
       }
     }
@@ -617,6 +646,7 @@ export class BubbleCannonGame extends BaseArcadeGame {
   }
 
   renderAimGuide(ctx) {
+    const diffConfig = this.getDifficultyConfig();
     ctx.save();
     ctx.strokeStyle = '#00d2d3';
     ctx.lineWidth = 2.5;
@@ -633,16 +663,18 @@ export class BubbleCannonGame extends BaseArcadeGame {
     ctx.beginPath();
     ctx.moveTo(startX, startY);
 
-    // Cast ray to first bounce or ceiling
-    for (let step = 0; step < 400; step += 10) {
+    // Cast ray up to tier-configured preview distance (and optional wall bounce)
+    for (let step = 0; step < diffConfig.aimGuideMaxSteps; step += 10) {
       startX += dirX * 10;
       startY += dirY * 10;
 
       if (startX <= leftBound) {
         ctx.lineTo(startX, startY);
+        if (!diffConfig.allowWallBounceGuide) break;
         dirX = -dirX;
       } else if (startX >= rightBound) {
         ctx.lineTo(startX, startY);
+        if (!diffConfig.allowWallBounceGuide) break;
         dirX = -dirX;
       }
 
@@ -651,6 +683,7 @@ export class BubbleCannonGame extends BaseArcadeGame {
         break;
       }
     }
+    ctx.lineTo(startX, startY);
     ctx.stroke();
     ctx.restore();
   }
@@ -754,9 +787,12 @@ export class BubbleCannonGame extends BaseArcadeGame {
   }
 
   renderHUD(ctx) {
+    const tierLabel = this.difficulty === 'easy'
+      ? '👶 Toddler Laser'
+      : (this.difficulty === 'hard' ? `⚡ Shots: ${this.shotsFired}` : `Shots: ${this.shotsFired}`);
     const label = this.streak >= 2
       ? `🔥 ${this.streak}x Combo!`
-      : (this.toddlerMode ? '👶 Toddler Laser' : `Shots: ${this.shotsFired}`);
+      : tierLabel;
 
     this.renderTopHud(ctx, {
       scoreText: `⭐ ${this.score}`,

@@ -23,15 +23,8 @@ export class MazeExplorerGame extends BaseArcadeGame {
   constructor(canvas, options = {}) {
     super(canvas, options, { maxDt: 0.08 });
 
-    // Maze grid sizing (Toddler 7x5 or 7x7)
-    this.cols = this.toddlerMode ? 7 : 9;
-    this.rows = this.toddlerMode ? 5 : 7;
-    this.cellSize = Math.min(
-      Math.floor((this.width - 40) / this.cols),
-      Math.floor((this.height - 110) / this.rows)
-    );
-    this.offsetX = Math.floor((this.width - (this.cols * this.cellSize)) / 2);
-    this.offsetY = 55;
+    // Maze grid sizing by difficulty tier (easy 7x5, medium 9x7, hard 11x9)
+    this.applyGridDimensions();
 
     // Grid: 0 = path, 1 = wall
     this.grid = [];
@@ -66,6 +59,57 @@ export class MazeExplorerGame extends BaseArcadeGame {
     this.handlePointerUp = this.handlePointerUp.bind(this);
     this.handleKeyDown = this.handleKeyDown.bind(this);
     this.bindEvents();
+  }
+
+  getDifficultyConfig(tier = this.difficulty) {
+    if (tier === 'easy') {
+      return {
+        cols: 7,
+        rows: 5,
+        gemCount: 4,
+        crossConnectionChance: 0.35,
+        showBreadcrumbs: true
+      };
+    }
+    if (tier === 'hard') {
+      return {
+        cols: 11,
+        rows: 9,
+        gemCount: 9,
+        crossConnectionChance: 0,
+        showBreadcrumbs: false
+      };
+    }
+    return {
+      cols: 9,
+      rows: 7,
+      gemCount: 7,
+      crossConnectionChance: 0,
+      showBreadcrumbs: false
+    };
+  }
+
+  applyGridDimensions() {
+    const cfg = this.getDifficultyConfig();
+    this.cols = cfg.cols;
+    this.rows = cfg.rows;
+    this.cellSize = Math.min(
+      Math.floor((this.width - 40) / this.cols),
+      Math.floor((this.height - 110) / this.rows)
+    );
+    this.offsetX = Math.floor((this.width - (this.cols * this.cellSize)) / 2);
+    this.offsetY = 55;
+  }
+
+  setDifficulty(tier) {
+    const prevCols = this.cols;
+    const prevRows = this.rows;
+    super.setDifficulty(tier);
+    this.applyGridDimensions();
+    if (this.cols !== prevCols || this.rows !== prevRows) {
+      this.generateMaze();
+    }
+    return this.difficulty;
   }
 
   generateMaze() {
@@ -123,21 +167,22 @@ export class MazeExplorerGame extends BaseArcadeGame {
     if (this.goal.c > 0) this.grid[this.goal.r][this.goal.c - 1] = 0;
     if (this.goal.r > 0) this.grid[this.goal.r - 1][this.goal.c] = 0;
 
-    // For Toddler mode, open a few extra cross-connections so it's spacious
-    if (this.toddlerMode) {
+    // For easy mode, open a few extra cross-connections so it's spacious
+    const diffConfig = this.getDifficultyConfig();
+    if (diffConfig.crossConnectionChance > 0) {
       for (let r = 1; r < this.rows - 1; r++) {
         for (let c = 1; c < this.cols - 1; c++) {
-          if (Math.random() < 0.35) {
+          if (Math.random() < diffConfig.crossConnectionChance) {
             this.grid[r][c] = 0;
           }
         }
       }
     }
 
-    // Solve shortest path with BFS for Toddler breadcrumb hint
+    // Solve shortest path with BFS for easy breadcrumb hint
     this.findSolutionPath();
 
-    // Place 4-6 Star Gems along the corridors
+    // Place Star Gems along the corridors (easy: 4, medium: 7, hard: 9)
     this.gems = [];
     const openCells = [];
     for (let r = 0; r < this.rows; r++) {
@@ -148,7 +193,7 @@ export class MazeExplorerGame extends BaseArcadeGame {
       }
     }
     const shuffled = openCells.sort(() => Math.random() - 0.5);
-    const gemCount = Math.min(this.toddlerMode ? 4 : 7, shuffled.length);
+    const gemCount = Math.min(diffConfig.gemCount, shuffled.length);
     for (let i = 0; i < gemCount; i++) {
       this.gems.push({ c: shuffled[i].c, r: shuffled[i].r, collected: false });
     }
@@ -440,8 +485,8 @@ export class MazeExplorerGame extends BaseArcadeGame {
       }
     }
 
-    // 3. Toddler Mode Breadcrumb Glow Trail
-    if (this.toddlerMode && this.solutionPath.length > 0) {
+    // 3. Easy Mode Breadcrumb Glow Trail
+    if (this.getDifficultyConfig().showBreadcrumbs && this.solutionPath.length > 0) {
       ctx.save();
       ctx.strokeStyle = 'rgba(0, 210, 211, 0.4)';
       ctx.lineWidth = 3;

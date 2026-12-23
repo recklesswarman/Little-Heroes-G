@@ -18,14 +18,15 @@ export class StarlightRunnerGame extends BaseArcadeGame {
     super(canvas, options, { maxDt: 0.1 });
 
     // Game stats
+    const diffConfig = this.getDifficultyConfig();
     this.score = 0;
     this.distance = 0;
     this.fruitsCollected = 0;
     this.streak = 0;
     this.maxStreak = 0;
-    this.hearts = this.toddlerMode ? 999 : 3;
+    this.hearts = diffConfig.hearts;
     this.invincibleTimer = 0;
-    this.speed = this.toddlerMode ? 190 : 230;
+    this.speed = diffConfig.baseSpeed;
 
     // Player state
     this.groundY = this.height - 75;
@@ -63,6 +64,43 @@ export class StarlightRunnerGame extends BaseArcadeGame {
     this.handleTouchOrClick = this.handleTouchOrClick.bind(this);
     this.handleKeyDown = this.handleKeyDown.bind(this);
     this.bindEvents();
+  }
+
+  getDifficultyConfig(tier = this.difficulty) {
+    if (tier === 'easy') {
+      return {
+        hearts: 999,
+        baseSpeed: 190,
+        maxSpeed: 190,
+        speedStep: 0,
+        speedStepDistance: 150,
+        minSpawnInterval: 2.4,
+        spawnJitter: 1.2,
+        invincibleDuration: 1.6
+      };
+    }
+    if (tier === 'hard') {
+      return {
+        hearts: 3,
+        baseSpeed: 275,
+        maxSpeed: 440,
+        speedStep: 20,
+        speedStepDistance: 120,
+        minSpawnInterval: 1.1,
+        spawnJitter: 0.8,
+        invincibleDuration: 1.0
+      };
+    }
+    return {
+      hearts: 3,
+      baseSpeed: 230,
+      maxSpeed: 360,
+      speedStep: 15,
+      speedStepDistance: 150,
+      minSpawnInterval: 1.6,
+      spawnJitter: 1.2,
+      invincibleDuration: 1.6
+    };
   }
 
   initStars(count = 40) {
@@ -144,13 +182,14 @@ export class StarlightRunnerGame extends BaseArcadeGame {
   }
 
   restart() {
+    const diffConfig = this.getDifficultyConfig();
     this.score = 0;
     this.distance = 0;
     this.fruitsCollected = 0;
     this.streak = 0;
-    this.hearts = this.toddlerMode ? 999 : 3;
+    this.hearts = diffConfig.hearts;
     this.invincibleTimer = 0;
-    this.speed = this.toddlerMode ? 190 : 230;
+    this.speed = diffConfig.baseSpeed;
 
     this.player.y = this.groundY - 44;
     this.player.vy = 0;
@@ -170,10 +209,14 @@ export class StarlightRunnerGame extends BaseArcadeGame {
 
   update(dt) {
     // Distance & progressive speed
+    const diffConfig = this.getDifficultyConfig();
     this.distance += this.speed * dt * 0.1;
     this.score = Math.floor(this.distance + this.fruitsCollected * 25);
     if (!this.toddlerMode) {
-      this.speed = Math.min(360, 230 + Math.floor(this.distance / 150) * 15);
+      this.speed = Math.min(
+        diffConfig.maxSpeed,
+        diffConfig.baseSpeed + Math.floor(this.distance / diffConfig.speedStepDistance) * diffConfig.speedStep
+      );
     }
 
     if (this.options.onScoreUpdate) {
@@ -228,8 +271,8 @@ export class StarlightRunnerGame extends BaseArcadeGame {
 
     // Spawn obstacles
     this.spawnTimer += dt;
-    const minSpawnInterval = this.toddlerMode ? 2.4 : 1.6;
-    if (this.spawnTimer > minSpawnInterval + Math.random() * 1.2) {
+    const minSpawnInterval = diffConfig.minSpawnInterval;
+    if (this.spawnTimer > minSpawnInterval + Math.random() * diffConfig.spawnJitter) {
       this.spawnTimer = 0;
       this.spawnObstacle();
     }
@@ -329,9 +372,10 @@ export class StarlightRunnerGame extends BaseArcadeGame {
       Sound.chirp();
       this.spawnDust(this.player.x + 20, this.player.y + 20, '#f59e0b', 8);
     } else {
+      const diffConfig = this.getDifficultyConfig();
       this.hearts--;
       this.streak = 0;
-      this.invincibleTimer = 1.6;
+      this.invincibleTimer = diffConfig.invincibleDuration;
       this.player.stumbleTimer = 0.5;
       Sound.pop();
       this.spawnDust(this.player.x + 20, this.player.y + 20, '#f59e0b', 14);
@@ -401,14 +445,25 @@ export class StarlightRunnerGame extends BaseArcadeGame {
     this.initStars(40);
   }
 
-  setToddlerMode(enabled) {
-    super.setToddlerMode(enabled);
-    this.speed = this.toddlerMode ? 190 : 230;
+  setDifficulty(tier) {
+    super.setDifficulty(tier);
+    const diffConfig = this.getDifficultyConfig();
+    this.speed = this.toddlerMode
+      ? diffConfig.baseSpeed
+      : Math.min(
+          diffConfig.maxSpeed,
+          diffConfig.baseSpeed + Math.floor(this.distance / diffConfig.speedStepDistance) * diffConfig.speedStep
+        );
     if (this.toddlerMode) {
-      this.hearts = 999;
-    } else if (this.hearts > 3 || this.hearts <= 0) {
-      this.hearts = 3;
+      this.hearts = diffConfig.hearts;
+    } else if (this.hearts > diffConfig.hearts || this.hearts <= 0) {
+      this.hearts = diffConfig.hearts;
     }
+    return this.difficulty;
+  }
+
+  setToddlerMode(enabled) {
+    return this.setDifficulty(enabled ? 'easy' : 'medium');
   }
 
   endGame(cleared = false) {

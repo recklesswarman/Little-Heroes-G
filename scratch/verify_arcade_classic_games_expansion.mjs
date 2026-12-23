@@ -768,6 +768,195 @@ assert.strictEqual(hudGermToddler.ctx.fillTextCalls[2].fillStyle, '#10b981', 'Ge
 hudGermToddler.destroy();
 pass('GermBustersGame.renderHUD renders consecutive pills without stale fill colors in Big Kid, Combo, and Toddler modes');
 
+// -------------------------------------------------------------
+// 14. 3-TIER DIFFICULTY SCALING ACROSS ALL 4 ARCADE GAMES
+// -------------------------------------------------------------
+console.log('\n--- 14. 3-Tier Difficulty Scaling (easy / medium / hard) ---');
+
+// 14.1 StarlightRunnerGame: speed, maxSpeed, spawn interval, invincibility
+const runnerEasy = new StarlightRunnerGame(new MockCanvas(640, 400), { difficulty: 'easy' });
+const runnerMed = new StarlightRunnerGame(new MockCanvas(640, 400), { difficulty: 'medium' });
+const runnerHard = new StarlightRunnerGame(new MockCanvas(640, 400), { difficulty: 'hard' });
+assert.strictEqual(runnerEasy.difficulty, 'easy');
+assert.strictEqual(runnerEasy.toddlerMode, true);
+assert.strictEqual(runnerMed.difficulty, 'medium');
+assert.strictEqual(runnerMed.toddlerMode, false);
+assert.strictEqual(runnerHard.difficulty, 'hard');
+assert.strictEqual(runnerHard.toddlerMode, false);
+assert.ok(runnerHard.speed > runnerMed.speed && runnerMed.speed > runnerEasy.speed, 'Runner base speed increases easy < medium < hard');
+assert.ok(runnerHard.getDifficultyConfig().maxSpeed > runnerMed.getDifficultyConfig().maxSpeed, 'Runner hard maxSpeed > medium maxSpeed');
+assert.ok(runnerHard.getDifficultyConfig().minSpawnInterval < runnerMed.getDifficultyConfig().minSpawnInterval, 'Runner hard spawn interval tighter than medium');
+assert.ok(runnerHard.getDifficultyConfig().invincibleDuration < runnerMed.getDifficultyConfig().invincibleDuration, 'Runner hard invincibility shorter than medium');
+runnerMed.handleObstacleHit();
+runnerHard.handleObstacleHit();
+assert.ok(runnerHard.invincibleTimer < runnerMed.invincibleTimer, 'Runner hard collision grants shorter invincibility window');
+// Legacy toddlerMode: true compatibility
+const runnerLegacy = new StarlightRunnerGame(new MockCanvas(640, 400), { toddlerMode: true });
+assert.strictEqual(runnerLegacy.difficulty, 'easy', 'Legacy toddlerMode: true maps to difficulty: easy');
+runnerEasy.destroy();
+runnerMed.destroy();
+runnerHard.destroy();
+runnerLegacy.destroy();
+pass('StarlightRunnerGame scales speed, maxSpeed, obstacle interval, and invincibility across easy, medium, and hard');
+
+// 14.2 GermBustersGame: spawn interval, durations, simultaneous burrows
+const germEasy = new GermBustersGame(new MockCanvas(640, 400), { difficulty: 'easy' });
+const germMed = new GermBustersGame(new MockCanvas(640, 400), { difficulty: 'medium' });
+const germHard = new GermBustersGame(new MockCanvas(640, 400), { difficulty: 'hard' });
+assert.ok(germHard.getDifficultyConfig().spawnInterval < germMed.getDifficultyConfig().spawnInterval, 'GermBusters hard spawns faster than medium');
+assert.ok(germMed.getDifficultyConfig().spawnInterval < germEasy.getDifficultyConfig().spawnInterval, 'GermBusters medium spawns faster than easy');
+assert.ok(germHard.getDifficultyConfig().maxSimultaneous > germMed.getDifficultyConfig().maxSimultaneous, 'GermBusters hard allows more simultaneous burrows than medium');
+assert.ok(germHard.getDifficultyConfig().durations.golden < germMed.getDifficultyConfig().durations.golden, 'GermBusters hard bug duration shorter than medium');
+germEasy.destroy();
+germMed.destroy();
+germHard.destroy();
+pass('GermBustersGame scales spawn cadence, bug durations, and simultaneous burrows across easy, medium, and hard');
+
+// 14.3 BubbleCannonGame: initial rows (3/4/5), ceiling drop every 3 misses on hard, limited aim guide
+const bubbleEasy = new BubbleCannonGame(new MockCanvas(640, 400), { difficulty: 'easy' });
+const bubbleMed = new BubbleCannonGame(new MockCanvas(640, 400), { difficulty: 'medium' });
+const bubbleHard = new BubbleCannonGame(new MockCanvas(640, 400), { difficulty: 'hard' });
+const countPopulatedRows = (g) => g.grid.filter((row) => row.some((b) => b !== null)).length;
+assert.strictEqual(countPopulatedRows(bubbleEasy), 3, 'BubbleCannon easy starts with 3 ceiling rows');
+assert.strictEqual(countPopulatedRows(bubbleMed), 4, 'BubbleCannon medium starts with 4 ceiling rows');
+assert.strictEqual(countPopulatedRows(bubbleHard), 5, 'BubbleCannon hard starts with 5 ceiling rows');
+assert.strictEqual(bubbleHard.getDifficultyConfig().descendEveryMisses, 3, 'BubbleCannon hard drops ceiling every 3 missed shots');
+assert.strictEqual(bubbleMed.getDifficultyConfig().descendEveryMisses, 5, 'BubbleCannon medium drops ceiling every 5 missed shots');
+assert.ok(bubbleHard.getDifficultyConfig().aimGuideMaxSteps < bubbleMed.getDifficultyConfig().aimGuideMaxSteps, 'BubbleCannon hard limits aim guide preview');
+assert.strictEqual(bubbleHard.getDifficultyConfig().allowWallBounceGuide, false, 'BubbleCannon hard disables wall-bounce guide');
+let descendCount = 0;
+bubbleHard.descendCeiling = () => { descendCount++; };
+bubbleHard.grid.forEach((row) => row.fill(null));
+bubbleHard.grid[0][0] = { id: 'emerald', hex: '#10b981', emoji: '🥝' };
+bubbleHard.processMatches(0, 0, 'emerald');
+bubbleHard.processMatches(0, 0, 'emerald');
+assert.strictEqual(descendCount, 0, 'No ceiling drop before 3rd missed shot on hard');
+bubbleHard.processMatches(0, 0, 'emerald');
+assert.strictEqual(descendCount, 1, 'Ceiling drops on 3rd missed shot on hard');
+bubbleEasy.destroy();
+bubbleMed.destroy();
+bubbleHard.destroy();
+pass('BubbleCannonGame scales initial rows (3/4/5), ceiling drops (none/5/3 misses), and aim guide previews');
+
+// 14.4 MazeExplorerGame: 7x5 easy + breadcrumbs, 9x7 medium, 11x9 hard + 9 gems
+const mazeEasy = new MazeExplorerGame(new MockCanvas(640, 400), { difficulty: 'easy' });
+const mazeMed = new MazeExplorerGame(new MockCanvas(640, 400), { difficulty: 'medium' });
+const mazeHard = new MazeExplorerGame(new MockCanvas(640, 400), { difficulty: 'hard' });
+assert.strictEqual(mazeEasy.cols, 7);
+assert.strictEqual(mazeEasy.rows, 5);
+assert.strictEqual(mazeEasy.getDifficultyConfig().showBreadcrumbs, true);
+assert.strictEqual(mazeMed.cols, 9);
+assert.strictEqual(mazeMed.rows, 7);
+assert.strictEqual(mazeMed.getDifficultyConfig().showBreadcrumbs, false);
+assert.strictEqual(mazeHard.cols, 11);
+assert.strictEqual(mazeHard.rows, 9);
+assert.strictEqual(mazeHard.gems.length, 9, 'MazeExplorer hard places 9 gems');
+mazeEasy.setDifficulty('hard');
+assert.strictEqual(mazeEasy.cols, 11, 'MazeExplorer setDifficulty dynamically updates grid cols to 11');
+assert.strictEqual(mazeEasy.rows, 9, 'MazeExplorer setDifficulty dynamically updates grid rows to 9');
+mazeEasy.destroy();
+mazeMed.destroy();
+mazeHard.destroy();
+pass('MazeExplorerGame scales grid dimensions (7x5, 9x7, 11x9), gem counts (4, 7, 9), and breadcrumbs');
+
+// -------------------------------------------------------------
+// 15. ARCADEMODAL 3-TIER INITIALIZATION & CYCLING
+// -------------------------------------------------------------
+console.log('\n--- 15. ArcadeModal 3-Tier Difficulty Initialization & Cycling ---');
+
+import { ArcadeModal } from '../src/arcade/ArcadeModal.js';
+
+const origSelectedHero = store.state.selectedHero;
+const origHeroes = store.state.heroes;
+const origGameProgress = store.state.gameProgress;
+
+store.state.heroes = [
+  { id: 'arcade_kid_hard', name: 'Nova', role: 'Hero', gameDifficulty: 'hard', activePetId: '1', unlockedPetIds: ['1'], arcadeHighScores: {}, arcadeSessionHistory: [], bedtimeCurfew: '' },
+  { id: 'arcade_kid_easy', name: 'Pip', role: 'Hero', gameDifficulty: 'easy', activePetId: '1', unlockedPetIds: ['1'], arcadeHighScores: {}, arcadeSessionHistory: [], bedtimeCurfew: '' }
+];
+store.state.gameProgress = {};
+store.state.selectedHero = store.state.heroes[0];
+
+const hardModal = new ArcadeModal('starlight_runner');
+assert.strictEqual(hardModal.difficulty, 'hard', 'ArcadeModal initializes to hard from store.getEffectiveDifficulty');
+assert.strictEqual(hardModal.toddlerMode, false, 'ArcadeModal derives toddlerMode=false for hard');
+
+store.state.selectedHero = store.state.heroes[1];
+const easyModal = new ArcadeModal('maze_explorer');
+assert.strictEqual(easyModal.difficulty, 'easy', 'ArcadeModal initializes to easy for easy hero');
+assert.strictEqual(easyModal.toddlerMode, true, 'ArcadeModal derives toddlerMode=true for easy');
+
+// Test cycling easy -> medium -> hard -> easy via #arcade-mode-toggle-btn
+let modeClickHandler = null;
+const fakeModeBtn = {
+  attrs: {},
+  innerHTML: '',
+  setAttribute(k, v) { this.attrs[k] = v; },
+  addEventListener(evt, fn) { if (evt === 'click') modeClickHandler = fn; }
+};
+const appliedTiers = [];
+easyModal.gameInstance = {
+  setDifficulty(tier) { appliedTiers.push(tier); }
+};
+easyModal.modalEl = {
+  querySelector: (sel) => (sel === '#arcade-mode-toggle-btn' ? fakeModeBtn : null)
+};
+easyModal.bindModalEvents();
+assert.ok(typeof modeClickHandler === 'function', 'Mode toggle click listener bound');
+modeClickHandler();
+assert.strictEqual(easyModal.difficulty, 'medium', 'First toggle cycles easy -> medium');
+modeClickHandler();
+assert.strictEqual(easyModal.difficulty, 'hard', 'Second toggle cycles medium -> hard');
+modeClickHandler();
+assert.strictEqual(easyModal.difficulty, 'easy', 'Third toggle cycles hard -> easy');
+assert.deepStrictEqual(appliedTiers, ['medium', 'hard', 'easy'], 'Game instance receives setDifficulty on each cycle');
+pass('ArcadeModal resolves 3-tier effective difficulty and cycles easy -> medium -> hard -> easy');
+
+// -------------------------------------------------------------
+// 16. RECORDARCADERESULT -> GAMEPROGRESS & ADAPTIVE TIER SHIFTS
+// -------------------------------------------------------------
+console.log('\n--- 16. store.recordArcadeResult Adaptive Mastery & Tier Shifts ---');
+
+store.state.selectedHero = store.state.heroes[1]; // arcade_kid_easy (easy, autoAdaptive default true)
+store.state.gameProgress = {};
+store.state.selectedHero.arcadeSessionHistory = [];
+
+// Zero-score exit must not create skill attempts or tier shifts
+const zeroRes = store.recordArcadeResult('starlight_runner', 0, { cleared: false, difficulty: 'easy' });
+assert.strictEqual(zeroRes.tierShift, null, 'Zero-score exit skips adaptive tier shift');
+assert.strictEqual(store.getHeroGameProgress('arcade_kid_easy').skills['realm:starlight_runner'], undefined, 'Zero-score exit skips skill attempt');
+
+// Three consecutive strong rounds at easy -> promotes general tier to medium
+store.recordArcadeResult('starlight_runner', 150, { cleared: true, difficulty: 'easy' });
+store.recordArcadeResult('starlight_runner', 180, { cleared: true, difficulty: 'easy' });
+const promoRes = store.recordArcadeResult('starlight_runner', 210, { cleared: true, difficulty: 'easy' });
+const easyProg = store.getHeroGameProgress('arcade_kid_easy');
+assert.ok(easyProg.games.starlight_runner && easyProg.games.starlight_runner.completedCount === 3, 'state.gameProgress[heroId].games[gameId] updated via recordGameCompletion');
+assert.ok(easyProg.skills['realm:starlight_runner'] && easyProg.skills['realm:starlight_runner'].a === 3, 'recordSkillAttempt updates realm:starlight_runner attempts');
+assert.strictEqual(promoRes.tierShift, 'medium', '3 consecutive strong Arcade rounds promote general domain from easy to medium');
+assert.strictEqual(store.getEffectiveDifficulty('arcade_kid_easy', 'general'), 'medium', 'Effective general difficulty reflects promotion to medium');
+
+// Two consecutive struggling rounds at medium -> steps back down to easy
+store.recordArcadeResult('starlight_runner', 40, { cleared: false, difficulty: 'medium' });
+const stepDownRes = store.recordArcadeResult('starlight_runner', 35, { cleared: false, difficulty: 'medium' });
+assert.strictEqual(stepDownRes.tierShift, 'easy', '2 consecutive struggling Arcade rounds step general domain down to easy');
+assert.strictEqual(store.getEffectiveDifficulty('arcade_kid_easy', 'general'), 'easy', 'Effective general difficulty reflects step-down to easy');
+
+// When Auto-Adaptive is false, tier shifts are skipped
+store.setHeroAutoAdaptive('arcade_kid_easy', false);
+store.state.selectedHero.arcadeSessionHistory = [];
+store.recordArcadeResult('germ_busters', 180, { cleared: true, difficulty: 'easy' });
+store.recordArcadeResult('germ_busters', 190, { cleared: true, difficulty: 'easy' });
+const noShiftRes = store.recordArcadeResult('germ_busters', 220, { cleared: true, difficulty: 'easy' });
+assert.strictEqual(noShiftRes.tierShift, null, 'Auto-Adaptive OFF skips adaptive tier shifts');
+assert.strictEqual(store.getEffectiveDifficulty('arcade_kid_easy', 'general'), 'easy', 'Effective difficulty stays at static easy when Auto-Adaptive is off');
+pass('store.recordArcadeResult updates state.gameProgress, records skill attempts, and handles adaptive tier shifts safely');
+
+// Restore original store state
+store.state.selectedHero = origSelectedHero;
+store.state.heroes = origHeroes;
+store.state.gameProgress = origGameProgress;
+
 console.log(`\n=============================================================`);
 console.log(`ALL ${testsPassed} ARCADE EXPANSION TESTS PASSED!`);
 console.log(`=============================================================\n`);

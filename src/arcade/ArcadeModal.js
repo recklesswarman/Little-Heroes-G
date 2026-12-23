@@ -28,7 +28,15 @@ import { StarlightRunnerGame } from './StarlightRunnerGame.js';
 import { GermBustersGame } from './GermBustersGame.js';
 import { BubbleCannonGame } from './BubbleCannonGame.js';
 import { MazeExplorerGame } from './MazeExplorerGame.js';
+import { ARCADE_DIFFICULTY_TIERS, normalizeArcadeDifficulty } from './BaseArcadeGame.js';
+import { resolveHeroPersonalization } from '../../shared/heroPersonalization.js';
 import { renderIcon, renderIconButton } from '../utils/icon.js';
+
+const DIFFICULTY_BUTTON_LABELS = Object.freeze({
+  easy: '👶 Easy',
+  medium: '🚀 Medium',
+  hard: '⚡ Hard'
+});
 
 export const ARCADE_GAMES_METADATA = {
   starlight_runner: {
@@ -87,10 +95,18 @@ export class ArcadeModal {
     this.canvasEl = null;
     this.gameInstance = null;
 
-    const hero = store.getState().selectedHero;
+    const state = store.getState ? store.getState() : {};
+    const hero = state.selectedHero;
     this.hero = hero;
     this.activePet = store.getActivePet();
-    this.toddlerMode = (hero?.gameDifficulty === 'easy') || store.isEasyMode?.();
+    const resolvedDifficulty = (typeof store.getEffectiveDifficulty === 'function'
+      ? store.getEffectiveDifficulty(hero?.id, 'general')
+      : null) || resolveHeroPersonalization(hero, state?.parentSettings)?.gameDifficulty;
+    this.difficulty = normalizeArcadeDifficulty(
+      options.difficulty || resolvedDifficulty,
+      Boolean(options.toddlerMode)
+    );
+    this.toddlerMode = this.difficulty === 'easy';
 
     this.isMuted = Sound.isMuted();
     this.isPaused = false;
@@ -253,9 +269,9 @@ export class ArcadeModal {
         <!-- Right: Audio, Toddler Mode, Pause -->
         <div class="flex items-center gap-1.5 sm:gap-2">
           
-          <!-- Toddler Mode Toggle -->
-          <button id="arcade-mode-toggle-btn" class="bg-surface-container hover:bg-surface-bright text-xs font-black px-2.5 py-1.5 rounded-xl border border-secondary/40 flex items-center gap-1 text-secondary active:scale-95" title="Toggle Toddler / Big Kid mode">
-            <span>${this.toddlerMode ? '👶 Toddler' : '🚀 Big Kid'}</span>
+          <!-- 3-Tier Difficulty Toggle -->
+          <button id="arcade-mode-toggle-btn" data-difficulty="${this.difficulty}" class="bg-surface-container hover:bg-surface-bright text-xs font-black px-2.5 py-1.5 rounded-xl border border-secondary/40 flex items-center gap-1 text-secondary active:scale-95" title="Switch difficulty (Easy / Medium / Hard)">
+            <span>${DIFFICULTY_BUTTON_LABELS[this.difficulty] || DIFFICULTY_BUTTON_LABELS.medium}</span>
           </button>
 
           <!-- Audio Mute Toggle -->
@@ -350,16 +366,23 @@ export class ArcadeModal {
       });
     }
 
-    // Toddler Mode Toggle
+    // 3-Tier Difficulty Toggle (Easy -> Medium -> Hard)
     const modeBtn = this.modalEl.querySelector('#arcade-mode-toggle-btn');
     if (modeBtn) {
       modeBtn.addEventListener('click', () => {
-        this.toddlerMode = !this.toddlerMode;
-        modeBtn.innerHTML = `<span>${this.toddlerMode ? '👶 Toddler' : '🚀 Big Kid'}</span>`;
+        const currentIdx = ARCADE_DIFFICULTY_TIERS.indexOf(this.difficulty);
+        const nextTier = ARCADE_DIFFICULTY_TIERS[(currentIdx + 1) % ARCADE_DIFFICULTY_TIERS.length];
+        this.difficulty = nextTier;
+        this.toddlerMode = nextTier === 'easy';
+        modeBtn.setAttribute('data-difficulty', this.difficulty);
+        modeBtn.innerHTML = `<span>${DIFFICULTY_BUTTON_LABELS[this.difficulty] || DIFFICULTY_BUTTON_LABELS.medium}</span>`;
         if (this.gameInstance) {
-          if (typeof this.gameInstance.setToddlerMode === 'function') {
+          if (typeof this.gameInstance.setDifficulty === 'function') {
+            this.gameInstance.setDifficulty(this.difficulty);
+          } else if (typeof this.gameInstance.setToddlerMode === 'function') {
             this.gameInstance.setToddlerMode(this.toddlerMode);
           } else {
+            this.gameInstance.difficulty = this.difficulty;
             this.gameInstance.toddlerMode = this.toddlerMode;
             this.gameInstance.restart();
           }
@@ -419,6 +442,7 @@ export class ArcadeModal {
 
     const gameOptions = {
       pet: this.activePet,
+      difficulty: this.difficulty,
       toddlerMode: this.toddlerMode,
       onScoreUpdate: (score) => {
         this.currentScore = score;
@@ -626,9 +650,12 @@ export class ArcadeModal {
   handleGameOver(finalScore, stats = {}) {
     this.isGameOver = true;
 
-    // Record score & award Hero Coins + Pet Sparks via store
+    // Record score, adaptive mastery, & award Hero Coins + Pet Sparks via store
     const result = store.recordArcadeResult ? store.recordArcadeResult(this.gameId, finalScore, {
-      cleared: Boolean(stats.won || stats.cleared)
+      ...stats,
+      cleared: Boolean(stats.won || stats.cleared),
+      won: Boolean(stats.won || stats.cleared),
+      difficulty: this.difficulty
     }) : { coinsWon: 10, sparksWon: 5, isNewHighScore: false, highScores: [finalScore] };
 
     this.lastRewardResult = result;

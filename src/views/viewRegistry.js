@@ -58,7 +58,7 @@ const VIEW_CATALOGS = {
   dino_workout: ['petsData'],
   shop: ['digitalRewardsCatalog', 'petsData', 'threeDAssets', 'petGearStudio', 'heroHQ'],
   battle: ['digitalRewardsCatalog', 'petsData', 'hygieneBosses', 'petGearStudio'],
-  dance_party: ['petsData', 'movementRoutines'],
+  dance_party: ['petsData', 'movementRoutines', 'adaptiveMastery'],
   profile: ['petsData', 'digitalRewardsCatalog'],
   hero_hq: ['digitalRewardsCatalog', 'petsData', 'heroHQ', 'petGearStudio', 'hygieneBosses'],
   parent_portal: ['petsData', 'digitalRewardsCatalog', 'petGearStudio', 'threeDAssets', 'worldMap', 'dynamicWaypoints', 'heroHQ', 'hygieneBosses', 'storyMemory', 'storyControls', 'mealPlan', 'adaptiveMastery'],

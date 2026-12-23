@@ -17,13 +17,23 @@ import {
   focusCanvasSafely
 } from '../utils/canvasAccessibility.js';
 
+export const ARCADE_DIFFICULTY_TIERS = Object.freeze(['easy', 'medium', 'hard']);
+
+export function normalizeArcadeDifficulty(tier, fallbackToddlerMode = false) {
+  if (typeof tier === 'string' && ARCADE_DIFFICULTY_TIERS.includes(tier)) {
+    return tier;
+  }
+  return fallbackToddlerMode ? 'easy' : 'medium';
+}
+
 export class BaseArcadeGame {
   constructor(canvas, options = {}, config = {}) {
     this.canvas = canvas;
     this.ctx = (canvas && typeof canvas.getContext === 'function') ? canvas.getContext('2d') : null;
     this.options = options;
     this.pet = options.pet || { id: '1', name: 'Rex', color: '#10b981', emoji: '🦖' };
-    this.toddlerMode = Boolean(options.toddlerMode);
+    this.difficulty = normalizeArcadeDifficulty(options.difficulty, Boolean(options.toddlerMode));
+    this.toddlerMode = this.difficulty === 'easy';
     this.ariaLabel = options.ariaLabel || config.ariaLabel || 'Interactive Starlight Arcade game canvas';
 
     this.width = (canvas && canvas.width) || 640;
@@ -87,8 +97,14 @@ export class BaseArcadeGame {
     }
   }
 
+  setDifficulty(tier) {
+    this.difficulty = normalizeArcadeDifficulty(tier, false);
+    this.toddlerMode = this.difficulty === 'easy';
+    return this.difficulty;
+  }
+
   setToddlerMode(enabled) {
-    this.toddlerMode = Boolean(enabled);
+    return this.setDifficulty(enabled ? 'easy' : 'medium');
   }
 
   unbindEvents() {
