@@ -227,9 +227,21 @@ console.log('\n--- 5. Story Library derives default reading level from persisted
 {
   __resetStoryLibraryStateForTests();
   store.recordDomainTierShift('kid_tier_test', 'reading', 'hard');
+  const adaptivePrefs = store.getPictureBookLibrary('kid_tier_test');
+  assert(adaptivePrefs.preferredLevel === '3' && adaptivePrefs.readAlongOnly === false, 'store.getPictureBookLibrary resolves adaptive Level 3 and readAlongOnly=false');
   const storyHtml = renderStoryLibraryView();
   assert(storyHtml.includes('Picked for Sam · Level 3'), 'StoryLibraryView derives Level 3 from persisted reading tier (hard)');
   assert(storyHtml.includes('data-level="3" aria-pressed="true"'), 'Level 3 chip is active when no manual filter is set');
+
+  store.toggleSavedPictureBook('10118-ammachi-s-amazing-machines', 'kid_tier_test');
+  assert(store.getPictureBookLibrary('kid_tier_test').preferredLevel === '3', 'Bookmarking preserves adaptive Level 3 without snapping to static Level 1');
+
+  store.setPictureBookLibraryPrefs('kid_tier_test', { preferredLevel: '1', readAlongOnly: true });
+  assert(store.getPictureBookLibrary('kid_tier_test').preferredLevel === '1', 'Manual Level 1 filter overrides adaptive default');
+  store.resetPictureBookLibraryPrefs('kid_tier_test');
+  const resetPrefs = store.getPictureBookLibrary('kid_tier_test');
+  assert(resetPrefs.preferredLevel === '3' && resetPrefs.readAlongOnly === false, 'resetPictureBookLibraryPrefs restores adaptive Level 3 defaults');
+  assert(resetPrefs.savedSlugs.includes('10118-ammachi-s-amazing-machines'), 'resetPictureBookLibraryPrefs preserves savedSlugs');
 }
 
 console.log('\n--- 6. Adaptive recommendation engine stays active while DashboardView omits duplicate Next Learning Quest launcher ---');

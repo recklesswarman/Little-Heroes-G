@@ -49,15 +49,21 @@ export function normalizeRecentPictureBook(raw) {
   };
 }
 
-export function normalizePictureBookLibrary(raw, hero = null) {
-  const tier = defaultReadingLevelForHero(hero);
-  const src = raw && typeof raw === 'object' ? raw : {};
+function resolveDefaultBookTier(hero, options = null) {
+  const override = typeof options === 'number'
+    ? options
+    : (options && typeof options === 'object' ? options.defaultLevel : null);
+  const num = Number.parseInt(override, 10);
+  if (Number.isFinite(num) && num >= 1 && num <= 3) return num;
+  return defaultReadingLevelForHero(hero);
+}
 
-  const rawLevel = src.preferredLevel !== undefined && src.preferredLevel !== null
-    ? String(src.preferredLevel)
-    : '';
-  const preferredLevel = VALID_PREFERRED_LEVELS.has(rawLevel) ? rawLevel : String(tier);
-  const readAlongOnly = typeof src.readAlongOnly === 'boolean' ? src.readAlongOnly : tier === 1;
+/**
+ * Sanitize persisted hero.pictureBookLibrary data without synthesizing default
+ * preferredLevel or readAlongOnly values when the child has not manually chosen them.
+ */
+export function normalizeStoredPictureBookLibrary(raw) {
+  const src = raw && typeof raw === 'object' ? raw : {};
 
   const savedSlugs = [];
   const seenSaved = new Set();
@@ -79,11 +85,33 @@ export function normalizePictureBookLibrary(raw, hero = null) {
     if (recentlyOpened.length >= PICTURE_BOOK_RECENT_MAX) break;
   }
 
-  return {
-    preferredLevel,
-    readAlongOnly,
+  const result = {
     savedSlugs,
     recentlyOpened
+  };
+
+  const rawLevel = src.preferredLevel !== undefined && src.preferredLevel !== null
+    ? String(src.preferredLevel)
+    : '';
+  if (VALID_PREFERRED_LEVELS.has(rawLevel)) {
+    result.preferredLevel = rawLevel;
+  }
+  if (typeof src.readAlongOnly === 'boolean') {
+    result.readAlongOnly = src.readAlongOnly;
+  }
+
+  return result;
+}
+
+export function normalizePictureBookLibrary(raw, hero = null, options = null) {
+  const tier = resolveDefaultBookTier(hero, options);
+  const stored = normalizeStoredPictureBookLibrary(raw);
+
+  return {
+    preferredLevel: stored.preferredLevel ?? String(tier),
+    readAlongOnly: typeof stored.readAlongOnly === 'boolean' ? stored.readAlongOnly : tier === 1,
+    savedSlugs: stored.savedSlugs,
+    recentlyOpened: stored.recentlyOpened
   };
 }
 
