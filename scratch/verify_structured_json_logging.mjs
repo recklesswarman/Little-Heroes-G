@@ -759,6 +759,7 @@ await test('unified traceMiddleware sets headers once, preserves req.traceContex
   assert.equal(entry.durationMs, 37);
   assert.equal(entry.method, 'POST');
   assert.equal(entry.path, '/api/rex/chat');
+  assert.equal(entry.routeTier, 'ai_voice');
   assert.equal(entry['logging.googleapis.com/trace'], `projects/little-heroes-quest-8842/traces/${req.traceContext.traceId}`);
 
   // Verify structuredLog (used by server/tracedFetch.js) redacts sensitive fields.
@@ -781,6 +782,84 @@ await test('unified traceMiddleware sets headers once, preserves req.traceContex
   assert.equal(relayLogs[0].payload.childMessage, '[REDACTED]');
   assert.ok(!relayLogs[0].line.includes('top-secret-token'));
   assert.ok(!relayLogs[0].line.includes('private kid chat'));
+});
+
+await test('createRequestLoggerMiddleware classifies AI/voice vs fast routes into strictly bounded routeTier values', async () => {
+  const { classifyRouteTier, ROUTE_TIERS } = await import('../server/logger.js');
+  const aiVoicePaths = [
+    '/api/rex/chat',
+    '/api/rex/agent',
+    '/api/rex/proactive?kid=1',
+    '/api/gemini/chat',
+    '/api/gemini/bedtime-story',
+    '/api/gemini/picture-check',
+    '/api/story/illustration',
+    '/api/ai/image',
+    '/api/voice/stt',
+    '/api/voice/tts',
+    '/api/local/tts',
+    '/api/local/stt',
+    '/api/local/stt-fast',
+    '/api/local/story-audio',
+    '/api/local/story-audio/clip-42.wav'
+  ];
+  const fastPaths = [
+    '/',
+    '/index.html',
+    '/assets/app.js',
+    '/healthz',
+    '/readyz',
+    '/api/health/live',
+    '/api/health/streams',
+    '/api/gemini/live-ticket',
+    '/api/voice/status',
+    '/api/local/status',
+    '/api/local/calendar',
+    '/api/local/netguard',
+    '/api/storyweaver/books?q=dragon',
+    '/api/dictionary/define?word=hero',
+    '/api/phonics/word?word=star',
+    '/api/notify',
+    '/api/telemetry/streams'
+  ];
+
+  const emitted = [];
+  const mw = createRequestLoggerMiddleware({
+    logger: (payload) => emitted.push(payload),
+    now: () => 1000
+  });
+
+  const runRequest = (originalUrl) => new Promise((resolve) => {
+    const req = { method: 'POST', originalUrl, headers: {} };
+    const res = Object.assign(new EventEmitter(), {
+      statusCode: 200,
+      setHeader() {}
+    });
+    mw(req, res, () => {
+      res.emit('finish');
+      resolve();
+    });
+  });
+
+  for (const url of aiVoicePaths) {
+    assert.equal(classifyRouteTier(url), ROUTE_TIERS.AI_VOICE, `classifyRouteTier(${url})`);
+    emitted.length = 0;
+    await runRequest(url);
+    assert.equal(emitted.length, 1);
+    assert.equal(emitted[0].event, 'http_request');
+    assert.equal(emitted[0].routeTier, 'ai_voice', `middleware routeTier for ${url}`);
+    assert.ok(!emitted[0].path.includes('?'), `query string must be stripped for ${url}`);
+  }
+
+  for (const url of fastPaths) {
+    assert.equal(classifyRouteTier(url), ROUTE_TIERS.FAST, `classifyRouteTier(${url})`);
+    emitted.length = 0;
+    await runRequest(url);
+    assert.equal(emitted.length, 1);
+    assert.equal(emitted[0].event, 'http_request');
+    assert.equal(emitted[0].routeTier, 'fast', `middleware routeTier for ${url}`);
+    assert.ok(!emitted[0].path.includes('?'), `query string must be stripped for ${url}`);
+  }
 });
 
 if (failures) {

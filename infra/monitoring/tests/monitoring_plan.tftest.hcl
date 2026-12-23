@@ -48,8 +48,53 @@ run "plan_full_monitoring_and_budget_stack" {
   }
 
   assert {
-    condition     = google_monitoring_slo.apphosting_latency.goal == 0.95
-    error_message = "App Hosting latency SLO must default to 95%."
+    condition     = google_logging_metric.apphosting_request_latency.name == "little_heroes_apphosting_request_latency_ms"
+    error_message = "Log-based distribution metric for App Hosting request latency must be planned."
+  }
+
+  assert {
+    condition     = google_logging_metric.apphosting_request_latency.metric_descriptor[0].value_type == "DISTRIBUTION"
+    error_message = "App Hosting request latency logging metric must be a DISTRIBUTION metric."
+  }
+
+  assert {
+    condition     = google_logging_metric.apphosting_request_latency.value_extractor == "EXTRACT(jsonPayload.durationMs)"
+    error_message = "App Hosting request latency logging metric must extract jsonPayload.durationMs."
+  }
+
+  assert {
+    condition     = google_logging_metric.apphosting_request_latency.label_extractors["route_tier"] == "EXTRACT(jsonPayload.routeTier)"
+    error_message = "App Hosting request latency logging metric must extract the route_tier label from jsonPayload.routeTier."
+  }
+
+  assert {
+    condition     = strcontains(google_logging_metric.apphosting_request_latency.filter, "jsonPayload.status!=101")
+    error_message = "App Hosting request latency logging metric filter must exclude HTTP 101 WebSocket upgrades."
+  }
+
+  assert {
+    condition     = google_monitoring_slo.apphosting_latency.goal == 0.95 && google_monitoring_slo.apphosting_latency.request_based_sli[0].distribution_cut[0].range[0].max == 1500
+    error_message = "App Hosting fast API latency SLO must default to 95% under 1500ms."
+  }
+
+  assert {
+    condition     = strcontains(google_monitoring_slo.apphosting_latency.request_based_sli[0].distribution_cut[0].distribution_filter, "metric.labels.route_tier=\"fast\"")
+    error_message = "App Hosting fast API latency SLO must filter strictly to route_tier=\"fast\"."
+  }
+
+  assert {
+    condition     = google_monitoring_slo.apphosting_ai_latency.goal == 0.95 && google_monitoring_slo.apphosting_ai_latency.request_based_sli[0].distribution_cut[0].range[0].max == 15000
+    error_message = "App Hosting AI & voice latency SLO must default to 95% under 15000ms."
+  }
+
+  assert {
+    condition     = strcontains(google_monitoring_slo.apphosting_ai_latency.request_based_sli[0].distribution_cut[0].distribution_filter, "metric.labels.route_tier=\"ai_voice\"")
+    error_message = "App Hosting AI & voice latency SLO must filter strictly to route_tier=\"ai_voice\"."
+  }
+
+  assert {
+    condition     = google_monitoring_alert_policy.apphosting_ai_latency_burn_rate.enabled == true
+    error_message = "AI & voice latency SLO burn-rate alert policy must be planned and enabled."
   }
 
   assert {

@@ -215,6 +215,41 @@ export function ignoreExpectedError(reason, error) {
   void error;
 }
 
+export const ROUTE_TIERS = Object.freeze({
+  FAST: 'fast',
+  AI_VOICE: 'ai_voice'
+});
+
+export const AI_VOICE_ROUTE_PREFIXES = Object.freeze([
+  '/api/rex',
+  '/api/gemini/chat',
+  '/api/gemini/bedtime-story',
+  '/api/gemini/picture-check',
+  '/api/story/illustration',
+  '/api/ai/image',
+  '/api/voice/stt',
+  '/api/voice/tts',
+  '/api/local/tts',
+  '/api/local/stt',
+  '/api/local/stt-fast',
+  '/api/local/story-audio'
+]);
+
+/**
+ * Classifies an Express HTTP request path into a strictly bounded, two-value
+ * latency SLO tier ('fast' or 'ai_voice') so Cloud Logging metrics stay low-cardinality.
+ */
+export function classifyRouteTier(pathname) {
+  if (typeof pathname !== 'string' || !pathname) return ROUTE_TIERS.FAST;
+  const normalized = pathname.split('?')[0].toLowerCase();
+  for (const prefix of AI_VOICE_ROUTE_PREFIXES) {
+    if (normalized === prefix || normalized.startsWith(`${prefix}/`)) {
+      return ROUTE_TIERS.AI_VOICE;
+    }
+  }
+  return ROUTE_TIERS.FAST;
+}
+
 /**
  * Unified Express middleware: parses/generates W3C trace context, stores it in traceStorage
  * (AsyncLocalStorage), attaches req.traceContext (object) and req.requestId (string), echoes
@@ -242,6 +277,7 @@ export function createRequestLoggerMiddleware({
     const startNs = startMs === null ? process.hrtime.bigint() : null;
     const rawUrl = String(req.originalUrl || req.url || req.path || '/');
     const pathOnly = rawUrl.split('?')[0] || '/';
+    const routeTier = classifyRouteTier(pathOnly);
     let logged = false;
 
     const emitCompletion = () => {
@@ -263,7 +299,8 @@ export function createRequestLoggerMiddleware({
         latencyMs: durationMs,
         durationMs,
         method,
-        path: pathOnly
+        path: pathOnly,
+        routeTier
       };
       if (typeof logFn === 'function') {
         traceStorage.run(ctx, () => {

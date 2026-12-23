@@ -13,7 +13,9 @@ Versioned Terraform configuration for GCP Cloud Monitoring and Billing Budgets t
    - Cloudflare Worker `GET /health` (`200` + `"status":"ok"`)
 3. **App Hosting SLOs & Burn-Rate Alerts (`slo.tf`)**
    - 28-day Availability SLO (`99.5%` non-5xx requests) with fast (1h) and slow (6h) burn-rate alerts.
-   - 28-day Latency SLO (`95%` under `1500ms`) with burn-rate alerts.
+   - Log-based distribution metric (`little_heroes_apphosting_request_latency_ms`) extracting `jsonPayload.durationMs` from structured `http_request` logs, labeled by low-cardinality `route_tier` (`fast` or `ai_voice`) and excluding HTTP `101` WebSocket upgrades.
+   - 28-day **Fast API Latency SLO** (`route_tier="fast"`, default `95%` under `1500ms` via `latency_slo_goal` / `latency_threshold_ms`) with fast (1h) and sustained (6h) burn-rate alerts.
+   - 28-day **AI & Voice Latency SLO** (`route_tier="ai_voice"`, default `95%` under `15000ms` via `ai_latency_slo_goal` / `ai_latency_threshold_ms`) with dedicated fast (1h) and sustained (6h) burn-rate alerts.
 4. **Log-Based Alert Policies (`log_alerts.tf`)**
    - Repeated App Hosting server errors (`severity>=ERROR` or `httpRequest.status>=500`).
    - Ledger nightly reconciliation drift and mirror errors (replaces manual `gcloud monitoring policies create` of `scripts/ledger/monitoring/ledger-alert-policy.json`).

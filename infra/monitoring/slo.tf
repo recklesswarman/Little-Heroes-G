@@ -21,20 +21,74 @@ resource "google_monitoring_slo" "apphosting_availability" {
   }
 }
 
-# Latency SLO: 95% of Cloud Run / App Hosting requests complete under latency_threshold_ms over 28 days.
+# Log-based distribution metric for App Hosting Express http_request durations (ms) by route_tier.
+# Excludes HTTP 101 WebSocket upgrades and bounds route_tier strictly to "fast" or "ai_voice".
+resource "google_logging_metric" "apphosting_request_latency" {
+  project     = var.project_id
+  name        = "little_heroes_apphosting_request_latency_ms"
+  description = "Distribution of App Hosting Express http_request durations (ms) labeled by low-cardinality route_tier, excluding HTTP 101 WebSocket upgrades."
+  filter      = "resource.type=\"cloud_run_revision\" AND resource.labels.service_name=\"${var.apphosting_service_name}\" AND jsonPayload.event=\"http_request\" AND jsonPayload.durationMs>=0 AND jsonPayload.status!=101 AND (jsonPayload.routeTier=\"fast\" OR jsonPayload.routeTier=\"ai_voice\")"
+
+  value_extractor = "EXTRACT(jsonPayload.durationMs)"
+
+  label_extractors = {
+    route_tier = "EXTRACT(jsonPayload.routeTier)"
+  }
+
+  metric_descriptor {
+    metric_kind = "DELTA"
+    value_type  = "DISTRIBUTION"
+    unit        = "ms"
+
+    labels {
+      key         = "route_tier"
+      value_type  = "STRING"
+      description = "Low-cardinality route tier (fast or ai_voice)."
+    }
+  }
+
+  bucket_options {
+    exponential_buckets {
+      num_finite_buckets = 64
+      growth_factor      = 1.2
+      scale              = 10
+    }
+  }
+}
+
+# Fast API Latency SLO: 95% of fast interactive App Hosting requests complete under latency_threshold_ms over 28 days.
 resource "google_monitoring_slo" "apphosting_latency" {
   project             = var.project_id
   service             = google_monitoring_custom_service.apphosting.service_id
   slo_id              = "apphosting-latency-28d"
-  display_name        = "App Hosting Latency (${var.latency_slo_goal * 100}% < ${var.latency_threshold_ms}ms / 28d)"
+  display_name        = "App Hosting Fast API Latency (${var.latency_slo_goal * 100}% < ${var.latency_threshold_ms}ms / 28d)"
   goal                = var.latency_slo_goal
   rolling_period_days = 28
 
   request_based_sli {
     distribution_cut {
-      distribution_filter = "metric.type=\"run.googleapis.com/request_latencies\" AND resource.type=\"cloud_run_revision\" AND resource.labels.service_name=\"${var.apphosting_service_name}\""
+      distribution_filter = "metric.type=\"logging.googleapis.com/user/${google_logging_metric.apphosting_request_latency.name}\" AND resource.type=\"cloud_run_revision\" AND resource.labels.service_name=\"${var.apphosting_service_name}\" AND metric.labels.route_tier=\"fast\""
       range {
         max = var.latency_threshold_ms
+      }
+    }
+  }
+}
+
+# AI & Voice Latency SLO: 95% of synchronous AI and voice requests complete under ai_latency_threshold_ms over 28 days.
+resource "google_monitoring_slo" "apphosting_ai_latency" {
+  project             = var.project_id
+  service             = google_monitoring_custom_service.apphosting.service_id
+  slo_id              = "apphosting-ai-latency-28d"
+  display_name        = "App Hosting AI & Voice Latency (${var.ai_latency_slo_goal * 100}% < ${var.ai_latency_threshold_ms}ms / 28d)"
+  goal                = var.ai_latency_slo_goal
+  rolling_period_days = 28
+
+  request_based_sli {
+    distribution_cut {
+      distribution_filter = "metric.type=\"logging.googleapis.com/user/${google_logging_metric.apphosting_request_latency.name}\" AND resource.type=\"cloud_run_revision\" AND resource.labels.service_name=\"${var.apphosting_service_name}\" AND metric.labels.route_tier=\"ai_voice\""
+      range {
+        max = var.ai_latency_threshold_ms
       }
     }
   }
@@ -88,16 +142,16 @@ resource "google_monitoring_alert_policy" "apphosting_availability_burn_rate" {
   }
 }
 
-# Burn-rate alert policy for App Hosting Latency SLO.
+# Burn-rate alert policy for App Hosting Fast API Latency SLO.
 resource "google_monitoring_alert_policy" "apphosting_latency_burn_rate" {
   project               = var.project_id
-  display_name          = "Little Heroes App Hosting Latency SLO Burn Rate"
+  display_name          = "Little Heroes App Hosting Fast API Latency SLO Burn Rate"
   combiner              = "OR"
   enabled               = true
   notification_channels = local.operator_notification_channels
 
   documentation {
-    content   = "App Hosting request latency is burning the 28-day error budget (> ${var.latency_threshold_ms}ms). Check Cloud Run cold starts, upstream Gemini/Pi relay latency, and concurrency."
+    content   = "App Hosting fast interactive API latency (`route_tier=\"fast\"`) is burning the 28-day error budget (> ${var.latency_threshold_ms}ms). Filter Cloud Logging by `resource.labels.service_name=\"${var.apphosting_service_name}\" jsonPayload.event=\"http_request\" jsonPayload.routeTier=\"fast\"` and check Cloud Run cold starts, concurrency, and non-AI dependencies."
     mime_type = "text/markdown"
   }
 
@@ -121,6 +175,54 @@ resource "google_monitoring_alert_policy" "apphosting_latency_burn_rate" {
 
     condition_threshold {
       filter          = "select_slo_burn_rate(\"${google_monitoring_slo.apphosting_latency.id}\", \"21600s\")"
+      duration        = "0s"
+      comparison      = "COMPARISON_GT"
+      threshold_value = 3
+
+      trigger {
+        count = 1
+      }
+    }
+  }
+
+  alert_strategy {
+    auto_close = "86400s"
+  }
+}
+
+# Burn-rate alert policy for App Hosting AI & Voice Latency SLO.
+resource "google_monitoring_alert_policy" "apphosting_ai_latency_burn_rate" {
+  project               = var.project_id
+  display_name          = "Little Heroes App Hosting AI & Voice Latency SLO Burn Rate"
+  combiner              = "OR"
+  enabled               = true
+  notification_channels = local.operator_notification_channels
+
+  documentation {
+    content   = "App Hosting synchronous AI & voice route latency (`route_tier=\"ai_voice\"`) is burning the 28-day error budget (> ${var.ai_latency_threshold_ms}ms). Filter Cloud Logging by `resource.labels.service_name=\"${var.apphosting_service_name}\" jsonPayload.event=\"http_request\" jsonPayload.routeTier=\"ai_voice\"` and check upstream Gemini, AGY relay, Cloudflare Workers AI, and Pi voice relay latency."
+    mime_type = "text/markdown"
+  }
+
+  conditions {
+    display_name = "Fast AI & voice latency burn (> 10x error budget burn over 1h)"
+
+    condition_threshold {
+      filter          = "select_slo_burn_rate(\"${google_monitoring_slo.apphosting_ai_latency.id}\", \"3600s\")"
+      duration        = "0s"
+      comparison      = "COMPARISON_GT"
+      threshold_value = 10
+
+      trigger {
+        count = 1
+      }
+    }
+  }
+
+  conditions {
+    display_name = "Sustained AI & voice latency burn (> 3x error budget burn over 6h)"
+
+    condition_threshold {
+      filter          = "select_slo_burn_rate(\"${google_monitoring_slo.apphosting_ai_latency.id}\", \"21600s\")"
       duration        = "0s"
       comparison      = "COMPARISON_GT"
       threshold_value = 3
