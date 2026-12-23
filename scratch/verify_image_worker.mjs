@@ -412,13 +412,13 @@ await check('worker.fetch propagates trace fields to quota_alert_failed and mark
   }
 });
 
-await check('apphosting.yaml wires NTFY_OPS_INGEST_TOKEN as an uncommented RUNTIME secret', () => {
-  const yamlPath = path.resolve(process.cwd(), 'apphosting.yaml');
-  const content = fs.readFileSync(yamlPath, 'utf8');
+await check('apphosting.yaml documents the NTFY_OPS_INGEST_TOKEN RUNTIME secret binding', () => {
+  // Commented or active: App Hosting fails the whole rollout if the bound secret does not exist yet,
+  // so the owner uncomments it after `firebase apphosting:secrets:set NTFY_OPS_INGEST_TOKEN`.
+  const content = fs.readFileSync(path.resolve(process.cwd(), 'apphosting.yaml'), 'utf8');
   assert.match(
     content,
-    /^\s*-\s*variable:\s*NTFY_OPS_INGEST_TOKEN\s*\n\s*secret:\s*NTFY_OPS_INGEST_TOKEN\s*\n\s*availability:\s*\n\s*-\s*RUNTIME\b/m,
-    'NTFY_OPS_INGEST_TOKEN must be uncommented and bound as a RUNTIME secret in apphosting.yaml'
+    /-\s*variable:\s*NTFY_OPS_INGEST_TOKEN\s*\n[\s#]*secret:\s*NTFY_OPS_INGEST_TOKEN\s*\n[\s#]*availability:\s*\n[\s#]*-\s*RUNTIME\b/
   );
 });
 
