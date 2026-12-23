@@ -10,6 +10,7 @@ registerCatalog("worldMap", worldMapMod);
 registerCatalog("dynamicWaypoints", dynamicWaypointsMod);
 import { askRexAgent, applyRexActions } from './rexAgentClient.js';
 import { rexUrl, tracedFetch } from "./serverApi.js";
+import { checkProactiveTriggerAGY as runProactiveTriggerAGY } from "./proactiveCheckinService.js";
 import { cloudFunctionsService } from "./cloudFunctionsService.js";
 import { guardOutgoingMessage, guardRexData, guardReplyText, guardTextField, householdAvoidTopics, admitCompanionTurn } from './companionSafety.js';
 import { buildHeroContextPayload } from '../../shared/heroContextPayload.js';
@@ -369,29 +370,5 @@ export async function getBattleCoachAdvice(bossId, bossHpPercent, currentQuadran
  * Invokes the Proactive Trigger AGY agent
  */
 export async function checkProactiveTriggerAGY(params) {
-  const isLocalStaticPreview = typeof window !== 'undefined' &&
-    !AGY_REX_URL &&
-    (window.location?.hostname === '127.0.0.1' || window.location?.hostname === 'localhost') &&
-    window.location?.port !== '8000' &&
-    window.location?.port !== '5173';
-  const householdId = String(params?.householdId || '').trim() || getActiveHouseholdId();
-  if (isLocalStaticPreview || !householdId) {
-    return null;
-  }
-  const endpoint = rexUrl('/api/rex/proactive');
-  try {
-    const headers = await getRexAuthHeaders({ 'Content-Type': 'application/json' });
-    const res = await tracedFetch(endpoint, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({ ...(params || {}), householdId }),
-      signal: AbortSignal.timeout(6000)
-    });
-    if (res.ok) {
-      return await res.json();
-    }
-  } catch (err) {
-    console.warn("[heroAgentService] AGY Proactive check unavailable:", err?.message || err);
-  }
-  return null;
+  return runProactiveTriggerAGY(params);
 }
