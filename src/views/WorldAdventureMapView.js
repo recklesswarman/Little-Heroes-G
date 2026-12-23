@@ -1542,7 +1542,11 @@ export function attachWorldAdventureMapListeners() {
   });
 }
 
-export const subscribedSlices = Object.freeze(['world_map']);
+export const subscribedSlices = Object.freeze([
+  'world_map',
+  'adventure_games',
+  'adaptive_mastery'
+]);
 
 export function mount(root, { setMainContent } = {}) {
   if (typeof setMainContent === 'function') {

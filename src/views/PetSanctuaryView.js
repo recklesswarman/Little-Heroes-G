@@ -2184,7 +2184,12 @@ export function abandonPetSanctuaryExpeditionIfRunning() {
   }
 }
 
-export const subscribedSlices = Object.freeze(['pet_sanctuary', 'pets']);
+export const subscribedSlices = Object.freeze([
+  'pet_sanctuary',
+  'pets',
+  'expeditions',
+  'pet_gear'
+]);
 
 export function mount(root, { setMainContent } = {}) {
   if (typeof setMainContent === 'function') {

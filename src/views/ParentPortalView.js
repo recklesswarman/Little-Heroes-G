@@ -6986,7 +6986,13 @@ export const subscribedSlices = Object.freeze([
   'habits',
   'stories',
   'wallet',
-  'heroes'
+  'heroes',
+  'devices',
+  'parentSettings',
+  'rewards',
+  'workouts',
+  'pets',
+  'meals'
 ]);
 
 const ANALYTICS_IN_PLACE_SLICES = new Set([

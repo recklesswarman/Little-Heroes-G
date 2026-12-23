@@ -3563,7 +3563,12 @@ export function attachParentStudioListeners() {
   });
 }
 
-export const subscribedSlices = Object.freeze(['parent_studio']);
+export const subscribedSlices = Object.freeze([
+  'parent_studio',
+  'custom_studio',
+  'pets',
+  'world_map'
+]);
 
 export function mount(root, { setMainContent } = {}) {
   if (typeof setMainContent === 'function') {

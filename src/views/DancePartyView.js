@@ -2705,7 +2705,13 @@ function finishDiscoChallenge(hero) {
   });
 }
 
-export const subscribedSlices = Object.freeze(['dance_party']);
+export const subscribedSlices = Object.freeze([
+  'dance_party',
+  'arcade',
+  'workouts',
+  'pets',
+  'parentSettings'
+]);
 
 export function mount(root, { setMainContent } = {}) {
   if (typeof setMainContent === 'function') {
