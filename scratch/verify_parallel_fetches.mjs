@@ -374,8 +374,8 @@ await test('optional upstream failures are isolated and household failures produ
   assert.equal(unhandled.length, 0, 'no unhandled rejections after early household failure');
 });
 
-await test('fetchHouseholdWithAdmin batches public/walletSummary with the 4 subcollections for authoritative households and skips it for legacy', async () => {
-  function makeMockAdminDb(ledgerMode) {
+await test('fetchHouseholdWithAdmin launches subcollections alongside household read and gates public/walletSummary on authoritative ledgerMode', async () => {
+  function makeMockAdminDb(ledgerMode, { exists = true, rejectSubcollections = false } = {}) {
     const starts = {};
     const snapOf = (items) => ({
       empty: items.length === 0,
@@ -385,6 +385,7 @@ await test('fetchHouseholdWithAdmin batches public/walletSummary with the 4 subc
       get: async () => {
         starts.household = performance.now();
         await delay(80);
+        if (!exists) return { exists: false, data: () => undefined };
         return {
           exists: true,
           data: () => ({
@@ -411,7 +412,8 @@ await test('fetchHouseholdWithAdmin batches public/walletSummary with the 4 subc
         return {
           get: async () => {
             starts[name] = performance.now();
-            await delay(80);
+            await delay(rejectSubcollections ? 20 : 80);
+            if (rejectSubcollections) throw new Error(`subcollection ${name} failed`);
             if (name === 'tasks') return snapOf([{ id: 't1', title: 'Brush teeth' }]);
             return snapOf([]);
           }
@@ -424,7 +426,7 @@ await test('fetchHouseholdWithAdmin batches public/walletSummary with the 4 subc
     return { db, starts };
   }
 
-  // Authoritative: 2 round-trips (80ms + 80ms = ~160ms, must be < 220ms; sequential would be 240ms+)
+  // Authoritative: household + subcollections start together (80ms), then walletSummary (80ms) => ~160ms (< 220ms)
   const authMock = makeMockAdminDb('authoritative');
   const t0 = performance.now();
   const authState = await fetchHouseholdWithAdmin(authMock.db, 'HERO-1334');
@@ -434,8 +436,12 @@ await test('fetchHouseholdWithAdmin batches public/walletSummary with the 4 subc
   assert.equal(authState.taskForest.length, 1, 'subcollection tasks loaded');
   assert.ok('public/walletSummary' in authMock.starts, 'walletSummary was fetched');
   assert.ok(
-    Math.abs(authMock.starts['public/walletSummary'] - authMock.starts.tasks) < 25,
-    'walletSummary started in the same parallel batch as tasks'
+    Math.abs(authMock.starts.tasks - authMock.starts.household) < 25,
+    'tasks started alongside household read'
+  );
+  assert.ok(
+    authMock.starts['public/walletSummary'] - authMock.starts.household >= 60,
+    'walletSummary waited for household ledgerMode check'
   );
   assert.ok(elapsed < 220, `expected 2-round-trip authoritative read < 220ms, got ${elapsed.toFixed(1)}ms`);
 
@@ -444,6 +450,82 @@ await test('fetchHouseholdWithAdmin batches public/walletSummary with the 4 subc
   const legacyState = await fetchHouseholdWithAdmin(legacyMock.db, 'HERO-1334');
   assert.equal(legacyState.heroes[0].coins, 10, 'legacy balances kept');
   assert.equal('public/walletSummary' in legacyMock.starts, false, 'legacy household skips walletSummary read');
+});
+
+await test('fetchHouseholdWithAdmin completes in 1 round-trip when walletSummary is skipped and suppresses subcollection rejections on missing households', async () => {
+  function makeMockAdminDb(ledgerMode, { exists = true, rejectSubcollections = false } = {}) {
+    const starts = {};
+    const snapOf = (items) => ({
+      empty: items.length === 0,
+      docs: items.map((item) => ({ id: item.id, data: () => item }))
+    });
+    const docRef = {
+      get: async () => {
+        starts.household = performance.now();
+        await delay(80);
+        if (!exists) return { exists: false, data: () => undefined };
+        return {
+          exists: true,
+          data: () => ({
+            ledgerMode,
+            heroes: [{ id: 'hero_a', name: 'Nova', coins: 10, points: 5 }]
+          })
+        };
+      },
+      collection: (name) => {
+        if (name === 'public') {
+          return {
+            doc: (docId) => ({
+              get: async () => {
+                starts[`public/${docId}`] = performance.now();
+                await delay(80);
+                return { exists: true, data: () => ({ heroes: { hero_a: { coins: 250 } } }) };
+              }
+            })
+          };
+        }
+        return {
+          get: async () => {
+            starts[name] = performance.now();
+            await delay(rejectSubcollections ? 20 : 80);
+            if (rejectSubcollections) throw new Error(`late ${name} rejection`);
+            if (name === 'tasks') return snapOf([{ id: 't1', title: 'Brush teeth' }]);
+            return snapOf([]);
+          }
+        };
+      }
+    };
+    return { db: { collection: () => ({ doc: () => docRef }) }, starts };
+  }
+
+  // 1 round-trip when includeWalletSummary is false (even for authoritative households)
+  const noWalletMock = makeMockAdminDb('authoritative');
+  const t1 = performance.now();
+  const noWalletState = await fetchHouseholdWithAdmin(noWalletMock.db, 'HERO-1334', { includeWalletSummary: false });
+  const elapsedNoWallet = performance.now() - t1;
+  assert.equal(noWalletState.taskForest.length, 1);
+  assert.equal('public/walletSummary' in noWalletMock.starts, false);
+  assert.ok(Math.abs(noWalletMock.starts.tasks - noWalletMock.starts.household) < 25, 'tasks started alongside household');
+  assert.ok(elapsedNoWallet < 140, `expected 1-round-trip read (< 140ms) when includeWalletSummary is false, got ${elapsedNoWallet.toFixed(1)}ms`);
+
+  // 1 round-trip when ledgerMode is legacy
+  const legacyMock = makeMockAdminDb('legacy');
+  const t2 = performance.now();
+  const legacyState = await fetchHouseholdWithAdmin(legacyMock.db, 'HERO-1334');
+  const elapsedLegacy = performance.now() - t2;
+  assert.equal(legacyState.taskForest.length, 1);
+  assert.equal('public/walletSummary' in legacyMock.starts, false);
+  assert.ok(Math.abs(legacyMock.starts.tasks - legacyMock.starts.household) < 25, 'tasks started alongside legacy household');
+  assert.ok(elapsedLegacy < 140, `expected 1-round-trip read (< 140ms) for legacy household, got ${elapsedLegacy.toFixed(1)}ms`);
+
+  // Missing household with rejecting in-flight subcollections: throws not found and leaves 0 unhandled rejections
+  const missingMock = makeMockAdminDb('authoritative', { exists: false, rejectSubcollections: true });
+  await assert.rejects(
+    () => fetchHouseholdWithAdmin(missingMock.db, 'HERO-MISS'),
+    /Household HERO-MISS not found/
+  );
+  await delay(50);
+  assert.equal(unhandled.length, 0, 'no unhandled rejections when household does not exist');
 });
 
 if (unhandled.length) {

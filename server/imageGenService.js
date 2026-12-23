@@ -8,11 +8,14 @@ import crypto from 'node:crypto';
 import { computeMd5 } from '../src/utils/md5.js';
 import { extractSceneMoment, buildDetailedPrompt } from '../shared/storyEngine/scenes.js';
 import { DEFAULT_HERO_LOOK_DETAILED } from '../shared/storyEngine/avatarLook.js';
-import { getMemberCheckAdminAuth } from './adminFirestore.js';
-import { extractBearerToken } from './householdMemberAuth.js';
+import { getMemberCheckAdminAuth, getMemberCheckAdminDb } from './adminFirestore.js';
+import {
+  extractBearerToken,
+  extractHouseholdCode,
+  verifyHouseholdMemberRequest
+} from './householdMemberAuth.js';
 import { isRateLimited } from './geminiService.js';
 import { logger as defaultLogger, ignoreExpectedError } from './logger.js';
-import { getClientIp, logSecurityEvent, shouldLogSecurityEvent } from './securityLogger.js';
 import { tracedFetch } from './tracedFetch.js';
 
 // Each picture spends the family's Cloudflare/Gemini allowance, so cap callers per user/IP
@@ -49,106 +52,79 @@ function isLocalAuthBypassAllowed(req, env = process.env) {
   return isLocalPrivateAddress(getTrustedSocketIp(req));
 }
 
-function logImageAuthRejection(req, statusCode, reason) {
-  const ip = getClientIp(req);
-  if (!shouldLogSecurityEvent(`image_proxy_auth|${reason}|${ip}`)) return;
-  logSecurityEvent({
-    service: 'image-gen-service',
-    event: 'image_proxy_auth_rejected',
-    route: req?.originalUrl || req?.url || req?.path || '/api/story/illustration',
-    method: req?.method || 'POST',
-    statusCode,
-    ip,
-    reason
-  });
-}
-
-function getImageRateLimitKey(req, uid) {
+function getImageRateLimitKey(req, { uid = '', householdCode = '' } = {}) {
+  const cleanHousehold = typeof householdCode === 'string' ? householdCode.trim() : '';
+  if (cleanHousehold) return `illustration:hh:${cleanHousehold}`;
   const cleanUid = typeof uid === 'string' ? uid.trim() : '';
   if (cleanUid) return `illustration:uid:${cleanUid}`;
   return `illustration:ip:${getTrustedSocketIp(req)}`;
 }
 
 /**
- * Verifies a Firebase ID token from `Authorization: Bearer <token>` for the image proxy routes.
- * Fails closed with 401 (missing/invalid token) or 503 (Admin Auth unavailable), with an
- * explicit local-only dev/Pi bypass flag (`ALLOW_UNAUTHENTICATED_LOCAL_IMAGE_PROXY=1`).
+ * Verifies a Firebase ID token and active, non-revoked household membership for the image proxy
+ * routes via `verifyHouseholdMemberRequest`. Fails closed with 401 (missing/invalid token),
+ * 403 (missing/invalid/retired household code, non-member, or revoked member), or 503
+ * (Admin Auth / Admin Firestore unavailable), with an explicit local-only dev/Pi bypass flag
+ * (`ALLOW_UNAUTHENTICATED_LOCAL_IMAGE_PROXY=1`).
  */
 export async function verifyImageProxyAuth(
   req,
   {
     env = process.env,
     getAdminAuthImpl = getMemberCheckAdminAuth,
-    verifyIdTokenImpl = null,
-    logger = null
+    getAdminDbImpl = getMemberCheckAdminDb,
+    verifyIdTokenImpl = null
   } = {}
 ) {
   if (req?.imageAuth && typeof req.imageAuth === 'object') {
     const preVerifiedUid = typeof req.imageAuth.uid === 'string' ? req.imageAuth.uid.trim() : '';
-    if (preVerifiedUid) return { ok: true, uid: preVerifiedUid };
+    const preVerifiedHouseholdCode = typeof req.imageAuth.householdCode === 'string'
+      ? req.imageAuth.householdCode.trim()
+      : '';
+    if (preVerifiedUid) {
+      return { ok: true, uid: preVerifiedUid, householdCode: preVerifiedHouseholdCode };
+    }
     if (req.imageAuth.localBypass === true && isLocalAuthBypassAllowed(req, env)) {
-      return { ok: true, uid: '', localBypass: true };
+      return { ok: true, uid: '', householdCode: '', localBypass: true };
     }
   }
 
   const token = extractBearerToken(req);
-  if (!token) {
-    if (isLocalAuthBypassAllowed(req, env)) {
-      return { ok: true, uid: '', localBypass: true };
-    }
-    logImageAuthRejection(req, 401, 'missing_token');
-    return { ok: false, status: 401, error: 'Authentication required' };
+  if (!token && isLocalAuthBypassAllowed(req, env)) {
+    return { ok: true, uid: '', householdCode: '', localBypass: true };
   }
 
-  let verifyFn = verifyIdTokenImpl;
-  if (typeof verifyFn !== 'function') {
-    const adminAuth = await getAdminAuthImpl(env);
-    if (!adminAuth || typeof adminAuth.verifyIdToken !== 'function') {
-      const activeLogger = logger || defaultLogger;
-      if (typeof activeLogger?.warn === 'function') {
-        activeLogger.warn('Image proxy auth unavailable: Admin Auth not configured', {
-          event: 'image_proxy_auth_unavailable',
-          status: 503
-        });
-      }
-      return { ok: false, status: 503, error: 'Image proxy authentication is unavailable' };
-    }
-    verifyFn = (idToken) => adminAuth.verifyIdToken(idToken);
+  const result = await verifyHouseholdMemberRequest(req, extractHouseholdCode(req), {
+    env,
+    getAdminAuthImpl,
+    getAdminDbImpl,
+    verifyIdTokenImpl,
+    eventPrefix: 'image_proxy_auth',
+    serviceName: 'Image proxy'
+  });
+  if (!result.ok) {
+    return result;
   }
 
-  let decoded;
-  try {
-    decoded = await verifyFn(token);
-  } catch (err) {
-    logImageAuthRejection(req, 401, String(err?.code || 'invalid_token').slice(0, 60));
-    return { ok: false, status: 401, error: 'Invalid or expired authentication token' };
-  }
-
-  const uid = String(decoded?.uid || '').trim();
-  if (!uid) {
-    logImageAuthRejection(req, 401, 'empty_token_uid');
-    return { ok: false, status: 401, error: 'Invalid authentication token' };
-  }
-
-  return { ok: true, uid };
+  return { ok: true, uid: result.uid, householdCode: result.householdCode };
 }
 
 /**
- * Express middleware that requires a verified Firebase ID token before reaching
- * POST /api/story/illustration or POST /api/ai/image.
+ * Express middleware that requires a verified Firebase ID token and active household membership
+ * before reaching POST /api/story/illustration or POST /api/ai/image.
  */
 export function createRequireImageAuthMiddleware({
   env = process.env,
   getAdminAuthImpl = getMemberCheckAdminAuth,
-  verifyIdTokenImpl = null,
-  logger = null
+  getAdminDbImpl = getMemberCheckAdminDb,
+  verifyIdTokenImpl = null
 } = {}) {
   return async function requireImageAuthMiddleware(req, res, next) {
     const authResult = await verifyImageProxyAuth(req, {
       env,
       getAdminAuthImpl,
-      verifyIdTokenImpl,
-      logger
+      getAdminDbImpl,
+      verifyIdTokenImpl
     });
     if (!authResult.ok) {
       if (typeof res?.setHeader === 'function') {
@@ -159,7 +135,11 @@ export function createRequireImageAuthMiddleware({
         error: authResult.error
       });
     }
-    req.imageAuth = { uid: authResult.uid, localBypass: Boolean(authResult.localBypass) };
+    req.imageAuth = {
+      uid: authResult.uid,
+      householdCode: authResult.householdCode || '',
+      localBypass: Boolean(authResult.localBypass)
+    };
     return next();
   };
 }
@@ -259,14 +239,15 @@ export function createStoryIllustrationHandler({
   env = process.env,
   logger = null,
   getAdminAuthImpl = getMemberCheckAdminAuth,
+  getAdminDbImpl = getMemberCheckAdminDb,
   verifyIdTokenImpl = null
 } = {}) {
   return async function handleStoryIllustration(req, res) {
     const authResult = await verifyImageProxyAuth(req, {
       env,
       getAdminAuthImpl,
-      verifyIdTokenImpl,
-      logger
+      getAdminDbImpl,
+      verifyIdTokenImpl
     });
     if (!authResult.ok) {
       if (typeof res?.setHeader === 'function') {
@@ -277,7 +258,7 @@ export function createStoryIllustrationHandler({
         error: authResult.error
       });
     }
-    if (isRateLimited(getImageRateLimitKey(req, authResult.uid), ILLUSTRATION_LIMIT_PER_MIN, 60_000)) {
+    if (isRateLimited(getImageRateLimitKey(req, authResult), ILLUSTRATION_LIMIT_PER_MIN, 60_000)) {
       return res.status(429).json({ success: false, error: 'Too many pictures right now, try again in a minute.' });
     }
     const startedAt = Date.now();
