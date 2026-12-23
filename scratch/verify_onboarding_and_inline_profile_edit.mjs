@@ -359,7 +359,115 @@ assert.ok(step1Html.includes('aria-pressed="true"'), 'Active avatar is marked ar
 assert.strictEqual(Object.keys(store.getState()).length, 78, 'Store state still preserves exact 78 top-level keys');
 console.log('  ✅ PASS: Acceptance Criterion 6 — Step 1 renders all 9 preset avatars with active selection');
 
-// 12. Regression tests: inline profile edit Back (#onboarding-edit-cancel-btn) restores draft snapshot,
+// 12. Shared profile sync across skipOnboarding and completeOnboarding with all 6 profile fields
+localStorage.clear();
+store.loadState();
+const skipAvatar = KID_AVATARS[3];
+store.skipOnboarding({
+  name: '  Nova  ',
+  avatar: skipAvatar.url,
+  interests: ['Dinosaurs', 'Space'],
+  focusHabits: ['brushing_teeth', 'cleaning_toys'],
+  gameDifficulty: 'hard',
+  readingLevel: 'independent'
+});
+state = store.getState();
+assert.strictEqual(state.selectedHero.name, 'Nova', 'skipOnboarding trims and syncs selectedHero.name');
+assert.strictEqual(state.heroes[0].name, 'Nova', 'skipOnboarding trims and syncs heroes[0].name');
+assert.strictEqual(state.selectedHero.avatar, skipAvatar.url, 'skipOnboarding syncs selectedHero.avatar');
+assert.strictEqual(state.heroes[0].avatar, skipAvatar.url, 'skipOnboarding syncs heroes[0].avatar');
+assert.deepStrictEqual(state.selectedHero.interests, ['Dinosaurs', 'Space'], 'skipOnboarding syncs selectedHero.interests');
+assert.deepStrictEqual(state.heroes[0].interests, ['Dinosaurs', 'Space'], 'skipOnboarding syncs heroes[0].interests');
+assert.notStrictEqual(state.selectedHero.interests, state.heroes[0].interests, 'skipOnboarding clones interests array onto selectedHero');
+assert.deepStrictEqual(state.selectedHero.focusHabits, ['brushing_teeth', 'cleaning_toys'], 'skipOnboarding syncs selectedHero.focusHabits');
+assert.deepStrictEqual(state.heroes[0].focusHabits, ['brushing_teeth', 'cleaning_toys'], 'skipOnboarding syncs heroes[0].focusHabits');
+assert.notStrictEqual(state.selectedHero.focusHabits, state.heroes[0].focusHabits, 'skipOnboarding clones focusHabits array onto selectedHero');
+assert.strictEqual(state.selectedHero.gameDifficulty, 'hard', 'skipOnboarding syncs selectedHero.gameDifficulty');
+assert.strictEqual(state.heroes[0].gameDifficulty, 'hard', 'skipOnboarding syncs heroes[0].gameDifficulty');
+assert.strictEqual(state.selectedHero.readingLevel, 'independent', 'skipOnboarding syncs selectedHero.readingLevel');
+assert.strictEqual(state.heroes[0].readingLevel, 'independent', 'skipOnboarding syncs heroes[0].readingLevel');
+assert.strictEqual(state.selectedHero.storyProfile.ageBand, '7-8', 'skipOnboarding updates selectedHero.storyProfile.ageBand');
+assert.strictEqual(state.heroes[0].storyProfile.ageBand, '7-8', 'skipOnboarding updates heroes[0].storyProfile.ageBand');
+assert.strictEqual(state.selectedHero.storyAgeBandOverride, false, 'skipOnboarding clears selectedHero.storyAgeBandOverride');
+assert.strictEqual(state.heroes[0].storyAgeBandOverride, false, 'skipOnboarding clears heroes[0].storyAgeBandOverride');
+assert.strictEqual(state.selectedHero.pictureBookLibrary.preferredLevel, '3', 'skipOnboarding updates selectedHero.pictureBookLibrary.preferredLevel');
+assert.strictEqual(state.selectedHero.pictureBookLibrary.readAlongOnly, false, 'skipOnboarding updates selectedHero.pictureBookLibrary.readAlongOnly');
+assert.strictEqual(state.heroes[0].pictureBookLibrary.preferredLevel, '3', 'skipOnboarding updates heroes[0].pictureBookLibrary.preferredLevel');
+assert.strictEqual(state.selectedHero.hasCompletedOnboarding, true, 'skipOnboarding sets selectedHero.hasCompletedOnboarding=true');
+assert.strictEqual(state.heroes[0].hasCompletedOnboarding, true, 'skipOnboarding sets heroes[0].hasCompletedOnboarding=true');
+assert.strictEqual(state.selectedHero.onboardingStage, 'completed', 'skipOnboarding sets selectedHero.onboardingStage=completed');
+assert.strictEqual(state.heroes[0].onboardingStage, 'completed', 'skipOnboarding sets heroes[0].onboardingStage=completed');
+assert.strictEqual(state.household.onboardingStage, 'completed', 'skipOnboarding sets household.onboardingStage=completed');
+assert.strictEqual(state.selectedHero.hasChosenStarterPet, false, 'skipOnboarding keeps hasChosenStarterPet=false');
+assert.deepStrictEqual(state.selectedHero.unlockedPetIds, [], 'skipOnboarding keeps unlockedPetIds empty');
+assert.strictEqual(state.selectedHero.activePetId, null, 'skipOnboarding keeps activePetId=null');
+
+store.loadState();
+state = store.getState();
+assert.strictEqual(state.selectedHero.name, 'Nova', 'skipOnboarding full profile persists name across reload');
+assert.strictEqual(state.selectedHero.avatar, skipAvatar.url, 'skipOnboarding full profile persists avatar across reload');
+assert.deepStrictEqual(state.selectedHero.interests, ['Dinosaurs', 'Space'], 'skipOnboarding full profile persists interests across reload');
+assert.deepStrictEqual(state.selectedHero.focusHabits, ['brushing_teeth', 'cleaning_toys'], 'skipOnboarding full profile persists focusHabits across reload');
+assert.strictEqual(state.selectedHero.gameDifficulty, 'hard', 'skipOnboarding full profile persists gameDifficulty across reload');
+assert.strictEqual(state.selectedHero.readingLevel, 'independent', 'skipOnboarding full profile persists readingLevel across reload');
+assert.strictEqual(state.selectedHero.onboardingStage, 'completed', 'skipOnboarding full profile persists onboardingStage=completed across reload');
+assert.strictEqual(state.selectedHero.hasChosenStarterPet, false, 'skipOnboarding full profile persists hasChosenStarterPet=false across reload');
+
+localStorage.clear();
+store.loadState();
+const completeAvatar = KID_AVATARS[4];
+store.completeOnboarding({
+  name: '  Aria  ',
+  avatar: completeAvatar.url,
+  interests: ['Drawing', 'Music'],
+  focusHabits: ['drinking_water', 'reading_homework'],
+  gameDifficulty: 'easy',
+  readingLevel: 'pre_reader',
+  petId: '2'
+});
+state = store.getState();
+assert.strictEqual(state.selectedHero.name, 'Aria', 'completeOnboarding trims and syncs selectedHero.name');
+assert.strictEqual(state.heroes[0].name, 'Aria', 'completeOnboarding trims and syncs heroes[0].name');
+assert.strictEqual(state.selectedHero.avatar, completeAvatar.url, 'completeOnboarding syncs selectedHero.avatar');
+assert.strictEqual(state.heroes[0].avatar, completeAvatar.url, 'completeOnboarding syncs heroes[0].avatar');
+assert.deepStrictEqual(state.selectedHero.interests, ['Drawing', 'Music'], 'completeOnboarding syncs selectedHero.interests');
+assert.deepStrictEqual(state.heroes[0].interests, ['Drawing', 'Music'], 'completeOnboarding syncs heroes[0].interests');
+assert.notStrictEqual(state.selectedHero.interests, state.heroes[0].interests, 'completeOnboarding clones interests array onto selectedHero');
+assert.deepStrictEqual(state.selectedHero.focusHabits, ['drinking_water', 'reading_homework'], 'completeOnboarding syncs selectedHero.focusHabits');
+assert.deepStrictEqual(state.heroes[0].focusHabits, ['drinking_water', 'reading_homework'], 'completeOnboarding syncs heroes[0].focusHabits');
+assert.notStrictEqual(state.selectedHero.focusHabits, state.heroes[0].focusHabits, 'completeOnboarding clones focusHabits array onto selectedHero');
+assert.strictEqual(state.selectedHero.gameDifficulty, 'easy', 'completeOnboarding syncs selectedHero.gameDifficulty');
+assert.strictEqual(state.heroes[0].gameDifficulty, 'easy', 'completeOnboarding syncs heroes[0].gameDifficulty');
+assert.strictEqual(state.selectedHero.readingLevel, 'pre_reader', 'completeOnboarding syncs selectedHero.readingLevel');
+assert.strictEqual(state.heroes[0].readingLevel, 'pre_reader', 'completeOnboarding syncs heroes[0].readingLevel');
+assert.strictEqual(state.selectedHero.storyProfile.ageBand, '3-4', 'completeOnboarding updates selectedHero.storyProfile.ageBand');
+assert.strictEqual(state.heroes[0].storyProfile.ageBand, '3-4', 'completeOnboarding updates heroes[0].storyProfile.ageBand');
+assert.strictEqual(state.selectedHero.storyAgeBandOverride, false, 'completeOnboarding clears selectedHero.storyAgeBandOverride');
+assert.strictEqual(state.heroes[0].storyAgeBandOverride, false, 'completeOnboarding clears heroes[0].storyAgeBandOverride');
+assert.strictEqual(state.selectedHero.pictureBookLibrary.preferredLevel, '1', 'completeOnboarding updates selectedHero.pictureBookLibrary.preferredLevel');
+assert.strictEqual(state.selectedHero.pictureBookLibrary.readAlongOnly, true, 'completeOnboarding sets readAlongOnly=true for level 1');
+assert.strictEqual(state.heroes[0].pictureBookLibrary.preferredLevel, '1', 'completeOnboarding updates heroes[0].pictureBookLibrary.preferredLevel');
+assert.strictEqual(state.selectedHero.hasCompletedOnboarding, true, 'completeOnboarding sets selectedHero.hasCompletedOnboarding=true');
+assert.strictEqual(state.heroes[0].hasCompletedOnboarding, true, 'completeOnboarding sets heroes[0].hasCompletedOnboarding=true');
+assert.strictEqual(state.selectedHero.onboardingStage, 'first_quest', 'completeOnboarding with wizard payload keeps selectedHero.onboardingStage=first_quest');
+assert.strictEqual(state.heroes[0].onboardingStage, 'first_quest', 'completeOnboarding with wizard payload keeps heroes[0].onboardingStage=first_quest');
+assert.strictEqual(state.selectedHero.hasChosenStarterPet, true, 'completeOnboarding with petId sets hasChosenStarterPet=true');
+assert.strictEqual(state.selectedHero.activePetId, '2', 'completeOnboarding with petId sets activePetId=2');
+assert.deepStrictEqual(state.selectedHero.unlockedPetIds, ['2'], 'completeOnboarding with petId unlocks chosen starter pet');
+
+store.loadState();
+state = store.getState();
+assert.strictEqual(state.selectedHero.name, 'Aria', 'completeOnboarding full profile persists name across reload');
+assert.strictEqual(state.selectedHero.avatar, completeAvatar.url, 'completeOnboarding full profile persists avatar across reload');
+assert.deepStrictEqual(state.selectedHero.interests, ['Drawing', 'Music'], 'completeOnboarding full profile persists interests across reload');
+assert.deepStrictEqual(state.selectedHero.focusHabits, ['drinking_water', 'reading_homework'], 'completeOnboarding full profile persists focusHabits across reload');
+assert.strictEqual(state.selectedHero.gameDifficulty, 'easy', 'completeOnboarding full profile persists gameDifficulty across reload');
+assert.strictEqual(state.selectedHero.readingLevel, 'pre_reader', 'completeOnboarding full profile persists readingLevel across reload');
+assert.strictEqual(state.selectedHero.onboardingStage, 'first_quest', 'completeOnboarding full profile persists onboardingStage=first_quest across reload');
+assert.strictEqual(state.selectedHero.hasChosenStarterPet, true, 'completeOnboarding full profile persists hasChosenStarterPet=true across reload');
+console.log('  ✅ PASS: Shared onboarding profile sync verified across skipOnboarding and completeOnboarding');
+
+// 13. Regression tests: inline profile edit Back (#onboarding-edit-cancel-btn) restores draft snapshot,
 // while Save & Continue (#onboarding-next-btn) and Enter commit edits from both tier and companion steps.
 function createWizardDomHarness() {
   const originalDocument = global.document;
@@ -491,7 +599,7 @@ const origAvatar = KID_AVATARS[1];
 const unsavedAvatar = KID_AVATARS[4];
 const savedAvatar = KID_AVATARS[6];
 
-// 12a. Tier step: edit name + avatar -> Back restores summary and skipOnboarding persists original profile
+// 13a. Tier step: edit name + avatar -> Back restores summary and skipOnboarding persists original profile
 {
   setupUnonboardedHero({ name: 'Maya', avatar: origAvatar.url, tierConfigured: false });
   const harness = createWizardDomHarness();
@@ -519,7 +627,7 @@ const savedAvatar = KID_AVATARS[6];
   }
 }
 
-// 12b. Tier step: edit name + avatar -> Back -> advance to companion -> completeOnboarding persists original profile
+// 13b. Tier step: edit name + avatar -> Back -> advance to companion -> completeOnboarding persists original profile
 {
   setupUnonboardedHero({ name: 'Maya', avatar: origAvatar.url, tierConfigured: false });
   const harness = createWizardDomHarness();
@@ -544,7 +652,7 @@ const savedAvatar = KID_AVATARS[6];
   }
 }
 
-// 12c. Companion step: edit name + avatar -> Back restores summary and both skip and complete persist original profile
+// 13c. Companion step: edit name + avatar -> Back restores summary and both skip and complete persist original profile
 for (const action of ['skip', 'complete']) {
   setupUnonboardedHero({ name: 'Leo', avatar: origAvatar.url, tierConfigured: true });
   const harness = createWizardDomHarness();
@@ -571,7 +679,7 @@ for (const action of ['skip', 'complete']) {
   }
 }
 
-// 12d. Save & Continue commits edits; subsequent edit + Back restores newly saved values (not pre-save values)
+// 13d. Save & Continue commits edits; subsequent edit + Back restores newly saved values (not pre-save values)
 {
   setupUnonboardedHero({ name: 'Maya', avatar: origAvatar.url, tierConfigured: true });
   const harness = createWizardDomHarness();
@@ -605,7 +713,7 @@ for (const action of ['skip', 'complete']) {
   }
 }
 
-// 12e. Edge case: empty-string name snapshot restores cleanly on Back, and Enter commits edits
+// 13e. Edge case: empty-string name snapshot restores cleanly on Back, and Enter commits edits
 {
   setupUnonboardedHero({ name: 'Little Hero', avatar: origAvatar.url, tierConfigured: false });
   const harness = createWizardDomHarness();
@@ -633,6 +741,6 @@ for (const action of ['skip', 'complete']) {
     harness.cleanup();
   }
 }
-console.log('  ✅ PASS: Requirement 12 — Inline profile edit Back restores draft snapshot on tier/companion for complete & skip; Save & Continue / Enter commit edits');
+console.log('  ✅ PASS: Requirement 13 — Inline profile edit Back restores draft snapshot on tier/companion for complete & skip; Save & Continue / Enter commit edits');
 
 console.log('\n🎉 ALL ONBOARDING & INLINE PROFILE EDITING TESTS PASSED!\n');
