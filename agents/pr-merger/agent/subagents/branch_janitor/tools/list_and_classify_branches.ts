@@ -11,7 +11,7 @@ interface GithubBranch {
 interface GithubClosedPrItem {
   number: number;
   merged_at: string | null;
-  head: { ref: string };
+  head: { ref: string; sha: string };
 }
 
 export default defineTool({
@@ -33,12 +33,23 @@ export default defineTool({
     ]);
 
     const openPrBranches = new Set(openPrs.map((p) => p.head.ref));
+    const openPrBySha = new Map<string, number>();
+    for (const pr of openPrs) {
+      if (pr.head.sha && !openPrBySha.has(pr.head.sha)) {
+        openPrBySha.set(pr.head.sha, pr.number);
+      }
+    }
+
     const mergedPrByBranch = new Map<string, number>();
+    const mergedPrBySha = new Map<string, number>();
     const closedUnmergedPrByBranch = new Map<string, number>();
 
     for (const pr of closedPrs) {
       if (pr.merged_at) {
         if (!mergedPrByBranch.has(pr.head.ref)) mergedPrByBranch.set(pr.head.ref, pr.number);
+        if (pr.head.sha && !mergedPrBySha.has(pr.head.sha)) {
+          mergedPrBySha.set(pr.head.sha, pr.number);
+        }
       } else {
         if (!closedUnmergedPrByBranch.has(pr.head.ref)) {
           closedUnmergedPrByBranch.set(pr.head.ref, pr.number);
@@ -53,6 +64,8 @@ export default defineTool({
         openPrBranches,
         mergedPrByBranch,
         closedUnmergedPrByBranch,
+        openPrBySha,
+        mergedPrBySha,
       }),
     );
 
