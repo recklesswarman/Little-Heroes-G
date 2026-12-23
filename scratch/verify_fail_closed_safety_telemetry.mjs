@@ -491,7 +491,7 @@ if (fs.existsSync(subagentsLib) && fs.existsSync(parentPortalLib)) {
     };
     const result = await subagentsMod.verifyChoreSubmission.run({
       auth: { uid: 'parent-1' },
-      data: { heroName: 'Little Hero', questTitle: 'Brush the dragon teeth', childNotes: 'I did all of them', photoBase64: null }
+      data: { householdCode: 'FAM-1234', heroName: 'Little Hero', questTitle: 'Brush the dragon teeth', childNotes: 'I did all of them', photoBase64: null }
     });
     const sent = prompts.join(' ');
     assert.ok(sent.includes('Brush the dragon teeth'), 'the old questTitle reaches the check');
