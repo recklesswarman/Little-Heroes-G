@@ -5,7 +5,9 @@ import {
   resolveRouteEntry,
   resolveCanonicalView,
   formatDocumentTitle,
-  buildRouteUrl
+  buildRouteUrl,
+  getViewBackLabel,
+  getDefaultReturnView
 } from '../routing/routeManifest.js';
 import { safeConfetti } from '../utils/safeConfetti.js';
 import { getScrollBehavior } from '../utils/reducedMotion.js';
@@ -62,7 +64,8 @@ import {
 } from '../data/heroHQDefaults.js';
 import { speakCompanion } from '../services/voiceFacade.js';
 import {
-  isExistingActiveHousehold,
+  resolveHouseholdReadiness,
+  isActiveOnboardingStep,
   usableHouseholdCode,
   isRetiredSharedHouseholdCode
 } from '../utils/householdHeuristics.js';
@@ -1708,51 +1711,36 @@ class Store {
           parsed.household.syncCode = persistentCode;
         }
 
-        // Identify whether this device has an active household configured
-        const currentCode = usableHouseholdCode(parsed.household?.syncCode) || persistentCode || '';
-
+        // Classify device readiness via the shared resolver (revoked -> existing -> active parent onboarding -> visitor)
         const myDeviceId = typeof localStorage !== 'undefined' ? localStorage.getItem('stitch_device_id') : null;
-        const isDeviceRevoked = Boolean(
-          parsed.isDeviceRevoked === true ||
-          (myDeviceId && (
-            parsed.devices?.[myDeviceId]?.revoked === true ||
-            (Array.isArray(parsed.revokedDeviceIds) && parsed.revokedDeviceIds.includes(myDeviceId))
-          ))
-        );
+        const readiness = resolveHouseholdReadiness(parsed, {
+          deviceId: myDeviceId,
+          persistentCode: persistentCode || '',
+          hasConfirmedAuthSession: true,
+          preserveUnlinkedOnboarding: false
+        });
 
-        if (parsed.household?.parentUser?.isAnonymous) {
+        parsed.isAuthenticated = readiness.isAuthenticated;
+        parsed.isHouseholdConfigured = readiness.isHouseholdConfigured;
+        parsed.pendingHouseholdHandoff = readiness.pendingHouseholdHandoff;
+        parsed.householdSetupStep = readiness.householdSetupStep;
+        // No usable code (none, or the retired shared one) keeps the device's
+        // heroes and progress running local-only until a parent creates a
+        // household or joins one by code. Never fall back to a shared code.
+        parsed.household.syncCode = readiness.syncCode;
+        if (readiness.shouldClearParentUser && parsed.household?.parentUser) {
           delete parsed.household.parentUser;
         }
 
-        const isExistingHousehold = !isDeviceRevoked && isExistingActiveHousehold(parsed);
-
-        if (isExistingHousehold) {
-          const pendingHandoff = parsed.pendingHouseholdHandoff === true;
-          parsed.isAuthenticated = true;
-          parsed.isHouseholdConfigured = true;
-          parsed.pendingHouseholdHandoff = pendingHandoff;
-          parsed.householdSetupStep = pendingHandoff ? 'handoff' : 'ready';
+        if (readiness.status === 'existing_household') {
           parsed.isDeviceRevoked = false;
-          // No usable code (none, or the retired shared one) keeps the device's
-          // heroes and progress running local-only until a parent creates a
-          // household or joins one by code. Never fall back to a shared code.
-          parsed.household.syncCode = currentCode;
           if (!parsed.household.name || !parsed.household.name.trim()) {
             parsed.household.name = 'The Hero Family';
           }
-        } else {
-          // Unauthenticated, unconfigured visitor, or revoked device: show Landing Auth Wall
-          parsed.isAuthenticated = false;
-          parsed.isHouseholdConfigured = false;
-          parsed.pendingHouseholdHandoff = false;
-          parsed.householdSetupStep = 'auth';
-          parsed.household.syncCode = '';
-          if (parsed.household?.parentUser?.isAnonymous) {
-            delete parsed.household.parentUser;
-          }
-          if (isDeviceRevoked) {
-            parsed.isDeviceRevoked = true;
-          }
+        } else if (readiness.status === 'revoked') {
+          parsed.isDeviceRevoked = true;
+        } else if (readiness.status === 'active_parent_onboarding') {
+          parsed.isDeviceRevoked = false;
         }
 
         if (!parsed.petStreakShield) {
@@ -2099,6 +2087,7 @@ class Store {
       const nextBookLevel = readingLevelToBookLevel(nextReading);
       hero.gameDifficulty = nextDiff;
       hero.readingLevel = nextReading;
+      hero.onboardingTierConfigured = true;
       hero.storyProfile = normalizeStoryProfile({ ...normalizeStoryProfile(hero.storyProfile), ageBand: nextAgeBand });
       hero.storyAgeBandOverride = false;
       const nextLib = normalizePictureBookLibrary(
@@ -2108,6 +2097,7 @@ class Store {
       hero.pictureBookLibrary = nextLib;
       this.state.selectedHero.gameDifficulty = nextDiff;
       this.state.selectedHero.readingLevel = nextReading;
+      this.state.selectedHero.onboardingTierConfigured = true;
       this.state.selectedHero.storyProfile = { ...hero.storyProfile };
       this.state.selectedHero.storyAgeBandOverride = false;
       this.state.selectedHero.pictureBookLibrary = {
@@ -3543,8 +3533,20 @@ class Store {
       }
     }
 
-    if (canonicalTarget === 'dino_workout' && canonicalCurrent !== 'dino_workout') {
-      this._dinoWorkoutReturnView = params?.returnTo || canonicalCurrent || 'pet_sanctuary';
+    if (!this._subViewReturnViews) {
+      this._subViewReturnViews = new Map();
+    }
+    const explicitReturnEntry = params?.returnTo ? resolveRouteEntry(params.returnTo) : null;
+    const explicitReturnView = explicitReturnEntry && explicitReturnEntry.id !== canonicalTarget
+      ? explicitReturnEntry.id
+      : null;
+
+    if (explicitReturnView) {
+      this._subViewReturnViews.set(canonicalTarget, explicitReturnView);
+    } else if (historyMode === 'replace') {
+      this._subViewReturnViews.delete(canonicalTarget);
+    } else if (canonicalCurrent !== canonicalTarget && !params?.isReturnNavigation && historyMode !== 'none') {
+      this._subViewReturnViews.set(canonicalTarget, canonicalCurrent);
     }
 
     if (canonicalCurrent !== canonicalTarget) {
@@ -3570,7 +3572,9 @@ class Store {
         this.state.feedbackNotice = null;
         this._clearParentSession();
       }
-      this.state.previousView = this.state.activeView;
+      this.state.previousView = historyMode === 'replace' && !explicitReturnView
+        ? null
+        : this.state.activeView;
       this.state.activeView = targetView;
       if (params.gameId) this.state.selectedAdventureGameId = params.gameId;
       this._syncBrowserRoute(canonicalTarget, { historyMode });
@@ -3600,6 +3604,9 @@ class Store {
         }
       }
     } else {
+      if (historyMode === 'replace' && !explicitReturnView) {
+        this.state.previousView = null;
+      }
       if (historyMode === 'replace' || historyMode === 'none') {
         this._syncBrowserRoute(canonicalTarget, { historyMode });
       }
@@ -3625,19 +3632,51 @@ class Store {
     return seg;
   }
 
+  getSubViewReturnTarget(viewOrAlias = this.state?.activeView) {
+    const canonicalView = resolveCanonicalView(viewOrAlias);
+    const captured = this._subViewReturnViews?.get(canonicalView);
+    const capturedEntry = captured ? resolveRouteEntry(captured) : null;
+    if (capturedEntry && capturedEntry.id !== canonicalView) {
+      return {
+        view: capturedEntry.id,
+        label: getViewBackLabel(capturedEntry.id)
+      };
+    }
+
+    const prevEntry = this.state?.previousView ? resolveRouteEntry(this.state.previousView) : null;
+    if (prevEntry && prevEntry.id !== canonicalView) {
+      return {
+        view: prevEntry.id,
+        label: getViewBackLabel(prevEntry.id)
+      };
+    }
+
+    const fallbackView = getDefaultReturnView(canonicalView);
+    return {
+      view: fallbackView,
+      label: getViewBackLabel(fallbackView)
+    };
+  }
+
+  clearSubViewReturnView(viewOrAlias) {
+    if (!this._subViewReturnViews) return;
+    const canonicalView = resolveCanonicalView(viewOrAlias);
+    this._subViewReturnViews.delete(canonicalView);
+  }
+
+  returnFromSubView(viewOrAlias = this.state?.activeView, params = {}) {
+    const target = this.getSubViewReturnTarget(viewOrAlias);
+    this.clearSubViewReturnView(viewOrAlias);
+    this.navigate(target.view, { ...params, isReturnNavigation: true });
+    return target;
+  }
+
   getDinoWorkoutReturnView() {
-    if (this._dinoWorkoutReturnView && this._dinoWorkoutReturnView !== 'dino_workout') {
-      return this._dinoWorkoutReturnView;
-    }
-    const prev = resolveCanonicalView(this.state.previousView);
-    if (prev && prev !== 'dino_workout') {
-      return prev;
-    }
-    return 'pet_sanctuary';
+    return this.getSubViewReturnTarget('dino_workout').view;
   }
 
   clearDinoWorkoutReturnView() {
-    this._dinoWorkoutReturnView = null;
+    this.clearSubViewReturnView('dino_workout');
   }
 
   setActiveWorkoutId(id) {
@@ -9076,6 +9115,7 @@ class Store {
     points = 0,
     hasCompletedOnboarding = false,
     onboardingStage = 'first_quest',
+    onboardingTierConfigured = true,
     switchToHero = true
   }) {
     if (!name || !name.trim()) return;
@@ -9103,7 +9143,7 @@ class Store {
       hasCompletedOnboarding: hasCompletedOnboarding === true,
       onboardingStage: onboardingStage === 'completed' ? 'completed' : 'first_quest',
       onboardingProfileConfigured: true,
-      onboardingTierConfigured: true,
+      onboardingTierConfigured: Boolean(onboardingTierConfigured),
       habitatSlots: 1,
       streak: 1,
       stars: 0,
@@ -10009,7 +10049,15 @@ class Store {
     if (step && step !== 'ready') {
       syncOnboardingRouteLazy(step);
     }
-    this.notify();
+    const shouldPersistStep =
+      previousStep !== step &&
+      !this.state.isHouseholdConfigured &&
+      (isActiveOnboardingStep(step) || isActiveOnboardingStep(previousStep));
+    if (shouldPersistStep) {
+      this.saveState(false);
+    } else {
+      this.notify();
+    }
   }
 
   getAuthError() {

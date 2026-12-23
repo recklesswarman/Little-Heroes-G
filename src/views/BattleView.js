@@ -21,21 +21,67 @@ import { applyCanvasAccessibility, bindCanvasKeydown } from '../utils/canvasAcce
 import { resolveHeroPersonalization, formatInterestEncouragement } from '../../shared/heroPersonalization.js';
 import {
   renderToggleGroup,
+  syncToggleButton,
   announceStatus,
   renderDecorativeIcon,
   buildLabelInName,
   syncLabelInName
 } from '../utils/ariaControls.js';
 import { battleMediaController } from '../services/battleMediaController.js';
-import { isGuestPreviewSession } from '../components/previewableViews.js';
+import { isGuestPreviewSession, isPreviewableView } from '../components/previewableViews.js';
 import { modalDialogAttrs, registerModalDismissHandler, syncModalDialogA11y } from '../utils/modalDialogA11y.js';
 
 let battleCanvasKeydownCleanup = null;
 let isBattleOptionsOpen = false;
 let battleOptionsOutsideCleanup = null;
 let battleOptionsKeydownCleanup = null;
+let preflightEscapeKeydownCleanup = null;
+
+const BATTLE_VIEW_ALIASES = new Set(['battle', 'ar_battle', 'dental_battle', 'boost', '/boost']);
 
 export function resolveBattleReturnContext(previousView = store.state?.previousView) {
+  const isActiveGuestPreview = typeof store.isGuestPreviewActive === 'function'
+    ? store.isGuestPreviewActive()
+    : false;
+
+  if (previousView === 'dance_party') {
+    return {
+      targetView: 'dance_party',
+      shortLabel: 'Arcade',
+      returnLabel: 'RETURN TO ARCADE',
+      actionLabel: 'Return to Arcade',
+      icon: 'sports_esports'
+    };
+  }
+
+  if (isActiveGuestPreview) {
+    if (isPreviewableView(previousView) && !BATTLE_VIEW_ALIASES.has(previousView)) {
+      if (['quest_map', 'world_map', 'adventures_map', 'adventure_map', 'learn', '/learn'].includes(previousView)) {
+        return {
+          targetView: 'adventures_map',
+          shortLabel: 'Map',
+          returnLabel: 'RETURN TO ADVENTURES',
+          actionLabel: 'Return to Adventures',
+          icon: 'explore'
+        };
+      }
+      return {
+        targetView: previousView,
+        shortLabel: 'Preview',
+        returnLabel: 'RETURN TO PREVIEW',
+        actionLabel: 'Return to Preview',
+        icon: 'arrow_back'
+      };
+    }
+    return {
+      targetView: 'adventures_map',
+      shortLabel: 'Map',
+      returnLabel: 'RETURN TO ADVENTURES',
+      actionLabel: 'Return to Adventures',
+      icon: 'explore'
+    };
+  }
+
   if (['quest_map', 'world_map', 'adventures_map'].includes(previousView)) {
     return {
       targetView: 'quest_map',
@@ -1084,17 +1130,22 @@ export function renderBattleView() {
 
             <div class="flex flex-col gap-1.5">
               <span class="text-[11px] font-extrabold uppercase tracking-wider text-slate-400">Switch Villain</span>
-              <nav id="villain-switcher-dock" aria-label="Villain switcher" class="w-full bg-slate-900/95 border border-slate-700/90 rounded-2xl p-1.5 flex items-center gap-1.5 overflow-x-auto">
-                ${availableVillains.map(v => {
+              ${renderToggleGroup({
+                id: 'villain-switcher-dock',
+                ariaLabel: 'Villain switcher',
+                className: 'w-full bg-slate-900/95 border border-slate-700/90 rounded-2xl p-1.5 flex items-center gap-1.5 overflow-x-auto',
+                items: availableVillains.map((v) => {
                   const isSelected = v.id === selectedBossId;
-                  return `
-                    <button data-villain-id="${escapeHtml(v.id)}" type="button" aria-label="${escapeHtml(v.name)}" title="${escapeHtml(v.name)}" class="villain-switch-btn shrink-0 min-w-[44px] min-h-[44px] flex items-center justify-center gap-1 px-2.5 py-1 rounded-full text-base font-black transition-all cursor-pointer ${isSelected ? 'bg-linear-to-r from-amber-400 to-amber-500 text-slate-950 shadow-md ring-2 ring-amber-300 scale-105' : 'bg-slate-800/80 text-slate-300 hover:bg-slate-700'}">
-                      ${renderDecorativeIcon(v.emoji)}
-                      <span class="text-xs whitespace-nowrap">${escapeHtml(v.name)}</span>
-                    </button>
-                  `;
-                }).join('')}
-              </nav>
+                  return {
+                    pressed: isSelected,
+                    ariaLabel: v.name,
+                    title: v.name,
+                    dataAttrs: { 'data-villain-id': v.id },
+                    className: `villain-switch-btn shrink-0 min-w-[44px] min-h-[44px] flex items-center justify-center gap-1 px-2.5 py-1 rounded-full text-base font-black transition-all cursor-pointer ${isSelected ? 'bg-linear-to-r from-amber-400 to-amber-500 text-slate-950 shadow-md ring-2 ring-amber-300 scale-105' : 'bg-slate-800/80 text-slate-300 hover:bg-slate-700'}`,
+                    content: `${renderDecorativeIcon(v.emoji)}<span class="text-xs whitespace-nowrap">${escapeHtml(v.name)}</span>`
+                  };
+                })
+              })}
             </div>
           </div>
 
@@ -1180,11 +1231,19 @@ export function renderBattleView() {
       </div>
 
       <!-- ================= 9B. PRE-FLIGHT SENSOR READINESS OVERLAY ================= -->
-      <div id="battle-preflight-overlay" data-modal-backdrop class="${isAwaitingPreflight ? '' : 'hidden'} absolute inset-0 z-40 bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-4 animate-fade-in">
-        <div id="battle-preflight-card-slot" class="w-full max-w-sm flex flex-col items-center gap-3">
-          ${isAwaitingPreflight ? renderBattlePreflightDialogHtml() : ''}
+      ${isGuestPreview ? `
+        <section id="battle-preflight-overlay" aria-labelledby="battle-preflight-title" class="${isAwaitingPreflight ? '' : 'hidden'} absolute inset-0 z-40 bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-4 pt-16 sm:p-4 overflow-y-auto animate-fade-in">
+          <div id="battle-preflight-card-slot" class="w-full max-w-sm flex flex-col items-center gap-3">
+            ${isAwaitingPreflight ? renderBattlePreflightInlineHtml() : ''}
+          </div>
+        </section>
+      ` : `
+        <div id="battle-preflight-overlay" data-modal-backdrop class="${isAwaitingPreflight ? '' : 'hidden'} absolute inset-0 z-40 bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-4 animate-fade-in">
+          <div id="battle-preflight-card-slot" class="w-full max-w-sm flex flex-col items-center gap-3">
+            ${isAwaitingPreflight ? renderBattlePreflightDialogHtml() : ''}
+          </div>
         </div>
-      </div>
+      `}
 
       <!-- ================= 10. CELEBRATORY VICTORY MODAL ================= -->
       ${renderVictoryModal(colState, currentBoss)}
@@ -1389,10 +1448,21 @@ function renderDefeatModal(colState) {
 // PRE-FLIGHT SENSOR READINESS & HUD RECOVERY PANEL
 // =========================================================================
 function renderBattlePreflightDialogHtml() {
-  return `<div ${modalDialogAttrs('battle-preflight', 'battle-preflight-title')} class="w-full">${renderBattlePreflightOverlayHtml()}</div>`;
+  return `<div ${modalDialogAttrs('battle-preflight', 'battle-preflight-title')} class="w-full">${renderBattlePreflightOverlayHtml(false)}</div>`;
 }
 
-function renderBattlePreflightOverlayHtml() {
+function renderBattlePreflightInlineHtml() {
+  return `<div class="w-full">${renderBattlePreflightOverlayHtml(true)}</div>`;
+}
+
+function renderBattlePreflightOverlayHtml(isGuestPreview = false) {
+  const previewBackAction = isGuestPreview
+    ? {
+        id: 'battle-preflight-back-btn',
+        label: 'Back to Preview'
+      }
+    : null;
+
   if (preflightMode === 'primer') {
     return renderPermissionPrimerCard({
       id: 'battle-preflight-card',
@@ -1410,7 +1480,8 @@ function renderBattlePreflightOverlayHtml() {
         id: 'battle-preflight-fallback-btn',
         label: 'Play Hero Shield Mode',
         icon: 'shield'
-      }
+      },
+      tertiaryAction: previewBackAction
     });
   }
 
@@ -1434,7 +1505,8 @@ function renderBattlePreflightOverlayHtml() {
           label: 'Try Camera Again',
           icon: 'refresh'
         }
-      : null
+      : null,
+    tertiaryAction: previewBackAction
   });
 }
 
@@ -1463,22 +1535,63 @@ function renderBattleSensorRecoveryHtml() {
   });
 }
 
+function cleanupPreflightEscapeListener() {
+  if (typeof preflightEscapeKeydownCleanup === 'function') {
+    preflightEscapeKeydownCleanup();
+    preflightEscapeKeydownCleanup = null;
+  }
+}
+
+function syncPreflightEscapeListener(isGuestPreview) {
+  cleanupPreflightEscapeListener();
+  if (!isAwaitingPreflight || !isGuestPreview) return;
+  if (typeof document === 'undefined' || typeof document.addEventListener !== 'function') return;
+
+  const handlePreflightEscape = (e) => {
+    if (e?.key !== 'Escape' || e?.defaultPrevented) return;
+    if (!isAwaitingPreflight || !isGuestPreviewSession(store.getState())) return;
+    if (isBattleOptionsOpen) return;
+    if (store.getState()?.previewSignUpPrompt) return;
+    const activeModal = typeof document.querySelector === 'function'
+      ? document.querySelector('[role="dialog"][aria-modal="true"]')
+      : null;
+    if (activeModal && !activeModal.hasAttribute?.('hidden') && !activeModal.classList?.contains?.('hidden')) {
+      return;
+    }
+    if (typeof e.preventDefault === 'function') e.preventDefault();
+    quitBattle();
+  };
+
+  document.addEventListener('keydown', handlePreflightEscape);
+  preflightEscapeKeydownCleanup = () => document.removeEventListener('keydown', handlePreflightEscape);
+}
+
 function updateBattlePreflightOverlay() {
   if (typeof document === 'undefined') return;
   const overlay = document.getElementById('battle-preflight-overlay');
   const slot = document.getElementById('battle-preflight-card-slot');
   if (!overlay) return;
 
+  const isGuestPreview = isGuestPreviewSession(store.getState());
+  if (isGuestPreview) {
+    overlay.removeAttribute?.('data-modal-backdrop');
+  } else {
+    overlay.setAttribute?.('data-modal-backdrop', '');
+  }
+
   if (isAwaitingPreflight) {
     overlay.classList.remove('hidden');
     if (slot) {
-      slot.innerHTML = renderBattlePreflightDialogHtml();
+      slot.innerHTML = isGuestPreview
+        ? renderBattlePreflightInlineHtml()
+        : renderBattlePreflightDialogHtml();
       bindBattlePreflightEvents();
     }
   } else {
     overlay.classList.add('hidden');
     if (slot) slot.innerHTML = '';
   }
+  syncPreflightEscapeListener(isGuestPreview);
   syncModalDialogA11y();
 }
 
@@ -1575,6 +1688,13 @@ function bindBattlePreflightEvents() {
       isSensorRecoveryOpen = false;
       updateBattlePreflightOverlay();
       scheduleBattleLaunch({ manualMode: true });
+    });
+  }
+  const backBtn = document.getElementById('battle-preflight-back-btn');
+  if (backBtn) {
+    backBtn.addEventListener('click', () => {
+      if (typeof Sound?.tap === 'function') Sound.tap();
+      quitBattle();
     });
   }
 }
@@ -3795,6 +3915,7 @@ function stopBattleSensorsAndTimers() {
   teardownBattleMediaTimersAndSensors();
   clearBattleHypeCaption();
   cleanupBattleOptionsListeners();
+  cleanupPreflightEscapeListener();
   setBattleOptionsOpen(false);
   isPointerScrubbing = false;
   if (typeof battleCanvasKeydownCleanup === 'function') {
@@ -4080,6 +4201,7 @@ export function attachBattleListeners() {
           b.classList.toggle('ring-4', isActive);
           b.classList.toggle('ring-amber-400', isActive);
           b.classList.toggle('scale-105', isActive);
+          syncToggleButton(b, { pressed: isActive });
         });
         const bossNameEl = document.getElementById('battle-boss-name-hud');
         if (bossNameEl) bossNameEl.textContent = boss.name;
