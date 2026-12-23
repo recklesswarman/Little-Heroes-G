@@ -11,7 +11,7 @@
 
 import { timingSafeEqual } from 'node:crypto';
 import { DOMAIN_SUBCOLLECTIONS } from '../shared/domainSync.js';
-import { getAdminDb, getMemberCheckAdminAuth, getMemberCheckAdminDb } from './adminFirestore.js';
+import { getMemberCheckAdminAuth, getMemberCheckAdminDb, getTelemetryAdminDb } from './adminFirestore.js';
 import { extractHouseholdCode, verifyHouseholdMemberRequest } from './householdMemberAuth.js';
 import { getGeminiLiveStreamStats } from './geminiService.js';
 import { sendNtfy, getNtfyConfig } from './ntfyService.js';
@@ -63,8 +63,28 @@ const DEFAULT_MAX_BATCH_SIZE = 20;
 const DEFAULT_MAX_RECENT_EVENTS = 50;
 const DEFAULT_ALERT_COOLDOWN_MS = 5 * 60 * 1000;
 const DEFAULT_QUOTA_ALERT_COOLDOWN_MS = 24 * 60 * 60 * 1000;
+const DEFAULT_QUOTA_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+const DEFAULT_MAX_CONSECUTIVE_FLUSH_FAILURES = 3;
 const DEFAULT_FLUSH_INTERVAL_MS = 30 * 1000;
 const DEFAULT_HEALTH_WINDOW_MS = 5 * 60 * 1000;
+
+const NON_RETRYABLE_FLUSH_ERROR_CODES = new Set([
+  3, '3', 'invalid-argument',
+  7, '7', 'permission-denied',
+  9, '9', 'failed-precondition',
+  11, '11', 'out-of-range'
+]);
+const NON_RETRYABLE_FLUSH_ERROR_PATTERN = /maximum\s+size|exceeds\s+the\s+maximum|too\s+large|1\s*mib|1048576|invalid\s+argument|invalid\s+document/i;
+
+function isNonRetryableFlushError(err) {
+  if (!err) return false;
+  const code = err.code;
+  if (code !== undefined) {
+    if (NON_RETRYABLE_FLUSH_ERROR_CODES.has(code)) return true;
+    if (typeof code === 'string' && NON_RETRYABLE_FLUSH_ERROR_CODES.has(code.toLowerCase())) return true;
+  }
+  return NON_RETRYABLE_FLUSH_ERROR_PATTERN.test(String(err.message || err));
+}
 const DEFAULT_DEGRADED_CHURN_THRESHOLD = 3;
 const DEFAULT_DEGRADED_STUCK_THRESHOLD = 3;
 const DEFAULT_DAILY_READ_LIMIT = 50_000;
@@ -249,6 +269,7 @@ export function createStreamTelemetryService({
   verifyIdTokenImpl = null,
   authorizeMember = null,
   fieldValueImpl = null,
+  timestampImpl = null,
   env = process.env,
   now = () => Date.now(),
   logger = serverLogger,
@@ -257,6 +278,8 @@ export function createStreamTelemetryService({
   maxRecentEvents = DEFAULT_MAX_RECENT_EVENTS,
   alertCooldownMs = DEFAULT_ALERT_COOLDOWN_MS,
   quotaAlertCooldownMs = DEFAULT_QUOTA_ALERT_COOLDOWN_MS,
+  quotaTtlMs = DEFAULT_QUOTA_TTL_MS,
+  maxConsecutiveFlushFailures = DEFAULT_MAX_CONSECUTIVE_FLUSH_FAILURES,
   flushIntervalMs = DEFAULT_FLUSH_INTERVAL_MS,
   healthWindowMs = DEFAULT_HEALTH_WINDOW_MS,
   degradedChurnThreshold = parsePositiveInt(env?.STREAM_HEALTH_CHURN_THRESHOLD, DEFAULT_DEGRADED_CHURN_THRESHOLD),
@@ -274,7 +297,7 @@ export function createStreamTelemetryService({
     try {
       return typeof getAdminDbImpl === 'function'
         ? await getAdminDbImpl(env)
-        : await getAdminDb(env);
+        : await getTelemetryAdminDb(env);
     } catch {
       return null;
     }
@@ -295,6 +318,26 @@ export function createStreamTelemetryService({
       return null;
     }
   };
+
+  let cachedTimestamp = timestampImpl;
+  const resolveTimestamp = async () => {
+    if (cachedTimestamp) return cachedTimestamp;
+    try {
+      const mod = await import('firebase-admin/firestore');
+      cachedTimestamp = mod.Timestamp || null;
+      return cachedTimestamp;
+    } catch {
+      return null;
+    }
+  };
+
+  async function makeExpireAt(ms) {
+    const Ts = await resolveTimestamp();
+    if (Ts && typeof Ts.fromMillis === 'function') {
+      return Ts.fromMillis(ms);
+    }
+    return new Date(ms);
+  }
 
   async function checkMember(req, rawHouseholdCode) {
     if (typeof authorizeMember === 'function') {
@@ -404,6 +447,7 @@ export function createStreamTelemetryService({
   // Unflushed delta buffer for periodic/immediate Firestore persistence
   let pending = emptyPendingDeltas();
   let lastFlushedWs = createZeroWsCounters();
+  let consecutiveFlushFailures = 0;
   let flushTimer = null;
   let flushInFlight = null;
 
@@ -459,11 +503,27 @@ export function createStreamTelemetryService({
       pending.alertsSent > 0 ||
       pending.alertsSuppressed > 0 ||
       pending.recentAnomalies.length > 0 ||
+      Object.keys(pending.windowBuckets).length > 0 ||
       Object.keys(pending.quotaByDate).length > 0
     );
   }
 
-  function mergePendingBack(snapshot, wsDeltas) {
+  function mergePendingBack(snapshot, wsDeltas, err = null, currentNow = now()) {
+    consecutiveFlushFailures += 1;
+    const nonRetryable = isNonRetryableFlushError(err);
+    const retryCapExceeded = maxConsecutiveFlushFailures > 0 && consecutiveFlushFailures >= maxConsecutiveFlushFailures;
+
+    if (nonRetryable || retryCapExceeded) {
+      logWarn('telemetry_flush_deltas_dropped', {
+        reason: nonRetryable ? 'non_retryable_error' : 'retry_cap_exceeded',
+        consecutiveFailures: consecutiveFlushFailures,
+        droppedEvents: snapshot.totalEvents,
+        droppedAnomalies: snapshot.recentAnomalies.length,
+        error: cleanShortString(err?.message || String(err || ''), 120)
+      });
+      return false;
+    }
+
     pending.totalEvents += snapshot.totalEvents;
     pending.alertsSent += snapshot.alertsSent;
     pending.alertsSuppressed += snapshot.alertsSuppressed;
@@ -473,7 +533,10 @@ export function createStreamTelemetryService({
     for (const [k, v] of Object.entries(snapshot.byStream)) {
       pending.byStream[k] = (pending.byStream[k] || 0) + v;
     }
+    const cutoffMin = Math.floor((currentNow - healthWindowMs * 2) / 60_000);
     for (const [bucket, counts] of Object.entries(snapshot.windowBuckets)) {
+      const minuteNum = Number(bucket);
+      if (!Number.isFinite(minuteNum) || minuteNum < cutoffMin) continue;
       if (!pending.windowBuckets[bucket]) pending.windowBuckets[bucket] = {};
       for (const [type, count] of Object.entries(counts)) {
         pending.windowBuckets[bucket][type] = (pending.windowBuckets[bucket][type] || 0) + count;
@@ -490,6 +553,7 @@ export function createStreamTelemetryService({
     for (const [field, delta] of Object.entries(wsDeltas)) {
       lastFlushedWs[field] = Math.max(0, (lastFlushedWs[field] || 0) - delta);
     }
+    return true;
   }
 
   async function acquireCooldownLease(dedupeKey, cooldownMs, currentNow, { enforceWindowCap = false } = {}) {
@@ -497,18 +561,21 @@ export function createStreamTelemetryService({
     if (db) {
       const leaseDocId = `cooldown_${safeDocIdPart(dedupeKey)}`;
       const leaseRef = db.collection(collectionName).doc(leaseDocId);
+      const expiresAtMs = currentNow + cooldownMs;
+      const expireAt = await makeExpireAt(expiresAtMs);
       try {
         const result = await db.runTransaction(async (tx) => {
           const snap = await tx.get(leaseRef);
           const data = snap?.exists ? snap.data() : null;
-          const expiresAtMs = Number(data?.expiresAtMs || 0);
-          if (expiresAtMs > currentNow) {
+          const existingExpiresAtMs = Number(data?.expiresAtMs || 0);
+          if (existingExpiresAtMs > currentNow) {
             return { acquired: false };
           }
           tx.set(leaseRef, {
             key: dedupeKey,
             acquiredAtMs: currentNow,
-            expiresAtMs: currentNow + cooldownMs,
+            expiresAtMs,
+            expireAt,
             updatedAt: new Date(currentNow).toISOString()
           }, { merge: true });
           return { acquired: true };
@@ -567,16 +634,22 @@ export function createStreamTelemetryService({
         stream: event.stream,
         detail
       }, { config });
+
       if (result?.sent === true) {
         alertsSent += 1;
         pending.alertsSent += 1;
         return true;
       }
-      logWarn('ntfy_forward_unsent', {
+      if (result?.deduplicated === true) {
+        alertsSuppressed += 1;
+        pending.alertsSuppressed += 1;
+        return false;
+      }
+      logWarn('ntfy_forward_not_sent', {
         alertType: event.type,
         stream: event.stream,
-        status: result?.status ?? null,
-        reason: result?.reason ?? null
+        reason: cleanShortString(result?.reason || '', 48) || undefined,
+        status: cleanNumber(result?.status)
       });
       return false;
     } catch (err) {
@@ -624,15 +697,19 @@ export function createStreamTelemetryService({
             limit,
             date: dateKey
           }, { config });
+
           if (result?.sent === true) {
             alertsSent += 1;
             pending.alertsSent += 1;
+          } else if (result?.deduplicated === true) {
+            alertsSuppressed += 1;
+            pending.alertsSuppressed += 1;
           } else {
-            logWarn('ntfy_quota_warning_unsent', {
+            logWarn('ntfy_quota_warning_not_sent', {
               metric,
               threshold,
-              status: result?.status ?? null,
-              reason: result?.reason ?? null
+              reason: cleanShortString(result?.reason || '', 48) || undefined,
+              status: cleanNumber(result?.status)
             });
           }
         } catch (err) {
@@ -644,6 +721,77 @@ export function createStreamTelemetryService({
     }
   }
 
+  function buildBoundedSummaryDoc(existing, snapshot, wsDeltas, currentNow) {
+    const nextByType = {};
+    for (const [k, v] of Object.entries(existing?.byType || {})) {
+      const n = Number(v || 0);
+      if (Number.isFinite(n) && n > 0) nextByType[k] = n;
+    }
+    for (const [k, v] of Object.entries(snapshot.byType || {})) {
+      const n = Number(v || 0);
+      if (Number.isFinite(n) && n > 0) nextByType[k] = (nextByType[k] || 0) + n;
+    }
+
+    const nextByStream = {};
+    for (const [k, v] of Object.entries(existing?.byStream || {})) {
+      const n = Number(v || 0);
+      if (Number.isFinite(n) && n > 0) nextByStream[k] = n;
+    }
+    for (const [k, v] of Object.entries(snapshot.byStream || {})) {
+      const n = Number(v || 0);
+      if (Number.isFinite(n) && n > 0) nextByStream[k] = (nextByStream[k] || 0) + n;
+    }
+
+    const nextWebsocket = {};
+    for (const [k, v] of Object.entries(existing?.websocket || {})) {
+      const n = Number(v || 0);
+      if (Number.isFinite(n) && n > 0) nextWebsocket[k] = n;
+    }
+    for (const [field, delta] of Object.entries(wsDeltas || {})) {
+      if (delta > 0) nextWebsocket[field] = (nextWebsocket[field] || 0) + delta;
+    }
+
+    const cutoffMin = Math.floor((currentNow - healthWindowMs * 2) / 60_000);
+    const nextWindowBuckets = {};
+    const mergeBuckets = (src) => {
+      if (!src || typeof src !== 'object') return;
+      for (const [bucketKey, counts] of Object.entries(src)) {
+        const minuteNum = Number(bucketKey);
+        if (!Number.isFinite(minuteNum) || minuteNum < cutoffMin) continue;
+        if (!counts || typeof counts !== 'object') continue;
+        for (const [type, count] of Object.entries(counts)) {
+          const n = Number(count || 0);
+          if (!Number.isFinite(n) || n <= 0) continue;
+          if (!nextWindowBuckets[bucketKey]) nextWindowBuckets[bucketKey] = {};
+          nextWindowBuckets[bucketKey][type] = (nextWindowBuckets[bucketKey][type] || 0) + n;
+        }
+      }
+    };
+    mergeBuckets(existing?.windowBuckets);
+    mergeBuckets(snapshot.windowBuckets);
+
+    const existingRecent = Array.isArray(existing?.recentAnomalies) ? existing.recentAnomalies : [];
+    const combinedRecent = [...existingRecent, ...snapshot.recentAnomalies];
+    combinedRecent.sort((a, b) => {
+      const tsA = String(a?.receivedAt || '');
+      const tsB = String(b?.receivedAt || '');
+      return tsA < tsB ? -1 : tsA > tsB ? 1 : 0;
+    });
+    const nextRecentAnomalies = combinedRecent.slice(-maxRecentEvents);
+
+    return {
+      updatedAt: new Date(currentNow).toISOString(),
+      totalEvents: Number(existing?.totalEvents || 0) + snapshot.totalEvents,
+      alertsSent: Number(existing?.alertsSent || 0) + snapshot.alertsSent,
+      alertsSuppressed: Number(existing?.alertsSuppressed || 0) + snapshot.alertsSuppressed,
+      byType: nextByType,
+      byStream: nextByStream,
+      windowBuckets: nextWindowBuckets,
+      websocket: nextWebsocket,
+      recentAnomalies: nextRecentAnomalies
+    };
+  }
+
   async function flush() {
     if (flushInFlight) {
       await flushInFlight;
@@ -651,16 +799,18 @@ export function createStreamTelemetryService({
     const run = (async () => {
       const db = await resolveDb();
       if (!db) return { flushed: false, persistence: 'memory' };
-      const FieldValue = await resolveFieldValue();
-      if (!FieldValue || typeof FieldValue.increment !== 'function') {
-        return { flushed: false, persistence: 'memory' };
-      }
 
       const currentNow = now();
       const currentWs = getWsStats() || {};
       const { deltas: wsDeltas, hasAny: wsHasDelta } = computeWsDeltas(currentWs);
       if (!hasPendingDeltas(wsHasDelta)) {
         return { flushed: false, persistence: 'firestore' };
+      }
+
+      const hasQuotaDelta = Object.values(pending.quotaByDate).some((q) => q.reads > 0 || q.writes > 0);
+      const FieldValue = hasQuotaDelta ? await resolveFieldValue() : null;
+      if (hasQuotaDelta && (!FieldValue || typeof FieldValue.increment !== 'function')) {
+        return { flushed: false, persistence: 'memory' };
       }
 
       const snapshot = pending;
@@ -676,70 +826,41 @@ export function createStreamTelemetryService({
           snapshot.totalEvents > 0 ||
           snapshot.alertsSent > 0 ||
           snapshot.alertsSuppressed > 0 ||
-          snapshot.recentAnomalies.length > 0;
+          snapshot.recentAnomalies.length > 0 ||
+          Object.keys(snapshot.windowBuckets).length > 0;
 
         if (hasSummaryDelta) {
-          const summaryPayload = {
-            updatedAt: new Date(currentNow).toISOString()
-          };
-          if (snapshot.totalEvents > 0) summaryPayload.totalEvents = FieldValue.increment(snapshot.totalEvents);
-          if (snapshot.alertsSent > 0) summaryPayload.alertsSent = FieldValue.increment(snapshot.alertsSent);
-          if (snapshot.alertsSuppressed > 0) summaryPayload.alertsSuppressed = FieldValue.increment(snapshot.alertsSuppressed);
-
-          if (Object.keys(snapshot.byType).length > 0) {
-            summaryPayload.byType = {};
-            for (const [k, v] of Object.entries(snapshot.byType)) {
-              if (v > 0) summaryPayload.byType[k] = FieldValue.increment(v);
-            }
-          }
-
-          if (Object.keys(snapshot.byStream).length > 0) {
-            summaryPayload.byStream = {};
-            for (const [k, v] of Object.entries(snapshot.byStream)) {
-              if (v > 0) summaryPayload.byStream[k] = FieldValue.increment(v);
-            }
-          }
-
-          if (Object.keys(snapshot.windowBuckets).length > 0) {
-            summaryPayload.windowBuckets = {};
-            for (const [bucket, counts] of Object.entries(snapshot.windowBuckets)) {
-              summaryPayload.windowBuckets[bucket] = {};
-              for (const [type, count] of Object.entries(counts)) {
-                if (count > 0) summaryPayload.windowBuckets[bucket][type] = FieldValue.increment(count);
-              }
-            }
-          }
-
-          if (wsHasDelta) {
-            summaryPayload.websocket = {};
-            for (const [field, delta] of Object.entries(wsDeltas)) {
-              summaryPayload.websocket[field] = FieldValue.increment(delta);
-            }
-          }
-
-          if (snapshot.recentAnomalies.length > 0 && typeof FieldValue.arrayUnion === 'function') {
-            summaryPayload.recentAnomalies = FieldValue.arrayUnion(...snapshot.recentAnomalies);
-          }
-
           const summaryRef = db.collection(collectionName).doc(SUMMARY_DOC_ID);
-          writes.push(summaryRef.set(summaryPayload, { merge: true }));
+          writes.push(
+            db.runTransaction(async (tx) => {
+              const snap = await tx.get(summaryRef);
+              const existing = snap?.exists ? snap.data() : null;
+              const nextSummary = buildBoundedSummaryDoc(existing, snapshot, wsDeltas, currentNow);
+              tx.set(summaryRef, nextSummary);
+            })
+          );
         }
 
         const quotaUpdates = [];
-        for (const [dateKey, q] of Object.entries(snapshot.quotaByDate)) {
-          if (q.reads <= 0 && q.writes <= 0) continue;
-          const quotaRef = db.collection(collectionName).doc(`daily_quota_${dateKey}`);
-          const quotaPayload = {
-            date: dateKey,
-            updatedAt: new Date(currentNow).toISOString()
-          };
-          if (q.reads > 0) quotaPayload.reads = FieldValue.increment(q.reads);
-          if (q.writes > 0) quotaPayload.writes = FieldValue.increment(q.writes);
-          writes.push(quotaRef.set(quotaPayload, { merge: true }));
-          quotaUpdates.push({ dateKey, quotaRef });
+        const quotaEntries = Object.entries(snapshot.quotaByDate).filter(([, q]) => q.reads > 0 || q.writes > 0);
+        if (quotaEntries.length > 0) {
+          const quotaExpireAt = await makeExpireAt(currentNow + quotaTtlMs);
+          for (const [dateKey, q] of quotaEntries) {
+            const quotaRef = db.collection(collectionName).doc(`daily_quota_${dateKey}`);
+            const quotaPayload = {
+              date: dateKey,
+              expireAt: quotaExpireAt,
+              updatedAt: new Date(currentNow).toISOString()
+            };
+            if (q.reads > 0) quotaPayload.reads = FieldValue.increment(q.reads);
+            if (q.writes > 0) quotaPayload.writes = FieldValue.increment(q.writes);
+            writes.push(quotaRef.set(quotaPayload, { merge: true }));
+            quotaUpdates.push({ dateKey, quotaRef });
+          }
         }
 
         await Promise.all(writes);
+        consecutiveFlushFailures = 0;
 
         // Evaluate fleet-wide quota thresholds after persisting daily quota deltas
         for (const { dateKey, quotaRef } of quotaUpdates) {
@@ -758,11 +879,12 @@ export function createStreamTelemetryService({
 
         return { flushed: true, persistence: 'firestore' };
       } catch (err) {
-        mergePendingBack(snapshot, wsDeltas);
+        const requeued = mergePendingBack(snapshot, wsDeltas, err, currentNow);
         logWarn('telemetry_flush_failed', {
-          error: cleanShortString(err?.message || String(err), 120)
+          error: cleanShortString(err?.message || String(err), 120),
+          dropped: !requeued
         });
-        return { flushed: false, persistence: 'firestore', error: true };
+        return { flushed: false, persistence: 'firestore', error: true, dropped: !requeued };
       }
     })();
 
@@ -1127,6 +1249,7 @@ export function createStreamTelemetryService({
     uidWindows.clear();
     pending = emptyPendingDeltas();
     lastFlushedWs = createZeroWsCounters();
+    consecutiveFlushFailures = 0;
   }
 
   return {

@@ -170,7 +170,7 @@ await test('streamTelemetryService does not increment alertsSent when sendNtfyIm
     }]);
     let health = await svc.getHealthSnapshot();
     assert.equal(health.alerts.sent, 0, 'alertsSent must remain 0 when storm alert returns sent: false');
-    assert.ok(warnings.some((w) => w.event === 'ntfy_forward_unsent'), 'logs ntfy_forward_unsent warning');
+    assert.ok(warnings.some((w) => w.event === 'ntfy_forward_not_sent'), 'logs ntfy_forward_not_sent warning');
 
     // 2. Storm alert with thrown error -> alertsSent stays 0
     mode = 'throw';
@@ -196,7 +196,7 @@ await test('streamTelemetryService does not increment alertsSent when sendNtfyIm
     }]);
     health = await svc.getHealthSnapshot();
     assert.equal(health.alerts.sent, 0, 'alertsSent must remain 0 when quota warning returns sent: false');
-    assert.ok(warnings.some((w) => w.event === 'ntfy_quota_warning_unsent'), 'logs ntfy_quota_warning_unsent warning');
+    assert.ok(warnings.some((w) => w.event === 'ntfy_quota_warning_not_sent'), 'logs ntfy_quota_warning_not_sent warning');
 
     // 4. Successful delivery -> alertsSent increments to 1
     mode = 'sent';
