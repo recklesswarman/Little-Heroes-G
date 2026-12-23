@@ -144,6 +144,65 @@ class TestAgyTelemetryHelper(unittest.TestCase):
         self.assertEqual(lines[2]["budgetExceeded"], True)
         self.assertEqual(lines[2]["stopReason"], "MAX_TOTAL_TOKENS_EXCEEDED")
 
+    def test_formatter_emits_trace_id_span_id_and_preserves_redaction(self):
+        from logging_config import (
+            request_id_var,
+            span_id_var,
+            trace_id_var,
+            trace_var,
+        )
+
+        stream = io.StringIO()
+        handler = logging.StreamHandler(stream)
+        handler.setFormatter(CloudLoggingJsonFormatter())
+        test_logger = logging.getLogger("little_heroes.test_telemetry_trace_ctx")
+        test_logger.handlers = [handler]
+        test_logger.setLevel(logging.INFO)
+        test_logger.propagate = False
+
+        req_tok = request_id_var.set("req-py-123")
+        trace_id_tok = trace_id_var.set("4bf92f3577b34da6a3ce929d0e0e4736")
+        span_id_tok = span_id_var.set("00f067aa0ba902b7")
+        trace_tok = trace_var.set(
+            "projects/little-heroes-quest-8842/traces/4bf92f3577b34da6a3ce929d0e0e4736"
+        )
+        try:
+            log_agy_usage(
+                _FakeResponse(_StopReason.END_TURN, _FakeUsage(20, 10, 0, 30)),
+                feature="parent_intelligence_agy",
+                model_name="gemini-3.8-flash",
+                latency_ms=15,
+                outcome="ok",
+                target_logger=test_logger,
+            )
+            test_logger.info(
+                "Sensitive check",
+                extra={"event": "audit", "prompt": "secret-prompt", "apiKey": "k-123"},
+            )
+        finally:
+            trace_var.reset(trace_tok)
+            span_id_var.reset(span_id_tok)
+            trace_id_var.reset(trace_id_tok)
+            request_id_var.reset(req_tok)
+
+        lines = [
+            json.loads(line) for line in stream.getvalue().splitlines() if line.strip()
+        ]
+        self.assertEqual(len(lines), 2)
+        usage, audit = lines
+        self.assertEqual(usage["event"], "gemini_usage")
+        self.assertEqual(usage["requestId"], "req-py-123")
+        self.assertEqual(usage["traceId"], "4bf92f3577b34da6a3ce929d0e0e4736")
+        self.assertEqual(usage["spanId"], "00f067aa0ba902b7")
+        self.assertEqual(
+            usage["logging.googleapis.com/trace"],
+            "projects/little-heroes-quest-8842/traces/4bf92f3577b34da6a3ce929d0e0e4736",
+        )
+        self.assertEqual(audit["traceId"], "4bf92f3577b34da6a3ce929d0e0e4736")
+        self.assertEqual(audit["spanId"], "00f067aa0ba902b7")
+        self.assertEqual(audit["prompt"], "[REDACTED]")
+        self.assertEqual(audit["apiKey"], "[REDACTED]")
+
 
 class TestAllFivePythonAgyAgentsTelemetry(unittest.TestCase):
     def setUp(self):

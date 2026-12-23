@@ -142,6 +142,9 @@ export async function checkPictureWithGemini(ai, imageUrl, { model = DEFAULT_PIC
   const part = splitPictureDataUri(imageUrl);
   if (!part) return { verdict: null, reason: 'bad-picture' };
   if (!ai || !ai.models || typeof ai.models.generateContent !== 'function') return { verdict: null, reason: 'no-client' };
+  const logFn = typeof logger?.info === 'function'
+    ? (payload) => logger[payload.severity === 'WARNING' && typeof logger.warn === 'function' ? 'warn' : 'info']('Gemini API usage', payload)
+    : null;
   const elapsed = startGeminiTimer();
   try {
     const response = await ai.models.generateContent({
@@ -158,7 +161,8 @@ export async function checkPictureWithGemini(ai, imageUrl, { model = DEFAULT_PIC
         response,
         latencyMs: elapsed(),
         outcome: 'ok',
-        fallbackUsed: false
+        fallbackUsed: false,
+        logFn
       });
       return { verdict, reason: '' };
     }
@@ -172,7 +176,8 @@ export async function checkPictureWithGemini(ai, imageUrl, { model = DEFAULT_PIC
       latencyMs: elapsed(),
       outcome: 'unreadable',
       fallbackUsed: true,
-      errorCode: reason
+      errorCode: reason,
+      logFn
     });
     return { verdict: null, reason };
   } catch (err) {
@@ -185,7 +190,8 @@ export async function checkPictureWithGemini(ai, imageUrl, { model = DEFAULT_PIC
       latencyMs: elapsed(),
       outcome: 'error',
       fallbackUsed: true,
-      errorCode: reason
+      errorCode: reason,
+      logFn
     });
     emitStoryWarning(logger, 'picture_check_model_error', `Picture check failed (${model})`, {
       model,

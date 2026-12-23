@@ -283,6 +283,108 @@ class TraceMiddlewareTests(unittest.TestCase):
         )
         self.assertEqual(chat_err["errorType"], "RuntimeError")
 
+    def test_standard_python_logs_and_telemetry_inherit_trace_and_span_and_reset(self):
+        import logging
+        from agents.telemetry import log_agy_usage
+        from logging_config import (
+            CloudLoggingJsonFormatter,
+            request_id_var,
+            span_id_var,
+            trace_id_var,
+            trace_var,
+        )
+
+        stream = io.StringIO()
+        handler = logging.StreamHandler(stream)
+        handler.setFormatter(CloudLoggingJsonFormatter())
+        test_logger = logging.getLogger("little_heroes.test_middleware_trace_ctx")
+        test_logger.handlers = [handler]
+        test_logger.setLevel(logging.INFO)
+        test_logger.propagate = False
+
+        expected_span_id = "00f067aa0ba902b7"
+
+        async def _fake_chat_with_rex(*args, **kwargs):
+            log_agy_usage(
+                None,
+                feature="rex_companion_agy",
+                model_name="gemini-3.8-flash",
+                latency_ms=19,
+                outcome="ok",
+                target_logger=test_logger,
+            )
+            return types.SimpleNamespace(
+                reply="Rawr!",
+                emotion="happy",
+                voice_tone="cheerful",
+                suggested_action=None,
+                story_chapter=None,
+                parent_note=None,
+                habit_awarded=None,
+            )
+
+        payload = json.dumps({"message": "Hi Rex", "heroName": "Leo"}).encode("utf-8")
+        with patch.object(main, "chat_with_rex", side_effect=_fake_chat_with_rex):
+            status, _, _, _, _ = asyncio.run(
+                _call_asgi(
+                    main.app,
+                    "POST",
+                    "/api/rex/chat",
+                    headers={
+                        "Content-Type": "application/json",
+                        "traceparent": self.VALID_TP,
+                        "X-Request-Id": self.VALID_REQ_ID,
+                    },
+                    body=payload,
+                )
+            )
+
+        self.assertEqual(status, 200)
+        entries = [
+            json.loads(line) for line in stream.getvalue().splitlines() if line.strip()
+        ]
+        self.assertEqual(len(entries), 1)
+        usage = entries[0]
+        self.assertEqual(usage["event"], "gemini_usage")
+        self.assertEqual(usage["requestId"], self.VALID_REQ_ID)
+        self.assertEqual(usage["traceId"], self.VALID_TRACE_ID)
+        self.assertEqual(usage["spanId"], expected_span_id)
+        self.assertEqual(
+            usage["logging.googleapis.com/trace"],
+            f"projects/little-heroes-quest-8842/traces/{self.VALID_TRACE_ID}",
+        )
+
+        # Verify contextvars were reset after request completion (no leakage)
+        self.assertIsNone(request_id_var.get())
+        self.assertIsNone(trace_id_var.get())
+        self.assertIsNone(span_id_var.get())
+        self.assertIsNone(trace_var.get())
+
+        # Verify contextvars are also reset on error path
+        with patch.object(
+            main,
+            "chat_with_rex",
+            new=AsyncMock(side_effect=RuntimeError("boom")),
+        ):
+            err_status, _, _, _, _ = asyncio.run(
+                _call_asgi(
+                    main.app,
+                    "POST",
+                    "/api/rex/chat",
+                    headers={
+                        "Content-Type": "application/json",
+                        "traceparent": self.VALID_TP,
+                        "X-Request-Id": self.VALID_REQ_ID,
+                    },
+                    body=payload,
+                )
+            )
+        self.assertEqual(err_status, 503)
+        self.assertIsNone(request_id_var.get())
+        self.assertIsNone(trace_id_var.get())
+        self.assertIsNone(span_id_var.get())
+        self.assertIsNone(trace_var.get())
+
 
 if __name__ == "__main__":
     unittest.main()

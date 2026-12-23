@@ -7,6 +7,7 @@ import { HttpsError } from "firebase-functions/v2/https";
 import { AsyncLocalStorage } from "node:async_hooks";
 import crypto from "node:crypto";
 import type { Request, Response, NextFunction } from "express";
+import { setDefaultGeminiUsageLogFn } from "./storyEngine/geminiUsage";
 
 export const SERVICE_NAME = "little-heroes-functions";
 
@@ -315,6 +316,16 @@ export function logError(event: string, message: string, fields: LogFields = {})
   logger.error(message, buildPayload(event, fields));
 }
 
+// Route shared geminiUsage telemetry through the AsyncLocalStorage-aware Cloud Functions logger by default.
+setDefaultGeminiUsageLogFn((payload: Record<string, unknown>) => {
+  const event = typeof payload?.event === "string" && payload.event ? payload.event : "gemini_usage";
+  if (payload?.severity === "WARNING") {
+    logWarn(event, "Gemini API usage", payload);
+  } else {
+    logInfo(event, "Gemini API usage", payload);
+  }
+});
+
 export type SecuritySeverity = "INFO" | "WARNING" | "ERROR";
 
 export interface SecurityEventInput {
@@ -396,12 +407,17 @@ export function logSecurityEvent(input: SecurityEventInput): void {
 }
 
 export function createStoryLogger(requestId: string | null = null) {
+  const withRequestId = (fields: LogFields): LogFields =>
+    requestId !== null ? { ...fields, requestId } : fields;
   return {
+    info(message: string, fields: LogFields = {}) {
+      logInfo(fields.event || "story_engine_info", message, withRequestId(fields));
+    },
     warn(message: string, fields: LogFields = {}) {
-      logWarn(fields.event || "story_engine_warning", message, { ...fields, requestId });
+      logWarn(fields.event || "story_engine_warning", message, withRequestId(fields));
     },
     error(message: string, fields: LogFields = {}) {
-      logError(fields.event || "story_engine_error", message, { ...fields, requestId });
+      logError(fields.event || "story_engine_error", message, withRequestId(fields));
     },
   };
 }
