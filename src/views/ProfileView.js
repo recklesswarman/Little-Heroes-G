@@ -78,10 +78,21 @@ function formatDifficultyBadge(difficulty, variant = 'full') {
   return variant === 'short' ? 'Medium' : 'Medium (5-6)';
 }
 
-function renderHeroDesignerStatus() {
+function renderDesignerStyleTabs(styles, activeStyle) {
+  return `
+        <div class="flex flex-wrap gap-2" role="group" aria-label="Avatar style">
+          ${styles.map((s) => `<button type="button" data-designer-style="${s.id}" aria-pressed="${s.id === activeStyle}"
+            class="px-3.5 py-2 rounded-xl text-xs font-black min-h-[44px] border-2 ${s.id === activeStyle ? 'bg-primary text-on-primary border-primary' : 'bg-surface-container-high text-on-surface-variant border-surface-container-highest'}">${s.emoji} ${s.label}</button>`).join('')}
+        </div>`;
+}
+
+function renderHeroDesignerStatus(style) {
+  // Each style downloads on its own, so keep the tabs up after a failure: offline, a kid can go
+  // back to a style that is already on the device (or tap the same one to retry).
+  const tabs = designer.loadFailed && avatarMaker ? renderDesignerStyleTabs(avatarMaker.AVATAR_STYLES, style) : '';
   return `
       <section class="bg-surface-container rounded-3xl p-5 border-2 border-primary/40 card-shadow" data-hero-designer data-hero-designer-loading>
-        <p class="font-black text-sm text-on-surface-variant">${designer.loadFailed ? 'Could not load the hero designer. Check the connection and try again.' : '🎨 Getting the hero designer ready…'}</p>
+        <p class="font-black text-sm text-on-surface-variant">${designer.loadFailed ? 'Could not load the hero designer. Check the connection and try again.' : '🎨 Getting the hero designer ready…'}</p>${tabs}
       </section>`;
 }
 
@@ -97,7 +108,7 @@ function renderHeroDesigner(hero) {
         .then(() => store.notify())
         .catch(() => { designer.loadFailed = true; store.notify(); });
     }
-    return renderHeroDesignerStatus();
+    return renderHeroDesignerStatus(style);
   }
   if (!avatarMaker.isAvatarStyleLoaded(style)) {
     if (!designer.loadFailed) {
@@ -109,7 +120,7 @@ function renderHeroDesigner(hero) {
           store.notify();
         });
     }
-    return renderHeroDesignerStatus();
+    return renderHeroDesignerStatus(style);
   }
   designer.loadFailed = false;
   const { AVATAR_STYLES, avatarChoices } = avatarMaker;
@@ -129,10 +140,7 @@ function renderHeroDesigner(hero) {
             })}
           </div>
         </div>
-        <div class="flex flex-wrap gap-2" role="group" aria-label="Avatar style">
-          ${AVATAR_STYLES.map((s) => `<button type="button" data-designer-style="${s.id}" aria-pressed="${s.id === style}"
-            class="px-3.5 py-2 rounded-xl text-xs font-black min-h-[44px] border-2 ${s.id === style ? 'bg-primary text-on-primary border-primary' : 'bg-surface-container-high text-on-surface-variant border-surface-container-highest'}">${s.emoji} ${s.label}</button>`).join('')}
-        </div>
+        ${renderDesignerStyleTabs(AVATAR_STYLES, style).trim()}
         <div class="grid grid-cols-3 sm:grid-cols-6 gap-3">
           ${choices.map((c) => `<button type="button" data-designer-pick data-style="${c.style}" data-seed="${escapeHtml(c.seed)}" data-bg="${c.background}"
             class="aspect-square min-w-[44px] min-h-[44px] rounded-full overflow-hidden border-3 border-surface-container-highest hover:border-primary active:scale-95 transition-transform" aria-label="Pick this look">

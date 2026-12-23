@@ -40,6 +40,9 @@ export function loadAvatarStyle(style) {
   if (!pendingStyles.has(id)) {
     const promise = STYLE_LOADERS[id]()
       .then((mod) => {
+        // main.js calls preventDefault() on vite:preloadError to reload into a new build, and the
+        // import then resolves to undefined. Never cache that as a loaded style.
+        if (!mod) throw new Error(`Avatar style "${id}" did not load`);
         loadedStyles.set(id, mod);
         pendingStyles.delete(id);
         return mod;
