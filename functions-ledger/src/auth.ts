@@ -545,7 +545,11 @@ export async function handleJoinHousehold(
 
     if (requireInvite && !isVerifiedParent) {
       if (!inviteToken) {
-        throw new HttpsError("permission-denied", "An invite token from a parent is required to join this household");
+        return {
+          status: "invite_rejected" as const,
+          reason: "missing_token" as const,
+          message: "An invite token from a parent is required to join this household"
+        };
       }
 
       const providedHashBuf = hashInviteToken(inviteToken);
@@ -564,13 +568,35 @@ export async function handleJoinHousehold(
       }
 
       if (!matchedId) {
-        throw new HttpsError("permission-denied", "Invalid, expired, or already-used invite token");
+        return {
+          status: "invite_rejected" as const,
+          reason: "unmatched_token" as const,
+          message: "Invalid, expired, or already-used invite token"
+        };
       }
 
       const matched = tokens[matchedId];
       const expMs = parseTimestampMs(matched.expiresAt);
-      if (matched.usedAt || matched.revokedAt || !Number.isFinite(expMs) || expMs <= nowMs) {
-        throw new HttpsError("permission-denied", "Invalid, expired, or already-used invite token");
+      if (matched.usedAt) {
+        return {
+          status: "invite_rejected" as const,
+          reason: "used_token" as const,
+          message: "Invalid, expired, or already-used invite token"
+        };
+      }
+      if (matched.revokedAt) {
+        return {
+          status: "invite_rejected" as const,
+          reason: "revoked_token" as const,
+          message: "Invalid, expired, or already-used invite token"
+        };
+      }
+      if (!Number.isFinite(expMs) || expMs <= nowMs) {
+        return {
+          status: "invite_rejected" as const,
+          reason: "expired_token" as const,
+          message: "Invalid, expired, or already-used invite token"
+        };
       }
 
       const updatedTokens: Record<string, InviteRecord> = {
@@ -625,6 +651,21 @@ export async function handleJoinHousehold(
       }
     });
     throw markSecurityAudited(new HttpsError("permission-denied", "Device has been revoked"));
+  }
+
+  if (txResult.status === "invite_rejected") {
+    logSecurityEvent(code, auth, {
+      event: "household_join_invite_rejected",
+      outcome: "denied",
+      severity: "WARNING",
+      deviceId: deviceId || null,
+      nowMs,
+      details: {
+        action: "joinHousehold",
+        reason: txResult.reason
+      }
+    });
+    throw markSecurityAudited(new HttpsError("permission-denied", txResult.message));
   }
 
   // Every device re-joins on each app start; only a new member or a role change

@@ -295,9 +295,13 @@ export function logSecurityEvent(input: SecurityEventInput): void {
   const severity: SecuritySeverity = input.severity ?? "WARNING";
   let payload: Record<string, unknown>;
   try {
+    const active = getActiveTraceContext();
     const safeDetails = input.details && typeof input.details === "object"
       ? (redactFields(input.details) as Record<string, unknown>)
       : {};
+    const requestId = input.requestId !== undefined && input.requestId !== null
+      ? input.requestId
+      : (active?.requestId ?? null);
     payload = {
       category: "security",
       service: SERVICE_NAME,
@@ -310,7 +314,12 @@ export function logSecurityEvent(input: SecurityEventInput): void {
       householdTag: input.householdCode ? householdTag(String(input.householdCode).slice(0, 32)) : null,
       actorUidTag: input.uid ? uidTag(String(input.uid).slice(0, 128)) : null,
       ipHash: hashIp(input.ip),
-      requestId: input.requestId ?? null,
+      requestId,
+      ...(active ? {
+        traceId: active.traceId,
+        spanId: active.spanId,
+        "logging.googleapis.com/trace": active.gcpTrace,
+      } : {}),
       details: safeDetails,
     };
   } catch {
