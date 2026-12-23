@@ -85,8 +85,8 @@ const streamTelemetryService = {
   handleHealth: lazyMethod('./server/streamTelemetryService.js', 'streamTelemetryService', 'handleHealth'),
   stop: () => {
     return loadStreamTelemetryService()
-      .then((mod) => {
-        mod.streamTelemetryService.stop();
+      .then(async (mod) => {
+        await mod.streamTelemetryService.stop();
         return mod.streamTelemetryService.flush();
       })
       .catch((err) => {

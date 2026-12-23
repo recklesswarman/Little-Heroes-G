@@ -90,6 +90,10 @@ const DEFAULT_DEGRADED_STUCK_THRESHOLD = 3;
 const DEFAULT_DAILY_READ_LIMIT = 50_000;
 const DEFAULT_DAILY_WRITE_LIMIT = 20_000;
 const MAX_ALERTS_PER_WINDOW = 5;
+const DEFAULT_MAX_ALERT_QUEUE_SIZE = 100;
+const DEFAULT_ALERT_DISPATCH_CONCURRENCY = 4;
+const DEFAULT_QUOTA_CHECK_CONCURRENCY = 4;
+const DEFAULT_STOP_DRAIN_TIMEOUT_MS = 4_000;
 export const MAX_SINGLE_QUOTA_DELTA = 1_000;
 const DEFAULT_UID_RATE_WINDOW_MS = 60 * 1000;
 const DEFAULT_MAX_REQUESTS_PER_UID_PER_WINDOW = 20;
@@ -259,6 +263,22 @@ function createZeroWsCounters() {
   return out;
 }
 
+async function runWithConcurrency(items, concurrency, worker) {
+  if (!Array.isArray(items) || items.length === 0) return [];
+  const limit = Math.max(1, Math.min(Math.floor(concurrency) || 1, items.length));
+  const results = new Array(items.length);
+  let nextIndex = 0;
+  const runners = Array.from({ length: limit }, async () => {
+    while (nextIndex < items.length) {
+      const idx = nextIndex;
+      nextIndex += 1;
+      results[idx] = await worker(items[idx], idx);
+    }
+  });
+  await Promise.all(runners);
+  return results;
+}
+
 export function createStreamTelemetryService({
   getWsStats = getGeminiLiveStreamStats,
   sendNtfyImpl = sendNtfy,
@@ -291,6 +311,10 @@ export function createStreamTelemetryService({
   maxQuotaReadsPerUidPerWindow = DEFAULT_MAX_QUOTA_READS_PER_UID_PER_WINDOW,
   maxQuotaWritesPerUidPerWindow = DEFAULT_MAX_QUOTA_WRITES_PER_UID_PER_WINDOW,
   maxHighSeverityPerUidPerWindow = DEFAULT_MAX_HIGH_SEVERITY_PER_UID_PER_WINDOW,
+  maxAlertQueueSize = DEFAULT_MAX_ALERT_QUEUE_SIZE,
+  alertDispatchConcurrency = DEFAULT_ALERT_DISPATCH_CONCURRENCY,
+  quotaCheckConcurrency = DEFAULT_QUOTA_CHECK_CONCURRENCY,
+  stopDrainTimeoutMs = DEFAULT_STOP_DRAIN_TIMEOUT_MS,
   autoStartFlushTimer = true
 } = {}) {
   const resolveDb = async () => {
@@ -446,10 +470,115 @@ export function createStreamTelemetryService({
 
   // Unflushed delta buffer for periodic/immediate Firestore persistence
   let pending = emptyPendingDeltas();
+  let inFlightSnapshot = null;
+  let inFlightWsDeltas = null;
   let lastFlushedWs = createZeroWsCounters();
   let consecutiveFlushFailures = 0;
   let flushTimer = null;
   let flushInFlight = null;
+  let trailingFlushScheduled = false;
+  let flushMicrotaskScheduled = false;
+
+  // Bounded background alert dispatcher & async task tracking
+  const alertQueue = [];
+  const queuedAlertKeys = new Set();
+  let activeAlertWorkers = 0;
+  let alertPumpScheduled = false;
+  const activeBackgroundTasks = new Set();
+  const drainWaiters = new Set();
+
+  function hasActiveBackgroundWork() {
+    return (
+      alertQueue.length > 0 ||
+      activeAlertWorkers > 0 ||
+      alertPumpScheduled ||
+      activeBackgroundTasks.size > 0 ||
+      flushInFlight !== null ||
+      trailingFlushScheduled ||
+      flushMicrotaskScheduled
+    );
+  }
+
+  function notifyDrainWaitersIfIdle() {
+    if (!hasActiveBackgroundWork() && drainWaiters.size > 0) {
+      for (const resolve of drainWaiters) {
+        resolve();
+      }
+      drainWaiters.clear();
+    }
+  }
+
+  function trackBackgroundTask(promise) {
+    activeBackgroundTasks.add(promise);
+    promise.finally(() => {
+      activeBackgroundTasks.delete(promise);
+      notifyDrainWaitersIfIdle();
+    });
+    return promise;
+  }
+
+  function isStormAlertDispatchEnabled() {
+    if (String(env?.STREAM_ALERTS_NTFY ?? 'true').toLowerCase() === 'false') {
+      return false;
+    }
+    const config = getNtfyConfigImpl(env);
+    return Boolean(config?.enabled);
+  }
+
+  function pumpAlertWorkers() {
+    const maxWorkers = Math.max(1, Math.floor(alertDispatchConcurrency) || 1);
+    while (activeAlertWorkers < maxWorkers && alertQueue.length > 0) {
+      const item = alertQueue.shift();
+      queuedAlertKeys.delete(item.dedupeKey);
+      activeAlertWorkers += 1;
+      Promise.resolve()
+        .then(() => maybeForwardStormAlert(item.event, item.currentNow))
+        .catch((err) => {
+          logWarn('ntfy_background_dispatch_failed', {
+            error: cleanShortString(err?.message || String(err), 120)
+          });
+        })
+        .finally(() => {
+          activeAlertWorkers -= 1;
+          if (alertQueue.length > 0) {
+            pumpAlertWorkers();
+          } else {
+            notifyDrainWaitersIfIdle();
+          }
+        });
+    }
+    notifyDrainWaitersIfIdle();
+  }
+
+  function enqueueStormAlert(dedupeKey, event, currentNow) {
+    if (!isStormAlertDispatchEnabled()) return false;
+    if (queuedAlertKeys.has(dedupeKey)) {
+      alertsSuppressed += 1;
+      pending.alertsSuppressed += 1;
+      return false;
+    }
+    const maxQueue = Math.max(1, Math.floor(maxAlertQueueSize) || DEFAULT_MAX_ALERT_QUEUE_SIZE);
+    if (alertQueue.length >= maxQueue) {
+      alertsSuppressed += 1;
+      pending.alertsSuppressed += 1;
+      logWarn('alert_dispatch_queue_full', {
+        dedupeKey,
+        queueSize: alertQueue.length,
+        maxAlertQueueSize: maxQueue
+      });
+      return false;
+    }
+    queuedAlertKeys.add(dedupeKey);
+    alertQueue.push({ dedupeKey, event, currentNow });
+    if (!alertPumpScheduled) {
+      alertPumpScheduled = true;
+      queueMicrotask(() => {
+        alertPumpScheduled = false;
+        pumpAlertWorkers();
+      });
+    }
+    return true;
+  }
 
   function logWarn(event, details = {}) {
     if (typeof logger?.warn === 'function') {
@@ -557,6 +686,11 @@ export function createStreamTelemetryService({
   }
 
   async function acquireCooldownLease(dedupeKey, cooldownMs, currentNow, { enforceWindowCap = false } = {}) {
+    const cachedExpiresAtMs = lastAlertByKey.get(dedupeKey) || 0;
+    if (cachedExpiresAtMs > currentNow) {
+      return false;
+    }
+
     const db = await resolveDb();
     if (db) {
       const leaseDocId = `cooldown_${safeDocIdPart(dedupeKey)}`;
@@ -569,7 +703,7 @@ export function createStreamTelemetryService({
           const data = snap?.exists ? snap.data() : null;
           const existingExpiresAtMs = Number(data?.expiresAtMs || 0);
           if (existingExpiresAtMs > currentNow) {
-            return { acquired: false };
+            return { acquired: false, expiresAtMs: existingExpiresAtMs };
           }
           tx.set(leaseRef, {
             key: dedupeKey,
@@ -578,9 +712,17 @@ export function createStreamTelemetryService({
             expireAt,
             updatedAt: new Date(currentNow).toISOString()
           }, { merge: true });
-          return { acquired: true };
+          return { acquired: true, expiresAtMs };
         });
-        return Boolean(result?.acquired);
+        if (result?.acquired) {
+          lastAlertByKey.set(dedupeKey, expiresAtMs);
+          return true;
+        }
+        const rejectedExpiresAtMs = Number(result?.expiresAtMs || 0);
+        if (rejectedExpiresAtMs > currentNow) {
+          lastAlertByKey.set(dedupeKey, rejectedExpiresAtMs);
+        }
+        return false;
       } catch (err) {
         logWarn('cooldown_lease_tx_failed', {
           key: dedupeKey,
@@ -590,19 +732,24 @@ export function createStreamTelemetryService({
       }
     }
 
-    const lastSent = lastAlertByKey.get(dedupeKey) || 0;
-    if (lastSent > 0 && currentNow - lastSent < cooldownMs) {
+    const postDbCachedExpiresAtMs = lastAlertByKey.get(dedupeKey) || 0;
+    if (postDbCachedExpiresAtMs > currentNow) {
       return false;
     }
     if (enforceWindowCap) {
-      for (const [key, at] of lastAlertByKey) {
-        if (currentNow - at >= cooldownMs) lastAlertByKey.delete(key);
+      let activeStormAlerts = 0;
+      for (const [key, exp] of lastAlertByKey) {
+        if (exp <= currentNow) {
+          lastAlertByKey.delete(key);
+        } else if (!key.startsWith('firestore_quota_warning:')) {
+          activeStormAlerts += 1;
+        }
       }
-      if (lastAlertByKey.size >= MAX_ALERTS_PER_WINDOW) {
+      if (activeStormAlerts >= MAX_ALERTS_PER_WINDOW) {
         return false;
       }
     }
-    lastAlertByKey.set(dedupeKey, currentNow);
+    lastAlertByKey.set(dedupeKey, currentNow + cooldownMs);
     return true;
   }
 
@@ -672,53 +819,59 @@ export function createStreamTelemetryService({
       { metric: 'writes', used: writes, limit: dailyWriteLimit }
     ];
 
+    const thresholdTasks = [];
     for (const { metric, used, limit } of checks) {
       if (!limit || limit <= 0 || used <= 0) continue;
       const pct = (used / limit) * 100;
-      // Trigger highest crossed threshold (or each threshold as crossed, deduplicated per threshold/day)
+      // Trigger each crossed threshold, deduplicated per threshold/day
       for (const threshold of QUOTA_WARNING_THRESHOLDS) {
-        if (pct < threshold) continue;
-        const dedupeKey = `firestore_quota_warning:${metric}:${threshold}:${dateKey}`;
-        const acquired = await acquireCooldownLease(dedupeKey, quotaAlertCooldownMs, currentNow);
-        if (!acquired) {
-          alertsSuppressed += 1;
-          pending.alertsSuppressed += 1;
-          continue;
-        }
-        const roundedPct = Math.round(pct);
-        const title = `${roundedPct}% of daily ${metric} (${used}/${limit}, ${dateKey})`;
-        try {
-          const result = await sendNtfyImpl('firestore_quota_warning', {
-            title,
-            metric,
-            threshold,
-            pct: roundedPct,
-            used,
-            limit,
-            date: dateKey
-          }, { config });
-
-          if (result?.sent === true) {
-            alertsSent += 1;
-            pending.alertsSent += 1;
-          } else if (result?.deduplicated === true) {
-            alertsSuppressed += 1;
-            pending.alertsSuppressed += 1;
-          } else {
-            logWarn('ntfy_quota_warning_not_sent', {
-              metric,
-              threshold,
-              reason: cleanShortString(result?.reason || '', 48) || undefined,
-              status: cleanNumber(result?.status)
-            });
-          }
-        } catch (err) {
-          logWarn('ntfy_quota_warning_failed', {
-            error: cleanShortString(err?.message || String(err), 120)
-          });
+        if (pct >= threshold) {
+          thresholdTasks.push({ metric, used, limit, pct, threshold });
         }
       }
     }
+
+    await runWithConcurrency(thresholdTasks, quotaCheckConcurrency, async ({ metric, used, limit, pct, threshold }) => {
+      const dedupeKey = `firestore_quota_warning:${metric}:${threshold}:${dateKey}`;
+      const acquired = await acquireCooldownLease(dedupeKey, quotaAlertCooldownMs, currentNow);
+      if (!acquired) {
+        alertsSuppressed += 1;
+        pending.alertsSuppressed += 1;
+        return;
+      }
+      const roundedPct = Math.round(pct);
+      const title = `${roundedPct}% of daily ${metric} (${used}/${limit}, ${dateKey})`;
+      try {
+        const result = await sendNtfyImpl('firestore_quota_warning', {
+          title,
+          metric,
+          threshold,
+          pct: roundedPct,
+          used,
+          limit,
+          date: dateKey
+        }, { config });
+
+        if (result?.sent === true) {
+          alertsSent += 1;
+          pending.alertsSent += 1;
+        } else if (result?.deduplicated === true) {
+          alertsSuppressed += 1;
+          pending.alertsSuppressed += 1;
+        } else {
+          logWarn('ntfy_quota_warning_not_sent', {
+            metric,
+            threshold,
+            reason: cleanShortString(result?.reason || '', 48) || undefined,
+            status: cleanNumber(result?.status)
+          });
+        }
+      } catch (err) {
+        logWarn('ntfy_quota_warning_failed', {
+          error: cleanShortString(err?.message || String(err), 120)
+        });
+      }
+    });
   }
 
   function buildBoundedSummaryDoc(existing, snapshot, wsDeltas, currentNow) {
@@ -792,108 +945,166 @@ export function createStreamTelemetryService({
     };
   }
 
-  async function flush() {
-    if (flushInFlight) {
-      await flushInFlight;
+  async function executeSingleFlush() {
+    const db = await resolveDb();
+    if (!db) return { flushed: false, persistence: 'memory' };
+
+    const currentNow = now();
+    const currentWs = getWsStats() || {};
+    const { deltas: wsDeltas, hasAny: wsHasDelta } = computeWsDeltas(currentWs);
+    if (!hasPendingDeltas(wsHasDelta)) {
+      return { flushed: false, persistence: 'firestore' };
     }
+
+    const hasQuotaDelta = Object.values(pending.quotaByDate).some((q) => q.reads > 0 || q.writes > 0);
+    const FieldValue = hasQuotaDelta ? await resolveFieldValue() : null;
+    if (hasQuotaDelta && (!FieldValue || typeof FieldValue.increment !== 'function')) {
+      return { flushed: false, persistence: 'memory' };
+    }
+
+    const snapshot = pending;
+    pending = emptyPendingDeltas();
+    inFlightSnapshot = snapshot;
+    inFlightWsDeltas = wsDeltas;
+    for (const [field, delta] of Object.entries(wsDeltas)) {
+      lastFlushedWs[field] = (lastFlushedWs[field] || 0) + delta;
+    }
+
+    try {
+      const writes = [];
+      const hasSummaryDelta =
+        wsHasDelta ||
+        snapshot.totalEvents > 0 ||
+        snapshot.alertsSent > 0 ||
+        snapshot.alertsSuppressed > 0 ||
+        snapshot.recentAnomalies.length > 0 ||
+        Object.keys(snapshot.windowBuckets).length > 0;
+
+      if (hasSummaryDelta) {
+        const summaryRef = db.collection(collectionName).doc(SUMMARY_DOC_ID);
+        writes.push(
+          db.runTransaction(async (tx) => {
+            const snap = await tx.get(summaryRef);
+            const existing = snap?.exists ? snap.data() : null;
+            const nextSummary = buildBoundedSummaryDoc(existing, snapshot, wsDeltas, currentNow);
+            tx.set(summaryRef, nextSummary);
+          })
+        );
+      }
+
+      const quotaUpdates = [];
+      const quotaEntries = Object.entries(snapshot.quotaByDate).filter(([, q]) => q.reads > 0 || q.writes > 0);
+      if (quotaEntries.length > 0) {
+        const quotaExpireAt = await makeExpireAt(currentNow + quotaTtlMs);
+        for (const [dateKey, q] of quotaEntries) {
+          const quotaRef = db.collection(collectionName).doc(`daily_quota_${dateKey}`);
+          const quotaPayload = {
+            date: dateKey,
+            expireAt: quotaExpireAt,
+            updatedAt: new Date(currentNow).toISOString()
+          };
+          if (q.reads > 0) quotaPayload.reads = FieldValue.increment(q.reads);
+          if (q.writes > 0) quotaPayload.writes = FieldValue.increment(q.writes);
+          writes.push(quotaRef.set(quotaPayload, { merge: true }));
+          quotaUpdates.push({ dateKey, quotaRef });
+        }
+      }
+
+      await Promise.all(writes);
+      inFlightSnapshot = null;
+      inFlightWsDeltas = null;
+      consecutiveFlushFailures = 0;
+
+      // Evaluate fleet-wide quota thresholds in parallel (bounded concurrency) after persisting daily quota deltas
+      await runWithConcurrency(quotaUpdates, quotaCheckConcurrency, async ({ dateKey, quotaRef }) => {
+        try {
+          const snap = await quotaRef.get();
+          const data = snap?.exists ? snap.data() : null;
+          const fleetReads = Number(data?.reads || 0);
+          const fleetWrites = Number(data?.writes || 0);
+          await evaluateQuotaWarnings(dateKey, fleetReads, fleetWrites, currentNow);
+        } catch (err) {
+          logWarn('quota_threshold_read_failed', {
+            error: cleanShortString(err?.message || String(err), 120)
+          });
+        }
+      });
+
+      return { flushed: true, persistence: 'firestore' };
+    } catch (err) {
+      inFlightSnapshot = null;
+      inFlightWsDeltas = null;
+      const requeued = mergePendingBack(snapshot, wsDeltas, err, currentNow);
+      logWarn('telemetry_flush_failed', {
+        error: cleanShortString(err?.message || String(err), 120),
+        dropped: !requeued
+      });
+      return { flushed: false, persistence: 'firestore', error: true, dropped: !requeued };
+    }
+  }
+
+  function hasAnyPendingOrWsDeltas() {
+    const currentWs = getWsStats() || {};
+    const { hasAny: wsHasDelta } = computeWsDeltas(currentWs);
+    return hasPendingDeltas(wsHasDelta);
+  }
+
+  function startFlushCycle() {
+    if (flushInFlight) {
+      trailingFlushScheduled = true;
+      return flushInFlight;
+    }
+
     const run = (async () => {
-      const db = await resolveDb();
-      if (!db) return { flushed: false, persistence: 'memory' };
-
-      const currentNow = now();
-      const currentWs = getWsStats() || {};
-      const { deltas: wsDeltas, hasAny: wsHasDelta } = computeWsDeltas(currentWs);
-      if (!hasPendingDeltas(wsHasDelta)) {
-        return { flushed: false, persistence: 'firestore' };
-      }
-
-      const hasQuotaDelta = Object.values(pending.quotaByDate).some((q) => q.reads > 0 || q.writes > 0);
-      const FieldValue = hasQuotaDelta ? await resolveFieldValue() : null;
-      if (hasQuotaDelta && (!FieldValue || typeof FieldValue.increment !== 'function')) {
-        return { flushed: false, persistence: 'memory' };
-      }
-
-      const snapshot = pending;
-      pending = emptyPendingDeltas();
-      for (const [field, delta] of Object.entries(wsDeltas)) {
-        lastFlushedWs[field] = (lastFlushedWs[field] || 0) + delta;
-      }
-
+      let lastResult;
       try {
-        const writes = [];
-        const hasSummaryDelta =
-          wsHasDelta ||
-          snapshot.totalEvents > 0 ||
-          snapshot.alertsSent > 0 ||
-          snapshot.alertsSuppressed > 0 ||
-          snapshot.recentAnomalies.length > 0 ||
-          Object.keys(snapshot.windowBuckets).length > 0;
-
-        if (hasSummaryDelta) {
-          const summaryRef = db.collection(collectionName).doc(SUMMARY_DOC_ID);
-          writes.push(
-            db.runTransaction(async (tx) => {
-              const snap = await tx.get(summaryRef);
-              const existing = snap?.exists ? snap.data() : null;
-              const nextSummary = buildBoundedSummaryDoc(existing, snapshot, wsDeltas, currentNow);
-              tx.set(summaryRef, nextSummary);
-            })
-          );
-        }
-
-        const quotaUpdates = [];
-        const quotaEntries = Object.entries(snapshot.quotaByDate).filter(([, q]) => q.reads > 0 || q.writes > 0);
-        if (quotaEntries.length > 0) {
-          const quotaExpireAt = await makeExpireAt(currentNow + quotaTtlMs);
-          for (const [dateKey, q] of quotaEntries) {
-            const quotaRef = db.collection(collectionName).doc(`daily_quota_${dateKey}`);
-            const quotaPayload = {
-              date: dateKey,
-              expireAt: quotaExpireAt,
-              updatedAt: new Date(currentNow).toISOString()
-            };
-            if (q.reads > 0) quotaPayload.reads = FieldValue.increment(q.reads);
-            if (q.writes > 0) quotaPayload.writes = FieldValue.increment(q.writes);
-            writes.push(quotaRef.set(quotaPayload, { merge: true }));
-            quotaUpdates.push({ dateKey, quotaRef });
-          }
-        }
-
-        await Promise.all(writes);
-        consecutiveFlushFailures = 0;
-
-        // Evaluate fleet-wide quota thresholds after persisting daily quota deltas
-        for (const { dateKey, quotaRef } of quotaUpdates) {
-          try {
-            const snap = await quotaRef.get();
-            const data = snap?.exists ? snap.data() : null;
-            const fleetReads = Number(data?.reads || 0);
-            const fleetWrites = Number(data?.writes || 0);
-            await evaluateQuotaWarnings(dateKey, fleetReads, fleetWrites, currentNow);
-          } catch (err) {
-            logWarn('quota_threshold_read_failed', {
-              error: cleanShortString(err?.message || String(err), 120)
-            });
-          }
-        }
-
-        return { flushed: true, persistence: 'firestore' };
-      } catch (err) {
-        const requeued = mergePendingBack(snapshot, wsDeltas, err, currentNow);
-        logWarn('telemetry_flush_failed', {
-          error: cleanShortString(err?.message || String(err), 120),
-          dropped: !requeued
-        });
-        return { flushed: false, persistence: 'firestore', error: true, dropped: !requeued };
+        do {
+          trailingFlushScheduled = false;
+          lastResult = await executeSingleFlush();
+          if (lastResult?.error) break;
+        } while (trailingFlushScheduled && hasAnyPendingOrWsDeltas());
+        return lastResult;
+      } finally {
+        trailingFlushScheduled = false;
       }
     })();
 
     flushInFlight = run;
-    try {
-      return await run;
-    } finally {
+    run.finally(() => {
       if (flushInFlight === run) flushInFlight = null;
+      notifyDrainWaitersIfIdle();
+    });
+    return run;
+  }
+
+  function scheduleBackgroundFlush() {
+    if (flushInFlight) {
+      trailingFlushScheduled = true;
+      return flushInFlight;
     }
+    if (flushMicrotaskScheduled) {
+      trailingFlushScheduled = true;
+      return null;
+    }
+    flushMicrotaskScheduled = true;
+    queueMicrotask(() => {
+      flushMicrotaskScheduled = false;
+      startFlushCycle().catch((err) => {
+        logWarn('stream_telemetry_flush_failed', {
+          error: String(err?.message || err).slice(0, 300)
+        });
+      });
+    });
+    return null;
+  }
+
+  async function flush() {
+    if (flushInFlight) {
+      trailingFlushScheduled = true;
+      return await flushInFlight;
+    }
+    flushMicrotaskScheduled = false;
+    return await startFlushCycle();
   }
 
   function pruneOldLocalBuckets(currentNow) {
@@ -903,7 +1114,44 @@ export function createStreamTelemetryService({
     }
   }
 
-  async function ingestEvents(rawEvents, { uid = '' } = {}) {
+  function scheduleBackgroundQuotaOrFlush(todayKey, currentNow, { quotaDeltaSeen, hasHighSeverity }) {
+    if (quotaDeltaSeen) {
+      const localQ = localQuotaByDate[todayKey] || { reads: 0, writes: 0 };
+      const readPct = dailyReadLimit > 0 ? (localQ.reads / dailyReadLimit) * 100 : 0;
+      const writePct = dailyWriteLimit > 0 ? (localQ.writes / dailyWriteLimit) * 100 : 0;
+      const reachedQuotaThreshold = readPct >= 70 || writePct >= 70;
+      if (reachedQuotaThreshold || hasHighSeverity) {
+        const snapshotReads = localQ.reads;
+        const snapshotWrites = localQ.writes;
+        const task = new Promise((resolve) => {
+          queueMicrotask(() => {
+            Promise.resolve()
+              .then(async () => {
+                const db = await resolveDb();
+                if (!db) {
+                  if (reachedQuotaThreshold) {
+                    await evaluateQuotaWarnings(todayKey, snapshotReads, snapshotWrites, currentNow);
+                  }
+                } else {
+                  scheduleBackgroundFlush();
+                }
+              })
+              .catch((err) => {
+                logWarn('background_quota_dispatch_failed', {
+                  error: cleanShortString(err?.message || String(err), 120)
+                });
+              })
+              .finally(resolve);
+          });
+        });
+        trackBackgroundTask(task);
+      }
+    } else if (hasHighSeverity) {
+      scheduleBackgroundFlush();
+    }
+  }
+
+  function ingestEventsSync(rawEvents, { uid = '' } = {}) {
     ensureFlushTimer();
     const currentNow = now();
     const capped = rawEvents.slice(0, maxBatchSize);
@@ -913,6 +1161,8 @@ export function createStreamTelemetryService({
     const bucketKey = minuteBucketKey(currentNow);
     let hasHighSeverity = false;
     let quotaDeltaSeen = false;
+    const batchAlertCandidates = new Map();
+    const alertsEnabled = isStormAlertDispatchEnabled();
 
     pruneOldLocalBuckets(currentNow);
 
@@ -972,31 +1222,43 @@ export function createStreamTelemetryService({
 
         if (!pending.windowBuckets[bucketKey]) pending.windowBuckets[bucketKey] = {};
         pending.windowBuckets[bucketKey][clean.type] = (pending.windowBuckets[bucketKey][clean.type] || 0) + 1;
+
+        if (clean.severity === 'high' && alertsEnabled) {
+          const dedupeKey = `${clean.type}:${clean.stream}`;
+          if (!batchAlertCandidates.has(dedupeKey)) {
+            batchAlertCandidates.set(dedupeKey, clean);
+          } else {
+            alertsSuppressed += 1;
+            pending.alertsSuppressed += 1;
+          }
+        }
       }
 
       logWarn('client_stream_anomaly', clean);
-      await maybeForwardStormAlert(clean, currentNow);
     }
 
-    if (quotaDeltaSeen) {
-      const db = await resolveDb();
-      if (!db) {
-        const q = localQuotaByDate[todayKey] || { reads: 0, writes: 0 };
-        await evaluateQuotaWarnings(todayKey, q.reads, q.writes, currentNow);
-      } else {
-        // Flush immediately if local or pending quota delta is large enough to matter for thresholds
-        const localQ = localQuotaByDate[todayKey] || { reads: 0, writes: 0 };
-        const readPct = dailyReadLimit > 0 ? (localQ.reads / dailyReadLimit) * 100 : 0;
-        const writePct = dailyWriteLimit > 0 ? (localQ.writes / dailyWriteLimit) * 100 : 0;
-        if (readPct >= 70 || writePct >= 70 || hasHighSeverity) {
-          await flush();
-        }
-      }
-    } else if (hasHighSeverity) {
-      await flush();
-    }
+    return {
+      accepted: accepted.length,
+      dropped,
+      currentNow,
+      todayKey,
+      hasHighSeverity,
+      quotaDeltaSeen,
+      batchAlertCandidates
+    };
+  }
 
-    return { accepted: accepted.length, dropped };
+  function dispatchIngestBackground({ currentNow, todayKey, hasHighSeverity, quotaDeltaSeen, batchAlertCandidates }) {
+    for (const [dedupeKey, event] of batchAlertCandidates) {
+      enqueueStormAlert(dedupeKey, event, currentNow);
+    }
+    scheduleBackgroundQuotaOrFlush(todayKey, currentNow, { quotaDeltaSeen, hasHighSeverity });
+  }
+
+  function ingestEvents(rawEvents, { uid = '' } = {}) {
+    const ingested = ingestEventsSync(rawEvents, { uid });
+    dispatchIngestBackground(ingested);
+    return { accepted: ingested.accepted, dropped: ingested.dropped };
   }
 
   async function handleIngest(req, res) {
@@ -1035,7 +1297,7 @@ export function createStreamTelemetryService({
       }
     }
 
-    const result = await ingestEvents(body.events, { uid });
+    const result = ingestEvents(body.events, { uid });
     return res.status(202).json({ ok: true, ...result });
   }
 
@@ -1102,24 +1364,30 @@ export function createStreamTelemetryService({
 
         const summaryData = summarySnap?.exists ? summarySnap.data() : {};
         const quotaData = quotaSnap?.exists ? quotaSnap.data() : {};
+        const activeInFlight = inFlightSnapshot;
+        const activeInFlightWs = inFlightWsDeltas;
 
         const remoteWindow = sumWindowBuckets(summaryData?.windowBuckets, currentNow);
+        const inFlightWindow = activeInFlight
+          ? sumWindowBuckets(activeInFlight.windowBuckets, currentNow)
+          : { sync_churn_detected: 0, stream_stuck: 0, totalHighSeverity: 0 };
         const pendingWindow = sumWindowBuckets(pending.windowBuckets, currentNow);
         activeWindow = {
           windowMs: healthWindowMs,
-          sync_churn_detected: remoteWindow.sync_churn_detected + pendingWindow.sync_churn_detected,
-          stream_stuck: remoteWindow.stream_stuck + pendingWindow.stream_stuck,
-          totalHighSeverity: remoteWindow.totalHighSeverity + pendingWindow.totalHighSeverity
+          sync_churn_detected: remoteWindow.sync_churn_detected + inFlightWindow.sync_churn_detected + pendingWindow.sync_churn_detected,
+          stream_stuck: remoteWindow.stream_stuck + inFlightWindow.stream_stuck + pendingWindow.stream_stuck,
+          totalHighSeverity: remoteWindow.totalHighSeverity + inFlightWindow.totalHighSeverity + pendingWindow.totalHighSeverity
         };
 
+        const inFlightQuota = activeInFlight?.quotaByDate?.[todayKey] || { reads: 0, writes: 0 };
         const pendingQuota = pending.quotaByDate[todayKey] || { reads: 0, writes: 0 };
-        reads = Number(quotaData?.reads || 0) + pendingQuota.reads;
-        writes = Number(quotaData?.writes || 0) + pendingQuota.writes;
+        reads = Number(quotaData?.reads || 0) + inFlightQuota.reads + pendingQuota.reads;
+        writes = Number(quotaData?.writes || 0) + inFlightQuota.writes + pendingQuota.writes;
 
         if (!minimal) {
-          fleetTotalEvents = Number(summaryData?.totalEvents || 0) + pending.totalEvents;
-          fleetAlertsSent = Number(summaryData?.alertsSent || 0) + pending.alertsSent;
-          fleetAlertsSuppressed = Number(summaryData?.alertsSuppressed || 0) + pending.alertsSuppressed;
+          fleetTotalEvents = Number(summaryData?.totalEvents || 0) + Number(activeInFlight?.totalEvents || 0) + pending.totalEvents;
+          fleetAlertsSent = Number(summaryData?.alertsSent || 0) + Number(activeInFlight?.alertsSent || 0) + pending.alertsSent;
+          fleetAlertsSuppressed = Number(summaryData?.alertsSuppressed || 0) + Number(activeInFlight?.alertsSuppressed || 0) + pending.alertsSuppressed;
 
           fleetByType = {
             sync_churn_detected: 0,
@@ -1132,6 +1400,9 @@ export function createStreamTelemetryService({
           for (const [k, v] of Object.entries(summaryData?.byType || {})) {
             fleetByType[k] = (fleetByType[k] || 0) + Number(v || 0);
           }
+          for (const [k, v] of Object.entries(activeInFlight?.byType || {})) {
+            fleetByType[k] = (fleetByType[k] || 0) + Number(v || 0);
+          }
           for (const [k, v] of Object.entries(pending.byType)) {
             fleetByType[k] = (fleetByType[k] || 0) + Number(v || 0);
           }
@@ -1140,12 +1411,16 @@ export function createStreamTelemetryService({
           for (const [k, v] of Object.entries(summaryData?.byStream || {})) {
             fleetByStream[k] = (fleetByStream[k] || 0) + Number(v || 0);
           }
+          for (const [k, v] of Object.entries(activeInFlight?.byStream || {})) {
+            fleetByStream[k] = (fleetByStream[k] || 0) + Number(v || 0);
+          }
           for (const [k, v] of Object.entries(pending.byStream)) {
             fleetByStream[k] = (fleetByStream[k] || 0) + Number(v || 0);
           }
 
           const remoteRecent = Array.isArray(summaryData?.recentAnomalies) ? summaryData.recentAnomalies : [];
-          fleetRecent = [...remoteRecent, ...pending.recentAnomalies]
+          const inFlightRecent = Array.isArray(activeInFlight?.recentAnomalies) ? activeInFlight.recentAnomalies : [];
+          fleetRecent = [...remoteRecent, ...inFlightRecent, ...pending.recentAnomalies]
             .slice(-20)
             .map(toPublicAnomaly);
 
@@ -1155,7 +1430,10 @@ export function createStreamTelemetryService({
             activeConnections: Number(liveWs.activeConnections || 0)
           };
           for (const field of WS_MONOTONIC_FIELDS) {
-            fleetWs[field] = Number(summaryData?.websocket?.[field] || 0) + Number(unflushedWs[field] || 0);
+            fleetWs[field] =
+              Number(summaryData?.websocket?.[field] || 0) +
+              Number(activeInFlightWs?.[field] || 0) +
+              Number(unflushedWs[field] || 0);
           }
         }
       } catch (err) {
@@ -1250,15 +1528,58 @@ export function createStreamTelemetryService({
     return res.status(httpStatus).json(snapshot);
   }
 
-  function stop() {
+  async function drain({ timeoutMs = 0 } = {}) {
+    if (!hasActiveBackgroundWork()) return { drained: true, timedOut: false };
+
+    let timer = null;
+    let waiter = null;
+    let timedOut = false;
+
+    try {
+      const waitIdle = new Promise((resolve) => {
+        waiter = resolve;
+        drainWaiters.add(resolve);
+        notifyDrainWaitersIfIdle();
+      });
+
+      if (timeoutMs > 0) {
+        const timeoutPromise = new Promise((resolve) => {
+          timer = setTimeout(() => {
+            timedOut = true;
+            resolve();
+          }, timeoutMs);
+          timer.unref?.();
+        });
+        await Promise.race([waitIdle, timeoutPromise]);
+      } else {
+        await waitIdle;
+      }
+    } finally {
+      if (timer) clearTimeout(timer);
+      if (waiter) drainWaiters.delete(waiter);
+    }
+
+    return { drained: !timedOut && !hasActiveBackgroundWork(), timedOut };
+  }
+
+  function stop({ timeoutMs = stopDrainTimeoutMs } = {}) {
     if (flushTimer) {
       clearInterval(flushTimer);
       flushTimer = null;
     }
+    return drain({ timeoutMs }).catch((err) => {
+      logWarn('stream_telemetry_drain_failed', {
+        error: cleanShortString(err?.message || String(err), 120)
+      });
+      return { drained: false, timedOut: false, error: true };
+    });
   }
 
   function reset() {
-    stop();
+    if (flushTimer) {
+      clearInterval(flushTimer);
+      flushTimer = null;
+    }
     totalEvents = 0;
     alertsSent = 0;
     alertsSuppressed = 0;
@@ -1269,6 +1590,11 @@ export function createStreamTelemetryService({
     for (const key of Object.keys(localQuotaByDate)) delete localQuotaByDate[key];
     lastAlertByKey.clear();
     uidWindows.clear();
+    alertQueue.length = 0;
+    queuedAlertKeys.clear();
+    trailingFlushScheduled = false;
+    inFlightSnapshot = null;
+    inFlightWsDeltas = null;
     pending = emptyPendingDeltas();
     lastFlushedWs = createZeroWsCounters();
     consecutiveFlushFailures = 0;
@@ -1282,6 +1608,7 @@ export function createStreamTelemetryService({
     handleHealth,
     getHealthSnapshot,
     flush,
+    drain,
     stop,
     reset
   };
