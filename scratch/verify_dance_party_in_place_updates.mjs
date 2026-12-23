@@ -114,6 +114,11 @@ assert(!!launchRoutineBtn, 'Movement Hub renders a .launch-routine-btn');
 launchRoutineBtn.click();
 renderAndAttach();
 
+// Wait for lazy initDance3DViewer() dynamic import to resolve (using realSetTimeout because fake clock is active)
+for (let attempt = 0; attempt < 25 && !getActiveDance3DInstance('dance-coach-3d-canvas'); attempt++) {
+  await new Promise((resolve) => realSetTimeout(resolve, 10));
+}
+
 // Spy on danceCoach.setFeverMode if active
 const danceCoach = getActiveDance3DInstance('dance-coach-3d-canvas');
 const feverModeCalls = [];

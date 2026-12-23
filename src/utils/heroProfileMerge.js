@@ -11,7 +11,8 @@
 import { getCatalog } from '../state/storeCatalogs.js';
 import {
   mergePictureBookLibrary,
-  normalizePictureBookLibrary
+  normalizeStoredPictureBookLibrary,
+  withStoredBookPrefs
 } from '../../shared/storyweaver/library.js';
 
 export const EXPEDITION_HISTORY_CAP = 50;
@@ -503,22 +504,9 @@ export function mergeArcadeSessionHistory(localList, remoteList) {
 export function mergePictureBookLibraryProfile(localRaw, remoteRaw, tierHint = null, { localTierWins = false, preferLocal = false } = {}) {
   let merged = mergePictureBookLibrary(localRaw, remoteRaw, tierHint);
   if (localRaw && typeof localRaw === 'object') {
-    const localLib = normalizePictureBookLibrary(localRaw, tierHint);
-    if (localTierWins) {
-      merged = {
-        ...merged,
-        preferredLevel: localLib.preferredLevel,
-        readAlongOnly: localLib.readAlongOnly
-      };
-    }
-    if (preferLocal) {
-      merged = {
-        ...merged,
-        preferredLevel: localLib.preferredLevel,
-        readAlongOnly: localLib.readAlongOnly,
-        savedSlugs: [...localLib.savedSlugs]
-      };
-    }
+    const localLib = normalizeStoredPictureBookLibrary(localRaw);
+    if (localTierWins || preferLocal) merged = withStoredBookPrefs(merged, localLib);
+    if (preferLocal) merged = { ...merged, savedSlugs: [...localLib.savedSlugs] };
   }
   return merged;
 }
@@ -700,9 +688,7 @@ export function mergeHeroProfile(localHero, remoteHero, options = {}) {
       localTierWins,
       preferLocal
     });
-    const remoteBaseline = remote.pictureBookLibrary
-      ? normalizePictureBookLibrary(remote.pictureBookLibrary, tierHint)
-      : normalizePictureBookLibrary(undefined, tierHint);
+    const remoteBaseline = normalizeStoredPictureBookLibrary(remote.pictureBookLibrary);
     if (!sameValue(mergedLib, remoteBaseline)) localRetainedNewer = true;
     out.pictureBookLibrary = mergedLib;
   }

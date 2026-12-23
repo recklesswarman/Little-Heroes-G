@@ -143,9 +143,12 @@ function isJourneyWaypointCompletedToday(storeInstance, waypointId, kidId, today
 import {
   PICTURE_BOOK_SAVED_MAX,
   PICTURE_BOOK_RECENT_MAX,
+  defaultReadingLevelForHero,
   normalizePictureBookLibrary,
+  normalizeStoredPictureBookLibrary,
   normalizeRecentPictureBook,
-  mergePictureBookLibrary
+  mergePictureBookLibrary,
+  withStoredBookPrefs
 } from '../../shared/storyweaver/library.js';
 import {
   HERO_PROFILE_STAMPED_FIELD_SET,
@@ -1655,7 +1658,7 @@ class Store {
             h.storyProfile = normalizeStoryProfile(h.storyProfile);
             // Per-child Picture Book Library preferences, bookmarks, and recent reads.
             if (h.pictureBookLibrary && typeof h.pictureBookLibrary === 'object') {
-              h.pictureBookLibrary = normalizePictureBookLibrary(h.pictureBookLibrary, h);
+              h.pictureBookLibrary = normalizeStoredPictureBookLibrary(h.pictureBookLibrary);
             }
             if (!h.arcadeHighScores || typeof h.arcadeHighScores !== 'object') h.arcadeHighScores = {};
             if (h.arcadeCoinsEarnedToday === undefined) h.arcadeCoinsEarnedToday = 0;
@@ -1716,7 +1719,7 @@ class Store {
           parsed.selectedHero.storyMemory = normalizeStoryMemory(parsed.selectedHero.storyMemory);
           parsed.selectedHero.storyProfile = normalizeStoryProfile(parsed.selectedHero.storyProfile);
           if (parsed.selectedHero.pictureBookLibrary && typeof parsed.selectedHero.pictureBookLibrary === 'object') {
-            parsed.selectedHero.pictureBookLibrary = normalizePictureBookLibrary(parsed.selectedHero.pictureBookLibrary, parsed.selectedHero);
+            parsed.selectedHero.pictureBookLibrary = normalizeStoredPictureBookLibrary(parsed.selectedHero.pictureBookLibrary);
           }
           if (!parsed.selectedHero.arcadeHighScores || typeof parsed.selectedHero.arcadeHighScores !== 'object') parsed.selectedHero.arcadeHighScores = {};
           if (parsed.selectedHero.arcadeCoinsEarnedToday === undefined) parsed.selectedHero.arcadeCoinsEarnedToday = 0;
@@ -3095,9 +3098,8 @@ class Store {
       storyProfile: normalizeStoryProfile(sHero.storyProfile ?? (idx !== -1 ? this.state.heroes[idx].storyProfile : undefined)),
       ...(sHero.pictureBookLibrary || (idx !== -1 && this.state.heroes[idx].pictureBookLibrary)
         ? {
-            pictureBookLibrary: normalizePictureBookLibrary(
-              sHero.pictureBookLibrary ?? (idx !== -1 ? this.state.heroes[idx].pictureBookLibrary : undefined),
-              sHero
+            pictureBookLibrary: normalizeStoredPictureBookLibrary(
+              sHero.pictureBookLibrary ?? (idx !== -1 ? this.state.heroes[idx].pictureBookLibrary : undefined)
             )
           }
         : {}),
@@ -3430,18 +3432,29 @@ class Store {
     return result;
   }
 
-  saveState(immediate = false, skipNotify = false) {
+  _mergeBatchNotifySlices(slices) {
+    const normalized = this._normalizeSlices(slices);
+    this._batchNotifyPending = true;
+    if (normalized === null || this._batchNotifySlices === null) {
+      this._batchNotifySlices = null;
+    } else if (this._batchNotifySlices instanceof Set) {
+      for (const s of normalized) this._batchNotifySlices.add(s);
+    } else {
+      this._batchNotifySlices = new Set(normalized);
+    }
+  }
+
+  saveState(immediate = false, skipNotify = false, slices = null) {
     // Guest preview is strictly read-only: never write to localStorage or Firestore.
     if (this.isGuestPreviewActive()) {
-      if (!skipNotify) this.notify();
+      if (!skipNotify) this.notify(slices);
       return;
     }
     if (this._batchDepth > 0) {
       this._batchDirty = true;
       if (immediate) this._batchImmediate = true;
       if (!skipNotify) {
-        this._batchNotifyPending = true;
-        this._batchNotifySlices = null;
+        this._mergeBatchNotifySlices(slices);
       }
       return;
     }
@@ -3462,7 +3475,7 @@ class Store {
     } catch (e) {
       console.warn('Failed to save store state', e);
     }
-    if (!skipNotify) this.notify();
+    if (!skipNotify) this.notify(slices);
   }
 
   _clearPendingPersistTimers() {
@@ -3636,14 +3649,7 @@ class Store {
   notify(slices = null) {
     const normalized = this._normalizeSlices(slices);
     if (this._batchDepth > 0) {
-      this._batchNotifyPending = true;
-      if (normalized === null || this._batchNotifySlices === null) {
-        this._batchNotifySlices = null;
-      } else if (this._batchNotifySlices instanceof Set) {
-        for (const s of normalized) this._batchNotifySlices.add(s);
-      } else {
-        this._batchNotifySlices = new Set(normalized);
-      }
+      this._mergeBatchNotifySlices(normalized);
       return;
     }
     for (const fn of this.subscribers) {
@@ -3972,7 +3978,7 @@ class Store {
 
   setActiveWorkoutId(id) {
     this.state.activeWorkoutId = id;
-    this.saveState();
+    this.saveState(false, false, ['dino_workout', 'workouts']);
   }
 
   getAllPets() {
@@ -4149,7 +4155,7 @@ class Store {
     }
 
     if (!skipSave) {
-      this.saveState();
+      this.saveState(false, false, ['pets', 'pet_sanctuary']);
     }
     return { level: currentLvl, xp: currentXp, leveledUp };
   }
@@ -4200,7 +4206,7 @@ class Store {
     }
 
     if (!skipSave) {
-      this.saveState();
+      this.saveState(false, false, ['pets', 'pet_sanctuary']);
     }
     return { level: currentLvl, xp: currentXp };
   }
@@ -4241,7 +4247,7 @@ class Store {
       ignoreExpectedError('pet unlock confetti skipped when canvas unavailable', err);
     }
 
-    this.saveState();
+    this.saveState(false, false, ['pets', 'pet_sanctuary', 'header']);
     return true;
   }
 
@@ -5444,7 +5450,7 @@ class Store {
     );
 
     this.completeOnboarding({ save: false });
-    this.saveState();
+    this.saveState(false, false, ['habits', 'domains', 'taskCompletionLogs', 'approvals', 'analytics', 'wallet', 'header']);
   }
 
   // TASK FOREST CHORE COMPLETION
@@ -5624,7 +5630,7 @@ class Store {
     );
 
     this.completeOnboarding({ save: false });
-    this.saveState();
+    this.saveState(false, false, ['chores', 'domains', 'taskCompletionLogs', 'approvals', 'analytics', 'wallet', 'header']);
   }
 
   // SUBMIT CHORE WITH OPTIONAL PHOTO PROOF (+5 BONUS TOKENS & AI VISION CONFIRMATION)
@@ -6907,7 +6913,7 @@ class Store {
     if (!hero) return;
     hero.coins = (hero.coins || 0) + Number(amount);
     const skipNotify = Boolean(options && typeof options === 'object' ? options.skipNotify : options);
-    this.saveState(false, skipNotify);
+    this.saveState(false, skipNotify, ['wallet', 'header', 'heroes']);
   }
 
   getEquippedPetGearSlots(petId) {
@@ -6957,12 +6963,12 @@ class Store {
   openPetLockerModal(petId) {
     const id = petId || this.getActivePet().id;
     this.state.petLockerModal = { isOpen: true, petId: id };
-    this.notify();
+    this.notify(['modals']);
   }
 
   closePetLockerModal() {
     this.state.petLockerModal = { isOpen: false, petId: null };
-    this.notify();
+    this.notify(['modals']);
   }
 
   // --- PET GEAR STUDIO & SKELETAL RIG METHODS ---
@@ -8297,7 +8303,7 @@ class Store {
   setSelectedBossId(bossId, skipNotify = false) {
     this.state.selectedBossId = bossId;
     this.state.hasExplicitBossSelection = true;
-    if (!skipNotify) this.notify();
+    if (!skipNotify) this.notify(['battle']);
   }
 
   getSelectedBossId() {
@@ -8614,12 +8620,12 @@ class Store {
 
   openPetSelectionModal(type = 'starter') {
     this.state.petSelectionModal = { isOpen: true, type };
-    this.notify();
+    this.notify(['modals']);
   }
 
   closePetSelectionModal() {
     this.state.petSelectionModal = { isOpen: false, type: null };
-    this.notify();
+    this.notify(['modals']);
   }
 
   choosePet(petId, type = 'starter') {
@@ -9818,9 +9824,9 @@ class Store {
     }
 
     this.logAction('Parent Cleared All Pending Approvals', 'All pending approval notifications and button states were reset to ready.');
-    this.saveState();
+    this.saveState(false, false, ['approvals', 'chores', 'domains', 'parent_portal']);
     Sound.click();
-    this.notify();
+    this.notify(['approvals', 'chores', 'domains', 'parent_portal']);
   }
 
   // Approve all pending requests in queue
@@ -9831,7 +9837,7 @@ class Store {
       reqs.forEach((req) => {
         this.approveParentRequest(req.id);
       });
-      this.saveState();
+      this.saveState(false, false, ['approvals', 'wallet', 'header', 'analytics', 'parent_portal']);
     });
   }
 
@@ -9866,7 +9872,7 @@ class Store {
     this.addScreenTimeMinutesOnServer(hero.id, hero.screenTimeMinutes - before);
     this.logAction(`Parent granted +${minutes}m screen time bonus for ${hero.name}`, `New balance: ${hero.screenTimeMinutes} minutes`);
     Sound.coin();
-    this.saveState();
+    this.saveState(false, false, ['parentSettings', 'analytics', 'heroes', 'parent_portal']);
   }
 
   deductScreenTime(heroId, minutes = 15) {
@@ -9880,7 +9886,7 @@ class Store {
     this.addScreenTimeMinutesOnServer(hero.id, hero.screenTimeMinutes - before);
     this.logAction(`Parent deducted ${minutes}m screen time for ${hero.name}`, `New balance: ${hero.screenTimeMinutes} minutes`);
     Sound.click();
-    this.saveState();
+    this.saveState(false, false, ['parentSettings', 'analytics', 'heroes', 'parent_portal']);
   }
 
   toggleScreenTimePause(heroId) {
@@ -9893,7 +9899,7 @@ class Store {
     const status = hero.isScreenTimePaused ? 'PAUSED / LOCKED' : 'RESUMED';
     this.logAction(`Parent ${status} screen time for ${hero.name}`, `Active lock status: ${hero.isScreenTimePaused}`);
     Sound.click();
-    this.saveState();
+    this.saveState(false, false, ['parentSettings', 'heroes', 'parent_portal']);
   }
 
   // Clean a Screen Time policy from the Parent Panel form. Anything invalid
@@ -9940,7 +9946,7 @@ class Store {
 
     const anyKid = targets.find(Boolean) || {};
     this.logAction('Parent updated Screen Time governance rules', `Rate: ${anyKid.screenTimeRate ?? 2}m/pt, Cap: ${anyKid.dailyMaxScreenTime ?? 60}m, Curfew: ${anyKid.bedtimeCurfew || 'none'}`);
-    this.saveState();
+    this.saveState(false, false, ['parentSettings', 'heroes', 'parent_portal']);
     return clean;
   }
 
@@ -10149,8 +10155,8 @@ class Store {
       matchedHero.arcadeSessionHistory = [...h.arcadeSessionHistory];
     }
 
-    this.saveState();
-    this.notify();
+    this.saveState(false, false, ['dance_party', 'arcade', 'analytics', 'wallet', 'header']);
+    this.notify(['dance_party', 'arcade', 'analytics', 'wallet', 'header']);
 
     // Trigger dynamic companion voice cheers
     try {
@@ -10617,7 +10623,7 @@ class Store {
       colors: ['#f1c40f', '#2ecc71', '#3498db', '#e67e22', '#9b59b6']
     });
 
-    this.saveState();
+    this.saveState(false, false, ['world_map', 'adventure_games', 'adaptive_mastery', 'analytics', 'approvals', 'wallet', 'header']);
 
     return {
       stars: starsEarned,
@@ -10723,7 +10729,7 @@ class Store {
       colors: ['#f39c12', '#e74c3c', '#9b59b6', '#2ecc71', '#00bcd4']
     });
 
-    this.saveState();
+    this.saveState(false, false, ['dance_party', 'workouts', 'analytics', 'taskCompletionLogs', 'approvals', 'heroes', 'wallet', 'header']);
 
     return {
       coins: rewards.coins,
@@ -10869,7 +10875,11 @@ class Store {
       this.state.selectedHero.storyProfile = normalizeStoryProfile(hero.storyProfile);
       this.state.selectedHero.storyAgeBandOverride = Boolean(hero.storyAgeBandOverride);
       this.state.selectedHero.bedtimeHistory = Array.isArray(hero.bedtimeHistory) ? [...hero.bedtimeHistory] : [];
-      this.state.selectedHero.pictureBookLibrary = normalizePictureBookLibrary(hero.pictureBookLibrary, hero);
+      if (hero.pictureBookLibrary && typeof hero.pictureBookLibrary === 'object') {
+        this.state.selectedHero.pictureBookLibrary = normalizeStoredPictureBookLibrary(hero.pictureBookLibrary);
+      } else {
+        delete this.state.selectedHero.pictureBookLibrary;
+      }
       this._ensureHeroHygieneFields(hero);
       this._ensureHeroJourneyFields(hero);
       this.state.selectedHero.dentalBadges = [...hero.dentalBadges];
@@ -11348,13 +11358,13 @@ class Store {
       const politeness = (tone === 'warning' || tone === 'error') ? 'assertive' : 'polite';
       announceStatus(announcement, { politeness });
     }
-    this.notify();
+    this.notify(['modals', 'header']);
   }
 
   closeNotice() {
     if (!this.state.feedbackNotice) return;
     this.state.feedbackNotice = null;
-    this.notify();
+    this.notify(['modals', 'header']);
   }
 
   showReward(title, message, coins = 0, xp = 0, image = null, icon = null) {
@@ -11370,13 +11380,13 @@ class Store {
       return;
     }
     this.state.rewardModal = { title, message, coins, xp, image, icon };
-    this.notify();
+    this.notify(['modals']);
   }
 
   closeReward() {
     this.state.rewardModal = null;
     closeInteractiveCelebration();
-    this.notify();
+    this.notify(['modals']);
   }
 
   openMysterySurprise(data) {
@@ -11394,7 +11404,7 @@ class Store {
       xpEarned: data.xpEarned || 0,
       onComplete: data.onComplete || null
     };
-    this.notify();
+    this.notify(['modals']);
   }
 
   closeMysterySurprise() {
@@ -11406,7 +11416,7 @@ class Store {
       }
     }
     this.state.mysterySurprise = null;
-    this.notify();
+    this.notify(['modals']);
   }
 
   // ===========================================================================
@@ -11532,7 +11542,7 @@ class Store {
       this.state.liveRex = { ...defaultState.liveRex };
     }
     this.state.liveRex.isOpen = typeof forceOpen === 'boolean' ? forceOpen : !this.state.liveRex.isOpen;
-    this.notify();
+    this.notify(['modals', 'header']);
   }
 
   setLiveRexState(partial, skipNotify = false) {
@@ -11544,7 +11554,7 @@ class Store {
       window.dispatchEvent(new CustomEvent('live-rex-state-update', { detail: this.state.liveRex }));
     }
     if (!skipNotify) {
-      this.notify();
+      this.notify(['modals', 'header']);
     }
   }
 
@@ -11720,7 +11730,7 @@ class Store {
       delete merged.pin;
     }
     this.state.parentSettings = merged;
-    this.saveState(Boolean(immediate));
+    this.saveState(Boolean(immediate), false, ['parentSettings', 'parent_portal', 'header']);
   }
 
   // { mode: 'local' | 'ok' | 'paused' | 'error' } for this device's cloud writes.
@@ -11988,13 +11998,13 @@ class Store {
 
   openPreviewSignUpPrompt(feature = 'Full Family HQ') {
     this.state.previewSignUpPrompt = { feature: String(feature || 'Full Family HQ') };
-    this.notify();
+    this.notify(['modals']);
   }
 
   closePreviewSignUpPrompt() {
     if (!this.state.previewSignUpPrompt) return;
     this.state.previewSignUpPrompt = null;
-    this.notify();
+    this.notify(['modals']);
   }
 
   completeHouseholdHandoff(destination = 'dashboard', { nowMs = Date.now() } = {}) {
@@ -12061,7 +12071,6 @@ class Store {
       ? sanitizeReadingLevel(readingLevel, mappedReading)
       : mappedReading;
     const resolvedAgeBand = readingLevelToAgeBand(safeReadingLevel);
-    const resolvedBookLevel = readingLevelToBookLevel(safeReadingLevel);
     const safeFocusHabits = sanitizeFocusHabits(focusHabits);
     const safeInterests = sanitizeInterests(interests);
     const resolvedPetId = petId ? String(petId) : (hasCompletedOnboarding ? String(getPetsDatabase()[0]?.id || '1') : null);
@@ -12094,10 +12103,7 @@ class Store {
       readingLevel: safeReadingLevel,
       storyProfile: normalizeStoryProfile({ ageBand: resolvedAgeBand }),
       storyAgeBandOverride: false,
-      pictureBookLibrary: normalizePictureBookLibrary(
-        { preferredLevel: String(resolvedBookLevel), readAlongOnly: resolvedBookLevel === 1 },
-        { gameDifficulty: safeDifficulty, readingLevel: safeReadingLevel }
-      ),
+      pictureBookLibrary: { savedSlugs: [], recentlyOpened: [] },
       focusHabits: safeFocusHabits,
       interests: safeInterests,
       equippedProfileTheme: 'theme_dragon_emerald',
@@ -12968,8 +12974,7 @@ class Store {
         };
         let mergedPictureBookLibrary = mergePictureBookLibrary(localH?.pictureBookLibrary, cloudH.pictureBookLibrary, mergedTierHint);
         if (localTierWins && localH.pictureBookLibrary) {
-          const localLib = normalizePictureBookLibrary(localH.pictureBookLibrary, mergedTierHint);
-          mergedPictureBookLibrary = { ...mergedPictureBookLibrary, preferredLevel: localLib.preferredLevel, readAlongOnly: localLib.readAlongOnly };
+          mergedPictureBookLibrary = withStoredBookPrefs(mergedPictureBookLibrary, localH.pictureBookLibrary);
         }
         return {
           ...defaultState.selectedHero,
@@ -14453,7 +14458,7 @@ class Store {
     col.hasAwardedVictory = false;
     col.isDefeatModalOpen = false;
     col.defeatInfo = null;
-    this.saveState(false, skipNotify);
+    this.saveState(false, skipNotify, ['battle']);
     return col;
   }
 
@@ -14487,7 +14492,7 @@ class Store {
       }
     }
     if (!skipNotify) {
-      this.notify();
+      this.notify(['battle']);
     }
   }
 
@@ -14552,7 +14557,7 @@ class Store {
     col.ammoTank = Math.max(20, (col.ammoTank || 100) - 1);
 
     if (!skipNotify) {
-      this.notify();
+      this.notify(['battle']);
     }
     return { hit: true, damage: bonusDamage, shieldBroken, currentHp: col.currentHp, defeated: false };
   }
@@ -14581,10 +14586,10 @@ class Store {
 
     setTimeout(() => {
       col.isDeflecting = false;
-      if (!skipNotify) this.notify();
+      if (!skipNotify) this.notify(['battle']);
     }, 800);
 
-    if (!skipNotify) this.notify();
+    if (!skipNotify) this.notify(['battle']);
     return { deflected: true, damage: deflectDamage };
   }
 
@@ -14613,14 +14618,14 @@ class Store {
 
     if (typeof Sound?.fanfare === 'function') Sound.fanfare();
 
-    if (!skipNotify) this.notify();
+    if (!skipNotify) this.notify(['battle']);
     return { success: true, damage: megaDamage };
   }
 
   closeColosseumVictoryModal(skipNotify = false) {
     const col = this.getBossColosseumState();
     col.isVictoryModalOpen = false;
-    if (!skipNotify) this.notify();
+    if (!skipNotify) this.notify(['battle']);
   }
 
   // Shown when a kid quits/backs out of a battle before the timer finishes --
@@ -14636,13 +14641,13 @@ class Store {
       bossName: data.bossName || 'The Sugar Bandit',
       bossAvatar: data.bossAvatar || '🍬'
     };
-    this.notify();
+    this.notify(['battle']);
   }
 
   closeColosseumDefeatModal(skipNotify = false) {
     const col = this.getBossColosseumState();
     col.isDefeatModalOpen = false;
-    if (!skipNotify) this.notify();
+    if (!skipNotify) this.notify(['battle']);
   }
 
   // =========================================================================
@@ -14760,13 +14765,13 @@ class Store {
     const sanct = this.getPetSanctuaryState();
     sanct.activeDrawer = drawerName;
     if (typeof Sound?.tap === 'function') Sound.tap();
-    this.notify();
+    this.notify(['pet_sanctuary']);
   }
 
   closeSanctuaryDrawer() {
     const sanct = this.getPetSanctuaryState();
     sanct.activeDrawer = null;
-    this.notify();
+    this.notify(['pet_sanctuary']);
   }
 
   // Pet Economy: how many single-use portions of a treat this hero has in
@@ -14826,7 +14831,7 @@ class Store {
       null,
       'nutrition'
     );
-    this.saveState();
+    this.saveState(false, false, ['pets', 'pet_sanctuary', 'wallet', 'header']);
     return true;
   }
 
@@ -14907,7 +14912,7 @@ class Store {
       joy: needs.joy,
       energy: needs.energy
     };
-    this.saveState();
+    this.saveState(false, false, ['pets', 'pet_sanctuary']);
     return { success: true, treat, needs, bond };
   }
 
@@ -14965,7 +14970,7 @@ class Store {
       });
     }
 
-    this.saveState();
+    this.saveState(false, false, ['parent_studio', 'custom_studio', 'pets', 'pet_sanctuary']);
     return newPet;
   }
 
@@ -14994,7 +14999,7 @@ class Store {
     if (typeof Sound?.fanfare === 'function') Sound.fanfare();
     speakCompanion(`Hooray! ${egg.petName} hatched from the Magic Egg! Welcome to our sanctuary!`);
 
-    this.saveState();
+    this.saveState(false, false, ['pets', 'pet_sanctuary', 'header']);
     return { success: true, petId: egg.petId, petName: egg.petName };
   }
 
@@ -15058,7 +15063,7 @@ class Store {
       this.addPetCareXp(pId, amount, skipSave);
     }
     if (!skipSave) {
-      this.saveState();
+      this.saveState(false, false, ['pets', 'pet_sanctuary']);
     }
     return next;
   }
@@ -15087,7 +15092,7 @@ class Store {
       target.evolutionSparks = next;
     });
     if (!skipSave) {
-      this.saveState();
+      this.saveState(false, false, ['pets', 'pet_sanctuary']);
     }
     return next;
   }
@@ -15121,8 +15126,8 @@ class Store {
       hero.petNeedsMap[id].joy = 100;
       hero.petNeedsMap[id].energy = stats.energy;
     }
-    this.saveState();
-    this.notify();
+    this.saveState(false, false, ['pets', 'pet_sanctuary']);
+    this.notify(['pets', 'pet_sanctuary']);
   }
 
   recordWorkoutCompletion(workoutId, xpAwarded = 50, coinsAwarded = 50, sparksAwarded = 15, meta = {}) {
@@ -15244,7 +15249,7 @@ class Store {
     }
     this.markDomainDirty('task_logs');
 
-    this.saveState();
+    this.saveState(false, false, ['dino_workout', 'workouts', 'analytics', 'taskCompletionLogs', 'heroes', 'wallet', 'header']);
     return streakData;
   }
 
@@ -15274,7 +15279,7 @@ class Store {
     bond.pearlyGleamUntil = Date.now() + (24 * 60 * 60 * 1000);
 
     if (!skipSave) {
-      this.saveState();
+      this.saveState(false, false, ['pets', 'pet_sanctuary']);
     }
     return { sparksAwarded: awardSparks ? 15 : 0, bondXpAwarded: 35, pearlyGleam: true };
   }
@@ -15341,13 +15346,13 @@ class Store {
     const mapState = this.getWorldAdventureMapState();
     mapState.activeTab = tab === 'island' ? 'island' : 'path';
     if (typeof Sound?.tap === 'function') Sound.tap();
-    this.notify();
+    this.notify(['world_map']);
   }
 
   setWorldWaypointSelected(waypointId) {
     const mapState = this.getWorldAdventureMapState();
     mapState.selectedWaypointId = waypointId;
-    this.notify();
+    this.notify(['world_map']);
   }
 
   discoverWorldSecret(shrineId) {
@@ -15397,7 +15402,7 @@ class Store {
     if (typeof Sound?.fanfare === 'function') Sound.fanfare();
     safeConfetti({ particleCount: 50, spread: 70, origin: { y: 0.6 } });
 
-    this.saveState();
+    this.saveState(false, false, ['world_map', 'approvals', 'wallet', 'header']);
     return {
       success: true,
       shrine,
@@ -15436,7 +15441,7 @@ class Store {
     };
 
     mapState.parentHiddenChests.push(newChest);
-    this.saveState();
+    this.saveState(false, false, ['parent_studio', 'custom_studio', 'world_map']);
     return newChest;
   }
 
@@ -15493,7 +15498,7 @@ class Store {
     if (typeof Sound?.fanfare === 'function') Sound.fanfare();
     safeConfetti({ particleCount: 75, spread: 80, origin: { y: 0.5 } });
 
-    this.saveState();
+    this.saveState(false, false, ['world_map', 'approvals', 'wallet', 'header']);
     return { success: true, chest: { ...chest, unlocked: true, unlockedAt: Date.now() } };
   }
 
@@ -15515,7 +15520,7 @@ class Store {
     this.syncActiveHeroMirrorsToState();
     if (typeof Sound?.chirp === 'function') Sound.chirp();
     else if (typeof Sound?.tap === 'function') Sound.tap();
-    this.saveState();
+    this.saveState(false, false, ['world_map']);
     return this.getEffectiveSeason();
   }
 
@@ -15540,7 +15545,7 @@ class Store {
     };
 
     mapState.customLandmarks.push(landmark);
-    this.saveState();
+    this.saveState(false, false, ['parent_studio', 'custom_studio', 'world_map']);
     return landmark;
   }
 
@@ -15550,7 +15555,7 @@ class Store {
     const initialLen = mapState.customLandmarks.length;
     mapState.customLandmarks = mapState.customLandmarks.filter(l => l.id !== landmarkId);
     if (mapState.customLandmarks.length !== initialLen) {
-      this.saveState();
+      this.saveState(false, false, ['parent_studio', 'custom_studio', 'world_map']);
       return true;
     }
     return false;
@@ -15618,7 +15623,7 @@ class Store {
     if (typeof Sound?.fanfare === 'function') Sound.fanfare();
     else if (typeof Sound?.chirp === 'function') Sound.chirp();
 
-    this.saveState();
+    this.saveState(false, false, ['world_map', 'approvals', 'wallet', 'header']);
 
     return {
       success: true,
@@ -15647,7 +15652,7 @@ class Store {
         Sound.stopLullaby();
       }
     }
-    this.saveState();
+    this.saveState(false, false, ['world_map']);
     return isActive;
   }
 
@@ -15664,7 +15669,7 @@ class Store {
       toyBox.chimesPlayed = (toyBox.chimesPlayed || 0) + 1;
     }
     this.syncActiveHeroMirrorsToState();
-    this.saveState();
+    this.saveState(false, false, ['world_map', 'wallet', 'header']);
   }
 
   completeWaypointChore(waypointId, opts = {}) {
@@ -15765,7 +15770,7 @@ class Store {
     if (typeof Sound?.fanfare === 'function') Sound.fanfare();
     safeConfetti({ particleCount: 45, spread: 60, origin: { y: 0.6 } });
 
-    this.saveState();
+    this.saveState(false, false, ['world_map', 'chores', 'habits', 'domains', 'taskCompletionLogs', 'approvals', 'analytics', 'wallet', 'header']);
     return {
       success: true,
       waypoint: {
@@ -16154,12 +16159,32 @@ class Store {
     return next;
   }
 
+  /** Resolve a hero's adaptive Picture Book Library reading tier (1, 2, or 3) from effective reading difficulty. */
+  _resolveAdaptiveBookLevel(heroId = null, hero = null) {
+    const id = heroId || hero?.id || this.state.selectedHero?.id;
+    const target = hero
+      || (this.state.selectedHero?.id === id ? this.state.selectedHero : null)
+      || (this.state.heroes || []).find((h) => h.id === id)
+      || null;
+    if (id) {
+      const inStore = (this.state.heroes || []).some((h) => h?.id === id) || this.state.selectedHero?.id === id;
+      if (inStore) {
+        const diff = this.getEffectiveDifficulty(id, 'reading');
+        if (diff === 'easy') return 1;
+        if (diff === 'hard') return 3;
+        return 2;
+      }
+    }
+    return defaultReadingLevelForHero(target);
+  }
+
   /** This child's Picture Book Library state (level, read-along, bookmarks, recent reads). */
   getPictureBookLibrary(heroId = null) {
     const id = heroId || this.state.selectedHero?.id;
     const sel = this.state.selectedHero;
     const hero = sel && sel.id === id ? sel : (this.state.heroes || []).find((h) => h.id === id);
-    return normalizePictureBookLibrary(hero?.pictureBookLibrary, hero);
+    const defaultLevel = this._resolveAdaptiveBookLevel(id, hero);
+    return normalizePictureBookLibrary(hero?.pictureBookLibrary, hero, { defaultLevel });
   }
 
   /** Persist a hero's pictureBookLibrary to both selectedHero and heroes[] without touching top-level keys. */
@@ -16167,23 +16192,20 @@ class Store {
     const id = heroId || this.state.selectedHero?.id;
     const sel = this.state.selectedHero;
     const inArray = (this.state.heroes || []).find((h) => h.id === id);
-    const clone = {
-      preferredLevel: next.preferredLevel,
-      readAlongOnly: next.readAlongOnly,
-      savedSlugs: [...next.savedSlugs],
-      recentlyOpened: next.recentlyOpened.map((item) => ({ ...item }))
-    };
-    if (sel && sel.id === id) sel.pictureBookLibrary = clone;
-    if (inArray) {
-      inArray.pictureBookLibrary = {
-        preferredLevel: next.preferredLevel,
-        readAlongOnly: next.readAlongOnly,
-        savedSlugs: [...next.savedSlugs],
-        recentlyOpened: next.recentlyOpened.map((item) => ({ ...item }))
+    const stored = normalizeStoredPictureBookLibrary(next);
+    const buildCopy = () => {
+      const copy = {
+        savedSlugs: [...stored.savedSlugs],
+        recentlyOpened: stored.recentlyOpened.map((item) => ({ ...item }))
       };
-    }
+      if (stored.preferredLevel !== undefined) copy.preferredLevel = stored.preferredLevel;
+      if (typeof stored.readAlongOnly === 'boolean') copy.readAlongOnly = stored.readAlongOnly;
+      return copy;
+    };
+    if (sel && sel.id === id) sel.pictureBookLibrary = buildCopy();
+    if (inArray) inArray.pictureBookLibrary = buildCopy();
     this.saveState();
-    return clone;
+    return this.getPictureBookLibrary(id);
   }
 
   /** Update a child's Picture Book Library filter preferences (preferredLevel / readAlongOnly). */
@@ -16193,12 +16215,24 @@ class Store {
     const inArray = (this.state.heroes || []).find((h) => h.id === id);
     const target = sel && sel.id === id ? sel : inArray;
     if (!target) return null;
-    const current = normalizePictureBookLibrary(target.pictureBookLibrary, target);
-    const next = normalizePictureBookLibrary(
-      { ...current, ...(patch && typeof patch === 'object' ? patch : {}) },
-      target
-    );
+    const stored = normalizeStoredPictureBookLibrary(target.pictureBookLibrary);
+    const patchObj = patch && typeof patch === 'object' ? patch : {};
+    const next = normalizeStoredPictureBookLibrary({ ...stored, ...patchObj });
     return this._writePictureBookLibrary(id, next);
+  }
+
+  /** Reset a hero's manual Picture Book Library filter overrides back to adaptive defaults while keeping shelf items. */
+  resetPictureBookLibraryPrefs(heroId = null) {
+    const id = heroId || this.state.selectedHero?.id;
+    const sel = this.state.selectedHero;
+    const inArray = (this.state.heroes || []).find((h) => h.id === id);
+    const target = sel && sel.id === id ? sel : inArray;
+    if (!target) return null;
+    const stored = normalizeStoredPictureBookLibrary(target.pictureBookLibrary);
+    return this._writePictureBookLibrary(id, {
+      savedSlugs: stored.savedSlugs,
+      recentlyOpened: stored.recentlyOpened
+    });
   }
 
   /** Bookmark or unbookmark a StoryWeaver picture book for the active (or specified) hero. */
@@ -16211,15 +16245,14 @@ class Store {
     const cleanSlug = slug.trim();
     if (!/^[0-9]+-[a-z0-9-]+$/i.test(cleanSlug)) return { saved: false, savedSlugs: [] };
 
-    const current = normalizePictureBookLibrary(target.pictureBookLibrary, target);
-    const exists = current.savedSlugs.includes(cleanSlug);
+    const stored = normalizeStoredPictureBookLibrary(target.pictureBookLibrary);
+    const exists = stored.savedSlugs.includes(cleanSlug);
     const savedSlugs = exists
-      ? current.savedSlugs.filter((s) => s !== cleanSlug)
-      : [cleanSlug, ...current.savedSlugs].slice(0, PICTURE_BOOK_SAVED_MAX);
+      ? stored.savedSlugs.filter((s) => s !== cleanSlug)
+      : [cleanSlug, ...stored.savedSlugs].slice(0, PICTURE_BOOK_SAVED_MAX);
 
-    const next = normalizePictureBookLibrary({ ...current, savedSlugs }, target);
-    this._writePictureBookLibrary(id, next);
-    return { saved: !exists, savedSlugs: next.savedSlugs };
+    const persisted = this._writePictureBookLibrary(id, { ...stored, savedSlugs });
+    return { saved: !exists, savedSlugs: persisted.savedSlugs };
   }
 
   /** Record a recently opened StoryWeaver picture book on the hero's shelf (never touches taskCompletionLogs). */
@@ -16236,14 +16269,13 @@ class Store {
     });
     if (!entry) return null;
 
-    const current = normalizePictureBookLibrary(target.pictureBookLibrary, target);
+    const stored = normalizeStoredPictureBookLibrary(target.pictureBookLibrary);
     const recentlyOpened = [
       entry,
-      ...current.recentlyOpened.filter((item) => item.slug !== entry.slug)
+      ...stored.recentlyOpened.filter((item) => item.slug !== entry.slug)
     ].slice(0, PICTURE_BOOK_RECENT_MAX);
 
-    const next = normalizePictureBookLibrary({ ...current, recentlyOpened }, target);
-    this._writePictureBookLibrary(id, next);
+    this._writePictureBookLibrary(id, { ...stored, recentlyOpened });
     return entry;
   }
 
