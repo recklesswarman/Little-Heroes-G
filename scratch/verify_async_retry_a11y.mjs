@@ -378,8 +378,13 @@ await test('MealPlannerPanel retry keeps focus while busy, blocks duplicate clic
     if (deferred) {
       await deferred.promise;
     }
-    const strUrl = String(url);
-    if (strUrl.includes('api.mealviewer.com')) {
+    let parsedUrl;
+    try {
+      parsedUrl = new URL(String(url), 'http://localhost');
+    } catch {
+      return { ok: false, status: 503 };
+    }
+    if (parsedUrl.protocol === 'https:' && parsedUrl.hostname === 'api.mealviewer.com') {
       return {
         ok: true,
         status: 200,
