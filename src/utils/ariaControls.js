@@ -195,6 +195,47 @@ export function renderToggleGroup({
 }
 
 /**
+ * Builds disclosure trigger attributes (`type="button"`, `aria-expanded`, and
+ * conditional `aria-controls`) for buttons that toggle a drawer or panel.
+ *
+ * Emits `aria-controls` only when `controls` is non-empty and either `expanded`
+ * is truthy or `alwaysMounted` is true, preventing dangling `aria-controls`
+ * references when conditional panels are omitted from the DOM while closed.
+ */
+export function disclosureTriggerAttrs({
+  expanded = false,
+  controls = '',
+  alwaysMounted = false
+} = {}) {
+  const isExpanded = Boolean(expanded);
+  const controlsId = typeof controls === 'string' ? controls.trim() : '';
+  const includeControls = Boolean(controlsId && (isExpanded || alwaysMounted));
+  const controlsAttr = includeControls ? ` aria-controls="${escapeHtml(controlsId)}"` : '';
+  return `type="button" aria-expanded="${isExpanded ? 'true' : 'false'}"${controlsAttr}`;
+}
+
+/**
+ * Renders a native <button type="button"> disclosure trigger with
+ * `aria-expanded` and safe conditional `aria-controls`.
+ */
+export function renderDisclosureButton({
+  id,
+  className = '',
+  style,
+  expanded = false,
+  controls = '',
+  alwaysMounted = false,
+  dataAttrs,
+  ariaLabel,
+  title,
+  disabled = false,
+  content = ''
+} = {}) {
+  const triggerAttrs = disclosureTriggerAttrs({ expanded, controls, alwaysMounted });
+  return `<button ${triggerAttrs}${serializeOptionalAttrs({ id, className, style, ariaLabel, title, disabled })}${serializeDataAttrs(dataAttrs)}>${content}</button>`;
+}
+
+/**
  * Atomically updates a live toggle <button> DOM element's aria-pressed state,
  * optional aria-label and title, decorative icon glyph text, and optional
  * inner label markup.
@@ -445,6 +486,103 @@ export function syncTimingControls({
   if (statusEl && typeof statusMessage === 'string' && statusMessage.trim()) {
     statusEl.textContent = statusMessage.trim();
   }
+}
+
+/**
+ * Normalizes and clamps numeric range values for ARIA progressbar/meter widgets
+ * so invalid state values cannot produce out-of-range attributes or broken widths.
+ */
+function clampProgressNumbers({ value = 0, min = 0, max = 100 } = {}) {
+  const safeMin = min !== null && min !== '' && Number.isFinite(Number(min)) ? Number(min) : 0;
+  const parsedMax = max !== null && max !== '' && Number.isFinite(Number(max)) ? Number(max) : 100;
+  const safeMax = parsedMax < safeMin ? safeMin : parsedMax;
+  const parsedValue =
+    value !== null && value !== '' && Number.isFinite(Number(value)) ? Number(value) : safeMin;
+  const safeValue = Math.min(safeMax, Math.max(safeMin, parsedValue));
+  const range = safeMax - safeMin;
+  const percent =
+    range > 0
+      ? Math.max(0, Math.min(100, Math.floor(((safeValue - safeMin) / range) * 100)))
+      : 0;
+  return { min: safeMin, max: safeMax, value: safeValue, percent };
+}
+
+/**
+ * Builds WCAG 2.2 SC 4.1.2 (Level A) ARIA attributes for a progress bar or bounded meter:
+ * - role="progressbar" by default (broad AT support), with explicit opt-in role="meter"
+ * - Clamped aria-valuemin, aria-valuemax, aria-valuenow
+ * - Accessible name via aria-label (Technique ARIA14) or aria-labelledby (Technique ARIA16)
+ * - Optional aria-valuetext for non-percentage units (e.g. "120 of 200 XP")
+ * - Never attaches aria-live so passive meters do not interrupt screen reader navigation.
+ */
+export function progressBarAttrs({
+  value = 0,
+  min = 0,
+  max = 100,
+  ariaLabel,
+  labelledBy,
+  valueText,
+  role = 'progressbar'
+} = {}) {
+  const { min: safeMin, max: safeMax, value: safeValue } = clampProgressNumbers({
+    value,
+    min,
+    max
+  });
+  const safeRole = role === 'meter' ? 'meter' : 'progressbar';
+  let attrs = `role="${safeRole}" aria-valuemin="${safeMin}" aria-valuemax="${safeMax}" aria-valuenow="${safeValue}"`;
+
+  const trimmedLabel = ariaLabel !== undefined && ariaLabel !== null ? String(ariaLabel).trim() : '';
+  if (trimmedLabel) {
+    attrs += ` aria-label="${escapeHtml(trimmedLabel)}"`;
+  }
+
+  const trimmedLabelledBy =
+    labelledBy !== undefined && labelledBy !== null ? String(labelledBy).trim() : '';
+  if (trimmedLabelledBy) {
+    attrs += ` aria-labelledby="${escapeHtml(trimmedLabelledBy)}"`;
+  }
+
+  const trimmedValueText =
+    valueText !== undefined && valueText !== null ? String(valueText).trim() : '';
+  if (trimmedValueText) {
+    attrs += ` aria-valuetext="${escapeHtml(trimmedValueText)}"`;
+  }
+
+  return attrs;
+}
+
+/**
+ * Renders a semantic ARIA progress bar (or opt-in meter) with a decorative
+ * aria-hidden="true" inner fill bar whose width is derived from the clamped value.
+ */
+export function renderProgressBar({
+  id,
+  value = 0,
+  min = 0,
+  max = 100,
+  ariaLabel,
+  labelledBy,
+  valueText,
+  role = 'progressbar',
+  trackClassName = '',
+  fillClassName = '',
+  dataAttrs
+} = {}) {
+  const { percent } = clampProgressNumbers({ value, min, max });
+  const attrs = progressBarAttrs({
+    value,
+    min,
+    max,
+    ariaLabel,
+    labelledBy,
+    valueText,
+    role
+  });
+  const idAttr = id ? ` id="${escapeHtml(id)}"` : '';
+  const trackClassAttr = trackClassName ? ` class="${escapeHtml(trackClassName)}"` : '';
+  const fillClassAttr = fillClassName ? ` class="${escapeHtml(fillClassName)}"` : '';
+  return `<div${idAttr} ${attrs}${trackClassAttr}${serializeDataAttrs(dataAttrs)}><div${fillClassAttr} style="width: ${percent}%" aria-hidden="true"></div></div>`;
 }
 
 // The shared live-region announcer lives in liveAnnouncer.js; re-exported here so views
