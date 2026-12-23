@@ -443,6 +443,32 @@ check('Household timerMode (extended 10x and off) preserves createAdjustableTime
   });
 });
 
+check('extractVisibleTextFromHtml decodes HTML entities in a single pass without double-unescaping', () => {
+  withFakeTimers(({ tickAll }) => {
+    store.updateParentSettings({ timerMode: 'standard' });
+    const { wrap, btn } = createFocusableButton({
+      ariaLabel: 'Delete item',
+      innerHTML: renderIcon('delete', { className: 'text-sm' })
+    });
+
+    attachTwoTapConfirm(btn, () => {}, {
+      windowMs: 4000,
+      armedHtml: `${renderIcon('check', { className: 'text-sm' })}<span>Confirm &amp;lt;item&amp;gt; &amp; &quot;save&quot; &#39;now&#39;</span>`
+    });
+
+    btn.click();
+    assert.equal(
+      btn.getAttribute('aria-label'),
+      'Confirm &lt;item&gt; & "save" \'now\', Delete item',
+      'Must decode basic entities in a single pass so &amp;lt; becomes &lt; instead of <'
+    );
+
+    tickAll(4);
+    assert.equal(btn.getAttribute('aria-label'), 'Delete item');
+    wrap.remove();
+  });
+});
+
 if (process.exitCode && process.exitCode !== 0) {
   process.exit(process.exitCode);
 }

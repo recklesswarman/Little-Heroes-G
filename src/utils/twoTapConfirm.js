@@ -3,13 +3,19 @@ import { createAdjustableTimer } from './adjustableTimer.js';
 import { buildLabelInName, syncLabelInName } from './ariaControls.js';
 import { announceStatus } from './liveAnnouncer.js';
 
+const BASIC_ENTITY_MAP = {
+  '&amp;': '&',
+  '&lt;': '<',
+  '&gt;': '>',
+  '&quot;': '"',
+  '&#39;': "'"
+};
+
 function decodeBasicEntities(text) {
-  return String(text || '')
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'");
+  return String(text || '').replace(
+    /&(?:amp|lt|gt|quot|#39);/g,
+    (entity) => BASIC_ENTITY_MAP[entity]
+  );
 }
 
 /**
