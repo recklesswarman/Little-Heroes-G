@@ -11,6 +11,7 @@ import { reportError } from '../services/telemetryService.js';
 import { ledgerClient } from '../services/ledgerClient.js';
 import { renderIcon, renderIconButton } from '../utils/icon.js';
 import { modalDialogAttrs } from '../utils/modalDialogA11y.js';
+import { renderFormField } from '../utils/formFieldHelpers.js';
 import { usableHouseholdCode } from '../utils/householdHeuristics.js';
 import {
   renderParentAuthPanel,
@@ -452,9 +453,14 @@ export function renderHouseholdLinkModal() {
                   <label for="household-join-input" class="text-[10px] font-black uppercase text-on-surface-variant tracking-wider text-left">Join Another Household</label>
                   <div class="flex flex-col gap-2">
                     <input type="text" id="household-join-input" placeholder="Household Code (e.g. HERO-1234)" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl px-3 py-2 text-xs font-black uppercase tracking-wider text-inverse-surface focus:border-secondary" />
-                    <div class="flex gap-2">
-                      ${PARENT_INVITES_ENABLED ? `<label for="household-join-invite-input" class="sr-only">Parent Invite Code</label>
-                      <input type="text" id="household-join-invite-input" placeholder="Parent Invite Code (new device)" class="flex-1 bg-surface-container-high border border-surface-container-highest rounded-xl px-3 py-2 text-xs font-mono font-bold text-inverse-surface focus:border-secondary" />` : ''}
+                    <div class="flex items-end gap-2">
+                      ${PARENT_INVITES_ENABLED ? renderFormField({
+                        id: 'household-join-invite-input',
+                        label: 'Parent Invite Code',
+                        labelClass: 'text-[10px] font-black uppercase text-on-surface-variant tracking-wider text-left',
+                        wrapperClass: 'flex-1',
+                        controlHtml: '<input type="text" id="household-join-invite-input" placeholder="e.g. INV-8K4M9P" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl px-3 py-2 text-xs font-mono font-bold text-inverse-surface focus:border-secondary" />'
+                      }) : ''}
                       <button id="household-join-btn" type="button" class="bg-secondary hover:brightness-110 text-on-secondary font-headline text-xs font-black px-4 py-2 rounded-xl chunky-btn-sm active:scale-95 cursor-pointer">
                         Join
                       </button>
