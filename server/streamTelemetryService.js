@@ -13,7 +13,6 @@ import { timingSafeEqual } from 'node:crypto';
 import { DOMAIN_SUBCOLLECTIONS } from '../shared/domainSync.js';
 import { getMemberCheckAdminAuth, getMemberCheckAdminDb, getTelemetryAdminDb } from './adminFirestore.js';
 import { extractHouseholdCode, verifyHouseholdMemberRequest } from './householdMemberAuth.js';
-import { ensureWebSocketLoaded, getGeminiLiveStreamStats } from './geminiService.js';
 import { sendNtfy, getNtfyConfig } from './ntfyService.js';
 import { logger as serverLogger } from './logger.js';
 
@@ -259,8 +258,16 @@ function createZeroWsCounters() {
   return out;
 }
 
+function defaultGetWsStats() {
+  return {
+    available: true,
+    activeConnections: 0,
+    ...createZeroWsCounters()
+  };
+}
+
 export function createStreamTelemetryService({
-  getWsStats = getGeminiLiveStreamStats,
+  getWsStats = defaultGetWsStats,
   sendNtfyImpl = sendNtfy,
   getNtfyConfigImpl = getNtfyConfig,
   getAdminDbImpl,
@@ -1064,9 +1071,6 @@ export function createStreamTelemetryService({
   async function getHealthSnapshot({ minimal = false } = {}) {
     ensureFlushTimer();
     const currentNow = now();
-    if (getWsStats === getGeminiLiveStreamStats) {
-      await ensureWebSocketLoaded();
-    }
     const liveWs = getWsStats() || {};
 
     if (minimal && liveWs.available === false) {

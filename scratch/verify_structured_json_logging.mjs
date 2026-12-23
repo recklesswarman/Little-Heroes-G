@@ -811,7 +811,6 @@ await test('createRequestLoggerMiddleware classifies AI/voice vs fast routes int
     '/readyz',
     '/api/health/live',
     '/api/health/streams',
-    '/api/gemini/live-ticket',
     '/api/voice/status',
     '/api/local/status',
     '/api/local/calendar',

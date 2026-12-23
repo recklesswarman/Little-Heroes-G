@@ -140,66 +140,6 @@ export function runWithTraceContext(ctx, fn) {
   return traceStorage.run(ctx, fn);
 }
 
-/**
- * Wraps a raw Node http.Server `upgrade` handler in AsyncLocalStorage trace context
- * before URL parsing or authorization. Reuses an already-active store or request.traceContext
- * if present so nested callers (e.g. server.js -> handleGeminiLiveUpgrade) share one context.
- */
-export function runUpgradeWithTraceContext(request, fn, env = process.env) {
-  const existing = traceStorage.getStore();
-  if (existing) {
-    if (request && typeof request === 'object') {
-      if (!request.traceContext) request.traceContext = existing;
-      if (!request.requestId) request.requestId = existing.requestId;
-    }
-    return fn(existing);
-  }
-  const ctx = (request && request.traceContext && request.traceContext.traceId)
-    ? request.traceContext
-    : parseTraceContext(request?.headers || {}, env);
-  if (request && typeof request === 'object') {
-    request.traceContext = ctx;
-    request.requestId = ctx.requestId;
-  }
-  return traceStorage.run(ctx, () => fn(ctx));
-}
-
-/**
- * Derives a child trace context for a WebSocket session redeemed from a live ticket,
- * preserving the issuing ticket's traceId and gcpTrace, generating a new spanId, and
- * recording ticketRequestId so session logs correlate to POST /api/gemini/live-ticket.
- */
-export function deriveChildTraceContext(parentCtx, baseCtx = null, env = process.env) {
-  const traceId = (typeof parentCtx?.traceId === 'string' && parentCtx.traceId)
-    ? parentCtx.traceId
-    : (baseCtx?.traceId || generateTraceId());
-  const spanId = generateSpanId();
-  const traceFlags = (typeof baseCtx?.traceFlags === 'string' && /^[0-9a-f]{2}$/.test(baseCtx.traceFlags))
-    ? baseCtx.traceFlags
-    : '01';
-  const requestId = (typeof baseCtx?.requestId === 'string' && baseCtx.requestId)
-    ? baseCtx.requestId
-    : generateRequestId();
-  const gcpTrace = (typeof parentCtx?.gcpTrace === 'string' && parentCtx.gcpTrace)
-    ? parentCtx.gcpTrace
-    : formatGcpTrace(traceId, env);
-
-  const child = {
-    traceId,
-    spanId,
-    traceFlags,
-    traceparent: `00-${traceId}-${spanId}-${traceFlags}`,
-    tracestate: typeof baseCtx?.tracestate === 'string' ? baseCtx.tracestate : '',
-    requestId,
-    cloudTraceContext: baseCtx?.cloudTraceContext || null,
-    gcpTrace
-  };
-  if (typeof parentCtx?.requestId === 'string' && parentCtx.requestId) {
-    child.ticketRequestId = parentCtx.requestId;
-  }
-  return child;
-}
-
 export function truncateErrorBody(value, maxChars = MAX_ERROR_BODY_CHARS) {
   if (value === undefined || value === null) return '';
   const text = String(value);
