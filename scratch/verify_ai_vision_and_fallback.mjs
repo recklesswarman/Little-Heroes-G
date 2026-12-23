@@ -213,7 +213,7 @@ console.log('\n--- 4. Testing Sensor Cascade & Non-Camera Fallback Scenarios ---
     check(telem.isCameraActive === false && telem.sensorMode === 'fallback', 'NotAllowedError activates Non-Camera Fallback Mode');
     check(telem.cameraError?.name === 'NotAllowedError', 'cameraError captures NotAllowedError');
     const badge = document.getElementById('vision-status-badge');
-    check(badge && badge.textContent.includes('HERO SHIELD AUTO-MODE'), 'Fallback status badge displays kid-friendly HERO SHIELD AUTO-MODE');
+    check(badge && badge.textContent.includes('Hero Shield Mode'), 'Fallback status badge displays kid-friendly Hero Shield Mode');
     abandonBattleIfRunning();
 
     // 4C. Camera NotFoundError
@@ -677,8 +677,8 @@ console.log('\n--- 4. Testing Sensor Cascade & Non-Camera Fallback Scenarios ---
         await new Promise(r => setTimeout(r, 10));
         document.getElementById('colosseum-defeat-return-btn').click();
         check(
-          store.getState().activeView === 'dashboard' && store.getBossColosseumState().isDefeatModalOpen === false && hanaBattle3DService.isDestroyed === true,
-          '6F: #colosseum-defeat-return-btn closes defeat modal, navigates away, and destroys 3D service'
+          store.getState().activeView === 'hero_hq' && store.getBossColosseumState().isDefeatModalOpen === false && hanaBattle3DService.isDestroyed === true,
+          '6F: #colosseum-defeat-return-btn closes defeat modal, navigates back to hero_hq origin, and destroys 3D service'
         );
 
         abandonBattleIfRunning();
@@ -808,8 +808,8 @@ console.log('\n--- 4. Testing Sensor Cascade & Non-Camera Fallback Scenarios ---
       const btnBefore = document.getElementById('vision-fallback-toggle-btn');
       const telemBefore = getBattleTelemetryState();
       check(
-        telemBefore.sensorMode === 'initializing' && btnBefore?.textContent?.includes('Non-Camera Mode'),
-        'While getUserMedia is pending, sensorMode==="initializing" and button shows "🛡️ Non-Camera Mode"'
+        telemBefore.sensorMode === 'initializing' && btnBefore?.textContent?.includes('Hero Shield Mode'),
+        'While getUserMedia is pending, sensorMode==="initializing" and button shows "🛡️ Hero Shield Mode"'
       );
 
       btnBefore.click();
