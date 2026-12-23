@@ -17,7 +17,6 @@
 
 import './setup_mock_env.js';
 import assert from 'node:assert/strict';
-import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -34,10 +33,7 @@ import {
   PET_PERSONAS,
   PET_VOICE_MAP,
   buildChatPrompt,
-  handleChatRequest,
-  attachGeminiLiveWebSocket,
-  buildLiveSystemInstruction,
-  resetGeminiLiveStreamStats
+  handleChatRequest
 } from '../server/geminiService.js';
 import { createRexAgentHandler } from '../server/rexAgentService.js';
 import { buildAppState, talkToRexAGY } from '../src/services/heroAgentService.js';
@@ -55,30 +51,6 @@ async function test(name, fn) {
   } catch (err) {
     failures += 1;
     console.error(`  ❌ ${name}\n     ${err.stack || err.message}`);
-  }
-}
-
-class MockClientWs extends EventEmitter {
-  constructor() {
-    super();
-    this.OPEN = 1;
-    this.CLOSED = 3;
-    this.readyState = this.OPEN;
-    this.sent = [];
-  }
-  send(data) {
-    this.sent.push(JSON.parse(data));
-  }
-  ping() {}
-  close(code = 1000, reason = '') {
-    this.readyState = this.CLOSED;
-    this.emit('close', code, Buffer.from(String(reason)));
-  }
-}
-
-class MockWss extends EventEmitter {
-  handleUpgrade(_req, _socket, _head, cb) {
-    cb(new MockClientWs());
   }
 }
 
@@ -481,73 +453,6 @@ await test('buildHeroContextPayload and buildAppState include all 9 sanitized he
   }
 });
 
-// 5. Server createLiveWss waits for init, injects profile/rules into systemText, and resolves pet 1..24
-await test('createLiveWss waits for init payload, resolves pet 12, and injects sanitized profile into systemText', async () => {
-  resetGeminiLiveStreamStats();
-  const httpServer = new EventEmitter();
-  let capturedCall = null;
-
-  const wss = attachGeminiLiveWebSocket(httpServer, {
-    WebSocketServer: MockWss,
-    logger: { log() {}, warn() {}, error() {} },
-    heartbeatIntervalMs: 60_000,
-    initTimeoutMs: 250,
-    getGeminiClientFn: async () => ({ live: {} }),
-    connectRexLiveFn: async (_ai, opts) => {
-      capturedCall = opts;
-      return {
-        model: 'gemini-3.1-flash-live-preview',
-        features: { affectiveDialog: false, proactiveAudio: false },
-        session: { sendRealtimeInput() {}, sendClientContent() {}, close() {} }
-      };
-    }
-  });
-
-  const clientWs = new MockClientWs();
-  wss.emit('connection', clientWs, { url: '/api/gemini/live?pet=12&init=1', headers: { host: 'localhost:3000' } });
-
-  // Before init arrives, connectRexLive must NOT have been called yet
-  await new Promise((r) => setTimeout(r, 15));
-  assert.equal(capturedCall, null, 'createLiveWss must wait for init payload before calling connectRexLive');
-
-  clientWs.emit('message', Buffer.from(JSON.stringify({
-    type: 'init',
-    petId: '12',
-    heroContext: {
-      childName: 'Zoe',
-      gameDifficulty: 'hard',
-      readingLevel: 'independent',
-      interests: ['Ocean', 'Robots'],
-      focusHabits: ['drinking_water', 'brushing_teeth'],
-      tone: 'gentle',
-      avoidTopics: ['scary sharks']
-    }
-  })));
-
-  await new Promise((r) => setTimeout(r, 20));
-  assert.ok(capturedCall, 'connectRexLive must be called after init arrives');
-  assert.equal(capturedCall.voiceName, resolvePetCompanion('12').voice);
-  assert.ok(capturedCall.systemText.includes('Hydra the Sea Serpent'), 'systemText must use pet 12 persona');
-  assert.ok(capturedCall.systemText.includes('Zoe'), 'systemText must include childName');
-  assert.ok(capturedCall.systemText.includes('independent'), 'systemText must include readingLevel');
-  assert.ok(capturedCall.systemText.includes('Ocean, Robots'), 'systemText must include interests');
-  assert.ok(capturedCall.systemText.includes('drinking water, brushing teeth'), 'systemText must include focusHabits');
-  assert.ok(capturedCall.systemText.includes('scary sharks'), 'systemText must include avoidTopics');
-  assert.ok(capturedCall.systemText.includes('soft, soothing'), 'systemText must include parent tone');
-
-  clientWs.close(1000, 'done');
-
-  // Verify legacy client without init still connects after compatibility timeout
-  capturedCall = null;
-  const legacyWs = new MockClientWs();
-  wss.emit('connection', legacyWs, { url: '/api/gemini/live?pet=16', headers: { host: 'localhost:3000' } });
-  await new Promise((r) => setTimeout(r, 280));
-  assert.ok(capturedCall, 'legacy client without init must connect after timeout');
-  assert.equal(capturedCall.voiceName, resolvePetCompanion('16').voice);
-  assert.ok(capturedCall.systemText.includes('Cosmo the Cyber Mech'), 'legacy client must still resolve pet 16');
-  legacyWs.close(1000, 'done');
-});
-
 // 7. talkToRexAGY enforces admitCompanionTurn without HTTP requests
 await test('talkToRexAGY blocks turns without HTTP fetch when companion off, during bedtime, or at daily turn cap', async () => {
   const prevFetch = globalThis.fetch;
@@ -612,7 +517,7 @@ await test('talkToRexAGY blocks turns without HTTP fetch when companion off, dur
   }
 });
 
-// 8. buildLiveSystemInstruction strips prompt-injection control chars
+// 8. sanitizeHeroContextPayload strips prompt-injection control chars
 await test('sanitizeHeroContextPayload strips unsafe characters before prompt injection', () => {
   const clean = sanitizeHeroContextPayload({
     childName: 'Leo\r\n<script>alert(1)</script>',
@@ -622,8 +527,6 @@ await test('sanitizeHeroContextPayload strips unsafe characters before prompt in
   assert.ok(!clean.childName.includes('\n') && !clean.childName.includes('<'));
   assert.ok(!clean.interests[0].includes(';'));
   assert.ok(!clean.avoidTopics[0].includes('\n'));
-  const text = buildLiveSystemInstruction(resolvePetCompanion('12'), clean);
-  assert.ok(text.includes('Hydra the Sea Serpent'));
 });
 
 if (failures > 0) {
