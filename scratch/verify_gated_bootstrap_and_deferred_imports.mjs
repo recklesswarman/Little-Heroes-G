@@ -308,5 +308,47 @@ await test('7. household setup saves locally without waiting for cloud services 
   }
 });
 
+await test('8. simulateLocalParentAuth survives late deferred handleAuthUser(null) and clears on signOut', async () => {
+  const { store } = await import('../src/state/store.js');
+  const { firebaseAuth } = await import('../src/services/firebaseAuthService.js');
+  const state = store.getState();
+  const prevAuth = state.isAuthenticated;
+  const prevConfigured = state.isHouseholdConfigured;
+  const prevStep = state.householdSetupStep;
+  const prevParent = state.household.parentUser;
+
+  try {
+    state.isAuthenticated = false;
+    state.isHouseholdConfigured = false;
+    state.householdSetupStep = 'auth';
+    delete state.household.parentUser;
+
+    firebaseAuth.simulateLocalParentAuth('Alex Parent');
+    assert.equal(state.isAuthenticated, true, 'simulateLocalParentAuth sets isAuthenticated');
+    assert.equal(state.householdSetupStep, 'choice', 'simulateLocalParentAuth enters choice step');
+
+    // Simulate deferred bootstrapCloudServices() -> firebaseAuth.init() -> onAuthStateChanged(null)
+    await firebaseAuth.handleAuthUser(null);
+    assert.equal(state.isAuthenticated, true, 'late handleAuthUser(null) must not clobber active simulatedLocalParentAuth');
+    assert.equal(state.householdSetupStep, 'choice', 'late handleAuthUser(null) must preserve choice step');
+    assert.ok(state.household.parentUser?.uid?.startsWith('simulated_parent_'), 'simulated parentUser stays intact');
+
+    // Explicit signOut clears simulated auth so subsequent handleAuthUser(null) stays signed out
+    await firebaseAuth.signOut();
+    await firebaseAuth.handleAuthUser(null);
+    assert.equal(state.isAuthenticated, false, 'signOut clears simulated auth');
+    assert.equal(state.householdSetupStep, 'auth', 'signOut returns to auth step');
+  } finally {
+    state.isAuthenticated = prevAuth;
+    state.isHouseholdConfigured = prevConfigured;
+    state.householdSetupStep = prevStep;
+    if (prevParent) {
+      state.household.parentUser = prevParent;
+    } else {
+      delete state.household.parentUser;
+    }
+  }
+});
+
 console.log(`\nGATED BOOTSTRAP & DEFERRED IMPORTS RESULTS: ${passed} PASSED, ${failed} FAILED\n`);
 process.exit(failed > 0 ? 1 : 0);

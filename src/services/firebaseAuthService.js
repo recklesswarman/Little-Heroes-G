@@ -144,6 +144,7 @@ class FirebaseAuthService {
       onAuthStateChanged
     };
     this._initialized = false;
+    this._simulatedLocalAuthActive = false;
   }
 
   isRedirectSignInPending() {
@@ -269,6 +270,7 @@ class FirebaseAuthService {
       return;
     }
     if (isSignedInParent) {
+      this._simulatedLocalAuthActive = false;
       console.log("Firebase Auth: parent account signed in");
       store.clearAuthError();
 
@@ -473,15 +475,15 @@ class FirebaseAuthService {
         store.saveState(false);
       }
     } else {
-      // If a simulated local parent session is actively onboarding (not yet configured),
-      // ignore a late initial onAuthStateChanged(null) callback from deferred cloud bootstrap
-      // so it does not prematurely mark the unconfigured household as local-only/ready.
+      // Ignore a late signed-out callback from deferred cloud bootstrap while a
+      // simulated local parent session is active or still onboarding.
       if (
-        !user &&
-        !state.isHouseholdConfigured &&
-        typeof state.household?.parentUser?.uid === 'string' &&
-        state.household.parentUser.uid.startsWith('simulated_parent_')
+        state.household?.parentUser?.uid?.startsWith?.('simulated_parent_') &&
+        (this._simulatedLocalAuthActive || (!user && !state.isHouseholdConfigured))
       ) {
+        if (!wasAuthReady) {
+          store.notify();
+        }
         return;
       }
 
@@ -917,6 +919,7 @@ class FirebaseAuthService {
 
   async signOut() {
     this._authGeneration = (this._authGeneration || 0) + 1;
+    this._simulatedLocalAuthActive = false;
     this._lastVerificationResendAt = 0;
     this.currentUser = null;
     // The next person on this device must enter the parent PIN again.
@@ -963,6 +966,8 @@ class FirebaseAuthService {
   }
 
   simulateLocalParentAuth(name) {
+    this._authGeneration = (this._authGeneration || 0) + 1;
+    this._simulatedLocalAuthActive = true;
     const state = store.getState();
     state.household.parentUser = {
       uid: "simulated_parent_" + Date.now(),
