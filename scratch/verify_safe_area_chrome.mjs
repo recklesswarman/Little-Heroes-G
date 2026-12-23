@@ -75,6 +75,7 @@ check('src/styles/theme.css defines --safe-area-* tokens with 0px fallbacks and 
     'min-h-safe-18',
     'min-h-safe-20',
     'scroll-mt-safe-20',
+    'scroll-mt-sticky',
     'top-safe-2',
     'left-safe-2',
     'top-safe-18',
@@ -127,7 +128,7 @@ check('AppShell skip link and standard main container use safe-area offsets and 
     navHtml: '<nav></nav>'
   });
   assert.match(html, /focus:top-safe-2 focus:left-safe-2/);
-  assert.match(html, /<main\b[^>]*scroll-mt-20 scroll-mt-safe-20 pb-safe/);
+  assert.match(html, /<main\b[^>]*scroll-mt-sticky pb-safe/);
 });
 
 check('UpdateReadyPrompt offsets below top safe-area inset and inside right safe-area inset', () => {
