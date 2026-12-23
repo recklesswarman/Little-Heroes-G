@@ -3,13 +3,10 @@ import { Sound } from '../audio/soundFacade.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { modalDialogAttrs } from '../utils/modalDialogA11y.js';
 import { renderIcon } from '../utils/icon.js';
-import { renderToggleButton } from '../utils/ariaControls.js';
 import {
-  osPrefersReducedMotion,
-  prefersReducedMotion,
-  getCalmMotionPreference,
-  toggleCalmMotion
-} from '../utils/reducedMotion.js';
+  renderHeaderUtilityToggles,
+  attachHeaderUtilityToggleListeners
+} from './headerUtilityControls.js';
 
 import {
   PREVIEWABLE_VIEWS,
@@ -39,15 +36,6 @@ export function renderPreviewBanner() {
   const state = store.getState();
   if (!isGuestPreviewSession(state)) return '';
 
-  const isMuted = Sound.isMuted();
-  const isCalmMotion = prefersReducedMotion();
-  const calmMotionFollowsOs = getCalmMotionPreference() === 'system' && osPrefersReducedMotion();
-  const motionTitle = calmMotionFollowsOs
-    ? "Calm Motion is on (from this device's reduce-motion setting). Tap to turn animations back on"
-    : isCalmMotion
-      ? 'Calm Motion is on for this device. Tap to turn animations back on'
-      : 'Calm Motion: tap to pause moving decorations on this device';
-
   return `
     <header id="guest-preview-banner" class="sticky top-0 z-50 w-full bg-[#0b121e]/95 backdrop-blur-md border-b border-slate-800/80 px-1.5 sm:px-4 py-1.5 text-white shadow-lg select-none">
       <div class="max-w-7xl mx-auto flex flex-nowrap items-center justify-between gap-1 sm:gap-2">
@@ -57,38 +45,7 @@ export function renderPreviewBanner() {
         </span>
 
         <div class="flex items-center gap-1 sm:gap-1.5 shrink-0" data-purpose="utility-controls">
-          ${renderToggleButton({
-            id: 'header-motion-btn',
-            pressed: isCalmMotion,
-            title: motionTitle,
-            ariaLabel: 'Calm Motion',
-            className: `w-11 h-11 min-w-[44px] min-h-[44px] rounded-full bg-slate-900/90 border ${
-              isCalmMotion
-                ? 'border-emerald-400/70 text-emerald-400'
-                : 'border-slate-700/80 text-slate-300 hover:text-emerald-400 hover:border-emerald-500/50'
-            } flex items-center justify-center transition-colors active:scale-95 cursor-pointer shrink-0`,
-            content: renderIcon(isCalmMotion ? 'motion_photos_off' : 'animation', {
-              className: `text-[18px] leading-none ${isCalmMotion ? 'text-emerald-400' : 'text-slate-300'}`,
-              filled: true
-            })
-          })}
-
-          ${renderToggleButton({
-            id: 'header-sound-btn',
-            role: 'switch',
-            checked: !isMuted,
-            title: 'Toggle Sound FX',
-            ariaLabel: 'Toggle Sound',
-            className: `w-11 h-11 min-w-[44px] min-h-[44px] rounded-full bg-slate-900/90 border ${
-              isMuted
-                ? 'border-rose-400/60 text-rose-400'
-                : 'border-slate-700/80 text-emerald-400 hover:border-emerald-500/50'
-            } flex items-center justify-center transition-colors active:scale-95 cursor-pointer shrink-0`,
-            content: renderIcon(isMuted ? 'volume_off' : 'volume_up', {
-              className: `text-[18px] leading-none ${isMuted ? 'text-rose-400' : 'text-emerald-400'}`,
-              filled: true
-            })
-          })}
+          ${renderHeaderUtilityToggles({ variant: 'preview' })}
         </div>
 
         <button
@@ -113,29 +70,7 @@ export function attachPreviewBannerListeners() {
     });
   }
 
-  const motionBtn = document.getElementById('header-motion-btn');
-  if (motionBtn) {
-    motionBtn.addEventListener('click', () => {
-      toggleCalmMotion();
-      Sound.click();
-      store.notify();
-      if (typeof requestAnimationFrame === 'function') {
-        requestAnimationFrame(() => document.getElementById('header-motion-btn')?.focus?.());
-      }
-    });
-  }
-
-  const soundBtn = document.getElementById('header-sound-btn');
-  if (soundBtn) {
-    soundBtn.addEventListener('click', () => {
-      Sound.toggleMute();
-      Sound.click();
-      store.notify();
-      if (typeof requestAnimationFrame === 'function') {
-        requestAnimationFrame(() => document.getElementById('header-sound-btn')?.focus?.());
-      }
-    });
-  }
+  attachHeaderUtilityToggleListeners();
 }
 
 /**
