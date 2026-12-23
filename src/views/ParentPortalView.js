@@ -5943,7 +5943,7 @@ export function attachParentPortalListeners() {
       if (result && typeof result.then === 'function') {
         result
           .then((resolved) => {
-            if (resolved && resolved.ok === false) {
+            if (resolved && (resolved.ok === false || resolved.success === false)) {
               handleFailure(resolved.error);
             } else {
               handleSuccess();
