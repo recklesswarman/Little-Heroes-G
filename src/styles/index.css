@@ -9,6 +9,7 @@
 @source '../components/AppShell.js';
 @source '../components/dashboardQuestCard.js';
 @source '../components/TopHeader.js';
+@source '../components/headerUtilityControls.js';
 @source '../components/BottomNav.js';
 @source '../components/liveRexShell.js';
 @source '../components/PreviewOverlay.js';
