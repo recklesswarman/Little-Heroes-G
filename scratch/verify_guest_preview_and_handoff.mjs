@@ -23,6 +23,11 @@ import {
   LIVE_REGION_ASSERTIVE_ID,
   initLiveRegions
 } from '../src/utils/ariaControls.js';
+import {
+  resolveCanonicalView,
+  formatDocumentTitle,
+  resolveRouteFromLocation
+} from '../src/routing/routeManifest.js';
 
 let passed = 0;
 let failed = 0;
@@ -531,6 +536,187 @@ check(
 
 // Check installPrompt state cleared after acceptance
 check(getInstallPromptState().canPrompt === false, 'Install prompt state clears after acceptance');
+
+// ---------------------------------------------------------------------------
+// 6. Onboarding Hash Cleanup on Handoff Exit, Household Join, & Route Sync
+// ---------------------------------------------------------------------------
+console.log('\n--- 6. Onboarding Hash Cleanup on Handoff Exit, Join & Route Sync ---');
+
+const replaceStateCalls = [];
+const pushStateCalls = [];
+function installMockHistoryLocation({ pathname = '/', search = '', hash = '' } = {}) {
+  replaceStateCalls.length = 0;
+  pushStateCalls.length = 0;
+  const applyTargetUrl = (url) => {
+    const parsed = new URL(String(url), 'http://localhost');
+    window.location.pathname = parsed.pathname;
+    window.location.search = parsed.search;
+    window.location.hash = parsed.hash;
+    window.location.href = parsed.href;
+  };
+  window.location = {
+    pathname,
+    search,
+    hash,
+    href: `http://localhost${pathname}${search}${hash}`
+  };
+  window.history = {
+    replaceState(stateObj, title, url) {
+      replaceStateCalls.push({ stateObj, title, url });
+      applyTargetUrl(url);
+    },
+    pushState(stateObj, title, url) {
+      pushStateCalls.push({ stateObj, title, url });
+      applyTargetUrl(url);
+    }
+  };
+}
+
+// 6a. #handoff-to-child-btn clears #/onboarding/handoff and preserves query string
+installMockHistoryLocation({ pathname: '/', search: '?tab=today', hash: '#/onboarding/handoff' });
+document.title = formatDocumentTitle('dashboard');
+store.state.isAuthenticated = true;
+store.state.isHouseholdConfigured = true;
+store.state.pendingHouseholdHandoff = true;
+store.state.householdSetupStep = 'handoff';
+document.body.setMockHtml(renderLandingAuthModal());
+attachLandingAuthModalListeners();
+document.getElementById('handoff-to-child-btn').click();
+check(
+  replaceStateCalls.length === 1 &&
+  replaceStateCalls[0].url === '/?tab=today' &&
+  pushStateCalls.length === 0 &&
+  window.location.hash === '',
+  '#handoff-to-child-btn replaces #/onboarding/handoff with clean /?tab=today without pushing history'
+);
+
+// 6b. #handoff-skip-btn clears #/onboarding/handoff and preserves GitHub Pages base path + search
+installMockHistoryLocation({ pathname: '/Little-Heroes-G/', search: '?hero=leo', hash: '#/onboarding/handoff' });
+document.title = formatDocumentTitle('dashboard');
+store.state.pendingHouseholdHandoff = true;
+store.state.householdSetupStep = 'handoff';
+document.body.setMockHtml(renderLandingAuthModal());
+attachLandingAuthModalListeners();
+const skipBtn = document.getElementById('handoff-skip-btn');
+check(Boolean(skipBtn), 'Handoff screen renders #handoff-skip-btn');
+skipBtn.click();
+check(
+  replaceStateCalls.length === 1 &&
+  replaceStateCalls[0].url === '/Little-Heroes-G/?hero=leo' &&
+  pushStateCalls.length === 0 &&
+  window.location.hash === '',
+  '#handoff-skip-btn replaces #/onboarding/handoff with clean /Little-Heroes-G/?hero=leo'
+);
+
+// 6c. #handoff-to-parent-btn clears #/onboarding/handoff and navigates to /parent-portal
+installMockHistoryLocation({ pathname: '/', search: '', hash: '#/onboarding/handoff' });
+store.state.pendingHouseholdHandoff = true;
+store.state.householdSetupStep = 'handoff';
+document.body.setMockHtml(renderLandingAuthModal());
+attachLandingAuthModalListeners();
+document.getElementById('handoff-to-parent-btn').click();
+check(
+  replaceStateCalls.length === 1 &&
+  replaceStateCalls[0].url === '/parent-portal' &&
+  pushStateCalls.length === 0 &&
+  window.location.hash === '',
+  '#handoff-to-parent-btn replaces #/onboarding/handoff with clean /parent-portal'
+);
+
+// 6d. joinExistingHousehold clears #/onboarding/join even when document.title already matches Dashboard
+installMockHistoryLocation({ pathname: '/', search: '?invite=1', hash: '#/onboarding/join' });
+document.title = formatDocumentTitle('dashboard');
+store.state.isAuthenticated = false;
+store.state.isHouseholdConfigured = false;
+store.state.householdSetupStep = 'join';
+store.state.activeView = 'dashboard';
+store.setSyncService({
+  startSync: () => {},
+  pushStateToCloud: () => {},
+  broadcastState: () => {},
+  joinHousehold: async () => ({ success: true, ledgerJoined: true, householdName: 'Joined Family' })
+});
+const joinRes = await store.joinExistingHousehold('HERO-9K4M2P7X');
+check(
+  joinRes.success === true &&
+  store.state.householdSetupStep === 'ready' &&
+  store.state.activeView === 'dashboard' &&
+  replaceStateCalls.length === 1 &&
+  replaceStateCalls[0].url === '/?invite=1' &&
+  pushStateCalls.length === 0 &&
+  window.location.hash === '',
+  'joinExistingHousehold replaces #/onboarding/join with clean /?invite=1'
+);
+
+// 6e. syncUrlAndTitleWithView preserves #/onboarding/handoff during handoff and strips stale onboarding hashes after ready
+const mainSrc = fs.readFileSync('src/main.js', 'utf8');
+const hasStaleMatch = mainSrc.match(/function hasStaleOnboardingHash\([\s\S]*?\n\}/);
+const syncFnMatch = mainSrc.match(/function syncUrlAndTitleWithView\([\s\S]*?\n\}/);
+check(Boolean(hasStaleMatch && syncFnMatch), 'src/main.js defines hasStaleOnboardingHash and syncUrlAndTitleWithView');
+
+const buildSyncUrlAndTitleWithView = new Function(
+  'store',
+  'isPreviewableView',
+  'DANCE_PARTY_VIEW_NAMES',
+  'FRIDGE_VIEW_NAMES',
+  'resolveCanonicalView',
+  'formatDocumentTitle',
+  'resolveRouteFromUrl',
+  'ignoreExpectedError',
+  `${hasStaleMatch[0]}\n${syncFnMatch[0]}\nreturn { hasStaleOnboardingHash, syncUrlAndTitleWithView };`
+);
+
+const { hasStaleOnboardingHash, syncUrlAndTitleWithView } = buildSyncUrlAndTitleWithView(
+  store,
+  () => false,
+  ['dance_party'],
+  ['fridge'],
+  resolveCanonicalView,
+  formatDocumentTitle,
+  () => resolveRouteFromLocation(window.location.pathname || '', window.location.hash || ''),
+  () => {}
+);
+
+check(hasStaleOnboardingHash('#/onboarding/handoff') === true, 'hasStaleOnboardingHash detects #/onboarding/handoff');
+check(hasStaleOnboardingHash('#onboarding/join') === true, 'hasStaleOnboardingHash detects #onboarding/join');
+check(hasStaleOnboardingHash('#/onboarding') === true, 'hasStaleOnboardingHash detects #/onboarding');
+check(hasStaleOnboardingHash('#/battle') === false, 'hasStaleOnboardingHash ignores non-onboarding hashes');
+
+// Keep #/onboarding/handoff while householdSetupStep === 'handoff'
+installMockHistoryLocation({ pathname: '/', search: '', hash: '#/onboarding/handoff' });
+document.title = formatDocumentTitle('dashboard');
+store.state.isAuthenticated = true;
+store.state.isHouseholdConfigured = true;
+store.state.pendingHouseholdHandoff = true;
+store.state.householdSetupStep = 'handoff';
+store.state.activeView = 'dashboard';
+syncUrlAndTitleWithView();
+check(
+  replaceStateCalls.length === 0 && window.location.hash === '#/onboarding/handoff',
+  'syncUrlAndTitleWithView keeps #/onboarding/handoff while handoff screen is active'
+);
+
+// Strip #/onboarding/handoff once householdSetupStep becomes 'ready' and pendingHouseholdHandoff is false
+store.state.pendingHouseholdHandoff = false;
+store.state.householdSetupStep = 'ready';
+syncUrlAndTitleWithView();
+check(
+  replaceStateCalls.length === 1 &&
+  replaceStateCalls[0].url === '/' &&
+  window.location.hash === '',
+  'syncUrlAndTitleWithView strips stale #/onboarding/handoff once householdSetupStep is ready'
+);
+
+// Strip #onboarding/join (without leading slash) on non-onboarding screens
+installMockHistoryLocation({ pathname: '/', search: '?mode=kid', hash: '#onboarding/join' });
+document.title = formatDocumentTitle('dashboard');
+syncUrlAndTitleWithView();
+check(
+  replaceStateCalls.length === 1 &&
+  replaceStateCalls[0].url === '/?mode=kid' &&
+  window.location.hash === '',
+  'syncUrlAndTitleWithView strips stale #onboarding/join on ready dashboard'
+);
 
 console.log(`\n=============================================================`);
 console.log(`TEST RESULTS: ${passed} PASSED, ${failed} FAILED`);
