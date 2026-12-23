@@ -53,7 +53,10 @@ fi
 # moonshine commit to a scratch dir, patch just that one function to read the version with a
 # regex instead, and install from the patched local clone with --no-build-isolation so its
 # build step borrows the venv's own setuptools instead of a fresh isolated one.
+# SKIP_MOONSHINE_INSTALL=1 skips this (network-dependent) section for offline tests that only
+# care about what comes after it, same spirit as install-extras.sh's SKIP_INSTALL_EXTRAS.
 MOONSHINE_COMMIT="54f98b6f6b88042c59af11fc16611dc14985dfa7"
+if [ "${SKIP_MOONSHINE_INSTALL:-0}" != "1" ]; then
 MOONSHINE_SCRATCH="$(mktemp -d)"
 "$DIR/venv/bin/pip" install --quiet "setuptools<81" wheel
 git clone --quiet https://github.com/usefulsensors/moonshine.git "$MOONSHINE_SCRATCH/moonshine"
@@ -84,6 +87,7 @@ with open(path, "w", encoding="utf-8") as f:
 PATCH_SCRIPT
 "$DIR/venv/bin/pip" install --quiet --no-build-isolation "$MOONSHINE_SCRATCH/moonshine/moonshine-onnx"
 rm -rf "$MOONSHINE_SCRATCH"
+fi
 
 for f in kokoro-v1.0.onnx voices-v1.0.bin; do
   if [ ! -s "$MODELS/$f" ]; then
