@@ -38,8 +38,28 @@ run "plan_full_monitoring_and_budget_stack" {
   }
 
   assert {
+    condition     = google_monitoring_uptime_check_config.apphosting_readyz.http_check[0].path == "/readyz"
+    error_message = "App Hosting readiness uptime check must probe /readyz."
+  }
+
+  assert {
     condition     = google_monitoring_uptime_check_config.cloudflare_worker_health.http_check[0].path == "/health"
     error_message = "Cloudflare Worker uptime check must probe /health."
+  }
+
+  assert {
+    condition     = google_monitoring_uptime_check_config.agy_health.http_check[0].path == "/health" && google_monitoring_uptime_check_config.agy_health.monitored_resource[0].labels["host"] == "little-heroes-rex-agy-bnocc5pgdq-uc.a.run.app"
+    error_message = "AGY liveness uptime check must probe /health on little-heroes-rex-agy."
+  }
+
+  assert {
+    condition     = google_monitoring_uptime_check_config.agy_ready.http_check[0].path == "/ready" && google_monitoring_uptime_check_config.agy_ready.monitored_resource[0].labels["host"] == "little-heroes-rex-agy-bnocc5pgdq-uc.a.run.app"
+    error_message = "AGY readiness uptime check must probe /ready on little-heroes-rex-agy."
+  }
+
+  assert {
+    condition     = length(google_monitoring_alert_policy.uptime_check_failed) == 6
+    error_message = "All 6 uptime checks must have corresponding operator alert policies."
   }
 
   assert {
@@ -98,8 +118,48 @@ run "plan_full_monitoring_and_budget_stack" {
   }
 
   assert {
+    condition     = google_monitoring_slo.agy_availability.goal == 0.99
+    error_message = "AGY availability SLO must default to 99%."
+  }
+
+  assert {
+    condition     = google_monitoring_slo.agy_latency.goal == 0.95
+    error_message = "AGY latency SLO must default to 95%."
+  }
+
+  assert {
+    condition     = google_monitoring_slo.cloud_functions_availability.goal == 0.99
+    error_message = "Cloud Functions v2 availability SLO must default to 99%."
+  }
+
+  assert {
     condition     = google_logging_metric.apphosting_server_errors.name == "little_heroes_apphosting_server_errors"
     error_message = "Log-based metric for repeated App Hosting server errors must be planned."
+  }
+
+  assert {
+    condition     = google_logging_metric.agy_server_errors.name == "little_heroes_agy_server_errors"
+    error_message = "Log-based metric for repeated AGY server errors must be planned."
+  }
+
+  assert {
+    condition     = google_logging_metric.cloud_functions_errors.name == "little_heroes_cloud_functions_errors"
+    error_message = "Log-based metric for repeated Cloud Functions v2 errors must be planned."
+  }
+
+  assert {
+    condition     = google_monitoring_alert_policy.agy_repeated_server_errors.enabled == true
+    error_message = "AGY repeated server errors alert policy must be enabled."
+  }
+
+  assert {
+    condition     = google_monitoring_alert_policy.cloud_functions_repeated_errors.enabled == true
+    error_message = "Cloud Functions v2 repeated errors alert policy must be enabled."
+  }
+
+  assert {
+    condition     = google_monitoring_alert_policy.critical_security_events.display_name == "Little Heroes Critical Security Events & Rejection Spikes" && strcontains(google_monitoring_alert_policy.critical_security_events.conditions[0].condition_matched_log[0].filter, "passkey_clone_detected")
+    error_message = "Managed security alert policy must match scripts/ledger/monitoring/security-alert-policy.json."
   }
 
   assert {

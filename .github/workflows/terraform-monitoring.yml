@@ -1,0 +1,65 @@
+name: Terraform Monitoring Validation
+
+on:
+  pull_request:
+    branches: ["main"]
+    paths:
+      - "infra/monitoring/**"
+      - ".github/workflows/terraform-monitoring.yml"
+  push:
+    branches: ["main"]
+    paths:
+      - "infra/monitoring/**"
+      - ".github/workflows/terraform-monitoring.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  validate:
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      TERRAFORM_VERSION: 1.11.4
+      TERRAFORM_SHA256: 1ce994251c00281d6845f0f268637ba50c0005657eb3cf096b92f753b42ef4dc
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install pinned Terraform
+        run: |
+          set -euo pipefail
+          install_dir="${RUNNER_TEMP}/terraform-bin"
+          mkdir -p "$install_dir"
+          archive="${RUNNER_TEMP}/terraform_${TERRAFORM_VERSION}_linux_amd64.zip"
+          curl -fsSL \
+            "https://releases.hashicorp.com/terraform/${TERRAFORM_VERSION}/terraform_${TERRAFORM_VERSION}_linux_amd64.zip" \
+            -o "$archive"
+          echo "${TERRAFORM_SHA256}  ${archive}" | sha256sum -c -
+          unzip -q -o "$archive" -d "$install_dir"
+          chmod +x "${install_dir}/terraform"
+          echo "$install_dir" >> "$GITHUB_PATH"
+          "${install_dir}/terraform" version
+
+      - name: Terraform format check
+        working-directory: infra/monitoring
+        run: terraform fmt -check -recursive
+
+      - name: Terraform init (offline backend)
+        working-directory: infra/monitoring
+        run: terraform init -backend=false -input=false
+
+      - name: Terraform validate
+        working-directory: infra/monitoring
+        run: terraform validate
+
+      - name: Terraform test
+        working-directory: infra/monitoring
+        run: terraform test

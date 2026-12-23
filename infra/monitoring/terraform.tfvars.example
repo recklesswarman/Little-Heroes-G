@@ -4,6 +4,10 @@ billing_account_id      = "012345-6789AB-CDEF01"
 apphosting_host         = "littleheroes-g1--little-heroes-quest-8842.us-east4.hosted.app"
 apphosting_service_name = "littleheroes-g1"
 cloudflare_worker_host  = "little-heroes-free-image-api.recklesswarman.workers.dev"
+agy_service_host        = "little-heroes-rex-agy-bnocc5pgdq-uc.a.run.app"
+agy_service_name        = "little-heroes-rex-agy"
+agy_region              = "us-central1"
+functions_region        = "us-central1"
 
 # Independent operator email (delivers even when the home Raspberry Pi is offline):
 operator_email = "ops@example.com"

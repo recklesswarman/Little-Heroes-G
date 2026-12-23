@@ -371,3 +371,22 @@ jobs:
         run: |
           gh pr comment "$FIX_BRANCH" --body "The nightly security fix stopped before finishing (CI, merge or deploy failed): $RUN_URL" \
             || echo "No open PR to comment on (it may already be merged); see $RUN_URL"
+
+  notify-failure:
+    needs: [remediate, ci, merge, deploy]
+    if: failure()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Notify failure via ntfy
+        uses: ./.github/actions/notify-ntfy
+        with:
+          ntfy_url: ${{ secrets.NTFY_URL }}
+          ntfy_topic: ${{ secrets.NTFY_OPS_TOPIC }}
+          ntfy_token: ${{ secrets.NTFY_OPS_TOKEN }}
+          title: "Nightly security fix failed"
+          message: "Nightly security fix failed (remediate=${{ needs.remediate.result }}, ci=${{ needs.ci.result }}, merge=${{ needs.merge.result }}, deploy=${{ needs.deploy.result }})."

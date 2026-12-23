@@ -7,13 +7,17 @@ inputs:
     required: false
     default: 'https://meshlink.tail9d175a.ts.net'
   ntfy_topic:
-    description: ntfy topic to publish to (defaults to little-heroes)
+    description: ntfy topic to publish to (defaults to little-heroes-ops; rejects family little-heroes topic unless allow_family_topic is true)
     required: false
-    default: 'little-heroes'
+    default: 'little-heroes-ops'
   ntfy_token:
-    description: Publish token for the ntfy topic (NTFY_TOKEN secret); skips with warning when unset
+    description: Publish token for the ntfy ops topic (NTFY_OPS_TOKEN secret); skips with warning when unset
     required: false
     default: ''
+  allow_family_topic:
+    description: Explicit opt-in required to publish to the family little-heroes topic (default false)
+    required: false
+    default: 'false'
   title:
     description: Optional custom notification title
     required: false
@@ -40,6 +44,7 @@ runs:
         NTFY_URL: ${{ inputs.ntfy_url }}
         NTFY_TOPIC: ${{ inputs.ntfy_topic }}
         NTFY_TOKEN: ${{ inputs.ntfy_token }}
+        ALLOW_FAMILY_TOPIC: ${{ inputs.allow_family_topic }}
         ALERT_TITLE: ${{ inputs.title }}
         ALERT_MESSAGE: ${{ inputs.message }}
         ALERT_PRIORITY: ${{ inputs.priority }}
@@ -47,17 +52,22 @@ runs:
       run: |
         set -euo pipefail
 
-        if [ -z "${NTFY_TOKEN:-}" ]; then
-          echo "::warning::NTFY_TOKEN is not set (e.g. fork or pull request); skipping ntfy alert."
-          exit 0
-        fi
-
         TARGET_URL="${NTFY_URL:-https://meshlink.tail9d175a.ts.net}"
         TARGET_URL="${TARGET_URL%/}"
-        TARGET_TOPIC="${NTFY_TOPIC:-little-heroes}"
+        TARGET_TOPIC="${NTFY_TOPIC:-little-heroes-ops}"
         TARGET_TOPIC="$(printf '%s' "$TARGET_TOPIC" | tr -cd 'A-Za-z0-9_-')"
         if [ -z "$TARGET_TOPIC" ]; then
-          TARGET_TOPIC="little-heroes"
+          TARGET_TOPIC="little-heroes-ops"
+        fi
+
+        if [ "$TARGET_TOPIC" = "little-heroes" ] && [ "${ALLOW_FAMILY_TOPIC:-false}" != "true" ]; then
+          echo "::error::Refusing to publish CI/CD alert to family topic 'little-heroes'. Use NTFY_OPS_TOPIC (default: little-heroes-ops) or set allow_family_topic: 'true' explicitly."
+          exit 1
+        fi
+
+        if [ -z "${NTFY_TOKEN:-}" ]; then
+          echo "::warning::NTFY_OPS_TOKEN (ntfy_token) is not set (e.g. fork or pull request); skipping ntfy alert."
+          exit 0
         fi
 
         RUN_URL="${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY:-unknown}/actions/runs/${GITHUB_RUN_ID:-0}"

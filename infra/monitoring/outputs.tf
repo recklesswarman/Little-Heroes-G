@@ -4,20 +4,26 @@ output "operator_notification_channels" {
 }
 
 output "uptime_check_ids" {
-  description = "Cloud Monitoring uptime check IDs for App Hosting and Cloudflare Worker."
+  description = "Cloud Monitoring uptime check IDs for App Hosting, Cloudflare Worker, and AGY Cloud Run."
   value = {
     apphosting_healthz        = google_monitoring_uptime_check_config.apphosting_healthz.uptime_check_id
     apphosting_streams_health = google_monitoring_uptime_check_config.apphosting_streams_health.uptime_check_id
+    apphosting_readyz         = google_monitoring_uptime_check_config.apphosting_readyz.uptime_check_id
     cloudflare_worker_health  = google_monitoring_uptime_check_config.cloudflare_worker_health.uptime_check_id
+    agy_health                = google_monitoring_uptime_check_config.agy_health.uptime_check_id
+    agy_ready                 = google_monitoring_uptime_check_config.agy_ready.uptime_check_id
   }
 }
 
 output "slo_ids" {
-  description = "Cloud Monitoring SLO resource IDs for App Hosting."
+  description = "Cloud Monitoring SLO resource IDs for App Hosting, AGY Cloud Run, and Cloud Functions v2."
   value = {
-    availability = google_monitoring_slo.apphosting_availability.id
-    latency      = google_monitoring_slo.apphosting_latency.id
-    ai_latency   = google_monitoring_slo.apphosting_ai_latency.id
+    availability                 = google_monitoring_slo.apphosting_availability.id
+    latency                      = google_monitoring_slo.apphosting_latency.id
+    ai_latency                   = google_monitoring_slo.apphosting_ai_latency.id
+    agy_availability             = google_monitoring_slo.agy_availability.id
+    agy_latency                  = google_monitoring_slo.agy_latency.id
+    cloud_functions_availability = google_monitoring_slo.cloud_functions_availability.id
   }
 }
 
