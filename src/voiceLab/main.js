@@ -4,6 +4,9 @@ import { encodeWav, resampleMono, toMono } from './wav.js';
 import { serverApiUrl, getVoiceAuthHeaders, tracedFetch } from '../services/serverApi.js';
 import { getMemberAuthHeaders } from '../services/memberAuthClient.js';
 import { getScrollBehavior } from '../utils/reducedMotion.js';
+import { buildHeroContextPayload } from '../../shared/heroContextPayload.js';
+
+const STATE_STORAGE_KEY = 'little_heroes_adventure_master_v10';
 
 const $ = id => document.getElementById(id);
 const history = [];
@@ -102,17 +105,73 @@ async function transcribe(wavBlob) {
   return json.text || '';
 }
 
+export function readVoiceLabHeroContext(storage = globalThis.localStorage) {
+  const defaultFallback = () => ({
+    petId: 'rex',
+    childName: 'Little Hero',
+    heroContext: buildHeroContextPayload()
+  });
+
+  if (!storage || typeof storage.getItem !== 'function') {
+    return defaultFallback();
+  }
+
+  let parsed;
+  try {
+    const raw = storage.getItem(STATE_STORAGE_KEY);
+    if (!raw || typeof raw !== 'string') {
+      return defaultFallback();
+    }
+    parsed = JSON.parse(raw);
+  } catch {
+    return defaultFallback();
+  }
+
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return defaultFallback();
+  }
+
+  const heroes = Array.isArray(parsed.heroes) ? parsed.heroes : [];
+  const selectedObj = parsed.selectedHero && typeof parsed.selectedHero === 'object' ? parsed.selectedHero : null;
+  const selectedId = selectedObj?.id ?? parsed.selectedHeroId ?? null;
+  const matchedHero = selectedId ? heroes.find((h) => h && typeof h === 'object' && h.id === selectedId) : null;
+  const activeHero = (matchedHero && selectedObj)
+    ? { ...selectedObj, ...matchedHero }
+    : (matchedHero || selectedObj || heroes.find((h) => h && typeof h === 'object') || null);
+
+  const rawPetId = activeHero?.activePetId ?? parsed.activePetId;
+  const petId = (rawPetId !== undefined && rawPetId !== null && String(rawPetId).trim())
+    ? String(rawPetId).trim()
+    : 'rex';
+  const parentSettings = parsed.parentSettings && typeof parsed.parentSettings === 'object'
+    ? parsed.parentSettings
+    : null;
+
+  const heroContext = buildHeroContextPayload({
+    hero: activeHero,
+    parentSettings
+  });
+
+  return {
+    petId,
+    childName: heroContext.childName || 'Little Hero',
+    heroContext
+  };
+}
+
 async function askRex(message) {
   const { headers, householdCode } = await getMemberAuthHeaders({ 'Content-Type': 'application/json' });
+  const { petId, childName, heroContext } = readVoiceLabHeroContext();
   const r = await tracedFetch(serverApiUrl('/api/gemini/chat'), {
     method: 'POST',
     headers,
     body: JSON.stringify({
       message,
       history: history.slice(-8),
-      petId: 'rex',
+      petId,
       speedMode: 'fast',
-      childName: 'Little Hero',
+      childName,
+      heroContext,
       ...(householdCode ? { householdCode } : {})
     })
   });

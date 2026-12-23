@@ -1,5 +1,5 @@
-// Regression tests for image proxy authentication, UID/socket-IP rate limiting,
-// CORS Authorization allowance, client Bearer token attachment, and fallback SVG XML escaping.
+// Regression tests for image proxy household membership auth, household-keyed rate limiting,
+// CORS X-Household-Code/Authorization allowance, client household header attachment, and fallback SVG XML escaping.
 import './setup_mock_env.js';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -16,9 +16,11 @@ import {
 } from '../server/imageGenService.js';
 import { createApiCors } from '../server/corsPolicy.js';
 import { resetSecurityLogThrottleForTest } from '../server/securityLogger.js';
-import { getBearerAuthHeaders } from '../src/services/serverApi.js';
+import { getBearerAuthHeaders, getHouseholdAuthHeaders } from '../src/services/serverApi.js';
+import { RETIRED_SHARED_HOUSEHOLD_CODES } from '../src/utils/householdHeuristics.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const RETIRED_CODE = RETIRED_SHARED_HOUSEHOLD_CODES[0];
 
 let failures = 0;
 async function test(name, fn) {
@@ -29,6 +31,54 @@ async function test(name, fn) {
     failures++;
     console.error(`  ❌ ${name}\n     ${err.stack || err.message}`);
   }
+}
+
+function createMockAdminDb(households = {}) {
+  const makeDocRef = (kind, code, uid = null) => ({
+    kind,
+    code,
+    uid,
+    collection(sub) {
+      if (kind === 'household' && sub === 'members') {
+        return {
+          doc(memberUid) {
+            return makeDocRef('member', code, memberUid);
+          }
+        };
+      }
+      throw new Error(`Unexpected subcollection: ${sub}`);
+    },
+    async get() {
+      const hh = households[code];
+      if (kind === 'household') {
+        return hh
+          ? { exists: true, data: () => ({ revokedUids: hh.revokedUids || [] }) }
+          : { exists: false, data: () => undefined };
+      }
+      if (kind === 'member') {
+        const isMember = Boolean(hh && Array.isArray(hh.members) && hh.members.includes(uid));
+        return isMember
+          ? { exists: true, data: () => ({ role: 'member' }) }
+          : { exists: false, data: () => undefined };
+      }
+      return { exists: false, data: () => undefined };
+    }
+  });
+
+  return {
+    collection(name) {
+      if (name !== 'households') throw new Error(`Unexpected collection: ${name}`);
+      return {
+        doc(code) {
+          return makeDocRef('household', code);
+        }
+      };
+    },
+    async getAll(...args) {
+      const refs = args.filter((a) => a && typeof a.get === 'function');
+      return Promise.all(refs.map((ref) => ref.get()));
+    }
+  };
 }
 
 async function withServer(app, fn) {
@@ -43,7 +93,7 @@ async function withServer(app, fn) {
   }
 }
 
-console.log('🧪 Image proxy auth, rate limiting, CORS, and SVG escaping');
+console.log('🧪 Image proxy household auth, rate limiting, CORS, and SVG escaping');
 
 await test('server.js mounts requireImageAuth before handleStoryIllustrationRequest on both routes', () => {
   const src = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8');
@@ -51,21 +101,36 @@ await test('server.js mounts requireImageAuth before handleStoryIllustrationRequ
   assert.match(src, /app\.post\('\/api\/ai\/image',\s*requireImageAuth,\s*handleStoryIllustrationRequest\)/);
 });
 
-await test('unauthenticated POST to /api/story/illustration and /api/ai/image returns 401 with zero upstream Worker fetches', async () => {
+await test('unauthenticated, invalid-household, non-member anonymous, and revoked-member POSTs return 401/403 with zero upstream fetches', async () => {
   resetSecurityLogThrottleForTest();
   clearImageGenCache();
   let workerCalls = 0;
 
+  const mockDb = createMockAdminDb({
+    FAM12345: {
+      members: ['uid-valid-1', 'uid-revoked-1'],
+      revokedUids: ['uid-revoked-1']
+    }
+  });
+  const getAdminDbImpl = async () => mockDb;
   const verifyIdTokenImpl = async (token) => {
     if (token === 'valid-token-1') return { uid: 'uid-valid-1' };
+    if (token === 'revoked-token-1') return { uid: 'uid-revoked-1' };
+    if (token.startsWith('anon-token-')) {
+      return {
+        uid: `anon-probe-uid-${token}`,
+        firebase: { sign_in_provider: 'anonymous' }
+      };
+    }
     const err = new Error('invalid');
     err.code = 'auth/argument-error';
     throw err;
   };
   const env = { CLOUDFLARE_IMAGE_API_URL: 'https://worker.example' };
-  const requireAuth = createRequireImageAuthMiddleware({ env, verifyIdTokenImpl });
+  const requireAuth = createRequireImageAuthMiddleware({ env, getAdminDbImpl, verifyIdTokenImpl });
   const handler = createStoryIllustrationHandler({
     env,
+    getAdminDbImpl,
     verifyIdTokenImpl,
     fetchImpl: async () => {
       workerCalls++;
@@ -93,7 +158,7 @@ await test('unauthenticated POST to /api/story/illustration and /api/ai/image re
       // Missing Authorization header -> 401
       const resMissing = await fetch(`${baseUrl}${route}`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'X-Household-Code': 'FAM12345' },
         body: JSON.stringify({ sessionId: 'verify-unauth-1', prompt: 'a cozy starlight lantern' })
       });
       assert.equal(resMissing.status, 401, `${route} without token must return 401`);
@@ -101,34 +166,121 @@ await test('unauthenticated POST to /api/story/illustration and /api/ai/image re
       const bodyMissing = await resMissing.json();
       assert.equal(bodyMissing.success, false);
 
-      // Invalid Bearer token -> 401
+      // Invalid Bearer token with household code -> 401
       const resBad = await fetch(`${baseUrl}${route}`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer bad-token' },
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: 'Bearer bad-token',
+          'X-Household-Code': 'FAM12345'
+        },
         body: JSON.stringify({ sessionId: 'verify-unauth-2', prompt: 'a cozy starlight lantern' })
       });
       assert.equal(resBad.status, 401, `${route} with invalid token must return 401`);
+
+      // Missing household code -> 403
+      const resNoHousehold = await fetch(`${baseUrl}${route}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer valid-token-1' },
+        body: JSON.stringify({ sessionId: 'verify-no-hh', prompt: 'a cozy starlight lantern' })
+      });
+      assert.equal(resNoHousehold.status, 403, `${route} without household code must return 403`);
+
+      // Malformed household code -> 403
+      const resBadHousehold = await fetch(`${baseUrl}${route}`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: 'Bearer valid-token-1',
+          'X-Household-Code': '!!'
+        },
+        body: JSON.stringify({ sessionId: 'verify-bad-hh', prompt: 'a cozy starlight lantern' })
+      });
+      assert.equal(resBadHousehold.status, 403, `${route} with malformed household code must return 403`);
+
+      // Retired shared household code -> 403
+      const resRetiredHousehold = await fetch(`${baseUrl}${route}`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: 'Bearer valid-token-1',
+          'X-Household-Code': RETIRED_CODE
+        },
+        body: JSON.stringify({ sessionId: 'verify-retired-hh', prompt: 'a cozy starlight lantern' })
+      });
+      assert.equal(resRetiredHousehold.status, 403, `${route} with retired household code must return 403`);
+
+      // Non-member anonymous token without household code -> 403 (exact proof check)
+      const resAnonNoHh = await fetch(`${baseUrl}${route}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer anon-token-1' },
+        body: JSON.stringify({ sessionId: 'probe-ai-1', prompt: 'probe-image-auth-ai' })
+      });
+      assert.equal(resAnonNoHh.status, 403, `${route} with anonymous non-member token without household code must return 403`);
+
+      // Non-member anonymous token targeting an existing household -> 403
+      const resAnonOutsider = await fetch(`${baseUrl}${route}`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: 'Bearer anon-token-2',
+          'X-Household-Code': 'FAM12345'
+        },
+        body: JSON.stringify({ sessionId: 'probe-ai-2', prompt: 'probe-image-auth-outsider' })
+      });
+      assert.equal(resAnonOutsider.status, 403, `${route} with non-member anonymous token must return 403`);
+
+      // Revoked household member -> 403
+      const resRevoked = await fetch(`${baseUrl}${route}`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: 'Bearer revoked-token-1',
+          'X-Household-Code': 'FAM12345'
+        },
+        body: JSON.stringify({ sessionId: 'verify-revoked', prompt: 'revoked member request' })
+      });
+      assert.equal(resRevoked.status, 403, `${route} with revoked household member must return 403`);
     }
 
-    assert.equal(workerCalls, 0, 'unauthenticated requests must never reach CLOUDFLARE_IMAGE_API_URL');
+    assert.equal(workerCalls, 0, 'unauthorized requests must never reach CLOUDFLARE_IMAGE_API_URL');
 
-    // Valid Bearer token -> 200 and forwards to Worker
+    // Valid household member via X-Household-Code header -> 200 and forwards to Worker
     for (const [idx, route] of ['/api/story/illustration', '/api/ai/image'].entries()) {
       const resOk = await fetch(`${baseUrl}${route}`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer valid-token-1' },
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: 'Bearer valid-token-1',
+          'X-Household-Code': 'FAM12345'
+        },
         body: JSON.stringify({ sessionId: `verify-auth-${idx}`, prompt: `a glowing lantern ${idx}` })
       });
-      assert.equal(resOk.status, 200, `${route} with valid token must return 200`);
+      assert.equal(resOk.status, 200, `${route} with verified household member must return 200`);
       const bodyOk = await resOk.json();
       assert.equal(bodyOk.success, true);
       assert.equal(bodyOk.provider, 'cloudflare-workers-ai');
     }
-    assert.equal(workerCalls, 2);
+
+    // Valid household member via req.body.householdCode fallback -> 200
+    const resBodyHh = await fetch(`${baseUrl}/api/story/illustration`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: 'Bearer valid-token-1'
+      },
+      body: JSON.stringify({
+        householdCode: 'FAM12345',
+        sessionId: 'verify-auth-body-hh',
+        prompt: 'a glowing lantern via body householdCode'
+      })
+    });
+    assert.equal(resBodyHh.status, 200, 'body.householdCode fallback must succeed for verified member');
+    assert.equal(workerCalls, 3);
   });
 });
 
-await test('direct handler invocation without middleware also fails closed with 401 and 503 when Admin Auth is unavailable', async () => {
+await test('direct handler invocation without middleware also fails closed with 401 and 503 when Admin Auth or Admin Firestore is unavailable', async () => {
   const makeRes = () => ({
     statusCode: 200,
     headers: {},
@@ -138,24 +290,41 @@ await test('direct handler invocation without middleware also fails closed with 
     json(b) { this.body = b; return this; }
   });
 
-  const handlerNoAdmin = createStoryIllustrationHandler({
+  const mockDb = createMockAdminDb({ FAM12345: { members: ['uid-1'] } });
+
+  const handlerNoAdminAuth = createStoryIllustrationHandler({
     env: {},
+    getAdminDbImpl: async () => mockDb,
     getAdminAuthImpl: async () => null
   });
 
   // Missing token -> 401
   const res1 = makeRes();
-  await handlerNoAdmin({ headers: {}, socket: { remoteAddress: '127.0.0.1' }, body: { prompt: 'hello' } }, res1);
+  await handlerNoAdminAuth({ headers: {}, socket: { remoteAddress: '127.0.0.1' }, body: { prompt: 'hello' } }, res1);
   assert.equal(res1.statusCode, 401);
 
-  // Token supplied but Admin Auth unavailable -> 503 fail closed
+  // Token + household supplied but Admin Auth unavailable -> 503 fail closed
   const res2 = makeRes();
-  await handlerNoAdmin({
-    headers: { authorization: 'Bearer some-token' },
+  await handlerNoAdminAuth({
+    headers: { authorization: 'Bearer some-token', 'x-household-code': 'FAM12345' },
     socket: { remoteAddress: '127.0.0.1' },
     body: { prompt: 'hello' }
   }, res2);
   assert.equal(res2.statusCode, 503);
+
+  // Token + household supplied but Admin Firestore unavailable -> 503 fail closed
+  const handlerNoAdminDb = createStoryIllustrationHandler({
+    env: {},
+    getAdminDbImpl: async () => null,
+    verifyIdTokenImpl: async () => ({ uid: 'uid-1' })
+  });
+  const res3 = makeRes();
+  await handlerNoAdminDb({
+    headers: { authorization: 'Bearer some-token', 'x-household-code': 'FAM12345' },
+    socket: { remoteAddress: '127.0.0.1' },
+    body: { prompt: 'hello' }
+  }, res3);
+  assert.equal(res3.statusCode, 503);
 });
 
 await test('explicit ALLOW_UNAUTHENTICATED_LOCAL_IMAGE_PROXY=1 works on local loopback only and is ignored on Cloud Run or public IPs', async () => {
@@ -205,7 +374,7 @@ await test('explicit ALLOW_UNAUTHENTICATED_LOCAL_IMAGE_PROXY=1 works on local lo
   }
 });
 
-await test('rate limiting is keyed by verified Firebase UID and cannot be bypassed by rotating X-Forwarded-For', async () => {
+await test('rate limiting is keyed by verified household and cannot be bypassed by rotating X-Forwarded-For or member UIDs', async () => {
   clearImageGenCache();
   const makeRes = () => ({
     statusCode: 200,
@@ -216,43 +385,64 @@ await test('rate limiting is keyed by verified Firebase UID and cannot be bypass
     json(b) { this.body = b; return this; }
   });
 
+  const mockDb = createMockAdminDb({
+    FAMRL001: { members: ['uid-rate-limit-a1', 'uid-rate-limit-a2'] },
+    FAMRL002: { members: ['uid-rate-limit-b'] }
+  });
   const handler = createStoryIllustrationHandler({
     env: { CLOUDFLARE_IMAGE_API_URL: 'https://worker.example' },
-    verifyIdTokenImpl: async (token) => ({ uid: token === 'tok-a' ? 'uid-rate-limit-a' : 'uid-rate-limit-b' }),
+    getAdminDbImpl: async () => mockDb,
+    verifyIdTokenImpl: async (token) => {
+      if (token === 'tok-a1') return { uid: 'uid-rate-limit-a1' };
+      if (token === 'tok-a2') return { uid: 'uid-rate-limit-a2' };
+      return { uid: 'uid-rate-limit-b' };
+    },
     fetchImpl: async () => new Response(JSON.stringify({ dataUri: 'data:image/jpeg;base64,CCCC' }), {
       status: 200,
       headers: { 'Content-Type': 'application/json' }
     })
   });
 
-  // 30 requests for uid-rate-limit-a with a different spoofed X-Forwarded-For on every call
+  // 30 requests for FAMRL001 rotating both X-Forwarded-For and member UIDs
   for (let i = 0; i < 30; i++) {
     const res = makeRes();
     await handler({
-      headers: { authorization: 'Bearer tok-a', 'x-forwarded-for': `198.51.100.${i + 1}` },
+      headers: {
+        authorization: i % 2 === 0 ? 'Bearer tok-a1' : 'Bearer tok-a2',
+        'x-household-code': 'FAMRL001',
+        'x-forwarded-for': `198.51.100.${i + 1}`
+      },
       socket: { remoteAddress: '127.0.0.1' },
       body: { sessionId: `rl-a-${i}`, prompt: `prompt ${i}` }
     }, res);
     assert.equal(res.statusCode, 200, `request ${i + 1} should succeed`);
   }
 
-  // 31st request for uid-rate-limit-a with yet another X-Forwarded-For must be rate limited (429)
+  // 31st request for FAMRL001 with rotated UID and X-Forwarded-For must be rate limited (429)
   const res31 = makeRes();
   await handler({
-    headers: { authorization: 'Bearer tok-a', 'x-forwarded-for': '203.0.113.250' },
+    headers: {
+      authorization: 'Bearer tok-a2',
+      'x-household-code': 'FAMRL001',
+      'x-forwarded-for': '203.0.113.250'
+    },
     socket: { remoteAddress: '127.0.0.1' },
     body: { sessionId: 'rl-a-31', prompt: 'prompt 31' }
   }, res31);
-  assert.equal(res31.statusCode, 429, 'rotating X-Forwarded-For must not bypass per-UID rate limit');
+  assert.equal(res31.statusCode, 429, 'rotating X-Forwarded-For or member UIDs must not bypass household rate limit');
 
-  // Different authenticated user uid-rate-limit-b still succeeds
-  const resOtherUser = makeRes();
+  // Different verified household FAMRL002 still succeeds
+  const resOtherHousehold = makeRes();
   await handler({
-    headers: { authorization: 'Bearer tok-b', 'x-forwarded-for': '203.0.113.250' },
+    headers: {
+      authorization: 'Bearer tok-b',
+      'x-household-code': 'FAMRL002',
+      'x-forwarded-for': '203.0.113.250'
+    },
     socket: { remoteAddress: '127.0.0.1' },
-    body: { sessionId: 'rl-b-1', prompt: 'prompt other user' }
-  }, resOtherUser);
-  assert.equal(resOtherUser.statusCode, 200);
+    body: { sessionId: 'rl-b-1', prompt: 'prompt other household' }
+  }, resOtherHousehold);
+  assert.equal(resOtherHousehold.statusCode, 200);
 });
 
 await test('fallback SVG escapes XML special characters across all interpolated fields and bounds lengths', async () => {
@@ -292,6 +482,8 @@ await test('fallback SVG escapes XML special characters across all interpolated 
 
   // 3) End-to-end Express fallback when Worker fails
   clearImageGenCache();
+  const mockDb = createMockAdminDb({ FAMSVG01: { members: ['uid-svg-fallback'] } });
+  const getAdminDbImpl = async () => mockDb;
   const verifyIdTokenImpl = async () => ({ uid: 'uid-svg-fallback' });
   const env = { CLOUDFLARE_IMAGE_API_URL: 'https://worker.example' };
   const app = express();
@@ -306,9 +498,10 @@ await test('fallback SVG escapes XML special characters across all interpolated 
   app.post(
     '/api/story/illustration',
     limiter,
-    createRequireImageAuthMiddleware({ env, verifyIdTokenImpl }),
+    createRequireImageAuthMiddleware({ env, getAdminDbImpl, verifyIdTokenImpl }),
     createStoryIllustrationHandler({
       env,
+      getAdminDbImpl,
       verifyIdTokenImpl,
       fetchImpl: async () => new Response('upstream down', { status: 502 })
     })
@@ -317,7 +510,11 @@ await test('fallback SVG escapes XML special characters across all interpolated 
   await withServer(app, async (baseUrl) => {
     const res = await fetch(`${baseUrl}/api/story/illustration`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer valid-svg-token' },
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: 'Bearer valid-svg-token',
+        'X-Household-Code': 'FAMSVG01'
+      },
       body: JSON.stringify({
         sessionId: 'svg-escape-e2e',
         heroName: payload,
@@ -337,7 +534,7 @@ await test('fallback SVG escapes XML special characters across all interpolated 
   });
 });
 
-await test('CORS allows Authorization header on /story/illustration and /ai/image for allowlisted origins', () => {
+await test('CORS allows Authorization and X-Household-Code headers on /story/illustration and /ai/image for allowlisted origins', () => {
   const cors = createApiCors({ env: {} });
   const runCors = (reqPath) => {
     const res = {
@@ -354,21 +551,30 @@ await test('CORS allows Authorization header on /story/illustration and /ai/imag
   for (const route of ['/story/illustration', '/ai/image']) {
     const res = runCors(route);
     assert.equal(res.statusCode, 204);
-    assert.ok(
-      String(res.headers['access-control-allow-headers'] || '').includes('Authorization'),
-      `CORS for ${route} must allow Authorization header`
-    );
+    const allowedHeaders = String(res.headers['access-control-allow-headers'] || '');
+    assert.ok(allowedHeaders.includes('Authorization'), `CORS for ${route} must allow Authorization header`);
+    assert.ok(allowedHeaders.includes('X-Household-Code'), `CORS for ${route} must allow X-Household-Code header`);
   }
 });
 
-await test('anonymous Firebase ID tokens (kids devices) are accepted on both image proxy routes without X-Household-Code', async () => {
+await test('joined anonymous child-tablet household members are accepted on both routes while non-member anonymous tokens are rejected with 403', async () => {
   clearImageGenCache();
   let workerCalls = 0;
 
+  const mockDb = createMockAdminDb({
+    FAMKID01: { members: ['anon-kid-uid-1'] }
+  });
+  const getAdminDbImpl = async () => mockDb;
   const verifyIdTokenImpl = async (token) => {
     if (token === 'anon-kid-token-1') {
       return {
         uid: 'anon-kid-uid-1',
+        firebase: { sign_in_provider: 'anonymous' }
+      };
+    }
+    if (token === 'anon-stranger-token-1') {
+      return {
+        uid: 'anon-stranger-uid-1',
         firebase: { sign_in_provider: 'anonymous' }
       };
     }
@@ -377,9 +583,10 @@ await test('anonymous Firebase ID tokens (kids devices) are accepted on both ima
     throw err;
   };
   const env = { CLOUDFLARE_IMAGE_API_URL: 'https://worker.example' };
-  const requireAuth = createRequireImageAuthMiddleware({ env, verifyIdTokenImpl });
+  const requireAuth = createRequireImageAuthMiddleware({ env, getAdminDbImpl, verifyIdTokenImpl });
   const handler = createStoryIllustrationHandler({
     env,
+    getAdminDbImpl,
     verifyIdTokenImpl,
     fetchImpl: async () => {
       workerCalls++;
@@ -399,28 +606,53 @@ await test('anonymous Firebase ID tokens (kids devices) are accepted on both ima
     json(b) { this.body = b; return this; }
   });
 
+  // Non-member anonymous token -> 403
+  for (const route of ['/api/story/illustration', '/api/ai/image']) {
+    const reqStranger = {
+      method: 'POST',
+      originalUrl: route,
+      headers: {
+        authorization: 'Bearer anon-stranger-token-1',
+        'x-household-code': 'FAMKID01'
+      },
+      socket: { remoteAddress: '127.0.0.1' },
+      body: { sessionId: 'anon-stranger-1', prompt: 'unauthorized prompt' }
+    };
+    const resStranger = makeRes();
+    let nextCalled = false;
+    await requireAuth(reqStranger, resStranger, () => { nextCalled = true; });
+    assert.equal(nextCalled, false, `${route} middleware must reject non-member anonymous token`);
+    assert.equal(resStranger.statusCode, 403);
+  }
+  assert.equal(workerCalls, 0);
+
+  // Joined anonymous child-tablet household member -> 200
   for (const [idx, route] of ['/api/story/illustration', '/api/ai/image'].entries()) {
     const req = {
       method: 'POST',
       originalUrl: route,
-      headers: { authorization: 'Bearer anon-kid-token-1' },
+      headers: {
+        authorization: 'Bearer anon-kid-token-1',
+        'x-household-code': 'FAMKID01'
+      },
       socket: { remoteAddress: '127.0.0.1' },
       body: { sessionId: `anon-kid-${idx}`, prompt: `a cozy bedtime lantern ${idx}` }
     };
     const res = makeRes();
     let nextCalled = false;
     await requireAuth(req, res, () => { nextCalled = true; });
-    assert.equal(nextCalled, true, `${route} middleware must accept anonymous Firebase ID token`);
+    assert.equal(nextCalled, true, `${route} middleware must accept joined anonymous household member`);
     assert.equal(req.imageAuth?.uid, 'anon-kid-uid-1');
+    assert.equal(req.imageAuth?.householdCode, 'FAMKID01');
 
     await handler(req, res);
-    assert.equal(res.statusCode, 200, `${route} handler must allow anonymous Firebase ID token without X-Household-Code`);
+    assert.equal(res.statusCode, 200, `${route} handler must allow joined anonymous household member`);
     assert.equal(res.body?.success, true);
   }
   assert.equal(workerCalls, 2);
 });
 
-await test('getBearerAuthHeaders returns Bearer header when signed in, triggers lazy ensureAuthImpl for anonymous devices, and returns {} when offline', async () => {
+await test('getBearerAuthHeaders and getHouseholdAuthHeaders attach expected headers when signed in or offline', async () => {
   const signedIn = await getBearerAuthHeaders({
     authImpl: { currentUser: { getIdToken: async () => 'firebase-id-token-123' } }
   });
@@ -439,25 +671,40 @@ await test('getBearerAuthHeaders returns Bearer header when signed in, triggers 
 
   const signedOut = await getBearerAuthHeaders({ authImpl: { currentUser: null } });
   assert.deepEqual(signedOut, {});
+
+  const householdHeaders = await getHouseholdAuthHeaders({
+    authImpl: { currentUser: { getIdToken: async () => 'firebase-id-token-789' } },
+    householdCode: 'FAM77777'
+  });
+  assert.deepEqual(householdHeaders, {
+    Authorization: 'Bearer firebase-id-token-789',
+    'X-Household-Code': 'FAM77777'
+  });
 });
 
-await test('browser callers bedtimeIllustrationService and firebaseAILogicService attach Authorization Bearer token on proxy fallback', async () => {
+await test('browser callers bedtimeIllustrationService and firebaseAILogicService attach Authorization Bearer token and X-Household-Code on proxy fallback', async () => {
   const { auth } = await import('../src/config/firebase.js');
   const { BedtimeIllustrationService } = await import('../src/services/bedtimeIllustrationService.js');
   const { firebaseAI } = await import('../src/services/firebaseAILogicService.js');
 
   const originalCurrentUserDesc = Object.getOwnPropertyDescriptor(auth, 'currentUser');
   const originalFetch = globalThis.fetch;
+  const originalStoredState = globalThis.localStorage.getItem('little_heroes_adventure_master_v10');
   const seenProxyHeaders = [];
 
   try {
+    globalThis.localStorage.setItem(
+      'little_heroes_adventure_master_v10',
+      JSON.stringify({ household: { syncCode: 'FAM98765' } })
+    );
     Object.defineProperty(auth, 'currentUser', {
       configurable: true,
       get: () => ({ getIdToken: async () => 'client-test-id-token' })
     });
 
     globalThis.fetch = async (url, init) => {
-      if (String(url).includes('/api/story/illustration')) {
+      const parsed = new URL(String(url), 'http://127.0.0.1');
+      if (parsed.pathname === '/api/story/illustration') {
         seenProxyHeaders.push(init?.headers || {});
         return {
           ok: true,
@@ -487,9 +734,15 @@ await test('browser callers bedtimeIllustrationService and firebaseAILogicServic
     assert.equal(seenProxyHeaders.length, 2, 'both bedtime and Parent Studio callers must invoke the proxy');
     for (const headers of seenProxyHeaders) {
       assert.equal(headers.Authorization, 'Bearer client-test-id-token');
+      assert.equal(headers['X-Household-Code'], 'FAM98765');
     }
   } finally {
     globalThis.fetch = originalFetch;
+    if (originalStoredState === null) {
+      globalThis.localStorage.removeItem('little_heroes_adventure_master_v10');
+    } else {
+      globalThis.localStorage.setItem('little_heroes_adventure_master_v10', originalStoredState);
+    }
     if (originalCurrentUserDesc) {
       Object.defineProperty(auth, 'currentUser', originalCurrentUserDesc);
     } else {
@@ -502,5 +755,5 @@ if (failures) {
   console.error(`\n❌ ${failures} check(s) failed`);
   process.exit(1);
 }
-console.log('\n✅ All image proxy auth and SVG escaping checks passed');
+console.log('\n✅ All image proxy household auth and SVG escaping checks passed');
 process.exit(0);
