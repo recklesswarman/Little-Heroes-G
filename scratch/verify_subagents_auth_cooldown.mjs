@@ -734,13 +734,18 @@ try {
 
   await check('generateDailyMicroQuests enforces daily quota with 0 Gemini calls once exhausted', async () => {
     const UID_QUOTA = `uid_quota_${runId}`;
+    const FAM_QUOTA = `FAMQ_${runId}`.slice(0, 20).toUpperCase();
+    await seedHousehold(FAM_QUOTA, {
+      parentUid: UID_QUOTA,
+      memberUids: [UID_QUOTA]
+    });
     const baseDayMs = Date.parse('2026-12-09T01:00:00.000Z');
     const ai = createSpyAi();
     for (let i = 0; i < MICRO_QUEST_DAILY_LIMIT; i += 1) {
       const res = await handleGenerateDailyMicroQuests(
         db,
         { uid: UID_QUOTA },
-        { childName: 'Leo' },
+        { householdCode: FAM_QUOTA, childName: 'Leo' },
         { ai, nowMs: () => baseDayMs + i * (MICRO_QUEST_COOLDOWN_MS + 1000) }
       );
       assert.equal(res.success, true);
@@ -751,7 +756,7 @@ try {
       handleGenerateDailyMicroQuests(
         db,
         { uid: UID_QUOTA },
-        { childName: 'Leo' },
+        { householdCode: FAM_QUOTA, childName: 'Leo' },
         { ai, nowMs: () => baseDayMs + MICRO_QUEST_DAILY_LIMIT * (MICRO_QUEST_COOLDOWN_MS + 1000) }
       ),
       'resource-exhausted',
@@ -761,7 +766,7 @@ try {
   });
 
   if (!usingEmulator) {
-    await check('authorizeHeroAccess parallelizes reads and skips households/{code} on modern subcollection path', async () => {
+    await check('authorizeHeroAccess parallelizes reads and projects only auth/revocation fields on modern subcollection path', async () => {
       const perfDb = createInMemoryFirestore(FieldValue);
       const bloatedHistory = Array.from({ length: 120 }, (_, i) => ({
         id: `h_${i}`,
@@ -785,7 +790,7 @@ try {
         householdCode: 'PERF1234'
       });
 
-      // Case 1: explicit householdCode -> 1 auth round-trip + 1 cooldown tx read = 2 total RTs, 0 household reads
+      // Case 1: explicit householdCode -> 1 parallel auth RT (hero + member + subHero + projected household) + 1 quota tx RT = 2 total RTs
       perfDb._metrics.reset();
       const ai1 = createSpyAi();
       const resExplicit = await handleGenerateDailyMicroQuests(
@@ -798,16 +803,20 @@ try {
       assert.equal(
         perfDb._metrics.getCalls.includes('households/PERF1234'),
         false,
-        'explicit code modern path must not read households/{code}'
+        'explicit code modern path must never call unprojected households/{code}.get()'
       );
-      assert.equal(perfDb._metrics.getAllCalls.length, 0, 'explicit code modern path needs no household fallback');
-      // 1 parallel auth RT (hero + member + subHero) + 1 quota tx RT
+      assert.equal(perfDb._metrics.getAllCalls.length, 1, 'explicit code modern path reads projected household doc once for revocation check');
+      assert.deepEqual(perfDb._metrics.getAllCalls[0], {
+        paths: ['households/PERF1234'],
+        fieldMask: ['revokedUids', 'parentUids', 'parentEmails', 'heroes', 'heroesMap']
+      });
+      // 1 parallel auth RT (hero + member + subHero + projected household) + 1 quota tx RT
       assert.ok(
         perfDb._metrics.getRoundTrips() <= 2,
         `expected <= 2 total RTs (1 auth + 1 quota) for explicitCode, got ${perfDb._metrics.getRoundTrips()}`
       );
 
-      // Case 2: implicit householdCode (via user_households) -> 2 auth RTs + 1 quota tx RT = 3 total RTs, 0 household reads
+      // Case 2: implicit householdCode (via user_households) -> 2 auth RTs + 1 quota tx RT = 3 total RTs
       perfDb._metrics.reset();
       const ai2 = createSpyAi();
       const resImplicit = await handleGenerateDailyMicroQuests(
@@ -820,9 +829,9 @@ try {
       assert.equal(
         perfDb._metrics.getCalls.includes('households/PERF1234'),
         false,
-        'implicit code modern path must not read households/{code}'
+        'implicit code modern path must never call unprojected households/{code}.get()'
       );
-      assert.equal(perfDb._metrics.getAllCalls.length, 0, 'implicit code modern path needs no household fallback');
+      assert.equal(perfDb._metrics.getAllCalls.length, 1, 'implicit code modern path reads projected household doc once for revocation check');
       assert.ok(
         perfDb._metrics.getRoundTrips() <= 3,
         `expected <= 3 total RTs (2 auth + 1 quota) for implicit code, got ${perfDb._metrics.getRoundTrips()}`
@@ -861,7 +870,7 @@ try {
       assert.equal(legacyDb._metrics.getAllCalls.length, 1, 'legacy fallback reads projected household doc once');
       assert.deepEqual(legacyDb._metrics.getAllCalls[0], {
         paths: ['households/LEG1234'],
-        fieldMask: ['parentUids', 'parentEmails', 'heroes', 'heroesMap']
+        fieldMask: ['revokedUids', 'parentUids', 'parentEmails', 'heroes', 'heroesMap']
       });
       assert.ok(
         legacyDb._metrics.getProjectedPayloadBytes() < fullHouseholdBytes / 5,
