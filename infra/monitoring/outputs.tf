@@ -20,10 +20,16 @@ output "slo_ids" {
   value = {
     availability                 = google_monitoring_slo.apphosting_availability.id
     latency                      = google_monitoring_slo.apphosting_latency.id
+    ai_latency                   = google_monitoring_slo.apphosting_ai_latency.id
     agy_availability             = google_monitoring_slo.agy_availability.id
     agy_latency                  = google_monitoring_slo.agy_latency.id
     cloud_functions_availability = google_monitoring_slo.cloud_functions_availability.id
   }
+}
+
+output "request_latency_metric_name" {
+  description = "Cloud Logging distribution metric name backing the tiered App Hosting latency SLOs."
+  value       = google_logging_metric.apphosting_request_latency.name
 }
 
 output "billing_budget_id" {

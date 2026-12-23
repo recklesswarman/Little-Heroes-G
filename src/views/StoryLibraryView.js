@@ -24,6 +24,7 @@ import {
 } from '../../shared/storyweaver/normalize.js';
 import { renderIcon, renderIconButton } from '../utils/icon.js';
 import { defaultReadingLevelForHero } from '../../shared/storyweaver/library.js';
+import { checkBookSafety, filterSafeBooks, normalizeBlockedBookTopics } from '../../shared/storyweaver/safety.js';
 import { resolveHeroPersonalization } from '../../shared/heroPersonalization.js';
 
 const INTEREST_SYNONYMS = {
@@ -124,16 +125,38 @@ function syncLibraryWithActiveHero() {
   return { hero, heroId, prefs, heroTier };
 }
 
+function getHouseholdBlockedTopics() {
+  return normalizeBlockedBookTopics(store.getUnifiedBlockedTopics?.() || []);
+}
+
+function recordLibrarySafetyReasons(reasons, heroId) {
+  if (!Array.isArray(reasons) || reasons.length === 0 || typeof store.logStorySafetyEvent !== 'function') return;
+  const existing = store.getStorySafetyLog?.() || [];
+  const now = Date.now();
+  const hid = String(heroId || '');
+  for (const reason of reasons) {
+    if (!reason) continue;
+    const recentDupe = existing.some(
+      (e) => e.kind === 'library-book-filtered' && e.heroId === hid && e.reason === reason && now - e.t < 86_400_000
+    );
+    if (!recentDupe) {
+      store.logStorySafetyEvent({ kind: 'library-book-filtered', reason, heroId: hid });
+    }
+  }
+}
+
 function allCatalogBooks() {
   const seen = new Set();
-  return [...STORYWEAVER_SEED_BOOKS, ...libraryState.liveBooks]
-    .map(normalizeStoryWeaverBook)
-    .filter(Boolean)
-    .filter(b => {
-      if (seen.has(b.slug)) return false;
-      seen.add(b.slug);
-      return true;
-    });
+  const seedBooks = STORYWEAVER_SEED_BOOKS.map(normalizeStoryWeaverBook).filter(Boolean);
+  const liveBooks = filterSafeBooks(
+    libraryState.liveBooks.map(normalizeStoryWeaverBook).filter(Boolean),
+    { checkBaseline: true }
+  ).books;
+  return [...seedBooks, ...liveBooks].filter(b => {
+    if (seen.has(b.slug)) return false;
+    seen.add(b.slug);
+    return true;
+  });
 }
 
 function buildBookLookup(catalog, prefs) {
@@ -149,8 +172,11 @@ function buildBookLookup(catalog, prefs) {
   return map;
 }
 
-export function visibleBooks(catalog, prefs, interests = [], interestFilterOnly = false) {
-  let list = catalog;
+export function visibleBooks(catalog, prefs, interests = [], interestFilterOnly = false, avoidTopics = []) {
+  const topics = normalizeBlockedBookTopics(avoidTopics);
+  let list = topics.length > 0
+    ? filterSafeBooks(catalog, { avoidTopics: topics, checkBaseline: false }).books
+    : catalog;
   if (prefs.preferredLevel !== 'all') {
     list = list.filter(b => String(b.level) === String(prefs.preferredLevel));
   }
@@ -191,18 +217,30 @@ function formatOpenedLabel(openedAt) {
   return 'Opened recently';
 }
 
-function renderHeroShelf(heroName, prefs, bookBySlug) {
+function buildHeroShelfItems(prefs, bookBySlug, avoidTopics = []) {
   const savedSlugs = prefs.savedSlugs || [];
   const recentlyOpened = prefs.recentlyOpened || [];
-  if (!savedSlugs.length && !recentlyOpened.length) return '';
+  if (!savedSlugs.length && !recentlyOpened.length) {
+    return { items: [], hiddenCount: 0, reasons: [] };
+  }
 
+  const topics = normalizeBlockedBookTopics(avoidTopics);
   const items = [];
   const seen = new Set();
+  const reasonSet = new Set();
+  let hiddenCount = 0;
 
   for (const slug of savedSlugs) {
     if (seen.has(slug)) continue;
     seen.add(slug);
     const meta = bookBySlug.get(slug);
+    const candidate = meta ? { ...meta, slug } : { slug };
+    const verdict = checkBookSafety(candidate, { avoidTopics: topics, checkBaseline: false });
+    if (!verdict.ok) {
+      hiddenCount += 1;
+      if (verdict.reason) reasonSet.add(verdict.reason);
+      continue;
+    }
     items.push({
       slug,
       title: meta?.title || fallbackTitleFromSlug(slug),
@@ -216,6 +254,13 @@ function renderHeroShelf(heroName, prefs, bookBySlug) {
     if (seen.has(recent.slug)) continue;
     seen.add(recent.slug);
     const meta = bookBySlug.get(recent.slug) || recent;
+    const candidate = { ...recent, ...meta, slug: recent.slug };
+    const verdict = checkBookSafety(candidate, { avoidTopics: topics, checkBaseline: false });
+    if (!verdict.ok) {
+      hiddenCount += 1;
+      if (verdict.reason) reasonSet.add(verdict.reason);
+      continue;
+    }
     items.push({
       slug: recent.slug,
       title: meta.title || recent.title,
@@ -225,6 +270,10 @@ function renderHeroShelf(heroName, prefs, bookBySlug) {
     });
   }
 
+  return { items, hiddenCount, reasons: [...reasonSet] };
+}
+
+function renderHeroShelf(heroName, items) {
   if (!items.length) return '';
 
   const cardsHtml = items.map(item => {
@@ -314,14 +363,22 @@ function renderBookCard(book, isSaved, isInterestMatch = false) {
 }
 
 export function renderStoryLibraryView() {
-  const { hero, prefs, heroTier } = syncLibraryWithActiveHero();
+  const { hero, heroId, prefs, heroTier } = syncLibraryWithActiveHero();
   const heroName = hero?.name || 'Little Hero';
   const personalization = resolveHeroPersonalization(hero, store.getState()?.parentSettings);
   const heroInterests = personalization.interests;
+  const avoidTopics = getHouseholdBlockedTopics();
   const catalog = allCatalogBooks();
+  const catalogSafety = filterSafeBooks(catalog, { avoidTopics, checkBaseline: false });
   const bookBySlug = buildBookLookup(catalog, prefs);
-  const books = visibleBooks(catalog, prefs, heroInterests, libraryState.interestFilterOnly);
+  const books = visibleBooks(catalog, prefs, heroInterests, libraryState.interestFilterOnly, avoidTopics);
   const savedSet = new Set(prefs.savedSlugs || []);
+  const shelf = buildHeroShelfItems(prefs, bookBySlug, avoidTopics);
+
+  if (catalogSafety.hiddenCount > 0 || shelf.hiddenCount > 0) {
+    const reasons = [...new Set([...catalogSafety.reasons, ...shelf.reasons])];
+    recordLibrarySafetyReasons(reasons, heroId);
+  }
 
   const levelChip = (value, label) => {
     const active = String(prefs.preferredLevel) === String(value);
@@ -356,7 +413,12 @@ export function renderStoryLibraryView() {
 
   const canLoadMore = !libraryState.totalPages || libraryState.nextPage <= libraryState.totalPages;
   const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
-  const shelfHtml = renderHeroShelf(heroName, prefs, bookBySlug);
+  const shelfHtml = renderHeroShelf(heroName, shelf.items);
+  const emptyMessage = catalogSafety.hiddenCount > 0
+    ? (canLoadMore
+        ? 'Some books are tucked away for your family. Tap "More books" or try another reading level to find more stories!'
+        : 'Some books are tucked away for your family. Try another reading level or ask a grown-up to help pick a new shelf!')
+    : 'No books match these filters yet. Tap "More books" or try another level.';
 
   return `
     <div class="min-h-screen bg-[#050f18] px-3 pt-3 sm:px-6 sm:pt-5 flex flex-col gap-4 pb-safe-28">
@@ -382,7 +444,11 @@ export function renderStoryLibraryView() {
       <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-4">
         ${books.length
           ? books.map(book => renderBookCard(book, savedSet.has(book.slug), heroInterests.length > 0 && matchesHeroInterests(book, heroInterests))).join('')
-          : `<p class="col-span-full text-sm text-slate-400">No books match these filters yet. Tap "More books" or try another level.</p>`}
+          : `<div id="story-library-empty-state" role="status" class="col-span-full bg-[#09141e] border border-surface-container-highest rounded-3xl p-6 text-center flex flex-col items-center gap-2">
+              <span class="text-3xl" aria-hidden="true">📚</span>
+              <p class="font-headline font-black text-base text-white">No books on this shelf right now</p>
+              <p class="text-xs text-slate-300 max-w-md">${escapeHtml(emptyMessage)}</p>
+            </div>`}
       </div>
 
       <div class="flex flex-col items-center gap-2">
@@ -404,20 +470,32 @@ export function renderStoryLibraryView() {
 }
 
 export async function loadMoreStoryWeaverBooks(fetchImpl = globalThis.fetch) {
-  const { prefs } = syncLibraryWithActiveHero();
+  const { heroId, prefs } = syncLibraryWithActiveHero();
   if (libraryState.loading) return;
   libraryState.loading = true;
   libraryState.error = '';
   store.notify();
   try {
+    const avoidTopics = getHouseholdBlockedTopics();
     const level = prefs.preferredLevel === 'all' ? '' : `&level=${encodeURIComponent(prefs.preferredLevel)}`;
     const audioOnly = prefs.readAlongOnly ? '&audioOnly=1' : '';
-    const resp = await tracedFetch(apiUrl(`/api/storyweaver/books?page=${libraryState.nextPage}${level}${audioOnly}`), {}, fetchImpl);
+    const topicsParam = avoidTopics.length > 0 ? `&avoidTopics=${encodeURIComponent(avoidTopics.join(','))}` : '';
+    const resp = await tracedFetch(apiUrl(`/api/storyweaver/books?page=${libraryState.nextPage}${level}${audioOnly}${topicsParam}`), {}, fetchImpl);
     const json = await resp.json().catch(() => ({}));
     if (!resp.ok || !json.ok) throw new Error(json.error || 'StoryWeaver is unreachable right now.');
-    libraryState.liveBooks.push(...(json.books || []));
+    const liveSafety = filterSafeBooks(Array.isArray(json.books) ? json.books : [], {
+      avoidTopics,
+      checkBaseline: true
+    });
+    libraryState.liveBooks.push(...liveSafety.books);
+    const serverReasons = Array.isArray(json.safetyReasons) ? json.safetyReasons : [];
+    const combinedReasons = [...new Set([...serverReasons, ...liveSafety.reasons])];
+    if (combinedReasons.length > 0) {
+      recordLibrarySafetyReasons(combinedReasons, heroId);
+    }
     libraryState.totalPages = json.totalPages || libraryState.totalPages;
-    libraryState.nextPage += 1;
+    const returnedPage = Number(json.page);
+    libraryState.nextPage = Math.max(libraryState.nextPage + 1, Number.isFinite(returnedPage) && returnedPage > 0 ? returnedPage + 1 : libraryState.nextPage + 1);
   } catch {
     libraryState.error = "Couldn't reach StoryWeaver just now. The books on the shelf still work.";
   } finally {

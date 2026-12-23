@@ -93,15 +93,27 @@ variable "availability_slo_goal" {
 }
 
 variable "latency_slo_goal" {
-  description = "Rolling 28-day latency SLO target for App Hosting requests below latency_threshold_ms (0-1)."
+  description = "Rolling 28-day latency SLO target for fast interactive App Hosting routes (route_tier=\"fast\") below latency_threshold_ms (0-1)."
   type        = number
   default     = 0.95
 }
 
 variable "latency_threshold_ms" {
-  description = "Upper latency bound in milliseconds for the App Hosting latency SLO."
+  description = "Upper latency bound in milliseconds for the App Hosting fast interactive API latency SLO (route_tier=\"fast\")."
   type        = number
   default     = 1500
+}
+
+variable "ai_latency_slo_goal" {
+  description = "Rolling 28-day latency SLO target for synchronous AI and voice App Hosting routes (route_tier=\"ai_voice\") below ai_latency_threshold_ms (0-1)."
+  type        = number
+  default     = 0.95
+}
+
+variable "ai_latency_threshold_ms" {
+  description = "Upper latency bound in milliseconds for the App Hosting AI & voice route latency SLO (route_tier=\"ai_voice\")."
+  type        = number
+  default     = 15000
 }
 
 variable "server_error_threshold" {
