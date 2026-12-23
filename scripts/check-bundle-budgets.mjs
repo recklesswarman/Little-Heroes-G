@@ -17,8 +17,123 @@ const REQUIRED_BUDGET_KEYS = [
   'entryJsMaxGzipBytes',
   'maxChunkBytes',
   'maxPrecacheFileBytes',
-  'precacheTotalMaxBytes'
+  'precacheTotalMaxBytes',
+  'criticalPathMaxGzipBytes',
+  'authModalClosureMaxGzipBytes'
 ];
+
+const STATIC_IMPORT_RE = /\b(?:import|export)\s*(?:(?:\*[^;"'\n]*?|\{[^;"'\n]*?\}|[A-Za-z_$][\w$]*(?:\s*,\s*(?:\*[^;"'\n]*?|\{[^;"'\n]*?\}))?)\s*from\s*)?["']\.\/([^"']+\.js)["']/g;
+
+function normalizeDistAssetPath(rawUrl) {
+  if (typeof rawUrl !== 'string') return '';
+  const stripped = rawUrl.split('?')[0].split('#')[0].trim();
+  if (!stripped) return '';
+  const assetsIdx = stripped.indexOf('assets/');
+  if (assetsIdx >= 0) return stripped.slice(assetsIdx);
+  return stripped.replace(/^\.?\//, '').replace(/^\/+/, '');
+}
+
+export function parseCriticalPathAssets(indexHtml) {
+  if (typeof indexHtml !== 'string' || !indexHtml.length) {
+    throw new Error('dist/index.html is empty');
+  }
+  const html = indexHtml.replace(/<noscript\b[^>]*>[\s\S]*?<\/noscript>/gi, '');
+
+  let entryScript = '';
+  for (const m of html.matchAll(/<script\b[^>]*>/gi)) {
+    const tag = m[0];
+    if (!/\btype=["']module["']/i.test(tag)) continue;
+    const srcMatch = tag.match(/\bsrc=["']([^"']+)["']/i);
+    if (!srcMatch) continue;
+    const rel = normalizeDistAssetPath(srcMatch[1]);
+    if (rel) {
+      entryScript = rel;
+      break;
+    }
+  }
+  if (!entryScript) {
+    throw new Error('Could not locate entry <script type="module" src="..."> tag in dist/index.html');
+  }
+
+  const seen = new Set([entryScript]);
+  const modulepreloadScripts = [];
+  const stylesheets = [];
+  const allAssets = [entryScript];
+
+  for (const m of html.matchAll(/<link\b[^>]*>/gi)) {
+    const tag = m[0];
+    const relMatch = tag.match(/\brel=["']([^"']+)["']/i);
+    const hrefMatch = tag.match(/\bhref=["']([^"']+)["']/i);
+    if (!relMatch || !hrefMatch) continue;
+    const relAttr = relMatch[1].toLowerCase().trim();
+    const assetPath = normalizeDistAssetPath(hrefMatch[1]);
+    if (!assetPath || !assetPath.startsWith('assets/')) continue;
+
+    if (relAttr === 'modulepreload') {
+      if (!seen.has(assetPath)) {
+        seen.add(assetPath);
+        modulepreloadScripts.push(assetPath);
+        allAssets.push(assetPath);
+      }
+    } else if (relAttr === 'stylesheet') {
+      if (!seen.has(assetPath)) {
+        seen.add(assetPath);
+        stylesheets.push(assetPath);
+        allAssets.push(assetPath);
+      }
+    }
+  }
+
+  return {
+    entryScript,
+    modulepreloadScripts,
+    stylesheets,
+    allAssets
+  };
+}
+
+export function collectStaticImportClosure(assetsDir, entryFileName, excludeBasenames = new Set()) {
+  const visited = new Set();
+  const queue = [entryFileName];
+  const chunks = [];
+  let totalGzipBytes = 0;
+
+  while (queue.length > 0) {
+    const current = queue.shift();
+    if (!current || visited.has(current)) continue;
+    visited.add(current);
+
+    const fullPath = path.join(assetsDir, current);
+    if (!existsSync(fullPath)) {
+      throw new Error(`Static import "${current}" referenced from ${entryFileName} closure not found in ${assetsDir}`);
+    }
+    const buf = readFileSync(fullPath);
+    const code = buf.toString('utf8');
+
+    if (!excludeBasenames.has(current)) {
+      const gzipBytes = gzipSync(buf).length;
+      totalGzipBytes += gzipBytes;
+      chunks.push({
+        name: current,
+        rawBytes: buf.length,
+        gzipBytes
+      });
+    }
+
+    for (const match of code.matchAll(STATIC_IMPORT_RE)) {
+      const dep = match[1];
+      if (dep && !visited.has(dep)) {
+        queue.push(dep);
+      }
+    }
+  }
+
+  return {
+    entryFileName,
+    chunks,
+    totalGzipBytes
+  };
+}
 
 export function formatBytes(bytes) {
   if (!Number.isFinite(bytes)) return 'n/a';
@@ -135,13 +250,62 @@ export function inspectDist(distDir = path.join(DEFAULT_ROOT, 'dist')) {
     throw new Error(`Precache manifest references missing file(s) in dist/: ${missingPrecacheFiles.join(', ')}`);
   }
 
+  const indexHtmlPath = path.join(distDir, 'index.html');
+  if (!existsSync(indexHtmlPath)) {
+    throw new Error(`Entry HTML not found: ${indexHtmlPath}`);
+  }
+  const indexHtml = readFileSync(indexHtmlPath, 'utf8');
+  const criticalPath = parseCriticalPathAssets(indexHtml);
+
+  const missingCriticalAssets = [];
+  const criticalPathAssets = [];
+  let criticalPathGzipBytes = 0;
+
+  for (const relPath of criticalPath.allAssets) {
+    const filePath = path.join(distDir, relPath);
+    if (!existsSync(filePath)) {
+      missingCriticalAssets.push(relPath);
+      continue;
+    }
+    const buf = readFileSync(filePath);
+    const gzipBytes = gzipSync(buf).length;
+    criticalPathGzipBytes += gzipBytes;
+    criticalPathAssets.push({
+      name: path.basename(relPath),
+      relPath,
+      rawBytes: buf.length,
+      gzipBytes
+    });
+  }
+
+  if (missingCriticalAssets.length > 0) {
+    throw new Error(`dist/index.html references missing critical-path asset(s): ${missingCriticalAssets.join(', ')}`);
+  }
+
+  const authModalChunks = jsFiles.filter((f) => /^LandingAuthModal-[^/]+\.js$/.test(f.name));
+  if (authModalChunks.length === 0) {
+    throw new Error(`No LandingAuthModal chunk matching "LandingAuthModal-*.js" found in ${assetsDir}`);
+  }
+  const criticalPathBasenames = new Set(criticalPathAssets.map((a) => a.name));
+  const authModalClosure = collectStaticImportClosure(
+    assetsDir,
+    authModalChunks[0].name,
+    criticalPathBasenames
+  );
+
   return {
     entryChunk,
     largestChunk,
     topChunks: jsFiles.slice(0, 5),
     precacheEntryCount: precacheUrls.length,
     precacheTotalBytes,
-    largestPrecacheFile
+    largestPrecacheFile,
+    criticalPath,
+    criticalPathAssets,
+    criticalPathGzipBytes,
+    authModalEntryName: authModalClosure.entryFileName,
+    authModalClosureChunks: authModalClosure.chunks,
+    authModalClosureGzipBytes: authModalClosure.totalGzipBytes
   };
 }
 
@@ -176,6 +340,18 @@ export function evaluateBudgets(metrics, budgets) {
       label: `Workbox precache total (${metrics.precacheEntryCount} entries)`,
       actualBytes: metrics.precacheTotalBytes,
       budgetBytes: budgets.precacheTotalMaxBytes
+    },
+    {
+      id: 'critical_path_gzip',
+      label: `Critical path gzip (${metrics.criticalPathAssets.length} assets)`,
+      actualBytes: metrics.criticalPathGzipBytes,
+      budgetBytes: budgets.criticalPathMaxGzipBytes
+    },
+    {
+      id: 'auth_modal_closure_gzip',
+      label: `Auth modal closure gzip (${metrics.authModalClosureChunks.length} chunks)`,
+      actualBytes: metrics.authModalClosureGzipBytes,
+      budgetBytes: budgets.authModalClosureMaxGzipBytes
     }
   ].map((c) => {
     const deltaBytes = c.budgetBytes - c.actualBytes;
