@@ -157,7 +157,7 @@ check('Toy instant_gift delivers via crate and restricts view/play to targeted c
 
   // Not accessible before unboxing
   assert.ok(!store.getParentCustomToys().some((t) => t.id === giftToy.id), 'Child A cannot view toy before unboxing');
-  assert.equal(store.playWithPenToy(giftToy.id), null, 'Child A cannot play before unboxing');
+  assert.equal(store.isCustomToyAccessibleToHero(giftToy, store.getSelectedHero()), false, 'Child A cannot access toy before unboxing');
   assert.ok(!store.getShopCatalog({ hero: store.getSelectedHero(), visibleOnly: true }).some((i) => i.id === giftToy.id), 'instant_gift toy not shown in Hero Shop');
 
   const toyCrate = store.getGiftCratesForHero(childA.id).find((c) => c.item?.id === giftToy.id);
@@ -166,11 +166,11 @@ check('Toy instant_gift delivers via crate and restricts view/play to targeted c
 
   store.openGiftCrate(toyCrate.id, childA.id);
   assert.ok(store.getParentCustomToys().some((t) => t.id === giftToy.id), 'Child A sees toy after unboxing');
-  assert.equal(store.playWithPenToy(giftToy.id)?.success, true, 'Child A can play with unboxed toy');
+  assert.equal(store.isCustomToyAccessibleToHero(giftToy, store.getSelectedHero()), true, 'Child A can access unboxed toy');
 
   selectHero(childB.id);
   assert.ok(!store.getParentCustomToys().some((t) => t.id === giftToy.id), 'Child B cannot view Child A toy');
-  assert.equal(store.playWithPenToy(giftToy.id), null, 'Child B cannot play with Child A toy');
+  assert.equal(store.isCustomToyAccessibleToHero(giftToy, store.getSelectedHero()), false, 'Child B cannot access Child A toy');
 });
 
 check('Toy hero_shop appears in Hero Shop only for targeted child and unlocks only for buyer', () => {
@@ -199,12 +199,12 @@ check('Toy hero_shop appears in Hero Shop only for targeted child and unlocks on
   const res = store.buyDigitalGear(shopToy.id);
   assert.equal(res.success, true, 'Child A buys hero_shop toy');
   assert.ok(store.getParentCustomToys().some((t) => t.id === shopToy.id), 'Child A unlocks toy after purchase');
-  assert.equal(store.playWithPenToy(shopToy.id)?.success, true, 'Child A can play with purchased toy');
+  assert.equal(store.isCustomToyAccessibleToHero(shopToy, store.getSelectedHero()), true, 'Child A can access purchased toy');
 
   // Child B still cannot access it
   selectHero(childB.id);
   assert.ok(!store.getParentCustomToys().some((t) => t.id === shopToy.id), 'Child B still cannot see purchased toy');
-  assert.equal(store.playWithPenToy(shopToy.id), null, 'Child B still cannot play with purchased toy');
+  assert.equal(store.isCustomToyAccessibleToHero(shopToy, store.getSelectedHero()), false, 'Child B still cannot access purchased toy');
 });
 
 check('Toy habit_bounty stays hidden until target child completes streak and unlocks via bounty crate', () => {
@@ -235,11 +235,11 @@ check('Toy habit_bounty stays hidden until target child completes streak and unl
   store.checkAndAwardHabitBounties('brush_teeth', store.getSelectedHero());
   assert.ok(store.getGiftCratesForHero(childA.id).some((c) => c.item?.id === bountyToy.id), 'Child A gets bounty crate');
   assert.ok(store.getParentCustomToys().some((t) => t.id === bountyToy.id), 'Child A unlocks bounty toy');
-  assert.equal(store.playWithPenToy(bountyToy.id)?.success, true, 'Child A can play with bounty toy');
+  assert.equal(store.isCustomToyAccessibleToHero(bountyToy, store.getSelectedHero()), true, 'Child A can access bounty toy');
 
   selectHero(childB.id);
   assert.ok(!store.getParentCustomToys().some((t) => t.id === bountyToy.id), 'Child B still cannot see Child A bounty toy');
-  assert.equal(store.playWithPenToy(bountyToy.id), null, 'Child B still cannot play with Child A bounty toy');
+  assert.equal(store.isCustomToyAccessibleToHero(bountyToy, store.getSelectedHero()), false, 'Child B still cannot access Child A bounty toy');
 });
 
 // ---------------------------------------------------------------------------
@@ -348,8 +348,9 @@ check('Legacy custom snacks, toys, bosses, chests, and landmarks without targetC
   for (const h of [childA, childB]) {
     selectHero(h.id);
     assert.ok(store.getAllFeedableTreats().some((t) => t.id === 'legacy_food_1'), `Legacy food visible to ${h.name}`);
+    const legacyToy = s.parentCustomToys.find((t) => t.id === 'legacy_toy_1');
     assert.ok(store.getParentCustomToys().some((t) => t.id === 'legacy_toy_1'), `Legacy toy visible to ${h.name}`);
-    assert.equal(store.playWithPenToy('legacy_toy_1')?.success, true, `Legacy toy playable by ${h.name}`);
+    assert.equal(store.isCustomToyAccessibleToHero(legacyToy, store.getSelectedHero()), true, `Legacy toy accessible by ${h.name}`);
     assert.ok(store.getParentCustomBosses().some((b) => b.id === 'legacy_boss_1'), `Legacy boss visible to ${h.name}`);
     assert.ok(store.getVisibleParentWorldChests().some((c) => c.id === 'legacy_chest_1'), `Legacy chest visible to ${h.name}`);
     assert.ok(store.getVisibleCustomLandmarks().some((l) => l.id === 'legacy_landmark_1'), `Legacy landmark visible to ${h.name}`);
