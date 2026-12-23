@@ -1,7 +1,7 @@
 import { store, KID_AVATARS } from '../state/store.js';
 import { PARENT_INVITES_ENABLED } from '../config/parentInvites.js';
 import { PETS_DATABASE, STARTER_COMPANION_IDS, getVisibleStarterPets } from '../data/petsData.js';
-import { renderToggleGroup } from '../utils/ariaControls.js';
+import { renderToggleGroup, announceStatus } from '../utils/ariaControls.js';
 import { firebaseAuth } from '../services/firebaseAuthService.js';
 import { Sound } from '../audio/sfx.js';
 import { speakRex } from '../services/voiceService.js';
@@ -83,8 +83,10 @@ let createWizardStep = 1; // 1: Family & Hero, 2: Tier & Personalization, 3: Com
 let createSelectedPetId = String(PETS_DATABASE[0]?.id || '1');
 let createShowAllPets = false;
 let createPersonalizationDraft = createDefaultPersonalizationDraft();
-let handoffCopiedFeedback = false;
+let handoffCopiedFeedback = '';
 let handoffShareFeedback = '';
+let handoffCopiedTimer = null;
+let handoffShareTimer = null;
 let handoffShowManualInstall = false;
 let handoffInstallMessage = '';
 let handoffShowQuickAdd = false;
@@ -1185,6 +1187,7 @@ function renderHouseholdHandoffScreen() {
   const installState = getInstallPromptState();
   const canAddMoreChildren = heroes.length < MAX_SETUP_CHILDREN;
   const showIosSteps = installState.isIosSafari || handoffShowManualInstall;
+  const isManualInstallToggle = !installState.canPrompt || showIosSteps;
 
   return `
     <!-- Subtle top emerald radial ambient glow -->
@@ -1231,6 +1234,7 @@ function renderHouseholdHandoffScreen() {
         <button
           id="handoff-add-child-chip-btn"
           type="button"
+          aria-expanded="${handoffShowQuickAdd ? 'true' : 'false'}"${handoffShowQuickAdd ? ' aria-controls="handoff-quick-add-form"' : ''}
           class="flex items-center gap-1 bg-[#131d2e]/60 hover:bg-[#1b283e] border border-dashed border-slate-600 rounded-full py-1.5 px-3 text-xs font-headline font-semibold text-slate-300 transition-colors cursor-pointer"
         >
           <span>+ Add</span>
@@ -1281,11 +1285,11 @@ function renderHouseholdHandoffScreen() {
           type="button"
           class="flex items-center justify-center gap-2 bg-[#1b283e] hover:bg-slate-700 active:scale-[0.98] text-white text-xs font-headline font-bold py-2.5 px-4 rounded-full border border-slate-600/80 transition-all cursor-pointer"
         >
-          ${handoffCopiedFeedback
+          ${handoffCopiedFeedback === 'Copied!'
             ? renderIcon('check', { className: 'text-base text-emerald-400' })
             : `<svg class="w-4 h-4 text-emerald-400 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" stroke-linecap="round" stroke-linejoin="round"></path></svg>`
           }
-          <span id="handoff-copy-label">${handoffCopiedFeedback ? 'Copied!' : 'Copy Code'}</span>
+          <span id="handoff-copy-label">${escapeHtml(handoffCopiedFeedback || 'Copy Code')}</span>
         </button>
 
         <button
@@ -1319,7 +1323,9 @@ function renderHouseholdHandoffScreen() {
 
           <button
             id="handoff-install-app-btn"
-            type="button"
+            type="button"${isManualInstallToggle ? `
+            aria-expanded="${showIosSteps ? 'true' : 'false'}"` : ''}${showIosSteps ? `
+            aria-controls="handoff-ios-install-steps"` : ''}
             class="shrink-0 bg-amber-400 hover:bg-amber-300 active:scale-[0.97] text-slate-950 font-headline text-xs font-black py-2 px-3.5 rounded-xl transition-all cursor-pointer"
           >
             Install App
@@ -1979,8 +1985,16 @@ export function attachLandingAuthModalListeners() {
       if (launchFamilyBtn.dataset) launchFamilyBtn.dataset.submitting = '1';
       launchFamilyBtn.disabled = true;
       try {
-        handoffCopiedFeedback = false;
+        handoffCopiedFeedback = '';
         handoffShareFeedback = '';
+        if (handoffCopiedTimer) {
+          clearTimeout(handoffCopiedTimer);
+          handoffCopiedTimer = null;
+        }
+        if (handoffShareTimer) {
+          clearTimeout(handoffShareTimer);
+          handoffShareTimer = null;
+        }
         handoffShowManualInstall = false;
         handoffInstallMessage = '';
         handoffShowQuickAdd = false;
@@ -2125,12 +2139,20 @@ export function attachLandingAuthModalListeners() {
       const code = (store.getState().household?.syncCode || '').trim().toUpperCase();
       if (!code) return;
       Sound.click();
-      await copyTextToClipboard(code);
-      handoffCopiedFeedback = true;
+      const copied = await copyTextToClipboard(code);
+      if (copied) {
+        handoffCopiedFeedback = 'Copied!';
+        announceStatus('Family sync code copied.', { politeness: 'polite' });
+      } else {
+        handoffCopiedFeedback = 'Copy Failed';
+        announceStatus('Could not copy sync code. Select the code to copy it manually.', { politeness: 'assertive' });
+      }
       store.notify();
-      setTimeout(() => {
+      if (handoffCopiedTimer) clearTimeout(handoffCopiedTimer);
+      handoffCopiedTimer = setTimeout(() => {
+        handoffCopiedTimer = null;
         if (handoffCopiedFeedback) {
-          handoffCopiedFeedback = false;
+          handoffCopiedFeedback = '';
           if (store.getState().pendingHouseholdHandoff === true || store.getState().householdSetupStep === 'handoff') {
             store.notify();
           }
@@ -2159,8 +2181,11 @@ export function attachLandingAuthModalListeners() {
             url: shareUrl
           });
           handoffShareFeedback = 'Shared!';
+          announceStatus('Family sync invite shared.', { politeness: 'polite' });
           store.notify();
-          setTimeout(() => {
+          if (handoffShareTimer) clearTimeout(handoffShareTimer);
+          handoffShareTimer = setTimeout(() => {
+            handoffShareTimer = null;
             handoffShareFeedback = '';
             if (store.getState().pendingHouseholdHandoff === true || store.getState().householdSetupStep === 'handoff') store.notify();
           }, 2000);
@@ -2170,10 +2195,18 @@ export function attachLandingAuthModalListeners() {
         }
       }
 
-      await copyTextToClipboard(`${shareText}${shareUrl ? ` ${shareUrl}` : ''}`);
-      handoffShareFeedback = 'Invite Copied!';
+      const copied = await copyTextToClipboard(`${shareText}${shareUrl ? ` ${shareUrl}` : ''}`);
+      if (copied) {
+        handoffShareFeedback = 'Invite Copied!';
+        announceStatus('Family sync invite copied.', { politeness: 'polite' });
+      } else {
+        handoffShareFeedback = 'Copy Failed';
+        announceStatus('Could not copy family sync invite. Select the code to copy it manually.', { politeness: 'assertive' });
+      }
       store.notify();
-      setTimeout(() => {
+      if (handoffShareTimer) clearTimeout(handoffShareTimer);
+      handoffShareTimer = setTimeout(() => {
+        handoffShareTimer = null;
         handoffShareFeedback = '';
         if (store.getState().pendingHouseholdHandoff === true || store.getState().householdSetupStep === 'handoff') store.notify();
       }, 2000);
@@ -2189,13 +2222,18 @@ export function attachLandingAuthModalListeners() {
         const res = await promptPwaInstall();
         if (res.outcome === 'accepted') {
           handoffInstallMessage = 'App installed! Look for Little Hero Adventures on your Home Screen.';
+          announceStatus(handoffInstallMessage, { politeness: 'polite' });
         } else {
           handoffShowManualInstall = true;
+          announceStatus('Manual Add to Home Screen steps shown.', { politeness: 'polite' });
         }
         store.notify();
         return;
       }
       handoffShowManualInstall = !handoffShowManualInstall;
+      if (handoffShowManualInstall) {
+        announceStatus('Manual Add to Home Screen steps shown.', { politeness: 'polite' });
+      }
       store.notify();
     });
   }
