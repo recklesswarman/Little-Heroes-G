@@ -165,7 +165,7 @@ export function attachHeaderUtilityToggleListeners() {
     motionBtn.addEventListener('click', () => {
       toggleCalmMotion();
       Sound.click();
-      store.notify();
+      store.notify(['header', 'reducedMotion']);
       restoreToggleFocus('header-motion-btn');
     });
   }
