@@ -72,13 +72,26 @@ for (const f of files) {
   check('deploy.yml: one deploy at a time', /^concurrency:\n  group: "pages"\n  cancel-in-progress: false/m.test(wf));
 }
 
-// Classic Firebase Hosting redirect: deploy -> verify.
+// Classic Firebase Hosting redirect: deploy (main-only, firebase-production) -> verify.
 {
   const wf = read('firebase-hosting-deploy.yml');
+  const head = wf.slice(0, wf.indexOf('\njobs:'));
   const deploy = jobBlock(wf, 'deploy');
   const verify = jobBlock(wf, 'verify');
+  const pushPathsMatch = head.match(/\n  push:\n[\s\S]*?\n    paths:\n((?: {6}- .+\n)+)/);
+  const pushPaths = pushPathsMatch ? pushPathsMatch[1] : '';
+  const hasPushPath = (p) =>
+    pushPaths.includes(`- "${p}"`)
+    || pushPaths.includes(`- '${p}'`)
+    || new RegExp(`^ {6}- ${p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'm').test(pushPaths);
+  check('firebase-hosting-deploy.yml: on.push.paths includes redirect/**, firebase.json, .firebaserc, and the workflow file itself',
+    ['redirect/**', 'firebase.json', '.firebaserc', '.github/workflows/firebase-hosting-deploy.yml'].every(hasPushPath));
   const nodeAt = deploy.indexOf('actions/setup-node@');
   const deployAt = deploy.indexOf('FirebaseExtended/action-hosting-deploy@');
+  check('firebase-hosting-deploy.yml: deploy is gated to refs/heads/main on push or workflow_dispatch',
+    /(?:^|\n)    if: github\.ref == 'refs\/heads\/main' && \(github\.event_name == 'push' \|\| github\.event_name == 'workflow_dispatch'\)\n/.test(deploy));
+  check('firebase-hosting-deploy.yml: deploy uses the firebase-production environment',
+    /(?:^|\n)    environment: firebase-production\n/.test(deploy));
   check('firebase-hosting-deploy.yml: deploy sets up Node 22 before action-hosting-deploy runs firebase-tools',
     nodeAt !== -1 && deployAt > nodeAt && /node-version: 22/.test(deploy.slice(nodeAt, deployAt)));
   check('firebase-hosting-deploy.yml: deploy publishes to the live channel', /channelId: live/.test(deploy));
@@ -86,6 +99,34 @@ for (const f of files) {
     !Object.values(permsOf(deploy) || {}).includes('write'));
   check('firebase-hosting-deploy.yml: verify runs after deploy', /(?:^|\n)    needs: deploy\n/.test(verify));
   check('firebase-hosting-deploy.yml: one deploy at a time', /^concurrency:\n  group: "firebase-hosting"\n  cancel-in-progress: false/m.test(wf));
+}
+
+// Cloudflare image Worker: check (no secret) -> deploy (main-only, cloudflare-production).
+{
+  const wf = read('deploy-worker.yml');
+  const checkJob = jobBlock(wf, 'check');
+  const deploy = jobBlock(wf, 'deploy');
+  check('deploy-worker.yml: check never reads CLOUDFLARE_API_TOKEN',
+    !checkJob.includes('CLOUDFLARE_API_TOKEN'));
+  check('deploy-worker.yml: deploy waits for check, is gated to refs/heads/main, and uses cloudflare-production environment',
+    /(?:^|\n)    needs: check\n/.test(deploy)
+    && /(?:^|\n)    if: github\.ref == 'refs\/heads\/main' && \(github\.event_name == 'push' \|\| github\.event_name == 'workflow_dispatch'\)\n/.test(deploy)
+    && /(?:^|\n)    environment: cloudflare-production\n/.test(deploy));
+  check('deploy-worker.yml: missing-secret error references the cloudflare-production environment',
+    deploy.includes('cloudflare-production environment'));
+}
+
+// Raspberry Pi: preflight (hosted, no pi-production gate) -> deploy (main-only, pi-production).
+{
+  const wf = read('deploy-pi.yml');
+  const preflight = jobBlock(wf, 'preflight');
+  const deploy = jobBlock(wf, 'deploy');
+  check('deploy-pi.yml: preflight does not bind to pi-production',
+    !/(?:^|\n)    environment:/.test(preflight));
+  check('deploy-pi.yml: deploy waits for preflight, gates on refs/heads/main, and uses pi-production environment',
+    /(?:^|\n)    needs: preflight\n/.test(deploy)
+    && /(?:^|\n)    if: [^\n]*github\.ref == 'refs\/heads\/main'/.test(deploy)
+    && /(?:^|\n)    environment: pi-production\n/.test(deploy));
 }
 
 // Firebase Functions, Firestore & Storage rules: verify (read-only, no GCP auth) -> deploy (main-only, firebase-production).

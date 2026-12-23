@@ -281,6 +281,63 @@ function allGreenChecks(): CheckRunLike[] {
   });
   assert.equal(cOrphan.category, "orphan_no_pr");
   assert.equal(cOrphan.safeToAutoDelete, false);
+
+  // 7b. SHA-based matching catches alias branches pointing to open or squash-merged PR commits
+  const openPrBySha = new Map([["open-sha-900", 900]]);
+  const mergedPrBySha = new Map([["84281ebe98fcbb269cf1cb1b3fa598b48a4c2431", 632]]);
+
+  const cAliasMerged = classifyBranch({
+    name: "claude/fix-hq-furniture-double-purchase-1797887521",
+    sha: "84281ebe98fcbb269cf1cb1b3fa598b48a4c2431",
+    openPrBranches,
+    mergedPrByBranch,
+    closedUnmergedPrByBranch,
+    openPrBySha,
+    mergedPrBySha,
+  });
+  assert.equal(cAliasMerged.category, "merged_leftover");
+  assert.equal(cAliasMerged.safeToAutoDelete, true);
+  assert.equal(cAliasMerged.associatedPrNumber, 632);
+
+  const cAliasOpen = classifyBranch({
+    name: "claude/alias-of-open-pr",
+    sha: "open-sha-900",
+    openPrBranches,
+    mergedPrByBranch,
+    closedUnmergedPrByBranch,
+    openPrBySha,
+    mergedPrBySha,
+  });
+  assert.equal(cAliasOpen.category, "open_pr");
+  assert.equal(cAliasOpen.safeToAutoDelete, false);
+  assert.equal(cAliasOpen.associatedPrNumber, 900);
+
+  // Open PR by SHA takes precedence over mergedPrByBranch / closedUnmergedPrByBranch
+  const cOpenShaPrecedence = classifyBranch({
+    name: "stitch/closed-268",
+    sha: "open-sha-900",
+    openPrBranches,
+    mergedPrByBranch,
+    closedUnmergedPrByBranch,
+    openPrBySha,
+    mergedPrBySha,
+  });
+  assert.equal(cOpenShaPrecedence.category, "open_pr");
+  assert.equal(cOpenShaPrecedence.safeToAutoDelete, false);
+  assert.equal(cOpenShaPrecedence.associatedPrNumber, 900);
+
+  // Protected branches remain protected even if their SHA matches a merged PR
+  const cProtectedPrecedence = classifyBranch({
+    name: "main",
+    sha: "84281ebe98fcbb269cf1cb1b3fa598b48a4c2431",
+    openPrBranches,
+    mergedPrByBranch,
+    closedUnmergedPrByBranch,
+    openPrBySha,
+    mergedPrBySha,
+  });
+  assert.equal(cProtectedPrecedence.category, "protected");
+  assert.equal(cProtectedPrecedence.safeToAutoDelete, false);
 }
 
 console.log("PASS: all PR agent policy assertions succeeded.");
