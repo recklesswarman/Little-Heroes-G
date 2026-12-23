@@ -79,6 +79,8 @@ let joinInviteTokenDraft = '';
 let verificationFeedbackMessage = '';
 let verificationFeedbackTone = 'info'; // 'info' | 'success' | 'error'
 let isVerificationActionLoading = false;
+let isChoiceSignOutLoading = false;
+let choiceSignOutError = '';
 let createWizardStep = 1; // 1: Family & Hero, 2: Tier & Personalization, 3: Companion & Launch
 let createSelectedPetId = String(PETS_DATABASE[0]?.id || '1');
 let createShowAllPets = false;
@@ -157,6 +159,8 @@ export function setLandingAuthUiState(next = {}) {
   if (typeof next.verificationFeedbackMessage === 'string') verificationFeedbackMessage = next.verificationFeedbackMessage;
   if (typeof next.verificationFeedbackTone === 'string') verificationFeedbackTone = next.verificationFeedbackTone;
   if (typeof next.isVerificationActionLoading === 'boolean') isVerificationActionLoading = next.isVerificationActionLoading;
+  if (typeof next.isChoiceSignOutLoading === 'boolean') isChoiceSignOutLoading = next.isChoiceSignOutLoading;
+  if (typeof next.choiceSignOutError === 'string') choiceSignOutError = next.choiceSignOutError;
   if (typeof next.createWizardStep === 'number' && [1, 2, 3].includes(next.createWizardStep)) {
     createWizardStep = next.createWizardStep;
   }
@@ -174,6 +178,7 @@ function resetOnboardingDrafts({ preserveRecovery = false } = {}) {
   joinInviteTokenDraft = '';
   joinErrorMessage = '';
   isJoinLoading = false;
+  choiceSignOutError = '';
   if (!preserveRecovery && typeof store.clearPendingJoinRecovery === 'function') {
     store.clearPendingJoinRecovery();
   }
@@ -198,6 +203,8 @@ export function renderLandingAuthModal() {
     resetOnboardingDrafts({ preserveRecovery: true });
     verificationFeedbackMessage = '';
     verificationFeedbackTone = 'info';
+    isChoiceSignOutLoading = false;
+    choiceSignOutError = '';
   }
   lastDraftOwnerUid = draftOwnerUid;
   const pendingRecovery = typeof store.consumePendingJoinRecovery === 'function'
@@ -550,6 +557,8 @@ function renderEmailErrorRecoveryButtons(errorCode) {
  */
 function renderHouseholdChoiceScreen(parentDisplayName, parentUser = null) {
   const safeParentName = escapeHtml(parentDisplayName);
+  const rawAccountIdentity = (parentUser?.email || '').trim() || (parentDisplayName || '').trim() || 'Signed-in account';
+  const safeAccountIdentity = escapeHtml(rawAccountIdentity);
   const isEmailUnverified = Boolean(
     parentUser &&
     !parentUser.isAnonymous &&
@@ -575,6 +584,33 @@ function renderHouseholdChoiceScreen(parentDisplayName, parentUser = null) {
           : 'Your account is verified. How would you like to set up your family devices?'
         }
       </p>
+    </div>
+
+    <div
+      id="choice-account-bar"
+      class="bg-surface-container-low/80 border border-surface-container-highest rounded-2xl px-3.5 py-2.5 flex flex-col gap-2 text-left"
+    >
+      <div class="flex flex-wrap sm:flex-nowrap items-center justify-between gap-2.5">
+        <div class="flex flex-col min-w-0 flex-1">
+          <span class="text-[11px] font-bold text-slate-400 leading-tight">Signed in as</span>
+          <span data-choice-account-identity="true" class="text-xs font-bold text-white break-all leading-snug">
+            ${safeAccountIdentity}
+          </span>
+        </div>
+        <button
+          id="choice-signout-btn"
+          type="button"
+          class="min-h-[44px] px-3.5 py-2 rounded-xl border border-slate-500/50 bg-surface-container-high hover:bg-surface-bright hover:border-slate-400/70 text-slate-100 font-headline text-xs font-black active:scale-[0.98] transition-all shrink-0 cursor-pointer ${isChoiceSignOutLoading ? 'opacity-60 pointer-events-none' : ''}"
+          ${isChoiceSignOutLoading ? 'disabled aria-busy="true"' : ''}
+        >
+          ${isChoiceSignOutLoading ? 'Signing out...' : 'Sign out'}
+        </button>
+      </div>
+      ${choiceSignOutError ? `
+        <p role="status" data-choice-signout-error="true" class="text-xs font-bold leading-snug text-secondary-fixed">
+          ${escapeHtml(choiceSignOutError)}
+        </p>
+      ` : ''}
     </div>
 
     ${isEmailUnverified ? `
@@ -1628,7 +1664,26 @@ export function attachLandingAuthModalListeners() {
     authRetryBtn.addEventListener('click', runGoogleSignIn);
   }
 
-  // 4. Choice Buttons (Create vs Join) & Email Verification Controls
+  // 4. Choice Buttons (Create vs Join), Account Sign-Out & Email Verification Controls
+  const choiceSignOutBtn = document.getElementById('choice-signout-btn');
+  if (choiceSignOutBtn) {
+    choiceSignOutBtn.addEventListener('click', async () => {
+      if (isChoiceSignOutLoading) return;
+      Sound.click();
+      isChoiceSignOutLoading = true;
+      choiceSignOutError = '';
+      store.notify();
+      try {
+        await firebaseAuth.signOut();
+      } catch (err) {
+        choiceSignOutError = err?.message || 'Could not sign out right now. Please try again.';
+      } finally {
+        isChoiceSignOutLoading = false;
+        store.notify();
+      }
+    });
+  }
+
   const choiceResendBtn = document.getElementById('choice-resend-verification-btn');
   if (choiceResendBtn) {
     choiceResendBtn.addEventListener('click', async () => {
