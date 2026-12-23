@@ -28,7 +28,16 @@ record_voice_status() {
 trap record_voice_status EXIT
 
 command -v ffmpeg >/dev/null 2>&1 || sudo -n apt-get install -y ffmpeg python3-venv >/dev/null 2>&1 || true
-[ -x "$DIR/venv/bin/python" ] || python3 -m venv "$DIR/venv"
+# Only `python` existing isn't enough to call the venv usable: a venv whose pip bootstrap
+# never completed (e.g. ensurepip's wheels weren't available system-wide at creation time)
+# leaves `bin/python` in place with no `bin/pip`, so every later run just hit "No such file
+# or directory" on the install step below and quietly left the venv empty forever. Recreate
+# the venv whenever pip is missing, not just when python is.
+if [ ! -x "$DIR/venv/bin/python" ] || [ ! -x "$DIR/venv/bin/pip" ]; then
+  rm -rf "$DIR/venv"
+  python3 -m venv "$DIR/venv"
+  "$DIR/venv/bin/python" -m ensurepip --upgrade
+fi
 "$DIR/venv/bin/pip" install --quiet --upgrade pip
 "$DIR/venv/bin/pip" install --quiet -r "$REQUIREMENTS_FILE" \
   "useful-moonshine-onnx @ git+https://github.com/usefulsensors/moonshine.git@54f98b6f6b88042c59af11fc16611dc14985dfa7#subdirectory=moonshine-onnx"
