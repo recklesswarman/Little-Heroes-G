@@ -422,7 +422,7 @@ export function attachLedgerBridge(store) {
       }
 
       if (typeof store.notify === 'function') {
-        store.notify();
+        store.notify(['wallet', 'header', 'approvals']);
       }
     } finally {
       _notifyingFromWallet = false;
