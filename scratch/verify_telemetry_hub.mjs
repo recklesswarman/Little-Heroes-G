@@ -917,7 +917,7 @@ await test('client streamLifecycleMonitor skips flushing without a joined househ
 // -----------------------------------------------------------------------------
 // 10. App Hosting telemetry Admin SDK gate (NETGUARD_ADMIN_AUTH=1) & apphosting.yaml secret
 // -----------------------------------------------------------------------------
-await test('NETGUARD_ADMIN_AUTH=1 enables telemetryAdminEnabled while keeping adminReaderEnabled false, and apphosting.yaml documents the optional TELEMETRY_HEALTH_TOKEN binding', async () => {
+await test('NETGUARD_ADMIN_AUTH=1 enables telemetryAdminEnabled while keeping adminReaderEnabled false, apphosting.yaml binds TELEMETRY_HEALTH_TOKEN, and firestore.indexes.json enables ops_telemetry TTL', async () => {
   const appHostingEnv = { NETGUARD_ADMIN_AUTH: '1', TELEMETRY_HEALTH_TOKEN: 'op-runtime-secret' };
   assert.equal(adminReaderEnabled(appHostingEnv), false, 'household reads must remain on REST when only NETGUARD_ADMIN_AUTH=1 is set');
   assert.equal(telemetryAdminEnabled(appHostingEnv), true, 'telemetryAdminEnabled must be true when NETGUARD_ADMIN_AUTH=1');
@@ -930,9 +930,17 @@ await test('NETGUARD_ADMIN_AUTH=1 enables telemetryAdminEnabled while keeping ad
   const apphosting = fs.readFileSync('apphosting.yaml', 'utf8');
   assert.match(
     apphosting,
-    /#\s+-\s+variable:\s+TELEMETRY_HEALTH_TOKEN\s+#\s+secret:\s+TELEMETRY_HEALTH_TOKEN\s+#\s+availability:\s+#\s+-\s+RUNTIME/,
-    'apphosting.yaml must keep the TELEMETRY_HEALTH_TOKEN binding commented until the secret exists'
+    /^\s*-\s+variable:\s+TELEMETRY_HEALTH_TOKEN\r?\n\s+secret:\s+TELEMETRY_HEALTH_TOKEN\r?\n\s+availability:\r?\n\s+-\s+RUNTIME\b/m,
+    'apphosting.yaml must bind TELEMETRY_HEALTH_TOKEN as an active RUNTIME secret'
   );
+
+  const indexesConfig = JSON.parse(fs.readFileSync('firestore.indexes.json', 'utf8'));
+  const opsTelemetryTtl = (indexesConfig.fieldOverrides || []).find(
+    (entry) => entry.collectionGroup === 'ops_telemetry' && entry.fieldPath === 'expireAt'
+  );
+  assert.ok(opsTelemetryTtl, 'firestore.indexes.json must include a fieldOverrides entry for ops_telemetry.expireAt');
+  assert.equal(opsTelemetryTtl.ttl, true, 'ops_telemetry.expireAt fieldOverride must enable ttl: true');
+  assert.deepEqual(opsTelemetryTtl.indexes, [], 'ops_telemetry.expireAt fieldOverride must declare indexes: []');
 
   const { db, FieldValue } = createFakeFirestore();
   const svc = createStreamTelemetryService({

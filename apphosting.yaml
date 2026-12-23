@@ -93,12 +93,11 @@ env:
       - RUNTIME
   # Operator bearer token for detailed GET /api/health/streams diagnostics.
   # Unauthenticated requests still receive only ok, status, and timestamp.
-  # Optional: a binding to a secret that does not exist fails the App Hosting rollout, so create
-  # it first (firebase apphosting:secrets:set TELEMETRY_HEALTH_TOKEN), then uncomment.
-  # - variable: TELEMETRY_HEALTH_TOKEN
-  #   secret: TELEMETRY_HEALTH_TOKEN
-  #   availability:
-  #     - RUNTIME
+  # -- set once with: firebase apphosting:secrets:set TELEMETRY_HEALTH_TOKEN
+  - variable: TELEMETRY_HEALTH_TOKEN
+    secret: TELEMETRY_HEALTH_TOKEN
+    availability:
+      - RUNTIME
   # Client IP for rate limits (server/requestRateLimit.js, app.set('trust proxy')). App Hosting
   # puts Google's external Application Load Balancer (with Cloud CDN) in front of Cloud Run, and
   # the load balancer appends "<client-ip>,<load-balancer-ip>" to X-Forwarded-For, so the real
