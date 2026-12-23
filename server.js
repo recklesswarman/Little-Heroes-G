@@ -284,6 +284,7 @@ if (getPiRelayConfig()) {
   app.post('/api/local/stt', voiceLimiter, requirePiRelayAuth, rawAudio(RELAY_MAX_AUDIO_BYTES), relay.handleLocalStt);
   app.post('/api/local/stt-fast', voiceLimiter, requirePiRelayAuth, rawAudio(RELAY_MAX_AUDIO_BYTES), relay.handleLocalSttFast);
   app.post('/api/local/story-audio', voiceLimiter, requirePiRelayAuth, relay.handleStoryAudio);
+  app.post('/api/local/story-audio/batch', voiceLimiter, requirePiRelayAuth, relay.handleStoryAudioBatch);
   app.get('/api/local/story-audio/:id.wav', voiceLimiter, requirePiRelayAuth, relay.handleStoryAudioFile);
 } else {
   // Voice lab page (server/voiceLabService.js)
@@ -299,6 +300,7 @@ if (getPiRelayConfig()) {
   app.post('/api/local/stt', voiceLimiter, rawAudio(localAi.STT_MAX_BYTES), localAi.handleStt);
   app.post('/api/local/stt-fast', voiceLimiter, rawAudio(localAi.STT_MAX_BYTES), localAi.handleSttFast);
   app.post('/api/local/story-audio', voiceLimiter, storyAudio.handleRequest);
+  app.post('/api/local/story-audio/batch', voiceLimiter, storyAudio.handleBatchRequest);
   app.get('/api/local/story-audio/:id.wav', voiceLimiter, storyAudio.handleAudio);
 }
 
