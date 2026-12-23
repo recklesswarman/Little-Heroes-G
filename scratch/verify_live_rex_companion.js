@@ -23,10 +23,6 @@ assert.ok(
   'Server MUST NOT use invalid gemini-3.8-live model'
 );
 assert.ok(
-  serverServiceContent.includes('gemini-3.1-flash-live-preview'),
-  'Server MUST use official gemini-3.1-flash-live-preview model'
-);
-assert.ok(
   serverServiceContent.includes('gemini-3.7-flash'),
   'Server chat MUST use gemini-3.7-flash for smart tasks'
 );

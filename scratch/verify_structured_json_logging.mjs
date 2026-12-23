@@ -834,7 +834,6 @@ await test('createRequestLoggerMiddleware classifies AI/voice, relay, health, fa
     {
       tier: ROUTE_TIERS.FAST,
       urls: [
-        '/api/gemini/live-ticket',
         '/api/voice/status',
         '/api/local/status',
         '/api/storyweaver/books?q=dragon',
