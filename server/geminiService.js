@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { logGeminiUsage, startGeminiTimer } from '../shared/storyEngine/geminiUsage.js';
 import {
   offlineBedtimeResponse,
@@ -11,7 +11,14 @@ import {
   resolvePetPersona,
   resolvePetVoice
 } from '../shared/petPersonas.js';
-import { logger, ignoreExpectedError } from './logger.js';
+import { logger, structuredLog, ignoreExpectedError } from './logger.js';
+import {
+  traceStorage,
+  getTraceContext,
+  parseTraceContext,
+  runUpgradeWithTraceContext,
+  deriveChildTraceContext
+} from './traceContext.js';
 import { isRateLimited, getRequestIp, getUpgradeRequestIp } from './requestRateLimit.js';
 import { getAllowedOrigins } from './corsPolicy.js';
 import { extractHouseholdCode, verifyHouseholdMemberRequest } from './householdMemberAuth.js';
@@ -34,7 +41,19 @@ function pruneExpiredLiveTickets(now = Date.now()) {
   }
 }
 
-export function issueLiveTicket({ uid, householdCode, ttlMs = LIVE_TICKET_TTL_MS, now = Date.now() } = {}) {
+export function hashWsActorTag(prefix, value) {
+  const raw = String(value || '').trim();
+  if (!raw) return null;
+  return `${prefix}_${createHash('sha256').update(`little-heroes-ws:${prefix}:${raw}`).digest('hex').slice(0, 16)}`;
+}
+
+export function issueLiveTicket({
+  uid,
+  householdCode,
+  ttlMs = LIVE_TICKET_TTL_MS,
+  now = Date.now(),
+  traceContext = getTraceContext()
+} = {}) {
   const cleanUid = String(uid || '').trim();
   const cleanCode = String(householdCode || '').trim();
   if (!cleanUid || !cleanCode) return null;
@@ -45,7 +64,19 @@ export function issueLiveTicket({ uid, householdCode, ttlMs = LIVE_TICKET_TTL_MS
   }
   const ticket = randomBytes(32).toString('base64url');
   const expiresAt = now + Math.max(1000, Number(ttlMs) || LIVE_TICKET_TTL_MS);
-  liveTickets.set(ticket, { uid: cleanUid, householdCode: cleanCode, expiresAt });
+  const entry = { uid: cleanUid, householdCode: cleanCode, expiresAt };
+  if (traceContext && typeof traceContext === 'object') {
+    if (typeof traceContext.traceId === 'string' && traceContext.traceId) {
+      entry.traceId = traceContext.traceId;
+    }
+    if (typeof traceContext.requestId === 'string' && traceContext.requestId) {
+      entry.requestId = traceContext.requestId;
+    }
+    if (typeof traceContext.gcpTrace === 'string' && traceContext.gcpTrace) {
+      entry.gcpTrace = traceContext.gcpTrace;
+    }
+  }
+  liveTickets.set(ticket, entry);
   return { ticket, expiresAt };
 }
 
@@ -56,7 +87,11 @@ export function consumeLiveTicket(rawTicket, now = Date.now()) {
   if (!entry) return null;
   liveTickets.delete(ticket);
   if (entry.expiresAt <= now) return null;
-  return { ok: true, uid: entry.uid, householdCode: entry.householdCode };
+  const result = { ok: true, uid: entry.uid, householdCode: entry.householdCode };
+  if (entry.traceId) result.traceId = entry.traceId;
+  if (entry.requestId) result.requestId = entry.requestId;
+  if (entry.gcpTrace) result.gcpTrace = entry.gcpTrace;
+  return result;
 }
 
 function extractLiveTicketFromRequest(request) {
@@ -152,10 +187,42 @@ function logWsSecurityRejection(request, statusCode, reason) {
   });
 }
 
+function logWsUpgradeRejection(request, status, reason, logTarget = logger, extra = {}) {
+  try {
+    const severity = status >= 500 ? 'error' : 'warn';
+    const rawUrl = String(request?.url || '');
+    const pathOnly = rawUrl.split('?')[0].slice(0, 160) || '/api/gemini/live';
+    const { ctx = null, ...rest } = extra || {};
+    const activeCtx = ctx || getTraceContext() || request?.traceContext || null;
+    const fields = {
+      component: 'gemini_live_ws',
+      event: 'ws_upgrade_rejected',
+      status,
+      reason,
+      method: request?.method || 'GET',
+      path: pathOnly,
+      ...(activeCtx?.ticketRequestId ? { ticketRequestId: activeCtx.ticketRequestId } : {}),
+      ...rest
+    };
+    if (logTarget === logger) {
+      structuredLog(severity, 'ws_upgrade_rejected', {
+        ...fields,
+        message: `WebSocket upgrade rejected (${status} ${reason})`
+      }, { ctx: activeCtx });
+      return;
+    }
+    logWsLifecycle(severity, fields, logTarget, { ctx: activeCtx });
+  } catch (err) {
+    ignoreExpectedError('best-effort upgrade rejection log must never block socket rejection', err);
+  }
+}
+
 async function authorizeLiveUpgrade(request, socket, options = {}) {
   const env = options?.env || process.env;
+  const logTarget = options?.logger || logger;
   if (!isAllowedWebSocketOrigin(request, env)) {
     logWsSecurityRejection(request, 403, 'disallowed_origin');
+    logWsUpgradeRejection(request, 403, 'disallowed_origin', logTarget);
     writeWsRejection(socket, 403, 'Forbidden');
     return null;
   }
@@ -165,35 +232,61 @@ async function authorizeLiveUpgrade(request, socket, options = {}) {
   // leftmost X-Forwarded-For), so unauthenticated floods can't drive Admin SDK lookups.
   const ip = getUpgradeRequestIp(request, { trustProxyHops: options?.trustProxyHops });
   if (isRateLimited(`live-ip:${ip}`, 30, 60_000)) {
+    logWsUpgradeRejection(request, 429, 'rate_limited_ip', logTarget);
     writeWsRejection(socket, 429, 'Too Many Requests');
     return null;
   }
 
+  const baseCtx = getTraceContext() || request?.traceContext || parseTraceContext(request?.headers || {}, env);
+  let sessionTraceCtx = baseCtx;
   let auth;
   const ticket = extractLiveTicketFromRequest(request);
   if (ticket) {
     auth = consumeLiveTicket(ticket);
     if (!auth) {
       logWsSecurityRejection(request, 401, 'invalid_or_expired_ticket');
+      logWsUpgradeRejection(request, 401, 'invalid_or_expired_ticket', logTarget);
       writeWsRejection(socket, 401, 'Unauthorized');
       return null;
+    }
+    if (auth.traceId) {
+      sessionTraceCtx = deriveChildTraceContext(auth, baseCtx, env);
+      if (request && typeof request === 'object') {
+        request.traceContext = sessionTraceCtx;
+        request.requestId = sessionTraceCtx.requestId;
+      }
     }
   } else {
     auth = await verifyGeminiMember(request, options);
     if (!auth?.ok) {
       const status = auth?.status || 401;
       const text = status === 403 ? 'Forbidden' : (status === 503 ? 'Service Unavailable' : 'Unauthorized');
+      const reason = status === 503
+        ? 'auth_unavailable'
+        : (status === 403 ? 'membership_denied' : 'unauthorized');
+      logWsUpgradeRejection(request, status, reason, logTarget);
       writeWsRejection(socket, status, text);
       return null;
     }
   }
 
-  if (isRateLimited(`live:${auth.uid}`, 10, 60_000)) {
+  const actorHash = hashWsActorTag('actor', auth.uid);
+  const householdHash = hashWsActorTag('hh', auth.householdCode);
+  const uidLimited = traceStorage.run(sessionTraceCtx, () => isRateLimited(`live:${auth.uid}`, 10, 60_000));
+  if (uidLimited) {
+    logWsUpgradeRejection(request, 429, 'rate_limited_uid', logTarget, {
+      ctx: sessionTraceCtx,
+      ...(actorHash ? { actorHash } : {}),
+      ...(householdHash ? { householdHash } : {})
+    });
     writeWsRejection(socket, 429, 'Too Many Requests');
     return null;
   }
 
-  return auth;
+  return {
+    ...auth,
+    traceContext: sessionTraceCtx
+  };
 }
 
 export async function handleLiveTicketRequest(req, res, options = {}) {
@@ -204,7 +297,12 @@ export async function handleLiveTicketRequest(req, res, options = {}) {
   if (isRateLimited(`live-ticket:${auth.uid}`, 20, 60_000)) {
     return res.status(429).json({ error: 'Too many requests, please slow down.' });
   }
-  const issued = issueLiveTicket({ uid: auth.uid, householdCode: auth.householdCode });
+  const traceContext = getTraceContext() || req?.traceContext || null;
+  const issued = issueLiveTicket({
+    uid: auth.uid,
+    householdCode: auth.householdCode,
+    traceContext
+  });
   if (!issued) {
     return res.status(500).json({ error: 'Could not issue live session ticket.' });
   }
@@ -231,19 +329,39 @@ function sanitizeWsLogText(value, max = 160) {
   return stripped.replace(/\s+/g, ' ').trim().slice(0, max);
 }
 
-function logWsLifecycle(level, payload, logTarget = logger) {
+function logWsLifecycle(level, payload, logTarget = logger, { ctx = null } = {}) {
   const canonicalLevel = level === 'log' ? 'info' : level;
+  const activeCtx = ctx || getTraceContext();
   const fields = {
     component: 'gemini_live_ws',
+    ...(activeCtx?.ticketRequestId ? { ticketRequestId: activeCtx.ticketRequestId } : {}),
     ...payload
   };
-  if (logTarget === logger || typeof logTarget?.child === 'function') {
+  if (logTarget === logger) {
+    structuredLog(canonicalLevel, payload?.event || 'gemini_live_ws', fields, { ctx: activeCtx });
+    return;
+  }
+  if (typeof logTarget?.child === 'function') {
     const fn = logTarget[canonicalLevel] || logTarget.info;
-    fn(payload?.event || 'gemini_live_ws', fields);
+    fn(payload?.event || 'gemini_live_ws', {
+      ...(activeCtx ? {
+        requestId: activeCtx.requestId,
+        traceId: activeCtx.traceId,
+        spanId: activeCtx.spanId,
+        ...(activeCtx.gcpTrace ? { 'logging.googleapis.com/trace': activeCtx.gcpTrace } : {})
+      } : {}),
+      ...fields
+    });
     return;
   }
   const entry = JSON.stringify({
     ts: new Date().toISOString(),
+    ...(activeCtx ? {
+      requestId: activeCtx.requestId,
+      traceId: activeCtx.traceId,
+      spanId: activeCtx.spanId,
+      ...(activeCtx.gcpTrace ? { 'logging.googleapis.com/trace': activeCtx.gcpTrace } : {})
+    } : {}),
     ...fields
   });
   const fn = logTarget?.[level] || logTarget?.[canonicalLevel] || logger.info;
@@ -684,7 +802,27 @@ function createLiveWss(WssCtor, options = {}) {
     noServer: true,
     handleProtocols: (protocols) => (protocols.has(LIVE_WS_SUBPROTOCOL) ? LIVE_WS_SUBPROTOCOL : false)
   });
-  wss.on('connection', async (clientWs, request) => {
+  wss.on('connection', (clientWs, request) => {
+    const sessionTraceCtx = request?.traceContext
+      || getTraceContext()
+      || parseTraceContext(request?.headers || {}, options?.env || process.env);
+    if (request && typeof request === 'object') {
+      request.traceContext = sessionTraceCtx;
+      request.requestId = sessionTraceCtx.requestId;
+    }
+    const auth = request?.liveAuth || null;
+    const actorHash = auth?.uid ? hashWsActorTag('actor', auth.uid) : null;
+    const householdHash = auth?.householdCode ? hashWsActorTag('hh', auth.householdCode) : null;
+    const sessionLogMeta = {
+      ...(sessionTraceCtx.ticketRequestId ? { ticketRequestId: sessionTraceCtx.ticketRequestId } : {}),
+      ...(actorHash ? { actorHash } : {}),
+      ...(householdHash ? { householdHash } : {})
+    };
+    const logSession = (level, payload) => {
+      logWsLifecycle(level, { ...sessionLogMeta, ...payload }, logTarget, { ctx: sessionTraceCtx });
+    };
+
+    return traceStorage.run(sessionTraceCtx, async () => {
     const sessionId = randomUUID();
     const connectedAt = Date.now();
     const url = new URL(request.url, `http://${request.headers.host || 'localhost'}`);
@@ -762,13 +900,13 @@ function createLiveWss(WssCtor, options = {}) {
     wsStreamStats.activeConnections += 1;
     wsStreamStats.totalConnections += 1;
 
-    logWsLifecycle('log', {
+    logSession('log', {
       event: 'ws_connect',
       sessionId,
       petId: normalizedPetId,
       voice: voiceName,
       activeConnections: wsStreamStats.activeConnections
-    }, logTarget);
+    });
 
     const sendToClient = (payload) => {
       if (clientWs.readyState !== clientWs.OPEN) return false;
@@ -808,7 +946,7 @@ function createLiveWss(WssCtor, options = {}) {
       wsStreamStats.totalEstimatedAudioSeconds = Number(
         (wsStreamStats.totalEstimatedAudioSeconds + estimatedAudioSeconds).toFixed(2)
       );
-      logWsLifecycle('log', {
+      logSession('log', {
         event: 'ws_close',
         sessionId,
         petId: normalizedPetId,
@@ -825,7 +963,7 @@ function createLiveWss(WssCtor, options = {}) {
         audioOutputBytes,
         estimatedAudioSeconds,
         activeConnections: wsStreamStats.activeConnections
-      }, logTarget);
+      });
     };
 
     clientWs.on('pong', () => {
@@ -833,60 +971,66 @@ function createLiveWss(WssCtor, options = {}) {
     });
 
     clientWs.on('close', (code, reason) => {
-      recordClose(code, reason);
+      traceStorage.run(sessionTraceCtx, () => {
+        recordClose(code, reason);
+      });
     });
 
     clientWs.on('error', (err) => {
-      logWsLifecycle('warn', {
-        event: 'ws_client_error',
-        sessionId,
-        petId: normalizedPetId,
-        error: sanitizeWsLogText(err?.message || err)
-      }, logTarget);
-      isSessionAlive = false;
-      stopHeartbeat();
-      closeUpstreamSession();
+      traceStorage.run(sessionTraceCtx, () => {
+        logSession('warn', {
+          event: 'ws_client_error',
+          sessionId,
+          petId: normalizedPetId,
+          error: sanitizeWsLogText(err?.message || err)
+        });
+        isSessionAlive = false;
+        stopHeartbeat();
+        closeUpstreamSession();
+      });
     });
 
     heartbeatTimer = setInterval(() => {
-      if (!isSessionAlive || clientWs.readyState !== clientWs.OPEN) {
-        stopHeartbeat();
-        return;
-      }
-      if (!isHeartbeatAlive) {
-        wsStreamStats.totalHeartbeatTimeouts += 1;
-        logWsLifecycle('warn', {
-          event: 'ws_heartbeat_timeout',
-          sessionId,
-          petId: normalizedPetId,
-          closeCode: 1006,
-          reason: 'heartbeat_timeout',
-          durationMs: Date.now() - connectedAt,
-          messagesIn,
-          messagesOut
-        }, logTarget);
-        stopHeartbeat();
-        closeUpstreamSession();
-        if (typeof clientWs.terminate === 'function') {
-          clientWs.terminate();
-        } else if (typeof clientWs.close === 'function') {
-          clientWs.close(1011, 'Heartbeat timeout');
+      traceStorage.run(sessionTraceCtx, () => {
+        if (!isSessionAlive || clientWs.readyState !== clientWs.OPEN) {
+          stopHeartbeat();
+          return;
         }
-        return;
-      }
-      isHeartbeatAlive = false;
-      try {
-        if (typeof clientWs.ping === 'function') {
-          clientWs.ping();
+        if (!isHeartbeatAlive) {
+          wsStreamStats.totalHeartbeatTimeouts += 1;
+          logSession('warn', {
+            event: 'ws_heartbeat_timeout',
+            sessionId,
+            petId: normalizedPetId,
+            closeCode: 1006,
+            reason: 'heartbeat_timeout',
+            durationMs: Date.now() - connectedAt,
+            messagesIn,
+            messagesOut
+          });
+          stopHeartbeat();
+          closeUpstreamSession();
+          if (typeof clientWs.terminate === 'function') {
+            clientWs.terminate();
+          } else if (typeof clientWs.close === 'function') {
+            clientWs.close(1011, 'Heartbeat timeout');
+          }
+          return;
         }
-      } catch (pingErr) {
-        logWsLifecycle('warn', {
-          event: 'ws_heartbeat_ping_failed',
-          sessionId,
-          petId: normalizedPetId,
-          error: sanitizeWsLogText(pingErr?.message || pingErr)
-        }, logTarget);
-      }
+        isHeartbeatAlive = false;
+        try {
+          if (typeof clientWs.ping === 'function') {
+            clientWs.ping();
+          }
+        } catch (pingErr) {
+          logSession('warn', {
+            event: 'ws_heartbeat_ping_failed',
+            sessionId,
+            petId: normalizedPetId,
+            error: sanitizeWsLogText(pingErr?.message || pingErr)
+          });
+        }
+      });
     }, heartbeatIntervalMs);
     if (typeof heartbeatTimer?.unref === 'function') {
       heartbeatTimer.unref();
@@ -914,20 +1058,20 @@ function createLiveWss(WssCtor, options = {}) {
 
       const ai = await getClientFn();
       if (!ai) {
-        logWsLifecycle('error', {
+        logSession('error', {
           event: 'ws_setup_failed',
           sessionId,
           petId: normalizedPetId,
           setupLatencyMs: Date.now() - connectedAt,
           error: 'Gemini service not initialized on server'
-        }, logTarget);
+        });
         wsStreamStats.totalPreReadyFailures += 1;
         clientWs.close(1011, 'Gemini service not initialized on server');
         return;
       }
 
       const callbacks = {
-        onmessage: (message) => {
+        onmessage: (message) => traceStorage.run(sessionTraceCtx, () => {
           const usageMeta = message?.usageMetadata;
           if (usageMeta && typeof usageMeta === 'object') {
             const p = typeof usageMeta.promptTokenCount === 'number' && Number.isFinite(usageMeta.promptTokenCount)
@@ -981,9 +1125,9 @@ function createLiveWss(WssCtor, options = {}) {
           if (content?.turnComplete) {
             sendToClient({ turnComplete: true });
           }
-        },
-        onclose: (evt) => {
-          logWsLifecycle('log', {
+        }),
+        onclose: (evt) => traceStorage.run(sessionTraceCtx, () => {
+          logSession('log', {
             event: 'ws_upstream_close',
             sessionId,
             petId: normalizedPetId,
@@ -991,25 +1135,25 @@ function createLiveWss(WssCtor, options = {}) {
             closeCode: evt?.code ?? null,
             reason: sanitizeWsLogText(evt?.reason),
             durationMs: Date.now() - connectedAt
-          }, logTarget);
+          });
           if (clientWs.readyState === clientWs.OPEN) {
             sendToClient({ status: 'closed' });
             clientWs.close(1000, 'Upstream session closed');
           }
-        },
-        onerror: (err) => {
+        }),
+        onerror: (err) => traceStorage.run(sessionTraceCtx, () => {
           wsStreamStats.totalUpstreamErrors += 1;
-          logWsLifecycle('warn', {
+          logSession('warn', {
             event: 'ws_upstream_error',
             sessionId,
             petId: normalizedPetId,
             model: liveModel || null,
             error: sanitizeWsLogText(err?.message || err)
-          }, logTarget);
+          });
           if (clientWs.readyState === clientWs.OPEN) {
             sendToClient({ error: err?.message || 'Live session error' });
           }
-        }
+        })
       };
 
       const live = await connectFn(ai, {
@@ -1017,37 +1161,37 @@ function createLiveWss(WssCtor, options = {}) {
         systemText: buildLiveSystemInstruction(persona, heroContext),
         callbacks: {
           ...callbacks,
-          onclose: (...args) => {
+          onclose: (...args) => traceStorage.run(sessionTraceCtx, () => {
             if (!liveReady) {
               wsStreamStats.totalPreReadyFailures += 1;
               const evt = args[0];
-              logWsLifecycle('warn', {
+              logSession('warn', {
                 event: 'ws_pre_ready_upstream_close',
                 sessionId,
                 petId: normalizedPetId,
                 closeCode: evt?.code ?? null,
                 reason: sanitizeWsLogText(evt?.reason),
                 setupLatencyMs: Date.now() - connectedAt
-              }, logTarget);
+              });
               return;
             }
             callbacks.onclose(...args);
-          },
-          onerror: (...args) => {
+          }),
+          onerror: (...args) => traceStorage.run(sessionTraceCtx, () => {
             if (!liveReady) {
               wsStreamStats.totalPreReadyFailures += 1;
               const err = args[0];
-              logWsLifecycle('warn', {
+              logSession('warn', {
                 event: 'ws_pre_ready_upstream_error',
                 sessionId,
                 petId: normalizedPetId,
                 error: sanitizeWsLogText(err?.message || err),
                 setupLatencyMs: Date.now() - connectedAt
-              }, logTarget);
+              });
               return;
             }
             callbacks.onerror(...args);
-          }
+          })
         }
       });
 
@@ -1061,7 +1205,7 @@ function createLiveWss(WssCtor, options = {}) {
       liveFeatures = live.features;
       liveReady = true;
 
-      logWsLifecycle('log', {
+      logSession('log', {
         event: 'ws_setup_complete',
         sessionId,
         petId: normalizedPetId,
@@ -1069,7 +1213,7 @@ function createLiveWss(WssCtor, options = {}) {
         setupLatencyMs: Date.now() - connectedAt,
         proactive: liveFeatures.proactiveAudio,
         affective: liveFeatures.affectiveDialog
-      }, logTarget);
+      });
 
       // Send initial handshake success to client
       sendToClient({
@@ -1083,7 +1227,7 @@ function createLiveWss(WssCtor, options = {}) {
         affective: liveFeatures.affectiveDialog
       });
 
-      const handleClientMessage = (data) => {
+      const handleClientMessage = (data) => traceStorage.run(sessionTraceCtx, () => {
         try {
           if (!session) return;
           messagesIn += 1;
@@ -1112,11 +1256,11 @@ function createLiveWss(WssCtor, options = {}) {
               try {
                 session.sendClientContent({ turns: [{ role: 'user', parts: [{ text: note }] }], turnComplete: false });
               } catch (ctxErr) {
-                logWsLifecycle('warn', {
+                logSession('warn', {
                   event: 'ws_quiet_context_failed',
                   sessionId,
                   error: sanitizeWsLogText(ctxErr?.message || ctxErr)
-                }, logTarget);
+                });
               }
             }
           } else if (msg.text) {
@@ -1134,13 +1278,13 @@ function createLiveWss(WssCtor, options = {}) {
             }
           }
         } catch (msgErr) {
-          logWsLifecycle('warn', {
+          logSession('warn', {
             event: 'ws_client_message_error',
             sessionId,
             error: sanitizeWsLogText(msgErr?.message || msgErr)
-          }, logTarget);
+          });
         }
-      };
+      });
 
       clientWs.on('message', handleClientMessage);
       while (preReadyMessages.length > 0) {
@@ -1149,13 +1293,13 @@ function createLiveWss(WssCtor, options = {}) {
 
     } catch (connectError) {
       wsStreamStats.totalPreReadyFailures += 1;
-      logWsLifecycle('error', {
+      logSession('error', {
         event: 'ws_setup_failed',
         sessionId,
         petId: normalizedPetId,
         setupLatencyMs: Date.now() - connectedAt,
         error: sanitizeWsLogText(connectError?.message || connectError)
-      }, logTarget);
+      });
       if (clientWs.readyState === clientWs.OPEN) {
         sendToClient({
           error: connectError?.message || 'Could not connect to Gemini Live session'
@@ -1163,43 +1307,60 @@ function createLiveWss(WssCtor, options = {}) {
         clientWs.close(1011, 'Gemini Live setup failed');
       }
     }
+    });
   });
 
   return wss;
 }
 
 export async function handleGeminiLiveUpgrade(request, socket, head, options = {}) {
-  let url;
-  try {
-    url = new URL(request.url, `http://${request.headers.host || 'localhost'}`);
-  } catch {
-    writeWsRejection(socket, 400, 'Bad Request');
-    return;
-  }
-  if (url.pathname !== '/api/gemini/live' && url.pathname !== '/live') return;
-  const auth = await authorizeLiveUpgrade(request, socket, options);
-  if (!auth) return;
+  const env = options?.env || process.env;
   const logTarget = options.logger || logger;
-  const WssCtor = await loadWs({ logger: logTarget });
-  if (!WssCtor) {
-    logWsLifecycle('error', {
-      event: 'ws_server_unavailable',
-      error: 'WebSocketServer is null; Gemini Live WebSocket bridge cannot attach'
-    }, logTarget);
-    writeWsRejection(socket, 503, 'Service Unavailable');
-    return;
-  }
-  if (!liveWss) {
-    liveWss = createLiveWss(WssCtor, options);
-  }
-  liveWss.handleUpgrade(request, socket, head, (ws) => {
-    liveWss.emit('connection', ws, request);
-  });
+  return runUpgradeWithTraceContext(request, async () => {
+    let url;
+    try {
+      url = new URL(request.url, `http://${request.headers.host || 'localhost'}`);
+    } catch {
+      logWsUpgradeRejection(request, 400, 'malformed_upgrade_url', logTarget);
+      writeWsRejection(socket, 400, 'Bad Request');
+      return;
+    }
+    if (url.pathname !== '/api/gemini/live' && url.pathname !== '/live') return;
+    const auth = await authorizeLiveUpgrade(request, socket, options);
+    if (!auth) return;
+    const sessionTraceCtx = auth.traceContext || getTraceContext() || request?.traceContext;
+    if (request && typeof request === 'object') {
+      request.liveAuth = { uid: auth.uid, householdCode: auth.householdCode };
+      if (sessionTraceCtx) {
+        request.traceContext = sessionTraceCtx;
+        request.requestId = sessionTraceCtx.requestId;
+      }
+    }
+    const WssCtor = await loadWs({ logger: logTarget });
+    if (!WssCtor) {
+      logWsLifecycle('error', {
+        event: 'ws_server_unavailable',
+        error: 'WebSocketServer is null; Gemini Live WebSocket bridge cannot attach'
+      }, logTarget, { ctx: sessionTraceCtx });
+      logWsUpgradeRejection(request, 503, 'ws_server_unavailable', logTarget, { ctx: sessionTraceCtx });
+      writeWsRejection(socket, 503, 'Service Unavailable');
+      return;
+    }
+    if (!liveWss) {
+      liveWss = createLiveWss(WssCtor, options);
+    }
+    liveWss.handleUpgrade(request, socket, head, (ws) => {
+      traceStorage.run(sessionTraceCtx, () => {
+        liveWss.emit('connection', ws, request);
+      });
+    });
+  }, env);
 }
 
 export function attachGeminiLiveWebSocket(httpServer, options = {}) {
   const WsServerClass = options.WebSocketServer !== undefined ? options.WebSocketServer : WebSocketServer;
   const logTarget = options.logger || logger;
+  const env = options?.env || process.env;
 
   if (!WsServerClass) {
     logWsLifecycle('error', {
@@ -1212,28 +1373,42 @@ export function attachGeminiLiveWebSocket(httpServer, options = {}) {
   const wss = createLiveWss(WsServerClass, options);
 
   httpServer.on('upgrade', (request, socket, head) => {
-    let url;
-    try {
-      url = new URL(request.url, `http://${request.headers.host || 'localhost'}`);
-    } catch {
-      writeWsRejection(socket, 400, 'Bad Request');
-      return;
-    }
-    if (url.pathname !== '/api/gemini/live' && url.pathname !== '/live') return;
-    authorizeLiveUpgrade(request, socket, options)
-      .then((auth) => {
-        if (!auth) return;
-        wss.handleUpgrade(request, socket, head, (ws) => {
-          wss.emit('connection', ws, request);
+    runUpgradeWithTraceContext(request, () => {
+      let url;
+      try {
+        url = new URL(request.url, `http://${request.headers.host || 'localhost'}`);
+      } catch {
+        logWsUpgradeRejection(request, 400, 'malformed_upgrade_url', logTarget);
+        writeWsRejection(socket, 400, 'Bad Request');
+        return;
+      }
+      if (url.pathname !== '/api/gemini/live' && url.pathname !== '/live') return;
+      authorizeLiveUpgrade(request, socket, options)
+        .then((auth) => {
+          if (!auth) return;
+          const sessionTraceCtx = auth.traceContext || getTraceContext() || request?.traceContext;
+          if (request && typeof request === 'object') {
+            request.liveAuth = { uid: auth.uid, householdCode: auth.householdCode };
+            if (sessionTraceCtx) {
+              request.traceContext = sessionTraceCtx;
+              request.requestId = sessionTraceCtx.requestId;
+            }
+          }
+          wss.handleUpgrade(request, socket, head, (ws) => {
+            traceStorage.run(sessionTraceCtx, () => {
+              wss.emit('connection', ws, request);
+            });
+          });
+        })
+        .catch((err) => {
+          logWsLifecycle('error', {
+            event: 'ws_upgrade_auth_error',
+            error: sanitizeWsLogText(err?.message || err)
+          }, logTarget);
+          logWsUpgradeRejection(request, 503, 'ws_upgrade_auth_error', logTarget);
+          writeWsRejection(socket, 503, 'Service Unavailable');
         });
-      })
-      .catch((err) => {
-        logWsLifecycle('error', {
-          event: 'ws_upgrade_auth_error',
-          error: sanitizeWsLogText(err?.message || err)
-        }, logTarget);
-        writeWsRejection(socket, 503, 'Service Unavailable');
-      });
+    }, env);
   });
 
   return wss;
