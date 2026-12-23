@@ -16,7 +16,7 @@ import { Sound } from "../audio/sfx.js";
 import { persistentLink, isPermissionDeniedError } from "./persistentLinkService.js";
 import { firestoreSync } from "./firestoreSyncService.js";
 import { ledgerClient } from "./ledgerClient.js";
-import { isExistingActiveHousehold, hasLocalHouseholdProgress, usableHouseholdCode, isActiveUnlinkedOnboardingStep } from "../utils/householdHeuristics.js";
+import { resolveHouseholdReadiness, isActiveOnboardingStep, isActiveUnlinkedOnboardingStep, usableHouseholdCode } from "../utils/householdHeuristics.js";
 import { trackEvent } from "./analyticsService.js";
 import {
   OAUTH_REDIRECT_PENDING_KEY,
@@ -234,17 +234,20 @@ class FirebaseAuthService {
     const wasAuthReady = state.isAuthReady;
     state.isAuthReady = true;
 
-    // REVOCATION BARRIER: If device is revoked, prohibit auto-healing into active household
+    // REVOCATION BARRIER & READINESS CLASSIFICATION:
+    // Use the shared pure resolver so revocation, existing households, active parent onboarding,
+    // and unauthenticated visitors follow one consistent contract across store, auth, and main.
     const myDeviceId = firestoreSync.getDeviceId ? firestoreSync.getDeviceId() : (typeof localStorage !== 'undefined' ? localStorage.getItem('stitch_device_id') : null);
-    const isRevoked = Boolean(
-      state.isDeviceRevoked === true ||
-      (myDeviceId && (
-        state.devices?.[myDeviceId]?.revoked === true ||
-        (Array.isArray(state.revokedDeviceIds) && state.revokedDeviceIds.includes(myDeviceId))
-      ))
-    );
+    const linkedCode = persistentLink.isLinked() ? usableHouseholdCode(persistentLink.getSession()?.householdCode) : '';
+    const isSignedInParent = Boolean(user && !user.isAnonymous);
+    const readiness = resolveHouseholdReadiness(state, {
+      deviceId: myDeviceId,
+      persistentCode: linkedCode,
+      hasConfirmedAuthSession: isSignedInParent,
+      preserveUnlinkedOnboarding: true
+    });
 
-    if (isRevoked) {
+    if (readiness.status === 'revoked') {
       console.warn("Firebase Auth: Device is revoked by household parent. Keeping locked to Auth Wall.");
       trackEvent('auth_device_revoked_blocked', {
         step: 'auth',
@@ -258,29 +261,22 @@ class FirebaseAuthService {
       state.isDeviceRevoked = true;
       if (state.household) {
         state.household.syncCode = '';
-        if (state.household.parentUser?.isAnonymous) {
+        if (readiness.shouldClearParentUser && state.household.parentUser) {
           delete state.household.parentUser;
         }
       }
       store.saveState(false);
       return;
     }
-    if (user && !user.isAnonymous) {
+    if (isSignedInParent) {
       console.log("Firebase Auth: parent account signed in");
       store.clearAuthError();
 
-      // Evaluate local household status BEFORE writing state.household.parentUser
-      // so brand-new non-anonymous parents are routed to the choice screen instead of
-      // being given a shared default household. A retired shared code counts as none.
-      const localCode = usableHouseholdCode(state.household?.syncCode)
-        || (persistentLink.isLinked() ? usableHouseholdCode(persistentLink.getSession()?.householdCode) : '');
-      const isExistingLocalHousehold = isExistingActiveHousehold({
-        ...state,
-        household: { ...state.household, syncCode: localCode }
-      });
-      const hasLocalProgress = hasLocalHouseholdProgress(state);
+      const localCode = readiness.syncCode;
+      const isExistingLocalHousehold = readiness.status === 'existing_household';
 
       const prevParentUser = state.household?.parentUser || null;
+      const sameParent = Boolean(prevParentUser && !prevParentUser.isAnonymous && prevParentUser.uid === user.uid);
       const nextDisplayName = user.displayName || (user.email ? user.email.split('@')[0] : "Parent Admin");
       const nextPhotoURL = user.photoURL || null;
       const nextEmailVerified = Boolean(user.emailVerified);
@@ -426,9 +422,9 @@ class FirebaseAuthService {
             outcome: 'existing_local_household',
             is_revoked: false
           });
-        } else if (hasLocalProgress) {
-          // Heroes/progress on this device but no household of its own (none, or only the
-          // retired shared code): keep playing local-only (no link, no join, no cloud writes)
+        } else if (isExistingLocalHousehold) {
+          // Existing local-only family (heroes/progress or saved parent records) without a
+          // household code of its own: keep playing local-only (no link, no join, no cloud writes)
           // until the parent creates a household or joins one by code from Household Link.
           state.household.syncCode = '';
           state.isAuthenticated = true;
@@ -442,13 +438,17 @@ class FirebaseAuthService {
             is_revoked: false
           });
         } else {
-          // Brand-new parent user: route to 2-Card Choice Screen (Create vs Join)!
+          // Brand-new parent user: preserve active onboarding step (e.g. 'create' across reload)
+          // for the same signed-in parent, otherwise route to the 2-Card Choice Screen!
+          const nextOnboardingStep = (sameParent && isActiveOnboardingStep(state.householdSetupStep))
+            ? state.householdSetupStep
+            : 'choice';
           state.household.syncCode = '';
           state.isAuthenticated = true;
           state.isHouseholdConfigured = false;
-          state.householdSetupStep = 'choice';
+          state.householdSetupStep = nextOnboardingStep;
           trackEvent('auth_outcome', {
-            step: 'choice',
+            step: nextOnboardingStep,
             method: 'google',
             outcome: 'new_user_choice',
             is_revoked: false
@@ -491,33 +491,30 @@ class FirebaseAuthService {
         console.log("Firebase Auth: No active session (offline or child/household device)");
       }
 
-      if (state.household?.parentUser?.isAnonymous) {
+      if (readiness.shouldClearParentUser && state.household?.parentUser?.isAnonymous) {
         delete state.household.parentUser;
       }
-      const activeHouseholdCode = usableHouseholdCode(state.household?.syncCode)
-        || (persistentLink.isLinked() ? usableHouseholdCode(persistentLink.getSession()?.householdCode) : '');
-      const hasConfiguredHousehold = isExistingActiveHousehold({
-        ...state,
-        household: { ...state.household, syncCode: activeHouseholdCode }
-      });
+      const activeHouseholdCode = readiness.syncCode;
 
-      if (hasConfiguredHousehold && !activeHouseholdCode) {
-        // Local heroes/progress but no household of its own (none, or only the retired
-        // shared code): stay local-only. No persistent link, no join, no cloud sync.
+      if (readiness.status === 'existing_household' && !activeHouseholdCode) {
+        // Local heroes/progress or configured local parents but no household code of its own:
+        // stay local-only. No persistent link, no join, no cloud sync.
         console.log('🛡️ Device kept local-only (no household code yet)');
         state.household.syncCode = '';
-        state.isAuthenticated = true;
-        state.isHouseholdConfigured = true;
-        state.householdSetupStep = state.pendingHouseholdHandoff === true ? 'handoff' : 'ready';
+        state.isAuthenticated = readiness.isAuthenticated;
+        state.isHouseholdConfigured = readiness.isHouseholdConfigured;
+        state.pendingHouseholdHandoff = readiness.pendingHouseholdHandoff;
+        state.householdSetupStep = readiness.householdSetupStep;
         state.household.lastSync = "This device only";
         store.notify();
-      } else if (hasConfiguredHousehold) {
+      } else if (readiness.status === 'existing_household') {
         const resolvedCode = activeHouseholdCode;
         console.log('🛡️ Active household device retained');
         state.household.syncCode = resolvedCode;
-        state.isAuthenticated = true;
-        state.isHouseholdConfigured = true;
-        state.householdSetupStep = state.pendingHouseholdHandoff === true ? 'handoff' : 'ready';
+        state.isAuthenticated = readiness.isAuthenticated;
+        state.isHouseholdConfigured = readiness.isHouseholdConfigured;
+        state.pendingHouseholdHandoff = readiness.pendingHouseholdHandoff;
+        state.householdSetupStep = readiness.householdSetupStep;
         if (!state.household.lastSync || state.household.lastSync === "Not connected") {
           state.household.lastSync = persistentLink.isLinked() ? "Auto-Synced" : "Household Active";
         }
@@ -531,28 +528,30 @@ class FirebaseAuthService {
         store.notify();
       } else {
         const hadParentUser = Boolean(state.household?.parentUser);
-        if (hadParentUser) {
+        if (readiness.shouldClearParentUser && hadParentUser) {
           delete state.household.parentUser;
         }
-        const preserveStep = isActiveUnlinkedOnboardingStep(state.householdSetupStep);
+        const preserveStep = isActiveUnlinkedOnboardingStep(readiness.householdSetupStep);
+        const stepChanged = state.householdSetupStep !== readiness.householdSetupStep;
         const stateChanged =
           !wasAuthReady ||
           hadParentUser ||
           Boolean(state.household.syncCode) ||
           state.isAuthenticated !== false ||
           state.isHouseholdConfigured !== false ||
-          (!preserveStep && state.householdSetupStep !== 'auth') ||
+          stepChanged ||
           state.household.lastSync !== "Not connected";
 
-        state.isAuthenticated = false;
-        state.isHouseholdConfigured = false;
-        if (!preserveStep) {
-          state.householdSetupStep = 'auth';
-        }
+        state.isAuthenticated = readiness.isAuthenticated;
+        state.isHouseholdConfigured = readiness.isHouseholdConfigured;
+        state.pendingHouseholdHandoff = readiness.pendingHouseholdHandoff;
+        state.householdSetupStep = readiness.householdSetupStep;
         state.household.syncCode = '';
         state.household.lastSync = "Not connected";
 
-        if (!preserveStep || stateChanged) {
+        if (hadParentUser || stepChanged) {
+          store.saveState(false);
+        } else if (!preserveStep || stateChanged) {
           store.notify();
         }
       }
@@ -795,8 +794,14 @@ class FirebaseAuthService {
       return { verified: false, email: '' };
     }
 
+    const authGeneration = this._authGeneration || 0;
+    const isStale = () => authGeneration !== (this._authGeneration || 0);
+
     if (typeof user.reload === 'function') {
       await user.reload();
+    }
+    if (isStale()) {
+      return { verified: false, email: '', stale: true };
     }
     const refreshedUser = (auth.currentUser && auth.currentUser.uid === user.uid) ? auth.currentUser : user;
     this.currentUser = refreshedUser;
@@ -804,6 +809,9 @@ class FirebaseAuthService {
     // Force an ID token refresh because Firestore security rules read request.auth.token.email_verified from the JWT.
     if (typeof refreshedUser.getIdToken === 'function') {
       await refreshedUser.getIdToken(true);
+    }
+    if (isStale()) {
+      return { verified: false, email: '', stale: true };
     }
 
     const isVerified = Boolean(refreshedUser.emailVerified);
@@ -813,20 +821,21 @@ class FirebaseAuthService {
 
     if (isVerified) {
       const cleanEmail = String(refreshedUser.email || state.household?.parentUser?.email || '').trim();
-      if (cleanEmail && state.household) {
-        if (!Array.isArray(state.household.parentEmails)) {
-          state.household.parentEmails = [];
-        }
-        const alreadyListed = state.household.parentEmails.some(
-          (em) => String(em || '').trim().toLowerCase() === cleanEmail.toLowerCase()
-        );
-        if (!alreadyListed) {
-          state.household.parentEmails.push(cleanEmail);
-        }
-      }
+      const householdCode = usableHouseholdCode(state.household?.syncCode);
 
-      const householdCode = (state.household?.syncCode || '').trim().toUpperCase();
-      if (householdCode && householdCode.length >= 4) {
+      if (householdCode) {
+        if (cleanEmail && state.household) {
+          if (!Array.isArray(state.household.parentEmails)) {
+            state.household.parentEmails = [];
+          }
+          const alreadyListed = state.household.parentEmails.some(
+            (em) => String(em || '').trim().toLowerCase() === cleanEmail.toLowerCase()
+          );
+          if (!alreadyListed) {
+            state.household.parentEmails.push(cleanEmail);
+          }
+        }
+
         try {
           await persistentLink.establishPersistentLink({
             userId: refreshedUser.uid,
@@ -840,6 +849,25 @@ class FirebaseAuthService {
         if (state.isHouseholdConfigured) {
           firestoreSync.pushStateToCloud(true);
         }
+      } else {
+        // No active household code yet: reuse handleAuthUser to run verified-email invite
+        // discovery, auto-join, persistent linking, and Join recovery routing with generation guards.
+        const genBeforeHandle = this._authGeneration || 0;
+        await this.handleAuthUser(refreshedUser);
+        if ((this._authGeneration || 0) !== genBeforeHandle + 1) {
+          return { verified: false, email: '', stale: true };
+        }
+        const nextState = store.getState();
+        const joinedCode = usableHouseholdCode(nextState.household?.syncCode);
+        const householdJoined = Boolean(joinedCode && nextState.isHouseholdConfigured);
+        const recoveryRequired = Boolean(!householdJoined && nextState.householdSetupStep === 'join');
+        return {
+          verified: true,
+          email: refreshedUser.email || '',
+          householdJoined,
+          recoveryRequired,
+          householdCode: joinedCode
+        };
       }
     }
 

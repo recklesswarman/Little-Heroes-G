@@ -48,6 +48,7 @@ import {
 import { ledgerClient } from '../services/ledgerClient.js';
 import { walletService } from '../services/walletService.js';
 import { firestoreSync, getDeviceFriendlyName, getDeviceIcon } from '../services/firestoreSyncService.js';
+import { persistentLink } from '../services/persistentLinkService.js';
 import { cloudFunctionsService } from '../services/cloudFunctionsService.js';
 import { aiDevelopmentalReportService } from '../services/aiDevelopmentalReportService.js';
 import { isRealLifeRewardForHero } from '../../shared/familyInsights.js';
@@ -531,6 +532,7 @@ function copyTextToClipboard(text) {
 let deletingKid = null;
 let isNewHouseholdModalOpen = false;
 let isCreatingNewHousehold = false;
+let isRetryingAdminCloudLink = false;
 let newHouseholdDraftName = '';
 let newHouseholdError = '';
 let selectedAvatarUrl = KID_AVATARS[0].url;
@@ -1012,7 +1014,7 @@ export function renderParentPortalView() {
                       <p class="font-headline text-xs font-black text-inverse-surface truncate">Set Parent PIN</p>
                       <p class="text-[11px] text-on-surface-variant font-medium truncate">Currently using default 1234</p>
                     </div>
-                    <button id="quick-setup-pin-btn" type="button" class="shrink-0 min-h-[36px] bg-secondary hover:brightness-110 text-on-secondary font-headline text-xs font-black px-3 py-1.5 rounded-lg active:scale-95 transition-all">
+                    <button id="quick-setup-pin-btn" type="button" class="shrink-0 inline-flex items-center justify-center min-h-[44px] min-w-[44px] bg-secondary hover:brightness-110 text-on-secondary font-headline text-xs font-black px-3 py-1.5 rounded-lg active:scale-95 transition-all">
                       Set Parent PIN
                     </button>
                   </div>
@@ -1024,7 +1026,7 @@ export function renderParentPortalView() {
                     <p class="font-headline text-xs font-black text-inverse-surface truncate">Add New Kid</p>
                     <p class="text-[11px] text-on-surface-variant font-medium truncate">${heroes.length} ${heroes.length === 1 ? 'starter profile active' : 'child profiles active'}</p>
                   </div>
-                  <button id="quick-setup-add-kid-btn" type="button" class="shrink-0 min-h-[36px] bg-primary hover:brightness-110 text-on-primary font-headline text-xs font-black px-3 py-1.5 rounded-lg active:scale-95 transition-all">
+                  <button id="quick-setup-add-kid-btn" type="button" class="shrink-0 inline-flex items-center justify-center min-h-[44px] min-w-[44px] bg-primary hover:brightness-110 text-on-primary font-headline text-xs font-black px-3 py-1.5 rounded-lg active:scale-95 transition-all">
                     + Add New Kid
                   </button>
                 </div>
@@ -1033,7 +1035,7 @@ export function renderParentPortalView() {
                     <p class="font-headline text-xs font-black text-inverse-surface truncate">Review Routines</p>
                     <p class="text-[11px] text-on-surface-variant font-medium truncate">Customize daily chores &amp; reward points</p>
                   </div>
-                  <button id="quick-setup-routines-btn" type="button" class="shrink-0 min-h-[36px] bg-surface-container-highest hover:bg-surface-bright text-inverse-surface font-headline text-xs font-black px-3 py-1.5 rounded-lg border border-surface-container-highest active:scale-95 transition-all">
+                  <button id="quick-setup-routines-btn" type="button" class="shrink-0 inline-flex items-center justify-center min-h-[44px] min-w-[44px] bg-surface-container-highest hover:bg-surface-bright text-inverse-surface font-headline text-xs font-black px-3 py-1.5 rounded-lg border border-surface-container-highest active:scale-95 transition-all">
                     Review Routines
                   </button>
                 </div>
@@ -2414,6 +2416,51 @@ export function renderParentPortalView() {
               </button>
             </div>
 
+            ${(() => {
+              const linkService = store.persistentLinkService || persistentLink;
+              const linkSyncState = typeof linkService?.getLinkSyncState === 'function'
+                ? linkService.getLinkSyncState()
+                : null;
+              const status = isRetryingAdminCloudLink ? 'pending' : linkSyncState?.status;
+              if (status !== 'pending' && status !== 'failed') return '';
+              const isFailed = status === 'failed';
+              return `
+                <div class="px-4 pb-3">
+                  <div
+                    id="admin-cloud-link-status"
+                    role="${isFailed ? 'alert' : 'status'}"
+                    data-cloud-link-status="${escapeHtml(status)}"
+                    class="rounded-2xl border px-4 py-3 text-xs font-bold flex flex-wrap items-center justify-between gap-2.5 ${
+                      isFailed
+                        ? 'border-rose-500/45 bg-rose-500/15 text-rose-200'
+                        : 'border-amber-400/40 bg-amber-500/15 text-amber-200'
+                    }"
+                  >
+                    <div class="flex items-start gap-2 min-w-0 flex-1">
+                      ${isFailed
+                        ? renderIcon('warning', { className: 'text-base text-rose-300 shrink-0 mt-0.5' })
+                        : renderIcon('sync', { className: 'text-base text-amber-300 shrink-0 mt-0.5 animate-spin' })
+                      }
+                      <span class="leading-snug">
+                        ${isFailed
+                          ? escapeHtml(linkSyncState?.error || 'Cloud account linking could not complete. Your household is saved on this device.')
+                          : 'Household saved on this device. Cloud linking is continuing in the background.'
+                        }
+                      </span>
+                    </div>
+                    <button
+                      id="admin-retry-cloud-link-btn"
+                      type="button"
+                      ${isRetryingAdminCloudLink ? 'disabled' : ''}
+                      class="inline-flex items-center justify-center min-h-[44px] min-w-[44px] shrink-0 px-3 py-1.5 rounded-xl border border-current/40 hover:bg-white/10 active:scale-95 font-headline text-xs font-black transition-all cursor-pointer ${isRetryingAdminCloudLink ? 'opacity-60 pointer-events-none' : ''}"
+                    >
+                      ${isRetryingAdminCloudLink ? 'Retrying...' : 'Retry Link'}
+                    </button>
+                  </div>
+                </div>
+              `;
+            })()}
+
             ${
               isHouseholdDevicesExpanded
                 ? `
@@ -2528,7 +2575,7 @@ export function renderParentPortalView() {
                         : renderIcon('check_circle', { className: 'text-emerald-400 text-lg shrink-0', filled: true })}
                       ${lastAuthorizedParent.autoDiscoveryEnabled === false
                         ? `<span>Co-parent saved locally: share your Household Sync Code with <strong class="font-bold text-white">${escapeHtml(lastAuthorizedParent.email)}</strong> so they can connect manually.</span>`
-                        : `<span>Co-parent authorized: <strong class="font-bold text-white">${escapeHtml(lastAuthorizedParent.email)}</strong> can sign in with Google to join automatically.</span>`}
+                        : `<span>Co-parent authorized: <strong class="font-bold text-white">${escapeHtml(lastAuthorizedParent.email)}</strong> can sign in with Google or sign up with Email &amp; Password (after verifying their email) to join automatically.</span>`}
                     </div>
                     <button id="coparent-banner-copy-code-btn" type="button" data-sync-code="${escapeHtml(state.household.syncCode || lastAuthorizedParent.syncCode || '')}" class="shrink-0 bg-surface-container-high hover:bg-surface-bright border border-surface-container-highest text-inverse-surface rounded-full px-3.5 py-1.5 text-[11px] font-mono font-bold transition-colors active:scale-95">
                       Copy Code: ${escapeHtml(state.household.syncCode || lastAuthorizedParent.syncCode || '')}
@@ -3611,7 +3658,7 @@ function renderAddParentModal() {
     const codeText = escapeHtml(addParentSuccess.syncCode || syncCode);
     const autoDiscoveryEnabled = addParentSuccess.autoDiscoveryEnabled === true;
     const signInInstructions = autoDiscoveryEnabled
-      ? `You've been added as a Parent Admin for ${householdName} on Little Hero Adventures! Open the app and tap "Continue with Google" using ${addParentSuccess.email} to join automatically. Fallback Household Sync Code: ${addParentSuccess.syncCode || syncCode}`
+      ? `You've been added as a Parent Admin for ${householdName} on Little Hero Adventures! Open the app and tap "Continue with Google" or sign up with Email & Password using ${addParentSuccess.email} (and verify your email) to join automatically. Fallback Household Sync Code: ${addParentSuccess.syncCode || syncCode}`
       : `You've been added as a Parent Admin for ${householdName} on Little Hero Adventures! Open the app, choose "Join Existing Household", and enter this Household Sync Code: ${addParentSuccess.syncCode || syncCode}`;
     return `
       <div id="add-parent-modal-backdrop" data-modal-backdrop class="fixed inset-0 bg-[#09141e]/85 backdrop-blur-md z-50 flex items-center justify-center p-4 animate-fade-in select-none">
@@ -3628,7 +3675,7 @@ function renderAddParentModal() {
 
           ${autoDiscoveryEnabled ? `
             <div class="bg-emerald-500/10 border border-emerald-500/30 rounded-2xl p-4 text-xs text-emerald-100 leading-relaxed">
-              <strong class="text-white">${invitedEmail}</strong> can now tap <strong class="text-white">Continue with Google</strong> on their device to join <strong class="text-white">${escapeHtml(householdName)}</strong> automatically as a Parent Administrator.
+              <strong class="text-white">${invitedEmail}</strong> can now tap <strong class="text-white">Continue with Google</strong> or sign up with <strong class="text-white">Email &amp; Password</strong> (then verify their email) on their device to join <strong class="text-white">${escapeHtml(householdName)}</strong> automatically as a Parent Administrator.
             </div>
           ` : `
             <div id="add-parent-offline-handoff-notice" class="bg-secondary/10 border border-secondary/40 rounded-2xl p-4 text-xs text-secondary-fixed leading-relaxed">
@@ -6161,6 +6208,26 @@ export function attachParentPortalListeners() {
         newHouseholdError = err?.message || 'Could not create household right now. Please try again.';
       } finally {
         isCreatingNewHousehold = false;
+        store.notify();
+      }
+    });
+  }
+
+  const adminRetryCloudLinkBtn = document.getElementById('admin-retry-cloud-link-btn');
+  if (adminRetryCloudLinkBtn) {
+    adminRetryCloudLinkBtn.addEventListener('click', async () => {
+      if (isRetryingAdminCloudLink) return;
+      const linkService = store.persistentLinkService || persistentLink;
+      if (!linkService || typeof linkService.retryPendingCloudLink !== 'function') return;
+      Sound.click();
+      isRetryingAdminCloudLink = true;
+      store.notify();
+      try {
+        await linkService.retryPendingCloudLink({ force: true });
+      } catch (err) {
+        console.warn('Could not retry cloud link from ParentPortalView:', err);
+      } finally {
+        isRetryingAdminCloudLink = false;
         store.notify();
       }
     });

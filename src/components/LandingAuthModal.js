@@ -139,6 +139,8 @@ let joinInviteTokenDraft = '';
 let verificationFeedbackMessage = '';
 let verificationFeedbackTone = 'info'; // 'info' | 'success' | 'error'
 let isVerificationActionLoading = false;
+let isChoiceSignOutLoading = false;
+let choiceSignOutError = '';
 let createWizardStep = 1; // 1: Family & Hero, 2: Tier & Personalization, 3: Companion & Launch
 let createSelectedPetId = DEFAULT_STARTER_COMPANION_ID;
 let createShowAllPets = false;
@@ -150,6 +152,9 @@ let handoffShareTimer = null;
 let handoffShowManualInstall = false;
 let handoffInstallMessage = '';
 let handoffShowQuickAdd = false;
+let isLaunchFamilyLoading = false;
+let launchFamilyError = '';
+let isHandoffLinkRetrying = false;
 
 subscribeInstallPrompt(() => {
   const st = store.getState();
@@ -309,11 +314,19 @@ export function setLandingAuthUiState(next = {}) {
   if (typeof next.verificationFeedbackMessage === 'string') verificationFeedbackMessage = next.verificationFeedbackMessage;
   if (typeof next.verificationFeedbackTone === 'string') verificationFeedbackTone = next.verificationFeedbackTone;
   if (typeof next.isVerificationActionLoading === 'boolean') isVerificationActionLoading = next.isVerificationActionLoading;
+  if (typeof next.isChoiceSignOutLoading === 'boolean') isChoiceSignOutLoading = next.isChoiceSignOutLoading;
+  if (typeof next.choiceSignOutError === 'string') choiceSignOutError = next.choiceSignOutError;
   if (typeof next.createWizardStep === 'number' && [1, 2, 3].includes(next.createWizardStep)) {
     createWizardStep = next.createWizardStep;
   }
   if (typeof next.createShowAllPets === 'boolean') {
     createShowAllPets = next.createShowAllPets;
+  }
+  if (typeof next.isLaunchFamilyLoading === 'boolean') {
+    isLaunchFamilyLoading = next.isLaunchFamilyLoading;
+  }
+  if (typeof next.launchFamilyError === 'string') {
+    launchFamilyError = next.launchFamilyError;
   }
 }
 
@@ -326,6 +339,10 @@ function resetOnboardingDrafts({ preserveRecovery = false } = {}) {
   joinInviteTokenDraft = '';
   joinErrorMessage = '';
   isJoinLoading = false;
+  isLaunchFamilyLoading = false;
+  launchFamilyError = '';
+  isHandoffLinkRetrying = false;
+  choiceSignOutError = '';
   if (!preserveRecovery && typeof store.clearPendingJoinRecovery === 'function') {
     store.clearPendingJoinRecovery();
   }
@@ -350,6 +367,8 @@ export function renderLandingAuthModal() {
     resetOnboardingDrafts({ preserveRecovery: true });
     verificationFeedbackMessage = '';
     verificationFeedbackTone = 'info';
+    isChoiceSignOutLoading = false;
+    choiceSignOutError = '';
   }
   lastDraftOwnerUid = draftOwnerUid;
   const pendingRecovery = typeof store.consumePendingJoinRecovery === 'function'
@@ -702,6 +721,8 @@ function renderEmailErrorRecoveryButtons(errorCode) {
  */
 function renderHouseholdChoiceScreen(parentDisplayName, parentUser = null) {
   const safeParentName = escapeHtml(parentDisplayName);
+  const rawAccountIdentity = (parentUser?.email || '').trim() || (parentDisplayName || '').trim() || 'Signed-in account';
+  const safeAccountIdentity = escapeHtml(rawAccountIdentity);
   const isEmailUnverified = Boolean(
     parentUser &&
     !parentUser.isAnonymous &&
@@ -727,6 +748,33 @@ function renderHouseholdChoiceScreen(parentDisplayName, parentUser = null) {
           : 'Your account is verified. How would you like to set up your family devices?'
         }
       </p>
+    </div>
+
+    <div
+      id="choice-account-bar"
+      class="bg-surface-container-low/80 border border-surface-container-highest rounded-2xl px-3.5 py-2.5 flex flex-col gap-2 text-left"
+    >
+      <div class="flex flex-wrap sm:flex-nowrap items-center justify-between gap-2.5">
+        <div class="flex flex-col min-w-0 flex-1">
+          <span class="text-[11px] font-bold text-slate-400 leading-tight">Signed in as</span>
+          <span data-choice-account-identity="true" class="text-xs font-bold text-white break-all leading-snug">
+            ${safeAccountIdentity}
+          </span>
+        </div>
+        <button
+          id="choice-signout-btn"
+          type="button"
+          class="min-h-[44px] px-3.5 py-2 rounded-xl border border-slate-500/50 bg-surface-container-high hover:bg-surface-bright hover:border-slate-400/70 text-slate-100 font-headline text-xs font-black active:scale-[0.98] transition-all shrink-0 cursor-pointer ${isChoiceSignOutLoading ? 'opacity-60 pointer-events-none' : ''}"
+          ${isChoiceSignOutLoading ? 'disabled aria-busy="true"' : ''}
+        >
+          ${isChoiceSignOutLoading ? 'Signing out...' : 'Sign out'}
+        </button>
+      </div>
+      ${choiceSignOutError ? `
+        <p role="status" data-choice-signout-error="true" class="text-xs font-bold leading-snug text-secondary-fixed">
+          ${escapeHtml(choiceSignOutError)}
+        </p>
+      ` : ''}
     </div>
 
     ${isEmailUnverified ? `
@@ -973,7 +1021,7 @@ function renderCreateHouseholdScreen(parentDisplayName) {
   return `
     <!-- Top Bar -->
     <header class="flex items-center justify-between px-5 sm:px-8 py-3.5 bg-surface-container-low/80 border-b border-outline-variant/60">
-      <button type="button" id="${topBackId}" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors text-xs sm:text-sm font-bold min-h-[40px] active:scale-95 cursor-pointer">
+      <button type="button" id="${topBackId}" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors text-xs sm:text-sm font-bold min-h-[44px] min-w-[44px] active:scale-95 cursor-pointer">
         ${renderIcon('arrow_back', { className: 'text-[18px]' })}
         <span>Back</span>
       </button>
@@ -1024,7 +1072,7 @@ function renderCreateHouseholdScreen(parentDisplayName) {
                 <button
                   type="button"
                   id="btn-add-setup-child"
-                  class="text-xs font-headline font-black text-primary hover:text-primary/80 bg-primary-container/15 hover:bg-primary-container/25 border border-primary/40 rounded-full px-3 py-1 transition-all cursor-pointer active:scale-95"
+                  class="inline-flex items-center justify-center min-h-[44px] min-w-[44px] text-xs font-headline font-black text-primary hover:text-primary/80 bg-primary-container/15 hover:bg-primary-container/25 border border-primary/40 rounded-full px-3 py-1 transition-all cursor-pointer active:scale-95"
                 >
                   + Add Sibling
                 </button>
@@ -1068,7 +1116,7 @@ function renderCreateHouseholdScreen(parentDisplayName) {
                         type="button"
                         data-remove-child-index="${idx}"
                         aria-label="Remove child ${idx + 1}"
-                        class="landing-remove-child-btn w-9 h-9 rounded-xl bg-surface-container-high hover:bg-amber-500/20 text-on-surface-variant hover:text-amber-300 flex items-center justify-center shrink-0 transition-colors cursor-pointer"
+                        class="landing-remove-child-btn w-11 h-11 min-w-[44px] min-h-[44px] rounded-xl bg-surface-container-high hover:bg-amber-500/20 text-on-surface-variant hover:text-amber-300 flex items-center justify-center shrink-0 transition-colors cursor-pointer"
                       >
                         ${renderIcon('close', { className: 'text-base' })}
                       </button>
@@ -1140,7 +1188,9 @@ function renderCreateHouseholdScreen(parentDisplayName) {
             siblingNoticeHtml,
             personalizationDraft: createPersonalizationDraft,
             selectedPetId: createSelectedPetId,
-            showAllPets: createShowAllPets
+            showAllPets: createShowAllPets,
+            isLaunching: isLaunchFamilyLoading,
+            launchError: launchFamilyError
           })
         : renderCreateWizardLazyFallback(3))
       : ''}
@@ -1263,6 +1313,23 @@ function renderHouseholdHandoffScreen() {
   const installState = getInstallPromptState();
   const canAddMoreChildren = heroes.length < MAX_SETUP_CHILDREN;
   const showIosSteps = installState.isIosSafari || handoffShowManualInstall;
+  // Set by the cloud bootstrap; importing the service here would pull Firebase into this chunk.
+  const linkService = store.persistentLinkService || null;
+  const linkSyncState = typeof linkService?.getLinkSyncState === 'function'
+    ? linkService.getLinkSyncState()
+    : null;
+  const hasSignedInParent = Boolean(
+    state.household?.parentUser &&
+    state.household.parentUser.isAnonymous !== true &&
+    state.household.parentUser.uid &&
+    !String(state.household.parentUser.uid).startsWith('parent_')
+  );
+  const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+  const cloudSyncStatus = isHandoffLinkRetrying
+    ? 'pending'
+    : (linkSyncState?.status === 'pending' || linkSyncState?.status === 'failed' || linkSyncState?.status === 'linked'
+        ? linkSyncState.status
+        : (hasSignedInParent ? (isOffline ? 'pending' : (linkService?.isLinked?.() ? 'linked' : 'pending')) : 'local'));
   const isManualInstallToggle = !installState.canPrompt || showIosSteps;
 
   return `
@@ -1274,7 +1341,7 @@ function renderHouseholdHandoffScreen() {
       <button
         id="handoff-skip-btn"
         type="button"
-        class="text-xs font-headline font-bold text-slate-400 hover:text-white px-2.5 py-1 rounded-full hover:bg-slate-800/80 transition-colors cursor-pointer"
+        class="inline-flex items-center justify-center min-h-[44px] min-w-[44px] text-xs font-headline font-bold text-slate-400 hover:text-white px-2.5 py-1 rounded-full hover:bg-slate-800/80 transition-colors cursor-pointer"
       >
         Skip →
       </button>
@@ -1311,7 +1378,7 @@ function renderHouseholdHandoffScreen() {
           id="handoff-add-child-chip-btn"
           type="button"
           aria-expanded="${handoffShowQuickAdd ? 'true' : 'false'}"${handoffShowQuickAdd ? ' aria-controls="handoff-quick-add-form"' : ''}
-          class="flex items-center gap-1 bg-[#131d2e]/60 hover:bg-[#1b283e] border border-dashed border-slate-600 rounded-full py-1.5 px-3 text-xs font-headline font-semibold text-slate-300 transition-colors cursor-pointer"
+          class="flex items-center justify-center gap-1 min-h-[44px] min-w-[44px] bg-[#131d2e]/60 hover:bg-[#1b283e] border border-dashed border-slate-600 rounded-full py-1.5 px-3 text-xs font-headline font-semibold text-slate-300 transition-colors cursor-pointer"
         >
           <span>+ Add</span>
         </button>
@@ -1330,10 +1397,10 @@ function renderHouseholdHandoffScreen() {
             type="text"
             placeholder="e.g. Maya"
             required
-            class="w-full bg-[#090e17] border border-slate-700 focus:border-emerald-400 rounded-xl px-3 py-2 text-xs font-bold text-white"
+            class="w-full min-h-[44px] bg-[#090e17] border border-slate-700 focus:border-emerald-400 rounded-xl px-3 py-2 text-xs font-bold text-white"
           />`
         })}
-        <button type="submit" class="bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-headline text-xs font-black px-3.5 py-2 rounded-xl cursor-pointer shrink-0">
+        <button type="submit" class="inline-flex items-center justify-center min-h-[44px] min-w-[44px] bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-headline text-xs font-black px-3.5 py-2 rounded-xl cursor-pointer shrink-0">
           Add Hero
         </button>
       </form>
@@ -1359,7 +1426,7 @@ function renderHouseholdHandoffScreen() {
         <button
           id="handoff-copy-code-btn"
           type="button"
-          class="flex items-center justify-center gap-2 bg-[#1b283e] hover:bg-slate-700 active:scale-[0.98] text-white text-xs font-headline font-bold py-2.5 px-4 rounded-full border border-slate-600/80 transition-all cursor-pointer"
+          class="flex items-center justify-center gap-2 min-h-[44px] min-w-[44px] bg-[#1b283e] hover:bg-slate-700 active:scale-[0.98] text-white text-xs font-headline font-bold py-2.5 px-4 rounded-full border border-slate-600/80 transition-all cursor-pointer"
         >
           ${handoffCopiedFeedback === 'Copied!'
             ? renderIcon('check', { className: 'text-base text-emerald-400' })
@@ -1371,12 +1438,54 @@ function renderHouseholdHandoffScreen() {
         <button
           id="handoff-share-code-btn"
           type="button"
-          class="flex items-center justify-center gap-2 bg-[#1b283e] hover:bg-slate-700 active:scale-[0.98] text-white text-xs font-headline font-bold py-2.5 px-4 rounded-full border border-slate-600/80 transition-all cursor-pointer"
+          class="flex items-center justify-center gap-2 min-h-[44px] min-w-[44px] bg-[#1b283e] hover:bg-slate-700 active:scale-[0.98] text-white text-xs font-headline font-bold py-2.5 px-4 rounded-full border border-slate-600/80 transition-all cursor-pointer"
         >
           ${renderIcon('share', { className: 'text-base text-emerald-400' })}
           <span id="handoff-share-label">${escapeHtml(handoffShareFeedback || 'Share')}</span>
         </button>
       </div>
+
+      ${cloudSyncStatus !== 'local' ? `
+        <div
+          id="handoff-cloud-sync-pill"
+          role="status"
+          data-cloud-link-status="${escapeHtml(cloudSyncStatus)}"
+          class="mt-3.5 px-3 py-2 rounded-2xl border flex items-center justify-between gap-2 text-left text-[11px] font-bold ${
+            cloudSyncStatus === 'linked'
+              ? 'bg-emerald-500/10 border-emerald-400/35 text-emerald-200'
+              : cloudSyncStatus === 'failed'
+                ? 'bg-secondary/15 border-secondary/45 text-secondary-fixed'
+                : 'bg-amber-500/10 border-amber-400/35 text-amber-200'
+          }"
+        >
+          <span class="flex items-center gap-1.5 min-w-0">
+            ${cloudSyncStatus === 'linked'
+              ? renderIcon('check_circle', { className: 'text-sm text-emerald-300 shrink-0' })
+              : cloudSyncStatus === 'failed'
+                ? renderIcon('warning', { className: 'text-sm text-secondary shrink-0' })
+                : renderIcon('sync', { className: 'text-sm text-amber-300 shrink-0 animate-spin' })
+            }
+            <span class="leading-snug">
+              ${cloudSyncStatus === 'linked'
+                ? 'Cloud account linked'
+                : cloudSyncStatus === 'failed'
+                  ? 'Saved on device · Cloud linking paused'
+                  : (isOffline ? 'Saved on device · Will link when online' : 'Saved on device · Linking cloud...')
+              }
+            </span>
+          </span>
+          ${cloudSyncStatus !== 'linked' ? `
+            <button
+              id="handoff-retry-cloud-link-btn"
+              type="button"
+              ${isHandoffLinkRetrying ? 'disabled' : ''}
+              class="inline-flex items-center justify-center min-h-[44px] min-w-[44px] shrink-0 px-2.5 py-1 rounded-lg border border-current/40 hover:bg-white/10 active:scale-95 text-[11px] font-headline font-black transition-all cursor-pointer ${isHandoffLinkRetrying ? 'opacity-60 pointer-events-none' : ''}"
+            >
+              ${isHandoffLinkRetrying ? 'Retrying...' : 'Retry'}
+            </button>
+          ` : ''}
+        </div>
+      ` : ''}
     </section>
 
     <!-- Install on Home Screen Card (PWA) -->
@@ -1402,7 +1511,7 @@ function renderHouseholdHandoffScreen() {
             type="button"${isManualInstallToggle ? `
             aria-expanded="${showIosSteps ? 'true' : 'false'}"` : ''}${showIosSteps ? `
             aria-controls="handoff-ios-install-steps"` : ''}
-            class="shrink-0 bg-amber-400 hover:bg-amber-300 active:scale-[0.97] text-slate-950 font-headline text-xs font-black py-2 px-3.5 rounded-xl transition-all cursor-pointer"
+            class="inline-flex items-center justify-center min-h-[44px] min-w-[44px] shrink-0 bg-amber-400 hover:bg-amber-300 active:scale-[0.97] text-slate-950 font-headline text-xs font-black py-2 px-3.5 rounded-xl transition-all cursor-pointer"
           >
             Install App
           </button>
@@ -1710,7 +1819,27 @@ export function attachLandingAuthModalListeners() {
     authRetryBtn.addEventListener('click', runGoogleSignIn);
   }
 
-  // 4. Choice Buttons (Create vs Join) & Email Verification Controls
+  // 4. Choice Buttons (Create vs Join), Account Sign-Out & Email Verification Controls
+  const choiceSignOutBtn = document.getElementById('choice-signout-btn');
+  if (choiceSignOutBtn) {
+    choiceSignOutBtn.addEventListener('click', async () => {
+      if (isChoiceSignOutLoading) return;
+      Sound.click();
+      isChoiceSignOutLoading = true;
+      choiceSignOutError = '';
+      store.notify();
+      try {
+        const firebaseAuth = await loadFirebaseAuth();
+        await firebaseAuth.signOut();
+      } catch (err) {
+        choiceSignOutError = err?.message || 'Could not sign out right now. Please try again.';
+      } finally {
+        isChoiceSignOutLoading = false;
+        store.notify();
+      }
+    });
+  }
+
   const choiceResendBtn = document.getElementById('choice-resend-verification-btn');
   if (choiceResendBtn) {
     choiceResendBtn.addEventListener('click', async () => {
@@ -1750,10 +1879,20 @@ export function attachLandingAuthModalListeners() {
       try {
         const firebaseAuth = await loadFirebaseAuth();
         const res = await firebaseAuth.refreshEmailVerification();
+        if (res?.stale) {
+          return;
+        }
         if (res?.verified) {
-          Sound.fanfare();
-          verificationFeedbackTone = 'success';
-          verificationFeedbackMessage = 'Email verified! Account recovery and multi-device lookup are now enabled.';
+          if (res.householdJoined) {
+            Sound.fanfare();
+            verificationFeedbackMessage = '';
+          } else if (res.recoveryRequired) {
+            verificationFeedbackMessage = '';
+          } else {
+            Sound.fanfare();
+            verificationFeedbackTone = 'success';
+            verificationFeedbackMessage = 'Email verified! No pending household invite was found. You can create a new household or join with a family code.';
+          }
         } else {
           verificationFeedbackTone = 'info';
           verificationFeedbackMessage = 'Not verified yet. Open the verification link in your inbox, then tap I\'ve Verified again.';
@@ -2004,7 +2143,7 @@ export function attachLandingAuthModalListeners() {
   const launchFamilyBtn = document.getElementById('btn-launch-family');
   if (launchFamilyBtn) {
     launchFamilyBtn.addEventListener('click', async () => {
-      if (launchFamilyBtn.dataset?.submitting === '1') return;
+      if (isLaunchFamilyLoading || launchFamilyBtn.dataset?.submitting === '1') return;
       ensureDraftChildrenValid();
       const state = store.getState();
       const parentUser = state.household?.parentUser && !state.household.parentUser.isAnonymous
@@ -2049,8 +2188,12 @@ export function attachLandingAuthModalListeners() {
         hasCompletedOnboarding: true
       };
 
+      isLaunchFamilyLoading = true;
+      launchFamilyError = '';
       if (launchFamilyBtn.dataset) launchFamilyBtn.dataset.submitting = '1';
       launchFamilyBtn.disabled = true;
+      launchFamilyBtn.setAttribute?.('aria-busy', 'true');
+      store.notify();
       try {
         handoffCopiedFeedback = '';
         handoffShareFeedback = '';
@@ -2072,9 +2215,20 @@ export function attachLandingAuthModalListeners() {
         Sound.fanfare();
         const namesLabel = childrenPayload.map((c) => c.name).join(' and ');
         speakRex(`*Happy roar!* Welcome to Little Hero Adventures, ${namesLabel}! Your Family HQ is ready!`);
-      } finally {
+      } catch (err) {
+        console.warn('Could not launch family household:', err);
+        launchFamilyError = err?.message || 'Could not finish setting up your household right now. Please try again.';
+        Sound.hit();
+        isLaunchFamilyLoading = false;
         if (launchFamilyBtn.dataset) delete launchFamilyBtn.dataset.submitting;
         launchFamilyBtn.disabled = false;
+        launchFamilyBtn.setAttribute?.('aria-busy', 'false');
+        store.notify();
+      } finally {
+        isLaunchFamilyLoading = false;
+        if (launchFamilyBtn.dataset) delete launchFamilyBtn.dataset.submitting;
+        launchFamilyBtn.disabled = false;
+        launchFamilyBtn.setAttribute?.('aria-busy', 'false');
       }
     });
   }
@@ -2305,6 +2459,26 @@ export function attachLandingAuthModalListeners() {
         announceStatus('Manual Add to Home Screen steps shown.', { politeness: 'polite' });
       }
       store.notify();
+    });
+  }
+
+  const retryCloudLinkBtn = document.getElementById('handoff-retry-cloud-link-btn');
+  if (retryCloudLinkBtn) {
+    retryCloudLinkBtn.addEventListener('click', async () => {
+      if (isHandoffLinkRetrying) return;
+      const linkService = store.persistentLinkService;
+      if (!linkService || typeof linkService.retryPendingCloudLink !== 'function') return;
+      Sound.click();
+      isHandoffLinkRetrying = true;
+      store.notify();
+      try {
+        await linkService.retryPendingCloudLink({ force: true });
+      } catch (err) {
+        console.warn('Could not retry cloud link from handoff screen:', err);
+      } finally {
+        isHandoffLinkRetrying = false;
+        store.notify();
+      }
     });
   }
 

@@ -79,7 +79,9 @@ export function renderCreateWizardStep3({
   siblingNoticeHtml,
   personalizationDraft,
   selectedPetId,
-  showAllPets
+  showAllPets,
+  isLaunching = false,
+  launchError = ''
 }) {
   const selectedPet = PETS_DATABASE.find((p) => String(p.id) === String(selectedPetId)) || PETS_DATABASE[0];
   const visiblePets = getVisibleStarterPets({
@@ -156,11 +158,19 @@ export function renderCreateWizardStep3({
         </button>
       </div>
 
+      ${launchError ? `
+        <div id="launch-family-error" role="alert" class="mx-5 sm:mx-8 mb-3 flex items-start gap-2.5 p-3 rounded-2xl bg-secondary/15 border border-secondary/45 text-secondary-fixed text-xs font-bold text-left">
+          ${renderIcon('warning', { className: 'text-base text-secondary shrink-0 mt-0.5' })}
+          <span class="leading-snug">${escapeHtml(launchError)}</span>
+        </div>
+      ` : ''}
+
       <footer class="flex items-center justify-between px-5 sm:px-8 py-4 bg-surface-container-low/90 border-t border-outline-variant/60">
         <button
           type="button"
           id="btn-create-step-back"
-          class="inline-flex items-center gap-1.5 px-4 py-2.5 min-h-[44px] rounded-xl bg-surface-container-high text-on-surface hover:bg-surface-bright transition-colors text-sm font-bold active:scale-95 cursor-pointer"
+          ${isLaunching ? 'disabled' : ''}
+          class="inline-flex items-center gap-1.5 px-4 py-2.5 min-h-[44px] rounded-xl bg-surface-container-high text-on-surface hover:bg-surface-bright transition-colors text-sm font-bold active:scale-95 cursor-pointer ${isLaunching ? 'opacity-60 pointer-events-none' : ''}"
         >
           ${renderIcon('arrow_back', { className: 'text-[18px]' })}
           <span>Back</span>
@@ -168,10 +178,14 @@ export function renderCreateWizardStep3({
         <button
           type="button"
           id="btn-launch-family"
-          class="inline-flex items-center gap-2 px-5 sm:px-6 py-2.5 min-h-[48px] rounded-xl bg-primary-container hover:bg-primary text-on-primary-container font-headline text-sm sm:text-base font-black transition-all shadow-[0_0_24px_rgba(16,185,129,0.22)] active:scale-95 cursor-pointer"
+          aria-busy="${isLaunching ? 'true' : 'false'}"
+          ${isLaunching ? 'disabled' : ''}
+          class="inline-flex items-center gap-2 px-5 sm:px-6 py-2.5 min-h-[48px] rounded-xl bg-primary-container hover:bg-primary text-on-primary-container font-headline text-sm sm:text-base font-black transition-all shadow-[0_0_24px_rgba(16,185,129,0.22)] active:scale-95 cursor-pointer ${isLaunching ? 'opacity-80 pointer-events-none' : ''}"
         >
-          <span>Launch with ${escapeHtml(selectedPet?.shortName || selectedPet?.name || 'Companion')}!</span>
-          ${renderIcon('rocket_launch', { className: 'text-[18px]' })}
+          ${isLaunching
+            ? `${renderIcon('sync', { className: 'text-[18px] animate-spin' })}<span>Setting up Family HQ...</span>`
+            : `<span>Launch with ${escapeHtml(selectedPet?.shortName || selectedPet?.name || 'Companion')}!</span>${renderIcon('rocket_launch', { className: 'text-[18px]' })}`
+          }
         </button>
       </footer>
     `;
