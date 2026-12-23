@@ -144,6 +144,7 @@ class FirebaseAuthService {
       onAuthStateChanged
     };
     this._initialized = false;
+    this._simulatedLocalAuthActive = false;
   }
 
   isRedirectSignInPending() {
@@ -269,6 +270,7 @@ class FirebaseAuthService {
       return;
     }
     if (isSignedInParent) {
+      this._simulatedLocalAuthActive = false;
       console.log("Firebase Auth: parent account signed in");
       store.clearAuthError();
 
@@ -473,6 +475,16 @@ class FirebaseAuthService {
         store.saveState(false);
       }
     } else {
+      if (
+        this._simulatedLocalAuthActive &&
+        state.household?.parentUser?.uid?.startsWith('simulated_parent_')
+      ) {
+        if (!wasAuthReady) {
+          store.notify();
+        }
+        return;
+      }
+
       if (user?.isAnonymous) {
         console.log("Firebase Auth: Anonymous session active (treating as unlinked device session, not a parent account)");
       } else {
@@ -905,6 +917,7 @@ class FirebaseAuthService {
 
   async signOut() {
     this._authGeneration = (this._authGeneration || 0) + 1;
+    this._simulatedLocalAuthActive = false;
     this._lastVerificationResendAt = 0;
     this.currentUser = null;
     // The next person on this device must enter the parent PIN again.
@@ -951,6 +964,8 @@ class FirebaseAuthService {
   }
 
   simulateLocalParentAuth(name) {
+    this._authGeneration = (this._authGeneration || 0) + 1;
+    this._simulatedLocalAuthActive = true;
     const state = store.getState();
     state.household.parentUser = {
       uid: "simulated_parent_" + Date.now(),
