@@ -14,8 +14,11 @@ Versioned Terraform configuration for GCP Cloud Monitoring and Billing Budgets t
 3. **App Hosting SLOs & Burn-Rate Alerts (`slo.tf`)**
    - 28-day Availability SLO (`99.5%` non-5xx requests) with fast (1h) and slow (6h) burn-rate alerts.
    - 28-day Latency SLO (`95%` under `1500ms`) with burn-rate alerts.
-4. **Log-Based Alert Policies (`log_alerts.tf`)**
-   - Repeated App Hosting server errors (`severity>=ERROR` or `httpRequest.status>=500`).
+4. **Log-Based Metrics & Alert Policies (`log_alerts.tf`)**
+   - Repeated App Hosting server errors (`severity>=ERROR` or `httpRequest.status>=500`, excluding `jsonPayload.event="client_error"`).
+   - Separate browser `client_error` counter metric (labeled by bounded `route` and `severity`) and repeated client-error alert policy.
+   - Fleet-wide `client_rum` `boot_stall` counter metric and sustained startup-stall spike alert policy.
+   - Fleet-wide `client_rum` distribution metrics for `boot_stall_ms`, `LCP`, `INP`, and `CLS` (labeled by bounded `route` only).
    - Ledger nightly reconciliation drift and mirror errors (replaces manual `gcloud monitoring policies create` of `scripts/ledger/monitoring/ledger-alert-policy.json`).
 5. **GCP Billing Budget (`budget.tf`)**
    - Monthly budget for `little-heroes-quest-8842` with staged `50%`, `80%`, `100%` current-spend alerts and `100%` forecasted-spend alert routed to the operator notification channels.

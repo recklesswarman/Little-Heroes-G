@@ -11,8 +11,7 @@ import { writeLog } from './logger.js';
 import { buildTelemetryRecord } from '../src/utils/telemetrySchema.js';
 
 export const MAX_TELEMETRY_BYTES = 8 * 1024;
-
-const LOG_LEVEL_BY_SEVERITY = { fatal: 'critical', error: 'error', warning: 'warning' };
+export const CLIENT_ERROR_LOG_LEVEL = 'warning';
 
 function parseRawBody(body) {
   if (body == null || Array.isArray(body)) return { errorStatus: 400 };
@@ -41,6 +40,11 @@ function parseRawBody(body) {
 /**
  * Express / Vite middleware handler for POST /api/telemetry/errors.
  * `deps.log(level, message, fields)` replaces server/logger.js writeLog in tests.
+ *
+ * Emits at Cloud Logging WARNING level so browser crashes never trigger backend
+ * server-error alerts (severity>=ERROR), while preserving the allowlisted client
+ * severity on `fields.severity` and `fields.clientSeverity` (since Cloud Logging
+ * promotes top-level `severity` out of `jsonPayload`).
  */
 export function handleTelemetryErrorRequest(req, res, deps = {}) {
   const log = typeof deps.log === 'function' ? deps.log : writeLog;
@@ -55,6 +59,10 @@ export function handleTelemetryErrorRequest(req, res, deps = {}) {
   if (!record) {
     return res.status(400).json({ ok: false, error: 'Invalid telemetry payload.' });
   }
-  log(LOG_LEVEL_BY_SEVERITY[record.severity] || 'error', 'client_error', { event: 'client_error', ...record });
+  log(CLIENT_ERROR_LOG_LEVEL, 'client_error', {
+    event: 'client_error',
+    ...record,
+    clientSeverity: record.severity
+  });
   return res.status(204).end();
 }
