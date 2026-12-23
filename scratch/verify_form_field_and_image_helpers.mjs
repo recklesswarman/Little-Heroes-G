@@ -27,7 +27,7 @@ console.log('🧪 Running formFieldHelpers unit tests and static accessibility s
 }
 
 {
-  // srOnlyLabel adds sr-only class
+  // Deprecated srOnlyLabel is ignored so labels stay visible with default compact styling
   const html = renderFormField({
     id: 'pin-code',
     label: 'Parent PIN',
@@ -35,15 +35,16 @@ console.log('🧪 Running formFieldHelpers unit tests and static accessibility s
     wrapperClass: null,
     controlHtml: '<input id="pin-code" type="password" />'
   });
+  assert.ok(!html.includes('sr-only'), 'deprecated srOnlyLabel must never add sr-only class');
   assert.equal(
     html,
-    '<label for="pin-code" class="sr-only">Parent PIN</label><input id="pin-code" type="password" />',
-    'renderFormField with srOnlyLabel and wrapperClass: null should omit wrapper div and add sr-only'
+    '<label for="pin-code" class="block text-[11px] font-black uppercase tracking-wider text-on-surface-variant text-left mb-1">Parent PIN</label><input id="pin-code" type="password" />',
+    'renderFormField with wrapperClass: null should omit wrapper div and apply default visible label classes'
   );
 }
 
 {
-  // Default wrapper div when wrapperClass is omitted
+  // Default stacked wrapper div and visible compact label class when wrapperClass and labelClass are omitted
   const html = renderFormField({
     id: 'reward-title',
     label: 'Reward Title',
@@ -51,9 +52,60 @@ console.log('🧪 Running formFieldHelpers unit tests and static accessibility s
   });
   assert.equal(
     html,
-    '<div><label for="reward-title">Reward Title</label><input id="reward-title" type="text" /></div>',
-    'renderFormField should default to bare <div> wrapper'
+    '<div class="flex flex-col gap-1"><label for="reward-title" class="block text-[11px] font-black uppercase tracking-wider text-on-surface-variant text-left mb-1">Reward Title</label><input id="reward-title" type="text" /></div>',
+    'renderFormField should default to stacked flex-col wrapper and visible compact label class'
   );
+}
+
+{
+  // Custom wrapperClass merges with stacked layout classes without duplicating tokens
+  const html = renderFormField({
+    id: 'tablet-device',
+    label: 'Tablet device',
+    wrapperClass: 'sm:col-span-2',
+    controlHtml: '<select id="tablet-device"></select>'
+  });
+  assert.ok(
+    html.startsWith('<div class="flex flex-col gap-1 sm:col-span-2">'),
+    'custom wrapperClass should merge with stacked flex-col wrapper classes'
+  );
+}
+
+{
+  // Persistent hint renders <p> and links via aria-describedby (merging with errorId when invalid)
+  const html = renderFormField({
+    id: 'auth-password',
+    label: 'Password',
+    hint: 'Use 8+ <characters>',
+    hintId: 'auth-password-hint',
+    invalid: true,
+    errorId: 'auth-error',
+    controlHtml: '<div class="relative"><input id="auth-password" type="password" /><button type="button">Show</button></div>'
+  });
+  assert.ok(
+    html.includes('<input id="auth-password" type="password" aria-describedby="auth-password-hint auth-error" aria-invalid="true" />'),
+    'control inside relative wrapper should link both hintId and errorId via aria-describedby'
+  );
+  assert.ok(
+    html.includes('<p id="auth-password-hint" class="text-[11px] text-on-surface-variant text-left mt-1">Use 8+ &lt;characters&gt;</p>'),
+    'hint should render escaped persistent paragraph with matching hintId'
+  );
+  assert.ok(
+    html.indexOf('</label>') < html.indexOf('<div class="relative">'),
+    'label must remain outside the relative input+button wrapper'
+  );
+}
+
+{
+  // Hint defaults hintId to `${id}-hint` when omitted
+  const html = renderFormField({
+    id: 'pin-setup',
+    label: 'New Parent PIN',
+    hint: '4 to 8 digits',
+    controlHtml: '<input id="pin-setup" type="password" />'
+  });
+  assert.ok(html.includes('aria-describedby="pin-setup-hint"'), 'default hintId should be linked via aria-describedby');
+  assert.ok(html.includes('<p id="pin-setup-hint"'), 'default hintId paragraph should be rendered');
 }
 
 {
@@ -69,7 +121,7 @@ console.log('🧪 Running formFieldHelpers unit tests and static accessibility s
   assert.ok(!html.includes('<img src=x'), 'label XSS must be escaped');
   assert.ok(html.includes('&lt;img src=x onerror=alert(1)&gt; &amp; &quot;quotes&quot;'), 'label entities should be escaped');
   assert.ok(html.includes('class="a&quot; onmouseover=&quot;alert(1)"'), 'labelClass quotes should be escaped');
-  assert.ok(html.includes('class="b&quot; onclick=&quot;alert(1)"'), 'wrapperClass quotes should be escaped');
+  assert.ok(html.includes('class="flex flex-col gap-1 b&quot; onclick=&quot;alert(1)"'), 'wrapperClass quotes should be escaped');
 }
 
 {
@@ -388,6 +440,34 @@ assert.ok(/<span>\$\{escapeHtml\(p\)\}<\/span>/.test(portalSrc) && /<span>\$\{es
     /<span class="sr-only">\$\{escapeHtml\(t\.title\)\} <\/span>Points:/,
     'ParentPortalView task Points label must include task title in sr-only text'
   );
+
+  // 5. Static regression check: zero srOnlyLabel: true usages in src/ and no sr-only <label> elements
+  const srOnlyLabelViolations = [];
+  for (const file of files) {
+    const src = fs.readFileSync(file, 'utf8');
+    if (/\bsrOnlyLabel\s*:\s*true\b/.test(src)) {
+      srOnlyLabelViolations.push(`${file}: uses deprecated srOnlyLabel: true`);
+    }
+    for (const m of src.matchAll(/<label\b[^>]*\bclass\s*=\s*["'][^"']*\bsr-only\b[^"']*["'][^>]*>/gi)) {
+      const line = src.slice(0, m.index).split('\n').length;
+      srOnlyLabelViolations.push(`${file}:L${line}: uses sr-only on <label>`);
+    }
+  }
+  assert.equal(
+    srOnlyLabelViolations.length,
+    0,
+    `Found hidden form labels in src/:\n${srOnlyLabelViolations.join('\n')}`
+  );
+
+  // Verify MealPlannerPanel and LandingAuthModal quick-add no longer rely on aria-label without visible labels
+  const mealSrc = fs.readFileSync(path.join(process.cwd(), 'src/views/MealPlannerPanel.js'), 'utf8');
+  for (const id of ['meal-add-date', 'meal-add-type', 'meal-add-title', 'meal-add-notes']) {
+    assert.match(mealSrc, new RegExp(`id:\\s*'${id}'`), `${id} must be rendered via renderFormField`);
+    assert.doesNotMatch(mealSrc, new RegExp(`id="${id}"[^>]*aria-label=`), `${id} should not have redundant aria-label`);
+  }
+  const landingSrc = fs.readFileSync(path.join(process.cwd(), 'src/components/LandingAuthModal.js'), 'utf8');
+  assert.match(landingSrc, /id:\s*'handoff-quick-add-name'/, 'handoff-quick-add-name must be rendered via renderFormField');
+  assert.doesNotMatch(landingSrc, /id="handoff-quick-add-name"[\s\S]{0,200}aria-label=/, 'handoff-quick-add-name should not have redundant aria-label');
 }
 
 console.log(`✅ Static accessibility scan passed across ${files.length} files (0 missing-alt imgs, 0 unlabeled controls, 0 hidden radios).`);
