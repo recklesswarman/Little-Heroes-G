@@ -158,10 +158,10 @@ export function renderSecuritySection({
     ? 'border-primary/60 bg-primary/5 shadow-xs'
     : 'border-surface-container-highest';
   const defaultHelperText = isLegacy
-    ? 'Cloud ledger mode is required for passkeys'
+    ? 'Sync your family account to enable fingerprint unlock'
     : !passkeySupported
-      ? 'Unavailable on plain HTTP (use PIN on this device)'
-      : 'Passkeys are bound to this address (HTTPS required)';
+      ? 'Unavailable on this connection (use your PIN on this device)'
+      : 'Saved privately for this device and web address';
   const feedbackText = passkeyActionFeedback?.text || defaultHelperText;
   const feedbackClass = passkeyActionFeedback
     ? (passkeyActionFeedback.isError ? 'text-[10px] font-bold text-error text-center' : 'text-[10px] font-black text-primary text-center')
@@ -195,7 +195,7 @@ export function renderSecuritySection({
             <!-- 2 Lock Options Grid (Fingerprint Passkey & PIN) -->
             <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
 
-              <!-- OPTION 1: WebAuthn Fingerprint / Passkey -->
+              <!-- OPTION 1: Fingerprint / Passkey -->
               <div class="bg-surface-container-high rounded-2xl p-5 border-2 ${cardBorderClass} flex flex-col justify-between gap-4 transition-all">
                 <div class="flex flex-col gap-3">
                   <div class="flex items-center justify-between gap-2">
@@ -208,9 +208,9 @@ export function renderSecuritySection({
 
                     ${
                       isLegacy
-                        ? `<span class="px-3 py-1 rounded-full text-[10px] font-black uppercase bg-surface-container-lowest text-on-surface-variant border border-surface-container-highest">Legacy mode</span>`
+                        ? `<span class="px-3 py-1 rounded-full text-[10px] font-black uppercase bg-surface-container-lowest text-on-surface-variant border border-surface-container-highest">Sync required</span>`
                         : !passkeySupported
-                          ? `<span class="px-3 py-1 rounded-full text-[10px] font-black uppercase bg-surface-container-lowest text-on-surface-variant border border-surface-container-highest">HTTPS required</span>`
+                          ? `<span class="px-3 py-1 rounded-full text-[10px] font-black uppercase bg-surface-container-lowest text-on-surface-variant border border-surface-container-highest">Secure link required</span>`
                           : !hasEnrolledForCurrentRp
                             ? `<span class="px-3 py-1 rounded-full text-[10px] font-black uppercase bg-surface-container-lowest text-on-surface-variant border border-surface-container-highest">Not set up</span>`
                             : renderToggleButton({
@@ -234,14 +234,14 @@ export function renderSecuritySection({
                       ? `
                     <div class="bg-surface-container rounded-xl border border-surface-container-highest p-3 flex items-start gap-2.5">
                       ${renderIcon('info', { className: 'text-secondary text-base shrink-0 mt-0.5' })}
-                      <p class="text-[11px] text-on-surface-variant leading-relaxed">Cloud ledger mode is required for passkeys. This household is currently using legacy mode, so Parent PIN unlock is used on all devices.</p>
+                      <p class="text-[11px] text-on-surface-variant leading-relaxed">Fingerprint unlock requires a synced family account. This device is currently using local-only mode, so Parent PIN unlock is used instead.</p>
                     </div>
                   `
                       : !passkeySupported
                         ? `
                     <div class="bg-surface-container rounded-xl border border-surface-container-highest p-3 flex items-start gap-2.5">
                       ${renderIcon('lock', { className: 'text-secondary text-base shrink-0 mt-0.5' })}
-                      <p class="text-[11px] text-on-surface-variant leading-relaxed">Passkeys require a secure HTTPS connection. Open Little Hero Adventures over HTTPS to register or use fingerprint unlock.</p>
+                      <p class="text-[11px] text-on-surface-variant leading-relaxed">Fingerprint unlock requires a secure connection. Open Little Hero Adventures from a secure address to set up or use fingerprint unlock.</p>
                     </div>
                   `
                         : `
@@ -345,8 +345,8 @@ export function renderSecuritySection({
                     !passkeySupported
                       ? `<p id="pin-http-fallback-note" class="text-[10px] font-bold text-secondary bg-secondary/10 border border-secondary/30 rounded-xl px-2.5 py-1.5 leading-snug">${
                           settings.pinLockEnabled === false
-                            ? 'Plain HTTP device detected: PIN fallback stays active on this device because Fingerprint passkeys require HTTPS.'
-                            : 'Plain HTTP device detected: this device uses PIN fallback when Fingerprint passkeys are unavailable.'
+                            ? 'PIN unlock stays active on this device because fingerprint unlock requires a secure connection.'
+                            : 'This device uses your Parent PIN when fingerprint unlock is unavailable.'
                         }</p>`
                       : ''
                   }
