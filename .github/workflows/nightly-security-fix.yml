@@ -138,9 +138,9 @@ jobs:
     needs: [remediate, ci]
     if: needs.remediate.outputs.changed == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 40
     permissions:
-      actions: write # cancel any pending pull_request runs before merging
+      actions: write # dispatch CI if rebased and cancel any pending pull_request runs before merging
       contents: write
       pull-requests: write
     outputs:
@@ -157,6 +157,37 @@ jobs:
           set -euo pipefail
           pr_number=$(gh pr list --head "$FIX_BRANCH" --state open --json number -q '.[0].number')
           [ -n "$pr_number" ] || { echo "::error::No open PR found for $FIX_BRANCH"; exit 1; }
+          # With strict_required_status_checks_policy: true on main, the fix branch must be
+          # up to date with main before merging. If main advanced while CI ran, update the
+          # branch onto main and re-run ci.yml on the updated head commit.
+          behind_by=$(gh api "repos/${GITHUB_REPOSITORY}/compare/main...${HEAD_SHA}" -q '.behind_by')
+          if [ "$behind_by" -gt 0 ]; then
+            echo "main advanced by ${behind_by} commit(s) during CI; updating $FIX_BRANCH and re-running CI..."
+            gh api --method PUT "repos/${GITHUB_REPOSITORY}/pulls/${pr_number}/update-branch" \
+              -f expected_head_sha="$HEAD_SHA" >/dev/null
+            new_sha=""
+            for _ in $(seq 1 15); do
+              candidate=$(gh pr view "$pr_number" --json headRefOid -q '.headRefOid')
+              if [ -n "$candidate" ] && [ "$candidate" != "$HEAD_SHA" ]; then
+                new_sha="$candidate"
+                break
+              fi
+              sleep 2
+            done
+            [ -n "$new_sha" ] || { echo "::error::Timed out waiting for $FIX_BRANCH head commit to update"; exit 1; }
+            HEAD_SHA="$new_sha"
+            gh workflow run ci.yml --ref "$FIX_BRANCH"
+            id=""
+            for _ in $(seq 1 30); do
+              id=$(gh run list --workflow ci.yml --branch "$FIX_BRANCH" --event workflow_dispatch --limit 10 \
+                --json databaseId,headSha -q "[.[] | select(.headSha == \"$HEAD_SHA\")] | first | .databaseId // empty")
+              [ -n "$id" ] && break
+              sleep 10
+            done
+            [ -n "$id" ] || { echo "::error::CI did not start for updated commit $HEAD_SHA"; exit 1; }
+            echo "Watching refreshed CI run $id for $HEAD_SHA"
+            timeout 28m gh run watch "$id" --exit-status --interval 30 > /dev/null
+          fi
           files=$(gh pr view "$pr_number" --json files -q '[.files[].path] | join(" ")')
           # Cancel any queued or in-progress pull_request runs for HEAD_SHA before merging.
           pending_runs=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs?head_sha=${HEAD_SHA}&event=pull_request&per_page=100" \

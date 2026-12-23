@@ -56,7 +56,7 @@ All root and Cloudflare Worker linting is configured in the shared ESLint flat c
 
 ## Local CI Verification Commands
 
-Pull requests and Merge Queue entries (`merge_group`) targeting `main` run `.github/workflows/ci.yml`, which executes `workflow-lint`, `root-tests`, `root-lint-build`, `functions`, `ledger-emulator`, and `agy-service` in parallel and aggregates all of them (including `ledger-emulator`) under the required `test` status check (with both `test` and `ledger-emulator` gating Merge Queue completion), so a failure in any one of them blocks the merge.
+Pull requests targeting `main` run `.github/workflows/ci.yml`, which executes `workflow-lint`, `root-tests`, `root-lint-build`, `functions`, `ledger-emulator`, and `agy-service` in parallel and aggregates all of them (including path-filtered `ledger-emulator`) under `test`, the single required status check enforced by the `main` branch ruleset (`.github/rulesets/main-merge-queue.json`), so a failure in any executed job blocks the merge without deadlocking non-ledger pull requests.
 
 Run the equivalent checks locally from the repository root before opening or updating a pull request:
 
