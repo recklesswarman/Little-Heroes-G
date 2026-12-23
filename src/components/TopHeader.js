@@ -47,12 +47,14 @@ function clearParentGateOpening() {
   }
 }
 
-/** Short build id for the header badge, e.g. 'v1.0.0-6f8c88f' -> '6f8c88f'. */
+/** Plain-language app version label for parent info panels, e.g. 'v1.0.0-6f8c88f' -> 'Version 1.0.0'. */
 export function getBuildLabel(raw = (typeof window !== 'undefined' ? window.__LITTLE_HEROES_VERSION__ : '')) {
-  const text = String(raw || '');
-  const sha = text.match(/-([0-9a-f]{6,12})$/i);
-  const label = sha ? sha[1] : text.replace(/[^\w.-]/g, '').slice(-10);
-  return label || 'build';
+  const text = String(raw || '').trim();
+  const semver = text.match(/v?(\d+\.\d+(?:\.\d+)?)/i);
+  if (semver) {
+    return `Version ${semver[1]}`;
+  }
+  return 'Current version';
 }
 
 /**

@@ -100,6 +100,14 @@ await check('each domain-owned settings panel renders its own controls without t
   expect(sec.includes('parent-setting-pin-input'), 'security: parent-setting-pin-input missing');
   expect(!sec.includes('companion-tone-btn'), 'Security section also drew Rex controls');
   expect(!sec.includes('settings-section-tabs'), 'third-level settings-section-tabs must not render');
+  for (const n of ['parent-fridge-mode-btn', 'troubleshooting-app-info-section', 'admin-settings-clear-pending-btn', 'parent-reload-latest-btn', 'credits-section']) {
+    expect(sec.includes(n), `security: ${n} missing`);
+  }
+  expect(!sec.includes('developer-preview-section'), 'security: developer-preview-section must be hidden by default in non-dev builds');
+  expect(!sec.includes('parent-simulate-battle-btn'), 'security: parent-simulate-battle-btn must be hidden by default in non-dev builds');
+
+  const secDev = panel.renderSecuritySection({ ...ctx, showDeveloperPreview: true });
+  expect(secDev.includes('developer-preview-section') && secDev.includes('parent-simulate-battle-btn'), 'security (dev): developer preview must render when showDeveloperPreview is true');
 
   const kidControls = (ctx.heroes || []).map((h) => panel.renderKidLearningControls(h)).join('');
   expect(kidControls.includes('kid-diff-btn'), 'kids: kid-diff-btn missing');
@@ -113,11 +121,6 @@ await check('each domain-owned settings panel renders its own controls without t
   const routines = panel.renderDentalRoutinesSection(ctx);
   for (const n of ['ar-duration-btn', 'motion-sensitivity-btn', 'admin-battle-video-enabled-toggle', 'battle-video-delay-btn', 'hygiene-reminder-toggle-btn']) {
     expect(routines.includes(n), `routines: ${n} missing`);
-  }
-
-  const drawer = panel.renderAppDeviceDrawer({ isOpen: true });
-  for (const n of ['admin-settings-clear-pending-btn', 'parent-reload-latest-btn', 'parent-fridge-mode-btn', 'developer-preview-section', 'parent-simulate-battle-btn', 'credits-section']) {
-    expect(drawer.includes(n), `app-device-drawer: ${n} missing`);
   }
 });
 

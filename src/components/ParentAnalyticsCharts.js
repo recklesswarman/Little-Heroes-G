@@ -190,7 +190,7 @@ function renderRoutineDataTableDisclosure(routine) {
   return `
     <div class="mt-2 pt-3 border-t border-surface-container-highest">
       <details class="group" data-analytics-table="routine">
-        <summary id="routine-data-table-summary" class="list-none [&::-webkit-details-marker]:hidden cursor-pointer w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-bold text-on-surface-variant hover:text-inverse-surface hover:bg-surface-container-high/60 transition-colors">
+        <summary id="routine-data-table-summary" class="list-none [&::-webkit-details-marker]:hidden cursor-pointer w-full min-h-[44px] flex items-center justify-between px-3 py-2 rounded-xl text-xs font-bold text-on-surface-variant hover:text-inverse-surface hover:bg-surface-container-high/60 transition-colors">
           <span class="flex items-center gap-2">
             ${renderIcon('grid_view', { className: 'text-base text-on-surface-variant' })}
             <span>View daily data table</span>
@@ -246,7 +246,7 @@ function renderScreenTimeDataTableDisclosure(screenTime) {
   return `
     <div class="mt-2 pt-3 border-t border-surface-container-highest">
       <details class="group" data-analytics-table="screentime">
-        <summary id="screentime-data-table-summary" class="list-none [&::-webkit-details-marker]:hidden cursor-pointer w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-bold text-on-surface-variant hover:text-inverse-surface hover:bg-surface-container-high/60 transition-colors">
+        <summary id="screentime-data-table-summary" class="list-none [&::-webkit-details-marker]:hidden cursor-pointer w-full min-h-[44px] flex items-center justify-between px-3 py-2 rounded-xl text-xs font-bold text-on-surface-variant hover:text-inverse-surface hover:bg-surface-container-high/60 transition-colors">
           <span class="flex items-center gap-2">
             ${renderIcon('grid_view', { className: 'text-base text-on-surface-variant' })}
             <span>View daily data table</span>
@@ -278,7 +278,7 @@ function renderScreenTimeDataTableDisclosure(screenTime) {
 /**
  * Generates the HTML layout for the charts section.
  */
-export function renderAnalyticsChartsSection(selectedKidId = 'all', timeframe = '7d') {
+export function renderAnalyticsChartsSection(selectedKidId = 'all', timeframe = '7d', { showFilterBar = true } = {}) {
   const state = store.getState() || {};
   const heroes = state.heroes || (state.selectedHero ? [state.selectedHero] : []);
   const metrics = aggregateMetrics(selectedKidId, timeframe);
@@ -295,7 +295,7 @@ export function renderAnalyticsChartsSection(selectedKidId = 'all', timeframe = 
   const screenTimeAriaLabel = buildScreenTimeBalanceDescription(metrics.screenTime);
 
   const kidPillsHtml = `
-    <button type="button" data-analytics-kid="all" class="analytics-kid-pill shrink-0 px-4 py-2 rounded-xl text-xs font-headline font-black transition-all ${
+    <button type="button" data-analytics-kid="all" class="analytics-kid-pill shrink-0 px-4 py-2 min-h-[44px] rounded-xl text-xs font-headline font-black transition-all ${
       selectedKidId === 'all'
         ? 'bg-secondary text-on-secondary shadow-xs'
         : 'bg-surface-container-high hover:bg-surface-bright text-on-surface-variant border border-surface-container-highest'
@@ -303,7 +303,7 @@ export function renderAnalyticsChartsSection(selectedKidId = 'all', timeframe = 
       👨‍👩‍👧‍👦 All Kids (${heroes.length})
     </button>
     ${heroes.map(h => `
-      <button type="button" data-analytics-kid="${escapeHtml(h.id)}" class="analytics-kid-pill shrink-0 px-4 py-2 rounded-xl text-xs font-headline font-black transition-all flex items-center gap-2 ${
+      <button type="button" data-analytics-kid="${escapeHtml(h.id)}" class="analytics-kid-pill shrink-0 px-4 py-2 min-h-[44px] rounded-xl text-xs font-headline font-black transition-all flex items-center gap-2 ${
         selectedKidId === h.id
           ? 'bg-secondary text-on-secondary shadow-xs'
           : 'bg-surface-container-high hover:bg-surface-bright text-on-surface-variant border border-surface-container-highest'
@@ -321,6 +321,7 @@ export function renderAnalyticsChartsSection(selectedKidId = 'all', timeframe = 
 
   return `
     <div class="flex flex-col gap-6" id="analytics-charts-wrapper">
+      ${showFilterBar ? `
       <!-- Multi-Kid & Timeframe Filter Bar -->
       <div class="bg-surface-container rounded-3xl p-4 sm:p-5 border-2 border-surface-container-highest card-shadow flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
         <!-- Kid Selector Pills -->
@@ -330,46 +331,49 @@ export function renderAnalyticsChartsSection(selectedKidId = 'all', timeframe = 
 
         <!-- 7d vs 30d Timeframe Switcher -->
         <div class="flex items-center gap-1.5 bg-surface-container-low p-1.5 rounded-2xl border border-surface-container-highest self-end sm:self-auto shrink-0" id="analytics-timeframe-bar">
-          <button type="button" data-analytics-timeframe="7d" class="analytics-timeframe-btn px-4 py-2 rounded-xl text-xs font-headline font-black transition-all ${timeframe === '7d' ? 'bg-primary text-on-primary shadow-xs' : 'text-on-surface-variant hover:text-on-surface'}">7-Day View</button>
-          <button type="button" data-analytics-timeframe="30d" class="analytics-timeframe-btn px-4 py-2 rounded-xl text-xs font-headline font-black transition-all ${timeframe === '30d' ? 'bg-primary text-on-primary shadow-xs' : 'text-on-surface-variant hover:text-on-surface'}">30-Day View</button>
+          <button type="button" data-analytics-timeframe="7d" class="analytics-timeframe-btn px-4 py-2 min-h-[44px] rounded-xl text-xs font-headline font-black transition-all ${timeframe === '7d' ? 'bg-primary text-on-primary shadow-xs' : 'text-on-surface-variant hover:text-on-surface'}">7-Day View</button>
+          <button type="button" data-analytics-timeframe="30d" class="analytics-timeframe-btn px-4 py-2 min-h-[44px] rounded-xl text-xs font-headline font-black transition-all ${timeframe === '30d' ? 'bg-primary text-on-primary shadow-xs' : 'text-on-surface-variant hover:text-on-surface'}">30-Day View</button>
         </div>
       </div>
+      ` : ''}
 
-      <!-- Chart 1: Routine Consistency & Streak Milestones -->
-      <section role="region" aria-labelledby="analytics-routine-heading" class="bg-surface-container rounded-3xl p-5 sm:p-6 border-2 border-surface-container-highest card-shadow flex flex-col gap-3">
-        <div class="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 border-b border-surface-container-highest pb-3">
-          <div class="flex items-center gap-2.5">
-            ${renderIcon('task_alt', { className: 'text-primary text-2xl', filled: true })}
-            <div>
-              <h3 id="analytics-routine-heading" tabindex="-1" class="font-headline text-base font-black text-inverse-surface">Routine Consistency & Streak Milestones</h3>
-              <p class="text-xs text-on-surface-variant font-bold">Daily habit completion rate (%) alongside cumulative streak tracking</p>
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <!-- Chart 1: Routine Consistency & Streak Milestones -->
+        <section role="region" aria-labelledby="analytics-routine-heading" class="bg-surface-container rounded-3xl p-5 sm:p-6 border-2 border-surface-container-highest card-shadow flex flex-col gap-3">
+          <div class="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 border-b border-surface-container-highest pb-3">
+            <div class="flex items-center gap-2.5">
+              ${renderIcon('task_alt', { className: 'text-primary text-2xl', filled: true })}
+              <div>
+                <h3 id="analytics-routine-heading" tabindex="-1" class="font-headline text-base font-black text-inverse-surface">Routine Consistency & Streak Milestones</h3>
+                <p class="text-xs text-on-surface-variant font-bold">Daily habit completion rate (%) alongside cumulative streak tracking</p>
+              </div>
+            </div>
+            <div class="flex items-center gap-2 text-xs font-black shrink-0">
+              <span class="px-2.5 py-1 rounded-lg bg-primary/20 text-primary border border-primary/30">Target: 80%+ Daily</span>
             </div>
           </div>
-          <div class="flex items-center gap-2 text-xs font-black">
-            <span class="px-2.5 py-1 rounded-lg bg-primary/20 text-primary border border-primary/30">Target: 80%+ Daily</span>
-          </div>
-        </div>
-        <div id="chart-routine-consistency" class="w-full h-72 sm:h-84" role="img" aria-label="${escapeHtml(routineAriaLabel)}" aria-describedby="routine-data-table-summary"></div>
-        ${renderRoutineDataTableDisclosure(metrics.routine)}
-      </section>
+          <div id="chart-routine-consistency" class="w-full h-72 sm:h-84" role="img" aria-label="${escapeHtml(routineAriaLabel)}" aria-describedby="routine-data-table-summary"></div>
+          ${renderRoutineDataTableDisclosure(metrics.routine)}
+        </section>
 
-      <!-- Chart 2: Screen Time vs Responsibility Balance -->
-      <section role="region" aria-labelledby="analytics-screentime-heading" class="bg-surface-container rounded-3xl p-5 sm:p-6 border-2 border-surface-container-highest card-shadow flex flex-col gap-3">
-        <div class="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 border-b border-surface-container-highest pb-3">
-          <div class="flex items-center gap-2.5">
-            ${renderIcon('schedule', { className: 'text-secondary text-2xl', filled: true })}
-            <div>
-              <h3 id="analytics-screentime-heading" tabindex="-1" class="font-headline text-base font-black text-inverse-surface">Screen Time vs. Responsibility Balance</h3>
-              <p class="text-xs text-on-surface-variant font-bold">Minutes earned through positive habits vs. redeemed media time</p>
+        <!-- Chart 2: Screen Time vs Responsibility Balance -->
+        <section role="region" aria-labelledby="analytics-screentime-heading" class="bg-surface-container rounded-3xl p-5 sm:p-6 border-2 border-surface-container-highest card-shadow flex flex-col gap-3">
+          <div class="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 border-b border-surface-container-highest pb-3">
+            <div class="flex items-center gap-2.5">
+              ${renderIcon('schedule', { className: 'text-secondary text-2xl', filled: true })}
+              <div>
+                <h3 id="analytics-screentime-heading" tabindex="-1" class="font-headline text-base font-black text-inverse-surface">Screen Time vs. Responsibility Balance</h3>
+                <p class="text-xs text-on-surface-variant font-bold">Minutes earned through positive habits vs. redeemed media time</p>
+              </div>
+            </div>
+            <div class="flex items-center gap-2 text-xs font-black shrink-0">
+              <span class="px-2.5 py-1 rounded-lg bg-secondary/20 text-secondary border border-secondary/30">Ratio: 2m Per Point ⭐</span>
             </div>
           </div>
-          <div class="flex items-center gap-2 text-xs font-black">
-            <span class="px-2.5 py-1 rounded-lg bg-secondary/20 text-secondary border border-secondary/30">Ratio: 2m Per Point ⭐</span>
-          </div>
-        </div>
-        <div id="chart-screentime-balance" class="w-full h-72 sm:h-84" role="img" aria-label="${escapeHtml(screenTimeAriaLabel)}" aria-describedby="screentime-data-table-summary"></div>
-        ${renderScreenTimeDataTableDisclosure(metrics.screenTime)}
-      </section>
+          <div id="chart-screentime-balance" class="w-full h-72 sm:h-84" role="img" aria-label="${escapeHtml(screenTimeAriaLabel)}" aria-describedby="screentime-data-table-summary"></div>
+          ${renderScreenTimeDataTableDisclosure(metrics.screenTime)}
+        </section>
+      </div>
     </div>
   `;
 }
