@@ -40,11 +40,23 @@ function check(name, fn) {
   }
 }
 
+function stripHtmlTags(markup) {
+  let out = '';
+  let insideTag = false;
+  for (let i = 0; i < markup.length; i++) {
+    const ch = markup[i];
+    if (ch === '<') insideTag = true;
+    else if (ch === '>') insideTag = false;
+    else if (!insideTag) out += ch;
+  }
+  return out;
+}
+
 function getButtonLabel(html, id) {
   const re = new RegExp(`<button[^>]*id="${id}"[^>]*>([\\s\\S]*?)</button>`);
   const match = html.match(re);
   assert.ok(match, `Expected button #${id} in rendered HTML`);
-  return match[1].replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
+  return stripHtmlTags(match[1]).replace(/\s+/g, ' ').trim();
 }
 
 // Configure an authenticated household + hero so navigation is unrestricted
