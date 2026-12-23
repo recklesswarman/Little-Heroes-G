@@ -195,6 +195,47 @@ export function renderToggleGroup({
 }
 
 /**
+ * Builds disclosure trigger attributes (`type="button"`, `aria-expanded`, and
+ * conditional `aria-controls`) for buttons that toggle a drawer or panel.
+ *
+ * Emits `aria-controls` only when `controls` is non-empty and either `expanded`
+ * is truthy or `alwaysMounted` is true, preventing dangling `aria-controls`
+ * references when conditional panels are omitted from the DOM while closed.
+ */
+export function disclosureTriggerAttrs({
+  expanded = false,
+  controls = '',
+  alwaysMounted = false
+} = {}) {
+  const isExpanded = Boolean(expanded);
+  const controlsId = typeof controls === 'string' ? controls.trim() : '';
+  const includeControls = Boolean(controlsId && (isExpanded || alwaysMounted));
+  const controlsAttr = includeControls ? ` aria-controls="${escapeHtml(controlsId)}"` : '';
+  return `type="button" aria-expanded="${isExpanded ? 'true' : 'false'}"${controlsAttr}`;
+}
+
+/**
+ * Renders a native <button type="button"> disclosure trigger with
+ * `aria-expanded` and safe conditional `aria-controls`.
+ */
+export function renderDisclosureButton({
+  id,
+  className = '',
+  style,
+  expanded = false,
+  controls = '',
+  alwaysMounted = false,
+  dataAttrs,
+  ariaLabel,
+  title,
+  disabled = false,
+  content = ''
+} = {}) {
+  const triggerAttrs = disclosureTriggerAttrs({ expanded, controls, alwaysMounted });
+  return `<button ${triggerAttrs}${serializeOptionalAttrs({ id, className, style, ariaLabel, title, disabled })}${serializeDataAttrs(dataAttrs)}>${content}</button>`;
+}
+
+/**
  * Atomically updates a live toggle <button> DOM element's aria-pressed state,
  * optional aria-label and title, decorative icon glyph text, and optional
  * inner label markup.

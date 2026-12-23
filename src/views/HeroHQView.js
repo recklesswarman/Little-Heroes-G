@@ -29,6 +29,7 @@ import { preserveScrollPosition } from '../utils/scrollPreserve.js';
 import {
   renderTabList,
   renderToggleButton,
+  renderDisclosureButton,
   attachTabListKeyboard,
   renderDecorativeIcon,
   buildLabelInName
@@ -993,16 +994,18 @@ function renderAllTrophiesShowcaseModal(state, equippedWeapon) {
               : (relic.rarity === 'Epic'
                 ? 'bg-purple-500/20 text-purple-200 border-purple-400/50'
                 : 'bg-cyan-500/20 text-cyan-200 border-cyan-400/50');
-            return `
-              <button
-                type="button"
-                data-inspect-artifact-id="${escapeHtml(relic.id)}"
-                data-artifact-unlocked="${relic.isUnlocked ? 'true' : 'false'}"
-                class="btn-reset no-squish min-h-[44px] flex flex-col items-center gap-1 rounded-xl p-2 border transition-all cursor-pointer text-center ${relic.isUnlocked
-                  ? `bg-purple-950/60 ${isSelected ? 'border-amber-300 ring-2 ring-amber-400/50' : 'border-purple-400/50 hover:border-amber-300'}`
-                  : `bg-white/5 border-dashed ${isSelected ? 'border-purple-300' : 'border-white/15 hover:border-white/30'}`}"
-                title="${escapeHtml(relic.isUnlocked ? relic.name : `Locked Relic (${biome?.name || 'Pet Expedition'})`)}"
-              >
+            return renderDisclosureButton({
+              expanded: isSelected,
+              controls: 'hq-artifact-inspect-panel',
+              dataAttrs: {
+                'data-inspect-artifact-id': relic.id,
+                'data-artifact-unlocked': relic.isUnlocked ? 'true' : 'false'
+              },
+              className: `btn-reset no-squish min-h-[44px] flex flex-col items-center gap-1 rounded-xl p-2 border transition-all cursor-pointer text-center ${relic.isUnlocked
+                ? `bg-purple-950/60 ${isSelected ? 'border-amber-300 ring-2 ring-amber-400/50' : 'border-purple-400/50 hover:border-amber-300'}`
+                : `bg-white/5 border-dashed ${isSelected ? 'border-purple-300' : 'border-white/15 hover:border-white/30'}`}`,
+              title: relic.isUnlocked ? relic.name : `Locked Relic (${biome?.name || 'Pet Expedition'})`,
+              content: `
                 <div class="w-10 h-10 rounded-xl flex items-center justify-center text-2xl bg-slate-900/70 border ${relic.isUnlocked ? 'border-purple-300/50 shadow-[0_0_12px_rgba(168,85,247,0.35)]' : 'border-white/10 grayscale opacity-40'}" aria-hidden="true">
                   ${escapeHtml(relic.emoji || '✨')}
                 </div>
@@ -1012,8 +1015,8 @@ function renderAllTrophiesShowcaseModal(state, equippedWeapon) {
                 <span class="text-[8px] font-black uppercase px-1.5 py-0.5 rounded-full border ${relic.isUnlocked ? rarityTone : 'bg-slate-800/80 text-slate-300 border-slate-600'}">
                   ${relic.isUnlocked ? escapeHtml(relic.rarity || 'Rare') : 'Locked'}
                 </span>
-              </button>
-            `;
+              `
+            });
           }).join('')}
         </div>
         ${inspectedRelic ? `

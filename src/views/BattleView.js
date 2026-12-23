@@ -21,6 +21,7 @@ import { applyCanvasAccessibility, bindCanvasKeydown } from '../utils/canvasAcce
 import { resolveHeroPersonalization, formatInterestEncouragement } from '../../shared/heroPersonalization.js';
 import {
   renderToggleGroup,
+  syncToggleButton,
   announceStatus,
   renderDecorativeIcon,
   buildLabelInName,
@@ -1069,17 +1070,22 @@ export function renderBattleView() {
 
             <div class="flex flex-col gap-1.5">
               <span class="text-[11px] font-extrabold uppercase tracking-wider text-slate-400">Switch Villain</span>
-              <nav id="villain-switcher-dock" aria-label="Villain switcher" class="w-full bg-slate-900/95 border border-slate-700/90 rounded-2xl p-1.5 flex items-center gap-1.5 overflow-x-auto">
-                ${availableVillains.map(v => {
+              ${renderToggleGroup({
+                id: 'villain-switcher-dock',
+                ariaLabel: 'Villain switcher',
+                className: 'w-full bg-slate-900/95 border border-slate-700/90 rounded-2xl p-1.5 flex items-center gap-1.5 overflow-x-auto',
+                items: availableVillains.map((v) => {
                   const isSelected = v.id === selectedBossId;
-                  return `
-                    <button data-villain-id="${escapeHtml(v.id)}" type="button" aria-label="${escapeHtml(v.name)}" title="${escapeHtml(v.name)}" class="villain-switch-btn shrink-0 min-w-[44px] min-h-[44px] flex items-center justify-center gap-1 px-2.5 py-1 rounded-full text-base font-black transition-all cursor-pointer ${isSelected ? 'bg-linear-to-r from-amber-400 to-amber-500 text-slate-950 shadow-md ring-2 ring-amber-300 scale-105' : 'bg-slate-800/80 text-slate-300 hover:bg-slate-700'}">
-                      ${renderDecorativeIcon(v.emoji)}
-                      <span class="text-xs whitespace-nowrap">${escapeHtml(v.name)}</span>
-                    </button>
-                  `;
-                }).join('')}
-              </nav>
+                  return {
+                    pressed: isSelected,
+                    ariaLabel: v.name,
+                    title: v.name,
+                    dataAttrs: { 'data-villain-id': v.id },
+                    className: `villain-switch-btn shrink-0 min-w-[44px] min-h-[44px] flex items-center justify-center gap-1 px-2.5 py-1 rounded-full text-base font-black transition-all cursor-pointer ${isSelected ? 'bg-linear-to-r from-amber-400 to-amber-500 text-slate-950 shadow-md ring-2 ring-amber-300 scale-105' : 'bg-slate-800/80 text-slate-300 hover:bg-slate-700'}`,
+                    content: `${renderDecorativeIcon(v.emoji)}<span class="text-xs whitespace-nowrap">${escapeHtml(v.name)}</span>`
+                  };
+                })
+              })}
             </div>
           </div>
 
@@ -4065,6 +4071,7 @@ export function attachBattleListeners() {
           b.classList.toggle('ring-4', isActive);
           b.classList.toggle('ring-amber-400', isActive);
           b.classList.toggle('scale-105', isActive);
+          syncToggleButton(b, { pressed: isActive });
         });
         const bossNameEl = document.getElementById('battle-boss-name-hud');
         if (bossNameEl) bossNameEl.textContent = boss.name;
