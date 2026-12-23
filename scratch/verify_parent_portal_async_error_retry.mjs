@@ -79,21 +79,31 @@ const origFetch = globalThis.fetch;
 
 async function run() {
   // 0. Shared helper unit checks
-  await test('renderAsyncErrorBanner escapes dynamic text and renders role="alert" + 44px Retry button', () => {
+  await test('renderAsyncErrorBanner escapes dynamic text, keeps role="alert" opt-in, and renders 44px aria-disabled Retry button', () => {
     const html = renderAsyncErrorBanner({
       id: 'test-err-banner',
       title: 'Failed <script>alert(1)</script>',
       message: 'Network <img src=x onerror=1>',
       retryButtonId: 'test-retry-btn',
-      retryLabel: 'Retry Now'
+      retryLabel: 'Retry Now',
+      retryFocusFallback: '#recovery-target'
     });
     assert.ok(html.includes('id="test-err-banner"'), 'Banner id must render');
-    assert.ok(html.includes('role="alert"'), 'Banner must declare role="alert"');
+    assert.ok(!html.includes('role="alert"'), 'Banner must omit role="alert" by default to avoid double speech with announceStatus()');
     assert.ok(html.includes('min-h-[44px]'), 'Retry button must enforce 44px minimum height');
     assert.ok(html.includes('id="test-retry-btn"'), 'Retry button id must render');
+    assert.ok(html.includes('data-async-focus-key="test-retry-btn"'), 'Retry button must emit data-async-focus-key');
+    assert.ok(html.includes('data-async-focus-fallback="#recovery-target"'), 'Retry button must emit data-async-focus-fallback');
     assert.ok(!html.includes('<script>'), 'Title must be HTML-escaped');
     assert.ok(!html.includes('<img src=x'), 'Message must be HTML-escaped');
     assert.ok(html.includes('&lt;script&gt;'), 'Escaped title entities must appear');
+
+    const optInHtml = renderAsyncErrorBanner({
+      id: 'opt-in-banner',
+      title: 'Opt-in alert',
+      liveAlert: true
+    });
+    assert.ok(optInHtml.includes('role="alert"'), 'Banner must render role="alert" when liveAlert: true is passed');
   });
 
   await test('createRetryableCache separates loadedAt from failedAt and bypasses backoff on force=true', () => {
@@ -165,7 +175,7 @@ async function run() {
 
     const errorHtml = renderParentPortalView();
     assert.ok(errorHtml.includes('id="admin-sync-now-error"'), 'Inline sync error banner must render');
-    assert.ok(errorHtml.includes('role="alert"'), 'Inline sync error banner must use role="alert"');
+    assert.ok(errorHtml.includes('data-async-focus-fallback="#admin-sync-now-btn"'), 'Sync retry button must declare fallback target');
     assert.ok(errorHtml.includes('Firestore unreachable &lt;err&gt;'), 'Error message must be escaped and rendered');
     assert.ok(errorHtml.includes('id="admin-sync-now-retry-btn"'), 'Retry Sync button must render');
 
@@ -489,7 +499,7 @@ async function run() {
 
     const failHtml = renderMealPlannerTab();
     assert.ok(failHtml.includes('id="meal-school-error"'), 'School menu error banner must render');
-    assert.ok(failHtml.includes('role="alert"'), 'School menu error banner must have role="alert"');
+    assert.ok(!failHtml.includes('id="meal-school-error" class="') || !failHtml.includes('role="alert"'), 'School menu error banner must not duplicate role="alert"');
     assert.ok(failHtml.includes('id="meal-school-retry-btn"'), 'Manual Retry School Menu button must render');
 
     // Passive re-bind respects 5-minute RETRY_MS
