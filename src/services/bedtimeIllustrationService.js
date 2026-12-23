@@ -12,7 +12,7 @@ import {
 } from '../../shared/storyEngine/scenes.js';
 import { DEFAULT_HERO_LOOK_DETAILED } from '../../shared/storyEngine/avatarLook.js';
 import { checkPicturePose, shouldRedrawForPose, redrawLine, petColourMismatch, poseCheckEnabled } from './picturePoseCheck.js';
-import { getBearerAuthHeaders, serverApiUrl, tracedFetch } from './serverApi.js';
+import { getHouseholdAuthHeaders, serverApiUrl, tracedFetch } from './serverApi.js';
 import { ignoreExpectedError } from './telemetryService.js';
 
 const clientIllustrationCache = new Map();
@@ -411,7 +411,7 @@ export class BedtimeIllustrationService {
           // 2. Secondary fallback: backend proxy route if direct call failed
           if (!imageUrl) {
             try {
-              const authHeaders = await getBearerAuthHeaders();
+              const authHeaders = await getHouseholdAuthHeaders();
               const proxyRes = await tracedFetch(serverApiUrl('/api/story/illustration'), {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json', ...authHeaders },
