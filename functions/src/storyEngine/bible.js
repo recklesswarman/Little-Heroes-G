@@ -93,7 +93,16 @@ function cleanTraits(traits) {
  */
 function renameReservedFriends(src, request) {
   const chars = Array.isArray(src.characters) ? src.characters : [];
-  const reserved = new Set(reservedFriendNames(request).map((n) => n.toLowerCase()));
+  const explicitlyChosen = new Set(
+    (Array.isArray(request?.selectedFriends) ? request.selectedFriends : [])
+      .map((f) => String(typeof f === 'string' ? f : f?.name || '').trim().toLowerCase())
+      .filter(Boolean)
+  );
+  const reserved = new Set(
+    reservedFriendNames(request)
+      .map((n) => n.toLowerCase())
+      .filter((n) => !explicitlyChosen.has(n))
+  );
   const used = chars.map((c) => String(c?.name || '').trim()).filter(Boolean);
   const renames = [];
   for (const c of chars) {
@@ -233,17 +242,31 @@ function randomSeed() {
 export function fallbackBible(request, { seed = randomSeed() } = {}) {
   const combo = pickUnusedCombo(request.ledgerDigest || [], seed, request.realm?.name);
   const object = combo.centralObject.replace(/^(a|an|the)\s+/i, '');
+  const selectedFriendChars = (Array.isArray(request.selectedFriends) ? request.selectedFriends : [])
+    .filter(f => f?.name && f.name.toLowerCase() !== String(request.heroName || '').toLowerCase() && f.name.toLowerCase() !== String(request.petName || '').toLowerCase())
+    .slice(0, 2)
+    .map(f => ({
+      name: f.name,
+      role: f.role || 'friend',
+      pronouns: 'they',
+      motivation: `${f.name} is glad to join ${request.heroName} on tonight's gentle adventure.`,
+      traits: f.trait ? [f.trait] : ['kind'],
+      visualSheet: ''
+    }));
   const raw = {
     title: `${request.heroName} and the ${titleCase(object)}`,
     tone: request.tone,
-    characters: request.petName ? [{
-      name: request.petName,
-      role: 'companion',
-      pronouns: request.petPronouns || 'they',
-      motivation: `${request.petName} wants to keep ${request.heroName} company all the way to sleep.`,
-      traits: ['loyal', 'gentle'],
-      visualSheet: request.petSpecies ? `a friendly ${request.petSpecies}` : ''
-    }] : [],
+    characters: [
+      ...(request.petName ? [{
+        name: request.petName,
+        role: 'companion',
+        pronouns: request.petPronouns || 'they',
+        motivation: `${request.petName} wants to keep ${request.heroName} company all the way to sleep.`,
+        traits: ['loyal', 'gentle'],
+        visualSheet: request.petSpecies ? `a friendly ${request.petSpecies}` : ''
+      }] : []),
+      ...selectedFriendChars
+    ],
     plotDNA: {
       ...combo,
       setting: request.realm?.name || combo.setting,
@@ -276,15 +299,43 @@ export function buildBiblePrompt(request, { recentTitles = [], recentArchetypes 
   if (request.petExpeditions?.length) suggestions.push(`Today's companion expeditions (optional gentle nod): ${request.petExpeditions.join(', ')}`);
   if (request.equippedGear) suggestions.push(`Hero's equipped gear (optional fun prop): ${request.equippedGear}`);
   if (request.magicItem) suggestions.push(`Special item: ${request.magicItem}`);
-  if (request.recurringCharacters?.length) {
-    const friends = request.recurringCharacters.map(c => `${c.name}${c.role ? ` (${c.role})` : ''}`).join(', ');
+
+  const safeSelectedFriends = (Array.isArray(request.selectedFriends) ? request.selectedFriends : [])
+    .map(f => ({
+      name: cleanField(typeof f === 'string' ? f : f?.name, 24, { avoidTopics: avoidList }),
+      role: cleanField(typeof f === 'object' ? f?.role : '', 24, { avoidTopics: avoidList }),
+      trait: cleanField(typeof f === 'object' ? f?.trait : '', 24, { avoidTopics: avoidList })
+    }))
+    .filter(f => f.name && !matchesAvoidTopic(f.name, avoidList))
+    .slice(0, 2);
+  const selectedFriendKeys = new Set(safeSelectedFriends.map(f => f.name.toLowerCase()));
+
+  const safeSequelTitle = cleanField(request.sequelContext?.title, 80, { avoidTopics: avoidList });
+  const safeSequelRealm = cleanField(request.sequelContext?.realmName, 40, { avoidTopics: avoidList });
+  const safeSequelSummary = cleanField(request.sequelContext?.summary, 200, { avoidTopics: avoidList });
+
+  const continuationLines = [];
+  if (safeSelectedFriends.length) {
+    const friendsList = safeSelectedFriends
+      .map(f => `${f.name}${f.role || f.trait ? ` (${[f.role, f.trait].filter(Boolean).join(', ')})` : ''}`)
+      .join(' and ');
+    continuationLines.push(`Include these returning friends in the cast ("characters") and give them an active, kind role in tonight's story: ${friendsList}.`);
+  }
+  if (safeSequelTitle) {
+    continuationLines.push(`This story is a sequel continuing after "${safeSequelTitle}"${safeSequelRealm ? ` in ${safeSequelRealm}` : ''}.${safeSequelSummary ? ` Prior story recap: ${safeSequelSummary}.` : ''} Briefly acknowledge the earlier adventure in chapter 1, then invent a brand-new gentle quest and plot.`);
+  }
+
+  const optionalRecurring = (Array.isArray(request.recurringCharacters) ? request.recurringCharacters : [])
+    .filter(c => c?.name && !selectedFriendKeys.has(c.name.toLowerCase()));
+  if (optionalRecurring.length) {
+    const friends = optionalRecurring.map(c => `${c.name}${c.role ? ` (${c.role})` : ''}`).join(', ');
     suggestions.push(`Returning friends the child already knows: ${friends}. You may bring one back or invent new friends`);
   }
   for (const r of research.slice(0, 3)) suggestions.push(`Fresh spark (an abstract idea to adapt in your own way, not a plot to copy): ${r}`);
 
   return `You are planning a calming 4-chapter bedtime story for a child aged ${request.ageBand}. Plan only; do not write the story.
 
-REQUIRED: The child's name is "${request.heroName}". ${request.heroName} is the main character of the story. Spell the name exactly like that. ${heroPronounRule(request)}
+REQUIRED: The child's name is "${request.heroName}". ${request.heroName} is the main character of the story. Spell the name exactly like that. ${heroPronounRule(request)}${continuationLines.length ? `\n\nCONTINUATION (REQUIRED): ${continuationLines.join(' ')}` : ''}
 
 SUGGESTIONS (optional context). Weave in whichever fit the plot naturally; adapt or skip any that do not fit:
 ${suggestions.map(s => `- ${s}`).join('\n') || '- (none)'}${petRule(request) ? `\n\nIf ${request.petName} appears: ${petRule(request)}` : ''}

@@ -16231,6 +16231,59 @@ class Store {
     return next;
   }
 
+  /**
+   * Remove one remembered friend (case-insensitive) from this child's storyMemory
+   * on both selectedHero and heroes[], then persist locally and trigger cloud sync.
+   */
+  removeRecurringCharacter(heroId, friendName) {
+    const id = heroId || this.state.selectedHero?.id;
+    const targetName = String(friendName || '').trim().toLowerCase();
+    if (!id || !targetName) return this.getStoryMemory(id);
+    const sel = this.state.selectedHero;
+    const inArray = (this.state.heroes || []).find((h) => h.id === id);
+    const target = sel && sel.id === id ? sel : inArray;
+    if (!target) return normalizeStoryMemory();
+    const current = normalizeStoryMemory(target.storyMemory);
+    const next = normalizeStoryMemory({
+      ledger: current.ledger,
+      recurringCharacters: current.recurringCharacters.filter(
+        (c) => String(c?.name || '').trim().toLowerCase() !== targetName
+      )
+    });
+    target.storyMemory = next;
+    if (inArray && inArray !== target) {
+      inArray.storyMemory = next;
+    }
+    if (sel && sel.id === id && sel !== target) {
+      sel.storyMemory = next;
+    }
+    this.saveState();
+    return next;
+  }
+
+  /**
+   * Clear all remembered friends and plot ledger entries for one child on both
+   * selectedHero and heroes[], then persist locally and trigger cloud sync.
+   */
+  clearStoryMemory(heroId) {
+    const id = heroId || this.state.selectedHero?.id;
+    if (!id) return normalizeStoryMemory();
+    const sel = this.state.selectedHero;
+    const inArray = (this.state.heroes || []).find((h) => h.id === id);
+    const target = sel && sel.id === id ? sel : inArray;
+    if (!target) return normalizeStoryMemory();
+    const cleared = { ledger: [], recurringCharacters: [] };
+    target.storyMemory = cleared;
+    if (inArray && inArray !== target) {
+      inArray.storyMemory = cleared;
+    }
+    if (sel && sel.id === id && sel !== target) {
+      sel.storyMemory = cleared;
+    }
+    this.saveState();
+    return cleared;
+  }
+
   completeBedtimeStory(storyData) {
     const requestedHeroId = storyData?.heroId || null;
     const selectedHero = this.state.selectedHero;

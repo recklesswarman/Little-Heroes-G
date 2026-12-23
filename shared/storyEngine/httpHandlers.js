@@ -1,8 +1,14 @@
 // Shared HTTP handlers for bedtime story generation and picture checks.
 // Used by both the App Hosting Express server (server/geminiService.js) and
 // Firebase Cloud Functions (functions/src/voiceApi.ts via scripts/sync-story-engine.mjs).
-import { cleanName } from './safety.js';
-import { buildRequest, generateBedtimeChapter, generateBedtimeStory } from './engine.js';
+import { cleanName, matchesAvoidTopic } from './safety.js';
+import {
+  buildRequest,
+  buildProceduralOptions,
+  offlineChapter,
+  generateBedtimeChapter,
+  generateBedtimeStory
+} from './engine.js';
 import { makeGeminiGenerate } from './gemini.js';
 import { checkPictureWithGemini } from './picturePose.js';
 import { emitStoryWarning } from './log.js';
@@ -52,6 +58,8 @@ export async function offlineBedtimeResponse(rawBody, deps = {}) {
   const log = deps?.logger || null;
   try {
     const request = buildRequest(body, { realm, moral });
+    const proceduralOpts = buildProceduralOptions(request);
+    const baseSeed = Date.now();
     const asked = body.actNumber !== undefined ? Number(body.actNumber) - 1 : Number(body.chapterIndex);
     const idx = Number.isInteger(asked) && asked >= 0 && asked <= 3 ? asked : 0;
     const out = await runChapter({
@@ -60,14 +68,16 @@ export async function offlineBedtimeResponse(rawBody, deps = {}) {
       chapterIndex: idx,
       bible: body.storyBible || null,
       previousSummaries: body.previousChapters,
-      proceduralChapter: (i) => generateProceduralBedtimeStory(
+      proceduralChapter: (i, attempt = 0) => generateProceduralBedtimeStory(
         realm.id,
         moral.id,
         request.heroName,
         petName,
         request.customWish,
         i,
-        request.userChoices
+        request.userChoices,
+        baseSeed + attempt * 9973,
+        proceduralOpts
       ),
       logger: log
     });
@@ -81,7 +91,7 @@ export async function offlineBedtimeResponse(rawBody, deps = {}) {
       moralId: moral.id,
       heroName: request.heroName,
       petName,
-      seed: Date.now(),
+      seed: baseSeed,
       ...out.chapter,
       storyBible: out.bible,
       generationSource: 'procedural',
@@ -101,7 +111,44 @@ export async function offlineBedtimeResponse(rawBody, deps = {}) {
         errorMessage: err instanceof Error ? err.message : String(err)
       }
     );
-    return generateFullBedtimeStory(realm.id, moral.id, heroName, petName);
+    const fallbackRequest = buildRequest(body, { realm, moral });
+    const fallbackOpts = buildProceduralOptions(fallbackRequest);
+    const fallbackSeed = Date.now();
+    const fullStory = generateFullBedtimeStory(
+      realm.id,
+      moral.id,
+      fallbackRequest.heroName || heroName,
+      petName,
+      fallbackRequest.customWish,
+      fallbackRequest.userChoices,
+      fallbackSeed,
+      fallbackOpts
+    );
+    const safeChapters = [0, 1, 2, 3].map((i) => offlineChapter(
+      (idx, attempt = 0) => (attempt === 0 && fullStory.chapters[idx]
+        ? fullStory.chapters[idx]
+        : generateProceduralBedtimeStory(
+          realm.id,
+          moral.id,
+          fallbackRequest.heroName || heroName,
+          petName,
+          fallbackRequest.customWish,
+          idx,
+          fallbackRequest.userChoices,
+          fallbackSeed + attempt * 9973,
+          fallbackOpts
+        )),
+      i,
+      fallbackRequest
+    ));
+    const safeTitle = matchesAvoidTopic(fullStory.title, fallbackRequest.avoidTopics)
+      ? `${fallbackRequest.heroName || heroName}'s Quiet Bedtime Story`
+      : fullStory.title;
+    return {
+      ...fullStory,
+      title: safeTitle,
+      chapters: safeChapters
+    };
   }
 }
 
@@ -220,14 +267,18 @@ export function createBedtimeStoryHandler(adapters = {}) {
         ? makeGeminiGenerate(aiClient, { model, logger: log })
         : null;
 
-      const proceduralChapter = (idx) => generateProceduralBedtimeStory(
+      const proceduralOpts = buildProceduralOptions(request);
+      const baseSeed = Date.now();
+      const proceduralChapter = (idx, attempt = 0) => generateProceduralBedtimeStory(
         realm.id,
         moral.id,
         request.heroName,
         petName,
         request.customWish,
         idx,
-        request.userChoices
+        request.userChoices,
+        baseSeed + attempt * 9973,
+        proceduralOpts
       );
 
       const envelope = {
