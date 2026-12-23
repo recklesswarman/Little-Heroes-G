@@ -307,6 +307,9 @@ export function closeParentModal() {
   isVerifying = false;
   needsFirstPin = false;
   lockNotice = '';
+  if (typeof store.clearPendingParentIntent === 'function') {
+    store.clearPendingParentIntent();
+  }
   const activeView = store.getState().activeView;
   if ((activeView === 'parent_portal' || activeView === 'parent_studio') && !store.isParentUnlocked()) {
     store.state.activeView = 'dashboard';
@@ -316,8 +319,11 @@ export function closeParentModal() {
 }
 
 export function initParentLockModal() {
-  window.addEventListener('open-parent-modal', async () => {
+  window.addEventListener('open-parent-modal', async (ev) => {
     const reqId = ++openRequestSeq;
+    if (typeof store.setPendingParentIntent === 'function') {
+      store.setPendingParentIntent(ev?.detail || null);
+    }
     const settings = store.getState().parentSettings || {};
     const isAuthoritative = !isLegacyLedger();
     const biometricsOn = Boolean(settings.biometricsEnabled);
