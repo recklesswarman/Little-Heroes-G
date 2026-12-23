@@ -3,7 +3,7 @@
  * scratch/verify_pi_deploy_preflight_and_lock.mjs
  *
  * Verifies:
- * 1. deploy-pi.yml uses cancel-in-progress: true and a hosted preflight job (timeout 5m)
+ * 1. deploy-pi.yml uses cancel-in-progress: false (coalescing queued runs) and a hosted preflight job (timeout 5m)
  *    that checks [self-hosted, pi] runner status when PI_RUNNER_STATUS_TOKEN is set.
  * 2. deploy-pi-watchdog.yml runs on a schedule on ubuntu-latest, cancels deploy-pi.yml runs
  *    stuck in queued status >20 minutes, and deduplicates its alert issue.
@@ -76,9 +76,9 @@ function runCmd(cmd, args, opts = {}) {
 
 console.log('Checking Pi deploy preflight, watchdog, downstream handling, and update lock...');
 
-await test('deploy-pi.yml enables cancel-in-progress and gates self-hosted jobs behind hosted preflight', async () => {
+await test('deploy-pi.yml coalesces queued runs with cancel-in-progress: false and gates self-hosted jobs behind hosted preflight', async () => {
   const wf = read('.github/workflows/deploy-pi.yml');
-  assert.match(wf, /concurrency:\n\s+group: deploy-pi\n\s+cancel-in-progress: true/);
+  assert.match(wf, /concurrency:\n\s+group: deploy-pi\n\s+cancel-in-progress: false/);
   assert.match(wf, /preflight:\n[\s\S]*?runs-on: ubuntu-latest[\s\S]*?timeout-minutes: 5/);
   assert.match(wf, /secrets\.PI_RUNNER_STATUS_TOKEN/);
   assert.match(wf, /actions\/runners\?per_page=100/);
