@@ -5,7 +5,9 @@ import {
   resolveRouteEntry,
   resolveCanonicalView,
   formatDocumentTitle,
-  buildRouteUrl
+  buildRouteUrl,
+  getViewBackLabel,
+  getDefaultReturnView
 } from '../routing/routeManifest.js';
 import { safeConfetti } from '../utils/safeConfetti.js';
 import { getScrollBehavior } from '../utils/reducedMotion.js';
@@ -3832,8 +3834,20 @@ class Store {
       }
     }
 
-    if (canonicalTarget === 'dino_workout' && canonicalCurrent !== 'dino_workout') {
-      this._dinoWorkoutReturnView = params?.returnTo || canonicalCurrent || 'pet_sanctuary';
+    if (!this._subViewReturnViews) {
+      this._subViewReturnViews = new Map();
+    }
+    const explicitReturnEntry = params?.returnTo ? resolveRouteEntry(params.returnTo) : null;
+    const explicitReturnView = explicitReturnEntry && explicitReturnEntry.id !== canonicalTarget
+      ? explicitReturnEntry.id
+      : null;
+
+    if (explicitReturnView) {
+      this._subViewReturnViews.set(canonicalTarget, explicitReturnView);
+    } else if (historyMode === 'replace') {
+      this._subViewReturnViews.delete(canonicalTarget);
+    } else if (canonicalCurrent !== canonicalTarget && !params?.isReturnNavigation && historyMode !== 'none') {
+      this._subViewReturnViews.set(canonicalTarget, canonicalCurrent);
     }
 
     if (canonicalCurrent !== canonicalTarget) {
@@ -3859,7 +3873,9 @@ class Store {
         this.state.feedbackNotice = null;
         this._clearParentSession();
       }
-      this.state.previousView = this.state.activeView;
+      this.state.previousView = historyMode === 'replace' && !explicitReturnView
+        ? null
+        : this.state.activeView;
       this.state.activeView = targetView;
       if (params.gameId) this.state.selectedAdventureGameId = params.gameId;
       this._syncBrowserRoute(canonicalTarget, { historyMode });
@@ -3889,6 +3905,9 @@ class Store {
         }
       }
     } else {
+      if (historyMode === 'replace' && !explicitReturnView) {
+        this.state.previousView = null;
+      }
       if (historyMode === 'replace' || historyMode === 'none') {
         this._syncBrowserRoute(canonicalTarget, { historyMode });
       }
@@ -3914,19 +3933,51 @@ class Store {
     return seg;
   }
 
+  getSubViewReturnTarget(viewOrAlias = this.state?.activeView) {
+    const canonicalView = resolveCanonicalView(viewOrAlias);
+    const captured = this._subViewReturnViews?.get(canonicalView);
+    const capturedEntry = captured ? resolveRouteEntry(captured) : null;
+    if (capturedEntry && capturedEntry.id !== canonicalView) {
+      return {
+        view: capturedEntry.id,
+        label: getViewBackLabel(capturedEntry.id)
+      };
+    }
+
+    const prevEntry = this.state?.previousView ? resolveRouteEntry(this.state.previousView) : null;
+    if (prevEntry && prevEntry.id !== canonicalView) {
+      return {
+        view: prevEntry.id,
+        label: getViewBackLabel(prevEntry.id)
+      };
+    }
+
+    const fallbackView = getDefaultReturnView(canonicalView);
+    return {
+      view: fallbackView,
+      label: getViewBackLabel(fallbackView)
+    };
+  }
+
+  clearSubViewReturnView(viewOrAlias) {
+    if (!this._subViewReturnViews) return;
+    const canonicalView = resolveCanonicalView(viewOrAlias);
+    this._subViewReturnViews.delete(canonicalView);
+  }
+
+  returnFromSubView(viewOrAlias = this.state?.activeView, params = {}) {
+    const target = this.getSubViewReturnTarget(viewOrAlias);
+    this.clearSubViewReturnView(viewOrAlias);
+    this.navigate(target.view, { ...params, isReturnNavigation: true });
+    return target;
+  }
+
   getDinoWorkoutReturnView() {
-    if (this._dinoWorkoutReturnView && this._dinoWorkoutReturnView !== 'dino_workout') {
-      return this._dinoWorkoutReturnView;
-    }
-    const prev = resolveCanonicalView(this.state.previousView);
-    if (prev && prev !== 'dino_workout') {
-      return prev;
-    }
-    return 'pet_sanctuary';
+    return this.getSubViewReturnTarget('dino_workout').view;
   }
 
   clearDinoWorkoutReturnView() {
-    this._dinoWorkoutReturnView = null;
+    this.clearSubViewReturnView('dino_workout');
   }
 
   setActiveWorkoutId(id) {
