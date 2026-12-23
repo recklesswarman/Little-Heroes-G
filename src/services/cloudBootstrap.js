@@ -8,7 +8,7 @@
  */
 
 import { store } from '../state/store.js';
-import { preloadStoryEngineHelpers, storyEngineHelpersReady } from '../state/storeCatalogs.js';
+import { preloadStoryEngineHelpers, storyEngineHelpersReady, ensureCatalog, getCatalog } from '../state/storeCatalogs.js';
 import { createResumeSyncHandler } from './resumeSyncCoordinator.js';
 import { registerLedgerServices } from './ledgerFacade.js';
 import { reportError } from './telemetryService.js';
@@ -130,6 +130,7 @@ export function bootstrapCloudServices() {
       // confirms all three merge helpers loaded.
       const [
         ,
+        ,
         firebaseCfg,
         { firestoreSync },
         { firebaseAuth },
@@ -138,6 +139,7 @@ export function bootstrapCloudServices() {
         { attachLedgerBridge }
       ] = await Promise.all([
         preloadStoryEngineHelpers(),
+        ensureCatalog('cloudHydration'),
         import('../config/firebase.js'),
         import('./firestoreSyncService.js'),
         import('./firebaseAuthService.js'),
@@ -148,6 +150,9 @@ export function bootstrapCloudServices() {
 
       if (!storyEngineHelpersReady()) {
         throw new Error('story and meal plan helpers did not load');
+      }
+      if (!getCatalog('cloudHydration')) {
+        throw new Error('cloud hydration helper did not load');
       }
 
       // Attach authoritative ledger bridge and wire real wallet/ledger services before sync starts.
