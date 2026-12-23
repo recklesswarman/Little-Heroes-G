@@ -18,7 +18,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { initializeTestEnvironment, assertFails, assertSucceeds } from '@firebase/rules-unit-testing';
-import { doc, setDoc, updateDoc } from 'firebase/firestore';
+import { doc, getDoc, setDoc, updateDoc, deleteDoc } from 'firebase/firestore';
 
 const ledgerRequire = createRequire(new URL('../functions-ledger/package.json', import.meta.url));
 const { initializeApp } = ledgerRequire('firebase-admin/app');
@@ -303,10 +303,34 @@ async function run() {
     await assertFails(setDoc(doc(attackerDb, 'user_households', 'email_attacker_example_com'), {
       email: 'attacker@example.com', userId: 'google_attacker', householdCode: 'EVIL1234', updatedAt: new Date().toISOString()
     }));
+    // A verified-email attacker cannot create, update, or delete another user's uid-keyed link.
+    const crossUidCreateErr = await assertFails(setDoc(doc(attackerDb, 'user_households', 'uid_victim'), {
+      email: 'attacker@example.com', userId: 'google_attacker', householdCode: 'EVIL1234', updatedAt: new Date().toISOString()
+    }));
+    assert.equal(crossUidCreateErr.code, 'permission-denied', 'cross-UID create must fail with permission-denied');
+    // Even if a document at uid_victim carries the attacker's userId/email, update and delete must fail.
+    await db.collection('user_households').doc('uid_victim').set({
+      email: 'attacker@example.com', userId: 'google_attacker', householdCode: 'EVIL1234', updatedAt: new Date().toISOString()
+    });
+    const crossUidUpdateErr = await assertFails(updateDoc(doc(attackerDb, 'user_households', 'uid_victim'), {
+      householdCode: 'EVIL5678', updatedAt: new Date().toISOString()
+    }));
+    assert.equal(crossUidUpdateErr.code, 'permission-denied', 'cross-UID update must fail with permission-denied');
+    const crossUidDeleteErr = await assertFails(deleteDoc(doc(attackerDb, 'user_households', 'uid_victim')));
+    assert.equal(crossUidDeleteErr.code, 'permission-denied', 'cross-UID delete must fail with permission-denied');
+    await db.collection('user_households').doc('uid_victim').delete();
     // A parent's own uid-keyed link still works from the app.
     await assertSucceeds(setDoc(doc(attackerDb, 'user_households', 'google_attacker'), {
       email: 'attacker@example.com', userId: 'google_attacker', householdCode: 'EVIL1234', updatedAt: new Date().toISOString()
     }));
+    // Verified-email getDoc on the user's own server-created email_* invite document still works.
+    await db.collection('user_households').doc('email_attacker_example_com').set({
+      email: 'attacker@example.com', householdCode: CODE, updatedAt: new Date().toISOString()
+    });
+    const attackerEmailSnap = await assertSucceeds(getDoc(doc(attackerDb, 'user_households', 'email_attacker_example_com')));
+    assert.equal(attackerEmailSnap.data().householdCode, CODE, 'verified-email user can read own email_* invite doc');
+    await assertFails(getDoc(doc(attackerDb, 'user_households', 'email_coparent_example_com')));
+    await db.collection('user_households').doc('email_attacker_example_com').delete();
     await assertFails(updateDoc(doc(googleDb, 'households', CODE), { parents: [] }));
     await assertFails(updateDoc(doc(googleDb, 'households', CODE), { pendingParentEmails: ['someone@example.com'] }));
     await assertFails(updateDoc(doc(googleDb, 'households', CODE), { revokedUids: [] }));
