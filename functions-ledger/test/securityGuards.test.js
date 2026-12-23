@@ -369,4 +369,75 @@ describe("functions-ledger security guard instrumentation", () => {
     assert.ok(errLog, "ERROR passkey_clone_detected log must be emitted");
     assert.equal(logs.filter((l) => l.payload?.event === "auth_denied").length, 0, "must not double-log auth_denied");
   });
+
+  it("rejects createHousehold for anonymous, custom, and missing sign-in providers without writing to Firestore", async () => {
+    const rejectedCallers = [
+      { label: "anonymous", auth: { uid: "anon-verify-uid-001", email: null, emailVerified: false, signInProvider: "anonymous" } },
+      { label: "custom", auth: { uid: "custom-verify-uid-001", email: null, emailVerified: false, signInProvider: "custom" } },
+      { label: "missing", auth: { uid: "missing-provider-uid-001", email: null, emailVerified: false } },
+      { label: "empty", auth: { uid: "empty-provider-uid-001", email: null, emailVerified: false, signInProvider: "" } }
+    ];
+
+    for (const { label, auth } of rejectedCallers) {
+      const db = createMockDb();
+      const targetCode = `TEST-ANON-${label.toUpperCase()}`;
+
+      let thrown = null;
+      const logs = await captureLogs(async () => {
+        try {
+          await dispatchLedgerAction(
+            db,
+            auth,
+            {
+              action: "createHousehold",
+              code: targetCode,
+              args: { name: "Unauthorized Household", deviceId: `dev_${label}`, deviceLabel: "Test Device" }
+            },
+            { nowMs: NOW }
+          );
+        } catch (err) {
+          thrown = err;
+        }
+      });
+
+      assert.ok(thrown, `${label} caller must be rejected`);
+      assert.equal(thrown.code, "permission-denied", `${label} caller must get permission-denied`);
+      assert.equal(db._docs.size, 0, `${label} caller must not write any Firestore documents`);
+      assert.equal(db.getAuditDocs(targetCode).length, 0, `${label} caller must not write security_audit docs`);
+
+      const deniedLog = logs.find((l) => l.payload?.event === "auth_denied");
+      assert.ok(deniedLog, `${label} caller rejection must emit auth_denied structured log`);
+      assert.equal(deniedLog.payload.category, "security");
+      assert.equal(deniedLog.payload.details.action, "createHousehold");
+      assert.equal(deniedLog.payload.details.errorCode, "permission-denied");
+    }
+  });
+
+  it("allows createHousehold for a real parent account and creates household and parent member documents", async () => {
+    const db = createMockDb();
+    const targetCode = "HERO-REAL-2026";
+
+    const res = await dispatchLedgerAction(
+      db,
+      OWNER,
+      {
+        action: "createHousehold",
+        code: targetCode,
+        args: { name: "Real Parent Family", deviceId: "dev_owner", deviceLabel: "Parent Phone" }
+      },
+      { nowMs: NOW }
+    );
+
+    assert.deepEqual(res, { created: true, code: targetCode });
+
+    const hSnap = await db.doc(`households/${targetCode}`).get();
+    assert.equal(hSnap.exists, true, "household document must be created");
+    assert.deepEqual(hSnap.data().parentUids, [OWNER.uid]);
+    assert.deepEqual(hSnap.data().parentEmails, [OWNER.email]);
+
+    const memSnap = await db.doc(`households/${targetCode}/members/${OWNER.uid}`).get();
+    assert.equal(memSnap.exists, true, "parent member document must be created");
+    assert.equal(memSnap.data().role, "parent");
+    assert.equal(memSnap.data().uid, OWNER.uid);
+  });
 });
