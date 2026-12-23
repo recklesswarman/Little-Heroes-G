@@ -7,6 +7,12 @@ import { safeImageUrl } from '../utils/safeImageUrl.js';
 import { preserveScrollPosition } from '../utils/scrollPreserve.js';
 import { renderIcon, renderIconButton } from '../utils/icon.js';
 import { modalDialogAttrs } from '../utils/modalDialogA11y.js';
+import {
+  renderTabList,
+  renderTabPanel,
+  renderToggleGroup,
+  bindTabList
+} from '../utils/ariaControls.js';
 
 export const PET_GEAR_CATALOG = {
   hat: [
@@ -165,19 +171,24 @@ export function renderPetLockerModal() {
         ${unlockedIds.length > 1 ? `
           <div id="pet-locker-companion-switcher" class="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none">
             <span class="text-xs font-black text-on-surface-variant uppercase tracking-wider whitespace-nowrap shrink-0">Companion:</span>
-            ${unlockedIds.map(uId => {
-              const uPet = resolvePet(allPets, uId);
-              const isCurrent = String(uId) === String(petId);
-              return `
-                <button data-switch-pet="${escapeHtml(uId)}" class="shrink-0 px-3 py-1.5 rounded-xl font-headline text-xs font-black flex items-center gap-1.5 transition-all ${
-                  isCurrent
-                    ? 'bg-amber-500 text-black shadow-xs scale-105'
-                    : 'bg-surface-container-high text-on-surface-variant hover:bg-surface-bright'
-                }">
-                  <span>${escapeHtml(uPet?.name) || 'Companion'}</span>
-                </button>
-              `;
-            }).join('')}
+            ${renderToggleGroup({
+              ariaLabel: 'Choose companion',
+              className: 'flex items-center gap-2',
+              items: unlockedIds.map((uId) => {
+                const uPet = resolvePet(allPets, uId);
+                const isCurrent = String(uId) === String(petId);
+                return {
+                  pressed: isCurrent,
+                  dataAttrs: { 'data-switch-pet': uId },
+                  className: `shrink-0 px-3 py-1.5 rounded-xl font-headline text-xs font-black flex items-center gap-1.5 transition-all ${
+                    isCurrent
+                      ? 'bg-amber-500 text-black shadow-xs scale-105'
+                      : 'bg-surface-container-high text-on-surface-variant hover:bg-surface-bright'
+                  }`,
+                  content: `<span>${escapeHtml(uPet?.name) || 'Companion'}</span>`
+                };
+              })
+            })}
           </div>
         ` : ''}
 
@@ -249,33 +260,56 @@ export function renderPetLockerModal() {
           <div class="md:col-span-7 flex flex-col gap-3">
             
             <!-- Category Tabs -->
-            <div class="grid grid-cols-3 gap-2 bg-surface-container-lowest p-1 rounded-2xl border border-surface-container-highest">
-              <button data-slot-tab="hat" class="py-2.5 rounded-xl font-headline text-xs font-black flex items-center justify-center gap-1.5 transition-all ${
-                activeTab === 'hat'
-                  ? 'bg-amber-500 text-black shadow-md'
-                  : 'text-on-surface-variant hover:text-on-surface'
-              }">
-                ${renderIcon('auto_fix_high', { className: 'text-base' })} Hats / Helms
-              </button>
-              <button data-slot-tab="cape" class="py-2.5 rounded-xl font-headline text-xs font-black flex items-center justify-center gap-1.5 transition-all ${
-                activeTab === 'cape'
-                  ? 'bg-amber-500 text-black shadow-md'
-                  : 'text-on-surface-variant hover:text-on-surface'
-              }">
-                ${renderIcon('flight', { className: 'text-base' })} Capes & Wings
-              </button>
-              <button data-slot-tab="aura" class="py-2.5 rounded-xl font-headline text-xs font-black flex items-center justify-center gap-1.5 transition-all ${
-                activeTab === 'aura'
-                  ? 'bg-amber-500 text-black shadow-md'
-                  : 'text-on-surface-variant hover:text-on-surface'
-              }">
-                ${renderIcon('stars', { className: 'text-base' })} Glow Auras
-              </button>
-            </div>
+            ${renderTabList({
+              id: 'pet-locker-gear-tabs',
+              ariaLabel: 'Gear categories',
+              className: 'grid grid-cols-3 gap-2 bg-surface-container-lowest p-1 rounded-2xl border border-surface-container-highest',
+              items: [
+                {
+                  id: 'pet-locker-tab-hat',
+                  controls: 'pet-locker-tabpanel-hat',
+                  selected: activeTab === 'hat',
+                  dataAttrs: { 'data-slot-tab': 'hat' },
+                  className: `py-2.5 rounded-xl font-headline text-xs font-black flex items-center justify-center gap-1.5 transition-all ${
+                    activeTab === 'hat'
+                      ? 'bg-amber-500 text-black shadow-md'
+                      : 'text-on-surface-variant hover:text-on-surface'
+                  }`,
+                  content: `${renderIcon('auto_fix_high', { className: 'text-base' })} Hats / Helms`
+                },
+                {
+                  id: 'pet-locker-tab-cape',
+                  controls: 'pet-locker-tabpanel-cape',
+                  selected: activeTab === 'cape',
+                  dataAttrs: { 'data-slot-tab': 'cape' },
+                  className: `py-2.5 rounded-xl font-headline text-xs font-black flex items-center justify-center gap-1.5 transition-all ${
+                    activeTab === 'cape'
+                      ? 'bg-amber-500 text-black shadow-md'
+                      : 'text-on-surface-variant hover:text-on-surface'
+                  }`,
+                  content: `${renderIcon('flight', { className: 'text-base' })} Capes & Wings`
+                },
+                {
+                  id: 'pet-locker-tab-aura',
+                  controls: 'pet-locker-tabpanel-aura',
+                  selected: activeTab === 'aura',
+                  dataAttrs: { 'data-slot-tab': 'aura' },
+                  className: `py-2.5 rounded-xl font-headline text-xs font-black flex items-center justify-center gap-1.5 transition-all ${
+                    activeTab === 'aura'
+                      ? 'bg-amber-500 text-black shadow-md'
+                      : 'text-on-surface-variant hover:text-on-surface'
+                  }`,
+                  content: `${renderIcon('stars', { className: 'text-base' })} Glow Auras`
+                }
+              ]
+            })}
 
             <!-- Items List for Active Tab -->
-            <div class="flex flex-col gap-2.5 max-h-[380px] overflow-y-auto pr-1">
-              ${itemsInTab.map((item) => {
+            ${renderTabPanel({
+              id: `pet-locker-tabpanel-${activeTab}`,
+              labelledBy: `pet-locker-tab-${activeTab}`,
+              className: 'flex flex-col gap-2.5 max-h-[380px] overflow-y-auto pr-1',
+              content: itemsInTab.map((item) => {
                 const isEquipped = equipped[activeTab] === item.title;
                 return `
                   <div class="bg-surface-container-high p-3 rounded-2xl border-2 ${
@@ -309,8 +343,8 @@ export function renderPetLockerModal() {
                     </button>
                   </div>
                 `;
-              }).join('')}
-            </div>
+              }).join('')
+            })}
 
           </div>
 
@@ -339,17 +373,16 @@ export function attachPetLockerModalListeners() {
     });
   }
 
-  // Tab switching
-  const tabBtns = document.querySelectorAll('[data-slot-tab]');
-  tabBtns.forEach((btn) => {
-    btn.addEventListener('click', () => {
+  // Tab switching (click + ArrowLeft/ArrowRight/Home/End keyboard navigation)
+  bindTabList('pet-locker-gear-tabs', {
+    tabSelector: '[role="tab"]',
+    onSelect: (tabEl) => {
+      const nextTab = tabEl?.getAttribute?.('data-slot-tab');
+      if (nextTab !== 'hat' && nextTab !== 'cape' && nextTab !== 'aura') return;
       Sound.click();
-      const nextTab = btn.getAttribute('data-slot-tab');
-      if (nextTab === 'hat' || nextTab === 'cape' || nextTab === 'aura') {
-        activeTab = nextTab;
-      }
+      activeTab = nextTab;
       store.notify();
-    });
+    }
   });
 
   // Companion switching

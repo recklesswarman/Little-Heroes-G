@@ -128,8 +128,8 @@ export function renderFeedbackNoticeModal() {
     });
 
     return `
-      <div id="feedback-notice-banner" role="${toneConfig.role}" aria-live="${toneConfig.ariaLive}" class="fixed top-16 sm:top-18 md:top-20 left-0 right-0 z-[55] px-3 sm:px-6 pt-3 pointer-events-none">
-        <div class="pointer-events-auto max-w-3xl mx-auto ${toneConfig.bannerBg} backdrop-blur-md border rounded-2xl shadow-xl px-4 py-3 flex items-start sm:items-center gap-3">
+      <div id="feedback-notice-banner" class="w-full px-safe-3 sm:px-safe-6 pt-3 pb-1">
+        <div class="max-w-3xl mx-auto ${toneConfig.bannerBg} backdrop-blur-md border rounded-2xl shadow-xl px-4 py-3 flex items-start sm:items-center gap-3">
           <div class="w-10 h-10 rounded-xl ${toneConfig.bannerBadgeBg} flex items-center justify-center shrink-0 mt-0.5 sm:mt-0">
             ${iconHtml}
           </div>
