@@ -774,10 +774,10 @@ async function run() {
       BASE_NOW
     );
 
-    // 2. verifyParentPin (anonymous): 0 pre-tx + 1 tx = 1 wave, zero households/{code} reads, session written in tx
+    // 2. verifyParentPin (anonymous): 1 pre-tx + 1 tx = 2 waves (scrypt runs outside tx), zero households/{code} reads, session written in tx
     const anonPinRes = await measure(
       'verifyParentPin (anonymous)',
-      { preTx: 0, tx: 1, total: 1, isMoney: false },
+      { preTx: 1, tx: 1, total: 2, isMoney: false },
       KID_AUTH,
       'verifyParentPin',
       { pin: '2468' },
@@ -848,7 +848,7 @@ async function run() {
     );
     const parentBypassRes = await measure(
       'verifyParentPin (google parent bypass)',
-      { preTx: 0, tx: 1, total: 1, isMoney: false },
+      { preTx: 1, tx: 1, total: 2, isMoney: false },
       PARENT_AUTH,
       'verifyParentPin',
       { pin: '2468' },
