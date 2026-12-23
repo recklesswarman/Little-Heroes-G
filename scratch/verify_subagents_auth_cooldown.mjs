@@ -767,6 +767,11 @@ try {
 
   await check('generateDailyMicroQuests prompts with sanitized hero context and replaces blocked-topic quests via guardCompanionReply', async () => {
     const UID_CTX = `uid_ctx_${runId}`;
+    const FAM_CTX = `FAMC_${runId}`.slice(0, 20).toUpperCase();
+    await seedHousehold(FAM_CTX, {
+      parentUid: UID_CTX,
+      memberUids: [UID_CTX]
+    });
     const T_CTX = T0 + 2_000_000;
     const capturedPrompts = [];
     const customAi = {
@@ -824,6 +829,7 @@ try {
       db,
       { uid: UID_CTX },
       {
+        householdCode: FAM_CTX,
         childName: 'Leo\x00',
         readingLevel: 'pre_reader',
         gameDifficulty: 'easy',
@@ -859,6 +865,11 @@ try {
 
   await check('generateDailyMicroQuests preserves backward compatibility for legacy requests omitting new optional fields', async () => {
     const UID_LEGACY = `uid_legacy_${runId}`;
+    const FAM_LEGACY = `FAML_${runId}`.slice(0, 20).toUpperCase();
+    await seedHousehold(FAM_LEGACY, {
+      parentUid: UID_LEGACY,
+      memberUids: [UID_LEGACY]
+    });
     const T_LEG = T0 + 2_100_000;
     const capturedPrompts = [];
     const failingAi = {
@@ -874,6 +885,7 @@ try {
       db,
       { uid: UID_LEGACY },
       {
+        householdCode: FAM_LEGACY,
         childName: 'Alex',
         ageTier: 'kid',
         childAge: 6
