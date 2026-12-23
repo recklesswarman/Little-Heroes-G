@@ -193,9 +193,20 @@ await test('setup-voice-extras.sh pins useful-moonshine-onnx SHA, installs pinne
   assert.match(sums, /^[0-9a-f]{64}  voices-v1\.0\.bin$/m, 'SHA256SUMS must include voices-v1.0.bin digest');
 
   const setupSh = fs.readFileSync('scripts/pi/setup-voice-extras.sh', 'utf8');
-  assert.match(
-    setupSh,
-    /useful-moonshine-onnx @ git\+https:\/\/github\.com\/usefulsensors\/moonshine\.git@[0-9a-f]{40}#subdirectory=moonshine-onnx/,
+  // Installed either directly from a pip git URL ("useful-moonshine-onnx @ git+...@<sha>#...")
+  // or, since the Python 3.13 version-reader patch, by cloning usefulsensors/moonshine.git and
+  // checking out a pinned commit var before installing from that local clone -- either way the
+  // commit must be pinned to a 40-char SHA, not a branch or tag.
+  const pinnedViaPipUrl =
+    /useful-moonshine-onnx @ git\+https:\/\/github\.com\/usefulsensors\/moonshine\.git@[0-9a-f]{40}#subdirectory=moonshine-onnx/.test(
+      setupSh
+    );
+  const pinnedViaLocalClone =
+    /usefulsensors\/moonshine\.git["'\s]/.test(setupSh) &&
+    /MOONSHINE_COMMIT=["']?[0-9a-f]{40}["']?/.test(setupSh) &&
+    /checkout\s.*MOONSHINE_COMMIT/.test(setupSh);
+  assert.ok(
+    pinnedViaPipUrl || pinnedViaLocalClone,
     'setup-voice-extras.sh must pin useful-moonshine-onnx to a 40-char commit SHA'
   );
   assert.match(setupSh, /scripts\/pi\/voice-extras\/requirements\.txt/, 'setup-voice-extras.sh must reference requirements.txt');
@@ -225,7 +236,11 @@ await test('setup-voice-extras.sh pins useful-moonshine-onnx SHA, installs pinne
         ...process.env,
         HOME: homeDir,
         PATH: `${binDir}:${process.env.PATH}`,
-        VOICE_EXTRAS_RELEASE_URL: `http://127.0.0.1:${port}`
+        VOICE_EXTRAS_RELEASE_URL: `http://127.0.0.1:${port}`,
+        // The moonshine clone+patch+install step is network-dependent and irrelevant to what
+        // this test checks (tampered-model-download rejection), so skip it the same way
+        // install-extras.sh's SKIP_INSTALL_EXTRAS skips its own network-dependent section.
+        SKIP_MOONSHINE_INSTALL: '1'
       }
     });
     assert.notEqual(res.status, 0, 'setup-voice-extras.sh must fail on SHA-256 mismatch');
