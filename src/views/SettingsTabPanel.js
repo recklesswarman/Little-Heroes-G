@@ -1049,14 +1049,30 @@ export function renderDentalRoutinesSection({ heroes = [], settings = {} } = {})
   `;
 }
 
+let selectedBedtimeNarratorHeroId = null;
+
+export function getSelectedBedtimeNarratorHeroId() {
+  return selectedBedtimeNarratorHeroId;
+}
+
+export function setSelectedBedtimeNarratorHeroId(heroId) {
+  selectedBedtimeNarratorHeroId = heroId ? String(heroId) : null;
+}
+
 /**
  * Bedtime AI Storybook Narrator Voice picker, rendered inside Safety & Screen Time -> Story Controls.
  */
-export function renderBedtimeNarratorSection() {
+export function renderBedtimeNarratorSection({ selectedHeroId = selectedBedtimeNarratorHeroId } = {}) {
   const state = store.getState();
-  const selectedHero = store.getSelectedHero?.() || state.selectedHero;
+  const heroes = (state.heroes || []).filter((h) => h && h.id);
+  const selectedHero = (selectedHeroId ? heroes.find((h) => h.id === selectedHeroId) : null)
+    || store.getSelectedHero?.()
+    || state.selectedHero
+    || heroes[0]
+    || null;
   const targetHeroId = selectedHero?.id || '';
   const targetHeroName = selectedHero?.name || '';
+  const showChildPicker = heroes.length > 1;
   const selectedVoicePetId = store.getBedtimeNarratorPetId(targetHeroId || null) || '';
   const eligibleCustomPets = customPetsForHero(state.customPets, selectedHero);
   const options = [
@@ -1078,21 +1094,44 @@ export function renderBedtimeNarratorSection() {
   return `
           <!-- Bedtime AI Storybook Narrator Voice -->
           <div id="bedtime-narrator-voice-card" class="bg-surface-container rounded-3xl p-6 border-2 border-primary/30 card-shadow flex flex-col gap-5">
-            <div class="flex items-center gap-3">
-              <div class="w-12 h-12 rounded-2xl bg-primary/20 text-primary border border-primary/40 flex items-center justify-center text-2xl shadow-xs">
-                📖
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div class="flex items-center gap-3 min-w-0">
+                <div class="w-12 h-12 rounded-2xl bg-primary/20 text-primary border border-primary/40 flex items-center justify-center text-2xl shadow-xs shrink-0">
+                  📖
+                </div>
+                <div class="min-w-0">
+                  <h3 class="font-headline text-base sm:text-lg font-black text-inverse-surface">Bedtime Storybook Narrator Voice${!showChildPicker && targetHeroName ? ` — ${escapeHtml(targetHeroName)}` : ''}</h3>
+                  <p class="text-xs text-on-surface-variant font-bold">Choose which companion voice reads ${targetHeroName ? `${escapeHtml(targetHeroName)}'s` : 'bedtime'} stories aloud, regardless of which pet they currently have active.</p>
+                </div>
               </div>
-              <div>
-                <h3 class="font-headline text-base sm:text-lg font-black text-inverse-surface">Bedtime Storybook Narrator Voice${targetHeroName ? ` — ${escapeHtml(targetHeroName)}` : ''}</h3>
-                <p class="text-xs text-on-surface-variant font-bold">Choose which companion voice reads ${targetHeroName ? `${escapeHtml(targetHeroName)}'s` : 'bedtime'} stories aloud, regardless of which pet they currently have active.</p>
-              </div>
+              ${showChildPicker ? `
+                <div id="bedtime-narrator-kid-pill-bar" class="flex items-center flex-wrap gap-2 shrink-0" role="group" aria-label="Select child for bedtime narrator voice">
+                  ${heroes.map((h) => {
+                    const isActive = h.id === targetHeroId;
+                    return `
+                      <button
+                        type="button"
+                        data-bedtime-narrator-hero-id="${escapeHtml(h.id)}"
+                        aria-pressed="${isActive ? 'true' : 'false'}"
+                        class="bedtime-narrator-kid-pill min-h-[44px] px-4 py-2 rounded-full text-xs font-headline transition-all active:scale-95 cursor-pointer ${
+                          isActive
+                            ? 'bg-primary text-on-primary font-black shadow-xs'
+                            : 'bg-surface-container-high hover:bg-surface-bright text-inverse-surface border border-surface-container-highest font-bold'
+                        }"
+                      >
+                        ${escapeHtml(h.name || 'Hero')}
+                      </button>
+                    `;
+                  }).join('')}
+                </div>
+              ` : ''}
             </div>
 
             <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5">
               ${options.map(opt => {
                 const isSelected = selectedVoicePetId === opt.id;
                 return `
-                    <button type="button" data-bedtime-voice-pet-id="${escapeHtml(opt.id)}" data-bedtime-voice-hero-id="${escapeHtml(targetHeroId)}" class="bedtime-voice-select-btn rounded-2xl p-3 flex flex-col items-center justify-center gap-1 border-2 transition-all active:scale-95 ${
+                    <button type="button" data-bedtime-voice-pet-id="${escapeHtml(opt.id)}" data-bedtime-voice-hero-id="${escapeHtml(targetHeroId)}" class="bedtime-voice-select-btn min-h-[44px] rounded-2xl p-3 flex flex-col items-center justify-center gap-1 border-2 transition-all active:scale-95 ${
                       isSelected ? 'bg-primary text-on-primary border-primary-container shadow-xs font-black' : 'bg-surface-container-high hover:bg-surface-bright text-inverse-surface border-surface-container-highest'
                     }">
                       ${opt.isCustom && opt.avatar
