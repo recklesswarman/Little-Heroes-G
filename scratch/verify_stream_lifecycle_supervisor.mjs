@@ -216,6 +216,7 @@ await test('0.7s snapshot burst triggers sync_churn_detected within 15s and incr
   const flushResult = await monitor.flushTelemetry();
   assert.equal(flushResult.degraded, false);
   assert.ok(flushResult.sent >= 1);
+  await telemetrySvc.drain();
 
   // Check GET /api/health/streams (operator token gets full diagnostics)
   const healthRes = mockRes();
@@ -233,6 +234,7 @@ await test('0.7s snapshot burst triggers sync_churn_detected within 15s and incr
     headers: { authorization: 'Bearer valid-id-token', 'x-household-code': 'HERO-TEST1234' },
     body: { events: [{ type: 'sync_churn_detected', severity: 'high', stream: 'household', count: 14, windowMs: 10000 }] }
   }, dupRes);
+  await telemetrySvc.drain();
   assert.equal(ntfyCalls.length, 1, 'second storm alert within cooldown must be suppressed');
   assert.equal((await telemetrySvc.getHealthSnapshot()).alerts.suppressed, 1);
 
@@ -242,6 +244,7 @@ await test('0.7s snapshot burst triggers sync_churn_detected within 15s and incr
     headers: { authorization: 'Bearer valid-id-token', 'x-household-code': 'HERO-TEST1234' },
     body: { events: [{ type: 'sync_churn_detected', severity: 'high', stream: 'household', count: 14, windowMs: 10000 }] }
   }, mockRes());
+  await telemetrySvc.drain();
   assert.equal(ntfyCalls.length, 2, 'alert forwards again after cooldown');
 
   handle.stop();
@@ -285,6 +288,7 @@ await test('telemetry rejects non-allowlisted stream names, caps alerts per wind
     body: { events: allowlisted.map((stream) => ({ type: 'stream_stuck', stream, sessionId: 'secret-session', reason: 'free text' })) }
   }, goodRes);
   assert.equal(goodRes.statusCode, 202);
+  await svc.drain();
   assert.equal(sent, 5, 'pushes are capped per cooldown window');
   const health = await svc.getHealthSnapshot();
   assert.equal(health.anomalies.total, allowlisted.length);
@@ -294,6 +298,7 @@ await test('telemetry rejects non-allowlisted stream names, caps alerts per wind
     headers: { authorization: 'Bearer valid-id-token', 'x-household-code': 'HERO-TEST1234' },
     body: { events: allowlisted.map((stream) => ({ type: 'stream_stuck', stream })) }
   }, mockRes());
+  await svc.drain();
   assert.equal(sent, 10, 'real alerts go out again after the cooldown');
   svc.stop();
 });
