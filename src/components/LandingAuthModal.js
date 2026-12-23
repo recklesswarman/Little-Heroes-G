@@ -41,6 +41,18 @@ const AVATAR_BTN_UNSELECTED_CLASS = 'border-surface-container-highest bg-surface
 const SELECTED_AVATAR_CLASSES = AVATAR_BTN_SELECTED_CLASS.split(' ');
 const UNSELECTED_AVATAR_CLASSES = AVATAR_BTN_UNSELECTED_CLASS.split(' ');
 
+const CHILD_ROW_BASE_CLASS = 'flex items-center gap-2 p-2 rounded-2xl border-2 transition-all';
+const CHILD_ROW_ACTIVE_CLASS = 'bg-primary/10 border-primary/60';
+const CHILD_ROW_INACTIVE_CLASS = 'bg-surface-container-low border-outline-variant/60';
+const ACTIVE_CHILD_ROW_CLASSES = CHILD_ROW_ACTIVE_CLASS.split(' ');
+const INACTIVE_CHILD_ROW_CLASSES = CHILD_ROW_INACTIVE_CLASS.split(' ');
+
+const CHILD_THUMB_BTN_BASE_CLASS = 'landing-select-child-btn relative w-11 h-11 rounded-xl overflow-hidden border-2 shrink-0 cursor-pointer transition-transform active:scale-95';
+const CHILD_THUMB_BTN_ACTIVE_CLASS = 'border-primary ring-2 ring-primary/40';
+const CHILD_THUMB_BTN_INACTIVE_CLASS = 'border-outline-variant';
+const ACTIVE_CHILD_THUMB_CLASSES = CHILD_THUMB_BTN_ACTIVE_CLASS.split(' ');
+const INACTIVE_CHILD_THUMB_CLASSES = CHILD_THUMB_BTN_INACTIVE_CLASS.split(' ');
+
 const MAX_SETUP_CHILDREN = 4;
 
 const LANDING_AUTH_PANEL_IDS = {
@@ -126,6 +138,96 @@ function ensureDraftChildrenValid() {
   if (activeChildAvatarIndex < 0 || activeChildAvatarIndex >= draftChildren.length) {
     activeChildAvatarIndex = 0;
   }
+}
+
+function getAvatarPickerHeadingText() {
+  ensureDraftChildrenValid();
+  const activeChild = draftChildren[activeChildAvatarIndex] || draftChildren[0];
+  const childLabel = (activeChild?.name || '').trim() || `Child ${activeChildAvatarIndex + 1}`;
+  return `Choose Starter Avatar for ${childLabel}`;
+}
+
+function syncAvatarPickerHeadingUi() {
+  const headingEl = document.getElementById?.('landing-avatar-picker-heading');
+  if (headingEl) {
+    headingEl.textContent = getAvatarPickerHeadingText();
+  }
+}
+
+function syncAvatarButtonsUi(selectedAvatarUrl, buttons = document.querySelectorAll?.('.landing-avatar-btn') || []) {
+  buttons.forEach((otherBtn) => {
+    const isNowSelected = Boolean(selectedAvatarUrl) && otherBtn.getAttribute?.('data-avatar-url') === selectedAvatarUrl;
+    if (typeof otherBtn.setAttribute === 'function') {
+      otherBtn.setAttribute('aria-pressed', isNowSelected ? 'true' : 'false');
+    }
+    if (otherBtn.classList && typeof otherBtn.classList.add === 'function' && typeof otherBtn.classList.remove === 'function') {
+      if (isNowSelected) {
+        otherBtn.classList.remove(...UNSELECTED_AVATAR_CLASSES);
+        otherBtn.classList.add(...SELECTED_AVATAR_CLASSES);
+      } else {
+        otherBtn.classList.remove(...SELECTED_AVATAR_CLASSES);
+        otherBtn.classList.add(...UNSELECTED_AVATAR_CLASSES);
+      }
+    }
+    if (typeof otherBtn.className === 'string') {
+      otherBtn.className = `${AVATAR_BTN_BASE_CLASS} ${isNowSelected ? AVATAR_BTN_SELECTED_CLASS : AVATAR_BTN_UNSELECTED_CLASS}`;
+    }
+    const checkBadge = typeof otherBtn.querySelector === 'function'
+      ? (otherBtn.querySelector('.landing-avatar-check') || otherBtn.querySelector('[data-avatar-check]'))
+      : null;
+    if (checkBadge?.classList) {
+      if (isNowSelected) {
+        checkBadge.classList.remove('hidden');
+      } else {
+        checkBadge.classList.add('hidden');
+      }
+    }
+  });
+}
+
+function syncActiveChildAvatarUi() {
+  ensureDraftChildrenValid();
+  const activeChild = draftChildren[activeChildAvatarIndex] || draftChildren[0];
+  const selectedAvatarUrl = activeChild?.avatar || KID_AVATARS[0].url;
+
+  const childRows = document.querySelectorAll?.('[data-child-row-index]') || [];
+  childRows.forEach((row) => {
+    const rowIdx = Number(row.getAttribute?.('data-child-row-index'));
+    const isActiveRow = rowIdx === activeChildAvatarIndex;
+    if (row.classList && typeof row.classList.add === 'function' && typeof row.classList.remove === 'function') {
+      if (isActiveRow) {
+        row.classList.remove(...INACTIVE_CHILD_ROW_CLASSES);
+        row.classList.add(...ACTIVE_CHILD_ROW_CLASSES);
+      } else {
+        row.classList.remove(...ACTIVE_CHILD_ROW_CLASSES);
+        row.classList.add(...INACTIVE_CHILD_ROW_CLASSES);
+      }
+    }
+    if (typeof row.className === 'string') {
+      row.className = `${CHILD_ROW_BASE_CLASS} ${isActiveRow ? CHILD_ROW_ACTIVE_CLASS : CHILD_ROW_INACTIVE_CLASS}`;
+    }
+  });
+
+  const thumbButtons = document.querySelectorAll?.('.landing-select-child-btn') || [];
+  thumbButtons.forEach((btn) => {
+    const btnIdx = Number(btn.getAttribute?.('data-select-child-index'));
+    const isActiveRow = btnIdx === activeChildAvatarIndex;
+    if (btn.classList && typeof btn.classList.add === 'function' && typeof btn.classList.remove === 'function') {
+      if (isActiveRow) {
+        btn.classList.remove(...INACTIVE_CHILD_THUMB_CLASSES);
+        btn.classList.add(...ACTIVE_CHILD_THUMB_CLASSES);
+      } else {
+        btn.classList.remove(...ACTIVE_CHILD_THUMB_CLASSES);
+        btn.classList.add(...INACTIVE_CHILD_THUMB_CLASSES);
+      }
+    }
+    if (typeof btn.className === 'string') {
+      btn.className = `${CHILD_THUMB_BTN_BASE_CLASS} ${isActiveRow ? CHILD_THUMB_BTN_ACTIVE_CLASS : CHILD_THUMB_BTN_INACTIVE_CLASS}`;
+    }
+  });
+
+  syncAvatarPickerHeadingUi();
+  syncAvatarButtonsUi(selectedAvatarUrl);
 }
 
 function getEffectiveOnboardingStep(state) {
@@ -902,17 +1004,17 @@ function renderCreateHouseholdScreen(parentDisplayName) {
                 const isActiveRow = idx === activeChildAvatarIndex;
                 const inputId = idx === 0 ? 'input-child-name' : `input-child-name-${idx}`;
                 return `
-                  <div class="flex items-center gap-2 p-2 rounded-2xl border-2 transition-all ${
+                  <div data-child-row-index="${idx}" class="${CHILD_ROW_BASE_CLASS} ${
                     isActiveRow
-                      ? 'bg-primary/10 border-primary/60'
-                      : 'bg-surface-container-low border-outline-variant/60'
+                      ? CHILD_ROW_ACTIVE_CLASS
+                      : CHILD_ROW_INACTIVE_CLASS
                   }">
                     <button
                       type="button"
                       data-select-child-index="${idx}"
                       title="Pick avatar for Child ${idx + 1}"
-                      class="landing-select-child-btn relative w-11 h-11 rounded-xl overflow-hidden border-2 shrink-0 cursor-pointer transition-transform active:scale-95 ${
-                        isActiveRow ? 'border-primary ring-2 ring-primary/40' : 'border-outline-variant'
+                      class="${CHILD_THUMB_BTN_BASE_CLASS} ${
+                        isActiveRow ? CHILD_THUMB_BTN_ACTIVE_CLASS : CHILD_THUMB_BTN_INACTIVE_CLASS
                       }"
                     >
                       <img src="${escapeHtml(safeImageUrl(child.avatar, KID_AVATARS[0].url))}" alt="Child ${idx + 1} avatar" class="w-full h-full object-cover" />
@@ -945,8 +1047,8 @@ function renderCreateHouseholdScreen(parentDisplayName) {
 
           <!-- Field 3: Child Avatar Selection -->
           <div class="flex flex-col gap-2 text-left">
-            <span class="font-headline text-xs font-black text-on-surface">
-              Choose Starter Avatar for ${escapeHtml(activeChild.name.trim() || `Child ${activeChildAvatarIndex + 1}`)}
+            <span id="landing-avatar-picker-heading" class="font-headline text-xs font-black text-on-surface">
+              ${escapeHtml(getAvatarPickerHeadingText())}
             </span>
             ${renderToggleGroup({
               ariaLabel: 'Choose starter hero avatar',
@@ -1890,11 +1992,17 @@ export function attachLandingAuthModalListeners() {
       ensureDraftChildrenValid();
       if (draftChildren[idx]) {
         draftChildren[idx].name = e.target.value;
+        if (idx === activeChildAvatarIndex) {
+          syncAvatarPickerHeadingUi();
+        }
       }
     });
     input.addEventListener('focus', () => {
+      ensureDraftChildrenValid();
+      if (!Number.isInteger(idx) || !draftChildren[idx]) return;
       if (activeChildAvatarIndex !== idx) {
         activeChildAvatarIndex = idx;
+        syncActiveChildAvatarUi();
       }
     });
   });
@@ -1958,34 +2066,7 @@ export function attachLandingAuthModalListeners() {
       if (draftChildren[activeChildAvatarIndex] && avatarUrl) {
         draftChildren[activeChildAvatarIndex].avatar = avatarUrl;
       }
-      avatarButtons.forEach((otherBtn) => {
-        const isNowSelected = Boolean(avatarUrl) && otherBtn.getAttribute('data-avatar-url') === avatarUrl;
-        if (typeof otherBtn.setAttribute === 'function') {
-          otherBtn.setAttribute('aria-pressed', isNowSelected ? 'true' : 'false');
-        }
-        if (otherBtn.classList && typeof otherBtn.classList.add === 'function' && typeof otherBtn.classList.remove === 'function') {
-          if (isNowSelected) {
-            otherBtn.classList.remove(...UNSELECTED_AVATAR_CLASSES);
-            otherBtn.classList.add(...SELECTED_AVATAR_CLASSES);
-          } else {
-            otherBtn.classList.remove(...SELECTED_AVATAR_CLASSES);
-            otherBtn.classList.add(...UNSELECTED_AVATAR_CLASSES);
-          }
-        }
-        if (typeof otherBtn.className === 'string') {
-          otherBtn.className = `${AVATAR_BTN_BASE_CLASS} ${isNowSelected ? AVATAR_BTN_SELECTED_CLASS : AVATAR_BTN_UNSELECTED_CLASS}`;
-        }
-        const checkBadge = typeof otherBtn.querySelector === 'function'
-          ? (otherBtn.querySelector('.landing-avatar-check') || otherBtn.querySelector('[data-avatar-check]'))
-          : null;
-        if (checkBadge?.classList) {
-          if (isNowSelected) {
-            checkBadge.classList.remove('hidden');
-          } else {
-            checkBadge.classList.add('hidden');
-          }
-        }
-      });
+      syncAvatarButtonsUi(avatarUrl, avatarButtons);
       const activeThumb = document.querySelector?.(`[data-select-child-index="${activeChildAvatarIndex}"] img`);
       if (activeThumb && avatarUrl) {
         activeThumb.src = avatarUrl;
@@ -2279,7 +2360,10 @@ export function attachLandingAuthModalListeners() {
       Sound.fanfare();
       store.addHero({
         name: childName,
-        avatar: KID_AVATARS[heroes.length % KID_AVATARS.length].url
+        avatar: KID_AVATARS[heroes.length % KID_AVATARS.length].url,
+        hasCompletedOnboarding: false,
+        onboardingTierConfigured: false,
+        switchToHero: false
       });
       handoffShowQuickAdd = false;
       store.notify();

@@ -11,6 +11,7 @@ import {
 } from '../src/utils/canvasAccessibility.js';
 import { BubbleCannonGame } from '../src/arcade/BubbleCannonGame.js';
 import { GermBustersGame } from '../src/arcade/GermBustersGame.js';
+import { ArcadeModal } from '../src/arcade/ArcadeModal.js';
 import { WorldAdventureMapCanvas } from '../src/components/WorldAdventureMapCanvas.js';
 import { renderWorldAdventureMapView } from '../src/views/WorldAdventureMapView.js';
 import { PetSanctuaryCanvas } from '../src/components/PetSanctuaryCanvas.js';
@@ -276,6 +277,199 @@ check('ArcadeModal: markup exposes accessible canvas and single-pointer controls
   assert.ok(modalSrc.includes('touch-cannon-fire-btn'));
   assert.ok(modalSrc.includes('touch-cannon-right-btn'));
   assert.ok(modalSrc.includes('data-burrow-index'));
+});
+
+function createMockControlsContainer() {
+  let html = '';
+  let parsedButtons = [];
+
+  const parseButtons = (markup) => {
+    const buttons = [];
+    const btnRegex = /<button\b([^>]*)>([\s\S]*?)<\/button>/gi;
+    let match;
+    while ((match = btnRegex.exec(markup)) !== null) {
+      const attrsStr = match[1];
+      const inner = match[2];
+      const attrs = new Map();
+      for (const am of attrsStr.matchAll(/([a-zA-Z0-9-_:]+)=["']([^"']*)["']/g)) {
+        attrs.set(am[1], am[2]);
+      }
+      const listeners = new Map();
+      buttons.push({
+        tagName: 'BUTTON',
+        id: attrs.get('id') || '',
+        className: attrs.get('class') || '',
+        innerHTML: inner,
+        getAttribute(k) {
+          return attrs.has(k) ? attrs.get(k) : null;
+        },
+        addEventListener(type, fn) {
+          if (!listeners.has(type)) listeners.set(type, []);
+          listeners.get(type).push(fn);
+        },
+        dispatchEvent(evt) {
+          const type = typeof evt === 'string' ? evt : evt?.type;
+          const eventObj = typeof evt === 'string' ? { type } : evt;
+          for (const fn of listeners.get(type) || []) {
+            fn(eventObj);
+          }
+        }
+      });
+    }
+    return buttons;
+  };
+
+  return {
+    get innerHTML() {
+      return html;
+    },
+    set innerHTML(val) {
+      html = String(val);
+      parsedButtons = parseButtons(html);
+    },
+    querySelector(sel) {
+      if (sel.startsWith('#')) {
+        const id = sel.slice(1);
+        return parsedButtons.find((b) => b.id === id) || null;
+      }
+      if (sel === 'button[data-dpad]') {
+        return parsedButtons.find((b) => b.getAttribute('data-dpad') !== null) || null;
+      }
+      return null;
+    },
+    querySelectorAll(sel) {
+      if (sel === 'button[data-dpad]') {
+        return parsedButtons.filter((b) => b.getAttribute('data-dpad') !== null);
+      }
+      return [];
+    }
+  };
+}
+
+check('ArcadeModal: Runner jump button has ARIA semantics, deduplicated pointerdown+click, and keyboard click activation', () => {
+  const controls = createMockControlsContainer();
+  let jumpCalls = 0;
+  const fakeModal = {
+    modalEl: {
+      querySelector(sel) {
+        return sel === '#arcade-touch-controls' ? controls : null;
+      }
+    },
+    gameInstance: {
+      jump() {
+        jumpCalls += 1;
+      }
+    },
+    bindControlActivation: ArcadeModal.prototype.bindControlActivation
+  };
+
+  ArcadeModal.prototype.setupRunnerTouchButton.call(fakeModal);
+
+  assert.match(
+    controls.innerHTML,
+    /<div[^>]*role="group"[^>]*aria-label="Starlight Runner controls"[^>]*>/,
+    'Runner controls must be wrapped in a labeled role="group" container'
+  );
+  const jumpBtn = controls.querySelector('#touch-runner-jump-btn');
+  assert.ok(jumpBtn, '#touch-runner-jump-btn must be rendered');
+  assert.equal(jumpBtn.getAttribute('type'), 'button', '#touch-runner-jump-btn must have type="button"');
+  assert.equal(jumpBtn.getAttribute('aria-label'), 'Jump', '#touch-runner-jump-btn must have aria-label="Jump"');
+  assert.match(jumpBtn.className, /focus-visible:ring-2/, '#touch-runner-jump-btn must include focus-visible ring');
+  assert.match(jumpBtn.className, /focus-visible:ring-cyan-400/, '#touch-runner-jump-btn must include cyan focus-visible ring');
+  assert.match(jumpBtn.innerHTML, /<span[^>]*aria-hidden="true"[^>]*>⬆️<\/span>/, 'Runner arrow emoji must be aria-hidden="true"');
+
+  // Pointerdown followed by click should fire jump() exactly once (deduplicated)
+  let prevented = false;
+  let stopped = false;
+  jumpBtn.dispatchEvent({
+    type: 'pointerdown',
+    button: 0,
+    preventDefault() { prevented = true; },
+    stopPropagation() { stopped = true; }
+  });
+  assert.equal(prevented, true, 'pointerdown should call preventDefault()');
+  assert.equal(stopped, true, 'pointerdown should call stopPropagation()');
+  assert.equal(jumpCalls, 1, 'pointerdown should invoke jump() immediately');
+
+  jumpBtn.dispatchEvent({ type: 'click', stopPropagation() {} });
+  assert.equal(jumpCalls, 1, 'click immediately following pointerdown must not double-trigger jump()');
+
+  // Keyboard / AT click without prior pointerdown should invoke jump()
+  jumpBtn.dispatchEvent({ type: 'click', stopPropagation() {} });
+  assert.equal(jumpCalls, 2, 'standalone click (keyboard Enter / AT) must invoke jump()');
+
+  // Pointerdown followed by pointercancel must reset deduplication so next click is not dropped
+  jumpBtn.dispatchEvent({ type: 'pointerdown', button: 0, preventDefault() {}, stopPropagation() {} });
+  assert.equal(jumpCalls, 3);
+  jumpBtn.dispatchEvent({ type: 'pointercancel' });
+  jumpBtn.dispatchEvent({ type: 'click', stopPropagation() {} });
+  assert.equal(jumpCalls, 4, 'click after pointercancel must invoke jump()');
+});
+
+check('ArcadeModal: Maze D-pad has ARIA group/labels, aria-hidden emojis, deduplicated pointerdown+click, and keyboard click activation', () => {
+  const controls = createMockControlsContainer();
+  const moves = [];
+  const fakeModal = {
+    modalEl: {
+      querySelector(sel) {
+        return sel === '#arcade-touch-controls' ? controls : null;
+      }
+    },
+    gameInstance: {
+      tryMove(dc, dr) {
+        moves.push([dc, dr]);
+      }
+    },
+    bindControlActivation: ArcadeModal.prototype.bindControlActivation
+  };
+
+  ArcadeModal.prototype.setupMazeTouchDPad.call(fakeModal);
+
+  assert.match(
+    controls.innerHTML,
+    /<div[^>]*role="group"[^>]*aria-label="Maze directional controls"[^>]*>/,
+    'Maze D-pad grid must have role="group" and aria-label="Maze directional controls"'
+  );
+
+  const buttons = controls.querySelectorAll('button[data-dpad]');
+  assert.equal(buttons.length, 4, 'Maze D-pad must render 4 directional buttons');
+
+  const expected = {
+    up: { label: 'Move Up', emoji: '⬆️', delta: [0, -1] },
+    left: { label: 'Move Left', emoji: '⬅️', delta: [-1, 0] },
+    down: { label: 'Move Down', emoji: '⬇️', delta: [0, 1] },
+    right: { label: 'Move Right', emoji: '➡️', delta: [1, 0] }
+  };
+
+  for (const btn of buttons) {
+    const dir = btn.getAttribute('data-dpad');
+    const spec = expected[dir];
+    assert.ok(spec, `Unexpected data-dpad direction: ${dir}`);
+    assert.equal(btn.getAttribute('type'), 'button', `D-pad ${dir} must have type="button"`);
+    assert.equal(btn.getAttribute('aria-label'), spec.label, `D-pad ${dir} must have aria-label="${spec.label}"`);
+    assert.match(btn.className, /focus-visible:ring-2/, `D-pad ${dir} must include focus-visible ring`);
+    assert.match(btn.className, /focus-visible:ring-cyan-400/, `D-pad ${dir} must include cyan focus-visible ring`);
+    assert.ok(
+      btn.innerHTML.includes(`<span aria-hidden="true">${spec.emoji}</span>`),
+      `D-pad ${dir} must wrap emoji in <span aria-hidden="true">`
+    );
+
+    moves.length = 0;
+    // pointerdown + click -> single move
+    btn.dispatchEvent({ type: 'pointerdown', button: 0, preventDefault() {}, stopPropagation() {} });
+    btn.dispatchEvent({ type: 'click', stopPropagation() {} });
+    assert.deepEqual(moves, [spec.delta], `D-pad ${dir} pointerdown+click must invoke tryMove once`);
+
+    // standalone keyboard / AT click -> single move
+    btn.dispatchEvent({ type: 'click', stopPropagation() {} });
+    assert.deepEqual(moves, [spec.delta, spec.delta], `D-pad ${dir} standalone click must invoke tryMove`);
+
+    // pointerdown + pointercancel + click -> two moves (cancel clears flag)
+    btn.dispatchEvent({ type: 'pointerdown', button: 0, preventDefault() {}, stopPropagation() {} });
+    btn.dispatchEvent({ type: 'pointercancel' });
+    btn.dispatchEvent({ type: 'click', stopPropagation() {} });
+    assert.equal(moves.length, 4, `D-pad ${dir} click after pointercancel must not be dropped`);
+  }
 });
 
 check('BattleView: exposes accessible #battle-webgl-canvas and docked Deflect & Sweep button', () => {

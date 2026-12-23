@@ -80,6 +80,7 @@ export async function provisionHousehold(store, {
   // Bounded by a short timeout so stalled Cloud Functions never block local activation.
   let activeCode = randomCode;
   let authoritativeCreated = false;
+  let parentSessionExpiresAtMs = null;
   const hasRealParentAccount = Boolean(
     user && user.uid && user.isAnonymous !== true && !String(user.uid).startsWith('parent_')
   );
@@ -133,6 +134,8 @@ export async function provisionHousehold(store, {
         );
         if (createRes && createRes.created) {
           authoritativeCreated = true;
+          const parsedExpiry = Number(createRes.expiresAtMs);
+          parentSessionExpiresAtMs = Number.isFinite(parsedExpiry) && parsedExpiry > 0 ? parsedExpiry : null;
           break;
         }
         break;
@@ -153,7 +156,17 @@ export async function provisionHousehold(store, {
   if (authoritativeCreated) {
     ledgerClient.setActiveHouseholdCode(activeCode);
     walletService.setLedgerMode('authoritative');
+    store._pendingHandoffParentSessionExpiresAtMs = store.state.pendingHouseholdHandoff === true
+      ? parentSessionExpiresAtMs
+      : null;
+    if (parentSessionExpiresAtMs && store.isParentUnlocked?.()) {
+      store.parentSessionExpiresAtMs = parentSessionExpiresAtMs;
+      store.parentLockReason = null;
+      store.touchParentActivity?.();
+      store._startParentSessionWatch?.();
+    }
   } else {
+    store._pendingHandoffParentSessionExpiresAtMs = null;
     walletService.setLedgerMode('legacy');
   }
 
@@ -206,6 +219,7 @@ export async function provisionHousehold(store, {
     syncCode: activeCode,
     householdName: store.state.household.name,
     ledgerMode: authoritativeCreated ? 'authoritative' : 'legacy',
+    parentSessionExpiresAtMs,
     offline: isOffline,
     persistentLinked,
     persistentLinkStatus,
