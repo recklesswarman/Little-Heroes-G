@@ -2,6 +2,7 @@ import { store, KID_AVATARS } from '../state/store.js';
 import { ensureCatalog } from '../state/storeCatalogs.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { COINS, getCompanionCopy } from '../utils/userCopy.js';
+import { renderCompanionBadgeHtml } from '../components/companionDisplay.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
 import { speakRex } from '../services/voiceFacade.js';
 import { Sound } from '../audio/soundFacade.js';
@@ -223,7 +224,11 @@ const proactiveCheckinCache = new Map(); // heroId -> { status: 'pending' | 'rea
 const DASHBOARD_QUEST_TABS = new Set(['habits', 'chores', 'spark']);
 let activeQuestTab = 'habits';
 
-export const AI_QUESTS_ERROR_MESSAGE = `${getCompanionCopy(null).shortName} couldn't fetch new quests. Check your connection and try again.`;
+export function formatAiQuestsErrorMessage(pet = store.getActivePet?.()) {
+  return `${getCompanionCopy(pet).shortName} couldn't fetch new quests. Check your connection and try again.`;
+}
+
+export const AI_QUESTS_ERROR_MESSAGE = formatAiQuestsErrorMessage(null);
 
 export function getActiveDashboardQuestTab() {
   return activeQuestTab;
@@ -333,8 +338,16 @@ export function renderDashboardView() {
   if (hero.isScreenTimePaused) {
     activeAlerts.push(`
       <div class="bg-linear-to-r from-amber-500/20 via-orange-500/15 to-transparent border-2 border-amber-500/50 rounded-2xl px-3.5 py-2.5 flex items-center gap-3 animate-fade-in">
-        <div class="w-10 h-10 rounded-xl bg-amber-500/20 text-amber-300 border border-amber-500/40 flex items-center justify-center text-xl shrink-0">
-          🦖🌙
+        <div class="relative shrink-0">
+          <div class="w-11 h-11 rounded-xl bg-amber-500/20 text-amber-300 border border-amber-500/40 flex items-center justify-center overflow-hidden">
+            ${renderCompanionBadgeHtml(activePet, {
+              imgClassName: 'w-full h-full object-cover select-none',
+              emojiClassName: 'text-xl leading-none select-none'
+            })}
+          </div>
+          <span aria-hidden="true" class="absolute -bottom-1.5 -right-1.5 w-6 h-6 rounded-full bg-amber-400 text-slate-950 flex items-center justify-center ring-2 ring-surface-container shadow-xs">
+            ${renderIcon('bedtime', { filled: true, className: 'text-[13px] leading-none' })}
+          </span>
         </div>
         <div class="flex flex-col min-w-0 flex-1">
           <span class="font-headline text-[11px] font-black text-amber-300 uppercase tracking-wide flex items-center gap-1">
@@ -375,17 +388,16 @@ export function renderDashboardView() {
     activeAlerts.push(`
       <div class="bg-gradient-to-r from-primary/15 via-emerald-500/10 to-transparent border-2 border-primary/40 rounded-2xl px-3.5 py-2.5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2.5 animate-fade-in">
         <div class="flex items-center gap-3 min-w-0 flex-1">
-          <div class="w-10 h-10 rounded-xl bg-primary/15 text-primary border border-primary/40 flex items-center justify-center text-xl shrink-0 overflow-hidden shadow-inner p-1">
-            ${
-              safeImageUrl(activePet?.avatar)
-                ? `<img src="${escapeHtml(safeImageUrl(activePet.avatar))}" alt="${escapeHtml(activePet.name || 'Pet')}" data-dash-fallback-next class="w-full h-full object-contain select-none" /><span class="hidden text-xl select-none">${escapeHtml(activePet?.emoji || '🦖')}</span>`
-                : `<span class="text-xl select-none">${escapeHtml(activePet?.emoji || '🦖')}</span>`
-            }
+          <div class="w-11 h-11 rounded-xl bg-primary/15 text-primary border border-primary/40 flex items-center justify-center shrink-0 overflow-hidden shadow-inner">
+            ${renderCompanionBadgeHtml(activePet, {
+              imgClassName: 'w-full h-full object-cover select-none',
+              emojiClassName: 'text-xl leading-none select-none'
+            })}
           </div>
           <div class="flex flex-col min-w-0">
             <span class="font-headline text-[11px] font-black text-primary uppercase tracking-wide">Sanctuary Check-In</span>
             <p class="text-xs font-bold text-inverse-surface leading-snug line-clamp-2">
-              ${escapeHtml(activePet?.name || 'Your companion')} is feeling ${NEED_NUDGE_LABELS[neediestStat[0]] || 'a bit low'}! Swing by the Pet Sanctuary to say hello. 🦖
+              ${companion.fullNameHtml} is feeling ${NEED_NUDGE_LABELS[neediestStat[0]] || 'a bit low'}! Swing by the Pet Sanctuary to say hello. ${companion.emojiHtml}
             </p>
           </div>
         </div>
@@ -938,7 +950,7 @@ export async function requestAiSparkQuests({
     if (!isLatest()) return;
     aiQuestGenState = { status: 'error', heroId: heroKey, requestId };
     store.notify();
-    if (stillSelected()) announceStatus(AI_QUESTS_ERROR_MESSAGE, { politeness: 'assertive' });
+    if (stillSelected()) announceStatus(formatAiQuestsErrorMessage(store.getActivePet?.()), { politeness: 'assertive' });
     return;
   }
   const payload = jcMod.buildAiMicroQuestPayload(store, {
@@ -965,7 +977,7 @@ export async function requestAiSparkQuests({
   aiQuestGenState = { status: quests ? 'idle' : 'error', heroId: heroKey, requestId };
   if (!quests) {
     store.notify();
-    if (stillSelected()) announceStatus(AI_QUESTS_ERROR_MESSAGE, { politeness: 'assertive' });
+    if (stillSelected()) announceStatus(formatAiQuestsErrorMessage(store.getActivePet?.()), { politeness: 'assertive' });
     return;
   }
   if (!stillSelected()) {

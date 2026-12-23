@@ -7,6 +7,7 @@
 @source '../services/journeyCoordinator.js';
 @source '../views/viewRegistry.js';
 @source '../components/AppShell.js';
+@source '../components/companionDisplay.js';
 @source '../components/dashboardQuestCard.js';
 @source '../components/TopHeader.js';
 @source '../components/headerUtilityControls.js';

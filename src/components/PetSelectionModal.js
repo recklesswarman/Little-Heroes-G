@@ -3,7 +3,8 @@ import { PETS_DATABASE } from '../data/petsData.js';
 import { Sound } from '../audio/sfx.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { renderPortraitFrame } from '../utils/portraitFrame.js';
-import { speakRex } from '../services/voiceService.js';
+import { speakCompanion } from '../services/voiceService.js';
+import { getCompanionGreeting } from './companionDisplay.js';
 import { preserveScrollPosition } from '../utils/scrollPreserve.js';
 import { renderIcon, renderIconButton } from '../utils/icon.js';
 import { modalDialogAttrs } from '../utils/modalDialogA11y.js';
@@ -316,6 +317,15 @@ export function attachPetSelectionModalListeners() {
     }, { passive: true });
   }
 
+  const announceSelectedCompanion = (petId) => {
+    const state = store.getState();
+    const allPets = typeof store.getAllPets === 'function' ? store.getAllPets() : (state.pets || PETS_DATABASE);
+    const chosenPet = allPets.find((p) => String(p.id) === String(petId))
+      || PETS_DATABASE.find((p) => String(p.id) === String(petId))
+      || null;
+    speakCompanion(getCompanionGreeting(chosenPet || petId), petId);
+  };
+
   // Choose Pet Action
   document.querySelectorAll('.choose-pet-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -328,26 +338,20 @@ export function attachPetSelectionModalListeners() {
       // In switch mode: owned pets equip immediately; locked pets purchase via store.buyPet
       if (modal?.type === 'switch') {
         if (isAlreadyUnlocked) {
-          if (petId === '2' || petId === '1') {
-            speakRex("Rawr! I am Rex the Dino! Let's go on an adventure!");
-          }
+          announceSelectedCompanion(petId);
           store.setActivePet(petId);
           store.closePetSelectionModal();
           return;
         }
         const unlocked = store.buyPet(petId);
         if (unlocked === true) {
-          if (petId === '2' || petId === '1') {
-            speakRex("Rawr! I am Rex the Dino! Let's go on an adventure!");
-          }
+          announceSelectedCompanion(petId);
           store.closePetSelectionModal();
         }
         return;
       }
 
-      if (petId === '2' || petId === '1') {
-        speakRex("Rawr! I am Rex the Dino! Let's go on an adventure!");
-      }
+      announceSelectedCompanion(petId);
 
       if (isAlreadyUnlocked) {
         store.setActivePet(petId);
