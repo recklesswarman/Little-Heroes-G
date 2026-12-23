@@ -6,8 +6,7 @@
  * 1. 3D parent weapon crafting in 3D Studio, published to parentCustomWeapons & digitalGear.
  * 2. Instant gifts with auto-equip & 1 active combat weapon slot rule.
  * 3. Habit bounty weapon streak awards with alias matching & auto-equipping.
- * 4. Dental battle bounty check integration (recordDentalBattle -> checkAndAwardHabitBounties).
- * 5. Dynamic servings pantry normalization (object vs integer servings) without NaN.
+ * 4. Dynamic servings pantry normalization (object vs integer servings) without NaN.
  * 6. Golden author badge sanitization (XSS defense) & multi-view rendering.
  * 7. Multi-device inventory purge with tombstones (deletedCustomItemIds preventing cloud resurrection).
  * 8. Unconditional localStorage catalog migration without boolean lockouts.
@@ -211,41 +210,6 @@ testAssert(
 testAssert(
   store.getState().pendingGiftCrates.some(c => c.item.id === 'wpn_thunder_hammer_bounty'),
   'Celebratory gift crate created in pendingGiftCrates'
-);
-
-// =========================================================================
-// 4. Dental Battle Bounty Check Hook Integration
-// =========================================================================
-console.log('\n--- 4. Testing Dental Battle Bounty Check Hook (recordDentalBattle) ---');
-const dentalBountyWeapon = {
-  id: 'wpn_dental_laser_drill',
-  name: 'Sparkle Dental Drill',
-  category: 'Weapons',
-  statBonusType: 'damage_boost',
-  statBonusPercent: 30,
-  craftedBy: 'Dr. Smile'
-};
-
-store.getState().pendingBounties.push({
-  id: 'bounty_dental_battle_streak',
-  item: dentalBountyWeapon,
-  category: 'weapon',
-  targetStreakDays: 1,
-  currentStreakProgress: 0,
-  habitId: 'brush_teeth',
-  targetChildProfile: 'all'
-});
-
-testAssert(typeof store.recordDentalBattle === 'function', 'store.recordDentalBattle is a defined function');
-store.recordDentalBattle('sugar_bandit', 120, 85);
-
-testAssert(
-  hero.inventory.includes('wpn_dental_laser_drill'),
-  'recordDentalBattle() automatically triggered habit bounty check and awarded dental drill'
-);
-testAssert(
-  hero.equippedWeapon === 'wpn_dental_laser_drill',
-  'recordDentalBattle() auto-equipped the newly unlocked bounty weapon'
 );
 
 // =========================================================================

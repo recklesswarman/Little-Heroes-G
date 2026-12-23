@@ -232,10 +232,9 @@ check('Child A claimed custom landmark', lmResA.success === true && lmResA.alrea
 check('Child A received landmark coins', store.getState().selectedHero.coins === coinsABeforeLm + 45);
 const lmResA2 = store.interactWithCustomLandmark('landmark_family_test');
 check('Child A second landmark interaction is alreadyClaimed', lmResA2.alreadyClaimed === true);
-check('Child A landmark interaction count is 2', store.getCustomLandmarkInteractionCount('landmark_family_test') === 2);
+check('Child A landmark interaction count is 2', (Number(store.getHeroWorldMapProgress().landmarkInteractionCounts?.['landmark_family_test']) || 0) === 2);
 
 store.setIslandSeason('winter');
-store.setIslandTimeOverride('bedtime');
 store.toggleBedtimeLullaby(true);
 store.recordToyBoxInteraction('apple');
 store.recordToyBoxInteraction('splash');
@@ -290,7 +289,7 @@ check('Child B has 0 discovered shrines', store.getHeroWorldMapProgress().discov
 check('Child B sees shared parent hidden chest', store.getWorldAdventureMapState().parentHiddenChests.some((c) => c.id === 'chest_family_test'));
 check('Child B sees parent hidden chest as UNLOCKED=false', store.isParentChestUnlocked('chest_family_test') === false);
 check('Child B sees shared custom landmark', store.getWorldAdventureMapState().customLandmarks.some((l) => l.id === 'landmark_family_test'));
-check('Child B sees custom landmark as unclaimed', store.isCustomLandmarkClaimed('landmark_family_test') === false);
+check('Child B sees custom landmark as unclaimed', !(store.getHeroWorldMapProgress().claimedLandmarkIds || []).includes('landmark_family_test'));
 check('Child B has default season/time/lullaby/toybox', store.getHeroWorldMapProgress().season === 'auto' && store.getHeroWorldMapProgress().islandTimeOverride === null && store.getHeroWorldMapProgress().bedtimeLullabyActive === false && store.getHeroWorldMapProgress().toyBoxInteractions.applesHarvested === 0);
 
 // Child B independently unlocks the SAME parent chest and claims the SAME custom landmark
@@ -303,7 +302,7 @@ const coinsBBeforeLm = store.getState().selectedHero.coins;
 const lmResB = store.interactWithCustomLandmark('landmark_family_test');
 check('Child B can independently claim custom landmark already claimed by Child A', lmResB.success === true && lmResB.alreadyClaimed === false);
 check('Child B received landmark coins independently', store.getState().selectedHero.coins === coinsBBeforeLm + 45);
-check('Child B landmark interaction count is 1', store.getCustomLandmarkInteractionCount('landmark_family_test') === 1);
+check('Child B landmark interaction count is 1', (Number(store.getHeroWorldMapProgress().landmarkInteractionCounts?.['landmark_family_test']) || 0) === 1);
 
 // Verify Hero HQ isolation for Child B
 const hqB = store.getHeroHQ();

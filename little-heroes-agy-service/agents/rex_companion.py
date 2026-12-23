@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import asyncio
 from collections import OrderedDict
+import contextvars
 import logging
 import os
 import threading
@@ -31,6 +32,7 @@ from agents.telemetry import (
     start_timer as _start_timer,
 )
 
+from gemini_config import resolve_gemini_config
 from schemas import RexAgentResponse
 from tools import ALL_REX_TOOLS, request_state
 from persistence import (
@@ -245,26 +247,7 @@ def _make_rex_config(
             hero_id, household_id=household_id, uid=uid
         )
 
-    use_vertex = os.environ.get("USE_VERTEX", "false").lower() in (
-        "true",
-        "1",
-    ) or not os.environ.get("GEMINI_API_KEY")
-    model_name = os.environ.get(
-        "GEMINI_MODEL",
-        "gemini-2.5-flash" if use_vertex else "gemini-3.8-flash",
-    )
-    auth_kwargs = (
-        {
-            "vertex": True,
-            "project": os.environ.get(
-                "GOOGLE_CLOUD_PROJECT",
-                os.environ.get("PROJECT_ID", "little-heroes-quest-8842"),
-            ),
-            "location": os.environ.get("GOOGLE_CLOUD_LOCATION", "us-central1"),
-        }
-        if use_vertex
-        else {"api_key": os.environ.get("GEMINI_API_KEY")}
-    )
+    _, model_name, auth_kwargs = resolve_gemini_config()
 
     return LocalAgentConfig(
         model=model_name,
@@ -498,7 +481,8 @@ def _submit_background_write(
     """Schedule a post-turn write on the bounded persistence executor without blocking."""
     try:
         loop = asyncio.get_running_loop()
-        fut = loop.run_in_executor(get_persistence_executor(), func, *args)
+        ctx = contextvars.copy_context()
+        fut = loop.run_in_executor(get_persistence_executor(), ctx.run, func, *args)
         fut.add_done_callback(_make_future_error_consumer(error_message, error_event))
     except Exception as exc:  # noqa: BLE001
         logger.warning(
