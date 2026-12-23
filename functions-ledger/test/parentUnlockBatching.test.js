@@ -75,10 +75,25 @@ function createInstrumentedMockDb({ failAuditWrites = false } = {}) {
     }
   };
 
-  function getSnapshot(p) {
+  function getSnapshot(p, fieldMask) {
     const exists = docs.has(p);
-    const data = exists ? cloneValue(docs.get(p)) : undefined;
+    let data = exists ? cloneValue(docs.get(p)) : undefined;
+    if (exists && Array.isArray(fieldMask)) {
+      const masked = {};
+      for (const f of fieldMask) {
+        if (Object.prototype.hasOwnProperty.call(data, f)) masked[f] = data[f];
+      }
+      data = masked;
+    }
     return { exists, id: p.split("/").pop(), ref: docRef(p), data: () => data };
+  }
+
+  function splitGetAllArgs(args) {
+    const last = args[args.length - 1];
+    const hasReadOptions = Boolean(last && typeof last === "object" && !("path" in last));
+    const readOptions = hasReadOptions ? last : undefined;
+    const refs = hasReadOptions ? args.slice(0, -1) : args;
+    return { refs, readOptions };
   }
 
   function applySet(p, data, opts) {
@@ -165,10 +180,11 @@ function createInstrumentedMockDb({ failAuditWrites = false } = {}) {
     stats,
     collection: (name) => collRef(name),
     doc: (p) => docRef(p),
-    async getAll(...refs) {
+    async getAll(...args) {
+      const { refs, readOptions } = splitGetAllArgs(args);
       stats.preTxWaves += 1;
       for (const r of refs) stats.readPaths.push(r.path);
-      return refs.map((r) => getSnapshot(r.path));
+      return refs.map((r) => getSnapshot(r.path, readOptions?.fieldMask));
     },
     async runTransaction(fn) {
       stats.txCount += 1;
@@ -181,11 +197,12 @@ function createInstrumentedMockDb({ failAuditWrites = false } = {}) {
           stats.readPaths.push(ref.path);
           return getSnapshot(ref.path);
         },
-        async getAll(...refs) {
+        async getAll(...args) {
           if (sawWrite) stats.readAfterWrite = true;
+          const { refs, readOptions } = splitGetAllArgs(args);
           stats.txWaves += 1;
           for (const r of refs) stats.readPaths.push(r.path);
-          return refs.map((r) => getSnapshot(r.path));
+          return refs.map((r) => getSnapshot(r.path, readOptions?.fieldMask));
         },
         set(ref, data, opts) {
           sawWrite = true;

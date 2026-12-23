@@ -158,6 +158,22 @@ export async function requireParentSession(
   assertParentSessionSnapshot(sessSnap, nowMs);
 }
 
+function assertRealParentSessionSnapshots(
+  auth: AuthContext,
+  memSnap: FirebaseFirestore.DocumentSnapshot,
+  sessSnap: FirebaseFirestore.DocumentSnapshot,
+  nowMs: number
+): void {
+  if (!isRealAccount(auth)) {
+    throw new HttpsError("permission-denied", "Sign in with a parent account to manage parents");
+  }
+  const member = assertMemberSnapshot(memSnap);
+  if (member.role !== "parent") {
+    throw new HttpsError("permission-denied", "Only a parent can manage parents");
+  }
+  assertParentSessionSnapshot(sessSnap, nowMs);
+}
+
 /**
  * For changing who the parents are: a real account (never the shared tablet's anonymous
  * sign-in or a PIN alone), whose membership is a parent one, with an unlocked parent session.
@@ -176,11 +192,7 @@ export async function requireRealParentSession(
     hRef.collection("members").doc(auth.uid),
     hRef.collection("parent_sessions").doc(auth.uid)
   );
-  const member = assertMemberSnapshot(memSnap);
-  if (member.role !== "parent") {
-    throw new HttpsError("permission-denied", "Only a parent can manage parents");
-  }
-  assertParentSessionSnapshot(sessSnap, nowMs);
+  assertRealParentSessionSnapshots(auth, memSnap, sessSnap, nowMs);
 }
 
 export async function requireLedgerAccess(
@@ -270,24 +282,19 @@ export function hashInviteToken(token: string): Buffer {
   return crypto.createHash("sha256").update(token, "utf8").digest();
 }
 
-function isGoogleParentData(hData: FirebaseFirestore.DocumentData, auth: AuthContext): boolean {
-  if (!isRealAccount(auth)) return false;
-  const parentUids: string[] = Array.isArray(hData.parentUids) ? hData.parentUids : [];
-  if (parentUids.includes(auth.uid)) return true;
-  if (auth.emailVerified && auth.email && Array.isArray(hData.parentEmails)) {
-    const normalizedEmail = auth.email.trim().toLowerCase();
-    return hData.parentEmails.some((e) => String(e || "").trim().toLowerCase() === normalizedEmail);
-  }
-  return false;
-}
-
 async function requireParentOrGoogleParent(
   db: Firestore,
   code: string,
   auth: AuthContext,
   nowMs: number
 ): Promise<void> {
-  const hSnap = await householdRef(db, code).get();
+  const hRef = householdRef(db, code);
+  const memRef = hRef.collection("members").doc(auth.uid);
+  const sessRef = hRef.collection("parent_sessions").doc(auth.uid);
+  const [[hSnap], [memSnap, sessSnap]] = await Promise.all([
+    db.getAll(hRef, { fieldMask: ["revokedUids", "parentUids", "parentEmails"] }),
+    db.getAll(memRef, sessRef)
+  ]);
   if (!hSnap.exists) {
     throw new HttpsError("not-found", "Household not found");
   }
@@ -296,10 +303,11 @@ async function requireParentOrGoogleParent(
   if (revokedUids.includes(auth.uid)) {
     throw new HttpsError("permission-denied", "Device has been revoked");
   }
-  if (isGoogleParentData(hData, auth)) {
+  if (isGoogleParentFromSnapshot(hSnap, auth)) {
     return;
   }
-  await requireParentSession(db, code, auth, nowMs);
+  assertMemberSnapshot(memSnap);
+  assertParentSessionSnapshot(sessSnap, nowMs);
 }
 
 export async function handleCreateInviteToken(
@@ -666,7 +674,12 @@ export async function handleAddParent(
   }
 
   const hRef = householdRef(db, code);
-  const hPreSnap = await hRef.get();
+  const memRef = hRef.collection("members").doc(auth.uid);
+  const sessRef = hRef.collection("parent_sessions").doc(auth.uid);
+  const [[hPreSnap], [memSnap, sessSnap]] = await Promise.all([
+    db.getAll(hRef, { fieldMask: ["ledgerMode", "revokedUids", "parentUids", "parentEmails"] }),
+    db.getAll(memRef, sessRef)
+  ]);
   if (!hPreSnap.exists) {
     throw new HttpsError("not-found", "Household not found");
   }
@@ -674,12 +687,12 @@ export async function handleAddParent(
   const ledgerMode = String(hPreData.ledgerMode || "legacy");
   if (ledgerMode === "legacy") {
     const revokedUids: string[] = Array.isArray(hPreData.revokedUids) ? hPreData.revokedUids : [];
-    const allowedLegacyParent = !revokedUids.includes(auth.uid) && (await isGoogleParent(db, code, auth));
+    const allowedLegacyParent = !revokedUids.includes(auth.uid) && isGoogleParentFromSnapshot(hPreSnap, auth);
     if (!allowedLegacyParent) {
       throw new HttpsError("permission-denied", "Only a parent can manage parents");
     }
   } else {
-    await requireRealParentSession(db, code, auth, nowMs);
+    assertRealParentSessionSnapshots(auth, memSnap, sessSnap, nowMs);
   }
 
   const rawEmail = String(args.email || "").trim().toLowerCase();
@@ -975,26 +988,37 @@ export async function handleRevokeDevice(
   args: Record<string, unknown>,
   nowMs: number = Date.now()
 ) {
-  await requireParentSession(db, code, auth, nowMs);
   const targetUid = String(args.targetUid || "").trim();
   const targetDeviceId = String(args.deviceId || "").trim();
+  const hRef = householdRef(db, code);
+  const memRef = hRef.collection("members").doc(auth.uid);
+  const sessRef = hRef.collection("parent_sessions").doc(auth.uid);
+  const shouldQueryDeviceMembers = Boolean(targetDeviceId) && targetUid !== auth.uid;
+
+  const [[memSnap, sessSnap], [hSnap], membersSnap] = await Promise.all([
+    db.getAll(memRef, sessRef),
+    db.getAll(hRef, { fieldMask: ["revokedDeviceIds", "revokedUids"] }),
+    shouldQueryDeviceMembers
+      ? hRef.collection("members").where("deviceId", "==", targetDeviceId).get()
+      : Promise.resolve(null)
+  ]);
+
+  assertMemberSnapshot(memSnap);
+  assertParentSessionSnapshot(sessSnap, nowMs);
   if (!targetUid && !targetDeviceId) {
     throw new HttpsError("invalid-argument", "targetUid or deviceId is required");
   }
-
-  const hRef = householdRef(db, code);
-  const batch = db.batch();
-
   if (targetUid && targetUid === auth.uid) {
     throw new HttpsError("invalid-argument", "Cannot revoke the device you are using");
   }
+
+  const batch = db.batch();
   // The uid is what Firebase Auth vouches for; a deviceId is whatever the
   // device said when it joined. Block by uid so a revoked tablet can't rejoin
   // by sending a new deviceId.
   const uidsToRevoke = new Set<string>();
   if (targetUid) uidsToRevoke.add(targetUid);
-  if (targetDeviceId) {
-    const membersSnap = await hRef.collection("members").where("deviceId", "==", targetDeviceId).get();
+  if (membersSnap) {
     membersSnap.forEach((docSnap) => {
       if (docSnap.id !== auth.uid) uidsToRevoke.add(docSnap.id);
     });
@@ -1004,7 +1028,6 @@ export async function handleRevokeDevice(
     batch.delete(hRef.collection("parent_sessions").doc(uid));
   }
 
-  const hSnap = await hRef.get();
   const prevDevices: string[] = Array.isArray(hSnap.data()?.revokedDeviceIds) ? hSnap.data()?.revokedDeviceIds : [];
   const prevUids: string[] = Array.isArray(hSnap.data()?.revokedUids) ? hSnap.data()?.revokedUids : [];
   batch.update(hRef, {
@@ -1034,8 +1057,11 @@ export async function handleGetParentPinStatus(
   code: string,
   auth: AuthContext
 ): Promise<{ pinConfigured: boolean }> {
-  await requireMember(db, code, auth);
-  const authSnap = await householdRef(db, code).collection("private").doc("parentAuth").get();
+  const hRef = householdRef(db, code);
+  const memRef = hRef.collection("members").doc(auth.uid);
+  const authRef = hRef.collection("private").doc("parentAuth");
+  const [memSnap, authSnap] = await db.getAll(memRef, authRef);
+  assertMemberSnapshot(memSnap);
   const pinHash = authSnap.exists ? String(authSnap.data()?.pinHash || "").trim() : "";
   return { pinConfigured: pinHash.length > 0 };
 }
