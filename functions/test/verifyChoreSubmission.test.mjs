@@ -174,6 +174,32 @@ function createHarness() {
         ...extra,
       });
     },
+    seedHousehold(code, { parentUids = [], parentEmails = [], revokedUids = [], memberUids = [], heroIds = [] } = {}) {
+      firestoreState.docs.set(`households/${code}`, {
+        syncCode: code,
+        parentUids,
+        parentEmails,
+        revokedUids,
+      });
+      for (const uid of memberUids) {
+        firestoreState.docs.set(`households/${code}/members/${uid}`, {
+          uid,
+          role: parentUids.includes(uid) ? "parent" : "device",
+        });
+      }
+      for (const heroId of heroIds) {
+        firestoreState.docs.set(`households/${code}/heroes/${heroId}`, {
+          id: heroId,
+          name: `Hero ${heroId}`,
+        });
+      }
+    },
+    seedUserHouseholdLink(uid, householdCode) {
+      firestoreState.docs.set(`user_households/${uid}`, {
+        userId: uid,
+        householdCode,
+      });
+    },
     reset() {
       logEvents.error.length = 0;
       logEvents.warn.length = 0;
@@ -477,8 +503,10 @@ test("bounds model-chosen rewards to the advertised ranges and replaces an unsaf
   assert.equal(heroDoc.coins, 10);
 });
 
-test("preserves legacy input/output contract fields", async () => {
+test("preserves legacy input/output contract fields for verified household member omitting heroId", async () => {
   harness.reset();
+  harness.seedHousehold("FAM_LEGACY", { parentUids: [AUTH_PARENT.uid] });
+  harness.seedUserHouseholdLink(AUTH_PARENT.uid, "FAM_LEGACY");
   harness.setNextGenerateContent(async () => safeVerifiedPayload());
 
   const res = await subagentsMod.verifyChoreSubmission.run({
@@ -504,4 +532,283 @@ test("preserves legacy input/output contract fields", async () => {
     !harness.getFirestoreState().writes.some((w) => w.path.startsWith("heroes/")),
     "omitted heroId skips hero progression writes"
   );
+});
+
+test("rejects anonymous non-member omitting heroId on both callables with zero Gemini calls", async () => {
+  harness.reset();
+  harness.setNextGenerateContent(async () => safeVerifiedPayload());
+
+  await assert.rejects(
+    () =>
+      subagentsMod.verifyChoreSubmission.run({
+        auth: { uid: "anon_uid_1", token: { firebase: { sign_in_provider: "anonymous" } } },
+        data: {
+          taskTitle: "Marker Chore 1",
+          evidenceText: "MARKER_VERIFY_NO_HERO",
+          evidenceImageBase64: "data:image/jpeg;base64,QUJDREVGRw==",
+        },
+      }),
+    (err) => {
+      assert.equal(err?.code, "permission-denied");
+      return true;
+    }
+  );
+
+  await assert.rejects(
+    () =>
+      subagentsMod.generateDailyMicroQuests.run({
+        auth: { uid: "anon_uid_3", token: { firebase: { sign_in_provider: "anonymous" } } },
+        data: { heroName: "MarkerHero", timePhase: "morning" },
+      }),
+    (err) => {
+      assert.equal(err?.code, "permission-denied");
+      return true;
+    }
+  );
+
+  // Self-asserted user_households link without actual household membership must also be rejected
+  harness.seedHousehold("FAM1234", { parentUids: ["real_parent"] });
+  harness.seedUserHouseholdLink("anon_uid_spoof", "FAM1234");
+  await assert.rejects(
+    () =>
+      subagentsMod.verifyChoreSubmission.run({
+        auth: { uid: "anon_uid_spoof", token: { firebase: { sign_in_provider: "anonymous" } } },
+        data: { taskTitle: "Spoofed Chore", evidenceText: "Done!" },
+      }),
+    (err) => {
+      assert.equal(err?.code, "permission-denied");
+      return true;
+    }
+  );
+
+  // Missing household document must fail closed
+  await assert.rejects(
+    () =>
+      subagentsMod.generateDailyMicroQuests.run({
+        auth: { uid: "anon_uid_4", token: { firebase: { sign_in_provider: "anonymous" } } },
+        data: { householdCode: "NOPE9999", heroName: "MarkerHero", timePhase: "morning" },
+      }),
+    (err) => {
+      assert.equal(err?.code, "permission-denied");
+      return true;
+    }
+  );
+
+  // Invalid householdCode format must throw invalid-argument
+  await assert.rejects(
+    () =>
+      subagentsMod.verifyChoreSubmission.run({
+        auth: { uid: "anon_uid_5" },
+        data: { householdCode: "../bad", taskTitle: "Invalid code" },
+      }),
+    (err) => {
+      assert.equal(err?.code, "invalid-argument");
+      return true;
+    }
+  );
+
+  assert.equal(harness.generateContentCalls.length, 0, "must never call Gemini for unauthorized callers");
+  assert.equal(harness.getFirestoreState().writes.length, 0, "must never write to Firestore for unauthorized callers");
+});
+
+test("allows verified household member omitting heroId on both callables", async () => {
+  harness.reset();
+  harness.seedHousehold("FAM_OK", { memberUids: ["member_device_1"] });
+  harness.setNextGenerateContent(async () => safeVerifiedPayload());
+
+  const choreRes = await subagentsMod.verifyChoreSubmission.run({
+    auth: { uid: "member_device_1", token: { firebase: { sign_in_provider: "anonymous" } } },
+    data: {
+      householdCode: "FAM_OK",
+      taskTitle: "Drink Water",
+      evidenceText: "Finished my cup!",
+    },
+  });
+  assert.equal(choreRes.verified, true);
+  assert.equal(harness.generateContentCalls.length, 1);
+
+  harness.setNextGenerateContent(async () => ({
+    text: JSON.stringify([
+      {
+        id: "q_1",
+        title: "Water Break",
+        description: "Drink a cup of water",
+        category: "active",
+        timeWindow: "Morning",
+        targetAction: "Drink water",
+        coinReward: 15,
+        pointReward: 10,
+        xpReward: 20,
+        petCheer: "Yay!",
+        icon: "local_drink",
+      },
+    ]),
+  }));
+
+  const questRes = await subagentsMod.generateDailyMicroQuests.run({
+    auth: { uid: "member_device_1", token: { firebase: { sign_in_provider: "anonymous" } } },
+    data: {
+      householdCode: "FAM_OK",
+      heroName: "Leo",
+      timePhase: "morning",
+    },
+  });
+  assert.equal(questRes.success, true);
+  assert.equal(questRes.quests.length, 1);
+  assert.equal(harness.generateContentCalls.length, 2);
+});
+
+test("rejects revokedUids across members, parentUids, parentEmails, direct hero parentUid, and omitted heroId on both callables", async () => {
+  const revokedCases = [
+    {
+      name: "revoked member with members/{uid} and heroId",
+      setup() {
+        harness.seedHousehold("FAM1234", {
+          memberUids: ["revoked_member_uid"],
+          heroIds: ["hero_1"],
+          revokedUids: ["revoked_member_uid"],
+        });
+      },
+      auth: { uid: "revoked_member_uid", token: { firebase: { sign_in_provider: "password" } } },
+      data: { householdCode: "FAM1234", heroId: "hero_1", taskTitle: "Marker Revoked Chore", evidenceText: "MARKER_REVOKED_MEMBER" },
+    },
+    {
+      name: "revoked parent with parentUids match and omitted heroId",
+      setup() {
+        harness.seedHousehold("FAM1234", {
+          parentUids: ["revoked_parent_uid"],
+          revokedUids: ["revoked_parent_uid"],
+        });
+      },
+      auth: { uid: "revoked_parent_uid", token: { firebase: { sign_in_provider: "google.com" } } },
+      data: { householdCode: "FAM1234", taskTitle: "Revoked Parent Chore" },
+    },
+    {
+      name: "revoked parent with verified parentEmails match",
+      setup() {
+        harness.seedHousehold("FAM1234", {
+          parentEmails: ["revoked@example.com"],
+          heroIds: ["hero_1"],
+          revokedUids: ["revoked_email_uid"],
+        });
+      },
+      auth: {
+        uid: "revoked_email_uid",
+        token: { email: "revoked@example.com", email_verified: true, firebase: { sign_in_provider: "password" } },
+      },
+      data: { householdCode: "FAM1234", heroId: "hero_1", taskTitle: "Revoked Email Chore" },
+    },
+    {
+      name: "revoked direct hero owner (heroes/{heroId}.parentUid with householdCode)",
+      setup() {
+        harness.seedHousehold("FAM1234", {
+          parentUids: ["revoked_owner_uid"],
+          revokedUids: ["revoked_owner_uid"],
+        });
+        harness.seedOwnedHero("hero_owned_revoked", {
+          parentUid: "revoked_owner_uid",
+          householdCode: "FAM1234",
+        });
+      },
+      auth: { uid: "revoked_owner_uid", token: { firebase: { sign_in_provider: "password" } } },
+      data: { householdCode: "FAM1234", heroId: "hero_owned_revoked", taskTitle: "Revoked Direct Owner" },
+    },
+  ];
+
+  for (const tc of revokedCases) {
+    harness.reset();
+    tc.setup();
+    harness.setNextGenerateContent(async () => safeVerifiedPayload());
+
+    await assert.rejects(
+      () => subagentsMod.verifyChoreSubmission.run({ auth: tc.auth, data: tc.data }),
+      (err) => {
+        assert.equal(err?.code, "permission-denied", `${tc.name}: verifyChoreSubmission must throw permission-denied`);
+        return true;
+      }
+    );
+
+    await assert.rejects(
+      () => subagentsMod.generateDailyMicroQuests.run({ auth: tc.auth, data: tc.data }),
+      (err) => {
+        assert.equal(err?.code, "permission-denied", `${tc.name}: generateDailyMicroQuests must throw permission-denied`);
+        return true;
+      }
+    );
+
+    assert.equal(harness.generateContentCalls.length, 0, `${tc.name}: must make 0 Gemini calls`);
+    const revokedLogs = harness.logEvents.warn.filter(
+      (entry) => entry.meta?.event === "auth_denied" && entry.meta?.reason === "revoked_uid"
+    );
+    assert.equal(revokedLogs.length, 2, `${tc.name}: must log auth_denied with reason=revoked_uid on both callables`);
+  }
+});
+
+test("scopes cooldowns to verified household so rotating UIDs cannot reset limits", async () => {
+  harness.reset();
+  harness.seedHousehold("FAM_LIMIT", {
+    memberUids: ["device_a", "device_b"],
+  });
+  harness.setNextGenerateContent(async () => safeVerifiedPayload());
+
+  // First device succeeds without heroId
+  const firstChore = await subagentsMod.verifyChoreSubmission.run({
+    auth: { uid: "device_a" },
+    data: { householdCode: "FAM_LIMIT", taskTitle: "Tidy Desk" },
+  });
+  assert.equal(firstChore.verified, true);
+  assert.equal(harness.generateContentCalls.length, 1);
+
+  // Rotating to second UID in same household immediately hits household cooldown
+  await assert.rejects(
+    () =>
+      subagentsMod.verifyChoreSubmission.run({
+        auth: { uid: "device_b" },
+        data: { householdCode: "FAM_LIMIT", taskTitle: "Tidy Desk Again" },
+      }),
+    (err) => {
+      assert.equal(err?.code, "resource-exhausted");
+      return true;
+    }
+  );
+  assert.equal(harness.generateContentCalls.length, 1, "rotating UID must not bypass chore cooldown");
+
+  // Micro-quests: first device succeeds, rotating to second UID in same household hits cooldown
+  harness.setNextGenerateContent(async () => ({
+    text: JSON.stringify([
+      {
+        id: "q_1",
+        title: "Read a Book",
+        description: "Read 5 pages",
+        category: "learning",
+        timeWindow: "Evening",
+        targetAction: "Read",
+        coinReward: 15,
+        pointReward: 10,
+        xpReward: 20,
+        petCheer: "Nice!",
+        icon: "menu_book",
+      },
+    ]),
+  }));
+
+  const firstQuest = await subagentsMod.generateDailyMicroQuests.run({
+    auth: { uid: "device_a" },
+    data: { householdCode: "FAM_LIMIT", heroName: "Leo" },
+  });
+  assert.equal(firstQuest.success, true);
+  assert.equal(harness.generateContentCalls.length, 2);
+
+  await assert.rejects(
+    () =>
+      subagentsMod.generateDailyMicroQuests.run({
+        auth: { uid: "device_b" },
+        data: { householdCode: "FAM_LIMIT", heroName: "Leo" },
+      }),
+    (err) => {
+      assert.equal(err?.code, "resource-exhausted");
+      return true;
+    }
+  );
+  assert.equal(harness.generateContentCalls.length, 2, "rotating UID must not bypass micro-quest cooldown");
 });
