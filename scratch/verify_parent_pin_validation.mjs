@@ -202,7 +202,7 @@ await check('ParentLockModal enables safe PIN fallback with notice when pinLockE
   expect(/Fingerprint is unavailable on this device\. PIN fallback is active\./.test(html), 'expected clear PIN fallback notice copy');
   expect(/id="parent-pin-input"/.test(html), 'PIN input must render in fallback mode to prevent lockout');
   expect(/id="parent-pin-recovery-help"/.test(html), 'expected persistent recovery help box');
-  expect(/Unlock with Fingerprint on a linked HTTPS device/i.test(html), 'expected HTTPS device & local reset recovery guidance');
+  expect(/Use Fingerprint on a linked parent device or open Security &amp; Access from another signed-in device/i.test(html), 'expected plain-language Forgot PIN recovery guidance');
 });
 
 await check('ParentLockModal shows Forgot PIN Fingerprint button when both gates are enabled', async () => {
