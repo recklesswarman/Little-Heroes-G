@@ -112,7 +112,12 @@ check('all six surfaces reflect a non-Rex built-in pet (Barnaby) and a custom Pa
       }
       store.setAiQuests([], 'hero_test_1');
       setActiveDashboardQuestTab('spark');
-      const dashSparkHtml = renderDashboardView().replace(/<!--[\s\S]*?-->/g, '');
+      const dashHtml = renderDashboardView();
+      const sparkPanelStart = dashHtml.indexOf('id="dash-quest-panel-spark"');
+      assert.ok(sparkPanelStart !== -1, 'DashboardView should render #dash-quest-panel-spark');
+      const sparkPanelEnd = dashHtml.indexOf('data-purpose="streak-summary-bar"', sparkPanelStart);
+      assert.ok(sparkPanelEnd !== -1, 'DashboardView should render streak-summary-bar after Spark panel');
+      const dashSparkHtml = dashHtml.slice(sparkPanelStart, sparkPanelEnd);
       assert.ok(dashSparkHtml.includes(`${pet.shortName}'s Quest Ideas`), 'DashboardView Spark Quests header should use active companion');
       assert.ok(!/\bRex\b/.test(dashSparkHtml), 'DashboardView Spark Quests must not mention Rex');
     }
