@@ -1280,6 +1280,7 @@ const defaultState = {
 class Store {
   constructor() {
     this.subscribers = new Set();
+    this._subscriberSlices = new Map();
     this.heroSwitchListeners = new Set();
     this.isParentSessionUnlocked = false;
     this._isPreviewMode = false;
@@ -1294,6 +1295,7 @@ class Store {
     this._batchDirty = false;
     this._batchImmediate = false;
     this._batchNotifyPending = false;
+    this._batchNotifySlices = undefined;
     this._localSavePending = false;
     this._localSaveScheduled = false;
     this._lastKnownStorageRaw = null;
@@ -3334,13 +3336,18 @@ class Store {
         const shouldSave = this._batchDirty;
         const immediate = this._batchImmediate;
         const shouldNotify = this._batchNotifyPending;
+        const batchSlices = this._batchNotifySlices;
         this._batchDirty = false;
         this._batchImmediate = false;
         this._batchNotifyPending = false;
+        this._batchNotifySlices = undefined;
         if (shouldSave) {
-          this.saveState(immediate, !shouldNotify);
+          this.saveState(immediate, true);
+          if (shouldNotify) {
+            this.notify(batchSlices === undefined ? null : batchSlices);
+          }
         } else if (shouldNotify) {
-          this.notify();
+          this.notify(batchSlices === undefined ? null : batchSlices);
         }
       }
     }
@@ -3356,7 +3363,10 @@ class Store {
     if (this._batchDepth > 0) {
       this._batchDirty = true;
       if (immediate) this._batchImmediate = true;
-      if (!skipNotify) this._batchNotifyPending = true;
+      if (!skipNotify) {
+        this._batchNotifyPending = true;
+        this._batchNotifySlices = null;
+      }
       return;
     }
     try {
@@ -3488,6 +3498,25 @@ class Store {
     }
   }
 
+  _normalizeSlices(slices) {
+    if (slices == null || slices === '*') return null;
+    if (typeof slices === 'string') {
+      const trimmed = slices.trim();
+      return (!trimmed || trimmed === '*') ? null : new Set([trimmed]);
+    }
+    if (typeof slices[Symbol.iterator] === 'function') {
+      const out = new Set();
+      for (const s of slices) {
+        if (s === '*') return null;
+        if (typeof s === 'string' && s.trim()) {
+          out.add(s.trim());
+        }
+      }
+      return out.size > 0 ? out : null;
+    }
+    return null;
+  }
+
   /**
    * Phase 5: put a list synced from its own subcollection (chores, habits, task logs,
    * bedtime stories) into the state and the local copy, without pushing the household doc.
@@ -3499,12 +3528,26 @@ class Store {
     if (!promotedOnboarding) {
       this._scheduleDomainListPersist();
     }
-    this.notify();
+    const domainSlices = ['domains', stateKey];
+    if (stateKey === 'taskCompletionLogs') domainSlices.push('analytics');
+    else if (stateKey === 'taskForest') domainSlices.push('chores');
+    else if (stateKey === 'habitIslands') domainSlices.push('habits');
+    else if (stateKey === 'bedtimeStoryLibrary') domainSlices.push('stories');
+    this.notify(domainSlices);
   }
 
-  subscribe(fn) {
+  subscribe(fn, slices = null) {
     this.subscribers.add(fn);
-    return () => this.subscribers.delete(fn);
+    const normalized = this._normalizeSlices(slices);
+    if (normalized) {
+      this._subscriberSlices.set(fn, normalized);
+    } else {
+      this._subscriberSlices.delete(fn);
+    }
+    return () => {
+      this.subscribers.delete(fn);
+      this._subscriberSlices.delete(fn);
+    };
   }
 
   onHeroSwitch(listener) {
@@ -3513,14 +3556,33 @@ class Store {
     return () => this.heroSwitchListeners.delete(listener);
   }
 
-  notify() {
+  notify(slices = null) {
+    const normalized = this._normalizeSlices(slices);
     if (this._batchDepth > 0) {
       this._batchNotifyPending = true;
+      if (normalized === null || this._batchNotifySlices === null) {
+        this._batchNotifySlices = null;
+      } else if (this._batchNotifySlices instanceof Set) {
+        for (const s of normalized) this._batchNotifySlices.add(s);
+      } else {
+        this._batchNotifySlices = new Set(normalized);
+      }
       return;
     }
     for (const fn of this.subscribers) {
+      const subSlices = this._subscriberSlices.get(fn) || null;
+      if (subSlices && normalized) {
+        let matched = false;
+        for (const s of normalized) {
+          if (subSlices.has(s)) {
+            matched = true;
+            break;
+          }
+        }
+        if (!matched) continue;
+      }
       try {
-        fn(this.state);
+        fn(this.state, normalized ? new Set(normalized) : null);
       } catch (e) {
         console.error('Subscriber error', e);
       }
@@ -13706,8 +13768,31 @@ class Store {
       this.syncService.pushStateToCloud(true);
     }
 
-    // Notify subscribers and trigger immediate UI re-render
-    this.notify();
+    // Notify subscribers with scoped cloud hydration slices so unrelated active views
+    // (such as interactive 2D/3D canvas screens) stay alive during background sync.
+    const cloudSlices = ['cloud', 'sync', 'header'];
+    if (cloudData.heroes || cloudData.selectedHero) {
+      cloudSlices.push('wallet', 'heroes', 'analytics');
+    }
+    if (cloudData.pendingApprovals || cloudData.rewardRedemptions) {
+      cloudSlices.push('approvals');
+    }
+    if (cloudData.taskCompletionLogs) {
+      cloudSlices.push('domains', 'taskCompletionLogs', 'analytics');
+    }
+    if (cloudData.taskForest) {
+      cloudSlices.push('domains', 'taskForest', 'chores');
+    }
+    if (cloudData.habitIslands) {
+      cloudSlices.push('domains', 'habitIslands', 'habits');
+    }
+    if (cloudData.bedtimeStoryLibrary) {
+      cloudSlices.push('domains', 'bedtimeStoryLibrary', 'stories');
+    }
+    if (cloudData.revokedDeviceIds || cloudData.devices) {
+      cloudSlices.push('devices');
+    }
+    this.notify(cloudSlices);
   }
 
   // --- HERO HQ & SUPERHERO HIDEOUT STUDIO ACTIONS ---
