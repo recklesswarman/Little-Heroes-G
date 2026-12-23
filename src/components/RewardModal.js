@@ -146,7 +146,7 @@ export function renderRewardModal() {
       <div class="relative z-10 w-full max-w-md px-margin-mobile flex flex-col items-center justify-center h-full">
         
         <!-- Reward Card Container (Stitch Design Specification) -->
-        <div ${modalDialogAttrs('reward', 'reward-modal-title')} class="bg-surface-container-high rounded-4xl p-6 sm:p-8 w-full max-h-[90vh] overflow-y-auto my-auto flex flex-col items-center justify-center shadow-[0_12px_0_0_#121d26] border-2 border-outline-variant relative text-center animate-scale-up">
+        <div ${modalDialogAttrs('reward', 'reward-modal-title')} class="bg-surface-container-high rounded-4xl p-6 sm:p-8 w-full max-h-[90vh] overflow-y-auto my-auto flex flex-col items-center justify-start shadow-[0_12px_0_0_#121d26] border-2 border-outline-variant relative text-center animate-scale-up">
           
           <!-- Confetti/Stars Decorative Elements (Purely CSS/HTML) -->
           <div class="absolute top-4 left-4 text-secondary rotate-12 pointer-events-none">

@@ -12,6 +12,12 @@ import { escapeHtml } from '../utils/escapeHtml.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
 import { PETS_DATABASE, getPetArchetype, normalizePetArchetype, getPetById, getPetLevelData, calculatePetStatBonus, getDailyRotatingPetCoach, DINO_WORKOUTS } from '../data/petsData.js';
 import { PET_GEAR_CATALOG, getGearHaloStyle, getGearItem, calculateActiveGearBuffs } from '../data/petGearStudioData.js';
+import {
+  EXPEDITION_BIOMES,
+  EXPEDITION_DURATIONS,
+  calculateExpeditionAffinity,
+  previewExpeditionRewards
+} from '../data/petExpeditionsData.js';
 import { PetSanctuaryCanvas } from '../components/PetSanctuaryCanvas.js';
 import { Sound } from '../audio/sfx.js';
 import { registerActiveCanvas } from '../utils/activeViewCanvasRegistry.js';
@@ -34,6 +40,7 @@ import {
 
 registerModalDismissHandler('sanctuary-drawer', () => {
   if (!store.getPetSanctuaryState?.()?.activeDrawer) return false;
+  clearExpeditionInterval();
   store.closeSanctuaryDrawer();
   return true;
 });
@@ -52,6 +59,9 @@ let eggCrackTaps = {}; // { [eggId]: tapCount }
 let expeditionInterval = null;
 let selectedRosterFilter = 'all';
 let selectedWardrobeCategory = 'masks';
+let selectedExpeditionBiomeId = EXPEDITION_BIOMES[0].id;
+let selectedExpeditionDurationMinutes = EXPEDITION_DURATIONS[0].minutes;
+let selectedExpeditionSnack = false;
 let isMobileMoreOpen = false; // Expandable MORE tray state on mobile care dock
 
 export function resolveSanctuaryBackTarget(previousView) {
@@ -64,6 +74,67 @@ export function resolveSanctuaryBackTarget(previousView) {
 export function getSanctuaryBackLabel(previousView) {
   const target = resolveSanctuaryBackTarget(previousView);
   return `Back to ${getViewTitle(target)}`;
+}
+
+const EXPEDITION_SNACK_COST = 5;
+
+function clearExpeditionInterval() {
+  if (expeditionInterval) {
+    clearInterval(expeditionInterval);
+    expeditionInterval = null;
+  }
+}
+
+function safeExpeditionBiomeId(biomeId) {
+  return EXPEDITION_BIOMES.some((b) => b.id === biomeId) ? biomeId : EXPEDITION_BIOMES[0].id;
+}
+
+function safeExpeditionDurationMinutes(minutes) {
+  const num = Number(minutes);
+  return EXPEDITION_DURATIONS.some((d) => d.minutes === num) ? num : EXPEDITION_DURATIONS[0].minutes;
+}
+
+function formatExpeditionCountdown(remainingMs) {
+  const clamped = Math.max(0, Math.floor(safeNumber(remainingMs, 0)));
+  const totalSec = Math.floor(clamped / 1000);
+  const hours = Math.floor(totalSec / 3600);
+  const min = Math.floor((totalSec % 3600) / 60);
+  const sec = totalSec % 60;
+  if (hours > 0) {
+    return `${hours}h ${min}m ${sec}s remaining`;
+  }
+  return `${min}m ${sec}s remaining`;
+}
+
+function getHeroActiveExpeditions() {
+  const state = store.getState();
+  const hero = store.getSelectedHero?.() || state.selectedHero;
+  if (Array.isArray(hero?.activeExpeditions) && hero.activeExpeditions.length > 0) {
+    return hero.activeExpeditions;
+  }
+  if (Array.isArray(state.activeExpeditions) && state.activeExpeditions.length > 0) {
+    return state.activeExpeditions;
+  }
+  const sanct = store.getPetSanctuaryState();
+  if (sanct?.expedition?.active) {
+    const startTime = safeNumber(sanct.expedition.startTime, Date.now());
+    const durationMs = Math.max(0, safeNumber(sanct.expedition.durationMs, 15 * 60 * 1000));
+    const activePet = store.getActivePet();
+    return [{
+      id: '',
+      petId: sanct.expedition.petId || activePet?.id || '1',
+      petName: activePet?.name || 'Your companion',
+      biomeId: EXPEDITION_BIOMES[0].id,
+      biomeName: EXPEDITION_BIOMES[0].name,
+      biomeEmoji: EXPEDITION_BIOMES[0].emoji,
+      durationMinutes: Math.max(1, Math.round(durationMs / 60000)),
+      startTime,
+      endTime: startTime + durationMs,
+      snackPacked: false,
+      affinityBonus: false
+    }];
+  }
+  return [];
 }
 
 const SAFE_PET_KEY_RE = /^[a-z0-9_-]+$/i;
@@ -984,50 +1055,276 @@ function renderWardrobeDrawer(pet, equippedGear) {
 // DRAWER: EXPEDITION (ADVENTURE)
 // -----------------------------------------------------------------------------
 function renderExpeditionDrawer(pet) {
-  const sanct = store.getPetSanctuaryState();
-  const exp = sanct.expedition || { active: false };
-  let content;
+  const state = store.getState();
+  const hero = store.getSelectedHero?.() || state.selectedHero || {};
+  const heroLevel = Math.max(1, Math.floor(safeNumber(hero.level, 1)));
+  const maxSlots = heroLevel >= 3 ? 2 : 1;
+  const heroCoins = Math.max(0, Math.floor(safeNumber(hero.coins, 0)));
+  const activeExpeditions = getHeroActiveExpeditions();
+  const now = Date.now();
 
-  if (exp.active) {
-    const elapsed = Date.now() - exp.startTime;
-    const remaining = exp.durationMs - elapsed;
-    if (remaining <= 0) {
-      content = `
-        <div class="flex flex-col items-center gap-4 text-center">
-          <span class="text-5xl">🏆</span>
-          <h4 class="font-bold text-xl text-emerald-400">Expedition Complete!</h4>
-          <p class="text-xs text-on-surface-variant">${escapeHtml(pet.name)} brought back shiny rewards from the adventure!</p>
-          <button id="claim-expedition-btn" class="bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black py-3 px-8 rounded-2xl text-sm shadow-xl active:scale-95">
-            Claim Rewards (100 Coins 🪙, 50 Pet Training XP ⚡)
-          </button>
+  const biomeId = safeExpeditionBiomeId(selectedExpeditionBiomeId);
+  const durationMinutes = safeExpeditionDurationMinutes(selectedExpeditionDurationMinutes);
+  const canAffordSnack = heroCoins >= EXPEDITION_SNACK_COST;
+  const effectiveSnackPacked = Boolean(selectedExpeditionSnack && canAffordSnack);
+  const preview = previewExpeditionRewards(pet, biomeId, durationMinutes, effectiveSnackPacked);
+
+  const isActivePetExploring = activeExpeditions.some((e) => String(e.petId) === String(pet.id));
+  const hasOpenSlot = activeExpeditions.length < maxSlots;
+
+  let firstClaimBtnAssigned = false;
+
+  const activeSectionHtml = activeExpeditions.length > 0 ? `
+    <div class="flex flex-col gap-3">
+      <div class="flex items-center justify-between">
+        <span class="text-xs font-black uppercase text-on-surface-variant tracking-wider">
+          Active Expeditions (${activeExpeditions.length}/${maxSlots})
+        </span>
+        <span class="text-[11px] font-bold text-amber-300">
+          ${maxSlots > 1 ? 'Level 3+ Multi-Slot Active' : '1 Slot Active'}
+        </span>
+      </div>
+
+      <div class="flex flex-col gap-2.5">
+        ${activeExpeditions.map((exp) => {
+          const endTime = safeNumber(exp.endTime, now);
+          const remaining = Math.max(0, endTime - now);
+          const isComplete = remaining <= 0;
+          const expPetName = escapeHtml(exp.petName || pet.name || 'Your companion');
+          const expBiomeName = escapeHtml(exp.biomeName || EXPEDITION_BIOMES[0].name);
+          const expBiomeEmoji = escapeHtml(exp.biomeEmoji || EXPEDITION_BIOMES[0].emoji);
+          const expDuration = safeNumber(exp.durationMinutes, 15);
+          const expIdAttr = escapeHtml(exp.id || '');
+          const assignLegacyId = isComplete && !firstClaimBtnAssigned;
+          if (assignLegacyId) firstClaimBtnAssigned = true;
+
+          return `
+            <div class="p-3.5 rounded-2xl bg-surface-container-lowest border-2 ${isComplete ? 'border-emerald-500/60' : 'border-amber-500/40'} flex flex-col gap-3">
+              <div class="flex items-center justify-between gap-2">
+                <div class="flex items-center gap-2.5 min-w-0">
+                  <span class="text-2xl shrink-0" aria-hidden="true">${expBiomeEmoji}</span>
+                  <div class="flex flex-col min-w-0">
+                    <span class="font-headline font-black text-sm text-on-surface truncate">${expPetName}</span>
+                    <span class="text-xs font-bold text-on-surface-variant truncate">${expBiomeName} • ${expDuration}m</span>
+                  </div>
+                </div>
+                <div class="flex items-center gap-1.5 shrink-0 flex-wrap justify-end">
+                  ${exp.affinityBonus ? '<span class="px-2 py-0.5 rounded-full text-[10px] font-black bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">✨ +35%</span>' : ''}
+                  ${exp.snackPacked ? '<span class="px-2 py-0.5 rounded-full text-[10px] font-black bg-amber-500/20 text-amber-300 border border-amber-500/40">🍎 +20%</span>' : ''}
+                </div>
+              </div>
+
+              ${isComplete ? `
+                <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pt-1 border-t border-surface-container-highest">
+                  <span class="text-xs font-black text-emerald-400 flex items-center gap-1.5">
+                    <span aria-hidden="true">🏆</span>
+                    <span>Expedition Complete! Ready to claim</span>
+                  </span>
+                  <button
+                    type="button"
+                    ${assignLegacyId ? 'id="claim-expedition-btn"' : ''}
+                    class="claim-expedition-btn min-h-[44px] bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-headline font-black py-2.5 px-5 rounded-xl text-xs shadow-lg active:scale-95 transition-all shrink-0"
+                    data-expedition-id="${expIdAttr}"
+                  >
+                    Claim Rewards 🎁
+                  </button>
+                </div>
+              ` : `
+                <div class="flex items-center justify-between gap-2 pt-1 border-t border-surface-container-highest">
+                  <span class="text-xs font-bold text-amber-300 flex items-center gap-1.5">
+                    <span aria-hidden="true">🏕️</span>
+                    <span>Exploring...</span>
+                  </span>
+                  <span
+                    class="expedition-countdown-display text-sm font-mono font-black text-white"
+                    data-expedition-id="${expIdAttr}"
+                    data-end-time="${endTime}"
+                  >${formatExpeditionCountdown(remaining)}</span>
+                </div>
+              `}
+            </div>
+          `;
+        }).join('')}
+      </div>
+    </div>
+  ` : '';
+
+  let dispatchSectionHtml;
+  if (!hasOpenSlot) {
+    dispatchSectionHtml = `
+      <div class="p-3.5 rounded-2xl bg-surface-container-lowest border border-surface-container-highest text-center text-xs font-bold text-on-surface-variant">
+        ${maxSlots >= 2
+          ? 'All 2 expedition slots are active! Complete a chore for a 15-minute Turbo Boost.'
+          : '1/1 Expedition slot active. Reach Hero Level 3 to unlock a 2nd concurrent expedition slot!'}
+      </div>
+    `;
+  } else if (isActivePetExploring) {
+    dispatchSectionHtml = `
+      <div class="p-4 rounded-2xl bg-surface-container-lowest border-2 border-tertiary/40 flex flex-col sm:flex-row items-center justify-between gap-3 text-center sm:text-left">
+        <div class="flex flex-col gap-0.5">
+          <span class="font-headline font-black text-sm text-on-surface">${escapeHtml(pet.name)} is already exploring!</span>
+          <span class="text-xs text-on-surface-variant">You have an open expedition slot (${activeExpeditions.length}/${maxSlots}). Pick another companion to send out!</span>
         </div>
-      `;
-    } else {
-      const min = Math.floor(remaining / 60000);
-      const sec = Math.floor((remaining % 60000) / 1000);
-      content = `
-        <div class="flex flex-col items-center gap-4 text-center">
-          <span class="text-5xl animate-bounce">🏕️</span>
-          <h4 class="font-bold text-xl text-amber-400">${escapeHtml(pet.name)} is Exploring!</h4>
-          <p id="expedition-countdown-display" class="text-lg text-white font-mono">${min}m ${sec}s remaining</p>
-        </div>
-      `;
-    }
+        <button
+          type="button"
+          id="expedition-switch-pet-btn"
+          class="min-h-[44px] px-4 py-2.5 rounded-xl bg-tertiary hover:brightness-110 text-slate-950 font-headline font-black text-xs shrink-0 active:scale-95 transition-all"
+        >
+          Switch Pet 🐾
+        </button>
+      </div>
+    `;
   } else {
-    content = `
-      <div class="flex flex-col items-center gap-4 text-center">
-        <p class="text-sm text-slate-300">Send ${escapeHtml(pet.name)} on a 15-minute adventure to explore uncharted trails and discover rewards!</p>
-        <div class="p-3 bg-surface-container-lowest rounded-2xl border border-surface-container-highest text-xs text-secondary font-bold">
-          Rewards: 100 Hero Coins 🪙 + 50 Pet Training XP ⚡
+    dispatchSectionHtml = `
+      <div class="flex flex-col gap-4">
+        <div class="flex items-center justify-between gap-2">
+          <span class="text-xs font-black uppercase text-on-surface-variant tracking-wider">
+            1. Choose Biome for ${escapeHtml(pet.name)}
+          </span>
+          <span class="text-[11px] font-bold text-on-surface-variant">
+            Slots: ${activeExpeditions.length}/${maxSlots}
+          </span>
         </div>
-        <button id="start-expedition-btn" class="bg-amber-500 hover:bg-amber-400 text-slate-950 font-black py-3 px-8 rounded-2xl text-sm shadow-lg active:scale-95">
-          Send on Adventure
+
+        <!-- Biome Selection Grid (4 Biomes) -->
+        <div class="grid grid-cols-2 gap-2.5">
+          ${EXPEDITION_BIOMES.map((biome) => {
+            const isSelected = biome.id === biomeId;
+            const affinity = calculateExpeditionAffinity(pet, biome.id);
+            return `
+              <button
+                type="button"
+                class="expedition-biome-btn min-h-[88px] p-3 rounded-2xl text-left flex flex-col justify-between gap-1.5 border-2 transition-all active:scale-95 bg-linear-to-br ${biome.gradient} ${
+                  isSelected
+                    ? `${biome.accentBorder} ring-2 ring-amber-400/70 shadow-lg`
+                    : 'border-surface-container-highest hover:border-amber-400/40 opacity-90'
+                }"
+                data-biome-id="${escapeHtml(biome.id)}"
+                aria-pressed="${isSelected ? 'true' : 'false'}"
+              >
+                <div class="flex items-start justify-between gap-1.5">
+                  <span class="text-2xl leading-none" aria-hidden="true">${escapeHtml(biome.emoji)}</span>
+                  ${affinity.hasAffinity ? `
+                    <span class="px-1.5 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wide bg-emerald-500/25 text-emerald-300 border border-emerald-400/50 leading-tight">
+                      ✨ +35% Affinity
+                    </span>
+                  ` : ''}
+                </div>
+                <div class="flex flex-col min-w-0">
+                  <span class="font-headline font-black text-xs text-on-surface leading-snug">${escapeHtml(biome.name)}</span>
+                  <span class="text-[10px] font-bold text-on-surface-variant truncate">${escapeHtml(biome.title)}</span>
+                </div>
+              </button>
+            `;
+          }).join('')}
+        </div>
+
+        <!-- Duration Picker (3 Durations) -->
+        <div class="flex flex-col gap-2">
+          <span class="text-xs font-black uppercase text-on-surface-variant tracking-wider">
+            2. Choose Duration
+          </span>
+          <div class="grid grid-cols-3 gap-2">
+            ${EXPEDITION_DURATIONS.map((dur) => {
+              const isSelected = dur.minutes === durationMinutes;
+              return `
+                <button
+                  type="button"
+                  class="expedition-duration-btn min-h-[64px] p-2.5 rounded-2xl flex flex-col items-center justify-center text-center gap-0.5 border-2 transition-all active:scale-95 ${
+                    isSelected
+                      ? 'bg-amber-500/20 border-amber-400 text-on-surface ring-2 ring-amber-400/50 shadow-md'
+                      : 'bg-surface-container-lowest border-surface-container-highest text-on-surface-variant hover:border-amber-400/40'
+                  }"
+                  data-duration-minutes="${dur.minutes}"
+                  aria-pressed="${isSelected ? 'true' : 'false'}"
+                >
+                  <span class="text-lg leading-none" aria-hidden="true">${escapeHtml(dur.emoji)}</span>
+                  <span class="font-headline font-black text-xs text-on-surface">${dur.minutes}m</span>
+                  <span class="text-[10px] font-bold text-on-surface-variant leading-tight line-clamp-1">${escapeHtml(dur.label)}</span>
+                </button>
+              `;
+            }).join('')}
+          </div>
+        </div>
+
+        <!-- Snack Boost Toggle (5 Coins) -->
+        <button
+          type="button"
+          id="expedition-snack-toggle"
+          class="min-h-[52px] w-full p-3 rounded-2xl border-2 flex items-center justify-between gap-3 text-left transition-all ${
+            !canAffordSnack
+              ? 'bg-surface-container-lowest border-surface-container-highest opacity-60 cursor-not-allowed'
+              : effectiveSnackPacked
+                ? 'bg-amber-500/20 border-amber-400 ring-2 ring-amber-400/40 active:scale-98'
+                : 'bg-surface-container-lowest border-surface-container-highest hover:border-amber-400/50 active:scale-98'
+          }"
+          aria-pressed="${effectiveSnackPacked ? 'true' : 'false'}"
+          ${!canAffordSnack ? 'disabled' : ''}
+        >
+          <div class="flex items-center gap-2.5 min-w-0">
+            <span class="text-2xl shrink-0" aria-hidden="true">🍎</span>
+            <div class="flex flex-col min-w-0">
+              <span class="font-headline font-black text-xs text-on-surface">Pack Trail Snack (+20% Rewards)</span>
+              <span class="text-[11px] font-bold text-on-surface-variant">
+                ${canAffordSnack
+                  ? `Costs ${EXPEDITION_SNACK_COST} Coins 🪙 (You have ${heroCoins})`
+                  : `Need ${EXPEDITION_SNACK_COST} Coins 🪙 (You have ${heroCoins})`}
+              </span>
+            </div>
+          </div>
+          <span class="px-2.5 py-1 rounded-full text-[10px] font-black uppercase shrink-0 ${
+            effectiveSnackPacked
+              ? 'bg-amber-400 text-slate-950'
+              : 'bg-surface-container-high text-on-surface-variant border border-surface-container-highest'
+          }">
+            ${effectiveSnackPacked ? 'PACKED' : canAffordSnack ? '+5 🪙' : 'LOCKED'}
+          </span>
+        </button>
+
+        <!-- Live Reward Preview -->
+        <div id="expedition-reward-preview" class="p-3.5 rounded-2xl bg-surface-container-lowest border border-surface-container-highest flex flex-col gap-2">
+          <div class="flex items-center justify-between gap-2 flex-wrap">
+            <span class="text-[11px] font-black uppercase tracking-wider text-on-surface-variant">
+              Estimated Rewards
+            </span>
+            <div class="flex items-center gap-1.5 flex-wrap">
+              ${preview.affinity.hasAffinity ? '<span class="px-2 py-0.5 rounded-full text-[10px] font-black bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">✨ +35% Affinity</span>' : ''}
+              ${effectiveSnackPacked ? '<span class="px-2 py-0.5 rounded-full text-[10px] font-black bg-amber-500/20 text-amber-300 border border-amber-500/40">🍎 +20% Snack</span>' : ''}
+            </div>
+          </div>
+          <div class="grid grid-cols-3 gap-2 text-center">
+            <div class="p-2 rounded-xl bg-surface-container-high border border-surface-container-highest">
+              <span class="block font-headline font-black text-sm text-secondary">+${preview.coinsAwarded} 🪙</span>
+              <span class="block text-[10px] font-bold text-on-surface-variant">Habit Coins</span>
+            </div>
+            <div class="p-2 rounded-xl bg-surface-container-high border border-surface-container-highest">
+              <span class="block font-headline font-black text-sm text-primary">+${preview.xpAwarded} ⭐</span>
+              <span class="block text-[10px] font-bold text-on-surface-variant">Hero XP</span>
+            </div>
+            <div class="p-2 rounded-xl bg-surface-container-high border border-surface-container-highest">
+              <span class="block font-headline font-black text-sm text-cyan-300">+${preview.petTrainingXp} ⚡</span>
+              <span class="block text-[10px] font-bold text-on-surface-variant">Pet Training XP</span>
+            </div>
+          </div>
+          <div class="flex items-center justify-between text-[10px] font-bold text-on-surface-variant pt-0.5">
+            <span>🏺 Artifact chance: ${Math.round(preview.artifactChance * 100)}%</span>
+            <span>🛡️ Gear chance: ${Math.round(preview.gearChance * 100)}%</span>
+          </div>
+        </div>
+
+        <!-- Start Expedition Button -->
+        <button
+          type="button"
+          id="start-expedition-btn"
+          class="w-full min-h-[48px] bg-amber-500 hover:bg-amber-400 text-slate-950 font-headline font-black py-3 px-6 rounded-2xl text-sm shadow-lg active:scale-95 transition-all"
+        >
+          Send ${escapeHtml(pet.name)} to ${escapeHtml(preview.biome.name)} (${durationMinutes}m)${effectiveSnackPacked ? ` • ${EXPEDITION_SNACK_COST} 🪙` : ''}
         </button>
       </div>
     `;
   }
 
-  return `<div class="flex flex-col gap-5">${content}</div>`;
+  return `<div class="flex flex-col gap-5">${activeSectionHtml}${dispatchSectionHtml}</div>`;
 }
 
 // -----------------------------------------------------------------------------
@@ -1393,6 +1690,7 @@ export function attachPetSanctuaryListeners() {
   const backBtn = document.getElementById('sanctuary-back-btn');
   if (backBtn) {
     backBtn.addEventListener('click', () => {
+      clearExpeditionInterval();
       Sound.bloop();
       const targetView = resolveSanctuaryBackTarget(store.getState().previousView);
       store.navigate(targetView);
@@ -1403,6 +1701,7 @@ export function attachPetSanctuaryListeners() {
   const drawerCloseBtn = document.getElementById('drawer-close-btn');
   if (drawerCloseBtn) {
     drawerCloseBtn.addEventListener('click', () => {
+      clearExpeditionInterval();
       Sound.bloop();
       store.closeSanctuaryDrawer();
     });
@@ -1410,6 +1709,7 @@ export function attachPetSanctuaryListeners() {
   const drawerBackdrop = document.getElementById('drawer-backdrop');
   if (drawerBackdrop) {
     drawerBackdrop.addEventListener('click', () => {
+      clearExpeditionInterval();
       store.closeSanctuaryDrawer();
     });
   }
@@ -1516,69 +1816,154 @@ export function attachPetSanctuaryListeners() {
     }
   }
 
-  if (expeditionInterval) {
-    clearInterval(expeditionInterval);
-    expeditionInterval = null;
-  }
+  clearExpeditionInterval();
 
   const sanctState = store.getPetSanctuaryState();
-  if (sanctState.activeDrawer === 'expedition' && sanctState.expedition?.active) {
-    const countdownEl = document.getElementById('expedition-countdown-display');
-    if (countdownEl) {
+  if (sanctState.activeDrawer === 'expedition') {
+    const countdownEls = Array.from(document.querySelectorAll('.expedition-countdown-display'));
+    if (countdownEls.length > 0) {
       expeditionInterval = setInterval(() => {
-        const currentExp = store.getPetSanctuaryState().expedition;
-        if (!currentExp || !currentExp.active) {
-          clearInterval(expeditionInterval);
-          expeditionInterval = null;
+        if (store.getPetSanctuaryState()?.activeDrawer !== 'expedition') {
+          clearExpeditionInterval();
           return;
         }
-        const elapsed = Date.now() - currentExp.startTime;
-        const remaining = currentExp.durationMs - elapsed;
-        if (remaining <= 0) {
-          clearInterval(expeditionInterval);
-          expeditionInterval = null;
+        const liveEls = Array.from(document.querySelectorAll('.expedition-countdown-display'));
+        if (liveEls.length === 0) {
+          clearExpeditionInterval();
+          return;
+        }
+        const now = Date.now();
+        let anyCompleted = false;
+        liveEls.forEach((el) => {
+          const endTime = safeNumber(el.getAttribute('data-end-time'), 0);
+          const remaining = endTime - now;
+          if (remaining <= 0) {
+            anyCompleted = true;
+          } else {
+            el.textContent = formatExpeditionCountdown(remaining);
+          }
+        });
+        if (anyCompleted) {
+          clearExpeditionInterval();
           store.notify();
-        } else {
-          const min = Math.floor(remaining / 60000);
-          const sec = Math.floor((remaining % 60000) / 1000);
-          countdownEl.textContent = `${min}m ${sec}s remaining`;
         }
       }, 1000);
     }
   }
 
-  const startExpBtn = document.getElementById('start-expedition-btn');
-  if (startExpBtn) {
-    startExpBtn.addEventListener('click', () => {
-      if (expeditionInterval) {
-        clearInterval(expeditionInterval);
-        expeditionInterval = null;
+  document.querySelectorAll('.expedition-biome-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      Sound.bloop();
+      selectedExpeditionBiomeId = safeExpeditionBiomeId(btn.getAttribute('data-biome-id'));
+      store.notify();
+    });
+  });
+
+  document.querySelectorAll('.expedition-duration-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      Sound.bloop();
+      selectedExpeditionDurationMinutes = safeExpeditionDurationMinutes(btn.getAttribute('data-duration-minutes'));
+      store.notify();
+    });
+  });
+
+  const snackToggleBtn = document.getElementById('expedition-snack-toggle');
+  if (snackToggleBtn) {
+    snackToggleBtn.addEventListener('click', () => {
+      const hero = store.getSelectedHero?.() || store.getState().selectedHero;
+      const heroCoins = Math.max(0, Math.floor(safeNumber(hero?.coins, 0)));
+      if (heroCoins < EXPEDITION_SNACK_COST) {
+        selectedExpeditionSnack = false;
+        Sound.hit?.();
+        return;
       }
-      Sound.fanfare();
-      store.startPetExpedition();
-      store.closeSanctuaryDrawer();
+      Sound.bloop();
+      selectedExpeditionSnack = !selectedExpeditionSnack;
+      store.notify();
     });
   }
 
-  const claimExpBtn = document.getElementById('claim-expedition-btn');
-  if (claimExpBtn) {
-    claimExpBtn.addEventListener('click', () => {
-      if (expeditionInterval) {
-        clearInterval(expeditionInterval);
-        expeditionInterval = null;
-      }
-      Sound.fanfare();
-      store.batch(() => {
-        store.claimExpeditionRewards();
-        const activePet = store.getActivePet();
-        if (activePet) {
-          store.addPetTrainingXp(activePet.id, 50);
-        }
-        store.showReward('Expedition Complete! 🏆', `${activePet?.name || 'Your companion'} brought back 100 Coins 🪙 and 50 Pet Training XP ⚡!`, 100, 0, null, 'explore');
-        store.closeSanctuaryDrawer();
-      });
+  const switchPetBtn = document.getElementById('expedition-switch-pet-btn');
+  if (switchPetBtn) {
+    switchPetBtn.addEventListener('click', () => {
+      clearExpeditionInterval();
+      Sound.bloop();
+      store.openSanctuaryDrawer('roster');
     });
   }
+
+  const startExpBtn = document.getElementById('start-expedition-btn');
+  if (startExpBtn) {
+    startExpBtn.addEventListener('click', () => {
+      clearExpeditionInterval();
+      const activePet = store.getActivePet();
+      const hero = store.getSelectedHero?.() || store.getState().selectedHero;
+      const heroCoins = Math.max(0, Math.floor(safeNumber(hero?.coins, 0)));
+      const biomeId = safeExpeditionBiomeId(selectedExpeditionBiomeId);
+      const durationMinutes = safeExpeditionDurationMinutes(selectedExpeditionDurationMinutes);
+      const effectiveSnackPacked = Boolean(selectedExpeditionSnack && heroCoins >= EXPEDITION_SNACK_COST);
+
+      Sound.fanfare();
+      store.startPetExpedition(activePet?.id, biomeId, durationMinutes, effectiveSnackPacked);
+      selectedExpeditionSnack = false;
+    });
+  }
+
+  document.querySelectorAll('.claim-expedition-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      clearExpeditionInterval();
+      const expeditionId = btn.getAttribute('data-expedition-id') || undefined;
+      const activeBefore = getHeroActiveExpeditions();
+      const claimedExp = expeditionId
+        ? activeBefore.find((e) => e.id === expeditionId)
+        : activeBefore[0];
+
+      Sound.fanfare();
+      store.batch(() => {
+        const claimResult = store.claimExpeditionRewards(expeditionId);
+        if (!claimResult) return;
+
+        const rewards = claimResult.rewards || claimResult;
+        const returnedPet = claimResult.pet;
+        const returnedExp = claimResult.expedition || claimedExp;
+
+        const coinsAwarded = safeNumber(rewards.coinsAwarded ?? rewards.coins, 0);
+        const xpAwarded = safeNumber(rewards.xpAwarded ?? rewards.xp, 0);
+        const sparksAwarded = safeNumber(rewards.sparksAwarded ?? rewards.sparks, 0);
+        const petTrainingXp = sparksAwarded * 2;
+        const petName = rewards.postcard?.petName || returnedPet?.name || returnedExp?.petName || store.getActivePet()?.name || 'Your companion';
+        const biomeName = rewards.postcard?.biomeName || returnedExp?.biomeName || 'the expedition';
+
+        const lines = [
+          `${petName} returned from ${biomeName}!`,
+          `🪙 +${coinsAwarded} Habit Coins • ⭐ +${xpAwarded} Hero XP • ⚡ +${petTrainingXp} Pet Training XP`
+        ];
+        if (rewards.artifactDropped) {
+          const rarity = rewards.artifactDropped.rarity ? ` (${rewards.artifactDropped.rarity})` : '';
+          lines.push(`🏺 Artifact Found: ${rewards.artifactDropped.emoji || '✨'} ${rewards.artifactDropped.name}${rarity}`);
+        }
+        if (rewards.gearDropped) {
+          lines.push(`🛡️ Exclusive Gear: ${rewards.gearDropped.name}`);
+        }
+        if (rewards.postcard) {
+          lines.push(`💌 ${rewards.postcard.title}\n"${rewards.postcard.story}"`);
+        }
+
+        store.showReward(
+          `${petName} Returned! 🎒`,
+          lines.join('\n'),
+          coinsAwarded,
+          xpAwarded,
+          null,
+          'explore'
+        );
+
+        if (getHeroActiveExpeditions().length === 0) {
+          store.closeSanctuaryDrawer();
+        }
+      });
+    });
+  });
 
   const coachWorkoutBtn = document.getElementById('start-coach-workout-btn');
   if (coachWorkoutBtn) {
