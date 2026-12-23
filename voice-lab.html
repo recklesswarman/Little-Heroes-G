@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="robots" content="noindex" />
-  <title>Rex Voice Lab</title>
+  <title>Companion Voice Lab</title>
   <style>
     :root { color-scheme: dark; --bg:#0b0f19; --card:#111827; --line:#1f2937; --text:#f8fafc; --muted:#94a3b8; --ok:#34d399; --bad:#f87171; --accent:#22d3ee; --warm:#fbbf24; }
     * { box-sizing: border-box; }
@@ -42,8 +42,8 @@
 <body>
   <main>
     <div>
-      <h1>🦖 Rex Voice Lab</h1>
-      <p class="muted">Test page for an offline voice chat. Your speech goes to whisper.cpp on the Pi, Rex answers through the normal Rex chat, and Piper reads the answer out loud.</p>
+      <h1 id="voice-lab-heading">🐾 Companion Voice Lab</h1>
+      <p class="muted" id="voice-lab-subtitle">Test page for an offline voice chat. Your speech goes to whisper.cpp on the Pi, your companion answers through the normal companion chat, and Piper reads the answer out loud.</p>
     </div>
 
     <section class="card">
@@ -60,15 +60,15 @@
     </section>
 
     <section class="card">
-      <button type="button" id="talk-btn" aria-pressed="false">Hold to talk to Rex</button>
+      <button type="button" id="talk-btn" aria-pressed="false">Hold to talk to your companion</button>
       <p class="muted">Keep it short: recordings stop by themselves after 10 seconds.</p>
       <div class="row">
         <button type="button" id="file-upload-btn" data-file-trigger-for="file-input" class="secondary">Upload a recording</button>
         <input type="file" id="file-input" accept="audio/*" capture hidden aria-hidden="true" tabindex="-1" />
       </div>
       <div class="row">
-        <label for="text-input" class="sr-only">Type a message to Rex</label>
-        <input type="text" id="text-input" placeholder="Or type to Rex (skips whisper.cpp)" maxlength="300" />
+        <label for="text-input" id="text-input-label" class="sr-only">Type a message to your companion</label>
+        <input type="text" id="text-input" placeholder="Or type to your companion (skips whisper.cpp)" maxlength="300" />
         <button class="secondary" id="send-btn">Send</button>
       </div>
       <button class="secondary" id="piper-test-btn">Test Piper's voice only</button>
