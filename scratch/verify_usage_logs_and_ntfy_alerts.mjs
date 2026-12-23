@@ -525,6 +525,10 @@ pers.save_conversation_id = lambda *a, **k: None
 pers.save_conversation_id_async = _noop_async
 pers.load_rex_memory = lambda *a, **k: {}
 pers.load_rex_memory_async = _empty_dict_async
+async def _empty_state_async(*a, **k):
+    return None, {}
+pers.load_rex_state = lambda *a, **k: (None, {})
+pers.load_rex_state_async = _empty_state_async
 pers.save_rex_fact = lambda *a, **k: None
 pers.save_rex_fact_async = _noop_async
 pers.run_in_persistence_executor = _run_exec

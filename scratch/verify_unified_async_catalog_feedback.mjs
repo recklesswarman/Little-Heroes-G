@@ -9,7 +9,7 @@ import {
   resetDashboardAsyncState,
   requestAiSparkQuests,
   getAiQuestGenState,
-  AI_QUESTS_ERROR_MESSAGE
+  formatAiQuestsErrorMessage
 } from '../src/views/DashboardView.js';
 import {
   renderFridgeDisplayView,
@@ -344,7 +344,7 @@ await asyncTest('AI Spark Quests: a stale reply never overwrites a newer request
     assert.ok(!/id="dash-generate-ai-quests-btn"[^>]*\sdisabled/.test(html), 'Generate button is enabled again after an error');
     assert.ok(html.includes('id="dash-retry-ai-quests-btn"'), 'retry button shown');
     await tick(40);
-    assert.equal(assertiveText(), AI_QUESTS_ERROR_MESSAGE, 'error announced through the shared announcer');
+    assert.equal(assertiveText(), formatAiQuestsErrorMessage(store.getActivePet()), 'error announced through the shared announcer');
   } finally {
     state.selectedHero = heroA;
     resetDashboardAsyncState();
