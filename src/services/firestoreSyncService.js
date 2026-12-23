@@ -681,7 +681,7 @@ class FirestoreSyncService {
               const count = Object.keys(cloudData.devices).length;
               if (store.getState().household.linkedDevices !== count) {
                 store.getState().household.linkedDevices = Math.max(1, count);
-                store.notify();
+                store.notify(['sync', 'header']);
               }
             }
             if (isFirstSnapshot) {

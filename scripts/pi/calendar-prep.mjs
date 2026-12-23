@@ -25,6 +25,19 @@ import { normalizeMealPlan, formatTomorrowLunch } from '../../shared/mealPlan.js
 import { dayKey, DEFAULT_TIME_ZONE } from '../../shared/familyInsights.js';
 import { addDays } from '../../shared/schoolMenu.js';
 
+const CALENDAR_PREP_FIELD_MASK = [
+  'ledgerMode',
+  'heroes',
+  'heroesMap',
+  'deletedHeroIds',
+  'mealPlan',
+  'stateSnapshot.ledgerMode',
+  'stateSnapshot.heroes',
+  'stateSnapshot.heroesMap',
+  'stateSnapshot.deletedHeroIds',
+  'stateSnapshot.mealPlan'
+];
+
 async function householdFromEnv(env, fetchImpl, fetchHouseholdImpl = fetchHousehold, warnings = null) {
   const [code] = householdCodesFromEnv(env);
   if (!code) return null;
@@ -33,7 +46,8 @@ async function householdFromEnv(env, fetchImpl, fetchHouseholdImpl = fetchHouseh
       fetchImpl,
       env,
       includeWalletSummary: false,
-      subcollections: []
+      subcollections: [],
+      fieldMask: CALENDAR_PREP_FIELD_MASK
     });
   } catch (err) {
     const msg = `Could not read the household (${err.message || err}); naming no kids.`;
