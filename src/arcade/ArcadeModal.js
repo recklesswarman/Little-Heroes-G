@@ -614,21 +614,63 @@ export class ArcadeModal {
     });
   }
 
+  bindControlActivation(btn, onActivate) {
+    if (!btn || typeof onActivate !== 'function') return;
+
+    let handledByPointerDown = false;
+    let resetTimer = null;
+
+    const clearPendingPointerFlag = () => {
+      handledByPointerDown = false;
+      if (resetTimer !== null) {
+        clearTimeout(resetTimer);
+        resetTimer = null;
+      }
+    };
+
+    btn.addEventListener('pointerdown', (e) => {
+      if (e && typeof e.button === 'number' && e.button !== 0) return;
+      if (e && typeof e.preventDefault === 'function') e.preventDefault();
+      if (e && typeof e.stopPropagation === 'function') e.stopPropagation();
+      handledByPointerDown = true;
+      if (resetTimer !== null) {
+        clearTimeout(resetTimer);
+      }
+      resetTimer = setTimeout(() => {
+        handledByPointerDown = false;
+        resetTimer = null;
+      }, 400);
+      resetTimer?.unref?.();
+      onActivate(e);
+    });
+
+    btn.addEventListener('pointercancel', clearPendingPointerFlag);
+
+    btn.addEventListener('click', (e) => {
+      if (e && typeof e.stopPropagation === 'function') e.stopPropagation();
+      if (handledByPointerDown) {
+        clearPendingPointerFlag();
+        return;
+      }
+      onActivate(e);
+    });
+  }
+
   setupRunnerTouchButton() {
     const controls = this.modalEl.querySelector('#arcade-touch-controls');
     if (!controls) return;
     controls.innerHTML = `
       <div></div>
-      <button id="touch-runner-jump-btn" class="pointer-events-auto w-24 h-24 rounded-full bg-linear-to-b from-emerald-500 to-emerald-700 border-4 border-cyan-300 text-white font-headline text-sm font-black shadow-2xl active:scale-90 flex flex-col items-center justify-center">
-        <span class="text-2xl">⬆️</span>
-        <span>JUMP</span>
-      </button>
+      <div role="group" aria-label="Starlight Runner controls">
+        <button id="touch-runner-jump-btn" type="button" aria-label="Jump" class="pointer-events-auto w-24 h-24 rounded-full bg-linear-to-b from-emerald-500 to-emerald-700 border-4 border-cyan-300 text-white font-headline text-sm font-black shadow-2xl active:scale-90 focus-visible:ring-2 focus-visible:ring-cyan-400 flex flex-col items-center justify-center">
+          <span class="text-2xl" aria-hidden="true">⬆️</span>
+          <span>JUMP</span>
+        </button>
+      </div>
     `;
     const btn = controls.querySelector('#touch-runner-jump-btn');
     if (btn) {
-      btn.addEventListener('pointerdown', (e) => {
-        e.preventDefault();
-        e.stopPropagation();
+      this.bindControlActivation(btn, () => {
         if (this.gameInstance && typeof this.gameInstance.jump === 'function') {
           this.gameInstance.jump();
         }
@@ -640,21 +682,19 @@ export class ArcadeModal {
     const controls = this.modalEl.querySelector('#arcade-touch-controls');
     if (!controls) return;
     controls.innerHTML = `
-      <div class="pointer-events-auto grid grid-cols-3 gap-1.5 w-44">
+      <div class="pointer-events-auto grid grid-cols-3 gap-1.5 w-44" role="group" aria-label="Maze directional controls">
         <div></div>
-        <button data-dpad="up" class="h-12 rounded-xl bg-surface-container border-2 border-secondary/50 text-xl font-black text-secondary flex items-center justify-center active:scale-90">⬆️</button>
+        <button type="button" data-dpad="up" aria-label="Move Up" class="h-12 rounded-xl bg-surface-container border-2 border-secondary/50 text-xl font-black text-secondary flex items-center justify-center active:scale-90 focus-visible:ring-2 focus-visible:ring-cyan-400"><span aria-hidden="true">⬆️</span></button>
         <div></div>
-        <button data-dpad="left" class="h-12 rounded-xl bg-surface-container border-2 border-secondary/50 text-xl font-black text-secondary flex items-center justify-center active:scale-90">⬅️</button>
-        <button data-dpad="down" class="h-12 rounded-xl bg-surface-container border-2 border-secondary/50 text-xl font-black text-secondary flex items-center justify-center active:scale-90">⬇️</button>
-        <button data-dpad="right" class="h-12 rounded-xl bg-surface-container border-2 border-secondary/50 text-xl font-black text-secondary flex items-center justify-center active:scale-90">➡️</button>
+        <button type="button" data-dpad="left" aria-label="Move Left" class="h-12 rounded-xl bg-surface-container border-2 border-secondary/50 text-xl font-black text-secondary flex items-center justify-center active:scale-90 focus-visible:ring-2 focus-visible:ring-cyan-400"><span aria-hidden="true">⬅️</span></button>
+        <button type="button" data-dpad="down" aria-label="Move Down" class="h-12 rounded-xl bg-surface-container border-2 border-secondary/50 text-xl font-black text-secondary flex items-center justify-center active:scale-90 focus-visible:ring-2 focus-visible:ring-cyan-400"><span aria-hidden="true">⬇️</span></button>
+        <button type="button" data-dpad="right" aria-label="Move Right" class="h-12 rounded-xl bg-surface-container border-2 border-secondary/50 text-xl font-black text-secondary flex items-center justify-center active:scale-90 focus-visible:ring-2 focus-visible:ring-cyan-400"><span aria-hidden="true">➡️</span></button>
       </div>
       <div></div>
     `;
 
     controls.querySelectorAll('button[data-dpad]').forEach(btn => {
-      btn.addEventListener('pointerdown', (e) => {
-        e.preventDefault();
-        e.stopPropagation();
+      this.bindControlActivation(btn, () => {
         const dir = btn.getAttribute('data-dpad');
         if (this.gameInstance && typeof this.gameInstance.tryMove === 'function') {
           if (dir === 'up') this.gameInstance.tryMove(0, -1);
