@@ -453,5 +453,9 @@ export {
   LIVE_REGION_POLITE_ID,
   LIVE_REGION_ASSERTIVE_ID,
   initLiveRegions,
-  announceStatus
+  announceStatus,
+  liveRegionAttrs,
+  statusLiveRegionAttrs,
+  alertLiveRegionAttrs,
+  logLiveRegionAttrs
 } from './liveAnnouncer.js';

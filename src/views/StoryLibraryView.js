@@ -23,6 +23,7 @@ import {
   storyWeaverBookUrl
 } from '../../shared/storyweaver/normalize.js';
 import { renderIcon, renderIconButton } from '../utils/icon.js';
+import { statusLiveRegionAttrs, alertLiveRegionAttrs } from '../utils/ariaControls.js';
 import { defaultReadingLevelForHero } from '../../shared/storyweaver/library.js';
 import { checkBookSafety, filterSafeBooks, normalizeBlockedBookTopics } from '../../shared/storyweaver/safety.js';
 import { resolveHeroPersonalization } from '../../shared/heroPersonalization.js';
@@ -437,7 +438,7 @@ export function renderStoryLibraryView() {
         ${interestChip}
       </div>
 
-      ${isOffline ? `<p class="text-xs text-[#ffb961] font-bold">You're offline. You can browse the shelf, but opening a book needs the internet.</p>` : ''}
+      ${isOffline ? `<p ${statusLiveRegionAttrs()} class="text-xs text-[#ffb961] font-bold">You're offline. You can browse the shelf, but opening a book needs the internet.</p>` : ''}
 
       ${shelfHtml}
 
@@ -456,7 +457,7 @@ export function renderStoryLibraryView() {
           <button id="story-library-more-btn" type="button" class="px-5 py-2.5 min-h-[44px] rounded-2xl bg-[#0f2334] text-[#00d2d3] border border-[#00d2d3]/40 font-headline font-black text-sm active:scale-95 transition-all ${libraryState.loading ? 'opacity-60' : ''}" ${libraryState.loading ? 'disabled' : ''}>
             ${libraryState.loading ? 'Looking for books…' : 'More books'}
           </button>` : ''}
-        ${libraryState.error ? `<p class="text-xs text-[#ffb961]">${escapeHtml(libraryState.error)}</p>` : ''}
+        ${libraryState.error ? `<p ${alertLiveRegionAttrs()} class="text-xs text-[#ffb961]">${escapeHtml(libraryState.error)}</p>` : ''}
       </div>
 
       <footer class="text-[10px] text-muted-accessible leading-relaxed border-t border-surface-container-highest pt-3">

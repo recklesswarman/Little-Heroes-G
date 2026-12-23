@@ -9,6 +9,8 @@ import {
   renderToggleButton,
   attachTabListKeyboard,
   announceStatus,
+  statusLiveRegionAttrs,
+  logLiveRegionAttrs,
   buildLabelInName
 } from '../utils/ariaControls.js';
 import { modalDialogAttrs, registerModalDismissHandler } from '../utils/modalDialogA11y.js';
@@ -1973,7 +1975,7 @@ export function renderParentPortalView() {
             </div>
 
             <!-- Scrollable Chat Messages Container -->
-            <div id="analytics-chat-thread" class="min-h-48 max-h-80 overflow-y-auto p-4 rounded-2xl bg-surface-container-lowest/80 border border-surface-container-highest flex flex-col gap-3">
+            <div id="analytics-chat-thread" ${logLiveRegionAttrs()} class="min-h-48 max-h-80 overflow-y-auto p-4 rounded-2xl bg-surface-container-lowest/80 border border-surface-container-highest flex flex-col gap-3">
               ${analyticsChatMessages.length === 0 ? `
                 <div class="text-center py-6 flex flex-col items-center gap-2 text-on-surface-variant text-xs">
                   ${renderIcon('forum', { className: 'text-3xl text-primary/60' })}
@@ -1994,7 +1996,7 @@ export function renderParentPortalView() {
               `).join('')}
 
               <!-- Active Streaming Container (Direct DOM target, non-destructive) -->
-              <div id="chat-streaming-bubble" class="flex flex-col items-start ${isAssistantStreaming ? '' : 'hidden'}">
+              <div id="chat-streaming-bubble" aria-live="off" class="flex flex-col items-start ${isAssistantStreaming ? '' : 'hidden'}">
                 <span class="text-[10px] font-black uppercase text-primary mb-1 px-1 flex items-center gap-1">
                   <span class="w-2 h-2 rounded-full bg-primary animate-ping"></span>
                   <span>AI Data Assistant (Streaming...)</span>
@@ -2029,7 +2031,7 @@ export function renderParentPortalView() {
           ${
             isLoadingInsights
               ? `
-            <div class="bg-surface-container rounded-3xl p-6 border-2 border-primary/40 card-shadow flex flex-col items-center justify-center gap-3 text-center py-10 animate-pulse">
+            <div ${statusLiveRegionAttrs({ busy: true })} class="bg-surface-container rounded-3xl p-6 border-2 border-primary/40 card-shadow flex flex-col items-center justify-center gap-3 text-center py-10 animate-pulse">
               <div class="w-10 h-10 rounded-full border-4 border-primary border-t-transparent animate-spin"></div>
               <span class="font-headline text-sm font-black text-primary">Analyzing family habits and sibling consistency...</span>
               <span class="text-xs text-on-surface-variant font-medium">Generating positive reinforcement and pediatric advice</span>
@@ -6834,6 +6836,7 @@ export function attachParentPortalListeners() {
             if (streamingBubble) streamingBubble.classList.add('hidden');
             if (streamingContent) streamingContent.innerHTML = '';
             if (chatSendBtn) chatSendBtn.disabled = false;
+            announceStatus(fullText, { politeness: 'polite' });
             store.notify();
           },
           onError: (err) => {
@@ -6845,6 +6848,7 @@ export function attachParentPortalListeners() {
             if (streamingBubble) streamingBubble.classList.add('hidden');
             if (streamingContent) streamingContent.innerHTML = '';
             if (chatSendBtn) chatSendBtn.disabled = false;
+            announceStatus(errReply, { politeness: 'assertive' });
             store.notify();
           }
         });
@@ -6853,6 +6857,7 @@ export function attachParentPortalListeners() {
         if (!handledTerminalCallback) {
           const errReply = 'I encountered a temporary issue reading the records. Please try again.';
           analyticsChatMessages.push({ role: 'assistant', text: errReply });
+          announceStatus(errReply, { politeness: 'assertive' });
         }
         isAssistantStreaming = false;
         if (streamingBubble) streamingBubble.classList.add('hidden');
