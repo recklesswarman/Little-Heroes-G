@@ -617,20 +617,23 @@ class AgyAuthAndSecurityTests(unittest.TestCase):
                 "hero_1", None, "conv-alice", tmpdir, uid="uid_alice"
             )
 
-            self.assertIn(
-                (
-                    "users",
-                    "uid_alice",
-                    "heroes",
-                    "hero_1",
-                    "rexMemory",
-                    "favorite_dino",
-                ),
-                self.db.store,
+            state_key = ("users", "uid_alice", "heroes", "hero_1", "rexAgent", "state")
+            # A save alone never marks the doc migrated; the first load's backfill does.
+            self.assertNotIn("memorySchemaVersion", self.db.store[state_key])
+            firestore_store.load_rex_memory("hero_1", None, uid="uid_alice")
+            firestore_store._wait_for_pending_backfills()
+            self.assertIn(state_key, self.db.store)
+            state_doc = self.db.store[state_key]
+            self.assertEqual(state_doc.get("conversationId"), "conv-alice")
+            self.assertEqual(
+                state_doc.get("memorySchemaVersion"),
+                firestore_store.REX_MEMORY_SCHEMA_VERSION,
             )
-            self.assertIn(
-                ("users", "uid_alice", "heroes", "hero_1", "rexAgent", "state"),
-                self.db.store,
+            self.assertEqual(
+                (state_doc.get("rexMemory") or {})
+                .get("favorite_dino", {})
+                .get("value"),
+                "T-Rex",
             )
             # Global heroes/{heroId} must never be written
             for path in self.db.store:
@@ -1212,6 +1215,197 @@ class AgyAuthAndSecurityTests(unittest.TestCase):
         finally:
             auth_logger.removeHandler(handler)
             auth_logger.setLevel(orig_level)
+
+    def test_verify_household_membership_batches_and_projects_revoked_uids_with_get_all(
+        self,
+    ):
+        class _ProjectedSnap:
+            def __init__(self, ref, data: dict | None):
+                self.reference = ref
+                self.id = ref.id
+                self._data = data
+                self.exists = data is not None
+
+            def to_dict(self):
+                return dict(self._data) if self._data is not None else None
+
+        class _ProjectedDocRef:
+            def __init__(self, path_parts: tuple[str, ...]):
+                self._parts = path_parts
+                self.path = "/".join(path_parts)
+                self.id = path_parts[-1]
+
+            def collection(self, name: str):
+                return _ProjectedCollRef(self._parts + (name,))
+
+            def get(self, field_paths=None):
+                raise AssertionError(
+                    "Should use db.get_all rather than sequential doc.get()"
+                )
+
+        class _ProjectedCollRef:
+            def __init__(self, path_parts: tuple[str, ...]):
+                self._parts = path_parts
+
+            def document(self, doc_id: str):
+                return _ProjectedDocRef(self._parts + (doc_id,))
+
+        class _BatchFirestoreDB:
+            def __init__(self, store: dict[str, dict], reverse_order: bool = False):
+                self.store = store
+                self.reverse_order = reverse_order
+                self.get_all_calls: list[dict[str, Any]] = []
+
+            def collection(self, name: str):
+                return _ProjectedCollRef((name,))
+
+            def get_all(self, references, field_paths=None):
+                refs = list(references)
+                snaps = []
+                full_household_bytes = 0
+                projected_household_bytes = 0
+                projected_household_keys: list[str] = []
+                for ref in refs:
+                    raw = self.store.get(ref.path)
+                    if raw is None:
+                        snaps.append(_ProjectedSnap(ref, None))
+                        continue
+                    if field_paths is not None:
+                        projected = {k: raw[k] for k in field_paths if k in raw}
+                    else:
+                        projected = dict(raw)
+                    if len(ref._parts) == 2:
+                        full_household_bytes = len(json.dumps(raw).encode("utf-8"))
+                        projected_household_bytes = len(
+                            json.dumps(projected).encode("utf-8")
+                        )
+                        projected_household_keys = list(projected.keys())
+                    snaps.append(_ProjectedSnap(ref, projected))
+                self.get_all_calls.append(
+                    {
+                        "paths": [r.path for r in refs],
+                        "field_paths": field_paths,
+                        "full_household_bytes": full_household_bytes,
+                        "projected_household_bytes": projected_household_bytes,
+                        "projected_household_keys": projected_household_keys,
+                    }
+                )
+                if self.reverse_order:
+                    snaps.reverse()
+                return iter(snaps)
+
+        heavy_household = {
+            "revokedUids": ["uid_revoked"],
+            "taskForest": {"payload": "x" * 40000},
+            "habitIslands": {"payload": "y" * 40000},
+            "taskCompletionLogs": [{"id": i, "note": "done" * 20} for i in range(120)],
+            "expeditionHistory": [{"id": i, "log": "run" * 20} for i in range(80)],
+        }
+        store = {
+            "households/FAM_PROJ1": heavy_household,
+            "households/FAM_PROJ1/members/uid_ok": {"role": "device"},
+            "households/FAM_PROJ1/members/uid_revoked": {"role": "device"},
+            "households/FAM_NO_DOC/members/uid_ok": {"role": "parent"},
+        }
+
+        for reverse_order in (False, True):
+            batch_db = _BatchFirestoreDB(store, reverse_order=reverse_order)
+            with patch.object(
+                firestore_store, "_get_firestore_client", return_value=batch_db
+            ):
+                self.assertTrue(
+                    firestore_store.verify_household_membership("FAM_PROJ1", "uid_ok")
+                )
+                self.assertFalse(
+                    firestore_store.verify_household_membership(
+                        "FAM_PROJ1", "uid_revoked"
+                    )
+                )
+                self.assertFalse(
+                    firestore_store.verify_household_membership(
+                        "FAM_PROJ1", "uid_outsider"
+                    )
+                )
+                self.assertTrue(
+                    firestore_store.verify_household_membership("FAM_NO_DOC", "uid_ok")
+                )
+
+            self.assertEqual(len(batch_db.get_all_calls), 4)
+            for call in batch_db.get_all_calls:
+                self.assertEqual(call["field_paths"], ["revokedUids"])
+                self.assertEqual(len(call["paths"]), 2)
+            first = batch_db.get_all_calls[0]
+            self.assertEqual(
+                first["paths"],
+                ["households/FAM_PROJ1/members/uid_ok", "households/FAM_PROJ1"],
+            )
+            self.assertEqual(first["projected_household_keys"], ["revokedUids"])
+            self.assertLess(first["projected_household_bytes"], 200)
+            self.assertGreater(first["full_household_bytes"], 80000)
+
+    def test_verify_household_membership_fallback_projects_field_paths_without_get_all(
+        self,
+    ):
+        recorded_field_paths: list[tuple[str, Any]] = []
+
+        class _FallbackDocRef:
+            def __init__(self, store: dict[str, dict], parts: tuple[str, ...]):
+                self._store = store
+                self._parts = parts
+                self.path = "/".join(parts)
+
+            def collection(self, name: str):
+                return _FallbackCollRef(self._store, self._parts + (name,))
+
+            def get(self, field_paths=None):
+                recorded_field_paths.append((self.path, field_paths))
+                raw = self._store.get(self.path)
+                if raw is None:
+                    return _FakeDocSnap(self._parts[-1], None)
+                data = (
+                    {k: raw[k] for k in field_paths if k in raw}
+                    if field_paths is not None
+                    else dict(raw)
+                )
+                return _FakeDocSnap(self._parts[-1], data)
+
+        class _FallbackCollRef:
+            def __init__(self, store: dict[str, dict], parts: tuple[str, ...]):
+                self._store = store
+                self._parts = parts
+
+            def document(self, doc_id: str):
+                return _FallbackDocRef(self._store, self._parts + (doc_id,))
+
+        class _FallbackDB:
+            def __init__(self, store: dict[str, dict]):
+                self._store = store
+
+            def collection(self, name: str):
+                return _FallbackCollRef(self._store, (name,))
+
+        db = _FallbackDB(
+            {
+                "households/FAM_FB1": {
+                    "revokedUids": ["uid_revoked"],
+                    "taskForest": {"huge": "x" * 10000},
+                },
+                "households/FAM_FB1/members/uid_ok": {"role": "device"},
+                "households/FAM_FB1/members/uid_revoked": {"role": "device"},
+            }
+        )
+        with patch.object(firestore_store, "_get_firestore_client", return_value=db):
+            self.assertTrue(
+                firestore_store.verify_household_membership("FAM_FB1", "uid_ok")
+            )
+            self.assertFalse(
+                firestore_store.verify_household_membership("FAM_FB1", "uid_revoked")
+            )
+
+        household_reads = [
+            fp for path, fp in recorded_field_paths if path == "households/FAM_FB1"
+        ]
+        self.assertEqual(household_reads, [["revokedUids"], ["revokedUids"]])
 
 
 if __name__ == "__main__":

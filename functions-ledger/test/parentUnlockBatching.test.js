@@ -6,10 +6,14 @@
 
 const { describe, it, before, after } = require("node:test");
 const assert = require("node:assert/strict");
+const crypto = require("node:crypto");
+const { performance } = require("node:perf_hooks");
 const { Timestamp } = require("firebase-admin/firestore");
 
 const { dispatchLedgerAction } = require("../lib/handler");
 const {
+  hashPin,
+  verifyPinHash,
   isGoogleParent,
   isGoogleParentFromSnapshot,
   issueParentSession,
@@ -52,6 +56,8 @@ function cloneValue(v) {
 
 function createInstrumentedMockDb({ failAuditWrites = false } = {}) {
   const docs = new Map();
+  let activePreTxWave = false;
+  let activeTxWave = false;
   const stats = {
     preTxWaves: 0,
     txWaves: 0,
@@ -59,21 +65,47 @@ function createInstrumentedMockDb({ failAuditWrites = false } = {}) {
     preTxWriteCount: 0,
     txWriteCount: 0,
     readPaths: [],
+    getAllCalls: [],
+    txGetAllCalls: [],
     preTxWritePaths: [],
     txWritePaths: [],
     readAfterWrite: false,
     reset() {
+      activePreTxWave = false;
+      activeTxWave = false;
       this.preTxWaves = 0;
       this.txWaves = 0;
       this.txCount = 0;
       this.preTxWriteCount = 0;
       this.txWriteCount = 0;
       this.readPaths = [];
+      this.getAllCalls = [];
+      this.txGetAllCalls = [];
       this.preTxWritePaths = [];
       this.txWritePaths = [];
       this.readAfterWrite = false;
     }
   };
+
+  function recordPreTxWave() {
+    if (!activePreTxWave) {
+      activePreTxWave = true;
+      stats.preTxWaves += 1;
+      queueMicrotask(() => {
+        activePreTxWave = false;
+      });
+    }
+  }
+
+  function recordTxWave() {
+    if (!activeTxWave) {
+      activeTxWave = true;
+      stats.txWaves += 1;
+      queueMicrotask(() => {
+        activeTxWave = false;
+      });
+    }
+  }
 
   function getSnapshot(p, fieldMask) {
     const exists = docs.has(p);
@@ -135,8 +167,9 @@ function createInstrumentedMockDb({ failAuditWrites = false } = {}) {
       id: p.split("/").pop(),
       collection: (sub) => collRef(`${p}/${sub}`),
       async get() {
-        stats.preTxWaves += 1;
+        recordPreTxWave();
         stats.readPaths.push(p);
+        await Promise.resolve();
         return getSnapshot(p);
       },
       async set(data, opts) {
@@ -182,9 +215,18 @@ function createInstrumentedMockDb({ failAuditWrites = false } = {}) {
     doc: (p) => docRef(p),
     async getAll(...args) {
       const { refs, readOptions } = splitGetAllArgs(args);
-      stats.preTxWaves += 1;
+      recordPreTxWave();
+      const snaps = refs.map((r) => getSnapshot(r.path, readOptions?.fieldMask));
+      stats.getAllCalls.push({
+        paths: refs.map((r) => r.path),
+        fieldMask: readOptions?.fieldMask,
+        returnedKeys: snaps.map((s) => (s.exists && s.data() ? Object.keys(s.data()) : [])),
+        returnedBytes: snaps.reduce((sum, s) => sum + (s.exists ? Buffer.byteLength(JSON.stringify(s.data())) : 0), 0),
+        fullBytes: refs.reduce((sum, r) => sum + (docs.has(r.path) ? Buffer.byteLength(JSON.stringify(docs.get(r.path))) : 0), 0)
+      });
       for (const r of refs) stats.readPaths.push(r.path);
-      return refs.map((r) => getSnapshot(r.path, readOptions?.fieldMask));
+      await Promise.resolve();
+      return snaps;
     },
     async runTransaction(fn) {
       stats.txCount += 1;
@@ -193,16 +235,26 @@ function createInstrumentedMockDb({ failAuditWrites = false } = {}) {
       const tx = {
         async get(ref) {
           if (sawWrite) stats.readAfterWrite = true;
-          stats.txWaves += 1;
+          recordTxWave();
           stats.readPaths.push(ref.path);
+          await Promise.resolve();
           return getSnapshot(ref.path);
         },
         async getAll(...args) {
           if (sawWrite) stats.readAfterWrite = true;
           const { refs, readOptions } = splitGetAllArgs(args);
-          stats.txWaves += 1;
+          recordTxWave();
+          const snaps = refs.map((r) => getSnapshot(r.path, readOptions?.fieldMask));
+          stats.txGetAllCalls.push({
+            paths: refs.map((r) => r.path),
+            fieldMask: readOptions?.fieldMask,
+            returnedKeys: snaps.map((s) => (s.exists && s.data() ? Object.keys(s.data()) : [])),
+            returnedBytes: snaps.reduce((sum, s) => sum + (s.exists ? Buffer.byteLength(JSON.stringify(s.data())) : 0), 0),
+            fullBytes: refs.reduce((sum, r) => sum + (docs.has(r.path) ? Buffer.byteLength(JSON.stringify(docs.get(r.path))) : 0), 0)
+          });
           for (const r of refs) stats.readPaths.push(r.path);
-          return refs.map((r) => getSnapshot(r.path, readOptions?.fieldMask));
+          await Promise.resolve();
+          return snaps;
         },
         set(ref, data, opts) {
           sawWrite = true;
@@ -360,7 +412,7 @@ describe("handleSetParentPin and handleVerifyParentPin batching", () => {
     const db = createInstrumentedMockDb();
     await seedHousehold(db);
 
-    // Anonymous first-claim
+    // Anonymous first-claim mints a bounded 20-minute parent session
     db.stats.reset();
     const first = await dispatchLedgerAction(
       db,
@@ -369,6 +421,8 @@ describe("handleSetParentPin and handleVerifyParentPin batching", () => {
       { nowMs: BASE_NOW }
     );
     assert.equal(first.updated, true);
+    assert.equal(first.expiresAtMs, BASE_NOW + PIN_SESSION_TTL_MS);
+    assert.equal(first.expiresAt, new Date(BASE_NOW + PIN_SESSION_TTL_MS).toISOString());
     assert.equal(db.stats.preTxWaves, 1);
     assert.equal(db.stats.txWaves, 0);
     assert.equal(db.stats.readPaths.includes(`households/${CODE}`), false, "anonymous setParentPin must not read household doc");
@@ -377,8 +431,12 @@ describe("handleSetParentPin and handleVerifyParentPin batching", () => {
       1,
       "members/{uid} must be read only once"
     );
+    const firstSess = await db.doc(`households/${CODE}/parent_sessions/${ANON_AUTH.uid}`).get();
+    assert.equal(firstSess.exists, true, "first-claim setParentPin must mint parent_sessions/{uid}");
+    assert.equal(firstSess.data().expiresAt.toMillis(), BASE_NOW + PIN_SESSION_TTL_MS);
 
     // Anonymous change without active parent session -> permission-denied
+    await db.doc(`households/${CODE}/parent_sessions/${ANON_AUTH.uid}`).delete();
     db.stats.reset();
     await assert.rejects(
       dispatchLedgerAction(
@@ -392,7 +450,8 @@ describe("handleSetParentPin and handleVerifyParentPin batching", () => {
     assert.equal(db.stats.preTxWaves, 1);
     assert.equal(db.stats.readPaths.includes(`households/${CODE}`), false);
 
-    // Real Google parent can change PIN without parent session in 1 wave with single member read
+    // Real Google parent can change PIN without parent session in 1 wave with single member read,
+    // and receives a fresh 20-minute parent session.
     db.stats.reset();
     const parentChange = await dispatchLedgerAction(
       db,
@@ -401,6 +460,7 @@ describe("handleSetParentPin and handleVerifyParentPin batching", () => {
       { nowMs: BASE_NOW + 2000 }
     );
     assert.equal(parentChange.updated, true);
+    assert.equal(parentChange.expiresAtMs, BASE_NOW + 2000 + PIN_SESSION_TTL_MS);
     assert.equal(db.stats.preTxWaves, 1);
     assert.equal(db.stats.txWaves, 0);
     assert.equal(db.stats.readPaths.includes(`households/${CODE}`), true);
@@ -408,9 +468,12 @@ describe("handleSetParentPin and handleVerifyParentPin batching", () => {
       db.stats.readPaths.filter((p) => p === `households/${CODE}/members/${PARENT_AUTH.uid}`).length,
       1
     );
+    const parentSess = await db.doc(`households/${CODE}/parent_sessions/${PARENT_AUTH.uid}`).get();
+    assert.equal(parentSess.exists, true, "parent setParentPin must refresh parent_sessions/{uid}");
+    assert.equal(parentSess.data().expiresAt.toMillis(), BASE_NOW + 2000 + PIN_SESSION_TTL_MS);
   });
 
-  it("batches verifyParentPin into 1 tx wave, folds parent_sessions write into tx, and skips household read for anonymous", async () => {
+  it("uses 1 pre-tx read wave and 1 commit tx wave for verifyParentPin, folds parent_sessions write into tx, and skips household read for anonymous", async () => {
     const db = createInstrumentedMockDb();
     await seedHousehold(db);
     await dispatchLedgerAction(
@@ -430,8 +493,9 @@ describe("handleSetParentPin and handleVerifyParentPin batching", () => {
     );
     assert.equal(anonRes.unlocked, true);
     assert.equal(anonRes.expiresAtMs, BASE_NOW + 1000 + PIN_SESSION_TTL_MS);
-    assert.equal(db.stats.preTxWaves, 0);
+    assert.equal(db.stats.preTxWaves, 1);
     assert.equal(db.stats.txWaves, 1);
+    assert.equal(db.stats.txCount, 1);
     assert.equal(db.stats.readAfterWrite, false);
     assert.equal(db.stats.readPaths.includes(`households/${CODE}`), false, "anonymous verifyParentPin must not read household doc");
     assert.equal(
@@ -480,7 +544,8 @@ describe("handleSetParentPin and handleVerifyParentPin batching", () => {
       );
     }
 
-    // Anonymous blocked during lockout
+    // Anonymous blocked during lockout without opening a commit transaction
+    db.stats.reset();
     await assert.rejects(
       dispatchLedgerAction(
         db,
@@ -490,8 +555,10 @@ describe("handleSetParentPin and handleVerifyParentPin batching", () => {
       ),
       (err) => err.code === "resource-exhausted"
     );
+    assert.equal(db.stats.preTxWaves, 1);
+    assert.equal(db.stats.txCount, 0);
 
-    // Google parent bypasses lockout in 1 tx wave
+    // Google parent bypasses lockout with 1 pre-tx wave and 1 commit tx wave
     db.stats.reset();
     const bypassRes = await dispatchLedgerAction(
       db,
@@ -500,9 +567,204 @@ describe("handleSetParentPin and handleVerifyParentPin batching", () => {
       { nowMs: BASE_NOW + 4100 }
     );
     assert.equal(bypassRes.unlocked, true);
-    assert.equal(db.stats.preTxWaves, 0);
+    assert.equal(db.stats.preTxWaves, 1);
     assert.equal(db.stats.txWaves, 1);
+    assert.equal(db.stats.txCount, 1);
     assert.equal(db.stats.readPaths.includes(`households/${CODE}`), true);
+  });
+
+  it("handles concurrent PIN rotation between pre-read and commit without running scrypt inside transactions", async () => {
+    const db = createInstrumentedMockDb();
+    await seedHousehold(db);
+    await dispatchLedgerAction(
+      db,
+      PARENT_AUTH,
+      { action: "setParentPin", code: CODE, args: { newPin: "2468" } },
+      { nowMs: BASE_NOW }
+    );
+
+    // Track whether scrypt or scryptSync is ever invoked inside db.runTransaction.
+    let insideTx = false;
+    let scryptCallsInsideTx = 0;
+    let scryptSyncCalls = 0;
+    const origScrypt = crypto.scrypt;
+    const origScryptSync = crypto.scryptSync;
+    const origRunTx = db.runTransaction.bind(db);
+
+    const newCreds = await hashPin("1357");
+    let rotateBeforeFirstTx = true;
+
+    crypto.scrypt = function wrappedScrypt(...args) {
+      if (insideTx) scryptCallsInsideTx += 1;
+      return origScrypt.apply(this, args);
+    };
+    crypto.scryptSync = function wrappedScryptSync(...args) {
+      scryptSyncCalls += 1;
+      return origScryptSync.apply(this, args);
+    };
+    db.runTransaction = async function wrappedRunTransaction(fn) {
+      if (rotateBeforeFirstTx) {
+        rotateBeforeFirstTx = false;
+        db.docs.set(`households/${CODE}/private/parentAuth`, {
+          pinHash: newCreds.hash,
+          pinSalt: newCreds.salt,
+          algo: "scrypt",
+          failedAttempts: 0,
+          lockedUntil: null,
+          updatedAt: Timestamp.fromMillis(BASE_NOW + 500)
+        });
+      }
+      insideTx = true;
+      try {
+        return await origRunTx(fn);
+      } finally {
+        insideTx = false;
+      }
+    };
+
+    try {
+      // Case 1: Caller submits the NEW PIN "1357" while pre-read saw old PIN "2468".
+      // First tx detects rotation, aborts without writing, re-verifies once outside tx, and unlocks.
+      db.stats.reset();
+      const rotatedOk = await dispatchLedgerAction(
+        db,
+        ANON_AUTH,
+        { action: "verifyParentPin", code: CODE, args: { pin: "1357" } },
+        { nowMs: BASE_NOW + 1000 }
+      );
+      assert.equal(rotatedOk.unlocked, true);
+      assert.equal(db.stats.preTxWaves, 1);
+      assert.equal(db.stats.txCount, 2);
+      assert.equal(db.stats.txWaves, 2);
+      assert.equal(db.stats.readPaths.includes(`households/${CODE}`), false);
+      assert.equal(scryptCallsInsideTx, 0, "scrypt must never run inside db.runTransaction");
+      assert.equal(scryptSyncCalls, 0, "scryptSync must never be called");
+
+      // Case 2: Caller submits the OLD PIN "1357" while PIN rotates to "9999" before commit tx.
+      // First tx detects rotation, aborts stale ok=true, re-verifies outside tx, rejects with permission-denied,
+      // and must NOT write parent_sessions/{uid}.
+      const newerCreds = await hashPin("9999");
+      db.docs.delete(`households/${CODE}/parent_sessions/${ANON_AUTH.uid}`);
+      let rotateToNewer = true;
+      db.runTransaction = async function wrappedRunTransaction2(fn) {
+        if (rotateToNewer) {
+          rotateToNewer = false;
+          db.docs.set(`households/${CODE}/private/parentAuth`, {
+            pinHash: newerCreds.hash,
+            pinSalt: newerCreds.salt,
+            algo: "scrypt",
+            failedAttempts: 0,
+            lockedUntil: null,
+            updatedAt: Timestamp.fromMillis(BASE_NOW + 1500)
+          });
+        }
+        insideTx = true;
+        try {
+          return await origRunTx(fn);
+        } finally {
+          insideTx = false;
+        }
+      };
+
+      db.stats.reset();
+      await assert.rejects(
+        dispatchLedgerAction(
+          db,
+          ANON_AUTH,
+          { action: "verifyParentPin", code: CODE, args: { pin: "1357" } },
+          { nowMs: BASE_NOW + 2000 }
+        ),
+        (err) => err.code === "permission-denied" && /Incorrect PIN/.test(err.message)
+      );
+      assert.equal(db.stats.preTxWaves, 1);
+      assert.equal(db.stats.txCount, 2);
+      assert.equal(
+        db.docs.has(`households/${CODE}/parent_sessions/${ANON_AUTH.uid}`),
+        false,
+        "stale match before PIN rotation must not write a parent session"
+      );
+      assert.equal(db.docs.get(`households/${CODE}/private/parentAuth`).failedAttempts, 1);
+      assert.equal(scryptCallsInsideTx, 0, "scrypt must never run inside db.runTransaction");
+      assert.equal(scryptSyncCalls, 0, "scryptSync must never be called");
+    } finally {
+      crypto.scrypt = origScrypt;
+      crypto.scryptSync = origScryptSync;
+      db.runTransaction = origRunTx;
+    }
+  });
+
+  it("keeps stored pinHash/pinSalt format compatible with existing scrypt hashes", async () => {
+    const salt = "0123456789abcdef0123456789abcdef";
+    const expected = crypto.scryptSync("2468", salt, 64).toString("hex");
+    const derived = await hashPin("2468", salt);
+    assert.equal(derived.salt, salt);
+    assert.equal(derived.hash, expected);
+    assert.equal(await verifyPinHash("2468", expected, salt), true);
+    assert.equal(await verifyPinHash("0000", expected, salt), false);
+  });
+
+  it("keeps event-loop timer lag low during concurrent setParentPin and verifyParentPin calls", async () => {
+    const db = createInstrumentedMockDb();
+    await seedHousehold(db);
+
+    async function measureMaxTimerLagMs(work) {
+      let maxLagMs = 0;
+      let active = true;
+      const intervalMs = 5;
+      let expected = performance.now() + intervalMs;
+      const ticker = new Promise((resolve) => {
+        function tick() {
+          const now = performance.now();
+          const lag = Math.max(0, now - expected);
+          if (lag > maxLagMs) maxLagMs = lag;
+          if (active) {
+            expected = now + intervalMs;
+            setTimeout(tick, intervalMs);
+          } else {
+            resolve();
+          }
+        }
+        setTimeout(tick, intervalMs);
+      });
+      await work();
+      active = false;
+      await ticker;
+      return maxLagMs;
+    }
+
+    const setLagMs = await measureMaxTimerLagMs(async () => {
+      await Promise.all(
+        [0, 1, 2, 3].map((i) =>
+          dispatchLedgerAction(
+            db,
+            PARENT_AUTH,
+            { action: "setParentPin", code: CODE, args: { newPin: "2468" } },
+            { nowMs: BASE_NOW + i * 10 }
+          )
+        )
+      );
+    });
+    assert.ok(
+      setLagMs < 35,
+      `expected async setParentPin event-loop lag < 35ms (sync blocking is >150ms), got ${setLagMs.toFixed(2)}ms`
+    );
+
+    const verifyLagMs = await measureMaxTimerLagMs(async () => {
+      await Promise.all(
+        [0, 1, 2, 3].map((i) =>
+          dispatchLedgerAction(
+            db,
+            ANON_AUTH,
+            { action: "verifyParentPin", code: CODE, args: { pin: "2468" } },
+            { nowMs: BASE_NOW + 1000 + i * 10 }
+          )
+        )
+      );
+    });
+    assert.ok(
+      verifyLagMs < 35,
+      `expected async verifyParentPin event-loop lag < 35ms (sync blocking is >150ms), got ${verifyLagMs.toFixed(2)}ms`
+    );
   });
 
   it("keeps verifyParentPin unlock committed even when best-effort security_audit write fails", async () => {
@@ -683,5 +945,85 @@ describe("handlePasskeyAuthFinish batching and edge cases", () => {
     assert.equal(snap.data().uid, PARENT_AUTH.uid);
     assert.equal(snap.data().expiresAt.toMillis(), BASE_NOW + PIN_SESSION_TTL_MS);
     assert.equal(snap.data().issuedAt.toMillis(), BASE_NOW);
+  });
+});
+
+describe("Google-parent household fieldMask projections", () => {
+  const EXPECTED_MASK = ["parentUids", "parentEmails"];
+
+  async function seedHeavyHousehold(db) {
+    await seedHousehold(db);
+    await db.doc(`households/${CODE}`).set(
+      {
+        taskForest: { payload: "x".repeat(40_000) },
+        habitIslands: { payload: "y".repeat(40_000) },
+        taskCompletionLogs: Array.from({ length: 150 }, (_, i) => ({ id: i, text: "done".repeat(25) })),
+        expeditionHistory: Array.from({ length: 80 }, (_, i) => ({ id: i, log: "run".repeat(25) }))
+      },
+      { merge: true }
+    );
+    db.stats.reset();
+  }
+
+  it("projects parentUids and parentEmails in isGoogleParent and excludes large household state", async () => {
+    const db = createInstrumentedMockDb();
+    await seedHeavyHousehold(db);
+
+    assert.equal(await isGoogleParent(db, CODE, PARENT_AUTH), true);
+    assert.equal(db.stats.preTxWaves, 1);
+    assert.equal(db.stats.getAllCalls.length, 1);
+    assert.deepEqual(db.stats.getAllCalls[0].paths, [`households/${CODE}`]);
+    assert.deepEqual(db.stats.getAllCalls[0].fieldMask, EXPECTED_MASK);
+    assert.deepEqual(db.stats.getAllCalls[0].returnedKeys[0].sort(), ["parentEmails", "parentUids"]);
+    assert.ok(
+      db.stats.getAllCalls[0].returnedBytes < 200 && db.stats.getAllCalls[0].fullBytes > 80_000,
+      `expected projected payload (${db.stats.getAllCalls[0].returnedBytes}B) << full (${db.stats.getAllCalls[0].fullBytes}B)`
+    );
+
+    // Fallback when db.getAll is absent
+    const fallbackDb = { collection: db.collection };
+    assert.equal(await isGoogleParent(fallbackDb, CODE, PARENT_AUTH), true);
+  });
+
+  it("projects parentUids and parentEmails in handleSetParentPin and handleVerifyParentPin in 1 wave each", async () => {
+    const db = createInstrumentedMockDb();
+    await seedHeavyHousehold(db);
+
+    // handleSetParentPin for Google parent
+    const setRes = await dispatchLedgerAction(
+      db,
+      PARENT_AUTH,
+      { action: "setParentPin", code: CODE, args: { newPin: "2468" } },
+      { nowMs: BASE_NOW }
+    );
+    assert.equal(setRes.updated, true);
+    assert.equal(db.stats.preTxWaves, 1);
+    assert.equal(db.stats.txWaves, 0);
+    const setHouseholdCall = db.stats.getAllCalls.find((c) => c.paths.includes(`households/${CODE}`));
+    assert.ok(setHouseholdCall, "expected projected getAll call on household doc in handleSetParentPin");
+    assert.deepEqual(setHouseholdCall.paths, [`households/${CODE}`]);
+    assert.deepEqual(setHouseholdCall.fieldMask, EXPECTED_MASK);
+    assert.deepEqual(setHouseholdCall.returnedKeys[0].sort(), ["parentEmails", "parentUids"]);
+    assert.ok(setHouseholdCall.returnedBytes < 200 && setHouseholdCall.fullBytes > 80_000);
+
+    // handleVerifyParentPin for Google parent (Phase 1 pre-tx read + Phase 3 commit tx)
+    db.stats.reset();
+    const verifyRes = await dispatchLedgerAction(
+      db,
+      PARENT_AUTH,
+      { action: "verifyParentPin", code: CODE, args: { pin: "2468" } },
+      { nowMs: BASE_NOW + 1000 }
+    );
+    assert.equal(verifyRes.unlocked, true);
+    assert.equal(db.stats.preTxWaves, 1);
+    assert.equal(db.stats.txWaves, 1);
+    assert.equal(db.stats.txCount, 1);
+    assert.equal(db.stats.readAfterWrite, false);
+    const verifyHouseholdCall = db.stats.getAllCalls.find((c) => c.paths.includes(`households/${CODE}`));
+    assert.ok(verifyHouseholdCall, "expected projected getAll call on household doc in handleVerifyParentPin");
+    assert.deepEqual(verifyHouseholdCall.paths, [`households/${CODE}`]);
+    assert.deepEqual(verifyHouseholdCall.fieldMask, EXPECTED_MASK);
+    assert.deepEqual(verifyHouseholdCall.returnedKeys[0].sort(), ["parentEmails", "parentUids"]);
+    assert.ok(verifyHouseholdCall.returnedBytes < 200 && verifyHouseholdCall.fullBytes > 80_000);
   });
 });

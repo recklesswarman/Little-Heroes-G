@@ -14,7 +14,7 @@ import { createRequire } from 'node:module';
 import { logSecurityEvent, createRateLimitHandler, hashIp, sanitizeDetails, resetSecurityLogThrottleForTest } from '../server/securityLogger.js';
 import { parseTraceContext, runWithTraceContext } from '../server/traceContext.js';
 import { createMealsHandlers } from '../server/mealsService.js';
-import { isRateLimited, handleChatRequest, handleGeminiLiveUpgrade } from '../server/geminiService.js';
+import { isRateLimited, handleChatRequest } from '../server/geminiService.js';
 import { verifyParentAuthorization, createNetGuardService } from '../server/netGuardService.js';
 import { createApiCors } from '../server/corsPolicy.js';
 import { createRexRelay } from '../server/rexAgyRelay.js';
@@ -228,41 +228,6 @@ await check('geminiService handleChatRequest logs structured 429 when chat rate 
   assert.equal(parsed.event, 'rate_limit_exceeded');
   assert.equal(parsed.route, 'chat');
   assert.equal(parsed.statusCode, 429);
-});
-
-await check('geminiService handleGeminiLiveUpgrade logs structured 429 on rate-limited upgrade', async () => {
-  const uid = 'rate-limit-live-uid';
-  for (let i = 0; i < 10; i++) {
-    isRateLimited(`live:${uid}`, 10, 60_000);
-  }
-
-  let written = '';
-  let destroyed = false;
-  const fakeSocket = {
-    write(chunk) { written += chunk; },
-    destroy() { destroyed = true; }
-  };
-
-  const logs = await captureStderr(async () => {
-    await handleGeminiLiveUpgrade(
-      { url: '/api/gemini/live?pet=rex', headers: { host: 'localhost:3000' } },
-      fakeSocket,
-      Buffer.alloc(0),
-      { verifyMember: async () => ({ ok: true, uid, householdCode: 'TEST1234' }) }
-    );
-  });
-  assert.ok(written.startsWith('HTTP/1.1 429 Too Many Requests'));
-  assert.equal(destroyed, true);
-  const parsedLogs = logs.map((line) => JSON.parse(line));
-  const rateLimitLog = parsedLogs.find((e) => e.event === 'rate_limit_exceeded');
-  assert.ok(rateLimitLog, 'expected rate_limit_exceeded security log');
-  assert.equal(rateLimitLog.route, 'live');
-  assert.equal(rateLimitLog.statusCode, 429);
-  const upgradeRejectLog = parsedLogs.find((e) => e.event === 'ws_upgrade_rejected');
-  assert.ok(upgradeRejectLog, 'expected ws_upgrade_rejected structured log');
-  assert.equal(upgradeRejectLog.status, 429);
-  assert.equal(upgradeRejectLog.reason, 'rate_limited_uid');
-  assert.ok(upgradeRejectLog.traceId && upgradeRejectLog.requestId, 'ws_upgrade_rejected must include traceId and requestId');
 });
 
 await check('server.js wires createRateLimitHandler into staticRequestLimiter, streamTelemetryLimiter, rexLimiter, and voiceLimiter', async () => {

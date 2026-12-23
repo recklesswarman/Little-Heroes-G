@@ -20,8 +20,12 @@ import {
   formatWeekLabel,
   formatItemCategory,
   formatCompanionPossessive,
-  getCompanionCopy
+  getCompanionCopy,
+  getCompanionGreeting,
+  formatCompanionBedtimeFallback
 } from '../src/utils/userCopy.js';
+import { getCompanionGreeting as displayGetCompanionGreeting } from '../src/components/companionDisplay.js';
+import { PETS_DATABASE } from '../src/data/petsData.js';
 import { MOVEMENT_ROUTINES } from '../src/data/movementRoutinesData.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -130,6 +134,62 @@ test('getCompanionCopy normalizes catalog pets, possessive grammar, custom pets,
   }
 });
 
+test('getCompanionGreeting resolves all 24 built-in pets, custom pets, and fallbacks without leaking Rex', () => {
+  assert.equal(displayGetCompanionGreeting, getCompanionGreeting, 'companionDisplay re-exports getCompanionGreeting');
+
+  // ID '1' (Rex) vs ID '2' (Raptor) must each speak their own persona greeting
+  const rexGreeting = getCompanionGreeting('1');
+  const raptorGreeting = getCompanionGreeting('2');
+  assert.ok(rexGreeting.includes('Rex'), `expected Rex greeting for ID 1, got: ${rexGreeting}`);
+  assert.ok(raptorGreeting.includes('Raptor'), `expected Raptor greeting for ID 2, got: ${raptorGreeting}`);
+  assert.ok(!/\bRex\b/.test(raptorGreeting), `Raptor greeting must never mention Rex: ${raptorGreeting}`);
+
+  // All 24 built-in catalog companions resolve a non-empty greeting mentioning their own name (and non-Rex pets never mention Rex)
+  for (const pet of PETS_DATABASE) {
+    const greeting = getCompanionGreeting(pet);
+    assert.ok(typeof greeting === 'string' && greeting.length > 5, `expected greeting for built-in pet ${pet.id}`);
+    if (String(pet.id) !== '1') {
+      assert.ok(!/\bRex\b/.test(greeting), `built-in pet ${pet.id} (${pet.name}) greeting must not mention Rex: ${greeting}`);
+    }
+  }
+
+  // Custom Parent Studio pet with explicit greeting
+  const customWithLine = getCompanionGreeting({
+    id: 'parent_pet_1',
+    isCustom: true,
+    name: 'Sparky the Star Dragon',
+    shortName: 'Sparky',
+    greeting: 'Boom! Sparky is ready to soar!'
+  });
+  assert.equal(customWithLine, 'Boom! Sparky is ready to soar!');
+
+  // Custom Parent Studio pet with customVoiceLines
+  const customWithVoiceLines = getCompanionGreeting({
+    id: 'parent_pet_2',
+    isCustom: true,
+    name: 'Comet',
+    customVoiceLines: ['Zoom! Comet reporting for duty!']
+  });
+  assert.equal(customWithVoiceLines, 'Zoom! Comet reporting for duty!');
+
+  // Custom Parent Studio pet without custom greeting uses friendly default built from getCompanionCopy
+  const customNoLine = getCompanionGreeting({
+    id: 'parent_pet_3',
+    isCustom: true,
+    name: 'Bubbles the Otter'
+  });
+  assert.ok(customNoLine.includes('Bubbles'), `expected custom pet greeting to mention Bubbles, got: ${customNoLine}`);
+  assert.ok(!/\bRex\b/.test(customNoLine), `custom pet greeting must not leak Rex: ${customNoLine}`);
+
+  // Null fallback
+  const fallbackGreeting = getCompanionGreeting(null);
+  assert.ok(fallbackGreeting.includes('Little Hero') && !/\bRex\b/.test(fallbackGreeting));
+
+  // Bedtime fallback uses active companion name and emoji
+  const raptorBedtime = formatCompanionBedtimeFallback({ id: '2', name: 'Raptor the Velociraptor', shortName: 'Raptor', emoji: '🦎' });
+  assert.equal(raptorBedtime, 'Raptor says: Time to get cozy for sleep! 🦎🌙');
+});
+
 test('movement routines provide playful kidDesc while preserving pediatricDesc for parents', () => {
   assert.ok(MOVEMENT_ROUTINES.length >= 4, 'expected at least 4 movement routines');
   const clinicalTerms = /\b(vestibular|proprioceptive|parasympathetic|vagal|inhibitory|neural pathways)\b/i;
@@ -233,21 +293,44 @@ const HARDCODED_REX_ALLOWLIST = new Set([
   'src/views/ParentStudioView.js',
   'src/views/StoryControlsPanel.js',
   'src/components/LandingAuthModal.js',
-  'src/components/OnboardingWizardModal.js',
   'src/components/LiveRexWidget.js',
   'src/components/liveRexShell.js',
   'src/components/modalRegistry.js',
   // Pet catalog selection preview & default object fallbacks
-  'src/components/PetSelectionModal.js',
   'src/components/PetSanctuaryCanvas.js',
   'src/components/TopHeader.js',
   'src/arcade/BaseArcadeGame.js',
   // Remaining non-migrated screens
+  'src/views/BattleView.js'
+]);
+
+// Intentional brand, parent settings, pre-onboarding mascot, and remaining
+// non-migrated screens that are explicitly permitted to contain literal dino emojis.
+const HARDCODED_DINO_EMOJI_ALLOWLIST = new Set([
+  // Intentional brand, parent settings, mascot, and default object fallbacks
+  'src/views/ParentStudioView.js',
+  'src/views/ParentPortalView.js',
+  'src/views/SettingsTabPanel.js',
+  'src/components/LandingAuthModal.js',
+  'src/components/LiveRexWidget.js',
+  'src/components/PreviewOverlay.js',
+  'src/arcade/BaseArcadeGame.js',
+  // Remaining non-migrated screens
   'src/views/BattleView.js',
-  'src/arcade/ArcadeModal.js'
+  'src/views/BedtimeStoryView.js',
+  'src/views/DancePartyView.js',
+  'src/views/DinoWorkoutView.js',
+  'src/views/FridgeDisplayView.js',
+  'src/views/HeroHQView.js',
+  'src/views/PetSanctuaryView.js',
+  'src/views/viewRegistry.js',
+  'src/components/Dance3DViewer.js',
+  'src/components/GiftCrateModal.js',
+  'src/components/WorkoutHeroDuoCanvas.js'
 ]);
 
 const HARDCODED_REX_REGEX = /\bRex(?:'s)?\b/;
+const HARDCODED_DINO_EMOJI_REGEX = /🦖|🦕/;
 
 export function findHardcodedRexViolations(source, relPath) {
   const normalizedPath = String(relPath || '').replace(/\\/g, '/');
@@ -258,13 +341,38 @@ export function findHardcodedRexViolations(source, relPath) {
   lines.forEach((line, idx) => {
     const match = HARDCODED_REX_REGEX.exec(line);
     if (match) {
-      violations.push(`${normalizedPath}:${idx + 1} [Hardcoded Rex companion copy] matched "${match[0]}"`);
+      violations.push(`${normalizedPath}:${idx + 1} [Hardcoded Rex companion copy] matched "${match[0]}" (use getCompanionCopy / getCompanionGreeting)`);
     }
   });
   return violations;
 }
 
-test('hardcoded Rex lint guard catches injected Rex copy in non-allowlisted views and permits allowlisted files', () => {
+export function findHardcodedDinoEmojiViolations(source, relPath) {
+  const normalizedPath = String(relPath || '').replace(/\\/g, '/');
+  if (HARDCODED_DINO_EMOJI_ALLOWLIST.has(normalizedPath)) return [];
+  const stripped = stripCommentsPreserveLines(source);
+  const lines = stripped.split('\n');
+  const violations = [];
+  lines.forEach((line, idx) => {
+    const match = HARDCODED_DINO_EMOJI_REGEX.exec(line);
+    if (match) {
+      violations.push(`${normalizedPath}:${idx + 1} [Hardcoded dino emoji] matched "${match[0]}" (use renderCompanionBadgeHtml or companion.emojiHtml)`);
+    }
+  });
+  return violations;
+}
+
+function listCompanionHygieneTargetFiles() {
+  const dirs = ['src/views', 'src/components', 'src/arcade', 'src/voiceLab'].map((d) => path.join(repoRoot, d));
+  const files = dirs.flatMap(listJsFiles);
+  const voiceLabHtml = path.join(repoRoot, 'voice-lab.html');
+  if (fs.existsSync(voiceLabHtml)) {
+    files.push(voiceLabHtml);
+  }
+  return files;
+}
+
+test('hardcoded Rex and dino emoji lint guards catch injected leaks in non-allowlisted modules and permit allowlisted files', () => {
   const injected = findHardcodedRexViolations(
     'export function render() { return `<button>Feed Rex (3)</button>`; }',
     'src/views/ShopView.js'
@@ -272,22 +380,50 @@ test('hardcoded Rex lint guard catches injected Rex copy in non-allowlisted view
   assert.equal(injected.length, 1, 'expected hardcoded Rex in ShopView.js to be flagged');
   assert.ok(injected[0].includes('src/views/ShopView.js:1'), 'expected accurate file and line citation');
 
+  // Migrated files are no longer allowlisted
+  for (const migratedPath of [
+    'src/components/OnboardingWizardModal.js',
+    'src/components/PetSelectionModal.js',
+    'src/arcade/ArcadeModal.js',
+    'src/voiceLab/main.js',
+    'voice-lab.html'
+  ]) {
+    const rexHits = findHardcodedRexViolations('const label = "Talk to Rex";', migratedPath);
+    assert.equal(rexHits.length, 1, `expected hardcoded Rex in ${migratedPath} to be flagged`);
+    const dinoHits = findHardcodedDinoEmojiViolations('const icon = "🦖";', migratedPath);
+    assert.equal(dinoHits.length, 1, `expected hardcoded dino emoji in ${migratedPath} to be flagged`);
+  }
+
+  const brontoHit = findHardcodedDinoEmojiViolations('const badge = "🦕";', 'src/views/DashboardView.js');
+  assert.equal(brontoHit.length, 1, 'expected 🦕 in DashboardView.js to be flagged');
+
   const allowed = findHardcodedRexViolations(
     'export function render() { return `<h3>Rex AI Companion Voice Persona</h3>`; }',
     'src/views/SettingsTabPanel.js'
   );
   assert.deepEqual(allowed, [], 'expected allowlisted SettingsTabPanel.js to pass');
 
+  const allowedDino = findHardcodedDinoEmojiViolations(
+    'const mascot = "🦖";',
+    'src/components/LandingAuthModal.js'
+  );
+  assert.deepEqual(allowedDino, [], 'expected allowlisted LandingAuthModal.js dino emoji to pass');
+
   const commentOnly = findHardcodedRexViolations(
     '// Rex comment only\n/* Rex block comment */\n<!-- Rex HTML comment -->\nconst x = 1;',
     'src/views/ShopView.js'
   );
   assert.deepEqual(commentOnly, [], 'expected comments mentioning Rex to be ignored');
+
+  const dinoCommentOnly = findHardcodedDinoEmojiViolations(
+    '// 🦖 comment only\n/* 🦕 block comment */\n<!-- 🦖 HTML comment -->\nconst x = 1;',
+    'src/views/ShopView.js'
+  );
+  assert.deepEqual(dinoCommentOnly, [], 'expected comments mentioning dino emojis to be ignored');
 });
 
 test('zero hardcoded Rex companion copy in non-allowlisted kid-facing UI modules', () => {
-  const dirs = ['src/views', 'src/components', 'src/arcade'].map((d) => path.join(repoRoot, d));
-  const files = dirs.flatMap(listJsFiles);
+  const files = listCompanionHygieneTargetFiles();
   assert.ok(files.length > 0, 'expected UI source files to scan');
 
   const violations = [];
@@ -301,6 +437,24 @@ test('zero hardcoded Rex companion copy in non-allowlisted kid-facing UI modules
     violations,
     [],
     `Found ${violations.length} hardcoded Rex companion copy violation(s):\n  - ${violations.join('\n  - ')}`
+  );
+});
+
+test('zero hardcoded dino emojis in non-allowlisted kid-facing UI modules', () => {
+  const files = listCompanionHygieneTargetFiles();
+  assert.ok(files.length > 0, 'expected UI source files to scan');
+
+  const violations = [];
+  for (const file of files) {
+    const raw = fs.readFileSync(file, 'utf8');
+    const relPath = path.relative(repoRoot, file);
+    violations.push(...findHardcodedDinoEmojiViolations(raw, relPath));
+  }
+
+  assert.deepEqual(
+    violations,
+    [],
+    `Found ${violations.length} hardcoded dino emoji violation(s):\n  - ${violations.join('\n  - ')}`
   );
 });
 

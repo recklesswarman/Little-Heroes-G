@@ -61,14 +61,26 @@ export function normalizeCode(raw: unknown): string {
   return code;
 }
 
-export function hashPin(pin: string, saltHex?: string): { hash: string; salt: string } {
+function derivePinKey(pin: string, salt: string): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    crypto.scrypt(pin, salt, 64, (err, derivedKey) => {
+      if (err) {
+        reject(err);
+        return;
+      }
+      resolve(derivedKey);
+    });
+  });
+}
+
+export async function hashPin(pin: string, saltHex?: string): Promise<{ hash: string; salt: string }> {
   const salt = saltHex || crypto.randomBytes(16).toString("hex");
-  const derived = crypto.scryptSync(pin, salt, 64);
+  const derived = await derivePinKey(pin, salt);
   return { hash: derived.toString("hex"), salt };
 }
 
-export function verifyPinHash(pin: string, storedHash: string, storedSalt: string): boolean {
-  const { hash } = hashPin(pin, storedSalt);
+export async function verifyPinHash(pin: string, storedHash: string, storedSalt: string): Promise<boolean> {
+  const { hash } = await hashPin(pin, storedSalt);
   const a = Buffer.from(hash, "hex");
   const b = Buffer.from(storedHash, "hex");
   if (a.length !== b.length) return false;
@@ -103,13 +115,18 @@ export function isGoogleParentFromSnapshot(
   return false;
 }
 
+const GOOGLE_PARENT_FIELD_MASK = ["parentUids", "parentEmails"];
+
 export async function isGoogleParent(
   db: Firestore,
   code: string,
   auth: AuthContext
 ): Promise<boolean> {
   if (!isRealAccount(auth)) return false;
-  const snap = await householdRef(db, code).get();
+  const hRef = householdRef(db, code);
+  const [snap] = typeof db.getAll === "function"
+    ? await db.getAll(hRef, { fieldMask: GOOGLE_PARENT_FIELD_MASK })
+    : [await hRef.get()];
   return isGoogleParentFromSnapshot(snap, auth);
 }
 
@@ -1299,52 +1316,113 @@ export async function handleVerifyParentPin(
   const checkGoogleParent = isRealAccount(auth);
 
   const actorDeviceId = String(args.deviceId || "").trim() || null;
-  const result = await db.runTransaction(async (tx) => {
-    const snaps = checkGoogleParent
-      ? await tx.getAll(memRef, authRef, hRef)
-      : await tx.getAll(memRef, authRef);
-    const memSnap = snaps[0];
-    const authSnap = snaps[1];
-    const hSnap = checkGoogleParent ? snaps[2] : null;
 
-    // Preserve error precedence: non-members get permission-denied before invalid-argument.
-    assertMemberSnapshot(memSnap);
-    if (!/^\d{4,8}$/.test(pin)) {
-      throw new HttpsError("invalid-argument", "PIN must be 4 to 8 digits");
-    }
+  // Phase 1: Batch-read membership, parentAuth, and (for real accounts only) projected household fields outside any transaction.
+  const [[memSnap, authSnap], hSnap] = checkGoogleParent
+    ? await Promise.all([
+        db.getAll(memRef, authRef),
+        db.getAll(hRef, { fieldMask: GOOGLE_PARENT_FIELD_MASK }).then(([snap]) => snap)
+      ])
+    : [await db.getAll(memRef, authRef), null];
 
-    const bypassLockout = hSnap ? isGoogleParentFromSnapshot(hSnap, auth) : false;
-    if (!authSnap.exists) {
-      return { status: "not_configured" as const, bypassLockout };
-    }
-    const data = authSnap.data() || {};
-    const lockedUntilMs = data.lockedUntil instanceof Timestamp
+  // Preserve exact error precedence before hashing:
+  // 1) non-members get permission-denied before invalid-argument
+  // 2) PIN format validation
+  // 3) not_configured
+  // 4) locked (respecting bypassLockout)
+  assertMemberSnapshot(memSnap);
+  if (!/^\d{4,8}$/.test(pin)) {
+    throw new HttpsError("invalid-argument", "PIN must be 4 to 8 digits");
+  }
+
+  const bypassLockout = hSnap ? isGoogleParentFromSnapshot(hSnap, auth) : false;
+  const getLockedUntilMs = (data: Record<string, unknown>): number => (
+    data.lockedUntil instanceof Timestamp
       ? data.lockedUntil.toMillis()
-      : (typeof data.lockedUntil === "number" ? data.lockedUntil : 0);
+      : (typeof data.lockedUntil === "number" ? data.lockedUntil : 0)
+  );
 
-    if (!bypassLockout && lockedUntilMs > nowMs) {
-      return { status: "locked" as const, bypassLockout };
-    }
+  type VerifyResult =
+    | { status: "not_configured" }
+    | { status: "locked" }
+    | { status: "just_locked"; failedAttempts: number }
+    | { status: "wrong"; failedAttempts: number }
+    | { status: "ok"; session: { expiresAtMs: number } };
 
-    const ok = verifyPinHash(pin, String(data.pinHash || ""), String(data.pinSalt || ""));
-    if (!ok) {
-      const nextFails = (Number(data.failedAttempts) || 0) + 1;
-      if (nextFails >= MAX_FAILED_ATTEMPTS) {
-        tx.update(authRef, {
-          failedAttempts: 0,
-          lockedUntil: Timestamp.fromMillis(nowMs + LOCKOUT_DURATION_MS)
+  type CommitAttemptResult =
+    | VerifyResult
+    | { status: "pin_rotated"; pinHash: string; pinSalt: string };
+
+  let result: VerifyResult | null = null;
+
+  if (!authSnap.exists) {
+    result = { status: "not_configured" };
+  } else {
+    const preData = authSnap.data() || {};
+    if (!bypassLockout && getLockedUntilMs(preData) > nowMs) {
+      result = { status: "locked" };
+    } else {
+      let expectedHash = String(preData.pinHash || "");
+      let expectedSalt = String(preData.pinSalt || "");
+
+      // Phase 2 & 3: Derive scrypt asynchronously outside the transaction, then commit inside a short transaction.
+      // If pinHash or pinSalt rotated concurrently, abort the stale result and re-verify once against fresh values.
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        const ok = await verifyPinHash(pin, expectedHash, expectedSalt);
+
+        const txResult: CommitAttemptResult = await db.runTransaction(async (tx) => {
+          const freshSnap = await tx.get(authRef);
+          if (!freshSnap.exists) {
+            return { status: "not_configured" as const };
+          }
+          const data = freshSnap.data() || {};
+          if (!bypassLockout && getLockedUntilMs(data) > nowMs) {
+            return { status: "locked" as const };
+          }
+
+          const freshHash = String(data.pinHash || "");
+          const freshSalt = String(data.pinSalt || "");
+          if (freshHash !== expectedHash || freshSalt !== expectedSalt) {
+            return { status: "pin_rotated" as const, pinHash: freshHash, pinSalt: freshSalt };
+          }
+
+          if (!ok) {
+            const nextFails = (Number(data.failedAttempts) || 0) + 1;
+            if (nextFails >= MAX_FAILED_ATTEMPTS) {
+              tx.update(authRef, {
+                failedAttempts: 0,
+                lockedUntil: Timestamp.fromMillis(nowMs + LOCKOUT_DURATION_MS)
+              });
+              return { status: "just_locked" as const, failedAttempts: nextFails };
+            }
+            tx.update(authRef, { failedAttempts: nextFails });
+            return { status: "wrong" as const, failedAttempts: nextFails };
+          }
+
+          tx.update(authRef, { failedAttempts: 0, lockedUntil: null });
+          const { doc: sessionDoc, result: session } = buildParentSession(auth.uid, nowMs);
+          tx.set(sessRef, sessionDoc);
+          return { status: "ok" as const, session };
         });
-        return { status: "just_locked" as const, failedAttempts: nextFails, bypassLockout };
-      }
-      tx.update(authRef, { failedAttempts: nextFails });
-      return { status: "wrong" as const, failedAttempts: nextFails, bypassLockout };
-    }
 
-    tx.update(authRef, { failedAttempts: 0, lockedUntil: null });
-    const { doc: sessionDoc, result: session } = buildParentSession(auth.uid, nowMs);
-    tx.set(sessRef, sessionDoc);
-    return { status: "ok" as const, bypassLockout, session };
-  });
+        if (txResult.status === "pin_rotated") {
+          if (attempt === 0) {
+            expectedHash = txResult.pinHash;
+            expectedSalt = txResult.pinSalt;
+            continue;
+          }
+          throw new HttpsError("aborted", "Parent PIN changed during verification; please try again");
+        }
+
+        result = txResult;
+        break;
+      }
+    }
+  }
+
+  if (!result) {
+    throw new HttpsError("aborted", "Parent PIN changed during verification; please try again");
+  }
 
   if (result.status === "not_configured") {
     await recordSecurityEvent(db, code, auth, {
@@ -1385,7 +1463,7 @@ export async function handleVerifyParentPin(
       severity: "INFO",
       deviceId: actorDeviceId,
       nowMs,
-      details: { bypassLockout: result.bypassLockout }
+      details: { bypassLockout }
     });
     return { unlocked: true, ...result.session };
   }
@@ -1418,13 +1496,12 @@ export async function handleSetParentPin(
   const sessRef = hRef.collection("parent_sessions").doc(auth.uid);
   const checkGoogleParent = isRealAccount(auth);
 
-  const snaps = checkGoogleParent
-    ? await db.getAll(memRef, authRef, sessRef, hRef)
-    : await db.getAll(memRef, authRef, sessRef);
-  const memSnap = snaps[0];
-  const existing = snaps[1];
-  const sessSnap = snaps[2];
-  const hSnap = checkGoogleParent ? snaps[3] : null;
+  const [[memSnap, existing, sessSnap], hSnap] = checkGoogleParent
+    ? await Promise.all([
+        db.getAll(memRef, authRef, sessRef),
+        db.getAll(hRef, { fieldMask: GOOGLE_PARENT_FIELD_MASK }).then(([snap]) => snap)
+      ])
+    : [await db.getAll(memRef, authRef, sessRef), null];
 
   assertMemberSnapshot(memSnap);
   const googleParent = hSnap ? isGoogleParentFromSnapshot(hSnap, auth) : false;
@@ -1436,15 +1513,19 @@ export async function handleSetParentPin(
     assertParentSessionSnapshot(sessSnap, nowMs);
   }
 
-  const { hash, salt } = hashPin(newPin);
-  await authRef.set({
-    pinHash: hash,
-    pinSalt: salt,
-    algo: "scrypt",
-    failedAttempts: 0,
-    lockedUntil: null,
-    updatedAt: Timestamp.fromMillis(nowMs)
-  });
+  const { hash, salt } = await hashPin(newPin);
+  const { doc: sessionDoc, result: session } = buildParentSession(auth.uid, nowMs);
+  await Promise.all([
+    authRef.set({
+      pinHash: hash,
+      pinSalt: salt,
+      algo: "scrypt",
+      failedAttempts: 0,
+      lockedUntil: null,
+      updatedAt: Timestamp.fromMillis(nowMs)
+    }),
+    sessRef.set(sessionDoc)
+  ]);
 
   await recordSecurityEvent(db, code, auth, {
     event: isFirstClaim ? "pin_first_claim" : "pin_change",
@@ -1455,5 +1536,5 @@ export async function handleSetParentPin(
     details: { isFirstClaim, googleParent }
   });
 
-  return { updated: true };
+  return { updated: true, ...session };
 }
