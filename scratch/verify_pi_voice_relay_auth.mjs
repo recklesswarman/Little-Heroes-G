@@ -341,6 +341,7 @@ await test('server.js mounts requirePiRelayAuth on all nine hosted relay routes 
     "app.post('/api/local/stt', voiceLimiter, requirePiRelayAuth, rawAudio(RELAY_MAX_AUDIO_BYTES), relay.handleLocalStt)",
     "app.post('/api/local/stt-fast', voiceLimiter, requirePiRelayAuth, rawAudio(RELAY_MAX_AUDIO_BYTES), relay.handleLocalSttFast)",
     "app.post('/api/local/story-audio', voiceLimiter, requirePiRelayAuth, relay.handleStoryAudio)",
+    "app.post('/api/local/story-audio/batch', voiceLimiter, requirePiRelayAuth, relay.handleStoryAudioBatch)",
     "app.get('/api/local/story-audio/:id.wav', voiceLimiter, requirePiRelayAuth, relay.handleStoryAudioFile)"
   ]) {
     assert.ok(serverSrc.includes(line), `server.js missing: ${line}`);
