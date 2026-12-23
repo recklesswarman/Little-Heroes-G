@@ -79,6 +79,7 @@ const wizardDraft = {
   isEditingProfile: false,
   forcedStepForTest: false,
   returnStepId: null,
+  profileSnapshot: null,
   name: '',
   avatar: KID_AVATARS[0].url,
   gameDifficulty: 'easy',
@@ -101,6 +102,7 @@ function syncDraftWithHero(hero) {
     wizardDraft.isEditingProfile = false;
     wizardDraft.forcedStepForTest = false;
     wizardDraft.returnStepId = null;
+    wizardDraft.profileSnapshot = null;
     wizardDraft.name = hero.name && hero.name !== 'Little Hero' ? hero.name : '';
     wizardDraft.avatar = hero.avatar || KID_AVATARS[0].url;
     // Keep the hero's current tier (medium is the addHero/initNewHousehold default); only unknown values start at easy.
@@ -130,6 +132,7 @@ export function resetOnboardingWizardDraft() {
   wizardDraft.isEditingProfile = false;
   wizardDraft.forcedStepForTest = false;
   wizardDraft.returnStepId = null;
+  wizardDraft.profileSnapshot = null;
   wizardDraft.name = '';
   wizardDraft.avatar = KID_AVATARS[0].url;
   wizardDraft.gameDifficulty = 'easy';
@@ -406,7 +409,7 @@ function renderStep2LearningTier(steps) {
       <button
         id="onboarding-skip-btn"
         type="button"
-        class="min-h-[44px] px-2.5 sm:px-3 py-2 text-xs sm:text-sm text-slate-400 hover:text-slate-200 underline underline-offset-4 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+        class="inline-flex items-center justify-center min-h-[44px] min-w-[44px] px-2.5 sm:px-3 py-2 text-xs sm:text-sm text-slate-400 hover:text-slate-200 underline underline-offset-4 transition-colors cursor-pointer whitespace-nowrap shrink-0"
       >
         <span class="sm:hidden">Skip</span>
         <span class="hidden sm:inline">Skip for now</span>
@@ -583,6 +586,7 @@ export function attachOnboardingWizardModalListeners() {
       wizardDraft.stepId = wizardDraft.returnStepId || steps[0] || 'tier';
       wizardDraft.isEditingProfile = false;
       wizardDraft.returnStepId = null;
+      wizardDraft.profileSnapshot = null;
       return;
     }
     const idx = steps.indexOf(wizardDraft.stepId);
@@ -610,6 +614,10 @@ export function attachOnboardingWizardModalListeners() {
   const editHeroBtn = document.getElementById('onboarding-edit-hero-btn');
   if (editHeroBtn) {
     editHeroBtn.addEventListener('click', () => {
+      wizardDraft.profileSnapshot = {
+        name: wizardDraft.name,
+        avatar: wizardDraft.avatar
+      };
       wizardDraft.returnStepId = wizardDraft.stepId;
       wizardDraft.isEditingProfile = true;
       wizardDraft.stepId = 'profile';
@@ -621,6 +629,11 @@ export function attachOnboardingWizardModalListeners() {
   const editCancelBtn = document.getElementById('onboarding-edit-cancel-btn');
   if (editCancelBtn) {
     editCancelBtn.addEventListener('click', () => {
+      if (wizardDraft.profileSnapshot !== null) {
+        wizardDraft.name = wizardDraft.profileSnapshot.name;
+        wizardDraft.avatar = wizardDraft.profileSnapshot.avatar;
+      }
+      wizardDraft.profileSnapshot = null;
       wizardDraft.stepId = wizardDraft.returnStepId || steps[0] || 'tier';
       wizardDraft.isEditingProfile = false;
       wizardDraft.returnStepId = null;

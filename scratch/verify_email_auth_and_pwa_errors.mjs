@@ -261,6 +261,9 @@ const unverifiedChoiceHtml = renderLandingAuthModal();
 assert(!unverifiedChoiceHtml.includes('Your account is verified.'), 'Choice screen must NOT claim an unverified email account is verified');
 assert(unverifiedChoiceHtml.includes('Your account is created. Verify your email'), 'Choice screen must show truthful unverified welcome copy');
 assert(unverifiedChoiceHtml.includes('id="choice-email-verification-banner"'), 'Choice screen must show inline email verification banner');
+assert(unverifiedChoiceHtml.includes('id="choice-account-bar"'), 'Unverified choice screen must show signed-in account bar');
+assert(unverifiedChoiceHtml.includes('parent@family.org'), 'Unverified choice screen must display signed-in parent email');
+assert(unverifiedChoiceHtml.includes('id="choice-signout-btn"') && unverifiedChoiceHtml.includes('min-h-[44px]'), 'Unverified choice screen must render 44px-compliant sign-out button');
 assert(unverifiedChoiceHtml.includes('id="choice-resend-verification-btn"') && unverifiedChoiceHtml.includes('Resend Email'), 'Choice screen banner must render Resend Email button');
 assert(unverifiedChoiceHtml.includes('id="choice-check-verification-btn"') && unverifiedChoiceHtml.includes("I've Verified"), 'Choice screen banner must render I\'ve Verified button');
 
@@ -324,6 +327,9 @@ store.state.householdSetupStep = 'choice';
 const verifiedChoiceHtml = renderLandingAuthModal();
 assert(verifiedChoiceHtml.includes('Your account is verified.'), 'Choice screen must show verified copy once emailVerified is true');
 assert(!verifiedChoiceHtml.includes('id="choice-email-verification-banner"'), 'Choice screen must hide unverified banner once verified');
+assert(verifiedChoiceHtml.includes('id="choice-account-bar"'), 'Verified choice screen must still show signed-in account bar');
+assert(verifiedChoiceHtml.includes('parent@family.org'), 'Verified choice screen must still display signed-in parent email');
+assert(verifiedChoiceHtml.includes('id="choice-signout-btn"') && verifiedChoiceHtml.includes('min-h-[44px]'), 'Verified choice screen must render 44px-compliant sign-out button');
 const verifiedHouseholdModalHtml = renderHouseholdLinkModal();
 assert(!verifiedHouseholdModalHtml.includes('id="household-email-verification-banner"'), 'HouseholdLinkModal must hide unverified banner once verified');
 
@@ -806,6 +812,142 @@ for (const code of ['auth/internal-error', 'auth/unknown-future-code', undefined
   assert(!msg.includes('auth/') && !msg.includes('Firebase:'), `mapAuthError must never leak raw Firebase text for ${code}`);
 }
 pass('persistentLinkService surfaces Firestore permission-denied accurately and clears local linked status');
+
+// 10. Onboarding choice screen account chip, #choice-signout-btn, duplicate-click guard, and error recovery
+{
+  const origDocument = global.document;
+  const origSignOut = firebaseAuth.signOut.bind(firebaseAuth);
+  const origAuthSignOut = firebaseAuth.authApi.signOut;
+  try {
+    const makeBtn = (id) => {
+      const listeners = new Map();
+      return {
+        id,
+        addEventListener: (ev, fn) => {
+          if (!listeners.has(ev)) listeners.set(ev, []);
+          listeners.get(ev).push(fn);
+        },
+        async click() {
+          for (const fn of listeners.get('click') || []) {
+            await fn({ preventDefault: () => {} });
+          }
+        }
+      };
+    };
+
+    // 10a. Escaping and fallback identity when email is missing
+    store.state.isAuthenticated = true;
+    store.state.isHouseholdConfigured = false;
+    store.state.householdSetupStep = 'choice';
+    store.state.household.parentUser = {
+      uid: 'uid_choice_escape_1',
+      email: '<script>x</script>@family.org',
+      displayName: 'Safe Parent',
+      isAnonymous: false,
+      emailVerified: true
+    };
+    const escapedHtml = renderLandingAuthModal();
+    assert(!escapedHtml.includes('<script>x</script>'), 'Choice account chip must escape HTML in parentUser.email');
+    assert(escapedHtml.includes('&lt;script&gt;x&lt;/script&gt;@family.org'), 'Choice account chip must render escaped email');
+    assert(escapedHtml.includes('break-all'), 'Choice account chip must apply break-all for long emails');
+
+    store.state.household.parentUser = {
+      uid: 'uid_choice_no_email_1',
+      email: '',
+      displayName: 'Taylor Parent',
+      isAnonymous: false,
+      emailVerified: true
+    };
+    const fallbackNameHtml = renderLandingAuthModal();
+    assert(fallbackNameHtml.includes('data-choice-account-identity="true"') && fallbackNameHtml.includes('Taylor Parent'), 'Choice account chip falls back to parentDisplayName when email is missing');
+
+    // 10b. Error recovery: rejected firebaseAuth.signOut() displays inline status, re-enables button, and clears on navigation
+    store.state.household.parentUser = {
+      uid: 'uid_choice_signout_err',
+      email: 'verified.parent@example.com',
+      displayName: 'Verified Parent',
+      isAnonymous: false,
+      emailVerified: true
+    };
+    store.state.householdSetupStep = 'choice';
+    renderLandingAuthModal();
+
+    const signOutBtn = makeBtn('choice-signout-btn');
+    const createBtn = makeBtn('choice-create-new-btn');
+    const byId = {
+      'choice-signout-btn': signOutBtn,
+      'choice-create-new-btn': createBtn
+    };
+    global.document = {
+      getElementById: (id) => byId[id] || null,
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      addEventListener: () => {},
+      visibilityState: 'visible'
+    };
+
+    let rejectSignOutCalls = 0;
+    firebaseAuth.signOut = async () => {
+      rejectSignOutCalls += 1;
+      throw new Error('Temporary sign-out hiccup');
+    };
+    attachLandingAuthModalListeners();
+    await signOutBtn.click();
+    assert.strictEqual(rejectSignOutCalls, 1, '#choice-signout-btn click invokes firebaseAuth.signOut()');
+    const errorChoiceHtml = renderLandingAuthModal();
+    assert(errorChoiceHtml.includes('data-choice-signout-error="true"'), 'Failed sign-out must render inline error status');
+    assert(errorChoiceHtml.includes('Temporary sign-out hiccup'), 'Failed sign-out must display error message');
+    assert(!errorChoiceHtml.includes('Signing out...'), 'Failed sign-out must clear loading label so button is not stuck');
+    assert(!errorChoiceHtml.includes('aria-busy="true"'), 'Failed sign-out must clear busy state');
+
+    // Navigating to create clears choiceSignOutError
+    await createBtn.click();
+    assert.strictEqual(store.state.householdSetupStep, 'create', 'Clicking Create New Household moves to create step');
+    store.state.householdSetupStep = 'choice';
+    const clearedErrHtml = renderLandingAuthModal();
+    assert(!clearedErrHtml.includes('data-choice-signout-error="true"'), 'Navigating to create must clear choiceSignOutError');
+
+    // 10c. Duplicate-click guard & busy state while sign-out is in flight
+    let signOutInvokeCount = 0;
+    let releasePendingSignOut;
+    firebaseAuth.signOut = async () => {
+      signOutInvokeCount += 1;
+      await new Promise((resolve) => { releasePendingSignOut = resolve; });
+    };
+    const signOutBtn2 = makeBtn('choice-signout-btn');
+    byId['choice-signout-btn'] = signOutBtn2;
+    attachLandingAuthModalListeners();
+
+    const firstClick = signOutBtn2.click();
+    const loadingHtml = renderLandingAuthModal();
+    assert(loadingHtml.includes('Signing out...') && loadingHtml.includes('aria-busy="true"'), 'Sign-out button shows busy state while sign-out is in flight');
+    const duplicateClick = signOutBtn2.click();
+    if (releasePendingSignOut) releasePendingSignOut();
+    await Promise.all([firstClick, duplicateClick]);
+    assert.strictEqual(signOutInvokeCount, 1, 'Duplicate clicks while signing out must be ignored');
+
+    // 10d. Real firebaseAuth.signOut() resets onboarding state to auth
+    let authApiSignOutCalls = 0;
+    firebaseAuth.signOut = origSignOut;
+    firebaseAuth.authApi.signOut = async () => {
+      authApiSignOutCalls += 1;
+    };
+    await signOutBtn2.click();
+
+    assert.strictEqual(authApiSignOutCalls, 1, 'Real firebaseAuth.signOut() invokes Firebase authApi.signOut');
+    assert.strictEqual(store.state.householdSetupStep, 'auth', 'Successful sign-out from choice must return to auth step');
+    assert.strictEqual(store.state.isAuthenticated, false, 'Successful sign-out must clear isAuthenticated');
+    assert.strictEqual(store.state.household.parentUser, undefined, 'Successful sign-out must clear household.parentUser');
+    const postSignOutHtml = renderLandingAuthModal();
+    assert(!postSignOutHtml.includes('id="choice-account-bar"'), 'After sign-out, auth screen replaces choice screen');
+  } finally {
+    firebaseAuth.signOut = origSignOut;
+    firebaseAuth.authApi.signOut = origAuthSignOut;
+    global.document = origDocument;
+    setLandingAuthUiState({ isChoiceSignOutLoading: false, choiceSignOutError: '' });
+  }
+  pass('Onboarding choice screen renders account chip and #choice-signout-btn with duplicate-click guard, sign-out to auth, and error recovery');
+}
 
 console.log(`\n=============================================`);
 console.log(`ALL ${passed} EMAIL AUTH & PWA ERROR HANDLING TESTS PASSED!`);

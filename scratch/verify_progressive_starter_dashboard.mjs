@@ -28,7 +28,7 @@ await test('fresh store defaults to onboardingStage: first_quest', () => {
   assert.equal(store.isOnboardingFirstQuest(), true);
 });
 
-await test('starter dashboard renders focused hero banner, 3 starter quests, docked Rex, and <= 14 total buttons', () => {
+await test('starter dashboard renders focused hero banner, 3 starter quests, docked Rex, and exactly 12 total buttons', () => {
   localStorage.clear();
   store.reloadState();
 
@@ -39,6 +39,7 @@ await test('starter dashboard renders focused hero banner, 3 starter quests, doc
 
   // Header hides secondary shortcuts & version badge during first_quest
   assert.ok(!headerHtml.includes('id="header-hero-hq-btn"'), 'Hero HQ button hidden during first_quest');
+  assert.ok(!headerHtml.includes('id="header-bedtime-btn"'), 'Bedtime button hidden during first_quest');
   assert.ok(!headerHtml.includes('id="header-sync-btn"'), 'Sync button hidden during first_quest');
   assert.ok(!headerHtml.includes('id="header-fridge-btn"'), 'Fridge button hidden during first_quest');
   assert.ok(!headerHtml.includes('id="header-version-btn"'), 'Version badge permanently removed from TopHeader');
@@ -49,18 +50,19 @@ await test('starter dashboard renders focused hero banner, 3 starter quests, doc
   assert.ok(navHtml.includes('Quests') && navHtml.includes('Sanctuary') && navHtml.includes('Shop'));
   assert.ok(!navHtml.includes('Arcade') && !navHtml.includes('>Map<'));
 
-  // Dashboard renders compact banner, plain-language guide, docked Rex, 3 starter quests, and Explore all activities
+  // Dashboard renders compact banner with static hero portrait, plain-language guide, docked Rex, 3 starter quests, and Explore all activities
   assert.ok(dashHtml.includes('data-purpose="compact-hero-greeting"'));
+  assert.ok(!dashHtml.includes('id="dash-hero-avatar-trigger"'), 'Starter hero avatar is non-interactive during first_quest');
+  assert.ok(dashHtml.includes('data-purpose="static-hero-portrait"'), 'Starter hero portrait uses static container');
   assert.ok(dashHtml.includes('Coins') && dashHtml.includes('Points'));
   assert.ok(dashHtml.includes('Today\'s Starter Quests'));
   assert.ok(dashHtml.includes('id="live-rex-floating-btn"'), 'Docked Rex button rendered in greeting card');
   assert.ok(dashHtml.includes('id="dash-explore-all-btn"'), 'Explore all activities button rendered');
   assert.ok(!dashHtml.includes('Hero HQ Playroom'), 'Full dashboard sections hidden during first_quest');
 
-  // Count distinct visible <button> controls (excluding stretched-action card-overlay primary buttons)
+  // Count all <button> elements across the first_quest shell (4 header + 1 hero banner + 3 starter cards + 1 explore + 3 nav = 12)
   const buttonTags = fullShellHtml.match(/<button\b[^>]*>/g) || [];
-  const visibleControlCount = buttonTags.filter((tag) => !tag.includes('stretched-action')).length;
-  assert.ok(visibleControlCount <= 14, `Expected <= 14 distinct visible buttons in first_quest shell, got ${visibleControlCount}`);
+  assert.equal(buttonTags.length, 12, `Expected exactly 12 buttons in first_quest shell, got ${buttonTags.length}`);
 
   // Phone-only Gold Points chip is rendered inside the starter hero banner
   assert.ok(dashHtml.includes('id="dash-mobile-points"'), 'Starter hero banner renders #dash-mobile-points chip');
@@ -103,7 +105,9 @@ await test('tapping "Explore all activities" persists onboardingStage: completed
   assert.ok(!fullDashHtml.includes('companion subagent'));
   assert.ok(fullDashHtml.includes('flex-wrap justify-between'), 'AI Spark Quests header allows wrapping on mobile');
   assert.ok(!fullDashHtml.includes('min-h-[36px]'), 'Photo proof buttons upgraded from 36px to 44px');
+  assert.ok(fullDashHtml.includes('id="dash-hero-avatar-trigger"'), 'Full dashboard restores interactive #dash-hero-avatar-trigger');
   assert.ok(fullHeaderHtml.includes('id="header-hero-hq-btn"'));
+  assert.ok(fullHeaderHtml.includes('id="header-bedtime-btn"'), 'Full header restores #header-bedtime-btn');
   assert.ok(!fullHeaderHtml.includes('id="header-sync-btn"'));
   assert.ok(!fullHeaderHtml.includes('id="header-fridge-btn"'));
   assert.ok(!fullHeaderHtml.includes('id="header-version-btn"'));
@@ -174,18 +178,21 @@ await test('initNewHousehold renders drink_water, clean_toys, and one toothbrush
   assert.ok(dashHtml.includes('+20 Coins'), 'Tidy Toys & Hero Base shows +20 Coins');
   assert.ok(dashHtml.includes('+15 Coins'), 'Morning Toothbrush Quest shows +15 Coins');
 
-  // Stretched-action primary buttons + relative z-10 inner action buttons
+  // Single stretched-action button per starter card (no duplicate .habit-card-primary-btn)
   const primaryBtns = document.querySelectorAll('.habit-card-primary-btn');
-  assert.equal(primaryBtns.length, 3, 'All 3 starter cards render .habit-card-primary-btn');
-  assert.ok(primaryBtns.every((b) => (b.className || '').includes('stretched-action')), 'Starter primary buttons use .stretched-action');
+  assert.equal(primaryBtns.length, 0, 'Starter cards do not render duplicate .habit-card-primary-btn');
   assert.ok(cards.every((c) => (c.className || '').includes('interactive-card')), 'Starter cards use .interactive-card');
 
   const checkBtns = document.querySelectorAll('.habit-check-btn');
   const arBtns = document.querySelectorAll('.habit-ar-launch-btn');
   assert.equal(checkBtns.length, 2, '2 non-battle starter cards render .habit-check-btn');
   assert.equal(arBtns.length, 1, '1 toothbrush starter card renders .habit-ar-launch-btn');
-  assert.ok(checkBtns.every((b) => (b.className || '').includes('relative') && (b.className || '').includes('z-10')), 'Inner check buttons have relative z-10');
-  assert.ok(arBtns.every((b) => (b.className || '').includes('relative') && (b.className || '').includes('z-10')), 'Inner battle button has relative z-10');
+  assert.ok(checkBtns.every((b) => (b.className || '').includes('stretched-action') && !(b.className || '').includes('relative')), 'Starter check buttons use .stretched-action without relative positioning');
+  assert.ok(arBtns.every((b) => (b.className || '').includes('stretched-action') && !(b.className || '').includes('relative')), 'Starter battle button uses .stretched-action without relative positioning');
+  const starterAriaLabels = [...checkBtns, ...arBtns].map((b) => b.getAttribute('aria-label'));
+  assert.equal(new Set(starterAriaLabels).size, 3, 'All 3 starter card buttons have unique aria-label values');
+  assert.ok(arBtns[0].getAttribute('aria-label')?.startsWith('Start ') && arBtns[0].getAttribute('aria-label')?.endsWith(' AR Battle'), 'Starter toothbrush button aria-label uses Start <title> AR Battle');
+  assert.ok(checkBtns.every((b) => b.getAttribute('aria-label')?.startsWith('Complete ')), 'Starter standard buttons use Complete <title>');
 
   // Mobile Gold Points chip reflects live hero Gold Points
   const mobilePointsEl = document.getElementById('dash-mobile-points');
@@ -208,8 +215,8 @@ await test('clicking a non-battle starter card body awards exact configured toke
   document.body.setMockHtml(renderDashboardView());
   attachDashboardListeners();
 
-  const cleanToysBtn = document.querySelector('.habit-card-primary-btn[data-habit-card-id="clean_toys"]');
-  assert.ok(cleanToysBtn, 'Found .habit-card-primary-btn for clean_toys');
+  const cleanToysBtn = document.querySelector('.habit-check-btn[data-habit-id="clean_toys"]');
+  assert.ok(cleanToysBtn, 'Found stretched .habit-check-btn for clean_toys');
   cleanToysBtn.click();
 
   assert.equal(store.getOnboardingStage(), 'completed', 'Completing via card body unlocks full dashboard');
@@ -245,8 +252,8 @@ await test('clicking the toothbrush starter card body launches Toothbrush AR Bat
   };
 
   try {
-    const brushCardBtn = document.querySelector('.habit-card-primary-btn[data-habit-card-id="brush_teeth_am"]');
-    assert.ok(brushCardBtn, 'Found .habit-card-primary-btn for brush_teeth_am');
+    const brushCardBtn = document.querySelector('.habit-ar-launch-btn[data-habit-ar-id="brush_teeth_am"]');
+    assert.ok(brushCardBtn, 'Found stretched .habit-ar-launch-btn for brush_teeth_am');
     brushCardBtn.click();
     assert.equal(navigatedView, 'ar_battle', 'Clicking toothbrush starter card body launches ar_battle');
   } finally {

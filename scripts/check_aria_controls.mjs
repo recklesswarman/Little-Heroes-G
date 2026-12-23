@@ -7,7 +7,11 @@
 //    not import `bindTabList` or `attachTabListKeyboard` from ariaControls.js,
 //  - imperative toggle icon glyph swaps (`play_arrow`/`pause`, `volume_off`/`volume_up`)
 //    in files that neither call `syncToggleButton`/`syncTimingControls` nor update
-//    `aria-pressed`/`aria-checked`.
+//    `aria-pressed`/`aria-checked`,
+//  - raw <button> filter/selector controls that omit `aria-pressed`/`aria-selected`/`aria-current`
+//    (bypassing `renderToggleGroup` / `renderToggleButton`),
+//  - raw <button> drawer/disclosure triggers that omit `aria-expanded`
+//    (bypassing `renderDisclosureButton` / `disclosureTriggerAttrs`).
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -24,6 +28,11 @@ const SKIPPED_FILES = new Set([
 const CUSTOM_TAB_ATTR_RE = /^data-[a-z0-9-]+-tab$/;
 const CUSTOM_TAB_SELECTOR_RE = /querySelectorAll\s*\(\s*(['"`])\[data-[a-z0-9-]+-tab(?:=[^\]]+)?\]\1\s*\)/g;
 const TOGGLE_ICON_SWAP_RE = /\.textContent\s*=\s*[^;\n]*(?:['"`](?:play_arrow|pause|volume_off|volume_up)['"`])/g;
+const RAW_FILTER_ATTR_RE = /^(?:data-(?:[a-z0-9-]+-)?filter|data-screentime-kid|data-villain-id)$/;
+const RAW_FILTER_CLASS_RE = /\b(?:[a-z0-9-]+-filter-btn|villain-switch-btn|screentime-kid-pill)\b/;
+const RAW_DRAWER_ATTR_RE = /^(?:data-(?:[a-z0-9-]+-)?drawer|data-inspect-artifact-id)$/;
+const RAW_DRAWER_CLASS_RE = /\b[a-z0-9-]+-(?:drawer|dock)-(?:btn|toggle)\b/;
+const RAW_DRAWER_ID_RE = /^(?:mobile-)?action-(?:feed|bath|wardrobe|roster|expedition|workout)(?:-dock)?-btn$/;
 
 /**
  * Strips JS single-line (//) and block (/* ... *\/) comments in O(N) linear time
@@ -250,26 +259,70 @@ export function scanAriaControlsSource(source, relPath) {
   const stripped = stripJsCommentsPreservingLines(source);
   const violations = [];
 
-  // Rule 1: Flag raw <button> markup carrying a custom `data-*-tab` attribute
-  // without `role="tab"` or `aria-current` (should use renderTabList).
+  // Rule 1, 4, 5: Inspect raw <button> open tags for unmigrated tabs, filter/selector
+  // toggles, and drawer/panel disclosure triggers.
   for (const tag of extractOpenTags(stripped, 'button')) {
     const { map, bareFlags } = parseTagAttributes(tag.attrsText);
-    const customTabAttr = [...map.keys(), ...bareFlags].find((attr) =>
-      CUSTOM_TAB_ATTR_RE.test(attr)
-    );
-    if (!customTabAttr) continue;
+    const attrNames = [...map.keys(), ...bareFlags];
+    const className = map.get('class') || '';
+    const id = (map.get('id') || '').trim();
+    const snippet = source.slice(tag.start, tag.end).replace(/\s+/g, ' ').trim().slice(0, 120);
 
-    const role = (map.get('role') || '').trim().toLowerCase();
-    const hasAriaCurrent =
-      map.has('aria-current') || /aria-current\s*=/.test(tag.attrsText);
-    if (role === 'tab' || hasAriaCurrent) continue;
+    // Rule 1: Raw <button> carrying a custom `data-*-tab` attribute
+    // without `role="tab"` or `aria-current` (should use renderTabList).
+    const customTabAttr = attrNames.find((attr) => CUSTOM_TAB_ATTR_RE.test(attr));
+    if (customTabAttr) {
+      const role = (map.get('role') || '').trim().toLowerCase();
+      const hasAriaCurrent =
+        map.has('aria-current') || /aria-current\s*=/.test(tag.attrsText);
+      if (role !== 'tab' && !hasAriaCurrent) {
+        violations.push({
+          file: normalizedPath,
+          line: lineNumberAt(source, tag.start),
+          rule: 'raw-custom-tab-button',
+          snippet
+        });
+      }
+    }
 
-    violations.push({
-      file: normalizedPath,
-      line: lineNumberAt(source, tag.start),
-      rule: 'raw-custom-tab-button',
-      snippet: source.slice(tag.start, tag.end).replace(/\s+/g, ' ').trim().slice(0, 120)
-    });
+    // Rule 4: Raw <button> filter or selector control omitting pressed/selected/current state.
+    const isFilterButton =
+      attrNames.some((attr) => RAW_FILTER_ATTR_RE.test(attr)) ||
+      RAW_FILTER_CLASS_RE.test(className);
+    if (isFilterButton) {
+      const hasSelectionState =
+        map.has('aria-pressed') ||
+        map.has('aria-selected') ||
+        map.has('aria-current') ||
+        /aria-(?:pressed|selected|current)\s*=/.test(tag.attrsText);
+      if (!hasSelectionState) {
+        violations.push({
+          file: normalizedPath,
+          line: lineNumberAt(source, tag.start),
+          rule: 'raw-filter-toggle-button',
+          snippet
+        });
+      }
+    }
+
+    // Rule 5: Raw <button> drawer or disclosure trigger omitting `aria-expanded`.
+    const isDrawerButton =
+      attrNames.some((attr) => RAW_DRAWER_ATTR_RE.test(attr)) ||
+      RAW_DRAWER_CLASS_RE.test(className) ||
+      RAW_DRAWER_ID_RE.test(id);
+    if (isDrawerButton) {
+      const hasExpandedState =
+        map.has('aria-expanded') ||
+        /aria-expanded\s*=|\bdisclosureTriggerAttrs\s*\(/.test(tag.attrsText);
+      if (!hasExpandedState) {
+        violations.push({
+          file: normalizedPath,
+          line: lineNumberAt(source, tag.start),
+          rule: 'raw-drawer-disclosure-button',
+          snippet
+        });
+      }
+    }
   }
 
   // Rule 2: Flag click-only `querySelectorAll('[data-*-tab]')` listeners in files
@@ -328,7 +381,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === __filename) {
     for (const v of violations) {
       console.error(`  - ${v.file}:${v.line} [${v.rule}]: ${v.snippet}`);
     }
-    console.error('\nUse renderTabList(), renderTabPanel(), bindTabList(), renderToggleButton(), renderToggleGroup(), and syncToggleButton() from src/utils/ariaControls.js.');
+    console.error('\nUse renderTabList(), renderTabPanel(), bindTabList(), renderToggleButton(), renderToggleGroup(), syncToggleButton(), disclosureTriggerAttrs(), and renderDisclosureButton() from src/utils/ariaControls.js.');
     process.exit(1);
   }
   console.log(`✅ Zero ARIA controls lint violations found in ${path.relative(process.cwd(), targetDir)}.`);
