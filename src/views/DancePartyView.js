@@ -16,13 +16,18 @@ import { renderDance3DViewer, initDance3DViewer, getActiveDance3DInstance } from
 import { registerActiveCanvas } from '../utils/activeViewCanvasRegistry.js';
 import { store } from '../state/store.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
-import { COINS, getCompanionCopy } from '../utils/userCopy.js';
+import { COINS, GOLD_POINTS, PET_SPARKS, getCompanionCopy } from '../utils/userCopy.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
 import { renderPortraitFrame } from '../utils/portraitFrame.js';
 import { PETS_DATABASE } from '../data/petsData.js';
 import { customPetsForHero } from '../state/customPets.js';
 import { sanitizeAvatarUrl, sanitizeHexColor } from '../state/petProfileResolver.js';
-import { MOVEMENT_ROUTINES, getMovementRoutine } from '../data/movementRoutinesData.js';
+import {
+  MOVEMENT_ROUTINES,
+  MOVEMENT_ROUTINE_FEVER_BONUS_SPARKS,
+  getMovementRoutine,
+  calculateMovementRoutineRewards
+} from '../data/movementRoutinesData.js';
 import { movementSynth } from '../audio/movementAudioSynthesizer.js';
 import { Sound } from '../audio/sfx.js';
 import { safeConfetti as confetti } from '../utils/safeConfetti.js';
@@ -130,6 +135,8 @@ let feverTimeout = null;
 let isFreezeActive = false;
 let isRoutinePaused = false;
 let routineCompleted = false;
+let lastRoutineRewards = null;
+let isTrophyParentNoteOpen = false;
 let isMusicMuted = false;
 
 // 2. Treat Popper State (Berry Popper)
@@ -202,7 +209,7 @@ export function renderDancePartyView() {
 
   // ROUTE SUB-MODES
   if (arcadeMode === 'movement_session' && activeRoutine) {
-    return renderMovementSession(hero, activePet, petAvatarUrl, petName);
+    return renderMovementSession(hero, activePet);
   }
   if (arcadeMode === 'treat_catch') {
     return renderTreatCatchGame(hero, activePet, petAvatarUrl, petName);
@@ -502,18 +509,23 @@ export function renderDancePartyView() {
 
       <!-- 4 PEDIATRIC GUIDED MOVEMENT ROUTINES -->
       <section class="flex flex-col gap-4">
-        <div class="flex justify-between items-center px-1">
+        ${(() => {
+          const sampleRewards = calculateMovementRoutineRewards(MOVEMENT_ROUTINES[0], 1);
+          return `
+        <div class="flex flex-wrap justify-between items-center gap-2 px-1">
           <div class="flex items-center gap-2">
             ${renderIcon('directions_run', { className: 'text-secondary text-2xl', filled: true })}
             <h2 class="font-headline text-xl font-black text-inverse-surface">Guided Movement Quests</h2>
           </div>
-          <span class="text-xs font-bold text-secondary">+20 Training XP ⚡ per Routine</span>
-        </div>
+          <span class="text-xs font-bold text-secondary">+${sampleRewards.sparks} ${PET_SPARKS} (+${MOVEMENT_ROUTINE_FEVER_BONUS_SPARKS} Fever Bonus) • ${sampleRewards.pendingPoints} ${GOLD_POINTS} Pending</span>
+        </div>`;
+        })()}
 
         <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
           ${MOVEMENT_ROUTINES.map((routine) => {
             const isTipOpen = openParentTipId === routine.id;
             const kidCopy = routine.kidDesc || routine.pediatricDesc;
+            const previewRewards = calculateMovementRoutineRewards(routine, 1);
             return `
             <div class="relative tactile-card bg-surface-container rounded-3xl p-5 border-3 ${routine.accentBg} flex flex-col justify-between gap-4 shadow-md hover:scale-[1.01] transition-transform">
               <div class="flex items-start gap-4">
@@ -566,15 +578,18 @@ export function renderDancePartyView() {
               </div>
 
               <!-- Footer Rewards & Launch Button -->
-              <div class="flex items-center justify-between pt-3 border-t border-surface-container-highest">
-                <div class="flex items-center gap-2 text-xs font-black text-secondary">
-                  <span>+40 🪙</span>
-                  <span>•</span>
-                  <span>+60 XP ⭐</span>
-                  <span>•</span>
-                  <span class="text-amber-400 font-bold">+10 ⚡ Sparks</span>
+              <div class="flex items-center justify-between gap-2 pt-3 border-t border-surface-container-highest">
+                <div class="flex flex-col gap-0.5 min-w-0">
+                  <div class="flex items-center gap-1.5 text-xs font-black text-secondary flex-wrap">
+                    <span>+${previewRewards.coins} ${COINS}</span>
+                    <span>•</span>
+                    <span>+${previewRewards.xp} XP</span>
+                    <span>•</span>
+                    <span class="text-amber-400 font-bold">+${previewRewards.sparks} ${PET_SPARKS}</span>
+                  </div>
+                  <span class="text-[11px] font-semibold text-on-surface-variant">+${MOVEMENT_ROUTINE_FEVER_BONUS_SPARKS} Fever Bonus • ${previewRewards.pendingPoints} ${GOLD_POINTS} pending</span>
                 </div>
-                <button type="button" data-launch-routine-id="${routine.id}" class="launch-routine-btn ${routine.buttonClass} font-headline text-xs font-black px-6 py-2.5 min-h-[44px] rounded-xl chunky-btn shadow-chunky-sm active:scale-95 hover:brightness-110">
+                <button type="button" data-launch-routine-id="${routine.id}" class="launch-routine-btn ${routine.buttonClass} font-headline text-xs font-black px-5 py-2.5 min-h-[44px] rounded-xl chunky-btn shadow-chunky-sm active:scale-95 hover:brightness-110 shrink-0">
                   LET'S MOVE!
                 </button>
               </div>
@@ -662,55 +677,122 @@ export function renderDancePartyView() {
 // -------------------------------------------------------------
 // SUB-VIEW: GUIDED MOVEMENT ROUTINE SESSION ARENA
 // -------------------------------------------------------------
-function renderMovementSession(hero, activePet, petAvatarUrl, petName) {
+function renderMovementSession(hero, activePet) {
   const routine = activeRoutine || MOVEMENT_ROUTINES[0];
   const poses = routine.poses || [];
   const currentPose = poses[currentPoseIdx] || poses[0];
 
   // If completed, show celebration screen
   if (routineCompleted) {
+    const effectiveBursts = Math.max(1, feverBurstsCount);
+    const payout = lastRoutineRewards || calculateMovementRoutineRewards(routine, effectiveBursts);
+    const companionShortNameHtml = getCompanionCopy(activePet).shortNameHtml;
+    const celebrationCopy = routine.celebrationLine || routine.kidDesc || 'You danced, stretched, and powered up your hero day!';
+
     return `
-      <div class="max-w-2xl mx-auto px-4 pt-6 pb-28 flex flex-col items-center text-center gap-6 animate-fade-in select-none">
-        <div class="w-24 h-24 rounded-3xl bg-amber-500/20 border-4 border-amber-500 flex items-center justify-center text-5xl shadow-[0_0_40px_rgba(245,158,11,0.4)] animate-bounce">
-          🏆
-        </div>
+      <div class="max-w-2xl mx-auto px-4 pt-6 pb-safe-28 flex flex-col items-center text-center gap-6 animate-fade-in select-none">
+        <!-- 1. Top Hero Trophy Emblem & Celebration Header -->
+        <section class="flex flex-col items-center gap-3 w-full">
+          <div class="w-24 h-24 rounded-full bg-secondary-container/20 border-2 border-secondary/50 flex items-center justify-center shadow-[0_0_32px_rgba(255,185,95,0.28)]">
+            ${renderIcon('emoji_events', { className: 'text-secondary text-5xl', filled: true })}
+          </div>
 
-        <div class="flex flex-col gap-2">
-          <span class="text-xs font-black uppercase text-amber-400 tracking-wider">Gross Motor Milestone Achieved!</span>
-          <h1 class="font-headline text-3xl font-black text-inverse-surface">${routine.title} Mastered!</h1>
-          <p class="text-sm text-on-surface-variant max-w-md">${routine.pediatricMarker} practiced! Your body and brain are strong, balanced, and energized!</p>
-        </div>
+          <div class="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-secondary-container/20 border border-secondary/40 text-secondary font-headline text-xs font-bold tracking-wide">
+            ${renderIcon('auto_awesome', { className: 'text-base', filled: true })}
+            <span>Movement Quest Complete!</span>
+          </div>
 
-        <!-- Reward Breakdown Card -->
-        <div class="w-full bg-surface-container rounded-3xl p-6 border-3 border-primary/40 flex flex-col gap-4 shadow-lg">
-          <h3 class="font-headline text-sm font-black text-primary uppercase">Movement Quest Rewards</h3>
-          <div class="grid grid-cols-3 gap-3">
-            <div class="bg-surface-container-high p-3 rounded-2xl border border-surface-container-highest flex flex-col items-center">
-              <span class="text-2xl">🪙</span>
-              <span class="font-headline text-base font-black text-secondary mt-1">+40 ${COINS}</span>
-              <span class="text-[10px] text-on-surface-variant">Coins Earned</span>
+          <h1 class="font-headline text-3xl sm:text-4xl font-black text-inverse-surface leading-tight max-w-xl">
+            ${escapeHtml(routine.title)} Mastered!
+          </h1>
+          <p class="text-sm sm:text-base font-semibold text-on-surface-variant max-w-lg leading-relaxed">
+            ${escapeHtml(celebrationCopy)}
+          </p>
+
+          <!-- 2. Collapsible Parent Note Pill -->
+          <div class="flex flex-col items-center w-full mt-1">
+            <button
+              type="button"
+              id="trophy-parent-note-toggle"
+              aria-expanded="${isTrophyParentNoteOpen ? 'true' : 'false'}"
+              aria-controls="trophy-parent-note-content"
+              class="inline-flex items-center justify-center gap-1.5 px-4 py-2 min-h-[44px] rounded-full bg-surface-container-high hover:bg-surface-bright border border-surface-container-highest text-on-surface-variant hover:text-inverse-surface text-xs font-semibold transition-colors cursor-pointer"
+            >
+              ${renderIcon('info', { className: 'text-base' })}
+              <span>Parent note</span>
+              ${renderIcon('expand_more', { className: `text-base transition-transform duration-200 ${isTrophyParentNoteOpen ? 'rotate-180' : ''}` })}
+            </button>
+            ${isTrophyParentNoteOpen ? `
+              <div id="trophy-parent-note-content" role="region" aria-label="Parent note for ${escapeHtml(routine.title)}" class="mt-2.5 w-full max-w-md rounded-2xl bg-surface-container border border-primary/40 px-4 py-3 text-left flex flex-col gap-1 shadow-md animate-fade-in">
+                <span class="text-[11px] font-black uppercase tracking-wider text-primary flex items-center gap-1.5">
+                  ${renderIcon('info', { className: 'text-sm' })}
+                  Parent Note · ${escapeHtml(routine.pediatricMarker)}
+                </span>
+                <p class="text-xs text-on-surface-variant leading-relaxed">${escapeHtml(routine.pediatricDesc)}</p>
+              </div>
+            ` : ''}
+          </div>
+        </section>
+
+        <!-- 3. Main Elevated Rewards Card -->
+        <section class="w-full rounded-3xl bg-surface-container border-2 border-primary/30 p-5 sm:p-6 flex flex-col gap-5 shadow-lg">
+          <h2 class="font-headline text-xs sm:text-sm font-black text-primary uppercase tracking-wider">
+            Movement Quest Rewards
+          </h2>
+
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
+            <!-- Tile 1: Coins -->
+            <div class="rounded-2xl bg-surface-container-high border border-surface-container-highest p-4 flex flex-col items-center justify-center gap-1.5">
+              <div class="w-12 h-12 rounded-full bg-secondary-container/20 flex items-center justify-center mb-1">
+                ${renderIcon('monetization_on', { className: 'text-secondary text-3xl', filled: true })}
+              </div>
+              <p class="font-headline text-lg font-black text-inverse-surface tabular-nums">+${payout.coins} ${COINS}</p>
+              <p class="text-xs font-semibold text-on-surface-variant">Coins Earned</p>
             </div>
-            <div class="bg-surface-container-high p-3 rounded-2xl border border-surface-container-highest flex flex-col items-center">
-              <span class="text-2xl">⭐</span>
-              <span class="font-headline text-base font-black text-primary mt-1">+60 XP</span>
-              <span class="text-[10px] text-on-surface-variant">Adventure XP</span>
+
+            <!-- Tile 2: Adventure XP -->
+            <div class="rounded-2xl bg-surface-container-high border border-surface-container-highest p-4 flex flex-col items-center justify-center gap-1.5">
+              <div class="w-12 h-12 rounded-full bg-primary-container/20 flex items-center justify-center mb-1">
+                ${renderIcon('star', { className: 'text-primary text-3xl', filled: true })}
+              </div>
+              <p class="font-headline text-lg font-black text-inverse-surface tabular-nums">+${payout.xp} XP</p>
+              <p class="text-xs font-semibold text-on-surface-variant">Adventure XP</p>
             </div>
-            <div class="bg-surface-container-high p-3 rounded-2xl border border-amber-500/50 flex flex-col items-center bg-amber-500/10">
-              <span class="text-2xl animate-pulse">⚡</span>
-              <span class="font-headline text-base font-black text-amber-400 mt-1">+20 XP</span>
-              <span class="text-[10px] text-amber-300">Training XP</span>
+
+            <!-- Tile 3: Pet Sparks -->
+            <div class="rounded-2xl bg-surface-container-high border ${payout.feverBonusSparks > 0 ? 'border-secondary/50' : 'border-surface-container-highest'} p-4 flex flex-col items-center justify-center gap-1.5">
+              <div class="w-12 h-12 rounded-full bg-secondary-container/25 flex items-center justify-center mb-1">
+                ${renderIcon('bolt', { className: 'text-secondary text-3xl', filled: true })}
+              </div>
+              <p class="font-headline text-lg font-black text-inverse-surface tabular-nums">+${payout.sparks} ${PET_SPARKS}</p>
+              ${payout.feverBonusSparks > 0 ? `
+                <span class="inline-flex items-center px-2.5 py-0.5 rounded-full bg-secondary-container/25 text-secondary text-xs font-bold">
+                  +${payout.feverBonusSparks} Fever Bonus!
+                </span>
+              ` : ''}
+              <p class="text-xs font-semibold text-on-surface-variant">Includes +${payout.petCareXp} Pet Care XP</p>
             </div>
           </div>
 
-          <div class="text-xs text-on-surface-variant flex items-center justify-center gap-2 pt-2 border-t border-surface-container-highest">
-            <span>🐾 ${petName}: +25 Joy & +20 Energy</span>
-            <span>•</span>
-            <span>Fever Bursts: ${feverBurstsCount} 💥</span>
-          </div>
-        </div>
+          <!-- 4. Pending Gold Points Pill & Compact Footer Row -->
+          <div class="flex flex-col items-center gap-4 pt-1">
+            ${payout.pendingPoints > 0 ? `
+              <div class="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-surface-container-low/80 border border-surface-container-highest text-on-surface-variant text-xs font-semibold">
+                ${renderIcon('verified', { className: 'text-secondary text-base shrink-0', filled: true })}
+                <span>${payout.pendingPoints} ${GOLD_POINTS} pending Parent Portal approval</span>
+              </div>
+            ` : ''}
 
-        <button id="movement-exit-to-hub-btn" class="w-full bg-primary text-on-primary font-headline text-base font-black py-4 rounded-2xl chunky-btn border-primary-container shadow-chunky active:scale-95">
-          BACK TO MOVEMENT HUB 🌟
+            <div class="w-full flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-surface-container-highest text-xs sm:text-sm font-bold">
+              <span class="text-primary">${companionShortNameHtml}: +${payout.petJoyBoost} Joy &amp; +${payout.petEnergyBoost} Energy</span>
+              <span class="text-secondary tabular-nums">Fever Bursts: ${effectiveBursts}</span>
+            </div>
+          </div>
+        </section>
+
+        <!-- 5. Full-Width Primary CTA Button -->
+        <button type="button" id="movement-exit-to-hub-btn" class="w-full min-h-[48px] bg-primary hover:brightness-110 text-on-primary font-headline text-base font-black py-4 px-6 rounded-2xl chunky-btn border-primary-container shadow-chunky active:scale-95 transition-all cursor-pointer">
+          BACK TO MOVEMENT HUB
         </button>
       </div>
     `;
@@ -790,7 +872,7 @@ function renderMovementSession(hero, activePet, petAvatarUrl, petName) {
               Pose ${currentPoseIdx + 1} of ${poses.length}
             </span>
             <span class="text-[10px] font-bold text-on-surface-variant bg-surface-container/80 px-2 py-0.5 rounded-md">
-              ${currentPose.targetPillar}
+              ${escapeHtml(currentPose.kidPillarLabel || 'Hero Move')}
             </span>
           </div>
 
@@ -1340,12 +1422,23 @@ export function attachDancePartyEvents() {
     });
   });
 
+  const trophyParentNoteToggle = document.getElementById('trophy-parent-note-toggle');
+  if (trophyParentNoteToggle) {
+    trophyParentNoteToggle.addEventListener('click', (e) => {
+      e.stopPropagation();
+      isTrophyParentNoteOpen = !isTrophyParentNoteOpen;
+      store.notify();
+    });
+  }
+
   // Navigation Back to Movement Hub
   const exitToHubBtn = document.getElementById('game-exit-to-hub-btn');
   if (exitToHubBtn) {
     exitToHubBtn.addEventListener('click', () => {
       cleanupMovementSession();
       cleanupTimers();
+      lastRoutineRewards = null;
+      isTrophyParentNoteOpen = false;
       arcadeMode = 'hub';
       store.notify();
     });
@@ -1355,6 +1448,9 @@ export function attachDancePartyEvents() {
   if (movementExitBtn) {
     movementExitBtn.addEventListener('click', () => {
       cleanupMovementSession();
+      lastRoutineRewards = null;
+      isTrophyParentNoteOpen = false;
+      routineCompleted = false;
       arcadeMode = 'hub';
       store.notify();
     });
@@ -1817,6 +1913,8 @@ function startMovementRoutine(routineId) {
   isFreezeActive = false;
   isRoutinePaused = false;
   routineCompleted = false;
+  lastRoutineRewards = null;
+  isTrophyParentNoteOpen = false;
   arcadeMode = 'movement_session';
 
   const firstPose = activeRoutine.poses[0];
@@ -2040,6 +2138,9 @@ function finishMovementRoutine() {
     lockedHeroId
   );
 
+  lastRoutineRewards = routineRewards || null;
+  isTrophyParentNoteOpen = false;
+
   if (routineRewards) {
     voicePrompts.speak(`Incredible job, Little Hero! You mastered ${activeRoutine.title}!`);
   }
@@ -2111,6 +2212,8 @@ export function abandonDancePartyIfRunning() {
   grooveCombo = 0;
   feverBurstsCount = 0;
   routineCompleted = false;
+  lastRoutineRewards = null;
+  isTrophyParentNoteOpen = false;
   treatGameActive = false;
   treatScore = 0;
   treatItems = [];
