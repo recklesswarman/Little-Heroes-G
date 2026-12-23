@@ -6463,8 +6463,6 @@ export function attachParentPortalListeners() {
 
 }
 
-export { attachTwoTapConfirm };
-
 // Comma-separated topics -> unique, lower-case list (at most 30).
 export function parseRestrictedTopics(raw) {
   return Array.from(new Set(String(raw || '')
@@ -6483,7 +6481,7 @@ export function resetSession() {
 }
 
 // Kept importable from here for older tests.
-export { describeLastSeen };
+export { describeLastSeen, attachTwoTapConfirm };
 
 export const subscribedSlices = Object.freeze([
   'parent_portal',

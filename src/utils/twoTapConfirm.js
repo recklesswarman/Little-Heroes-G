@@ -2,6 +2,42 @@ import { store } from '../state/store.js';
 import { createAdjustableTimer } from './adjustableTimer.js';
 import { buildLabelInName, syncLabelInName } from './ariaControls.js';
 import { announceStatus } from './liveAnnouncer.js';
+import { COINS } from './userCopy.js';
+
+/** Armed styling for currency-spending buttons in the kid shops. */
+export const SHOP_ARMED_CLASS =
+  'bg-error-container! text-on-error-container! border-error/40! shadow-[0_4px_16px_rgba(239,68,68,0.35)]';
+
+/** Armed styling for icon-only delete buttons that expand into a "Confirm" pill. */
+export const ARMED_DELETE_PILL_CLASS = 'min-h-[44px] px-3 py-1.5 rounded-full bg-error-container text-on-error-container border border-error/40 font-headline text-xs font-black hover:brightness-110 whitespace-nowrap';
+
+/**
+ * Formats an inline two-tap confirmation label showing exact purchase cost,
+ * e.g. "Confirm 50 Coins + 2 Sparks" or "Confirm 25 Points".
+ */
+export function formatPurchaseConfirmLabel({ coins = 0, sparks = 0, points = 0 } = {}) {
+  const safeCoins = Math.max(0, Number(coins) || 0);
+  const safeSparks = Math.max(0, Number(sparks) || 0);
+  const safePoints = Math.max(0, Number(points) || 0);
+
+  const parts = [];
+  if (safeCoins > 0) {
+    parts.push(`${safeCoins} ${safeCoins === 1 ? 'Coin' : COINS}`);
+  }
+  if (safeSparks > 0) {
+    parts.push(`${safeSparks} ${safeSparks === 1 ? 'Spark' : 'Sparks'}`);
+  }
+  if (safePoints > 0) {
+    parts.push(`${safePoints} ${safePoints === 1 ? 'Point' : 'Points'}`);
+  }
+
+  if (parts.length === 0) return 'Confirm Free';
+  return `Confirm ${parts.join(' + ')}`;
+}
+
+function resolveDynamic(value) {
+  return typeof value === 'function' ? value() : value;
+}
 
 const BASIC_ENTITY_MAP = {
   '&amp;': '&',
@@ -58,13 +94,20 @@ export function attachTwoTapConfirm(
     armedTitle = null,
     armedClass = null,
     armedAriaLabel = null,
+    armedAnnouncement = null,
+    cancelAnnouncement = 'Confirmation canceled.',
+    stopPropagation = false,
     timerMode = null
   } = {}
 ) {
   if (!btn) return;
   // Icon-only buttons pass armedHtml (their whole content is swapped); others
-  // swap the text of their label span.
-  const labelEl = armedHtml ? null : (btn.querySelector?.('span:not(.material-symbols-outlined)') || btn);
+  // swap the text of their [data-confirm-label] or first non-icon label span.
+  // armedLabel, armedHtml, armedTitle, armedAriaLabel and armedAnnouncement
+  // may be strings or functions evaluated at arm time.
+  const labelEl = armedHtml
+    ? null
+    : (btn.querySelector?.('[data-confirm-label]') || btn.querySelector?.('span:not(.material-symbols-outlined)') || btn);
   const originalLabel = labelEl ? labelEl.textContent : null;
   const originalHtml = armedHtml ? btn.innerHTML : null;
   const originalTitle = typeof btn.getAttribute === 'function' ? btn.getAttribute('title') : null;
@@ -75,7 +118,7 @@ export function attachTwoTapConfirm(
     ? btn.getAttribute('aria-label')
     : null;
   const armedClasses = armedClass ? String(armedClass).split(/\s+/).filter(Boolean) : [];
-  const visibleArmedHtmlText = armedHtml ? extractVisibleTextFromHtml(armedHtml) : '';
+  let armed = {};
 
   let timer = null;
   let cancelBtn = null;
@@ -93,45 +136,46 @@ export function attachTwoTapConfirm(
 
   const applyArmedAriaLabel = () => {
     if (typeof btn.setAttribute !== 'function') return;
+    const visibleArmedHtmlText = extractVisibleTextFromHtml(armed.html);
     if (visibleArmedHtmlText) {
-      const context = armedAriaLabel || originalAriaLabel || armedTitle || '';
+      const context = armed.ariaLabel || originalAriaLabel || armed.title || '';
       btn.setAttribute('aria-label', buildLabelInName(visibleArmedHtmlText, context));
       return;
     }
-    const explicit = typeof armedAriaLabel === 'string' ? armedAriaLabel.trim() : '';
+    const explicit = typeof armed.ariaLabel === 'string' ? armed.ariaLabel.trim() : '';
     if (explicit) {
       btn.setAttribute('aria-label', explicit);
       return;
     }
-    const fallbackLabel = buildLabelInName(armedTitle || armedLabel, originalAriaLabel || '');
+    const fallbackLabel = buildLabelInName(armed.title || armed.label, originalAriaLabel || '');
     if (fallbackLabel) {
       btn.setAttribute('aria-label', fallbackLabel);
     }
   };
 
-  const setArmedView = (armed) => {
+  const setArmedView = (isArmed) => {
     if (labelEl) {
-      if (armed) {
-        const context = armedAriaLabel || originalAriaLabel || originalLabel || '';
-        syncLabelInName(btn, armedLabel, context, { labelEl });
+      if (isArmed) {
+        const context = armed.ariaLabel || originalAriaLabel || originalLabel || '';
+        syncLabelInName(btn, armed.label, context, { labelEl });
       } else {
         labelEl.textContent = originalLabel;
         restoreAriaLabel();
       }
     } else {
-      btn.innerHTML = armed ? armedHtml : originalHtml;
-      if (armed) {
+      btn.innerHTML = isArmed ? armed.html : originalHtml;
+      if (isArmed) {
         applyArmedAriaLabel();
       } else {
         restoreAriaLabel();
       }
     }
-    if (armedTitle && typeof btn.setAttribute === 'function') {
-      btn.setAttribute('title', armed ? armedTitle : (originalTitle || ''));
+    if (armed.title && typeof btn.setAttribute === 'function') {
+      btn.setAttribute('title', isArmed ? armed.title : (originalTitle || ''));
     }
     if (armedClasses.length && btn.classList) {
       armedClasses.forEach((cls) => {
-        if (armed) btn.classList.add(cls);
+        if (isArmed) btn.classList.add(cls);
         else btn.classList.remove(cls);
       });
     }
@@ -181,7 +225,7 @@ export function attachTwoTapConfirm(
     }
 
     if (reason === 'canceled') {
-      announceStatus('Confirmation canceled.', { politeness: 'polite' });
+      announceStatus(cancelAnnouncement, { politeness: 'polite' });
       if (typeof btn.focus === 'function') btn.focus();
     } else if (reason === 'expired') {
       announceStatus('Confirmation timed out. Action canceled.', { politeness: 'polite' });
@@ -192,9 +236,15 @@ export function attachTwoTapConfirm(
   const mountCancelControl = () => {
     removeCancelControl();
     escapeHandler = (e) => {
+      // A re-render can drop an armed button: release the document listener and timer.
+      if (btn.isConnected === false) {
+        disarm();
+        return;
+      }
       if (e && e.key === 'Escape' && btn.dataset?.confirmArmed === '1') {
         if (typeof e.preventDefault === 'function') e.preventDefault();
         if (typeof e.stopPropagation === 'function') e.stopPropagation();
+        if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation();
         disarm({ reason: 'canceled' });
       }
     };
@@ -211,7 +261,7 @@ export function attachTwoTapConfirm(
       cancelBtn.type = 'button';
       cancelBtn.setAttribute('data-confirm-cancel', '1');
       cancelBtn.setAttribute('aria-label', 'Cancel confirmation');
-      cancelBtn.className = 'inline-flex items-center justify-center min-h-[44px] min-w-[44px] px-3 py-1.5 rounded-xl bg-surface-container-highest hover:bg-surface-bright text-on-surface border border-outline-variant font-headline text-xs font-black focus-visible:ring-2 focus-visible:ring-tertiary cursor-pointer';
+      cancelBtn.className = 'inline-flex items-center justify-center min-h-[44px] min-w-[44px] px-3 py-1.5 rounded-xl bg-surface-container-highest hover:bg-surface-bright text-on-surface border border-outline-variant font-headline text-xs font-black focus-visible:ring-2 focus-visible:ring-tertiary cursor-pointer shrink-0 relative z-10';
       cancelBtn.textContent = 'Cancel';
       cancelBtn.addEventListener('click', (e) => {
         if (typeof e.preventDefault === 'function') e.preventDefault();
@@ -228,18 +278,29 @@ export function attachTwoTapConfirm(
     }
   };
 
-  btn.addEventListener('click', () => {
+  btn.addEventListener('click', (e) => {
+    if (stopPropagation) e?.stopPropagation?.();
+    if (btn.disabled) return;
     if (btn.dataset?.confirmArmed === '1') {
       disarm({ reason: 'confirmed' });
-      action();
+      action(e);
       return;
     }
     if (btn.dataset) {
       btn.dataset.confirmArmed = '1';
     }
+    armed = {
+      label: resolveDynamic(armedLabel),
+      html: resolveDynamic(armedHtml),
+      title: resolveDynamic(armedTitle),
+      ariaLabel: resolveDynamic(armedAriaLabel)
+    };
     setArmedView(true);
     mountCancelControl();
-    announceStatus('Action armed. Activate again to confirm, or press Cancel or Escape.', { politeness: 'polite' });
+    announceStatus(
+      resolveDynamic(armedAnnouncement) || 'Action armed. Activate again to confirm, or press Cancel or Escape.',
+      { politeness: 'polite' }
+    );
 
     const resolvedTimerMode = timerMode || store.getTimerMode?.() || store.getParentSetting?.('timerMode') || 'standard';
     timer = createAdjustableTimer({
