@@ -36,8 +36,7 @@ from tools import ALL_REX_TOOLS, request_state
 from persistence import (
     firestore_store,
     get_persistence_executor,
-    load_conversation_id_async,
-    load_rex_memory_async,
+    load_rex_state_async,
     run_in_persistence_executor,
     validate_hero_id,
     validate_household_id,
@@ -516,10 +515,9 @@ async def _load_pre_turn_state(
     log_prefix: str = "[Rex]",
     uid: Optional[str] = None,
 ) -> tuple[Optional[str], dict[str, Any]]:
-    """Load persisted conversation_id, Rex memory, and ensure hero dirs concurrently."""
-    conv_result, mem_result, dirs_result = await asyncio.gather(
-        load_conversation_id_async(hero_id, household_id, AGY_SAVE_DIR_BASE, uid=uid),
-        load_rex_memory_async(hero_id, household_id, uid=uid),
+    """Load persisted conversation_id and Rex memory in one read, concurrently with dir setup."""
+    state_result, dirs_result = await asyncio.gather(
+        load_rex_state_async(hero_id, household_id, AGY_SAVE_DIR_BASE, uid=uid),
         run_in_persistence_executor(
             _ensure_agent_dirs, hero_id, household_id=household_id, uid=uid
         ),
@@ -542,40 +540,23 @@ async def _load_pre_turn_state(
         )
         raise dirs_result
 
-    if isinstance(conv_result, BaseException):
+    if isinstance(state_result, BaseException):
         if isinstance(
-            conv_result, (KeyboardInterrupt, SystemExit, asyncio.CancelledError)
+            state_result, (KeyboardInterrupt, SystemExit, asyncio.CancelledError)
         ):
-            raise conv_result
+            raise state_result
         logger.warning(
-            "Rex could not load conversation id",
+            "Rex could not load persisted state",
             extra={
-                "event": "rex_conversation_load_error",
+                "event": "rex_state_load_error",
                 "prefix": log_prefix,
-                "errorType": type(conv_result).__name__,
+                "errorType": type(state_result).__name__,
             },
         )
-        conversation_id = None
-    else:
-        conversation_id = conv_result
+        return None, {}
 
-    if isinstance(mem_result, BaseException):
-        if isinstance(
-            mem_result, (KeyboardInterrupt, SystemExit, asyncio.CancelledError)
-        ):
-            raise mem_result
-        logger.warning(
-            "Rex could not load memory",
-            extra={
-                "event": "rex_memory_load_error",
-                "prefix": log_prefix,
-                "errorType": type(mem_result).__name__,
-            },
-        )
-        rex_memory: dict[str, Any] = {}
-    else:
-        rex_memory = mem_result or {}
-
+    conversation_id, raw_memory = state_result
+    rex_memory: dict[str, Any] = raw_memory or {}
     return conversation_id, rex_memory
 
 
