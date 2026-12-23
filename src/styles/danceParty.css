@@ -6,4 +6,5 @@
 @source '../views/DancePartyView.js';
 @source '../components/Dance3DViewer.js';
 @source '../arcade/ArcadeModal.js';
+@source '../components/companionDisplay.js';
 @source '../data/movementRoutinesData.js';

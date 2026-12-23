@@ -231,7 +231,8 @@ await test('Pi job decodes the Firestore document and posts the report', async (
   const out = await runWeeklyReport({ env: { HOUSEHOLD_CODES: 'hero42', NTFY_URL: 'http://127.0.0.1:8090' }, fetchImpl, now: NOW });
   assert.equal(out[0].sent, true);
   assert.match(urls[0], /documents\/households\/HERO42\?key=/);
-  assert.equal(urls[1], 'http://127.0.0.1:8090/little-heroes');
+  assert.match(urls[1], /documents\/households\/HERO42\/public\/walletSummary\?key=/);
+  assert.equal(urls[2], 'http://127.0.0.1:8090/little-heroes');
   await assert.rejects(runWeeklyReport({ env: {}, fetchImpl }), /HOUSEHOLD_CODES/);
 });
 

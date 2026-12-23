@@ -6,6 +6,7 @@
 @source '../views/DashboardView.js';
 @source '../views/viewRegistry.js';
 @source '../components/AppShell.js';
+@source '../components/companionDisplay.js';
 @source '../components/dashboardQuestCard.js';
 @source '../components/TopHeader.js';
 @source '../components/headerUtilityControls.js';
@@ -124,6 +125,8 @@
   .stretched-action {
     position: static;
     will-change: auto;
+    filter: none !important;
+    transform: none !important;
   }
 
   .stretched-action:focus-visible {

@@ -28,7 +28,8 @@ import {
   normalizeTaskLogsSince,
   startOfLocalDayMs
 } from '../server/householdReader.js';
-import { createFridgeHandler } from '../server/fridgeService.js';
+import { createFridgeHandler, FRIDGE_FIELD_MASK } from '../server/fridgeService.js';
+import { createCalendarService } from '../server/calendarService.js';
 import { createMealsHandlers } from '../server/mealsService.js';
 import { runWeeklyReport } from '../scripts/pi/weekly-report.mjs';
 import { runCalendarPrep, runCalendarCheck } from '../scripts/pi/calendar-prep.mjs';
@@ -597,6 +598,7 @@ await test('regression guard: all four callers must pass minimal read scopes and
   await fridge({ headers: {}, socket: { remoteAddress: '127.0.0.1' } }, mockRes());
   assert.equal(calls.at(-1).opts.includeWalletSummary, true);
   assert.deepEqual(calls.at(-1).opts.subcollections, ['tasks', 'habits', 'task_logs']);
+  assert.deepEqual(calls.at(-1).opts.fieldMask, FRIDGE_FIELD_MASK);
   assert.equal(typeof calls.at(-1).opts.taskLogsSince, 'string');
   assert.ok(Date.parse(calls.at(-1).opts.taskLogsSince) < startOfLocalDayMs(NOW, 'America/New_York'));
 
@@ -859,22 +861,280 @@ await test('before-and-after verification: fieldMask cuts serialized payload byt
   const calBytesAfter = stats.rootPayloadBytes;
   const calPct = ((calBytesBefore - calBytesAfter) / calBytesBefore) * 100;
 
-  // 3. Simulated RTT (40ms per Firestore call): parallel subcollections complete in 1 RTT vs 2 RTT sequential baseline
+  // 2b. fridgeService payload bytes before vs after FRIDGE_FIELD_MASK
+  const fridgeEnv = { HOUSEHOLD_CODES: CODE, FRIDGE_ALLOW_ANY_NETWORK: 'true', REPORT_TIME_ZONE: 'America/New_York' };
+  reset();
+  const fridgeBefore = createFridgeHandler({
+    env: fridgeEnv,
+    fetchHouseholdImpl: fullFetch,
+    calendar: { plan: async () => ({ configured: false, events: [] }) },
+    schoolMenu: schoolMenuStub,
+    weather: { get: async () => null },
+    extras: { get: async () => null },
+    now: () => NOW
+  });
+  await fridgeBefore({ headers: {}, socket: { remoteAddress: '127.0.0.1' } }, mockRes());
+  const fridgeBytesBefore = stats.rootPayloadBytes;
+
+  reset();
+  const fridgeAfter = createFridgeHandler({
+    env: fridgeEnv,
+    fetchHouseholdImpl: maskedFetch,
+    calendar: { plan: async () => ({ configured: false, events: [] }) },
+    schoolMenu: schoolMenuStub,
+    weather: { get: async () => null },
+    extras: { get: async () => null },
+    now: () => NOW
+  });
+  await fridgeAfter({ headers: {}, socket: { remoteAddress: '127.0.0.1' } }, mockRes());
+  const fridgeBytesAfter = stats.rootPayloadBytes;
+  const fridgePct = ((fridgeBytesBefore - fridgeBytesAfter) / fridgeBytesBefore) * 100;
+
+  // 3. Simulated RTT (200ms per Firestore call): single-wave authoritative read completes in 1 RTT vs 2 RTT sequential baseline
   const RTT_MS = 200; // wide hop so timer jitter on a busy runner cannot flip the comparison
   const rttDb = createTrackedAdminDb({ ...seeded, delayMs: RTT_MS }).adminDb;
   const tParallel = performance.now();
-  await fetchHouseholdWithAdmin(rttDb, CODE, { includeWalletSummary: false, subcollections: ['tasks', 'habits', 'task_logs'] });
+  await fetchHouseholdWithAdmin(rttDb, CODE, { includeWalletSummary: true, subcollections: ['tasks', 'habits', 'task_logs'] });
   const parallelMs = performance.now() - tParallel;
   const sequentialBaselineMs = RTT_MS * 2;
 
-  console.log('\n  📊 Field Mask & Parallel Subcollection Verification:');
+  console.log('\n  📊 Field Mask & Parallel Single-Wave Verification:');
   console.log(`     - mealsService root payload: ${mealsBytesBefore} B -> ${mealsBytesAfter} B (-${mealsPct.toFixed(1)}%)`);
   console.log(`     - calendar-prep root payload: ${calBytesBefore} B -> ${calBytesAfter} B (-${calPct.toFixed(1)}%)`);
-  console.log(`     - parallel subcollection RTT (${RTT_MS}ms hop): ${parallelMs.toFixed(1)}ms vs ~${sequentialBaselineMs}ms sequential baseline\n`);
+  console.log(`     - fridgeService root payload: ${fridgeBytesBefore} B -> ${fridgeBytesAfter} B (-${fridgePct.toFixed(1)}%)`);
+  console.log(`     - single-wave authoritative RTT (${RTT_MS}ms hop): ${parallelMs.toFixed(1)}ms vs ~${sequentialBaselineMs}ms sequential baseline\n`);
 
   assert.ok(mealsPct > 90, `expected >90% payload reduction for mealsService, got ${mealsPct.toFixed(1)}%`);
   assert.ok(calPct > 90, `expected >90% payload reduction for calendar-prep, got ${calPct.toFixed(1)}%`);
-  assert.ok(parallelMs < sequentialBaselineMs - 50, `expected 1-RTT parallel read < ${sequentialBaselineMs - 50}ms, got ${parallelMs.toFixed(1)}ms`);
+  assert.ok(fridgePct > 40, `expected >40% payload reduction for fridgeService, got ${fridgePct.toFixed(1)}%`);
+  assert.ok(parallelMs < sequentialBaselineMs - 50, `expected 1-RTT single-wave read < ${sequentialBaselineMs - 50}ms, got ${parallelMs.toFixed(1)}ms`);
+});
+
+await test('single-wave overlap: fetchHouseholdWithAdmin and fetchHouseholdRest overlap root, walletSummary, and heroes in 1 RTT', async () => {
+  const HOP_MS = 120;
+
+  // 1. Admin SDK ledger-native household (no root heroes): root, public/walletSummary, heroes, and subcollections overlap in Wave 1
+  const adminStarts = {};
+  const adminDb = {
+    collection: () => ({
+      doc: () => ({
+        async get() {
+          adminStarts.root = performance.now();
+          await wait(HOP_MS);
+          return { exists: true, data: () => ({ ledgerMode: 'authoritative', householdName: 'Wave Family' }) };
+        },
+        collection(name) {
+          if (name === 'public') {
+            return {
+              doc: () => ({
+                async get() {
+                  adminStarts.walletSummary = performance.now();
+                  await wait(HOP_MS);
+                  return { exists: true, data: () => ({ heroes: { hero_1: { coins: 333, points: 90, level: 4 } } }) };
+                }
+              })
+            };
+          }
+          return {
+            where() { return this; },
+            async get() {
+              adminStarts[name] = performance.now();
+              await wait(HOP_MS);
+              if (name === 'heroes') {
+                return { empty: false, docs: [{ id: 'hero_1', data: () => ({ name: 'Nova', role: 'Explorer' }) }] };
+              }
+              return { empty: true, docs: [] };
+            }
+          };
+        }
+      })
+    })
+  };
+
+  const tAdmin0 = performance.now();
+  const adminState = await fetchHouseholdWithAdmin(adminDb, CODE, {
+    includeWalletSummary: true,
+    subcollections: ['tasks']
+  });
+  const adminElapsed = performance.now() - tAdmin0;
+
+  assert.equal(adminState.heroes.length, 1);
+  assert.equal(adminState.heroes[0].name, 'Nova');
+  assert.equal(adminState.heroes[0].coins, 333);
+  assert.ok(Math.abs(adminStarts.walletSummary - adminStarts.root) < 30, 'walletSummary started in Wave 1 alongside root');
+  assert.ok(Math.abs(adminStarts.heroes - adminStarts.root) < 30, 'heroes started in Wave 1 alongside root');
+  assert.ok(Math.abs(adminStarts.tasks - adminStarts.root) < 30, 'tasks started in Wave 1 alongside root');
+  assert.ok(adminElapsed < HOP_MS * 1.6, `expected 1-wave Admin read < ${HOP_MS * 1.6}ms, got ${adminElapsed.toFixed(1)}ms`);
+
+  // 2. REST fallback: root and public/walletSummary overlap in Wave 1
+  const restStarts = {};
+  const restFetch = async (url) => {
+    const isWallet = String(url).includes('/public/walletSummary');
+    restStarts[isWallet ? 'walletSummary' : 'root'] = performance.now();
+    await wait(HOP_MS);
+    if (isWallet) {
+      return { ok: true, json: async () => ({ fields: encodeFields({ heroes: { hero_a: { coins: 555, points: 120, level: 5 } } }) }) };
+    }
+    return {
+      ok: true,
+      json: async () => ({
+        fields: encodeFields({
+          ledgerMode: 'authoritative',
+          heroes: [{ id: 'hero_a', name: 'Nova', coins: 10, points: 5 }]
+        })
+      })
+    };
+  };
+
+  const tRest0 = performance.now();
+  const restState = await fetchHousehold(CODE, {
+    fetchImpl: restFetch,
+    config: { projectId: 'test', apiKey: '', databaseId: '(default)' },
+    includeWalletSummary: true
+  });
+  const restElapsed = performance.now() - tRest0;
+
+  assert.equal(restState.heroes[0].coins, 555);
+  assert.ok(Math.abs(restStarts.walletSummary - restStarts.root) < 30, 'REST walletSummary started in Wave 1 alongside root');
+  assert.ok(restElapsed < HOP_MS * 1.6, `expected 1-wave REST read < ${HOP_MS * 1.6}ms, got ${restElapsed.toFixed(1)}ms`);
+});
+
+await test('legacy rollback: stale public/walletSummary is discarded when ledgerMode is legacy (Admin & REST)', async () => {
+  const { adminDb } = createTrackedAdminDb({
+    rootDoc: {
+      syncCode: CODE,
+      ledgerMode: 'legacy',
+      heroes: [{ id: 'hero_a', name: 'Nova', coins: 42, points: 15, level: 2 }]
+    },
+    walletSummary: {
+      heroes: { hero_a: { coins: 9999, points: 8888, level: 99 } }
+    },
+    subcollections: { tasks: [], habits: [], bedtime_stories: [], task_logs: [] }
+  });
+
+  const adminLegacy = await fetchHouseholdWithAdmin(adminDb, CODE, { includeWalletSummary: true, subcollections: [] });
+  assert.equal(adminLegacy.heroes[0].coins, 42, 'Admin reader keeps legacy root coins despite stale walletSummary');
+  assert.equal(adminLegacy.heroes[0].points, 15, 'Admin reader keeps legacy root points despite stale walletSummary');
+
+  const restFetch = async (url) => {
+    if (String(url).includes('/public/walletSummary')) {
+      return { ok: true, json: async () => ({ fields: encodeFields({ heroes: { hero_a: { coins: 9999, points: 8888, level: 99 } } }) }) };
+    }
+    return {
+      ok: true,
+      json: async () => ({
+        fields: encodeFields({
+          ledgerMode: 'legacy',
+          heroes: [{ id: 'hero_a', name: 'Nova', coins: 42, points: 15, level: 2 }]
+        })
+      })
+    };
+  };
+  const restLegacy = await fetchHousehold(CODE, {
+    fetchImpl: restFetch,
+    config: { projectId: 'test', apiKey: '', databaseId: '(default)' },
+    includeWalletSummary: true
+  });
+  assert.equal(restLegacy.heroes[0].coins, 42, 'REST reader keeps legacy root coins despite stale walletSummary');
+  assert.equal(restLegacy.heroes[0].points, 15, 'REST reader keeps legacy root points despite stale walletSummary');
+});
+
+await test('Fridge Display overlaps calendar.loadEvents() and schoolMenu pre-warming with Firestore and passes FRIDGE_FIELD_MASK', async () => {
+  const HOP_MS = 100;
+  let clock = NOW;
+  let householdResolvedAt = 0;
+  let icsStartedAt = 0;
+  let icsFetchCount = 0;
+  const capturedOpts = [];
+  const schoolMenuCalls = [];
+  let schoolSlug = DEFAULT_SCHOOL.slug;
+  let showSchoolMenu = true;
+
+  const cal = createCalendarService({
+    env: { GOOGLE_CALENDAR_ICS_URL: 'https://calendar.example/family.ics' },
+    now: () => clock,
+    weather: { get: async () => null },
+    fetchImpl: async () => {
+      icsFetchCount++;
+      icsStartedAt = performance.now();
+      await wait(HOP_MS);
+      return {
+        ok: true,
+        text: async () => 'BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:e1@x\r\nDTSTART;VALUE=DATE:20261124\r\nSUMMARY:Nova Soccer\r\nEND:VEVENT\r\nEND:VCALENDAR'
+      };
+    }
+  });
+
+  const handler = createFridgeHandler({
+    env: { HOUSEHOLD_CODES: CODE, FRIDGE_ALLOW_ANY_NETWORK: 'true', REPORT_TIME_ZONE: 'America/New_York' },
+    now: () => clock,
+    calendar: cal,
+    weather: { get: async () => null },
+    extras: { get: async () => null },
+    fetchHouseholdImpl: async (code, opts) => {
+      capturedOpts.push(opts);
+      await wait(HOP_MS);
+      householdResolvedAt = performance.now();
+      return {
+        householdName: 'Overlap Family',
+        heroes: [{ id: 'hero_a', name: 'Nova', coins: 50, points: 25 }],
+        mealPlan: { settings: { showSchoolMenu, schoolSlug }, entries: [] }
+      };
+    },
+    schoolMenu: async (slug, from, days) => {
+      schoolMenuCalls.push({ slug, from, days, startedAt: performance.now() });
+      await wait(HOP_MS);
+      return { ...PARSED_MENU, slug };
+    }
+  });
+
+  // 1st request: calendar.loadEvents() overlaps with Firestore; FRIDGE_FIELD_MASK passed
+  const res1 = mockRes();
+  await handler({ headers: {}, socket: { remoteAddress: '127.0.0.1' } }, res1);
+  assert.equal(res1.code, 200);
+  assert.equal(res1.body.calendarConfigured, true);
+  assert.equal(icsFetchCount, 1, 'warmed calendar ICS reused by calendar.plan() without duplicate fetch');
+  assert.ok(icsStartedAt > 0 && icsStartedAt < householdResolvedAt, 'calendar.loadEvents() started before fetchHouseholdImpl resolved');
+  assert.deepEqual(capturedOpts[0].fieldMask, FRIDGE_FIELD_MASK, 'fetchHouseholdImpl received FRIDGE_FIELD_MASK');
+  assert.equal(schoolMenuCalls.length, 1);
+
+  // 2nd request after 30s cache expiry: schoolMenu pre-warms in parallel with Firestore and reuses in-flight promise
+  clock += 31 * 1000;
+  schoolMenuCalls.length = 0;
+  const t2 = performance.now();
+  const res2 = mockRes();
+  await handler({ headers: {}, socket: { remoteAddress: '127.0.0.1' } }, res2);
+  const elapsed2 = performance.now() - t2;
+  assert.equal(res2.code, 200);
+  assert.equal(schoolMenuCalls.length, 1, 'pre-warmed schoolMenu reused without duplicate MealViewer fetch');
+  assert.ok(schoolMenuCalls[0].startedAt < householdResolvedAt, 'schoolMenu pre-warm started before fetchHouseholdImpl resolved');
+  assert.ok(elapsed2 < HOP_MS * 1.6, `expected overlapped 2nd fridge miss < ${HOP_MS * 1.6}ms, got ${elapsed2.toFixed(1)}ms`);
+
+  // 3rd request after parent changes schoolSlug: falls back to authoritative new slug
+  clock += 31 * 1000;
+  schoolSlug = 'OtherSchoolMagnet';
+  schoolMenuCalls.length = 0;
+  const res3 = mockRes();
+  await handler({ headers: {}, socket: { remoteAddress: '127.0.0.1' } }, res3);
+  assert.equal(res3.code, 200);
+  assert.equal(schoolMenuCalls.length, 2, 'pre-warmed old slug then fetched authoritative new slug');
+  assert.equal(schoolMenuCalls[1].slug, 'OtherSchoolMagnet');
+
+  // 4th request after parent disables showSchoolMenu: does not include school menu and stops pre-warming on 5th
+  clock += 31 * 1000;
+  showSchoolMenu = false;
+  schoolMenuCalls.length = 0;
+  const res4 = mockRes();
+  await handler({ headers: {}, socket: { remoteAddress: '127.0.0.1' } }, res4);
+  assert.equal(res4.code, 200);
+  assert.ok(res4.body.meals.days.every((d) => Object.keys(d.meals).length === 0), 'school menu omitted when disabled in authoritative state');
+
+  clock += 31 * 1000;
+  schoolMenuCalls.length = 0;
+  const res5 = mockRes();
+  await handler({ headers: {}, socket: { remoteAddress: '127.0.0.1' } }, res5);
+  assert.equal(res5.code, 200);
+  assert.equal(schoolMenuCalls.length, 0, 'no schoolMenu pre-warm once last-seen settings disabled it');
 });
 
 if (failures) {

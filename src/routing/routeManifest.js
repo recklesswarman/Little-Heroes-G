@@ -20,6 +20,8 @@ export const ROUTE_MANIFEST = Object.freeze([
     id: 'dashboard',
     path: '/',
     title: 'Daily Quests',
+    backLabel: 'Daily Quests',
+    defaultReturnView: null,
     aliases: Object.freeze(['dashboard']),
     hideBottomNav: false,
     activeNav: Object.freeze({ region: 'bottom', id: 'dashboard' })
@@ -28,6 +30,8 @@ export const ROUTE_MANIFEST = Object.freeze([
     id: 'world_map',
     path: '/map',
     title: 'World Adventure Map',
+    backLabel: 'Map',
+    defaultReturnView: 'dashboard',
     aliases: Object.freeze(['world_map', 'world-map', 'quest_map', 'quest-map', 'adventures_map', 'adventure_map', 'learn', '/learn']),
     hideBottomNav: false,
     activeNav: Object.freeze({ region: 'bottom', id: 'quest_map' })
@@ -36,6 +40,8 @@ export const ROUTE_MANIFEST = Object.freeze([
     id: 'pet_sanctuary',
     path: '/sanctuary',
     title: 'Pet Sanctuary',
+    backLabel: 'Sanctuary',
+    defaultReturnView: 'dashboard',
     aliases: Object.freeze(['pet_sanctuary', 'pet-sanctuary', 'pet_pen', 'pet-pen', 'pet_roster', 'pet_bath', 'pet_locker', 'pet', 'pet_detail', 'pet-detail', 'evolution']),
     hideBottomNav: false,
     activeNav: Object.freeze({ region: 'bottom', id: 'pet_sanctuary' })
@@ -44,6 +50,8 @@ export const ROUTE_MANIFEST = Object.freeze([
     id: 'dino_workout',
     path: '/workout',
     title: 'Dino Workout',
+    backLabel: 'Workout',
+    defaultReturnView: 'pet_sanctuary',
     aliases: Object.freeze(['dino_workout', 'dino-workout']),
     hideBottomNav: false,
     activeNav: Object.freeze({ region: 'bottom', id: 'dance_party' })
@@ -52,6 +60,8 @@ export const ROUTE_MANIFEST = Object.freeze([
     id: 'shop',
     path: '/shop',
     title: 'Hero Shop',
+    backLabel: 'Shop',
+    defaultReturnView: 'dashboard',
     aliases: Object.freeze(['shop']),
     hideBottomNav: false,
     activeNav: Object.freeze({ region: 'bottom', id: 'shop' })
@@ -60,6 +70,8 @@ export const ROUTE_MANIFEST = Object.freeze([
     id: 'battle',
     path: '/battle',
     title: 'Brushing Battle',
+    backLabel: 'Battle',
+    defaultReturnView: 'dashboard',
     aliases: Object.freeze(['battle', 'ar_battle', 'dental_battle', 'boost', '/boost']),
     hideBottomNav: true,
     activeNav: null
@@ -68,6 +80,8 @@ export const ROUTE_MANIFEST = Object.freeze([
     id: 'dance_party',
     path: '/arcade',
     title: 'Dance Party Arcade',
+    backLabel: 'Arcade',
+    defaultReturnView: 'dashboard',
     aliases: Object.freeze(['dance_party', 'dance-party', 'teamwork_preview', 'teamwork-preview', '/teamwork-preview', '/teamwork_preview']),
     hideBottomNav: false,
     activeNav: Object.freeze({ region: 'bottom', id: 'dance_party' })
@@ -76,6 +90,8 @@ export const ROUTE_MANIFEST = Object.freeze([
     id: 'profile',
     path: '/profile',
     title: 'Hero Profile',
+    backLabel: 'Profile',
+    defaultReturnView: 'dashboard',
     aliases: Object.freeze(['profile']),
     hideBottomNav: false,
     activeNav: Object.freeze({ region: 'header', id: 'header-profile-btn' })
@@ -84,6 +100,8 @@ export const ROUTE_MANIFEST = Object.freeze([
     id: 'hero_hq',
     path: '/hero-hq',
     title: 'Hero HQ',
+    backLabel: 'Hero HQ',
+    defaultReturnView: 'dashboard',
     aliases: Object.freeze(['hero_hq', 'hero-hq', 'hero_forge', 'hero-forge']),
     hideBottomNav: false,
     activeNav: Object.freeze({ region: 'header', id: 'header-hero-hq-btn' })
@@ -92,6 +110,8 @@ export const ROUTE_MANIFEST = Object.freeze([
     id: 'parent_portal',
     path: '/parent-portal',
     title: 'Parent Portal',
+    backLabel: 'Parent Portal',
+    defaultReturnView: 'dashboard',
     aliases: Object.freeze(['parent_portal', 'parent-portal', 'approvals', 'parent-approvals']),
     hideBottomNav: true,
     activeNav: null
@@ -100,6 +120,8 @@ export const ROUTE_MANIFEST = Object.freeze([
     id: 'parent_studio',
     path: '/parent-studio',
     title: 'Reward Studio',
+    backLabel: 'Reward Studio',
+    defaultReturnView: 'parent_portal',
     aliases: Object.freeze(['parent_studio', 'parent-studio']),
     hideBottomNav: true,
     activeNav: null
@@ -108,6 +130,8 @@ export const ROUTE_MANIFEST = Object.freeze([
     id: 'bedtime_story',
     path: '/bedtime',
     title: 'Bedtime Stories',
+    backLabel: 'Bedtime Stories',
+    defaultReturnView: 'dashboard',
     aliases: Object.freeze(['bedtime_story', 'bedtime-story', 'bedtime_sanctuary', 'bedtime-sanctuary', 'storybook']),
     hideBottomNav: false,
     activeNav: Object.freeze({ region: 'header', id: 'header-bedtime-btn' })
@@ -116,6 +140,8 @@ export const ROUTE_MANIFEST = Object.freeze([
     id: 'letter_sounds',
     path: '/letters',
     title: 'Letter Sounds',
+    backLabel: 'Letter Sounds',
+    defaultReturnView: 'world_map',
     aliases: Object.freeze(['letter_sounds', 'letter-sounds', 'letters']),
     hideBottomNav: false,
     activeNav: Object.freeze({ region: 'bottom', id: 'quest_map' })
@@ -124,6 +150,8 @@ export const ROUTE_MANIFEST = Object.freeze([
     id: 'math_lab',
     path: '/math-lab',
     title: 'Math Lab',
+    backLabel: 'Math Lab',
+    defaultReturnView: 'world_map',
     aliases: Object.freeze(['math_lab', 'math-lab']),
     hideBottomNav: false,
     activeNav: Object.freeze({ region: 'bottom', id: 'quest_map' })
@@ -132,6 +160,8 @@ export const ROUTE_MANIFEST = Object.freeze([
     id: 'story_library',
     path: '/story-library',
     title: 'Story Library',
+    backLabel: 'Story Library',
+    defaultReturnView: 'world_map',
     aliases: Object.freeze(['story_library', 'story-library', 'picture_books', 'picture-books']),
     hideBottomNav: false,
     activeNav: Object.freeze({ region: 'bottom', id: 'quest_map' })
@@ -140,6 +170,8 @@ export const ROUTE_MANIFEST = Object.freeze([
     id: 'fridge',
     path: '/fridge',
     title: 'Fridge Display',
+    backLabel: 'Fridge',
+    defaultReturnView: 'dashboard',
     aliases: Object.freeze(['fridge', 'fridge_display', 'fridge-display', 'kiosk']),
     hideBottomNav: true,
     activeNav: null
@@ -194,6 +226,22 @@ export function resolveCanonicalView(viewOrAlias) {
 
 export function getViewTitle(viewOrAlias) {
   return resolveRouteEntry(viewOrAlias)?.title || APP_TITLE_SUFFIX;
+}
+
+export function getViewBackLabel(viewOrAlias) {
+  const entry = resolveRouteEntry(viewOrAlias);
+  return entry?.backLabel || entry?.title || 'Back';
+}
+
+export function getDefaultReturnView(viewOrAlias) {
+  const entry = resolveRouteEntry(viewOrAlias);
+  if (entry?.defaultReturnView) {
+    const resolved = resolveRouteEntry(entry.defaultReturnView);
+    if (resolved && resolved.id !== entry.id) {
+      return resolved.id;
+    }
+  }
+  return entry?.id === 'dashboard' ? 'world_map' : 'dashboard';
 }
 
 export function formatDocumentTitle(viewOrAlias) {

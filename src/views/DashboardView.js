@@ -2,6 +2,7 @@ import { store, KID_AVATARS } from '../state/store.js';
 import { ensureCatalog } from '../state/storeCatalogs.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { COINS, getCompanionCopy } from '../utils/userCopy.js';
+import { renderCompanionBadgeHtml } from '../components/companionDisplay.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
 import { speakRex } from '../services/voiceFacade.js';
 import { Sound } from '../audio/soundFacade.js';
@@ -115,9 +116,9 @@ function renderStarterDashboardView({ hero, starterQuests }) {
       <section data-purpose="compact-hero-greeting" class="w-full rounded-2xl sm:rounded-3xl bg-surface-container border-2 border-surface-container-highest px-4 py-3 sm:px-6 sm:py-4 flex flex-wrap lg:flex-nowrap items-center justify-between gap-3 sm:gap-4 card-shadow min-w-0">
         <!-- Left: Hero Avatar & Level -->
         <div class="order-1 flex items-center gap-3 shrink-0 min-w-0">
-          <button type="button" id="dash-hero-avatar-trigger" class="btn-reset w-11 h-11 sm:w-12 sm:h-12 rounded-xl bg-surface-container-high border-2 border-primary overflow-hidden flex items-center justify-center shadow-inner shrink-0 cursor-pointer hover:scale-105 active:scale-95 transition-transform" title="Tap your hero to giggle or do a backflip!" aria-label="${escapeHtml(buildLabelInName(hero.name, 'Tap to giggle or do a backflip'))}">
+          <div class="w-11 h-11 sm:w-12 sm:h-12 rounded-xl bg-surface-container-high border-2 border-primary overflow-hidden flex items-center justify-center shadow-inner shrink-0" data-purpose="static-hero-portrait">
             <img id="dash-hero-avatar-img" class="w-full h-full object-cover select-none" width="48" height="48" decoding="async" fetchpriority="high" src="${escapeHtml(avatarUrl)}" alt="${escapeHtml(hero.name)}" />
-          </button>
+          </div>
           <div class="min-w-0">
             <h1 class="font-headline text-base sm:text-lg font-black text-inverse-surface leading-tight truncate">${escapeHtml(hero.name)}</h1>
             <p class="text-xs font-bold text-on-surface-variant truncate">Level ${safeNumber(hero.level, 1) || 1} • ${escapeHtml(hero.title || 'Brave Adventurer')}</p>
@@ -162,16 +163,15 @@ function renderStarterDashboardView({ hero, starterQuests }) {
               const escapedItemId = escapeHtml(item.id);
               const cardAttr = isHabit ? `data-habit-card-id="${escapedItemId}"` : `data-task-card-id="${escapedItemId}"`;
               const cardClass = isHabit ? 'habit-card-item' : 'task-card-item';
-              const primaryBtnClass = isHabit ? 'habit-card-primary-btn' : 'task-card-primary-btn';
               const displayCoins = safeNumber(item.coins ?? item.tokens) || 15;
               const displayPoints = safeNumber(item.points) || 5;
 
               const actionBtnHtml = isToothbrushQuest
-                ? `<button ${isHabit ? `data-habit-ar-id="${escapedItemId}"` : `data-task-ar-id="${escapedItemId}"`} type="button" class="${isHabit ? 'habit-ar-launch-btn' : 'task-ar-launch-btn'} relative z-10 min-w-[84px] md:w-full min-h-[44px] px-4 py-2 rounded-full btn-accent-action font-headline font-black text-xs sm:text-sm flex items-center justify-center gap-1.5 shrink-0 transition-all active:scale-95 shadow-sm cursor-pointer" title="Launch Toothbrush AR Battle">
+                ? `<button ${isHabit ? `data-habit-ar-id="${escapedItemId}"` : `data-task-ar-id="${escapedItemId}"`} type="button" aria-label="Start ${escapeHtml(item.title)} AR Battle" class="stretched-action ${isHabit ? 'habit-ar-launch-btn' : 'task-ar-launch-btn'} min-w-[84px] md:w-full min-h-[44px] px-4 py-2 rounded-full btn-accent-action hover:bg-secondary/90 font-headline font-black text-xs sm:text-sm flex items-center justify-center gap-1.5 shrink-0 transition-colors shadow-sm cursor-pointer" title="Launch Toothbrush AR Battle">
                     ${renderIcon('bolt', { className: 'text-base' })}
                     <span>Battle</span>
                   </button>`
-                : `<button ${isHabit ? `data-habit-id="${escapedItemId}"` : `data-task-id="${escapedItemId}"`} type="button" aria-label="Complete ${escapeHtml(item.title)}" class="${isHabit ? 'habit-check-btn' : 'task-check-btn'} relative z-10 w-12 h-12 md:w-full min-w-[48px] min-h-[44px] md:px-4 rounded-full bg-primary hover:brightness-110 text-on-primary font-headline font-black text-sm flex items-center justify-center gap-1.5 shrink-0 transition-all active:scale-95 shadow-sm cursor-pointer" title="Complete Quest">
+                : `<button ${isHabit ? `data-habit-id="${escapedItemId}"` : `data-task-id="${escapedItemId}"`} type="button" aria-label="Complete ${escapeHtml(item.title)}" class="stretched-action ${isHabit ? 'habit-check-btn' : 'task-check-btn'} w-12 h-12 md:w-full min-w-[48px] min-h-[44px] md:px-4 rounded-full bg-primary hover:bg-primary/90 text-on-primary font-headline font-black text-sm flex items-center justify-center gap-1.5 shrink-0 transition-colors shadow-sm cursor-pointer" title="Complete Quest">
                     ${renderIcon('check', { className: 'text-xl font-black', filled: true })}
                     <span class="hidden md:inline">Complete</span>
                   </button>`;
@@ -183,9 +183,7 @@ function renderStarterDashboardView({ hero, starterQuests }) {
                       <div class="w-11 h-11 sm:w-12 sm:h-12 rounded-xl border ${iconBoxClass} flex items-center justify-center shrink-0">
                         ${renderIcon(item.icon || 'star', { className: 'text-2xl select-none', filled: true })}
                       </div>
-                      <h3 class="font-headline text-sm sm:text-base md:text-lg font-black text-inverse-surface leading-snug line-clamp-2 min-w-0">
-                        <button type="button" ${cardAttr} data-is-ar="${isToothbrushQuest ? 'true' : 'false'}" data-starter-card="true" aria-label="${isToothbrushQuest ? `Start ${escapeHtml(item.title)} AR Battle` : `Complete ${escapeHtml(item.title)}`}" class="stretched-action btn-reset ${primaryBtnClass} w-full text-left">${escapeHtml(item.title)}</button>
-                      </h3>
+                      <h3 class="font-headline text-sm sm:text-base md:text-lg font-black text-inverse-surface leading-snug line-clamp-2 min-w-0">${escapeHtml(item.title)}</h3>
                     </div>
 
                     <div class="flex flex-wrap items-center gap-1.5 sm:gap-2">
@@ -223,7 +221,11 @@ const proactiveCheckinCache = new Map(); // heroId -> { status: 'pending' | 'rea
 const DASHBOARD_QUEST_TABS = new Set(['habits', 'chores', 'spark']);
 let activeQuestTab = 'habits';
 
-export const AI_QUESTS_ERROR_MESSAGE = `${getCompanionCopy(null).shortName} couldn't fetch new quests. Check your connection and try again.`;
+export function formatAiQuestsErrorMessage(pet = store.getActivePet?.()) {
+  return `${getCompanionCopy(pet).shortName} couldn't fetch new quests. Check your connection and try again.`;
+}
+
+export const AI_QUESTS_ERROR_MESSAGE = formatAiQuestsErrorMessage(null);
 
 export function getActiveDashboardQuestTab() {
   return activeQuestTab;
@@ -333,8 +335,16 @@ export function renderDashboardView() {
   if (hero.isScreenTimePaused) {
     activeAlerts.push(`
       <div class="bg-linear-to-r from-amber-500/20 via-orange-500/15 to-transparent border-2 border-amber-500/50 rounded-2xl px-3.5 py-2.5 flex items-center gap-3 animate-fade-in">
-        <div class="w-10 h-10 rounded-xl bg-amber-500/20 text-amber-300 border border-amber-500/40 flex items-center justify-center text-xl shrink-0">
-          🦖🌙
+        <div class="relative shrink-0">
+          <div class="w-11 h-11 rounded-xl bg-amber-500/20 text-amber-300 border border-amber-500/40 flex items-center justify-center overflow-hidden">
+            ${renderCompanionBadgeHtml(activePet, {
+              imgClassName: 'w-full h-full object-cover select-none',
+              emojiClassName: 'text-xl leading-none select-none'
+            })}
+          </div>
+          <span aria-hidden="true" class="absolute -bottom-1.5 -right-1.5 w-6 h-6 rounded-full bg-amber-400 text-slate-950 flex items-center justify-center ring-2 ring-surface-container shadow-xs">
+            ${renderIcon('bedtime', { filled: true, className: 'text-[13px] leading-none' })}
+          </span>
         </div>
         <div class="flex flex-col min-w-0 flex-1">
           <span class="font-headline text-[11px] font-black text-amber-300 uppercase tracking-wide flex items-center gap-1">
@@ -375,17 +385,16 @@ export function renderDashboardView() {
     activeAlerts.push(`
       <div class="bg-gradient-to-r from-primary/15 via-emerald-500/10 to-transparent border-2 border-primary/40 rounded-2xl px-3.5 py-2.5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2.5 animate-fade-in">
         <div class="flex items-center gap-3 min-w-0 flex-1">
-          <div class="w-10 h-10 rounded-xl bg-primary/15 text-primary border border-primary/40 flex items-center justify-center text-xl shrink-0 overflow-hidden shadow-inner p-1">
-            ${
-              safeImageUrl(activePet?.avatar)
-                ? `<img src="${escapeHtml(safeImageUrl(activePet.avatar))}" alt="${escapeHtml(activePet.name || 'Pet')}" data-dash-fallback-next class="w-full h-full object-contain select-none" /><span class="hidden text-xl select-none">${escapeHtml(activePet?.emoji || '🦖')}</span>`
-                : `<span class="text-xl select-none">${escapeHtml(activePet?.emoji || '🦖')}</span>`
-            }
+          <div class="w-11 h-11 rounded-xl bg-primary/15 text-primary border border-primary/40 flex items-center justify-center shrink-0 overflow-hidden shadow-inner">
+            ${renderCompanionBadgeHtml(activePet, {
+              imgClassName: 'w-full h-full object-cover select-none',
+              emojiClassName: 'text-xl leading-none select-none'
+            })}
           </div>
           <div class="flex flex-col min-w-0">
             <span class="font-headline text-[11px] font-black text-primary uppercase tracking-wide">Sanctuary Check-In</span>
             <p class="text-xs font-bold text-inverse-surface leading-snug line-clamp-2">
-              ${escapeHtml(activePet?.name || 'Your companion')} is feeling ${NEED_NUDGE_LABELS[neediestStat[0]] || 'a bit low'}! Swing by the Pet Sanctuary to say hello. 🦖
+              ${companion.fullNameHtml} is feeling ${NEED_NUDGE_LABELS[neediestStat[0]] || 'a bit low'}! Swing by the Pet Sanctuary to say hello. ${companion.emojiHtml}
             </p>
           </div>
         </div>
@@ -938,7 +947,7 @@ export async function requestAiSparkQuests({
     if (!isLatest()) return;
     aiQuestGenState = { status: 'error', heroId: heroKey, requestId };
     store.notify();
-    if (stillSelected()) announceStatus(AI_QUESTS_ERROR_MESSAGE, { politeness: 'assertive' });
+    if (stillSelected()) announceStatus(formatAiQuestsErrorMessage(store.getActivePet?.()), { politeness: 'assertive' });
     return;
   }
   const payload = jcMod.buildAiMicroQuestPayload(store, {
@@ -965,7 +974,7 @@ export async function requestAiSparkQuests({
   aiQuestGenState = { status: quests ? 'idle' : 'error', heroId: heroKey, requestId };
   if (!quests) {
     store.notify();
-    if (stillSelected()) announceStatus(AI_QUESTS_ERROR_MESSAGE, { politeness: 'assertive' });
+    if (stillSelected()) announceStatus(formatAiQuestsErrorMessage(store.getActivePet?.()), { politeness: 'assertive' });
     return;
   }
   if (!stillSelected()) {
@@ -1169,13 +1178,6 @@ export function attachDashboardListeners() {
       const card = btn.closest?.('.habit-card-item') || (escapedId ? document.querySelector(`.habit-card-item[data-habit-card-id="${escapedId}"]`) : null);
       const onSpeechEnd = highlightSpeakingCard(card);
       triggerQuestVoice(habit?.title || '', habitId || '', habit?.desc || habit?.subtitle || '', onSpeechEnd);
-      if (btn.getAttribute('data-starter-card') === 'true') {
-        if (btn.getAttribute('data-is-ar') === 'true') {
-          launchToothbrushBattle();
-        } else if (habitId) {
-          store.toggleHabitIsland(habitId);
-        }
-      }
     });
   });
 
@@ -1202,13 +1204,6 @@ export function attachDashboardListeners() {
       const card = btn.closest?.('.task-card-item') || (escapedId ? document.querySelector(`.task-card-item[data-task-card-id="${escapedId}"]`) : null);
       const onSpeechEnd = highlightSpeakingCard(card);
       triggerQuestVoice(task?.title || '', taskId || '', task?.desc || task?.subtitle || '', onSpeechEnd);
-      if (btn.getAttribute('data-starter-card') === 'true') {
-        if (btn.getAttribute('data-is-ar') === 'true') {
-          launchToothbrushBattle();
-        } else if (taskId) {
-          store.toggleTaskForest(taskId);
-        }
-      }
     });
   });
 

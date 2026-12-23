@@ -12,7 +12,7 @@ import { speakRex } from '../services/voiceService.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { renderIcon, renderIconButton } from '../utils/icon.js';
 import { modalDialogAttrs } from '../utils/modalDialogA11y.js';
-import { renderTabList, attachTabListKeyboard } from '../utils/ariaControls.js';
+import { renderTabList, attachTabListKeyboard, alertLiveRegionAttrs } from '../utils/ariaControls.js';
 import { renderFormField, setFieldError } from '../utils/formFieldHelpers.js';
 
 let isOpen = false;
@@ -228,7 +228,7 @@ export function renderParentLockModal() {
 
             ${
               passkeyStatusMsg
-                ? `<p class="text-xs font-bold text-error bg-error/10 border border-error/30 rounded-xl py-2 px-3 w-full">${escapeHtml(passkeyStatusMsg)}</p>`
+                ? `<p ${alertLiveRegionAttrs()} class="text-xs font-bold text-error bg-error/10 border border-error/30 rounded-xl py-2 px-3 w-full">${escapeHtml(passkeyStatusMsg)}</p>`
                 : lockNotice
                   ? `<p role="status" class="text-xs text-secondary font-bold bg-secondary/10 border border-secondary/30 rounded-xl py-1.5 px-3 w-full">${escapeHtml(lockNotice)}</p>`
                   : `<p class="text-[11px] text-on-surface-variant font-medium">Manage PIN and Fingerprint anytime in Safety &amp; Screen Time -&gt; Security &amp; Access.</p>`

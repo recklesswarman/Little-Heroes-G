@@ -6,8 +6,11 @@ import { renderLetterSoundsView } from '../src/views/LetterSoundsView.js';
 import { renderReadAlongPanel } from '../src/views/readAlongPanel.js';
 import { renderMathLabView, resetSession as resetMathLabSession } from '../src/views/MathLabView.js';
 import { renderSpaceCard, renderHistoryCard, renderFridgeBody } from '../src/views/FridgeDisplayView.js';
-import { renderDashboardView, setActiveDashboardQuestTab, resetDashboardAsyncState } from '../src/views/DashboardView.js';
-import { renderCompanionBadgeHtml } from '../src/components/companionDisplay.js';
+import { renderCompanionBadgeHtml, getCompanionGreeting } from '../src/components/companionDisplay.js';
+import { renderDashboardView, setActiveDashboardQuestTab, resetDashboardAsyncState, formatAiQuestsErrorMessage } from '../src/views/DashboardView.js';
+import { renderShopView, setShopMode } from '../src/views/ShopView.js';
+import { ArcadeModal } from '../src/arcade/ArcadeModal.js';
+import { readVoiceLabHeroContext } from '../src/voiceLab/main.js';
 
 let failures = 0;
 function check(name, fn) {
@@ -124,6 +127,104 @@ check('all six surfaces reflect a non-Rex built-in pet (Barnaby) and a custom Pa
   } finally {
     store.getActivePet = origGetActivePet;
     store.state.selectedHero = origSelectedHero;
+  }
+});
+
+check('DashboardView, ArcadeModal, ShopView, and Voice Lab bind Raptor and custom pets with zero Rex or dino emoji leaks', () => {
+  const origGetActivePet = store.getActivePet;
+  const origSelectedHero = store.state.selectedHero;
+  const origActiveView = store.state.activeView;
+  const origGetPetNeedsWithDecay = store.getPetNeedsWithDecay;
+
+  const petsToTest = [
+    { id: '2', key: 'raptor', name: 'Raptor the Velociraptor', shortName: 'Raptor', emoji: '🦎', avatar: '/assets/pets/raptor.png' },
+    { id: 'parent_pet_99', isCustom: true, name: 'Sparky the Star Dragon', shortName: 'Sparky', emoji: '🐉', avatar: 'https://example.com/sparky.png' }
+  ];
+
+  try {
+    if (typeof store.completeOnboarding === 'function') {
+      store.completeOnboarding();
+    }
+    store.getPetNeedsWithDecay = () => ({ hunger: 20, hygiene: 90, joy: 90, energy: 90 });
+
+    for (const pet of petsToTest) {
+      store.getActivePet = () => pet;
+      store.state.selectedHero = {
+        ...(origSelectedHero || {}),
+        id: 'hero_test_unified',
+        name: 'Leo',
+        age: 6,
+        activePetId: pet.id,
+        isScreenTimePaused: true,
+        screenTimeLockMessage: ''
+      };
+
+      // 1. DashboardView curfew banner, Sanctuary Check-In banner, and AI quest error message
+      const dashHtml = renderDashboardView();
+      assert.ok(dashHtml.includes(pet.avatar), `DashboardView banners should render ${pet.shortName} avatar badge`);
+      assert.ok(dashHtml.includes(`${pet.shortName} says:`), `DashboardView curfew copy should mention ${pet.shortName}`);
+      assert.ok(dashHtml.includes(`${pet.name} is feeling hungry! Swing by the Pet Sanctuary to say hello. ${pet.emoji}`), `DashboardView Sanctuary Check-In should bind ${pet.name} and ${pet.emoji}`);
+      assert.ok(!dashHtml.includes('🦖'), 'DashboardView must not leak hardcoded dino emoji');
+      const errMsg = formatAiQuestsErrorMessage(pet);
+      assert.equal(errMsg, `${pet.shortName} couldn't fetch new quests. Check your connection and try again.`);
+
+      // 2. ShopView item voice-line card icon matches active companion
+      setShopMode('digital');
+      const shopHtml = renderShopView();
+      assert.ok(shopHtml.includes(`${pet.emoji} "`), `ShopView item voice-line card should show ${pet.emoji}`);
+      assert.ok(!shopHtml.includes('🦖 "'), 'ShopView must not leak hardcoded dino emoji on item voice lines');
+
+      // 3. ArcadeModal screen-time lock overlay & round-finished bedtime curfew overlay
+      store.state.activeView = 'dashboard';
+      const outsideModal = new ArcadeModal('starlight_runner');
+      outsideModal.renderCurfewLockModal();
+      const lockRoot = document.getElementById('arcade-modal-root');
+      assert.ok(lockRoot && lockRoot.innerHTML.includes(pet.avatar), 'ArcadeModal curfew lock should show active companion badge');
+      assert.ok(lockRoot.innerHTML.includes('CLOSE ARCADE 🌟'), 'ArcadeModal opened outside Movement Hub should use neutral exit label');
+      assert.ok(!lockRoot.innerHTML.includes('🦖'), 'ArcadeModal curfew lock must not leak dino emoji');
+      outsideModal.close();
+
+      store.state.activeView = 'dance_party';
+      const hubModal = new ArcadeModal('starlight_runner');
+      hubModal.renderCurfewLockModal();
+      const hubLockRoot = document.getElementById('arcade-modal-root');
+      assert.ok(hubLockRoot && hubLockRoot.innerHTML.includes('BACK TO MOVEMENT HUB 🌟'), 'ArcadeModal opened from Movement Hub keeps Movement Hub exit label');
+      hubModal.close();
+
+      // Round-finished bedtime curfew overlay fallback copy
+      const overlayContainer = document.createElement('div');
+      overlayContainer.id = 'arcade-gameover-overlay';
+      const fakeModalEl = {
+        querySelector: (sel) => (sel === '#arcade-gameover-overlay' ? overlayContainer : null)
+      };
+      const gameOverModal = new ArcadeModal('starlight_runner');
+      gameOverModal.modalEl = fakeModalEl;
+      gameOverModal.renderGameOverOverlay(120, { locked: true, lockMessage: '' });
+      assert.ok(overlayContainer.innerHTML.includes(pet.avatar), 'ArcadeModal bedtime overlay should render active companion badge');
+      assert.ok(overlayContainer.innerHTML.includes(`${pet.shortName} says: Time to get cozy for sleep! ${pet.emoji}🌙`), 'ArcadeModal bedtime fallback should use active companion copy');
+      assert.ok(!/\bRex\b/.test(overlayContainer.innerHTML), 'ArcadeModal bedtime overlay must not leak Rex');
+
+      // 4. Voice Lab context resolution
+      const fakeStorage = {
+        getItem: () => JSON.stringify({
+          selectedHero: { id: 'hero_vl', name: 'Leo', activePetId: pet.id },
+          heroes: [{ id: 'hero_vl', name: 'Leo', activePetId: pet.id }],
+          customPets: pet.isCustom ? [pet] : []
+        })
+      };
+      const vlContext = readVoiceLabHeroContext(fakeStorage);
+      assert.equal(vlContext.companion.shortName, pet.shortName);
+      assert.equal(vlContext.companion.emoji, pet.emoji);
+
+      // 5. Companion greeting helper for Raptor & custom pet
+      const greeting = getCompanionGreeting(pet);
+      assert.ok(greeting.includes(pet.shortName) && !/\bRex\b/.test(greeting));
+    }
+  } finally {
+    store.getActivePet = origGetActivePet;
+    store.state.selectedHero = origSelectedHero;
+    store.state.activeView = origActiveView;
+    store.getPetNeedsWithDecay = origGetPetNeedsWithDecay;
   }
 });
 
