@@ -250,13 +250,16 @@ function computeNextTaskHeroSelection(currentIds, clickedHeroId, allHeroIds) {
   return allHeroIds.length > 0 && next.length >= allHeroIds.length ? [] : next;
 }
 
-// Every unlock of the Parent Panel opens on the Action Inbox.
+// Every unlock of the Parent Panel opens on the Action Inbox (unless a post-unlock intent overrides it on render).
 if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
   window.addEventListener('parent-panel-unlocked', () => {
     setActiveAdminTab('approvals');
     isAppDeviceDrawerOpen = false;
     newTaskHeroIds = [];
     activeTaskFilterHeroId = 'all';
+    editingKid = null;
+    editKidPhotoError = '';
+    editKidReturnView = null;
   });
 }
 
@@ -456,6 +459,36 @@ let addParentSuccess = null;
 let lastAuthorizedParent = null;
 let editingKid = null;
 let editKidPhotoError = '';
+let editKidReturnView = null;
+
+function applyPendingParentIntent(state) {
+  const intent = typeof store.consumePendingParentIntent === 'function' ? store.consumePendingParentIntent() : null;
+  if (!intent || intent.targetAction !== 'edit-hero') return;
+  const heroes = Array.isArray(state?.heroes) ? state.heroes : [];
+  const targetHero =
+    (intent.heroId ? heroes.find((h) => h.id === intent.heroId) : null) ||
+    heroes.find((h) => h.id === state?.selectedHero?.id) ||
+    state?.selectedHero ||
+    null;
+  if (!targetHero) return;
+  setActiveAdminTab('kids');
+  isAppDeviceDrawerOpen = false;
+  editingKid = { ...targetHero };
+  editKidPhotoError = '';
+  editKidReturnView = intent.returnView === 'profile' ? 'profile' : null;
+}
+
+function closeEditKidModal({ returnToOrigin = true } = {}) {
+  const returnView = returnToOrigin ? editKidReturnView : null;
+  editingKid = null;
+  editKidPhotoError = '';
+  editKidReturnView = null;
+  if (returnView) {
+    store.navigate(returnView);
+  } else {
+    store.notify();
+  }
+}
 let syncNowStatus = 'idle'; // 'idle' | 'verifying' | 'verified' | 'error'
 let syncNowError = '';
 let syncNowSuccessMessage = '';
@@ -713,6 +746,7 @@ function safeHexColor(color, fallback = '#06b6d4') {
 
 export function renderParentPortalView() {
   const state = store.getState();
+  applyPendingParentIntent(state);
   const heroes = state.heroes;
   const pending = state.pendingApprovals;
   const taskForest = state.taskForest;
@@ -3874,8 +3908,7 @@ export function attachParentPortalListeners() {
   });
   registerModalDismissHandler('edit-kid', () => {
     if (!editingKid) return false;
-    editingKid = null;
-    store.notify();
+    closeEditKidModal();
     return true;
   });
   registerModalDismissHandler('delete-kid', () => {
@@ -5432,6 +5465,7 @@ export function attachParentPortalListeners() {
       if (kid) {
         editingKid = { ...kid };
         editKidPhotoError = '';
+        editKidReturnView = null;
         Sound.click();
         store.notify();
       }
@@ -5441,20 +5475,16 @@ export function attachParentPortalListeners() {
   const closeEditKidBtn = document.getElementById('edit-kid-modal-close-btn');
   if (closeEditKidBtn) {
     closeEditKidBtn.addEventListener('click', () => {
-      editingKid = null;
-      editKidPhotoError = '';
       Sound.click();
-      store.notify();
+      closeEditKidModal();
     });
   }
 
   const cancelEditKidBtn = document.getElementById('edit-kid-cancel-btn');
   if (cancelEditKidBtn) {
     cancelEditKidBtn.addEventListener('click', () => {
-      editingKid = null;
-      editKidPhotoError = '';
       Sound.click();
-      store.notify();
+      closeEditKidModal();
     });
   }
 
@@ -5462,9 +5492,7 @@ export function attachParentPortalListeners() {
   if (editKidBackdrop) {
     editKidBackdrop.addEventListener('click', (e) => {
       if (e.target === editKidBackdrop) {
-        editingKid = null;
-        editKidPhotoError = '';
-        store.notify();
+        closeEditKidModal();
       }
     });
   }
@@ -5657,8 +5685,7 @@ export function attachParentPortalListeners() {
         steeringDraft = null;
       }
 
-      editingKid = null;
-      store.notify();
+      closeEditKidModal();
     });
   }
 

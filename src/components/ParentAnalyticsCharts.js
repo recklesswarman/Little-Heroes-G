@@ -66,6 +66,51 @@ let windowResizeListener = null;
 let resizeRafId = null;
 // Bumped by every dispose, so a draw that was waiting for ECharts to download knows it is out of date.
 let chartsGeneration = 0;
+// Render-cycle handoff so renderAnalyticsChartsSection() and initAnalyticsCharts() share one aggregation pass.
+let pendingRenderMetrics = null;
+
+const SHORT_WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const US_DATE_STRING_RE = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/;
+
+function formatLocalDateKey(year, month, day) {
+  const mm = month < 10 ? `0${month}` : `${month}`;
+  const dd = day < 10 ? `0${day}` : `${day}`;
+  return `${year}-${mm}-${dd}`;
+}
+
+function dateToLocalDateKey(date) {
+  return formatLocalDateKey(date.getFullYear(), date.getMonth() + 1, date.getDate());
+}
+
+function resolveLogLocalDateKey(log) {
+  const rawTimestamp = log.completedAt || log.timestamp;
+  if (rawTimestamp) {
+    const logDate = new Date(rawTimestamp);
+    if (!Number.isNaN(logDate.getTime())) {
+      return dateToLocalDateKey(logDate);
+    }
+  }
+  if (typeof log.dateString === 'string' && log.dateString.length > 0) {
+    const match = US_DATE_STRING_RE.exec(log.dateString);
+    if (match) {
+      const month = Number(match[1]);
+      const day = Number(match[2]);
+      const year = Number(match[3]);
+      if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+        const check = new Date(year, month - 1, day);
+        if (check.getFullYear() === year && check.getMonth() === month - 1 && check.getDate() === day) {
+          return formatLocalDateKey(year, month, day);
+        }
+      }
+      return null;
+    }
+    const parsed = new Date(log.dateString);
+    if (!Number.isNaN(parsed.getTime())) {
+      return dateToLocalDateKey(parsed);
+    }
+  }
+  return null;
+}
 
 /** Read-only accessor for active ECharts instances (used by lifecycle checks and tests). */
 export function getAnalyticsChartInstances() {
@@ -237,6 +282,15 @@ export function renderAnalyticsChartsSection(selectedKidId = 'all', timeframe = 
   const state = store.getState() || {};
   const heroes = state.heroes || (state.selectedHero ? [state.selectedHero] : []);
   const metrics = aggregateMetrics(selectedKidId, timeframe);
+  pendingRenderMetrics = {
+    selectedKidId,
+    timeframe,
+    heroes: state.heroes,
+    selectedHero: state.selectedHero,
+    completionLogs: state.taskCompletionLogs,
+    ledgerLogs: state.taskLedgerLogs,
+    metrics
+  };
   const routineAriaLabel = buildRoutineConsistencyDescription(metrics.routine);
   const screenTimeAriaLabel = buildScreenTimeBalanceDescription(metrics.screenTime);
 
@@ -358,43 +412,62 @@ export function aggregateMetrics(selectedKidId = 'all', timeframe = '7d') {
   const redeemedMinutes = [];
   const netBalance = [];
 
+  // Single-pass O(C) bucketing of approved/completed completion logs by local YYYY-MM-DD key
+  const dayBuckets = new Map();
+  for (let idx = 0; idx < completionLogs.length; idx++) {
+    const log = completionLogs[idx];
+    if (!log) continue;
+    if (selectedKidId !== 'all' && log.heroId && log.heroId !== selectedKidId) {
+      continue;
+    }
+    if (log.status !== 'approved' && log.status !== 'completed') {
+      continue;
+    }
+    const dateKey = resolveLogLocalDateKey(log);
+    if (!dateKey) continue;
+
+    let bucket = dayBuckets.get(dateKey);
+    if (!bucket) {
+      bucket = { count: 0, points: 0 };
+      dayBuckets.set(dateKey, bucket);
+    }
+    bucket.count += 1;
+    bucket.points += Number(log.pointsAwarded) || 0;
+  }
+
+  // Single-pass O(L) historical screen-time ledger check with early exit
+  const hasHistoricalScreenLedger = ledgerLogs.some((entry) => {
+    if (!entry?.action || !entry.action.toLowerCase().includes('screen')) return false;
+    if (selectedKidId !== 'all' && entry.kid && primaryKid.name && !entry.kid.includes(primaryKid.name)) return false;
+    return true;
+  });
+
+  const expectedPerKid = 4; // Standard daily core routines (morning, brushing, learning, bedtime)
+  const totalExpected = Math.max(1, expectedPerKid * targetKids.length);
+  const todayRedeemedBase = targetKids.reduce((acc, h) => acc + (Number(h.screenTimeUsedToday) || 0), 0);
+
   const now = new Date();
+  const baseYear = now.getFullYear();
+  const baseMonth = now.getMonth();
+  const baseDate = now.getDate();
+
   // Build daily timeline from (daysCount - 1) days ago up to today
   for (let i = daysCount - 1; i >= 0; i--) {
-    const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - i);
+    const d = new Date(baseYear, baseMonth, baseDate - i);
     const month = d.getMonth() + 1;
     const day = d.getDate();
     const dateLabel = daysCount === 7
-      ? `${d.toLocaleDateString('en-US', { weekday: 'short' })} ${month}/${day}`
+      ? `${SHORT_WEEKDAYS[d.getDay()]} ${month}/${day}`
       : `${month}/${day}`;
     dates.push(dateLabel);
 
-    // Filter completion logs matching date & selected kid(s)
-    const logsOnDay = completionLogs.filter(log => {
-      // Kid filter
-      if (selectedKidId !== 'all' && log.heroId && log.heroId !== selectedKidId) {
-        return false;
-      }
-      // Date filter
-      const logDate = log.completedAt ? new Date(log.completedAt) : (log.timestamp ? new Date(log.timestamp) : null);
-      if (logDate && !isNaN(logDate.getTime())) {
-        return logDate.toDateString() === d.toDateString();
-      }
-      if (log.dateString) {
-        return log.dateString === `${month}/${day}/${d.getFullYear()}` ||
-               log.dateString === d.toLocaleDateString('en-US');
-      }
-      return false;
-    });
+    const bucket = dayBuckets.get(formatLocalDateKey(d.getFullYear(), month, day));
+    const approvedCount = bucket ? bucket.count : 0;
 
     // Calculate completion %
-    const expectedPerKid = 4; // Standard daily core routines (morning, brushing, learning, bedtime)
-    const totalExpected = Math.max(1, expectedPerKid * targetKids.length);
-    const approvedOrCompleted = logsOnDay.filter(l => l.status === 'approved' || l.status === 'completed');
     let rate;
-
-    if (approvedOrCompleted.length > 0) {
-      rate = Math.min(100, Math.round((approvedOrCompleted.length / totalExpected) * 100));
+    if (approvedCount > 0) {
+      rate = Math.min(100, Math.round((approvedCount / totalExpected) * 100));
     } else {
       // Deterministic streak-aligned baseline for days when logs are sparse
       const dayOffsetFromToday = i;
@@ -430,9 +503,8 @@ export function aggregateMetrics(selectedKidId = 'all', timeframe = '7d') {
 
     // Calculate responsibility earned minutes
     let earned;
-    if (approvedOrCompleted.length > 0) {
-      const pts = approvedOrCompleted.reduce((sum, l) => sum + (Number(l.pointsAwarded) || 0), 0);
-      earned = pts * screenTimeRate;
+    if (approvedCount > 0) {
+      earned = bucket.points * screenTimeRate;
     } else {
       earned = Math.round(rate * 0.45 * screenTimeRate);
     }
@@ -442,20 +514,13 @@ export function aggregateMetrics(selectedKidId = 'all', timeframe = '7d') {
     let redeemed;
     if (i === 0) {
       // Today: use actual live consumption
-      redeemed = targetKids.reduce((acc, h) => acc + (Number(h.screenTimeUsedToday) || 0), 0);
+      redeemed = todayRedeemedBase;
       if (redeemed === 0 && earned > 20) redeemed = 15;
     } else {
       // Historical days: inspect ledger redemptions or estimate realistic consumption
-      const ledgerOnDay = ledgerLogs.filter(entry => {
-        if (!entry.action || !entry.action.toLowerCase().includes('screen')) return false;
-        if (selectedKidId !== 'all' && entry.kid && primaryKid.name && !entry.kid.includes(primaryKid.name)) return false;
-        return true;
-      });
-      if (ledgerOnDay.length > 0) {
-        redeemed = 30;
-      } else {
-        redeemed = Math.min(dailyCap, Math.round(earned * 0.7));
-      }
+      redeemed = hasHistoricalScreenLedger
+        ? 30
+        : Math.min(dailyCap, Math.round(earned * 0.7));
     }
     redeemedMinutes.push(redeemed);
     netBalance.push(earned - redeemed);
@@ -718,6 +783,7 @@ export function getScreenTimeBalanceOption({ dates, earnedMinutes, redeemedMinut
  */
 export function disposeAnalyticsCharts() {
   chartsGeneration += 1;
+  pendingRenderMetrics = null;
   if (resizeRafId !== null) {
     if (typeof cancelAnimationFrame === 'function') {
       cancelAnimationFrame(resizeRafId);
@@ -827,15 +893,29 @@ function renderChartLoadError({ selectedKidId = 'all', timeframe = '7d' } = {}) 
  * call made while it loads wins, and a failed download renders an inline error notice with a retry action and opens
  * the daily data tables so exact numbers stay readable.
  */
-export function initAnalyticsCharts({ selectedKidId = 'all', timeframe = '7d' } = {}) {
-  // Always cleanup prior instances first
+export function initAnalyticsCharts({ selectedKidId = 'all', timeframe = '7d', metrics = null } = {}) {
+  let resolvedMetrics = metrics;
+  if (!resolvedMetrics && pendingRenderMetrics) {
+    const state = store.getState() || {};
+    if (
+      pendingRenderMetrics.selectedKidId === selectedKidId &&
+      pendingRenderMetrics.timeframe === timeframe &&
+      pendingRenderMetrics.heroes === state.heroes &&
+      pendingRenderMetrics.selectedHero === state.selectedHero &&
+      pendingRenderMetrics.completionLogs === state.taskCompletionLogs &&
+      pendingRenderMetrics.ledgerLogs === state.taskLedgerLogs
+    ) {
+      resolvedMetrics = pendingRenderMetrics.metrics;
+    }
+  }
+  // Always cleanup prior instances first (also clears pendingRenderMetrics)
   disposeAnalyticsCharts();
   registerActiveCanvas(disposeAnalyticsCharts);
   const generation = chartsGeneration;
   return loadEcharts()
     .then((echarts) => {
       if (generation === chartsGeneration) {
-        drawAnalyticsCharts(echarts, { selectedKidId, timeframe });
+        drawAnalyticsCharts(echarts, { selectedKidId, timeframe, metrics: resolvedMetrics });
       }
     })
     .catch((err) => {
@@ -876,7 +956,7 @@ export function updateAnalyticsCharts({ selectedKidId = 'all', timeframe = '7d' 
   return initAnalyticsCharts({ selectedKidId, timeframe });
 }
 
-function drawAnalyticsCharts(echarts, { selectedKidId, timeframe }) {
+function drawAnalyticsCharts(echarts, { selectedKidId, timeframe, metrics = null }) {
 
   if (typeof document === 'undefined') return;
 
@@ -907,10 +987,10 @@ function drawAnalyticsCharts(echarts, { selectedKidId, timeframe }) {
   routineChartInstance = echarts.init(routineEl, null, { renderer: 'canvas' });
   screenTimeChartInstance = echarts.init(screenTimeEl, null, { renderer: 'canvas' });
 
-  // Compute metrics and apply options
-  const metrics = aggregateMetrics(selectedKidId, timeframe);
-  routineChartInstance.setOption(getRoutineConsistencyOption(metrics.routine));
-  screenTimeChartInstance.setOption(getScreenTimeBalanceOption(metrics.screenTime));
+  // Reuse render-cycle metrics when available; fall back to fresh aggregation for direct/retry calls
+  const resolvedMetrics = metrics || aggregateMetrics(selectedKidId, timeframe);
+  routineChartInstance.setOption(getRoutineConsistencyOption(resolvedMetrics.routine));
+  screenTimeChartInstance.setOption(getScreenTimeBalanceOption(resolvedMetrics.screenTime));
 
   if (recoveryHeadingId) {
     focusRecoveryTarget(`#${recoveryHeadingId}`, { preventScroll: true });

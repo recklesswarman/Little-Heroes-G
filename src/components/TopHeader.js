@@ -28,6 +28,24 @@ let outsideClickHandler = null;
 let popoverKeydownHandler = null;
 let shouldFocusSyncPopoverOnRender = false;
 let shouldRestoreSyncPillFocusOnRender = false;
+let parentGateOpening = false;
+let parentGateOpeningTimer = null;
+
+function clearParentGateOpening() {
+  parentGateOpening = false;
+  if (parentGateOpeningTimer !== null) {
+    clearTimeout(parentGateOpeningTimer);
+    parentGateOpeningTimer = null;
+  }
+  if (typeof document !== 'undefined') {
+    const btn = document.getElementById('header-lock-btn');
+    if (btn) {
+      btn.disabled = false;
+      btn.removeAttribute?.('aria-busy');
+      btn.classList?.remove?.('opacity-75', 'cursor-wait');
+    }
+  }
+}
 
 /** Short build id for the header badge, e.g. 'v1.0.0-6f8c88f' -> '6f8c88f'. */
 export function getBuildLabel(raw = (typeof window !== 'undefined' ? window.__LITTLE_HEROES_VERSION__ : '')) {
@@ -460,12 +478,14 @@ export function renderTopHeader({ viewportWidth } = {}) {
 
         <!-- Parent Gate Lock Button: icon-only gear. Its keyboard focus ring (3px outline) comes from
              the shared .chunky-btn-sm:focus-visible rule in src/styles/index.css. -->
-        <button id="header-lock-btn" type="button" title="Parents" aria-label="Parents"${isParentPortalActive ? ' aria-current="page"' : ''} class="rounded-xl w-11 h-11 min-w-[44px] min-h-[44px] chunky-btn-sm border active:scale-95 flex items-center justify-center transition-all shrink-0 ${
+        <button id="header-lock-btn" type="button" title="Parents" aria-label="Parents"${isParentPortalActive ? ' aria-current="page"' : ''}${parentGateOpening ? ' disabled aria-busy="true"' : ''} class="rounded-xl w-11 h-11 min-w-[44px] min-h-[44px] chunky-btn-sm border active:scale-95 flex items-center justify-center transition-all shrink-0 ${
+          parentGateOpening ? 'opacity-75 cursor-wait ' : ''
+        }${
           isParentPortalActive
             ? 'bg-secondary/20 text-secondary border-secondary ring-2 ring-secondary/80 ring-offset-1 ring-offset-surface'
             : 'bg-surface-container-highest text-secondary hover:text-inverse-surface border-secondary/40 hover:bg-surface-bright'
         }">
-          ${renderIcon('settings', { className: 'text-xl sm:text-2xl', filled: true })}
+          ${renderIcon('settings', { className: `text-xl sm:text-2xl${parentGateOpening ? ' motion-safe:animate-spin' : ''}`, filled: true })}
         </button>
       </div>
     </header>
@@ -645,10 +665,22 @@ export function attachTopHeaderListeners() {
   const lockBtn = document.getElementById('header-lock-btn');
   if (lockBtn) {
     lockBtn.addEventListener('click', () => {
+      if (parentGateOpening) return;
       Sound.click();
       if (isGuestPreview()) {
         store.openPreviewSignUpPrompt('Parent Portal');
         return;
+      }
+      parentGateOpening = true;
+      lockBtn.disabled = true;
+      lockBtn.setAttribute?.('aria-busy', 'true');
+      lockBtn.classList?.add?.('opacity-75', 'cursor-wait');
+      if (parentGateOpeningTimer !== null) clearTimeout(parentGateOpeningTimer);
+      parentGateOpeningTimer = setTimeout(() => {
+        clearParentGateOpening();
+      }, 350);
+      if (typeof parentGateOpeningTimer?.unref === 'function') {
+        parentGateOpeningTimer.unref();
       }
       // Security Enforcement: Header button ALWAYS locks and requires fresh adult authentication
       store.lockParentSession();
