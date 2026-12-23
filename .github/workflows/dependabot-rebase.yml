@@ -39,14 +39,43 @@ jobs:
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
+      # Mint a short-lived GitHub App installation token scoped to this repository
+      # when BOT_APP_CLIENT_ID and BOT_APP_PRIVATE_KEY are configured, matching
+      # nightly-security-fix.yml.
+      - name: Check GitHub App secrets
+        id: app-secrets
+        env:
+          BOT_APP_CLIENT_ID: ${{ secrets.BOT_APP_CLIENT_ID }}
+          BOT_APP_PRIVATE_KEY: ${{ secrets.BOT_APP_PRIVATE_KEY }}
+        run: |
+          if [ -n "$BOT_APP_CLIENT_ID" ] && [ -n "$BOT_APP_PRIVATE_KEY" ]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Mint GitHub App token
+        id: app-token
+        if: steps.app-secrets.outputs.configured == 'true'
+        continue-on-error: true
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ secrets.BOT_APP_CLIENT_ID }}
+          private-key: ${{ secrets.BOT_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+          permission-pull-requests: write
+
       # `@dependabot rebase` comments posted with `GITHUB_TOKEN` authenticate as
       # `github-actions[bot]`, which Dependabot rejects for lacking push access.
-      # Use `DEPENDABOT_REBASE_TOKEN` (falling back to `PR_AGENT_PUSH_TOKEN`) for
-      # comment creation and keep `GITHUB_TOKEN` for read-only repository queries.
+      # Resolve the comment token from `DEPENDABOT_REBASE_TOKEN`, then
+      # `PR_AGENT_PUSH_TOKEN`, then the minted GitHub App token, and keep
+      # `GITHUB_TOKEN` strictly for read-only repository queries.
       - name: Rebase stale or failing Dependabot PRs
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          DEPENDABOT_REBASE_TOKEN: ${{ secrets.DEPENDABOT_REBASE_TOKEN || secrets.PR_AGENT_PUSH_TOKEN }}
+          DEPENDABOT_REBASE_TOKEN: ${{ secrets.DEPENDABOT_REBASE_TOKEN || secrets.PR_AGENT_PUSH_TOKEN || steps.app-token.outputs.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           MAIN_SHA: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || '' }}
           DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run || false }}
