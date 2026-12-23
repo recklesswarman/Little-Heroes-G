@@ -702,13 +702,17 @@ export async function buildModelInput(model, { prompt, seed, negative_prompt }) 
   return { prompt: String(prompt).slice(0, FLUX_PROMPT_CHARS), steps: FLUX_STEPS };
 }
 
+function base64ToBytes(base64) {
+  const bin = atob(base64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return bytes;
+}
+
 /** Normalise what a model returned (binary stream, or JSON with base64) into JPEG/PNG bytes. */
 export async function resultToBytes(result) {
   if (result && typeof result === "object" && typeof result.image === "string") {
-    const bin = atob(result.image);
-    const bytes = new Uint8Array(bin.length);
-    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-    return bytes;
+    return base64ToBytes(result.image);
   }
   return new Uint8Array(await new Response(result).arrayBuffer());
 }
@@ -718,6 +722,46 @@ function sniffMime(bytes) {
   if (bytes[0] === 0xff && bytes[1] === 0xd8) return "image/jpeg";
   if (bytes[0] === 0x52 && bytes[1] === 0x49) return "image/webp";
   return "image/jpeg";
+}
+
+function isBase64Descriptor(value) {
+  return Boolean(value && typeof value === "object" && typeof value.base64 === "string");
+}
+
+function base64DecodedByteLength(base64) {
+  const len = base64.length;
+  if (len === 0) return 0;
+  if (len % 4 === 1) throw new Error("model returned invalid base64");
+  let padding = 0;
+  if (base64.endsWith("==")) padding = 2;
+  else if (base64.endsWith("=")) padding = 1;
+  return Math.floor((len * 3) / 4) - padding;
+}
+
+function sniffMimeFromBase64(base64) {
+  const headerBin = atob(base64.slice(0, 4));
+  const headerBytes = new Uint8Array(headerBin.length);
+  for (let i = 0; i < headerBin.length; i++) headerBytes[i] = headerBin.charCodeAt(i);
+  return sniffMime(headerBytes);
+}
+
+/**
+ * Keep FLUX base64 strings intact in O(1) when returning JSON without cutout,
+ * avoiding a full-image decode and re-encode round-trip.
+ */
+async function normalizeModelResult(result, allowBase64Passthrough) {
+  if (allowBase64Passthrough && result && typeof result === "object" && typeof result.image === "string") {
+    let base64 = result.image;
+    if (base64.length > 0 && (/\s/.test(base64[0]) || /\s/.test(base64[base64.length - 1]))) {
+      base64 = base64.trim();
+    }
+    const byteLength = base64DecodedByteLength(base64);
+    if (byteLength < 1000) {
+      return { base64, byteLength, mimeType: "image/jpeg" };
+    }
+    return { base64, byteLength, mimeType: sniffMimeFromBase64(base64) };
+  }
+  return resultToBytes(result);
 }
 
 function maskClientIp(ip) {
@@ -906,12 +950,19 @@ export default {
       let usedModel = "";
 
       const wantCutout = body.cutout === true;
+      const allowBase64Passthrough = !wantCutout && format !== "image" && format !== "binary";
       const syncQuota = shouldSyncQuota(request, url);
-      const finish = async (outBytes, model, extra = {}) => {
-        let finalBytes = outBytes;
+      const finish = async (outPayload, model, extra = {}) => {
+        let finalBytes = outPayload;
         let cutDone = false;
-        if (wantCutout) ({ bytes: finalBytes, cutout: cutDone } = await cutoutBytes(env, outBytes, traceFields));
-        return { finalBytes, cutDone, model, extra };
+        if (wantCutout) {
+          const rawBytes = isBase64Descriptor(outPayload) ? base64ToBytes(outPayload.base64) : outPayload;
+          ({ bytes: finalBytes, cutout: cutDone } = await cutoutBytes(env, rawBytes, traceFields));
+        }
+        const mimeType = cutDone
+          ? "image/webp"
+          : (isBase64Descriptor(finalBytes) ? finalBytes.mimeType : sniffMime(finalBytes));
+        return { finalBytes, cutDone, mimeType, model, extra };
       };
 
       // "Change it": edit an existing picture. Never falls back to plain text-to-image,
@@ -925,7 +976,7 @@ export default {
         for (const model of editModels) {
           try {
             const result = await env.AI.run(model, await buildKleinInput({ prompt: buildEditPrompt(prompt), seed, references: [source], raw: true }));
-            const out = await resultToBytes(result);
+            const out = await normalizeModelResult(result, allowBase64Passthrough);
             if (out.byteLength < 1000) throw new Error(`model returned only ${out.byteLength} bytes`);
             bytes = out;
             usedModel = model;
@@ -951,7 +1002,7 @@ export default {
           traceContext: trace,
           syncQuota
         });
-        return respond(imageResponse(done.finalBytes, done.cutDone ? "image/webp" : sniffMime(done.finalBytes), format, {
+        return respond(imageResponse(done.finalBytes, done.mimeType, format, {
           model: usedModel, cutout: wantCutout ? done.cutDone : undefined, edited: true, prompt, seed, attempts
         }, { ...corsHeaders, ...quotaHeaders(dailyUsage) }), "image_edited", {
           mode: "edit",
@@ -974,7 +1025,7 @@ export default {
       if (references.length) {
         try {
           const result = await env.AI.run(FLUX2_KLEIN, await buildKleinInput({ prompt, seed, references }));
-          const out = await resultToBytes(result);
+          const out = await normalizeModelResult(result, allowBase64Passthrough);
           if (out.byteLength < 1000) throw new Error(`model returned only ${out.byteLength} bytes`);
           bytes = out;
           usedModel = FLUX2_KLEIN;
@@ -988,7 +1039,7 @@ export default {
       for (const model of bytes ? [] : buildModelOrder(requestedModel === FLUX2_KLEIN ? MODEL_CHAIN[0] : requestedModel)) {
         try {
           const result = await env.AI.run(model, await buildModelInput(model, { prompt, seed, negative_prompt }));
-          const out = await resultToBytes(result);
+          const out = await normalizeModelResult(result, allowBase64Passthrough);
           if (out.byteLength < 1000) throw new Error(`model returned only ${out.byteLength} bytes`);
           bytes = out;
           usedModel = model;
@@ -1016,7 +1067,7 @@ export default {
         traceContext: trace,
         syncQuota
       });
-      return respond(imageResponse(done.finalBytes, done.cutDone ? "image/webp" : sniffMime(done.finalBytes), format, {
+      return respond(imageResponse(done.finalBytes, done.mimeType, format, {
         model: usedModel,
         cutout: wantCutout ? done.cutDone : undefined,
         attempts,
@@ -1048,22 +1099,25 @@ export default {
 };
 
 /** Raw image or JSON data-URI response, depending on the requested format. */
-function imageResponse(bytes, mimeType, format, info, corsHeaders) {
+function imageResponse(payload, mimeType, format, info, corsHeaders) {
+  const resolvedMime = mimeType || (isBase64Descriptor(payload) ? payload.mimeType : sniffMime(payload));
   if (format === "image" || format === "binary") {
-    return new Response(bytes, {
+    const rawBytes = isBase64Descriptor(payload) ? base64ToBytes(payload.base64) : payload;
+    return new Response(rawBytes, {
       status: 200,
       headers: {
-        "Content-Type": mimeType,
+        "Content-Type": resolvedMime,
         "X-Image-Model": info.model,
         "Cache-Control": "public, max-age=604800, immutable",
         ...corsHeaders
       }
     });
   }
+  const base64 = isBase64Descriptor(payload) ? payload.base64 : arrayBufferToBase64(payload);
   return json({
     success: true,
-    dataUri: `data:${mimeType};base64,${arrayBufferToBase64(bytes)}`,
-    mimeType,
+    dataUri: `data:${resolvedMime};base64,${base64}`,
+    mimeType: resolvedMime,
     model: info.model,
     fallbackFrom: info.attempts && info.attempts.length ? info.attempts : undefined,
     usedReferences: info.usedReferences,

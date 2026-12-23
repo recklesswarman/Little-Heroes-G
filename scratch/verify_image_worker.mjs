@@ -422,6 +422,97 @@ await check('apphosting.yaml documents the NTFY_OPS_INGEST_TOKEN RUNTIME secret 
   );
 });
 
+await check('FLUX base64 passthrough does not call btoa and passes at most 4 chars to atob', async () => {
+  const bytes = jpeg();
+  const payload = b64(bytes);
+  const realAtob = globalThis.atob;
+  const realBtoa = globalThis.btoa;
+  const atobLens = [];
+  let btoaCalls = 0;
+  globalThis.atob = (str) => { atobLens.push(String(str).length); return realAtob(str); };
+  globalThis.btoa = (str) => { btoaCalls++; return realBtoa(str); };
+  try {
+    const res = await call({ AI: fakeAI({ [FLUX]: () => ({ image: payload }) }) }, { prompt: 'starry sky', model: FLUX, format: 'base64', cutout: false });
+    const body = await res.json();
+    assert.strictEqual(res.status, 200);
+    assert.strictEqual(body.mimeType, 'image/jpeg');
+    assert.strictEqual(body.dataUri, `data:image/jpeg;base64,${payload}`);
+    assert.strictEqual(btoaCalls, 0, 'btoa must not be called on FLUX base64 passthrough');
+    assert.ok(atobLens.length >= 1, 'atob should sniff the header');
+    assert.ok(atobLens.every((len) => len <= 4), `atob received more than 4 characters: ${atobLens.join(', ')}`);
+  } finally {
+    globalThis.atob = realAtob;
+    globalThis.btoa = realBtoa;
+  }
+});
+await check('FLUX base64 passthrough preserves dataUri, mimeType, and logged bytes for PNG, JPEG, WebP, and whitespace-padded strings', async () => {
+  const makePayload = (h0, h1, size) => { const b = new Uint8Array(size); b[0] = h0; b[1] = h1; return b; };
+  const cases = [
+    { name: 'png', bytes: makePayload(0x89, 0x50, 4000), mime: 'image/png', format: 'base64' },
+    { name: 'jpeg', bytes: makePayload(0xff, 0xd8, 4001), mime: 'image/jpeg', format: 'json' },
+    { name: 'webp', bytes: makePayload(0x52, 0x49, 4002), mime: 'image/webp', format: 'base64' },
+    { name: 'fallback-jpeg', bytes: makePayload(0x00, 0x01, 4000), mime: 'image/jpeg', format: 'json' },
+  ];
+  for (const tc of cases) {
+    const encoded = b64(tc.bytes);
+    const padded = tc.name === 'png' ? `  \n${encoded}\n  ` : encoded;
+    const logs = [];
+    const origLog = console.log;
+    console.log = (line) => { logs.push(line); };
+    let res;
+    try {
+      res = await call({ AI: fakeAI({ [FLUX]: () => ({ image: padded }) }) }, { prompt: tc.name, model: FLUX, format: tc.format, cutout: false });
+    } finally {
+      console.log = origLog;
+    }
+    const body = await res.json();
+    assert.strictEqual(res.status, 200, tc.name);
+    assert.strictEqual(body.mimeType, tc.mime, `${tc.name} mimeType`);
+    assert.strictEqual(body.dataUri, `data:${tc.mime};base64,${encoded}`, `${tc.name} dataUri`);
+    const genLog = logs.map((l) => { try { return JSON.parse(l); } catch { return null; } }).find((e) => e && e.event === 'image_generated');
+    assert.ok(genLog, `${tc.name} emitted image_generated log`);
+    assert.strictEqual(genLog.bytes, tc.bytes.byteLength, `${tc.name} logged decoded byteLength`);
+  }
+});
+await check('FLUX base64 payload under 1,000 decoded bytes falls back to the next model in MODEL_CHAIN', async () => {
+  const small999 = new Uint8Array(999);
+  small999[0] = 0xff; small999[1] = 0xd8;
+  const exact1000 = new Uint8Array(1000);
+  exact1000[0] = 0x89; exact1000[1] = 0x50;
+  const log = [];
+  const resFallback = await call({ AI: fakeAI({ [FLUX]: () => ({ image: b64(small999) }), [KLEIN]: () => ({ image: b64(exact1000) }) }, log) }, { prompt: 'p', model: FLUX, format: 'base64' });
+  const bodyFallback = await resFallback.json();
+  assert.strictEqual(resFallback.status, 200);
+  assert.strictEqual(bodyFallback.model, KLEIN);
+  assert.strictEqual(bodyFallback.mimeType, 'image/png');
+  assert.strictEqual(bodyFallback.fallbackFrom[0].model, FLUX);
+  assert.ok(bodyFallback.fallbackFrom[0].error.includes('999 bytes'));
+  assert.deepStrictEqual(log.map(l => l.model), [FLUX, KLEIN]);
+});
+await check('edit and reference-image FLUX base64 responses pass through without calling btoa', async () => {
+  const imgBytes = jpeg();
+  const imgB64 = b64(imgBytes);
+  const inputUri = `data:image/jpeg;base64,${imgB64}`;
+  const realBtoa = globalThis.btoa;
+  let btoaCalls = 0;
+  globalThis.btoa = (str) => { btoaCalls++; return realBtoa(str); };
+  try {
+    const editRes = await call({ AI: fakeAI({ [KLEIN]: () => ({ image: imgB64 }) }) }, { prompt: 'add a hat', mode: 'edit', image: inputUri, format: 'base64', cutout: false });
+    const editBody = await editRes.json();
+    assert.strictEqual(editRes.status, 200);
+    assert.strictEqual(editBody.edited, true);
+    assert.strictEqual(editBody.dataUri, inputUri);
+    const refRes = await call({ AI: fakeAI({ [KLEIN]: () => ({ image: imgB64 }) }) }, { prompt: 'same hero in forest', referenceImages: [inputUri], format: 'base64', cutout: false });
+    const refBody = await refRes.json();
+    assert.strictEqual(refRes.status, 200);
+    assert.strictEqual(refBody.usedReferences, 1);
+    assert.strictEqual(refBody.dataUri, inputUri);
+    assert.strictEqual(btoaCalls, 0, 'btoa must not be called for edit or reference passthrough');
+  } finally {
+    globalThis.btoa = realBtoa;
+  }
+});
+
 if (failed) { console.error(`${failed} check(s) failed`); process.exit(1); }
 console.log('all passed');
 process.exit(0);
