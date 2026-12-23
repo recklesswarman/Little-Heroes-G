@@ -22,7 +22,7 @@ import {
   storyWeaverAttribution,
   storyWeaverBookUrl
 } from '../../shared/storyweaver/normalize.js';
-import { renderIcon, renderIconButton } from '../utils/icon.js';
+import { renderIcon } from '../utils/icon.js';
 import { defaultReadingLevelForHero } from '../../shared/storyweaver/library.js';
 import { checkBookSafety, filterSafeBooks, normalizeBlockedBookTopics } from '../../shared/storyweaver/safety.js';
 import { resolveHeroPersonalization } from '../../shared/heroPersonalization.js';
@@ -411,10 +411,12 @@ export function renderStoryLibraryView() {
         : 'Some books are tucked away for your family. Try another reading level or ask a grown-up to help pick a new shelf!')
     : 'No books match these filters yet. Tap "More books" or try another level.';
 
+  const backTarget = store.getSubViewReturnTarget('story_library');
+
   return `
     <div class="min-h-screen bg-[#050f18] px-3 pt-3 sm:px-6 sm:pt-5 flex flex-col gap-4 pb-safe-28">
-      <header class="flex items-center gap-3">
-        ${renderIconButton({ icon: 'arrow_back', label: 'Back', id: 'story-library-back-btn', className: 'w-11 h-11 rounded-full bg-[#0f2334] text-slate-200 flex items-center justify-center border border-surface-container-highest hover:border-[#00d2d3]/60 hover:text-[#00d2d3] active:scale-95 transition-all shrink-0', title: 'Back' })}
+      <header class="flex flex-wrap items-center gap-3">
+        <button type="button" id="story-library-back-btn" class="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#16202e] hover:bg-[#1c283a] border border-slate-700/80 text-white font-semibold text-xs sm:text-sm min-h-[44px] active:scale-95 transition-colors cursor-pointer shrink-0"><span aria-hidden="true" class="text-[#34d399] font-black">←</span> <span>${escapeHtml(backTarget.label)}</span></button>
         <div class="min-w-0">
           <h2 class="font-headline font-black text-xl sm:text-2xl text-white">Picture Book Library</h2>
           <p class="text-xs font-bold text-[#00d2d3]">Picked for ${escapeHtml(heroName)} · Level ${heroTier}${interestSummary ? ` · ${escapeHtml(interestSummary)}` : ''}</p>
@@ -505,7 +507,7 @@ export function attachStoryLibraryListeners() {
 
   document.getElementById('story-library-back-btn')?.addEventListener('click', () => {
     Sound.bloop();
-    store.navigate('bedtime_sanctuary');
+    store.returnFromSubView('story_library');
   });
 
   document.querySelectorAll('.story-library-level-btn').forEach(btn => {

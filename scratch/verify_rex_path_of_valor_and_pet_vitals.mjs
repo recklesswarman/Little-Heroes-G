@@ -143,7 +143,7 @@ heroA.lastBrushedEvening = null;
 heroA.dentalBadges = ['enamel_guardian', 'morning_sparkle'];
 heroA.dentalBattleHistory = [{ bossId: 'sugar_gremlin', outcome: 'victory', timestamp: Date.now() }];
 store.addPetTrainingXp(PET_ID, 250);
-store.feedPet(PET_ID);
+store.feedPetTreat(PET_ID);
 // Hero A completes first 2 Path of Valor waypoints today
 store.completeWaypointChore('wp_wake_up');
 store.completeWaypointChore('wp_morning_teeth');

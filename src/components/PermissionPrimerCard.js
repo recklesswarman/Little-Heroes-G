@@ -17,6 +17,7 @@ import { renderIcon } from '../utils/icon.js';
  * @param {string} [options.badgeIcon]
  * @param {object} [options.primaryAction] - { id, label, icon, isFileInput, fileInputId, accept }
  * @param {object} [options.secondaryAction] - { id, label, icon, isFileInput, fileInputId, accept }
+ * @param {object} [options.tertiaryAction] - { id, label }
  * @param {boolean} [options.compact=false]
  */
 export function renderPermissionPrimerCard({
@@ -30,6 +31,7 @@ export function renderPermissionPrimerCard({
   badgeIcon = '',
   primaryAction = null,
   secondaryAction = null,
+  tertiaryAction = null,
   compact = false
 } = {}) {
   const isRecovery = mode !== 'primer';
@@ -113,6 +115,16 @@ export function renderPermissionPrimerCard({
     `;
   };
 
+  const renderTertiaryButton = (action) => {
+    if (!action || !action.label) return '';
+    const btnId = action.id ? `id="${escapeHtml(action.id)}"` : '';
+    return `
+      <button ${btnId} type="button" class="mt-2 min-h-[44px] min-w-[44px] px-4 py-2 text-xs font-semibold text-slate-300 hover:text-white rounded-xl transition-colors cursor-pointer">
+        ${escapeHtml(action.label)}
+      </button>
+    `;
+  };
+
   return `
     <section ${safeId} data-permission-mode="${escapeHtml(mode)}" class="w-full rounded-2xl bg-slate-800/85 border border-emerald-500/35 ${compact ? 'p-3.5' : 'p-5'} flex flex-col items-center text-center shadow-lg">
       ${renderBadge()}
@@ -133,6 +145,7 @@ export function renderPermissionPrimerCard({
         ${renderPrimaryButton(primaryAction)}
         ${renderSecondaryButton(secondaryAction)}
       </div>
+      ${renderTertiaryButton(tertiaryAction)}
     </section>
   `;
 }

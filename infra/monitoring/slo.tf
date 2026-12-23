@@ -21,13 +21,14 @@ resource "google_monitoring_slo" "apphosting_availability" {
   }
 }
 
-# Log-based distribution metric for App Hosting Express http_request durations (ms) by route_tier.
-# Excludes HTTP 101 WebSocket upgrades and bounds route_tier strictly to "fast" or "ai_voice".
+# Log-based distribution metric for App Hosting Express API http_request durations (ms) by route_tier.
+# Scoped to /api/* (excluding /api/health/*, Pi relays, static assets, and HTTP 101 WebSocket upgrades)
+# and bounded strictly to route_tier "fast" or "ai_voice".
 resource "google_logging_metric" "apphosting_request_latency" {
   project     = var.project_id
   name        = "little_heroes_apphosting_request_latency_ms"
-  description = "Distribution of App Hosting Express http_request durations (ms) labeled by low-cardinality route_tier, excluding HTTP 101 WebSocket upgrades."
-  filter      = "resource.type=\"cloud_run_revision\" AND resource.labels.service_name=\"${var.apphosting_service_name}\" AND jsonPayload.event=\"http_request\" AND jsonPayload.durationMs>=0 AND jsonPayload.status!=101 AND (jsonPayload.routeTier=\"fast\" OR jsonPayload.routeTier=\"ai_voice\")"
+  description = "Distribution of App Hosting Express API http_request durations (ms) under /api/* (excluding /api/health/*, Pi relays, static assets, and HTTP 101 WebSocket upgrades), labeled by low-cardinality route_tier (fast or ai_voice)."
+  filter      = "resource.type=\"cloud_run_revision\" AND resource.labels.service_name=\"${var.apphosting_service_name}\" AND jsonPayload.event=\"http_request\" AND jsonPayload.durationMs>=0 AND jsonPayload.status!=101 AND jsonPayload.path=~\"^/api/\" AND NOT jsonPayload.path=~\"^/api/health/\" AND (jsonPayload.routeTier=\"fast\" OR jsonPayload.routeTier=\"ai_voice\")"
 
   value_extractor = "EXTRACT(jsonPayload.durationMs)"
 

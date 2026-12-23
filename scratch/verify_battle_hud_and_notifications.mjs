@@ -381,7 +381,18 @@ console.log('\n--- 5. Play Again & Defeat Retry survive deferred rAF DOM rebuild
 
   // Test A: #colosseum-play-again-btn
   store.state.activeView = 'battle';
-  store.openColosseumVictoryModal({ coins: 10, xp: 20, sparks: 10 });
+  const col = store.getBossColosseumState();
+  col.isVictoryModalOpen = true;
+  col.victoryReward = {
+    bossId: col.activeBossId || 'sugar_bandit',
+    bossName: 'The Sugar Bandit',
+    cleansedTitle: 'Minty Bandit',
+    trophyId: 'trophy_sugar_bandit',
+    coins: 10,
+    xp: 20,
+    sparks: 10
+  };
+  store.notify();
   flushRaf();
   remountBattleDom();
   attachBattleListeners();

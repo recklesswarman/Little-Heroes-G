@@ -356,7 +356,7 @@ await test('empty-state Reset filters restores adaptive defaults, clears interes
 
   // Verify 44px classes on populated view
   const populatedHtml = renderStoryLibraryView();
-  assert.ok(populatedHtml.includes('id="story-library-back-btn"') && populatedHtml.includes('w-11 h-11'), 'Back button uses w-11 h-11 (44px)');
+  assert.ok(populatedHtml.includes('id="story-library-back-btn"') && populatedHtml.includes('min-h-[44px]'), 'Back button uses min-h-[44px] (44px)');
   assert.ok(populatedHtml.includes('story-library-bookmark-btn') && populatedHtml.includes('w-11 h-11'), 'Bookmark buttons use w-11 h-11 (44px)');
   assert.ok(populatedHtml.includes('story-library-level-btn') && populatedHtml.includes('min-h-[44px]'), 'Level chips use min-h-[44px]');
   assert.ok(populatedHtml.includes('id="story-library-read-along-btn"') && populatedHtml.includes('min-h-[44px]'), 'Read-along chip uses min-h-[44px]');
