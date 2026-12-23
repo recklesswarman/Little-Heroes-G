@@ -156,6 +156,13 @@ export function buildAppState(heroId) {
       species: activePet.species || activePet.archetype || 'Dino',
       level: petLevel,
       evolutionStage: activePet.evolutionStage || 1,
+      ...(activePet.isCustom === true ? {
+        isCustom: true,
+        archetype: activePet.archetype || activePet.species || 'dino',
+        backstory: activePet.backstory || '',
+        assignedHabit: activePet.assignedHabit || '',
+        customVoiceLines: Array.isArray(activePet.customVoiceLines) ? activePet.customVoiceLines.slice(0, 2) : []
+      } : {}),
     },
     petVitals: {
       hunger: petStats.hunger ?? 75,

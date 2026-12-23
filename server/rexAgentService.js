@@ -419,7 +419,11 @@ export function createRexAgentHandler({ getClient = ensureGeminiClient, env = pr
       const ai = await getClient();
       if (!ai) return res.status(503).json({ error: 'Gemini is not available on this server.' });
 
-      const persona = resolvePetPersona(body.petId);
+      const activePetMeta = body.appState?.activePet && typeof body.appState.activePet === 'object'
+        && (!body.appState.activePet.id || String(body.appState.activePet.id).trim() === String(body.petId || '').trim())
+        ? body.appState.activePet
+        : null;
+      const persona = resolvePetPersona(body.petId, body.customPet || activePetMeta);
       const petId = persona.id;
       const childName = clip(body.childName || body.heroName, 30) || 'Little Hero';
       const difficulty = clip(body.appState?.hero?.gameDifficulty, 10);

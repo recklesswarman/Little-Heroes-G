@@ -164,7 +164,7 @@ class ReadAlongController {
     this.recordBtn.addEventListener('click', () => this.onRecordClick());
     document.getElementById('ra-hear')?.addEventListener('click', () => {
       Sound.click();
-      speakCompanion(this.sentence, { petId: 'rex' });
+      speakCompanion(this.sentence);
     });
     this.wordEls.forEach((el, i) => el.addEventListener('click', () => this.onWordClick(i)));
     this.nextBtn.addEventListener('click', () => {
@@ -291,7 +291,7 @@ class ReadAlongController {
       if (this.wordStates.every((s) => s === 'correct')) return this.finishPass();
       return this.draw();
     }
-    speakCompanion(this.rawWords[i].replace(/[^\w']/g, ''), { petId: 'rex' });
+    speakCompanion(this.rawWords[i].replace(/[^\w']/g, ''));
   }
 
   onRecordClick() {
@@ -345,7 +345,7 @@ class ReadAlongController {
     this.passed = true;
     Sound.correctAnswer();
     confetti({ particleCount: 60, spread: 70, origin: { y: 0.7 } });
-    voicePrompts.speak('Great reading! You read that all by yourself!', null, 'rex');
+    voicePrompts.speak('Great reading! You read that all by yourself!');
     this.setStatus('Great reading!');
     this.onResult?.({ passed: true, firstTry: !this.hadMiss });
   }

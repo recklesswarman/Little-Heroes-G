@@ -442,13 +442,17 @@ export async function handleChatRequest(req, res, options = {}) {
       return res.status(429).json({ error: 'Too many requests, please slow down.' });
     }
 
-    const { message, history = [], petId = 'rex', speedMode = 'smart', childName = 'Little Hero' } = req.body || {};
+    const { message, history = [], petId = 'rex', customPet = null, appState = null, speedMode = 'smart', childName = 'Little Hero' } = req.body || {};
 
     if (!message || typeof message !== 'string' || !message.trim()) {
       return res.status(400).json({ error: 'Message is required.' });
     }
 
-    const persona = resolvePetPersona(petId);
+    const activePetMeta = appState?.activePet && typeof appState.activePet === 'object'
+      && (!appState.activePet.id || String(appState.activePet.id).trim() === String(petId || '').trim())
+      ? appState.activePet
+      : null;
+    const persona = resolvePetPersona(petId, customPet || activePetMeta);
     const normalizedPetId = persona.id;
 
     // Select model according to guidelines:

@@ -756,3 +756,66 @@ test("WriteBatch assigns monotonic timestamps (model = user + 1ms) so subsequent
     ]
   );
 });
+
+test("handleChatWithPet synthesizes custom Studio pet persona, stores history under custom petId, and ignores spoofed built-in overrides", async () => {
+  const db = createMockFirestore({
+    docs: {
+      "households/FAM-9000/members/uid_parent": { uid: "uid_parent", role: "parent" },
+      "households/FAM-9000/heroes/hero_zoe": { id: "hero_zoe", name: "Zoe" },
+    },
+  });
+  const ai = createMockAI("*Aurora Shimmer!* Sparky is proud of you, Zoe!");
+
+  const res = await handleChatWithPet(
+    {
+      auth: { uid: "uid_parent" },
+      data: {
+        householdCode: "FAM-9000",
+        heroId: "hero_zoe",
+        childName: "Zoe",
+        message: "I brushed my teeth!",
+        petId: "parent_pet_123",
+        customPet: {
+          name: "Sparky",
+          archetype: "dragon",
+          backstory: "Loves brushing teeth",
+          assignedHabit: "brush_teeth",
+        },
+        clientHour: 12,
+      },
+    },
+    { db, createAI: ai.createAI }
+  );
+
+  assert.equal(res.petName, "Sparky");
+  assert.equal(res.reply, "*Aurora Shimmer!* Sparky is proud of you, Zoe!");
+  assert.equal(ai.calls.length, 1);
+  assert.ok(ai.calls[0].config.systemInstruction.includes("Sparky"));
+  assert.ok(!ai.calls[0].config.systemInstruction.includes("Rex the T-Rex"));
+
+  const saved = db.historyStore.get("heroes/hero_zoe/chatHistory") || [];
+  assert.equal(saved.length, 2);
+  assert.equal(saved[0].petId, "parent_pet_123");
+  assert.equal(saved[1].petId, "parent_pet_123");
+  assert.equal(saved[1].petName, "Sparky");
+
+  // Built-in pet ID with spoofed customPet must resolve from catalog
+  const aiSpoof = createMockAI("*Warm Bear Hug!* Great job, Zoe!");
+  const spoofRes = await handleChatWithPet(
+    {
+      auth: { uid: "uid_parent" },
+      data: {
+        householdCode: "FAM-9000",
+        heroId: "hero_zoe",
+        childName: "Zoe",
+        message: "Hello!",
+        petId: "23",
+        customPet: { name: "Spoofed Dragon", archetype: "dragon" },
+        clientHour: 12,
+      },
+    },
+    { db, createAI: aiSpoof.createAI }
+  );
+  assert.equal(spoofRes.petName, "Barnaby the Bear");
+  assert.ok(aiSpoof.calls[0].config.systemInstruction.includes("Barnaby the Bear"));
+});

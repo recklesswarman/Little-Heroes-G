@@ -158,7 +158,7 @@ export function attachLetterSoundsListeners() {
         itemId: card.letter
       });
       const speech = letterSpeech(card);
-      speakCompanion(speech, { petId: 'rex' });
+      speakCompanion(speech);
       announceStatus(speech, { politeness: 'polite' });
       const saved = store.recordLetterPractice(card.letter);
       if (!saved) store.notify();
@@ -170,7 +170,7 @@ export function attachLetterSoundsListeners() {
     if (!card) return;
     Sound.click?.();
     const speech = letterSpeech(card);
-    speakCompanion(speech, { petId: 'rex' });
+    speakCompanion(speech);
     announceStatus(speech, { politeness: 'polite' });
   });
   document.querySelectorAll('[data-letters-quiz]').forEach((btn) => {
