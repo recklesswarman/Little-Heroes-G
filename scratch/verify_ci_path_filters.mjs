@@ -80,6 +80,12 @@ const extractEventPaths = (workflow, eventName) => {
     'scratch/verify_ci_path_filters.mjs',
     'cloudflare-worker/worker.js',
     '.husky/pre-commit',
+    // Root tests read these; without root=true a PR touching only them passes
+    // `test` with the guard tests skipped and they first fail on main.
+    '.github/workflows/label.yml',
+    '.github/dependabot.yml',
+    'AGENTS.md',
+    'CLAUDE.md',
   ];
 
   for (const filePath of expectedRootFiles) {
