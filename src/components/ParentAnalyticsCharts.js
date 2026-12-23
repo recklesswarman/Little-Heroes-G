@@ -3,7 +3,7 @@
  * High-performance Apache ECharts visualization module for Little Heroes Parent Portal.
  * 
  * Features:
- * - Tree-shaken modular ECharts (BarChart, LineChart, HeatmapChart)
+ * - Tree-shaken modular ECharts (BarChart, LineChart)
  * - Chart 1: Routine Consistency Heatmap & Trends (Dual-axis daily completion % + active streak milestones)
  * - Chart 2: Screen Time vs. Responsibility Balance Chart (Earned minutes vs. redeemed with daily cap markLine)
  * - High-contrast dark theme matching Little Heroes tokens
@@ -30,29 +30,7 @@ export function loadEcharts() {
   if (!echartsPromise) {
     const loaderPromise = customEchartsLoader
       ? Promise.resolve().then(() => customEchartsLoader())
-      : Promise.all([
-          import('echarts/core'),
-          import('echarts/charts'),
-          import('echarts/components'),
-          import('echarts/renderers')
-        ]).then(([core, charts, components, renderers]) => {
-          core.use([
-            charts.BarChart,
-            charts.LineChart,
-            charts.HeatmapChart,
-            components.TitleComponent,
-            components.TooltipComponent,
-            components.GridComponent,
-            components.LegendComponent,
-            components.MarkLineComponent,
-            components.MarkPointComponent,
-            components.DataZoomComponent,
-            components.VisualMapComponent,
-            components.AriaComponent,
-            renderers.CanvasRenderer
-          ]);
-          return core;
-        });
+      : import('./echartsSetup.js').then((mod) => mod.default);
 
     echartsPromise = loaderPromise.catch((err) => {
       echartsPromise = null; // try again next time (offline, or a chunk gone after a deploy)
