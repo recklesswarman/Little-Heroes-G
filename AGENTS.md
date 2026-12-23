@@ -56,7 +56,7 @@ All root and Cloudflare Worker linting is configured in the shared ESLint flat c
 
 ## Local CI Verification Commands
 
-Pull requests targeting `main` run `.github/workflows/ci.yml`, which executes `workflow-lint`, `root-tests`, `root-lint-build`, `functions`, `ledger-emulator`, and `agy-service` in parallel and aggregates all of them (including path-filtered `ledger-emulator`) under `test`, the single required status check enforced by the `main` branch ruleset (`.github/rulesets/main-merge-queue.json`), so a failure in any executed job blocks the merge without deadlocking non-ledger pull requests.
+Pull requests targeting `main` run `.github/workflows/ci.yml`, which executes `workflow-lint`, `root-tests`, `root-lint-build`, `functions`, `ledger-emulator`, and `agy-service` in parallel and aggregates all of them (including path-filtered `ledger-emulator`) under `test`, the single required status check enforced by the `main` branch ruleset (`.github/rulesets/main-merge-queue.json`), so a failure in any executed job blocks the merge without deadlocking non-ledger pull requests. Live GitHub ruleset parity is checked daily and on `main` ruleset pushes by `.github/workflows/verify-main-ruleset.yml` (read-only `contents: read`, alerting via `.github/actions/notify-ntfy` on drift); verify locally with `GITHUB_TOKEN="$(gh auth token)" node scripts/verify-main-branch-ruleset.mjs` (offline unit tests: `node scratch/verify_main_branch_ruleset.mjs`) and apply updates with repository admin credentials via `./scripts/apply-main-merge-queue-ruleset.sh recklesswarman/Little-Heroes-G`.
 
 Run the equivalent checks locally from the repository root before opening or updating a pull request:
 
