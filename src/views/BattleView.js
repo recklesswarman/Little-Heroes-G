@@ -3533,54 +3533,58 @@ function syncCockpitHUD() {
   updateVisionHudState();
 }
 
+function teardownBattleMediaTimersAndSensors() {
+  detachBattleVisibilityListener();
+  battleMediaController.teardown();
+  if (battleTimer) {
+    clearInterval(battleTimer);
+    battleTimer = null;
+  }
+  if (bombTimer) {
+    clearInterval(bombTimer);
+    bombTimer = null;
+  }
+  if (motionCheckInterval) {
+    clearInterval(motionCheckInterval);
+    motionCheckInterval = null;
+  }
+  if (autoAssistInterval) {
+    clearInterval(autoAssistInterval);
+    autoAssistInterval = null;
+  }
+  if (simulationDriverInterval) {
+    clearInterval(simulationDriverInterval);
+    simulationDriverInterval = null;
+  }
+  isSimulationModeActive = false;
+  if (deflectFlurryTimer) {
+    clearTimeout(deflectFlurryTimer);
+    deflectFlurryTimer = null;
+  }
+  if (introCountdownInterval) {
+    clearInterval(introCountdownInterval);
+    introCountdownInterval = null;
+  }
+  if (introCountdownFadeTimeout) {
+    clearTimeout(introCountdownFadeTimeout);
+    introCountdownFadeTimeout = null;
+  }
+  if (mouthwashReminderTimeout) {
+    clearTimeout(mouthwashReminderTimeout);
+    mouthwashReminderTimeout = null;
+  }
+
+  Sound.stopBattleRhythm();
+  if (typeof Sound?.speedUpBattleRhythm === 'function') Sound.speedUpBattleRhythm(false);
+  isFinaleSpeedActive = false;
+  brushAudioAnalyzer.stopListening();
+  stopSensors();
+}
+
 function concludeVictory() {
   isConcludingVictory = true;
   try {
-    detachBattleVisibilityListener();
-    battleMediaController.teardown();
-    if (battleTimer) {
-      clearInterval(battleTimer);
-      battleTimer = null;
-    }
-    if (bombTimer) {
-      clearInterval(bombTimer);
-      bombTimer = null;
-    }
-    if (motionCheckInterval) {
-      clearInterval(motionCheckInterval);
-      motionCheckInterval = null;
-    }
-    if (autoAssistInterval) {
-      clearInterval(autoAssistInterval);
-      autoAssistInterval = null;
-    }
-    if (simulationDriverInterval) {
-      clearInterval(simulationDriverInterval);
-      simulationDriverInterval = null;
-    }
-    isSimulationModeActive = false;
-    if (deflectFlurryTimer) {
-      clearTimeout(deflectFlurryTimer);
-      deflectFlurryTimer = null;
-    }
-    if (introCountdownInterval) {
-      clearInterval(introCountdownInterval);
-      introCountdownInterval = null;
-    }
-    if (introCountdownFadeTimeout) {
-      clearTimeout(introCountdownFadeTimeout);
-      introCountdownFadeTimeout = null;
-    }
-    if (mouthwashReminderTimeout) {
-      clearTimeout(mouthwashReminderTimeout);
-      mouthwashReminderTimeout = null;
-    }
-
-    Sound.stopBattleRhythm();
-    if (typeof Sound?.speedUpBattleRhythm === 'function') Sound.speedUpBattleRhythm(false);
-    isFinaleSpeedActive = false;
-    brushAudioAnalyzer.stopListening();
-    stopSensors();
+    teardownBattleMediaTimersAndSensors();
     secondsRemaining = 0;
     isBattlePaused = true;
     isBattleRunning = false;
@@ -3641,50 +3645,8 @@ function concludeVictory() {
 // setInterval/rhythm loop orphaned and running behind a different screen.
 function stopBattleSensorsAndTimers() {
   cancelBattleIntro();
-  detachBattleVisibilityListener();
-  battleMediaController.teardown();
-  if (battleTimer) {
-    clearInterval(battleTimer);
-    battleTimer = null;
-  }
-  if (bombTimer) {
-    clearInterval(bombTimer);
-    bombTimer = null;
-  }
-  if (motionCheckInterval) {
-    clearInterval(motionCheckInterval);
-    motionCheckInterval = null;
-  }
-  if (autoAssistInterval) {
-    clearInterval(autoAssistInterval);
-    autoAssistInterval = null;
-  }
-  if (simulationDriverInterval) {
-    clearInterval(simulationDriverInterval);
-    simulationDriverInterval = null;
-  }
-  isSimulationModeActive = false;
-  if (deflectFlurryTimer) {
-    clearTimeout(deflectFlurryTimer);
-    deflectFlurryTimer = null;
-  }
-  if (introCountdownInterval) {
-    clearInterval(introCountdownInterval);
-    introCountdownInterval = null;
-  }
-  if (introCountdownFadeTimeout) {
-    clearTimeout(introCountdownFadeTimeout);
-    introCountdownFadeTimeout = null;
-  }
-  if (mouthwashReminderTimeout) {
-    clearTimeout(mouthwashReminderTimeout);
-    mouthwashReminderTimeout = null;
-  }
+  teardownBattleMediaTimersAndSensors();
   clearBattleHypeCaption();
-
-  Sound.stopBattleRhythm();
-  if (typeof Sound?.speedUpBattleRhythm === 'function') Sound.speedUpBattleRhythm(false);
-  isFinaleSpeedActive = false;
   isPointerScrubbing = false;
   if (typeof battleCanvasKeydownCleanup === 'function') {
     battleCanvasKeydownCleanup();
@@ -3694,8 +3656,6 @@ function stopBattleSensorsAndTimers() {
   mintyShieldRemainingSec = 0;
   hanaBattle3DService.setStickyResidueState?.({ active: false, intensity: 0 });
   hanaBattle3DService.setMintyShieldState?.({ active: false, remainingSec: 0 });
-  brushAudioAnalyzer.stopListening();
-  stopSensors();
   hanaBattle3DService.destroy();
 }
 
@@ -4272,11 +4232,12 @@ export function attachBattleListeners() {
     }
   }
 
-  const visitHqBtn = document.getElementById('colosseum-visit-hq-btn');
-  if (visitHqBtn) {
-    visitHqBtn.addEventListener('click', () => {
-      if (visitHqBtn.dataset.submitting === 'true') return;
-      visitHqBtn.dataset.submitting = 'true';
+  const bindVictoryExitButton = (buttonId, targetView) => {
+    const btn = document.getElementById(buttonId);
+    if (!btn) return;
+    btn.addEventListener('click', () => {
+      if (btn.dataset.submitting === 'true') return;
+      btn.dataset.submitting = 'true';
       Sound.tap();
       if (mouthwashReminderTimeout) {
         clearTimeout(mouthwashReminderTimeout);
@@ -4300,51 +4261,13 @@ export function attachBattleListeners() {
       // duplicate pending-approval entry to the Parent Portal every time a
       // kid clicked it.
       store.closeColosseumVictoryModal(true);
-      store.navigate('hero_hq');
+      store.navigate(targetView);
     });
-  }
+  };
 
-  const returnBedtimeBtn = document.getElementById('colosseum-return-bedtime-btn');
-  if (returnBedtimeBtn) {
-    returnBedtimeBtn.addEventListener('click', () => {
-      if (returnBedtimeBtn.dataset.submitting === 'true') return;
-      returnBedtimeBtn.dataset.submitting = 'true';
-      Sound.tap();
-      if (mouthwashReminderTimeout) {
-        clearTimeout(mouthwashReminderTimeout);
-        mouthwashReminderTimeout = null;
-      }
-      isBattleRunning = false;
-      battlePhase = 'brush';
-      hasExplicitBossSelection = false;
-      if (store.state) store.state.hasExplicitBossSelection = false;
-      sessionRotatedBossId = null;
-      hanaBattle3DService.destroy();
-      store.closeColosseumVictoryModal(true);
-      store.navigate('bedtime_story');
-    });
-  }
-
-  const returnMapBtn = document.getElementById('colosseum-return-map-btn');
-  if (returnMapBtn) {
-    returnMapBtn.addEventListener('click', () => {
-      if (returnMapBtn.dataset.submitting === 'true') return;
-      returnMapBtn.dataset.submitting = 'true';
-      Sound.tap();
-      if (mouthwashReminderTimeout) {
-        clearTimeout(mouthwashReminderTimeout);
-        mouthwashReminderTimeout = null;
-      }
-      isBattleRunning = false;
-      battlePhase = 'brush';
-      hasExplicitBossSelection = false;
-      if (store.state) store.state.hasExplicitBossSelection = false;
-      sessionRotatedBossId = null;
-      hanaBattle3DService.destroy();
-      store.closeColosseumVictoryModal(true);
-      store.navigate('quest_map');
-    });
-  }
+  bindVictoryExitButton('colosseum-visit-hq-btn', 'hero_hq');
+  bindVictoryExitButton('colosseum-return-bedtime-btn', 'bedtime_story');
+  bindVictoryExitButton('colosseum-return-map-btn', 'quest_map');
 
   registerModalDismissHandler('battle-preflight', () => {
     if (!isAwaitingPreflight) return false;
