@@ -11,9 +11,59 @@ import { store } from '../state/store.js';
 import { preloadStoryEngineHelpers, storyEngineHelpersReady } from '../state/storeCatalogs.js';
 import { createResumeSyncHandler } from './resumeSyncCoordinator.js';
 import { registerLedgerServices } from './ledgerFacade.js';
-import { reportError } from './telemetryService.js';
+import { reportError, ignoreExpectedError } from './telemetryService.js';
 import { markPerformance, measurePerformance, queueRumEvent, queueRumMetric } from '../utils/rumQueue.js';
 import { isOAuthRedirectPending, clearOAuthRedirectPending } from '../utils/oauthRedirectPending.js';
+import { usableHouseholdCode } from '../utils/householdHeuristics.js';
+
+export const PERSISTENT_LINK_SESSION_KEYS = Object.freeze([
+  'stitch_persistent_link_session',
+  'lh_persistent_link_session'
+]);
+
+function hasPersistedLinkSession(storage) {
+  const targetStorage = storage !== undefined
+    ? storage
+    : (typeof localStorage !== 'undefined' ? localStorage : null);
+  if (!targetStorage || typeof targetStorage.getItem !== 'function') return false;
+  for (const key of PERSISTENT_LINK_SESSION_KEYS) {
+    try {
+      const raw = targetStorage.getItem(key);
+      if (!raw) continue;
+      const parsed = JSON.parse(raw);
+      if (parsed && usableHouseholdCode(parsed.householdCode)) {
+        return true;
+      }
+    } catch (err) {
+      ignoreExpectedError('localStorage unavailable or malformed persistent link session', err);
+    }
+  }
+  return false;
+}
+
+/**
+ * Synchronous local session predicate deciding whether Stage-2 cloud bootstrap
+ * should start automatically after first paint.
+ *
+ * Returns true only when at least one returning-session or active OAuth signal
+ * exists locally, keeping cold unauthenticated mobile loads free of background
+ * Firebase/Firestore/ledger/story-helper downloads until user interaction.
+ */
+export function shouldAutoBootstrapCloudServices(state = store.getState(), options = {}) {
+  const oauthPending = options.oauthRedirectPending !== undefined
+    ? Boolean(options.oauthRedirectPending)
+    : isOAuthRedirectPending();
+  if (oauthPending) return true;
+
+  if (state && typeof state === 'object') {
+    if (usableHouseholdCode(state.household?.syncCode)) return true;
+    if (state.isAuthenticated === true) return true;
+    if (state.isHouseholdConfigured === true) return true;
+    if (state.household?.parentUser?.uid && !state.household.parentUser.isAnonymous) return true;
+  }
+
+  return hasPersistedLinkSession(options.storage);
+}
 
 // The "Completing Google Sign-In" screen shows while a redirect sign-in is pending. If the
 // cloud services can't run here (no Firebase, or the chunk failed to load offline), nothing
@@ -208,4 +258,8 @@ export function bootstrapCloudServices() {
 
 export function getCloudServices() {
   return cloudServices;
+}
+
+export function isCloudBootstrapStarted() {
+  return Boolean(bootstrapPromise || cloudServices);
 }

@@ -1349,6 +1349,7 @@ class Store {
     this._isPreviewMode = false;
     this._previewSignUpPrompt = null;
     this.syncService = null;
+    this._cloudBootstrapHandler = null;
     this._dirtyDomains = new Map();
     this._dirtyDomainSeq = 0;
     this._domainPersistScheduled = false;
@@ -1459,6 +1460,21 @@ class Store {
 
   setSyncService(service) {
     this.syncService = service;
+  }
+
+  setCloudBootstrapHandler(handler) {
+    this._cloudBootstrapHandler = typeof handler === 'function' ? handler : null;
+  }
+
+  hasCloudBootstrapHandler() {
+    return typeof this._cloudBootstrapHandler === 'function';
+  }
+
+  ensureCloudServicesBootstrapped() {
+    if (this.syncService || typeof this._cloudBootstrapHandler !== 'function') {
+      return null;
+    }
+    return this._cloudBootstrapHandler();
   }
 
   loadState() {
@@ -11806,6 +11822,9 @@ class Store {
    * starts cloud sync.
    */
   async _provisionHousehold(options = {}) {
+    if (!this.syncService && typeof this._cloudBootstrapHandler === 'function') {
+      await this._cloudBootstrapHandler();
+    }
     const { provisionHousehold } = await import('./householdProvisioner.js');
     return provisionHousehold(this, options);
   }
@@ -12134,6 +12153,10 @@ class Store {
         code: 'RETIRED_CODE',
         error: `"${cleanCode}" is an old shared code that is no longer used. Ask your family's parent for your household's own code, or create a new household.`
       };
+    }
+
+    if (!this.syncService && typeof this._cloudBootstrapHandler === 'function') {
+      await this._cloudBootstrapHandler();
     }
 
     if (!this.syncService || typeof this.syncService.joinHousehold !== 'function') {

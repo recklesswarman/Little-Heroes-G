@@ -352,6 +352,8 @@ export function attachParentAuthPanelListeners({
       store.notify();
 
       try {
+        const bootstrapPending = store.ensureCloudServicesBootstrapped?.();
+        if (bootstrapPending) await bootstrapPending;
         const mode = getEmailMode();
         if (mode === 'reset') {
           await firebaseAuth.sendPasswordReset(email);
@@ -387,6 +389,8 @@ export function attachParentAuthPanelListeners({
     store.notify();
 
     try {
+      const bootstrapPending = store.ensureCloudServicesBootstrapped?.();
+      if (bootstrapPending) await bootstrapPending;
       await firebaseAuth.signInWithGoogle();
     } catch (err) {
       console.warn(googleErrorLogLabel, err);
