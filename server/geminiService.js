@@ -325,6 +325,10 @@ async function loadWs({ logger: logTarget = logger } = {}) {
   return wsLoadPromise;
 }
 
+export async function ensureWebSocketLoaded(options = {}) {
+  return loadWs(options);
+}
+
 async function loadGenAi() {
   if (GoogleGenAI) return GoogleGenAI;
   if (!genAiLoadPromise) {
