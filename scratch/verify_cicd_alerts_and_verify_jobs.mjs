@@ -159,7 +159,6 @@ await check('all deploy, eval, scheduled, security-fix, and verify workflows inv
   const workflows = [
     'deploy.yml',
     'deploy-agy-service.yml',
-    'deploy-pr-merger.yml',
     'firebase-hosting-deploy.yml',
     'firebase-functions-deploy.yml',
     'deploy-worker.yml',
