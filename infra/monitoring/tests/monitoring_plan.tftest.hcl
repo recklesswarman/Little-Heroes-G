@@ -93,6 +93,16 @@ run "plan_full_monitoring_and_budget_stack" {
   }
 
   assert {
+    condition     = strcontains(google_logging_metric.apphosting_request_latency.filter, "jsonPayload.path=~\"^/api/\"")
+    error_message = "App Hosting request latency logging metric filter must restrict paths to /api/."
+  }
+
+  assert {
+    condition     = strcontains(google_logging_metric.apphosting_request_latency.filter, "NOT jsonPayload.path=~\"^/api/health/\"")
+    error_message = "App Hosting request latency logging metric filter must exclude /api/health/ paths."
+  }
+
+  assert {
     condition     = google_monitoring_slo.apphosting_latency.goal == 0.95 && google_monitoring_slo.apphosting_latency.request_based_sli[0].distribution_cut[0].range[0].max == 1500
     error_message = "App Hosting fast API latency SLO must default to 95% under 1500ms."
   }

@@ -97,5 +97,38 @@ assert.equal(walletService.balanceOf('hero_a', CURRENCIES.HABIT_TOKENS), 125, 'o
 console.log('  ✅ Optimistic overlay add, clamp-at-0, rejection clear, and convergence clear verified');
 
 walletService._resetForTest();
+
+// 7. Legacy ledger mode reads all five currencies and EVOLUTION_SPARKS via shared readLegacyBalance helper
+assert.equal(walletService.isLegacyLedger(), true);
+const legacyHero = {
+  id: 'hero_legacy',
+  points: 145,
+  coins: 65,
+  xp: 420,
+  activePetId: '1',
+  petSparkMap: { '1': 18, '2': 0 },
+  petXpMap: { '1': 85, '2': 12 },
+  sparks: 9,
+  evolutionSparks: 4
+};
+assert.equal(walletService.balanceOf('hero_legacy', CURRENCIES.GOLD_POINTS, null, legacyHero), 145);
+assert.equal(walletService.balanceOf('hero_legacy', CURRENCIES.HABIT_TOKENS, null, legacyHero), 65);
+assert.equal(walletService.balanceOf('hero_legacy', CURRENCIES.HERO_XP, null, legacyHero), 420);
+assert.equal(walletService.balanceOf('hero_legacy', CURRENCIES.PET_SPARKS, null, legacyHero), 18);
+assert.equal(walletService.balanceOf('hero_legacy', 'EVOLUTION_SPARKS', null, legacyHero), 18);
+assert.equal(walletService.balanceOf('hero_legacy', CURRENCIES.PET_SPARKS, '2', legacyHero), 0);
+assert.equal(walletService.balanceOf('hero_legacy', CURRENCIES.PET_XP, null, legacyHero), 85);
+assert.equal(walletService.balanceOf('hero_legacy', CURRENCIES.PET_XP, '2', legacyHero), 12);
+assert.equal(walletService.balanceOf('hero_legacy', CURRENCIES.PET_XP, '99', legacyHero), 0);
+assert.equal(walletService.balanceOf('hero_legacy', 'UNKNOWN_CURRENCY', null, legacyHero), 0);
+assert.equal(walletService.balanceOf('hero_legacy', CURRENCIES.GOLD_POINTS, null, null), 0);
+assert.equal(walletService.formatBalance('hero_legacy', CURRENCIES.GOLD_POINTS, null, legacyHero), '145');
+
+// Fallback from petSparkMap to hero.sparks and hero.evolutionSparks
+assert.equal(walletService.balanceOf('hero_legacy', CURRENCIES.PET_SPARKS, '99', legacyHero), 9);
+assert.equal(walletService.balanceOf('hero_legacy', 'EVOLUTION_SPARKS', null, { activePetId: '1', evolutionSparks: 7 }), 7);
+console.log('  ✅ Legacy ledger mode balances verified for all 5 currencies and EVOLUTION_SPARKS');
+
+walletService._resetForTest();
 console.log('✅ All Phase 3 wallet service tests passed!');
 process.exit(0);
