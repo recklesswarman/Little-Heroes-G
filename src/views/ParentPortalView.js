@@ -85,6 +85,7 @@ import { getRexVoicePersona } from '../data/rexVoicePersonas.js';
 import {
   renderAnalyticsChartsSection,
   initAnalyticsCharts,
+  updateAnalyticsCharts,
   disposeAnalyticsCharts
 } from '../components/ParentAnalyticsCharts.js';
 import {
@@ -6473,3 +6474,70 @@ export function parseRestrictedTopics(raw) {
 
 // Kept importable from here for older tests.
 export { describeLastSeen, attachTwoTapConfirm };
+
+export const subscribedSlices = Object.freeze([
+  'parent_portal',
+  'analytics',
+  'approvals',
+  'cloud',
+  'domains',
+  'taskCompletionLogs',
+  'chores',
+  'habits',
+  'stories',
+  'wallet',
+  'heroes'
+]);
+
+const ANALYTICS_IN_PLACE_SLICES = new Set([
+  'analytics',
+  'taskCompletionLogs',
+  'cloud',
+  'domains',
+  'wallet',
+  'heroes',
+  'sync',
+  'header',
+  'approvals'
+]);
+
+export function mount(root, { setMainContent } = {}) {
+  if (typeof setMainContent === 'function') {
+    setMainContent(renderParentPortalView());
+  } else if (root) {
+    root.innerHTML = renderParentPortalView();
+  }
+  attachParentPortalListeners();
+}
+
+export function update(_state, changedSlices, root, ctx) {
+  if (changedSlices) {
+    if (!subscribedSlices.some((s) => changedSlices.has(s))) {
+      return;
+    }
+    // When viewing the Analytics tab and background/analytics data arrives, patch
+    // the existing ECharts instances in place via setOption() instead of tearing
+    // down #main-content or re-initializing ECharts canvases.
+    const hasChartsMounted =
+      typeof document !== 'undefined' &&
+      Boolean(document.getElementById('chart-routine-consistency')) &&
+      Boolean(document.getElementById('chart-screentime-balance'));
+    const isAnalyticsSafeUpdate =
+      hasChartsMounted &&
+      !changedSlices.has('parent_portal') &&
+      Array.from(changedSlices).every((s) => ANALYTICS_IN_PLACE_SLICES.has(s));
+
+    if (isAnalyticsSafeUpdate) {
+      updateAnalyticsCharts({
+        selectedKidId: selectedAnalyticsKidId,
+        timeframe: selectedAnalyticsTimeframe
+      });
+      return;
+    }
+  }
+  mount(root, ctx);
+}
+
+export function unmount() {
+  disposeAnalyticsCharts();
+}
