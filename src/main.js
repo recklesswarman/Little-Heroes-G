@@ -114,6 +114,7 @@ function teardownStandardShellMount() {
   lastMainHtml = null;
   attachedLiveRexMod = null;
   destroyActiveCanvas();
+  loadedModal('live_rex')?.cleanupLiveRexWidget?.();
   disconnectStickyTopOffsetObserver();
 }
 

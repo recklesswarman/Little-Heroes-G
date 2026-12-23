@@ -15,7 +15,8 @@ import { Sound } from '../audio/sfx.js';
 import {
   renderPetSkeletalFaceViewer,
   initPetSkeletalFaceViewer,
-  getActivePetSkeletalInstance
+  getActivePetSkeletalInstance,
+  cleanupPetSkeletalInstances
 } from './PetSkeletalFaceViewer.js';
 import { renderIcon } from '../utils/icon.js';
 import { COMPANION_DOCK_HIDDEN_VIEWS, shouldShowDockedCompanion, renderDockedCompanionButton } from './liveRexShell.js';
@@ -169,10 +170,30 @@ function syncFloatingWidgetVisualState(speaking) {
   }
 }
 
+export function cleanupLiveRexWidget() {
+  cleanupPetSkeletalInstances();
+  if (typeof window !== 'undefined') {
+    if (window._liveRexCompanionSpeechStart) {
+      window.removeEventListener('companion-speech-start', window._liveRexCompanionSpeechStart);
+      window._liveRexCompanionSpeechStart = null;
+    }
+    if (window._liveRexCompanionSpeechEnd) {
+      window.removeEventListener('companion-speech-end', window._liveRexCompanionSpeechEnd);
+      window._liveRexCompanionSpeechEnd = null;
+    }
+  }
+}
+
 export function attachLiveRexWidgetListeners() {
-  if (typeof document === 'undefined') return;
+  if (typeof document === 'undefined') {
+    cleanupLiveRexWidget();
+    return;
+  }
   const floatingBtn = document.getElementById('live-rex-floating-btn');
-  if (!floatingBtn) return;
+  if (!floatingBtn) {
+    cleanupLiveRexWidget();
+    return;
+  }
 
   const activePet = store.getActivePet?.() || { id: 'rex', name: 'Rex the Dino' };
   const activePetId = String(activePet.id || 'rex');
