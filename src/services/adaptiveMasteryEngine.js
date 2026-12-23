@@ -579,6 +579,7 @@ export function getRealmMasterySummary(game, difficulty = 'medium', profile = nu
 
   const isDue = dueCount > 0;
   const focusDescription = STANDARD_DESCRIPTIONS[focusKey] || game.desc || game.subject;
+  const kidFocusLabel = focusDescription;
   const focusLabel = STANDARD_DESCRIPTIONS[focusKey]
     ? `${focusDescription} (${focusKey})`
     : focusDescription;
@@ -605,6 +606,7 @@ export function getRealmMasterySummary(game, difficulty = 'medium', profile = nu
     practicedCount,
     focusStandard: STANDARD_DESCRIPTIONS[focusKey] ? focusKey : null,
     focusDescription,
+    kidFocusLabel,
     focusLabel,
     priorityScore
   };
@@ -657,10 +659,12 @@ export function rankMathSims(sims = [], profile = null, effectiveDifficulty = 'm
       : [...list];
     return ordered.map((sim) => {
       const stds = MATH_SIM_STANDARDS[sim.id] || [];
+      const focusStandard = stds[0] || null;
       return {
         ...sim,
         _standards: stds,
-        _focusStandard: stds[0] || null,
+        _focusStandard: focusStandard,
+        _focusDescription: (focusStandard && STANDARD_DESCRIPTIONS[focusStandard]) || sim.blurb || '',
         _isDue: false,
         _lowestMastery: 0,
         _recommended: false
@@ -716,6 +720,7 @@ export function rankMathSims(sims = [], profile = null, effectiveDifficulty = 'm
     ...entry.sim,
     _standards: entry.stds,
     _focusStandard: entry.focusStandard,
+    _focusDescription: (entry.focusStandard && STANDARD_DESCRIPTIONS[entry.focusStandard]) || entry.sim.blurb || '',
     _isDue: entry.isDue,
     _lowestMastery: entry.lowestMastery,
     _recommended: rankIdx === 0
