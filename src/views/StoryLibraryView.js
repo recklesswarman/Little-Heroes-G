@@ -23,6 +23,7 @@ import {
   storyWeaverBookUrl
 } from '../../shared/storyweaver/normalize.js';
 import { renderIcon, renderIconButton } from '../utils/icon.js';
+import { buildLabelInName } from '../utils/ariaControls.js';
 import { defaultReadingLevelForHero } from '../../shared/storyweaver/library.js';
 import { checkBookSafety, filterSafeBooks, normalizeBlockedBookTopics } from '../../shared/storyweaver/safety.js';
 import { resolveHeroPersonalization } from '../../shared/heroPersonalization.js';
@@ -316,6 +317,9 @@ function renderBookCard(book, isSaved, isInterestMatch = false) {
   const href = escapeHtml(storyWeaverBookUrl(book.slug));
   const authors = book.authors.length ? escapeHtml(book.authors.join(', ')) : 'Unknown author';
   const illustrators = book.illustrators.length ? escapeHtml(book.illustrators.join(', ')) : '';
+  const trimmedTitle = String(book.title ?? '').trim();
+  const readLinkContext = trimmedTitle ? `${trimmedTitle} (opens in a new tab)` : '(opens in a new tab)';
+  const readLinkAriaLabel = escapeHtml(buildLabelInName('Read on StoryWeaver', readLinkContext));
   return `
     <article class="bg-[#09141e] border-2 ${isInterestMatch ? 'border-emerald-400/50' : 'border-surface-container-highest'} rounded-3xl overflow-hidden flex flex-col" data-book-slug="${escapeHtml(book.slug)}"${isInterestMatch ? ' data-interest-match="true"' : ''}>
       <div class="relative aspect-[4/3] bg-[#0f2334] overflow-hidden">
@@ -352,7 +356,7 @@ function renderBookCard(book, isSaved, isInterestMatch = false) {
           ${book.publisher ? `Published by ${escapeHtml(book.publisher)} on ` : 'From '}<a href="${href}" target="_blank" rel="noopener noreferrer" class="underline text-[#00d2d3]">StoryWeaver</a>.
           <a href="${STORYWEAVER_LICENSE.url}" target="_blank" rel="noopener noreferrer license" class="underline">${STORYWEAVER_LICENSE.name}</a>
         </p>
-        <a href="${href}" target="_blank" rel="noopener noreferrer" class="story-library-read-link mt-1 w-full py-2 min-h-[44px] rounded-xl bg-linear-to-r from-[#00d2d3] to-primary-container text-surface-container-lowest font-headline font-black text-xs flex items-center justify-center gap-1.5 active:scale-95 transition-all" data-slug="${escapeHtml(book.slug)}" aria-label="Read ${escapeHtml(book.title)} on StoryWeaver (opens in a new tab)">
+        <a href="${href}" target="_blank" rel="noopener noreferrer" class="story-library-read-link mt-1 w-full py-2 min-h-[44px] rounded-xl bg-linear-to-r from-[#00d2d3] to-primary-container text-surface-container-lowest font-headline font-black text-xs flex items-center justify-center gap-1.5 active:scale-95 transition-all" data-slug="${escapeHtml(book.slug)}" aria-label="${readLinkAriaLabel}">
           ${renderIcon('menu_book', { className: 'text-base' })}
           <span>Read on StoryWeaver</span>
           ${renderIcon('open_in_new', { className: 'text-sm' })}
