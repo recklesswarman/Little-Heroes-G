@@ -29,6 +29,12 @@ import {
 } from '../utils/parentPortalAsyncHelpers.js';
 import { attachTwoTapConfirm, ARMED_DELETE_PILL_CLASS } from '../utils/twoTapConfirm.js';
 import {
+  renderAsyncControlAttrs,
+  setControlBusy,
+  isControlBusy,
+  ASYNC_CONTROL_BUSY_CLASSES
+} from '../utils/asyncControlA11y.js';
+import {
   registerPasskey,
   removePasskey,
   listPasskeys,
@@ -590,6 +596,10 @@ export function setDevelopmentalReportForTest(report) {
   currentDevelopmentalReport = report || null;
 }
 
+function getTaskRateFeedbackId(taskId) {
+  return `task-rate-feedback-${String(taskId || '').replace(/[^a-zA-Z0-9_-]/g, '_')}`;
+}
+
 async function _refreshEnrolledPasskeys(householdCode, { force = false } = {}) {
   const code = String(householdCode || '').trim().toUpperCase();
   if (!code || walletService.isLegacyLedger()) {
@@ -600,16 +610,29 @@ async function _refreshEnrolledPasskeys(householdCode, { force = false } = {}) {
     passkeyFetchCache.clearAll();
     return;
   }
-  if (!force && (enrolledPasskeysLoading || enrolledPasskeysLoadedForCode === code || !passkeyFetchCache.shouldFetch(code, { force: false }))) return;
+  if (enrolledPasskeysLoading) return;
+  if (!force && (enrolledPasskeysLoadedForCode === code || !passkeyFetchCache.shouldFetch(code, { force: false }))) return;
   enrolledPasskeysLoading = true;
-  enrolledPasskeysError = '';
+  if (!force) {
+    enrolledPasskeysError = '';
+  }
   passkeyFetchCache.begin(code);
+  if (force) {
+    announceStatus('Retrying enrolled passkeys...', { politeness: 'polite' });
+    store.notify();
+  }
   try {
     const items = await listPasskeys({ code });
     enrolledPasskeys = Array.isArray(items) ? items : [];
     enrolledPasskeysLoadedForCode = code;
     enrolledPasskeysError = '';
     passkeyFetchCache.recordSuccess(code, enrolledPasskeys);
+    if (force) {
+      const msg = enrolledPasskeys.length
+        ? `Loaded ${enrolledPasskeys.length} enrolled ${enrolledPasskeys.length === 1 ? 'passkey' : 'passkeys'}.`
+        : 'Enrolled passkeys loaded. No passkeys enrolled yet.';
+      announceStatus(msg, { politeness: 'polite' });
+    }
   } catch (err) {
     if (enrolledPasskeysLoadedForCode === code) {
       enrolledPasskeysLoadedForCode = null;
@@ -617,6 +640,7 @@ async function _refreshEnrolledPasskeys(householdCode, { force = false } = {}) {
     enrolledPasskeysError = err?.message || 'Could not load enrolled passkeys. Check your connection and try again.';
     passkeyFetchCache.recordFailure(code, enrolledPasskeysError);
     reportError(err, { service: 'ParentPortalView', op: 'refreshEnrolledPasskeys' });
+    announceStatus(enrolledPasskeysError, { politeness: 'assertive' });
   } finally {
     passkeyFetchCache.end(code);
     enrolledPasskeysLoading = false;
@@ -1356,7 +1380,7 @@ export function renderParentPortalView() {
             </div>
 
             <div class="flex items-center gap-2 w-full sm:w-auto">
-              <button id="report-regenerate-btn" type="button" ${isLoadingReport ? 'disabled' : ''} class="flex-1 sm:flex-none bg-primary text-on-primary font-headline text-xs font-black px-4 py-2.5 rounded-xl chunky-btn-sm border border-primary-container shadow-xs flex items-center justify-center gap-1.5 hover:brightness-110 active:scale-95 ${isLoadingReport ? 'opacity-60 cursor-not-allowed' : ''}">
+              <button id="report-regenerate-btn" type="button" ${renderAsyncControlAttrs({ busy: isLoadingReport, focusKey: 'report-regenerate-btn' })} class="flex-1 sm:flex-none bg-primary text-on-primary font-headline text-xs font-black px-4 py-2.5 rounded-xl chunky-btn-sm border border-primary-container shadow-xs flex items-center justify-center gap-1.5 hover:brightness-110 active:scale-95 ${ASYNC_CONTROL_BUSY_CLASSES}">
                 ${renderIcon('refresh', { className: `text-sm ${isLoadingReport ? 'animate-spin' : ''}` })}
                 <span>${isLoadingReport ? 'Analyzing...' : 'Regenerate Analysis'}</span>
               </button>
@@ -1375,7 +1399,9 @@ export function renderParentPortalView() {
                   message: reportRegenerationError,
                   retryButtonId: 'report-regenerate-retry-btn',
                   retryLabel: isLoadingReport ? 'Analyzing...' : 'Retry Analysis',
-                  retryDisabled: isLoadingReport
+                  retryDisabled: isLoadingReport,
+                  retryFocusKey: 'report-regenerate-retry-btn',
+                  retryFocusFallback: '#report-regenerate-btn'
                 })
               : ''
           }
@@ -1943,7 +1969,7 @@ export function renderParentPortalView() {
                     ${renderIcon('add_home', { className: 'text-sm' })}
                     Create New Household
                   </button>
-                  <button id="admin-sync-now-btn" type="button" ${syncNowStatus === 'verifying' ? 'disabled' : ''} class="${syncNowStatus === 'error' ? 'bg-error/20 hover:bg-error/30 text-error border border-error/40' : 'bg-primary/20 hover:bg-primary/30 text-primary border border-primary/40'} font-headline text-xs font-black px-3.5 py-2.5 rounded-xl flex items-center gap-1.5 active:scale-95 transition-all shadow-xs" title="Perform a real-time data pull to verify device data is synced across all family devices">
+                  <button id="admin-sync-now-btn" type="button" ${renderAsyncControlAttrs({ busy: syncNowStatus === 'verifying', focusKey: 'admin-sync-now-btn' })} class="${syncNowStatus === 'error' ? 'bg-error/20 hover:bg-error/30 text-error border border-error/40' : 'bg-primary/20 hover:bg-primary/30 text-primary border border-primary/40'} font-headline text-xs font-black px-3.5 py-2.5 rounded-xl flex items-center gap-1.5 active:scale-95 transition-all shadow-xs ${ASYNC_CONTROL_BUSY_CLASSES}" title="Perform a real-time data pull to verify device data is synced across all family devices">
                     ${syncNowStatus === 'verifying'
                       ? `${renderIcon('sync', { className: 'text-sm animate-spin' })}<span>Verifying...</span>`
                       : syncNowStatus === 'verified'
@@ -1975,10 +2001,12 @@ export function renderParentPortalView() {
                       message: syncNowError,
                       retryButtonId: 'admin-sync-now-retry-btn',
                       retryLabel: syncNowStatus === 'verifying' ? 'Verifying...' : 'Retry Sync',
-                      retryDisabled: syncNowStatus === 'verifying'
+                      retryDisabled: syncNowStatus === 'verifying',
+                      retryFocusKey: 'admin-sync-now-retry-btn',
+                      retryFocusFallback: '#admin-sync-now-btn'
                     })
                   : syncNowStatus === 'verified' && syncNowSuccessMessage
-                    ? `<div id="admin-sync-now-status" class="rounded-2xl border border-emerald-500/35 bg-emerald-500/10 px-4 py-3 text-xs font-bold text-emerald-200 flex items-center gap-2.5" role="status">
+                    ? `<div id="admin-sync-now-status" class="rounded-2xl border border-emerald-500/35 bg-emerald-500/10 px-4 py-3 text-xs font-bold text-emerald-200 flex items-center gap-2.5">
                         ${renderIcon('check_circle', { className: 'text-base text-emerald-300 shrink-0' })}
                         <span>${escapeHtml(syncNowSuccessMessage)}</span>
                       </div>`
@@ -2399,25 +2427,43 @@ export function renderParentPortalView() {
                           </div>`}
 
                       <div class="flex flex-col items-end gap-1">
+                        ${(() => {
+                          const rateFeedbackId = getTaskRateFeedbackId(t.id);
+                          const isRateSaving = rewardRateSaving.has(t.id);
+                          const hasRateError = rewardRateErrors.has(t.id);
+                          const invalidAttrs = hasRateError ? ` aria-invalid="true" aria-describedby="${escapeHtml(rateFeedbackId)}"` : '';
+                          const invalidBorderClass = hasRateError ? ' border-error' : '';
+                          const tokensAsyncAttrs = renderAsyncControlAttrs({
+                            busy: isRateSaving,
+                            isInput: true,
+                            focusKey: `task-rate-${t.id}-coins`
+                          });
+                          const pointsAsyncAttrs = renderAsyncControlAttrs({
+                            busy: isRateSaving,
+                            isInput: true,
+                            focusKey: `task-rate-${t.id}-points`
+                          });
+                          return `
                         <div class="flex items-center gap-2 text-[11px] font-black flex-wrap">
                           <label class="flex items-center gap-1 bg-surface-container-high px-2 py-1 rounded-lg border border-surface-container-highest" title="Habit Coin Reward (Auto-awarded)">
                             <span class="text-secondary text-xs" aria-hidden="true">🪙</span>
                             <span class="text-[10px] text-on-surface-variant font-bold"><span class="sr-only">${escapeHtml(t.title)} </span>${COINS}:</span>
-                            <input type="number" min="0" max="500" value="${escapeHtml(t.id === 'toothbrush_adventure_battle' && state.parentSettings?.toothbrushBattleTokens !== undefined ? state.parentSettings.toothbrushBattleTokens : (t.coins || 0))}" data-task-id="${escapeHtml(t.id)}" data-task-zone="${escapeHtml(t.zone || 'Task Forest')}" ${rewardRateSaving.has(t.id) ? 'disabled aria-busy="true"' : ''} class="task-tokens-input w-12 bg-transparent text-secondary font-black text-[11px] text-center border-b border-secondary/40 focus:border-secondary disabled:opacity-60" />
+                            <input type="number" min="0" max="500" value="${escapeHtml(t.id === 'toothbrush_adventure_battle' && state.parentSettings?.toothbrushBattleTokens !== undefined ? state.parentSettings.toothbrushBattleTokens : (t.coins || 0))}" data-task-id="${escapeHtml(t.id)}" data-task-zone="${escapeHtml(t.zone || 'Task Forest')}" ${tokensAsyncAttrs}${invalidAttrs} class="task-tokens-input w-12 bg-transparent text-secondary font-black text-[11px] text-center border-b border-secondary/40 focus:border-secondary ${ASYNC_CONTROL_BUSY_CLASSES}${invalidBorderClass}" />
                           </label>
                           <label class="flex items-center gap-1 bg-surface-container-high px-2 py-1 rounded-lg border border-surface-container-highest" title="Points (Requires Parent Approval)">
                             <span class="text-tertiary text-xs" aria-hidden="true">⭐</span>
                             <span class="text-[10px] text-on-surface-variant font-bold"><span class="sr-only">${escapeHtml(t.title)} </span>Points:</span>
-                            <input type="number" min="0" max="500" value="${escapeHtml(t.id === 'toothbrush_adventure_battle' && state.parentSettings?.toothbrushBattlePoints !== undefined ? state.parentSettings.toothbrushBattlePoints : (t.points || 0))}" data-task-id="${escapeHtml(t.id)}" data-task-zone="${escapeHtml(t.zone || 'Task Forest')}" ${rewardRateSaving.has(t.id) ? 'disabled aria-busy="true"' : ''} class="task-points-input w-12 bg-transparent text-tertiary font-black text-[11px] text-center border-b border-tertiary/40 focus:border-tertiary disabled:opacity-60" />
+                            <input type="number" min="0" max="500" value="${escapeHtml(t.id === 'toothbrush_adventure_battle' && state.parentSettings?.toothbrushBattlePoints !== undefined ? state.parentSettings.toothbrushBattlePoints : (t.points || 0))}" data-task-id="${escapeHtml(t.id)}" data-task-zone="${escapeHtml(t.zone || 'Task Forest')}" ${pointsAsyncAttrs}${invalidAttrs} class="task-points-input w-12 bg-transparent text-tertiary font-black text-[11px] text-center border-b border-tertiary/40 focus:border-tertiary ${ASYNC_CONTROL_BUSY_CLASSES}${invalidBorderClass}" />
                           </label>
                         </div>
                         ${
-                          rewardRateSaving.has(t.id)
-                            ? `<p class="task-rate-feedback text-[11px] font-bold text-on-surface-variant" data-task-rate-feedback="${escapeHtml(t.id)}">Saving reward rate…</p>`
-                            : rewardRateErrors.has(t.id)
-                              ? `<p class="task-rate-feedback text-[11px] font-bold text-rose-300" role="alert" data-task-rate-feedback="${escapeHtml(t.id)}">${escapeHtml(rewardRateErrors.get(t.id))}</p>`
-                              : `<p class="task-rate-feedback hidden text-[11px] font-bold" data-task-rate-feedback="${escapeHtml(t.id)}"></p>`
-                        }
+                          isRateSaving
+                            ? `<p id="${escapeHtml(rateFeedbackId)}" class="task-rate-feedback text-[11px] font-bold text-on-surface-variant" data-task-rate-feedback="${escapeHtml(t.id)}">Saving reward rate…</p>`
+                            : hasRateError
+                              ? `<p id="${escapeHtml(rateFeedbackId)}" class="task-rate-feedback text-[11px] font-bold text-rose-300" data-task-rate-feedback="${escapeHtml(t.id)}">${escapeHtml(rewardRateErrors.get(t.id))}</p>`
+                              : `<p id="${escapeHtml(rateFeedbackId)}" class="task-rate-feedback hidden text-[11px] font-bold" data-task-rate-feedback="${escapeHtml(t.id)}"></p>`
+                        }`;
+                        })()}
                       </div>
                     </div>
                   </div>
@@ -4022,7 +4068,7 @@ export function attachParentPortalListeners() {
   const retryPasskeysBtn = document.getElementById('retry-enrolled-passkeys-btn');
   if (retryPasskeysBtn) {
     retryPasskeysBtn.addEventListener('click', () => {
-      if (!currentHouseholdCode || enrolledPasskeysLoading) return;
+      if (isControlBusy(retryPasskeysBtn) || !currentHouseholdCode || enrolledPasskeysLoading) return;
       Sound.click();
       _refreshEnrolledPasskeys(currentHouseholdCode, { force: true });
     });
@@ -4562,11 +4608,11 @@ export function attachParentPortalListeners() {
   }
 
   // 4-PILLAR AI DEVELOPMENTAL REPORTS: Regenerate with Gemini
-  const triggerReportRegeneration = async () => {
-    if (isLoadingReport) return;
+  const triggerReportRegeneration = async (e) => {
+    if (isControlBusy(e?.currentTarget) || isLoadingReport) return;
     isLoadingReport = true;
-    reportRegenerationError = '';
     Sound.click();
+    announceStatus('Regenerating weekly report...', { politeness: 'polite' });
     store.notify();
 
     try {
@@ -4587,10 +4633,12 @@ export function attachParentPortalListeners() {
       currentDevelopmentalReport = report;
       reportRegenerationError = '';
       Sound.fanfare();
+      announceStatus('Weekly report updated.', { politeness: 'polite' });
     } catch (err) {
       reportRegenerationError = err?.message || 'Could not regenerate the weekly report right now. Please try again.';
       reportError(err, { service: 'ParentPortalView', op: 'regenerateWeeklyReport' });
       Sound.hit();
+      announceStatus(reportRegenerationError, { politeness: 'assertive' });
     } finally {
       isLoadingReport = false;
       store.notify();
@@ -4998,27 +5046,47 @@ export function attachParentPortalListeners() {
     return Promise.all(calls);
   };
 
-  const setRewardRateFeedbackDom = (taskId, { saving = false, error = null } = {}) => {
-    const feedbackEl = Array.from(document.querySelectorAll('.task-rate-feedback'))
-      .find((el) => el.getAttribute('data-task-rate-feedback') === taskId);
-    if (!feedbackEl) return;
+  const setRewardRateFeedbackDom = (taskId, { saving = false, error = null, inputEl = null } = {}) => {
+    const feedbackEl =
+      document.getElementById(getTaskRateFeedbackId(taskId)) ||
+      Array.from(document.querySelectorAll('.task-rate-feedback'))
+        .find((el) => el.getAttribute('data-task-rate-feedback') === taskId);
+    const taskInputs = Array.from(document.querySelectorAll('.task-tokens-input, .task-points-input'))
+      .filter((el) => el.getAttribute('data-task-id') === taskId);
+
     if (saving) {
-      feedbackEl.textContent = 'Saving reward rate…';
-      feedbackEl.className = 'task-rate-feedback text-[11px] font-bold text-on-surface-variant';
-      feedbackEl.removeAttribute?.('role');
+      for (const el of taskInputs) {
+        setFieldError(el, null, '');
+      }
+      if (feedbackEl) {
+        feedbackEl.textContent = 'Saving reward rate…';
+        feedbackEl.className = 'task-rate-feedback text-[11px] font-bold text-on-surface-variant';
+        feedbackEl.removeAttribute?.('role');
+      }
     } else if (error) {
-      feedbackEl.textContent = error;
-      feedbackEl.className = 'task-rate-feedback text-[11px] font-bold text-rose-300';
-      feedbackEl.setAttribute?.('role', 'alert');
+      const targetInput = inputEl || taskInputs[0] || null;
+      setFieldError(targetInput, feedbackEl, error);
+      if (feedbackEl) {
+        feedbackEl.className = 'task-rate-feedback text-[11px] font-bold text-rose-300';
+        feedbackEl.removeAttribute?.('role');
+      }
     } else {
-      feedbackEl.textContent = '';
-      feedbackEl.className = 'task-rate-feedback hidden text-[11px] font-bold';
-      feedbackEl.removeAttribute?.('role');
+      for (const el of taskInputs) {
+        setFieldError(el, feedbackEl, '');
+      }
+      if (taskInputs.length === 0) {
+        setFieldError(inputEl, feedbackEl, '');
+      }
+      if (feedbackEl) {
+        feedbackEl.className = 'task-rate-feedback hidden text-[11px] font-bold';
+        feedbackEl.removeAttribute?.('role');
+      }
     }
   };
 
   const handleRewardRateChange = (input, field) => (e) => {
     const id = input.getAttribute('data-task-id');
+    if (isControlBusy(input) || rewardRateSaving.has(id)) return;
     const settingKey = field === 'coins' ? 'toothbrushBattleTokens' : 'toothbrushBattlePoints';
     const currentState = store.getState();
     const habit = (currentState.habitIslands || []).find((h) => h.id === id);
@@ -5051,17 +5119,17 @@ export function attachParentPortalListeners() {
 
     rewardRateErrors.delete(id);
     rewardRateSaving.add(id);
-    input.disabled = true;
-    input.setAttribute?.('aria-busy', 'true');
-    setRewardRateFeedbackDom(id, { saving: true });
+    setControlBusy(input, true, { isInput: true });
+    setRewardRateFeedbackDom(id, { saving: true, inputEl: input });
+    announceStatus('Saving reward rate...', { politeness: 'polite' });
 
     syncRateToLedger(id, habit, chore)
       .then(() => {
         rewardRateSaving.delete(id);
         rewardRateErrors.delete(id);
-        input.disabled = false;
-        input.removeAttribute?.('aria-busy');
-        setRewardRateFeedbackDom(id);
+        setControlBusy(input, false, { isInput: true });
+        setRewardRateFeedbackDom(id, { inputEl: input });
+        announceStatus('Reward rate saved.', { politeness: 'polite' });
       })
       .catch((err) => {
         console.warn('[ParentPortal] saveRewardRule error:', err?.message || err);
@@ -5083,9 +5151,9 @@ export function attachParentPortalListeners() {
         }
 
         input.value = String(prevDisplayVal);
-        input.disabled = false;
-        input.removeAttribute?.('aria-busy');
-        setRewardRateFeedbackDom(id, { error: rollbackMessage });
+        setControlBusy(input, false, { isInput: true });
+        setRewardRateFeedbackDom(id, { error: rollbackMessage, inputEl: input });
+        announceStatus(rollbackMessage, { politeness: 'assertive' });
       });
   };
 
@@ -5758,23 +5826,28 @@ export function attachParentPortalListeners() {
   // SYNC NOW (REAL-TIME DATA PULL & VERIFICATION)
   const syncNowBtn = document.getElementById('admin-sync-now-btn');
   const syncNowRetryBtn = document.getElementById('admin-sync-now-retry-btn');
-  const runCloudSyncNow = async () => {
-    if (syncNowStatus === 'verifying') return;
+  const runCloudSyncNow = async (e) => {
+    if (isControlBusy(e?.currentTarget) || syncNowStatus === 'verifying') return;
     if (syncNowResetTimer) {
       clearTimeout(syncNowResetTimer);
       syncNowResetTimer = null;
     }
     syncNowStatus = 'verifying';
-    syncNowError = '';
     syncNowSuccessMessage = '';
     const activeBtn = document.getElementById('admin-sync-now-btn') || syncNowBtn;
     if (activeBtn) {
-      activeBtn.disabled = true;
+      setControlBusy(activeBtn, true);
       activeBtn.innerHTML = `
         ${renderIcon('sync', { className: 'text-sm animate-spin' })}
         <span>Verifying...</span>
       `;
     }
+    const activeRetryBtn = document.getElementById('admin-sync-now-retry-btn') || syncNowRetryBtn;
+    if (activeRetryBtn) {
+      setControlBusy(activeRetryBtn, true);
+    }
+    announceStatus('Verifying cloud sync...', { politeness: 'polite' });
+    store.notify();
     try {
       const res = await firestoreSync.syncNow({ force: true });
 
@@ -5788,6 +5861,7 @@ export function attachParentPortalListeners() {
         const deviceCount = Number(res.deviceCount || 1);
         const deviceSummary = `${deviceCount} ${deviceCount === 1 ? 'device' : 'devices'} connected.`;
         syncNowSuccessMessage = `${householdLabel} · ${kidsSummary} · ${deviceSummary}`;
+        announceStatus(`Cloud sync verified. ${syncNowSuccessMessage}`, { politeness: 'polite' });
         store.showNotice?.({
           title: 'Cloud Sync Verified!',
           message: syncNowSuccessMessage,
@@ -5803,6 +5877,7 @@ export function attachParentPortalListeners() {
         syncNowStatus = 'error';
         syncNowError = res?.error || res?.message || 'Local mode active.';
         Sound.hit();
+        announceStatus(syncNowError, { politeness: 'assertive' });
         store.showNotice?.({
           title: 'Cloud Sync Note',
           message: syncNowError,
@@ -5815,10 +5890,11 @@ export function attachParentPortalListeners() {
       syncNowError = err?.message || 'Could not verify cloud sync right now. Please try again.';
       reportError(err, { service: 'ParentPortalView', op: 'syncNow' });
       Sound.hit();
+      announceStatus(syncNowError, { politeness: 'assertive' });
     } finally {
       const btnAfter = document.getElementById('admin-sync-now-btn') || syncNowBtn;
       if (btnAfter) {
-        btnAfter.disabled = false;
+        setControlBusy(btnAfter, false);
         if (syncNowStatus === 'verified') {
           btnAfter.innerHTML = `
             ${renderIcon('check_circle', { className: 'text-sm text-primary' })}

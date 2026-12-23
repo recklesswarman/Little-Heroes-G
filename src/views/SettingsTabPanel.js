@@ -252,7 +252,9 @@ export function renderSecuritySection({
                                 message: enrolledPasskeysError,
                                 retryButtonId: 'retry-enrolled-passkeys-btn',
                                 retryLabel: enrolledPasskeysLoading ? 'Retrying...' : 'Retry',
-                                retryDisabled: enrolledPasskeysLoading
+                                retryDisabled: enrolledPasskeysLoading,
+                                retryFocusKey: 'retry-enrolled-passkeys-btn',
+                                retryFocusFallback: '#enrolled-passkeys-list'
                               })}${
                                 enrolledPasskeys.length > 0
                                   ? enrolledPasskeys.map((pk) => {

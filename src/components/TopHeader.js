@@ -13,6 +13,12 @@ import {
 } from './headerUtilityControls.js';
 import { renderIcon } from '../utils/icon.js';
 import { renderDecorativeIcon } from '../utils/ariaControls.js';
+import {
+  renderAsyncControlAttrs,
+  isControlBusy,
+  ASYNC_CONTROL_BUSY_CLASSES
+} from '../utils/asyncControlA11y.js';
+import { announceStatus } from '../utils/liveAnnouncer.js';
 import { getActiveNavTarget } from '../routing/routeManifest.js';
 
 let syncStatusPopoverOpen = false;
@@ -269,8 +275,12 @@ function renderSyncStatusControls(shellStatus, { pillMinHeightClass = 'min-h-[36
             <button
               type="button"
               id="shell-sync-retry-btn"
-              ${syncRetryInFlight ? 'disabled' : ''}
-              class="flex-1 bg-amber-400 hover:bg-amber-300 text-slate-950 font-headline font-black text-xs py-2 px-3 rounded-xl transition-colors flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60"
+              ${renderAsyncControlAttrs({
+                busy: syncRetryInFlight,
+                focusKey: 'shell-sync-retry-btn',
+                focusFallback: '#header-sync-status-pill, main'
+              })}
+              class="flex-1 bg-amber-400 hover:bg-amber-300 text-slate-950 font-headline font-black text-xs py-2 px-3 rounded-xl transition-colors flex items-center justify-center gap-1.5 cursor-pointer ${ASYNC_CONTROL_BUSY_CLASSES}"
             >
               ${renderIcon('refresh', { className: `text-sm ${syncRetryInFlight ? 'animate-spin' : ''}` })}
               <span>${syncRetryInFlight ? 'Retrying…' : 'Retry Sync'}</span>
@@ -505,10 +515,11 @@ function attachSharedHeaderUtilityListeners() {
   const retrySyncBtn = document.getElementById('shell-sync-retry-btn');
   if (retrySyncBtn) {
     retrySyncBtn.addEventListener('click', async () => {
-      if (syncRetryInFlight) return;
+      if (isControlBusy(retrySyncBtn) || syncRetryInFlight) return;
       Sound.click();
       syncRetryInFlight = true;
       syncRetryNotice = '';
+      announceStatus('Retrying cloud sync...', { politeness: 'polite' });
       store.notify(['header', 'sync']);
       try {
         let syncSvc = store.syncService;
@@ -523,13 +534,18 @@ function attachSharedHeaderUtilityListeners() {
         if (!remainingStatus) {
           syncStatusPopoverOpen = false;
           syncRetryNotice = '';
+          shouldRestoreSyncPillFocusOnRender = true;
+          announceStatus('Cloud sync recovered.', { politeness: 'polite' });
         } else if (remainingStatus.kind === 'offline') {
           syncRetryNotice = 'Still offline. Your progress stays safe on this device.';
+          announceStatus(syncRetryNotice, { politeness: 'assertive' });
         } else {
           syncRetryNotice = 'Still waiting for cloud sync. Your progress is saved on this device.';
+          announceStatus(syncRetryNotice, { politeness: 'assertive' });
         }
       } catch {
         syncRetryNotice = 'Still waiting for cloud sync. Your progress is saved on this device.';
+        announceStatus(syncRetryNotice, { politeness: 'assertive' });
       } finally {
         syncRetryInFlight = false;
         store.notify(['header', 'sync']);

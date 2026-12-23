@@ -15,6 +15,8 @@ import { loadSchoolMenu, localDayKey, weekStart } from '../services/schoolMenuSe
 import { renderIcon } from '../utils/icon.js';
 import { renderFormField } from '../utils/formFieldHelpers.js';
 import { renderAsyncErrorBanner, createRetryableCache } from '../utils/parentPortalAsyncHelpers.js';
+import { isControlBusy } from '../utils/asyncControlA11y.js';
+import { announceStatus } from '../utils/liveAnnouncer.js';
 import { attachTwoTapConfirm, ARMED_DELETE_PILL_CLASS } from '../utils/twoTapConfirm.js';
 
 let weekOffset = 0;
@@ -113,7 +115,9 @@ export function renderMealPlannerTab() {
               message: 'Showing your own meals only. Check your connection and try again.',
               retryButtonId: 'meal-school-retry-btn',
               retryLabel: isSchoolMenuLoading ? 'Retrying...' : 'Retry School Menu',
-              retryDisabled: isSchoolMenuLoading
+              retryDisabled: isSchoolMenuLoading,
+              retryFocusKey: 'meal-school-retry-btn',
+              retryFocusFallback: '#meal-school-status, #meal-planner-tab h2'
             })
           : ''
       }
@@ -195,16 +199,27 @@ async function fetchWeek(slug, from, { force = false } = {}) {
   const key = `${slug}|${from}`;
   if (!schoolCache.shouldFetch(key, { force })) return;
   schoolCache.begin(key);
-  if (force && document.getElementById('meal-planner-tab')) store.notify();
+  if (force) {
+    announceStatus('Retrying school menu...', { politeness: 'polite' });
+    if (document.getElementById('meal-planner-tab')) store.notify();
+  }
+  const failMessage = 'Could not load the school menu. Showing your own meals only.';
   try {
     const menu = await loadSchoolMenu({ slug, from, days: 7, force });
     if (menu) {
       schoolCache.recordSuccess(key, menu);
+      if (force) {
+        const schoolName = menu.school || store.getMealPlan().settings.schoolName || 'your school';
+        announceStatus(`School menu loaded from ${schoolName}.`, { politeness: 'polite' });
+      }
     } else {
-      schoolCache.recordFailure(key, 'Could not load the school menu. Showing your own meals only.');
+      schoolCache.recordFailure(key, failMessage);
+      announceStatus(failMessage, { politeness: 'assertive' });
     }
   } catch (err) {
-    schoolCache.recordFailure(key, err?.message || 'Could not load the school menu. Showing your own meals only.');
+    const errMsg = err?.message || failMessage;
+    schoolCache.recordFailure(key, errMsg);
+    announceStatus(errMsg, { politeness: 'assertive' });
   } finally {
     schoolCache.end(key);
   }
@@ -220,7 +235,9 @@ export function bindMealPlannerTab(root = document) {
   const s = store.getMealPlan().settings;
   if (s.showSchoolMenu) fetchWeek(s.schoolSlug, currentWeek());
 
-  q('#meal-school-retry-btn')?.addEventListener('click', () => {
+  const retryBtn = q('#meal-school-retry-btn');
+  retryBtn?.addEventListener('click', () => {
+    if (isControlBusy(retryBtn)) return;
     Sound.click();
     fetchWeek(s.schoolSlug, currentWeek(), { force: true });
   });

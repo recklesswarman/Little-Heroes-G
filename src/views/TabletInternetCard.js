@@ -9,6 +9,8 @@ import { netGuardRequest } from '../services/netGuardClient.js';
 import { formatTime, REASON_TEXT, MAX_TABLETS, DEFAULT_MORNING } from '../../shared/netGuard.js';
 import { renderIcon } from '../utils/icon.js';
 import { renderAsyncErrorBanner, createRetryableCache } from '../utils/parentPortalAsyncHelpers.js';
+import { isControlBusy } from '../utils/asyncControlA11y.js';
+import { announceStatus } from '../utils/liveAnnouncer.js';
 import { attachTwoTapConfirm, ARMED_DELETE_PILL_CLASS } from '../utils/twoTapConfirm.js';
 
 const STALE_MS = 30 * 1000;
@@ -146,7 +148,9 @@ export function renderTabletInternetCard() {
       message: data.error || 'This needs the Family Internet Filter on your home network. Is your home hub online?',
       retryButtonId: 'netguard-retry-btn',
       retryLabel: view.loading ? 'Checking...' : 'Retry',
-      retryDisabled: view.loading
+      retryDisabled: view.loading,
+      retryFocusKey: 'netguard-retry-btn',
+      retryFocusFallback: '#tablet-internet-card h3'
     });
   } else {
     const dnsIp = typeof data.dnsServerIp === 'string' ? data.dnsServerIp.trim() : '';
@@ -265,6 +269,9 @@ async function load(force = false) {
   if (view.loading || !statusCache.shouldFetch('status', { force })) return;
   view.loading = true;
   statusCache.begin('status');
+  if (force) {
+    announceStatus('Checking your Family Internet Filter...', { politeness: 'polite' });
+  }
   store.notify?.();
   let data;
   try {
@@ -283,8 +290,13 @@ async function load(force = false) {
   if (data?.configured) {
     const entry = statusCache.recordSuccess('status', data);
     view.loadedAt = entry.loadedAt;
+    if (force) {
+      announceStatus('Family Internet Filter connected.', { politeness: 'polite' });
+    }
   } else {
-    statusCache.recordFailure('status', data?.error || 'Family Internet Filter unavailable');
+    const errMsg = data?.error || 'Family Internet Filter unavailable';
+    statusCache.recordFailure('status', errMsg);
+    announceStatus(errMsg, { politeness: 'assertive' });
   }
   store.notify?.();
   // Keep each tablet's bedtime in step with its kid's Bedtime Curfew.
@@ -323,7 +335,11 @@ export function bindTabletInternetCard() {
   document.getElementById('netguard-save-btn')?.addEventListener('click', () => {
     run('save', { settings: currentSettings(), tablets: currentTablets() }, { message: 'Saved. The Family Internet Filter is updated.' });
   });
-  document.getElementById('netguard-retry-btn')?.addEventListener('click', () => load(true));
+  const retryBtn = document.getElementById('netguard-retry-btn');
+  retryBtn?.addEventListener('click', () => {
+    if (isControlBusy(retryBtn)) return;
+    load(true);
+  });
   document.getElementById('netguard-refresh-btn')?.addEventListener('click', () => load(true));
   document.getElementById('netguard-add-btn')?.addEventListener('click', () => {
     const typed = document.getElementById('netguard-add-client')?.value.trim();
