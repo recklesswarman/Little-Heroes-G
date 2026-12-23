@@ -1,4 +1,4 @@
-import { timingSafeEqual } from 'node:crypto';
+import { extractBearerToken, timingSafeTokenEqual } from './authTokenUtils.js';
 import { tracedFetch } from './tracedFetch.js';
 import { getClientIp, logSecurityEvent, shouldLogSecurityEvent } from './securityLogger.js';
 import { logger as defaultLogger } from './logger.js';
@@ -86,11 +86,8 @@ export function isFamilyNetworkRequest(req) {
 export function hasValidRelayToken(req, env = process.env) {
   const expected = String(env.LOCAL_AI_RELAY_TOKEN || '');
   if (expected.length < 24) return false;
-  const header = req.headers?.authorization;
-  if (typeof header !== 'string' || !header.startsWith('Bearer ')) return false;
-  const given = Buffer.from(header.slice(7));
-  const want = Buffer.from(expected);
-  return given.length === want.length && timingSafeEqual(given, want);
+  const given = extractBearerToken(req, { caseSensitivePrefix: true, trimToken: false });
+  return timingSafeTokenEqual(given, expected);
 }
 
 function isAllowedCaller(req, env) {

@@ -17,7 +17,7 @@
 //    Every call needs "Authorization: Bearer <MEALS_API_TOKEN>". The household is the first of
 //    HOUSEHOLD_CODES (as for the fridge display). Writes go to the household document's
 //    stateSnapshot.mealPlan in Firestore, so every family device picks them up live.
-import { timingSafeEqual } from 'node:crypto';
+import { extractBearerToken, timingSafeTokenEqual } from './authTokenUtils.js';
 import { parseMealViewer, mealViewerUrl, isSchoolSlug, isDayKey, addDays, DEFAULT_SCHOOL } from '../shared/schoolMenu.js';
 import {
   normalizeMealPlan, buildMealDays, listMealEntries, upsertMealEntry, removeMealEntry, updateMealSettings, isEntryId, MEAL_TYPES
@@ -82,15 +82,7 @@ function schoolSlugFor(plan, env) {
 }
 
 export function readBearer(req) {
-  const h = String(req.headers?.authorization || '');
-  const m = h.match(/^Bearer\s+(.+)$/i);
-  return m ? m[1].trim() : '';
-}
-
-function tokenMatches(given, expected) {
-  const a = Buffer.from(String(given));
-  const b = Buffer.from(String(expected));
-  return a.length === b.length && timingSafeEqual(a, b);
+  return extractBearerToken(req, { allowTabSeparator: true });
 }
 
 /**
@@ -132,7 +124,7 @@ export function createMealsHandlers({ env = process.env, fetchHouseholdImpl = fe
     res.setHeader('Cache-Control', 'no-store');
     const expected = String(env.MEALS_API_TOKEN || '');
     if (expected.length < 24) return res.status(503).json({ error: 'The Meal Planner API is off. Set MEALS_API_TOKEN (24+ characters) on this server.' });
-    if (!tokenMatches(readBearer(req), expected)) {
+    if (!timingSafeTokenEqual(readBearer(req), expected)) {
       logSecurityEvent({
         service: 'meals-api',
         event: 'auth_failed',
