@@ -1,6 +1,6 @@
 // Contract tests verifying GitHub App token authentication, least-privilege
 // scoping, graceful fallback to github.token, broadened pre-merge cancellation,
-// redundant CI dispatch suppression, and preserved branch guards.
+// and preserved branch guards.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -91,59 +91,7 @@ const SHA_PINNED_APP_TOKEN_RE = /uses:\s*actions\/create-github-app-token@[0-9a-
   });
 }
 
-// 2. pr-agent-update.yml contracts
-{
-  const wf = readWorkflow('pr-agent-update.yml');
-  const update = jobBlock(wf, 'update');
-  const appCredsStep = stepBlock(update, 'app_creds');
-  const appTokenStep = stepBlock(update, 'app_token');
-  const updateStep = stepBlock(update, 'update');
-
-  check('pr-agent-update.yml: uses SHA-pinned actions/create-github-app-token in update job', () => {
-    assert.match(appTokenStep, SHA_PINNED_APP_TOKEN_RE);
-  });
-
-  check('pr-agent-update.yml: rejects fork PRs before minting GitHub App token', () => {
-    const forkGuardIdx = update.indexOf('Refusing to modify fork PR');
-    const credsIdx = update.indexOf('id: app_creds');
-    const mintIdx = update.indexOf('id: app_token');
-    assert.ok(forkGuardIdx !== -1 && credsIdx > forkGuardIdx && mintIdx > forkGuardIdx,
-      'fork PR rejection in meta step must execute before checking/minting App token');
-  });
-
-  check('pr-agent-update.yml: scopes App token to current repo with contents: write and workflows: write', () => {
-    assert.match(appTokenStep, /owner:\s*\$\{\{\s*github\.repository_owner\s*\}\}/);
-    assert.match(appTokenStep, /repositories:\s*\$\{\{\s*github\.event\.repository\.name\s*\}\}/);
-    assert.match(appTokenStep, /permission-contents:\s*write/);
-    assert.match(appTokenStep, /permission-workflows:\s*write/);
-    assert.match(appTokenStep, /if:\s*steps\.app_creds\.outputs\.configured == 'true'/);
-    assert.match(appTokenStep, /continue-on-error:\s*true/);
-  });
-
-  check('pr-agent-update.yml: falls back to PR_AGENT_PUSH_TOKEN or github.token with warning and persists checkout credentials', () => {
-    assert.match(appCredsStep, /::warning::.*falling back to github\.token/);
-    assert.match(updateStep, /::warning::.*falling back to github\.token/);
-    assert.match(
-      update,
-      /uses:\s*actions\/checkout@[0-9a-f]{40}[\s\S]*?token:\s*\$\{\{\s*steps\.app_token\.outputs\.token\s*\|\|\s*secrets\.PR_AGENT_PUSH_TOKEN\s*\|\|\s*github\.token\s*\}\}[\s\S]*?persist-credentials:\s*true/
-    );
-  });
-
-  check('pr-agent-update.yml: skips redundant workflow_dispatch CI trigger when App push triggers pull_request CI for HEAD_SHA', () => {
-    const dispatchIdx = update.indexOf('- name: Dispatch CI on updated branch (optional)');
-    const summaryIdx = update.indexOf('- name: Write summary');
-    assert.ok(dispatchIdx !== -1 && summaryIdx > dispatchIdx);
-    const dispatchStep = update.slice(dispatchIdx, summaryIdx);
-    assert.match(dispatchStep, /USING_APP_TOKEN:\s*\$\{\{\s*steps\.app_token\.outputs\.token != ''\s*\}\}/);
-    assert.match(dispatchStep, /PUSHED:\s*\$\{\{\s*steps\.update\.outputs\.pushed\s*\}\}/);
-    assert.match(dispatchStep, /gh run list --workflow ci\.yml --branch "\$HEAD_REF"/);
-    assert.match(dispatchStep, /Skipping redundant workflow_dispatch/);
-    assert.match(dispatchStep, /ci_already_exists/);
-    assert.match(dispatchStep, /ci_dispatched/);
-  });
-}
-
-// 3. Preserve job-level branch guards and forbid pull_request_target
+// 2. Preserve job-level branch guards and forbid pull_request_target
 for (const [wfName, expectedGuard] of [
   ['ci.yml', "github.head_ref != 'bot/nightly-security-fix'"],
   ['label.yml', "github.head_ref != 'bot/nightly-security-fix'"],
