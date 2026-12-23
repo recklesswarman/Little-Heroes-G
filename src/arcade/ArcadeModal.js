@@ -30,13 +30,23 @@ import { BubbleCannonGame } from './BubbleCannonGame.js';
 import { MazeExplorerGame } from './MazeExplorerGame.js';
 import { ARCADE_DIFFICULTY_TIERS, normalizeArcadeDifficulty } from './BaseArcadeGame.js';
 import { resolveHeroPersonalization } from '../../shared/heroPersonalization.js';
-import { renderIcon, renderIconButton } from '../utils/icon.js';
+import { renderIcon } from '../utils/icon.js';
+import {
+  renderDecorativeIcon,
+  renderToggleButton,
+  syncToggleButton
+} from '../utils/ariaControls.js';
 
-const DIFFICULTY_BUTTON_LABELS = Object.freeze({
-  easy: '👶 Easy',
-  medium: '🚀 Medium',
-  hard: '⚡ Hard'
+const DIFFICULTY_BUTTON_CONFIG = Object.freeze({
+  easy: { icon: '👶', label: 'Easy' },
+  medium: { icon: '🚀', label: 'Medium' },
+  hard: { icon: '⚡', label: 'Hard' }
 });
+
+function renderDifficultyButtonContent(difficulty) {
+  const entry = DIFFICULTY_BUTTON_CONFIG[difficulty] || DIFFICULTY_BUTTON_CONFIG.medium;
+  return `<span>${renderDecorativeIcon(entry.icon)} ${entry.label}</span>`;
+}
 
 export const ARCADE_GAMES_METADATA = {
   starlight_runner: {
@@ -270,15 +280,34 @@ export class ArcadeModal {
         <div class="flex items-center gap-1.5 sm:gap-2">
           
           <!-- 3-Tier Difficulty Toggle -->
-          <button id="arcade-mode-toggle-btn" data-difficulty="${this.difficulty}" class="bg-surface-container hover:bg-surface-bright text-xs font-black px-2.5 py-1.5 rounded-xl border border-secondary/40 flex items-center gap-1 text-secondary active:scale-95" title="Switch difficulty (Easy / Medium / Hard)">
-            <span>${DIFFICULTY_BUTTON_LABELS[this.difficulty] || DIFFICULTY_BUTTON_LABELS.medium}</span>
-          </button>
+          ${renderToggleButton({
+            id: 'arcade-mode-toggle-btn',
+            pressed: Boolean(this.toddlerMode),
+            dataAttrs: { 'data-difficulty': this.difficulty },
+            className: 'bg-surface-container hover:bg-surface-bright text-xs font-black px-2.5 py-1.5 rounded-xl border border-secondary/40 flex items-center gap-1 text-secondary active:scale-95',
+            title: 'Switch difficulty (Easy / Medium / Hard)',
+            content: renderDifficultyButtonContent(this.difficulty)
+          })}
 
           <!-- Audio Mute Toggle -->
-          ${renderIconButton({ icon: this.isMuted ? 'volume_off' : 'volume_up', label: 'Toggle Sound', id: 'arcade-sound-btn', className: 'bg-surface-container hover:bg-surface-bright p-2 rounded-xl border border-surface-container-highest text-inverse-surface flex items-center justify-center active:scale-95', title: 'Toggle Sound', iconClass: 'text-base' })}
+          ${renderToggleButton({
+            id: 'arcade-sound-btn',
+            pressed: Boolean(this.isMuted),
+            ariaLabel: this.isMuted ? 'Unmute Sound' : 'Mute Sound',
+            title: this.isMuted ? 'Unmute Sound' : 'Mute Sound',
+            className: 'bg-surface-container hover:bg-surface-bright p-2 rounded-xl border border-surface-container-highest text-inverse-surface flex items-center justify-center active:scale-95',
+            content: renderIcon(this.isMuted ? 'volume_off' : 'volume_up', { id: 'arcade-sound-icon', className: 'text-base' })
+          })}
 
           <!-- Pause Button -->
-          ${renderIconButton({ icon: 'pause', label: 'Pause Game', id: 'arcade-pause-btn', className: 'bg-surface-container hover:bg-surface-bright p-2 rounded-xl border border-surface-container-highest text-inverse-surface flex items-center justify-center active:scale-95', title: 'Pause Game', iconClass: 'text-base' })}
+          ${renderToggleButton({
+            id: 'arcade-pause-btn',
+            pressed: Boolean(this.isPaused),
+            ariaLabel: this.isPaused ? 'Resume Game' : 'Pause Game',
+            title: this.isPaused ? 'Resume Game' : 'Pause Game',
+            className: 'bg-surface-container hover:bg-surface-bright p-2 rounded-xl border border-surface-container-highest text-inverse-surface flex items-center justify-center active:scale-95',
+            content: renderIcon(this.isPaused ? 'play_arrow' : 'pause', { id: 'arcade-pause-icon', className: 'text-base' })
+          })}
         </div>
       </header>
 
@@ -361,8 +390,13 @@ export class ArcadeModal {
       soundBtn.addEventListener('click', () => {
         Sound.toggleMute();
         this.isMuted = Sound.isMuted();
-        const icon = soundBtn.querySelector('.material-symbols-outlined');
-        if (icon) icon.textContent = this.isMuted ? 'volume_off' : 'volume_up';
+        syncToggleButton(soundBtn, {
+          pressed: this.isMuted,
+          ariaLabel: this.isMuted ? 'Unmute Sound' : 'Mute Sound',
+          title: this.isMuted ? 'Unmute Sound' : 'Mute Sound',
+          icon: this.isMuted ? 'volume_off' : 'volume_up',
+          iconSelector: '#arcade-sound-icon'
+        });
       });
     }
 
@@ -375,7 +409,10 @@ export class ArcadeModal {
         this.difficulty = nextTier;
         this.toddlerMode = nextTier === 'easy';
         modeBtn.setAttribute('data-difficulty', this.difficulty);
-        modeBtn.innerHTML = `<span>${DIFFICULTY_BUTTON_LABELS[this.difficulty] || DIFFICULTY_BUTTON_LABELS.medium}</span>`;
+        syncToggleButton(modeBtn, {
+          pressed: this.toddlerMode,
+          content: renderDifficultyButtonContent(this.difficulty)
+        });
         if (this.gameInstance) {
           if (typeof this.gameInstance.setDifficulty === 'function') {
             this.gameInstance.setDifficulty(this.difficulty);
@@ -417,20 +454,26 @@ export class ArcadeModal {
 
   togglePause(forceState = null) {
     if (!this.gameInstance) return;
-    this.isPaused = forceState !== null ? forceState : !this.isPaused;
+    this.isPaused = forceState !== null ? Boolean(forceState) : !this.isPaused;
 
     const overlay = this.modalEl.querySelector('#arcade-pause-overlay');
-    const pauseBtnIcon = this.modalEl.querySelector('#arcade-pause-btn .material-symbols-outlined');
+    const pauseBtn = this.modalEl.querySelector('#arcade-pause-btn');
 
     if (this.isPaused) {
       this.gameInstance.pause();
       if (overlay) overlay.classList.remove('hidden');
-      if (pauseBtnIcon) pauseBtnIcon.textContent = 'play_arrow';
     } else {
       if (overlay) overlay.classList.add('hidden');
-      if (pauseBtnIcon) pauseBtnIcon.textContent = 'pause';
       this.gameInstance.resume();
     }
+
+    syncToggleButton(pauseBtn, {
+      pressed: this.isPaused,
+      ariaLabel: this.isPaused ? 'Resume Game' : 'Pause Game',
+      title: this.isPaused ? 'Resume Game' : 'Pause Game',
+      icon: this.isPaused ? 'play_arrow' : 'pause',
+      iconSelector: '#arcade-pause-icon'
+    });
     Sound.click();
   }
 
