@@ -108,18 +108,51 @@ jobs:
             echo "base_ref=$base_ref"
           } >> "$GITHUB_OUTPUT"
 
-      # GITHUB_TOKEN cannot hold the `workflows` permission, so pushes that include
-      # `.github/workflows/` edits (for example after merging or rebasing `main`) are
-      # rejected by GitHub. Add a repository-scoped token with `contents: write` and
-      # `workflows: write` permissions as the PR_AGENT_PUSH_TOKEN secret to allow
-      # pushing workflow updates. Without it, checkout falls back to `github.token`
-      # and push rejections are recorded as `workflow_permission_denied` in result.json.
+      # Mint a short-lived, repository-scoped GitHub App installation token ONLY after
+      # `meta` has confirmed this is an open, non-draft, same-repo pull request.
+      # Using an App token with `contents: write`, `pull_requests: write`, and
+      # `workflows: write` allows rebasing `.github/workflows/` edits without
+      # `workflow_permission_denied` and lets GitHub Actions schedule normal `pull_request`
+      # runs instead of unscheduled zero-job runs that fail on merge.
+      # If BOT_APP_CLIENT_ID / BOT_APP_PRIVATE_KEY are absent or invalid, fall back to
+      # PR_AGENT_PUSH_TOKEN or github.token with a warning.
+      - name: Check GitHub App credentials
+        id: app-auth
+        env:
+          APP_CLIENT_ID: ${{ secrets.BOT_APP_CLIENT_ID }}
+          APP_PRIVATE_KEY: ${{ secrets.BOT_APP_PRIVATE_KEY }}
+        run: |
+          if [ -n "$APP_CLIENT_ID" ] && [ -n "$APP_PRIVATE_KEY" ]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::GitHub App secrets (BOT_APP_CLIENT_ID / BOT_APP_PRIVATE_KEY) are not configured; falling back to PR_AGENT_PUSH_TOKEN or github.token."
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Mint GitHub App token
+        id: app-token
+        if: steps.app-auth.outputs.configured == 'true'
+        continue-on-error: true
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ secrets.BOT_APP_CLIENT_ID }}
+          private-key: ${{ secrets.BOT_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+          permission-pull-requests: write
+          permission-workflows: write
+
+      - name: Warn on GitHub App token fallback
+        if: steps.app-auth.outputs.configured == 'true' && steps.app-token.outputs.token == ''
+        run: echo "::warning::Failed to mint GitHub App token (check BOT_APP_CLIENT_ID / BOT_APP_PRIVATE_KEY); falling back to PR_AGENT_PUSH_TOKEN or github.token."
+
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           ref: ${{ steps.meta.outputs.head_ref }}
-          token: ${{ secrets.PR_AGENT_PUSH_TOKEN || github.token }}
+          token: ${{ steps.app-token.outputs.token || secrets.PR_AGENT_PUSH_TOKEN || github.token }}
           persist-credentials: true
 
       - name: Execute branch update
@@ -172,8 +205,11 @@ jobs:
               --arg head_sha "$current_sha" \
               --arg message "$push_output" \
               '{status: $status, mode: $mode, head_sha: $head_sha, pushed: false, message: $message}' > "$RESULT_FILE"
-            echo "new_head_sha=$current_sha" >> "$GITHUB_OUTPUT"
-            echo "status=$err_status" >> "$GITHUB_OUTPUT"
+            {
+              echo "new_head_sha=$current_sha"
+              echo "status=$err_status"
+              echo "pushed=false"
+            } >> "$GITHUB_OUTPUT"
 
             single_line_msg=$(printf '%s' "$push_output" | tr '\r\n' '  ' | sed 's/  */ /g; s/^ //; s/ $//')
             if [ "$err_status" = "workflow_permission_denied" ]; then
@@ -201,8 +237,11 @@ jobs:
               --arg head_sha "$current_sha" \
               --arg mode "$MODE" \
               '{status: $status, mode: $mode, head_sha: $head_sha, pushed: false}' > "$RESULT_FILE"
-            echo "new_head_sha=$current_sha" >> "$GITHUB_OUTPUT"
-            echo "status=ci_dispatched" >> "$GITHUB_OUTPUT"
+            {
+              echo "new_head_sha=$current_sha"
+              echo "status=ci_dispatched"
+              echo "pushed=false"
+            } >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
@@ -223,8 +262,11 @@ jobs:
                 --arg head_sha "$new_sha" \
                 --argjson pushed "$pushed" \
                 '{status: $status, mode: $mode, head_sha: $head_sha, pushed: $pushed}' > "$RESULT_FILE"
-              echo "new_head_sha=$new_sha" >> "$GITHUB_OUTPUT"
-              echo "status=updated" >> "$GITHUB_OUTPUT"
+              {
+                echo "new_head_sha=$new_sha"
+                echo "status=updated"
+                echo "pushed=$pushed"
+              } >> "$GITHUB_OUTPUT"
             else
               conflicts=$(git diff --name-only --diff-filter=U | jq -R -s 'split("\n") | map(select(length > 0))')
               git rebase --abort || true
@@ -234,8 +276,11 @@ jobs:
                 --arg head_sha "$current_sha" \
                 --argjson conflicts "$conflicts" \
                 '{status: $status, mode: $mode, head_sha: $head_sha, pushed: false, conflicts: $conflicts}' > "$RESULT_FILE"
-              echo "new_head_sha=$current_sha" >> "$GITHUB_OUTPUT"
-              echo "status=conflict" >> "$GITHUB_OUTPUT"
+              {
+                echo "new_head_sha=$current_sha"
+                echo "status=conflict"
+                echo "pushed=false"
+              } >> "$GITHUB_OUTPUT"
             fi
             exit 0
           fi
@@ -257,8 +302,11 @@ jobs:
                 --arg head_sha "$new_sha" \
                 --argjson pushed "$pushed" \
                 '{status: $status, mode: $mode, head_sha: $head_sha, pushed: $pushed}' > "$RESULT_FILE"
-              echo "new_head_sha=$new_sha" >> "$GITHUB_OUTPUT"
-              echo "status=updated" >> "$GITHUB_OUTPUT"
+              {
+                echo "new_head_sha=$new_sha"
+                echo "status=updated"
+                echo "pushed=$pushed"
+              } >> "$GITHUB_OUTPUT"
             else
               conflicts=$(git diff --name-only --diff-filter=U | jq -R -s 'split("\n") | map(select(length > 0))')
               git merge --abort || true
@@ -268,8 +316,11 @@ jobs:
                 --arg head_sha "$current_sha" \
                 --argjson conflicts "$conflicts" \
                 '{status: $status, mode: $mode, head_sha: $head_sha, pushed: false, conflicts: $conflicts}' > "$RESULT_FILE"
-              echo "new_head_sha=$current_sha" >> "$GITHUB_OUTPUT"
-              echo "status=conflict" >> "$GITHUB_OUTPUT"
+              {
+                echo "new_head_sha=$current_sha"
+                echo "status=conflict"
+                echo "pushed=false"
+              } >> "$GITHUB_OUTPUT"
             fi
             exit 0
           fi
@@ -297,8 +348,11 @@ jobs:
                 --arg mode "$MODE" \
                 --arg head_sha "$new_sha" \
                 '{status: $status, mode: $mode, head_sha: $head_sha, pushed: true}' > "$RESULT_FILE"
-              echo "new_head_sha=$new_sha" >> "$GITHUB_OUTPUT"
-              echo "status=patched" >> "$GITHUB_OUTPUT"
+              {
+                echo "new_head_sha=$new_sha"
+                echo "status=patched"
+                echo "pushed=true"
+              } >> "$GITHUB_OUTPUT"
             else
               err_msg=$(git apply --check "$PATCH_FILE" 2>&1 || true)
               jq -n \
@@ -307,8 +361,11 @@ jobs:
                 --arg head_sha "$current_sha" \
                 --arg message "$err_msg" \
                 '{status: $status, mode: $mode, head_sha: $head_sha, pushed: false, message: $message}' > "$RESULT_FILE"
-              echo "new_head_sha=$current_sha" >> "$GITHUB_OUTPUT"
-              echo "status=patch_failed" >> "$GITHUB_OUTPUT"
+              {
+                echo "new_head_sha=$current_sha"
+                echo "status=patch_failed"
+                echo "pushed=false"
+              } >> "$GITHUB_OUTPUT"
             fi
             exit 0
           fi
@@ -323,15 +380,36 @@ jobs:
           GH_REPO: ${{ github.repository }}
           HEAD_REF: ${{ steps.meta.outputs.head_ref }}
           HEAD_SHA: ${{ steps.update.outputs.new_head_sha }}
+          PUSHED: ${{ steps.update.outputs.pushed }}
+          USED_APP_TOKEN: ${{ steps.app-token.outputs.token != '' }}
         run: |
           set -euo pipefail
-          # Only dispatch ci.yml if no push/pull_request/workflow_dispatch run already exists for HEAD_SHA.
-          existing=$(gh run list --workflow ci.yml --branch "$HEAD_REF" --limit 10 \
-            --json databaseId,headSha,status -q "[.[] | select(.headSha == \"$HEAD_SHA\")] | first | .databaseId // empty")
-          if [ -n "$existing" ]; then
-            echo "CI run $existing already exists for $HEAD_SHA"
-            exit 0
+          # When an App-authenticated push created HEAD_SHA, wait briefly for GitHub to
+          # register the scheduled pull_request CI run so we skip a redundant workflow_dispatch.
+          max_checks=1
+          if [ "$USED_APP_TOKEN" = "true" ] && [ "$PUSHED" = "true" ]; then
+            max_checks=6
           fi
+
+          existing=""
+          for attempt in $(seq 1 "$max_checks"); do
+            if [ "$USED_APP_TOKEN" = "true" ]; then
+              existing=$(gh api "repos/${GH_REPO}/actions/workflows/ci.yml/runs?head_sha=${HEAD_SHA}&per_page=10" \
+                -q '[.workflow_runs[] | select(.event == "pull_request" or .event == "workflow_dispatch" or .event == "push")] | first // empty | "\(.id) \(.event)"' || true)
+            else
+              # When falling back to github.token, ignore zero-job pull_request runs attributed to github-actions[bot].
+              existing=$(gh api "repos/${GH_REPO}/actions/workflows/ci.yml/runs?head_sha=${HEAD_SHA}&per_page=10" \
+                -q '[.workflow_runs[] | select(.event != "pull_request" or .actor.login != "github-actions[bot]")] | first // empty | "\(.id) \(.event)"' || true)
+            fi
+            if [ -n "$existing" ]; then
+              echo "CI run ${existing} already exists for $HEAD_SHA; skipping redundant workflow_dispatch."
+              exit 0
+            fi
+            if [ "$attempt" -lt "$max_checks" ]; then
+              sleep 5
+            fi
+          done
+
           gh workflow run ci.yml --ref "$HEAD_REF"
           echo "Dispatched ci.yml on $HEAD_REF ($HEAD_SHA)"
 
