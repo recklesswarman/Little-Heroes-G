@@ -265,5 +265,123 @@ assert.strictEqual(
 );
 console.log('  ✅ PASS: LandingAuthModal sibling notice, curated 6 starters, expand/collapse, and reset verified');
 
+// 6. Family Handoff quick-add: keeps primary child active, defers sibling tier & companion onboarding, and preserves addHero defaults
+localStorage.clear();
+store.loadState();
+await store.initNewHousehold({
+  familyName: 'The Rivera Family',
+  children: [{ name: 'Maya', avatar: KID_AVATARS[0].url }],
+  gameDifficulty: 'hard',
+  readingLevel: 'independent',
+  focusHabits: ['reading_homework', 'cleaning_toys'],
+  interests: ['Space', 'Dinosaurs'],
+  petId: '9',
+  hasCompletedOnboarding: true
+});
+
+assert.strictEqual(store.getState().householdSetupStep, 'handoff', 'initNewHousehold lands on Family Handoff step');
+const primaryMayaId = store.getState().selectedHero.id;
+assert.strictEqual(store.getState().selectedHero.name, 'Maya', 'Primary child Maya is selected on Family Handoff');
+assert.strictEqual(store.getState().selectedKidId, primaryMayaId, 'selectedKidId matches primary child Maya');
+
+// Open quick-add form on Family Handoff and submit a sibling ("Leo")
+document.body.setMockHtml(renderLandingAuthModal());
+attachLandingAuthModalListeners();
+document.getElementById('handoff-add-child-chip-btn').click();
+document.body.setMockHtml(renderLandingAuthModal());
+attachLandingAuthModalListeners();
+const quickAddInput = document.getElementById('handoff-quick-add-name');
+assert.ok(quickAddInput, 'Family Handoff quick-add input renders after clicking + Add');
+quickAddInput.value = 'Leo';
+const quickAddFormEl = document.getElementById('handoff-quick-add-form');
+assert.ok(quickAddFormEl, 'Family Handoff quick-add form is present');
+quickAddFormEl.dispatchEvent({ type: 'submit', preventDefault() {} });
+
+const afterQuickAddState = store.getState();
+assert.strictEqual(afterQuickAddState.heroes.length, 2, 'Quick-add creates a second hero on Family Handoff');
+assert.strictEqual(afterQuickAddState.selectedHero.id, primaryMayaId, 'Quick-add keeps state.selectedHero on primary child Maya');
+assert.strictEqual(afterQuickAddState.selectedKidId, primaryMayaId, 'Quick-add keeps state.selectedKidId on primary child Maya');
+
+const handoffLeo = afterQuickAddState.heroes.find((h) => h.name === 'Leo');
+assert.ok(handoffLeo, 'Handoff-added sibling Leo exists in state.heroes');
+assert.strictEqual(handoffLeo.hasCompletedOnboarding, false, 'Handoff-added sibling has hasCompletedOnboarding=false');
+assert.strictEqual(handoffLeo.onboardingProfileConfigured, true, 'Handoff-added sibling has onboardingProfileConfigured=true');
+assert.strictEqual(handoffLeo.onboardingTierConfigured, false, 'Handoff-added sibling has onboardingTierConfigured=false');
+assert.strictEqual(handoffLeo.gameDifficulty, 'medium', 'Handoff-added sibling does not copy primary child hard difficulty');
+assert.strictEqual(handoffLeo.readingLevel, 'early', 'Handoff-added sibling uses neutral default reading level');
+assert.deepStrictEqual(handoffLeo.focusHabits, [], 'Handoff-added sibling does not copy primary child focus habits');
+assert.deepStrictEqual(handoffLeo.interests, [], 'Handoff-added sibling does not copy primary child interests');
+assert.strictEqual(handoffLeo.activePetId, null, 'Handoff-added sibling has no active pet yet');
+assert.deepStrictEqual(handoffLeo.unlockedPetIds, [], 'Handoff-added sibling has no unlocked pets yet');
+
+// Clicking #handoff-to-child-btn lands on primary child dashboard with no blocking modal
+document.body.setMockHtml(renderLandingAuthModal());
+attachLandingAuthModalListeners();
+document.getElementById('handoff-to-child-btn').click();
+const afterHandoffState = store.getState();
+assert.strictEqual(afterHandoffState.householdSetupStep, 'ready', 'Handoff completes household setup');
+assert.strictEqual(afterHandoffState.activeView, 'dashboard', 'Handoff opens dashboard');
+assert.strictEqual(afterHandoffState.selectedHero.id, primaryMayaId, 'Dashboard launches for primary child Maya');
+resetOnboardingWizardDraft();
+assert.strictEqual(
+  renderOnboardingWizardModal(),
+  '',
+  'Primary child dashboard has no blocking #onboarding-wizard-modal after handoff'
+);
+
+// Switching to handoff-added sibling opens #onboarding-wizard-modal at tier step with ['tier', 'companion']
+store.switchHero(handoffLeo.id);
+resetOnboardingWizardDraft();
+assert.deepStrictEqual(
+  getOnboardingWizardSteps(store.getState().selectedHero),
+  ['tier', 'companion'],
+  'Switching to handoff-added sibling yields ["tier", "companion"] wizard steps'
+);
+const handoffLeoTierHtml = renderOnboardingWizardModal();
+assert.ok(handoffLeoTierHtml.includes('id="onboarding-wizard-modal"'), 'Wizard modal renders for handoff-added sibling');
+assert.ok(handoffLeoTierHtml.includes('data-onboarding-step="tier"'), 'Handoff-added sibling starts at tier step');
+
+// Completing the wizard saves difficulty, reading level, focus habits, interests, companion, and onboardingTierConfigured=true
+store.completeOnboarding({
+  name: 'Leo',
+  avatar: handoffLeo.avatar,
+  gameDifficulty: 'easy',
+  readingLevel: 'pre_reader',
+  focusHabits: ['brushing_teeth'],
+  interests: ['Animals'],
+  petId: '5'
+});
+const completedLeoSelected = store.getState().selectedHero;
+const completedLeoRecord = store.getState().heroes.find((h) => h.id === handoffLeo.id);
+assert.strictEqual(completedLeoSelected.gameDifficulty, 'easy', 'Wizard saves sibling difficulty');
+assert.strictEqual(completedLeoSelected.readingLevel, 'pre_reader', 'Wizard saves sibling reading level');
+assert.deepStrictEqual(completedLeoSelected.focusHabits, ['brushing_teeth'], 'Wizard saves sibling focus habits');
+assert.deepStrictEqual(completedLeoSelected.interests, ['Animals'], 'Wizard saves sibling interests');
+assert.strictEqual(completedLeoSelected.activePetId, '5', 'Wizard saves sibling companion');
+assert.strictEqual(completedLeoSelected.hasCompletedOnboarding, true, 'Wizard marks sibling hasCompletedOnboarding=true');
+assert.strictEqual(completedLeoSelected.onboardingTierConfigured, true, 'Wizard marks selectedHero onboardingTierConfigured=true');
+assert.strictEqual(completedLeoRecord.onboardingTierConfigured, true, 'Wizard marks heroes[] record onboardingTierConfigured=true');
+
+// Parent Portal style addHero call (omitting onboardingTierConfigured, switchToHero: false) preserves defaults
+const portalChild = store.addHero({
+  name: 'Nora',
+  role: 'Dragon Explorer',
+  avatar: KID_AVATARS[1].url,
+  gameDifficulty: 'hard',
+  readingLevel: 'independent',
+  focusHabits: ['reading_homework'],
+  interests: ['Art'],
+  hasCompletedOnboarding: true,
+  switchToHero: false
+});
+assert.strictEqual(portalChild.onboardingTierConfigured, true, 'store.addHero defaults onboardingTierConfigured to true');
+assert.strictEqual(store.getState().selectedHero.id, handoffLeo.id, 'Parent Portal addHero with switchToHero:false keeps active hero');
+
+// Default addHero call (omitting both switchToHero and onboardingTierConfigured) preserves defaults
+const defaultChild = store.addHero({ name: 'Eli' });
+assert.strictEqual(defaultChild.onboardingTierConfigured, true, 'Default store.addHero sets onboardingTierConfigured=true');
+assert.strictEqual(store.getState().selectedHero.id, defaultChild.id, 'Default store.addHero still switches to new hero');
+console.log('  ✅ PASS: Family Handoff quick-add defers sibling onboarding, keeps primary child active, and preserves store.addHero defaults');
+
 console.log('\n🎉 All sibling deferral and curated starter pet checks passed!\n');
 process.exit(0);

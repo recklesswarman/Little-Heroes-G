@@ -2112,7 +2112,10 @@ export function attachLandingAuthModalListeners() {
       Sound.fanfare();
       store.addHero({
         name: childName,
-        avatar: KID_AVATARS[heroes.length % KID_AVATARS.length].url
+        avatar: KID_AVATARS[heroes.length % KID_AVATARS.length].url,
+        hasCompletedOnboarding: false,
+        onboardingTierConfigured: false,
+        switchToHero: false
       });
       handoffShowQuickAdd = false;
       store.notify();

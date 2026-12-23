@@ -2411,6 +2411,7 @@ class Store {
         const nextBookLevel = readingLevelToBookLevel(nextReading);
         hero.gameDifficulty = nextDiff;
         hero.readingLevel = nextReading;
+        hero.onboardingTierConfigured = true;
         hero.storyProfile = normalizeStoryProfile({ ...normalizeStoryProfile(hero.storyProfile), ageBand: nextAgeBand });
         hero.storyAgeBandOverride = false;
         const nextLib = normalizePictureBookLibrary(
@@ -2420,6 +2421,7 @@ class Store {
         hero.pictureBookLibrary = nextLib;
         this.state.selectedHero.gameDifficulty = nextDiff;
         this.state.selectedHero.readingLevel = nextReading;
+        this.state.selectedHero.onboardingTierConfigured = true;
         this.state.selectedHero.storyProfile = { ...hero.storyProfile };
         this.state.selectedHero.storyAgeBandOverride = false;
         this.state.selectedHero.pictureBookLibrary = {
@@ -10783,6 +10785,7 @@ class Store {
     points = 0,
     hasCompletedOnboarding = false,
     onboardingStage = 'first_quest',
+    onboardingTierConfigured = true,
     switchToHero = true
   }) {
     if (!name || !name.trim()) return;
@@ -10810,7 +10813,7 @@ class Store {
       hasCompletedOnboarding: hasCompletedOnboarding === true,
       onboardingStage: onboardingStage === 'completed' ? 'completed' : 'first_quest',
       onboardingProfileConfigured: true,
-      onboardingTierConfigured: true,
+      onboardingTierConfigured: Boolean(onboardingTierConfigured),
       habitatSlots: 1,
       streak: 1,
       stars: 0,
@@ -10971,6 +10974,7 @@ class Store {
       const nextBookLevel = readingLevelToBookLevel(nextReading);
       hero.gameDifficulty = nextDiff;
       hero.readingLevel = nextReading;
+      hero.onboardingTierConfigured = true;
       hero.storyProfile = normalizeStoryProfile({ ...normalizeStoryProfile(hero.storyProfile), ageBand: nextAgeBand });
       hero.storyAgeBandOverride = false;
       const nextLib = normalizePictureBookLibrary(
@@ -10980,6 +10984,7 @@ class Store {
       hero.pictureBookLibrary = nextLib;
       this.state.selectedHero.gameDifficulty = nextDiff;
       this.state.selectedHero.readingLevel = nextReading;
+      this.state.selectedHero.onboardingTierConfigured = true;
       this.state.selectedHero.storyProfile = { ...hero.storyProfile };
       this.state.selectedHero.storyAgeBandOverride = false;
       this.state.selectedHero.pictureBookLibrary = {
