@@ -34,8 +34,14 @@ const ADMIN_DOMAINS = [
   { domainId: 'inbox', subTabs: [] },
   { domainId: 'family', subTabs: ['kids', 'tasks', 'meals'] },
   { domainId: 'rewards', subTabs: [] },
-  { domainId: 'safety', subTabs: ['screentime', 'settings', 'story'] },
+  { domainId: 'safety', subTabs: ['screentime', 'rex', 'story', 'security'] },
   { domainId: 'insights', subTabs: ['analytics', 'reports'] }
+];
+
+const GUEST_PREVIEW_ROUTES = [
+  { view: 'adventures_map', label: 'Adventures' },
+  { view: 'dance_party', label: 'Arcade' },
+  { view: 'battle', label: 'Toothbrush Battle' }
 ];
 
 function getFreePort() {
@@ -74,9 +80,10 @@ async function startPreviewServerIfNeeded() {
   }
   const port = await getFreePort();
   const url = `http://127.0.0.1:${port}`;
+  const viteBin = path.resolve('node_modules/vite/bin/vite.js');
   const child = spawn(
-    'npx',
-    ['--no-install', 'vite', 'preview', '--host', '127.0.0.1', '--port', String(port), '--strictPort'],
+    process.execPath,
+    [viteBin, 'preview', '--host', '127.0.0.1', '--port', String(port), '--strictPort', '--bypass-lock'],
     { stdio: 'ignore', env: { ...process.env } }
   );
   await waitForServer(url);
@@ -146,12 +153,13 @@ async function seedAppState(page, baseUrl) {
 async function assertNoHorizontalOverflow(page, label) {
   const metrics = await page.evaluate(() => ({
     scrollWidth: document.documentElement.scrollWidth,
+    clientWidth: document.documentElement.clientWidth,
     innerWidth: window.innerWidth,
     bodyScrollWidth: document.body ? document.body.scrollWidth : 0
   }));
   assert.ok(
-    metrics.scrollWidth <= metrics.innerWidth,
-    `[${label}] Horizontal overflow detected: documentElement.scrollWidth=${metrics.scrollWidth} > innerWidth=${metrics.innerWidth} (body=${metrics.bodyScrollWidth})`
+    metrics.scrollWidth <= metrics.clientWidth && metrics.scrollWidth <= metrics.innerWidth,
+    `[${label}] Horizontal overflow detected: documentElement.scrollWidth=${metrics.scrollWidth} > clientWidth=${metrics.clientWidth} / innerWidth=${metrics.innerWidth} (body=${metrics.bodyScrollWidth})`
   );
 }
 
@@ -376,13 +384,53 @@ async function runViewportSuite(browser, baseUrl, vp) {
       }
     }
   }
-  assert.equal(checkedPanels, 10, `[${vp.name} Parent Portal] Expected to verify all 10 domain panels, checked ${checkedPanels}`);
+  assert.equal(checkedPanels, 11, `[${vp.name} Parent Portal] Expected to verify all 11 domain panels, checked ${checkedPanels}`);
   if (SAVE_SCREENSHOTS) {
     await page.evaluate(() => window.scrollTo(0, 0));
     await page.waitForTimeout(100);
     await page.screenshot({ path: `/tmp/reflow-${vp.width}-parent-portal.png`, fullPage: false });
   }
-  console.log(`  ✅ Parent Portal (${vp.name}): 0px overflow across all 5 domains / 10 panels, Live Rex hidden`);
+  console.log(`  ✅ Parent Portal (${vp.name}): 0px overflow across all 5 domains / 11 panels, Live Rex hidden`);
+
+  await context.close();
+}
+
+async function runGuestPreviewSuite(browser, baseUrl) {
+  const vp = { name: '320x568', width: 320, height: 568 };
+  console.log(`\n🧭 Testing Guest Preview reflow at ${vp.name} (${vp.width}x${vp.height})...`);
+  const context = await browser.newContext({ viewport: { width: vp.width, height: vp.height } });
+  const page = await context.newPage();
+
+  // Bypass UTC curfew with deterministic daytime clock
+  await page.clock.install({ time: new Date('2026-06-15T15:00:00Z') });
+
+  await page.goto(`${baseUrl}/`, { waitUntil: 'domcontentloaded' });
+  await page.waitForSelector('#auth-try-preview-btn', { timeout: 15000 });
+  await page.click('#auth-try-preview-btn');
+  await page.waitForSelector('#guest-preview-banner', { timeout: 15000 });
+  await page.waitForSelector('#guest-preview-nav', { timeout: 15000 });
+
+  for (const route of GUEST_PREVIEW_ROUTES) {
+    const tabBtn = page.locator(`#guest-preview-nav [data-preview-view="${route.view}"]`);
+    await tabBtn.waitFor({ state: 'visible', timeout: 10000 });
+    await tabBtn.click();
+    await page.waitForSelector('#guest-preview-banner', { timeout: 10000 });
+    await page.waitForTimeout(350);
+
+    const routeLabel = `${vp.name} Guest Preview (${route.view})`;
+    await assertNoHorizontalOverflow(page, routeLabel);
+    await assertBoxInViewport(page, '[data-purpose="guest-preview-badge"]', `${routeLabel} Badge`, { minWidth: 0, minHeight: 0 });
+    await assertBoxInViewport(page, '#header-motion-btn', `${routeLabel} Calm Motion`, { minWidth: 44, minHeight: 44 });
+    await assertBoxInViewport(page, '#header-sound-btn', `${routeLabel} Sound Toggle`, { minWidth: 44, minHeight: 44 });
+    await assertBoxInViewport(page, '#preview-create-account-btn', `${routeLabel} Create Account CTA`, { minWidth: 44, minHeight: 44 });
+
+    if (SAVE_SCREENSHOTS) {
+      await page.evaluate(() => window.scrollTo(0, 0));
+      await page.waitForTimeout(100);
+      await page.screenshot({ path: `/tmp/reflow-320-guest-preview-${route.view}.png`, fullPage: false });
+    }
+    console.log(`  ✅ Guest Preview ${route.label} (${vp.name}): 0px overflow, banner controls inside [0, 320] (>=44x44px)`);
+  }
 
   await context.close();
 }
@@ -402,6 +450,7 @@ async function main() {
     for (const vp of VIEWPORTS) {
       await runViewportSuite(browser, server.url, vp);
     }
+    await runGuestPreviewSuite(browser, server.url);
     console.log('\n🎉 ALL 320px & 390px REFLOW REGRESSION CHECKS PASSED!\n');
   } finally {
     if (browser) {
