@@ -1289,3 +1289,25 @@ export function abandonDinoWorkoutIfRunning() {
     activeDuoCanvas = null;
   }
 }
+
+export const subscribedSlices = Object.freeze(['dino_workout', 'workouts']);
+
+export function mount(root, { setMainContent } = {}) {
+  if (typeof setMainContent === 'function') {
+    setMainContent(renderDinoWorkoutView());
+  } else if (root) {
+    root.innerHTML = renderDinoWorkoutView();
+  }
+  attachDinoWorkoutListeners();
+}
+
+export function update(_state, changedSlices, root, ctx) {
+  if (changedSlices && !subscribedSlices.some((s) => changedSlices.has(s))) {
+    return;
+  }
+  mount(root, ctx);
+}
+
+export function unmount() {
+  abandonDinoWorkoutIfRunning();
+}
