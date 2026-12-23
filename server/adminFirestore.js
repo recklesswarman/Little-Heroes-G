@@ -11,9 +11,10 @@
 // HOUSEHOLD_READER=rest forces the old REST path. With neither, nothing changes.
 //
 // NETGUARD_ADMIN_AUTH=1 is a narrower opt-in for a host with built-in credentials (App Hosting):
-// only the signed-in member checks use the Admin SDK -- the NetGuard parent-session check
-// (getNetGuardAdminAuth / getNetGuardAdminDb) and the family calendar's household-membership
-// check (getMemberCheckAdminAuth / getMemberCheckAdminDb). The household reads above keep their
+// only the signed-in member checks and stream telemetry persistence use the Admin SDK -- the
+// NetGuard parent-session check (getNetGuardAdminAuth / getNetGuardAdminDb), the family
+// calendar's household-membership check (getMemberCheckAdminAuth / getMemberCheckAdminDb), and
+// stream telemetry persistence (getTelemetryAdminDb). The household reads above keep their
 // REST path.
 
 import { logger } from './logger.js';
@@ -39,6 +40,15 @@ export function netGuardAdminEnabled(env = process.env) {
   const flag = String(env.NETGUARD_ADMIN_AUTH || '').trim().toLowerCase();
   if (flag === '1' || flag === 'true' || flag === 'yes') return true;
   return adminReaderEnabled(env);
+}
+
+/**
+ * Whether stream telemetry persistence, cooldown leases, quota totals, and health snapshots may
+ * use the Admin SDK: enabled whenever either the household Admin reader or NETGUARD_ADMIN_AUTH
+ * is active, without changing household REST reads.
+ */
+export function telemetryAdminEnabled(env = process.env) {
+  return adminReaderEnabled(env) || netGuardAdminEnabled(env);
 }
 
 async function getAdminApp(env = process.env) {
@@ -138,6 +148,16 @@ export async function getMemberCheckAdminAuth(env = process.env) {
 
 export async function getMemberCheckAdminDb(env = process.env) {
   if (!netGuardAdminEnabled(env)) return null;
+  return getAdminDbUnchecked(env);
+}
+
+/**
+ * Admin Firestore for stream telemetry persistence, cooldown leases, quota totals, and health
+ * snapshots (server/streamTelemetryService.js). Enabled whenever adminReaderEnabled or
+ * netGuardAdminEnabled is true.
+ */
+export async function getTelemetryAdminDb(env = process.env) {
+  if (!telemetryAdminEnabled(env)) return null;
   return getAdminDbUnchecked(env);
 }
 
