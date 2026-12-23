@@ -4530,6 +4530,124 @@ class Store {
     this.saveState();
   }
 
+  // Targeted single-item pricing updates for per-item auto-save (quiet persistence, no fanfare modal)
+  updateRealLifeRewardPrice(rewardId, costPoints) {
+    const list = Array.isArray(this.state.realLifeRewards) ? this.state.realLifeRewards : [];
+    const reward = list.find((r) => r && r.id === rewardId);
+    if (!reward) {
+      return { ok: false, error: 'Reward not found.' };
+    }
+    const previousValue = reward.costPoints;
+    const raw = String(costPoints ?? '').trim();
+    const parsed = Number(raw);
+    if (!raw || !Number.isInteger(parsed) || parsed < 1) {
+      return { ok: false, error: 'Gold Points must be at least 1.', previousValue };
+    }
+    reward.costPoints = parsed;
+    this.saveState(false, true);
+    return { ok: true, id: reward.id, costPoints: parsed, previousValue };
+  }
+
+  updateDigitalGearPricing(gearId, updates = {}) {
+    const list = Array.isArray(this.state.digitalGear) ? this.state.digitalGear : [];
+    const gear = list.find((g) => g && g.id === gearId);
+    if (!gear) {
+      return { ok: false, error: 'Gear item not found.' };
+    }
+    const validBonusTypes = new Set([
+      'coin_boost',
+      'xp_boost',
+      'defense_boost',
+      'damage_boost',
+      'speed_boost',
+      'joy_boost',
+      'energy_boost',
+      'hygiene_boost'
+    ]);
+    const previous = {
+      costCoins: gear.costCoins,
+      statBonusPercent: gear.statBonusPercent !== undefined ? gear.statBonusPercent : 15,
+      statBonusType: gear.statBonusType || 'coin_boost'
+    };
+
+    let nextCostCoins = gear.costCoins;
+    if (updates.costCoins !== undefined) {
+      const raw = String(updates.costCoins ?? '').trim();
+      const parsed = Number(raw);
+      if (!raw || !Number.isInteger(parsed) || parsed < 1 || parsed > 5000) {
+        return {
+          ok: false,
+          field: 'costCoins',
+          error: 'Coins must be between 1 and 5000.',
+          previousValue: previous.costCoins,
+          previous
+        };
+      }
+      nextCostCoins = parsed;
+    }
+
+    let nextBonusPercent = previous.statBonusPercent;
+    if (updates.statBonusPercent !== undefined) {
+      const raw = String(updates.statBonusPercent ?? '').trim();
+      const parsed = Number(raw);
+      if (!raw || !Number.isInteger(parsed) || parsed < 0 || parsed > 200) {
+        return {
+          ok: false,
+          field: 'statBonusPercent',
+          error: 'Stat bonus must be between 0% and 200%.',
+          previousValue: previous.statBonusPercent,
+          previous
+        };
+      }
+      nextBonusPercent = parsed;
+    }
+
+    let nextBonusType = previous.statBonusType;
+    if (updates.statBonusType !== undefined) {
+      const candidate = String(updates.statBonusType || '').trim();
+      if (!validBonusTypes.has(candidate)) {
+        return {
+          ok: false,
+          field: 'statBonusType',
+          error: 'Choose a valid bonus benefit.',
+          previousValue: previous.statBonusType,
+          previous
+        };
+      }
+      nextBonusType = candidate;
+    }
+
+    gear.costCoins = nextCostCoins;
+    gear.statBonusPercent = nextBonusPercent;
+    gear.statBonusType = nextBonusType;
+    this.saveState(false, true);
+    return {
+      ok: true,
+      id: gear.id,
+      costCoins: gear.costCoins,
+      statBonusPercent: gear.statBonusPercent,
+      statBonusType: gear.statBonusType,
+      previous
+    };
+  }
+
+  updateProfileThemePrice(themeId, costCoins) {
+    const list = Array.isArray(this.state.profileThemes) ? this.state.profileThemes : [];
+    const theme = list.find((t) => t && t.id === themeId);
+    if (!theme) {
+      return { ok: false, error: 'Profile theme not found.' };
+    }
+    const previousValue = theme.costCoins;
+    const raw = String(costCoins ?? '').trim();
+    const parsed = Number(raw);
+    if (!raw || !Number.isInteger(parsed) || parsed < 1) {
+      return { ok: false, error: 'Theme price must be at least 1.', previousValue };
+    }
+    theme.costCoins = parsed;
+    this.saveState(false, true);
+    return { ok: true, id: theme.id, costCoins: parsed, previousValue };
+  }
+
   // Per-kid easy-reading font (Atkinson Hyperlegible) toggle (Parent Portal)
   setKidReadingFont(kidId, enabled) {
     const hero = this.state.heroes.find(h => h.id === kidId);
