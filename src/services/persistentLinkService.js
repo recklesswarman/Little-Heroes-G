@@ -13,6 +13,8 @@ const SLIDING_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
 const SLIDE_CHECK_INTERVAL_MS = 15 * 60 * 1000;
 // Minimum interval between cloud sliding-window writes (30 minutes)
 const SLIDE_THROTTLE_MS = 30 * 60 * 1000;
+// Upper bound for a single Firestore link write so stalled WebChannels do not wedge retries
+const DEFAULT_CLOUD_WRITE_TIMEOUT_MS = 8000;
 
 export function isPermissionDeniedError(err) {
   if (!err) return false;
@@ -68,6 +70,9 @@ class PersistentLinkService {
     this.sessionGeneration = 0;
     this.cloudSyncChain = Promise.resolve();
     this.heartbeatTimer = null;
+    this.lastLinkError = null;
+    this.cloudWriteTimeoutMs = DEFAULT_CLOUD_WRITE_TIMEOUT_MS;
+    this._listeners = new Set();
     this.firestoreApi = {
       doc,
       getDoc,
@@ -76,6 +81,54 @@ class PersistentLinkService {
       ensureAuthReady
     };
     this.init();
+  }
+
+  subscribe(listener) {
+    if (typeof listener !== 'function') return () => {};
+    this._listeners.add(listener);
+    return () => {
+      this._listeners.delete(listener);
+    };
+  }
+
+  _emitLinkStateChange(notifyStore = true) {
+    const snapshot = this.getLinkSyncState();
+    for (const listener of this._listeners) {
+      try {
+        listener(snapshot);
+      } catch (err) {
+        ignoreExpectedError('persistentLink_subscriber_callback_error', err);
+      }
+    }
+    if (notifyStore && typeof store?.notify === 'function') {
+      store.notify();
+    }
+  }
+
+  /**
+   * Returns current cloud-link synchronization state for UI badges and retry controls.
+   */
+  getLinkSyncState() {
+    if (this.session && this.session.status === 'linked' && Date.now() < this.session.expiresAt) {
+      const status = this.session.cloudSyncStatus || 'linked';
+      return {
+        status,
+        error: this.session.cloudSyncError || null,
+        householdCode: this.session.householdCode || null
+      };
+    }
+    if (this.lastLinkError) {
+      return {
+        status: 'failed',
+        error: this.lastLinkError.message || 'Cloud account linking could not complete.',
+        householdCode: this.lastLinkError.householdCode || null
+      };
+    }
+    return {
+      status: 'idle',
+      error: null,
+      householdCode: null
+    };
   }
 
   init() {
@@ -136,6 +189,7 @@ class PersistentLinkService {
           lastSlidAt: session.lastSlidAt,
           expiresAt: session.expiresAt,
           status: session.status,
+          ...(session.cloudSyncStatus ? { cloudSyncStatus: session.cloudSyncStatus } : {}),
           rfc6749Strategy: session.rfc6749Strategy
         };
         localStorage.setItem(LINK_SESSION_STORAGE_KEY, JSON.stringify(persistedMetadata));
@@ -159,7 +213,11 @@ class PersistentLinkService {
    */
   isLinked() {
     if (!this.session) return false;
-    return this.session.status === 'linked' && Date.now() < this.session.expiresAt;
+    return (
+      this.session.status === 'linked' &&
+      this.session.cloudSyncStatus !== 'failed' &&
+      Date.now() < this.session.expiresAt
+    );
   }
 
   /**
@@ -169,6 +227,10 @@ class PersistentLinkService {
   async isSessionCurrent({ userId, email, householdCode, token } = {}, now = Date.now()) {
     const existing = this.session;
     if (!existing || existing.status !== 'linked' || now >= existing.expiresAt) {
+      return false;
+    }
+    // Pending or failed cloud links must not be skipped by the 30-minute slide throttle.
+    if (existing.cloudSyncStatus === 'pending' || existing.cloudSyncStatus === 'failed') {
       return false;
     }
     const normalizedCode = usableHouseholdCode(householdCode || store.getState().household.syncCode);
@@ -217,7 +279,7 @@ class PersistentLinkService {
    * Uses the sliding window approach (RFC 6749 Section 6):
    * PRESERVES the existing refreshToken / credential ID without rotating it!
    */
-  async establishPersistentLink({ userId, email, displayName, householdCode, token }) {
+  async establishPersistentLink({ userId, email, displayName, householdCode, token, background = false }) {
     const now = Date.now();
     const existing = this.session;
 
@@ -268,25 +330,147 @@ class PersistentLinkService {
       lastSlidAt: now,
       expiresAt: now + SLIDING_WINDOW_MS, // Sliding window extended forward
       status: 'linked',
+      cloudSyncStatus: 'pending',
+      cloudSyncError: null,
       rfc6749Strategy: 'sliding_window_no_rotation'
     };
 
+    this.lastLinkError = null;
     this.saveLocalSession(newSession);
+
+    if (background) {
+      this._emitLinkStateChange(true);
+      this._runBackgroundCloudSync(newSession);
+      return newSession;
+    }
 
     // Sync to Firestore user_households registry
     try {
-      await this.syncPersistentLinkToCloud(newSession);
+      const synced = await this.syncPersistentLinkToCloud(newSession);
+      if (synced !== false && this.session === newSession) {
+        this.session.cloudSyncStatus = 'linked';
+        this.session.cloudSyncError = null;
+        this.lastLinkError = null;
+        this.saveLocalSession(this.session);
+        this._emitLinkStateChange(true);
+      }
     } catch (err) {
       if (isPermissionDeniedError(err)) {
         // Do not leave a rejected link reported as active locally
-        this.clearSession();
+        this._handlePermissionDenied(newSession, err);
         throw err;
+      }
+      if (this.session === newSession) {
+        this.session.cloudSyncStatus = 'failed';
+        this.session.cloudSyncError = err?.message || 'Could not link household to your account right now.';
+        this.saveLocalSession(this.session);
+        this._emitLinkStateChange(true);
       }
       throw err;
     }
 
     console.log('🔗 Persistent Linking Active (Sliding Window)');
     return newSession;
+  }
+
+  _handlePermissionDenied(session, err) {
+    const alreadyCleared = !this.session || (session && this.session.userId && this.session.userId !== session.userId);
+    const alreadyHandled = Boolean(err && err._persistentLinkHandled);
+    if (err && typeof err === 'object') {
+      err._persistentLinkHandled = true;
+    }
+    this.lastLinkError = {
+      code: 'permission-denied',
+      message: 'Cloud account linking was rejected. Please sign in again or retry in Household Cloud Sync.',
+      householdCode: session?.householdCode || null,
+      timestamp: Date.now()
+    };
+    if (!alreadyCleared) {
+      this.clearSession();
+    }
+    if (!alreadyHandled && typeof store?.showNotice === 'function') {
+      store.showNotice({
+        title: 'Cloud Account Linking Needed',
+        message: this.lastLinkError.message,
+        tone: 'warning',
+        icon: 'warning'
+      });
+    }
+    if (!alreadyHandled) {
+      this._emitLinkStateChange(true);
+    }
+  }
+
+  _runBackgroundCloudSync(session) {
+    return this.syncPersistentLinkToCloud(session)
+      .then((synced) => {
+        if (synced !== false && this.session === session) {
+          this.session.cloudSyncStatus = 'linked';
+          this.session.cloudSyncError = null;
+          this.lastLinkError = null;
+          this.saveLocalSession(this.session);
+          this._emitLinkStateChange(true);
+          console.log('🔗 Persistent Linking Active (Background Sync Complete)');
+        }
+        return synced !== false;
+      })
+      .catch((err) => {
+        if (isPermissionDeniedError(err)) {
+          this._handlePermissionDenied(session, err);
+          return false;
+        }
+        if (this.session === session) {
+          this.session.cloudSyncStatus = 'failed';
+          this.session.cloudSyncError = err?.message || 'Could not link household to your account right now.';
+          this.saveLocalSession(this.session);
+          this._emitLinkStateChange(true);
+        }
+        reportError(err, { service: 'persistentLinkService', op: 'backgroundCloudSync', severity: 'warning' });
+        return false;
+      });
+  }
+
+  /**
+   * Retry a pending or failed cloud link write immediately without waiting for
+   * the 30-minute sliding-window throttle and without rotating refreshToken.
+   */
+  async retryPendingCloudLink({ force = false } = {}) {
+    if (isQuotaExhaustedGlobal()) return false;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return false;
+
+    const now = Date.now();
+    if (!this.session || this.session.status !== 'linked' || now >= this.session.expiresAt) {
+      if (!force) return false;
+      const state = store?.getState?.();
+      const parentUser = state?.household?.parentUser;
+      const householdCode = usableHouseholdCode(state?.household?.syncCode);
+      if (!parentUser || !parentUser.uid || parentUser.isAnonymous === true || !householdCode) {
+        return false;
+      }
+      const nextSession = await this.establishPersistentLink({
+        userId: parentUser.uid,
+        email: parentUser.email,
+        displayName: parentUser.displayName,
+        householdCode,
+        background: true
+      });
+      return Boolean(nextSession);
+    }
+
+    const needsRetry =
+      force ||
+      this.session.cloudSyncStatus === 'pending' ||
+      this.session.cloudSyncStatus === 'failed';
+    if (!needsRetry) return false;
+
+    // Preserve the existing refreshToken; only mark sync pending and retry cloud write.
+    this.session.cloudSyncStatus = 'pending';
+    this.session.cloudSyncError = null;
+    this.lastLinkError = null;
+    this.saveLocalSession(this.session);
+    this._emitLinkStateChange(true);
+
+    return this._runBackgroundCloudSync(this.session);
   }
 
   /**
@@ -332,6 +516,13 @@ class PersistentLinkService {
       return false;
     }
 
+    // Retry pending cloud link writes immediately on online/heartbeat without waiting
+    // for the 30-minute sliding-window throttle.
+    if (this.session.cloudSyncStatus === 'pending') {
+      await this.retryPendingCloudLink();
+      return true;
+    }
+
     // Still within valid window: extend expiration forward
     await this.slideWindow();
     return true;
@@ -355,79 +546,97 @@ class PersistentLinkService {
   }
 
   async writePersistentLinkToCloud(session) {
-    if (!isFirebaseAvailable || !db || !session || isQuotaExhaustedGlobal()) return;
-    if (!usableHouseholdCode(session.householdCode)) return;
+    if (!isFirebaseAvailable || !db || !session || isQuotaExhaustedGlobal()) return false;
+    if (!usableHouseholdCode(session.householdCode)) return false;
     // A parent's link reloaded from localStorage has no uid until handleAuthUser checks the
     // ownerHash. Until then do not write it under whoever happens to be signed in: that could
     // put an old household back into user_households after the parent moved household.
-    if (session.ownerHash && !session.userId) return;
+    if (session.ownerHash && !session.userId) return false;
 
+    let timer = null;
     try {
-      await this.firestoreApi.ensureAuthReady();
-      const activeUserId = session.userId || auth?.currentUser?.uid;
-      if (!activeUserId) return;
-      const activeEmail = session.email || auth?.currentUser?.email || '';
-      const activeDisplayName = session.displayName || auth?.currentUser?.displayName || 'Parent Admin';
+      const writeOperation = async () => {
+        await this.firestoreApi.ensureAuthReady();
+        const activeUserId = session.userId || auth?.currentUser?.uid;
+        if (!activeUserId) return false;
+        const activeEmail = session.email || auth?.currentUser?.email || '';
+        const activeDisplayName = session.displayName || auth?.currentUser?.displayName || 'Parent Admin';
 
-      const payload = {
-        userId: activeUserId,
-        email: activeEmail,
-        displayName: activeDisplayName,
-        householdCode: session.householdCode,
-        updatedAt: new Date().toISOString(),
-        persistentLink: {
-          refreshToken: session.refreshToken,
-          issuedAt: new Date(session.issuedAt).toISOString(),
-          lastSlidAt: new Date(session.lastSlidAt).toISOString(),
-          expiresAt: new Date(session.expiresAt).toISOString(),
-          strategy: 'rfc6749_sliding_window'
-        }
-      };
-
-      // 1. Save under primary user key & 2. Record linked account in the household document in parallel.
-      // Email index docs (user_households/email_*) are written only by the ledger Function
-      // when a parent invites someone; Firestore rules refuse them from the app.
-      const userHouseholdRef = this.firestoreApi.doc(db, "user_households", activeUserId);
-      const householdRef = this.firestoreApi.doc(db, "households", session.householdCode);
-      const linkedAccountEntry = {
-        email: activeEmail,
-        displayName: activeDisplayName,
-        lastActive: new Date().toISOString()
-      };
-
-      await Promise.all([
-        this.firestoreApi.setDoc(userHouseholdRef, payload, { merge: true }),
-        this.firestoreApi.updateDoc(householdRef, {
-          [`linkedAccounts.${activeUserId}`]: linkedAccountEntry
-        }).catch(async (updateErr) => {
-          if (isQuotaError(updateErr)) {
-            markQuotaExhaustedGlobal();
-            return;
+        const payload = {
+          userId: activeUserId,
+          email: activeEmail,
+          displayName: activeDisplayName,
+          householdCode: session.householdCode,
+          updatedAt: new Date().toISOString(),
+          persistentLink: {
+            refreshToken: session.refreshToken,
+            issuedAt: new Date(session.issuedAt).toISOString(),
+            lastSlidAt: new Date(session.lastSlidAt).toISOString(),
+            expiresAt: new Date(session.expiresAt).toISOString(),
+            strategy: 'rfc6749_sliding_window'
           }
-          if (isPermissionDeniedError(updateErr)) {
-            throw updateErr;
-          }
-          await this.firestoreApi.setDoc(householdRef, {
-            linkedAccounts: {
-              [activeUserId]: linkedAccountEntry
+        };
+
+        // 1. Save under primary user key & 2. Record linked account in the household document in parallel.
+        // Email index docs (user_households/email_*) are written only by the ledger Function
+        // when a parent invites someone; Firestore rules refuse them from the app.
+        const userHouseholdRef = this.firestoreApi.doc(db, "user_households", activeUserId);
+        const householdRef = this.firestoreApi.doc(db, "households", session.householdCode);
+        const linkedAccountEntry = {
+          email: activeEmail,
+          displayName: activeDisplayName,
+          lastActive: new Date().toISOString()
+        };
+
+        await Promise.all([
+          this.firestoreApi.setDoc(userHouseholdRef, payload, { merge: true }),
+          this.firestoreApi.updateDoc(householdRef, {
+            [`linkedAccounts.${activeUserId}`]: linkedAccountEntry
+          }).catch(async (updateErr) => {
+            if (isQuotaError(updateErr)) {
+              markQuotaExhaustedGlobal();
+              return;
             }
-          }, { merge: true });
-        })
-      ]);
+            if (isPermissionDeniedError(updateErr)) {
+              throw updateErr;
+            }
+            await this.firestoreApi.setDoc(householdRef, {
+              linkedAccounts: {
+                [activeUserId]: linkedAccountEntry
+              }
+            }, { merge: true });
+          })
+        ]);
+        return true;
+      };
 
+      const timeoutMs = Number(this.cloudWriteTimeoutMs);
+      if (Number.isFinite(timeoutMs) && timeoutMs > 0) {
+        const timeoutPromise = new Promise((_, reject) => {
+          timer = setTimeout(() => {
+            const timeoutErr = new Error(`Persistent link cloud write timed out after ${timeoutMs}ms`);
+            timeoutErr.code = 'deadline-exceeded';
+            reject(timeoutErr);
+          }, timeoutMs);
+        });
+        return await Promise.race([writeOperation(), timeoutPromise]);
+      }
+
+      return await writeOperation();
     } catch (e) {
       if (isQuotaError(e)) {
         markQuotaExhaustedGlobal();
-        return;
+        return false;
       }
       if (isPermissionDeniedError(e)) {
-        if (this.session && (!session || this.session.userId === session.userId)) {
-          this.clearSession();
-        }
+        this._handlePermissionDenied(session, e);
         console.error("Persistent link cloud sync rejected (permission-denied):", e.message);
         throw e;
       }
       console.warn("Persistent link cloud ping note (transient offline):", e.message);
+      return false;
+    } finally {
+      if (timer !== null) clearTimeout(timer);
     }
   }
 

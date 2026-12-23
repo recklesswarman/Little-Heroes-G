@@ -275,16 +275,16 @@ console.log('\n--- 5. ParentPortalView: Auto-Adaptive toggle in Kids & Household
   assert(!missingStd, `Insights displays all 35 Common Core standards${missingStd ? ` (missing ${missingStd})` : ''}`);
 }
 
-console.log('\n--- 6. WorldAdventureMapView: renders Reading Rocket stop and uses real-score playAdventureGame ---');
+console.log('\n--- 6. WorldAdventureMapView: renders Reading Rocket stop and uses real-score completeAdventureGame ---');
 {
   store.switchHero('kid_alpha');
   store.setWorldMapTab('path');
   const mapHtml = renderWorldAdventureMapView();
   assert(mapHtml.includes('data-launch-game="rex_reading_rocket"'), 'WorldAdventureMapView renders Reading Rocket stop');
   const beforeStars = store.getGameMastery('phonics_forest', 'kid_alpha');
-  store.playAdventureGame('phonics_forest', true, 7, 12);
+  store.completeAdventureGame('phonics_forest', 7, 12);
   const afterStars = store.getGameMastery('phonics_forest', 'kid_alpha');
-  assert(afterStars.lastScore === 7 && afterStars.lastMaxScore === 12, 'playAdventureGame persists actual score (7/12) instead of hardcoded 3/3');
+  assert(afterStars.lastScore === 7 && afterStars.lastMaxScore === 12, 'completeAdventureGame persists actual score (7/12) instead of hardcoded 3/3');
   assert(afterStars.stars <= 2 || beforeStars.stars >= 2, '7/12 score does not award unearned 3 stars');
 }
 

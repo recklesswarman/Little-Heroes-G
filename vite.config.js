@@ -75,7 +75,7 @@ async function setupGeminiMiddleware(server) {
   }
   if (!geminiService && !imageGenService) return;
 
-  const { handleChatRequest, handleBedtimeStoryRequest, attachGeminiLiveWebSocket } = geminiService || {};
+  const { handleChatRequest, handleBedtimeStoryRequest } = geminiService || {};
   const { handleStoryIllustrationRequest } = imageGenService || {};
 
   const parseJsonBody = (req) => new Promise((resolve, reject) => {
@@ -172,10 +172,6 @@ async function setupGeminiMiddleware(server) {
 
     next();
   });
-
-  if (server.httpServer && typeof attachGeminiLiveWebSocket === 'function') {
-    attachGeminiLiveWebSocket(server.httpServer);
-  }
 }
 
 // Same /api/storyweaver, /api/notify, /api/rex/agent, /api/report/weekly, /api/calendar, /api/netguard, /api/fridge and /api/voice routes server.js exposes, for `npm run dev` / `vite preview`.
