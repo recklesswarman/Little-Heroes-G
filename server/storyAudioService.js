@@ -19,6 +19,7 @@
 import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import { tracedFetch } from './tracedFetch.js';
+import { getTraceContext, runWithTraceContext, deriveChildTraceContext } from './traceContext.js';
 import os from 'node:os';
 import { logger } from './logger.js';
 import path from 'node:path';
@@ -187,7 +188,7 @@ export function createStoryAudioService({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ text, voice, speed: 0.9 })
       },
-      { fetchImpl, timeoutMs: RENDER_TIMEOUT_MS, target: 'kokoro:/kokoro', logErrorBody: false }
+      { fetchImpl, timeoutMs: RENDER_TIMEOUT_MS, target: 'kokoro:/kokoro', logErrorBody: false, env }
     );
     if (!res.ok) throw new Error(`Kokoro returned ${res.status}`);
     const data = await res.json();
@@ -209,38 +210,41 @@ export function createStoryAudioService({
     running = true;
     try {
       while (queue.length) {
-        const { id, text, voice, enqueuedAt } = queue.shift();
-        const renderStart = now();
-        const queueWaitMs = Math.max(0, renderStart - enqueuedAt);
-        try {
-          await render(id, text, voice);
-          const renderMs = Math.max(0, now() - renderStart);
-          recentRenderLatencies.push(renderMs);
-          if (recentRenderLatencies.length > MAX_RECENT_LATENCIES) {
-            recentRenderLatencies.shift();
+        const { id, text, voice, enqueuedAt, traceContext: jobParentCtx = null } = queue.shift();
+        const jobTraceCtx = deriveChildTraceContext(jobParentCtx, jobParentCtx, env);
+        await runWithTraceContext(jobTraceCtx, async () => {
+          const renderStart = now();
+          const queueWaitMs = Math.max(0, renderStart - enqueuedAt);
+          try {
+            await render(id, text, voice);
+            const renderMs = Math.max(0, now() - renderStart);
+            recentRenderLatencies.push(renderMs);
+            if (recentRenderLatencies.length > MAX_RECENT_LATENCIES) {
+              recentRenderLatencies.shift();
+            }
+            log.info('Story audio rendered', {
+              event: 'story_audio_completed',
+              audioId: id,
+              voice,
+              latencyMs: renderMs,
+              renderMs,
+              queueWaitMs,
+              queueDepth: queue.length
+            });
+          } catch (err) {
+            failed.set(id, now());
+            log.warn('Story audio not made', {
+              event: 'story_audio_error',
+              audioId: id,
+              voice,
+              latencyMs: Math.max(0, now() - renderStart),
+              queueWaitMs,
+              error: String(err?.message || err).slice(0, 300)
+            });
+          } finally {
+            pending.delete(id);
           }
-          log.info('Story audio rendered', {
-            event: 'story_audio_completed',
-            audioId: id,
-            voice,
-            latencyMs: renderMs,
-            renderMs,
-            queueWaitMs,
-            queueDepth: queue.length
-          });
-        } catch (err) {
-          failed.set(id, now());
-          log.warn('Story audio not made', {
-            event: 'story_audio_error',
-            audioId: id,
-            voice,
-            latencyMs: Math.max(0, now() - renderStart),
-            queueWaitMs,
-            error: String(err?.message || err).slice(0, 300)
-          });
-        } finally {
-          pending.delete(id);
-        }
+        });
       }
     } finally {
       running = false;
@@ -267,8 +271,9 @@ export function createStoryAudioService({
     failed.delete(id);
     pending.add(id);
     // A single request (a bedtime chapter someone is waiting for) goes ahead of batch prewarm clips.
+    const traceContext = getTraceContext();
     const firstBatch = queue.findIndex((job) => job.batch);
-    queue.splice(firstBatch === -1 ? queue.length : firstBatch, 0, { id, text, voice, enqueuedAt: now() });
+    queue.splice(firstBatch === -1 ? queue.length : firstBatch, 0, { id, text, voice, enqueuedAt: now(), traceContext });
     log.info('Story audio enqueued', {
       event: 'story_audio_enqueued',
       audioId: id,
@@ -276,7 +281,7 @@ export function createStoryAudioService({
       queueDepth: queue.length,
       pendingCount: pending.size
     });
-    drain();
+    runWithTraceContext(null, () => { drain(); });
     return { status: 'rendering', id };
   }
 
@@ -329,6 +334,7 @@ export function createStoryAudioService({
     let hasReady = false;
     let hasFailed = false;
     const enqueuedAt = now();
+    const traceContext = getTraceContext();
 
     for (const { text, id } of cleanedItems) {
       const ready = readyById.get(id);
@@ -356,7 +362,7 @@ export function createStoryAudioService({
       }
       failed.delete(id);
       pending.add(id);
-      queue.push({ id, text, voice, enqueuedAt, batch: true });
+      queue.push({ id, text, voice, enqueuedAt, batch: true, traceContext });
       queuedBatch += 1;
       enqueuedCount += 1;
       hasRendering = true;
@@ -372,7 +378,7 @@ export function createStoryAudioService({
         queueDepth: queue.length,
         pendingCount: pending.size
       });
-      drain();
+      runWithTraceContext(null, () => { drain(); });
     }
 
     const status = hasRendering ? 'rendering' : (hasReady ? 'ready' : (hasFailed ? 'failed' : 'ready'));

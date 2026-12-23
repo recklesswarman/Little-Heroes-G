@@ -2,13 +2,16 @@ import { FieldPath, Firestore, QueryDocumentSnapshot, Timestamp } from "firebase
 import { onSchedule } from "firebase-functions/v2/scheduler";
 import { ReconcileWalletCheckpoint, reconcileWalletIncremental } from "./handler";
 import {
+  buildLedgerLogPayload,
   extractRequestId,
+  getActiveLedgerTraceContext,
   householdTag,
   LedgerLogFields,
   logLedgerError,
   logLedgerInfo,
   logLedgerWarn,
-  redactLedgerFields
+  redactHouseholdPaths,
+  runLedgerScheduledWithTrace
 } from "./logging";
 
 export interface LoggerLike {
@@ -87,7 +90,7 @@ export interface CreateNightlyReconcileJobOptions extends SendLedgerAlertOptions
 /** Error text for logs and reports, with any households/{code} path segment replaced by its hh_ tag. */
 export function formatErrorMessage(err: unknown): string {
   const raw = err instanceof Error ? (err.message || err.name) : String(err);
-  return raw.replace(/households\/([^/\s"']+)/g, (_m, code: string) => `households/${householdTag(code) || "hh_unknown"}`);
+  return redactHouseholdPaths(raw);
 }
 
 function emitLedgerLog(
@@ -98,8 +101,7 @@ function emitLedgerLog(
   customLogger?: LoggerLike
 ): void {
   if (customLogger) {
-    const safe = redactLedgerFields(fields) as Record<string, unknown>;
-    customLogger[level](message, { event, ...safe });
+    customLogger[level](redactHouseholdPaths(message), buildLedgerLogPayload(event, fields));
     return;
   }
   if (level === "info") logLedgerInfo(event, message, fields);
@@ -193,11 +195,23 @@ export async function sendLedgerReconcileAlert(
 
   const config = getLedgerNtfyConfig(options.env ?? process.env);
   if (!config.enabled) {
-    logLedgerWarn("ledger_alert_skipped", "Ledger reconcile alert not sent: ntfy alerts are disabled", { reason: "disabled", driftsFound: summary.driftsFound, errorsFound: summary.errorsFound });
+    emitLedgerLog(
+      "warn",
+      "ledger_alert_skipped",
+      "Ledger reconcile alert not sent: ntfy alerts are disabled",
+      { reason: "disabled", driftsFound: summary.driftsFound, errorsFound: summary.errorsFound },
+      options.logger
+    );
     return { sent: false, reason: "disabled" };
   }
   if (!config.url) {
-    logLedgerWarn("ledger_alert_skipped", "Ledger reconcile alert not sent: no ntfy URL is configured", { reason: "unconfigured", driftsFound: summary.driftsFound, errorsFound: summary.errorsFound });
+    emitLedgerLog(
+      "warn",
+      "ledger_alert_skipped",
+      "Ledger reconcile alert not sent: no ntfy URL is configured",
+      { reason: "unconfigured", driftsFound: summary.driftsFound, errorsFound: summary.errorsFound },
+      options.logger
+    );
     return { sent: false, reason: "unconfigured" };
   }
 
@@ -210,6 +224,11 @@ export async function sendLedgerReconcileAlert(
     Priority: summary.maxConsecutiveDriftDays > 1 ? "5" : "4",
     "Content-Type": "text/plain; charset=utf-8"
   };
+  const activeTrace = getActiveLedgerTraceContext();
+  if (activeTrace) {
+    headers["X-Request-Id"] = activeTrace.requestId;
+    headers.traceparent = activeTrace.traceparent;
+  }
   if (config.token) {
     headers.Authorization = `Bearer ${config.token}`;
   }
@@ -456,7 +475,7 @@ async function reconcileHousehold(
         if (customLog) {
           customLog.error(
             `Nightly reconcile drift detected for hero ${outcome.heroId}`,
-            { event: "reconcile_drift", ...(redactLedgerFields(driftFields) as Record<string, unknown>) }
+            buildLedgerLogPayload("reconcile_drift", driftFields)
           );
         } else {
           logLedgerError("reconcile_drift", `Nightly reconcile drift detected for hero ${outcome.heroId}`, driftFields);
@@ -695,32 +714,44 @@ export function createNightlyReconcileJob(
       timeoutSeconds: NIGHTLY_RECONCILE_TIMEOUT_SECONDS
     },
     async () => {
-      const requestId = extractRequestId();
-      const startMs = Date.now();
-      const dateKey = options.getDateKey ? options.getDateKey() : undefined;
-      const summary = await runNightlyReconcile(getDb(), dateKey, {
-        logger: options.logger,
-        requestId
-      });
-      const latencyMs = Date.now() - startMs;
-      const fields: LedgerLogFields = {
-        requestId,
-        dateKey: summary.dateKey,
-        householdsChecked: summary.householdsChecked,
-        walletsChecked: summary.walletsChecked,
-        driftsFound: summary.driftsFound,
-        errorsFound: summary.errorsFound,
-        maxConsecutiveDriftDays: summary.maxConsecutiveDriftDays,
-        status: 200,
-        latencyMs
-      };
-      const message = `Nightly reconcile ${summary.dateKey}: checked ${summary.householdsChecked} household(s), ${summary.walletsChecked} wallet(s), drifts=${summary.driftsFound}, errors=${summary.errorsFound}`;
-      if (summary.driftsFound > 0 || summary.errorsFound > 0) {
-        emitLedgerLog("warn", "ledger_reconcile_summary", message, fields, options.logger);
-        await sendLedgerReconcileAlert(summary, options);
-      } else {
-        emitLedgerLog("info", "ledger_reconcile_summary", message, fields, options.logger);
-      }
+      await runLedgerScheduledWithTrace(
+        "ledgerReconcileNightly",
+        async (ctx) => {
+          const startMs = Date.now();
+          const dateKey = options.getDateKey ? options.getDateKey() : undefined;
+          const summary = await runNightlyReconcile(getDb(), dateKey, {
+            logger: options.logger,
+            requestId: ctx.requestId
+          });
+          const latencyMs = Date.now() - startMs;
+          const fields: LedgerLogFields = {
+            requestId: ctx.requestId,
+            dateKey: summary.dateKey,
+            householdsChecked: summary.householdsChecked,
+            walletsChecked: summary.walletsChecked,
+            driftsFound: summary.driftsFound,
+            errorsFound: summary.errorsFound,
+            maxConsecutiveDriftDays: summary.maxConsecutiveDriftDays,
+            status: 200,
+            latencyMs
+          };
+          const message = `Nightly reconcile ${summary.dateKey}: checked ${summary.householdsChecked} household(s), ${summary.walletsChecked} wallet(s), drifts=${summary.driftsFound}, errors=${summary.errorsFound}`;
+          if (summary.driftsFound > 0 || summary.errorsFound > 0) {
+            emitLedgerLog("warn", "ledger_reconcile_summary", message, fields, options.logger);
+            await sendLedgerReconcileAlert(summary, options);
+          } else {
+            emitLedgerLog("info", "ledger_reconcile_summary", message, fields, options.logger);
+          }
+          return summary;
+        },
+        {
+          errorEvent: "ledger_reconcile_fatal_error",
+          errorMessage: "Nightly ledger reconcile failed with fatal error",
+          logger: options.logger,
+          // Summary log is emitted above before outbound alert delivery so latencyMs excludes alert network time.
+          summarize: () => null
+        }
+      );
     }
   );
 }

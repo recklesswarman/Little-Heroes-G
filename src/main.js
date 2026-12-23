@@ -1381,6 +1381,21 @@ window.addEventListener('pagehide', () => {
   store.flushPendingLocalSave();
 });
 
+function hasStaleOnboardingHash(hash = (typeof window !== 'undefined' ? window.location?.hash : '')) {
+  let rawHash = String(hash || '').trim().toLowerCase();
+  if (!rawHash) return false;
+  try {
+    rawHash = decodeURIComponent(rawHash);
+  } catch (err) {
+    ignoreExpectedError('malformed URI component in location hash', err);
+  }
+  const normalized = rawHash.replace(/^#+/, '').replace(/^\/+/, '');
+  return normalized === 'onboarding' ||
+    normalized.startsWith('onboarding/') ||
+    normalized.startsWith('onboarding?') ||
+    normalized.startsWith('onboarding&');
+}
+
 // Some flows set store.state.activeView directly (sign-out, household setup, the locked
 // portal fallback in the render switch) instead of calling store.navigate(). After each
 // render, bring the address bar and document.title back in line with the screen shown,
@@ -1393,8 +1408,16 @@ function syncUrlAndTitleWithView() {
   if ((!state.isAuthenticated || !state.isHouseholdConfigured) && !FRIDGE_VIEW_NAMES.includes(activeView) && !isDirectPreview) {
     return;
   }
+  const isPendingHandoff = Boolean(state.isHouseholdConfigured) && (state.pendingHouseholdHandoff === true || state.householdSetupStep === 'handoff');
+  if (state.householdSetupStep === 'handoff' || isPendingHandoff) {
+    return;
+  }
   const canonical = resolveCanonicalView(activeView);
-  if (resolveRouteFromUrl() !== canonical || document.title !== formatDocumentTitle(canonical)) {
+  if (
+    resolveRouteFromUrl() !== canonical ||
+    document.title !== formatDocumentTitle(canonical) ||
+    hasStaleOnboardingHash(window.location?.hash)
+  ) {
     store._syncBrowserRoute(activeView, { historyMode: 'replace' });
   }
 }

@@ -12,7 +12,7 @@
 //   NTFY_OPS_INGEST_TOKEN  optional server-to-server Bearer token (>=16 chars) that may publish
 //                   ops kinds only (e.g. the Cloudflare Worker's ALERT_API_URL quota alert).
 // Every other caller needs a Firebase ID token for a verified household member.
-import { timingSafeEqual } from 'node:crypto';
+import { timingSafeTokenEqual } from './authTokenUtils.js';
 import { isRateLimited, getVerifiedRateLimitKey } from './requestRateLimit.js';
 import { getMemberCheckAdminAuth, getMemberCheckAdminDb } from './adminFirestore.js';
 import {
@@ -206,9 +206,7 @@ const MIN_OPS_INGEST_TOKEN_LEN = 16;
 function hasValidOpsIngestToken(token, env = process.env) {
   const expected = String(env?.NTFY_OPS_INGEST_TOKEN || '').trim();
   if (!token || expected.length < MIN_OPS_INGEST_TOKEN_LEN) return false;
-  const a = Buffer.from(String(token));
-  const b = Buffer.from(expected);
-  return a.length === b.length && timingSafeEqual(a, b);
+  return timingSafeTokenEqual(String(token), expected);
 }
 
 export function createNotifyHandler({
