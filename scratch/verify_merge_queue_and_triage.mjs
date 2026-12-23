@@ -70,23 +70,69 @@ execFileSync(process.execPath, [path.join(repoRoot, 'scripts/verify-workflow-act
   );
 }
 
-// 3. Verify main branch merge queue ruleset JSON
+// 3. Verify main branch ruleset JSON, apply script, and nightly-security-fix strict-check compatibility
 {
   const ruleset = JSON.parse(readRepoFile('.github/rulesets/main-merge-queue.json'));
+  assert.equal(ruleset.name, 'Protect main', 'ruleset must be named Protect main');
   assert.equal(ruleset.target, 'branch');
   assert.equal(ruleset.enforcement, 'active');
   assert.deepEqual(ruleset.bypass_actors, [], 'ruleset must block direct bypass merges');
-  assert.ok(
-    ruleset.conditions?.ref_name?.include?.includes('refs/heads/main'),
+  assert.deepEqual(
+    ruleset.conditions?.ref_name?.include,
+    ['refs/heads/main'],
     'ruleset must target refs/heads/main'
   );
+  assert.ok(
+    ruleset.rules.some((r) => r.type === 'deletion'),
+    'ruleset must prevent branch deletion'
+  );
+  assert.ok(
+    ruleset.rules.some((r) => r.type === 'non_fast_forward'),
+    'ruleset must prevent force pushes'
+  );
+  const prRule = ruleset.rules.find((r) => r.type === 'pull_request');
+  assert.ok(prRule, 'ruleset must require pull requests');
+  assert.equal(
+    prRule.parameters?.required_approving_review_count,
+    0,
+    'ruleset must keep required_approving_review_count at 0'
+  );
   const mergeQueueRule = ruleset.rules.find((r) => r.type === 'merge_queue');
-  assert.ok(mergeQueueRule, 'ruleset must enable merge_queue');
+  assert.equal(mergeQueueRule, undefined, 'ruleset must not enable merge_queue');
   const checksRule = ruleset.rules.find((r) => r.type === 'required_status_checks');
   assert.ok(checksRule, 'ruleset must require status checks');
+  assert.equal(
+    checksRule.parameters?.strict_required_status_checks_policy,
+    true,
+    'ruleset must require branches to be up to date before merging'
+  );
   const contexts = checksRule.parameters.required_status_checks.map((c) => c.context);
-  assert.ok(contexts.includes('test'), 'ruleset must require test check');
-  assert.ok(contexts.includes('ledger-emulator'), 'ruleset must require ledger-emulator check');
+  assert.deepEqual(
+    contexts,
+    ['test'],
+    'ruleset must require only the test aggregator check (not path-filtered ledger-emulator)'
+  );
+
+  const applyScript = readRepoFile('scripts/apply-main-merge-queue-ruleset.sh');
+  assert.match(applyScript, /RULESET_NAME="Protect main"/, 'apply script must target Protect main ruleset');
+  assert.match(applyScript, /select\(\.name == "lock"\)/, 'apply script must retire unused zero-target lock rulesets');
+
+  const nightlyYml = readRepoFile('.github/workflows/nightly-security-fix.yml');
+  assert.match(
+    nightlyYml,
+    /compare\/main\.\.\.\$\{HEAD_SHA\}/,
+    'nightly-security-fix.yml must check whether the fix branch fell behind main before merging'
+  );
+  assert.match(
+    nightlyYml,
+    /pulls\/\$\{pr_number\}\/update-branch/,
+    'nightly-security-fix.yml must update the fix branch onto main when behind'
+  );
+  assert.match(
+    nightlyYml,
+    /gh pr merge "\$pr_number" --squash --match-head-commit "\$HEAD_SHA"/,
+    'nightly-security-fix.yml must squash-merge the tested head commit'
+  );
 }
 
 // 4. Verify pr-freshness.yml triggers, strict permissions, and pr-preview non-interference

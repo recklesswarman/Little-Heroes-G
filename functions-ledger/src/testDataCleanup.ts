@@ -10,7 +10,7 @@
 // Everything is read before anything is deleted, so a failed read deletes nothing.
 import { getApps, initializeApp } from "firebase-admin/app";
 import { getAuth } from "firebase-admin/auth";
-import type { DocumentData, Firestore } from "firebase-admin/firestore";
+import { FieldPath, type DocumentData, type DocumentReference, type Firestore, type QueryDocumentSnapshot } from "firebase-admin/firestore";
 import { onSchedule } from "firebase-functions/v2/scheduler";
 import { errorSummary, extractRequestId, logLedgerError, logLedgerInfo, logLedgerWarn } from "./logging";
 
@@ -20,6 +20,11 @@ export const TEST_ACCOUNT_IDLE_MS = 24 * HOUR_MS;
 export const ANONYMOUS_IDLE_MS = 7 * 24 * HOUR_MS;
 export const MAX_HOUSEHOLDS_PER_RUN = 100;
 export const MAX_ACCOUNTS_PER_RUN = 1000;
+export const DEFAULT_HOUSEHOLD_PAGE_SIZE = 25;
+export const DEFAULT_MEMBER_CONCURRENCY = 8;
+
+const MAX_BATCH_OPS = 500;
+const HOUSEHOLD_PROJECTION_FIELDS = ["parentEmails", "pendingParentEmails", "parents", "parentUids"] as const;
 
 // Domains reserved by RFC 2606/6761: nobody can own a mailbox on them.
 const TEST_EMAIL_RE = /^[^@\s]+@(?:[a-z0-9-]+\.)*(?:example\.(?:com|org|net)|example|test|invalid)$/i;
@@ -91,46 +96,131 @@ export interface TestDataCleanupSummary {
   errors: number;
 }
 
+export interface RunTestDataCleanupOptions {
+  dryRun?: boolean;
+  nowMs?: number;
+  onError?: (err: unknown) => void;
+  householdPageSize?: number;
+  memberConcurrency?: number;
+}
+
+interface HouseholdDeleteCandidate {
+  code: string;
+  updatedMs: number;
+  uids: string[];
+}
+
+function positiveIntOrDefault(value: number | undefined, fallback: number): number {
+  if (typeof value !== "number" || !Number.isFinite(value)) return fallback;
+  return Math.max(1, Math.trunc(value));
+}
+
+async function mapWithConcurrency<T, R>(
+  items: readonly T[],
+  concurrency: number,
+  worker: (item: T, index: number) => Promise<R>
+): Promise<R[]> {
+  if (items.length === 0) return [];
+  const limit = Math.max(1, Math.trunc(concurrency));
+  const results = new Array<R>(items.length);
+  let nextIndex = 0;
+
+  async function runWorker(): Promise<void> {
+    while (nextIndex < items.length) {
+      const idx = nextIndex++;
+      results[idx] = await worker(items[idx], idx);
+    }
+  }
+
+  const workerCount = Math.min(limit, items.length);
+  await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
+  return results;
+}
+
+async function deleteRefsInBatches(
+  db: Firestore,
+  refs: readonly DocumentReference[],
+  maxOpsPerBatch: number = MAX_BATCH_OPS
+): Promise<void> {
+  const chunkSize = Math.max(1, Math.min(MAX_BATCH_OPS, Math.trunc(maxOpsPerBatch)));
+  for (let i = 0; i < refs.length; i += chunkSize) {
+    const batch = db.batch();
+    for (const ref of refs.slice(i, i + chunkSize)) {
+      batch.delete(ref);
+    }
+    await batch.commit();
+  }
+}
+
 export async function runTestDataCleanup(
   db: Firestore,
   auth: CleanupAuth,
-  options: { dryRun?: boolean; nowMs?: number; onError?: (err: unknown) => void } = {}
+  options: RunTestDataCleanupOptions = {}
 ): Promise<TestDataCleanupSummary> {
   const dryRun = options.dryRun === true;
   const nowMs = options.nowMs ?? Date.now();
+  const householdPageSize = positiveIntOrDefault(options.householdPageSize, DEFAULT_HOUSEHOLD_PAGE_SIZE);
+  const memberConcurrency = positiveIntOrDefault(options.memberConcurrency, DEFAULT_MEMBER_CONCURRENCY);
 
-  // 1. Read everything first. A throw here ends the run with nothing deleted.
+  // 1 & 2. Read and classify all households page-by-page before deleting anything.
+  // A throw on any page or member read ends the run with nothing deleted.
   const accountList = await auth.listAccounts();
   const accounts = new Map(accountList.map((a) => [a.uid, a]));
-  const householdSnap = await db.collection("households").get();
-  const households: CleanupHousehold[] = [];
-  for (const doc of householdSnap.docs) {
-    const members = await doc.ref.collection("members").get();
-    households.push({
-      code: doc.id,
-      data: doc.data(),
-      memberUids: members.docs.map((m) => m.id),
-      updatedMs: doc.updateTime.toMillis()
-    });
-  }
 
-  // 2. Decide.
-  const toDelete: CleanupHousehold[] = [];
+  const baseHouseholdQuery = db
+    .collection("households")
+    .orderBy(FieldPath.documentId())
+    .select(...HOUSEHOLD_PROJECTION_FIELDS);
+
+  let householdsChecked = 0;
+  const toDelete: HouseholdDeleteCandidate[] = [];
   const withoutEmail: string[] = [];
   const keptUids = new Set<string>();
-  for (const household of households) {
-    const verdict = classifyHousehold(household, accounts, nowMs);
-    if (verdict === "delete" && toDelete.length < MAX_HOUSEHOLDS_PER_RUN) {
-      toDelete.push(household);
-      continue;
+
+  let lastDoc: QueryDocumentSnapshot | null = null;
+  for (;;) {
+    let pageQuery = baseHouseholdQuery.limit(householdPageSize);
+    if (lastDoc) pageQuery = pageQuery.startAfter(lastDoc);
+    const pageSnap = await pageQuery.get();
+    if (pageSnap.docs.length === 0) break;
+
+    const pageHouseholds = await mapWithConcurrency(
+      pageSnap.docs,
+      memberConcurrency,
+      async (doc): Promise<CleanupHousehold> => {
+        const members = await doc.ref.collection("members").select().get();
+        return {
+          code: doc.id,
+          data: doc.data(),
+          memberUids: members.docs.map((m) => m.id),
+          updatedMs: doc.updateTime.toMillis()
+        };
+      }
+    );
+
+    householdsChecked += pageHouseholds.length;
+    for (const household of pageHouseholds) {
+      const verdict = classifyHousehold(household, accounts, nowMs);
+      const householdUids = [...household.memberUids, ...strings(household.data.parentUids)];
+      if (verdict === "delete" && toDelete.length < MAX_HOUSEHOLDS_PER_RUN) {
+        toDelete.push({
+          code: household.code,
+          updatedMs: household.updatedMs,
+          uids: householdUids
+        });
+        continue;
+      }
+      if (verdict === "no-email") withoutEmail.push(household.code);
+      for (const uid of householdUids) keptUids.add(uid);
     }
-    if (verdict === "no-email") withoutEmail.push(household.code);
-    for (const uid of [...household.memberUids, ...strings(household.data.parentUids)]) keptUids.add(uid);
+
+    if (pageSnap.docs.length < householdPageSize) break;
+    lastDoc = pageSnap.docs[pageSnap.docs.length - 1];
   }
 
   const summary: TestDataCleanupSummary = {
     dryRun,
-    householdsChecked: households.length,
+    householdsChecked,
     accountsChecked: accountList.length,
     testHouseholds: toDelete.map((h) => h.code),
     householdsWithoutEmail: withoutEmail,
@@ -146,18 +236,22 @@ export async function runTestDataCleanup(
     if (dryRun) continue;
     const ref = db.collection("households").doc(household.code);
     try {
-      const fresh = await ref.get();
-      if (fresh.exists && fresh.updateTime && fresh.updateTime.toMillis() !== household.updatedMs) {
-        for (const uid of [...household.memberUids, ...strings(household.data.parentUids)]) keptUids.add(uid);
+      const [fresh] = await db.getAll(ref, { fieldMask: [] });
+      if (fresh?.exists && fresh.updateTime && fresh.updateTime.toMillis() !== household.updatedMs) {
+        for (const uid of household.uids) keptUids.add(uid);
         continue;
       }
       await db.recursiveDelete(ref);
-      const links = await db.collection("user_households").where("householdCode", "==", household.code).get();
-      for (const link of links.docs) await link.ref.delete();
+      const links = await db
+        .collection("user_households")
+        .where("householdCode", "==", household.code)
+        .select()
+        .get();
+      await deleteRefsInBatches(db, links.docs.map((link) => link.ref));
       summary.householdsDeleted += 1;
     } catch (err) {
       summary.errors += 1;
-      for (const uid of [...household.memberUids, ...strings(household.data.parentUids)]) keptUids.add(uid);
+      for (const uid of household.uids) keptUids.add(uid);
       options.onError?.(err);
     }
   }
@@ -175,10 +269,14 @@ export async function runTestDataCleanup(
     if (idleAccounts.length >= MAX_ACCOUNTS_PER_RUN) break;
   }
   if (!dryRun && idleAccounts.length > 0) {
+    const accountDocRefs: DocumentReference[] = [];
     for (const uid of idleAccounts) {
-      await db.collection("user_households").doc(uid).delete();
-      await db.collection("users").doc(uid).delete();
+      accountDocRefs.push(
+        db.collection("user_households").doc(uid),
+        db.collection("users").doc(uid)
+      );
     }
+    await deleteRefsInBatches(db, accountDocRefs);
     const result = await auth.deleteAccounts(idleAccounts);
     summary.accountsDeleted = result.deleted;
     summary.errors += result.failed;

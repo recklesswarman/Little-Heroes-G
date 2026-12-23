@@ -11,6 +11,7 @@ const SUBPACKAGE_PREFIXES = [
 ];
 
 const ROOT_HTML_FILES = new Set(['index.html', 'voice-lab.html']);
+const ROOT_ESLINT_PREFIXES = ['src/', 'server/', 'shared/'];
 const AGY_SERVICE_PREFIX = 'little-heroes-agy-service/';
 const AGY_PYPROJECT = 'little-heroes-agy-service/pyproject.toml';
 const AGY_DEV_INSTALL_CMD =
@@ -22,6 +23,15 @@ function quoteArg(arg) {
 
 function toRepoRelative(file) {
   return path.relative(process.cwd(), file).replace(/\\/g, '/');
+}
+
+function isRootEslintFile(file) {
+  const rel = toRepoRelative(file);
+  if (rel === 'server.js') return true;
+  return (
+    rel.endsWith('.js') &&
+    ROOT_ESLINT_PREFIXES.some((prefix) => rel.startsWith(prefix))
+  );
 }
 
 function hasPrefix(stagedFiles, prefix) {
@@ -63,13 +73,21 @@ export default {
       return !SUBPACKAGE_PREFIXES.some((prefix) => rel.startsWith(prefix));
     });
     if (rootFiles.length === 0) return [];
-    return [
-      ...rootFiles.map((file) => `node --check ${quoteArg(file)}`),
+    const eslintFiles = rootFiles.filter(isRootEslintFile);
+    const cmds = rootFiles.map((file) => `node --check ${quoteArg(file)}`);
+    if (eslintFiles.length > 0) {
+      cmds.push(
+        `npx --no -- eslint ${eslintFiles.map((file) => quoteArg(file)).join(' ')}`
+      );
+    }
+    cmds.push(
       'node scripts/check_silent_catches.mjs',
       'node scripts/check_reduced_motion.mjs',
       'node scripts/check_tailwind_sources.mjs',
       'node scripts/check_file_inputs.mjs',
-    ];
+      'node scratch/verify_user_copy_hygiene.mjs'
+    );
+    return cmds;
   },
   'src/styles/**/*.css': () => ['node scripts/check_tailwind_sources.mjs'],
   '{index,voice-lab}.html': (stagedFiles) => {
@@ -151,6 +169,7 @@ export default {
     return cmds;
   },
   'cloudflare-worker/**/*': () => [
+    'npm run lint:worker',
     'node scratch/verify_worker_hardening.mjs',
     'node scratch/verify_worker_contract.mjs',
     'node scratch/verify_cloudflare_worker_origin.mjs',

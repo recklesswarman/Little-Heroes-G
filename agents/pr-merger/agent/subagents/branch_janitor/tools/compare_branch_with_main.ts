@@ -1,6 +1,7 @@
 import { defineTool } from "eve/tools";
 import { z } from "zod";
 import { getRepoRef, githubRequest } from "../../../lib/github.js";
+import { resolveNetDiffAgainstMain } from "../../../lib/net_diff.js";
 import { evaluateHoldback } from "../../../lib/policy.js";
 
 interface GithubCompareResponse {
@@ -12,6 +13,8 @@ interface GithubCompareResponse {
   files?: Array<{
     filename: string;
     status: string;
+    sha?: string;
+    previous_filename?: string;
     additions: number;
     deletions: number;
     patch?: string;
@@ -32,8 +35,15 @@ export default defineTool({
     );
 
     const files = cmp.files ?? [];
-    const changedFiles = files.map((f) => f.filename);
-    const packageJsonPatch = files
+    const netDiff = await resolveNetDiffAgainstMain({
+      owner,
+      repo,
+      aheadBy: cmp.ahead_by,
+      files,
+    });
+
+    const changedFiles = netDiff.netFiles.map((f) => f.filename);
+    const packageJsonPatch = netDiff.netFiles
       .filter((f) => f.filename === "package.json" || f.filename.endsWith("/package.json"))
       .map((f) => f.patch ?? "")
       .join("\n");
@@ -61,8 +71,15 @@ export default defineTool({
         deletions: f.deletions,
       })),
       totalFiles: files.length,
+      netFiles: netDiff.netFiles.slice(0, 50).map((f) => ({
+        filename: f.filename,
+        status: f.status,
+        additions: f.additions,
+        deletions: f.deletions,
+      })),
+      netChangedFileCount: netDiff.netChangedFileCount,
       holdback,
-      supersededOrEmpty: cmp.ahead_by === 0 || files.length === 0,
+      supersededOrEmpty: netDiff.supersededOrEmpty,
     };
   },
 });

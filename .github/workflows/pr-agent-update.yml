@@ -196,13 +196,8 @@ jobs:
           fi
 
           if [ "$MODE" = "ci_only" ]; then
-            jq -n \
-              --arg status "ci_dispatched" \
-              --arg head_sha "$current_sha" \
-              --arg mode "$MODE" \
-              '{status: $status, mode: $mode, head_sha: $head_sha, pushed: false}' > "$RESULT_FILE"
             echo "new_head_sha=$current_sha" >> "$GITHUB_OUTPUT"
-            echo "status=ci_dispatched" >> "$GITHUB_OUTPUT"
+            echo "status=ci_only" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
@@ -317,23 +312,42 @@ jobs:
           exit 1
 
       - name: Dispatch CI on updated branch (optional)
-        if: inputs.run_ci && (steps.update.outputs.status == 'updated' || steps.update.outputs.status == 'patched' || steps.update.outputs.status == 'ci_dispatched')
+        if: steps.update.outputs.status == 'ci_only' || (inputs.run_ci && (steps.update.outputs.status == 'updated' || steps.update.outputs.status == 'patched'))
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          MODE: ${{ inputs.mode }}
           HEAD_REF: ${{ steps.meta.outputs.head_ref }}
           HEAD_SHA: ${{ steps.update.outputs.new_head_sha }}
         run: |
           set -euo pipefail
+          mkdir -p "${RUNNER_TEMP}/pr-agent"
+          RESULT_FILE="${RUNNER_TEMP}/pr-agent/result.json"
           # Only dispatch ci.yml if no push/pull_request/workflow_dispatch run already exists for HEAD_SHA.
           existing=$(gh run list --workflow ci.yml --branch "$HEAD_REF" --limit 10 \
             --json databaseId,headSha,status -q "[.[] | select(.headSha == \"$HEAD_SHA\")] | first | .databaseId // empty")
           if [ -n "$existing" ]; then
             echo "CI run $existing already exists for $HEAD_SHA"
+            if [ "$MODE" = "ci_only" ]; then
+              jq -n \
+                --arg status "ci_already_exists" \
+                --arg mode "$MODE" \
+                --arg head_sha "$HEAD_SHA" \
+                --arg message "CI run ${existing} already exists for ${HEAD_SHA}" \
+                '{status: $status, mode: $mode, head_sha: $head_sha, pushed: false, message: $message}' > "$RESULT_FILE"
+            fi
             exit 0
           fi
           gh workflow run ci.yml --ref "$HEAD_REF"
           echo "Dispatched ci.yml on $HEAD_REF ($HEAD_SHA)"
+          if [ "$MODE" = "ci_only" ]; then
+            jq -n \
+              --arg status "ci_dispatched" \
+              --arg mode "$MODE" \
+              --arg head_sha "$HEAD_SHA" \
+              --arg message "Dispatched ci.yml on ${HEAD_REF} (${HEAD_SHA})" \
+              '{status: $status, mode: $mode, head_sha: $head_sha, pushed: false, message: $message}' > "$RESULT_FILE"
+          fi
 
       - name: Write summary
         if: always()
