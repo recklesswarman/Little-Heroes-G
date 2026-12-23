@@ -46,9 +46,9 @@ await test('transformTelemetryBeaconHtml rewrites index.html to absolute URLs fo
   assert.ok(!staticHtml.includes('/*__LH_SERVER_API_BASE__*/'), 'marker comment must be replaced');
 
   const sameOriginHtml = transformTelemetryBeaconHtml(rawHtml, '');
-  assert.ok(sameOriginHtml.includes("'/api/telemetry/errors'"), 'same-origin build must keep relative error beacon URL');
-  assert.ok(sameOriginHtml.includes("'/api/telemetry/rum'"), 'same-origin build must keep relative RUM beacon URL');
-  assert.ok(!sameOriginHtml.includes('https://example.hosted.app/api/telemetry/'), 'same-origin build must not contain an absolute API base');
+  assert.ok(sameOriginHtml.includes("const url = '/api/telemetry/errors';"), 'same-origin build must keep relative error beacon URL');
+  assert.ok(sameOriginHtml.includes("var url = '/api/telemetry/rum';"), 'same-origin build must keep relative RUM beacon URL');
+  assert.ok(!sameOriginHtml.includes('/*__LH_SERVER_API_BASE__*/'), 'marker comment must be replaced for same-origin builds');
 });
 
 await test('telemetryBeaconBasePlugin executes transformed index.html boot error and boot_stall beacons with text/plain and credentials omit', () => {
