@@ -11,7 +11,7 @@ import {
 
 export default defineTool({
   description:
-    "Dispatch `.github/workflows/pr-agent-update.yml` to rebase a PR onto main, merge main into it, apply a 1-retry unified diff patch, or trigger ci.yml on a PR with missing checks, then wait for the workflow run and return the updated PR state along with structured `updateStatus` (such as `updated`, `conflict`, `workflow_permission_denied`, or `push_failed`) and `updateMessage`.",
+    "Dispatch `.github/workflows/pr-agent-update.yml` to rebase a PR onto main, merge main into it, apply a 1-retry unified diff patch, or trigger ci.yml on a PR with missing checks, then wait for the workflow run and return the updated PR state along with structured `updateStatus` (such as `updated`, `ci_dispatched`, `ci_already_exists`, `conflict`, `workflow_permission_denied`, or `push_failed`) and `updateMessage`. When `updateStatus` is `ci_already_exists`, a `ci.yml` run already exists for that commit SHA and `mode='ci_only'` must not be retried for the same SHA.",
   inputSchema: z.object({
     prNumber: z.number().int().positive(),
     mode: z.enum(["rebase", "merge", "patch", "ci_only"]),
@@ -71,6 +71,7 @@ export default defineTool({
       headChanged: updatedPr.head.sha !== expectedHeadSha,
       updateStatus: updateResult?.status ?? null,
       updateMessage: updateResult?.message ?? null,
+      ciAlreadyExists: updateResult?.status === "ci_already_exists",
       mergeable: updatedPr.mergeable,
       mergeableState: updatedPr.mergeable_state,
       steps: jobs.flatMap((j) =>
