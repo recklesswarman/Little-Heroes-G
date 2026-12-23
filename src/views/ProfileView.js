@@ -78,20 +78,52 @@ function formatDifficultyBadge(difficulty, variant = 'full') {
   return variant === 'short' ? 'Medium' : 'Medium (5-6)';
 }
 
+function renderDesignerStyleTabs(styles, activeStyle) {
+  return `
+        <div class="flex flex-wrap gap-2" role="group" aria-label="Avatar style">
+          ${styles.map((s) => `<button type="button" data-designer-style="${s.id}" aria-pressed="${s.id === activeStyle}"
+            class="px-3.5 py-2 rounded-xl text-xs font-black min-h-[44px] border-2 ${s.id === activeStyle ? 'bg-primary text-on-primary border-primary' : 'bg-surface-container-high text-on-surface-variant border-surface-container-highest'}">${s.emoji} ${s.label}</button>`).join('')}
+        </div>`;
+}
+
+function renderHeroDesignerStatus(style) {
+  // Each style downloads on its own, so keep the tabs up after a failure: offline, a kid can go
+  // back to a style that is already on the device (or tap the same one to retry).
+  const tabs = designer.loadFailed && avatarMaker ? renderDesignerStyleTabs(avatarMaker.AVATAR_STYLES, style) : '';
+  return `
+      <section class="bg-surface-container rounded-3xl p-5 border-2 border-primary/40 card-shadow" data-hero-designer data-hero-designer-loading>
+        <p class="font-black text-sm text-on-surface-variant">${designer.loadFailed ? 'Could not load the hero designer. Check the connection and try again.' : '🎨 Getting the hero designer ready…'}</p>${tabs}
+      </section>`;
+}
+
 function renderHeroDesigner(hero) {
   if (!designer.open) return '';
+  const style = designer.style || hero.avatarDesign?.style || 'adventurer';
   if (!avatarMaker) {
-    // Shown for the moment it takes to download the avatar maker; the screen redraws when it arrives.
+    // Shown for the moment it takes to download the avatar maker and active style; the screen redraws when ready.
     // After a failed download it waits for the panel to be opened again (no retry on every redraw).
-    if (!designer.loadFailed) loadAvatarMaker().then(() => store.notify()).catch(() => { designer.loadFailed = true; store.notify(); });
-    return `
-      <section class="bg-surface-container rounded-3xl p-5 border-2 border-primary/40 card-shadow" data-hero-designer data-hero-designer-loading>
-        <p class="font-black text-sm text-on-surface-variant">${designer.loadFailed ? 'Could not load the hero designer. Check the connection and try again.' : '🎨 Getting the hero designer ready…'}</p>
-      </section>`;
+    if (!designer.loadFailed) {
+      loadAvatarMaker()
+        .then((m) => m.loadAvatarStyle(style))
+        .then(() => store.notify())
+        .catch(() => { designer.loadFailed = true; store.notify(); });
+    }
+    return renderHeroDesignerStatus(style);
+  }
+  if (!avatarMaker.isAvatarStyleLoaded(style)) {
+    if (!designer.loadFailed) {
+      avatarMaker.loadAvatarStyle(style)
+        .then(() => store.notify())
+        .catch(() => {
+          const activeStyle = designer.style || store.getState().selectedHero?.avatarDesign?.style || 'adventurer';
+          if (activeStyle === style) designer.loadFailed = true;
+          store.notify();
+        });
+    }
+    return renderHeroDesignerStatus(style);
   }
   designer.loadFailed = false;
   const { AVATAR_STYLES, avatarChoices } = avatarMaker;
-  const style = designer.style || hero.avatarDesign?.style || 'adventurer';
   const choices = avatarChoices(hero.name || 'hero', style, designer.roll);
   const credit = AVATAR_STYLES.find((s) => s.id === style)?.credit || '';
   return `
@@ -108,10 +140,7 @@ function renderHeroDesigner(hero) {
             })}
           </div>
         </div>
-        <div class="flex flex-wrap gap-2" role="group" aria-label="Avatar style">
-          ${AVATAR_STYLES.map((s) => `<button type="button" data-designer-style="${s.id}" aria-pressed="${s.id === style}"
-            class="px-3.5 py-2 rounded-xl text-xs font-black min-h-[44px] border-2 ${s.id === style ? 'bg-primary text-on-primary border-primary' : 'bg-surface-container-high text-on-surface-variant border-surface-container-highest'}">${s.emoji} ${s.label}</button>`).join('')}
-        </div>
+        ${renderDesignerStyleTabs(AVATAR_STYLES, style).trim()}
         <div class="grid grid-cols-3 sm:grid-cols-6 gap-3">
           ${choices.map((c) => `<button type="button" data-designer-pick data-style="${c.style}" data-seed="${escapeHtml(c.seed)}" data-bg="${c.background}"
             class="aspect-square min-w-[44px] min-h-[44px] rounded-full overflow-hidden border-3 border-surface-container-highest hover:border-primary active:scale-95 transition-transform" aria-label="Pick this look">
@@ -649,6 +678,7 @@ export function attachProfileListeners() {
   document.querySelectorAll('[data-designer-style]').forEach((btn) => btn.addEventListener('click', () => {
     Sound.click();
     designer.style = btn.getAttribute('data-designer-style');
+    designer.loadFailed = false;
     store.notify();
   }));
 
@@ -661,7 +691,7 @@ export function attachProfileListeners() {
   document.querySelectorAll('[data-designer-pick]').forEach((btn) => btn.addEventListener('click', () => {
     const hero = store.getState().selectedHero;
     const design = { style: btn.getAttribute('data-style'), seed: btn.getAttribute('data-seed'), background: btn.getAttribute('data-bg') };
-    if (!avatarMaker) return; // the faces are only on screen once the maker has loaded
+    if (!avatarMaker || !avatarMaker.isAvatarStyleLoaded(design.style)) return; // the faces are only on screen once the maker and style have loaded
     uploadError = '';
     store.editHero(hero.id, { avatar: safeImageUrl(avatarMaker.heroAvatarDataUrl(design), KID_AVATARS[0].url), avatarDesign: design });
     Sound.fanfare();

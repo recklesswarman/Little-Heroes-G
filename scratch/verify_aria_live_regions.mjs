@@ -190,9 +190,10 @@ await checkAsync('HouseholdLinkModal #household-copy-btn keeps text swap and ann
   try {
     const copyBtn = document.getElementById('household-copy-btn');
     assert.ok(copyBtn, 'Expected #household-copy-btn to render');
+    const copyLabel = copyBtn.querySelector('[data-copy-label]') || copyBtn;
     copyBtn.click();
     await new Promise((r) => setTimeout(r, 10));
-    assert.equal(copyBtn.textContent, 'Copied!');
+    assert.equal(copyLabel.textContent, 'Copied!');
     flushRaf();
     assert.equal(polite.textContent, 'Household code copied');
   } finally {

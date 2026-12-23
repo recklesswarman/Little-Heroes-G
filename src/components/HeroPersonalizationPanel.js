@@ -274,11 +274,10 @@ export function renderHeroPersonalizationPanel({
           </div>
 
           ${showCustomInterestInput && safeInterests.length < MAX_HERO_INTERESTS ? `
-            <div class="flex items-center gap-2 mt-1">
+            <div class="flex items-end gap-2 mt-1">
               ${renderFormField({
                 id: `${idPrefix}-custom-interest-input`,
                 label: 'Custom adventure interest',
-                srOnlyLabel: true,
                 wrapperClass: 'flex-1',
                 controlHtml: `
                   <input

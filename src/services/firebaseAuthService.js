@@ -507,7 +507,7 @@ class FirebaseAuthService {
         state.isHouseholdConfigured = true;
         state.householdSetupStep = state.pendingHouseholdHandoff === true ? 'handoff' : 'ready';
         if (!state.household.lastSync || state.household.lastSync === "Not connected") {
-          state.household.lastSync = persistentLink.isLinked() ? "Persistent Link Active" : "Household Active";
+          state.household.lastSync = persistentLink.isLinked() ? "Auto-Synced" : "Household Active";
         }
         if (!persistentLink.isLinked()) {
           persistentLink.establishPersistentLink({
