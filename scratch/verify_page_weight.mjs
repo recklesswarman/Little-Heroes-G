@@ -159,20 +159,33 @@ await test('an icon name from the AI (or saved data) that is not in the font fal
 await test('the heavy libraries load on the screens that use them, not with the app script', async () => {
   const charts = readFileSync('src/components/ParentAnalyticsCharts.js', 'utf8');
   assert.ok(!/^import [^;]*from 'echarts/m.test(charts), 'no static ECharts import');
-  assert.ok(charts.includes("import('echarts/core')"));
+  assert.ok(!/^import [^;]*echartsSetup/m.test(charts), 'no static echartsSetup import');
+  assert.ok(!/import\(\s*['"]echarts\//.test(charts), 'no dynamic ECharts barrel imports (use lazy echartsSetup wrapper for tree-shaking)');
+  assert.ok(charts.includes("import('./echartsSetup.js')"), 'ParentAnalyticsCharts.js dynamically imports ./echartsSetup.js');
   const battle = readFileSync('src/services/hanaBattle3DService.js', 'utf8');
   assert.ok(!/^import [^;]*from '@splinetool\/runtime'/m.test(battle), 'no static Spline import');
   assert.ok(battle.includes("await import('@splinetool/runtime')"));
   const profile = readFileSync('src/views/ProfileView.js', 'utf8');
   assert.ok(!/^import [^;]*heroAvatarMaker/m.test(profile), 'the avatar maker is not imported up front');
   assert.ok(profile.includes("import('../services/heroAvatarMaker.js')"));
+  const avatarMaker = readFileSync('src/services/heroAvatarMaker.js', 'utf8');
+  assert.ok(!/^import [^;]*from '@dicebear\/(?!core')[^']*'/m.test(avatarMaker), 'heroAvatarMaker.js has no static @dicebear/* style imports');
+  for (const pkg of ['adventurer', 'big-smile', 'fun-emoji', 'bottts', 'pixel-art']) {
+    assert.ok(avatarMaker.includes(`import('@dicebear/${pkg}')`), `heroAvatarMaker.js dynamically imports @dicebear/${pkg}`);
+  }
   // anything else that imports these up front would pull them back into the main script
   const walk = (dir) => readdirSync(dir, { withFileTypes: true }).flatMap(d => d.isDirectory() ? walk(`${dir}/${d.name}`) : (d.name.endsWith('.js') ? [`${dir}/${d.name}`] : []));
   for (const f of walk('src')) {
-    if (f.endsWith('heroAvatarMaker.js')) continue;
     const t = readFileSync(f, 'utf8');
-    assert.ok(!/^import [^;]*from '(echarts[^']*|@splinetool\/runtime|@dicebear\/[^']*)'/m.test(t), `${f} imports a heavy library up front`);
+    if (!f.endsWith('echartsSetup.js')) {
+      assert.ok(!/^import [^;]*from 'echarts[^']*'/m.test(t), `${f} imports ECharts up front`);
+    }
+    if (!f.endsWith('heroAvatarMaker.js')) {
+      assert.ok(!/^import [^;]*from '@dicebear\/[^']*'/m.test(t), `${f} imports DiceBear up front`);
+    }
+    assert.ok(!/^import [^;]*from '@splinetool\/runtime'/m.test(t), `${f} imports Spline up front`);
     assert.ok(!/^import [^;]*heroAvatarMaker/m.test(t), `${f} imports the avatar maker up front`);
+    assert.ok(!/^import [^;]*echartsSetup/m.test(t), `${f} imports echartsSetup up front`);
   }
 });
 

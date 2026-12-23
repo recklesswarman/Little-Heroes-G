@@ -549,7 +549,7 @@ export function renderDancePartyView() {
                       ${renderIcon('info', { className: 'text-xs' })}
                       Parent Tip · ${escapeHtml(routine.pediatricMarker)}
                     </span>
-                    <button type="button" data-parent-tip-close="${routine.id}" aria-label="Close parent tip" class="text-on-surface-variant hover:text-inverse-surface text-xs font-black px-1.5 py-0.5 rounded-lg">✕</button>
+                    <button type="button" data-parent-tip-close="${routine.id}" aria-label="Close parent tip" class="touch-target-min touch-target-expand text-on-surface-variant hover:text-inverse-surface text-xs font-black px-1.5 py-0.5 rounded-lg">✕</button>
                   </div>
                   <p class="text-[11px] text-on-surface-variant leading-relaxed">${escapeHtml(routine.pediatricDesc)}</p>
                 </div>
@@ -2600,4 +2600,26 @@ function finishDiscoChallenge(hero) {
     }
     store.notify();
   });
+}
+
+export const subscribedSlices = Object.freeze(['dance_party']);
+
+export function mount(root, { setMainContent } = {}) {
+  if (typeof setMainContent === 'function') {
+    setMainContent(renderDancePartyView());
+  } else if (root) {
+    root.innerHTML = renderDancePartyView();
+  }
+  attachDancePartyListeners();
+}
+
+export function update(_state, changedSlices, root, ctx) {
+  if (changedSlices && !subscribedSlices.some((s) => changedSlices.has(s))) {
+    return;
+  }
+  mount(root, ctx);
+}
+
+export function unmount() {
+  abandonDancePartyIfRunning();
 }
