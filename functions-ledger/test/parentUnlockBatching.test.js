@@ -6,10 +6,14 @@
 
 const { describe, it, before, after } = require("node:test");
 const assert = require("node:assert/strict");
+const crypto = require("node:crypto");
+const { performance } = require("node:perf_hooks");
 const { Timestamp } = require("firebase-admin/firestore");
 
 const { dispatchLedgerAction } = require("../lib/handler");
 const {
+  hashPin,
+  verifyPinHash,
   isGoogleParent,
   isGoogleParentFromSnapshot,
   issueParentSession,
@@ -421,7 +425,7 @@ describe("handleSetParentPin and handleVerifyParentPin batching", () => {
     assert.equal(parentSess.data().expiresAt.toMillis(), BASE_NOW + 2000 + PIN_SESSION_TTL_MS);
   });
 
-  it("batches verifyParentPin into 1 tx wave, folds parent_sessions write into tx, and skips household read for anonymous", async () => {
+  it("uses 1 pre-tx read wave and 1 commit tx wave for verifyParentPin, folds parent_sessions write into tx, and skips household read for anonymous", async () => {
     const db = createInstrumentedMockDb();
     await seedHousehold(db);
     await dispatchLedgerAction(
@@ -441,8 +445,9 @@ describe("handleSetParentPin and handleVerifyParentPin batching", () => {
     );
     assert.equal(anonRes.unlocked, true);
     assert.equal(anonRes.expiresAtMs, BASE_NOW + 1000 + PIN_SESSION_TTL_MS);
-    assert.equal(db.stats.preTxWaves, 0);
+    assert.equal(db.stats.preTxWaves, 1);
     assert.equal(db.stats.txWaves, 1);
+    assert.equal(db.stats.txCount, 1);
     assert.equal(db.stats.readAfterWrite, false);
     assert.equal(db.stats.readPaths.includes(`households/${CODE}`), false, "anonymous verifyParentPin must not read household doc");
     assert.equal(
@@ -491,7 +496,8 @@ describe("handleSetParentPin and handleVerifyParentPin batching", () => {
       );
     }
 
-    // Anonymous blocked during lockout
+    // Anonymous blocked during lockout without opening a commit transaction
+    db.stats.reset();
     await assert.rejects(
       dispatchLedgerAction(
         db,
@@ -501,8 +507,10 @@ describe("handleSetParentPin and handleVerifyParentPin batching", () => {
       ),
       (err) => err.code === "resource-exhausted"
     );
+    assert.equal(db.stats.preTxWaves, 1);
+    assert.equal(db.stats.txCount, 0);
 
-    // Google parent bypasses lockout in 1 tx wave
+    // Google parent bypasses lockout with 1 pre-tx wave and 1 commit tx wave
     db.stats.reset();
     const bypassRes = await dispatchLedgerAction(
       db,
@@ -511,9 +519,204 @@ describe("handleSetParentPin and handleVerifyParentPin batching", () => {
       { nowMs: BASE_NOW + 4100 }
     );
     assert.equal(bypassRes.unlocked, true);
-    assert.equal(db.stats.preTxWaves, 0);
+    assert.equal(db.stats.preTxWaves, 1);
     assert.equal(db.stats.txWaves, 1);
+    assert.equal(db.stats.txCount, 1);
     assert.equal(db.stats.readPaths.includes(`households/${CODE}`), true);
+  });
+
+  it("handles concurrent PIN rotation between pre-read and commit without running scrypt inside transactions", async () => {
+    const db = createInstrumentedMockDb();
+    await seedHousehold(db);
+    await dispatchLedgerAction(
+      db,
+      PARENT_AUTH,
+      { action: "setParentPin", code: CODE, args: { newPin: "2468" } },
+      { nowMs: BASE_NOW }
+    );
+
+    // Track whether scrypt or scryptSync is ever invoked inside db.runTransaction.
+    let insideTx = false;
+    let scryptCallsInsideTx = 0;
+    let scryptSyncCalls = 0;
+    const origScrypt = crypto.scrypt;
+    const origScryptSync = crypto.scryptSync;
+    const origRunTx = db.runTransaction.bind(db);
+
+    const newCreds = await hashPin("1357");
+    let rotateBeforeFirstTx = true;
+
+    crypto.scrypt = function wrappedScrypt(...args) {
+      if (insideTx) scryptCallsInsideTx += 1;
+      return origScrypt.apply(this, args);
+    };
+    crypto.scryptSync = function wrappedScryptSync(...args) {
+      scryptSyncCalls += 1;
+      return origScryptSync.apply(this, args);
+    };
+    db.runTransaction = async function wrappedRunTransaction(fn) {
+      if (rotateBeforeFirstTx) {
+        rotateBeforeFirstTx = false;
+        db.docs.set(`households/${CODE}/private/parentAuth`, {
+          pinHash: newCreds.hash,
+          pinSalt: newCreds.salt,
+          algo: "scrypt",
+          failedAttempts: 0,
+          lockedUntil: null,
+          updatedAt: Timestamp.fromMillis(BASE_NOW + 500)
+        });
+      }
+      insideTx = true;
+      try {
+        return await origRunTx(fn);
+      } finally {
+        insideTx = false;
+      }
+    };
+
+    try {
+      // Case 1: Caller submits the NEW PIN "1357" while pre-read saw old PIN "2468".
+      // First tx detects rotation, aborts without writing, re-verifies once outside tx, and unlocks.
+      db.stats.reset();
+      const rotatedOk = await dispatchLedgerAction(
+        db,
+        ANON_AUTH,
+        { action: "verifyParentPin", code: CODE, args: { pin: "1357" } },
+        { nowMs: BASE_NOW + 1000 }
+      );
+      assert.equal(rotatedOk.unlocked, true);
+      assert.equal(db.stats.preTxWaves, 1);
+      assert.equal(db.stats.txCount, 2);
+      assert.equal(db.stats.txWaves, 2);
+      assert.equal(db.stats.readPaths.includes(`households/${CODE}`), false);
+      assert.equal(scryptCallsInsideTx, 0, "scrypt must never run inside db.runTransaction");
+      assert.equal(scryptSyncCalls, 0, "scryptSync must never be called");
+
+      // Case 2: Caller submits the OLD PIN "1357" while PIN rotates to "9999" before commit tx.
+      // First tx detects rotation, aborts stale ok=true, re-verifies outside tx, rejects with permission-denied,
+      // and must NOT write parent_sessions/{uid}.
+      const newerCreds = await hashPin("9999");
+      db.docs.delete(`households/${CODE}/parent_sessions/${ANON_AUTH.uid}`);
+      let rotateToNewer = true;
+      db.runTransaction = async function wrappedRunTransaction2(fn) {
+        if (rotateToNewer) {
+          rotateToNewer = false;
+          db.docs.set(`households/${CODE}/private/parentAuth`, {
+            pinHash: newerCreds.hash,
+            pinSalt: newerCreds.salt,
+            algo: "scrypt",
+            failedAttempts: 0,
+            lockedUntil: null,
+            updatedAt: Timestamp.fromMillis(BASE_NOW + 1500)
+          });
+        }
+        insideTx = true;
+        try {
+          return await origRunTx(fn);
+        } finally {
+          insideTx = false;
+        }
+      };
+
+      db.stats.reset();
+      await assert.rejects(
+        dispatchLedgerAction(
+          db,
+          ANON_AUTH,
+          { action: "verifyParentPin", code: CODE, args: { pin: "1357" } },
+          { nowMs: BASE_NOW + 2000 }
+        ),
+        (err) => err.code === "permission-denied" && /Incorrect PIN/.test(err.message)
+      );
+      assert.equal(db.stats.preTxWaves, 1);
+      assert.equal(db.stats.txCount, 2);
+      assert.equal(
+        db.docs.has(`households/${CODE}/parent_sessions/${ANON_AUTH.uid}`),
+        false,
+        "stale match before PIN rotation must not write a parent session"
+      );
+      assert.equal(db.docs.get(`households/${CODE}/private/parentAuth`).failedAttempts, 1);
+      assert.equal(scryptCallsInsideTx, 0, "scrypt must never run inside db.runTransaction");
+      assert.equal(scryptSyncCalls, 0, "scryptSync must never be called");
+    } finally {
+      crypto.scrypt = origScrypt;
+      crypto.scryptSync = origScryptSync;
+      db.runTransaction = origRunTx;
+    }
+  });
+
+  it("keeps stored pinHash/pinSalt format compatible with existing scrypt hashes", async () => {
+    const salt = "0123456789abcdef0123456789abcdef";
+    const expected = crypto.scryptSync("2468", salt, 64).toString("hex");
+    const derived = await hashPin("2468", salt);
+    assert.equal(derived.salt, salt);
+    assert.equal(derived.hash, expected);
+    assert.equal(await verifyPinHash("2468", expected, salt), true);
+    assert.equal(await verifyPinHash("0000", expected, salt), false);
+  });
+
+  it("keeps event-loop timer lag low during concurrent setParentPin and verifyParentPin calls", async () => {
+    const db = createInstrumentedMockDb();
+    await seedHousehold(db);
+
+    async function measureMaxTimerLagMs(work) {
+      let maxLagMs = 0;
+      let active = true;
+      const intervalMs = 5;
+      let expected = performance.now() + intervalMs;
+      const ticker = new Promise((resolve) => {
+        function tick() {
+          const now = performance.now();
+          const lag = Math.max(0, now - expected);
+          if (lag > maxLagMs) maxLagMs = lag;
+          if (active) {
+            expected = now + intervalMs;
+            setTimeout(tick, intervalMs);
+          } else {
+            resolve();
+          }
+        }
+        setTimeout(tick, intervalMs);
+      });
+      await work();
+      active = false;
+      await ticker;
+      return maxLagMs;
+    }
+
+    const setLagMs = await measureMaxTimerLagMs(async () => {
+      await Promise.all(
+        [0, 1, 2, 3].map((i) =>
+          dispatchLedgerAction(
+            db,
+            PARENT_AUTH,
+            { action: "setParentPin", code: CODE, args: { newPin: "2468" } },
+            { nowMs: BASE_NOW + i * 10 }
+          )
+        )
+      );
+    });
+    assert.ok(
+      setLagMs < 35,
+      `expected async setParentPin event-loop lag < 35ms (sync blocking is >150ms), got ${setLagMs.toFixed(2)}ms`
+    );
+
+    const verifyLagMs = await measureMaxTimerLagMs(async () => {
+      await Promise.all(
+        [0, 1, 2, 3].map((i) =>
+          dispatchLedgerAction(
+            db,
+            ANON_AUTH,
+            { action: "verifyParentPin", code: CODE, args: { pin: "2468" } },
+            { nowMs: BASE_NOW + 1000 + i * 10 }
+          )
+        )
+      );
+    });
+    assert.ok(
+      verifyLagMs < 35,
+      `expected async verifyParentPin event-loop lag < 35ms (sync blocking is >150ms), got ${verifyLagMs.toFixed(2)}ms`
+    );
   });
 
   it("keeps verifyParentPin unlock committed even when best-effort security_audit write fails", async () => {
