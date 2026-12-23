@@ -53,6 +53,9 @@ export const onSnapshot = (ref, cb) => globalThis.__FS__.listen(ref.path, cb);`,
   'liverex.js': `export const renderRexAvatarSvg = () => '';`,
   'voiceprompts.js': `export const voicePrompts = {};`,
   'entry.js': `
+import { registerCatalog } from '${REPO}/src/state/storeCatalogs.js';
+import * as cloudHydrationMod from '${REPO}/src/state/workflows/cloudHydration.js';
+registerCatalog('cloudHydration', cloudHydrationMod);
 import { store } from '${REPO}/src/state/store.js';
 import { firestoreSync } from '${REPO}/src/services/firestoreSyncService.js';
 import { renderParentPortalView, setActiveAdminTab } from '${REPO}/src/views/ParentPortalView.js';
