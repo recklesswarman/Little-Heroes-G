@@ -7,7 +7,13 @@
 //
 // The browser only ever talks to this server; the token never reaches it. When the Pi
 // is off or slow, every route answers so the client falls back to Web Speech.
-import { STORY_AUDIO_ID_RE, STORY_AUDIO_MAX_CHARS } from './storyAudioService.js';
+import {
+  STORY_AUDIO_BATCH_MAX_ITEM_CHARS,
+  STORY_AUDIO_BATCH_MAX_ITEMS,
+  STORY_AUDIO_ID_RE,
+  STORY_AUDIO_MAX_CHARS,
+  STORY_AUDIO_VOICE_RE
+} from './storyAudioService.js';
 import { tracedFetch } from './tracedFetch.js';
 import { logger as defaultLogger } from './logger.js';
 
@@ -251,6 +257,83 @@ export function createPiRelayHandlers({ env = process.env, fetchImpl = globalThi
     }
   }
 
+  async function handleStoryAudioBatch(req, res) {
+    res.setHeader('Cache-Control', 'no-store');
+    const c = cfg();
+    if (!c) return res.json({ status: 'off', items: [] });
+    const texts = req.body?.texts;
+    if (!Array.isArray(texts) || texts.length === 0) {
+      return res.status(400).json({ status: 'bad', error: 'texts array is required' });
+    }
+    if (texts.length > STORY_AUDIO_BATCH_MAX_ITEMS) {
+      return res.status(413).json({ status: 'bad', error: `Batch exceeds maximum of ${STORY_AUDIO_BATCH_MAX_ITEMS} items` });
+    }
+    for (const raw of texts) {
+      if (typeof raw !== 'string') {
+        return res.status(400).json({ status: 'bad', error: 'Each text must be a string' });
+      }
+      if (raw.length > STORY_AUDIO_BATCH_MAX_ITEM_CHARS) {
+        return res.status(413).json({ status: 'bad', error: `Each batch item must be ${STORY_AUDIO_BATCH_MAX_ITEM_CHARS} characters or fewer` });
+      }
+      if (!raw.trim()) {
+        return res.status(400).json({ status: 'bad', error: 'Each text must be non-empty' });
+      }
+    }
+    const rawVoice = req.body?.voice;
+    if (rawVoice !== undefined && rawVoice !== '' && (typeof rawVoice !== 'string' || !STORY_AUDIO_VOICE_RE.test(rawVoice))) {
+      return res.status(400).json({ status: 'bad', error: 'Invalid voice' });
+    }
+    const voice = typeof rawVoice === 'string' && rawVoice ? rawVoice : undefined;
+    const householdCode = typeof req.householdAuth?.householdCode === 'string' ? req.householdAuth.householdCode : '';
+    if (!takeSlot('/story-audio/batch', householdCode)) {
+      return res.status(429).json({ status: 'off', error: 'Busy', fallback: 'web-speech' });
+    }
+    try {
+      const { res: up, data } = await relayFetch(c, '/story-audio/batch', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(voice ? { texts, voice } : { texts })
+      }, STATUS_TIMEOUT_MS * 3, (r) => r.json().catch(() => null), fetchImpl, fetchOpts);
+      // A Pi that predates /batch answers the unknown POST with its app page (200, not JSON).
+      if (up.status === 404 || (up.ok && data === null)) {
+        return res.status(404).json({ status: 'off', error: 'Batch endpoint unavailable' });
+      }
+      if (!up.ok && up.status !== 202) {
+        logWarn('Pi relay story audio batch upstream returned non-OK status', {
+          event: 'pi_relay_story_audio_batch_error',
+          status: up.status,
+          reason: 'upstream_status'
+        });
+        return res.json({ status: 'off', items: [] });
+      }
+      const out = data && typeof data === 'object' ? data : {};
+      const status = ['ready', 'rendering', 'failed', 'off'].includes(out.status) ? out.status : 'off';
+      const rawItems = Array.isArray(out.items) ? out.items.slice(0, STORY_AUDIO_BATCH_MAX_ITEMS) : [];
+      const items = rawItems.map((entry) => {
+        const item = entry && typeof entry === 'object' ? entry : {};
+        const itemStatus = ['ready', 'rendering', 'failed', 'off', 'bad'].includes(item.status) ? item.status : 'off';
+        const id = typeof item.id === 'string' && STORY_AUDIO_ID_RE.test(item.id) ? item.id : undefined;
+        return {
+          text: typeof item.text === 'string' ? item.text : undefined,
+          status: itemStatus,
+          id,
+          words: Array.isArray(item.words) ? item.words : undefined,
+          duration: Number(item.duration) || undefined
+        };
+      });
+      return res.status(status === 'rendering' ? 202 : 200).json({ status, items });
+    } catch (err) {
+      logWarn('Pi relay story audio batch upstream request failed', {
+        event: 'pi_relay_story_audio_batch_error',
+        reason: 'request_error',
+        errorMessage: String(err?.message || err).slice(0, 300)
+      });
+      return res.json({ status: 'off', items: [] });
+    } finally {
+      releaseSlot();
+    }
+  }
+
   async function handleStoryAudioFile(req, res) {
     const c = cfg();
     const id = String(req.params?.id || '');
@@ -310,5 +393,5 @@ export function createPiRelayHandlers({ env = process.env, fetchImpl = globalThi
     return res.json({ ok: true, text: out.text });
   }
 
-  return { handleLocalStatus, handleLocalTts, handleLocalStt, handleLocalSttFast, handleStoryAudio, handleStoryAudioFile, handleVoiceStatus, handleVoiceTts, handleVoiceStt };
+  return { handleLocalStatus, handleLocalTts, handleLocalStt, handleLocalSttFast, handleStoryAudio, handleStoryAudioBatch, handleStoryAudioFile, handleVoiceStatus, handleVoiceTts, handleVoiceStt };
 }

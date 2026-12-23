@@ -22,11 +22,18 @@ import './setup_mock_env.js';
 import assert from 'node:assert/strict';
 import express from 'express';
 import { rateLimit } from 'express-rate-limit';
+import fs from 'node:fs';
 import http from 'node:http';
+import {
+  adminReaderEnabled,
+  getTelemetryAdminDb,
+  telemetryAdminEnabled
+} from '../server/adminFirestore.js';
 import {
   createStreamTelemetryService,
   ALLOWED_TELEMETRY_STREAMS,
   MAX_SINGLE_QUOTA_DELTA,
+  SUMMARY_DOC_ID,
   TELEMETRY_COLLECTION
 } from '../server/streamTelemetryService.js';
 import { createApiCors } from '../server/corsPolicy.js';
@@ -67,8 +74,24 @@ function createFakeFirestore() {
     arrayUnion: (...items) => ({ __op: 'arrayUnion', items })
   };
 
+  function isTimestampLike(v) {
+    return v instanceof Date || (v && typeof v === 'object' && typeof v.toMillis === 'function');
+  }
+
+  function cloneValue(val) {
+    if (val === null || val === undefined || typeof val !== 'object') return val;
+    if (val instanceof Date) return new Date(val.getTime());
+    if (typeof val.toMillis === 'function') return val;
+    if (Array.isArray(val)) return val.map(cloneValue);
+    const out = {};
+    for (const [k, v] of Object.entries(val)) {
+      out[k] = cloneValue(v);
+    }
+    return out;
+  }
+
   function applyMerge(target, patch) {
-    const out = target && typeof target === 'object' ? structuredClone(target) : {};
+    const out = target && typeof target === 'object' ? cloneValue(target) : {};
     for (const [k, v] of Object.entries(patch || {})) {
       if (v && typeof v === 'object' && v.__op === 'increment') {
         out[k] = Number(out[k] || 0) + Number(v.value || 0);
@@ -77,14 +100,16 @@ function createFakeFirestore() {
         for (const item of v.items) {
           const serialized = JSON.stringify(item);
           if (!existing.some((e) => JSON.stringify(e) === serialized)) {
-            existing.push(structuredClone(item));
+            existing.push(cloneValue(item));
           }
         }
         out[k] = existing;
+      } else if (isTimestampLike(v)) {
+        out[k] = cloneValue(v);
       } else if (v && typeof v === 'object' && !Array.isArray(v)) {
         out[k] = applyMerge(out[k], v);
       } else {
-        out[k] = structuredClone(v);
+        out[k] = cloneValue(v);
       }
     }
     return out;
@@ -105,14 +130,14 @@ function createFakeFirestore() {
         const val = store.get(key);
         return {
           exists: val !== undefined,
-          data: () => (val !== undefined ? structuredClone(val) : undefined)
+          data: () => (val !== undefined ? cloneValue(val) : undefined)
         };
       },
       async set(data, opts = {}) {
         if (opts.merge) {
           store.set(key, applyMerge(store.get(key), data));
         } else {
-          store.set(key, structuredClone(data));
+          store.set(key, cloneValue(data));
         }
       }
     };
@@ -890,7 +915,284 @@ await test('client streamLifecycleMonitor skips flushing without a joined househ
 });
 
 // -----------------------------------------------------------------------------
-// 10. Multi-day retention: transactional flush prunes windowBuckets & caps recentAnomalies
+// 10. App Hosting telemetry Admin SDK gate (NETGUARD_ADMIN_AUTH=1) & apphosting.yaml secret
+// -----------------------------------------------------------------------------
+await test('NETGUARD_ADMIN_AUTH=1 enables telemetryAdminEnabled while keeping adminReaderEnabled false, and apphosting.yaml documents the optional TELEMETRY_HEALTH_TOKEN binding', async () => {
+  const appHostingEnv = { NETGUARD_ADMIN_AUTH: '1', TELEMETRY_HEALTH_TOKEN: 'op-runtime-secret' };
+  assert.equal(adminReaderEnabled(appHostingEnv), false, 'household reads must remain on REST when only NETGUARD_ADMIN_AUTH=1 is set');
+  assert.equal(telemetryAdminEnabled(appHostingEnv), true, 'telemetryAdminEnabled must be true when NETGUARD_ADMIN_AUTH=1');
+  assert.equal(telemetryAdminEnabled({ HOUSEHOLD_READER: 'rest', NETGUARD_ADMIN_AUTH: '1' }), true, 'telemetryAdminEnabled stays true even when HOUSEHOLD_READER=rest');
+  assert.equal(adminReaderEnabled({ HOUSEHOLD_READER: 'rest', NETGUARD_ADMIN_AUTH: '1' }), false);
+  assert.equal(telemetryAdminEnabled({ HOUSEHOLD_READER: 'admin' }), true, 'telemetryAdminEnabled is true when adminReaderEnabled is true');
+  assert.equal(telemetryAdminEnabled({}), false, 'telemetryAdminEnabled is false with no Admin opt-in');
+  assert.equal(await getTelemetryAdminDb({}), null, 'getTelemetryAdminDb returns null when disabled');
+
+  const apphosting = fs.readFileSync('apphosting.yaml', 'utf8');
+  assert.match(
+    apphosting,
+    /#\s+-\s+variable:\s+TELEMETRY_HEALTH_TOKEN\s+#\s+secret:\s+TELEMETRY_HEALTH_TOKEN\s+#\s+availability:\s+#\s+-\s+RUNTIME/,
+    'apphosting.yaml must keep the TELEMETRY_HEALTH_TOKEN binding commented until the secret exists'
+  );
+
+  const { db, FieldValue } = createFakeFirestore();
+  const svc = createStreamTelemetryService({
+    getWsStats: () => ({ available: true, activeConnections: 1 }),
+    getAdminDbImpl: async (e) => (telemetryAdminEnabled(e) ? db : null),
+    fieldValueImpl: FieldValue,
+    env: appHostingEnv,
+    logger: { warn() {} },
+    autoStartFlushTimer: false
+  });
+
+  // Unauthenticated caller still gets minimal response with Cache-Control: no-store
+  const unauthRes = mockRes();
+  await svc.handleHealth({ headers: {} }, unauthRes);
+  assert.equal(unauthRes.statusCode, 200);
+  assert.equal(unauthRes.headers['cache-control'], 'no-store');
+  assert.deepEqual(Object.keys(unauthRes.body).sort(), ['ok', 'status', 'timestamp']);
+
+  // Authenticated operator gets full Firestore-backed snapshot
+  const opRes = mockRes();
+  await svc.handleHealth({ headers: { authorization: 'Bearer op-runtime-secret' } }, opRes);
+  assert.equal(opRes.statusCode, 200);
+  assert.equal(opRes.headers['cache-control'], 'no-store');
+  assert.equal(opRes.body.persistence, 'firestore');
+  assert.ok(opRes.body.anomalies && opRes.body.quota && opRes.body.alerts);
+
+  svc.stop();
+});
+
+// -----------------------------------------------------------------------------
+// 11. Bounded transactional ops_telemetry/stream_summary flush & TTL expireAt
+// -----------------------------------------------------------------------------
+await test('transactional flush caps recentAnomalies at 50, prunes stale windowBuckets, and sets expireAt Timestamp on daily_quota_* and cooldown_* docs', async () => {
+  const { db, FieldValue } = createFakeFirestore();
+  await seedHouseholdMember(db, TEST_HOUSEHOLD, 'u-bound');
+  const healthWindowMs = 5 * 60 * 1000;
+  const alertCooldownMs = 5 * 60 * 1000;
+  const quotaTtlMs = 30 * 24 * 60 * 60 * 1000;
+  let virtualNow = Date.UTC(2026, 11, 15, 10, 0, 0);
+
+  const svc = createStreamTelemetryService({
+    getWsStats: () => ({ available: true, activeConnections: 1, totalConnections: 2 }),
+    sendNtfyImpl: async () => ({ sent: true, status: 200 }),
+    getNtfyConfigImpl: () => ({ enabled: true, url: 'http://127.0.0.1:8090', topic: 'little-heroes', token: '' }),
+    getAdminDbImpl: async () => db,
+    verifyIdTokenImpl: async () => ({ uid: 'u-bound' }),
+    fieldValueImpl: FieldValue,
+    env: { TELEMETRY_HEALTH_TOKEN: 'op-token' },
+    now: () => virtualNow,
+    logger: { warn() {} },
+    healthWindowMs,
+    alertCooldownMs,
+    quotaTtlMs,
+    maxRequestsPerUidPerWindow: 200,
+    maxHighSeverityPerUidPerWindow: 200,
+    autoStartFlushTimer: false
+  });
+
+  // Ingest 65 distinct anomalies across 65 minutes (well past 2 * healthWindowMs = 10 minutes)
+  for (let i = 0; i < 65; i += 1) {
+    virtualNow += 60_000;
+    await svc.ingestEvents([
+      {
+        type: 'sync_churn_detected',
+        severity: 'high',
+        stream: 'household',
+        count: i + 1,
+        windowMs: 10_000
+      }
+    ], { uid: 'u-bound' });
+  }
+
+  // Also ingest a quota delta so daily_quota_* is written
+  await svc.ingestEvents([
+    { type: 'firestore_quota_delta', stream: 'firestore_quota', reads: 120, writes: 40 }
+  ], { uid: 'u-bound' });
+  await svc.flush();
+
+  const summaryDoc = db._dump().get(`${TELEMETRY_COLLECTION}/${SUMMARY_DOC_ID}`);
+  assert.ok(summaryDoc, 'ops_telemetry/stream_summary must exist');
+  assert.equal(summaryDoc.totalEvents, 65, 'totalEvents tracks all 65 events');
+  assert.equal(summaryDoc.recentAnomalies.length, 50, 'recentAnomalies must be capped at maxRecentEvents (50)');
+  assert.equal(summaryDoc.recentAnomalies[0].count, 16, 'oldest retained anomaly must be #16 (newest 50 kept)');
+  assert.equal(summaryDoc.recentAnomalies[49].count, 65, 'newest retained anomaly must be #65');
+
+  const cutoffMin = Math.floor((virtualNow - healthWindowMs * 2) / 60_000);
+  const bucketKeys = Object.keys(summaryDoc.windowBuckets).map(Number);
+  assert.ok(bucketKeys.length > 0 && bucketKeys.length <= 12, `windowBuckets should be pruned to recent minutes (got ${bucketKeys.length})`);
+  for (const minute of bucketKeys) {
+    assert.ok(minute >= cutoffMin, `stale bucket ${minute} < cutoff ${cutoffMin} must be pruned`);
+  }
+
+  // Verify expireAt Firestore Timestamp on daily_quota_* document
+  const dateKey = new Date(virtualNow).toISOString().slice(0, 10);
+  const quotaDoc = db._dump().get(`${TELEMETRY_COLLECTION}/daily_quota_${dateKey}`);
+  assert.ok(quotaDoc, 'daily_quota_* doc must exist');
+  assert.ok(quotaDoc.expireAt && typeof quotaDoc.expireAt.toMillis === 'function', 'daily_quota_* must have an expireAt Firestore Timestamp');
+  assert.equal(quotaDoc.expireAt.toMillis(), virtualNow + quotaTtlMs);
+
+  // Verify expireAt Firestore Timestamp on cooldown_* document
+  const cooldownDoc = db._dump().get(`${TELEMETRY_COLLECTION}/cooldown_sync_churn_detected_household`);
+  assert.ok(cooldownDoc, 'cooldown_* doc must exist');
+  assert.ok(cooldownDoc.expireAt && typeof cooldownDoc.expireAt.toMillis === 'function', 'cooldown_* must have an expireAt Firestore Timestamp');
+  assert.equal(cooldownDoc.expireAt.toMillis(), cooldownDoc.expiresAtMs);
+
+  svc.stop();
+});
+
+// -----------------------------------------------------------------------------
+// 12. Bounded retry buffering in mergePendingBack()
+// -----------------------------------------------------------------------------
+await test('mergePendingBack stops re-queueing after maxConsecutiveFlushFailures and drops immediately on non-retryable payload errors', async () => {
+  let virtualNow = Date.UTC(2026, 11, 16, 12, 0, 0);
+  let txError = new Error('DEADLINE_EXCEEDED: transient outage');
+  let txCalls = 0;
+  const warnings = [];
+
+  const failingDb = {
+    collection() {
+      return {
+        doc() {
+          return {
+            async get() { return { exists: false, data: () => undefined }; },
+            async set() { throw txError; }
+          };
+        }
+      };
+    },
+    async runTransaction() {
+      txCalls += 1;
+      throw txError;
+    }
+  };
+
+  const svc = createStreamTelemetryService({
+    getWsStats: () => ({ available: true }),
+    getNtfyConfigImpl: () => ({ enabled: false }),
+    getAdminDbImpl: async () => failingDb,
+    now: () => virtualNow,
+    logger: { warn: (msg) => warnings.push(JSON.parse(msg)) },
+    maxConsecutiveFlushFailures: 2,
+    autoStartFlushTimer: false
+  });
+
+  await svc.ingestEvents([{ type: 'ws_error', stream: 'gemini_live_ws', errorCode: 'e1' }]);
+
+  // 1st failure: re-queued (consecutiveFailures = 1 < 2)
+  const r1 = await svc.flush();
+  assert.equal(r1.error, true);
+  assert.equal(r1.dropped, false, 'first transient failure should re-queue pending deltas');
+
+  // 2nd consecutive failure: reaches retry cap (2) -> drops deltas and logs structured warning
+  const r2 = await svc.flush();
+  assert.equal(r2.error, true);
+  assert.equal(r2.dropped, true, 'hitting maxConsecutiveFlushFailures must drop pending deltas');
+  assert.ok(
+    warnings.some((w) => w.event === 'telemetry_flush_deltas_dropped' && w.reason === 'retry_cap_exceeded'),
+    'must log structured warning when retry cap drops deltas'
+  );
+
+  // 3rd flush has no pending deltas left, so it does not loop on Firestore
+  const txCallsBefore = txCalls;
+  const r3 = await svc.flush();
+  assert.equal(r3.flushed, false);
+  assert.equal(txCalls, txCallsBefore, 'no further Firestore flush retries after deltas are dropped');
+
+  // Non-retryable payload error drops on the very first failure
+  warnings.length = 0;
+  txError = Object.assign(new Error('Document exceeds the maximum size of 1 MiB'), { code: 3 });
+  await svc.ingestEvents([{ type: 'ws_error', stream: 'gemini_live_ws', errorCode: 'e2' }]);
+  const r4 = await svc.flush();
+  assert.equal(r4.error, true);
+  assert.equal(r4.dropped, true, 'non-retryable payload error must drop deltas immediately');
+  assert.ok(
+    warnings.some((w) => w.event === 'telemetry_flush_deltas_dropped' && w.reason === 'non_retryable_error'),
+    'must log structured warning when non-retryable error drops deltas'
+  );
+
+  svc.stop();
+});
+
+// -----------------------------------------------------------------------------
+// 13. Accurate ntfy alert result accounting (storm alerts & quota warnings)
+// -----------------------------------------------------------------------------
+await test('maybeForwardStormAlert and evaluateQuotaWarnings only increment alerts.sent on { sent: true } and track deduplicated/failed results', async () => {
+  const { db, FieldValue } = createFakeFirestore();
+  let virtualNow = Date.UTC(2026, 11, 17, 9, 0, 0);
+  const warnings = [];
+  let nextNtfyOutcome = async () => ({ sent: false, reason: 'disabled' });
+
+  const svc = createStreamTelemetryService({
+    getWsStats: () => ({ available: true }),
+    sendNtfyImpl: async (kind, data, opts) => nextNtfyOutcome(kind, data, opts),
+    getNtfyConfigImpl: () => ({ enabled: true, url: 'http://127.0.0.1:8090', topic: 'little-heroes', token: '' }),
+    getAdminDbImpl: async () => db,
+    fieldValueImpl: FieldValue,
+    dailyReadLimit: 100,
+    dailyWriteLimit: 100,
+    now: () => virtualNow,
+    logger: { warn: (msg) => warnings.push(JSON.parse(msg)) },
+    alertCooldownMs: 60_000,
+    autoStartFlushTimer: false
+  });
+
+  // 1. Storm alert returns { sent: false, reason: 'disabled' } -> alerts.sent unchanged
+  nextNtfyOutcome = async () => ({ sent: false, reason: 'disabled' });
+  await svc.ingestEvents([{ type: 'sync_churn_detected', severity: 'high', stream: 'wallets', count: 10 }]);
+  let snap = await svc.getHealthSnapshot();
+  assert.equal(snap.alerts.sent, 0, 'disabled ntfy result must not increment alerts.sent');
+  assert.equal(snap.alerts.suppressed, 0);
+
+  // 2. Storm alert returns { sent: false, status: 500 } -> alerts.sent unchanged
+  nextNtfyOutcome = async () => ({ sent: false, status: 500 });
+  await svc.ingestEvents([{ type: 'sync_churn_detected', severity: 'high', stream: 'heroes', count: 10 }]);
+  snap = await svc.getHealthSnapshot();
+  assert.equal(snap.alerts.sent, 0, 'HTTP 500 ntfy result must not increment alerts.sent');
+  assert.equal(snap.alerts.suppressed, 0);
+
+  // 3. Storm alert throws -> alerts.sent unchanged
+  nextNtfyOutcome = async () => { throw new Error('network down'); };
+  await svc.ingestEvents([{ type: 'sync_churn_detected', severity: 'high', stream: 'household', count: 10 }]);
+  snap = await svc.getHealthSnapshot();
+  assert.equal(snap.alerts.sent, 0, 'thrown ntfy error must not increment alerts.sent');
+  assert.equal(snap.alerts.suppressed, 0);
+
+  // 4. Storm alert returns { sent: false, deduplicated: true, reason: 'cooldown' } -> alerts.suppressed increments, alerts.sent unchanged
+  nextNtfyOutcome = async () => ({ sent: false, deduplicated: true, reason: 'cooldown' });
+  await svc.ingestEvents([{ type: 'sync_churn_detected', severity: 'high', stream: 'inventory', count: 10 }]);
+  snap = await svc.getHealthSnapshot();
+  assert.equal(snap.alerts.sent, 0, 'deduplicated ntfy result must not increment alerts.sent');
+  assert.equal(snap.alerts.suppressed, 1, 'deduplicated ntfy result must increment alerts.suppressed');
+
+  // 5. Storm alert returns { sent: true, status: 200 } -> alerts.sent increments
+  nextNtfyOutcome = async () => ({ sent: true, status: 200 });
+  await svc.ingestEvents([{ type: 'sync_churn_detected', severity: 'high', stream: 'tasks', count: 10 }]);
+  snap = await svc.getHealthSnapshot();
+  assert.equal(snap.alerts.sent, 1, 'confirmed ntfy delivery increments alerts.sent');
+  assert.equal(snap.alerts.suppressed, 1);
+
+  // 6. Quota warning returns { sent: false, status: 500 } -> alerts.sent unchanged; { deduplicated: true } -> alerts.suppressed increments
+  nextNtfyOutcome = async () => ({ sent: false, status: 500 });
+  await svc.ingestEvents([{ type: 'firestore_quota_delta', stream: 'firestore_quota', reads: 75, writes: 0 }]);
+  await svc.flush();
+  snap = await svc.getHealthSnapshot();
+  assert.equal(snap.alerts.sent, 1, 'failed quota warning must not increment alerts.sent');
+  assert.ok(warnings.some((w) => w.event === 'ntfy_quota_warning_not_sent'), 'failed quota warning must log a warning');
+
+  nextNtfyOutcome = async () => ({ sent: false, deduplicated: true, reason: 'cooldown' });
+  await svc.ingestEvents([{ type: 'firestore_quota_delta', stream: 'firestore_quota', reads: 0, writes: 75 }]);
+  await svc.flush();
+  snap = await svc.getHealthSnapshot();
+  assert.equal(snap.alerts.sent, 1, 'deduplicated quota warning must not increment alerts.sent');
+  // +1 from existing reads:70 cooldown lease, +1 from writes:70 ntfy { deduplicated: true } result
+  assert.equal(snap.alerts.suppressed, 3, 'deduplicated quota warning must increment alerts.suppressed');
+
+  svc.stop();
+});
+
+// -----------------------------------------------------------------------------
+// Multi-day retention: transactional flush prunes windowBuckets & caps recentAnomalies
 // -----------------------------------------------------------------------------
 await test('30 days of moderate traffic keeps ops_telemetry/stream_summary bounded with no expired windowBuckets and <= maxRecentEvents anomalies', async () => {
   const { db, FieldValue } = createFakeFirestore();
@@ -981,7 +1283,7 @@ await test('30 days of moderate traffic keeps ops_telemetry/stream_summary bound
 });
 
 // -----------------------------------------------------------------------------
-// 11. Fast unauthenticated health probe & transactional flush failure fallback
+// Fast unauthenticated health probe & transactional flush failure fallback
 // -----------------------------------------------------------------------------
 await test('unauthenticated handleHealth performs zero Firestore reads when WS is unavailable, skips full anomaly cloning when healthy, and flush restores pending deltas on tx failure', async () => {
   const { db: baseDb, FieldValue } = createFakeFirestore();
