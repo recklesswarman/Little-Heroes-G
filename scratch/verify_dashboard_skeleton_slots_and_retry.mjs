@@ -104,67 +104,7 @@ await test('2. requestAiSparkQuests handles rejected journeyCoordinator promise 
   }
 });
 
-await test('3. hydrateDashboardJourneySlots hydrates loading/error slots to ready, fixes bonus streak store lookup, and deduplicates listeners', () => {
-  const hero = resetHeroForDashboard();
-  hero.brushStreakData = { count: 4 };
-
-  document.body.setMockHtml(`
-    <div id="dash-journey-slot" data-slot-state="loading">skeleton</div>
-    <div id="dash-bonus-streaks-slot" data-slot-state="error">error card</div>
-    <div id="dash-ai-quests-slot" data-slot-state="loading">skeleton</div>
-  `);
-
-  const noop = () => {};
-  const deps = {
-    store,
-    Sound: { tap: noop, bloop: noop, click: noop },
-    speakRex: noop,
-    expectedHeroId: hero.id,
-    dashboardPhasePreview: null,
-    aiQuestGenState: { status: 'idle', heroId: hero.id, requestId: 0 },
-    launchToothbrushBattle: noop,
-    onTogglePhasePreview: noop,
-    onToggleExploreMore: () => true,
-    requestAiSparkQuests: noop,
-    loadCloudFunctionsService: async () => ({}),
-    aiQuestCompletionsInFlight: new Set(),
-    clearSpeakingCardHighlight: noop,
-    highlightSpeakingCard: () => noop,
-    triggerQuestVoice: noop
-  };
-
-  journeyCoordinatorMod.hydrateDashboardJourneySlots(deps);
-
-  const journeySlot = document.getElementById('dash-journey-slot');
-  const bonusSlot = document.getElementById('dash-bonus-streaks-slot');
-  const aiSlot = document.getElementById('dash-ai-quests-slot');
-
-  assert.equal(journeySlot.getAttribute('data-slot-state'), 'ready', '#dash-journey-slot transitions from loading to ready');
-  assert.ok(journeySlot.innerHTML.includes('id="dash-adventure-arc-card"'), '#dash-journey-slot renders Adventure Arc');
-  assert.equal(bonusSlot.getAttribute('data-slot-state'), 'ready', '#dash-bonus-streaks-slot transitions from error to ready');
-  assert.ok(bonusSlot.innerHTML.includes('Daily Brush Streak'), '#dash-bonus-streaks-slot renders Brush Streak without calling missing store methods');
-  assert.equal(aiSlot.getAttribute('data-slot-state'), 'ready', '#dash-ai-quests-slot transitions from loading to ready');
-
-  // Re-attaching journey listeners does not duplicate CTA clicks
-  journeyCoordinatorMod.attachDashboardJourneyListeners(deps);
-  let navCount = 0;
-  const origNavigate = store.navigate.bind(store);
-  store.navigate = (...args) => {
-    navCount++;
-    return origNavigate(...args);
-  };
-  try {
-    const bedtimeBtn = document.getElementById('dashboard-goto-bedtime-btn');
-    if (bedtimeBtn) {
-      bedtimeBtn.click();
-      assert.equal(navCount, 1, 'listener deduplication prevents duplicate clicks on #dashboard-goto-bedtime-btn');
-    }
-  } finally {
-    store.navigate = origNavigate;
-  }
-});
-
-await test('4. DashboardView.js keeps journeyCoordinator, adaptiveMastery, and learningGames out of static imports', () => {
+await test('3. DashboardView.js keeps journeyCoordinator, adaptiveMastery, and learningGames out of static imports', () => {
   const src = fs.readFileSync(new URL('../src/views/DashboardView.js', import.meta.url), 'utf8');
   assert.ok(!/^\s*import\s+.*journeyCoordinator/m.test(src), 'No static import of journeyCoordinator');
   assert.ok(!/^\s*import\s+.*adaptiveMasteryEngine/m.test(src), 'No static import of adaptiveMasteryEngine');

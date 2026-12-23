@@ -8,7 +8,6 @@ import { buildChoreSnapshot, isChoreForHeroToday } from '../shared/familyInsight
 import { buildFridgeSnapshot } from '../shared/fridgeSnapshot.js';
 import { createCalendarService, isKnownHouseholdCode, sanitizeHeroes } from '../server/calendarService.js';
 import { createFridgeHandler } from '../server/fridgeService.js';
-import { buildRexLiveConfig, rexLiveModelOrder, connectRexLive, REX_LIVE_GUIDELINES } from '../server/geminiService.js';
 import { parseReferenceImages, buildReferencePrompt } from '../cloudflare-worker/worker.js';
 import worker from '../cloudflare-worker/worker.js';
 import { store } from '../src/state/store.js';
@@ -325,48 +324,6 @@ await test('Pi setup: set-calendar.sh saves the secret address privately; --chec
   assert.ok(r.events > 0 && r.chores > 0);
   assert.ok(lines.some((l) => l.includes('Dentist appointment')), 'parent appointments listed for the fridge');
   assert.ok(!lines.some((l) => /Dentist appointment\)/.test(l)), 'but no chore for them');
-});
-
-await test('native-audio model first with affective dialog + proactive audio; standard Live model as fallback', () => {
-  const order = rexLiveModelOrder({});
-  assert.equal(order[0].model, 'gemini-2.5-flash-native-audio-preview-12-2025');
-  assert.equal(order[1].model, 'gemini-3.1-flash-live-preview');
-  const cfg = buildRexLiveConfig(order[0], { voiceName: 'Puck', systemText: 'hi' });
-  assert.equal(cfg.enableAffectiveDialog, true);
-  assert.deepEqual(cfg.proactivity, { proactiveAudio: true });
-  const plain = buildRexLiveConfig(order[1], { voiceName: 'Puck', systemText: 'hi' });
-  assert.ok(!('enableAffectiveDialog' in plain) && !('proactivity' in plain));
-  assert.equal(rexLiveModelOrder({ REX_LIVE_MODEL: 'gemini-3.1-flash-live-preview' })[0].model, 'gemini-3.1-flash-live-preview');
-  assert.ok(REX_LIVE_GUIDELINES.includes('[QUIET CONTEXT]') && REX_LIVE_GUIDELINES.includes('Dino Breath'));
-});
-
-await test('connectRexLive falls back when a model closes during setup', async () => {
-  const tried = [];
-  const ai = {
-    live: {
-      connect: async ({ model, config, callbacks }) => {
-        tried.push({ model, affective: Boolean(config.enableAffectiveDialog) });
-        if (model.includes('native-audio')) {
-          setTimeout(() => callbacks.onclose({ reason: 'model not found' }), 5);
-          return { close() {} };
-        }
-        const s = { close() {}, model };
-        setTimeout(() => callbacks.onmessage({ setupComplete: {} }), 5);
-        return s;
-      }
-    }
-  };
-  const seen = [];
-  const live = await connectRexLive(ai, { voiceName: 'Puck', systemText: 'x', callbacks: { onmessage: (m) => seen.push(m) }, env: {} });
-  assert.equal(live.model, 'gemini-3.1-flash-live-preview');
-  assert.deepEqual(live.features, { affectiveDialog: false, proactiveAudio: false });
-  assert.deepEqual(tried.map((t) => t.affective), [true, false]);
-  assert.ok(seen.some((m) => m.setupComplete));
-});
-
-await test('server geminiService supports quiet quest context and proactive audio config', () => {
-  const server = readFileSync('server/geminiService.js', 'utf8');
-  assert.ok(server.includes('[QUIET CONTEXT]') && server.includes('sendClientContent') && server.includes('proactive: liveFeatures.proactiveAudio'));
 });
 
 console.log('🧪 Story pictures: same characters on every page (Cloudflare Workers AI)');

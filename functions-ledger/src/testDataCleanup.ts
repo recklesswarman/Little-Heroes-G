@@ -9,10 +9,15 @@
 //   - an anonymous account is deleted only when it belongs to no household and has been idle a week.
 // Everything is read before anything is deleted, so a failed read deletes nothing.
 import { getApps, initializeApp } from "firebase-admin/app";
-import { getAuth } from "firebase-admin/auth";
+import { getAuth, type Auth } from "firebase-admin/auth";
 import { FieldPath, type DocumentData, type DocumentReference, type Firestore, type QueryDocumentSnapshot } from "firebase-admin/firestore";
 import { onSchedule } from "firebase-functions/v2/scheduler";
-import { errorSummary, extractRequestId, logLedgerError, logLedgerInfo, logLedgerWarn } from "./logging";
+import {
+  errorSummary,
+  logLedgerError,
+  logLedgerWarn,
+  runLedgerScheduledWithTrace
+} from "./logging";
 
 const HOUR_MS = 60 * 60 * 1000;
 export const TEST_HOUSEHOLD_IDLE_MS = 24 * HOUR_MS;
@@ -285,9 +290,8 @@ export async function runTestDataCleanup(
 }
 
 /** Firebase Auth behind the small interface above. */
-export function createCleanupAuth(): CleanupAuth {
-  const app = getApps().length > 0 ? getApps()[0] : initializeApp();
-  const auth = getAuth(app);
+export function createCleanupAuth(authInstance?: Auth): CleanupAuth {
+  const auth = authInstance ?? getAuth(getApps().length > 0 ? getApps()[0] : initializeApp());
   return {
     async listAccounts() {
       const accounts: CleanupAccount[] = [];
@@ -311,16 +315,34 @@ export function createCleanupAuth(): CleanupAuth {
       let deleted = 0;
       let failed = 0;
       for (let i = 0; i < uids.length; i += 1000) {
-        const result = await auth.deleteUsers(uids.slice(i, i + 1000));
+        const batchUids = uids.slice(i, i + 1000);
+        const result = await auth.deleteUsers(batchUids);
         deleted += result.successCount;
         failed += result.failureCount;
+        for (const entry of result.errors ?? []) {
+          const failedUid = typeof entry.index === "number" ? (batchUids[entry.index] ?? null) : null;
+          logLedgerWarn("test_data_cleanup_auth_delete_error", "Could not delete a test Auth account", {
+            uid: failedUid,
+            errorCode: entry.error?.code ?? "unknown",
+            reason: errorSummary(entry.error)
+          });
+        }
       }
       return { deleted, failed };
     }
   };
 }
 
-export function createTestDataCleanupJob(getDb: () => Firestore) {
+export interface CreateTestDataCleanupJobOptions {
+  authFactory?: () => CleanupAuth;
+  nowMs?: number;
+}
+
+export function createTestDataCleanupJob(
+  getDb: () => Firestore,
+  options: CreateTestDataCleanupJobOptions = {}
+) {
+  const authFactory = options.authFactory ?? (() => createCleanupAuth());
   return onSchedule(
     {
       schedule: "30 4 * * *",
@@ -332,28 +354,37 @@ export function createTestDataCleanupJob(getDb: () => Firestore) {
       timeoutSeconds: 540
     },
     async () => {
-      const requestId = extractRequestId();
-      const startMs = Date.now();
-      const summary = await runTestDataCleanup(getDb(), createCleanupAuth(), {
-        onError: (err) => logLedgerError("test_data_cleanup_error", "Could not delete a test household", {
-          requestId,
-          reason: errorSummary(err)
-        })
-      });
-      const fields = {
-        requestId,
-        status: 200,
-        latencyMs: Date.now() - startMs,
-        householdsChecked: summary.householdsChecked,
-        accountsChecked: summary.accountsChecked,
-        householdsDeleted: summary.householdsDeleted,
-        householdsWithoutEmail: summary.householdsWithoutEmail.length,
-        accountsDeleted: summary.accountsDeleted,
-        errors: summary.errors
-      };
-      const message = `Test data cleanup: deleted ${summary.householdsDeleted} household(s) and ${summary.accountsDeleted} account(s), errors=${summary.errors}`;
-      if (summary.errors > 0) logLedgerWarn("test_data_cleanup_summary", message, fields);
-      else logLedgerInfo("test_data_cleanup_summary", message, fields);
+      await runLedgerScheduledWithTrace(
+        "testDataCleanupNightly",
+        async (ctx) =>
+          runTestDataCleanup(getDb(), authFactory(), {
+            nowMs: options.nowMs,
+            onError: (err) => logLedgerError("test_data_cleanup_error", "Could not delete a test household", {
+              requestId: ctx.requestId,
+              reason: errorSummary(err)
+            })
+          }),
+        {
+          errorEvent: "test_data_cleanup_fatal_error",
+          errorMessage: "Test data cleanup failed with fatal error",
+          summarize: (summary, latencyMs, ctx) => ({
+            level: summary.errors > 0 ? "warn" : "info",
+            event: "test_data_cleanup_summary",
+            message: `Test data cleanup: deleted ${summary.householdsDeleted} household(s) and ${summary.accountsDeleted} account(s), errors=${summary.errors}`,
+            fields: {
+              requestId: ctx.requestId,
+              status: 200,
+              latencyMs,
+              householdsChecked: summary.householdsChecked,
+              accountsChecked: summary.accountsChecked,
+              householdsDeleted: summary.householdsDeleted,
+              householdsWithoutEmail: summary.householdsWithoutEmail.length,
+              accountsDeleted: summary.accountsDeleted,
+              errors: summary.errors
+            }
+          })
+        }
+      );
     }
   );
 }
