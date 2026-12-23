@@ -273,18 +273,18 @@ export function renderMathLabView() {
         </button>`).join('')}
       </div>
       <button type="button" id="math-lab-dash-btn" data-math-lab-dash class="self-start px-4 py-3 rounded-2xl bg-[#34d399] text-slate-950 font-black text-sm min-h-[48px] active:scale-95 cursor-pointer">⚡ Race in Number Dash</button>`}
-      <section data-math-lab-check data-check-sim="${escapeHtml(checkSim.id)}" data-check-standard="${escapeHtml(checkPrompt.standard)}" class="rounded-2xl sm:rounded-3xl bg-[#0f2334] border-2 border-cyan-400/50 p-4 flex flex-col gap-3">
+      <section data-math-lab-check data-check-sim="${escapeHtml(checkSim.id)}" class="rounded-2xl sm:rounded-3xl bg-[#0f2334] border-2 border-cyan-400/50 p-4 flex flex-col gap-3">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <div class="flex flex-wrap items-center gap-2">
             <span class="text-xs font-black uppercase tracking-wider text-cyan-300">Quick Mastery Check</span>
-            <span class="text-[10px] font-black px-2 py-0.5 rounded-full bg-slate-800 text-emerald-300 border border-emerald-500/30">${escapeHtml(checkSim.title)} · ${escapeHtml(checkPrompt.standard)}</span>
+            <span class="text-[10px] font-black px-2 py-0.5 rounded-full bg-slate-800 text-emerald-300 border border-emerald-500/30">${escapeHtml(checkSim.title)}</span>
           </div>
           ${lab.checkStatus === 'correct' ? `<button type="button" data-math-check-next class="min-h-[44px] px-4 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-headline font-black text-xs active:scale-95 cursor-pointer">Next Check →</button>` : ''}
         </div>
         <p class="kid-read text-sm sm:text-base font-extrabold text-white">${escapeHtml(checkPrompt.question)}</p>
         <div class="flex flex-wrap gap-2">
           ${checkPrompt.options.map((opt, idx) => `
-          <button type="button" data-math-check-option="${idx}" data-check-sim="${escapeHtml(checkSim.id)}" data-check-standard="${escapeHtml(checkPrompt.standard)}" class="min-h-[44px] px-4 py-2 rounded-xl border-2 font-headline font-black text-sm active:scale-95 transition-transform cursor-pointer ${lab.checkStatus === 'correct' && idx === checkPrompt.answer ? 'bg-emerald-500 text-slate-950 border-emerald-300' : 'bg-[#162b3f] hover:bg-[#1d3750] text-white border-cyan-400/50'}">${escapeHtml(opt)}</button>`).join('')}
+          <button type="button" data-math-check-option="${idx}" data-check-sim="${escapeHtml(checkSim.id)}" class="min-h-[44px] px-4 py-2 rounded-xl border-2 font-headline font-black text-sm active:scale-95 transition-transform cursor-pointer ${lab.checkStatus === 'correct' && idx === checkPrompt.answer ? 'bg-emerald-500 text-slate-950 border-emerald-300' : 'bg-[#162b3f] hover:bg-[#1d3750] text-white border-cyan-400/50'}">${escapeHtml(opt)}</button>`).join('')}
         </div>
         ${lab.checkFeedback ? `<p data-math-check-feedback role="status" aria-live="polite" class="text-xs font-bold ${lab.checkStatus === 'correct' ? 'text-emerald-300' : 'text-amber-300'}">${escapeHtml(lab.checkFeedback)}</p>` : ''}
       </section>
@@ -347,7 +347,7 @@ export function attachMathLabListeners() {
       });
       lab.checkStatus = 'correct';
       lab.checkFeedback = firstTryCorrect
-        ? `Awesome job! You nailed ${prompt.standard} on the first try!`
+        ? 'Awesome job! You nailed it on the first try!'
         : 'You got it! Great persistence!';
       Sound.coin?.();
     } else {

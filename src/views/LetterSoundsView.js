@@ -143,11 +143,10 @@ export function renderLetterSoundsView() {
           <span>Hear Sound</span>
         </button>
       </div>` : ''}
-      <section data-letter-sound-check data-check-standard="${escapeHtml(soundCheck.standard)}" data-check-target="${soundCheck.target.letter}" class="rounded-2xl sm:rounded-3xl bg-[#0f2334] border-2 border-cyan-400/50 p-4 flex flex-col gap-3">
+      <section data-letter-sound-check data-check-target="${soundCheck.target.letter}" class="rounded-2xl sm:rounded-3xl bg-[#0f2334] border-2 border-cyan-400/50 p-4 flex flex-col gap-3">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <div class="flex flex-wrap items-center gap-2">
             <span class="text-xs font-black uppercase tracking-wider text-cyan-300">Sound-Match Check</span>
-            <span class="text-[10px] font-black px-2 py-0.5 rounded-full bg-slate-800 text-emerald-300 border border-emerald-500/30">${escapeHtml(soundCheck.standard)}</span>
           </div>
           <div class="flex items-center gap-2">
             <button type="button" data-letter-check-hear class="min-h-[44px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-amber-300 border border-amber-400/40 font-headline font-black text-xs active:scale-95 cursor-pointer">
@@ -160,7 +159,7 @@ export function renderLetterSoundsView() {
         <p class="kid-read text-sm sm:text-base font-extrabold text-white">${escapeHtml(soundCheck.question)}</p>
         <div class="flex flex-wrap gap-2.5">
           ${soundCheck.options.map((opt) => `
-          <button type="button" data-letter-check-option="${opt.letter}" data-check-standard="${escapeHtml(soundCheck.standard)}" data-check-target="${soundCheck.target.letter}" class="kid-read min-h-[44px] min-w-[76px] px-4 py-2 rounded-xl border-2 font-headline font-black text-base active:scale-95 transition-transform cursor-pointer ${checkStatus === 'correct' && opt.letter === soundCheck.target.letter ? 'bg-emerald-500 text-slate-950 border-emerald-300' : 'bg-[#162b3f] hover:bg-[#1d3750] text-white border-cyan-400/50'}">${opt.letter} ${opt.letter.toLowerCase()}</button>`).join('')}
+          <button type="button" data-letter-check-option="${opt.letter}" data-check-target="${soundCheck.target.letter}" class="kid-read min-h-[44px] min-w-[76px] px-4 py-2 rounded-xl border-2 font-headline font-black text-base active:scale-95 transition-transform cursor-pointer ${checkStatus === 'correct' && opt.letter === soundCheck.target.letter ? 'bg-emerald-500 text-slate-950 border-emerald-300' : 'bg-[#162b3f] hover:bg-[#1d3750] text-white border-cyan-400/50'}">${opt.letter} ${opt.letter.toLowerCase()}</button>`).join('')}
         </div>
         ${checkFeedback ? `<p data-letter-check-feedback role="status" aria-live="polite" class="text-xs font-bold ${checkStatus === 'correct' ? 'text-emerald-300' : 'text-amber-300'}">${escapeHtml(checkFeedback)}</p>` : ''}
       </section>
