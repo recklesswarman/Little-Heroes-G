@@ -61,7 +61,7 @@ const VIEW_CATALOGS = {
   dance_party: ['petsData', 'movementRoutines', 'adaptiveMastery'],
   profile: ['petsData', 'digitalRewardsCatalog'],
   hero_hq: ['digitalRewardsCatalog', 'petsData', 'heroHQ', 'petGearStudio', 'hygieneBosses'],
-  parent_portal: ['petsData', 'digitalRewardsCatalog', 'petGearStudio', 'threeDAssets', 'worldMap', 'dynamicWaypoints', 'heroHQ', 'hygieneBosses', 'storyMemory', 'storyControls', 'mealPlan', 'adaptiveMastery'],
+  parent_portal: ['petsData', 'digitalRewardsCatalog', 'petGearStudio', 'threeDAssets', 'worldMap', 'dynamicWaypoints', 'heroHQ', 'hygieneBosses'],
   parent_studio: ['petsData', 'digitalRewardsCatalog', 'petGearStudio', 'threeDAssets', 'worldMap', 'dynamicWaypoints', 'heroHQ', 'hygieneBosses'],
   bedtime_story: ['petsData', 'bedtimeStory', 'storyMemory', 'storyControls'],
   letter_sounds: ['adaptiveMastery'],
