@@ -1284,6 +1284,7 @@ class Store {
     this._subscriberSlices = new Map();
     this.heroSwitchListeners = new Set();
     this.isParentSessionUnlocked = false;
+    this.pendingParentIntent = null;
     this._isPreviewMode = false;
     this._previewSignUpPrompt = null;
     this.syncService = null;
@@ -10400,6 +10401,7 @@ class Store {
   }
 
   switchHero(heroId) {
+    this.clearPendingParentIntent();
     const previousHeroId = this.state.selectedHero?.id || this.state.selectedKidId || null;
     if (previousHeroId && this.state.bedtimeSanctuaryState && typeof this.state.bedtimeSanctuaryState === 'object') {
       if (!this._bedtimeSanctuaryByHero || typeof this._bedtimeSanctuaryByHero !== 'object') {
@@ -11231,6 +11233,33 @@ class Store {
     return this.isParentSessionUnlocked === true;
   }
 
+  setPendingParentIntent(intent = null) {
+    if (!intent || typeof intent !== 'object' || typeof intent.targetAction !== 'string' || !intent.targetAction.trim()) {
+      this.pendingParentIntent = null;
+      return null;
+    }
+    this.pendingParentIntent = {
+      targetAction: intent.targetAction.trim(),
+      heroId: intent.heroId ? String(intent.heroId) : null,
+      returnView: intent.returnView ? String(intent.returnView) : null
+    };
+    return this.pendingParentIntent;
+  }
+
+  getPendingParentIntent() {
+    return this.pendingParentIntent;
+  }
+
+  consumePendingParentIntent() {
+    const intent = this.pendingParentIntent;
+    this.pendingParentIntent = null;
+    return intent;
+  }
+
+  clearPendingParentIntent() {
+    this.pendingParentIntent = null;
+  }
+
   isEasyMode() {
     const hero = this.state.selectedHero;
     if (!hero) return false;
@@ -11294,6 +11323,7 @@ class Store {
     this.isParentSessionUnlocked = false;
     this.parentSessionExpiresAtMs = null;
     this.parentLockReason = null;
+    this.pendingParentIntent = null;
     this._stopParentSessionWatch();
   }
 
