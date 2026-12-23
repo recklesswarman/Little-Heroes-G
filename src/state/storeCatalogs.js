@@ -30,7 +30,15 @@ const LOADERS = {
   adaptiveMastery: () => import('../services/adaptiveMasteryEngine.js'),
   journeyCoordinator: () => import('../services/journeyCoordinator.js'),
   petsData: () => import('../data/petsData.js'),
-  digitalRewardsCatalog: () => import('../data/digitalRewardsCatalog.js')
+  digitalRewardsCatalog: () => import('../data/digitalRewardsCatalog.js'),
+  cloudHydration: () => import('./workflows/cloudHydration.js'),
+  battleWorkflow: () => import('./workflows/battleWorkflow.js'),
+  shopWorkflow: () => import('./workflows/shopWorkflow.js'),
+  petSanctuaryWorkflow: () => import('./workflows/petSanctuaryWorkflow.js'),
+  bedtimeStoryWorkflow: () => import('./workflows/bedtimeStoryWorkflow.js'),
+  movementWorkflow: () => import('./workflows/movementWorkflow.js'),
+  adventureGameWorkflow: () => import('./workflows/adventureGameWorkflow.js'),
+  workoutWorkflow: () => import('./workflows/workoutWorkflow.js')
 };
 
 const NODE_PATHS = {
@@ -51,7 +59,15 @@ const NODE_PATHS = {
   adaptiveMastery: '../services/adaptiveMasteryEngine.js',
   journeyCoordinator: '../services/journeyCoordinator.js',
   petsData: '../data/petsData.js',
-  digitalRewardsCatalog: '../data/digitalRewardsCatalog.js'
+  digitalRewardsCatalog: '../data/digitalRewardsCatalog.js',
+  cloudHydration: './workflows/cloudHydration.js',
+  battleWorkflow: './workflows/battleWorkflow.js',
+  shopWorkflow: './workflows/shopWorkflow.js',
+  petSanctuaryWorkflow: './workflows/petSanctuaryWorkflow.js',
+  bedtimeStoryWorkflow: './workflows/bedtimeStoryWorkflow.js',
+  movementWorkflow: './workflows/movementWorkflow.js',
+  adventureGameWorkflow: './workflows/adventureGameWorkflow.js',
+  workoutWorkflow: './workflows/workoutWorkflow.js'
 };
 
 const registry = new Map();
