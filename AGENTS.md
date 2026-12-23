@@ -205,7 +205,7 @@ node scratch/verify_worker_contract.mjs
 node scratch/verify_cloudflare_worker_origin.mjs
 ```
 
-*(Note: Pull requests run the dry-run build and Worker unit checks without secrets; CI validates the `CLOUDFLARE_API_TOKEN` repository secret against the Cloudflare API in the `main`-only `deploy` job before deploying, so that check is CI-only and does not need to be run locally.)*
+*(Note: Pull requests run the dry-run build and Worker unit checks without secrets; CI validates the `CLOUDFLARE_API_TOKEN` secret in the `cloudflare-production` environment against the Cloudflare API in the `main`-only `deploy` job before deploying, so that check is CI-only and does not need to be run locally.)*
 
 ## Pull Request Previews (opt-in)
 
