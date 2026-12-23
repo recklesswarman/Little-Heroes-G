@@ -51,6 +51,7 @@ check('BottomNav reserves Sanctuary label for pet_sanctuary tab', () => {
 
 // 3. TopHeader tooltip and aria-label say Bedtime Stories (no Sanctuary or AI Storybook)
 check('TopHeader bedtime shortcut uses Bedtime Stories without Sanctuary or AI Storybook', () => {
+  store.completeOnboarding?.({ save: false });
   store.state.activeView = 'dashboard';
   const headerHtml = renderTopHeader();
   const btnMatch = headerHtml.match(/<button[^>]*id="header-bedtime-btn"[^>]*>[\s\S]*?<\/button>/);
