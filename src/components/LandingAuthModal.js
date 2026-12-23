@@ -786,7 +786,7 @@ function renderCreateHouseholdScreen(parentDisplayName) {
   return `
     <!-- Top Bar -->
     <header class="flex items-center justify-between px-5 sm:px-8 py-3.5 bg-surface-container-low/80 border-b border-outline-variant/60">
-      <button type="button" id="${topBackId}" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors text-xs sm:text-sm font-bold min-h-[40px] active:scale-95 cursor-pointer">
+      <button type="button" id="${topBackId}" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors text-xs sm:text-sm font-bold min-h-[44px] min-w-[44px] active:scale-95 cursor-pointer">
         ${renderIcon('arrow_back', { className: 'text-[18px]' })}
         <span>Back</span>
       </button>
@@ -837,7 +837,7 @@ function renderCreateHouseholdScreen(parentDisplayName) {
                 <button
                   type="button"
                   id="btn-add-setup-child"
-                  class="text-xs font-headline font-black text-primary hover:text-primary/80 bg-primary-container/15 hover:bg-primary-container/25 border border-primary/40 rounded-full px-3 py-1 transition-all cursor-pointer active:scale-95"
+                  class="inline-flex items-center justify-center min-h-[44px] min-w-[44px] text-xs font-headline font-black text-primary hover:text-primary/80 bg-primary-container/15 hover:bg-primary-container/25 border border-primary/40 rounded-full px-3 py-1 transition-all cursor-pointer active:scale-95"
                 >
                   + Add Sibling
                 </button>
@@ -881,7 +881,7 @@ function renderCreateHouseholdScreen(parentDisplayName) {
                         type="button"
                         data-remove-child-index="${idx}"
                         aria-label="Remove child ${idx + 1}"
-                        class="landing-remove-child-btn w-9 h-9 rounded-xl bg-surface-container-high hover:bg-amber-500/20 text-on-surface-variant hover:text-amber-300 flex items-center justify-center shrink-0 transition-colors cursor-pointer"
+                        class="landing-remove-child-btn w-11 h-11 min-w-[44px] min-h-[44px] rounded-xl bg-surface-container-high hover:bg-amber-500/20 text-on-surface-variant hover:text-amber-300 flex items-center justify-center shrink-0 transition-colors cursor-pointer"
                       >
                         ${renderIcon('close', { className: 'text-base' })}
                       </button>
@@ -1195,7 +1195,7 @@ function renderHouseholdHandoffScreen() {
       <button
         id="handoff-skip-btn"
         type="button"
-        class="text-xs font-headline font-bold text-slate-400 hover:text-white px-2.5 py-1 rounded-full hover:bg-slate-800/80 transition-colors cursor-pointer"
+        class="inline-flex items-center justify-center min-h-[44px] min-w-[44px] text-xs font-headline font-bold text-slate-400 hover:text-white px-2.5 py-1 rounded-full hover:bg-slate-800/80 transition-colors cursor-pointer"
       >
         Skip →
       </button>
@@ -1231,7 +1231,7 @@ function renderHouseholdHandoffScreen() {
         <button
           id="handoff-add-child-chip-btn"
           type="button"
-          class="flex items-center gap-1 bg-[#131d2e]/60 hover:bg-[#1b283e] border border-dashed border-slate-600 rounded-full py-1.5 px-3 text-xs font-headline font-semibold text-slate-300 transition-colors cursor-pointer"
+          class="flex items-center justify-center gap-1 min-h-[44px] min-w-[44px] bg-[#131d2e]/60 hover:bg-[#1b283e] border border-dashed border-slate-600 rounded-full py-1.5 px-3 text-xs font-headline font-semibold text-slate-300 transition-colors cursor-pointer"
         >
           <span>+ Add</span>
         </button>
@@ -1250,10 +1250,10 @@ function renderHouseholdHandoffScreen() {
             type="text"
             placeholder="e.g. Maya"
             required
-            class="w-full bg-[#090e17] border border-slate-700 focus:border-emerald-400 rounded-xl px-3 py-2 text-xs font-bold text-white"
+            class="w-full min-h-[44px] bg-[#090e17] border border-slate-700 focus:border-emerald-400 rounded-xl px-3 py-2 text-xs font-bold text-white"
           />`
         })}
-        <button type="submit" class="bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-headline text-xs font-black px-3.5 py-2 rounded-xl cursor-pointer shrink-0">
+        <button type="submit" class="inline-flex items-center justify-center min-h-[44px] min-w-[44px] bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-headline text-xs font-black px-3.5 py-2 rounded-xl cursor-pointer shrink-0">
           Add Hero
         </button>
       </form>
@@ -1279,7 +1279,7 @@ function renderHouseholdHandoffScreen() {
         <button
           id="handoff-copy-code-btn"
           type="button"
-          class="flex items-center justify-center gap-2 bg-[#1b283e] hover:bg-slate-700 active:scale-[0.98] text-white text-xs font-headline font-bold py-2.5 px-4 rounded-full border border-slate-600/80 transition-all cursor-pointer"
+          class="flex items-center justify-center gap-2 min-h-[44px] min-w-[44px] bg-[#1b283e] hover:bg-slate-700 active:scale-[0.98] text-white text-xs font-headline font-bold py-2.5 px-4 rounded-full border border-slate-600/80 transition-all cursor-pointer"
         >
           ${handoffCopiedFeedback
             ? renderIcon('check', { className: 'text-base text-emerald-400' })
@@ -1291,7 +1291,7 @@ function renderHouseholdHandoffScreen() {
         <button
           id="handoff-share-code-btn"
           type="button"
-          class="flex items-center justify-center gap-2 bg-[#1b283e] hover:bg-slate-700 active:scale-[0.98] text-white text-xs font-headline font-bold py-2.5 px-4 rounded-full border border-slate-600/80 transition-all cursor-pointer"
+          class="flex items-center justify-center gap-2 min-h-[44px] min-w-[44px] bg-[#1b283e] hover:bg-slate-700 active:scale-[0.98] text-white text-xs font-headline font-bold py-2.5 px-4 rounded-full border border-slate-600/80 transition-all cursor-pointer"
         >
           ${renderIcon('share', { className: 'text-base text-emerald-400' })}
           <span id="handoff-share-label">${escapeHtml(handoffShareFeedback || 'Share')}</span>
@@ -1320,7 +1320,7 @@ function renderHouseholdHandoffScreen() {
           <button
             id="handoff-install-app-btn"
             type="button"
-            class="shrink-0 bg-amber-400 hover:bg-amber-300 active:scale-[0.97] text-slate-950 font-headline text-xs font-black py-2 px-3.5 rounded-xl transition-all cursor-pointer"
+            class="inline-flex items-center justify-center min-h-[44px] min-w-[44px] shrink-0 bg-amber-400 hover:bg-amber-300 active:scale-[0.97] text-slate-950 font-headline text-xs font-black py-2 px-3.5 rounded-xl transition-all cursor-pointer"
           >
             Install App
           </button>

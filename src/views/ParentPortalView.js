@@ -1000,7 +1000,7 @@ export function renderParentPortalView() {
                       <p class="font-headline text-xs font-black text-inverse-surface truncate">Set Parent PIN</p>
                       <p class="text-[11px] text-on-surface-variant font-medium truncate">Currently using default 1234</p>
                     </div>
-                    <button id="quick-setup-pin-btn" type="button" class="shrink-0 min-h-[36px] bg-secondary hover:brightness-110 text-on-secondary font-headline text-xs font-black px-3 py-1.5 rounded-lg active:scale-95 transition-all">
+                    <button id="quick-setup-pin-btn" type="button" class="shrink-0 inline-flex items-center justify-center min-h-[44px] min-w-[44px] bg-secondary hover:brightness-110 text-on-secondary font-headline text-xs font-black px-3 py-1.5 rounded-lg active:scale-95 transition-all">
                       Set Parent PIN
                     </button>
                   </div>
@@ -1012,7 +1012,7 @@ export function renderParentPortalView() {
                     <p class="font-headline text-xs font-black text-inverse-surface truncate">Add New Kid</p>
                     <p class="text-[11px] text-on-surface-variant font-medium truncate">${heroes.length} ${heroes.length === 1 ? 'starter profile active' : 'child profiles active'}</p>
                   </div>
-                  <button id="quick-setup-add-kid-btn" type="button" class="shrink-0 min-h-[36px] bg-primary hover:brightness-110 text-on-primary font-headline text-xs font-black px-3 py-1.5 rounded-lg active:scale-95 transition-all">
+                  <button id="quick-setup-add-kid-btn" type="button" class="shrink-0 inline-flex items-center justify-center min-h-[44px] min-w-[44px] bg-primary hover:brightness-110 text-on-primary font-headline text-xs font-black px-3 py-1.5 rounded-lg active:scale-95 transition-all">
                     + Add New Kid
                   </button>
                 </div>
@@ -1021,7 +1021,7 @@ export function renderParentPortalView() {
                     <p class="font-headline text-xs font-black text-inverse-surface truncate">Review Routines</p>
                     <p class="text-[11px] text-on-surface-variant font-medium truncate">Customize daily chores &amp; reward points</p>
                   </div>
-                  <button id="quick-setup-routines-btn" type="button" class="shrink-0 min-h-[36px] bg-surface-container-highest hover:bg-surface-bright text-inverse-surface font-headline text-xs font-black px-3 py-1.5 rounded-lg border border-surface-container-highest active:scale-95 transition-all">
+                  <button id="quick-setup-routines-btn" type="button" class="shrink-0 inline-flex items-center justify-center min-h-[44px] min-w-[44px] bg-surface-container-highest hover:bg-surface-bright text-inverse-surface font-headline text-xs font-black px-3 py-1.5 rounded-lg border border-surface-container-highest active:scale-95 transition-all">
                     Review Routines
                   </button>
                 </div>
