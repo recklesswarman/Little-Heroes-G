@@ -60,12 +60,12 @@ check('nightly-security-fix.yml: remediate mints a SHA-pinned GitHub App token s
 });
 
 check('nightly-security-fix.yml: remediate falls back safely to github.token with warning when secrets are unset or rotated', () => {
-  assert.match(remediate, /id:\s*app-auth/);
-  assert.match(remediate, /APP_CLIENT_ID:\s*\$\{\{\s*secrets\.BOT_APP_CLIENT_ID\s*\}\}/);
-  assert.match(remediate, /APP_PRIVATE_KEY:\s*\$\{\{\s*secrets\.BOT_APP_PRIVATE_KEY\s*\}\}/);
+  assert.match(remediate, /id:\s*app-secrets/);
+  assert.match(remediate, /BOT_APP_CLIENT_ID:\s*\$\{\{\s*secrets\.BOT_APP_CLIENT_ID\s*\}\}/);
+  assert.match(remediate, /BOT_APP_PRIVATE_KEY:\s*\$\{\{\s*secrets\.BOT_APP_PRIVATE_KEY\s*\}\}/);
   assert.match(remediate, /::warning::.*BOT_APP_CLIENT_ID/);
   assert.match(remediate, /continue-on-error:\s*true/);
-  assert.doesNotMatch(remediate, /\bif:[^\n]*\bsecrets\./, 'if: must never reference secrets context directly');
+  assert.doesNotMatch(remediate, /\bif:[^\n]*(?<![\w-])secrets\./, 'if: must never reference secrets context directly');
   assert.match(
     remediate,
     /actions\/checkout@[0-9a-f]{40}[\s\S]*?token:\s*\$\{\{\s*steps\.app-token\.outputs\.token \|\| github\.token\s*\}\}/,
@@ -76,7 +76,7 @@ check('nightly-security-fix.yml: remediate falls back safely to github.token wit
     /id:\s*commit[\s\S]*?GH_TOKEN:\s*\$\{\{\s*steps\.app-token\.outputs\.token \|\| github\.token\s*\}\}/,
     'commit/PR step must pass minted App token with github.token fallback via GH_TOKEN'
   );
-  assert.match(remediate, /used_app_token:\s*\$\{\{\s*steps\.commit\.outputs\.used_app_token\s*\}\}/);
+  assert.match(remediate, /used_app_token:\s*\$\{\{\s*steps\.app-token\.outputs\.token != ''\s*\}\}/);
 });
 
 check('nightly-security-fix.yml: merge broadens pre-merge cancel filter to status != completed and uses force-cancel on fallback', () => {

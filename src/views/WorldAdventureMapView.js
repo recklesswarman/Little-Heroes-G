@@ -1554,3 +1554,25 @@ export function attachWorldAdventureMapListeners() {
     });
   });
 }
+
+export const subscribedSlices = Object.freeze(['world_map']);
+
+export function mount(root, { setMainContent } = {}) {
+  if (typeof setMainContent === 'function') {
+    setMainContent(renderWorldAdventureMapView());
+  } else if (root) {
+    root.innerHTML = renderWorldAdventureMapView();
+  }
+  attachWorldAdventureMapListeners();
+}
+
+export function update(_state, changedSlices, root, ctx) {
+  if (changedSlices && !subscribedSlices.some((s) => changedSlices.has(s))) {
+    return;
+  }
+  mount(root, ctx);
+}
+
+export function unmount() {
+  abandonSession();
+}

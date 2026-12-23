@@ -5,8 +5,13 @@
 // to the browser voice plus PiP-song ducking when BattleView wires it in.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import express from 'express';
 import { rateLimit } from 'express-rate-limit';
+import { createStoryAudioService } from '../server/storyAudioService.js';
+import { createPiRelayHandlers } from '../server/piRelayService.js';
+import { createKokoroAudioClient } from '../src/services/kokoroAudioClient.js';
 
 console.log('🧪 Running Battle Hype Voice checks...\n');
 let failures = 0;
@@ -182,20 +187,33 @@ await test('battle voice is pre-warmed and ducks the PiP song in battleMediaCont
   assert.ok(mediaSrc.includes('setVolume?.(BATTLE_VIDEO_DUCK_VOLUME)') && mediaSrc.includes('setVolume?.(BATTLE_VIDEO_NORMAL_VOLUME)'));
 });
 
-await test('resetAnnouncerHitCounter sends up to 40 sequential prewarm requests from the whole pool', async () => {
+await test('resetAnnouncerHitCounter sends up to 40 balanced prewarm lines in 1 batch request with maxInFlight === 1', async () => {
   announcer._resetAnnouncerStateForTest();
   hypeAudio._resetHypeAudio();
   const origFetch = globalThis.fetch;
   let inFlight = 0;
   let maxInFlight = 0;
+  let postCount = 0;
   const requested = [];
-  globalThis.fetch = async (_url, init) => {
+  globalThis.fetch = async (url, init) => {
     inFlight += 1;
     maxInFlight = Math.max(maxInFlight, inFlight);
+    postCount += 1;
     const body = JSON.parse(init.body);
-    requested.push(body.text);
+    const texts = Array.isArray(body.texts) ? body.texts : [body.text];
+    requested.push(...texts);
     await new Promise((r) => setTimeout(r, 2));
     inFlight -= 1;
+    if (String(url).includes('/batch')) {
+      return {
+        status: 200,
+        headers: { get: () => 'application/json' },
+        json: async () => ({
+          status: 'ready',
+          items: texts.map((text, idx) => ({ text, status: 'ready', id: String(idx).padStart(24, 'e') }))
+        })
+      };
+    }
     return {
       status: 200,
       headers: { get: () => 'application/json' },
@@ -206,14 +224,45 @@ await test('resetAnnouncerHitCounter sends up to 40 sequential prewarm requests 
     const uniqueLines = [...new Set(announcer.getAllHypeLines())];
     announcer.resetAnnouncerHitCounter(1000);
     await hypeAudio._waitForPrewarmForTest();
-    // Every line is cached server-side by text+voice once rendered, so this
-    // 40-line cap is well under Kokoro's ~60 req/min limit even on a cold
-    // deploy; the remaining lines get warmed by later battles (already-ready
-    // lines are skipped for free and don't count against the cap).
-    assert.equal(requested.length, 40, `expected 40 unique requests, got ${requested.length}`);
-    assert.equal(maxInFlight, 1, 'prewarming must run sequentially (single worker), never bursting the Pi');
+    assert.equal(requested.length, 40, `expected 40 unique lines, got ${requested.length}`);
+    assert.equal(postCount, 1, `expected 1 batch POST request, got ${postCount}`);
+    assert.equal(maxInFlight, 1, 'prewarming must keep maxInFlight === 1, never bursting the Pi');
     assert.ok(requested.every((line) => uniqueLines.includes(line)), 'only prewarms real hype lines');
-    assert.equal(new Set(requested).size, requested.length, 'no duplicate requests in one battle-start prewarm');
+    assert.equal(new Set(requested).size, requested.length, 'no duplicate lines in one battle-start prewarm');
+  } finally {
+    globalThis.fetch = origFetch;
+    hypeAudio._resetHypeAudio();
+  }
+});
+
+await test('trigger fairness regression: resetAnnouncerHitCounter queues lines from all 6 HYPE_LINES triggers on a fresh session', async () => {
+  announcer._resetAnnouncerStateForTest();
+  hypeAudio._resetHypeAudio();
+  const origFetch = globalThis.fetch;
+  const requested = [];
+  globalThis.fetch = async (_url, init) => {
+    const body = JSON.parse(init.body);
+    const texts = Array.isArray(body.texts) ? body.texts : [body.text];
+    requested.push(...texts);
+    return {
+      status: 200,
+      headers: { get: () => 'application/json' },
+      json: async () => ({
+        status: 'ready',
+        items: texts.map((text, idx) => ({ text, status: 'ready', id: String(idx).padStart(24, 'a') }))
+      })
+    };
+  };
+  try {
+    announcer.resetAnnouncerHitCounter(1500);
+    await hypeAudio._waitForPrewarmForTest();
+    const expectedTriggers = ['hit', 'streak', 'miniChallengeStart', 'miniChallengeWin', 'zoneSwitch', 'idle'];
+    assert.deepEqual(Object.keys(announcer.HYPE_LINES), expectedTriggers);
+    for (const trigger of expectedTriggers) {
+      const pool = announcer.HYPE_LINES[trigger];
+      const count = requested.filter((line) => pool.includes(line)).length;
+      assert.ok(count >= 6, `expected trigger "${trigger}" to receive >= 6 prewarmed lines, got ${count}`);
+    }
   } finally {
     globalThis.fetch = origFetch;
     hypeAudio._resetHypeAudio();
@@ -235,11 +284,16 @@ await test('prewarmHypeLines deduplicates, skips ready clips, caps at 18 per cal
     });
     const seen = [];
     globalThis.fetch = async (_url, init) => {
-      seen.push(JSON.parse(init.body).text);
+      const body = JSON.parse(init.body);
+      const texts = Array.isArray(body.texts) ? body.texts : [body.text];
+      seen.push(...texts);
       return {
         status: 200,
         headers: { get: () => 'application/json' },
-        json: async () => ({ status: 'ready', id: '1'.repeat(24) })
+        json: async () => ({
+          status: 'ready',
+          items: texts.map((text, idx) => ({ text, status: 'ready', id: String(idx).padStart(24, '1') }))
+        })
       };
     };
     const manyLines = [readyLine, 'Dup line', 'Dup line', ...announcer.getAllHypeLines()];
@@ -277,20 +331,26 @@ await test('prewarmHypeLines deduplicates, skips ready clips, caps at 18 per cal
     hypeAudio._resetHypeAudio();
     let releaseFirst;
     let resetCalls = 0;
-    globalThis.fetch = async () => {
+    globalThis.fetch = async (_url, init) => {
       resetCalls += 1;
+      const body = JSON.parse(init.body);
+      const texts = Array.isArray(body.texts) ? body.texts : [body.text];
       await new Promise((r) => { releaseFirst = r; });
       return {
         status: 200,
         headers: { get: () => 'application/json' },
-        json: async () => ({ status: 'ready', id: '6'.repeat(24) })
+        json: async () => ({
+          status: 'ready',
+          items: texts.map((text, idx) => ({ text, status: 'ready', id: String(idx).padStart(24, '6') }))
+        })
       };
     };
-    hypeAudio.prewarmHypeLines(['Line A', 'Line B', 'Line C']);
+    hypeAudio.prewarmHypeLines(['Line A']);
     for (let t = 0; t < 200 && (resetCalls < 1 || typeof releaseFirst !== 'function'); t++) {
       await new Promise((r) => setTimeout(r, 5));
     }
-    assert.equal(resetCalls, 1, 'only first line started before reset');
+    hypeAudio.prewarmHypeLines(['Line B', 'Line C']);
+    assert.equal(resetCalls, 1, 'only first batch started before reset');
     hypeAudio._resetHypeAudio();
     releaseFirst();
     await hypeAudio._waitForPrewarmForTest();
@@ -325,11 +385,16 @@ await test('stale pre-reset prepare() cannot poison post-reset cache or abort su
 
     const requested = [];
     globalThis.fetch = async (_url, init) => {
-      requested.push(JSON.parse(init.body).text);
+      const body = JSON.parse(init.body);
+      const texts = Array.isArray(body.texts) ? body.texts : [body.text];
+      requested.push(...texts);
       return {
         status: 200,
         headers: { get: () => 'application/json' },
-        json: async () => ({ status: 'ready', id: '7'.repeat(24) })
+        json: async () => ({
+          status: 'ready',
+          items: texts.map((text) => ({ text, status: 'ready', id: '7'.repeat(24) }))
+        })
       };
     };
     hypeAudio.prewarmHypeLines(['Nice hit!', 'Boom!']);
@@ -367,18 +432,23 @@ await test('prepare() does not cache HTTP 429 and retries cleanly once rate limi
   assert.equal(hypeAudio.readyHypeAudio('Pow!').id, '2'.repeat(24));
 });
 
-await test('speakHype lazily prewarms the next uncached line from the spoken trigger bag', async () => {
+await test('speakHype lazily prewarms the next uncached line from the spoken trigger bag with priority ahead of background lines', async () => {
   announcer._resetAnnouncerStateForTest();
   hypeAudio._resetHypeAudio();
   spoken.length = 0;
   const origFetch = globalThis.fetch;
   const requested = [];
   globalThis.fetch = async (_url, init) => {
-    requested.push(JSON.parse(init.body).text);
+    const body = JSON.parse(init.body);
+    const texts = Array.isArray(body.texts) ? body.texts : [body.text];
+    requested.push(...texts);
     return {
       status: 200,
       headers: { get: () => 'application/json' },
-      json: async () => ({ status: 'ready', id: '3'.repeat(24) })
+      json: async () => ({
+        status: 'ready',
+        items: texts.map((text, idx) => ({ text, status: 'ready', id: String(idx).padStart(24, '3') }))
+      })
     };
   };
   try {
@@ -397,6 +467,36 @@ await test('speakHype lazily prewarms the next uncached line from the spoken tri
     await hypeAudio._waitForPrewarmForTest();
     assert.deepEqual(requested, [thirdStreakLine], 'speakHype lazily prewarms the next uncached line for that trigger');
     assert.ok(hypeAudio.readyHypeAudio(thirdStreakLine), '3rd streak line is now cached ready');
+
+    // Verify priority: true preempts queued background batches
+    hypeAudio._resetHypeAudio();
+    let releaseBlocker;
+    const batchOrder = [];
+    globalThis.fetch = async (_url, init) => {
+      const body = JSON.parse(init.body);
+      const texts = Array.isArray(body.texts) ? body.texts : [body.text];
+      batchOrder.push(texts);
+      if (batchOrder.length === 1) {
+        await new Promise((r) => { releaseBlocker = r; });
+      }
+      return {
+        status: 200,
+        headers: { get: () => 'application/json' },
+        json: async () => ({
+          status: 'ready',
+          items: texts.map((text, idx) => ({ text, status: 'ready', id: String(idx).padStart(24, '8') }))
+        })
+      };
+    };
+    hypeAudio.prewarmHypeLines(['Blocker line']);
+    for (let t = 0; t < 200 && typeof releaseBlocker !== 'function'; t++) {
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    hypeAudio.prewarmHypeLines(['Background 1', 'Background 2']);
+    hypeAudio.prewarmHypeLines(['Urgent on-demand'], { priority: true });
+    releaseBlocker();
+    await hypeAudio._waitForPrewarmForTest();
+    assert.deepEqual(batchOrder, [['Blocker line'], ['Urgent on-demand'], ['Background 1', 'Background 2']], 'priority lines run ahead of background prewarm entries');
   } finally {
     globalThis.fetch = origFetch;
     hypeAudio._resetHypeAudio();
@@ -415,8 +515,16 @@ await test('benchmark: battle start stays well under 60 req/min express-rate-lim
   app.post('/api/local/story-audio-baseline', makeLimiter(), (_req, res) => {
     res.json({ status: 'ready', id: '4'.repeat(24) });
   });
-  app.post('/api/local/story-audio', makeLimiter(), (_req, res) => {
+  const boundedLimiter = makeLimiter();
+  app.post('/api/local/story-audio', boundedLimiter, (_req, res) => {
     res.json({ status: 'ready', id: '5'.repeat(24) });
+  });
+  app.post('/api/local/story-audio/batch', boundedLimiter, (req, res) => {
+    const texts = Array.isArray(req.body?.texts) ? req.body.texts : [];
+    res.json({
+      status: 'ready',
+      items: texts.map((text, idx) => ({ text, status: 'ready', id: String(idx).padStart(24, '5') }))
+    });
   });
 
   const server = await new Promise((resolve) => {
@@ -466,19 +574,330 @@ await test('benchmark: battle start stays well under 60 req/min express-rate-lim
     await hypeAudio._waitForPrewarmForTest();
 
     const bounded429s = boundedStatuses.filter((s) => s === 429).length;
-    console.log(`     📊 Benchmark (60 req/min limiter): baseline=${baselineStatuses.length} reqs (${baseline429s} x 429) -> bounded=${boundedStatuses.length} sequential reqs (${bounded429s} x 429, maxInFlight=${maxInFlight})`);
-    // Battle start now queues up to 40 lines from the pool (far more Kokoro
-    // coverage than the old 12), but still sequentially -- one request in
-    // flight at a time, well under the 60 req/min limit -- so a single
-    // battle start never risks a 429 the way firing the whole pool
-    // concurrently (the baseline above) would.
-    assert.ok(boundedStatuses.length <= 40 && boundedStatuses.length > 0, `expected 1..40 requests, got ${boundedStatuses.length}`);
-    assert.equal(maxInFlight, 1, 'battle-start prewarm requests execute sequentially');
+    console.log(`     📊 Benchmark (60 req/min limiter): baseline=${baselineStatuses.length} reqs (${baseline429s} x 429) -> bounded=${boundedStatuses.length} batch req(s) (${bounded429s} x 429, maxInFlight=${maxInFlight})`);
+    assert.ok(boundedStatuses.length <= 4 && boundedStatuses.length > 0, `expected 1..4 batch requests, got ${boundedStatuses.length}`);
+    assert.equal(maxInFlight, 1, 'battle-start prewarm requests keep maxInFlight === 1');
     assert.equal(bounded429s, 0, 'bounded battle start triggers 0 HTTP 429 errors');
   } finally {
     globalThis.fetch = origFetch;
     hypeAudio._resetHypeAudio();
     await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+await test('cold batch benchmark: 26 cold lines with 250ms/clip Pi worker finish in < 15s and <= 4 POSTs vs > 96s and 52 POSTs baseline', async () => {
+  const TIME_SCALE = 50; // 1ms real == 50ms simulated (250ms -> 5ms, 1500ms -> 30ms, 4000ms -> 80ms, 6000ms -> 120ms)
+  const CLIP_COUNT = 26;
+  const RENDER_MS_SIM = 250;
+  const lines = [...new Set(announcer.getAllHypeLines())].slice(0, CLIP_COUNT);
+  const wavB64 = Buffer.concat([Buffer.from('RIFF\0\0\0\0WAVE'), Buffer.alloc(1200)]).toString('base64');
+  const quietLogger = { info() {}, warn() {}, error() {}, debug() {} };
+
+  const makeMemoryFs = () => {
+    const store = new Map();
+    return {
+      async mkdir() {},
+      async access(p) {
+        if (!store.has(p)) {
+          const err = new Error(`ENOENT: ${p}`);
+          err.code = 'ENOENT';
+          throw err;
+        }
+      },
+      async readFile(p) {
+        if (!store.has(p)) throw new Error(`ENOENT: ${p}`);
+        return store.get(p);
+      },
+      async writeFile(p, data) { store.set(p, data); },
+      async rename(from, to) {
+        store.set(to, store.get(from));
+        store.delete(from);
+      },
+      async readdir() {
+        return [...store.keys()].map((p) => path.basename(p));
+      },
+      async stat() { return { mtimeMs: Date.now() }; },
+      async rm(p) { store.delete(p); }
+    };
+  };
+
+  const makeMockPiService = () => createStoryAudioService({
+    env: { PIPER_URL: 'http://127.0.0.1:5000', STORY_AUDIO_DIR: '/mem-story-audio', LOCAL_AI_ALLOW_ANY_NETWORK: 'true' },
+    logger: quietLogger,
+    fsImpl: makeMemoryFs(),
+    fetchImpl: async () => {
+      await new Promise((r) => setTimeout(r, RENDER_MS_SIM / TIME_SCALE));
+      return { ok: true, json: async () => ({ wav: wavB64, words: [], duration: 0.4 }) };
+    }
+  });
+
+  const makeExpressFetch = (svc) => {
+    let posts = 0;
+    let inFlight = 0;
+    let maxInFlight = 0;
+    const fetchImpl = async (url, init) => {
+      posts += 1;
+      inFlight += 1;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      try {
+        const body = JSON.parse(init.body);
+        const res = {
+          statusCode: 200,
+          headers: {},
+          body: null,
+          status(c) { this.statusCode = c; return this; },
+          setHeader(k, v) { this.headers[k.toLowerCase()] = v; },
+          json(b) { this.body = b; return this; }
+        };
+        const req = { socket: { remoteAddress: '192.168.1.20' }, headers: {}, body };
+        if (String(url).includes('/batch')) {
+          await svc.handleBatchRequest(req, res);
+        } else {
+          await svc.handleRequest(req, res);
+        }
+        return {
+          ok: res.statusCode >= 200 && res.statusCode < 300,
+          status: res.statusCode,
+          headers: { get: () => 'application/json' },
+          json: async () => res.body
+        };
+      } finally {
+        inFlight -= 1;
+      }
+    };
+    return { fetchImpl, stats: () => ({ posts, maxInFlight }) };
+  };
+
+  // 1) Baseline: serial single-item prepare() with 4000ms pollMs (scaled by TIME_SCALE)
+  const baseSvc = makeMockPiService();
+  const baseHarness = makeExpressFetch(baseSvc);
+  const baseClient = createKokoroAudioClient({ voice: hypeAudio.BATTLE_HYPE_VOICE, pollMs: 4000 / TIME_SCALE, pollForMs: 60000 / TIME_SCALE });
+  const baseStart = Date.now();
+  for (const line of lines) {
+    const out = await baseClient.prepare(line, { fetchImpl: baseHarness.fetchImpl });
+    assert.equal(out.status, 'ready');
+  }
+  const baseSimMs = (Date.now() - baseStart) * TIME_SCALE;
+  const baseStats = baseHarness.stats();
+
+  // 2) Batch: prepareBatch() with 1500ms -> 3000ms -> 6000ms adaptive polling (scaled by TIME_SCALE)
+  const batchSvc = makeMockPiService();
+  const batchHarness = makeExpressFetch(batchSvc);
+  const batchClient = createKokoroAudioClient({
+    voice: hypeAudio.BATTLE_HYPE_VOICE,
+    pollMs: 1500 / TIME_SCALE,
+    maxPollMs: 6000 / TIME_SCALE,
+    pollForMs: 60000 / TIME_SCALE
+  });
+  const batchStart = Date.now();
+  const batchOut = await batchClient.prepareBatch(lines, { fetchImpl: batchHarness.fetchImpl });
+  const batchSimMs = (Date.now() - batchStart) * TIME_SCALE;
+  const batchStats = batchHarness.stats();
+
+  console.log(`     📊 Cold batch benchmark (${CLIP_COUNT} lines @ 250ms/clip): baseline=${(baseSimMs / 1000).toFixed(1)}s, ${baseStats.posts} POSTs -> batch=${(batchSimMs / 1000).toFixed(1)}s, ${batchStats.posts} POSTs, maxInFlight=${batchStats.maxInFlight}`);
+  assert.equal(batchOut.status, 'ready');
+  assert.equal(batchOut.items.length, CLIP_COUNT);
+  assert.ok(baseSimMs > 96000, `expected baseline > 96s, got ${baseSimMs}ms`);
+  assert.ok(baseStats.posts >= 48 && baseStats.posts <= 80, `expected baseline 48..80 POSTs, got ${baseStats.posts}`);
+  assert.ok(batchSimMs < 15000, `expected batch < 15s, got ${batchSimMs}ms`);
+  assert.ok(batchStats.posts <= 4, `expected batch <= 4 POSTs, got ${batchStats.posts}`);
+  assert.equal(batchStats.maxInFlight, 1, 'batch prewarm must keep maxInFlight === 1');
+});
+
+await test('warm reload benchmark: reloading client state with persistent storage sends 0 POSTs and plays Kokoro clips immediately', async () => {
+  const storageMap = new Map();
+  const origStorage = globalThis.localStorage;
+  const origFetch = globalThis.fetch;
+  const origAudio = globalThis.Audio;
+  const origCreateUrl = URL.createObjectURL;
+  const origRevokeUrl = URL.revokeObjectURL;
+
+  globalThis.localStorage = {
+    getItem(k) { return storageMap.has(k) ? storageMap.get(k) : null; },
+    setItem(k, v) { storageMap.set(k, String(v)); },
+    removeItem(k) { storageMap.delete(k); }
+  };
+
+  try {
+    announcer._resetAnnouncerStateForTest();
+    hypeAudio._resetHypeAudio();
+
+    // Cold Battle 1 populates persistent storage
+    let coldPosts = 0;
+    const warmedLines = [];
+    globalThis.fetch = async (_url, init) => {
+      coldPosts += 1;
+      const body = JSON.parse(init.body);
+      const texts = Array.isArray(body.texts) ? body.texts : [body.text];
+      warmedLines.push(...texts);
+      return {
+        status: 200,
+        headers: { get: () => 'application/json' },
+        json: async () => ({
+          status: 'ready',
+          items: texts.map((text, idx) => ({ text, status: 'ready', id: String(idx + 1).padStart(24, 'b') }))
+        })
+      };
+    };
+    announcer.resetAnnouncerHitCounter(1000);
+    await hypeAudio._waitForPrewarmForTest();
+    assert.equal(coldPosts, 1);
+    assert.equal(warmedLines.length, 40);
+    assert.ok(storageMap.has(hypeAudio.BATTLE_HYPE_CACHE_STORAGE_KEY), 'ready clips persisted to localStorage');
+
+    // Simulate page reload: clear in-memory state and re-hydrate from localStorage
+    announcer._resetAnnouncerStateForTest();
+    const hydratedCount = hypeAudio._reloadHypeAudioFromStorageForTest();
+    assert.equal(hydratedCount, 40, 'hydrated all 40 ready clips from persistent storage');
+
+    let reloadPostCalls = 0;
+    const wavFetches = [];
+    const audioCalls = [];
+    globalThis.Audio = class {
+      constructor(url) { audioCalls.push(url); this.listeners = {}; }
+      addEventListener(name, fn) { this.listeners[name] = fn; }
+      play() { return Promise.resolve(); }
+      pause() {}
+    };
+    URL.createObjectURL = () => 'blob:warm-reload-1';
+    URL.revokeObjectURL = () => {};
+    globalThis.fetch = async (url, init) => {
+      if (init?.method === 'POST') {
+        reloadPostCalls += 1;
+        return { status: 200, headers: { get: () => 'application/json' }, json: async () => ({ status: 'ready', items: [] }) };
+      }
+      wavFetches.push(String(url));
+      return { ok: true, status: 200, blob: async () => new Blob([new Uint8Array([82, 73, 70, 70])], { type: 'audio/wav' }) };
+    };
+
+    announcer.resetAnnouncerHitCounter(2000);
+    await hypeAudio._waitForPrewarmForTest();
+    assert.equal(reloadPostCalls, 0, 'warm reload battle start sends 0 POST requests');
+
+    const played = hypeAudio.playHypeAudio(warmedLines[0]);
+    assert.equal(played, true, 'plays persisted Kokoro clip immediately after reload');
+    for (let t = 0; t < 200 && audioCalls.length < 1; t++) {
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    assert.equal(wavFetches.length, 1);
+    assert.equal(audioCalls[0], 'blob:warm-reload-1');
+    console.log(`     📊 Warm reload benchmark: cold=${coldPosts} batch POST -> warm reload=${reloadPostCalls} POSTs (down from 40 sequential POSTs)`);
+  } finally {
+    hypeAudio._resetHypeAudio();
+    globalThis.localStorage = origStorage;
+    globalThis.fetch = origFetch;
+    globalThis.Audio = origAudio;
+    URL.createObjectURL = origCreateUrl;
+    URL.revokeObjectURL = origRevokeUrl;
+  }
+});
+
+await test('relay budget regression: 3 consecutive battle starts (1 cold + 2 warm reloads) consume <= 5 household slots and trigger 0 HTTP 429s', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hype-relay-budget-'));
+  const storageMap = new Map();
+  const origStorage = globalThis.localStorage;
+  const origFetch = globalThis.fetch;
+  const quietLogger = { info() {}, warn() {}, error() {}, debug() {} };
+  const wavB64 = Buffer.concat([Buffer.from('RIFF\0\0\0\0WAVE'), Buffer.alloc(1200)]).toString('base64');
+
+  globalThis.localStorage = {
+    getItem(k) { return storageMap.has(k) ? storageMap.get(k) : null; },
+    setItem(k, v) { storageMap.set(k, String(v)); },
+    removeItem(k) { storageMap.delete(k); }
+  };
+
+  try {
+    const piService = createStoryAudioService({
+      env: { PIPER_URL: 'http://127.0.0.1:5000', STORY_AUDIO_DIR: dir, LOCAL_AI_ALLOW_ANY_NETWORK: 'true' },
+      logger: quietLogger,
+      fetchImpl: async () => ({ ok: true, json: async () => ({ wav: wavB64, words: [], duration: 0.4 }) })
+    });
+
+    const relay = createPiRelayHandlers({
+      env: { PI_RELAY_URL: 'https://pi.example/pi-voice', PI_RELAY_TOKEN: 't'.repeat(32) },
+      logger: quietLogger,
+      fetchImpl: async (url, init) => {
+        const res = {
+          statusCode: 200,
+          headers: {},
+          body: null,
+          status(c) { this.statusCode = c; return this; },
+          setHeader(k, v) { this.headers[k.toLowerCase()] = v; },
+          json(b) { this.body = b; return this; }
+        };
+        const req = { socket: { remoteAddress: '192.168.1.20' }, headers: {}, body: JSON.parse(init.body) };
+        if (String(url).endsWith('/story-audio/batch')) {
+          await piService.handleBatchRequest(req, res);
+        } else {
+          await piService.handleRequest(req, res);
+        }
+        return {
+          ok: res.statusCode >= 200 && res.statusCode < 300,
+          status: res.statusCode,
+          headers: { get: () => 'application/json' },
+          json: async () => res.body
+        };
+      }
+    });
+
+    let relaySlotsUsed = 0;
+    let status429Count = 0;
+    globalThis.fetch = async (url, init) => {
+      relaySlotsUsed += 1;
+      const res = {
+        statusCode: 200,
+        headers: {},
+        body: null,
+        status(c) { this.statusCode = c; return this; },
+        setHeader(k, v) { this.headers[k.toLowerCase()] = v; },
+        json(b) { this.body = b; return this; }
+      };
+      const req = { body: JSON.parse(init.body), householdAuth: { householdCode: 'HOUSE-BENCH' } };
+      if (String(url).includes('/batch')) {
+        await relay.handleStoryAudioBatch(req, res);
+      } else {
+        await relay.handleStoryAudio(req, res);
+      }
+      if (res.statusCode === 429) status429Count += 1;
+      return {
+        ok: res.statusCode >= 200 && res.statusCode < 300,
+        status: res.statusCode,
+        headers: { get: () => 'application/json' },
+        json: async () => res.body
+      };
+    };
+
+    // Battle 1: cold start
+    announcer._resetAnnouncerStateForTest();
+    hypeAudio._resetHypeAudio();
+    announcer.resetAnnouncerHitCounter(1000);
+    await hypeAudio._waitForPrewarmForTest();
+    const afterCold = relaySlotsUsed;
+
+    // Battle 2: warm reload
+    announcer._resetAnnouncerStateForTest();
+    hypeAudio._reloadHypeAudioFromStorageForTest();
+    announcer.resetAnnouncerHitCounter(2000);
+    await hypeAudio._waitForPrewarmForTest();
+    const afterReload1 = relaySlotsUsed;
+
+    // Battle 3: second warm reload
+    announcer._resetAnnouncerStateForTest();
+    hypeAudio._reloadHypeAudioFromStorageForTest();
+    announcer.resetAnnouncerHitCounter(3000);
+    await hypeAudio._waitForPrewarmForTest();
+    const afterReload2 = relaySlotsUsed;
+
+    console.log(`     📊 Relay budget (1 cold + 2 warm reloads): cold=${afterCold} slot(s), reload1=+${afterReload1 - afterCold}, reload2=+${afterReload2 - afterReload1}, total=${relaySlotsUsed}/120 (${status429Count} x 429)`);
+    assert.ok(relaySlotsUsed >= 1 && relaySlotsUsed <= 5, `expected <= 5 household relay slots across 3 battles, got ${relaySlotsUsed}`);
+    assert.equal(afterReload1 - afterCold, 0, 'first warm reload must consume 0 relay slots');
+    assert.equal(afterReload2 - afterReload1, 0, 'second warm reload must consume 0 relay slots');
+    assert.equal(status429Count, 0, '0 HTTP 429 responses');
+  } finally {
+    hypeAudio._resetHypeAudio();
+    globalThis.localStorage = origStorage;
+    globalThis.fetch = origFetch;
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });
 
