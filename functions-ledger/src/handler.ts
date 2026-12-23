@@ -2,6 +2,7 @@ import { Firestore, QueryDocumentSnapshot, Timestamp, Transaction } from "fireba
 import { HttpsError } from "firebase-functions/v2/https";
 import {
   AuthContext,
+  buildParentSession,
   normalizeCode,
   householdRef,
   requireLedgerAccess,
@@ -685,7 +686,9 @@ async function dispatchLedgerActionInner(
           updatedAt: nowIso
         });
       }
-      return { created: true, code };
+      const { doc: sessionDoc, result: session } = buildParentSession(auth.uid, nowMs);
+      tx.set(hRef.collection("parent_sessions").doc(auth.uid), sessionDoc);
+      return { created: true, code, ...session };
     });
   }
 

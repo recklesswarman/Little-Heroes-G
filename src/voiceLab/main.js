@@ -5,6 +5,9 @@ import { serverApiUrl, getVoiceAuthHeaders, tracedFetch } from '../services/serv
 import { getMemberAuthHeaders } from '../services/memberAuthClient.js';
 import { getScrollBehavior } from '../utils/reducedMotion.js';
 import { buildHeroContextPayload } from '../../shared/heroContextPayload.js';
+import { resolvePetPersona } from '../../shared/petPersonas.js';
+import { PETS_DATABASE } from '../data/petsData.js';
+import { getCompanionCopy } from '../utils/userCopy.js';
 
 const STATE_STORAGE_KEY = 'little_heroes_adventure_master_v10';
 
@@ -105,10 +108,42 @@ async function transcribe(wavBlob) {
   return json.text || '';
 }
 
+function resolveVoiceLabCompanion(petId, parsed = null) {
+  const idStr = String(petId || '').trim();
+  const lower = idStr.toLowerCase();
+
+  const customLists = [parsed?.customPets, parsed?.pets].filter(Array.isArray);
+  for (const list of customLists) {
+    const customMatch = list.find(
+      (p) => p && typeof p === 'object' && p.isCustom === true && String(p.id) === idStr
+    );
+    if (customMatch) {
+      return getCompanionCopy(customMatch);
+    }
+  }
+
+  const catalogMatch = PETS_DATABASE.find(
+    (p) => String(p.id) === idStr || (p.key && p.key.toLowerCase() === lower)
+  );
+  if (catalogMatch) {
+    return getCompanionCopy(catalogMatch);
+  }
+
+  const persona = resolvePetPersona(idStr);
+  const personaCatalogMatch = PETS_DATABASE.find((p) => String(p.id) === String(persona.id));
+  return getCompanionCopy({
+    id: persona.id,
+    name: persona.name,
+    shortName: persona.shortName,
+    emoji: personaCatalogMatch?.emoji
+  });
+}
+
 export function readVoiceLabHeroContext(storage = globalThis.localStorage) {
   const defaultFallback = () => ({
     petId: 'rex',
     childName: 'Little Hero',
+    companion: resolveVoiceLabCompanion('rex'),
     heroContext: buildHeroContextPayload()
   });
 
@@ -155,13 +190,36 @@ export function readVoiceLabHeroContext(storage = globalThis.localStorage) {
   return {
     petId,
     childName: heroContext.childName || 'Little Hero',
+    companion: resolveVoiceLabCompanion(petId, parsed),
     heroContext
   };
 }
 
-async function askRex(message) {
+export function hydrateVoiceLabCompanionUi(storage = globalThis.localStorage) {
+  const { companion } = readVoiceLabHeroContext(storage);
+  if (typeof document === 'undefined') return companion;
+
+  document.title = `${companion.shortName} Voice Lab`;
+  const heading = $('voice-lab-heading');
+  if (heading) heading.textContent = `${companion.emoji} ${companion.shortName} Voice Lab`;
+  const subtitle = $('voice-lab-subtitle');
+  if (subtitle) {
+    subtitle.textContent = `Test page for an offline voice chat. Your speech goes to whisper.cpp on the Pi, ${companion.shortName} answers through the normal companion chat, and Piper reads the answer out loud.`;
+  }
+  const talkBtn = $('talk-btn');
+  if (talkBtn && !talkBtn.classList?.contains('recording')) {
+    talkBtn.textContent = `Hold to talk to ${companion.shortName}`;
+  }
+  const textInputLabel = $('text-input-label');
+  if (textInputLabel) textInputLabel.textContent = `Type a message to ${companion.shortName}`;
+  const textInput = $('text-input');
+  if (textInput) textInput.placeholder = `Or type to ${companion.shortName} (skips whisper.cpp)`;
+  return companion;
+}
+
+async function askCompanion(message) {
   const { headers, householdCode } = await getMemberAuthHeaders({ 'Content-Type': 'application/json' });
-  const { petId, childName, heroContext } = readVoiceLabHeroContext();
+  const { petId, childName, companion, heroContext } = readVoiceLabHeroContext();
   const r = await tracedFetch(serverApiUrl('/api/gemini/chat'), {
     method: 'POST',
     headers,
@@ -176,8 +234,8 @@ async function askRex(message) {
     })
   });
   const json = await r.json().catch(() => ({}));
-  if (!r.ok || !json.reply) throw new Error(json.error || `Rex chat failed (${r.status})`);
-  return json.reply;
+  if (!r.ok || !json.reply) throw new Error(json.error || `${companion.shortName} chat failed (${r.status})`);
+  return { reply: json.reply, companion };
 }
 
 async function speak(text) {
@@ -223,10 +281,10 @@ async function runTurn({ wavBlob = null, typed = '' }) {
     history.push({ role: 'user', text: message });
 
     const t1 = performance.now();
-    const reply = await askRex(message);
+    const { reply, companion } = await askCompanion(message);
     const chatMs = performance.now() - t1;
     history.push({ role: 'model', text: reply });
-    const bubble = addMessage('rex', reply, `Rex ${secs(chatMs)}`);
+    const bubble = addMessage('rex', reply, `${companion.shortName} ${secs(chatMs)}`);
 
     const t2 = performance.now();
     try {
@@ -267,7 +325,8 @@ async function startRecording({ toggleMode = false } = {}) {
     const talkBtn = $('talk-btn');
     talkBtn.classList.remove('recording');
     talkBtn.setAttribute('aria-pressed', 'false');
-    talkBtn.textContent = 'Hold to talk to Rex';
+    const { companion } = readVoiceLabHeroContext();
+    talkBtn.textContent = `Hold to talk to ${companion.shortName}`;
     if (blob.size < 2000) return; // tap without speech
     try {
       await runTurn({ wavBlob: await blobToWav(blob) });
@@ -302,6 +361,7 @@ function toggleRecording() {
 }
 
 function init() {
+  hydrateVoiceLabCompanionUi();
   const micAvailable = window.isSecureContext && navigator.mediaDevices?.getUserMedia && typeof MediaRecorder !== 'undefined';
   if (!micAvailable) {
     $('secure-warning').hidden = false;
@@ -366,7 +426,8 @@ function init() {
   $('text-input').addEventListener('keydown', e => e.key === 'Enter' && send());
   $('recheck-btn').addEventListener('click', checkStatus);
   $('piper-test-btn').addEventListener('click', async () => {
-    const line = "Roar! Hi, I'm Rex. This is my Piper voice.";
+    const { companion } = readVoiceLabHeroContext();
+    const line = `Hi! I'm ${companion.shortName}. This is my Piper voice.`;
     const t0 = performance.now();
     try {
       await speak(line);

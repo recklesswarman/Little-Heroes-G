@@ -251,6 +251,8 @@ export function renderShopView() {
     filteredDigital.sort((a, b) => shopCoinPrice(b) - shopCoinPrice(a));
   }
 
+  const activePet = typeof store.getActivePet === 'function' ? store.getActivePet() : null;
+  const companion = getCompanionCopy(activePet);
   const paginatedDigital = filteredDigital.slice(0, visibleDigitalCount);
   const remainingDigitalCount = Math.max(0, filteredDigital.length - paginatedDigital.length);
 
@@ -594,7 +596,7 @@ export function renderShopView() {
                       <p class="text-xs text-on-surface-variant mt-0.5 line-clamp-2">${escapeHtml(item.desc)}</p>
                       ${
                         item.voiceLine
-                          ? `<div class="text-[10px] text-cyan-300/90 italic mt-1 truncate">🦖 "${escapeHtml(item.voiceLine)}"</div>`
+                          ? `<div class="text-[10px] text-cyan-300/90 italic mt-1 truncate">${companion.emojiHtml} "${escapeHtml(item.voiceLine)}"</div>`
                           : ''
                       }
                     </div>

@@ -4,7 +4,9 @@ import { Sound } from '../audio/sfx.js';
 import { renderIcon } from '../utils/icon.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
-import { speakRex } from '../services/voiceService.js';
+import { speakCompanion } from '../services/voiceService.js';
+import { DEFAULT_COMPANION_EMOJI } from '../utils/userCopy.js';
+import { getCompanionGreeting } from './companionDisplay.js';
 import { reportError } from '../services/telemetryService.js';
 import { modalDialogAttrs } from '../utils/modalDialogA11y.js';
 import { isOnboardingWizardAllowedView } from './onboardingWizardViews.js';
@@ -30,7 +32,7 @@ const LEARNING_TIERS = [
     label: 'Easy (Toddler 3-4)',
     shortLabel: 'Easy',
     ageRange: '3-4',
-    description: 'Turns on Rex Spoken Voice Guide and Letter Sounds.'
+    description: 'Turns on Companion Spoken Voice Guide and Letter Sounds.'
   },
   {
     id: 'medium',
@@ -468,7 +470,7 @@ function renderStep3StarterCompanion(steps) {
               }
               <div class="w-14 h-14 rounded-xl bg-slate-900/90 border border-slate-700 flex items-center justify-center p-1.5 mb-2 shrink-0 overflow-hidden">
                 <img src="${escapeHtml(pet.avatar)}" alt="${escapeHtml(pet.name)}" class="w-full h-full object-contain" onerror="this.style.display='none'; if(this.nextElementSibling) this.nextElementSibling.style.display='flex';" />
-                <span class="hidden w-full h-full items-center justify-center text-2xl select-none">${escapeHtml(pet.emoji || '🦖')}</span>
+                <span class="hidden w-full h-full items-center justify-center text-2xl select-none">${escapeHtml(pet.emoji || DEFAULT_COMPANION_EMOJI)}</span>
               </div>
               <div class="text-xs sm:text-sm font-bold text-white leading-tight">${escapeHtml(pet.name)}</div>
               <div class="text-[10px] sm:text-[11px] font-medium mt-0.5 leading-tight ${isSelected ? 'text-emerald-300' : 'text-slate-400'}">${escapeHtml(pet.title)}</div>
@@ -715,12 +717,14 @@ export function attachOnboardingWizardModalListeners() {
   if (completeBtn) {
     completeBtn.addEventListener('click', () => {
       const petId = String(wizardDraft.selectedPetId || PETS_DATABASE[0]?.id || '1');
-      if (petId === '1' || petId === '2') {
-        try {
-          speakRex("Rawr! I am Rex the Dino! Let's go on an adventure!");
-        } catch (err) {
-          reportError(err, { service: 'OnboardingWizardModal', op: 'speakRexGreeting' });
-        }
+      const allPets = typeof store.getAllPets === 'function' ? store.getAllPets() : PETS_DATABASE;
+      const selectedPet = allPets.find((p) => String(p.id) === petId)
+        || PETS_DATABASE.find((p) => String(p.id) === petId)
+        || null;
+      try {
+        speakCompanion(getCompanionGreeting(selectedPet || petId), petId);
+      } catch (err) {
+        reportError(err, { service: 'OnboardingWizardModal', op: 'speakCompanionGreeting' });
       }
       store.completeOnboarding({
         name: wizardDraft.name,

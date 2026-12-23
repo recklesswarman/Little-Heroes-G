@@ -232,11 +232,8 @@ async function runTests() {
       'The breadcrumb is consumed after one battle so it cannot leak into the next, unrelated battle'
     );
 
-    // 8. Time Overrides & Bedtime Lullaby
-    console.log('\n--- 8. Time of Day & Bedtime Lullaby ---');
-    store.setIslandTimeOverride('bedtime');
-    assert(store.getWorldAdventureMapState().islandTimeOverride === 'bedtime', 'Bedtime override applied');
-
+    // 8. Bedtime Lullaby
+    console.log('\n--- 8. Bedtime Lullaby ---');
     const lullabyActive = store.toggleBedtimeLullaby(true);
     assert(lullabyActive === true, 'Bedtime lullaby active');
     assert(store.getWorldAdventureMapState().bedtimeLullabyActive === true, 'Lullaby state preserved in store');

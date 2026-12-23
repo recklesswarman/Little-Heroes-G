@@ -442,9 +442,6 @@ export function renderTopHeader({ viewportWidth } = {}) {
           ${renderIcon('home', { className: 'text-[18px] sm:text-[20px] leading-none', style: `font-variation-settings: 'FILL' ${isHeroHQActive ? '1' : '0'};` })}
           <span class="font-headline text-xs font-black text-emerald-400 hidden lg:inline">HQ</span>
         </button>
-        `
-            : ''
-        }
 
         <!-- Bedtime Stories Quick Shortcut -->
         <button id="header-bedtime-btn" type="button" title="Bedtime Stories" aria-label="Bedtime Stories"${isBedtimeActive ? ' aria-current="page"' : ''} class="flex items-center justify-center gap-1 rounded-2xl px-2 py-1.5 sm:px-3 sm:py-2 border-2 chunky-btn-sm transition-all active:scale-95 min-w-[44px] min-h-[44px] shrink-0 ${
@@ -455,6 +452,9 @@ export function renderTopHeader({ viewportWidth } = {}) {
           ${renderDecorativeIcon('🌙', { className: 'text-sm sm:text-base leading-none' })}
           <span class="font-headline text-xs font-black text-[#ffb961] hidden sm:inline">Bedtime</span>
         </button>
+        `
+            : ''
+        }
 
         ${renderHeaderCompanionDock(state, isFirstQuest, { narrow })}
       </div>
@@ -696,8 +696,6 @@ export function attachTopHeaderListeners() {
     const onBreakpointChange = () => store.notify(['header']);
     if (typeof mql.addEventListener === 'function') {
       mql.addEventListener('change', onBreakpointChange);
-    } else if (typeof mql.addListener === 'function') {
-      mql.addListener(onBreakpointChange);
     }
     window.__lhCompanionViewportMql = mql;
   }

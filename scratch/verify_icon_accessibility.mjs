@@ -87,31 +87,173 @@ function stripRenderIconCalls(str) {
   return out;
 }
 
+function isHiddenSpanTag(tag) {
+  if (!/^span\b/i.test(tag)) return false;
+  if (tag.includes('material-symbols-outlined')) return true;
+  if (/\baria-hidden\s*=\s*["']true["']/i.test(tag)) return true;
+  const classMatch = tag.match(/\bclass\s*=\s*(?:"([^"]*)"|'([^']*)')/i);
+  const cls = classMatch ? (classMatch[1] ?? classMatch[2] ?? '') : '';
+  if (!cls) return false;
+  const tokens = cls.split(/\s+/);
+  return tokens.includes('hidden') && tokens.some((t) => /^(?:sm|md|lg|xl|2xl|min-\[[^\]]+\]):/.test(t));
+}
+
 function stripHtmlMarkup(str) {
   let out = '';
   let i = 0;
-  let inIconSpan = false;
+  let hiddenSpanDepth = 0;
   while (i < str.length) {
     if (str.startsWith('<!--', i)) {
       const end = str.indexOf('-->', i + 4);
       if (end === -1) break;
       i = end + 3;
+    } else if (str.startsWith('${', i)) {
+      const start = i;
+      let depth = 1;
+      i += 2;
+      while (i < str.length && depth > 0) {
+        if (str[i] === '{') depth++;
+        else if (str[i] === '}') depth--;
+        i++;
+      }
+      if (hiddenSpanDepth === 0) out += str.slice(start, i);
     } else if (str[i] === '<') {
       const end = str.indexOf('>', i + 1);
       if (end === -1) break;
       const tag = str.slice(i + 1, end);
-      if (/^span\b/i.test(tag) && tag.includes('material-symbols-outlined')) {
-        inIconSpan = true;
-      } else if (inIconSpan && /^\/span\b/i.test(tag.trim())) {
-        inIconSpan = false;
+      if (/^span\b/i.test(tag) && !tag.trim().endsWith('/')) {
+        if (hiddenSpanDepth > 0 || isHiddenSpanTag(tag)) {
+          hiddenSpanDepth++;
+        }
+      } else if (hiddenSpanDepth > 0 && /^\/span\b/i.test(tag.trim())) {
+        hiddenSpanDepth--;
       }
       i = end + 1;
     } else {
-      if (!inIconSpan) out += str[i];
+      if (hiddenSpanDepth === 0) out += str[i];
       i++;
     }
   }
   return out;
+}
+
+function findButtonElements(content) {
+  const buttons = [];
+  let pos = 0;
+  while (pos < content.length) {
+    const start = content.indexOf('<button', pos);
+    if (start === -1) break;
+    const nextCh = content[start + 7];
+    if (nextCh && !/[\s>]/.test(nextCh)) {
+      pos = start + 7;
+      continue;
+    }
+    let i = start + 7;
+    let inQuote = null;
+    while (i < content.length) {
+      const ch = content[i];
+      if (inQuote) {
+        if (ch === '\\') {
+          i += 2;
+          continue;
+        }
+        if (ch === inQuote) inQuote = null;
+        i++;
+      } else if (content.startsWith('${', i)) {
+        let depth = 1;
+        i += 2;
+        while (i < content.length && depth > 0) {
+          if (content[i] === '{') depth++;
+          else if (content[i] === '}') depth--;
+          i++;
+        }
+      } else if (ch === '"' || ch === "'") {
+        inQuote = ch;
+        i++;
+      } else if (ch === '>') {
+        break;
+      } else {
+        i++;
+      }
+    }
+    if (i >= content.length) break;
+    const attrs = content.slice(start + 7, i);
+    const closeIdx = content.indexOf('</button>', i + 1);
+    if (closeIdx === -1) break;
+    const body = content.slice(i + 1, closeIdx);
+    const line = content.slice(0, start).split('\n').length;
+    buttons.push({ attrs, body, line });
+    pos = closeIdx + 9;
+  }
+  return buttons;
+}
+
+const GLYPH_ENTITIES = {
+  '&times;': '×',
+  '&lsaquo;': '‹',
+  '&rsaquo;': '›',
+  '&laquo;': '«',
+  '&raquo;': '»',
+  '&larr;': '←',
+  '&rarr;': '→',
+  '&uarr;': '↑',
+  '&darr;': '↓',
+  '&ndash;': '–',
+  '&mdash;': '—',
+  '&hellip;': '…',
+  '&bull;': '•',
+  '&minus;': '−',
+  '&plus;': '+'
+};
+
+function decodeGlyphEntities(str) {
+  return str
+    .replace(/&(?:times|lsaquo|rsaquo|laquo|raquo|larr|rarr|uarr|darr|ndash|mdash|hellip|bull|minus|plus);/gi, (m) => GLYPH_ENTITIES[m.toLowerCase()] ?? m)
+    .replace(/&#x([0-9a-f]+);/gi, (_, hex) => String.fromCodePoint(parseInt(hex, 16)))
+    .replace(/&#([0-9]+);/g, (_, dec) => String.fromCodePoint(parseInt(dec, 10)));
+}
+
+function isBareSymbolOrPunctuation(text) {
+  if (!text || text.includes('${')) return false;
+  const decoded = decodeGlyphEntities(text).trim();
+  if (!decoded) return false;
+  if (/[\p{L}\p{N}]/u.test(decoded)) return false;
+  if (/\p{Extended_Pictographic}/u.test(decoded)) return false;
+  return /^[\p{P}\p{S}\s]+$/u.test(decoded);
+}
+
+function hasResponsiveHiddenSpan(body) {
+  const spanRe = /<span\b([^>]*)>/gi;
+  let m;
+  while ((m = spanRe.exec(body)) !== null) {
+    if (isHiddenSpanTag(`span${m[1]}`) && !m[1].includes('material-symbols-outlined') && !/\baria-hidden\s*=\s*["']true["']/i.test(m[1])) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function findUnlabeledButtonViolations(content, filePath = '<inline>') {
+  const offenders = [];
+  for (const { attrs, body, line } of findButtonElements(content)) {
+    const hasAccessibleName =
+      /\baria-label\s*=\s*(?:"[^"\s][^"]*"|'[^'\s][^']*')/.test(attrs) ||
+      /\baria-labelledby\s*=\s*(?:"[^"\s][^"]*"|'[^'\s][^']*')/.test(attrs);
+    if (hasAccessibleName) continue;
+
+    const hasImgAlt = /<img\b[^>]*\balt\s*=\s*(?:"[^"\s][^"]*"|'[^'\s][^']*')/i.test(body);
+    if (hasImgAlt) continue;
+
+    const stripped = stripHtmlMarkup(stripRenderIconCalls(body)).trim();
+    const hasIcon = body.includes('renderIcon(') || body.includes('material-symbols-outlined');
+
+    if (stripped === '' && (hasIcon || hasResponsiveHiddenSpan(body))) {
+      offenders.push(`${filePath}:${line} (missing always-visible text or aria-label)`);
+    } else if (isBareSymbolOrPunctuation(stripped)) {
+      offenders.push(`${filePath}:${line} (bare symbol/punctuation "${stripped}" without aria-label)`);
+    }
+  }
+  return offenders;
 }
 
 await test('renderIcon generates aria-hidden="true" spans and supports className, filled, style, id, and safeIconName', () => {
@@ -203,34 +345,67 @@ await test('no material-symbols-outlined span in src/ omits aria-hidden="true" o
   assert.deepEqual(offenders, [], `Found unhidden or raw Material Symbols spans:\n${offenders.join('\n')}`);
 });
 
-await test('every icon-only <button> in src/ has aria-label or aria-labelledby', () => {
+await test('every icon-only, responsive-hidden-label, or bare-glyph <button> in src/ has aria-label or aria-labelledby', () => {
   const offenders = [];
-  const btnRe = /<button\b([^>]*)>([\s\S]*?)<\/button>/g;
 
   for (const file of walkJs('src')) {
     if (file.replace(/\\/g, '/').endsWith('src/utils/icon.js')) continue;
     const content = readFileSync(file, 'utf8');
-
-    let m;
-    while ((m = btnRe.exec(content)) !== null) {
-      const attrs = m[1];
-      const body = m[2];
-      const hasIcon = body.includes('renderIcon(') || body.includes('material-symbols-outlined');
-      if (!hasIcon) continue;
-
-      const stripped = stripHtmlMarkup(stripRenderIconCalls(body)).trim();
-
-      if (stripped === '') {
-        const hasAccessibleName = /\baria-label\s*=/.test(attrs) || /\baria-labelledby\s*=/.test(attrs);
-        if (!hasAccessibleName) {
-          const line = content.slice(0, m.index).split('\n').length;
-          offenders.push(`${file}:${line}`);
-        }
-      }
-    }
+    offenders.push(...findUnlabeledButtonViolations(content, file));
   }
 
-  assert.deepEqual(offenders, [], `Icon-only <button> elements missing aria-label/aria-labelledby:\n${offenders.join('\n')}`);
+  assert.deepEqual(offenders, [], `Unlabeled <button> elements missing aria-label/aria-labelledby:\n${offenders.join('\n')}`);
+});
+
+await test('static <button> scanner flags responsive-hidden labels and bare glyphs while avoiding false positives', () => {
+  assert.equal(
+    findUnlabeledButtonViolations(
+      '<button type="submit">${renderIcon("send")}<span class="hidden sm:inline">Ask AI</span></button>'
+    ).length,
+    1,
+    'must flag icon button whose only text is hidden sm:inline without aria-label'
+  );
+  assert.equal(
+    findUnlabeledButtonViolations(
+      '<button type="button">${renderIcon("close")}<span class="hidden md:inline">Close</span></button>'
+    ).length,
+    1,
+    'must flag icon button whose only text is hidden md:inline without aria-label'
+  );
+  assert.equal(
+    findUnlabeledButtonViolations('<button class="text-xs">✕</button>').length,
+    1,
+    'must flag bare ✕ glyph button without aria-label'
+  );
+  assert.equal(
+    findUnlabeledButtonViolations('<button ${idx >= len - 1 ? "disabled" : ""}>›</button>').length,
+    1,
+    'must flag bare › glyph button even when opening tag contains >= inside a template expression'
+  );
+  assert.equal(
+    findUnlabeledButtonViolations(
+      '<button type="submit" aria-label="Ask AI">${renderIcon("send")}<span class="hidden sm:inline">Ask AI</span></button>'
+    ).length,
+    0,
+    'must allow responsive-hidden label button with aria-label'
+  );
+  assert.equal(
+    findUnlabeledButtonViolations(
+      '<button type="button"><span class="sm:hidden">Skip</span><span class="hidden sm:inline">Skip for now</span></button>'
+    ).length,
+    0,
+    'must allow button with mobile-visible sm:hidden fallback span'
+  );
+  assert.equal(
+    findUnlabeledButtonViolations('<button type="button">${dynamicLabel}</button>').length,
+    0,
+    'must not false-positive on dynamic template interpolation'
+  );
+  assert.equal(
+    findUnlabeledButtonViolations('<button type="button">A</button><button type="button">7</button>').length,
+    0,
+    'must not false-positive on single-character letter or digit phonics/math buttons'
+  );
 });
 
 await test('renderIconButton escapes attribute values and refuses raw attribute strings, bad names and inline handlers', () => {

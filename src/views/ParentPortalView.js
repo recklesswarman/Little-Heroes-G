@@ -77,6 +77,8 @@ import {
   renderKidLearningControls,
   renderCommonCoreMasterySection,
   renderDentalRoutinesSection,
+  getSelectedBedtimeNarratorHeroId,
+  setSelectedBedtimeNarratorHeroId,
   bindSettingsTab,
   scheduleRexRulesSync,
   describeLastSeen
@@ -214,6 +216,9 @@ let newTaskHeroIds = [];
 let activeTaskFilterHeroId = 'all';
 let newRewardHeroIds = [];
 let activeRewardFilterHeroId = 'all';
+let selectedInsightsFocusHeroId = null;
+let insightsFocusLimitNoticeHeroId = null;
+let insightsFocusLimitNoticeText = '';
 let pricingSearchQuery = '';
 let activePricingCategory = 'Weapons';
 let pricingCategoryPinnedByUser = false;
@@ -578,6 +583,10 @@ if (typeof window !== 'undefined' && typeof window.addEventListener === 'functio
     activeTaskFilterHeroId = 'all';
     newRewardHeroIds = [];
     activeRewardFilterHeroId = 'all';
+    setSelectedBedtimeNarratorHeroId(null);
+    selectedInsightsFocusHeroId = null;
+    insightsFocusLimitNoticeHeroId = null;
+    insightsFocusLimitNoticeText = '';
     editingKid = null;
     editKidPhotoError = '';
     editKidReturnView = null;
@@ -2338,6 +2347,7 @@ export function renderParentPortalView() {
               <button
                 type="submit"
                 id="analytics-chat-send-btn"
+                aria-label="Ask AI"
                 class="bg-primary hover:brightness-110 text-on-primary font-headline text-xs font-black px-4 sm:px-5 py-3 min-h-[44px] rounded-2xl chunky-btn shadow-md active:scale-95 flex items-center gap-1.5 shrink-0 transition-all cursor-pointer"
               >
                 ${renderIcon('send', { className: 'text-base' })}
@@ -2427,41 +2437,90 @@ export function renderParentPortalView() {
               <!-- Habit Focus Areas (Actionable Steering) -->
               ${Array.isArray(activeParentInsights.habitFocusAreas) && activeParentInsights.habitFocusAreas.length > 0 ? (() => {
                 const targetInsightsHero = selectedAnalyticsKidId === 'all'
-                  ? (state.selectedHero || heroes[0])
+                  ? ((selectedInsightsFocusHeroId && heroes.find((h) => h.id === selectedInsightsFocusHeroId)) || state.selectedHero || heroes[0])
                   : (heroes.find((h) => h.id === selectedAnalyticsKidId) || state.selectedHero || heroes[0]);
+                const savedHeroFocus = sanitizeFocusHabits(targetInsightsHero?.focusHabits);
                 const activeHeroFocus = resolveEffectiveFocusHabits(targetInsightsHero, settings);
+                const effectiveHeroFocus = savedHeroFocus.length > 0 ? savedHeroFocus : activeHeroFocus;
+                const activeHabitCount = effectiveHeroFocus.length;
+                const isAtHabitCap = Boolean(targetInsightsHero) && activeHabitCount >= MAX_HERO_FOCUS_HABITS;
+                const showInlineChildPicker = selectedAnalyticsKidId === 'all' && heroes.length > 1;
+                const inlineLimitNotice = isAtHabitCap
+                  ? `${targetInsightsHero.name || 'This child'} already has ${MAX_HERO_FOCUS_HABITS} / ${MAX_HERO_FOCUS_HABITS} focus habits. Remove one in Family & Habits to free a slot.`
+                  : (insightsFocusLimitNoticeHeroId && insightsFocusLimitNoticeHeroId === targetInsightsHero?.id ? insightsFocusLimitNoticeText : '');
                 return `
-                  <div class="bg-surface-container-lowest/80 p-4 rounded-2xl border border-primary/30 flex flex-col gap-2.5">
-                    <div class="flex items-center justify-between gap-2">
+                  <div id="insights-recommended-focus-habits-card" class="bg-surface-container-lowest/80 p-4 rounded-2xl border border-primary/30 flex flex-col gap-3">
+                    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
                       <span class="text-[10px] font-black uppercase text-primary tracking-wider flex items-center gap-1">
                         ${renderIcon('target', { className: 'text-xs' })}
                         <span>Recommended Focus Habits</span>
                       </span>
-                      ${targetInsightsHero ? `<span class="text-[10px] font-bold text-on-surface-variant">Applies to ${escapeHtml(targetInsightsHero.name)}</span>` : ''}
+                      <div class="flex flex-wrap items-center gap-2">
+                        ${showInlineChildPicker ? `
+                          <div id="insights-focus-kid-pill-bar" class="flex items-center flex-wrap gap-1.5" role="group" aria-label="Select child for recommended focus habits">
+                            ${heroes.map((h) => {
+                              const isTarget = h.id === targetInsightsHero?.id;
+                              return `
+                                <button
+                                  type="button"
+                                  data-insights-focus-hero-id="${escapeHtml(h.id)}"
+                                  aria-pressed="${isTarget ? 'true' : 'false'}"
+                                  class="insights-focus-kid-pill min-h-[44px] px-3.5 py-2 rounded-full text-xs font-headline transition-all active:scale-95 cursor-pointer ${
+                                    isTarget
+                                      ? 'bg-primary text-on-primary font-black shadow-xs'
+                                      : 'bg-surface-container-high hover:bg-surface-bright text-inverse-surface border border-surface-container-highest font-bold'
+                                  }"
+                                >
+                                  ${escapeHtml(h.name || 'Hero')}
+                                </button>
+                              `;
+                            }).join('')}
+                          </div>
+                        ` : (targetInsightsHero ? `<span class="text-[11px] font-bold text-on-surface-variant">Applies to ${escapeHtml(targetInsightsHero.name)}</span>` : '')}
+                        ${targetInsightsHero ? `
+                          <span id="insights-focus-habit-count" class="text-[11px] font-black px-2.5 py-1 rounded-full border ${
+                            isAtHabitCap
+                              ? 'bg-amber-500/15 border-amber-400/50 text-amber-300'
+                              : 'bg-surface-container border-surface-container-highest text-on-surface-variant'
+                          }">
+                            ${activeHabitCount} / ${MAX_HERO_FOCUS_HABITS} focus habits
+                          </span>
+                        ` : ''}
+                      </div>
                     </div>
                     <div class="flex flex-wrap gap-2">
                       ${activeParentInsights.habitFocusAreas.map((area) => {
                         const slug = mapSuggestedHabitToSlug(String(area));
-                        const isApplied = Boolean(slug && targetInsightsHero?.focusHabits?.includes(slug));
-                        const fallbackApplied = Boolean(slug && !targetInsightsHero?.focusHabits?.length && activeHeroFocus.includes(slug));
+                        const isApplied = Boolean(slug && savedHeroFocus.includes(slug));
+                        const fallbackApplied = Boolean(slug && savedHeroFocus.length === 0 && activeHeroFocus.includes(slug));
+                        const isBlockedByCap = Boolean(isAtHabitCap && !isApplied && !fallbackApplied);
+                        const isDisabled = !slug || !targetInsightsHero || isBlockedByCap;
                         return `
                           <button
                             type="button"
                             class="insights-apply-habit-btn px-3 py-1.5 min-h-[44px] rounded-full text-xs font-bold border transition-all flex items-center gap-1.5 ${
                               isApplied
                                 ? 'bg-primary/20 border-primary text-primary'
-                                : 'bg-surface-container border-tertiary/40 text-tertiary hover:bg-tertiary/10'
+                                : isBlockedByCap
+                                  ? 'bg-surface-container-high border-surface-container-highest text-on-surface-variant opacity-60 cursor-not-allowed'
+                                  : 'bg-surface-container border-tertiary/40 text-tertiary hover:bg-tertiary/10 cursor-pointer'
                             }"
                             data-habit-slug="${escapeHtml(slug || '')}"
                             data-hero-id="${escapeHtml(targetInsightsHero?.id || '')}"
-                            ${!slug || !targetInsightsHero ? 'disabled' : ''}
+                            ${isDisabled ? 'disabled aria-disabled="true"' : ''}
                           >
                             <span>${escapeHtml(String(area))}</span>
-                            <span>${isApplied ? '✓ Applied' : (fallbackApplied ? '+ Pin to Child' : '+ Apply')}</span>
+                            <span>${isApplied ? '✓ Applied' : (fallbackApplied ? '+ Pin to Child' : (isBlockedByCap ? 'Limit reached' : '+ Apply'))}</span>
                           </button>
                         `;
                       }).join('')}
                     </div>
+                    ${inlineLimitNotice ? `
+                      <div id="insights-focus-habit-limit-notice" class="rounded-xl border border-amber-400/40 bg-amber-500/10 px-3 py-2 flex items-start gap-2 text-xs font-semibold text-amber-200" role="status" aria-live="polite">
+                        ${renderIcon('warning', { className: 'text-sm text-amber-300 shrink-0 mt-0.5' })}
+                        <span>${escapeHtml(inlineLimitNotice)}</span>
+                      </div>
+                    ` : ''}
                   </div>
                 `;
               })() : ''}
@@ -4650,10 +4709,20 @@ export function attachParentPortalListeners() {
     });
   });
 
+  document.querySelectorAll('.bedtime-narrator-kid-pill').forEach((pill) => {
+    pill.addEventListener('click', () => {
+      const heroId = pill.getAttribute('data-bedtime-narrator-hero-id') || '';
+      if (!heroId) return;
+      setSelectedBedtimeNarratorHeroId(heroId);
+      Sound.click();
+      store.notify();
+    });
+  });
+
   document.querySelectorAll('.bedtime-voice-select-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
       const petId = btn.getAttribute('data-bedtime-voice-pet-id') || '';
-      const heroId = btn.getAttribute('data-bedtime-voice-hero-id') || store.getState().selectedHero?.id || null;
+      const heroId = btn.getAttribute('data-bedtime-voice-hero-id') || getSelectedBedtimeNarratorHeroId() || store.getState().selectedHero?.id || null;
       Sound.click();
       store.setBedtimeNarratorPetId(petId || null, heroId);
     });
@@ -7276,6 +7345,18 @@ export function attachParentPortalListeners() {
     retryInsightsRefreshBtn.addEventListener('click', generateInsightsHandler);
   }
 
+  document.querySelectorAll('.insights-focus-kid-pill').forEach((pill) => {
+    pill.addEventListener('click', () => {
+      const heroId = pill.getAttribute('data-insights-focus-hero-id') || '';
+      if (!heroId) return;
+      selectedInsightsFocusHeroId = heroId;
+      insightsFocusLimitNoticeHeroId = null;
+      insightsFocusLimitNoticeText = '';
+      Sound.click();
+      store.notify();
+    });
+  });
+
   document.querySelectorAll('.insights-apply-habit-btn').forEach((btn) => {
     btn.addEventListener('click', async () => {
       const slug = btn.getAttribute('data-habit-slug');
@@ -7285,6 +7366,16 @@ export function attachParentPortalListeners() {
       if (!slug || !targetHero) return;
       const cur = sanitizeFocusHabits(targetHero.focusHabits);
       const base = cur.length > 0 ? cur : resolveEffectiveFocusHabits(targetHero, state.parentSettings);
+      if (!base.includes(slug) && base.length >= MAX_HERO_FOCUS_HABITS) {
+        insightsFocusLimitNoticeHeroId = targetHero.id;
+        insightsFocusLimitNoticeText = `${targetHero.name || 'This child'} already has ${MAX_HERO_FOCUS_HABITS} / ${MAX_HERO_FOCUS_HABITS} focus habits. Remove one in Family & Habits to free a slot.`;
+        Sound.hit?.();
+        announceStatus(insightsFocusLimitNoticeText, { politeness: 'polite' });
+        store.notify();
+        return;
+      }
+      insightsFocusLimitNoticeHeroId = null;
+      insightsFocusLimitNoticeText = '';
       const next = base.includes(slug) ? base : sanitizeFocusHabits([...base, slug]);
       store.editHero(targetHero.id, { focusHabits: next });
       store.updateHeroProfile(targetHero.id, { focusHabits: next });
@@ -7315,6 +7406,8 @@ export function attachParentPortalListeners() {
       pill.addEventListener('click', () => {
         const nextKidId = pill.getAttribute('data-analytics-kid') || 'all';
         selectedAnalyticsKidId = nextKidId;
+        insightsFocusLimitNoticeHeroId = null;
+        insightsFocusLimitNoticeText = '';
         if (selectedReportKidId !== nextKidId) {
           selectedReportKidId = nextKidId;
           currentDevelopmentalReport = null;

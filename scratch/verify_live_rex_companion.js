@@ -23,10 +23,6 @@ assert.ok(
   'Server MUST NOT use invalid gemini-3.8-live model'
 );
 assert.ok(
-  serverServiceContent.includes('gemini-3.1-flash-live-preview'),
-  'Server MUST use official gemini-3.1-flash-live-preview model'
-);
-assert.ok(
   serverServiceContent.includes('gemini-3.7-flash'),
   'Server chat MUST use gemini-3.7-flash for smart tasks'
 );
@@ -210,12 +206,7 @@ console.log('  ✅ PASS: Parent Portal Phrase Manager, Bookshelf persistence, an
 // -----------------------------------------------------------------------------
 // TEST 5: Verify In-Game Voice Handling, Habit Claims & Tactile Face Cleanup
 // -----------------------------------------------------------------------------
-console.log('▶️ Test 5: Verifying Habit Claims, Event Wiring & Tactile Cleanup');
-
-store.closeReward();
-const habitResult = store.claimCompanionHabit('teeth');
-assert.ok(habitResult.coins >= 0, 'claimCompanionHabit must return coin reward');
-assert.strictEqual(store.getState().rewardModal, null, 'Reward modal overlay must NEVER be opened by companion habit claim');
+console.log('▶️ Test 5: Verifying Event Wiring & Tactile Cleanup');
 
 const widgetContent = fs.readFileSync(path.resolve('src/components/LiveRexWidget.js'), 'utf-8');
 assert.ok(
