@@ -4,14 +4,16 @@ import { ledgerClient } from '../services/ledgerClient.js';
 import { generateHouseholdCode } from '../utils/householdHeuristics.js';
 import { ignoreExpectedError } from '../services/telemetryService.js';
 
-const DEFAULT_AUTHORITATIVE_CREATE_TIMEOUT_MS = 350;
+// Upper bound on the wait for createHousehold. It has to cover a Cloud Functions cold start:
+// giving up while the server still commits leaves this device in legacy mode on an
+// authoritative household. Tests lower it.
+export const householdProvisionerConfig = { authoritativeTimeoutMs: 10000 };
 
 /**
  * Shared async household provisioning helper used by both onboarding (`initNewHousehold`)
  * and post-onboarding household creation (`createNewHousehold`).
  *
- * Commits local household state first (`store.saveState()` and `store.notify()`) before
- * any unbounded cloud call runs, bounds optional authoritative ledger creation with a short
+ * Writes local household state to this device first, before any cloud call runs, bounds optional authoritative ledger creation with a short
  * timeout, preserves signed-in parent identity, starts cloud sync, and runs persistent
  * account linking in the background.
  */
@@ -22,7 +24,7 @@ export async function provisionHousehold(store, {
   playFanfare = false,
   lastSyncLabel = 'Cloud Connected',
   onboardingStage = undefined,
-  authoritativeTimeoutMs = DEFAULT_AUTHORITATIVE_CREATE_TIMEOUT_MS
+  authoritativeTimeoutMs = householdProvisionerConfig.authoritativeTimeoutMs
 } = {}) {
   const randomCode = generateHouseholdCode(8);
   const user = parentUser || store.state.household?.parentUser || null;
@@ -65,8 +67,11 @@ export async function provisionHousehold(store, {
 
   // Start in legacy mode and persist primary household state locally FIRST so a reload
   // or stalled network never loses family/hero setup or writes a link session ahead of state.
+  // Local write only: a cloud push here would create households/{code} before createHousehold
+  // does, which then fails as already-exists and leaves that first household orphaned.
   walletService.setLedgerMode('legacy');
-  store.saveState();
+  store._localSavePending = true;
+  store.flushPendingLocalSave();
 
   // Bootstrap new households directly in authoritative ledger mode when online, signed in
   // with a real parent account, and provisioning a single hero.
@@ -82,7 +87,7 @@ export async function provisionHousehold(store, {
   const hasSingleHero = heroes.length === 1;
   const boundedTimeoutMs = Number.isFinite(Number(authoritativeTimeoutMs)) && Number(authoritativeTimeoutMs) > 0
     ? Number(authoritativeTimeoutMs)
-    : DEFAULT_AUTHORITATIVE_CREATE_TIMEOUT_MS;
+    : householdProvisionerConfig.authoritativeTimeoutMs;
 
   if (!isOffline && hasRealParentAccount && hasSingleHero) {
     const primaryHero = heroes[0];

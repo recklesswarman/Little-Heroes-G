@@ -2382,7 +2382,7 @@ export function renderParentPortalView() {
                       id="admin-retry-cloud-link-btn"
                       type="button"
                       ${isRetryingAdminCloudLink ? 'disabled' : ''}
-                      class="shrink-0 px-3 py-1.5 rounded-xl border border-current/40 hover:bg-white/10 active:scale-95 font-headline text-xs font-black transition-all cursor-pointer ${isRetryingAdminCloudLink ? 'opacity-60 pointer-events-none' : ''}"
+                      class="inline-flex items-center justify-center min-h-[44px] min-w-[44px] shrink-0 px-3 py-1.5 rounded-xl border border-current/40 hover:bg-white/10 active:scale-95 font-headline text-xs font-black transition-all cursor-pointer ${isRetryingAdminCloudLink ? 'opacity-60 pointer-events-none' : ''}"
                     >
                       ${isRetryingAdminCloudLink ? 'Retrying...' : 'Retry Link'}
                     </button>

@@ -16,6 +16,7 @@ import './setup_mock_env.js';
 import assert from 'node:assert/strict';
 
 const { store } = await import('../src/state/store.js');
+const { householdProvisionerConfig } = await import('../src/state/householdProvisioner.js');
 const { walletService } = await import('../src/services/walletService.js');
 const { ledgerClient } = await import('../src/services/ledgerClient.js');
 const { persistentLink } = await import('../src/services/persistentLinkService.js');
@@ -78,7 +79,14 @@ await test('provisionHousehold commits primary state before link session and fin
   };
 
   // Stall createHousehold forever to verify bounded timeout fallback
-  ledgerClient.setCallableForTest(() => new Promise(() => {}));
+  const origTimeoutMs = householdProvisionerConfig.authoritativeTimeoutMs;
+  householdProvisionerConfig.authoritativeTimeoutMs = 350;
+  let pushes = 0;
+  let pushesAtCreate = -1;
+  ledgerClient.setCallableForTest(() => {
+    pushesAtCreate = pushes;
+    return new Promise(() => {});
+  });
 
   // Stall Firestore link writes forever (bounded by cloudWriteTimeoutMs)
   const origSyncToCloud = persistentLink.syncPersistentLinkToCloud.bind(persistentLink);
@@ -96,7 +104,7 @@ await test('provisionHousehold commits primary state before link session and fin
   store.setPersistentLinkService(persistentLink);
   store.setSyncService({
     startSync: () => {},
-    pushStateToCloud: () => {},
+    pushStateToCloud: () => { pushes += 1; },
     getDeviceId: () => 'dev_local_first',
     getDeviceName: () => 'Test Device'
   });
@@ -111,6 +119,7 @@ await test('provisionHousehold commits primary state before link session and fin
     const elapsedMs = Date.now() - startMs;
 
     assert.equal(res.success, true);
+    assert.equal(pushesAtCreate, 0, 'No cloud push may run before createHousehold (it would orphan households/{code})');
     assert.ok(elapsedMs < 500, `Expected local commit in < 500 ms, took ${elapsedMs} ms`);
     assert.equal(res.ledgerMode, 'legacy', 'Timed-out createHousehold falls back to legacy mode');
     assert.equal(walletService.getLedgerMode(), 'legacy');
@@ -142,6 +151,7 @@ await test('provisionHousehold commits primary state before link session and fin
     store.setPersistentLinkService(prevLinkSvc);
     store.setSyncService(prevSyncSvc);
     ledgerClient.setCallableForTest(null);
+    householdProvisionerConfig.authoritativeTimeoutMs = origTimeoutMs;
   }
 });
 
