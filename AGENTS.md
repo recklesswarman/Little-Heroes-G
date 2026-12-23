@@ -40,7 +40,7 @@ All root and Cloudflare Worker linting is configured in the shared ESLint flat c
   ```bash
   npm run lint
   ```
-- **Cloudflare Worker (`cloudflare-worker/worker.js`)** — matches `.github/workflows/deploy-worker.yml`:
+- **Cloudflare Worker (`cloudflare-worker/worker.js`)** — matches `.github/workflows/ci.yml` (`worker`) and `.github/workflows/deploy-worker.yml`:
   ```bash
   cd cloudflare-worker && npm run lint
   ```
@@ -56,7 +56,7 @@ All root and Cloudflare Worker linting is configured in the shared ESLint flat c
 
 ## Local CI Verification Commands
 
-Pull requests targeting `main` run `.github/workflows/ci.yml`, which executes `workflow-lint`, `root-tests`, `root-lint-build`, `functions`, `ledger-emulator`, and `agy-service` in parallel and aggregates all of them (including path-filtered `ledger-emulator`) under `test`, the single required status check enforced by the `main` branch ruleset (`.github/rulesets/main-merge-queue.json`), so a failure in any executed job blocks the merge without deadlocking non-ledger pull requests. Pull requests that modify `functions/`, `functions-ledger/`, or `little-heroes-agy-service/` also set `root=true`, executing `root-lint-build` (including `scripts/check_silent_catches.mjs`) and `root-tests` (including cross-package contract tests in `scratch/`) in parallel with the sub-package job — run root `npm run lint` and `npm test` locally alongside the sub-package checks below. Live GitHub ruleset parity is checked daily and on `main` ruleset pushes by `.github/workflows/verify-main-ruleset.yml` (read-only `contents: read`, alerting via `.github/actions/notify-ntfy` on drift); verify locally with `GITHUB_TOKEN="$(gh auth token)" node scripts/verify-main-branch-ruleset.mjs` (offline unit tests: `node scratch/verify_main_branch_ruleset.mjs`) and apply updates with repository admin credentials via `./scripts/apply-main-merge-queue-ruleset.sh recklesswarman/Little-Heroes-G`.
+Pull requests targeting `main` run `.github/workflows/ci.yml`, which executes `workflow-lint`, `root-tests`, `root-lint-build`, `functions`, `worker`, `ledger-emulator`, and `agy-service` in parallel and aggregates all of them (including path-filtered `worker` and `ledger-emulator`) under `test`, the single required status check enforced by the `main` branch ruleset (`.github/rulesets/main-merge-queue.json`), so a failure in any executed job blocks the merge without deadlocking unrelated pull requests. Pull requests that modify `functions/`, `functions-ledger/`, or `little-heroes-agy-service/` also set `root=true`, executing `root-lint-build` (including `scripts/check_silent_catches.mjs`) and `root-tests` (including cross-package contract tests in `scratch/`) in parallel with the sub-package job — run root `npm run lint` and `npm test` locally alongside the sub-package checks below. Live GitHub ruleset parity is checked daily and on `main` ruleset pushes by `.github/workflows/verify-main-ruleset.yml` (read-only `contents: read`, alerting via `.github/actions/notify-ntfy` on drift); verify locally with `GITHUB_TOKEN="$(gh auth token)" node scripts/verify-main-branch-ruleset.mjs` (offline unit tests: `node scratch/verify_main_branch_ruleset.mjs`) and apply updates with repository admin credentials via `./scripts/apply-main-merge-queue-ruleset.sh recklesswarman/Little-Heroes-G`.
 
 Run the equivalent checks locally from the repository root before opening or updating a pull request:
 
@@ -194,10 +194,13 @@ Pull requests targeting `main` that modify `little-heroes-agy-service/` run the 
    node scratch/verify_security_remediate_audit.mjs
    ```
 
-### 6. Cloudflare Image Worker (`cloudflare-worker/`, `.github/workflows/deploy-worker.yml`)
+### 6. Cloudflare Image Worker (`worker`, `cloudflare-worker/`, `.github/workflows/ci.yml` & `.github/workflows/deploy-worker.yml`)
 
-When modifying the Cloudflare image Worker (`cloudflare-worker/`), also run:
+Pull requests touching `cloudflare-worker/`, `.github/workflows/deploy-worker.yml`, or `eslint.config.js` run the path-filtered `worker` job in `.github/workflows/ci.yml` (aggregated under the required `test` status check), executing `npm run lint:worker` and `npx wrangler deploy --dry-run --outdir dist` without secrets. When modifying the Cloudflare image Worker (`cloudflare-worker/`), run:
 ```bash
+# Lint the Worker from repository root
+npm run lint:worker
+
 # Install Wrangler and run dry-run build without deploying
 npm --prefix cloudflare-worker ci
 (cd cloudflare-worker && npx wrangler deploy --dry-run --outdir dist)
@@ -208,7 +211,7 @@ node scratch/verify_worker_contract.mjs
 node scratch/verify_cloudflare_worker_origin.mjs
 ```
 
-*(Note: Pull requests run the dry-run build and Worker unit checks without secrets; CI validates the `CLOUDFLARE_API_TOKEN` secret in the `cloudflare-production` environment against the Cloudflare API in the `main`-only `deploy` job before deploying, so that check is CI-only and does not need to be run locally.)*
+*(Note: Pull requests run Worker lint, the dry-run build, and Worker unit checks without secrets in `.github/workflows/ci.yml` and `.github/workflows/deploy-worker.yml`; CI validates the `CLOUDFLARE_API_TOKEN` secret in the `cloudflare-production` environment against the Cloudflare API in the `main`-only `deploy` job of `.github/workflows/deploy-worker.yml` before deploying, so that check is CI-only and does not need to be run locally.)*
 
 ## Pull Request Previews (opt-in)
 
