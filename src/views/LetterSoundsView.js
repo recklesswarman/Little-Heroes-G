@@ -231,7 +231,7 @@ export function attachLetterSoundsListeners() {
     Sound.click?.();
     const prompt = getSoundCheckPrompt(checkIndex);
     const clueSpeech = `${prompt.target.say}, like ${prompt.target.word}.`;
-    speakCompanion(clueSpeech, { petId: 'rex' });
+    speakCompanion(clueSpeech);
     announceStatus(clueSpeech, { politeness: 'polite' });
   });
 
