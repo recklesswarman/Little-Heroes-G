@@ -6,7 +6,7 @@ uvicorn[standard]==0.58.0
 firebase-admin==7.8.0
 python-dotenv==1.2.4
 pydantic==2.14.4
-httpx==0.28.1
+httpx==0.29.0
 
 # Not a direct dependency of this service -- setuptools is pulled in
 # incidentally as Python bootstrap tooling, not used by any app code here.
