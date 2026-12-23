@@ -182,6 +182,7 @@ export function evaluateMainBranchRuleset({
   rulesetDetailsById = {},
 }) {
   const mismatches = [];
+  const warnings = [];
   const expectedName = expectedRuleset.name;
   const expectedTarget = expectedRuleset.target;
   const expectedEnforcement = expectedRuleset.enforcement;
@@ -232,7 +233,11 @@ export function evaluateMainBranchRuleset({
 
     const actualBypassActors = Array.isArray(primary.bypass_actors) ? primary.bypass_actors : null;
     if (actualBypassActors === null) {
-      mismatches.push(`${label}: bypass_actors missing from GitHub ruleset response`);
+      // GitHub only returns bypass_actors to callers with write access to the
+      // ruleset, which the read-only CI GITHUB_TOKEN never has.
+      warnings.push(
+        `${label}: bypass_actors not visible to this token; run locally with an admin token to verify them`
+      );
     } else if (actualBypassActors.length !== expectedBypassActors.length) {
       mismatches.push(
         `${label}: bypass_actors mismatch (expected ${JSON.stringify(expectedBypassActors)}, got ${JSON.stringify(actualBypassActors)})`
@@ -281,6 +286,7 @@ export function evaluateMainBranchRuleset({
   return {
     ok: mismatches.length === 0,
     mismatches,
+    warnings,
     summary: {
       expectedName,
       activeBranchRuleTypes,
@@ -346,6 +352,10 @@ export async function verifyMainBranchRuleset({
     rulesets,
     rulesetDetailsById,
   });
+
+  for (const warning of evaluation.warnings) {
+    logger.log(`::warning::${warning}`);
+  }
 
   if (evaluation.ok) {
     logger.log(

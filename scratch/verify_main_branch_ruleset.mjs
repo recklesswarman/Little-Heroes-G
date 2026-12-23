@@ -363,6 +363,29 @@ const expectedRuleset = loadExpectedRuleset();
   assert.equal(targetedLockResult.ok, true, 'a lock ruleset targeting real branches should not trigger zero-target drift');
 }
 
+// 5b. A read-only token gets no bypass_actors field: that must not be reported as drift
+{
+  const { fullProtectMain, summaryProtectMain, branchRules } = buildMatchingFixtures(expectedRuleset);
+  const { bypass_actors: _hidden, ...readOnlyDetail } = fullProtectMain;
+  const { fetchImpl } = createMockFetch({
+    branchRules,
+    rulesets: [summaryProtectMain],
+    detailsById: { [fullProtectMain.id]: readOnlyDetail },
+  });
+  const logger = createSilentLogger();
+
+  const result = await verifyMainBranchRuleset({
+    owner: 'recklesswarman',
+    repo: 'Little-Heroes-G',
+    token: 'test-token',
+    fetchImpl,
+    logger,
+  });
+  assert.deepEqual(result.mismatches, []);
+  assert.equal(result.ok, true);
+  assert.ok(logger.logs.some((m) => m.includes('bypass_actors not visible')), 'should warn that bypass_actors were not checked');
+}
+
 // 6. GitHub API HTTP failure surfaces an explicit error
 {
   const { fetchImpl } = createMockFetch({
