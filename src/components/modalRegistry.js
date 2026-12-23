@@ -210,7 +210,12 @@ export function requestModal(key, onReady, { force = false } = {}) {
     dismissed.delete(key);
   }
   awaitingRender.add(key);
-  scheduleLoadingFallback(key, onReady);
+  if (force) {
+    clearLoadingTimer(key);
+    loadingVisible.add(key);
+  } else {
+    scheduleLoadingFallback(key, onReady);
+  }
   loadModal(key, { op: force ? 'retryModal' : 'loadModal' })
     .catch((err) => {
       console.warn(`Couldn't load modal ${key}:`, err);
@@ -269,6 +274,8 @@ function triggerEventModal(key, payload, { onReady, isRetry = false, buttonEl = 
   if (existing) {
     activeEventTriggers.delete(key);
     dismissed.delete(key);
+    clearLoadingTimer(key);
+    loadingVisible.delete(key);
     replayEventModal(key, existing, payload, { onReady, buttonEl });
     return Promise.resolve(existing);
   }
@@ -278,7 +285,12 @@ function triggerEventModal(key, payload, { onReady, isRetry = false, buttonEl = 
   const token = (requestGeneration.get(key) || 0) + 1;
   requestGeneration.set(key, token);
   activeEventTriggers.set(key, { payload, buttonEl, token });
-  scheduleLoadingFallback(key, onReady);
+  if (isRetry) {
+    clearLoadingTimer(key);
+    loadingVisible.add(key);
+  } else {
+    scheduleLoadingFallback(key, onReady);
+  }
 
   return loadModal(key, { op: isRetry ? 'retryModal' : 'loadModal' })
     .then((mod) => {
@@ -316,6 +328,10 @@ export function retryModal(key, onReady) {
   if (typeof onReady === 'function') registeredOnReady = onReady;
   failedAt.delete(key);
   dismissed.delete(key);
+  if (!loaded.has(key)) {
+    clearLoadingTimer(key);
+    loadingVisible.add(key);
+  }
   if (activeEventTriggers.has(key)) {
     const entry = activeEventTriggers.get(key);
     triggerEventModal(key, entry.payload, {

@@ -487,11 +487,21 @@ export function syncModalDialogA11y({ appRoot = null, beforeRenderFocus = null, 
   }
 
   // 2. Push any newly mounted modals onto the top of the stack
+  const inheritedFallbackOpener =
+    topWasClosed && prevTop?.modalId === 'lazy-modal-fallback' ? closedTopOpener : null;
   const existingIds = new Set(nextStack.map((e) => e.modalId));
   let newlyOpenedTop = false;
   for (const [modalId] of mountedById.entries()) {
     if (!existingIds.has(modalId)) {
-      const opener = externalOpener || pendingExternalOpener || beforeRenderFocus || lastKnownPageFocus || null;
+      const effectiveBeforeRenderFocus =
+        beforeRenderFocus && beforeRenderFocus.modalId === 'lazy-modal-fallback' ? null : beforeRenderFocus;
+      const opener =
+        inheritedFallbackOpener ||
+        externalOpener ||
+        pendingExternalOpener ||
+        effectiveBeforeRenderFocus ||
+        lastKnownPageFocus ||
+        null;
       pendingExternalOpener = null;
       nextStack.push({ modalId, opener });
       existingIds.add(modalId);

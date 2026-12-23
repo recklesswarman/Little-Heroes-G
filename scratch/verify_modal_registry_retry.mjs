@@ -33,6 +33,12 @@ import {
   resetModalRegistryForTests
 } from '../src/components/modalRegistry.js';
 import { resetTelemetryState } from '../src/services/telemetryService.js';
+import {
+  LIVE_REGION_POLITE_ID,
+  initLiveRegions,
+  announceStatus,
+  cancelPendingAnnouncement
+} from '../src/utils/liveAnnouncer.js';
 
 const ROOT = process.cwd();
 const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
@@ -485,6 +491,24 @@ await test('DashboardView.js, main.js, and TopHeader.js preserve integration and
   assert.ok(mainSrc.includes('data-modal-fallback-retry'), 'main.js must wire Try again button');
   assert.ok(mainSrc.includes('data-modal-fallback-close'), 'main.js must wire Close button');
   assert.ok(mainSrc.includes('role="alert"'), 'main.js fallback dialog must include role="alert" on failure');
+  assert.ok(
+    mainSrc.includes("from './utils/liveAnnouncer.js'") && mainSrc.includes('announceStatus('),
+    'main.js must import and call announceStatus from liveAnnouncer.js for loading fallback status'
+  );
+  assert.ok(
+    mainSrc.includes('cancelPendingAnnouncement('),
+    'main.js must cancel stale pending polite announcements when loading finishes before the next frame'
+  );
+  const fallbackFnMatch = mainSrc.match(/function renderModalFallbackDialog\(fallback\)[\s\S]*?\n\}/);
+  assert.ok(fallbackFnMatch, 'main.js must define renderModalFallbackDialog');
+  assert.ok(
+    fallbackFnMatch[0].includes('aria-busy="true"'),
+    'renderModalFallbackDialog must keep aria-busy="true" on the loading paragraph'
+  );
+  assert.ok(
+    !fallbackFnMatch[0].includes('role="status"') && !fallbackFnMatch[0].includes('aria-live="polite"'),
+    'renderModalFallbackDialog must not add a duplicate inline role="status" or aria-live="polite" inside #app'
+  );
   assert.ok(mainSrc.includes('landing-retry-btn'), 'main.js must preserve landing_auth standalone retry screen');
   assert.ok(mainSrc.includes("'vite:preloadError'"), 'main.js must preserve vite:preloadError reload handler');
 
@@ -495,6 +519,123 @@ await test('DashboardView.js, main.js, and TopHeader.js preserve integration and
     lockIdx !== -1 && dispatchIdx !== -1 && lockIdx < dispatchIdx,
     'TopHeader.js #header-lock-btn must always lock the parent session before dispatching open-parent-modal'
   );
+});
+
+// 11. Retry immediately returns loading fallback synchronously (no 250ms unmount gap) for state-driven and event-driven modals
+await test('retryModal keeps loading fallback visible synchronously without waiting LOADING_DIALOG_DELAY_MS', async () => {
+  // 11A. State-driven modal retry
+  let failState = true;
+  let resolveStateRetry;
+  setModalLoaderForTests('pet_locker', () => {
+    if (failState) return Promise.reject(new Error('NetworkError'));
+    return new Promise((res) => { resolveStateRetry = res; });
+  });
+
+  requestModal('pet_locker', () => {});
+  await flushMicrotasks();
+  assert.deepEqual(getActiveModalFallback(['pet_locker']), {
+    key: 'pet_locker',
+    status: 'failed',
+    label: MODAL_LABELS.pet_locker
+  });
+
+  failState = false;
+  retryModal('pet_locker', () => {});
+  // Synchronous check immediately after retryModal (simulating immediate renderApp() in main.js)
+  assert.equal(getModalState('pet_locker'), 'loading');
+  assert.deepEqual(
+    getActiveModalFallback(['pet_locker']),
+    { key: 'pet_locker', status: 'loading', label: MODAL_LABELS.pet_locker },
+    'state-driven retryModal must return loading fallback immediately without 250ms gap'
+  );
+
+  resolveStateRetry({ renderPetLockerModal: () => '<div>locker</div>' });
+  await flushMicrotasks();
+  assert.equal(getModalState('pet_locker'), 'loaded');
+  assert.equal(getActiveModalFallback(['pet_locker']), null);
+
+  // 11B. Event-driven modal retry
+  let failEvent = true;
+  let resolveEventRetry;
+  setModalLoaderForTests('chore_photo_proof', () => {
+    if (failEvent) return Promise.reject(new Error('NetworkError'));
+    return new Promise((res) => { resolveEventRetry = res; });
+  });
+
+  openChorePhotoProofModal({ id: 'task_retry_sync' }, () => {});
+  await flushMicrotasks();
+  assert.deepEqual(getActiveModalFallback([]), {
+    key: 'chore_photo_proof',
+    status: 'failed',
+    label: MODAL_LABELS.chore_photo_proof
+  });
+
+  failEvent = false;
+  retryModal('chore_photo_proof', () => {});
+  // Synchronous check immediately after retryModal
+  assert.equal(getModalState('chore_photo_proof'), 'loading');
+  assert.deepEqual(
+    getActiveModalFallback([]),
+    { key: 'chore_photo_proof', status: 'loading', label: MODAL_LABELS.chore_photo_proof },
+    'event-driven retryModal must return loading fallback immediately without 250ms gap'
+  );
+
+  resolveEventRetry({ chorePhotoProofModal: { open: () => {} } });
+  await flushMicrotasks();
+  assert.equal(getModalState('chore_photo_proof'), 'loaded');
+  assert.equal(getActiveModalFallback([]), null);
+});
+
+// 12. Shared polite live region announces loading status and supports sub-frame cancellation
+await test('announceStatus uses #lh-live-region-polite and cancelPendingAnnouncement prevents stale sub-frame speech', async () => {
+  const prevRaf = globalThis.requestAnimationFrame;
+  const prevCancelRaf = globalThis.cancelAnimationFrame;
+  const rafQueue = new Map();
+  let nextRafId = 1;
+  globalThis.requestAnimationFrame = (cb) => {
+    const id = nextRafId++;
+    rafQueue.set(id, cb);
+    return id;
+  };
+  globalThis.cancelAnimationFrame = (id) => {
+    rafQueue.delete(id);
+  };
+
+  try {
+    const regions = initLiveRegions();
+    assert.ok(regions?.polite, 'initLiveRegions must mount polite region');
+    assert.equal(regions.polite.id, LIVE_REGION_POLITE_ID);
+    assert.equal(regions.polite.getAttribute('role'), 'status');
+    assert.equal(regions.polite.getAttribute('aria-live'), 'polite');
+    assert.equal(regions.polite.getAttribute('aria-atomic'), 'true');
+
+    // Queued polite loading announcement commits on next animation frame
+    assert.equal(announceStatus('Opening the Pet Locker…', { politeness: 'polite' }), true);
+    assert.equal(regions.polite.textContent, '', 'region is cleared synchronously before rAF commit');
+    for (const [id, cb] of Array.from(rafQueue.entries())) {
+      rafQueue.delete(id);
+      cb();
+    }
+    assert.equal(regions.polite.textContent, 'Opening the Pet Locker…');
+
+    // Sub-frame resolution cancels stale loading announcement before rAF fires
+    assert.equal(announceStatus('Opening your reward…', { politeness: 'polite' }), true);
+    assert.equal(
+      cancelPendingAnnouncement({ politeness: 'polite', message: 'Different message' }),
+      false,
+      'cancelPendingAnnouncement must not cancel an unrelated message'
+    );
+    assert.equal(
+      cancelPendingAnnouncement({ politeness: 'polite', message: 'Opening your reward…' }),
+      true,
+      'cancelPendingAnnouncement must cancel matching pending loading message'
+    );
+    assert.equal(rafQueue.size, 0, 'cancelled rAF must be removed from queue');
+    assert.equal(regions.polite.textContent, '', 'cancelled loading message must not commit');
+  } finally {
+    globalThis.requestAnimationFrame = prevRaf;
+    globalThis.cancelAnimationFrame = prevCancelRaf;
+  }
 });
 
 console.log(`\nMODAL REGISTRY RETRY RESULTS: ${passed} PASSED, ${failures} FAILED`);

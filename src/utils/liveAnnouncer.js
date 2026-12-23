@@ -100,9 +100,33 @@ export function announceStatus(message, { politeness = 'polite' } = {}) {
   };
 
   if (typeof requestAnimationFrame === 'function') {
-    pendingWrites[channel] = { kind: 'raf', id: requestAnimationFrame(commit) };
+    pendingWrites[channel] = { kind: 'raf', id: requestAnimationFrame(commit), text };
   } else {
-    pendingWrites[channel] = { kind: 'timeout', id: setTimeout(commit, 0) };
+    pendingWrites[channel] = { kind: 'timeout', id: setTimeout(commit, 0), text };
   }
+  return true;
+}
+
+/**
+ * Cancels a queued (not yet committed) announcement on the given channel.
+ * When `message` is provided, only cancels if the pending write matches that
+ * exact message so unrelated announcements are never dropped.
+ *
+ * @param {{ politeness?: 'polite' | 'assertive', message?: string }} [options]
+ * @returns {boolean} whether a pending announcement was cancelled
+ */
+export function cancelPendingAnnouncement({ politeness = 'polite', message } = {}) {
+  const channel = politeness === 'assertive' ? 'assertive' : 'polite';
+  const pending = pendingWrites[channel];
+  if (!pending) return false;
+  if (message !== undefined && pending.text !== String(message).trim()) {
+    return false;
+  }
+  if (pending.kind === 'raf' && typeof cancelAnimationFrame === 'function') {
+    cancelAnimationFrame(pending.id);
+  } else if (pending.kind === 'timeout') {
+    clearTimeout(pending.id);
+  }
+  pendingWrites[channel] = null;
   return true;
 }
