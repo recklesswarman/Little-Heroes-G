@@ -1,9 +1,60 @@
 import { store } from '../state/store.js';
-import { Sound } from '../audio/sfx.js';
+import { Sound } from '../audio/soundFacade.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { renderTabList, renderTabPanel, bindTabList } from '../utils/ariaControls.js';
-import { firebaseAuth } from '../services/firebaseAuthService.js';
 import { renderFormField, setFieldError } from '../utils/formFieldHelpers.js';
+import { ignoreExpectedError } from '../services/telemetryService.js';
+
+let cachedFirebaseAuth = null;
+let firebaseAuthLoadPromise = null;
+
+function getLoadedFirebaseAuthSync() {
+  if (cachedFirebaseAuth) return cachedFirebaseAuth;
+  // Vite statically defines import.meta.env in browser builds, so this
+  // Node-only fallback is dead-code eliminated during `vite build`.
+  if (typeof import.meta.env !== 'undefined') return null;
+  if (!globalThis.process?.versions?.node) return null;
+  if (typeof import.meta?.url !== 'string' || !import.meta.url.startsWith('file:')) return null;
+  try {
+    const modBuiltin = globalThis.process.getBuiltinModule?.('module');
+    if (!modBuiltin?.createRequire) return null;
+    const req = modBuiltin.createRequire(import.meta.url);
+    const loaded = req('../services/firebaseAuthService.js');
+    if (loaded?.firebaseAuth) {
+      cachedFirebaseAuth = loaded.firebaseAuth;
+      return cachedFirebaseAuth;
+    }
+  } catch (err) {
+    ignoreExpectedError('Node createRequire unavailable for firebaseAuthService', err);
+  }
+  return null;
+}
+
+/**
+ * Loads firebaseAuthService on demand so the sign-in modal stays decoupled from
+ * firebase-auth and firebase-firestore until a parent initiates authentication.
+ */
+export async function loadFirebaseAuth() {
+  const existing = getLoadedFirebaseAuthSync();
+  if (existing) return existing;
+  if (!firebaseAuthLoadPromise) {
+    firebaseAuthLoadPromise = import('../services/firebaseAuthService.js')
+      .then((mod) => {
+        if (!mod?.firebaseAuth) {
+          throw new Error('Could not load sign-in service. Please check your internet connection and try again.');
+        }
+        cachedFirebaseAuth = mod.firebaseAuth;
+        return cachedFirebaseAuth;
+      })
+      .catch((err) => {
+        firebaseAuthLoadPromise = null;
+        const loadErr = new Error('Could not connect to sign-in right now. Check your internet connection and try again.');
+        loadErr.cause = err;
+        throw loadErr;
+      });
+  }
+  return firebaseAuthLoadPromise;
+}
 
 const DEFAULT_RESET_PROMPT_TEXT = 'Enter your parent email address and we will send you a password reset link.';
 
@@ -352,6 +403,9 @@ export function attachParentAuthPanelListeners({
       store.notify();
 
       try {
+        const bootstrapPending = store.ensureCloudServicesBootstrapped?.();
+        if (bootstrapPending) await bootstrapPending;
+        const firebaseAuth = getLoadedFirebaseAuthSync() || await loadFirebaseAuth();
         const mode = getEmailMode();
         if (mode === 'reset') {
           await firebaseAuth.sendPasswordReset(email);
@@ -387,6 +441,9 @@ export function attachParentAuthPanelListeners({
     store.notify();
 
     try {
+      const bootstrapPending = store.ensureCloudServicesBootstrapped?.();
+      if (bootstrapPending) await bootstrapPending;
+      const firebaseAuth = getLoadedFirebaseAuthSync() || await loadFirebaseAuth();
       await firebaseAuth.signInWithGoogle();
     } catch (err) {
       console.warn(googleErrorLogLabel, err);
@@ -399,6 +456,13 @@ export function attachParentAuthPanelListeners({
   };
 
   const googleBtn = document.getElementById(googleBtnId);
+  if (googleBtn || (emailFormId && document.getElementById(emailFormId))) {
+    // Load sign-in services while the panel is on screen: a download between the tap
+    // and signInWithPopup would let the browser block the popup.
+    Promise.all([store.ensureCloudServicesBootstrapped?.(), loadFirebaseAuth()]).catch((err) => {
+      ignoreExpectedError('Cloud services preload failed; the sign-in tap retries', err);
+    });
+  }
   if (googleBtn) {
     googleBtn.addEventListener('click', runGoogleSignIn);
   }
