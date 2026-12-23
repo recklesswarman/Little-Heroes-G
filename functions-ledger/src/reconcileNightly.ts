@@ -1,5 +1,4 @@
 import { FieldPath, Firestore, QueryDocumentSnapshot, Timestamp } from "firebase-admin/firestore";
-import { defineSecret } from "firebase-functions/params";
 import { onSchedule } from "firebase-functions/v2/scheduler";
 import { ReconcileWalletCheckpoint, reconcileWalletIncremental } from "./handler";
 import {
@@ -14,9 +13,6 @@ import {
   redactHouseholdPaths,
   runLedgerScheduledWithTrace
 } from "./logging";
-
-export const NTFY_URL_SECRET = defineSecret("NTFY_URL");
-export const NTFY_OPS_TOKEN_SECRET = defineSecret("NTFY_OPS_TOKEN");
 
 export interface LoggerLike {
   info: (message: string, ...args: any[]) => void;
@@ -715,8 +711,7 @@ export function createNightlyReconcileJob(
       region: "us-central1",
       minInstances: 0,
       memory: "256MiB",
-      timeoutSeconds: NIGHTLY_RECONCILE_TIMEOUT_SECONDS,
-      secrets: [NTFY_URL_SECRET, NTFY_OPS_TOKEN_SECRET]
+      timeoutSeconds: NIGHTLY_RECONCILE_TIMEOUT_SECONDS
     },
     async () => {
       await runLedgerScheduledWithTrace(
@@ -743,17 +738,7 @@ export function createNightlyReconcileJob(
           const message = `Nightly reconcile ${summary.dateKey}: checked ${summary.householdsChecked} household(s), ${summary.walletsChecked} wallet(s), drifts=${summary.driftsFound}, errors=${summary.errorsFound}`;
           if (summary.driftsFound > 0 || summary.errorsFound > 0) {
             emitLedgerLog("warn", "ledger_reconcile_summary", message, fields, options.logger);
-            const alertOptions: SendLedgerAlertOptions = options.env
-              ? options
-              : {
-                  ...options,
-                  env: {
-                    ...process.env,
-                    NTFY_URL: NTFY_URL_SECRET.value() || process.env.NTFY_URL,
-                    NTFY_OPS_TOKEN: NTFY_OPS_TOKEN_SECRET.value() || process.env.NTFY_OPS_TOKEN
-                  }
-                };
-            await sendLedgerReconcileAlert(summary, alertOptions);
+            await sendLedgerReconcileAlert(summary, options);
           } else {
             emitLedgerLog("info", "ledger_reconcile_summary", message, fields, options.logger);
           }

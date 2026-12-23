@@ -22,11 +22,7 @@ const {
   createCleanupAuth,
   createTestDataCleanupJob
 } = require("../lib/testDataCleanup");
-const {
-  createNightlyReconcileJob,
-  NTFY_URL_SECRET,
-  NTFY_OPS_TOKEN_SECRET
-} = require("../lib/reconcileNightly");
+const { createNightlyReconcileJob } = require("../lib/reconcileNightly");
 const ledgerIndex = require("../lib/index");
 
 async function captureLedgerLogs(fn) {
@@ -607,16 +603,12 @@ describe("testDataCleanupNightly fatal error handling, per-account errors, and t
   });
 });
 
-describe("ledgerReconcileNightly secrets, trace context, and outbound ntfy headers", () => {
-  it("declares NTFY_URL and NTFY_OPS_TOKEN Secret Manager bindings on the scheduled endpoint", () => {
-    assert.equal(NTFY_URL_SECRET.name, "NTFY_URL");
-    assert.equal(NTFY_OPS_TOKEN_SECRET.name, "NTFY_OPS_TOKEN");
-    const secretKeys = (ledgerIndex.ledgerReconcileNightly.__endpoint.secretEnvironmentVariables || []).map((s) => s.key);
-    assert.ok(secretKeys.includes("NTFY_URL"), "ledgerReconcileNightly must bind NTFY_URL secret");
-    assert.ok(secretKeys.includes("NTFY_OPS_TOKEN"), "ledgerReconcileNightly must bind NTFY_OPS_TOKEN secret");
+describe("ledgerReconcileNightly trace context, and outbound ntfy headers", () => {
+  it("binds no Secret Manager secrets, so deploys do not depend on secrets that may not exist", () => {
+    assert.ok(!JSON.stringify(ledgerIndex.ledgerReconcileNightly.__endpoint).includes("NTFY_"));
   });
 
-  it("executes inside a trace context, attaches X-Request-Id and traceparent to ntfy POSTs, and reads secret env bindings", async () => {
+  it("executes inside a trace context, attaches X-Request-Id and traceparent to ntfy POSTs, and reads NTFY env settings", async () => {
     const rawCode = "HERO-2468";
     const hhRef = {
       id: rawCode,
