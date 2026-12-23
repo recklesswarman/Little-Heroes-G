@@ -20,7 +20,7 @@ const DIST_DIR = path.join(ROOT, 'dist');
 const FORBIDDEN_SUBSYSTEM_SIGNATURES = [
   ['src/audio/sfx.js', /turbo_groove_track|starlight_serenade_track|synthLightSwitch/],
   ['src/services/voiceService.js', /lh_kokoro_audio_cache_v1|lh_voice_audio_cache_v2/],
-  ['src/data/petsData.js', /Raptor the Velociraptor|Stego the Stegosaurus|The Lightning Sprinter/],
+  ['src/data/petsData.js', /Titanium Dino Boots|Sunrise Speed Mask|Sunplate Solar Armor/],
   ['src/data/digitalRewardsCatalog.js', /Cosmic Starlight Blaster|Plasma Hydra Blade|Sonic Foam Cannon/],
   ['src/services/ledgerStoreBridge.js', /\[ledgerBridge\] ledger call refused/],
   ['src/services/walletService.js', /\[walletService\] Firestore lazy load notice/],

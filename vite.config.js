@@ -1,6 +1,6 @@
 import 'dotenv/config';
 import { execSync } from 'child_process';
-import { readFileSync } from 'fs';
+import { existsSync, readFileSync } from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { defineConfig } from 'vite';
@@ -363,14 +363,131 @@ function geminiServerPlugin() {
   };
 }
 
+const STATIC_PRECACHE_ALLOWLIST = new Set([
+  'index.html',
+  'manifest.json',
+  'favicon-32.png',
+  'icon-192.png'
+]);
+
+const WORKBOX_WINDOW_RE = /^assets\/workbox-window[^/]*\.js$/;
+
+function normalizeBasePrefix(rawBase = '/') {
+  const trimmed = String(rawBase || '/').trim();
+  if (!trimmed || trimmed === '/' || trimmed === './') return '/';
+  const withLeading = trimmed.startsWith('/') ? trimmed : `/${trimmed}`;
+  return withLeading.endsWith('/') ? withLeading : `${withLeading}/`;
+}
+
+export function normalizeAssetUrl(rawUrl, rawBase = '/') {
+  if (typeof rawUrl !== 'string') return '';
+  const trimmed = rawUrl.trim();
+  if (!trimmed || /^(?:https?:)?\/\//i.test(trimmed) || trimmed.startsWith('data:')) {
+    return '';
+  }
+  const withoutQuery = trimmed.split('?')[0].split('#')[0];
+  const basePrefix = normalizeBasePrefix(rawBase);
+  let normalized = withoutQuery;
+  if (basePrefix !== '/' && normalized.startsWith(basePrefix)) {
+    normalized = normalized.slice(basePrefix.length);
+  } else if (basePrefix !== '/' && normalized.startsWith(basePrefix.slice(1))) {
+    normalized = normalized.slice(basePrefix.length - 1);
+  }
+  return normalized.replace(/^(?:\.\/|\/)+/, '');
+}
+
+/**
+ * Extracts all local entry JS (<script type="module" src>, <link rel="modulepreload" href>)
+ * and entry CSS (<link rel="stylesheet" href>, <link rel="preload" as="style" href>)
+ * asset paths from built dist/index.html, normalized relative to dist/.
+ */
+export function extractEntryAssetsFromHtml(html, rawBase = '/') {
+  if (typeof html !== 'string' || !html.length) return [];
+  const assets = [];
+  const seen = new Set();
+  const addAsset = (rawUrl) => {
+    const normalized = normalizeAssetUrl(rawUrl, rawBase);
+    if (normalized && normalized.startsWith('assets/') && !seen.has(normalized)) {
+      seen.add(normalized);
+      assets.push(normalized);
+    }
+  };
+
+  for (const match of html.matchAll(/<script\b([^>]*)>/gi)) {
+    const attrs = match[1];
+    if (!/\btype=["']module["']/i.test(attrs)) continue;
+    const srcMatch = attrs.match(/\bsrc=["']([^"']+)["']/i);
+    if (srcMatch) addAsset(srcMatch[1]);
+  }
+
+  for (const match of html.matchAll(/<link\b([^>]*)>/gi)) {
+    const attrs = match[1];
+    const relMatch = attrs.match(/\brel=["']([^"']+)["']/i);
+    if (!relMatch) continue;
+    const rel = relMatch[1].trim().toLowerCase();
+    const isEntryLink =
+      rel === 'modulepreload' ||
+      rel === 'stylesheet' ||
+      (rel === 'preload' && /\bas=["']style["']/i.test(attrs));
+    if (!isEntryLink) continue;
+    const hrefMatch = attrs.match(/\bhref=["']([^"']+)["']/i);
+    if (hrefMatch) addAsset(hrefMatch[1]);
+  }
+
+  return assets;
+}
+
+/**
+ * Workbox manifestTransform that runs during vite-plugin-pwa's closeBundle after
+ * dist/index.html is emitted, keeping only the initial app shell (static shell
+ * files, workbox-window, and every entry JS/CSS asset referenced by dist/index.html).
+ */
+export function createEntryPrecacheTransform({ distDir, base: rawBase = '/' }) {
+  return (manifestEntries) => {
+    const indexHtmlPath = path.join(distDir, 'index.html');
+    if (!existsSync(indexHtmlPath)) {
+      throw new Error(`PWA precache transform could not find built index.html at ${indexHtmlPath}`);
+    }
+    const html = readFileSync(indexHtmlPath, 'utf8');
+    const entryAssets = extractEntryAssetsFromHtml(html, rawBase);
+    if (!entryAssets.some((asset) => asset.endsWith('.js'))) {
+      throw new Error(`PWA precache transform found 0 entry JS assets in ${indexHtmlPath}`);
+    }
+    const entryAssetSet = new Set(entryAssets);
+    const matchedEntryAssets = new Set();
+
+    const manifest = manifestEntries.filter((entry) => {
+      const normalized = normalizeAssetUrl(entry.url, rawBase);
+      if (STATIC_PRECACHE_ALLOWLIST.has(normalized) || WORKBOX_WINDOW_RE.test(normalized)) {
+        return true;
+      }
+      if (entryAssetSet.has(normalized)) {
+        matchedEntryAssets.add(normalized);
+        return true;
+      }
+      return false;
+    });
+
+    const missingEntryAssets = entryAssets.filter((asset) => !matchedEntryAssets.has(asset));
+    if (missingEntryAssets.length > 0) {
+      throw new Error(
+        `PWA precache transform could not match entry asset(s) from index.html in Workbox manifest: ${missingEntryAssets.join(', ')}`
+      );
+    }
+
+    return { manifest, warnings: [] };
+  };
+}
+
 // Offline support via vite-plugin-pwa (Workbox generateSW). Only the initial
-// app shell (index.html, manifest, icons, entry JS/CSS, and workbox-window) is
-// precached with content hashes; lazy view chunks, optional self-hosted fonts,
-// Lottie animations, and large public/ media (3D models, audio, images, ~45 MB)
-// are runtime-cached on first use so the first install stays small. Old
-// precaches are removed on activate (cleanupOutdatedCaches), and new builds
+// app shell (index.html, manifest, icons, entry JS/CSS derived from dist/index.html,
+// and workbox-window) is precached with content hashes; lazy view chunks, optional
+// self-hosted fonts, Lottie animations, and large public/ media (3D models, audio,
+// images, ~45 MB) are runtime-cached on first use so the first install stays small.
+// Old precaches are removed on activate (cleanupOutdatedCaches), and new builds
 // wait in the background until the family confirms via the prompted update card.
-function pwaPlugin() {
+function pwaPlugin(basePath) {
+  const distDir = path.resolve(fileURLToPath(new URL('./dist', import.meta.url)));
   return VitePWA({
     registerType: 'prompt',
     injectRegister: false, // registered from src/pwa/registerServiceWorker.js
@@ -382,11 +499,16 @@ function pwaPlugin() {
         'manifest.json',
         'favicon-32.png',
         'icon-192.png',
-        'assets/index-*.{js,css}',
-        'assets/serverApi-*.js',
-        'assets/workbox-window*.js'
+        'assets/*.{js,css}'
       ],
-      globIgnores: ['**/node_modules/**', 'assets/3d/**', 'voice-lab.html', '404.html'],
+      // The vendor patterns below are large lazy chunks: never boot assets, and over the
+      // per-file precache limit, which Workbox would otherwise report as a build error.
+      globIgnores: [
+        '**/node_modules/**', 'assets/3d/**', 'voice-lab.html', '404.html',
+        'assets/model-viewer-*.js', 'assets/runtime-classicRuntime-*.js', 'assets/runtime-chunk-*.js',
+          'assets/firebase-firestore-*.js', 'assets/echartsSetup-*.js'
+      ],
+      manifestTransforms: [createEntryPrecacheTransform({ distDir, base: basePath })],
       maximumFileSizeToCacheInBytes: bundleBudgets.maxPrecacheFileBytes,
       navigateFallback: 'index.html',
       navigateFallbackDenylist: [/^\/api\//, /\/voice-lab\.html$/],
@@ -544,52 +666,71 @@ const isGitHubActions = process.env.GITHUB_ACTIONS === 'true';
 const base = process.env.VITE_BASE_PATH || (process.env.TARGET_HOST === 'firebase' ? '/' : (isGitHubActions ? '/Little-Heroes-G/' : '/'));
 
 export default defineConfig({
-  plugins: [materialIconSubsetPlugin(), telemetryBeaconBasePlugin(), geminiServerPlugin(), pwaPlugin(), nonBlockingEntryCssPlugin()],
+  plugins: [materialIconSubsetPlugin(), telemetryBeaconBasePlugin(), geminiServerPlugin(), pwaPlugin(base), nonBlockingEntryCssPlugin()],
   base,
   build: {
     chunkSizeWarningLimit: Math.ceil(bundleBudgets.maxChunkBytes / 1000),
-    rollupOptions: {
+    rolldownOptions: {
       input: {
         index: fileURLToPath(new URL('./index.html', import.meta.url)),
         voiceLab: fileURLToPath(new URL('./voice-lab.html', import.meta.url))
       },
       output: {
-        manualChunks(id) {
-          if (id.includes('/src/services/serverApi.js')) {
-            return 'serverApi';
-          }
-          if (id.includes('node_modules')) {
-            if (
-              id.includes('@firebase/firestore') ||
-              id.includes('/firebase/firestore/') ||
-              id.includes('@firebase/webchannel-wrapper') ||
-              id.includes('/re2js/')
-            ) {
-              return 'firebase-firestore';
+        codeSplitting: {
+          groups: [
+            {
+              name: 'serverApi',
+              priority: 40,
+              test: /[\\/]src[\\/]services[\\/]serverApi\.js$/
+            },
+            {
+              name: 'firebase-firestore',
+              priority: 30,
+              test: /node_modules.*(?:@firebase[\\/]firestore|[\\/]firebase[\\/]firestore[\\/]|@firebase[\\/]webchannel-wrapper|[\\/]re2js[\\/])/
+            },
+            {
+              name: 'firebase-auth',
+              priority: 30,
+              test: /node_modules.*(?:@firebase[\\/]auth|[\\/]firebase[\\/]auth[\\/])/
+            },
+            {
+              name: 'firebase-storage',
+              priority: 30,
+              test: /node_modules.*(?:@firebase[\\/]storage|[\\/]firebase[\\/]storage[\\/])/
+            },
+            {
+              name: 'firebase-functions',
+              priority: 30,
+              test: /node_modules.*(?:@firebase[\\/]functions|[\\/]firebase[\\/]functions[\\/])/
+            },
+            {
+              name: 'firebase-ai',
+              priority: 30,
+              test: /node_modules.*(?:@firebase[\\/]ai|[\\/]firebase[\\/]ai[\\/])/
+            },
+            {
+              name: 'firebase-core',
+              priority: 30,
+              test: /node_modules.*(?:@firebase[\\/]app|[\\/]firebase[\\/]app[\\/]|@firebase[\\/]util|@firebase[\\/]component|@firebase[\\/]logger)/
+            },
+            {
+              name: 'app-shared',
+              priority: 20,
+              tags: ['$initial'],
+              minShareCount: 2,
+              test: (id) => {
+                if (/[\\/]src[\\/](?:voiceLab[\\/]|config[\\/]firebase\.js$|services[\\/]memberAuthClient\.js$|data[\\/]petsData\.js$)/.test(id)) {
+                  return false;
+                }
+                return /[\\/](?:src|shared)[\\/]/.test(id) || /modulepreload-polyfill|preload-helper/.test(id);
+              }
+            },
+            {
+              name: 'stream-telemetry',
+              priority: 10,
+              test: /[\\/]src[\\/]services[\\/]streamLifecycleMonitor\.js$/
             }
-            if (id.includes('@firebase/auth') || id.includes('/firebase/auth/')) {
-              return 'firebase-auth';
-            }
-            if (id.includes('@firebase/storage') || id.includes('/firebase/storage/')) {
-              return 'firebase-storage';
-            }
-            if (id.includes('@firebase/functions') || id.includes('/firebase/functions/')) {
-              return 'firebase-functions';
-            }
-            if (id.includes('@firebase/ai') || id.includes('/firebase/ai/')) {
-              return 'firebase-ai';
-            }
-            if (
-              id.includes('@firebase/app') ||
-              id.includes('/firebase/app/') ||
-              id.includes('@firebase/util') ||
-              id.includes('@firebase/component') ||
-              id.includes('@firebase/logger')
-            ) {
-              return 'firebase-core';
-            }
-          }
-          return undefined;
+          ]
         }
       }
     }

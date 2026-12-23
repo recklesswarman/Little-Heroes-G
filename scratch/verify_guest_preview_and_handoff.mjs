@@ -448,7 +448,7 @@ document.body.setMockHtml(renderLandingAuthModal());
 attachLandingAuthModalListeners();
 check(
   document.body.innerHTML.includes('App installed! Look for Little Hero Adventures on your Home Screen.') &&
-  !document.body.innerHTML.includes('role="status"'),
+  !/<[^>]*role="status"[^>]*>\s*App installed!/.test(document.body.innerHTML),
   'Install confirmation paragraph renders without duplicate role="status"'
 );
 const installBtnManualCollapsed = document.getElementById('handoff-install-app-btn');

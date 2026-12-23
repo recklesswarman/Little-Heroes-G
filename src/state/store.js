@@ -42,6 +42,7 @@ import {
   ageBandToReadingLevel,
   readingLevelToBookLevel
 } from '../../shared/heroPersonalization.js';
+import { buildStarterHabitIslands } from '../../shared/heroPersonalizationPresets.js';
 import {
   getPetsDatabase,
   getPetByIdSafe as getPetById,
@@ -1351,6 +1352,7 @@ class Store {
     this._isPreviewMode = false;
     this._previewSignUpPrompt = null;
     this.syncService = null;
+    this._cloudBootstrapHandler = null;
     this._dirtyDomains = new Map();
     this._dirtyDomainSeq = 0;
     this._domainPersistScheduled = false;
@@ -1461,6 +1463,21 @@ class Store {
 
   setSyncService(service) {
     this.syncService = service;
+  }
+
+  setCloudBootstrapHandler(handler) {
+    this._cloudBootstrapHandler = typeof handler === 'function' ? handler : null;
+  }
+
+  hasCloudBootstrapHandler() {
+    return typeof this._cloudBootstrapHandler === 'function';
+  }
+
+  ensureCloudServicesBootstrapped() {
+    if (this.syncService || typeof this._cloudBootstrapHandler !== 'function') {
+      return null;
+    }
+    return this._cloudBootstrapHandler();
   }
 
   loadState() {
@@ -11839,6 +11856,7 @@ class Store {
    * starts cloud sync.
    */
   async _provisionHousehold(options = {}) {
+    // No bootstrap wait here: the household must be saved locally before any download.
     const { provisionHousehold } = await import('./householdProvisioner.js');
     return provisionHousehold(this, options);
   }
@@ -12133,7 +12151,6 @@ class Store {
     }
 
     // Build starter habits tailored to selected focusHabits (with dentist & parent-approved fallback)
-    const { buildStarterHabitIslands } = await import('../../shared/heroPersonalizationPresets.js');
     this.state.habitIslands = buildStarterHabitIslands(safeFocusHabits).map((h) => this.normalizeHabitIsland(h));
 
     this.state.isPreviewMode = false;
@@ -12194,6 +12211,10 @@ class Store {
         code: 'RETIRED_CODE',
         error: `"${cleanCode}" is an old shared code that is no longer used. Ask your family's parent for your household's own code, or create a new household.`
       };
+    }
+
+    if (!this.syncService && typeof this._cloudBootstrapHandler === 'function') {
+      await this._cloudBootstrapHandler();
     }
 
     if (!this.syncService || typeof this.syncService.joinHousehold !== 'function') {

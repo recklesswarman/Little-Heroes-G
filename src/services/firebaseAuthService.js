@@ -473,6 +473,18 @@ class FirebaseAuthService {
         store.saveState(false);
       }
     } else {
+      // If a simulated local parent session is actively onboarding (not yet configured),
+      // ignore a late initial onAuthStateChanged(null) callback from deferred cloud bootstrap
+      // so it does not prematurely mark the unconfigured household as local-only/ready.
+      if (
+        !user &&
+        !state.isHouseholdConfigured &&
+        typeof state.household?.parentUser?.uid === 'string' &&
+        state.household.parentUser.uid.startsWith('simulated_parent_')
+      ) {
+        return;
+      }
+
       if (user?.isAnonymous) {
         console.log("Firebase Auth: Anonymous session active (treating as unlinked device session, not a parent account)");
       } else {

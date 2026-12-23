@@ -177,10 +177,24 @@ export async function provisionHousehold(store, {
     Sound.fanfare();
   }
 
-  if (store.syncService) {
+  const startCloudSync = () => {
+    if (!store.syncService) return;
     store.syncService.startSync(activeCode);
     if (typeof store.syncService.pushStateToCloud === 'function') {
       store.syncService.pushStateToCloud(true);
+    }
+  };
+  if (store.syncService) {
+    startCloudSync();
+  } else {
+    // Cloud services are loaded on demand; fetch them in the background, then sync.
+    const pendingBootstrap = store.ensureCloudServicesBootstrapped?.();
+    if (pendingBootstrap) {
+      Promise.resolve(pendingBootstrap)
+        .then(() => {
+          if (store.state.household?.syncCode === activeCode) startCloudSync();
+        })
+        .catch((err) => ignoreExpectedError('Cloud services unavailable; household stays local', err));
     }
   }
 
