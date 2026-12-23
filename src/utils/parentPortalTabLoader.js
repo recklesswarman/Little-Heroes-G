@@ -8,7 +8,7 @@
  * and services load asynchronously in browser builds.
  */
 
-import { ensureCatalog } from '../state/storeCatalogs.js';
+import { ensureCatalog, getCatalog } from '../state/storeCatalogs.js';
 import { store } from '../state/store.js';
 import { escapeHtml } from './escapeHtml.js';
 import { reportError, ignoreExpectedError } from '../services/telemetryService.js';
@@ -185,10 +185,19 @@ export function loadTabModule(key, { notify = true, catalogs = [] } = {}) {
 export function ensureTabModuleOrPlaceholder(key, { label, compact = false, catalogs = [] } = {}) {
   const mod = getLoadedTabModule(key);
   if (mod) {
-    if (Array.isArray(catalogs) && catalogs.length > 0) {
-      Promise.all(catalogs.map((c) => ensureCatalog(c))).catch((err) => {
-        reportError(err, { service: 'parentPortalTabLoader', op: `catalog:${key}` });
-      });
+    // A panel already in memory can still be waiting on data it renders from
+    // (another tab loaded the module without it). Show the loading card until then.
+    const missing = (Array.isArray(catalogs) ? catalogs : []).filter((c) => !getCatalog(c));
+    if (missing.length > 0) {
+      Promise.all(missing.map((c) => ensureCatalog(c)))
+        .then((results) => {
+          // Re-render only on success, so a failed download does not loop.
+          if (results.every(Boolean)) store.notify();
+        })
+        .catch((err) => {
+          reportError(err, { service: 'parentPortalTabLoader', op: `catalog:${key}` });
+        });
+      return { mod: null, html: renderTabModulePlaceholder(key, label, { compact }) };
     }
     return { mod, html: '' };
   }
