@@ -4590,6 +4590,75 @@ class Store {
     return approval;
   }
 
+  _recordTaskCompletionAndApproval({
+    logId,
+    approvalReqId,
+    taskId,
+    taskTitle,
+    zone,
+    heroId,
+    heroName,
+    coinsAwarded,
+    pendingPoints,
+    logExtra = null,
+    approvalExtra = null
+  }) {
+    const now = new Date();
+    const nowIso = now.toISOString();
+    const timeString = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+
+    const completionLog = {
+      id: logId,
+      taskId,
+      taskTitle,
+      zone,
+      heroId,
+      heroName,
+      completedAt: nowIso,
+      timestamp: now.getTime(),
+      dateString: now.toLocaleDateString(),
+      timeString,
+      coinsAwarded,
+      pointsAwarded: pendingPoints,
+      status: 'pending',
+      approvalRequestId: approvalReqId,
+      approvedAt: null,
+      rejectedAt: null,
+      ...(logExtra || {})
+    };
+
+    if (!this.state.taskCompletionLogs) {
+      this.state.taskCompletionLogs = [];
+    }
+    this.state.taskCompletionLogs.unshift(completionLog);
+    if (this.state.taskCompletionLogs.length > 200) {
+      this.state.taskCompletionLogs.pop();
+    }
+    this.markDomainDirty('task_logs');
+
+    const approval = {
+      id: approvalReqId,
+      logId,
+      kidId: heroId,
+      kidName: heroName,
+      type: 'task_point_approval',
+      taskId,
+      title: taskTitle,
+      zone,
+      pendingPoints,
+      tokensAwarded: coinsAwarded,
+      date: timeString,
+      timestamp: nowIso,
+      status: 'pending',
+      ...(approvalExtra || {})
+    };
+
+    if (!this.state.pendingApprovals) this.state.pendingApprovals = [];
+    this.state.pendingApprovals.push(approval);
+
+    return { completionLog, approval };
+  }
+
   getPendingTaskApproval(taskId, heroId = null) {
     const kidId = heroId || this.state.selectedHero?.id;
     const targetIds = this.getTaskAliasGroup(taskId);
@@ -10118,62 +10187,32 @@ class Store {
     // Log to taskCompletionLogs for Parent Portal Pillar 2 (Cognitive & Motor Milestones)
     // sync. Coins/XP/sparks auto-issue above; Gold Points are queued below
     // for Parent Approval instead of being logged as already-approved.
-    const nowIso = new Date().toISOString();
     const logId = generateId('adv_', 6);
     const approvalReqId = 'task_adventure_' + gameId + '_' + Date.now();
     const pendingPoints = starsEarned * 5;
-    const completionLog = {
-      id: logId,
+    this._recordTaskCompletionAndApproval({
+      logId,
+      approvalReqId,
       taskId: gameId,
       taskTitle: game.title,
       zone: 'Adventure Learning Games',
-      subject: game.subject,
-      realm: game.realm || game.title,
-      starsEarned: starsEarned,
-      score: score,
-      maxScore: maxScore,
       heroId: currentHero.id,
       heroName: currentHero.name,
-      completedAt: nowIso,
-      timestamp: Date.now(),
-      dateString: new Date().toLocaleDateString(),
-      timeString: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       coinsAwarded: totalCoins,
-      pointsAwarded: pendingPoints,
-      xpAwarded: totalXP,
-      status: 'pending',
-      approvalRequestId: approvalReqId,
-      approvedAt: null,
-      rejectedAt: null
-    };
-
-    if (!this.state.taskCompletionLogs) {
-      this.state.taskCompletionLogs = [];
-    }
-    this.state.taskCompletionLogs.unshift(completionLog);
-    if (this.state.taskCompletionLogs.length > 200) {
-      this.state.taskCompletionLogs.pop();
-    }
-    this.markDomainDirty('task_logs');
-
-    if (!this.state.pendingApprovals) this.state.pendingApprovals = [];
-    this.state.pendingApprovals.push({
-      id: approvalReqId,
-      logId,
-      kidId: currentHero.id,
-      kidName: currentHero.name,
-      type: 'task_point_approval',
-      taskId: gameId,
-      taskTitle: game.title,
-      title: game.title,
-      zone: 'Adventure Learning Games',
       pendingPoints,
-      tokensAwarded: totalCoins,
-      xpAwarded: totalXP,
-      sparksAwarded: sparksEarned,
-      date: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-      timestamp: nowIso,
-      status: 'pending'
+      logExtra: {
+        subject: game.subject,
+        realm: game.realm || game.title,
+        starsEarned,
+        score,
+        maxScore,
+        xpAwarded: totalXP
+      },
+      approvalExtra: {
+        taskTitle: game.title,
+        xpAwarded: totalXP,
+        sparksAwarded: sparksEarned
+      }
     });
 
     recordJourneyCompletion(this, {
@@ -10263,60 +10302,30 @@ class Store {
     // 4. Audit Log for Parent Portal Pillar 2 (Cognitive & Motor Milestones) & Pillar 4
     const logId = 'move_log_' + Date.now();
     const approvalReqId = 'task_movement_' + routine.id + '_' + Date.now();
-    const nowIso = new Date().toISOString();
-    const completionLog = {
-      id: logId,
+    this._recordTaskCompletionAndApproval({
+      logId,
+      approvalReqId,
       taskId: routine.id,
       taskTitle: routine.title,
       zone: 'Gross Motor & Dance Party',
-      category: 'gross_motor',
-      pediatricMarker: routine.pediatricMarker,
-      durationMinutes: durationMinutes,
-      posesCompleted: posesCompleted,
-      feverBursts: feverBursts,
       heroId: currentHero.id,
       heroName: currentHero.name,
-      completedAt: nowIso,
-      timestamp: Date.now(),
-      dateString: new Date().toLocaleDateString(),
-      timeString: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       coinsAwarded: coinsEarned,
-      pointsAwarded: pendingPoints,
-      xpAwarded: xpEarned,
-      sparksAwarded: sparksEarned,
-      status: 'pending',
-      approvalRequestId: approvalReqId,
-      approvedAt: null,
-      rejectedAt: null
-    };
-
-    if (!this.state.taskCompletionLogs) {
-      this.state.taskCompletionLogs = [];
-    }
-    this.state.taskCompletionLogs.unshift(completionLog);
-    if (this.state.taskCompletionLogs.length > 200) {
-      this.state.taskCompletionLogs.pop();
-    }
-    this.markDomainDirty('task_logs');
-
-    if (!this.state.pendingApprovals) this.state.pendingApprovals = [];
-    this.state.pendingApprovals.push({
-      id: approvalReqId,
-      logId,
-      kidId: currentHero.id,
-      kidName: currentHero.name,
-      type: 'task_point_approval',
-      taskId: routine.id,
-      taskTitle: routine.title,
-      title: routine.title,
-      zone: 'Gross Motor & Dance Party',
       pendingPoints,
-      tokensAwarded: coinsEarned,
-      xpAwarded: xpEarned,
-      sparksAwarded: sparksEarned,
-      date: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-      timestamp: nowIso,
-      status: 'pending'
+      logExtra: {
+        category: 'gross_motor',
+        pediatricMarker: routine.pediatricMarker,
+        durationMinutes,
+        posesCompleted,
+        feverBursts,
+        xpAwarded: xpEarned,
+        sparksAwarded: sparksEarned
+      },
+      approvalExtra: {
+        taskTitle: routine.title,
+        xpAwarded: xpEarned,
+        sparksAwarded: sparksEarned
+      }
     });
 
     this.applyChoreTurboBoost(15, 'Movement Routine: ' + routine.title);
@@ -15230,46 +15239,16 @@ class Store {
 
     const logId = 'shrine_log_' + Date.now();
     const approvalReqId = 'task_shrine_' + shrine.id + '_' + Date.now();
-    const nowIso = new Date().toISOString();
-    if (!this.state.taskCompletionLogs) this.state.taskCompletionLogs = [];
-    this.state.taskCompletionLogs.unshift({
-      id: logId,
+    this._recordTaskCompletionAndApproval({
+      logId,
+      approvalReqId,
       taskId: shrine.id,
       taskTitle: shrine.name,
       zone: 'World Map Secrets',
       heroId: hero.id,
       heroName: hero.name,
-      completedAt: nowIso,
-      timestamp: Date.now(),
-      dateString: new Date().toLocaleDateString(),
-      timeString: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       coinsAwarded: shrine.rewardCoins,
-      pointsAwarded: pendingPoints,
-      status: 'pending',
-      approvalRequestId: approvalReqId,
-      approvedAt: null,
-      rejectedAt: null
-    });
-    if (this.state.taskCompletionLogs.length > 200) {
-      this.state.taskCompletionLogs.pop();
-    }
-    this.markDomainDirty('task_logs');
-
-    if (!this.state.pendingApprovals) this.state.pendingApprovals = [];
-    this.state.pendingApprovals.push({
-      id: approvalReqId,
-      logId,
-      kidId: hero.id,
-      kidName: hero.name,
-      type: 'task_point_approval',
-      taskId: shrine.id,
-      title: shrine.name,
-      zone: 'World Map Secrets',
-      pendingPoints,
-      tokensAwarded: shrine.rewardCoins,
-      date: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-      timestamp: nowIso,
-      status: 'pending'
+      pendingPoints
     });
 
     this.logAction(
@@ -15343,46 +15322,16 @@ class Store {
 
     const logId = 'chest_log_' + Date.now();
     const approvalReqId = 'task_chest_' + chest.id + '_' + Date.now();
-    const nowIso = new Date().toISOString();
-    if (!this.state.taskCompletionLogs) this.state.taskCompletionLogs = [];
-    this.state.taskCompletionLogs.unshift({
-      id: logId,
+    this._recordTaskCompletionAndApproval({
+      logId,
+      approvalReqId,
       taskId: chest.id,
       taskTitle: chest.title,
       zone: 'World Map Chests',
       heroId: hero.id,
       heroName: hero.name,
-      completedAt: nowIso,
-      timestamp: Date.now(),
-      dateString: new Date().toLocaleDateString(),
-      timeString: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       coinsAwarded: chest.rewardCoins,
-      pointsAwarded: pendingPoints,
-      status: 'pending',
-      approvalRequestId: approvalReqId,
-      approvedAt: null,
-      rejectedAt: null
-    });
-    if (this.state.taskCompletionLogs.length > 200) {
-      this.state.taskCompletionLogs.pop();
-    }
-    this.markDomainDirty('task_logs');
-
-    if (!this.state.pendingApprovals) this.state.pendingApprovals = [];
-    this.state.pendingApprovals.push({
-      id: approvalReqId,
-      logId,
-      kidId: hero.id,
-      kidName: hero.name,
-      type: 'task_point_approval',
-      taskId: chest.id,
-      title: chest.title,
-      zone: 'World Map Chests',
-      pendingPoints,
-      tokensAwarded: chest.rewardCoins,
-      date: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-      timestamp: nowIso,
-      status: 'pending'
+      pendingPoints
     });
 
     this.logAction(
@@ -15495,46 +15444,16 @@ class Store {
 
     const logId = 'landmark_log_' + Date.now();
     const approvalReqId = 'task_landmark_' + landmark.id + '_' + Date.now();
-    const nowIso = new Date().toISOString();
-    if (!this.state.taskCompletionLogs) this.state.taskCompletionLogs = [];
-    this.state.taskCompletionLogs.unshift({
-      id: logId,
+    this._recordTaskCompletionAndApproval({
+      logId,
+      approvalReqId,
       taskId: landmark.id,
       taskTitle: landmark.name,
       zone: 'World Map Landmarks',
       heroId: hero.id,
       heroName: hero.name,
-      completedAt: nowIso,
-      timestamp: Date.now(),
-      dateString: new Date().toLocaleDateString(),
-      timeString: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       coinsAwarded,
-      pointsAwarded: pendingPoints,
-      status: 'pending',
-      approvalRequestId: approvalReqId,
-      approvedAt: null,
-      rejectedAt: null
-    });
-    if (this.state.taskCompletionLogs.length > 200) {
-      this.state.taskCompletionLogs.pop();
-    }
-    this.markDomainDirty('task_logs');
-
-    if (!this.state.pendingApprovals) this.state.pendingApprovals = [];
-    this.state.pendingApprovals.push({
-      id: approvalReqId,
-      logId,
-      kidId: hero.id,
-      kidName: hero.name,
-      type: 'task_point_approval',
-      taskId: landmark.id,
-      title: landmark.name,
-      zone: 'World Map Landmarks',
-      pendingPoints,
-      tokensAwarded: coinsAwarded,
-      date: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-      timestamp: nowIso,
-      status: 'pending'
+      pendingPoints
     });
 
     this.logAction(
@@ -15655,50 +15574,25 @@ class Store {
 
     const logId = generateId('compl_', 7);
     const approvalReqId = 'task_waypoint_' + waypoint.id + '_' + Date.now();
-    const nowIso = new Date().toISOString();
-
-    if (!this.state.taskCompletionLogs) this.state.taskCompletionLogs = [];
-    this.state.taskCompletionLogs.unshift({
-      id: logId,
+    this._recordTaskCompletionAndApproval({
+      logId,
+      approvalReqId,
       taskId: realTaskId,
       taskTitle: waypoint.title,
       zone: "Today's Path",
       heroId,
       heroName: hero.name,
-      completedAt: nowIso,
-      timestamp: Date.now(),
-      dateString: new Date().toLocaleDateString(),
-      timeString: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       coinsAwarded: coinsToAward,
-      pointsAwarded: pendingPoints,
-      xpAwarded: xpToAward,
-      sparksAwarded: sparksToAward,
-      status: 'pending',
-      approvalRequestId: approvalReqId,
-      approvedAt: null,
-      rejectedAt: null
-    });
-    if (this.state.taskCompletionLogs.length > 200) this.state.taskCompletionLogs.pop();
-    this.markDomainDirty('task_logs');
-
-    if (!this.state.pendingApprovals) this.state.pendingApprovals = [];
-    this.state.pendingApprovals.push({
-      id: approvalReqId,
-      logId,
-      kidId: heroId,
-      kidName: hero.name,
-      type: 'task_point_approval',
-      taskId: realTaskId,
-      taskTitle: waypoint.title,
-      title: waypoint.title,
-      zone: "Today's Path",
       pendingPoints,
-      tokensAwarded: coinsToAward,
-      xpAwarded: xpToAward,
-      sparksAwarded: sparksToAward,
-      date: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-      timestamp: nowIso,
-      status: 'pending'
+      logExtra: {
+        xpAwarded: xpToAward,
+        sparksAwarded: sparksToAward
+      },
+      approvalExtra: {
+        taskTitle: waypoint.title,
+        xpAwarded: xpToAward,
+        sparksAwarded: sparksToAward
+      }
     });
 
     // Sync habit care & pearly gleam if dental
@@ -15836,50 +15730,25 @@ class Store {
 
       const logId = generateId('compl_', 7);
       const approvalReqId = 'task_pajamas_' + Date.now();
-      const nowIso = new Date().toISOString();
-
-      if (!this.state.taskCompletionLogs) this.state.taskCompletionLogs = [];
-      this.state.taskCompletionLogs.unshift({
-        id: logId,
+      this._recordTaskCompletionAndApproval({
+        logId,
+        approvalReqId,
         taskId: 'pajamas_tidy',
         taskTitle: 'Pajamas & Tidy Up',
         zone: 'Bedtime Sanctuary',
         heroId: hero.id,
         heroName: hero.name,
-        completedAt: nowIso,
-        timestamp: Date.now(),
-        dateString: new Date().toLocaleDateString(),
-        timeString: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
         coinsAwarded,
-        pointsAwarded: pendingPoints,
-        xpAwarded,
-        sparksAwarded,
-        status: 'pending',
-        approvalRequestId: approvalReqId,
-        approvedAt: null,
-        rejectedAt: null
-      });
-      if (this.state.taskCompletionLogs.length > 200) this.state.taskCompletionLogs.pop();
-      this.markDomainDirty('task_logs');
-
-      if (!this.state.pendingApprovals) this.state.pendingApprovals = [];
-      this.state.pendingApprovals.push({
-        id: approvalReqId,
-        logId,
-        kidId: hero.id,
-        kidName: hero.name,
-        type: 'task_point_approval',
-        taskId: 'pajamas_tidy',
-        taskTitle: 'Pajamas & Tidy Up',
-        title: 'Pajamas & Tidy Up',
-        zone: 'Bedtime Sanctuary',
         pendingPoints,
-        tokensAwarded: coinsAwarded,
-        xpAwarded,
-        sparksAwarded,
-        date: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-        timestamp: nowIso,
-        status: 'pending'
+        logExtra: {
+          xpAwarded,
+          sparksAwarded
+        },
+        approvalExtra: {
+          taskTitle: 'Pajamas & Tidy Up',
+          xpAwarded,
+          sparksAwarded
+        }
       });
     }
 

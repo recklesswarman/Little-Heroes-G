@@ -157,6 +157,126 @@ if (expApproval) {
   assert(store.state.selectedHero.points === beforeExpPoints + 10, 'approveParentRequest() credits hero.points correctly (previously these points were never credited at all)');
 }
 
+// --- 6. _recordTaskCompletionAndApproval invariants: 200-item cap, dirty-domain marking, append order, and exact field keys ---
+console.log('\n--- 6. Completion log cap, dirty-domain marking, append order, and unchanged field keys across all 7 callers ---');
+
+function sameKeys(obj, expectedKeys) {
+  const actual = Object.keys(obj || {}).sort();
+  const expected = [...expectedKeys].sort();
+  return actual.length === expected.length && actual.every((k, i) => k === expected[i]);
+}
+
+const BASE_LOG_KEYS = [
+  'id', 'taskId', 'taskTitle', 'zone', 'heroId', 'heroName',
+  'completedAt', 'timestamp', 'dateString', 'timeString',
+  'coinsAwarded', 'pointsAwarded', 'status', 'approvalRequestId',
+  'approvedAt', 'rejectedAt'
+];
+const BASE_APPROVAL_KEYS = [
+  'id', 'logId', 'kidId', 'kidName', 'type', 'taskId', 'title',
+  'zone', 'pendingPoints', 'tokensAwarded', 'date', 'timestamp', 'status'
+];
+const EXTENDED_APPROVAL_KEYS = [
+  ...BASE_APPROVAL_KEYS, 'taskTitle', 'xpAwarded', 'sparksAwarded'
+];
+
+// 6a. 200-item log cap + dirty-domain marking
+resetState();
+store.state.taskCompletionLogs = Array.from({ length: 200 }, (_, i) => ({ id: `seed_${i}`, taskId: `seed_task_${i}` }));
+store.clearDirtyDomains();
+assert(!store.getDirtyDomains().includes('task_logs'), 'task_logs domain starts clean before completion');
+store.discoverWorldSecret('shrine_orchard');
+assert(store.state.taskCompletionLogs.length === 200, `taskCompletionLogs stays capped at 200 items (got ${store.state.taskCompletionLogs.length})`);
+assert(store.state.taskCompletionLogs[0].taskId === 'shrine_orchard', 'Newest completion log is unshifted to index 0');
+assert(store.state.taskCompletionLogs[199].id === 'seed_198', 'Oldest completion log (seed_199) was evicted by the 200-item cap');
+assert(store.getDirtyDomains().includes('task_logs'), 'markDomainDirty("task_logs") marks task_logs dirty');
+
+// 6b. Append order (FIFO push) & repeat submissions not deduplicated
+resetState();
+store.completeAdventureGame('phonics_forest', 3, 3);
+store.completeAdventureGame('phonics_forest', 2, 3);
+store.completeMovementRoutine('morning_wake_up', 2, 4, 1);
+store.completeMovementRoutine('morning_wake_up', 3, 5, 2);
+assert(store.state.pendingApprovals.length === 4, `Repeat adventure & movement submissions are appended without deduplication (got ${store.state.pendingApprovals.length})`);
+assert(
+  store.state.pendingApprovals[0].taskId === 'phonics_forest' &&
+  store.state.pendingApprovals[1].taskId === 'phonics_forest' &&
+  store.state.pendingApprovals[2].taskId === 'morning_wake_up' &&
+  store.state.pendingApprovals[3].taskId === 'morning_wake_up',
+  'pendingApprovals preserves FIFO append order'
+);
+
+// 6c. Exact key sets across all 7 callers
+resetState();
+const customLandmark = store.addCustomWorldLandmark({ name: 'Key Check Fort', rewardCoins: 40, rewardSparks: 15 });
+
+const callerChecks = [
+  {
+    name: 'discoverWorldSecret',
+    run: () => store.discoverWorldSecret('shrine_orchard'),
+    taskId: 'shrine_orchard',
+    logKeys: BASE_LOG_KEYS,
+    approvalKeys: BASE_APPROVAL_KEYS
+  },
+  {
+    name: 'unlockParentWorldChest',
+    run: () => store.unlockParentWorldChest('chest_streak_starter'),
+    taskId: 'chest_streak_starter',
+    logKeys: BASE_LOG_KEYS,
+    approvalKeys: BASE_APPROVAL_KEYS
+  },
+  {
+    name: 'interactWithCustomLandmark',
+    run: () => store.interactWithCustomLandmark(customLandmark.id),
+    taskId: customLandmark.id,
+    logKeys: BASE_LOG_KEYS,
+    approvalKeys: BASE_APPROVAL_KEYS
+  },
+  {
+    name: 'completeAdventureGame',
+    run: () => store.completeAdventureGame('phonics_forest', 3, 3),
+    taskId: 'phonics_forest',
+    logKeys: [...BASE_LOG_KEYS, 'subject', 'realm', 'starsEarned', 'score', 'maxScore', 'xpAwarded'],
+    approvalKeys: EXTENDED_APPROVAL_KEYS
+  },
+  {
+    name: 'completeMovementRoutine',
+    run: () => store.completeMovementRoutine('morning_wake_up', 2, 4, 1),
+    taskId: 'morning_wake_up',
+    logKeys: [...BASE_LOG_KEYS, 'category', 'pediatricMarker', 'durationMinutes', 'posesCompleted', 'feverBursts', 'xpAwarded', 'sparksAwarded'],
+    approvalKeys: EXTENDED_APPROVAL_KEYS
+  },
+  {
+    name: 'completeWaypointChore',
+    run: () => store.completeWaypointChore('wp_wake_up'),
+    taskId: 'make_bed',
+    logKeys: [...BASE_LOG_KEYS, 'xpAwarded', 'sparksAwarded'],
+    approvalKeys: EXTENDED_APPROVAL_KEYS
+  },
+  {
+    name: 'completePajamasTidyStep',
+    run: () => store.completePajamasTidyStep(),
+    taskId: 'pajamas_tidy',
+    logKeys: [...BASE_LOG_KEYS, 'xpAwarded', 'sparksAwarded'],
+    approvalKeys: EXTENDED_APPROVAL_KEYS
+  }
+];
+
+for (const check of callerChecks) {
+  store.clearDirtyDomains();
+  check.run();
+  const log = store.state.taskCompletionLogs[0];
+  const approval = store.state.pendingApprovals[store.state.pendingApprovals.length - 1];
+  assert(log && log.taskId === check.taskId && sameKeys(log, check.logKeys), `${check.name} produces exact ${check.logKeys.length}-key completionLog`);
+  assert(approval && approval.taskId === check.taskId && sameKeys(approval, check.approvalKeys), `${check.name} produces exact ${check.approvalKeys.length}-key pendingApproval`);
+  assert(store.getDirtyDomains().includes('task_logs'), `${check.name} marks task_logs domain dirty`);
+}
+
+assert(
+  store.state.pendingApprovals.map(a => a.taskId).join(',') === callerChecks.map(c => c.taskId).join(','),
+  'All 7 callers append to pendingApprovals in exact invocation order'
+);
+
 console.log(`\n=============================================`);
 console.log(`TEST RESULTS: ${passed} PASSED, ${failed} FAILED`);
 console.log(`=============================================\n`);
