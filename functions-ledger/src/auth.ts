@@ -103,13 +103,18 @@ export function isGoogleParentFromSnapshot(
   return false;
 }
 
+const GOOGLE_PARENT_FIELD_MASK = ["parentUids", "parentEmails"];
+
 export async function isGoogleParent(
   db: Firestore,
   code: string,
   auth: AuthContext
 ): Promise<boolean> {
   if (!isRealAccount(auth)) return false;
-  const snap = await householdRef(db, code).get();
+  const hRef = householdRef(db, code);
+  const [snap] = typeof db.getAll === "function"
+    ? await db.getAll(hRef, { fieldMask: GOOGLE_PARENT_FIELD_MASK })
+    : [await hRef.get()];
   return isGoogleParentFromSnapshot(snap, auth);
 }
 
@@ -1300,12 +1305,12 @@ export async function handleVerifyParentPin(
 
   const actorDeviceId = String(args.deviceId || "").trim() || null;
   const result = await db.runTransaction(async (tx) => {
-    const snaps = checkGoogleParent
-      ? await tx.getAll(memRef, authRef, hRef)
-      : await tx.getAll(memRef, authRef);
-    const memSnap = snaps[0];
-    const authSnap = snaps[1];
-    const hSnap = checkGoogleParent ? snaps[2] : null;
+    const [[memSnap, authSnap], hSnap] = checkGoogleParent
+      ? await Promise.all([
+          tx.getAll(memRef, authRef),
+          tx.getAll(hRef, { fieldMask: GOOGLE_PARENT_FIELD_MASK }).then(([snap]) => snap)
+        ])
+      : [await tx.getAll(memRef, authRef), null];
 
     // Preserve error precedence: non-members get permission-denied before invalid-argument.
     assertMemberSnapshot(memSnap);
@@ -1418,13 +1423,12 @@ export async function handleSetParentPin(
   const sessRef = hRef.collection("parent_sessions").doc(auth.uid);
   const checkGoogleParent = isRealAccount(auth);
 
-  const snaps = checkGoogleParent
-    ? await db.getAll(memRef, authRef, sessRef, hRef)
-    : await db.getAll(memRef, authRef, sessRef);
-  const memSnap = snaps[0];
-  const existing = snaps[1];
-  const sessSnap = snaps[2];
-  const hSnap = checkGoogleParent ? snaps[3] : null;
+  const [[memSnap, existing, sessSnap], hSnap] = checkGoogleParent
+    ? await Promise.all([
+        db.getAll(memRef, authRef, sessRef),
+        db.getAll(hRef, { fieldMask: GOOGLE_PARENT_FIELD_MASK }).then(([snap]) => snap)
+      ])
+    : [await db.getAll(memRef, authRef, sessRef), null];
 
   assertMemberSnapshot(memSnap);
   const googleParent = hSnap ? isGoogleParentFromSnapshot(hSnap, auth) : false;
