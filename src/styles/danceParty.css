@@ -7,4 +7,5 @@
 @source '../components/Dance3DViewer.js';
 @source '../arcade/ArcadeModal.js';
 @source '../arcade/arcadeMetadata.js';
+@source '../components/companionDisplay.js';
 @source '../data/movementRoutinesData.js';

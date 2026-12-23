@@ -1,7 +1,8 @@
 import crypto from "node:crypto";
 import { Firestore, Timestamp } from "firebase-admin/firestore";
 import * as logger from "firebase-functions/logger";
-import { getActiveLedgerTraceContext, householdTag } from "./logging";
+import { getActiveLedgerTraceContext, householdTag, redactHouseholdPaths, uidTag } from "./logging";
+export { uidTag };
 
 export const AUDIT_TTL_DAYS = 90;
 export const AUDIT_TTL_MS = AUDIT_TTL_DAYS * 24 * 60 * 60 * 1000;
@@ -53,10 +54,6 @@ export function isSecurityAudited(err: unknown): boolean {
 function idTag(prefix: string, value: unknown): string | null {
   if (value === null || value === undefined || value === "") return null;
   return prefix + crypto.createHash("sha256").update("little-heroes-log:" + String(value)).digest("hex").slice(0, 10);
-}
-
-export function uidTag(uid: unknown): string | null {
-  return idTag("uid_", uid);
 }
 
 export function deviceTag(deviceId: unknown): string | null {
@@ -274,7 +271,7 @@ export async function recordSecurityEvent(
           spanId: active.spanId,
           "logging.googleapis.com/trace": active.gcpTrace
         } : {}),
-        error: err instanceof Error ? err.message.slice(0, 160) : String(err).slice(0, 160),
+        error: redactHouseholdPaths(err instanceof Error ? err.message : String(err)).slice(0, 160),
         details: {
           originalEvent
         }

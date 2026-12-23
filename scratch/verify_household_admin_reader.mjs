@@ -77,7 +77,7 @@ async function run() {
   let restCalls = 0;
   const fakeFetch = async () => { restCalls++; return { ok: true, json: async () => restDoc }; };
   const rest = await fetchHousehold(CODE, { env, fetchImpl: fakeFetch, config: { projectId: PROJECT_ID, apiKey: '', databaseId: '(default)' } });
-  assert.equal(restCalls, 1, 'stand-in fetch uses REST');
+  assert.equal(restCalls, 2, 'stand-in fetch uses REST (root + speculative walletSummary)');
   assert.equal(rest.heroes[0].coins, 120);
   console.log('  ✅ a stand-in fetch still uses the REST reader');
 

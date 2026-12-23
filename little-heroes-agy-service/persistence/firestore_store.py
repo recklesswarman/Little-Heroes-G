@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import contextvars
 import functools
 import itertools
 import json
@@ -114,17 +115,52 @@ def _get_firestore_client():
         return _firestore_client
 
 
+_HOUSEHOLD_REVOCATION_FIELD_PATHS = ["revokedUids"]
+
+
 def verify_household_membership(household_id: str, uid: str) -> bool:
     """Return True iff households/{household_id}/members/{uid} exists and uid is not revoked."""
     household_id = validate_household_id(household_id)
     uid = validate_uid(uid)
     db = _get_firestore_client()
     household_ref = db.collection("households").document(household_id)
-    member_doc = household_ref.collection("members").document(uid).get()
-    if not bool(getattr(member_doc, "exists", False)):
-        return False
-    household_doc = household_ref.get()
-    if bool(getattr(household_doc, "exists", False)):
+    member_ref = household_ref.collection("members").document(uid)
+    get_all = getattr(db, "get_all", None)
+    if callable(get_all):
+        docs = list(
+            get_all(
+                [member_ref, household_ref],
+                field_paths=list(_HOUSEHOLD_REVOCATION_FIELD_PATHS),
+            )
+        )
+        member_doc = None
+        household_doc = None
+        member_path = getattr(member_ref, "path", None)
+        household_path = getattr(household_ref, "path", None)
+        for doc in docs:
+            doc_ref = getattr(doc, "reference", None)
+            doc_path = getattr(doc_ref, "path", None)
+            if doc_ref is member_ref or (member_path and doc_path == member_path):
+                member_doc = doc
+            elif doc_ref is household_ref or (
+                household_path and doc_path == household_path
+            ):
+                household_doc = doc
+        # get_all returns snapshots in no fixed order, so never guess by position:
+        # fail closed unless both were matched by reference.
+        if household_doc is None or not bool(getattr(member_doc, "exists", False)):
+            return False
+    else:
+        member_doc = member_ref.get()
+        if not bool(getattr(member_doc, "exists", False)):
+            return False
+        try:
+            household_doc = household_ref.get(
+                field_paths=list(_HOUSEHOLD_REVOCATION_FIELD_PATHS)
+            )
+        except TypeError:
+            household_doc = household_ref.get()
+    if household_doc is not None and bool(getattr(household_doc, "exists", False)):
         data = household_doc.to_dict() or {}
         revoked_uids = data.get("revokedUids")
         if isinstance(revoked_uids, list) and uid in revoked_uids:
@@ -247,12 +283,13 @@ async def run_in_persistence_executor(
 ) -> _T:
     """Execute a blocking persistence or disk helper on the bounded worker pool."""
     loop = asyncio.get_running_loop()
+    ctx = contextvars.copy_context()
     call = (
         functools.partial(func, *args, **kwargs)
         if kwargs
         else functools.partial(func, *args)
     )
-    return await loop.run_in_executor(get_persistence_executor(), call)
+    return await loop.run_in_executor(get_persistence_executor(), ctx.run, call)
 
 
 # ── Public API ──────────────────────────────────────────────────────────────
@@ -395,7 +432,14 @@ def load_rex_memory(
                     .limit(max_facts)
                     .stream()
                 )
-            except Exception:
+            except Exception as exc:
+                logger.warning(
+                    "Rex memory ordered query failed, falling back to unordered query",
+                    extra={
+                        "event": "persistence_rex_memory_ordered_query_error",
+                        "errorType": type(exc).__name__,
+                    },
+                )
                 docs = []
 
         if not docs:
@@ -441,8 +485,21 @@ def load_rex_memory(
                 local_mem = json.loads(local_path.read_text())
                 if isinstance(local_mem, dict):
                     return _bound_memory_dict(local_mem, max_facts)
-            except Exception:
-                pass
+                logger.warning(
+                    "Local Rex memory fallback contained non-object JSON",
+                    extra={
+                        "event": "persistence_local_memory_read_error",
+                        "errorType": type(local_mem).__name__,
+                    },
+                )
+            except Exception as exc:
+                logger.warning(
+                    "Local Rex memory fallback read failed",
+                    extra={
+                        "event": "persistence_local_memory_read_error",
+                        "errorType": type(exc).__name__,
+                    },
+                )
         return {}
 
 
@@ -490,12 +547,28 @@ def save_rex_fact(
             / "rex_memory.json"
         )
         with _acquire_path_lock(local_file):
-            mem = {}
+            mem: dict[str, Any] = {}
             if local_file.exists():
                 try:
-                    mem = json.loads(local_file.read_text())
-                except Exception:
-                    pass
+                    loaded = json.loads(local_file.read_text())
+                    if isinstance(loaded, dict):
+                        mem = loaded
+                    else:
+                        logger.warning(
+                            "Local Rex memory file contained non-object JSON; resetting",
+                            extra={
+                                "event": "persistence_local_memory_decode_error",
+                                "errorType": type(loaded).__name__,
+                            },
+                        )
+                except Exception as exc:
+                    logger.warning(
+                        "Local Rex memory file decode failed; resetting",
+                        extra={
+                            "event": "persistence_local_memory_decode_error",
+                            "errorType": type(exc).__name__,
+                        },
+                    )
             mem[key] = value
             _atomic_write_text(local_file, json.dumps(mem))
     except Exception as exc:

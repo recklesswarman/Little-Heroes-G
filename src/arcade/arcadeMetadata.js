@@ -12,7 +12,7 @@ export const ARCADE_GAMES_METADATA = {
     title: 'Starlight Dino Runner',
     shortTitle: 'Dino Runner',
     subtitle: 'Endless side-scroller with double-jump & fruit collecting',
-    icon: '🦖',
+    icon: '🌟',
     themeColor: '#10b981',
     borderColor: 'border-emerald-500/40',
     bgBadge: 'bg-emerald-500/20 text-emerald-300'

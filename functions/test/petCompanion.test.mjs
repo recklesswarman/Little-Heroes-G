@@ -25,6 +25,7 @@ function createMockFirestore({
   failHistory = false,
   failBatch = false,
   failTransaction = false,
+  supportGetAll = false,
 } = {}) {
   const docStore = new Map();
   for (const [docPath, value] of Object.entries(docs)) {
@@ -41,6 +42,7 @@ function createMockFirestore({
   let autoId = 0;
 
   const ops = [];
+  const getAllCalls = [];
   let addCalls = 0;
   let countCalls = 0;
   let fullWhereGetCalls = 0;
@@ -48,6 +50,33 @@ function createMockFirestore({
   let txCalls = 0;
   let txCommits = 0;
   let txChain = Promise.resolve();
+
+  function projectNested(raw, fieldMask) {
+    if (!raw || !Array.isArray(fieldMask)) return raw ? { ...raw } : undefined;
+    const out = {};
+    for (const pathSpec of fieldMask) {
+      const parts = String(pathSpec).split(".");
+      let src = raw;
+      let found = true;
+      for (const part of parts) {
+        if (src && typeof src === "object" && Object.prototype.hasOwnProperty.call(src, part)) {
+          src = src[part];
+        } else {
+          found = false;
+          break;
+        }
+      }
+      if (!found) continue;
+      let dst = out;
+      for (let i = 0; i < parts.length - 1; i += 1) {
+        const part = parts[i];
+        if (!dst[part] || typeof dst[part] !== "object") dst[part] = {};
+        dst = dst[part];
+      }
+      dst[parts[parts.length - 1]] = src;
+    }
+    return out;
+  }
 
   function scheduleOp(entry, executor) {
     if (!currentWave) {
@@ -217,7 +246,7 @@ function createMockFirestore({
     };
   }
 
-  return {
+  const mockDb = {
     collection: (name) => collectionRef(name),
     runTransaction(fn) {
       txCalls += 1;
@@ -284,6 +313,9 @@ function createMockFirestore({
     get ops() {
       return ops;
     },
+    get getAllCalls() {
+      return getAllCalls;
+    },
     get addCalls() {
       return addCalls;
     },
@@ -307,6 +339,44 @@ function createMockFirestore({
     },
     historyStore,
   };
+
+  if (supportGetAll) {
+    mockDb.getAll = (...args) => {
+      const last = args[args.length - 1];
+      const hasOpts = Boolean(last && typeof last === "object" && !("path" in last));
+      const readOptions = hasOpts ? last : undefined;
+      const refs = hasOpts ? args.slice(0, -1) : args;
+      const paths = refs.map((r) => r.path);
+      return scheduleOp({ op: "getAll", path: paths[0], paths, fieldMask: readOptions?.fieldMask }, () => {
+        const snaps = refs.map((r) => {
+          if (failPaths.has(r.path)) {
+            throw new Error(`Simulated read failure at ${r.path}`);
+          }
+          const exists = docStore.has(r.path);
+          const full = exists ? docStore.get(r.path) : undefined;
+          const data = exists ? projectNested(full, readOptions?.fieldMask) : undefined;
+          return {
+            exists,
+            id: r.path.split("/").pop(),
+            data: () => data,
+            _fullBytes: full ? Buffer.byteLength(JSON.stringify(full)) : 0,
+            _projectedBytes: data ? Buffer.byteLength(JSON.stringify(data)) : 0,
+            _projectedKeys: data ? Object.keys(data) : [],
+          };
+        });
+        getAllCalls.push({
+          paths,
+          fieldMask: readOptions?.fieldMask,
+          fullBytes: snaps.reduce((sum, s) => sum + s._fullBytes, 0),
+          projectedBytes: snaps.reduce((sum, s) => sum + s._projectedBytes, 0),
+          projectedKeys: snaps[0]?._projectedKeys || [],
+        });
+        return snaps.map(({ exists, id, data }) => ({ exists, id, data }));
+      });
+    };
+  }
+
+  return mockDb;
 }
 
 function createMockAI(replyText = "*Happy Dino Giggle!* Great job brushing your teeth, Milo!") {
@@ -818,4 +888,113 @@ test("handleChatWithPet synthesizes custom Studio pet persona, stores history un
   );
   assert.equal(spoofRes.petName, "Barnaby the Bear");
   assert.ok(aiSpoof.calls[0].config.systemInstruction.includes("Barnaby the Bear"));
+});
+
+test("legacy hero fallback projects only hero roster fields via db.getAll and excludes large household state", async () => {
+  const EXPECTED_MASK = ["heroes", "heroesMap", "stateSnapshot.heroes", "stateSnapshot.heroesMap"];
+  const heavyState = {
+    taskForest: { payload: "x".repeat(40_000) },
+    habitIslands: { payload: "y".repeat(40_000) },
+    taskCompletionLogs: Array.from({ length: 150 }, (_, i) => ({ id: i, note: "done".repeat(25) })),
+    expeditionHistory: Array.from({ length: 80 }, (_, i) => ({ id: i, log: "run".repeat(25) })),
+  };
+
+  const cases = [
+    { label: "top-level heroes array", doc: { ...heavyState, heroes: [{ id: "hero_legacy" }] } },
+    { label: "top-level heroesMap", doc: { ...heavyState, heroesMap: { hero_legacy: { name: "Maya" } } } },
+    { label: "stateSnapshot.heroes", doc: { ...heavyState, stateSnapshot: { heroes: [{ id: "hero_legacy" }], extraHuge: "z".repeat(20_000) } } },
+    { label: "stateSnapshot.heroesMap", doc: { ...heavyState, stateSnapshot: { heroesMap: { hero_legacy: { name: "Maya" } }, extraHuge: "z".repeat(20_000) } } },
+  ];
+
+  for (const { label, doc } of cases) {
+    const db = createMockFirestore({
+      supportGetAll: true,
+      docs: {
+        "households/FAM-PROJ1/members/uid_parent": { uid: "uid_parent", role: "parent" },
+        "households/FAM-PROJ1": doc,
+      },
+    });
+    const ai = createMockAI("*Happy Dino Giggle!* Great job!");
+    const res = await handleChatWithPet(
+      {
+        auth: { uid: "uid_parent" },
+        data: {
+          householdCode: "FAM-PROJ1",
+          heroId: "hero_legacy",
+          childName: "Maya",
+          message: "Hi Rex!",
+          petId: "rex",
+          clientHour: 12,
+        },
+      },
+      { db, createAI: ai.createAI }
+    );
+    assert.equal(res.reply, "*Happy Dino Giggle!* Great job!", label);
+    assert.equal(db.waves.length, 5, `${label}: expected 5 waves`);
+    assert.equal(db.getAllCalls.length, 1, `${label}: expected 1 projected getAll call`);
+    assert.deepEqual(db.getAllCalls[0].paths, ["households/FAM-PROJ1"], label);
+    assert.deepEqual(db.getAllCalls[0].fieldMask, EXPECTED_MASK, label);
+    assert.ok(
+      !db.getAllCalls[0].projectedKeys.includes("taskForest") &&
+        !db.getAllCalls[0].projectedKeys.includes("habitIslands") &&
+        !db.getAllCalls[0].projectedKeys.includes("taskCompletionLogs") &&
+        !db.getAllCalls[0].projectedKeys.includes("expeditionHistory"),
+      `${label}: large household state fields must be excluded`
+    );
+    assert.ok(
+      db.getAllCalls[0].projectedBytes < 500 && db.getAllCalls[0].fullBytes > 80_000,
+      `${label}: projected bytes (${db.getAllCalls[0].projectedBytes}) should be << full (${db.getAllCalls[0].fullBytes})`
+    );
+  }
+
+  // Legacy hero owned via heroes/{heroId}.parentUid still allowed alongside projected household read
+  const parentUidDb = createMockFirestore({
+    supportGetAll: true,
+    docs: {
+      "households/FAM-PROJ2/members/uid_parent": { uid: "uid_parent", role: "parent" },
+      "households/FAM-PROJ2": { ...heavyState },
+      "heroes/hero_parent_owned": { parentUid: "uid_parent" },
+    },
+  });
+  const ai2 = createMockAI("*Flap Flap!* Nice work!");
+  const res2 = await handleChatWithPet(
+    {
+      auth: { uid: "uid_parent" },
+      data: {
+        householdCode: "FAM-PROJ2",
+        heroId: "hero_parent_owned",
+        childName: "Maya",
+        message: "Done!",
+        petId: "pip",
+        clientHour: 12,
+      },
+    },
+    { db: parentUidDb, createAI: ai2.createAI }
+  );
+  assert.equal(res2.reply, "*Flap Flap!* Nice work!");
+  assert.equal(parentUidDb.getAllCalls.length, 1);
+  assert.deepEqual(parentUidDb.getAllCalls[0].fieldMask, EXPECTED_MASK);
+
+  // Stranger hero still rejected with permission-denied after projected household read
+  const denyDb = createMockFirestore({
+    supportGetAll: true,
+    docs: {
+      "households/FAM-PROJ3/members/uid_parent": { uid: "uid_parent", role: "parent" },
+      "households/FAM-PROJ3": { ...heavyState, heroes: [{ id: "hero_other" }] },
+      "heroes/hero_stranger": { parentUid: "other_parent" },
+    },
+  });
+  await assertHttpsError(
+    handleChatWithPet(
+      {
+        auth: { uid: "uid_parent" },
+        data: { householdCode: "FAM-PROJ3", heroId: "hero_stranger", message: "Hi!", clientHour: 12 },
+      },
+      { db: denyDb, createAI: createMockAI().createAI }
+    ),
+    "permission-denied",
+    "Hero does not belong to this household."
+  );
+  assert.equal(denyDb.getAllCalls.length, 1);
+  assert.deepEqual(denyDb.getAllCalls[0].fieldMask, EXPECTED_MASK);
 });

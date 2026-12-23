@@ -13,6 +13,7 @@
 //                        Set to "off" to disable the relay (routes answer 503).
 //
 // Bedtime stories are answered directly via /api/gemini/bedtime-story in server.js.
+import { extractBearerToken } from './authTokenUtils.js';
 import { getRequestId, getTraceContext } from './logger.js';
 import { getClientIp, logSecurityEvent, shouldLogSecurityEvent } from './securityLogger.js';
 import { tracedFetch } from './tracedFetch.js';
@@ -30,7 +31,6 @@ const ROUTES = Object.freeze({
 });
 
 const FORWARDED_TYPES = /^application\/json/i;
-const BEARER_AUTH_HEADER = /^Bearer\s+\S+$/i;
 
 export function getRexRelayConfig(env = process.env) {
   const raw = String(env.AGY_REX_SERVICE_URL ?? '').trim();
@@ -57,7 +57,13 @@ export function createRexRelay({ env = process.env, fetchImpl = globalThis.fetch
     let authHeader = '';
     if (req.method === 'POST') {
       authHeader = String(req.headers?.authorization || req.headers?.Authorization || '').trim();
-      if (!BEARER_AUTH_HEADER.test(authHeader)) {
+      const bearerToken = extractBearerToken(req, {
+        caseInsensitiveHeader: true,
+        trimLeading: true,
+        allowTabSeparator: true,
+        rejectInternalWhitespace: true
+      });
+      if (!bearerToken) {
         const ip = getClientIp(req);
         const reason = authHeader ? 'invalid_authorization_header' : 'missing_authorization_header';
         if (shouldLogSecurityEvent(`rex_relay|${reason}|${ip}`)) {

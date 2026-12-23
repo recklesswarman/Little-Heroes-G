@@ -4,9 +4,9 @@
 @source '../../index.html';
 @source '../main.js';
 @source '../views/DashboardView.js';
-@source '../services/journeyCoordinator.js';
 @source '../views/viewRegistry.js';
 @source '../components/AppShell.js';
+@source '../components/companionDisplay.js';
 @source '../components/dashboardQuestCard.js';
 @source '../components/TopHeader.js';
 @source '../components/headerUtilityControls.js';
