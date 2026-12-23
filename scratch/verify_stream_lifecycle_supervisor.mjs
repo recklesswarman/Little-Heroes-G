@@ -598,12 +598,21 @@ await test('autoStartFlushTimer flushes WebSocket counter deltas without calling
       return {
         doc(id) {
           return {
+            async get() {
+              return { exists: false, data: () => undefined };
+            },
             async set(data, opts) {
               writes.push({ col, id, data: structuredClone(data), opts });
             }
           };
         }
       };
+    },
+    async runTransaction(fn) {
+      return fn({
+        get: (ref) => ref.get(),
+        set: (ref, data, opts) => ref.set(data, opts)
+      });
     }
   };
 
@@ -644,8 +653,10 @@ await test('autoStartFlushTimer flushes WebSocket counter deltas without calling
     assert.ok(writes.length >= 1, 'auto-started flush timer must flush WS deltas without ingestEvents()');
     const summaryWrite = writes.find((w) => w.id === 'stream_summary');
     assert.ok(summaryWrite, 'must write to stream_summary document');
-    assert.deepEqual(summaryWrite.data.websocket.totalConnections, { __op: 'increment', value: 3 });
-    assert.deepEqual(summaryWrite.data.websocket.totalMessagesIn, { __op: 'increment', value: 7 });
+    // Holds whether the summary is written as increments or as transactional totals.
+    const written = (v) => v?.value ?? v;
+    assert.equal(written(summaryWrite.data.websocket.totalConnections), 3);
+    assert.equal(written(summaryWrite.data.websocket.totalMessagesIn), 7);
   } finally {
     svc.stop();
   }
