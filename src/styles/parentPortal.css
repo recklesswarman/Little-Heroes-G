@@ -15,4 +15,5 @@
 @source '../utils/formFieldHelpers.js';
 @source '../utils/parentPortalAsyncHelpers.js';
 @source '../utils/asyncControlA11y.js';
+@source '../utils/twoTapConfirm.js';
 @source '../data/parentSettingsSchema.js';

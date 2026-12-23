@@ -38,6 +38,11 @@ import { resolvePublicAssetUrl } from '../utils/assetUrl.js';
 import { setExplicitBossSelection } from './BattleView.js';
 import { renderIcon, renderIconButton } from '../utils/icon.js';
 import { modalDialogAttrs, registerModalDismissHandler } from '../utils/modalDialogA11y.js';
+import {
+  attachTwoTapConfirm,
+  formatPurchaseConfirmLabel,
+  SHOP_ARMED_CLASS
+} from '../utils/twoTapConfirm.js';
 
 // Local UI state for interactive widgets and modals
 let selectedTrophyForModal = null;
@@ -791,7 +796,7 @@ function renderFurnitureGrid(slotId, viewModel) {
         </div>
 
         <!-- Action / Unlock Section -->
-        <div class="flex items-center justify-between pt-1 border-t border-white/5">
+        <div class="flex items-center justify-between gap-2 flex-wrap pt-1 border-t border-white/5">
           <div class="flex items-center gap-1">
             ${costCoins > 0 ? `
               <span class="text-xs">🪙</span>
@@ -801,18 +806,18 @@ function renderFurnitureGrid(slotId, viewModel) {
             `}
           </div>
 
-          <div class="flex items-center gap-1.5">
+          <div class="flex items-center gap-1.5 flex-wrap justify-end">
             ${isEquipped ? `
-              <button class="bg-surface-container text-emerald-400 text-xs font-black px-3.5 py-1.5 rounded-xl border border-emerald-500/40 cursor-default" disabled>
+              <button type="button" class="bg-surface-container text-emerald-400 text-xs font-black px-3.5 py-1.5 rounded-xl border border-emerald-500/40 cursor-default" disabled>
                 Equipped ✅
               </button>
             ` : isUnlocked ? `
-              <button class="hq-equip-item-btn btn-accent-primary text-xs font-black px-4 py-1.5 rounded-xl shadow-sm chunky-btn-sm" data-slot="${escapeHtml(item.slot)}" data-item-id="${escapeHtml(item.id)}">
+              <button type="button" class="hq-equip-item-btn btn-accent-primary min-h-[44px] text-xs font-black px-4 py-1.5 rounded-xl shadow-sm chunky-btn-sm" data-slot="${escapeHtml(item.slot)}" data-item-id="${escapeHtml(item.id)}">
                 Place in Room 🪄
               </button>
             ` : `
-              <button class="hq-unlock-item-btn ${canAfford ? 'bg-amber-500 hover:bg-amber-400 text-slate-950' : 'bg-surface-container text-on-surface-variant opacity-60'} text-xs font-black px-3.5 py-1.5 rounded-xl border border-amber-400/40 flex items-center gap-1 chunky-btn-sm" data-item-id="${escapeHtml(item.id)}" ${!canAfford ? 'disabled' : ''}>
-                <span>🪙</span> Unlock
+              <button type="button" class="hq-unlock-item-btn min-h-[44px] ${canAfford ? 'bg-amber-500 hover:bg-amber-400 text-slate-950' : 'bg-surface-container text-on-surface-variant opacity-60'} text-xs font-black px-3.5 py-1.5 rounded-xl border border-amber-400/40 flex items-center gap-1 chunky-btn-sm" data-item-id="${escapeHtml(item.id)}" data-cost-coins="${escapeHtml(costCoins)}" ${!canAfford ? 'disabled' : ''}>
+                <span>🪙</span> <span data-confirm-label>Unlock</span>
               </button>
             `}
           </div>
@@ -1357,28 +1362,38 @@ export function attachHeroHQListeners() {
     });
   });
 
-  // 8. Unlock Furniture Item (Token Purchase)
+  // 8. Unlock Furniture Item (Coin Purchase - two-tap confirmation)
   document.querySelectorAll('.hq-unlock-item-btn').forEach(btn => {
-    btn.addEventListener('click', () => {
-      // A full re-render (the next store.notify()) replaces this button, but that
-      // can lag behind a second tap: without this guard, a fast double-tap fires
-      // two separate purchases for the same item, and the server refuses the
-      // second one as "already owns" once the first lands.
-      if (btn.disabled) return;
-      btn.disabled = true;
-      const itemId = btn.getAttribute('data-item-id');
-      try {
-        const res = store.unlockHQFurniture(itemId, true);
-        if (!res.success) {
-          Sound.pop();
-          speakRex(res.reason || `Not enough ${HABIT_COINS} yet! Complete chores to earn more!`);
+    if (btn.disabled) return;
+    const itemId = btn.getAttribute('data-item-id');
+    const item = itemId ? getFurnitureItem(itemId) : null;
+    const costCoins = Math.max(0, safeNumber(btn.getAttribute('data-cost-coins') ?? item?.costCoins, 0));
+    attachTwoTapConfirm(
+      btn,
+      () => {
+        // A full re-render (the next store.notify()) replaces this button, but that
+        // can lag behind a second tap: without this guard, a fast double-tap fires
+        // two separate purchases for the same item, and the server refuses the
+        // second one as "already owns" once the first lands.
+        if (btn.disabled) return;
+        btn.disabled = true;
+        try {
+          const res = store.unlockHQFurniture(itemId, true);
+          if (!res.success) {
+            Sound.pop();
+            speakRex(res.reason || `Not enough ${HABIT_COINS} yet! Complete chores to earn more!`);
+            btn.disabled = false;
+          }
+        } catch (err) {
           btn.disabled = false;
+          throw err;
         }
-      } catch (err) {
-        btn.disabled = false;
-        throw err;
+      },
+      {
+        armedLabel: formatPurchaseConfirmLabel({ coins: costCoins }),
+        armedClass: SHOP_ARMED_CLASS
       }
-    });
+    );
   });
 
   // 9. Interactive Furniture Slots
