@@ -14,6 +14,12 @@ import { walletService } from './walletService.js';
 import { createCallableTracePayload } from './serverApi.js';
 import { reportError, ignoreExpectedError } from './telemetryService.js';
 import { usableHouseholdCode } from '../utils/householdHeuristics.js';
+import {
+  mergeHeroProfile,
+  hasTransactionalProfileFields,
+  LEDGER_HERO_KEY_SET,
+  sanitizeProfileFieldStamps
+} from '../utils/heroProfileMerge.js';
 
 let _firebaseBundlePromise = null;
 let _firebaseConfigLoader = () => import('../config/firebase.js');
@@ -53,6 +59,8 @@ let _flushing = false;
 let _outboxExpiredHandler = null;
 let _runErrorHandler = null;
 let _initializedListeners = false;
+const _pendingProfileWrites = new Map();
+let _flushingProfileWrites = false;
 
 const NETWORK_ERROR_CODES = new Set([
   'unavailable',
@@ -350,43 +358,177 @@ export async function revokeInviteTokens(code = '') {
   return await run('revokeInviteTokens', {}, { code: normalized, queueOnNetworkError: false, silent: true });
 }
 
+function _isOfflineOrNetworkError(err) {
+  const code = String(err?.code || '').replace(/^firestore\//, '').toLowerCase();
+  const msg = String(err?.message || '').toLowerCase();
+  if (NETWORK_ERROR_CODES.has(code) || code === 'unavailable' || code === 'deadline-exceeded') return true;
+  if (code === 'failed-precondition' && msg.includes('offline')) return true;
+  if (msg.includes('offline') || msg.includes('network') || msg.includes('failed to fetch')) return true;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return true;
+  return false;
+}
+
+function _queuePendingProfileWrite(code, heroId, fields, counters, firestoreOverride, firestoreModOverride) {
+  const key = `${code}:${heroId}`;
+  const prev = _pendingProfileWrites.get(key);
+  if (!prev) {
+    _pendingProfileWrites.set(key, {
+      code,
+      heroId,
+      fields: { ...fields },
+      counters: { ...counters },
+      firestoreOverride,
+      firestoreModOverride
+    });
+    return;
+  }
+  const { merged } = mergeHeroProfile(fields, prev.fields, {
+    patchOnly: false,
+    preferLocal: true,
+    excludeLedgerKeys: true
+  });
+  const nextCounters = { ...prev.counters };
+  for (const [k, delta] of Object.entries(counters || {})) {
+    nextCounters[k] = (Number(nextCounters[k]) || 0) + (Number(delta) || 0);
+  }
+  _pendingProfileWrites.set(key, {
+    code,
+    heroId,
+    fields: merged,
+    counters: nextCounters,
+    firestoreOverride: firestoreOverride || prev.firestoreOverride,
+    firestoreModOverride: firestoreModOverride || prev.firestoreModOverride
+  });
+}
+
+export function getPendingProfileWriteCount() {
+  return _pendingProfileWrites.size;
+}
+
+export async function flushPendingProfileWrites() {
+  if (_flushingProfileWrites || _pendingProfileWrites.size === 0) return { flushed: 0, remaining: _pendingProfileWrites.size };
+  _flushingProfileWrites = true;
+  let flushed = 0;
+  try {
+    const entries = Array.from(_pendingProfileWrites.entries());
+    for (const [key, item] of entries) {
+      _pendingProfileWrites.delete(key);
+      const ok = await updateHeroProfileFields(
+        item.code,
+        item.heroId,
+        item.fields,
+        item.counters,
+        item.firestoreOverride,
+        item.firestoreModOverride
+      );
+      if (ok) flushed += 1;
+    }
+  } finally {
+    _flushingProfileWrites = false;
+  }
+  return { flushed, remaining: _pendingProfileWrites.size };
+}
+
 /**
  * Field-level hero profile update on households/{code}/heroes/{heroId}.
- * Writes ONLY changed fields and uses Firestore increment() for counters so
- * concurrent edits on two devices never overwrite each other.
+ * Uses Firestore runTransaction for mergeable/stamped fields so concurrent edits
+ * across devices converge deterministically, and increment() for counters.
+ * Retries merged local state automatically when connectivity returns if offline.
  */
-export async function updateHeroProfileFields(code, heroId, fields = {}, counters = {}, firestoreOverride = null) {
+export async function updateHeroProfileFields(code, heroId, fields = {}, counters = {}, firestoreOverride = null, firestoreModOverride = null) {
   const normalized = String(code || _activeHouseholdCode || '').trim().toUpperCase();
   if (!normalized || !heroId) return false;
-  let firestoreMod;
+
+  const patch = {};
+  for (const [k, v] of Object.entries(fields || {})) {
+    if (v === undefined || LEDGER_HERO_KEY_SET.has(k)) continue;
+    if (k === 'profileFieldStamps') {
+      const clean = sanitizeProfileFieldStamps(v);
+      if (Object.keys(clean).length > 0) patch.profileFieldStamps = clean;
+      continue;
+    }
+    patch[k] = v;
+  }
+  const cleanCounters = {};
+  for (const [k, delta] of Object.entries(counters || {})) {
+    if (LEDGER_HERO_KEY_SET.has(k)) continue;
+    const n = Number(delta);
+    if (Number.isFinite(n) && n !== 0) {
+      cleanCounters[k] = n;
+    }
+  }
+  if (Object.keys(patch).length === 0 && Object.keys(cleanCounters).length === 0) return false;
+
+  let firestoreMod = firestoreModOverride;
   let fb;
   try {
     [firestoreMod, fb] = await Promise.all([
-      import('firebase/firestore'),
+      firestoreMod ? Promise.resolve(firestoreMod) : import('firebase/firestore'),
       firestoreOverride ? Promise.resolve(null) : _loadFirebaseConfig()
     ]);
   } catch (err) {
     console.warn('[ledgerClient] Firestore SDK unavailable for profile update:', err?.message || err);
     reportError(err, { service: 'ledgerClient', op: 'updateHeroProfileFields.sdkLoad', severity: 'error', code: err?.code });
+    if (_isOfflineOrNetworkError(err)) {
+      _queuePendingProfileWrite(normalized, heroId, patch, cleanCounters, firestoreOverride, firestoreModOverride);
+      _ensureAutoFlushListeners();
+    }
     return false;
   }
   const activeDb = firestoreOverride || (fb?.isFirebaseAvailable ? fb.db : null);
-  if (!activeDb || typeof firestoreMod.doc !== 'function' || typeof firestoreMod.updateDoc !== 'function') return false;
+  if (!activeDb || typeof firestoreMod?.doc !== 'function') return false;
 
-  const patch = {};
-  for (const [k, v] of Object.entries(fields || {})) {
-    if (v !== undefined) patch[k] = v;
-  }
-  for (const [k, delta] of Object.entries(counters || {})) {
-    const n = Number(delta);
-    if (Number.isFinite(n) && n !== 0) {
-      patch[k] = typeof firestoreMod.increment === 'function' ? firestoreMod.increment(n) : n;
+  const heroRef = firestoreMod.doc(activeDb, 'households', normalized, 'heroes', heroId);
+  const useTransaction = hasTransactionalProfileFields(patch) && typeof firestoreMod.runTransaction === 'function';
+
+  try {
+    if (useTransaction) {
+      await firestoreMod.runTransaction(activeDb, async (tx) => {
+        const snap = await tx.get(heroRef);
+        const remoteData = (snap && typeof snap.exists === 'function')
+          ? (snap.exists() ? (snap.data() || {}) : {})
+          : (typeof snap?.data === 'function' ? (snap.data() || {}) : {});
+        const { merged } = mergeHeroProfile(patch, remoteData, {
+          patchOnly: true,
+          preferLocal: true,
+          excludeLedgerKeys: true
+        });
+        const txPatch = {};
+        for (const [k, v] of Object.entries(merged)) {
+          if (v === undefined || LEDGER_HERO_KEY_SET.has(k)) continue;
+          if (k === 'profileFieldStamps') {
+            const clean = sanitizeProfileFieldStamps(v);
+            if (Object.keys(clean).length > 0) txPatch.profileFieldStamps = clean;
+            continue;
+          }
+          txPatch[k] = v;
+        }
+        for (const [k, n] of Object.entries(cleanCounters)) {
+          txPatch[k] = typeof firestoreMod.increment === 'function' ? firestoreMod.increment(n) : n;
+        }
+        if (Object.keys(txPatch).length === 0) return;
+        tx.update(heroRef, txPatch);
+      });
+      return true;
     }
+
+    if (typeof firestoreMod.updateDoc !== 'function') return false;
+    const directPatch = { ...patch };
+    for (const [k, n] of Object.entries(cleanCounters)) {
+      directPatch[k] = typeof firestoreMod.increment === 'function' ? firestoreMod.increment(n) : n;
+    }
+    if (Object.keys(directPatch).length === 0) return false;
+    // Security rule requires `request.resource.data.id == heroId` (already on doc, safe to preserve)
+    await firestoreMod.updateDoc(heroRef, directPatch);
+    return true;
+  } catch (err) {
+    if (_isOfflineOrNetworkError(err)) {
+      _queuePendingProfileWrite(normalized, heroId, patch, cleanCounters, firestoreOverride, firestoreModOverride);
+      _ensureAutoFlushListeners();
+      return false;
+    }
+    throw err;
   }
-  if (Object.keys(patch).length === 0) return false;
-  // Security rule requires `request.resource.data.id == heroId` (already on doc, safe to preserve)
-  await firestoreMod.updateDoc(firestoreMod.doc(activeDb, 'households', normalized, 'heroes', heroId), patch);
-  return true;
 }
 
 function _ensureAutoFlushListeners() {
@@ -395,18 +537,21 @@ function _ensureAutoFlushListeners() {
   if (typeof window !== 'undefined') {
     window.addEventListener('online', () => {
       flushOutbox().catch((err) => reportError(err, { service: 'ledgerClient', op: 'flushOutbox.online' }));
+      flushPendingProfileWrites().catch((err) => reportError(err, { service: 'ledgerClient', op: 'flushPendingProfileWrites.online' }));
     });
   }
   if (typeof document !== 'undefined') {
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'visible') {
         flushOutbox().catch((err) => reportError(err, { service: 'ledgerClient', op: 'flushOutbox.visibilitychange' }));
+        flushPendingProfileWrites().catch((err) => reportError(err, { service: 'ledgerClient', op: 'flushPendingProfileWrites.visibilitychange' }));
       }
     });
   }
   walletService.subscribe((evt) => {
     if (evt.status === 'live') {
       flushOutbox().catch((err) => reportError(err, { service: 'ledgerClient', op: 'flushOutbox.walletLive' }));
+      flushPendingProfileWrites().catch((err) => reportError(err, { service: 'ledgerClient', op: 'flushPendingProfileWrites.walletLive' }));
     }
   });
 }
@@ -420,6 +565,8 @@ export function _resetForTest() {
   _activeHouseholdCode = null;
   _callableOverride = null;
   _flushing = false;
+  _flushingProfileWrites = false;
+  _pendingProfileWrites.clear();
   _outboxExpiredHandler = null;
   _firebaseBundlePromise = null;
   _firebaseConfigLoader = () => import('../config/firebase.js');
@@ -438,6 +585,8 @@ export const ledgerClient = {
   readOutbox,
   run,
   flushOutbox,
+  flushPendingProfileWrites,
+  getPendingProfileWriteCount,
   joinHouseholdOnStart,
   joinHouseholdWithInvite,
   createInviteToken,

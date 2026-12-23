@@ -24,13 +24,14 @@ import { walletService } from './walletService.js';
 import { legacyHeroFromLedger, ledgerTotalsFromLegacyHero } from '../../shared/ledgerProjection.js';
 import { HERO_LEVEL_UP_BONUS_TOKENS } from '../../shared/ledger/curves.js';
 import { DEFAULT_HQ_THEME_ID } from '../data/heroHQDefaults.js';
+import {
+  LEDGER_HERO_KEYS as SHARED_LEDGER_HERO_KEYS,
+  sanitizeProfileFieldStamps
+} from '../utils/heroProfileMerge.js';
 
 // Same list as ledgerHeroFields() in firestore.rules: the server owns these.
-export const LEDGER_HERO_KEYS = Object.freeze([
-  'points', 'coins', 'tokens', 'xp', 'level', 'xpNext', 'sparks', 'evolutionSparks',
-  'petSparkMap', 'petXpMap', 'petLevelMap', 'inventory', 'consumables',
-  'unlockedPetIds', 'habitatSlots', 'unlockedThemes', 'fieldStamps'
-]);
+// Non-currency profile stamps live in client-writable `profileFieldStamps` and are NOT stripped.
+export const LEDGER_HERO_KEYS = SHARED_LEDGER_HERO_KEYS;
 const LEDGER_KEY_SET = new Set(LEDGER_HERO_KEYS);
 // Never written to a hero profile: its id is fixed, and these are local-only.
 const PROFILE_SKIP_KEYS = new Set(['id', 'hq', 'heroHQ']);
@@ -193,6 +194,14 @@ function profileChanges(before, hero) {
   const keys = new Set([...Object.keys(before), ...Object.keys(hero)]);
   for (const key of keys) {
     if (LEDGER_KEY_SET.has(key) || PROFILE_SKIP_KEYS.has(key)) continue;
+    if (key === 'profileFieldStamps') {
+      const nextStamps = sanitizeProfileFieldStamps(hero.profileFieldStamps);
+      const prevStamps = sanitizeProfileFieldStamps(before.profileFieldStamps);
+      if (!same(prevStamps, nextStamps) && Object.keys(nextStamps).length > 0) {
+        patch.profileFieldStamps = nextStamps;
+      }
+      continue;
+    }
     if (!same(before[key], hero[key])) {
       // A field the app removed is written as null (updateDoc needs a value).
       patch[key] = hero[key] === undefined ? null : clone(hero[key]);
@@ -417,6 +426,14 @@ export function profilePatchesFromState(store) {
       if (LEDGER_KEY_SET.has(key) || PROFILE_SKIP_KEYS.has(key) || value === undefined) continue;
       if (typeof value === 'function') continue;
       if (PROFILE_INCREMENT_KEY_SET.has(key) && profile[key] !== undefined) continue;
+      if (key === 'profileFieldStamps') {
+        const cleanLocal = sanitizeProfileFieldStamps(value);
+        const cleanRemote = sanitizeProfileFieldStamps(profile.profileFieldStamps);
+        if (Object.keys(cleanLocal).length > 0 && !same(cleanLocal, cleanRemote)) {
+          patch.profileFieldStamps = cleanLocal;
+        }
+        continue;
+      }
       if (!same(value, profile[key])) patch[key] = clone(value);
     }
     const hqSource = (hero.id === _hqOwnerId && hero.id === selected?.id && state.heroHQ)

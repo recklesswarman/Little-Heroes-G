@@ -144,6 +144,22 @@ import {
   normalizeRecentPictureBook,
   mergePictureBookLibrary
 } from '../../shared/storyweaver/library.js';
+import {
+  HERO_PROFILE_STAMPED_FIELD_SET,
+  sanitizeProfileFieldStamps,
+  mergeStoryMemoryProfile,
+  mergeBedtimeHistory,
+  mergeWorldMapProgress,
+  mergeGameMasteryMap,
+  mergeExpeditionHistory,
+  mergeActiveExpeditions,
+  mergeUnlockedArtifacts,
+  mergeDentalBattleHistory,
+  mergeCleanseAlbum,
+  mergeBrushStreakData,
+  mergeWeeklyChallenges,
+  mergeArcadeSessionHistory
+} from '../utils/heroProfileMerge.js';
 
 function sanitizeGiftCrate(crate) {
   if (!crate || typeof crate !== 'object') return crate;
@@ -1402,6 +1418,9 @@ class Store {
         if (prev[f] === undefined || prev[f] === null) return;
         if ((stampedFieldSnapshot(readHeroStampedField(h, f)) ?? '') !== prev[f]) {
           h.fieldStamps = { ...(h.fieldStamps || {}), [f]: now };
+          if (HERO_PROFILE_STAMPED_FIELD_SET.has(f)) {
+            h.profileFieldStamps = { ...sanitizeProfileFieldStamps(h.profileFieldStamps), [f]: now };
+          }
         }
       });
     });
@@ -3146,6 +3165,17 @@ class Store {
           ? sHero.gameMasteryMap
           : (idx !== -1 && this.state.heroes[idx].gameMasteryMap && typeof this.state.heroes[idx].gameMasteryMap === 'object' ? this.state.heroes[idx].gameMasteryMap : {})
       ),
+      ...(sHero.profileFieldStamps || (idx !== -1 && this.state.heroes[idx].profileFieldStamps)
+        ? {
+            profileFieldStamps: (() => {
+              const a = sanitizeProfileFieldStamps(idx !== -1 ? this.state.heroes[idx].profileFieldStamps : null);
+              const b = sanitizeProfileFieldStamps(sHero.profileFieldStamps);
+              const merged = { ...a };
+              for (const [k, v] of Object.entries(b)) merged[k] = Math.max(merged[k] || 0, v);
+              return merged;
+            })()
+          }
+        : {}),
       lastUpdated: Date.now()
     };
 
@@ -12546,7 +12576,8 @@ class Store {
     const deletedCustomItemIdsSet = new Set(this.state.deletedCustomItemIds || []);
 
     // 3. Heroes & Kid Profiles (Smart Merge from heroesMap AND heroes array)
-    let repairPushNeeded = false;
+    let legacyRepairPushNeeded = false;
+    let householdRepairPushNeeded = false;
     let incomingHeroes = [];
     if (cloudData.heroesMap && typeof cloudData.heroesMap === 'object') {
       incomingHeroes = Object.values(cloudData.heroesMap).filter(Boolean);
@@ -12590,7 +12621,7 @@ class Store {
           if (!ls && !cs) return legacyValue;
           fieldStamps[field] = Math.max(ls, cs);
           if (localH && ls > cs) {
-            if (String(localH[field] ?? '') !== String(cloudValue ?? '')) repairPushNeeded = true;
+            if (String(localH[field] ?? '') !== String(cloudValue ?? '')) legacyRepairPushNeeded = true;
             return localH[field];
           }
           return cloudValue !== undefined ? cloudValue : localH?.[field];
@@ -12633,7 +12664,7 @@ class Store {
           mergedPetSparkMap[resolvedActivePet] = Number(resolvedSparks) || 0;
         }
         if (localSparksWon && JSON.stringify(mergedPetSparkMap) !== JSON.stringify(cloudH.petSparkMap || {})) {
-          repairPushNeeded = true;
+          legacyRepairPushNeeded = true;
         }
         // Learning/reading tier: one decision for the whole group, so the most
         // recent tier change wins every tier field (difficulty, reading level,
@@ -12649,7 +12680,7 @@ class Store {
         if (localTierWins && HERO_TIER_STAMPED_FIELDS.some(
           (f) => (stampedFieldSnapshot(readHeroStampedField(localH, f)) ?? '') !== (stampedFieldSnapshot(readHeroStampedField(cloudH, f)) ?? '')
         )) {
-          repairPushNeeded = true;
+          legacyRepairPushNeeded = true;
         }
         const cloudStoryProfile = normalizeStoryProfile(cloudH.storyProfile ?? localH?.storyProfile);
         const mergedStoryProfile = localTierWins
@@ -12687,7 +12718,8 @@ class Store {
           sparks: resolvedSparks,
           evolutionSparks: resolve('evolutionSparks', num(cloudH.evolutionSparks), preferLocalRewards ? (localH.evolutionSparks ?? localH.sparks ?? 0) : (cloudH.evolutionSparks !== undefined ? Number(cloudH.evolutionSparks) : (localH?.evolutionSparks ?? 0))),
           petSparkMap: mergedPetSparkMap,
-          storyMemory: mergeStoryMemory(localH?.storyMemory, cloudH.storyMemory),
+          storyMemory: mergeStoryMemoryProfile(localH?.storyMemory, cloudH.storyMemory),
+          bedtimeHistory: mergeBedtimeHistory(localH?.bedtimeHistory, cloudH.bedtimeHistory),
           // Settings, not history: the cloud copy wins when it has one, otherwise keep this device's
           // (except the tier fields above, which follow the newest tier change).
           storyProfile: mergedStoryProfile,
@@ -12709,7 +12741,7 @@ class Store {
           onboardingStage: (() => {
             if (localH?.onboardingStage === 'completed' || cloudH.onboardingStage === 'completed') {
               if (localH?.onboardingStage === 'completed' && cloudH.onboardingStage === 'first_quest') {
-                repairPushNeeded = true;
+                legacyRepairPushNeeded = true;
               }
               return 'completed';
             }
@@ -12748,17 +12780,7 @@ class Store {
           companionTurnsDate: resolve('companionTurnsDate', cloudH.companionTurnsDate, cloudH.companionTurnsDate ?? localH?.companionTurnsDate ?? ''),
           screenTimeLockMessage: resolve('screenTimeLockMessage', cloudH.screenTimeLockMessage, cloudH.screenTimeLockMessage || localH?.screenTimeLockMessage || DEFAULT_SCREEN_TIME_LOCK_MESSAGE),
           arcadeHighScores: cloudH.arcadeHighScores || localH?.arcadeHighScores || {},
-          arcadeSessionHistory: (() => {
-            const byKey = new Map();
-            [...(localH?.arcadeSessionHistory || []), ...(cloudH.arcadeSessionHistory || [])].forEach((entry, idx) => {
-              if (!entry || typeof entry !== 'object') return;
-              const k = `${entry.gameId || 'arcade'}_${entry.timestamp || entry.dateIso || idx}`;
-              if (!byKey.has(k)) byKey.set(k, entry);
-            });
-            return Array.from(byKey.values())
-              .sort((a, b) => (Number(b.timestamp) || new Date(b.dateIso || 0).getTime() || 0) - (Number(a.timestamp) || new Date(a.dateIso || 0).getTime() || 0))
-              .slice(0, 50);
-          })(),
+          arcadeSessionHistory: mergeArcadeSessionHistory(localH?.arcadeSessionHistory, cloudH.arcadeSessionHistory),
           arcadeCoinsEarnedToday: cloudH.arcadeCoinsEarnedToday !== undefined ? Number(cloudH.arcadeCoinsEarnedToday) : (localH?.arcadeCoinsEarnedToday ?? 0),
           arcadeCoinsLastDate: cloudH.arcadeCoinsLastDate || localH?.arcadeCoinsLastDate || '',
           inventory: Array.from(new Set([...(localH?.inventory || []), ...(cloudH.inventory || [])])).filter(id => !deletedCustomItemIdsSet.has(id)),
@@ -12768,92 +12790,10 @@ class Store {
           featuredTrophyIds: Array.isArray(cloudH.featuredTrophyIds)
             ? [...cloudH.featuredTrophyIds]
             : (Array.isArray(localH?.featuredTrophyIds) ? [...localH.featuredTrophyIds] : ['rookie_hero_crest']),
-          dentalBattleHistory: (() => {
-            const byId = new Map();
-            [...(localH?.dentalBattleHistory || []), ...(cloudH.dentalBattleHistory || [])].forEach((entry, idx) => {
-              if (!entry || typeof entry !== 'object') return;
-              const k = entry.id || `${entry.bossId || 'boss'}_${entry.timestamp || entry.dateIso || idx}`;
-              if (!byId.has(k)) byId.set(k, entry);
-            });
-            return Array.from(byId.values())
-              .sort((a, b) => (Number(b.timestamp) || new Date(b.dateIso || 0).getTime() || 0) - (Number(a.timestamp) || new Date(a.dateIso || 0).getTime() || 0))
-              .slice(0, 100);
-          })(),
-          cleanseAlbum: (() => {
-            const localAlbum = (localH?.cleanseAlbum && typeof localH.cleanseAlbum === 'object') ? localH.cleanseAlbum : {};
-            const cloudAlbum = (cloudH.cleanseAlbum && typeof cloudH.cleanseAlbum === 'object') ? cloudH.cleanseAlbum : {};
-            const mergedAlbum = {};
-            const bossKeys = new Set([...Object.keys(localAlbum), ...Object.keys(cloudAlbum)]);
-            bossKeys.forEach((bId) => {
-              const l = localAlbum[bId] || {};
-              const c = cloudAlbum[bId] || {};
-              const lMs = (typeof l.bestSpeedScrubMs === 'number' && l.bestSpeedScrubMs > 0) ? l.bestSpeedScrubMs : null;
-              const cMs = (typeof c.bestSpeedScrubMs === 'number' && c.bestSpeedScrubMs > 0) ? c.bestSpeedScrubMs : null;
-              const bestSpeedScrubMs = (lMs !== null && cMs !== null) ? Math.min(lMs, cMs) : (lMs ?? cMs);
-              const lAt = l.lastCleansedAt || '';
-              const cAt = c.lastCleansedAt || '';
-              mergedAlbum[bId] = {
-                cleansedCount: Math.max(Number(l.cleansedCount) || 0, Number(c.cleansedCount) || 0),
-                bestSpeedScrubMs,
-                bestSpeedScrubMultiplier: Math.max(Number(l.bestSpeedScrubMultiplier) || 1, Number(c.bestSpeedScrubMultiplier) || 1),
-                bestCadence: Math.max(Number(l.bestCadence) || 0, Number(c.bestCadence) || 0),
-                flawlessCount: Math.max(Number(l.flawlessCount) || 0, Number(c.flawlessCount) || 0),
-                lastCleansedAt: cAt > lAt ? cAt : (lAt || cAt || null)
-              };
-            });
-            return mergedAlbum;
-          })(),
-          brushStreakData: (() => {
-            const l = (localH?.brushStreakData && typeof localH.brushStreakData === 'object') ? localH.brushStreakData : {};
-            const c = (cloudH.brushStreakData && typeof cloudH.brushStreakData === 'object') ? cloudH.brushStreakData : {};
-            const lDate = l.lastDate || '';
-            const cDate = c.lastDate || '';
-            const lCount = Math.max(Number(l.count) || 0, Number(localH?.brushStreak) || 0);
-            const cCount = Math.max(Number(c.count) || 0, Number(cloudH.brushStreak) || 0);
-            let count = Math.max(lCount, cCount);
-            if (lDate && cDate && lDate !== cDate) {
-              const lMs = Date.parse(`${lDate}T00:00:00Z`);
-              const cMs = Date.parse(`${cDate}T00:00:00Z`);
-              const dayDiff = (Number.isFinite(lMs) && Number.isFinite(cMs))
-                ? Math.round(Math.abs(lMs - cMs) / 86400000)
-                : 999;
-              if (dayDiff <= 1) {
-                const olderCount = lDate < cDate ? lCount : cCount;
-                const newerCount = lDate > cDate ? lCount : cCount;
-                count = (newerCount <= 1 && olderCount >= 1)
-                  ? (olderCount + 1)
-                  : Math.max(lCount, cCount);
-              } else {
-                count = lDate > cDate ? lCount : cCount;
-              }
-            }
-            const pickNewer = (a, b) => ((a || '') >= (b || '') ? (a || b || null) : (b || null));
-            return {
-              count,
-              lastDate: pickNewer(l.lastDate, c.lastDate),
-              morningDate: pickNewer(l.morningDate, c.morningDate),
-              eveningDate: pickNewer(l.eveningDate, c.eveningDate)
-            };
-          })(),
-          weeklyChallenges: (() => {
-            const lMap = (localH?.weeklyChallenges && typeof localH.weeklyChallenges === 'object') ? localH.weeklyChallenges : {};
-            const cMap = (cloudH.weeklyChallenges && typeof cloudH.weeklyChallenges === 'object') ? cloudH.weeklyChallenges : {};
-            const merged = {};
-            const keys = new Set([...Object.keys(lMap), ...Object.keys(cMap)]);
-            keys.forEach((wk) => {
-              const l = lMap[wk] || {};
-              const c = cMap[wk] || {};
-              merged[wk] = {
-                challengeId: c.challengeId || l.challengeId || null,
-                progress: Math.max(Number(l.progress) || 0, Number(c.progress) || 0),
-                target: Math.max(Number(l.target) || 0, Number(c.target) || 0) || 3,
-                completed: Boolean(l.completed || c.completed),
-                completedAt: l.completedAt || c.completedAt || null,
-                claimedAt: l.claimedAt || c.claimedAt || null
-              };
-            });
-            return merged;
-          })(),
+          dentalBattleHistory: mergeDentalBattleHistory(localH?.dentalBattleHistory, cloudH.dentalBattleHistory),
+          cleanseAlbum: mergeCleanseAlbum(localH?.cleanseAlbum, cloudH.cleanseAlbum),
+          brushStreakData: mergeBrushStreakData(localH?.brushStreakData, cloudH.brushStreakData, localH?.brushStreak, cloudH.brushStreak),
+          weeklyChallenges: mergeWeeklyChallenges(localH?.weeklyChallenges, cloudH.weeklyChallenges),
           bossRotationQueue: (() => {
             const validBossIds = new Set(_getHygieneBosses().map((b) => b.id));
             const rawQ = (Array.isArray(localH?.bossRotationQueue) && localH.bossRotationQueue.length > 0)
@@ -12864,28 +12804,7 @@ class Store {
           lastBossId: localH?.lastBossId || cloudH.lastBossId || null,
           lastBrushedMorning: localH?.lastBrushedMorning || cloudH.lastBrushedMorning || null,
           lastBrushedEvening: localH?.lastBrushedEvening || cloudH.lastBrushedEvening || null,
-          brushStreak: (() => {
-            const l = (localH?.brushStreakData && typeof localH.brushStreakData === 'object') ? localH.brushStreakData : {};
-            const c = (cloudH.brushStreakData && typeof cloudH.brushStreakData === 'object') ? cloudH.brushStreakData : {};
-            const lDate = l.lastDate || '';
-            const cDate = c.lastDate || '';
-            const lCount = Math.max(Number(l.count) || 0, Number(localH?.brushStreak) || 0);
-            const cCount = Math.max(Number(c.count) || 0, Number(cloudH.brushStreak) || 0);
-            if (lDate && cDate && lDate !== cDate) {
-              const lMs = Date.parse(`${lDate}T00:00:00Z`);
-              const cMs = Date.parse(`${cDate}T00:00:00Z`);
-              const dayDiff = (Number.isFinite(lMs) && Number.isFinite(cMs))
-                ? Math.round(Math.abs(lMs - cMs) / 86400000)
-                : 999;
-              if (dayDiff <= 1) {
-                const olderCount = lDate < cDate ? lCount : cCount;
-                const newerCount = lDate > cDate ? lCount : cCount;
-                return (newerCount <= 1 && olderCount >= 1) ? (olderCount + 1) : Math.max(lCount, cCount);
-              }
-              return lDate > cDate ? lCount : cCount;
-            }
-            return Math.max(lCount, cCount);
-          })(),
+          brushStreak: mergeBrushStreakData(localH?.brushStreakData, cloudH.brushStreakData, localH?.brushStreak, cloudH.brushStreak).count,
           dentalHabits: {
             morningBrushDate: localH?.dentalHabits?.morningBrushDate || cloudH.dentalHabits?.morningBrushDate || null,
             bedtimeBrushDate: localH?.dentalHabits?.bedtimeBrushDate || cloudH.dentalHabits?.bedtimeBrushDate || null
@@ -12895,39 +12814,7 @@ class Store {
             : (Array.isArray(cloudH.hazardRotationQueue) ? [...cloudH.hazardRotationQueue] : []),
           lastHazardId: localH?.lastHazardId || cloudH.lastHazardId || null,
           flawlessZonesBest: Math.max(Number(localH?.flawlessZonesBest) || 0, Number(cloudH.flawlessZonesBest) || 0),
-          worldMapProgress: (() => {
-            const l = this._normalizeHeroWorldMapProgress(localH?.worldMapProgress);
-            const c = this._normalizeHeroWorldMapProgress(cloudH.worldMapProgress);
-            const hasCloudProgress = Boolean(cloudH.worldMapProgress && typeof cloudH.worldMapProgress === 'object');
-            const counts = { ...l.landmarkInteractionCounts };
-            Object.entries(c.landmarkInteractionCounts || {}).forEach(([k, v]) => {
-              counts[k] = Math.max(Number(counts[k]) || 0, Number(v) || 0);
-            });
-            return {
-              discoveredSecrets: Array.from(new Set([...l.discoveredSecrets, ...c.discoveredSecrets])),
-              unlockedChestIds: Array.from(new Set([...l.unlockedChestIds, ...c.unlockedChestIds])),
-              claimedLandmarkIds: Array.from(new Set([...l.claimedLandmarkIds, ...c.claimedLandmarkIds])),
-              landmarkInteractionCounts: counts,
-              season: preferLocalRewards
-                ? (l.season || c.season || 'auto')
-                : (hasCloudProgress ? (c.season || l.season || 'auto') : (l.season || 'auto')),
-              islandTimeOverride: preferLocalRewards
-                ? (l.islandTimeOverride ?? c.islandTimeOverride ?? null)
-                : (hasCloudProgress && cloudH.worldMapProgress.islandTimeOverride !== undefined
-                  ? cloudH.worldMapProgress.islandTimeOverride
-                  : (l.islandTimeOverride ?? null)),
-              bedtimeLullabyActive: preferLocalRewards
-                ? Boolean(l.bedtimeLullabyActive)
-                : (hasCloudProgress && cloudH.worldMapProgress.bedtimeLullabyActive !== undefined
-                  ? Boolean(cloudH.worldMapProgress.bedtimeLullabyActive)
-                  : Boolean(l.bedtimeLullabyActive)),
-              toyBoxInteractions: {
-                applesHarvested: Math.max(Number(l.toyBoxInteractions?.applesHarvested) || 0, Number(c.toyBoxInteractions?.applesHarvested) || 0),
-                waterfallSplashes: Math.max(Number(l.toyBoxInteractions?.waterfallSplashes) || 0, Number(c.toyBoxInteractions?.waterfallSplashes) || 0),
-                chimesPlayed: Math.max(Number(l.toyBoxInteractions?.chimesPlayed) || 0, Number(c.toyBoxInteractions?.chimesPlayed) || 0)
-              }
-            };
-          })(),
+          worldMapProgress: mergeWorldMapProgress(localH?.worldMapProgress, cloudH.worldMapProgress, { preferLocal: preferLocalRewards }),
           heroHQ: (() => {
             const hasCloudHQ = Boolean(
               (cloudH.heroHQ && typeof cloudH.heroHQ === 'object') ||
@@ -12953,71 +12840,15 @@ class Store {
             }
             return mergedHQ;
           })(),
-          expeditionHistory: (() => {
-            const byId = new Map();
-            const merged = [...(Array.isArray(localH?.expeditionHistory) ? localH.expeditionHistory : []), ...(Array.isArray(cloudH.expeditionHistory) ? cloudH.expeditionHistory : [])];
-            merged.forEach((entry, idx) => {
-              if (!entry || typeof entry !== 'object') return;
-              const k = entry.id || `${entry.petId || 'pet'}_${entry.claimedAt || entry.endTime || idx}`;
-              if (!byId.has(k)) byId.set(k, cloneJourneyValue(entry));
-            });
-            return Array.from(byId.values())
-              .sort((a, b) => (Number(b.claimedAt || b.endTime || b.startTime) || 0) - (Number(a.claimedAt || a.endTime || a.startTime) || 0))
-              .slice(0, EXPEDITION_HISTORY_CAP);
-          })(),
-          activeExpeditions: (() => {
-            const claimedIds = new Set([
-              ...(Array.isArray(localH?.expeditionHistory) ? localH.expeditionHistory : []),
-              ...(Array.isArray(cloudH.expeditionHistory) ? cloudH.expeditionHistory : [])
-            ].map((e) => e && e.id).filter(Boolean));
-            const byId = new Map();
-            const primary = preferLocalRewards
-              ? (Array.isArray(localH?.activeExpeditions) ? localH.activeExpeditions : [])
-              : (Array.isArray(cloudH.activeExpeditions) ? cloudH.activeExpeditions : []);
-            const secondary = preferLocalRewards
-              ? (Array.isArray(cloudH.activeExpeditions) ? cloudH.activeExpeditions : [])
-              : (Array.isArray(localH?.activeExpeditions) ? localH.activeExpeditions : []);
-            [...primary, ...secondary].forEach((exp) => {
-              if (!exp || typeof exp !== 'object' || !exp.id) return;
-              if (claimedIds.has(exp.id)) return;
-              if (!byId.has(exp.id)) byId.set(exp.id, cloneJourneyValue(exp));
-            });
-            return Array.from(byId.values());
-          })(),
-          unlockedArtifacts: (() => {
-            const byId = new Map();
-            [...(Array.isArray(localH?.unlockedArtifacts) ? localH.unlockedArtifacts : []), ...(Array.isArray(cloudH.unlockedArtifacts) ? cloudH.unlockedArtifacts : [])].forEach((art, idx) => {
-              if (!art) return;
-              const k = typeof art === 'object' ? (art.id || `art_${idx}`) : String(art);
-              if (!byId.has(k)) byId.set(k, cloneJourneyValue(art));
-            });
-            return Array.from(byId.values());
-          })(),
-          gameMasteryMap: (() => {
-            const lMap = (localH?.gameMasteryMap && typeof localH.gameMasteryMap === 'object' && !Array.isArray(localH.gameMasteryMap)) ? localH.gameMasteryMap : {};
-            const cMap = (cloudH.gameMasteryMap && typeof cloudH.gameMasteryMap === 'object' && !Array.isArray(cloudH.gameMasteryMap)) ? cloudH.gameMasteryMap : {};
-            const merged = {};
-            const keys = new Set([...Object.keys(lMap), ...Object.keys(cMap)]);
-            keys.forEach((gameId) => {
-              const lRaw = lMap[gameId];
-              const cRaw = cMap[gameId];
-              if ((lRaw === undefined || typeof lRaw === 'number') && (cRaw === undefined || typeof cRaw === 'number')) {
-                merged[gameId] = Math.max(Number(lRaw) || 0, Number(cRaw) || 0);
-                return;
-              }
-              const l = (lRaw && typeof lRaw === 'object') ? lRaw : {};
-              const c = (cRaw && typeof cRaw === 'object') ? cRaw : {};
-              const lAt = l.lastPlayed || '';
-              const cAt = c.lastPlayed || '';
-              merged[gameId] = {
-                stars: Math.max(Number(l.stars) || 0, Number(c.stars) || 0),
-                completedCount: Math.max(Number(l.completedCount) || 0, Number(c.completedCount) || 0),
-                highScore: Math.max(Number(l.highScore) || 0, Number(c.highScore) || 0),
-                lastPlayed: cAt > lAt ? cAt : (lAt || cAt || null)
-              };
-            });
-            return merged;
-          })(),
+          expeditionHistory: mergeExpeditionHistory(localH?.expeditionHistory, cloudH.expeditionHistory),
+          activeExpeditions: mergeActiveExpeditions(
+            localH?.activeExpeditions,
+            cloudH.activeExpeditions,
+            mergeExpeditionHistory(localH?.expeditionHistory, cloudH.expeditionHistory),
+            { preferLocal: preferLocalRewards }
+          ),
+          unlockedArtifacts: mergeUnlockedArtifacts(localH?.unlockedArtifacts, cloudH.unlockedArtifacts),
+          gameMasteryMap: mergeGameMasteryMap(localH?.gameMasteryMap, cloudH.gameMasteryMap),
           aiQuests: (localH?.aiQuests && localH.aiQuests.length > 0)
             ? localH.aiQuests
             : (this.state.heroAiQuestsMap?.[cloudH.id]?.length > 0)
@@ -13632,7 +13463,7 @@ class Store {
         const l = Number(ls[k]) || 0;
         const c = Number(cs[k]) || 0;
         if (l > c) {
-          if (JSON.stringify(localPS[k] ?? null) !== JSON.stringify(cloudPS[k] ?? null)) repairPushNeeded = true;
+          if (JSON.stringify(localPS[k] ?? null) !== JSON.stringify(cloudPS[k] ?? null)) householdRepairPushNeeded = true;
           return; // our copy is newer: keep it and repair the cloud
         }
         merged[k] = cloudPS[k];
@@ -13640,7 +13471,7 @@ class Store {
       });
       // Keys this device changed that the cloud copy doesn't have at all yet.
       Object.keys(ls).forEach((k) => {
-        if (!(k in cloudPS) && (Number(ls[k]) || 0) > 0) repairPushNeeded = true;
+        if (!(k in cloudPS) && (Number(ls[k]) || 0) > 0) householdRepairPushNeeded = true;
       });
       merged.fieldStamps = stamps;
       if (typeof merged.pinConfigured !== 'boolean') {
@@ -13701,7 +13532,7 @@ class Store {
       const mergedProgress = { ...localProgressMap };
       for (const [hid, localHeroProg] of Object.entries(localProgressMap)) {
         if (!(hid in cloudData.gameProgress) && _hasNonDefaultHeroProgress(localHeroProg)) {
-          repairPushNeeded = true;
+          householdRepairPushNeeded = true;
         }
       }
       for (const [hid, remoteHeroProg] of Object.entries(cloudData.gameProgress)) {
@@ -13713,7 +13544,7 @@ class Store {
           const { merged, localRetainedNewer } = mergeHeroGameProgress(localHeroProg, remoteHeroProg);
           mergedProgress[hid] = merged;
           if (localRetainedNewer) {
-            repairPushNeeded = true;
+            householdRepairPushNeeded = true;
           }
         }
       }
@@ -13735,7 +13566,7 @@ class Store {
       // also push it back, the cloud (and every other device reading only the
       // cloud, like the Parent Portal) never learns it exists until some
       // unrelated save happens to carry it along.
-      logMap.forEach((log, id) => { if (!cloudLogIds.has(id)) repairPushNeeded = true; });
+      logMap.forEach((log, id) => { if (!cloudLogIds.has(id)) householdRepairPushNeeded = true; });
       cloudData.taskCompletionLogs.forEach((log) => {
         if (log && log.id) {
           const existing = logMap.get(log.id);
@@ -13749,7 +13580,7 @@ class Store {
           const incomingResolved = log.status === 'approved' || log.status === 'rejected';
           if (existingResolved && !incomingResolved) {
             logMap.set(log.id, existing);
-            repairPushNeeded = true;
+            householdRepairPushNeeded = true;
           } else {
             logMap.set(log.id, { ...(existing || {}), ...log });
           }
@@ -13765,7 +13596,7 @@ class Store {
         if (log && log.id) ledgerMap.set(log.id, log);
       });
       const cloudLedgerIds = new Set(cloudData.taskLedgerLogs.filter((l) => l && l.id).map((l) => l.id));
-      ledgerMap.forEach((log, id) => { if (!cloudLedgerIds.has(id)) repairPushNeeded = true; });
+      ledgerMap.forEach((log, id) => { if (!cloudLedgerIds.has(id)) householdRepairPushNeeded = true; });
       cloudData.taskLedgerLogs.forEach((log) => {
         if (log && log.id) {
           const existing = ledgerMap.get(log.id);
@@ -13814,10 +13645,10 @@ class Store {
       // queue so the cloud stops carrying it.
       const freshCloudPending = cloudData.pendingApprovals.filter((c) => c && c.id && !resolvedIds.has(c.id));
       if (freshCloudPending.length !== cloudData.pendingApprovals.length) {
-        repairPushNeeded = true;
+        legacyRepairPushNeeded = true;
       }
       if (unconfirmedLocal.length > 0) {
-        repairPushNeeded = true;
+        legacyRepairPushNeeded = true;
       }
       this.state.pendingApprovals = this.deduplicatePendingApprovals([...freshCloudPending, ...unconfirmedLocal]);
     }
@@ -13878,14 +13709,14 @@ class Store {
       this._scheduleDomainListPersist();
     }
 
-    // The cloud copy was stale somewhere -- a hero field older than ours, or a
-    // request that's already resolved (another device re-saved an old copy).
-    // Push ours back so every device and the cloud converge.
-    // On the ledger, kids' balances and profiles live on the server and the
-    // household copy of the kids is never pushed, so it always looks older than
-    // ours: a repair push would never fix it and two open devices would answer
-    // each other's push forever. Only a legacy household repairs.
-    if (repairPushNeeded && isLegacyLedger() && typeof this.syncService?.pushStateToCloud === 'function') {
+    // The cloud copy was stale somewhere -- a household field (gameProgress,
+    // parentSettings, logs) or, in legacy mode, a hero field / approval queue.
+    // On the ledger, kids' balances and profiles live in heroes/{heroId} and
+    // wallets/{heroId} (not on the household doc), so legacy hero-field drift on
+    // the frozen household copy must NOT trigger pushStateToCloud; hero-profile
+    // repairs are routed through ledgerStoreBridge's profile sync path instead.
+    // Household-doc repairs (such as merged gameProgress) still push immediately.
+    if ((householdRepairPushNeeded || (legacyRepairPushNeeded && isLegacyLedger())) && typeof this.syncService?.pushStateToCloud === 'function') {
       this.syncService.pushStateToCloud(true);
     }
 
