@@ -2,7 +2,7 @@ import './styles/index.css';
 import { store } from './state/store.js';
 import { captureFieldDrafts, restoreFieldDrafts } from './utils/fieldDrafts.js';
 import { initTactileSoundEngine } from './audio/soundFacade.js';
-import { bootstrapCloudServices } from './services/cloudBootstrap.js';
+import { bootstrapCloudServices, shouldAutoBootstrapCloudServices } from './services/cloudBootstrap.js';
 
 // Layout Components (always-visible shell only; modals & widgets load lazily via modalRegistry)
 import { renderAppShell, attachAppShellListeners, announceRouteChange, focusMainHeading, ensureRouteAnnouncer } from './components/AppShell.js';
@@ -48,11 +48,16 @@ import { FRIDGE_VIEW_NAMES } from './views/fridgeViewNames.js';
 import { resolveRouteFromLocation, resolveCanonicalView, formatDocumentTitle } from './routing/routeManifest.js';
 import { isFridgeMode } from './services/fridgeModeService.js';
 import { startFamilyCalendarSync } from './services/familyCalendarService.js';
-import { trackViewPageViewLazy, syncOnboardingRouteLazy } from './services/analyticsLazy.js';
+import {
+  deferAnalyticsUntilPostPaint,
+  enableAndLoadAnalytics,
+  trackViewPageViewLazy,
+  syncOnboardingRouteLazy
+} from './services/analyticsLazy.js';
 import { reportError, flushQueuedErrors, ignoreExpectedError } from './services/telemetryService.js';
 import { markPerformance, measurePerformance, queueRumMetric, queueRumEvent } from './utils/rumQueue.js';
 import { destroyActiveCanvas } from './utils/activeViewCanvasRegistry.js';
-import { resolveHouseholdReadiness, isActiveOnboardingStep } from './utils/householdHeuristics.js';
+import { resolveHouseholdReadiness, isActiveOnboardingStep, isExistingActiveHousehold } from './utils/householdHeuristics.js';
 import {
   modalDialogAttrs,
   initModalDialogA11y,
@@ -1163,6 +1168,48 @@ function flushStateUpdate() {
 }
 
 let entryStylesReady = true;
+let initialRenderCompleted = false;
+let cloudBootstrapTriggered = false;
+let deferredBackgroundServicesScheduled = false;
+let recordedAppMountMs = null;
+
+function ensureCloudBootstrapTriggered() {
+  if (cloudBootstrapTriggered) return;
+  cloudBootstrapTriggered = true;
+  bootstrapCloudServices();
+}
+
+function scheduleAfterFirstPaint(fn) {
+  if (typeof requestAnimationFrame === 'function') {
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        fn();
+      });
+    });
+  } else {
+    setTimeout(fn, 0);
+  }
+}
+
+function scheduleOnIdle(fn, timeoutMs = 2000) {
+  if (typeof window !== 'undefined' && typeof window.requestIdleCallback === 'function') {
+    window.requestIdleCallback(() => fn(), { timeout: timeoutMs });
+  } else {
+    setTimeout(fn, 0);
+  }
+}
+
+function scheduleOnLoadOrIdle(fn) {
+  if (typeof window === 'undefined') {
+    setTimeout(fn, 0);
+    return;
+  }
+  if (typeof document !== 'undefined' && document.readyState === 'complete') {
+    scheduleOnIdle(fn, 2000);
+  } else {
+    window.addEventListener('load', () => scheduleOnIdle(fn, 2000), { once: true });
+  }
+}
 
 function mergePendingSlices(changedSlices) {
   if (changedSlices == null) {
@@ -1180,8 +1227,12 @@ function mergePendingSlices(changedSlices) {
 
 function handleStateUpdate(_state, changedSlices = null) {
   mergePendingSlices(changedSlices);
-  if (!authReadyMetricRecorded && store.getState().isAuthReady) {
+  const currentState = store.getState();
+  if (!authReadyMetricRecorded && currentState.isAuthReady) {
     recordAuthReadyMetric(false);
+  }
+  if (initialRenderCompleted && !cloudBootstrapTriggered && shouldAutoBootstrapCloudServices(currentState)) {
+    ensureCloudBootstrapTriggered();
   }
   if (!entryStylesReady) return;
   if (typeof requestAnimationFrame !== 'function') {
@@ -1310,21 +1361,29 @@ setFallbackEscapeHandler(() => {
 initModalDialogA11y();
 
 // Initial Listeners & Store Subscription
-import('./pwa/installPrompt.js')
-  .then(({ initInstallPromptCapture }) => initInstallPromptCapture())
-  .catch((err) => ignoreExpectedError('pwa_install_prompt_lazy_load_failed', err));
+// Capture early beforeinstallprompt/appinstalled synchronously so deferring
+// installPrompt.js past first paint never drops browser install eligibility.
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  window.addEventListener('beforeinstallprompt', (event) => {
+    if (window.__lhInstallPromptInitialized) return;
+    if (typeof event?.preventDefault === 'function') {
+      event.preventDefault();
+    }
+    window.__lhEarlyInstallPromptEvent = event;
+  });
+  window.addEventListener('appinstalled', () => {
+    if (window.__lhInstallPromptInitialized) return;
+    window.__lhEarlyInstallPromptEvent = null;
+    window.__lhEarlyAppInstalled = true;
+  });
+}
+deferAnalyticsUntilPostPaint();
+store.setCloudBootstrapHandler(() => {
+  cloudBootstrapTriggered = true;
+  return bootstrapCloudServices();
+});
 flushQueuedErrors();
 initTactileSoundEngine();
-let analyticsModulePromise = null;
-function loadAnalyticsModule() {
-  if (!analyticsModulePromise) {
-    analyticsModulePromise = import('./services/analyticsService.js').catch((err) => {
-      ignoreExpectedError('analytics_module_lazy_load_failed', err);
-      return null;
-    });
-  }
-  return analyticsModulePromise;
-}
 function recordAppMounted() {
   let appMountMs = 0;
   if (typeof window !== 'undefined') {
@@ -1336,14 +1395,37 @@ function recordAppMounted() {
     const now = window.performance?.now?.();
     appMountMs = Number.isFinite(now) ? Math.round(now) : 0;
   }
-  loadAnalyticsModule().then((mod) => {
-    mod?.markAppMounted?.({ appMountMs });
-  });
+  recordedAppMountMs = appMountMs;
 }
-loadAnalyticsModule().then((mod) => {
-  mod?.initAnalytics?.();
-  mod?.initStartupTelemetry?.();
-});
+function initDeferredBackgroundServices() {
+  if (deferredBackgroundServicesScheduled) return;
+  deferredBackgroundServicesScheduled = true;
+
+  import('./pwa/installPrompt.js')
+    .then(({ initInstallPromptCapture }) => initInstallPromptCapture())
+    .catch((err) => ignoreExpectedError('pwa_install_prompt_lazy_load_failed', err));
+
+  enableAndLoadAnalytics().then((mod) => {
+    mod?.initAnalytics?.();
+    mod?.initStartupTelemetry?.();
+    if (recordedAppMountMs !== null) {
+      mod?.markAppMounted?.({ appMountMs: recordedAppMountMs });
+    }
+  });
+
+  Promise.all([
+    import('./services/rewardAnimationService.js').then(({ initRewardAnimations }) => initRewardAnimations()),
+    import('./services/parentNotifyService.js').then(({ initParentNotifications }) => initParentNotifications()),
+    import('./services/rumService.js').then(({ initRum }) => initRum())
+  ]).catch((err) => {
+    reportError(err, { service: 'main', op: 'initDeferredServices' });
+  });
+
+  // Offline support: vite-plugin-pwa service worker (see vite.config.js).
+  import('./pwa/registerServiceWorker.js')
+    .then(({ registerServiceWorker }) => registerServiceWorker())
+    .catch((err) => ignoreExpectedError('pwa_sw_register_lazy_load_failed', err));
+}
 initLazyModalEventBridges(renderApp);
 store.subscribe(handleStateUpdate);
 subscribePwaUpdate(() => handleStateUpdate(store.getState(), new Set(['pwa', 'header'])));
@@ -1360,15 +1442,6 @@ window.addEventListener('offline', () => {
 
 window.addEventListener('online', () => {
   store.notify(['connectivity', 'sync', 'header']);
-});
-
-// Non-critical post-paint startup services (deferred out of cold-start entry chunk)
-Promise.all([
-  import('./services/rewardAnimationService.js').then(({ initRewardAnimations }) => initRewardAnimations()),
-  import('./services/parentNotifyService.js').then(({ initParentNotifications }) => initParentNotifications()),
-  import('./services/rumService.js').then(({ initRum }) => initRum())
-]).catch((err) => {
-  reportError(err, { service: 'main', op: 'initDeferredServices' });
 });
 
 // Flush any coalesced localStorage write immediately on tab backgrounding/unload,
@@ -1518,17 +1591,29 @@ function waitForEntryStylesheet(link, timeoutMs = 2500) {
   });
 }
 
+function onInitialRenderComplete() {
+  initialRenderCompleted = true;
+  scheduleAfterFirstPaint(() => {
+    // Stage 2: Post-Paint Session-Gated Cloud Bootstrap (Firebase Auth + Firestore Real-Time Sync)
+    if (isOAuthRedirectPending()) {
+      ensureCloudBootstrapTriggered();
+    } else if (shouldAutoBootstrapCloudServices(store.getState())) {
+      scheduleOnIdle(() => ensureCloudBootstrapTriggered(), 200);
+    }
+
+    // Defer non-critical background services until after first paint and window.load/idle
+    scheduleOnLoadOrIdle(() => initDeferredBackgroundServices());
+  });
+}
+
 // Stage 1: Initial Shell / Dashboard Render (from localStorage, before cloud SDKs download)
 // The shared live regions (polite + assertive, src/utils/liveAnnouncer.js) go in first, so
 // they are already in the page when the first announcement is written (screen readers ignore
 // text put into a region inserted at the same moment).
-let cloudBootstrapScheduled = false;
+// Signed-out visitors get cloud services once the sign-in UI is on screen, so a
+// Google tap is never held up by a download (which would block the popup).
 function scheduleCloudBootstrap() {
-  if (cloudBootstrapScheduled) return;
-  cloudBootstrapScheduled = true;
-  Promise.resolve().then(() => {
-    bootstrapCloudServices();
-  });
+  scheduleAfterFirstPaint(ensureCloudBootstrapTriggered);
 }
 
 const startupState = store.getState();
@@ -1561,18 +1646,13 @@ if (pendingEntryCss) {
     lastRenderedView = store.getState().activeView;
     renderApp();
     recordAppMounted();
+    onInitialRenderComplete();
   });
 } else {
   entryStylesReady = true;
   renderApp();
   recordAppMounted();
-}
-
-// Stage 2: Post-Paint Async Cloud Bootstrap (Firebase Auth + Firestore Real-Time Sync)
-// On unauthenticated cold loads with no pending OAuth redirect, wait until the lightweight
-// landing_auth chunk resolves so background firebase-firestore downloads do not starve sign-in UI.
-if (!deferCloudBootstrapForLandingAuth) {
-  scheduleCloudBootstrap();
+  onInitialRenderComplete();
 }
 
 // A returning Google redirect normally settles in a second or two (firebaseAuthService clears
@@ -1586,11 +1666,6 @@ if (isOAuthRedirectPending()) {
     }
   }, 20000);
 }
-
-// Offline support: vite-plugin-pwa service worker (see vite.config.js).
-import('./pwa/registerServiceWorker.js')
-  .then(({ registerServiceWorker }) => registerServiceWorker())
-  .catch((err) => ignoreExpectedError('pwa_sw_register_lazy_load_failed', err));
 
 // Family calendar "get ready" chores (shared/calendarPrep.js), refreshed every 30 minutes
 // once a household is configured with a sync code.

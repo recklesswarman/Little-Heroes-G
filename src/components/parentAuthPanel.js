@@ -403,6 +403,8 @@ export function attachParentAuthPanelListeners({
       store.notify();
 
       try {
+        const bootstrapPending = store.ensureCloudServicesBootstrapped?.();
+        if (bootstrapPending) await bootstrapPending;
         const firebaseAuth = getLoadedFirebaseAuthSync() || await loadFirebaseAuth();
         const mode = getEmailMode();
         if (mode === 'reset') {
@@ -439,6 +441,8 @@ export function attachParentAuthPanelListeners({
     store.notify();
 
     try {
+      const bootstrapPending = store.ensureCloudServicesBootstrapped?.();
+      if (bootstrapPending) await bootstrapPending;
       const firebaseAuth = getLoadedFirebaseAuthSync() || await loadFirebaseAuth();
       await firebaseAuth.signInWithGoogle();
     } catch (err) {
@@ -452,6 +456,13 @@ export function attachParentAuthPanelListeners({
   };
 
   const googleBtn = document.getElementById(googleBtnId);
+  if (googleBtn || (emailFormId && document.getElementById(emailFormId))) {
+    // Load sign-in services while the panel is on screen: a download between the tap
+    // and signInWithPopup would let the browser block the popup.
+    Promise.all([store.ensureCloudServicesBootstrapped?.(), loadFirebaseAuth()]).catch((err) => {
+      ignoreExpectedError('Cloud services preload failed; the sign-in tap retries', err);
+    });
+  }
   if (googleBtn) {
     googleBtn.addEventListener('click', runGoogleSignIn);
   }
