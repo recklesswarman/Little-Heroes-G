@@ -4,23 +4,44 @@
  * Central manager to launch Starlight Arcade games and query game metadata.
  */
 
-import { ArcadeModal, ARCADE_GAMES_METADATA } from './ArcadeModal.js';
+import { ARCADE_GAMES_METADATA } from './arcadeMetadata.js';
+import { reportError } from '../services/telemetryService.js';
 
 let activeArcadeModal = null;
+let launchToken = 0;
 
-export function launchArcadeGame(gameId) {
+export async function launchArcadeGame(gameId, options = {}) {
+  const currentToken = ++launchToken;
   if (activeArcadeModal) {
-    activeArcadeModal.close();
+    const previous = activeArcadeModal;
+    activeArcadeModal = null;
+    previous.close();
   }
-  activeArcadeModal = new ArcadeModal(gameId);
-  activeArcadeModal.open();
-  return activeArcadeModal;
+
+  let ArcadeModal;
+  try {
+    ({ ArcadeModal } = await import('./ArcadeModal.js'));
+  } catch (err) {
+    reportError(err, { service: 'arcadeManager', op: 'launchArcadeGame', gameId });
+    return null;
+  }
+
+  if (currentToken !== launchToken) {
+    return null;
+  }
+
+  const modal = new ArcadeModal(gameId, options);
+  activeArcadeModal = modal;
+  modal.open();
+  return modal;
 }
 
 export function closeActiveArcadeGame() {
+  launchToken++;
   if (activeArcadeModal) {
-    activeArcadeModal.close();
+    const previous = activeArcadeModal;
     activeArcadeModal = null;
+    previous.close();
   }
 }
 
