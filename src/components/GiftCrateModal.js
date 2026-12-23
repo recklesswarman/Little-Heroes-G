@@ -6,6 +6,7 @@
  */
 
 import { modelViewerLightingAttrs } from '../utils/modelViewerTint.js';
+import { modelViewerMotionAttrs } from '../utils/modelViewerMotion.js';
 import { renderItemCredit } from '../utils/itemCredit.js';
 import { store } from '../state/store.js';
 import { celebrateItem } from '../services/rewardCelebration.js';
@@ -150,7 +151,7 @@ export function renderGiftCrateModal() {
                 <model-viewer
                   src="${escapeHtml(safeImageUrl(realModelUrl(item)))}"
                   alt="${escapeHtml(item.name) || '3D Model'}"
-                  auto-rotate 
+                  ${modelViewerMotionAttrs(item.animations?.idle)}
                   camera-controls 
                   shadow-intensity="1.2"
                   ${modelViewerLightingAttrs(item.lighting)}

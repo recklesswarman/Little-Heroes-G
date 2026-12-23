@@ -60,7 +60,8 @@ import {
   setFallbackEscapeHandler
 } from './utils/modalDialogA11y.js';
 import { escapeHtml } from './utils/escapeHtml.js';
-import { prefersReducedMotion, applyCalmMotionClass, watchOsReducedMotion } from './utils/reducedMotion.js';
+import { prefersReducedMotion, applyCalmMotionClass, watchOsReducedMotion, subscribeCalmMotion } from './utils/reducedMotion.js';
+import { syncModelViewerMotion } from './utils/modelViewerMotion.js';
 
 const app = document.getElementById('app');
 
@@ -1110,6 +1111,7 @@ subscribePwaUpdate(handleStateUpdate);
 applyReadingFontMode();
 // Calm Motion is per device: the OS setting by default, the header toggle overrides it.
 applyCalmMotionClass();
+subscribeCalmMotion((reduced) => syncModelViewerMotion(app, reduced));
 watchOsReducedMotion(() => store.notify());
 
 // Immediately notify the shell when browser connectivity changes so the header sync pill updates right away.

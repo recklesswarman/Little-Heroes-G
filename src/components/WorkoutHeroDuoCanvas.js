@@ -27,6 +27,7 @@
 import { PETS_DATABASE } from '../data/petsData.js';
 import { resolveUnifiedPet, sanitizeHexColor } from '../state/petProfileResolver.js';
 import { createPetSpriteCache } from '../utils/petCanvasRendering.js';
+import { createCanvasAnimationLoop } from '../utils/canvasAnimationLoop.js';
 
 export class WorkoutHeroDuoCanvas {
   constructor(container, options = {}) {
@@ -42,14 +43,28 @@ export class WorkoutHeroDuoCanvas {
     this.height = 360;
     this.canvas = null;
     this.ctx = null;
-    this.animId = null;
     this.isDestroyed = false;
 
     // Simulation Timing
     this.clock = 0;
-    this.lastTimestamp = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
     this.isAnimating = true;
     this.isPaused = Boolean(options.initialPaused);
+    this.animationLoop = createCanvasAnimationLoop({
+      maxDt: 0.1,
+      unit: 'seconds',
+      pauseOnReducedMotion: true,
+      onFrame: (dt) => {
+        if (this.isDestroyed) return;
+        if (!this.isPaused && this.isAnimating) {
+          this.update(dt);
+        }
+        this.render();
+      },
+      onStaticFrame: () => {
+        if (this.isDestroyed) return;
+        this.render();
+      }
+    });
     this.workoutTimeRemaining = options.totalDuration || 60;
     this.totalDuration = options.totalDuration || 60;
     this.isHalfwayFlipped = false;
@@ -81,7 +96,10 @@ export class WorkoutHeroDuoCanvas {
     this.ctx = (typeof this.canvas.getContext === 'function') ? this.canvas.getContext('2d') : null;
     this.handleResize();
 
-    this._resizeHandler = () => this.handleResize();
+    this._resizeHandler = () => {
+      this.handleResize();
+      this.renderIfPaused();
+    };
     if (typeof window !== 'undefined') {
       window.addEventListener('resize', this._resizeHandler);
     }
@@ -111,43 +129,50 @@ export class WorkoutHeroDuoCanvas {
     this.dustPuffs = [];
     this.sparkles = [];
     this.shockwaves = [];
+    this.renderIfPaused();
   }
 
   setTimeRemaining(seconds) {
     this.workoutTimeRemaining = seconds;
+    this.renderIfPaused();
   }
 
   setTotalDuration(seconds) {
     const parsed = Number(seconds);
     this.totalDuration = Number.isFinite(parsed) && parsed > 0 ? parsed : 60;
+    this.renderIfPaused();
   }
 
   triggerBeat() {
     this.beatPulse = 1.0;
+    this.renderIfPaused();
   }
 
   startAnimation() {
     this.isAnimating = true;
     this.isPaused = false;
+    this.renderIfPaused();
   }
 
   pauseAnimation() {
     this.isPaused = true;
+    this.renderIfPaused();
   }
 
   resumeAnimation() {
     this.isPaused = false;
+    this.renderIfPaused();
   }
 
   stopAnimation() {
     this.isAnimating = false;
+    this.renderIfPaused();
   }
 
   destroy() {
     this.isDestroyed = true;
-    if (this.animId && typeof cancelAnimationFrame === 'function') {
-      cancelAnimationFrame(this.animId);
-      this.animId = null;
+    if (this.animationLoop) {
+      this.animationLoop.stop();
     }
     if (typeof window !== 'undefined' && this._resizeHandler) {
       window.removeEventListener('resize', this._resizeHandler);
@@ -157,26 +182,31 @@ export class WorkoutHeroDuoCanvas {
     }
   }
 
-  startLoop() {
-    const loop = (timestamp) => {
-      if (this.isDestroyed) return;
-      const now = timestamp || ((typeof performance !== 'undefined') ? performance.now() : Date.now());
-      const dt = Math.min((now - this.lastTimestamp) / 1000, 0.1);
-      this.lastTimestamp = now;
+  get isRunning() {
+    return this.animationLoop ? this.animationLoop.isRunning : false;
+  }
 
-      if (!this.isPaused) {
-        this.update(dt);
-      }
-      this.render();
+  get rafId() {
+    return this.animationLoop ? this.animationLoop.rafId : null;
+  }
 
-      if (typeof requestAnimationFrame === 'function') {
-        this.animId = requestAnimationFrame(loop);
-      }
-    };
+  get animId() {
+    return this.animationLoop ? this.animationLoop.rafId : null;
+  }
 
-    if (typeof requestAnimationFrame === 'function') {
-      this.animId = requestAnimationFrame(loop);
+  get lastTimestamp() {
+    return this.animationLoop ? this.animationLoop.lastTimestamp : null;
+  }
+
+  renderIfPaused() {
+    if (this.animationLoop && !this.isRunning && !this.isDestroyed) {
+      this.animationLoop.renderFrame();
     }
+  }
+
+  startLoop() {
+    if (this.isDestroyed) return;
+    this.animationLoop.start();
   }
 
   update(dt) {
