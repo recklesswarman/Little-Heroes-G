@@ -462,7 +462,7 @@ function pwaPlugin() {
           }
         },
         {
-          urlPattern: ({ url, sameOrigin }) => sameOrigin && url.pathname.endsWith('/api/storyweaver/books'),
+          urlPattern: ({ url, sameOrigin }) => sameOrigin && url.pathname.endsWith('/api/storyweaver/books') && !url.searchParams.has('avoidTopics') && !url.searchParams.has('avoid'),
           handler: 'StaleWhileRevalidate',
           options: {
             cacheName: 'lh-storyweaver-api',

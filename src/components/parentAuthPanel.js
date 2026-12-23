@@ -114,61 +114,57 @@ export function renderParentAuthPanel({
           ${escapeHtml(resetPromptText)}
         </p>
       ` : ''}
-      <div>
-        ${renderFormField({
-          id: emailInputId,
-          label: 'Parent email address',
-          srOnlyLabel: true,
-          wrapperClass: null,
-          invalid: Boolean(hasAuthError),
-          errorId: errorBannerId,
-          required: true,
-          controlHtml: `<input
+      ${renderFormField({
+        id: emailInputId,
+        label: 'Parent email address',
+        invalid: Boolean(hasAuthError),
+        errorId: errorBannerId,
+        required: true,
+        controlHtml: `<input
           id="${escapeHtml(emailInputId)}"
           type="email"
           autocomplete="email"
           value="${escapeHtml(draftEmail)}"
-          placeholder="Parent email address"
+          placeholder="parent@example.com"
           required
           class="${emailInputClass} ${inputBorderClass}"
         />`
-        })}
-      </div>
+      })}
 
       ${emailMode !== 'reset' ? `
-        <div class="relative">
-          ${renderFormField({
-            id: passwordInputId,
-            label: 'Password',
-            srOnlyLabel: true,
-            wrapperClass: null,
-            invalid: Boolean(hasAuthError),
-            errorId: errorBannerId,
-            required: true,
-            controlHtml: `<input
-            id="${escapeHtml(passwordInputId)}"
-            type="password"
-            autocomplete="${emailMode === 'signup' ? 'new-password' : 'current-password'}"
-            placeholder="${emailMode === 'signup' ? 'Create password (8+ characters)' : 'Password'}"
-            required
-            class="${passwordInputClass} ${inputBorderClass}"
-          />`
-          })}
-          <button
-            id="${escapeHtml(togglePasswordBtnId)}"
-            type="button"
-            aria-label="Show password"
-            class="${togglePasswordBtnClass}"
-          >
-            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true" ${eyeOpenAttr}="true">
-              <path d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" stroke-linecap="round" stroke-linejoin="round"></path>
-              <path d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" stroke-linecap="round" stroke-linejoin="round"></path>
-            </svg>
-            <svg class="w-4 h-4 hidden" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true" ${eyeClosedAttr}="true">
-              <path d="M13.875 18.825A10.05 10.05 0 0112 19c-4.478 0-8.268-2.943-9.543-7a9.97 9.97 0 011.563-3.029m5.858.908a3 3 0 114.243 4.243M9.878 9.878l4.242 4.242M3 3l18 18" stroke-linecap="round" stroke-linejoin="round"></path>
-            </svg>
-          </button>
-        </div>
+        ${renderFormField({
+          id: passwordInputId,
+          label: 'Password',
+          hint: emailMode === 'signup' ? 'Use 8+ characters' : '',
+          hintId: `${passwordInputId}-hint`,
+          invalid: Boolean(hasAuthError),
+          errorId: errorBannerId,
+          required: true,
+          controlHtml: `<div class="relative">
+            <input
+              id="${escapeHtml(passwordInputId)}"
+              type="password"
+              autocomplete="${emailMode === 'signup' ? 'new-password' : 'current-password'}"
+              placeholder="${emailMode === 'signup' ? 'Create a password' : 'Enter password'}"
+              required
+              class="${passwordInputClass} ${inputBorderClass}"
+            />
+            <button
+              id="${escapeHtml(togglePasswordBtnId)}"
+              type="button"
+              aria-label="Show password"
+              class="${togglePasswordBtnClass}"
+            >
+              <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true" ${eyeOpenAttr}="true">
+                <path d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" stroke-linecap="round" stroke-linejoin="round"></path>
+                <path d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" stroke-linecap="round" stroke-linejoin="round"></path>
+              </svg>
+              <svg class="w-4 h-4 hidden" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true" ${eyeClosedAttr}="true">
+                <path d="M13.875 18.825A10.05 10.05 0 0112 19c-4.478 0-8.268-2.943-9.543-7a9.97 9.97 0 011.563-3.029m5.858.908a3 3 0 114.243 4.243M9.878 9.878l4.242 4.242M3 3l18 18" stroke-linecap="round" stroke-linejoin="round"></path>
+              </svg>
+            </button>
+          </div>`
+        })}
       ` : ''}
 
       <button

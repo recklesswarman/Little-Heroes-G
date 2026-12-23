@@ -231,6 +231,29 @@ await test('reportError dedupes identical signatures and rate-limits to 10 event
   }
 });
 
+await test('reportError emits separate beacons for distinct errorCode values on the same service and op', () => {
+  const sent = [];
+  resetTelemetryState({ transport: (url, payload) => sent.push(payload) });
+  try {
+    const errA = Object.assign(new Error('sync failed'), { code: 'permission-denied' });
+    const errB = Object.assign(new Error('sync failed'), { code: 'unavailable' });
+    errA.stack = 'Error: sync failed\n    at pushState (https://app.example/assets/sync.js:10:5)';
+    errB.stack = errA.stack;
+    const resA = reportError(errA, { service: 'firestoreSyncService', op: 'pushStateToCloud' });
+    const resB = reportError(errB, { service: 'firestoreSyncService', op: 'pushStateToCloud' });
+    const resADup = reportError(errA, { service: 'firestoreSyncService', op: 'pushStateToCloud' });
+    assert.equal(resA.sent, true);
+    assert.equal(resB.sent, true);
+    assert.equal(resADup.sent, false);
+    assert.equal(resADup.reason, 'deduplicated');
+    assert.equal(sent.length, 2);
+    assert.equal(sent[0].errorCode, 'permission-denied');
+    assert.equal(sent[1].errorCode, 'unavailable');
+  } finally {
+    resetTelemetryState();
+  }
+});
+
 await test('reportError skips silently when offline and never throws (bad transport, hostile inputs)', () => {
   const prevNav = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
   const sent = [];

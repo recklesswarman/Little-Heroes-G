@@ -285,6 +285,123 @@ await test('bedtimeStoryService: generateAct pre-renders chapters with resolveBe
   );
 });
 
+await test('stale cache eviction regression: HTTP 404 on .wav fetch evicts persisted entry from memory and storage so prewarm re-renders it', async () => {
+  const { createKokoroAudioClient } = await import('../src/services/kokoroAudioClient.js');
+  const backing = new Map();
+  const storage = {
+    getItem(k) { return backing.has(k) ? backing.get(k) : null; },
+    setItem(k, v) { backing.set(k, String(v)); },
+    removeItem(k) { backing.delete(k); }
+  };
+  const storageKey = 'test_kokoro_stale_404_v1';
+  const staleId = 'a'.repeat(24);
+  const freshId = 'b'.repeat(24);
+
+  const client1 = createKokoroAudioClient({ voice: 'am_adam', pollMs: 1, pollForMs: 500, storageKey, storage });
+  await client1.prepareBatch(['Nice hit!'], {
+    fetchImpl: async () => ({
+      ok: true,
+      status: 200,
+      headers: { get: () => 'application/json' },
+      json: async () => ({ status: 'ready', items: [{ text: 'Nice hit!', status: 'ready', id: staleId }] })
+    })
+  });
+  assert.equal(client1.ready('Nice hit!')?.id, staleId);
+  assert.ok(backing.get(storageKey)?.includes(staleId), 'ready clip persisted in storage');
+
+  // Reload into a fresh client instance from storage
+  const client2 = createKokoroAudioClient({ voice: 'am_adam', pollMs: 1, pollForMs: 500, storageKey, storage });
+  assert.equal(client2.ready('Nice hit!')?.id, staleId, 'reloaded client hydrated persisted entry');
+
+  // Server pruned the WAV and returns 404 on playback
+  let ended = 0;
+  const started = client2.play('Nice hit!', {
+    onEnded: () => { ended += 1; },
+    fetchImpl: async () => ({ ok: false, status: 404 })
+  });
+  assert.equal(started, true);
+  await waitFor(() => ended === 1);
+  assert.equal(client2.ready('Nice hit!'), null, '404 evicted stale entry from in-memory cache');
+  assert.ok(!String(backing.get(storageKey) || '').includes(staleId), '404 evicted stale entry from persistent storage');
+
+  // Subsequent prewarm re-renders and caches the new ID
+  let rerenderCalls = 0;
+  await client2.prepareBatch(['Nice hit!'], {
+    fetchImpl: async () => {
+      rerenderCalls += 1;
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: () => 'application/json' },
+        json: async () => ({ status: 'ready', items: [{ text: 'Nice hit!', status: 'ready', id: freshId }] })
+      };
+    }
+  });
+  assert.equal(rerenderCalls, 1, 'subsequent prewarm re-requested evicted line');
+  assert.equal(client2.ready('Nice hit!')?.id, freshId);
+  assert.ok(String(backing.get(storageKey) || '').includes(freshId), 'new ID persisted to storage');
+});
+
+await test('prepareBatch falls back cleanly to single-item prepare() on HTTP 404 and degrades cleanly when storage throws', async () => {
+  const { createKokoroAudioClient } = await import('../src/services/kokoroAudioClient.js');
+  const throwingStorage = {
+    getItem() { throw new Error('SecurityError'); },
+    setItem() { throw new Error('QuotaExceededError'); },
+    removeItem() { throw new Error('SecurityError'); }
+  };
+  const client = createKokoroAudioClient({
+    voice: 'am_adam',
+    pollMs: 1,
+    pollForMs: 500,
+    storageKey: 'test_throwing_storage_v1',
+    storage: throwingStorage
+  });
+  const seenUrls = [];
+  const fetchImpl = async (url, init) => {
+    seenUrls.push(String(url));
+    if (String(url).includes('/batch')) {
+      return { ok: false, status: 404, headers: { get: () => 'application/json' }, json: async () => ({ error: 'Not found' }) };
+    }
+    const body = JSON.parse(init.body);
+    return {
+      ok: true,
+      status: 200,
+      headers: { get: () => 'application/json' },
+      json: async () => ({ status: 'ready', id: body.text === 'Pow!' ? '1'.repeat(24) : '2'.repeat(24) })
+    };
+  };
+  const out = await client.prepareBatch(['Pow!', 'Boom!'], { fetchImpl });
+  assert.equal(out.status, 'ready');
+  assert.equal(seenUrls.filter((u) => u.includes('/batch')).length, 1);
+  assert.equal(seenUrls.filter((u) => u.endsWith('/api/local/story-audio')).length, 2);
+  assert.equal(client.ready('Pow!')?.id, '1'.repeat(24));
+  assert.equal(client.ready('Boom!')?.id, '2'.repeat(24));
+});
+
+await test('a remembered clip that cannot be fetched hands over to onFail', async () => {
+  const { createKokoroAudioClient } = await import('../src/services/kokoroAudioClient.js');
+  const client = createKokoroAudioClient({ voice: 'am_adam' });
+  await client.prepare('Pow!', {
+    fetchImpl: async () => ({ ok: true, status: 200, headers: { get: () => 'application/json' }, json: async () => ({ status: 'ready', id: '3'.repeat(24) }) })
+  });
+  const previousAudio = globalThis.Audio;
+  globalThis.Audio = previousAudio || class {};
+  try {
+    let ended = 0;
+    await new Promise((resolve) => {
+      const played = client.play('Pow!', {
+        onEnded: () => { ended += 1; },
+        onFail: resolve,
+        fetchImpl: async () => { throw new TypeError('offline'); }
+      });
+      assert.equal(played, true);
+    });
+    assert.equal(ended, 0);
+  } finally {
+    globalThis.Audio = previousAudio;
+  }
+});
+
 if (failures) {
   console.error(`\n❌ ${failures} Kokoro audio client check(s) failed`);
   process.exit(1);
