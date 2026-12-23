@@ -7082,6 +7082,119 @@ class Store {
     return calculateActiveGearBuffs(equipped);
   }
 
+  /** True when this hero matches item.targetChildProfile (legacy items without one default to 'all'). */
+  isItemTargetedToHero(item, heroId = null) {
+    if (!item) return false;
+    const target = item.targetChildProfile;
+    if (!target || target === 'all') return true;
+    const activeId = heroId || this.state.selectedHero?.id || null;
+    if (!activeId) return false;
+    return String(target) === String(activeId);
+  }
+
+  /** Reads numeric consumable stock for a hero across object, array, and numeric formats. */
+  _getHeroConsumableStock(treatId, hero = null) {
+    const activeHero = hero || this.state.selectedHero;
+    if (!treatId || !activeHero?.consumables) return 0;
+    const consumables = activeHero.consumables;
+    let entry = consumables[treatId];
+    if (entry === undefined && Array.isArray(consumables)) {
+      entry = consumables.find(c => c && c.id === treatId);
+    }
+    if (entry === undefined || entry === null) return 0;
+    if (typeof entry === 'object') {
+      return entry.servingsRemaining !== undefined ? (Number(entry.servingsRemaining) || 0) : 0;
+    }
+    if (typeof entry === 'number') {
+      return isNaN(entry) ? 0 : entry;
+    }
+    const num = Number(entry);
+    return isNaN(num) ? 0 : num;
+  }
+
+  /** Adds consumable servings to a single hero record across object or array consumables shapes. */
+  _addHeroConsumableServings(hero, item, servingsToAdd) {
+    if (!hero || !item?.id) return;
+    const qty = Math.max(1, Number(servingsToAdd) || 1);
+    if (!hero.consumables || typeof hero.consumables !== 'object') {
+      hero.consumables = {};
+    }
+    if (Array.isArray(hero.consumables)) {
+      let existing = hero.consumables.find(c => c && c.id === item.id) || hero.consumables[item.id];
+      if (existing && typeof existing === 'object') {
+        existing.servingsRemaining = (Number(existing.servingsRemaining) || 0) + qty;
+        existing.totalPurchased = (Number(existing.totalPurchased) || 0) + qty;
+      } else {
+        const prevCount = typeof existing === 'number' && !isNaN(existing) ? existing : 0;
+        existing = {
+          id: item.id,
+          servingsRemaining: prevCount + qty,
+          totalPurchased: prevCount + qty,
+          title: item.title || item.name,
+          image: item.image,
+          usageType: item.usageType || (qty === 1 ? 'single_use' : 'multi_use'),
+          maxServings: Math.max(qty, Number(item.maxServings || item.quantityPerPurchase) || qty),
+          servingsMax: Math.max(qty, Number(item.maxServings || item.quantityPerPurchase) || qty)
+        };
+        hero.consumables.push(existing);
+      }
+      hero.consumables[item.id] = existing;
+      return;
+    }
+    const existing = hero.consumables[item.id];
+    if (existing && typeof existing === 'object') {
+      existing.servingsRemaining = (Number(existing.servingsRemaining) || 0) + qty;
+      existing.totalPurchased = (Number(existing.totalPurchased) || 0) + qty;
+    } else if (typeof existing === 'number' && !isNaN(existing)) {
+      hero.consumables[item.id] = existing + qty;
+    } else {
+      hero.consumables[item.id] = qty;
+    }
+  }
+
+  /** True when a custom pet snack should appear in Pet Sanctuary for the given hero. */
+  isCustomFoodVisibleToHero(food, hero = null) {
+    if (!food) return false;
+    const activeHero = hero || this.state.selectedHero || {};
+    if (this._getHeroConsumableStock(food.id, activeHero) > 0) return true;
+    if (!this.isItemTargetedToHero(food, activeHero.id)) return false;
+    if (!food.deliveryMethod || food.deliveryMethod === 'hero_shop') return true;
+    return false;
+  }
+
+  /** True when a custom pet toy can be viewed/played with by the given hero. */
+  isCustomToyAccessibleToHero(toy, hero = null) {
+    if (!toy) return false;
+    const activeHero = hero || this.state.selectedHero || {};
+    const owned = Array.isArray(activeHero.inventory) ? activeHero.inventory : [];
+    if (owned.includes(toy.id)) return true;
+    if (!toy.deliveryMethod) {
+      return this.isItemTargetedToHero(toy, activeHero.id);
+    }
+    return false;
+  }
+
+  /** Removes pending crates and bounties tied to a deleted custom studio item. */
+  _purgePendingDeliveriesForItem(itemId) {
+    if (!itemId) return;
+    if (Array.isArray(this.state.pendingGiftCrates)) {
+      const removedIds = new Set(
+        this.state.pendingGiftCrates
+          .filter(c => c?.item?.id === itemId)
+          .map(c => c.id)
+      );
+      if (removedIds.size > 0) {
+        this.state.pendingGiftCrates = this.state.pendingGiftCrates.filter(c => c?.item?.id !== itemId);
+        if (this.state.activeUnboxingCrateId && removedIds.has(this.state.activeUnboxingCrateId)) {
+          this.state.activeUnboxingCrateId = null;
+        }
+      }
+    }
+    if (Array.isArray(this.state.pendingBounties)) {
+      this.state.pendingBounties = this.state.pendingBounties.filter(b => b?.item?.id !== itemId);
+    }
+  }
+
   /** True when this hero has already opened the crate (a crate for "all kids" is opened once per kid). */
   isGiftCrateOpenFor(crate, heroId) {
     if (!crate) return true;
@@ -7113,13 +7226,31 @@ class Store {
     if (this.state.selectedHero && this.state.selectedHero.id === id && !targets.includes(this.state.selectedHero)) {
       targets.push(this.state.selectedHero);
     }
-    const kind = String(item.category || '').toLowerCase() === 'weapons' ? 'weapon' : (category || 'gear');
+    const rawItemCat = String(item.category || '').toLowerCase();
+    const rawCat = String(category || '').toLowerCase();
+    const kind = rawItemCat === 'weapons'
+      ? 'weapon'
+      : (rawCat === 'food' || rawItemCat === 'snacks' || rawItemCat === 'food')
+        ? 'food'
+        : (rawCat === 'toy' || rawItemCat === 'pet toys' || rawItemCat === 'toys' || rawItemCat === 'toy')
+          ? 'toy'
+          : (rawCat || 'gear');
 
     if (kind === 'weapon') {
       targets.forEach((h) => {
         if (!h.inventory) h.inventory = ['laser_toothbrush'];
         if (!h.inventory.includes(item.id)) h.inventory.push(item.id);
         h.equippedWeapon = item.id;
+      });
+    } else if (kind === 'food') {
+      const servingsToAdd = Math.max(1, Number(item.quantityPerPurchase || item.quantity || item.maxServings) || 3);
+      targets.forEach((h) => {
+        this._addHeroConsumableServings(h, item, servingsToAdd);
+      });
+    } else if (kind === 'toy') {
+      targets.forEach((h) => {
+        if (!Array.isArray(h.inventory)) h.inventory = ['laser_toothbrush'];
+        if (!h.inventory.includes(item.id)) h.inventory.push(item.id);
       });
     } else if (kind === 'gear' && item.socket) {
       const norm = normalizeGearSlot(item.socket);
@@ -7144,7 +7275,7 @@ class Store {
     }
 
     // Mark the canonical copies as owned too.
-    ['parentCustomWeapons', 'parentCustomGear', 'parentCustomFurniture'].forEach((key) => {
+    ['parentCustomWeapons', 'parentCustomGear', 'parentCustomFurniture', 'parentCustomToys', 'parentCustomFood'].forEach((key) => {
       const hit = (this.state[key] || []).find((x) => x.id === item.id);
       if (hit) hit.unlocked = true;
     });
@@ -7164,7 +7295,12 @@ class Store {
     if (!Array.isArray(crate.openedByHeroIds)) crate.openedByHeroIds = crate.unboxed ? [id] : [];
     if (!crate.openedByHeroIds.includes(id)) {
       crate.openedByHeroIds.push(id);
-      this.grantStudioItemToHero(crate.item, crate.category, id);
+      const alreadyGranted = Array.isArray(crate.grantedHeroIds) && crate.grantedHeroIds.includes(id);
+      if (!alreadyGranted) {
+        this.grantStudioItemToHero(crate.item, crate.category, id);
+        if (!Array.isArray(crate.grantedHeroIds)) crate.grantedHeroIds = [];
+        crate.grantedHeroIds.push(id);
+      }
     }
     crate.isOpened = true;
     const everyone = (this.state.heroes || []).map((h) => h.id);
@@ -7211,6 +7347,7 @@ class Store {
           isOpened: false,
           unboxed: false,
           openedByHeroIds: [],
+          grantedHeroIds: [heroId],
           createdAt: new Date().toISOString()
         };
         if (!this.state.pendingGiftCrates) this.state.pendingGiftCrates = [];
@@ -7710,20 +7847,32 @@ class Store {
     return true;
   }
 
-  getParentCustomToys() {
-    return this.state.parentCustomToys || [];
+  getParentCustomToys({ includeAll = false, hero = null } = {}) {
+    const toys = this.state.parentCustomToys || [];
+    if (includeAll) return toys;
+    const activeHero = hero || this.state.selectedHero || null;
+    return toys.filter((toy) => this.isCustomToyAccessibleToHero(toy, activeHero));
   }
 
   publishCustomAIToy(item) {
     if (!item || (!item.name && !item.title)) return null;
     const name = item.name || item.title || 'Custom Hero Toy';
+    const deliveryMethod = item.deliveryMethod || 'instant_gift';
+    const targetChildProfile = item.targetChildProfile || 'all';
+    const craftedBy = item.craftedBy || 'Mom & Dad';
     const toy = {
       ...item,
       id: item.id || `ai_toy_${Date.now()}`,
       name,
       title: name,
+      category: item.category || 'Pet Toys',
+      subCategory: item.subCategory || 'toy',
       isParentCrafted: true,
       isCustomAI: true,
+      unlocked: false,
+      deliveryMethod,
+      targetChildProfile,
+      craftedBy,
       costCoins: Number(item.costCoins || item.coinPrice) || 120,
       statRefillType: item.statRefillType || 'joy',
       statRefillAmount: Number(item.statRefillAmount) || 25,
@@ -7739,16 +7888,44 @@ class Store {
       this.state.parentCustomToys.unshift(toy);
     }
 
+    if (deliveryMethod === 'instant_gift') {
+      const crate = {
+        id: `crate_${Date.now()}_${secureRandomHex(2)}`,
+        item: toy,
+        category: 'toy',
+        targetChildProfile,
+        isOpened: false,
+        unboxed: false,
+        openedByHeroIds: [],
+        createdAt: new Date().toISOString()
+      };
+      if (!this.state.pendingGiftCrates) this.state.pendingGiftCrates = [];
+      this.state.pendingGiftCrates.unshift(crate);
+    } else if (deliveryMethod === 'habit_bounty') {
+      const bounty = {
+        id: `bounty_${Date.now()}_${secureRandomHex(2)}`,
+        item: toy,
+        category: 'toy',
+        targetChildProfile,
+        habitId: item.bountyRequirement?.habitId || 'any',
+        targetStreakDays: Number(item.bountyRequirement?.targetStreakDays) || 3,
+        currentStreakProgress: 0,
+        createdAt: new Date().toISOString()
+      };
+      if (!this.state.pendingBounties) this.state.pendingBounties = [];
+      this.state.pendingBounties.unshift(bounty);
+    }
+
     this.logAction(
-      `Parent crafted 3D Pet Toy: '${toy.name}'`,
-      `Added to Pet Pen playground with ${toy.statRefillLabel}!`
+      `Parent crafted 3D Pet Toy: '${toy.name}' (Crafted by: ${craftedBy})`,
+      `Published via ${deliveryMethod.toUpperCase()} (Target: ${targetChildProfile}). (${toy.statRefillLabel})`
     );
 
     Sound.fanfare();
-    confetti({ particleCount: 60, spread: 70, origin: { y: 0.6 } });
+    try { confetti({ particleCount: 60, spread: 70, origin: { y: 0.6 } }); } catch (err) { ignoreExpectedError('toy publish confetti skipped when canvas unavailable', err); }
     this.showReward(
       '🎾 Pet Playground Toy Published!',
-      `"${toy.name}" is now ready in the Pet Pen!\n⚡ Effect: ${toy.statRefillLabel}\n🐾 Tap it in the sanctuary to watch your companion play!`,
+      `"${toy.name}" is now live via ${deliveryMethod === 'instant_gift' ? 'Surprise Gift Delivery 🎁' : deliveryMethod === 'habit_bounty' ? 'Habit Bounty 🎯' : 'Hero Shop 🪙'}!\n⚡ Effect: ${toy.statRefillLabel}\n🐾 Tap it in the sanctuary to watch your companion play!`,
       0,
       0,
       toy.image,
@@ -7765,9 +7942,25 @@ class Store {
     if (!this.state.deletedCustomItemIds.includes(toyId)) {
       this.state.deletedCustomItemIds.push(toyId);
     }
+    let targetItem = null;
     if (this.state.parentCustomToys) {
+      targetItem = this.state.parentCustomToys.find(t => t.id === toyId);
       this.state.parentCustomToys = this.state.parentCustomToys.filter(t => t.id !== toyId);
     }
+    this._purgePendingDeliveriesForItem(toyId);
+
+    const purgeHeroToy = (hero) => {
+      if (!hero || !Array.isArray(hero.inventory)) return;
+      hero.inventory = hero.inventory.filter(id => id !== toyId && (targetItem ? id !== targetItem.title && id !== targetItem.name : true));
+    };
+    purgeHeroToy(this.state.selectedHero);
+    if (Array.isArray(this.state.heroes)) {
+      this.state.heroes.forEach(purgeHeroToy);
+    }
+    if (Array.isArray(this.state.inventory)) {
+      this.state.inventory = this.state.inventory.filter(id => id !== toyId && (targetItem ? id !== targetItem.title && id !== targetItem.name : true));
+    }
+
     this.saveState();
     return true;
   }
@@ -7778,13 +7971,14 @@ class Store {
 
   // Publishes a parent-generated limited-use pet food/snack. Lives in
   // parentCustomFood (audit/listing, mirrors the toy trio) AND is unshifted
-  // into digitalGear as a 'Snacks' item so it's purchasable through the
-  // existing Shop UI -- buying it grants stock in hero.consumables[id],
-  // and feedPetTreat spends that stock exactly like a built-in treat.
+  // into digitalGear as a 'Snacks' item so it's purchasable when published
+  // to Hero Shop, or delivered via Gift Crate / Habit Bounty.
   publishCustomAIFood(item) {
     if (!item || (!item.name && !item.title)) return null;
     const name = item.name || item.title || 'Custom Pet Snack';
     const craftedBy = item.craftedBy || 'Mom & Dad';
+    const deliveryMethod = item.deliveryMethod || 'hero_shop';
+    const targetChildProfile = item.targetChildProfile || 'all';
     const food = {
       ...item,
       id: item.id || `ai_food_${Date.now()}`,
@@ -7793,6 +7987,8 @@ class Store {
       category: 'Snacks',
       isParentCrafted: true,
       isCustomAI: true,
+      deliveryMethod,
+      targetChildProfile,
       craftedBy,
       costCoins: Number(item.costCoins || item.coinPrice) || 20,
       hungerFill: Number(item.hungerFill || item.hunger) || 35,
@@ -7833,16 +8029,44 @@ class Store {
       }
     }
 
+    if (deliveryMethod === 'instant_gift') {
+      const crate = {
+        id: `crate_${Date.now()}_${secureRandomHex(2)}`,
+        item: food,
+        category: 'food',
+        targetChildProfile,
+        isOpened: false,
+        unboxed: false,
+        openedByHeroIds: [],
+        createdAt: new Date().toISOString()
+      };
+      if (!this.state.pendingGiftCrates) this.state.pendingGiftCrates = [];
+      this.state.pendingGiftCrates.unshift(crate);
+    } else if (deliveryMethod === 'habit_bounty') {
+      const bounty = {
+        id: `bounty_${Date.now()}_${secureRandomHex(2)}`,
+        item: food,
+        category: 'food',
+        targetChildProfile,
+        habitId: item.bountyRequirement?.habitId || 'any',
+        targetStreakDays: Number(item.bountyRequirement?.targetStreakDays) || 3,
+        currentStreakProgress: 0,
+        createdAt: new Date().toISOString()
+      };
+      if (!this.state.pendingBounties) this.state.pendingBounties = [];
+      this.state.pendingBounties.unshift(bounty);
+    }
+
     this.logAction(
       `Parent crafted Pet Food: '${food.name}' (Crafted by: ${craftedBy})`,
-      `Now purchasable in the Rewards Shop -- ${food.quantityPerPurchase}x uses for ${food.costCoins} coins!`
+      `Published via ${deliveryMethod.toUpperCase()} (Target: ${targetChildProfile}) -- ${food.quantityPerPurchase}x uses!`
     );
 
     Sound.fanfare();
     try { confetti({ particleCount: 60, spread: 70, origin: { y: 0.6 } }); } catch (err) { ignoreExpectedError('snack publish confetti skipped when canvas unavailable', err); }
     this.showReward(
       '🍎 Pet Snack Published!',
-      `"${food.name}" is now in the Rewards Shop!\n⭐ Crafted by: ${craftedBy}\n🪙 ${food.costCoins} coins for ${food.quantityPerPurchase}x uses\n🐾 Feed it to companions in the Pet Sanctuary!`,
+      `"${food.name}" is now live via ${deliveryMethod === 'instant_gift' ? 'Surprise Gift Delivery 🎁' : deliveryMethod === 'habit_bounty' ? 'Habit Bounty 🎯' : 'Hero Shop 🪙'}!\n⭐ Crafted by: ${craftedBy}\n🪙 ${food.costCoins} coins for ${food.quantityPerPurchase}x uses\n🐾 Feed it to companions in the Pet Sanctuary!`,
       0,
       0,
       food.image,
@@ -7866,6 +8090,7 @@ class Store {
       targetItem = this.state.parentCustomFood.find(f => f.id === foodId);
       this.state.parentCustomFood = this.state.parentCustomFood.filter(f => f.id !== foodId);
     }
+    this._purgePendingDeliveriesForItem(foodId);
     if (this.state.digitalGear) {
       this.state.digitalGear = this.state.digitalGear.filter(g => g.id !== foodId);
     }
@@ -7905,8 +8130,11 @@ class Store {
     return true;
   }
 
-  getParentCustomBosses() {
-    return this.state.parentCustomBosses || [];
+  getParentCustomBosses({ includeAll = false, hero = null } = {}) {
+    const bosses = this.state.parentCustomBosses || [];
+    if (includeAll) return bosses;
+    const activeHeroId = (hero || this.state.selectedHero)?.id || null;
+    return bosses.filter((boss) => this.isItemTargetedToHero(boss, activeHeroId));
   }
 
   setSelectedBossId(bossId, skipNotify = false) {
@@ -7922,11 +8150,13 @@ class Store {
   publishCustomAIBoss(item) {
     if (!item || (!item.name && !item.title)) return null;
     const name = item.name || item.title || 'Custom AR Villain';
+    const targetChildProfile = item.targetChildProfile || 'all';
     const boss = {
       ...item,
       id: item.id || `ai_boss_${Date.now()}`,
       name,
       title: item.title || name,
+      targetChildProfile,
       maxHp: Number(item.hp || item.maxHp) || 200,
       hp: Number(item.hp || item.maxHp) || 200,
       rewardCoins: Number(item.rewardCoins) || 60,
@@ -8557,12 +8787,13 @@ class Store {
     const parentWeapons = typeof this.getParentCustomWeapons === 'function' ? this.getParentCustomWeapons() : [];
     const parentGear = typeof this.getParentCustomGear === 'function' ? this.getParentCustomGear() : [];
     const parentFood = typeof this.getParentCustomFood === 'function' ? this.getParentCustomFood() : [];
+    const parentToys = (this.state.parentCustomToys || []).filter((t) => t && t.deliveryMethod === 'hero_shop');
     const isShown = (item) => Boolean(item) && (!visibleOnly || this.isShopItemVisibleToHero(item, activeHero));
 
     const catalog = [...(this.state.digitalGear || [])].filter(isShown);
     const seenIds = new Set(catalog.map((d) => d?.id).filter(Boolean));
 
-    [...parentWeapons, ...parentGear, ...parentFood].forEach((item) => {
+    [...parentWeapons, ...parentGear, ...parentFood, ...parentToys].forEach((item) => {
       if (item && item.id && isShown(item) && !seenIds.has(item.id)) {
         seenIds.add(item.id);
         catalog.unshift(item);
@@ -8582,7 +8813,8 @@ class Store {
     const parentItems = [
       ...(typeof this.getParentCustomWeapons === 'function' ? this.getParentCustomWeapons() : []),
       ...(typeof this.getParentCustomGear === 'function' ? this.getParentCustomGear() : []),
-      ...(typeof this.getParentCustomFood === 'function' ? this.getParentCustomFood() : [])
+      ...(typeof this.getParentCustomFood === 'function' ? this.getParentCustomFood() : []),
+      ...(this.state.parentCustomToys || []).filter((t) => t && t.deliveryMethod === 'hero_shop')
     ];
     const item = (this.state.digitalGear || []).find(byId) ||
       getDigitalRewardsCatalog().find(byId) ||
@@ -8884,6 +9116,60 @@ class Store {
         `${item.title || item.name} is now in your AR Battle jukebox!`,
         0,
         15,
+        item.image
+      );
+      return { success: true, item, isNew: true };
+    }
+
+    // 2d. PET PEN TOYS: Per-hero unlocked playground toys
+    const isCustomToy = item.subCategory === 'toy' ||
+      item.category === 'Pet Toys' ||
+      item.category === 'Toys' ||
+      item.category === 'toy' ||
+      Boolean(item.toyType) ||
+      (this.state.parentCustomToys || []).some((t) => t && t.id === item.id);
+    if (isCustomToy) {
+      const isToyOwned = hero.inventory.includes(item.id) || hero.inventory.includes(item.title) || hero.inventory.includes(item.name);
+      if (isToyOwned) {
+        Sound.sparkle();
+        this.showReward(
+          '🎾 Toy Ready to Play!',
+          `${item.title || item.name} is already unlocked in your Pet Sanctuary!`,
+          0,
+          0,
+          item.image
+        );
+        return { success: true, item, alreadyOwned: true };
+      }
+
+      const check = checkDualBalances();
+      if (!check.ok) return { success: false, reason: check.reason };
+
+      deductDualBalances();
+      hero.inventory.push(item.id);
+      this.state.inventory = [...hero.inventory];
+
+      this.addXP(20);
+      Sound.fanfare();
+      try { confetti({ particleCount: 50, spread: 65 }); } catch (err) { ignoreExpectedError('toy unlock confetti skipped when canvas unavailable', err); }
+      try {
+        speakCompanion(item.cheerVoiceLine || item.voiceLine || `Yay! You unlocked ${item.title || item.name} for the Pet Sanctuary!`);
+      } catch (err) {
+        reportError(err, { service: 'store', op: 'speakCompanionReward' });
+      }
+
+      this.logAction(
+        `${hero.name} unlocked Pet Toy ${item.title || item.name}`,
+        `Cost: ${coinCost} Tokens 🪙${sparkCost > 0 ? ` + ${sparkCost} Sparks ⚡` : ''}`
+      );
+      this.syncSelectedHeroWithHeroes();
+      this.saveState(false, true);
+
+      this.showReward(
+        '🎾 Pet Toy Unlocked!',
+        `${item.title || item.name} is now ready in your Pet Sanctuary!`,
+        0,
+        20,
         item.image
       );
       return { success: true, item, isNew: true };
@@ -14320,38 +14606,37 @@ class Store {
   // Pet Economy: how many single-use portions of a treat this hero has in
   // stock (always Infinity-equivalent for the free fallback treat).
   // Every feedable item: the 4 built-in SANCTUARY_TREATS plus any
-  // parent-published AI food packs.
-  getAllFeedableTreats() {
-    return [...getSanctuaryTreats(), ...this.getParentCustomFood()];
+  // parent-published AI food packs visible to the active hero (in stock
+  // or purchasable as a hero_shop item targeted to them).
+  getAllFeedableTreats(hero = null) {
+    const activeHero = hero || this.state.selectedHero || null;
+    const customFoods = (this.state.parentCustomFood || []).filter((food) =>
+      this.isCustomFoodVisibleToHero(food, activeHero)
+    );
+    return [...getSanctuaryTreats(), ...customFoods];
   }
 
   getTreatStock(treatId) {
     const treat = this.getAllFeedableTreats().find(t => t.id === treatId);
     if (treat && treat.costCoins <= 0) return Infinity;
-    if (!this.state.selectedHero?.consumables) return 0;
-    const consumables = this.state.selectedHero.consumables;
-    let entry = consumables[treatId];
-    if (entry === undefined && Array.isArray(consumables)) {
-      entry = consumables.find(c => c && c.id === treatId);
-    }
-    if (entry === undefined || entry === null) return 0;
-    if (typeof entry === 'object') {
-      return entry.servingsRemaining !== undefined ? (Number(entry.servingsRemaining) || 0) : 0;
-    }
-    if (typeof entry === 'number') {
-      return isNaN(entry) ? 0 : entry;
-    }
-    const num = Number(entry);
-    return isNaN(num) ? 0 : num;
+    return this._getHeroConsumableStock(treatId, this.state.selectedHero);
   }
 
   // Buy a pack of a purchasable treat (grants quantityPerPurchase uses).
   buyTreatPack(treatId) {
-    const treat = this.getAllFeedableTreats().find(t => t.id === treatId);
+    const hero = this.state.selectedHero;
+    if (!hero) return false;
+    const builtInTreat = getSanctuaryTreats().find(t => t.id === treatId);
+    const customFood = (this.state.parentCustomFood || []).find(f => f.id === treatId);
+    const treat = builtInTreat || customFood;
     if (!treat || treat.costCoins <= 0) return false;
-    if ((this.state.selectedHero.coins || 0) < treat.costCoins) {
+    if (customFood) {
+      if (!this.isItemTargetedToHero(customFood, hero.id)) return false;
+      if (customFood.deliveryMethod && customFood.deliveryMethod !== 'hero_shop') return false;
+    }
+    if ((hero.coins || 0) < treat.costCoins) {
       if (typeof Sound?.hit === 'function') Sound.hit();
-      const currentCoins = this.state.selectedHero.coins || 0;
+      const currentCoins = hero.coins || 0;
       this.showNotice({
         title: 'Need More Habit Coins!',
         message: `You need ${treat.costCoins} Habit Coins for a pack of ${treat.name}.`,
@@ -14361,10 +14646,11 @@ class Store {
       });
       return false;
     }
-    this.state.selectedHero.coins -= treat.costCoins;
-    if (!this.state.selectedHero.consumables) this.state.selectedHero.consumables = {};
+    hero.coins -= treat.costCoins;
+    hero.tokens = hero.coins;
     const qty = treat.quantityPerPurchase || 1;
-    this.state.selectedHero.consumables[treatId] = (this.state.selectedHero.consumables[treatId] || 0) + qty;
+    this._addHeroConsumableServings(hero, treat, qty);
+    this.syncSelectedHeroWithHeroes();
     if (typeof Sound?.fanfare === 'function') Sound.fanfare();
     this.showReward(
       'Treat Pack Purchased! 🛒',
@@ -14954,6 +15240,18 @@ class Store {
     };
   }
 
+  getVisibleParentWorldChests(hero = null) {
+    const mapState = this.getWorldAdventureMapState();
+    const activeHeroId = (hero || this.getSelectedHero?.() || this.state.selectedHero)?.id || null;
+    return (mapState.parentHiddenChests || []).filter((c) => this.isItemTargetedToHero(c, activeHeroId));
+  }
+
+  getVisibleCustomLandmarks(hero = null) {
+    const mapState = this.getWorldAdventureMapState();
+    const activeHeroId = (hero || this.getSelectedHero?.() || this.state.selectedHero)?.id || null;
+    return (mapState.customLandmarks || []).filter((l) => this.isItemTargetedToHero(l, activeHeroId));
+  }
+
   placeParentWorldChest(chestData) {
     const mapState = this.getWorldAdventureMapState();
     if (!mapState.parentHiddenChests) mapState.parentHiddenChests = [];
@@ -14967,6 +15265,7 @@ class Store {
       requiredStreak: Number(chestData.requiredStreak) || 3,
       biomeId: chestData.biomeId || 'whispering_meadows',
       coordinates: chestData.coordinates || { x: 0, y: 2, z: 0 },
+      targetChildProfile: chestData.targetChildProfile || 'all',
       createdAt: Date.now()
     };
 
@@ -14982,7 +15281,7 @@ class Store {
     this._ensureHeroJourneyFields(hero);
     const progress = hero.worldMapProgress;
 
-    if (!chest || progress.unlockedChestIds.includes(chestId)) {
+    if (!chest || !this.isItemTargetedToHero(chest, hero?.id) || progress.unlockedChestIds.includes(chestId)) {
       return { success: false, reason: 'Already unlocked or not found' };
     }
 
@@ -15070,6 +15369,7 @@ class Store {
       rewardCoins: Number(landmarkData.rewardCoins) || 40,
       rewardSparks: Number(landmarkData.rewardSparks) || 15,
       voiceLine: landmarkData.voiceLine || 'Welcome to our secret hero landmark!',
+      targetChildProfile: landmarkData.targetChildProfile || 'all',
       createdAt: Date.now()
     };
 
@@ -15093,9 +15393,11 @@ class Store {
   interactWithCustomLandmark(landmarkId) {
     const mapState = this.getWorldAdventureMapState();
     const landmark = (mapState.customLandmarks || []).find(l => l.id === landmarkId);
-    if (!landmark) return { success: false, reason: 'Landmark not found' };
-
     const hero = this.getSelectedHero();
+    if (!landmark || !this.isItemTargetedToHero(landmark, hero?.id)) {
+      return { success: false, reason: 'Landmark not found' };
+    }
+
     this._ensureHeroJourneyFields(hero);
     const progress = hero.worldMapProgress;
 
