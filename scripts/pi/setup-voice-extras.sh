@@ -39,7 +39,16 @@ if [ ! -x "$DIR/venv/bin/python" ] || [ ! -x "$DIR/venv/bin/pip" ]; then
   "$DIR/venv/bin/python" -m ensurepip --upgrade
 fi
 "$DIR/venv/bin/pip" install --quiet --upgrade pip
-"$DIR/venv/bin/pip" install --quiet -r "$REQUIREMENTS_FILE" \
+# moonshine-onnx's setup.py imports pkg_resources directly to build its wheel. Recent
+# setuptools releases dropped pkg_resources from the isolated build environment pip creates
+# per package, so installing it in the same transaction as everything else (which always
+# uses build isolation) fails with "No module named 'pkg_resources'". Pin an older setuptools
+# that still bundles it into the venv itself, then install moonshine with
+# --no-build-isolation so its build step borrows that setuptools instead of a fresh isolated
+# one.
+"$DIR/venv/bin/pip" install --quiet "setuptools<81" wheel
+"$DIR/venv/bin/pip" install --quiet -r "$REQUIREMENTS_FILE"
+"$DIR/venv/bin/pip" install --quiet --no-build-isolation \
   "useful-moonshine-onnx @ git+https://github.com/usefulsensors/moonshine.git@54f98b6f6b88042c59af11fc16611dc14985dfa7#subdirectory=moonshine-onnx"
 
 for f in kokoro-v1.0.onnx voices-v1.0.bin; do
