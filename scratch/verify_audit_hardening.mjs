@@ -70,7 +70,7 @@ await check('the server code resolves nested assets inside dist/assets only', ()
 
 await check('the story picture endpoint is rate limited per caller', () => {
   const src = fs.readFileSync(path.join(ROOT, 'server/imageGenService.js'), 'utf8');
-  assert.match(src, /isRateLimited\(getImageRateLimitKey\(req, authResult\.uid\)/);
+  assert.match(src, /isRateLimited\(getImageRateLimitKey\(req, authResult\)/);
   assert.match(src, /status\(429\)/);
 });
 
