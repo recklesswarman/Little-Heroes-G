@@ -9,11 +9,10 @@
  * persisted, or logged; child names, transcripts, and household codes are stripped.
  */
 
-import { timingSafeEqual } from 'node:crypto';
 import { DOMAIN_SUBCOLLECTIONS } from '../shared/domainSync.js';
 import { getMemberCheckAdminAuth, getMemberCheckAdminDb, getTelemetryAdminDb } from './adminFirestore.js';
+import { extractBearerToken, timingSafeTokenEqual } from './authTokenUtils.js';
 import { extractHouseholdCode, verifyHouseholdMemberRequest } from './householdMemberAuth.js';
-import { ensureWebSocketLoaded, getGeminiLiveStreamStats } from './geminiService.js';
 import { sendNtfy, getNtfyConfig } from './ntfyService.js';
 import { logger as serverLogger } from './logger.js';
 
@@ -140,19 +139,7 @@ function safeDocIdPart(value) {
  * Linear-time Bearer token extractor (avoids polynomial regexes).
  */
 export function readBearerToken(req) {
-  const raw = req?.headers?.authorization;
-  if (typeof raw !== 'string') return '';
-  const trimmed = raw.trim();
-  if (trimmed.length < 8) return '';
-  if (trimmed.slice(0, 7).toLowerCase() !== 'bearer ') return '';
-  return trimmed.slice(7).trim();
-}
-
-function tokenMatches(given, expected) {
-  if (!given || !expected) return false;
-  const a = Buffer.from(String(given));
-  const b = Buffer.from(String(expected));
-  return a.length === b.length && timingSafeEqual(a, b);
+  return extractBearerToken(req, { trimLeading: true });
 }
 
 function defaultStreamForType(type) {
@@ -279,8 +266,16 @@ async function runWithConcurrency(items, concurrency, worker) {
   return results;
 }
 
+function defaultGetWsStats() {
+  return {
+    available: true,
+    activeConnections: 0,
+    ...createZeroWsCounters()
+  };
+}
+
 export function createStreamTelemetryService({
-  getWsStats = getGeminiLiveStreamStats,
+  getWsStats = defaultGetWsStats,
   sendNtfyImpl = sendNtfy,
   getNtfyConfigImpl = getNtfyConfig,
   getAdminDbImpl,
@@ -1326,9 +1321,6 @@ export function createStreamTelemetryService({
   async function getHealthSnapshot({ minimal = false } = {}) {
     ensureFlushTimer();
     const currentNow = now();
-    if (getWsStats === getGeminiLiveStreamStats) {
-      await ensureWebSocketLoaded();
-    }
     const liveWs = getWsStats() || {};
 
     if (minimal && liveWs.available === false) {
@@ -1508,7 +1500,7 @@ export function createStreamTelemetryService({
     const expected = String(env?.TELEMETRY_HEALTH_TOKEN || env?.STREAM_HEALTH_TOKEN || '').trim();
     if (!expected) return false;
     const given = readBearerToken(req);
-    return tokenMatches(given, expected);
+    return timingSafeTokenEqual(given, expected);
   }
 
   async function handleHealth(req, res) {

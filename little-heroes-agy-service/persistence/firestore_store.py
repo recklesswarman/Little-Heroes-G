@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import contextvars
 import functools
 import itertools
 import json
@@ -247,12 +248,13 @@ async def run_in_persistence_executor(
 ) -> _T:
     """Execute a blocking persistence or disk helper on the bounded worker pool."""
     loop = asyncio.get_running_loop()
+    ctx = contextvars.copy_context()
     call = (
         functools.partial(func, *args, **kwargs)
         if kwargs
         else functools.partial(func, *args)
     )
-    return await loop.run_in_executor(get_persistence_executor(), call)
+    return await loop.run_in_executor(get_persistence_executor(), ctx.run, call)
 
 
 # ── Public API ──────────────────────────────────────────────────────────────
@@ -395,7 +397,14 @@ def load_rex_memory(
                     .limit(max_facts)
                     .stream()
                 )
-            except Exception:
+            except Exception as exc:
+                logger.warning(
+                    "Rex memory ordered query failed, falling back to unordered query",
+                    extra={
+                        "event": "persistence_rex_memory_ordered_query_error",
+                        "errorType": type(exc).__name__,
+                    },
+                )
                 docs = []
 
         if not docs:
@@ -441,8 +450,21 @@ def load_rex_memory(
                 local_mem = json.loads(local_path.read_text())
                 if isinstance(local_mem, dict):
                     return _bound_memory_dict(local_mem, max_facts)
-            except Exception:
-                pass
+                logger.warning(
+                    "Local Rex memory fallback contained non-object JSON",
+                    extra={
+                        "event": "persistence_local_memory_read_error",
+                        "errorType": type(local_mem).__name__,
+                    },
+                )
+            except Exception as exc:
+                logger.warning(
+                    "Local Rex memory fallback read failed",
+                    extra={
+                        "event": "persistence_local_memory_read_error",
+                        "errorType": type(exc).__name__,
+                    },
+                )
         return {}
 
 
@@ -490,12 +512,28 @@ def save_rex_fact(
             / "rex_memory.json"
         )
         with _acquire_path_lock(local_file):
-            mem = {}
+            mem: dict[str, Any] = {}
             if local_file.exists():
                 try:
-                    mem = json.loads(local_file.read_text())
-                except Exception:
-                    pass
+                    loaded = json.loads(local_file.read_text())
+                    if isinstance(loaded, dict):
+                        mem = loaded
+                    else:
+                        logger.warning(
+                            "Local Rex memory file contained non-object JSON; resetting",
+                            extra={
+                                "event": "persistence_local_memory_decode_error",
+                                "errorType": type(loaded).__name__,
+                            },
+                        )
+                except Exception as exc:
+                    logger.warning(
+                        "Local Rex memory file decode failed; resetting",
+                        extra={
+                            "event": "persistence_local_memory_decode_error",
+                            "errorType": type(exc).__name__,
+                        },
+                    )
             mem[key] = value
             _atomic_write_text(local_file, json.dumps(mem))
     except Exception as exc:

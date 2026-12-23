@@ -165,14 +165,42 @@ class TestAgyHealthAndErrors(unittest.TestCase):
             time.sleep(0.2)
 
         self._reset_ready_cache()
+        import io
+        import json
+
+        stderr_buf = io.StringIO()
         with (
             patch.dict(os.environ, {"GEMINI_API_KEY": "test-key"}, clear=False),
             patch.object(agy_main, "READINESS_TIMEOUT_SECONDS", 0.02),
             patch.object(agy_main, "_check_firestore_sync", side_effect=_slow),
+            patch.object(agy_main.sys, "stderr", stderr_buf),
         ):
-            res = self.client.get("/ready")
+            res = self.client.get(
+                "/ready",
+                headers={
+                    "X-Request-Id": "req-ready-timeout-1",
+                    "X-Cloud-Trace-Context": "4bf92f3577b34da6a3ce929d0e0e4736/1;o=1",
+                },
+            )
             self.assertEqual(res.status_code, 503)
-            self.assertEqual(res.json()["checks"]["firestore"]["error"], "timeout")
+            self.assertEqual(
+                res.json()["checks"]["firestore"], {"ok": False, "error": "timeout"}
+            )
+
+        timeout_logs = [
+            json.loads(line)
+            for line in stderr_buf.getvalue().splitlines()
+            if line.strip()
+            and json.loads(line).get("event") == "readiness_firestore_timeout"
+        ]
+        self.assertEqual(len(timeout_logs), 1)
+        self.assertEqual(timeout_logs[0]["severity"], "WARNING")
+        self.assertEqual(timeout_logs[0]["timeoutSeconds"], 0.02)
+        self.assertEqual(timeout_logs[0]["requestId"], "req-ready-timeout-1")
+        self.assertIn(
+            "4bf92f3577b34da6a3ce929d0e0e4736",
+            timeout_logs[0].get("logging.googleapis.com/trace", ""),
+        )
 
     def test_global_exception_handler_returns_500_json_for_unguarded_routes(self):
         with patch.object(
