@@ -484,6 +484,43 @@ function pwaPlugin() {
   });
 }
 
+/**
+ * Validates and normalizes VITE_SERVER_API_BASE using the same https:// check
+ * and trailing-slash trimming as getServerApiBase() in src/services/serverApi.js,
+ * while rejecting characters that could break a JS string literal in index.html.
+ */
+export function normalizeServerApiBase(raw) {
+  const base = String(raw ?? '').trim().replace(/\/+$/, '');
+  return /^https:\/\/[^\s'"`<>\\]+$/i.test(base) ? base : '';
+}
+
+export function transformTelemetryBeaconHtml(html, rawBase = process.env.VITE_SERVER_API_BASE) {
+  const base = normalizeServerApiBase(rawBase);
+  return html.replace(
+    /\/\*__LH_SERVER_API_BASE__\*\/'(\/api\/telemetry\/(?:errors|rum))'/g,
+    (_, route) => `'${base}${route}'`
+  );
+}
+
+// Injects a validated VITE_SERVER_API_BASE into inline pre-hydration beacon URLs in
+// index.html so static builds (GitHub Pages, classic Firebase Hosting) reach App Hosting
+// cross-origin while same-origin builds keep relative /api/telemetry/... paths.
+export function telemetryBeaconBasePlugin(explicitBase) {
+  let resolvedEnvBase = '';
+  return {
+    name: 'telemetry-beacon-base-plugin',
+    configResolved(config) {
+      resolvedEnvBase = config?.env?.VITE_SERVER_API_BASE ?? '';
+    },
+    transformIndexHtml(html) {
+      const rawBase = explicitBase !== undefined
+        ? explicitBase
+        : (process.env.VITE_SERVER_API_BASE ?? resolvedEnvBase);
+      return transformTelemetryBeaconHtml(html, rawBase);
+    }
+  };
+}
+
 function nonBlockingEntryCssPlugin() {
   return {
     name: 'non-blocking-entry-css',
@@ -512,7 +549,7 @@ const isGitHubActions = process.env.GITHUB_ACTIONS === 'true';
 const base = process.env.VITE_BASE_PATH || (process.env.TARGET_HOST === 'firebase' ? '/' : (isGitHubActions ? '/Little-Heroes-G/' : '/'));
 
 export default defineConfig({
-  plugins: [materialIconSubsetPlugin(), geminiServerPlugin(), pwaPlugin(), nonBlockingEntryCssPlugin()],
+  plugins: [materialIconSubsetPlugin(), telemetryBeaconBasePlugin(), geminiServerPlugin(), pwaPlugin(), nonBlockingEntryCssPlugin()],
   base,
   build: {
     chunkSizeWarningLimit: Math.ceil(bundleBudgets.maxChunkBytes / 1000),

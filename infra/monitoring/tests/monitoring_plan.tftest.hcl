@@ -103,6 +103,51 @@ run "plan_full_monitoring_and_budget_stack" {
   }
 
   assert {
+    condition     = strcontains(google_logging_metric.apphosting_server_errors.filter, "NOT jsonPayload.event=\"client_error\"")
+    error_message = "App Hosting server error metric must exclude browser client_error logs."
+  }
+
+  assert {
+    condition     = google_logging_metric.apphosting_client_errors.name == "little_heroes_apphosting_client_errors"
+    error_message = "Dedicated client_error log-based counter metric must be planned."
+  }
+
+  assert {
+    condition     = google_monitoring_alert_policy.apphosting_repeated_client_errors.display_name == "Little Heroes Repeated Client Errors"
+    error_message = "Alert policy for repeated browser client errors must be planned."
+  }
+
+  assert {
+    condition     = google_logging_metric.apphosting_rum_boot_stalls.name == "little_heroes_apphosting_rum_boot_stalls"
+    error_message = "Dedicated client_rum boot_stall counter metric must be planned."
+  }
+
+  assert {
+    condition     = google_monitoring_alert_policy.apphosting_rum_boot_stall_spike.display_name == "Little Heroes Startup Boot Stall Spike"
+    error_message = "Alert policy for sustained boot_stall spikes must be planned."
+  }
+
+  assert {
+    condition     = google_logging_metric.apphosting_rum_boot_stall_ms.metric_descriptor[0].value_type == "DISTRIBUTION"
+    error_message = "boot_stall_ms metric must be a DISTRIBUTION log-based metric."
+  }
+
+  assert {
+    condition     = google_logging_metric.apphosting_rum_lcp_ms.metric_descriptor[0].value_type == "DISTRIBUTION"
+    error_message = "LCP metric must be a DISTRIBUTION log-based metric."
+  }
+
+  assert {
+    condition     = google_logging_metric.apphosting_rum_inp_ms.metric_descriptor[0].value_type == "DISTRIBUTION"
+    error_message = "INP metric must be a DISTRIBUTION log-based metric."
+  }
+
+  assert {
+    condition     = google_logging_metric.apphosting_rum_cls_score.metric_descriptor[0].value_type == "DISTRIBUTION"
+    error_message = "CLS metric must be a DISTRIBUTION log-based metric."
+  }
+
+  assert {
     condition     = length(google_billing_budget.project_budget.threshold_rules) == 4
     error_message = "Billing budget must include 50%, 80%, 100% current spend thresholds plus 100% forecasted spend."
   }

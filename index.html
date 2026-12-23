@@ -118,9 +118,10 @@
       if (window.__lhBootBeaconsSent >= 3) return false;
       window.__lhBootBeaconsSent += 1;
       try {
-        // Same-origin only: the app and its API share one origin (App Hosting, the Pi).
+        // Same-origin on App Hosting / Pi; Vite's telemetryBeaconBasePlugin prepends
+        // the validated VITE_SERVER_API_BASE for static hosts (GitHub Pages, classic Hosting).
         // The server reduces message/stack to an error kind and file:line frames (src/utils/telemetrySchema.js).
-        const url = '/api/telemetry/errors';
+        const url = /*__LH_SERVER_API_BASE__*/'/api/telemetry/errors';
         const body = JSON.stringify({
           version: entry.version,
           route: entry.route,
@@ -284,7 +285,7 @@
         window.__lhBootStallSent = true;
         if (typeof navigator !== 'undefined' && navigator.onLine === false) return false;
         try {
-          var url = '/api/telemetry/rum';
+          var url = /*__LH_SERVER_API_BASE__*/'/api/telemetry/rum';
           var body = JSON.stringify({
             schema: 1,
             type: 'boot_stall',

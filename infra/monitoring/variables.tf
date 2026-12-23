@@ -98,6 +98,18 @@ variable "server_error_threshold" {
   default     = 5
 }
 
+variable "client_error_threshold" {
+  description = "Number of browser client_error log entries within 5 minutes that triggers an operator alert."
+  type        = number
+  default     = 10
+}
+
+variable "boot_stall_threshold" {
+  description = "Number of client_rum boot_stall log entries within 5 minutes that triggers a startup stall alert."
+  type        = number
+  default     = 5
+}
+
 variable "monthly_budget_amount" {
   description = "Monthly GCP billing budget cap in budget_currency."
   type        = number

@@ -37,6 +37,7 @@ import {
 } from '../src/services/rumService.js';
 import {
   createRumTelemetryService,
+  extractRumLogSummary,
   MAX_RUM_BYTES
 } from '../server/rumTelemetryService.js';
 import { formatLogEntry } from '../server/logger.js';
@@ -217,8 +218,12 @@ await test('server returns 204, emits structured client_rum logs via writeLog, a
   assert.equal(logs[0].event, 'client_rum');
   assert.equal(logs[0].message, 'client_rum');
   assert.equal(logs[0].route, '/shop');
+  assert.equal(logs[0].hasBootStall, false);
+  assert.equal(logs[0].lcpMs, 1000);
   assert.equal(logs[7].severity, 'WARNING');
   assert.equal(logs[7].event, 'client_rum');
+  assert.equal(logs[7].hasBootStall, true);
+  assert.equal(logs[7].bootStallMs, 6100);
   assertNoSecrets(JSON.stringify(logs), 'server client_rum logs');
 
   const healthRes = makeMockRes();
@@ -226,6 +231,7 @@ await test('server returns 204, emits structured client_rum logs via writeLog, a
   assert.equal(healthRes.statusCode, 200);
   const snap = healthRes.body;
   assert.equal(snap.ok, true);
+  assert.equal(snap.scope, 'instance');
   assert.equal(snap.totalBatches, 8);
   assert.equal(snap.bootStalls, 1);
   // Last 5 LCP samples are [1500, 2000, 2500, 3000, 4000] -> p50=2500, p95=4000
@@ -235,6 +241,47 @@ await test('server returns 204, emits structured client_rum logs via writeLog, a
   assert.equal(snap.events.boot_stall, 1);
   assert.ok(Object.keys(snap.byRoute).length <= 3, 'byRoute map must stay bounded (+other)');
   assert.ok(Object.keys(snap.byRelease).length <= 3, 'byRelease map must stay bounded (+other)');
+});
+
+await test('server emits flat numeric Web Vitals & boot_stall fields for Cloud Logging distribution metrics', () => {
+  const logs = [];
+  const svc = createRumTelemetryService({
+    log: (level, message, fields) => logs.push(formatLogEntry(level, message, fields))
+  });
+  const res = makeMockRes();
+  svc.handleIngest({
+    body: JSON.stringify({
+      release: 'v1.0.0-abc',
+      route: '/battle',
+      metrics: [
+        { name: 'LCP', value: 1920.5 },
+        { name: 'INP', value: 145 },
+        { name: 'CLS', value: 0.04 },
+        { name: 'FCP', value: 640 },
+        { name: 'TTFB', value: 120 },
+        { name: 'stage1_mount_ms', value: 310 }
+      ],
+      events: [{ name: 'boot_stall', outcome: 'timeout', durationMs: 6420 }]
+    })
+  }, res);
+  assert.equal(res.statusCode, 204);
+  assert.equal(logs.length, 1);
+  assert.equal(logs[0].severity, 'WARNING');
+  assert.equal(logs[0].event, 'client_rum');
+  assert.equal(logs[0].hasBootStall, true);
+  assert.equal(logs[0].bootStallMs, 6420);
+  assert.equal(logs[0].lcpMs, 1920.5);
+  assert.equal(logs[0].inpMs, 145);
+  assert.equal(logs[0].clsScore, 0.04);
+  assert.equal(logs[0].fcpMs, 640);
+  assert.equal(logs[0].ttfbMs, 120);
+  assert.equal(logs[0].stage1MountMs, 310);
+
+  const summary = extractRumLogSummary({
+    metrics: [{ name: 'CLS', value: 0 }],
+    events: []
+  });
+  assert.deepEqual(summary, { hasBootStall: false, clsScore: 0 });
 });
 
 await test('express wiring: text/plain beacon -> 204, >8 KB -> 413, GET /api/health/rum -> 200', async () => {

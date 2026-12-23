@@ -16,8 +16,11 @@ Versioned Terraform configuration for GCP Cloud Monitoring and Billing Budgets t
    - Log-based distribution metric (`little_heroes_apphosting_request_latency_ms`) extracting `jsonPayload.durationMs` from structured `http_request` logs, labeled by low-cardinality `route_tier` (`fast` or `ai_voice`) and excluding HTTP `101` WebSocket upgrades.
    - 28-day **Fast API Latency SLO** (`route_tier="fast"`, default `95%` under `1500ms` via `latency_slo_goal` / `latency_threshold_ms`) with fast (1h) and sustained (6h) burn-rate alerts.
    - 28-day **AI & Voice Latency SLO** (`route_tier="ai_voice"`, default `95%` under `15000ms` via `ai_latency_slo_goal` / `ai_latency_threshold_ms`) with dedicated fast (1h) and sustained (6h) burn-rate alerts.
-4. **Log-Based Alert Policies (`log_alerts.tf`)**
-   - Repeated App Hosting server errors (`severity>=ERROR` or `httpRequest.status>=500`).
+4. **Log-Based Metrics & Alert Policies (`log_alerts.tf`)**
+   - Repeated App Hosting server errors (`severity>=ERROR` or `httpRequest.status>=500`, excluding `jsonPayload.event="client_error"`).
+   - Separate browser `client_error` counter metric (labeled by bounded `route` and `severity`) and repeated client-error alert policy.
+   - Fleet-wide `client_rum` `boot_stall` counter metric and sustained startup-stall spike alert policy.
+   - Fleet-wide `client_rum` distribution metrics for `boot_stall_ms`, `LCP`, `INP`, and `CLS` (labeled by bounded `route` only).
    - Ledger nightly reconciliation drift and mirror errors (replaces manual `gcloud monitoring policies create` of `scripts/ledger/monitoring/ledger-alert-policy.json`).
 5. **GCP Billing Budget (`budget.tf`)**
    - Monthly budget for `little-heroes-quest-8842` with staged `50%`, `80%`, `100%` current-spend alerts and `100%` forecasted-spend alert routed to the operator notification channels.
