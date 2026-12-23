@@ -544,7 +544,7 @@ export const battleMediaController = {
     root.innerHTML = `
       <div id="battle-video-pip-player" class="w-full h-full pointer-events-none"></div>
       <span id="battle-video-intro-label" class="${introPending && introRemainingSec > 0 ? '' : 'hidden'} absolute top-1 left-1 px-1.5 py-0.5 rounded-full bg-slate-950/85 border border-cyan-400/50 text-[9px] font-black text-cyan-200 tracking-wide pointer-events-none">Song Intro · ${introRemainingSec}s</span>
-      <button id="battle-video-skip-btn" type="button" aria-label="Skip song intro and start battle" class="${introPending ? 'flex' : 'hidden'} absolute top-1 right-1 items-center gap-0.5 px-2 py-0.5 rounded-full bg-amber-400 hover:bg-amber-300 text-slate-950 font-headline text-[10px] font-black shadow-xs pointer-events-auto cursor-pointer active:scale-95 transition-all">
+      <button id="battle-video-skip-btn" type="button" aria-label="Skip song intro and start battle" class="${introPending ? 'flex' : 'hidden'} touch-target-min absolute top-1 right-1 items-center gap-0.5 px-2 py-0.5 rounded-full bg-amber-400 hover:bg-amber-300 text-slate-950 font-headline text-[10px] font-black shadow-xs pointer-events-auto cursor-pointer active:scale-95 transition-all">
         ${renderIcon('skip_next', { className: 'text-xs leading-none' })}
         <span>Skip</span>
       </button>

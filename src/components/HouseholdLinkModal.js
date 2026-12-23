@@ -392,7 +392,7 @@ export function renderHouseholdLinkModal() {
               </span>
               
               <div class="flex items-center gap-2">
-                <button id="household-force-sync-btn" type="button" class="bg-surface-container-lowest hover:bg-surface-bright text-secondary border border-secondary/30 font-headline text-[10px] font-black px-2.5 py-1 rounded-lg flex items-center gap-1 active:scale-95 transition-all shadow-xs">
+                <button id="household-force-sync-btn" type="button" class="touch-target-min bg-surface-container-lowest hover:bg-surface-bright text-secondary border border-secondary/30 font-headline text-[10px] font-black px-2.5 py-1 rounded-lg flex items-center gap-1 active:scale-95 transition-all shadow-xs">
                   ${renderIcon('refresh', { className: 'text-xs' })}
                   Sync Now
                 </button>
@@ -410,11 +410,11 @@ export function renderHouseholdLinkModal() {
                   ${renderIcon('key', { className: 'text-sm normal-case shrink-0' })}
                   Pair New Device (15m Invite)
                 </span>
-                <div class="flex items-center gap-1.5 shrink-0">
-                  <button id="household-generate-invite-btn" type="button" class="bg-primary/20 hover:bg-primary/30 text-primary border border-primary/40 font-headline text-[10px] font-black px-2.5 py-1 rounded-lg active:scale-95 transition-all whitespace-nowrap">
+                <div class="flex items-center gap-2 shrink-0">
+                  <button id="household-generate-invite-btn" type="button" class="touch-target-min bg-primary/20 hover:bg-primary/30 text-primary border border-primary/40 font-headline text-[10px] font-black px-2.5 py-1 rounded-lg active:scale-95 transition-all whitespace-nowrap">
                     Generate Invite
                   </button>
-                  <button id="household-revoke-invites-btn" type="button" class="bg-error/15 hover:bg-error/25 text-error border border-error/30 font-headline text-[10px] font-black px-2 py-1 rounded-lg active:scale-95 transition-all whitespace-nowrap" title="Invalidate all active invite tokens">
+                  <button id="household-revoke-invites-btn" type="button" class="touch-target-min bg-error/15 hover:bg-error/25 text-error border border-error/30 font-headline text-[10px] font-black px-2 py-1 rounded-lg active:scale-95 transition-all whitespace-nowrap" title="Invalidate all active invite tokens">
                     Revoke
                   </button>
                 </div>
@@ -425,7 +425,7 @@ export function renderHouseholdLinkModal() {
                 <div class="bg-surface-container-lowest p-2.5 rounded-xl border border-primary/40 flex flex-col gap-1.5">
                   <div class="flex items-center justify-between gap-2">
                     <code id="household-active-invite-code" class="font-mono text-xs font-black text-primary break-all select-all">${escapeHtml(activeInviteState.token)}</code>
-                    <button id="household-copy-invite-btn" type="button" class="bg-surface-container-highest hover:bg-surface-bright text-inverse-surface font-headline text-[10px] font-black px-2.5 py-1 rounded-lg shrink-0 active:scale-95">
+                    <button id="household-copy-invite-btn" type="button" class="touch-target-min bg-surface-container-highest hover:bg-surface-bright text-inverse-surface font-headline text-[10px] font-black px-2.5 py-1 rounded-lg shrink-0 active:scale-95">
                       Copy Token
                     </button>
                   </div>

@@ -132,7 +132,75 @@ assert.match(
   /class="[^"]*\bhq-weapon-voice-preview-btn\b[^"]*\btouch-target-min\b/,
   'HeroHQView.js must apply .touch-target-min to .hq-weapon-voice-preview-btn'
 );
-console.log('  OK all remaining controls across 5 views apply shared touch target utilities and spacing');
+
+const battleMediaSrc = read('src/services/battleMediaController.js');
+assert.match(
+  battleMediaSrc,
+  /id="battle-video-skip-btn"[^>]*class="[^"]*\$\{introPending\s*\?\s*'flex'\s*:\s*'hidden'\}[^"]*\btouch-target-min\b/,
+  'battleMediaController.js must apply .touch-target-min to #battle-video-skip-btn while keeping flex/hidden toggle'
+);
+
+const settingsPanelSrc = read('src/views/SettingsTabPanel.js');
+const passkeyMatches = [...settingsPanelSrc.matchAll(/class="[^"]*\bremove-passkey-btn\b[^"]*"/g)];
+assert.ok(passkeyMatches.length >= 1, 'SettingsTabPanel.js must render .remove-passkey-btn');
+for (const match of passkeyMatches) {
+  assert.match(
+    match[0],
+    /\btouch-target-min\b/,
+    'Every .remove-passkey-btn in SettingsTabPanel.js must apply .touch-target-min'
+  );
+}
+assert.match(
+  settingsPanelSrc,
+  /class="[^"]*\brevoke-ledger-member-btn\b[^"]*\btouch-target-min\b/,
+  'SettingsTabPanel.js must apply .touch-target-min to .revoke-ledger-member-btn'
+);
+assert.match(
+  settingsPanelSrc,
+  /class="[^"]*\bkid-reading-font-btn\b[^"]*\btouch-target-min\b/,
+  'SettingsTabPanel.js must apply .touch-target-min to .kid-reading-font-btn'
+);
+
+const danceSrc = read('src/views/DancePartyView.js');
+assert.match(
+  danceSrc,
+  /data-parent-tip-close="[^"]*"[^>]*class="[^"]*\btouch-target-min\b[^"]*\btouch-target-expand\b/,
+  'DancePartyView.js must apply .touch-target-min and .touch-target-expand to data-parent-tip-close'
+);
+
+assert.match(
+  bedtimeSrc,
+  /id="footer-goto-map-btn"[^>]*class="[^"]*\btouch-target-min\b[^"]*\bpy-1\b/,
+  'BedtimeStoryView.js must apply .touch-target-min and py-1 to #footer-goto-map-btn'
+);
+assert.match(
+  bedtimeSrc,
+  /id="close-reading-saved-btn"[^>]*class="[^"]*\btouch-target-min\b[^"]*\bpy-1\b/,
+  'BedtimeStoryView.js must apply .touch-target-min and py-1 to #close-reading-saved-btn'
+);
+
+const householdModalSrc = read('src/components/HouseholdLinkModal.js');
+assert.match(
+  householdModalSrc,
+  /id="household-force-sync-btn"[^>]*class="[^"]*\btouch-target-min\b/,
+  'HouseholdLinkModal.js must apply .touch-target-min to #household-force-sync-btn'
+);
+assert.match(
+  householdModalSrc,
+  /class="flex items-center gap-2 shrink-0">\s*<button id="household-generate-invite-btn"[^>]*class="[^"]*\btouch-target-min\b/,
+  'HouseholdLinkModal.js must use gap-2 on the invite button container and apply .touch-target-min to #household-generate-invite-btn'
+);
+assert.match(
+  householdModalSrc,
+  /id="household-revoke-invites-btn"[^>]*class="[^"]*\btouch-target-min\b/,
+  'HouseholdLinkModal.js must apply .touch-target-min to #household-revoke-invites-btn'
+);
+assert.match(
+  householdModalSrc,
+  /id="household-copy-invite-btn"[^>]*class="[^"]*\btouch-target-min\b/,
+  'HouseholdLinkModal.js must apply .touch-target-min to #household-copy-invite-btn'
+);
+console.log('  OK all audited controls across all covered views apply shared touch target utilities and spacing');
 
 // 3. Unit tests for WCAG 2.2 SC 2.5.8 target size & 24px spacing circle evaluator
 {
