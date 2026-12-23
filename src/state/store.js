@@ -40,6 +40,7 @@ import {
   ageBandToReadingLevel,
   readingLevelToBookLevel
 } from '../../shared/heroPersonalization.js';
+import { buildStarterHabitIslands } from '../../shared/heroPersonalizationPresets.js';
 import {
   getPetsDatabase,
   getPetByIdSafe as getPetById,
@@ -12073,7 +12074,6 @@ class Store {
     }
 
     // Build starter habits tailored to selected focusHabits (with dentist & parent-approved fallback)
-    const { buildStarterHabitIslands } = await import('../../shared/heroPersonalizationPresets.js');
     this.state.habitIslands = buildStarterHabitIslands(safeFocusHabits).map((h) => this.normalizeHabitIsland(h));
 
     this.state.isPreviewMode = false;

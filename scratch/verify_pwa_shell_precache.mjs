@@ -4,6 +4,9 @@
 // Run: node scratch/verify_pwa_shell_precache.mjs
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import path from 'node:path';
+import { gzipSync } from 'node:zlib';
+import { parseEntryAssetsFromHtml } from '../scripts/check-bundle-budgets.mjs';
 
 let passed = 0;
 let failed = 0;
@@ -32,9 +35,12 @@ await test('vite.config.js restricts precaching to the initial app shell and low
     "'manifest.json'",
     "'favicon-32.png'",
     "'icon-192.png'",
-    "'assets/index-*.{js,css}'",
-    "'assets/serverApi-*.js'",
-    "'assets/workbox-window*.js'",
+    "'assets/*.{js,css}'",
+    'manifestTransforms:',
+    'createEntryPrecacheTransform',
+    'workbox-window',
+    'rolldownOptions:',
+    'codeSplitting:',
     "'voice-lab.html'",
     "'404.html'",
     'maximumFileSizeToCacheInBytes: bundleBudgets.maxPrecacheFileBytes',
@@ -44,6 +50,7 @@ await test('vite.config.js restricts precaching to the initial app shell and low
   ]) {
     assert.ok(cfg.includes(needle), `vite.config.js missing ${needle}`);
   }
+  assert.ok(!cfg.includes('manualChunks('), 'deprecated rollupOptions.output.manualChunks must be replaced by rolldownOptions.output.codeSplitting');
   const budgets = JSON.parse(fs.readFileSync('bundle-budgets.json', 'utf8'));
   assert.ok(
     budgets.maxPrecacheFileBytes > 0 && budgets.maxPrecacheFileBytes <= 2.5 * 1024 * 1024,
@@ -112,6 +119,21 @@ await test('dist/sw.js (when built) precaches <= 10 shell entries with zero lazy
   assert.ok(sw.includes('lh-app-chunks'), 'dist/sw.js missing lh-app-chunks runtime route');
   assert.ok(sw.includes('lh-lottie'), 'dist/sw.js missing lh-lottie runtime route');
   assert.ok(sw.includes('lh-fonts'), 'dist/sw.js missing lh-fonts runtime route');
+
+  if (fs.existsSync('dist/index.html')) {
+    const html = fs.readFileSync('dist/index.html', 'utf8');
+    const entryAssets = parseEntryAssetsFromHtml(html);
+    const precacheSet = new Set(urls);
+    const missing = entryAssets.filter((a) => !precacheSet.has(a));
+    assert.deepEqual(missing, [], `dist/sw.js missing entry assets from dist/index.html: ${missing.join(', ')}`);
+
+    const entryJs = entryAssets.filter((a) => a.endsWith('.js'));
+    assert.ok(entryJs.length > 0 && entryJs.length <= 5, `expected 1..5 entry JS chunks, got ${entryJs.length}: ${entryJs.join(', ')}`);
+    for (const relJs of entryJs) {
+      const gzBytes = gzipSync(fs.readFileSync(path.join('dist', relJs))).length;
+      assert.ok(gzBytes >= 1024, `entry JS micro-chunk ${relJs} is ${gzBytes} B gzip (< 1 KiB)`);
+    }
+  }
 });
 
 console.log(`\nTEST RESULTS: ${passed} PASSED, ${failed} FAILED`);

@@ -9,8 +9,13 @@ import {
   formatSummaryTable,
   inspectDist,
   loadBudgetConfig,
+  parseEntryAssetsFromHtml,
   parsePrecacheUrls
 } from '../scripts/check-bundle-budgets.mjs';
+import {
+  createEntryPrecacheTransform,
+  extractEntryAssetsFromHtml
+} from '../vite.config.js';
 import {
   flushPerfEventQueue,
   getPendingPerfEvents,
@@ -122,8 +127,91 @@ await test('CLI exits 0 when within budget and non-zero when any threshold is ex
     const failRun = spawnSync('node', ['scripts/check-bundle-budgets.mjs', '--dist', distDir, '--config', failConfig], { encoding: 'utf8' });
     assert.notEqual(failRun.status, 0, 'lowered budget must fail with non-zero exit');
     assert.ok(failRun.stderr.includes('FAILED (2 violation(s))'), failRun.stderr);
+
+    // Entry asset coverage check: removing a referenced entry asset from sw.js must fail
+    writeFileSync(
+      path.join(distDir, 'index.html'),
+      [
+        '<!doctype html><html><head>',
+        '<script type="module" crossorigin src="/Little-Heroes-G/assets/index-ABC123.js"></script>',
+        '<link rel="modulepreload" crossorigin href="/Little-Heroes-G/assets/app-shared-XYZ789.js">',
+        '<link rel="preload" as="style" crossorigin href="/Little-Heroes-G/assets/index-CSS111.css" />',
+        '<link rel="stylesheet" crossorigin href="/Little-Heroes-G/assets/index-CSS111.css" media="print" onload="this.media=\'all\'" />',
+        '<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fredoka" />',
+        '</head></html>'
+      ].join('\n')
+    );
+    const parsedEntries = parseEntryAssetsFromHtml(readFileSync(path.join(distDir, 'index.html'), 'utf8'));
+    assert.deepEqual(parsedEntries, [
+      'assets/index-ABC123.js',
+      'assets/app-shared-XYZ789.js',
+      'assets/index-CSS111.css'
+    ]);
+    const missingEntryRun = spawnSync('node', ['scripts/check-bundle-budgets.mjs', '--dist', distDir, '--config', passConfig], { encoding: 'utf8' });
+    assert.notEqual(missingEntryRun.status, 0, 'missing entry asset in dist/sw.js must fail');
+    assert.ok(missingEntryRun.stderr.includes('assets/app-shared-XYZ789.js'), missingEntryRun.stderr);
+    assert.ok(missingEntryRun.stderr.includes('assets/index-CSS111.css'), missingEntryRun.stderr);
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+await test('vite.config.js createEntryPrecacheTransform filters Workbox manifest to index.html entry assets for / and /Little-Heroes-G/', () => {
+  for (const basePath of ['/', '/Little-Heroes-G/']) {
+    const dir = mkdtempSync(path.join(tmpdir(), 'lh-precache-xform-'));
+    try {
+      const prefix = basePath === '/' ? '/' : basePath;
+      const html = [
+        '<!doctype html><html><head>',
+        `<script type="module" crossorigin src="${prefix}assets/index-aaa.js"></script>`,
+        `<link rel="modulepreload" crossorigin href="${prefix}assets/app-shared-bbb.js">`,
+        `<link rel="modulepreload" crossorigin href="${prefix}assets/serverApi-ccc.js">`,
+        `<link rel="preload" as="style" crossorigin href="${prefix}assets/index-ddd.css" />`,
+        `<link rel="stylesheet" crossorigin href="${prefix}assets/index-ddd.css" media="print" onload="this.media='all'" />`,
+        '<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Nunito" />',
+        '</head></html>'
+      ].join('\n');
+      writeFileSync(path.join(dir, 'index.html'), html);
+
+      assert.deepEqual(extractEntryAssetsFromHtml(html, basePath), [
+        'assets/index-aaa.js',
+        'assets/app-shared-bbb.js',
+        'assets/serverApi-ccc.js',
+        'assets/index-ddd.css'
+      ]);
+
+      const transform = createEntryPrecacheTransform({ distDir: dir, base: basePath });
+      const { manifest } = transform([
+        { url: 'index.html', revision: '1', size: 100 },
+        { url: 'manifest.json', revision: '2', size: 50 },
+        { url: 'favicon-32.png', revision: '3', size: 20 },
+        { url: 'icon-192.png', revision: '4', size: 200 },
+        { url: 'assets/workbox-window.prod.es5-zzz.js', revision: null, size: 500 },
+        { url: 'assets/index-aaa.js', revision: null, size: 1000 },
+        { url: 'assets/app-shared-bbb.js', revision: null, size: 2000 },
+        { url: 'assets/serverApi-ccc.js', revision: null, size: 300 },
+        { url: 'assets/index-ddd.css', revision: null, size: 400 },
+        { url: 'assets/BattleView-lazy.js', revision: null, size: 5000 },
+        { url: 'assets/firebase-firestore-lazy.js', revision: null, size: 9000 },
+        { url: 'assets/voiceLab-only.js', revision: null, size: 800 }
+      ]);
+      assert.deepEqual(
+        manifest.map((e) => e.url),
+        [
+          'index.html',
+          'manifest.json',
+          'favicon-32.png',
+          'icon-192.png',
+          'assets/workbox-window.prod.es5-zzz.js',
+          'assets/index-aaa.js',
+          'assets/app-shared-bbb.js',
+          'assets/serverApi-ccc.js',
+          'assets/index-ddd.css'
+        ]
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   }
 });
 

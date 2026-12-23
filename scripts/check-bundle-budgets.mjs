@@ -74,6 +74,46 @@ export function parsePrecacheUrls(swSource) {
   return urls;
 }
 
+export function parseEntryAssetsFromHtml(html) {
+  if (typeof html !== 'string' || !html.length) return [];
+  const assets = [];
+  const seen = new Set();
+  const addAsset = (rawUrl) => {
+    if (typeof rawUrl !== 'string') return;
+    const trimmed = rawUrl.trim();
+    if (!trimmed || /^(?:https?:)?\/\//i.test(trimmed) || trimmed.startsWith('data:')) return;
+    const clean = trimmed.split('?')[0].split('#')[0];
+    const assetMatch = clean.match(/(?:^|\/)(assets\/[^/]+)$/);
+    if (assetMatch && !seen.has(assetMatch[1])) {
+      seen.add(assetMatch[1]);
+      assets.push(assetMatch[1]);
+    }
+  };
+
+  for (const match of html.matchAll(/<script\b([^>]*)>/gi)) {
+    const attrs = match[1];
+    if (!/\btype=["']module["']/i.test(attrs)) continue;
+    const srcMatch = attrs.match(/\bsrc=["']([^"']+)["']/i);
+    if (srcMatch) addAsset(srcMatch[1]);
+  }
+
+  for (const match of html.matchAll(/<link\b([^>]*)>/gi)) {
+    const attrs = match[1];
+    const relMatch = attrs.match(/\brel=["']([^"']+)["']/i);
+    if (!relMatch) continue;
+    const rel = relMatch[1].trim().toLowerCase();
+    const isEntryLink =
+      rel === 'modulepreload' ||
+      rel === 'stylesheet' ||
+      (rel === 'preload' && /\bas=["']style["']/i.test(attrs));
+    if (!isEntryLink) continue;
+    const hrefMatch = attrs.match(/\bhref=["']([^"']+)["']/i);
+    if (hrefMatch) addAsset(hrefMatch[1]);
+  }
+
+  return assets;
+}
+
 export function inspectDist(distDir = path.join(DEFAULT_ROOT, 'dist')) {
   if (!existsSync(distDir)) {
     throw new Error(`Build output directory not found: ${distDir} (run "npm run build" first)`);
@@ -135,13 +175,22 @@ export function inspectDist(distDir = path.join(DEFAULT_ROOT, 'dist')) {
     throw new Error(`Precache manifest references missing file(s) in dist/: ${missingPrecacheFiles.join(', ')}`);
   }
 
+  const indexHtmlPath = path.join(distDir, 'index.html');
+  const entryAssets = existsSync(indexHtmlPath)
+    ? parseEntryAssetsFromHtml(readFileSync(indexHtmlPath, 'utf8'))
+    : [];
+  const precacheUrlSet = new Set(precacheUrls);
+  const missingEntryPrecacheAssets = entryAssets.filter((asset) => !precacheUrlSet.has(asset));
+
   return {
     entryChunk,
     largestChunk,
     topChunks: jsFiles.slice(0, 5),
     precacheEntryCount: precacheUrls.length,
     precacheTotalBytes,
-    largestPrecacheFile
+    largestPrecacheFile,
+    entryAssets,
+    missingEntryPrecacheAssets
   };
 }
 
@@ -184,10 +233,14 @@ export function evaluateBudgets(metrics, budgets) {
   });
 
   const violations = checks.filter((c) => !c.ok);
+  const missingEntryPrecacheAssets = Array.isArray(metrics.missingEntryPrecacheAssets)
+    ? metrics.missingEntryPrecacheAssets
+    : [];
   return {
-    ok: violations.length === 0,
+    ok: violations.length === 0 && missingEntryPrecacheAssets.length === 0,
     checks,
-    violations
+    violations,
+    missingEntryPrecacheAssets
   };
 }
 
@@ -222,9 +275,13 @@ export function runBudgetCheck({
   log('');
 
   if (!evaluation.ok) {
-    errorLog(`Bundle budget check FAILED (${evaluation.violations.length} violation(s)):`);
+    const totalFailures = evaluation.violations.length + evaluation.missingEntryPrecacheAssets.length;
+    errorLog(`Bundle budget check FAILED (${totalFailures} violation(s)):`);
     for (const v of evaluation.violations) {
       errorLog(`  - ${v.label}: ${formatBytes(v.actualBytes)} exceeds budget ${formatBytes(v.budgetBytes)} by ${formatBytes(v.actualBytes - v.budgetBytes)}`);
+    }
+    for (const missingAsset of evaluation.missingEntryPrecacheAssets) {
+      errorLog(`  - Missing entry asset in dist/sw.js precacheAndRoute: ${missingAsset}`);
     }
   } else {
     log('All bundle and Workbox precache budgets passed.');
