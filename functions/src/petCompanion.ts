@@ -8,7 +8,7 @@ import {
   CHAT_SAFETY_SETTINGS, TECHNICAL_REASONS, cleanTopics, describeReplyShape, companionSafetyRule, guardChildMessage, guardCompanionReply, safeCompanionLine,
 } from "./storyEngine/companionGuard";
 import { resolvePetPersona } from "./petPersonas";
-import { errorSummary, extractRequestIdFromHeaders, logInfo, logSecurityEvent, logWarn, runCallableWithTrace } from "./logging";
+import { errorSummary, extractRequestIdFromHeaders, getActiveTraceContext, logInfo, logSecurityEvent, logWarn, runCallableWithTrace } from "./logging";
 import { logGeminiUsage, startGeminiTimer } from "./storyEngine/geminiUsage";
 import { sanitizeFocusHabits, sanitizeInterests } from "./heroPersonalization";
 import { normalizeHouseholdCode, validateHeroId } from "./heroValidators";
@@ -19,6 +19,14 @@ if (!getApps().length) {
   initializeApp();
 }
 
+export interface CustomPetData {
+  name?: string;
+  archetype?: string;
+  backstory?: string;
+  assignedHabit?: string;
+  customVoiceLines?: string[];
+}
+
 export interface ChatWithPetData {
   householdCode?: string;
   heroId?: string;
@@ -27,6 +35,7 @@ export interface ChatWithPetData {
   message: string;
   currentHabit?: string;
   petId?: string;
+  customPet?: CustomPetData;
   ageTier?: string;
   childAge?: number;
   clientHour?: number;
@@ -103,7 +112,9 @@ export async function handleChatWithPet(
   request: { auth?: { uid?: string } | null; data?: unknown; rawRequest?: { headers?: Record<string, unknown> } },
   deps: ChatWithPetDeps = {}
 ) {
-  const requestId = extractRequestIdFromHeaders(request.rawRequest?.headers as Record<string, unknown> | undefined);
+  const requestId =
+    getActiveTraceContext()?.requestId ||
+    extractRequestIdFromHeaders(request.rawRequest?.headers as Record<string, unknown> | undefined);
   const uid = request.auth?.uid;
   if (!request.auth || !uid) {
     logSecurityEvent({
@@ -124,6 +135,7 @@ export async function handleChatWithPet(
     message,
     currentHabit,
     petId,
+    customPet,
     ageTier,
     childAge,
     clientHour,
@@ -206,8 +218,8 @@ export async function handleChatWithPet(
       || (passedHeroName && passedHeroName.trim())
       || (heroId && heroId !== "hero_1" && heroId !== "hero_demo_1" ? heroId.trim() : "Little Hero");
 
-    // 1. Multi-Pet Character Persona Engine (canonical 24-pet catalog + legacy aliases)
-    const pet = resolvePetPersona(petId);
+    // 1. Multi-Pet Character Persona Engine (canonical 24-pet catalog + legacy aliases + sanitized custom pets)
+    const pet = resolvePetPersona(petId, customPet);
     const canonicalPetId = pet.id;
 
     // 2. Retrieve Parental Controls & Guardrails from Firestore
@@ -551,6 +563,6 @@ export const chatWithPet = onCall(
   async (request) => runCallableWithTrace(request, (_traceCtx, cleanData) => handleChatWithPet({
     ...request,
     data: cleanData,
-  }))
+  }), "chatWithPet")
 );
 

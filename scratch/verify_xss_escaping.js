@@ -1013,17 +1013,24 @@ console.log('\n--- 12. ParentPortalView escapes cloud-synced household fields ac
     setSelectedAnalyticsKidIdForTest('hero-analytics-1');
     setActiveAdminTab('analytics');
     const analyticsHtml = renderParentPortalView();
-    assert(!analyticsHtml.includes('<b data-xss-canary="aname">'), 'Analytics tab escapes hero name in cards, AI chat header, and scope badge');
-    assert(analyticsHtml.includes('Scope: &lt;b data-xss-canary=&quot;aname&quot;&gt;Nova&lt;/b&gt;'), 'Analytics scope badge renders escaped hero name');
-    assert(!analyticsHtml.includes('<b data-xss-canary="hpts">') && !analyticsHtml.includes('<b data-xss-canary="hcoins">'), 'Analytics hero card escapes points and coins');
-    assert(!analyticsHtml.includes('<b data-xss-canary="ltime">') && !analyticsHtml.includes('<b data-xss-canary="lpayout">'), 'Analytics transaction log escapes time and payout');
-    assert(!analyticsHtml.includes('data-log-id="log1" data-xss-canary="logid"'), 'Completion log escapes log.id');
-    assert(!analyticsHtml.includes('data-log-task-id="tid1" data-xss-canary="logtid"'), 'Completion log escapes log.taskId');
-    assert(!analyticsHtml.includes('<b data-xss-canary="ldate">') && !analyticsHtml.includes('<b data-xss-canary="ltime2">'), 'Completion log escapes timeDisplay');
-    assert(!analyticsHtml.includes('<b data-xss-canary="lhero">'), 'Completion log escapes log.heroName');
-    assert(!analyticsHtml.includes('<b data-xss-canary="ltitle">') && !analyticsHtml.includes('<b data-xss-canary="lzone">'), 'Completion log escapes log.taskTitle and log.zone');
-    assert(!analyticsHtml.includes('<b data-xss-canary="lcoins">') && !analyticsHtml.includes('<b data-xss-canary="lpts">'), 'Completion log escapes log.coinsAwarded and log.pointsAwarded');
-    assert(analyticsHtml.includes('>Hero<'), 'Completion log preserves default Hero fallback when log.heroName is null');
+    assert(!analyticsHtml.includes('<b data-xss-canary="aname">'), 'Progress Overview escapes hero name in cards');
+    assert(!analyticsHtml.includes('<b data-xss-canary="hpts">') && !analyticsHtml.includes('<b data-xss-canary="hcoins">'), 'Progress Overview hero card escapes points and coins');
+
+    setActiveAdminTab('ledger');
+    const ledgerHtml = renderParentPortalView();
+    assert(!ledgerHtml.includes('<b data-xss-canary="ltime">') && !ledgerHtml.includes('<b data-xss-canary="lpayout">'), 'Activity & Ledger transaction row escapes time and payout');
+    assert(!ledgerHtml.includes('data-log-id="log1" data-xss-canary="logid"'), 'Activity & Ledger completion row escapes log.id');
+    assert(!ledgerHtml.includes('data-log-task-id="tid1" data-xss-canary="logtid"'), 'Activity & Ledger completion row escapes log.taskId');
+    assert(!ledgerHtml.includes('<b data-xss-canary="ldate">') && !ledgerHtml.includes('<b data-xss-canary="ltime2">'), 'Activity & Ledger completion row escapes timeDisplay');
+    assert(!ledgerHtml.includes('<b data-xss-canary="lhero">'), 'Activity & Ledger completion row escapes log.heroName');
+    assert(!ledgerHtml.includes('<b data-xss-canary="ltitle">') && !ledgerHtml.includes('<b data-xss-canary="lzone">'), 'Activity & Ledger completion row escapes log.taskTitle and log.zone');
+    assert(!ledgerHtml.includes('<b data-xss-canary="lcoins">') && !ledgerHtml.includes('<b data-xss-canary="lpts">'), 'Activity & Ledger completion row escapes log.coinsAwarded and log.pointsAwarded');
+    assert(ledgerHtml.includes('>Hero<'), 'Activity & Ledger completion row preserves default Hero fallback when log.heroName is null');
+
+    setActiveAdminTab('reports');
+    const reportsHtml = renderParentPortalView();
+    assert(!reportsHtml.includes('<b data-xss-canary="aname">'), 'AI Coaching & Reports escapes hero name in AI chat header and scope badge');
+    assert(reportsHtml.includes('Scope: &lt;b data-xss-canary=&quot;aname&quot;&gt;Nova&lt;/b&gt;'), 'AI Coaching & Reports scope badge renders escaped hero name');
   } finally {
     Object.assign(state, saved);
     setSelectedAnalyticsKidIdForTest('all');
@@ -1277,8 +1284,12 @@ console.log('\n--- 14. ShopView escapes and validates cloud-synced realLifeRewar
   const buyButtons = Array.from(document.querySelectorAll('.buy-gear-btn'));
   const defaultPriceBtn = buyButtons.find((btn) => btn.getAttribute('data-buy-gear-id') === 'price-canary-1');
   const coinsBefore = Number(store.state.selectedHero.coins);
-  if (defaultPriceBtn) defaultPriceBtn.click();
-  assert(boughtIds[0] === 'price-canary-1', 'Buy button passes the item id to store.buyDigitalGear');
+  if (defaultPriceBtn) {
+    defaultPriceBtn.click();
+    assert(boughtIds.length === 0, 'First tap arms Buy button without calling store.buyDigitalGear');
+    defaultPriceBtn.click();
+  }
+  assert(boughtIds[0] === 'price-canary-1', 'Second tap on Buy button passes the item id to store.buyDigitalGear');
   assert(coinsBefore - Number(store.state.selectedHero.coins) === 75, 'The store charges the 75 Coins the Shop showed');
   store.buyDigitalGear = origBuy;
   store.openMysterySurprise = origMystery;

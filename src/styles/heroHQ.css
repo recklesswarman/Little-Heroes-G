@@ -6,6 +6,7 @@
 @source '../views/HeroHQView.js';
 @source '../views/BattleView.js';
 @source '../components/PermissionPrimerCard.js';
+@source '../utils/twoTapConfirm.js';
 @source '../data/heroHQData.js';
 
 /* Hero HQ 2D companion figurine reactions (lightweight CSS, no WebGL/RAF) */

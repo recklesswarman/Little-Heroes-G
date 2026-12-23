@@ -175,8 +175,25 @@ const BANNED_PATTERNS = [
   { name: 'Pi-hole infrastructure name', regex: /\bPi-hole\b/i },
   { name: 'Hardcoded personal LAN IP', regex: /\b192\.168\.1\.163\b/ },
   { name: 'Internal server file path or API path', regex: /(~\/apps\/|little-heroes\.env|\/api\/meals\/v1)/i },
-  { name: 'Raw uppercase category interpolation (3D GEAR)', regex: /Use My New 3D \$\{/i }
+  { name: 'Raw uppercase category interpolation (3D GEAR)', regex: /Use My New 3D \$\{/i },
+  { name: 'Security protocol jargon (WebAuthn)', regex: /\bWebAuthn\b/i },
+  { name: 'Internal architecture jargon (Cloud ledger mode / Legacy mode)', regex: /\b(Cloud\s+ledger\s+mode|Legacy\s+mode)\b/i },
+  { name: 'Network protocol jargon (Plain HTTP / HTTPS required)', regex: /\b(Plain\s+HTTP|HTTPS\s+required)\b/i }
 ];
+
+test('security jargon rules reject WebAuthn, Cloud ledger mode, Legacy mode, Plain HTTP, and HTTPS required', () => {
+  const samples = [
+    'Server-verified WebAuthn passkey',
+    'Cloud ledger mode is required for passkeys',
+    'Legacy mode',
+    'Plain HTTP device detected',
+    'HTTPS required'
+  ];
+  for (const sample of samples) {
+    const matched = BANNED_PATTERNS.some((rule) => rule.regex.test(sample));
+    assert.ok(matched, `expected banned security jargon sample to be rejected: "${sample}"`);
+  }
+});
 
 test('zero banned internal terms or competing currency labels in src/views/, src/components/, and src/arcade/', () => {
   const dirs = ['src/views', 'src/components', 'src/arcade'].map((d) => path.join(repoRoot, d));
@@ -225,8 +242,7 @@ const HARDCODED_REX_ALLOWLIST = new Set([
   'src/components/PetSanctuaryCanvas.js',
   'src/components/TopHeader.js',
   'src/arcade/BaseArcadeGame.js',
-  // Shared household wall display & remaining non-migrated screens
-  'src/views/FridgeDisplayView.js',
+  // Remaining non-migrated screens
   'src/views/BattleView.js',
   'src/arcade/ArcadeModal.js'
 ]);

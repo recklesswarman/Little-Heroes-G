@@ -7,12 +7,17 @@ import {
   renderTabPanel,
   renderToggleButton,
   renderToggleGroup,
+  syncToggleButton,
   attachTabListKeyboard,
   bindTabList
 } from '../src/utils/ariaControls.js';
 import { store } from '../src/state/store.js';
+import { Sound } from '../src/audio/sfx.js';
 import { renderBottomNav } from '../src/components/BottomNav.js';
 import { renderTopHeader } from '../src/components/TopHeader.js';
+import { renderPetLockerModal, attachPetLockerModalListeners } from '../src/components/PetLockerModal.js';
+import { ArcadeModal } from '../src/arcade/ArcadeModal.js';
+import { scanAriaControlsSource } from '../scripts/check_aria_controls.mjs';
 import { renderShopView, setShopMode, resetShopViewState } from '../src/views/ShopView.js';
 import { renderHeroHQView } from '../src/views/HeroHQView.js';
 import { renderWorldAdventureMapView } from '../src/views/WorldAdventureMapView.js';
@@ -334,7 +339,7 @@ check('ParentPortalView exposes 5 domain navigation items, role="tablist" sub-na
   assert.equal(domainBtns.length, 5);
   assert.match(inboxHtml, /id="admin-tabpanel-approvals" role="tabpanel" aria-labelledby="admin-domain-inbox"/);
 
-  for (const [subTab, expectedSubCount] of [['kids', 3], ['screentime', 4], ['analytics', 2]]) {
+  for (const [subTab, expectedSubCount] of [['kids', 3], ['screentime', 4], ['analytics', 4], ['standards', 4], ['ledger', 4], ['reports', 4]]) {
     setActiveAdminTab(subTab);
     const html = renderParentPortalView();
     assert.match(html, /id="admin-subtab-bar" role="tablist"/);
@@ -665,6 +670,223 @@ check('DinoWorkoutView exposes ARIA states on all 5 control groups, names comple
     globalThis.setInterval = origSetInterval;
     globalThis.clearInterval = origClearInterval;
   }
+});
+
+check('syncToggleButton atomically updates aria-pressed, aria-label, title, icon glyph, and inner markup', () => {
+  const host = document.createElement('div');
+  host.innerHTML = renderToggleButton({
+    id: 'sync-test-btn',
+    pressed: false,
+    ariaLabel: 'Pause Game',
+    title: 'Pause Game',
+    content: '<span id="sync-test-icon" class="material-symbols-outlined" aria-hidden="true">pause</span>'
+  });
+  const btn = document.getElementById('sync-test-btn');
+  const icon = document.getElementById('sync-test-icon');
+  assert.equal(btn.getAttribute('aria-pressed'), 'false');
+  assert.equal(btn.getAttribute('aria-label'), 'Pause Game');
+
+  syncToggleButton(btn, {
+    pressed: true,
+    ariaLabel: 'Resume Game',
+    title: 'Resume Game',
+    icon: 'play_arrow',
+    iconSelector: '#sync-test-icon'
+  });
+  assert.equal(btn.getAttribute('aria-pressed'), 'true');
+  assert.equal(btn.getAttribute('aria-label'), 'Resume Game');
+  assert.equal(btn.getAttribute('title'), 'Resume Game');
+  assert.equal(icon.textContent, 'play_arrow');
+
+  syncToggleButton(btn, {
+    pressed: false,
+    content: '<span><span aria-hidden="true">🚀</span> Big Kid</span>'
+  });
+  assert.equal(btn.getAttribute('aria-pressed'), 'false');
+  assert.match(btn.innerHTML, /Big Kid/);
+
+  // Safely handles null elements without throwing
+  assert.equal(syncToggleButton(null, { pressed: true }), null);
+  host.innerHTML = '';
+});
+
+check('PetLockerModal exposes gear tablist, tabpanel, arrow-key navigation, and companion toggle group', () => {
+  const host = document.createElement('div');
+  const prevHero = store.state.selectedHero;
+  const prevUnlocked = prevHero?.unlockedPetIds;
+  try {
+    if (store.state.selectedHero) {
+      store.state.selectedHero.unlockedPetIds = ['1', '2', '3'];
+    }
+    store.openPetLockerModal('1');
+
+    const html = renderPetLockerModal();
+    assert.match(html, /id="pet-locker-companion-switcher"/);
+    assert.match(html, /role="group" aria-label="Choose companion"/);
+    const pressedCompanions = html.match(/data-switch-pet="[^"]+" aria-pressed="true"/g) || [];
+    const unpressedCompanions = html.match(/data-switch-pet="[^"]+" aria-pressed="false"/g) || [];
+    assert.equal(pressedCompanions.length, 1, 'Only active companion should have aria-pressed="true"');
+    assert.equal(unpressedCompanions.length, 2, 'Inactive companions should have aria-pressed="false"');
+    assert.match(html, /data-switch-pet="1" aria-pressed="true"/);
+
+    assert.match(html, /id="pet-locker-gear-tabs" role="tablist" aria-label="Gear categories"/);
+    assert.match(html, /id="pet-locker-tab-hat"[^>]*aria-selected="true" tabindex="0" aria-controls="pet-locker-tabpanel-hat"/);
+    assert.match(html, /id="pet-locker-tab-cape"[^>]*aria-selected="false" tabindex="-1" aria-controls="pet-locker-tabpanel-cape"/);
+    assert.match(html, /id="pet-locker-tab-aura"[^>]*aria-selected="false" tabindex="-1" aria-controls="pet-locker-tabpanel-aura"/);
+    assert.match(html, /id="pet-locker-tabpanel-hat" role="tabpanel" aria-labelledby="pet-locker-tab-hat"/);
+
+    const mountAndPress = (key, currentTabId) => {
+      host.innerHTML = renderPetLockerModal();
+      attachPetLockerModalListeners();
+      const tablist = document.getElementById('pet-locker-gear-tabs');
+      const currentTab = document.getElementById(currentTabId);
+      let prevented = false;
+      tablist.dispatchEvent({
+        type: 'keydown',
+        key,
+        target: currentTab,
+        preventDefault: () => { prevented = true; }
+      });
+      assert.equal(prevented, true, `Expected preventDefault for ${key}`);
+      return renderPetLockerModal();
+    };
+
+    const capeHtml = mountAndPress('ArrowRight', 'pet-locker-tab-hat');
+    assert.match(capeHtml, /id="pet-locker-tab-cape"[^>]*aria-selected="true" tabindex="0"/);
+    assert.match(capeHtml, /id="pet-locker-tabpanel-cape" role="tabpanel" aria-labelledby="pet-locker-tab-cape"/);
+
+    const auraHtml = mountAndPress('End', 'pet-locker-tab-cape');
+    assert.match(auraHtml, /id="pet-locker-tab-aura"[^>]*aria-selected="true" tabindex="0"/);
+    assert.match(auraHtml, /id="pet-locker-tabpanel-aura" role="tabpanel" aria-labelledby="pet-locker-tab-aura"/);
+
+    const backToCapeHtml = mountAndPress('ArrowLeft', 'pet-locker-tab-aura');
+    assert.match(backToCapeHtml, /id="pet-locker-tab-cape"[^>]*aria-selected="true" tabindex="0"/);
+
+    const homeHtml = mountAndPress('Home', 'pet-locker-tab-cape');
+    assert.match(homeHtml, /id="pet-locker-tab-hat"[^>]*aria-selected="true" tabindex="0"/);
+    assert.match(homeHtml, /id="pet-locker-tabpanel-hat" role="tabpanel" aria-labelledby="pet-locker-tab-hat"/);
+  } finally {
+    store.closePetLockerModal();
+    if (store.state.selectedHero) {
+      store.state.selectedHero.unlockedPetIds = prevUnlocked;
+    }
+    host.innerHTML = '';
+  }
+});
+
+check('ArcadeModal header toggles expose type="button", synchronized aria-pressed, and accurate pause/resume labels', () => {
+  const initialMuted = Sound.isMuted();
+  const modal = new ArcadeModal('starlight_runner');
+  let pausedCalls = 0;
+  let resumedCalls = 0;
+  let toddlerUpdates = [];
+
+  try {
+    modal.renderModal();
+    modal.gameInstance = {
+      pause: () => { pausedCalls += 1; },
+      resume: () => { resumedCalls += 1; },
+      setToddlerMode: (val) => { toddlerUpdates.push(val); },
+      restart: () => {},
+      destroy: () => {}
+    };
+
+    const modeBtn = document.getElementById('arcade-mode-toggle-btn');
+    const soundBtn = document.getElementById('arcade-sound-btn');
+    const pauseBtn = document.getElementById('arcade-pause-btn');
+    const soundIcon = document.getElementById('arcade-sound-icon');
+    const pauseIcon = document.getElementById('arcade-pause-icon');
+
+    assert.ok(modeBtn && soundBtn && pauseBtn, 'Expected all three Arcade header toggle buttons');
+    assert.equal(modeBtn.getAttribute('type'), 'button');
+    assert.equal(soundBtn.getAttribute('type'), 'button');
+    assert.equal(pauseBtn.getAttribute('type'), 'button');
+
+    // Initial states
+    const initialToddler = Boolean(modal.toddlerMode);
+    assert.equal(modeBtn.getAttribute('aria-pressed'), initialToddler ? 'true' : 'false');
+    assert.equal(soundBtn.getAttribute('aria-pressed'), initialMuted ? 'true' : 'false');
+    assert.equal(pauseBtn.getAttribute('aria-pressed'), 'false');
+    assert.equal(pauseBtn.getAttribute('aria-label'), 'Pause Game');
+    assert.equal(pauseBtn.getAttribute('title'), 'Pause Game');
+    assert.equal(soundIcon.getAttribute('aria-hidden'), 'true');
+    assert.equal(pauseIcon.getAttribute('aria-hidden'), 'true');
+
+    // Mode toggle click
+    modeBtn.click();
+    assert.equal(modeBtn.getAttribute('aria-pressed'), !initialToddler ? 'true' : 'false');
+    assert.equal(toddlerUpdates.at(-1), !initialToddler);
+
+    // Sound toggle click
+    soundBtn.click();
+    const afterFirstSoundClick = Sound.isMuted();
+    assert.equal(afterFirstSoundClick, !initialMuted);
+    assert.equal(soundBtn.getAttribute('aria-pressed'), afterFirstSoundClick ? 'true' : 'false');
+    assert.equal(soundBtn.getAttribute('aria-label'), afterFirstSoundClick ? 'Unmute Sound' : 'Mute Sound');
+    assert.equal(soundIcon.textContent, afterFirstSoundClick ? 'volume_off' : 'volume_up');
+
+    // Pause and resume via togglePause(true) / togglePause(false)
+    modal.togglePause(true);
+    assert.equal(pausedCalls, 1);
+    assert.equal(pauseBtn.getAttribute('aria-pressed'), 'true');
+    assert.equal(pauseBtn.getAttribute('aria-label'), 'Resume Game');
+    assert.equal(pauseBtn.getAttribute('title'), 'Resume Game');
+    assert.equal(pauseIcon.textContent, 'play_arrow');
+
+    modal.togglePause(false);
+    assert.equal(resumedCalls, 1);
+    assert.equal(pauseBtn.getAttribute('aria-pressed'), 'false');
+    assert.equal(pauseBtn.getAttribute('aria-label'), 'Pause Game');
+    assert.equal(pauseBtn.getAttribute('title'), 'Pause Game');
+    assert.equal(pauseIcon.textContent, 'pause');
+
+    // Clicking pause button toggles pause on and off
+    pauseBtn.click();
+    assert.equal(pauseBtn.getAttribute('aria-pressed'), 'true');
+    assert.equal(pauseBtn.getAttribute('aria-label'), 'Resume Game');
+    pauseBtn.click();
+    assert.equal(pauseBtn.getAttribute('aria-pressed'), 'false');
+    assert.equal(pauseBtn.getAttribute('aria-label'), 'Pause Game');
+  } finally {
+    modal.close();
+    if (Sound.isMuted() !== initialMuted) {
+      Sound.toggleMute();
+    }
+  }
+});
+
+check('scripts/check_aria_controls.mjs rejects unmigrated custom tab attributes and unsynced toggle handlers', () => {
+  const badTabMarkup = `
+    export function renderBad() {
+      return '<button data-slot-tab="hat">Hats</button>';
+    }
+    export function bindBad() {
+      document.querySelectorAll('[data-slot-tab]').forEach((b) => b.addEventListener('click', () => {}));
+    }
+  `;
+  const tabViolations = scanAriaControlsSource(badTabMarkup, 'src/components/BadModal.js');
+  assert.ok(tabViolations.some((v) => v.rule === 'raw-custom-tab-button'), 'Expected raw-custom-tab-button violation');
+  assert.ok(tabViolations.some((v) => v.rule === 'click-only-custom-tab-listener'), 'Expected click-only-custom-tab-listener violation');
+
+  const badToggleHandler = `
+    export function onToggle(icon, isPaused) {
+      icon.textContent = isPaused ? 'play_arrow' : 'pause';
+    }
+  `;
+  const toggleViolations = scanAriaControlsSource(badToggleHandler, 'src/components/BadToggle.js');
+  assert.ok(toggleViolations.some((v) => v.rule === 'toggle-handler-without-aria-sync'), 'Expected toggle-handler-without-aria-sync violation');
+
+  const goodSource = `
+    import { renderTabList, bindTabList, syncToggleButton } from '../utils/ariaControls.js';
+    export function renderGood() {
+      return renderTabList({ id: 'tabs', items: [{ dataAttrs: { 'data-slot-tab': 'hat' } }] });
+    }
+    export function bindGood(btn, paused) {
+      bindTabList('tabs', { onSelect: () => {} });
+      syncToggleButton(btn, { pressed: paused, icon: paused ? 'play_arrow' : 'pause' });
+    }
+  `;
+  assert.deepEqual(scanAriaControlsSource(goodSource, 'src/components/GoodModal.js'), []);
 });
 
 console.log(`\n✅ All ${passed} ARIA unit checks passed!\n`);

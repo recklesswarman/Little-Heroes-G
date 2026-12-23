@@ -8,10 +8,11 @@ import { ADVENTURE_GAMES } from '../src/data/learningGamesData.js';
 import { WORD_WALL_PATTERN_CHECKS } from '../src/data/wordWallData.js';
 import { READ_ALONG_CHALLENGES } from '../src/data/readAlongData.js';
 import { cleanWord, isBlockedWord, cleanDefinition, parseDictionaryEntry, cleanKidMeaning, defineWord, clearDictionaryCache } from '../server/dictionaryService.js';
-import { wrapTappableWords } from '../src/services/wordHelperService.js';
+import { wrapTappableWords, attachWordHelper, showWordCard } from '../src/services/wordHelperService.js';
 import { renderReadAlongPanel, attachReadAlongPanel, stopReadAlong } from '../src/views/readAlongPanel.js';
 import { sensorPermissionService } from '../src/services/sensorPermissionService.js';
 import { resetLocalAiStatusCache } from '../src/services/localVoiceService.js';
+import { auth } from '../src/config/firebase.js';
 
 let failures = 0;
 async function test(name, fn) {
@@ -331,6 +332,344 @@ await test('the server registers the dictionary route and the story view uses ta
   assert.ok(server.includes("app.get('/api/dictionary/define'"));
   const view = fs.readFileSync(new URL('../src/views/BedtimeStoryView.js', import.meta.url), 'utf8');
   assert.ok(view.includes('wrapTappableWords(') && view.includes('attachWordHelper('));
+});
+
+function createWordPopoverTestDom() {
+  const docListeners = new Map();
+  class MockElement {
+    constructor(tagName) {
+      this.nodeType = 1;
+      this.tagName = String(tagName || 'div').toUpperCase();
+      this.className = '';
+      this.children = [];
+      this.parentElement = null;
+      this.hidden = false;
+      this._attrs = new Map();
+      this._listeners = new Map();
+      this._textContent = '';
+    }
+    get id() { return this._attrs.get('id') || ''; }
+    set id(val) { this._attrs.set('id', String(val)); }
+    get isConnected() {
+      let cur = this;
+      while (cur) {
+        if (cur === doc.body) return true;
+        cur = cur.parentElement;
+      }
+      return false;
+    }
+    get textContent() {
+      if (this.children.length === 0) return this._textContent;
+      return this.children.map((c) => c.textContent || '').join('');
+    }
+    set textContent(val) {
+      this.children.forEach((c) => { if (c instanceof MockElement) c.parentElement = null; });
+      this.children = [];
+      this._textContent = String(val ?? '');
+    }
+    setAttribute(name, value) {
+      if (name === 'class') this.className = String(value);
+      else this._attrs.set(name, String(value));
+    }
+    getAttribute(name) {
+      if (name === 'class') return this.className || null;
+      return this._attrs.has(name) ? this._attrs.get(name) : null;
+    }
+    hasAttribute(name) { return this._attrs.has(name); }
+    removeAttribute(name) { this._attrs.delete(name); }
+    appendChild(child) {
+      if (child && typeof child === 'object') {
+        if (child.parentElement && typeof child.parentElement.removeChild === 'function') {
+          child.parentElement.removeChild(child);
+        }
+        child.parentElement = this;
+        this.children.push(child);
+      }
+      return child;
+    }
+    removeChild(child) {
+      const idx = this.children.indexOf(child);
+      if (idx !== -1) {
+        this.children.splice(idx, 1);
+        if (child && typeof child === 'object') child.parentElement = null;
+      }
+      return child;
+    }
+    replaceChildren(...nodes) {
+      this.children.forEach((c) => { if (c instanceof MockElement) c.parentElement = null; });
+      this.children = [];
+      this._textContent = '';
+      nodes.forEach((n) => this.appendChild(n));
+    }
+    remove() {
+      if (this.parentElement) this.parentElement.removeChild(this);
+      if (doc.activeElement === this || this.contains(doc.activeElement)) {
+        doc.activeElement = doc.body;
+      }
+    }
+    contains(target) {
+      if (!target) return false;
+      if (target === this) return true;
+      for (const child of this.children) {
+        if (child === target) return true;
+        if (child instanceof MockElement && child.contains(target)) return true;
+      }
+      return false;
+    }
+    matches(sel) {
+      if (sel.startsWith('#')) return this.id === sel.slice(1);
+      if (sel.startsWith('.')) return this.className.split(/\s+/).includes(sel.slice(1));
+      const attrMatch = sel.match(/^\[([a-zA-Z0-9-_:]+)\]$/);
+      if (attrMatch) return this._attrs.has(attrMatch[1]);
+      return this.tagName.toLowerCase() === sel.toLowerCase();
+    }
+    closest(sel) {
+      let cur = this;
+      while (cur) {
+        if (cur instanceof MockElement && cur.matches(sel)) return cur;
+        cur = cur.parentElement;
+      }
+      return null;
+    }
+    querySelector(sel) {
+      for (const child of this.children) {
+        if (!(child instanceof MockElement)) continue;
+        if (child.matches(sel)) return child;
+        const found = child.querySelector(sel);
+        if (found) return found;
+      }
+      return null;
+    }
+    addEventListener(type, fn) {
+      if (!this._listeners.has(type)) this._listeners.set(type, new Set());
+      this._listeners.get(type).add(fn);
+    }
+    removeEventListener(type, fn) {
+      this._listeners.get(type)?.delete(fn);
+    }
+    dispatchEvent(evt) {
+      const event = { target: this, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, ...evt };
+      let cur = this;
+      while (cur) {
+        const set = cur._listeners?.get(event.type);
+        if (set) {
+          for (const fn of [...set]) fn(event);
+        }
+        cur = cur.parentElement;
+      }
+      return event;
+    }
+    focus() {
+      doc.activeElement = this;
+    }
+  }
+
+  const doc = {
+    body: null,
+    documentElement: null,
+    activeElement: null,
+    createElement: (tag) => new MockElement(tag),
+    createTextNode: (text) => ({ nodeType: 3, textContent: String(text ?? '') }),
+    getElementById: (id) => doc.body.querySelector(`#${id}`),
+    querySelector: (sel) => doc.body.querySelector(sel),
+    contains: (node) => doc.body.contains(node),
+    addEventListener(type, fn) {
+      if (!docListeners.has(type)) docListeners.set(type, new Set());
+      docListeners.get(type).add(fn);
+    },
+    removeEventListener(type, fn) {
+      docListeners.get(type)?.delete(fn);
+    },
+    dispatchDocumentKeydown(key, opts = {}) {
+      const event = {
+        type: 'keydown',
+        key,
+        defaultPrevented: Boolean(opts.defaultPrevented),
+        preventDefault() { this.defaultPrevented = true; }
+      };
+      const set = docListeners.get('keydown');
+      if (set) {
+        for (const fn of [...set]) fn(event);
+      }
+      return event;
+    },
+    keydownListenerCount() {
+      return docListeners.get('keydown')?.size || 0;
+    }
+  };
+  doc.body = new MockElement('body');
+  doc.documentElement = new MockElement('html');
+  doc.activeElement = doc.body;
+  return { doc, MockElement };
+}
+
+await test('wordHelperService names the dialog, cancels Space scroll, preserves focus across async load, and restores focus on Escape', async () => {
+  const prevDocument = globalThis.document;
+  const prevElement = globalThis.Element;
+  const prevFetch = globalThis.fetch;
+  const originalCurrentUserDesc = Object.getOwnPropertyDescriptor(auth, 'currentUser');
+  const prevStateRaw = globalThis.localStorage?.getItem?.('little_heroes_state_v8') ?? null;
+  try {
+    Object.defineProperty(auth, 'currentUser', {
+      configurable: true,
+      value: { getIdToken: async () => 'test-member-token' }
+    });
+    globalThis.localStorage?.setItem?.('little_heroes_state_v8', JSON.stringify({ household: { syncCode: 'FAM-1234' } }));
+    const { doc, MockElement } = createWordPopoverTestDom();
+    globalThis.document = doc;
+    globalThis.Element = MockElement;
+
+    const pendingRequests = [];
+    globalThis.fetch = (url) => new Promise((resolve) => {
+      pendingRequests.push({ url: String(url), resolve });
+    });
+
+    const main = doc.createElement('main');
+    main.id = 'main-content';
+    const wordA = doc.createElement('span');
+    wordA.className = 'lh-tap-word';
+    wordA.setAttribute('data-word', 'comet');
+    wordA.setAttribute('role', 'button');
+    wordA.setAttribute('tabindex', '0');
+    wordA.textContent = 'comet';
+
+    const wordB = doc.createElement('span');
+    wordB.className = 'lh-tap-word';
+    wordB.setAttribute('data-word', 'nebula');
+    wordB.setAttribute('role', 'button');
+    wordB.setAttribute('tabindex', '0');
+    wordB.textContent = 'nebula';
+
+    main.appendChild(wordA);
+    main.appendChild(wordB);
+    doc.body.appendChild(main);
+    attachWordHelper(main);
+
+    // 1. Space keydown prevents default scrolling and opens a named, focused dialog
+    wordA.focus();
+    const spaceEvent = wordA.dispatchEvent({ type: 'keydown', key: ' ' });
+    assert.equal(spaceEvent.defaultPrevented, true, 'Space keydown must call e.preventDefault()');
+
+    const card1 = doc.getElementById('lh-word-popover');
+    assert.ok(card1, 'popover dialog should mount on document.body');
+    assert.equal(card1.getAttribute('role'), 'dialog');
+    assert.equal(card1.getAttribute('aria-labelledby'), 'lh-word-popover-title');
+    assert.equal(card1.getAttribute('tabindex'), '-1');
+    const titleEl = doc.getElementById('lh-word-popover-title');
+    assert.ok(titleEl && titleEl.textContent === 'comet', 'aria-labelledby target must contain the word title');
+    assert.equal(doc.activeElement, card1, 'opening the popover must move focus into the dialog');
+    assert.equal(doc.keydownListenerCount(), 1, 'one document keydown listener should be attached');
+
+    // 2. Focus [data-word-say] before async lookups finish and verify it survives resolution
+    const sayBtn1 = card1.querySelector('[data-word-say]');
+    const closeBtn1 = card1.querySelector('[data-word-close]');
+    assert.ok(sayBtn1 && closeBtn1, 'header action buttons must exist immediately on open');
+    sayBtn1.focus();
+    assert.equal(doc.activeElement, sayBtn1);
+
+    await new Promise((r) => setTimeout(r, 0));
+    assert.equal(pendingRequests.length, 2, 'dictionary and phonics lookups should be in flight');
+    for (const req of pendingRequests.splice(0)) {
+      if (req.url.includes('/api/dictionary/define')) {
+        req.resolve({
+          ok: true,
+          headers: { get: () => 'application/json' },
+          json: async () => ({
+            ok: true,
+            word: 'comet',
+            phonetic: '/ˈkɒm.ɪt/',
+            meanings: [{ partOfSpeech: 'noun', definition: 'An icy visitor from outer space.' }],
+            source: 'Wiktionary'
+          })
+        });
+      } else {
+        req.resolve({
+          ok: true,
+          headers: { get: () => 'application/json' },
+          json: async () => ({
+            ok: true,
+            syllables: 2,
+            sounds: ['k', 'o', 'm', 'i', 't'],
+            parts: [{ letters: 'com', sound: 'kom' }, { letters: 'et', sound: 'it' }]
+          })
+        });
+      }
+    }
+    await new Promise((r) => setTimeout(r, 10));
+
+    assert.equal(card1.querySelector('[data-word-say]'), sayBtn1, '[data-word-say] must not be recreated on load');
+    assert.equal(card1.querySelector('[data-word-close]'), closeBtn1, '[data-word-close] must not be recreated on load');
+    assert.equal(doc.activeElement, sayBtn1, 'focus on [data-word-say] must persist after async lookup resolves');
+    assert.ok(card1.textContent.includes('An icy visitor from outer space.'), 'resolved definition should render');
+    assert.ok(card1.textContent.includes('/ˈkɒm.ɪt/'), 'resolved phonetic should render');
+
+    // 3. Escape with defaultPrevented=true (e.g. stacked modal handled it) must NOT close the popover
+    doc.dispatchDocumentKeydown('Escape', { defaultPrevented: true });
+    assert.equal(doc.getElementById('lh-word-popover'), card1, 'defaultPrevented Escape must leave popover open');
+
+    // 4. Opening a second word while open must tear down prior Escape listener without restoring focus to wordA
+    let wordAFocusCount = 0;
+    const origWordAFocus = wordA.focus.bind(wordA);
+    wordA.focus = () => { wordAFocusCount++; origWordAFocus(); };
+
+    const card2Promise = showWordCard('nebula', wordB);
+    const card2 = doc.getElementById('lh-word-popover');
+    assert.ok(card2 && card2 !== card1, 'second word should replace the popover');
+    assert.equal(wordAFocusCount, 0, 'opening a second word must not bounce focus back to the first word');
+    assert.equal(doc.keydownListenerCount(), 1, 'prior Escape listener must be removed before attaching the new one');
+    assert.equal(doc.activeElement, card2, 'focus must move to the newly opened second popover');
+
+    // Focus [data-word-close] while second lookup is in flight and verify it survives resolution
+    const closeBtn2 = card2.querySelector('[data-word-close]');
+    closeBtn2.focus();
+    await new Promise((r) => setTimeout(r, 0));
+    for (const req of pendingRequests.splice(0)) {
+      req.resolve({
+        ok: true,
+        headers: { get: () => 'application/json' },
+        json: async () => (req.url.includes('/api/dictionary/define')
+          ? { ok: true, word: 'nebula', phonetic: '/ˈnɛb.jʊ.lə/', meanings: [{ partOfSpeech: 'noun', definition: 'A giant glowing cloud of stardust.' }] }
+          : { ok: true, syllables: 3, sounds: ['n', 'e', 'b'], parts: [{ letters: 'neb', sound: 'neb' }] })
+      });
+    }
+    await card2Promise;
+    assert.equal(card2.querySelector('[data-word-close]'), closeBtn2, '[data-word-close] must not be recreated on load');
+    assert.equal(doc.activeElement, closeBtn2, 'focus on [data-word-close] must persist after async lookup resolves');
+
+    // 5. Pressing Escape closes the dialog, cleans up the listener, and restores focus to wordB
+    const escEvent = doc.dispatchDocumentKeydown('Escape');
+    assert.equal(escEvent.defaultPrevented, true, 'Escape should call preventDefault() when closing popover');
+    assert.equal(doc.getElementById('lh-word-popover'), null, 'Escape must remove the popover');
+    assert.equal(doc.keydownListenerCount(), 0, 'Escape listener must be removed on close');
+    assert.equal(doc.activeElement, wordB, 'Escape must restore focus to the triggering word');
+
+    // 6. Detached trigger falls back to <main> with tabindex="-1" instead of document.body
+    const detachedWord = doc.createElement('span');
+    detachedWord.className = 'lh-tap-word';
+    detachedWord.setAttribute('data-word', 'comet');
+    main.appendChild(detachedWord);
+    const card3Promise = showWordCard('comet', detachedWord);
+    // comet is cached, so no fetch is pending; detach the trigger before closing
+    main.removeChild(detachedWord);
+    await card3Promise;
+    doc.dispatchDocumentKeydown('Escape');
+    assert.equal(main.getAttribute('tabindex'), '-1', 'fallback <main> must get tabindex="-1" when missing');
+    assert.equal(doc.activeElement, main, 'detached trigger must restore focus to <main>, not document.body');
+  } finally {
+    globalThis.document = prevDocument;
+    globalThis.Element = prevElement;
+    globalThis.fetch = prevFetch;
+    if (originalCurrentUserDesc) {
+      Object.defineProperty(auth, 'currentUser', originalCurrentUserDesc);
+    } else {
+      delete auth.currentUser;
+    }
+    if (prevStateRaw === null) {
+      globalThis.localStorage?.removeItem?.('little_heroes_state_v8');
+    } else {
+      globalThis.localStorage?.setItem?.('little_heroes_state_v8', prevStateRaw);
+    }
+  }
 });
 
 if (failures) { console.error(`\n❌ ${failures} reading-help check(s) failed`); process.exit(1); }

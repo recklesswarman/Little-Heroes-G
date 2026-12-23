@@ -51,7 +51,6 @@ import {
 } from '../services/adaptiveMasteryEngine.js';
 import { PHET_SIMS } from '../../shared/phetSims.js';
 import { defaultReadingLevelForHero } from '../../shared/storyweaver/library.js';
-import { STANDARD_DESCRIPTIONS } from '../data/gradeLevelSkillsData.js';
 import { voicePrompts } from '../utils/voicePrompts.js';
 import { safeConfetti as confetti } from '../utils/safeConfetti.js';
 import { renderReadAlongPanel, attachReadAlongPanel, stopReadAlong } from './readAlongPanel.js';
@@ -151,19 +150,17 @@ export function renderWorldAdventureMapView() {
     const isStretch = Boolean(challenge?._isStretch);
     const isReview = Boolean(challenge?._isReview);
     const isSupport = Boolean(challenge?._isSupport);
-    const stdCode = challenge?.standard || null;
 
     return `
       <div class="max-w-2xl mx-auto px-4 pt-4 pb-32 flex flex-col gap-5 animate-fade-in select-none">
         
         <!-- Header -->
         <div class="flex items-center justify-between gap-2 flex-wrap">
-          <button id="world-game-exit-btn" class="bg-surface-container hover:bg-surface-bright text-on-surface-variant font-headline text-xs font-bold px-4 py-2.5 rounded-2xl border-2 border-surface-container-highest flex items-center gap-1.5 chunky-btn-sm active:scale-95">
+          <button id="world-game-exit-btn" class="min-h-[44px] bg-surface-container hover:bg-surface-bright text-on-surface-variant font-headline text-xs font-bold px-4 py-2.5 rounded-2xl border-2 border-surface-container-highest flex items-center gap-1.5 chunky-btn-sm active:scale-95">
             ${renderIcon('arrow_back', { className: 'text-base' })} Return to World Map
           </button>
           <div class="flex items-center gap-2 flex-wrap">
             <span class="text-xs font-black uppercase text-amber-400">${escapeHtml(activeMiniGame.subject)}</span>
-            ${stdCode ? `<span class="hidden sm:inline bg-cyan-500/15 text-cyan-300 px-2.5 py-0.5 rounded-full text-[10px] font-extrabold border border-cyan-400/40" title="${escapeHtml(STANDARD_DESCRIPTIONS[stdCode] || '')}">${escapeHtml(stdCode)}</span>` : ''}
             <span class="bg-[#131d2e] px-3 py-1 rounded-full text-xs font-bold text-emerald-400 border border-emerald-500/40">
               Challenge ${idx + 1} / ${challenges.length}
             </span>
@@ -343,10 +340,6 @@ function renderAdaptiveMasteryHub(hero) {
   const progress = store.getHeroGameProgress(hero?.id);
   const now = Date.now();
 
-  const recDomain = recommended?.domain || 'general';
-  const recDomainLabel = recDomain === 'math' ? 'MATH TIER' : recDomain === 'reading' ? 'READING TIER' : 'QUEST TIER';
-  const recTierLabel = String(recommended?.effectiveTier || store.getEffectiveDifficulty(hero?.id, recDomain)).toUpperCase();
-
   // Matched Practice Labs & Reading summaries
   const mathTier = store.getEffectiveDifficulty(hero?.id, 'math');
   const rankedSims = rankMathSims(PHET_SIMS, progress, mathTier, { autoAdaptive, now });
@@ -387,18 +380,12 @@ function renderAdaptiveMasteryHub(hero) {
           Recommended Next Quest
         </span>
         <div class="flex flex-wrap items-center gap-2">
-          <span data-domain-tier-badge class="bg-amber-500/15 border border-amber-400/40 text-amber-300 text-[11px] font-extrabold tracking-wide uppercase px-2.5 py-0.5 rounded-full">
-            ${recDomainLabel}: ${escapeHtml(recTierLabel)}
-          </span>
-          <span class="bg-cyan-500/15 border border-cyan-400/40 text-cyan-300 text-[11px] font-extrabold tracking-wide uppercase px-2.5 py-0.5 rounded-full">
-            ${autoAdaptive ? 'AUTO-ADAPTIVE' : 'MANUAL LEVEL'}
-          </span>
           ${recommended.isDue ? `
           <span class="bg-amber-500/15 border border-amber-400/40 text-amber-300 text-[11px] font-extrabold tracking-wide uppercase px-2.5 py-0.5 rounded-full">
-            DUE FOR REVIEW
+            Practice Again
           </span>` : `
           <span class="bg-emerald-500/15 border border-emerald-400/40 text-emerald-300 text-[11px] font-extrabold tracking-wide uppercase px-2.5 py-0.5 rounded-full">
-            NEXT GROWTH STEP
+            Up Next
           </span>`}
         </div>
       </div>
@@ -413,7 +400,7 @@ function renderAdaptiveMasteryHub(hero) {
               ${escapeHtml(recommended.title)}
             </h2>
             <p class="text-xs sm:text-sm text-slate-300 mt-0.5">
-              Focus Skill: <span class="text-cyan-300 font-semibold">${escapeHtml(recommended.focusLabel)}</span>
+              Focus Skill: <span class="text-cyan-300 font-semibold">${escapeHtml(recommended.kidFocusLabel || recommended.focusDescription)}</span>
             </p>
           </div>
           <div aria-label="${recPct} percent mastery" class="hidden sm:flex items-center justify-center relative w-16 h-16 shrink-0 ml-2">
@@ -431,7 +418,7 @@ function renderAdaptiveMasteryHub(hero) {
           </span>
           <button type="button" data-launch-game="${recommended.gameId}" class="w-full sm:w-auto min-h-[44px] inline-flex items-center justify-center gap-2.5 bg-[#22c55e] hover:bg-[#16a34a] active:scale-[0.99] text-[#052e16] font-headline font-extrabold text-sm sm:text-base px-6 py-3.5 rounded-2xl transition-all shadow-lg shadow-emerald-500/20 cursor-pointer">
             ${renderIcon('play_circle', { className: 'text-xl', filled: true })}
-            <span>Play Adaptive Quest</span>
+            <span>Play Quest</span>
           </button>
         </div>
       </div>
@@ -450,7 +437,7 @@ function renderAdaptiveMasteryHub(hero) {
                 ${autoAdaptive ? 'Recommended' : escapeHtml(topSim.grade)}
               </span>
             </div>
-            <p class="text-xs text-slate-400 mt-1.5">Practice ${escapeHtml(topSim._focusStandard || 'K.CC.B.5')} hands-on</p>
+            <p class="text-xs text-slate-400 mt-1.5">${escapeHtml(topSim._focusDescription || topSim.blurb || 'Play with numbers hands-on')}</p>
           </div>
           <button type="button" data-open-view="math_lab" class="w-full min-h-[44px] py-2 px-3 rounded-xl bg-[#0d1526] hover:bg-emerald-500/15 border border-slate-700 hover:border-emerald-500/50 text-xs font-bold text-emerald-300 transition-colors cursor-pointer">
             Open Lab
@@ -462,10 +449,10 @@ function renderAdaptiveMasteryHub(hero) {
             <div class="flex items-start justify-between gap-2">
               <h3 class="font-headline text-sm font-bold text-white">Letter Sounds</h3>
               <span class="shrink-0 px-2 py-0.5 rounded-full text-[10px] font-bold ${phonicsDue || practicedLettersCount < 26 ? 'bg-amber-500/15 text-amber-300 border border-amber-500/40' : 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/40'}">
-                ${phonicsDue ? 'Due Review' : practicedLettersCount < 26 ? 'Practice' : 'Ready'}
+                ${phonicsDue ? 'Practice Again' : practicedLettersCount < 26 ? 'Practice' : 'Ready'}
               </span>
             </div>
-            <p class="text-xs text-slate-400 mt-1.5">${practicedLettersCount} of 26 practiced · ${practicedLettersCount < 26 ? 'Focus on unpracticed letters' : 'Ready for phonics quiz'}</p>
+            <p class="text-xs text-slate-400 mt-1.5">${practicedLettersCount} of 26 practiced · ${practicedLettersCount < 26 ? 'Try new letters' : 'Ready for a sound quiz'}</p>
           </div>
           <button type="button" data-open-view="letter_sounds" class="w-full min-h-[44px] py-2 px-3 rounded-xl bg-[#0d1526] hover:bg-amber-500/15 border border-slate-700 hover:border-amber-500/50 text-xs font-bold text-amber-300 transition-colors cursor-pointer">
             Open Cards
@@ -480,7 +467,7 @@ function renderAdaptiveMasteryHub(hero) {
                 Level ${matchedBookLevel} Matched
               </span>
             </div>
-            <p class="text-xs text-slate-400 mt-1.5">Stories matched to your reading tier</p>
+            <p class="text-xs text-slate-400 mt-1.5">Stories picked for your reading level</p>
           </div>
           <button type="button" data-open-view="story_library" class="w-full min-h-[44px] py-2 px-3 rounded-xl bg-[#0d1526] hover:bg-cyan-500/15 border border-slate-700 hover:border-cyan-500/50 text-xs font-bold text-cyan-300 transition-colors cursor-pointer">
             Open Books
@@ -504,7 +491,7 @@ function renderAdaptiveMasteryHub(hero) {
               <div class="flex items-start justify-between gap-3 w-full">
                 <div class="min-w-0">
                   <h3 class="font-headline text-base font-bold text-white leading-snug truncate">${escapeHtml(r.title)}</h3>
-                  ${r.isDue ? `<span class="inline-block mt-1 text-[10px] font-extrabold uppercase tracking-wide text-amber-300 bg-amber-500/15 border border-amber-400/30 px-2 py-0.5 rounded-full">Due for review</span>` : ''}
+                  ${r.isDue ? `<span class="inline-block mt-1 text-[10px] font-extrabold uppercase tracking-wide text-amber-300 bg-amber-500/15 border border-amber-400/30 px-2 py-0.5 rounded-full">Practice Again</span>` : ''}
                 </div>
                 <span class="text-xs font-extrabold ${tone.text} shrink-0">${r.masteryPercent}%</span>
               </div>

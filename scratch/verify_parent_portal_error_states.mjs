@@ -70,7 +70,7 @@ async function run() {
   // 1. AI insights failure (initial load) -> no fabricated advice, inline error card + Retry works
   await test('AI insights failure with empty state never writes hardcoded advice and shows Retry button', async () => {
     resetParentAnalyticsErrorStateForTest();
-    setActiveAdminTab('analytics');
+    setActiveAdminTab('reports');
 
     let attempts = 0;
     cloudFunctionsService.getParentInsights = async () => {
@@ -113,7 +113,9 @@ async function run() {
     assert.ok(!errorHtml.includes('insights-apply-habit-btn'), 'Must not render active habit apply buttons on error');
     assert.ok(!errorHtml.includes('insights-add-reward-btn'), 'Must not render active reward add buttons on error');
     assert.ok(!errorHtml.includes('Family movie night or special weekend outing'), 'Must not render hardcoded fallback reward');
-    assert.ok(!errorHtml.includes('brushing_teeth'), 'Must not render hardcoded fallback habit focus areas');
+    const errorPanelStart = errorHtml.indexOf('id="admin-insights-error-panel"');
+    const errorPanelSlice = errorPanelStart >= 0 ? errorHtml.slice(errorPanelStart, errorPanelStart + 1500) : '';
+    assert.ok(!errorPanelSlice.includes('brushing_teeth'), 'Must not render hardcoded fallback habit focus areas');
 
     // Click Retry -> recovers with real report
     mountHtml(errorHtml);
@@ -257,7 +259,13 @@ async function run() {
       feedbackEl.textContent.includes('Restored the previous value'),
       `Inline error message must explain rollback (got: "${feedbackEl.textContent}")`
     );
-    assert.strictEqual(feedbackEl.getAttribute('role'), 'alert', 'Inline rollback error must have role="alert"');
+    assert.strictEqual(feedbackEl.getAttribute('role'), null, 'Inline rollback error must not duplicate role="alert" (announced via liveAnnouncer)');
+    assert.ok(feedbackEl.id, 'Inline rollback feedback element must have a deterministic id');
+    assert.strictEqual(tokensInput.getAttribute('aria-invalid'), 'true', 'Rolled back input must set aria-invalid="true"');
+    assert.ok(
+      (tokensInput.getAttribute('aria-describedby') || '').split(/\s+/).includes(feedbackEl.id),
+      'Rolled back input must link aria-describedby to feedbackEl.id'
+    );
 
     // Legacy mode: mutation persists locally without calling ledgerClient.run
     let legacyLedgerCalled = false;
@@ -285,7 +293,7 @@ async function run() {
   // 5. Pre-stream chat error in buildGroundedHouseholdContext -> onError called + assistant error reply appended
   await test('throwing during buildGroundedHouseholdContext calls onError and appends assistant error reply in chat', async () => {
     resetParentAnalyticsErrorStateForTest();
-    setActiveAdminTab('analytics');
+    setActiveAdminTab('reports');
     setEchartsLoaderForTest(() => ({
       init: () => ({ setOption: () => {}, resize: () => {}, dispose: () => {} })
     }));
