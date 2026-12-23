@@ -16,7 +16,8 @@ import {
 import {
   renderParentAuthPanel,
   attachParentAuthPanelListeners,
-  loadFirebaseAuth
+  loadFirebaseAuth,
+  getLoadedFirebaseAuthSync
 } from './parentAuthPanel.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
 import { getInstallPromptState, promptPwaInstall, subscribeInstallPrompt } from '../pwa/installPrompt.js';
@@ -1829,7 +1830,7 @@ export function attachLandingAuthModalListeners() {
       choiceSignOutError = '';
       store.notify();
       try {
-        const firebaseAuth = await loadFirebaseAuth();
+        const firebaseAuth = getLoadedFirebaseAuthSync() || await loadFirebaseAuth();
         await firebaseAuth.signOut();
       } catch (err) {
         choiceSignOutError = err?.message || 'Could not sign out right now. Please try again.';
@@ -1849,7 +1850,7 @@ export function attachLandingAuthModalListeners() {
       verificationFeedbackMessage = '';
       store.notify();
       try {
-        const firebaseAuth = await loadFirebaseAuth();
+        const firebaseAuth = getLoadedFirebaseAuthSync() || await loadFirebaseAuth();
         const res = await firebaseAuth.resendVerificationEmail();
         if (res?.alreadyVerified) {
           verificationFeedbackTone = 'success';
@@ -1877,7 +1878,7 @@ export function attachLandingAuthModalListeners() {
       verificationFeedbackMessage = '';
       store.notify();
       try {
-        const firebaseAuth = await loadFirebaseAuth();
+        const firebaseAuth = getLoadedFirebaseAuthSync() || await loadFirebaseAuth();
         const res = await firebaseAuth.refreshEmailVerification();
         if (res?.stale) {
           return;
