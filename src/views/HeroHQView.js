@@ -419,7 +419,9 @@ export function renderHeroHQView() {
                 ${renderIcon('cyclone', { className: 'text-sm animate-spin' })}
                 Mission Holo-Status
               </div>
-              <button id="hq-close-hologram-btn" class="text-cyan-400 hover:text-white text-xs font-black">✕</button>
+              <button type="button" id="hq-close-hologram-btn" aria-label="Close Mission Holo-Status" class="touch-target-min rounded-lg text-cyan-400 hover:text-white text-xs font-black cursor-pointer">
+                ${renderIcon('close', { className: 'text-sm' })}
+              </button>
             </div>
             <div class="text-[11px] font-bold space-y-1">
               <div class="flex justify-between">

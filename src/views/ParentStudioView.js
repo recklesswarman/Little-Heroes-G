@@ -230,8 +230,8 @@ export function renderParentStudioContent() {
               const publishedCustomWeapons = store.getParentCustomWeapons ? store.getParentCustomWeapons() : [];
               const publishedCustomGear = store.getParentCustomGear ? store.getParentCustomGear() : [];
               const publishedCustomFurniture = store.getParentCustomFurniture ? store.getParentCustomFurniture() : [];
-              const publishedCustomToys = store.getParentCustomToys ? store.getParentCustomToys() : [];
-              const publishedCustomBosses = store.getParentCustomBosses ? store.getParentCustomBosses() : [];
+              const publishedCustomToys = store.getParentCustomToys ? store.getParentCustomToys({ includeAll: true }) : [];
+              const publishedCustomBosses = store.getParentCustomBosses ? store.getParentCustomBosses({ includeAll: true }) : [];
               const unhatchedPetEggs = store.getPetSanctuaryState ? (store.getPetSanctuaryState().unhatchedEggs || []) : [];
               const customPetsList = Array.isArray(state.customPets) ? state.customPets : [];
               const publishedPetIds = new Set([
@@ -1424,8 +1424,32 @@ export function renderParentStudioContent() {
               </div>
 
               <!-- Delivery Channel & Child Target (Clean Card) -->
+              ${(() => {
+                const supportsDeliveryChannels = studioActiveCategory !== 'boss' && studioActiveCategory !== 'world_stash';
+                const targetHeroName = studioTargetChildProfile === 'all'
+                  ? 'all kids'
+                  : ((heroes.find(h => String(h.id) === String(studioTargetChildProfile)) || {}).name || 'one kid');
+                const deliverySummaryText = studioActiveCategory === 'boss'
+                  ? `Appears in Battle Arena for ${targetHeroName}.`
+                  : studioActiveCategory === 'world_stash'
+                    ? (studioWorldStashMode === 'landmark'
+                      ? `Placed on the World Map for ${targetHeroName}.`
+                      : `Hidden as a World Map stash for ${targetHeroName}.`)
+                    : `${studioDeliveryMethod === 'hero_shop' ? 'Goes to the Shop for ' : studioDeliveryMethod === 'habit_bounty' ? `Unlocks after a ${Number(studioBountyStreakDays) || 3}-day streak for ` : 'Arrives as a gift crate for '}${targetHeroName}.`;
+                const childPreviewDeliveryText = studioActiveCategory === 'boss'
+                  ? '👾 Appears in Battle Arena'
+                  : studioActiveCategory === 'world_stash'
+                    ? (studioWorldStashMode === 'landmark'
+                      ? '🗺️ Appears on the World Map'
+                      : `🗺️ Hidden World Map stash (${Number(studioBountyStreakDays) || 3}-day streak)`)
+                    : (studioDeliveryMethod === 'hero_shop'
+                      ? `🪙 ${Number(studioItemPrice) || 0} coins`
+                      : studioDeliveryMethod === 'habit_bounty'
+                        ? `🔥 ${Number(studioBountyStreakDays) || 3}-day streak bounty`
+                        : '🎁 A surprise gift crate');
+                return `
               <div class="bg-slate-800/80 p-3.5 rounded-2xl border border-cyan-400/30 flex flex-col gap-2.5 text-white">
-                ${renderRadioCardGroup({
+                ${supportsDeliveryChannels ? renderRadioCardGroup({
                   name: 'studio-delivery-method',
                   legend: 'Delivery Option & Child Profile',
                   legendPrefixHtml: renderIcon('local_shipping', { className: 'text-sm' }),
@@ -1452,7 +1476,19 @@ export function renderParentStudioContent() {
                       contentHtml: `<span class="text-lg" aria-hidden="true">🎯</span><span class="text-[10px] font-black">Habit Goal</span>`
                     }
                   ]
-                })}
+                }) : `
+                  <div class="flex flex-col gap-1">
+                    <div class="text-xs font-headline font-black uppercase text-cyan-300 flex items-center gap-1.5">
+                      ${renderIcon(studioActiveCategory === 'boss' ? 'swords' : 'map', { className: 'text-sm' })}
+                      <span>Child Profile &amp; ${studioActiveCategory === 'boss' ? 'Battle Arena Placement' : 'World Map Placement'}</span>
+                    </div>
+                    <p class="text-[11px] text-slate-300">
+                      ${studioActiveCategory === 'boss'
+                        ? 'Custom bosses appear directly in the Battle Arena for the selected hero.'
+                        : 'Custom map stashes and landmarks are placed directly on the 3D World Map for the selected hero.'}
+                    </p>
+                  </div>
+                `}
 
                 <div class="flex items-center gap-2">
                   <label for="studio-target-child-select" class="text-xs text-slate-300 font-bold">Target Hero:</label>
@@ -1464,7 +1500,7 @@ export function renderParentStudioContent() {
                   </select>
                 </div>
 
-                ${studioDeliveryMethod === 'habit_bounty' ? `
+                ${supportsDeliveryChannels && studioDeliveryMethod === 'habit_bounty' ? `
                   <div class="flex flex-col gap-2 pt-2 border-t border-slate-700">
                     <div class="flex items-center justify-between text-xs text-slate-300 font-bold">
                       <label for="studio-bounty-habit-select">Habit:</label>
@@ -1509,7 +1545,7 @@ export function renderParentStudioContent() {
                 </button>
               </div>
               <p class="text-[11px] font-bold text-on-surface-variant text-center sm:text-right">
-                ${studioDeliveryMethod === 'hero_shop' ? 'Goes to the Shop for ' : studioDeliveryMethod === 'habit_bounty' ? `Unlocks after a ${Number(studioBountyStreakDays) || 3}-day streak for ` : 'Arrives as a gift crate for '}${escapeHtml(studioTargetChildProfile === 'all' ? 'all kids' : ((heroes.find(h => String(h.id) === String(studioTargetChildProfile)) || {}).name || 'one kid'))}.
+                ${escapeHtml(deliverySummaryText)}
               </p>
               <div id="studio-publish-feedback" role="status" aria-live="polite" class="text-xs font-black text-emerald-500 text-center sm:text-right ${studioPublishFeedback ? '' : 'hidden'}">${escapeHtml(studioPublishFeedback)}</div>
               ${isChildEyePreviewOpen ? `
@@ -1521,12 +1557,14 @@ export function renderParentStudioContent() {
                     </div>
                     <h4 id="studio-child-preview-title" class="font-headline text-base font-black text-inverse-surface">${escapeHtml(studioItemName || 'New reward')}</h4>
                     <p class="text-xs text-on-surface-variant">${escapeHtml(studioItemDesc || '')}</p>
-                    <p class="text-xs font-black text-amber-600">${studioDeliveryMethod === 'hero_shop' ? `🪙 ${Number(studioItemPrice) || 0} coins` : studioDeliveryMethod === 'habit_bounty' ? `🔥 ${Number(studioBountyStreakDays) || 3}-day streak bounty` : '🎁 A surprise gift crate'}</p>
+                    <p class="text-xs font-black text-amber-600">${escapeHtml(childPreviewDeliveryText)}</p>
                     <p class="text-[10px] text-on-surface-variant">Made by ${escapeHtml(studioCraftedBy || 'Mom & Dad')}</p>
                     <button type="button" id="studio-child-preview-close" class="mt-1 w-full py-2 rounded-2xl bg-secondary text-on-secondary text-xs font-black active:scale-95">Close</button>
                   </div>
                 </div>
               ` : ''}
+                `;
+              })()}
 
             </div>
 
@@ -3376,6 +3414,7 @@ export function attachParentStudioListeners() {
           store.addCustomAIPet(petToPublish, delivery.deliveryMethod === 'instant_gift' ? 'instant' : 'magic_egg');
           publishedName = petToPublish.name;
         } else if (studioActiveCategory === 'boss') {
+          const delivery = studioDeliveryFields();
           const bossToPublish = {
             id: `parent_boss_${Date.now()}`,
             name: nameVal.trim() || 'Custom Quest Boss',
@@ -3394,6 +3433,7 @@ export function attachParentStudioListeners() {
             gradient: studioBossDomain === 'dental' ? 'from-purple-900 to-indigo-950' : studioBossDomain === 'bedtime' ? 'from-blue-900 to-slate-950' : studioBossDomain === 'screens' ? 'from-emerald-900 to-slate-950' : 'from-rose-900 to-amber-950',
             accentBorder: 'border-purple-500',
             craftedBy: craftedByVal,
+            targetChildProfile: delivery.targetChildProfile,
             ...pictureFields,
             ...modelFields,
             isCustom: true
@@ -3401,6 +3441,7 @@ export function attachParentStudioListeners() {
           store.publishCustomAIBoss(bossToPublish);
           publishedName = bossToPublish.name;
         } else if (studioActiveCategory === 'world_stash') {
+          const delivery = studioDeliveryFields();
           if (studioWorldStashMode === 'landmark') {
             const preset = BIOME_PLACEMENT_PRESETS.find(p => p.id === studioLandmarkPreset) || BIOME_PLACEMENT_PRESETS[0];
             const arch = LANDMARK_ARCHETYPES.find(a => a.type === studioLandmarkArchetype) || LANDMARK_ARCHETYPES[0];
@@ -3415,9 +3456,11 @@ export function attachParentStudioListeners() {
               coordinates: { ...preset.coordinates },
               rewardCoins: studioLandmarkCoins || 40,
               rewardSparks: studioLandmarkSparks || 15,
-              voiceLine: voiceVal.trim() || 'Welcome to our secret hero landmark!'
+              voiceLine: voiceVal.trim() || 'Welcome to our secret hero landmark!',
+              targetChildProfile: delivery.targetChildProfile
             };
             store.addCustomWorldLandmark(landmarkToPublish);
+            publishedName = landmarkToPublish.name;
             store.showNotice({
               title: '3D Landmark Placed on Island!',
               message: `Created ${landmarkToPublish.name} in ${preset.name}!`,
@@ -3436,9 +3479,11 @@ export function attachParentStudioListeners() {
               rewardSparks: 50,
               requiredStreak: streakVal,
               biomeId: biomeSelect,
-              coordinates: { x: (Math.random() - 0.5) * 36, y: 2, z: (Math.random() - 0.5) * 36 }
+              coordinates: { x: (Math.random() - 0.5) * 36, y: 2, z: (Math.random() - 0.5) * 36 },
+              targetChildProfile: delivery.targetChildProfile
             };
             store.placeParentWorldChest(stashToPublish);
+            publishedName = stashToPublish.title;
             store.showNotice({
               title: 'Secret Stash Placed on 3D Map!',
               message: `Hidden with a ${stashToPublish.requiredStreak}-day streak requirement!`,
@@ -3449,9 +3494,20 @@ export function attachParentStudioListeners() {
         }
 
         if (publishedName) {
-          const how = studioDeliveryMethod === 'hero_shop' ? 'now in the Shop'
-            : studioDeliveryMethod === 'habit_bounty' ? 'set as a habit bounty'
-            : 'sent as a gift crate';
+          let how;
+          if (studioActiveCategory === 'boss') {
+            how = 'now live in the Battle Arena';
+          } else if (studioActiveCategory === 'world_stash') {
+            how = studioWorldStashMode === 'landmark'
+              ? 'placed on the World Map'
+              : 'hidden as a stash on the World Map';
+          } else if (studioDeliveryMethod === 'hero_shop') {
+            how = 'now in the Shop';
+          } else if (studioDeliveryMethod === 'habit_bounty') {
+            how = 'set as a habit bounty';
+          } else {
+            how = 'sent as a gift crate';
+          }
           studioPublishFeedback = `✓ ${publishedName} is ${how}. ${savedLabel()}`;
           celebrateItem({ category, modelTint: studioModelTint }, { event: 'publish' });
         }

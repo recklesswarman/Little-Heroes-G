@@ -1,6 +1,8 @@
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
-import { getCompanionCopy } from '../utils/userCopy.js';
+import { getCompanionCopy, getCompanionGreeting } from '../utils/userCopy.js';
+
+export { getCompanionGreeting };
 
 /**
  * Renders a decorative active-companion badge (sanitized avatar image when available,

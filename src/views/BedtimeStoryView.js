@@ -1418,11 +1418,11 @@ function renderBookshelfLibrary(library) {
             ${escapeHtml(readingSavedStory.title)} (Ch ${currentSavedActIndex + 1} of ${chapters.length})
           </span>
           <div class="flex items-center gap-1.5">
-            <button id="saved-story-prev-act" class="w-8 h-8 rounded-lg bg-[#0f2334] text-white flex items-center justify-center disabled:opacity-30" ${currentSavedActIndex === 0 ? 'disabled' : ''}>
-              ‹
+            <button type="button" id="saved-story-prev-act" aria-label="Previous chapter" class="w-8 h-8 rounded-lg bg-[#0f2334] text-white flex items-center justify-center disabled:opacity-30" ${currentSavedActIndex === 0 ? 'disabled' : ''}>
+              ${renderIcon('chevron_left', { className: 'text-base' })}
             </button>
-            <button id="saved-story-next-act" class="w-8 h-8 rounded-lg bg-[#0f2334] text-white flex items-center justify-center disabled:opacity-30" ${currentSavedActIndex >= chapters.length - 1 ? 'disabled' : ''}>
-              ›
+            <button type="button" id="saved-story-next-act" aria-label="Next chapter" class="w-8 h-8 rounded-lg bg-[#0f2334] text-white flex items-center justify-center disabled:opacity-30" ${currentSavedActIndex >= chapters.length - 1 ? 'disabled' : ''}>
+              ${renderIcon('chevron_right', { className: 'text-base' })}
             </button>
           </div>
         </div>
