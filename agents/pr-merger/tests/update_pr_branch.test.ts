@@ -139,6 +139,25 @@ function buildZip(
   });
 }
 
+// 2b. parsePrUpdateResult handles ci_already_exists
+{
+  const raw = JSON.stringify({
+    status: "ci_already_exists",
+    mode: "ci_only",
+    head_sha: "84281ebe98fcbb269cf1cb1b3fa598b48a4c2431",
+    pushed: false,
+    message: "CI run 51082966120 already exists for 84281ebe98fcbb269cf1cb1b3fa598b48a4c2431",
+  });
+  const parsed = parsePrUpdateResult(raw);
+  assert.deepEqual(parsed, {
+    status: "ci_already_exists",
+    mode: "ci_only",
+    head_sha: "84281ebe98fcbb269cf1cb1b3fa598b48a4c2431",
+    pushed: false,
+    message: "CI run 51082966120 already exists for 84281ebe98fcbb269cf1cb1b3fa598b48a4c2431",
+  });
+}
+
 // 3. parsePrUpdateResult handles updated, conflict, and rejects malformed inputs
 {
   const conflict = parsePrUpdateResult(
@@ -322,7 +341,46 @@ function buildZip(
     assert.equal(failedResult?.pushed, false);
     assert.match(failedResult?.message ?? "", /stale info/);
 
-    // 5c. Missing artifact returns null gracefully
+    // 5c. ci_already_exists payload with existing CI run ID
+    const ciExistsPayload = JSON.stringify({
+      status: "ci_already_exists",
+      mode: "ci_only",
+      head_sha: "84281ebe98fcbb269cf1cb1b3fa598b48a4c2431",
+      pushed: false,
+      message: "CI run 51082966120 already exists for 84281ebe98fcbb269cf1cb1b3fa598b48a4c2431",
+    });
+    const ciExistsZip = buildZip("result.json", ciExistsPayload, { method: 8, useDataDescriptor: true });
+
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url.endsWith("/actions/runs/51086025621/artifacts?per_page=30")) {
+        return new Response(
+          JSON.stringify({
+            artifacts: [
+              {
+                id: 1001,
+                name: "pr-agent-update-633",
+                expired: false,
+                created_at: "2026-12-22T14:44:35Z",
+              },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.endsWith("/actions/artifacts/1001/zip")) {
+        return new Response(ciExistsZip, { status: 200 });
+      }
+      throw new Error(`Unexpected fetch URL: ${url}`);
+    }) as typeof fetch;
+
+    const ciExistsResult = await fetchPrUpdateResult(51086025621, 633);
+    assert.equal(ciExistsResult?.status, "ci_already_exists");
+    assert.equal(ciExistsResult?.mode, "ci_only");
+    assert.equal(ciExistsResult?.pushed, false);
+    assert.match(ciExistsResult?.message ?? "", /51082966120/);
+
+    // 5d. Missing artifact returns null gracefully
     globalThis.fetch = (async () =>
       new Response(JSON.stringify({ artifacts: [] }), {
         status: 200,

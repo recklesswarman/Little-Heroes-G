@@ -27,6 +27,7 @@ export interface UpdatePrBranchResult {
   headChanged: boolean;
   updateStatus: PrUpdateResultStatus | null;
   updateMessage: string | null;
+  ciAlreadyExists: boolean;
   mergeable: boolean | null;
   mergeableState: string;
   steps: Array<{ name: string; status: string; conclusion: string | null }>;
@@ -46,6 +47,7 @@ function buildSkippedResult(
     headChanged: livePr.head.sha !== expectedHeadSha,
     updateStatus,
     updateMessage,
+    ciAlreadyExists: false,
     mergeable: livePr.mergeable,
     mergeableState: livePr.mergeable_state,
     steps: [],
@@ -144,6 +146,7 @@ export async function executeUpdatePrBranch({
     headChanged: updatedPr.head.sha !== expectedHeadSha,
     updateStatus: updateResult?.status ?? null,
     updateMessage: updateResult?.message ?? null,
+    ciAlreadyExists: updateResult?.status === "ci_already_exists",
     mergeable: updatedPr.mergeable,
     mergeableState: updatedPr.mergeable_state,
     steps: jobs.flatMap((j) =>
@@ -154,7 +157,7 @@ export async function executeUpdatePrBranch({
 
 export default defineTool({
   description:
-    "Verify live PR state (open, non-draft, same-repo, targeting main, matching expectedHeadSha) and, if valid, dispatch `.github/workflows/pr-agent-update.yml` to rebase a PR onto main, merge main into it, apply a 1-retry unified diff patch, or trigger ci.yml on a PR with missing checks, then wait for the workflow run and return the updated PR state along with structured `updateStatus` (such as `updated`, `conflict`, `pr_not_open`, `pr_is_draft`, `fork_pr`, `wrong_base`, `sha_mismatch`, `workflow_permission_denied`, or `push_failed`) and `updateMessage`. Skips workflow dispatch with `workflowConclusion: 'skipped'` when pre-dispatch checks detect a stale or ineligible PR.",
+    "Verify live PR state (open, non-draft, same-repo, targeting main, matching expectedHeadSha) and, if valid, dispatch `.github/workflows/pr-agent-update.yml` to rebase a PR onto main, merge main into it, apply a 1-retry unified diff patch, or trigger ci.yml on a PR with missing checks, then wait for the workflow run and return the updated PR state along with structured `updateStatus` (such as `updated`, `ci_dispatched`, `ci_already_exists`, `conflict`, `pr_not_open`, `pr_is_draft`, `fork_pr`, `wrong_base`, `sha_mismatch`, `workflow_permission_denied`, or `push_failed`) and `updateMessage`. Skips workflow dispatch with `workflowConclusion: 'skipped'` when pre-dispatch checks detect a stale or ineligible PR. When `updateStatus` is `ci_already_exists`, a `ci.yml` run already exists for that commit SHA and `mode='ci_only'` must not be retried for the same SHA.",
   inputSchema: z.object({
     prNumber: z.number().int().positive(),
     mode: z.enum(["rebase", "merge", "patch", "ci_only"]),

@@ -260,6 +260,7 @@ export type PrUpdateResultStatus =
   | "updated"
   | "patched"
   | "ci_dispatched"
+  | "ci_already_exists"
   | "conflict"
   | "patch_failed"
   | "pr_not_open"

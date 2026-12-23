@@ -28,6 +28,7 @@ updates:
         patterns:
           - "vite"
           - "vite-plugin-*"
+          - "esbuild"
           - "tailwindcss"
           - "@tailwindcss/*"
           - "postcss"
@@ -41,6 +42,7 @@ updates:
           - "@firebase/*"
           - "vite"
           - "vite-plugin-*"
+          - "esbuild"
           - "tailwindcss"
           - "@tailwindcss/*"
           - "postcss"
