@@ -7,7 +7,7 @@
 import { store } from '../state/store.js';
 import { serverApiUrl, tracedFetch } from './serverApi.js';
 import { getMemberAuthHeaders } from './memberAuthClient.js';
-import { buildRexAgentContext } from '../../shared/familyInsights.js';
+import { buildRexAgentContext, isRealLifeRewardForHero } from '../../shared/familyInsights.js';
 import {
   resolveEffectiveFocusHabits,
   sanitizeInterests,
@@ -127,9 +127,12 @@ export function applyRexActions(actions = [], s = store) {
           applied.push(action);
         }
       } else if (action?.type === 'request_reward' && action.rewardId) {
-        if ((state.realLifeRewards || []).some((r) => r.id === action.rewardId)) {
-          s.redeemRealLifeReward(action.rewardId);
-          applied.push(action);
+        const reward = (state.realLifeRewards || []).find((r) => r && r.id === action.rewardId);
+        if (reward && isRealLifeRewardForHero(reward, heroId)) {
+          const redeemed = s.redeemRealLifeReward(action.rewardId);
+          if (redeemed !== false) {
+            applied.push(action);
+          }
         }
       } else if (action?.type === 'navigate' && ALLOWED_VIEWS.has(action.view)) {
         s.navigate?.(action.view);

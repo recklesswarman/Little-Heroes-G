@@ -18,6 +18,7 @@ import {
 } from '../utils/rewardGraphics.js';
 import { renderIcon, renderIconButton } from '../utils/icon.js';
 import { modalDialogAttrs, registerModalDismissHandler } from '../utils/modalDialogA11y.js';
+import { isRealLifeRewardForHero } from '../../shared/familyInsights.js';
 
 export const DIGITAL_PAGE_SIZE = 12;
 
@@ -226,7 +227,11 @@ export function renderShopView() {
 
   const currentShopSeason = store.getEffectiveSeason();
   const profileThemes = (state.profileThemes || []).filter((t) => !t.seasonId || t.seasonId === currentShopSeason);
-  const realLifeRewards = state.realLifeRewards || [];
+  const realLifeRewards = (state.realLifeRewards || []).filter((r) =>
+    typeof store.isRealLifeRewardForHero === 'function'
+      ? store.isRealLifeRewardForHero(r, hero)
+      : isRealLifeRewardForHero(r, hero.id)
+  );
 
   const isRealLifeMode = selectedShopMode !== 'digital';
   const isDigitalMode = !isRealLifeMode;
