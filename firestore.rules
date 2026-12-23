@@ -349,6 +349,47 @@ service cloud.firestore {
       ];
     }
 
+    function allowedProfileStampKeys() {
+      return [
+        'screenTimeMinutes', 'activePetId',
+        'screenTimeUsedToday', 'screenTimeUsageDate', 'dailyMaxScreenTime', 'bedtimeCurfew',
+        'screenTimeRate', 'isScreenTimePaused', 'screenTimeLockMessage',
+        'companionTurnsToday', 'companionTurnsDate',
+        'gameDifficulty', 'readingLevel', 'storyAgeBand', 'storyAgeBandOverride',
+        'interests', 'focusHabits'
+      ];
+    }
+
+    function isValidProfileStampVal(stamps, key) {
+      return !(key in stamps)
+        || (stamps[key] is number && stamps[key] >= 0 && stamps[key] <= 10000000000000);
+    }
+
+    function isValidProfileFieldStamps(data) {
+      return !('profileFieldStamps' in data) || (
+        data.profileFieldStamps is map
+        && data.profileFieldStamps.size() <= 20
+        && data.profileFieldStamps.keys().hasOnly(allowedProfileStampKeys())
+        && isValidProfileStampVal(data.profileFieldStamps, 'screenTimeMinutes')
+        && isValidProfileStampVal(data.profileFieldStamps, 'activePetId')
+        && isValidProfileStampVal(data.profileFieldStamps, 'screenTimeUsedToday')
+        && isValidProfileStampVal(data.profileFieldStamps, 'screenTimeUsageDate')
+        && isValidProfileStampVal(data.profileFieldStamps, 'dailyMaxScreenTime')
+        && isValidProfileStampVal(data.profileFieldStamps, 'bedtimeCurfew')
+        && isValidProfileStampVal(data.profileFieldStamps, 'screenTimeRate')
+        && isValidProfileStampVal(data.profileFieldStamps, 'isScreenTimePaused')
+        && isValidProfileStampVal(data.profileFieldStamps, 'screenTimeLockMessage')
+        && isValidProfileStampVal(data.profileFieldStamps, 'companionTurnsToday')
+        && isValidProfileStampVal(data.profileFieldStamps, 'companionTurnsDate')
+        && isValidProfileStampVal(data.profileFieldStamps, 'gameDifficulty')
+        && isValidProfileStampVal(data.profileFieldStamps, 'readingLevel')
+        && isValidProfileStampVal(data.profileFieldStamps, 'storyAgeBand')
+        && isValidProfileStampVal(data.profileFieldStamps, 'storyAgeBandOverride')
+        && isValidProfileStampVal(data.profileFieldStamps, 'interests')
+        && isValidProfileStampVal(data.profileFieldStamps, 'focusHabits')
+      );
+    }
+
     function stateSnapshotLedgerFieldsChanged() {
       let reqSnap = request.resource.data.get('stateSnapshot', null);
       let resSnap = resource.data.get('stateSnapshot', null);
@@ -434,6 +475,7 @@ service cloud.firestore {
         allow update: if isHouseholdMember(householdCode)
           && request.resource.data.id == heroId
           && !request.resource.data.keys().hasAny(ledgerHeroFields())
+          && isValidProfileFieldStamps(request.resource.data)
           && request.resource.data.size() < 200;
         allow create, delete: if false;
       }
