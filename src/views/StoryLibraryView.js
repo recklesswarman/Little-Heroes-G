@@ -137,7 +137,7 @@ function recordLibrarySafetyReasons(reasons, heroId) {
   for (const reason of reasons) {
     if (!reason) continue;
     const recentDupe = existing.some(
-      (e) => e.kind === 'library-book-filtered' && e.heroId === hid && e.reason === reason && now - e.t < 60_000
+      (e) => e.kind === 'library-book-filtered' && e.heroId === hid && e.reason === reason && now - e.t < 86_400_000
     );
     if (!recentDupe) {
       store.logStorySafetyEvent({ kind: 'library-book-filtered', reason, heroId: hid });
