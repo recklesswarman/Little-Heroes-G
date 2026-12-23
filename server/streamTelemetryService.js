@@ -662,50 +662,85 @@ export function createStreamTelemetryService({
           snapshot.recentAnomalies.length > 0;
 
         if (hasSummaryDelta) {
-          const summaryPayload = {
-            updatedAt: new Date(currentNow).toISOString()
-          };
-          if (snapshot.totalEvents > 0) summaryPayload.totalEvents = FieldValue.increment(snapshot.totalEvents);
-          if (snapshot.alertsSent > 0) summaryPayload.alertsSent = FieldValue.increment(snapshot.alertsSent);
-          if (snapshot.alertsSuppressed > 0) summaryPayload.alertsSuppressed = FieldValue.increment(snapshot.alertsSuppressed);
+          const summaryRef = db.collection(collectionName).doc(SUMMARY_DOC_ID);
+          const updatedAtIso = new Date(currentNow).toISOString();
+          const cutoffMin = Math.floor((currentNow - healthWindowMs * 2) / 60_000);
 
-          if (Object.keys(snapshot.byType).length > 0) {
-            summaryPayload.byType = {};
+          writes.push(db.runTransaction(async (tx) => {
+            const snap = await tx.get(summaryRef);
+            const existing = snap?.exists ? (snap.data() || {}) : {};
+
+            const nextByType = {};
+            for (const [k, v] of Object.entries(existing.byType || {})) {
+              const n = Number(v || 0);
+              if (n > 0) nextByType[k] = n;
+            }
             for (const [k, v] of Object.entries(snapshot.byType)) {
-              if (v > 0) summaryPayload.byType[k] = FieldValue.increment(v);
+              if (v > 0) nextByType[k] = (nextByType[k] || 0) + v;
             }
-          }
 
-          if (Object.keys(snapshot.byStream).length > 0) {
-            summaryPayload.byStream = {};
+            const nextByStream = {};
+            for (const [k, v] of Object.entries(existing.byStream || {})) {
+              const n = Number(v || 0);
+              if (n > 0) nextByStream[k] = n;
+            }
             for (const [k, v] of Object.entries(snapshot.byStream)) {
-              if (v > 0) summaryPayload.byStream[k] = FieldValue.increment(v);
+              if (v > 0) nextByStream[k] = (nextByStream[k] || 0) + v;
             }
-          }
 
-          if (Object.keys(snapshot.windowBuckets).length > 0) {
-            summaryPayload.windowBuckets = {};
-            for (const [bucket, counts] of Object.entries(snapshot.windowBuckets)) {
-              summaryPayload.windowBuckets[bucket] = {};
+            const nextWindowBuckets = {};
+            for (const [bucket, counts] of Object.entries(existing.windowBuckets || {})) {
+              const minuteNum = Number(bucket);
+              if (!Number.isFinite(minuteNum) || minuteNum < cutoffMin) continue;
+              if (!counts || typeof counts !== 'object') continue;
+              const nextCounts = {};
               for (const [type, count] of Object.entries(counts)) {
-                if (count > 0) summaryPayload.windowBuckets[bucket][type] = FieldValue.increment(count);
+                const n = Number(count || 0);
+                if (n > 0) nextCounts[type] = n;
+              }
+              if (Object.keys(nextCounts).length > 0) {
+                nextWindowBuckets[bucket] = nextCounts;
               }
             }
-          }
-
-          if (wsHasDelta) {
-            summaryPayload.websocket = {};
-            for (const [field, delta] of Object.entries(wsDeltas)) {
-              summaryPayload.websocket[field] = FieldValue.increment(delta);
+            for (const [bucket, counts] of Object.entries(snapshot.windowBuckets)) {
+              const minuteNum = Number(bucket);
+              if (!Number.isFinite(minuteNum) || minuteNum < cutoffMin) continue;
+              if (!nextWindowBuckets[bucket]) nextWindowBuckets[bucket] = {};
+              for (const [type, count] of Object.entries(counts || {})) {
+                if (count > 0) {
+                  nextWindowBuckets[bucket][type] = (nextWindowBuckets[bucket][type] || 0) + count;
+                }
+              }
+              if (Object.keys(nextWindowBuckets[bucket]).length === 0) {
+                delete nextWindowBuckets[bucket];
+              }
             }
-          }
 
-          if (snapshot.recentAnomalies.length > 0 && typeof FieldValue.arrayUnion === 'function') {
-            summaryPayload.recentAnomalies = FieldValue.arrayUnion(...snapshot.recentAnomalies);
-          }
+            const nextWebsocket = {};
+            for (const field of WS_MONOTONIC_FIELDS) {
+              const total = Number(existing.websocket?.[field] || 0) + Number(wsDeltas[field] || 0);
+              if (total > 0) nextWebsocket[field] = total;
+            }
 
-          const summaryRef = db.collection(collectionName).doc(SUMMARY_DOC_ID);
-          writes.push(summaryRef.set(summaryPayload, { merge: true }));
+            const existingRecent = Array.isArray(existing.recentAnomalies) ? existing.recentAnomalies : [];
+            const nextRecentAnomalies = snapshot.recentAnomalies.length > 0
+              ? [...existingRecent, ...snapshot.recentAnomalies].slice(-maxRecentEvents)
+              : existingRecent.slice(-maxRecentEvents);
+
+            const nextDoc = {
+              updatedAt: updatedAtIso,
+              totalEvents: Number(existing.totalEvents || 0) + snapshot.totalEvents,
+              alertsSent: Number(existing.alertsSent || 0) + snapshot.alertsSent,
+              alertsSuppressed: Number(existing.alertsSuppressed || 0) + snapshot.alertsSuppressed,
+              byType: nextByType,
+              byStream: nextByStream,
+              windowBuckets: nextWindowBuckets,
+              websocket: nextWebsocket,
+              recentAnomalies: nextRecentAnomalies
+            };
+
+            tx.set(summaryRef, nextDoc);
+          }));
         }
 
         const quotaUpdates = [];
@@ -922,20 +957,29 @@ export function createStreamTelemetryService({
     };
   }
 
-  async function getHealthSnapshot() {
+  async function getHealthSnapshot({ minimal = false } = {}) {
     const currentNow = now();
-    const todayKey = utcDateKey(currentNow);
     const liveWs = getWsStats() || {};
+
+    if (minimal && liveWs.available === false) {
+      return {
+        ok: false,
+        status: 'degraded',
+        timestamp: new Date(currentNow).toISOString()
+      };
+    }
+
+    const todayKey = utcDateKey(currentNow);
     const db = await resolveDb();
 
     let persistence = 'memory';
     let fleetTotalEvents = totalEvents;
     let fleetAlertsSent = alertsSent;
     let fleetAlertsSuppressed = alertsSuppressed;
-    let fleetByType = { ...byType };
-    let fleetByStream = { ...byStream };
-    let fleetRecent = recentAnomalies.slice(-20).map(toPublicAnomaly);
-    let fleetWs = { ...liveWs };
+    let fleetByType = minimal ? null : { ...byType };
+    let fleetByStream = minimal ? null : { ...byStream };
+    let fleetRecent = minimal ? null : recentAnomalies.slice(-20).map(toPublicAnomaly);
+    let fleetWs = minimal ? { available: liveWs.available } : { ...liveWs };
     let activeWindow = sumWindowBuckets(localWindowBuckets, currentNow);
     let reads = Number(localQuotaByDate[todayKey]?.reads || 0);
     let writes = Number(localQuotaByDate[todayKey]?.writes || 0);
@@ -951,62 +995,61 @@ export function createStreamTelemetryService({
         const summaryData = summarySnap?.exists ? summarySnap.data() : {};
         const quotaData = quotaSnap?.exists ? quotaSnap.data() : {};
 
-        fleetTotalEvents = Number(summaryData?.totalEvents || 0) + pending.totalEvents;
-        fleetAlertsSent = Number(summaryData?.alertsSent || 0) + pending.alertsSent;
-        fleetAlertsSuppressed = Number(summaryData?.alertsSuppressed || 0) + pending.alertsSuppressed;
-
-        fleetByType = {
-          sync_churn_detected: 0,
-          stream_stuck: 0,
-          ws_abnormal_close: 0,
-          ws_error: 0,
-          stream_error: 0,
-          stream_recovered: 0
+        const remoteWindow = sumWindowBuckets(summaryData?.windowBuckets, currentNow);
+        const pendingWindow = sumWindowBuckets(pending.windowBuckets, currentNow);
+        activeWindow = {
+          windowMs: healthWindowMs,
+          sync_churn_detected: remoteWindow.sync_churn_detected + pendingWindow.sync_churn_detected,
+          stream_stuck: remoteWindow.stream_stuck + pendingWindow.stream_stuck,
+          totalHighSeverity: remoteWindow.totalHighSeverity + pendingWindow.totalHighSeverity
         };
-        for (const [k, v] of Object.entries(summaryData?.byType || {})) {
-          fleetByType[k] = (fleetByType[k] || 0) + Number(v || 0);
-        }
-        for (const [k, v] of Object.entries(pending.byType)) {
-          fleetByType[k] = (fleetByType[k] || 0) + Number(v || 0);
-        }
-
-        fleetByStream = {};
-        for (const [k, v] of Object.entries(summaryData?.byStream || {})) {
-          fleetByStream[k] = (fleetByStream[k] || 0) + Number(v || 0);
-        }
-        for (const [k, v] of Object.entries(pending.byStream)) {
-          fleetByStream[k] = (fleetByStream[k] || 0) + Number(v || 0);
-        }
-
-        const mergedBuckets = {};
-        for (const [b, counts] of Object.entries(summaryData?.windowBuckets || {})) {
-          mergedBuckets[b] = { ...(counts || {}) };
-        }
-        for (const [b, counts] of Object.entries(pending.windowBuckets)) {
-          if (!mergedBuckets[b]) mergedBuckets[b] = {};
-          for (const [t, c] of Object.entries(counts || {})) {
-            mergedBuckets[b][t] = Number(mergedBuckets[b][t] || 0) + Number(c || 0);
-          }
-        }
-        activeWindow = sumWindowBuckets(mergedBuckets, currentNow);
-
-        const remoteRecent = Array.isArray(summaryData?.recentAnomalies) ? summaryData.recentAnomalies : [];
-        fleetRecent = [...remoteRecent, ...pending.recentAnomalies]
-          .slice(-20)
-          .map(toPublicAnomaly);
-
-        const { deltas: unflushedWs } = computeWsDeltas(liveWs);
-        fleetWs = {
-          available: liveWs.available,
-          activeConnections: Number(liveWs.activeConnections || 0)
-        };
-        for (const field of WS_MONOTONIC_FIELDS) {
-          fleetWs[field] = Number(summaryData?.websocket?.[field] || 0) + Number(unflushedWs[field] || 0);
-        }
 
         const pendingQuota = pending.quotaByDate[todayKey] || { reads: 0, writes: 0 };
         reads = Number(quotaData?.reads || 0) + pendingQuota.reads;
         writes = Number(quotaData?.writes || 0) + pendingQuota.writes;
+
+        if (!minimal) {
+          fleetTotalEvents = Number(summaryData?.totalEvents || 0) + pending.totalEvents;
+          fleetAlertsSent = Number(summaryData?.alertsSent || 0) + pending.alertsSent;
+          fleetAlertsSuppressed = Number(summaryData?.alertsSuppressed || 0) + pending.alertsSuppressed;
+
+          fleetByType = {
+            sync_churn_detected: 0,
+            stream_stuck: 0,
+            ws_abnormal_close: 0,
+            ws_error: 0,
+            stream_error: 0,
+            stream_recovered: 0
+          };
+          for (const [k, v] of Object.entries(summaryData?.byType || {})) {
+            fleetByType[k] = (fleetByType[k] || 0) + Number(v || 0);
+          }
+          for (const [k, v] of Object.entries(pending.byType)) {
+            fleetByType[k] = (fleetByType[k] || 0) + Number(v || 0);
+          }
+
+          fleetByStream = {};
+          for (const [k, v] of Object.entries(summaryData?.byStream || {})) {
+            fleetByStream[k] = (fleetByStream[k] || 0) + Number(v || 0);
+          }
+          for (const [k, v] of Object.entries(pending.byStream)) {
+            fleetByStream[k] = (fleetByStream[k] || 0) + Number(v || 0);
+          }
+
+          const remoteRecent = Array.isArray(summaryData?.recentAnomalies) ? summaryData.recentAnomalies : [];
+          fleetRecent = [...remoteRecent, ...pending.recentAnomalies]
+            .slice(-20)
+            .map(toPublicAnomaly);
+
+          const { deltas: unflushedWs } = computeWsDeltas(liveWs);
+          fleetWs = {
+            available: liveWs.available,
+            activeConnections: Number(liveWs.activeConnections || 0)
+          };
+          for (const field of WS_MONOTONIC_FIELDS) {
+            fleetWs[field] = Number(summaryData?.websocket?.[field] || 0) + Number(unflushedWs[field] || 0);
+          }
+        }
       } catch (err) {
         logWarn('health_firestore_read_failed', {
           error: cleanShortString(err?.message || String(err), 120)
@@ -1033,13 +1076,22 @@ export function createStreamTelemetryService({
 
     const ok = degradedReasons.length === 0;
     const status = ok ? (quotaStatus === 'warning' || quotaStatus === 'critical' ? 'warning' : 'ok') : 'degraded';
+    const timestamp = new Date(currentNow).toISOString();
+
+    if (minimal) {
+      return {
+        ok,
+        status,
+        timestamp
+      };
+    }
 
     return {
       ok,
       status,
       degradedReasons,
       persistence,
-      timestamp: new Date(currentNow).toISOString(),
+      timestamp,
       websocket: fleetWs,
       anomalies: {
         total: fleetTotalEvents,
@@ -1075,10 +1127,11 @@ export function createStreamTelemetryService({
 
   async function handleHealth(req, res) {
     res.setHeader?.('Cache-Control', 'no-store');
-    const snapshot = await getHealthSnapshot();
+    const isOperator = isOperatorAuthorized(req);
+    const snapshot = await getHealthSnapshot({ minimal: !isOperator });
     const httpStatus = snapshot.ok ? 200 : 503;
 
-    if (!isOperatorAuthorized(req)) {
+    if (!isOperator) {
       return res.status(httpStatus).json({
         ok: snapshot.ok,
         status: snapshot.status,
