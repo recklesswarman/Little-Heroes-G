@@ -1,0 +1,128 @@
+// Regression test for CI and Cloudflare Worker workflow path filters.
+// Ensures edits to root lint/budget configuration files (eslint.config.js and
+// bundle-budgets.json) always trigger root CI checks and that eslint.config.js
+// triggers Cloudflare Worker lint checks in deploy-worker.yml.
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import path from 'node:path';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const readWorkflow = (name) =>
+  readFileSync(path.join(root, '.github/workflows', name), 'utf8').replace(/\r\n/g, '\n');
+
+let failed = 0;
+const check = (name, ok) => {
+  console.log(`${ok ? 'PASS' : 'FAIL'} ${name}`);
+  if (!ok) failed += 1;
+};
+
+// Convert a POSIX shell case glob pattern (* and ?) into an anchored RegExp.
+const shellGlobToRegExp = (pattern) => {
+  const escaped = pattern.replace(/[.+^${}()|[\]\\]/g, '\\$&');
+  const regexStr = escaped.replace(/\*/g, '.*').replace(/\?/g, '.');
+  return new RegExp(`^${regexStr}$`);
+};
+
+const extractRootCasePatterns = (ciWorkflow) => {
+  const match = ciWorkflow.match(
+    /case "\$\{file\}" in\n\s+([^\n]+)\)\n\s+root=true\n\s+;;\n\s+esac/
+  );
+  if (!match) return [];
+  return match[1]
+    .split('|')
+    .map((entry) => entry.trim())
+    .filter(Boolean);
+};
+
+const extractEventPaths = (workflow, eventName) => {
+  const head = workflow.slice(0, workflow.indexOf('\njobs:'));
+  const eventMatch = head.match(
+    new RegExp(`\\n  ${eventName}:\\n([\\s\\S]*?)(?=\\n  [a-z_]+:|$)`)
+  );
+  if (!eventMatch) return [];
+  const pathsMatch = eventMatch[1].match(/(?:^|\n)    paths:\n((?: {6}- .+\n?)+)/);
+  if (!pathsMatch) return [];
+  return pathsMatch[1]
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line.startsWith('- '))
+    .map((line) => line.slice(2).trim().replace(/^["']|["']$/g, ''));
+};
+
+// 1. Verify .github/workflows/ci.yml root scope path filters
+{
+  const ci = readWorkflow('ci.yml');
+  const rootPatterns = extractRootCasePatterns(ci);
+  const rootRegexes = rootPatterns.map(shellGlobToRegExp);
+  const matchesRoot = (filePath) => rootRegexes.some((re) => re.test(filePath));
+
+  check('ci.yml: extracted root=true case patterns from changes job', rootPatterns.length > 0);
+
+  const expectedRootFiles = [
+    'eslint.config.js',
+    'bundle-budgets.json',
+    'vite.config.js',
+    'postcss.config.js',
+    'tsconfig.json',
+    'lint-staged.config.js',
+    'index.html',
+    'voice-lab.html',
+    'apphosting.yaml',
+    'metadata.json',
+    'firebase-applet-config.json',
+    'firebase-blueprint.json',
+    'firebase.preview.json',
+    'server.js',
+    'src/app.js',
+    'server/index.js',
+    'shared/utils.js',
+    'scripts/check-bundle-budgets.mjs',
+    'scratch/verify_ci_path_filters.mjs',
+    'cloudflare-worker/worker.js',
+    '.husky/pre-commit',
+  ];
+
+  for (const filePath of expectedRootFiles) {
+    check(`ci.yml: root=true case matches "${filePath}"`, matchesRoot(filePath));
+  }
+
+  check(
+    'ci.yml: root-tests is gated on needs.changes.outputs.root == \'true\'',
+    /root-tests:\n\s+needs: changes\n\s+if: [^\n]*needs\.changes\.outputs\.root == 'true'/.test(ci)
+  );
+  check(
+    'ci.yml: root-lint-build is gated on needs.changes.outputs.root == \'true\'',
+    /root-lint-build:\n\s+needs: changes\n\s+if: [^\n]*needs\.changes\.outputs\.root == 'true'/.test(ci)
+  );
+}
+
+// 2. Verify .github/workflows/deploy-worker.yml path filters
+{
+  const deployWorker = readWorkflow('deploy-worker.yml');
+  const pushPaths = extractEventPaths(deployWorker, 'push');
+  const prPaths = extractEventPaths(deployWorker, 'pull_request');
+
+  const expectedWorkerPaths = [
+    'cloudflare-worker/**',
+    '.github/workflows/deploy-worker.yml',
+    'eslint.config.js',
+  ];
+
+  for (const expectedPath of expectedWorkerPaths) {
+    check(
+      `deploy-worker.yml: on.push.paths includes "${expectedPath}"`,
+      pushPaths.includes(expectedPath)
+    );
+    check(
+      `deploy-worker.yml: on.pull_request.paths includes "${expectedPath}"`,
+      prPaths.includes(expectedPath)
+    );
+  }
+}
+
+if (failed > 0) {
+  console.error(`\n${failed} CI path filter check(s) failed`);
+  process.exit(1);
+}
+
+console.log('\nAll CI path filter checks passed.');

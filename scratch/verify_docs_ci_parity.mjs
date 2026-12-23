@@ -12,6 +12,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const ciYml = fs.readFileSync(path.join(ROOT, '.github/workflows/ci.yml'), 'utf8');
 const deployAgyYml = fs.readFileSync(path.join(ROOT, '.github/workflows/deploy-agy-service.yml'), 'utf8');
 const functionsDeployYml = fs.readFileSync(path.join(ROOT, '.github/workflows/firebase-functions-deploy.yml'), 'utf8');
+const rootPkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
 const functionsPkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'functions/package.json'), 'utf8'));
 const agentsMd = fs.readFileSync(path.join(ROOT, 'AGENTS.md'), 'utf8');
 const claudeMd = fs.readFileSync(path.join(ROOT, 'CLAUDE.md'), 'utf8');
@@ -234,6 +235,61 @@ check(
 check(
   /\bmypy\b/.test(deployAgyVerifyJob),
   '.github/workflows/deploy-agy-service.yml verify job runs mypy'
+);
+
+// 6. Root package.json scripts.lint and scripts['lint:worker'] parity with AGENTS.md and CLAUDE.md.
+const rootLintScript = rootPkg?.scripts?.lint || '';
+const rootLintNodeScripts = [
+  ...rootLintScript.matchAll(/\bnode\s+([^\s&|;]+)/g),
+].map((match) => match[1]);
+check(
+  rootLintNodeScripts.length >= 5,
+  `parsed ${rootLintNodeScripts.length} node lint scripts from package.json scripts.lint`
+);
+check(
+  typeof rootPkg?.scripts?.['lint:worker'] === 'string' && rootPkg.scripts['lint:worker'].trim().length > 0,
+  'package.json defines scripts["lint:worker"]'
+);
+
+const agentsPreCommitSection = extractMarkdownSection(agentsMd, '## Pre-Commit Hooks (Husky + lint-staged)');
+const agentsRootLintSection = extractMarkdownSection(agentsMd, '### 2. Root Lint & Build (`root-lint-build`)');
+const claudePreCommitBullet = claudeBullets.find((b) => b.includes('lint-staged.config.js')) || '';
+const claudeRootLintBullet = claudeBullets.find((b) => /\bRoot:\s*`npm run lint`/.test(b)) || '';
+
+for (const script of rootLintNodeScripts) {
+  check(
+    agentsPreCommitSection.includes(script),
+    `AGENTS.md Pre-Commit Hooks documents ${script}`
+  );
+  check(
+    agentsRootLintSection.includes(script),
+    `AGENTS.md Root Lint & Build documents ${script}`
+  );
+  check(
+    claudePreCommitBullet.includes(script),
+    `CLAUDE.md pre-commit hook bullet documents ${script}`
+  );
+  check(
+    claudeRootLintBullet.includes(script),
+    `CLAUDE.md Root npm run lint bullet documents ${script}`
+  );
+}
+
+check(
+  agentsPreCommitSection.includes('npm run lint:worker'),
+  'AGENTS.md Pre-Commit Hooks documents npm run lint:worker'
+);
+check(
+  agentsMd.includes('npm run lint:worker'),
+  'AGENTS.md documents npm run lint:worker'
+);
+check(
+  claudePreCommitBullet.includes('npm run lint:worker'),
+  'CLAUDE.md pre-commit hook bullet documents npm run lint:worker'
+);
+check(
+  claudeTestingSection.includes('npm run lint:worker'),
+  'CLAUDE.md Testing & Verification documents npm run lint:worker'
 );
 
 console.log(`\nTEST RESULTS: ${passed} PASSED, 0 FAILED`);

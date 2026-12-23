@@ -15,10 +15,12 @@ on:
     paths:
       - "cloudflare-worker/**"
       - ".github/workflows/deploy-worker.yml"
+      - "eslint.config.js"
   pull_request:
     paths:
       - "cloudflare-worker/**"
       - ".github/workflows/deploy-worker.yml"
+      - "eslint.config.js"
   workflow_dispatch:
 
 concurrency:
