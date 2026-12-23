@@ -6590,6 +6590,14 @@ export function parseRestrictedTopics(raw) {
     .slice(0, 30);
 }
 
+export function abandonSession() {
+  disposeAnalyticsCharts();
+}
+
+export function resetSession() {
+  abandonSession();
+}
+
 // Kept importable from here for older tests.
 export { describeLastSeen };
 
