@@ -168,7 +168,13 @@ const sanctuaryHtml = renderPetSanctuaryView();
 check('Sanctuary Roster drawer displays hero Habit Coin balance pill', sanctuaryHtml.includes('sanctuary-roster-coin-balance') && sanctuaryHtml.includes('100 Coins'));
 const selectMatches = sanctuaryHtml.match(/class="switch-pet-btn[^"]*"\s+data-pet-id="(\d+)"/g) || [];
 check('Sanctuary Roster drawer renders SELECT only for owned inactive pet (pet 2)', selectMatches.length === 1 && selectMatches[0].includes('data-pet-id="2"'), `(got ${selectMatches.length})`);
-check('Sanctuary Roster drawer renders UNLOCK 150 button for locked pets', sanctuaryHtml.includes('unlock-sanctuary-pet-btn') && sanctuaryHtml.includes(`UNLOCK ${PET_PRICE_COINS} 🪙`));
+check('Sanctuary Roster drawer renders disabled shortage button for locked pets when coins < 150', sanctuaryHtml.includes('unlock-sanctuary-pet-btn') && sanctuaryHtml.includes('Need 50 more 🪙') && /disabled[^>]*class="unlock-sanctuary-pet-btn|class="unlock-sanctuary-pet-btn[^"]*"[^>]*disabled/.test(sanctuaryHtml));
+state.selectedHero.coins = 200;
+if (matchingHero) matchingHero.coins = 200;
+const affordableSanctuaryHtml = renderPetSanctuaryView();
+check('Sanctuary Roster drawer renders enabled UNLOCK 150 button when coins >= 150', affordableSanctuaryHtml.includes('unlock-sanctuary-pet-btn') && affordableSanctuaryHtml.includes(`UNLOCK ${PET_PRICE_COINS} 🪙`));
+state.selectedHero.coins = 100;
+if (matchingHero) matchingHero.coins = 100;
 
 // 5. buyPet with insufficient coins keeps pet locked and shows insufficient-coins modal
 const buyFail = store.buyPet('7');

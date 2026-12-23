@@ -8,7 +8,8 @@ import {
   renderTabList,
   renderToggleButton,
   attachTabListKeyboard,
-  announceStatus
+  announceStatus,
+  buildLabelInName
 } from '../utils/ariaControls.js';
 import { modalDialogAttrs, registerModalDismissHandler } from '../utils/modalDialogA11y.js';
 import { setFridgeMode } from '../services/fridgeModeService.js';
@@ -4222,13 +4223,18 @@ export function attachParentPortalListeners() {
   });
 
   document.querySelectorAll('.parent-delete-phrase-btn').forEach((btn) => {
+    const phraseLabel = btn.getAttribute('aria-label') || 'Delete phrase';
     attachTwoTapConfirm(btn, () => {
       const id = btn.getAttribute('data-phrase-id');
       if (!id) return;
       Sound.click();
       if (editingCompanionPhraseId === id) editingCompanionPhraseId = null;
       if (!store.deleteCompanionPhrase(id)) store.notify(); // nothing deleted (last phrase): put the button back
-    }, { armedHtml: renderIcon('check', { className: 'text-sm text-red-400' }), armedTitle: 'Tap again to delete' });
+    }, {
+      armedHtml: renderIcon('check', { className: 'text-sm text-red-400' }),
+      armedTitle: 'Tap again to delete',
+      armedAriaLabel: buildLabelInName('Confirm', phraseLabel)
+    });
   });
 
 
@@ -6153,6 +6159,7 @@ export function attachParentPortalListeners() {
   }
 
   document.querySelectorAll('.remove-parent-btn').forEach((btn) => {
+    const parentLabel = btn.getAttribute('aria-label') || 'Remove parent access';
     attachTwoTapConfirm(btn, async () => {
       const targetId = btn.getAttribute('data-remove-parent') || '';
       const targetUid = btn.getAttribute('data-remove-parent-uid') || '';
@@ -6230,6 +6237,7 @@ export function attachParentPortalListeners() {
     }, {
       armedHtml: `${renderIcon('check', { className: 'text-sm text-error' })}<span class="text-xs font-black text-error ml-1">Confirm</span>`,
       armedTitle: 'Tap again to remove parent',
+      armedAriaLabel: buildLabelInName('Confirm', parentLabel),
       armedClass: 'bg-error/20 border border-error/60 text-error px-2.5'
     });
   });
@@ -6544,8 +6552,6 @@ export function attachParentPortalListeners() {
 
 }
 
-export { attachTwoTapConfirm };
-
 // Comma-separated topics -> unique, lower-case list (at most 30).
 export function parseRestrictedTopics(raw) {
   return Array.from(new Set(String(raw || '')
@@ -6556,4 +6562,4 @@ export function parseRestrictedTopics(raw) {
 }
 
 // Kept importable from here for older tests.
-export { describeLastSeen };
+export { describeLastSeen, attachTwoTapConfirm };
