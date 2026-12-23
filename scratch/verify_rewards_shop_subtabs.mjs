@@ -45,11 +45,12 @@ await test('Real-Life Rewards renders each reward once with inline Gold Points i
   const rewards = store.getState().realLifeRewards || [];
   assert.ok(rewards.length >= 1, 'at least one real-life reward exists');
 
+  const countOccurrences = (haystack, needle) => haystack.split(needle).length - 1;
   for (const r of rewards) {
-    const priceMatches = html.match(new RegExp(`data-pricing-reallife-id="${r.id}"`, 'g')) || [];
-    assert.equal(priceMatches.length, 1, `reward ${r.id} renders exactly one inline price input (no duplicate grid)`);
-    const deleteMatches = html.match(new RegExp(`data-delete-reward-id="${r.id}"`, 'g')) || [];
-    assert.equal(deleteMatches.length, 1, `reward ${r.id} renders exactly one delete button`);
+    const priceCount = countOccurrences(html, `data-pricing-reallife-id="${r.id}"`);
+    assert.equal(priceCount, 1, `reward ${r.id} renders exactly one inline price input (no duplicate grid)`);
+    const deleteCount = countOccurrences(html, `data-delete-reward-id="${r.id}"`);
+    assert.equal(deleteCount, 1, `reward ${r.id} renders exactly one delete button`);
   }
   assert.ok(!html.includes('id="admin-save-pricing-btn"'), 'bulk Save All Pricing button is removed');
 });
