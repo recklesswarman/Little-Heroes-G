@@ -10,7 +10,7 @@
 // Calendar titles are private, so every request must carry one of the family's household
 // codes (HOUSEHOLD_CODES on the Pi), the same code that already unlocks the household's
 // synced data. The Pi also requires the family network or the relay token.
-import { timingSafeEqual } from 'node:crypto';
+import { timingSafeTokenEqual } from './authTokenUtils.js';
 import { parseIcs, buildCalendarPlan, DEFAULT_CALENDAR_TIME_ZONE } from '../shared/calendarPrep.js';
 import { householdCodesFromEnv } from './householdReader.js';
 import { isFamilyNetworkRequest, hasValidRelayToken } from './localAiService.js';
@@ -44,17 +44,11 @@ export function getCalendarConfig(env = process.env) {
   };
 }
 
-function sameText(a, b) {
-  const x = Buffer.from(String(a));
-  const y = Buffer.from(String(b));
-  return x.length === y.length && timingSafeEqual(x, y);
-}
-
 /** True when `code` is one of HOUSEHOLD_CODES. */
 export function isKnownHouseholdCode(code, env = process.env) {
   const clean = normalizeHouseholdCode(code);
   if (!clean) return false;
-  return householdCodesFromEnv(env).some((c) => sameText(c, clean));
+  return householdCodesFromEnv(env).some((c) => timingSafeTokenEqual(c, clean));
 }
 
 function logCalendarAuthRejection(req, statusCode, reason) {

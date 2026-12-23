@@ -1635,5 +1635,303 @@ class TestConcurrencyBenchmarkAndHealthRegression(unittest.IsolatedAsyncioTestCa
         self.assertGreater(batch_elapsed_s, 0.55)
 
 
+class TestPersistenceContextPropagationAndFallbackWarnings(
+    unittest.IsolatedAsyncioTestCase
+):
+    async def test_async_wrappers_and_background_writes_preserve_contextvars_in_worker_threads(
+        self,
+    ):
+        import io
+        import logging
+
+        from logging_config import (
+            CloudLoggingJsonFormatter,
+            request_id_var,
+            trace_var,
+        )
+        from persistence import (
+            load_conversation_id_async,
+            load_rex_memory_async,
+            save_conversation_id_async,
+            save_rex_fact_async,
+        )
+
+        main_tid = threading.get_ident()
+        seen_threads: list[int] = []
+
+        stream = io.StringIO()
+        handler = logging.StreamHandler(stream)
+        handler.setFormatter(CloudLoggingJsonFormatter())
+
+        fs_logger = firestore_store.logger
+        orig_handlers = list(fs_logger.handlers)
+        orig_level = fs_logger.level
+        orig_propagate = fs_logger.propagate
+        fs_logger.handlers = [handler]
+        fs_logger.setLevel(logging.WARNING)
+        fs_logger.propagate = False
+
+        def _failing_client():
+            seen_threads.append(threading.get_ident())
+            raise RuntimeError("simulated firestore failure")
+
+        req_id = "req-persist-ctx-42"
+        trace_val = "projects/test-proj/traces/4bf92f3577b34da6a3ce929d0e0e4736"
+        req_tok = request_id_var.set(req_id)
+        trace_tok = trace_var.set(trace_val)
+
+        try:
+            with (
+                tempfile.TemporaryDirectory() as tmpdir,
+                mock.patch.dict(os.environ, {"AGY_SAVE_DIR": tmpdir}, clear=False),
+                mock.patch.object(
+                    firestore_store,
+                    "_get_firestore_client",
+                    side_effect=_failing_client,
+                ),
+            ):
+                # 1-4. All four async wrappers delegate to run_in_persistence_executor
+                await load_conversation_id_async("hero_ctx", "hh_ctx", tmpdir)
+                await save_conversation_id_async(
+                    "hero_ctx", "hh_ctx", "conv_1", tmpdir, total_turns=1
+                )
+                await load_rex_memory_async("hero_ctx", "hh_ctx")
+                await save_rex_fact_async("hero_ctx", "hh_ctx", "pet", "dino")
+
+                # 5. memory_tools.remember_rex_fact background executor submission
+                tool_done = threading.Event()
+                orig_save_rex_fact = memory_tools.save_rex_fact
+
+                def _wrapped_tool_save(*args, **kwargs):
+                    try:
+                        return orig_save_rex_fact(*args, **kwargs)
+                    finally:
+                        tool_done.set()
+
+                class _DummyToolContext:
+                    def __init__(self) -> None:
+                        self.conversation_id = "conv-ctx-test"
+                        self._state: dict[str, Any] = {}
+
+                    def get_state(self, key: str, default: Any = None) -> Any:
+                        return self._state.get(key, default)
+
+                    def set_state(self, key: str, value: Any) -> None:
+                        self._state[key] = value
+
+                tool_ctx: Any = _DummyToolContext()
+                request_state.seed(
+                    tool_ctx.conversation_id,
+                    hero_id="hero_ctx",
+                    household_id="hh_ctx",
+                    rex_memory={},
+                )
+                try:
+                    with mock.patch.object(
+                        memory_tools, "save_rex_fact", side_effect=_wrapped_tool_save
+                    ):
+                        memory_tools.remember_rex_fact("color", "green", tool_ctx)
+                        self.assertTrue(
+                            await asyncio.to_thread(tool_done.wait, 5.0),
+                            "Timed out waiting for memory_tools background write",
+                        )
+                finally:
+                    request_state.clear(tool_ctx.conversation_id)
+
+                # 6. rex_companion._submit_background_write submission
+                bg_done = threading.Event()
+                bg_observed: dict[str, Any] = {}
+
+                def _bg_job():
+                    bg_observed["tid"] = threading.get_ident()
+                    bg_observed["requestId"] = request_id_var.get()
+                    bg_observed["trace"] = trace_var.get()
+                    firestore_store.logger.warning(
+                        "Background write probe",
+                        extra={"event": "bg_write_probe"},
+                    )
+                    bg_done.set()
+
+                rex_companion._submit_background_write(
+                    _bg_job,
+                    error_message="bg error",
+                    error_event="bg_error",
+                )
+                self.assertTrue(
+                    await asyncio.to_thread(bg_done.wait, 5.0),
+                    "Timed out waiting for _submit_background_write",
+                )
+        finally:
+            trace_var.reset(trace_tok)
+            request_id_var.reset(req_tok)
+            fs_logger.handlers = orig_handlers
+            fs_logger.setLevel(orig_level)
+            fs_logger.propagate = orig_propagate
+
+        self.assertTrue(seen_threads, "Expected Firestore calls on worker threads")
+        self.assertTrue(
+            all(tid != main_tid for tid in seen_threads),
+            f"Expected worker threads distinct from main thread {main_tid}, got {seen_threads}",
+        )
+        self.assertNotEqual(bg_observed["tid"], main_tid)
+        self.assertEqual(bg_observed["requestId"], req_id)
+        self.assertEqual(bg_observed["trace"], trace_val)
+
+        records = [
+            json.loads(line) for line in stream.getvalue().splitlines() if line.strip()
+        ]
+        events = [rec["event"] for rec in records]
+        for expected_event in (
+            "persistence_firestore_read_error",
+            "persistence_firestore_write_error",
+            "persistence_rex_memory_read_error",
+            "persistence_rex_fact_save_error",
+            "bg_write_probe",
+        ):
+            self.assertIn(expected_event, events)
+
+        for rec in records:
+            self.assertEqual(rec["requestId"], req_id)
+            self.assertEqual(rec.get("logging.googleapis.com/trace"), trace_val)
+
+    def test_load_rex_memory_ordered_query_failure_logs_warning_and_falls_back(self):
+        import io
+        import logging
+
+        from logging_config import CloudLoggingJsonFormatter
+
+        stream = io.StringIO()
+        handler = logging.StreamHandler(stream)
+        handler.setFormatter(CloudLoggingJsonFormatter())
+
+        fs_logger = firestore_store.logger
+        orig_handlers = list(fs_logger.handlers)
+        orig_level = fs_logger.level
+        orig_propagate = fs_logger.propagate
+        fs_logger.handlers = [handler]
+        fs_logger.setLevel(logging.WARNING)
+        fs_logger.propagate = False
+
+        class _FailingOrderedQuery:
+            def limit(self, _n):
+                return self
+
+            def stream(self):
+                raise RuntimeError("missing composite index")
+
+        class _FallbackLimitQuery:
+            def stream(self):
+                return [_FakeDocSnapshot("favorite_color", {"value": "blue"})]
+
+        class _CollectionWithFailingOrderBy:
+            def order_by(self, _field, direction=None):
+                return _FailingOrderedQuery()
+
+            def limit(self, _n):
+                return _FallbackLimitQuery()
+
+            def document(self, doc_id):
+                return mock.MagicMock(
+                    get=lambda: _FakeDocSnapshot(doc_id, {"value": "Leo"})
+                )
+
+        fake_db = mock.MagicMock()
+        (
+            fake_db.collection.return_value.document.return_value.collection.return_value.document.return_value.collection.return_value
+        ) = _CollectionWithFailingOrderBy()
+
+        try:
+            with mock.patch.object(
+                firestore_store, "_get_firestore_client", return_value=fake_db
+            ):
+                memory = load_rex_memory("hero_ord", "hh_ord")
+        finally:
+            fs_logger.handlers = orig_handlers
+            fs_logger.setLevel(orig_level)
+            fs_logger.propagate = orig_propagate
+
+        self.assertEqual(memory, {"favorite_color": "blue", "child_name": "Leo"})
+        records = [
+            json.loads(line) for line in stream.getvalue().splitlines() if line.strip()
+        ]
+        ordered_warnings = [
+            rec
+            for rec in records
+            if rec.get("event") == "persistence_rex_memory_ordered_query_error"
+        ]
+        self.assertEqual(len(ordered_warnings), 1)
+        self.assertEqual(ordered_warnings[0]["severity"], "WARNING")
+        self.assertEqual(ordered_warnings[0]["errorType"], "RuntimeError")
+
+    def test_corrupt_local_rex_memory_json_emits_warnings_and_falls_back_safely(self):
+        import io
+        import logging
+
+        from logging_config import CloudLoggingJsonFormatter
+
+        stream = io.StringIO()
+        handler = logging.StreamHandler(stream)
+        handler.setFormatter(CloudLoggingJsonFormatter())
+
+        fs_logger = firestore_store.logger
+        orig_handlers = list(fs_logger.handlers)
+        orig_level = fs_logger.level
+        orig_propagate = fs_logger.propagate
+        fs_logger.handlers = [handler]
+        fs_logger.setLevel(logging.WARNING)
+        fs_logger.propagate = False
+
+        try:
+            with (
+                tempfile.TemporaryDirectory() as tmpdir,
+                mock.patch.dict(os.environ, {"AGY_SAVE_DIR": tmpdir}, clear=False),
+                mock.patch.object(
+                    firestore_store,
+                    "_get_firestore_client",
+                    side_effect=RuntimeError("offline"),
+                ),
+            ):
+                local_file = (
+                    Path(tmpdir)
+                    / "households"
+                    / "hh_corrupt"
+                    / "hero_c"
+                    / "rex_memory.json"
+                )
+                local_file.parent.mkdir(parents=True, exist_ok=True)
+                local_file.write_text("{not valid json", encoding="utf-8")
+
+                loaded = load_rex_memory("hero_c", "hh_corrupt")
+                self.assertEqual(loaded, {})
+
+                save_rex_fact("hero_c", "hh_corrupt", "snack", "apples")
+                repaired = json.loads(local_file.read_text(encoding="utf-8"))
+                self.assertEqual(repaired, {"snack": "apples"})
+        finally:
+            fs_logger.handlers = orig_handlers
+            fs_logger.setLevel(orig_level)
+            fs_logger.propagate = orig_propagate
+
+        records = [
+            json.loads(line) for line in stream.getvalue().splitlines() if line.strip()
+        ]
+        read_warns = [
+            rec
+            for rec in records
+            if rec.get("event") == "persistence_local_memory_read_error"
+        ]
+        decode_warns = [
+            rec
+            for rec in records
+            if rec.get("event") == "persistence_local_memory_decode_error"
+        ]
+        self.assertEqual(len(read_warns), 1)
+        self.assertEqual(read_warns[0]["severity"], "WARNING")
+        self.assertEqual(read_warns[0]["errorType"], "JSONDecodeError")
+        self.assertEqual(len(decode_warns), 1)
+        self.assertEqual(decode_warns[0]["severity"], "WARNING")
+        self.assertEqual(decode_warns[0]["errorType"], "JSONDecodeError")
+
+
 if __name__ == "__main__":
     unittest.main()

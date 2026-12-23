@@ -784,44 +784,83 @@ await test('unified traceMiddleware sets headers once, preserves req.traceContex
   assert.ok(!relayLogs[0].line.includes('private kid chat'));
 });
 
-await test('createRequestLoggerMiddleware classifies AI/voice vs fast routes into strictly bounded routeTier values', async () => {
+await test('createRequestLoggerMiddleware classifies AI/voice, relay, health, fast, and static routes into strictly bounded routeTier values', async () => {
   const { classifyRouteTier, ROUTE_TIERS } = await import('../server/logger.js');
-  const aiVoicePaths = [
-    '/api/rex/chat',
-    '/api/rex/agent',
-    '/api/rex/proactive?kid=1',
-    '/api/gemini/chat',
-    '/api/gemini/bedtime-story',
-    '/api/gemini/picture-check',
-    '/api/story/illustration',
-    '/api/ai/image',
-    '/api/voice/stt',
-    '/api/voice/tts',
-    '/api/local/tts',
-    '/api/local/stt',
-    '/api/local/stt-fast',
-    '/api/local/story-audio',
-    '/api/local/story-audio/clip-42.wav'
+  assert.deepEqual(Object.values(ROUTE_TIERS).sort(), ['ai_voice', 'fast', 'health', 'relay', 'static']);
+
+  const tierCases = [
+    {
+      tier: ROUTE_TIERS.AI_VOICE,
+      urls: [
+        '/api/rex/chat',
+        '/api/rex/agent',
+        '/api/rex/proactive?kid=1',
+        '/api/gemini/chat',
+        '/api/gemini/bedtime-story',
+        '/api/gemini/picture-check',
+        '/api/story/illustration',
+        '/api/ai/image',
+        '/api/voice/stt',
+        '/api/voice/tts',
+        '/api/local/tts',
+        '/api/local/stt',
+        '/api/local/stt-fast',
+        '/api/local/story-audio',
+        '/api/local/story-audio/clip-42.wav'
+      ]
+    },
+    {
+      tier: ROUTE_TIERS.RELAY,
+      urls: [
+        '/api/calendar/plan',
+        '/api/calendar/plan?tz=America/Los_Angeles',
+        '/api/local/calendar',
+        '/api/netguard',
+        '/api/local/netguard',
+        '/API/Calendar/Plan?tz=utc'
+      ]
+    },
+    {
+      tier: ROUTE_TIERS.HEALTH,
+      urls: [
+        '/healthz',
+        '/readyz',
+        '/api/health/live',
+        '/api/health/streams',
+        '/API/Health/Live?check=1',
+        '/api/health/streams?window=5m'
+      ]
+    },
+    {
+      tier: ROUTE_TIERS.FAST,
+      urls: [
+        '/api/gemini/live-ticket',
+        '/api/voice/status',
+        '/api/local/status',
+        '/api/storyweaver/books?q=dragon',
+        '/api/dictionary/define?word=hero',
+        '/api/phonics/word?word=star',
+        '/api/notify',
+        '/api/telemetry/streams',
+        '/api/fridge/extras'
+      ]
+    },
+    {
+      tier: ROUTE_TIERS.STATIC,
+      urls: [
+        '/',
+        '/index.html',
+        '/assets/app.js',
+        '/phet/area-builder.html',
+        '/api'
+      ]
+    }
   ];
-  const fastPaths = [
-    '/',
-    '/index.html',
-    '/assets/app.js',
-    '/healthz',
-    '/readyz',
-    '/api/health/live',
-    '/api/health/streams',
-    '/api/gemini/live-ticket',
-    '/api/voice/status',
-    '/api/local/status',
-    '/api/local/calendar',
-    '/api/local/netguard',
-    '/api/storyweaver/books?q=dragon',
-    '/api/dictionary/define?word=hero',
-    '/api/phonics/word?word=star',
-    '/api/notify',
-    '/api/telemetry/streams'
-  ];
+
+  // Empty, non-string, or malformed paths must default to static rather than fast.
+  for (const invalidPath of ['', '   ', '?check=1', 'not-a-path', null, undefined, 42]) {
+    assert.equal(classifyRouteTier(invalidPath), ROUTE_TIERS.STATIC, `classifyRouteTier(${String(invalidPath)})`);
+  }
 
   const emitted = [];
   const mw = createRequestLoggerMiddleware({
@@ -841,24 +880,16 @@ await test('createRequestLoggerMiddleware classifies AI/voice vs fast routes int
     });
   });
 
-  for (const url of aiVoicePaths) {
-    assert.equal(classifyRouteTier(url), ROUTE_TIERS.AI_VOICE, `classifyRouteTier(${url})`);
-    emitted.length = 0;
-    await runRequest(url);
-    assert.equal(emitted.length, 1);
-    assert.equal(emitted[0].event, 'http_request');
-    assert.equal(emitted[0].routeTier, 'ai_voice', `middleware routeTier for ${url}`);
-    assert.ok(!emitted[0].path.includes('?'), `query string must be stripped for ${url}`);
-  }
-
-  for (const url of fastPaths) {
-    assert.equal(classifyRouteTier(url), ROUTE_TIERS.FAST, `classifyRouteTier(${url})`);
-    emitted.length = 0;
-    await runRequest(url);
-    assert.equal(emitted.length, 1);
-    assert.equal(emitted[0].event, 'http_request');
-    assert.equal(emitted[0].routeTier, 'fast', `middleware routeTier for ${url}`);
-    assert.ok(!emitted[0].path.includes('?'), `query string must be stripped for ${url}`);
+  for (const { tier, urls } of tierCases) {
+    for (const url of urls) {
+      assert.equal(classifyRouteTier(url), tier, `classifyRouteTier(${url})`);
+      emitted.length = 0;
+      await runRequest(url);
+      assert.equal(emitted.length, 1);
+      assert.equal(emitted[0].event, 'http_request');
+      assert.equal(emitted[0].routeTier, tier, `middleware routeTier for ${url}`);
+      assert.ok(!emitted[0].path.includes('?'), `query string must be stripped for ${url}`);
+    }
   }
 });
 

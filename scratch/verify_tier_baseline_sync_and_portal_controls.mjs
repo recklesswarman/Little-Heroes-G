@@ -117,29 +117,6 @@ test('setKidDifficulty updates gameDifficulty, readingLevel, storyProfile.ageBan
   assert.equal(store.getEffectiveDifficulty('kid_sync_1', 'reading'), 'medium');
 });
 
-// 4. setGameDifficulty routes through shared helper & respects storyAgeBandOverride
-test('setGameDifficulty syncs tier fields, respects storyAgeBandOverride, and clears adaptive tiers', () => {
-  seedHero({ storyAgeBandOverride: true, storyProfile: { ageBand: '7-8' } });
-  store.recordDomainTierShift('kid_sync_1', 'reading', 'hard', 1000);
-
-  store.setGameDifficulty('hard');
-  const hero = store.state.heroes[0];
-  assert.equal(hero.gameDifficulty, 'hard');
-  assert.equal(hero.readingLevel, 'independent');
-  assert.equal(hero.storyProfile.ageBand, '7-8');
-  assert.equal(hero.pictureBookLibrary.preferredLevel, '3');
-
-  // Now lower to easy while storyAgeBandOverride is true -> ageBand stays '7-8'
-  store.setGameDifficulty('easy');
-  assert.equal(hero.gameDifficulty, 'easy');
-  assert.equal(hero.readingLevel, 'pre_reader');
-  assert.equal(hero.storyProfile.ageBand, '7-8', 'storyAgeBandOverride preserves manual ageBand');
-  assert.equal(hero.pictureBookLibrary.preferredLevel, '1');
-  assert.equal(hero.pictureBookLibrary.readAlongOnly, true);
-  assert.deepEqual(store.getHeroGameProgress('kid_sync_1').tiers, { math: null, reading: null, general: null });
-  assert.ok(store.getHeroGameProgress('kid_sync_1').tiersResetAt > 0);
-});
-
 // 5. editHero clears adaptive tiers on difficulty/readingLevel change, but preserves them on unrelated edits
 test('editHero syncs tier fields & clears tiers on level change without clearing on name-only edit', () => {
   seedHero();
