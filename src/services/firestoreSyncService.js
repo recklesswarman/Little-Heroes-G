@@ -681,7 +681,7 @@ class FirestoreSyncService {
               const count = Object.keys(cloudData.devices).length;
               if (store.getState().household.linkedDevices !== count) {
                 store.getState().household.linkedDevices = Math.max(1, count);
-                store.notify();
+                store.notify(['sync', 'header']);
               }
             }
             if (isFirstSnapshot) {
@@ -792,6 +792,11 @@ class FirestoreSyncService {
         );
       } catch (err) {
         const errCode = String(err?.code || '').toLowerCase();
+        if (errCode === 'resource-exhausted' || errCode === 'functions/resource-exhausted') {
+          const rateErr = new Error(err?.message || 'Too many failed join attempts. Please wait and try again.');
+          rateErr.code = 'RATE_LIMITED';
+          throw rateErr;
+        }
         if (errCode === 'permission-denied' || errCode === 'functions/permission-denied') {
           const permErr = new Error(err?.message || 'A valid parent invite token is required to join this household.');
           permErr.code = 'PERMISSION_DENIED';
@@ -848,6 +853,13 @@ class FirestoreSyncService {
 
         verifiedCloudData = typeof snap.data === 'function' ? (snap.data() || null) : null;
       } catch (err) {
+        if (err?.code === 'RATE_LIMITED') {
+          return {
+            success: false,
+            code: 'RATE_LIMITED',
+            error: err.message || 'Too many failed join attempts. Please wait and try again.'
+          };
+        }
         if (err?.code === 'PERMISSION_DENIED') {
           return {
             success: false,
@@ -876,6 +888,13 @@ class FirestoreSyncService {
         try {
           await enrollViaLedger();
         } catch (err) {
+          if (err?.code === 'RATE_LIMITED') {
+            return {
+              success: false,
+              code: 'RATE_LIMITED',
+              error: err.message || 'Too many failed join attempts. Please wait and try again.'
+            };
+          }
           if (err?.code === 'PERMISSION_DENIED') {
             return {
               success: false,
