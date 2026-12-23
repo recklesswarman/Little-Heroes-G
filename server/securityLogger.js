@@ -2,6 +2,7 @@
 // Never logs raw PINs, bearer tokens, secrets, or full request bodies.
 import { createHash } from 'node:crypto';
 import { ignoreExpectedError } from './logger.js';
+import { getTraceContext } from './traceContext.js';
 
 const SENSITIVE_KEY_PATTERN = /(^|[_-])(pin|newpin|pinhash|pinsalt|token|secret|password|authorization|cookie|signature|apikey|api_key|hash|salt)($|[_-])/i;
 const MAX_STRING_LEN = 160;
@@ -96,6 +97,7 @@ export function logSecurityEvent(
   } = {},
   { writer = (line) => process.stderr.write(`${line}\n`) } = {}
 ) {
+  const traceCtx = getTraceContext();
   const entry = {
     timestamp: new Date(typeof now === 'function' ? now() : now).toISOString(),
     severity,
@@ -106,7 +108,13 @@ export function logSecurityEvent(
     ...(method ? { method: String(method).toUpperCase().slice(0, 16) } : {}),
     ...(Number.isFinite(Number(statusCode)) ? { statusCode: Number(statusCode) } : {}),
     callerIpHash: hashIp(ip),
-    ...(reason ? { reason: String(reason).slice(0, 120) } : {})
+    ...(reason ? { reason: String(reason).slice(0, 120) } : {}),
+    ...(traceCtx ? {
+      requestId: traceCtx.requestId,
+      traceId: traceCtx.traceId,
+      spanId: traceCtx.spanId,
+      ...(traceCtx.gcpTrace ? { 'logging.googleapis.com/trace': traceCtx.gcpTrace } : {})
+    } : {})
   };
   const safeDetails = sanitizeDetails(details);
   if (safeDetails) entry.details = safeDetails;

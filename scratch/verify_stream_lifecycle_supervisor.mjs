@@ -15,6 +15,7 @@
 
 import './setup_mock_env.js';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { readFileSync } from 'node:fs';
 import {
@@ -543,6 +544,122 @@ await test('all 10 Firestore listeners and Express routes are wired to the super
   const serverSrc = readFileSync('server.js', 'utf8');
   assert.ok(serverSrc.includes("'/api/telemetry/streams'") && serverSrc.includes("'/api/health/streams'"), 'server.js must mount telemetry and health endpoints');
   assert.ok(serverSrc.includes('streamTelemetryLimiter'), 'server.js must rate-limit /api/telemetry/streams');
+});
+
+// -----------------------------------------------------------------------------
+// 8. Cold-start health check resolves ws & auto-start flush timer persists WS deltas
+// -----------------------------------------------------------------------------
+await test('cold-start process resolves ws on handleHealth without pre-calling loadDependencies or stubbing getWsStats', () => {
+  const script = `
+    import assert from 'node:assert/strict';
+    import { createStreamTelemetryService } from './server/streamTelemetryService.js';
+
+    const svc = createStreamTelemetryService({
+      getAdminDbImpl: async () => null,
+      env: { TELEMETRY_HEALTH_TOKEN: 'cold-start-token' },
+      logger: { warn() {} },
+      autoStartFlushTimer: false
+    });
+
+    const makeRes = () => {
+      const r = { statusCode: 200, body: null };
+      r.status = (c) => { r.statusCode = c; return r; };
+      r.json = (b) => { r.body = b; return r; };
+      return r;
+    };
+
+    const probeRes = makeRes();
+    await svc.handleHealth({ headers: {} }, probeRes);
+    assert.equal(probeRes.statusCode, 200, 'cold-start public health probe must return 200');
+    assert.equal(probeRes.body.ok, true, 'cold-start public health probe must report ok: true');
+
+    const opRes = makeRes();
+    await svc.handleHealth({ headers: { authorization: 'Bearer cold-start-token' } }, opRes);
+    assert.equal(opRes.statusCode, 200, 'cold-start operator health check must return 200');
+    assert.equal(opRes.body.ok, true);
+    assert.equal(opRes.body.websocket.available, true, 'cold-start health check must resolve ws');
+    assert.deepEqual(opRes.body.degradedReasons, []);
+    svc.stop();
+  `;
+  execFileSync(process.execPath, ['--input-type=module', '-e', script], {
+    cwd: process.cwd(),
+    stdio: 'pipe'
+  });
+});
+
+await test('autoStartFlushTimer flushes WebSocket counter deltas without calling ingestEvents', async () => {
+  const writes = [];
+  const fakeFieldValue = {
+    increment: (n) => ({ __op: 'increment', value: n }),
+    arrayUnion: (...items) => ({ __op: 'arrayUnion', items })
+  };
+  const fakeDb = {
+    collection(col) {
+      return {
+        doc(id) {
+          return {
+            async get() {
+              return { exists: false, data: () => undefined };
+            },
+            async set(data, opts) {
+              writes.push({ col, id, data: structuredClone(data), opts });
+            }
+          };
+        }
+      };
+    },
+    async runTransaction(fn) {
+      return fn({
+        get: (ref) => ref.get(),
+        set: (ref, data, opts) => ref.set(data, opts)
+      });
+    }
+  };
+
+  const wsCounters = {
+    available: true,
+    activeConnections: 0,
+    totalConnections: 0,
+    totalClosed: 0,
+    totalMessagesIn: 0,
+    totalMessagesOut: 0
+  };
+
+  const svc = createStreamTelemetryService({
+    getWsStats: () => ({ ...wsCounters }),
+    getAdminDbImpl: async () => fakeDb,
+    fieldValueImpl: fakeFieldValue,
+    logger: { warn() {} },
+    flushIntervalMs: 25,
+    autoStartFlushTimer: true
+  });
+
+  try {
+    // Idle instance with zero deltas must not write to Firestore
+    await new Promise((r) => setTimeout(r, 70));
+    assert.equal(writes.length, 0, 'idle instance with zero WS deltas must not write to Firestore');
+
+    // Accumulate WS traffic without calling ingestEvents()
+    wsCounters.activeConnections = 1;
+    wsCounters.totalConnections = 3;
+    wsCounters.totalMessagesIn = 7;
+
+    // Wait for auto-started flush timer to persist the WS delta
+    const deadline = Date.now() + 1000;
+    while (writes.length === 0 && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 20));
+    }
+
+    assert.ok(writes.length >= 1, 'auto-started flush timer must flush WS deltas without ingestEvents()');
+    const summaryWrite = writes.find((w) => w.id === 'stream_summary');
+    assert.ok(summaryWrite, 'must write to stream_summary document');
+    // Holds whether the summary is written as increments or as transactional totals.
+    const written = (v) => v?.value ?? v;
+    assert.equal(written(summaryWrite.data.websocket.totalConnections), 3);
+    assert.equal(written(summaryWrite.data.websocket.totalMessagesIn), 7);
+  } finally {
+    svc.stop();
+  }
 });
 
 if (failures > 0) {
