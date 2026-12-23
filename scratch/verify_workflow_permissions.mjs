@@ -75,8 +75,17 @@ for (const f of files) {
 // Classic Firebase Hosting redirect: deploy -> verify.
 {
   const wf = read('firebase-hosting-deploy.yml');
+  const head = wf.slice(0, wf.indexOf('\njobs:'));
   const deploy = jobBlock(wf, 'deploy');
   const verify = jobBlock(wf, 'verify');
+  const pushPathsMatch = head.match(/\n  push:\n[\s\S]*?\n    paths:\n((?: {6}- .+\n)+)/);
+  const pushPaths = pushPathsMatch ? pushPathsMatch[1] : '';
+  const hasPushPath = (p) =>
+    pushPaths.includes(`- "${p}"`)
+    || pushPaths.includes(`- '${p}'`)
+    || new RegExp(`^ {6}- ${p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'm').test(pushPaths);
+  check('firebase-hosting-deploy.yml: on.push.paths includes redirect/**, firebase.json, .firebaserc, and the workflow file itself',
+    ['redirect/**', 'firebase.json', '.firebaserc', '.github/workflows/firebase-hosting-deploy.yml'].every(hasPushPath));
   const nodeAt = deploy.indexOf('actions/setup-node@');
   const deployAt = deploy.indexOf('FirebaseExtended/action-hosting-deploy@');
   check('firebase-hosting-deploy.yml: deploy sets up Node 22 before action-hosting-deploy runs firebase-tools',
