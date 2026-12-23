@@ -28,10 +28,66 @@ record_voice_status() {
 trap record_voice_status EXIT
 
 command -v ffmpeg >/dev/null 2>&1 || sudo -n apt-get install -y ffmpeg python3-venv >/dev/null 2>&1 || true
-[ -x "$DIR/venv/bin/python" ] || python3 -m venv "$DIR/venv"
+# Only `python` existing isn't enough to call the venv usable: a venv whose pip bootstrap
+# never completed (e.g. ensurepip's wheels weren't available system-wide at creation time)
+# leaves `bin/python` in place with no `bin/pip`, so every later run just hit "No such file
+# or directory" on the install step below and quietly left the venv empty forever. Recreate
+# the venv whenever pip is missing, not just when python is.
+if [ ! -x "$DIR/venv/bin/python" ] || [ ! -x "$DIR/venv/bin/pip" ]; then
+  rm -rf "$DIR/venv"
+  python3 -m venv "$DIR/venv"
+  "$DIR/venv/bin/python" -m ensurepip --upgrade
+fi
 "$DIR/venv/bin/pip" install --quiet --upgrade pip
-"$DIR/venv/bin/pip" install --quiet -r "$REQUIREMENTS_FILE" \
-  "useful-moonshine-onnx @ git+https://github.com/usefulsensors/moonshine.git@54f98b6f6b88042c59af11fc16611dc14985dfa7#subdirectory=moonshine-onnx"
+"$DIR/venv/bin/pip" install --quiet -r "$REQUIREMENTS_FILE"
+
+# useful-moonshine-onnx's setup.py has two problems on this Pi's Python 3.13:
+# 1. It imports pkg_resources to build its wheel, but recent setuptools releases dropped
+#    pkg_resources from pip's per-package isolated build environment, so a plain install
+#    fails with "No module named 'pkg_resources'".
+# 2. Its read_version() does `exec(open("src/version.py").read()); return locals()["__version__"]`
+#    to read "src/version.py" -- a trick that PEP 667 (Python 3.13) broke, since locals()
+#    inside a function no longer reflects names an exec() in that function defined, so it
+#    raises KeyError before setuptools even gets as far as needing pkg_resources.
+# Pin an older setuptools (still bundles pkg_resources) into the venv, clone the exact pinned
+# moonshine commit to a scratch dir, patch just that one function to read the version with a
+# regex instead, and install from the patched local clone with --no-build-isolation so its
+# build step borrows the venv's own setuptools instead of a fresh isolated one.
+# SKIP_MOONSHINE_INSTALL=1 skips this (network-dependent) section for offline tests that only
+# care about what comes after it, same spirit as install-extras.sh's SKIP_INSTALL_EXTRAS.
+MOONSHINE_COMMIT="54f98b6f6b88042c59af11fc16611dc14985dfa7"
+if [ "${SKIP_MOONSHINE_INSTALL:-0}" != "1" ]; then
+MOONSHINE_SCRATCH="$(mktemp -d)"
+"$DIR/venv/bin/pip" install --quiet "setuptools<81" wheel
+git clone --quiet https://github.com/usefulsensors/moonshine.git "$MOONSHINE_SCRATCH/moonshine"
+git -C "$MOONSHINE_SCRATCH/moonshine" checkout --quiet "$MOONSHINE_COMMIT"
+python3 - "$MOONSHINE_SCRATCH/moonshine/moonshine-onnx/setup.py" <<'PATCH_SCRIPT'
+import sys
+
+path = sys.argv[1]
+with open(path, encoding="utf-8") as f:
+    src = f.read()
+
+broken = '''def read_version(fname="src/version.py"):
+    exec(compile(open(fname, encoding="utf-8").read(), fname, "exec"))
+    return locals()["__version__"]
+'''
+fixed = '''def read_version(fname="src/version.py"):
+    import re
+    with open(fname, encoding="utf-8") as f:
+        match = re.search(r"""__version__\\s*=\\s*['"]([^'"]+)['"]""", f.read())
+    return match.group(1)
+'''
+if broken not in src:
+    sys.exit("read_version() in moonshine-onnx/setup.py no longer matches the expected "
+              "broken form -- upstream may have fixed it, or changed again; re-check this patch.")
+src = src.replace(broken, fixed, 1)
+with open(path, "w", encoding="utf-8") as f:
+    f.write(src)
+PATCH_SCRIPT
+"$DIR/venv/bin/pip" install --quiet --no-build-isolation "$MOONSHINE_SCRATCH/moonshine/moonshine-onnx"
+rm -rf "$MOONSHINE_SCRATCH"
+fi
 
 for f in kokoro-v1.0.onnx voices-v1.0.bin; do
   if [ ! -s "$MODELS/$f" ]; then
