@@ -43,7 +43,6 @@ const auditedFiles = [
   'src/views/HeroHQView.js',
   'src/views/DashboardView.js',
   'src/components/dashboardQuestCard.js',
-  'src/services/journeyCoordinator.js',
   'src/views/DancePartyView.js',
   'src/views/ParentPortalView.js',
   'src/views/PetSanctuaryView.js',
@@ -79,17 +78,18 @@ for (const pattern of [
 assert.equal((heroHq.match(/<button\s+type="button"[^>]*hq-inspect-from-showcase-btn/g) || []).length, 2, 'HeroHQView.js must convert both showcase inspect divs to buttons');
 console.log('  ✅ HeroHQView.js: all interactive room slots, pedestals, and showcase items are native buttons');
 
-// 4. Verify DashboardView.js & journeyCoordinator.js (leaf trigger + 3 composite cards)
+// 4. Verify DashboardView.js (leaf trigger + 3 composite cards)
 const dashboard = readFile('src/views/DashboardView.js');
-const journeyCoordinator = readFile('src/services/journeyCoordinator.js');
 assert.equal((dashboard.match(/<button\s+type="button"[^>]*id="dash-hero-avatar-trigger"[^>]*aria-label=/g) || []).length, 2, 'DashboardView.js must convert both #dash-hero-avatar-trigger branches to buttons with aria-label');
 assert.doesNotMatch(dashboard, /id="dash-active-pet-trigger"/, 'DashboardView.js removed duplicate Sanctuary shortcut pet trigger');
 assert.doesNotMatch(dashboard, /activePetImg\.addEventListener\('click'/, 'DashboardView.js must not bind click handler on pet img');
 assert.doesNotMatch(dashboard, /querySelectorAll\('\.habit-card-item'\)/);
 assert.doesNotMatch(dashboard, /querySelectorAll\('\.task-card-item'\)/);
 assert.doesNotMatch(dashboard, /querySelectorAll\('\.ai-quest-card-item'\)/);
-assert.doesNotMatch(journeyCoordinator, /querySelectorAll\('\.ai-quest-card-item'\)/);
-console.log('  ✅ DashboardView.js & journeyCoordinator.js: leaf triggers converted, pet handler unified, card listeners target primary buttons');
+assert.match(dashboard, /cardClass:\s*'ai-quest-card-item'/, 'DashboardView.js must render Spark Quest cards with .ai-quest-card-item');
+assert.match(dashboard, /primaryBtnClass:\s*'ai-quest-card-primary-btn'/, 'DashboardView.js must render Spark Quest primary buttons with .ai-quest-card-primary-btn');
+assert.match(dashboard, /querySelectorAll\('\.ai-quest-card-primary-btn'\)/, 'DashboardView.js must bind Spark Quest listeners to .ai-quest-card-primary-btn');
+console.log('  ✅ DashboardView.js: leaf triggers converted, pet handler unified, card listeners target primary buttons');
 
 // 5. Verify DancePartyView, ParentPortalView, PetSanctuaryView, GiftCrateModal, MysterySurpriseModal
 

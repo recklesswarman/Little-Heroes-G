@@ -6,9 +6,8 @@ import { renderLetterSoundsView } from '../src/views/LetterSoundsView.js';
 import { renderReadAlongPanel } from '../src/views/readAlongPanel.js';
 import { renderMathLabView, resetSession as resetMathLabSession } from '../src/views/MathLabView.js';
 import { renderSpaceCard, renderHistoryCard, renderFridgeBody } from '../src/views/FridgeDisplayView.js';
-import { getDailyJourneySnapshot, renderDashboardAiSparkQuestsSection } from '../src/services/journeyCoordinator.js';
 import { renderCompanionBadgeHtml, getCompanionGreeting } from '../src/components/companionDisplay.js';
-import { renderDashboardView, formatAiQuestsErrorMessage } from '../src/views/DashboardView.js';
+import { renderDashboardView, setActiveDashboardQuestTab, resetDashboardAsyncState, formatAiQuestsErrorMessage } from '../src/views/DashboardView.js';
 import { renderShopView, setShopMode } from '../src/views/ShopView.js';
 import { ArcadeModal } from '../src/arcade/ArcadeModal.js';
 import { readVoiceLabHeroContext } from '../src/voiceLab/main.js';
@@ -109,23 +108,21 @@ check('all six surfaces reflect a non-Rex built-in pet (Barnaby) and a custom Pa
       assert.ok(nightHtml.includes(`Goodnight, heroes! ${pet.shortName} is sleeping too.`), 'Fridge bedtime copy should use active companion');
       assert.ok(!/\bRex\b/.test(spaceHtml) && !/\bRex\b/.test(historyHtml) && !/\bRex\b/.test(nightHtml), 'FridgeDisplayView must not mention Rex');
 
-      // 5. journeyCoordinator (Spark Quests & Letter Sounds recommendation)
-      const aiQuestsHtml = renderDashboardAiSparkQuestsSection({
-        hero: { id: 'hero_test_1', name: 'Leo' },
-        aiQuests: [],
-        aiStatus: 'loading',
-        store
-      });
-      assert.ok(aiQuestsHtml.includes(`${pet.shortName}'s Quest Ideas`), 'Spark Quests header should use active companion');
-      assert.ok(aiQuestsHtml.includes(`${pet.shortName} is crafting new Spark Quests...`), 'Spark Quests loading should use active companion');
-      assert.ok(!/\bRex\b/.test(aiQuestsHtml), 'journeyCoordinator Spark Quests must not mention Rex');
-
-      const snapshotSummary = getDailyJourneySnapshot(store, {
-        hero: { id: 'hero_test_1', name: 'Leo', age: 4 },
-        activePet: pet,
-        now: new Date(2026, 5, 10, 10, 0, 0)
-      });
-      assert.ok(snapshotSummary && typeof snapshotSummary === 'object');
+      // 5. DashboardView Spark Quests (live Spark Quests surface)
+      resetDashboardAsyncState();
+      if (typeof store.completeOnboarding === 'function') {
+        store.completeOnboarding();
+      }
+      store.setAiQuests([], 'hero_test_1');
+      setActiveDashboardQuestTab('spark');
+      const dashHtml = renderDashboardView();
+      const sparkPanelStart = dashHtml.indexOf('id="dash-quest-panel-spark"');
+      assert.ok(sparkPanelStart !== -1, 'DashboardView should render #dash-quest-panel-spark');
+      const sparkPanelEnd = dashHtml.indexOf('data-purpose="streak-summary-bar"', sparkPanelStart);
+      assert.ok(sparkPanelEnd !== -1, 'DashboardView should render streak-summary-bar after Spark panel');
+      const dashSparkHtml = dashHtml.slice(sparkPanelStart, sparkPanelEnd);
+      assert.ok(dashSparkHtml.includes(`${pet.shortName}'s Quest Ideas`), 'DashboardView Spark Quests header should use active companion');
+      assert.ok(!/\bRex\b/.test(dashSparkHtml), 'DashboardView Spark Quests must not mention Rex');
     }
   } finally {
     store.getActivePet = origGetActivePet;
