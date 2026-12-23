@@ -13,7 +13,14 @@ import { BubbleCannonGame } from '../src/arcade/BubbleCannonGame.js';
 import { GermBustersGame } from '../src/arcade/GermBustersGame.js';
 import { WorldAdventureMapCanvas } from '../src/components/WorldAdventureMapCanvas.js';
 import { renderWorldAdventureMapView } from '../src/views/WorldAdventureMapView.js';
+import { PetSanctuaryCanvas } from '../src/components/PetSanctuaryCanvas.js';
+import {
+  renderPetSanctuaryView,
+  attachPetSanctuaryListeners
+} from '../src/views/PetSanctuaryView.js';
+import { destroyActiveCanvas } from '../src/utils/activeViewCanvasRegistry.js';
 import { renderBattleView } from '../src/views/BattleView.js';
+import { LIVE_REGION_POLITE_ID } from '../src/utils/liveAnnouncer.js';
 import {
   triggerInteractiveCelebration,
   closeInteractiveCelebration,
@@ -293,12 +300,168 @@ check('InteractiveCelebrationOverlay: accessible canvas, Pop Star button, Space 
   closeInteractiveCelebration();
 });
 
+check('PetSanctuaryCanvas: applies ARIA semantics, keyboard rotation/head-scratch (+5 Bond XP), Tab pass-through, paused render, and destroy cleanup', () => {
+  const container = document.createElement('div');
+  const hero = store.getState().selectedHero;
+  const petId = hero?.activePetId || '2';
+  const sanct = store.getPetSanctuaryState();
+  if (!sanct.petBondMap[petId]) {
+    sanct.petBondMap[petId] = { xp: 0, level: 1 };
+  }
+  const startXp = sanct.petBondMap[petId].xp || 0;
+
+  const sanctuary = new PetSanctuaryCanvas(container, { petId });
+  const canvas = sanctuary.canvas;
+  assert.ok(canvas, 'PetSanctuaryCanvas should create a canvas element');
+  assert.equal(canvas.getAttribute('tabindex'), '0');
+  assert.equal(canvas.getAttribute('role'), 'application');
+  const label = canvas.getAttribute('aria-label') || '';
+  assert.match(label, /Pet Sanctuary/i);
+  assert.match(label, /Arrow/i);
+  assert.match(label, /Enter/i);
+  assert.match(label, /Space/i);
+
+  // Pause animation loop (simulating reduced-motion paused mode) and verify rotateBy updates rotY immediately
+  sanctuary.stopLoop();
+  const initialRot = sanctuary.targetRotY;
+  const rightEvt = {
+    type: 'keydown',
+    key: 'ArrowRight',
+    code: 'ArrowRight',
+    target: canvas,
+    defaultPrevented: false,
+    preventDefault() { this.defaultPrevented = true; }
+  };
+  canvas.dispatchEvent(rightEvt);
+  assert.equal(rightEvt.defaultPrevented, true, 'ArrowRight should call preventDefault()');
+  assert.ok(Math.abs(sanctuary.targetRotY - (initialRot + Math.PI / 6)) < 1e-6, 'ArrowRight should rotate right by PI/6');
+  assert.equal(sanctuary.rotY, sanctuary.targetRotY, 'Paused loop should sync rotY immediately on ArrowRight');
+
+  const leftEvt = {
+    type: 'keydown',
+    key: 'ArrowLeft',
+    code: 'ArrowLeft',
+    target: canvas,
+    defaultPrevented: false,
+    preventDefault() { this.defaultPrevented = true; }
+  };
+  canvas.dispatchEvent(leftEvt);
+  assert.equal(leftEvt.defaultPrevented, true, 'ArrowLeft should call preventDefault()');
+  assert.ok(Math.abs(sanctuary.targetRotY - initialRot) < 1e-6, 'ArrowLeft should rotate left by PI/6');
+  assert.equal(sanctuary.rotY, sanctuary.targetRotY, 'Paused loop should sync rotY immediately on ArrowLeft');
+
+  // Enter and Space trigger head scratches and award +5 Bond XP each
+  const enterEvt = {
+    type: 'keydown',
+    key: 'Enter',
+    code: 'Enter',
+    target: canvas,
+    defaultPrevented: false,
+    preventDefault() { this.defaultPrevented = true; }
+  };
+  canvas.dispatchEvent(enterEvt);
+  assert.equal(enterEvt.defaultPrevented, true, 'Enter should call preventDefault()');
+  assert.equal(sanct.petBondMap[petId].xp, startXp + 5, 'Enter should award +5 Bond XP');
+
+  const spaceEvt = {
+    type: 'keydown',
+    key: ' ',
+    code: 'Space',
+    target: canvas,
+    defaultPrevented: false,
+    preventDefault() { this.defaultPrevented = true; }
+  };
+  canvas.dispatchEvent(spaceEvt);
+  assert.equal(spaceEvt.defaultPrevented, true, 'Space should call preventDefault()');
+  assert.equal(sanct.petBondMap[petId].xp, startXp + 10, 'Space should award another +5 Bond XP');
+
+  // Live region polite element must exist for WCAG 2.2 SC 4.1.3 announcements
+  const politeRegion = document.getElementById(LIVE_REGION_POLITE_ID);
+  assert.ok(politeRegion, 'Polite live region should be mounted after announcements');
+
+  // Tab must pass through without preventing default or triggering rotation/scratch
+  const xpBeforeTab = sanct.petBondMap[petId].xp;
+  const rotBeforeTab = sanctuary.targetRotY;
+  const tabEvt = {
+    type: 'keydown',
+    key: 'Tab',
+    code: 'Tab',
+    target: canvas,
+    defaultPrevented: false,
+    preventDefault() { this.defaultPrevented = true; }
+  };
+  canvas.dispatchEvent(tabEvt);
+  assert.equal(tabEvt.defaultPrevented, false, 'Tab must not be prevented');
+  assert.equal(sanct.petBondMap[petId].xp, xpBeforeTab, 'Tab must not trigger head scratch');
+  assert.equal(sanctuary.targetRotY, rotBeforeTab, 'Tab must not rotate companion');
+
+  // destroy() must detach keydown listener cleanly
+  sanctuary.destroy();
+  const xpAfterDestroy = sanct.petBondMap[petId].xp;
+  const rotAfterDestroy = sanctuary.targetRotY;
+  canvas.dispatchEvent({ type: 'keydown', key: 'ArrowRight', code: 'ArrowRight', target: canvas, preventDefault() {} });
+  canvas.dispatchEvent({ type: 'keydown', key: 'Enter', code: 'Enter', target: canvas, preventDefault() {} });
+  assert.equal(sanctuary.targetRotY, rotAfterDestroy, 'destroy() must unbind ArrowRight listener');
+  assert.equal(sanct.petBondMap[petId].xp, xpAfterDestroy, 'destroy() must unbind Enter listener');
+});
+
+check('PetSanctuaryView: renders quick head-scratch & rotate buttons, updated hint, and wires click handlers', () => {
+  const html = renderPetSanctuaryView();
+  assert.match(html, /Drag, Arrows, or Buttons to Rotate/);
+  assert.match(html, /Enter\/Space to Pet/);
+
+  for (const id of [
+    'quick-whistle-btn',
+    'quick-tickle-btn',
+    'quick-head-scratch-btn',
+    'quick-rotate-left-btn',
+    'quick-rotate-right-btn'
+  ]) {
+    const btnRegex = new RegExp(`<button[^>]*id="${id}"[^>]*>`, 'i');
+    const match = html.match(btnRegex);
+    assert.ok(match, `PetSanctuaryView must render #${id}`);
+    assert.match(match[0], /type="button"/, `#${id} must have type="button"`);
+    assert.match(match[0], /w-11 h-11/, `#${id} must preserve w-11 h-11 size`);
+    assert.match(match[0], /aria-label="[^"]+"/, `#${id} must have aria-label`);
+    assert.match(match[0], /title="[^"]+"/, `#${id} must have title`);
+  }
+
+  // Wire listeners against mock DOM elements and verify button click behavior
+  const mount = document.createElement('div');
+  mount.id = 'sanctuary-canvas-mount';
+  const headScratchBtn = document.createElement('button');
+  headScratchBtn.id = 'quick-head-scratch-btn';
+  const rotateLeftBtn = document.createElement('button');
+  rotateLeftBtn.id = 'quick-rotate-left-btn';
+  const rotateRightBtn = document.createElement('button');
+  rotateRightBtn.id = 'quick-rotate-right-btn';
+
+  const hero = store.getState().selectedHero;
+  const petId = hero?.activePetId || '2';
+  const sanct = store.getPetSanctuaryState();
+  if (!sanct.petBondMap[petId]) {
+    sanct.petBondMap[petId] = { xp: 0, level: 1 };
+  }
+  const xpBeforeClick = sanct.petBondMap[petId].xp || 0;
+
+  attachPetSanctuaryListeners();
+  headScratchBtn.click();
+  assert.equal(sanct.petBondMap[petId].xp, xpBeforeClick + 5, '#quick-head-scratch-btn click should award +5 Bond XP');
+
+  // Clicking rotate buttons should not throw and should invoke rotateBy on the active canvas
+  rotateLeftBtn.click();
+  rotateRightBtn.click();
+
+  destroyActiveCanvas();
+});
+
 check('Explorer Color Palette guardrail: zero pink or purple in new controls and accessibility helper', () => {
   const filesToInspect = [
     'src/utils/canvasAccessibility.js',
     'src/arcade/BaseArcadeGame.js',
     'src/arcade/ArcadeModal.js',
-    'src/views/WorldAdventureMapView.js'
+    'src/views/WorldAdventureMapView.js',
+    'src/components/PetSanctuaryCanvas.js'
   ];
   for (const rel of filesToInspect) {
     const content = fs.readFileSync(path.join(process.cwd(), rel), 'utf8');

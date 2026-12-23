@@ -19,6 +19,8 @@ import { getPetArchetype, PETS_DATABASE, getPetById } from '../data/petsData.js'
 import { sanitizeAvatarUrl, sanitizeHexColor } from '../state/petProfileResolver.js';
 import { Sound } from '../audio/sfx.js';
 import { createCanvasAnimationLoop } from '../utils/canvasAnimationLoop.js';
+import { applyCanvasAccessibility, bindCanvasKeydown } from '../utils/canvasAccessibility.js';
+import { announceStatus } from '../utils/liveAnnouncer.js';
 
 // All 24 pet figurine images plus custom pet avatars in a static memory cache, filled when a sanctuary is drawn.
 // (It used to run when this module loaded, which downloaded every pet picture on every screen of the app.)
@@ -66,6 +68,7 @@ export class PetSanctuaryCanvas {
     this.canvas = null;
     this.ctx = null;
     this.isDestroyed = false;
+    this._keydownCleanup = null;
 
     // Simulation Timing & Animation Clock
     this.clock = 0;
@@ -123,6 +126,9 @@ export class PetSanctuaryCanvas {
   initCanvas() {
     this.canvas = document.createElement('canvas');
     this.canvas.className = 'w-full h-full block cursor-grab active:cursor-grabbing select-none';
+    applyCanvasAccessibility(this.canvas, {
+      label: '3D Pet Sanctuary stage. Use Left and Right Arrow keys to rotate your companion, and Enter or Space to give a head scratch.'
+    });
     this.container.innerHTML = '';
     this.container.appendChild(this.canvas);
     this.ctx = (typeof this.canvas.getContext === 'function') ? this.canvas.getContext('2d') : null;
@@ -212,10 +218,36 @@ export class PetSanctuaryCanvas {
     this.canvas.addEventListener('pointermove', this._onPointerMove);
     this.canvas.addEventListener('pointerup', this._onPointerUp);
 
+    this._onKeyDown = (e) => {
+      const key = e.key;
+      const code = e.code;
+      if (key === 'ArrowLeft' || code === 'ArrowLeft') {
+        if (typeof e.preventDefault === 'function') e.preventDefault();
+        this.rotateBy(-Math.PI / 6);
+      } else if (key === 'ArrowRight' || code === 'ArrowRight') {
+        if (typeof e.preventDefault === 'function') e.preventDefault();
+        this.rotateBy(Math.PI / 6);
+      } else if (key === 'Enter' || code === 'Enter' || key === ' ' || code === 'Space') {
+        if (typeof e.preventDefault === 'function') e.preventDefault();
+        this.triggerHeadScratch();
+      }
+    };
+    this._keydownCleanup = bindCanvasKeydown(this.canvas, this._onKeyDown, { target: this.canvas });
+
     this._resizeHandler = () => this.handleResize();
     if (typeof window !== 'undefined') {
       window.addEventListener('resize', this._resizeHandler);
     }
+  }
+
+  rotateBy(deltaRadians = Math.PI / 6) {
+    if (this.isDestroyed || !Number.isFinite(deltaRadians)) return;
+    this.targetRotY += deltaRadians;
+    if (!this.isRunning && !this.isDestroyed) {
+      this.rotY = this.targetRotY;
+      this.render();
+    }
+    announceStatus(deltaRadians < 0 ? 'Rotated companion left' : 'Rotated companion right');
   }
 
   handleTapInteraction(e) {
@@ -269,6 +301,8 @@ export class PetSanctuaryCanvas {
       sanct.petBondMap[petId].xp = (sanct.petBondMap[petId].xp || 0) + 5;
       store.saveState();
     }
+
+    announceStatus('Head scratch! +5 Bond XP');
 
     this.renderIfPaused();
     setTimeout(() => {
@@ -997,6 +1031,10 @@ export class PetSanctuaryCanvas {
     this.isDestroyed = true;
     this.stopWorkoutAnimation();
     this.stopLoop();
+    if (typeof this._keydownCleanup === 'function') {
+      this._keydownCleanup();
+      this._keydownCleanup = null;
+    }
     if (this.canvas) {
       if (this._onPointerDown) this.canvas.removeEventListener('pointerdown', this._onPointerDown);
       if (this._onPointerMove) this.canvas.removeEventListener('pointermove', this._onPointerMove);
