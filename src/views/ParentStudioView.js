@@ -3562,3 +3562,34 @@ export function attachParentStudioListeners() {
     }, studioDeleteConfirmOpts);
   });
 }
+
+export const subscribedSlices = Object.freeze(['parent_studio']);
+
+export function mount(root, { setMainContent } = {}) {
+  if (typeof setMainContent === 'function') {
+    setMainContent(renderParentStudioView());
+  } else if (root) {
+    root.innerHTML = renderParentStudioView();
+  }
+  attachParentStudioListeners();
+}
+
+export function update(_state, changedSlices, root, ctx) {
+  if (changedSlices && !subscribedSlices.some((s) => changedSlices.has(s))) {
+    return;
+  }
+  mount(root, ctx);
+}
+
+export function unmount() {
+  if (activeStudioAnimFrame) {
+    cancelAnimationFrame(activeStudioAnimFrame);
+    activeStudioAnimFrame = null;
+  }
+  if (activeStudioCanvasInstance) {
+    if (typeof activeStudioCanvasInstance.destroy === 'function') {
+      activeStudioCanvasInstance.destroy();
+    }
+    activeStudioCanvasInstance = null;
+  }
+}

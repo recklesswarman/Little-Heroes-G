@@ -123,7 +123,7 @@ export function setSyncStatusPopoverOpen(open, { notify = true, restoreFocus = f
     shouldRestoreSyncPillFocusOnRender = Boolean(restoreFocus);
   }
   if (notify && typeof store.notify === 'function') {
-    store.notify();
+    store.notify(['header', 'sync']);
   }
 }
 
@@ -538,7 +538,7 @@ function attachSharedHeaderUtilityListeners() {
       syncRetryInFlight = true;
       syncRetryNotice = '';
       announceStatus('Retrying cloud sync...', { politeness: 'polite' });
-      store.notify();
+      store.notify(['header', 'sync']);
       try {
         let syncSvc = store.syncService;
         if (!syncSvc) {
@@ -566,7 +566,7 @@ function attachSharedHeaderUtilityListeners() {
         announceStatus(syncRetryNotice, { politeness: 'assertive' });
       } finally {
         syncRetryInFlight = false;
-        store.notify();
+        store.notify(['header', 'sync']);
       }
     });
   }
@@ -607,7 +607,7 @@ function attachSharedHeaderUtilityListeners() {
     motionBtn.addEventListener('click', () => {
       toggleCalmMotion();
       Sound.click();
-      store.notify();
+      store.notify(['header', 'reducedMotion']);
       // The header re-renders on the next frame; keep keyboard focus on the (new) toggle.
       if (typeof requestAnimationFrame === 'function') {
         requestAnimationFrame(() => document.getElementById('header-motion-btn')?.focus?.());
@@ -716,7 +716,7 @@ export function attachTopHeaderListeners() {
   // Re-render header when crossing the 428px companion dock breakpoint (e.g., zoom or rotation)
   if (typeof window !== 'undefined' && typeof window.matchMedia === 'function' && !window.__lhCompanionViewportMql) {
     const mql = window.matchMedia(`(min-width: ${COMPANION_HEADER_MIN_WIDTH}px)`);
-    const onBreakpointChange = () => store.notify();
+    const onBreakpointChange = () => store.notify(['header']);
     if (typeof mql.addEventListener === 'function') {
       mql.addEventListener('change', onBreakpointChange);
     } else if (typeof mql.addListener === 'function') {
